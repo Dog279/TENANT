@@ -798,8 +798,11 @@ func (s *Server) fleetStep(w http.ResponseWriter, r *http.Request, d fleetPageDa
 	switch o := req.op; {
 	case req.update:
 		to := "the latest release"
-		if req.version != "" {
+		switch {
+		case req.version != "":
 			to = req.version
+		case d.View.OwnRelease != "":
+			to = d.View.OwnRelease + ", the version this Tenant runs"
 		}
 		st.What = "Update " + n + " to " + to + ", " + strconv.Itoa(req.atOnce) + " at a time. Each restarts into the new version and its background commands end; one whose new version does not reach this Tenant within a minute puts the old one back. The first that rolls back or fails stops the rollout: no further machine is started."
 		st.Yes = "Yes, update " + n

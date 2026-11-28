@@ -179,7 +179,7 @@
     <button type="submit" name="action" value="unrule" class="btn sm">Remove this rule</button>
   </div>
   <div class="cronactions mt">
-    <input type="text" name="version" class="cinput short" maxlength="48" placeholder="latest" aria-label="The version to install, or empty for the latest release">
+    <input type="text" name="version" class="cinput short" maxlength="48" placeholder="{{or $.View.OwnRelease "latest"}}" aria-label="The version to install, or empty for {{if $.View.OwnRelease}}the version this Tenant runs{{else}}the latest release{{end}}">
     <label class="dim"><input type="checkbox" name="allow_older" value="yes"> allow an older version</label>
     <label class="dim">at once <input type="number" name="at_once" class="cinput short" min="1" max="8" value="1" aria-label="How many machines update at once"></label>
     <button type="submit" name="action" value="update" class="btn sm">Update</button>
@@ -456,7 +456,7 @@
   <form method="POST" action="/fleet/update" class="cronactions mt" data-on:submit__prevent__throttle.1s="@post('/fleet/update', {contentType:'form', retryMaxCount:0})">
     <input type="hidden" name="machine" value="{{$m.ID}}">
     <input type="hidden" name="confirm" value="yes">
-    <input type="text" name="version" class="cinput short" maxlength="48" placeholder="latest" aria-label="The version to install, or empty for the latest release">
+    <input type="text" name="version" class="cinput short" maxlength="48" placeholder="{{or $.View.OwnRelease "latest"}}" aria-label="The version to install, or empty for {{if $.View.OwnRelease}}the version this Tenant runs{{else}}the latest release{{end}}">
     <label class="dim"><input type="checkbox" name="allow_older" value="yes"> allow an older version</label>
     <details class="confirm-step go"><summary class="btn sm"><span class="c-open">Update this machine</span><span class="c-cancel">Cancel</span></summary><div class="confirm-box" role="group" aria-label="Update this machine"><p>The machine restarts into the new version, and its background commands end. If the new version does not reach this Tenant within a minute, the machine puts the old one back and connects on it.</p><button type="submit" class="btn sm">Yes, update it</button></div></details>
   </form>

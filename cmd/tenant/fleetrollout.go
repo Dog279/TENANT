@@ -18,8 +18,9 @@ package main
 // Tenant that starts next: it is closed where it stood (restore), which says
 // which machines were done, which were being updated and which never started.
 // Going on by itself would mean updating machines on the word of a process
-// that is gone, to a "latest" that may have moved; a new rollout over the
-// same machines sends nothing to one that already runs the version.
+// that is gone, to a version that may no longer be the one meant; a new
+// rollout over the same machines sends nothing to one that already runs the
+// version.
 
 import (
 	"errors"
@@ -71,7 +72,7 @@ type fleetRolloutState struct {
 	Started  time.Time             `json:"started"`
 	Finished time.Time             `json:"finished,omitzero"`
 	Limit    int                   `json:"limit"`
-	Version  string                `json:"version,omitempty"` // as asked for: "" is the latest release
+	Version  string                `json:"version,omitempty"` // what it aims at (fleetUpdateOpts.aimed): "" is the latest release
 	Stopped  string                `json:"stopped,omitempty"`
 	Machines []fleetRolloutMachine `json:"machines"` // in the order given
 }
@@ -217,6 +218,7 @@ func (r *fleetRollout) Start(mgr *fleet.Manager, machines []fleetRolloutMachine,
 	if r.cur != nil && !r.cur.Over() {
 		return errors.New("a rollout is running already: stop it, or wait for it to end")
 	}
+	o = o.aimed() // the record names the version, not "whatever this Tenant runs by then"
 	r.cur = &fleetRolloutState{Started: time.Now(), Limit: limit, Version: o.version, Machines: ms}
 	r.saved()
 	r.stop = make(chan struct{})

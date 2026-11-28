@@ -210,7 +210,7 @@ The identity files live under `cmd/tenant/builtinsouls/agents/`, with a sixth,
 | `tui` / `chat` | the terminal UI; the same agent on stdin |
 | `serve` / `service <install\|status\|start\|stop\|restart\|uninstall>` | the headless 24/7 hub, and running it under the OS |
 | `doctor [--fix]` | diagnose (and repair) the setup |
-| `update [--check\|--rollback]` | upgrade to the latest release with a verified download, a backup and a way back |
+| `update [--check\|--rollback]` | upgrade to the newest release with a verified download, a backup and a way back |
 | `model <list\|use\|models\|add\|remove>` | manage model backends (also `/model` in the TUI) |
 | `route <status\|on\|off\|shadow\|assisted\|everywhere\|stats>` | the prompt router (also `/route`) |
 | `agents <list\|add\|model\|rename\|soul\|show\|remove>` | helper profiles (also `/agents`) |

@@ -423,6 +423,25 @@ func TestFleetBulkConfirmStepNamesTheMachines(t *testing.T) {
 			t.Errorf("the update's step in place is missing %q:\n%.3000s", want, body)
 		}
 	}
+	// With no version the step and the boxes say what that is: the release
+	// this Tenant runs, or the latest release where it runs none.
+	for own, want := range map[string][3]string{
+		"v0.3.0-rc.3": {"Update 2 machines to v0.3.0-rc.3, the version this Tenant runs, 3 at a time.", `placeholder="v0.3.0-rc.3"`, "or empty for the version this Tenant runs"},
+		"":            {"Update 2 machines to the latest release, 3 at a time.", `placeholder="latest"`, "or empty for the latest release"},
+	} {
+		f.mu.Lock()
+		f.view.OwnRelease = own
+		f.mu.Unlock()
+		rec = sendForm(s.Handler(), http.MethodPost, "/fleet/bulk", url.Values{"action": {"update"}, "at_once": {"3"}, "machine": {fleetConfirmed, "m0000000000000006"}}, and(here, datastar))
+		if body := rec.Body.String(); !strings.Contains(body, want[0]) {
+			t.Errorf("an update with no version, this Tenant on %q: the step is missing %q:\n%.2000s", own, want[0], body)
+		}
+		for _, page := range []string{"/fleet", "/fleet/" + fleetConfirmed} {
+			if body := get(t, s, page).Body.String(); strings.Count(body, want[1]) != 1 || !strings.Contains(body, want[2]) {
+				t.Errorf("%s, this Tenant on %q: the version box is missing %q or %q", page, own, want[1], want[2])
+			}
+		}
+	}
 	if len(f.called()) != 0 {
 		t.Fatalf("a step reached the control: %q", f.called())
 	}

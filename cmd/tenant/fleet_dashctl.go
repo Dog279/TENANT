@@ -104,6 +104,7 @@ func (d dashFleet) View() dashboard.FleetView {
 		return v
 	}
 	v.Master, v.RemoteConfirm, v.ConfirmDigits = true, fleetRemoteConfirmOn(d.ops.cfgDir), fleetConfirmDigits(d.ops.cfgDir)
+	v.OwnRelease = fleetOwnTag()
 	if rec, _, err := d.ops.store.Recovery(); err == nil && rec == "" {
 		v.NoRecovery = true
 	}

@@ -548,7 +548,7 @@ otherwise.
 ## 5a. Updating a machine (TEN-533)
 
 ```
-tenant fleet update web1                       # the latest release
+tenant fleet update web1                       # the release this Tenant runs
 tenant fleet update web1 --version v1.4.0      # that release
 tenant fleet update --all                      # every confirmed machine, one after the other
 tenant fleet update web1 --version v1.3.0 --allow-older
@@ -556,6 +556,12 @@ tenant fleet update old1 --arch arm64          # a machine too old to say its pr
 tenant fleet update web1 --build dist/dev/tenant_0.3.0-dev.20261126193000.e56d774_linux_x86_64.tar.gz
                                                # a build of your own, not a release (below)
 ```
+
+**With no `--version` a machine is sent the release this Tenant runs.** Machines follow their
+master, as a new machine does when it is added: update the master first (`tenant update`), then
+its machines. A master on a release candidate sends that candidate. GitHub's "latest" is not
+asked: it skips release candidates, and it can be older or newer than the master. Only a master
+that runs no release (a development build) sends the latest release.
 
 The command asks the running Tenant that holds the fleet (through its dashboard, with the
 dashboard's token; `--hub ADDR` when the dashboard is not where `config.json` says), which has
@@ -697,7 +703,8 @@ update, and an update in the middle.
 ### A rollout: many machines, a few at a time (TEN-546)
 
 On the dashboard's Fleet page, tick machines (or narrow the list to a group and choose everyone
-shown), pick **Update**, a version (empty is the latest release) and how many update at once (1
+shown), pick **Update**, a version (empty is the release this Tenant runs, which the box shows
+in grey) and how many update at once (1
 to 8). The page first says how many machines it will update and names them, with those it
 leaves out and why (pending, revoked, offline: nothing is queued). After the second button the
 running Tenant that holds the fleet starts that many machines, in the list's order, and starts
@@ -745,7 +752,7 @@ gone, to a "latest" that may have moved since.
 again and say how their update went (the Updates card shows it), and start the new rollout
 then. A machine has one record, its last update, and an update sent to it replaces that
 record. Sent while the interrupted one is still unsettled, the new update takes its place, and
-how the interrupted one went may never be recorded: if the latest release has moved since, a
+how the interrupted one went may never be recorded: if the new rollout sends another version, a
 machine that is still applying the first refuses the new archive ("this machine is already
 applying another update"), and that refusal is all its record then says. The machine itself
 is no worse for it: it finishes the first update or rolls it back, and the version it reports

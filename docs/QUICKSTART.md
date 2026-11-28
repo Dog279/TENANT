@@ -290,7 +290,7 @@ Nothing is re-run on its own.
 ## 9. Update
 
 ```sh
-tenant update --check      # current vs latest, nothing changed
+tenant update --check      # current vs newest, nothing changed
 tenant update              # download, verify, back up, swap, restart the service
 ```
 
@@ -303,7 +303,9 @@ answers; if it does not, the old binary goes back by itself. `--version vX.Y.Z`
 picks a release, `--yes` skips the prompt, `--now` restarts without waiting for
 the running turn. Tenant checks for a newer release once a day and writes one
 log line; `"update_check": false` in `config.json` turns that off. Nothing is
-applied automatically, and a dev build refuses to update.
+applied automatically, and a dev build refuses to update. An install on a release
+takes releases only; one on a release candidate takes the next candidate or the
+release. No update goes to an older version unless you name it.
 
 A new version asks again about a process protection it cannot apply on this
 system, so `update` asks you before it changes anything (`--yes` does not answer

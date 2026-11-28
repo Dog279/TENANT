@@ -66,6 +66,57 @@ func TestVersionOf(t *testing.T) {
 	}
 }
 
+// Newest is the highest version among a repository's releases, whatever
+// order GitHub lists them in: a release beats its own candidates, and drafts
+// and tags that are no version are passed over.
+func TestNewest(t *testing.T) {
+	lists := map[string]string{
+		// A maintenance release made last, a draft of something higher, a tag
+		// that is not a version.
+		"/repos/o/rc/releases": `[{"tag_name":"v0.2.1","assets":[]},` +
+			`{"tag_name":"v0.4.0","draft":true,"assets":[]},{"tag_name":"nightly","assets":[]},` +
+			`{"tag_name":"v0.3.0-rc.2","prerelease":true,"assets":[]},` +
+			`{"tag_name":"v0.3.0-rc.10","prerelease":true,"assets":[{"name":"checksums.txt","url":"https://api/assets/7"}]},` +
+			`{"tag_name":"v0.2.0","assets":[]}]`,
+		"/repos/o/full/releases":  `[{"tag_name":"v0.3.0-rc.3","prerelease":true,"assets":[]},{"tag_name":"v0.3.0","assets":[]},{"tag_name":"v0.2.0","assets":[]}]`,
+		"/repos/o/none/releases":  `[{"tag_name":"nightly","assets":[]},{"tag_name":"v9.0.0","draft":true,"assets":[]}]`,
+		"/repos/o/empty/releases": `[]`,
+		"/repos/o/cut/releases":   `[{"tag_name":"v0.2.0","assets":[]},{"tag_name":"v0.3`,
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, ok := lists[r.URL.Path]
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		fmt.Fprint(w, body)
+	}))
+	defer srv.Close()
+	ctx := context.Background()
+
+	rel, err := Newest(ctx, srv.Client(), srv.URL, "o/rc", "")
+	if err != nil || rel.Tag != "v0.3.0-rc.10" || rel.Assets["checksums.txt"] != "https://api/assets/7" {
+		t.Errorf("Newest = %+v, %v; want v0.3.0-rc.10 with its asset: rc.10 is after rc.2, a draft and a word are no release", rel, err)
+	}
+	if rel, err := Newest(ctx, srv.Client(), srv.URL, "o/full", ""); err != nil || rel.Tag != "v0.3.0" {
+		t.Errorf("Newest = %+v, %v; want v0.3.0: the release is after its candidates", rel, err)
+	}
+	for repo, want := range map[string]string{"o/none": "no release", "o/empty": "no release", "o/cut": "/repos/o/cut/releases", "o/missing": "no such release"} {
+		if rel, err := Newest(ctx, srv.Client(), srv.URL, repo, ""); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("Newest(%s) = %+v, %v; want an error mentioning %q", repo, rel, err, want)
+		}
+	}
+}
+
+func TestPre(t *testing.T) {
+	for v, want := range map[string]bool{"0.3.0-rc.3": true, "v0.3.0-rc.3": true, "0.3.0-dev.20261126": true, "0.3.0-rc.3+esxi": true,
+		"0.3.0": false, "v0.3.0": false, "0.3.0+esxi": false, "0.3.0+build-7": false, "": false, "nightly": false, "nightly-2": false} {
+		if got := Pre(v); got != want {
+			t.Errorf("Pre(%q) = %v, want %v", v, got, want)
+		}
+	}
+}
+
 func TestLatestAndByTag(t *testing.T) {
 	var seen http.Header
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

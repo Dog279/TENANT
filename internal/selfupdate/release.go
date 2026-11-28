@@ -34,7 +34,7 @@ type Release struct {
 const defaultAPIBase = "https://api.github.com"
 
 // Latest resolves repo's latest release. GitHub's "latest" skips prereleases
-// and drafts, so a release candidate is reached only through ByTag.
+// and drafts, so a release candidate is reached through ByTag or Newest.
 func Latest(ctx context.Context, client *http.Client, apiBase, repo, token string) (Release, error) {
 	return getRelease(ctx, client, apiBase, "/repos/"+repo+"/releases/latest", token)
 }
@@ -44,46 +44,101 @@ func ByTag(ctx context.Context, client *http.Client, apiBase, repo, tag, token s
 	return getRelease(ctx, client, apiBase, "/repos/"+repo+"/releases/tags/"+tag, token)
 }
 
+// Newest resolves the release with the highest version (Compare) among
+// repo's releases, prereleases included: what a computer that itself runs a
+// prerelease updates to. A release sorts above its own candidates, so the
+// last candidate's next version is the release. Drafts, and tags that are not
+// versions, are passed over.
+func Newest(ctx context.Context, client *http.Client, apiBase, repo, token string) (Release, error) {
+	// ponytail: one page, GitHub's 30 most recently made. The highest version
+	// is among them unless 30 releases were made after it; page through when a
+	// repository can do that.
+	path := "/repos/" + repo + "/releases"
+	var docs []releaseDoc
+	if err := getJSON(ctx, client, apiBase, path, token, &docs); err != nil {
+		return Release{}, err
+	}
+	best := -1
+	for i, d := range docs {
+		if _, ok := Compare(d.Tag, d.Tag); d.Draft || !ok {
+			continue
+		}
+		if best < 0 {
+			best = i
+		} else if c, _ := Compare(d.Tag, docs[best].Tag); c > 0 {
+			best = i
+		}
+	}
+	if best < 0 {
+		return Release{}, fmt.Errorf("github: %s: no release with a version for a tag", path)
+	}
+	return docs[best].release(), nil
+}
+
+// Pre reports whether v is a prerelease ("1.2.0-rc.1"): a version with a
+// part after "-". Build metadata after "+" does not make one.
+func Pre(v string) bool {
+	_, pre, ok := numbers(v)
+	return ok && pre != ""
+}
+
+// releaseDoc is a release as the GitHub API writes it.
+type releaseDoc struct {
+	Tag    string `json:"tag_name"`
+	Draft  bool   `json:"draft"`
+	Assets []struct {
+		Name string `json:"name"`
+		URL  string `json:"url"`
+	} `json:"assets"`
+}
+
+func (d releaseDoc) release() Release {
+	r := Release{Tag: d.Tag, Assets: make(map[string]string, len(d.Assets))}
+	for _, a := range d.Assets {
+		r.Assets[a.Name] = a.URL
+	}
+	return r
+}
+
 func getRelease(ctx context.Context, client *http.Client, apiBase, path, token string) (Release, error) {
+	var doc releaseDoc
+	if err := getJSON(ctx, client, apiBase, path, token, &doc); err != nil {
+		return Release{}, err
+	}
+	return doc.release(), nil
+}
+
+// getJSON reads the API's answer to GET path into v.
+func getJSON(ctx context.Context, client *http.Client, apiBase, path, token string, v any) error {
 	if apiBase == "" {
 		apiBase = defaultAPIBase
 	}
 	resp, err := get(ctx, client, apiBase+path, token, "application/vnd.github+json")
 	if err != nil {
-		return Release{}, err
+		return err
 	}
 	defer resp.Body.Close()
 	limited := resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests
 	switch {
 	case resp.StatusCode == http.StatusNotFound:
 		// A private repository answers 404, not 401, to a request without a token.
-		return Release{}, fmt.Errorf("github: %s: no such release (a private repository needs a token)", path)
+		return fmt.Errorf("github: %s: no such release (a private repository needs a token)", path)
 	case limited && resp.Header.Get("X-RateLimit-Remaining") == "0":
 		when := "soon"
 		if n, err := strconv.ParseInt(resp.Header.Get("X-RateLimit-Reset"), 10, 64); err == nil {
 			when = "in " + time.Until(time.Unix(n, 0)).Round(time.Minute).String()
 		}
-		return Release{}, fmt.Errorf("github: rate limit exhausted, it resets %s (a token raises the limit)", when)
+		return fmt.Errorf("github: rate limit exhausted, it resets %s (a token raises the limit)", when)
 	case resp.StatusCode != http.StatusOK:
-		return Release{}, fmt.Errorf("github: GET %s: %s", path, resp.Status)
+		return fmt.Errorf("github: GET %s: %s", path, resp.Status)
 	}
-	var body struct {
-		Tag    string `json:"tag_name"`
-		Assets []struct {
-			Name string `json:"name"`
-			URL  string `json:"url"`
-		} `json:"assets"`
+	// A release document is kilobytes, a page of them a megabyte or so; the
+	// bound keeps a wrong endpoint from being read forever. A page cut off by
+	// it does not parse, so nothing is chosen from half a list.
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(v); err != nil {
+		return fmt.Errorf("github: GET %s: %w", path, err)
 	}
-	// A release document is kilobytes; the bound keeps a wrong endpoint from
-	// being read forever.
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&body); err != nil {
-		return Release{}, fmt.Errorf("github: GET %s: %w", path, err)
-	}
-	r := Release{Tag: body.Tag, Assets: make(map[string]string, len(body.Assets))}
-	for _, a := range body.Assets {
-		r.Assets[a.Name] = a.URL
-	}
-	return r, nil
+	return nil
 }
 
 // get issues one GET with GitHub's headers; a nil client is the default one.

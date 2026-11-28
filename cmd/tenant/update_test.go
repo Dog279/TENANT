@@ -109,16 +109,20 @@ func newFakeRelease(t *testing.T, tag string, archive []byte) *fakeRelease {
 		}
 		hub, bad := f.hubVersion, f.badSums
 		f.mu.Unlock()
+		list := []map[string]string{
+			{"name": asset, "url": f.srv.URL + "/assets/" + asset},
+			{"name": "checksums.txt", "url": f.srv.URL + "/assets/checksums.txt"},
+		}
+		for name := range f.assets {
+			list = append(list, map[string]string{"name": name, "url": f.srv.URL + "/assets/" + name})
+		}
 		switch {
 		case r.URL.Path == "/repos/o/r/releases/latest" || r.URL.Path == "/repos/o/r/releases/tags/"+tag:
-			list := []map[string]string{
-				{"name": asset, "url": f.srv.URL + "/assets/" + asset},
-				{"name": "checksums.txt", "url": f.srv.URL + "/assets/checksums.txt"},
-			}
-			for name := range f.assets {
-				list = append(list, map[string]string{"name": name, "url": f.srv.URL + "/assets/" + name})
-			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"tag_name": tag, "assets": list})
+		case r.URL.Path == "/repos/o/r/releases":
+			// Every release, as a computer on a release candidate asks: an older
+			// one first, then this one.
+			_ = json.NewEncoder(w).Encode([]map[string]any{{"tag_name": "v0.1.0", "assets": []string{}}, {"tag_name": tag, "assets": list}})
 		case f.assets[strings.TrimPrefix(r.URL.Path, "/assets/")] != nil:
 			_, _ = w.Write(f.assets[strings.TrimPrefix(r.URL.Path, "/assets/")])
 		case r.URL.Path == "/assets/checksums.txt" || r.URL.Path == "/assets/"+asset:
@@ -263,6 +267,22 @@ func TestUpdateFlow(t *testing.T) {
 		{name: "--version pins a tag", running: "1.0.0", opts: updateOpts{check: true, version: "v9.9.9"}, code: 10, path: "/repos/o/r/releases/tags/v9.9.9"},
 		{name: "GITHUB_TOKEN is the bearer", running: "1.0.0", opts: updateOpts{check: true},
 			prep: func(t *testing.T, _ *fakeRelease) { t.Setenv("GITHUB_TOKEN", "tok") }, code: 10, auth: "Bearer tok"},
+		// What an update with no version aims at follows what runs.
+		{name: "a release asks for the latest release", running: "1.0.0", opts: updateOpts{check: true}, code: 10, path: "/repos/o/r/releases/latest"},
+		{name: "a release candidate takes the newest version of all", running: "9.9.9-rc.1", hub: "9.9.9", opts: updateOpts{yes: true},
+			out: "updated 9.9.9-rc.1 -> 9.9.9", swapped: true, prev: true, backup: true, restarts: []bool{false}, path: "/repos/o/r/releases"},
+		// And it never goes backwards unless that is asked for.
+		{name: "a newer release than the latest stays", running: "10.0.0", hub: "9.9.9", opts: updateOpts{yes: true},
+			out: "up to date (10.0.0; the newest release for it is v9.9.9, which is not a later version)"},
+		{name: "a newer candidate than every release stays", running: "10.0.0-rc.1", hub: "9.9.9", opts: updateOpts{yes: true},
+			out: "up to date (10.0.0-rc.1; the newest release for it is v9.9.9, which is not a later version)", path: "/repos/o/r/releases"},
+		{name: "--check: nothing older is available", running: "10.0.0", opts: updateOpts{check: true}, out: "up to date (10.0.0; the newest release for it is v9.9.9"},
+		{name: "a build of one's own of the newest version stays", running: "9.9.9+own", hub: "9.9.9", opts: updateOpts{yes: true},
+			out: "up to date (9.9.9+own; the newest release for it is v9.9.9"},
+		{name: "an older version by name", running: "10.0.0", hub: "9.9.9", opts: updateOpts{yes: true, version: "v9.9.9"},
+			out: "updated 10.0.0 -> 9.9.9", swapped: true, prev: true, backup: true, restarts: []bool{false}},
+		{name: "an older version with --force", running: "10.0.0", hub: "9.9.9", opts: updateOpts{yes: true, force: true},
+			out: "updated 10.0.0 -> 9.9.9", swapped: true, prev: true, backup: true, restarts: []bool{false}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			releaseBuild(t, tc.running)
@@ -427,6 +447,34 @@ func TestServeUpdateCheck(t *testing.T) {
 	updateCheck(ctx, nil, gone.Client(), gone.URL, &announced)
 	if n := available(); n != 1 {
 		t.Errorf("a connection error: %d events, want still 1", n)
+	}
+
+	// An older release is not news: this computer is ahead of the latest.
+	version.Version, announced = "10.0.0", ""
+	updateCheck(ctx, nil, f.srv.Client(), f.srv.URL, &announced)
+	if n := available(); n != 1 || announced != "" {
+		t.Errorf("ahead of the latest release: %d events, announced %q; want still 1 and nothing", n, announced)
+	}
+	// A release candidate looks at every release, and hears of its release.
+	version.Version = "9.9.9-rc.1"
+	updateCheck(ctx, nil, f.srv.Client(), f.srv.URL, &announced)
+	if n := available(); n != 2 || announced != "v9.9.9" || f.paths[len(f.paths)-1] != "/repos/o/r/releases" {
+		t.Errorf("on a release candidate: %d events, announced %q, asked %s; want 2, v9.9.9, the list", n, announced, f.paths[len(f.paths)-1])
+	}
+}
+
+// newerThanRunning is the order every update with no version goes by.
+func TestNewerThanRunning(t *testing.T) {
+	releaseBuild(t, "0.3.0-rc.3")
+	for tag, want := range map[string]bool{"v0.2.0": false, "v0.3.0-rc.2": false, "v0.3.0-rc.3": false, "v0.3.0-rc.4": true, "v0.3.0-rc.10": true,
+		"v0.3.0": true, "v0.3.1-rc.1": true, "nightly": true} {
+		if got := newerThanRunning(tag); got != want {
+			t.Errorf("running 0.3.0-rc.3, release %s: newer = %v, want %v", tag, got, want)
+		}
+	}
+	version.Version = "0.3.0-rc.3+own"
+	if newerThanRunning("v0.3.0-rc.3") || !newerThanRunning("v0.3.0") {
+		t.Error("a build of one's own of rc.3: rc.3 is not newer, and the release is")
 	}
 }
 
