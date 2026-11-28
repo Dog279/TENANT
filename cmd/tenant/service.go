@@ -161,7 +161,7 @@ func serviceWorksWithoutConfig(verb string) bool { return verb == "uninstall" ||
 
 // newServiceSpec is the unit for this binary and this command's dirs.
 func newServiceSpec(c *commonFlags, system bool) (serviceSpec, error) {
-	exe, err := os.Executable()
+	exe, err := selfExe()
 	if err != nil {
 		return serviceSpec{}, err
 	}
@@ -169,6 +169,32 @@ func newServiceSpec(c *commonFlags, system bool) (serviceSpec, error) {
 		return serviceSpec{}, err
 	}
 	return specFor(runtime.GOOS, exe, c.cfgDir, c.dataDir, system)
+}
+
+// selfExe is os.Executable, with a fallback for a system that cannot answer
+// it: on Linux the answer is read from /proc/self/exe, and VMware ESXi (which
+// runs static Linux binaries) has no /proc. There the path this process was
+// started with is used: as given when it names a file, else found on PATH.
+// selfExeVia is its testable half.
+func selfExe() (string, error) { return selfExeVia(os.Executable, os.Args[0]) }
+
+func selfExeVia(osExe func() (string, error), arg0 string) (string, error) {
+	exe, err := osExe()
+	if err == nil {
+		return exe, nil
+	}
+	p := arg0
+	if !strings.ContainsRune(p, filepath.Separator) {
+		if p, _ = exec.LookPath(arg0); p == "" {
+			return "", err
+		}
+	}
+	if p, absErr := filepath.Abs(p); absErr == nil {
+		if st, statErr := os.Stat(p); statErr == nil && st.Mode().IsRegular() {
+			return p, nil
+		}
+	}
+	return "", err
 }
 
 // resolveExe is the binary the unit will run: symlinks resolved, so the

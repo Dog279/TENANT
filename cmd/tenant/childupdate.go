@@ -41,7 +41,8 @@ package main
 //     Linux and macOS the process execs the new binary in place, same
 //     process, same unit; on Windows, which has no exec, the process stays as
 //     a keeper of the new one (childKeep), passing a stop on to it and
-//     starting it again when it asks.
+//     starting it again when it asks. So does a process on a system whose
+//     exec answers "function not implemented" (VMware ESXi).
 //  5. The new child reads StepCommit. Its first hello to the master marks the
 //     update done. If the deadline passes first, it puts the old binary back
 //     itself and restarts into it: rolled back.
@@ -573,6 +574,11 @@ func startChildProc(exe, dir string, mode string) (*childProc, error) {
 	cmd := childCommand(ctx, exe, "child", "run", "--dir", dir, mode)
 	said := &tailBuffer{}
 	cmd.Stderr = said
+	if mode == "--kept" && runtime.GOOS != "windows" {
+		// A kept child off Windows writes its log where this process does (a
+		// file an operator redirected it to): the log goes on after an update.
+		cmd.Stderr = os.Stderr
+	}
 	var in io.WriteCloser
 	var err error
 	procprotect.Child(cmd)
@@ -634,6 +640,43 @@ func (p *childProc) code() int {
 		return exit.ExitCode()
 	}
 	return -1
+}
+
+// childKeep runs the child at exe as `child run --kept` until ctx ends,
+// which it passes on by closing the child's standard input. A child that
+// exits with childRestartCode is started again, from whatever binary is at
+// exe by then: after its own update, or after it put the old one back. Any
+// other end is this process's end, with the same code. The keeper holds
+// nothing of the child's (no link, no audit log, no tools). On Windows it is
+// in this process's job, so the child dies with it however it ends; on a
+// system with no exec (childReplace) the child ends when its standard input
+// closes, which this process's end does.
+func childKeep(ctx context.Context, exe, dir string, log *slog.Logger) error {
+	for first := true; ; first = false {
+		p, err := startChildProc(exe, dir, "--kept")
+		if err != nil && first {
+			return fmt.Errorf("%w: %v", errNotReplaced, err)
+		}
+		if err != nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			p.stop()
+			return nil
+		case <-p.done:
+		}
+		p.stop()
+		switch p.code() {
+		case 0: // stopped by itself: revoked
+			return nil
+		case childRestartCode:
+		default:
+			log.Warn("fleet child: the child this process kept has ended", "how", p.result())
+			return exitError{code: max(1, p.code()), msg: "the fleet child ended: " + p.result()}
+		}
+		log.Info("fleet child: starting the child again, as it asked")
+	}
 }
 
 // childSwap is selfupdate.Swap, with room made for it: on Windows the

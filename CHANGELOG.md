@@ -51,6 +51,14 @@ Releases page.
   A fleet machine's update then ended "rolled back: the new version could not be put in place
   ... being used by another process", and `tenant update` and a rollback could stop the same
   way. The rename is now tried again for up to about 5 seconds before it is reported.
+- **Fixed: two stops on a system that runs Linux programs without all of Linux (VMware ESXi).**
+  With no `/proc`, `tenant child install`, `child run` and `tenant update` ended with "readlink
+  /proc/self/exe": Tenant now takes the path it was started with when the system cannot say
+  where its program is. And a machine's update was rolled back at its last step with "exec ...:
+  function not implemented", because a running program cannot be replaced in place there. Where
+  the system answers so, the child now restarts as it does on Windows: the old process stays as
+  a keeper of the new one. This does not make such a system a supported one: no release is
+  built or tested for it, and a released binary still cannot use the network there.
 - **Changed: a fleet child is always the machine's own service (TEN-558).** `tenant child install` now
   installs what `--system` did: a service that runs as root or SYSTEM from boot, with the child's
   files in the machine's own location. It needs an elevated terminal (a root shell or sudo, a

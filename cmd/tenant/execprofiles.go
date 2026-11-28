@@ -1335,7 +1335,7 @@ func loadExecProfilesFromSettings(cfgDir, dataDir, agentID string) (int, []strin
 // the sandbox deny set so a confined command can't read or tamper with Tenant's
 // own binary.
 func exePath() string {
-	exe, err := os.Executable()
+	exe, err := selfExe()
 	if err != nil {
 		return ""
 	}
@@ -1346,7 +1346,7 @@ func exePath() string {
 // resolved. The cron exec approver refuses writes into it (planting a library
 // beside the binary is a hijack vector), which is narrower than denying reads.
 func exeDir() string {
-	exe, err := os.Executable()
+	exe, err := selfExe()
 	if err != nil {
 		return ""
 	}

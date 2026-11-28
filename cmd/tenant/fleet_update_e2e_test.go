@@ -636,7 +636,14 @@ func TestFleetUpdateRealProcesses(t *testing.T) {
 		}
 		alpha.proc.kill()
 		alpha.run() // the unit starts it again
-		f.rolledBackTo(t, "3.0.0", "interrupted during the trial run")
+		why := "interrupted during the trial run"
+		if os.Getenv("TENANT_TEST_NO_EXEC") != "" {
+			// Off Windows, with no exec, the process killed is the keeper: the
+			// child it kept is stopped by that (its standard input closes), not
+			// killed, and says so itself.
+			why = "the child was stopped during the trial run"
+		}
+		f.rolledBackTo(t, "3.0.0", why)
 		cli.ended("the command line hears of the rollback")
 		if !strings.Contains(cli.out.String(), "alpha: rolled back to \"3.0.0\"") {
 			t.Errorf("the command line's account:\n%s", cli.said())
