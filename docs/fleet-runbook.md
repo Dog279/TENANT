@@ -688,7 +688,9 @@ drops its link and its background commands, and runs the new binary as `child ru
 when that reaches the master (`child-update.json` step `proven`) it stops it, swaps the
 binaries (the old one stays as `tenant.prev`), and restarts into the new one: `exec` in place
 on Linux and macOS; on Windows the old process stays as a keeper of the new one, so the
-service manager and the logon task see no change. The new version marks the update done at its
+service manager and the logon task see no change. A system whose `exec` answers "function not
+implemented" gets the keeper too: the process that was started stays, runs the new version as
+a process of its own, and passes a stop on to it. The new version marks the update done at its
 first hello; if it does not reach the master by the deadline in `child-update.json` it puts
 the old binary back itself. A trial that exits or does not reach the master within a minute is
 deleted, and the machine reconnects on the old version. `tenant child status` shows the last
