@@ -63,7 +63,7 @@ func auditProcessProtection(c *commonFlags) processProtectionAudit {
 	if signsBinaries {
 		a.SourceBuild = devBuild()
 		sig := codeSignature{Kind: "its signature could not be read: this binary's path is unknown"}
-		if exe, err := os.Executable(); err == nil {
+		if exe, err := selfExe(); err == nil {
 			if exe, err = resolveExe(exe); err == nil {
 				sig = readSignature(context.Background(), exe)
 			}
@@ -194,7 +194,7 @@ func putBackBeforeAsking(r *checkResult, own procprotect.Report) {
 			continue
 		}
 		name := "this program"
-		if exe, err := os.Executable(); err == nil {
+		if exe, err := selfExe(); err == nil {
 			name = filepath.Base(exe)
 		}
 		r.Status = statusWarn

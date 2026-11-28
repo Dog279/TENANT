@@ -674,7 +674,7 @@ func cmdMCPSelftest(ctx context.Context, args []string) error {
 	if err := c.resolve(); err != nil {
 		return err
 	}
-	self, err := os.Executable()
+	self, err := selfExe()
 	if err != nil {
 		return fmt.Errorf("locate self: %w", err)
 	}

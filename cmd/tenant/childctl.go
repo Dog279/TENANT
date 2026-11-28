@@ -259,7 +259,7 @@ func childInstall(ctx context.Context, in io.Reader, out io.Writer, dir string, 
 				"`tenant child uninstall` removes it; then enroll again from here. Installed beside it, this machine would be two machines to its master"}
 		}
 	}
-	exe, err := os.Executable()
+	exe, err := selfExe()
 	if err == nil {
 		exe, err = resolveExe(exe)
 	}
@@ -647,7 +647,7 @@ func childRun(ctx context.Context, dir string, log *slog.Logger, o childRunOpts)
 	if !exists(fleet.ChildPath(dir)) {
 		return fmt.Errorf("no child is enrolled in %s (tenant child install)", dir)
 	}
-	exe, err := os.Executable()
+	exe, err := selfExe()
 	if err == nil {
 		exe, err = resolveExe(exe)
 	}

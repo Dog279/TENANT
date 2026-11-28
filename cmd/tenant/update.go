@@ -94,7 +94,7 @@ func cmdUpdate(ctx context.Context, args []string) error {
 	if err := c.resolve(); err != nil { // loads c.lc: the dashboard address and token
 		return err
 	}
-	exe, err := os.Executable()
+	exe, err := selfExe()
 	if err != nil {
 		return err
 	}
