@@ -160,6 +160,16 @@ var (
 		}
 		return nil
 	}
+	// childHasCosign: is there a cosign on this machine to check a release's
+	// signature with? Tests replace it.
+	childHasCosign = selfupdate.HaveCosign
+	// childFetchChecksums fetches the checksums that repo itself publishes
+	// for its release of version, over HTTPS (selfupdate.PublishedChecksums):
+	// what a machine that can check no signature holds its master's archive
+	// against. Tests replace it.
+	childFetchChecksums = func(ctx context.Context, repo, version string) ([]byte, error) {
+		return selfupdate.PublishedChecksums(ctx, nil, "", repo, "v"+version)
+	}
 )
 
 // errNoReleaseIdentity: this build names no release, so the default rule
@@ -176,14 +186,17 @@ func childReason(err error) error {
 }
 
 // verifyRelease is the default rule (decisions A71, TEN-542), on this
-// machine and with no network: the archive named is this machine's for the
-// version named; the checksums are signed, either with the project key this
-// binary carries when the master sent a project signature (and then that
-// signature alone decides), or else by the release workflow of the
-// repository this binary was built from (cosign); and the verified
-// checksums list the archive with the SHA-256 the master sent. The archive
-// itself is then checked against that hash when it is whole. It says which
-// signature verified (fleet.VerifiedProjectKey or fleet.VerifiedCosign).
+// machine: the archive named is this machine's for the version named; the
+// checksums are signed, either with the project key this binary carries when
+// the master sent a project signature (and then that signature alone
+// decides), or else by the release workflow of the repository this binary
+// was built from (cosign); and the verified checksums list the archive with
+// the SHA-256 the master sent. The archive itself is then checked against
+// that hash when it is whole. A machine that can check neither signature (no
+// key in its binary, no cosign: a machine as the install script leaves it)
+// asks the repository itself instead (verifyPublished), which is the one
+// step here that needs the network. It says which check it was
+// (fleet.VerifiedProjectKey, fleet.VerifiedCosign, fleet.VerifiedPublished).
 func (u *childUpdater) verifyRelease(ctx context.Context, p fleet.Update, dir string) (string, error) {
 	repo := childReleaseRepo()
 	keys, err := selfupdate.ParseKeys(version.ReleaseKeys)
@@ -207,6 +220,10 @@ func (u *childUpdater) verifyRelease(ctx context.Context, p fleet.Update, dir st
 			return "", err
 		}
 		return fleet.VerifiedProjectKey, nil
+	case len(keys) == 0 && !childHasCosign():
+		// A build that names no release and carries no key was refused above,
+		// so there is a repository to ask.
+		return verifyPublished(ctx, p, repo)
 	case len(p.Bundle) == 0 && len(keys) > 0:
 		return "", errors.New("the master sent neither a project signature nor a signature bundle with the release, and this machine takes only an update whose release signature it verified " +
 			"(`tenant child updates master` on this machine trusts the master's hash instead)")
@@ -240,6 +257,39 @@ func (u *childUpdater) verifyRelease(ctx context.Context, p fleet.Update, dir st
 		return "", err
 	}
 	return fleet.VerifiedCosign, nil
+}
+
+// verifyPublished is the default rule on a machine that can check no
+// signature: its Tenant carries no project key and it has no cosign. It asks
+// the repository its own Tenant was built from, over HTTPS, for the checksums
+// of the release named, and the archive is taken only if they list it with
+// the SHA-256 the master sent. The proof is the repository's own word,
+// fetched by this machine, never the master's: a master cannot have an
+// archive installed here that is not that release's. It is what `tenant
+// update` checks on a computer with no cosign. What it does not withstand,
+// and a signature does: someone who can answer for the repository's host to
+// this machine as well as for its master. A machine with a key or with cosign
+// never comes here, so that neither can be talked down to this.
+func verifyPublished(ctx context.Context, p fleet.Update, repo string) (string, error) {
+	// Both go into an address. The repository is this binary's own; the
+	// version is the master's word, and is held to a version's form.
+	if !repoShape.MatchString(repo) || strings.Contains(repo, "..") || !releaseShape.MatchString(p.Version) {
+		return "", fmt.Errorf("this machine can check no signature, and cannot ask for a release's checksums either: %s is not a release's version, or %s not a repository", fleetQuote(p.Version), fleetQuote(repo))
+	}
+	fctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	sums, err := childFetchChecksums(fctx, repo, p.Version)
+	if err != nil {
+		return "", fmt.Errorf("this machine can check no signature (it has no cosign, and its Tenant carries no project key), so it asked %s itself for release %s's checksums, and did not get them: %v. "+
+			"To update it: on the machine, `tenant update --version v%s`, then restart its child; or `tenant child updates master` there, and it takes its master's word", repo, p.Version, err, p.Version)
+	}
+	switch got, ok := selfupdate.ParseChecksums(bytes.NewReader(sums))[p.Asset]; {
+	case !ok:
+		return "", fmt.Errorf("release %s of %s, as this machine fetched its checksums, lists no %s", p.Version, repo, p.Asset)
+	case got != p.SHA256:
+		return "", fmt.Errorf("the archive is not the one release %s of %s lists: this machine fetched that release's checksums itself, and they give another SHA-256 for %s than the master named", p.Version, repo, p.Asset)
+	}
+	return fleet.VerifiedPublished, nil
 }
 
 // checksumsList checks that a release's verified checksums list the archive

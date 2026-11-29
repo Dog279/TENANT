@@ -69,14 +69,22 @@ func fakeCosign(_ context.Context, args ...string) error {
 }
 
 // releaseChild is a child's updater on the default rule, with a binary built
-// from testReleaseRepo and the fake cosign.
+// from testReleaseRepo and the fake cosign. A machine with cosign never asks
+// the repository for a release's checksums: here that fails the test.
 func releaseChild(t *testing.T) (*childUpdater, string) {
 	t.Helper()
 	u, dir := childUpdaterRig(t)
 	rigChild(t, dir, "")
-	prevRepo, prevCosign := childReleaseRepo, childCosign
+	prevRepo, prevCosign, prevHas, prevFetch := childReleaseRepo, childCosign, childHasCosign, childFetchChecksums
 	childReleaseRepo, childCosign = func() string { return testReleaseRepo }, fakeCosign
-	t.Cleanup(func() { childReleaseRepo, childCosign = prevRepo, prevCosign })
+	childHasCosign = func() bool { return true }
+	childFetchChecksums = func(_ context.Context, repo, v string) ([]byte, error) {
+		t.Errorf("the repository %s was asked for release %s's checksums by a machine that can check a signature", repo, v)
+		return nil, errors.New("not asked for")
+	}
+	t.Cleanup(func() {
+		childReleaseRepo, childCosign, childHasCosign, childFetchChecksums = prevRepo, prevCosign, prevHas, prevFetch
+	})
 	return u, dir
 }
 
@@ -165,7 +173,9 @@ func TestChildReleaseRuleRefusals(t *testing.T) {
 		}
 	})
 
-	t.Run("no cosign on the machine", func(t *testing.T) {
+	// cosign was there when the machine looked and cannot be run: refused,
+	// and not a reason to ask the repository instead.
+	t.Run("a cosign that cannot be run", func(t *testing.T) {
 		u, dir := releaseChild(t)
 		childCosign = func(context.Context, ...string) error { return errors.New("cosign is not installed on this machine") }
 		if _, err := u.piece(ctx, opening("3.0.0", genuine, asset, sums, bundle)); err == nil || !strings.Contains(err.Error(), "cosign is not installed") {
@@ -242,9 +252,9 @@ func TestChildReleaseRuleStagesAGenuineRelease(t *testing.T) {
 // updates`, which needs the child stopped, records the change in the audit
 // log, and is what status shows. Rehome keeps it.
 func TestChildUpdatesSetting(t *testing.T) {
-	prevRepo := childReleaseRepo
-	childReleaseRepo = func() string { return testReleaseRepo }
-	t.Cleanup(func() { childReleaseRepo = prevRepo })
+	prevRepo, prevHas := childReleaseRepo, childHasCosign
+	childReleaseRepo, childHasCosign = func() string { return testReleaseRepo }, func() bool { return true } // a machine with cosign, for the words of its status
+	t.Cleanup(func() { childReleaseRepo, childHasCosign = prevRepo, prevHas })
 	m := newFleetMaster(t)
 	dir, digits, said := enrollChild(t, m, "box", childInstallOpts{updates: "master"})
 	if !strings.Contains(said, "updates:  master") {

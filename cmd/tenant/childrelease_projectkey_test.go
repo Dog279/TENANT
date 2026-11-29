@@ -134,8 +134,9 @@ func TestChildProjectKeyRefusals(t *testing.T) {
 // Status says what the default rule verifies with on this build.
 func TestUpdatesLineProjectKey(t *testing.T) {
 	_, pub := projectKey(1)
-	prev := childReleaseRepo
-	t.Cleanup(func() { childReleaseRepo = prev })
+	prev, prevHas := childReleaseRepo, childHasCosign
+	t.Cleanup(func() { childReleaseRepo, childHasCosign = prev, prevHas })
+	childHasCosign = func() bool { return true }
 	for _, tc := range []struct{ keys, repo, want string }{
 		{"", "acme/tenant", "signature verifies here as acme/tenant's release"},
 		{pub, "acme/tenant", "with the project key this Tenant carries or as acme/tenant's release"},
@@ -157,6 +158,7 @@ func TestRuleWordsSayWhichCheck(t *testing.T) {
 	for verified, want := range map[string]string{
 		fleet.VerifiedProjectKey: "with the project key its own Tenant carries",
 		fleet.VerifiedCosign:     "the release workflow's signature",
+		fleet.VerifiedPublished:  "fetched the release's checksums itself",
 		"":                       "against the release its own Tenant was built from",
 		"\x1b[2Jpwned":           "against the release its own Tenant was built from",
 	} {
