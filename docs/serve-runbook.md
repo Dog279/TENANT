@@ -214,7 +214,8 @@ Everything the hub does is in the log book either way (`tenant logs`, the dashbo
 
 ## Upgrade and roll back
 
-`tenant update` moves an install to the latest release with a way back (TEN-500). It downloads the
+`tenant update` moves an install to the newest release for what it runs, with a way back (TEN-500).
+It downloads the
 release archive for this OS and architecture, verifies its SHA-256 (and its signature when `cosign`
 is on PATH), on macOS signs the new binary with the hardened runtime, runs the new binary's
 `version --protection` before touching anything, asks, then:
@@ -232,10 +233,22 @@ build carries no key and updates as described here. SECURITY.md, "Release signat
    goes back and the service is restarted again.
 
 ```
-tenant update --check                 # one line, running vs latest; exit 10 when an update exists
+tenant update --check                 # one line, running vs the newest release; exit 10 when an update exists
 tenant update [--version vX.Y.Z] [--yes] [--now] [--force]
 tenant update --rollback              # put tenant.prev back; prints the data-restore command
 ```
+
+**Which release.** With no `--version` the update follows what runs:
+
+- On a release it is the latest release. Release candidates are not offered.
+- On a release candidate it is the newest version there is, candidates included. One candidate
+  updates to the next and the last one to the release, and from then on the install is back on
+  releases.
+- To start taking candidates, install one by name: `tenant update --version v0.3.0-rc.3`.
+  Nothing else sets it.
+- It never goes to an older version. An older one is installed only when it is named with
+  `--version`, or forced. When the newest release is older than what runs, `tenant update`,
+  `--check`, the daily check and `tenant doctor` say "up to date".
 
 **It runs while Tenant runs.** The backup is taken beside a running serve: the stores are
 snapshotted, and the empty lock files a running Tenant holds are left out (on Windows they cannot

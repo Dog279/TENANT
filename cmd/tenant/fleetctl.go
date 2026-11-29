@@ -699,7 +699,8 @@ func fleetUsage() error {
                           machine, with the sign-in key again (off by default)
   update <name> | --all | --group <group> [--version vX.Y.Z] [--allow-older] [--arch amd64|arm64]
                           send a machine a newer Tenant over its link, through the running
-                          Tenant that holds the fleet; the machine rolls back if it fails
+                          Tenant that holds the fleet; the machine rolls back if it fails.
+                          With no --version it is the release this Tenant runs
   recover <name> [--was ID]
                           read a machine's memory made under another fleet key (a master rebuilt
                           from nothing): give the recovery identity at the terminal or on stdin`)

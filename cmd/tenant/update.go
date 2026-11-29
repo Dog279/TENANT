@@ -80,7 +80,7 @@ func cmdUpdate(ctx context.Context, args []string) error {
 	c := bindCommon(fs)
 	var o updateOpts
 	fs.BoolVar(&o.check, "check", false, "only say whether a newer release exists; exit 10 when one does")
-	fs.StringVar(&o.version, "version", "", "install this tag (vX.Y.Z) instead of the latest release")
+	fs.StringVar(&o.version, "version", "", "install this tag (vX.Y.Z) instead of the next release for what runs: the latest release, or on a release candidate the newest version there is")
 	fs.BoolVar(&o.yes, "yes", false, "don't ask before updating")
 	fs.BoolVar(&o.now, "now", false, "restart without waiting for the running turn to finish")
 	fs.BoolVar(&o.force, "force", false, "update a development build, or reinstall the running version")
@@ -129,6 +129,31 @@ func devBuild() bool {
 	return version.Version == "0.0.1" || version.Dirty == "true" || strings.Contains(version.Version, "-dev.")
 }
 
+// nextRelease is the release an update with no version aims at. It follows
+// what this computer runs. On a release that is GitHub's latest, which skips
+// prereleases. On a release candidate it is the highest version there is,
+// candidates included: one candidate updates to the next and the last one to
+// the release, and from then on this computer sees releases only. Nothing
+// sets this: installing one candidate by name (--version) is how a computer
+// gets onto them. A development build is on no line and gets the latest.
+func nextRelease(ctx context.Context, client *http.Client, apiBase, repo, token string) (selfupdate.Release, error) {
+	if selfupdate.Pre(version.Version) && !devBuild() {
+		return selfupdate.Newest(ctx, client, apiBase, repo, token)
+	}
+	return selfupdate.Latest(ctx, client, apiBase, repo, token)
+}
+
+// newerThanRunning: is the release tagged tag a later version than the one
+// that runs? Two versions that cannot be ordered count as newer when they
+// differ, as every release did before updates looked at the order.
+func newerThanRunning(tag string) bool {
+	v := selfupdate.VersionOf(tag)
+	if c, ok := selfupdate.Compare(v, version.Version); ok {
+		return c > 0
+	}
+	return v != version.Version
+}
+
 func updateMarker(dataDir string) string { return filepath.Join(dataDir, "update-state.json") }
 
 // exeName is the binary's name in a release archive (GoReleaser's flat
@@ -165,19 +190,19 @@ func runUpdate(ctx context.Context, u *updateEnv, o updateOpts) error {
 	// 1. Refuse what isn't ours.
 	if devBuild() && !o.force {
 		return exitError{2, "this is a development build (" + strings.TrimSpace(version.String()) + "), not a release, so no release is its next version. " +
-			"To replace it with a release: tenant update --force (the latest), or tenant update --force --version vX.Y.Z"}
+			"To replace it with a release: tenant update --force (the latest release), or tenant update --force --version vX.Y.Z"}
 	}
 	if u.repo == "" {
 		return exitError{2, "no release source: this build names no repository (TENANT_UPDATE_REPO=owner/name sets one)"}
 	}
-	// 2. Resolve the release. GitHub's latest skips prereleases, so an rc is
-	// reached by --version only.
+	// 2. Resolve the release: the one named, or the next one for what this
+	// computer runs (nextRelease).
 	gh := os.Getenv("GITHUB_TOKEN")
 	var rel selfupdate.Release
 	if o.version != "" {
 		rel, err = selfupdate.ByTag(ctx, u.client, u.apiBase, u.repo, o.version, gh)
 	} else {
-		rel, err = selfupdate.Latest(ctx, u.client, u.apiBase, u.repo, gh)
+		rel, err = nextRelease(ctx, u.client, u.apiBase, u.repo, gh)
 	}
 	if err != nil {
 		return err
@@ -185,6 +210,13 @@ func runUpdate(ctx context.Context, u *updateEnv, o updateOpts) error {
 	newV := selfupdate.VersionOf(rel.Tag)
 	if newV == version.Version && (o.check || !o.force) {
 		fmt.Fprintf(u.out, "up to date (%s)\n", version.Version)
+		return nil
+	}
+	// Never backwards unasked. An older version is installed when it is named
+	// (--version) or forced, not because it is the newest release there is:
+	// GitHub's latest is 0.2.0 while this computer runs 0.3.0-rc.3.
+	if o.version == "" && !o.force && !newerThanRunning(rel.Tag) {
+		fmt.Fprintf(u.out, "up to date (%s; the newest release for it is %s, which is not a later version)\n", version.Version, rel.Tag)
 		return nil
 	}
 	if o.check {
@@ -542,8 +574,8 @@ func updateCheck(ctx context.Context, lc *launchConfig, client *http.Client, api
 	if !updateCheckOn(lc) {
 		return
 	}
-	rel, err := selfupdate.Latest(ctx, client, apiBase, updateRepo(), os.Getenv("GITHUB_TOKEN"))
-	if err != nil || selfupdate.VersionOf(rel.Tag) == version.Version || rel.Tag == *announced {
+	rel, err := nextRelease(ctx, client, apiBase, updateRepo(), os.Getenv("GITHUB_TOKEN"))
+	if err != nil || !newerThanRunning(rel.Tag) || rel.Tag == *announced {
 		return
 	}
 	*announced = rel.Tag
@@ -575,11 +607,11 @@ func checkUpdate(ctx context.Context, e *doctorEnv) checkResult {
 	if devBuild() || repo == "" {
 		return checkResult{Status: statusSkip, Detail: "development build; no release to compare with"}
 	}
-	rel, err := selfupdate.Latest(ctx, e.httpc, "", repo, os.Getenv("GITHUB_TOKEN"))
+	rel, err := nextRelease(ctx, e.httpc, "", repo, os.Getenv("GITHUB_TOKEN"))
 	if err != nil {
 		return checkResult{Status: statusSkip, Detail: "offline: " + err.Error()}
 	}
-	if selfupdate.VersionOf(rel.Tag) == version.Version {
+	if !newerThanRunning(rel.Tag) {
 		return checkResult{Status: statusOK, Detail: "up to date (" + version.Version + ")"}
 	}
 	return checkResult{Status: statusOK, Detail: fmt.Sprintf("update available: %s (running %s)", rel.Tag, version.Version), Fix: "tenant update"}

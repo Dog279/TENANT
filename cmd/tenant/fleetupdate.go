@@ -42,6 +42,7 @@ import (
 
 	"tenant/internal/fleet"
 	"tenant/internal/selfupdate"
+	"tenant/internal/version"
 )
 
 var (
@@ -74,7 +75,7 @@ const (
 
 // fleetUpdateOpts is what the operator asked for.
 type fleetUpdateOpts struct {
-	version    string // vX.Y.Z; "" is the latest release
+	version    string // vX.Y.Z; "" is what aimed makes of it
 	allowOlder bool   // send a version older than the machine runs (or one that cannot be compared)
 	arch       string // amd64 | arm64, for a machine too old to say
 	// build is an archive on this computer to send in place of a release
@@ -83,6 +84,28 @@ type fleetUpdateOpts struct {
 	// processor. No release vouches for it, so only a machine set to trust
 	// its master's hash takes it.
 	build string
+}
+
+// fleetOwnTag is the release an update with no version aims at: the one this
+// master runs. Machines follow their master, as a new machine does
+// (installScripts): never GitHub's latest, which skips prereleases and can be
+// older or newer than the master. "" for a master that runs no release (a
+// development build, a build of its own with a "+..." mark): then an update
+// with no version takes the latest release, as it always did.
+func fleetOwnTag() string {
+	if devBuild() || !releaseShape.MatchString(version.Version) {
+		return ""
+	}
+	return "v" + version.Version
+}
+
+// aimed is o with the version an update with no version aims at filled in
+// (fleetOwnTag), so that what is recorded and shown names it.
+func (o fleetUpdateOpts) aimed() fleetUpdateOpts {
+	if o.version == "" && o.build == "" {
+		o.version = fleetOwnTag()
+	}
+	return o
 }
 
 // buildNamed is what the name of a build's archive has to be.
@@ -424,6 +447,7 @@ func (u *fleetUpdates) said(s *fleetUpdateState, stage, line string) {
 // Start begins updating machine, or says at once why it will not: the
 // refusals that need no network. The rest is reported in the machine's state.
 func (u *fleetUpdates) Start(mgr *fleet.Manager, machine string, o fleetUpdateOpts) error {
+	o = o.aimed()
 	if o.version != "" && !versionArg.MatchString(o.version) {
 		return fmt.Errorf("%s is not a version (vX.Y.Z)", fleetQuote(o.version))
 	}
@@ -898,7 +922,7 @@ func fleetUpdateCmd(args []string) error {
 	fs := flag.NewFlagSet("fleet update", flag.ContinueOnError)
 	all := fs.Bool("all", false, "every confirmed machine, one after the other")
 	group := fs.String("group", "", "every member of this group, one after the other")
-	ver := fs.String("version", "", "install this release (vX.Y.Z) instead of the latest")
+	ver := fs.String("version", "", "install this release (vX.Y.Z) instead of the one this Tenant runs")
 	older := fs.Bool("allow-older", false, "send a version older than the machine runs")
 	arch := fs.String("arch", "", "the machine's processor, amd64 or arm64, for a machine too old to say")
 	build := fs.String("build", "", "send this archive, a build of your own (go run ./scripts/devbuild), in place of a release")

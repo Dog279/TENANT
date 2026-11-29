@@ -504,6 +504,43 @@ func honest(p fleet.Update) fleet.UpdateAck {
 	return fleet.UpdateAck{Received: got, Applying: got == p.Size}
 }
 
+// An update with no version aims at the release the master runs, so machines
+// follow their master; where the master runs no release it is the latest
+// release, as before.
+func TestFleetUpdateWithNoVersionFollowsTheMaster(t *testing.T) {
+	releaseBuild(t, "2.0.0")
+	for v, want := range map[string]string{"2.0.0": "v2.0.0", "0.3.0-rc.3": "v0.3.0-rc.3", "0.0.1": "", "0.3.0-dev.20261126.abc1234": "", "0.3.0-rc.3+own": ""} {
+		version.Version = v
+		if got := fleetOwnTag(); got != want {
+			t.Errorf("a master on %s: an update with no version aims at %q, want %q", v, got, want)
+		}
+		if got := (fleetUpdateOpts{}).aimed().version; got != want {
+			t.Errorf("a master on %s: aimed() says %q, want %q", v, got, want)
+		}
+	}
+	version.Version = "2.0.0"
+	if o := (fleetUpdateOpts{version: "v1.5.0"}).aimed(); o.version != "v1.5.0" {
+		t.Errorf("a version asked for became %q", o.version)
+	}
+	if o := (fleetUpdateOpts{build: "/x/tenant_2.0.1_linux_x86_64.tar.gz"}).aimed(); o.version != "" {
+		t.Errorf("a build was given the version %q: a build is sent as it is", o.version)
+	}
+
+	// Against a release source that has v2.0.0 by its tag and no "latest".
+	r := newUpdateRig(t)
+	k, restart := r.kid("alpha", func(p fleet.Update, _ func(func() *fleet.UpdateReport, string)) (fleet.UpdateAck, error) {
+		return honest(p), nil
+	})
+	restart(nil, "2.0.0")
+	if st := r.result(k, fleetUpdateOpts{}); st.Stage != fleetUpdDone || st.To != "2.0.0" || !strings.Contains(strings.Join(st.Lines, "\n"), "already runs 2.0.0") {
+		t.Errorf("a master on 2.0.0, a machine on 2.0.0, no version asked: %+v; want done, nothing sent", st)
+	}
+	version.Version = "0.0.1" // a development build: the latest release, which this source does not have
+	if st := r.result(k, fleetUpdateOpts{}); st.Stage != fleetUpdFailed || !strings.Contains(strings.Join(st.Lines, "\n"), "releases/latest") {
+		t.Errorf("a development build as master, no version asked: %+v; want the latest release looked up", st)
+	}
+}
+
 func TestFleetUpdateHostileChildren(t *testing.T) {
 	if testing.Short() {
 		t.Skip("one case waits out the limit on a piece")

@@ -77,7 +77,7 @@ type FleetControl interface {
 	// laid over what it has.
 	Recopy(machine, from string) error
 	// Update starts sending the machine a newer Tenant over its link (`tenant
-	// fleet update`): version "" is the latest release; allowOlder lets one
+	// fleet update`): version "" is FleetView.OwnRelease; allowOlder lets one
 	// older than the machine runs go; arch names the machine's processor when
 	// it is too old to say. build, when it is not "", is the full path of an
 	// archive on this Tenant's computer to send in place of a release: a
@@ -148,7 +148,7 @@ type FleetControl interface {
 	// qualify is a result, not an error.
 	Bulk(op FleetBulkOp, machines []string) []FleetBulkResult
 	// StartRollout updates machines (ids, in that order) to version ("" is
-	// the latest release), how many at once limit says (1 to 8), as
+	// FleetView.OwnRelease), how many at once limit says (1 to 8), as
 	// `tenant fleet update` does for each: arch names the processor of a
 	// machine too old to say, allowOlder lets an older version go. It
 	// refuses at once, as a PlainError, a version or arch that is not one, a
@@ -229,8 +229,12 @@ type FleetView struct {
 	// kept. It is made at a terminal, never on this page.
 	NoRecovery bool
 	Holder     string // which process holds the fleet, in words
-	Here       bool   // it is this one, which knows which machines are online
-	Err        error  // why the machines can't be listed; the page says so plainly
+	// OwnRelease is the release an update with no version aims at: the one
+	// this Tenant runs ("v0.3.0-rc.3"), so machines follow their master. ""
+	// when this Tenant runs no release: then it is the latest release.
+	OwnRelease string
+	Here       bool  // it is this one, which knows which machines are online
+	Err        error // why the machines can't be listed; the page says so plainly
 	// NoFresh: what a machine confirmed now would start with can't be worked
 	// out (the fleet's rules can't be read), so no machine has a drift to show
 	// and none can be confirmed or given a fresh copy.
@@ -300,7 +304,7 @@ func (g FleetGroup) Href() string { return "/fleet/group/" + url.PathEscape(g.Na
 // at <name>", "cut short when this Tenant stopped"). The process that holds
 // the fleet saves it, and a Tenant started later shows it as it stood.
 type FleetRollout struct {
-	Version           string // as asked for; "" is the latest release
+	Version           string // what it aims at; "" is the latest release
 	Limit             int    // how many at once
 	Started, Finished string
 	Running           bool

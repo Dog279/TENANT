@@ -31,6 +31,19 @@ Releases page.
 - **A full `fleet.json` always has room for a revoke.** A new machine or code is refused 64 KiB
   short of the file's 4 MiB limit, so a change to a machine that is already there (a revoke, a
   pause) never fails for want of room.
+- **Changed: an update with no version follows what runs, and never goes backwards.**
+  - `tenant update` on a release candidate takes the newest version there is, candidates
+    included: one candidate updates to the next, and the last one to the release. Before, it
+    took GitHub's latest release, which skips candidates, so on `0.3.0-rc.3` it installed
+    `0.2.0`. On a release nothing changes: it takes the latest release. To start taking
+    candidates, install one by name (`--version`).
+  - No update goes to an older version unless it is named (`--version`) or forced. `tenant
+    update`, `--check`, the daily check and `tenant doctor` say "up to date" when the newest
+    release is older than what runs.
+  - **A fleet update with no version sends the release the master runs**, from the command
+    line and from the dashboard, whose version box shows it. Before, it sent GitHub's latest
+    release, which could be older or newer than the master. Update the master first, then its
+    machines. A master that runs a development build still sends the latest release.
 
 - **Fixed (Windows): an update could roll back because the new binary was still open for an
   instant.** Just after a new version's trial run its file can still be open in another handle
