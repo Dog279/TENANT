@@ -50,6 +50,11 @@ func TestMain(m *testing.M) {
 	// Nor a child this machine's account may really have: a test that wants
 	// one says where it is (ownChildAt, childctl_test.go).
 	childOwnDir = func() (string, error) { return filepath.Join(os.TempDir(), "tenant-tests-no-own-child"), nil }
+	// Nor a real repository, for a release's checksums: a test that wants a
+	// machine to ask says what it is answered (childrelease_published_test.go).
+	childFetchChecksums = func(context.Context, string, string) ([]byte, error) {
+		return nil, fmt.Errorf("a test asked a release's repository for its checksums, and no test reaches the network")
+	}
 	os.Exit(m.Run())
 }
 

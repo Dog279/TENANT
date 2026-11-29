@@ -813,6 +813,8 @@ func ruleWords(rule, verified string) string {
 			return "the machine verified the release's signature itself, with the project key its own Tenant carries, and takes the archive only if it hashes to what that release lists"
 		case fleet.VerifiedCosign:
 			return "the machine verified the release's signature itself, the release workflow's signature, against the release its own Tenant was built from, and takes the archive only if it hashes to what that release lists"
+		case fleet.VerifiedPublished:
+			return "the machine can check no signature (it has no cosign, and its Tenant carries no project key), so it fetched the release's checksums itself from the repository its own Tenant was built from, and takes the archive only if it hashes to what they list"
 		}
 		return "the machine verified the release's signature itself, against the release its own Tenant was built from, and takes the archive only if it hashes to what that release lists"
 	case string(fleet.UpdatesMaster):

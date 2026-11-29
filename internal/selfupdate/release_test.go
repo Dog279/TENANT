@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -105,6 +106,61 @@ func TestNewest(t *testing.T) {
 		if rel, err := Newest(ctx, srv.Client(), srv.URL, repo, ""); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("Newest(%s) = %+v, %v; want an error mentioning %q", repo, rel, err, want)
 		}
+	}
+}
+
+// PublishedChecksums asks the repository's own download address, over HTTPS
+// all the way, and reads no more than a checksums file can be.
+func TestPublishedChecksums(t *testing.T) {
+	const sums = "aa11  tenant_1.2.3_linux_x86_64.tar.gz\n"
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, "bb22  tenant_1.2.3_linux_x86_64.tar.gz\n")
+	}))
+	defer plain.Close()
+	var asked []string
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.URL.Path)
+		if r.Header.Get("Authorization") != "" {
+			t.Error("a token was sent: this is the address anyone fetches")
+		}
+		switch r.URL.Path {
+		case "/o/r/releases/download/v1.2.3/checksums.txt":
+			http.Redirect(w, r, "/storage/v1.2.3", http.StatusFound) // as GitHub does, to its storage
+		case "/storage/v1.2.3":
+			fmt.Fprint(w, sums)
+		case "/o/r/releases/download/v6.6.6/checksums.txt":
+			http.Redirect(w, r, plain.URL+"/sums", http.StatusFound) // off HTTPS
+		case "/o/r/releases/download/v7.7.7/checksums.txt":
+			_, _ = w.Write(make([]byte, MaxChecksums+1))
+		case "/o/r/releases/download/v8.8.8/checksums.txt":
+			w.WriteHeader(http.StatusBadGateway)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	ctx := context.Background()
+
+	got, err := PublishedChecksums(ctx, srv.Client(), srv.URL, "o/r", "v1.2.3")
+	if err != nil || string(got) != sums {
+		t.Fatalf("PublishedChecksums = %q, %v; want the file, through the redirect", got, err)
+	}
+	if want := []string{"/o/r/releases/download/v1.2.3/checksums.txt", "/storage/v1.2.3"}; !slices.Equal(asked, want) {
+		t.Errorf("asked %q, want %q", asked, want)
+	}
+	for tag, want := range map[string]string{
+		"v6.6.6": "not https",
+		"v7.7.7": "no checksums.txt",
+		"v8.8.8": "502",
+		"v9.9.9": "publishes no checksums.txt for a release v9.9.9",
+	} {
+		if got, err := PublishedChecksums(ctx, srv.Client(), srv.URL, "o/r", tag); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %q, %v; want an error mentioning %q", tag, got, err, want)
+		}
+	}
+	// An address that is not HTTPS is not asked at all.
+	if got, err := PublishedChecksums(ctx, plain.Client(), plain.URL, "o/r", "v1.2.3"); err == nil || !strings.Contains(err.Error(), "not an https address") {
+		t.Errorf("a plain address: %q, %v; want it refused", got, err)
 	}
 }
 

@@ -259,8 +259,8 @@ type UpdateAck struct {
 	// UpdatesMaster); an older child says none.
 	Rule string `json:"rule,omitempty"`
 	// Verified is which check a child on UpdatesRelease passed (TEN-542):
-	// VerifiedProjectKey or VerifiedCosign; an older child says none. The
-	// master reads it only as one of those two words.
+	// VerifiedProjectKey, VerifiedCosign or VerifiedPublished; an older
+	// child says none. The master reads it only as one of those words.
 	Verified string `json:"verified,omitempty"`
 }
 
@@ -268,6 +268,10 @@ type UpdateAck struct {
 const (
 	VerifiedProjectKey = "project_key" // the project key built into its binary
 	VerifiedCosign     = "cosign"      // the release workflow's Sigstore signature
+	// VerifiedPublished: no signature. The child can check none (no key in
+	// its binary, no cosign), so it fetched the release's checksums itself
+	// from the repository its binary was built from, over HTTPS.
+	VerifiedPublished = "published"
 )
 
 // What a child says of the last update it was sent (UpdateReport.State).

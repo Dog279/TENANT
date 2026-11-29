@@ -93,7 +93,7 @@ func cmdChild(ctx context.Context, args []string) error {
 	system := fs.Bool("system", false, "the machine's own child, which runs as root or SYSTEM from boot. install: what it does without this flag, which older instructions still pass")
 	ceiling := fs.String("ceiling", string(fleet.CeilingFull), "install: what this machine lets its master do: full, no-exec or read-only")
 	sandboxName := fs.String("sandbox", "host", "install: the sandbox backend this machine runs commands through")
-	updates := fs.String("updates", string(fleet.UpdatesRelease), "install: whose word an update from the master is taken on: release (its signature, verified here) or master (the hash the master names)")
+	updates := fs.String("updates", string(fleet.UpdatesRelease), "install: whose word an update from the master is taken on: release (the release, checked on this machine) or master (the hash the master names)")
 	hidden := fs.Bool("hidden", false, "run: Windows: hide the console window (the logon task passes it)")
 	// An update's own (childupdate.go): the new version's trial run, and on
 	// Windows the child an older process keeps. Both end when their standard
@@ -512,7 +512,7 @@ func parseUpdateRule(s string) (fleet.UpdateRule, error) {
 	case fleet.UpdatesMaster:
 		return fleet.UpdatesMaster, nil
 	}
-	return "", fmt.Errorf("--updates %q: it is release (the release's signature, verified on this machine) or master (the hash the master names)", s)
+	return "", fmt.Errorf("--updates %q: it is release (the release, checked on this machine: its signature, or with nothing to verify one its checksums as the repository publishes them) or master (the hash the master names)", s)
 }
 
 // updatesLine is the update rule in force, for status and install.
@@ -527,6 +527,8 @@ func updatesLine(c fleet.Child) string {
 		return "updates:  release, refused: this build's project key does not read (" + err.Error() + ")"
 	case repo != "" && len(keys) > 0:
 		return "updates:  release: an update is taken only if its signature verifies here, with the project key this Tenant carries or as " + repo + "'s release"
+	case repo != "" && !childHasCosign():
+		return "updates:  release: an update is taken only if it is " + repo + "'s release by the checksums this machine fetches from there itself (it has no cosign to verify the signature with)"
 	case repo != "":
 		return "updates:  release: an update is taken only if its signature verifies here as " + repo + "'s release"
 	case len(keys) > 0:

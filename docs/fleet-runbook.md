@@ -611,6 +611,28 @@ This needs `cosign` on the machine's PATH, a release that carries a signature bu
 release build of Tenant on the machine; a development build names no release, and refuses every
 update on the default rule (its `tenant child status` says so).
 
+**A machine with nothing to check a signature with.** A machine as the install script leaves it
+has no cosign, and its Tenant may carry no project key (below). Such a machine does not refuse.
+It asks the repository its own Tenant was built from, over HTTPS, for the checksums of the
+release named (`https://github.com/<owner>/<name>/releases/download/<tag>/checksums.txt`), and
+takes the archive only if they list it with the SHA-256 the master named. It is the check
+`tenant update` makes on a computer with no cosign. The answer is the repository's own and the
+machine fetched it, so a master, or a master's disk, that changed an archive still cannot
+install it. What this does not withstand, and a signature does, is someone who can answer for
+GitHub to that machine as well as for its master. A machine that has cosign, or whose Tenant
+carries the project key, never uses this check, so neither can be talked down to it. It is the
+one check that needs the machine to reach the network. When it cannot, the update is refused and
+the reason says what to do: update that machine by hand (`tenant update --version <tag>` on it,
+then restart its child), or set it to take its master's word (`tenant child updates master`).
+
+```
+web1: the machine can check no signature (it has no cosign, and its Tenant carries no project key), so it fetched the release's checksums itself from the repository its own Tenant was built from, and takes the archive only if it hashes to what they list
+```
+
+A machine on a Tenant from before this check (0.3.0-rc.4 and older) still refuses with "cosign
+is not installed on this machine". Update it once on the machine itself; from then on it takes
+updates over its link.
+
 **The project key (TEN-542).** A release binary of the main repository also carries the
 project's Ed25519 public key, and the main releases carry `checksums.txt.sig`, a signature over
 the checksums with that key (SECURITY.md, "Release signatures"). The master sends it with the

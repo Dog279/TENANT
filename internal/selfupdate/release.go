@@ -11,6 +11,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -73,6 +74,67 @@ func Newest(ctx context.Context, client *http.Client, apiBase, repo, token strin
 		return Release{}, fmt.Errorf("github: %s: no release with a version for a tag", path)
 	}
 	return docs[best].release(), nil
+}
+
+// DownloadBase is where a repository publishes its releases' files for
+// anyone to fetch: <base>/<owner>/<name>/releases/download/<tag>/<file>.
+const DownloadBase = "https://github.com"
+
+// PublishedChecksums fetches the checksums.txt of repo's release tag from
+// where the repository publishes it (base; "" is DownloadBase): with no token
+// and outside the API and its rate limit, so every machine of a fleet behind
+// one address can ask. It is the repository's own word on what that release's
+// archives hash to, for a computer that was handed one and can check no
+// signature. The address and every redirect are HTTPS, and no more than
+// MaxChecksums is read. repo and tag go into the address as they are: the
+// caller has checked their form.
+func PublishedChecksums(ctx context.Context, client *http.Client, base, repo, tag string) ([]byte, error) {
+	if base == "" {
+		base = DownloadBase
+	}
+	addr := strings.TrimSuffix(base, "/") + "/" + repo + "/releases/download/" + tag + "/checksums.txt"
+	if !strings.HasPrefix(addr, "https://") {
+		return nil, fmt.Errorf("fetch %s: not an https address", addr)
+	}
+	c := &http.Client{Timeout: time.Minute}
+	if client != nil {
+		cp := *client
+		c = &cp
+	}
+	// GitHub answers with a redirect to its storage. A redirect that leaves
+	// HTTPS would hand the answer to anyone on the path.
+	c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		switch {
+		case req.URL.Scheme != "https":
+			return fmt.Errorf("redirected to %s, which is not https", req.URL.Host)
+		case len(via) >= 5:
+			return errors.New("redirected too many times")
+		}
+		return nil
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, addr, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	switch {
+	case resp.StatusCode == http.StatusNotFound:
+		return nil, fmt.Errorf("%s publishes no checksums.txt for a release %s", repo, tag)
+	case resp.StatusCode != http.StatusOK:
+		return nil, fmt.Errorf("fetch %s: %s", addr, resp.Status)
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, MaxChecksums+1))
+	switch {
+	case err != nil:
+		return nil, fmt.Errorf("fetch %s: %w", addr, err)
+	case len(b) > MaxChecksums:
+		return nil, fmt.Errorf("fetch %s: more than %d bytes, which is no checksums.txt", addr, MaxChecksums)
+	}
+	return b, nil
 }
 
 // Pre reports whether v is a prerelease ("1.2.0-rc.1"): a version with a

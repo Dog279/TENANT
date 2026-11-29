@@ -105,6 +105,29 @@ func e2eUpdateSeams(spec e2eSpec) {
 	// (childrelease_test.go), since Sigstore cannot be reached from a test.
 	if repo := os.Getenv("TENANT_E2E_CHILD_RELEASE"); repo != "" {
 		childReleaseRepo, childCosign = func() string { return repo }, fakeCosign
+		childHasCosign = func() bool { return true } // a machine with cosign: it verifies signatures, and asks no repository
+	}
+	// A child as the install script leaves it: a release build that carries
+	// no project key, on a machine with no cosign. It asks the repository
+	// itself what the release's checksums are (verifyPublished), which here
+	// is the test's release source, at the address a machine asks.
+	if repo := os.Getenv("TENANT_E2E_CHILD_PLAIN"); repo != "" {
+		childReleaseRepo, childHasCosign = func() string { return repo }, func() bool { return false }
+		childFetchChecksums = func(ctx context.Context, _, v string) ([]byte, error) {
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, fleetReleaseAPI+"/published/v"+v+"/checksums.txt", nil)
+			if err != nil {
+				return nil, err
+			}
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				return nil, err
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				return nil, errors.New(resp.Status)
+			}
+			return io.ReadAll(io.LimitReader(resp.Body, selfupdate.MaxChecksums))
+		}
 	}
 	// A child whose binary carries the project key (TEN-542), stamped as a
 	// release build stamps it, and with no cosign on its machine.
@@ -223,6 +246,20 @@ func (r *e2eReleases) serve(w http.ResponseWriter, req *http.Request) {
 			assets = append(assets, map[string]string{"name": name, "url": r.srv.URL + "/dl/" + tag + "/" + name})
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"tag_name": tag, "assets": assets})
+	case strings.HasPrefix(req.URL.Path, "/published/"):
+		// What the repository publishes for anyone: a release's checksums, as
+		// a machine that checks a release itself asks for them. They are the
+		// release's own, unless the test says the master was given others.
+		tag, name, ok := strings.Cut(strings.TrimPrefix(req.URL.Path, "/published/"), "/")
+		if !ok || name != "checksums.txt" || strings.Contains(tag, "..") {
+			http.NotFound(w, req)
+			return
+		}
+		file := filepath.Join(r.dir, tag, "checksums.published")
+		if _, err := os.Stat(file); err != nil {
+			file = filepath.Join(r.dir, tag, "checksums.txt")
+		}
+		http.ServeFile(w, req, file)
 	case strings.HasPrefix(req.URL.Path, "/dl/"):
 		rest := strings.TrimPrefix(req.URL.Path, "/dl/")
 		if strings.Contains(rest, "..") {
@@ -274,6 +311,11 @@ func (r *e2eReleases) publish(tag, bin string) {
 			if err := os.WriteFile(filepath.Join(dir, "checksums.txt.sigstore.json"), fakeSign("test/tenant", []byte(sum+"  "+name+"\n")), 0o600); err != nil {
 				r.t.Fatal(err)
 			}
+		}
+	}
+	if tag == "v8.0.1" { // what the master is given is not what the repository publishes: another archive's hash
+		if err := os.WriteFile(filepath.Join(dir, "checksums.published"), []byte(strings.Repeat("ab", 32)+"  "+name+"\n"), 0o600); err != nil {
+			r.t.Fatal(err)
 		}
 	}
 	r.mu.Lock()
@@ -366,7 +408,11 @@ func (f *e2eUpdateFleet) machine(t *testing.T, name string, release bool, keys s
 	if release {
 		flags, env["TENANT_E2E_CHILD_RELEASE"] = nil, "test/tenant"
 	}
-	if keys != "" {
+	switch {
+	case keys == e2ePlain:
+		delete(env, "TENANT_E2E_CHILD_RELEASE")
+		env["TENANT_E2E_CHILD_PLAIN"], env["TENANT_E2E_RELEASE_API"] = "test/tenant", f.rel.srv.URL
+	case keys != "":
 		env["TENANT_E2E_CHILD_KEYS"] = keys
 	}
 	c := f.m.enroll(&host, name, flags...)
@@ -376,6 +422,10 @@ func (f *e2eUpdateFleet) machine(t *testing.T, name string, release bool, keys s
 	c.state("connected to the master")
 	return c
 }
+
+// e2ePlain, given to machine for its keys, makes a machine on the default
+// rule that can check no signature: no project key in its Tenant, no cosign.
+const e2ePlain = "no key and no cosign"
 
 // update runs `tenant fleet update` against the running master's dashboard.
 func (f *e2eUpdateFleet) update(args ...string) (string, int) {
@@ -841,6 +891,36 @@ func TestFleetUpdateRealProcesses(t *testing.T) {
 	// what it had. Either is the machine's own word, and the record has to
 	// agree with the version the machine runs. It is the last step: alpha
 	// ends on one of two versions.
+	// A machine as the install script leaves it: no cosign on it, no project
+	// key in its Tenant. It asks the repository itself for the release's
+	// checksums. A release comes back on the new version, though nothing
+	// signs it here at all; and when the repository lists another hash than
+	// the archive the master sends, it is refused before the archive is on
+	// the wire.
+	step("a machine with no cosign and no key checks the release against the repository itself", func(t *testing.T) {
+		epsilon := f.machine(t, "epsilon", true, e2ePlain)
+		if st, _ := epsilon.tenant("status"); !strings.Contains(st, "updates:  release") {
+			t.Fatalf("epsilon status:\n%s", st)
+		}
+		f.rel.publish("v8.0.1", e2eBuild(t, filepath.Join(builds, "8.0.1"), "8.0.1", ""))
+		out, exit := f.update("epsilon", "--version", "v8.0.1")
+		if exit == 0 || !strings.Contains(out, "the machine refused the update") || !strings.Contains(out, "they give another SHA-256") {
+			t.Errorf("an archive the repository does not list: exit %d\n%s", exit, out)
+		}
+		if parts, _ := filepath.Glob(filepath.Join(childDataDir(epsilon.dir), "update", "*")); len(parts) != 0 {
+			t.Errorf("the refused release left %v on the machine", parts)
+		}
+		f.rel.publish("v8.0.0", e2eBuild(t, filepath.Join(builds, "8.0.0"), "8.0.0", ""))
+		out, exit = f.update("epsilon", "--version", "v8.0.0")
+		if exit != 0 || !strings.Contains(out, "fetched the release's checksums itself") || !strings.Contains(out, "back on the new version 8.0.0") {
+			t.Errorf("a release to a machine with no cosign and no key: exit %d\n%s", exit, out)
+		}
+		t.Logf("the update said:\n%s", out)
+		if got := f.reported(t, epsilon.id); got != fleetQuote("8.0.0") {
+			t.Errorf("epsilon reports %s", got)
+		}
+	})
+
 	step("the master is killed while the machine applies an update, and has its word once both are back", func(t *testing.T) {
 		was := e2eMarkOf(t, f.bin)
 		f.rel.publish("v7.0.0", e2eBuild(t, filepath.Join(builds, "7.0.0"), "7.0.0", ""))

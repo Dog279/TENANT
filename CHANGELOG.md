@@ -45,6 +45,19 @@ Releases page.
     release, which could be older or newer than the master. Update the master first, then its
     machines. A master that runs a development build still sends the latest release.
 
+- **Changed: a fleet machine takes an update with nothing extra installed.** Until now a machine
+  on the default rule refused every update unless `cosign` was installed on it or its Tenant
+  carried the project key. On a machine as the install script leaves it, the dashboard's Update
+  ended in "cosign is not installed on this machine". Such a machine now asks the repository its
+  own Tenant was built from, over HTTPS, for the release's checksums, and takes the archive only
+  if they list it with the hash its master named: the check `tenant update` makes.
+  - It is still the machine's own check, never its master's word. It rests on GitHub and TLS, not
+    on a signature. A machine with cosign, or with a Tenant that carries the project key,
+    verifies the signature as before and never falls back to this.
+  - A machine that cannot reach GitHub refuses, and the reason says what to do on that machine.
+  - A machine on a Tenant from before this (0.3.0-rc.4 and older) still refuses. Update it once
+    on the machine itself (`tenant update --version <tag>`, then restart its child); after that
+    it takes updates over its link.
 - **Fixed (Windows): an update could roll back because the new binary was still open for an
   instant.** Just after a new version's trial run its file can still be open in another handle
   (the process on its way out, a virus scanner), and Windows refuses to rename a file that is.

@@ -320,6 +320,17 @@ does not verify refuses the update without trying cosign. A fork's binaries,
 and every development build, carry no key: for them nothing about updating
 changes, and `checksums.txt.sig` is not looked at.
 
+A fleet machine that can check neither signature (no cosign on it, no key in
+its binary) asks the repository its own binary was built from for the release's
+`checksums.txt`, over HTTPS, and takes the archive only if that lists it with
+the hash its master named. That is not a signature. It rests on GitHub and on
+TLS, as `tenant update` does on a computer with no cosign. It keeps a master
+from installing an archive that is not the release's; it does not keep out
+someone who can answer for GitHub to that machine as well. A machine with
+cosign, or with a binary that carries the key, verifies the signature and never
+falls back to this, so installing cosign on a machine is how to hold it to
+signatures. A machine that cannot reach GitHub refuses the update.
+
 **Making the first key (the maintainer, once).** Nothing in the repository
 creates a key, a secret or a variable.
 
