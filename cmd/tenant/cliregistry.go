@@ -93,7 +93,7 @@ func cliCommands() []*cliCommand {
 		{Names: []string{"update"}, Section: "start", Run: cmdUpdate, Flags: []string{"--check", "--version", "--yes", "--now", "--force", "--rollback"},
 			Summary: "install the newest release: verify, back up, swap the binary, restart, confirm; --check only looks",
 			Rows: []cmdreg.Row{
-				{Syntax: "update [--version vX.Y.Z] [--yes] [--now] [--force]", Desc: "download and verify the release, back up the data, swap the binary, restart the service and confirm it; the old binary comes back if the hub does not. With no --version: the latest release, or on a release candidate the newest version there is, and never an older one than runs"},
+				{Syntax: "update [--version vX.Y.Z] [--yes] [--now] [--force]", Desc: "download and verify the release, back up the data, swap the binary, restart the service and confirm it; the old binary comes back if the hub does not. With no --version: the latest release, or on a prerelease the newest version that is at least as finished (alpha, beta, rc, release), and never an older one than runs"},
 				{Syntax: "update --check", Desc: "one line, running vs the newest release for it; exit 10 when an update is available"},
 				{Syntax: "update --rollback", Desc: "put the previous binary back and print the data-restore command"},
 			}},

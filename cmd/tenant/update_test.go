@@ -120,9 +120,10 @@ func newFakeRelease(t *testing.T, tag string, archive []byte) *fakeRelease {
 		case r.URL.Path == "/repos/o/r/releases/latest" || r.URL.Path == "/repos/o/r/releases/tags/"+tag:
 			_ = json.NewEncoder(w).Encode(map[string]any{"tag_name": tag, "assets": list})
 		case r.URL.Path == "/repos/o/r/releases":
-			// Every release, as a computer on a release candidate asks: an older
-			// one first, then this one.
-			_ = json.NewEncoder(w).Encode([]map[string]any{{"tag_name": "v0.1.0", "assets": []string{}}, {"tag_name": tag, "assets": list}})
+			// Every release, as a computer on a prerelease asks: an older one
+			// first, this one, and an alpha of a later version.
+			_ = json.NewEncoder(w).Encode([]map[string]any{{"tag_name": "v0.1.0", "assets": []string{}}, {"tag_name": tag, "assets": list},
+				{"tag_name": "v99.0.0-alpha.1", "assets": []string{}}})
 		case f.assets[strings.TrimPrefix(r.URL.Path, "/assets/")] != nil:
 			_, _ = w.Write(f.assets[strings.TrimPrefix(r.URL.Path, "/assets/")])
 		case r.URL.Path == "/assets/checksums.txt" || r.URL.Path == "/assets/"+asset:
@@ -271,6 +272,17 @@ func TestUpdateFlow(t *testing.T) {
 		{name: "a release asks for the latest release", running: "1.0.0", opts: updateOpts{check: true}, code: 10, path: "/repos/o/r/releases/latest"},
 		{name: "a release candidate takes the newest version of all", running: "9.9.9-rc.1", hub: "9.9.9", opts: updateOpts{yes: true},
 			out: "updated 9.9.9-rc.1 -> 9.9.9", swapped: true, prev: true, backup: true, restarts: []bool{false}, path: "/repos/o/r/releases"},
+		// A computer is offered nothing less finished than what it runs: the
+		// alpha of a later version goes to a computer on an alpha, and to none
+		// on a beta or a candidate (the case above took 9.9.9 past it).
+		{name: "a computer on an alpha is offered a later alpha", running: "9.9.9-alpha.1", opts: updateOpts{check: true},
+			code: 10, out: "update available: 9.9.9-alpha.1 -> 99.0.0-alpha.1", path: "/repos/o/r/releases"},
+		{name: "a computer on a beta is not offered a later alpha", running: "9.9.9-beta.1", opts: updateOpts{check: true},
+			code: 10, out: "update available: 9.9.9-beta.1 -> 9.9.9", path: "/repos/o/r/releases"},
+		{name: "a computer on a candidate is not offered a later alpha", running: "9.9.9-rc.2", opts: updateOpts{check: true},
+			code: 10, out: "update available: 9.9.9-rc.2 -> 9.9.9", path: "/repos/o/r/releases"},
+		{name: "a computer on a release is offered releases only", running: "9.9.9", opts: updateOpts{check: true},
+			out: "up to date (9.9.9)", path: "/repos/o/r/releases/latest"},
 		// And it never goes backwards unless that is asked for.
 		{name: "a newer release than the latest stays", running: "10.0.0", hub: "9.9.9", opts: updateOpts{yes: true},
 			out: "up to date (10.0.0; the newest release for it is v9.9.9, which is not a later version)"},

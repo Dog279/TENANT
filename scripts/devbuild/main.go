@@ -7,8 +7,9 @@
 // for example 0.3.0-dev.20261126193000.e56d774. The time makes every build a
 // version of its own, so a machine and its master can tell two of them apart;
 // the commit says what it was built from; .dirty says the tree had changes
-// that were not committed. It sorts before the release candidates of the same
-// numbers (selfupdate.Compare), so a release still updates over it.
+// that were not committed. It sorts before every prerelease and the release
+// of the same numbers (selfupdate.Compare), so each of them still updates
+// over it.
 //
 // Run from anywhere in the repository:
 //

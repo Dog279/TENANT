@@ -45,12 +45,16 @@ func ByTag(ctx context.Context, client *http.Client, apiBase, repo, tag, token s
 	return getRelease(ctx, client, apiBase, "/repos/"+repo+"/releases/tags/"+tag, token)
 }
 
-// Newest resolves the release with the highest version (Compare) among
-// repo's releases, prereleases included: what a computer that itself runs a
-// prerelease updates to. A release sorts above its own candidates, so the
-// last candidate's next version is the release. Drafts, and tags that are not
-// versions, are passed over.
-func Newest(ctx context.Context, client *http.Client, apiBase, repo, token string) (Release, error) {
+// Newest resolves the release with the highest version (Compare) among those
+// of repo's releases that are at least as finished as floor (Stage): what a
+// computer that itself runs a prerelease of that stage updates to. On a
+// release candidate that is candidates and releases; on a beta, betas too; on
+// an alpha, everything. So a computer is never moved to a less finished stage
+// than the one it runs, such as from a candidate of one version onto an alpha
+// of the next. A release sorts above its own prereleases, so the last one's
+// next version is the release. Drafts, and tags that are not versions, are
+// passed over.
+func Newest(ctx context.Context, client *http.Client, apiBase, repo, token string, floor int) (Release, error) {
 	// ponytail: one page, GitHub's 30 most recently made. The highest version
 	// is among them unless 30 releases were made after it; page through when a
 	// repository can do that.
@@ -61,7 +65,7 @@ func Newest(ctx context.Context, client *http.Client, apiBase, repo, token strin
 	}
 	best := -1
 	for i, d := range docs {
-		if _, ok := Compare(d.Tag, d.Tag); d.Draft || !ok {
+		if _, ok := Compare(d.Tag, d.Tag); d.Draft || !ok || Stage(d.Tag) < floor {
 			continue
 		}
 		if best < 0 {
@@ -71,7 +75,7 @@ func Newest(ctx context.Context, client *http.Client, apiBase, repo, token strin
 		}
 	}
 	if best < 0 {
-		return Release{}, fmt.Errorf("github: %s: no release with a version for a tag", path)
+		return Release{}, fmt.Errorf("github: %s: no release with a version for a tag, at the stage asked for", path)
 	}
 	return docs[best].release(), nil
 }
@@ -142,6 +146,35 @@ func PublishedChecksums(ctx context.Context, client *http.Client, base, repo, ta
 func Pre(v string) bool {
 	_, pre, ok := numbers(v)
 	return ok && pre != ""
+}
+
+// How finished a version says it is, least first (Stage). A prerelease's
+// stage is its first word: 0.4.0-alpha.1, 0.4.0-beta.1, 0.4.0-rc.1.
+const (
+	StageOther   = iota // a prerelease under any other word, or not a version
+	StageAlpha          // new work, which may be broken
+	StageBeta           // has been through an update round on real machines
+	StageRC             // a release candidate: meant to ship as it is
+	StageRelease        // a release
+)
+
+// Stage is the stage of version v ("v" allowed).
+func Stage(v string) int {
+	_, pre, ok := numbers(v)
+	if !ok {
+		return StageOther
+	}
+	switch word, _, _ := strings.Cut(pre, "."); word {
+	case "":
+		return StageRelease
+	case "rc":
+		return StageRC
+	case "beta":
+		return StageBeta
+	case "alpha":
+		return StageAlpha
+	}
+	return StageOther
 }
 
 // releaseDoc is a release as the GitHub API writes it.
@@ -229,10 +262,12 @@ func VersionOf(tag string) string { return strings.TrimPrefix(tag, "v") }
 // release it leads to ("1.2.0"), and two pre-releases go by their parts
 // between the dots: a number before a word, numbers by value, words in ASCII
 // order, and the shorter first when it is the start of the longer. So
-// 0.3.0-dev.20261126 < 0.3.0-rc.1 < 0.3.0-rc.2 < 0.3.0: a release candidate
-// is told from the next one, and a development build (scripts/devbuild) from
-// both. Build metadata after "+" is ignored. ok is false when either is not
-// a version of that form.
+// 0.4.0-alpha.1 < 0.4.0-alpha.2 < 0.4.0-beta.1 < 0.4.0-rc.1 < 0.4.0. One
+// word is out of its ASCII place: "dev", the mark of a development build
+// (scripts/devbuild), comes before every other word, so that every tagged
+// prerelease of the same numbers, an alpha too, is a later version than a
+// build and updates over it. Build metadata after "+" is ignored. ok is
+// false when either is not a version of that form.
 func Compare(a, b string) (c int, ok bool) {
 	pa, prea, oka := numbers(a)
 	pb, preb, okb := numbers(b)
@@ -280,6 +315,12 @@ func comparePre(a, b string) int {
 			}
 			return 1
 		case as[i] != bs[i]:
+			switch { // "dev" before every other word (Compare)
+			case as[i] == "dev":
+				return -1
+			case bs[i] == "dev":
+				return 1
+			}
 			return strings.Compare(as[i], bs[i])
 		}
 	}

@@ -80,7 +80,7 @@ func cmdUpdate(ctx context.Context, args []string) error {
 	c := bindCommon(fs)
 	var o updateOpts
 	fs.BoolVar(&o.check, "check", false, "only say whether a newer release exists; exit 10 when one does")
-	fs.StringVar(&o.version, "version", "", "install this tag (vX.Y.Z) instead of the next release for what runs: the latest release, or on a release candidate the newest version there is")
+	fs.StringVar(&o.version, "version", "", "install this tag (vX.Y.Z) instead of the next release for what runs: the latest release, or on a prerelease the newest version that is at least as finished (alpha, beta, rc, release)")
 	fs.BoolVar(&o.yes, "yes", false, "don't ask before updating")
 	fs.BoolVar(&o.now, "now", false, "restart without waiting for the running turn to finish")
 	fs.BoolVar(&o.force, "force", false, "update a development build, or reinstall the running version")
@@ -131,14 +131,17 @@ func devBuild() bool {
 
 // nextRelease is the release an update with no version aims at. It follows
 // what this computer runs. On a release that is GitHub's latest, which skips
-// prereleases. On a release candidate it is the highest version there is,
-// candidates included: one candidate updates to the next and the last one to
-// the release, and from then on this computer sees releases only. Nothing
-// sets this: installing one candidate by name (--version) is how a computer
-// gets onto them. A development build is on no line and gets the latest.
+// prereleases. On a prerelease it is the highest version among the releases
+// at least as finished as the one that runs (selfupdate.Stage): on a release
+// candidate, candidates and releases; on a beta, betas too; on an alpha,
+// everything. So one prerelease updates to the next and the last one to the
+// release, after which this computer sees releases only, and it is never
+// moved to a less finished stage. Nothing sets this: installing a prerelease
+// by name (--version) is how a computer gets onto that stage. A development
+// build is on no line and gets the latest.
 func nextRelease(ctx context.Context, client *http.Client, apiBase, repo, token string) (selfupdate.Release, error) {
 	if selfupdate.Pre(version.Version) && !devBuild() {
-		return selfupdate.Newest(ctx, client, apiBase, repo, token)
+		return selfupdate.Newest(ctx, client, apiBase, repo, token, selfupdate.Stage(version.Version))
 	}
 	return selfupdate.Latest(ctx, client, apiBase, repo, token)
 }

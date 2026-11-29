@@ -705,9 +705,10 @@ web1: back on the new version 0.3.0-dev.20261126193000.e56d774
 - The running Tenant reads the archive itself, so with `--hub` the path is one on the computer
   that Tenant runs on. `--version` does not go with `--build`, and `--allow-older` is not asked
   for: builds are not ordered against what a machine runs.
-- A development version sorts before the release candidates of the same numbers, so a release
-  updates over a build without `--allow-older`. `tenant update` on a computer that runs a build
-  leaves it alone unless forced, as with any development build.
+- A development version sorts before every prerelease and the release of the same numbers
+  (alpha, beta and rc alike), so each of them updates over a build without `--allow-older`.
+  `tenant update` on a computer that runs a build leaves it alone unless forced, as with any
+  development build.
 
 On the machine: the archive goes to `<dir>-data/update/<sha256>.part` (a dropped link resumes
 there), and nothing else is touched until it is whole and hashes right. The binary is unpacked

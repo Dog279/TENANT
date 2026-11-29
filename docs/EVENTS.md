@@ -6829,7 +6829,7 @@ Writes the `system` log.
 
 **What it means.** A release newer than the running one exists. Nothing was changed.
 
-**Why it happens.** serve's daily check asked the release source for the newest release: the latest one, or on a release candidate the newest version there is.
+**Why it happens.** serve's daily check asked the release source for the newest release: the latest one, or on a prerelease the newest version that is at least as finished.
 
 **What to do.** Run tenant update when convenient; "update_check": false in config.json turns the daily check off.
 

@@ -238,17 +238,30 @@ tenant update [--version vX.Y.Z] [--yes] [--now] [--force]
 tenant update --rollback              # put tenant.prev back; prints the data-restore command
 ```
 
-**Which release.** With no `--version` the update follows what runs:
+**Which release.** With no `--version` the update follows what runs.
 
-- On a release it is the latest release. Release candidates are not offered.
-- On a release candidate it is the newest version there is, candidates included. One candidate
-  updates to the next and the last one to the release, and from then on the install is back on
-  releases.
-- To start taking candidates, install one by name: `tenant update --version v0.3.0-rc.3`.
-  Nothing else sets it.
+A prerelease says how finished it is by its first word, and the three stages come in this order
+before the release they lead to (`0.4.0-alpha.1`, `0.4.0-beta.1`, `0.4.0-rc.1`, `0.4.0`):
+
+| Stage | What it is |
+|---|---|
+| `alpha` | new work, which may be broken |
+| `beta` | has been through an update round on real machines |
+| `rc` | a release candidate: meant to ship as it is, unless something turns up |
+
+- On a release the update takes the latest release. Prereleases are not offered.
+- On a prerelease it takes the newest version among the releases at least as finished as the
+  one that runs: on a release candidate, candidates and releases; on a beta, betas too; on an
+  alpha, everything. So an install is never moved to a less finished stage, such as from a
+  candidate of one version onto an alpha of the next.
+- One prerelease updates to the next and the last one to the release, and from then on the
+  install is back on releases.
+- To start taking a stage, install one of its versions by name: `tenant update --version
+  v0.4.0-beta.1`. Nothing else sets it, and the same command moves an install to a less
+  finished stage when that is wanted.
 - It never goes to an older version. An older one is installed only when it is named with
-  `--version`, or forced. When the newest release is older than what runs, `tenant update`,
-  `--check`, the daily check and `tenant doctor` say "up to date".
+  `--version`, or forced. When the newest release for the install is older than what runs,
+  `tenant update`, `--check`, the daily check and `tenant doctor` say "up to date".
 
 **It runs while Tenant runs.** The backup is taken beside a running serve: the stores are
 snapshotted, and the empty lock files a running Tenant holds are left out (on Windows they cannot

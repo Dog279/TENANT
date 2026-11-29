@@ -31,12 +31,21 @@ Releases page.
 - **A full `fleet.json` always has room for a revoke.** A new machine or code is refused 64 KiB
   short of the file's 4 MiB limit, so a change to a machine that is already there (a revoke, a
   pause) never fails for want of room.
+- **Changed: prereleases are tagged `alpha`, `beta` and `rc`, and 0.3.0 gets no final release.**
+  An alpha is new work that may be broken; a beta has been through an update round on real
+  machines; an rc is a release candidate, meant to ship as it is. The 0.3.0 candidates were
+  tagged before they had earned that name, so their work ships as 0.4.0, starting with
+  `v0.4.0-alpha.1`.
 - **Changed: an update with no version follows what runs, and never goes backwards.**
-  - `tenant update` on a release candidate takes the newest version there is, candidates
-    included: one candidate updates to the next, and the last one to the release. Before, it
-    took GitHub's latest release, which skips candidates, so on `0.3.0-rc.3` it installed
-    `0.2.0`. On a release nothing changes: it takes the latest release. To start taking
-    candidates, install one by name (`--version`).
+  - `tenant update` on a prerelease takes the newest version among the releases at least as
+    finished as the one that runs: on a release candidate, candidates and releases; on a beta,
+    betas too; on an alpha, everything. One prerelease updates to the next and the last one to
+    the release, and an install is never moved to a less finished stage. Before, it took
+    GitHub's latest release, which skips prereleases, so on `0.3.0-rc.3` it installed `0.2.0`.
+    On a release nothing changes: it takes the latest release. To start taking a stage,
+    install one of its versions by name (`--version`).
+  - A development build now sorts before every prerelease of the same numbers, alphas and
+    betas too, so each of them updates over a build without `--allow-older`.
   - No update goes to an older version unless it is named (`--version`) or forced. `tenant
     update`, `--check`, the daily check and `tenant doctor` say "up to date" when the newest
     release is older than what runs.

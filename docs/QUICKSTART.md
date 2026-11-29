@@ -304,8 +304,9 @@ picks a release, `--yes` skips the prompt, `--now` restarts without waiting for
 the running turn. Tenant checks for a newer release once a day and writes one
 log line; `"update_check": false` in `config.json` turns that off. Nothing is
 applied automatically, and a dev build refuses to update. An install on a release
-takes releases only; one on a release candidate takes the next candidate or the
-release. No update goes to an older version unless you name it.
+takes releases only. One on a prerelease (`alpha`, then `beta`, then `rc`) takes
+the next version that is at least as finished as its own, up to the release. No
+update goes to an older version unless you name it.
 
 A new version asks again about a process protection it cannot apply on this
 system, so `update` asks you before it changes anything (`--yes` does not answer

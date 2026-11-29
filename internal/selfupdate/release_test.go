@@ -79,10 +79,15 @@ func TestNewest(t *testing.T) {
 			`{"tag_name":"v0.3.0-rc.2","prerelease":true,"assets":[]},` +
 			`{"tag_name":"v0.3.0-rc.10","prerelease":true,"assets":[{"name":"checksums.txt","url":"https://api/assets/7"}]},` +
 			`{"tag_name":"v0.2.0","assets":[]}]`,
-		"/repos/o/full/releases":  `[{"tag_name":"v0.3.0-rc.3","prerelease":true,"assets":[]},{"tag_name":"v0.3.0","assets":[]},{"tag_name":"v0.2.0","assets":[]}]`,
-		"/repos/o/none/releases":  `[{"tag_name":"nightly","assets":[]},{"tag_name":"v9.0.0","draft":true,"assets":[]}]`,
-		"/repos/o/empty/releases": `[]`,
-		"/repos/o/cut/releases":   `[{"tag_name":"v0.2.0","assets":[]},{"tag_name":"v0.3`,
+		"/repos/o/full/releases": `[{"tag_name":"v0.3.0-rc.3","prerelease":true,"assets":[]},{"tag_name":"v0.3.0","assets":[]},{"tag_name":"v0.2.0","assets":[]}]`,
+		// Two versions under way at once: 0.4.0 at its candidate, 0.5.0 at an
+		// alpha and a beta, and a prerelease under a word of its own.
+		"/repos/o/stages/releases": `[{"tag_name":"v0.5.0-pre.1","assets":[]},{"tag_name":"v0.5.0-beta.1","assets":[]},{"tag_name":"v0.5.0-alpha.3","assets":[]},` +
+			`{"tag_name":"v0.4.0-rc.1","assets":[]},{"tag_name":"v0.4.0-beta.2","assets":[]},{"tag_name":"v0.3.0","assets":[]}]`,
+		"/repos/o/alphas/releases": `[{"tag_name":"v0.4.0-alpha.2","assets":[]},{"tag_name":"v0.4.0-alpha.1","assets":[]}]`,
+		"/repos/o/none/releases":   `[{"tag_name":"nightly","assets":[]},{"tag_name":"v9.0.0","draft":true,"assets":[]}]`,
+		"/repos/o/empty/releases":  `[]`,
+		"/repos/o/cut/releases":    `[{"tag_name":"v0.2.0","assets":[]},{"tag_name":"v0.3`,
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, ok := lists[r.URL.Path]
@@ -95,16 +100,51 @@ func TestNewest(t *testing.T) {
 	defer srv.Close()
 	ctx := context.Background()
 
-	rel, err := Newest(ctx, srv.Client(), srv.URL, "o/rc", "")
+	rel, err := Newest(ctx, srv.Client(), srv.URL, "o/rc", "", StageRC)
 	if err != nil || rel.Tag != "v0.3.0-rc.10" || rel.Assets["checksums.txt"] != "https://api/assets/7" {
 		t.Errorf("Newest = %+v, %v; want v0.3.0-rc.10 with its asset: rc.10 is after rc.2, a draft and a word are no release", rel, err)
 	}
-	if rel, err := Newest(ctx, srv.Client(), srv.URL, "o/full", ""); err != nil || rel.Tag != "v0.3.0" {
+	if rel, err := Newest(ctx, srv.Client(), srv.URL, "o/full", "", StageRC); err != nil || rel.Tag != "v0.3.0" {
 		t.Errorf("Newest = %+v, %v; want v0.3.0: the release is after its candidates", rel, err)
 	}
+	// A computer is offered nothing less finished than the stage it runs: a
+	// candidate of 0.4.0 is not moved onto 0.5.0's alpha or beta.
+	for floor, want := range map[int]string{
+		StageRelease: "v0.3.0",
+		StageRC:      "v0.4.0-rc.1",
+		StageBeta:    "v0.5.0-beta.1",
+		StageAlpha:   "v0.5.0-beta.1", // the beta of 0.5.0 is after its alphas
+		StageOther:   "v0.5.0-pre.1",  // "pre" is after "beta" by its letters, and only a computer on such a word is offered it
+	} {
+		if rel, err := Newest(ctx, srv.Client(), srv.URL, "o/stages", "", floor); err != nil || rel.Tag != want {
+			t.Errorf("Newest at stage %d = %+v, %v; want %s", floor, rel, err, want)
+		}
+	}
+	if rel, err := Newest(ctx, srv.Client(), srv.URL, "o/alphas", "", StageAlpha); err != nil || rel.Tag != "v0.4.0-alpha.2" {
+		t.Errorf("Newest for a computer on an alpha = %+v, %v; want v0.4.0-alpha.2", rel, err)
+	}
+	if rel, err := Newest(ctx, srv.Client(), srv.URL, "o/alphas", "", StageBeta); err == nil || !strings.Contains(err.Error(), "no release") {
+		t.Errorf("Newest for a computer on a beta, with only alphas published = %+v, %v; want none", rel, err)
+	}
 	for repo, want := range map[string]string{"o/none": "no release", "o/empty": "no release", "o/cut": "/repos/o/cut/releases", "o/missing": "no such release"} {
-		if rel, err := Newest(ctx, srv.Client(), srv.URL, repo, ""); err == nil || !strings.Contains(err.Error(), want) {
+		if rel, err := Newest(ctx, srv.Client(), srv.URL, repo, "", StageOther); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("Newest(%s) = %+v, %v; want an error mentioning %q", repo, rel, err, want)
+		}
+	}
+}
+
+func TestStage(t *testing.T) {
+	for v, want := range map[string]int{
+		"0.4.0": StageRelease, "v0.4.0": StageRelease, "0.4.0+own": StageRelease,
+		"0.4.0-rc.1": StageRC, "v0.3.0-rc.5": StageRC, "0.3.0-rc.3.1+own": StageRC,
+		"0.4.0-beta.2": StageBeta, "0.4.0-beta": StageBeta,
+		"0.4.0-alpha.1": StageAlpha, "v0.4.0-alpha.1": StageAlpha,
+		// Only those three words are stages: nothing is guessed from a likeness.
+		"0.4.0-rc1": StageOther, "0.4.0-RC.1": StageOther, "0.4.0-pre.1": StageOther, "0.4.0-dev.20261126193000.e56d774": StageOther,
+		"": StageOther, "nightly": StageOther, "rc.1": StageOther,
+	} {
+		if got := Stage(v); got != want {
+			t.Errorf("Stage(%q) = %d, want %d", v, got, want)
 		}
 	}
 }
@@ -320,6 +360,17 @@ func TestCompare(t *testing.T) {
 		{"0.3.0-dev.20261126193000.e56d774", "0.3.0-dev.20261127080000.0a1b2c3", -1, true},
 		{"0.3.0-dev.20261126193000.e56d774.dirty", "0.3.0-dev.20261126193000.e56d774", 1, true},
 		{"0.3.0-dev.20261126193000.e56d774", "0.3.0", -1, true},
+		// The stages in their order, and a development build before all of them.
+		{"0.4.0-alpha.1", "0.4.0-alpha.2", -1, true},
+		{"0.4.0-alpha.9", "0.4.0-beta.1", -1, true},
+		{"0.4.0-beta.9", "0.4.0-rc.1", -1, true},
+		{"0.4.0-rc.9", "0.4.0", -1, true},
+		{"0.3.0-rc.5", "0.4.0-alpha.1", -1, true},
+		{"0.4.0-dev.20261126193000.e56d774", "0.4.0-alpha.1", -1, true},
+		{"0.4.0-beta.1", "0.4.0-dev.20261126193000.e56d774", 1, true},
+		{"0.4.0-dev.20261126193000.e56d774", "0.4.0-dev", 1, true},
+		{"0.4.0-dev", "0.4.0-alpha", -1, true},
+		{"0.4.0-1", "0.4.0-dev.1", -1, true}, // a number is still before any word
 		{"1.0.0-alpha", "1.0.0-alpha.1", -1, true},
 		{"1.0.0-alpha.1", "1.0.0-alpha.beta", -1, true},
 		{"1.0.0-1", "1.0.0-rc", -1, true},
