@@ -85,9 +85,14 @@ func TestNewest(t *testing.T) {
 		"/repos/o/stages/releases": `[{"tag_name":"v0.5.0-pre.1","assets":[]},{"tag_name":"v0.5.0-beta.1","assets":[]},{"tag_name":"v0.5.0-alpha.3","assets":[]},` +
 			`{"tag_name":"v0.4.0-rc.1","assets":[]},{"tag_name":"v0.4.0-beta.2","assets":[]},{"tag_name":"v0.3.0","assets":[]}]`,
 		"/repos/o/alphas/releases": `[{"tag_name":"v0.4.0-alpha.2","assets":[]},{"tag_name":"v0.4.0-alpha.1","assets":[]}]`,
-		"/repos/o/none/releases":   `[{"tag_name":"nightly","assets":[]},{"tag_name":"v9.0.0","draft":true,"assets":[]}]`,
-		"/repos/o/empty/releases":  `[]`,
-		"/repos/o/cut/releases":    `[{"tag_name":"v0.2.0","assets":[]},{"tag_name":"v0.3`,
+		// What GitHub calls latest: for "stages" the release on the page, and
+		// for "far" one that has scrolled off the page behind newer alphas.
+		"/repos/o/stages/releases/latest": `{"tag_name":"v0.3.0","assets":[]}`,
+		"/repos/o/far/releases":           `[{"tag_name":"v0.9.0-alpha.2","assets":[]},{"tag_name":"v0.9.0-alpha.1","assets":[]}]`,
+		"/repos/o/far/releases/latest":    `{"tag_name":"v0.8.0","assets":[]}`,
+		"/repos/o/none/releases":          `[{"tag_name":"nightly","assets":[]},{"tag_name":"v9.0.0","draft":true,"assets":[]}]`,
+		"/repos/o/empty/releases":         `[]`,
+		"/repos/o/cut/releases":           `[{"tag_name":"v0.2.0","assets":[]},{"tag_name":"v0.3`,
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, ok := lists[r.URL.Path]
@@ -130,6 +135,50 @@ func TestNewest(t *testing.T) {
 		if rel, err := Newest(ctx, srv.Client(), srv.URL, repo, "", StageOther); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("Newest(%s) = %+v, %v; want an error mentioning %q", repo, rel, err, want)
 		}
+	}
+
+	// Offers is the same question asked for all four stages at once, with
+	// GitHub's latest release as the stable one.
+	tags := func(offers []Offer) string {
+		var s []string
+		for _, o := range offers {
+			tag := "none"
+			if o.Found {
+				tag = o.Release.Tag
+			}
+			s = append(s, StageName(o.Stage)+"="+tag)
+		}
+		return strings.Join(s, " ")
+	}
+	for repo, want := range map[string]string{
+		"o/stages": "stable=v0.3.0 rc=v0.4.0-rc.1 beta=v0.5.0-beta.1 alpha=v0.5.0-beta.1",
+		"o/alphas": "stable=none rc=none beta=none alpha=v0.4.0-alpha.2",       // nothing but alphas yet
+		"o/far":    "stable=v0.8.0 rc=v0.8.0 beta=v0.8.0 alpha=v0.9.0-alpha.2", // the release is off the page, and still what rc and beta offer
+		"o/full":   "stable=v0.3.0 rc=v0.3.0 beta=v0.3.0 alpha=v0.3.0",         // no latest answer: the page's own release
+	} {
+		offers, err := Offers(ctx, srv.Client(), srv.URL, repo, "")
+		if err != nil || tags(offers) != want {
+			t.Errorf("Offers(%s) = %s, %v; want %s", repo, tags(offers), err, want)
+		}
+	}
+	if _, err := Offers(ctx, srv.Client(), srv.URL, "o/missing", ""); err == nil {
+		t.Error("Offers for a repository that is not there: no error")
+	}
+}
+
+func TestStageNames(t *testing.T) {
+	for name, want := range map[string]int{"stable": StageRelease, "rc": StageRC, "beta": StageBeta, "alpha": StageAlpha, " Beta ": StageBeta} {
+		if got, ok := StageByName(name); !ok || got != want {
+			t.Errorf("StageByName(%q) = %d, %v; want %d", name, got, ok, want)
+		}
+	}
+	for _, name := range []string{"", "release", "nightly", "dev", "other"} {
+		if got, ok := StageByName(name); ok {
+			t.Errorf("StageByName(%q) = %d: not a stage a computer follows", name, got)
+		}
+	}
+	if StageName(StageOther) != "" || StageName(StageRelease) != "stable" {
+		t.Errorf("StageName: %q, %q", StageName(StageOther), StageName(StageRelease))
 	}
 }
 

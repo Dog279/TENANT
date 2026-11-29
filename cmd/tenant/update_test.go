@@ -283,6 +283,14 @@ func TestUpdateFlow(t *testing.T) {
 			code: 10, out: "update available: 9.9.9-rc.2 -> 9.9.9", path: "/repos/o/r/releases"},
 		{name: "a computer on a release is offered releases only", running: "9.9.9", opts: updateOpts{check: true},
 			out: "up to date (9.9.9)", path: "/repos/o/r/releases/latest"},
+		// --stage takes the newest version of another stage than the one that
+		// runs, and still installs nothing older by itself.
+		{name: "--stage alpha on a candidate", running: "9.9.9-rc.2", opts: updateOpts{check: true, stage: "alpha"},
+			code: 10, out: "update available: 9.9.9-rc.2 -> 99.0.0-alpha.1", path: "/repos/o/r/releases"},
+		{name: "--stage stable on an alpha that is ahead of it", running: "10.0.0-alpha.1", opts: updateOpts{yes: true, stage: "stable"},
+			out: "not updated: the newest stable version is v9.9.9, which is not later than the 10.0.0-alpha.1 that runs. To go to it all the same, name it: tenant update --version v9.9.9", path: "/repos/o/r/releases/latest"},
+		{name: "--stage with a word that is no stage", running: "1.0.0", opts: updateOpts{check: true, stage: "nightly"}, code: 2, errText: "it is stable, rc, beta or alpha"},
+		{name: "--stage with --version", running: "1.0.0", opts: updateOpts{check: true, stage: "beta", version: "v9.9.9"}, code: 2, errText: "give one of them"},
 		// And it never goes backwards unless that is asked for.
 		{name: "a newer release than the latest stays", running: "10.0.0", hub: "9.9.9", opts: updateOpts{yes: true},
 			out: "up to date (10.0.0; the newest release for it is v9.9.9, which is not a later version)"},
@@ -392,6 +400,16 @@ func TestUpdateInterruptedMarker(t *testing.T) {
 	rec := eventtest.Capture(t)
 	reportInterruptedUpdate(ctx, in.data)
 	reportInterruptedUpdate(ctx, filepath.Join(in.data, "none")) // no marker: nothing
+	// Nor is the update that is watching this very start an interrupted one,
+	// until it has been at it for longer than an update takes.
+	watching := filepath.Join(in.data, "watching")
+	if err := os.MkdirAll(watching, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := selfupdate.WriteState(updateMarker(watching), selfupdate.State{From: "1.0.0", To: "9.9.9", Step: "confirm", Started: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	reportInterruptedUpdate(ctx, watching)
 	want := "The update from 1.0.0 to 8.8.8 was interrupted at swap; running 9.9.9"
 	if ev := rec.Events(); len(ev) != 1 || ev[0].ID != catalog.UpdateInterrupted.Spec().ID || ev[0].Msg != want {
 		t.Errorf("boot events = %v, want one UpdateInterrupted %q", ev, want)

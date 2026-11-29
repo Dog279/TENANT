@@ -63,6 +63,16 @@ func Newest(ctx context.Context, client *http.Client, apiBase, repo, token strin
 	if err := getJSON(ctx, client, apiBase, path, token, &docs); err != nil {
 		return Release{}, err
 	}
+	rel, ok := newestOf(docs, floor)
+	if !ok {
+		return Release{}, fmt.Errorf("github: %s: no release with a version for a tag, at the stage asked for", path)
+	}
+	return rel, nil
+}
+
+// newestOf is the highest version among docs that is at least as finished
+// as floor, drafts and tags that are not versions passed over.
+func newestOf(docs []releaseDoc, floor int) (Release, bool) {
 	best := -1
 	for i, d := range docs {
 		if _, ok := Compare(d.Tag, d.Tag); d.Draft || !ok || Stage(d.Tag) < floor {
@@ -75,9 +85,43 @@ func Newest(ctx context.Context, client *http.Client, apiBase, repo, token strin
 		}
 	}
 	if best < 0 {
-		return Release{}, fmt.Errorf("github: %s: no release with a version for a tag, at the stage asked for", path)
+		return Release{}, false
 	}
-	return docs[best].release(), nil
+	return docs[best].release(), true
+}
+
+// Offer is what a computer that follows one stage would update to (Offers).
+type Offer struct {
+	Stage   int     // StageRelease, StageRC, StageBeta or StageAlpha
+	Release Release // the newest version at least as finished as Stage
+	Found   bool    // false: nothing is published at that stage or a more finished one
+}
+
+// Offers is what there is to update to, for each of the four stages a
+// computer can follow, the most finished first. For StageRelease that is
+// GitHub's latest release. For a prerelease stage it is the newest version
+// at least as finished as the stage, as Newest finds it, or the latest
+// release when that is the later version: it can lie beyond the page of
+// releases that Newest reads.
+func Offers(ctx context.Context, client *http.Client, apiBase, repo, token string) ([]Offer, error) {
+	var docs []releaseDoc
+	if err := getJSON(ctx, client, apiBase, "/repos/"+repo+"/releases", token, &docs); err != nil {
+		return nil, err
+	}
+	latest, err := Latest(ctx, client, apiBase, repo, token)
+	have := err == nil && latest.Tag != ""
+	if !have { // a repository with no release yet, or one GitHub names none of as latest
+		latest, have = newestOf(docs, StageRelease)
+	}
+	out := []Offer{{Stage: StageRelease, Release: latest, Found: have}}
+	for _, floor := range []int{StageRC, StageBeta, StageAlpha} {
+		rel, ok := newestOf(docs, floor)
+		if c, comparable := Compare(latest.Tag, rel.Tag); have && (!ok || comparable && c > 0) {
+			rel, ok = latest, true
+		}
+		out = append(out, Offer{Stage: floor, Release: rel, Found: ok})
+	}
+	return out, nil
 }
 
 // DownloadBase is where a repository publishes its releases' files for
@@ -157,6 +201,23 @@ const (
 	StageRC             // a release candidate: meant to ship as it is
 	StageRelease        // a release
 )
+
+// stageNames are the stages by the names an operator picks one by.
+var stageNames = map[int]string{StageRelease: "stable", StageRC: "rc", StageBeta: "beta", StageAlpha: "alpha"}
+
+// StageName is the name of a stage a computer can follow: stable, rc, beta
+// or alpha. "" for StageOther.
+func StageName(stage int) string { return stageNames[stage] }
+
+// StageByName is the stage called name (stable, rc, beta, alpha).
+func StageByName(name string) (int, bool) {
+	for stage, n := range stageNames {
+		if n == strings.ToLower(strings.TrimSpace(name)) {
+			return stage, true
+		}
+	}
+	return StageOther, false
+}
 
 // Stage is the stage of version v ("v" allowed).
 func Stage(v string) int {

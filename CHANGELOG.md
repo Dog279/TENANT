@@ -54,6 +54,22 @@ Releases page.
     release, which could be older or newer than the master. Update the master first, then its
     machines. A master that runs a development build still sends the latest release.
 
+- **New: an Update page in the dashboard.** The last link of the left pane shows the version
+  that runs, checks what is published, and lists the four stages (Stable, RC, Beta, Alpha) with
+  the newest version each offers. The list starts on the stage that runs, and any other can be
+  picked. Tenant installs the version picked, with the verified download, the backup and the
+  rollback of `tenant update`, and starts again by itself. An older version is asked about a
+  second time. It takes a signed-in browser; the API key starts no update.
+- **New: `tenant update --stage stable|rc|beta|alpha`** takes the newest version of a stage
+  other than the one that runs. It installs nothing older by itself.
+- **Changed: where `tenant service` installed nothing, an update now restarts serve.** Serve
+  starts again by itself as the new binary, with the command line it was started with, and the
+  process that was started stays as its keeper, so a scheduled task or a terminal sees no stop.
+  If the new version does not come up, the old one is put back and started. Before, the update
+  restarted nothing there and listed what to restart by hand; it still does for a serve from
+  before this change, which has to be restarted by hand one more time.
+- **Fixed: a serve that an update had just restarted logged "the update was interrupted"** while
+  that update was still waiting for it to come up.
 - **Changed: a fleet machine takes an update with nothing extra installed.** Until now a machine
   on the default rule refused every update unless `cosign` was installed on it or its Tenant
   carried the project key. On a machine as the install script leaves it, the dashboard's Update

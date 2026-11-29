@@ -11,6 +11,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"errors"
@@ -35,12 +36,23 @@ import (
 	"tenant/internal/version"
 )
 
-const updateUsage = "usage: tenant update [--check] [--version vX.Y.Z] [--yes] [--now] [--force] | --rollback"
+const updateUsage = "usage: tenant update [--check] [--version vX.Y.Z | --stage stable|rc|beta|alpha] [--yes] [--now] [--force] | --rollback"
 
 // The health check after a restart: /api/status is read every updatePoll
 // until it reports the new version or updateHealth has passed. Tests shrink
 // both.
 var updatePoll, updateHealth = 3 * time.Second, 90 * time.Second
+
+var (
+	// updateAPIBase is where `tenant update` looks releases up: "" is
+	// GitHub's API. Tests point it at a release source of their own.
+	updateAPIBase = ""
+	// updateSmoke is the new binary's first run, before anything is touched:
+	// `version --protection`. Tests that update real processes replace it.
+	updateSmoke = func(ctx context.Context, staged string) *exec.Cmd {
+		return exec.CommandContext(ctx, staged, "version", "--protection")
+	}
+)
 
 // exitError is a command result with an exit status of its own: `tenant
 // update` exits 10 for "update available" and 2 for a refusal. main prints
@@ -55,6 +67,8 @@ func (e exitError) Error() string { return e.msg }
 type updateOpts struct {
 	check, yes, now, force, rollback bool
 	version                          string
+	stage                            string // stable, rc, beta or alpha: the newest version of that stage, in place of the one that runs (--stage)
+	selfRestart                      bool   // serve starts again by itself, whatever runs it (--self-restart)
 }
 
 // updateEnv is what one run acts on. cmdUpdate fills it from the real
@@ -71,8 +85,15 @@ type updateEnv struct {
 	stdin   io.Reader // the confirm prompt's answer
 	out     io.Writer
 	// restart restarts the installed service (drain-aware unless now); nil
-	// when no service is installed, and the operator restarts by hand.
+	// when no service is installed, or when serve is to start again by itself.
 	restart func(ctx context.Context, now bool) error
+	// ask asks the serve that runs on this data folder to start again by
+	// itself, as the binary now at its path (serverestart.go), and says
+	// whether one took the request. It is how an update finishes where no
+	// service manager runs Tenant, and always when serve itself started the
+	// update: a stop by the service manager would end the updater with it.
+	// Nil asks nobody.
+	ask func(ctx context.Context, now bool) (bool, error)
 }
 
 func cmdUpdate(ctx context.Context, args []string) error {
@@ -81,10 +102,13 @@ func cmdUpdate(ctx context.Context, args []string) error {
 	var o updateOpts
 	fs.BoolVar(&o.check, "check", false, "only say whether a newer release exists; exit 10 when one does")
 	fs.StringVar(&o.version, "version", "", "install this tag (vX.Y.Z) instead of the next release for what runs: the latest release, or on a prerelease the newest version that is at least as finished (alpha, beta, rc, release)")
+	fs.StringVar(&o.stage, "stage", "", "take the newest version of this stage (stable, rc, beta or alpha) in place of the stage that runs; an older version is still installed only by --version")
 	fs.BoolVar(&o.yes, "yes", false, "don't ask before updating")
 	fs.BoolVar(&o.now, "now", false, "restart without waiting for the running turn to finish")
 	fs.BoolVar(&o.force, "force", false, "update a development build, or reinstall the running version")
 	fs.BoolVar(&o.rollback, "rollback", false, "put the previous binary back")
+	hub := fs.String("hub", "", "the running Tenant's dashboard address, when it is not where config.json says")
+	fs.BoolVar(&o.selfRestart, "self-restart", false, "have the running Tenant start again by itself instead of asking the service manager (the dashboard's Update page passes it)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -102,11 +126,21 @@ func cmdUpdate(ctx context.Context, args []string) error {
 		return err
 	}
 	token, _ := dashboardClientToken(c.cfgDir, c.lc, true) // "" when none yet; the hub then just isn't reachable
-	u := &updateEnv{c: c, exe: exe, hub: attachBaseURL("", c.lc), token: token, repo: updateRepo(),
+	u := &updateEnv{c: c, exe: exe, apiBase: updateAPIBase, hub: attachBaseURL(*hub, c.lc), token: token, repo: updateRepo(),
 		client: &http.Client{Timeout: 10 * time.Minute}, stdin: os.Stdin, out: os.Stdout}
-	if spec, err := newServiceSpec(c, actsOnSystem(ctx)); err == nil {
+	if spec, err := newServiceSpec(c, actsOnSystem(ctx)); err == nil && !o.selfRestart {
 		if ok, _ := spec.installed(ctx); ok {
 			u.restart = func(ctx context.Context, now bool) error { return serviceRestart(ctx, spec, u.hub, u.token, now) }
+		}
+	}
+	if u.restart == nil {
+		u.ask = func(ctx context.Context, now bool) (bool, error) {
+			if !now { // as a service restart waits: the turn that runs finishes first
+				if err := waitDrained(ctx, u.hub, u.token, drainTimeout); err != nil {
+					return false, err
+				}
+			}
+			return askServeRestart(ctx, c.dataDir, "an update", serveRestartTake)
 		}
 	}
 	return runUpdate(ctx, u, o)
@@ -202,9 +236,19 @@ func runUpdate(ctx context.Context, u *updateEnv, o updateOpts) error {
 	// computer runs (nextRelease).
 	gh := os.Getenv("GITHUB_TOKEN")
 	var rel selfupdate.Release
-	if o.version != "" {
+	floor, byStage := selfupdate.StageByName(o.stage)
+	switch {
+	case o.stage != "" && o.version != "":
+		return exitError{2, "--stage picks the newest version of a stage and --version names one: give one of them"}
+	case o.stage != "" && !byStage:
+		return exitError{2, fmt.Sprintf("--stage %q: it is stable, rc, beta or alpha", o.stage)}
+	case o.version != "":
 		rel, err = selfupdate.ByTag(ctx, u.client, u.apiBase, u.repo, o.version, gh)
-	} else {
+	case floor == selfupdate.StageRelease:
+		rel, err = selfupdate.Latest(ctx, u.client, u.apiBase, u.repo, gh)
+	case byStage:
+		rel, err = selfupdate.Newest(ctx, u.client, u.apiBase, u.repo, gh, floor)
+	default:
 		rel, err = nextRelease(ctx, u.client, u.apiBase, u.repo, gh)
 	}
 	if err != nil {
@@ -219,6 +263,11 @@ func runUpdate(ctx context.Context, u *updateEnv, o updateOpts) error {
 	// (--version) or forced, not because it is the newest release there is:
 	// GitHub's latest is 0.2.0 while this computer runs 0.3.0-rc.3.
 	if o.version == "" && !o.force && !newerThanRunning(rel.Tag) {
+		if byStage {
+			fmt.Fprintf(u.out, "not updated: the newest %s version is %s, which is not later than the %s that runs. To go to it all the same, name it: tenant update --version %s\n",
+				o.stage, rel.Tag, version.Version, rel.Tag)
+			return nil
+		}
 		fmt.Fprintf(u.out, "up to date (%s; the newest release for it is %s, which is not a later version)\n", version.Version, rel.Tag)
 		return nil
 	}
@@ -258,7 +307,7 @@ func runUpdate(ctx context.Context, u *updateEnv, o updateOpts) error {
 	}
 	smoke, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	smokeOut, err := procprotect.CombinedOutput(exec.CommandContext(smoke, staged, "version", "--protection"))
+	smokeOut, err := procprotect.CombinedOutput(updateSmoke(smoke, staged))
 	if err != nil || !strings.Contains(string(smokeOut), newV) {
 		return fmt.Errorf("the new binary failed its smoke test (%s version: %v): %s", member, err, strings.TrimSpace(string(smokeOut)))
 	}
@@ -309,7 +358,7 @@ func runUpdate(ctx context.Context, u *updateEnv, o updateOpts) error {
 		return err
 	}
 	hubUp := false
-	if u.restart != nil {
+	if u.restart != nil || u.ask != nil {
 		_, err := attachFetchStatus(ctx, &http.Client{Timeout: 10 * time.Second}, u.hub, u.token)
 		hubUp = err == nil
 	}
@@ -319,7 +368,16 @@ func runUpdate(ctx context.Context, u *updateEnv, o updateOpts) error {
 	if u.restart == nil {
 		running, tasks = runningTenant(u.exe), startersOf(ctx, u.exe)
 	}
-	if err := selfupdate.Swap(u.exe, staged); err != nil {
+	// A serve that started again by itself after an earlier update is kept
+	// by the process of the version before (serverestart.go), which on
+	// Windows still holds that binary's file: it is set aside as a fleet
+	// child's is (childSwap), and deleted once that process has gone.
+	swap := selfupdate.Swap
+	if u.ask != nil {
+		sweepOldBinaries(u.exe)
+		swap = childSwap
+	}
+	if err := swap(u.exe, staged); err != nil {
 		_ = selfupdate.ClearState(marker)
 		if errors.Is(err, selfupdate.ErrPrevInUse) {
 			return exitError{2, err.Error()}
@@ -327,17 +385,36 @@ func runUpdate(ctx context.Context, u *updateEnv, o updateOpts) error {
 		return err
 	}
 	_ = os.RemoveAll(stage)
-	// 9. Restart. With no service there is nothing more to do here: the
-	// operator restarts, and the new binary is simply what starts.
-	if u.restart == nil {
+	// 9. Restart: the service manager's, where it runs Tenant; else the
+	// running serve is asked to start again by itself. When nothing takes
+	// that request (no serve runs here, or one from before it could), there
+	// is nothing more to do: the operator restarts, and the new binary is
+	// simply what starts.
+	st.Step = "restart"
+	_ = selfupdate.WriteState(marker, st)
+	restart := u.restart
+	if restart == nil && u.ask != nil {
+		took, err := u.ask(ctx, o.now)
+		if err != nil {
+			return fmt.Errorf("%w; the new binary is in place, and restarting Tenant finishes the update", err)
+		}
+		if took {
+			restart = func(ctx context.Context, now bool) error {
+				if took, err := u.ask(ctx, now); err != nil || !took {
+					return cmp.Or(err, errors.New("nothing took the request to start again"))
+				}
+				return nil
+			}
+		}
+	} else if restart != nil {
+		if err := restart(ctx, o.now); err != nil {
+			return fmt.Errorf("%w; the new binary is in place, `tenant service restart --now` finishes the update", err)
+		}
+	}
+	if restart == nil {
 		_ = selfupdate.ClearState(marker)
 		fmt.Fprint(u.out, restartNotice(version.Version, newV, running, tasks))
 		return nil
-	}
-	st.Step = "restart"
-	_ = selfupdate.WriteState(marker, st)
-	if err := u.restart(ctx, o.now); err != nil {
-		return fmt.Errorf("%w; the new binary is in place, `tenant service restart --now` finishes the update", err)
 	}
 	// 10. Confirm, when there was a hub to confirm with: the new version
 	// must answer, or the old binary goes back. Data is never restored
@@ -350,7 +427,7 @@ func runUpdate(ctx context.Context, u *updateEnv, o updateOpts) error {
 				return fmt.Errorf("the hub did not come up on %s, and the rollback failed: %w", newV, err)
 			}
 			msg := "the hub did not come up on " + newV + "; rolled the binary back"
-			if err := u.restart(ctx, true); err != nil {
+			if err := restart(ctx, true); err != nil {
 				msg += " (restart failed: " + err.Error() + ")"
 			}
 			_ = selfupdate.ClearState(marker)
@@ -587,10 +664,14 @@ func updateCheck(ctx context.Context, lc *launchConfig, client *http.Client, api
 
 // reportInterruptedUpdate files the marker of an update that never
 // finished, once per boot; `tenant update` finishes it or offers --rollback.
+// An update that put this very version in place a moment ago is not one: it
+// is watching this start, and clears its marker when serve answers.
 func reportInterruptedUpdate(ctx context.Context, dataDir string) {
-	if st, ok, _ := selfupdate.ReadState(updateMarker(dataDir)); ok {
-		catalog.UpdateInterrupted.Log(ctx, "from", st.From, "to", st.To, "step", st.Step, "running", version.Version)
+	st, ok, _ := selfupdate.ReadState(updateMarker(dataDir))
+	if !ok || st.To == version.Version && time.Since(st.Started) < updateUnderWay() {
+		return
 	}
+	catalog.UpdateInterrupted.Log(ctx, "from", st.From, "to", st.To, "step", st.Step, "running", version.Version)
 }
 
 // checkUpdate (doctor): an update that was interrupted, else whether a newer

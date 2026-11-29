@@ -23,6 +23,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -674,6 +675,7 @@ type e2eMaster struct {
 	env       map[string]string // for its serve process
 	proc      *e2eProc
 	dash      string // the dashboard's base URL
+	dashAddr  string // where the dashboard listens when a test needs it to keep its address; "" is a port of the system's choosing
 	token     string
 	fleet     string // where the fleet port listens
 	turns     int    // lines of proc.out already read for turns
@@ -692,7 +694,7 @@ func (m *e2eMaster) serve() {
 	m.t.Helper()
 	argv := append([]string{"serve", "--config", m.cfg, "--data", m.data, "--self-improve=false"}, m.flags...)
 	if m.scripted {
-		argv = append(argv, "--dashboard-addr", "127.0.0.1:0")
+		argv = append(argv, "--dashboard-addr", cmp.Or(m.dashAddr, "127.0.0.1:0"))
 	} else {
 		argv = append(argv, "--backend", "echo", "--dashboard=false")
 	}
