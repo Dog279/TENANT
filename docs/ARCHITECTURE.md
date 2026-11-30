@@ -28,10 +28,10 @@ block for drift.
 | Measure | Result |
 |---|---:|
 | Go packages | 109 |
-| Go files | 1,654 |
-| Test files | 844 |
-| Production Go LOC | 219,137 |
-| Test Go LOC | 193,356 |
+| Go files | 1,655 |
+| Test files | 845 |
+| Production Go LOC | 219,279 |
+| Test Go LOC | 193,460 |
 | Go modules | 1 |
 | Plugin capability packages | 15 |
 | Version | `0.0.1` |
