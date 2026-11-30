@@ -72,8 +72,12 @@ Releases page.
   machine's own page, in `tenant fleet show` and in the fleet log, as before.
   - "Change many machines at once" is now **Command Fleet**, laid out as four rows; it no
     longer updates machines.
-  - The Rollout card is gone: what it showed is in the Updates card. The notes under the
-    Command Fleet bar and under the Updates table are gone too.
+  - The Rollout card is gone: what it showed is in the Updates card.
+  - The Fleet pages (the list, a machine's page, a group's page, the set-up form) no longer
+    explain themselves: the footnotes, the notes under forms and the subtitles after a card's
+    heading are gone, and an empty list says so in one sentence. What a machine reports about
+    itself is still shown in quotes, without the footnote and its asterisks. Warnings, what a
+    setting does, and what a confirmation will do are unchanged.
 - **New: `tenant update --stage stable|rc|beta|alpha`** takes the newest version of a stage
   other than the one that runs. It installs nothing older by itself.
 - **Changed: where `tenant service` installed nothing, an update now restarts serve.** Serve

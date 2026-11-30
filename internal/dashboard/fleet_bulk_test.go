@@ -586,7 +586,7 @@ func TestFleetGroupFilter(t *testing.T) {
 	}
 	for _, q := range []string{"nope", "all", fleetConfirmed, "<b>x</b>"} {
 		body := get(t, s, "/fleet?group="+url.QueryEscape(q)).Body.String()
-		if !strings.Contains(body, "There is no group by that name, so no machine is shown.") || strings.Contains(body, `name="machine"`) {
+		if !strings.Contains(body, "There is no group by that name.") || strings.Contains(body, `name="machine"`) {
 			t.Errorf("the group %q: want the empty state", q)
 		}
 	}
@@ -675,7 +675,6 @@ func TestFleetGroups(t *testing.T) {
 	page := get(t, s, "/fleet/group/web").Body.String()
 	for _, want := range []string{
 		`<strong class="nm">web</strong> <span class="dim">· group of 2 machines, 1 rule</span>`,
-		"Changing this group, its machines or its rules, moves no machine.",
 		`<a class="linkbtn" href="/fleet/` + fleetConfirmed + `">` + longName(1) + `</a> <span class="on-tag">online</span>`,
 		`Apply to its 2 members`, "1 member's settings differ from what Apply would give it now.",
 		`<option value="` + fleetPending + `">` + longName(0) + ` (waiting for you)</option>`,
@@ -830,7 +829,6 @@ func TestFleetMachineParity(t *testing.T) {
 		`<input type="hidden" name="machine" value="` + fleetConfirmed + `"><input type="hidden" name="category" value="write"><button type="submit" name="mode" value="deny" class="btn sm">Deny</button>`,
 		"Can create and change files on this machine without asking you.",
 		`<a class="linkbtn nm" href="/fleet/group/web">web</a>`,
-		"Apply fleet rules lays the fleet's rules over this machine's settings, then the rules of each group it is in, in name order",
 		`action="/fleet/rules/add"`,
 	} {
 		if !strings.Contains(one, want) {

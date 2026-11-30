@@ -339,7 +339,7 @@ func TestFleetDashSettingsAndDrift(t *testing.T) {
 	for _, want := range []string{
 		`<strong>web1</strong> <span class="tag-new">waiting for you</span>`,
 		`<span class="nm">` + ch.id + `</span>`,
-		"Reported by the machine", "its own words, in quotes. This Tenant has not checked them.",
+		`<div class="card-head">Reported by the machine</div>`,
 		`<tr><th>System</th><td class="fl-said">&#34;linux&#34;</td></tr>`,
 		`<tr><th>Runs as</th><td class="fl-said">&#34;svc tenant&#34;</td></tr>`,
 		`<tr><th>Version</th><td class="fl-said">&#34;1.2.3 (reported by you)&#34;</td></tr>`,
@@ -390,7 +390,7 @@ func TestFleetDashSettingsAndDrift(t *testing.T) {
 		}
 	}
 	page = d.page("/fleet/" + ch.id)
-	if !strings.Contains(page, "No differences: this machine&#39;s approval settings are what a fresh copy would be.") || strings.Contains(page, "Yes, copy again") {
+	if !strings.Contains(page, "No differences.") || strings.Contains(page, "Yes, copy again") {
 		t.Errorf("a machine just confirmed differs from a fresh copy:\n%s", page)
 	}
 	if !strings.Contains(page, "Asks you before it can run commands and programs on this machine.") || strings.Contains(page, "on this computer") {
@@ -685,12 +685,12 @@ func TestFleetDashShowsWhatAMachineSaysAsItsWords(t *testing.T) {
 		}
 	}
 
-	// The page marks them: the footnote under the list, the heading on the
-	// machine's page, and every value in quotes.
-	if !strings.Contains(cleanList, "* Reported by the machine: its own words, in quotes. This Tenant has not checked them.") || !strings.Contains(cleanList, "<th>System*</th><th>Runs as*</th><th>Version*</th>") {
+	// The page marks them: every value in quotes, in its own class, and the
+	// heading on the machine's page.
+	if !strings.Contains(cleanList, "<th>System</th><th>Runs as</th><th>Version</th>") || !strings.Contains(cleanList, `<td class="fl-said">&#34;`) {
 		t.Errorf("the list does not mark what the machines reported:\n%s", cleanList)
 	}
-	if !strings.Contains(cleanOne, `Reported by the machine <span class="dim">· its own words, in quotes. This Tenant has not checked them.</span>`) {
+	if !strings.Contains(cleanOne, `<div class="card-head">Reported by the machine</div>`) || !strings.Contains(cleanOne, `<td class="fl-said">&#34;`) {
 		t.Errorf("the machine's page does not mark what it reported:\n%s", cleanOne)
 	}
 }
@@ -756,7 +756,7 @@ func TestFleetDashWhenAnotherProcessHoldsTheFleet(t *testing.T) {
 	srv.SetFleet(ctl)
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/fleet", nil))
-	for _, want := range []string{v.Holder, "Only the process that holds the fleet knows which machines are online.", `<span class="dim">known to the process that holds the fleet</span>`} {
+	for _, want := range []string{v.Holder, `<span class="dim">known to the process that holds the fleet</span>`} {
 		if !strings.Contains(rec.Body.String(), want) {
 			t.Errorf("the list is missing %q:\n%s", want, rec.Body.String())
 		}

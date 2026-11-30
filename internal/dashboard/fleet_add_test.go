@@ -182,7 +182,7 @@ func TestFleetAddShowsTheCodeOnce(t *testing.T) {
 		if tc.sse != strings.Contains(rec.Header().Get("Content-Type"), "text/event-stream") {
 			t.Errorf("%s: answered as %q", tc.name, rec.Header().Get("Content-Type"))
 		}
-		for _, want := range []string{fakeEnrollCode, "TENANT_ENROLL_CODE=&#39;" + fakeEnrollCode + "&#39; sudo", "it runs as root or SYSTEM, from boot", "works once, until 2026-11-19 10:15",
+		for _, want := range []string{fakeEnrollCode, "TENANT_ENROLL_CODE=&#39;" + fakeEnrollCode + "&#39; sudo", ", in an elevated terminal</div>", "works once, until 2026-11-19 10:15",
 			"192.168.1.5:9777", "a machine at another site cannot dial these", "Copy", "el.previousElementSibling.textContent"} {
 			if !strings.Contains(body, want) {
 				t.Errorf("%s: the answer lacks %q:\n%s", tc.name, want, body)
@@ -217,7 +217,7 @@ func TestFleetPageOffersAddMachine(t *testing.T) {
 	h := fleetServer(fleetFake(3)).served()
 	rec := sendForm(h, http.MethodGet, "/fleet", nil, here)
 	body := rec.Body.String()
-	for _, want := range []string{`action="/fleet/add"`, `name="name"`, `maxlength="63"`, "runs as root or SYSTEM, from boot"} {
+	for _, want := range []string{`action="/fleet/add"`, `name="name"`, `maxlength="63"`, "Make a code"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the Fleet page lacks %q", want)
 		}

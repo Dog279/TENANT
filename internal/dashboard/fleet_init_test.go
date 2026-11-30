@@ -34,7 +34,7 @@ func TestFleetInit(t *testing.T) {
 
 	body := get(t, s, "/fleet").Body.String()
 	for _, want := range []string{`action="/fleet/init"`, `name="listen" class="cinput" maxlength="255" value="0.0.0.0:9777"`,
-		`value="studio:9777, 10.0.0.2:9777"`, "Make this Tenant a fleet master", "The recovery key is not made here", "<code>tenant fleet init</code>"} {
+		`value="studio:9777, 10.0.0.2:9777"`, "Make this Tenant a fleet master", "This Tenant has no fleet yet."} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page of a Tenant with no fleet lacks %q:\n%s", want, body)
 		}
