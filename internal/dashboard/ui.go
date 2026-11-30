@@ -35,13 +35,16 @@ type ConfirmView struct {
 	Action, Label, Yes, Consequence string
 	Hidden                          []HiddenField
 	Danger, Inline                  bool
+	// Keep: the step stays open when its region is drawn again under it (a
+	// region that a poll refreshes).
+	Keep bool
 }
 
 // HiddenField is one form field the confirmed POST carries.
 type HiddenField struct{ Name, Value string }
 
 // uiFuncs is parsed into every template set (parseSSR and logsTmpl).
-var uiFuncs = template.FuncMap{"mul5": func(n int) int { return n * 5 }, "confirm": confirmStep, "confirmGo": confirmGo, "inline": inlineStep, "visibleText": visibleText, "waited": waited}
+var uiFuncs = template.FuncMap{"mul5": func(n int) int { return n * 5 }, "confirm": confirmStep, "confirmGo": confirmGo, "inline": inlineStep, "keep": keepStep, "visibleText": visibleText, "waited": waited}
 
 // confirmStep builds a ConfirmView: the action, the first button's label, one
 // plain consequence sentence, then name/value pairs for the hidden fields. An
@@ -69,6 +72,12 @@ func confirmGo(action, label, consequence string, kv ...string) (ConfirmView, er
 // reload"). Its action must be a literal URL in the template (F1).
 func inlineStep(v ConfirmView) ConfirmView {
 	v.Inline = true
+	return v
+}
+
+// keepStep makes a confirm step stay open while its region is drawn again.
+func keepStep(v ConfirmView) ConfirmView {
+	v.Keep = true
 	return v
 }
 

@@ -1,4 +1,7 @@
 {{define "content"}}
+{{/* The list's Updates table is drawn again every two seconds. The poll sits
+     here, outside fleet-body, on an element no answer ever patches. */}}
+{{if .Live}}<div data-on-interval__duration.2s="document.getElementById('fl-upd-live') && @get('{{.LiveURL}}')"></div>{{end}}
 {{template "fleet-body" .}}
 {{end}}
 
@@ -144,10 +147,8 @@
 </div>
 {{template "fl-defaults" .}}
 {{template "fl-groups" .}}
-{{with .View.Rollout}}{{template "fl-rollout" .}}
 </div>
 </div>
-{{end}}
 {{end}}
 {{end}}
 
@@ -158,33 +159,32 @@
      machine; Ask, Deny, Block and removing a Don't ask rule go at once. */}}
 {{define "fl-bulk-bar"}}
 <div class="fl-bulk mt">
-  <div class="card-head">Change many machines at once</div>
-  <div class="cronactions">
-    <label class="dim"><input type="radio" name="all" value="" checked> the machines checked above</label>
-    <label class="dim"><input type="radio" name="all" value="shown"> every machine shown ({{len .Shown}})</label>
+  <div class="card-head">Command Fleet</div>
+  <div class="fl-cmd">
+    <span class="dim">Machines</span>
+    <div class="cronactions">
+      <label><input type="radio" name="all" value="" checked> Checked</label>
+      <label><input type="radio" name="all" value="shown"> All shown ({{len .Shown}})</label>
+    </div>
+    <span class="dim">Fleet rules</span>
+    <div class="cronactions">
+      <button type="submit" name="action" value="apply" class="btn sm">Apply</button>
+      <button type="submit" name="action" value="copy" class="btn sm danger">Copy again</button>
+    </div>
+    <span class="dim">Setting</span>
+    <div class="cronactions">
+      <select name="category" aria-label="A safety setting">{{range .Categories}}<option value="{{.Category}}">{{.Title}}</option>{{end}}</select>
+      <select name="cat_mode" aria-label="Ask, Allow or Deny"><option value="ask">Ask</option><option value="allow">Allow</option><option value="deny">Deny</option></select>
+      <button type="submit" name="action" value="permission" class="btn sm">Set</button>
+    </div>
+    <span class="dim">Rule</span>
+    <div class="cronactions">
+      <input type="text" name="pattern" class="cinput" placeholder="a tool name, or a command rule" aria-label="A rule">
+      <select name="rule_mode" aria-label="Ask first, Don't ask or Block"><option value="ask">Ask first</option><option value="allow">Don't ask</option><option value="deny">Block</option></select>
+      <button type="submit" name="action" value="rule" class="btn sm">Add</button>
+      <button type="submit" name="action" value="unrule" class="btn sm">Remove</button>
+    </div>
   </div>
-  <div class="cronactions mt">
-    <button type="submit" name="action" value="apply" class="btn sm">Apply fleet rules</button>
-    <button type="submit" name="action" value="copy" class="btn sm danger">Copy again</button>
-  </div>
-  <div class="cronactions mt">
-    <select name="category" aria-label="A safety setting">{{range .Categories}}<option value="{{.Category}}">{{.Title}}</option>{{end}}</select>
-    <select name="cat_mode" aria-label="Ask, Allow or Deny"><option value="ask">Ask</option><option value="allow">Allow</option><option value="deny">Deny</option></select>
-    <button type="submit" name="action" value="permission" class="btn sm">Set it</button>
-  </div>
-  <div class="cronactions mt">
-    <input type="text" name="pattern" class="cinput" placeholder="a tool name, or a command rule" aria-label="A rule">
-    <select name="rule_mode" aria-label="Ask first, Don't ask or Block"><option value="ask">Ask first</option><option value="allow">Don't ask</option><option value="deny">Block</option></select>
-    <button type="submit" name="action" value="rule" class="btn sm">Add this rule</button>
-    <button type="submit" name="action" value="unrule" class="btn sm">Remove this rule</button>
-  </div>
-  <div class="cronactions mt">
-    <input type="text" name="version" class="cinput short" maxlength="48" placeholder="{{or $.View.OwnRelease "latest"}}" aria-label="The version to install, or empty for {{if $.View.OwnRelease}}the version this Tenant runs{{else}}the latest release{{end}}">
-    <label class="dim"><input type="checkbox" name="allow_older" value="yes"> allow an older version</label>
-    <label class="dim">at once <input type="number" name="at_once" class="cinput short" min="1" max="8" value="1" aria-label="How many machines update at once"></label>
-    <button type="submit" name="action" value="update" class="btn sm">Update</button>
-  </div>
-  <div class="dim mt">Ask, Deny, a Block or Ask first rule, and removing a Don't ask rule happen at once. Allow, a Don't ask rule, removing any other rule, Apply, Copy again and Update ask first, on a page that names every machine. Each machine's change is recorded on its own.</div>
 </div>
 {{end}}
 
@@ -234,57 +234,63 @@
 </div>
 {{end}}
 
-{{/* fl-rollout is the current or last rollout. A reason is the update's own
-     line, which quotes what the machine said: element content only. */}}
-{{define "fl-rollout"}}
-<div class="card">
-  <div class="card-head">Rollout <span class="dim">· to {{or .Version "the latest release"}}, {{.Limit}} at a time</span></div>
-  <div>{{if .Running}}<span class="risk">running</span>{{else}}<span class="tag">ended</span>{{end}} <span class="dim">· started {{.Started}}{{with .Finished}}, ended {{.}}{{end}}</span></div>
-  {{with .Stopped}}<div class="banner warn mt">The rollout was {{.}}.</div>{{end}}
-  {{range .Machines}}
-  <div class="ghead"><a class="linkbtn" href="{{.Href}}">{{.Name}}</a> <span class="{{.Pill}}">{{.Words}}</span>{{with .Reason}} <span class="dim">{{.}}</span>{{end}}</div>
-  {{end}}
-  {{if .Running}}
-  <div class="cronactions mt">
-    <form method="POST" action="/fleet/rollout/stop" class="inline" data-on:submit__prevent__throttle.1s="@post('/fleet/rollout/stop', {contentType:'form', retryMaxCount:0})"><button type="submit" class="btn sm">Stop the rollout</button></form>
-    <span class="dim"><a class="linkbtn" href="/fleet">Reload</a> to see how far it has got. Stop starts no more machines; those updating now finish.</span>
-  </div>
-  {{end}}
-  <div class="dim mt">The last rollout is kept until the next one starts, across a restart of Tenant. One that a restart cut short is not taken up again. Before a new one, give its interrupted machines a few minutes to link again and say how their update went: an update sent to one sooner replaces its record, and how the interrupted one went may then never be recorded. A machine that already runs the version is sent nothing.</div>
-</div>
-{{end}}
-
-{{/* fl-updates is the one place that says, for each machine shown, which
-     version it reports, the last update this Tenant sent it and how that
-     went: rolled back and why, or that it has not redialled. The record is
-     the process's that holds the fleet. The last line may quote what the
-     machine said: element content only. */}}
+{{/* fl-updates is where machines are updated, and where each one's version
+     and how its last update went are shown. Update all starts a rollout of
+     every machine shown (POST /fleet/bulk, which names them all on a page
+     first); a row's button updates that machine to the release this Tenant
+     runs (POST /fleet/update). fl-upd-live is the part the list draws again
+     every two seconds (GET /fleet/live): a running update shows its step and
+     its bar. A machine's own words are element content only. */}}
 {{define "fl-updates"}}
 <div class="card">
-  <div class="card-head">Updates <span class="dim">· each machine's version, and the last update this Tenant sent it</span></div>
+  <div class="card-head">Updates</div>
   {{if not .View.Here}}
   <div class="dim">The process that holds the fleet keeps the record of updates.</div>
   {{else}}
+  <form method="POST" action="/fleet/bulk" class="cronactions fl-updbar" data-on:submit__prevent__throttle.1s="@post('/fleet/bulk', {contentType:'form', retryMaxCount:0})">
+    <input type="hidden" name="all" value="shown">
+    {{if .Filter}}<input type="hidden" name="group" value="{{.Filter}}">{{end}}
+    <label class="dim">Version <input type="text" name="version" class="cinput short" maxlength="48" placeholder="{{or .View.OwnRelease "latest"}}" aria-label="The version to install, or empty for {{if .View.OwnRelease}}the version this Tenant runs{{else}}the latest release{{end}}"></label>
+    <label class="dim">At once <input type="number" name="at_once" class="cinput short" min="1" max="8" value="{{.AtOnce}}" aria-label="How many machines update at once"></label>
+    <button type="submit" name="action" value="update" class="btn sm">Update all</button>
+  </form>
+  {{template "fl-upd-live" .}}
+  {{end}}
+</div>
+{{end}}
+
+{{define "fl-upd-live"}}<div id="fl-upd-live" class="mt">
+  {{with .View.Rollout}}{{if .Running}}
+  <div class="cronactions">
+    <span class="risk">Updating {{len .Machines}} to {{or .Version "latest"}}</span>
+    <form method="POST" action="/fleet/rollout/stop" class="inline" data-on:submit__prevent__throttle.1s="@post('/fleet/rollout/stop', {contentType:'form', retryMaxCount:0})"><button type="submit" class="btn sm">Stop</button></form>
+  </div>
+  {{else if .Stopped}}<div class="dim">Last rollout {{.Stopped}}</div>
+  {{end}}{{end}}
   <div class="table-wrap"><table class="ovtable fl-facts fl-upd">
-    <tr><th>Machine</th><th>Version*</th><th>Last update</th><th>When</th><th>How it went</th></tr>
+    <tr><th>Machine</th><th>Version</th><th>Status</th><th></th></tr>
     {{range .Shown}}
     <tr>
       <td><a class="linkbtn" href="{{.Href}}">{{.Name}}</a></td>
       <td class="fl-said">{{.Version}}</td>
-      {{with .Update}}
-      <td>to {{or .To "a version not yet known"}}</td>
-      <td>{{or .Finished .Started}}</td>
-      <td><span class="{{.Pill}}">{{.Words}}</span>{{with .Away}} <strong>has not redialled since {{.}}</strong>{{end}}{{with .Last}} <span class="dim">{{.}}</span>{{end}}</td>
-      {{else}}
-      <td class="dim" colspan="3">none sent from this Tenant</td>
-      {{end}}
+      <td>
+        {{- if $.Queued .ID}}<span class="dim">Queued</span>
+        {{- else}}{{with .Update}}
+          {{- if .Running}}<progress class="fl-bar" max="100" value="{{.Percent}}" aria-label="{{.Step}}">{{.Percent}}%</progress><div class="dim">{{.Step}} · {{.Percent}}%</div>
+          {{- else}}<span class="{{if eq .Stage "done"}}on-tag{{else}}act-errtag{{end}}">{{.Status}}</span>
+          {{- end}}
+        {{- end}}{{end -}}
+      </td>
+      <td>
+        {{- if or (not .Button) ($.Queued .ID)}}<button type="button" class="btn sm" disabled>Update</button>
+        {{- else if eq .Button "Update"}}{{template "ui-confirm" (keep (inline (confirmGo "/fleet/update" "Update" (printf "%s restarts on %s. Its background commands end." .Name (or $.View.OwnRelease "the latest release")) "machine" .ID "list" "yes" "group" $.Filter)))}}
+        {{- else}}{{template "ui-confirm" (keep (inline (confirm "/fleet/update" "Downgrade" (printf "%s restarts on %s, an older version. Its background commands end." .Name $.View.OwnRelease) "machine" .ID "list" "yes" "group" $.Filter "allow_older" "yes")))}}
+        {{- end -}}
+      </td>
     </tr>
     {{end}}
   </table></div>
-  <div class="dim mt">* Reported by the machine. A machine that took an update and has not said how it went is recorded when it links again: back on the new version, or rolled back and why.</div>
-  {{end}}
-</div>
-{{end}}
+</div>{{end}}
 
 {{/* fleet-added is the code Add machine made, in the answer to that
      request only (handleFleetAdd): the code is a secret while it lives, so it

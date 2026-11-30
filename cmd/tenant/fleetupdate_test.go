@@ -536,8 +536,46 @@ func TestFleetUpdateWithNoVersionFollowsTheMaster(t *testing.T) {
 		t.Errorf("a master on 2.0.0, a machine on 2.0.0, no version asked: %+v; want done, nothing sent", st)
 	}
 	version.Version = "0.0.1" // a development build: the latest release, which this source does not have
-	if st := r.result(k, fleetUpdateOpts{}); st.Stage != fleetUpdFailed || !strings.Contains(strings.Join(st.Lines, "\n"), "releases/latest") {
+	if st := r.result(k, fleetUpdateOpts{}); st.Stage != fleetUpdFailed || st.Code != updErrLookup || !strings.Contains(strings.Join(st.Lines, "\n"), "releases/latest") {
 		t.Errorf("a development build as master, no version asked: %+v; want the latest release looked up", st)
+	}
+	// An older version, not allowed: refused with its own code.
+	version.Version = "2.0.0"
+	restart(nil, "3.0.0")
+	if st := r.result(k, fleetUpdateOpts{}); st.Stage != fleetUpdRefused || st.Code != updErrOlder {
+		t.Errorf("an older version, not allowed: stage %s, code %d", st.Stage, st.Code)
+	}
+}
+
+// Where a running update is, as the page's bar and its word say it. Only the
+// sending step measures anything; the bar never goes backwards on the way.
+func TestFleetUpdateProgress(t *testing.T) {
+	last := 0
+	for _, tc := range []struct {
+		s    fleetUpdateState
+		step string
+	}{
+		{fleetUpdateState{Stage: fleetUpdFetching}, "Starting"},
+		{fleetUpdateState{Stage: fleetUpdFetching, step: updStepDownloading}, "Downloading"},
+		{fleetUpdateState{Stage: fleetUpdSending}, "Sending"},
+		{fleetUpdateState{Stage: fleetUpdSending, sent: 10, size: 40}, "Sending"},
+		{fleetUpdateState{Stage: fleetUpdSending, sent: 40, size: 40}, "Sending"},
+		{fleetUpdateState{Stage: fleetUpdApplying, step: updStepDownloading}, "Updating"}, // a step of an earlier stage says nothing here
+		{fleetUpdateState{Stage: fleetUpdApplying, step: updStepConnecting}, "Establishing connection"},
+		{fleetUpdateState{Stage: fleetUpdApplying, step: updStepFinalizing}, "Finalizing"},
+		{fleetUpdateState{Stage: fleetUpdDone, Finished: time.Now()}, ""},
+	} {
+		step, percent := tc.s.Progress()
+		if step != tc.step || percent < last || percent > 100 {
+			t.Errorf("%s %q %d/%d: %q at %d%%, after %d%%; want %q", tc.s.Stage, tc.s.step, tc.s.sent, tc.s.size, step, percent, last, tc.step)
+		}
+		last = percent
+	}
+	if _, percent := (fleetUpdateState{Stage: fleetUpdSending, sent: 99, size: 40}).Progress(); percent != 70 {
+		t.Errorf("a machine that says it holds more than there is: %d%%, want the sending step's end", percent)
+	}
+	if last != 100 {
+		t.Errorf("an update that is done is at %d%%", last)
 	}
 }
 
@@ -562,25 +600,26 @@ func TestFleetUpdateHostileChildren(t *testing.T) {
 		upd   func(fleet.Update, func(func() *fleet.UpdateReport, string)) (fleet.UpdateAck, error)
 		stage string
 		want  string
+		code  int // what the Fleet page's list shows for it, in place of the sentence
 	}{
 		{"never takes a piece", func(p fleet.Update, _ func(func() *fleet.UpdateReport, string)) (fleet.UpdateAck, error) {
 			return fleet.UpdateAck{}, nil
-		}, fleetUpdFailed, "stopped taking the archive at 0.0 MB"},
+		}, fleetUpdFailed, "stopped taking the archive at 0.0 MB", updErrTransfer},
 		{"says it holds more than there is", func(p fleet.Update, _ func(func() *fleet.UpdateReport, string)) (fleet.UpdateAck, error) {
 			return fleet.UpdateAck{Received: p.Size + 5}, nil
-		}, fleetUpdFailed, "not about this archive"},
+		}, fleetUpdFailed, "not about this archive", updErrTransfer},
 		{"says it is applying what it does not have", func(p fleet.Update, _ func(func() *fleet.UpdateReport, string)) (fleet.UpdateAck, error) {
 			return fleet.UpdateAck{Received: 1, Applying: true}, nil
-		}, fleetUpdFailed, "does not hold all of"},
+		}, fleetUpdFailed, "does not hold all of", updErrTransfer},
 		{"refuses, in its own words", func(p fleet.Update, _ func(func() *fleet.UpdateReport, string)) (fleet.UpdateAck, error) {
 			if len(p.Data) == 0 {
 				return fleet.UpdateAck{}, nil
 			}
 			return fleet.UpdateAck{}, errors.New("the archive that arrived does not hash\x1b[2J")
-		}, fleetUpdFailed, `the machine refused the update: "fleet: the machine refused fleet/update: fleet: update: the archive that arrived does not hash [2J (-32005)"`},
+		}, fleetUpdFailed, `the machine refused the update: "fleet: the machine refused fleet/update: fleet: update: the archive that arrived does not hash [2J (-32005)"`, updErrRefused},
 		{"has it all and does not apply it", func(p fleet.Update, _ func(func() *fleet.UpdateReport, string)) (fleet.UpdateAck, error) {
 			return fleet.UpdateAck{Received: p.Size}, nil
-		}, fleetUpdFailed, "did not start applying it"},
+		}, fleetUpdFailed, "did not start applying it", updErrTransfer},
 		{"says it is done on a version it does not run", func(p fleet.Update, again func(func() *fleet.UpdateReport, string)) (fleet.UpdateAck, error) {
 			ack := honest(p)
 			if ack.Applying {
@@ -589,7 +628,7 @@ func TestFleetUpdateHostileChildren(t *testing.T) {
 				}, "1.0.0")
 			}
 			return ack, nil
-		}, fleetUpdFailed, `says the update to 2.0.0 is done, but reports version "1.0.0"`},
+		}, fleetUpdFailed, `says the update to 2.0.0 is done, but reports version "1.0.0"`, updErrVersion},
 		{"rolls back, and says why in words of its own", func(p fleet.Update, again func(func() *fleet.UpdateReport, string)) (fleet.UpdateAck, error) {
 			ack := honest(p)
 			if ack.Applying {
@@ -598,10 +637,10 @@ func TestFleetUpdateHostileChildren(t *testing.T) {
 				}, "1.0.0")
 			}
 			return ack, nil
-		}, fleetUpdRolledBack, `rolled back to "1.0.0": "it  ]0;pwned  broke"`},
+		}, fleetUpdRolledBack, `rolled back to "1.0.0": "it  ]0;pwned  broke"`, updErrRolledBack},
 		{"goes quiet after applying", func(p fleet.Update, _ func(func() *fleet.UpdateReport, string)) (fleet.UpdateAck, error) {
 			return honest(p), nil
-		}, fleetUpdFailed, "has not said within 5s"},
+		}, fleetUpdFailed, "has not said within 5s", updErrNoWord},
 		{"comes back on the new version", func(p fleet.Update, again func(func() *fleet.UpdateReport, string)) (fleet.UpdateAck, error) {
 			ack := honest(p)
 			if ack.Applying {
@@ -610,11 +649,11 @@ func TestFleetUpdateHostileChildren(t *testing.T) {
 				}, "2.0.0")
 			}
 			return ack, nil
-		}, fleetUpdDone, "back on the new version 2.0.0"},
+		}, fleetUpdDone, "back on the new version 2.0.0", 0},
 		{"stalls mid-transfer", func(p fleet.Update, _ func(func() *fleet.UpdateReport, string)) (fleet.UpdateAck, error) {
 			time.Sleep(10 * time.Second)
 			return honest(p), nil
-		}, fleetUpdFailed, "stopped answering during the transfer"},
+		}, fleetUpdFailed, "stopped answering during the transfer", updErrTransfer},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mu.Lock()
@@ -624,6 +663,12 @@ func TestFleetUpdateHostileChildren(t *testing.T) {
 			st := r.result(k, fleetUpdateOpts{version: "v2.0.0"})
 			if st.Stage != tc.stage || !strings.Contains(last(st), tc.want) {
 				t.Errorf("stage %s, said:\n%s\nwant %s with %q", st.Stage, strings.Join(st.Lines, "\n"), tc.stage, tc.want)
+			}
+			if st.Code != tc.code {
+				t.Errorf("code %d, want %d", st.Code, tc.code)
+			}
+			if step, percent := st.Progress(); step != "" || percent != 100 {
+				t.Errorf("an update that has ended is at %q, %d%%", step, percent)
 			}
 		})
 	}

@@ -306,11 +306,15 @@ func init() {
 	harnessFakes = append(harnessFakes, func(s *Server, mode fakeMode) {
 		f := fleetFake(13)
 		// A rollout under way, so its card is swept with the page.
-		f.view.Rollout = &FleetRollout{Version: "v2.0.0", Limit: 2, Started: "2026-11-24 10:00", Running: true, Machines: []FleetRolloutMachine{
-			{ID: fleetConfirmed, Name: longName(1), Status: "running", Stage: "sending"},
-			{ID: "m0000000000000002", Name: longName(2), Status: "skipped", Reason: "is offline (offline since 2026-11-24 09:00). Nothing is queued: run the update again once it is back"},
-			{ID: "m0000000000000006", Name: longName(6), Status: "waiting"},
+		f.view.Rollout = &FleetRollout{Version: "v2.0.0", Limit: 2, Running: true, Machines: []FleetRolloutMachine{
+			{ID: fleetConfirmed, Status: "running"},
+			{ID: "m0000000000000002", Status: "skipped"},
+			{ID: "m0000000000000006", Status: "waiting"},
 		}}
+		// And an update in each state the Updates card draws: under way, done, not done.
+		f.view.Machines[1].Update = &FleetUpdate{To: "2.0.0", Stage: "sending", Running: true, Step: "Sending", Percent: 45}
+		f.view.Machines[3].Update = &FleetUpdate{To: "2.0.0", Stage: "done"}
+		f.view.Machines[4].Update = &FleetUpdate{To: "2.0.0", Stage: "failed", Code: 21}
 		if mode == failing { // fleet.json can't be read, nor the defaults or the groups
 			f.view.Machines, f.view.Err = nil, errors.New(rawStoreClosed)
 			f.view.Defaults, f.view.DefaultsErr = nil, errors.New(rawStoreClosed)

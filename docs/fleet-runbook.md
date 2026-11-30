@@ -480,10 +480,12 @@ The Fleet page does all of this with the same operations and the same records, w
   rules with the editor a machine's page has.
 - **Groups:** make one, open it to add or take out machines and rules, **Apply** it to its
   members, delete it. The list can be narrowed to one group.
-- **Many machines at once:** tick machines in the list (or choose everyone shown, which the
-  master works out from the group you narrowed to, never from what the browser sent), then set
-  a category, add or remove a rule, apply the fleet's rules, copy again, or update. The answer
-  says "Done on 5 of 7." and names each machine that was not changed, with the reason.
+- **Command Fleet** (many machines at once): tick machines in the list (or choose everyone
+  shown, which the master works out from the group you narrowed to, never from what the browser
+  sent), then set a category, add or remove a rule, apply the fleet's rules, or copy again. The
+  answer says "Done on 5 of 7." and names each machine that was not changed, with the reason.
+- **Updates** is a card of its own: update every machine shown, or one machine from its row,
+  and watch each one's status as it goes (section 5a).
 - **A machine's page** uses the same controls and words as this Tenant's own Approvals & safety
   and Tools pages, and lists the groups the machine is in.
 
@@ -727,10 +729,15 @@ update, and an update in the middle.
 
 ### A rollout: many machines, a few at a time (TEN-546)
 
-On the dashboard's Fleet page, tick machines (or narrow the list to a group and choose everyone
-shown), pick **Update**, a version (empty is the release this Tenant runs, which the box shows
-in grey) and how many update at once (1
-to 8). The page first says how many machines it will update and names them, with those it
+On the dashboard's Fleet page, the **Updates** card has a **Version** box (empty is the
+release this Tenant runs, which the box shows in grey), **At once** (how many machines update
+at the same time, 1 to 8; it starts on what the last rollout used) and **Update all**, which
+updates every machine shown: narrow the list to a group first to update only that group. A
+row's own button updates that one machine to the release this Tenant runs: **Update**, or
+**Downgrade** where the machine runs something newer, greyed out where it runs that release
+already or cannot be reached.
+
+**Update all** first says how many machines it will update and names them, with those it
 leaves out and why (pending, revoked, offline: nothing is queued). After the second button the
 running Tenant that holds the fleet starts that many machines, in the list's order, and starts
 the next each time one ends:
@@ -738,13 +745,14 @@ the next each time one ends:
 - a machine that ends **done** is updated; one that already runs the version asked for counts
   as done, and nothing is sent to it;
 - a machine that is **refused** (offline, not confirmed, or the version asked for is older
-  than the one it runs and "allow an older version" is not ticked) is skipped with its reason,
-  and the rollout goes on;
+  than the one it runs: an older version goes to one machine at a time, from its row or its own
+  page) is skipped, and the rollout goes on;
 - the first machine that **rolls back or fails stops the rollout**: no further machine is
   started, those already updating finish, and the rest show as not started.
 
-The Fleet page shows the rollout while it runs and afterwards (reload it): each machine as
-waiting, its live stage, done, skipped and why, rolled back, failed or not started. **Stop**
+The Updates card shows the rollout as it goes, without a reload: a machine that waits its turn
+says **Queued**, one being updated shows a bar and the step it is on, and one that has ended
+says **Done** and the version or **ERROR** and a code (below). **Stop**
 starts no more machines; those updating finish. So does the fleet port going down, or another
 process taking the fleet: the rollout starts nothing over links it no longer holds. One rollout
 runs at a time. `tenant fleet update --all` and `--group <group>` stay as they were:
@@ -773,7 +781,7 @@ same machines: one that already runs the version counts as done and is sent noth
 does not go on by itself because that would update machines on the word of a process that is
 gone, to a "latest" that may have moved since.
 
-**Wait before the new rollout.** Give the machines shown as interrupted a few minutes to link
+**Wait before the new rollout.** Give the machines shown as ERROR 33 a few minutes to link
 again and say how their update went (the Updates card shows it), and start the new rollout
 then. A machine has one record, its last update, and an update sent to it replaces that
 record. Sent while the interrupted one is still unsettled, the new update takes its place, and
@@ -797,8 +805,8 @@ In the last case nobody was waiting when the machine finished, so the master rea
 machine says on its **next link**: "the machine linked again: back on the new version 1.4.0",
 or "the machine linked again: rolled back to "1.3.2": "<why>"". The same goes for an update
 whose machine went quiet past the 7 minutes the master waits: its word is recorded whenever it
-links again, hours later if need be, and a rollout that stopped at that machine then shows it
-as "failed, then done" (or "then rolled back"). Until then, while it has no link, the page says
+links again, hours later if need be, and its row then changes from ERROR 31 to Done (or to
+ERROR 30, rolled back). Until then, while it has no link, the machine's own page says
 **has not redialled since** and the time: when its link ended, or, when that was before this
 Tenant started, when the update was last written down. `GET /api/fleet` gives the same time as
 `not_redialled_since` in the machine's `update`.
@@ -831,11 +839,47 @@ let that one keep the fleet until every machine has said how it went.
 
 ### Where to look: the Updates card (TEN-552)
 
-The Fleet page has one card, **Updates**, with a row for each machine shown: the version it
-reports, the last update this Tenant sent it and when, and how that went: done, rolled back
-with the machine's reason, failed with the reason, or **has not redialled since** a time for a
-machine that took an update and has not come back. A machine's own page says the same in its
-Update card, with every line of the update.
+The Fleet page's **Updates** card has a row for each machine shown: the version it reports, the
+status of the last update this Tenant sent it, and its button. The table is drawn again every
+two seconds, so nothing needs a reload.
+
+While an update runs, the status is a bar and the step it is on:
+
+| Step | What is happening |
+|---|---|
+| Queued | the machine waits its turn in a rollout |
+| Starting | the release is being looked up |
+| Downloading | this Tenant fetches and verifies the release |
+| Sending | the archive goes to the machine over its link; the bar moves with the bytes it holds |
+| Updating | the machine has the whole archive, has checked it, and is restarting into it |
+| Establishing connection | the machine has left its link and the new version has not dialled yet |
+| Finalizing | the new version reached this Tenant in its trial run and is being put in place |
+
+When it has ended, the status is **Done** and the version, or **ERROR** and a code. The list
+shows the code only. The machine's own page has every line of the update in words, and so do
+`tenant fleet show <name>` and the fleet log. `GET /api/fleet` gives the code as `code` in the
+machine's `update`.
+
+#### Update status codes
+
+| Code | What happened | What to do |
+|---|---|---|
+| 10 | This Tenant names no repository to take releases from | A build of your own: set `TENANT_UPDATE_REPO=owner/name`, or send a build with `tenant fleet update --build`. |
+| 11 | The release could not be looked up | Check the version, and that this computer reaches GitHub. Nothing was sent. |
+| 12 | The release could not be fetched and verified on this Tenant | The download failed, or its checksum or signature did not verify. Nothing was sent. |
+| 13 | The machine does not say which processor it has | It runs a Tenant from before it did: `tenant fleet update <name> --arch amd64` (or `arm64`). |
+| 14 | The version is older than the one the machine runs | Nothing was sent. To go back: the row's **Downgrade**, "allow an older version" on the machine's page, or `--allow-older`. |
+| 15 | The build handed over is not one for this machine, or cannot be read | `--build` only: its name must say this machine's system and processor. |
+| 20 | The machine went offline during the transfer | Nothing changed on it. Update it again when it is back: the transfer goes on from what arrived. |
+| 21 | The machine refused the update | Its own check said no: it could not verify the release, it is already applying another update, or its rule does not take this one. Its page has its words. |
+| 22 | The transfer stopped | The machine stopped answering, or answered out of turn. Nothing changed on it unless all of the archive had arrived. |
+| 30 | The machine rolled back | The new version did not come up, and the machine runs the old one again. Its page says why. |
+| 31 | The machine has not said how it went | It took the update and said nothing within 7 minutes. Its word is recorded when it links again, and the row changes then. |
+| 32 | The machine says it is done, and reports another version | What it runs is not known. Look at the machine: `tenant child status` there. |
+| 33 | This Tenant stopped while the update was under way | If the machine had the whole archive, its word is recorded when it links again; otherwise update it again. |
+
+A code keeps its meaning: a new cause gets a new number. **ERROR** with no number is a record
+written by a Tenant from before there were codes.
 
 ## 5b. Losing the master (TEN-533)
 
@@ -950,8 +994,8 @@ online as soon as a link is made; there is no command to bring it back.
 | `fleet: <name> is offline: offline since …` | no link. Nothing was sent, nothing is queued. A dead link is noticed within a minute (two missed 30 s pings). |
 | `fleet: OUTCOME UNKNOWN … call <id>` | the link dropped mid-call. The call was not sent again. When the machine is back: `fleet_process {"host":…,"action":"result","id":"<id>"}`. The machine keeps the last 32 results (2 MiB at most) for ten minutes; a pause or a restart of its child drops them. The id of a call is also in the machine's audit log. |
 | `tenant serve (process N) holds the fleet, on …` | this process does not hold the links; work from that one. |
-| Fleet page: "has not redialled since …" | the machine took an update, never said how it went, and has no link now. It may be restarting, rolled back and unable to reach the master, or off. Look at it: `tenant child status` on the machine shows its last update. Its word is recorded here when it links again. |
-| Fleet page: "The rollout was cut short when this Tenant stopped" | the master restarted during a rollout. Nothing more was sent. Give the machines that show as interrupted a few minutes to link again and say how their update went, then start a new rollout for the ones that did not get the version (section 5a, "The master restarts"). |
+| Fleet page: ERROR 31, and on the machine's page "has not redialled since …" | the machine took an update, never said how it went, and has no link now. It may be restarting, rolled back and unable to reach the master, or off. Look at it: `tenant child status` on the machine shows its last update. Its word is recorded here when it links again. |
+| Fleet page: "Last rollout cut short when this Tenant stopped" | the master restarted during a rollout. Nothing more was sent. Give the machines that show ERROR 33 a few minutes to link again and say how their update went, then start a new rollout for the ones that did not get the version (section 5a, "The master restarts"). |
 | `child status`: "the master rejected this machine" | its certificate is not pinned on the master (revoked, or the master was rebuilt), or the master cannot read `fleet.json` just now. The child keeps trying, slowly. |
 | `child status`: "it is revoked" | the master revoked it. The child has stopped (exit 0) and will not connect with this key again: uninstall and enroll anew, or `tenant child rehome` with a code from the master it should trust now. |
 | memory "needs recovery key" (`fleet show`, `/fleet`, the Fleet page, doctor) | the machine's copies, or this master's own snapshot, were made under another fleet key. Nothing is overwritten. `tenant fleet recover <name>` with that fleet's recovery identity (section 5b). |
