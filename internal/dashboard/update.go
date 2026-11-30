@@ -1,24 +1,21 @@
 package dashboard
 
 // update.go is the Update page, the last link of the left pane: the version
-// that runs, a check for what there is to update to, and the update itself.
+// that runs, a check for what is published, and a button for each stage.
 //
-// The page picks a stage, not a version: stable, rc, beta or alpha. Each
-// offers the newest version that is at least as finished as it, so "beta"
-// offers a release once the release is out. The list starts on the stage
-// that runs, and any other can be picked.
+// A stage (stable, rc, beta, alpha) offers the newest version that is at
+// least as finished as it. Its button says Update for a newer version and
+// Downgrade for an older one, and is greyed out for the version that runs.
 //
 // Starting an update takes a signed-in browser's session, as a fleet rollout
 // does: the API key starts none. It also holds to what the page showed: the
-// version the page named for the stage is sent back with the form, and an
-// update is not started for another one. A version older than the one that
-// runs is confirmed twice, the second time on a page of its own that says
-// what going back can cost.
+// version the row named is sent back with the form, and an update is not
+// started for another one.
 //
 // The update is `tenant update`, run by serve as a process of its own
 // (cmd/tenant, dashSelfUpdate): the same verified download, backup, swap and
-// rollback. Tenant then starts again by itself, so the page is away for a
-// while; what the update printed is on the page when it is back.
+// rollback. Tenant then starts again by itself; what the update printed is on
+// the page when it is back.
 
 import (
 	"context"
@@ -44,9 +41,6 @@ type UpdateControl interface {
 // UpdateView is the Update page's state.
 type UpdateView struct {
 	Version string // the version that runs
-	Stage   string // its stage: stable, rc, beta or alpha; "" for a build that is on none
-	Commit  string
-	Built   string
 	Refused string // why this Tenant is not updated from here, when it is not
 	// Checked is when the release source last answered ("" never, in this
 	// run of Tenant), and Offers what it said.
@@ -79,19 +73,18 @@ func (o UpdateOffer) Label() string {
 	return o.Stage
 }
 
-// Words says where the offer stands, for the table.
-func (o UpdateOffer) Words() string {
+// Button is what the row's button does: "Update" to a newer version,
+// "Downgrade" to an older one (or one that cannot be ordered against what
+// runs), and "" where there is nothing to do: no version, or the one that
+// runs. The page greys the button out for "".
+func (o UpdateOffer) Button() string {
 	switch {
-	case o.Tag == "":
-		return "nothing published yet"
+	case o.Tag == "" || o.Is == "same":
+		return ""
 	case o.Is == "newer":
-		return "newer than what runs"
-	case o.Is == "same":
-		return "this is what runs"
-	case o.Is == "older":
-		return "older than what runs"
+		return "Update"
 	}
-	return "cannot be compared with what runs"
+	return "Downgrade"
 }
 
 // UpdateRun is an update started from the page.
@@ -111,35 +104,24 @@ func (s *Server) mountUpdateSSR(mux *http.ServeMux) {
 	mux.HandleFunc("POST /update/start", needConfirm(nil, s.handleUpdateStart))
 }
 
-// updateStep is the second confirmation, for a version older than the one
-// that runs.
-type updateStep struct {
-	Stage, Label, Tag, From string
-}
-
 type updatePageData struct {
 	layoutData
 	Configured bool
 	View       UpdateView
-	Pick       string      // the stage the list starts on: the one that runs, when it is offered
-	Step       *updateStep // in place of the page: confirm going back
 	Msg, Err   string
 }
 
-// Busy: an update started here has not ended. No other is offered meanwhile.
+// Busy: an update has not ended.
 func (d updatePageData) Busy() bool { return d.View.Run != nil && d.View.Run.Running }
+
+// Locked: no button starts anything, because an update runs or this Tenant
+// is not updated from here.
+func (d updatePageData) Locked() bool { return d.Busy() || d.View.Refused != "" }
 
 func (s *Server) updateData() updatePageData {
 	d := updatePageData{layoutData: layoutData{Title: "Update", Page: "update"}}
-	if s.update == nil {
-		return d
-	}
-	d.Configured, d.View = true, s.update.View()
-	if len(d.View.Offers) > 0 {
-		d.Pick = d.View.Offers[0].Stage
-		if slices.ContainsFunc(d.View.Offers, func(o UpdateOffer) bool { return o.Stage == d.View.Stage }) {
-			d.Pick = d.View.Stage
-		}
+	if s.update != nil {
+		d.Configured, d.View = true, s.update.View()
 	}
 	return d
 }
@@ -152,79 +134,58 @@ func (s *Server) handleUpdatePage(w http.ResponseWriter, r *http.Request) {
 
 // updateDone is every Update form's answer: in place for a Datastar post,
 // with the toast and #update-body drawn again; a 303 with the flash otherwise.
-func (s *Server) updateDone(w http.ResponseWriter, r *http.Request, d updatePageData, msg, errMsg string) {
-	s.formDone(w, r, "/update", msg, errMsg, func() (string, error) { return part(s.tmpl.update, "update-body", d) })
+func (s *Server) updateDone(w http.ResponseWriter, r *http.Request, msg, errMsg string) {
+	s.formDone(w, r, "/update", msg, errMsg, func() (string, error) { return part(s.tmpl.update, "update-body", s.updateData()) })
 }
 
 func (s *Server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 	if s.update == nil {
-		s.updateDone(w, r, s.updateData(), "", "")
+		s.updateDone(w, r, "", "")
 		return
 	}
 	if err := s.update.Check(r.Context()); err != nil {
-		s.updateDone(w, r, s.updateData(), "", s.flashFor(r.Context(), "update check", err, "Couldn't ask what there is to update to. Nothing changed."))
+		s.updateDone(w, r, "", s.flashFor(r.Context(), "update check", err, "Couldn't check for updates."))
 		return
 	}
-	s.updateDone(w, r, s.updateData(), "Checked. What each stage offers is below.", "")
+	s.updateDone(w, r, "Checked.", "")
 }
 
 const (
-	updateNeedsBrowser = "Updating Tenant takes a browser signed in to this dashboard. The API key can't start an update."
-	updateStale        = "What is available has changed since this page was shown, so nothing was started. Look at the list again."
+	updateNeedsBrowser = "Sign in to the dashboard in a browser to update. The API key can't start an update."
+	updateStale        = "The list has changed since this page was shown. Nothing was started."
 )
 
-// handleUpdateStart is POST /update/start (stage, tag, confirm=yes, and
-// again=yes for an older version): start the update the page offered.
+// handleUpdateStart is POST /update/start (stage, tag, confirm=yes): start
+// the update the row offered.
 func (s *Server) handleUpdateStart(w http.ResponseWriter, r *http.Request) {
-	d := s.updateData()
 	if s.update == nil {
-		s.updateDone(w, r, d, "", "")
+		s.updateDone(w, r, "", "")
 		return
 	}
 	if _, ok := s.signedInBrowser(r); !ok {
-		s.updateDone(w, r, d, "", updateNeedsBrowser)
+		s.updateDone(w, r, "", updateNeedsBrowser)
 		return
 	}
+	d := s.updateData()
 	stage := strings.ToLower(strings.TrimSpace(r.FormValue("stage")))
 	i := slices.IndexFunc(d.View.Offers, func(o UpdateOffer) bool { return o.Stage == stage })
 	switch {
 	case d.View.Refused != "":
-		s.updateDone(w, r, d, "", d.View.Refused)
-		return
+		s.updateDone(w, r, "", d.View.Refused)
 	case d.Busy():
-		s.updateDone(w, r, d, "", "An update is running already. This page shows how it goes when you reload it.")
-		return
+		s.updateDone(w, r, "", "An update is already running.")
 	case i < 0 || d.View.Offers[i].Tag == "":
-		s.updateDone(w, r, d, "", "Nothing is published for that choice, so nothing was started. Check for updates first.")
-		return
-	}
-	offer := d.View.Offers[i]
-	// The page named a version for this stage: that one, or nothing.
-	if shown := r.FormValue("tag_" + stage); shown != offer.Tag {
-		s.updateDone(w, r, d, "", updateStale)
-		return
-	}
-	switch offer.Is {
-	case "same":
-		s.updateDone(w, r, d, "Tenant already runs "+offer.Tag+". Nothing changed.", "")
-		return
-	case "newer":
-	default: // older, or not comparable: going back is confirmed a second time, on its own page
-		if r.FormValue("again") != "yes" {
-			d.Step = &updateStep{Stage: stage, Label: offer.Label(), Tag: offer.Tag, From: d.View.Version}
-			// A plain post gets the step as the page itself: a redirect
-			// would lose it.
-			if r.Header.Get("Datastar-Request") == "" {
-				s.render(w, s.tmpl.update, d)
-				return
-			}
-			s.updateDone(w, r, d, "", "")
+		s.updateDone(w, r, "", "Nothing is published for that stage. Check for updates first.")
+	case r.FormValue("tag") != d.View.Offers[i].Tag: // the row named a version: that one, or nothing
+		s.updateDone(w, r, "", updateStale)
+	case d.View.Offers[i].Is == "same":
+		s.updateDone(w, r, "Tenant already runs "+d.View.Offers[i].Tag+".", "")
+	default:
+		tag := d.View.Offers[i].Tag
+		if err := s.update.Start(tag); err != nil {
+			s.updateDone(w, r, "", s.flashFor(r.Context(), "update start", err, "Couldn't start the update."))
 			return
 		}
+		s.updateDone(w, r, "Updating to "+tag+". Tenant restarts; reload this page in a minute.", "")
 	}
-	if err := s.update.Start(offer.Tag); err != nil {
-		s.updateDone(w, r, s.updateData(), "", s.flashFor(r.Context(), "update start", err, "Couldn't start the update. Nothing changed."))
-		return
-	}
-	s.updateDone(w, r, s.updateData(), "Updating to "+offer.Tag+". Tenant starts again when the new version is in place, so this page is away for a minute or so. Reload it to see how it went.", "")
 }

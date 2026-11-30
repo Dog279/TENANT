@@ -145,12 +145,12 @@ func (m *e2eMaster) signIn() *http.Cookie {
 	return cookies[0]
 }
 
-// The dashboard's Update page, on a serve that is a real process: check, pick
-// a stage from the list, confirm. Tenant installs that stage's newest version
-// and starts again by itself, and the page then shows what the update said.
-// The second update is started by a serve that is itself kept by the process
-// of the first version: the update outlives the serve that started it. An
-// older version is asked about twice, and then installed too.
+// The dashboard's Update page, on a serve that is a real process: check, then
+// press a stage's button. Tenant installs that stage's newest version and
+// starts again by itself, and the page then shows what the update said. The
+// second update is started by a serve that is itself kept by the process of
+// the first version: the update outlives the serve that started it. The third
+// is a downgrade, from the button that says so.
 func TestUpdateFromTheDashboard(t *testing.T) {
 	if testing.Short() {
 		t.Skip("starts serve as a process and updates it from its dashboard")
@@ -182,35 +182,26 @@ func TestUpdateFromTheDashboard(t *testing.T) {
 		t.Helper()
 		rel.publish("v"+v, e2eBuild(t, filepath.Join(h.join("builds"), v), v, ""))
 	}
-	// update is the operator at the page: it checks, finds the list on the
-	// stage that runs (on), picks stage, whose newest version is tag, and
-	// confirms; twice when that version is older than the one that runs.
-	update := func(on, stage, tag string, older bool) {
+	// update is the operator at the page: it checks, finds stage's row with
+	// tag as its newest version and button on its button, and presses it.
+	update := func(stage, tag, button string) {
 		t.Helper()
 		from := running()
 		b := m.signIn()
-		if code, body, flash, _ := m.page(b, http.MethodPost, "/update/check", url.Values{}); code != http.StatusSeeOther || !strings.Contains(flash, "Checked.") {
+		if code, body, flash, _ := m.page(b, http.MethodPost, "/update/check", url.Values{}); code != http.StatusSeeOther || flash != "Checked." {
 			t.Fatalf("check: %d %q %s", code, flash, body)
 		}
 		_, page, _, _ := m.page(b, http.MethodGet, "/update", nil)
-		for _, want := range []string{`<strong>Tenant ` + from + `</strong>`, `<option value="` + on + `" selected>`, `name="tag_` + stage + `" value="` + tag + `"`} {
-			if !strings.Contains(page, want) {
-				t.Fatalf("on %s the Update page lacks %q:\n%s", from, want, page)
-			}
+		row := strings.Index(page, `<input type="hidden" name="stage" value="`+stage+`"><input type="hidden" name="tag" value="`+tag+`">`)
+		if row < 0 || !strings.Contains(page, `<strong>Tenant `+from+`</strong>`) {
+			t.Fatalf("on %s the Update page has no button for %s at %s:\n%s", from, stage, tag, page)
 		}
-		form := url.Values{"stage": {stage}, "tag_" + stage: {tag}, "confirm": {"yes"}}
+		const label = `<span class="c-open">`
+		if at := strings.LastIndex(page[:row], label); at < 0 || !strings.HasPrefix(page[at+len(label):], button+"</span>") {
+			t.Fatalf("on %s the %s row's button does not say %s:\n%s", from, stage, button, page)
+		}
 		at := m.proc.out.count()
-		code, body, flash, _ := m.page(b, http.MethodPost, "/update/start", form)
-		if older {
-			if code != http.StatusOK || !strings.Contains(body, "Go back from "+from+" to "+tag+"?") {
-				t.Fatalf("an older version was not asked about a second time: %d %q %s", code, flash, body)
-			}
-			if v := running(); v != from {
-				t.Fatalf("the first confirmation of an older version changed what runs: %s", v)
-			}
-			form.Set("again", "yes")
-			code, body, flash, _ = m.page(b, http.MethodPost, "/update/start", form)
-		}
+		code, body, flash, _ := m.page(b, http.MethodPost, "/update/start", url.Values{"stage": {stage}, "tag": {tag}, "confirm": {"yes"}})
 		if code != http.StatusSeeOther || !strings.Contains(flash, "Updating to "+tag+".") {
 			t.Fatalf("start: %d %q %s\nserve said:\n%s", code, flash, body, m.proc.said())
 		}
@@ -226,7 +217,7 @@ func TestUpdateFromTheDashboard(t *testing.T) {
 		deadline := time.Now().Add(time.Minute)
 		for {
 			_, page, _, _ = m.page(m.signIn(), http.MethodGet, "/update", nil)
-			if strings.Contains(page, "The last update from this page: "+tag) && strings.Contains(page, done) {
+			if strings.Contains(page, `<div class="card-head">Last update</div>`) && strings.Contains(page, done) {
 				break
 			}
 			if time.Now().After(deadline) {
@@ -240,12 +231,11 @@ func TestUpdateFromTheDashboard(t *testing.T) {
 	}
 
 	publish("2.0.0")
-	update("stable", "stable", "v2.0.0", false)
-	// A release candidate comes out. Stable still offers what runs; the
-	// list is switched to RC. This serve is kept by the first process.
+	update("stable", "v2.0.0", "Update")
+	// A release candidate comes out, and the RC row offers it. This serve is
+	// kept by the first process.
 	publish("2.1.0-rc.1")
-	update("stable", "rc", "v2.1.0-rc.1", false)
-	// And back to the release: the list now starts on RC, and Stable's
-	// newest is older than what runs.
-	update("rc", "stable", "v2.0.0", true)
+	update("rc", "v2.1.0-rc.1", "Update")
+	// And back to the release: Stable's newest is now older than what runs.
+	update("stable", "v2.0.0", "Downgrade")
 }

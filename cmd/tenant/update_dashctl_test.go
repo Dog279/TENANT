@@ -47,7 +47,7 @@ func TestDashSelfUpdate(t *testing.T) {
 	data, cfg := t.TempDir(), t.TempDir()
 	d := &dashSelfUpdate{c: &commonFlags{dataDir: data, cfgDir: cfg, agent: "main"}, addr: func() string { return "127.0.0.1:1" }}
 
-	if v := d.View(); v.Version != "9.9.9" || v.Stage != "stable" || v.Refused != "" || v.Checked != "" || len(v.Offers) != 0 || v.Run != nil {
+	if v := d.View(); v.Version != "9.9.9" || v.Refused != "" || v.Checked != "" || len(v.Offers) != 0 || v.Run != nil {
 		t.Fatalf("before anything is checked: %+v", v)
 	}
 	offers := func() string {
@@ -63,10 +63,10 @@ func TestDashSelfUpdate(t *testing.T) {
 	if got, want := offers(), "stable=v9.9.9/same rc=v9.9.9/same beta=v9.9.9/same alpha=v99.0.0-alpha.1/newer"; got != want || d.View().Checked == "" {
 		t.Errorf("checked on 9.9.9:\n got %s\nwant %s", got, want)
 	}
-	// The same answer, seen from a later version on another stage.
+	// The same answer, seen from a later version.
 	version.Version = "100.0.0-beta.1"
-	if got, want := offers(), "stable=v9.9.9/older rc=v9.9.9/older beta=v9.9.9/older alpha=v99.0.0-alpha.1/older"; got != want || d.View().Stage != "beta" {
-		t.Errorf("seen from 100.0.0-beta.1 (stage %q):\n got %s\nwant %s", d.View().Stage, got, want)
+	if got, want := offers(), "stable=v9.9.9/older rc=v9.9.9/older beta=v9.9.9/older alpha=v99.0.0-alpha.1/older"; got != want {
+		t.Errorf("seen from 100.0.0-beta.1:\n got %s\nwant %s", got, want)
 	}
 	version.Version = "9.9.9"
 	// A source that does not answer says so in plain words, and what the
@@ -81,7 +81,7 @@ func TestDashSelfUpdate(t *testing.T) {
 	// A development build, and a build that names no repository, are not
 	// updated from the page.
 	version.Dirty = "true"
-	if v := d.View(); !strings.Contains(v.Refused, "development build") || v.Stage != "" {
+	if v := d.View(); !strings.Contains(v.Refused, "development build") {
 		t.Errorf("a development build: %+v", v)
 	}
 	version.Dirty, version.Repo = "false", ""
@@ -111,7 +111,7 @@ func TestDashSelfUpdate(t *testing.T) {
 	if v := d.View(); v.Run == nil || v.Run.To != "v10.0.0" || !v.Run.Running {
 		t.Fatalf("a started update: %+v", v.Run)
 	}
-	if err := d.Start("v10.0.0"); !errors.As(err, &plain) || !strings.Contains(err.Error(), "running already") {
+	if err := d.Start("v10.0.0"); !errors.As(err, &plain) || !strings.Contains(err.Error(), "already running") {
 		t.Errorf("a second update while one runs: %v", err)
 	}
 	letGo()
@@ -146,7 +146,7 @@ func TestDashSelfUpdate(t *testing.T) {
 		t.Errorf("an update a terminal started: %+v", v.Run)
 	}
 	mark(time.Now().Add(-updateUnderWay() - time.Minute))
-	if v := d.View(); !strings.Contains(v.Refused, "from 9.9.9 to 10.0.0 was interrupted at the confirm step") || v.Run != nil {
+	if v := d.View(); !strings.Contains(v.Refused, "from 9.9.9 to 10.0.0 was interrupted") || v.Run != nil {
 		t.Errorf("an interrupted update: refused %q, run %+v", v.Refused, v.Run)
 	}
 }
