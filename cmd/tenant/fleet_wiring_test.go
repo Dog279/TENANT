@@ -178,7 +178,7 @@ func TestTheFleetToolsWorkOnThisProcessesFleet(t *testing.T) {
 // serve and the terminal app wire the tools where they build the main
 // agent's tool set: before any turn can run.
 func TestServeAndTheTerminalAppWireTheFleetTools(t *testing.T) {
-	for file, fn := range map[string]string{"serve.go": "cmdServe", "commands.go": "cmdTUI"} {
+	for file, fn := range map[string]string{"serve.go": "serveOnce", "commands.go": "cmdTUI"} {
 		fset := token.NewFileSet()
 		f, err := parser.ParseFile(fset, file, nil, parser.SkipObjectResolution)
 		if err != nil {

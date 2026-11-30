@@ -228,36 +228,92 @@ build carries no key and updates as described here. SECURITY.md, "Release signat
 1. writes an unencrypted backup of the config and data dirs to `<data dir>-backups/pre-update-<old version>.tenant-backup`
    (credentials are left out; the previous pre-update backup is replaced);
 2. swaps the binary in with no gap, keeping the old one as `tenant.prev`;
-3. restarts the service (`tenant service restart`, which waits for the running turn unless `--now`);
+3. restarts Tenant, waiting for the running turn unless `--now`: the service (`tenant service
+   restart`), or, where `tenant service` installed none, the running serve, which starts again by
+   itself (below);
 4. polls `/api/status` for up to 90 s until it reports the new version; if it never does, the old binary
-   goes back and the service is restarted again.
+   goes back and Tenant is restarted again.
 
 ```
 tenant update --check                 # one line, running vs the newest release; exit 10 when an update exists
-tenant update [--version vX.Y.Z] [--yes] [--now] [--force]
+tenant update [--version vX.Y.Z | --stage stable|rc|beta|alpha] [--yes] [--now] [--force]
 tenant update --rollback              # put tenant.prev back; prints the data-restore command
 ```
 
-**Which release.** With no `--version` the update follows what runs:
+**Which release.** With no `--version` the update follows what runs.
 
-- On a release it is the latest release. Release candidates are not offered.
-- On a release candidate it is the newest version there is, candidates included. One candidate
-  updates to the next and the last one to the release, and from then on the install is back on
-  releases.
-- To start taking candidates, install one by name: `tenant update --version v0.3.0-rc.3`.
-  Nothing else sets it.
+A prerelease says how finished it is by its first word, and the three stages come in this order
+before the release they lead to (`0.4.0-alpha.1`, `0.4.0-beta.1`, `0.4.0-rc.1`, `0.4.0`):
+
+| Stage | What it is |
+|---|---|
+| `alpha` | new work, which may be broken |
+| `beta` | has been through an update round on real machines |
+| `rc` | a release candidate: meant to ship as it is, unless something turns up |
+
+- On a release the update takes the latest release. Prereleases are not offered.
+- On a prerelease it takes the newest version among the releases at least as finished as the
+  one that runs: on a release candidate, candidates and releases; on a beta, betas too; on an
+  alpha, everything. So an install is never moved to a less finished stage, such as from a
+  candidate of one version onto an alpha of the next.
+- One prerelease updates to the next and the last one to the release, and from then on the
+  install is back on releases.
+- To take another stage, pick it: `tenant update --stage beta` takes the newest version that is
+  at least a beta (a beta, a candidate or a release, whichever is newest), and `--stage stable`
+  the latest release. The dashboard's Update page does the same from a list (below). Or install
+  one version by name: `tenant update --version v0.4.0-beta.1`. The install then follows the
+  stage of what it runs.
 - It never goes to an older version. An older one is installed only when it is named with
-  `--version`, or forced. When the newest release is older than what runs, `tenant update`,
-  `--check`, the daily check and `tenant doctor` say "up to date".
+  `--version`, or forced. When the newest release for the install is older than what runs,
+  `tenant update`, `--check`, the daily check and `tenant doctor` say "up to date"; with
+  `--stage`, the update says that the stage's newest version is older and names the `--version`
+  command that goes back to it.
+
+**From the dashboard.** The **Update** page, the last link of the left pane, shows the version
+that runs, checks what is published when you press **Check for updates**, and lists the four
+stages with the newest version each offers: Stable, RC, Beta and Alpha. The list starts on the
+stage that runs, and any other can be picked. **Update** runs this same `tenant update` for the
+version the page shows, so the download is verified, the backup is written and a version that
+does not come up is put back; then serve starts again by itself, however it was started (see the
+next paragraph), and the page is away for a minute or so.
+
+- It takes a browser signed in to the dashboard. The API key starts no update.
+- A version older than the one that runs is asked about a second time, on a page that says what
+  going back can cost (schemas move forward only, below).
+- What the update printed is on the page afterwards, from `<data>/update-run.log`.
+- An update that needs an answer at a terminal (a process protection the new version cannot
+  apply, below) changes nothing and says so in those lines.
+- Only `tenant serve` offers it. The dashboard of a Tenant that runs in a terminal says to run
+  `tenant update` instead, and so does a development build.
 
 **It runs while Tenant runs.** The backup is taken beside a running serve: the stores are
 snapshotted, and the empty lock files a running Tenant holds are left out (on Windows they cannot
 be read while held, and until TEN-556 that failed the update at its backup).
 
-**When `tenant service` installed nothing, the update restarts nothing**, and says what still runs
-the old version: each process that runs the old binary (with its command line on Linux and macOS;
-Windows shows only its number), and on Windows the scheduled tasks whose action names the binary,
-with their arguments:
+**When `tenant service` installed nothing, serve starts again by itself.** Where Tenant runs as
+a scheduled task of your own, under another supervisor or in a terminal, the update asks the
+running serve to start again. It writes `<data>/serve-restart.json`; serve looks for that file
+every second, stops as for any stop, and starts the binary that is now at its path with the
+command line it was started with. An update started from the dashboard always ends this way, also
+where `tenant service` installed a service (`tenant update --self-restart` does the same from a
+terminal): a stop by the service manager would end the update together with serve.
+
+- The process that was started stays, as the keeper of the new one. The task, the supervisor or
+  the terminal sees no stop, and stopping that process still stops Tenant. The keeper holds none
+  of Tenant's stores and no port.
+- If the new version does not come up, the update puts the old binary back and the keeper starts
+  that one.
+- The keeper is the old version's program until its task or terminal is restarted, which nothing
+  needs. On Windows a running program's file cannot be deleted, so the update renames it aside
+  (`tenant.prev.<number>.old`) and a later update deletes it.
+- Only serve starts again. Any other process that runs the old binary (a `tenant mcp-memory`
+  that a second task starts) keeps running the old version until you restart it.
+
+**A serve from before this (0.4.0-alpha.1 and older) does not look for the request.** Then, and
+when no serve runs, the update restarts nothing and says what still runs the old version: each
+process that runs the old binary (with its command line on Linux and macOS; Windows shows only
+its number), and on Windows the scheduled tasks whose action names the binary, with their
+arguments:
 
 ```
 updated 0.2.0 -> 0.3.0; restart Tenant to finish the update. Still running 0.2.0:
@@ -296,7 +352,9 @@ plus the pre-update backup, restored by hand, never automatically:
 tenant service stop && tenant backup restore <data dir>-backups/pre-update-<old version>.tenant-backup --yes && tenant service start
 ```
 
-An OS stop in the middle leaves `<data>/update-state.json`: serve logs it at boot, `tenant doctor` warns,
+An OS stop in the middle leaves `<data>/update-state.json`: serve logs it at boot (not while the
+update that wrote it is still waiting for that very start), `tenant doctor` warns, the dashboard's
+Update page offers no update over it,
 and the next `tenant update` clears it when the new version is what runs, or offers `--rollback`.
 serve also checks for a newer release once a day and files one log-book event per new tag
 (`"update_check": false` in `config.json` turns that off); nothing is ever applied unasked.

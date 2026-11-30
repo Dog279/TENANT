@@ -91,7 +91,38 @@ func e2eUpdateSeams(spec e2eSpec) {
 		version.Version = ver
 	}
 	if v := os.Getenv("TENANT_E2E_RELEASE_API"); v != "" {
-		fleetReleaseAPI = v
+		fleetReleaseAPI, updateAPIBase = v, v
+	}
+	if d, err := time.ParseDuration(os.Getenv("TENANT_E2E_UPDATE_HEALTH")); err == nil {
+		updateHealth, updatePoll = d, 200*time.Millisecond
+	}
+	// helper is the command line of a helper process started from the binary
+	// at exe with other orders: how `tenant update` first runs a new binary,
+	// and how a serve's keeper starts the serve it keeps (serverestart.go).
+	helper := func(ctx context.Context, exe string, sub e2eSpec) *exec.Cmd {
+		raw, _ := json.Marshal(sub)
+		cmd := exec.CommandContext(ctx, exe, "-test.run=^TestFleetE2EProcess$")
+		cmd.Env = append(os.Environ(), e2eProcEnv+"="+base64.RawURLEncoding.EncodeToString(raw))
+		hideWindow(cmd)
+		return cmd
+	}
+	updateSmoke = func(ctx context.Context, staged string) *exec.Cmd {
+		return helper(ctx, staged, e2eSpec{Argv: []string{"version", "--protection"}})
+	}
+	updateCommand = func(exe string, args []string) *exec.Cmd { // the update the dashboard's Update page starts
+		return helper(context.Background(), exe, e2eSpec{Env: spec.Env, Argv: append([]string{"update"}, args...)})
+	}
+	serveCommand = func(ctx context.Context, exe string, args []string) *exec.Cmd {
+		sub := spec
+		sub.Argv, sub.Hold = append([]string{"serve"}, args...), false
+		if i := slices.Index(sub.Argv, "--backend"); spec.Model && i > 0 { // the scripted model's own flags are added again
+			sub.Argv = sub.Argv[:i]
+		}
+		return helper(ctx, exe, sub)
+	}
+	if len(spec.Argv) > 0 && spec.Argv[0] == "serve" && behave == "exit" {
+		fmt.Fprintln(os.Stderr, "e2e build "+ver+": serve exits at once")
+		os.Exit(1)
 	}
 	if d, err := time.ParseDuration(os.Getenv("TENANT_E2E_CHILD_HEALTH")); err == nil {
 		childUpdateHealth = d
@@ -213,6 +244,9 @@ type e2eReleases struct {
 	t   *testing.T
 	dir string
 	srv *httptest.Server
+	// lists: it also answers what a check for updates asks, the list of its
+	// releases and the latest one. Off, it knows a release by its tag only.
+	lists bool
 
 	mu   sync.Mutex
 	tags map[string]bool
@@ -238,14 +272,27 @@ func (r *e2eReleases) serve(w http.ResponseWriter, req *http.Request) {
 			http.NotFound(w, req)
 			return
 		}
-		var assets []map[string]string
-		for _, name := range []string{selfupdate.AssetName(selfupdate.VersionOf(tag), runtime.GOOS, runtime.GOARCH), "checksums.txt", "checksums.txt.sigstore.json", selfupdate.SignatureAsset} {
-			if _, err := os.Stat(filepath.Join(r.dir, tag, name)); err != nil {
-				continue // a release with no signature bundle
+		_ = json.NewEncoder(w).Encode(r.doc(tag))
+	case r.lists && (req.URL.Path == "/repos/test/tenant/releases" || req.URL.Path == "/repos/test/tenant/releases/latest"):
+		// Every release, as a check for updates asks; and the one GitHub
+		// calls latest, the highest that is not a prerelease.
+		r.mu.Lock()
+		docs, latest := []map[string]any{}, ""
+		for tag := range r.tags {
+			docs = append(docs, r.doc(tag))
+			if c, _ := selfupdate.Compare(tag, latest); !selfupdate.Pre(selfupdate.VersionOf(tag)) && (latest == "" || c > 0) {
+				latest = tag
 			}
-			assets = append(assets, map[string]string{"name": name, "url": r.srv.URL + "/dl/" + tag + "/" + name})
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"tag_name": tag, "assets": assets})
+		r.mu.Unlock()
+		switch {
+		case !strings.HasSuffix(req.URL.Path, "/latest"):
+			_ = json.NewEncoder(w).Encode(docs)
+		case latest == "":
+			http.NotFound(w, req)
+		default:
+			_ = json.NewEncoder(w).Encode(r.doc(latest))
+		}
 	case strings.HasPrefix(req.URL.Path, "/published/"):
 		// What the repository publishes for anyone: a release's checksums, as
 		// a machine that checks a release itself asks for them. They are the
@@ -270,6 +317,18 @@ func (r *e2eReleases) serve(w http.ResponseWriter, req *http.Request) {
 	default:
 		http.NotFound(w, req)
 	}
+}
+
+// doc is release tag's document: its name and what it carries.
+func (r *e2eReleases) doc(tag string) map[string]any {
+	var assets []map[string]string
+	for _, name := range []string{selfupdate.AssetName(selfupdate.VersionOf(tag), runtime.GOOS, runtime.GOARCH), "checksums.txt", "checksums.txt.sigstore.json", selfupdate.SignatureAsset} {
+		if _, err := os.Stat(filepath.Join(r.dir, tag, name)); err != nil {
+			continue // a release with no signature bundle
+		}
+		assets = append(assets, map[string]string{"name": name, "url": r.srv.URL + "/dl/" + tag + "/" + name})
+	}
+	return map[string]any{"tag_name": tag, "assets": assets}
 }
 
 // publish makes release tag out of the binary at bin: its archive, packed

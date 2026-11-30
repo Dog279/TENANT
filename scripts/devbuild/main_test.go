@@ -34,6 +34,7 @@ func TestDevVersion(t *testing.T) {
 	dev := devVersion("v0.3.0-rc.2", "e56d774", false, at)
 	for other, want := range map[string]int{
 		"0.3.0-rc.1": -1, "0.3.0-rc.3": -1, "0.3.0": -1, "0.2.0": 1,
+		"0.3.0-alpha.1": -1, "0.3.0-beta.1": -1, // every tagged prerelease of its numbers updates over a build
 		devVersion("v0.3.0-rc.2", "0a1b2c3", false, at.Add(time.Second)): -1,
 		dev: 0,
 	} {

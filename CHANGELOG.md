@@ -31,12 +31,21 @@ Releases page.
 - **A full `fleet.json` always has room for a revoke.** A new machine or code is refused 64 KiB
   short of the file's 4 MiB limit, so a change to a machine that is already there (a revoke, a
   pause) never fails for want of room.
+- **Changed: prereleases are tagged `alpha`, `beta` and `rc`, and 0.3.0 gets no final release.**
+  An alpha is new work that may be broken; a beta has been through an update round on real
+  machines; an rc is a release candidate, meant to ship as it is. The 0.3.0 candidates were
+  tagged before they had earned that name, so their work ships as 0.4.0, starting with
+  `v0.4.0-alpha.1`.
 - **Changed: an update with no version follows what runs, and never goes backwards.**
-  - `tenant update` on a release candidate takes the newest version there is, candidates
-    included: one candidate updates to the next, and the last one to the release. Before, it
-    took GitHub's latest release, which skips candidates, so on `0.3.0-rc.3` it installed
-    `0.2.0`. On a release nothing changes: it takes the latest release. To start taking
-    candidates, install one by name (`--version`).
+  - `tenant update` on a prerelease takes the newest version among the releases at least as
+    finished as the one that runs: on a release candidate, candidates and releases; on a beta,
+    betas too; on an alpha, everything. One prerelease updates to the next and the last one to
+    the release, and an install is never moved to a less finished stage. Before, it took
+    GitHub's latest release, which skips prereleases, so on `0.3.0-rc.3` it installed `0.2.0`.
+    On a release nothing changes: it takes the latest release. To start taking a stage,
+    install one of its versions by name (`--version`).
+  - A development build now sorts before every prerelease of the same numbers, alphas and
+    betas too, so each of them updates over a build without `--allow-older`.
   - No update goes to an older version unless it is named (`--version`) or forced. `tenant
     update`, `--check`, the daily check and `tenant doctor` say "up to date" when the newest
     release is older than what runs.
@@ -45,6 +54,22 @@ Releases page.
     release, which could be older or newer than the master. Update the master first, then its
     machines. A master that runs a development build still sends the latest release.
 
+- **New: an Update page in the dashboard.** The last link of the left pane shows the version
+  that runs, checks what is published, and lists the four stages (Stable, RC, Beta, Alpha) with
+  the newest version each offers. The list starts on the stage that runs, and any other can be
+  picked. Tenant installs the version picked, with the verified download, the backup and the
+  rollback of `tenant update`, and starts again by itself. An older version is asked about a
+  second time. It takes a signed-in browser; the API key starts no update.
+- **New: `tenant update --stage stable|rc|beta|alpha`** takes the newest version of a stage
+  other than the one that runs. It installs nothing older by itself.
+- **Changed: where `tenant service` installed nothing, an update now restarts serve.** Serve
+  starts again by itself as the new binary, with the command line it was started with, and the
+  process that was started stays as its keeper, so a scheduled task or a terminal sees no stop.
+  If the new version does not come up, the old one is put back and started. Before, the update
+  restarted nothing there and listed what to restart by hand; it still does for a serve from
+  before this change, which has to be restarted by hand one more time.
+- **Fixed: a serve that an update had just restarted logged "the update was interrupted"** while
+  that update was still waiting for it to come up.
 - **Changed: a fleet machine takes an update with nothing extra installed.** Until now a machine
   on the default rule refused every update unless `cosign` was installed on it or its Tenant
   carried the project key. On a machine as the install script leaves it, the dashboard's Update

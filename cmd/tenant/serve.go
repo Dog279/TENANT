@@ -46,7 +46,7 @@ var serveStopBudget = 5 * time.Second
 // the relays and cron read it to tell a stop from an operator's "stop".
 var serveStopping atomic.Bool
 
-// cmdServe runs Tenant as a headless 24/7 hub (TEN-194): the SAME long-term
+// serveOnce runs Tenant as a headless 24/7 hub (TEN-194): the SAME long-term
 // brain the TUI drives — full tool surface, memory, self-improvement, cron,
 // federation peer listener, comms relays — but with NO terminal UI. The
 // operator "hops in" through the web dashboard (always on in serve mode), which
@@ -61,7 +61,12 @@ var serveStopping atomic.Bool
 // and the tailscale re-assert are TUI-resident today and are picked up by the
 // TEN-194a extraction; the Discord relay (opt-in) covers the away-from-desk
 // drive case in v1.
-func cmdServe(ctx context.Context, args []string) (err error) {
+//
+// It is one run of serve. cmdServe (serverestart.go) is the command: this,
+// and then the binary at serve's path in its place when the run stopped to
+// start again.
+func serveOnce(ctx context.Context, args []string) (err error) {
+	began := time.Now()
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	c := bindCommon(fs)
 	pf := bindPluginFlags(fs)
@@ -89,7 +94,19 @@ func cmdServe(ctx context.Context, args []string) (err error) {
 	// (sessionend_windows.go). main says when serve has returned
 	// (sessionEndFinished), after every deferred close here: Windows may end
 	// the process once it hears that.
-	sessionEnding, sessionErr := watchSessionEnd("serve", c.dataDir, *hidden)
+	//
+	// A serve that a keeper started (serverestart.go) has no helper: its
+	// keeper has one, and stops this serve by closing its standard input.
+	serveDataDir = c.dataDir
+	kept := serveKept()
+	var sessionEnding <-chan struct{}
+	var sessionErr error
+	if kept {
+		sessionEnding = stdinClosed()
+	} else {
+		sessionEnding, sessionErr = watchSessionEnd("serve", c.dataDir, *hidden)
+		serveSessionEnding = sessionEnding
+	}
 	// A process protection that could not be applied is acknowledged before
 	// anything else is loaded: the config, a secret, a store (TEN-535).
 	if err := startGate(ctx, c, "serve", !*hidden); err != nil {
@@ -135,10 +152,18 @@ func cmdServe(ctx context.Context, args []string) (err error) {
 	ctx, cancel := context.WithCancel(context.WithoutCancel(sigCtx))
 	stop := func() { stopSignals(); cancel() } // released with the process, as the signal context was
 	defer stop()
+	// A request to start again, as the binary now at serve's path, is a stop
+	// too (serverestart.go). A kept serve leaves it to its keeper.
+	var again <-chan struct{}
+	if !kept {
+		again = watchServeRestart(ctx, c.dataDir, began)
+	}
 	go func() {
 		select {
 		case <-sigCtx.Done():
 		case <-sessionEnding: // nil, so never, where there is no window
+		case <-again:
+			serveRestartAsked.Store(true)
 		}
 		serveStopping.Store(true)
 		cancel()
@@ -741,6 +766,9 @@ func cmdServe(ctx context.Context, args []string) (err error) {
 	// restart (a SIGTERM is not a /relay off or /dashboard off). Disable
 	// persisting on every serve teardown was the bug — twice.
 	life.Add(lifecycle.Intake, "dashboard", dashMgr.Shutdown)
+	// The Update page. Only serve has it: only serve starts again by itself
+	// when the update is in place (serverestart.go).
+	dashMgr.update = &dashSelfUpdate{c: c, addr: func() string { _, addr := dashMgr.Status(); return addr }}
 
 	// Discord relay (TEN-114): opt-in, off by default; drives a DEDICATED relay
 	// agent (own working set, shared memory) so it never touches the shared

@@ -464,7 +464,7 @@ func TestNav_GroupsAndLabels(t *testing.T) {
 		"[Knowledge]", "/memory Memory", "/skills Skills", "/eval Quality", "/research Research",
 		"[Capabilities]", "/tools Tools", "/agents Sub-agents", "/mcp Remote services", "/cron Scheduled jobs", "/fleet Fleet",
 		"[Safety]", "/safety Approvals & safety", "/access Access",
-		"[Settings]", "/models Model", "/integrations Integrations", "/settings/keys Provider keys",
+		"[Settings]", "/models Model", "/integrations Integrations", "/settings/keys Provider keys", "/update Update",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("nav =\n%q\nwant\n%q", got, want)

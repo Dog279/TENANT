@@ -327,6 +327,11 @@ var reviewedMutations = map[string]confirmGate{
 	"POST /fleet/groups/apply":          ownStep,
 	"POST /fleet/bulk":                  ownStep,
 	"POST /fleet/rollout/stop":          noStep, // friction on go, never on stop
+	// Tenant's own update (the Update page). Checking asks the release
+	// source and installs nothing. Starting replaces the binary and starts
+	// Tenant again; an older version is asked about a second time (update.go).
+	"POST /update/check": noStep,
+	"POST /update/start": always,
 	// Sign-in.
 	"POST /auth/login":  noStep,
 	"POST /auth/logout": noStep,

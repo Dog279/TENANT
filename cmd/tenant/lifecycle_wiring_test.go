@@ -102,7 +102,7 @@ func TestServeAndTUITearDownAlike(t *testing.T) {
 		"team runtime":      "Release",
 		"tool stats":        "Release",
 	}
-	for _, cmd := range []struct{ file, fn string }{{"serve.go", "cmdServe"}, {"commands.go", "cmdTUI"}} {
+	for _, cmd := range []struct{ file, fn string }{{"serve.go", "serveOnce"}, {"commands.go", "cmdTUI"}} {
 		steps, stray := shutdownSteps(t, cmd.file, cmd.fn)
 		for name, stage := range shared {
 			if got, ok := steps[name]; !ok {

@@ -71,7 +71,7 @@ var CompFailed = System.Event(3101, event.Error, "Component", "{component} faile
 
 var UpdateAvailable = System.Event(1501, event.Info, "Update", "A newer release is available: {latest} (running {current})", "latest", "current").
 	Doc("A release newer than the running one exists. Nothing was changed.",
-		"serve's daily check asked the release source for the newest release: the latest one, or on a release candidate the newest version there is.",
+		"serve's daily check asked the release source for the newest release: the latest one, or on a prerelease the newest version that is at least as finished.",
 		"Run tenant update when convenient; \"update_check\": false in config.json turns the daily check off.")
 
 var UpdateInterrupted = System.Event(2501, event.Warning, "Update", "The update from {from} to {to} was interrupted at {step}; running {running}", "from", "to", "step", "running").

@@ -104,6 +104,7 @@ type Server struct {
 	goal         GoalControl         // TEN-212: the goal loop; nil under serve
 	research     ResearchControl     // TEN-210: deep research; nil = "isn't available"
 	fleet        FleetControl        // TEN-533: the fleet's machines; nil = "isn't available"
+	update       UpdateControl       // Tenant's own update (update.go); nil = "isn't available"
 	broker       *agent.Broker
 	mux          *http.ServeMux
 	log          *slog.Logger
@@ -368,6 +369,7 @@ func (s *Server) routes() {
 
 	// The fleet's machines (TEN-533). SetFleet wires after construction.
 	s.mountFleetSSR(s.mux)
+	s.mountUpdateSSR(s.mux)
 }
 
 // handleHealthz reports liveness as 200 JSON {"status":"ok"}.
