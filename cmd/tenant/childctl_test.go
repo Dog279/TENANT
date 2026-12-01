@@ -1659,10 +1659,16 @@ func TestChildWipe(t *testing.T) {
 	unit, _ := spec.installed(context.Background())
 	rec := &cmdRecorder{}
 	rec.install(t)
+	wd, _ := os.Getwd()
 
 	err = childWipe(context.Background(), dir, exe)
 	if err == nil || !strings.Contains(err.Error(), "not the child's") {
 		t.Errorf("a wipe that left the operator's file said: %v", err)
+	}
+	// On Windows it steps out of the directory it deletes. Left there, every
+	// later test in this process would read its files from the wrong place.
+	if now, _ := os.Getwd(); now != wd {
+		t.Errorf("the wipe left this process in %s, not %s", now, wd)
 	}
 	for _, gone := range []string{fleet.ChildPath(dir), fleet.ChildIdentityPath(dir), fleet.ChildStatusPath(dir), fleet.PausedPath(dir),
 		fleet.AuditDir(dir), childMemoryDir(dir), filepath.Join(dir, "config.json"), config.CredentialsPath(dir), childDataDir(dir), selfupdate.PrevPath(exe)} {
@@ -1673,7 +1679,13 @@ func TestChildWipe(t *testing.T) {
 	if !exists(notes) || !exists(exe) {
 		t.Errorf("the wipe deleted what is not the child's: notes %v, the binary %v", exists(notes), exists(exe))
 	}
-	if now, _ := spec.installed(context.Background()); unit && now {
+	if asked := fmt.Sprint(rec.calls); runtime.GOOS == "windows" {
+		// No unit file there: the stand-in manager performs nothing and still
+		// answers "installed", so what it was asked is the check.
+		if !strings.Contains(asked, "schtasks /Delete /F /TN ") {
+			t.Errorf("the wipe did not delete the child's task: %s", asked)
+		}
+	} else if now, _ := spec.installed(context.Background()); unit && now {
 		t.Error("the wipe left the child's unit")
 	}
 	if unit && len(rec.calls) == 0 && runtime.GOOS != "darwin" { // launchd is asked only about a job that is loaded

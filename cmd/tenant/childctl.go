@@ -899,8 +899,12 @@ func childRemoved(ctx context.Context, dir, exe string, log *slog.Logger) {
 func childWipe(ctx context.Context, dir, exe string) error {
 	system := isSystemChild(dir)
 	// Windows deletes no directory a process stands in, and the unit starts
-	// the child in its working directory.
+	// the child in its working directory. It steps back afterwards if that
+	// directory is still there: the child's own is not, and that process ends.
 	if runtime.GOOS == "windows" {
+		if wd, err := os.Getwd(); err == nil {
+			defer func() { _ = os.Chdir(wd) }()
+		}
 		_ = os.Chdir(filepath.Dir(exe))
 	}
 	var errs []error
