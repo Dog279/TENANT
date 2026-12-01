@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -127,5 +128,25 @@ func TestServiceLive(t *testing.T) {
 	}
 	if ok, _ := spec.installed(ctx); ok {
 		t.Error("installed() after uninstall")
+	}
+}
+
+// From inside the service it runs: nothing stops the unit, which would end
+// the process that asks before the file is gone. A clean exit is not started again.
+func TestRemoveSelfArgv(t *testing.T) {
+	spec := liveSpec(t)
+	os.MkdirAll(filepath.Dir(spec.unitPath()), 0o755)
+	os.WriteFile(spec.unitPath(), []byte("x"), 0o644)
+	rec := &cmdRecorder{}
+	rec.install(t)
+	if err := spec.removeSelf(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	rec.want(t, "systemctl --user disable tenant.service", "systemctl --user daemon-reload")
+	if _, err := os.Stat(spec.unitPath()); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("unit still there: %v", err)
+	}
+	if !strings.Contains(spec.unitText(), "Restart=on-failure") {
+		t.Error("the unit restarts a service that ended cleanly: one that removed itself would be started again")
 	}
 }

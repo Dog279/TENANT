@@ -1213,6 +1213,7 @@ Writes the `fleet` log.
 | [1001](#fleet-1001) | info | Setup | `This Tenant became a fleet master` |
 | [1002](#fleet-1002) | info | Setup | `Fleet machine {name}: {change}` |
 | [1003](#fleet-1003) | info | Setup | `Machine {name} enrolled from {remote} with its one-time code` |
+| [1004](#fleet-1004) | info | Setup | `Removed machine {name} was told to wipe itself, and its record is deleted` |
 | [1101](#fleet-1101) | info | Link | `Machine {name} connected from {remote}` |
 | [1102](#fleet-1102) | info | Link | `Machine {name} disconnected: {why}` |
 | [1103](#fleet-1103) | verbose | Link | `A connection from {remote} for {machine} did not become a link: {err}` |
@@ -1232,11 +1233,13 @@ Writes the `fleet` log.
 | [1405](#fleet-1405) | info | Memory | `Forgets with nothing left to do were dropped from the record` |
 | [1406](#fleet-1406) | info | Memory | `The inventory of machine {machine} was recorded in its memory` |
 | [1407](#fleet-1407) | info | Memory | `The memory of revoked machine {machine} was deleted` |
+| [1408](#fleet-1408) | info | Memory | `The memory of removed machine {machine} was moved to {dir}` |
 | [2001](#fleet-2001) | warning | Listener | `Fleet port: {err}` |
 | [2002](#fleet-2002) | warning | Listener | `Could not record who holds the fleet: {err}` |
 | [2003](#fleet-2003) | warning | Memory | `The machines' memory is unavailable: {why}` |
 | [2101](#fleet-2101) | warning | Setup | `Enrollment from {remote} refused: {reason}` |
 | [2102](#fleet-2102) | warning | Setup | `Machine {name} was not confirmed: {reason}` |
+| [2103](#fleet-2103) | warning | Setup | `Removed machine {name} cannot wipe itself: its Tenant is too old. It is revoked` |
 | [2111](#fleet-2111) | warning | Link | `Machine {name} sent what the link does not allow: {what}` |
 | [2112](#fleet-2112) | warning | Link | `What machine {name} reports about itself was not recorded: {err}` |
 | [2113](#fleet-2113) | warning | Link | `Machine {name} did not take the master's addresses: {err}` |
@@ -1346,6 +1349,20 @@ Writes the `fleet` log.
 **Why it happens.** The line from tenant fleet enroll (or Add machine) was pasted on the machine.
 
 **What to do.** Compare the six digits on the machine's own screen, then tenant fleet confirm <name>, /fleet confirm, or the Fleet page in a browser on this computer.
+
+### fleet 1004
+
+`Removed machine {name} was told to wipe itself, and its record is deleted`
+
+- **Level:** info · **Channel:** operational · **Task:** Setup · **Log:** fleet
+- **Fields:** `name`, `machine`, `remote`
+- **Find it:** `provider:fleet id:1004`
+
+**What it means.** A machine the operator removed dialed, and was answered that it is removed. Its child deletes its fleet key, child.json, the copies of its memory, its audit log, its working files and its own service, and leaves the Tenant binary. The master's record of it is gone.
+
+**Why it happens.** tenant fleet remove, /fleet remove or Remove and wipe on the Fleet page, and then the machine's next dial: within seconds if it was online, else when it next starts.
+
+**What to do.** None. To use the machine again, enroll it again: it is a new machine to the fleet.
 
 ### fleet 1101
 
@@ -1613,6 +1630,20 @@ Writes the `fleet` log.
 
 **What to do.** None when intended. It cannot be brought back.
 
+### fleet 1408
+
+`The memory of removed machine {machine} was moved to {dir}`
+
+- **Level:** info · **Channel:** operational · **Task:** Memory · **Log:** fleet
+- **Fields:** `machine`, `dir`
+- **Find it:** `provider:fleet id:1408`
+
+**What it means.** A machine was removed, and the master's copy of its memory was moved out of the fleet's memory into the archive folder, still encrypted to the fleet key and the recovery key. No machine reads it there.
+
+**Why it happens.** tenant fleet remove, /fleet remove or Remove and wipe on the Fleet page.
+
+**What to do.** None. Delete the folder when you no longer want the memory kept.
+
 ### fleet 2001
 
 `Fleet port: {err}`
@@ -1682,6 +1713,20 @@ Writes the `fleet` log.
 **Why it happens.** The six digits typed were not the ones the machine shows, or the machine is not waiting to be confirmed.
 
 **What to do.** Read the six digits from the machine's own screen and try again. If they never match, the pending machine is not yours: revoke it.
+
+### fleet 2103
+
+`Removed machine {name} cannot wipe itself: its Tenant is too old. It is revoked`
+
+- **Level:** warning · **Channel:** operational · **Task:** Setup · **Log:** fleet
+- **Fields:** `name`, `machine`
+- **Find it:** `provider:fleet id:2103`
+
+**What it means.** A machine the operator removed dialed with a Tenant from before a child could be told to wipe itself. It was told it is revoked, so it stops dialing, and it keeps its files. Its record stays, as a revoked machine's.
+
+**Why it happens.** The machine was not updated before it was removed.
+
+**What to do.** On the machine, in an elevated terminal: tenant child uninstall, then delete what it says it kept. On the master, delete the machine's record by its id: tenant fleet revoke <id> --delete-scheme, or Delete its record on the Fleet page.
 
 ### fleet 2111
 

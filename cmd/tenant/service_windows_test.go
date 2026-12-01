@@ -335,3 +335,20 @@ func TestOwnTaskWinsOverTheSystemService(t *testing.T) {
 		rec.want(t, tc.calls...)
 	}
 }
+
+// From inside the process it runs: a service is marked for deletion and a
+// task's definition deleted, and nothing waits for the process to stop,
+// which is the one asking.
+func TestRemoveSelfArgv(t *testing.T) {
+	rec := &cmdRecorder{reply: func([]string) (string, error) { return "", nil }}
+	rec.install(t)
+	if err := windowsFixture(false).removeSelf(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	rec.want(t, `schtasks /Delete /F /TN \Tenant\Serve`)
+	rec.calls = nil
+	if err := windowsFixture(true).removeSelf(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	rec.want(t, "sc delete Tenant")
+}

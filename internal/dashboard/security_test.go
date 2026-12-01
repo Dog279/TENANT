@@ -303,6 +303,7 @@ var reviewedMutations = map[string]confirmGate{
 	"POST /fleet/init":         noStep, // opens the fleet port and nothing else: no machine joins without a code and its six digits
 	"POST /fleet/rename":       noStep,
 	"POST /fleet/revoke":       always,
+	"POST /fleet/remove":       always, // wipes the machine's child and cannot be taken back
 	"POST /fleet/permission":   unless("mode", "ask", "deny"),
 	"POST /fleet/rules/add":    unless("mode", "ask", "deny"),
 	"POST /fleet/rules/remove": always, // unless the rule itself is allow (fleetRuleMode); the harness has none

@@ -69,6 +69,13 @@ type FleetControl interface {
 	// Revoke ends a machine; deleteSettings also removes its record and its
 	// approval settings, where keeping them leaves both under its id.
 	Revoke(machine string, deleteSettings bool) error
+	// Remove takes a machine out of the fleet and has it wipe itself (`tenant
+	// fleet remove`): it is revoked at once, its approval settings are
+	// deleted, it leaves its groups, and this Tenant's copy of its memory is
+	// moved to an archive folder. Its child is told to delete itself when it
+	// next dials; until then the machine is listed with Wipe set. It refuses
+	// a machine that is revoked already.
+	Remove(machine string) error
 	SetPermission(machine, category, mode string) error
 	SetRule(machine, pattern, mode string) error
 	RemoveRule(machine, pattern string) (removed bool, err error)
@@ -96,8 +103,9 @@ type FleetControl interface {
 	// fleet enroll`), with the lines to paste on it: a child is the machine's
 	// own service, which runs as root or SYSTEM from boot. by says who asked,
 	// for the Security record, which never holds the code. The dashboard calls
-	// it from one place, for a signed-in browser (handleFleetAdd).
-	Enroll(name, by string) (FleetEnrollment, error)
+	// it from one place, for a signed-in browser (handleFleetAdd). groups are
+	// the groups the machine joins as it enrolls, each one the fleet has.
+	Enroll(name, by string, groups []string) (FleetEnrollment, error)
 
 	// The fleet's defaults, its groups, changes to many machines and the
 	// rollout (TEN-546). The dashboard calls each from a signed-in browser
@@ -354,6 +362,10 @@ type FleetMachine struct {
 	Update *FleetUpdate
 	// Groups are the names of the groups it is in, in name order.
 	Groups []string
+	// Wipe: a revoked machine the operator removed, whose child has not
+	// dialed since: it is told to delete itself when it does, and its record
+	// goes then.
+	Wipe bool
 }
 
 // FleetUpdate is how far a machine's update has got. Lines are what the
@@ -469,6 +481,8 @@ func (m FleetMachine) StateWords() string {
 		return "online"
 	case m.State == "confirmed" && m.Link != "":
 		return "offline"
+	case m.Wipe:
+		return "removed"
 	}
 	return m.State
 }
@@ -479,7 +493,7 @@ func (m FleetMachine) Pill() string {
 		return "on-tag"
 	case "waiting for you":
 		return "tag-new"
-	case "revoked":
+	case "revoked", "removed":
 		return "act-errtag"
 	}
 	return "risk"
@@ -544,6 +558,8 @@ func (s *Server) mountFleetSSR(mux *http.ServeMux) {
 	mux.HandleFunc("POST /fleet/add", s.handleFleetAdd)
 	mux.HandleFunc("POST /fleet/rename", s.handleFleetRename)
 	mux.HandleFunc("POST /fleet/revoke", needConfirm(nil, s.handleFleetRevoke))
+	// Removing wipes the machine's child and cannot be taken back: it asks first.
+	mux.HandleFunc("POST /fleet/remove", needConfirm(nil, s.handleFleetRemove))
 	mux.HandleFunc("POST /fleet/permission", needConfirm(confirmUnless("mode", "ask", "deny"), s.handleFleetPermission))
 	mux.HandleFunc("POST /fleet/rules/add", needConfirm(confirmUnless("mode", "ask", "deny"), s.handleFleetRuleAdd))
 	mux.HandleFunc("POST /fleet/rules/remove", needConfirm(func(r *http.Request) bool {
@@ -938,7 +954,24 @@ func (s *Server) handleFleetAdd(w http.ResponseWriter, r *http.Request) {
 		s.fleetDone(w, r, "", "", fleetAddName)
 		return
 	}
-	e, err := s.fleet.Enroll(name, "dashboard session "+sessionTag(session)+" from "+r.RemoteAddr)
+	// The groups it joins: each one the fleet has, by the name it has there.
+	// The field is "join", not "group", which is the list's filter.
+	var groups []string
+	if join := r.Form["join"]; len(join) > 0 {
+		v := s.fleet.View()
+		for _, name := range join {
+			if name = strings.TrimSpace(name); name == "" {
+				continue
+			}
+			g := findGroup(v, name)
+			if g == nil || v.GroupsErr != nil {
+				s.fleetDone(w, r, "", "", "No code was made: there is no group by that name.")
+				return
+			}
+			groups = append(groups, g.Name)
+		}
+	}
+	e, err := s.fleet.Enroll(name, "dashboard session "+sessionTag(session)+" from "+r.RemoteAddr, groups)
 	if err != nil {
 		s.fleetDone(w, r, "", "", s.flashFor(r.Context(), "fleet add", err, fleetAddName))
 		return
@@ -1009,6 +1042,41 @@ func (s *Server) handleFleetRevoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.fleetDone(w, r, m.ID, m.Name+" is revoked: it can no longer connect. Its approval settings are kept under its id.", "")
+}
+
+// handleFleetRemove is POST /fleet/remove (machine): the machine out of the
+// fleet, and its child told to wipe itself.
+func (s *Server) handleFleetRemove(w http.ResponseWriter, r *http.Request) {
+	if s.fleet == nil {
+		s.fleetDone(w, r, "", "", "")
+		return
+	}
+	m, found := s.fleetMachine(r)
+	if !found {
+		s.fleetDone(w, r, "", "", fleetGone)
+		return
+	}
+	if err := s.fleet.Remove(m.ID); err != nil {
+		s.fleetDone(w, r, m.ID, "", s.flashFor(r.Context(), "fleet remove", err, "Couldn't finish removing that machine. Open its page to see where it stands; the Logs page has the reason."))
+		return
+	}
+	s.fleetDone(w, r, m.ID, m.Name+" is removed: it can no longer connect, and its record and approval settings are deleted. "+
+		"Its child deletes itself when it next connects, within seconds if it is online. Until then it is listed as removed.", "")
+}
+
+// JoinGroups are the groups the page's machine is not in: what it can be
+// added to from its own page.
+func (d fleetPageData) JoinGroups() []FleetGroup {
+	var out []FleetGroup
+	if d.One == nil || d.View.GroupsErr != nil {
+		return nil
+	}
+	for _, g := range d.View.Groups {
+		if !slices.Contains(g.Members, d.One.ID) {
+			out = append(out, g)
+		}
+	}
+	return out
 }
 
 // handleFleetPermission is POST /fleet/permission (machine, category, mode):
@@ -1231,6 +1299,9 @@ type restFleetMachine struct {
 	Enrolled    string `json:"enrolled,omitempty"`
 	Confirmed   string `json:"confirmed,omitempty"`
 	Revoked     string `json:"revoked,omitempty"`
+	// WipePending: removed, and its child has not dialed since to be told to
+	// delete itself.
+	WipePending bool `json:"wipe_pending,omitempty"`
 	// Reported is the machine's own words, each value escaped and in quotes
 	// as the page shows it.
 	Reported     restFleetReported `json:"reported_by_the_machine"`
@@ -1289,7 +1360,7 @@ func (s *Server) handleFleetAPI(w http.ResponseWriter, r *http.Request) {
 	for _, m := range v.Machines {
 		rm := restFleetMachine{
 			ID: m.ID, Name: m.Name, State: m.State, Online: m.Online, Link: m.Link, LinkVersion: m.LinkVersion, Calls: m.Calls,
-			Certificate: m.Certificate, Enrolled: m.Enrolled, Confirmed: m.Confirmed, Revoked: m.Revoked,
+			Certificate: m.Certificate, Enrolled: m.Enrolled, Confirmed: m.Confirmed, Revoked: m.Revoked, WipePending: m.Wipe,
 			Reported: restFleetReported{m.OS, m.User, m.Version, m.Sandbox, m.Ceiling},
 			Memory:   m.Memory, MemoryDetail: m.MemoryDetail, ToolRules: ruleMap(m.Rules),
 		}

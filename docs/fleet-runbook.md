@@ -122,12 +122,13 @@ becomes a master, and a Tenant with no fleet has none.
 |---|---|
 | this Tenant became a master; the addresses machines dial; the relay switch | `fleet/1001`, `5001`, `5002` |
 | the port open and closed (one activity, with its uptime), held by another process, not started | `fleet/1`, `2`, `3001` |
-| a code issued, a machine confirmed, renamed, revoked; a machine enrolled and waiting | `fleet/1002`, `1003` |
+| a code issued, a machine confirmed, renamed, revoked, removed; a machine enrolled and waiting | `fleet/1002`, `1003` |
+| a removed machine told to wipe itself, or one whose Tenant is too old to | `fleet/1004`, `2103` |
 | an enrollment or a confirmation refused; a spent code presented again | `fleet/2101`, `2102`, `3101` |
 | a machine connected, disconnected and why | `fleet/1101`, `1102` |
 | each call on a machine, with the hash of the machine's own audit record | `fleet/1201` |
 | each step of an update, and one that did not go through | `fleet/1301`, `2301` |
-| the machines' memory: open or unavailable, copies, forgets, and what went wrong | `fleet/3`, `2003`, `1401` to `1407`, `2401` to `2414` |
+| the machines' memory: open or unavailable, copies, forgets, and what went wrong | `fleet/3`, `2003`, `1401` to `1408`, `2401` to `2414` |
 
 The Security log keeps the audit record of each operator change and each refusal
 (`security/4321` to `4324`): who made it and from where. No line in either holds an enrollment
@@ -423,7 +424,9 @@ the answer says so and names the step that does.
 
 ```
 tenant fleet group create web                       # names: letters, digits, . _ -; not "all", not a machine id
+tenant fleet group create db db1 db2                # made with its machines, by name or id
 tenant fleet group add web web1 web2                # machines by name or id
+tenant fleet enroll web3 --group web                # a new machine joins as it enrolls (repeat --group for more)
 tenant fleet group rules web add "os_exec(systemctl restart nginx)" allow
 tenant fleet group                                  # the groups; show <group> for one
 tenant fleet group apply web                        # lay the fleet's rules, then each member's groups' rules, over each member
@@ -431,6 +434,12 @@ tenant fleet group remove web web2
 tenant fleet group delete web                       # its members keep what it laid
 tenant fleet permissions --defaults set exec ask    # unset <category>: back to the master's copy
 ```
+
+**A machine that enrolls with `--group`** (or with a group chosen beside **Add machine** on
+the Fleet page) is put in the group by the running Tenant the moment it spends its code,
+before it is confirmed, so what it starts with has the group's rules laid over it like any
+member's. The group has to exist when the code is made. If it was deleted before the machine
+enrolled, the machine enrolls without it and the running Tenant says so.
 
 **Apply** (`tenant fleet group apply`, and `--from defaults` for one machine or with
 `--group`/`--all`) lays the fleet's rules and then the rules of all of that machine's groups,
@@ -478,8 +487,9 @@ The Fleet page does all of this with the same operations and the same records, w
 - **The fleet's defaults:** each safety category as Ask, Allow, Deny or **From this Tenant**
   (unset; the page says what this Tenant's own setting gives now), and the fleet's
   rules with the editor a machine's page has.
-- **Groups:** make one, open it to add or take out machines and rules, **Apply** it to its
-  members, delete it. The list can be narrowed to one group.
+- **Groups:** make one, with machines chosen as you make it if you like, open it to add or
+  take out machines and rules, **Apply** it to its members, delete it. The list can be narrowed
+  to one group. **Add machine** takes a group for the new machine to join.
 - **Command Fleet** (many machines at once): tick machines in the list (or choose everyone
   shown, which the master works out from the group you narrowed to, never from what the browser
   sent), then set a category, add or remove a rule, apply the fleet's rules, or copy again. The
@@ -488,12 +498,13 @@ The Fleet page does all of this with the same operations and the same records, w
   update: tick machines or groups, or update all, and watch each one's status as it goes
   (section 5a). A machine's own page updates that one machine.
 - **A machine's page** uses the same controls and words as this Tenant's own Approvals & safety
-  and Tools pages, and lists the groups the machine is in.
+  and Tools pages. Its **Groups** card lists the groups the machine is in, takes it out of one,
+  and adds it to another. **Remove and wipe** is under **Name and removal** (section 5.1).
 
 What asks first: anything that lets your agent do more on machines that exist (Allow, an allow
 rule, removing a rule that asked or blocked), anything that replaces settings (Apply, Copy
-again), an update, a default of Allow or From this Tenant, an allow rule in the fleet's
-defaults, and deleting a group. For many machines the step is a page that says what will
+again), an update, removing a machine, a default of Allow or From this Tenant, an allow rule
+in the fleet's defaults, and deleting a group. For many machines the step is a page that says what will
 happen, to **how many machines**, lists them by name, and lists those left out and why; only
 then does a second button do it. A rule added to a group asks nothing: it moves no machine
 until the group is applied, and Apply asks. Tightening (Ask, Deny, a block rule) and Stop go
@@ -547,6 +558,67 @@ handshake: its `tenant child status` says the master rejected it, and it keeps t
 until it is uninstalled. A kept scheme can be given to a machine enrolled later:
 `tenant fleet enroll <name> --adopt <id>`. A new machine under an old name starts clean
 otherwise.
+
+## 5.1 Removing a machine: it wipes itself
+
+Revoking ends a machine on the master and leaves the machine as it is. Removing also has the
+machine take its own child away, so that it is what it was after a fresh install of Tenant:
+
+```
+tenant fleet remove web1          # at a terminal: says what it does, and asks
+tenant fleet remove web1 --yes
+```
+
+`/fleet remove web1` in the terminal app says the same and waits for `/fleet remove web1 yes`;
+on the dashboard it is **Remove and wipe** on the machine's page, which asks first.
+
+**On the master, at once:** the machine is revoked, so no call reaches it; its approval scheme
+is deleted; it leaves its groups; and the master's copy of its memory is moved out of the
+fleet's memory to `<data dir>/fleet-removed/<id>-<time>/`, with a `removed.txt` that names the
+machine. The snapshot there is as it was written, encrypted to the fleet key and the recovery
+key. Nothing reads it from there, and no command puts it back yet: it is kept so that the
+memory is not lost with the machine. Delete the folder when you no longer want it.
+
+**On the machine, the next time its child connects:** within seconds if it is online, otherwise
+when the machine is next up. The master closes the link it holds without the "revoked" notice,
+the child dials again, and its dial is answered "removed" (HTTP 205 in place of the link). The
+child then deletes, in this order:
+
+1. its fleet key and `child.json`: from here it cannot connect, whatever else fails;
+2. the rest of its own files: the copies of its memory, its audit log, `config.json` and
+   `credentials.json`, its link and update records, the pause mark, its working directory
+   (`<child dir>-data`), and the Tenant binary kept from before the last update;
+3. its directory: the machine's own (`/etc/tenant/child` and the like) goes whole; one you named
+   with `--dir` goes only if nothing else is in it, and what is not the child's stays;
+4. its own service, from inside it: the unit file first, then the job (launchd), a disable and
+   a reload (systemd), or the service or task marked for deletion (Windows). It then ends.
+
+The Tenant binary stays. To use the machine again, enroll it again: it is a new machine to the
+fleet.
+
+Until the child has dialed, the machine is listed as **removed** (`fleet list`, the Fleet
+page). When it was told, its record is deleted, `fleet/1004` is logged and the running Tenant
+says so where you look. A removed machine that never comes back stays listed: delete its record
+by its id, `tenant fleet revoke <id> --delete-scheme`, or **Delete its record now** on its page.
+
+**The audit log goes with the rest.** It is the machine's record of what the master did on it,
+and removing a machine deletes it on the master's word. What stays is the system log's line per
+record (journald, the unified log, the Windows event log), which the child does not touch, and
+a last line there saying the machine was removed. Keep `tenant child uninstall` and `revoke`
+for a machine whose audit log you want kept: `uninstall` leaves it.
+
+**A machine whose Tenant is older than this** does not know the answer. It is told "revoked"
+instead, stops, and keeps its files; `fleet/2103` is logged and the running Tenant says so. Run
+`tenant child uninstall` on it, then delete its record on the master. Update a machine before
+you remove it and this does not come up.
+
+A machine that is revoked already has stopped connecting and cannot be told: `remove` refuses
+it. Remove a machine instead of revoking it when you want it wiped.
+
+**Going back to an older Tenant on the master.** While a machine is listed as removed,
+`fleet.json` holds a mark an older Tenant does not know, and it refuses the whole file. The
+mark goes when the machine was told or its record is deleted. The same holds for a code made
+with `--group` until its machine has enrolled.
 
 ## 5a. Updating a machine (TEN-533)
 

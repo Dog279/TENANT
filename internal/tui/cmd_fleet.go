@@ -33,11 +33,15 @@ type FleetControl interface {
 	Confirm(name, code string, set []string) (string, error)
 	// Enroll makes the one-time code that adds a machine as name, and says
 	// what `tenant fleet enroll` says: the code, the lines to paste on the new
-	// machine, the addresses the code carries and the next step.
-	Enroll(name string) (string, error)
+	// machine, the addresses the code carries and the next step. groups are
+	// the groups the machine joins as it enrolls.
+	Enroll(name string, groups []string) (string, error)
 	// Revoke ends a machine. scheme is "keep" or "delete" (its approval
 	// scheme); "" only asks which.
 	Revoke(name, scheme string) (string, error)
+	// Remove takes a machine out of the fleet and has its child wipe itself.
+	// Without sure it only says what that does and how to go on.
+	Remove(name string, sure bool) (string, error)
 	// Perms is one machine's own approval scheme, for /permissions fleet <name>.
 	Perms(name string) (PermissionControl, error)
 	// Defaults are what every newly confirmed machine starts with: the
@@ -133,7 +137,7 @@ type CronFleetControl interface {
 	SetFleet(id string, machines []string) (CronJobView, error)
 }
 
-const fleetUsage = "usage: /fleet   |   /fleet init [--listen ADDR] [--address HOST:PORT]...   |   /fleet show <name>   |   /fleet enroll <name>   |   /fleet confirm <name> [<six digits> [category=mode ...]]   |   /fleet revoke <name> [keep|delete]   |   /fleet relay [discord|imessage [on|off]]   |   /fleet remote-confirm [on|off]   |   /fleet group [show|create|delete|add|remove|rules|apply ...]   (a machine's permissions: /permissions fleet <name>)"
+const fleetUsage = "usage: /fleet   |   /fleet init [--listen ADDR] [--address HOST:PORT]...   |   /fleet show <name>   |   /fleet enroll <name> [--group <group>]...   |   /fleet confirm <name> [<six digits> [category=mode ...]]   |   /fleet revoke <name> [keep|delete]   |   /fleet remove <name> [yes]   |   /fleet relay [discord|imessage [on|off]]   |   /fleet remote-confirm [on|off]   |   /fleet group [show|create|delete|add|remove|rules|apply ...]   (a machine's permissions: /permissions fleet <name>)"
 
 // slashFleet runs /fleet.
 func slashFleet(m *model, line string) tea.Cmd {
@@ -187,11 +191,15 @@ func slashFleet(m *model, line string) tea.Cmd {
 		}
 	case sub == "show" && len(f) == 2:
 		return answer(func() (string, error) { return fc.Show(f[1]) })
-	case sub == "enroll" && len(f) == 2:
+	case sub == "enroll" && len(f) >= 2:
+		groups, ok := enrollGroups(f[2:])
+		if !ok {
+			break
+		}
 		if !typed() {
 			return nil
 		}
-		return answer(func() (string, error) { return fc.Enroll(f[1]) })
+		return answer(func() (string, error) { return fc.Enroll(f[1], groups) })
 	case sub == "confirm" && len(f) >= 2:
 		// The six digits may be typed with a space in them; a pair has an "=".
 		var code string
@@ -215,6 +223,12 @@ func slashFleet(m *model, line string) tea.Cmd {
 			}
 		}
 		return answer(func() (string, error) { return fc.Revoke(f[1], scheme) })
+	case sub == "remove" && (len(f) == 2 || len(f) == 3 && strings.EqualFold(f[2], "yes")):
+		sure := len(f) == 3
+		if sure && !typed() {
+			return nil
+		}
+		return answer(func() (string, error) { return fc.Remove(f[1], sure) })
 	case sub == "relay" && len(f) <= 3:
 		if len(f) == 3 && !typed() {
 			return nil
@@ -239,6 +253,18 @@ func slashFleet(m *model, line string) tea.Cmd {
 	}
 	m.sysChat(fleetUsage)
 	return nil
+}
+
+// enrollGroups reads /fleet enroll's --group flags: the groups the new
+// machine joins.
+func enrollGroups(f []string) (groups []string, ok bool) {
+	for i := 0; i < len(f); i += 2 {
+		if f[i] != "--group" || i+1 == len(f) {
+			return nil, false
+		}
+		groups = append(groups, f[i+1])
+	}
+	return groups, true
 }
 
 // fleetPermissions is /permissions fleet …: one machine's scheme, or with
@@ -289,17 +315,18 @@ func (m *model) fleetPermissions(f []string) {
 func fleetCommands() []*slashCommand {
 	return []*slashCommand{
 		{Names: []string{"/fleet"}, Section: "fleet", Run: slashFleet,
-			Summary: "the machines this Tenant is the master of: set up, status, confirm, revoke",
+			Summary: "the machines this Tenant is the master of: set up, status, confirm, revoke, remove",
 			Rows: []cmdreg.Row{
 				{Syntax: "/fleet", Desc: "each machine: online or offline, OS, user, last seen; and which process holds the fleet"},
 				{Syntax: "/fleet init [--listen ADDR] [--address HOST:PORT]...", Desc: "make this Tenant a fleet master (once); the app steps aside while the recovery identity is shown on the terminal and typed back"},
 				{Syntax: "/fleet show <name>", Desc: "everything known about one machine, with what it reported marked as its own words"},
-				{Syntax: "/fleet enroll <name>", Desc: "a one-time code for a new machine, and the line to paste there, with Tenant on it or with nothing on it"},
+				{Syntax: "/fleet enroll <name> [--group <group>]...", Desc: "a one-time code for a new machine, and the line to paste there, with Tenant on it or with nothing on it; with --group it joins that group as it enrolls"},
 				{Syntax: "/fleet confirm <name>", Desc: "the confirm screen of a pending machine: what it reported, the scheme it starts with"},
 				{Syntax: "/fleet confirm <name> <six digits> [category=mode ...]", Desc: "confirm it with the digits it shows; a pair sets that category for this machine alone"},
 				{Syntax: "/fleet revoke <name> [keep|delete]", Desc: "end a machine; keep or delete its approval scheme"},
+				{Syntax: "/fleet remove <name> [yes]", Desc: "take a machine out of the fleet and have it wipe itself: its child deletes its key, memory copies, audit log, files and service, and only the Tenant binary stays"},
 				{Syntax: "/fleet relay [discord|imessage [on|off]]", Desc: "whether a relay's turns may reach the fleet at all (default off); a machine's permissions: /permissions fleet <name>"},
-				{Syntax: "/fleet group [show <group> | create <group> | delete <group>]", Desc: "named groups of machines, each with rules laid over its members; changing a group moves no machine"},
+				{Syntax: "/fleet group [show <group> | create <group> [<machine>...] | delete <group>]", Desc: "named groups of machines, each with rules laid over its members; changing a group moves no machine"},
 				{Syntax: "/fleet group add|remove <group> <machine>...", Desc: "put machines (by name or id) into a group, or take them out"},
 				{Syntax: "/fleet group rules <group> [add <pattern> <mode> | rm <pattern>]", Desc: "a group's rules: laid after the fleet's rules, groups in name order, each winning over the one before"},
 				{Syntax: "/fleet group apply <group>", Desc: "lay the fleet's rules and each member's groups' rules over every confirmed member's scheme, on purpose; its categories stay"},

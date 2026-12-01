@@ -926,6 +926,34 @@ func (s *Store) Remove(host string) error {
 	return os.RemoveAll(s.hostDir(host))
 }
 
+// Archive moves everything the master keeps of host's memory out of the
+// store, to the directory to, for a machine the operator removed: its
+// snapshot, brought up to date first, stays as it was written, encrypted to
+// the fleet key and the recovery key, and no machine reads it from there. to
+// must not exist and must be on the store's own volume; nothing is made
+// there for a machine that kept no memory. It fails with ErrInUse while the
+// stores are held.
+func (s *Store) Archive(ctx context.Context, host, to string) error {
+	sh, done, err := s.exclusive(host)
+	if err != nil {
+		return err
+	}
+	defer done()
+	if sh.episodic != nil {
+		if err := s.flushIfChanged(ctx, sh); err != nil {
+			return err
+		}
+		sh.unload()
+	}
+	s.mu.Lock()
+	delete(s.damaged, host)
+	s.mu.Unlock()
+	if err := os.Rename(s.hostDir(host), to); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil // it kept nothing
+}
+
 // run is the background pass.
 func (s *Store) run() {
 	defer close(s.done)

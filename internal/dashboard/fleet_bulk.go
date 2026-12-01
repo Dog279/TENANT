@@ -380,11 +380,37 @@ func (s *Server) handleFleetGroupCreate(w http.ResponseWriter, r *http.Request) 
 		s.fleetDone(w, r, "", "", fleetGroupName)
 		return
 	}
+	// The machines chosen with it (member: the list's own boxes are machine):
+	// each one the fleet has, checked before the group is made.
+	var ms []FleetMachine
+	var unknown []string
+	var why string
+	if chosen := r.Form["member"]; len(chosen) > 0 {
+		r.Form["machine"] = chosen
+		r.Form.Del("all")
+		ms, unknown, why = fleetSelection(r, s.fleet.View())
+	}
+	if why != "" || len(unknown) > 0 {
+		s.fleetDone(w, r, "", "", orElse(why, fleetGone))
+		return
+	}
 	if err := s.fleet.CreateGroup(name); err != nil {
 		s.fleetDone(w, r, "", "", s.flashFor(r.Context(), "fleet group create", err, fleetGroupName))
 		return
 	}
-	s.fleetDone(w, r, "", "The group "+name+" is made. Open it to add machines and rules.", "")
+	if len(ms) == 0 {
+		s.fleetDone(w, r, "", "The group "+name+" is made. Open it to add machines and rules.", "")
+		return
+	}
+	ids := make([]string, 0, len(ms))
+	for _, m := range ms {
+		ids = append(ids, m.ID)
+	}
+	if err := s.fleet.AddMembers(name, ids); err != nil {
+		s.fleetDone(w, r, "", "", s.flashFor(r.Context(), "fleet group members", err, "The group "+name+" is made, but its machines couldn't be added. Open it to add them."))
+		return
+	}
+	s.fleetDone(w, r, "", "The group "+name+" is made, with "+plural(len(ids), "machine")+". "+fleetMovesNone, "")
 }
 
 // handleFleetGroupDelete is a plain post from the group's own page: the page
@@ -407,20 +433,29 @@ func (s *Server) handleFleetGroupDelete(w http.ResponseWriter, r *http.Request) 
 
 // handleFleetGroupMembers is POST /fleet/groups/members/add and /remove
 // (group, machine…): each machine one the fleet has, by id. An id the fleet
-// no longer has can still be taken out of a group that lists it.
+// no longer has can still be taken out of a group that lists it. A machine's
+// own page sends back, that machine's id, and is answered with that page;
+// the group's page is the answer otherwise.
 func (s *Server) handleFleetGroupMembers(w http.ResponseWriter, r *http.Request) {
 	if !s.fleetChange(w, r) {
 		return
 	}
+	back := r.FormValue("back")
 	g, why := s.formGroup(r)
 	if why != "" {
-		s.fleetDone(w, r, "", "", why)
+		s.fleetDone(w, r, back, "", why)
 		return
+	}
+	done := s.fleetGroupDone
+	if back != "" {
+		done = func(w http.ResponseWriter, r *http.Request, _, msg, errMsg string) {
+			s.fleetDone(w, r, back, msg, errMsg)
+		}
 	}
 	add := strings.HasSuffix(r.URL.Path, "/add")
 	ms, unknown, why := fleetSelection(r, s.fleet.View())
 	if why != "" {
-		s.fleetGroupDone(w, r, g.Name, "", why)
+		done(w, r, g.Name, "", why)
 		return
 	}
 	ids := make([]string, 0, len(ms)+len(unknown))
@@ -429,7 +464,7 @@ func (s *Server) handleFleetGroupMembers(w http.ResponseWriter, r *http.Request)
 	}
 	for _, id := range unknown {
 		if add || !slices.Contains(g.Members, id) {
-			s.fleetGroupDone(w, r, g.Name, "", fleetGone)
+			done(w, r, g.Name, "", fleetGone)
 			return
 		}
 		ids = append(ids, id)
@@ -441,14 +476,14 @@ func (s *Server) handleFleetGroupMembers(w http.ResponseWriter, r *http.Request)
 		err = s.fleet.RemoveMembers(g.Name, ids)
 	}
 	if err != nil {
-		s.fleetGroupDone(w, r, g.Name, "", s.flashFor(r.Context(), "fleet group members", err, "Couldn't change the group's machines. Nothing changed."))
+		done(w, r, g.Name, "", s.flashFor(r.Context(), "fleet group members", err, "Couldn't change the group's machines. Nothing changed."))
 		return
 	}
 	said := plural(len(ids), "machine") + " added to " + g.Name + ". "
 	if !add {
 		said = plural(len(ids), "machine") + " taken out of " + g.Name + ". "
 	}
-	s.fleetGroupDone(w, r, g.Name, said+fleetMovesNone, "")
+	done(w, r, g.Name, said+fleetMovesNone, "")
 }
 
 func (s *Server) handleFleetGroupRuleAdd(w http.ResponseWriter, r *http.Request) {

@@ -76,6 +76,16 @@ var Enrolled = Events.Event(1003, event.Info, "Setup", "Machine {name} enrolled 
 		"The line from tenant fleet enroll (or Add machine) was pasted on the machine.",
 		"Compare the six digits on the machine's own screen, then tenant fleet confirm <name>, /fleet confirm, or the Fleet page in a browser on this computer.")
 
+var WipeTold = Events.Event(1004, event.Info, "Setup", "Removed machine {name} was told to wipe itself, and its record is deleted", "name", "machine", "remote").
+	Doc("A machine the operator removed dialed, and was answered that it is removed. Its child deletes its fleet key, child.json, the copies of its memory, its audit log, its working files and its own service, and leaves the Tenant binary. The master's record of it is gone.",
+		"tenant fleet remove, /fleet remove or Remove and wipe on the Fleet page, and then the machine's next dial: within seconds if it was online, else when it next starts.",
+		"None. To use the machine again, enroll it again: it is a new machine to the fleet.")
+
+var WipeNotKnown = Events.Event(2103, event.Warning, "Setup", "Removed machine {name} cannot wipe itself: its Tenant is too old. It is revoked", "name", "machine").
+	Doc("A machine the operator removed dialed with a Tenant from before a child could be told to wipe itself. It was told it is revoked, so it stops dialing, and it keeps its files. Its record stays, as a revoked machine's.",
+		"The machine was not updated before it was removed.",
+		"On the machine, in an elevated terminal: tenant child uninstall, then delete what it says it kept. On the master, delete the machine's record by its id: tenant fleet revoke <id> --delete-scheme, or Delete its record on the Fleet page.")
+
 var AddressesChanged = Events.Event(5001, event.Info, "Setup", "The addresses machines dial are now {addresses}", "addresses").
 	Doc("The list of host:port addresses a new code tells a machine to dial was replaced. Connected machines are told the new list over their links.",
 		"tenant fleet init --address, tenant fleet address add or remove, or Set up the fleet on the dashboard.",
@@ -242,6 +252,11 @@ var RevokedMemoryDeleted = Events.Event(1407, event.Info, "Memory", "The memory 
 	Doc("A machine was revoked with its record deleted, and the master's copy of its memory was removed.",
 		"tenant fleet revoke --delete-scheme, /fleet revoke delete, or Delete its record on the Fleet page.",
 		"None when intended. It cannot be brought back.")
+
+var RemovedMemoryArchived = Events.Event(1408, event.Info, "Memory", "The memory of removed machine {machine} was moved to {dir}", "machine", "dir").
+	Doc("A machine was removed, and the master's copy of its memory was moved out of the fleet's memory into the archive folder, still encrypted to the fleet key and the recovery key. No machine reads it there.",
+		"tenant fleet remove, /fleet remove or Remove and wipe on the Fleet page.",
+		"None. Delete the folder when you no longer want the memory kept.")
 
 var KeyNotLocked = Events.Event(2401, event.Warning, "Memory", "The fleet key is held in memory that is not locked against the swap file: {why}", "why").
 	Doc("While Tenant runs, the fleet key is in memory the system could write to its swap file. Tenant runs all the same.",

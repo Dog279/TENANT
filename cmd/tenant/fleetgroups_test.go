@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -434,4 +435,92 @@ func tight(raw json.RawMessage) string {
 		return string(raw)
 	}
 	return b.String()
+}
+
+// A group made with its machines, an enrollment code that names a group, and
+// a removal: each is one command, and a refused one changes nothing.
+func TestFleetGroupWithMachinesEnrollIntoAndRemove(t *testing.T) {
+	// Three machines in all: the enroll endpoint takes a handful a minute.
+	g := &groupLab{ev: captureChannelEvents(t), fleetLab: newFleetLab(t)}
+	g.settings(settings{Permissions: map[string]string{"exec": "allow"}})
+	g.master()
+	g.alpha, g.beta = g.enroll("alpha", fleet.Reported{}), g.enroll("beta", fleet.Reported{})
+	g.confirm("alpha", g.alpha)
+	g.confirm("beta", g.beta)
+	if out := g.must("group", "create", "web", "alpha", g.beta.id); !strings.Contains(out, "group web made, with alpha, beta") {
+		t.Errorf("group create with machines:\n%s", out)
+	}
+	if out := g.must("group", "show", "web"); !strings.Contains(out, "alpha") || !strings.Contains(out, "beta") {
+		t.Errorf("the group made with two machines:\n%s", out)
+	}
+	// A machine the fleet doesn't have: no group is made at all.
+	if _, err := g.run("group", "create", "db", "alpha", "nobody"); err == nil {
+		t.Error("a group was made with a machine the fleet doesn't have")
+	}
+	if _, err := g.run("group", "show", "db"); err == nil {
+		t.Error("a refused group create made the group")
+	}
+
+	// A code names the groups its machine joins: each has to exist now, by
+	// the name it has, and the code's record keeps them.
+	if out, err := g.run("enroll", "zeta", "--group", "nope"); err == nil || strings.Contains(out, "tntfleet2_") {
+		t.Errorf("a code for a group the fleet doesn't have: %v\n%s", err, out)
+	}
+	out := g.must("enroll", "zeta", "--group", "WEB", "--group", "web")
+	code := strings.SplitN(out, "\n", 2)[0]
+	if !strings.HasPrefix(code, "tntfleet2_") {
+		t.Fatalf("enroll --group printed no code:\n%s", out)
+	}
+	g.sync() // the running master has read the group the command line made
+	ident, err := fleet.MintIdentity(fleet.ChildIdentityPath(t.TempDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	zeta, _, err := fleet.Enroll(context.Background(), code, ident, fleet.Reported{OS: "linux", User: "root", Version: "1.2.3", Sandbox: "host", Ceiling: "full"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// It joined as it enrolled, before anyone confirmed it, and the code's
+	// record no longer names the group: it was acted on once.
+	if got := fleet.Open(g.cfg).EnrollmentGroups(zeta.ID); len(got) != 0 {
+		t.Errorf("the code's record still names %v", got)
+	}
+	if out := g.must("group", "show", "web"); !strings.Contains(out, "zeta") {
+		t.Errorf("the machine that enrolled with --group web is not in it:\n%s", out)
+	}
+
+	// Removed: revoked and marked, its scheme gone, out of its groups, and
+	// one record of it with who did it.
+	said := g.must("remove", "alpha", "--yes")
+	if !strings.Contains(said, "removed alpha") || !strings.Contains(said, "it left group(s) web") || !strings.Contains(said, "Its child deletes itself the next time it connects") {
+		t.Errorf("fleet remove said:\n%s", said)
+	}
+	if m, err := fleet.Open(g.cfg).Machine(g.alpha.id); err != nil || m.State != fleet.StateRevoked || !m.Wipe {
+		t.Errorf("the removed machine's record = %+v, %v", m, err)
+	}
+	if _, kept := g.saved().FleetSchemes[g.alpha.id]; kept {
+		t.Error("the removed machine's approval scheme is still saved")
+	}
+	if out := g.must("group", "show", "web"); strings.Contains(out, "alpha") {
+		t.Errorf("the removed machine is still in its group:\n%s", out)
+	}
+	if n := countRecords(recordsOf(g.ev, catalog.FleetMachineChanged), "name=alpha", "change=removed", "told to wipe itself"); n != 1 {
+		t.Errorf("%d Security records of the removal, want 1:\n%s", n, strings.Join(recordsOf(g.ev, catalog.FleetMachineChanged), "\n"))
+	}
+	// Asked, and not answered yes: nothing is removed.
+	g.answer = "no"
+	if _, err := g.run("remove", "beta"); err == nil || !strings.Contains(err.Error(), "not removed") {
+		t.Errorf("remove answered no = %v", err)
+	}
+	if len(g.asked) == 0 || !strings.Contains(g.asked[len(g.asked)-1], "Only the Tenant binary stays") {
+		t.Errorf("remove did not say what it does before asking: %q", g.asked)
+	}
+	if m, _ := fleet.Open(g.cfg).Machine(g.beta.id); m.State != fleet.StateConfirmed {
+		t.Errorf("a remove that was not confirmed changed beta: %+v", m)
+	}
+	// A revoked machine cannot be told to wipe itself.
+	g.must("revoke", "beta", "--keep-scheme")
+	if _, err := g.run("remove", g.beta.id, "--yes"); err == nil || !strings.Contains(err.Error(), "revoked already") {
+		t.Errorf("remove of a revoked machine = %v", err)
+	}
 }

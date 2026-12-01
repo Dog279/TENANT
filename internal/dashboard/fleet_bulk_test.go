@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -959,5 +960,114 @@ func TestFleetBulkUnruleAsksWhenAnyMachineBlocks(t *testing.T) {
 	sendForm(s.Handler(), http.MethodPost, "/fleet/bulk", url.Values{"action": {"unrule"}, "pattern": {allowed}, "machine": sel}, here)
 	if got := f.called(); len(got) != 1 || !strings.HasPrefix(got[0], "bulk|unrule|") {
 		t.Errorf("removing a rule every chosen machine allows with: calls %q", got)
+	}
+}
+
+// Removing a machine asks first, wipes it and leaves it listed as removed
+// until its child was told; from then its page offers only to delete the
+// record. A machine's own page puts it in a group and takes it out, and is
+// the answer to both. A new machine can join a group as it is added, and a
+// new group can be made with its machines.
+func TestFleetRemoveAndGroupsFromAMachine(t *testing.T) {
+	f := fleetFake(6)
+	s := fleetServer(f)
+	page := func(s *Server, path string) string { return get(t, s, path).Body.String() }
+	one := page(s, "/fleet/"+fleetConfirmed)
+	for _, want := range []string{
+		`<span class="c-open">Remove and wipe</span>`, `Only the Tenant binary stays, as after a fresh install.`,
+		`<form method="POST" action="/fleet/remove"><input type="hidden" name="machine" value="` + fleetConfirmed + `"><input type="hidden" name="confirm" value="yes">`,
+		// In web already: taken out from here. Not in db: added from here.
+		`<input type="hidden" name="group" value="web"><input type="hidden" name="machine" value="` + fleetConfirmed + `"><input type="hidden" name="back" value="` + fleetConfirmed + `"><button type="submit" class="btn sm">Take out</button>`,
+		`<select name="group" aria-label="A group to add this machine to"><option value="db">db</option></select>`,
+	} {
+		if !strings.Contains(one, want) {
+			t.Errorf("a confirmed machine's page is missing %q", want)
+		}
+	}
+	for _, tc := range []struct {
+		path, call, msg string
+		form            url.Values
+	}{
+		{"/fleet/groups/members/add", "group-add|db|" + fleetConfirmed, "1 machine added to db. " + fleetMovesNone, url.Values{"group": {"db"}, "machine": {fleetConfirmed}, "back": {fleetConfirmed}}},
+		{"/fleet/groups/members/remove", "group-remove|web|" + fleetConfirmed, "1 machine taken out of web. " + fleetMovesNone, url.Values{"group": {"web"}, "machine": {fleetConfirmed}, "back": {fleetConfirmed}}},
+	} {
+		before := len(f.called())
+		rec := sendForm(s.Handler(), http.MethodPost, tc.path, tc.form, and(here, datastar))
+		body := rec.Body.String()
+		if got := f.called()[before:]; !slices.Equal(got, []string{tc.call}) || !strings.Contains(body, htmlText(tc.msg)) {
+			t.Errorf("%s: calls %q, want %q\n%.600s", tc.path, got, tc.call, body)
+		}
+		// The answer is the machine's page, not the group's.
+		if !strings.Contains(body, "Name and removal") || strings.Contains(body, "Its machines") {
+			t.Errorf("%s from a machine's page was answered with another page", tc.path)
+		}
+	}
+	// A plain post goes back to the machine's page.
+	rec := sendForm(s.Handler(), http.MethodPost, "/fleet/groups/members/add", url.Values{"group": {"web"}, "machine": {fleetConfirmed}, "back": {fleetConfirmed}}, here)
+	if p, msg, _ := fleetFlash(rec); p != "/fleet/"+fleetConfirmed || msg == "" {
+		t.Errorf("a plain post from a machine's page: to %q saying %q", p, msg)
+	}
+
+	// A group made with its machines, by the field the list's boxes don't use.
+	before := len(f.called())
+	rec = sendForm(s.Handler(), http.MethodPost, "/fleet/groups/create", url.Values{"name": {"edge"}, "member": {fleetConfirmed, fleetPending}}, and(here, datastar))
+	if got := f.called()[before:]; !slices.Equal(got, []string{"group-create|edge", "group-add|edge|" + fleetPending + "|" + fleetConfirmed}) ||
+		!strings.Contains(rec.Body.String(), htmlText("The group edge is made, with 2 machines.")) {
+		t.Errorf("a group made with machines: calls %q\n%.400s", got, rec.Body.String())
+	}
+	before = len(f.called())
+	rec = sendForm(s.Handler(), http.MethodPost, "/fleet/groups/create", url.Values{"name": {"far"}, "member": {"m9999999999999999"}}, here)
+	if _, msg, errMsg := fleetFlash(rec); msg != "" || errMsg != fleetGone || len(f.called()) != before {
+		t.Errorf("a group made with a machine the fleet doesn't have: msg %q err %q calls %q", msg, errMsg, f.called()[before:])
+	}
+	if list := page(s, "/fleet"); !strings.Contains(list, `<select name="member" multiple size="4" aria-label="Machines to put in the new group, of those shown">`) ||
+		!strings.Contains(list, `<select name="join" aria-label="A group the new machine joins"><option value="">No group</option>`) {
+		t.Errorf("the list offers no machines for a new group, or no group for a new machine:\n%.3000s", list)
+	}
+
+	// Removed: asked first, then listed as removed, with no way to act on it
+	// but deleting its record.
+	before = len(f.called())
+	rec = sendForm(s.Handler(), http.MethodPost, "/fleet/remove", url.Values{"machine": {fleetConfirmed}, "confirm": {"yes"}}, here)
+	if p, msg, errMsg := fleetFlash(rec); p != "/fleet/"+fleetConfirmed || errMsg != "" || !strings.Contains(msg, "is removed") || !strings.Contains(msg, "deletes itself when it next connects") ||
+		!slices.Equal(f.called()[before:], []string{"remove|" + fleetConfirmed}) {
+		t.Errorf("remove: to %q saying %q / %q, calls %q", p, msg, errMsg, f.called()[before:])
+	}
+	gone := page(s, "/fleet/"+fleetConfirmed)
+	if !strings.Contains(gone, `<span class="act-errtag">removed</span>`) || !strings.Contains(gone, "Its child deletes itself when it next connects, and this record goes then.") ||
+		!strings.Contains(gone, "Delete its record now") || strings.Contains(gone, `action="/fleet/remove"`) || strings.Contains(gone, `action="/fleet/rename"`) {
+		t.Errorf("a removed machine's page:\n%.4000s", gone)
+	}
+	var api restFleet
+	if err := json.Unmarshal(get(t, s, "/api/fleet").Body.Bytes(), &api); err != nil {
+		t.Fatal(err)
+	}
+	if i := slices.IndexFunc(api.Machines, func(m restFleetMachine) bool { return m.ID == fleetConfirmed }); i < 0 || !api.Machines[i].WipePending || api.Machines[i].State != "revoked" {
+		t.Errorf("the API's removed machine: %+v", api.Machines)
+	}
+}
+
+// A new machine joins the group chosen with its name: one the fleet has, by
+// the name it has there.
+func TestFleetAddIntoAGroup(t *testing.T) {
+	f := fleetFake(6)
+	s := fleetServer(f)
+	signedIn := and(here, datastar)
+	before := len(f.called())
+	rec := sendForm(s.Handler(), http.MethodPost, "/fleet/add", url.Values{"name": {"web9"}, "join": {"WEB"}}, signedIn)
+	got := f.called()[before:]
+	if len(got) != 1 || !strings.HasPrefix(got[0], "enroll|web9|") || !strings.HasSuffix(got[0], "|web") {
+		t.Fatalf("add into a group: calls %q\n%.400s", got, rec.Body.String())
+	}
+	before = len(f.called())
+	rec = sendForm(s.Handler(), http.MethodPost, "/fleet/add", url.Values{"name": {"web8"}, "join": {"nope"}}, signedIn)
+	if len(f.called()) != before || !strings.Contains(rec.Body.String(), "there is no group by that name") {
+		t.Errorf("add into a group the fleet doesn't have: calls %q\n%.400s", f.called()[before:], rec.Body.String())
+	}
+	// No group chosen sends the empty choice, and names none.
+	before = len(f.called())
+	sendForm(s.Handler(), http.MethodPost, "/fleet/add", url.Values{"name": {"web7"}, "join": {""}}, signedIn)
+	if got := f.called()[before:]; len(got) != 1 || strings.Count(got[0], "|") != 2 {
+		t.Errorf("add with no group: calls %q", got)
 	}
 }

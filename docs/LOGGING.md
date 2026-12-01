@@ -1375,8 +1375,9 @@ drops, the test fails too, and says what to lower it to.
   its Security record is. A machine enrolling, connecting and disconnecting
   are `fleet/1003`, `1101` and `1102`; each call on a machine is `fleet/1201`,
   with the hash of the machine's own audit record; an update's steps are
-  `fleet/1301` and `2301`; the machines' memory is `fleet/3`, `1401`–`1407`
-  and `2401`–`2414`. The Security log keeps the audit records
+  `fleet/1301` and `2301`; a removed machine told to wipe itself is
+  `fleet/1004` (`2103` when its Tenant is too old to); the machines' memory
+  is `fleet/3`, `1401`–`1408` and `2401`–`2414`. The Security log keeps the audit records
   (`security/4321`–`4324`). A child machine's process has no log book, so the
   child's own lines (`internal/fleet/client.go`, `cmd/tenant/child*.go`) are
   not catalogued.

@@ -21,15 +21,15 @@ func TestFleetDashEnrollRefusals(t *testing.T) {
 	l := newFleetLab(t)
 	d := newDashFleet(l.c, l.saved(), &l.stgMu)
 	var pe dashboard.PlainError
-	if _, err := d.Enroll("web1", "s"); !errors.As(err, &pe) || !strings.Contains(err.Error(), "tenant fleet init") {
+	if _, err := d.Enroll("web1", "s", nil); !errors.As(err, &pe) || !strings.Contains(err.Error(), "tenant fleet init") {
 		t.Errorf("no fleet: %v", err)
 	}
 	l.must("init", "--listen", "127.0.0.1:0", "--address", "10.0.0.1:9777")
-	if _, err := d.Enroll("web 1", "s"); err == nil || errors.As(err, &pe) {
+	if _, err := d.Enroll("web 1", "s", nil); err == nil || errors.As(err, &pe) {
 		t.Errorf("a name that is not one: %v", err)
 	}
 	l.must("address", "remove", "10.0.0.1:9777")
-	if _, err := d.Enroll("web1", "s"); !errors.As(err, &pe) || !strings.Contains(err.Error(), "tenant fleet address add") {
+	if _, err := d.Enroll("web1", "s", nil); !errors.As(err, &pe) || !strings.Contains(err.Error(), "tenant fleet address add") {
 		t.Errorf("no address: %v", err)
 	}
 }

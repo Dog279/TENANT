@@ -5,6 +5,22 @@ Releases page.
 
 ## Unreleased
 
+- **A fleet machine can be removed, and wipes itself.** `tenant fleet remove <name>`,
+  `/fleet remove <name>` and **Remove and wipe** on a machine's page take a machine out of the
+  fleet and have its child delete everything it keeps: its fleet key and `child.json`, the
+  copies of its memory, its audit log, its working files and its own service. Only the Tenant
+  binary stays, as after a fresh install. The child is told the next time it connects: within
+  seconds if it is online, and when it is next up if it is not; until then the machine is
+  listed as removed. On the master its record and approval scheme are deleted, it leaves its
+  groups, and the master's copy of its memory is moved to `<data dir>/fleet-removed/`, still
+  encrypted, where nothing reads it. A machine whose Tenant is older than this is told it is
+  revoked instead and keeps its files. `revoke` is unchanged.
+- **A machine can be put in a group from its own page and as it is added.** A machine's page
+  on the dashboard adds it to a group and takes it out; **Add machine** takes a group, and so
+  does `tenant fleet enroll <name> --group <group>` (and `/fleet enroll`): the machine joins as
+  it enrolls and starts with the group's rules. A group can be made with its machines:
+  `tenant fleet group create <group> <machine>...`, or by choosing them beside **Make a group**.
+
 ## 0.3.0 (2026-12-01)
 
 - **Fleet and peer connections now use the CNSA 2.0 algorithms, and nothing else.** Every

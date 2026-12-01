@@ -381,7 +381,7 @@ func (o fleetOps) revoke(ref string, deleteScheme bool) (fleet.Machine, error) {
 	}
 	// Its memory goes with it (TEN-532): the shadow, its snapshots and what
 	// was kept aside. The copies on the machine are the machine's.
-	memory, err := removeFleetMemory(o.cfgDir, o.dataDir, m.ID)
+	memory, err := removeFleetMemory(o.cfgDir, o.dataDir, m.ID, "")
 	switch {
 	case groupsErr != nil:
 		memory = "it is still listed in the groups, which can't be read; " + memory
@@ -397,6 +397,59 @@ func (o fleetOps) revoke(ref string, deleteScheme bool) (fleet.Machine, error) {
 		return m, fmt.Errorf("%s is revoked and its record and approval scheme are deleted, but it is still listed in the groups: %w", fleetName(m.Name), groupsErr)
 	}
 	return m, nil
+}
+
+// removeWords is what removing a machine does, for the question before it.
+const removeWords = "The machine deletes everything of its child's: its fleet key and child.json, the copies of its memory, its audit log, " +
+	"its working files and its own service. Only the Tenant binary stays, as after a fresh install. " +
+	"Here its record and approval settings are deleted, it leaves its groups, and its memory is moved to an archive folder. " +
+	"To use the machine again it has to be enrolled again."
+
+// remove takes a machine out of the fleet and has it wipe itself. Here it is
+// revoked at once, its approval scheme is deleted, it leaves its groups and
+// its memory is moved to the archive. Its child is told when it next dials,
+// within seconds if it is online (fleet.Store.Wipe): until then its record
+// stays, marked, and then goes. said is what became of its groups and memory.
+func (o fleetOps) remove(ref string) (m fleet.Machine, said string, err error) {
+	if m, err = o.machine(ref); err != nil {
+		return m, "", err
+	}
+	if m.State == fleet.StateRevoked {
+		return m, "", fmt.Errorf("%s is revoked already: a revoked machine no longer connects, so it cannot be told to wipe itself. "+
+			"Its record is deleted with revoke (delete), by its id %s; on the machine itself, `tenant child uninstall` removes its child", fleetName(m.Name), m.ID)
+	}
+	if err := o.store.Wipe(m.ID); err != nil {
+		return m, "", err
+	}
+	var done, kept []string
+	if f, err := o.schemes(); err != nil {
+		kept = append(kept, "its approval scheme was not deleted ("+err.Error()+")")
+	} else {
+		f.Delete(m.ID)
+		if groups, err := f.LeaveGroups(m.ID); err != nil {
+			kept = append(kept, "it is still listed in the groups, which can't be read")
+		} else if len(groups) > 0 {
+			done = append(done, "it left group(s) "+strings.Join(groups, ", "))
+		}
+	}
+	if memory, err := removeFleetMemory(o.cfgDir, o.dataDir, m.ID, m.Name); err != nil {
+		kept = append(kept, "its memory was not moved to the archive ("+err.Error()+")")
+	} else {
+		done = append(done, memory)
+	}
+	said = strings.Join(append(done, kept...), "; ")
+	o.audit(m, "removed", "revoked, and its child is told to wipe itself when it next connects; its approval scheme is deleted; "+said)
+	if len(kept) > 0 {
+		return m, said, fmt.Errorf("%s is removed and will wipe itself, but %s", fleetName(m.Name), strings.Join(kept, "; "))
+	}
+	return m, said, nil
+}
+
+// removedText says what a removal did and what is still to come.
+func removedText(m fleet.Machine, said string) string {
+	return fmt.Sprintf("removed %s (%s): it is revoked, its record and approval settings are deleted here, and %s.\n"+
+		"Its child deletes itself the next time it connects: within seconds if it is online, otherwise when the machine is next up. "+
+		"Until then it is listed as removed.", fleetName(m.Name), m.ID, said)
 }
 
 func (o fleetOps) rename(ref, name string) (fleet.Machine, error) {
@@ -569,7 +622,11 @@ func listText(machines []fleet.Machine, links map[string]fleet.MachineStatus) st
 	}
 	lines := []string{head + fmt.Sprintf(" %-12s %-20s %s", "OS*", "USER*", "ID")}
 	for _, m := range machines {
-		line := fmt.Sprintf("  %-20s %-10s", fleetName(m.Name), m.State)
+		state := string(m.State)
+		if m.Wipe {
+			state = "removed" // revoked, and wipes itself when it next connects
+		}
+		line := fmt.Sprintf("  %-20s %-10s", fleetName(m.Name), state)
 		if links != nil {
 			line += fmt.Sprintf(" %-30s", linkText(m, links[m.ID]))
 		}
@@ -583,6 +640,8 @@ func linkText(m fleet.Machine, st fleet.MachineStatus) string {
 	switch {
 	case m.State == fleet.StatePending:
 		return "waits for confirmation"
+	case m.Wipe:
+		return "wipes itself when it connects"
 	case m.State != fleet.StateConfirmed:
 		return "-"
 	case st.Online:
@@ -611,6 +670,9 @@ func showText(m fleet.Machine, link *fleet.MachineStatus, scheme *approval.Schem
 	}
 	if !m.RevokedAt.IsZero() {
 		lines = append(lines, "  revoked     "+fleetTime(m.RevokedAt))
+	}
+	if m.Wipe {
+		lines = append(lines, "  removed     its child deletes itself when it next connects, and this record goes then")
 	}
 	if link != nil {
 		l := "  link        " + linkText(m, *link)
@@ -643,7 +705,7 @@ func cmdFleet(_ context.Context, args []string) error {
 	}
 	run := map[string]func([]string) error{
 		"init": fleetInitCmd, "enroll": fleetEnrollCmd, "list": fleetListCmd, "ls": fleetListCmd, "show": fleetShowCmd,
-		"confirm": fleetConfirmCmd, "rename": fleetRenameCmd, "revoke": fleetRevokeCmd,
+		"confirm": fleetConfirmCmd, "rename": fleetRenameCmd, "revoke": fleetRevokeCmd, "remove": fleetRemoveCmd,
 		"permissions": fleetPermissionsCmd, "perms": fleetPermissionsCmd, "relay": fleetRelayCmd,
 		"update": fleetUpdateCmd, "recover": fleetRecoverCmd, "address": fleetAddressCmd, "group": fleetGroupCmd,
 		"remote-confirm": fleetRemoteConfirmCmd, "digits": fleetDigitsCmd,
@@ -661,9 +723,10 @@ func fleetUsage() error {
   init [--listen ADDR] [--address HOST:PORT]...
                           make this Tenant a fleet master (once); set where the fleet
                           port listens and the addresses its machines dial
-  enroll <name> [--ttl 15m] [--adopt ID]
+  enroll <name> [--ttl 15m] [--adopt ID] [--group GROUP]...
                           print a one-time code and the line to paste on the new machine,
-                          with Tenant on it or with nothing on it
+                          with Tenant on it or with nothing on it; with --group it joins
+                          that group as it enrolls and starts with the group's rules
   address [list | add HOST:PORT | remove HOST:PORT]
                           the addresses a code tells a new machine to dial, one at a time
   list                    the machines, and which process holds the fleet
@@ -677,6 +740,9 @@ func fleetUsage() error {
   pause <name>            switch a confirmed machine off for now: no call goes to it
   resume <name>           switch a paused machine on again
   revoke <name> [--keep-scheme | --delete-scheme]
+  remove <name> [--yes]   take a machine out of the fleet and have it wipe itself: its child
+                          deletes its key, memory copies, audit log, files and service, and
+                          only the Tenant binary stays; its memory here goes to an archive folder
   permissions <name> [set <category> <mode> | add <pattern> <mode> | rm <pattern>]
   permissions <name> --from defaults|master
                           lay the fleet's rules and its groups' rules over one machine again,
@@ -687,7 +753,7 @@ func fleetUsage() error {
                           machine: one line each; exits 1 if any was not changed
   permissions --defaults [set <category> <mode> | unset <category> | add <pattern> <mode> | rm <pattern>]
                           the categories and rules every newly confirmed machine starts with
-  group [show <group> | create <group> | delete <group>]
+  group [show <group> | create <group> [<machine>...] | delete <group>]
   group add|remove <group> <machine>...
   group rules <group> [add <pattern> <mode> | rm <pattern>]
                           machine groups: changing one moves no machine
@@ -1272,18 +1338,23 @@ func fleetEnrollCmd(args []string) error {
 	ttl := fs.Duration("ttl", fleet.DefaultEnrollTTL, "how long the code can be spent (at most 24h)")
 	adopt := fs.String("adopt", "", "give the new machine the id of a revoked one, and with it the approval scheme kept under that id")
 	wait := fs.Duration("wait", fleetInitWait, "how long to wait for a running Tenant to take the fleet")
+	var groups []string
+	fs.Func("group", "a group the new machine joins as it enrolls, starting with its rules (repeat for more)", func(g string) error {
+		groups = append(groups, g)
+		return nil
+	})
 	cli, err := openFleetCLI(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(cli.pos) != 1 {
-		return errors.New("usage: tenant fleet enroll <name> [--ttl 15m] [--adopt ID]")
+		return errors.New("usage: tenant fleet enroll <name> [--ttl 15m] [--adopt ID] [--group GROUP]...")
 	}
 	name := cli.pos[0]
 	if _, _, err := initFleet(cli.ops, cli.c.lc, "", nil, ""); err != nil {
 		return err
 	}
-	e, err := cli.ops.issueCode(name, *ttl, *adopt, "")
+	e, err := cli.ops.issueCode(name, *ttl, *adopt, "", groups...)
 	if err != nil {
 		return err
 	}
@@ -1495,6 +1566,39 @@ func fleetRevokeCmd(args []string) error {
 	} else {
 		fmt.Printf("revoked %s (%s): its certificate is refused. Its approval scheme is kept under its id (adopt it: tenant fleet enroll <name> --adopt %s)\n", fleetName(m.Name), m.ID, m.ID)
 	}
+	return nil
+}
+
+// fleetRemoveCmd is `tenant fleet remove <name>`: the machine out of the
+// fleet, and its child told to wipe itself (fleetOps.remove).
+func fleetRemoveCmd(args []string) error {
+	fs := flag.NewFlagSet("fleet remove", flag.ContinueOnError)
+	yes := fs.Bool("yes", false, "remove it without asking")
+	cli, err := openFleetCLI(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(cli.pos) != 1 {
+		return errors.New("usage: tenant fleet remove <name> [--yes]")
+	}
+	m, err := cli.ops.machine(cli.pos[0])
+	if err != nil {
+		return err
+	}
+	if !*yes {
+		answer, err := fleetAsk(fmt.Sprintf("Remove %s (%s) from the fleet and wipe it?\n%s\n[yes, Enter alone cancels]: ", fleetName(m.Name), m.ID, removeWords))
+		if err != nil {
+			return fmt.Errorf("%w; say --yes", err)
+		}
+		if answer = strings.ToLower(answer); answer != "yes" && answer != "y" {
+			return errors.New("not removed")
+		}
+	}
+	m, said, err := cli.ops.remove(m.ID)
+	if err != nil {
+		return err
+	}
+	fmt.Println(removedText(m, said))
 	return nil
 }
 

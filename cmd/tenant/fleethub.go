@@ -357,7 +357,7 @@ func (h *fleetHub) tick(ctx context.Context) {
 		return
 	}
 	mgr, err = fleet.StartManager(fleet.ManagerConfig{Store: h.store, Identity: id, Legacy: legacy, Addr: listen, Role: h.role,
-		Refused: h.refused, Alert: h.alert, Enrolled: h.enrolled, Connected: h.connected})
+		Refused: h.refused, Alert: h.alert, Enrolled: h.enrolled, Connected: h.connected, Removed: h.removed})
 	var held *fleet.HeldError
 	switch {
 	case errors.As(err, &held):
@@ -540,6 +540,18 @@ func (h *fleetHub) refused(r fleet.Refusal) {
 	fleet.EnrollRefused.Log(context.Background(), "reason", string(r.Reason), "remote", r.Source, "name", r.Name, "machine", r.Machine)
 }
 
+// removed is told of a machine the operator removed whose child has now
+// dialed, and tells the operator where they look how that ended.
+func (h *fleetHub) removed(m fleet.Machine, told bool) {
+	if told {
+		h.tell(fmt.Sprintf("fleet: %s (%s), which you removed, connected and was told to wipe itself: its child deletes its key, its files and its service. Its record is gone.",
+			fleetQuote(m.Name), m.ID))
+		return
+	}
+	h.tell(fmt.Sprintf("fleet: %s (%s), which you removed, runs a Tenant too old to wipe itself. It was told it is revoked and has stopped connecting, with its files still on it: "+
+		"run `tenant child uninstall` there, then `tenant fleet revoke %s --delete-scheme` here to delete its record.", fleetQuote(m.Name), m.ID, m.ID))
+}
+
 // enrolled is told of a machine that has just spent its enrollment code. It
 // confirms the machine there and then (TEN-553) unless the operator asked
 // for the six digits (fleet.confirm: digits): the code was made a moment ago
@@ -548,18 +560,24 @@ func (h *fleetHub) refused(r fleet.Refusal) {
 // and the operator is told where they look, with how to undo it. A machine
 // that could not be confirmed stays pending, to be confirmed by its digits.
 func (h *fleetHub) enrolled(m fleet.Machine, remote string) bool {
+	o := fleetOps{cfgDir: h.cfgDir, dataDir: h.dataDir, store: h.store, surface: surfaceEnrollCode,
+		by:      "the machine itself, with its one-time enrollment code, from " + remote,
+		schemes: func() (*approval.Fleet, error) { return defaultFleet, nil },
+		local: func() (approval.Scheme, error) {
+			stg, err := loadSettings(h.cfgDir, h.agent)
+			return approval.Scheme{Permissions: stg.Permissions, ToolRules: stg.ToolRules}, err
+		}}
+	// The groups its code named, before it is confirmed either way: what it
+	// starts with has their rules laid over it.
+	if _, gone := o.joinEnrollGroups(m); len(gone) > 0 {
+		h.tell(fmt.Sprintf("fleet: %s enrolled, but could not join group(s) %s (deleted since its code was made, or the groups can't be read). Add it by hand: tenant fleet group add <group> %s",
+			fleetQuote(m.Name), strings.Join(gone, ", "), m.Name))
+	}
 	if fleetConfirmDigits(h.cfgDir) {
 		return false
 	}
 	id, err := fleetIdentity(h.cfgDir)
 	if err == nil {
-		o := fleetOps{cfgDir: h.cfgDir, dataDir: h.dataDir, store: h.store, surface: surfaceEnrollCode,
-			by:      "the machine itself, with its one-time enrollment code, from " + remote,
-			schemes: func() (*approval.Fleet, error) { return defaultFleet, nil },
-			local: func() (approval.Scheme, error) {
-				stg, err := loadSettings(h.cfgDir, h.agent)
-				return approval.Scheme{Permissions: stg.Permissions, ToolRules: stg.ToolRules}, err
-			}}
 		_, _, err = o.confirmMachine(m.ID, fleet.ConfirmCode(id.Fingerprint, m.Fingerprint), nil)
 	}
 	if err != nil {

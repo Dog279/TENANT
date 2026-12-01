@@ -89,6 +89,37 @@ func fleetMemoryStatesPath(dataDir string) string {
 // by another process.
 const memoryRemoveMark = "remove"
 
+// memoryArchiveMark asks the same process to move that machine's memory to
+// the archive instead: the operator removed the machine (fleetOps.remove).
+// It holds the name the machine had, and stays in the archived folder as the
+// note of whose memory that is.
+const memoryArchiveMark = "removed.txt"
+
+// fleetArchiveDir is where the memory of removed machines is kept:
+// <data>/fleet-removed, beside the shadows and not among them, so nothing
+// takes a folder in it for a machine's.
+func fleetArchiveDir(dataDir string) string { return filepath.Join(dataDir, "fleet-removed") }
+
+// archiveShadow moves one machine's memory to a folder of its own in the
+// archive, named by its id and the moment, and returns the folder: none for
+// a machine that kept no memory.
+func archiveShadow(shadows *shadow.Store, dataDir, id string) (string, error) {
+	if err := fsperm.MkdirAll(fleetArchiveDir(dataDir)); err != nil {
+		return "", err
+	}
+	to := filepath.Join(fleetArchiveDir(dataDir), id+"-"+time.Now().UTC().Format("20060102T150405Z"))
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if err := shadows.Archive(ctx, id, to); err != nil {
+		return "", err
+	}
+	if _, err := os.Lstat(to); err != nil {
+		return "", nil // it kept no memory
+	}
+	fleet.RemovedMemoryArchived.Log(context.Background(), "machine", id, "dir", to)
+	return to, nil
+}
+
 // memoryState is one machine's memory state.
 type memoryState struct {
 	State  string    `json:"state"`
@@ -696,7 +727,7 @@ func (m *fleetMemory) state(id string) (string, string) {
 
 // sweep carries out what other processes left for the process that holds
 // the fleet, at every tick of the hub: the memory of machines revoked with
-// delete (removeFleetMemory left the mark), the inventory of machines just
+// delete or removed (removeFleetMemory left the mark), the inventory of machines just
 // confirmed (markInventory), and forgets (recordFleetForget). A shadow in
 // use is left for the next sweep.
 func (m *fleetMemory) sweep() {
@@ -713,6 +744,12 @@ func (m *fleetMemory) sweep() {
 			if err := m.shadows.Remove(e.Name()); err == nil {
 				m.forget(e.Name())
 				fleet.RevokedMemoryDeleted.Log(context.Background(), "machine", e.Name())
+			}
+			continue
+		}
+		if _, err := os.Lstat(filepath.Join(fleetShadowDir(m.dataDir), e.Name(), memoryArchiveMark)); err == nil {
+			if _, err := archiveShadow(m.shadows, m.dataDir, e.Name()); err == nil {
+				m.forget(e.Name())
 			}
 			continue
 		}
@@ -858,59 +895,80 @@ func memoryGoneWords(dataDir, id string) string {
 	return "its memory is deleted by the Tenant process that holds the fleet (at once while one runs, else when one next starts)"
 }
 
-// removeFleetMemory deletes everything the master keeps of a revoked
-// machine's memory. The process that holds the fleet's memory does it
-// itself; any other leaves a mark for it, deletes at once if no process
-// holds the memory, and says which happened.
-func removeFleetMemory(cfgDir, dataDir, id string) (string, error) {
-	inUse := false
+// removeFleetMemory takes away everything the master keeps of a machine's
+// memory: deleted for a machine revoked with delete, or, with archiveAs (the
+// name the machine had), moved to the archive for one the operator removed.
+// The process that holds the fleet's memory does it itself; any other leaves
+// a mark for it, does it at once if no process holds the memory, and says
+// which happened.
+func removeFleetMemory(cfgDir, dataDir, id, archiveAs string) (string, error) {
+	gone, later, mark, note := "its memory is deleted", "its memory is deleted", memoryRemoveMark, []byte(nil)
+	dispose := func(shadows *shadow.Store) error { return shadows.Remove(id) }
+	if archiveAs != "" {
+		later, mark = "its memory is moved to "+fleetArchiveDir(dataDir), memoryArchiveMark
+		note = []byte(fmt.Sprintf("The memory of fleet machine %s (%s), removed %s.\nIts snapshot is encrypted to the fleet key and the recovery key, as it was while the machine was in the fleet.\n",
+			archiveAs, id, time.Now().UTC().Format(time.RFC3339)))
+		dispose = func(shadows *shadow.Store) error {
+			to, err := archiveShadow(shadows, dataDir, id)
+			if gone = "its memory is moved to " + to; to == "" {
+				gone = "it kept no memory"
+			}
+			return err
+		}
+	}
+	dir := filepath.Join(fleetShadowDir(dataDir), id)
+	_, statErr := os.Lstat(dir)
+	onDisk := !errors.Is(statErr, fs.ErrNotExist)
+	if onDisk {
+		// The mark first: whichever process ends up doing it finds it, and
+		// an archived folder keeps it as the note of whose memory it holds.
+		if err := fsperm.Replace(filepath.Join(dir, mark), note); err != nil {
+			return "", fmt.Errorf("its memory could not be marked: %w", err)
+		}
+	}
 	if h := theFleet.Load(); h != nil {
 		h.mu.Lock()
 		mem := h.mem
 		h.mu.Unlock()
 		if mem != nil {
-			err := mem.shadows.Remove(id)
+			err := dispose(mem.shadows)
 			if err == nil {
 				mem.forget(id)
-				return "its memory is deleted", nil
+				return gone, nil
 			}
 			if !errors.Is(err, shadow.ErrInUse) {
 				return "", err
 			}
-			inUse = true // a call holds it this moment: the sweep deletes it after
+			if !onDisk { // in RAM only, and held: marked now that a flush may have made its folder
+				_ = fsperm.Replace(filepath.Join(dir, mark), note)
+			}
+			return later + " within seconds, once no call holds it", nil // the sweep does it after
 		}
 	}
-	dir := filepath.Join(fleetShadowDir(dataDir), id)
-	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
+	if !onDisk {
 		return "it kept no memory", nil
-	}
-	if err := fsperm.Replace(filepath.Join(dir, memoryRemoveMark), nil); err != nil {
-		return "", fmt.Errorf("its memory could not be marked for deletion: %w", err)
-	}
-	if inUse {
-		return "its memory is deleted within seconds, once no call holds it", nil
 	}
 	recipient, _, err := fleet.Open(cfgDir).Recovery()
 	if err != nil || recipient == "" {
-		return "its memory is deleted by the next Tenant process that holds the fleet", nil
+		return later + " by the next Tenant process that holds the fleet", nil
 	}
 	key, err := shadow.OpenKey(fleet.KeyPath(cfgDir))
 	if err != nil {
-		return "its memory is deleted by the next Tenant process that holds the fleet", nil
+		return later + " by the next Tenant process that holds the fleet", nil
 	}
 	defer key.Close()
 	shadows, err := shadow.OpenStore(fleetShadowDir(dataDir), key, recipient, shadow.Options{})
 	if errors.Is(err, datalock.ErrBusy) {
-		return "its memory is deleted within seconds by the Tenant process that holds the fleet", nil
+		return later + " within seconds by the Tenant process that holds the fleet", nil
 	}
 	if err != nil {
-		return "its memory is deleted by the next Tenant process that holds the fleet", nil
+		return later + " by the next Tenant process that holds the fleet", nil
 	}
 	defer shadows.Close()
-	if err := shadows.Remove(id); err != nil {
+	if err := dispose(shadows); err != nil {
 		return "", err
 	}
-	return "its memory is deleted", nil
+	return gone, nil
 }
 
 // checkFleetKeys is doctor's check of a fleet master's keys (TEN-532): the

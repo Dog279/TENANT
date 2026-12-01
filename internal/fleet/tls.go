@@ -349,7 +349,9 @@ func baseTLS(id Identity) (*tls.Config, error) {
 // must present a certificate, and its fingerprint is looked up in s, in
 // constant time, during the handshake: a certificate that is not pinned, or
 // belongs to a revoked machine, never reaches an HTTP handler, and neither
-// does a connection that is not on the cnsa profile. The handler learns
+// does a connection that is not on the cnsa profile. The one revoked machine
+// that does is one the operator removed (Machine.Wipe): the link handler
+// answers it "removed" and nothing else (Manager.serveLink). The handler learns
 // which machine connected from s.Identify(r.TLS).
 //
 // With a legacy identity it is the rule for the machines that still pin
