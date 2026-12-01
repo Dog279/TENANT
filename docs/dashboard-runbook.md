@@ -8,7 +8,7 @@ This guide is for the person who runs Tenant day to day. You don't need a termin
 
 - When Tenant runs as a background service (`tenant serve`), the dashboard is always on.
 - In the terminal app it is on unless you turned it off; `/dashboard on` turns it back on.
-- The address is **http://127.0.0.1:9770** on the computer running Tenant. Use exactly that address: `http://localhost:9770` is refused with "unrecognized dashboard host" (section 3 explains how to reach it from elsewhere).
+- The address is **http://127.0.0.1:9770** on the computer running Tenant; `http://localhost:9770` works there too. Any other name for it is refused with "unrecognized dashboard host" (section 3 explains how to reach it from elsewhere).
 
 ## 2. Sign in
 
@@ -218,7 +218,7 @@ The menu groups the pages. On a phone, **Menu** at the top opens it; **Log out**
 | **Provider keys** | The API keys Tenant uses. A key you paste is never shown again, only replaced or removed. A new key for the model in use applies when you press **Reload API keys** on **Model**; other changes apply after Tenant restarts. | **Remove**. |
 | **Update** | The version of Tenant that runs, and **Check for updates**: the four stages (Stable, RC, Beta, Alpha) with the newest version each offers and a button for each, greyed out for the version that runs. Tenant installs that version and starts again by itself: the page is away for a minute or so, and then shows what the update said. If the new version does not come up, the old one is put back. On a fleet master, the **Fleet** card under it updates the machines: tick machines or groups and press **Update selected**, or **Update all**. Each machine's status shows as it goes: a bar and its step, then **Done** and the version or **ERROR** and a code (the fleet runbook lists the codes). | **Update** and **Downgrade**, and **Update selected** and **Update all**, which first name every machine they will update. They take a signed-in browser: the API key starts no update. |
 
-**Busy.** While your agent is answering a Chat message, the line under the page title says "Your agent is answering a message", with **Stop**. Scheduled jobs, Discord and iMessage conversations and alert checks run alongside and never hold up Chat; **Logs** shows what they are doing. A second message you send while it is answering tells you it wasn't sent and stays in the box. Nothing is lost.
+**Busy.** While your agent is answering a Chat message, the bell at the top right turns amber, and the line behind it says "Your agent is answering a message", with **Stop**. Scheduled jobs, Discord and iMessage conversations and alert checks run alongside and never hold up Chat; **Logs** shows what they are doing. A second message you send while it is answering tells you it wasn't sent and stays in the box. Nothing is lost.
 
 **A model on your network.** On **Model**, "Add a model from a server on your network" takes the address you would give any OpenAI-compatible app: `http://` or `https://`, the server's name or IP address, and its port, with or without `/v1` at the end. vLLM, llama.cpp's server, Ollama, LM Studio and the like all work.
 

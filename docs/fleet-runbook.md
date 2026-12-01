@@ -636,16 +636,18 @@ A machine on a Tenant from before this check (0.3.0-rc.4 and older) still refuse
 is not installed on this machine". Update it once on the machine itself; from then on it takes
 updates over its link.
 
-**The project key (TEN-542).** A release binary of the main repository also carries the
-project's Ed25519 public key, and the main releases carry `checksums.txt.sig`, a signature over
-the checksums with that key (SECURITY.md, "Release signatures"). The master sends it with the
-checksums and the bundle. A machine whose own Tenant carries the key verifies that signature
-with nothing installed, and then it alone decides: if it verifies the release is taken (cosign
-is not needed); if it is malformed or does not verify the update is refused at once, without
-trying cosign. When the master sent no project signature (its Tenant is older, or the release
-carries none) the machine falls back to cosign as above, and says so in its reason when cosign
-is not there either. A machine whose Tenant carries no key (a fork's release) ignores the
-project signature and needs cosign. `tenant fleet update` says which check the machine passed:
+**The project key (TEN-542).** Once the project key is set up, a release binary carries the
+project's Ed25519 public key, and the releases carry `checksums.txt.sig`, a signature over the
+checksums with that key (SECURITY.md, "Release signatures"). No release of the main repository
+carries either yet, up to and including 0.3.0, so today a machine passes cosign or the check
+above. With the key, the master sends the signature with the checksums and the bundle. A
+machine whose own Tenant carries the key verifies that signature with nothing installed, and
+then it alone decides: if it verifies the release is taken (cosign is not needed); if it is
+malformed or does not verify the update is refused at once, without trying cosign. When the
+master sent no project signature (its Tenant is older, or the release carries none) the machine
+falls back to cosign as above, and says so in its reason when cosign is not there either. A
+machine whose Tenant carries no key ignores the project signature, and passes cosign or the
+check above. `tenant fleet update` says which check the machine passed:
 
 ```
 web1: the machine verified the release's signature itself, with the project key its own Tenant carries, and takes the archive only if it hashes to what that release lists
