@@ -208,7 +208,8 @@ func FuzzFleetFlagsAnywhere(f *testing.F) {
 }
 
 // What a machine says about itself, where it connected from and why its link
-// ended reach the dashboard's Fleet page. Whatever that text is, the page has
+// ended reach the dashboard's Fleet page, and its version the Update page.
+// Whatever that text is, each page has
 // the markup, the lines and the characters it has for a machine that says
 // "linux", the text stands in each place exactly as fleetQuote wrote it, and
 // what fleetQuote wrote is one quoted, printable string of at most 64
@@ -220,7 +221,8 @@ func FuzzFleetDashSaid(f *testing.F) {
 	pager := newFleetPager()
 	clean, cleanLink := saidEverywhere("linux")
 	cleanList, cleanOne := pager.pages(f, clean, cleanLink)
-	cleanOdd := [2]map[rune]bool{oddRunes(cleanList), oddRunes(cleanOne)}
+	cleanUpd := pager.get(f, "/update")
+	cleanOdd := [3]map[rune]bool{oddRunes(cleanList), oddRunes(cleanOne), oddRunes(cleanUpd)}
 	f.Fuzz(func(t *testing.T, said string) {
 		q := fleetQuote(said)
 		body, cut := strings.CutSuffix(q, "...")
@@ -233,14 +235,18 @@ func FuzzFleetDashSaid(f *testing.F) {
 		}
 		m, link := saidEverywhere(said)
 		list, one := pager.pages(t, m, link)
+		upd := pager.get(t, "/update")
 		cell := `<td class="fl-said">` + pageText(q) + `</td>`
-		if n := strings.Count(list, cell); n != 4 { // its system, its user, and its version twice: the list and the Updates card
-			t.Errorf("the list for %q has exactly %q %d times, want 4", said, cell, n)
+		if n := strings.Count(list, cell); n != 3 { // its system, its user, its version
+			t.Errorf("the list for %q has exactly %q %d times, want 3", said, cell, n)
+		}
+		if n := strings.Count(upd, cell); n != 1 { // its version, beside its box
+			t.Errorf("the Update page for %q has exactly %q %d times, want 1", said, cell, n)
 		}
 		if n := strings.Count(one, cell+"</tr>"); n < 6 { // five things it reports, and why its link ended
 			t.Errorf("the machine's page for %q has exactly %q %d times, want 6", said, cell, n)
 		}
-		for i, pair := range [][2]string{{list, cleanList}, {one, cleanOne}} {
+		for i, pair := range [][2]string{{list, cleanList}, {one, cleanOne}, {upd, cleanUpd}} {
 			got, want := pair[0], pair[1]
 			for _, part := range []string{"\n", "<", ">", " data-", "<form", "<input"} {
 				if g, w := strings.Count(got, part), strings.Count(want, part); g != w {

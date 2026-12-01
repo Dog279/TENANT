@@ -588,15 +588,19 @@ func (p *fleetPager) pages(t testing.TB, m fleet.Machine, link *fleet.MachineSta
 	mv := dashMachine(m, link)
 	mv.Memory, mv.MemoryDetail = memoryStateIn(p.data, m.ID)
 	p.ctl.v = dashboard.FleetView{Master: true, Here: link != nil, Holder: "this process holds the fleet, on 127.0.0.1:9777", Machines: []dashboard.FleetMachine{mv}}
-	get := func(path string) string {
-		rec := httptest.NewRecorder()
-		p.srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
-		if rec.Code != http.StatusOK {
-			t.Fatalf("GET %s = %d", path, rec.Code)
-		}
-		return rec.Body.String()
+	return p.get(t, "/fleet"), p.get(t, "/fleet/"+m.ID)
+}
+
+// get renders one page over the machine pages last showed. The Update page
+// (/update) lists it too, with a box, its version and its last update.
+func (p *fleetPager) get(t testing.TB, path string) string {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	p.srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET %s = %d", path, rec.Code)
 	}
-	return get("/fleet"), get("/fleet/" + m.ID)
+	return rec.Body.String()
 }
 
 func fleetPages(t *testing.T, m fleet.Machine, link *fleet.MachineStatus) (list, one string) {
