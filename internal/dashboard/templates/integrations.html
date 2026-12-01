@@ -13,7 +13,7 @@
 {{template "ui-off" "Integrations aren't available on this Tenant."}}
 {{else}}
 
-<div class="dim mb">Connect your agent to outside tools. Setting up something that needs a sign-in (Google, Atlassian) opens a window <strong>on the computer running Tenant</strong>: do that step there.</div>
+<div class="dim mb">A sign-in (Google, Atlassian) opens a window <strong>on the computer running Tenant</strong>.</div>
 
 {{/* What you add is at the top, what you have is a list below it (TEN-547).
      A service not connected yet is a closed card that opens to its settings;
@@ -37,7 +37,7 @@
       <input type="text" name="repo" placeholder="owner/name" class="cinput" required>
       <button type="submit" class="btn">Watch</button>
     </div>
-    <div class="dim">A new repository starts watch-only; choose Allow changes to let your agent change it. The access token must cover every repository listed here. Changes apply when Tenant next starts.</div>
+    <div class="dim">Changes apply when Tenant next starts.</div>
   </form>
 </div>
 {{end}}
@@ -56,7 +56,7 @@
 {{end}}{{end}}
 </div>
 {{else}}
-{{template "ui-empty" "Nothing is connected yet. Open a service above to connect it."}}
+{{template "ui-empty" "Nothing is connected yet."}}
 {{end}}
 
 {{end}}
@@ -64,12 +64,6 @@
 {{if .GitHubConfigured}}
 <div class="card" id="github-repos">
   <div class="ghead"><span class="nm">GitHub: watched repositories</span></div>
-  <div class="dim mb">
-    Every watched repository is <strong>reported on</strong> (the daily brief, overnight changes).
-    Your agent can change only the ones you allow, and it still asks you before each change.
-    A watch-only repository refuses changes, so allowing one change can't spill into a repository you only wanted to watch.
-    The access token itself is set on the Provider keys page.
-  </div>
 
   {{range .GitHubRepos}}
   <div class="row">
@@ -95,7 +89,7 @@
     </div>
   </div>
   {{else}}
-  {{template "ui-empty" "No repositories watched yet. Add one above as owner/name."}}
+  {{template "ui-empty" "No repositories watched yet."}}
   {{end}}
 </div>
 {{end}}

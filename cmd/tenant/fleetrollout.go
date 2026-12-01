@@ -176,7 +176,7 @@ func rolloutCutWords(s fleetRolloutState) string {
 		under = "being updated: " + strings.Join(mid, ", ")
 		wait = " Before a new rollout, give those a few minutes to link again and say how their update went."
 	}
-	return fmt.Sprintf("the rollout started %s was cut short when this Tenant stopped, and is not taken up again. Of its %d machines, %d had ended, %d never started, %s. The dashboard's Fleet page shows each one.%s A new rollout sends nothing to a machine that already runs the version",
+	return fmt.Sprintf("the rollout started %s was cut short when this Tenant stopped, and is not taken up again. Of its %d machines, %d had ended, %d never started, %s. The dashboard's Update page shows each one.%s A new rollout sends nothing to a machine that already runs the version",
 		fleetTime(s.Started), len(s.Machines), ended, never, under, wait)
 }
 

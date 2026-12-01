@@ -1,0 +1,37 @@
+{{/* fleet_step.html: the confirm step of a change to many machines and its
+     answer, shared by the Fleet page and the Update page (which updates
+     machines).
+
+     fleet-step is the confirm step of a change to many machines (TEN-546):
+     drawn by the server, since only it knows which boxes were checked. It
+     names the action, how many machines and which (twenty, then how many
+     more), those already known to be skipped, and carries the selection by
+     id in hidden fields. The second post looks each one up again. */}}
+{{define "fleet-step"}}
+<div class="card" role="group" aria-label="Confirm">
+  <div class="card-head">Before this goes ahead</div>
+  <p>{{.What}}</p>
+  <ul class="fl-names">{{range .Names}}<li>{{.}}</li>{{end}}</ul>
+  {{if .More}}<p class="dim">and {{.More}} more.</p>{{end}}
+  {{if .Skips}}
+  <p class="mt">Left out, and why:</p>
+  <ul class="fl-names">{{range .Skips}}<li>{{.Name}}: <span class="dim">{{.Said}}</span></li>{{end}}</ul>
+  {{end}}
+  <form method="POST" action="{{.Route}}" class="cronactions mt" data-on:submit__prevent__throttle.1s="@post('{{.Route}}', {contentType:'form', retryMaxCount:0})">
+    {{range .Hidden}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}
+    <input type="hidden" name="confirm" value="yes">
+    <button type="submit" class="btn sm{{if .Danger}} danger{{else}} on{{end}}">{{.Yes}}</button>
+    <a class="btn sm" href="{{.Back}}">Cancel</a>
+  </form>
+</div>
+{{end}}
+
+{{/* fleet-result is what a change to many machines did: how many of how
+     many, then each machine that was not changed and why. Never one flash
+     that hides a partial failure. */}}
+{{define "fleet-result"}}
+<div class="card" role="status">
+  <div class="card-head">{{.Head}}</div>
+  {{range .Lines}}<div>{{.Name}}: <span class="dim">{{.Said}}</span></div>{{end}}
+</div>
+{{end}}

@@ -42,8 +42,8 @@ traffic can never race the working set. `GET /api/status` reports `turn_active`,
 There is no terminal to approve a dangerous action. A gated **ask**-mode call waits in
 a queue: answer it on the dashboard's **Approvals & safety** page (it appears within a
 second, with what the agent wants to do and why) or via REST. Requests raised in a
-Discord conversation are answered with the buttons on the Discord card; the page only
-says they are there. See [dashboard-runbook.md](dashboard-runbook.md) §4.
+Discord conversation are answered with the buttons on the Discord card, not on the
+page. See [dashboard-runbook.md](dashboard-runbook.md) §4.
 
 ```
 GET  /api/approvals                      # list pending: [{id, category, action, detail, age_secs}]
@@ -285,6 +285,8 @@ paragraph), and the page is away for a minute or so.
   apply, below) changes nothing and says so in those lines.
 - Only `tenant serve` offers it. The dashboard of a Tenant that runs in a terminal says to run
   `tenant update` instead, and so does a development build.
+- On a fleet master the same page updates the fleet's machines, in the **Fleet** card under
+  this one (the fleet runbook, section 5a).
 
 **It runs while Tenant runs.** The backup is taken beside a running serve: the stores are
 snapshotted, and the empty lock files a running Tenant holds are left out (on Windows they cannot

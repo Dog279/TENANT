@@ -177,7 +177,7 @@ func TestUpdatePage(t *testing.T) {
 		t.Error("the last update's lines are missing or unescaped")
 	}
 	// No control (the terminal's dashboard): the page says where to update.
-	if page := get(t, updateServer(nil), "/update").Body.String(); !strings.Contains(page, "aren&#39;t available from this page") || strings.Contains(page, `action="/update/`) {
+	if page := get(t, updateServer(nil), "/update").Body.String(); !strings.Contains(page, "This Tenant isn&#39;t updated from this page.") || strings.Contains(page, `action="/update/`) {
 		t.Error("with no control the page offers a form, or does not say it is unavailable")
 	}
 }

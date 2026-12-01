@@ -1,13 +1,13 @@
 package dashboard
 
 // fleet_bulk.go is TEN-546's part of the Fleet page (section 2.6): the
-// fleet's defaults, its groups, one change to many machines, and the rollout
-// that updates many machines a few at a time.
+// fleet's defaults, its groups, and one change to many machines. Machines
+// are updated from the Update page (update.go).
 //
 // Every route here that changes something takes a signed-in browser's own
 // form only (signedInBrowser): the API key gets no more than it got before
-// (fleetChange). A change that lets the agent do more, replaces machines'
-// settings or updates them asks first; for many machines that step is a page
+// (fleetChange). A change that lets the agent do more or replaces machines'
+// settings asks first; for many machines that step is a page
 // the server draws, naming how many machines and which, and the second post
 // looks every machine up again and uses nothing else the form says about it.
 // Tightening goes through at once: friction on "go", never on "stop".
@@ -33,7 +33,7 @@ const (
 	fleetStepNames = 20
 
 	// fleetSignIn is the 403 of a change here without a signed-in browser.
-	fleetSignIn           = "Nothing changed: the fleet's defaults, its groups, a change to many machines and a rollout are made from the Fleet page in a signed-in browser, or with tenant fleet in a terminal on the computer running Tenant."
+	fleetSignIn           = "Nothing changed: the fleet's defaults, its groups, a change to many machines and an update of machines are made from the dashboard in a signed-in browser, or with tenant fleet in a terminal on the computer running Tenant."
 	fleetNoGroup          = "There is no group by that name. Nothing changed."
 	fleetGroupsUnreadable = "The fleet's groups can't be read right now. Until they can, no group is shown, changed or applied. The Logs page has the reason."
 	fleetDefaultsBroken   = "The fleet's default safety settings can't be read right now. Until they can, no machine can be confirmed or given a fresh copy. The Logs page has the reason."
@@ -76,12 +76,12 @@ func (s *Server) mountFleetBulk(mux *http.ServeMux) {
 	// These two draw their own confirm step: a page naming the machines.
 	mux.HandleFunc("POST /fleet/groups/apply", s.handleFleetGroupApply)
 	mux.HandleFunc("POST /fleet/bulk", s.handleFleetBulk)
-	mux.HandleFunc("POST /fleet/rollout/stop", s.handleFleetRolloutStop)
 }
 
-// fleetChange is the gate of every change here: a fleet control (else the
-// page says it is off), and the page's own form in a signed-in browser,
-// never the API key. It has answered when it returns false.
+// fleetChange is the gate of every change here, and of an update of machines
+// (update.go): a fleet control (else the Fleet page says it is off), and the
+// page's own form in a signed-in browser, never the API key. It has answered
+// when it returns false.
 func (s *Server) fleetChange(w http.ResponseWriter, r *http.Request) bool {
 	if s.fleet == nil {
 		s.fleetDone(w, r, "", "", "")
@@ -545,10 +545,6 @@ func (s *Server) layersChanged(r *http.Request, v FleetView) bool {
 // fleetBulkReq is a change to many machines, as the server resolved it.
 type fleetBulkReq struct {
 	op               FleetBulkOp
-	update           bool
-	version, arch    string
-	allowOlder       bool
-	atOnce           int
 	machines         []FleetMachine // the fleet's, in the list's order
 	unknown          []string       // ids named that the fleet has no machine for
 	catTitle, catCan string
@@ -658,17 +654,6 @@ func (s *Server) parseBulk(r *http.Request, v FleetView) (fleetBulkReq, string) 
 			return req, "A rule needs a tool name or pattern, and Ask first, Don't ask or Block."
 		}
 	case FleetBulkApply, FleetBulkCopy:
-	case "update":
-		req.update = true
-		req.version, req.arch, req.allowOlder = field("version"), field("arch"), field("allow_older") == "yes"
-		n, err := strconv.Atoi(orElse(field("at_once"), "1"))
-		switch {
-		case err != nil || n < 1 || n > 8:
-			return req, "Choose how many machines update at once: 1 to 8. Nothing was sent."
-		case len(req.version) > 48 || len(req.arch) > 16:
-			return req, "That isn't a version. Nothing was sent."
-		}
-		req.atOnce = n
 	default:
 		return req, "Choose what to do with the machines. Nothing changed."
 	}
@@ -678,7 +663,7 @@ func (s *Server) parseBulk(r *http.Request, v FleetView) (fleetBulkReq, string) 
 }
 
 // needsStep is whether the change asks first (2.6): anything that lets the
-// agent do more, replaces settings or updates. Removing a rule asks unless
+// agent do more or replaces settings. Removing a rule asks unless
 // every chosen machine that has it lets the tool go ahead with it.
 func (req fleetBulkReq) needsStep() bool {
 	switch req.op.Action {
@@ -700,7 +685,7 @@ func (req fleetBulkReq) needsStep() bool {
 // laysLayers is whether the change lays the fleet's layers over machines
 // (Apply, Copy again): then its step is held to the layers it showed.
 func (req fleetBulkReq) laysLayers() bool {
-	return !req.update && (req.op.Action == FleetBulkApply || req.op.Action == FleetBulkCopy)
+	return req.op.Action == FleetBulkApply || req.op.Action == FleetBulkCopy
 }
 
 // skip is why a machine will not take the change, where that is known
@@ -711,19 +696,15 @@ func (req fleetBulkReq) skip(m FleetMachine) string {
 		return "is waiting to be confirmed"
 	case m.State == "revoked":
 		return "is revoked"
-	case req.update && m.State != "confirmed":
-		return "isn't confirmed"
-	case req.update && !m.Online:
-		return "is offline: nothing is queued"
-	case !req.update && req.op.Action != FleetBulkCopy && !m.HasScheme:
+	case req.op.Action != FleetBulkCopy && !m.HasScheme:
 		return "has no approval settings that can be read"
 	}
 	return ""
 }
 
 // handleFleetBulk is POST /fleet/bulk (action, machine… or all=shown with
-// group, and the action's fields): one change to many machines, or the
-// rollout. A change that asks first answers its first post with the step.
+// group, and the action's fields): one change to many machines. A change
+// that asks first answers its first post with the step.
 func (s *Server) handleFleetBulk(w http.ResponseWriter, r *http.Request) {
 	if !s.fleetChange(w, r) {
 		return
@@ -796,16 +777,6 @@ func (s *Server) fleetStep(w http.ResponseWriter, r *http.Request, d fleetPageDa
 	}
 	n := plural(st.Count, "machine")
 	switch o := req.op; {
-	case req.update:
-		to := "the latest release"
-		switch {
-		case req.version != "":
-			to = req.version
-		case d.View.OwnRelease != "":
-			to = d.View.OwnRelease + ", the version this Tenant runs"
-		}
-		st.What = "Update " + n + " to " + to + ", " + strconv.Itoa(req.atOnce) + " at a time. Each restarts into the new version and its background commands end; one whose new version does not reach this Tenant within a minute puts the old one back. The first that rolls back or fails stops the rollout: no further machine is started."
-		st.Yes = "Yes, update " + n
 	case o.Action == FleetBulkPermission:
 		// Only Allow asks first (parseBulk took ask, allow and deny alone).
 		st.What = req.catTitle + " is set to Allow on " + n + ": on each, your agent can " + req.catCan + " without asking you."
@@ -827,31 +798,12 @@ func (s *Server) fleetStep(w http.ResponseWriter, r *http.Request, d fleetPageDa
 	s.fleetAnswer(w, r, d, "", warn)
 }
 
-// fleetBulkDo does the change, or starts the rollout, on the machines the
-// server resolved, and answers with what happened to each.
+// fleetBulkDo does the change on the machines the server resolved, and
+// answers with what happened to each.
 func (s *Server) fleetBulkDo(w http.ResponseWriter, r *http.Request, d fleetPageData, req fleetBulkReq) {
 	ids := make([]string, 0, len(req.machines))
 	for _, m := range req.machines {
 		ids = append(ids, m.ID)
-	}
-	if req.update {
-		// The rollout reports per machine on the page; one the fleet doesn't
-		// have is said here.
-		if len(ids) == 0 {
-			s.fleetDone(w, r, "", "", fleetGone)
-			return
-		}
-		if err := s.fleet.StartRollout(ids, req.version, req.arch, req.allowOlder, req.atOnce); err != nil {
-			s.fleetDone(w, r, "", "", s.flashFor(r.Context(), "fleet rollout", err, "Couldn't start the rollout. Nothing was sent."))
-			return
-		}
-		msg := "The rollout started: " + plural(len(ids), "machine") + ", " + strconv.Itoa(req.atOnce) + " at a time. Reload this page to see how far it has got."
-		warn := ""
-		if n := len(req.unknown); n > 0 {
-			warn = msg + " " + plural(n, "machine") + " named aren't part of this fleet and were left out."
-		}
-		s.fleetAnswer(w, r, s.fleetData(r, ""), msg, warn)
-		return
 	}
 	var results []FleetBulkResult
 	if len(ids) > 0 {
@@ -903,17 +855,4 @@ func (s *Server) fleetAnswer(w http.ResponseWriter, r *http.Request, d fleetPage
 	}
 	d.Msg, d.Err = msg, warn
 	s.render(w, s.tmpl.fleet, d)
-}
-
-// handleFleetRolloutStop is POST /fleet/rollout/stop: no step, it is the
-// safe direction.
-func (s *Server) handleFleetRolloutStop(w http.ResponseWriter, r *http.Request) {
-	if !s.fleetChange(w, r) {
-		return
-	}
-	if !s.fleet.StopRollout() {
-		s.fleetDone(w, r, "", "", "No rollout is running. Nothing changed.")
-		return
-	}
-	s.fleetDone(w, r, "", "The rollout starts no more machines. Those updating now finish, and this page shows how they end when you reload it.", "")
 }

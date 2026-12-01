@@ -184,8 +184,8 @@ func parseSSR() *ssrTemplates {
 		research:      must("templates/layout.html", "templates/research.html", "templates/research_parts.html"),
 		researchRun:   must("templates/layout.html", "templates/research_run.html", "templates/research_parts.html"),
 		researchParts: must("templates/research_parts.html"),
-		fleet:         must("templates/layout.html", "templates/fleet.html"),
-		update:        must("templates/layout.html", "templates/update.html"),
+		fleet:         must("templates/layout.html", "templates/fleet.html", "templates/fleet_step.html"),
+		update:        must("templates/layout.html", "templates/update.html", "templates/fleet_step.html"),
 	}
 }
 

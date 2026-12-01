@@ -34,10 +34,7 @@
   {{- end}}
 </div>
 {{- else}}
-<div class="q-empty">{{template "ui-empty" "Nothing is waiting for you. When your agent needs your OK, it appears here right away."}}</div>
-{{- end}}
-{{- if .Relay}}
-<p class="dim q-discord">Requests raised in a Discord conversation are answered with the buttons on the Discord card.</p>
+<div class="q-empty">{{template "ui-empty" "Nothing is waiting for you."}}</div>
 {{- end}}
 {{- end}}
 </div>{{end}}

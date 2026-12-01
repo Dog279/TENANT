@@ -199,7 +199,7 @@ func TestChatPage_ShowsTranscript(t *testing.T) {
 	if b := get(t, s2, "/chat").Body.String(); strings.Count(b, "summarized to save room") != 1 {
 		t.Errorf("summary rows = %d, want 1", strings.Count(b, "summarized to save room"))
 	}
-	if !strings.Contains(get(t, mustServer(), "/chat").Body.String(), "conversation so far") {
-		t.Error("the page's note is missing")
+	if b := get(t, mustServer(), "/chat").Body.String(); strings.Contains(b, "conversation so far") || !strings.Contains(b, `<div id="activity-rail" class="rail-lines"></div>`) {
+		t.Error("the page explains itself, or its activity rail does not start empty")
 	}
 }

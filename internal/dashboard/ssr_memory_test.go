@@ -274,7 +274,7 @@ func TestSSR_MemoryFactsProvenance(t *testing.T) {
 func TestSSR_MemoryTemporal(t *testing.T) {
 	s, _ := memServer()
 	body := get(t, s, "/memory/facts/temporal").Body.String()
-	for _, want := range []string{"<svg", "only when each fact was learned and last confirmed", "First learned", "Project deadline is May 30."} {
+	for _, want := range []string{"<svg", "nothing records when a fact was replaced or removed", "First learned", "Project deadline is May 30."} {
 		if !strings.Contains(body, want) {
 			t.Errorf("temporal page missing %q", want)
 		}
@@ -308,7 +308,7 @@ func TestSSR_MemoryTemporal_LiveByDefault(t *testing.T) {
 			t.Errorf("the live view lists %q", absent)
 		}
 	}
-	for _, want := range []string{"Showing what your agent knows now", `href="/memory/facts/temporal?all=1">Show history</a>`, "Project deadline is May 30.", `<div class="stat-label">Replaced</div><div class="stat-value">1</div>`, `<div class="stat-label">Removed</div><div class="stat-value">1</div>`} {
+	for _, want := range []string{`<span class="dim">Live facts</span>`, `href="/memory/facts/temporal?all=1">Show history</a>`, "Project deadline is May 30.", `<div class="stat-label">Replaced</div><div class="stat-value">1</div>`, `<div class="stat-label">Removed</div><div class="stat-value">1</div>`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("live view missing %q", want)
 		}
@@ -330,7 +330,7 @@ func TestSSR_MemoryTemporal_LiveByDefault(t *testing.T) {
 func TestSSR_MemoryRemovedEmpty(t *testing.T) {
 	s, _ := memServer()
 	body := get(t, s, "/memory/facts/removed").Body.String()
-	if !strings.Contains(body, "Nothing here") {
+	if !strings.Contains(body, `<div class="empty">No removed facts.</div>`) {
 		t.Error("removed page should show its empty state when nothing is tombstoned")
 	}
 }

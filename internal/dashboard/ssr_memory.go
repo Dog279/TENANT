@@ -332,9 +332,9 @@ func (s *Server) memFactsView(ctx context.Context, q url.Values) factsData {
 	if len(facts) == 0 {
 		d.Empty = true
 		if query != "" {
-			d.EmptyMsg = "No facts match \"" + query + "\". Clear the search to see all."
+			d.EmptyMsg = "No facts match \"" + query + "\"."
 		} else {
-			d.EmptyMsg = "No facts yet. The agent adds facts as it learns from conversations."
+			d.EmptyMsg = "No facts yet."
 		}
 	}
 	if next != "" {

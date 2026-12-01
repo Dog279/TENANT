@@ -588,15 +588,19 @@ func (p *fleetPager) pages(t testing.TB, m fleet.Machine, link *fleet.MachineSta
 	mv := dashMachine(m, link)
 	mv.Memory, mv.MemoryDetail = memoryStateIn(p.data, m.ID)
 	p.ctl.v = dashboard.FleetView{Master: true, Here: link != nil, Holder: "this process holds the fleet, on 127.0.0.1:9777", Machines: []dashboard.FleetMachine{mv}}
-	get := func(path string) string {
-		rec := httptest.NewRecorder()
-		p.srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
-		if rec.Code != http.StatusOK {
-			t.Fatalf("GET %s = %d", path, rec.Code)
-		}
-		return rec.Body.String()
+	return p.get(t, "/fleet"), p.get(t, "/fleet/"+m.ID)
+}
+
+// get renders one page over the machine pages last showed. The Update page
+// (/update) lists it too, with a box, its version and its last update.
+func (p *fleetPager) get(t testing.TB, path string) string {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	p.srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET %s = %d", path, rec.Code)
 	}
-	return get("/fleet"), get("/fleet/" + m.ID)
+	return rec.Body.String()
 }
 
 func fleetPages(t *testing.T, m fleet.Machine, link *fleet.MachineStatus) (list, one string) {
@@ -640,8 +644,8 @@ func TestFleetDashShowsWhatAMachineSaysAsItsWords(t *testing.T) {
 		list, one := fleetPages(t, m, link)
 		q := pageText(fleetQuote(evil)) // its words, in quotes, as the page's bytes
 		name := pageText(fleetName(evil))
-		if cell := `<td class="fl-said">` + q + `</td>`; strings.Count(list, cell) != 4 { // its system, its user, its version, and its version again in the Updates card
-			t.Errorf("the list for %q has exactly %q %d times, want 4:\n%s", evil, cell, strings.Count(list, cell), list)
+		if cell := `<td class="fl-said">` + q + `</td>`; strings.Count(list, cell) != 3 { // its system, its user, its version
+			t.Errorf("the list for %q has exactly %q %d times, want 3:\n%s", evil, cell, strings.Count(list, cell), list)
 		}
 		if want := `<a class="linkbtn" href="/fleet/` + id + `">` + name + `</a><div class="dim nm">` + id + `</div>`; !strings.Contains(list, want) {
 			t.Errorf("the list for %q is missing exactly %q", evil, want)

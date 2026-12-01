@@ -1159,10 +1159,11 @@ var hostileSaid = []string{
 }
 
 // Whatever a machine says about itself is element text, exactly as
-// html/template escapes it, in every place the page shows it; the page has no
-// more markup for it than for a machine that says "linux".
+// html/template escapes it, in every place a page shows it (the list, the
+// machine's own page, the Update page); a page has no more markup for it
+// than for a machine that says "linux".
 func TestFleetReportedTextIsOnlyText(t *testing.T) {
-	render := func(evil string) (list, one string) {
+	render := func(evil string) (list, one, upd string) {
 		f := fleetFake(2)
 		m := &f.view.Machines[1]
 		m.Name, m.OS, m.User, m.Version, m.Sandbox, m.Ceiling, m.Remote, m.LastEnded, m.MemoryDetail = evil, evil, evil, evil, evil, evil, evil, evil, evil
@@ -1170,11 +1171,11 @@ func TestFleetReportedTextIsOnlyText(t *testing.T) {
 		m.Drift = []FleetDrift{{Rule: true, Key: evil, Have: "allow"}}
 		f.view.Holder, f.view.Rules = evil, []ToolRuleRow{{Pattern: evil, Mode: "deny"}}
 		s := fleetServer(f)
-		return get(t, s, "/fleet").Body.String(), get(t, s, "/fleet/"+fleetConfirmed).Body.String()
+		return get(t, s, "/fleet").Body.String(), get(t, s, "/fleet/"+fleetConfirmed).Body.String(), get(t, s, "/update").Body.String()
 	}
-	cleanList, cleanOne := render("linux")
+	cleanList, cleanOne, cleanUpd := render("linux")
 	for _, evil := range hostileSaid {
-		list, one := render(evil)
+		list, one, upd := render(evil)
 		esc := htmlText(evil)
 		shown := htmlText(control.VisibleText(evil)) // a rule's pattern and the memory line go through visibleText
 		for _, want := range []string{
@@ -1186,8 +1187,12 @@ func TestFleetReportedTextIsOnlyText(t *testing.T) {
 				t.Errorf("the list for %q is missing exactly %q", evil, want)
 			}
 		}
-		if cell := `<td class="fl-said">` + esc + `</td>`; strings.Count(list, cell) != 4 { // its system, its user, its version, and its version again in the Updates card
-			t.Errorf("the list for %q has exactly %q %d times, want 4", evil, cell, strings.Count(list, cell))
+		cell := `<td class="fl-said">` + esc + `</td>`
+		if strings.Count(list, cell) != 3 { // its system, its user, its version
+			t.Errorf("the list for %q has exactly %q %d times, want 3", evil, cell, strings.Count(list, cell))
+		}
+		if strings.Count(upd, cell) != 1 || !strings.Contains(upd, `">`+esc+`</a></td>`) { // its version, beside its name
+			t.Errorf("the Update page for %q has exactly %q %d times, want 1 beside its name", evil, cell, strings.Count(upd, cell))
 		}
 		for _, want := range []string{
 			`<strong>` + esc + `</strong> <span class="on-tag">online</span>`,
@@ -1207,7 +1212,7 @@ func TestFleetReportedTextIsOnlyText(t *testing.T) {
 				t.Errorf("the machine's page for %q is missing exactly %q", evil, want)
 			}
 		}
-		for name, pair := range map[string][2]string{"list": {list, cleanList}, "machine": {one, cleanOne}} {
+		for name, pair := range map[string][2]string{"list": {list, cleanList}, "machine": {one, cleanOne}, "update": {upd, cleanUpd}} {
 			got, clean := pair[0], pair[1]
 			for _, tag := range []string{"<", "<form", "<a ", "<script", "<img", "<h1", "<table", "<input", " data-", "onerror=\""} {
 				if g, w := strings.Count(got, tag), strings.Count(clean, tag); g != w {

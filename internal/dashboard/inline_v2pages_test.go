@@ -69,9 +69,9 @@ func TestV2Pages_InlineAnswers(t *testing.T) {
 		{name: "research delete", path: "/research/delete", form: url.Values{"run": {"r-1"}, "confirm": {"yes"}}, srv: research, toast: "Deleted from the list.", region: ask, lacks: `value="r-1"`},
 		{name: "research refused", path: "/research/start", form: url.Values{"question": {" "}}, srv: research, toast: "Type a question first.", err: true, region: ask},
 
-		{name: "autopilot stop", path: "/goal/stop", srv: goal, toast: "Stopped. The step in progress finishes, then no new step starts.", region: goalRgn, has: "Autopilot is off.", lacks: `class="busy"`},
+		{name: "autopilot stop", path: "/goal/stop", srv: goal, toast: "Stopped. The step in progress finishes, then no new step starts.", region: goalRgn, has: "Autopilot is off;", lacks: `class="busy"`},
 		{name: "autopilot refused", path: "/goal/stop", srv: func() *Server { return goalServer(&fakeGoal{}) }, toast: "Autopilot isn't running.", err: true, region: goalRgn},
-		{name: "autopilot off", path: "/goal/stop", srv: func() *Server { return goalServer(nil) }, region: goalRgn, has: "Autopilot isn't available here."},
+		{name: "autopilot off", path: "/goal/stop", srv: func() *Server { return goalServer(nil) }, region: goalRgn, has: "Autopilot isn't available here:"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			rec := sendForm(c.srv().Handler(), http.MethodPost, c.path, c.form, datastar)

@@ -19,7 +19,6 @@
 {{if .Proposed}}
 <div class="card">
   <div class="card-head">Waiting for your OK ({{len .Proposed}})</div>
-  <div class="dim mb">Your agent figured these out on its own. Accept the ones you trust: they'll start helping with future answers.</div>
   {{range .Proposed}}
   <div class="soul-row">
     <div>
@@ -41,7 +40,6 @@
 {{if .Untrusted}}
 <div class="card">
   <div class="card-head">Waiting for your review ({{len .Untrusted}})</div>
-  <div class="dim mb">Your agent won't use these until you trust them. Something it read could have told it to save one, and a skill becomes part of the rules it follows, so read the instructions first.</div>
   {{range .Untrusted}}
   <div class="soul-row">
     <div>
@@ -51,7 +49,7 @@
       <details><summary class="dim">Instructions</summary><pre class="recipe">{{visibleText .Recipe}}</pre></details>
     </div>
     <div class="cronactions">
-      {{template "ui-confirm" (inline (confirmGo "/skills/trust" "Trust" "Your agent will follow these instructions from now on, in every conversation where they fit." "name" .Name "trusted" "true"))}}
+      {{template "ui-confirm" (inline (confirmGo "/skills/trust" "Trust" "Read the instructions first: something your agent read could have told it to save this skill. Your agent will follow them from now on, in every conversation where they fit." "name" .Name "trusted" "true"))}}
       {{template "ui-confirm" (inline (confirm "/skills/forget" "Remove" "Your agent forgets this skill. It can't be brought back here." "name" .Name))}}
     </div>
   </div>
@@ -82,13 +80,13 @@
     </div>
   </div>
   {{else}}
-  {{template "ui-empty" "No learned skills yet. As your agent works, it proposes skills here for you to accept."}}
+  {{template "ui-empty" "No learned skills yet."}}
   {{end}}
 </div>
 
 <div class="card">
   <div class="card-head">Accepting new skills automatically</div>
-  <div class="dim mb">Now: <strong>{{if eq .AutoMode "trusted"}}Trusted{{else if eq .AutoMode "on"}}On{{else}}Off{{end}}</strong>. Skills are instructions your agent follows, so accepting one shapes how it behaves.</div>
+  <div class="dim mb">Now: <strong>{{if eq .AutoMode "trusted"}}Trusted{{else if eq .AutoMode "on"}}On{{else}}Off{{end}}</strong></div>
   <div class="evalsched">
     <div class="row"><span><b>Off</b>: I'll accept each new skill myself (safest).</span>
       {{if ne .AutoMode "off"}}<form method="POST" action="/skills/auto" class="inline" data-on:submit__prevent__throttle.1s="@post('/skills/auto', {contentType:'form', retryMaxCount:0})"><input type="hidden" name="mode" value="off"><button type="submit" class="btn sm">Choose Off</button></form>{{end}}</div>

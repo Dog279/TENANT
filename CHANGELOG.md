@@ -61,23 +61,38 @@ Releases page.
   verified download, the backup and the rollback of `tenant update`, and starts again by itself.
   It takes a signed-in browser; the API key starts no update. (In `v0.4.0-alpha.2` the page had
   a stage list and explanations under every part; both are gone.)
-- **Changed: the Fleet page's updates are a section of their own, with live status.** The
-  **Updates** card has the version box, **At once** (1 to 8 machines at the same time) and
-  **Update all**, and a button for each machine: Update, Downgrade, or greyed out where it runs
-  this Tenant's release already. The table is drawn again every two seconds: a running update
-  shows a bar and the step it is on (Starting, Downloading, Sending, Updating, Establishing
-  connection, Finalizing), a waiting one says Queued, and one that has ended says **Done** and
-  the version or **ERROR** and a code. The codes are listed in the fleet runbook ("Update
-  status codes"), and `GET /api/fleet` gives the code as `code`. The sentences are on the
-  machine's own page, in `tenant fleet show` and in the fleet log, as before.
+- **Changed: machines are updated from the Update page, with live status.** Everything that
+  updates is in one place. Under this Tenant's own card, the **Fleet** card lists the machines
+  with a box each and a box for each group, which ticks its members. It has the version box,
+  **At once** (1 to 8 machines at the same time), **Update selected** and **Update all**; a
+  machine that cannot be sent an update now has a greyed box. The card is drawn again every two
+  seconds: a running update shows a bar and the step it is on (Starting, Downloading, Sending,
+  Updating, Establishing connection, Finalizing), a waiting one says Queued, and one that has
+  ended says **Done** and the version or **ERROR** and a code. The codes are listed in the
+  fleet runbook ("Update status codes"), and `GET /api/fleet` gives the code as `code`. The
+  sentences are on the machine's own page, in `tenant fleet show` and in the fleet log, as
+  before. (In `v0.4.0-alpha.3` this was an Updates card on the Fleet page, with a button for
+  each machine and no boxes. A machine's own page still updates that one machine, and is where
+  an older version is sent.)
   - "Change many machines at once" is now **Command Fleet**, laid out as four rows; it no
     longer updates machines.
-  - The Rollout card is gone: what it showed is in the Updates card.
+  - The Rollout card is gone: what it showed is in the Update page's Fleet card.
   - The Fleet pages (the list, a machine's page, a group's page, the set-up form) no longer
     explain themselves: the footnotes, the notes under forms and the subtitles after a card's
     heading are gone, and an empty list says so in one sentence. What a machine reports about
     itself is still shown in quotes, without the footnote and its asterisks. Warnings, what a
     setting does, and what a confirmation will do are unchanged.
+- **Changed: no dashboard page explains itself any more.** The same goes for every other
+  page: Overview, Chat, Autopilot, Logs, Memory, Skills, Quality, Research, Tools, Sub-agents,
+  Remote services, Scheduled jobs, Approvals & safety, Access, Model, Integrations and Provider
+  keys. The notes under forms, the subtitles after a card's heading and the sentences about how
+  a page works are gone, and an empty list says so in one sentence. Warnings, the line under a
+  setting that says what it does, and what a confirmation will do are unchanged.
+  - Trusting a skill now says in its confirmation what the card's note said: something your
+    agent read could have told it to save the skill, so read its instructions first.
+  - A quality check that cannot start shows its button greyed out, without a sentence.
+  - The approvals list no longer says where Discord requests are answered: they are answered
+    on the Discord card, as before.
 - **New: `tenant update --stage stable|rc|beta|alpha`** takes the newest version of a stage
   other than the one that runs. It installs nothing older by itself.
 - **Changed: where `tenant service` installed nothing, an update now restarts serve.** Serve

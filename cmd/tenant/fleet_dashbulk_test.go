@@ -75,8 +75,8 @@ func TestFleetDashDefaultsGroupsAndBulk(t *testing.T) {
 		"/fleet/groups/rules/remove":    {"group": {"web"}, "pattern": {"x_post"}},
 		"/fleet/groups/apply":           {"group": {"web"}},
 		"/fleet/bulk":                   {"action": {"permission"}, "category": {"web"}, "cat_mode": {"allow"}, "machine": {a.id}},
-		"/fleet/rollout/stop":           {},
-		"/fleet/bulk?the=update":        {"action": {"update"}, "machine": {a.id}, "at_once": {"1"}},
+		"/update/fleet/stop":            {},
+		"/update/fleet":                 {"machine": {a.id}, "at_once": {"1"}},
 		"/fleet/bulk?the=copy":          {"action": {"copy"}, "machine": {a.id}},
 		"/fleet/defaults/permission?u=": {"category": {"exec"}, "mode": {"allow"}},
 	} {

@@ -1,7 +1,4 @@
 {{define "content"}}
-{{/* The list's Updates table is drawn again every two seconds. The poll sits
-     here, outside fleet-body, on an element no answer ever patches. */}}
-{{if .Live}}<div data-on-interval__duration.2s="document.getElementById('fl-upd-live') && @get('{{.LiveURL}}')"></div>{{end}}
 {{template "fleet-body" .}}
 {{end}}
 
@@ -38,40 +35,6 @@
 </div>{{end}}
 
 {{define "fl-mode"}}{{if eq . "allow"}}Allow{{else if eq . "deny"}}Block{{else}}Ask first{{end}}{{end}}
-
-{{/* fleet-step is the confirm step of a change to many machines (TEN-546):
-     drawn by the server, since only it knows which boxes were checked. It
-     names the action, how many machines and which (twenty, then how many
-     more), those already known to be skipped, and carries the selection by
-     id in hidden fields. The second post looks each one up again. */}}
-{{define "fleet-step"}}
-<div class="card" role="group" aria-label="Confirm">
-  <div class="card-head">Before this goes ahead</div>
-  <p>{{.What}}</p>
-  <ul class="fl-names">{{range .Names}}<li>{{.}}</li>{{end}}</ul>
-  {{if .More}}<p class="dim">and {{.More}} more.</p>{{end}}
-  {{if .Skips}}
-  <p class="mt">Left out, and why:</p>
-  <ul class="fl-names">{{range .Skips}}<li>{{.Name}}: <span class="dim">{{.Said}}</span></li>{{end}}</ul>
-  {{end}}
-  <form method="POST" action="{{.Route}}" class="cronactions mt" data-on:submit__prevent__throttle.1s="@post('{{.Route}}', {contentType:'form', retryMaxCount:0})">
-    {{range .Hidden}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}
-    <input type="hidden" name="confirm" value="yes">
-    <button type="submit" class="btn sm{{if .Danger}} danger{{else}} on{{end}}">{{.Yes}}</button>
-    <a class="btn sm" href="{{.Back}}">Cancel</a>
-  </form>
-</div>
-{{end}}
-
-{{/* fleet-result is what a change to many machines did: how many of how
-     many, then each machine that was not changed and why. Never one flash
-     that hides a partial failure. */}}
-{{define "fleet-result"}}
-<div class="card" role="status">
-  <div class="card-head">{{.Head}}</div>
-  {{range .Lines}}<div>{{.Name}}: <span class="dim">{{.Said}}</span></div>{{end}}
-</div>
-{{end}}
 
 {{define "fleet-list"}}
 {{with .Added}}{{template "fleet-added" .}}{{end}}
@@ -125,7 +88,6 @@
   {{template "ui-empty" "No machines yet."}}
   {{end}}
 </div>
-{{if and .Shown (not .NoGroup)}}{{template "fl-updates" .}}{{end}}
 </div>
 <div class="col">
 <div class="card">
@@ -149,8 +111,9 @@
 {{/* fl-bulk-bar acts on the boxes checked above, or on every machine shown.
      Apply fleet rules comes first: it is the button Enter presses in a box,
      and it only opens its confirm step. A change that lets your agent do
-     more, replaces settings or updates answers with that step, naming every
-     machine; Ask, Deny, Block and removing a Don't ask rule go at once. */}}
+     more or replaces settings answers with that step, naming every machine;
+     Ask, Deny, Block and removing a Don't ask rule go at once. Machines are
+     updated from the Update page. */}}
 {{define "fl-bulk-bar"}}
 <div class="fl-bulk mt">
   <div class="card-head">Command Fleet</div>
@@ -226,64 +189,6 @@
   {{end}}
 </div>
 {{end}}
-
-{{/* fl-updates is where machines are updated, and where each one's version
-     and how its last update went are shown. Update all starts a rollout of
-     every machine shown (POST /fleet/bulk, which names them all on a page
-     first); a row's button updates that machine to the release this Tenant
-     runs (POST /fleet/update). fl-upd-live is the part the list draws again
-     every two seconds (GET /fleet/live): a running update shows its step and
-     its bar. A machine's own words are element content only. */}}
-{{define "fl-updates"}}
-<div class="card">
-  <div class="card-head">Updates</div>
-  {{if not .View.Here}}
-  <div class="dim">The process that holds the fleet keeps the record of updates.</div>
-  {{else}}
-  <form method="POST" action="/fleet/bulk" class="cronactions fl-updbar" data-on:submit__prevent__throttle.1s="@post('/fleet/bulk', {contentType:'form', retryMaxCount:0})">
-    <input type="hidden" name="all" value="shown">
-    {{if .Filter}}<input type="hidden" name="group" value="{{.Filter}}">{{end}}
-    <label class="dim">Version <input type="text" name="version" class="cinput short" maxlength="48" placeholder="{{or .View.OwnRelease "latest"}}" aria-label="The version to install, or empty for {{if .View.OwnRelease}}the version this Tenant runs{{else}}the latest release{{end}}"></label>
-    <label class="dim">At once <input type="number" name="at_once" class="cinput short" min="1" max="8" value="{{.AtOnce}}" aria-label="How many machines update at once"></label>
-    <button type="submit" name="action" value="update" class="btn sm">Update all</button>
-  </form>
-  {{template "fl-upd-live" .}}
-  {{end}}
-</div>
-{{end}}
-
-{{define "fl-upd-live"}}<div id="fl-upd-live" class="mt">
-  {{with .View.Rollout}}{{if .Running}}
-  <div class="cronactions">
-    <span class="risk">Updating {{len .Machines}} to {{or .Version "latest"}}</span>
-    <form method="POST" action="/fleet/rollout/stop" class="inline" data-on:submit__prevent__throttle.1s="@post('/fleet/rollout/stop', {contentType:'form', retryMaxCount:0})"><button type="submit" class="btn sm">Stop</button></form>
-  </div>
-  {{else if .Stopped}}<div class="dim">Last rollout {{.Stopped}}</div>
-  {{end}}{{end}}
-  <div class="table-wrap"><table class="ovtable fl-facts fl-upd">
-    <tr><th>Machine</th><th>Version</th><th>Status</th><th></th></tr>
-    {{range .Shown}}
-    <tr>
-      <td><a class="linkbtn" href="{{.Href}}">{{.Name}}</a></td>
-      <td class="fl-said">{{.Version}}</td>
-      <td>
-        {{- if $.Queued .ID}}<span class="dim">Queued</span>
-        {{- else}}{{with .Update}}
-          {{- if .Running}}<progress class="fl-bar" max="100" value="{{.Percent}}" aria-label="{{.Step}}">{{.Percent}}%</progress><div class="dim">{{.Step}} · {{.Percent}}%</div>
-          {{- else}}<span class="{{if eq .Stage "done"}}on-tag{{else}}act-errtag{{end}}">{{.Status}}</span>
-          {{- end}}
-        {{- end}}{{end -}}
-      </td>
-      <td>
-        {{- if or (not .Button) ($.Queued .ID)}}<button type="button" class="btn sm" disabled>Update</button>
-        {{- else if eq .Button "Update"}}{{template "ui-confirm" (keep (inline (confirmGo "/fleet/update" "Update" (printf "%s restarts on %s. Its background commands end." .Name (or $.View.OwnRelease "the latest release")) "machine" .ID "list" "yes" "group" $.Filter)))}}
-        {{- else}}{{template "ui-confirm" (keep (inline (confirm "/fleet/update" "Downgrade" (printf "%s restarts on %s, an older version. Its background commands end." .Name $.View.OwnRelease) "machine" .ID "list" "yes" "group" $.Filter "allow_older" "yes")))}}
-        {{- end -}}
-      </td>
-    </tr>
-    {{end}}
-  </table></div>
-</div>{{end}}
 
 {{/* fleet-added is the code Add machine made, in the answer to that
      request only (handleFleetAdd): the code is a secret while it lives, so it

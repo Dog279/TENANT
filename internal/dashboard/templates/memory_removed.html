@@ -11,9 +11,9 @@
 {{template "ui-off" "Memory isn't available on this Tenant."}}
 {{else}}
 {{template "ui-flash" .}}
-<div class="postbar"><span class="dim">Removed facts stay here so you can restore them.</span><span class="sp"></span><a class="btn sm" href="{{.BackHref}}">Back to facts</a></div>
+<div class="postbar"><span class="sp"></span><a class="btn sm" href="{{.BackHref}}">Back to facts</a></div>
 {{if .Empty}}
-{{template "ui-empty" "Nothing here. Facts you remove show up here so you can restore them."}}
+{{template "ui-empty" "No removed facts."}}
 {{else}}
 <div class="factlist">
 {{range .Rows}}{{template "mem-removed-row" .}}{{end}}

@@ -35,7 +35,6 @@
 <div class="card">
   <div class="card-head">Persona</div>
   {{if .HasPersona}}<div class="soul-persona">{{.Persona}}</div>{{else}}<div class="dim">No persona set.</div>{{end}}
-  <div class="dim mem-sub">The persona is read-only here: it comes from your agent's personality file, not from lines you edit.</div>
 </div>
 {{template "soulsection" .UserFacts}}
 {{template "soulsection" .Instructions}}
