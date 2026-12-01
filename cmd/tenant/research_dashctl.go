@@ -130,8 +130,6 @@ func (d *dashResearch) Watch() (dashboard.ResearchLiveView, <-chan struct{}) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	v := d.live
-	dir, _ := d.rc.wiki.get() // live: the wiki can be turned on or moved while Tenant runs
-	v.SavesToNotes = dir != ""
 	v.Lines = slices.Clone(v.Lines)
 	v.Elsewhere = !v.Running && d.rc.busy.Load()
 	if v.Running {
@@ -237,7 +235,7 @@ func (d *dashResearch) launch(q, replayOf string, skip bool) error {
 		phase = "planning" // a re-run, a clarified question, or "exactly what I typed"
 	}
 	d.live = dashboard.ResearchLiveView{
-		SavesToNotes: d.live.SavesToNotes, WebOff: d.live.WebOff, HistoryOn: d.live.HistoryOn, WebOffWhy: d.live.WebOffWhy,
+		WebOff: d.live.WebOff, HistoryOn: d.live.HistoryOn, WebOffWhy: d.live.WebOffWhy,
 		Phase: phase, Running: true, Question: q, ReplayOf: replayOf,
 	}
 	d.bump()

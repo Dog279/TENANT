@@ -108,7 +108,7 @@ func harnessResearch(mode fakeMode) *fakeResearch {
 	f.report.Refs = append(f.report.Refs, ResearchRef{N: 13, URL: "javascript:alert(1)"})
 	f.report.ID, f.report.Question, f.report.StateText, f.report.When, f.report.Took, f.report.Model = "r-1", longName(1), "Finished", "Sep 27, 14:05", "4 min", longName(40)
 	f.report.Body = "# " + longName(2) + "\n" + strings.Repeat("w", 300) + " [1] [12]\n\n" + longURL(3)
-	f.live = ResearchLiveView{SavesToNotes: true, HistoryOn: true, Phase: "researching", Running: true, RunID: "r-0", Question: longName(0),
+	f.live = ResearchLiveView{HistoryOn: true, Phase: "researching", Running: true, RunID: "r-0", Question: longName(0),
 		Round: 1, Rounds: 2, Questions: qs, Progress: "Questions 1-3 are in progress.", Elapsed: "4 min", Lines: lines}
 	return f
 }
@@ -175,10 +175,8 @@ func TestResearchPage_States(t *testing.T) {
 		not  []string
 	}{
 		{name: "off", path: "/research", set: nil, want: []string{`class="card state-off"`}},
-		{name: "empty", path: "/research", want: []string{`class="empty"`, "No research yet", `id="research-live">`, "The report is kept under Past research.", `<details class="advanced" data-preserve-attr="open">`},
+		{name: "empty", path: "/research", want: []string{`class="empty"`, "No research yet", `id="research-live">`, `<p class="dim">Takes a few minutes, sometimes up to 20.</p>`, `<details class="advanced" data-preserve-attr="open">`},
 			not: []string{`class="busy"`}},
-		{name: "saves to notes", path: "/research", set: func(f *fakeResearch, _ *Server) { f.live.SavesToNotes = true },
-			want: []string{"saved to your agent's notes so it can use what it learned later"}},
 		{name: "web off", path: "/research", set: func(f *fakeResearch, _ *Server) { f.live.WebOff = true },
 			want: []string{"Web browsing is turned off, so research can only use what your agent already has in its notes and memory."}},
 		{name: "web off on a service", path: "/research", set: func(f *fakeResearch, _ *Server) {

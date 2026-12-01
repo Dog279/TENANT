@@ -151,7 +151,6 @@
       <label class="check"><input type="checkbox" name="exec" value="true"> Let this job make changes (risky)</label>
     </div>
     <div class="actions"><button type="submit" class="btn on">Schedule</button></div>
-    <div class="dim">By default a job runs without you and can only look things up, research and report. A job that runs a command, or that you let make changes, can change things without asking you, and only while scheduled jobs may make changes.</div>
   </form>
 </div>{{end}}
 
@@ -205,7 +204,7 @@
   </div>
 </div>
 {{else}}
-{{template "ui-empty" "No scheduled jobs yet. Add one: it runs on its schedule without you."}}
+{{template "ui-empty" "No scheduled jobs yet."}}
 {{end}}
 
 {{end}}

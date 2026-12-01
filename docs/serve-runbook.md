@@ -42,8 +42,8 @@ traffic can never race the working set. `GET /api/status` reports `turn_active`,
 There is no terminal to approve a dangerous action. A gated **ask**-mode call waits in
 a queue: answer it on the dashboard's **Approvals & safety** page (it appears within a
 second, with what the agent wants to do and why) or via REST. Requests raised in a
-Discord conversation are answered with the buttons on the Discord card; the page only
-says they are there. See [dashboard-runbook.md](dashboard-runbook.md) §4.
+Discord conversation are answered with the buttons on the Discord card, not on the
+page. See [dashboard-runbook.md](dashboard-runbook.md) §4.
 
 ```
 GET  /api/approvals                      # list pending: [{id, category, action, detail, age_secs}]

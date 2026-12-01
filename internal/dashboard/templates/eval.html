@@ -36,7 +36,7 @@
 <div class="card" data-on-interval__duration.20s="window.location.reload()">
   <div class="card-head"><span class="loading">Check in progress</span></div>
   <progress class="evalbar" value="{{.Sched.RunDone}}" max="{{if .Sched.RunTotal}}{{.Sched.RunTotal}}{{else}}1{{end}}"></progress>
-  <div class="dim">{{.Sched.RunDone}} of {{.Sched.RunTotal}} checks · {{.Sched.RunMins}}m so far{{if .Sched.RunTask}} · last finished: {{.Sched.RunTask}}{{end}}{{if not .Sched.RunTotal}} · getting ready{{end}}. This page refreshes itself.</div>
+  <div class="dim">{{.Sched.RunDone}} of {{.Sched.RunTotal}} checks · {{.Sched.RunMins}}m so far{{if .Sched.RunTask}} · last finished: {{.Sched.RunTask}}{{end}}{{if not .Sched.RunTotal}} · getting ready{{end}}</div>
 </div>
 {{end}}
 
@@ -46,8 +46,8 @@
 
 <div class="card">
   <div class="card-head">How is my agent doing over time?</div>
-  {{if .Chart}}{{.Chart}}<div class="dim mt">Each dot is one quality check. Red dots are checks that scored worse than the saved baseline.</div>
-  {{else}}{{template "ui-empty" "Not enough checks yet to draw a trend. Run a couple and they'll plot here."}}{{end}}
+  {{if .Chart}}{{.Chart}}<div class="dim mt">Red dots scored worse than the saved baseline.</div>
+  {{else}}{{template "ui-empty" "Not enough checks yet to draw a trend."}}{{end}}
 </div>
 
 <div class="card">
@@ -56,10 +56,9 @@
   <form method="POST" action="/eval/run" class="inline" data-on:submit__prevent__throttle.1s="@post('/eval/run', {contentType:'form', retryMaxCount:0})">
     <button type="submit" class="btn on">Run a quality check now</button>
   </form>
-  <div class="dim mt">Takes a few minutes: your agent answers a set of test questions and is graded against the baseline. The result appears here and on the Logs page.</div>
+  <div class="dim mt">Takes a few minutes.</div>
   {{else}}
   <button type="button" class="btn" disabled>Run a quality check now</button>
-  <div class="dim mt">Quality checks are off on this Tenant, so one can't start from here.</div>
   {{end}}
 </div>
 
@@ -74,7 +73,6 @@
     <label><input type="radio" name="mode" value="off"{{if eq .Sched.Mode "off"}} checked{{end}}> Off: only run checks by hand</label>
     <button type="submit" class="btn">Save schedule</button>
   </form>
-  <div class="dim mt">A check runs at most once per period however often Tenant restarts, so a busy day won't pile up checks.</div>
 </div>
 
 {{if .Diff}}
@@ -96,7 +94,7 @@
   <form method="POST" action="/eval/quality-model/clear" class="mt" data-on:submit__prevent__throttle.1s="@post('/eval/quality-model/clear', {contentType:'form', retryMaxCount:0})">
     <button type="submit" class="btn">Let the main model grade</button>
   </form>
-  <div class="dim mt">The Quality model scores the quality of each answer. By default your main model grades its own answers, with nothing to set up. A separate Quality model's API key comes from the environment of the computer running Tenant; it's never entered or stored here.</div>
+  <div class="dim mt">A separate Quality model's API key comes from the environment of the computer running Tenant.</div>
   </details>
 </div>
 

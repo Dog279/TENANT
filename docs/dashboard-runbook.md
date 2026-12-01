@@ -159,7 +159,7 @@ There is no "always" button here. To stop being asked about a whole area, change
 
 **"This was already answered (here, in another tab, or in the terminal) or it timed out. This tap didn't change anything."** Someone got there first: the terminal app, another tab, or the timeout. The first answer is the one that counts.
 
-**Requests from a Discord conversation** are answered on Discord, with the buttons on the card in the conversation. They aren't in the list here; when Discord is running the page says so: "Requests raised in a Discord conversation are answered with the buttons on the Discord card." Requests from an **iMessage** conversation are in the list, marked "from iMessage", and you answer them here.
+**Requests from a Discord conversation** are answered on Discord, with the buttons on the card in the conversation. They aren't in the list here. Requests from an **iMessage** conversation are in the list, marked "from iMessage", and you answer them here.
 
 **"Live updates paused. Reload the page to see new requests."** The page lost its connection to Tenant (it restarted, or the network dropped). Reload the page.
 

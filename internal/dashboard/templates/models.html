@@ -14,7 +14,6 @@
 
 <div class="card">
   <div class="card-head">Which brain your agent is using</div>
-  <div class="dim mb">The active model answers every message. Switching takes effect immediately.</div>
   {{range .Models}}
   <div class="soul-row" id="model-{{.Name}}">
     <div>
@@ -39,7 +38,6 @@
 
 <div class="card">
   <div class="card-head">Add a model from a server on your network</div>
-  <div class="dim mb">The address you'd give any OpenAI-compatible app: the server's name or IP address and its port. Tenant checks the server, finds its model and how the model writes tool calls, and adds it. Nothing changes until you choose Use this model.</div>
   <form method="POST" action="/models/add-server" class="evalsched server-add" data-indicator:_checking data-on:submit__prevent__throttle.1s="@post('/models/add-server', {contentType:'form', retryMaxCount:0})" data-on:datastar-fetch="evt.detail.el === el && evt.detail.type === 'finished' && el.querySelectorAll('input[type=password]').forEach(i => { i.value = '' })">
     <label>Address
       <input type="url" name="address" class="cinput wide" required autocomplete="off" spellcheck="false" placeholder="http://my-server:8080">
@@ -60,7 +58,6 @@
     <button type="submit" class="btn" data-attr:disabled="$_checking">Add server</button>
     <span class="loading" style="display:none" data-show="$_checking">Checking the server</span>
   </form>
-  <div class="dim mt">Leave Model blank and your agent uses whatever model the server offers, even after the server switches to another. A key is stored securely and never shown again.</div>
 </div>
 
 <div class="card">
@@ -79,7 +76,6 @@
     </label>
     <button type="submit" class="btn">Add model</button>
   </form>
-  <div class="dim mt">Your key is stored securely and never shown again. It's used only to reach that provider.</div>
 </div>
 
 <div class="card">
@@ -116,12 +112,11 @@
     <label class="dim">Rounds <input type="number" name="rounds" value="{{.Rounds}}" min="1" max="5" class="cinput"></label>
     <button type="submit" class="btn sm">Save</button>
   </form>
-  <div class="dim mb">The judge is a decision model (such as Clef-flash on your own server) that checks the agent's answers to tasks and sends unfinished work back, up to the rounds above. An answer it still can't confirm is marked "judge: not confirmed". Switching it on asks the server one question first. The key is kept with your other provider keys and never shown here; to remove a saved key, set the judge up again from the terminal app and leave the key blank.</div>
+  <div class="dim mb">The judge is a decision model (such as Clef-flash on your own server) that checks the agent's answers to tasks and sends unfinished work back, up to the rounds above.</div>
   {{end}}
   <form method="POST" action="/models/reload" class="inline" data-on:submit__prevent__throttle.1s="@post('/models/reload', {contentType:'form', retryMaxCount:0})">
     <button type="submit" class="btn sm">Reload API keys</button>
   </form>
-  <div class="dim mt">Re-read keys after you've rotated one, without restarting.</div>
 </div>
 
 {{end}}

@@ -343,7 +343,7 @@ func TestEval_FormFollowsTheSchedule(t *testing.T) {
 		t.Errorf("Daily at from the page's form: SetAt got %q", fc.atCall)
 	}
 	body := get(t, evalServer(&fakeEvalCtl{sched: EvalScheduleView{Desc: "off"}}), "/eval").Body.String()
-	if !strings.Contains(body, "Quality checks are off on this Tenant") || strings.Contains(body, `action="/eval/run"`) {
-		t.Errorf("checks off: the page should say so and offer no run")
+	if !strings.Contains(body, `<button type="button" class="btn" disabled>Run a quality check now</button>`) || strings.Contains(body, `action="/eval/run"`) {
+		t.Errorf("checks off: the run button should be greyed out and start nothing")
 	}
 }

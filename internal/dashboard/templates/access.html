@@ -46,13 +46,12 @@
   </div>
   {{end}}
   {{else}}
-  <div class="dim">Answering iMessages needs a Mac or a BlueBubbles server. The list and the safety settings below still apply once Tenant has one.</div>
+  <div class="dim">Answering iMessages needs a Mac or a BlueBubbles server.</div>
   {{end}}
 </div>
 
 <div class="card">
   <div class="card-head">Who can message your agent on iMessage</div>
-  <div class="dim mb">Phone numbers or emails. Nobody else can.</div>
   {{range .View.Handles}}
   <div class="row">
     <span class="nm">{{.}}</span>

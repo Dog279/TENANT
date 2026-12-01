@@ -82,6 +82,17 @@ Releases page.
     heading are gone, and an empty list says so in one sentence. What a machine reports about
     itself is still shown in quotes, without the footnote and its asterisks. Warnings, what a
     setting does, and what a confirmation will do are unchanged.
+- **Changed: no dashboard page explains itself any more.** The same goes for every other
+  page: Overview, Chat, Autopilot, Logs, Memory, Skills, Quality, Research, Tools, Sub-agents,
+  Remote services, Scheduled jobs, Approvals & safety, Access, Model, Integrations and Provider
+  keys. The notes under forms, the subtitles after a card's heading and the sentences about how
+  a page works are gone, and an empty list says so in one sentence. Warnings, the line under a
+  setting that says what it does, and what a confirmation will do are unchanged.
+  - Trusting a skill now says in its confirmation what the card's note said: something your
+    agent read could have told it to save the skill, so read its instructions first.
+  - A quality check that cannot start shows its button greyed out, without a sentence.
+  - The approvals list no longer says where Discord requests are answered: they are answered
+    on the Discord card, as before.
 - **New: `tenant update --stage stable|rc|beta|alpha`** takes the newest version of a stage
   other than the one that runs. It installs nothing older by itself.
 - **Changed: where `tenant service` installed nothing, an update now restarts serve.** Serve

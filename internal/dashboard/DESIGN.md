@@ -22,6 +22,7 @@ The operator is not a developer. They run Tenant on a home computer or a Windows
 - Name safety categories by their title (`PermissionInfo.Title`, from `approval.CategoryPlain`): Run commands, Change files, Irreversible actions, Act on websites, Send messages, Share private data, Connect remote services, Leave the sandbox.
 - A page's title is its nav label.
 - No uppercase warnings, no emoji status markers. Use a pill (`.risk`, `.on-tag`, `.tag-new`) instead.
+- **A page does not explain itself (TEN-569).** No footnote, no note under a form that says what the form does, no subtitle after a card's heading, no sentence about how the page works. Show the state, put the action as a button in the row it acts on, and grey a button out where it does not apply instead of saying why. What stays: warnings and banners; the one line under a setting that says what the setting does; what a confirm step says will happen; an empty or off state, as one sentence. A caution that belongs to an action goes in that action's confirm step (trusting a skill carries "something your agent read could have told it to save this skill" there). The runbooks and the website are where things are explained.
 
 **Banned on pages** (checked on templates and on rendered pages by `TestTemplates_PlainLanguage` and `TestRendered_PlainLanguage`; the Logs page's filter language is exempt, and so are the log records it shows as written, "Sub-agent …" and "cron-exec turned on" included: they are the record, not the page's words. The page's own labels around them follow this list):
 
@@ -161,7 +162,7 @@ Every page shows each of these that can happen to it, and a page test covers eac
 | State | How |
 |---|---|
 | off | the control is nil: `ui-off`, "<Feature> isn't available on this Tenant." |
-| empty | `ui-empty`: what will appear here, and how to make it appear |
+| empty | `ui-empty`: one sentence that says it is empty ("No scheduled jobs yet.") |
 | loading | `.loading`, only where a result arrives after the page: the Quality check run, Research, connecting or testing a remote service, and Model's server check (shown while its post is out: `data-indicator:_checking` on the form, `data-show` on the text). Every other page renders complete. |
 | error | `ui-flash` with `?err=` (`role=alert`); on a page whose forms don't reload (§8), an error toast |
 | success | `ui-flash` with `?msg=` (`role=status`); on a page whose forms don't reload (§8), a toast |
@@ -277,7 +278,7 @@ The rules:
 What a fleet machine reports about itself (its system, the account it runs as, its version, sandbox and limit), the address it connected from and why its link ended are another computer's text. They reach the page already escaped by the control: printable ASCII, at most 64 characters, in quotes the text cannot close (`fleetQuote` in `cmd/tenant`, the same rule as the terminal's screens). The page shows them:
 
 - in element content only, in a `.fl-said` cell, never in an attribute or a Datastar expression (F1);
-- under words that say whose they are: the list's starred columns and their footnote, and the machine page's "Reported by the machine" card.
+- under words that say whose they are on the machine's own page: its "Reported by the machine" card. The lists show them in quotes only.
 
 A request for an action on a machine is titled "On the machine "<name>": your agent wants to …", gives the machine's id on its second line, and offers no session grant. The name there is the label the broker escaped (`control.PendingApproval.HostName`).
 

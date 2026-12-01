@@ -43,7 +43,7 @@
     </div>
   </div>
   {{else}}
-  {{template "ui-empty" "No remote services connected yet. Connect one below."}}
+  {{template "ui-empty" "No remote services connected yet."}}
   {{end}}
 </div>
 
@@ -53,7 +53,7 @@
     <input type="text" name="url" class="cinput wide" placeholder="https://tools.example.com/v1" required>
     <button type="submit" class="btn">Connect</button>
   </form>
-  <div class="dim mt">A service that needs a sign-in opens a window <strong>on the computer running Tenant</strong>: do that step there. A local service with no sign-in connects at once. A new service starts at <strong>Ask first</strong>: its tools that can change things ask you before they run. Choose <strong>Don't ask</strong> once you trust it, or <strong>Block</strong> to shut it off. Your agent can also ask to connect a service itself; you approve that first, then choose how it's used.</div>
+  <div class="dim mt">A service that needs a sign-in opens a window <strong>on the computer running Tenant</strong>.</div>
 </div>
 
 {{end}}

@@ -251,8 +251,7 @@ func TestSafety_RendersModes(t *testing.T) {
 	page := get(t, s, "/safety").Body.String()
 	body := html.UnescapeString(page)
 	for _, want := range []string{
-		"These settings cover chat on this page, alerts, research and scheduled jobs that don't run commands. Discord and iMessage conversations have their own settings on the",
-		"Scheduled jobs that don't run commands wait for your OK here when they need one of these.",
+		`<p class="dim">Discord and iMessage conversations have their own settings on the <a href="/access">Access</a> page.</p>`,
 		"Allowed without asking until Tenant restarts.",
 		"Can create and change files on this computer without asking you.",
 		"Can't do things that can't be undone, like deleting files, dropping database tables or buying something. It won't ask.",
@@ -260,10 +259,15 @@ func TestSafety_RendersModes(t *testing.T) {
 		"An update added 3 new safety checks. Your agent asks you first until you choose.",
 		"<b>Share private data</b>: asks before it can send private information it has read (mail, files, tickets) to an outside service.",
 		`<form method="POST" action="/safety/new" data-on:submit__prevent__throttle.1s="@post('/safety/new', {contentType:'form', retryMaxCount:0})"><button type="submit" class="btn on">Keep them at Ask</button></form>`,
-		"If nobody answers, the request is turned down after a while.",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
+		}
+	}
+	// The page explains nothing more than each setting's own line (TEN-569).
+	for _, gone := range []string{"These settings cover", "Each check is its own question", "If nobody answers", "add a rule on the"} {
+		if strings.Contains(body, gone) {
+			t.Errorf("the page still says %q", gone)
 		}
 	}
 	if n := strings.Count(page, `<span class="tag-new">New</span>`); n != 3 {
@@ -345,8 +349,7 @@ func TestSafety_AllowConsequenceFromFacts(t *testing.T) {
 }
 
 // With the Discord relay running, each row says what Discord conversations
-// do (read-only, to Access), and the queue says where Discord requests are
-// answered (D6).
+// do (read-only, to Access).
 func TestSafety_DiscordLine(t *testing.T) {
 	for _, running := range []bool{true, false} {
 		s := safetyServer(&fakeSafety{perms: safetyPerms()}, &fakeQueue{}, SafetyFacts{})
@@ -357,7 +360,6 @@ func TestSafety_DiscordLine(t *testing.T) {
 		for _, want := range []string{
 			`<div class="perm-other">Discord conversations: not allowed. <a href="/access">Change on Access</a></div>`,
 			"Discord conversations: allowed without asking.", "Discord conversations: asks first.",
-			"Requests raised in a Discord conversation are answered with the buttons on the Discord card.",
 		} {
 			if strings.Contains(body, want) != running {
 				t.Errorf("relay running %v: %q shown %v", running, want, !running)
@@ -684,7 +686,7 @@ func TestSafety_States(t *testing.T) {
 		want        string
 	}{
 		{"off", "/safety", safetyServer(nil, nil, SafetyFacts{}), `<div class="card state-off">Approvals and safety settings aren&#39;t available on this Tenant.</div>`},
-		{"empty", "/safety", withQ, `<div class="q-empty"><div class="empty">Nothing is waiting for you. When your agent needs your OK, it appears here right away.</div></div>`},
+		{"empty", "/safety", withQ, `<div class="q-empty"><div class="empty">Nothing is waiting for you.</div></div>`},
 		{"error", "/safety?err=Nope.", withQ, `<div class="banner err" role="alert">Nope.</div>`},
 		{"success", "/safety?msg=Saved.", withQ, `<div class="banner ok" role="status">Saved.</div>`},
 	} {

@@ -18,7 +18,6 @@
 <div class="col">
 <div class="card">
   <div class="card-head">Your sub-agents</div>
-  <div class="dim">A sub-agent is a specialist your agent can hand work to. Each one uses a specific model and follows its own instructions. Choose one to change it.</div>
   {{range .Agents}}
   <div class="row agent-row{{if $.Edit}}{{if eq $.Edit.Name .Name}} on{{end}}{{end}}" id="agent-{{.Name}}">
     <div class="agent-info">
@@ -34,7 +33,7 @@
       {{else if not .Builtin}}{{template "ui-confirm" (inline (confirm "/agents/remove" "Remove" (printf "Remove %s? Your agent can't hand work to it anymore and its instructions are deleted. This can't be undone." (visibleText .Name)) "name" .Name))}}{{end}}
     </div>
   </div>
-  {{else}}{{if not $.LoadErr}}{{template "ui-empty" "No sub-agents yet. Add one and your agent can hand it work."}}{{end}}{{end}}
+  {{else}}{{if not $.LoadErr}}{{template "ui-empty" "No sub-agents yet."}}{{end}}{{end}}
 </div>
 </div>
 <div class="col">
@@ -69,7 +68,7 @@
 
   <details class="advanced" data-preserve-attr="open"><summary>Advanced</summary>
     <h2>Instructions</h2>
-    <div class="dim">What {{visibleText .Name}} is told before every task it takes on. Changes apply from its next task.</div>
+    <div class="dim">Changes apply from its next task.</div>
     <form method="POST" action="/agents/soul" class="agent-form" data-on:submit__prevent__throttle.1s="@post('/agents/soul', {contentType:'form', retryMaxCount:0})">
       <input type="hidden" name="name" value="{{.Name}}">
       <textarea name="soul" class="cinput wide" rows="12" required aria-label="Instructions">{{$.EditSoul}}</textarea>
@@ -104,7 +103,7 @@
 {{if .Limits}}
 <div class="card" id="limits">
   <div class="card-head">Run limits</div>
-  <div class="dim mb">Limits for one run of sub-agents. The run limits are off unless you set them: add the key under <code>"budgets"</code> in config.json with a value, and the next run follows it.</div>
+  <div class="dim mb">Set in config.json, under <code>"budgets"</code>.</div>
   {{range .Limits}}
   <div class="row">
     <div class="agent-info">
@@ -120,4 +119,4 @@
 {{end}}
 </div>{{end}}
 
-{{define "agents-no-models"}}<div class="empty">A sub-agent needs a model. Add one on the <a href="/models">Model page</a> first.</div>{{end}}
+{{define "agents-no-models"}}<div class="empty">A sub-agent needs a model: add one on the <a href="/models">Model page</a> first.</div>{{end}}

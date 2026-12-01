@@ -74,10 +74,10 @@ func TestGoal_States(t *testing.T) {
 		want, not   []string
 	}{
 		{"off", "", nil,
-			[]string{`class="card state-off"`, "Autopilot isn't available here. It runs inside the terminal app"},
+			[]string{`class="card state-off"`, "Autopilot isn't available here: it runs inside the terminal app."},
 			[]string{stop}},
 		{"empty", "", &fakeGoal{},
-			[]string{`<div class="empty">Autopilot is off.`},
+			[]string{`<div class="empty">Autopilot is off; it starts when you give your agent a goal in the terminal app.</div>`},
 			[]string{stop, "state-off", `class="busy"`}},
 		{"busy", "", &fakeGoal{view: activeGoal()},
 			[]string{`<div class="busy" role="status">`, "Your agent is working on its own", "12m30s", stop, "Stop after this step",

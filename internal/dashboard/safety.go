@@ -128,7 +128,6 @@ var safeID = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
 type approvalQueue struct {
 	Configured bool
 	Items      []ApprovalItem
-	Relay      bool // the Discord relay runs: say where its requests are answered (D6)
 	Msg, Err   string
 }
 
@@ -136,9 +135,6 @@ type approvalQueue struct {
 // a map, so rows would reshuffle on every patch otherwise).
 func (s *Server) queue() approvalQueue {
 	q := approvalQueue{Configured: s.approvals != nil}
-	if s.access != nil {
-		q.Relay = s.access.View().RelayRunning
-	}
 	if s.approvals == nil {
 		return q
 	}

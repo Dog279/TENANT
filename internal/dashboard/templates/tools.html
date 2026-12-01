@@ -21,11 +21,8 @@
 </div>
 {{if .RulesOn}}
 <div class="card">
-  <div class="card-head">Tool rules <span class="dim">· for one tool, or a group of tools, whatever its safety setting says. The most specific rule wins.</span></div>
+  <div class="card-head">Tool rules</div>
   {{template "rule-editor" .Editor}}
-  <details class="advanced"><summary>Advanced</summary>
-    <div class="dim">A plain name (write_note) matches that tool from any service. A remote service's tool can be named exactly as the Logs page shows it, to match that one tool on that one service. A * matches many (delete_*). The rules also live in your agent's settings file on the computer running Tenant; a change made there applies at once.</div>
-  </details>
 </div>
 {{end}}
 </div>
@@ -42,7 +39,7 @@
   {{range .Tools}}{{template "toolrow" .}}{{end}}
 </div>
 {{else}}
-{{template "ui-empty" "No tools yet. Tools appear here as you connect services and turn features on."}}
+{{template "ui-empty" "No tools yet."}}
 {{end}}
 </div>
 </div>

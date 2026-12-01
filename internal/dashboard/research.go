@@ -41,18 +41,18 @@ type ResearchControl interface {
 
 // ResearchLiveView is the live panel's state.
 type ResearchLiveView struct {
-	SavesToNotes, WebOff, HistoryOn bool
-	WebOffWhy                       string // D19: "" or the plain reason
-	Phase                           string // "" checking planning researching reflecting writing saving clarify done failed stopped
-	Running, Elsewhere              bool
-	RunID, Question, ReplayOf       string
-	Round, Rounds                   int
-	Questions                       []string
-	Progress, Elapsed               string
-	Clarify                         []string
-	Report                          *ResearchReportView
-	Err                             string
-	Lines                           []string
+	WebOff, HistoryOn         bool
+	WebOffWhy                 string // D19: "" or the plain reason
+	Phase                     string // "" checking planning researching reflecting writing saving clarify done failed stopped
+	Running, Elsewhere        bool
+	RunID, Question, ReplayOf string
+	Round, Rounds             int
+	Questions                 []string
+	Progress, Elapsed         string
+	Clarify                   []string
+	Report                    *ResearchReportView
+	Err                       string
+	Lines                     []string
 }
 
 // ResearchRunRow is one past run in the history list.

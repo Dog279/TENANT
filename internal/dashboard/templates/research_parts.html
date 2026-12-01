@@ -26,7 +26,7 @@
 <div class="card research-run">
   <div class="card-head">A question for you</div>
   <p class="research-q">{{visibleText .Question}}</p>
-  <p>Your question could mean a few things. Answer below so the research stays on target.</p>
+  <p>Your question could mean a few things.</p>
   <ul class="research-qs">{{range .Clarify}}<li>{{visibleText .}}</li>{{end}}</ul>
   <form method="POST" action="/research/clarify" data-on:submit__prevent__throttle.1s="@post('/research/clarify', {contentType:'form', retryMaxCount:0})">
     <textarea name="answer" class="cinput wide" rows="3" maxlength="2000" aria-label="Your answer" placeholder="Your answer"></textarea>
@@ -53,7 +53,7 @@
 {{define "research-history"}}<div id="research-history">
 <h2>Past research</h2>
 {{- if .Err}}<div class="banner err" role="alert">{{.Err}}</div>
-{{- else if not .Rows}}{{template "ui-empty" "No research yet. Ask a question: each one and its report are listed here."}}
+{{- else if not .Rows}}{{template "ui-empty" "No research yet."}}
 {{- else}}{{range .Rows}}
 <div class="card research-row">
   <a href="{{.Path}}" class="research-q">{{visibleText .Question}}</a>

@@ -1,5 +1,5 @@
 {{define "content"}}
-{{if not .Open}}<div class="card state-off">The log book isn't open right now, so there is nothing to look into here. The text logs are still in the logs folder in Tenant's data folder.</div>{{else}}
+{{if not .Open}}<div class="card state-off">The log book isn't open right now; the text logs are still in the logs folder in Tenant's data folder.</div>{{else}}
 {{template "ui-flash" .}}
 <div class="lgv" data-signals:sel="{{.Sel}}">
   {{template "lgtree" .}}
@@ -32,7 +32,7 @@
     <div class="lg-row lg-head"><span>Level</span><span>Time</span><span>Log</span><span>Provider</span><span>ID</span><span>Task</span><span>Message</span></div>
     <div id="lg-rows">{{template "lgrows" .Grid}}</div>
     {{template "lgmore" .Grid}}
-    {{if .FilterErr}}<div class="dim pad">Fix the filter to see events.</div>{{else if not .Grid.Rows}}<div class="dim pad">No events match{{if .Live}} yet; new ones appear here as they are written{{end}}.</div>{{end}}
+    {{if .FilterErr}}<div class="dim pad">Fix the filter to see events.</div>{{else if not .Grid.Rows}}<div class="dim pad">No events match{{if .Live}} yet{{end}}.</div>{{end}}
   </div>{{end}}
 
 {{define "lggrid"}}<div class="lg-main">
@@ -68,12 +68,12 @@
     </form>
   </details>
   {{if .Saved}}<form method="post" action="/logs/views/delete" class="lg-form"><input type="hidden" name="name" value="{{.View}}"><button class="linkbtn danger" type="submit">Delete this view</button></form>{{end}}
-  {{if not .FilterErr}}<div class="lg-form"><div class="card-head">Export</div><div class="chips">{{range .Exports}}<a class="chip" href="{{.Href}}" download>{{.Label}}</a>{{end}}</div><div class="dim lg-note">What the filter matches. Sensitive values are left out.</div></div>{{end}}
+  {{if not .FilterErr}}<div class="lg-form"><div class="card-head">Export</div><div class="chips">{{range .Exports}}<a class="chip" href="{{.Href}}" download>{{.Label}}</a>{{end}}</div><div class="dim lg-note">Sensitive values are left out.</div></div>{{end}}
   {{with .Props}}
   <details class="lg-form"><summary class="card-head">Properties · {{.Log}}</summary>{{template "lgprops" .}}</details>
   <details class="lg-form"><summary class="card-head">Clear log</summary>{{template "lgclear" .}}</details>
   {{end}}
-  <div class="dim lg-note">The filter language: <code>level>=warning</code> <code>log:discord</code> <code>id:2001-2999</code> <code>since:14:00 until:14:10</code> <code>trace:…</code> <code>"quoted text"</code>. See docs/LOGGING.md.</div>
+  <div class="dim lg-note"><code>level>=warning</code> <code>log:discord</code> <code>id:2001-2999</code> <code>since:14:00 until:14:10</code> <code>trace:…</code> <code>"quoted text"</code></div>
 </aside>{{end}}
 
 {{define "lgprops"}}<div id="lg-props" class="lg-part">
@@ -116,7 +116,6 @@
   {{range .Facts}}<tr><th>{{.Label}}</th><td>{{if .Href}}<a class="linkbtn" href="{{.Href}}">{{.Value}}</a>{{else}}{{.Value}}{{end}}</td></tr>{{end}}
   {{range .Pivots}}<tr><th>{{.Label}}</th><td><a class="linkbtn" href="{{.Href}}">{{.Value}}</a></td></tr>{{end}}
 </table>
-{{if .Pivots}}<div class="dim lg-note">Each ID opens every event that carries it; the Correlated tab follows the turn or activity across logs.</div>{{end}}
 {{else if eq .Tab "details"}}
 {{if .Fields}}<table class="ovtable lg-facts">{{range .Fields}}<tr><th>{{.Key}}{{if .Sensitive}} <span class="risk">sensitive</span>{{end}}</th><td class="lg-val">{{visibleText .Value}}</td></tr>{{end}}</table>{{else}}<div class="dim pad">No data fields.</div>{{end}}
 {{if .Masked}}<div class="lg-btns"><button type="button" class="btn sm" data-on:click__throttle.1s="@post('{{.Reveal}}', {retryMaxCount:0})">Reveal sensitive values</button><span class="dim">Each reveal is recorded in the Security log.</span></div>{{end}}
@@ -136,7 +135,7 @@
 {{if .Corr.RunNote}}<div class="dim lg-note">{{.Corr.RunNote}}</div>{{end}}
 <div class="lg-list">{{range .Timeline}}{{template "lgrow" .}}{{end}}</div>
 {{if .More}}<div class="dim lg-note">…and {{.More}} more: <a class="linkbtn" href="{{.OfHref}}">open as a filter</a>.</div>{{end}}
-{{else}}<div class="dim pad">This event carries no trace or activity, so there is nothing to correlate. Its log around the same time is in the grid.</div>{{end}}
+{{else}}<div class="dim pad">This event carries no trace or activity, so there is nothing to correlate.</div>{{end}}
 {{else}}
 {{with .Spec}}
 <div class="lg-sub"><span class="nm">{{.Provider}} {{.ID}}</span> · {{.Level}} · {{.Channel}}{{if .Task}} · {{.Task}}{{end}} · log {{.Log}}{{if .Retired}} · <span class="risk">retired</span>{{end}}</div>

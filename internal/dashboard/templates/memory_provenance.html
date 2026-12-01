@@ -5,16 +5,16 @@
 {{else}}
 {{if .Err}}<div class="banner err" role="alert">{{.Err}}</div>{{end}}
 {{if not .HasSummary}}
-{{template "ui-empty" "Nothing has been summarized yet. When your agent summarizes a long conversation to make room, the original messages it replaced show up here: set aside, not lost."}}
+{{template "ui-empty" "Nothing has been summarized yet."}}
 {{else}}
 <div class="postbar"><span class="dim">Latest summary · {{.MsgCount}} messages · {{.Range}} · from: {{.Origin}}</span></div>
 <div class="card">
-  <div class="pad"><strong>Summary</strong> <span class="dim">: what your agent sees now in place of the messages below</span>
+  <div class="pad"><strong>Summary</strong>
     <pre class="recipe">{{visibleText .Summary}}</pre>
   </div>
 </div>
 <div class="card">
-  <div class="pad"><strong>Original messages</strong> <span class="dim">: read back from the archive, read-only</span></div>
+  <div class="pad"><strong>Original messages</strong></div>
   {{if not .Rows}}
   <div class="dim pad">No archived messages found for this span.</div>
   {{else}}
