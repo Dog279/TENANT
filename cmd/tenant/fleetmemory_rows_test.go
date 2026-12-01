@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -198,7 +199,7 @@ func TestFleetRevokeDeletesTheMachinesMemory(t *testing.T) {
 	}
 	// Another process asks; this one holds the memory and deletes it.
 	h := theFleet.Swap(nil)
-	said, err := removeFleetMemory(l.cfg, l.data, l.ch.id)
+	said, err := removeFleetMemory(l.cfg, l.data, l.ch.id, "")
 	theFleet.Store(h)
 	if err != nil || !strings.Contains(said, "holds the fleet") {
 		t.Fatalf("removal from another process: %q %v", said, err)
@@ -415,4 +416,75 @@ func TestFleetRecoverWithTheRecoveryIdentity(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Removing a machine moves the master's copy of its memory to the archive,
+// as it was written: nothing of it stays among the fleet's memory, and the
+// folder says whose it is.
+func TestFleetRemoveArchivesTheMachinesMemory(t *testing.T) {
+	l := newMemLab(t)
+	l.note("one")
+	l.mint()
+	l.compare(memoryInStep, "generation 1")
+	dir := filepath.Join(fleetShadowDir(l.data), l.ch.id)
+	l.disconnect()
+	out := l.must("remove", "web1", "--yes")
+	if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) || !strings.Contains(out, "its memory is moved to "+fleetArchiveDir(l.data)) {
+		t.Fatalf("remove left the memory among the fleet's (%v):\n%s", err, out)
+	}
+	archived, _ := filepath.Glob(filepath.Join(fleetArchiveDir(l.data), l.ch.id+"-*"))
+	if len(archived) != 1 {
+		t.Fatalf("the archive holds %v", archived)
+	}
+	note, err := os.ReadFile(filepath.Join(archived[0], memoryArchiveMark))
+	if err != nil || !strings.Contains(string(note), "web1") || !strings.Contains(string(note), l.ch.id) {
+		t.Errorf("the archived folder's note: %q %v", note, err)
+	}
+	if entries, _ := os.ReadDir(archived[0]); len(entries) < 2 {
+		t.Errorf("the archived folder holds the note and nothing of the memory: %v", entries)
+	}
+	// The record is marked, not gone: its child has not been told yet.
+	if m, err := fleet.Open(l.cfg).Machine(l.ch.id); err != nil || !m.Wipe || m.State != fleet.StateRevoked {
+		t.Errorf("the removed machine's record = %+v, %v", m, err)
+	}
+	if list := l.must("list"); !regexp.MustCompile(`web1\s+removed`).MatchString(list) {
+		t.Errorf("fleet list:\n%s", list)
+	}
+	// Its name is free, as a revoked machine's is; by its id it cannot be
+	// removed twice, and its record can be deleted before it was told.
+	if _, err := l.run("remove", "web1", "--yes"); err == nil || !strings.Contains(err.Error(), "no machine") {
+		t.Errorf("a second remove by name = %v", err)
+	}
+	if _, err := l.run("remove", l.ch.id, "--yes"); err == nil || !strings.Contains(err.Error(), "revoked already") {
+		t.Errorf("a second remove by id = %v", err)
+	}
+	l.must("revoke", l.ch.id, "--delete-scheme")
+	if _, err := fleet.Open(l.cfg).Machine(l.ch.id); !errors.Is(err, fleet.ErrUnknown) {
+		t.Errorf("the record of a removed machine was not deleted: %v", err)
+	}
+	if archived, _ := filepath.Glob(filepath.Join(fleetArchiveDir(l.data), l.ch.id+"-*")); len(archived) != 1 {
+		t.Errorf("deleting the record touched the archive: %v", archived)
+	}
+}
+
+// Asked from a process that does not hold the memory, the holder archives it
+// at its next look.
+func TestFleetRemoveArchiveAskedFromAnotherProcess(t *testing.T) {
+	l := newMemLab(t)
+	l.note("one")
+	l.mint()
+	l.compare(memoryInStep, "generation 1")
+	dir := filepath.Join(fleetShadowDir(l.data), l.ch.id)
+	l.disconnect()
+	h := theFleet.Swap(nil)
+	said, err := removeFleetMemory(l.cfg, l.data, l.ch.id, "web1")
+	theFleet.Store(h)
+	if err != nil || !strings.Contains(said, "moved to") || !strings.Contains(said, "holds the fleet") {
+		t.Fatalf("archiving from another process: %q %v", said, err)
+	}
+	eventually(t, "the holder archives the machine's memory", func() bool {
+		_, err := os.Lstat(dir)
+		archived, _ := filepath.Glob(filepath.Join(fleetArchiveDir(l.data), l.ch.id+"-*"))
+		return errors.Is(err, fs.ErrNotExist) && len(archived) == 1 && hasFiles(archived[0])
+	})
 }

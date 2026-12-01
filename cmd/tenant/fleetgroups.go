@@ -488,7 +488,7 @@ func (o fleetOps) idNames(ids []string) string {
 // "tenant fleet" or "/fleet". failed counts the machines an apply did not
 // change.
 func groupText(o fleetOps, cmd string, args []string) (text string, failed int, err error) {
-	usage := fmt.Errorf("usage: %[1]s group [show <group> | create <group> | delete <group> | add <group> <machine>... | remove <group> <machine>... | rules <group> [add <pattern> <mode> | rm <pattern>] | apply <group>]", cmd)
+	usage := fmt.Errorf("usage: %[1]s group [show <group> | create <group> [<machine>...] | delete <group> | add <group> <machine>... | remove <group> <machine>... | rules <group> [add <pattern> <mode> | rm <pattern>] | apply <group>]", cmd)
 	verb := "list"
 	if len(args) > 0 {
 		verb = strings.ToLower(args[0])
@@ -516,12 +516,25 @@ func groupText(o fleetOps, cmd string, args []string) (text string, failed int, 
 			return "", 0, err
 		}
 		return groupShowText(g, cmd), 0, nil
-	case verb == "create" && len(args) == 2:
+	case verb == "create" && len(args) >= 2:
+		// Every machine is found before the group is made.
+		for _, ref := range args[2:] {
+			if _, err := o.machine(ref); err != nil {
+				return "", 0, err
+			}
+		}
 		g, err := o.createGroup(args[1])
 		if err != nil {
 			return "", 0, err
 		}
-		return fmt.Sprintf("group %s made. Add machines: %s group add %s <machine>...", g.Name, cmd, g.Name), 0, nil
+		if len(args) == 2 {
+			return fmt.Sprintf("group %s made. Add machines: %s group add %s <machine>...", g.Name, cmd, g.Name), 0, nil
+		}
+		added, err := o.addToGroup(g.Name, args[2:])
+		if err != nil {
+			return "", 0, fmt.Errorf("group %s is made, but its machines were not added: %w", g.Name, err)
+		}
+		return "group " + g.Name + " made, with " + machineList(added) + unmoved(g.Name), 0, nil
 	case verb == "delete" && len(args) == 2:
 		g, err := o.deleteGroup(args[1])
 		if err != nil {

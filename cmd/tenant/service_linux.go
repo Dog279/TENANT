@@ -111,6 +111,20 @@ func (s serviceSpec) uninstall(ctx context.Context) error {
 	return s.systemctl(ctx, "daemon-reload")
 }
 
+// removeSelf takes the unit away from inside the service it runs (a fleet
+// child its master removed, childWipe). disable, and not disable --now:
+// stopping the unit would end this process before the file is gone. The
+// process then exits by itself, and a clean exit is not restarted.
+func (s serviceSpec) removeSelf(ctx context.Context) error {
+	if err := s.systemctl(ctx, "disable", s.unit()); err != nil {
+		return err
+	}
+	if err := os.Remove(s.unitPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return s.systemctl(ctx, "daemon-reload")
+}
+
 func (s serviceSpec) start(ctx context.Context) error   { return s.systemctl(ctx, "start", s.unit()) }
 func (s serviceSpec) stop(ctx context.Context) error    { return s.systemctl(ctx, "stop", s.unit()) }
 func (s serviceSpec) restart(ctx context.Context) error { return s.systemctl(ctx, "restart", s.unit()) }

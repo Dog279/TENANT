@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -83,7 +84,12 @@ func (f *fakeFleet) Show(name string) (string, error) {
 func (f *fakeFleet) Confirm(name, code string, set []string) (string, error) {
 	return f.note(append([]string{"confirm", name, "code=" + code}, set...)...), nil
 }
-func (f *fakeFleet) Enroll(name string) (string, error) { return f.note("enroll", name), nil }
+func (f *fakeFleet) Enroll(name string, groups []string) (string, error) {
+	return f.note(append([]string{"enroll", name}, groups...)...), nil
+}
+func (f *fakeFleet) Remove(name string, sure bool) (string, error) {
+	return f.note("remove", name, "sure="+strconv.FormatBool(sure)), nil
+}
 func (f *fakeFleet) Revoke(name, scheme string) (string, error) {
 	return f.note("revoke", name, "scheme="+scheme), nil
 }
@@ -184,6 +190,7 @@ func TestSlashFleetChangesNeedTheKeyboard(t *testing.T) {
 	m := newFleetModel(f)
 	for _, line := range []string{
 		"/fleet enroll web2", "/fleet confirm web1 123456", "/fleet confirm web1 123 456 exec=allow", "/fleet revoke web1 delete", "/fleet revoke web1 keep", "/fleet relay discord on", "/fleet remote-confirm on",
+		"/fleet remove web1 yes", "/fleet enroll web2 --group web",
 	} {
 		slash(m, line)
 		if len(f.calls) != 0 {
@@ -196,7 +203,7 @@ func TestSlashFleetChangesNeedTheKeyboard(t *testing.T) {
 	// What only looks is answered either way.
 	for line, want := range map[string]string{
 		"/fleet": "status", "/fleet show web1": "show web1", "/fleet confirm web1": "confirm web1 code=",
-		"/fleet revoke web1": "revoke web1 scheme=", "/fleet relay": "relay", "/fleet relay discord": "relay discord", "/fleet remote-confirm": "remote-confirm",
+		"/fleet revoke web1": "revoke web1 scheme=", "/fleet remove web1": "remove web1 sure=false", "/fleet relay": "relay", "/fleet relay discord": "relay discord", "/fleet remote-confirm": "remote-confirm",
 	} {
 		f.calls = nil
 		slash(m, line)
@@ -210,6 +217,8 @@ func TestSlashFleetChangesNeedTheKeyboard(t *testing.T) {
 		"/fleet confirm web1 123 456 exec=allow send=ask": "confirm web1 code=123456 exec=allow send=ask",
 		"/fleet revoke web1 DELETE":                       "revoke web1 scheme=delete",
 		"/fleet enroll web2":                              "enroll web2",
+		"/fleet enroll web2 --group web --group eu":       "enroll web2 web eu",
+		"/fleet remove web1 YES":                          "remove web1 sure=true",
 		"/fleet relay imessage on":                        "relay imessage on",
 		"/fleet remote-confirm off":                       "remote-confirm off",
 	} {
@@ -222,7 +231,8 @@ func TestSlashFleetChangesNeedTheKeyboard(t *testing.T) {
 			t.Fatal("the keyboard mark outlived the line it was set for")
 		}
 	}
-	for _, line := range []string{"/fleet bogus", "/fleet show", "/fleet enroll", "/fleet enroll a b", "/fleet confirm", "/fleet revoke", "/fleet revoke a b c", "/fleet relay a b c", "/fleet remote-confirm on now"} {
+	for _, line := range []string{"/fleet bogus", "/fleet show", "/fleet enroll", "/fleet enroll a b", "/fleet confirm", "/fleet revoke", "/fleet revoke a b c", "/fleet relay a b c", "/fleet remote-confirm on now",
+		"/fleet remove", "/fleet remove web1 now", "/fleet enroll web2 --group", "/fleet enroll web2 web"} {
 		f.calls = nil
 		typeLine(m, line)
 		if len(f.calls) != 0 || !strings.Contains(lastMsg(m), "usage: /fleet") {

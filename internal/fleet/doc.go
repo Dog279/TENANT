@@ -82,4 +82,13 @@
 // kept back, unsent, until the machine says how the update went
 // (Manager.awaitUpdate). What a child sends is untrusted, down to the frame:
 // see guard in manager.go.
+//
+// # Removing a machine
+//
+// Revoke ends a machine on the master and leaves the machine as it is. Wipe
+// (Store.Wipe) revokes it and marks it: the link it holds is closed without
+// the "revoked" notice, and its next dial, which the handshake lets through
+// for this alone, is answered "removed". Client.Run ends with ErrRemoved and
+// the child's process deletes everything it keeps. A child says in the URL
+// it dials that it knows the answer; one that does not is told "revoked".
 package fleet

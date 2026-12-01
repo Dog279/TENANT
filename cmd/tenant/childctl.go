@@ -47,6 +47,7 @@ import (
 
 	"github.com/mattn/go-isatty"
 
+	"tenant/internal/config"
 	"tenant/internal/fleet"
 	"tenant/internal/fleet/shadow"
 	"tenant/internal/fsperm"
@@ -687,6 +688,10 @@ func childRun(ctx context.Context, dir string, log *slog.Logger, o childRunOpts)
 		}
 		staged, err := childServe(serveCtx, dir, log, hello, upd)
 		stopServing()
+		if errors.Is(err, errChildRemoved) {
+			childRemoved(ctx, dir, exe, log)
+			return nil // a clean end: nothing starts a child that is gone
+		}
 		select {
 		case <-expired:
 			if err := pending.rollBack(exe); err != nil {
@@ -843,9 +848,99 @@ func childServe(ctx context.Context, dir string, log *slog.Logger, hello func() 
 		case errors.Is(err, fleet.ErrRevoked):
 			log.Warn("fleet child: the master revoked this machine; the child has stopped and will not connect with this key again")
 			return nil, nil
+		case errors.Is(err, fleet.ErrRemoved):
+			stopTools()
+			return nil, errChildRemoved // childRun deletes the child, once the audit log and the tools here are closed
 		}
 		stopTools() // paused: the background commands and the browser end with the link
 	}
+}
+
+// errChildRemoved is childServe's word that the master answered "removed":
+// its operator took this machine out of the fleet.
+var errChildRemoved = errors.New("the master's operator removed this machine from the fleet")
+
+// childRemoved deletes the child and says so where it will still be read
+// afterwards: this process's own log and the system's. The child's audit log
+// is among what goes; the system log keeps its line per record.
+func childRemoved(ctx context.Context, dir, exe string, log *slog.Logger) {
+	said := "tenant fleet child: the master's operator removed this machine from the fleet. Deleted from this machine: its fleet key and child.json, " +
+		"the copies of its memory, its audit log, its working files, the previous Tenant binary and its service. The Tenant binary stays, as after a fresh install"
+	// Not ended by the signal that ends this process: taking its own service
+	// away sends one.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	write, done, oerr := openChildOSLog()
+	if oerr != nil {
+		write, done = func(string) error { return nil }, func() {}
+	}
+	defer done()
+	// Before the service goes: on macOS taking it away ends this process.
+	_ = write("tenant fleet child: the master's operator removed this machine from the fleet; deleting everything of the child's in " + dir)
+	if err := childWipe(ctx, dir, exe); err != nil {
+		log.Error("fleet child: the master removed this machine, and not everything of the child's could be deleted. Its key is gone: it cannot connect again. "+
+			"`tenant child uninstall` from an elevated terminal removes what is left", "err", err)
+		_ = write("tenant fleet child: removed by its master, but not everything could be deleted: " + err.Error())
+		return
+	}
+	log.Warn(said)
+	_ = write(said)
+}
+
+// childWipe deletes everything `tenant child install` and the master put on
+// this machine and leaves the Tenant binary, as a fresh install would. The
+// key and child.json go first: without them this machine is no child,
+// whatever else could not be deleted. The service goes last, from inside
+// itself (serviceSpec.removeSelf), because on macOS that ends this process.
+//
+// The machine's own child directory is Tenant's, and goes whole. One the
+// operator named (--dir) may hold other things: there the child's own files
+// go, and the directory only if nothing else is in it.
+func childWipe(ctx context.Context, dir, exe string) error {
+	system := isSystemChild(dir)
+	// Windows deletes no directory a process stands in, and the unit starts
+	// the child in its working directory. It steps back afterwards if that
+	// directory is still there: the child's own is not, and that process ends.
+	if runtime.GOOS == "windows" {
+		if wd, err := os.Getwd(); err == nil {
+			defer func() { _ = os.Chdir(wd) }()
+		}
+		_ = os.Chdir(filepath.Dir(exe))
+	}
+	var errs []error
+	remove := func(paths ...string) {
+		for _, p := range paths {
+			if err := os.RemoveAll(p); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	remove(fleet.ChildIdentityPath(dir), fleet.ChildNextIdentityPath(dir), fleet.ChildPath(dir), fleet.ChildPath(dir)+".lock",
+		fleet.ChildStatusPath(dir), fleet.PausedPath(dir), fleet.ChildUpdatePath(dir), childMemoryDir(dir), fleet.AuditDir(dir),
+		filepath.Join(dir, "config.json"), config.CredentialsPath(dir), // the tools' settings and their keys
+		childDataDir(dir), selfupdate.PrevPath(exe))
+	sweepOldBinaries(exe)
+	if own, err := childOwnDir(); system || err == nil && filepath.Clean(own) == filepath.Clean(dir) {
+		remove(dir)
+		if system {
+			_ = os.Remove(filepath.Dir(dir)) // the folder both stood in, if nothing else does
+		}
+	} else if err := os.Remove(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		errs = append(errs, fmt.Errorf("%s holds files that are not the child's, and was left: %w", dir, err))
+	}
+	if system {
+		_ = unregisterChildOSLog()
+	}
+	spec, err := childSpecFor(runtime.GOOS, exe, dir, system)
+	if err == nil {
+		if ok, _ := spec.installed(ctx); ok {
+			err = spec.removeSelf(ctx)
+		}
+	}
+	if err != nil {
+		errs = append(errs, fmt.Errorf("the service was not removed: %w", err))
+	}
+	return errors.Join(errs...)
 }
 
 // childUnprotectedAudited: the audit log is told of a missing control once per

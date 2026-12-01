@@ -52,7 +52,14 @@ const (
 	// LinkRevoked: the master said this machine is revoked. The child has
 	// stopped and does not dial again with this certificate.
 	LinkRevoked LinkState = "revoked"
+	// LinkRemoved: the master said the operator removed this machine. Run
+	// ends with ErrRemoved, and its caller deletes everything of the child's.
+	LinkRemoved LinkState = "removed"
 )
+
+// ErrRemoved is what Run returns when the master answers that the operator
+// removed this machine from the fleet.
+var ErrRemoved = errors.New("fleet: the master removed this machine from its fleet")
 
 // ChildStatus is the state of a child's link, kept in child-link.json beside
 // child.json so that `tenant child status`, another process, can read it. It
@@ -142,6 +149,9 @@ type Client struct {
 	backoffMax  time.Duration
 	dialTime    time.Duration
 	dial        func(ctx context.Context, network, addr string) (net.Conn, error)
+	// noWipe leaves wipesQuery off the URL it dials: a Tenant from before a
+	// child could be told to wipe itself. Tests set it.
+	noWipe bool
 
 	runCtx context.Context // Run's: a tool call outlives its link, not the child
 
@@ -213,7 +223,8 @@ func (c *Client) Running() int {
 // jitter. A master that says this machine waits for confirmation or is
 // paused is asked again; one that refuses the machine's certificate is asked
 // again slowly. Only a master that says "revoked" ends Run, with ErrRevoked:
-// that is recorded, and Run returns it at once from then on.
+// that is recorded, and Run returns it at once from then on. One that says
+// "removed" ends it with ErrRemoved.
 //
 // A tool call that is running when the link drops keeps running. When Run
 // returns, for either reason, the calls still running are told to stop and
@@ -247,6 +258,8 @@ func (c *Client) Run(ctx context.Context) error {
 		switch state {
 		case LinkRevoked:
 			return ErrRevoked
+		case LinkRemoved:
+			return ErrRemoved
 		case LinkWaiting:
 			limit = min(limit, 5*time.Second) // the operator is typing the code
 		case LinkRejected:
@@ -361,7 +374,11 @@ func (c *Client) dialLink(ctx context.Context, cfg *tls.Config, addr string) (*t
 		_ = raw.Close()
 		return nil, LinkOffline, err // nobody there, or not the master
 	}
-	t, err := transport.UpgradeWSClient(ctx, conn, "wss://"+addr+LinkPath, c.ws)
+	url := "wss://" + addr + LinkPath
+	if !c.noWipe {
+		url += "?" + wipesQuery
+	}
+	t, err := transport.UpgradeWSClient(ctx, conn, url, c.ws)
 	if err == nil {
 		return t, LinkConnected, nil
 	}
@@ -384,6 +401,8 @@ func (c *Client) dialLink(ctx context.Context, cfg *tls.Config, addr string) (*t
 		return nil, LinkPaused, errors.New("the operator paused this machine on the master")
 	case statusRevoked:
 		return nil, LinkRevoked, errors.New("the master rejected this machine: it is revoked")
+	case statusRemoved:
+		return nil, LinkRemoved, errors.New("the master's operator removed this machine from the fleet")
 	case statusUnknown:
 		return nil, LinkRejected, errors.New("the master rejected this machine: it is not part of the fleet")
 	}

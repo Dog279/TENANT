@@ -39,10 +39,12 @@ const (
 	// room for changes to the records there are (Store.write).
 	storeReserve = 64 << 10
 
-	maxNameLen     = 63
-	maxAddresses   = 16
-	maxAddressLen  = 255
-	maxReportedLen = 128
+	maxNameLen = 63
+	// maxEnrollGroups is the most groups one enrollment code names.
+	maxEnrollGroups = 16
+	maxAddresses    = 16
+	maxAddressLen   = 255
+	maxReportedLen  = 128
 )
 
 // WaitingForConfirmation is the one thing a master says to a machine that
@@ -78,7 +80,8 @@ const (
 	StatePaused State = "paused"
 	// StateRevoked: its certificate is refused at the handshake. The record
 	// stays, so the id can be adopted by a machine enrolled later, until
-	// Remove deletes it.
+	// Remove deletes it. One the operator removed (Machine.Wipe) is let
+	// through the handshake once more, to be told to delete itself.
 	StateRevoked State = "revoked"
 )
 
@@ -146,6 +149,11 @@ type Machine struct {
 	EnrolledAt  time.Time `json:"enrolled_at"`
 	ConfirmedAt time.Time `json:"confirmed_at,omitzero"`
 	RevokedAt   time.Time `json:"revoked_at,omitzero"`
+	// Wipe marks a revoked machine the operator removed (Store.Wipe): its
+	// certificate is still let through the handshake, for the one answer
+	// that tells its child to delete itself. The record goes once the child
+	// was told (Store.Wiped).
+	Wipe bool `json:"wipe,omitempty"`
 }
 
 // Legacy reports whether the machine is still pinned by the certificate it
@@ -185,6 +193,10 @@ type enrollment struct {
 	Expires int64  `json:"expires"`           // unix seconds
 	Adopt   string `json:"adopt,omitempty"`   // a revoked machine's id the new machine takes over
 	UsedBy  string `json:"used_by,omitempty"` // the machine this code enrolled: it is spent
+	// Groups are the operator's groups the new machine joins as it enrolls
+	// (SetEnrollmentGroups). The store keeps the names and nothing else: a
+	// group is the approval settings' own.
+	Groups []string `json:"groups,omitempty"`
 }
 
 func emptyData() *fileData {
@@ -291,6 +303,9 @@ func parseStore(b []byte) (*fileData, error) {
 			return nil, fmt.Errorf("machine %s has the certificate of another machine", id)
 		}
 		prints[m.Fingerprint] = true
+		if m.Wipe && m.State != StateRevoked {
+			return nil, fmt.Errorf("machine %s is to wipe itself and is not revoked", id)
+		}
 		if m.State == StateRevoked {
 			continue
 		}
@@ -301,8 +316,9 @@ func parseStore(b []byte) (*fileData, error) {
 		}
 	}
 	for _, e := range d.Enrollments {
-		if e == nil || !validName(e.Name) || e.Expires <= 0 ||
-			(e.Adopt != "" && !validID(e.Adopt)) || (e.UsedBy != "" && !validID(e.UsedBy)) {
+		if e == nil || !validName(e.Name) || e.Expires <= 0 || len(e.Groups) > maxEnrollGroups ||
+			(e.Adopt != "" && !validID(e.Adopt)) || (e.UsedBy != "" && !validID(e.UsedBy)) ||
+			slices.ContainsFunc(e.Groups, func(g string) bool { return g == "" || len(g) > maxNameLen || !printable(g) }) {
 			return nil, errors.New("an enrollment record is not valid")
 		}
 		_, err := parseFingerprint(e.Key)
@@ -597,9 +613,10 @@ func (d *fileData) named(name, except string) *Machine {
 
 // Identify returns the machine a TLS connection belongs to, from the
 // certificate the handshake verified. Pass r.TLS in an HTTP handler. It
-// answers for a pending, confirmed or paused machine, and fails with
-// ErrUnknown for a certificate that is not pinned, ErrRevoked for a revoked
-// machine, and ErrUnreadable while fleet.json cannot be read.
+// answers for a pending, confirmed or paused machine, and for a revoked one
+// the operator removed (Machine.Wipe), which is to be told so. It fails with
+// ErrUnknown for a certificate that is not pinned, ErrRevoked for any other
+// revoked machine, and ErrUnreadable while fleet.json cannot be read.
 //
 // Knowing the machine is not permission to call it: see Check. Nor is the
 // machine's certificate its only kind: see Machine.Legacy.
@@ -634,9 +651,11 @@ func (s *Store) identify(cs *tls.ConnectionState, legacy bool) (Machine, error) 
 		return Machine{}, ErrUnknown
 	}
 	m := *pins[found].machine
-	if m.State == StateRevoked {
+	if m.State == StateRevoked && !m.Wipe {
 		return Machine{}, ErrRevoked
 	}
+	// A removed machine (Wipe) is let through to be told so, and to nothing
+	// else: Check refuses it every call, as it does any revoked machine.
 	return m, nil
 }
 
@@ -931,6 +950,39 @@ func (s *Store) Revoke(id string) error {
 	})
 }
 
+// Wipe revokes a machine and marks it to be told to delete itself: the
+// operator removed it. Its link is closed like any revoked machine's, and the
+// next time its child dials it is answered "removed" (Manager.serveLink),
+// which a child obeys by deleting everything it keeps. A machine that is
+// revoked already has stopped dialing and cannot be told.
+func (s *Store) Wipe(id string) error {
+	return s.change(id, func(_ *fileData, m *Machine) error {
+		if m.State == StateRevoked {
+			return errors.New("fleet: a revoked machine no longer connects, so it cannot be told to wipe itself")
+		}
+		m.State, m.RevokedAt, m.Wipe = StateRevoked, s.now().UTC(), true
+		return nil
+	})
+}
+
+// Wiped ends a removal once the machine's child has dialed. told: it was
+// answered "removed", and its record is deleted. Not told: its Tenant is too
+// old to know the answer, so it was answered "revoked" and the record stays,
+// as a revoked machine's. A record that is not marked is left alone.
+func (s *Store) Wiped(id string, told bool) error {
+	return s.change(id, func(d *fileData, m *Machine) error {
+		switch {
+		case !m.Wipe:
+			return errUnchanged
+		case told:
+			delete(d.Machines, id)
+		default:
+			m.Wipe = false
+		}
+		return nil
+	})
+}
+
 // Remove deletes the record of a revoked machine, for an operator who does
 // not keep its rules and memory. Its id can then no longer be adopted.
 func (s *Store) Remove(id string) error {
@@ -941,6 +993,54 @@ func (s *Store) Remove(id string) error {
 		delete(d.Machines, id)
 		return nil
 	})
+}
+
+// SetEnrollmentGroups names the groups the machine enrolled with name's
+// unspent code joins. The names are the caller's: the store keeps them for
+// EnrollmentGroups and checks only their shape.
+func (s *Store) SetEnrollmentGroups(name string, groups []string) error {
+	if len(groups) > maxEnrollGroups {
+		return fmt.Errorf("fleet: a new machine joins at most %d groups", maxEnrollGroups)
+	}
+	return s.mutate(func(d *fileData) error {
+		for _, e := range d.Enrollments {
+			if e.UsedBy == "" && strings.EqualFold(e.Name, name) {
+				e.Groups = slices.Clone(groups)
+				return nil
+			}
+		}
+		return ErrUnknown
+	})
+}
+
+// EnrollmentGroups are the groups the code that enrolled machine id named.
+func (s *Store) EnrollmentGroups(id string) []string {
+	d, _, err := s.view()
+	if err != nil {
+		return nil
+	}
+	for _, e := range d.Enrollments {
+		if e.UsedBy == id {
+			return slices.Clone(e.Groups)
+		}
+	}
+	return nil
+}
+
+// TakeEnrollmentGroups is EnrollmentGroups for the caller that acts on them:
+// the names leave the record with this call, so they are acted on once, and
+// the file is again one a Tenant from before them reads.
+func (s *Store) TakeEnrollmentGroups(id string) (groups []string, err error) {
+	err = s.mutate(func(d *fileData) error {
+		for _, e := range d.Enrollments {
+			if e.UsedBy == id && len(e.Groups) > 0 {
+				groups, e.Groups = e.Groups, nil
+				return nil
+			}
+		}
+		return errUnchanged
+	})
+	return groups, err
 }
 
 // Pause stops calls to a confirmed machine until Resume. Its certificate

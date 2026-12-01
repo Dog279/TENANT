@@ -160,6 +160,20 @@ func (s serviceSpec) uninstall(ctx context.Context) error {
 	return nil
 }
 
+// removeSelf takes the unit away from inside the service it runs (a fleet
+// child its master removed, childWipe): the file first, so that nothing
+// starts it again, then the job, which ends this process. uninstall's order
+// would end it between the two, with the file still there.
+func (s serviceSpec) removeSelf(ctx context.Context) error {
+	if err := os.Remove(s.unitPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if s.loaded(ctx) {
+		_, _ = runCmd(ctx, "launchctl", "bootout", s.target()) // it ends this process: there may be no answer to read
+	}
+	return nil
+}
+
 func (s serviceSpec) start(ctx context.Context) error {
 	if !s.loaded(ctx) {
 		return s.bootstrap(ctx)

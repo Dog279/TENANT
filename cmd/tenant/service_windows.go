@@ -218,6 +218,24 @@ func (s serviceSpec) uninstall(ctx context.Context) error {
 	return nil
 }
 
+// removeSelf takes the service or the task away from inside the process it
+// runs (a fleet child its master removed, childWipe). A running service is
+// marked for deletion and goes when this process, which is it, has stopped;
+// a task's definition goes at once and the process it started runs on.
+// uninstall would wait for this process to stop first.
+func (s serviceSpec) removeSelf(ctx context.Context) error {
+	if s.System {
+		if out, err := runCmd(ctx, "sc", "delete", s.Label); err != nil {
+			return cmdErr("sc delete", out, err)
+		}
+		return nil
+	}
+	if out, err := runCmd(ctx, "schtasks", "/Delete", "/F", "/TN", s.Label); err != nil {
+		return cmdErr("schtasks /Delete", out, err)
+	}
+	return nil
+}
+
 func (s serviceSpec) start(ctx context.Context) error {
 	if s.System {
 		if out, err := runCmd(ctx, "sc", "start", s.Label); err != nil {

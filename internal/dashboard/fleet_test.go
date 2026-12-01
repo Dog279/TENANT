@@ -187,10 +187,21 @@ func (f *fakeFleet) Update(id, version, arch, _ string, allowOlder bool) error {
 // fakeEnrollCode is the code the fake makes: the shape of a real one.
 const fakeEnrollCode = "tntfleet2_eyJuIjoid2ViMSJ9-_Zz09"
 
-func (f *fakeFleet) Enroll(name, by string) (FleetEnrollment, error) {
+func (f *fakeFleet) Remove(id string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.calls = append(f.calls, strings.Join([]string{"enroll", name, by}, "|"))
+	m, err := f.change("remove", id)
+	if err != nil {
+		return err
+	}
+	m.State, m.Wipe = "revoked", true
+	return nil
+}
+
+func (f *fakeFleet) Enroll(name, by string, groups []string) (FleetEnrollment, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, strings.Join(append([]string{"enroll", name, by}, groups...), "|"))
 	switch {
 	case f.err != nil:
 		return FleetEnrollment{}, f.err
@@ -915,6 +926,8 @@ func TestFleetFormRefusals(t *testing.T) {
 		{"rename to nothing", "/fleet/rename", url.Values{"machine": {fleetConfirmed}, "name": {"  "}}, 303, "Type the machine's new name."},
 		{"revoke without the second click", "/fleet/revoke", url.Values{"machine": {fleetConfirmed}, "settings": {"keep"}}, 428, notConfirmed},
 		{"revoke nobody", "/fleet/revoke", url.Values{"machine": {"nobody"}, "settings": {"keep"}, "confirm": {"yes"}}, 303, fleetGone},
+		{"remove without the second click", "/fleet/remove", url.Values{"machine": {fleetConfirmed}}, 428, notConfirmed},
+		{"remove nobody", "/fleet/remove", url.Values{"machine": {"nobody"}, "confirm": {"yes"}}, 303, fleetGone},
 		{"revoke without saying what becomes of its settings", "/fleet/revoke", url.Values{"machine": {fleetConfirmed}, "confirm": {"yes"}}, 303, "Choose whether its approval settings are kept or deleted."},
 		{"revoke with another word", "/fleet/revoke", url.Values{"machine": {fleetConfirmed}, "settings": {"DELETE"}, "confirm": {"yes"}}, 303, "Choose whether its approval settings are kept or deleted."},
 		{"allow without the second click", "/fleet/permission", url.Values{"machine": {fleetConfirmed}, "category": {"web"}, "mode": {"allow"}}, 428, notConfirmed},
@@ -965,6 +978,7 @@ func TestFleetFormRefusals(t *testing.T) {
 		"/fleet/confirm":      {url.Values{"machine": {fleetPending}, "code": {fleetCode}}, "Couldn't confirm that machine. Nothing changed."},
 		"/fleet/rename":       {url.Values{"machine": {fleetConfirmed}, "name": {"a b"}}, "Couldn't rename that machine. A name is up to 63 letters"},
 		"/fleet/revoke":       {url.Values{"machine": {fleetConfirmed}, "settings": {"keep"}}, "Couldn't finish revoking that machine."},
+		"/fleet/remove":       {url.Values{"machine": {fleetConfirmed}}, "Couldn't finish removing that machine."},
 		"/fleet/permission":   {url.Values{"machine": {fleetConfirmed}, "category": {"web"}, "mode": {"deny"}}, "Couldn't change that safety setting."},
 		"/fleet/rules/add":    {url.Values{"machine": {fleetConfirmed}, "pattern": {"x"}, "mode": {"deny"}}, "Couldn't add that rule."},
 		"/fleet/rules/remove": {url.Values{"machine": {fleetConfirmed}, "pattern": {"x"}}, "Couldn't remove that rule."},

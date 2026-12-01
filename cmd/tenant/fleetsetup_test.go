@@ -176,7 +176,7 @@ func TestFleetEnrollPrintsEveryLine(t *testing.T) {
 	}
 
 	tui := newFleetTUIControl(l.c, l.saved(), &l.stgMu)
-	got, err := tui.Enroll("web2")
+	got, err := tui.Enroll("web2", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,11 +185,11 @@ func TestFleetEnrollPrintsEveryLine(t *testing.T) {
 	if !codeShape.MatchString(tcode) || tcode == code || !strings.Contains(rest, lines[0].Line) || !strings.Contains(rest, "/fleet confirm web2") || strings.Contains(rest, "tenant fleet confirm") {
 		t.Errorf("/fleet enroll:\n%s", got)
 	}
-	if _, err := tui.Enroll("web 2"); err == nil || !strings.Contains(err.Error(), "not a machine name") {
+	if _, err := tui.Enroll("web 2", nil); err == nil || !strings.Contains(err.Error(), "not a machine name") {
 		t.Errorf("/fleet enroll with a name that is not one: %v", err)
 	}
 	lone := newFleetLab(t)
-	if _, err := newFleetTUIControl(lone.c, &settings{}, &lone.stgMu).Enroll("web1"); err == nil || !strings.Contains(err.Error(), "no fleet yet: /fleet init") {
+	if _, err := newFleetTUIControl(lone.c, &settings{}, &lone.stgMu).Enroll("web1", nil); err == nil || !strings.Contains(err.Error(), "no fleet yet: /fleet init") {
 		t.Errorf("/fleet enroll without a fleet: %v", err)
 	}
 }
@@ -241,8 +241,8 @@ func TestOnlyTheOperatorMakesACode(t *testing.T) {
 				if call, ok := n.(*ast.CallExpr); ok {
 					if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
 						switch s := sel.Sel.Name; {
-						case s == "CreateEnrollment", s == "issueCode", s == "Enroll" && len(call.Args) == 2 && !strings.HasPrefix(rel, "internal/fleet/"),
-							s == "Enroll" && len(call.Args) == 1 && strings.HasPrefix(rel, "internal/tui/"):
+						case s == "CreateEnrollment", s == "issueCode", s == "Enroll" && len(call.Args) == 3 && !strings.HasPrefix(rel, "internal/fleet/"),
+							s == "Enroll" && len(call.Args) == 2 && strings.HasPrefix(rel, "internal/tui/"):
 							calls[s] = append(calls[s], site{rel, name})
 						}
 					}
@@ -265,8 +265,9 @@ func TestOnlyTheOperatorMakesACode(t *testing.T) {
 	if want := []site{{"cmd/tenant/fleet_dashctl.go", "dashFleet.Enroll"}, {"cmd/tenant/fleetctl.go", "fleetEnrollCmd"}, {"cmd/tenant/fleettuictl.go", "fleetTUIControl.Enroll"}}; !slices.Equal(sorted(calls["issueCode"]), want) {
 		t.Errorf("a code is made from %v, want only the command line, the terminal and the dashboard's Fleet page: %v", calls["issueCode"], want)
 	}
-	// FleetControl.Enroll (two arguments) in the dashboard, and the
-	// terminal's (one) in /fleet.
+	// FleetControl.Enroll (three arguments: the name, who asked, the groups)
+	// in the dashboard, and the terminal's (two: the name, the groups) in
+	// /fleet.
 	var dash, tui []site
 	for _, s := range calls["Enroll"] {
 		if strings.HasPrefix(s.file, "internal/tui/") {

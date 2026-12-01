@@ -39,6 +39,8 @@ type enrolled struct {
 	// Digits: the machine will wait for its six digits (fleet.confirm:
 	// digits). False: the code confirms it (TEN-553).
 	Digits bool
+	// Groups are the groups the machine joins as it enrolls.
+	Groups []string
 }
 
 // issueCode makes the one-time code that enrolls one machine as name. by
@@ -46,10 +48,29 @@ type enrolled struct {
 // names the machine and never holds the code. The fleet must exist already:
 // the command line makes it first (initFleet), the terminal app and the
 // dashboard tell the operator to.
-func (o fleetOps) issueCode(name string, ttl time.Duration, adopt, by string) (enrolled, error) {
+//
+// groups are the groups the machine joins as it enrolls, before it is
+// confirmed, so that it starts with their rules: each has to exist now, and
+// the names are kept with the code (fleetOps.joinEnrollGroups).
+func (o fleetOps) issueCode(name string, ttl time.Duration, adopt, by string, groups ...string) (enrolled, error) {
 	id, err := fleetIdentity(o.cfgDir)
 	if err != nil {
 		return enrolled{}, err
+	}
+	if len(groups) > 0 {
+		f, err := o.schemes()
+		if err != nil {
+			return enrolled{}, err
+		}
+		for i, g := range groups {
+			found, err := f.Group(g)
+			if err != nil {
+				return enrolled{}, err
+			}
+			groups[i] = found.Name // as the group spells it
+		}
+		slices.Sort(groups)
+		groups = slices.Compact(groups)
 	}
 	addrs, err := o.store.Addresses()
 	if err != nil {
@@ -69,11 +90,42 @@ func (o fleetOps) issueCode(name string, ttl time.Duration, adopt, by string) (e
 		return enrolled{}, err
 	}
 	detail := "valid for " + ttl.String()
+	if len(groups) > 0 {
+		if err := o.store.SetEnrollmentGroups(name, groups); err != nil {
+			return enrolled{}, fmt.Errorf("the code was made, but its groups were not kept, so it is not shown: make it again (%w)", err)
+		}
+		detail += "; joins group(s) " + strings.Join(groups, ", ")
+	}
 	if by != "" {
 		detail += "; asked by " + by
 	}
 	o.audit(fleet.Machine{Name: name, ID: adopt}, "code issued", detail)
-	return enrolled{Name: name, Code: code, TTL: ttl, Expires: expires, Addresses: addrs, Digits: fleetConfirmDigits(o.cfgDir)}, nil
+	return enrolled{Name: name, Code: code, TTL: ttl, Expires: expires, Addresses: addrs, Digits: fleetConfirmDigits(o.cfgDir), Groups: groups}, nil
+}
+
+// joinEnrollGroups puts a machine that has just enrolled into the groups its
+// code named, before anything works out what it starts with. A group deleted
+// since the code was made is skipped, and said.
+func (o fleetOps) joinEnrollGroups(m fleet.Machine) (joined, gone []string) {
+	groups, err := o.store.TakeEnrollmentGroups(m.ID)
+	if err != nil || len(groups) == 0 {
+		return nil, nil // a record that could not be changed keeps them: nothing was joined, and nothing is said twice
+	}
+	f, err := o.schemes()
+	if err != nil {
+		return nil, groups
+	}
+	for _, g := range groups {
+		if _, err := f.AddMembers(g, []string{m.ID}); err != nil {
+			gone = append(gone, g)
+			continue
+		}
+		joined = append(joined, g)
+	}
+	if len(joined) > 0 {
+		o.auditSettings("groups", "machine joined as it enrolled", fleetName(m.Name)+" ("+m.ID+"): "+strings.Join(joined, ", "))
+	}
+	return joined, gone
 }
 
 // pasteLine is one line to paste on the new machine, and where it runs.
@@ -179,6 +231,9 @@ func enrollText(e enrolled) string {
 	fmt.Fprintf(&b, "The machine dials %s   (change: tenant fleet address add|remove HOST:PORT)\n", strings.Join(e.Addresses, ", "))
 	if w := addressWarning(e.Addresses); w != "" {
 		b.WriteString(w + "\n")
+	}
+	if len(e.Groups) > 0 {
+		fmt.Fprintf(&b, "It joins group(s) %s as it enrolls, and starts with their rules.\n", strings.Join(e.Groups, ", "))
 	}
 	lines, note := enrollPaste(e.Code)
 	b.WriteString("\nOn the new machine, paste one line in an elevated terminal. The child is a service that runs as root or SYSTEM, from boot:\n")

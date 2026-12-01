@@ -20,10 +20,12 @@ import (
 	"testing"
 	"time"
 
+	"tenant/internal/config"
 	"tenant/internal/fleet"
 	"tenant/internal/model"
 	"tenant/internal/plugins/osys"
 	"tenant/internal/secrets"
+	"tenant/internal/selfupdate"
 )
 
 // No test reaches this machine's own system directory or writes a line to
@@ -1624,5 +1626,79 @@ func TestChildInstallBesideAnOwnChild(t *testing.T) {
 	// A child in a directory someone names is not held back by it.
 	if dir, _, err := enrollWith(t, m.code("other"), childInstallOpts{ceiling: "full", sandbox: "host"}); err != nil || !exists(fleet.ChildPath(dir)) {
 		t.Errorf("a --dir install with an own child present: %v", err)
+	}
+}
+
+// A child its master removed deletes what is its own, and nothing else: in a
+// directory the operator named their other files stay, and the directory
+// with them. The Tenant binary stays; the one kept from before an update goes.
+func TestChildWipe(t *testing.T) {
+	m := newFleetMaster(t)
+	dir, digits, _ := enrollChild(t, m, "box", childInstallOpts{})
+	mach := m.confirm("box", digits)
+	stop := startChild(t, dir)
+	m.awaitOnline(mach.ID, true)
+	m.ok(mach.ID, "os_sysinfo", nil) // an audit record, and a working directory
+	stop()
+
+	exe := filepath.Join(t.TempDir(), "tenant")
+	notes := filepath.Join(dir, "notes.txt")
+	for _, p := range []string{exe, selfupdate.PrevPath(exe), notes, filepath.Join(dir, "config.json"), config.CredentialsPath(dir),
+		filepath.Join(childMemoryDir(dir), "copy"), fleet.PausedPath(dir)} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	spec, err := childSpecFor(runtime.GOOS, exe, dir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unit, _ := spec.installed(context.Background())
+	rec := &cmdRecorder{}
+	rec.install(t)
+	wd, _ := os.Getwd()
+
+	err = childWipe(context.Background(), dir, exe)
+	if err == nil || !strings.Contains(err.Error(), "not the child's") {
+		t.Errorf("a wipe that left the operator's file said: %v", err)
+	}
+	// On Windows it steps out of the directory it deletes. Left there, every
+	// later test in this process would read its files from the wrong place.
+	if now, _ := os.Getwd(); now != wd {
+		t.Errorf("the wipe left this process in %s, not %s", now, wd)
+	}
+	for _, gone := range []string{fleet.ChildPath(dir), fleet.ChildIdentityPath(dir), fleet.ChildStatusPath(dir), fleet.PausedPath(dir),
+		fleet.AuditDir(dir), childMemoryDir(dir), filepath.Join(dir, "config.json"), config.CredentialsPath(dir), childDataDir(dir), selfupdate.PrevPath(exe)} {
+		if exists(gone) {
+			t.Errorf("the wipe left %s", gone)
+		}
+	}
+	if !exists(notes) || !exists(exe) {
+		t.Errorf("the wipe deleted what is not the child's: notes %v, the binary %v", exists(notes), exists(exe))
+	}
+	if asked := fmt.Sprint(rec.calls); runtime.GOOS == "windows" {
+		// No unit file there: the stand-in manager performs nothing and still
+		// answers "installed", so what it was asked is the check.
+		if !strings.Contains(asked, "schtasks /Delete /F /TN ") {
+			t.Errorf("the wipe did not delete the child's task: %s", asked)
+		}
+	} else if now, _ := spec.installed(context.Background()); unit && now {
+		t.Error("the wipe left the child's unit")
+	}
+	if unit && len(rec.calls) == 0 && runtime.GOOS != "darwin" { // launchd is asked only about a job that is loaded
+		t.Error("the wipe did not ask the service manager about its own service")
+	}
+	// With nothing else in it, the directory goes too, and nothing is left to say.
+	if err := os.Remove(notes); err != nil {
+		t.Fatal(err)
+	}
+	if err := childWipe(context.Background(), dir, exe); err != nil || exists(dir) {
+		t.Errorf("a wipe of a directory that holds nothing else: %v, still there: %v", err, exists(dir))
+	}
+	if err := childRun(context.Background(), dir, quietLog, childRunOpts{}); err == nil || !strings.Contains(err.Error(), "no child is enrolled") {
+		t.Errorf("a wiped machine still runs a child: %v", err)
 	}
 }

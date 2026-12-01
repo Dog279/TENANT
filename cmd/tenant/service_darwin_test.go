@@ -208,3 +208,34 @@ func TestServiceLive(t *testing.T) {
 		t.Error("installed() after uninstall")
 	}
 }
+
+// From inside the service it runs: the plist goes before the job is booted
+// out, which ends the process that asks.
+func TestRemoveSelfArgv(t *testing.T) {
+	spec := liveSpec(t)
+	target := fmt.Sprintf("gui/%d/%s", os.Getuid(), spec.Label)
+	os.MkdirAll(filepath.Dir(spec.unitPath()), 0o755)
+	os.WriteFile(spec.unitPath(), []byte("x"), 0o644)
+
+	rec := &cmdRecorder{}
+	rec.reply = func(argv []string) (string, error) {
+		if argv[1] == "bootout" {
+			if _, err := os.Stat(spec.unitPath()); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the job was booted out with its plist still there: %v", err)
+			}
+			return "", errors.New("signal: terminated") // it ended the process that asked
+		}
+		return "", nil // loaded
+	}
+	rec.install(t)
+	if err := spec.removeSelf(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	rec.want(t, "launchctl print "+target, "launchctl bootout "+target)
+
+	rec.calls, rec.reply = nil, loadedTimes(0) // run by hand, with no job: nothing to boot out
+	if err := spec.removeSelf(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	rec.want(t, "launchctl print "+target)
+}

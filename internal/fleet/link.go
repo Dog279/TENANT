@@ -48,6 +48,11 @@ import (
 //	ping            (no params)                        -> {}
 //	notifications/cancelled
 //
+// A machine the operator removed (Store.Wipe) gets no link and no notice:
+// the link it holds is closed, and its next dial is answered statusRemoved,
+// which its child obeys by deleting itself. A child says it knows that answer
+// in the URL it dials (wipesQuery); one that does not is answered "revoked".
+//
 // Every link is on the cnsa profile (tls.go). A link a machine made with the
 // certificate it had before that profile is a legacy link: both ends refuse
 // everything on it but the hello, ping, fleet/update, fleet/addresses and
@@ -63,6 +68,9 @@ const (
 	LinkVersion = 1
 	// LinkPath is where the master serves the link.
 	LinkPath = "/fleet/link"
+	// wipesQuery is what a child adds to the URL it dials when it obeys
+	// statusRemoved. A master from before it serves the path all the same.
+	wipesQuery = "wipes=1"
 
 	methodHello     = "fleet/hello"
 	methodPing      = mcp.MethodPing
@@ -91,6 +99,7 @@ const (
 	statusWaiting     = http.StatusTooEarly           // pending: keep trying
 	statusPaused      = http.StatusLocked             // paused by the operator: keep trying
 	statusRevoked     = http.StatusGone               // revoked: stop for good
+	statusRemoved     = http.StatusResetContent       // removed: delete everything of the child's, and stop for good
 	statusUnknown     = http.StatusForbidden          // not a machine of this fleet
 	statusUnavailable = http.StatusServiceUnavailable // fleet.json cannot be read
 )

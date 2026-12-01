@@ -218,8 +218,8 @@ func (f fleetTUIControl) Confirm(name, code string, pairs []string) (string, err
 
 // Enroll makes a code for a new machine and says what `tenant fleet enroll`
 // says: the code, then the lines to paste and the next step.
-func (f fleetTUIControl) Enroll(name string) (string, error) {
-	e, err := f.ops.issueCode(name, 0, "", "")
+func (f fleetTUIControl) Enroll(name string, groups []string) (string, error) {
+	e, err := f.ops.issueCode(name, 0, "", "", groups...)
 	if err != nil {
 		// The same words as the command line's, with this app's command.
 		return "", errors.New(strings.ReplaceAll(err.Error(), "run `tenant fleet init`", "/fleet init"))
@@ -249,6 +249,24 @@ func (f fleetTUIControl) Revoke(name, scheme string) (string, error) {
 		return fmt.Sprintf("revoked %s (%s): its certificate is refused. Its approval scheme is kept under its id", n, m.ID), nil
 	}
 	return "", errors.New("say keep or delete: what becomes of its approval scheme")
+}
+
+// Remove takes a machine out of the fleet and has its child wipe itself
+// (fleetOps.remove). Without sure it only says what that does.
+func (f fleetTUIControl) Remove(name string, sure bool) (string, error) {
+	m, err := f.ops.machine(name)
+	if err != nil {
+		return "", err
+	}
+	if !sure {
+		n := fleetName(m.Name)
+		return fmt.Sprintf("Remove %s (%s) from the fleet and wipe it?\n%s\n  /fleet remove %s yes   removes it", n, m.ID, removeWords, n), nil
+	}
+	m, said, err := f.ops.remove(m.ID)
+	if err != nil {
+		return "", err
+	}
+	return removedText(m, said), nil
 }
 
 func (f fleetTUIControl) Perms(name string) (tui.PermissionControl, error) {

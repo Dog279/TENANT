@@ -258,7 +258,7 @@ func (d dashFleet) View() dashboard.FleetView {
 func dashMachine(m fleet.Machine, link *fleet.MachineStatus) dashboard.FleetMachine {
 	mv := dashboard.FleetMachine{
 		ID: m.ID, Name: fleetName(m.Name), State: string(m.State),
-		Certificate: m.Fingerprint, Enrolled: dashTime(m.EnrolledAt), Confirmed: dashTime(m.ConfirmedAt), Revoked: dashTime(m.RevokedAt),
+		Certificate: m.Fingerprint, Enrolled: dashTime(m.EnrolledAt), Confirmed: dashTime(m.ConfirmedAt), Revoked: dashTime(m.RevokedAt), Wipe: m.Wipe,
 		OS: fleetQuote(m.Reported.OS), User: fleetQuote(m.Reported.User), Version: fleetQuote(m.Reported.Version),
 		Sandbox: fleetQuote(m.Reported.Sandbox), Ceiling: fleetQuote(m.Reported.Ceiling),
 	}
@@ -354,6 +354,20 @@ func (d dashFleet) Revoke(id string, deleteSettings bool) error {
 }
 
 // child is the machine's own approval scheme, as an editor takes it.
+// Remove takes a machine out of the fleet and has its child wipe itself
+// (fleetOps.remove).
+func (d dashFleet) Remove(id string) error {
+	m, err := d.machine(id)
+	if err != nil {
+		return err
+	}
+	if m.State == fleet.StateRevoked {
+		return dashboard.PlainError("Nothing changed: that machine is revoked already, and a revoked machine no longer connects, so it can't be told to wipe itself. Delete its record instead.")
+	}
+	_, _, err = d.ops.remove(m.ID)
+	return err
+}
+
 func (d dashFleet) child(id string) (*approvalBroker, error) {
 	m, err := d.machine(id)
 	if err != nil {
@@ -410,14 +424,14 @@ func (d dashFleet) Recopy(id, from string) error {
 // Enroll makes a code for a new machine, as `tenant fleet enroll` does, with
 // the lines to paste on it (enrollPaste). A name the fleet does not take is
 // the page's own plain words.
-func (d dashFleet) Enroll(name, by string) (dashboard.FleetEnrollment, error) {
+func (d dashFleet) Enroll(name, by string, groups []string) (dashboard.FleetEnrollment, error) {
 	if _, err := fleetIdentity(d.ops.cfgDir); err != nil {
 		return dashboard.FleetEnrollment{}, dashboard.PlainError("No code was made: this Tenant has no fleet yet. Set it up on this page first, or run tenant fleet init in a terminal on the computer running Tenant.")
 	}
 	if addrs, err := d.ops.store.Addresses(); err == nil && len(addrs) == 0 {
 		return dashboard.FleetEnrollment{}, dashboard.PlainError("No code was made: the fleet has no address for a machine to dial. Add one in a terminal: tenant fleet address add HOST:PORT")
 	}
-	e, err := d.ops.issueCode(name, 0, "", by)
+	e, err := d.ops.issueCode(name, 0, "", by, groups...)
 	if err != nil {
 		return dashboard.FleetEnrollment{}, err
 	}

@@ -52,6 +52,11 @@ type ManagerConfig struct {
 	// up, once per link, on a goroutine of its own: the master's memory
 	// compares its copy with the machine's then (TEN-532).
 	Connected func(id string)
+	// Removed, when not nil, is told of a machine the operator removed whose
+	// child has now dialed: told is true when it was answered "removed" and
+	// its record deleted, false when its Tenant is too old to know that
+	// answer and it was answered "revoked".
+	Removed func(m Machine, told bool)
 }
 
 // Holder is the process that holds a fleet's links.
@@ -618,6 +623,25 @@ func (m *Manager) serveLink(w http.ResponseWriter, r *http.Request) {
 			status, answer = statusWaiting, WaitingForConfirmation
 		case errors.Is(err, ErrPaused):
 			status, answer = statusPaused, "paused"
+		case errors.Is(err, ErrRevoked) && mach.Wipe:
+			// The operator removed it, and this is its child, by its
+			// certificate. A child that knows the answer deletes itself; the
+			// record is deleted first, so the answer is given once.
+			told := r.URL.RawQuery == wipesQuery
+			if werr := m.store.Wiped(mach.ID, told); werr != nil {
+				status, answer = statusUnavailable, "the fleet is not available"
+				break
+			}
+			status, answer = statusRevoked, "revoked"
+			if told {
+				status, answer = statusRemoved, "removed"
+				WipeTold.Log(m.ctx, "name", mach.Name, "machine", mach.ID, "remote", r.RemoteAddr)
+			} else {
+				WipeNotKnown.Log(m.ctx, "name", mach.Name, "machine", mach.ID)
+			}
+			if m.cfg.Removed != nil {
+				go m.cfg.Removed(mach, told)
+			}
 		case errors.Is(err, ErrRevoked):
 			status, answer = statusRevoked, "revoked"
 		case errors.Is(err, ErrUnreadable):
@@ -885,6 +909,12 @@ func (l *link) sendAddresses() {
 // the notice is lost all the same, the machine's next handshake is refused.
 func (l *link) refuse(err error, wait bool) {
 	l.why.CompareAndSwap(nil, &err)
+	// A removed machine is not told "revoked", which would stop it: it dials
+	// again at once and is told "removed" then (serveLink).
+	if mach, merr := l.m.store.Machine(l.id); merr == nil && mach.Wipe {
+		l.end(err)
+		return
+	}
 	if errors.Is(err, ErrRevoked) || errors.Is(err, ErrUnknown) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		if l.sess.Notify(ctx, noticeRevoked, nil) == nil && wait {

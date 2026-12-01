@@ -5,8 +5,8 @@
 {{/* fleet.html: the Fleet page (TEN-533), the list at /fleet and one
      machine at /fleet/<id>. fleet-body is the region a form re-renders in
      place (formDone); every form posts to a fixed URL with the machine's id
-     in a field (F1), and revoking is a plain post: it can take the page's
-     own machine away. What a machine says about itself arrives escaped and in
+     in a field (F1), and revoking or removing is a plain post: it can take
+     the page's own machine away. What a machine says about itself arrives escaped and in
      quotes (the control does it) and is shown in element content only:
      class fl-said. */}}
 {{define "fleet-body"}}<div id="fleet-body">
@@ -98,6 +98,7 @@
   <div class="card-head">Add machine</div>
   <form method="POST" action="/fleet/add" class="cronactions" data-on:submit__prevent__throttle.1s="@post('/fleet/add', {contentType:'form', retryMaxCount:0})">
     <input type="text" name="name" class="cinput" maxlength="63" placeholder="a name, e.g. web1" aria-label="A name for the new machine" required>
+    {{if and .View.Groups (not .GroupsProblem)}}<select name="join" aria-label="A group the new machine joins"><option value="">No group</option>{{range .View.Groups}}<option value="{{.Name}}">{{visibleText .Name}}</option>{{end}}</select>{{end}}
     <button type="submit" class="btn sm">Make a code</button>
   </form>
 </div>
@@ -184,6 +185,7 @@
   {{end}}
   <form method="POST" action="/fleet/groups/create" class="cronactions mt" data-on:submit__prevent__throttle.1s="@post('/fleet/groups/create', {contentType:'form', retryMaxCount:0})">
     <input type="text" name="name" class="cinput" maxlength="63" placeholder="a name, e.g. web-servers" aria-label="A name for the new group" required>
+    {{if .Shown}}<select name="member" multiple size="4" aria-label="Machines to put in the new group, of those shown">{{range .Shown}}<option value="{{.ID}}">{{.Name}} ({{.StateWords}})</option>{{end}}</select>{{end}}
     <button type="submit" class="btn sm">Make a group</button>
   </form>
   {{end}}
@@ -316,9 +318,22 @@
   {{if .GroupsProblem}}
   <div class="banner err" role="alert">{{.GroupsProblem}}</div>
   {{else}}
-  {{range $m.Groups}}<div class="ghead"><a class="linkbtn nm" href="{{$.GroupHref .}}">{{visibleText .}}</a></div>
+  {{range $m.Groups}}
+  <div class="ghead">
+    <a class="linkbtn nm" href="{{$.GroupHref .}}">{{visibleText .}}</a>
+    <span class="sp"></span>
+    <form method="POST" action="/fleet/groups/members/remove" class="inline" data-on:submit__prevent__throttle.1s="@post('/fleet/groups/members/remove', {contentType:'form', retryMaxCount:0})"><input type="hidden" name="group" value="{{.}}"><input type="hidden" name="machine" value="{{$m.ID}}"><input type="hidden" name="back" value="{{$m.ID}}"><button type="submit" class="btn sm">Take out</button></form>
+  </div>
   {{else}}
   {{template "ui-empty" "This machine is in no group."}}
+  {{end}}
+  {{with .JoinGroups}}
+  <form method="POST" action="/fleet/groups/members/add" class="cronactions mt" data-on:submit__prevent__throttle.1s="@post('/fleet/groups/members/add', {contentType:'form', retryMaxCount:0})">
+    <input type="hidden" name="machine" value="{{$m.ID}}">
+    <input type="hidden" name="back" value="{{$m.ID}}">
+    <select name="group" aria-label="A group to add this machine to">{{range .}}<option value="{{.Name}}">{{visibleText .Name}}</option>{{end}}</select>
+    <button type="submit" class="btn sm">Add to group</button>
+  </form>
   {{end}}
   {{end}}
 </div>
@@ -376,8 +391,14 @@
     <button type="submit" class="btn sm">Rename</button>
   </form>
   <div class="cronactions mt">
+    {{template "ui-confirm" (confirm "/fleet/remove" "Remove and wipe" "This machine is taken out of the fleet and deletes everything of its child's: its fleet key, the copies of its memory, its audit log, its working files and its own service. Only the Tenant binary stays, as after a fresh install. Here its record and approval settings are deleted, and this Tenant moves its copy of the machine's memory to an archive folder. An offline machine wipes itself when it next connects. To use it again it has to be enrolled again." "machine" $m.ID)}}
     {{template "ui-confirm" (confirm "/fleet/revoke" "Revoke, keep its settings" "This machine can no longer connect, and its link closes within a second. Its approval settings stay under its id, for a machine enrolled later to take over." "machine" $m.ID "settings" "keep")}}
     {{template "ui-confirm" (confirm "/fleet/revoke" "Revoke and delete" "This machine can no longer connect, and its record and approval settings are deleted. To use it again it has to be enrolled again." "machine" $m.ID "settings" "delete")}}
+  </div>
+  {{else if $m.Wipe}}
+  <div class="dim">This machine is removed. Its child deletes itself when it next connects, and this record goes then.</div>
+  <div class="cronactions mt">
+    {{template "ui-confirm" (confirm "/fleet/revoke" "Delete its record now" "Its record is deleted now. The machine is then never told to wipe itself: its child keeps its files until tenant child uninstall is run on it." "machine" $m.ID "settings" "delete")}}
   </div>
   {{else}}
   <div class="dim">This machine is revoked.</div>
