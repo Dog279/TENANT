@@ -268,7 +268,9 @@ var fleetChanges = []struct {
 	{"/fleet/groups/rules/remove", url.Values{"group": {"web"}, "pattern": {"os_run(nginx -t)"}}},
 	{"/fleet/groups/apply", url.Values{"group": {"web"}}},
 	{"/fleet/bulk", url.Values{"action": {"permission"}, "category": {"web"}, "cat_mode": {"allow"}, "machine": {fleetConfirmed}}},
-	{"/fleet/rollout/stop", url.Values{}},
+	// Updating machines is the Update page's, behind the same gate.
+	{"/update/fleet", url.Values{"machine": {fleetConfirmed}}},
+	{"/update/fleet/stop", url.Values{}},
 }
 
 // Every change here takes the page's own form in a signed-in browser: not
@@ -344,7 +346,7 @@ func TestFleetBulkLooseningAsksFirst(t *testing.T) {
 		{"removing a rule that asks from many", "/fleet/bulk", url.Values{"action": {"unrule"}, "pattern": {"os_run(" + longURL(0) + " *)"}, "machine": {fleetConfirmed}}, true},
 		{"applying on many", "/fleet/bulk", url.Values{"action": {"apply"}, "all": {"shown"}}, true},
 		{"copying again on many", "/fleet/bulk", url.Values{"action": {"copy"}, "machine": {fleetConfirmed}}, true},
-		{"updating many", "/fleet/bulk", url.Values{"action": {"update"}, "machine": {fleetConfirmed}}, true},
+		{"updating many", "/update/fleet", url.Values{"machine": {fleetConfirmed}}, true},
 	} {
 		f := fleetFake(6)
 		rec := sendForm(fleetServer(f).Handler(), http.MethodPost, tc.path, tc.form, here)
@@ -371,7 +373,7 @@ func TestFleetBulkLooseningAsksFirst(t *testing.T) {
 		{"/fleet/bulk", url.Values{"action": {"permission"}, "category": {"web"}, "cat_mode": {"deny"}, "machine": {fleetConfirmed}}, "bulk|permission|" + fleetConfirmed + "|web||deny"},
 		{"/fleet/bulk", url.Values{"action": {"rule"}, "pattern": {"x"}, "rule_mode": {"deny"}, "machine": {fleetConfirmed}}, "bulk|rule|" + fleetConfirmed + "||x|deny"},
 		{"/fleet/bulk", url.Values{"action": {"unrule"}, "pattern": {"os_run(" + longURL(1) + " *)"}, "machine": {fleetConfirmed}}, "bulk|unrule|" + fleetConfirmed + "||os_run(" + longURL(1) + " *)|"},
-		{"/fleet/rollout/stop", url.Values{}, "rollout-stop"},
+		{"/update/fleet/stop", url.Values{}, "rollout-stop"},
 	} {
 		f := fleetFake(6)
 		f.view.Rollout = &FleetRollout{Running: true}
@@ -413,33 +415,9 @@ func TestFleetBulkConfirmStepNamesTheMachines(t *testing.T) {
 		t.Error("the step carries all=shown: its second post must name the machines it showed")
 	}
 	// In place for Datastar: #fleet-body, no toast text.
-	f.view.Machines[6].Online = true
-	rec = sendForm(s.Handler(), http.MethodPost, "/fleet/bulk", url.Values{"action": {"update"}, "version": {"v2.0.0"}, "at_once": {"3"}, "machine": {fleetConfirmed, "m0000000000000002", "m0000000000000006"}}, and(here, datastar))
-	body = rec.Body.String()
-	for _, want := range []string{`data: elements <div id="fleet-body">`, "Update 2 machines to v2.0.0, 3 at a time.", "<li>" + longName(1) + "</li>",
-		"<li>" + longName(6) + "</li>", "<li>" + longName(2) + `: <span class="dim">is offline: nothing is queued</span></li>`, "Yes, update 2 machines", `<input type="hidden" name="at_once" value="3">`} {
-		if !strings.Contains(body, want) {
-			t.Errorf("the update's step in place is missing %q:\n%.3000s", want, body)
-		}
-	}
-	// With no version the step and the boxes say what that is: the release
-	// this Tenant runs, or the latest release where it runs none.
-	for own, want := range map[string][3]string{
-		"v0.3.0-rc.3": {"Update 2 machines to v0.3.0-rc.3, the version this Tenant runs, 3 at a time.", `placeholder="v0.3.0-rc.3"`, "or empty for the version this Tenant runs"},
-		"":            {"Update 2 machines to the latest release, 3 at a time.", `placeholder="latest"`, "or empty for the latest release"},
-	} {
-		f.mu.Lock()
-		f.view.OwnRelease = own
-		f.mu.Unlock()
-		rec = sendForm(s.Handler(), http.MethodPost, "/fleet/bulk", url.Values{"action": {"update"}, "at_once": {"3"}, "machine": {fleetConfirmed, "m0000000000000006"}}, and(here, datastar))
-		if body := rec.Body.String(); !strings.Contains(body, want[0]) {
-			t.Errorf("an update with no version, this Tenant on %q: the step is missing %q:\n%.2000s", own, want[0], body)
-		}
-		for _, page := range []string{"/fleet", "/fleet/" + fleetConfirmed} {
-			if body := get(t, s, page).Body.String(); strings.Count(body, want[1]) != 1 || !strings.Contains(body, want[2]) {
-				t.Errorf("%s, this Tenant on %q: the version box is missing %q or %q", page, own, want[1], want[2])
-			}
-		}
+	rec = sendForm(s.Handler(), http.MethodPost, "/fleet/bulk", url.Values{"action": {"apply"}, "machine": {fleetConfirmed, "m0000000000000002"}}, and(here, datastar))
+	if body := rec.Body.String(); !strings.Contains(body, `data: elements <div id="fleet-body">`) || !strings.Contains(body, "Yes, apply to 2 machines") {
+		t.Errorf("the step in place:\n%.3000s", body)
 	}
 	if len(f.called()) != 0 {
 		t.Fatalf("a step reached the control: %q", f.called())
@@ -486,8 +464,7 @@ func TestFleetBulkForgedSecondPost(t *testing.T) {
 		"a mode not one":     {"action": {"permission"}, "category": {"web"}, "cat_mode": {"always"}, "machine": {fleetConfirmed}},
 		"a category not one": {"action": {"permission"}, "category": {"root"}, "cat_mode": {"deny"}, "machine": {fleetConfirmed}},
 		"a rule with none":   {"action": {"rule"}, "pattern": {" "}, "rule_mode": {"deny"}, "machine": {fleetConfirmed}},
-		"9 at once":          {"action": {"update"}, "at_once": {"9"}, "machine": {fleetConfirmed}},
-		"0 at once":          {"action": {"update"}, "at_once": {"0"}, "machine": {fleetConfirmed}},
+		"updating, here":     {"action": {"update"}, "machine": {fleetConfirmed}}, // the Update page's now
 		"a group not one":    {"action": {"apply"}, "all": {"shown"}, "group": {"nope"}},
 	} {
 		before := len(f.called())
@@ -534,34 +511,6 @@ func TestFleetBulkPartialFailure(t *testing.T) {
 	rec = sendForm(s.Handler(), http.MethodPost, "/fleet/bulk", url.Values{"action": {"rule"}, "pattern": {"x"}, "rule_mode": {"ask"}, "machine": {fleetConfirmed, "m0000000000000002"}}, and(here, datastar))
 	if !strings.Contains(rec.Body.String(), `class="toast ok"><span class="toast-text">Done on 2 of 2.`) {
 		t.Errorf("all done:\n%.1000s", rec.Body.String())
-	}
-}
-
-// A rollout starts from the bar's Update after its step, with what the form
-// asked for, on the machines in the list's order; the second one while it
-// runs is the control's refusal; Stop needs no step.
-func TestFleetBulkRollout(t *testing.T) {
-	f := fleetFake(6)
-	s := fleetServer(f)
-	form := url.Values{"action": {"update"}, "version": {" v2.0.0 "}, "allow_older": {"yes"}, "at_once": {"2"}, "machine": {"m0000000000000002", fleetConfirmed}, "confirm": {"yes"}}
-	rec := sendForm(s.Handler(), http.MethodPost, "/fleet/bulk", form, and(here, datastar))
-	if got := f.called(); !slices.Equal(got, []string{"rollout|" + fleetConfirmed + ",m0000000000000002|v2.0.0||true|2"}) {
-		t.Errorf("the control got %q", got)
-	}
-	if body := rec.Body.String(); !strings.Contains(body, "The rollout started: 2 machines, 2 at a time.") || !strings.Contains(body, `<span class="risk">Updating 2 to v2.0.0</span>`) {
-		t.Errorf("the answer:\n%.3000s", body)
-	}
-	rec = sendForm(s.Handler(), http.MethodPost, "/fleet/bulk", form, here)
-	if _, _, errMsg := fleetFlash(rec); !strings.Contains(errMsg, "a rollout is running already") {
-		t.Errorf("a second rollout: %q", errMsg)
-	}
-	rec = sendForm(s.Handler(), http.MethodPost, "/fleet/rollout/stop", nil, here)
-	if _, msg, _ := fleetFlash(rec); !strings.Contains(msg, "starts no more machines") {
-		t.Errorf("stop: %q", msg)
-	}
-	rec = sendForm(s.Handler(), http.MethodPost, "/fleet/rollout/stop", nil, here)
-	if _, _, errMsg := fleetFlash(rec); errMsg != "No rollout is running. Nothing changed." {
-		t.Errorf("stop twice: %q", errMsg)
 	}
 }
 
@@ -843,18 +792,19 @@ func TestFleetMachineParity(t *testing.T) {
 	}
 }
 
-// F1 over TEN-546's pages: a machine's name, a group's name and rules, a
-// rollout's reasons, and a rule typed into the bar reach the list, a group's
-// page, a confirm step and an answer as element text only, escaped as
-// html/template escapes it, never in a Datastar expression; each page has no
-// more markup for them than for plain words.
+// F1 over TEN-546's pages and the Update page's Fleet card: a machine's
+// name, a group's name and rules, why an update of machines stopped, and a
+// rule typed into the bar reach the list, a group's page, the Update page, a
+// confirm step and an answer as element text only, escaped as html/template
+// escapes it, never in a Datastar expression; each page has no more markup
+// for them than for plain words.
 func TestFleetBulkPagesShowWordsAsText(t *testing.T) {
 	render := func(evil string) map[string]string {
 		f := fleetFake(4)
 		f.view.Machines[1].Name, f.view.Machines[3].Name = evil, evil
 		f.view.Groups[1].Rules = []ToolRuleRow{{Pattern: evil, Mode: "ask"}}
 		f.view.Groups = append(f.view.Groups, FleetGroup{Name: evil, Members: []string{fleetConfirmed}})
-		// An ended rollout's reason names a machine: the operator's word for it.
+		// Why an update of machines stopped names a machine: the operator's word for it.
 		f.view.Rollout = &FleetRollout{Version: "v2.0.0", Limit: 1, Stopped: "stopped at " + evil, Machines: []FleetRolloutMachine{
 			{ID: fleetConfirmed, Status: "failed"}}}
 		s := fleetServer(f)
@@ -862,10 +812,12 @@ func TestFleetBulkPagesShowWordsAsText(t *testing.T) {
 			return sendForm(s.Handler(), http.MethodPost, "/fleet/bulk", form, here).Body.String()
 		}
 		return map[string]string{
-			"list":   get(t, s, "/fleet").Body.String(),
-			"group":  get(t, s, "/fleet/group/web").Body.String(),
-			"step":   post(url.Values{"action": {"rule"}, "pattern": {evil}, "rule_mode": {"allow"}, "machine": {fleetConfirmed, "m0000000000000003"}}),
-			"answer": post(url.Values{"action": {"apply"}, "confirm": {"yes"}, "machine": {fleetConfirmed, "m0000000000000003"}}),
+			"list":        get(t, s, "/fleet").Body.String(),
+			"group":       get(t, s, "/fleet/group/web").Body.String(),
+			"step":        post(url.Values{"action": {"rule"}, "pattern": {evil}, "rule_mode": {"allow"}, "machine": {fleetConfirmed, "m0000000000000003"}}),
+			"answer":      post(url.Values{"action": {"apply"}, "confirm": {"yes"}, "machine": {fleetConfirmed, "m0000000000000003"}}),
+			"update":      get(t, s, "/update").Body.String(),
+			"update step": sendForm(s.Handler(), http.MethodPost, "/update/fleet", url.Values{"machine": {fleetConfirmed, "m0000000000000003"}}, here).Body.String(),
 		}
 	}
 	clean := render("linux")
@@ -873,10 +825,12 @@ func TestFleetBulkPagesShowWordsAsText(t *testing.T) {
 		pages := render(evil)
 		esc, shown := htmlText(evil), htmlText(visibleText(evil))
 		for page, want := range map[string][]string{
-			"list":   {`">` + esc + `</a><div class="dim nm">` + fleetConfirmed, `<a class="linkbtn nm" href="/fleet/group/`, `">` + shown + `</a> <span class="dim">1 machine, 0 rules</span>`, `<div class="dim">Last rollout stopped at ` + esc + `</div>`, esc + ` restarts on the latest release.`},
-			"group":  {`<span class="nm">` + shown + `</span> <span class="risk">asks you first</span>`, `<input type="hidden" name="pattern" value="`},
-			"step":   {"The rule " + htmlText(visibleText(evil)) + " is added on 1 machine", "<li>" + esc + "</li>", "<li>" + esc + `: <span class="dim">has no approval settings`},
-			"answer": {"Done on 1 of 2.", esc + `: <span class="dim">has no approval settings that can be read</span>`},
+			"list":        {`">` + esc + `</a><div class="dim nm">` + fleetConfirmed, `<a class="linkbtn nm" href="/fleet/group/`, `">` + shown + `</a> <span class="dim">1 machine, 0 rules</span>`},
+			"group":       {`<span class="nm">` + shown + `</span> <span class="risk">asks you first</span>`, `<input type="hidden" name="pattern" value="`},
+			"step":        {"The rule " + htmlText(visibleText(evil)) + " is added on 1 machine", "<li>" + esc + "</li>", "<li>" + esc + `: <span class="dim">has no approval settings`},
+			"answer":      {"Done on 1 of 2.", esc + `: <span class="dim">has no approval settings that can be read</span>`},
+			"update":      {`">` + esc + `</a></td>`, `">` + esc + `</a> <span class="dim">Offline</span></td>`, `"> ` + shown + ` (1)</label>`, `<div class="dim">Last update stopped at ` + esc + `</div>`},
+			"update step": {"Update 1 machine to the latest release", "<li>" + esc + "</li>", "<li>" + esc + `: <span class="dim">is offline: nothing is queued</span></li>`},
 		} {
 			for _, w := range want {
 				if !strings.Contains(pages[page], w) {

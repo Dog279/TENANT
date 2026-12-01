@@ -352,10 +352,6 @@ type FleetMachine struct {
 	// Update is the machine's last update from this Tenant, this process's or
 	// one saved by the process that held the fleet before it; nil with none.
 	Update *FleetUpdate
-	// OwnIs is how the release this Tenant runs stands to the version the
-	// machine reports: "newer", "same", "older", or "" when that is not known
-	// (this Tenant runs no release, or the two cannot be ordered).
-	OwnIs string
 	// Groups are the names of the groups it is in, in name order.
 	Groups []string
 }
@@ -397,21 +393,6 @@ func (u FleetUpdate) Status() string {
 		return "ERROR " + strconv.Itoa(u.Code)
 	}
 	return "ERROR"
-}
-
-// Button is what the list's button for the machine does: "Update" where this
-// Tenant's release is newer than what the machine runs (or the two are not
-// known to compare), "Downgrade" where it is older, and "" where there is
-// nothing to send or nowhere to send it: the machine runs that release
-// already, is not a confirmed machine with a link, or is being updated.
-func (m FleetMachine) Button() string {
-	switch {
-	case m.State != "confirmed" || !m.Online || m.OwnIs == "same" || m.Update != nil && m.Update.Running:
-		return ""
-	case m.OwnIs == "older":
-		return "Downgrade"
-	}
-	return "Update"
 }
 
 // FleetStart is the approval settings a pending machine starts with.
@@ -547,7 +528,6 @@ func (s *Server) SetFleet(c FleetControl) { s.fleet = c }
 // unconditionally; handlers nil-guard on s.fleet.
 func (s *Server) mountFleetSSR(mux *http.ServeMux) {
 	mux.HandleFunc("GET /fleet", s.handleFleetPage)
-	mux.HandleFunc("GET /fleet/live", s.handleFleetLive) // the Updates table, which the list polls
 	mux.HandleFunc("GET /fleet/{id}", s.handleFleetMachinePage)
 	mux.HandleFunc("GET /api/fleet", s.handleFleetAPI)
 	// Confirming has no second click: typing the machine's six digits is the
@@ -633,32 +613,6 @@ type fleetPageData struct {
 	DefaultsProblem, GroupsProblem string
 	Step                           *fleetBulkStep  // the confirm step of a change to many machines, in place of the page
 	Result                         *fleetBulkReply // what a change to many machines did, per machine
-}
-
-// Queued: the machine waits its turn in the rollout that runs.
-func (d fleetPageData) Queued(id string) bool {
-	ro := d.View.Rollout
-	return ro != nil && ro.Running && slices.ContainsFunc(ro.Machines, func(m FleetRolloutMachine) bool { return m.ID == id && m.Status == "waiting" })
-}
-
-// Live: this is the list, whose Updates table is polled (not a machine's or a
-// group's own page). LiveURL is where, with the list's group filter.
-func (d fleetPageData) Live() bool { return d.Configured && d.One == nil && d.Group == nil }
-
-func (d fleetPageData) LiveURL() string {
-	if d.Filter == "" {
-		return "/fleet/live"
-	}
-	return "/fleet/live?group=" + url.QueryEscape(d.Filter)
-}
-
-// AtOnce is what the Updates card's "At once" box starts on: what the last
-// rollout used, or 1.
-func (d fleetPageData) AtOnce() int {
-	if ro := d.View.Rollout; ro != nil && ro.Limit > 0 {
-		return ro.Limit
-	}
-	return 1
 }
 
 // fleetData reads the page's state; id picks one machine's page.
@@ -1192,44 +1146,12 @@ func (s *Server) handleFleetUpdate(w http.ResponseWriter, r *http.Request) {
 		s.fleetDone(w, r, "", "", fleetGone)
 		return
 	}
-	back := m.ID // the answer is the page the form is on: the machine's, or the list (list=yes)
-	if r.FormValue("list") == "yes" {
-		back = ""
-	}
 	err := s.fleet.Update(m.ID, strings.TrimSpace(r.FormValue("version")), strings.TrimSpace(r.FormValue("arch")), r.FormValue("build"), r.FormValue("allow_older") == "yes")
 	if err != nil {
-		s.fleetDone(w, r, back, "", s.flashFor(r.Context(), "fleet update", err, "Couldn't start updating that machine. Nothing was sent."))
+		s.fleetDone(w, r, m.ID, "", s.flashFor(r.Context(), "fleet update", err, "Couldn't start updating that machine. Nothing was sent."))
 		return
 	}
-	s.fleetDone(w, r, back, "Updating "+m.Name+".", "")
-}
-
-// handleFleetLive is GET /fleet/live (?group=): the Updates card's table,
-// drawn again. The list asks for it every two seconds (fleet.html's content
-// wrapper), so an update shows its step and its bar as it goes, and a
-// machine's version changes when it is back. It answers nothing when there is
-// no table to draw.
-//
-// ponytail: the whole view is read for each answer, as for the page; give the
-// control a read of the updates alone if a large fleet makes that matter.
-func (s *Server) handleFleetLive(w http.ResponseWriter, r *http.Request) {
-	if s.fleet == nil {
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
-	d := fleetPageData{View: s.fleet.View(), Filter: strings.TrimSpace(r.FormValue("group"))}
-	d.Shown, d.NoGroup = fleetShown(d.View, d.Filter)
-	if d.View.Err != nil || !d.View.Here || len(d.Shown) == 0 {
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
-	html, err := part(s.tmpl.fleet, "fl-upd-live", d)
-	if err != nil {
-		RenderFailed.Log(r.Context(), "page", "fl-upd-live", "err", err)
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
-	_ = writeDatastarPatch(w, html)
+	s.fleetDone(w, r, m.ID, "Updating "+m.Name+".", "")
 }
 
 // maxRecoveryIdentity bounds the body of POST /fleet/recover: an identity

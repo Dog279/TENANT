@@ -1,7 +1,7 @@
 package main
 
-// fleet_dashrollout_test.go: the dashboard's rollout (TEN-546, 2.6) through
-// dashFleet, over this process's real fleetRollout with a fake of its
+// fleet_dashrollout_test.go: the dashboard's rollout (TEN-546, 2.6), which
+// its Update page starts and stops, through dashFleet, over this process's real fleetRollout with a fake of its
 // per-machine seam (fakeUpdates, fleetrollout_test.go): no machine is really
 // updated and no release is fetched. The machines are a fleetLab's, enrolled
 // and confirmed; the page is the real dashboard over real HTTP.
@@ -68,7 +68,7 @@ func TestFleetDashRolloutRefusals(t *testing.T) {
 		t.Fatal("a refused rollout left a state")
 	}
 	// Through the page: the version's refusal is the flash, nothing started.
-	if ans := d.post("/fleet/bulk", "action", "update", "version", "v2", "machine", a.id); !strings.Contains(ans.errMsg, "is not a version") || len(fu.started()) != 0 {
+	if ans := d.post("/update/fleet", "version", "v2", "machine", a.id); !strings.Contains(ans.errMsg, "is not a version") || len(fu.started()) != 0 {
 		t.Errorf("a bad version from the page: msg %q err %q, started %q", ans.msg, ans.errMsg, fu.started())
 	}
 	if ctl.StopRollout() {
@@ -101,15 +101,15 @@ func TestFleetDashRolloutRunsAndShows(t *testing.T) {
 		v.Machines[1].Status != fleetRollSkipped || v.Machines[2].Status != "rolled_back" {
 		t.Fatalf("the view: %+v", v)
 	}
-	if page := d.page("/fleet"); !strings.Contains(page, `<div class="dim">Last rollout stopped at web2</div>`) || strings.Contains(page, `action="/fleet/rollout/stop"`) {
+	if page := d.page("/update"); !strings.Contains(page, `<div class="dim">Last update stopped at web2</div>`) || strings.Contains(page, `action="/update/fleet/stop"`) {
 		t.Error("the page does not say where the rollout stopped, or still offers Stop")
 	}
 
 	// The page's own Update: a signed-in browser, its step taken.
 	fu2 := newFakeUpdates(t, fleetRolloutLimit, map[string]fakeRun{a.id: {end: fleetUpdDone, hold: true}, b.id: {end: fleetUpdDone}})
 	fleetRolloutOf(t).updates = fu2
-	if ans := d.post("/fleet/bulk", "action", "update", "version", "v2.1.0", "at_once", "2", "machine", b.id, "machine", a.id); ans.code != 200 || !strings.Contains(ans.body, "The rollout started: 2 machines, 2 at a time.") {
-		t.Fatalf("Update from the page: %d %q", ans.code, ans.errMsg)
+	if ans := d.post("/update/fleet", "version", "v2.1.0", "at_once", "2", "machine", b.id, "machine", a.id); ans.msg != "Updating 2 machines." {
+		t.Fatalf("Update from the page: %d msg %q err %q", ans.code, ans.msg, ans.errMsg)
 	}
 	waitFor(t, func() bool { return len(fu2.started()) == 2 })
 	if got := fu2.started(); got[0] != a.id || got[1] != b.id {
@@ -126,7 +126,7 @@ func TestFleetDashRolloutRunsAndShows(t *testing.T) {
 		t.Errorf("a second rollout while one runs: %v", err)
 	}
 	// Stop from the page: no step.
-	if ans := d.send("POST", "/fleet/rollout/stop", nil, d.browser); !strings.Contains(ans.msg, "starts no more machines") {
+	if ans := d.send("POST", "/update/fleet/stop", nil, d.browser); !strings.Contains(ans.msg, "Stopped.") {
 		t.Errorf("Stop from the page: %d %q %q", ans.code, ans.msg, ans.errMsg)
 	}
 	fu2.release(a.id)
@@ -205,8 +205,8 @@ func TestFleetDashRolloutAfterAMasterRestart(t *testing.T) {
 	if _, ok := fleetRolloutOf(t).State(); ok {
 		t.Error("a rollout came out of a file that does not read")
 	}
-	if page := d.page("/fleet"); strings.Contains(page, "Last rollout") || strings.Contains(page, "Updating ") || !strings.Contains(page, `<div class="card-head">Updates</div>`) {
-		t.Error("the page after a saved file that does not read: a rollout, or no Updates card")
+	if page := d.page("/update"); strings.Contains(page, `<div class="dim">Last update `) || strings.Contains(page, "Updating ") || !strings.Contains(page, `<div class="card-head">Fleet</div>`) {
+		t.Error("the page after a saved file that does not read: a rollout, or no Fleet card")
 	}
 
 	began, saved := time.Now().Add(-10*time.Minute), time.Now().Add(-5*time.Minute)
@@ -227,15 +227,15 @@ func TestFleetDashRolloutAfterAMasterRestart(t *testing.T) {
 	}
 	ctl := newDashFleet(d.l.c, d.l.stg, &d.l.stgMu)
 	away := "has not redialled since " + fleetTime(saved)
-	page := d.page("/fleet")
+	page := d.page("/update")
 	// web1's update was cut short by the restart: the list says so by its
 	// code, and the machine's own page in words.
-	for _, want := range []string{`<div class="dim">Last rollout cut short when this Tenant stopped</div>`, `<span class="act-errtag">ERROR 33</span>`} {
+	for _, want := range []string{`<div class="dim">Last update cut short when this Tenant stopped</div>`, `<span class="act-errtag">ERROR 33</span>`} {
 		if !strings.Contains(page, want) {
-			t.Errorf("the Fleet page after the restart is missing %q", want)
+			t.Errorf("the Update page after the restart is missing %q", want)
 		}
 	}
-	if strings.Contains(page, `action="/fleet/rollout/stop"`) || strings.Contains(page, "this Tenant stopped while the machine was applying") {
+	if strings.Contains(page, `action="/update/fleet/stop"`) || strings.Contains(page, "this Tenant stopped while the machine was applying") {
 		t.Error("a rollout a restart cut short can be stopped, or the list still spells out why an update ended")
 	}
 	if one := d.page("/fleet/" + a.id); !strings.Contains(one, "this Tenant stopped while the machine was applying the update") {
@@ -276,7 +276,7 @@ func TestFleetDashRolloutAfterAMasterRestart(t *testing.T) {
 		return st.Stage == fleetUpdRolledBack
 	})
 	// Rolled back is its own code on the list; why is on the machine's page.
-	if page = d.page("/fleet"); !strings.Contains(page, `<span class="act-errtag">ERROR 30</span>`) || strings.Contains(page, "ERROR 33") {
+	if page = d.page("/update"); !strings.Contains(page, `<span class="act-errtag">ERROR 30</span>`) || strings.Contains(page, "ERROR 33") {
 		t.Error("the list does not show web1 as rolled back once it said so")
 	}
 	if one := d.page("/fleet/" + a.id); !strings.Contains(one, `&#34;the new version did not reach the master within 1m0s&#34;`) || strings.Contains(one, "has not redialled") {

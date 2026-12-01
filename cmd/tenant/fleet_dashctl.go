@@ -33,7 +33,6 @@ import (
 	"tenant/internal/dashboard"
 	"tenant/internal/fleet"
 	"tenant/internal/secrets"
-	"tenant/internal/selfupdate"
 )
 
 type dashFleet struct {
@@ -262,16 +261,6 @@ func dashMachine(m fleet.Machine, link *fleet.MachineStatus) dashboard.FleetMach
 		Certificate: m.Fingerprint, Enrolled: dashTime(m.EnrolledAt), Confirmed: dashTime(m.ConfirmedAt), Revoked: dashTime(m.RevokedAt),
 		OS: fleetQuote(m.Reported.OS), User: fleetQuote(m.Reported.User), Version: fleetQuote(m.Reported.Version),
 		Sandbox: fleetQuote(m.Reported.Sandbox), Ceiling: fleetQuote(m.Reported.Ceiling),
-	}
-	// How the release this Tenant runs stands to the machine's: what the
-	// list's button for it does (Update, Downgrade, or nothing).
-	if own := fleetOwnTag(); own != "" {
-		if c, ok := selfupdate.Compare(selfupdate.VersionOf(own), m.Reported.Version); ok {
-			mv.OwnIs = map[bool]string{true: "newer", false: "older"}[c > 0]
-			if c == 0 {
-				mv.OwnIs = "same"
-			}
-		}
 	}
 	if link == nil {
 		return mv

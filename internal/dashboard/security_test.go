@@ -309,7 +309,7 @@ var reviewedMutations = map[string]confirmGate{
 	"POST /fleet/scheme":       always,
 	"POST /fleet/update":       always, // restarts the machine's Tenant and ends its background commands (TEN-533)
 	"POST /fleet/recover":      always, // reads a machine's memory with the fleet's recovery identity (TEN-533)
-	// Fleet defaults, groups, many machines, the rollout (TEN-546): a
+	// Fleet defaults, groups, many machines (TEN-546): a
 	// signed-in browser only, in the handler (fleetChange). The defaults
 	// move no machine, but Allow, From this Tenant and an allow rule there
 	// ask first, as on one machine. A group's changes move no machine;
@@ -326,12 +326,15 @@ var reviewedMutations = map[string]confirmGate{
 	"POST /fleet/groups/rules/remove":   noStep,
 	"POST /fleet/groups/apply":          ownStep,
 	"POST /fleet/bulk":                  ownStep,
-	"POST /fleet/rollout/stop":          noStep, // friction on go, never on stop
-	// Tenant's own update (the Update page). Checking asks the release
-	// source and installs nothing. Starting replaces the binary and starts
-	// Tenant again; a downgrade's step carries its warning (update.go).
-	"POST /update/check": noStep,
-	"POST /update/start": always,
+	// The Update page. Checking asks the release source and installs
+	// nothing. Starting replaces the binary and starts Tenant again; a
+	// downgrade's step carries its warning. Updating machines draws its own
+	// step, a page naming them, and takes a signed-in browser only
+	// (update.go, fleetChange).
+	"POST /update/check":      noStep,
+	"POST /update/start":      always,
+	"POST /update/fleet":      ownStep,
+	"POST /update/fleet/stop": noStep, // friction on go, never on stop
 	// Sign-in.
 	"POST /auth/login":  noStep,
 	"POST /auth/logout": noStep,

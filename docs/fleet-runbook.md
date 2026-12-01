@@ -484,8 +484,9 @@ The Fleet page does all of this with the same operations and the same records, w
   shown, which the master works out from the group you narrowed to, never from what the browser
   sent), then set a category, add or remove a rule, apply the fleet's rules, or copy again. The
   answer says "Done on 5 of 7." and names each machine that was not changed, with the reason.
-- **Updates** is a card of its own: update every machine shown, or one machine from its row,
-  and watch each one's status as it goes (section 5a).
+- **Updating machines** is on the dashboard's **Update** page, with this Tenant's own
+  update: tick machines or groups, or update all, and watch each one's status as it goes
+  (section 5a). A machine's own page updates that one machine.
 - **A machine's page** uses the same controls and words as this Tenant's own Approvals & safety
   and Tools pages, and lists the groups the machine is in.
 
@@ -729,28 +730,29 @@ update, and an update in the middle.
 
 ### A rollout: many machines, a few at a time (TEN-546)
 
-On the dashboard's Fleet page, the **Updates** card has a **Version** box (empty is the
-release this Tenant runs, which the box shows in grey), **At once** (how many machines update
-at the same time, 1 to 8; it starts on what the last rollout used) and **Update all**, which
-updates every machine shown: narrow the list to a group first to update only that group. A
-row's own button updates that one machine to the release this Tenant runs: **Update**, or
-**Downgrade** where the machine runs something newer, greyed out where it runs that release
-already or cannot be reached.
+On the dashboard's **Update** page, under this Tenant's own update, the **Fleet** card lists
+the fleet's machines with a box each. It has a **Version** box (empty is the release this
+Tenant runs, which the box shows in grey), **At once** (how many machines update at the same
+time, 1 to 8; it starts on what the last rollout used), **Update selected** for the machines
+ticked, and **Update all** for every machine. A group's box ticks its members, and the box in
+the table's heading ticks every machine. A machine that cannot be sent an update now (not
+confirmed, offline, being updated or waiting its turn) has a greyed box. While a rollout runs
+both buttons are greyed.
 
-**Update all** first says how many machines it will update and names them, with those it
-leaves out and why (pending, revoked, offline: nothing is queued). After the second button the
-running Tenant that holds the fleet starts that many machines, in the list's order, and starts
-the next each time one ends:
+Both buttons first say how many machines will be updated and name them, with those left out
+and why (pending, revoked, offline: nothing is queued). After the second button the running
+Tenant that holds the fleet starts that many machines, in the list's order, and starts the
+next each time one ends:
 
 - a machine that ends **done** is updated; one that already runs the version asked for counts
   as done, and nothing is sent to it;
 - a machine that is **refused** (offline, not confirmed, or the version asked for is older
-  than the one it runs: an older version goes to one machine at a time, from its row or its own
-  page) is skipped, and the rollout goes on;
+  than the one it runs: an older version goes to one machine at a time, from its own page) is
+  skipped, and the rollout goes on;
 - the first machine that **rolls back or fails stops the rollout**: no further machine is
   started, those already updating finish, and the rest show as not started.
 
-The Updates card shows the rollout as it goes, without a reload: a machine that waits its turn
+The Fleet card shows the rollout as it goes, without a reload: a machine that waits its turn
 says **Queued**, one being updated shows a bar and the step it is on, and one that has ended
 says **Done** and the version or **ERROR** and a code (below). **Stop**
 starts no more machines; those updating finish. So does the fleet port going down, or another
@@ -762,14 +764,14 @@ one machine after the other, going on past a failure.
 
 The Tenant that holds the fleet writes the rollout and each machine's last update to
 `<data>/fleet-updates.json` at every step. A Tenant that starts on that data folder and takes
-the fleet reads it back, so the Fleet page still shows the last rollout and each machine's last
-update after a restart. A file that does not read (cut off by a power loss, edited by hand) is
+the fleet reads it back, so the Update page still shows the last rollout and each machine's
+last update after a restart. A file that does not read (cut off by a power loss, edited by hand) is
 logged as `system/2110` and treated as no record: the master starts all the same, and the next
 update writes a new file.
 
 **A rollout that was running is not taken up again.** It is closed where it stood, the
 operator's feed says so (`fleet: the rollout started … was cut short when this Tenant stopped
-…`), and the Fleet page shows each machine as it was:
+…`), and the Update page shows each machine as it was:
 
 - **done**, skipped, rolled back or failed: as recorded before the restart;
 - **interrupted**: its update was under way. What became of it is filled in from the machine's
@@ -782,7 +784,7 @@ does not go on by itself because that would update machines on the word of a pro
 gone, to a "latest" that may have moved since.
 
 **Wait before the new rollout.** Give the machines shown as ERROR 33 a few minutes to link
-again and say how their update went (the Updates card shows it), and start the new rollout
+again and say how their update went (the Update page shows it), and start the new rollout
 then. A machine has one record, its last update, and an update sent to it replaces that
 record. Sent while the interrupted one is still unsettled, the new update takes its place, and
 how the interrupted one went may never be recorded: if the new rollout sends another version, a
@@ -837,11 +839,11 @@ other's rollout as cut short, and the two then overwrite each other's record. Do
 updates from two Tenants on one data folder: start a rollout or an update from one Tenant, and
 let that one keep the fleet until every machine has said how it went.
 
-### Where to look: the Updates card (TEN-552)
+### Where to look: the Update page's Fleet card (TEN-552)
 
-The Fleet page's **Updates** card has a row for each machine shown: the version it reports, the
-status of the last update this Tenant sent it, and its button. The table is drawn again every
-two seconds, so nothing needs a reload.
+The **Update** page's **Fleet** card has a row for each machine: its box, the version it
+reports, and the status of the last update this Tenant sent it. The card is drawn again every
+two seconds, so nothing needs a reload, and a box you ticked stays ticked.
 
 While an update runs, the status is a bar and the step it is on:
 
@@ -994,8 +996,8 @@ online as soon as a link is made; there is no command to bring it back.
 | `fleet: <name> is offline: offline since …` | no link. Nothing was sent, nothing is queued. A dead link is noticed within a minute (two missed 30 s pings). |
 | `fleet: OUTCOME UNKNOWN … call <id>` | the link dropped mid-call. The call was not sent again. When the machine is back: `fleet_process {"host":…,"action":"result","id":"<id>"}`. The machine keeps the last 32 results (2 MiB at most) for ten minutes; a pause or a restart of its child drops them. The id of a call is also in the machine's audit log. |
 | `tenant serve (process N) holds the fleet, on …` | this process does not hold the links; work from that one. |
-| Fleet page: ERROR 31, and on the machine's page "has not redialled since …" | the machine took an update, never said how it went, and has no link now. It may be restarting, rolled back and unable to reach the master, or off. Look at it: `tenant child status` on the machine shows its last update. Its word is recorded here when it links again. |
-| Fleet page: "Last rollout cut short when this Tenant stopped" | the master restarted during a rollout. Nothing more was sent. Give the machines that show ERROR 33 a few minutes to link again and say how their update went, then start a new rollout for the ones that did not get the version (section 5a, "The master restarts"). |
+| Update page: ERROR 31, and on the machine's page "has not redialled since …" | the machine took an update, never said how it went, and has no link now. It may be restarting, rolled back and unable to reach the master, or off. Look at it: `tenant child status` on the machine shows its last update. Its word is recorded here when it links again. |
+| Update page: "Last update cut short when this Tenant stopped" | the master restarted during a rollout. Nothing more was sent. Give the machines that show ERROR 33 a few minutes to link again and say how their update went, then start a new rollout for the ones that did not get the version (section 5a, "The master restarts"). |
 | `child status`: "the master rejected this machine" | its certificate is not pinned on the master (revoked, or the master was rebuilt), or the master cannot read `fleet.json` just now. The child keeps trying, slowly. |
 | `child status`: "it is revoked" | the master revoked it. The child has stopped (exit 0) and will not connect with this key again: uninstall and enroll anew, or `tenant child rehome` with a code from the master it should trust now. |
 | memory "needs recovery key" (`fleet show`, `/fleet`, the Fleet page, doctor) | the machine's copies, or this master's own snapshot, were made under another fleet key. Nothing is overwritten. `tenant fleet recover <name>` with that fleet's recovery identity (section 5b). |

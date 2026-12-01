@@ -215,7 +215,7 @@ func (w serverErrors) Write(p []byte) (int, error) {
 // (every page, every 20s) is left out: it would bury the requests that matter.
 func (s *Server) observe(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/ui/status" || r.URL.Path == "/fleet/live" {
+		if r.URL.Path == "/ui/status" || r.URL.Path == "/update/live" {
 			h.ServeHTTP(w, r)
 			return
 		}
