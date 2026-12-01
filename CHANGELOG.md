@@ -5,6 +5,8 @@ Releases page.
 
 ## Unreleased
 
+## 0.3.0 (2026-12-01)
+
 - **Fleet and peer connections now use the CNSA 2.0 algorithms, and nothing else.** Every
   connection between a master and its machines, and every peer connection over TLS, is TLS 1.3
   with `TLS_AES_256_GCM_SHA384`, an ML-KEM-1024 key exchange and ML-DSA-87 certificates, pinned
@@ -31,11 +33,13 @@ Releases page.
 - **A full `fleet.json` always has room for a revoke.** A new machine or code is refused 64 KiB
   short of the file's 4 MiB limit, so a change to a machine that is already there (a revoke, a
   pause) never fails for want of room.
-- **Changed: prereleases are tagged `alpha`, `beta` and `rc`, and 0.3.0 gets no final release.**
-  An alpha is new work that may be broken; a beta has been through an update round on real
-  machines; an rc is a release candidate, meant to ship as it is. The 0.3.0 candidates were
-  tagged before they had earned that name, so their work ships as 0.4.0, starting with
-  `v0.4.0-alpha.1`.
+- **Changed: prereleases are tagged `alpha`, `beta` and `rc`.** An alpha is new work that may
+  be broken; a beta has been through an update round on real machines; an rc is a release
+  candidate, meant to ship as it is. The 0.3.0 candidates (`v0.3.0-rc.1` to `v0.3.0-rc.5`) were
+  tagged before they had earned that name, so the prereleases after them were the alphas
+  `v0.4.0-alpha.1` to `v0.4.0-alpha.4`. 0.3.0 is the same code as `v0.4.0-alpha.4`; a computer
+  on one of those alphas is ahead of this release by its version number and stays on the
+  alphas.
 - **Changed: an update with no version follows what runs, and never goes backwards.**
   - `tenant update` on a prerelease takes the newest version among the releases at least as
     finished as the one that runs: on a release candidate, candidates and releases; on a beta,
