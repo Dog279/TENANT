@@ -306,11 +306,15 @@ func init() {
 	harnessFakes = append(harnessFakes, func(s *Server, mode fakeMode) {
 		f := fleetFake(13)
 		// A rollout under way, so its card is swept with the page.
-		f.view.Rollout = &FleetRollout{Version: "v2.0.0", Limit: 2, Started: "2026-11-24 10:00", Running: true, Machines: []FleetRolloutMachine{
-			{ID: fleetConfirmed, Name: longName(1), Status: "running", Stage: "sending"},
-			{ID: "m0000000000000002", Name: longName(2), Status: "skipped", Reason: "is offline (offline since 2026-11-24 09:00). Nothing is queued: run the update again once it is back"},
-			{ID: "m0000000000000006", Name: longName(6), Status: "waiting"},
+		f.view.Rollout = &FleetRollout{Version: "v2.0.0", Limit: 2, Running: true, Machines: []FleetRolloutMachine{
+			{ID: fleetConfirmed, Status: "running"},
+			{ID: "m0000000000000002", Status: "skipped"},
+			{ID: "m0000000000000006", Status: "waiting"},
 		}}
+		// And an update in each state the Updates card draws: under way, done, not done.
+		f.view.Machines[1].Update = &FleetUpdate{To: "2.0.0", Stage: "sending", Running: true, Step: "Sending", Percent: 45}
+		f.view.Machines[3].Update = &FleetUpdate{To: "2.0.0", Stage: "done"}
+		f.view.Machines[4].Update = &FleetUpdate{To: "2.0.0", Stage: "failed", Code: 21}
 		if mode == failing { // fleet.json can't be read, nor the defaults or the groups
 			f.view.Machines, f.view.Err = nil, errors.New(rawStoreClosed)
 			f.view.Defaults, f.view.DefaultsErr = nil, errors.New(rawStoreClosed)
@@ -1021,8 +1025,7 @@ func TestFleetStates(t *testing.T) {
 	list := page(s, "/fleet")
 	for _, want := range []string{
 		"tenant serve (process 4242) holds the fleet, on 0.0.0.0:9777 since 2026-11-18 09:00:00",
-		"Only the process that holds the fleet knows which machines are online.",
-		`<tr><th>Machine</th><th>State</th><th>Last call</th><th>System*</th><th>Runs as*</th><th>Version*</th><th>Memory</th><th>Approval settings</th></tr>`,
+		`<tr><th>Machine</th><th>State</th><th>Last call</th><th>System</th><th>Runs as</th><th>Version</th><th>Memory</th><th>Approval settings</th></tr>`,
 		`<a class="linkbtn" href="/fleet/` + fleetConfirmed + `">` + longName(1) + `</a><div class="dim nm">` + fleetConfirmed + `</div>`,
 		`<span class="tag-new">waiting for you</span>`, `<span class="on-tag">online</span>`, `<span class="risk">offline</span>`, `<span class="act-errtag">revoked</span>`,
 		`<td>online since 2026-11-18 10:02</td>`, `<td><span class="dim">known to the process that holds the fleet</span></td>`,
@@ -1030,7 +1033,6 @@ func TestFleetStates(t *testing.T) {
 		`<td>unknown</td>`,
 		`<td>none until you confirm it</td>`, `<td>0 ask first, 8 allowed, 0 blocked, 12 rules <span class="dim">· differs from a fresh copy</span></td>`,
 		`<td>none that can be read: every request to it is refused</td>`,
-		"* Reported by the machine: its own words, in quotes. This Tenant has not checked them.",
 		`<span class="nm">os_run(systemctl status *)</span> <span class="tag">runs without asking</span>`,
 	} {
 		if !strings.Contains(list, want) {
@@ -1052,7 +1054,7 @@ func TestFleetStates(t *testing.T) {
 	// with, and where to confirm it; no form takes the digits.
 	away := page(s, "/fleet/"+fleetPending)
 	for _, want := range []string{
-		"Reported by the machine", "its own words, in quotes. This Tenant has not checked them.",
+		`<div class="card-head">Reported by the machine</div>`,
 		"what this Tenant allows without asking, this machine will too",
 		`<strong>Run commands</strong>: Ask first <span class="dim">(this master: allow)</span>`,
 		`Rule <span class="nm">os_run(systemctl status *)</span> <span class="tag">runs without asking</span> <span class="dim">fleet rule</span>`,
@@ -1127,7 +1129,7 @@ func TestFleetStates(t *testing.T) {
 	f.view.NoFresh = false
 	f.mu.Unlock()
 	// A revoked one: only its record is left to delete.
-	if body := page(s, "/fleet/m0000000000000004"); !strings.Contains(body, "This machine is revoked: it can no longer connect.") || !strings.Contains(body, "Yes, delete its record") ||
+	if body := page(s, "/fleet/m0000000000000004"); !strings.Contains(body, "This machine is revoked.") || !strings.Contains(body, "Yes, delete its record") ||
 		strings.Contains(body, `action="/fleet/rename"`) || strings.Contains(body, `action="/fleet/permission"`) || strings.Contains(body, `value="keep"`) {
 		t.Errorf("a revoked machine:\n%s", body)
 	}
@@ -1533,7 +1535,7 @@ func TestFleetUpdateStartsAndShows(t *testing.T) {
 		t.Errorf("the API's update: %+v", u)
 	}
 	// An offline machine's page offers no Update; a pending one has no card.
-	if page := get(t, s, "/fleet/m0000000000000002").Body.String(); strings.Contains(page, `action="/fleet/update"`) || !strings.Contains(page, "nothing is queued") {
+	if page := get(t, s, "/fleet/m0000000000000002").Body.String(); strings.Contains(page, `action="/fleet/update"`) || !strings.Contains(page, "This machine is offline.") {
 		t.Error("the offline machine's page offers an update, or does not say why it does not")
 	}
 	if page := get(t, s, "/fleet/"+fleetPending).Body.String(); strings.Contains(page, `action="/fleet/update"`) {

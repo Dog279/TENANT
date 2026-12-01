@@ -298,68 +298,25 @@ type FleetGroup struct {
 // it: a link must not be able to aim at another route (F1).
 func (g FleetGroup) Href() string { return "/fleet/group/" + url.PathEscape(g.Name) }
 
-// FleetRollout is a rollout as far as it has got. Times are as the page shows
-// them ("" for none). Stopped is "" while it runs on its own and when it
-// ended on its own, else why it stopped ("stopped by the operator", "stopped
-// at <name>", "cut short when this Tenant stopped"). The process that holds
-// the fleet saves it, and a Tenant started later shows it as it stood.
+// FleetRollout is the current or last rollout: an update of many machines, a
+// few at a time. Stopped is "" while it runs on its own and when it ended on
+// its own, else why it stopped ("stopped by the operator", "stopped at
+// <name>", "cut short when this Tenant stopped"). The process that holds the
+// fleet saves it, and a Tenant started later shows it as it stood.
 type FleetRollout struct {
-	Version           string // what it aims at; "" is the latest release
-	Limit             int    // how many at once
-	Started, Finished string
-	Running           bool
-	Stopped           string
-	Machines          []FleetRolloutMachine // in the order they were given
+	Version  string // what it aims at; "" is the latest release
+	Limit    int    // how many at once
+	Running  bool
+	Stopped  string
+	Machines []FleetRolloutMachine // in the order they were given
 }
 
 // FleetRolloutMachine is one machine of a rollout. Status is waiting,
 // running, done, skipped, rolled_back, failed, not_started or interrupted (its
-// update was under way when the Tenant that ran the rollout stopped); Stage is
-// its update's stage while it runs, and for an interrupted or a failed one
-// what its update has come to since, where the machine said so later; Reason
-// says why it ended as it did (it may hold what the machine said, quoted by
-// the control).
+// update was under way when the Tenant that ran the rollout stopped). How a
+// machine's update went is its own record's to say (FleetMachine.Update).
 type FleetRolloutMachine struct {
-	ID, Name, Status, Stage, Reason string
-}
-
-// Href is the machine's own page.
-func (m FleetRolloutMachine) Href() string { return "/fleet/" + url.PathEscape(m.ID) }
-
-// Words is the machine's status as the rollout card says it.
-func (m FleetRolloutMachine) Words() string {
-	switch m.Status {
-	case "running":
-		if m.Stage != "" {
-			return "running: " + strings.ReplaceAll(m.Stage, "_", " ")
-		}
-		return "running"
-	case "not_started":
-		return "not started"
-	case "interrupted", "failed":
-		switch m.Stage {
-		case "done", "rolled_back":
-			return m.Status + ", then " + strings.ReplaceAll(m.Stage, "_", " ")
-		}
-	}
-	return strings.ReplaceAll(m.Status, "_", " ")
-}
-
-// Pill is the class of the machine's status pill.
-func (m FleetRolloutMachine) Pill() string {
-	status := m.Status
-	if (status == "interrupted" || status == "failed") && (m.Stage == "done" || m.Stage == "rolled_back") {
-		status = m.Stage
-	}
-	switch status {
-	case "done":
-		return "on-tag"
-	case "rolled_back", "failed":
-		return "act-errtag"
-	case "running", "waiting", "interrupted":
-		return "risk"
-	}
-	return "tag"
+	ID, Status string
 }
 
 // FleetMachine is one machine, render-ready. OS, User, Version, Sandbox and
@@ -395,6 +352,10 @@ type FleetMachine struct {
 	// Update is the machine's last update from this Tenant, this process's or
 	// one saved by the process that held the fleet before it; nil with none.
 	Update *FleetUpdate
+	// OwnIs is how the release this Tenant runs stands to the version the
+	// machine reports: "newer", "same", "older", or "" when that is not known
+	// (this Tenant runs no release, or the two cannot be ordered).
+	OwnIs string
 	// Groups are the names of the groups it is in, in name order.
 	Groups []string
 }
@@ -412,30 +373,45 @@ type FleetUpdate struct {
 	// Away is since when the machine has not redialled: it took the update,
 	// never said how it went and has no link now. "" otherwise.
 	Away string
+	// Code is why it did not go through, 0 otherwise: the number the list
+	// shows in place of the sentence (docs/fleet-runbook.md, "Update status
+	// codes"). Step and Percent are where a running one is, for its bar.
+	Code    int
+	Step    string
+	Percent int
 }
 
-// Words is the stage as the page says it.
+// Words is the stage as the machine's own page says it.
 func (u FleetUpdate) Words() string {
 	return strings.ReplaceAll(u.Stage, "_", " ")
 }
 
-// Pill is the class of the stage's pill.
-func (u FleetUpdate) Pill() string {
+// Status is how an update that has ended went, as the list says it: "Done"
+// and the version, or "ERROR" and the code. The machine's own page has the
+// sentences.
+func (u FleetUpdate) Status() string {
 	switch {
 	case u.Stage == "done":
-		return "on-tag"
-	case u.Running:
-		return "risk"
+		return strings.TrimSpace("Done " + u.To)
+	case u.Code != 0:
+		return "ERROR " + strconv.Itoa(u.Code)
 	}
-	return "act-errtag"
+	return "ERROR"
 }
 
-// Last is the last thing said of the update: how it ended, and why.
-func (u FleetUpdate) Last() string {
-	if len(u.Lines) == 0 {
+// Button is what the list's button for the machine does: "Update" where this
+// Tenant's release is newer than what the machine runs (or the two are not
+// known to compare), "Downgrade" where it is older, and "" where there is
+// nothing to send or nowhere to send it: the machine runs that release
+// already, is not a confirmed machine with a link, or is being updated.
+func (m FleetMachine) Button() string {
+	switch {
+	case m.State != "confirmed" || !m.Online || m.OwnIs == "same" || m.Update != nil && m.Update.Running:
 		return ""
+	case m.OwnIs == "older":
+		return "Downgrade"
 	}
-	return u.Lines[len(u.Lines)-1]
+	return "Update"
 }
 
 // FleetStart is the approval settings a pending machine starts with.
@@ -571,6 +547,7 @@ func (s *Server) SetFleet(c FleetControl) { s.fleet = c }
 // unconditionally; handlers nil-guard on s.fleet.
 func (s *Server) mountFleetSSR(mux *http.ServeMux) {
 	mux.HandleFunc("GET /fleet", s.handleFleetPage)
+	mux.HandleFunc("GET /fleet/live", s.handleFleetLive) // the Updates table, which the list polls
 	mux.HandleFunc("GET /fleet/{id}", s.handleFleetMachinePage)
 	mux.HandleFunc("GET /api/fleet", s.handleFleetAPI)
 	// Confirming has no second click: typing the machine's six digits is the
@@ -656,6 +633,32 @@ type fleetPageData struct {
 	DefaultsProblem, GroupsProblem string
 	Step                           *fleetBulkStep  // the confirm step of a change to many machines, in place of the page
 	Result                         *fleetBulkReply // what a change to many machines did, per machine
+}
+
+// Queued: the machine waits its turn in the rollout that runs.
+func (d fleetPageData) Queued(id string) bool {
+	ro := d.View.Rollout
+	return ro != nil && ro.Running && slices.ContainsFunc(ro.Machines, func(m FleetRolloutMachine) bool { return m.ID == id && m.Status == "waiting" })
+}
+
+// Live: this is the list, whose Updates table is polled (not a machine's or a
+// group's own page). LiveURL is where, with the list's group filter.
+func (d fleetPageData) Live() bool { return d.Configured && d.One == nil && d.Group == nil }
+
+func (d fleetPageData) LiveURL() string {
+	if d.Filter == "" {
+		return "/fleet/live"
+	}
+	return "/fleet/live?group=" + url.QueryEscape(d.Filter)
+}
+
+// AtOnce is what the Updates card's "At once" box starts on: what the last
+// rollout used, or 1.
+func (d fleetPageData) AtOnce() int {
+	if ro := d.View.Rollout; ro != nil && ro.Limit > 0 {
+		return ro.Limit
+	}
+	return 1
 }
 
 // fleetData reads the page's state; id picks one machine's page.
@@ -1189,12 +1192,44 @@ func (s *Server) handleFleetUpdate(w http.ResponseWriter, r *http.Request) {
 		s.fleetDone(w, r, "", "", fleetGone)
 		return
 	}
+	back := m.ID // the answer is the page the form is on: the machine's, or the list (list=yes)
+	if r.FormValue("list") == "yes" {
+		back = ""
+	}
 	err := s.fleet.Update(m.ID, strings.TrimSpace(r.FormValue("version")), strings.TrimSpace(r.FormValue("arch")), r.FormValue("build"), r.FormValue("allow_older") == "yes")
 	if err != nil {
-		s.fleetDone(w, r, m.ID, "", s.flashFor(r.Context(), "fleet update", err, "Couldn't start updating that machine. Nothing was sent."))
+		s.fleetDone(w, r, back, "", s.flashFor(r.Context(), "fleet update", err, "Couldn't start updating that machine. Nothing was sent."))
 		return
 	}
-	s.fleetDone(w, r, m.ID, "Updating "+m.Name+": this page shows how far it has got when you reload it.", "")
+	s.fleetDone(w, r, back, "Updating "+m.Name+".", "")
+}
+
+// handleFleetLive is GET /fleet/live (?group=): the Updates card's table,
+// drawn again. The list asks for it every two seconds (fleet.html's content
+// wrapper), so an update shows its step and its bar as it goes, and a
+// machine's version changes when it is back. It answers nothing when there is
+// no table to draw.
+//
+// ponytail: the whole view is read for each answer, as for the page; give the
+// control a read of the updates alone if a large fleet makes that matter.
+func (s *Server) handleFleetLive(w http.ResponseWriter, r *http.Request) {
+	if s.fleet == nil {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	d := fleetPageData{View: s.fleet.View(), Filter: strings.TrimSpace(r.FormValue("group"))}
+	d.Shown, d.NoGroup = fleetShown(d.View, d.Filter)
+	if d.View.Err != nil || !d.View.Here || len(d.Shown) == 0 {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	html, err := part(s.tmpl.fleet, "fl-upd-live", d)
+	if err != nil {
+		RenderFailed.Log(r.Context(), "page", "fl-upd-live", "err", err)
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	_ = writeDatastarPatch(w, html)
 }
 
 // maxRecoveryIdentity bounds the body of POST /fleet/recover: an identity
@@ -1297,6 +1332,10 @@ type restFleetUpdate struct {
 	// Away: the machine took the update, never said how it went and has not
 	// redialled since this time.
 	Away string `json:"not_redialled_since,omitempty"`
+	// Code is why it did not go through (docs/fleet-runbook.md, "Update
+	// status codes"); absent for one that runs, is done, or is from before
+	// there were codes.
+	Code int `json:"code,omitempty"`
 }
 
 type restFleetReported struct {
@@ -1333,7 +1372,7 @@ func (s *Server) handleFleetAPI(w http.ResponseWriter, r *http.Request) {
 			Memory:   m.Memory, MemoryDetail: m.MemoryDetail, ToolRules: ruleMap(m.Rules),
 		}
 		if u := m.Update; u != nil {
-			rm.Update = &restFleetUpdate{From: u.From, To: u.To, Stage: u.Stage, Running: u.Running, Lines: u.Lines, Started: u.Started, Finished: u.Finished, Away: u.Away}
+			rm.Update = &restFleetUpdate{From: u.From, To: u.To, Stage: u.Stage, Running: u.Running, Lines: u.Lines, Started: u.Started, Finished: u.Finished, Away: u.Away, Code: u.Code}
 		}
 		if rm.Memory == FleetMemoryUnknown {
 			rm.Memory = "not_available"

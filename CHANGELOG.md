@@ -55,11 +55,29 @@ Releases page.
     machines. A master that runs a development build still sends the latest release.
 
 - **New: an Update page in the dashboard.** The last link of the left pane shows the version
-  that runs, checks what is published, and lists the four stages (Stable, RC, Beta, Alpha) with
-  the newest version each offers. The list starts on the stage that runs, and any other can be
-  picked. Tenant installs the version picked, with the verified download, the backup and the
-  rollback of `tenant update`, and starts again by itself. An older version is asked about a
-  second time. It takes a signed-in browser; the API key starts no update.
+  that runs. **Check for updates** lists the four stages (Stable, RC, Beta, Alpha) with the
+  newest version each offers and a button for each: Update for a newer version, Downgrade for an
+  older one, greyed out for the version that runs. Tenant installs that version, with the
+  verified download, the backup and the rollback of `tenant update`, and starts again by itself.
+  It takes a signed-in browser; the API key starts no update. (In `v0.4.0-alpha.2` the page had
+  a stage list and explanations under every part; both are gone.)
+- **Changed: the Fleet page's updates are a section of their own, with live status.** The
+  **Updates** card has the version box, **At once** (1 to 8 machines at the same time) and
+  **Update all**, and a button for each machine: Update, Downgrade, or greyed out where it runs
+  this Tenant's release already. The table is drawn again every two seconds: a running update
+  shows a bar and the step it is on (Starting, Downloading, Sending, Updating, Establishing
+  connection, Finalizing), a waiting one says Queued, and one that has ended says **Done** and
+  the version or **ERROR** and a code. The codes are listed in the fleet runbook ("Update
+  status codes"), and `GET /api/fleet` gives the code as `code`. The sentences are on the
+  machine's own page, in `tenant fleet show` and in the fleet log, as before.
+  - "Change many machines at once" is now **Command Fleet**, laid out as four rows; it no
+    longer updates machines.
+  - The Rollout card is gone: what it showed is in the Updates card.
+  - The Fleet pages (the list, a machine's page, a group's page, the set-up form) no longer
+    explain themselves: the footnotes, the notes under forms and the subtitles after a card's
+    heading are gone, and an empty list says so in one sentence. What a machine reports about
+    itself is still shown in quotes, without the footnote and its asterisks. Warnings, what a
+    setting does, and what a confirmation will do are unchanged.
 - **New: `tenant update --stage stable|rc|beta|alpha`** takes the newest version of a stage
   other than the one that runs. It installs nothing older by itself.
 - **Changed: where `tenant service` installed nothing, an update now restarts serve.** Serve

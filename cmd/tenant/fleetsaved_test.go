@@ -417,11 +417,11 @@ func TestRolloutAcrossAMasterRestart(t *testing.T) {
 	if _, ok := updates.State(c.id); ok {
 		t.Error("c has an update, and was never sent one")
 	}
-	if row := dashRollout(st, updates).Machines[1]; row.Status != fleetRollInterrupted || row.Stage != fleetUpdFailed || row.Reason != lastLine(ub.Lines) || row.Words() != "interrupted" {
-		t.Errorf("b's row on the page: %+v", row)
+	if row := dashRollout(st).Machines[1]; row.Status != fleetRollInterrupted {
+		t.Errorf("b's row in the rollout: %+v", row)
 	}
-	if v := dashUpdate(ub, &fleet.MachineStatus{}); v.Away == "" {
-		t.Error("b took an update, has not been seen since, and the page does not say so")
+	if v := dashUpdate(ub, &fleet.MachineStatus{}); v.Away == "" || v.Status() != "ERROR 33" {
+		t.Errorf("b took an update and has not been seen since: the page says %q, away %q", v.Status(), v.Away)
 	}
 
 	// b comes back on the new version: its word is recorded, and nothing was
@@ -434,9 +434,8 @@ func TestRolloutAcrossAMasterRestart(t *testing.T) {
 	if ub.Unheard || lastLine(ub.Lines) != "the machine linked again: back on the new version 2.0.0" {
 		t.Errorf("b, heard: %+v", ub)
 	}
-	st, _ = rollout.State()
-	if row := dashRollout(st, updates).Machines[1]; row.Words() != "interrupted, then done" || row.Pill() != "on-tag" {
-		t.Errorf("b's row once it is back: %+v (%s)", row, row.Words())
+	if v := dashUpdate(ub, &fleet.MachineStatus{Online: true}); v.Status() != "Done 2.0.0" || v.Code != 0 {
+		t.Errorf("b once it is back: the page says %q (code %d)", v.Status(), v.Code)
 	}
 	if doc, _, ok := savedDoc(dir); !ok || doc.Machines[b.id].Stage != fleetUpdDone || doc.Rollout == nil || !doc.Rollout.Over() {
 		t.Errorf("the disk after b was heard: %+v", doc.Machines[b.id])
@@ -590,53 +589,6 @@ func TestFleetUpdateAnEarlierTrysWordIsNotThisOnes(t *testing.T) {
 	r.updates.heard(r.mgr, k.id)
 	if st := state(); st.Cut || st.Stage != fleetUpdDone || lastLine(st.Lines) != "the machine linked again: back on the new version 2.0.0" {
 		t.Errorf("a record cut while sending, for a machine that had it all: %+v", st)
-	}
-}
-
-// updateRecords stands in for the updates a rollout's rows are read from.
-type updateRecords map[string]fleetUpdateState
-
-func (u updateRecords) State(id string) (fleetUpdateState, bool) { s, ok := u[id]; return s, ok }
-
-// The rollout card and the Updates card do not disagree: a machine that
-// failed in a rollout by saying nothing in time, or that a restart
-// interrupted, shows what its update came to once the machine said. An update
-// sent to the machine after the rollout is not that rollout's.
-func TestDashRolloutShowsWhatBecameOfAnUpdate(t *testing.T) {
-	began := time.Now().Add(-time.Hour)
-	ended := began.Add(10 * time.Minute)
-	ro := fleetRolloutState{Started: began, Finished: ended, Limit: 1, Stopped: "stopped at web1", Machines: []fleetRolloutMachine{
-		{ID: "quiet", Name: "web1", Status: fleetUpdFailed, Reason: "the machine has not said within 7m0s"},
-		{ID: "broke", Name: "web2", Status: fleetUpdFailed, Reason: "the machine went offline during the transfer"},
-		{ID: "cut", Name: "web3", Status: fleetRollInterrupted, Reason: "its update was under way when this Tenant stopped"},
-		{ID: "since", Name: "web4", Status: fleetUpdFailed, Reason: "the machine has not said within 7m0s"},
-		{ID: "back", Name: "web5", Status: fleetUpdRolledBack, Reason: "rolled back"},
-		{ID: "none", Name: "web6", Status: fleetUpdFailed, Reason: "kept"},
-	}}
-	in := began.Add(time.Minute)
-	rows := dashRollout(ro, updateRecords{
-		"quiet": {Stage: fleetUpdDone, Started: in, Lines: []string{"sent", "the machine linked again: back on the new version 2.0.0"}},
-		"broke": {Stage: fleetUpdFailed, Started: in, Lines: []string{"another line"}},
-		"cut":   {Stage: fleetUpdRolledBack, Started: in, Lines: []string{`the machine linked again: rolled back to "1.0.0": "why"`}},
-		"since": {Stage: fleetUpdDone, Started: ended.Add(time.Minute), Lines: []string{"back on the new version 2.0.0"}}, // sent again, after the rollout
-		"back":  {Stage: fleetUpdDone, Started: ended.Add(time.Minute), Lines: []string{"back on the new version 2.0.0"}},
-	}).Machines
-	for i, want := range []struct{ words, pill, reason string }{
-		{"failed, then done", "on-tag", "the machine linked again: back on the new version 2.0.0"},
-		{"failed", "act-errtag", "the machine went offline during the transfer"},
-		{"interrupted, then rolled back", "act-errtag", `the machine linked again: rolled back to "1.0.0": "why"`},
-		{"failed", "act-errtag", "the machine has not said within 7m0s"},
-		{"rolled back", "act-errtag", "rolled back"},
-		{"failed", "act-errtag", "kept"},
-	} {
-		if got := rows[i]; got.Words() != want.words || got.Pill() != want.pill || got.Reason != want.reason {
-			t.Errorf("%s: %q (%s) %q, want %q (%s) %q", got.Name, got.Words(), got.Pill(), got.Reason, want.words, want.pill, want.reason)
-		}
-	}
-	// While a rollout runs it has no end yet: a failed machine's later word shows.
-	ro.Finished = time.Time{}
-	if got := dashRollout(ro, updateRecords{"quiet": {Stage: fleetUpdDone, Started: in, Lines: []string{"done since"}}}).Machines[0]; got.Words() != "failed, then done" || got.Reason != "done since" {
-		t.Errorf("in a running rollout: %q %q", got.Words(), got.Reason)
 	}
 }
 

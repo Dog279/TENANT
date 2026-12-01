@@ -1,4 +1,7 @@
 {{define "content"}}
+{{/* The list's Updates table is drawn again every two seconds. The poll sits
+     here, outside fleet-body, on an element no answer ever patches. */}}
+{{if .Live}}<div data-on-interval__duration.2s="document.getElementById('fl-upd-live') && @get('{{.LiveURL}}')"></div>{{end}}
 {{template "fleet-body" .}}
 {{end}}
 
@@ -7,14 +10,14 @@
      place (formDone); every form posts to a fixed URL with the machine's id
      in a field (F1), and revoking is a plain post: it can take the page's
      own machine away. What a machine says about itself arrives escaped and in
-     quotes (the control does it) and is shown in element content only, under
-     words that say whose it is: class fl-said. */}}
+     quotes (the control does it) and is shown in element content only:
+     class fl-said. */}}
 {{define "fleet-body"}}<div id="fleet-body">
 {{template "ui-flash" .}}
 {{if not .Configured}}
 {{template "ui-off" "The fleet isn't available on this Tenant."}}
 {{else if not .View.Master}}
-<div class="empty">This Tenant has no fleet yet. A fleet is the other computers your agent can work on from here: each runs a small Tenant service that connects to this one, and every approval is decided here.</div>
+<div class="empty">This Tenant has no fleet yet.</div>
 <div class="card">
   <div class="card-head">Set up the fleet</div>
   <form method="POST" action="/fleet/init" data-on:submit__prevent__throttle.1s="@post('/fleet/init', {contentType:'form', retryMaxCount:0})">
@@ -22,8 +25,6 @@
     <div class="mt"><label class="dim">Machines dial, in this order <input type="text" name="addresses" class="cinput wide" maxlength="2048" value="{{.View.Dial}}" placeholder="host:port, host:port" aria-label="The addresses a new machine dials to reach this Tenant, separated by commas"></label></div>
     <div class="mt"><button type="submit" class="btn sm">Make this Tenant a fleet master</button></div>
   </form>
-  <div class="dim mt">This makes the fleet's certificate and key and opens the fleet port on this computer. No machine joins by that alone: each needs a one-time code from this page, and its six digits typed on the computer running Tenant (or, once remote confirmation is switched on there, in a signed-in browser elsewhere with the sign-in key again). List an address every machine can reach.</div>
-  <div class="dim mt">The recovery key is not made here. Its identity is shown once and typed back in a terminal on the computer running Tenant: run <code>tenant fleet init</code> there, or the terminal app's own fleet init command. Until then the fleet works and no machine's memory is kept.</div>
 </div>
 {{else if .Step}}
 {{template "fleet-step" .Step}}
@@ -80,7 +81,6 @@
 <div class="card">
   <div class="card-head">Who holds the fleet</div>
   <div>{{.View.Holder}}</div>
-  {{if not .View.Here}}<div class="dim">Only the process that holds the fleet knows which machines are online. A change made on this page still reaches it within a few seconds.</div>{{end}}
 </div>
 <div class="banner err" role="alert">{{.Problem}}</div>
 {{else}}
@@ -93,7 +93,7 @@
   <div class="card-head">Machines</div>
   {{if .View.Groups}}<div class="fl-groups"><span class="dim">Show:</span> {{if .Filter}}<a class="linkbtn" href="/fleet">All</a>{{else}}<strong>All</strong>{{end}}{{range .View.Groups}} · <a class="linkbtn" href="/fleet?group={{.Name}}">{{visibleText .Name}}</a> <span class="dim">({{len .Members}})</span>{{end}}</div>{{end}}
   {{if .NoGroup}}
-  {{template "ui-empty" "There is no group by that name, so no machine is shown. Choose All, or one of the groups above."}}
+  {{template "ui-empty" "There is no group by that name."}}
   {{else if .Shown}}
   {{/* One form around the table: the row's box names the machine by its id,
        and the bar under the table says what to do with the boxes checked, or
@@ -103,7 +103,7 @@
   {{if .Filter}}<input type="hidden" name="group" value="{{.Filter}}">{{end}}
   <label class="dim"><input type="checkbox" data-on:change="el.form.querySelectorAll('input[name=machine]').forEach(c => { c.checked = el.checked })"> Select every machine shown</label>
   <div class="table-wrap"><table class="ovtable fl-table">
-    <tr><th>Machine</th><th>State</th><th>Last call</th><th>System*</th><th>Runs as*</th><th>Version*</th><th>Memory</th><th>Approval settings</th></tr>
+    <tr><th>Machine</th><th>State</th><th>Last call</th><th>System</th><th>Runs as</th><th>Version</th><th>Memory</th><th>Approval settings</th></tr>
     {{range .Shown}}
     <tr>
       <td class="fl-pick"><input type="checkbox" name="machine" value="{{.ID}}" aria-label="Choose this machine"> <a class="linkbtn" href="{{.Href}}">{{.Name}}</a><div class="dim nm">{{.ID}}</div></td>
@@ -117,13 +117,12 @@
     </tr>
     {{end}}
   </table></div>
-  <div class="dim mt">* Reported by the machine: its own words, in quotes. This Tenant has not checked them.</div>
   {{template "fl-bulk-bar" .}}
   </form>
   {{else if .Filter}}
-  {{template "ui-empty" "This group has no machines yet. Add some on the group's own page."}}
+  {{template "ui-empty" "This group has no machines yet."}}
   {{else}}
-  {{template "ui-empty" "No machines yet. Add one: give it a name, then paste the line this page shows on the new machine."}}
+  {{template "ui-empty" "No machines yet."}}
   {{end}}
 </div>
 {{if and .Shown (not .NoGroup)}}{{template "fl-updates" .}}{{end}}
@@ -132,7 +131,6 @@
 <div class="card">
   <div class="card-head">Who holds the fleet</div>
   <div>{{.View.Holder}}</div>
-  {{if not .View.Here}}<div class="dim">Only the process that holds the fleet knows which machines are online. A change made on this page still reaches it within a few seconds.</div>{{end}}
 </div>
 <div class="card">
   <div class="card-head">Add machine</div>
@@ -140,14 +138,11 @@
     <input type="text" name="name" class="cinput" maxlength="63" placeholder="a name, e.g. web1" aria-label="A name for the new machine" required>
     <button type="submit" class="btn sm">Make a code</button>
   </form>
-  <div class="dim mt">This makes a one-time code and the line to paste on the new machine, in an elevated terminal: the child is a service that runs as root or SYSTEM, from boot. {{if .View.ConfirmDigits}}The code joins nothing by itself: the machine shows six digits and waits here until they are typed on the computer running Tenant{{if .View.RemoteConfirm}}, or in a signed-in browser elsewhere with the sign-in key again (remote confirmation is on){{end}}.{{else}}The code is all the machine needs: it joins as soon as the line is pasted there, and you are told here. Paste it only on that machine.{{end}}</div>
 </div>
 {{template "fl-defaults" .}}
 {{template "fl-groups" .}}
-{{with .View.Rollout}}{{template "fl-rollout" .}}
 </div>
 </div>
-{{end}}
 {{end}}
 {{end}}
 
@@ -158,33 +153,32 @@
      machine; Ask, Deny, Block and removing a Don't ask rule go at once. */}}
 {{define "fl-bulk-bar"}}
 <div class="fl-bulk mt">
-  <div class="card-head">Change many machines at once</div>
-  <div class="cronactions">
-    <label class="dim"><input type="radio" name="all" value="" checked> the machines checked above</label>
-    <label class="dim"><input type="radio" name="all" value="shown"> every machine shown ({{len .Shown}})</label>
+  <div class="card-head">Command Fleet</div>
+  <div class="fl-cmd">
+    <span class="dim">Machines</span>
+    <div class="cronactions">
+      <label><input type="radio" name="all" value="" checked> Checked</label>
+      <label><input type="radio" name="all" value="shown"> All shown ({{len .Shown}})</label>
+    </div>
+    <span class="dim">Fleet rules</span>
+    <div class="cronactions">
+      <button type="submit" name="action" value="apply" class="btn sm">Apply</button>
+      <button type="submit" name="action" value="copy" class="btn sm danger">Copy again</button>
+    </div>
+    <span class="dim">Setting</span>
+    <div class="cronactions">
+      <select name="category" aria-label="A safety setting">{{range .Categories}}<option value="{{.Category}}">{{.Title}}</option>{{end}}</select>
+      <select name="cat_mode" aria-label="Ask, Allow or Deny"><option value="ask">Ask</option><option value="allow">Allow</option><option value="deny">Deny</option></select>
+      <button type="submit" name="action" value="permission" class="btn sm">Set</button>
+    </div>
+    <span class="dim">Rule</span>
+    <div class="cronactions">
+      <input type="text" name="pattern" class="cinput" placeholder="a tool name, or a command rule" aria-label="A rule">
+      <select name="rule_mode" aria-label="Ask first, Don't ask or Block"><option value="ask">Ask first</option><option value="allow">Don't ask</option><option value="deny">Block</option></select>
+      <button type="submit" name="action" value="rule" class="btn sm">Add</button>
+      <button type="submit" name="action" value="unrule" class="btn sm">Remove</button>
+    </div>
   </div>
-  <div class="cronactions mt">
-    <button type="submit" name="action" value="apply" class="btn sm">Apply fleet rules</button>
-    <button type="submit" name="action" value="copy" class="btn sm danger">Copy again</button>
-  </div>
-  <div class="cronactions mt">
-    <select name="category" aria-label="A safety setting">{{range .Categories}}<option value="{{.Category}}">{{.Title}}</option>{{end}}</select>
-    <select name="cat_mode" aria-label="Ask, Allow or Deny"><option value="ask">Ask</option><option value="allow">Allow</option><option value="deny">Deny</option></select>
-    <button type="submit" name="action" value="permission" class="btn sm">Set it</button>
-  </div>
-  <div class="cronactions mt">
-    <input type="text" name="pattern" class="cinput" placeholder="a tool name, or a command rule" aria-label="A rule">
-    <select name="rule_mode" aria-label="Ask first, Don't ask or Block"><option value="ask">Ask first</option><option value="allow">Don't ask</option><option value="deny">Block</option></select>
-    <button type="submit" name="action" value="rule" class="btn sm">Add this rule</button>
-    <button type="submit" name="action" value="unrule" class="btn sm">Remove this rule</button>
-  </div>
-  <div class="cronactions mt">
-    <input type="text" name="version" class="cinput short" maxlength="48" placeholder="{{or $.View.OwnRelease "latest"}}" aria-label="The version to install, or empty for {{if $.View.OwnRelease}}the version this Tenant runs{{else}}the latest release{{end}}">
-    <label class="dim"><input type="checkbox" name="allow_older" value="yes"> allow an older version</label>
-    <label class="dim">at once <input type="number" name="at_once" class="cinput short" min="1" max="8" value="1" aria-label="How many machines update at once"></label>
-    <button type="submit" name="action" value="update" class="btn sm">Update</button>
-  </div>
-  <div class="dim mt">Ask, Deny, a Block or Ask first rule, and removing a Don't ask rule happen at once. Allow, a Don't ask rule, removing any other rule, Apply, Copy again and Update ask first, on a page that names every machine. Each machine's change is recorded on its own.</div>
 </div>
 {{end}}
 
@@ -193,7 +187,7 @@
      From this Tenant (unset); the rules use a machine's rule editor. */}}
 {{define "fl-defaults"}}
 <div class="card">
-  <div class="card-head">The fleet's defaults <span class="dim">· what every newly confirmed machine starts with: a copy of this Tenant's settings, these categories over it, then these rules</span></div>
+  <div class="card-head">The fleet's defaults</div>
   {{if .DefaultsProblem}}
   <div class="banner err" role="alert">{{.DefaultsProblem}}</div>
   {{else if .View.Defaults}}
@@ -207,9 +201,8 @@
   {{else}}
   <div class="dim">The fleet's default safety settings can't be shown on this Tenant. A new machine starts with a copy of this Tenant's own.</div>
   {{end}}
-  <div class="mt"><b>Fleet rules</b> <span class="dim">· laid over that copy, and they win</span></div>
+  <div class="mt"><b>Fleet rules</b></div>
   {{template "rule-editor" .DefaultRules}}
-  <div class="dim mt">Changing these moves no machine that is confirmed already. Apply fleet rules, on a machine's page or for the machines checked above, lays the rules over a machine again.</div>
 </div>
 {{end}}
 
@@ -217,14 +210,14 @@
      visibleText, in element content; in a link it is escaped as a URL. */}}
 {{define "fl-groups"}}
 <div class="card">
-  <div class="card-head">Groups <span class="dim">· named sets of machines. A group's rules are laid over its members when you apply them, after the fleet's rules</span></div>
+  <div class="card-head">Groups</div>
   {{if .GroupsProblem}}
   <div class="banner err" role="alert">{{.GroupsProblem}}</div>
   {{else}}
   {{range .View.Groups}}
   <div class="ghead"><a class="linkbtn nm" href="{{.Href}}">{{visibleText .Name}}</a> <span class="dim">{{.Counts}}</span></div>
   {{else}}
-  {{template "ui-empty" "No groups yet. Make one below, then add machines and rules to it on its page."}}
+  {{template "ui-empty" "No groups yet."}}
   {{end}}
   <form method="POST" action="/fleet/groups/create" class="cronactions mt" data-on:submit__prevent__throttle.1s="@post('/fleet/groups/create', {contentType:'form', retryMaxCount:0})">
     <input type="text" name="name" class="cinput" maxlength="63" placeholder="a name, e.g. web-servers" aria-label="A name for the new group" required>
@@ -234,57 +227,63 @@
 </div>
 {{end}}
 
-{{/* fl-rollout is the current or last rollout. A reason is the update's own
-     line, which quotes what the machine said: element content only. */}}
-{{define "fl-rollout"}}
-<div class="card">
-  <div class="card-head">Rollout <span class="dim">· to {{or .Version "the latest release"}}, {{.Limit}} at a time</span></div>
-  <div>{{if .Running}}<span class="risk">running</span>{{else}}<span class="tag">ended</span>{{end}} <span class="dim">· started {{.Started}}{{with .Finished}}, ended {{.}}{{end}}</span></div>
-  {{with .Stopped}}<div class="banner warn mt">The rollout was {{.}}.</div>{{end}}
-  {{range .Machines}}
-  <div class="ghead"><a class="linkbtn" href="{{.Href}}">{{.Name}}</a> <span class="{{.Pill}}">{{.Words}}</span>{{with .Reason}} <span class="dim">{{.}}</span>{{end}}</div>
-  {{end}}
-  {{if .Running}}
-  <div class="cronactions mt">
-    <form method="POST" action="/fleet/rollout/stop" class="inline" data-on:submit__prevent__throttle.1s="@post('/fleet/rollout/stop', {contentType:'form', retryMaxCount:0})"><button type="submit" class="btn sm">Stop the rollout</button></form>
-    <span class="dim"><a class="linkbtn" href="/fleet">Reload</a> to see how far it has got. Stop starts no more machines; those updating now finish.</span>
-  </div>
-  {{end}}
-  <div class="dim mt">The last rollout is kept until the next one starts, across a restart of Tenant. One that a restart cut short is not taken up again. Before a new one, give its interrupted machines a few minutes to link again and say how their update went: an update sent to one sooner replaces its record, and how the interrupted one went may then never be recorded. A machine that already runs the version is sent nothing.</div>
-</div>
-{{end}}
-
-{{/* fl-updates is the one place that says, for each machine shown, which
-     version it reports, the last update this Tenant sent it and how that
-     went: rolled back and why, or that it has not redialled. The record is
-     the process's that holds the fleet. The last line may quote what the
-     machine said: element content only. */}}
+{{/* fl-updates is where machines are updated, and where each one's version
+     and how its last update went are shown. Update all starts a rollout of
+     every machine shown (POST /fleet/bulk, which names them all on a page
+     first); a row's button updates that machine to the release this Tenant
+     runs (POST /fleet/update). fl-upd-live is the part the list draws again
+     every two seconds (GET /fleet/live): a running update shows its step and
+     its bar. A machine's own words are element content only. */}}
 {{define "fl-updates"}}
 <div class="card">
-  <div class="card-head">Updates <span class="dim">· each machine's version, and the last update this Tenant sent it</span></div>
+  <div class="card-head">Updates</div>
   {{if not .View.Here}}
   <div class="dim">The process that holds the fleet keeps the record of updates.</div>
   {{else}}
+  <form method="POST" action="/fleet/bulk" class="cronactions fl-updbar" data-on:submit__prevent__throttle.1s="@post('/fleet/bulk', {contentType:'form', retryMaxCount:0})">
+    <input type="hidden" name="all" value="shown">
+    {{if .Filter}}<input type="hidden" name="group" value="{{.Filter}}">{{end}}
+    <label class="dim">Version <input type="text" name="version" class="cinput short" maxlength="48" placeholder="{{or .View.OwnRelease "latest"}}" aria-label="The version to install, or empty for {{if .View.OwnRelease}}the version this Tenant runs{{else}}the latest release{{end}}"></label>
+    <label class="dim">At once <input type="number" name="at_once" class="cinput short" min="1" max="8" value="{{.AtOnce}}" aria-label="How many machines update at once"></label>
+    <button type="submit" name="action" value="update" class="btn sm">Update all</button>
+  </form>
+  {{template "fl-upd-live" .}}
+  {{end}}
+</div>
+{{end}}
+
+{{define "fl-upd-live"}}<div id="fl-upd-live" class="mt">
+  {{with .View.Rollout}}{{if .Running}}
+  <div class="cronactions">
+    <span class="risk">Updating {{len .Machines}} to {{or .Version "latest"}}</span>
+    <form method="POST" action="/fleet/rollout/stop" class="inline" data-on:submit__prevent__throttle.1s="@post('/fleet/rollout/stop', {contentType:'form', retryMaxCount:0})"><button type="submit" class="btn sm">Stop</button></form>
+  </div>
+  {{else if .Stopped}}<div class="dim">Last rollout {{.Stopped}}</div>
+  {{end}}{{end}}
   <div class="table-wrap"><table class="ovtable fl-facts fl-upd">
-    <tr><th>Machine</th><th>Version*</th><th>Last update</th><th>When</th><th>How it went</th></tr>
+    <tr><th>Machine</th><th>Version</th><th>Status</th><th></th></tr>
     {{range .Shown}}
     <tr>
       <td><a class="linkbtn" href="{{.Href}}">{{.Name}}</a></td>
       <td class="fl-said">{{.Version}}</td>
-      {{with .Update}}
-      <td>to {{or .To "a version not yet known"}}</td>
-      <td>{{or .Finished .Started}}</td>
-      <td><span class="{{.Pill}}">{{.Words}}</span>{{with .Away}} <strong>has not redialled since {{.}}</strong>{{end}}{{with .Last}} <span class="dim">{{.}}</span>{{end}}</td>
-      {{else}}
-      <td class="dim" colspan="3">none sent from this Tenant</td>
-      {{end}}
+      <td>
+        {{- if $.Queued .ID}}<span class="dim">Queued</span>
+        {{- else}}{{with .Update}}
+          {{- if .Running}}<progress class="fl-bar" max="100" value="{{.Percent}}" aria-label="{{.Step}}">{{.Percent}}%</progress><div class="dim">{{.Step}} · {{.Percent}}%</div>
+          {{- else}}<span class="{{if eq .Stage "done"}}on-tag{{else}}act-errtag{{end}}">{{.Status}}</span>
+          {{- end}}
+        {{- end}}{{end -}}
+      </td>
+      <td>
+        {{- if or (not .Button) ($.Queued .ID)}}<button type="button" class="btn sm" disabled>Update</button>
+        {{- else if eq .Button "Update"}}{{template "ui-confirm" (keep (inline (confirmGo "/fleet/update" "Update" (printf "%s restarts on %s. Its background commands end." .Name (or $.View.OwnRelease "the latest release")) "machine" .ID "list" "yes" "group" $.Filter)))}}
+        {{- else}}{{template "ui-confirm" (keep (inline (confirm "/fleet/update" "Downgrade" (printf "%s restarts on %s, an older version. Its background commands end." .Name $.View.OwnRelease) "machine" .ID "list" "yes" "group" $.Filter "allow_older" "yes")))}}
+        {{- end -}}
+      </td>
     </tr>
     {{end}}
   </table></div>
-  <div class="dim mt">* Reported by the machine. A machine that took an update and has not said how it went is recorded when it links again: back on the new version, or rolled back and why.</div>
-  {{end}}
-</div>
-{{end}}
+</div>{{end}}
 
 {{/* fleet-added is the code Add machine made, in the answer to that
      request only (handleFleetAdd): the code is a secret while it lives, so it
@@ -293,7 +292,7 @@
      own text, so the code is never in an attribute or an expression. */}}
 {{define "fleet-added"}}
 <div class="card" role="status">
-  <div class="card-head">Paste one line on {{.Name}} <span class="dim">· in an elevated terminal: it runs as root or SYSTEM, from boot</span></div>
+  <div class="card-head">Paste one line on {{.Name}}, in an elevated terminal</div>
   <p>The code in it works once, until {{.Expires}}. This page shows it this once.</p>
   {{with .Note}}<div class="banner info">{{.}}</div>{{end}}
   {{range .Lines}}
@@ -334,7 +333,7 @@
 <div class="card">
   <div class="row"><div><strong>{{$m.Name}}</strong> <span class="{{$m.Pill}}">{{$m.StateWords}}</span></div></div>
   <table class="ovtable fl-facts">
-    <tr><th>Id</th><td><span class="nm">{{$m.ID}}</span> <span class="dim">given by this Tenant. The name is the one it was enrolled under.</span></td></tr>
+    <tr><th>Id</th><td><span class="nm">{{$m.ID}}</span></td></tr>
     <tr><th>Certificate</th><td class="nm">{{$m.Certificate}}</td></tr>
     {{with $m.Enrolled}}<tr><th>Enrolled</th><td>{{.}}</td></tr>{{end}}
     {{with $m.Confirmed}}<tr><th>Confirmed</th><td>{{.}}</td></tr>{{end}}
@@ -346,7 +345,7 @@
 </div>
 
 <div class="card">
-  <div class="card-head">Reported by the machine <span class="dim">· its own words, in quotes. This Tenant has not checked them.</span></div>
+  <div class="card-head">Reported by the machine</div>
   <table class="ovtable fl-facts">
     <tr><th>System</th><td class="fl-said">{{$m.OS}}</td></tr>
     <tr><th>Runs as</th><td class="fl-said">{{$m.User}}</td></tr>
@@ -385,11 +384,10 @@
 </div>
 {{else if ne $m.State "revoked"}}
 <div class="card">
-  <div class="card-head">What your agent may do on this machine <span class="dim">· the machine's own settings; a change on this Tenant does not move them</span></div>
+  <div class="card-head">What your agent may do on this machine</div>
   {{if not $m.HasScheme}}
   <div class="banner err" role="alert">This machine has no approval settings that can be read, so every request to it is refused. Copy again, below, gives it a fresh copy of this Tenant's.</div>
   {{else}}
-  <div class="dim">With Run commands on Ask, every command on this machine asks, until a rule below lets it run. The controls are the ones the Approvals &amp; safety page has for this computer.</div>
   {{$segs := .MachineSegs}}
   {{range $i, $p := $m.Perms}}
   <div class="perm">
@@ -403,32 +401,32 @@
 
 {{if $m.HasScheme}}
 <div class="card">
-  <div class="card-head">Rules for this machine <span class="dim">· for one tool or one command, whatever the settings above say. Answering a request for this machine with always adds one here.</span></div>
+  <div class="card-head">Rules for this machine</div>
   {{template "rule-editor" .MachineRules}}
 </div>
 {{end}}
 
 <div class="card">
-  <div class="card-head">Groups <span class="dim">· Apply fleet rules lays the fleet's rules over this machine's settings, then the rules of each group it is in, in name order: a later group wins over an earlier one, and any group over a fleet rule</span></div>
+  <div class="card-head">Groups</div>
   {{if .GroupsProblem}}
   <div class="banner err" role="alert">{{.GroupsProblem}}</div>
   {{else}}
   {{range $m.Groups}}<div class="ghead"><a class="linkbtn nm" href="{{$.GroupHref .}}">{{visibleText .}}</a></div>
   {{else}}
-  {{template "ui-empty" "This machine is in no group. A group's own page adds machines to it."}}
+  {{template "ui-empty" "This machine is in no group."}}
   {{end}}
   {{end}}
 </div>
 
 <div class="card">
-  <div class="card-head">Compared with a fresh copy <span class="dim">· what this machine would start with if you confirmed it now</span></div>
+  <div class="card-head">Compared with a fresh copy</div>
   {{if .View.NoFresh}}
   <div class="dim">A fresh copy can't be worked out right now: the fleet's rules can't be read. Until they can, this machine's settings can't be compared or copied again.</div>
   {{else}}
   {{range $m.Drift}}
   <div class="perm"><div class="perm-text"><strong>{{if .Rule}}Rule <span class="nm">{{visibleText .Key}}</span>{{else}}{{.Title}}{{end}}</strong>: {{.Words}}</div></div>
   {{else}}
-  {{if $m.HasScheme}}{{template "ui-empty" "No differences: this machine's approval settings are what a fresh copy would be."}}{{end}}
+  {{if $m.HasScheme}}{{template "ui-empty" "No differences."}}{{end}}
   {{end}}
   {{if or $m.Drift (not $m.HasScheme)}}
   <div class="cronactions mt">
@@ -442,7 +440,7 @@
 
 {{if or (eq $m.State "confirmed") $m.Update}}
 <div class="card">
-  <div class="card-head">Update <span class="dim">· a newer Tenant, fetched and checked here as this Tenant checks its own, and sent over the link: the machine needs no internet</span></div>
+  <div class="card-head">Update</div>
   {{with $m.Update}}
   <div><span class="{{if eq .Stage "done"}}on-tag{{else if .Running}}risk{{else}}act-errtag{{end}}">{{.Words}}</span>{{with .To}} to {{.}}{{end}} <span class="dim">· started {{.Started}}{{with .Finished}}, ended {{.}}{{end}}</span></div>
   {{range .Lines}}<div class="dim">{{.}}</div>{{end}}
@@ -451,7 +449,7 @@
   {{end}}
   {{if ne $m.State "confirmed"}}
   {{else if not $m.Online}}
-  <div class="dim mt">This machine is offline. An update goes only to a machine that is online: nothing is queued.</div>
+  <div class="dim mt">This machine is offline.</div>
   {{else if not (and $m.Update $m.Update.Running)}}
   <form method="POST" action="/fleet/update" class="cronactions mt" data-on:submit__prevent__throttle.1s="@post('/fleet/update', {contentType:'form', retryMaxCount:0})">
     <input type="hidden" name="machine" value="{{$m.ID}}">
@@ -472,13 +470,12 @@
     <input type="text" name="name" class="cinput" maxlength="63" placeholder="a new name" aria-label="A new name for this machine" required>
     <button type="submit" class="btn sm">Rename</button>
   </form>
-  <div class="dim mt">The name is a label. The machine's id, its approval settings and everything else stay with it.</div>
   <div class="cronactions mt">
     {{template "ui-confirm" (confirm "/fleet/revoke" "Revoke, keep its settings" "This machine can no longer connect, and its link closes within a second. Its approval settings stay under its id, for a machine enrolled later to take over." "machine" $m.ID "settings" "keep")}}
     {{template "ui-confirm" (confirm "/fleet/revoke" "Revoke and delete" "This machine can no longer connect, and its record and approval settings are deleted. To use it again it has to be enrolled again." "machine" $m.ID "settings" "delete")}}
   </div>
   {{else}}
-  <div class="dim">This machine is revoked: it can no longer connect.{{if $m.HasScheme}} Its approval settings are kept under its id, for a machine enrolled later to take over.{{end}}</div>
+  <div class="dim">This machine is revoked.</div>
   <div class="cronactions mt">
     {{template "ui-confirm" (confirm "/fleet/revoke" "Delete its record" "Its record and approval settings are deleted, and no machine enrolled later can take over its id." "machine" $m.ID "settings" "delete")}}
   </div>
@@ -497,7 +494,6 @@
 {{with .Result}}{{template "fleet-result" .}}{{end}}
 <div class="card">
   <div class="row"><div><strong class="nm">{{visibleText $g.Name}}</strong> <span class="dim">· group of {{$g.Counts}}</span></div></div>
-  <p class="dim">Changing this group, its machines or its rules, moves no machine. Apply lays the fleet's rules, then the rules of each member's groups in name order, over each member's own settings; until then each keeps what it has.</p>
   <div class="cronactions">
     {{if .Members}}
     <form method="POST" action="/fleet/groups/apply" class="inline" data-on:submit__prevent__throttle.1s="@post('/fleet/groups/apply', {contentType:'form', retryMaxCount:0})"><input type="hidden" name="group" value="{{$g.Name}}"><button type="submit" class="btn sm on">Apply to its {{len .Members}} members</button></form>
@@ -516,7 +512,7 @@
     <form method="POST" action="/fleet/groups/members/remove" class="inline" data-on:submit__prevent__throttle.1s="@post('/fleet/groups/members/remove', {contentType:'form', retryMaxCount:0})"><input type="hidden" name="group" value="{{$g.Name}}"><input type="hidden" name="machine" value="{{.ID}}"><button type="submit" class="btn sm">Take out</button></form>
   </div>
   {{else}}
-  {{template "ui-empty" "No machines in this group yet. Add some below."}}
+  {{template "ui-empty" "No machines in this group yet."}}
   {{end}}
   {{range .Strays}}
   <div class="ghead">
@@ -535,7 +531,7 @@
 </div>
 
 <div class="card">
-  <div class="card-head">Its rules <span class="dim">· laid over each member when you apply them, after the fleet's rules. A group later in name order wins over this one</span></div>
+  <div class="card-head">Its rules</div>
   {{template "rule-editor" .GroupRules}}
 </div>
 {{end}}

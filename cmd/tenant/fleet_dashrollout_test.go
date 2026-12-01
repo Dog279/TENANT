@@ -97,16 +97,12 @@ func TestFleetDashRolloutRunsAndShows(t *testing.T) {
 		t.Errorf("updates started for %s", got)
 	}
 	v := ctl.View().Rollout
-	if v == nil || v.Running || v.Stopped != "stopped at web2" || len(v.Machines) != 3 || v.Machines[0].Name != "web1" || v.Machines[1].Name != gone ||
-		v.Machines[1].Reason != "fleet: unknown machine" || v.Machines[2].Status != "rolled_back" || v.Finished == "" {
+	if v == nil || v.Running || v.Stopped != "stopped at web2" || v.Version != "v2.0.0" || v.Limit != 1 || len(v.Machines) != 3 || v.Machines[0].ID != a.id || v.Machines[1].ID != gone ||
+		v.Machines[1].Status != fleetRollSkipped || v.Machines[2].Status != "rolled_back" {
 		t.Fatalf("the view: %+v", v)
 	}
-	page := d.page("/fleet")
-	for _, want := range []string{`Rollout <span class="dim">· to v2.0.0, 1 at a time</span>`, "The rollout was stopped at web2.",
-		`<a class="linkbtn" href="/fleet/` + a.id + `">web1</a> <span class="on-tag">done</span>`, `<span class="act-errtag">rolled back</span>`} {
-		if !strings.Contains(page, want) {
-			t.Errorf("the page is missing %q", want)
-		}
+	if page := d.page("/fleet"); !strings.Contains(page, `<div class="dim">Last rollout stopped at web2</div>`) || strings.Contains(page, `action="/fleet/rollout/stop"`) {
+		t.Error("the page does not say where the rollout stopped, or still offers Stop")
 	}
 
 	// The page's own Update: a signed-in browser, its step taken.
@@ -123,8 +119,8 @@ func TestFleetDashRolloutRunsAndShows(t *testing.T) {
 	if v == nil || !v.Running || v.Limit != 2 || v.Version != "v2.1.0" || v.Machines[0].ID != a.id {
 		t.Fatalf("the running rollout: %+v", v)
 	}
-	if m := v.Machines[0]; m.Status != fleetRollRunning || m.Stage != fleetUpdFetching {
-		t.Errorf("a running machine and its stage: %+v", m)
+	if m := v.Machines[0]; m.Status != fleetRollRunning {
+		t.Errorf("a running machine: %+v", m)
 	}
 	if err := ctl.StartRollout([]string{a.id}, "", "", false, 1); err == nil || !strings.Contains(err.Error(), "a rollout is running already") {
 		t.Errorf("a second rollout while one runs: %v", err)
@@ -209,7 +205,7 @@ func TestFleetDashRolloutAfterAMasterRestart(t *testing.T) {
 	if _, ok := fleetRolloutOf(t).State(); ok {
 		t.Error("a rollout came out of a file that does not read")
 	}
-	if page := d.page("/fleet"); strings.Contains(page, "Rollout <span") || !strings.Contains(page, `<td class="dim" colspan="3">none sent from this Tenant</td>`) {
+	if page := d.page("/fleet"); strings.Contains(page, "Last rollout") || strings.Contains(page, "Updating ") || !strings.Contains(page, `<div class="card-head">Updates</div>`) {
 		t.Error("the page after a saved file that does not read: a rollout, or no Updates card")
 	}
 
@@ -232,17 +228,18 @@ func TestFleetDashRolloutAfterAMasterRestart(t *testing.T) {
 	ctl := newDashFleet(d.l.c, d.l.stg, &d.l.stgMu)
 	away := "has not redialled since " + fleetTime(saved)
 	page := d.page("/fleet")
-	for _, want := range []string{"The rollout was cut short when this Tenant stopped.",
-		`<a class="linkbtn" href="/fleet/` + a.id + `">web1</a> <span class="risk">interrupted</span> <span class="dim">this Tenant stopped while the machine was applying the update`,
-		`<span class="tag">not started</span> <span class="dim">not started: the rollout was cut short when this Tenant stopped</span>`,
-		`<td>to 9.9.9</td>`, `<span class="act-errtag">failed</span> <strong>` + away + `</strong>`,
-		`<td class="dim" colspan="3">none sent from this Tenant</td>`} {
+	// web1's update was cut short by the restart: the list says so by its
+	// code, and the machine's own page in words.
+	for _, want := range []string{`<div class="dim">Last rollout cut short when this Tenant stopped</div>`, `<span class="act-errtag">ERROR 33</span>`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the Fleet page after the restart is missing %q", want)
 		}
 	}
-	if strings.Contains(page, "Stop the rollout") {
-		t.Error("a rollout a restart cut short can be stopped")
+	if strings.Contains(page, `action="/fleet/rollout/stop"`) || strings.Contains(page, "this Tenant stopped while the machine was applying") {
+		t.Error("a rollout a restart cut short can be stopped, or the list still spells out why an update ended")
+	}
+	if one := d.page("/fleet/" + a.id); !strings.Contains(one, "this Tenant stopped while the machine was applying the update") {
+		t.Error("the machine's own page lost the sentence the list no longer shows")
 	}
 	if one := d.page("/fleet/" + a.id); !strings.Contains(one, "This machine took the update and "+away+".") {
 		t.Errorf("the machine's own page does not say it %s", away)
@@ -275,17 +272,15 @@ func TestFleetDashRolloutAfterAMasterRestart(t *testing.T) {
 	}
 	startChild(t, a.dir)
 	eventually(t, "web1's word on its next link is recorded", func() bool {
-		return ctl.View().Rollout.Machines[0].Stage == fleetUpdRolledBack
+		st, _ := fleetUpdater().State(a.id)
+		return st.Stage == fleetUpdRolledBack
 	})
-	page = d.page("/fleet")
-	for _, want := range []string{`<span class="act-errtag">interrupted, then rolled back</span> <span class="dim">the machine linked again: rolled back to`,
-		`&#34;the new version did not reach the master within 1m0s&#34;`, `<span class="act-errtag">rolled back</span> <span class="dim">the machine linked again`} {
-		if !strings.Contains(page, want) {
-			t.Errorf("the Fleet page once web1 is back is missing %q", want)
-		}
+	// Rolled back is its own code on the list; why is on the machine's page.
+	if page = d.page("/fleet"); !strings.Contains(page, `<span class="act-errtag">ERROR 30</span>`) || strings.Contains(page, "ERROR 33") {
+		t.Error("the list does not show web1 as rolled back once it said so")
 	}
-	if strings.Contains(page, "has not redialled") {
-		t.Error("the page still says web1 has not redialled")
+	if one := d.page("/fleet/" + a.id); !strings.Contains(one, `&#34;the new version did not reach the master within 1m0s&#34;`) || strings.Contains(one, "has not redialled") {
+		t.Error("the machine's own page does not say why it rolled back, or still says it has not redialled")
 	}
 	// The rollout a restart closed does not stand in the way of the next.
 	fleetRolloutOf(t).updates = newFakeUpdates(t, fleetRolloutLimit, map[string]fakeRun{a.id: {end: fleetUpdDone}, b.id: {end: fleetUpdDone}})

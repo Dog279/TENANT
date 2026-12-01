@@ -420,7 +420,7 @@ var fleetHostile = []string{
 	"Reported by the machine (its own words; the master has not checked them):",            // the screen's own heading
 	`<script>alert(1)</script>"><img src=x onerror=alert(1)>`,                              // markup, for a screen that is a page
 	`</td></tr></table><form method="POST" action="/fleet/confirm">&amp;&#34;`,             // close the page's table, start a form
-	"Reported by the machine: its own words, in quotes. This Tenant has not checked them.", // the page's own footnote
+	"Reported by the machine: its own words, in quotes. This Tenant has not checked them.", // what the page's footnote said, while it had one
 }
 
 // What a machine says about itself is shown as its own words, in quotes it

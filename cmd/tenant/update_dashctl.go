@@ -59,20 +59,12 @@ type dashSelfUpdate struct {
 }
 
 func (d *dashSelfUpdate) View() dashboard.UpdateView {
-	v := dashboard.UpdateView{Version: version.Version, Commit: version.Commit, Built: version.BuildTime}
-	if v.Commit == "unknown" {
-		v.Commit = ""
-	}
-	if v.Built == "unknown" {
-		v.Built = ""
-	}
+	v := dashboard.UpdateView{Version: version.Version}
 	switch {
 	case devBuild():
-		v.Refused = "This is a development build, not a release, so it is not updated from this page. At a terminal on this computer, tenant update --force replaces it with a release."
+		v.Refused = "A development build is not updated from here. At a terminal: tenant update --force"
 	case updateRepo() == "":
-		v.Refused = "This build names no repository to take releases from, so it is not updated from this page."
-	default:
-		v.Stage = selfupdate.StageName(selfupdate.Stage(version.Version))
+		v.Refused = "This build names no repository to take releases from."
 	}
 	d.mu.Lock()
 	running, checked, offers := d.running, d.checked, d.offers
@@ -103,7 +95,7 @@ func (d *dashSelfUpdate) View() dashboard.UpdateView {
 	st, marked, _ := selfupdate.ReadState(updateMarker(d.c.dataDir))
 	switch {
 	case marked && time.Since(st.Started) > updateUnderWay():
-		v.Refused = fmt.Sprintf("The update from %s to %s was interrupted at the %s step. At a terminal on this computer, tenant update finishes it or offers to put %s back.", st.From, st.To, st.Step, st.From)
+		v.Refused = fmt.Sprintf("The update from %s to %s was interrupted. At a terminal, tenant update finishes it or puts %s back.", st.From, st.To, st.From)
 	case marked && v.Run == nil: // started at a terminal
 		v.Run = &dashboard.UpdateRun{To: st.To, Started: st.Started.Local().Format(updatePageTime)}
 		fallthrough
@@ -142,13 +134,13 @@ func readUpdateRun(dataDir string) *dashboard.UpdateRun {
 func (d *dashSelfUpdate) Check(ctx context.Context) error {
 	repo := updateRepo()
 	if repo == "" {
-		return dashboard.PlainError("This build names no repository to take releases from. Nothing was checked.")
+		return dashboard.PlainError("This build names no repository to take releases from.")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	offers, err := selfupdate.Offers(ctx, &http.Client{Timeout: 30 * time.Second}, updateAPIBase, repo, os.Getenv("GITHUB_TOKEN"))
 	if err != nil {
-		return dashboard.PlainError("The release source gave no answer (" + err.Error() + "). What the page showed before is unchanged.")
+		return dashboard.PlainError("Couldn't check for updates: " + err.Error())
 	}
 	d.mu.Lock()
 	d.checked, d.offers = time.Now(), offers
@@ -160,7 +152,7 @@ func (d *dashSelfUpdate) Start(tag string) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.running {
-		return dashboard.PlainError("An update is running already. Nothing was started.")
+		return dashboard.PlainError("An update is already running.")
 	}
 	exe, err := selfExe()
 	if err == nil {

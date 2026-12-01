@@ -3,84 +3,46 @@
 {{end}}
 
 {{/* update-body is the region an Update form re-renders in place (formDone).
-     Every form posts through Datastar to its own literal URL. The version the
-     page names for each stage goes back with the form (tag_<stage>), so the
-     update that starts is the one the page showed. */}}
+     Every form posts through Datastar to its own literal URL. A row's form
+     sends back the version the row named (tag), so the update that starts is
+     the one the page showed. */}}
 {{define "update-body"}}<div id="update-body">
 {{template "ui-flash" .}}
 
 {{if not .Configured}}
-{{template "ui-off" "Updates from this page aren't available here. Run tenant update in a terminal on the computer that runs Tenant."}}
-{{else if .Step}}{{with .Step}}
-
-<div class="card" role="group" aria-label="Confirm going back">
-  <div class="card-head">Go back to an older version?</div>
-  <p><strong>Go back from {{.From}} to {{.Tag}}?</strong> {{.Tag}} is the newest {{.Label}} version, and it is older than the {{.From}} that runs.</p>
-  <p>Tenant's data moves forward only. An older version may not be able to read what a newer one wrote: the log book refuses a newer database, and a fleet set up by a newer version can lose its machines. A backup of the config and data is written first, and <span class="nm">tenant backup restore</span> puts it back.</p>
-  <form method="POST" action="/update/start" class="cronactions mt" data-on:submit__prevent__throttle.1s="@post('/update/start', {contentType:'form', retryMaxCount:0})">
-    <input type="hidden" name="stage" value="{{.Stage}}">
-    <input type="hidden" name="tag_{{.Stage}}" value="{{.Tag}}">
-    <input type="hidden" name="confirm" value="yes">
-    <input type="hidden" name="again" value="yes">
-    <button type="submit" class="btn sm danger">Yes, go back to {{.Tag}}</button>
-    <a class="btn sm" href="/update">Cancel</a>
-  </form>
-</div>
-
-{{end}}{{else}}
+{{template "ui-off" "Updates aren't available from this page. Run tenant update in a terminal."}}
+{{else}}
 
 <div class="card">
   <div class="card-head">Version</div>
   <p><strong>Tenant {{.View.Version}}</strong></p>
-  <div class="dim">{{if .View.Stage}}Stage: {{.View.Stage}}{{else}}Not on a release stage{{end}}{{with .View.Commit}} · commit <span class="nm">{{.}}</span>{{end}}{{with .View.Built}} · built {{.}}{{end}}</div>
   {{with .View.Refused}}<div class="banner warn mt">{{.}}</div>{{end}}
-</div>
-
-<div class="card">
-  <div class="card-head">Check for updates</div>
-  <p class="dim">Asks the release source what is published. Nothing is installed by checking.</p>
   <form method="POST" action="/update/check" class="cronactions mt" data-on:submit__prevent__throttle.1s="@post('/update/check', {contentType:'form', retryMaxCount:0})">
     <button type="submit" class="btn sm">Check for updates</button>
-    {{if .View.Checked}}<span class="dim">Last checked {{.View.Checked}}</span>{{else}}<span class="dim">Not checked since Tenant started</span>{{end}}
+    {{with .View.Checked}}<span class="dim">Last checked {{.}}</span>{{end}}
   </form>
   {{if .View.Offers}}
   <table class="mt">
     <thead><tr><th>Stage</th><th>Newest version</th><th></th></tr></thead>
     <tbody>
     {{range .View.Offers}}
-    <tr><td>{{.Label}}</td><td>{{if .Tag}}<span class="nm">{{.Tag}}</span>{{else}}<span class="dim">none</span>{{end}}</td><td class="dim">{{.Words}}</td></tr>
+    <tr><td>{{.Label}}</td><td>{{if .Tag}}<span class="nm">{{.Tag}}</span>{{else}}<span class="dim">none</span>{{end}}</td><td>
+      {{- if or $.Locked (not .Button)}}<button type="button" class="btn sm" disabled>Update</button>
+      {{- else if eq .Button "Update"}}{{template "ui-confirm" (inline (confirmGo "/update/start" "Update" (printf "Tenant restarts on %s." .Tag) "stage" .Stage "tag" .Tag))}}
+      {{- else}}{{template "ui-confirm" (inline (confirm "/update/start" "Downgrade" (printf "Tenant restarts on %s. An older version may not read what a newer one wrote. A backup is made first." .Tag) "stage" .Stage "tag" .Tag))}}
+      {{- end}}</td></tr>
     {{end}}
     </tbody>
   </table>
-  <p class="dim mt">Each stage offers the newest version that is at least as finished as it: Beta offers a release candidate or a release once one is out.</p>
   {{end}}
 </div>
-
-{{if .View.Offers}}
-<div class="card">
-  <div class="card-head">Update</div>
-  {{if .Busy}}
-  <p class="dim">An update is running. Reload this page to see how it goes.</p>
-  {{else if .View.Refused}}
-  <p class="dim">Not available: see above.</p>
-  {{else}}
-  <form method="POST" action="/update/start" class="cronactions mt" data-on:submit__prevent__throttle.1s="@post('/update/start', {contentType:'form', retryMaxCount:0})">
-    <input type="hidden" name="confirm" value="yes">
-    {{range .View.Offers}}<input type="hidden" name="tag_{{.Stage}}" value="{{.Tag}}">{{end}}
-    <label class="dim">Stage <select name="stage" aria-label="The stage to take the newest version of">{{range .View.Offers}}<option value="{{.Stage}}"{{if eq .Stage $.Pick}} selected{{end}}{{if not .Tag}} disabled{{end}}>{{.Label}}{{if .Tag}}: {{.Tag}}{{end}}</option>{{end}}</select></label>
-    <details class="confirm-step go"><summary class="btn sm"><span class="c-open">Update</span><span class="c-cancel">Cancel</span></summary><div class="confirm-box" role="group" aria-label="Update Tenant"><p>Tenant downloads and checks the version picked, backs up its config and data, and starts again on the new version. What Tenant is working on finishes first. This page is away for a minute or so. If the new version does not come up, the old one is put back.</p><button type="submit" class="btn sm">Yes, update</button></div></details>
-  </form>
-  <p class="dim mt">The list starts on the stage that runs. Picking a stage whose newest version is older than what runs asks once more before it goes back.</p>
-  {{end}}
-</div>
-{{end}}
 
 {{with .View.Run}}
 <div class="card">
-  <div class="card-head">{{if .Running}}Updating to {{.To}}{{else}}The last update from this page: {{.To}}{{end}} <span class="dim">· started {{.Started}}</span></div>
-  {{if .Running}}<div><span class="risk">running</span> <span class="dim">· reload to see more</span></div>{{end}}
+  <div class="card-head">{{if .Running}}Updating{{else}}Last update{{end}}</div>
+  <p><span class="nm">{{.To}}</span> <span class="dim">· {{.Started}}</span></p>
   {{if .Lines}}<pre class="mt">{{range .Lines}}{{.}}
-{{end}}</pre>{{else}}<p class="dim">It has printed nothing yet.</p>{{end}}
+{{end}}</pre>{{end}}
 </div>
 {{end}}
 

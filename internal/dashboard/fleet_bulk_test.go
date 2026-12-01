@@ -1,7 +1,6 @@
 package dashboard
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -204,9 +203,9 @@ func (f *fakeFleet) StartRollout(ids []string, version, arch string, allowOlder 
 	case f.view.Rollout != nil && f.view.Rollout.Running:
 		return PlainError("Nothing was sent: a rollout is running already: stop it, or wait for it to end.")
 	}
-	ro := &FleetRollout{Version: version, Limit: limit, Started: "2026-11-24 10:00", Running: true}
+	ro := &FleetRollout{Version: version, Limit: limit, Running: true}
 	for _, id := range ids {
-		ro.Machines = append(ro.Machines, FleetRolloutMachine{ID: id, Name: f.nameOf(id), Status: "waiting"})
+		ro.Machines = append(ro.Machines, FleetRolloutMachine{ID: id, Status: "waiting"})
 	}
 	f.view.Rollout = ro
 	return nil
@@ -549,7 +548,7 @@ func TestFleetBulkRollout(t *testing.T) {
 	if got := f.called(); !slices.Equal(got, []string{"rollout|" + fleetConfirmed + ",m0000000000000002|v2.0.0||true|2"}) {
 		t.Errorf("the control got %q", got)
 	}
-	if body := rec.Body.String(); !strings.Contains(body, "The rollout started: 2 machines, 2 at a time.") || !strings.Contains(body, `<div class="card-head">Rollout <span class="dim">· to v2.0.0, 2 at a time</span></div>`) {
+	if body := rec.Body.String(); !strings.Contains(body, "The rollout started: 2 machines, 2 at a time.") || !strings.Contains(body, `<span class="risk">Updating 2 to v2.0.0</span>`) {
 		t.Errorf("the answer:\n%.3000s", body)
 	}
 	rec = sendForm(s.Handler(), http.MethodPost, "/fleet/bulk", form, here)
@@ -566,148 +565,6 @@ func TestFleetBulkRollout(t *testing.T) {
 	}
 }
 
-// The rollout card in each state: running (with each machine's live stage,
-// and Stop), stopped at a machine that rolled back, ended on its own.
-func TestFleetRolloutCard(t *testing.T) {
-	f := fleetFake(4)
-	f.view.Rollout = &FleetRollout{Limit: 2, Started: "2026-11-24 10:00", Running: true, Machines: []FleetRolloutMachine{
-		{ID: fleetConfirmed, Name: longName(1), Status: "running", Stage: "sending"},
-		{ID: "m0000000000000002", Name: longName(2), Status: "skipped", Reason: `web3 is offline (offline since 2026-11-24 09:00). Nothing is queued`},
-		{ID: "m0000000000000003", Name: longName(3), Status: "waiting"},
-	}}
-	s := fleetServer(f)
-	body := get(t, s, "/fleet").Body.String()
-	for _, want := range []string{
-		`Rollout <span class="dim">· to the latest release, 2 at a time</span>`, `<span class="risk">running</span>`,
-		`<a class="linkbtn" href="/fleet/` + fleetConfirmed + `">` + longName(1) + `</a> <span class="risk">running: sending</span>`,
-		`<span class="tag">skipped</span> <span class="dim">web3 is offline`, `<span class="risk">waiting</span>`,
-		`action="/fleet/rollout/stop"`, "to see how far it has got",
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("a running rollout is missing %q", want)
-		}
-	}
-	f.mu.Lock()
-	ro := f.view.Rollout
-	ro.Running, ro.Finished, ro.Stopped = false, "2026-11-24 10:05", "stopped at "+longName(1)
-	ro.Machines[0].Status, ro.Machines[0].Stage, ro.Machines[0].Reason = "rolled_back", "", `rolled back to "1.2.3": "<b>it exited</b>"`
-	ro.Machines[2].Status, ro.Machines[2].Reason = "not_started", "not started: the rollout was stopped at "+longName(1)
-	f.mu.Unlock()
-	body = get(t, s, "/fleet").Body.String()
-	for _, want := range []string{`<span class="tag">ended</span>`, "ended 2026-11-24 10:05", "The rollout was stopped at " + longName(1) + ".",
-		`<span class="act-errtag">rolled back</span> <span class="dim">rolled back to &#34;1.2.3&#34;: &#34;&lt;b&gt;it exited&lt;/b&gt;&#34;</span>`, `<span class="tag">not started</span>`} {
-		if !strings.Contains(body, want) {
-			t.Errorf("a stopped rollout is missing %q", want)
-		}
-	}
-	if strings.Contains(body, `action="/fleet/rollout/stop"`) {
-		t.Error("an ended rollout offers Stop")
-	}
-	f.mu.Lock()
-	f.view.Rollout = nil
-	f.mu.Unlock()
-	if body := get(t, s, "/fleet").Body.String(); strings.Contains(body, "Rollout <span") {
-		t.Error("no rollout, and the card shows")
-	}
-}
-
-// The Updates card is the one place that says, for each machine shown, the
-// version it reports and how its last update went: done, rolled back and why,
-// or that it took the update and has not redialled (TEN-552). The machine's
-// own page and the API say the last too. What a machine said stays text.
-func TestFleetUpdatesCard(t *testing.T) {
-	f := fleetFake(5)
-	f.view.Machines[1].Update = &FleetUpdate{From: "1.2.3", To: "2.0.0", Stage: "done", Started: "2026-11-26 09:00", Finished: "2026-11-26 09:02",
-		Lines: []string{"fetched tenant_2.0.0_linux_x86_64.tar.gz (40.0 MB)", "back on the new version 2.0.0"}}
-	f.view.Machines[2].Update = &FleetUpdate{To: "2.0.0", Stage: "rolled_back", Started: "2026-11-26 09:03", Finished: "2026-11-26 09:05",
-		Lines: []string{`rolled back to "1.2.3": "<b>it exited</b>"`}}
-	f.view.Machines[3].Update = &FleetUpdate{To: "2.0.0", Stage: "failed", Started: "2026-11-26 09:06", Finished: "2026-11-26 09:07", Away: "2026-11-26 09:08",
-		Lines: []string{"this Tenant stopped while the machine was applying the update"}}
-	f.view.Machines[4].Update = &FleetUpdate{Stage: "fetching", Running: true, Started: "2026-11-26 09:10"}
-	s := fleetServer(f)
-	body := get(t, s, "/fleet").Body.String()
-	for _, want := range []string{
-		`<div class="card-head">Updates <span class="dim">· each machine's version, and the last update this Tenant sent it</span></div>`,
-		`<td>to 2.0.0</td>`, `<td>2026-11-26 09:02</td>`, `<span class="on-tag">done</span> <span class="dim">back on the new version 2.0.0</span>`,
-		`<span class="act-errtag">rolled back</span> <span class="dim">rolled back to &#34;1.2.3&#34;: &#34;&lt;b&gt;it exited&lt;/b&gt;&#34;</span>`,
-		`<span class="act-errtag">failed</span> <strong>has not redialled since 2026-11-26 09:08</strong> <span class="dim">this Tenant stopped while the machine was applying the update</span>`,
-		`<td>to a version not yet known</td>`, `<td>2026-11-26 09:10</td>`, `<span class="risk">fetching</span></td>`,
-		`<td class="dim" colspan="3">none sent from this Tenant</td>`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("the Updates card is missing %q", want)
-		}
-	}
-	if strings.Count(body, "has not redialled since") != 1 || strings.Contains(body, "<b>it exited</b>") {
-		t.Error("a machine that is not away is said to be, or a machine's words reached the page as markup")
-	}
-	// The machine's own page, and the API.
-	if page := get(t, s, "/fleet/m0000000000000003").Body.String(); !strings.Contains(page, `<div class="banner warn mt">This machine took the update and has not redialled since 2026-11-26 09:08.`) {
-		t.Error("the machine's own page does not say it has not redialled")
-	}
-	if page := get(t, s, "/fleet/"+fleetConfirmed).Body.String(); strings.Contains(page, "has not redialled") {
-		t.Error("a machine whose update is done is said not to have redialled")
-	}
-	raw := get(t, s, "/api/fleet").Body.String()
-	var api restFleet
-	if err := json.Unmarshal([]byte(raw), &api); err != nil {
-		t.Fatal(err)
-	}
-	if u := api.Machines[3].Update; u == nil || u.Away != "2026-11-26 09:08" || strings.Count(raw, "not_redialled_since") != 1 {
-		t.Errorf("the API's not_redialled_since: %+v\n%s", u, raw)
-	}
-	// A group that is not one shows no machine, and no card about them; a
-	// process that does not hold the fleet has no record to show.
-	if body := get(t, s, "/fleet?group=nope").Body.String(); strings.Contains(body, `<div class="card-head">Updates `) {
-		t.Error("the Updates card shows for a group that is not one")
-	}
-	f.mu.Lock()
-	f.view.Here = false
-	f.mu.Unlock()
-	if body := get(t, s, "/fleet").Body.String(); !strings.Contains(body, "The process that holds the fleet keeps the record of updates.") || strings.Contains(body, "none sent from this Tenant") {
-		t.Error("a process that does not hold the fleet shows a record of updates, or does not say who has it")
-	}
-}
-
-// A rollout that a restart of Tenant cut short says which machines were being
-// updated, with what became of each since, and offers no Stop.
-func TestFleetRolloutCardAfterARestart(t *testing.T) {
-	f := fleetFake(4)
-	f.view.Rollout = &FleetRollout{Version: "v2.0.0", Limit: 1, Started: "2026-11-26 09:00", Finished: "2026-11-26 09:07", Stopped: "cut short when this Tenant stopped",
-		Machines: []FleetRolloutMachine{
-			{ID: fleetConfirmed, Name: longName(1), Status: "done", Reason: "back on the new version 2.0.0"},
-			{ID: "m0000000000000002", Name: longName(2), Status: "interrupted", Stage: "failed", Reason: "this Tenant stopped while the machine was applying the update"},
-			{ID: "m0000000000000003", Name: longName(3), Status: "interrupted", Stage: "rolled_back", Reason: `the machine linked again: rolled back to "1.2.3": "<i>no</i>"`},
-			{ID: "m0000000000000004", Name: "web5", Status: "interrupted", Stage: "done", Reason: "the machine linked again: back on the new version 2.0.0"},
-			{ID: "m0000000000000005", Name: "web6", Status: "interrupted"},
-			{ID: "m0000000000000006", Name: "web7", Status: "not_started", Reason: "not started: the rollout was cut short when this Tenant stopped"},
-			{ID: "m0000000000000007", Name: "web8", Status: "failed", Stage: "done", Reason: "the machine linked again: back on the new version 2.0.0"},
-			{ID: "m0000000000000008", Name: "web9", Status: "failed", Stage: "rolled_back", Reason: "the machine linked again: rolled back"},
-			{ID: "m0000000000000009", Name: "web10", Status: "failed", Reason: "the machine went offline during the transfer"},
-		}}
-	body := get(t, fleetServer(f), "/fleet").Body.String()
-	for _, want := range []string{
-		`<span class="tag">ended</span> <span class="dim">· started 2026-11-26 09:00, ended 2026-11-26 09:07</span>`, "The rollout was cut short when this Tenant stopped.",
-		`<span class="risk">interrupted</span> <span class="dim">this Tenant stopped while the machine was applying the update</span>`,
-		`<span class="act-errtag">interrupted, then rolled back</span> <span class="dim">the machine linked again: rolled back to &#34;1.2.3&#34;: &#34;&lt;i&gt;no&lt;/i&gt;&#34;</span>`,
-		`<a class="linkbtn" href="/fleet/m0000000000000004">web5</a> <span class="on-tag">interrupted, then done</span>`,
-		`<a class="linkbtn" href="/fleet/m0000000000000005">web6</a> <span class="risk">interrupted</span></div>`,
-		`<span class="tag">not started</span> <span class="dim">not started: the rollout was cut short when this Tenant stopped</span>`,
-		// A machine that failed by saying nothing in time, and said later.
-		`<a class="linkbtn" href="/fleet/m0000000000000007">web8</a> <span class="on-tag">failed, then done</span> <span class="dim">the machine linked again: back on the new version 2.0.0</span>`,
-		`<a class="linkbtn" href="/fleet/m0000000000000008">web9</a> <span class="act-errtag">failed, then rolled back</span>`,
-		`<a class="linkbtn" href="/fleet/m0000000000000009">web10</a> <span class="act-errtag">failed</span> <span class="dim">the machine went offline during the transfer</span>`,
-		"The last rollout is kept until the next one starts, across a restart of Tenant. One that a restart cut short is not taken up again. Before a new one, give its interrupted machines a few minutes to link again and say how their update went",
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("a rollout cut short by a restart is missing %q", want)
-		}
-	}
-	if strings.Contains(body, `action="/fleet/rollout/stop"`) || strings.Contains(body, "kept only until Tenant restarts") {
-		t.Error("a rollout cut short offers Stop, or the page still says a restart forgets it")
-	}
-}
-
 // The group filter shows a group's members only, with the groups as links
 // above the table; a group the fleet doesn't have shows no machine and
 // says so.
@@ -719,17 +576,17 @@ func TestFleetGroupFilter(t *testing.T) {
 			t.Errorf("the list is missing %q", want)
 		}
 	}
-	if n := strings.Count(all, `name="machine" value="`); n != 6 {
+	if n := strings.Count(all, `type="checkbox" name="machine" value="`); n != 6 {
 		t.Errorf("the list has %d boxes, want one per machine", n)
 	}
 	web := get(t, s, "/fleet?group=WEB").Body.String()
-	if n := strings.Count(web, `name="machine" value="`); n != 2 || !strings.Contains(web, `value="`+fleetConfirmed+`"`) || !strings.Contains(web, `<input type="hidden" name="group" value="WEB">`) ||
-		!strings.Contains(web, `<a class="linkbtn" href="/fleet">All</a>`) || !strings.Contains(web, "every machine shown (2)") {
+	if n := strings.Count(web, `type="checkbox" name="machine" value="`); n != 2 || !strings.Contains(web, `value="`+fleetConfirmed+`"`) || !strings.Contains(web, `<input type="hidden" name="group" value="WEB">`) ||
+		!strings.Contains(web, `<a class="linkbtn" href="/fleet">All</a>`) || !strings.Contains(web, "All shown (2)") {
 		t.Errorf("the group web: %d boxes\n%s", n, web)
 	}
 	for _, q := range []string{"nope", "all", fleetConfirmed, "<b>x</b>"} {
 		body := get(t, s, "/fleet?group="+url.QueryEscape(q)).Body.String()
-		if !strings.Contains(body, "There is no group by that name, so no machine is shown.") || strings.Contains(body, `name="machine"`) {
+		if !strings.Contains(body, "There is no group by that name.") || strings.Contains(body, `name="machine"`) {
 			t.Errorf("the group %q: want the empty state", q)
 		}
 	}
@@ -818,7 +675,6 @@ func TestFleetGroups(t *testing.T) {
 	page := get(t, s, "/fleet/group/web").Body.String()
 	for _, want := range []string{
 		`<strong class="nm">web</strong> <span class="dim">· group of 2 machines, 1 rule</span>`,
-		"Changing this group, its machines or its rules, moves no machine.",
 		`<a class="linkbtn" href="/fleet/` + fleetConfirmed + `">` + longName(1) + `</a> <span class="on-tag">online</span>`,
 		`Apply to its 2 members`, "1 member's settings differ from what Apply would give it now.",
 		`<option value="` + fleetPending + `">` + longName(0) + ` (waiting for you)</option>`,
@@ -973,7 +829,6 @@ func TestFleetMachineParity(t *testing.T) {
 		`<input type="hidden" name="machine" value="` + fleetConfirmed + `"><input type="hidden" name="category" value="write"><button type="submit" name="mode" value="deny" class="btn sm">Deny</button>`,
 		"Can create and change files on this machine without asking you.",
 		`<a class="linkbtn nm" href="/fleet/group/web">web</a>`,
-		"Apply fleet rules lays the fleet's rules over this machine's settings, then the rules of each group it is in, in name order",
 		`action="/fleet/rules/add"`,
 	} {
 		if !strings.Contains(one, want) {
@@ -999,8 +854,9 @@ func TestFleetBulkPagesShowWordsAsText(t *testing.T) {
 		f.view.Machines[1].Name, f.view.Machines[3].Name = evil, evil
 		f.view.Groups[1].Rules = []ToolRuleRow{{Pattern: evil, Mode: "ask"}}
 		f.view.Groups = append(f.view.Groups, FleetGroup{Name: evil, Members: []string{fleetConfirmed}})
-		f.view.Rollout = &FleetRollout{Version: "v2.0.0", Limit: 1, Running: true, Stopped: "stopped at " + evil, Machines: []FleetRolloutMachine{
-			{ID: fleetConfirmed, Name: evil, Status: "failed", Reason: evil}}}
+		// An ended rollout's reason names a machine: the operator's word for it.
+		f.view.Rollout = &FleetRollout{Version: "v2.0.0", Limit: 1, Stopped: "stopped at " + evil, Machines: []FleetRolloutMachine{
+			{ID: fleetConfirmed, Status: "failed"}}}
 		s := fleetServer(f)
 		post := func(form url.Values) string {
 			return sendForm(s.Handler(), http.MethodPost, "/fleet/bulk", form, here).Body.String()
@@ -1017,7 +873,7 @@ func TestFleetBulkPagesShowWordsAsText(t *testing.T) {
 		pages := render(evil)
 		esc, shown := htmlText(evil), htmlText(visibleText(evil))
 		for page, want := range map[string][]string{
-			"list":   {`">` + esc + `</a><div class="dim nm">` + fleetConfirmed, `<a class="linkbtn nm" href="/fleet/group/`, `">` + shown + `</a> <span class="dim">1 machine, 0 rules</span>`, `<span class="act-errtag">failed</span> <span class="dim">` + esc + `</span>`, "The rollout was stopped at " + esc + "."},
+			"list":   {`">` + esc + `</a><div class="dim nm">` + fleetConfirmed, `<a class="linkbtn nm" href="/fleet/group/`, `">` + shown + `</a> <span class="dim">1 machine, 0 rules</span>`, `<div class="dim">Last rollout stopped at ` + esc + `</div>`, esc + ` restarts on the latest release.`},
 			"group":  {`<span class="nm">` + shown + `</span> <span class="risk">asks you first</span>`, `<input type="hidden" name="pattern" value="`},
 			"step":   {"The rule " + htmlText(visibleText(evil)) + " is added on 1 machine", "<li>" + esc + "</li>", "<li>" + esc + `: <span class="dim">has no approval settings`},
 			"answer": {"Done on 1 of 2.", esc + `: <span class="dim">has no approval settings that can be read</span>`},

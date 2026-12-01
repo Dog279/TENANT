@@ -456,6 +456,7 @@ details.tool[open] summary{border-bottom:1px solid var(--line2)}
 .comp-steps .done .title{text-decoration:line-through;color:var(--dim)}
 .comp-choices{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0}
 .btn.off{opacity:.6;cursor:default}
+.btn:disabled{opacity:.45;cursor:default;pointer-events:none}
 .comp-form{display:flex;flex-direction:column;gap:8px;margin:4px 0;padding:10px 12px;border:1px solid var(--line);border-radius:10px;max-width:420px}
 .comp-form .field{display:flex;flex-direction:column;gap:4px}
 .comp-form .field .lbl{font-size:10.5px;letter-spacing:.6px;text-transform:uppercase;color:var(--label)}
@@ -490,7 +491,9 @@ details.tool[open] summary{border-bottom:1px solid var(--line2)}
 .fl-table td:not(:first-child),.fl-facts td:not(:first-child){white-space:normal;overflow-wrap:anywhere}
 .fl-table td:first-child{min-width:110px}
 .fl-facts th{width:1%;padding-right:18px}
-.fl-upd th:last-child{width:auto}
+.fl-upd th:nth-child(3){width:auto}
+.fl-upd td:last-child{text-align:right;white-space:nowrap}
+.fl-bar{display:block;width:100%;max-width:220px;height:8px;accent-color:var(--cyan)}
 .fl-said{font-family:ui-monospace,monospace;font-size:12px;color:var(--fg)}
 .fl-paste{flex:1;min-width:0;overflow-wrap:anywhere;user-select:all;font-size:12px}
 /* TEN-546: the list's boxes (the whole name cell opens the machine; its box
@@ -500,6 +503,14 @@ details.tool[open] summary{border-bottom:1px solid var(--line2)}
 .fl-pick input[type=checkbox]{position:relative;z-index:1}
 .fl-groups{margin-bottom:10px}
 .fl-bulk{border-top:1px solid var(--line);padding-top:12px}
+.fl-cmd{display:grid;grid-template-columns:max-content 1fr;gap:10px 16px;align-items:center}
+.fl-cmd select,.fl-cmd .cinput{width:auto;flex:0 1 auto}
+.fl-cmd .cinput[name=pattern]{flex:1 1 200px;min-width:140px}
+.fl-updbar label{display:inline-flex;align-items:center;gap:6px;width:auto;flex:0 0 auto}
+.fl-updbar .cinput{width:auto}
+.fl-updbar input[name=version]{width:150px}
+.fl-updbar input[name=at_once]{width:64px}
+@media (max-width:640px){.fl-cmd{grid-template-columns:1fr;gap:4px 0}.fl-cmd>.cronactions{margin-bottom:8px}}
 .fl-names{margin:6px 0 0 18px;padding:0}
 /* == end TEN-533 == */
 /* == TEN-547 Web Awesome look ==

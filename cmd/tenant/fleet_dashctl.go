@@ -33,6 +33,7 @@ import (
 	"tenant/internal/dashboard"
 	"tenant/internal/fleet"
 	"tenant/internal/secrets"
+	"tenant/internal/selfupdate"
 )
 
 type dashFleet struct {
@@ -113,7 +114,7 @@ func (d dashFleet) View() dashboard.FleetView {
 	// it took the fleet.
 	if ro := fleetRollouter(); ro != nil {
 		if st, ok := ro.State(); ok {
-			v.Rollout = dashRollout(st, ro.updates)
+			v.Rollout = dashRollout(st)
 		}
 	}
 	machines, err := d.ops.store.Machines()
@@ -261,6 +262,16 @@ func dashMachine(m fleet.Machine, link *fleet.MachineStatus) dashboard.FleetMach
 		Certificate: m.Fingerprint, Enrolled: dashTime(m.EnrolledAt), Confirmed: dashTime(m.ConfirmedAt), Revoked: dashTime(m.RevokedAt),
 		OS: fleetQuote(m.Reported.OS), User: fleetQuote(m.Reported.User), Version: fleetQuote(m.Reported.Version),
 		Sandbox: fleetQuote(m.Reported.Sandbox), Ceiling: fleetQuote(m.Reported.Ceiling),
+	}
+	// How the release this Tenant runs stands to the machine's: what the
+	// list's button for it does (Update, Downgrade, or nothing).
+	if own := fleetOwnTag(); own != "" {
+		if c, ok := selfupdate.Compare(selfupdate.VersionOf(own), m.Reported.Version); ok {
+			mv.OwnIs = map[bool]string{true: "newer", false: "older"}[c > 0]
+			if c == 0 {
+				mv.OwnIs = "same"
+			}
+		}
 	}
 	if link == nil {
 		return mv
@@ -437,7 +448,8 @@ func (d dashFleet) Enroll(name, by string) (dashboard.FleetEnrollment, error) {
 // started, since its update was last known of.
 func dashUpdate(st fleetUpdateState, link *fleet.MachineStatus) *dashboard.FleetUpdate {
 	out := &dashboard.FleetUpdate{From: st.From, To: st.To, Stage: st.Stage, Running: !st.Over(), Lines: st.Lines,
-		Started: dashTime(st.Started), Finished: dashTime(st.Finished)}
+		Started: dashTime(st.Started), Finished: dashTime(st.Finished), Code: st.Code}
+	out.Step, out.Percent = st.Progress()
 	if st.Unheard && st.Over() && link != nil && !link.Online {
 		out.Away = dashTime(st.Finished)
 		if !link.Since.IsZero() {
@@ -512,36 +524,13 @@ func (d dashFleet) StopRollout() bool {
 	return ro != nil && ro.Stop()
 }
 
-// dashRollout is the rollout as the page shows it: a running machine with
-// its update's stage (read from the updates the rollout runs), one whose
-// update a restart interrupted with what that update's record says now, one
-// that failed with what the machine said of that update later, each name
-// through fleetName. A reason is the update's own line, which already quotes
-// what the machine said.
-func dashRollout(st fleetRolloutState, upd interface {
-	State(machine string) (fleetUpdateState, bool)
-}) *dashboard.FleetRollout {
-	out := &dashboard.FleetRollout{Version: st.Version, Limit: st.Limit, Started: dashTime(st.Started), Finished: dashTime(st.Finished),
-		Running: !st.Over(), Stopped: st.Stopped}
+// dashRollout is the rollout as the page uses it: whether it runs, what it
+// aims at, and which machines still wait. How each machine's update went is
+// that update's own record (dashUpdate).
+func dashRollout(st fleetRolloutState) *dashboard.FleetRollout {
+	out := &dashboard.FleetRollout{Version: st.Version, Limit: st.Limit, Running: !st.Over(), Stopped: st.Stopped}
 	for _, m := range st.Machines {
-		row := dashboard.FleetRolloutMachine{ID: m.ID, Name: fleetName(m.Name), Status: m.Status, Reason: m.Reason}
-		if upd != nil {
-			// The update is this rollout's, not one sent to the machine since.
-			u, ok := upd.State(m.ID)
-			ok = ok && !u.Started.Before(st.Started) && (st.Finished.IsZero() || !u.Started.After(st.Finished))
-			settled := u.Stage == fleetUpdDone || u.Stage == fleetUpdRolledBack
-			switch {
-			case !ok:
-			case m.Status == fleetRollRunning:
-				row.Stage = u.Stage
-			case m.Status == fleetRollInterrupted, m.Status == fleetUpdFailed && settled:
-				// What became of it since: its update's record, which the
-				// machine's word on a later link completes. A machine that
-				// failed by saying nothing in time may have said since.
-				row.Stage, row.Reason = u.Stage, lastLine(u.Lines)
-			}
-		}
-		out.Machines = append(out.Machines, row)
+		out.Machines = append(out.Machines, dashboard.FleetRolloutMachine{ID: m.ID, Status: m.Status})
 	}
 	return out
 }

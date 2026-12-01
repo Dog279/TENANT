@@ -260,7 +260,7 @@ before the release they lead to (`0.4.0-alpha.1`, `0.4.0-beta.1`, `0.4.0-rc.1`, 
   install is back on releases.
 - To take another stage, pick it: `tenant update --stage beta` takes the newest version that is
   at least a beta (a beta, a candidate or a release, whichever is newest), and `--stage stable`
-  the latest release. The dashboard's Update page does the same from a list (below). Or install
+  the latest release. The dashboard's Update page has a button for each stage (below). Or install
   one version by name: `tenant update --version v0.4.0-beta.1`. The install then follows the
   stage of what it runs.
 - It never goes to an older version. An older one is installed only when it is named with
@@ -270,16 +270,16 @@ before the release they lead to (`0.4.0-alpha.1`, `0.4.0-beta.1`, `0.4.0-rc.1`, 
   command that goes back to it.
 
 **From the dashboard.** The **Update** page, the last link of the left pane, shows the version
-that runs, checks what is published when you press **Check for updates**, and lists the four
-stages with the newest version each offers: Stable, RC, Beta and Alpha. The list starts on the
-stage that runs, and any other can be picked. **Update** runs this same `tenant update` for the
-version the page shows, so the download is verified, the backup is written and a version that
-does not come up is put back; then serve starts again by itself, however it was started (see the
-next paragraph), and the page is away for a minute or so.
+that runs. **Check for updates** lists the four stages (Stable, RC, Beta, Alpha) with the newest
+version each offers and one button per stage: **Update** for a newer version, **Downgrade** for
+an older one, greyed out for the version that runs. The button runs this same `tenant update`
+for that version, so the download is verified, the backup is written and a version that does not
+come up is put back; then serve starts again by itself, however it was started (see the next
+paragraph), and the page is away for a minute or so.
 
 - It takes a browser signed in to the dashboard. The API key starts no update.
-- A version older than the one that runs is asked about a second time, on a page that says what
-  going back can cost (schemas move forward only, below).
+- **Downgrade** warns before it goes back: an older version may not read what a newer one wrote
+  (schemas move forward only, below).
 - What the update printed is on the page afterwards, from `<data>/update-run.log`.
 - An update that needs an answer at a terminal (a process protection the new version cannot
   apply, below) changes nothing and says so in those lines.

@@ -73,6 +73,34 @@ const (
 	fleetUpdRefused    = "refused"
 )
 
+// The codes an update that did not go through is filed under. The Fleet page
+// shows the code ("ERROR 21") in place of the sentence; the machine's own page,
+// `tenant fleet show` and the fleet log keep the sentence. They are listed in
+// docs/fleet-runbook.md, "Update status codes", and a code keeps its meaning:
+// a new cause gets a new number.
+const (
+	updErrNoSource   = 10 // this Tenant names no repository to take releases from
+	updErrLookup     = 11 // the release could not be looked up
+	updErrFetch      = 12 // the release could not be fetched and verified on this Tenant
+	updErrArch       = 13 // the machine does not say which processor it has
+	updErrOlder      = 14 // the version is older than the machine's, and that was not allowed
+	updErrBuild      = 15 // the build handed over is not one for this machine, or cannot be read
+	updErrOffline    = 20 // the machine went offline during the transfer
+	updErrRefused    = 21 // the machine refused the update
+	updErrTransfer   = 22 // the transfer stopped for another reason
+	updErrRolledBack = 30 // the new version did not come up, and the machine rolled back
+	updErrNoWord     = 31 // the machine has not said how the update went
+	updErrVersion    = 32 // the machine says the update is done, and reports another version
+	updErrStopped    = 33 // this Tenant stopped while the update was under way
+)
+
+// Where a running update is within its stage, for the page's bar.
+const (
+	updStepDownloading = "downloading" // fetching: the release is being fetched here
+	updStepConnecting  = "connecting"  // applying: the machine has left its link to start the new version
+	updStepFinalizing  = "finalizing"  // applying: the new version reached this Tenant in its trial run
+)
+
 // fleetUpdateOpts is what the operator asked for.
 type fleetUpdateOpts struct {
 	version    string // vX.Y.Z; "" is what aimed makes of it
@@ -136,6 +164,40 @@ type fleetUpdateState struct {
 	Unheard  bool      `json:"unheard,omitempty"`
 	Cut      bool      `json:"cut,omitempty"`
 	Earlier  time.Time `json:"earlier_word,omitzero"`
+	// Code is why it did not go through (updErr...); 0 for one that runs or
+	// is done, and for a record from before there were codes.
+	Code int `json:"code,omitempty"`
+	// Where a running update is, for the page's bar; not saved, since a
+	// Tenant that stops ends the update's record (restore).
+	step       string
+	sent, size int64
+}
+
+// Progress is where a running update is, as the page says it: a word, and how
+// far along its bar is. Only the sending step measures anything (the bytes the
+// machine holds); the others are marks on the way.
+func (s fleetUpdateState) Progress() (step string, percent int) {
+	switch s.Stage {
+	case fleetUpdFetching:
+		if s.step == updStepDownloading {
+			return "Downloading", 10
+		}
+		return "Starting", 3
+	case fleetUpdSending:
+		if s.size > 0 {
+			return "Sending", 20 + int(50*min(s.sent, s.size)/s.size)
+		}
+		return "Sending", 20
+	case fleetUpdApplying:
+		switch s.step {
+		case updStepConnecting:
+			return "Establishing connection", 85
+		case updStepFinalizing:
+			return "Finalizing", 95
+		}
+		return "Updating", 75
+	}
+	return "", 100
 }
 
 // wordOn reports whether r is a machine's word on the update that sends it
@@ -316,6 +378,7 @@ func (u *fleetUpdates) restore() (*fleetRolloutState, time.Time, error) {
 			s.Cut = true
 			line = "this Tenant stopped while the archive was on its way to the machine: most likely nothing changed there, and an update sent again goes on from what arrived. Had the machine all of it, how it went is recorded when it links again"
 		}
+		s.Code = updErrStopped
 		u.said(s, fleetUpdFailed, line)
 	}
 	return doc.Rollout, doc.Saved, nil
@@ -326,7 +389,7 @@ func (u *fleetUpdates) restore() (*fleetRolloutState, time.Time, error) {
 func (u *fleetUpdates) silent(s *fleetUpdateState, line string) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	s.Unheard = true
+	s.Unheard, s.Code = true, updErrNoWord
 	u.said(s, fleetUpdFailed, line)
 }
 
@@ -375,7 +438,10 @@ func (u *fleetUpdates) heard(mgr *fleet.Manager, machine string) {
 	// In one step. Were the lock let go between the flags and the line, the
 	// record would read as running there: Start would refuse the machine, and
 	// a save for another machine would write it down unfinished.
-	s.Unheard, s.Cut, s.Finished = false, false, time.Now()
+	s.Unheard, s.Cut, s.Finished, s.Code = false, false, time.Now(), 0
+	if stage == fleetUpdRolledBack {
+		s.Code = updErrRolledBack
+	}
 	u.said(s, stage, "the machine linked again: "+line)
 }
 
@@ -414,6 +480,29 @@ func (u *fleetUpdates) say(s *fleetUpdateState, stage, line string) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.said(s, stage, line)
+}
+
+// end is say for where an update ends: code is why it did not go through, 0
+// for one that is done.
+func (u *fleetUpdates) end(s *fleetUpdateState, stage string, code int, line string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	s.Code = code
+	u.said(s, stage, line)
+}
+
+// at notes the step a running update is on, and took how much of the archive
+// the machine holds.
+func (u *fleetUpdates) at(s *fleetUpdateState, step string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	s.step = step
+}
+
+func (u *fleetUpdates) took(s *fleetUpdateState, got, size int64) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	s.sent, s.size = got, size
 }
 
 // said is say with u.mu held: what changes with the stage and the line
@@ -504,14 +593,14 @@ func (u *fleetUpdates) Start(mgr *fleet.Manager, machine string, o fleetUpdateOp
 func (u *fleetUpdates) run(mgr *fleet.Manager, st fleet.MachineStatus, o fleetUpdateOpts, s *fleetUpdateState) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute+fleetUpdateWait)
 	defer cancel()
-	fail := func(stage, line string) { u.say(s, stage, line) }
+	fail := func(stage string, code int, line string) { u.end(s, stage, code, line) }
 	if o.build != "" {
 		u.runBuild(ctx, mgr, st, o, s)
 		return
 	}
 	repo := updateRepo()
 	if repo == "" {
-		fail(fleetUpdRefused, "no release source: this build names no repository (TENANT_UPDATE_REPO=owner/name sets one)")
+		fail(fleetUpdRefused, updErrNoSource, "no release source: this build names no repository (TENANT_UPDATE_REPO=owner/name sets one)")
 		return
 	}
 	arch := st.Arch
@@ -519,7 +608,7 @@ func (u *fleetUpdates) run(mgr *fleet.Manager, st fleet.MachineStatus, o fleetUp
 		arch = o.arch
 	}
 	if arch == "" {
-		fail(fleetUpdRefused, "the machine does not say which processor it has (it runs a Tenant from before it did): give one with --arch amd64 or --arch arm64")
+		fail(fleetUpdRefused, updErrArch, "the machine does not say which processor it has (it runs a Tenant from before it did): give one with --arch amd64 or --arch arm64")
 		return
 	}
 	goos := st.Reported.OS
@@ -540,27 +629,28 @@ func (u *fleetUpdates) run(mgr *fleet.Manager, st fleet.MachineStatus, o fleetUp
 		err = fmt.Errorf("the release's tag %s is not a version", fleetQuote(rel.Tag))
 	}
 	if err != nil {
-		fail(fleetUpdFailed, "the release could not be looked up: "+err.Error())
+		fail(fleetUpdFailed, updErrLookup, "the release could not be looked up: "+err.Error())
 		return
 	}
 	newV := selfupdate.VersionOf(rel.Tag)
 	u.aim(s, st, newV)
 	switch c, ok := selfupdate.Compare(newV, st.Reported.Version); {
 	case ok && c == 0:
-		fail(fleetUpdDone, "already runs "+newV+", by its own account: nothing was sent")
+		fail(fleetUpdDone, 0, "already runs "+newV+", by its own account: nothing was sent")
 		return
 	case (!ok || c < 0) && !o.allowOlder:
 		what := "older than the " + fleetQuote(st.Reported.Version) + " it runs"
 		if !ok {
 			what = "not comparable with the " + fleetQuote(st.Reported.Version) + " it says it runs"
 		}
-		fail(fleetUpdRefused, newV+" is "+what+": nothing was sent. To send it anyway, ask again with --allow-older")
+		fail(fleetUpdRefused, updErrOlder, newV+" is "+what+": nothing was sent. To send it anyway, ask again with --allow-older")
 		return
 	}
+	u.at(s, updStepDownloading)
 	u.say(s, "", fmt.Sprintf("fetching %s for %s/%s", rel.Tag, goos, arch))
 	archive, sum, said, err := u.fetchFor(ctx, client, repo, gh, rel, goos, arch)
 	if err != nil {
-		fail(fleetUpdFailed, "the release could not be fetched and verified: "+err.Error()+". Nothing was sent")
+		fail(fleetUpdFailed, updErrFetch, "the release could not be fetched and verified: "+err.Error()+". Nothing was sent")
 		return
 	}
 	var size int64
@@ -570,7 +660,7 @@ func (u *fleetUpdates) run(mgr *fleet.Manager, st fleet.MachineStatus, o fleetUp
 		err = serr
 	}
 	if err != nil {
-		fail(fleetUpdFailed, "the fetched archive cannot be read: "+err.Error())
+		fail(fleetUpdFailed, updErrFetch, "the fetched archive cannot be read: "+err.Error())
 		return
 	}
 	u.say(s, fleetUpdSending, fmt.Sprintf("fetched %s (%s): %s", filepath.Base(archive), fleetMB(size), said))
@@ -579,7 +669,7 @@ func (u *fleetUpdates) run(mgr *fleet.Manager, st fleet.MachineStatus, o fleetUp
 	// piece, before the archive is sent, if it cannot.
 	checksums, bundle, signature, err := releaseMaterial(filepath.Dir(archive))
 	if err != nil {
-		fail(fleetUpdFailed, err.Error()+". Nothing was sent")
+		fail(fleetUpdFailed, updErrFetch, err.Error()+". Nothing was sent")
 		return
 	}
 	u.send(ctx, mgr, st, s, archive, fleet.Update{Version: newV, SHA256: sum, Size: size,
@@ -593,11 +683,11 @@ func (u *fleetUpdates) run(mgr *fleet.Manager, st fleet.MachineStatus, o fleetUp
 // before anything is sent, and the machine itself checks that the binary runs
 // there and says the version it was sent as.
 func (u *fleetUpdates) runBuild(ctx context.Context, mgr *fleet.Manager, st fleet.MachineStatus, o fleetUpdateOpts, s *fleetUpdateState) {
-	fail := func(stage, line string) { u.say(s, stage, line) }
+	fail := func(stage string, code int, line string) { u.end(s, stage, code, line) }
 	name := filepath.Base(o.build)
 	newV, goos, arch, ok := selfupdate.ParseAssetName(name)
 	if !ok {
-		fail(fleetUpdRefused, fleetQuote(name)+" is not a build's archive by its name: "+buildNamed+". Nothing was sent")
+		fail(fleetUpdRefused, updErrBuild, fleetQuote(name)+" is not a build's archive by its name: "+buildNamed+". Nothing was sent")
 		return
 	}
 	u.aim(s, st, newV)
@@ -606,10 +696,10 @@ func (u *fleetUpdates) runBuild(ctx context.Context, mgr *fleet.Manager, st flee
 		if has == "" {
 			has = "a processor it does not say"
 		}
-		fail(fleetUpdRefused, fmt.Sprintf("%s is a build for %s/%s, and the machine is %s/%s: nothing was sent", name, goos, arch, fleetQuote(st.Reported.OS), has))
+		fail(fleetUpdRefused, updErrBuild, fmt.Sprintf("%s is a build for %s/%s, and the machine is %s/%s: nothing was sent", name, goos, arch, fleetQuote(st.Reported.OS), has))
 		return
 	case newV == st.Reported.Version:
-		fail(fleetUpdDone, "already runs "+newV+", by its own account: nothing was sent")
+		fail(fleetUpdDone, 0, "already runs "+newV+", by its own account: nothing was sent")
 		return
 	}
 	fi, err := os.Stat(o.build)
@@ -621,7 +711,7 @@ func (u *fleetUpdates) runBuild(ctx context.Context, mgr *fleet.Manager, st flee
 		sum, err = selfupdate.SHA256(o.build)
 	}
 	if err != nil {
-		fail(fleetUpdFailed, "the build cannot be read: "+err.Error()+". Nothing was sent")
+		fail(fleetUpdFailed, updErrBuild, "the build cannot be read: "+err.Error()+". Nothing was sent")
 		return
 	}
 	u.say(s, fleetUpdSending, fmt.Sprintf("sending %s (%s): a build this Tenant was handed, which no release vouches for", name, fleetMB(fi.Size())))
@@ -635,9 +725,10 @@ func (u *fleetUpdates) runBuild(ctx context.Context, mgr *fleet.Manager, st flee
 // the machine refuses the archive on its first piece: what a machine that
 // verifies releases needs to be told about one that is not a release.
 func (u *fleetUpdates) send(ctx context.Context, mgr *fleet.Manager, st fleet.MachineStatus, s *fleetUpdateState, archive string, upd fleet.Update, unverified string) {
-	fail := func(stage, line string) { u.say(s, stage, line) }
+	fail := func(stage string, code int, line string) { u.end(s, stage, code, line) }
 	newV, size := upd.Version, upd.Size
-	sent, from, opening, err := sendUpdate(ctx, mgr, st.ID, archive, upd)
+	u.took(s, 0, size)
+	sent, from, opening, err := sendUpdate(ctx, mgr, st.ID, archive, upd, func(got int64) { u.took(s, got, size) })
 	if opening.Rule != "" || err == nil {
 		u.say(s, "", ruleWords(opening.Rule, opening.Verified))
 	}
@@ -652,14 +743,17 @@ func (u *fleetUpdates) send(ctx context.Context, mgr *fleet.Manager, st fleet.Ma
 		// be applying it. Its next hello says.
 		u.say(s, fleetUpdApplying, fmt.Sprintf("sent %s%s; the link dropped with the last piece, so the machine may be applying it", fleetMB(size), resumed))
 	case errors.Is(err, fleet.ErrOffline), errors.Is(err, fleet.ErrOutcomeUnknown):
-		fail(fleetUpdFailed, fmt.Sprintf("the machine went offline during the transfer, after %s of %s. Nothing changed there: a machine applies an update only once all of it has arrived and checked", fleetMB(sent), fleetMB(size)))
+		fail(fleetUpdFailed, updErrOffline, fmt.Sprintf("the machine went offline during the transfer, after %s of %s. Nothing changed there: a machine applies an update only once all of it has arrived and checked", fleetMB(sent), fleetMB(size)))
 		return
 	case err != nil:
-		line := err.Error()
+		line, code := err.Error(), updErrTransfer
+		if errors.As(err, new(machineRefused)) {
+			code = updErrRefused
+		}
 		if unverified != "" && opening.Rule == "" && sent == 0 {
 			line += ". " + unverified
 		}
-		fail(fleetUpdFailed, line)
+		fail(fleetUpdFailed, code, line)
 		return
 	default:
 		u.say(s, fleetUpdApplying, fmt.Sprintf("sent %s%s; the machine checked its SHA-256 and is applying it. The calls it is running finish first, and new ones wait until it is back. Its background commands end at the restart", fleetMB(size), resumed))
@@ -682,6 +776,9 @@ func (u *fleetUpdates) send(ctx context.Context, mgr *fleet.Manager, st fleet.Ma
 		case <-time.After(fleetUpdatePoll):
 		}
 		now, ok := machineStatus(mgr, st.ID)
+		if ok && !now.Online && !trial {
+			u.at(s, updStepConnecting)
+		}
 		// Only a hello on a link made after the archive was taken speaks of
 		// this update, and of those only one whose word is not the one the
 		// machine already had: it may link again while its running calls
@@ -692,20 +789,21 @@ func (u *fleetUpdates) send(ctx context.Context, mgr *fleet.Manager, st fleet.Ma
 			case fleet.UpdateTrial:
 				if !trial {
 					trial = true
+					u.at(s, updStepFinalizing)
 					u.say(s, "", "the new version reached the master in its trial run; the machine is putting it in place")
 				}
 			case fleet.UpdateDone:
 				if now.Reported.Version != newV {
-					fail(fleetUpdFailed, "the machine says the update to "+newV+" is done, but reports version "+fleetQuote(now.Reported.Version)+": what it runs is not known")
+					fail(fleetUpdFailed, updErrVersion, "the machine says the update to "+newV+" is done, but reports version "+fleetQuote(now.Reported.Version)+": what it runs is not known")
 					return
 				}
 				u.mu.Lock()
 				s.From = firstNonEmpty(r.From, s.From)
 				u.mu.Unlock()
-				fail(fleetUpdDone, "back on the new version "+newV)
+				fail(fleetUpdDone, 0, "back on the new version "+newV)
 				return
 			case fleet.UpdateRolledBack:
-				fail(fleetUpdRolledBack, "rolled back to "+fleetQuote(firstNonEmpty(now.Reported.Version, r.From))+": "+fleetSaid(r.Reason))
+				fail(fleetUpdRolledBack, updErrRolledBack, "rolled back to "+fleetQuote(firstNonEmpty(now.Reported.Version, r.From))+": "+fleetSaid(r.Reason))
 				return
 			}
 		}
@@ -838,12 +936,14 @@ func ruleWords(rule, verified string) string {
 // whose address is taken, one of them a struct too large for registers,
 // returned by name; amd64 is not affected. TestFleetUpdateRealProcesses
 // fails on a Mac if this comes back.
-func sendUpdate(ctx context.Context, mgr *fleet.Manager, id, path string, u fleet.Update) (sent, from int64, opening fleet.UpdateAck, err error) {
-	sent, err = sendPieces(ctx, mgr, id, path, u, &from, &opening)
+func sendUpdate(ctx context.Context, mgr *fleet.Manager, id, path string, u fleet.Update, progress func(got int64)) (sent, from int64, opening fleet.UpdateAck, err error) {
+	sent, err = sendPieces(ctx, mgr, id, path, u, &from, &opening, progress)
 	return
 }
 
-func sendPieces(ctx context.Context, mgr *fleet.Manager, id, path string, u fleet.Update, from *int64, opening *fleet.UpdateAck) (int64, error) {
+// sendPieces tells progress how much of the archive the machine holds, after
+// each of its answers.
+func sendPieces(ctx context.Context, mgr *fleet.Manager, id, path string, u fleet.Update, from *int64, opening *fleet.UpdateAck, progress func(got int64)) (int64, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return 0, err
@@ -884,6 +984,7 @@ func sendPieces(ctx context.Context, mgr *fleet.Manager, id, path string, u flee
 			return got, errors.New("the machine asked for the archive's pieces more often than it has pieces: stopped")
 		}
 		got = ack.Received
+		progress(got)
 		n, err := f.ReadAt(buf[:min(int64(len(buf)), u.Size-got)], got)
 		if err != nil && !errors.Is(err, io.EOF) {
 			return got, err
@@ -908,8 +1009,12 @@ func updateRefused(err error) error {
 	case errors.Is(err, context.DeadlineExceeded):
 		return errors.New("the machine stopped answering during the transfer: stopped. Nothing changed there unless all of the archive had arrived")
 	}
-	return errors.New("the machine refused the update: " + fleetSaid(err.Error()))
+	return machineRefused{errors.New("the machine refused the update: " + fleetSaid(err.Error()))}
 }
+
+// machineRefused is a fleet/update the machine answered with a refusal, as
+// against one that never got an answer.
+type machineRefused struct{ error }
 
 func fleetMB(n int64) string { return fmt.Sprintf("%.1f MB", float64(n)/(1<<20)) }
 
