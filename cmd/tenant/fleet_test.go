@@ -929,11 +929,13 @@ func TestFleetHubTakesTheFleetWhenInitRuns(t *testing.T) {
 	if !held || h.PID != os.Getpid() || h.Role != "tui" || h.Address != first {
 		t.Fatalf("the holder on record: %+v %v", h, held)
 	}
-	// The terminal app holding the fleet says what that means.
-	said := strings.Join(l.told(), "\n")
-	if !strings.Contains(said, "listening on "+first) || !strings.Contains(said, "tenant serve") {
-		t.Fatalf("the operator was told:\n%s", said)
-	}
+	// The terminal app holding the fleet says what that means. The hub tells
+	// the operator after it has published its manager, so the line may not be
+	// there yet when fleetManager answers: wait for it.
+	eventually(t, "the operator is told that the fleet listens, and what a terminal app holding it means", func() bool {
+		said := strings.Join(l.told(), "\n")
+		return strings.Contains(said, "listening on "+first) && strings.Contains(said, "tenant serve")
+	})
 	// init again replaces nothing.
 	id1, _ := fleetIdentity(l.cfg)
 	if out := l.must("init"); !strings.Contains(out, "already") || !strings.Contains(out, "tenant tui (process") {
