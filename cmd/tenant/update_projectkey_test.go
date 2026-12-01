@@ -133,7 +133,7 @@ func TestUpdateProjectKey(t *testing.T) {
 			}},
 
 		{name: "signed with the only key, no cosign", keys: pub1,
-			said: "verified checksum and the project key's signature (the release carries no signature bundle for cosign)",
+			said: "verified checksum and the project key's signature\n",
 			prep: func(_ *testing.T, f *fakeRelease) {
 				f.assets[selfupdate.SignatureAsset] = projectSign(priv1, []byte(f.sums))
 			}},
@@ -142,8 +142,9 @@ func TestUpdateProjectKey(t *testing.T) {
 			prep: func(_ *testing.T, f *fakeRelease) {
 				f.assets[selfupdate.SignatureAsset] = projectSign(priv2, []byte(f.sums))
 			}},
+		// Nothing after the signature: a machine is not told to install cosign.
 		{name: "a bundle but no cosign on the machine", keys: pub1,
-			said: "verified checksum and the project key's signature (install cosign to verify the release workflow's signature as well)",
+			said: "verified checksum and the project key's signature\n",
 			prep: func(t *testing.T, f *fakeRelease) {
 				t.Setenv("PATH", t.TempDir())
 				f.assets[selfupdate.SignatureAsset] = projectSign(priv1, []byte(f.sums))
