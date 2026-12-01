@@ -870,7 +870,7 @@ machine's `update`.
 | 11 | The release could not be looked up | Check the version, and that this computer reaches GitHub. Nothing was sent. |
 | 12 | The release could not be fetched and verified on this Tenant | The download failed, or its checksum or signature did not verify. Nothing was sent. |
 | 13 | The machine does not say which processor it has | It runs a Tenant from before it did: `tenant fleet update <name> --arch amd64` (or `arm64`). |
-| 14 | The version is older than the one the machine runs | Nothing was sent. To go back: the row's **Downgrade**, "allow an older version" on the machine's page, or `--allow-older`. |
+| 14 | The version is older than the one the machine runs | Nothing was sent. To go back: "allow an older version" on the machine's page, or `--allow-older`. |
 | 15 | The build handed over is not one for this machine, or cannot be read | `--build` only: its name must say this machine's system and processor. |
 | 20 | The machine went offline during the transfer | Nothing changed on it. Update it again when it is back: the transfer goes on from what arrived. |
 | 21 | The machine refused the update | Its own check said no: it could not verify the release, it is already applying another update, or its rule does not take this one. Its page has its words. |
