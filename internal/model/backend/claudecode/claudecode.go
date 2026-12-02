@@ -427,6 +427,11 @@ func classifyCLIFailure(stderr, stdout string) error {
 	msg := strings.TrimSpace(stderr)
 	if msg == "" {
 		msg = strings.TrimSpace(stdout)
+		// stream-json opens with an init line longer than the snippet; the
+		// reason ("the selected model may not exist") is the last line's result.
+		if res, err := parseResult(msg); err == nil && strings.TrimSpace(res.Result) != "" {
+			msg = strings.TrimSpace(res.Result)
+		}
 	}
 	snippet := msg
 	if len(snippet) > 512 {

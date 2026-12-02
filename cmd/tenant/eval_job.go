@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -106,7 +107,9 @@ func (j *evalNightlyJob) Run(ctx context.Context) (improve.JobResult, error) {
 	if e.Skipped > 0 {
 		summary += fmt.Sprintf(", %d skipped", e.Skipped)
 	}
-	if e.HasBaseline {
+	if e.Unscored() {
+		summary += " — NOT SCORED: too few tasks were graded for the overall to mean anything"
+	} else if e.HasBaseline {
 		if e.Regressed {
 			summary += fmt.Sprintf(" — REGRESSION (Δ %.1f, CI hi %.1f)", e.Delta, e.CIHigh)
 		} else {
@@ -181,6 +184,14 @@ func trendEntryFor(ctx context.Context, rep *eval.Report, baselinePath, artifact
 	}
 	if artifact != "" { // filepath.Base("") is "." — keep the field empty instead
 		e.Artifact = filepath.Base(artifact)
+	}
+	if e.Unscored() { // loud, and an alert (eval-not-scored): five nights of "50" passed for a score
+		classes := make([]string, 0, len(e.InfraUngraded))
+		for class, n := range e.InfraUngraded {
+			classes = append(classes, fmt.Sprintf("%s: %d", class, n))
+		}
+		slices.Sort(classes)
+		eval.NotScored.Log(ctx, "subset", rep.Subset, "ungraded", e.Ungraded, "graded", e.Total, "classes", strings.Join(classes, ", "), "artifact", e.Artifact)
 	}
 	data, rerr := os.ReadFile(baselinePath)
 	if rerr != nil {

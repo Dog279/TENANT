@@ -201,6 +201,7 @@ func fleetWriteExtracts(ctx context.Context, turn episodic.Episode, calls []flee
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+		var kept []string
 		for _, id := range hosts {
 			ep, ok := fleetExtract(id, turn, calls)
 			if !ok {
@@ -211,13 +212,17 @@ func fleetWriteExtracts(ctx context.Context, turn episodic.Episode, calls []flee
 			cancel()
 			if err != nil {
 				fleet.WorkNotRemembered.Log(ctx, "host", id, "err", err)
+				continue
 			}
+			kept = append(kept, id)
+		}
+		if len(kept) > 0 { // written, whether or not the turn was still waiting
+			fleet.WorkRemembered.Log(ctx, "hosts", strings.Join(kept, ","))
 		}
 	}()
 	select {
 	case <-done:
 	case <-time.After(fleetExtractWait):
-		fleet.WorkRemembered.Log(ctx, "hosts", strings.Join(hosts, ","))
 	}
 }
 
@@ -415,6 +420,7 @@ func (t *fleetTarget) recall(ctx context.Context) string {
 func fleetMemorySearch(ctx context.Context, host, query string, k int, emb model.Embedder) (string, bool) {
 	t, refusal := fleetReach(ctx, host)
 	if t == nil {
+		fleetNotMade(ctx, "memory_search", host, refusal)
 		return "memory_search: " + strings.TrimPrefix(refusal, "fleet: "), true
 	}
 	if s := fleetSessionOf(ctx); s == nil || !s.has(t.m.ID) {

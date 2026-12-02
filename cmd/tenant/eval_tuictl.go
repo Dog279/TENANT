@@ -59,6 +59,9 @@ func (e evalTUIControl) Status() string {
 			when = ts.Local().Format("2006-01-02 15:04")
 		}
 		last = fmt.Sprintf("%s · %s %.1f (%d/%d)%s", when, le.Subset, le.Overall, le.Passed, le.Total, verdict)
+		if le.Unscored() {
+			last = fmt.Sprintf("%s · %s NOT SCORED: %d tasks were not graded, %d were (the eval log says why)", when, le.Subset, le.Ungraded, le.Total)
+		}
 	}
 	return fmt.Sprintf("nightly eval: %s%s\nlast run: %s\nchange: /eval every <dur> | /eval at <HH:MM> | /eval off | /eval now | /eval trend",
 		desc, note, last)

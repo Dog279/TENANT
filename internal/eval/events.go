@@ -60,6 +60,11 @@ var ScheduleIgnored = Events.Event(2006, event.Warning, "Schedule", "Schedule {v
 
 // Errors.
 
+var NotScored = Events.Event(3002, event.Error, "Run", "Eval {subset} was not scored: {ungraded} tasks were not graded and {graded} were ({classes})", "subset", "ungraded", "graded", "classes", "artifact").
+	Doc("A run finished with more than a third as many tasks ungraded as graded. Its overall is the score of the few tasks that needed no grader, so it says nothing about the agent: the Quality page shows the run as not scored and leaves it off the chart.",
+		"The Quality model could not be reached or does not serve the model named (classes says judge or judge-provider), or the model provider was down or out of quota for most of the run.",
+		"Read one of the run's eval/2001 events for the reason. For the Quality model, set it again on the Quality page or with /eval model set: a model that does not answer is refused there. Then run a check.")
+
 var ClassifierPanicked = Events.Event(3001, event.Error, "Task", "The route classifier panicked in an eval task: {panic}", "panic", "stack").
 	Doc("A bug in the route classifier was caught while a route task measured it; that sample counts as a failed classification.",
 		"A programming error in the classifier.",

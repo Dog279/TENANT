@@ -80,6 +80,12 @@ var BackupWritten = Security.Event(4803, event.Info, "Data lifecycle", "Backup w
 		"The operator ran tenant backup create.",
 		"None when expected. Keep the file private: it holds everything Tenant remembers.")
 
+var SoftwareUpdated = Security.Event(4511, event.Info, "Configuration", "Tenant is being updated from {from} to {to}", "from", "to", "verified", "actor", "surface").
+	Keywords("audit.success").
+	Doc("The operator started an update of this computer's own Tenant: the binary that runs is about to be replaced. verified says how the release was checked. How it went is in the system log (system/1503 or 3501).",
+		"tenant update at a terminal, or Update on the dashboard's Update page (surface says which).",
+		"None when expected. An update nobody asked for: check who can reach the dashboard and this computer.")
+
 var BackupRestored = Security.Event(4804, event.Info, "Data lifecycle", "Backup {path} restored over this install", "path", "created", "actor", "surface").
 	Keywords("audit.success").
 	Doc("The configuration and data directories were replaced by a backup's. The previous ones are kept beside them.",
