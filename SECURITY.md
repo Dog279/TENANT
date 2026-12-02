@@ -350,7 +350,7 @@ creates a key, a secret or a variable.
 4. Check it: install the new release and run
    `tenant update --version <tag> --force --yes` (a reinstall of the same
    version through the full path). It prints `verified checksum and the
-   project key's signature (...)`, or `verified checksum, the project key's
+   project key's signature`, or `verified checksum, the project key's
    signature and the release workflow's signature` with cosign installed. The
    release workflow's smoke job runs the same command on three systems for a
    public repository. Binaries of releases from before the key carry none, so
@@ -423,6 +423,10 @@ as a workaround for Chrome installation or permission problems. Run
 
 ## Security Document Changelog
 
+- 2026-12-01 (TEN-542): the main repository has its project key: releases after
+  0.4.0-beta.1 carry `checksums.txt.sig` and their binaries the public key. A
+  binary that verified the project signature no longer suggests installing
+  cosign.
 - 2026-11-19 (TEN-542): added Release signatures: what cosign and the project
   key each prove, what a binary that carries the key refuses, what a fork
   gets, and how the maintainer makes and replaces the key.

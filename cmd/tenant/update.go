@@ -501,10 +501,8 @@ func fetchRelease(ctx context.Context, client *http.Client, repo, gh string, rel
 	switch {
 	case len(keys) > 0 && cosigned:
 		return archive, "verified checksum, the project key's signature and the release workflow's signature", nil
-	case len(keys) > 0 && bundle == "":
-		return archive, "verified checksum and the project key's signature (the release carries no signature bundle for cosign)", nil
-	case len(keys) > 0:
-		return archive, "verified checksum and the project key's signature (install cosign to verify the release workflow's signature as well)", nil
+	case len(keys) > 0: // the project key's signature is the check; cosign is an extra where it is installed, and nothing asks for it
+		return archive, "verified checksum and the project key's signature", nil
 	case cosigned:
 		return archive, "verified checksum and signature", nil
 	case bundle == "":

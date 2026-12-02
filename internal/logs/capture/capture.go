@@ -99,10 +99,15 @@ func (c *Child) Env() []string {
 // Started files the start line, with kv (pid, backend, limits…), and starts
 // the clock the exit line's duration is measured by.
 func (c *Child) Started(kv ...any) {
-	comp := lifecycle.Track(c.ctx, c.name(), lifecycle.Child, c.log, lifecycle.Running, nil)
 	c.mu.Lock()
-	c.started, c.running, c.comp = time.Now(), true, comp
-	c.mu.Unlock()
+	defer c.mu.Unlock()
+	c.start(kv)
+}
+
+// start is Started with c.mu held.
+func (c *Child) start(kv []any) {
+	c.started, c.running = time.Now(), true
+	c.comp = lifecycle.Track(c.ctx, c.name(), lifecycle.Child, c.log, lifecycle.Running, nil)
 	c.file(event.Info, "process started", kv)
 }
 
@@ -242,11 +247,17 @@ func (c *Child) Run(cmd *exec.Cmd) error {
 		}
 		cmd.Env = slices.Concat(cmd.Env, env)
 	}
+	// Held from before the start until the start line is filed. The child's
+	// output is copied from the moment it runs and Write waits for this lock,
+	// so none of its lines is filed ahead of "process started".
+	c.mu.Lock()
 	if err := procprotect.Start(cmd); err != nil {
+		c.mu.Unlock()
 		c.Exited(err)
 		return err
 	}
-	c.Started("pid", cmd.Process.Pid)
+	c.start([]any{"pid", cmd.Process.Pid})
+	c.mu.Unlock()
 	err := cmd.Wait()
 	c.Exited(err)
 	return err

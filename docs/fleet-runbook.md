@@ -646,7 +646,7 @@ Each step is printed:
 
 ```
 web1: fetching v1.4.0 for linux/amd64
-web1: fetched tenant_1.4.0_linux_x86_64.tar.gz (41.2 MB): verified checksum only (...)
+web1: fetched tenant_1.4.0_linux_x86_64.tar.gz (41.2 MB): verified checksum and the project key's signature
 web1: sent 41.2 MB; the machine checked its SHA-256 and is applying it. The calls it is running finish first, and new ones wait until it is back. Its background commands end at the restart
 web1: the new version reached the master in its trial run; the machine is putting it in place
 web1: back on the new version 1.4.0
@@ -708,11 +708,12 @@ A machine on a Tenant from before this check (0.3.0-rc.4 and older) still refuse
 is not installed on this machine". Update it once on the machine itself; from then on it takes
 updates over its link.
 
-**The project key (TEN-542).** Once the project key is set up, a release binary carries the
-project's Ed25519 public key, and the releases carry `checksums.txt.sig`, a signature over the
-checksums with that key (SECURITY.md, "Release signatures"). No release of the main repository
-carries either yet, up to and including 0.3.0, so today a machine passes cosign or the check
-above. With the key, the master sends the signature with the checksums and the bundle. A
+**The project key (TEN-542).** A release binary carries the project's Ed25519 public key, and
+the releases carry `checksums.txt.sig`, a signature over the checksums with that key
+(SECURITY.md, "Release signatures"). The main repository's releases carry both after
+0.4.0-beta.1; a machine on that version or an older one carries no key, and passes cosign or the
+check above until it has updated once. With the key, the master sends the signature with the
+checksums and the bundle. A
 machine whose own Tenant carries the key verifies that signature with nothing installed, and
 then it alone decides: if it verifies the release is taken (cosign is not needed); if it is
 malformed or does not verify the update is refused at once, without trying cosign. When the

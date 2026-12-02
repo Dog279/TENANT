@@ -20,6 +20,13 @@ Releases page.
   does `tenant fleet enroll <name> --group <group>` (and `/fleet enroll`): the machine joins as
   it enrolls and starts with the group's rules. A group can be made with its machines:
   `tenant fleet group create <group> <machine>...`, or by choosing them beside **Make a group**.
+- **Releases are signed with the project key, and `tenant update` checks the signature with
+  nothing installed.** Releases after 0.4.0-beta.1 carry `checksums.txt.sig`, an Ed25519
+  signature over `checksums.txt`, and their binaries carry the public key. Such a binary takes
+  only a release whose signature verifies, says `verified checksum and the project key's
+  signature`, and no longer suggests installing cosign. An install on 0.4.0-beta.1 or older
+  carries no key: its next update is still checked by SHA-256 (and by cosign where that is
+  installed), and every update after that by signature.
 
 ## 0.3.0 (2026-12-01)
 

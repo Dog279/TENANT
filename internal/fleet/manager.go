@@ -648,6 +648,10 @@ func (m *Manager) serveLink(w http.ResponseWriter, r *http.Request) {
 			status, answer = statusUnavailable, "the fleet is not available"
 		}
 		w.Header().Set("Connection", "close")
+		if status == statusRemoved { // a 205 carries no content (RFC 9110, 15.3.6); the child reads the status alone
+			w.WriteHeader(status)
+			return
+		}
 		http.Error(w, answer, status)
 		return
 	}
