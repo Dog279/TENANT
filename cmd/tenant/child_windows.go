@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
 // childElevated reports whether this command has an administrator's token.
@@ -111,4 +112,35 @@ func childExeSafe(exe string) error {
 	}
 	return fmt.Errorf("%s is not under %%ProgramFiles%%, and the child runs this binary as SYSTEM at every boot: anywhere else, an account that is not an administrator may be able to replace it; "+
 		`install it under %%ProgramFiles%%\Tenant and run it from there`, exe)
+}
+
+// readAccountDatabase lists the profile folder of every account that has
+// one, a line each, from the registry's profile list: a profile can be on
+// another drive, and the built-in service accounts keep theirs under the
+// Windows folder.
+func readAccountDatabase() string {
+	list, err := registry.OpenKey(registry.LOCAL_MACHINE, `SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList`,
+		registry.ENUMERATE_SUB_KEYS|registry.WOW64_64KEY)
+	if err != nil {
+		return ""
+	}
+	defer list.Close()
+	sids, _ := list.ReadSubKeyNames(-1)
+	var b strings.Builder
+	for _, sid := range sids {
+		k, err := registry.OpenKey(list, sid, registry.QUERY_VALUE)
+		if err != nil {
+			continue
+		}
+		home, _, err := k.GetStringValue("ProfileImagePath")
+		k.Close()
+		if err != nil {
+			continue
+		}
+		if full, err := registry.ExpandString(home); err == nil {
+			home = full // the value is written as %SystemRoot%\... or %SystemDrive%\...
+		}
+		b.WriteString(home + "\n")
+	}
+	return b.String()
 }

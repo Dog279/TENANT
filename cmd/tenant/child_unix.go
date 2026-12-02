@@ -7,12 +7,17 @@ package main
 // two checks that make "runs as root" safe to offer.
 
 import (
+	"context"
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"syscall"
+	"time"
+
+	"tenant/internal/procprotect"
 )
 
 // childElevated reports whether this command runs as root. Tests swap it.
@@ -81,4 +86,31 @@ func childExeSafe(exe string) error {
 			return nil
 		}
 	}
+}
+
+// readAccountDatabase is the machine's list of accounts with their homes:
+// /etc/passwd, and on macOS, where that file does not hold the accounts,
+// what the directory service says.
+// ponytail: local accounts only. An account from LDAP or SSSD whose home is
+// not under /home is not found; `getent passwd` would be a process on every
+// call and lists none of them by default either. Ask the directory when a
+// site with such homes needs it; until then secret_paths covers one.
+func readAccountDatabase() string {
+	if runtime.GOOS == "darwin" {
+		return directoryHomes()
+	}
+	b, _ := os.ReadFile("/etc/passwd")
+	return string(b)
+}
+
+// directoryHomes asks macOS's directory service for the home of every local
+// account. dscl is a command-line program: it shows no window. A directory
+// service that has not answered in two seconds adds no home to that call;
+// the folders accountHomes lists count all the same. Its own function, so a
+// test runs it where there is no dscl too.
+func directoryHomes() string {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	out, _ := procprotect.Output(exec.CommandContext(ctx, "/usr/bin/dscl", ".", "-list", "/Users", "NFSHomeDirectory"))
+	return string(out)
 }

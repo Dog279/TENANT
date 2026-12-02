@@ -27,6 +27,23 @@ Releases page.
   signature`, and no longer suggests installing cosign. An install on 0.4.0-beta.1 or older
   carries no key: its next update is still checked by SHA-256 (and by cosign where that is
   installed), and every update after that by signature.
+- **Security: a fleet machine keeps the keys of an account whose home is not under `/home`
+  secret.** A fleet machine's file tools never read or write an account's credential stores
+  (`.ssh`, `.aws`, `.kube`, `.docker`, `.netrc` and the rest), but the machine found its
+  accounts only by listing `/root` and `/home` (`/var/root` and `/Users` on macOS, `C:\Users`
+  and the service profiles on Windows). A service account whose home is somewhere else, such as
+  `/var/lib/jenkins`, `/var/lib/postgresql`, `/srv/git` or `/opt/app`, was not found, and a
+  `fleet_read` from the master's own terminal or dashboard returned its private key with no
+  approval. The machine now also takes the homes its account database names: `/etc/passwd` on
+  Linux, the directory service on macOS, the registry's profile list on Windows. Two more
+  things are secret on a fleet machine from now on: every account's shell and database-prompt
+  histories (`.bash_history`, `.zsh_history`, `.mysql_history`, `.psql_history` and their
+  like, fish's and PowerShell's), and Docker's record of the environment each container was
+  started with, with a swarm's keys (`/var/lib/docker/containers` and `/var/lib/docker/swarm`;
+  the same two folders under `%ProgramData%\docker` on Windows). Still not found: an account
+  that exists only in LDAP or SSSD and has its home outside `/home`, and Docker data that was
+  moved with `data-root`. `.env` files and `/etc/sudoers` are not on the list either. Add such
+  paths under `secret_paths` in the machine's `child.json`. Found in a review of the code.
 
 ## 0.3.0 (2026-12-01)
 

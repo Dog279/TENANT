@@ -26,6 +26,7 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -223,8 +224,8 @@ func notAFilePath(goos, given, resolved string) bool {
 //   - Secret, neither read nor written: the child's own directory (its key,
 //     child.json, the audit log, config.json and the credentials beside it),
 //     the machine's password databases and key stores, every account's
-//     credential stores and browser profiles, and what the operator added
-//     under secret_paths in child.json;
+//     credential stores, browser profiles and shell histories, and what the
+//     operator added under secret_paths in child.json;
 //   - Protect, never written: the running binary and the unit that starts
 //     it;
 //   - Deny: where the kernel shows devices and other processes' memory as
@@ -233,15 +234,20 @@ func notAFilePath(goos, given, resolved string) bool {
 // There are no write roots: a write anywhere else asks the master.
 func childRoots(dir string, more []string) osys.Roots {
 	secret := append([]string{dir}, machineSecrets(runtime.GOOS, os.Getenv)...)
-	for _, home := range accountHomes(runtime.GOOS, os.Getenv) {
+	for _, home := range accountHomes(runtime.GOOS, os.Getenv, accountDatabase()) {
 		roaming, local := "", ""
 		if runtime.GOOS == "windows" {
 			roaming, local = filepath.Join(home, "AppData", "Roaming"), filepath.Join(home, "AppData", "Local")
 			secret = append(secret, filepath.Join(roaming, "Microsoft", "Protect"), filepath.Join(roaming, "Microsoft", "Crypto"),
-				filepath.Join(roaming, "Microsoft", "Vault"), filepath.Join(local, "Microsoft", "Vault"))
+				filepath.Join(roaming, "Microsoft", "Vault"), filepath.Join(local, "Microsoft", "Vault"),
+				filepath.Join(roaming, "Microsoft", "Windows", "PowerShell", "PSReadLine")) // PowerShell's history
 		}
 		secret = append(secret, credentialStoresIn(home, roaming, local)...)
-		for _, rel := range []string{".password-store", ".local/share/keyrings", ".vault-token"} {
+		for _, rel := range []string{".password-store", ".local/share/keyrings", ".vault-token",
+			// What was typed at a shell or a database's prompt, with the
+			// passwords and tokens that were typed there: .bash_history,
+			// .zsh_history, .mysql_history, .psql_history and their like.
+			".*_history", ".zhistory", ".histfile", ".local/share/fish/fish_history", ".local/share/powershell/PSReadLine"} {
 			secret = append(secret, filepath.Join(home, filepath.FromSlash(rel)))
 		}
 	}
@@ -284,6 +290,7 @@ func machineSecrets(goos string, env func(string) string) []string {
 			root + `\repair`, root + `\Panther`, root + `\System32\Sysprep`, // copies of the hives; setup answer files
 			data + `\Microsoft\Crypto`, data + `\Microsoft\Vault`,
 			data + `\ssh\ssh_host_*_key`,
+			data + `\docker\containers`, data + `\docker\swarm`, // as on Linux, below
 			drive + `\pagefile.sys`, drive + `\hiberfil.sys`, drive + `\swapfile.sys`, // memory, written out
 		}
 	case "darwin":
@@ -292,14 +299,28 @@ func machineSecrets(goos string, env func(string) string) []string {
 	}
 	return []string{"/etc/shadow", "/etc/shadow-", "/etc/gshadow", "/etc/gshadow-", "/etc/security/opasswd",
 		"/etc/krb5.keytab", "/etc/ssh/ssh_host_*_key", "/etc/ssl/private", "/etc/pki/tls/private", "/etc/letsencrypt",
-		"/etc/NetworkManager/system-connections", "/etc/wpa_supplicant", "/var/lib/sss/db", "/var/lib/sss/secrets"}
+		"/etc/NetworkManager/system-connections", "/etc/wpa_supplicant", "/var/lib/sss/db", "/var/lib/sss/secrets",
+		// Docker, where it keeps its data by default: the environment every
+		// container was started with (passwords are passed there) and a
+		// swarm's keys and secrets. The images, layers and volumes beside
+		// them are files like any other on the disk.
+		"/var/lib/docker/containers", "/var/lib/docker/swarm"}
 }
 
+// accountDatabase reads what the machine's own account database says of home
+// folders, as text for databaseHomes. A variable, so a test can describe a
+// machine with other accounts.
+var accountDatabase = readAccountDatabase
+
 // accountHomes lists the home folder of every account on the machine as it
-// is now: a child that runs as root or SYSTEM reads all of them.
-// ponytail: lists the homes on every file-tool call. Cache the list for a
-// few seconds if a machine with thousands of accounts makes that slow.
-func accountHomes(goos string, env func(string) string) []string {
+// is now: a child that runs as root or SYSTEM reads all of them. The folders
+// where homes usually are get listed, and db, the machine's account database
+// (accountDatabase), names the homes that are somewhere else: a service
+// account's under /var/lib, /srv or /opt, a profile on another drive.
+// ponytail: lists the homes on every file-tool call, and on macOS reading the
+// database is one run of dscl. Cache the list for a few seconds if a machine
+// with thousands of accounts makes that slow.
+func accountHomes(goos string, env func(string) string, db string) []string {
 	var homes, parents []string
 	switch goos {
 	case "windows":
@@ -327,6 +348,60 @@ func accountHomes(goos string, env func(string) string) []string {
 			}
 		}
 	}
+	homes = append(homes, databaseHomes(goos, db)...)
 	slices.Sort(homes)
 	return slices.Compact(homes)
+}
+
+// databaseHomes reads the homes out of db, the account database of a machine
+// that runs goos, in the form readAccountDatabase gives it there:
+//
+//   - Windows: a profile folder on each line (the registry's profile list);
+//   - macOS: "name   /home" on each line (dscl's list of NFSHomeDirectory);
+//   - elsewhere: /etc/passwd, where the home is the sixth field.
+//
+// A home that is no folder of the account's own is left out: an empty one,
+// one that is not absolute, the root of the disk, and the two names that
+// stand for "none".
+func databaseHomes(goos, db string) []string {
+	var homes []string
+	for _, line := range strings.Split(db, "\n") {
+		home := strings.TrimSpace(line)
+		switch goos {
+		case "windows":
+			home = strings.TrimRight(strings.ReplaceAll(home, "/", `\`), `\`)
+			if len(home) < 4 || home[1] != ':' || home[2] != '\\' {
+				continue // not a folder on a drive: a share, a bare drive, a name left unexpanded
+			}
+		case "darwin":
+			i := strings.IndexAny(home, " \t") // an account's short name has no space; its home may
+			if i < 0 {
+				continue // an account with no home
+			}
+			home = cleanUnixHome(home[i:])
+		default:
+			fields := strings.Split(home, ":")
+			if len(fields) < 6 || strings.HasPrefix(home, "#") {
+				continue
+			}
+			home = cleanUnixHome(fields[5])
+		}
+		if home != "" {
+			homes = append(homes, home)
+		}
+	}
+	return homes
+}
+
+// cleanUnixHome is home without its doubled and trailing slashes, or "" when
+// it is no folder of the account's own (databaseHomes).
+func cleanUnixHome(home string) string {
+	if home = strings.TrimSpace(home); !strings.HasPrefix(home, "/") {
+		return ""
+	}
+	switch home = path.Clean(home); home {
+	case "/", "/nonexistent", "/dev/null":
+		return ""
+	}
+	return home
 }
