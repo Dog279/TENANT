@@ -242,18 +242,21 @@ Every row where Tenant is behind, largest first. Scores are the average of judge
 | Gap | 2026-10-02 | 2026-11-13 | Now | What is missing | Smallest change worth a point | Tracked as | Status in Jira |
 |---|---|---|---|---|---|---|---|
 | Channels | 3.7 vs 10 | 3.7 vs 10 | 3.7 vs 10 | Telegram, Slack, WhatsApp, Signal, email, voice, mobile | Telegram or Slack with the approval buttons Discord has | TEN-494 | To do. Four tickets, none started |
-| Docs, community, ecosystem | 2 vs 9 | 3.3 vs 9 | 4.3 vs 9 | Users, issues, outside review; no contributing guide or templates | A contributing guide and templates, then one outside review or the first outside issues answered | TEN-442 / TEN-449 | To do. 8 of 13 done. TEN-449 still says "to do" though the repo is public |
-| Browser & computer control | 3.3 vs 9 | 4.7 vs 9 | 4.7 vs 9 | Clicks at coordinates, full-page views, desktop control, human takeover | Click and type at coordinates on the screenshot the model already sees | TEN-493 | Done for what the model sees. No ticket for the rest |
-| Extensibility | 5.7 vs 8.7 | 5.7 vs 8.7 | 5.7 vs 8.7 | Bundled skill scripts do not run; no way to install community skills | Run skill scripts through the existing approval and sandbox path | TEN-496 | To do. No tickets yet |
-| Autonomy & scheduling | 6 vs 9 | 6 vs 9 | 6 vs 9 | Webhook, mail and file triggers; delivery beyond Discord; a watchdog | One authenticated webhook trigger for cron jobs | TEN-497 | To do. Two fixes done, no trigger work |
-| Running commands | 4.3 vs 9 | 6.3 vs 9 | 6.3 vs 9 | PTY, a code runner, multi-line input, background jobs inside the sandbox | A PTY mode, or background jobs under the container backend | TEN-488 | Done. No ticket for the rest |
-| Self-improvement loop | 5 vs 7.7 | 5 vs 7.7 | 5 vs 7.7 | A loop that changes skills by itself with undo; outcome scoring | Ship the missing fitness baseline so the existing gated loop can run | TEN-496 | To do. No tickets yet |
-| Install & cross-platform | 4.3 vs 8.3 | 4 vs 8.3 | 6.3 vs 8.3 | Homebrew, a Docker image, packages, macOS notarisation | A Homebrew tap and a Docker image from the release job | TEN-495 | In progress. 9 done, 1 in progress, 3 to do (notarisation, update-system audit, real-machine acceptance) |
-| Model choice & local LLMs | 7 vs 9 | 8 vs 9 | 8 vs 9 | Presets for Gemini, OpenRouter, Bedrock, Vertex, Azure | Presets for OpenRouter and Gemini | none | No ticket |
-| Multi-agent / delegation | 5.7 vs 8 | 5.7 vs 8 | 7.3 vs 8.3 | A workspace per sub-agent; a default spend limit; a recorded fleet acceptance run | A git worktree per sub-agent, or a written record of one fleet round | TEN-530 / TEN-497 | TEN-530 open for docs and real-machine acceptance |
-| Memory & personalization | 7.7 vs 8.3 | 7.7 vs 8.3 | 7.7 vs 8.3 | A vector index; an embedder that needs no separate service | Bundle a local embedder | none | No ticket |
+| Docs, community, ecosystem | 2 vs 9 | 3.3 vs 9 | 4.3 vs 9 | Users, issues, outside review; no contributing guide or templates | A contributing guide and templates, then one outside review or the first outside issues answered | TEN-576 (new), TEN-442 | To do. Three tickets filed (TEN-585 to TEN-587); the contributing guide is TEN-448. TEN-449 still says "to do" though the repo is public |
+| Browser & computer control | 3.3 vs 9 | 4.7 vs 9 | 4.7 vs 9 | Clicks at coordinates, full-page views, desktop control, human takeover | Click and type at coordinates on the screenshot the model already sees | TEN-574 (new) | To do. Three tickets filed (TEN-579 to TEN-581). TEN-493 is done for what the model sees |
+| Extensibility | 5.7 vs 8.7 | 5.7 vs 8.7 | 5.7 vs 8.7 | Bundled skill scripts do not run; no way to install community skills | Run skill scripts through the existing approval and sandbox path | TEN-496 | To do. TEN-590 and TEN-591 filed |
+| Autonomy & scheduling | 6 vs 9 | 6 vs 9 | 6 vs 9 | Webhook, mail and file triggers; delivery beyond Discord; a watchdog | One authenticated webhook trigger for cron jobs | TEN-497 | To do. TEN-593 and TEN-594 filed |
+| Running commands | 4.3 vs 9 | 6.3 vs 9 | 6.3 vs 9 | PTY, a code runner, multi-line input, background jobs inside the sandbox | A PTY mode, or background jobs under the container backend | TEN-575 (new) | To do. Three tickets filed (TEN-582 to TEN-584). TEN-488 is done |
+| Self-improvement loop | 5 vs 7.7 | 5 vs 7.7 | 5 vs 7.7 | A loop that changes skills by itself with undo; outcome scoring | Ship the missing fitness baseline so the existing gated loop can run | TEN-496 | To do. TEN-592 filed; the baseline is TEN-452 |
+| Install & cross-platform | 4.3 vs 8.3 | 4 vs 8.3 | 6.3 vs 8.3 | Homebrew, a Docker image, packages, macOS notarisation | A Homebrew tap and a Docker image from the release job | TEN-495 | In progress. 9 done, 1 in progress, 3 to do (notarisation, update-system audit, real-machine acceptance). TEN-596 and TEN-597 filed |
+| Model choice & local LLMs | 7 vs 9 | 8 vs 9 | 8 vs 9 | Presets for Gemini, OpenRouter, Bedrock, Vertex, Azure | Presets for OpenRouter and Gemini | TEN-577 (new) | To do. TEN-588 filed |
+| Multi-agent / delegation | 5.7 vs 8 | 5.7 vs 8 | 7.3 vs 8.3 | A workspace per sub-agent; a default spend limit; a recorded fleet acceptance run | A git worktree per sub-agent, or a written record of one fleet round | TEN-530 / TEN-497 | TEN-530 open for docs and real-machine acceptance. TEN-598 and TEN-595 filed |
+| Memory & personalization | 7.7 vs 8.3 | 7.7 vs 8.3 | 7.7 vs 8.3 | A vector index; an embedder that needs no separate service | Bundle a local embedder | TEN-577 (new) | To do. TEN-589 filed |
 
 The Docker sandbox (TEN-453) has not moved since 2026-11-13: 4 tickets done, 11 in progress, 9 to do.
+
+"Filed" means the ticket was created from this review on 2026-12-01. Before that, five of these eleven gaps had
+no open ticket for the work that is left.
 
 **What the judges named as the highest-leverage next steps**
 
@@ -309,23 +312,28 @@ These are not scores, but they came out of the checks and need attention.
   own home and the folders under `/home` (`cmd/tenant/childmux.go:302-332`). An account with its home elsewhere,
   such as `/var/lib/jenkins`, has its `.ssh`, `.aws` and `.kube` outside the list. The machine's Tenant runs as
   root by default and `fleet_read` from the master's terminal or dashboard needs no approval, so the master's
-  agent could read such a key. The text comes back marked sensitive, so sending it onward still asks. Not in Jira.
+  agent could read such a key. The text comes back marked sensitive, so sending it onward still asks. TEN-599; a fix is in progress.
 - **The Latest release checks less than the betas.** On `v0.3.0` a plain `tenant update` verifies the checksum, and
-  the signature only if cosign is installed. The built-in key check is only in `v0.4.0-beta.2`.
+  the signature only if cosign is installed. The built-in key check is only in `v0.4.0-beta.2`. TEN-600.
 - **Two fleet defaults got looser.** A one-time code alone now confirms a new machine. A new machine also starts
-  with the master's approval modes and its saved "always" rules, which then apply as root or SYSTEM.
+  with the master's approval modes and its saved "always" rules, which then apply as root or SYSTEM. Both were
+  chosen on purpose in November, so this is filed as a decision to record: TEN-601.
 - **Cron is still not confined by default, and team runs still have no default spending limit.** Both carried
   over from 2026-11-13. One mitigation was missed last time: cron jobs that can run commands are off until
-  `cron.allow_exec` is set.
+  `cron.allow_exec` is set. TEN-602 and TEN-603.
 - **Tenant's fixed token cost is still unrecorded**, for the third review. No command prints the prompt size.
+  TEN-604.
+- **Read-only git commands run what a folder's config names.** `git status`, `git diff` and `git log -p` skip the
+  prompt, and a hostile `.git/config` in a folder the model chooses can make git start a program. The code lists
+  this as a known limit. From Judge B's card. TEN-607.
 - **Two tests depend on the shell they are started from on Windows.** `TestBashCompletionParses` and
-  `TestLoggingEndToEnd` fail when the suite is started from PowerShell and pass from Git Bash and in CI.
+  `TestLoggingEndToEnd` fail when the suite is started from PowerShell and pass from Git Bash and in CI. TEN-605.
 - **Process.** Admins are not bound by the required checks on `main`, no pull request had a reviewer, and there
-  were 20 tags in 18 days. The Docker sandbox workstream did not move.
+  were 20 tags in 18 days. The Docker sandbox workstream did not move. TEN-587.
 - **Stale text.** 21 code comments cite `docs/plans/gap6-fleet-plan.md`, which is not in the repo. The README
   names only Seatbelt as a sandbox. The GitHub description still says "MCP framework in GO". Two messages still
   call the container backend "planned" (`cmd/tenant/execprofiles.go:431-434`, `internal/sandbox/sandbox.go:375`).
-  A comment says fleet has ten tools; it has eleven (`cmd/tenant/fleettools.go:442`).
+  A comment says fleet has ten tools; it has eleven (`cmd/tenant/fleettools.go:442`). TEN-606.
 
 **Corrections to the 2026-11-13 record** (the old files are left as they were)
 
