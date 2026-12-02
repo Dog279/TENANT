@@ -845,6 +845,59 @@ func TestAccountDatabaseHomes(t *testing.T) {
 	}
 }
 
+// One reading of the account database is used for a few seconds, and a
+// reading that comes back empty never takes a home off the list: the last
+// one that held accounts stays in use until a later one holds some again.
+func TestAccountDatabaseIsKeptBetweenReadings(t *testing.T) {
+	readings := []string{
+		"jenkins:x:112:118::/var/lib/jenkins:/bin/bash\ngit:x:114:121::/srv/git:/bin/sh\n",
+		" \n", // the directory service did not answer, the file could not be read
+		"app:x:1001:1001::/opt/app:/bin/sh\n",
+	}
+	now, reads := time.Unix(1_000_000, 0), 0
+	db := &accountDB{keep: 5 * time.Second, now: func() time.Time { return now },
+		read: func() string { reads++; return readings[reads-1] }}
+	none := func(string) string { return "" }
+	check := func(when string, wantReads int, in []string, out ...string) {
+		t.Helper()
+		homes := accountHomes("linux", none, db.get())
+		for _, h := range in {
+			if !slices.Contains(homes, h) {
+				t.Errorf("%s: %s is not among the homes %q", when, h, homes)
+			}
+		}
+		for _, h := range out {
+			if slices.Contains(homes, h) {
+				t.Errorf("%s: %s is still among the homes %q", when, h, homes)
+			}
+		}
+		if reads != wantReads {
+			t.Errorf("%s: the database was read %d times, want %d", when, reads, wantReads)
+		}
+	}
+	both := []string{"/var/lib/jenkins", "/srv/git"}
+	check("the first call", 1, both)
+	now = now.Add(4 * time.Second)
+	check("four seconds later", 1, both)
+	now = now.Add(time.Second)
+	check("an empty reading", 2, both)
+	now = now.Add(4 * time.Second)
+	check("soon after the empty reading", 2, both) // nor is a reading that fails tried again on every call
+	now = now.Add(time.Second)
+	check("the next reading that holds accounts", 3, []string{"/opt/app"}, both...)
+
+	// A database that has never been read with anything in it gives no home,
+	// and is asked again once the time is up.
+	empty := &accountDB{keep: 5 * time.Second, now: func() time.Time { return now }, read: func() string { reads++; return "" }}
+	if got := empty.get() + empty.get(); got != "" || reads != 4 {
+		t.Errorf("an empty database: %q after %d readings, want none after 4", got, reads)
+	}
+	now = now.Add(5 * time.Second)
+	if got := empty.get(); got != "" || reads != 5 {
+		t.Errorf("an empty database, five seconds on: %q after %d readings, want none after 5", got, reads)
+	}
+}
+
 // This machine's own account database is read, and names an account every
 // machine of its kind has.
 func TestAccountDatabaseOfThisMachine(t *testing.T) {

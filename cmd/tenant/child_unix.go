@@ -105,12 +105,15 @@ func readAccountDatabase() string {
 
 // directoryHomes asks macOS's directory service for the home of every local
 // account. dscl is a command-line program: it shows no window. A directory
-// service that has not answered in two seconds adds no home to that call;
-// the folders accountHomes lists count all the same. Its own function, so a
-// test runs it where there is no dscl too.
+// service that has not answered in two seconds gives nothing, not the part
+// of the list it got to, and the last full answer stays in use (accountDB).
+// Its own function, so a test runs it where there is no dscl too.
 func directoryHomes() string {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	out, _ := procprotect.Output(exec.CommandContext(ctx, "/usr/bin/dscl", ".", "-list", "/Users", "NFSHomeDirectory"))
+	out, err := procprotect.Output(exec.CommandContext(ctx, "/usr/bin/dscl", ".", "-list", "/Users", "NFSHomeDirectory"))
+	if err != nil {
+		return ""
+	}
 	return string(out)
 }

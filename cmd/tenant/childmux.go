@@ -31,6 +31,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"tenant/internal/fleet"
@@ -168,7 +169,9 @@ func childExecConfig(dir, data string, confirm confirmFunc, current func() (flee
 
 // childOS is the OS plugin as a child serves it. The file tools' boundary is
 // worked out for each call, so an account made after the child started, and
-// a path the operator has just added to child.json, are covered at once.
+// a path the operator has just added to child.json, are covered at once (an
+// account whose home only the account database names, within
+// accountDatabaseKeep).
 type childOS struct {
 	svc    *osys.Service
 	policy func() osys.Policy
@@ -307,19 +310,51 @@ func machineSecrets(goos string, env func(string) string) []string {
 		"/var/lib/docker/containers", "/var/lib/docker/swarm"}
 }
 
-// accountDatabase reads what the machine's own account database says of home
+// accountDatabase is what the machine's own account database says of home
 // folders, as text for databaseHomes. A variable, so a test can describe a
 // machine with other accounts.
-var accountDatabase = readAccountDatabase
+var accountDatabase = (&accountDB{read: readAccountDatabase, now: time.Now, keep: accountDatabaseKeep}).get
+
+// accountDatabaseKeep is how long one reading of the account database is
+// used: an account made since is in the next one.
+const accountDatabaseKeep = 5 * time.Second
+
+// accountDB keeps the last reading of the account database. Two reasons. On
+// macOS a reading is a run of dscl, and a file tool is called often. And the
+// list of secret paths must not get shorter because a reading failed: one
+// that comes back empty (the directory service was slow, the file could not
+// be read) changes nothing, and the last one that held accounts stays in use
+// until a later reading holds some again.
+type accountDB struct {
+	read func() string
+	now  func() time.Time
+	keep time.Duration
+
+	mu   sync.Mutex // held while reading: calls that come together share one reading
+	text string     // the last reading that held anything
+	at   time.Time  // when read last ran, whatever it gave
+}
+
+func (d *accountDB) get() string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if now := d.now(); d.at.IsZero() || now.Sub(d.at) >= d.keep {
+		d.at = now
+		if text := d.read(); strings.TrimSpace(text) != "" {
+			d.text = text
+		}
+	}
+	return d.text
+}
 
 // accountHomes lists the home folder of every account on the machine as it
 // is now: a child that runs as root or SYSTEM reads all of them. The folders
 // where homes usually are get listed, and db, the machine's account database
 // (accountDatabase), names the homes that are somewhere else: a service
 // account's under /var/lib, /srv or /opt, a profile on another drive.
-// ponytail: lists the homes on every file-tool call, and on macOS reading the
-// database is one run of dscl. Cache the list for a few seconds if a machine
-// with thousands of accounts makes that slow.
+// ponytail: lists the folders on every file-tool call. Keep that list for a
+// few seconds too, as the database is kept (accountDB), if a machine with
+// thousands of accounts makes it slow.
 func accountHomes(goos string, env func(string) string, db string) []string {
 	var homes, parents []string
 	switch goos {
