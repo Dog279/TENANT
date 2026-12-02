@@ -20,9 +20,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"net"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -476,10 +478,27 @@ func (d dashFleet) Update(id, version, arch, build string, allowOlder bool) erro
 		}
 		return dashboard.PlainError("Nothing was sent: no process holds the fleet right now, so no machine is online.")
 	}
-	if err := upd.Start(mgr, m.ID, fleetUpdateOpts{version: version, arch: arch, allowOlder: allowOlder, build: build}); err != nil {
+	o := fleetUpdateOpts{version: version, arch: arch, allowOlder: allowOlder, build: build}
+	if err := upd.Start(mgr, m.ID, o); err != nil {
 		return dashboard.PlainError("Nothing was sent: " + err.Error() + ".")
 	}
+	d.updateAsked(m, o, "")
 	return nil
+}
+
+// updateAsked files who asked for a machine's update and from where: its
+// Security record and its line in the fleet log, beside the steps the update
+// itself writes there (fleet/1301), which name nobody.
+//
+// ponytail: `tenant fleet update` at a terminal asks through this page's
+// endpoint, so its record says dashboard; have the command name itself when
+// that matters.
+func (d dashFleet) updateAsked(m fleet.Machine, o fleetUpdateOpts, rollout string) {
+	to := cmp.Or(o.aimed().version, "the latest release")
+	if o.build != "" {
+		to = "the build " + filepath.Base(o.build)
+	}
+	d.ops.audit(m, "update asked for", "to "+to+rollout)
 }
 
 // StartRollout updates many machines a few at a time, through this
@@ -515,8 +534,12 @@ func (d dashFleet) StartRollout(ids []string, version, arch string, allowOlder b
 		}
 		machines = append(machines, fleetRolloutMachine{ID: id, Name: m.Name})
 	}
-	if err := ro.Start(mgr, machines, fleetUpdateOpts{version: version, arch: arch, allowOlder: allowOlder}, limit); err != nil {
+	o := fleetUpdateOpts{version: version, arch: arch, allowOlder: allowOlder}
+	if err := ro.Start(mgr, machines, o, limit); err != nil {
 		return dashboard.PlainError("Nothing was sent: " + err.Error() + ".")
+	}
+	for _, m := range machines {
+		d.updateAsked(fleet.Machine{ID: m.ID, Name: m.Name}, o, fmt.Sprintf(", in a rollout of %d machines, %d at a time", len(machines), limit))
 	}
 	return nil
 }

@@ -78,3 +78,23 @@ var UpdateInterrupted = System.Event(2501, event.Warning, "Update", "The update 
 	Doc("tenant update swapped the binary but never confirmed the new version running: its marker is still there.",
 		"An OS stop or a kill landed during the update.",
 		"Run tenant update: it clears the marker when the new version is what runs, and offers --rollback otherwise.")
+
+// What tenant update did to this computer's own Tenant. It runs as a process
+// of its own, at a terminal or started by the dashboard's Update page (the
+// event's surface says which), and these are its record in the log book: the
+// lines it prints go to the terminal, or to the page's file.
+
+var UpdateStarted = System.Event(1502, event.Info, "Update", "Update from {from} to {to} started", "from", "to", "verified").
+	Doc("tenant update fetched and checked a release, and is about to back up the data and swap the binary. verified says how the download was checked. The audit record is security/4511.",
+		"tenant update at a terminal, or Update on the dashboard's Update page.",
+		"None. Updated (system/1503) or a failure (system/3501) follows.")
+
+var UpdateDone = System.Event(1503, event.Info, "Update", "Updated from {from} to {to}", "from", "to", "restart").
+	Doc("The new binary is in place. restart says what started it: the service manager, serve by itself, or nothing, in which case the old version runs until Tenant is restarted.",
+		"The update that system/1502 started went through.",
+		"None, unless restart says nothing was restarted: then restart Tenant.")
+
+var UpdateFailed = System.Event(3501, event.Error, "Update", "The update from {from} to {to} did not go through at {step}: {err}", "from", "to", "step", "err").
+	Doc("An update that had started stopped. step is backup, swap, restart or confirm. Up to the swap nothing of the install changed; after it err says whether the old binary was put back.",
+		"The backup could not be written, the binary could not be replaced, Tenant could not be restarted, or the new version did not come up and the old one was put back.",
+		"Read err. tenant update tries again; tenant update --rollback puts the previous binary back when the new one is in place and does not start.")

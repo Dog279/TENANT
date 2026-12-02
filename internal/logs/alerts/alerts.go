@@ -84,6 +84,9 @@ var Builtin = []Spec{
 	// TEN-555: the embedder has given no embedding for five minutes; memory
 	// recall and wiki search are failing behind a Tenant that looks up.
 	{Name: "embedder-silent", Filter: "provider:system id:3110"},
+	// A quality check too few of whose tasks were graded: the Quality model
+	// or the provider was out, and the run's overall is not the agent's.
+	{Name: "eval-not-scored", Filter: "provider:eval id:3002"},
 	{Name: "critical", Filter: "level:critical"},
 }
 

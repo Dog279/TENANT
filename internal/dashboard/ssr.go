@@ -336,9 +336,10 @@ type dashboardData struct {
 	ActTools     int // the tools that change things that are on (actTools)
 	// Quality (TEN-200): plain status-board summary of the eval gate. HasQuality
 	// is false when no EvalControl is wired or no check has run yet.
-	HasQuality   bool
-	QualityScore float64
-	QualityTrend string // "up" | "steady" | "down"
+	HasQuality      bool
+	QualityScore    float64
+	QualityUnscored bool   // the last run graded too few tasks to be a score (EvalScheduleView.Unscored)
+	QualityTrend    string // "up" | "steady" | "down"
 	// Skills learned (live count) — 0/absent when no SkillControl is wired.
 	HasSkills     bool
 	SkillsLive    int
@@ -397,6 +398,7 @@ func (s *Server) handleDashboardPage(w http.ResponseWriter, r *http.Request) {
 		if sch := s.eval.Schedule(); sch.HasRun {
 			d.HasQuality = true
 			d.QualityScore = sch.LastScore
+			d.QualityUnscored = sch.Unscored
 			d.QualityTrend = sch.Trend
 		}
 	}

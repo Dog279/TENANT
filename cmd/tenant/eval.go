@@ -947,7 +947,7 @@ func baselineFromArtifact(artifactPath, artifactDir string, w io.Writer) error {
 			}
 		}
 	}
-	if infra*3 > graded {
+	if evalGutted(infra, graded) {
 		return fmt.Errorf("artifact looks infra-damaged (%d of %d graded tasks failed on infrastructure) - pick a cleaner run", infra, graded)
 	}
 	base := eval.NewBaseline(&rep, time.Now().UTC().Format(time.RFC3339), "", "")

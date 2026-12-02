@@ -53,6 +53,7 @@ type EvalScheduleView struct {
 	LastTotal int
 	Skipped   int
 	Ungraded  int
+	Unscored  bool   // too few tasks were graded for LastScore to mean anything: shown as "Not scored"
 	Trend     string // "up" | "steady" | "down" | ""
 	// Live progress of a check running RIGHT NOW (zero values = idle).
 	Running    bool

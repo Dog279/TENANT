@@ -48,6 +48,15 @@ type evalTrendEntry struct {
 	InfraUngraded map[string]int `json:"infra_ungraded,omitempty"`
 }
 
+// evalGutted is the line past which a run's graded tasks no longer stand for
+// the run: more than a third as many were lost to infrastructure as graded.
+func evalGutted(infra, graded int) bool { return infra*3 > graded }
+
+// Unscored reports a run whose Overall says nothing about the agent: it is
+// the score of the few tasks that needed no grader (the R340, 2026-11-27 to
+// 12-01: 54 ungraded each night, and 5 of 10 shown as a Quality score of 50).
+func (e evalTrendEntry) Unscored() bool { return evalGutted(e.Ungraded, e.Total) }
+
 func evalTrendPath(artifactDir string) string {
 	return filepath.Join(artifactDir, "trend.jsonl")
 }
@@ -156,6 +165,9 @@ func renderEvalTrend(entries []evalTrendEntry, n int) string {
 			} else {
 				status = "ok"
 			}
+		}
+		if e.Unscored() {
+			status = "NOT SCORED"
 		}
 		if e.Ungraded > 0 {
 			status += fmt.Sprintf(" (%d ungraded)", e.Ungraded)

@@ -17,7 +17,8 @@
   <div class="card stat">
     <div class="stat-label">Quality score</div>
     <div class="stat-value">
-      {{if .Sched.HasRun}}{{printf "%.0f" .Sched.LastScore}}<span class="dim"> / 100</span>
+      {{if .Sched.Unscored}}<span class="risk">Not scored</span>
+      {{else if .Sched.HasRun}}{{printf "%.0f" .Sched.LastScore}}<span class="dim"> / 100</span>
         {{if eq .Sched.Trend "up"}}<span class="trend-up">↑</span>{{else if eq .Sched.Trend "down"}}<span class="trend-down">↓</span>{{else}}<span class="dim">→</span>{{end}}
       {{else}}<span class="dim">—</span>{{end}}
     </div>

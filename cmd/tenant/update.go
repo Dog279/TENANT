@@ -205,7 +205,7 @@ func exeName() string {
 // runUpdate is the plan's eleven steps (docs/plans/install-upgrade-plan.md,
 // PR B). Nothing of the install changes before step 8, so every failure up
 // to the swap leaves only staging files, which the next run wipes.
-func runUpdate(ctx context.Context, u *updateEnv, o updateOpts) error {
+func runUpdate(ctx context.Context, u *updateEnv, o updateOpts) (err error) {
 	marker := updateMarker(u.c.dataDir)
 	if o.rollback {
 		return u.rollback(ctx, marker, o.now)
@@ -344,10 +344,26 @@ func runUpdate(ctx context.Context, u *updateEnv, o updateOpts) error {
 			return exitError{2, "not confirmed"}
 		}
 	}
+	// From here the update is under way, and the log book says so: who started
+	// it and from where, then how it ended (an Audit each: a command's plain
+	// events are not filed). What is printed stays the terminal's, or the
+	// Update page's file.
+	surface := surfaceCLI
+	if o.selfRestart { // only the dashboard's Update page passes it
+		surface = surfaceDashboard
+	}
+	who := []any{"from", version.Version, "to", newV, "actor", actorOperator, "surface", surface}
+	_ = catalog.SoftwareUpdated.Audit(ctx, append(who, "verified", said)...)
+	_ = catalog.UpdateStarted.Audit(ctx, append(who, "verified", said)...)
+	defer func() {
+		if err != nil {
+			_ = catalog.UpdateFailed.Audit(ctx, append(who, "step", cmp.Or(st.Step, "backup"), "err", err)...)
+		}
+	}()
 	// 7. The rollback point for the data: the binary alone cannot go back
 	// once a newer version has migrated a store (the log book refuses a
 	// newer schema).
-	if err := preUpdateBackup(ctx, u.c, backupPath); err != nil {
+	if err := preUpdateBackup(ctx, u.c, backupPath, surface); err != nil {
 		return err
 	}
 	fmt.Fprintf(u.out, "backup written: %s\n", backupPath)
@@ -413,6 +429,7 @@ func runUpdate(ctx context.Context, u *updateEnv, o updateOpts) error {
 	}
 	if restart == nil {
 		_ = selfupdate.ClearState(marker)
+		_ = catalog.UpdateDone.Audit(ctx, append(who, "restart", "nothing was restarted: the old version runs until Tenant is")...)
 		fmt.Fprint(u.out, restartNotice(version.Version, newV, running, tasks))
 		return nil
 	}
@@ -435,6 +452,11 @@ func runUpdate(ctx context.Context, u *updateEnv, o updateOpts) error {
 		}
 	}
 	_ = selfupdate.ClearState(marker)
+	by := "the service manager"
+	if u.restart == nil {
+		by = "serve, by itself"
+	}
+	_ = catalog.UpdateDone.Audit(ctx, append(who, "restart", by)...)
 	fmt.Fprintf(u.out, "updated %s -> %s\n", version.Version, newV)
 	return nil
 }
@@ -587,7 +609,7 @@ func preUpdateBackupPath(dataDir, from string) string {
 //
 // ponytail: one rollback point; keep N when someone needs to go back two
 // versions.
-func preUpdateBackup(ctx context.Context, c *commonFlags, dest string) error {
+func preUpdateBackup(ctx context.Context, c *commonFlags, dest, surface string) error {
 	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
 		return err
 	}
@@ -606,7 +628,7 @@ func preUpdateBackup(ctx context.Context, c *commonFlags, dest string) error {
 		return err
 	}
 	_ = privacy.NoteBackup(privacy.Data{DataDir: c.dataDir}, res.Path, res.Manifest.CreatedAt)
-	_ = catalog.BackupWritten.Audit(ctx, "path", res.Path, "bytes", res.Bytes, "encrypted", false, "actor", actorOperator, "surface", surfaceCLI)
+	_ = catalog.BackupWritten.Audit(ctx, "path", res.Path, "bytes", res.Bytes, "encrypted", false, "actor", actorOperator, "surface", surface)
 	return nil
 }
 

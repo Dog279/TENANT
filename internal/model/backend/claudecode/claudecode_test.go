@@ -142,6 +142,26 @@ func TestClassifyCLIFailure(t *testing.T) {
 	}
 }
 
+// A failed stream-json run says why in its last line, after an init line
+// longer than the snippet (the R340's judge, 2026-11-27: five days of
+// "claude -p failed: {init…" for a model name the CLI did not know).
+func TestClassifyCLIFailureReadsTheResultLine(t *testing.T) {
+	stdout := `{"type":"system","subtype":"init","tools":["` + strings.Repeat("Tool\",\"", 200) + `Write"],"model":"mythos-5-2"}` + "\n" +
+		`{"type":"result","subtype":"success","is_error":true,"api_error_status":404,"result":"There's an issue with the selected model (mythos-5-2). It may not exist or you may not have access to it."}` + "\n"
+	got := classifyCLIFailure("", stdout)
+	if !errors.Is(got, model.ErrInternal) || !strings.Contains(got.Error(), "issue with the selected model (mythos-5-2)") {
+		t.Fatalf("the reason is not in the error: %v", got)
+	}
+	if strings.Contains(got.Error(), `"subtype":"init"`) {
+		t.Fatalf("the init line is still what is reported: %v", got)
+	}
+	// A limit named only in the result line is still a limit.
+	limit := `{"type":"system","subtype":"init"}` + "\n" + `{"type":"result","is_error":true,"result":"Claude usage limit reached"}`
+	if got := classifyCLIFailure("", limit); !errors.Is(got, model.ErrRateLimited) {
+		t.Fatalf("classify(limit in the result line) = %v, want rate limited", got)
+	}
+}
+
 // --- env scrubbing --------------------------------------------------------
 
 func TestScrubbedEnv(t *testing.T) {

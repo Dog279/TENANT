@@ -168,10 +168,15 @@ var AddressesNotTaken = Events.Event(2113, event.Warning, "Link", "Machine {name
 
 // Calls: the agent's work on a machine.
 
-var Called = Events.Event(1201, event.Info, "Call", "Call {tool} on {name}: {outcome}", "host", "name", "tool", "call", "origin", "outcome", "took", "audit").
-	Doc("The agent made one tool call on a fleet machine. host is the machine's id, origin where the turn came from, and audit the hash of the record the machine wrote of the same call in its own audit log, so the two logs can be laid side by side.",
+var Called = Events.Event(1201, event.Info, "Call", "Call {tool} on {name}: {outcome}", "host", "name", "tool", "what", "call", "origin", "outcome", "took", "audit").
+	Doc("The agent made one tool call on a fleet machine. what is the command, the path or the process the call acts on, cut to 300 bytes (never a file's content; the turn's own record has the whole arguments). host is the machine's id, origin where the turn came from, and audit the hash of the record the machine wrote of the same call in its own audit log, so the two logs can be laid side by side.",
 		"A turn used one of the fleet tools on this machine, and the machine's approval settings let it.",
-		"None. For a call that was not done, outcome says why.")
+		"None. For a call that was not done or a tool that failed, outcome says why, in the machine's words.")
+
+var CallNotMade = Events.Event(2202, event.Warning, "Call", "A call of {tool} to {name} was not made: {reason}", "name", "tool", "origin", "reason").
+	Doc("The agent tried a fleet tool and was turned away before anything went to a machine. name is the machine as the agent named it, in quotes: it may be no machine of the fleet.",
+		"The machine is paused or waits to be confirmed, no machine has that name, the turn's origin is not opened for the fleet, the machine's settings do not let this origin reach it, the call was not approved, or another Tenant process holds the fleet's links.",
+		"None when intended. reason says which; an approval that was denied or timed out is in the Security log.")
 
 var CallResult = Events.Event(1202, event.Info, "Call", "The rest of call {call}'s result on {name} was read", "host", "name", "call", "origin", "audit").
 	Doc("The agent read a further page of a call's result that the machine kept for it.",
@@ -188,8 +193,8 @@ var NoteKept = Events.Event(1204, event.Info, "Call", "A note of this turn's wor
 		"A turn made calls on the machine.",
 		"None.")
 
-var WorkRemembered = Events.Event(1205, event.Info, "Call", "This turn's work goes into the memory of {hosts}", "hosts").
-	Doc("After a turn that worked on fleet machines, its notes are being added to each machine's memory.",
+var WorkRemembered = Events.Event(1205, event.Info, "Call", "This turn's work went into the memory of {hosts}", "hosts").
+	Doc("After a turn that worked on fleet machines, what it did on each was written into that machine's memory. A machine it could not be written for has its own event (fleet/2201).",
 		"A turn made calls on one or more machines.",
 		"None.")
 
@@ -215,13 +220,43 @@ var UpdateNotDone = Events.Event(2301, event.Warning, "Update", "Update of {name
 		"The release could not be fetched or verified, the machine is offline or refuses the update under its own rule, the link dropped, or the new version did not start.",
 		"Read line. The machine runs what it ran before; tenant fleet update <name> tries again.")
 
+// Rollouts: many machines updated a few at a time. Each machine's own update
+// writes its steps above (fleet/1301 and 2301).
+
+// Rollout is the activity of one rollout: start when it is asked for, stop
+// when no machine of it is left to update, fail when a machine stopped it.
+var Rollout = Events.Event(1302, event.Info, "Update", "Rollout of {version} to {machines} machines", "version", "machines", "limit", "names", "done", "skipped", "failed", "not_started", "stopped").
+	Doc("A rollout: start with the version it aims at, its machines and how many are updated at once; stop with how many ended done, skipped, failed and never started, and in stopped why it ended early when it did. It fails when a machine's update failed or was rolled back, which stops the rollout there.",
+		"Update selected or Update all on the dashboard's Update page. (tenant fleet update --all and --group update one machine after the other and are not rollouts.)",
+		"None for a stop. For a failure, read the failing machine's update (fleet/2301), then start a new rollout: it sends nothing to a machine that already runs the version.")
+
+var RolloutMachine = Events.Event(1303, event.Info, "Update", "Rollout: {name} {status}", "name", "machine", "status", "reason").
+	Doc("How one machine of a rollout ended: done, skipped (its update was refused, at the start or by the machine), rolled_back, failed, or not_started (the rollout stopped before its turn). reason is the line that says why.",
+		"The rollout reached the machine, or stopped before it did.",
+		"None for done. For the rest, reason says what to put right before the next rollout.")
+
+var RolloutCut = Events.Event(2302, event.Warning, "Update", "The rollout started {started} was cut short when this Tenant stopped", "started", "version", "machines", "ended", "interrupted", "not_started").
+	Doc("The Tenant that ran a rollout stopped in the middle of it, and the rollout is not taken up again: it is closed where it stood. interrupted names the machines whose update was under way; how each went is its own update's record once it links again.",
+		"Tenant was restarted or updated itself while a rollout ran.",
+		"Give the interrupted machines a few minutes to link again, then start a new rollout: it sends nothing to a machine that already runs the version.")
+
 // The machines' memory: the master's copy of each machine's memory, and the
 // encrypted copies the machine holds of it.
 
 var MemoryCopy = Events.Event(1401, event.Info, "Memory", "Memory of machine {machine} was {what} a copy (generation {generation})", "machine", "what", "generation", "aside").
-	Doc("The master compared its copy of a machine's memory with the copy the machine holds and brought the two in step: what says which way (sent to the machine, or rebuilt from the machine's).",
-		"The machine connected, or the regular comparison ran, and the two differed.",
+	Doc("The master's copy of a machine's memory was rebuilt from, or replaced by, the copy the machine holds. The other way, a new generation reaching the machine, is the state changing to in_step (fleet/1409).",
+		"The machine connected, or the regular comparison ran, and the machine's copy was the one to keep.",
 		"None.")
+
+var MemoryState = Events.Event(1409, event.Info, "Memory", "Memory of machine {machine} is {state}: {detail}", "machine", "state", "detail").
+	Doc("Where a machine's memory stands changed, as the Fleet page's memory column shows it. in_step: the machine holds the master's newest generation (the master sent it, or nothing had changed). behind: the master has a generation the machine does not hold yet, and detail says why: the machine is offline, or the copy could not be sent or fetched.",
+		"The master made a new generation (a turn worked on the machine, a note, a forget), the machine connected, or the regular comparison ran.",
+		"None for in_step. behind puts itself right when the machine is next online; if it stays, read detail.")
+
+var MemoryUnknown = Events.Event(2415, event.Warning, "Memory", "The memory of machine {machine} could not be compared: {detail}", "machine", "detail").
+	Doc("The master could not bring its copy of a machine's memory and the machine's own in step, and does not know where the two stand. Nothing was overwritten.",
+		"The master's copy cannot be read or is damaged with no copy left on either side, the machine's copy could not be rebuilt from, the machine's Tenant is too old to keep a copy, or the comparison did not settle.",
+		"Read detail. It is tried again every five minutes; for an old Tenant, update the machine.")
 
 var ForgetApplied = Events.Event(1402, event.Info, "Memory", "A forget was applied to the memory of machine {machine}", "machine", "removed", "generation").
 	Doc("Something the operator asked to be forgotten was removed from a machine's memory, and a new generation of it was made.",

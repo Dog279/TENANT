@@ -135,6 +135,8 @@ func TestBuiltinRules(t *testing.T) {
 		{"logbook-full", []event.Event{full(96)}, []event.Event{full(80)}},
 		{"embedder-silent", []event.Event{{Provider: "system", ID: 3110, Level: event.Error, Msg: "The embedder has not answered for 5m30s"}},
 			[]event.Event{{Provider: "system", ID: 1110, Level: event.Info, Msg: "The embedder answers again"}}},
+		{"eval-not-scored", []event.Event{{Provider: "eval", ID: 3002, Level: event.Error, Msg: "Eval full was not scored: 54 tasks were not graded and 10 were"}},
+			[]event.Event{{Provider: "eval", ID: 2001, Level: event.Warning, Msg: "Eval task adv-001 was not graded"}}},
 		{"critical", []event.Event{{Provider: "discord", ID: 3001, Level: event.Critical, Msg: "boom"}},
 			[]event.Event{{Provider: "discord", ID: 3001, Level: event.Error, Msg: "boom"}}},
 	} {
@@ -329,7 +331,7 @@ func TestCompile(t *testing.T) {
 			t.Errorf("critical merged into %+v", r.Spec)
 		}
 	}
-	if want := []string{"unexpected-exit", "sandbox-unattended", "logbook-full", "embedder-silent", "critical", "mine"}; !slices.Equal(names, want) {
+	if want := []string{"unexpected-exit", "sandbox-unattended", "logbook-full", "embedder-silent", "eval-not-scored", "critical", "mine"}; !slices.Equal(names, want) {
 		t.Errorf("rules %v, want %v", names, want)
 	}
 	if len(bad) != 2 || bad["mine"] == nil || bad["broken"] == nil {

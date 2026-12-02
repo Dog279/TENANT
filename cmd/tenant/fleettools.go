@@ -25,6 +25,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -393,6 +394,7 @@ func (p *fleetToolPlugin) Dispatch(ctx context.Context, call model.ToolCall) (st
 	}
 	t, refusal := fleetReach(ctx, a.Host)
 	if t == nil {
+		fleetNotMade(ctx, call.Name, a.Host, refusal)
 		return refusal, true, nil
 	}
 	if call.Name == "fleet_note" {
@@ -429,6 +431,7 @@ func (p *fleetToolPlugin) onMachine(ctx context.Context, t *fleetTarget, tool st
 		return t.say(ctx, "the result of call "+a.ID, res, err)
 	case tool == "fleet_call":
 		if refusal := t.askBefore(ctx, a); refusal != "" {
+			fleetNotMade(ctx, tool, t.m.Name, refusal)
 			return refusal, true, nil
 		}
 	}
@@ -439,7 +442,7 @@ func (p *fleetToolPlugin) onMachine(ctx context.Context, t *fleetTarget, tool st
 
 // --- arguments ---
 
-// fleetArgs is every argument a fleet tool takes. One shape for all ten
+// fleetArgs is every argument a fleet tool takes. One shape for all eleven
 // means one parser stands between the model's JSON and the link.
 type fleetArgs struct {
 	Host string `json:"host,omitempty"`
@@ -750,6 +753,18 @@ func fleetReach(ctx context.Context, host string) (*fleetTarget, string) {
 	return t, ""
 }
 
+// fleetNotMade files a fleet call that was turned away before anything went to
+// a machine: until now only the model was told. host is the name the agent
+// gave, which may be no machine's, so it goes in quotes.
+func fleetNotMade(ctx context.Context, tool, host, refusal string) {
+	d := fleetDeps
+	if d == nil || d.store == nil || d.origin == nil || d.store() == nil {
+		return // a Tenant with no fleet has no fleet log
+	}
+	fleet.CallNotMade.Log(ctx, "name", fleetQuote(host), "tool", tool, "origin", d.origin(ctx).Name,
+		"reason", fleetCut(strings.TrimPrefix(refusal, "fleet: "), 300))
+}
+
 // fleetAskFirst is o with one more rule: what it would have allowed, it asks
 // about. A turn that has an answer from one machine decides through it for
 // every call to another machine that is not a plain read, so text from the
@@ -791,8 +806,8 @@ func (t *fleetTarget) run(ctx context.Context, tool string, args json.RawMessage
 	switch {
 	case err != nil:
 		outcome = "not done: " + fleetShown(err.Error(), 200)
-	case res.IsError:
-		outcome = "the tool failed"
+	case res.IsError: // why, in the machine's words: another computer's text, so in quotes
+		outcome = "the tool failed: " + fleetQuoteN(fleetWhyFailed(res.Text), 200)
 	}
 	if err == nil {
 		t.turn.touch(t.m)
@@ -801,9 +816,30 @@ func (t *fleetTarget) run(ctx context.Context, tool string, args json.RawMessage
 	// records have no place for one. audit is the hash of the record the
 	// machine wrote of the same call in its own audit log (64 hex, or empty
 	// when no result came back): the two logs can be laid side by side.
-	fleet.Called.Log(ctx, "host", t.m.ID, "name", t.m.Name, "tool", tool, "call", res.CallID,
+	fleet.Called.Log(ctx, "host", t.m.ID, "name", t.m.Name, "tool", tool, "what", fleetCallWhat(args), "call", res.CallID,
 		"origin", t.origin.Name, "outcome", outcome, "took", time.Since(start).Round(time.Millisecond), "audit", res.Audit)
 	return res, err
+}
+
+// fleetWhyFailed is the line of a failed call's text that says why. When the
+// machine refused an approval by itself, that is its own last line saying so
+// (fleet.RefusedByItself): the tool's line above it is only the generic
+// "wasn't approved", which reads as the operator's no. Else the first line.
+func fleetWhyFailed(text string) string {
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	if last := strings.TrimSpace(lines[len(lines)-1]); strings.HasPrefix(last, fleet.RefusedByItself) {
+		return last
+	}
+	return strings.TrimSpace(lines[0])
+}
+
+// fleetCallWhat is what a call acts on, for its line in the fleet log: the
+// command, the path, or the process and what is done to it. Never a file's
+// content or a tool's whole arguments: the turn's own record keeps those.
+func fleetCallWhat(args json.RawMessage) string {
+	var a struct{ Command, Path, Action, ID string }
+	_ = json.Unmarshal(args, &a)
+	return fleetCut(cmp.Or(a.Command, a.Path, strings.TrimSpace(a.Action+" "+a.ID)), 300)
 }
 
 // askBefore is the master's own question before a fleet_call is sent, for the

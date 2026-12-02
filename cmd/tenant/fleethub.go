@@ -379,7 +379,7 @@ func (h *fleetHub) tick(ctx context.Context) {
 	// A machine whose link came up before mgr was set was not looked at
 	// (connected).
 	h.updates.heardAll(mgr)
-	h.comp = lifecycle.Track(ctx, "fleet listener", lifecycle.Server, "system", lifecycle.Running, nil)
+	h.comp = lifecycle.Track(ctx, "fleet listener", lifecycle.Server, "fleet", lifecycle.Running, nil) // its log: where its events are
 	_, h.act = event.Start(ctx, fleet.Listening, "addr", mgr.Addr().String(), "role", h.role)
 	say := "listening on " + mgr.Addr().String()
 	if h.role != "serve" {
@@ -526,6 +526,9 @@ func (h *fleetHub) restore() {
 	if h.rollout.restore(*ro, at) {
 		st, _ := h.rollout.State()
 		h.tell("fleet: " + rolloutCutWords(st) + ".")
+		ended, never, mid := rolloutCutCounts(st)
+		fleet.RolloutCut.Log(context.Background(), "started", fleetTime(st.Started), "version", cmp.Or(st.Version, "the latest release"),
+			"machines", len(st.Machines), "ended", ended, "interrupted", strings.Join(mid, ", "), "not_started", never)
 	}
 }
 

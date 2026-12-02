@@ -5,6 +5,35 @@ Releases page.
 
 ## Unreleased
 
+- **A quality check that could not be graded is no longer shown as a score.** When more than a
+  third as many tasks went ungraded as were graded (the Quality model was unreachable, or does
+  not serve the model named), the Quality page and the Overview say **Not scored**, the run is
+  left off the chart, `tenant eval --trend` and `/eval` say `NOT SCORED`, and the run raises an
+  error in the eval log (`eval/3002`) and the new built-in alert `eval-not-scored`. Before, such
+  a run showed the score of the few tasks that need no grader: 50 for a run that graded 10 of
+  64 tasks.
+- **A Quality model is tried before it is saved.** Setting one on the Quality page or with
+  `/eval model set` makes one short call to it first. A model that does not answer is refused,
+  with the provider's reason, and the Quality model saved before stays.
+- **A failed `claude` call says why.** The model log and an ungraded task now carry the reason
+  Claude Code gave (for example that the selected model does not exist), in place of the first
+  lines of its start-up output.
+- **The log book records an update of this computer's Tenant.** `tenant update`, at a terminal
+  or from the dashboard's Update page, files that it started and how the release was verified
+  (`system/1502`), that the new version is in place and what restarted Tenant (`1503`), or where
+  it stopped and why (`3501`). Who started it and from where is in the Security log
+  (`security/4511`). The backup the page's update makes is recorded as the dashboard's, not the
+  command line's.
+- **The fleet log shows more of what the fleet does.** A call on a machine says what it acted
+  on (the command, the path or the process, never a file's content) and why a tool failed. A
+  call that was turned away before it reached a machine is recorded (`fleet/2202`); before,
+  only the agent was told. A rollout is recorded from its start to how each machine ended
+  (`fleet/1302`, `1303`), and one a restart cut short is a warning (`2302`). Who asked for a
+  machine's update, and from where, is recorded with the fleet's other changes. Every change
+  of a machine's memory state is recorded (`fleet/1409`), a new generation reaching the machine
+  included, and a memory that could not be compared is a warning (`2415`). A turn's work
+  written into a machine's memory is recorded when it is written; before, only when the
+  writing was slow. The fleet listener is listed under the fleet log, not the system log.
 - **A fleet machine can be removed, and wipes itself.** `tenant fleet remove <name>`,
   `/fleet remove <name>` and **Remove and wipe** on a machine's page take a machine out of the
   fleet and have its child delete everything it keeps: its fleet key and `child.json`, the
@@ -27,6 +56,23 @@ Releases page.
   signature`, and no longer suggests installing cosign. An install on 0.4.0-beta.1 or older
   carries no key: its next update is still checked by SHA-256 (and by cosign where that is
   installed), and every update after that by signature.
+- **Security: a fleet machine keeps the keys of an account whose home is not under `/home`
+  secret.** A fleet machine's file tools never read or write an account's credential stores
+  (`.ssh`, `.aws`, `.kube`, `.docker`, `.netrc` and the rest), but the machine found its
+  accounts only by listing `/root` and `/home` (`/var/root` and `/Users` on macOS, `C:\Users`
+  and the service profiles on Windows). A service account whose home is somewhere else, such as
+  `/var/lib/jenkins`, `/var/lib/postgresql`, `/srv/git` or `/opt/app`, was not found, and a
+  `fleet_read` from the master's own terminal or dashboard returned its private key with no
+  approval. The machine now also takes the homes its account database names: `/etc/passwd` on
+  Linux, the directory service on macOS, the registry's profile list on Windows. Two more
+  things are secret on a fleet machine from now on: every account's shell and database-prompt
+  histories (`.bash_history`, `.zsh_history`, `.mysql_history`, `.psql_history` and their
+  like, fish's and PowerShell's), and Docker's record of the environment each container was
+  started with, with a swarm's keys (`/var/lib/docker/containers` and `/var/lib/docker/swarm`;
+  the same two folders under `%ProgramData%\docker` on Windows). Still not found: an account
+  that exists only in LDAP or SSSD and has its home outside `/home`, and Docker data that was
+  moved with `data-root`. `.env` files and `/etc/sudoers` are not on the list either. Add such
+  paths under `secret_paths` in the machine's `child.json`. Found in a review of the code.
 
 ## 0.3.0 (2026-12-01)
 

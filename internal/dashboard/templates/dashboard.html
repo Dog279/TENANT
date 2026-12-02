@@ -29,8 +29,8 @@
   {{if .HasQuality}}
   <a href="/eval" class="card stat linkcard">
     <div class="stat-label">Quality</div>
-    <div class="stat-value">{{printf "%.0f" .QualityScore}}<span class="dim"> / 100</span>
-      {{if eq .QualityTrend "up"}}<span class="trend-up">↑</span>{{else if eq .QualityTrend "down"}}<span class="trend-down">↓</span>{{else}}<span class="dim">→</span>{{end}}
+    <div class="stat-value">{{if .QualityUnscored}}<span class="risk">Not scored</span>{{else}}{{printf "%.0f" .QualityScore}}<span class="dim"> / 100</span>
+      {{if eq .QualityTrend "up"}}<span class="trend-up">↑</span>{{else if eq .QualityTrend "down"}}<span class="trend-down">↓</span>{{else}}<span class="dim">→</span>{{end}}{{end}}
     </div>
   </a>
   {{end}}

@@ -9,11 +9,25 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
 	"tenant/internal/fleet"
 )
+
+// macOS keeps its accounts in the directory service, and directoryHomes asks
+// it. On a Mac the answer names root's home; where there is no dscl it is
+// empty, and nothing waits or fails.
+func TestDirectoryHomes(t *testing.T) {
+	got := databaseHomes("darwin", directoryHomes())
+	if runtime.GOOS == "darwin" && !slices.Contains(got, "/var/root") {
+		t.Errorf("the directory service's homes %q do not hold /var/root", got)
+	}
+	if runtime.GOOS != "darwin" && len(got) != 0 {
+		t.Errorf("homes %q, where there is no directory service to ask", got)
+	}
+}
 
 // No test sees or writes the machine's own unit directory: like unitDir
 // (service_units_test.go), systemUnitDir names a folder that does not exist

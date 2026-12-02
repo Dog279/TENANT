@@ -532,7 +532,17 @@ every call, so an edit takes effect at once, with no restart:
 - `read-only`: the machine refuses every action that would need an approval.
 
 `"tools": ["os_read_file", …]` limits what the machine serves at all; `"secret_paths"` adds to
-the files its file tools refuse. A refusal the machine makes by itself ends the result with
+the files its file tools refuse. Refused without it: the child's own directory, the system's
+password databases and key stores, Docker's record of each container's environment, and for
+every account its credential stores (`.ssh`, `.aws`, `.kube` and the rest), browser profiles
+and shell histories. The accounts are the ones with a home in the usual folder (`/home`,
+`/Users`, `C:\Users`) or named by the machine's account database (`/etc/passwd`, the directory
+service on macOS, the registry's profile list on Windows). List under `secret_paths` what that
+leaves out: an application's own secrets such as an `.env` file, the home of an account that
+exists only in LDAP or SSSD and is not under `/home`, Docker data moved with `data-root`, and
+`/etc/sudoers` if the master should not read it.
+
+A refusal the machine makes by itself ends the result with
 `[fleet: this machine refused, without asking its master: os_exec (ceiling read-only)]`; the
 operator on the master is not asked.
 
