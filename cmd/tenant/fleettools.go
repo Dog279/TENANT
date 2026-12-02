@@ -807,8 +807,7 @@ func (t *fleetTarget) run(ctx context.Context, tool string, args json.RawMessage
 	case err != nil:
 		outcome = "not done: " + fleetShown(err.Error(), 200)
 	case res.IsError: // why, in the machine's words: another computer's text, so in quotes
-		first, _, _ := strings.Cut(strings.TrimSpace(res.Text), "\n")
-		outcome = "the tool failed: " + fleetQuoteN(first, 200)
+		outcome = "the tool failed: " + fleetQuoteN(fleetWhyFailed(res.Text), 200)
 	}
 	if err == nil {
 		t.turn.touch(t.m)
@@ -820,6 +819,18 @@ func (t *fleetTarget) run(ctx context.Context, tool string, args json.RawMessage
 	fleet.Called.Log(ctx, "host", t.m.ID, "name", t.m.Name, "tool", tool, "what", fleetCallWhat(args), "call", res.CallID,
 		"origin", t.origin.Name, "outcome", outcome, "took", time.Since(start).Round(time.Millisecond), "audit", res.Audit)
 	return res, err
+}
+
+// fleetWhyFailed is the line of a failed call's text that says why. When the
+// machine refused an approval by itself, that is its own last line saying so
+// (fleet.RefusedByItself): the tool's line above it is only the generic
+// "wasn't approved", which reads as the operator's no. Else the first line.
+func fleetWhyFailed(text string) string {
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	if last := strings.TrimSpace(lines[len(lines)-1]); strings.HasPrefix(last, fleet.RefusedByItself) {
+		return last
+	}
+	return strings.TrimSpace(lines[0])
 }
 
 // fleetCallWhat is what a call acts on, for its line in the fleet log: the

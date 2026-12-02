@@ -11,6 +11,7 @@ import (
 	"os"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -310,7 +311,10 @@ func TestACeilingRefusalReachesTheModelAsTheChildWroteIt(t *testing.T) {
 	for _, e := range entries {
 		switch {
 		case e.Source == "fleet" && e.Field("event") == "fleet/1201":
-			if e.Field("outcome") != "the tool failed" {
+			// Why it failed is the machine's own line that it refused by
+			// itself, in quotes: not the tool's "wasn't approved" above it,
+			// which would read as the operator's answer.
+			if e.Field("outcome") != "the tool failed: "+strconv.Quote(theirs) || e.Field("what") != say("under-a-ceiling") {
 				t.Errorf("the master's record of the call: %s", e.Line())
 			}
 		case e.Field("host") == ch.id:

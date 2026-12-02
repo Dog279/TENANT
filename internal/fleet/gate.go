@@ -272,8 +272,13 @@ func refusals(asked []AuditAsk) string {
 	if len(said) == 0 {
 		return ""
 	}
-	return "\n[fleet: this machine refused, without asking its master: " + strings.Join(said, ", ") + "]"
+	return "\n" + RefusedByItself + strings.Join(said, ", ") + "]"
 }
+
+// RefusedByItself opens the line a machine ends a result with when it refused
+// an approval by itself (refusals). The master's record of the call quotes
+// that line as why the tool failed.
+const RefusedByItself = "[fleet: this machine refused, without asking its master: "
 
 // setAudit leaves the hash of a call's audit record where the link picks it
 // up for the call's result.
