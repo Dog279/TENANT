@@ -442,7 +442,7 @@ func (p *fleetToolPlugin) onMachine(ctx context.Context, t *fleetTarget, tool st
 
 // --- arguments ---
 
-// fleetArgs is every argument a fleet tool takes. One shape for all ten
+// fleetArgs is every argument a fleet tool takes. One shape for all eleven
 // means one parser stands between the model's JSON and the link.
 type fleetArgs struct {
 	Host string `json:"host,omitempty"`

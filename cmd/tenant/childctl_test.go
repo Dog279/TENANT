@@ -690,12 +690,19 @@ func TestChildFileBoundaryLists(t *testing.T) {
 	if got := childDenyRoots("linux"); !slices.Contains(got, "/proc") || !slices.Contains(got, "/dev") {
 		t.Errorf("linux deny: %v", got)
 	}
-	if !slices.Contains(accountHomes("linux", none), "/root") || !slices.Contains(accountHomes("darwin", none), "/var/root") {
+	if !slices.Contains(accountHomes("linux", none, ""), "/root") || !slices.Contains(accountHomes("darwin", none, ""), "/var/root") {
 		t.Error("root's own home is not among the homes")
 	}
 	home, _ := os.UserHomeDir()
-	if got := accountHomes(runtime.GOOS, os.Getenv); !slices.Contains(got, home) {
+	if got := accountHomes(runtime.GOOS, os.Getenv, ""); !slices.Contains(got, home) {
 		t.Errorf("this account's home %s is not among %v", home, got)
+	}
+	// Docker's record of every container's environment, and a swarm's keys.
+	if got := machineSecrets("linux", none); !slices.Contains(got, "/var/lib/docker/containers") || !slices.Contains(got, "/var/lib/docker/swarm") {
+		t.Errorf("linux, docker: %v", got)
+	}
+	if got := machineSecrets("windows", moved); !slices.Contains(got, `E:\PD\docker\containers`) || !slices.Contains(got, `E:\PD\docker\swarm`) {
+		t.Errorf("windows, docker: %v", got)
 	}
 
 	for p, device := range map[string]bool{
@@ -721,6 +728,188 @@ func TestChildFileBoundaryLists(t *testing.T) {
 	if len(roots.Write) != 0 || !slices.Contains(roots.Secret, dir) || !slices.Contains(roots.Secret, "/operator/vault") ||
 		!slices.Contains(roots.Protect, exePath()) || !slices.Contains(roots.Secret, filepath.Join(home, ".ssh")) {
 		t.Errorf("roots: %d write roots; protect %v", len(roots.Write), roots.Protect)
+	}
+}
+
+// A service account's home is rarely beside the people's: /var/lib/jenkins,
+// /srv/git, /opt/app. Its keys are as secret as theirs, so a read of one is
+// refused although no listed parent folder holds that home: the machine's
+// account database names it. So is a read of what the account typed at its
+// shell, and a file beside them is read as before.
+func TestChildSecretsCoverAHomeOutsideTheUsualParents(t *testing.T) {
+	home := filepath.Join(realTemp(t), "var", "lib", "jenkins")
+	key, history, plain := filepath.Join(home, ".ssh", "id_rsa"), filepath.Join(home, ".bash_history"), filepath.Join(home, "notes.txt")
+	if err := os.MkdirAll(filepath.Dir(key), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{key, history, plain} {
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The account, as this system's database would list it.
+	account := map[string]string{"windows": home, "darwin": "jenkins                 " + home}[runtime.GOOS]
+	if account == "" {
+		account = "jenkins:x:112:118:Jenkins,,,:" + home + ":/bin/bash"
+	}
+	real := accountDatabase
+	accountDatabase = func() string { return account + "\n" }
+	t.Cleanup(func() { accountDatabase = real })
+
+	roots := childRoots(filepath.Join(realTemp(t), "child"), nil)
+	for _, p := range []string{key, history} {
+		if err := roots.Check(p, false); err == nil || !strings.Contains(err.Error(), "holds secrets") {
+			t.Errorf("a read of %s: %v, want it refused as a secret", p, err)
+		}
+	}
+	if err := roots.Check(plain, false); err != nil {
+		t.Errorf("a read of %s, which is no secret: %v", plain, err)
+	}
+}
+
+// The homes an account database names, for each system's own form of it.
+// The functions take the system as an argument, so every form is read here
+// whatever runs the test.
+func TestAccountDatabaseHomes(t *testing.T) {
+	for _, c := range []struct {
+		name, goos, db string
+		want           []string
+	}{
+		{"passwd", "linux", strings.Join([]string{
+			"root:x:0:0:root:/root:/bin/bash",
+			"daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin",
+			"systemd-network:x:998:998:systemd Network Management:/:/usr/sbin/nologin", // the whole disk is nobody's home
+			"_apt:x:42:65534::/nonexistent:/usr/sbin/nologin",
+			"nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin",
+			"void:x:500:500::/dev/null:/bin/false",
+			"empty:x:501:501:::/bin/false",
+			"relative:x:502:502::srv/app:/bin/false",
+			"jenkins:x:112:118:Jenkins,,,:/var/lib/jenkins:/bin/bash",
+			"postgres:x:113:120:PostgreSQL administrator,,,:/var/lib/postgresql/:/bin/bash",
+			"git:x:114:121::/srv//git:/usr/bin/git-shell",
+			"app:x:1001:1001::/opt/app:/bin/sh",
+			"alice:x:1000:1000:Alice:/home/alice:/bin/bash",
+			"# a comment: with: colons: in: /it:",
+			"+::::::",
+			"short:x:1:1",
+			"",
+		}, "\n"), []string{"/root", "/usr/sbin", "/var/lib/jenkins", "/var/lib/postgresql", "/srv/git", "/opt/app", "/home/alice"}},
+		{"passwd with CRLF", "linux", "git:x:114:121::/srv/git:/bin/sh\r\n", []string{"/srv/git"}},
+		{"another unix reads passwd too", "freebsd", "www:*:80:80:World Wide Web Owner:/usr/local/www:/usr/sbin/nologin\n", []string{"/usr/local/www"}},
+		{"dscl", "darwin", strings.Join([]string{
+			"_www                    /Library/WebServer",
+			"_postgres               /var/empty",
+			"daemon                  /var/root",
+			"nobody                  /var/empty",
+			"root                    /var/root",
+			"dylan                   /Users/dylan",
+			"jenkins                 /Users/Shared/Jenkins",
+			"moved\t/Volumes/Data/Home Folders/John Smith/",
+			"slash                   /",
+			"void                    /dev/null",
+			"nohome",
+			"",
+		}, "\n"), []string{"/Library/WebServer", "/var/empty", "/var/root", "/var/empty", "/var/root", "/Users/dylan", "/Users/Shared/Jenkins", "/Volumes/Data/Home Folders/John Smith"}},
+		{"profile list", "windows", strings.Join([]string{
+			`C:\Windows\system32\config\systemprofile`,
+			`C:\Windows\ServiceProfiles\LocalService`,
+			`C:\Users\Dylan`,
+			`D:\Profiles\svc-build\`,
+			`E:/Homes/jenkins`,
+			`%SystemDrive%\Users\unexpanded`,
+			`\\fileserver\profiles\roaming`,
+			`D:\`,
+			`D:`,
+			`relative\folder`,
+			``,
+		}, "\r\n"), []string{`C:\Windows\system32\config\systemprofile`, `C:\Windows\ServiceProfiles\LocalService`, `C:\Users\Dylan`, `D:\Profiles\svc-build`, `E:\Homes\jenkins`}},
+		{"nothing", "linux", "", nil},
+	} {
+		if got := databaseHomes(c.goos, c.db); !slices.Equal(got, c.want) {
+			t.Errorf("%s:\n got %q\nwant %q", c.name, got, c.want)
+		}
+	}
+
+	// They join the homes found by listing, once each.
+	none := func(string) string { return "" }
+	got := accountHomes("linux", none, "root:x:0:0::/root:/bin/sh\njenkins:x:112:118::/var/lib/jenkins:/bin/bash\nsys:x:3:3::/:/bin/false\n")
+	if !slices.Contains(got, "/var/lib/jenkins") || slices.Contains(got, "/") || len(got) != len(slices.Compact(slices.Clone(got))) ||
+		len(slices.DeleteFunc(slices.Clone(got), func(h string) bool { return h != "/root" })) != 1 {
+		t.Errorf("linux homes with a database: %q", got)
+	}
+	if got := accountHomes("darwin", none, "jenkins   /Users/Shared/Jenkins\n"); !slices.Contains(got, "/Users/Shared/Jenkins") || !slices.Contains(got, "/var/root") {
+		t.Errorf("darwin homes with a database: %q", got)
+	}
+	if got := accountHomes("windows", none, `D:\Profiles\svc-build`+"\n"); !slices.Contains(got, `D:\Profiles\svc-build`) {
+		t.Errorf("windows homes with a database: %q", got)
+	}
+}
+
+// One reading of the account database is used for a few seconds, and a
+// reading that comes back empty never takes a home off the list: the last
+// one that held accounts stays in use until a later one holds some again.
+func TestAccountDatabaseIsKeptBetweenReadings(t *testing.T) {
+	readings := []string{
+		"jenkins:x:112:118::/var/lib/jenkins:/bin/bash\ngit:x:114:121::/srv/git:/bin/sh\n",
+		" \n", // the directory service did not answer, the file could not be read
+		"app:x:1001:1001::/opt/app:/bin/sh\n",
+	}
+	now, reads := time.Unix(1_000_000, 0), 0
+	db := &accountDB{keep: 5 * time.Second, now: func() time.Time { return now },
+		read: func() string { reads++; return readings[reads-1] }}
+	none := func(string) string { return "" }
+	check := func(when string, wantReads int, in []string, out ...string) {
+		t.Helper()
+		homes := accountHomes("linux", none, db.get())
+		for _, h := range in {
+			if !slices.Contains(homes, h) {
+				t.Errorf("%s: %s is not among the homes %q", when, h, homes)
+			}
+		}
+		for _, h := range out {
+			if slices.Contains(homes, h) {
+				t.Errorf("%s: %s is still among the homes %q", when, h, homes)
+			}
+		}
+		if reads != wantReads {
+			t.Errorf("%s: the database was read %d times, want %d", when, reads, wantReads)
+		}
+	}
+	both := []string{"/var/lib/jenkins", "/srv/git"}
+	check("the first call", 1, both)
+	now = now.Add(4 * time.Second)
+	check("four seconds later", 1, both)
+	now = now.Add(time.Second)
+	check("an empty reading", 2, both)
+	now = now.Add(4 * time.Second)
+	check("soon after the empty reading", 2, both) // nor is a reading that fails tried again on every call
+	now = now.Add(time.Second)
+	check("the next reading that holds accounts", 3, []string{"/opt/app"}, both...)
+
+	// A database that has never been read with anything in it gives no home,
+	// and is asked again once the time is up.
+	empty := &accountDB{keep: 5 * time.Second, now: func() time.Time { return now }, read: func() string { reads++; return "" }}
+	if got := empty.get() + empty.get(); got != "" || reads != 4 {
+		t.Errorf("an empty database: %q after %d readings, want none after 4", got, reads)
+	}
+	now = now.Add(5 * time.Second)
+	if got := empty.get(); got != "" || reads != 5 {
+		t.Errorf("an empty database, five seconds on: %q after %d readings, want none after 5", got, reads)
+	}
+}
+
+// This machine's own account database is read, and names an account every
+// machine of its kind has.
+func TestAccountDatabaseOfThisMachine(t *testing.T) {
+	want := map[string]string{"linux": "/root", "darwin": "/var/root",
+		"windows": os.Getenv("SystemRoot") + `\system32\config\systemprofile`}[runtime.GOOS]
+	if want == "" {
+		t.Skip("no account is known to be on every " + runtime.GOOS + " machine")
+	}
+	db := readAccountDatabase()
+	got := databaseHomes(runtime.GOOS, db)
+	if !slices.ContainsFunc(got, func(h string) bool { return strings.EqualFold(h, want) }) {
+		t.Errorf("%s is not among the homes %q read from this machine's account database:\n%s", want, got, db)
 	}
 }
 
