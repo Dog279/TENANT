@@ -38,7 +38,11 @@ func (d dashEval) QualityModel() string {
 	return s
 }
 func (d dashEval) SetQualityModel(kind, model, endpoint string) (string, error) {
-	return d.quality.Set(kind, model, endpoint)
+	msg, err := d.quality.Set(kind, model, endpoint)
+	if err != nil { // Set's refusals are the operator's to read: an unknown provider, a model that did not answer
+		return "", dashboard.PlainError(err.Error())
+	}
+	return msg, nil
 }
 func (d dashEval) ClearQualityModel() error { return d.quality.Clear() }
 
@@ -71,6 +75,7 @@ func (d dashEval) Schedule() dashboard.EvalScheduleView {
 		v.LastTotal = last.Total
 		v.Skipped = last.Skipped
 		v.Ungraded = last.Ungraded
+		v.Unscored = last.Unscored()
 		if ts, perr := time.Parse(time.RFC3339, last.TS); perr == nil {
 			v.LastWhen = ts.Local().Format("2006-01-02 15:04")
 		} else {
@@ -95,6 +100,9 @@ func (d dashEval) Trend() []dashboard.EvalTrendPoint {
 	}
 	out := make([]dashboard.EvalTrendPoint, 0, len(entries))
 	for _, e := range entries {
+		if e.Unscored() { // not a score: a dip to 50 on the chart was the grader's outage, not the agent
+			continue
+		}
 		when := e.TS
 		if ts, perr := time.Parse(time.RFC3339, e.TS); perr == nil {
 			when = ts.Local().Format("01-02 15:04")

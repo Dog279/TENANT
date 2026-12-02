@@ -10,10 +10,14 @@ package main
 // isn't present yet.
 
 import (
+	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"strings"
+	"time"
 
+	"tenant/internal/model"
 	"tenant/internal/tui"
 )
 
@@ -96,6 +100,14 @@ func (j qualityModelCtl) Set(kind, mdl, endpoint string) (string, error) {
 	if !pk.Wired {
 		return "", fmt.Errorf("%s is in the catalog but its backend isn't implemented", pk.Label)
 	}
+	// One short call before anything is saved: a name the provider does not
+	// serve is refused here, not found out by a night of ungraded tasks. A key
+	// that is not set yet cannot be tried; the warning below covers it.
+	if key, kerr := resolveJudgeKey(kind, ""); kerr == nil {
+		if err := tryQualityModel(kind, mdl, endpoint, key); err != nil {
+			return "", fmt.Errorf("%s %q did not answer a test call, so nothing was saved: %w", kind, mdl, err)
+		}
+	}
 	lc, err := loadLaunchConfig(j.cfgDir)
 	if err != nil {
 		return "", err
@@ -112,6 +124,27 @@ func (j qualityModelCtl) Set(kind, mdl, endpoint string) (string, error) {
 		msg += fmt.Sprintf(" ⚠ set $%s before the next eval — the Quality model needs it.", pk.KeyEnv)
 	}
 	return msg, nil
+}
+
+// tryQualityModel asks the model that would grade for one word, built as an
+// eval builds its grader (attachJudge). A variable so the tests reach no
+// model (TestMain).
+var tryQualityModel = func(kind, mdl, endpoint, key string) error {
+	r := model.NewRouter(model.NewEmptyRegistry(), slog.Default())
+	if err := attachJudge(r, kind, endpoint, mdl, key); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	llm, _, err := r.LLMForRole(ctx, model.RoleJudge)
+	if err != nil {
+		return err
+	}
+	_, err = llm.Generate(ctx, model.GenerateRequest{
+		Messages:  []model.Message{{Role: "user", Content: "Reply with the single word OK."}},
+		MaxTokens: 16,
+	})
+	return err
 }
 
 func (j qualityModelCtl) Clear() error {

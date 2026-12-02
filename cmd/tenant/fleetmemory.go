@@ -699,6 +699,15 @@ func (m *fleetMemory) set(id, state, detail string) {
 	m.mu.Unlock()
 	if changed {
 		m.writeStates(all)
+		// The fleet log's line of it: every change the Fleet page's memory
+		// column shows, a new generation reaching the machine included.
+		switch state {
+		case memoryNeedsKey: // needsKey writes its own (fleet/2405)
+		case memoryUnknown:
+			fleet.MemoryUnknown.Log(context.Background(), "machine", id, "detail", detail)
+		default:
+			fleet.MemoryState.Log(context.Background(), "machine", id, "state", state, "detail", detail)
+		}
 	}
 }
 

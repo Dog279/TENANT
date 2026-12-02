@@ -23,6 +23,8 @@ package main
 // version.
 
 import (
+	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -31,6 +33,7 @@ import (
 	"time"
 
 	"tenant/internal/fleet"
+	"tenant/internal/logs/event"
 )
 
 // What a machine in a rollout is at. done, rolled_back and failed are the
@@ -99,7 +102,8 @@ type fleetRollout struct {
 
 	mu   sync.Mutex
 	cur  *fleetRolloutState
-	stop chan struct{} // closed by Stop
+	stop chan struct{}   // closed by Stop
+	act  *event.Activity // the running rollout's, in the fleet log (fleet.Rollout)
 }
 
 func newFleetRollout(u *fleetUpdates) *fleetRollout {
@@ -157,18 +161,7 @@ func (r *fleetRollout) restore(s fleetRolloutState, at time.Time) (cut bool) {
 // rolloutCutWords tells the operator where a rollout stood that a restart
 // cut short.
 func rolloutCutWords(s fleetRolloutState) string {
-	var ended, never int
-	var mid []string
-	for _, m := range s.Machines {
-		switch m.Status {
-		case fleetRollInterrupted:
-			mid = append(mid, fleetName(m.Name))
-		case fleetRollNotStarted:
-			never++
-		default:
-			ended++
-		}
-	}
+	ended, never, mid := rolloutCutCounts(s)
 	// A new update replaces a machine's record: sent before an interrupted
 	// one is settled, how that one went may never be recorded. So wait first.
 	under, wait := "none was being updated", ""
@@ -222,6 +215,12 @@ func (r *fleetRollout) Start(mgr *fleet.Manager, machines []fleetRolloutMachine,
 	r.cur = &fleetRolloutState{Started: time.Now(), Limit: limit, Version: o.version, Machines: ms}
 	r.saved()
 	r.stop = make(chan struct{})
+	names := make([]string, len(ms))
+	for i, m := range ms {
+		names[i] = fleetName(m.Name)
+	}
+	_, r.act = event.Start(context.Background(), fleet.Rollout, "version", cmp.Or(o.version, "the latest release"),
+		"machines", len(ms), "limit", limit, "names", strings.Join(names, ", "))
 	go r.run(mgr, r.cur, o, r.stop, fleetUpdatePoll)
 	return nil
 }
@@ -252,6 +251,40 @@ func (r *fleetRollout) set(s *fleetRolloutState, i int, status, reason string) {
 		s.Stopped = "stopped at " + fleetName(s.Machines[i].Name)
 	}
 	r.saved()
+	if status != fleetRollRunning { // how the machine ended, in the fleet log
+		rolloutMachineEnded(s.Machines[i])
+	}
+}
+
+func rolloutMachineEnded(m fleetRolloutMachine) {
+	fleet.RolloutMachine.Log(context.Background(), "name", fleetName(m.Name), "machine", m.ID, "status", m.Status, "reason", m.Reason)
+}
+
+// rolloutEnded closes the rollout's activity in the fleet log: how many of its
+// machines ended which way, and a failure when a machine stopped it.
+func (r *fleetRollout) rolloutEnded(s *fleetRolloutState) {
+	if r.act == nil { // a rollout restored from an earlier Tenant has none
+		return
+	}
+	var done, skipped, failed, never int
+	for _, m := range s.Machines {
+		switch m.Status {
+		case fleetUpdDone:
+			done++
+		case fleetRollSkipped:
+			skipped++
+		case fleetRollNotStarted:
+			never++
+		default:
+			failed++
+		}
+	}
+	var err error
+	if failed > 0 {
+		err = errors.New(cmp.Or(s.Stopped, "a machine's update did not go through"))
+	}
+	r.act.End(&err, "done", done, "skipped", skipped, "failed", failed, "not_started", never, "stopped", s.Stopped)
+	r.act = nil
 }
 
 func (r *fleetRollout) stopped(s *fleetRolloutState) string {
@@ -305,9 +338,11 @@ func (r *fleetRollout) run(mgr *fleet.Manager, s *fleetRolloutState, o fleetUpda
 			for i := next; i < len(s.Machines); i++ {
 				s.Machines[i].Status = fleetRollNotStarted
 				s.Machines[i].Reason = "not started: the rollout was " + s.Stopped
+				rolloutMachineEnded(s.Machines[i])
 			}
 			s.Finished = time.Now()
 			r.saved()
+			r.rolloutEnded(s)
 			r.mu.Unlock()
 			return
 		}
@@ -317,6 +352,23 @@ func (r *fleetRollout) run(mgr *fleet.Manager, s *fleetRolloutState, o fleetUpda
 			stop = nil // closed: wake once, then poll
 		}
 	}
+}
+
+// rolloutCutCounts is where a rollout stood that a restart cut short: how many
+// of its machines had ended, how many never started, and those whose update
+// was under way.
+func rolloutCutCounts(s fleetRolloutState) (ended, never int, mid []string) {
+	for _, m := range s.Machines {
+		switch m.Status {
+		case fleetRollInterrupted:
+			mid = append(mid, fleetName(m.Name))
+		case fleetRollNotStarted:
+			never++
+		default:
+			ended++
+		}
+	}
+	return ended, never, mid
 }
 
 // lastLine is what an update last said: why it ended.

@@ -1245,6 +1245,7 @@ disables them:
 | `audit-failures` | `tag:audit.failure`, 5 within 10 minutes |
 | `logbook-full` | `provider:logbook id:2004 data.percent>=95` |
 | `embedder-silent` | `provider:system id:3110`: the embedder has given no embedding for five minutes, so memory recall and wiki search are failing (TEN-555). Tenant asks it for one every five minutes while it runs |
+| `eval-not-scored` | `provider:eval id:3002`: a quality check with more than a third as many tasks ungraded as graded, so its overall is not the agent's score. The Quality page shows the run as not scored and leaves it off the chart |
 | `critical` | `level:critical` |
 
 `logs.alerts` in `config.json` is read at every evaluation, so an edit
@@ -1374,13 +1375,32 @@ drops, the test fails too, and says what to lower it to.
   one-shot `tenant fleet` command's line is committed before it returns, as
   its Security record is. A machine enrolling, connecting and disconnecting
   are `fleet/1003`, `1101` and `1102`; each call on a machine is `fleet/1201`,
-  with the hash of the machine's own audit record; an update's steps are
-  `fleet/1301` and `2301`; a removed machine told to wipe itself is
-  `fleet/1004` (`2103` when its Tenant is too old to); the machines' memory
-  is `fleet/3`, `1401`–`1408` and `2401`–`2414`. The Security log keeps the audit records
-  (`security/4321`–`4324`). A child machine's process has no log book, so the
-  child's own lines (`internal/fleet/client.go`, `cmd/tenant/child*.go`) are
-  not catalogued.
+  with what it acted on (`what`: the command, the path or the process, never
+  a file's content), why a tool failed, and the hash of the machine's own
+  audit record; a call turned away before anything reached a machine (a
+  paused or unconfirmed machine, a name no machine has, an origin not opened,
+  a call not approved) is `fleet/2202`. An update's steps are `fleet/1301`
+  and `2301`, and who asked for it is a `fleet/1002` (`update asked for`)
+  with its Security record. A rollout is an activity (`fleet/1302`: its
+  version, machines and limit at the start; the counts at its end; a failure
+  when a machine stopped it), each machine's end in it is `fleet/1303`, and
+  one a restart cut short is `fleet/2302`. A removed machine told to wipe
+  itself is `fleet/1004` (`2103` when its Tenant is too old to); the
+  machines' memory is `fleet/3`, `1401`–`1409` and `2401`–`2415`, where
+  `1409` is every change of the Fleet page's memory column (a new generation
+  reaching the machine is `in_step`) and `2415` a memory that could not be
+  compared. The fleet listener is a component of the `fleet` log. The
+  Security log keeps the audit records (`security/4321`–`4325`). A child
+  machine's process has no log book, so the child's own lines
+  (`internal/fleet/client.go`, `cmd/tenant/child*.go`) are not catalogued.
+- `system`'s updates (`internal/logs/catalog/catalog.go`): `tenant update`,
+  at a terminal or started by the dashboard's Update page, files that it
+  started (`system/1502`, with how the release was verified), that the new
+  binary is in place and what restarted Tenant (`1503`), or where it stopped
+  and why (`3501`). Who started it, and from which surface, is
+  `security/4511`. They are written with `Audit`, so the command's records
+  are committed although it runs beside serve. What the update prints still
+  goes to the terminal, or to `<data>/update-run.log` for the page.
 - `peering` (`internal/peering/events.go`): the listener's lifetime is an
   activity (`peering/1`), and a start that fails is `peering/3001`. Pairing,
   both ways, is logged; so are rejected tokens, and peers going up or down

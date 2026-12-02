@@ -1060,6 +1060,7 @@ Writes the `eval` log.
 | [2005](#eval-2005) | warning | Run | `Eval {record} was not saved: {err}` |
 | [2006](#eval-2006) | warning | Schedule | `Schedule {value} is malformed and ignored: {effect}` |
 | [3001](#eval-3001) | error | Task | `The route classifier panicked in an eval task: {panic}` |
+| [3002](#eval-3002) | error | Run | `Eval {subset} was not scored: {ungraded} tasks were not graded and {graded} were ({classes})` |
 
 ### eval 1001
 
@@ -1201,6 +1202,20 @@ Writes the `eval` log.
 
 **What to do.** Report it with the stack. The rest of the run goes on.
 
+### eval 3002
+
+`Eval {subset} was not scored: {ungraded} tasks were not graded and {graded} were ({classes})`
+
+- **Level:** error · **Channel:** operational · **Task:** Run · **Log:** eval
+- **Fields:** `subset`, `ungraded`, `graded`, `classes`, `artifact`
+- **Find it:** `provider:eval id:3002`
+
+**What it means.** A run finished with more than a third as many tasks ungraded as graded. Its overall is the score of the few tasks that needed no grader, so it says nothing about the agent: the Quality page shows the run as not scored and leaves it off the chart.
+
+**Why it happens.** The Quality model could not be reached or does not serve the model named (classes says judge or judge-provider), or the model provider was down or out of quota for most of the run.
+
+**What to do.** Read one of the run's eval/2001 events for the reason. For the Quality model, set it again on the Quality page or with /eval model set: a model that does not answer is refused there. Then run a check.
+
 ## fleet
 
 Writes the `fleet` log.
@@ -1223,9 +1238,11 @@ Writes the `fleet` log.
 | [1202](#fleet-1202) | info | Call | `The rest of call {call}'s result on {name} was read` |
 | [1203](#fleet-1203) | info | Call | `A call of {tool} on {name} asks first: this turn has read from {read_from}` |
 | [1204](#fleet-1204) | info | Call | `A note of this turn's work on {name} was kept for its memory` |
-| [1205](#fleet-1205) | info | Call | `This turn's work goes into the memory of {hosts}` |
+| [1205](#fleet-1205) | info | Call | `This turn's work went into the memory of {hosts}` |
 | [1206](#fleet-1206) | info | Call | `A call to {name} waited {waited} for the machine's update to {to}` |
 | [1301](#fleet-1301) | info | Update | `Update of {name}: {line}` |
+| [1302](#fleet-1302) | info | Update | `Rollout of {version} to {machines} machines` |
+| [1303](#fleet-1303) | info | Update | `Rollout: {name} {status}` |
 | [1401](#fleet-1401) | info | Memory | `Memory of machine {machine} was {what} a copy (generation {generation})` |
 | [1402](#fleet-1402) | info | Memory | `A forget was applied to the memory of machine {machine}` |
 | [1403](#fleet-1403) | info | Memory | `A forget was applied again to the memory of machine {machine}, rebuilt from an older copy` |
@@ -1234,6 +1251,7 @@ Writes the `fleet` log.
 | [1406](#fleet-1406) | info | Memory | `The inventory of machine {machine} was recorded in its memory` |
 | [1407](#fleet-1407) | info | Memory | `The memory of revoked machine {machine} was deleted` |
 | [1408](#fleet-1408) | info | Memory | `The memory of removed machine {machine} was moved to {dir}` |
+| [1409](#fleet-1409) | info | Memory | `Memory of machine {machine} is {state}: {detail}` |
 | [2001](#fleet-2001) | warning | Listener | `Fleet port: {err}` |
 | [2002](#fleet-2002) | warning | Listener | `Could not record who holds the fleet: {err}` |
 | [2003](#fleet-2003) | warning | Memory | `The machines' memory is unavailable: {why}` |
@@ -1245,7 +1263,9 @@ Writes the `fleet` log.
 | [2113](#fleet-2113) | warning | Link | `Machine {name} did not take the master's addresses: {err}` |
 | [2114](#fleet-2114) | warning | Link | `Machine {name} was not moved to a new certificate: {err}` |
 | [2201](#fleet-2201) | warning | Call | `This turn's work on machine {host} did not go into its memory: {err}` |
+| [2202](#fleet-2202) | warning | Call | `A call of {tool} to {name} was not made: {reason}` |
 | [2301](#fleet-2301) | warning | Update | `Update of {name} {stage}: {line}` |
+| [2302](#fleet-2302) | warning | Update | `The rollout started {started} was cut short when this Tenant stopped` |
 | [2401](#fleet-2401) | warning | Memory | `The fleet key is held in memory that is not locked against the swap file: {why}` |
 | [2402](#fleet-2402) | warning | Memory | `The memory of machine {machine} could not be written out: {err}` |
 | [2403](#fleet-2403) | warning | Memory | `The machines' memory did not close cleanly: {err}` |
@@ -1260,6 +1280,7 @@ Writes the `fleet` log.
 | [2412](#fleet-2412) | warning | Memory | `A forget could not be applied again to the rebuilt memory of machine {machine}: {err}` |
 | [2413](#fleet-2413) | warning | Memory | `Machine {machine} was not told to drop its older copies after a forget: {err}` |
 | [2414](#fleet-2414) | warning | Memory | `A forget left for the machines' memory cannot be read; it was moved aside to {file}` |
+| [2415](#fleet-2415) | warning | Memory | `The memory of machine {machine} could not be compared: {detail}` |
 | [3001](#fleet-3001) | error | Listener | `Fleet port on {addr} did not start: {err}` |
 | [3101](#fleet-3101) | error | Setup | `A spent enrollment code for {name} was presented again from {remote}` |
 | [5001](#fleet-5001) | info | Setup | `The addresses machines dial are now {addresses}` |
@@ -1439,14 +1460,14 @@ Writes the `fleet` log.
 `Call {tool} on {name}: {outcome}`
 
 - **Level:** info · **Channel:** operational · **Task:** Call · **Log:** fleet
-- **Fields:** `host`, `name`, `tool`, `call`, `origin`, `outcome`, `took`, `audit`
+- **Fields:** `host`, `name`, `tool`, `what`, `call`, `origin`, `outcome`, `took`, `audit`
 - **Find it:** `provider:fleet id:1201`
 
-**What it means.** The agent made one tool call on a fleet machine. host is the machine's id, origin where the turn came from, and audit the hash of the record the machine wrote of the same call in its own audit log, so the two logs can be laid side by side.
+**What it means.** The agent made one tool call on a fleet machine. what is the command, the path or the process the call acts on, cut to 300 bytes (never a file's content; the turn's own record has the whole arguments). host is the machine's id, origin where the turn came from, and audit the hash of the record the machine wrote of the same call in its own audit log, so the two logs can be laid side by side.
 
 **Why it happens.** A turn used one of the fleet tools on this machine, and the machine's approval settings let it.
 
-**What to do.** None. For a call that was not done, outcome says why.
+**What to do.** None. For a call that was not done or a tool that failed, outcome says why, in the machine's words.
 
 ### fleet 1202
 
@@ -1492,13 +1513,13 @@ Writes the `fleet` log.
 
 ### fleet 1205
 
-`This turn's work goes into the memory of {hosts}`
+`This turn's work went into the memory of {hosts}`
 
 - **Level:** info · **Channel:** operational · **Task:** Call · **Log:** fleet
 - **Fields:** `hosts`
 - **Find it:** `provider:fleet id:1205`
 
-**What it means.** After a turn that worked on fleet machines, its notes are being added to each machine's memory.
+**What it means.** After a turn that worked on fleet machines, what it did on each was written into that machine's memory. A machine it could not be written for has its own event (fleet/2201).
 
 **Why it happens.** A turn made calls on one or more machines.
 
@@ -1532,6 +1553,34 @@ Writes the `fleet` log.
 
 **What to do.** None.
 
+### fleet 1302
+
+`Rollout of {version} to {machines} machines`
+
+- **Level:** info · **Channel:** operational · **Task:** Update · **Log:** fleet
+- **Fields:** `version`, `machines`, `limit`, `names`, `done`, `skipped`, `failed`, `not_started`, `stopped`
+- **Find it:** `provider:fleet id:1302`
+
+**What it means.** A rollout: start with the version it aims at, its machines and how many are updated at once; stop with how many ended done, skipped, failed and never started, and in stopped why it ended early when it did. It fails when a machine's update failed or was rolled back, which stops the rollout there.
+
+**Why it happens.** Update selected or Update all on the dashboard's Update page. (tenant fleet update --all and --group update one machine after the other and are not rollouts.)
+
+**What to do.** None for a stop. For a failure, read the failing machine's update (fleet/2301), then start a new rollout: it sends nothing to a machine that already runs the version.
+
+### fleet 1303
+
+`Rollout: {name} {status}`
+
+- **Level:** info · **Channel:** operational · **Task:** Update · **Log:** fleet
+- **Fields:** `name`, `machine`, `status`, `reason`
+- **Find it:** `provider:fleet id:1303`
+
+**What it means.** How one machine of a rollout ended: done, skipped (its update was refused, at the start or by the machine), rolled_back, failed, or not_started (the rollout stopped before its turn). reason is the line that says why.
+
+**Why it happens.** The rollout reached the machine, or stopped before it did.
+
+**What to do.** None for done. For the rest, reason says what to put right before the next rollout.
+
 ### fleet 1401
 
 `Memory of machine {machine} was {what} a copy (generation {generation})`
@@ -1540,9 +1589,9 @@ Writes the `fleet` log.
 - **Fields:** `machine`, `what`, `generation`, `aside`
 - **Find it:** `provider:fleet id:1401`
 
-**What it means.** The master compared its copy of a machine's memory with the copy the machine holds and brought the two in step: what says which way (sent to the machine, or rebuilt from the machine's).
+**What it means.** The master's copy of a machine's memory was rebuilt from, or replaced by, the copy the machine holds. The other way, a new generation reaching the machine, is the state changing to in_step (fleet/1409).
 
-**Why it happens.** The machine connected, or the regular comparison ran, and the two differed.
+**Why it happens.** The machine connected, or the regular comparison ran, and the machine's copy was the one to keep.
 
 **What to do.** None.
 
@@ -1643,6 +1692,20 @@ Writes the `fleet` log.
 **Why it happens.** tenant fleet remove, /fleet remove or Remove and wipe on the Fleet page.
 
 **What to do.** None. Delete the folder when you no longer want the memory kept.
+
+### fleet 1409
+
+`Memory of machine {machine} is {state}: {detail}`
+
+- **Level:** info · **Channel:** operational · **Task:** Memory · **Log:** fleet
+- **Fields:** `machine`, `state`, `detail`
+- **Find it:** `provider:fleet id:1409`
+
+**What it means.** Where a machine's memory stands changed, as the Fleet page's memory column shows it. in_step: the machine holds the master's newest generation (the master sent it, or nothing had changed). behind: the master has a generation the machine does not hold yet, and detail says why: the machine is offline, or the copy could not be sent or fetched.
+
+**Why it happens.** The master made a new generation (a turn worked on the machine, a note, a forget), the machine connected, or the regular comparison ran.
+
+**What to do.** None for in_step. behind puts itself right when the machine is next online; if it stays, read detail.
 
 ### fleet 2001
 
@@ -1798,6 +1861,20 @@ Writes the `fleet` log.
 
 **What to do.** Check the Fleet page's memory column for the machine, and tenant doctor.
 
+### fleet 2202
+
+`A call of {tool} to {name} was not made: {reason}`
+
+- **Level:** warning · **Channel:** operational · **Task:** Call · **Log:** fleet
+- **Fields:** `name`, `tool`, `origin`, `reason`
+- **Find it:** `provider:fleet id:2202`
+
+**What it means.** The agent tried a fleet tool and was turned away before anything went to a machine. name is the machine as the agent named it, in quotes: it may be no machine of the fleet.
+
+**Why it happens.** The machine is paused or waits to be confirmed, no machine has that name, the turn's origin is not opened for the fleet, the machine's settings do not let this origin reach it, the call was not approved, or another Tenant process holds the fleet's links.
+
+**What to do.** None when intended. reason says which; an approval that was denied or timed out is in the Security log.
+
 ### fleet 2301
 
 `Update of {name} {stage}: {line}`
@@ -1811,6 +1888,20 @@ Writes the `fleet` log.
 **Why it happens.** The release could not be fetched or verified, the machine is offline or refuses the update under its own rule, the link dropped, or the new version did not start.
 
 **What to do.** Read line. The machine runs what it ran before; tenant fleet update <name> tries again.
+
+### fleet 2302
+
+`The rollout started {started} was cut short when this Tenant stopped`
+
+- **Level:** warning · **Channel:** operational · **Task:** Update · **Log:** fleet
+- **Fields:** `started`, `version`, `machines`, `ended`, `interrupted`, `not_started`
+- **Find it:** `provider:fleet id:2302`
+
+**What it means.** The Tenant that ran a rollout stopped in the middle of it, and the rollout is not taken up again: it is closed where it stood. interrupted names the machines whose update was under way; how each went is its own update's record once it links again.
+
+**Why it happens.** Tenant was restarted or updated itself while a rollout ran.
+
+**What to do.** Give the interrupted machines a few minutes to link again, then start a new rollout: it sends nothing to a machine that already runs the version.
 
 ### fleet 2401
 
@@ -2007,6 +2098,20 @@ Writes the `fleet` log.
 **Why it happens.** The file was cut short, or was sealed under another fleet key.
 
 **What to do.** Run the forget again: tenant privacy forget.
+
+### fleet 2415
+
+`The memory of machine {machine} could not be compared: {detail}`
+
+- **Level:** warning · **Channel:** operational · **Task:** Memory · **Log:** fleet
+- **Fields:** `machine`, `detail`
+- **Find it:** `provider:fleet id:2415`
+
+**What it means.** The master could not bring its copy of a machine's memory and the machine's own in step, and does not know where the two stand. Nothing was overwritten.
+
+**Why it happens.** The master's copy cannot be read or is damaged with no copy left on either side, the machine's copy could not be rebuilt from, the machine's Tenant is too old to keep a copy, or the comparison did not settle.
+
+**What to do.** Read detail. It is tried again every five minutes; for an old Tenant, update the machine.
 
 ### fleet 3001
 
@@ -5779,6 +5884,7 @@ Writes the `security` log.
 | [4324](#security-4324) | warning | Fleet | `Fleet machine {name} was not confirmed: {reason}` |
 | [4325](#security-4325) | info | Fleet | `Fleet {what}: {change}` |
 | [4501](#security-4501) | info | Configuration | `{file} changed: {changes} settings` |
+| [4511](#security-4511) | info | Configuration | `Tenant is being updated from {from} to {to}` |
 | [4601](#security-4601) | info | Secret | `Secret {secret} stored from {surface}` |
 | [4602](#security-4602) | info | Secret | `Secret {secret} changed from {surface}` |
 | [4603](#security-4603) | info | Secret | `Secret {secret} deleted from {surface}` |
@@ -6126,6 +6232,21 @@ Writes the `security` log.
 **Why it happens.** The operator changed a setting (the TUI, the dashboard, a tenant command), the agent changed one through a tool, or Tenant saved one it manages.
 
 **What to do.** None when expected. Otherwise read diff, and the process that wrote it, to see what changed and who ran it.
+
+### security 4511
+
+`Tenant is being updated from {from} to {to}`
+
+- **Level:** info · **Channel:** operational · **Task:** Configuration · **Log:** security
+- **Fields:** `from`, `to`, `verified`, `actor`, `surface`
+- **Keywords:** `audit.success`
+- **Find it:** `provider:security id:4511`
+
+**What it means.** The operator started an update of this computer's own Tenant: the binary that runs is about to be replaced. verified says how the release was checked. How it went is in the system log (system/1503 or 3501).
+
+**Why it happens.** tenant update at a terminal, or Update on the dashboard's Update page (surface says which).
+
+**What to do.** None when expected. An update nobody asked for: check who can reach the dashboard and this computer.
 
 ### security 4601
 
@@ -6642,6 +6763,8 @@ Writes the `system` log.
 | [1302](#system-1302) | info | Tailscale | `Withdraw the dashboard from the tailnet` |
 | [1401](#system-1401) | info | Component | `Removed {n} leftover browser profile folder(s)` |
 | [1501](#system-1501) | info | Update | `A newer release is available: {latest} (running {current})` |
+| [1502](#system-1502) | info | Update | `Update from {from} to {to} started` |
+| [1503](#system-1503) | info | Update | `Updated from {from} to {to}` |
 | [2001](#system-2001) | warning | Clock | `The wall clock moved {delta} against the monotonic clock` |
 | [2020](#system-2020) | warning | Shutdown | `Shutdown step {stage}/{step} failed: {err}` |
 | [2021](#system-2021) | warning | Shutdown | `Shutdown step {stage}/{step} did not finish within the stop budget; abandoned after {after}` |
@@ -6657,6 +6780,7 @@ Writes the `system` log.
 | [3030](#system-3030) | error | Lifecycle | `{role} did not start: {why}` |
 | [3101](#system-3101) | error | Component | `{component} failed: {err}` |
 | [3110](#system-3110) | error | Component | `The embedder {embedder} has not answered for {for}: {err}` |
+| [3501](#system-3501) | error | Update | `The update from {from} to {to} did not go through at {step}: {err}` |
 | [4001](#system-4001) | critical | Audit | `A Security record was not written: {err}` |
 | [4002](#system-4002) | info | Audit | `Security records are written again, after {failed} were not` |
 | [5001](#system-5001) | info | Configuration | `{path} was edited; applied {changed}` |
@@ -6878,6 +7002,34 @@ Writes the `system` log.
 
 **What to do.** Run tenant update when convenient; "update_check": false in config.json turns the daily check off.
 
+### system 1502
+
+`Update from {from} to {to} started`
+
+- **Level:** info · **Channel:** operational · **Task:** Update · **Log:** system
+- **Fields:** `from`, `to`, `verified`
+- **Find it:** `provider:system id:1502`
+
+**What it means.** tenant update fetched and checked a release, and is about to back up the data and swap the binary. verified says how the download was checked. The audit record is security/4511.
+
+**Why it happens.** tenant update at a terminal, or Update on the dashboard's Update page.
+
+**What to do.** None. Updated (system/1503) or a failure (system/3501) follows.
+
+### system 1503
+
+`Updated from {from} to {to}`
+
+- **Level:** info · **Channel:** operational · **Task:** Update · **Log:** system
+- **Fields:** `from`, `to`, `restart`
+- **Find it:** `provider:system id:1503`
+
+**What it means.** The new binary is in place. restart says what started it: the service manager, serve by itself, or nothing, in which case the old version runs until Tenant is restarted.
+
+**Why it happens.** The update that system/1502 started went through.
+
+**What to do.** None, unless restart says nothing was restarted: then restart Tenant.
+
 ### system 2001
 
 `The wall clock moved {delta} against the monotonic clock`
@@ -7090,6 +7242,20 @@ Writes the `system` log.
 **Why it happens.** The embedding server is stopped, or it takes connections and does not answer: a model runner stuck at full processor looks like that, and its model list still loads.
 
 **What to do.** Restart the embedding server (for Ollama: restart it, then check `ollama ps`). Tenant goes on by itself once it answers, and system 1110 says so.
+
+### system 3501
+
+`The update from {from} to {to} did not go through at {step}: {err}`
+
+- **Level:** error · **Channel:** operational · **Task:** Update · **Log:** system
+- **Fields:** `from`, `to`, `step`, `err`
+- **Find it:** `provider:system id:3501`
+
+**What it means.** An update that had started stopped. step is backup, swap, restart or confirm. Up to the swap nothing of the install changed; after it err says whether the old binary was put back.
+
+**Why it happens.** The backup could not be written, the binary could not be replaced, Tenant could not be restarted, or the new version did not come up and the old one was put back.
+
+**What to do.** Read err. tenant update tries again; tenant update --rollback puts the previous binary back when the new one is in place and does not start.
 
 ### system 4001
 

@@ -55,6 +55,9 @@ func TestMain(m *testing.M) {
 	childFetchChecksums = func(context.Context, string, string) ([]byte, error) {
 		return nil, fmt.Errorf("a test asked a release's repository for its checksums, and no test reaches the network")
 	}
+	// Nor a model, to try a Quality model before it is saved: a test that
+	// wants the answer says what it is (qualitymodel_test.go).
+	tryQualityModel = func(kind, mdl, endpoint, key string) error { return nil }
 	os.Exit(m.Run())
 }
 

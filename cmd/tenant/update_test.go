@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"tenant/internal/logs/catalog"
+	"tenant/internal/logs/event"
 	"tenant/internal/logs/event/eventtest"
 	"tenant/internal/selfupdate"
 	"tenant/internal/version"
@@ -325,9 +326,30 @@ func TestUpdateFlow(t *testing.T) {
 				}
 				startersOf = func(context.Context, string) []string { return []string{`\TenantServe  serve --hidden`} }
 			}
+			ev := captureChannelEvents(t)
 			err := runUpdate(context.Background(), u, tc.opts)
 			if exitCodeOf(err) != tc.code {
 				t.Fatalf("exit %d (%v), want %d\n%s", exitCodeOf(err), err, tc.code, in.out.String())
+			}
+			// The log book's record of it: nothing until the update is under
+			// way (the backup is its first step), then who started it and how
+			// it ended, once each.
+			n := func(d *event.Def) int { return len(ev.matching(d, "")) }
+			started, done, failed := 0, 0, 0
+			if tc.backup {
+				started, done, failed = 1, 1, 0
+				if err != nil {
+					done, failed = 0, 1
+				}
+			}
+			if n(catalog.SoftwareUpdated) != started || n(catalog.UpdateStarted) != started || n(catalog.UpdateDone) != done || n(catalog.UpdateFailed) != failed {
+				t.Errorf("update events: security %d, started %d, done %d, failed %d; want %d, %d, %d, %d", n(catalog.SoftwareUpdated),
+					n(catalog.UpdateStarted), n(catalog.UpdateDone), n(catalog.UpdateFailed), started, started, done, failed)
+			}
+			for _, e := range ev.matching(catalog.SoftwareUpdated, "") {
+				if e.Actor != actorOperator || e.Surface != surfaceCLI || eventField(e, "to").Text() != "9.9.9" {
+					t.Errorf("the update's audit record: %s@%s %+v", e.Actor, e.Surface, e.Data)
+				}
 			}
 			if tc.errText != "" && (err == nil || !strings.Contains(err.Error(), tc.errText)) {
 				t.Errorf("err = %v, want it to say %q", err, tc.errText)
