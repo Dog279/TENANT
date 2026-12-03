@@ -354,7 +354,7 @@ func (s *Server) handleUpdateFleet(w http.ResponseWriter, r *http.Request) {
 			s.updateDone(w, r, "", fleetGone)
 			return
 		}
-		if err := s.fleet.StartRollout(ids, version, "", false, atOnce); err != nil {
+		if err := s.fleet.StartRollout(ids, version, false, atOnce); err != nil {
 			s.updateDone(w, r, "", s.flashFor(r.Context(), "fleet rollout", err, "Couldn't start the update. Nothing was sent."))
 			return
 		}

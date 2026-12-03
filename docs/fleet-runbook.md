@@ -80,33 +80,33 @@ the overlay's own encryption.
 
 ### A fleet from before ML-DSA-87
 
-A fleet set up with an older Tenant has ECDSA certificates pinned by SHA-256. It moves by
-itself, master first:
+A fleet set up with Tenant 0.2.0 has ECDSA certificates pinned by SHA-256. Tenant 0.3.0 to
+0.4.0-beta.3 moved such a fleet to the new certificates by itself, machine by machine, as each
+was updated. That bridge is gone: this Tenant makes and accepts ML-DSA-87 certificates only,
+and nothing in it reads an old one.
 
-1. **Update the master.** At its first start it makes its new certificate and keeps the old
-   one (`fleet-identity-legacy.pem`) for the machines that still pin it. `tenant fleet show
-   NAME` says which machines those are.
-2. **Update the machines** with `tenant fleet update` (or a rollout), as always. Until a
-   machine has moved, updating it is all the master does with it: a call to it fails with
-   "still on its certificate from before the ML-DSA-87 profile".
-3. **Each machine moves when its update is done.** It makes itself a new certificate, sends it
-   over the link it has, and connects again with it. The fleet log has "is moving to a new
-   certificate" and "moved to its new certificate" for each. Nothing is typed anywhere.
+- **A fleet that moved** needs nothing. At its first start on this Tenant the master deletes
+  the old key it had kept (`fleet-identity-legacy.pem`), and a machine deletes a new key it
+  never finished moving to (`child-identity-next.pem`), if either is still on disk.
+- **A machine that never moved** fails the handshake with its old certificate. A master whose
+  `fleet.json` still lists such a machine, one that is not revoked, does not read the file,
+  and says which machine it is. Two ways on:
+  - Go back to the Tenant that ran there before (`tenant update --rollback`, or
+    `--version v0.4.0-beta.3`). It can still update that machine, which then moves by itself.
+    The master keeps its old key until `fleet.json` reads, so the way back is open.
+  - Or give the machine up as it is: revoke it with that Tenant, or take its entry out of
+    `fleet.json`, and enroll the machine again (`tenant child uninstall` on it, then
+    `tenant child install` with a new code).
+- **A machine stopped half way through its move** (its own certificate still the old one)
+  does not start its child, and says so. Start the Tenant that ran there before once, which
+  finishes the move; or uninstall the child and enroll the machine again.
+- **A revoked machine's record from that time stays** as it is. It answers for no connection.
+- **A master that never moved** (0.2.0 straight to this Tenant) has an identity this Tenant
+  does not read, and `tenant fleet init` says so too. Go back to a Tenant up to 0.4.0-beta.3
+  and let it move the fleet. Or start over: move `fleet-identity.pem` and `fleet.json` out of
+  the config directory, run `tenant fleet init`, and enroll its machines again.
 
-Update the master before the machines. A machine updated first keeps its link to the old
-master and can be updated over it, but serves no call until the master is updated too.
-
-While a machine has not moved, the move itself rests on the old certificates: the machine
-takes its master's new fingerprint, and the master the machine's new certificate, on the
-strength of the link each authenticated the old way. So do not leave machines in between.
-The master deletes its old key (`fleet-identity-legacy.pem`) at the first start after the
-last machine has moved. To end it sooner, `tenant fleet revoke` the machines that `tenant
-fleet show` still lists on an old certificate, or delete that file and restart the master;
-either way those machines are enrolled again.
-
-This move is for a limited time. A later release takes the old certificates out of Tenant
-altogether; a machine that has not moved by then has to be enrolled again, so move the whole
-fleet on this release.
+A machine's audit log keeps the `rekey` record of its move, and still verifies.
 
 An enrollment code from an older master (`tntfleet1_…`) is not taken by a current machine,
 and an older Tenant cannot enroll with a current master: update first, then ask for a new
@@ -637,15 +637,14 @@ tenant fleet update web1                       # the release this Tenant runs
 tenant fleet update web1 --version v1.4.0      # that release
 tenant fleet update --all                      # every confirmed machine, one after the other
 tenant fleet update web1 --version v1.3.0 --allow-older
-tenant fleet update old1 --arch arm64          # a machine too old to say its processor
 tenant fleet update web1 --build dist/dev/tenant_0.3.0-dev.20261126193000.e56d774_linux_x86_64.tar.gz
                                                # a build of your own, not a release (below)
 ```
 
 **With no `--version` a machine is sent the release this Tenant runs.** Machines follow their
 master, as a new machine does when it is added: update the master first (`tenant update`), then
-its machines. A master on a release candidate sends that candidate. GitHub's "latest" is not
-asked: it skips release candidates, and it can be older or newer than the master. Only a master
+its machines. A master on a prerelease sends that prerelease. GitHub's "latest" is not
+asked: it skips prereleases, and it can be older or newer than the master. Only a master
 that runs no release (a development build) sends the latest release.
 
 The command asks the running Tenant that holds the fleet (through its dashboard, with the
@@ -684,63 +683,45 @@ the update, so the first update to this version can cut off a call that is runni
 
 **Whose word the machine takes.** By default a machine installs only a release
 it verified itself: with the archive the master sends the release's `checksums.txt` and its
-signature bundle, on the first message of the transfer, before any of the archive. The machine,
-with no network, checks the archive's name against its own system, processor and the version
-named; verifies the signature over the checksums with `cosign verify-blob --offline` against
-the release workflow of the repository its own binary was built from (never a name the master
-or the environment gives it); and checks that the verified checksums list the archive with the
-SHA-256 the master named. The whole archive is then checked against that hash. Anything that
-does not hold is refused before the archive is sent, nothing is kept, and the master shows the
-machine's reason. So a master, or a master's disk, that changed an archive cannot install it.
-This needs `cosign` on the machine's PATH, a release that carries a signature bundle, and a
-release build of Tenant on the machine; a development build names no release, and refuses every
-update on the default rule (its `tenant child status` says so).
-
-**A machine with nothing to check a signature with.** A machine as the install script leaves it
-has no cosign, and its Tenant may carry no project key (below). Such a machine does not refuse.
-It asks the repository its own Tenant was built from, over HTTPS, for the checksums of the
-release named (`https://github.com/<owner>/<name>/releases/download/<tag>/checksums.txt`), and
-takes the archive only if they list it with the SHA-256 the master named. It is the check
-`tenant update` makes on a computer with no cosign. The answer is the repository's own and the
-machine fetched it, so a master, or a master's disk, that changed an archive still cannot
-install it. What this does not withstand, and a signature does, is someone who can answer for
-GitHub to that machine as well as for its master. A machine that has cosign, or whose Tenant
-carries the project key, never uses this check, so neither can be talked down to it. It is the
-one check that needs the machine to reach the network. When it cannot, the update is refused and
-the reason says what to do: update that machine by hand (`tenant update --version <tag>` on it,
-then restart its child), or set it to take its master's word (`tenant child updates master`).
-
-```
-web1: the machine can check no signature (it has no cosign, and its Tenant carries no project key), so it fetched the release's checksums itself from the repository its own Tenant was built from, and takes the archive only if it hashes to what they list
-```
-
-A machine on a Tenant from before this check (0.3.0-rc.4 and older) still refuses with "cosign
-is not installed on this machine". Update it once on the machine itself; from then on it takes
-updates over its link.
-
-**The project key (TEN-542).** A release binary carries the project's Ed25519 public key, and
-the releases carry `checksums.txt.sig`, a signature over the checksums with that key
-(SECURITY.md, "Release signatures"). The main repository's releases carry both after
-0.4.0-beta.1; a machine on that version or an older one carries no key, and passes cosign or the
-check above until it has updated once. With the key, the master sends the signature with the
-checksums and the bundle. A
-machine whose own Tenant carries the key verifies that signature with nothing installed, and
-then it alone decides: if it verifies the release is taken (cosign is not needed); if it is
-malformed or does not verify the update is refused at once, without trying cosign. When the
-master sent no project signature (its Tenant is older, or the release carries none) the machine
-falls back to cosign as above, and says so in its reason when cosign is not there either. A
-machine whose Tenant carries no key ignores the project signature, and passes cosign or the
-check above. `tenant fleet update` says which check the machine passed:
+project signature (`checksums.txt.sig`; SECURITY.md, "Release signatures"), on the first message
+of the transfer, before any of the archive. The machine, with no network and nothing installed,
+checks the archive's name against its own system, processor and the version named; verifies the
+signature over the checksums with the project key built into its own Tenant (never a key the
+master or the environment gives it); and checks that the verified checksums list the archive
+with the SHA-256 the master named. The whole archive is then checked against that hash.
+Anything that does not hold is refused before the archive is sent, nothing is kept, and the
+master shows the machine's reason. So a master, or a master's disk, that changed an archive
+cannot install it. This needs a release build of Tenant that carries the key, which the main
+repository's releases do after 0.4.0-beta.1, and a master that sends the signature: a release
+that carries none is refused, and so is one from a master too old to send it. A development
+build names no release and carries no key, and refuses every update on the default rule (its
+`tenant child status` says so).
 
 ```
 web1: the machine verified the release's signature itself, with the project key its own Tenant carries, and takes the archive only if it hashes to what that release lists
-web1: the machine verified the release's signature itself, the release workflow's signature, against the release its own Tenant was built from, and takes the archive only if it hashes to what that release lists
 ```
 
-The other checks keep their order: the archive's name is the machine's for the version named,
-and the verified checksums list it with the SHA-256 the master named. A master whose own binary
-carries the key checks the project signature itself when it fetches the release, as `tenant
-update` does, and sends nothing when it does not verify. Nothing changes for a machine set to `updates master`.
+**A machine whose Tenant carries no key.** A fork's build that sets no key, and the main
+repository's 0.4.0-beta.1 and older, can check no signature. Such a machine does not refuse.
+It asks the repository its own Tenant was built from, over HTTPS, for the checksums of the
+release named (`https://github.com/<owner>/<name>/releases/download/<tag>/checksums.txt`), and
+takes the archive only if they list it with the SHA-256 the master named. It is the check
+`tenant update` makes on a build with no key. The answer is the repository's own and the
+machine fetched it, so a master, or a master's disk, that changed an archive still cannot
+install it. What this does not withstand, and a signature does, is someone who can answer for
+GitHub to that machine as well as for its master. A machine whose Tenant carries the project
+key never uses this check, so it cannot be talked down to it. It is the one check that needs
+the machine to reach the network. When it cannot, the update is refused and the reason says
+what to do: update that machine by hand (`tenant update --version <tag>` on it, then restart
+its child), or set it to take its master's word (`tenant child updates master`).
+
+```
+web1: the machine can check no signature (its Tenant carries no project key), so it fetched the release's checksums itself from the repository its own Tenant was built from, and takes the archive only if it hashes to what they list
+```
+
+A master whose own binary carries the key checks the project signature itself when it fetches
+the release, as `tenant update` does, and sends nothing when it does not verify. Nothing
+changes for a machine set to `updates master`.
 
 To run a build of your own on a machine, set it to take its master's hash instead:
 
@@ -954,7 +935,7 @@ machine's `update`.
 | 10 | This Tenant names no repository to take releases from | A build of your own: set `TENANT_UPDATE_REPO=owner/name`, or send a build with `tenant fleet update --build`. |
 | 11 | The release could not be looked up | Check the version, and that this computer reaches GitHub. Nothing was sent. |
 | 12 | The release could not be fetched and verified on this Tenant | The download failed, or its checksum or signature did not verify. Nothing was sent. |
-| 13 | The machine does not say which processor it has | It runs a Tenant from before it did: `tenant fleet update <name> --arch amd64` (or `arm64`). |
+| 13 | The machine does not say which processor it has | Its Tenant is too old for this master to choose an archive for: update it on the machine itself (`tenant update`). |
 | 14 | The version is older than the one the machine runs | Nothing was sent. To go back: "allow an older version" on the machine's page, or `--allow-older`. |
 | 15 | The build handed over is not one for this machine, or cannot be read | `--build` only: its name must say this machine's system and processor. |
 | 20 | The machine went offline during the transfer | Nothing changed on it. Update it again when it is back: the transfer goes on from what arrived. |
@@ -999,11 +980,7 @@ machine its old master's. The new master confirms the machine by its code, or (w
 machine. From then on the old master's certificate is refused, whatever
 address it answers at. The audit log gets a `rehome` record: the account, and the old and new
 masters' fingerprints. Nothing on the link, no tool and no master-side command makes a machine
-rehome. (One thing on the link does change the fingerprint a machine pins, once: a machine
-enrolled before ML-DSA-87 takes its own master's new certificate over the link it made with
-its old one, as described under "A fleet from before ML-DSA-87". Its audit log gets a `rekey`
-record with the old and new fingerprints before it does. A machine that is already on the new
-certificates ignores the same word from its master.)
+rehome, and nothing on the link changes the fingerprint a machine pins.
 
 The machine's memory copies were sealed to the old fleet's key and recovery key, so the new
 master shows the machine's memory as **needs recovery key** and reads none of it. Bring the old

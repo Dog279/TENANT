@@ -169,10 +169,10 @@ func (f *fakeFleet) Recover(id, was string, identity []byte) (string, error) {
 	return "generation 3 was read", nil
 }
 
-func (f *fakeFleet) Update(id, version, arch, _ string, allowOlder bool) error {
+func (f *fakeFleet) Update(id, version, _ string, allowOlder bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	m, err := f.change("update", id, version, arch, fmt.Sprint(allowOlder))
+	m, err := f.change("update", id, version, fmt.Sprint(allowOlder))
 	switch {
 	case err != nil:
 		return err
@@ -1516,11 +1516,11 @@ func TestFleetUpdateStartsAndShows(t *testing.T) {
 	s := fleetServer(f)
 	h := s.served()
 	rec := sendForm(h, http.MethodPost, "/fleet/update", url.Values{"machine": {fleetConfirmed}, "version": {" v2.0.0 "}, "allow_older": {"yes"},
-		"arch": {"arm64"}, "confirm": {"yes"}}, here)
+		"confirm": {"yes"}}, here)
 	if page, msg, errMsg := fleetFlash(rec); rec.Code != http.StatusSeeOther || page != "/fleet/"+fleetConfirmed || errMsg != "" || !strings.Contains(msg, "Updating") {
 		t.Fatalf("update: %d %s msg %q err %q", rec.Code, page, msg, errMsg)
 	}
-	if got := f.called(); !slices.Equal(got, []string{"update|" + fleetConfirmed + "|v2.0.0|arm64|true"}) {
+	if got := f.called(); !slices.Equal(got, []string{"update|" + fleetConfirmed + "|v2.0.0|true"}) {
 		t.Errorf("the control was asked %q", got)
 	}
 	// The command line's way in: the API key, no browser.

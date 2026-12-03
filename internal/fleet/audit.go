@@ -61,11 +61,12 @@ const (
 	// AuditRehome: someone on this machine gave it another master
 	// (tenant child rehome). No call goes with it.
 	AuditRehome = "rehome"
-	// AuditRekey: the master this machine already had gave it, over the link,
-	// the fingerprint of the certificate it has now, and the machine pins
-	// that from here on (rekey.go). It happens once, as a machine enrolled
-	// before the ML-DSA-87 profile moves off the certificate it had then.
-	// From and To are the master's fingerprints, old and new.
+	// AuditRekey is in the log of a machine that a Tenant up to 0.4.0-beta.3
+	// moved off the certificate it had before the ML-DSA-87 profile: the
+	// master it already had gave it, over the link, the fingerprint of the
+	// certificate it has now. From and To are the master's fingerprints, old
+	// and new. Nothing writes it any more; it is still read, or the log of
+	// every machine that moved would stop verifying.
 	AuditRekey = "rekey"
 	// AuditUpdates: someone on this machine changed whose word an update is
 	// taken on (tenant child updates): From and To are the rules.
@@ -468,15 +469,6 @@ func (l *AuditLog) append(rec AuditRecord) (string, error) {
 // the system log, when it returns.
 func (l *AuditLog) Rehome(by, from, to string) error {
 	_, err := l.append(AuditRecord{Event: AuditRehome, By: by, From: from, To: to})
-	return err
-}
-
-// Rekey writes the record of this machine taking its master's new
-// certificate over the link (AuditRekey): from and to are the fingerprints
-// of the certificate it pinned and of the one it pins now. It is on the
-// disk, and in the system log, when it returns.
-func (l *AuditLog) Rekey(from, to string) error {
-	_, err := l.append(AuditRecord{Event: AuditRekey, By: "the master, over the link", From: from, To: to})
 	return err
 }
 

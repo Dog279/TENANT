@@ -667,9 +667,10 @@ func TestParseStoreRejects(t *testing.T) {
 	if _, err := parseStore([]byte(enrollment(`{"name":"a","key_sha384":"` + fp + `","expires":1}`))); err != nil {
 		t.Fatalf("the valid enrollment: %v", err)
 	}
-	// A record from before the cnsa profile still reads (and enrolls nothing).
-	if _, err := parseStore([]byte(enrollment(`{"name":"a","secret_sha256":"` + fp[:64] + `","expires":1}`))); err != nil {
-		t.Fatalf("a legacy enrollment record: %v", err)
+	// The record of a code from before the cnsa profile is read and forgotten:
+	// it enrolls nothing (TestFilesFromBeforeTheProfileAreRefusedByName).
+	if d, err := parseStore([]byte(enrollment(`{"name":"a","secret_sha256":"` + fp[:64] + `","expires":1}`))); err != nil || len(d.Enrollments) != 0 {
+		t.Fatalf("an enrollment record from before the profile: %+v, %v", d, err)
 	}
 	for name, bad := range map[string]string{
 		"token field":        machine(`,"token":"abc"`),
@@ -684,7 +685,7 @@ func TestParseStoreRejects(t *testing.T) {
 		"enrollment name":    enrollment(`{"name":"","key_sha384":"` + fp + `","expires":1}`),
 		"enrollment secret":  enrollment(`{"name":"a","key_sha384":"plain-secret","expires":1}`),
 		"enrollment key 256": enrollment(`{"name":"a","key_sha384":"` + fp[:64] + `","expires":1}`),
-		"legacy secret 384":  enrollment(`{"name":"a","secret_sha256":"` + fp + `","expires":1}`),
+		"a key and a secret": enrollment(`{"name":"a","key_sha384":"` + fp + `","secret_sha256":"` + fp[:64] + `","expires":1}`),
 		"no key at all":      enrollment(`{"name":"a","expires":1}`),
 		"enrollment expiry":  enrollment(`{"name":"a","key_sha384":"` + fp + `","expires":0}`),
 		"enrollment adopt":   enrollment(`{"name":"a","key_sha384":"` + fp + `","expires":1,"adopt":"x"}`),

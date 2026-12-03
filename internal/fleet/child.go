@@ -137,7 +137,10 @@ func (c Child) validate() error {
 	if err := validAddresses(c.MasterAddresses); err != nil {
 		return err
 	}
-	if _, err := parsePin(c.MasterFingerprint); err != nil {
+	if _, err := parseFingerprint(c.MasterFingerprint); err != nil {
+		if len(c.MasterFingerprint) == oldPinLen {
+			return errors.New("fleet: child.json: this machine still pins its master by the certificate that master had before the ML-DSA-87 profile, and this Tenant links by no such one: uninstall the child and enroll the machine again")
+		}
 		return fmt.Errorf("child.json: master_fingerprint: %w", err)
 	}
 	if !validSandbox(c.Sandbox) {

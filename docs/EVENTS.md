@@ -1232,8 +1232,8 @@ Writes the `fleet` log.
 | [1101](#fleet-1101) | info | Link | `Machine {name} connected from {remote}` |
 | [1102](#fleet-1102) | info | Link | `Machine {name} disconnected: {why}` |
 | [1103](#fleet-1103) | verbose | Link | `A connection from {remote} for {machine} did not become a link: {err}` |
-| [1104](#fleet-1104) | info | Link | `Machine {name} is moving to a new certificate` |
-| [1105](#fleet-1105) | info | Link | `Machine {name} moved to its new certificate` |
+| [1104](#fleet-1104) | info (retired) | Link | `Machine {name} is moving to a new certificate` |
+| [1105](#fleet-1105) | info (retired) | Link | `Machine {name} moved to its new certificate` |
 | [1201](#fleet-1201) | info | Call | `Call {tool} on {name}: {outcome}` |
 | [1202](#fleet-1202) | info | Call | `The rest of call {call}'s result on {name} was read` |
 | [1203](#fleet-1203) | info | Call | `A call of {tool} on {name} asks first: this turn has read from {read_from}` |
@@ -1261,7 +1261,7 @@ Writes the `fleet` log.
 | [2111](#fleet-2111) | warning | Link | `Machine {name} sent what the link does not allow: {what}` |
 | [2112](#fleet-2112) | warning | Link | `What machine {name} reports about itself was not recorded: {err}` |
 | [2113](#fleet-2113) | warning | Link | `Machine {name} did not take the master's addresses: {err}` |
-| [2114](#fleet-2114) | warning | Link | `Machine {name} was not moved to a new certificate: {err}` |
+| [2114](#fleet-2114) | warning (retired) | Link | `Machine {name} was not moved to a new certificate: {err}` |
 | [2201](#fleet-2201) | warning | Call | `This turn's work on machine {host} did not go into its memory: {err}` |
 | [2202](#fleet-2202) | warning | Call | `A call of {tool} to {name} was not made: {reason}` |
 | [2301](#fleet-2301) | warning | Update | `Update of {name} {stage}: {line}` |
@@ -1431,6 +1431,8 @@ Writes the `fleet` log.
 
 `Machine {name} is moving to a new certificate`
 
+**Retired:** no longer written. The ID stays reserved.
+
 - **Level:** info · **Channel:** operational · **Task:** Link · **Log:** fleet
 - **Fields:** `name`, `machine`, `certificate`
 - **Find it:** `provider:fleet id:1104`
@@ -1444,6 +1446,8 @@ Writes the `fleet` log.
 ### fleet 1105
 
 `Machine {name} moved to its new certificate`
+
+**Retired:** no longer written. The ID stays reserved.
 
 - **Level:** info · **Channel:** operational · **Task:** Link · **Log:** fleet
 - **Fields:** `name`, `machine`, `certificate`
@@ -1836,6 +1840,8 @@ Writes the `fleet` log.
 ### fleet 2114
 
 `Machine {name} was not moved to a new certificate: {err}`
+
+**Retired:** no longer written. The ID stays reserved.
 
 - **Level:** warning · **Channel:** operational · **Task:** Link · **Log:** fleet
 - **Fields:** `name`, `machine`, `err`

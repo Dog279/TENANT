@@ -18,7 +18,8 @@ import (
 
 const (
 	// fuzzPrint is a certificate fingerprint (SHA-384), fuzzSum a SHA-256
-	// (an update's, or a legacy fingerprint).
+	// (an update's, or what a certificate from before the cnsa profile was
+	// pinned by).
 	fuzzPrint = "abababababababababababababababababababababababababababababababababababababababababababababababab"
 	fuzzSum   = "abababababababababababababababababababababababababababababababab"
 	// fuzzSeed is an enrollment key's seed: 32 bytes in base64url.
@@ -56,7 +57,7 @@ func FuzzParseEnrollCode(f *testing.F) {
 		`{"n":"box","a":["10.0.0.1:7443"],"f":"` + fuzzPrint + `","s":"a\nb","e":4102444800}`,
 		`{"n":"box","a":["10.0.0.1:7443"],"f":"` + fuzzPrint + `","s":"c2VjcmV0","e":4102444800}`,
 		`{"n":"box","a":["10.0.0.1:7443"],"f":"` + fuzzSum + `","s":"` + fuzzSeed + `","e":4102444800}`,
-		legacyCodePrefix + strings.TrimPrefix(good.encode(), codePrefix),
+		oldCodePrefix + strings.TrimPrefix(good.encode(), codePrefix),
 		`{"n":"box","a":["10.0.0.1:7443"],"f":"` + fuzzPrint + `","s":"` + fuzzSeed + `","e":-1}`,
 		`{"n":"box","a":["10.0.0.1:7443"],"f":"` + fuzzPrint + `","s":"` + fuzzSeed + `","e":4102444800,"x":1}`,
 		`{"n":"box","a":["10.0.0.1:7443"],"f":"` + fuzzPrint + `","s":"` + fuzzSeed + `","e":4102444800}{}`,
@@ -97,12 +98,15 @@ func FuzzParseStore(f *testing.F) {
 	other := strings.Replace(strings.Replace(machine, fuzzPrint, strings.Repeat("cd", 48), 1), `"box"`, `"other"`, 1)
 	good := `{"version":1,"addresses":["10.0.0.1:7443"],"machines":{"m0123456789abcdef":` + machine + `,"m00000000000000ff":` + other +
 		`},"enrollments":[{"name":"next","key_sha384":"` + fuzzPrint + `","expires":4102444800,"adopt":"m0123456789abcdef"}]}`
-	// A machine enrolled before the cnsa profile, moving to a new certificate.
-	legacy := strings.Replace(strings.Replace(machine, `"`+fuzzPrint+`"`, `"`+fuzzSum+`","next_fingerprint":"`+strings.Repeat("ef", 48)+`"`, 1), `"box"`, `"old"`, 1)
+	// A machine enrolled before the cnsa profile, half way to a new
+	// certificate, as a Tenant up to 0.4.0-beta.3 could leave it: refused
+	// unless it is revoked.
+	old := strings.Replace(strings.Replace(machine, `"`+fuzzPrint+`"`, `"`+fuzzSum+`","next_fingerprint":"`+strings.Repeat("ef", 48)+`"`, 1), `"box"`, `"old"`, 1)
 	for _, seed := range []string{
 		good,
-		`{"version":1,"machines":{"m0123456789abcdef":` + machine + `,"m00000000000000ee":` + legacy + `}}`,
-		`{"version":1,"machines":{"m00000000000000ee":` + strings.Replace(legacy, strings.Repeat("ef", 48), fuzzPrint, 1) + `,"m0123456789abcdef":` + machine + `}}`,
+		`{"version":1,"machines":{"m0123456789abcdef":` + machine + `,"m00000000000000ee":` + old + `}}`,
+		`{"version":1,"machines":{"m0123456789abcdef":` + machine + `,"m00000000000000ee":` + strings.Replace(old, `"confirmed"`, `"revoked"`, 1) + `}}`,
+		`{"version":1,"machines":{"m00000000000000ee":` + strings.Replace(old, strings.Repeat("ef", 48), fuzzPrint, 1) + `,"m0123456789abcdef":` + machine + `}}`,
 		`{"version":1,"machines":{"m0123456789abcdef":` + strings.Replace(machine, `"confirmed"`, `"confirmed","next_fingerprint":"`+strings.Repeat("ef", 48)+`"`, 1) + `}}`,
 		`{"version":1,"machines":{},"enrollments":[{"name":"a","secret_sha256":"` + fuzzSum + `","expires":4102444800}]}`,
 		`{"version":1,"machines":{},"enrollments":[{"name":"a","key_sha384":"` + fuzzSum + `","expires":4102444800}]}`,
@@ -143,18 +147,19 @@ func FuzzParseStore(f *testing.F) {
 			if !validID(id) || m == nil || m.ID != id || !validName(m.Name) || !m.State.valid() || m.Reported.validate() != nil {
 				t.Fatalf("accepted machine %q: %+v", id, m)
 			}
-			if _, err := parsePin(m.Fingerprint); err != nil || prints[m.Fingerprint] {
-				t.Fatalf("accepted machine %q with fingerprint %q", id, m.Fingerprint)
+			// A machine that may connect is pinned by an ML-DSA-87
+			// certificate's fingerprint and by nothing else. Only a revoked
+			// machine's record may keep an older pin, and no record keeps a
+			// certificate its machine was moving to.
+			if _, err := parseFingerprint(m.Fingerprint); err != nil {
+				if _, old := parseDigest(m.Fingerprint, oldPinLen/2); old != nil || m.State != StateRevoked {
+					t.Fatalf("accepted machine %q (%s) with fingerprint %q", id, m.State, m.Fingerprint)
+				}
+			}
+			if prints[m.Fingerprint] || m.Next != "" {
+				t.Fatalf("accepted machine %q with fingerprint %q and next certificate %q", id, m.Fingerprint, m.Next)
 			}
 			prints[m.Fingerprint] = true
-			// Only a legacy machine is moving to a next certificate, and that
-			// is a new one nobody else has.
-			if m.Next != "" {
-				if _, err := parseFingerprint(m.Next); err != nil || !m.Legacy() || prints[m.Next] {
-					t.Fatalf("accepted machine %q with next certificate %q", id, m.Next)
-				}
-				prints[m.Next] = true
-			}
 			if key := strings.ToLower(m.Name); m.State != StateRevoked {
 				if names[key] {
 					t.Fatalf("accepted two live machines named %q", m.Name)
@@ -202,7 +207,7 @@ func FuzzParseChild(f *testing.F) {
 		strings.Replace(good, `["os_read_file","os_list_dir"]`, `null`, 1),
 		strings.Replace(good, `["os_read_file","os_list_dir"]`, `["a","a"]`, 1),
 		strings.Replace(good, fuzzPrint, ``, 1),
-		strings.Replace(good, fuzzPrint, fuzzSum, 1), // a master's legacy fingerprint
+		strings.Replace(good, fuzzPrint, fuzzSum, 1), // a master pinned as before the cnsa profile
 		strings.Replace(good, `10.0.0.1:7443`, `http://10.0.0.1`, 1),
 		strings.Replace(good, `"version":1`, `"version":1,"version":2`, 1),
 		strings.Replace(good, `"sandbox":"host"`, `"sandbox":"host","ceiling":"full"`, 1),
@@ -221,7 +226,7 @@ func FuzzParseChild(f *testing.F) {
 		if c.validate() != nil || !c.Ceiling.valid() || len(c.MasterAddresses) == 0 {
 			t.Fatalf("accepted %+v", c)
 		}
-		if _, err := parsePin(c.MasterFingerprint); err != nil {
+		if _, err := parseFingerprint(c.MasterFingerprint); err != nil {
 			t.Fatalf("accepted the master fingerprint %q", c.MasterFingerprint)
 		}
 		// A tool list is the whole of what is served.

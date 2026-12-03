@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -503,7 +503,7 @@ func (r *fleetToolRig) plant(n int) {
 		file["machines"] = machines
 	}
 	for i := range n {
-		sum := sha256.Sum256(fmt.Append(nil, "planted ", i))
+		sum := sha512.Sum384(fmt.Append(nil, "planted ", i)) // the length of a certificate's fingerprint
 		machines[fmt.Sprintf("m%016x", 0xabc000+i)] = map[string]any{
 			"name": fmt.Sprintf("node%02d", i), "fingerprint": hex.EncodeToString(sum[:]), "state": "confirmed",
 			"reported": map[string]any{"os": "linux", "ceiling": "full"}, "enrolled_at": time.Now().UTC().Format(time.RFC3339),

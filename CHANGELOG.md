@@ -5,6 +5,30 @@ Releases page.
 
 ## Unreleased
 
+- **Tenant no longer runs cosign.** A release is checked with what the binary itself carries
+  and nothing installed beside it. A binary with the project key (the main repository's
+  releases after 0.4.0-beta.1) takes only a release whose `checksums.txt.sig` verifies, in
+  `tenant update` and on a fleet machine alike: a fleet machine whose master sends no project
+  signature now refuses the update, where it used to fall back to cosign. A build with no key
+  checks the archive against the release's checksums, as before. `tenant update` says one of
+  two lines: `verified checksum and the project key's signature`, or `verified checksum only
+  (this build of Tenant carries no project key to check a signature with)`. A release still
+  publishes its cosign signature (`checksums.txt.sigstore.json`) and its GitHub attestation,
+  for anyone who wants to check one by hand. A master no longer sends the signature bundle to
+  its machines: a machine on 0.4.0-beta.1 or older that has cosign installed waits for one,
+  and refuses the update, so update such a machine once on the machine itself (TEN-562).
+- **The bridge for a fleet from before ML-DSA-87 is gone.** Tenant 0.3.0 to 0.4.0-beta.3 moved
+  a fleet off the ECDSA certificates of 0.2.0 by itself. This Tenant makes and accepts
+  ML-DSA-87 certificates only. A machine that never moved fails the handshake and is enrolled
+  again; a master whose `fleet.json` still lists such a machine, one that is not revoked,
+  refuses the file by that machine's name, and keeps its old key so that going back to the
+  Tenant before still moves that machine. Once `fleet.json` reads, the master deletes the old
+  key it had kept (`fleet-identity-legacy.pem`), and a machine deletes a key it never finished
+  moving to (`child-identity-next.pem`). A machine's audit log keeps the `rekey` record of its
+  move and still verifies. The fleet log's events 1104, 1105 and 2114 are retired (TEN-561).
+- **`tenant fleet update --arch` is gone.** It named the processor of a machine whose Tenant was
+  too old to say it. Every Tenant since 0.2.0 says its own, so a machine that does not is
+  refused with code 13 and updated on the machine itself (TEN-562).
 - **A quality check that could not be graded is no longer shown as a score.** When more than a
   third as many tasks went ungraded as were graded (the Quality model was unreachable, or does
   not serve the model named), the Quality page and the Overview say **Not scored**, the run is

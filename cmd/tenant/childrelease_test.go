@@ -1,23 +1,20 @@
 package main
 
 // childrelease_test.go: whose word an update is taken on (decision A71). By
-// default a child verifies the release itself, offline, against the release
-// identity built into its own binary; with "updates": "master" it takes the
-// master's hash, as before. Refusals first.
+// default a child verifies the release itself, offline, with the project key
+// built into its own binary; with "updates": "master" it takes the master's
+// hash, as before. Refusals first.
 
 import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
-	"slices"
 	"strings"
 	"testing"
 
@@ -28,78 +25,43 @@ import (
 // testReleaseRepo is the release identity the test child's binary carries.
 const testReleaseRepo = "acme/tenant"
 
-// fakeSign is a "signature bundle" over checksums by repo's release
-// workflow, as fakeCosign checks it: the stand-in for Sigstore, which
-// cannot be reached from a test.
-func fakeSign(repo string, checksums []byte) []byte {
-	return []byte("signed-by " + repo + " " + shaOf(checksums))
-}
-
-// fakeCosign is cosign verify-blob for fakeSign's bundles: it reads the
-// arguments the child built (CosignArgs), and the bundle verifies only if it
-// signs exactly the checksums file and its signer matches the identity the
-// child asked for. It insists on --offline.
-func fakeCosign(_ context.Context, args ...string) error {
-	flag := func(name string) string {
-		if i := slices.Index(args, name); i >= 0 && i+1 < len(args) {
-			return args[i+1]
-		}
-		return ""
-	}
-	if args[0] != "verify-blob" || !slices.Contains(args, "--offline") {
-		return fmt.Errorf("not an offline verify-blob: %q", args)
-	}
-	bundle, err := os.ReadFile(flag("--bundle"))
-	if err != nil {
-		return err
-	}
-	sums, err := os.ReadFile(args[len(args)-1])
-	if err != nil {
-		return err
-	}
-	f := strings.Fields(string(bundle))
-	if len(f) != 3 || f[0] != "signed-by" || f[2] != shaOf(sums) {
-		return errors.New("no matching signatures")
-	}
-	re, err := regexp.Compile(flag("--certificate-identity-regexp"))
-	if err != nil || !re.MatchString("https://github.com/"+f[1]+"/.github/workflows/release.yml@refs/tags/v3.0.0") {
-		return errors.New("none of the expected identities matched what was in the certificate")
-	}
-	return nil
-}
+// releaseSigner seeds the project key the test child's binary carries
+// (releaseChild), which a genuine release is signed with (release).
+const releaseSigner = 9
 
 // releaseChild is a child's updater on the default rule, with a binary built
-// from testReleaseRepo and the fake cosign. A machine with cosign never asks
-// the repository for a release's checksums: here that fails the test.
+// from testReleaseRepo that carries the project key. A machine that carries a
+// key never asks the repository for a release's checksums: here that fails
+// the test.
 func releaseChild(t *testing.T) (*childUpdater, string) {
 	t.Helper()
 	u, dir := childUpdaterRig(t)
 	rigChild(t, dir, "")
-	prevRepo, prevCosign, prevHas, prevFetch := childReleaseRepo, childCosign, childHasCosign, childFetchChecksums
-	childReleaseRepo, childCosign = func() string { return testReleaseRepo }, fakeCosign
-	childHasCosign = func() bool { return true }
+	_, pub := projectKey(releaseSigner)
+	carryKeys(t, pub)
+	prevRepo, prevFetch := childReleaseRepo, childFetchChecksums
+	childReleaseRepo = func() string { return testReleaseRepo }
 	childFetchChecksums = func(_ context.Context, repo, v string) ([]byte, error) {
 		t.Errorf("the repository %s was asked for release %s's checksums by a machine that can check a signature", repo, v)
 		return nil, errors.New("not asked for")
 	}
-	t.Cleanup(func() {
-		childReleaseRepo, childCosign, childHasCosign, childFetchChecksums = prevRepo, prevCosign, prevHas, prevFetch
-	})
+	t.Cleanup(func() { childReleaseRepo, childFetchChecksums = prevRepo, prevFetch })
 	return u, dir
 }
 
 // release is a release of version v for this machine: its archive's name,
 // a checksums.txt listing archive's hash (and another target's), and the
-// bundle repo signed it with.
-func release(v string, archive []byte, repo string) (asset string, checksums, bundle []byte) {
+// project signature the key seeded by signer made over it.
+func release(v string, archive []byte, signer byte) (asset string, checksums, signature []byte) {
 	asset = selfupdate.AssetName(v, runtime.GOOS, runtime.GOARCH)
 	checksums = []byte(shaOf(archive) + "  " + asset + "\n" + strings.Repeat("0", 64) + "  tenant_" + v + "_plan9_x86_64.tar.gz\n")
-	return asset, checksums, fakeSign(repo, checksums)
+	priv, _ := projectKey(signer)
+	return asset, checksums, projectSign(priv, checksums)
 }
 
 // opening is the piece with no data that opens a send, with the material.
-func opening(v string, archive []byte, asset string, checksums, bundle []byte) fleet.Update {
-	return fleet.Update{Version: v, SHA256: shaOf(archive), Size: int64(len(archive)), Asset: asset, Checksums: checksums, Bundle: bundle}
+func opening(v string, archive []byte, asset string, checksums, signature []byte) fleet.Update {
+	return fleet.Update{Version: v, SHA256: shaOf(archive), Size: int64(len(archive)), Asset: asset, Checksums: checksums, Signature: signature}
 }
 
 // nothingArrived checks a refused update left nothing on the child.
@@ -116,12 +78,13 @@ func TestChildReleaseRuleRefusals(t *testing.T) {
 	ctx := context.Background()
 	genuine := bytes.Repeat([]byte("genuine "), 64)
 	tampered := append(bytes.Repeat([]byte("genuine "), 63), []byte("evil!!!!")...)
-	asset, sums, bundle := release("3.0.0", genuine, testReleaseRepo)
-	_, forgedSums, _ := release("3.0.0", tampered, testReleaseRepo)
-	_, _, otherBundle := release("3.0.0", genuine, "evil/tenant")
-	_, onlyOther, _ := release("3.0.0", genuine, testReleaseRepo)
+	asset, sums, sig := release("3.0.0", genuine, releaseSigner)
+	_, forgedSums, _ := release("3.0.0", tampered, releaseSigner)
+	_, _, otherSig := release("3.0.0", genuine, releaseSigner+1)
+	_, onlyOther, _ := release("3.0.0", genuine, releaseSigner)
 	onlyOther = bytes.ReplaceAll(onlyOther, []byte(asset), []byte("tenant_3.0.0_plan9_arm.tar.gz"))
-	onlyOtherBundle := fakeSign(testReleaseRepo, onlyOther)
+	signer, _ := projectKey(releaseSigner)
+	onlyOtherSig := projectSign(signer, onlyOther)
 	otherOS := selfupdate.AssetName("3.0.0", "plan9", runtime.GOARCH)
 
 	for name, tc := range map[string]struct {
@@ -130,13 +93,13 @@ func TestChildReleaseRuleRefusals(t *testing.T) {
 	}{
 		// The case the decision exists for: a master (or its disk) changed the
 		// archive and names the changed archive's hash.
-		"a tampered archive with the master's hash matching": {opening("3.0.0", tampered, asset, sums, bundle), "list another SHA-256 for " + asset},
-		"checksums changed to list the tampered archive":     {opening("3.0.0", tampered, asset, forgedSums, bundle), "signature does not verify as acme/tenant"},
-		"a valid release signed by another identity":         {opening("3.0.0", genuine, asset, sums, otherBundle), "signature does not verify as acme/tenant"},
-		"checksums that do not list this archive":            {opening("3.0.0", genuine, asset, onlyOther, onlyOtherBundle), "list no " + asset},
-		"another system's archive":                           {opening("3.0.0", genuine, otherOS, sums, bundle), "not " + asset},
-		"another version's name":                             {opening("2.9.0", genuine, asset, sums, bundle), "this machine's for version"},
-		"a release with no signature bundle":                 {opening("3.0.0", genuine, asset, sums, nil), "carries no signature bundle"},
+		"a tampered archive with the master's hash matching": {opening("3.0.0", tampered, asset, sums, sig), "list another SHA-256 for " + asset},
+		"checksums changed to list the tampered archive":     {opening("3.0.0", tampered, asset, forgedSums, sig), "project signature does not verify"},
+		"a valid release signed with another key":            {opening("3.0.0", genuine, asset, sums, otherSig), "project signature does not verify"},
+		"checksums that do not list this archive":            {opening("3.0.0", genuine, asset, onlyOther, onlyOtherSig), "list no " + asset},
+		"another system's archive":                           {opening("3.0.0", genuine, otherOS, sums, sig), "not " + asset},
+		"another version's name":                             {opening("2.9.0", genuine, asset, sums, sig), "this machine's for version"},
+		"a release with no project signature":                {opening("3.0.0", genuine, asset, sums, nil), "sent no project signature"},
 		"no material at all (a master from before)":          {fleet.Update{Version: "3.0.0", SHA256: shaOf(genuine), Size: int64(len(genuine))}, "sent no release checksums"},
 		"the archive's first piece, with no material":        {fleet.Update{Version: "3.0.0", SHA256: shaOf(tampered), Size: int64(len(tampered)), Data: tampered[:100]}, "sent no release checksums"},
 	} {
@@ -150,7 +113,7 @@ func TestChildReleaseRuleRefusals(t *testing.T) {
 			// And the archive's pieces after a refused opening are refused too.
 			if tc.p.Data == nil {
 				p := tc.p
-				p.Asset, p.Checksums, p.Bundle, p.Data = "", nil, nil, genuine[:10]
+				p.Asset, p.Checksums, p.Signature, p.Data = "", nil, nil, genuine[:10]
 				if _, err := u.piece(ctx, p); err == nil {
 					t.Fatal("a piece after a refused opening was taken")
 				}
@@ -161,8 +124,9 @@ func TestChildReleaseRuleRefusals(t *testing.T) {
 
 	t.Run("a development build", func(t *testing.T) {
 		u, dir := releaseChild(t)
+		carryKeys(t, "")
 		childReleaseRepo = func() string { return "" }
-		if _, err := u.piece(ctx, opening("3.0.0", genuine, asset, sums, bundle)); err == nil || !strings.Contains(err.Error(), "names no release") ||
+		if _, err := u.piece(ctx, opening("3.0.0", genuine, asset, sums, sig)); err == nil || !strings.Contains(err.Error(), "names no release") ||
 			!strings.Contains(err.Error(), "tenant child updates master") {
 			t.Fatalf("%v", err)
 		}
@@ -173,22 +137,11 @@ func TestChildReleaseRuleRefusals(t *testing.T) {
 		}
 	})
 
-	// cosign was there when the machine looked and cannot be run: refused,
-	// and not a reason to ask the repository instead.
-	t.Run("a cosign that cannot be run", func(t *testing.T) {
-		u, dir := releaseChild(t)
-		childCosign = func(context.Context, ...string) error { return errors.New("cosign is not installed on this machine") }
-		if _, err := u.piece(ctx, opening("3.0.0", genuine, asset, sums, bundle)); err == nil || !strings.Contains(err.Error(), "cosign is not installed") {
-			t.Fatalf("%v", err)
-		}
-		nothingArrived(t, u, dir, "no cosign")
-	})
-
 	// What a default child refuses, a child set to trust its master takes:
 	// the tampered archive with the master's hash.
 	t.Run("a master child takes the master's word", func(t *testing.T) {
 		u, dir := childUpdaterRig(t)
-		ack, err := u.piece(ctx, opening("3.0.0", tampered, asset, sums, bundle))
+		ack, err := u.piece(ctx, opening("3.0.0", tampered, asset, sums, sig))
 		if err != nil || ack.Rule != "master" {
 			t.Fatalf("%+v, %v", ack, err)
 		}
@@ -203,7 +156,7 @@ func TestChildReleaseRuleRefusals(t *testing.T) {
 	// verified, and says which rule it applied.
 	t.Run("a genuine release's pieces are taken after the opening verifies", func(t *testing.T) {
 		u, _ := releaseChild(t)
-		ack, err := u.piece(ctx, opening("3.0.0", genuine, asset, sums, bundle))
+		ack, err := u.piece(ctx, opening("3.0.0", genuine, asset, sums, sig))
 		if err != nil || ack.Rule != "release" || ack.Received != 0 {
 			t.Fatalf("the opening: %+v, %v", ack, err)
 		}
@@ -235,8 +188,8 @@ func TestChildReleaseRuleStagesAGenuineRelease(t *testing.T) {
 	member := exeName()
 	archive := archiveOf(t, runtime.GOOS == "windows", map[string][]byte{member: raw})
 	u, _ := releaseChild(t)
-	asset, sums, bundle := release("3.0.0", archive, testReleaseRepo)
-	if _, err := u.piece(context.Background(), opening("3.0.0", archive, asset, sums, bundle)); err != nil {
+	asset, sums, sig := release("3.0.0", archive, releaseSigner)
+	if _, err := u.piece(context.Background(), opening("3.0.0", archive, asset, sums, sig)); err != nil {
 		t.Fatal(err)
 	}
 	ack, err := send(t, u, "3.0.0", archive, fleet.MaxUpdateChunk)
@@ -252,9 +205,9 @@ func TestChildReleaseRuleStagesAGenuineRelease(t *testing.T) {
 // updates`, which needs the child stopped, records the change in the audit
 // log, and is what status shows. Rehome keeps it.
 func TestChildUpdatesSetting(t *testing.T) {
-	prevRepo, prevHas := childReleaseRepo, childHasCosign
-	childReleaseRepo, childHasCosign = func() string { return testReleaseRepo }, func() bool { return true } // a machine with cosign, for the words of its status
-	t.Cleanup(func() { childReleaseRepo, childHasCosign = prevRepo, prevHas })
+	prevRepo := childReleaseRepo
+	childReleaseRepo = func() string { return testReleaseRepo } // for the words of its status
+	t.Cleanup(func() { childReleaseRepo = prevRepo })
 	m := newFleetMaster(t)
 	dir, digits, said := enrollChild(t, m, "box", childInstallOpts{updates: "master"})
 	if !strings.Contains(said, "updates:  master") {
@@ -277,7 +230,7 @@ func TestChildUpdatesSetting(t *testing.T) {
 	m.awaitOnline(mach.ID, false)
 	before, _ := fleet.VerifyAudit(dir)
 	out.Reset()
-	if err := childUpdates(&out, dir, "release"); err != nil || !strings.Contains(out.String(), "updates:  release: an update is taken only if its signature verifies here as acme/tenant") {
+	if err := childUpdates(&out, dir, "release"); err != nil || !strings.Contains(out.String(), "updates:  release: an update is taken only if it is acme/tenant's release by the checksums") {
 		t.Fatalf("updates release: %v\n%s", err, out.String())
 	}
 	if c, _ := fleet.LoadChild(fleet.ChildPath(dir)); c.Updates != "" {

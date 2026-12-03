@@ -184,11 +184,10 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           tenant service uninstall
 
-      - name: Install Cosign
-        uses: sigstore/cosign-installer@v3
-
       # A reinstall of the same version through the full download, checksum,
-      # signature, smoke-test, backup and swap path. No service is installed
+      # project-key signature, smoke-test, backup and swap path. Nothing is
+      # installed for it: the binary checks the signature itself, and a release
+      # built with the key that lacks checksums.txt.sig fails here. No service is installed
       # here, so it ends with the restart hint. The token keeps the API calls
       # off the unauthenticated rate limit.
       - name: Reinstall through tenant update

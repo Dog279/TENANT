@@ -15,11 +15,9 @@
 // neither can be built without a certificate, so there is no plain-HTTP
 // fleet connection to construct.
 //
-// A fleet made before that profile has ECDSA certificates pinned by SHA-256.
-// Its master keeps that identity beside its new one and serves it, under a
-// handshake rule of its own, to the machines that still pin it; over such a
-// legacy link a machine is said hello to, updated and moved to a new
-// identity, and nothing else (rekey.go).
+// A fleet made before that profile had ECDSA certificates pinned by SHA-256.
+// A Tenant up to 0.4.0-beta.3 moved such a fleet over; nothing does any more,
+// so a machine still on one is enrolled again (Store, parseStore).
 //
 // On the master a connection is checked against fleet.json during the
 // handshake. The handler then asks Store.Identify for the machine behind the

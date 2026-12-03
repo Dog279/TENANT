@@ -36,10 +36,10 @@ const (
 
 	// codePrefix marks a fleet enrollment code. A peer invite starts with
 	// peerInvitePrefix, which no fleet code does, so neither parses as the
-	// other. legacyCodePrefix is a code from before the cnsa profile, whose
+	// other. oldCodePrefix is a code from before the cnsa profile, whose
 	// secret was sent to the master as it was: nothing takes one any more.
 	codePrefix       = "tntfleet2_"
-	legacyCodePrefix = "tntfleet1_"
+	oldCodePrefix    = "tntfleet1_"
 	peerInvitePrefix = "tnt1_"
 	maxCodeLen       = 8 << 10
 	seedLen          = 32 // an ML-DSA private key's seed
@@ -90,7 +90,7 @@ func parseEnrollCode(code string) (enrollCode, error) {
 	code = strings.TrimSpace(code)
 	switch {
 	case strings.HasPrefix(code, codePrefix):
-	case strings.HasPrefix(code, legacyCodePrefix):
+	case strings.HasPrefix(code, oldCodePrefix):
 		return c, errors.New("fleet: this enrollment code is from a master that has not moved to ML-DSA-87 certificates: update the master's Tenant and ask it for a new code")
 	case strings.HasPrefix(code, peerInvitePrefix):
 		return c, errors.New("fleet: this is a peer invite, not a fleet enrollment code")
@@ -187,11 +187,10 @@ func (d *fileData) reserved(name string, now time.Time) bool {
 	})
 }
 
-// prune drops the records of codes that expired long ago, and of codes from
-// before the cnsa profile, which enroll nothing.
+// prune drops the records of codes that expired long ago.
 func (d *fileData) prune(now time.Time) {
 	cutoff := now.Add(-enrollKeep).Unix()
-	d.Enrollments = slices.DeleteFunc(d.Enrollments, func(e *enrollment) bool { return e.Expires < cutoff || e.Key == "" })
+	d.Enrollments = slices.DeleteFunc(d.Enrollments, func(e *enrollment) bool { return e.Expires < cutoff })
 }
 
 // newID makes an id no machine in the file has.
@@ -361,7 +360,7 @@ func (s *Store) enroll(hash, fingerprint string, rep Reported) (Machine, error) 
 			return conflict
 		}
 		for other, m := range d.Machines {
-			if other != id && (m.Fingerprint == fingerprint || m.Next == fingerprint) {
+			if other != id && m.Fingerprint == fingerprint {
 				return conflict // one certificate, one machine
 			}
 		}
@@ -550,7 +549,7 @@ func (h *enrollHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// The certificate comes from the handshake, which proved the machine
 	// holds its key. Without one there is nothing to pin.
-	leaf, _, err := verified(r.TLS, false)
+	leaf, _, err := verified(r.TLS)
 	if err != nil {
 		refuse(http.StatusForbidden, RefusedNoCert, "a client certificate is required")
 		return

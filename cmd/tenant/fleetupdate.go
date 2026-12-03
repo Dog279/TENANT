@@ -105,7 +105,6 @@ const (
 type fleetUpdateOpts struct {
 	version    string // vX.Y.Z; "" is what aimed makes of it
 	allowOlder bool   // send a version older than the machine runs (or one that cannot be compared)
-	arch       string // amd64 | arm64, for a machine too old to say
 	// build is an archive on this computer to send in place of a release
 	// (--build; TEN-552): a development build, named as a release's archive is
 	// (scripts/devbuild writes them). Its name says its version, system and
@@ -540,9 +539,6 @@ func (u *fleetUpdates) Start(mgr *fleet.Manager, machine string, o fleetUpdateOp
 	if o.version != "" && !versionArg.MatchString(o.version) {
 		return fmt.Errorf("%s is not a version (vX.Y.Z)", fleetQuote(o.version))
 	}
-	if o.arch != "" && o.arch != "amd64" && o.arch != "arm64" {
-		return fmt.Errorf("--arch is amd64 or arm64, not %s", fleetQuote(o.arch))
-	}
 	if o.build != "" {
 		switch _, _, _, named := selfupdate.ParseAssetName(filepath.Base(o.build)); {
 		case o.version != "":
@@ -605,10 +601,7 @@ func (u *fleetUpdates) run(mgr *fleet.Manager, st fleet.MachineStatus, o fleetUp
 	}
 	arch := st.Arch
 	if arch == "" {
-		arch = o.arch
-	}
-	if arch == "" {
-		fail(fleetUpdRefused, updErrArch, "the machine does not say which processor it has (it runs a Tenant from before it did): give one with --arch amd64 or --arch arm64")
+		fail(fleetUpdRefused, updErrArch, "the machine does not say which processor it has, so no archive can be chosen for it: update it on the machine itself (`tenant update`)")
 		return
 	}
 	goos := st.Reported.OS
@@ -667,13 +660,13 @@ func (u *fleetUpdates) run(mgr *fleet.Manager, st fleet.MachineStatus, o fleetUp
 	// The release's own material goes with it (decision A71): a machine on
 	// the default rule verifies the release itself, and refuses on the first
 	// piece, before the archive is sent, if it cannot.
-	checksums, bundle, signature, err := releaseMaterial(filepath.Dir(archive))
+	checksums, signature, err := releaseMaterial(filepath.Dir(archive))
 	if err != nil {
 		fail(fleetUpdFailed, updErrFetch, err.Error()+". Nothing was sent")
 		return
 	}
 	u.send(ctx, mgr, st, s, archive, fleet.Update{Version: newV, SHA256: sum, Size: size,
-		Asset: filepath.Base(archive), Checksums: checksums, Bundle: bundle, Signature: signature}, "")
+		Asset: filepath.Base(archive), Checksums: checksums, Signature: signature}, "")
 }
 
 // runBuild is run for a build handed to this master (--build) in place of a
@@ -849,7 +842,7 @@ func (u *fleetUpdates) fetchFor(ctx context.Context, client *http.Client, repo, 
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", "", "", err
 	}
-	archive, said, err = fetchRelease(ctx, client, repo, gh, rel, goos, arch, dir)
+	archive, said, err = fetchRelease(ctx, client, gh, rel, goos, arch, dir)
 	if err == nil {
 		var f *os.File
 		if f, err = os.Open(filepath.Join(dir, "checksums.txt")); err == nil {
@@ -869,17 +862,14 @@ func (u *fleetUpdates) fetchFor(ctx context.Context, client *http.Client, repo, 
 }
 
 // releaseMaterial is the release's checksums.txt and, when the release has
-// them, its signature bundle and its project signature (TEN-542), as
-// fetchRelease left them in dir, within the bounds a machine takes.
-func releaseMaterial(dir string) (checksums, bundle, signature []byte, err error) {
+// one, its project signature (TEN-542), as fetchRelease left them in dir,
+// within the bounds a machine takes.
+func releaseMaterial(dir string) (checksums, signature []byte, err error) {
 	if checksums, err = readReleaseFile(dir, "checksums.txt", fleet.MaxReleaseChecksums, true); err != nil {
-		return nil, nil, nil, err
-	}
-	if bundle, err = readReleaseFile(dir, "checksums.txt.sigstore.json", fleet.MaxReleaseBundle, false); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
 	signature, err = readReleaseFile(dir, selfupdate.SignatureAsset, fleet.MaxReleaseSignature, false)
-	return checksums, bundle, signature, err
+	return checksums, signature, err
 }
 
 // readReleaseFile is one file fetchRelease left in dir, refused when it is
@@ -909,16 +899,14 @@ func ruleWords(rule, verified string) string {
 		switch verified {
 		case fleet.VerifiedProjectKey:
 			return "the machine verified the release's signature itself, with the project key its own Tenant carries, and takes the archive only if it hashes to what that release lists"
-		case fleet.VerifiedCosign:
-			return "the machine verified the release's signature itself, the release workflow's signature, against the release its own Tenant was built from, and takes the archive only if it hashes to what that release lists"
 		case fleet.VerifiedPublished:
-			return "the machine can check no signature (it has no cosign, and its Tenant carries no project key), so it fetched the release's checksums itself from the repository its own Tenant was built from, and takes the archive only if it hashes to what they list"
+			return "the machine can check no signature (its Tenant carries no project key), so it fetched the release's checksums itself from the repository its own Tenant was built from, and takes the archive only if it hashes to what they list"
 		}
-		return "the machine verified the release's signature itself, against the release its own Tenant was built from, and takes the archive only if it hashes to what that release lists"
+		return "the machine verified the release itself, against the release its own Tenant was built from, and takes the archive only if it hashes to what that release lists"
 	case string(fleet.UpdatesMaster):
 		return "the machine is set to trust this master's hash (`updates master` on the machine): it checks the archive against the SHA-256 sent with it, not against a signature"
 	}
-	return "the machine runs a Tenant from before machines verified releases: it trusts this master's hash"
+	return "the machine did not say which rule it applied to the update"
 }
 
 // sendUpdate sends the archive to the machine in pieces, from where the
@@ -960,7 +948,7 @@ func sendPieces(ctx context.Context, mgr *fleet.Manager, id, path string, u flee
 	}
 	*opening = ack
 	// The material went once; the archive's pieces carry only themselves.
-	u.Asset, u.Checksums, u.Bundle, u.Signature = "", nil, nil, nil
+	u.Asset, u.Checksums, u.Signature = "", nil, nil
 	if ack.Received > 0 && ack.Received < u.Size && !ack.Applying {
 		*from = ack.Received
 	}
@@ -1031,7 +1019,6 @@ func fleetUpdateCmd(args []string) error {
 	group := fs.String("group", "", "every member of this group, one after the other")
 	ver := fs.String("version", "", "install this release (vX.Y.Z) instead of the one this Tenant runs")
 	older := fs.Bool("allow-older", false, "send a version older than the machine runs")
-	arch := fs.String("arch", "", "the machine's processor, amd64 or arm64, for a machine too old to say")
 	build := fs.String("build", "", "send this archive, a build of your own (go run ./scripts/devbuild), in place of a release")
 	hub := fs.String("hub", "", "the running Tenant's dashboard address, when it is not where config.json says")
 	cli, err := openFleetCLI(fs, args)
@@ -1072,9 +1059,9 @@ func fleetUpdateCmd(args []string) error {
 		}
 		machines = []fleet.Machine{m}
 	default:
-		return errors.New("usage: tenant fleet update <name> | --all | --group <group> [--version vX.Y.Z | --build ARCHIVE] [--allow-older] [--arch amd64|arm64] [--hub ADDR]")
+		return errors.New("usage: tenant fleet update <name> | --all | --group <group> [--version vX.Y.Z | --build ARCHIVE] [--allow-older] [--hub ADDR]")
 	}
-	o := fleetUpdateOpts{version: *ver, allowOlder: *older, arch: *arch}
+	o := fleetUpdateOpts{version: *ver, allowOlder: *older}
 	if *build != "" {
 		// The running Tenant reads the archive itself, from where it runs: it
 		// is told the whole path. What is wrong with it that can be seen from
@@ -1133,7 +1120,7 @@ func (h fleetHubClient) update(ctx context.Context, out io.Writer, machines []fl
 // err is that the hub could not be asked at all.
 func (h fleetHubClient) updateOne(ctx context.Context, out io.Writer, m fleet.Machine, o fleetUpdateOpts) (ok bool, err error) {
 	name := fleetName(m.Name)
-	form := url.Values{"machine": {m.ID}, "version": {o.version}, "arch": {o.arch}, "build": {o.build}, "confirm": {"yes"}}
+	form := url.Values{"machine": {m.ID}, "version": {o.version}, "build": {o.build}, "confirm": {"yes"}}
 	if o.allowOlder {
 		form.Set("allow_older", "yes")
 	}

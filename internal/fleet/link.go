@@ -27,7 +27,7 @@ import (
 //
 // Master to child:
 //
-//	fleet/hello     {"link":N[,"rekey"]}               -> {"link":N,"os","user","version","sandbox","ceiling"[,"arch"][,"update"]}
+//	fleet/hello     {"link":N}                         -> {"link":N,"os","user","version","sandbox","ceiling"[,"arch"][,"update"]}
 //	ping            (no params)                        -> {}
 //	fleet/update    {"version","sha256","size","offset","data"} -> {"received":N,"applying":bool}
 //	tools/list      (no params)                        -> {"tools":[{"name","description","parameters"}]}
@@ -44,7 +44,6 @@ import (
 // Child to master:
 //
 //	fleet/confirm   {"call_id","action","detail"}      -> {"allow":bool}
-//	fleet/rekey     {"certificate"}                    -> {}    (rekey.go)
 //	ping            (no params)                        -> {}
 //	notifications/cancelled
 //
@@ -53,10 +52,7 @@ import (
 // which its child obeys by deleting itself. A child says it knows that answer
 // in the URL it dials (wipesQuery); one that does not is answered "revoked".
 //
-// Every link is on the cnsa profile (tls.go). A link a machine made with the
-// certificate it had before that profile is a legacy link: both ends refuse
-// everything on it but the hello, ping, fleet/update, fleet/addresses and
-// fleet/rekey, which moves the machine off it.
+// Every link is on the cnsa profile (tls.go).
 //
 // The hello, ping and fleet/update never change shape, whatever LinkVersion
 // becomes, so that a child of any age can still be told who it is talking to
@@ -240,22 +236,20 @@ type Update struct {
 	Data    []byte `json:"data"`
 	// The release's own material, for a child that verifies the release
 	// itself (Child.Updates, decision A71): the archive's name in the
-	// release, the release's checksums.txt, its signature bundle and its
-	// project signature (TEN-542, checksums.txt.sig). The master sends them
+	// release, the release's checksums.txt and its project signature
+	// (TEN-542, checksums.txt.sig). The master sends them
 	// on the piece with no data that opens each send, so a child refuses
 	// before the archive is on the wire.
 	Asset     string `json:"asset,omitempty"`
 	Checksums []byte `json:"checksums,omitempty"`
-	Bundle    []byte `json:"bundle,omitempty"`
 	Signature []byte `json:"signature,omitempty"`
 }
 
 // The bounds of a release's material: a checksums.txt lists a few dozen
-// archives, a Sigstore bundle is a certificate chain and a log entry, a
-// project signature one line of 88 characters (selfupdate.MaxSignature).
+// archives, a project signature is one line of 88 characters
+// (selfupdate.MaxSignature).
 const (
 	MaxReleaseChecksums = 64 << 10
-	MaxReleaseBundle    = 64 << 10
 	MaxReleaseSignature = 128
 	maxAssetLen         = 128
 )
@@ -268,18 +262,17 @@ type UpdateAck struct {
 	// UpdatesMaster); an older child says none.
 	Rule string `json:"rule,omitempty"`
 	// Verified is which check a child on UpdatesRelease passed (TEN-542):
-	// VerifiedProjectKey, VerifiedCosign or VerifiedPublished; an older
-	// child says none. The master reads it only as one of those words.
+	// VerifiedProjectKey or VerifiedPublished; an older child says none.
+	// The master reads it only as one of those words.
 	Verified string `json:"verified,omitempty"`
 }
 
 // What a child on UpdatesRelease verified a release with (UpdateAck.Verified).
 const (
 	VerifiedProjectKey = "project_key" // the project key built into its binary
-	VerifiedCosign     = "cosign"      // the release workflow's Sigstore signature
 	// VerifiedPublished: no signature. The child can check none (no key in
-	// its binary, no cosign), so it fetched the release's checksums itself
-	// from the repository its binary was built from, over HTTPS.
+	// its binary), so it fetched the release's checksums itself from the
+	// repository its binary was built from, over HTTPS.
 	VerifiedPublished = "published"
 )
 
@@ -340,7 +333,7 @@ func Served(link int) bool { return speaks(LinkVersion, link) }
 func (u Update) validate() error {
 	if _, err := parseDigest(u.SHA256, sha256.Size); err != nil || len(u.Version) == 0 || len(u.Version) > maxReportedLen || !printable(u.Version) ||
 		u.Size < 1 || u.Size > maxUpdateSize || u.Offset < 0 || len(u.Data) > MaxUpdateChunk || u.Offset+int64(len(u.Data)) > u.Size ||
-		len(u.Checksums) > MaxReleaseChecksums || len(u.Bundle) > MaxReleaseBundle || len(u.Signature) > MaxReleaseSignature || !validAsset(u.Asset) {
+		len(u.Checksums) > MaxReleaseChecksums || len(u.Signature) > MaxReleaseSignature || !validAsset(u.Asset) {
 		return errors.New("fleet: not a valid piece of an update")
 	}
 	return nil
@@ -356,10 +349,6 @@ func validAsset(s string) bool {
 
 type helloParams struct {
 	Link int `json:"link"`
-	// Rekey is the master's fingerprint as it is now, said on a legacy link
-	// only: the machine is asked to move to a new identity (rekey.go). Added
-	// without a new link version: an older child reads past it.
-	Rekey string `json:"rekey,omitempty"`
 }
 
 type helloResult struct {

@@ -466,7 +466,7 @@ func dashUpdate(st fleetUpdateState, link *fleet.MachineStatus) *dashboard.Fleet
 
 // Update starts updating a machine over its link, in this process, which
 // must be the one that holds the fleet: only it has the links.
-func (d dashFleet) Update(id, version, arch, build string, allowOlder bool) error {
+func (d dashFleet) Update(id, version, build string, allowOlder bool) error {
 	m, err := d.machine(id)
 	if err != nil {
 		return err
@@ -478,7 +478,7 @@ func (d dashFleet) Update(id, version, arch, build string, allowOlder bool) erro
 		}
 		return dashboard.PlainError("Nothing was sent: no process holds the fleet right now, so no machine is online.")
 	}
-	o := fleetUpdateOpts{version: version, arch: arch, allowOlder: allowOlder, build: build}
+	o := fleetUpdateOpts{version: version, allowOlder: allowOlder, build: build}
 	if err := upd.Start(mgr, m.ID, o); err != nil {
 		return dashboard.PlainError("Nothing was sent: " + err.Error() + ".")
 	}
@@ -503,16 +503,14 @@ func (d dashFleet) updateAsked(m fleet.Machine, o fleetUpdateOpts, rollout strin
 
 // StartRollout updates many machines a few at a time, through this
 // process's rollout (fleetrollout.go): the process that holds the fleet, as
-// Update needs. The rollout does not check the version or the processor
-// itself, so they are checked here before anything starts; machines are
+// Update needs. The rollout does not check the version itself, so it is
+// checked here before anything starts; machines are
 // named by id, and one the fleet no longer has goes in by its id, where its
 // update refuses it and the rollout skips it.
-func (d dashFleet) StartRollout(ids []string, version, arch string, allowOlder bool, limit int) error {
+func (d dashFleet) StartRollout(ids []string, version string, allowOlder bool, limit int) error {
 	switch {
 	case version != "" && !versionArg.MatchString(version):
 		return dashboard.PlainError("Nothing was sent: " + fleetQuote(version) + " is not a version (vX.Y.Z).")
-	case arch != "" && arch != "amd64" && arch != "arm64":
-		return dashboard.PlainError("Nothing was sent: the processor is amd64 or arm64, not " + fleetQuote(arch) + ".")
 	case limit < 1 || limit > fleetRolloutLimit:
 		return dashboard.PlainError("Nothing was sent: a rollout updates 1 to 8 machines at once.")
 	}
@@ -534,7 +532,7 @@ func (d dashFleet) StartRollout(ids []string, version, arch string, allowOlder b
 		}
 		machines = append(machines, fleetRolloutMachine{ID: id, Name: m.Name})
 	}
-	o := fleetUpdateOpts{version: version, arch: arch, allowOlder: allowOlder}
+	o := fleetUpdateOpts{version: version, allowOlder: allowOlder}
 	if err := ro.Start(mgr, machines, o, limit); err != nil {
 		return dashboard.PlainError("Nothing was sent: " + err.Error() + ".")
 	}

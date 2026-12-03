@@ -85,13 +85,12 @@ type FleetControl interface {
 	Recopy(machine, from string) error
 	// Update starts sending the machine a newer Tenant over its link (`tenant
 	// fleet update`): version "" is FleetView.OwnRelease; allowOlder lets one
-	// older than the machine runs go; arch names the machine's processor when
-	// it is too old to say. build, when it is not "", is the full path of an
+	// older than the machine runs go. build, when it is not "", is the full path of an
 	// archive on this Tenant's computer to send in place of a release: a
 	// build of the operator's own (`--build`). It refuses at once what cannot
 	// start (offline, not confirmed, held by another process); the rest shows
 	// in the machine's Update.
-	Update(machine, version, arch, build string, allowOlder bool) error
+	Update(machine, version, build string, allowOlder bool) error
 	// Recover reads the machine's memory from its newest copy made under
 	// another fleet key, with identity, the fleet's recovery identity the
 	// operator brought (`tenant fleet recover`), and makes it the machine's
@@ -157,13 +156,12 @@ type FleetControl interface {
 	Bulk(op FleetBulkOp, machines []string) []FleetBulkResult
 	// StartRollout updates machines (ids, in that order) to version ("" is
 	// FleetView.OwnRelease), how many at once limit says (1 to 8), as
-	// `tenant fleet update` does for each: arch names the processor of a
-	// machine too old to say, allowOlder lets an older version go. It
-	// refuses at once, as a PlainError, a version or arch that is not one, a
+	// `tenant fleet update` does for each: allowOlder lets an older version
+	// go. It refuses at once, as a PlainError, a version that is not one, a
 	// limit outside 1 to 8, a rollout that is running already, and a process
 	// that does not hold the fleet (with Update's words). The rest shows in
 	// FleetView.Rollout: the first machine that rolls back or fails stops it.
-	StartRollout(machines []string, version, arch string, allowOlder bool, limit int) error
+	StartRollout(machines []string, version string, allowOlder bool, limit int) error
 	// StopRollout asks the running rollout to start no more machines; those
 	// in flight finish. It reports whether one was running.
 	StopRollout() bool
@@ -1214,7 +1212,7 @@ func (s *Server) handleFleetUpdate(w http.ResponseWriter, r *http.Request) {
 		s.fleetDone(w, r, "", "", fleetGone)
 		return
 	}
-	err := s.fleet.Update(m.ID, strings.TrimSpace(r.FormValue("version")), strings.TrimSpace(r.FormValue("arch")), r.FormValue("build"), r.FormValue("allow_older") == "yes")
+	err := s.fleet.Update(m.ID, strings.TrimSpace(r.FormValue("version")), r.FormValue("build"), r.FormValue("allow_older") == "yes")
 	if err != nil {
 		s.fleetDone(w, r, m.ID, "", s.flashFor(r.Context(), "fleet update", err, "Couldn't start updating that machine. Nothing was sent."))
 		return
