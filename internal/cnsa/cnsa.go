@@ -58,23 +58,15 @@ func Apply(cfg *tls.Config) {
 	cfg.CurvePreferences = []tls.CurveID{tls.MLKEM1024}
 }
 
-// Suite refuses a connection that is not TLS 1.3 with AES-256-GCM and
-// SHA-384.
-func Suite(cs tls.ConnectionState) error {
+// Check refuses a connection that did not negotiate the profile: TLS 1.3
+// with AES-256-GCM and SHA-384, and an ML-KEM-1024 key exchange. Call it
+// from tls.Config.VerifyConnection, on both ends.
+func Check(cs tls.ConnectionState) error {
 	if cs.Version != tls.VersionTLS13 {
 		return fmt.Errorf("cnsa: the connection is %s, not TLS 1.3", tls.VersionName(cs.Version))
 	}
 	if cs.CipherSuite != tls.TLS_AES_256_GCM_SHA384 {
 		return fmt.Errorf("cnsa: the connection uses %s, not TLS_AES_256_GCM_SHA384", tls.CipherSuiteName(cs.CipherSuite))
-	}
-	return nil
-}
-
-// Check refuses a connection that did not negotiate the profile. Call it
-// from tls.Config.VerifyConnection, on both ends.
-func Check(cs tls.ConnectionState) error {
-	if err := Suite(cs); err != nil {
-		return err
 	}
 	if cs.CurveID != tls.MLKEM1024 {
 		return fmt.Errorf("cnsa: the key exchange is %v, not ML-KEM-1024", cs.CurveID)

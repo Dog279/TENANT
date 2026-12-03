@@ -194,10 +194,10 @@ func (f *fakeFleet) Bulk(op FleetBulkOp, ids []string) []FleetBulkResult {
 	return out
 }
 
-func (f *fakeFleet) StartRollout(ids []string, version, arch string, allowOlder bool, limit int) error {
+func (f *fakeFleet) StartRollout(ids []string, version string, allowOlder bool, limit int) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.calls = append(f.calls, strings.Join([]string{"rollout", strings.Join(ids, ","), version, arch, fmt.Sprint(allowOlder), fmt.Sprint(limit)}, "|"))
+	f.calls = append(f.calls, strings.Join([]string{"rollout", strings.Join(ids, ","), version, fmt.Sprint(allowOlder), fmt.Sprint(limit)}, "|"))
 	switch {
 	case f.err != nil:
 		return f.err

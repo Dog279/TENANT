@@ -12,7 +12,6 @@ import (
 	"encoding/base64"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -42,38 +41,6 @@ func carryKeys(t *testing.T, keys string) {
 	t.Cleanup(func() { version.ReleaseKeys = prev })
 }
 
-// fakeCosignOnPath puts a file named cosign first on PATH, so HaveCosign is
-// true, and answers its verify-blob through the runCmd seam: ok says
-// whether the bundle verifies. Nothing is run.
-func fakeCosignOnPath(t *testing.T, ok bool, ran *int) {
-	t.Helper()
-	dir := t.TempDir()
-	name := "cosign"
-	if runtime.GOOS == "windows" {
-		name += ".exe"
-	}
-	if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	prev := runCmd
-	runCmd = func(_ context.Context, name string, args ...string) (string, error) {
-		if name != "cosign" || args[0] != "verify-blob" {
-			return prev(context.Background(), name, args...)
-		}
-		*ran++
-		if !ok {
-			return "", errorString("no matching signatures")
-		}
-		return "Verified OK", nil
-	}
-	t.Cleanup(func() { runCmd = prev })
-}
-
-type errorString string
-
-func (e errorString) Error() string { return string(e) }
-
 func TestUpdateProjectKey(t *testing.T) {
 	noSigning(t) // not about the macOS signing step (see noSigning)
 	bin := buildFakeBin(t)
@@ -87,12 +54,11 @@ func TestUpdateProjectKey(t *testing.T) {
 	priv3, _ := projectKey(3)
 
 	for _, tc := range []struct {
-		name   string
-		keys   string // version.ReleaseKeys
-		prep   func(t *testing.T, f *fakeRelease)
-		cosign string // "" none on PATH, "ok", "bad"
-		code   int
-		said   string // in stdout, or in the error when code != 0
+		name string
+		keys string // version.ReleaseKeys
+		prep func(t *testing.T, f *fakeRelease)
+		code int
+		said string // in stdout, or in the error when code != 0
 	}{
 		{name: "tampered checksums", keys: pub1, code: 1, said: "does not verify",
 			prep: func(_ *testing.T, f *fakeRelease) {
@@ -126,35 +92,23 @@ func TestUpdateProjectKey(t *testing.T) {
 			prep: func(_ *testing.T, f *fakeRelease) {
 				f.assets[selfupdate.SignatureAsset] = projectSign(priv1, []byte(f.sums))
 			}},
-		{name: "a good signature and a bad cosign signature", keys: pub1, cosign: "bad", code: 1, said: "cosign verify-blob",
-			prep: func(_ *testing.T, f *fakeRelease) {
-				f.assets[selfupdate.SignatureAsset] = projectSign(priv1, []byte(f.sums))
-				f.assets["checksums.txt.sigstore.json"] = []byte("{}")
-			}},
-
-		{name: "signed with the only key, no cosign", keys: pub1,
+		{name: "signed with the only key", keys: pub1,
 			said: "verified checksum and the project key's signature\n",
 			prep: func(_ *testing.T, f *fakeRelease) {
 				f.assets[selfupdate.SignatureAsset] = projectSign(priv1, []byte(f.sums))
 			}},
 		{name: "signed with the second key of two", keys: pub1 + "," + pub2,
-			said: "verified checksum and the project key's signature",
+			said: "verified checksum and the project key's signature\n",
 			prep: func(_ *testing.T, f *fakeRelease) {
 				f.assets[selfupdate.SignatureAsset] = projectSign(priv2, []byte(f.sums))
 			}},
-		// Nothing after the signature: a machine is not told to install cosign.
-		{name: "a bundle but no cosign on the machine", keys: pub1,
+		// The release workflow's own signature file is beside it and plays no
+		// part: junk in it changes nothing.
+		{name: "a Sigstore bundle on the release is not looked at", keys: pub1,
 			said: "verified checksum and the project key's signature\n",
-			prep: func(t *testing.T, f *fakeRelease) {
-				t.Setenv("PATH", t.TempDir())
-				f.assets[selfupdate.SignatureAsset] = projectSign(priv1, []byte(f.sums))
-				f.assets["checksums.txt.sigstore.json"] = []byte("{}")
-			}},
-		{name: "both signatures verify", keys: pub1, cosign: "ok",
-			said: "verified checksum, the project key's signature and the release workflow's signature",
 			prep: func(_ *testing.T, f *fakeRelease) {
 				f.assets[selfupdate.SignatureAsset] = projectSign(priv1, []byte(f.sums))
-				f.assets["checksums.txt.sigstore.json"] = []byte("{}")
+				f.assets["checksums.txt.sigstore.json"] = []byte("not a bundle")
 			}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -162,10 +116,6 @@ func TestUpdateProjectKey(t *testing.T) {
 			carryKeys(t, tc.keys)
 			f := newFakeRelease(t, "v9.9.9", archive)
 			f.hubVersion = "9.9.9"
-			ran := 0
-			if tc.cosign != "" {
-				fakeCosignOnPath(t, tc.cosign == "ok", &ran)
-			}
 			if tc.prep != nil {
 				tc.prep(t, f)
 			}
@@ -187,9 +137,6 @@ func TestUpdateProjectKey(t *testing.T) {
 			}
 			if _, err := os.Stat(preUpdateBackupPath(in.data, "1.0.0")); (err == nil) != (tc.code == 0) {
 				t.Errorf("backup written = %v: a refused release must change nothing", err == nil)
-			}
-			if tc.cosign != "" && ran != 1 {
-				t.Errorf("cosign ran %d times, want once: both are checked when both can be", ran)
 			}
 		})
 	}
@@ -264,7 +211,7 @@ func TestUpdateNoKeyUnchanged(t *testing.T) {
 					t.Errorf("with %s:\n%+v\nwithout:\n%+v", what, got, base)
 				}
 			}
-			if sc.name == "happy path" && !strings.Contains(base.out, "verified checksum only (the release carries no signature bundle)\n") {
+			if sc.name == "happy path" && !strings.Contains(base.out, "verified checksum only (this build of Tenant carries no project key to check a signature with)\n") {
 				t.Errorf("the happy path said:\n%s", base.out)
 			}
 		})

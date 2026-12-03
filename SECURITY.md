@@ -299,8 +299,9 @@ say who made `checksums.txt`.
   transparency log. It ties the release to a run of *this repository's*
   `release.yml`: there is no long-lived secret to steal, and any fork can make
   the same kind of signature from its own workflow. Checking it needs the
-  `cosign` program (and its trust root) on the machine. `tenant update` checks
-  it when cosign is on PATH; a fleet machine checks it offline.
+  `cosign` program (and its trust root). Tenant does not run cosign: the file
+  is published, with the release's GitHub attestation, for anyone who wants to
+  check a release by hand.
 - **The project key** (`checksums.txt.sig`, TEN-542). An Ed25519 signature made
   by the main repository's release workflow with a private key held as the
   repository secret `TENANT_RELEASE_SIGNING_KEY`; the public half is built into
@@ -312,24 +313,22 @@ say who made `checksums.txt`.
 A binary that carries the project key takes, with `tenant update`, only a
 release whose `checksums.txt.sig` verifies under one of its keys: a missing,
 malformed or wrong signature refuses the update and changes nothing, and no
-flag skips it. cosign is still checked when it is installed, and then both must
-pass. A fleet machine on the default update rule takes a release when cosign
-verifies it or, when its own binary carries the key and its master sent the
-project signature, when that verifies; a project signature that is sent and
-does not verify refuses the update without trying cosign. A fork's binaries,
-and every development build, carry no key: for them nothing about updating
-changes, and `checksums.txt.sig` is not looked at.
+flag skips it. A fleet machine on the default update rule whose own binary
+carries the key takes a release only when its master sent the project signature
+and it verifies: none sent, or one that does not verify, refuses the update. A
+fork's binaries that set no key, and every development build, carry none:
+`checksums.txt.sig` is not looked at, and `tenant update` checks the archive
+against `checksums.txt` alone.
 
-A fleet machine that can check neither signature (no cosign on it, no key in
-its binary) asks the repository its own binary was built from for the release's
-`checksums.txt`, over HTTPS, and takes the archive only if that lists it with
-the hash its master named. That is not a signature. It rests on GitHub and on
-TLS, as `tenant update` does on a computer with no cosign. It keeps a master
-from installing an archive that is not the release's; it does not keep out
-someone who can answer for GitHub to that machine as well. A machine with
-cosign, or with a binary that carries the key, verifies the signature and never
-falls back to this, so installing cosign on a machine is how to hold it to
-signatures. A machine that cannot reach GitHub refuses the update.
+A fleet machine whose binary carries no key can check no signature. It asks the
+repository its own binary was built from for the release's `checksums.txt`,
+over HTTPS, and takes the archive only if that lists it with the hash its
+master named. That is not a signature. It rests on GitHub and on TLS, as
+`tenant update` does on a build with no key. It keeps a master from installing
+an archive that is not the release's; it does not keep out someone who can
+answer for GitHub to that machine as well. A machine whose binary carries the
+key verifies the signature and never falls back to this. A machine that cannot
+reach GitHub refuses the update.
 
 **Making the first key (the maintainer, once).** Nothing in the repository
 creates a key, a secret or a variable.
@@ -350,10 +349,9 @@ creates a key, a secret or a variable.
 4. Check it: install the new release and run
    `tenant update --version <tag> --force --yes` (a reinstall of the same
    version through the full path). It prints `verified checksum and the
-   project key's signature`, or `verified checksum, the project key's
-   signature and the release workflow's signature` with cosign installed. The
-   release workflow's smoke job runs the same command on three systems for a
-   public repository. Binaries of releases from before the key carry none, so
+   project key's signature`. The release workflow's smoke job runs the same
+   command on three systems for a public repository, with nothing installed
+   but Tenant. Binaries of releases from before the key carry none, so
    updating *from* them shows nothing new.
 
 **Replacing the key.** Make the new key with `keygen`. In release N, set
@@ -423,6 +421,10 @@ as a workaround for Chrome installation or permission problems. Run
 
 ## Security Document Changelog
 
+- 2026-12-03 (TEN-562): Tenant no longer runs cosign. A binary that carries
+  the project key checks that signature and no other; a build with no key
+  checks the release's checksums. The release still publishes its cosign
+  signature and its attestation, for checking by hand.
 - 2026-12-01 (TEN-542): the main repository has its project key: releases after
   0.4.0-beta.1 carry `checksums.txt.sig` and their binaries the public key. A
   binary that verified the project signature no longer suggests installing

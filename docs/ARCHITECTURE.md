@@ -24,14 +24,14 @@ includes comments and blank lines. “Plugin capability packages” counts immed
 with `go run ./scripts/docfacts -write docs/ARCHITECTURE.md`; CI checks this
 block for drift.
 
-<!-- docfacts:generated:start; date=2026-12-02; command=go run ./scripts/docfacts -write docs/ARCHITECTURE.md -->
+<!-- docfacts:generated:start; date=2026-12-03; command=go run ./scripts/docfacts -write docs/ARCHITECTURE.md -->
 | Measure | Result |
 |---|---:|
 | Go packages | 109 |
-| Go files | 1,659 |
+| Go files | 1,658 |
 | Test files | 849 |
-| Production Go LOC | 220,595 |
-| Test Go LOC | 194,832 |
+| Production Go LOC | 219,990 |
+| Test Go LOC | 194,419 |
 | Go modules | 1 |
 | Plugin capability packages | 15 |
 | Version | `0.0.1` |
@@ -1443,11 +1443,12 @@ accepts a copy naming the machine's old id only under a recovery identity)
 and pushes the result as a generation under the new key.
 
 **Whose word an update is taken on.** `fleet.Update` carries the release's
-`Asset`, `Checksums` and `Bundle` on the opening piece of each send (`sendPieces`). A child on
+`Asset`, `Checksums` and `Signature` on the opening piece of each send (`sendPieces`). A child on
 the default rule (`child.json` `updates` empty or `release`) runs `childUpdater.verifyRelease`
-before it takes a byte: the asset name for its own target, `cosign verify-blob --offline`
-(`selfupdate.CosignArgs`) against `childReleaseRepo`, which is the binary's own `version.Repo`, and
-the verified checksums' entry for the asset equal to the SHA-256 sent. `updates: master` keeps
+before it takes a byte: the asset name for its own target, the project signature over the
+checksums (`selfupdate.VerifyProject`) under the keys its own binary carries (`version.ReleaseKeys`),
+and the verified checksums' entry for the asset equal to the SHA-256 sent. A binary with no key
+asks `childReleaseRepo`, its own `version.Repo`, for the release's checksums instead (`verifyPublished`). `updates: master` keeps
 the master's hash. The rule is set only by `tenant child install --updates` and `tenant child
 updates`; `TestChildUpdateRuleIsNotSetOverTheLink` pins `fleet/addresses` to the addresses.
 

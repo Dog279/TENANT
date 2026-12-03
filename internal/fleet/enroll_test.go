@@ -82,7 +82,7 @@ func (m *master) serve(t *testing.T, cfg *tls.Config) *served {
 		fmt.Fprint(w, mach.ID)
 	})
 	if cfg == nil {
-		cfg = must(MasterTLS(m.id, nil, m.store))(t)
+		cfg = must(MasterTLS(m.id, m.store))(t)
 	}
 	srv := httptest.NewUnstartedServer(mux)
 	srv.TLS = cfg
@@ -952,7 +952,7 @@ func TestParseEnrollCode(t *testing.T) {
 		"too many addresses":  with(func(c *enrollCode) { c.Addresses = slices.Repeat([]string{"10.0.0.1:1"}, maxAddresses+1) }),
 		"no fingerprint":      with(func(c *enrollCode) { c.Fingerprint = "" }),
 		"a short fingerprint": with(func(c *enrollCode) { c.Fingerprint = fp[:40] }),
-		"a legacy pin":        with(func(c *enrollCode) { c.Fingerprint = fp[:64] }),
+		"a SHA-256 for a pin": with(func(c *enrollCode) { c.Fingerprint = fp[:64] }),
 		"no seed":             with(func(c *enrollCode) { c.Seed = "" }),
 		"a strange seed":      with(func(c *enrollCode) { c.Seed = "a\nb" }),
 		"a short seed":        with(func(c *enrollCode) { c.Seed = fuzzSeed[:22] }),
@@ -968,8 +968,8 @@ func TestParseEnrollCode(t *testing.T) {
 		}
 	}
 	// A code from a master before ML-DSA-87 is named for what it is.
-	legacy := legacyCodePrefix + strings.TrimPrefix(good.encode(), codePrefix)
-	if got, err := parseEnrollCode(legacy); err == nil || !strings.Contains(err.Error(), "ML-DSA-87") || got.Seed != "" {
+	old := oldCodePrefix + strings.TrimPrefix(good.encode(), codePrefix)
+	if got, err := parseEnrollCode(old); err == nil || !strings.Contains(err.Error(), "ML-DSA-87") || got.Seed != "" {
 		t.Errorf("a tntfleet1_ code: %+v, %v", got, err)
 	}
 }
@@ -1096,5 +1096,102 @@ func TestEnrollConfirmedByItsCode(t *testing.T) {
 	slices.Sort(seen)
 	if !slices.Equal(seen, []string{"no pending true", "yes pending true"}) {
 		t.Errorf("the hook was told %q", seen)
+	}
+}
+
+// The proof of an enrollment is for one connection and one certificate, and
+// the code's seed is never sent.
+func TestEnrollProofIsBoundToItsConnection(t *testing.T) {
+	dir := t.TempDir()
+	id := must(MintIdentity(MasterIdentityPath(dir)))(t)
+	store := Open(dir)
+	var (
+		mu      sync.Mutex
+		reasons []Reason
+	)
+	mgr, err := StartManager(ManagerConfig{Store: store, Identity: id, Addr: "127.0.0.1:0", Role: "test",
+		Refused: func(r Refusal) { mu.Lock(); reasons = append(reasons, r.Reason); mu.Unlock() }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = mgr.Close() })
+	addr := mgr.Addr().String()
+	if err := store.SetAddresses([]string{addr}); err != nil {
+		t.Fatal(err)
+	}
+	code := must(store.CreateEnrollment(id.Fingerprint, "box", 0, ""))(t)
+	ec := must(parseEnrollCode(code))(t)
+	key := ec.key()
+	child := must(MintIdentity(ChildIdentityPath(t.TempDir())))(t)
+	other := must(MintIdentity(ChildIdentityPath(t.TempDir())))(t)
+
+	dial := func(as Identity) *tls.Conn {
+		t.Helper()
+		return must(tls.Dial("tcp", addr, must(childTLS(as, id.Fingerprint, enrollServerName))(t)))(t)
+	}
+	// prove signs for conn, as the machine with that fingerprint.
+	prove := func(conn *tls.Conn, fingerprint string) []byte {
+		t.Helper()
+		cs := conn.ConnectionState()
+		msg := must(enrollMessage(&cs, fingerprint))(t)
+		proof := must(key.Sign(nil, msg, &mldsa.Options{Context: enrollContext}))(t)
+		return must(json.Marshal(enrollRequest{Key: key.PublicKey().Bytes(), Proof: proof, Reported: linuxBox}))(t)
+	}
+	post := func(conn *tls.Conn, body []byte) int {
+		t.Helper()
+		defer conn.Close()
+		req := must(http.NewRequest(http.MethodPost, "https://"+enrollServerName+EnrollPath, bytes.NewReader(body)))(t)
+		req.Close = true
+		if err := req.Write(conn); err != nil {
+			t.Fatal(err)
+		}
+		resp := must(http.ReadResponse(bufio.NewReader(conn), req))(t)
+		defer resp.Body.Close()
+		return resp.StatusCode
+	}
+	last := func() Reason {
+		mu.Lock()
+		defer mu.Unlock()
+		if len(reasons) == 0 {
+			return ""
+		}
+		return reasons[len(reasons)-1]
+	}
+
+	first := dial(child)
+	body := prove(first, child.Fingerprint)
+	if bytes.Contains(body, []byte(ec.Seed)) {
+		t.Fatal("the request carries the code's seed")
+	}
+	// The same bytes on another connection are no proof there.
+	if got := post(dial(child), body); got != http.StatusForbidden || last() != RefusedBadProof {
+		t.Fatalf("a proof replayed on another connection: status %d, refused as %q", got, last())
+	}
+	// Nor is a proof for one certificate a proof for another, on its own
+	// connection.
+	thief := dial(other)
+	if got := post(thief, prove(thief, child.Fingerprint)); got != http.StatusForbidden || last() != RefusedBadProof {
+		t.Fatalf("a proof for another machine's certificate: status %d, refused as %q", got, last())
+	}
+	if machines := must(store.Machines())(t); len(machines) != 0 {
+		t.Fatalf("a refused proof enrolled %d machines", len(machines))
+	}
+	// On its own connection it enrolls the certificate of that connection.
+	if got := post(first, body); got != http.StatusOK {
+		t.Fatalf("the proof on its own connection: status %d, refused as %q", got, last())
+	}
+	machines := must(store.Machines())(t)
+	if len(machines) != 1 || machines[0].Fingerprint != child.Fingerprint || machines[0].State != StatePending {
+		t.Fatalf("enrolled: %+v", machines)
+	}
+	// The code is spent: a good proof on a new connection is a replay.
+	again := dial(other)
+	if got := post(again, prove(again, other.Fingerprint)); got != http.StatusForbidden || last() != RefusedReplay {
+		t.Fatalf("a spent code: status %d, refused as %q", got, last())
+	}
+	// fleet.json knows the key by its hash and holds nothing that enrolls.
+	raw := must(os.ReadFile(StorePath(dir)))(t)
+	if bytes.Contains(raw, []byte(ec.Seed)) || !bytes.Contains(raw, []byte(hashKey(key.PublicKey().Bytes()))) {
+		t.Error("fleet.json holds the code's seed, or not the hash of its key")
 	}
 }

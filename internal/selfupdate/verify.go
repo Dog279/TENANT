@@ -2,14 +2,11 @@ package selfupdate
 
 import (
 	"bufio"
-	"context"
 	"crypto/sha256"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 )
 
@@ -67,46 +64,4 @@ func Verify(archivePath, checksumsPath string) error {
 		return fmt.Errorf("%s: sha256 mismatch: %s lists %s, the file hashes to %s", name, list, want, got)
 	}
 	return nil
-}
-
-// CosignVerify checks the Sigstore bundle the release workflow signed
-// checksums.txt with, through the cosign on PATH, run via the caller's
-// command seam. The certificate must name this repository's release
-// workflow and GitHub's OIDC issuer; any other signer, and any error at all,
-// fails closed. The repository is quoted so a "." in its name cannot be
-// matched by a look-alike repository's workflow.
-//
-// ponytail: cosign on PATH, not in-process verification, which needs
-// sigstore-go (a new module); revisit when the operator base outgrows
-// "cosign installed where it matters".
-func CosignVerify(ctx context.Context, run func(ctx context.Context, name string, args ...string) (string, error), checksumsPath, bundlePath, repo string) error {
-	_, err := run(ctx, "cosign", CosignArgs(checksumsPath, bundlePath, repo, false)...)
-	if err != nil {
-		return fmt.Errorf("cosign verify-blob %s: %w", filepath.Base(checksumsPath), err)
-	}
-	return nil
-}
-
-// CosignArgs are cosign's arguments for verifying the bundle over
-// checksums.txt as signed by repo's release workflow. offline adds
-// --offline: the bundle's own log entry and cosign's trusted root, no
-// network (a fleet child, which has none, decision A71). An empty repo is
-// refused by the caller: it would match any repository.
-func CosignArgs(checksumsPath, bundlePath, repo string, offline bool) []string {
-	args := []string{"verify-blob",
-		"--bundle", bundlePath,
-		"--certificate-identity-regexp", "^https://github.com/" + regexp.QuoteMeta(repo) + `/\.github/workflows/release\.yml@`,
-		"--certificate-oidc-issuer", "https://token.actions.githubusercontent.com"}
-	if offline {
-		args = append(args, "--offline")
-	}
-	return append(args, checksumsPath)
-}
-
-// HaveCosign reports whether cosign is on PATH. Without it an update is
-// checksum-only, which trusts GitHub's TLS for authenticity, and the command
-// says so.
-func HaveCosign() bool {
-	_, err := exec.LookPath("cosign")
-	return err == nil
 }

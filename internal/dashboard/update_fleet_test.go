@@ -380,7 +380,7 @@ func TestUpdateFleetStarts(t *testing.T) {
 	s := updateFleetServer(f)
 	form := url.Values{"version": {" v2.0.0 "}, "at_once": {"2"}, "machine": {"m0000000000000002", fleetConfirmed, fleetConfirmed}, "confirm": {"yes"}}
 	rec := sendForm(s.Handler(), http.MethodPost, "/update/fleet", form, and(here, datastar))
-	if got := f.called(); !slices.Equal(got, []string{"rollout|" + fleetConfirmed + ",m0000000000000002|v2.0.0||false|2"}) {
+	if got := f.called(); !slices.Equal(got, []string{"rollout|" + fleetConfirmed + ",m0000000000000002|v2.0.0|false|2"}) {
 		t.Errorf("the control got %q", got)
 	}
 	if body := rec.Body.String(); !strings.Contains(body, "Updating 2 machines.") || !strings.Contains(body, `<span class="risk">Updating 2 to v2.0.0</span>`) ||
@@ -405,7 +405,7 @@ func TestUpdateFleetStarts(t *testing.T) {
 	g := fleetFake(6)
 	s = updateFleetServer(g)
 	rec = sendForm(s.Handler(), http.MethodPost, "/update/fleet", url.Values{"machine": {"m9999999999999999", "m0000000000000002", fleetConfirmed}, "confirm": {"yes"}}, here)
-	if got := g.called(); !slices.Equal(got, []string{"rollout|" + fleetConfirmed + ",m0000000000000002|||false|1"}) {
+	if got := g.called(); !slices.Equal(got, []string{"rollout|" + fleetConfirmed + ",m0000000000000002||false|1"}) {
 		t.Errorf("the control got %q", got)
 	}
 	if page, msg, errMsg := fleetFlash(rec); page != "/update" || msg != "" || errMsg != "Updating 2 machines. Not part of this fleet, and left out: m9999999999999999." {

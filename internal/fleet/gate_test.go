@@ -26,7 +26,7 @@ type gateRig struct {
 	during  func()       // run by the "act" tool before it asks
 }
 
-const gateFingerprint = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+const gateFingerprint = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
 func gateChild() Child {
 	return Child{ID: "m0123456789abcdef", Name: "box", MasterAddresses: []string{"127.0.0.1:1"},

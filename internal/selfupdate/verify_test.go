@@ -1,14 +1,11 @@
 package selfupdate
 
 import (
-	"context"
 	"crypto/sha256"
-	"errors"
 	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -57,31 +54,5 @@ func TestVerify(t *testing.T) {
 		case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
 			t.Errorf("%s: Verify = %v, want an error mentioning %q", tc.name, err, tc.want)
 		}
-	}
-}
-
-func TestCosignVerifyArgv(t *testing.T) {
-	var got []string
-	fail := errors.New("exit status 1")
-	var runErr error
-	run := func(_ context.Context, name string, args ...string) (string, error) {
-		got = append([]string{name}, args...)
-		return "", runErr
-	}
-	ctx := context.Background()
-	if err := CosignVerify(ctx, run, "/stage/checksums.txt", "/stage/checksums.txt.sigstore.json", "o/r"); err != nil {
-		t.Fatal(err)
-	}
-	want := []string{"cosign", "verify-blob",
-		"--bundle", "/stage/checksums.txt.sigstore.json",
-		"--certificate-identity-regexp", `^https://github.com/o/r/\.github/workflows/release\.yml@`,
-		"--certificate-oidc-issuer", "https://token.actions.githubusercontent.com",
-		"/stage/checksums.txt"}
-	if !slices.Equal(got, want) {
-		t.Fatalf("argv = %q\nwant   %q", got, want)
-	}
-	runErr = fail
-	if err := CosignVerify(ctx, run, "/stage/checksums.txt", "/stage/b.json", "o/r"); !errors.Is(err, fail) {
-		t.Fatalf("a failing cosign must fail closed; err = %v", err)
 	}
 }

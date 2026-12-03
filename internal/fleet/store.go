@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
 	"crypto/tls"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -135,13 +137,13 @@ type Machine struct {
 	// name can be given to another.
 	Name string `json:"name"`
 	// Fingerprint is the machine's pinned certificate, its only credential:
-	// the SHA-384 of an ML-DSA-87 certificate, or, of a machine enrolled
-	// before the cnsa profile and not moved yet, the SHA-256 of its legacy
-	// one (Legacy).
+	// the SHA-384 of an ML-DSA-87 certificate. (A revoked machine's record
+	// may still hold the SHA-256 a Tenant up to 0.4.0-beta.3 pinned an older
+	// certificate by: it answers for no connection. See parseStore.)
 	Fingerprint string `json:"fingerprint"`
-	// Next is the certificate a legacy machine said it is moving to
-	// (rekey.go). It is pinned as well until the machine first connects with
-	// it, and is then the machine's Fingerprint.
+	// Next is read so that a file a Tenant up to 0.4.0-beta.3 left with a
+	// machine half way to a new certificate is refused by the machine's
+	// name, and not as an unknown key (parseStore). Nothing writes it.
 	Next     string   `json:"next_fingerprint,omitempty"`
 	State    State    `json:"state"`
 	Reported Reported `json:"reported"`
@@ -155,11 +157,6 @@ type Machine struct {
 	// was told (Store.Wiped).
 	Wipe bool `json:"wipe,omitempty"`
 }
-
-// Legacy reports whether the machine is still pinned by the certificate it
-// had before the cnsa profile. Nothing is asked of such a machine but to say
-// hello, take an update and move to a new certificate.
-func (m Machine) Legacy() bool { return len(m.Fingerprint) == legacyFingerprintLen }
 
 // fileData is fleet.json.
 type fileData struct {
@@ -187,8 +184,9 @@ type fileData struct {
 type enrollment struct {
 	Name string `json:"name"`
 	Key  string `json:"key_sha384,omitempty"`
-	// Secret is what a code from before the cnsa profile left: such a code
-	// enrolls nothing any more, and its record goes with the next change.
+	// Secret is read so that the record of a code from before the cnsa
+	// profile does not make the file unreadable: such a code enrolls
+	// nothing, and its record is forgotten as the file is read (parseStore).
 	Secret  string `json:"secret_sha256,omitempty"`
 	Expires int64  `json:"expires"`           // unix seconds
 	Adopt   string `json:"adopt,omitempty"`   // a revoked machine's id the new machine takes over
@@ -284,14 +282,26 @@ func parseStore(b []byte) (*fileData, error) {
 		if !validName(m.Name) {
 			return nil, fmt.Errorf("machine %s has an invalid name", id)
 		}
-		if _, err := parsePin(m.Fingerprint); err != nil {
-			return nil, fmt.Errorf("machine %s: %w", id, err)
-		}
-		if m.Next != "" {
-			if _, err := parseFingerprint(m.Next); err != nil || !m.Legacy() || prints[m.Next] {
-				return nil, fmt.Errorf("machine %s: its next certificate is not valid", id)
+		// A machine still pinned by the certificate it had before the
+		// ML-DSA-87 profile, or half way to a new one: nothing links such a
+		// machine any more (the last Tenant that moved one was 0.4.0-beta.3).
+		// It is refused by name, since reading past it would drop a machine
+		// without a word. A revoked machine's record is only a record, and
+		// stays as it is.
+		_, perr := parseFingerprint(m.Fingerprint)
+		if oldPin := len(m.Fingerprint) == oldPinLen; oldPin || m.Next != "" {
+			if m.State != StateRevoked {
+				return nil, fmt.Errorf("machine %s (%s) is still pinned by the certificate it had before the ML-DSA-87 profile, and this Tenant links no machine by one. "+
+					"The Tenant that ran here before (0.4.0-beta.3 or older) can still update it, and it then moves by itself. "+
+					"Or revoke it there, or take its entry out of fleet.json, and enroll the machine again", id, m.Name)
 			}
-			prints[m.Next] = true
+			m.Next = ""
+			if oldPin {
+				_, perr = parseDigest(m.Fingerprint, oldPinLen/2)
+			}
+		}
+		if perr != nil {
+			return nil, fmt.Errorf("machine %s: %w", id, perr)
 		}
 		if !m.State.valid() {
 			return nil, fmt.Errorf("machine %s has an unknown state", id)
@@ -315,17 +325,15 @@ func parseStore(b []byte) (*fileData, error) {
 			names[key] = true
 		}
 	}
+	// A code from before the cnsa profile enrolls nothing: its record goes.
+	d.Enrollments = slices.DeleteFunc(d.Enrollments, func(e *enrollment) bool { return e != nil && e.Key == "" && e.Secret != "" })
 	for _, e := range d.Enrollments {
 		if e == nil || !validName(e.Name) || e.Expires <= 0 || len(e.Groups) > maxEnrollGroups ||
 			(e.Adopt != "" && !validID(e.Adopt)) || (e.UsedBy != "" && !validID(e.UsedBy)) ||
 			slices.ContainsFunc(e.Groups, func(g string) bool { return g == "" || len(g) > maxNameLen || !printable(g) }) {
 			return nil, errors.New("an enrollment record is not valid")
 		}
-		_, err := parseFingerprint(e.Key)
-		if e.Key == "" {
-			_, err = parseDigest(e.Secret, legacyFingerprintLen/2)
-		}
-		if err != nil {
+		if _, err := parseFingerprint(e.Key); err != nil || e.Secret != "" {
 			return nil, errors.New("an enrollment record is not valid")
 		}
 	}
@@ -409,9 +417,12 @@ func validAddress(a string) bool {
 	return true
 }
 
+// oldPinLen is the length of what a Tenant up to 0.4.0-beta.3 pinned a
+// certificate from before the cnsa profile by: its SHA-256, in hex. Only a
+// revoked machine's record may still have one (parseStore).
+const oldPinLen = 2 * sha256.Size
+
 // pin is one machine's fingerprint, decoded for the handshake's comparison.
-// A legacy machine's is shorter, and is only ever compared with a legacy
-// connection's.
 type pin struct {
 	sum     []byte
 	machine *Machine
@@ -531,11 +542,8 @@ func (s *Store) refreshLocked(force bool) {
 	}
 	pins := make([]pin, 0, len(d.Machines))
 	for _, m := range d.Machines {
-		sum, _ := parsePin(m.Fingerprint) // parseStore checked it
+		sum, _ := hex.DecodeString(m.Fingerprint) // parseStore checked it
 		pins = append(pins, pin{sum: sum, machine: m})
-		if next, err := parseFingerprint(m.Next); err == nil {
-			pins = append(pins, pin{sum: next, machine: m})
-		}
 	}
 	s.data, s.pins, s.stamp, s.err = d, pins, st, nil
 }
@@ -618,21 +626,12 @@ func (d *fileData) named(name, except string) *Machine {
 // ErrUnknown for a certificate that is not pinned, ErrRevoked for any other
 // revoked machine, and ErrUnreadable while fleet.json cannot be read.
 //
-// Knowing the machine is not permission to call it: see Check. Nor is the
-// machine's certificate its only kind: see Machine.Legacy.
+// Knowing the machine is not permission to call it: see Check.
 //
-// The connection has to be on the cnsa profile, or, when it asked for the
-// master's legacy identity, on what a legacy machine can do of it
-// (verified); a connection that is not fails, whoever made it.
+// The connection has to be on the cnsa profile (verified); a connection
+// that is not fails, whoever made it.
 func (s *Store) Identify(cs *tls.ConnectionState) (Machine, error) {
-	return s.identify(cs, cs != nil && cs.ServerName == legacyLinkServerName)
-}
-
-// identify is Identify for a connection made under the link's rule, or
-// under the rule for legacy identities: a legacy pin answers only for a
-// legacy connection, and no other pin does.
-func (s *Store) identify(cs *tls.ConnectionState, legacy bool) (Machine, error) {
-	_, sum, err := verified(cs, legacy)
+	_, sum, err := verified(cs)
 	if err != nil {
 		return Machine{}, err
 	}
@@ -641,8 +640,9 @@ func (s *Store) identify(cs *tls.ConnectionState, legacy bool) (Machine, error) 
 		return Machine{}, err
 	}
 	// Every pinned fingerprint is compared, whichever matches, so how long
-	// this takes says nothing about which certificates are pinned. (A pin of
-	// the other kind is of another length, which is no secret.)
+	// this takes says nothing about which certificates are pinned. (A revoked
+	// machine's record from before the profile is of another length, which is
+	// no secret, and matches nothing.)
 	found := -1
 	for i := range pins {
 		found = subtle.ConstantTimeSelect(subtle.ConstantTimeCompare(pins[i].sum, sum), i, found)

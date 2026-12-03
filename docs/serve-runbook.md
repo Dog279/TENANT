@@ -216,18 +216,19 @@ Everything the hub does is in the log book either way (`tenant logs`, the dashbo
 
 `tenant update` moves an install to the newest release for what it runs, with a way back (TEN-500).
 It downloads the
-release archive for this OS and architecture, verifies its SHA-256 (and its signature when `cosign`
-is on PATH), on macOS signs the new binary with the hardened runtime, runs the new binary's
+release archive for this OS and architecture, verifies its SHA-256 (and the release's project
+signature, below), on macOS signs the new binary with the hardened runtime, runs the new binary's
 `version --protection` before touching anything, asks, then:
 
 (A binary built with the project key, TEN-542, first checks the release's `checksums.txt.sig`
 against that key with nothing installed, and refuses a release whose signature is missing,
 malformed or wrong; no flag skips that. It says `verified checksum and the project key's
-signature`, and does not need cosign. The main repository's releases carry the key and the
-signature after 0.4.0-beta.1. The binaries up to and including that one, like a fork's or a
-development build, carry no key and update as described here; from one of them the first update
-onto a signed release is still checked as described here, and every update after it by
-signature. SECURITY.md, "Release signatures".)
+signature`. The main repository's releases carry the key and the signature after 0.4.0-beta.1.
+A binary with no key, a fork's that sets none or a development build, checks the SHA-256 alone
+and says `verified checksum only (this build of Tenant carries no project key to check a
+signature with)`. An install on 0.4.0-beta.1 or older carries no key either: its first update
+onto a signed release is checked by SHA-256, and every update after it by signature. Tenant
+runs no other program to check a release. SECURITY.md, "Release signatures".)
 
 1. writes an unencrypted backup of the config and data dirs to `<data dir>-backups/pre-update-<old version>.tenant-backup`
    (credentials are left out; the previous pre-update backup is replaced);

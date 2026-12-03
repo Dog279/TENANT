@@ -85,7 +85,7 @@ func childUpdaterRig(t *testing.T) (*childUpdater, string) {
 func rigChild(t *testing.T, dir string, rule fleet.UpdateRule) {
 	t.Helper()
 	if err := fleet.SaveChild(fleet.ChildPath(dir), fleet.Child{ID: "m0123456789abcdef", Name: "box", MasterAddresses: []string{"127.0.0.1:9"},
-		MasterFingerprint: strings.Repeat("ab", 32), Sandbox: "host", Ceiling: fleet.CeilingFull, Updates: rule}); err != nil {
+		MasterFingerprint: strings.Repeat("ab", 48), Sandbox: "host", Ceiling: fleet.CeilingFull, Updates: rule}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -688,7 +688,6 @@ func TestFleetUpdateStartRefusals(t *testing.T) {
 	}{
 		{"a version that is not one", k.id, fleetUpdateOpts{version: "2.0.0; rm -rf /"}, "is not a version"},
 		{"a version with a path in it", k.id, fleetUpdateOpts{version: "../../x"}, "is not a version"},
-		{"an architecture that is not one", k.id, fleetUpdateOpts{arch: "sparc"}, "--arch is amd64 or arm64"},
 		{"an unknown machine", "m0000000000000999", fleetUpdateOpts{}, "unknown machine"},
 		{"a pending machine", pending.id, fleetUpdateOpts{}, "only a confirmed machine is updated"},
 	} {
@@ -714,7 +713,7 @@ func TestFleetUpdateStartRefusals(t *testing.T) {
 		repo string
 		want string
 	}{
-		{"no arch", fleet.MachineStatus{Machine: fleet.Machine{Reported: fleet.Reported{OS: "linux", Version: "1.0.0"}}}, fleetUpdateOpts{version: "v2.0.0"}, "test/tenant", "--arch amd64 or --arch arm64"},
+		{"no arch", fleet.MachineStatus{Machine: fleet.Machine{Reported: fleet.Reported{OS: "linux", Version: "1.0.0"}}}, fleetUpdateOpts{version: "v2.0.0"}, "test/tenant", "does not say which processor it has"},
 		{"no release source", fleet.MachineStatus{Arch: "amd64", Machine: fleet.Machine{Reported: fleet.Reported{OS: "linux", Version: "1.0.0"}}}, fleetUpdateOpts{}, "", "no release source"},
 		{"older", fleet.MachineStatus{Arch: runtime.GOARCH, Machine: fleet.Machine{Reported: fleet.Reported{OS: runtime.GOOS, Version: "3.0.0"}}}, fleetUpdateOpts{version: "v2.0.0"}, "test/tenant", "2.0.0 is older than the \"3.0.0\" it runs"},
 		{"not comparable", fleet.MachineStatus{Arch: runtime.GOARCH, Machine: fleet.Machine{Reported: fleet.Reported{OS: runtime.GOOS, Version: "latest-ish"}}}, fleetUpdateOpts{version: "v2.0.0"}, "test/tenant", "not comparable"},
@@ -843,7 +842,7 @@ func TestFleetUpdateFromABuild(t *testing.T) {
 	}
 	sum := sha256.Sum256([]byte("the archive of " + filepath.Base(build)))
 	if o := sent(); len(o) != 1 || o[0].Version != v || o[0].SHA256 != hex.EncodeToString(sum[:]) || o[0].Size != int64(len("the archive of "+filepath.Base(build))) ||
-		len(o[0].Checksums)+len(o[0].Bundle)+len(o[0].Signature) != 0 {
+		len(o[0].Checksums)+len(o[0].Signature) != 0 {
 		t.Errorf("the send's first piece: %+v", o)
 	}
 	if _, err := os.Stat(filepath.Join(r.updates.dataDir, "fleet-updates")); err == nil {

@@ -1472,7 +1472,7 @@ func TestClientKeepsTrying(t *testing.T) {
 	deadAddr := dead.Addr().String()
 	_ = dead.Close()
 	// A listener that is not the master: the pin refuses it.
-	other := must(tls.Listen("tcp", "127.0.0.1:0", must(MasterTLS(newIdentity(t), nil, Open(t.TempDir())))(t)))(t)
+	other := must(tls.Listen("tcp", "127.0.0.1:0", must(MasterTLS(newIdentity(t), Open(t.TempDir())))(t)))(t)
 	defer other.Close()
 	go func() {
 		for {

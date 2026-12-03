@@ -51,11 +51,10 @@ func TestFleetDashRolloutRefusals(t *testing.T) {
 	ctl := newDashFleet(d.l.c, d.l.stg, &d.l.stgMu)
 	var plain dashboard.PlainError
 	for name, err := range map[string]error{
-		"a version that is not one": ctl.StartRollout([]string{a.id}, "2.x; rm -rf", "", false, 1),
-		"a processor not one":       ctl.StartRollout([]string{a.id}, "v2.0.0", "x86", false, 1),
-		"no machine at once":        ctl.StartRollout([]string{a.id}, "", "", false, 0),
-		"nine at once":              ctl.StartRollout([]string{a.id}, "", "", false, 9),
-		"no machine":                ctl.StartRollout(nil, "", "", false, 1),
+		"a version that is not one": ctl.StartRollout([]string{a.id}, "2.x; rm -rf", false, 1),
+		"no machine at once":        ctl.StartRollout([]string{a.id}, "", false, 0),
+		"nine at once":              ctl.StartRollout([]string{a.id}, "", false, 9),
+		"no machine":                ctl.StartRollout(nil, "", false, 1),
 	} {
 		if !errors.As(err, &plain) || !strings.HasPrefix(err.Error(), "Nothing was sent: ") {
 			t.Errorf("%s: %v, want a plain refusal", name, err)
@@ -86,7 +85,7 @@ func TestFleetDashRolloutRunsAndShows(t *testing.T) {
 		return map[string]fakeRun{a: {end: fleetUpdDone, polls: 1}, gone: {refuse: "fleet: unknown machine"}, b: {end: fleetUpdRolledBack, polls: 1}}
 	})
 	ctl := newDashFleet(d.l.c, d.l.stg, &d.l.stgMu)
-	if err := ctl.StartRollout([]string{a.id, gone, b.id}, "v2.0.0", "arm64", true, 1); err != nil {
+	if err := ctl.StartRollout([]string{a.id, gone, b.id}, "v2.0.0", true, 1); err != nil {
 		t.Fatal(err)
 	}
 	s := waitRollout(t, fleetRolloutOf(t))
@@ -122,7 +121,7 @@ func TestFleetDashRolloutRunsAndShows(t *testing.T) {
 	if m := v.Machines[0]; m.Status != fleetRollRunning {
 		t.Errorf("a running machine: %+v", m)
 	}
-	if err := ctl.StartRollout([]string{a.id}, "", "", false, 1); err == nil || !strings.Contains(err.Error(), "a rollout is running already") {
+	if err := ctl.StartRollout([]string{a.id}, "", false, 1); err == nil || !strings.Contains(err.Error(), "a rollout is running already") {
 		t.Errorf("a second rollout while one runs: %v", err)
 	}
 	// Stop from the page: no step.
@@ -147,7 +146,7 @@ func TestFleetDashRolloutHeldElsewhere(t *testing.T) {
 	theFleet.Store(&fleetHub{cfgDir: l.cfg, store: fleet.Open(l.cfg), held: true, holder: fleet.Holder{PID: 4242, Role: "serve", Address: "0.0.0.0:9777", Since: time.Now()}})
 	t.Cleanup(func() { theFleet.Store(nil) })
 	ctl := newDashFleet(l.c, l.stg, &l.stgMu)
-	err := ctl.StartRollout([]string{ch.id}, "", "", false, 1)
+	err := ctl.StartRollout([]string{ch.id}, "", false, 1)
 	if err == nil || !strings.Contains(err.Error(), "tenant serve (process 4242) holds the fleet") || !strings.HasSuffix(err.Error(), "and a machine is updated from the process that holds the fleet.") {
 		t.Errorf("held elsewhere: %v", err)
 	}
@@ -284,7 +283,7 @@ func TestFleetDashRolloutAfterAMasterRestart(t *testing.T) {
 	}
 	// The rollout a restart closed does not stand in the way of the next.
 	fleetRolloutOf(t).updates = newFakeUpdates(t, fleetRolloutLimit, map[string]fakeRun{a.id: {end: fleetUpdDone}, b.id: {end: fleetUpdDone}})
-	if err := ctl.StartRollout([]string{a.id, b.id}, "v9.9.9", "", false, 1); err != nil {
+	if err := ctl.StartRollout([]string{a.id, b.id}, "v9.9.9", false, 1); err != nil {
 		t.Fatalf("a new rollout after the restart: %v", err)
 	}
 	waitRollout(t, fleetRolloutOf(t))

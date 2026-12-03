@@ -132,18 +132,16 @@ func e2eUpdateSeams(spec e2eSpec) {
 	}
 	// A child on the default rule verifies a release (decision A71) as a
 	// release build of test/tenant would: the identity is what its binary
-	// carries, here stood in for, and the signature is the test's own kind
-	// (childrelease_test.go), since Sigstore cannot be reached from a test.
+	// carries, here stood in for.
 	if repo := os.Getenv("TENANT_E2E_CHILD_RELEASE"); repo != "" {
-		childReleaseRepo, childCosign = func() string { return repo }, fakeCosign
-		childHasCosign = func() bool { return true } // a machine with cosign: it verifies signatures, and asks no repository
+		childReleaseRepo = func() string { return repo }
 	}
-	// A child as the install script leaves it: a release build that carries
-	// no project key, on a machine with no cosign. It asks the repository
-	// itself what the release's checksums are (verifyPublished), which here
-	// is the test's release source, at the address a machine asks.
+	// A child whose release build carries no project key (a fork's that sets
+	// none). It asks the repository itself what the release's checksums are
+	// (verifyPublished), which here is the test's release source, at the
+	// address a machine asks.
 	if repo := os.Getenv("TENANT_E2E_CHILD_PLAIN"); repo != "" {
-		childReleaseRepo, childHasCosign = func() string { return repo }, func() bool { return false }
+		childReleaseRepo = func() string { return repo }
 		childFetchChecksums = func(ctx context.Context, _, v string) ([]byte, error) {
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, fleetReleaseAPI+"/published/v"+v+"/checksums.txt", nil)
 			if err != nil {
@@ -161,12 +159,9 @@ func e2eUpdateSeams(spec e2eSpec) {
 		}
 	}
 	// A child whose binary carries the project key (TEN-542), stamped as a
-	// release build stamps it, and with no cosign on its machine.
+	// release build stamps it.
 	if keys := os.Getenv("TENANT_E2E_CHILD_KEYS"); keys != "" {
 		version.ReleaseKeys = keys
-		childCosign = func(context.Context, ...string) error {
-			return errors.New("cosign is not installed on this machine, and the release's signature is verified with it")
-		}
 	}
 	childCommand = func(ctx context.Context, exe string, args ...string) *exec.Cmd {
 		sub := e2eSpec{Argv: args, Env: spec.Env, Scratch: spec.Scratch, Shipped: spec.Shipped}
@@ -322,9 +317,9 @@ func (r *e2eReleases) serve(w http.ResponseWriter, req *http.Request) {
 // doc is release tag's document: its name and what it carries.
 func (r *e2eReleases) doc(tag string) map[string]any {
 	var assets []map[string]string
-	for _, name := range []string{selfupdate.AssetName(selfupdate.VersionOf(tag), runtime.GOOS, runtime.GOARCH), "checksums.txt", "checksums.txt.sigstore.json", selfupdate.SignatureAsset} {
+	for _, name := range []string{selfupdate.AssetName(selfupdate.VersionOf(tag), runtime.GOOS, runtime.GOARCH), "checksums.txt", selfupdate.SignatureAsset} {
 		if _, err := os.Stat(filepath.Join(r.dir, tag, name)); err != nil {
-			continue // a release with no signature bundle
+			continue // a release with no project signature
 		}
 		assets = append(assets, map[string]string{"name": name, "url": r.srv.URL + "/dl/" + tag + "/" + name})
 	}
@@ -352,7 +347,7 @@ func (r *e2eReleases) publish(tag, bin string) {
 	if err := os.WriteFile(filepath.Join(dir, "checksums.txt"), []byte(sum+"  "+name+"\n"), 0o600); err != nil {
 		r.t.Fatal(err)
 	}
-	if strings.HasPrefix(tag, "v6.") { // signed with the project key e2eProjectKey; v6.0.1's signature has one byte changed
+	if strings.HasPrefix(tag, "v6.") && tag != "v6.0.2" { // signed with the project key e2eProjectKey, but for v6.0.2; v6.0.1's signature has one byte changed
 		sig := projectSign(e2eProjectKey, []byte(sum+"  "+name+"\n"))
 		if tag == "v6.0.1" { // another base64 character: the text still reads, the signature is wrong
 			if sig[20] == 'A' {
@@ -363,13 +358,6 @@ func (r *e2eReleases) publish(tag, bin string) {
 		}
 		if err := os.WriteFile(filepath.Join(dir, selfupdate.SignatureAsset), sig, 0o600); err != nil {
 			r.t.Fatal(err)
-		}
-	}
-	if strings.HasPrefix(tag, "v5.") { // the releases the default-rule machine is sent are signed, but for one
-		if tag != "v5.0.1" {
-			if err := os.WriteFile(filepath.Join(dir, "checksums.txt.sigstore.json"), fakeSign("test/tenant", []byte(sum+"  "+name+"\n")), 0o600); err != nil {
-				r.t.Fatal(err)
-			}
 		}
 	}
 	if tag == "v8.0.1" { // what the master is given is not what the repository publishes: another archive's hash
@@ -457,7 +445,7 @@ func newE2EUpdateFleet(t *testing.T) *e2eUpdateFleet {
 // binary, marked 1.0.0. It takes its master's hash (`--updates master`),
 // as a development build must; release is a machine on the default rule
 // whose binary carries the release identity test/tenant, and keys the
-// project key(s) it carries besides (TEN-542; "" for none).
+// project key(s) it carries besides (TEN-542; e2ePlain, or "", for none).
 func (f *e2eUpdateFleet) machine(t *testing.T, name string, release bool, keys string) *e2eChild {
 	t.Helper()
 	host := *f.h
@@ -468,7 +456,7 @@ func (f *e2eUpdateFleet) machine(t *testing.T, name string, release bool, keys s
 		flags, env["TENANT_E2E_CHILD_RELEASE"] = nil, "test/tenant"
 	}
 	switch {
-	case keys == e2ePlain:
+	case keys == e2ePlain, release && keys == "": // no key: it never reaches past the test's own release source
 		delete(env, "TENANT_E2E_CHILD_RELEASE")
 		env["TENANT_E2E_CHILD_PLAIN"], env["TENANT_E2E_RELEASE_API"] = "test/tenant", f.rel.srv.URL
 	case keys != "":
@@ -483,8 +471,8 @@ func (f *e2eUpdateFleet) machine(t *testing.T, name string, release bool, keys s
 }
 
 // e2ePlain, given to machine for its keys, makes a machine on the default
-// rule that can check no signature: no project key in its Tenant, no cosign.
-const e2ePlain = "no key and no cosign"
+// rule that can check no signature: no project key in its Tenant.
+const e2ePlain = "no key"
 
 // update runs `tenant fleet update` against the running master's dashboard.
 func (f *e2eUpdateFleet) update(args ...string) (string, int) {
@@ -877,53 +865,26 @@ func TestFleetUpdateRealProcesses(t *testing.T) {
 		}
 	})
 
-	// A machine on the default rule (decision A71) verifies the release
-	// itself: a signed release comes back on the new version, and one with
-	// no signature bundle is refused before the archive is on the wire.
-	step("a machine on the default rule verifies a signed release itself", func(t *testing.T) {
-		gamma := f.machine(t, "gamma", true, "")
-		if st, _ := gamma.tenant("status"); !strings.Contains(st, "updates:  release") {
-			t.Fatalf("gamma status:\n%s", st)
+	// A machine on the default rule (decision A71) whose Tenant carries the
+	// project key (TEN-542) verifies the release itself, with nothing
+	// installed: a release signed with the key comes back on the new version;
+	// one with no project signature, and one whose signature has one byte
+	// changed, are refused before the archive is on the wire.
+	step("a machine that carries the project key verifies a release with it", func(t *testing.T) {
+		delta := f.machine(t, "delta", true, e2eProjectPub)
+		if st, _ := delta.tenant("status"); !strings.Contains(st, "updates:  release") {
+			t.Fatalf("delta status:\n%s", st)
 		}
-		f.rel.publish("v5.0.1", e2eBuild(t, filepath.Join(builds, "5.0.1"), "5.0.1", ""))
-		out, exit := f.update("gamma", "--version", "v5.0.1")
-		if exit == 0 || !strings.Contains(out, "carries no signature bundle") {
-			t.Errorf("an unsigned release to a default machine: exit %d\n%s", exit, out)
+		f.rel.publish("v6.0.2", e2eBuild(t, filepath.Join(builds, "6.0.2"), "6.0.2", ""))
+		out, exit := f.update("delta", "--version", "v6.0.2")
+		if exit == 0 || !strings.Contains(out, "sent no project signature") {
+			t.Errorf("an unsigned release to a machine that carries the key: exit %d\n%s", exit, out)
 		}
-		if parts, _ := filepath.Glob(filepath.Join(childDataDir(gamma.dir), "update", "*")); len(parts) != 0 {
+		if parts, _ := filepath.Glob(filepath.Join(childDataDir(delta.dir), "update", "*")); len(parts) != 0 {
 			t.Errorf("the refused release left %v on the machine", parts)
 		}
-		f.rel.publish("v5.0.0", e2eBuild(t, filepath.Join(builds, "5.0.0"), "5.0.0", ""))
-		out, exit = f.update("gamma", "--version", "v5.0.0")
-		if exit != 0 || !strings.Contains(out, "verified the release's signature itself") || !strings.Contains(out, "back on the new version 5.0.0") {
-			t.Errorf("a signed release to a default machine: exit %d\n%s", exit, out)
-		}
-		if got := f.reported(t, gamma.id); got != fleetQuote("5.0.0") {
-			t.Errorf("gamma reports %s", got)
-		}
-		// And it takes no build of the operator's own (TEN-552): no release
-		// vouches for one. It refuses on the first piece, and the operator
-		// is told what would make it take one.
-		out, exit = f.update("gamma", "--build", devArchive)
-		if exit == 0 || !strings.Contains(out, "the machine refused the update") || !strings.Contains(out, "`tenant child updates master`, run on that machine") {
-			t.Errorf("a build to a machine that verifies releases: exit %d\n%s", exit, out)
-		}
-		if parts, _ := filepath.Glob(filepath.Join(childDataDir(gamma.dir), "update", "*")); len(parts) != 0 {
-			t.Errorf("the refused build left %v on the machine", parts)
-		}
-		if got := f.reported(t, gamma.id); got != fleetQuote("5.0.0") {
-			t.Errorf("after a refused build gamma reports %s", got)
-		}
-	})
-
-	// A machine on the default rule whose Tenant carries the project key
-	// (TEN-542), with no cosign on it: a release signed with the key comes
-	// back on the new version; one whose signature has one byte changed is
-	// refused before the archive is on the wire.
-	step("a machine that carries the project key verifies a release with it, with no cosign", func(t *testing.T) {
-		delta := f.machine(t, "delta", true, e2eProjectPub)
 		f.rel.publish("v6.0.1", e2eBuild(t, filepath.Join(builds, "6.0.1"), "6.0.1", ""))
-		out, exit := f.update("delta", "--version", "v6.0.1")
+		out, exit = f.update("delta", "--version", "v6.0.1")
 		if exit == 0 || !strings.Contains(out, "project signature does not verify") {
 			t.Errorf("a release whose signature has a byte changed: exit %d\n%s", exit, out)
 		}
@@ -939,6 +900,19 @@ func TestFleetUpdateRealProcesses(t *testing.T) {
 		if got := f.reported(t, delta.id); got != fleetQuote("6.0.0") {
 			t.Errorf("delta reports %s", got)
 		}
+		// And it takes no build of the operator's own (TEN-552): no release
+		// vouches for one. It refuses on the first piece, and the operator
+		// is told what would make it take one.
+		out, exit = f.update("delta", "--build", devArchive)
+		if exit == 0 || !strings.Contains(out, "the machine refused the update") || !strings.Contains(out, "`tenant child updates master`, run on that machine") {
+			t.Errorf("a build to a machine that verifies releases: exit %d\n%s", exit, out)
+		}
+		if parts, _ := filepath.Glob(filepath.Join(childDataDir(delta.dir), "update", "*")); len(parts) != 0 {
+			t.Errorf("the refused build left %v on the machine", parts)
+		}
+		if got := f.reported(t, delta.id); got != fleetQuote("6.0.0") {
+			t.Errorf("after a refused build delta reports %s", got)
+		}
 	})
 
 	// TEN-552: the master is killed once the machine holds the whole archive
@@ -950,13 +924,13 @@ func TestFleetUpdateRealProcesses(t *testing.T) {
 	// what it had. Either is the machine's own word, and the record has to
 	// agree with the version the machine runs. It is the last step: alpha
 	// ends on one of two versions.
-	// A machine as the install script leaves it: no cosign on it, no project
-	// key in its Tenant. It asks the repository itself for the release's
+	// A machine whose Tenant carries no project key (a fork's build that
+	// sets none). It asks the repository itself for the release's
 	// checksums. A release comes back on the new version, though nothing
 	// signs it here at all; and when the repository lists another hash than
 	// the archive the master sends, it is refused before the archive is on
 	// the wire.
-	step("a machine with no cosign and no key checks the release against the repository itself", func(t *testing.T) {
+	step("a machine with no key checks the release against the repository itself", func(t *testing.T) {
 		epsilon := f.machine(t, "epsilon", true, e2ePlain)
 		if st, _ := epsilon.tenant("status"); !strings.Contains(st, "updates:  release") {
 			t.Fatalf("epsilon status:\n%s", st)
@@ -972,7 +946,7 @@ func TestFleetUpdateRealProcesses(t *testing.T) {
 		f.rel.publish("v8.0.0", e2eBuild(t, filepath.Join(builds, "8.0.0"), "8.0.0", ""))
 		out, exit = f.update("epsilon", "--version", "v8.0.0")
 		if exit != 0 || !strings.Contains(out, "fetched the release's checksums itself") || !strings.Contains(out, "back on the new version 8.0.0") {
-			t.Errorf("a release to a machine with no cosign and no key: exit %d\n%s", exit, out)
+			t.Errorf("a release to a machine with no key: exit %d\n%s", exit, out)
 		}
 		t.Logf("the update said:\n%s", out)
 		if got := f.reported(t, epsilon.id); got != fleetQuote("8.0.0") {

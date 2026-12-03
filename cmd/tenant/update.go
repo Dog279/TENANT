@@ -285,7 +285,7 @@ func runUpdate(ctx context.Context, u *updateEnv, o updateOpts) (err error) {
 	if err := os.MkdirAll(stage, 0o700); err != nil {
 		return err
 	}
-	archive, said, err := fetchRelease(ctx, u.client, u.repo, gh, rel, runtime.GOOS, runtime.GOARCH, stage)
+	archive, said, err := fetchRelease(ctx, u.client, gh, rel, runtime.GOOS, runtime.GOARCH, stage)
 	if err != nil {
 		return err
 	}
@@ -463,13 +463,13 @@ func runUpdate(ctx context.Context, u *updateEnv, o updateOpts) (err error) {
 
 // fetchRelease is steps 3 and 4 for one target: the archive release rel
 // publishes for goos and goarch, its checksums and, when the release has
-// one, the signature bundle, downloaded into stage; then verified, the
-// checksum always and the signature when cosign is on PATH and the release
-// carries the bundle, failing closed. `tenant update` takes its own target;
+// one, the project signature, downloaded into stage; then verified, the
+// checksum always and the signature when this build carries the project
+// key, and then it is required. `tenant update` takes its own target;
 // `tenant fleet update` takes the machine's (fleetupdate.go), so a child is
 // sent nothing this Tenant would not install on itself. said is the line
 // that tells the operator what was verified.
-func fetchRelease(ctx context.Context, client *http.Client, repo, gh string, rel selfupdate.Release, goos, goarch, stage string) (archive, said string, err error) {
+func fetchRelease(ctx context.Context, client *http.Client, gh string, rel selfupdate.Release, goos, goarch, stage string) (archive, said string, err error) {
 	asset := selfupdate.AssetName(selfupdate.VersionOf(rel.Tag), goos, goarch)
 	for _, name := range []string{asset, "checksums.txt"} {
 		url, ok := rel.Assets[name]
@@ -481,13 +481,6 @@ func fetchRelease(ctx context.Context, client *http.Client, repo, gh string, rel
 		}
 	}
 	archive, sums := filepath.Join(stage, asset), filepath.Join(stage, "checksums.txt")
-	bundle := ""
-	if url, ok := rel.Assets["checksums.txt.sigstore.json"]; ok {
-		bundle = filepath.Join(stage, "checksums.txt.sigstore.json")
-		if err := selfupdate.Download(ctx, client, url, gh, bundle); err != nil {
-			return "", "", err
-		}
-	}
 	// The project signature (TEN-542), fetched whenever the release has one
 	// (a master sends it on to its machines), checked when this build
 	// carries the project key, and then required.
@@ -513,24 +506,10 @@ func fetchRelease(ctx context.Context, client *http.Client, repo, gh string, rel
 	if err := selfupdate.Verify(archive, sums); err != nil {
 		return "", "", err
 	}
-	cosigned := false
-	if bundle != "" && selfupdate.HaveCosign() {
-		if err := selfupdate.CosignVerify(ctx, runCmd, sums, bundle, repo); err != nil {
-			return "", "", err
-		}
-		cosigned = true
-	}
-	switch {
-	case len(keys) > 0 && cosigned:
-		return archive, "verified checksum, the project key's signature and the release workflow's signature", nil
-	case len(keys) > 0: // the project key's signature is the check; cosign is an extra where it is installed, and nothing asks for it
+	if len(keys) > 0 {
 		return archive, "verified checksum and the project key's signature", nil
-	case cosigned:
-		return archive, "verified checksum and signature", nil
-	case bundle == "":
-		return archive, "verified checksum only (the release carries no signature bundle)", nil
 	}
-	return archive, "verified checksum only (install cosign to verify the signature)", nil
+	return archive, "verified checksum only (this build of Tenant carries no project key to check a signature with)", nil
 }
 
 // verifyProjectFiles checks the checksums.txt.sig fetchRelease left in dir

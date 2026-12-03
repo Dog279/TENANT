@@ -526,14 +526,10 @@ func updatesLine(c fleet.Child) string {
 	switch {
 	case err != nil:
 		return "updates:  release, refused: this build's project key does not read (" + err.Error() + ")"
-	case repo != "" && len(keys) > 0:
-		return "updates:  release: an update is taken only if its signature verifies here, with the project key this Tenant carries or as " + repo + "'s release"
-	case repo != "" && !childHasCosign():
-		return "updates:  release: an update is taken only if it is " + repo + "'s release by the checksums this machine fetches from there itself (it has no cosign to verify the signature with)"
-	case repo != "":
-		return "updates:  release: an update is taken only if its signature verifies here as " + repo + "'s release"
 	case len(keys) > 0:
 		return "updates:  release: an update is taken only if its signature verifies here with the project key this Tenant carries"
+	case repo != "":
+		return "updates:  release: an update is taken only if it is " + repo + "'s release by the checksums this machine fetches from there itself (this Tenant carries no project key to verify a signature with)"
 	}
 	return "updates:  release, refused: " + errNoReleaseIdentity
 }
@@ -779,8 +775,7 @@ func childServe(ctx context.Context, dir string, log *slog.Logger, hello func() 
 		log.Warn("fleet child: no copy of this machine's memory can be kept", "err", err)
 		memory = nil
 	}
-	cfg := fleet.ClientConfig{Dir: dir, Tools: gate.Tools(mux), Version: version.Version, User: who, Hello: hello, Memory: memory, Log: log,
-		Rekeyed: audit.Rekey} // the one change of the pinned master that comes over the link is in the audit log first
+	cfg := fleet.ClientConfig{Dir: dir, Tools: gate.Tools(mux), Version: version.Version, User: who, Hello: hello, Memory: memory, Log: log}
 	var ready chan childStaged
 	if upd != nil {
 		cfg.Update, ready = upd.piece, upd.ready
