@@ -19,10 +19,12 @@ package assemble
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 
 	"tenant/internal/memory"
 	"tenant/internal/memory/cosine"
@@ -46,11 +48,57 @@ type CounterFunc func(ctx context.Context, text string) (int, error)
 // Count implements TokenCounter.
 func (f CounterFunc) Count(ctx context.Context, text string) (int, error) { return f(ctx, text) }
 
-// NewLLMCounter adapts a model.LLM into a TokenCounter.
+// NewLLMCounter adapts a model.LLM into a TokenCounter. Counts are
+// remembered (see Remembered): a vLLM or llama.cpp backend counts with a
+// round trip to the server's /tokenize.
 func NewLLMCounter(llm model.LLM) TokenCounter {
-	return CounterFunc(func(ctx context.Context, text string) (int, error) {
+	return Remembered(CounterFunc(func(ctx context.Context, text string) (int, error) {
 		return llm.TokenCount(ctx, text)
-	})
+	}))
+}
+
+// rememberedMax is how many counts a Remembered counter holds before it
+// starts over.
+const rememberedMax = 8192
+
+// Remembered counts each distinct text once. Every step of a turn counts
+// every message of the conversation again, and a message never changes once
+// it is in it: with a count that is a request to the model's server, a
+// computer-use turn of 200 steps spent 12 seconds a step counting, as long
+// as the model took to answer (TEN-580's third Windows trial). An error is
+// not remembered.
+func Remembered(c TokenCounter) TokenCounter {
+	return &remembered{inner: c, seen: map[[sha256.Size]byte]int{}}
+}
+
+type remembered struct {
+	inner TokenCounter
+	mu    sync.Mutex
+	seen  map[[sha256.Size]byte]int
+}
+
+func (r *remembered) Count(ctx context.Context, text string) (int, error) {
+	if text == "" {
+		return r.inner.Count(ctx, text)
+	}
+	key := sha256.Sum256([]byte(text))
+	r.mu.Lock()
+	n, ok := r.seen[key]
+	r.mu.Unlock()
+	if ok {
+		return n, nil
+	}
+	n, err := r.inner.Count(ctx, text)
+	if err != nil {
+		return n, err
+	}
+	r.mu.Lock()
+	if len(r.seen) >= rememberedMax {
+		clear(r.seen)
+	}
+	r.seen[key] = n
+	r.mu.Unlock()
+	return n, nil
 }
 
 // Request is the inbound shape for one Assemble call.

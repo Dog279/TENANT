@@ -5,6 +5,11 @@ Releases page.
 
 ## Unreleased
 
+- **A long turn on vLLM no longer slows down with every step.** Tenant counted every message
+  of the conversation again before each step, and on vLLM a count is a request to the
+  server's `/tokenize`. A 200-step computer-use turn spent 12 seconds a step on it by the
+  end, as long as the model took to answer. Each message is now counted once.
+
 - **The agent can see and work this computer's screen (macOS and Windows).** A new plugin, `desktop`, for
   the programs that have no other tool, behind its own switch for computer use. Seven tools: `desktop_look` takes a
   picture of a display and gives it to the model, `desktop_zoom` takes a closer one of part of
