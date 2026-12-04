@@ -560,6 +560,19 @@ func (d *Desk) Raise(ctx context.Context, w Window) error {
 	return nil
 }
 
+// Return gives the keyboard back to t, the window of Tenant's own that an
+// action was answered in. Unlike Raise it leaves Worked alone: the next keys
+// and text still go to the program the last action went to.
+func (d *Desk) Return(ctx context.Context, t Target) error {
+	sw, ok := d.drv.(Switcher)
+	if !ok {
+		return errNoSwitch
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return failed(sw.Raise(ctx, Window{Target: t}))
+}
+
 // Gone reports whether t's window has closed, as far as the Driver can
 // tell: false when it cannot.
 func (d *Desk) Gone(ctx context.Context, t Target) bool {

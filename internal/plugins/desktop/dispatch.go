@@ -60,6 +60,17 @@ type Policy struct {
 	// dashboard, which the tools never act on: it is where their approvals
 	// and Tenant's permissions are.
 	Own func(title string) bool
+	// Asked counts the requests put to an operator so far, anywhere in
+	// Tenant. It is read before and after Confirm: when it has gone up,
+	// somebody answered this action, and when the window they answered in is
+	// Tenant's own (its terminal, or its dashboard), that window is given
+	// the keyboard back once the action and its picture are done. Otherwise
+	// the program the action went to keeps the keyboard, and the operator's
+	// next keys, meant for the next request, would be typed into it: in the
+	// approvals trial on Windows a Backspace took a character out of the
+	// document that way. With no Asked, or when a rule allowed the action,
+	// nothing is handed back: nobody is typing answers.
+	Asked func() int64
 }
 
 // Dispatcher is the screen plugin: the eight tools over one Desk.
@@ -202,15 +213,34 @@ func (d *Dispatcher) Dispatch(ctx context.Context, call model.ToolCall) (string,
 	if err != nil {
 		return d.refused(ctx, tool, err), true, nil
 	}
+	var before int64
+	if d.pol.Asked != nil {
+		before = d.pol.Asked()
+	}
 	if d.pol.Confirm == nil || !d.pol.Confirm(ctx, tool, p.detail) {
 		return "blocked: this wasn't approved (denied, timed out, or refused by a safety setting). This is a safety boundary, not a bug", true, nil
 	}
+	answered := d.pol.Asked != nil && d.pol.Asked() != before
 	if p.what != "" && d.pol.Waiting != nil && d.pol.Waiting() > 0 {
 		OtherWaiting.Log(ctx, "tool", tool)
 		return "Approved, and not sent: another request is waiting for the operator's answer, and its button may be on this screen. " +
 			"Ask for one screen action at a time, after every other request has been answered. This is a safety boundary, not a bug.", true, nil
 	}
+	// The window the answer was given in, when it is Tenant's own, asked
+	// for before the action moves the keyboard.
+	var home Target
+	if answered && p.what != "" {
+		if t, err := d.desk.Aim(ctx, nil); err == nil && t.ID != "" && (t.Tenant || (d.pol.Own != nil && d.pol.Own(t.Title))) {
+			home = t
+		}
+	}
 	out, err := p.run()
+	if home.ID != "" {
+		// After the picture, so that the picture is of the program the
+		// action went to. A window that will not come forward is left: the
+		// operator clicks it, as before.
+		_ = d.desk.Return(ctx, home)
+	}
 	if err != nil {
 		return d.refused(ctx, tool, err), true, nil
 	}

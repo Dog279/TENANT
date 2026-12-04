@@ -22,6 +22,8 @@ type fake struct {
 	sent    [][]Step
 	sentTo  []Target
 	aim     Target   // what every Aim answers
+	kbd     *Target  // what Aim answers for the keyboard instead, when set
+	calls   []string // "send", "capture" and "raise", in the order they came
 	aimed   []*Point // what was asked
 	sendErr error    // what Send answers instead of sending
 	capErr  error    // what Capture answers instead of a picture
@@ -37,14 +39,14 @@ func (f *fake) Raise(_ context.Context, w Window) error {
 	if f.raiseErr != nil {
 		return f.raiseErr
 	}
-	f.raised = append(f.raised, w)
+	f.raised, f.calls = append(f.raised, w), append(f.calls, "raise")
 	return nil
 }
 func (f *fake) Gone(_ context.Context, t Target) bool { return f.gone[t.ID] }
 
 func (f *fake) State(context.Context) (State, error) { return f.st, nil }
 func (f *fake) Capture(_ context.Context, r Rect) ([]byte, error) {
-	f.asked = append(f.asked, r)
+	f.asked, f.calls = append(f.asked, r), append(f.calls, "capture")
 	if f.capErr != nil {
 		return nil, f.capErr
 	}
@@ -58,6 +60,9 @@ func (f *fake) Aim(_ context.Context, p *Point) (Target, error) {
 	f.aimed = append(f.aimed, p)
 	t := f.aim
 	if p == nil {
+		if f.kbd != nil {
+			t = *f.kbd
+		}
 		t.Where = OnKeyboard
 	}
 	return t, nil
@@ -66,7 +71,7 @@ func (f *fake) Send(_ context.Context, t Target, s []Step) error {
 	if f.sendErr != nil {
 		return f.sendErr
 	}
-	f.sent, f.sentTo = append(f.sent, s), append(f.sentTo, t)
+	f.sent, f.sentTo, f.calls = append(f.sent, s), append(f.sentTo, t), append(f.calls, "send")
 	return nil
 }
 

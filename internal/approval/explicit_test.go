@@ -234,3 +234,19 @@ func TestARequestSaysWhenItIsAskedEveryTime(t *testing.T) {
 		t.Fatalf("Once on the pending events = %v, want [true false]", events)
 	}
 }
+
+// Asked goes up for a request an operator answers and not for one a rule
+// answers: the screen tools read it to learn whether somebody typed an answer.
+func TestAskedCountsOnlyWhatAnOperatorWasAsked(t *testing.T) {
+	b, asked := explicitBroker(t, control.ApproveOnce)
+	was := Asked()
+	if !b.Confirm(context.Background(), explicitAction, "merge") || *asked != 1 || Asked() != was+1 {
+		t.Fatalf("after one answered request the operator was asked %d times and Asked went up by %d", *asked, Asked()-was)
+	}
+	if err := b.rules.Set(explicitAction, "allow"); err != nil {
+		t.Fatal(err)
+	}
+	if !b.Confirm(context.Background(), explicitAction, "merge") || *asked != 1 || Asked() != was+1 {
+		t.Errorf("a rule's answer was counted: the operator was asked %d times and Asked went up by %d", *asked, Asked()-was)
+	}
+}

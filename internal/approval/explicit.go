@@ -15,6 +15,16 @@ var asking atomic.Int64
 // screen they are about to click.
 func Asking() int { return int(asking.Load()) }
 
+// asked counts every request put to an operator since the process started.
+var asked atomic.Int64
+
+// Asked is how many requests have been put to an operator since the process
+// started, on every broker and every surface. A caller that reads it before
+// and after its own request learns whether somebody was asked, or a rule
+// answered: the screen tools hand the keyboard back to the window an answer
+// was typed in, and a rule is typed nowhere.
+func Asked() int64 { return asked.Load() }
+
 // explicitOnly holds the actions only a live decision or an exact tool rule may
 // approve (RequireExplicit). Process-wide, like the tool rules: which actions
 // are too consequential for a blanket grant is about the action, not the

@@ -48,7 +48,11 @@ Releases page.
   - An action is aimed at a program, and the card says which: `left click at 640,412 in picture
     3, on Safari (window "Inbox")`, by the operating system's word, with the agent's own reason beside it.
     Answering takes the keyboard to wherever you answered, so Tenant brings that program back
-    to the front before it sends, and sends nothing if another window is in its place. Keys
+    to the front before it sends, and sends nothing if another window is in its place. Once
+    the action and its picture are done, the window you answered in gets the keyboard back
+    (Windows so far; only for an action you answered, not one a tool rule allowed): in the
+    approvals trial the program kept it, and a Backspace meant for the next answer took a
+    character out of the document. Keys
     and text asked for while Tenant's own terminal or dashboard has the keyboard go to the
     program the last action went to, which the card names.
   - Refused before anyone is asked: a turn from Discord, iMessage or a scheduled job, and a

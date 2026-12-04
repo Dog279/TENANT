@@ -513,3 +513,79 @@ func TestAnActionSaysWhenItsWindowClosed(t *testing.T) {
 		t.Errorf("a click whose window is still there answered %q", out)
 	}
 }
+
+// The operator types each answer in Tenant's terminal, or clicks it in the
+// dashboard, and the action then leaves another program with the keyboard:
+// the next answer would be typed into that program. So the window an answer
+// was given in gets the keyboard back, after the picture is taken. A rule
+// that allows the action is typed nowhere, and nothing is handed back.
+func TestTheKeyboardGoesBackToTheWindowAnAnswerWasGivenIn(t *testing.T) {
+	drv, op := one(100, 100, 100, 100), &operator{yes: true}
+	var asks int64
+	byRule := false
+	confirm := func(ctx context.Context, action, detail string) bool {
+		if !byRule {
+			asks++
+		}
+		return op.confirm(ctx, action, detail)
+	}
+	d := NewDispatcher(New(drv), Policy{On: on, Confirm: confirm, Present: here, Own: ours, Asked: func() int64 { return asks }})
+	term := Target{Name: "Terminal", Title: "zsh", Where: OnWindow, PID: 5, ID: "term", Shell: true, Tenant: true}
+	dash := Target{Name: "Google Chrome", Title: "tenant · Chat", Where: OnWindow, PID: 9, ID: "chrome"}
+	mail := Target{Name: "Mail", Title: "Inbox", Where: OnWindow, PID: 11, ID: "mail"}
+	click := func() (string, bool) { return use(t, d, ToolClick, `{"picture":P,"x":5,"y":5,"why":"w"}`) }
+	last := func() string {
+		if len(drv.raised) == 0 {
+			return ""
+		}
+		return drv.raised[len(drv.raised)-1].ID
+	}
+
+	drv.kbd = &term
+	use(t, d, ToolLook, `{}`)
+	if len(drv.raised) != 0 {
+		t.Fatalf("a look moves no keyboard, and %d windows were brought forward", len(drv.raised))
+	}
+	drv.calls = nil
+	if out, isErr := click(); isErr {
+		t.Fatal(out)
+	}
+	if got := strings.Join(drv.calls, " "); got != "send capture raise" || last() != term.ID {
+		t.Fatalf("an answered click did %q and gave the keyboard to %q, want the terminal after the picture", got, last())
+	}
+	if w, ok := d.desk.Worked(); !ok || w.PID != notes.PID {
+		t.Errorf("the program keys go to is %+v, want Notes still", w)
+	}
+	// Text asked for next goes to Notes, and the terminal has the keyboard again after it.
+	if out, isErr := use(t, d, ToolType, `{"text":"milk","why":"add it"}`); isErr || drv.sentTo[len(drv.sentTo)-1].PID != notes.PID || len(drv.raised) != 2 {
+		t.Fatalf("text answered %q, went to %+v, and %d hand-backs were made", out, drv.sentTo[len(drv.sentTo)-1], len(drv.raised))
+	}
+	drv.kbd = &dash
+	if click(); last() != dash.ID {
+		t.Errorf("answered in the dashboard, the keyboard went to %q", last())
+	}
+
+	// Nothing is handed back when a rule allowed it, when the answer came
+	// from somewhere that is not Tenant's own window, or when it was no.
+	n := len(drv.raised)
+	drv.kbd, byRule = &term, true
+	click()
+	drv.kbd, byRule = &mail, false
+	click()
+	drv.kbd, op.yes = &term, false
+	click()
+	if len(drv.raised) != n {
+		t.Errorf("%d windows were brought forward with nobody answering in Tenant's own window", len(drv.raised)-n)
+	}
+
+	// A window that will not come forward, or a driver that cannot bring one, costs the action nothing.
+	op.yes, drv.raiseErr = true, ErrMoved
+	if out, isErr := click(); isErr {
+		t.Errorf("with the hand-back failing, the click answered %q", out)
+	}
+	plain := NewDispatcher(New(struct{ Driver }{drv}), Policy{On: on, Confirm: confirm, Present: here, Own: ours, Asked: func() int64 { return asks }})
+	use(t, plain, ToolLook, `{}`)
+	if out, isErr := use(t, plain, ToolClick, `{"picture":P,"x":5,"y":5,"why":"w"}`); isErr {
+		t.Errorf("with a driver that brings nothing forward, the click answered %q", out)
+	}
+}

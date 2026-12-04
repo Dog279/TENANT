@@ -639,6 +639,7 @@ func (b *Broker) askDecision(ctx context.Context, by, cat, action, detail string
 	// From here somebody is asked, on one path or the other.
 	asking.Add(1)
 	defer asking.Add(-1)
+	asked.Add(1)
 
 	// THIRD PATH (Discord buttons, TEN-231): ask is a REPLACEMENT single-owner
 	// backend — the operator decides in Discord, not at any other surface. It

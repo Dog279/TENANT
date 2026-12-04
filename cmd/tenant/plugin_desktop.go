@@ -112,7 +112,7 @@ func launchDesktop(_ context.Context, e *pluginEnv) ([]plugin, func(), error) {
 	screenSwitch.Store(e.c != nil && e.c.lc != nil && e.c.lc.Desktop)
 	return []plugin{desktop.NewDispatcher(desktop.New(desktop.Native()), desktop.Policy{
 		On: screenSwitch.Load, HowOn: howOn,
-		Confirm: e.confirm, Present: atThisMachine, Waiting: approval.Asking, Own: ownDashboard,
+		Confirm: e.confirm, Present: atThisMachine, Waiting: approval.Asking, Own: ownDashboard, Asked: approval.Asked,
 	})}, nil, nil
 }
 
