@@ -81,6 +81,9 @@ var (
 	pAttachThreadInput            = user32.NewProc("AttachThreadInput")
 	pMapVirtualKeyW               = user32.NewProc("MapVirtualKeyW")
 	pVkKeyScanExW                 = user32.NewProc("VkKeyScanExW")
+	pGetWindow                    = user32.NewProc("GetWindow")
+	pGetWindowLongPtrW            = user32.NewProc("GetWindowLongPtrW")
+	pGetWindowRect                = user32.NewProc("GetWindowRect")
 	pToUnicodeEx                  = user32.NewProc("ToUnicodeEx")
 	pGetKeyState                  = user32.NewProc("GetKeyState")
 	pOpenInputDesktop             = user32.NewProc("OpenInputDesktop")
@@ -401,7 +404,11 @@ func winTarget(root uintptr, where string) Target {
 		}
 	}
 	prog := winProgram(pid)
-	return Target{Name: prog.name, Title: winTitle(root), Where: where, PID: pid,
+	title := winTitle(root)
+	if class == "ApplicationFrameWindow" && strings.EqualFold(filepath.Base(prog.exe), "ApplicationFrameHost.exe") && title != "" {
+		prog.name = title // a suspended Store app has no window inside the frame to find it by
+	}
+	return Target{Name: prog.name, Title: title, Where: where, PID: pid,
 		ID: "hwnd:" + strconv.FormatUint(uint64(root), 16), Shell: winShell(prog.exe, class, pid)}
 }
 
@@ -684,16 +691,8 @@ func cmpOr(a, b string) string {
 // queue of the program in front for the moment it asks. The window must
 // still be the one t was aimed at: a window handle can be reused.
 func winForward(t Target) bool {
-	id, ok := strings.CutPrefix(t.ID, "hwnd:")
-	if !ok {
-		return false
-	}
-	v, err := strconv.ParseUint(id, 16, 64)
-	if err != nil || v == 0 {
-		return false
-	}
-	h := uintptr(v)
-	if !windows.IsWindow(windows.HWND(h)) || winTarget(h, t.Where).PID != t.PID {
+	h, ok := winHandle(t)
+	if !ok || !windows.IsWindow(windows.HWND(h)) || winTarget(h, t.Where).PID != t.PID {
 		return false
 	}
 	if ic, _, _ := pIsIconic.Call(h); ic != 0 {
@@ -1133,4 +1132,114 @@ func winVK(key string, layout uintptr) (uint16, error) {
 		return 0, fmt.Errorf("this keyboard's layout has no key that makes %q by itself", key)
 	}
 	return uint16(res & 0xFF), nil
+}
+
+// winListed are the windows EnumWindows reported to winListCB, top first.
+var (
+	winListMu sync.Mutex
+	winListed []uintptr
+	winListCB = sync.OnceValue(func() uintptr {
+		return windows.NewCallback(func(h, _ uintptr) uintptr {
+			winListed = append(winListed, h)
+			return 1
+		})
+	})
+)
+
+// winNotSwitched are the classes of windows that are part of the desktop
+// itself, not a program's.
+var winNotSwitched = append([]string{"Progman", "WorkerW"}, winTaskbar...)
+
+// winSwitchable reports whether h is a window alt+tab would show: a visible
+// top-level window with a title, owned by nobody, not a tool window, and not
+// cloaked (a Store app suspended, or a window on another virtual desktop).
+func winSwitchable(h uintptr) bool {
+	const (
+		gwOwner     = 4
+		gwlExStyle  = -20
+		toolWindow  = 0x80
+		appWindow   = 0x40000
+		dwmaCloaked = 14
+	)
+	if !windows.IsWindowVisible(windows.HWND(h)) || winTitle(h) == "" || slices.Contains(winNotSwitched, winClass(h)) {
+		return false
+	}
+	if owner, _, _ := pGetWindow.Call(h, gwOwner); owner != 0 {
+		return false
+	}
+	index := int32(gwlExStyle) // negative: passed sign-extended, as Windows reads an int
+	ex, _, _ := pGetWindowLongPtrW.Call(h, uintptr(index))
+	if ex&toolWindow != 0 && ex&appWindow == 0 {
+		return false
+	}
+	var cloaked uint32
+	if windows.DwmGetWindowAttribute(windows.HWND(h), dwmaCloaked, unsafe.Pointer(&cloaked), 4) == nil && cloaked != 0 {
+		return false
+	}
+	return true
+}
+
+func (win) Windows(context.Context) ([]Window, error) {
+	return onScreen(func() ([]Window, error) {
+		if wall := winWall(); wall != "" {
+			return nil, fmt.Errorf("%w to see the windows. %s", ErrNoAccess, wall)
+		}
+		winListMu.Lock()
+		winListed = winListed[:0]
+		err := windows.EnumWindows(winListCB(), nil)
+		hs := slices.Clone(winListed)
+		winListMu.Unlock()
+		if err != nil {
+			return nil, err
+		}
+		var out []Window
+		for _, h := range hs {
+			if !winSwitchable(h) {
+				continue
+			}
+			var r windows.Rect
+			pGetWindowRect.Call(h, uintptr(unsafe.Pointer(&r)))
+			ic, _, _ := pIsIconic.Call(h)
+			out = append(out, Window{Target: winTarget(h, OnWindow), Minimized: ic != 0,
+				Area: Rect{X: float64(r.Left), Y: float64(r.Top), W: float64(r.Right - r.Left), H: float64(r.Bottom - r.Top)}})
+		}
+		return out, nil
+	})
+}
+
+func (win) Raise(_ context.Context, w Window) error {
+	_, err := onScreen(func() (struct{}, error) {
+		if wall := winWall(); wall != "" {
+			return struct{}{}, fmt.Errorf("%w to bring a window forward. %s", ErrNoAccess, wall)
+		}
+		h, ok := winHandle(w.Target)
+		if !ok || !windows.IsWindow(windows.HWND(h)) {
+			return struct{}{}, fmt.Errorf("%w: %s has closed that window", ErrMoved, w.Name)
+		}
+		winForward(w.Target)
+		for range 20 {
+			if uintptr(windows.GetForegroundWindow()) == h {
+				time.Sleep(winForwardSettle)
+				return struct{}{}, nil
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		return struct{}{}, fmt.Errorf("%w: Windows did not let %s come to the front, and %s has the keyboard", ErrMoved, w.Name, cmpOr(winKeyboard().Name, "nothing"))
+	})
+	return err
+}
+
+func (win) Gone(_ context.Context, t Target) bool {
+	h, ok := winHandle(t)
+	return ok && (!windows.IsWindow(windows.HWND(h)) || !windows.IsWindowVisible(windows.HWND(h)))
+}
+
+// winHandle is the window a Target's ID names.
+func winHandle(t Target) (uintptr, bool) {
+	id, ok := strings.CutPrefix(t.ID, "hwnd:")
+	if !ok {
+		return 0, false
+	}
+	v, err := strconv.ParseUint(id, 16, 64)
+	return uintptr(v), err == nil && v != 0
 }

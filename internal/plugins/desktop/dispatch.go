@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -24,13 +25,14 @@ const (
 	ToolScroll = "desktop_scroll"
 	ToolType   = "desktop_type"
 	ToolKey    = "desktop_key"
+	ToolFront  = "desktop_front"
 )
 
 // Looks are the tools that hand the model a picture of the screen, which
 // leaves the machine with it. Acts are the ones that send input.
 var (
 	Looks = []string{ToolLook, ToolZoom}
-	Acts  = []string{ToolClick, ToolDrag, ToolScroll, ToolType, ToolKey}
+	Acts  = []string{ToolClick, ToolDrag, ToolScroll, ToolType, ToolKey, ToolFront}
 )
 
 // Policy is what the host decides for the screen tools. Its zero value
@@ -60,7 +62,7 @@ type Policy struct {
 	Own func(title string) bool
 }
 
-// Dispatcher is the screen plugin: the seven tools over one Desk.
+// Dispatcher is the screen plugin: the eight tools over one Desk.
 type Dispatcher struct {
 	desk *Desk
 	pol  Policy
@@ -100,7 +102,7 @@ func schema(props string, required ...string) json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{` + props + `},"required":` + string(req) + `}`)
 }
 
-// Tools lists the seven. All are gated: an unattended surface drops them.
+// Tools lists the eight. All are gated: an unattended surface drops them.
 func (d *Dispatcher) Tools() []model.ToolSpec {
 	seen := []model.InfoFlowLabel{{Sensitivity: model.SensitivitySensitive, Provenance: model.ProvenanceLocalService}}
 	const one = " Returns a new picture of the screen, taken just after the action: choose the next position in that one, with no desktop_look between." +
@@ -135,6 +137,10 @@ func (d *Dispatcher) Tools() []model.ToolSpec {
 			Description: "Type text into the program that has the keyboard: click its field first, with desktop_click. While the keyboard is with the terminal or dashboard the operator answers in, the text goes to the program your last action went to. A newline presses Enter and a tab presses Tab. " +
 				"At most 2000 characters. Never sent to a terminal or a code editor: run a command with os_exec instead." + one,
 			Parameters: schema(`"text":{"type":"string"},`+whyDoc, "text", "why")},
+		{Name: ToolFront, Gated: true, ResultLabels: seen,
+			Description: "Bring a program's window to the front and give it the keyboard, by name: the way to switch to a program, instead of looking for its taskbar icon or clicking its title bar (where a tab's close button may be). " +
+				"program is matched against each window's program and title, such as Notepad, Calculator, or a file name in the title. If none matches, the answer lists the windows there are." + one,
+			Parameters: schema(`"program":{"type":"string","description":"the program, or words from its window's title"},`+whyDoc, "program", "why")},
 		{Name: ToolKey, Gated: true, ResultLabels: seen,
 			Description: "Press one key or key combination, such as enter, escape, " + saveChord + " or ctrl+shift+t, in the program that has the keyboard, or the one your last action went to while the keyboard is with the terminal or dashboard the operator answers in. Never sent to a terminal or a code editor." + one,
 			Parameters:  schema(`"keys":{"type":"string","description":"modifiers and one key joined by +: ctrl, alt, shift, cmd (`+superKey+`), then a letter, a digit, enter, tab, space, escape, backspace, delete, an arrow (up, down, left, right), home, end, pageup, pagedown or f1 to f12"},`+whyDoc, "keys", "why")},
@@ -149,6 +155,7 @@ type args struct {
 	Down, Right             num
 	Button, Hold            string
 	Text, Keys, Why         string
+	Program                 string
 }
 
 type num int
@@ -229,9 +236,9 @@ var errOwn = errors.New("that is Tenant's own dashboard, which the screen tools 
 func (d *Dispatcher) plan(ctx context.Context, tool string, in args) (planned, error) {
 	a := struct {
 		Display, Picture, Count, X, Y, X1, Y1, X2, Y2, Down, Right int
-		Button, Hold, Text, Keys, Why                              string
+		Button, Hold, Text, Keys, Why, Program                     string
 	}{int(in.Display), int(in.Picture), int(in.Count), int(in.X), int(in.Y), int(in.X1), int(in.Y1), int(in.X2), int(in.Y2),
-		int(in.Down), int(in.Right), in.Button, in.Hold, in.Text, in.Keys, in.Why}
+		int(in.Down), int(in.Right), in.Button, in.Hold, in.Text, in.Keys, in.Why, in.Program}
 	said := ""
 	if why := strings.Join(strings.Fields(a.Why), " "); why != "" {
 		said = " (the agent says: " + clip(why, 120) + ")"
@@ -275,6 +282,13 @@ func (d *Dispatcher) plan(ctx context.Context, tool string, in args) (planned, e
 				}
 				sent := did + " sent to " + t.Name + ". "
 				time.Sleep(afterAct)
+				if t.Where != OnDock && d.desk.Gone(ctx, t) {
+					closed := "The window it was sent to"
+					if t.Title != "" {
+						closed += fmt.Sprintf(" (%q)", t.Title)
+					}
+					sent += closed + " has closed since: if that was not meant, the program may need opening again. "
+				}
 				pic, err := d.show(ctx, tool, display, At{}, At{})
 				if err != nil {
 					return sent + "The picture after it could not be taken (" + err.Error() + "): call desktop_look.", nil
@@ -358,6 +372,9 @@ func (d *Dispatcher) plan(ctx context.Context, tool string, in args) (planned, e
 		}
 		return p, err
 
+	case ToolFront:
+		return d.front(ctx, a.Program, said)
+
 	case ToolKey:
 		name, err := CheckChord(a.Keys)
 		if errors.Is(err, ErrBlocked) {
@@ -369,6 +386,78 @@ func (d *Dispatcher) plan(ctx context.Context, tool string, in args) (planned, e
 		return act(nil, keys, "press "+name, func(t Target) error { return d.desk.Press(ctx, t, a.Keys) })
 	}
 	return planned{}, fmt.Errorf("unknown tool %s", tool)
+}
+
+// front plans bringing the window that matches program to the front: the
+// front-most of those whose program or title holds it.
+func (d *Dispatcher) front(ctx context.Context, program, said string) (planned, error) {
+	want := strings.ToLower(strings.Join(strings.Fields(program), " "))
+	if want == "" {
+		return planned{}, errors.New("give program: the program to bring to the front, or words from its window's title")
+	}
+	ws, err := d.desk.Windows(ctx)
+	if err != nil {
+		return planned{}, err
+	}
+	var w *Window
+	for i := range ws {
+		if strings.Contains(strings.ToLower(ws[i].Name+" "+ws[i].Title), want) {
+			w = &ws[i]
+			break
+		}
+	}
+	if w == nil {
+		// Only the programs' names: this answer reaches the model before
+		// anyone is asked, and a window's title can hold a name, an address
+		// or a subject that is not on the screen (a minimized window's).
+		var there []string
+		for _, x := range ws {
+			if !slices.Contains(there, x.Name) {
+				there = append(there, x.Name)
+			}
+		}
+		if len(there) == 0 {
+			return planned{}, fmt.Errorf("no window matches %q, and no program has a window open", program)
+		}
+		return planned{}, fmt.Errorf("no window matches %q. The programs with a window, front first: %s. A program that is not among them is not open", program, strings.Join(there, ", "))
+	}
+	if d.pol.Own != nil && d.pol.Own(w.Title) {
+		return planned{}, errOwn
+	}
+	display := d.desk.DisplayOf(ctx, w.Area)
+	if display == 0 {
+		display = d.desk.Shown()
+	}
+	did := "bring " + w.Target.String() + " to the front"
+	if w.Minimized {
+		did = "restore " + w.Target.String() + " and bring it to the front"
+	}
+	win := *w
+	return planned{
+		run: func() (string, error) {
+			if err := d.desk.Raise(ctx, win); err != nil {
+				return "", err
+			}
+			time.Sleep(afterAct)
+			out := win.Name + quoted(win.Title) + " is in front and has the keyboard. "
+			pic, err := d.show(ctx, ToolFront, display, At{}, At{})
+			if err != nil {
+				return out + "The picture after it could not be taken (" + err.Error() + "): call desktop_look.", nil
+			}
+			return out + "The screen after it: " + pic, nil
+		},
+		detail: did + fmt.Sprintf(", then a picture of display %d to the model", display) + said,
+		what:   "bring " + win.Name + " to the front",
+	}, nil
+}
+
+// quoted is a window's title as the answers give it: ` (window "…")`, or
+// nothing for a window with none.
+func quoted(title string) string {
+	if title == "" {
+		return ""
+	}
+	return fmt.Sprintf(" (window %q)", title)
 }
 
 // show takes the picture (a whole display, or the part between from and to),

@@ -208,6 +208,31 @@ type Driver interface {
 	Send(ctx context.Context, t Target, steps []Step) error
 }
 
+// Window is one program's window a person could switch to.
+type Window struct {
+	Target         // Where is OnWindow; ID names the window
+	Area      Rect // where it is on the screen
+	Minimized bool
+}
+
+// Switcher is what a Driver also does when it can find a program's window
+// and bring it to the front by name: a model that finds a window by its
+// taskbar icon or its title bar gets it wrong (in the fourth Windows trial
+// it clicked the × of Notepad's tab, aiming for the title bar, and spent
+// thirteen minutes looking for the Notepad it had closed). A Driver without
+// it answers ErrUnsupported for desktop_front.
+type Switcher interface {
+	// Windows lists the windows a person could switch to, the front one
+	// first. It touches nothing.
+	Windows(ctx context.Context) ([]Window, error)
+	// Raise brings w to the front, restoring it if it is minimized, and gives
+	// it the keyboard. It returns an error that wraps ErrMoved when the
+	// window is gone or the operating system kept it back.
+	Raise(ctx context.Context, w Window) error
+	// Gone reports whether t's window has closed.
+	Gone(ctx context.Context, t Target) bool
+}
+
 // Desk is one machine's screen, pointer and keyboard, with the rules that
 // hold on every operating system (see the package comment). It is safe for
 // concurrent use.
@@ -496,6 +521,62 @@ func (d *Desk) send(ctx context.Context, t Target, k kind, steps func() ([]Step,
 		d.worked = Target{Name: t.Name, ID: t.ID, PID: t.PID, Where: OnKeyboard}
 	}
 	return err
+}
+
+// errNoSwitch is a Driver with no Switcher: the rest of the screen tools
+// work.
+var errNoSwitch = errors.New("bringing a program forward by name is not built for " + runtime.GOOS +
+	" yet: switch to it with a click on its window, or on its icon in the Dock or taskbar")
+
+// Windows lists the windows a person could switch to, the front one first.
+func (d *Desk) Windows(ctx context.Context) ([]Window, error) {
+	sw, ok := d.drv.(Switcher)
+	if !ok {
+		return nil, errNoSwitch
+	}
+	ws, err := sw.Windows(ctx)
+	return ws, failed(err)
+}
+
+// Raise brings w to the front and makes it the program keys and text go to
+// while the keyboard is with Tenant's own window (see Worked).
+func (d *Desk) Raise(ctx context.Context, w Window) error {
+	sw, ok := d.drv.(Switcher)
+	if !ok {
+		return errNoSwitch
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if err := failed(sw.Raise(ctx, w)); err != nil {
+		return err
+	}
+	if !w.Shell {
+		d.worked = Target{Name: w.Name, ID: w.ID, PID: w.PID, Where: OnKeyboard}
+	}
+	return nil
+}
+
+// Gone reports whether t's window has closed, as far as the Driver can
+// tell: false when it cannot.
+func (d *Desk) Gone(ctx context.Context, t Target) bool {
+	sw, ok := d.drv.(Switcher)
+	return ok && t.ID != "" && sw.Gone(ctx, t)
+}
+
+// DisplayOf is the display that holds the middle of r, from 1, or 0 when
+// none does.
+func (d *Desk) DisplayOf(ctx context.Context, r Rect) int {
+	st, err := d.drv.State(ctx)
+	if err != nil {
+		return 0
+	}
+	x, y := r.X+r.W/2, r.Y+r.H/2
+	for i, s := range st.Displays {
+		if a := s.Area; x >= a.X && x < a.X+a.W && y >= a.Y && y < a.Y+a.H {
+			return i + 1
+		}
+	}
+	return 0
 }
 
 // Worked is the program the last action went to, for keys and text asked

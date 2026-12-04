@@ -477,3 +477,63 @@ func TestLiveTyping(t *testing.T) {
 	}
 	t.Logf("%d characters typed in %v", len([]rune(want))+5, typedIn.Round(time.Millisecond))
 }
+
+// Switching windows on request: TENANT_LIVE_DESKTOP=1 go test -run LiveFront ./internal/plugins/desktop
+// It opens Notepad on a new temporary file, finds it in the windows list,
+// brings the window that was in front before back over it, brings Notepad
+// forward again by its entry, closes it with ctrl+w, and checks it is gone.
+func TestLiveFront(t *testing.T) {
+	if os.Getenv("TENANT_LIVE_DESKTOP") != "1" {
+		t.Skip("set TENANT_LIVE_DESKTOP=1 to open Notepad and switch windows")
+	}
+	drv := Native().(Switcher)
+	before, err := drv.Windows(ctx)
+	if err != nil || len(before) == 0 {
+		t.Fatalf("the windows: %v, %v", before, err)
+	}
+	f := filepath.Join(t.TempDir(), "switching.txt")
+	if err := os.WriteFile(f, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := exec.Command("notepad.exe", f).Start(); err != nil {
+		t.Fatal(err)
+	}
+	var np Window
+	for range 100 {
+		ws, _ := drv.Windows(ctx)
+		if i := slices.IndexFunc(ws, func(w Window) bool { return strings.Contains(w.Title, "switching") }); i >= 0 {
+			np = ws[i]
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if np.ID == "" {
+		t.Fatal("Notepad's window is not in the windows list")
+	}
+	t.Logf("Notepad: %s at %+v; %d windows before it opened, the front one %s", np.Target, np.Area, len(before), before[0].Target)
+	time.Sleep(500 * time.Millisecond)
+	if err := drv.Raise(ctx, before[0]); err != nil {
+		t.Fatalf("bringing %s back: %v", before[0].Target, err)
+	}
+	start := time.Now()
+	if err := drv.Raise(ctx, np); err != nil {
+		t.Fatalf("bringing Notepad forward: %v", err)
+	}
+	if k := winKeyboard(); k.ID != np.ID {
+		t.Fatalf("after Raise, %s has the keyboard", k)
+	}
+	t.Logf("Notepad came to the front in %v", time.Since(start).Round(time.Millisecond))
+	if drv.Gone(ctx, np.Target) {
+		t.Fatal("an open window is reported gone")
+	}
+	if err := Native().Send(ctx, Target{Name: np.Name, ID: np.ID, PID: np.PID, Where: OnKeyboard}, press(Ctrl, "w")); err != nil {
+		t.Fatal(err)
+	}
+	for range 40 {
+		if drv.Gone(ctx, np.Target) {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Error("after ctrl+w closed its only tab, Notepad's window is not reported gone")
+}

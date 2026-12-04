@@ -152,7 +152,7 @@ func buildChildMux(ctx context.Context, dir string, confirm confirmFunc, current
 		}))
 		// Listed only while the switch is on (desktopWatch keeps that up as
 		// it changes): a master that asks what the machine serves is not
-		// shown seven tools that would refuse.
+		// shown eight tools that would refuse.
 		if cur, err := current(); err != nil || !cur.Desktop {
 			_, _, _ = mux.SetEnabled("desktop", false)
 		}

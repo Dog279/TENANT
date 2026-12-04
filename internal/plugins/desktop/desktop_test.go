@@ -25,7 +25,22 @@ type fake struct {
 	aimed   []*Point // what was asked
 	sendErr error    // what Send answers instead of sending
 	capErr  error    // what Capture answers instead of a picture
+
+	wins     []Window        // what Windows answers, front first
+	raised   []Window        // what was brought to the front
+	raiseErr error           // what Raise answers instead
+	gone     map[string]bool // the IDs of windows that have closed
 }
+
+func (f *fake) Windows(context.Context) ([]Window, error) { return f.wins, nil }
+func (f *fake) Raise(_ context.Context, w Window) error {
+	if f.raiseErr != nil {
+		return f.raiseErr
+	}
+	f.raised = append(f.raised, w)
+	return nil
+}
+func (f *fake) Gone(_ context.Context, t Target) bool { return f.gone[t.ID] }
 
 func (f *fake) State(context.Context) (State, error) { return f.st, nil }
 func (f *fake) Capture(_ context.Context, r Rect) ([]byte, error) {
@@ -60,7 +75,9 @@ var notes = Target{Name: "Notes", Title: "Shopping", Where: OnWindow, PID: 77, I
 
 // one is a machine with one display of w by h units whose pictures are pw by ph.
 func one(w, h float64, pw, ph int) *fake {
-	return &fake{st: State{Screen: true, Input: true, Front: "Notes", Displays: []Display{{Main: true, Area: Rect{W: w, H: h}}}}, pw: pw, ph: ph, aim: notes}
+	calc := Target{Name: "Calculator", Title: "Calculator", Where: OnWindow, PID: 78, ID: "calc"}
+	return &fake{st: State{Screen: true, Input: true, Front: "Notes", Displays: []Display{{Main: true, Area: Rect{W: w, H: h}}}}, pw: pw, ph: ph, aim: notes,
+		wins: []Window{{Target: notes, Area: Rect{X: 10, Y: 10, W: 50, H: 50}}, {Target: calc, Area: Rect{X: 20, Y: 20, W: 30, H: 40}}}}
 }
 
 var ctx = context.Background()

@@ -141,7 +141,8 @@ func TestScreenPluginTurnsOnLive(t *testing.T) {
 	if !mux.HasPlugin("desktop") || count() != 0 {
 		t.Fatalf("at launch: registered %v, with %d tools in front of the model, want registered and none", mux.HasPlugin("desktop"), count())
 	}
-	if n, scope, err := mux.SetEnabled("desktop", true); err != nil || n != 7 || scope != "plugin" || count() != 7 {
+	all := len(desktop.Looks) + len(desktop.Acts)
+	if n, scope, err := mux.SetEnabled("desktop", true); err != nil || n != all || scope != "plugin" || count() != all {
 		t.Fatalf("switching it on changed %d tools (%s, %v), %d in front of the model", n, scope, err, count())
 	}
 	out, isErr, err := mux.Dispatch(ctx, model.ToolCall{Name: "desktop_look", Arguments: []byte(`{}`)})
@@ -212,7 +213,7 @@ func TestComputerUseSwitch(t *testing.T) {
 	if err := ctl.Set(true, "a test"); err != nil {
 		t.Fatal(err)
 	}
-	if !ctl.Enabled() || offered() != 7 || !lc.Desktop || !saved() {
+	if !ctl.Enabled() || offered() != len(desktop.Looks)+len(desktop.Acts) || !lc.Desktop || !saved() {
 		t.Fatalf("switched on: enabled %v, %d tools offered, in memory %v, saved %v", ctl.Enabled(), offered(), lc.Desktop, saved())
 	}
 	// On, a look reaches the operator, who here says no: nothing touches the screen.
@@ -279,7 +280,7 @@ func TestAFleetMachinesScreenIsBehindItsOwnSwitch(t *testing.T) {
 	}
 	on = true // as the switch leaves child.json; the running child lists the tools when it sees it (desktopWatch)
 	out, isErr, _ = mux.Dispatch(ctx, look)
-	if !isErr || !strings.Contains(out, "wasn't approved") || len(asked) != 1 || asked[0] != desktop.ToolLook || listed() != 7 {
+	if !isErr || !strings.Contains(out, "wasn't approved") || len(asked) != 1 || asked[0] != desktop.ToolLook || listed() != len(desktop.Looks)+len(desktop.Acts) {
 		t.Fatalf("with the switch on a look answered %q and asked %v with %d tools listed, want the master asked once", out, asked, listed())
 	}
 }

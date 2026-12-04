@@ -61,6 +61,7 @@ var everyTool = []struct{ tool, args string }{
 	{ToolScroll, `{"picture":P,"x":5,"y":5,"down":3,"why":"read on"}`},
 	{ToolType, `{"text":"hello","why":"fill in the name"}`},
 	{ToolKey, `{"keys":"cmd+s","why":"save"}`},
+	{ToolFront, `{"program":"calculator","why":"switch to it"}`},
 }
 
 func TestEveryToolAsksTheOperatorEveryTime(t *testing.T) {
@@ -76,8 +77,8 @@ func TestEveryToolAsksTheOperatorEveryTime(t *testing.T) {
 			t.Fatalf("%s: the operator was asked %q", c.tool, op.asked)
 		}
 	}
-	if len(drv.asked) != 7 || len(drv.sent) != 5 {
-		t.Fatalf("an approved run took %d pictures and sent %d gestures, want 7 (a look, a zoom, one after each action) and 5", len(drv.asked), len(drv.sent))
+	if len(drv.asked) != 8 || len(drv.sent) != 5 || len(drv.raised) != 1 {
+		t.Fatalf("an approved run took %d pictures, sent %d gestures and raised %d windows, want 8 (a look, a zoom, one after each action), 5 and 1", len(drv.asked), len(drv.sent), len(drv.raised))
 	}
 
 	// The same operator now says no: asked each time, and nothing reaches the screen.
@@ -91,8 +92,8 @@ func TestEveryToolAsksTheOperatorEveryTime(t *testing.T) {
 			t.Errorf("%s did not ask", c.tool)
 		}
 	}
-	if len(drv.asked) != 7 || len(drv.sent) != 5 {
-		t.Errorf("a refused action reached the screen: %d pictures, %d gestures", len(drv.asked), len(drv.sent))
+	if len(drv.asked) != 8 || len(drv.sent) != 5 || len(drv.raised) != 1 {
+		t.Errorf("a refused action reached the screen: %d pictures, %d gestures, %d raised", len(drv.asked), len(drv.sent), len(drv.raised))
 	}
 }
 
@@ -138,6 +139,8 @@ func TestAMistakeIsNotPutToTheOperator(t *testing.T) {
 		{ToolScroll, `{"picture":2,"x":5,"y":5,"why":"w"}`, "down or right"},
 		{ToolType, `{"text":"","why":"w"}`, "empty"},
 		{ToolKey, `{"keys":"cmd+banana","why":"w"}`, "not a key"},
+		{ToolFront, `{"program":"Excel","why":"w"}`, `programs with a window, front first: Notes, Calculator.`},
+		{ToolFront, `{"program":" ","why":"w"}`, "give program"},
 		{ToolClick, `{"picture":"two"}`, "could not be read"},
 		{"desktop_fly", `{}`, "unknown tool"},
 	} {
@@ -255,6 +258,9 @@ func TestSomeProgramsAreNotWorked(t *testing.T) {
 	asked := len(op.asked)
 	drv.aim = Target{Name: "Google Chrome", Title: "tenant · Approvals - Google Chrome", Where: OnWindow, PID: 9}
 	for _, c := range everyTool[2:] {
+		if c.tool == ToolFront { // it finds its window by name, not under a position: TestFrontBringsAProgramForwardByName
+			continue
+		}
 		if out, isErr := use(t, d, c.tool, c.args); !isErr || !strings.Contains(out, "own dashboard") {
 			t.Errorf("%s on Tenant's dashboard answered %q", c.tool, out)
 		}
@@ -344,8 +350,8 @@ func TestNothingIsSentWhileAnotherRequestWaits(t *testing.T) {
 			t.Errorf("%s with another request open answered %q", c.tool, out)
 		}
 	}
-	if len(drv.sent) != 0 {
-		t.Fatalf("%d gestures were sent with another request open", len(drv.sent))
+	if len(drv.sent)+len(drv.raised) != 0 {
+		t.Fatalf("%d gestures were sent and %d windows raised with another request open", len(drv.sent), len(drv.raised))
 	}
 	waiting = 0
 	if out, isErr := use(t, d, ToolClick, everyTool[2].args); isErr {
@@ -437,5 +443,66 @@ func TestAnActionReturnsThePictureAfterIt(t *testing.T) {
 	out, isErr = use(t, d, ToolKey, `{"keys":"enter","why":"w"}`)
 	if isErr || len(drv.sent) != sent+1 || !strings.Contains(out, "press enter sent to Notes") || !strings.Contains(out, "call desktop_look") {
 		t.Errorf("with no picture after it, a key answered %q (error %v)", out, isErr)
+	}
+}
+
+// desktop_front finds a window by its program or its title, front-most
+// first, asks, brings it forward and hands back the picture after it. A name
+// that matches nothing is answered with the windows there are, and nobody is
+// asked.
+func TestFrontBringsAProgramForwardByName(t *testing.T) {
+	d, drv, op := plugin()
+	drv.wins = append(drv.wins, Window{Target: Target{Name: "Notes", Title: "Old list", Where: OnWindow, PID: 77, ID: "notes2"}, Minimized: true})
+	out, isErr := use(t, d, ToolFront, `{"program":"Calculator","why":"do the sum"}`)
+	if isErr || !strings.Contains(out, `Calculator (window "Calculator") is in front`) || !strings.Contains(out, "The screen after it: Picture 1") {
+		t.Fatalf("bringing Calculator forward answered %q", out)
+	}
+	if want := `desktop_front: bring Calculator (window "Calculator") to the front, then a picture of display 1 to the model (the agent says: do the sum)`; op.asked[0] != want {
+		t.Errorf("the card reads\n  %s\nwant\n  %s", op.asked[0], want)
+	}
+	if w, ok := d.desk.Worked(); !ok || w.Name != "Calculator" || w.Where != OnKeyboard {
+		t.Errorf("after it, keys go to %+v", w)
+	}
+	use(t, d, ToolFront, `{"program":"shopping","why":"w"}`)
+	use(t, d, ToolFront, `{"program":"old LIST","why":"w"}`)
+	if got := []string{drv.raised[1].ID, drv.raised[2].ID}; got[0] != notes.ID || got[1] != "notes2" {
+		t.Errorf("by title, raised %v", got)
+	}
+	if !strings.Contains(op.asked[2], `restore Notes (window "Old list") and bring it to the front`) {
+		t.Errorf("a minimized window's card reads %q", op.asked[2])
+	}
+
+	asked := len(op.asked)
+	drv.wins = append(drv.wins, Window{Target: Target{Name: "Google Chrome", Title: "tenant · Approvals", Where: OnWindow, PID: 9, ID: "dash"}})
+	if out, isErr := use(t, d, ToolFront, `{"program":"approvals","why":"w"}`); !isErr || !strings.Contains(out, "own dashboard") {
+		t.Errorf("Tenant's own dashboard answered %q", out)
+	}
+	drv.raiseErr = fmt.Errorf("%w: Notes has closed that window", ErrMoved)
+	if out, isErr := use(t, d, ToolFront, `{"program":"notes","why":"w"}`); !isErr || !strings.Contains(out, "closed that window") {
+		t.Errorf("a window that closed in between answered %q", out)
+	}
+	if len(op.asked) != asked+1 {
+		t.Errorf("asked %d times, want once: for the window that closed, not for the dashboard", len(op.asked)-asked)
+	}
+
+	plain := NewDispatcher(New(struct{ Driver }{drv}), Policy{On: on, Confirm: op.confirm, Present: here})
+	if out, isErr := use(t, plain, ToolFront, `{"program":"notes","why":"w"}`); !isErr || !strings.Contains(out, "not built for") {
+		t.Errorf("a Driver that cannot switch answered %q", out)
+	}
+}
+
+// An action whose window has closed after it says so: a model that closed a
+// window by mistake would otherwise look for it.
+func TestAnActionSaysWhenItsWindowClosed(t *testing.T) {
+	d, drv, _ := plugin()
+	use(t, d, ToolLook, `{}`)
+	drv.gone = map[string]bool{notes.ID: true}
+	out, isErr := use(t, d, ToolClick, `{"picture":P,"x":5,"y":5,"why":"w"}`)
+	if isErr || !strings.Contains(out, `The window it was sent to ("Shopping") has closed since`) {
+		t.Errorf("a click after which its window closed answered %q", out)
+	}
+	drv.gone = nil
+	if out, _ := use(t, d, ToolClick, `{"picture":P,"x":5,"y":5,"why":"w"}`); strings.Contains(out, "closed") {
+		t.Errorf("a click whose window is still there answered %q", out)
 	}
 }

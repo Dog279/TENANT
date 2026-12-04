@@ -11,13 +11,16 @@ Releases page.
   end, as long as the model took to answer. Each message is now counted once.
 
 - **The agent can see and work this computer's screen (macOS and Windows).** A new plugin, `desktop`, for
-  the programs that have no other tool, behind its own switch for computer use. Seven tools: `desktop_look` takes a
+  the programs that have no other tool, behind its own switch for computer use. Eight tools: `desktop_look` takes a
   picture of a display and gives it to the model, `desktop_zoom` takes a closer one of part of
-  it, and `desktop_click`, `desktop_drag`, `desktop_scroll`, `desktop_type` and `desktop_key`
+  it, `desktop_click`, `desktop_drag`, `desktop_scroll`, `desktop_type` and `desktop_key`
   work the pointer and the keyboard at positions in the newest picture. Each action returns a
   new picture of the screen taken just after it, so the model needs no look of its own between
   actions (in the third Windows trial, 97 of 200 steps were looks); the card says so, since
-  approving the action sends that picture to the model.
+  approving the action sends that picture to the model. The answer also says if the window
+  the action went to has closed. `desktop_front` brings a program's window to the front by name (Windows so far): in
+  the fourth Windows trial the model, aiming for Notepad's title bar, clicked its tab's close
+  button, then spent thirteen minutes looking for it.
   - **The switch.** Computer use is off until the operator turns it on: `/desktop enable` in the
     terminal app, or Computer use on the dashboard's Approvals & safety page (after a
     confirmation, and only from a signed-in browser on that computer). It is saved as `desktop`
