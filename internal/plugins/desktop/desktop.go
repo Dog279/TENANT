@@ -142,8 +142,12 @@ type Target struct {
 	// Shell: what is typed into this program runs as a command (a terminal,
 	// a script editor, a code editor, or the terminal Tenant itself runs in).
 	Shell bool
-	PID   int    // how the Driver knows the program again
-	ID    string // how the Driver asks for it to come to the front
+	// Tenant: this is the terminal Tenant itself runs in (one of its own
+	// processes started from it), where the operator answers it. It is
+	// also Shell.
+	Tenant bool
+	PID    int    // how the Driver knows the program again
+	ID     string // how the Driver asks for it to come to the front
 }
 
 // String is how a Target reads on the operator's card.

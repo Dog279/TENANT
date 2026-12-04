@@ -20,7 +20,9 @@ Releases page.
   approving the action sends that picture to the model. The answer also says if the window
   the action went to has closed. `desktop_front` brings a program's window to the front by name (Windows so far): in
   the fourth Windows trial the model, aiming for Notepad's title bar, clicked its tab's close
-  button, then spent thirteen minutes looking for it.
+  button, then spent thirteen minutes looking for it. Keys and text go to the program the last
+  action went to only while the keyboard is with Tenant's own terminal or dashboard; another
+  terminal or a code editor with it is refused (text meant for VS Code had gone into Notepad).
   - **The switch.** Computer use is off until the operator turns it on: `/desktop enable` in the
     terminal app, or Computer use on the dashboard's Approvals & safety page (after a
     confirmation, and only from a signed-in browser on that computer). It is saved as `desktop`

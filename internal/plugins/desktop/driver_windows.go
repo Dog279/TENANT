@@ -409,7 +409,8 @@ func winTarget(root uintptr, where string) Target {
 		prog.name = title // a suspended Store app has no window inside the frame to find it by
 	}
 	return Target{Name: prog.name, Title: title, Where: where, PID: pid,
-		ID: "hwnd:" + strconv.FormatUint(uint64(root), 16), Shell: winShell(prog.exe, class, pid)}
+		ID: "hwnd:" + strconv.FormatUint(uint64(root), 16), Shell: winShell(prog.exe, class, pid),
+		Tenant: pid > 0 && slices.Contains(winAncestors(), pid)}
 }
 
 type winProg struct{ name, exe string }

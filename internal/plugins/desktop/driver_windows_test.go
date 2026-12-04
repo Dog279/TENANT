@@ -367,8 +367,8 @@ func TestLiveDesk(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("the keyboard: %s (terminal or editor: %v)", here, here.Shell)
-	if !here.Shell {
-		t.Errorf("the program this test runs in is not treated as a terminal: %+v", here)
+	if !here.Shell || !here.Tenant {
+		t.Errorf("the program this test runs in is not treated as a terminal, and as the one this process runs in: %+v", here)
 	}
 	x, y, _ := main.Screen(main.W/2, main.H/2)
 	under, err := drv.Aim(ctx, &Point{x, y})

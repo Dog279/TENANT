@@ -254,11 +254,14 @@ func (d *Dispatcher) plan(ctx context.Context, tool string, in args) (planned, e
 		}
 		own := d.pol.Own != nil && d.pol.Own(t.Title)
 		// The keyboard is with the window Tenant was last answered in, its
-		// terminal or its dashboard: keys and text go to the program the
+		// own terminal or its dashboard: keys and text go to the program the
 		// last action went to, which the card names and the driver brings
-		// back to the front before it sends anything.
+		// back to the front before it sends anything. Any other terminal or
+		// code editor with the keyboard keeps it, and is refused: in the
+		// third and fifth Windows trials, text meant for VS Code was typed
+		// into Notepad instead.
 		back := ""
-		if w, ok := d.desk.Worked(); ok && at == nil && (t.Shell || own) {
+		if w, ok := d.desk.Worked(); ok && at == nil && (t.Tenant || own) {
 			t, own, back = w, false, ", where the last action went"
 		}
 		if err := t.allows(k); err != nil {

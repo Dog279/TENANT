@@ -291,7 +291,7 @@ func TestSomeProgramsAreNotWorked(t *testing.T) {
 func TestKeysFollowTheLastActionWhileTenantsOwnWindowHasTheKeyboard(t *testing.T) {
 	d, drv, op := plugin()
 	use(t, d, ToolLook, `{}`)
-	term := Target{Name: "Terminal", Title: "zsh", Where: OnWindow, PID: 5, Shell: true}
+	term := Target{Name: "Terminal", Title: "zsh", Where: OnWindow, PID: 5, Shell: true, Tenant: true}
 	dash := Target{Name: "Google Chrome", Title: "tenant · Approvals", Where: OnWindow, PID: 9}
 	typeIt := func() (string, bool) { return use(t, d, ToolType, `{"text":"milk","why":"add it"}`) }
 
@@ -324,11 +324,18 @@ func TestKeysFollowTheLastActionWhileTenantsOwnWindowHasTheKeyboard(t *testing.T
 	if out, isErr := typeIt(); isErr || drv.sentTo[len(drv.sentTo)-1].PID != notes.PID {
 		t.Errorf("after a click in the terminal, text answered %q and went to %+v", out, drv.sentTo[len(drv.sentTo)-1])
 	}
+	// Another terminal or a code editor with the keyboard keeps it: what is
+	// typed is refused there, not sent to the program the last action went to.
+	drv.aim = Target{Name: "Visual Studio Code", Title: "Welcome", Where: OnWindow, PID: 6, Shell: true}
+	sent := len(drv.sent)
+	if out, isErr := typeIt(); !isErr || !strings.Contains(out, "Visual Studio Code") || len(drv.sent) != sent {
+		t.Errorf("with a code editor in front, text answered %q and %d gestures were sent", out, len(drv.sent)-sent)
+	}
 	// An action on it that fails forgets it: it may be gone.
 	drv.aim, drv.sendErr = notes, ErrMoved
 	use(t, d, ToolClick, `{"picture":P,"x":5,"y":5,"why":"w"}`)
 	drv.aim, drv.sendErr = term, nil
-	sent := len(drv.sent)
+	sent = len(drv.sent)
 	if out, isErr := typeIt(); !isErr || !strings.Contains(out, "Terminal") || len(drv.sent) != sent {
 		t.Errorf("after an action on Notes failed, text answered %q", out)
 	}

@@ -234,7 +234,8 @@ func (mac) Aim(ctx context.Context, p *Point) (Target, error) {
 	if err := osa(ctx, req, &r); err != nil {
 		return Target{}, err
 	}
-	return Target{Name: r.Name, Title: r.Title, Where: r.Where, PID: r.PID, ID: r.ID, Shell: macShell(r.ID, r.PID)}, nil
+	return Target{Name: r.Name, Title: r.Title, Where: r.Where, PID: r.PID, ID: r.ID, Shell: macShell(r.ID, r.PID),
+		Tenant: r.PID > 1 && slices.Contains(macAncestors(), r.PID)}, nil
 }
 
 // Send tries once, and when something else is in the target's place asks
