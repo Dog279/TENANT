@@ -597,6 +597,54 @@ func assignment(label string) string {
 	return r.Replace(label)
 }
 
+// ServiceAccountGrant is one vault a new service account may use, and
+// whether it may also create and change items there.
+type ServiceAccountGrant struct {
+	Vault string
+	Write bool
+}
+
+// CreateServiceAccount asks 1Password, through the desktop app, for a new
+// service account with these grants, and returns its token. It is how one
+// approval in the app becomes a sign-in that needs no person afterwards: the
+// app's own approval lasts ten idle minutes, a service account until it is
+// revoked. 1Password shows the token once; the caller must keep it. The
+// token is never quoted in an error.
+func (c *CLI) CreateServiceAccount(ctx context.Context, name string, grants []ServiceAccountGrant) (string, error) {
+	if !c.desktop {
+		return "", errors.New("a service account is created through the 1Password app: desktop sign-in only")
+	}
+	if strings.TrimSpace(name) == "" {
+		return "", errors.New("a service account needs a name")
+	}
+	if len(grants) == 0 {
+		return "", errors.New("a service account needs at least one vault")
+	}
+	args := []string{"service-account", "create", name, "--raw"}
+	for _, g := range grants {
+		v := strings.TrimSpace(g.Vault)
+		// op's syntax is <vault>:<permission>,<permission>; a colon or comma
+		// in the name would be read as part of the permissions.
+		if v == "" || strings.ContainsAny(v, ":,") {
+			return "", fmt.Errorf("vault %q: name it by its id, a name with a colon or comma cannot be granted", g.Vault)
+		}
+		perm := "read_items"
+		if g.Write {
+			perm += ",write_items"
+		}
+		args = append(args, "--vault", v+":"+perm)
+	}
+	out, err := c.call(ctx, "", args...)
+	if err != nil {
+		return "", err
+	}
+	token := strings.TrimSpace(string(out))
+	if !strings.HasPrefix(token, "ops_") || strings.ContainsAny(token, " \r\n\t") {
+		return "", errors.New("op service-account create: the answer is not a service account token")
+	}
+	return token, nil
+}
+
 func (c *CLI) Archive(ctx context.Context, vault, item string) error {
 	_, err := c.call(ctx, "", "item", "delete", item, "--vault", vault, "--archive")
 	return err

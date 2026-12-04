@@ -19,10 +19,11 @@ import (
 
 // onepasswordPlugin declares 1Password: the agent lists vaults and items,
 // reads one secret at a time through an op:// reference, and keeps new
-// credentials. It signs in one of three ways (the auth setting): a service
-// account token through the op command-line tool, a self-hosted Connect
-// server's REST API, or the 1Password desktop app on this machine, which asks
-// the person there. A token is a stored secret or an environment variable;
+// credentials. It signs in one of four ways (the auth setting): a service
+// account token through the op command-line tool, pasted or created once
+// through the 1Password app (desktop_setup), a self-hosted Connect server's
+// REST API, or the 1Password desktop app on this machine, which asks the
+// person there each time. A token is a stored secret or an environment variable;
 // there is deliberately no token flag (shell history, the task XML).
 func onepasswordPlugin() *pluginDescriptor {
 	return &pluginDescriptor{
@@ -68,13 +69,17 @@ const (
 	opAuthService = "service_account" // a service account token through op (the default)
 	opAuthConnect = "connect"         // a self-hosted Connect server's REST API
 	opAuthDesktop = "desktop"         // the 1Password app on this machine asks the person there
+	// opAuthSetup: the person approves the 1Password app's prompt once, while
+	// configuring, and Tenant creates a service account with it; from then on
+	// the plugin signs in with that account's token and asks nobody.
+	opAuthSetup = "desktop_setup"
 )
 
 // onepasswordAuth is the sign-in mode a settings map names. Blank is a
 // service account: what every install from before the setting has.
 func onepasswordAuth(settings map[string]string) string {
 	switch a := strings.ToLower(strings.TrimSpace(settings["auth"])); a {
-	case opAuthConnect, opAuthDesktop:
+	case opAuthConnect, opAuthDesktop, opAuthSetup:
 		return a
 	}
 	return opAuthService
@@ -181,11 +186,16 @@ func onepasswordBackendFrom(creds *credentials, settings map[string]string) (one
 		}
 		return cli, nil
 	}
+	// A service account, whether its token was pasted or created through the
+	// desktop app (opAuthSetup): the same token, the same sign-in.
 	token := strings.TrimSpace(os.Getenv("OP_SERVICE_ACCOUNT_TOKEN"))
 	if token == "" {
 		token = strings.TrimSpace(creds.Get(skillSecretID("onepassword", "token")))
 	}
 	if token == "" {
+		if onepasswordAuth(settings) == opAuthSetup {
+			return nil, fmt.Errorf("%w yet - the service account has not been created; run `/configure onepassword` at this machine and approve the 1Password app's prompt", errNotConfigured)
+		}
 		return nil, fmt.Errorf("%w yet - no service account token; run `/configure onepassword`", errNotConfigured)
 	}
 	cli, err := onepassword.NewCLI(settings["op_path"], token)
@@ -365,7 +375,11 @@ func checkOnePassword(ctx context.Context, e *doctorEnv) checkResult {
 		}
 		return checkResult{Status: statusOK, Detail: onepasswordIdentity(be, id) + limited}
 	case errors.Is(err, onepassword.ErrAuth):
-		return checkResult{Status: statusFail, Detail: err.Error(), Fix: "store a current token with `/configure onepassword`"}
+		fix := "store a current token with `/configure onepassword`"
+		if onepasswordAuth(sk.Settings) == opAuthSetup {
+			fix = "run `/configure onepassword` at this machine and approve the 1Password app's prompt: it creates a new service account"
+		}
+		return checkResult{Status: statusFail, Detail: err.Error(), Fix: fix}
 	default:
 		return checkResult{Status: statusWarn, Detail: "1Password not reachable: " + err.Error()}
 	}
