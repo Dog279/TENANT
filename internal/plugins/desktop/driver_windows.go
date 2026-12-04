@@ -81,6 +81,8 @@ var (
 	pAttachThreadInput            = user32.NewProc("AttachThreadInput")
 	pMapVirtualKeyW               = user32.NewProc("MapVirtualKeyW")
 	pVkKeyScanExW                 = user32.NewProc("VkKeyScanExW")
+	pToUnicodeEx                  = user32.NewProc("ToUnicodeEx")
+	pGetKeyState                  = user32.NewProc("GetKeyState")
 	pOpenInputDesktop             = user32.NewProc("OpenInputDesktop")
 	pCloseDesktop                 = user32.NewProc("CloseDesktop")
 	pGetUserObjectInformationW    = user32.NewProc("GetUserObjectInformationW")
@@ -133,6 +135,9 @@ const (
 	vkCtrl  = 0xA2
 	vkAlt   = 0xA4
 	vkWin   = 0x5B
+
+	vkShiftAny = 0x10 // either Shift, as a keyboard state reads it
+	vkCapital  = 0x14 // Caps Lock
 )
 
 // onScreen runs f on a locked thread that is per-monitor DPI aware, and
@@ -611,6 +616,10 @@ type winPoster func(in []winInput) error
 // steps in order, checking each later key again (a key can itself change
 // which program has the keyboard). Whatever it leaves pressed when it stops
 // early, it releases.
+// winForwardSettle is the rest after a window is brought forward, before
+// anything is sent to it.
+const winForwardSettle = 150 * time.Millisecond
+
 func winSend(t Target, steps []Step, io winIO) error {
 	if wall := winWall(); wall != "" {
 		return fmt.Errorf("%w to click and type. %s", ErrNoAccess, wall)
@@ -629,6 +638,11 @@ func winSend(t Target, steps []Step, io winIO) error {
 				break
 			}
 			time.Sleep(50 * time.Millisecond)
+		}
+		if off == "" {
+			// The window is in front before the place in it that takes keys
+			// has the focus back.
+			time.Sleep(winForwardSettle)
 		}
 	}
 	if off != "" {
@@ -759,18 +773,74 @@ type winStep struct {
 	Step
 	vk     uint16 // KeyDown, KeyUp
 	pieces []string
+	keyed  map[rune]winTyped // Text: the characters this layout has a key for
+}
+
+// winTyped is the key that types a character on this keyboard layout, and
+// whether Shift is held for it.
+type winTyped struct {
+	vk    uint16
+	shift bool
 }
 
 // winTextRunes is how many characters go between two checks of who has the
 // keyboard.
 const winTextRunes = 16
 
-// winCharGap is the rest after each character. Characters sent to Windows in
-// one batch reach a program faster than some read them: Windows 11's Notepad
-// then shows each as the batch's last character, or drops it ("eeeeeeee" for
-// " from Te", found in the first Windows trial). One character per call, a
-// moment apart, is what a fast typist sends.
-var winCharGap = 8 * time.Millisecond
+// A character is typed with the key that makes it on the keyboard layout,
+// as a person types it, and only one the layout has no key for (a symbol, an
+// emoji, a letter of another alphabet) is sent as a Unicode character. A
+// Unicode key does not carry its character in the message the program reads:
+// a program that reads it late, as Windows 11's Notepad does, reads whichever
+// was sent last ("TTTTTTenant", "fffffrom", found in the first Windows trial).
+// A real key carries its own.
+//
+// Each character waits for the one before to be read. Notepad loses keys that
+// come faster than it reads them, and nothing Windows offers says when it has
+// (WaitForInputIdle and a WM_NULL round trip both answer at once). Measured on
+// Notepad over 272 characters: real keys 12 ms apart lost 8, 16 ms lost 2,
+// 20 and 25 ms none; Unicode characters 20 ms apart lost some, 40 ms none.
+// The gaps leave room for a slower machine.
+var (
+	winCharGap    = 30 * time.Millisecond // after a character typed with its key
+	winUnicodeGap = 40 * time.Millisecond // after one sent as Unicode
+)
+
+// winKeyFor is the key, and Shift, that types r on the layout, checked by
+// asking the layout what that key makes, with Caps Lock as it is; ok is false
+// when none does without other modifiers (AltGr is never held: ctrl+alt with
+// a key is a shortcut in some programs).
+func winKeyFor(r rune, layout uintptr, caps bool) (winTyped, bool) {
+	if r > 0xFFFF {
+		return winTyped{}, false
+	}
+	v, _, _ := pVkKeyScanExW.Call(uintptr(r), layout)
+	res := int16(v)
+	if res == -1 || res>>8&^1 != 0 {
+		return winTyped{}, false
+	}
+	vk, shift := uint16(res&0xFF), res>>8&1 != 0
+	// VkKeyScan answers for Caps Lock off: with it on, a letter takes the
+	// other Shift.
+	for _, k := range []winTyped{{vk, shift}, {vk, !shift}} {
+		var state [256]byte
+		if k.shift {
+			state[vkShiftAny] = 0x80
+		}
+		if caps {
+			state[vkCapital] = 0x01
+		}
+		const mapVKToVSC, keepKernelState = 0, 0x4
+		scan, _, _ := pMapVirtualKeyW.Call(uintptr(k.vk), mapVKToVSC)
+		var out [8]uint16
+		n, _, _ := pToUnicodeEx.Call(uintptr(k.vk), scan, uintptr(unsafe.Pointer(&state[0])),
+			uintptr(unsafe.Pointer(&out[0])), uintptr(len(out)), keepKernelState, layout)
+		if int32(n) == 1 && rune(out[0]) == r {
+			return k, true
+		}
+	}
+	return winTyped{}, false
+}
 
 func winEvents(steps []Step) (winPlan, error) {
 	var p winPlan
@@ -796,6 +866,13 @@ func winEvents(steps []Step) (winPlan, error) {
 			for len(r) > 0 {
 				n := min(len(r), winTextRunes)
 				w.pieces, r = append(w.pieces, string(r[:n])), r[n:]
+			}
+			caps := winKeyToggled(vkCapital)
+			w.keyed = map[rune]winTyped{}
+			for _, ch := range s.Text {
+				if k, ok := winKeyFor(ch, layout, caps); ok {
+					w.keyed[ch] = k
+				}
 			}
 			p.keys = true
 		case Pause:
@@ -892,7 +969,25 @@ func (p winPlan) run(t Target, io winIO) error {
 					time.Sleep(5 * time.Millisecond)
 				}
 				for _, ch := range piece {
-					if err = post(winText(string(ch))); err != nil {
+					k, ok := s.keyed[ch]
+					if !ok {
+						if err = setMods(0); err == nil {
+							err = post(winText(string(ch)))
+						}
+						if err != nil {
+							break
+						}
+						time.Sleep(winUnicodeGap)
+						continue
+					}
+					m := Mods(0)
+					if k.shift {
+						m = Shift
+					}
+					if err = setMods(m); err == nil {
+						err = post([]winInput{winKeyEv(k.vk, false), winKeyEv(k.vk, true)})
+					}
+					if err != nil {
 						break
 					}
 					time.Sleep(winCharGap)
@@ -976,7 +1071,7 @@ func winKeyEv(vk uint16, up bool) winInput {
 
 // winText is text as characters, whatever the keyboard layout: each UTF-16
 // unit pressed and released as a Unicode key. run sends one character per
-// call (winCharGap).
+// call (winUnicodeGap).
 func winText(s string) []winInput {
 	var in []winInput
 	for _, u := range utf16.Encode([]rune(s)) {
@@ -1002,6 +1097,12 @@ var winVKs = map[string]uint16{
 var winExtended = []uint16{0x2E, 0x26, 0x28, 0x25, 0x27, 0x24, 0x23, 0x21, 0x22, vkWin}
 
 // winLayout is the keyboard layout of the program in front.
+// winKeyToggled reports whether a lock key such as Caps Lock is on.
+func winKeyToggled(vk uint16) bool {
+	s, _, _ := pGetKeyState.Call(uintptr(vk))
+	return s&1 != 0
+}
+
 func winLayout() uintptr {
 	tid, _ := windows.GetWindowThreadProcessId(windows.GetForegroundWindow(), nil)
 	return uintptr(windows.GetKeyboardLayout(tid))

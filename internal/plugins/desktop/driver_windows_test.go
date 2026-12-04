@@ -9,6 +9,7 @@ import (
 	"image"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -148,34 +149,35 @@ func TestAChordHoldsItsModifiersAndLetsGo(t *testing.T) {
 	}
 }
 
-// Text goes as characters, whatever the layout: an emoji as its two UTF-16
-// halves, a newline as the Enter key.
+// Text is typed with the keys that make it on the layout, Shift held for a
+// capital, and what the layout has no key for goes as Unicode characters: an
+// emoji as its two UTF-16 halves. A newline is the Enter key.
 func TestTextIsTypedAsCharacters(t *testing.T) {
+	layout := winLayout()
+	if _, ok := winKeyFor('a', layout, false); !ok {
+		t.Skip("this keyboard's layout has no key for a Latin a")
+	}
+	if winKeyToggled(vkCapital) {
+		t.Skip("Caps Lock is on: a capital is typed without Shift")
+	}
 	var r rec
-	if err := runPlan(t, typed("é😀\nz"), &r); err != nil {
+	if err := runPlan(t, typed("Te✓😀\nz"), &r); err != nil {
 		t.Fatal(err)
 	}
-	var units []uint16
-	enter := 0
-	for _, in := range r.in {
-		k := in.key()
-		switch {
-		case k.flags&keyUnicode != 0 && k.flags&keyUp == 0:
-			units = append(units, k.scan)
-		case k.vk == 0x0D && k.flags&keyUp == 0:
-			enter++
-		}
+	u := func(s string, unit uint16) string { return s + string(rune(unit)) }
+	want := []string{"+A0", "+54", "-54", "-A0", "+45", "-45",
+		u("+", '✓'), u("-", '✓'), u("+", 0xD83D), u("-", 0xD83D), u("+", 0xDE00), u("-", 0xDE00),
+		"+0D", "-0D", "+5A", "-5A"}
+	if got := r.keys(); !slices.Equal(got, want) {
+		t.Errorf("Te✓😀, Enter, z sends %q, want %q", got, want)
 	}
-	if want := []uint16{0xE9, 0xD83D, 0xDE00, 'z'}; !slices.Equal(units, want) || enter != 1 {
-		t.Errorf("sent units %x and %d Enter, want %x and 1", units, enter, want)
-	}
-	// One character per call: a batch reaches Notepad faster than it reads
-	// it, and it then shows every character as the last one.
+	// One character per call: Notepad reads a batch of characters slower than
+	// they arrive, and then shows some of them as others.
 	calls := 0
 	io := r.io()
 	io.post = func(in []winInput) error {
 		for _, e := range in {
-			if k := e.key(); k.flags&keyUnicode != 0 {
+			if k := e.key(); k.flags&keyUnicode != 0 || !slices.Contains([]uint16{vkShift, vkCtrl, vkAlt, vkWin}, k.vk) {
 				if len(in) > 4 {
 					t.Errorf("%d events in one call for typed text, want one character's", len(in))
 				}
@@ -422,4 +424,56 @@ func TestLiveDesk(t *testing.T) {
 	if err := drv.Send(ctx, gone, press(0, "home")); !errors.Is(err, ErrMoved) {
 		t.Errorf("a key for a program that is not in front and cannot be brought there: %v, want ErrMoved", err)
 	}
+}
+
+// Typing into a real program, on request: TENANT_LIVE_DESKTOP=1 go test -run LiveTyping ./internal/plugins/desktop
+// It opens Notepad on a new temporary file, types into it, saves it with
+// ctrl+s, closes that tab with ctrl+w, and checks the file holds exactly what
+// was typed. Text sent faster than Notepad reads it once came out as its last
+// character over and over.
+func TestLiveTyping(t *testing.T) {
+	if os.Getenv("TENANT_LIVE_DESKTOP") != "1" {
+		t.Skip("set TENANT_LIVE_DESKTOP=1 to open Notepad, type into it and save")
+	}
+	f := filepath.Join(t.TempDir(), "typing.txt")
+	if err := os.WriteFile(f, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := exec.Command("notepad.exe", f).Start(); err != nil {
+		t.Fatal(err)
+	}
+	drv := Native()
+	var np Target
+	for range 100 {
+		if np, _ = drv.Aim(ctx, nil); strings.Contains(np.Title, "typing") {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !strings.Contains(np.Title, "typing") {
+		t.Fatalf("Notepad did not come to the front with the file: %s has the keyboard", np)
+	}
+	time.Sleep(500 * time.Millisecond) // Notepad shows its title before its editor takes keys
+	line := " - hello from Tenant, café ✓ 😀 from Te mmm eeee 1234×5678\t"
+	want := strings.Repeat(line, 4)
+	start := time.Now()
+	if err := drv.Send(ctx, np, typed(want+"\nDONE")); err != nil {
+		t.Fatal(err)
+	}
+	typedIn := time.Since(start)
+	if err := drv.Send(ctx, np, press(Ctrl, "s")); err != nil {
+		t.Fatal(err)
+	}
+	var got []byte
+	for range 60 {
+		time.Sleep(100 * time.Millisecond)
+		if got, _ = os.ReadFile(f); len(got) > 0 {
+			break
+		}
+	}
+	defer drv.Send(ctx, np, press(Ctrl, "w"))
+	if g := strings.ReplaceAll(string(got), "\r\n", "\n"); g != want+"\nDONE" {
+		t.Errorf("Notepad saved %q, want %q", g, want+"\nDONE")
+	}
+	t.Logf("%d characters typed in %v", len([]rune(want))+5, typedIn.Round(time.Millisecond))
 }

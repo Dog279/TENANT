@@ -57,7 +57,9 @@ Releases page.
     it, and it says which: Tenant running as a service in session 0 (`tenant service install
     --system`, or a fleet child installed as SYSTEM), a locked screen or an administrator
     prompt, and a program that runs as administrator when Tenant does not (Windows would drop
-    the input silently, so Tenant refuses before asking). Linux answers that the tools are not
+    the input silently, so Tenant refuses before asking). Text is typed with the keys
+    of the keyboard layout, about 30 characters a second: Windows 11's Notepad loses or
+    repeats characters sent faster, or sent as Unicode characters. Linux answers that the tools are not
     built for it yet.
   - What to know: before going back to an older Tenant, switch computer use off on a fleet
     machine, since an older Tenant refuses a `child.json` with a key it does not know; a menu
