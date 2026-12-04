@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"tenant/internal/plugins/onepassword"
 )
@@ -165,5 +167,125 @@ func TestOnePasswordIsConfiguredForTheChosenModeOnly(t *testing.T) {
 	sc := newSkillCfgControl(t.TempDir(), kinds, nil)
 	if _, err := sc.SkillConfigure([]string{"onepassword", "auth=connect"}, true); err == nil {
 		t.Errorf("Connect with no address or token was saved")
+	}
+}
+
+// fakeSetup replaces the two seams setupOnePassword goes through.
+type fakeSetup struct {
+	created []string // names of the service accounts asked for
+	grants  [][]onepassword.ServiceAccountGrant
+	minted  string
+	mintErr error
+	whoErrs []error // answered in turn; nil after they run out
+	whoami  int
+}
+
+func (f *fakeSetup) install(t *testing.T) {
+	t.Helper()
+	oldCreate, oldWho, oldWait := onepasswordCreateServiceAccount, onepasswordWhoAmI, onepasswordFirstSignInWait
+	t.Cleanup(func() {
+		onepasswordCreateServiceAccount, onepasswordWhoAmI, onepasswordFirstSignInWait = oldCreate, oldWho, oldWait
+	})
+	t.Setenv("OP_SERVICE_ACCOUNT_TOKEN", "")
+	onepasswordFirstSignInWait = time.Millisecond
+	onepasswordCreateServiceAccount = func(_ context.Context, _, _, name string, grants []onepassword.ServiceAccountGrant) (string, error) {
+		f.created = append(f.created, name)
+		f.grants = append(f.grants, grants)
+		return f.minted, f.mintErr
+	}
+	onepasswordWhoAmI = func(_ context.Context, creds *credentials, settings map[string]string) (string, error) {
+		f.whoami++
+		if _, err := onepasswordBackendFrom(creds, settings); err != nil {
+			return "", err
+		}
+		if len(f.whoErrs) > 0 {
+			err := f.whoErrs[0]
+			f.whoErrs = f.whoErrs[1:]
+			if err != nil {
+				return "", err
+			}
+		}
+		return "service_account at team.1password.com", nil
+	}
+}
+
+func setupSettings() map[string]string {
+	return map[string]string{"auth": "desktop_setup", "vaults": "IT, Ops", "access": "read", "op_path": os.Args[0]} // any binary stands in for op
+}
+
+// One approval makes a service account; its token is stored and saved, and
+// the plugin then signs in with it like any service account.
+func TestSetupOnceCreatesAServiceAccountAndKeepsItsToken(t *testing.T) {
+	f := &fakeSetup{minted: "ops_minted_for_tenant"}
+	f.install(t)
+	creds := opCreds(map[string]string{})
+	saves := 0
+	identity, err := setupOnePassword(context.Background(), creds, setupSettings(), func() error { saves++; return nil })
+	if err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	if len(f.created) != 1 || saves != 1 || creds.Get("skill:onepassword:token") != "ops_minted_for_tenant" {
+		t.Fatalf("created %v, saves %d, token %q", f.created, saves, creds.Get("skill:onepassword:token"))
+	}
+	if g := f.grants[0]; len(g) != 2 || g[0].Vault != "IT" || g[1].Vault != "Ops" || g[0].Write || g[1].Write {
+		t.Errorf("grants: %+v", g)
+	}
+	if !strings.Contains(identity, "created service account") {
+		t.Errorf("identity: %q", identity)
+	}
+	be, err := onepasswordBackendFrom(creds, setupSettings())
+	if cli, ok := be.(*onepassword.CLI); err != nil || !ok || cli.Desktop() {
+		t.Fatalf("after setup the plugin must sign in with the token, not the app: %T %v", be, err)
+	}
+
+	// Configuring again for the same vaults and access keeps that account.
+	if _, err := setupOnePassword(context.Background(), creds, setupSettings(), func() error { saves++; return nil }); err != nil || len(f.created) != 1 {
+		t.Fatalf("second configure: created %v, %v", f.created, err)
+	}
+	// Asking for writes needs a new account: 1Password fixes the access.
+	rw := setupSettings()
+	rw["access"] = "read_write"
+	f.minted = "ops_second_token"
+	identity, err = setupOnePassword(context.Background(), creds, rw, func() error { return nil })
+	if err != nil || len(f.created) != 2 || !f.grants[1][0].Write || creds.Get("skill:onepassword:token") != "ops_second_token" {
+		t.Fatalf("read_write: created %v grants %+v err %v", f.created, f.grants, err)
+	}
+	if !strings.Contains(identity, "revoke") {
+		t.Errorf("a replaced token is not mentioned: %q", identity)
+	}
+}
+
+func TestSetupOnceFailuresLeaveClearSteps(t *testing.T) {
+	f := &fakeSetup{}
+	f.install(t)
+	// No vaults: nothing is asked of the app.
+	noVaults := setupSettings()
+	noVaults["vaults"] = ""
+	if _, err := setupOnePassword(context.Background(), opCreds(map[string]string{}), noVaults, func() error { return nil }); !errors.Is(err, errNotConfigured) || len(f.created) != 0 {
+		t.Errorf("no vaults: %v, created %v", err, f.created)
+	}
+	// Before setup has run, the mode is not configured.
+	if _, err := onepasswordBackendFrom(opCreds(nil), setupSettings()); !errors.Is(err, errNotConfigured) {
+		t.Errorf("no token yet: %v", err)
+	}
+	// A dismissed prompt stores nothing.
+	f.mintErr = onepassword.ErrNotApproved
+	creds := opCreds(map[string]string{})
+	if _, err := setupOnePassword(context.Background(), creds, setupSettings(), func() error { return nil }); !errors.Is(err, onepassword.ErrNotApproved) || creds.Get("skill:onepassword:token") != "" {
+		t.Errorf("dismissed: %v, token %q", err, creds.Get("skill:onepassword:token"))
+	}
+	// A brand-new token refused for a moment is tried again.
+	f.mintErr, f.minted, f.whoami = nil, "ops_slow_to_appear", 0
+	f.whoErrs = []error{onepassword.ErrAuth, onepassword.ErrAuth, nil}
+	if _, err := setupOnePassword(context.Background(), creds, setupSettings(), func() error { return nil }); err != nil || f.whoami != 3 {
+		t.Errorf("first sign-in retry: %v after %d tries", err, f.whoami)
+	}
+	// A token that cannot be saved is reported with the account to revoke.
+	f.whoErrs = nil
+	settings := setupSettings()
+	settings["vaults"] = "Other"
+	_, err := setupOnePassword(context.Background(), creds, settings, func() error { return errors.New("disk full") })
+	if err == nil || !strings.Contains(err.Error(), "revoke") {
+		t.Errorf("save failure: %v", err)
 	}
 }
