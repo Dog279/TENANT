@@ -689,8 +689,14 @@ func (m *Manager) serveLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m.greeting[mach.ID] = true
-	m.wg.Add(1) // given back when the link's transport is closed (guard.Close)
+	// Two counts for Close to wait on. One is the link's, given back when its
+	// transport is closed (guard.Close). The other is this handler's: a machine
+	// counts itself linked before its hello, so it can hang up while the
+	// handler is still recording what the hello said (store.SetReported), and
+	// Close must not give the fleet up with that write still to come.
+	m.wg.Add(2)
 	m.mu.Unlock()
+	defer m.wg.Done()
 	greeted := func() {
 		m.mu.Lock()
 		delete(m.greeting, mach.ID)
