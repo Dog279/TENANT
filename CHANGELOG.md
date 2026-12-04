@@ -105,7 +105,6 @@ Releases page.
     background service), another program, or the system refusing the port.
   - Tenant adds no firewall rule. The messages say that Windows (and macOS, with its firewall on)
     asks once whether to allow the listener.
-
 - **1Password: set up once with the desktop app.** `/configure onepassword` offers a new first
   choice, `desktop_setup`: approve one prompt in the 1Password app while configuring, and Tenant
   creates a service account for the vaults you name (new `access` setting: `read`, the default, or
