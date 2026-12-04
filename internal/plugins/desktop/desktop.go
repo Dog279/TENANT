@@ -218,6 +218,7 @@ type Desk struct {
 	// worked is the program the last action went to, with no PID until one
 	// has. See Worked.
 	worked Target
+	shown  int // the display the newest look at a whole display was of
 }
 
 // New returns the Desk on drv. Native is this machine's Driver.
@@ -268,9 +269,17 @@ func (d *Desk) Look(ctx context.Context, n int) (Frame, []byte, error) {
 	fr, data, err := d.look(ctx, st.Displays[n-1].Area, false)
 	if err == nil {
 		fr.Display, fr.Displays, fr.Front = n, len(st.Displays), st.Front
-		d.last = fr
+		d.last, d.shown = fr, n
 	}
 	return fr, data, err
+}
+
+// Shown is the display the newest look at a whole display was of: 1 before
+// any.
+func (d *Desk) Shown() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return max(d.shown, 1)
 }
 
 // Zoom takes a closer picture of the part of the newest Frame between two

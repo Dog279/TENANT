@@ -14,7 +14,10 @@ Releases page.
   the programs that have no other tool, behind its own switch for computer use. Seven tools: `desktop_look` takes a
   picture of a display and gives it to the model, `desktop_zoom` takes a closer one of part of
   it, and `desktop_click`, `desktop_drag`, `desktop_scroll`, `desktop_type` and `desktop_key`
-  work the pointer and the keyboard at positions in the newest picture.
+  work the pointer and the keyboard at positions in the newest picture. Each action returns a
+  new picture of the screen taken just after it, so the model needs no look of its own between
+  actions (in the third Windows trial, 97 of 200 steps were looks); the card says so, since
+  approving the action sends that picture to the model.
   - **The switch.** Computer use is off until the operator turns it on: `/desktop enable` in the
     terminal app, or Computer use on the dashboard's Approvals & safety page (after a
     confirmation, and only from a signed-in browser on that computer). It is saved as `desktop`

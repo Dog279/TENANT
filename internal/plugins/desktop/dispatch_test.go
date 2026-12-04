@@ -35,8 +35,15 @@ func plugin() (*Dispatcher, *fake, *operator) {
 	return NewDispatcher(New(drv), Policy{On: on, Confirm: op.confirm, Present: here, Own: ours}), drv, op
 }
 
+func init() { afterAct = 0 }
+
+// use calls a tool. "picture":P in args is the newest picture: every action
+// makes a new one.
 func use(t *testing.T, d *Dispatcher, tool, args string) (string, bool) {
 	t.Helper()
+	if d.desk != nil {
+		args = strings.ReplaceAll(args, `"picture":P`, fmt.Sprintf(`"picture":%d`, d.desk.last.N))
+	}
 	out, isErr, err := d.Dispatch(ctx, model.ToolCall{Name: tool, Arguments: []byte(args)})
 	if err != nil {
 		t.Fatalf("%s: %v", tool, err)
@@ -44,13 +51,14 @@ func use(t *testing.T, d *Dispatcher, tool, args string) (string, bool) {
 	return out, isErr
 }
 
-// One call of every tool, in an order that works: the zoom makes picture 2.
+// One call of every tool, in an order that works: each takes the newest
+// picture, and each action makes a new one.
 var everyTool = []struct{ tool, args string }{
 	{ToolLook, `{}`},
-	{ToolZoom, `{"picture":1,"x1":10,"y1":10,"x2":60,"y2":60}`},
-	{ToolClick, `{"picture":2,"x":5,"y":5,"why":"open the menu"}`},
-	{ToolDrag, `{"picture":2,"x1":5,"y1":5,"x2":40,"y2":40,"why":"move it"}`},
-	{ToolScroll, `{"picture":2,"x":5,"y":5,"down":3,"why":"read on"}`},
+	{ToolZoom, `{"picture":P,"x1":10,"y1":10,"x2":60,"y2":60}`},
+	{ToolClick, `{"picture":P,"x":5,"y":5,"why":"open the menu"}`},
+	{ToolDrag, `{"picture":P,"x1":5,"y1":5,"x2":40,"y2":40,"why":"move it"}`},
+	{ToolScroll, `{"picture":P,"x":5,"y":5,"down":3,"why":"read on"}`},
 	{ToolType, `{"text":"hello","why":"fill in the name"}`},
 	{ToolKey, `{"keys":"cmd+s","why":"save"}`},
 }
@@ -68,8 +76,8 @@ func TestEveryToolAsksTheOperatorEveryTime(t *testing.T) {
 			t.Fatalf("%s: the operator was asked %q", c.tool, op.asked)
 		}
 	}
-	if len(drv.asked) != 2 || len(drv.sent) != 5 {
-		t.Fatalf("an approved run took %d pictures and sent %d gestures, want 2 and 5", len(drv.asked), len(drv.sent))
+	if len(drv.asked) != 7 || len(drv.sent) != 5 {
+		t.Fatalf("an approved run took %d pictures and sent %d gestures, want 7 (a look, a zoom, one after each action) and 5", len(drv.asked), len(drv.sent))
 	}
 
 	// The same operator now says no: asked each time, and nothing reaches the screen.
@@ -77,16 +85,13 @@ func TestEveryToolAsksTheOperatorEveryTime(t *testing.T) {
 	for _, c := range everyTool {
 		before := len(op.asked)
 		if out, isErr := use(t, d, c.tool, c.args); !isErr || !strings.Contains(out, "wasn't approved") {
-			if c.tool == ToolZoom { // its picture 1 is no longer the newest: refused before anyone is asked
-				continue
-			}
 			t.Errorf("%s refused by the operator answered %q", c.tool, out)
 		}
-		if c.tool != ToolZoom && len(op.asked) != before+1 {
+		if len(op.asked) != before+1 {
 			t.Errorf("%s did not ask", c.tool)
 		}
 	}
-	if len(drv.asked) != 2 || len(drv.sent) != 5 {
+	if len(drv.asked) != 7 || len(drv.sent) != 5 {
 		t.Errorf("a refused action reached the screen: %d pictures, %d gestures", len(drv.asked), len(drv.sent))
 	}
 }
@@ -169,10 +174,10 @@ func TestALookGivesTheModelThePicture(t *testing.T) {
 			t.Errorf("the look answers %q, which lacks %q", out, want)
 		}
 	}
+	// Every tool's result can carry a picture of the screen.
 	for _, sp := range d.Tools() {
-		looks := sp.Name == ToolLook || sp.Name == ToolZoom
 		tracked := len(sp.ResultLabels) > 0 && sp.ResultLabels[0].Tracked()
-		if !sp.Gated || looks != tracked || sp.Outbound != (sp.Name == ToolType) {
+		if !sp.Gated || !tracked || sp.Outbound != (sp.Name == ToolType) {
 			t.Errorf("%s: gated %v, result tracked %v, outbound %v", sp.Name, sp.Gated, tracked, sp.Outbound)
 		}
 	}
@@ -216,25 +221,28 @@ func TestTheOperatorSeesWhatIsTypedAndTheLogDoesNot(t *testing.T) {
 func TestTheOperatorIsToldWhichProgram(t *testing.T) {
 	d, drv, op := plugin()
 	use(t, d, ToolLook, `{}`)
+	then := ", then a picture of display 1 to the model"
 	for _, c := range []struct{ tool, args, card string }{
-		{ToolClick, `{"picture":1,"x":5,"y":5,"why":"tick it"}`, `desktop_click: left click at 5,5 in picture 1, on Notes (window "Shopping") (the agent says: tick it)`},
-		{ToolClick, `{"picture":1,"x":5,"y":5,"button":"right","hold":"cmd shift","count":2,"why":"w"}`, `desktop_click: double right click at 5,5 in picture 1 holding shift+super, on Notes (window "Shopping") (the agent says: w)`},
-		{ToolScroll, `{"picture":1,"x":5,"y":5,"down":3,"why":"w"}`, `desktop_scroll: scroll down 3 and right 0 at 5,5 in picture 1, on Notes (window "Shopping") (the agent says: w)`},
-		{ToolKey, `{"keys":"Cmd+S","why":"save"}`, `desktop_key: press super+s, into Notes (window "Shopping") (the agent says: save)`},
-		{ToolType, `{"text":"milk","why":"add it"}`, `desktop_type: type "milk" into Notes (window "Shopping") (the agent says: add it)`},
+		{ToolClick, `{"picture":P,"x":5,"y":5,"why":"tick it"}`, `desktop_click: left click at 5,5 in picture P, on Notes (window "Shopping")` + then + ` (the agent says: tick it)`},
+		{ToolClick, `{"picture":P,"x":5,"y":5,"button":"right","hold":"cmd shift","count":2,"why":"w"}`, `desktop_click: double right click at 5,5 in picture P holding shift+super, on Notes (window "Shopping")` + then + ` (the agent says: w)`},
+		{ToolScroll, `{"picture":P,"x":5,"y":5,"down":3,"why":"w"}`, `desktop_scroll: scroll down 3 and right 0 at 5,5 in picture P, on Notes (window "Shopping")` + then + ` (the agent says: w)`},
+		{ToolKey, `{"keys":"Cmd+S","why":"save"}`, `desktop_key: press super+s, into Notes (window "Shopping")` + then + ` (the agent says: save)`},
+		{ToolType, `{"text":"milk","why":"add it"}`, `desktop_type: type "milk" into Notes (window "Shopping")` + then + ` (the agent says: add it)`},
 	} {
+		card := strings.ReplaceAll(c.card, "picture P", fmt.Sprintf("picture %d", d.desk.last.N))
 		if out, isErr := use(t, d, c.tool, c.args); isErr {
 			t.Fatalf("%s: %s", c.tool, out)
 		}
-		if got := op.asked[len(op.asked)-1]; got != c.card {
-			t.Errorf("the card reads\n  %s\nwant\n  %s", got, c.card)
+		if got := op.asked[len(op.asked)-1]; got != card {
+			t.Errorf("the card reads\n  %s\nwant\n  %s", got, card)
 		}
 		if to := drv.sentTo[len(drv.sentTo)-1]; to.PID != notes.PID {
 			t.Errorf("%s was sent to %+v, not to what the card named", c.tool, to)
 		}
 	}
-	p, err := d.plan(ctx, ToolClick, args{Picture: 1, X: 5, Y: 5, Why: "w"})
-	if err != nil || p.what != "left click at 5,5 in picture 1, on Notes" {
+	n := d.desk.last.N
+	p, err := d.plan(ctx, ToolClick, args{Picture: num(n), X: 5, Y: 5, Why: "w"})
+	if err != nil || p.what != fmt.Sprintf("left click at 5,5 in picture %d, on Notes", n) {
 		t.Errorf("the log's record of a click is %q (%v)", p.what, err)
 	}
 }
@@ -247,8 +255,7 @@ func TestSomeProgramsAreNotWorked(t *testing.T) {
 	asked := len(op.asked)
 	drv.aim = Target{Name: "Google Chrome", Title: "tenant · Approvals - Google Chrome", Where: OnWindow, PID: 9}
 	for _, c := range everyTool[2:] {
-		args := strings.ReplaceAll(c.args, `"picture":2`, `"picture":1`)
-		if out, isErr := use(t, d, c.tool, args); !isErr || !strings.Contains(out, "own dashboard") {
+		if out, isErr := use(t, d, c.tool, c.args); !isErr || !strings.Contains(out, "own dashboard") {
 			t.Errorf("%s on Tenant's dashboard answered %q", c.tool, out)
 		}
 	}
@@ -287,12 +294,12 @@ func TestKeysFollowTheLastActionWhileTenantsOwnWindowHasTheKeyboard(t *testing.T
 		t.Fatalf("with nothing worked yet, text answered %q and %d gestures were sent", out, len(drv.sent))
 	}
 	drv.aim = notes
-	use(t, d, ToolClick, `{"picture":1,"x":5,"y":5,"why":"put the caret there"}`)
+	use(t, d, ToolClick, `{"picture":P,"x":5,"y":5,"why":"put the caret there"}`)
 	for _, holder := range []Target{term, dash} {
 		drv.aim = holder
 		for _, c := range []struct{ tool, args, card string }{
-			{ToolType, `{"text":"milk","why":"add it"}`, `desktop_type: type "milk" into Notes, where the last action went (the agent says: add it)`},
-			{ToolKey, `{"keys":"cmd+s","why":"save"}`, `desktop_key: press super+s, into Notes, where the last action went (the agent says: save)`},
+			{ToolType, `{"text":"milk","why":"add it"}`, `desktop_type: type "milk" into Notes, where the last action went, then a picture of display 1 to the model (the agent says: add it)`},
+			{ToolKey, `{"keys":"cmd+s","why":"save"}`, `desktop_key: press super+s, into Notes, where the last action went, then a picture of display 1 to the model (the agent says: save)`},
 		} {
 			if out, isErr := use(t, d, c.tool, c.args); isErr {
 				t.Fatalf("%s while %s has the keyboard: %s", c.tool, holder.Name, out)
@@ -307,13 +314,13 @@ func TestKeysFollowTheLastActionWhileTenantsOwnWindowHasTheKeyboard(t *testing.T
 	}
 	// A plain click in the terminal is sent, and does not make it that program.
 	drv.aim = term
-	use(t, d, ToolClick, `{"picture":1,"x":5,"y":5,"why":"w"}`)
+	use(t, d, ToolClick, `{"picture":P,"x":5,"y":5,"why":"w"}`)
 	if out, isErr := typeIt(); isErr || drv.sentTo[len(drv.sentTo)-1].PID != notes.PID {
 		t.Errorf("after a click in the terminal, text answered %q and went to %+v", out, drv.sentTo[len(drv.sentTo)-1])
 	}
 	// An action on it that fails forgets it: it may be gone.
 	drv.aim, drv.sendErr = notes, ErrMoved
-	use(t, d, ToolClick, `{"picture":1,"x":5,"y":5,"why":"w"}`)
+	use(t, d, ToolClick, `{"picture":P,"x":5,"y":5,"why":"w"}`)
 	drv.aim, drv.sendErr = term, nil
 	sent := len(drv.sent)
 	if out, isErr := typeIt(); !isErr || !strings.Contains(out, "Terminal") || len(drv.sent) != sent {
@@ -399,5 +406,36 @@ func TestNothingRunsWithComputerUseOff(t *testing.T) {
 	switched = true
 	if out, isErr := use(t, d, ToolLook, `{}`); isErr {
 		t.Errorf("switched on, the next look answered %q", out)
+	}
+}
+
+// An action hands the model a picture of the screen just after it, as the
+// newest, so no look is needed before the next action. A picture that cannot
+// be taken does not undo the action: the model is told to look.
+func TestAnActionReturnsThePictureAfterIt(t *testing.T) {
+	d, drv, op := plugin()
+	use(t, d, ToolLook, `{}`)
+	var got []string
+	seeing := model.WithImageSink(ctx, func(_ []byte, label string) { got = append(got, label) })
+	out, isErr, _ := d.Dispatch(seeing, model.ToolCall{Name: ToolClick, Arguments: []byte(`{"picture":1,"x":5,"y":5,"why":"w"}`)})
+	if isErr || len(got) != 1 || got[0] != "screen, picture 2" {
+		t.Fatalf("a click answered %q and handed the model %q", out, got)
+	}
+	for _, want := range []string{"left click at 5,5 in picture 1 sent to Notes", "The screen after it: Picture 2", "display 1 of 1", "pass picture 2"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the click answers %q, which lacks %q", out, want)
+		}
+	}
+	if !strings.Contains(op.asked[len(op.asked)-1], "then a picture of display 1 to the model") {
+		t.Errorf("the card does not say a picture goes to the model: %q", op.asked[len(op.asked)-1])
+	}
+	if out, isErr := use(t, d, ToolScroll, `{"picture":2,"x":5,"y":5,"down":1,"why":"w"}`); isErr {
+		t.Errorf("the next action, in the picture the click returned: %s", out)
+	}
+	drv.capErr = fmt.Errorf("the screen went away")
+	sent := len(drv.sent)
+	out, isErr = use(t, d, ToolKey, `{"keys":"enter","why":"w"}`)
+	if isErr || len(drv.sent) != sent+1 || !strings.Contains(out, "press enter sent to Notes") || !strings.Contains(out, "call desktop_look") {
+		t.Errorf("with no picture after it, a key answered %q (error %v)", out, isErr)
 	}
 }

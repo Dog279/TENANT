@@ -23,7 +23,9 @@ import (
 //
 // Looking is filed under egress, because the picture leaves the machine with
 // the model; acting is filed under destructive, because nobody can say what
-// a click undoes. Every one of its actions is explicit-only (init): a
+// a click undoes. An action also hands the model a picture of the screen
+// just after it, and its card says so: approving one (or a rule that allows
+// one) sends that picture too. Every one of its actions is explicit-only (init): a
 // category set to allow, or "always" on one prompt, approves none of them.
 // The operator is asked each time, or writes a rule that names the tool.
 func desktopPlugin() *pluginDescriptor {

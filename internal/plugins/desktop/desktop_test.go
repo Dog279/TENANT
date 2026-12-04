@@ -24,11 +24,15 @@ type fake struct {
 	aim     Target   // what every Aim answers
 	aimed   []*Point // what was asked
 	sendErr error    // what Send answers instead of sending
+	capErr  error    // what Capture answers instead of a picture
 }
 
 func (f *fake) State(context.Context) (State, error) { return f.st, nil }
 func (f *fake) Capture(_ context.Context, r Rect) ([]byte, error) {
 	f.asked = append(f.asked, r)
+	if f.capErr != nil {
+		return nil, f.capErr
+	}
 	var b bytes.Buffer
 	if err := png.Encode(&b, image.NewGray(image.Rect(0, 0, f.pw, f.ph))); err != nil {
 		return nil, err
