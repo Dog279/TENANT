@@ -359,6 +359,34 @@
 {{end}}
 
 {{if or (eq $m.State "confirmed") $m.Update}}
+{{if eq $m.State "confirmed"}}
+<div class="card" id="fleet-computer-use">
+  <div class="card-head">Computer use</div>
+  {{if not $m.Online}}
+  <div class="dim">This machine is offline. Its switch is shown, and can be turned, while it is connected.</div>
+  {{else if not $.Desktop}}
+  <div class="dim">{{$.DesktopNote}}</div>
+  {{else if not $.Desktop.Built}}
+  <div class="dim">The screen tools are not built for this machine's operating system yet.</div>
+  {{else}}
+  <div class="row">
+    <div><strong>Your agent may see and work this machine's screen:</strong> {{if $.Desktop.On}}<span class="on-tag">on</span>{{else}}<span class="dim">off</span>{{end}}</div>
+    <div class="cronactions">
+      {{if $.Desktop.On}}
+      <form method="POST" action="/fleet/desktop" class="inline" data-on:submit__prevent__throttle.1s="@post('/fleet/desktop', {contentType:'form', retryMaxCount:0})">
+        <input type="hidden" name="machine" value="{{$m.ID}}">
+        <input type="hidden" name="enabled" value="false">
+        <button type="submit" class="btn">Turn off</button>
+      </form>
+      {{else}}
+      {{template "ui-confirm" (inline (confirmGo "/fleet/desktop" "Turn on" "Your agent can then ask to be shown this machine's screen, and to click and type in any program on it. It still asks you before every look and every action." "machine" $m.ID "enabled" "true"))}}
+      {{end}}
+    </div>
+  </div>
+  <div class="dim">The machine keeps this switch itself, and it can be turned there too (tenant child desktop). What its screen may be used for is still limited by the machine's ceiling and by the settings above.</div>
+  {{end}}
+</div>
+{{end}}
 <div class="card">
   <div class="card-head">Update</div>
   {{with $m.Update}}

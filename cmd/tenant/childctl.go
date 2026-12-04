@@ -8,6 +8,7 @@ package main
 //	tenant child install [--dir D] [--ceiling C] [--sandbox B]
 //	tenant child rehome         trust another master (one rebuilt from nothing)
 //	tenant child updates [release|master]  whose word an update is taken on
+//	tenant child desktop [enable|disable]  computer use: whether the master may see and work this machine's screen
 //	tenant child status | pause | resume | audit | uninstall
 //	tenant child run            what the installed service runs
 //
@@ -52,12 +53,13 @@ import (
 	"tenant/internal/fleet/shadow"
 	"tenant/internal/fsperm"
 	"tenant/internal/memory/soul"
+	"tenant/internal/plugins/desktop"
 	"tenant/internal/sandbox"
 	"tenant/internal/selfupdate"
 	"tenant/internal/version"
 )
 
-const childUsage = "usage: tenant child install [--dir D] [--ceiling full|no-exec|read-only] [--updates release|master] | rehome | updates [release|master] | status | pause | resume | audit | uninstall"
+const childUsage = "usage: tenant child install [--dir D] [--ceiling full|no-exec|read-only] [--updates release|master] | rehome | updates [release|master] | desktop [enable|disable] | status | pause | resume | audit | uninstall"
 
 // childCodeEnv is the environment variable `tenant child install` reads the
 // enrollment code from when it is set, before standard input.
@@ -167,6 +169,8 @@ func cmdChild(ctx context.Context, args []string) error {
 		return childRehome(ctx, os.Stdin, os.Stdout, dir)
 	case "updates":
 		return childUpdates(os.Stdout, dir, fs.Arg(0))
+	case "desktop":
+		return childDesktop(os.Stdout, dir, fs.Arg(0))
 	case "status":
 		return childStatus(ctx, os.Stdout, dir)
 	case "pause", "resume":
@@ -534,6 +538,73 @@ func updatesLine(c fleet.Child) string {
 	return "updates:  release, refused: " + errNoReleaseIdentity
 }
 
+// desktopLine is this machine's switch for computer use, for status.
+func desktopLine(c fleet.Child) string {
+	switch {
+	case !desktop.Built:
+		return "Computer use: not built for " + runtime.GOOS + " yet, so the master cannot see or work this machine's screen."
+	case c.Desktop:
+		return "Computer use: on. The master's agent may be shown this machine's screen and may click and type on it; every look and every action is asked of the master first. `tenant child desktop disable` turns it off."
+	}
+	return "Computer use: off. The master cannot see or work this machine's screen. `tenant child desktop enable` turns it on, and so can its master."
+}
+
+// childDesktop is `tenant child desktop [enable|disable]`: this machine's
+// switch for computer use. With no word it says how the switch stands. It is
+// turned here, on the machine, or by the master over the link (fleet/desktop);
+// the running child reads child.json for every call, so the change takes
+// effect at once, and it is the running child that writes the audit record
+// of it, saying which of the two it was.
+func childDesktop(out io.Writer, dir, arg string) error {
+	path := fleet.ChildPath(dir)
+	old, err := fleet.LoadChild(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("no child is enrolled here (%s)", dir)
+	case errors.Is(err, fs.ErrPermission):
+		return fmt.Errorf("%w\nthis is the machine's own child: run the command from an elevated terminal", err)
+	case err != nil:
+		return err
+	}
+	var on bool
+	switch strings.ToLower(arg) {
+	case "", "status":
+		fmt.Fprintln(out, desktopLine(old))
+		return nil
+	case "enable", "on":
+		on = true
+	case "disable", "off":
+	default:
+		return exitError{2, "usage: tenant child desktop [enable|disable]"}
+	}
+	if on && !desktop.Built {
+		return exitError{2, "the screen tools are not built for " + runtime.GOOS + " yet, so there is nothing to switch on"}
+	}
+	if isSystemChild(dir) && !childElevated() {
+		return exitError{2, "this is the machine's own child: `tenant child desktop` needs an elevated terminal"}
+	}
+	now := old
+	if old.Desktop != on {
+		if err := fleet.UpdateChild(path, func(c *fleet.Child) error {
+			c.Desktop = on
+			now = *c
+			return nil
+		}); err != nil {
+			return err
+		}
+		if isSystemChild(dir) && runtime.GOOS == "windows" {
+			if err := sealSystemChild(dir); err != nil {
+				fmt.Fprintf(out, "note: the child's files could not be closed to this account again: %v\n", err)
+			}
+		}
+	}
+	fmt.Fprintln(out, desktopLine(now))
+	if old.Desktop != on {
+		fmt.Fprintln(out, "A running child takes this up within a second and writes it in its audit log (`tenant child audit`).")
+	}
+	return nil
+}
+
 // childUpdates is `tenant child updates [release|master]`: with no rule it
 // says the one in force; with one, it sets it in child.json, on this
 // machine only, and the audit log records the change. Like rehome it runs
@@ -764,6 +835,8 @@ func childServe(ctx context.Context, dir string, log *slog.Logger, hello func() 
 	}
 	gate := fleet.NewGate(dir, audit, childRunsCommand)
 	mux, stopTools := buildChildMux(ctx, dir, gate.Confirm, gate.Current, log)
+	screen := &desktopWatch{}
+	go screen.run(ctx, gate.Current, audit, mux)
 	defer mux.Close()
 	who := childAccount(false)
 	// The copies of this machine's memory the master sends (TEN-532): sealed
@@ -775,7 +848,8 @@ func childServe(ctx context.Context, dir string, log *slog.Logger, hello func() 
 		log.Warn("fleet child: no copy of this machine's memory can be kept", "err", err)
 		memory = nil
 	}
-	cfg := fleet.ClientConfig{Dir: dir, Tools: gate.Tools(mux), Version: version.Version, User: who, Hello: hello, Memory: memory, Log: log}
+	cfg := fleet.ClientConfig{Dir: dir, Tools: gate.Tools(mux), Version: version.Version, User: who, Hello: hello, Memory: memory, Log: log,
+		DesktopBuilt: desktop.Built, DesktopSet: screen.fromMaster}
 	var ready chan childStaged
 	if upd != nil {
 		cfg.Update, ready = upd.piece, upd.ready
@@ -975,6 +1049,7 @@ func childStatus(ctx context.Context, out io.Writer, dir string) error {
 	fmt.Fprintf(out, "machine:  %s (%s)\nmaster:   %s\nceiling:  %s%s\nsandbox:  %s\n", child.Name, child.ID,
 		strings.Join(child.MasterAddresses, ", "), child.Ceiling, only, child.Sandbox)
 	fmt.Fprintln(out, updatesLine(child))
+	fmt.Fprintln(out, desktopLine(child))
 	if spec, err := childSpecFor(runtime.GOOS, "", dir, isSystemChild(dir)); err == nil {
 		if ok, where := spec.installed(ctx); ok {
 			fmt.Fprintf(out, "service:  %s\n", where)

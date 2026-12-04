@@ -197,6 +197,55 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
 - Interactive destructive paths ask unless the operator has already selected an
   applicable allow mode; scheduled exec runs only after separate job/global
   opt-ins and applies additional destructive-command checks.
+- **The screen (the `desktop` plugin, macOS, off by default).** The agent can be
+  given a picture of the screen and can click and type in it. Computer use has
+  its own switch, above the approvals: `desktop` in `config.json`, turned with
+  `/desktop` or on the dashboard (to turn it on: a confirmation, from a
+  signed-in browser on that computer). While it is off the tools are not
+  offered and do not run, whatever else enables them. Every look and
+  every action asks the operator, each time: its actions are explicit-only, so
+  a category's allow, a session grant and "always" on a prompt approve none of
+  them, and only a tool rule that names the tool answers without a prompt.
+  - A look sends whatever is on the display to the model provider. It files
+    under `egress`, and its result is tracked as sensitive, so quoting it into
+    an outbound call asks again.
+  - An action is aimed at one program, named on the card by the operating
+    system and not by the agent. It is sent to that program or not at all:
+    Tenant brings the program back to the front after the operator answers,
+    and sends nothing if another window is in its place.
+  - A turn from Discord, iMessage or a scheduled job is refused before anyone
+    is asked, and so is a dashboard message that did not come from a signed-in
+    browser on this computer (the network listener, a proxy such as `tailscale
+    serve`, the API key): an approver who cannot see the screen cannot judge a
+    click on it. A browser that reaches the loopback port through an SSH
+    tunnel counts as on this computer, as it does for a fleet confirmation.
+  - Tenant's own dashboard is never acted on (it is known by its window's
+    title), and nothing is sent while any other approval request is open, on
+    any surface: a click could answer it.
+  - In a terminal, a script editor, a code editor, and the terminal Tenant
+    runs in, keys and text are never sent, and the pointer does only a plain
+    left click and the scroll wheel. The list of such programs is a list: one
+    that is neither on it nor Tenant's own is worked like any other program,
+    after the operator's approval.
+  - What the screen shows is untrusted: a page or a document can carry text
+    written to steer the agent. The approval of each action is the control.
+  - The approval's record holds what the card showed, the text to be typed
+    included. The plugin's own log holds a count of characters.
+  - A fleet machine has its own switch (`desktop` in its `child.json`), set
+    on the machine with `tenant child desktop` or by its master over the link
+    (`fleet/desktop`: `/fleet desktop`, or the machine's page of the
+    dashboard, where turning it on takes a confirmation from a browser on the
+    master). It is the one key of a machine's settings, besides the master's
+    own addresses, that a master may write; the ceiling, which a master
+    cannot lift, still refuses what it refuses. The switch is read for every
+    call, and each change is written to the machine's audit log with whose
+    doing it was.
+    With it on, the master works that machine's screen through `fleet_call`,
+    only from a turn at the master's own terminal app or local dashboard, and
+    each look and action is asked of the master under that machine's scheme.
+    The `no-exec` ceiling refuses the pointer and the keyboard. A child that
+    runs as root starts the screen programs in the logged-in user's session,
+    as that user.
 - **Offsite surfaces.** A turn from the Discord relay or the iMessage responder
   is approved by that surface's own broker, never the local one. iMessage modes
   default to `deny`; Discord's default to `ask`, a button in the channel. Tool

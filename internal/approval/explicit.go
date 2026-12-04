@@ -3,7 +3,17 @@ package approval
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 )
+
+// asking counts the requests waiting for an operator's answer right now.
+var asking atomic.Int64
+
+// Asking is how many requests are waiting for an operator's answer right
+// now, on every broker and every surface of this process. The screen tools
+// send nothing while one is: the button that answers it may be on the
+// screen they are about to click.
+func Asking() int { return int(asking.Load()) }
 
 // explicitOnly holds the actions only a live decision or an exact tool rule may
 // approve (RequireExplicit). Process-wide, like the tool rules: which actions

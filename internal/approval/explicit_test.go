@@ -2,8 +2,10 @@ package approval
 
 import (
 	"context"
+	"sync"
 	"testing"
 
+	"tenant/internal/agent"
 	"tenant/internal/control"
 )
 
@@ -192,5 +194,43 @@ func TestExplicitOnly_AskRuleAlwaysDoesNotSave(t *testing.T) {
 	}
 	if mode, _, _ := b.rules.Lookup(explicitAction); mode != "ask" {
 		t.Fatalf("rule became %q", mode)
+	}
+}
+
+// A surface is told which requests are asked about every time, so it can offer
+// only the answers that mean something: an explicit-only action's request
+// says Once, any other action's does not.
+func TestARequestSaysWhenItIsAskedEveryTime(t *testing.T) {
+	b := newTestBroker(testLog())
+	got := map[string]bool{}
+	b.SetAsk(func(_ context.Context, r control.ApprovalRequest) control.ApprovalDecision {
+		got[r.Action] = r.Once
+		return control.DenyOnce
+	})
+	b.Confirm(context.Background(), explicitAction, "merge")
+	b.Confirm(context.Background(), "test_ordinary_delete", "delete")
+	if !got[explicitAction] || got["test_ordinary_delete"] || len(got) != 2 {
+		t.Fatalf("Once by action = %v, want it true for the explicit-only action alone", got)
+	}
+	// The event that backs the request up says the same.
+	b = newTestBroker(testLog())
+	var mu sync.Mutex
+	var events []bool
+	b.SetEvents(func(e agent.Event) {
+		if e.Kind == agent.EventApprovalPending {
+			mu.Lock()
+			events = append(events, e.Approval.Once)
+			mu.Unlock()
+		}
+	})
+	for _, action := range []string{explicitAction, "os_exec"} {
+		id, done := confirmAsync(t, b, context.Background(), action)
+		b.Resolve(id, control.DenyOnce)
+		<-done
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(events) != 2 || !events[0] || events[1] {
+		t.Fatalf("Once on the pending events = %v, want [true false]", events)
 	}
 }

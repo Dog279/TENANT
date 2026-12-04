@@ -75,6 +75,7 @@ const (
 	methodToolsCall = "tools/call"
 	methodResult    = "fleet/result"
 	methodAddresses = "fleet/addresses"
+	methodDesktop   = "fleet/desktop"
 	methodConfirm   = "fleet/confirm"
 	noticeRevoked   = "fleet/revoked"
 )
@@ -358,6 +359,17 @@ type helloResult struct {
 	// older child leaves them out, and an older master reads past them.
 	Arch   string        `json:"arch,omitempty"`   // runtime.GOARCH: which build an update needs
 	Update *UpdateReport `json:"update,omitempty"` // the last update, while the child keeps a word about it
+}
+
+// desktopParams asks how a machine's switch for computer use stands; with
+// Set it turns the switch first.
+type desktopParams struct {
+	Set *bool `json:"set,omitempty"`
+}
+
+type desktopResult struct {
+	Built bool `json:"built"` // the screen tools exist for the machine's operating system
+	On    bool `json:"on"`
 }
 
 type toolsResult struct {

@@ -96,6 +96,8 @@ type Config struct {
 	IMessage IMessageControl
 	// Cron, if set, powers /cron: manage recurring agent-prompt jobs.
 	Cron CronControl
+	// Desktop, if set, powers /desktop: this machine's switch for computer use.
+	Desktop DesktopControl
 	// Logs, if set, powers /logs: the log book's events, an event's detail
 	// and its correlated timeline (TEN-381).
 	Logs control.LogsControl
@@ -2313,6 +2315,17 @@ func (m *model) handleSlash(line string) tea.Cmd {
 // showApproval renders a pending dangerous action and the decision menu.
 func (m *model) showApproval(r ApprovalRequest) {
 	r = safeApproval(r) // a prompt never draws a request as it came (TEN-468)
+	if r.Once {
+		// The action is asked about every time, so its prompt does not offer
+		// the answers that would cover the next one.
+		m.sysChatStyled(
+			fmt.Sprintf("⚠ approval needed — %s\n  %s\n  (action: %s)\n  /approve · /deny   (asked every time)", r.Category, r.Detail, r.Action),
+			cErr.Render("⚠ approval needed — "+r.Category)+"\n"+
+				"  "+cName.Render(r.Detail)+"\n"+
+				"  "+cDim.Render("action: "+r.Action)+"\n  "+
+				cKey.Render("/approve")+cDim.Render(" · ")+cKey.Render("/deny")+cDim.Render("   (asked every time)"))
+		return
+	}
 	plain := fmt.Sprintf("⚠ approval needed — %s\n  %s\n  (action: %s)\n  /approve · /approve session · /approve always · /deny",
 		r.Category, r.Detail, r.Action)
 	styled := cErr.Render("⚠ approval needed — "+r.Category) + "\n" +
@@ -2438,7 +2451,7 @@ func (m *model) applyEvent(e agent.Event) {
 		// approvalMsg didn't deliver this id, surface it from the event (TEN-203).
 		// De-duped by ID so the channel + event never double-add.
 		if e.Approval != nil && !m.hasPending(e.Approval.ID) {
-			r := safeApproval(ApprovalRequest{ID: e.Approval.ID, Category: e.Approval.Category, Action: e.Approval.Action, Detail: e.Approval.Detail})
+			r := safeApproval(ApprovalRequest{ID: e.Approval.ID, Category: e.Approval.Category, Action: e.Approval.Action, Detail: e.Approval.Detail, Once: e.Approval.Once})
 			m.pending = append(m.pending, r)
 			m.showApproval(r)
 			m.turnFeed(cErr.Render("⚠ approval needed: " + r.Category))

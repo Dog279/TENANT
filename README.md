@@ -124,8 +124,9 @@ printf 'remember I prefer Go\nwhat do I prefer?\n' | tenant chat
   Workspace (Gmail, Calendar, Drive), X, iMessage (Messages on a Mac, or
   BlueBubbles), Discord, GitHub (branches, PRs, issues, CI, a gated merge),
   Atlassian (Jira), SimpleFIN (bank balances), 1Password (vaults, items and
-  one secret at a time, through the `op` CLI), cron. Anything that changes the
-  world is gated.
+  one secret at a time, through the `op` CLI), cron, and on a Mac the screen
+  itself (look, click and type in programs that have no other tool; every look
+  and every action asks). Anything that changes the world is gated.
 - **MCP, two ways.** Connect a **remote** MCP server with a browser sign-in
   (`/mcp add <url>`), or declare a **local** one in `config.json` that Tenant
   starts and confines out of process. Each connector has live trust
@@ -241,7 +242,7 @@ cmd/tenant/            # the binary: CLI commands, TUI wiring, plugins' command 
 internal/agent/        # agent runtime: planner loop, tool dispatch, compaction trigger
 internal/memory/       # working / episodic / semantic / skills / archive / soul / compress
 internal/model/        # model router + backends (OpenAI-compatible, anthropic, claudecode, echo) + tool formats
-internal/plugins/      # first-party tools: osys, web, sql, wiki, gsuite, x, imessage, discord, github, atlassian, simplefin, onepassword, crm, cron, mcpremote
+internal/plugins/      # first-party tools: osys, web, sql, wiki, gsuite, x, imessage, discord, github, atlassian, simplefin, onepassword, crm, cron, mcpremote, desktop
 internal/mcp/          # the MCP client; internal/mcpserver is the memory server
 internal/approval/     # the control plane's decision point for dangerous actions
 internal/sandbox/      # the execution sandbox (host, restricted, jobobject backends)

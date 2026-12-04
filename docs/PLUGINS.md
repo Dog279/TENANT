@@ -388,6 +388,7 @@ result and keep using it.
 | `simplefin`| `internal/plugins/simplefin/`        | No (one HTTPS GET; read-only by protocol) | By its activator from `/configure` |
 | `onepassword`| `internal/plugins/onepassword/`    | No (runs the `op` CLI, one process per call, signed in with a service account token in its environment or through the 1Password desktop app; or calls a Connect server's REST API) | At launch with `--onepassword`, or by its activator from `/configure`; a concealed value reaches the model only through `op_read` (egress) |
 | `cron`    | `internal/plugins/cron/`              | No     | A host tool, wired live in the TUI and serve, not a descriptor |
+| `desktop` | `internal/plugins/desktop/`           | No (on macOS a few short `screencapture`, `osascript` and `open` processes per look or gesture) | Always at launch where a driver is built (macOS so far), and offered only while the machine's switch for computer use is on (`desktop` in config.json, `/desktop`); a stub elsewhere that says so. A fleet child serves it behind its own switch (`child.json`) |
 
 Every first-party plugin above except `mcpremote` and `cron` is declared in
 `cmd/tenant/plugin_<id>.go` (`osys` as `os`).
@@ -395,6 +396,7 @@ Every first-party plugin above except `mcpremote` and `cron` is declared in
 `osys` is the "always-on" outlier: zero-config, built every launch and
 registered disabled until `--os` (its `Launch` always builds; its `On`
 decides). Use it as the template for any future zero-config plugin.
+`desktop` is built the same way where it has a driver, with a stub where it has none; what turns it on is not a launch flag but the operator's switch for computer use, which its tools read for every call.
 
 ---
 

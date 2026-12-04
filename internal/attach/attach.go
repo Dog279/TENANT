@@ -19,7 +19,6 @@ import (
 	"image/gif"
 	"image/jpeg"
 	"image/png"
-	"math"
 	"net/http"
 	"os"
 	"os/exec"
@@ -38,8 +37,8 @@ import (
 const (
 	MaxSourceBytes = 20 << 20
 	MaxImageBytes  = 5 << 20
-	MaxLongEdge    = 1568
-	MaxArea        = 1_150_000
+	MaxLongEdge    = model.MaxImageLongEdge
+	MaxArea        = model.MaxImageArea
 	MaxPixels      = 40_000_000
 	keepPNGBytes   = 1 << 20
 	jpegQuality    = 85
@@ -131,7 +130,7 @@ func normalize(ctx context.Context, src []byte) (out []byte, mime string, w, h i
 	if cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > MaxPixels {
 		return nil, "", 0, 0, fmt.Errorf("%w: %d×%d pixels (the limit is %d megapixels)", ErrTooLarge, cfg.Width, cfg.Height, MaxPixels/1_000_000)
 	}
-	tw, th := fit(cfg.Width, cfg.Height)
+	tw, th := model.FitImage(cfg.Width, cfg.Height)
 	if tw == cfg.Width && th == cfg.Height && len(src) <= MaxImageBytes {
 		return src, mime, cfg.Width, cfg.Height, nil // already small enough: keep it byte for byte
 	}
@@ -148,22 +147,6 @@ func normalize(ctx context.Context, src []byte) (out []byte, mime string, w, h i
 		return nil, "", 0, 0, fmt.Errorf("%w: %d MB after scaling", ErrTooLarge, len(out)>>20)
 	}
 	return out, mime, tw, th, nil
-}
-
-// fit returns the size w×h scales to: within MaxLongEdge and MaxArea, never
-// larger than it is.
-func fit(w, h int) (int, int) {
-	f := 1.0
-	if long := max(w, h); long > MaxLongEdge {
-		f = float64(MaxLongEdge) / float64(long)
-	}
-	if area := float64(w) * float64(h); area*f*f > MaxArea {
-		f = math.Sqrt(MaxArea / area)
-	}
-	if f >= 1 {
-		return w, h
-	}
-	return max(1, int(float64(w)*f)), max(1, int(float64(h)*f))
 }
 
 // scale resizes img to tw×th by averaging each destination pixel's source

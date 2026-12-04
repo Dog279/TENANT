@@ -369,6 +369,11 @@ func (m *model) resolveApproval(arg string) {
 		m.sysChat("usage: /approve [session|always]")
 		return
 	}
+	// An action asked about every time has no standing answer: "session" and
+	// "always" cover this one request, and are sent and shown as that.
+	if len(m.pending) > 0 && m.pending[0].Once {
+		d = ApproveOnce
+	}
 	m.sendDecision(d)
 }
 

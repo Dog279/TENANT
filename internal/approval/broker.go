@@ -615,7 +615,7 @@ func (b *Broker) askFrom(ctx context.Context, by, category, action, detail strin
 // records (audit.go); a prompt whose record can't be written under the deny
 // policy is never raised.
 func (b *Broker) askDecision(ctx context.Context, by, cat, action, detail string, sticky bool) control.ApprovalDecision {
-	req := control.ApprovalRequest{Category: cat, Action: action, Detail: detail}
+	req := control.ApprovalRequest{Category: cat, Action: action, Detail: detail, Once: requiresExplicit(action)}
 	if m := b.machine; m != nil {
 		req.Host, req.HostName = m.ID, m.Name
 	}
@@ -636,6 +636,10 @@ func (b *Broker) askDecision(ctx context.Context, by, cat, action, detail string
 		verdict(ctx, cat, action, detail, b.origin, "rate_limit", "denied_policy", control.DenyOnce)
 		return control.DenyOnce
 	}
+	// From here somebody is asked, on one path or the other.
+	asking.Add(1)
+	defer asking.Add(-1)
+
 	// THIRD PATH (Discord buttons, TEN-231): ask is a REPLACEMENT single-owner
 	// backend — the operator decides in Discord, not at any other surface. It
 	// stays BESIDE the fan-out registry on purpose: routing it through Resolve

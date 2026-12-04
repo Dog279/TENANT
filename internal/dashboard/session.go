@@ -63,6 +63,9 @@ func (co *wsCoordinator) startTurn(conn *wsConn, parent context.Context, query s
 		return
 	}
 	turnCtx, cancel := context.WithCancel(parent)
+	if conn.remote {
+		turnCtx = RemoteTurn(turnCtx)
+	}
 	co.id++
 	turnID := co.id
 	co.active = true
@@ -148,19 +151,40 @@ func (co *wsCoordinator) disconnected(conn *wsConn) {
 	co.stop(conn)
 }
 
+type remoteTurnKey struct{}
+
+// RemoteTurn marks ctx as a chat turn whose message did not come from a
+// browser on this computer (atThisComputer): it came through the listener
+// that serves the local network, through a proxy such as `tailscale serve`,
+// or from a script holding the API key. FromRemote reads the mark.
+func RemoteTurn(ctx context.Context) context.Context {
+	return context.WithValue(ctx, remoteTurnKey{}, true)
+}
+
+// FromRemote reports whether ctx is a chat turn started from somewhere other
+// than a browser on this computer. A tool that needs somebody at this
+// machine's screen (the screen tools) asks.
+func FromRemote(ctx context.Context) bool {
+	v, _ := ctx.Value(remoteTurnKey{}).(bool)
+	return v
+}
+
 // startBackground launches a turn with NO connection owner — the SSR/SSE path
 // (TEN-109), where a stateless POST starts the turn and its events fan out to
 // every /events SSE stream via the broker. Returns false if the agent is
 // unavailable or a turn is already running. The turn runs under a background
 // context (not a request), so it survives the POST returning; stopActive (or a
 // natural finish) ends it. Single-active-turn is preserved.
-func (co *wsCoordinator) startBackground(query string, meta map[string]any) bool {
+func (co *wsCoordinator) startBackground(query string, meta map[string]any, remote bool) bool {
 	co.mu.Lock()
 	if co.runner == nil || co.active {
 		co.mu.Unlock()
 		return false
 	}
 	turnCtx, cancel := context.WithCancel(context.Background())
+	if remote {
+		turnCtx = RemoteTurn(turnCtx)
+	}
 	co.id++
 	turnID := co.id
 	co.active = true

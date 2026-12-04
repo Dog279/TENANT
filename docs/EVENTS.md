@@ -1286,6 +1286,7 @@ Writes the `fleet` log.
 | [5001](#fleet-5001) | info | Setup | `The addresses machines dial are now {addresses}` |
 | [5002](#fleet-5002) | info | Setup | `Turns from the {relay} relay may {state} the fleet` |
 | [5003](#fleet-5003) | info | Setup | `Fleet {what}: {change}` |
+| [5004](#fleet-5004) | info | Setup | `Computer use on {name} switched {state} from the master, {by}` |
 
 ### fleet 1
 
@@ -2188,6 +2189,20 @@ Writes the `fleet` log.
 **Why it happens.** tenant fleet group, tenant fleet permissions --defaults set|unset|add|rm, /fleet group in the terminal app, or the dashboard's Fleet page.
 
 **What to do.** None when intended. To lay a group's rules over its members: tenant fleet group apply <group>.
+
+### fleet 5004
+
+`Computer use on {name} switched {state} from the master, {by}`
+
+- **Level:** info · **Channel:** operational · **Task:** Setup · **Log:** fleet
+- **Fields:** `name`, `machine`, `state`, `by`
+- **Find it:** `provider:fleet id:5004`
+
+**What it means.** The operator turned a machine's switch for computer use from the master. On, the master's agent may be shown that machine's screen and may click and type on it, each look and action still asked of the master; off, the machine serves no screen tool. The machine saved the switch in its own child.json and wrote the change in its audit log.
+
+**Why it happens.** /fleet desktop in the terminal app, or Computer use on the machine's page of the dashboard. The same switch is turned on the machine itself with tenant child desktop.
+
+**What to do.** None when intended. If it was not you, switch it off, and find out who has the master's terminal or dashboard.
 
 ## imessage
 
@@ -4263,6 +4278,222 @@ Writes the `plugin.crm` log.
 **Why it happens.** The binary is missing or not executable, or it ran past its timeout.
 
 **What to do.** Check --crm-tool-path (or $CRM_TOOL_PATH), and run the tool by hand to see where it hangs.
+
+## plugin.desktop
+
+Writes the `plugin.desktop` log.
+
+| ID | Level | Task | Message |
+|---|---|---|---|
+| [1](#plugindesktop-1) | info | Lifecycle | `Screen started` |
+| [2](#plugindesktop-2) | info | Lifecycle | `{target} enabled` |
+| [3](#plugindesktop-3) | info | Lifecycle | `{target} disabled` |
+| [1101](#plugindesktop-1101) | info | Look | `picture {picture} of the screen taken: {width} by {height}` |
+| [1102](#plugindesktop-1102) | info | Act | `{tool} sent: {what}` |
+| [1103](#plugindesktop-1103) | info | Switch | `computer use switched {state} on this machine, {by}` |
+| [2101](#plugindesktop-2101) | warning | Refusal | `{tool} refused: the request did not come from this machine's terminal app or dashboard` |
+| [2102](#plugindesktop-2102) | warning | Refusal | `{tool} refused: {reason}` |
+| [2103](#plugindesktop-2103) | warning | Refusal | `the key combination {keys} was refused: it ends or locks the session` |
+| [2104](#plugindesktop-2104) | warning | Refusal | `{tool} was approved and not sent: another request was waiting for an answer` |
+| [2105](#plugindesktop-2105) | warning | Refusal | `{tool} refused: computer use is switched off on this machine` |
+| [3001](#plugindesktop-3001) | error | Lifecycle | `Screen could not start: {err}` |
+| [3101](#plugindesktop-3101) | error | Access | `{tool} could not run: {err}` |
+| [3102](#plugindesktop-3102) | error | Driver | `{tool} failed: {err}` |
+
+### plugin.desktop 1
+
+`Screen started`
+
+- **Level:** info · **Channel:** operational · **Task:** Lifecycle · **Log:** plugin.desktop
+- **Find it:** `provider:plugin.desktop id:1`
+
+**What it means.** The plugin was built and its tools can run.
+
+**Why it happens.** Tenant started with the plugin configured, or the operator enabled it for the first time since.
+
+**What to do.** None.
+
+### plugin.desktop 2
+
+`{target} enabled`
+
+- **Level:** info · **Channel:** operational · **Task:** Lifecycle · **Log:** plugin.desktop
+- **Fields:** `target`, `tools`
+- **Find it:** `provider:plugin.desktop id:2`
+
+**What it means.** The operator turned the plugin, or one of its tools, on.
+
+**Why it happens.** An /enable in the terminal, or the Tools page of the dashboard.
+
+**What to do.** None.
+
+### plugin.desktop 3
+
+`{target} disabled`
+
+- **Level:** info · **Channel:** operational · **Task:** Lifecycle · **Log:** plugin.desktop
+- **Fields:** `target`, `tools`
+- **Find it:** `provider:plugin.desktop id:3`
+
+**What it means.** The operator turned the plugin, or one of its tools, off. The agent can't call it until it is enabled again.
+
+**Why it happens.** A /disable in the terminal, or the Tools page of the dashboard.
+
+**What to do.** None.
+
+### plugin.desktop 1101
+
+`picture {picture} of the screen taken: {width} by {height}`
+
+- **Level:** info · **Channel:** operational · **Task:** Look · **Log:** plugin.desktop
+- **Fields:** `picture`, `width`, `height`, `display`, `tool`
+- **Find it:** `provider:plugin.desktop id:1101`
+
+**What it means.** The agent took a picture of the screen, or of part of it, and the model was given it.
+
+**Why it happens.** The model called desktop_look or desktop_zoom and the operator approved it.
+
+**What to do.** Nothing to do; this is the record of what the model was shown and when. The picture is saved with the conversation's other images.
+
+### plugin.desktop 1102
+
+`{tool} sent: {what}`
+
+- **Level:** info · **Channel:** operational · **Task:** Act · **Log:** plugin.desktop
+- **Fields:** `tool`, `what`
+- **Find it:** `provider:plugin.desktop id:1102`
+
+**What it means.** The agent clicked, dragged, scrolled, typed or pressed a key on this computer.
+
+**Why it happens.** The model called the tool and the operator approved that one action.
+
+**What to do.** Nothing to do. Typed text is recorded as a count of characters, never as the text.
+
+### plugin.desktop 1103
+
+`computer use switched {state} on this machine, {by}`
+
+- **Level:** info · **Channel:** operational · **Task:** Switch · **Log:** plugin.desktop
+- **Fields:** `state`, `by`
+- **Find it:** `provider:plugin.desktop id:1103`
+
+**What it means.** The machine's switch for computer use was turned on or off. With it on, the agent may be shown the screen and may click and type, each time after approval; with it off the screen tools do not run at all.
+
+**Why it happens.** The operator used /desktop or the dashboard's switch on a master, or `tenant child desktop` on a fleet machine.
+
+**What to do.** Nothing to do if that was you. If it was not, switch it off and find out who has the terminal, the dashboard or the machine.
+
+### plugin.desktop 2101
+
+`{tool} refused: the request did not come from this machine's terminal app or dashboard`
+
+- **Level:** warning · **Channel:** operational · **Task:** Refusal · **Log:** plugin.desktop
+- **Fields:** `tool`
+- **Find it:** `provider:plugin.desktop id:2101`
+
+**What it means.** A screen tool was refused before anyone was asked, because the turn came from a chat relay or a scheduled job.
+
+**Why it happens.** A message over Discord or iMessage, or a scheduled job, led the model to call a screen tool. Nobody is watching the screen there, so nobody could judge what a click would do.
+
+**What to do.** Nothing to do if that was not meant. To work the screen, ask from the terminal app or the dashboard on this machine.
+
+### plugin.desktop 2102
+
+`{tool} refused: {reason}`
+
+- **Level:** warning · **Channel:** operational · **Task:** Refusal · **Log:** plugin.desktop
+- **Fields:** `tool`, `reason`
+- **Find it:** `provider:plugin.desktop id:2102`
+
+**What it means.** A screen action was refused, before anyone was asked, because of the program it was aimed at: a terminal, a script editor or a code editor (keys, text and anything that could paste), or Tenant's own dashboard (everything).
+
+**Why it happens.** What is typed into a terminal runs as a command, past the rules os_exec answers to; and the dashboard's buttons answer Tenant's own requests and change its permissions.
+
+**What to do.** Nothing to do. To run a command, the agent uses os_exec. If the dashboard was in the way, keep it in a window of its own.
+
+### plugin.desktop 2103
+
+`the key combination {keys} was refused: it ends or locks the session`
+
+- **Level:** warning · **Channel:** operational · **Task:** Refusal · **Log:** plugin.desktop
+- **Fields:** `keys`
+- **Find it:** `provider:plugin.desktop id:2103`
+
+**What it means.** The model asked for a key combination Tenant never sends: one that locks the screen, logs out, force quits or switches console.
+
+**Why it happens.** The model chose it, by mistake or because something on the screen told it to.
+
+**What to do.** Nothing to do. If it follows text the agent read on the screen, treat that page or document as hostile.
+
+### plugin.desktop 2104
+
+`{tool} was approved and not sent: another request was waiting for an answer`
+
+- **Level:** warning · **Channel:** operational · **Task:** Refusal · **Log:** plugin.desktop
+- **Fields:** `tool`
+- **Find it:** `provider:plugin.desktop id:2104`
+
+**What it means.** The operator approved a screen action while another request for approval was still open, and the action was not sent.
+
+**Why it happens.** The model asked for two things at once. The other request's Approve button may be on the screen, and a click could have pressed it.
+
+**What to do.** Nothing to do: the model is told to ask for one screen action at a time. Answer the other request; the agent asks again.
+
+### plugin.desktop 2105
+
+`{tool} refused: computer use is switched off on this machine`
+
+- **Level:** warning · **Channel:** operational · **Task:** Refusal · **Log:** plugin.desktop
+- **Fields:** `tool`
+- **Find it:** `provider:plugin.desktop id:2105`
+
+**What it means.** A screen tool was called while the machine's switch for computer use was off. Nothing ran and nobody was asked.
+
+**Why it happens.** The tools were enabled some other way (the Tools page, a fleet call) or the model called one from memory.
+
+**What to do.** Nothing to do. To let the agent work the screen, switch computer use on: /desktop enable, the dashboard, or `tenant child desktop enable` on a fleet machine.
+
+### plugin.desktop 3001
+
+`Screen could not start: {err}`
+
+- **Level:** error · **Channel:** operational · **Task:** Lifecycle · **Log:** plugin.desktop
+- **Fields:** `err`
+- **Find it:** `provider:plugin.desktop id:3001`
+
+**What it means.** The plugin could not be built. At launch, Tenant stops with this error; on an /enable, the plugin stays off.
+
+**Why it happens.** Its credentials are missing, expired or revoked, its service or program can't be reached, or a setting is wrong.
+
+**What to do.** Read the error. Run `tenant doctor`, fix the setting or sign in again with /configure, then /enable the plugin.
+
+### plugin.desktop 3101
+
+`{tool} could not run: {err}`
+
+- **Level:** error · **Channel:** operational · **Task:** Access · **Log:** plugin.desktop
+- **Fields:** `tool`, `err`
+- **Find it:** `provider:plugin.desktop id:3101`
+
+**What it means.** A screen tool failed because the operating system has not allowed Tenant to read the screen or to send clicks and keys.
+
+**Why it happens.** On macOS the program Tenant was started from (the terminal app, or Tenant itself as a service) is not switched on under Screen & System Audio Recording or under Accessibility.
+
+**What to do.** Switch it on in System Settings, Privacy & Security, then quit that program and start it again. `tenant doctor` shows which of the two is missing.
+
+### plugin.desktop 3102
+
+`{tool} failed: {err}`
+
+- **Level:** error · **Channel:** operational · **Task:** Driver · **Log:** plugin.desktop
+- **Fields:** `tool`, `err`
+- **Find it:** `provider:plugin.desktop id:3102`
+
+**What it means.** A screen tool failed in the operating system's own screenshot or event programs.
+
+**Why it happens.** The display went away, the session is locked, the screenshot is too large to hand to a model, or the operating system changed something Tenant relies on.
+
+**What to do.** Read the error. Unlock the session and try again; if it persists on an unlocked desktop, report it with the error text.
 
 ## plugin.github
 

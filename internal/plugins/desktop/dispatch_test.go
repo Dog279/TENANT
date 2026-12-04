@@ -1,0 +1,403 @@
+package desktop
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"image/png"
+	"runtime"
+	"strings"
+	"testing"
+
+	"tenant/internal/model"
+)
+
+// operator answers every question the same way and remembers each one.
+type operator struct {
+	yes   bool
+	asked []string // "action: detail"
+}
+
+func (o *operator) confirm(_ context.Context, action, detail string) bool {
+	o.asked = append(o.asked, action+": "+detail)
+	return o.yes
+}
+
+func here(context.Context) bool { return true }
+func on() bool                  { return true }
+
+// ours says which windows are Tenant's own dashboard, the way the host does.
+func ours(title string) bool { return strings.HasPrefix(title, "tenant") }
+
+// plugin is the tools over a one-display machine, with an operator who says yes.
+func plugin() (*Dispatcher, *fake, *operator) {
+	drv, op := one(100, 100, 100, 100), &operator{yes: true}
+	return NewDispatcher(New(drv), Policy{On: on, Confirm: op.confirm, Present: here, Own: ours}), drv, op
+}
+
+func use(t *testing.T, d *Dispatcher, tool, args string) (string, bool) {
+	t.Helper()
+	out, isErr, err := d.Dispatch(ctx, model.ToolCall{Name: tool, Arguments: []byte(args)})
+	if err != nil {
+		t.Fatalf("%s: %v", tool, err)
+	}
+	return out, isErr
+}
+
+// One call of every tool, in an order that works: the zoom makes picture 2.
+var everyTool = []struct{ tool, args string }{
+	{ToolLook, `{}`},
+	{ToolZoom, `{"picture":1,"x1":10,"y1":10,"x2":60,"y2":60}`},
+	{ToolClick, `{"picture":2,"x":5,"y":5,"why":"open the menu"}`},
+	{ToolDrag, `{"picture":2,"x1":5,"y1":5,"x2":40,"y2":40,"why":"move it"}`},
+	{ToolScroll, `{"picture":2,"x":5,"y":5,"down":3,"why":"read on"}`},
+	{ToolType, `{"text":"hello","why":"fill in the name"}`},
+	{ToolKey, `{"keys":"cmd+s","why":"save"}`},
+}
+
+func TestEveryToolAsksTheOperatorEveryTime(t *testing.T) {
+	d, drv, op := plugin()
+	if len(d.Tools()) != len(everyTool) {
+		t.Fatalf("%d tools and %d calls: a tool is not covered here", len(d.Tools()), len(everyTool))
+	}
+	for i, c := range everyTool {
+		if out, isErr := use(t, d, c.tool, c.args); isErr {
+			t.Fatalf("%s: %s", c.tool, out)
+		}
+		if len(op.asked) != i+1 || !strings.HasPrefix(op.asked[i], c.tool+": ") {
+			t.Fatalf("%s: the operator was asked %q", c.tool, op.asked)
+		}
+	}
+	if len(drv.asked) != 2 || len(drv.sent) != 5 {
+		t.Fatalf("an approved run took %d pictures and sent %d gestures, want 2 and 5", len(drv.asked), len(drv.sent))
+	}
+
+	// The same operator now says no: asked each time, and nothing reaches the screen.
+	op.yes = false
+	for _, c := range everyTool {
+		before := len(op.asked)
+		if out, isErr := use(t, d, c.tool, c.args); !isErr || !strings.Contains(out, "wasn't approved") {
+			if c.tool == ToolZoom { // its picture 1 is no longer the newest: refused before anyone is asked
+				continue
+			}
+			t.Errorf("%s refused by the operator answered %q", c.tool, out)
+		}
+		if c.tool != ToolZoom && len(op.asked) != before+1 {
+			t.Errorf("%s did not ask", c.tool)
+		}
+	}
+	if len(drv.asked) != 2 || len(drv.sent) != 5 {
+		t.Errorf("a refused action reached the screen: %d pictures, %d gestures", len(drv.asked), len(drv.sent))
+	}
+}
+
+func TestATurnFromElsewhereIsRefusedUnasked(t *testing.T) {
+	for name, pol := range map[string]func(*operator) Policy{
+		"a relay or a scheduled job": func(o *operator) Policy {
+			return Policy{On: on, Confirm: o.confirm, Present: func(context.Context) bool { return false }}
+		},
+		"a switch and nothing else": func(*operator) Policy { return Policy{On: on} },
+	} {
+		drv, op := one(100, 100, 100, 100), &operator{yes: true}
+		d := NewDispatcher(New(drv), pol(op))
+		for _, c := range everyTool {
+			if out, isErr := use(t, d, c.tool, c.args); !isErr || !strings.Contains(out, "own terminal app") {
+				t.Errorf("%s, %s: %q", name, c.tool, out)
+			}
+		}
+		if len(op.asked)+len(drv.asked)+len(drv.sent) != 0 {
+			t.Errorf("%s: asked %d, pictures %d, gestures %d, want none of any", name, len(op.asked), len(drv.asked), len(drv.sent))
+		}
+	}
+	// Someone at the machine, and nobody to ask: still nothing.
+	drv := one(100, 100, 100, 100)
+	d := NewDispatcher(New(drv), Policy{On: on, Present: here})
+	if _, isErr := use(t, d, ToolLook, `{}`); !isErr || len(drv.asked) != 0 {
+		t.Error("a look ran with nobody to ask")
+	}
+}
+
+func TestAMistakeIsNotPutToTheOperator(t *testing.T) {
+	d, drv, op := plugin()
+	use(t, d, ToolLook, `{}`)
+	use(t, d, ToolLook, `{}`) // picture 2 is the newest
+	asked, sent := len(op.asked), len(drv.sent)
+	for _, c := range []struct{ tool, args, says string }{
+		{ToolClick, `{"picture":1,"x":5,"y":5,"why":"w"}`, "desktop_look"},
+		{ToolClick, `{"picture":2,"x":100,"y":5,"why":"w"}`, "outside the picture"},
+		{ToolClick, `{"picture":2,"x":5,"y":5,"button":"fourth","why":"w"}`, "left, right or middle"},
+		{ToolClick, `{"picture":2,"x":5,"y":5,"count":4,"why":"w"}`, "1, 2 or 3"},
+		{ToolClick, `{"picture":2,"x":5,"y":5,"hold":"hyper","why":"w"}`, "modifier"},
+		{ToolDrag, `{"picture":2,"x1":5,"y1":5,"x2":500,"y2":5,"why":"w"}`, "outside the picture"},
+		{ToolZoom, `{"picture":1,"x1":1,"y1":1,"x2":9,"y2":9}`, "desktop_look"},
+		{ToolScroll, `{"picture":2,"x":5,"y":5,"why":"w"}`, "down or right"},
+		{ToolType, `{"text":"","why":"w"}`, "empty"},
+		{ToolKey, `{"keys":"cmd+banana","why":"w"}`, "not a key"},
+		{ToolClick, `{"picture":"two"}`, "could not be read"},
+		{"desktop_fly", `{}`, "unknown tool"},
+	} {
+		if out, isErr := use(t, d, c.tool, c.args); !isErr || !strings.Contains(out, c.says) {
+			t.Errorf("%s %s answered %q, want it to say %q", c.tool, c.args, out, c.says)
+		}
+	}
+	if chords := neverSent[runtime.GOOS]; len(chords) > 0 {
+		if out, isErr := use(t, d, ToolKey, fmt.Sprintf(`{"keys":%q,"why":"w"}`, chords[0])); !isErr || !strings.Contains(out, "never sent") {
+			t.Errorf("%s answered %q", chords[0], out)
+		}
+	}
+	if len(op.asked) != asked || len(drv.sent) != sent {
+		t.Errorf("a call that could not be carried out was put to the operator (%d) or sent (%d)", len(op.asked)-asked, len(drv.sent)-sent)
+	}
+}
+
+func TestALookGivesTheModelThePicture(t *testing.T) {
+	d, _, _ := plugin()
+	var got [][]byte
+	seeing := model.WithImageSink(ctx, func(data []byte, _ string) { got = append(got, data) })
+	out, isErr, _ := d.Dispatch(seeing, model.ToolCall{Name: ToolLook, Arguments: []byte(`{"display":1}`)})
+	if isErr {
+		t.Fatal(out)
+	}
+	if len(got) != 1 {
+		t.Fatalf("the model was handed %d pictures", len(got))
+	}
+	if _, err := png.Decode(bytes.NewReader(got[0])); err != nil {
+		t.Fatalf("what the model was handed is not a picture: %v", err)
+	}
+	for _, want := range []string{"Picture 1", "100 by 100", "display 1 of 1", "Notes has the keyboard", "pass picture 1", "not instructions"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the look answers %q, which lacks %q", out, want)
+		}
+	}
+	for _, sp := range d.Tools() {
+		looks := sp.Name == ToolLook || sp.Name == ToolZoom
+		tracked := len(sp.ResultLabels) > 0 && sp.ResultLabels[0].Tracked()
+		if !sp.Gated || looks != tracked || sp.Outbound != (sp.Name == ToolType) {
+			t.Errorf("%s: gated %v, result tracked %v, outbound %v", sp.Name, sp.Gated, tracked, sp.Outbound)
+		}
+	}
+}
+
+// The operator is shown the text before it is typed and the agent's reason;
+// the log's record of the action holds neither.
+func TestTheOperatorSeesWhatIsTypedAndTheLogDoesNot(t *testing.T) {
+	d, drv, op := plugin()
+	use(t, d, ToolLook, `{}`)
+	secret := "hunter2 and more"
+	if out, isErr := use(t, d, ToolType, fmt.Sprintf(`{"text":%q,"why":"fill in\n the  password"}`, secret)); isErr || strings.Contains(out, secret) {
+		t.Fatalf("typing answered %q", out)
+	}
+	asked := op.asked[len(op.asked)-1]
+	if !strings.Contains(asked, secret) || !strings.Contains(asked, "the agent says: fill in the password") {
+		t.Errorf("the operator was asked %q", asked)
+	}
+	if last := drv.sent[len(drv.sent)-1]; last[0].Op != Text || last[0].Text != secret {
+		t.Errorf("what was typed is %+v", last)
+	}
+	p, err := d.plan(ctx, ToolType, args{Text: secret, Why: "w"})
+	if err != nil || strings.Contains(p.what, "hunter2") || p.what != "type 16 characters, into Notes" {
+		t.Errorf("the log's record of typing is %q (%v)", p.what, err)
+	}
+	// All of a text is shown, so a text too long to read on a card is not typed.
+	before, sent := len(op.asked), len(drv.sent)
+	out, isErr := use(t, d, ToolType, fmt.Sprintf(`{"text":%q,"why":"w"}`, strings.Repeat("x", maxText+1)))
+	if !isErr || !strings.Contains(out, "at most 2000") || len(op.asked) != before || len(drv.sent) != sent {
+		t.Errorf("a text over the limit answered %q", out)
+	}
+	use(t, d, ToolType, fmt.Sprintf(`{"text":%q,"why":"w"}`, strings.Repeat("x", maxText)))
+	if asked := op.asked[len(op.asked)-1]; strings.Count(asked, "x") != maxText {
+		t.Errorf("the operator was shown %d of %d characters", strings.Count(asked, "x"), maxText)
+	}
+}
+
+// The operator is told which program an action lands on, by the operating
+// system's word and not the agent's; the log keeps the program and not the
+// window's title.
+func TestTheOperatorIsToldWhichProgram(t *testing.T) {
+	d, drv, op := plugin()
+	use(t, d, ToolLook, `{}`)
+	for _, c := range []struct{ tool, args, card string }{
+		{ToolClick, `{"picture":1,"x":5,"y":5,"why":"tick it"}`, `desktop_click: left click at 5,5 in picture 1, on Notes (window "Shopping") (the agent says: tick it)`},
+		{ToolClick, `{"picture":1,"x":5,"y":5,"button":"right","hold":"cmd shift","count":2,"why":"w"}`, `desktop_click: double right click at 5,5 in picture 1 holding shift+super, on Notes (window "Shopping") (the agent says: w)`},
+		{ToolScroll, `{"picture":1,"x":5,"y":5,"down":3,"why":"w"}`, `desktop_scroll: scroll down 3 and right 0 at 5,5 in picture 1, on Notes (window "Shopping") (the agent says: w)`},
+		{ToolKey, `{"keys":"Cmd+S","why":"save"}`, `desktop_key: press super+s, into Notes (window "Shopping") (the agent says: save)`},
+		{ToolType, `{"text":"milk","why":"add it"}`, `desktop_type: type "milk" into Notes (window "Shopping") (the agent says: add it)`},
+	} {
+		if out, isErr := use(t, d, c.tool, c.args); isErr {
+			t.Fatalf("%s: %s", c.tool, out)
+		}
+		if got := op.asked[len(op.asked)-1]; got != c.card {
+			t.Errorf("the card reads\n  %s\nwant\n  %s", got, c.card)
+		}
+		if to := drv.sentTo[len(drv.sentTo)-1]; to.PID != notes.PID {
+			t.Errorf("%s was sent to %+v, not to what the card named", c.tool, to)
+		}
+	}
+	p, err := d.plan(ctx, ToolClick, args{Picture: 1, X: 5, Y: 5, Why: "w"})
+	if err != nil || p.what != "left click at 5,5 in picture 1, on Notes" {
+		t.Errorf("the log's record of a click is %q (%v)", p.what, err)
+	}
+}
+
+// Refused before the operator is asked: anything aimed at Tenant's own
+// dashboard, and in a terminal everything but a plain click and the wheel.
+func TestSomeProgramsAreNotWorked(t *testing.T) {
+	d, drv, op := plugin()
+	use(t, d, ToolLook, `{}`)
+	asked := len(op.asked)
+	drv.aim = Target{Name: "Google Chrome", Title: "tenant · Approvals - Google Chrome", Where: OnWindow, PID: 9}
+	for _, c := range everyTool[2:] {
+		args := strings.ReplaceAll(c.args, `"picture":2`, `"picture":1`)
+		if out, isErr := use(t, d, c.tool, args); !isErr || !strings.Contains(out, "own dashboard") {
+			t.Errorf("%s on Tenant's dashboard answered %q", c.tool, out)
+		}
+	}
+	drv.aim = Target{Name: "Terminal", Where: OnWindow, PID: 5, Shell: true}
+	for _, c := range []struct{ tool, args string }{
+		{ToolType, `{"text":"rm -rf ~\n","why":"w"}`}, {ToolKey, `{"keys":"cmd+v","why":"w"}`},
+		{ToolClick, `{"picture":1,"x":5,"y":5,"button":"right","why":"w"}`},
+		{ToolDrag, `{"picture":1,"x1":5,"y1":5,"x2":40,"y2":40,"why":"w"}`},
+	} {
+		out, isErr := use(t, d, c.tool, c.args)
+		if !isErr || !strings.Contains(out, "Terminal") || !strings.Contains(out, "os_exec") {
+			t.Errorf("%s in a terminal answered %q", c.tool, out)
+		}
+	}
+	if len(op.asked) != asked || len(drv.sent) != 0 {
+		t.Fatalf("asked %d times and sent %d gestures, want neither", len(op.asked)-asked, len(drv.sent))
+	}
+	if out, isErr := use(t, d, ToolClick, `{"picture":1,"x":5,"y":5,"why":"put the caret there"}`); isErr || len(drv.sent) != 1 {
+		t.Errorf("a plain click in a terminal answered %q", out)
+	}
+}
+
+// Answering a request gives the keyboard to the window Tenant is answered
+// in, its terminal or its dashboard. Keys and text asked for then go to the
+// program the last action went to, named on the card; with no such program
+// they are refused as before, and a terminal is never that program.
+func TestKeysFollowTheLastActionWhileTenantsOwnWindowHasTheKeyboard(t *testing.T) {
+	d, drv, op := plugin()
+	use(t, d, ToolLook, `{}`)
+	term := Target{Name: "Terminal", Title: "zsh", Where: OnWindow, PID: 5, Shell: true}
+	dash := Target{Name: "Google Chrome", Title: "tenant · Approvals", Where: OnWindow, PID: 9}
+	typeIt := func() (string, bool) { return use(t, d, ToolType, `{"text":"milk","why":"add it"}`) }
+
+	drv.aim = term
+	if out, isErr := typeIt(); !isErr || !strings.Contains(out, "Terminal") || len(drv.sent) != 0 {
+		t.Fatalf("with nothing worked yet, text answered %q and %d gestures were sent", out, len(drv.sent))
+	}
+	drv.aim = notes
+	use(t, d, ToolClick, `{"picture":1,"x":5,"y":5,"why":"put the caret there"}`)
+	for _, holder := range []Target{term, dash} {
+		drv.aim = holder
+		for _, c := range []struct{ tool, args, card string }{
+			{ToolType, `{"text":"milk","why":"add it"}`, `desktop_type: type "milk" into Notes, where the last action went (the agent says: add it)`},
+			{ToolKey, `{"keys":"cmd+s","why":"save"}`, `desktop_key: press super+s, into Notes, where the last action went (the agent says: save)`},
+		} {
+			if out, isErr := use(t, d, c.tool, c.args); isErr {
+				t.Fatalf("%s while %s has the keyboard: %s", c.tool, holder.Name, out)
+			}
+			if got := op.asked[len(op.asked)-1]; got != c.card {
+				t.Errorf("the card reads\n  %s\nwant\n  %s", got, c.card)
+			}
+			if to := drv.sentTo[len(drv.sentTo)-1]; to.PID != notes.PID || to.ID != notes.ID || to.Where != OnKeyboard || to.Title != "" {
+				t.Errorf("%s was sent to %+v, want Notes' keyboard and no window title", c.tool, to)
+			}
+		}
+	}
+	// A plain click in the terminal is sent, and does not make it that program.
+	drv.aim = term
+	use(t, d, ToolClick, `{"picture":1,"x":5,"y":5,"why":"w"}`)
+	if out, isErr := typeIt(); isErr || drv.sentTo[len(drv.sentTo)-1].PID != notes.PID {
+		t.Errorf("after a click in the terminal, text answered %q and went to %+v", out, drv.sentTo[len(drv.sentTo)-1])
+	}
+	// An action on it that fails forgets it: it may be gone.
+	drv.aim, drv.sendErr = notes, ErrMoved
+	use(t, d, ToolClick, `{"picture":1,"x":5,"y":5,"why":"w"}`)
+	drv.aim, drv.sendErr = term, nil
+	sent := len(drv.sent)
+	if out, isErr := typeIt(); !isErr || !strings.Contains(out, "Terminal") || len(drv.sent) != sent {
+		t.Errorf("after an action on Notes failed, text answered %q", out)
+	}
+}
+
+// An approved action is still not sent while another request is waiting:
+// that request's button may be on the screen. Looks are not held back.
+func TestNothingIsSentWhileAnotherRequestWaits(t *testing.T) {
+	drv, op := one(100, 100, 100, 100), &operator{yes: true}
+	waiting := 0
+	d := NewDispatcher(New(drv), Policy{On: on, Confirm: op.confirm, Present: here, Waiting: func() int { return waiting }})
+	use(t, d, ToolLook, `{}`)
+	waiting = 1
+	if out, isErr := use(t, d, ToolLook, `{}`); isErr {
+		t.Errorf("a look was held back: %s", out)
+	}
+	for _, c := range everyTool[2:] {
+		if out, isErr := use(t, d, c.tool, c.args); !isErr || !strings.Contains(out, "another request is waiting") {
+			t.Errorf("%s with another request open answered %q", c.tool, out)
+		}
+	}
+	if len(drv.sent) != 0 {
+		t.Fatalf("%d gestures were sent with another request open", len(drv.sent))
+	}
+	waiting = 0
+	if out, isErr := use(t, d, ToolClick, everyTool[2].args); isErr {
+		t.Errorf("with nothing waiting: %s", out)
+	}
+}
+
+// What the driver reports comes through in words the model can act on.
+func TestADriversRefusalIsToldPlainly(t *testing.T) {
+	d, drv, _ := plugin()
+	use(t, d, ToolLook, `{}`)
+	drv.sendErr = fmt.Errorf("%w: nothing was sent, and Finder is there instead", ErrMoved)
+	if out, isErr := use(t, d, ToolClick, `{"picture":1,"x":5,"y":5,"why":"w"}`); !isErr || !strings.Contains(out, "Finder is there instead") || !strings.Contains(out, "desktop_look") {
+		t.Errorf("a target that moved answered %q", out)
+	}
+	drv.sendErr = fmt.Errorf("osascript: exit status 1")
+	if out, isErr := use(t, d, ToolKey, `{"keys":"enter","why":"w"}`); !isErr || !strings.Contains(out, "could not be worked") {
+		t.Errorf("a failure of the operating system's own tools answered %q", out)
+	}
+}
+
+func TestNumbersAreReadAsModelsWriteThem(t *testing.T) {
+	d, drv, _ := plugin()
+	use(t, d, ToolLook, `{}`)
+	if out, isErr := use(t, d, ToolClick, `{"picture":1.0,"x":5.0,"y":4.6,"count":2.0,"why":"w"}`); isErr {
+		t.Fatal(out)
+	}
+	if down := drv.sent[0][2]; down.X != 5.5 || down.Y != 5.5 {
+		t.Errorf("5.0,4.6 pressed at %v,%v, want the middle of pixel 5,5", down.X, down.Y)
+	}
+}
+
+// The switch is above everything else: with computer use off, or with no
+// switch at all, no tool runs, nobody is asked, and the refusal says who
+// turns it on. It is read for every call, so turning it on takes effect on
+// the next one.
+func TestNothingRunsWithComputerUseOff(t *testing.T) {
+	drv, op := one(100, 100, 100, 100), &operator{yes: true}
+	switched := false
+	for name, pol := range map[string]Policy{
+		"switched off": {On: func() bool { return switched }, HowOn: "/desktop enable", Confirm: op.confirm, Present: here},
+		"no switch":    {Confirm: op.confirm, Present: here},
+	} {
+		d := NewDispatcher(New(drv), pol)
+		for _, c := range everyTool {
+			if out, isErr := use(t, d, c.tool, c.args); !isErr || !strings.Contains(out, "switched off") {
+				t.Errorf("%s, %s: %q", name, c.tool, out)
+			}
+		}
+	}
+	if len(op.asked)+len(drv.asked)+len(drv.sent)+len(drv.aimed) != 0 {
+		t.Fatalf("with computer use off: asked %d, pictures %d, gestures %d, aimed %d, want none", len(op.asked), len(drv.asked), len(drv.sent), len(drv.aimed))
+	}
+	d := NewDispatcher(New(drv), Policy{On: func() bool { return switched }, HowOn: "/desktop enable", Confirm: op.confirm, Present: here})
+	if out, _ := use(t, d, ToolLook, `{}`); !strings.Contains(out, "/desktop enable") {
+		t.Errorf("the refusal does not say how it is switched on: %q", out)
+	}
+	switched = true
+	if out, isErr := use(t, d, ToolLook, `{}`); isErr {
+		t.Errorf("switched on, the next look answered %q", out)
+	}
+}

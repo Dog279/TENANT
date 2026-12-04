@@ -5,6 +5,59 @@ Releases page.
 
 ## Unreleased
 
+- **The agent can see and work this computer's screen (macOS).** A new plugin, `desktop`, for
+  the programs that have no other tool, behind its own switch for computer use. Seven tools: `desktop_look` takes a
+  picture of a display and gives it to the model, `desktop_zoom` takes a closer one of part of
+  it, and `desktop_click`, `desktop_drag`, `desktop_scroll`, `desktop_type` and `desktop_key`
+  work the pointer and the keyboard at positions in the newest picture.
+  - **The switch.** Computer use is off until the operator turns it on: `/desktop enable` in the
+    terminal app, or Computer use on the dashboard's Approvals & safety page (after a
+    confirmation, and only from a signed-in browser on that computer). It is saved as `desktop`
+    in `config.json`, takes effect at once, and sits above the approvals: while it is off the
+    tools are not offered and nothing else turns them on.
+  - **A fleet machine has its own switch**, the `desktop` key of its `child.json`. It is turned
+    on the machine (`tenant child desktop enable|disable`) or from the master, over the link:
+    `/fleet desktop <name> enable|disable`, or Computer use on the machine's page of the
+    dashboard (to turn it on: a confirmation, from a browser on the master). The running child
+    takes it up at once and writes each change in its audit log, saying whether the machine or
+    the master made it. The master writes that one key of the machine's settings and no other,
+    and the machine's ceiling still limits what its screen may be used for. With it on, the master's
+    agent works that machine's screen through `fleet_call`, from a turn at the master's own
+    terminal app or dashboard, and every look and action is asked of the master. Under the
+    `no-exec` ceiling the pointer and the keyboard are refused. A child installed as the
+    machine's service runs as root, so it starts the screen programs in the logged-in user's
+    session; that path has not been run on a real machine yet.
+  - Every look and every action asks the operator, each time. A category set to allow, a
+    session grant and "always" on a prompt approve none of them; only a rule that names the
+    tool does (`/permissions`). The terminal app's card for an action that asks every time
+    (these tools, a pull request merge) now offers only `/approve` and `/deny`, and `/approve
+    session` typed anyway is sent and shown as the one-time approval it is.
+  - An action is aimed at a program, and the card says which: `left click at 640,412 in picture
+    3, on Safari (window "Inbox")`, by macOS's word, with the agent's own reason beside it.
+    Answering takes the keyboard to wherever you answered, so Tenant brings that program back
+    to the front before it sends, and sends nothing if another window is in its place. Keys
+    and text asked for while Tenant's own terminal or dashboard has the keyboard go to the
+    program the last action went to, which the card names.
+  - Refused before anyone is asked: a turn from Discord, iMessage or a scheduled job, and a
+    dashboard message from anywhere but a signed-in browser on this computer (nobody there is
+    watching the screen; that covers the network listener, `tailscale serve` or another proxy,
+    and the API key); anything
+    aimed at Tenant's own dashboard; and, in a terminal, a script editor or a code editor, keys,
+    text and everything the pointer could paste with, which leaves a plain left click and the
+    scroll wheel. The terminal Tenant itself runs in counts as one.
+  - An approved action is not sent while another request is waiting for an answer: its button
+    may be on the screen. A few key combinations are never sent (lock, log out, force quit).
+  - It is Go and three programs every Mac has, `screencapture`, `osascript` and `open`: nothing
+    to install. macOS must allow the program Tenant runs in under Screen & System Audio
+    Recording and under Accessibility; `tenant doctor` says which is missing. Windows and
+    Linux answer that the tools are not built for them yet.
+  - What to know: before going back to an older Tenant, switch computer use off on a fleet
+    machine, since an older Tenant refuses a `child.json` with a key it does not know; a menu
+    or a popover closes when you switch window to answer, so the agent
+    is told to use keyboard shortcuts instead; the approval's record in the Security log holds
+    what the card showed, typed text included; some models answer with positions on a 0 to
+    1000 scale instead of pixels, and there is no setting for that yet.
+
 - **Tenant no longer runs cosign.** A release is checked with what the binary itself carries
   and nothing installed beside it. A binary with the project key (the main repository's
   releases after 0.4.0-beta.1) takes only a release whose `checksums.txt.sig` verifies, in

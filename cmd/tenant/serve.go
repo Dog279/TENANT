@@ -734,6 +734,7 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 		tools:      dashTools{mainTools},
 		mem:        dashMemory{memCtl},
 		cron:       dashCronCtl,
+		desktop:    desktopCtl{mux: mux, cfgDir: c.cfgDir, lc: c.lc},
 		// Watched-repo list for the Integrations page. serve builds its OWN
 		// dashboardManager, so anything wired only in cmdTUI is silently absent
 		// here — which is exactly how this section came up empty the first time.

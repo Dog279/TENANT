@@ -32,10 +32,12 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"tenant/internal/fleet"
 	"tenant/internal/model"
+	"tenant/internal/plugins/desktop"
 	"tenant/internal/plugins/osys"
 	"tenant/internal/plugins/web"
 	"tenant/internal/sandbox"
@@ -54,6 +56,53 @@ func childDataDir(dir string) string { return filepath.Clean(dir) + "-data" }
 // childMemoryDir holds the copies of the machine's memory its master sent
 // (TEN-532): inside the child's own directory, which the file tools refuse.
 func childMemoryDir(dir string) string { return filepath.Join(dir, "memory") }
+
+// desktopWatch follows this machine's switch for computer use: it lists the
+// screen tools while the switch is on and withdraws them when it goes off,
+// and it writes the audit record of the switch, once when the child starts
+// with it on and at each change it sees after that. The switch is turned by `tenant child desktop`, or by
+// the master over the link, while this process holds the audit log, so this
+// process is the one that can write the record.
+type desktopWatch struct {
+	master atomic.Bool // the change about to be seen is the master's doing
+}
+
+// Whose doing a change of the switch was, as the audit record's By says it.
+const (
+	desktopByMachine = "a command on this machine"
+	desktopByMaster  = "the master, over the link"
+)
+
+// fromMaster is fleet.ClientConfig.DesktopSet: the master is turning the
+// switch, and the next change seen is that.
+func (w *desktopWatch) fromMaster(bool) { w.master.Store(true) }
+
+func (w *desktopWatch) run(ctx context.Context, current func() (fleet.Child, error), audit *fleet.AuditLog, mux *toolMux) {
+	word := map[bool]string{true: "on", false: "off"}
+	last, first := false, true
+	for {
+		if cur, err := current(); err == nil && cur.Desktop != last {
+			from, by := word[last], desktopByMachine
+			if first {
+				from = ""
+			}
+			if w.master.Swap(false) {
+				by = desktopByMaster
+			}
+			last = cur.Desktop
+			_, _, _ = mux.SetEnabled("desktop", last)
+			said := "by " + by
+			if err := audit.DesktopChanged(by, from, word[last]); err != nil {
+				said += " (the audit log did not take the record: " + err.Error() + ")"
+			}
+			desktop.Switched.Log(ctx, "state", word[last], "by", said)
+		}
+		first = false
+		if !sleepCtx(ctx, childPoll) {
+			return
+		}
+	}
+}
 
 // buildChildMux builds the tools the child in dir serves. confirm is the
 // approval hook every tool gets and current reads the machine's child.json
@@ -83,6 +132,31 @@ func buildChildMux(ctx context.Context, dir string, confirm confirmFunc, current
 	// The browser starts when a call first needs it.
 	browser := newLazyWeb(webConfig(dir, &pluginFlags{}, c.lc), web.Policy{Confirm: confirm}, filepath.Join(data, "screenshots"), nil, nil, log)
 	mux.Add("web", browser)
+
+	// The screen, where a driver is built, behind this machine's own switch
+	// for computer use (child.json `desktop`), read for every call so that
+	// turning it takes effect at once. Nobody is at this screen to ask: the
+	// master asked, and each look and action is asked of the master like any
+	// gated tool. The master's dashboard may be open on this very screen, so
+	// it is not acted on here either.
+	if desktop.Built {
+		mux.Add("desktop", desktop.NewDispatcher(desktop.New(desktop.Native()), desktop.Policy{
+			On: func() bool {
+				cur, err := current()
+				return err == nil && cur.Desktop
+			},
+			HowOn:   "`tenant child desktop enable` on that machine, or Computer use on its page of the master's dashboard",
+			Confirm: confirm,
+			Present: func(context.Context) bool { return true },
+			Own:     ownDashboard,
+		}))
+		// Listed only while the switch is on (desktopWatch keeps that up as
+		// it changes): a master that asks what the machine serves is not
+		// shown seven tools that would refuse.
+		if cur, err := current(); err != nil || !cur.Desktop {
+			_, _, _ = mux.SetEnabled("desktop", false)
+		}
+	}
 
 	stop = func() {
 		svc.Close()
@@ -135,7 +209,10 @@ func buildChildMux(ctx context.Context, dir string, confirm confirmFunc, current
 // guesses "no" is not one.
 func childRunsCommand(action string) bool {
 	_, declared := plugins().ActionCategory(action)
-	return !declared || strings.HasPrefix(action, "os_exec")
+	// The pointer and the keyboard can start any program the screen shows:
+	// a machine that runs no command for its master is not worked that way
+	// either.
+	return !declared || strings.HasPrefix(action, "os_exec") || slices.Contains(desktop.Acts, action)
 }
 
 // childExecConfig is the os service of a child: its commands run through the

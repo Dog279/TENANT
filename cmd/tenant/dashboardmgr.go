@@ -33,6 +33,7 @@ type dashboardManager struct {
 	tools        dashboard.ToolControl
 	mem          dashboard.MemoryControl       // TEN-88: memory curator surface (nil-safe)
 	cron         dashboard.CronControl         // recurring-job admin surface (nil-safe)
+	desktop      dashboard.DesktopControl      // this machine's switch for computer use (nil-safe)
 	githubRepos  dashboard.GitHubReposControl  // watched GitHub repos + per-repo write (nil-safe)
 	secrets      dashboard.SecretsControl      // write-only API-key admin surface (nil-safe)
 	eval         dashboard.EvalControl         // TEN-201: eval/quality surface (nil-safe)
@@ -128,6 +129,9 @@ func (m *dashboardManager) enable(wait time.Duration) (string, error) {
 	}
 	if m.cron != nil {
 		srv.SetCron(m.cron)
+	}
+	if m.desktop != nil {
+		srv.SetDesktop(m.desktop)
 	}
 	if m.secrets != nil {
 		srv.SetSecrets(m.secrets)

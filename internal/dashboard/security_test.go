@@ -293,6 +293,7 @@ var reviewedMutations = map[string]confirmGate{
 	// Approvals & safety (TEN-207, D4): Allow is the step; Ask, Deny, Allow
 	// once and "Keep them at Ask" are one tap; pairing's Allow once asks.
 	"POST /safety/mode":           unless("mode", "ask", "deny"),
+	"POST /safety/desktop":        unless("enabled", "", "false"), // computer use on this computer: turning it on asks first
 	"POST /safety/new":            noStep,
 	"POST /safety/approvals/{id}": withArm(unless("decision", "approve", "deny"), pairingRequest),
 	// Fleet (TEN-533): typing a machine's six digits is the step, and the
@@ -302,6 +303,7 @@ var reviewedMutations = map[string]confirmGate{
 	"POST /fleet/add":          noStep, // a code joins nothing until its machine's six digits are typed (TEN-541)
 	"POST /fleet/init":         noStep, // opens the fleet port and nothing else: no machine joins without a code and its six digits
 	"POST /fleet/rename":       noStep,
+	"POST /fleet/desktop":      unless("enabled", "", "false"), // computer use on a machine: turning it on asks first
 	"POST /fleet/revoke":       always,
 	"POST /fleet/remove":       always, // wipes the machine's child and cannot be taken back
 	"POST /fleet/permission":   unless("mode", "ask", "deny"),

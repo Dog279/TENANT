@@ -46,6 +46,10 @@ type ApprovalRequest struct {
 	// have chosen it). Both are empty for an action on this computer. Detail
 	// starts with the same two, so no surface shows such a request without them.
 	Host, HostName string
+	// Once: the action is asked about every time (approval.RequireExplicit), so
+	// "for this session" and "always" cover this one request, like a plain
+	// yes. A surface offers only the answers that mean something.
+	Once bool
 }
 
 // PendingApproval is one still-pending approval, as the dashboard lists it.

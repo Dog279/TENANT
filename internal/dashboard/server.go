@@ -99,6 +99,7 @@ type Server struct {
 	logbook      *logapi.API         // the log book's API v2 over logs (logbook.go)
 	rules        RuleControl         // per-tool permission rules (Tools page card); nil = card hidden
 	safety       SafetyControl       // TEN-207: the main broker's category modes; nil = "isn't available"
+	desktop      DesktopControl      // this machine's switch for computer use; nil = no card
 	safetyFacts  func() SafetyFacts  // who commands run as, and whether sandboxed (nil-safe)
 	agents       AgentControl        // TEN-209: named helpers; nil = "isn't available"
 	goal         GoalControl         // TEN-212: the goal loop; nil under serve

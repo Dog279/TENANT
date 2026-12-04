@@ -568,6 +568,12 @@ type fleetViewOnly struct {
 
 func (f *fleetViewOnly) View() dashboard.FleetView { return f.v }
 
+// Desktop is asked as a connected machine's page is drawn; this control has
+// no machine to ask.
+func (f *fleetViewOnly) Desktop(string) (dashboard.FleetDesktop, error) {
+	return dashboard.FleetDesktop{}, dashboard.PlainError("Its switch can't be read: no process holds the fleet.")
+}
+
 // fleetPager is a dashboard that shows one machine at a time.
 type fleetPager struct {
 	srv  *dashboard.Server

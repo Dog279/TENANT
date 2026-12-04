@@ -166,7 +166,7 @@ func (r *registry) emitEvent(kind agent.EventKind, p *pendingReq, outcome string
 		Text:    fmt.Sprintf("%s: %s", p.req.Action, p.req.Detail),
 		Approval: &agent.ApprovalEvent{
 			ID: p.id, Category: p.req.Category, Action: p.req.Action,
-			Detail: p.req.Detail, Origin: p.origin, Outcome: outcome,
+			Detail: p.req.Detail, Origin: p.origin, Outcome: outcome, Once: p.req.Once,
 		},
 	})
 }

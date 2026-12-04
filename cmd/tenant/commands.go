@@ -2515,6 +2515,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 		tools:      dashTools{mainTools},
 		mem:        dashMemory{memCtl},
 		cron:       dashCronCtl,
+		desktop:    desktopCtl{mux: mux, cfgDir: c.cfgDir, lc: c.lc},
 		// Watched-repo list for the Integrations page; shares storage and
 		// semantics with the TUI /github command via githubTUIControl.
 		githubRepos: dashGitHubRepos{c: githubTUIControl{cfgDir: c.cfgDir, lc: c.lc}},
@@ -3182,6 +3183,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 		Relay:           relayMgr,
 		IMessage:        imsgAllowMgr,
 		Cron:            tuiCronCtl,
+		Desktop:         desktopCtl{mux: mux, cfgDir: c.cfgDir, lc: c.lc},
 		Logs:            newTUILogs(hub, st.runs),
 		MCP:             mcpCtl,
 		GitHub:          githubTUIControl{cfgDir: c.cfgDir, lc: c.lc},

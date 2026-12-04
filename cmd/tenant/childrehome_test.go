@@ -458,13 +458,16 @@ func TestChildRehomeIsStartedOnlyOnTheMachine(t *testing.T) {
 	// where the machine dials and not whose certificate it pins. (Until
 	// 0.4.0-beta.3 there was one exception, fleet/rekey, for a machine moving
 	// off its certificate from before the ML-DSA-87 profile.)
-	if want := []string{"cmd/tenant/childctl.go: childInstall", "cmd/tenant/childctl.go: childRehome", "cmd/tenant/childctl.go: childUpdates", "internal/fleet/child.go: UpdateChild",
-		"internal/fleet/client.go: addresses"}; !slices.Equal(writers, want) {
+	// Since computer use, a second writer acts on the link: fleet/desktop,
+	// which turns the machine's switch for it (child.json `desktop`) and
+	// writes that one key; and one more command on the machine does the same.
+	if want := []string{"cmd/tenant/childctl.go: childDesktop", "cmd/tenant/childctl.go: childInstall", "cmd/tenant/childctl.go: childRehome", "cmd/tenant/childctl.go: childUpdates", "internal/fleet/child.go: UpdateChild",
+		"internal/fleet/client.go: addresses", "internal/fleet/client.go: desktop"}; !slices.Equal(writers, want) {
 		t.Errorf("child.json is written from %q, want %q", writers, want)
 	}
 	slices.Sort(methods)
 	methods = slices.Compact(methods)
-	link := []string{"fleet/addresses", "fleet/confirm", "fleet/hello", "fleet/memory/get", "fleet/memory/list",
+	link := []string{"fleet/addresses", "fleet/confirm", "fleet/desktop", "fleet/hello", "fleet/memory/get", "fleet/memory/list",
 		"fleet/memory/purge", "fleet/memory/put", "fleet/result", "fleet/revoked", "fleet/update"}
 	if !slices.Equal(methods, link) {
 		t.Errorf("the link's methods are %q, want %q: a new one is reviewed here, and none may change which master a child trusts", methods, link)

@@ -20,11 +20,14 @@ import (
 // fakeFleet is a FleetControl: it records each change as
 // "op|machine|args…" and applies it to its view as the fleet does.
 type fakeFleet struct {
-	mu    sync.Mutex
-	view  FleetView
-	code  string // the six digits its pending machines show
-	err   error  // what every change fails with
-	calls []string
+	desktop    map[string]bool // each machine's switch for computer use
+	noDesktop  bool            // the machine's operating system has no screen tools
+	desktopErr error
+	mu         sync.Mutex
+	view       FleetView
+	code       string // the six digits its pending machines show
+	err        error  // what every change fails with
+	calls      []string
 	// identity is the last recovery identity Recover was handed.
 	identity string
 }
@@ -167,6 +170,28 @@ func (f *fakeFleet) Recover(id, was string, identity []byte) (string, error) {
 		return "", PlainError("that is not a recovery identity")
 	}
 	return "generation 3 was read", nil
+}
+
+func (f *fakeFleet) Desktop(id string) (FleetDesktop, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.desktopErr != nil {
+		return FleetDesktop{}, f.desktopErr
+	}
+	return FleetDesktop{Built: !f.noDesktop, On: f.desktop[id]}, nil
+}
+
+func (f *fakeFleet) SetDesktop(id string, on bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, err := f.change("desktop", id, fmt.Sprint(on)); err != nil {
+		return err
+	}
+	if f.desktop == nil {
+		f.desktop = map[string]bool{}
+	}
+	f.desktop[id] = on
+	return nil
 }
 
 func (f *fakeFleet) Update(id, version, _ string, allowOlder bool) error {

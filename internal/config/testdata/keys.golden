@@ -46,6 +46,7 @@ config.json: dashboard.lan.allow
 config.json: dashboard.lan.enabled
 config.json: dashboard.tls_cert
 config.json: dashboard.tls_key
+config.json: desktop
 config.json: embed
 config.json: embed.auth
 config.json: embed.auth.key_env

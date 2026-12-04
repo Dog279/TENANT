@@ -71,6 +71,13 @@ const (
 	// AuditUpdates: someone on this machine changed whose word an update is
 	// taken on (tenant child updates): From and To are the rules.
 	AuditUpdates = "updates"
+	// AuditDesktop: this machine's switch for computer use (child.json
+	// `desktop`) is not what it was: From and To are "on", "off" or, in a
+	// child process's first record, "" for a switch that was already on when
+	// it started. By says whose doing it was: a command on the machine
+	// (tenant child desktop) or the master, over the link. The running child
+	// writes it.
+	AuditDesktop = "desktop"
 	// AuditUnprotected: the child process runs without one of its process
 	// protections (TEN-535): Control is the control's id, Note the system's
 	// reason. Written once per control at the start of a child process, before
@@ -138,7 +145,7 @@ func parseAuditRecord(line []byte) (AuditRecord, error) {
 		return AuditRecord{}, err
 	}
 	if _, err := parseDigest(r.Prev, sha256.Size); err != nil || r.Seq == 0 || r.Time.IsZero() ||
-		(r.Event != AuditCall && r.Event != AuditDone && r.Event != AuditRehome && r.Event != AuditRekey && r.Event != AuditUpdates && r.Event != AuditUnprotected) {
+		(r.Event != AuditCall && r.Event != AuditDone && r.Event != AuditRehome && r.Event != AuditRekey && r.Event != AuditUpdates && r.Event != AuditUnprotected && r.Event != AuditDesktop) {
 		return AuditRecord{}, errors.New("not an audit record")
 	}
 	return r, nil
@@ -469,6 +476,13 @@ func (l *AuditLog) append(rec AuditRecord) (string, error) {
 // the system log, when it returns.
 func (l *AuditLog) Rehome(by, from, to string) error {
 	_, err := l.append(AuditRecord{Event: AuditRehome, By: by, From: from, To: to})
+	return err
+}
+
+// DesktopChanged writes the record of this machine's switch for computer use
+// being found changed: by is where the change was seen.
+func (l *AuditLog) DesktopChanged(by, from, to string) error {
+	_, err := l.append(AuditRecord{Event: AuditDesktop, By: by, From: from, To: to})
 	return err
 }
 

@@ -63,6 +63,7 @@ type ApprovalEvent struct {
 	Detail   string // human-readable detail
 	Origin   string // "local" | "imessage" | "discord" — which surface raised it
 	Outcome  string // "" while pending; approved|approved_session|approved_always|denied|denied_shutdown|expired when resolved
+	Once     bool   // control.ApprovalRequest.Once: no answer covers the next request
 }
 
 // Event is one live update during a turn. Only the fields relevant to
