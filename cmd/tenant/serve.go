@@ -767,6 +767,7 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 	// restart (a SIGTERM is not a /relay off or /dashboard off). Disable
 	// persisting on every serve teardown was the bug — twice.
 	life.Add(lifecycle.Intake, "dashboard", dashMgr.Shutdown)
+	go dashMgr.followLAN(settingsWatchInterval) // `tenant dashboard serve lan` reaches this serve with no restart (TEN-608)
 	// The Update page. Only serve has it: only serve starts again by itself
 	// when the update is in place (serverestart.go).
 	dashMgr.update = &dashSelfUpdate{c: c, addr: func() string { _, addr := dashMgr.Status(); return addr }}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"flag"
 	"fmt"
@@ -203,7 +204,11 @@ func runSetup(ctx context.Context, args []string, in *bufio.Reader, offerService
 	// --- 3. gateway (local | sse) ---
 	gatewayStep := func() { lc.Gateway = configureGateway(in, interactive, lc.Gateway, set, *gateway, *local) }
 
-	// --- 4. skills ---
+	// --- 4. who can open the dashboard (TEN-608) ---
+	lanWas := lc.Dashboard.LAN.Enabled
+	dashboardStep := func() { configureDashboardReach(interactive, lc) }
+
+	// --- 5. skills ---
 	skillsStep := func() {
 		if interactive {
 			lc.Skills = configureSkills(in, lc.Skills, creds, c.cfgDir)
@@ -225,7 +230,7 @@ func runSetup(ctx context.Context, args []string, in *bufio.Reader, offerService
 		}
 		// TEN-477: Modify edits one section at a time, then comes back here;
 		// the sections not opened keep their values.
-		if err := modifySections(in, lc, creds, c.cfgDir, providerStep, embedStep, gatewayStep); err != nil {
+		if err := modifySections(in, lc, creds, c.cfgDir, providerStep, embedStep, gatewayStep, dashboardStep); err != nil {
 			return err
 		}
 	} else {
@@ -234,10 +239,20 @@ func runSetup(ctx context.Context, args []string, in *bufio.Reader, offerService
 		}
 		embedStep()
 		gatewayStep()
+		dashboardStep()
 		skillsStep()
 	}
 
 	// --- save ---
+	// The LAN listener's certificate is there before the choice is saved, so a
+	// Tenant that is already running finds this one (dashboardctl.go). One
+	// that is kept and still good is left as it is.
+	if lc.Dashboard.LAN.Enabled {
+		if _, _, err := lanCertificate(c.cfgDir, lc); err != nil {
+			fmt.Printf("  the dashboard stays on this computer only: %v\n", err)
+			lc.Dashboard.LAN.Enabled = false
+		}
+	}
 	if err := saveCredentials(c.cfgDir, creds, surfaceCLI); err != nil {
 		return fmt.Errorf("save credentials: %w", err)
 	}
@@ -258,9 +273,51 @@ func runSetup(ctx context.Context, args []string, in *bufio.Reader, offerService
 		}
 		if err != nil {
 			fmt.Printf("  not installed: %v\n  later: tenant service install\n", err)
+		} else if lc.Dashboard.LAN.Enabled { // let it come up, so the lines below are about a Tenant that runs
+			awaitTenant(ctx, cmp.Or(lc.Dashboard.Addr, defaultDashboardAddr), dashBootWait)
+		}
+	}
+	// How to get in from another computer, or that nobody else can any more:
+	// a Tenant that is already running takes the choice up by itself.
+	if interactive && (lc.Dashboard.LAN.Enabled || lanWas) {
+		fmt.Println()
+		if err := dashboardSaid(ctx, c.cfgDir, lc, os.Stdout); err != nil {
+			fmt.Printf("  dashboard: %v\n", err)
 		}
 	}
 	return nil
+}
+
+// configureDashboardReach asks who can open the dashboard (TEN-608). A
+// Tenant that runs as a service is driven from its dashboard, and until this
+// was asked a new machine's could be opened from that machine only, with no
+// plain way to change it. Changing it later is this question again, or
+// `tenant dashboard serve lan`.
+func configureDashboardReach(interactive bool, lc *launchConfig) {
+	if !interactive {
+		return
+	}
+	cur := "local"
+	if lc.Dashboard.LAN.Enabled {
+		cur = "lan"
+	}
+	lc.Dashboard.LAN.Enabled = selectOne("Open the dashboard from", []pickOption{
+		{Label: "This computer only", Value: "local", Desc: "http://" + cmp.Or(lc.Dashboard.Addr, defaultDashboardAddr)},
+		{Label: "Other computers on the local network too", Value: "lan",
+			Desc: "over HTTPS on " + cmp.Or(lc.Dashboard.LAN.Addr, defaultDashboardLANAddr) + ", with the same sign-in key"},
+	}, cur) == "lan"
+}
+
+// awaitTenant waits, for up to wait, for a Tenant's dashboard to answer at
+// addr: a service that was started a moment ago.
+func awaitTenant(ctx context.Context, addr string, wait time.Duration) {
+	for deadline := time.Now().Add(wait); !tenantAt(addr) && time.Now().Before(deadline); {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(listenRetryEvery):
+		}
+	}
 }
 
 // maybeOfferSetup runs on the first interactive launch of tui/chat when no
@@ -452,6 +509,11 @@ func printSetupSummary(cfgDir string, lc *launchConfig) {
 	default:
 		fmt.Fprintf(&b, "  mcp transport local (stdio)\n")
 	}
+	if lc.Dashboard.LAN.Enabled {
+		fmt.Fprintf(&b, "  dashboard     this computer, and the local network over HTTPS on %s\n", cmp.Or(lc.Dashboard.LAN.Addr, defaultDashboardLANAddr))
+	} else {
+		fmt.Fprintf(&b, "  dashboard     this computer only (http://%s)\n", cmp.Or(lc.Dashboard.Addr, defaultDashboardAddr))
+	}
 	if n := enabledSkills(lc); len(n) > 0 {
 		fmt.Fprintf(&b, "  skills        %s\n", strings.Join(n, ", "))
 	}
@@ -495,12 +557,13 @@ func orDash(s string) string {
 // Each pick runs only that section, then returns to the picker until Save.
 // Skills asks which one skill to edit instead of walking the whole list.
 func modifySections(in *bufio.Reader, lc *launchConfig, creds *credentials, cfgDir string,
-	providerStep func() error, embedStep, gatewayStep func()) error {
+	providerStep func() error, embedStep, gatewayStep, dashboardStep func()) error {
 	for {
 		switch selectOne("What do you want to change?", []pickOption{
 			{Label: "Model provider", Value: "provider", Desc: "provider, endpoint, key, model, tool format"},
 			{Label: "Embeddings", Value: "embed", Desc: "embedding endpoint and model"},
 			{Label: "Gateway", Value: "gateway", Desc: "local stdio or SSE"},
+			{Label: "Dashboard", Value: "dashboard", Desc: "this computer only, or the local network too"},
 			{Label: "Skills", Value: "skills", Desc: "edit one skill / integration"},
 			{Label: "Save and exit", Value: "save"},
 		}, "save") {
@@ -515,6 +578,8 @@ func modifySections(in *bufio.Reader, lc *launchConfig, creds *credentials, cfgD
 			embedStep()
 		case "gateway":
 			gatewayStep()
+		case "dashboard":
+			dashboardStep()
 		case "skills":
 			catalog := wizardCatalog(cfgDir)
 			opts := make([]pickOption, 0, len(catalog)+1)

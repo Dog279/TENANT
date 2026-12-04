@@ -2,8 +2,14 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
+	"encoding/json"
+	"fmt"
+	"io"
 	"log/slog"
 	"net"
+	"net/http"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -98,6 +104,61 @@ func listenWait(ctx context.Context, addr string, wait time.Duration) (net.Liste
 	}
 }
 
+// listenTrouble adds, to the system's words for an address that could not be
+// listened on, what is in the way and what to do about it (TEN-608): "the
+// port is locked" told nobody that the background service still held it.
+func listenTrouble(addr string, err error) error {
+	_, port, _ := net.SplitHostPort(addr)
+	switch {
+	case addrInUse(err) && tenantAt(addr):
+		return fmt.Errorf("%w. A Tenant is already serving there, most likely the background service (`tenant service status`). "+
+			"Stop that one first, or leave it running and use `tenant dashboard serve lan`, which changes a running Tenant", err)
+	case addrInUse(err):
+		return fmt.Errorf("%w. Another program is using port %s: stop it, or give Tenant another port", err, port)
+	case addrRefused(err):
+		return fmt.Errorf("%w. This system does not let Tenant listen on port %s (a port under 1024, or on Windows one in a reserved range: "+
+			"`netsh interface ipv4 show excludedportrange protocol=tcp`): give Tenant another port", err, port)
+	}
+	return err
+}
+
+// hereAddr is addr as this computer dials it: a listener on every interface
+// answers on the loopback one.
+func hereAddr(addr string) string {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return addr
+	}
+	if ip, perr := netip.ParseAddr(host); host == "" || perr == nil && ip.IsUnspecified() {
+		host = "127.0.0.1"
+	}
+	return net.JoinHostPort(host, port)
+}
+
+// tenantAt reports whether a Tenant's dashboard answers at addr: its
+// /healthz, over HTTP (the loopback listener) or HTTPS (the LAN one). It is
+// asked on this computer, sends nothing but the request, and checks no
+// certificate: the answer only words an error message.
+func tenantAt(addr string) bool {
+	client := &http.Client{Timeout: time.Second, Transport: &http.Transport{
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, // a probe for who is there, never a channel
+	}}
+	defer client.CloseIdleConnections()
+	for _, scheme := range []string{"http", "https"} {
+		resp, err := client.Get(scheme + "://" + hereAddr(addr) + "/healthz")
+		if err != nil {
+			continue
+		}
+		var body struct{ Status string }
+		ok := resp.StatusCode == http.StatusOK && json.NewDecoder(io.LimitReader(resp.Body, 256)).Decode(&body) == nil && body.Status == "ok"
+		_ = resp.Body.Close()
+		if ok {
+			return true
+		}
+	}
+	return false
+}
+
 // Enable starts the dashboard if it isn't already running and persists the
 // "on" choice. Returns the bind address. A bind/startup failure is reported
 // to the feed from the serving goroutine (Enable itself doesn't block on it).
@@ -120,6 +181,7 @@ func (m *dashboardManager) enable(wait time.Duration) (string, error) {
 	}
 	ln, err := listenWait(m.base, m.cfg.Addr, wait)
 	if err != nil {
+		err = listenTrouble(m.cfg.Addr, err)
 		m.track(lifecycle.Failed, err)
 		return m.cfg.Addr, err
 	}

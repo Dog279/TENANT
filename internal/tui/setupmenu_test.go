@@ -170,3 +170,53 @@ func TestSetup_Unavailable(t *testing.T) {
 		t.Error("no Setup control → no menu")
 	}
 }
+
+// /setup has a Dashboard row (TEN-608): /dashboard serve lan as a menu
+// choice. It changes who can reach the dashboard, so it is there only when
+// /setup was typed at this keyboard, and it stays there when the menu is
+// drawn again after an edit. Picking the network serves it, picking this
+// computer stops serving it, and the row says which it is.
+func TestSetup_DashboardRow(t *testing.T) {
+	d := &fakeDashLAN{fakeDash: &fakeDash{addr: "127.0.0.1:9770", running: true}}
+	m := newModel(context.Background(), Config{Setup: &fakeSetup{view: fullSetupView()}, Dash: d})
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	row := func() string {
+		t.Helper()
+		if m.picker == nil {
+			t.Fatal("the setup menu is not open")
+		}
+		for _, it := range m.picker.items {
+			if strings.HasPrefix(it, "Dashboard") {
+				return it
+			}
+		}
+		return ""
+	}
+
+	slash(m, "/setup") // a line the app submitted itself
+	if got := row(); got != "" {
+		t.Fatalf("a /setup nobody typed offers %q", got)
+	}
+	m.picker = nil
+
+	typeLine(m, "/setup")
+	if got := row(); !strings.Contains(got, setupDashLocal) {
+		t.Fatalf("the row with the network off = %q", got)
+	}
+	m.picker.onSelect(row())
+	if m.picker == nil || m.picker.title != "Open the dashboard from" {
+		t.Fatalf("picking the row opened %+v", m.picker)
+	}
+	m.picker.onSelect(setupDashLAN)
+	if len(d.calls) != 1 || d.calls[0] != "serve " || !strings.Contains(lastMsg(m), "also serving the local network") {
+		t.Fatalf("picking the network: calls %v, said %q", d.calls, lastMsg(m))
+	}
+	if got := row(); !strings.Contains(got, setupDashLAN) {
+		t.Fatalf("the row with the network on, after the menu was drawn again = %q", got)
+	}
+	m.picker.onSelect(row())
+	m.picker.onSelect(setupDashLocal)
+	if len(d.calls) != 2 || d.calls[1] != "stop" || !strings.Contains(lastMsg(m), "no longer served") {
+		t.Fatalf("picking this computer: calls %v, said %q", d.calls, lastMsg(m))
+	}
+}

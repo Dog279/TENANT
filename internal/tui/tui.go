@@ -1271,6 +1271,10 @@ type model struct {
 	cfg Config
 	// typed is true while the line being submitted was entered at the keyboard.
 	typed bool
+	// setupTyped is typed as it was when /setup opened its menu: the menu is
+	// drawn again after each edit, and its Dashboard row is for an operator
+	// who typed /setup here (setupmenu.go).
+	setupTyped bool
 
 	chat  viewport.Model
 	feed  viewport.Model

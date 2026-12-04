@@ -2547,6 +2547,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 	}
 	// Shutdown, not Disable: stopping at exit must not persist an "off" choice.
 	life.Add(lifecycle.Intake, "dashboard", dashMgr.Shutdown)
+	go dashMgr.followLAN(settingsWatchInterval) // config.json's dashboard.lan, when a tenant command changes it (TEN-608)
 	// tailscaleManager (TEN-233) powers /tailscale: publish the loopback
 	// dashboard onto the operator's tailnet via `tailscale serve`. It reads the
 	// dashboard's port + running state from dashMgr.Status, and persists the serve

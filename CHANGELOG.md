@@ -58,6 +58,27 @@ Releases page.
     what the card showed, typed text included; some models answer with positions on a 0 to
     1000 scale instead of pixels, and there is no setting for that yet.
 
+- **The dashboard can be opened to the local network while Tenant runs as a service (TEN-608).**
+  A fresh install runs in the background with its dashboard on that computer only, and the one
+  way to change that, `/dashboard serve lan`, could not be typed while the service was running.
+  - `tenant dashboard serve lan [HOST:PORT]` and `tenant dashboard serve off`, a one-shot command.
+    It writes `dashboard.lan` in config.json, waits until the listener answers with Tenant's own
+    certificate, and prints the address, the fingerprint and where the sign-in key is. `tenant
+    dashboard` says where the dashboard is served and whether a Tenant answers there.
+  - A running Tenant now follows `dashboard.lan` in config.json: it opens, moves or closes the
+    listener within a few seconds of a change, with no restart. Only that part of the file is
+    followed, a file that cannot be read changes nothing, and an address that cannot be listened
+    on leaves the listener where it was. Each change is in the Security log (surface
+    `config-file`). The listener is still never turned on from the dashboard, the API key or a
+    tool.
+  - `tenant setup` asks who can open the dashboard (this computer only, or the local network
+    too), on a first run and under Modify, and ends by saying how to get in. `/setup` in the
+    terminal app has a Dashboard row for the same choice.
+  - A port that cannot be listened on says who holds it: another Tenant (most often the
+    background service), another program, or the system refusing the port.
+  - Tenant adds no firewall rule. The messages say that Windows (and macOS, with its firewall on)
+    asks once whether to allow the listener.
+
 - **Tenant no longer runs cosign.** A release is checked with what the binary itself carries
   and nothing installed beside it. A binary with the project key (the main repository's
   releases after 0.4.0-beta.1) takes only a release whose `checksums.txt.sig` verifies, in

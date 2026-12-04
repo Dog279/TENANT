@@ -6346,7 +6346,7 @@ Writes the `security` log.
 
 **What it means.** The operator turned serving the dashboard to the local network on or off. On, other computers on the network can reach the sign-in form over HTTPS at address; nothing but loopback and the tailnet can when it is off.
 
-**Why it happens.** /dashboard serve lan or /dashboard serve off in the terminal, the --dashboard-lan flag, or dashboard.lan in config.json at launch.
+**Why it happens.** /dashboard serve lan or /dashboard serve off in the terminal, the --dashboard-lan flag, or dashboard.lan in config.json: at launch, or when it changes under a running Tenant (surface config-file), which is how tenant dashboard serve lan, tenant dashboard serve off and tenant setup reach one.
 
 **What to do.** None when intended. Otherwise /dashboard serve off, and check who can edit config.json.
 
