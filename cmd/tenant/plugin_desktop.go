@@ -15,7 +15,7 @@ import (
 
 // desktopPlugin declares the screen plugin: the agent looks at this
 // computer's screen and works it with the pointer and the keyboard, for the
-// programs that have no other tool. Where it is built (macOS so far) the
+// programs that have no other tool. Where it is built (macOS and Windows so far) the
 // launch path always registers it, and it is offered only while this
 // machine's switch for computer use is on (config.json `desktop`, turned
 // with /desktop or on the dashboard): the switch is above the approvals, and
@@ -42,7 +42,7 @@ func desktopPlugin() *pluginDescriptor {
 		On:       func(*pluginFlags) bool { return screenSwitch.Load() },
 		Launch:   launchDesktop,
 		Tools:    func() []model.ToolSpec { return desktop.NewDispatcher(nil, desktop.Policy{}).Tools() },
-		StubHint: "the screen tools are built for macOS only so far",
+		StubHint: "the screen tools are built for macOS and Windows only so far",
 		Actions:  actions,
 		Doctor:   []doctorCheck{{"screen access (for the desktop plugin)", checkDesktopAccess}},
 	}

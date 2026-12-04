@@ -148,7 +148,7 @@ func TestScreenPluginTurnsOnLive(t *testing.T) {
 	if err != nil || !isErr {
 		t.Fatalf("a look with computer use off answered %q (%v), want a refusal", out, err)
 	}
-	if !desktop.Built && !strings.Contains(out, "macOS only") {
+	if !desktop.Built && !strings.Contains(out, "macOS and Windows only") {
 		t.Errorf("the stub answers %q", out)
 	}
 	if desktop.Built && (!strings.Contains(out, "switched off") || !strings.Contains(out, "/desktop enable")) {

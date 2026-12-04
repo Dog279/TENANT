@@ -4477,9 +4477,9 @@ Writes the `plugin.desktop` log.
 
 **What it means.** A screen tool failed because the operating system has not allowed Tenant to read the screen or to send clicks and keys.
 
-**Why it happens.** On macOS the program Tenant was started from (the terminal app, or Tenant itself as a service) is not switched on under Screen & System Audio Recording or under Accessibility.
+**Why it happens.** On macOS the program Tenant was started from (the terminal app, or Tenant itself as a service) is not switched on under Screen & System Audio Recording or under Accessibility. On Windows Tenant runs as a service in session 0, which has no screen; the screen is locked or showing a sign-in or administrator prompt; or the program aimed at runs as administrator and Tenant does not.
 
-**What to do.** Switch it on in System Settings, Privacy & Security, then quit that program and start it again. `tenant doctor` shows which of the two is missing.
+**What to do.** On macOS switch it on in System Settings, Privacy & Security, then quit that program and start it again; `tenant doctor` shows which of the two is missing. On Windows run Tenant in the signed-in person's session (the terminal app, or `tenant service install` without --system), unlock the screen or answer the prompt, or leave that program to the operator.
 
 ### plugin.desktop 3102
 

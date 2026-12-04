@@ -28,7 +28,7 @@ func slashDesktop(m *model, line string) tea.Cmd {
 	_, _, arg := slashParts(line)
 	c := m.cfg.Desktop
 	if c == nil || !c.Built() {
-		m.sysChat("computer use: the screen tools are not built for this operating system yet (macOS so far)")
+		m.sysChat("computer use: the screen tools are not built for this operating system yet (macOS and Windows so far)")
 		return nil
 	}
 	switch strings.ToLower(strings.TrimSpace(arg)) {

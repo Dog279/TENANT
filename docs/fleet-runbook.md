@@ -595,8 +595,11 @@ turned over the link, and only the process that holds the fleet has the links.
   machine's scheme; every one is explicit-only, so nothing saved allows it without asking.
 - The ceiling holds: `no-exec` refuses the pointer and the keyboard (they can start any
   program), `read-only` refuses looks too.
-- Built for macOS so far. On Windows and Linux `tenant child desktop enable` refuses, and the
+- Built for macOS and Windows so far. On Linux `tenant child desktop enable` refuses, and the
   machine serves no screen tool.
+- On Windows a child installed as SYSTEM (the default `tenant child install`) runs in session
+  0, which has no screen: the tools answer so. A child installed with `--dir` runs as the
+  signed-in person from logon and can work their screen.
 
 A child installed as the machine's own service runs as root, and root has no screen. On a Mac
 it starts `screencapture`, `osascript` and `open` through `launchctl asuser <uid> sudo -u #<uid>`,

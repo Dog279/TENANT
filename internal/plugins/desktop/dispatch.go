@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"runtime"
 	"strings"
 	"unicode/utf8"
 
@@ -79,6 +80,16 @@ const (
 	whyDoc     = `"why":{"type":"string","description":"a few words on what this is for, shown to the person who approves it"}`
 )
 
+// saveChord is "save" as this operating system spells it, for the examples
+// the model reads, and superKey is what cmd presses here: on Windows a
+// model that writes cmd+s out of habit would open Search.
+var saveChord, superKey = func() (string, string) {
+	if runtime.GOOS == "darwin" {
+		return "cmd+s", "Command"
+	}
+	return "ctrl+s", "the Windows key"
+}()
+
 func schema(props string, required ...string) json.RawMessage {
 	req, _ := json.Marshal(required)
 	return json.RawMessage(`{"type":"object","properties":{` + props + `},"required":` + string(req) + `}`)
@@ -118,8 +129,8 @@ func (d *Dispatcher) Tools() []model.ToolSpec {
 				"At most 2000 characters. Never sent to a terminal or a code editor: run a command with os_exec instead." + one,
 			Parameters: schema(`"text":{"type":"string"},`+whyDoc, "text", "why")},
 		{Name: ToolKey, Gated: true,
-			Description: "Press one key or key combination, such as enter, escape, cmd+s or ctrl+shift+t, in the program that has the keyboard, or the one your last action went to while the keyboard is with the terminal or dashboard the operator answers in. Never sent to a terminal or a code editor." + one,
-			Parameters:  schema(`"keys":{"type":"string","description":"modifiers and one key joined by +: ctrl, alt, shift, cmd, then a letter, a digit, enter, tab, space, escape, backspace, delete, an arrow (up, down, left, right), home, end, pageup, pagedown or f1 to f12"},`+whyDoc, "keys", "why")},
+			Description: "Press one key or key combination, such as enter, escape, "+saveChord+" or ctrl+shift+t, in the program that has the keyboard, or the one your last action went to while the keyboard is with the terminal or dashboard the operator answers in. Never sent to a terminal or a code editor." + one,
+			Parameters:  schema(`"keys":{"type":"string","description":"modifiers and one key joined by +: ctrl, alt, shift, cmd (`+superKey+`), then a letter, a digit, enter, tab, space, escape, backspace, delete, an arrow (up, down, left, right), home, end, pageup, pagedown or f1 to f12"},`+whyDoc, "keys", "why")},
 	}
 }
 

@@ -5,7 +5,7 @@ Releases page.
 
 ## Unreleased
 
-- **The agent can see and work this computer's screen (macOS).** A new plugin, `desktop`, for
+- **The agent can see and work this computer's screen (macOS and Windows).** A new plugin, `desktop`, for
   the programs that have no other tool, behind its own switch for computer use. Seven tools: `desktop_look` takes a
   picture of a display and gives it to the model, `desktop_zoom` takes a closer one of part of
   it, and `desktop_click`, `desktop_drag`, `desktop_scroll`, `desktop_type` and `desktop_key`
@@ -33,7 +33,7 @@ Releases page.
     (these tools, a pull request merge) now offers only `/approve` and `/deny`, and `/approve
     session` typed anyway is sent and shown as the one-time approval it is.
   - An action is aimed at a program, and the card says which: `left click at 640,412 in picture
-    3, on Safari (window "Inbox")`, by macOS's word, with the agent's own reason beside it.
+    3, on Safari (window "Inbox")`, by the operating system's word, with the agent's own reason beside it.
     Answering takes the keyboard to wherever you answered, so Tenant brings that program back
     to the front before it sends, and sends nothing if another window is in its place. Keys
     and text asked for while Tenant's own terminal or dashboard has the keyboard go to the
@@ -49,8 +49,16 @@ Releases page.
     may be on the screen. A few key combinations are never sent (lock, log out, force quit).
   - It is Go and three programs every Mac has, `screencapture`, `osascript` and `open`: nothing
     to install. macOS must allow the program Tenant runs in under Screen & System Audio
-    Recording and under Accessibility; `tenant doctor` says which is missing. Windows and
-    Linux answer that the tools are not built for them yet.
+    Recording and under Accessibility; `tenant doctor` says which is missing.
+  - On Windows it is Go and the system's own user32 and gdi32, in-process, with nothing to
+    install and no permission to grant. It works in pixels on every display whatever its
+    scale, finds the program behind a Store app's frame, and treats consoles, Windows
+    Terminal, PowerShell, Git Bash and the common code editors as terminals. Three things stop
+    it, and it says which: Tenant running as a service in session 0 (`tenant service install
+    --system`, or a fleet child installed as SYSTEM), a locked screen or an administrator
+    prompt, and a program that runs as administrator when Tenant does not (Windows would drop
+    the input silently, so Tenant refuses before asking). Linux answers that the tools are not
+    built for it yet.
   - What to know: before going back to an older Tenant, switch computer use off on a fleet
     machine, since an older Tenant refuses a `child.json` with a key it does not know; a menu
     or a popover closes when you switch window to answer, so the agent

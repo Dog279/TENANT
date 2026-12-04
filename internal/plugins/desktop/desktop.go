@@ -10,8 +10,8 @@
 //     through CoreGraphics (darwin.js). The window server has no system call
 //     that a Go binary built without cgo can make, so the two programs every
 //     macOS ships are the way in.
-//   - Windows, not built yet: user32 and gdi32 through golang.org/x/sys/windows
-//     (BitBlt for the picture, SendInput for the events), in-process.
+//   - Windows: user32 and gdi32 through golang.org/x/sys/windows (BitBlt for
+//     the picture, SendInput for the events), in-process (driver_windows.go).
 //   - Linux, not built yet: the X11 protocol spoken over its socket in Go
 //     (GetImage, and the XTEST extension). Wayland gives no program the
 //     screen or the keyboard except through the desktop's portal, which is a
@@ -149,8 +149,10 @@ type Target struct {
 func (t Target) String() string {
 	var s string
 	switch {
-	case t.Where == OnDock:
+	case t.Where == OnDock && (t.Name == "" || t.Name == "Dock"):
 		return "the Dock"
+	case t.Where == OnDock:
+		return t.Name // "the taskbar"
 	case t.Where == OnNothing || t.Name == "":
 		return "no program's window"
 	case t.Where == OnMenuBar:
