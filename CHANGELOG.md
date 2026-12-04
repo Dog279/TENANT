@@ -5,6 +5,15 @@ Releases page.
 
 ## Unreleased
 
+- **1Password: set up once with the desktop app.** `/configure onepassword` offers a new first
+  choice, `desktop_setup`: approve one prompt in the 1Password app while configuring, and Tenant
+  creates a service account for the vaults you name (new `access` setting: `read`, the default, or
+  `read_write`) and stores its token. The plugin then signs in with that token, with no further
+  prompts, scheduled and remote turns included. Desktop sign-in alone asks again after ten idle
+  minutes, after twelve hours and whenever the app locks, and on Windows once per process that
+  runs `op`. Configuring again for the same vaults and access keeps the service account; other
+  vaults or access create a new one, and the old one works until it is revoked in 1Password.
+  Needs a Teams or Business account and permission to create service accounts.
 - **Tenant no longer runs cosign.** A release is checked with what the binary itself carries
   and nothing installed beside it. A binary with the project key (the main repository's
   releases after 0.4.0-beta.1) takes only a release whose `checksums.txt.sig` verifies, in

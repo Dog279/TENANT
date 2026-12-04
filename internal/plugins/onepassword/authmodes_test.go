@@ -232,3 +232,47 @@ func TestConnectRefusesAVaultNameTwoVaultsShare(t *testing.T) {
 		t.Errorf("the id still works: %v", err)
 	}
 }
+
+// --- a service account made through the desktop app ---
+
+func TestCreateServiceAccountGrantsTheVaultsAndReturnsTheToken(t *testing.T) {
+	r := &recorder{answers: map[string]string{"service-account create": "ops_minted_token_abc\n"}}
+	c := testDesktopCLI(r)
+	token, err := c.CreateServiceAccount(context.Background(), "Tenant on box", []ServiceAccountGrant{{Vault: "IT"}, {Vault: "Ops", Write: true}})
+	if err != nil || token != "ops_minted_token_abc" {
+		t.Fatalf("token %q, err %v", token, err)
+	}
+	got := strings.Join(r.calls[0], " ")
+	want := "service-account create Tenant on box --raw --vault IT:read_items --vault Ops:read_items,write_items --account team.1password.com"
+	if got != want {
+		t.Errorf("args:\n got %q\nwant %q", got, want)
+	}
+}
+
+func TestCreateServiceAccountRefusesWhatItCannotDo(t *testing.T) {
+	r := &recorder{answers: map[string]string{"service-account create": "ops_x"}}
+	if _, err := testCLI(r).CreateServiceAccount(context.Background(), "n", []ServiceAccountGrant{{Vault: "IT"}}); err == nil {
+		t.Error("a token sign-in created a service account")
+	}
+	d := testDesktopCLI(r)
+	if _, err := d.CreateServiceAccount(context.Background(), "n", nil); err == nil {
+		t.Error("no vaults was accepted")
+	}
+	if _, err := d.CreateServiceAccount(context.Background(), "n", []ServiceAccountGrant{{Vault: "a:b"}}); err == nil {
+		t.Error("a vault name with a colon was accepted")
+	}
+	if len(r.calls) != 0 {
+		t.Errorf("op ran: %v", r.calls)
+	}
+	// An answer that is not a token is refused without quoting it.
+	r.answers["service-account create"] = "something else entirely"
+	_, err := d.CreateServiceAccount(context.Background(), "n", []ServiceAccountGrant{{Vault: "IT"}})
+	if err == nil || strings.Contains(err.Error(), "something else") {
+		t.Errorf("non-token answer: %v", err)
+	}
+	// A dismissed prompt is named.
+	r.fail, r.stderr = true, "[ERROR] 2026/12/04 10:00:00 authorization prompt dismissed, please try again"
+	if _, err := d.CreateServiceAccount(context.Background(), "n", []ServiceAccountGrant{{Vault: "IT"}}); !errors.Is(err, ErrNotApproved) {
+		t.Errorf("dismissed: %v", err)
+	}
+}
