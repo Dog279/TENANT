@@ -419,8 +419,11 @@ func winProgram(pid int) winProg {
 		desc, _ = winDescriptions.LoadOrStore(exe, winDescription(exe))
 	}
 	name := desc.(string)
-	if name == "" {
-		name = strings.TrimSuffix(filepath.Base(exe), filepath.Ext(exe))
+	if name == "" || strings.EqualFold(name, filepath.Base(exe)) {
+		name = filepath.Base(exe) // some describe themselves by file name: Notepad says "Notepad.exe"
+	}
+	if strings.EqualFold(filepath.Ext(name), ".exe") {
+		name = name[:len(name)-4]
 	}
 	return winProg{name: name, exe: exe}
 }
