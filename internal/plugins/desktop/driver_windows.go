@@ -984,9 +984,15 @@ func (p winPlan) run(t Target, io winIO) error {
 					if k.shift {
 						m = Shift
 					}
-					if err = setMods(m); err == nil {
-						err = post([]winInput{winKeyEv(k.vk, false), winKeyEv(k.vk, true)})
+					if m != mods {
+						// Shift is a key too, and is lost the same way: a
+						// letter right behind it comes out in the wrong case.
+						if err = setMods(m); err != nil {
+							break
+						}
+						time.Sleep(winCharGap)
 					}
+					err = post([]winInput{winKeyEv(k.vk, false), winKeyEv(k.vk, true)})
 					if err != nil {
 						break
 					}

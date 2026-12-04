@@ -454,7 +454,7 @@ func TestLiveTyping(t *testing.T) {
 		t.Fatalf("Notepad did not come to the front with the file: %s has the keyboard", np)
 	}
 	time.Sleep(500 * time.Millisecond) // Notepad shows its title before its editor takes keys
-	line := " - hello from Tenant, café ✓ 😀 from Te mmm eeee 1234×5678\t"
+	line := " - Hello from TENANT, café ✓ 😀 AbCdEf (x) [y] {z} mmm eeee 1234×5678\t"
 	want := strings.Repeat(line, 4)
 	start := time.Now()
 	if err := drv.Send(ctx, np, typed(want+"\nDONE")); err != nil {
