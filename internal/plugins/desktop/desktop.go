@@ -63,8 +63,9 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/color"
 	_ "image/jpeg" // a Driver may hand back either
-	_ "image/png"
+	"image/png"
 	"math"
 	"runtime"
 	"sync"
@@ -264,7 +265,7 @@ func (d *Desk) Look(ctx context.Context, n int) (Frame, []byte, error) {
 	if n < 1 || n > len(st.Displays) {
 		return Frame{}, nil, fmt.Errorf("there is no display %d: this machine has %d", n, len(st.Displays))
 	}
-	fr, data, err := d.look(ctx, st.Displays[n-1].Area)
+	fr, data, err := d.look(ctx, st.Displays[n-1].Area, false)
 	if err == nil {
 		fr.Display, fr.Displays, fr.Front = n, len(st.Displays), st.Front
 		d.last = fr
@@ -286,11 +287,12 @@ func (d *Desk) Zoom(ctx context.Context, from, to At) (Frame, []byte, error) {
 	if err != nil {
 		return Frame{}, nil, err
 	}
-	return d.look(ctx, Rect{X: min(a.X, b.X), Y: min(a.Y, b.Y), W: math.Abs(b.X - a.X), H: math.Abs(b.Y - a.Y)})
+	return d.look(ctx, Rect{X: min(a.X, b.X), Y: min(a.Y, b.Y), W: math.Abs(b.X - a.X), H: math.Abs(b.Y - a.Y)}, true)
 }
 
-// look captures r, widened to whole units, and makes it the newest Frame.
-func (d *Desk) look(ctx context.Context, r Rect) (Frame, []byte, error) {
+// look captures r, widened to whole units, and makes it the newest Frame. A
+// zoom's picture is enlarged (enlarge).
+func (d *Desk) look(ctx context.Context, r Rect, zoom bool) (Frame, []byte, error) {
 	if r.W < 1 || r.H < 1 {
 		return Frame{}, nil, errors.New("that part of the screen is too small to take a picture of")
 	}
@@ -300,6 +302,9 @@ func (d *Desk) look(ctx context.Context, r Rect) (Frame, []byte, error) {
 	if err != nil {
 		return Frame{}, nil, failed(err)
 	}
+	if zoom {
+		data = enlarge(data)
+	}
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
 		return Frame{}, nil, fmt.Errorf("%w: the picture of the screen cannot be read: %w", ErrFailed, err)
@@ -307,6 +312,45 @@ func (d *Desk) look(ctx context.Context, r Rect) (Frame, []byte, error) {
 	w, h := model.FitImage(cfg.Width, cfg.Height)
 	d.last = Frame{N: d.last.N + 1, Area: r, W: w, H: h}
 	return d.last, data, nil
+}
+
+// zoomEdge is the long edge a zoom's picture is enlarged towards. A model
+// shown a strip of the screen at its own size, 200 by 16 pixels say, cannot
+// read the text in it any better than in the whole screen: in the first
+// Windows trial the model zoomed again and again into strips it could not
+// read. Enlarged by a whole factor, each pixel stays a clean block.
+const zoomEdge = 1024
+
+// enlarge returns a picture as a PNG enlarged by the largest whole factor,
+// at most 8, that keeps its long edge within zoomEdge, or the picture as it
+// is when it is already that large or cannot be read.
+func enlarge(data []byte) []byte {
+	img, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return data
+	}
+	b := img.Bounds()
+	k := min(8, zoomEdge/max(b.Dx(), b.Dy(), 1))
+	if k < 2 {
+		return data
+	}
+	out := image.NewRGBA(image.Rect(0, 0, b.Dx()*k, b.Dy()*k))
+	for y := 0; y < b.Dy(); y++ {
+		for x := 0; x < b.Dx(); x++ {
+			c := color.RGBAModel.Convert(img.At(b.Min.X+x, b.Min.Y+y)).(color.RGBA)
+			for dy := 0; dy < k; dy++ {
+				row := out.Pix[(y*k+dy)*out.Stride+x*k*4:]
+				for dx := 0; dx < k; dx++ {
+					copy(row[dx*4:], []byte{c.R, c.G, c.B, c.A})
+				}
+			}
+		}
+	}
+	var buf bytes.Buffer
+	if err := (&png.Encoder{CompressionLevel: png.BestSpeed}).Encode(&buf, out); err != nil {
+		return data
+	}
+	return buf.Bytes()
 }
 
 // screen returns where at is on the screen, refusing a position that is not

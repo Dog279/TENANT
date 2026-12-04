@@ -169,6 +169,26 @@ func TestTextIsTypedAsCharacters(t *testing.T) {
 	if want := []uint16{0xE9, 0xD83D, 0xDE00, 'z'}; !slices.Equal(units, want) || enter != 1 {
 		t.Errorf("sent units %x and %d Enter, want %x and 1", units, enter, want)
 	}
+	// One character per call: a batch reaches Notepad faster than it reads
+	// it, and it then shows every character as the last one.
+	calls := 0
+	io := r.io()
+	io.post = func(in []winInput) error {
+		for _, e := range in {
+			if k := e.key(); k.flags&keyUnicode != 0 {
+				if len(in) > 4 {
+					t.Errorf("%d events in one call for typed text, want one character's", len(in))
+				}
+				calls++
+				break
+			}
+		}
+		return nil
+	}
+	p0, _ := winEvents(typed(" from Te😀"))
+	if err := p0.run(Target{PID: 1}, io); err != nil || calls != 9 {
+		t.Errorf("9 characters went in %d calls (%v), want 9", calls, err)
+	}
 	long := strings.Repeat("a", 3*winTextRunes+1)
 	p, _ := winEvents(typed(long))
 	if n := len(p.steps[0].pieces); n != 4 || strings.Join(p.steps[0].pieces, "") != long {

@@ -175,8 +175,27 @@ func TestZoomLooksAtPartOfThePicture(t *testing.T) {
 	if drv.asked[1] != want || fr.Area != want || fr.N != 2 {
 		t.Errorf("zoom captured %+v as frame %+v, want %+v as picture 2", drv.asked[1], fr, want)
 	}
+	// The 50 by 50 picture of that part is enlarged 8 times for the model to
+	// read, and a position in the enlarged picture is still on that part.
+	if fr.W != 400 || fr.H != 400 {
+		t.Errorf("the zoomed picture is %dx%d, want 400x400", fr.W, fr.H)
+	}
+	if x, y, err := fr.Screen(399, 0); err != nil || x < want.X+want.W-1 || x > want.X+want.W || y < want.Y || y > want.Y+1 {
+		t.Errorf("the enlarged picture's top-right pixel is at %v,%v (%v), want the zoomed part's top-right corner", x, y, err)
+	}
 	if _, _, err := d.Zoom(ctx, At{Frame: 2, X: 3, Y: 3}, At{Frame: 2, X: 3, Y: 3}); err == nil {
 		t.Error("a zoom into nothing was not refused")
+	}
+	// A look at a whole display is never enlarged, nor is a picture already
+	// near the size a model reads.
+	d.Look(ctx, 1)
+	if d.last.W != 50 {
+		t.Errorf("a look's picture became %d wide", d.last.W)
+	}
+	var big bytes.Buffer
+	png.Encode(&big, image.NewGray(image.Rect(0, 0, 600, 40)))
+	if got := enlarge(big.Bytes()); !bytes.Equal(got, big.Bytes()) {
+		t.Error("a picture 600 wide was enlarged")
 	}
 }
 

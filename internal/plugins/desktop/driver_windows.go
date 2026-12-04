@@ -761,9 +761,16 @@ type winStep struct {
 	pieces []string
 }
 
-// winTextRunes is how many characters go to Windows in one call: the
-// keyboard is checked again between calls.
+// winTextRunes is how many characters go between two checks of who has the
+// keyboard.
 const winTextRunes = 16
+
+// winCharGap is the rest after each character. Characters sent to Windows in
+// one batch reach a program faster than some read them: Windows 11's Notepad
+// then shows each as the batch's last character, or drops it ("eeeeeeee" for
+// " from Te", found in the first Windows trial). One character per call, a
+// moment apart, is what a fast typist sends.
+var winCharGap = 8 * time.Millisecond
 
 func winEvents(steps []Step) (winPlan, error) {
 	var p winPlan
@@ -884,7 +891,13 @@ func (p winPlan) run(t Target, io winIO) error {
 					}
 					time.Sleep(5 * time.Millisecond)
 				}
-				if err = post(winText(piece)); err != nil {
+				for _, ch := range piece {
+					if err = post(winText(string(ch))); err != nil {
+						break
+					}
+					time.Sleep(winCharGap)
+				}
+				if err != nil {
 					break
 				}
 			}
@@ -962,7 +975,8 @@ func winKeyEv(vk uint16, up bool) winInput {
 }
 
 // winText is text as characters, whatever the keyboard layout: each UTF-16
-// unit pressed and released as a Unicode key.
+// unit pressed and released as a Unicode key. run sends one character per
+// call (winCharGap).
 func winText(s string) []winInput {
 	var in []winInput
 	for _, u := range utf16.Encode([]rune(s)) {
