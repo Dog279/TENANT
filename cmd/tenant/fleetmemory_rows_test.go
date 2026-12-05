@@ -429,9 +429,17 @@ func TestFleetRemoveArchivesTheMachinesMemory(t *testing.T) {
 	dir := filepath.Join(fleetShadowDir(l.data), l.ch.id)
 	l.disconnect()
 	out := l.must("remove", "web1", "--yes")
-	if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) || !strings.Contains(out, "its memory is moved to "+fleetArchiveDir(l.data)) {
-		t.Fatalf("remove left the memory among the fleet's (%v):\n%s", err, out)
+	if !strings.Contains(out, "its memory is moved to "+fleetArchiveDir(l.data)) {
+		t.Fatalf("remove does not say where the memory went:\n%s", out)
 	}
+	// At once when nothing holds the memory, and within seconds when a call
+	// still does: a machine is offline a moment before its link's handler has
+	// let go, and remove then says "within seconds, once no call holds it"
+	// (on Linux CI it did). Either way it ends up out of the fleet's memory.
+	eventually(t, "the removed machine's memory leaves the fleet's", func() bool {
+		_, err := os.Lstat(dir)
+		return errors.Is(err, fs.ErrNotExist)
+	})
 	archived, _ := filepath.Glob(filepath.Join(fleetArchiveDir(l.data), l.ch.id+"-*"))
 	if len(archived) != 1 {
 		t.Fatalf("the archive holds %v", archived)
@@ -465,6 +473,31 @@ func TestFleetRemoveArchivesTheMachinesMemory(t *testing.T) {
 	if archived, _ := filepath.Glob(filepath.Join(fleetArchiveDir(l.data), l.ch.id+"-*")); len(archived) != 1 {
 		t.Errorf("deleting the record touched the archive: %v", archived)
 	}
+}
+
+// A call that still holds the machine's memory keeps it where it is: remove
+// says so, and the memory is archived once the call lets go.
+func TestFleetRemoveArchivesAHeldMemoryOnceItIsLetGo(t *testing.T) {
+	l := newMemLab(t)
+	l.note("one")
+	l.mint()
+	l.compare(memoryInStep, "generation 1")
+	dir := filepath.Join(fleetShadowDir(l.data), l.ch.id)
+	l.disconnect()
+	held, err := l.mem().shadows.Acquire(context.Background(), l.ch.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := l.must("remove", "web1", "--yes")
+	if _, err := os.Lstat(dir); err != nil || !strings.Contains(out, "within seconds, once no call holds it") {
+		t.Fatalf("remove while a call holds the memory (%v):\n%s", err, out)
+	}
+	held.Release()
+	eventually(t, "the memory is archived once no call holds it", func() bool {
+		_, err := os.Lstat(dir)
+		archived, _ := filepath.Glob(filepath.Join(fleetArchiveDir(l.data), l.ch.id+"-*"))
+		return errors.Is(err, fs.ErrNotExist) && len(archived) == 1 && hasFiles(archived[0])
+	})
 }
 
 // Asked from a process that does not hold the memory, the holder archives it

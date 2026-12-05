@@ -87,6 +87,32 @@ func one(w, h float64, pw, ph int) *fake {
 
 var ctx = context.Background()
 
+// Where a program outlives its window (macOS), a window that has closed is
+// said once: the program stays where keys and text go, without the window.
+func TestAClosedWindowIsSaidOnceAndItsProgramKept(t *testing.T) {
+	f := one(100, 100, 100, 100)
+	f.aim.Win = 7
+	d := New(f)
+	fr, _, err := d.Look(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Click(ctx, f.aim, At{fr.N, 5, 5}, Left, 1, 0); err != nil {
+		t.Fatal(err)
+	}
+	w, _ := d.Worked()
+	if w.Win != 7 {
+		t.Fatalf("the program the click went to is remembered as %+v, want its window 7", w)
+	}
+	f.gone = map[string]bool{w.ID: true}
+	if !d.Gone(ctx, w) {
+		t.Fatal("a closed window is not reported gone")
+	}
+	if w, ok := d.Worked(); !ok || w.PID != f.aim.PID || w.Win != 0 {
+		t.Errorf("after its window closed the program is remembered as %+v, %v: want the program, with no window", w, ok)
+	}
+}
+
 func TestAPositionInThePictureLandsOnTheScreen(t *testing.T) {
 	f := Frame{N: 1, Area: Rect{X: -100, Y: 50, W: 100, H: 100}, W: 50, H: 50}
 	for _, c := range []struct {
