@@ -313,11 +313,12 @@ func macRaised(ctx context.Context, w Window) error {
 	return err
 }
 
-// Gone reports whether the window t named has closed. A window that is
-// minimized, hidden or on another Space is still there.
+// Gone reports whether the window t named has closed, as far as macOS lets
+// it be told from one that is minimized, hidden or behind a tab (darwin.js:
+// gone). Without the grant to work other programs it cannot, and says no.
 func (mac) Gone(ctx context.Context, t Target) bool {
 	var r struct{ Gone bool }
-	return t.Win != 0 && osa(ctx, macRequest{Op: "gone", Win: t.Win}, &r) == nil && r.Gone
+	return t.Win != 0 && osa(ctx, macRequest{Op: "gone", PID: &t.PID, Win: t.Win, Title: t.Title}, &r) == nil && r.Gone
 }
 
 // macSaid finds what darwin.js said after mark in an error it threw.
@@ -410,7 +411,7 @@ type macRequest struct {
 	PID   *int      `json:"pid,omitempty"`   // absent: send to whatever is there
 	Where string    `json:"where,omitempty"`
 	Win   int       `json:"win,omitempty"`   // raise, gone: the window's number
-	Title string    `json:"title,omitempty"` // raise: the window's title
+	Title string    `json:"title,omitempty"` // raise, gone: the window's title
 }
 
 // macStep is a Step as darwin.js reads it.

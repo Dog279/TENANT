@@ -175,10 +175,43 @@ function raise(req) {
   throw new Error("window-behind:" + (top(windows(), req.pid).kCGWindowName || "another window"));
 }
 
-// gone says whether window number win is no longer any program's: closed,
-// not minimized, hidden or on another Space.
-function gone(win) {
-  return ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionIncludingWindow, win))).length === 0;
+// gone says whether window number win, of program pid, has closed. The
+// window server cannot simply be asked. It keeps a closed window in its list
+// until the program's next event (TextEdit's stayed for eight seconds), and a
+// window that is minimized, hidden, on another Space or behind a tab of its
+// own window is as absent from the screen as a closed one. So a window is
+// gone when it is in no list at all, or when it is off the screen and nothing
+// explains that: its program is not hidden, no window of the program has
+// taken its exact place (a tab), and the program holds no minimized window
+// under its title (any minimized window, when the title is not known).
+//
+// ponytail: a window sent to another Space reads as closed. Nothing public
+// says which Space a window is on.
+function gone(req) {
+  var on = windows(), was = null;
+  var all = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionAll, 0)));
+  for (var i = 0; i < on.length; i++) {
+    if (on[i].kCGWindowNumber === req.win) return false;
+  }
+  for (var j = 0; j < all.length; j++) {
+    if (all[j].kCGWindowNumber === req.win) was = all[j].kCGWindowBounds;
+  }
+  if (!was) return true;
+  var app = $.NSRunningApplication.runningApplicationWithProcessIdentifier(req.pid);
+  if (!app || app.isNil() || app.hidden || !$.AXIsProcessTrusted()) return false;
+  for (var k = 0; k < on.length; k++) {
+    var b = on[k].kCGWindowBounds;
+    if (on[k].kCGWindowOwnerPID === req.pid && on[k].kCGWindowLayer === 0 &&
+        b.X === was.X && b.Y === was.Y && b.Width === was.Width && b.Height === was.Height) return false;
+  }
+  var wins = Ref();
+  if ($.AXUIElementCopyAttributeValue($.AXUIElementCreateApplication(req.pid), $("AXWindows"), wins)) return false;
+  for (var n = 0; n < wins[0].count; n++) {
+    var w = wins[0].objectAtIndex(n), min = Ref(), title = Ref();
+    if ($.AXUIElementCopyAttributeValue(w, $("AXMinimized"), min) || !min[0].boolValue) continue;
+    if (!req.title || (!$.AXUIElementCopyAttributeValue(w, $("AXTitle"), title) && ObjC.unwrap(title[0]) === req.title)) return false;
+  }
+  return true;
 }
 
 function mouse(type, s) {
@@ -298,7 +331,7 @@ function run() {
   case "send": send(req, req.post !== false); return "{}";
   case "windows": return JSON.stringify(switchable());
   case "raise": raise(req); return "{}";
-  case "gone": return JSON.stringify({gone: gone(req.win)});
+  case "gone": return JSON.stringify({gone: gone(req)});
   }
   throw new Error("unknown request " + req.op);
 }

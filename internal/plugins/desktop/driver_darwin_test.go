@@ -530,6 +530,9 @@ func TestLiveFront(t *testing.T) {
 	if err != nil || home.Win == 0 {
 		t.Fatalf("the window this runs in: %+v, %v", home, err)
 	}
+	// TextEdit's own windows, open before this test, change what it can try.
+	before, _ := sw.Windows(ctx)
+	busy := slices.ContainsFunc(before, func(w Window) bool { return w.ID == "com.apple.TextEdit" && !w.Minimized })
 	_, wins := liveTextEdit(t, "switching-a.txt", "switching-b.txt")
 	a, b := wins[0], wins[1]
 	t.Logf("a: %s at %+v; b: %s at %+v; home: %s", a.Target, a.Area, b.Target, b.Area, home)
@@ -565,9 +568,18 @@ func TestLiveFront(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	if !closed {
-		t.Error("after cmd+w closed it, the window is not reported gone")
+		var r struct{ Gone bool }
+		err := osa(ctx, macRequest{Op: "gone", PID: &a.PID, Win: a.Win, Title: a.Title}, &r)
+		t.Errorf("after cmd+w closed it, the window is not reported gone (darwin.js answered %+v, %v)", r, err)
 	}
 
+	if busy {
+		t.Log("TextEdit had a window open before this test, so minimizing its only window and bringing the program back is not tried: quit TextEdit and run again for that")
+		if err := drv.Send(ctx, kbd(b), press(Super, "w")); err != nil {
+			t.Error(err)
+		}
+		return
+	}
 	// b is in front now. Minimized, it is not gone, and TextEdit is listed
 	// once, with no window here.
 	if err := drv.Send(ctx, kbd(b), press(Super, "m")); err != nil {
