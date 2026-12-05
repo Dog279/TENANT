@@ -18,9 +18,10 @@ Releases page.
   new picture of the screen taken just after it, so the model needs no look of its own between
   actions (in the third Windows trial, 97 of 200 steps were looks); the card says so, since
   approving the action sends that picture to the model. The answer also says if the window
-  the action went to has closed. `desktop_front` brings a program's window to the front by name (Windows so far): in
+  the action went to has closed. `desktop_front` brings a program's window to the front by name: in
   the fourth Windows trial the model, aiming for Notepad's title bar, clicked its tab's close
-  button, then spent thirteen minutes looking for it. Keys and text go to the program the last
+  button, then spent thirteen minutes looking for it. On macOS a program that is hidden, or whose
+  windows are all minimized or on another Space, is listed once by its name and brought back. Keys and text go to the program the last
   action went to only while the keyboard is with Tenant's own terminal or dashboard; another
   terminal or a code editor with it is refused (text meant for VS Code had gone into Notepad).
   - **The switch.** Computer use is off until the operator turns it on: `/desktop enable` in the
@@ -50,9 +51,10 @@ Releases page.
     Answering takes the keyboard to wherever you answered, so Tenant brings that program back
     to the front before it sends, and sends nothing if another window is in its place. Once
     the action and its picture are done, the window you answered in gets the keyboard back
-    (Windows so far; only for an action you answered, not one a tool rule allowed): in the
+    (only for an action you answered, not one a tool rule allowed): in the
     approvals trial the program kept it, and a Backspace meant for the next answer took a
-    character out of the document. Keys
+    character out of the document. On macOS that brings every window of the terminal or browser
+    you answered in forward, so keep it beside the program being worked, not over it. Keys
     and text asked for while Tenant's own terminal or dashboard has the keyboard go to the
     program the last action went to, which the card names.
   - Refused before anyone is asked: a turn from Discord, iMessage or a scheduled job, and a

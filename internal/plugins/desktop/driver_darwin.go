@@ -222,11 +222,21 @@ func macAncestors() []int {
 	return up
 }
 
+// macWindow is a program, and one window of it, as darwin.js reports them.
+type macWindow struct {
+	PID, Win               int
+	Name, ID, Title, Where string
+	X, Y, W, H             float64
+	Away                   bool // the program has no window on this Space
+}
+
+func (w macWindow) target() Target {
+	return Target{Name: w.Name, Title: w.Title, Where: w.Where, PID: w.PID, ID: w.ID, Win: w.Win,
+		Shell: macShell(w.ID, w.PID), Tenant: w.PID > 1 && slices.Contains(macAncestors(), w.PID)}
+}
+
 func (mac) Aim(ctx context.Context, p *Point) (Target, error) {
-	var r struct {
-		PID                    int
-		Name, ID, Title, Where string
-	}
+	var r macWindow
 	req := macRequest{Op: "aim"}
 	if p != nil {
 		req.At = &macPoint{p.X, p.Y}
@@ -234,8 +244,87 @@ func (mac) Aim(ctx context.Context, p *Point) (Target, error) {
 	if err := osa(ctx, req, &r); err != nil {
 		return Target{}, err
 	}
-	return Target{Name: r.Name, Title: r.Title, Where: r.Where, PID: r.PID, ID: r.ID, Shell: macShell(r.ID, r.PID),
-		Tenant: r.PID > 1 && slices.Contains(macAncestors(), r.PID)}, nil
+	return r.target(), nil
+}
+
+// Windows lists each ordinary program's windows on this Space, front first,
+// then the programs that have none here (hidden, minimized, or on another
+// Space) as one entry each with no window, which Raise brings back.
+func (mac) Windows(ctx context.Context) ([]Window, error) {
+	var r []macWindow
+	if err := osa(ctx, macRequest{Op: "windows"}, &r); err != nil {
+		return nil, err
+	}
+	out := make([]Window, 0, len(r))
+	for _, w := range r {
+		out = append(out, Window{Target: w.target(), Area: Rect{X: w.X, Y: w.Y, W: w.W, H: w.H}, Minimized: w.Away})
+	}
+	return out, nil
+}
+
+// Raise asks the program forward the way Send does, with open: macOS lets
+// any process ask that, and it also brings back a program that is hidden or
+// whose windows are all minimized or on another Space. darwin.js then waits
+// for it to arrive and puts w on top of the program's other windows.
+//
+// ponytail: open brings every window of the program forward, not only w, so
+// a program with many windows can cover the one beside it. Bringing one
+// window alone is NSRunningApplication's activate, which since macOS 14 is a
+// request the system may decline; open is the call that has been tried for
+// real. Use activate if it proves dependable from a process with no window.
+func (mac) Raise(ctx context.Context, w Window) error {
+	switch {
+	case !macBundleID.MatchString(w.ID):
+		return fmt.Errorf("%w: %s is not an application macOS can be asked to bring forward: click its window instead", ErrMoved, w.Name)
+	case errors.Is(syscall.Kill(w.PID, 0), syscall.ESRCH):
+		return fmt.Errorf("%w: %s is no longer running", ErrMoved, w.Name) // open would start it again
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), askTimeout)
+	defer cancel()
+	cmd, _, err := macCommand(ctx, opener, "-b", w.ID)
+	if err != nil {
+		return err
+	}
+	if out, err := procprotect.CombinedOutput(cmd); err != nil {
+		return fmt.Errorf("open -b %s: %w: %s", w.ID, err, bytes.TrimSpace(out))
+	}
+	return macRaised(ctx, w)
+}
+
+// macRaised is the half of Raise that moves nothing unless a window of the
+// program in front is under another of its own.
+func macRaised(ctx context.Context, w Window) error {
+	err := osa(ctx, macRequest{Op: "raise", PID: &w.PID, Win: w.Win, Title: w.Title}, nil)
+	if now, ok := macSaid(err, "not-in-front:"); ok {
+		return fmt.Errorf("%w: macOS did not let %s come to the front, and %s has the keyboard", ErrMoved, w.Name, now)
+	}
+	if now, ok := macSaid(err, "window-behind:"); ok {
+		return fmt.Errorf("%w: %s came to the front with %s on top, and its window %q stayed behind", ErrMoved, w.Name, now, w.Title)
+	}
+	if code, ok := macSaid(err, "no-windows:"); ok {
+		return fmt.Errorf("%w: %s came to the front, and macOS would not list its windows to put %q on top (accessibility error %s)", ErrMoved, w.Name, w.Title, code)
+	}
+	if _, ok := macSaid(err, "no-input-access"); ok {
+		return fmt.Errorf("%w to bring one window of a program forward. %s", ErrNoAccess, macGrant(true, false))
+	}
+	return err
+}
+
+// Gone reports whether the window t named has closed. A window that is
+// minimized, hidden or on another Space is still there.
+func (mac) Gone(ctx context.Context, t Target) bool {
+	var r struct{ Gone bool }
+	return t.Win != 0 && osa(ctx, macRequest{Op: "gone", Win: t.Win}, &r) == nil && r.Gone
+}
+
+// macSaid finds what darwin.js said after mark in an error it threw.
+func macSaid(err error, mark string) (string, bool) {
+	if err == nil {
+		return "", false
+	}
+	_, rest, ok := strings.Cut(err.Error(), mark)
+	rest, _, _ = strings.Cut(rest, " (-") // osascript ends its message with its own error number
+	return rest, ok
 }
 
 // Send tries once, and when something else is in the target's place asks
@@ -288,25 +377,16 @@ func macSend(ctx context.Context, t *Target, steps []Step, post, wait bool) erro
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sendTimeout)
 	defer cancel()
 	err = osa(ctx, req, nil)
-	if err == nil {
-		return nil
-	}
-	msg := err.Error()
-	what := func(mark string) (string, bool) {
-		_, rest, ok := strings.Cut(msg, mark)
-		rest, _, _ = strings.Cut(rest, " (-") // osascript ends its message with its own error number
-		return rest, ok
-	}
-	if strings.Contains(msg, "no-input-access") {
+	if _, ok := macSaid(err, "no-input-access"); ok {
 		return fmt.Errorf("%w to click and type. %s", ErrNoAccess, macGrant(true, false))
 	}
-	if now, ok := what("not-on-target:"); ok {
+	if now, ok := macSaid(err, "not-on-target:"); ok {
 		return fmt.Errorf("%w, and %s is there instead", errOffTarget, now)
 	}
-	if now, ok := what("interrupted:"); ok {
+	if now, ok := macSaid(err, "interrupted:"); ok {
 		return fmt.Errorf("%w: %s took the keyboard part of the way through, and the rest was not sent", ErrMoved, now)
 	}
-	if ch, ok := what("no-key:"); ok {
+	if ch, ok := macSaid(err, "no-key:"); ok {
 		return fmt.Errorf("this keyboard's layout has no key that makes %q by itself", ch)
 	}
 	return err
@@ -326,6 +406,8 @@ type macRequest struct {
 	Front bool      `json:"front,omitempty"` // a press needs the program in front
 	PID   *int      `json:"pid,omitempty"`   // absent: send to whatever is there
 	Where string    `json:"where,omitempty"`
+	Win   int       `json:"win,omitempty"`   // raise, gone: the window's number
+	Title string    `json:"title,omitempty"` // raise: the window's title
 }
 
 // macStep is a Step as darwin.js reads it.

@@ -8,6 +8,7 @@ import (
 	"image"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -225,6 +226,79 @@ func TestStateSeesTheDisplays(t *testing.T) {
 	}
 }
 
+// The windows a person could switch to, asked of this machine for real. It
+// moves nothing: the only window "raised" is the one already in front.
+func TestTheWindowsAPersonCouldSwitchTo(t *testing.T) {
+	drv := Native()
+	sw := drv.(Switcher)
+	front, err := drv.Aim(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws, err := sw.Windows(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if front.PID == 0 || len(ws) == 0 {
+		t.Skip("no program has a window on this machine")
+	}
+	here, away := map[int]bool{}, 0
+	for _, w := range ws {
+		if w.Where != OnWindow || w.Name == "" || w.PID == 0 {
+			t.Errorf("a window that is not a program's: %+v", w)
+		}
+		switch {
+		case !w.Minimized:
+			if away > 0 || w.Win == 0 || w.Area.W < 1 || w.Area.H < 1 {
+				t.Errorf("a window on screen after the programs with none, or with no number or size: %+v", w)
+			}
+			here[w.PID] = true
+		case w.Win != 0 || here[w.PID]:
+			t.Errorf("a program listed as having no window here has one: %+v", w)
+		default:
+			away++
+		}
+	}
+	t.Logf("%d windows on screen, %d programs with none here; in front: %s", len(ws)-away, away, ws[0].Target)
+	if front.Win != 0 && (ws[0].PID != front.PID || ws[0].Win != front.Win) {
+		t.Errorf("the first window is %+v, and the keyboard is with %+v", ws[0].Target, front)
+	}
+
+	// A window that is there is not gone; a number no window has is.
+	if ws[0].Win != 0 && sw.Gone(ctx, ws[0].Target) {
+		t.Errorf("%s is on screen and reported closed", ws[0].Target)
+	}
+	if !sw.Gone(ctx, Target{Win: 1 << 30}) || sw.Gone(ctx, Target{}) {
+		t.Error("a window that does not exist must be gone, and a target with no window must not be")
+	}
+
+	// The window already in front has arrived; a program that is not in
+	// front has not, and the answer names what is there.
+	if front.Win != 0 {
+		if err := macRaised(ctx, Window{Target: front}); err != nil {
+			t.Errorf("the window in front: %v", err)
+		}
+	}
+	err = macRaised(ctx, Window{Target: Target{Name: "Nothing", PID: 1}})
+	if !errors.Is(err, ErrMoved) || !strings.Contains(err.Error(), front.Name) {
+		t.Errorf("a program that never came forward: %v, want ErrMoved naming %s", err, front.Name)
+	}
+
+	// Raise asks open for nothing it cannot name, and never starts a program
+	// that has quit.
+	if err := sw.Raise(ctx, Window{Target: Target{Name: "Odd", ID: "not a bundle", PID: os.Getpid()}}); !errors.Is(err, ErrMoved) {
+		t.Errorf("a program with no bundle id: %v, want ErrMoved", err)
+	}
+	quit := exec.Command("/usr/bin/true")
+	if err := quit.Run(); err != nil {
+		t.Fatal(err)
+	}
+	err = sw.Raise(ctx, Window{Target: Target{Name: "Quit", ID: "com.example.tenant-test-quit", PID: quit.Process.Pid}})
+	if !errors.Is(err, ErrMoved) || !strings.Contains(err.Error(), "no longer running") {
+		t.Errorf("a program that has quit: %v, want ErrMoved saying so", err)
+	}
+}
+
 // A person's Tenant starts the system's programs plainly. A root one, which
 // is in nobody's session, starts them in the session of whoever is logged in
 // at the screen, as that user; with nobody logged in there is no screen.
@@ -304,8 +378,8 @@ func TestLiveDesk(t *testing.T) {
 	}
 	t.Logf("at %.0f,%.0f: %s (terminal or editor: %v)", x, y, under, under.Shell)
 	t.Logf("the keyboard: %s (terminal or editor: %v)", here, here.Shell)
-	if !here.Shell {
-		t.Errorf("the program this test runs in is not treated as a terminal: %+v", here)
+	if !here.Shell || !here.Tenant {
+		t.Errorf("the program this test runs in is not treated as a terminal, and as the one this process runs in: %+v", here)
 	}
 	if err := drv.Send(ctx, under, []Step{{Op: Move, X: x, Y: y}}); err != nil {
 		t.Fatal(err)
@@ -346,4 +420,235 @@ func TestLiveDesk(t *testing.T) {
 	if err := drv.Send(ctx, gone, press(0, "escape")); !errors.Is(err, ErrMoved) {
 		t.Errorf("a key for a program that is not in front and cannot be brought there: %v, want ErrMoved", err)
 	}
+}
+
+// liveTextEdit opens TextEdit on new plain-text files in a temporary folder
+// and waits for each one's window. Each file starts with a line that is not
+// ASCII, so that TextEdit reads it, and saves it, as UTF-8.
+func liveTextEdit(t *testing.T, names ...string) (files []string, wins []Window) {
+	t.Helper()
+	sw := Native().(Switcher)
+	dir := t.TempDir()
+	for _, name := range names {
+		f := filepath.Join(dir, name)
+		if err := os.WriteFile(f, []byte(liveSeed), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.Command(opener, "-a", "TextEdit", f).CombinedOutput(); err != nil {
+			t.Fatalf("open -a TextEdit: %v: %s", err, out)
+		}
+		var w Window
+		for range 100 {
+			ws, _ := sw.Windows(ctx)
+			if i := slices.IndexFunc(ws, func(w Window) bool { return w.Title == name }); i >= 0 {
+				w = ws[i]
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		if w.Win == 0 {
+			t.Fatalf("TextEdit's window for %s is not in the windows list", name)
+		}
+		files, wins = append(files, f), append(wins, w)
+	}
+	time.Sleep(500 * time.Millisecond) // a window is listed before its text view takes keys
+	return files, wins
+}
+
+const liveSeed = "Tenant live test ✓\n"
+
+// kbd is a window as the target of keys.
+func kbd(w Window) Target {
+	return Target{Name: w.Name, ID: w.ID, PID: w.PID, Win: w.Win, Where: OnKeyboard}
+}
+
+// Typing into a real program, on request: TENANT_LIVE_DESKTOP=1 go test -run LiveTyping ./internal/plugins/desktop
+// It opens TextEdit on a new temporary file, goes to the end of it, types,
+// saves with cmd+s, closes the window with cmd+w, and checks the file holds
+// exactly what was typed. On Windows, text sent faster than Notepad read it
+// came out as its last character over and over; this is the same check here.
+func TestLiveTyping(t *testing.T) {
+	if os.Getenv("TENANT_LIVE_DESKTOP") != "1" {
+		t.Skip("set TENANT_LIVE_DESKTOP=1 to open TextEdit, type into it and save")
+	}
+	drv := Native()
+	back, _ := drv.Aim(ctx, nil)
+	files, wins := liveTextEdit(t, "typing.txt")
+	te := kbd(wins[0])
+	defer Native().(Switcher).Raise(ctx, Window{Target: back})
+	defer drv.Send(ctx, te, press(Super, "w"))
+	if err := drv.Send(ctx, te, press(Super, "down")); err != nil {
+		t.Fatal(err)
+	}
+	line := " - Hello from TENANT, café ✓ 😀 AbCdEf (x) [y] {z} mmm eeee 1234×5678\t"
+	want := strings.Repeat(line, 4) + "\nDONE"
+	start := time.Now()
+	if err := drv.Send(ctx, te, typed(want)); err != nil {
+		t.Fatal(err)
+	}
+	typedIn := time.Since(start)
+	if err := drv.Send(ctx, te, press(Super, "s")); err != nil {
+		t.Fatal(err)
+	}
+	var got []byte
+	for range 60 {
+		time.Sleep(100 * time.Millisecond)
+		if got, _ = os.ReadFile(files[0]); len(got) > len(liveSeed) {
+			break
+		}
+	}
+	if string(got) != liveSeed+want {
+		t.Errorf("TextEdit saved %q, want %q", got, liveSeed+want)
+	}
+	t.Logf("%d characters typed in %v", len([]rune(want)), typedIn.Round(time.Millisecond))
+}
+
+// Switching windows on request: TENANT_LIVE_DESKTOP=1 go test -run LiveFront ./internal/plugins/desktop
+// It opens TextEdit on two new temporary files and then, as desktop_front
+// and the keyboard's return to Tenant's terminal do:
+//
+//   - brings the terminal this runs in back over them, as after an answer;
+//   - brings each TextEdit window forward by its entry, the second time from
+//     under the other one, which only the accessibility API can do;
+//   - closes one with cmd+w and sees it gone;
+//   - minimizes the other with cmd+m, finds TextEdit listed with no window
+//     here, and brings it back;
+//   - closes that one and gives the terminal the keyboard again.
+func TestLiveFront(t *testing.T) {
+	if os.Getenv("TENANT_LIVE_DESKTOP") != "1" {
+		t.Skip("set TENANT_LIVE_DESKTOP=1 to open TextEdit and switch windows")
+	}
+	drv := Native()
+	sw := drv.(Switcher)
+	home, err := drv.Aim(ctx, nil)
+	if err != nil || home.Win == 0 {
+		t.Fatalf("the window this runs in: %+v, %v", home, err)
+	}
+	_, wins := liveTextEdit(t, "switching-a.txt", "switching-b.txt")
+	a, b := wins[0], wins[1]
+	t.Logf("a: %s at %+v; b: %s at %+v; home: %s", a.Target, a.Area, b.Target, b.Area, home)
+	defer sw.Raise(ctx, Window{Target: home})
+
+	raise := func(w Window) {
+		t.Helper()
+		start := time.Now()
+		if err := sw.Raise(ctx, w); err != nil {
+			t.Fatalf("bringing %s forward: %v", w.Target, err)
+		}
+		now, _ := drv.Aim(ctx, nil)
+		if now.PID != w.PID || (w.Win != 0 && now.Win != w.Win) {
+			t.Fatalf("after Raise(%s), %s has the keyboard (window %d, want %d)", w.Target, now, now.Win, w.Win)
+		}
+		t.Logf("%s came to the front in %v", w.Target, time.Since(start).Round(time.Millisecond))
+	}
+	raise(Window{Target: home}) // the keyboard's return after an answered action
+	raise(a)                    // another program's window
+	raise(b)                    // the other window of the program in front
+	raise(a)
+	if sw.Gone(ctx, a.Target) {
+		t.Fatal("an open window is reported gone")
+	}
+	if err := drv.Send(ctx, kbd(a), press(Super, "w")); err != nil {
+		t.Fatal(err)
+	}
+	closed := false
+	for range 40 {
+		if closed = sw.Gone(ctx, a.Target); closed {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !closed {
+		t.Error("after cmd+w closed it, the window is not reported gone")
+	}
+
+	// b is in front now. Minimized, it is not gone, and TextEdit is listed
+	// once, with no window here.
+	if err := drv.Send(ctx, kbd(b), press(Super, "m")); err != nil {
+		t.Fatal(err)
+	}
+	var away Window
+	for range 40 {
+		time.Sleep(50 * time.Millisecond)
+		ws, _ := sw.Windows(ctx)
+		if i := slices.IndexFunc(ws, func(w Window) bool { return w.PID == b.PID }); i >= 0 && ws[i].Minimized {
+			away = ws[i]
+			break
+		}
+	}
+	if away.PID == 0 {
+		t.Fatal("with its only window minimized, TextEdit is not listed as a program with no window here")
+	}
+	if sw.Gone(ctx, b.Target) {
+		t.Error("a minimized window is reported gone")
+	}
+	raise(Window{Target: home})
+	raise(away)
+	back, _ := drv.Aim(ctx, nil)
+	if back.Win != b.Win {
+		t.Errorf("TextEdit came back with %s in front, want its minimized window %q", back, b.Title)
+	}
+	if err := drv.Send(ctx, back, press(Super, "w")); err != nil {
+		t.Error(err)
+	}
+}
+
+// Text and keys into a program that is not a text view, on request:
+// TENANT_LIVE_DESKTOP=1 go test -run LiveCalculator ./internal/plugins/desktop
+// It opens Calculator, works out 12 × 3 twice (typed as text, then pressed
+// as keys), copies each answer with cmd+c and reads it from the clipboard,
+// which it puts back as it was. Typed text is sent as characters on no real
+// key: a program that reads which key was pressed, not what it made, would
+// not see them, and on Windows that is why text now goes key by key.
+func TestLiveCalculator(t *testing.T) {
+	if os.Getenv("TENANT_LIVE_DESKTOP") != "1" {
+		t.Skip("set TENANT_LIVE_DESKTOP=1 to open Calculator, work out 12 × 3 in it and copy the answer")
+	}
+	const id = "com.apple.calculator"
+	drv := Native()
+	home, _ := drv.Aim(ctx, nil)
+	held, _ := exec.Command("/usr/bin/pbpaste").Output()
+	defer func() {
+		back := exec.Command("/usr/bin/pbcopy")
+		back.Stdin = bytes.NewReader(held)
+		back.Run()
+	}()
+	if out, err := exec.Command(opener, "-b", id).CombinedOutput(); err != nil {
+		t.Fatalf("open -b %s: %v: %s", id, err, out)
+	}
+	var calc Target
+	for range 100 {
+		if calc, _ = drv.Aim(ctx, nil); calc.ID == id {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if calc.ID != id {
+		t.Fatalf("Calculator did not come to the front: %s has the keyboard", calc)
+	}
+	defer Native().(Switcher).Raise(ctx, Window{Target: home})
+	time.Sleep(500 * time.Millisecond)
+	answer := func(how string, steps []Step) {
+		t.Helper()
+		for _, s := range [][]Step{press(0, "escape"), steps, press(Super, "c")} {
+			if err := drv.Send(ctx, calc, s); err != nil {
+				t.Fatalf("%s: %v", how, err)
+			}
+			time.Sleep(300 * time.Millisecond)
+		}
+		got, _ := exec.Command("/usr/bin/pbpaste").Output()
+		t.Logf("12 × 3 %s: Calculator's answer is %q", how, got)
+		if strings.TrimSpace(string(got)) != "36" {
+			t.Errorf("12 × 3 %s gave %q, want 36", how, got)
+		}
+	}
+	answer("typed as text", typed("12*3="))
+	var keyed []Step
+	for _, k := range []struct {
+		m   Mods
+		key string
+	}{{0, "1"}, {0, "2"}, {Shift, "8"}, {0, "3"}, {0, "="}} {
+		keyed = append(append(keyed, press(k.m, k.key)...), Step{Op: Pause, Wait: 50 * time.Millisecond})
+	}
+	answer("pressed as keys", keyed)
 }

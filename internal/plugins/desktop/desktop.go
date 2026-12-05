@@ -148,6 +148,10 @@ type Target struct {
 	Tenant bool
 	PID    int    // how the Driver knows the program again
 	ID     string // how the Driver asks for it to come to the front
+	// Win is the window's number where ID names the program and not the
+	// window (macOS): how the Driver knows that window again. 0 elsewhere,
+	// and for a program with no window.
+	Win int
 }
 
 // String is how a Target reads on the operator's card.
@@ -223,15 +227,18 @@ type Window struct {
 // and bring it to the front by name: a model that finds a window by its
 // taskbar icon or its title bar gets it wrong (in the fourth Windows trial
 // it clicked the × of Notepad's tab, aiming for the title bar, and spent
-// thirteen minutes looking for the Notepad it had closed). A Driver without
-// it answers ErrUnsupported for desktop_front.
+// thirteen minutes looking for the Notepad it had closed). The Windows and
+// macOS Drivers have it. A Driver without it answers that desktop_front is
+// not built there, and hands no keyboard back.
 type Switcher interface {
 	// Windows lists the windows a person could switch to, the front one
 	// first. It touches nothing.
 	Windows(ctx context.Context) ([]Window, error)
 	// Raise brings w to the front, restoring it if it is minimized, and gives
-	// it the keyboard. It returns an error that wraps ErrMoved when the
-	// window is gone or the operating system kept it back.
+	// it the keyboard. A w with Minimized and no window of its own (macOS: a
+	// program with none on this Space) brings the program back. It returns
+	// an error that wraps ErrMoved when the window is gone or the operating
+	// system kept it back.
 	Raise(ctx context.Context, w Window) error
 	// Gone reports whether t's window has closed.
 	Gone(ctx context.Context, t Target) bool
@@ -522,7 +529,7 @@ func (d *Desk) send(ctx context.Context, t Target, k kind, steps func() ([]Step,
 	case err != nil && t.PID == d.worked.PID:
 		d.worked = Target{} // it may be gone, or under something else
 	case err == nil && t.PID != 0 && !t.Shell:
-		d.worked = Target{Name: t.Name, ID: t.ID, PID: t.PID, Where: OnKeyboard}
+		d.worked = Target{Name: t.Name, ID: t.ID, PID: t.PID, Win: t.Win, Where: OnKeyboard}
 	}
 	return err
 }
@@ -555,7 +562,7 @@ func (d *Desk) Raise(ctx context.Context, w Window) error {
 		return err
 	}
 	if !w.Shell {
-		d.worked = Target{Name: w.Name, ID: w.ID, PID: w.PID, Where: OnKeyboard}
+		d.worked = Target{Name: w.Name, ID: w.ID, PID: w.PID, Win: w.Win, Where: OnKeyboard}
 	}
 	return nil
 }
@@ -577,7 +584,17 @@ func (d *Desk) Return(ctx context.Context, t Target) error {
 // tell: false when it cannot.
 func (d *Desk) Gone(ctx context.Context, t Target) bool {
 	sw, ok := d.drv.(Switcher)
-	return ok && t.ID != "" && sw.Gone(ctx, t)
+	if !ok || t.ID == "" || !sw.Gone(ctx, t) {
+		return false
+	}
+	// Where a program outlives its window (Win), the next keys still go to
+	// the program: its closed window is said once, not after every one.
+	d.mu.Lock()
+	if d.worked.PID == t.PID && d.worked.Win == t.Win {
+		d.worked.Win = 0
+	}
+	d.mu.Unlock()
+	return true
 }
 
 // DisplayOf is the display that holds the middle of r, from 1, or 0 when

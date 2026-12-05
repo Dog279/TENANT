@@ -15,6 +15,11 @@ ObjC.bindFunction("CGPreflightScreenCaptureAccess", ["bool", []]);
 ObjC.bindFunction("AXIsProcessTrusted", ["bool", []]);
 ObjC.bindFunction("CGEventKeyboardSetUnicodeString", ["void", ["void *", "unsigned long", "void *"]]);
 ObjC.bindFunction("CGEventKeyboardGetUnicodeString", ["void", ["void *", "unsigned long", "void *", "void *"]]);
+// The accessibility calls that put one window of a program on top (raise).
+ObjC.bindFunction("AXUIElementCreateApplication", ["id", ["int"]]);
+ObjC.bindFunction("AXUIElementCopyAttributeValue", ["int", ["id", "id", "id *"]]);
+ObjC.bindFunction("AXUIElementSetAttributeValue", ["int", ["id", "id", "id"]]);
+ObjC.bindFunction("AXUIElementPerformAction", ["int", ["id", "id"]]);
 
 // Event types by button: left, right, middle.
 var DOWN = [1, 3, 25], UP = [2, 4, 26], DRAGGED = [6, 7, 27];
@@ -81,19 +86,26 @@ function strip(x, y) {
   return "";
 }
 
+// top is the window a program has in front of its others, as the window
+// server numbers it, or 0 when it has none on screen.
+function top(list, pid) {
+  for (var i = 0; i < list.length; i++) {
+    if (list[i].kCGWindowOwnerPID === pid && list[i].kCGWindowLayer === 0) return list[i];
+  }
+  return {kCGWindowNumber: 0};
+}
+
 // aim names what an action would act on. With a position: the program whose
 // window is on top there, or the menu bar (which is the front program's), or
 // the Dock. Without one: the program that has the keyboard. title is the
-// window's, which macOS gives only to a process allowed to read the screen.
+// window's, which macOS gives only to a process allowed to read the screen;
+// win is its number, which outlives a change of title.
 function aim(at) {
   var f = front(), list = windows();
-  function title(pid) {
-    for (var i = 0; i < list.length; i++) {
-      if (list[i].kCGWindowOwnerPID === pid && list[i].kCGWindowLayer === 0) return list[i].kCGWindowName || "";
-    }
-    return "";
+  if (!at) {
+    var t = top(list, f.pid);
+    return {pid: f.pid, name: f.name, id: f.id, title: t.kCGWindowName || "", win: t.kCGWindowNumber, where: "keyboard"};
   }
-  if (!at) return {pid: f.pid, name: f.name, id: f.id, title: title(f.pid), where: "keyboard"};
   var s = strip(at.x, at.y);
   if (s === "menubar") return {pid: f.pid, name: f.name, id: f.id, title: "", where: "menubar"};
   if (s === "dock") return {pid: 0, name: "Dock", id: "", title: "", where: "dock"};
@@ -102,9 +114,71 @@ function aim(at) {
     if (w.kCGWindowAlpha === 0 || at.x < b.X || at.x >= b.X + b.Width || at.y < b.Y || at.y >= b.Y + b.Height) continue;
     var p = program(w.kCGWindowOwnerPID);
     if (!p.regular) continue;
-    return {pid: p.pid, name: p.name, id: p.id, title: w.kCGWindowName || "", where: "window"};
+    return {pid: p.pid, name: p.name, id: p.id, title: w.kCGWindowName || "", win: w.kCGWindowNumber, where: "window"};
   }
   return {pid: 0, name: "", id: "", title: "", where: "nothing"};
+}
+
+// switchable lists what a person could switch to, the front one first: every
+// ordinary program's windows on this Space, then one entry with no window
+// (away) for each program that has none here, because it is hidden, or its
+// windows are minimized or on another Space. The windows such a program keeps
+// off screen are not listed one by one: most are not windows a person ever
+// sees (a menu bar's backing, a panel waiting to be shown).
+function switchable() {
+  var out = [], here = {}, list = windows();
+  for (var i = 0; i < list.length; i++) {
+    var w = list[i], b = w.kCGWindowBounds, p = program(w.kCGWindowOwnerPID);
+    if (w.kCGWindowLayer !== 0 || w.kCGWindowAlpha === 0 || !p.regular) continue;
+    here[p.pid] = true;
+    out.push({pid: p.pid, name: p.name, id: p.id, title: w.kCGWindowName || "", win: w.kCGWindowNumber,
+      where: "window", x: b.X, y: b.Y, w: b.Width, h: b.Height});
+  }
+  var apps = $.NSWorkspace.sharedWorkspace.runningApplications;
+  for (var j = 0; j < apps.count; j++) {
+    var a = program(apps.objectAtIndex(j).processIdentifier);
+    if (a.regular && !here[a.pid]) out.push({pid: a.pid, name: a.name, id: a.id, title: "", win: 0, where: "window", away: true});
+  }
+  return out;
+}
+
+// raise finishes bringing a window forward. The driver has already asked its
+// program to the front; this waits for it, and when the program came forward
+// with another of its windows on top, puts req.win there. The accessibility
+// API is what moves one window, and it names windows where the window server
+// numbers them, with nothing public to join the two: so each window with
+// req.title is raised in turn until the window server says req.win is on top.
+// "not-in-front" means the program never arrived; "window-behind" means it
+// did, under another of its own windows; "no-windows" that the accessibility
+// API would not list them.
+function raise(req) {
+  for (var tries = 40, f = front(); f.pid !== req.pid; f = front()) {
+    if (--tries <= 0) throw new Error("not-in-front:" + (f.name || "another program"));
+    delay(0.05);
+  }
+  function onTop() { return top(windows(), req.pid).kCGWindowNumber === req.win; }
+  if (!req.win || onTop()) return;
+  if (!$.AXIsProcessTrusted()) throw new Error("no-input-access");
+  var all = Ref(), yes = $.NSNumber.numberWithBool(true);
+  var err = $.AXUIElementCopyAttributeValue($.AXUIElementCreateApplication(req.pid), $("AXWindows"), all);
+  if (err) throw new Error("no-windows:" + err);
+  for (var i = 0; i < all[0].count; i++) {
+    var w = all[0].objectAtIndex(i), title = Ref();
+    if ($.AXUIElementCopyAttributeValue(w, $("AXTitle"), title) || ObjC.unwrap(title[0]) !== req.title) continue;
+    $.AXUIElementPerformAction(w, $("AXRaise"));
+    $.AXUIElementSetAttributeValue(w, $("AXMain"), yes);
+    for (var n = 10; n > 0; n--) {
+      if (onTop()) return;
+      delay(0.05);
+    }
+  }
+  throw new Error("window-behind:" + (top(windows(), req.pid).kCGWindowName || "another window"));
+}
+
+// gone says whether window number win is no longer any program's: closed,
+// not minimized, hidden or on another Space.
+function gone(win) {
+  return ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionIncludingWindow, win))).length === 0;
 }
 
 function mouse(type, s) {
@@ -222,6 +296,9 @@ function run() {
   case "info": return JSON.stringify(info());
   case "aim": return JSON.stringify(aim(req.at));
   case "send": send(req, req.post !== false); return "{}";
+  case "windows": return JSON.stringify(switchable());
+  case "raise": raise(req); return "{}";
+  case "gone": return JSON.stringify({gone: gone(req.win)});
   }
   throw new Error("unknown request " + req.op);
 }
