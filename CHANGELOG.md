@@ -21,7 +21,9 @@ Releases page.
   the action went to has closed. `desktop_front` brings a program's window to the front by name: in
   the fourth Windows trial the model, aiming for Notepad's title bar, clicked its tab's close
   button, then spent thirteen minutes looking for it. On macOS a program that is hidden, or whose
-  windows are all minimized or on another Space, is listed once by its name and brought back. Keys and text go to the program the last
+  windows are all minimized or on another Space, is listed once by its name and brought back.
+  Typed text goes one character at a time on macOS too: it was sent up to sixteen characters to
+  an event, which a text view takes and a program that handles keys itself reads as one key. Keys and text go to the program the last
   action went to only while the keyboard is with Tenant's own terminal or dashboard; another
   terminal or a code editor with it is refused (text meant for VS Code had gone into Notepad).
   - **The switch.** Computer use is off until the operator turns it on: `/desktop enable` in the

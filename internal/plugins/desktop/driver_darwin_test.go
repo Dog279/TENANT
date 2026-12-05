@@ -13,7 +13,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf16"
 )
 
 // A key is either one that sits in the same place on every layout, with a
@@ -52,19 +51,25 @@ func TestEveryKeyCanBePressed(t *testing.T) {
 	}
 }
 
-func TestTextIsCutBetweenCharacters(t *testing.T) {
-	text := strings.Repeat("a😀é", 20) // the emoji is two UTF-16 units
-	pieces := macPieces(text)
-	if strings.Join(pieces, "") != text {
-		t.Fatal("the pieces do not add up to the text")
+// Text goes one character to an event, an emoji (two UTF-16 units) whole,
+// with a rest after each.
+func TestTextGoesOneCharacterAtATime(t *testing.T) {
+	text := "a😀é"
+	wire, err := macSteps(typed(text))
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, p := range pieces {
-		if n := len(utf16.Encode([]rune(p))); n > macTextUnits || n == 0 || strings.ContainsRune(p, '�') {
-			t.Errorf("piece %q is %d units", p, n)
+	var got []string
+	for i, w := range wire {
+		if want := []string{"text", "pause"}[i%2]; w.Op != want {
+			t.Fatalf("step %d is %q, want %q: %+v", i, w.Op, want, wire)
+		}
+		if w.Op == "text" {
+			got = append(got, w.Text)
 		}
 	}
-	if macPieces("") != nil {
-		t.Error("no text makes a piece")
+	if !slices.Equal(got, strings.Split(text, "")) {
+		t.Errorf("%q went as %q, want one character each", text, got)
 	}
 }
 
@@ -440,7 +445,8 @@ func liveTextEdit(t *testing.T, names ...string) (files []string, wins []Window)
 		var w Window
 		for range 100 {
 			ws, _ := sw.Windows(ctx)
-			if i := slices.IndexFunc(ws, func(w Window) bool { return w.Title == name }); i >= 0 {
+			// The title is the file's name, without ".txt" where Finder hides it.
+			if i := slices.IndexFunc(ws, func(w Window) bool { return strings.HasPrefix(w.Title, strings.TrimSuffix(name, ".txt")) }); i >= 0 {
 				w = ws[i]
 				break
 			}
@@ -584,7 +590,13 @@ func TestLiveFront(t *testing.T) {
 	}
 	raise(Window{Target: home})
 	raise(away)
-	back, _ := drv.Aim(ctx, nil)
+	var back Target
+	for range 40 { // the window comes out of the Dock after its program arrives
+		if back, _ = drv.Aim(ctx, nil); back.Win == b.Win {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 	if back.Win != b.Win {
 		t.Errorf("TextEdit came back with %s in front, want its minimized window %q", back, b.Title)
 	}

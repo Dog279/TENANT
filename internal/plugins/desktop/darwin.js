@@ -188,10 +188,10 @@ function mouse(type, s) {
   return e;
 }
 
-// text returns a key event that carries characters instead of a key, so the
-// keyboard layout plays no part. The driver keeps each piece short. Its
-// flags are cleared: a new event takes on whatever modifier keys are held
-// down at that moment, and text typed with Command held is not text.
+// text returns a key event that carries a character instead of a key, so the
+// keyboard layout plays no part. The driver sends one character to an
+// event. Its flags are cleared: a new event takes on whatever modifier keys
+// are held down at that moment, and text typed with Command held is not text.
 function text(s, down) {
   var d = $.NSString.alloc.initWithUTF8String(s).dataUsingEncoding($.NSUTF16LittleEndianStringEncoding);
   var e = $.CGEventCreateKeyboardEvent(null, 0, down);

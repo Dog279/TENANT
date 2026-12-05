@@ -17,7 +17,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-	"unicode/utf16"
 	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
@@ -84,6 +83,10 @@ func macCommand(ctx context.Context, name string, args ...string) (*exec.Cmd, in
 const (
 	askTimeout  = 15 * time.Second
 	sendTimeout = 30 * time.Second
+	// macCharGap is the rest after each typed character, in milliseconds.
+	// osascript's pause of 5 takes about 7, so 2000 characters take about
+	// 15 seconds: macSend allows for them on top of sendTimeout.
+	macCharGap = 5
 )
 
 //go:embed darwin.js
@@ -374,7 +377,7 @@ func macSend(ctx context.Context, t *Target, steps []Step, post, wait bool) erro
 	if t != nil {
 		req.PID, req.Where, req.Front = &t.PID, t.Where, macNeedsFront(*t)
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sendTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sendTimeout+time.Duration(len(wire))*4*macCharGap*time.Millisecond)
 	defer cancel()
 	err = osa(ctx, req, nil)
 	if _, ok := macSaid(err, "no-input-access"); ok {
@@ -430,10 +433,6 @@ type macStep struct {
 // CoreGraphics' modifier flags (CGEventFlags).
 var macFlags = map[Mods]uint64{Shift: 1 << 17, Ctrl: 1 << 18, Alt: 1 << 19, Super: 1 << 20}
 
-// macTextUnits is how much text one key event carries, in UTF-16 units.
-// The event has room for more, but programs read only the first twenty.
-const macTextUnits = 16
-
 func macSteps(steps []Step) ([]macStep, error) {
 	var out []macStep
 	for _, s := range steps {
@@ -469,8 +468,13 @@ func macSteps(steps []Step) ([]macStep, error) {
 				w.Op = "keyup"
 			}
 		case Text:
-			for _, piece := range macPieces(s.Text) {
-				out = append(out, macStep{Op: "text", Text: piece}, macStep{Op: "pause", MS: 5})
+			// One character to an event, as a key makes one. An event has
+			// room for twenty, and a text view takes them all, but a program
+			// that handles keys itself (Calculator) reads an event as one
+			// key; on Windows, text sent several characters to a call came
+			// out of Notepad as its last character over and over.
+			for _, r := range s.Text {
+				out = append(out, macStep{Op: "text", Text: string(r)}, macStep{Op: "pause", MS: macCharGap})
 			}
 			continue
 		case Pause:
@@ -481,28 +485,6 @@ func macSteps(steps []Step) ([]macStep, error) {
 		out = append(out, w)
 	}
 	return out, nil
-}
-
-// macPieces cuts text into pieces of at most macTextUnits UTF-16 units,
-// never through a character.
-func macPieces(text string) []string {
-	var pieces []string
-	start, units := 0, 0
-	for i, r := range text {
-		n := utf16.RuneLen(r)
-		if n < 0 {
-			n = 1 // an invalid rune is sent as the replacement character
-		}
-		if units+n > macTextUnits {
-			pieces = append(pieces, text[start:i])
-			start, units = i, 0
-		}
-		units += n
-	}
-	if start < len(text) {
-		pieces = append(pieces, text[start:])
-	}
-	return pieces
 }
 
 // osa runs darwin.js with req on its standard input and reads its answer
