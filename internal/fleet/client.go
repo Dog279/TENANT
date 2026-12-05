@@ -119,6 +119,13 @@ type ClientConfig struct {
 	// (TEN-532): encrypted snapshots the child cannot read. Nil answers the
 	// memory methods as a child that does not know them would.
 	Memory *shadow.ChildStore
+	// DesktopBuilt says the screen tools exist for this machine's operating
+	// system, so its switch for computer use (child.json `desktop`) can be
+	// turned on over the link (fleet/desktop). DesktopSet, if set, is told
+	// when the master has turned it, so that whoever keeps the audit log can
+	// say whose doing the change was.
+	DesktopBuilt bool
+	DesktopSet   func(on bool)
 	// Log gets what is worth a line on the machine. Nil is the process logger.
 	Log *slog.Logger
 }
@@ -453,6 +460,8 @@ func (l *childLink) HandleRequest(ctx context.Context, method string, params jso
 		return c.update(ctx, params)
 	case methodAddresses:
 		return c.addresses(params)
+	case methodDesktop:
+		return c.desktop(params)
 	case methodMemoryList, methodMemoryPut, methodMemoryGet, methodMemoryPurge:
 		if c.cfg.Memory == nil {
 			break // a child that keeps no copies is a child that does not know these
@@ -666,6 +675,40 @@ func (c *Client) addresses(params json.RawMessage) (json.RawMessage, error) {
 		return nil, mcp.NewError(codeUnavailable, "fleet: this machine could not save the addresses: "+err.Error())
 	}
 	return emptyObject, nil
+}
+
+// desktop says how this machine's switch for computer use stands and, when
+// the master asks, turns it. It is the second thing the master may write in
+// child.json, after its own addresses, and it writes that one key: not
+// which master the machine trusts, not the ceiling, not the update rule.
+// The ceiling still decides what a switched-on screen may be used for.
+func (c *Client) desktop(params json.RawMessage) (json.RawMessage, error) {
+	var p desktopParams
+	if len(params) > 0 {
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, mcp.NewError(mcp.ErrInvalidParams, "fleet: fleet/desktop takes set, true or false, or nothing")
+		}
+	}
+	cur, err := c.file.Current()
+	if err != nil {
+		return nil, mcp.NewError(codeUnavailable, "fleet: this machine could not read its settings: "+err.Error())
+	}
+	if p.Set != nil && *p.Set != cur.Desktop {
+		if *p.Set && !c.cfg.DesktopBuilt {
+			return nil, mcp.NewError(codeUnavailable, "fleet: the screen tools are not built for this machine's operating system, so there is nothing to switch on")
+		}
+		if c.cfg.DesktopSet != nil {
+			c.cfg.DesktopSet(*p.Set) // before the file changes, so the record of the change names the master
+		}
+		if err := UpdateChild(ChildPath(c.cfg.Dir), func(child *Child) error {
+			child.Desktop = *p.Set
+			return nil
+		}); err != nil {
+			return nil, mcp.NewError(codeUnavailable, "fleet: this machine could not save the switch: "+err.Error())
+		}
+		cur.Desktop = *p.Set
+	}
+	return encode(desktopResult{Built: c.cfg.DesktopBuilt, On: cur.Desktop})
 }
 
 // update hands a piece of a new Tenant to the updater, if there is one.

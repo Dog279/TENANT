@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -349,4 +350,72 @@ func TestLinkEmptyAddressListIsNotPushed(t *testing.T) {
 		t.Errorf("child.json addresses = %v", c.MasterAddresses)
 	}
 	r.echo(t, k.mach.ID)
+}
+
+// A machine counts itself linked as soon as the connection is upgraded, and
+// the master records what its hello said (its version, for one) after that.
+// So a machine can hang up while the master's handler is still writing
+// fleet.json, with no link left to show for it. Close waits for that handler:
+// what it writes is written before the fleet is given up, never into a config
+// dir this process no longer holds.
+func TestCloseWaitsForAHandlerWhoseLinkIsGone(t *testing.T) {
+	// The store's clock is asked once in every save, under fleet.json's lock:
+	// armed, it holds the next save there until the test lets it go.
+	var armed atomic.Bool
+	writing, gate := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	letGo := func() { once.Do(func() { close(gate) }) }
+	r := newRig(t, func(m *Manager) {
+		m.store.now = func() time.Time {
+			if armed.CompareAndSwap(true, false) {
+				close(writing)
+				<-gate
+			}
+			return time.Now()
+		}
+		// Nothing else reads the file while that save holds its lock: the
+		// watch's reads take the lock too, and would wait behind it.
+		m.store.watchEvery = time.Hour
+	})
+	defer letGo()
+	k := r.kid(t, "box", StateConfirmed)
+	// What fleet.json says of the machine differs from what its hello will
+	// say, on every system: the master has something to record.
+	before := linuxBox
+	before.Version = "1.2.2"
+	if err := r.store.SetReported(k.mach.ID, before); err != nil {
+		t.Fatal(err)
+	}
+
+	armed.Store(true)
+	k.start()
+	soon(t, writing, "the master to record what the hello said")
+	k.stop() // the machine hangs up: its link is over before it was ever listed
+	for deadline := time.Now().Add(waitLong); ; time.Sleep(5 * time.Millisecond) {
+		r.mgr.mu.Lock()
+		_, over := r.mgr.last[k.mach.ID]
+		r.mgr.mu.Unlock()
+		if over {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the master did not see the machine hang up")
+		}
+	}
+
+	closed := make(chan struct{})
+	go func() {
+		_ = r.mgr.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+		t.Fatal("Close returned while a handler was still writing fleet.json")
+	case <-time.After(300 * time.Millisecond):
+	}
+	letGo()
+	soon(t, closed, "Close, once the handler had written")
+	if got := must(r.store.Machine(k.mach.ID))(t).Reported.Version; got != "1.2.3" {
+		t.Errorf("after Close the machine's reported version is %q: its hello was not recorded before the fleet was given up", got)
+	}
 }

@@ -88,6 +88,7 @@ func slashSetup(m *model, line string) tea.Cmd {
 		m.sysChat("/setup is not available in this session")
 		return nil
 	}
+	m.setupTyped = m.typed
 	return m.startSetupMenu()
 }
 

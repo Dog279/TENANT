@@ -122,6 +122,12 @@ func (d fakeDefaults) UnsetPermission(cat string) (bool, error) {
 func (f *fakeFleet) Relay(args []string) (string, error) {
 	return f.note(append([]string{"relay"}, args...)...), nil
 }
+func (f *fakeFleet) Desktop(name, word string) (string, error) {
+	if word == "" {
+		return f.note("desktop", name), nil
+	}
+	return f.note("desktop", name, word), nil
+}
 func (f *fakeFleet) RemoteConfirm(args []string) (string, error) {
 	return f.note(append([]string{"remote-confirm"}, args...)...), nil
 }
@@ -189,7 +195,7 @@ func TestSlashFleetChangesNeedTheKeyboard(t *testing.T) {
 	f := newFakeFleet()
 	m := newFleetModel(f)
 	for _, line := range []string{
-		"/fleet enroll web2", "/fleet confirm web1 123456", "/fleet confirm web1 123 456 exec=allow", "/fleet revoke web1 delete", "/fleet revoke web1 keep", "/fleet relay discord on", "/fleet remote-confirm on",
+		"/fleet enroll web2", "/fleet confirm web1 123456", "/fleet confirm web1 123 456 exec=allow", "/fleet revoke web1 delete", "/fleet revoke web1 keep", "/fleet relay discord on", "/fleet remote-confirm on", "/fleet desktop web1 enable", "/fleet desktop web1 disable",
 		"/fleet remove web1 yes", "/fleet enroll web2 --group web",
 	} {
 		slash(m, line)
@@ -203,7 +209,7 @@ func TestSlashFleetChangesNeedTheKeyboard(t *testing.T) {
 	// What only looks is answered either way.
 	for line, want := range map[string]string{
 		"/fleet": "status", "/fleet show web1": "show web1", "/fleet confirm web1": "confirm web1 code=",
-		"/fleet revoke web1": "revoke web1 scheme=", "/fleet remove web1": "remove web1 sure=false", "/fleet relay": "relay", "/fleet relay discord": "relay discord", "/fleet remote-confirm": "remote-confirm",
+		"/fleet revoke web1": "revoke web1 scheme=", "/fleet remove web1": "remove web1 sure=false", "/fleet relay": "relay", "/fleet relay discord": "relay discord", "/fleet remote-confirm": "remote-confirm", "/fleet desktop web1": "desktop web1",
 	} {
 		f.calls = nil
 		slash(m, line)
@@ -221,6 +227,8 @@ func TestSlashFleetChangesNeedTheKeyboard(t *testing.T) {
 		"/fleet remove web1 YES":                          "remove web1 sure=true",
 		"/fleet relay imessage on":                        "relay imessage on",
 		"/fleet remote-confirm off":                       "remote-confirm off",
+		"/fleet desktop web1 enable":                      "desktop web1 enable",
+		"/fleet desktop web1 disable":                     "desktop web1 disable",
 	} {
 		f.calls = nil
 		typeLine(m, line)

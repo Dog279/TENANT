@@ -37,6 +37,7 @@ func slashFeatures() []func() []*slashCommand {
 		peerCommands,
 		fleetCommands,
 		approvalCommands,
+		desktopCommands,
 		cronCommands,
 		logsCommands,
 		sessionCommands,

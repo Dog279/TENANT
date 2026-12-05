@@ -553,6 +553,67 @@ Every call is in the machine's audit log (`<child dir>/audit/audit.jsonl`, hash-
 line in the system log) before it runs. The master's own record of the call (`fleet` log,
 event `fleet/1201`) carries the hash of that record, so the two can be laid side by side.
 
+## 4a. Computer use on a machine
+
+A machine can let its master's agent see its screen and work its pointer and keyboard: the
+`desktop_*` tools, the same ones a master has for its own screen. It is off on every machine
+until it is switched on, on the machine or from its master:
+
+```sh
+tenant child desktop enable      # on the machine: an elevated terminal, for the machine's own child
+tenant child desktop disable
+tenant child desktop             # how it stands; `tenant child status` says so too
+
+/fleet desktop web1 enable       # on the master, in the terminal app; the machine has to be connected
+/fleet desktop web1 disable
+/fleet desktop web1              # asks the machine how it stands
+```
+
+The dashboard has the same switch on the machine's page (Fleet, the machine, **Computer use**).
+Turning it on there takes the confirmation step and a signed-in browser on the master itself;
+turning it off is taken from anywhere. `tenant fleet` has no command for it: the switch is
+turned over the link, and only the process that holds the fleet has the links.
+
+- The switch is the `desktop` key of the machine's `child.json`, and the machine keeps it: the
+  master stores nothing, and asks the machine each time its page is drawn. Either side turns it,
+  and the last word holds.
+- From the master it goes over the link as `fleet/desktop`, the one message besides the
+  master's own addresses that writes `child.json`, and it writes that one key. It does not
+  change which master the machine trusts, its ceiling or its update rule, and a ceiling the
+  machine set (`no-exec`, `read-only`) still refuses what it refuses with the switch on. A
+  machine whose Tenant is older than the switch answers that it has none.
+- The running child reads `child.json` for every call, so the change takes effect at once, with
+  nothing to stop. The child itself writes the change in its audit log, because it holds the
+  log while it runs: a `desktop` record whose `from` and `to` are `on` and `off` (a child that
+  starts with the switch on writes one with an empty `from`) and whose `by` says whether a
+  command on the machine or the master, over the link, made it. The master's side is event
+  5004 in the fleet log.
+- With it on, the master's agent lists the machine's tools with `fleet_tools` and calls one
+  with `fleet_call`. The master refuses the call unless the turn was started at its own
+  terminal app or in a signed-in browser on the master: not Discord, iMessage, a scheduled job
+  or a dashboard elsewhere. Each look and each action is then asked of the master, under that
+  machine's scheme; every one is explicit-only, so nothing saved allows it without asking.
+- The ceiling holds: `no-exec` refuses the pointer and the keyboard (they can start any
+  program), `read-only` refuses looks too.
+- Built for macOS and Windows so far. On Linux `tenant child desktop enable` refuses, and the
+  machine serves no screen tool.
+- On Windows a child installed as SYSTEM (the default `tenant child install`) runs in session
+  0, which has no screen: the tools answer so. A child installed with `--dir` runs as the
+  signed-in person from logon and can work their screen.
+
+A child installed as the machine's own service runs as root, and root has no screen. On a Mac
+it starts `screencapture`, `osascript` and `open` through `launchctl asuser <uid> sudo -u #<uid>`,
+in the session of the user logged in at the console, as that user; with nobody logged in the
+tools answer that there is no screen. macOS then decides, for that user, whether Tenant may
+record the screen and control the computer. **This path has not been run on a real machine's
+service.** Expect to switch Tenant on under Screen & System Audio Recording and under
+Accessibility on that Mac; if macOS will not grant a service, the next step is a small agent
+in the user's session that the child talks to.
+
+Before going back to a Tenant older than this, run `tenant child desktop disable`: an older
+Tenant refuses a `child.json` with a key it does not know and serves nothing until it is gone.
+An older Tenant's `tenant child audit` also refuses a log that holds a `desktop` record.
+
 ## 5. Revoking a machine
 
 ```

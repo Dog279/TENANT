@@ -76,6 +76,9 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, act := event.Start(r.Context(), Stream, "stream", "chat", "remote", r.RemoteAddr)
 	defer act.End(nil)
+	if !s.atThisComputer(r) {
+		ctx = RemoteTurn(ctx)
+	}
 	s.serveWSConn(ctx, conn, r.RemoteAddr)
 }
 
@@ -87,6 +90,7 @@ type wsConn struct {
 	server *Server
 	raw    net.Conn
 	wmu    sync.Mutex
+	remote bool // its browser is not on this computer (atThisComputer)
 }
 
 // serveWSConn drives one upgraded connection: a broker subscription fed to a
@@ -95,7 +99,7 @@ type wsConn struct {
 // so no goroutine outlives the connection.
 func (s *Server) serveWSConn(ctx context.Context, raw net.Conn, remote string) {
 	defer raw.Close()
-	c := &wsConn{server: s, raw: raw}
+	c := &wsConn{server: s, raw: raw, remote: FromRemote(ctx)}
 
 	// connCtx is the lifetime of this connection; canceling it stops the
 	// writer pump and any in-flight turn.

@@ -5,6 +5,106 @@ Releases page.
 
 ## Unreleased
 
+- **A long turn on vLLM no longer slows down with every step.** Tenant counted every message
+  of the conversation again before each step, and on vLLM a count is a request to the
+  server's `/tokenize`. A 200-step computer-use turn spent 12 seconds a step on it by the
+  end, as long as the model took to answer. Each message is now counted once.
+
+- **The agent can see and work this computer's screen (macOS and Windows).** A new plugin, `desktop`, for
+  the programs that have no other tool, behind its own switch for computer use. Eight tools: `desktop_look` takes a
+  picture of a display and gives it to the model, `desktop_zoom` takes a closer one of part of
+  it, `desktop_click`, `desktop_drag`, `desktop_scroll`, `desktop_type` and `desktop_key`
+  work the pointer and the keyboard at positions in the newest picture. Each action returns a
+  new picture of the screen taken just after it, so the model needs no look of its own between
+  actions (in the third Windows trial, 97 of 200 steps were looks); the card says so, since
+  approving the action sends that picture to the model. The answer also says if the window
+  the action went to has closed. `desktop_front` brings a program's window to the front by name (Windows so far): in
+  the fourth Windows trial the model, aiming for Notepad's title bar, clicked its tab's close
+  button, then spent thirteen minutes looking for it. Keys and text go to the program the last
+  action went to only while the keyboard is with Tenant's own terminal or dashboard; another
+  terminal or a code editor with it is refused (text meant for VS Code had gone into Notepad).
+  - **The switch.** Computer use is off until the operator turns it on: `/desktop enable` in the
+    terminal app, or Computer use on the dashboard's Approvals & safety page (after a
+    confirmation, and only from a signed-in browser on that computer). It is saved as `desktop`
+    in `config.json`, takes effect at once, and sits above the approvals: while it is off the
+    tools are not offered and nothing else turns them on.
+  - **A fleet machine has its own switch**, the `desktop` key of its `child.json`. It is turned
+    on the machine (`tenant child desktop enable|disable`) or from the master, over the link:
+    `/fleet desktop <name> enable|disable`, or Computer use on the machine's page of the
+    dashboard (to turn it on: a confirmation, from a browser on the master). The running child
+    takes it up at once and writes each change in its audit log, saying whether the machine or
+    the master made it. The master writes that one key of the machine's settings and no other,
+    and the machine's ceiling still limits what its screen may be used for. With it on, the master's
+    agent works that machine's screen through `fleet_call`, from a turn at the master's own
+    terminal app or dashboard, and every look and action is asked of the master. Under the
+    `no-exec` ceiling the pointer and the keyboard are refused. A child installed as the
+    machine's service runs as root, so it starts the screen programs in the logged-in user's
+    session; that path has not been run on a real machine yet.
+  - Every look and every action asks the operator, each time. A category set to allow, a
+    session grant and "always" on a prompt approve none of them; only a rule that names the
+    tool does (`/permissions`). The terminal app's card for an action that asks every time
+    (these tools, a pull request merge) now offers only `/approve` and `/deny`, and `/approve
+    session` typed anyway is sent and shown as the one-time approval it is.
+  - An action is aimed at a program, and the card says which: `left click at 640,412 in picture
+    3, on Safari (window "Inbox")`, by the operating system's word, with the agent's own reason beside it.
+    Answering takes the keyboard to wherever you answered, so Tenant brings that program back
+    to the front before it sends, and sends nothing if another window is in its place. Once
+    the action and its picture are done, the window you answered in gets the keyboard back
+    (Windows so far; only for an action you answered, not one a tool rule allowed): in the
+    approvals trial the program kept it, and a Backspace meant for the next answer took a
+    character out of the document. Keys
+    and text asked for while Tenant's own terminal or dashboard has the keyboard go to the
+    program the last action went to, which the card names.
+  - Refused before anyone is asked: a turn from Discord, iMessage or a scheduled job, and a
+    dashboard message from anywhere but a signed-in browser on this computer (nobody there is
+    watching the screen; that covers the network listener, `tailscale serve` or another proxy,
+    and the API key); anything
+    aimed at Tenant's own dashboard; and, in a terminal, a script editor or a code editor, keys,
+    text and everything the pointer could paste with, which leaves a plain left click and the
+    scroll wheel. The terminal Tenant itself runs in counts as one.
+  - An approved action is not sent while another request is waiting for an answer: its button
+    may be on the screen. A few key combinations are never sent (lock, log out, force quit).
+  - It is Go and three programs every Mac has, `screencapture`, `osascript` and `open`: nothing
+    to install. macOS must allow the program Tenant runs in under Screen & System Audio
+    Recording and under Accessibility; `tenant doctor` says which is missing.
+  - On Windows it is Go and the system's own user32 and gdi32, in-process, with nothing to
+    install and no permission to grant. It works in pixels on every display whatever its
+    scale, finds the program behind a Store app's frame, and treats consoles, Windows
+    Terminal, PowerShell, Git Bash and the common code editors as terminals. Three things stop
+    it, and it says which: Tenant running as a service in session 0 (`tenant service install
+    --system`, or a fleet child installed as SYSTEM), a locked screen or an administrator
+    prompt, and a program that runs as administrator when Tenant does not (Windows would drop
+    the input silently, so Tenant refuses before asking). Text is typed with the keys
+    of the keyboard layout, about 30 characters a second: Windows 11's Notepad loses or
+    repeats characters sent faster, or sent as Unicode characters. Linux answers that the tools are not
+    built for it yet.
+  - What to know: before going back to an older Tenant, switch computer use off on a fleet
+    machine, since an older Tenant refuses a `child.json` with a key it does not know; a menu
+    or a popover closes when you switch window to answer, so the agent
+    is told to use keyboard shortcuts instead; the approval's record in the Security log holds
+    what the card showed, typed text included; some models answer with positions on a 0 to
+    1000 scale instead of pixels, and there is no setting for that yet.
+
+- **The dashboard can be opened to the local network while Tenant runs as a service (TEN-608).**
+  A fresh install runs in the background with its dashboard on that computer only, and the one
+  way to change that, `/dashboard serve lan`, could not be typed while the service was running.
+  - `tenant dashboard serve lan [HOST:PORT]` and `tenant dashboard serve off`, a one-shot command.
+    It writes `dashboard.lan` in config.json, waits until the listener answers with Tenant's own
+    certificate, and prints the address, the fingerprint and where the sign-in key is. `tenant
+    dashboard` says where the dashboard is served and whether a Tenant answers there.
+  - A running Tenant now follows `dashboard.lan` in config.json: it opens, moves or closes the
+    listener within a few seconds of a change, with no restart. Only that part of the file is
+    followed, a file that cannot be read changes nothing, and an address that cannot be listened
+    on leaves the listener where it was. Each change is in the Security log (surface
+    `config-file`). The listener is still never turned on from the dashboard, the API key or a
+    tool.
+  - `tenant setup` asks who can open the dashboard (this computer only, or the local network
+    too), on a first run and under Modify, and ends by saying how to get in. `/setup` in the
+    terminal app has a Dashboard row for the same choice.
+  - A port that cannot be listened on says who holds it: another Tenant (most often the
+    background service), another program, or the system refusing the port.
+  - Tenant adds no firewall rule. The messages say that Windows (and macOS, with its firewall on)
+    asks once whether to allow the listener.
 - **1Password: set up once with the desktop app.** `/configure onepassword` offers a new first
   choice, `desktop_setup`: approve one prompt in the 1Password app while configuring, and Tenant
   creates a service account for the vaults you name (new `access` setting: `read`, the default, or

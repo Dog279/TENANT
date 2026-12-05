@@ -30,6 +30,20 @@ type SafetyControl interface {
 	SetPermissionFrom(surface, category, mode string) (changed bool, err error)
 }
 
+// DesktopControl is this machine's switch for computer use: the desktop_*
+// tools, which show the model the screen and work the pointer and the
+// keyboard. cmd/tenant's desktopCtl implements it.
+type DesktopControl interface {
+	Built() bool // the screen tools are built for this operating system
+	Enabled() bool
+	// Set turns the switch and saves it; it takes effect at once. surface
+	// names where it was turned, for the log.
+	Set(on bool, surface string) error
+}
+
+// SetDesktop wires the computer-use card on the Approvals & safety page.
+func (s *Server) SetDesktop(c DesktopControl) { s.desktop = c }
+
 // SafetyFacts are what the broker doesn't know but a consequence line must
 // say (D11): who commands run as, and whether they run in the sandbox.
 type SafetyFacts struct {
@@ -79,6 +93,7 @@ func (s *Server) mountSafetySSR(mux *http.ServeMux) {
 	mux.HandleFunc("GET /safety", s.handleSafetyPage)
 	mux.HandleFunc("POST /safety/mode", needConfirm(confirmUnless("mode", "ask", "deny"), s.handleSafetyModeForm))
 	mux.HandleFunc("POST /safety/new", s.handleSafetyKeepNewForm)
+	mux.HandleFunc("POST /safety/desktop", needConfirm(confirmUnless("enabled", "", "false"), s.handleDesktopForm))
 	mux.HandleFunc("POST /safety/approvals/{id}", needConfirm(func(r *http.Request) bool {
 		return decisionNeedsConfirm(r.FormValue("decision"), s.isPairing(r.PathValue("id")))
 	}, s.handleSafetyDecide))
@@ -247,10 +262,13 @@ type safetyPageData struct {
 	Configured bool // either control: the page isn't wholly off
 	Queue      approvalQueue
 	HasModes   bool
-	Modes      []ModeRow
-	New        []ModeRow
-	NewHead    string
-	Msg, Err   string
+	// Desktop: the screen tools are built here, so the card shows; DesktopOn
+	// is the switch.
+	Desktop, DesktopOn bool
+	Modes              []ModeRow
+	New                []ModeRow
+	NewHead            string
+	Msg, Err           string
 }
 
 func (s *Server) handleSafetyPage(w http.ResponseWriter, r *http.Request) {
@@ -265,6 +283,9 @@ func (s *Server) safetyData() safetyPageData {
 		layoutData: layoutData{Title: "Approvals & safety", Page: "safety"},
 		Configured: s.safety != nil || s.approvals != nil,
 		HasModes:   s.safety != nil,
+	}
+	if s.desktop != nil && s.desktop.Built() {
+		d.Desktop, d.DesktopOn = true, s.desktop.Enabled()
 	}
 	d.Modes = s.modeRows()
 	for _, m := range d.Modes {
@@ -413,6 +434,32 @@ func (s *Server) handleSafetyKeepNewForm(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	s.safetyDone(w, r, "Kept at Ask: "+strings.Join(kept, ", ")+". Your agent asks you first.", "")
+}
+
+// handleDesktopForm is POST /safety/desktop: this machine's switch for
+// computer use. Turning it on is for a signed-in browser on this computer
+// (atThisComputer), like a fleet confirmation: it opens this computer's
+// screen to the agent, and whoever does that should be at it. Turning it off
+// is taken from anywhere.
+func (s *Server) handleDesktopForm(w http.ResponseWriter, r *http.Request) {
+	if s.desktop == nil || !s.desktop.Built() {
+		s.safetyDone(w, r, "", "Computer use isn't available on this Tenant.")
+		return
+	}
+	on := r.FormValue("enabled") == "true"
+	if on && !s.atThisComputer(r) {
+		s.safetyDone(w, r, "", "Computer use is switched on from a browser on this computer, or with /desktop enable in the terminal app. It was not switched on.")
+		return
+	}
+	if err := s.desktop.Set(on, "the dashboard"); err != nil {
+		s.safetyDone(w, r, "", s.flashFor(r.Context(), "computer use", err, "Couldn't change computer use."))
+		return
+	}
+	if on {
+		s.safetyDone(w, r, "Computer use is on: your agent can ask to see this computer's screen and to click and type in it. It asks you before every look and every action.", "")
+		return
+	}
+	s.safetyDone(w, r, "Computer use is off: the screen tools don't run.", "")
 }
 
 // handleSafetyDecide is POST /safety/approvals/{id}?decision=…: one answer to

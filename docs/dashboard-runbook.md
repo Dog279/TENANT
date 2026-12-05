@@ -76,12 +76,15 @@ Browsers don't keep a sign-in apart by port: every other web service on this com
 
 - **This computer only**, by default: http://127.0.0.1:9770, or http://localhost:9770 if you prefer the name.
 - **From your phone:** use Tailscale. In the terminal app run `/tailscale serve`, or set `"tailscale": {"serve": true}` in config.json so a background service publishes it on every start. Tenant trusts the Tailscale name on its own.
-- **From another computer on your network, with no VPN:** in the terminal app type `/dashboard serve lan`
-  (or start with `--dashboard-lan`, or set `"dashboard": {"lan": {"enabled": true}}` in config.json).
+- **From another computer on your network, with no VPN:** run `tenant dashboard serve lan` in a
+  terminal on the computer running Tenant. It works while Tenant runs as a service, with no
+  restart. `tenant setup` asks the same thing ("Open the dashboard from"), and in the terminal app
+  it is `/dashboard serve lan` or the Dashboard row of `/setup`. (Also: start with
+  `--dashboard-lan`, or set `"dashboard": {"lan": {"enabled": true}}` in config.json.)
   That starts a second listener, HTTPS only, on every interface at port 9771; give an address to
-  choose one (`/dashboard serve lan 192.168.1.5:9771`). `/dashboard serve off` closes it. It is off
-  until you turn it on, and http://127.0.0.1:9770 keeps working beside it. See "On your local
-  network" below.
+  choose one (`tenant dashboard serve lan 192.168.1.5:9771`). `tenant dashboard serve off` closes
+  it, and `tenant dashboard` says where things stand. It is off until you turn it on, and
+  http://127.0.0.1:9770 keeps working beside it. See "On your local network" below.
 - **Behind a web proxy on the same computer:** add the name the proxy uses to `dashboard.allowed_hosts` in config.json.
 - **On a network address** (for example `--dashboard-addr 0.0.0.0:9770`): Tenant refuses to start unless the dashboard has a key and a certificate (`dashboard.tls_cert` and `dashboard.tls_key`).
 - **Never** forward the port to the internet.
@@ -90,12 +93,30 @@ One thing works only on the computer running Tenant, in a browser signed in at h
 
 ### On your local network
 
-`/dashboard serve lan` answers with the address to open and a certificate fingerprint:
+`tenant dashboard serve lan` and `/dashboard serve lan` answer with the address to open, a
+certificate fingerprint, what the system will ask, and where the sign-in key is:
 
 ```
 dashboard: also serving the local network at https://192.168.1.5:9771 (listening on 0.0.0.0:9771)
-  certificate: self-signed, SHA-256 fingerprint 7C:32:6C:…
+  certificate: SHA-256 fingerprint 7C:32:6C:…
+  A browser warns about this certificate the first time: …
+  Windows asks once whether Tenant may accept connections: choose Allow access. …
+  sign in: the auth token is in …/dashboard-auth-token
 ```
+
+- **While Tenant is already running.** A running Tenant looks at `dashboard.lan` in config.json
+  every few seconds and opens, moves or closes the listener to match. That is how the `tenant
+  dashboard` command and `tenant setup` reach a service nobody is sitting at. The command waits
+  until the listener answers with Tenant's own certificate before it says so; if it does not come
+  up, it says why (an older Tenant that has to be restarted once, or another program on the
+  port). With no Tenant running, the choice is saved for the next start.
+- **The firewall.** Tenant adds no firewall rule. The first time a program listens to the
+  network, Windows asks whether to allow it ("Allow access"), and so does macOS when its firewall
+  is on. Say yes for the networks you mean to serve. Windows asks once: if the question was
+  refused, allow `tenant.exe` under Windows Security > Firewall & network protection > Allow an
+  app through firewall. On Linux a firewall that is on has to allow the port. A Tenant installed
+  as a Windows service with `--system` runs where no desktop can show that question: allow the
+  app in that list by hand.
 
 - **The certificate.** Tenant makes it once and keeps it in the config dir
   (`dashboard-lan-cert.pem`, `dashboard-lan-key.pem`, owner-only), good for two years, then
@@ -111,11 +132,10 @@ dashboard: also serving the local network at https://192.168.1.5:9771 (listening
 - **The name you type** must be the address you are connecting to, or this computer's name (as
   the system reports it, its first label, or that label with `.local`). Another name needs to be
   in `dashboard.allowed_hosts`.
-- **One address, not every interface:** `/dashboard serve lan 192.168.1.5:9771`. On macOS and
-  Windows the firewall may ask about the first listener that is not loopback; allow it for the
-  networks you mean to serve.
+- **One address, not every interface:** `tenant dashboard serve lan 192.168.1.5:9771`.
 - **What it cannot do from there:** confirm a fleet machine (above), or turn this listener on or
-  off. That is done at the keyboard, by the flag or in config.json, never from a page.
+  off. That is done at the keyboard, by the flag or in config.json (which is what `tenant
+  dashboard serve` writes), never from a page, the API key or a tool.
 
 If a page shows one of these instead of the dashboard:
 
@@ -123,6 +143,10 @@ If a page shows one of these instead of the dashboard:
 |---|---|---|
 | unrecognized dashboard host | The address you typed isn't one Tenant trusts. | Use http://127.0.0.1:9770 (or http://localhost:9770), your Tailscale address, or add the name to `dashboard.allowed_hosts`. |
 | the dashboard is served to the local network only | You reached the LAN listener from an address that is not private. | Use a computer on the local network, or list your network in `dashboard.lan.allow`. |
+| …address already in use. A Tenant is already serving there… | You started a second Tenant, or the dashboard in the terminal app, while the background service is running. | Leave the service running and use `tenant dashboard serve lan`, or stop it first (`tenant service stop`). |
+| …Another program is using port N | Something that is not Tenant holds the port. | Stop it, or give Tenant another port (`tenant dashboard serve lan 0.0.0.0:PORT`, `dashboard.addr`). |
+| …does not let Tenant listen on port N | A port under 1024, or on Windows one in a reserved range (`netsh interface ipv4 show excludedportrange protocol=tcp`). | Give Tenant another port. |
+| saved, but the running Tenant has not opened … | The running Tenant is from before `tenant dashboard`, or the port was refused. | `tenant service restart` once; `tenant logs` has the reason. |
 | cross-origin request rejected | The request came from another site, another tab's page, or another port on this computer. | Use the dashboard's own buttons. If it keeps happening, something else on this computer is sending requests to it. |
 | CSRF validation failed | A browser extension or privacy setting removed the header that shows the request came from the dashboard. | Turn that extension off for the dashboard's address. |
 | Nothing changed: that needs a second click to confirm. | A change that asks first was sent without its second step. | Open the step again and press its **Yes** button. |

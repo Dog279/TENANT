@@ -514,6 +514,36 @@ func (m *Manager) Result(ctx context.Context, id, callID string) (Result, error)
 	return Result{CallID: callID}, ErrCallUnknown
 }
 
+// DesktopState is a machine's switch for computer use, as the machine says.
+type DesktopState struct {
+	Built bool // the screen tools exist for its operating system
+	On    bool
+}
+
+// ErrNoDesktopSwitch means the machine's Tenant is older than the switch
+// for computer use: it does not know the question.
+var ErrNoDesktopSwitch = errors.New("fleet: this machine's Tenant is older than computer use, so it has no switch for it: update the machine first")
+
+// Desktop asks a connected machine how its switch for computer use stands,
+// and with set turns it first. The machine saves it in its own child.json;
+// its ceiling, which the master cannot lift, still decides what the screen
+// may be used for.
+func (m *Manager) Desktop(ctx context.Context, id string, set *bool) (DesktopState, error) {
+	l, err := m.live(id, false)
+	if err != nil {
+		return DesktopState{}, err
+	}
+	var res desktopResult
+	if err := l.request(ctx, requestTime, methodDesktop, desktopParams{Set: set}, &res); err != nil {
+		var rpc *mcp.Error
+		if errors.As(err, &rpc) && rpc.Code == mcp.ErrMethodNotFound {
+			return DesktopState{}, ErrNoDesktopSwitch
+		}
+		return DesktopState{}, err
+	}
+	return DesktopState(res), nil
+}
+
 // Update sends a machine one piece of a new Tenant. It is the one operation
 // besides Ping that a machine of any link version is sent.
 func (m *Manager) Update(ctx context.Context, id string, u Update) (UpdateAck, error) {
@@ -659,8 +689,14 @@ func (m *Manager) serveLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m.greeting[mach.ID] = true
-	m.wg.Add(1) // given back when the link's transport is closed (guard.Close)
+	// Two counts for Close to wait on. One is the link's, given back when its
+	// transport is closed (guard.Close). The other is this handler's: a machine
+	// counts itself linked before its hello, so it can hang up while the
+	// handler is still recording what the hello said (store.SetReported), and
+	// Close must not give the fleet up with that write still to come.
+	m.wg.Add(2)
 	m.mu.Unlock()
+	defer m.wg.Done()
 	greeted := func() {
 		m.mu.Lock()
 		delete(m.greeting, mach.ID)

@@ -73,6 +73,13 @@ type Launch struct {
 	// tools, and the dashboard's Cron section. Only definitions persist here;
 	// run state (next/last run) is in-memory and recomputed on load.
 	Cron Cron `json:"cron,omitempty"`
+	// Desktop is the switch for computer use on this machine: the desktop_*
+	// tools, which show the model the screen and work the pointer and the
+	// keyboard. Off unless true. It is the operator's own switch, turned with
+	// /desktop or on the dashboard, and it sits above the approvals: with it
+	// off the tools are not offered and nothing else turns them on; with it
+	// on, every look and every action still asks.
+	Desktop bool `json:"desktop,omitempty"`
 	// MCPRemotes holds remote MCP connector server URLs added via `/mcp add`,
 	// so they re-register (as disabled stubs) at next launch. Non-secret; OAuth
 	// tokens live in the mcpremote token cache, never here. (TEN-164)

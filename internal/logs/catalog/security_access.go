@@ -106,7 +106,7 @@ var AccessRefused = Security.Event(4303, event.Warning, "Access", "Request from 
 var DashboardLAN = Security.Event(4304, event.Info, "Access", "The dashboard's LAN listener turned {state}", "state", "address").
 	Keywords("audit.success").
 	Doc("The operator turned serving the dashboard to the local network on or off. On, other computers on the network can reach the sign-in form over HTTPS at address; nothing but loopback and the tailnet can when it is off.",
-		"/dashboard serve lan or /dashboard serve off in the terminal, the --dashboard-lan flag, or dashboard.lan in config.json at launch.",
+		"/dashboard serve lan or /dashboard serve off in the terminal, the --dashboard-lan flag, or dashboard.lan in config.json: at launch, or when it changes under a running Tenant (surface config-file), which is how tenant dashboard serve lan, tenant dashboard serve off and tenant setup reach one.",
 		"None when intended. Otherwise /dashboard serve off, and check who can edit config.json.")
 
 var PeerPaired = Security.Event(4311, event.Info, "Peering", "Paired with peer {peer}", "peer", "instance", "direction").

@@ -31,6 +31,10 @@ const (
 	// refusals of one carry the same word).
 	surfaceDashboardRemote = "dashboard-remote"
 	surfaceCLI             = "cli" // a tenant command
+	// surfaceConfigFile is a change a running Tenant took from config.json,
+	// which a tenant command or an editor wrote (the dashboard's LAN listener,
+	// TEN-608). Who wrote the file is in config.json's own change record.
+	surfaceConfigFile = "config-file"
 	// surfaceEnrollCode is a fleet machine confirmed by Tenant itself as it
 	// enrolled, on the strength of its one-time code (TEN-553): no person
 	// typed anything, so the record's actor is Tenant.

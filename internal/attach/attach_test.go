@@ -18,6 +18,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"tenant/internal/model"
 )
 
 func pngOf(t *testing.T, w, h int, fill func(x, y int) color.Color) []byte {
@@ -249,12 +251,12 @@ func TestFit(t *testing.T) {
 		{1568, 700, 1568, 700},
 		{3136, 1000, 1568, 500},
 	} {
-		w, h := fit(c.w, c.h)
+		w, h := model.FitImage(c.w, c.h)
 		if w != c.mw || h != c.mh {
-			t.Errorf("fit(%d,%d) = %d,%d, want %d,%d", c.w, c.h, w, h, c.mw, c.mh)
+			t.Errorf("model.FitImage(%d,%d) = %d,%d, want %d,%d", c.w, c.h, w, h, c.mw, c.mh)
 		}
 	}
-	if w, h := fit(1500, 1500); w*h > MaxArea {
-		t.Errorf("fit(1500,1500) = %d×%d, over the area cap", w, h)
+	if w, h := model.FitImage(1500, 1500); w*h > MaxArea {
+		t.Errorf("model.FitImage(1500,1500) = %d×%d, over the area cap", w, h)
 	}
 }

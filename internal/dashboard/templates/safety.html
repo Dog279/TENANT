@@ -19,6 +19,25 @@
      replies. Every form posts through Datastar to its own static URL. */}}
 {{define "safety-modes"}}<div id="safety-modes">
 {{template "ui-flash" .}}
+{{if .Desktop}}
+<h2>Computer use</h2>
+<div class="card" id="computer-use">
+  <div class="row">
+    <div><strong>Your agent may see and work this computer's screen:</strong> {{if .DesktopOn}}<span class="on-tag">on</span>{{else}}<span class="dim">off</span>{{end}}</div>
+    <div class="cronactions">
+      {{if .DesktopOn}}
+      <form method="POST" action="/safety/desktop" class="inline" data-on:submit__prevent__throttle.1s="@post('/safety/desktop', {contentType:'form', retryMaxCount:0})">
+        <input type="hidden" name="enabled" value="false">
+        <button type="submit" class="btn">Turn off</button>
+      </form>
+      {{else}}
+      {{template "ui-confirm" (inline (confirmGo "/safety/desktop" "Turn on" "Your agent can then ask to be shown this computer's screen, and to click and type in any program on it. It still asks you before every look and every action." "enabled" "true"))}}
+      {{end}}
+    </div>
+  </div>
+  <div class="dim">This is the switch for the screen tools, above everything below: while it is off they don't run, whatever the settings say. While it is on, each look and each click, key and typed text asks you first, and no setting on this page allows them without asking.</div>
+</div>
+{{end}}
 <h2>What your agent may do on its own</h2>
 {{if not .HasModes}}{{template "ui-off" "Safety settings aren't available on this Tenant."}}{{else}}
 <p class="dim">Discord and iMessage conversations have their own settings on the <a href="/access">Access</a> page.</p>

@@ -2515,6 +2515,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 		tools:      dashTools{mainTools},
 		mem:        dashMemory{memCtl},
 		cron:       dashCronCtl,
+		desktop:    desktopCtl{mux: mux, cfgDir: c.cfgDir, lc: c.lc},
 		// Watched-repo list for the Integrations page; shares storage and
 		// semantics with the TUI /github command via githubTUIControl.
 		githubRepos: dashGitHubRepos{c: githubTUIControl{cfgDir: c.cfgDir, lc: c.lc}},
@@ -2546,6 +2547,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 	}
 	// Shutdown, not Disable: stopping at exit must not persist an "off" choice.
 	life.Add(lifecycle.Intake, "dashboard", dashMgr.Shutdown)
+	go dashMgr.followLAN(settingsWatchInterval) // config.json's dashboard.lan, when a tenant command changes it (TEN-608)
 	// tailscaleManager (TEN-233) powers /tailscale: publish the loopback
 	// dashboard onto the operator's tailnet via `tailscale serve`. It reads the
 	// dashboard's port + running state from dashMgr.Status, and persists the serve
@@ -3182,6 +3184,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 		Relay:           relayMgr,
 		IMessage:        imsgAllowMgr,
 		Cron:            tuiCronCtl,
+		Desktop:         desktopCtl{mux: mux, cfgDir: c.cfgDir, lc: c.lc},
 		Logs:            newTUILogs(hub, st.runs),
 		MCP:             mcpCtl,
 		GitHub:          githubTUIControl{cfgDir: c.cfgDir, lc: c.lc},

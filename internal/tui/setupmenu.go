@@ -8,6 +8,7 @@ package tui
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
@@ -111,6 +112,16 @@ func (m *model) startSetupMenu() tea.Cmd {
 	}
 	add(fmt.Sprintf("%-15s %s @ %s", "Embeddings", setupOrNone(v.EmbedModel), setupOrNone(v.EmbedEndpoint)), m.setupEnterEmbeddings)
 	add(fmt.Sprintf("%-15s %s", "MCP gateway", setupOrNone(v.Gateway)), m.setupPickGateway)
+	// Who can open the dashboard (TEN-608): /dashboard serve lan as a menu row.
+	// It changes who can reach the dashboard, so it is offered only when the
+	// line that opened this menu was typed here (setupTyped).
+	if lan, ok := m.cfg.Dash.(DashboardLANControl); ok && m.setupTyped {
+		reach := setupDashLocal
+		if lan.LANStatus() != "" {
+			reach = setupDashLAN
+		}
+		add(fmt.Sprintf("%-15s %s", "Dashboard", reach), func() tea.Cmd { return m.setupPickDashboard(lan) })
+	}
 
 	labels := make([]string, len(rows))
 	actByLabel := make(map[string]func() tea.Cmd, len(rows))
@@ -200,6 +211,35 @@ func (m *model) setupPickGateway() tea.Cmd {
 			}}
 			m.sysChat("enter the SSE bind address (e.g. 127.0.0.1:8765), then Enter (/cancel to abort)")
 			return nil
+		},
+		onCancel: func() tea.Cmd { return m.startSetupMenu() },
+	}
+	return nil
+}
+
+const (
+	setupDashLocal = "this computer only"
+	setupDashLAN   = "the local network too (HTTPS)"
+)
+
+func (m *model) setupPickDashboard(lan DashboardLANControl) tea.Cmd {
+	m.picker = &listPicker{
+		title: "Open the dashboard from",
+		hint:  "↑/↓ select · enter set · esc back",
+		items: []string{setupDashLocal, setupDashLAN},
+		onSelect: func(choice string) tea.Cmd {
+			var text string
+			var err error
+			if choice == setupDashLAN {
+				text, err = lan.ServeLAN("")
+			} else {
+				text, err = lan.StopLAN()
+			}
+			if err != nil {
+				text = strings.TrimSpace(text + "\ndashboard: " + err.Error())
+			}
+			m.sysChat(text)
+			return m.startSetupMenu()
 		},
 		onCancel: func() tea.Cmd { return m.startSetupMenu() },
 	}

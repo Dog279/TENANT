@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,9 +25,35 @@ type Image struct {
 	Labels []InfoFlowLabel `json:"labels,omitempty"`
 }
 
+// The size an image is scaled to before a model gets it: the long edge and
+// area Anthropic resizes to, so an image costs about 1600 tokens.
+const (
+	MaxImageLongEdge = 1568
+	MaxImageArea     = 1_150_000
+)
+
+// FitImage returns the size a w×h image has when a model gets it: within
+// MaxImageLongEdge and MaxImageArea, never larger than it is. internal/attach
+// scales every image to it, and a tool that turns a position in the picture
+// back into a position in what it pictured (the desktop plugin's screenshot)
+// measures with it, so the two cannot disagree.
+func FitImage(w, h int) (int, int) {
+	f := 1.0
+	if long := max(w, h); long > MaxImageLongEdge {
+		f = float64(MaxImageLongEdge) / float64(long)
+	}
+	if area := float64(w) * float64(h); area*f*f > MaxImageArea {
+		f = math.Sqrt(MaxImageArea / area)
+	}
+	if f >= 1 {
+		return w, h
+	}
+	return max(1, int(float64(w)*f)), max(1, int(float64(h)*f))
+}
+
 // maxImageTokens is what one image counts for in the budget when its size
-// is unknown, and the most any image counts for: internal/attach scales to
-// at most 1568 px and 1.15 MP, which is about 1600 tokens at W×H/750.
+// is unknown, and the most any image counts for: FitImage's limits are about
+// 1600 tokens at W×H/750.
 const maxImageTokens = 1600
 
 // ImageTokens estimates the context one image costs (Anthropic's W×H/750,

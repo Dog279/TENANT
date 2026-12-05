@@ -621,12 +621,18 @@ func TestStore_ALostDatabaseIsLoadedAgainFromItsSnapshot(t *testing.T) {
 	must(t, err)
 	_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 	_ = conn.Close()
+	// The shadow stays locked for the read and the write, which keeps the
+	// background pass off it: once the pass has seen the loss it closes the
+	// database, and the read then answers "database is closed" (on CI's
+	// macOS runner it did).
+	_, readErr := p.Semantic.Count(ctx, true, true)
+	_, writeErr := p.Semantic.Insert(ctx, &semantic.Fact{AgentID: "main", Fact: "into the void", EmbedderID: "e", Embedding: testVec(1)})
 	sh.mu.Unlock()
 
-	if _, err := p.Semantic.Count(ctx, true, true); !errors.Is(err, errMemLost) {
-		t.Fatalf("a read of the lost database: %v, want errMemLost", err)
+	if !errors.Is(readErr, errMemLost) {
+		t.Fatalf("a read of the lost database: %v, want errMemLost", readErr)
 	}
-	if _, err := p.Semantic.Insert(ctx, &semantic.Fact{AgentID: "main", Fact: "into the void", EmbedderID: "e", Embedding: testVec(1)}); err == nil {
+	if writeErr == nil {
 		t.Fatal("a write to the lost database succeeded")
 	}
 	waitFor(t, "the lost shadow to be dropped", func() bool { return len(f.Loaded()) == 0 })

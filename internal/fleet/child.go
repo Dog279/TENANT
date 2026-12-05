@@ -80,6 +80,16 @@ type Child struct {
 	// default is written as nothing, so that an older binary put back by a
 	// rollback still reads the file.
 	Updates UpdateRule `json:"updates,omitempty"`
+	// Desktop is the switch for computer use on this machine: whether its
+	// master may be shown this machine's screen and work its pointer and
+	// keyboard (the desktop_* tools). Off unless true. It is turned on the
+	// machine (`tenant child desktop`) or by its master over the link
+	// (fleet/desktop, the one key besides the addresses a master may write).
+	// The ceiling, which the master cannot lift, still decides what the
+	// screen may be used for. The running child reads it for every call, so
+	// a change takes effect at once; each call is still asked of the master
+	// like any gated tool.
+	Desktop bool `json:"desktop,omitempty"`
 }
 
 // UpdateRule is Child.Updates.

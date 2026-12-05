@@ -735,3 +735,41 @@ func TestProfile_OperationalBudget(t *testing.T) {
 		t.Errorf("unknown OperationalBudget = %d, want 0", got)
 	}
 }
+
+// A remembered counter asks once per distinct text, so a turn's later steps
+// do not count its whole conversation again; an error is asked again.
+func TestRemembered_CountsEachTextOnce(t *testing.T) {
+	asked := map[string]int{}
+	failing := true
+	c := assemble.Remembered(assemble.CounterFunc(func(_ context.Context, text string) (int, error) {
+		asked[text]++
+		if text == "flaky" && failing {
+			return 0, context.DeadlineExceeded
+		}
+		return len(text), nil
+	}))
+	ctx := context.Background()
+	if _, err := c.Count(ctx, "flaky"); err == nil {
+		t.Fatal("the error was not passed on")
+	}
+	failing = false
+	if n, err := c.Count(ctx, "flaky"); err != nil || n != 5 || asked["flaky"] != 2 {
+		t.Errorf("after an error: %d, %v, asked %d times, want 5 and asked again", n, err, asked["flaky"])
+	}
+
+	w := working.New()
+	for i := range 50 {
+		w.Append(working.Message{Role: "assistant", Content: strings.Repeat("step ", i+1)})
+	}
+	a := assemble.New(c)
+	for range 3 {
+		if _, err := a.Assemble(ctx, assemble.Request{Profile: mkProfile(), Working: w}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for text, n := range asked {
+		if n > 1 && text != "flaky" {
+			t.Errorf("%q was counted %d times", text, n)
+		}
+	}
+}

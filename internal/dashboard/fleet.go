@@ -91,6 +91,11 @@ type FleetControl interface {
 	// start (offline, not confirmed, held by another process); the rest shows
 	// in the machine's Update.
 	Update(machine, version, build string, allowOlder bool) error
+	// Desktop asks a connected machine how its switch for computer use
+	// stands; SetDesktop turns it, over the link. The machine keeps the
+	// switch (it is also turned there), so nothing here is stored.
+	Desktop(machine string) (FleetDesktop, error)
+	SetDesktop(machine string, on bool) error
 	// Recover reads the machine's memory from its newest copy made under
 	// another fleet key, with identity, the fleet's recovery identity the
 	// operator brought (`tenant fleet recover`), and makes it the machine's
@@ -555,6 +560,7 @@ func (s *Server) mountFleetSSR(mux *http.ServeMux) {
 	// Making one needs a signed-in browser, never the API key (handleFleetAdd).
 	mux.HandleFunc("POST /fleet/add", s.handleFleetAdd)
 	mux.HandleFunc("POST /fleet/rename", s.handleFleetRename)
+	mux.HandleFunc("POST /fleet/desktop", needConfirm(confirmUnless("enabled", "", "false"), s.handleFleetDesktop))
 	mux.HandleFunc("POST /fleet/revoke", needConfirm(nil, s.handleFleetRevoke))
 	// Removing wipes the machine's child and cannot be taken back: it asks first.
 	mux.HandleFunc("POST /fleet/remove", needConfirm(nil, s.handleFleetRemove))
@@ -601,13 +607,24 @@ const (
 	fleetAddName    = "No code was made. A name is up to 63 letters, digits, dots, dashes or underscores, starts with a letter or a digit, doesn't look like a machine id (m and 16 hex digits), and isn't another machine's."
 )
 
+// FleetDesktop is a machine's switch for computer use, as the machine says.
+type FleetDesktop struct {
+	Built bool // the screen tools exist for its operating system
+	On    bool
+}
+
 type fleetPageData struct {
 	layoutData
 	Configured bool
 	View       FleetView
 	Problem    string        // the plain line when the machines can't be listed
 	One        *FleetMachine // a machine's own page; nil is the list
-	Local      bool          // this browser may confirm a machine (atThisComputer)
+	// Desktop is One's switch for computer use, asked of the machine as the
+	// page is drawn; nil with DesktopNote saying why when it could not be
+	// (the machine is confirmed and online, and still did not answer).
+	Desktop     *FleetDesktop
+	DesktopNote string
+	Local       bool // this browser may confirm a machine (atThisComputer)
 	// Remote: this browser is elsewhere and may confirm a machine by giving
 	// the sign-in key again (the operator turned remote confirmation on).
 	Remote   bool
@@ -642,6 +659,13 @@ func (s *Server) fleetData(r *http.Request, id string) fleetPageData {
 	}
 	if i := slices.IndexFunc(d.View.Machines, func(m FleetMachine) bool { return m.ID == id }); id != "" && i >= 0 {
 		d.One = &d.View.Machines[i]
+		if d.One.State == "confirmed" && d.One.Online {
+			if st, err := s.fleet.Desktop(d.One.ID); err != nil {
+				d.DesktopNote = s.flashFor(r.Context(), "fleet computer use", err, "This machine did not say how its switch stands.")
+			} else {
+				d.Desktop = &st
+			}
+		}
 	}
 	if d.View.DefaultsErr != nil {
 		d.DefaultsProblem = s.flashFor(r.Context(), "fleet defaults", d.View.DefaultsErr, fleetDefaultsBroken)
@@ -1013,6 +1037,37 @@ func (s *Server) handleFleetRename(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.fleetDone(w, r, m.ID, "Renamed. Its approval settings and everything else stay with it.", "")
+}
+
+// handleFleetDesktop is POST /fleet/desktop (machine, enabled=true|false):
+// one machine's switch for computer use, turned over its link. Turning it on
+// is for a signed-in browser on the computer running Tenant, as this
+// computer's own switch is (handleDesktopForm): it opens a machine's screen
+// to the agent. Turning it off is taken from anywhere.
+func (s *Server) handleFleetDesktop(w http.ResponseWriter, r *http.Request) {
+	if s.fleet == nil {
+		s.fleetDone(w, r, "", "", "")
+		return
+	}
+	m, found := s.fleetMachine(r)
+	if !found {
+		s.fleetDone(w, r, "", "", fleetGone)
+		return
+	}
+	on := r.FormValue("enabled") == "true"
+	if on && !s.atThisComputer(r) {
+		s.fleetDone(w, r, m.ID, "", "Computer use on a machine is switched on from a browser on the computer running Tenant, with /fleet desktop in its terminal app, or on the machine itself. It was not switched on.")
+		return
+	}
+	if err := s.fleet.SetDesktop(m.ID, on); err != nil {
+		s.fleetDone(w, r, m.ID, "", s.flashFor(r.Context(), "fleet computer use", err, "Couldn't change computer use on that machine. It has to be connected."))
+		return
+	}
+	if on {
+		s.fleetDone(w, r, m.ID, "Computer use is on for this machine: your agent can ask to see its screen and to click and type on it. It asks you before every look and every action.", "")
+		return
+	}
+	s.fleetDone(w, r, m.ID, "Computer use is off for this machine: it serves no screen tool.", "")
 }
 
 // handleFleetRevoke is POST /fleet/revoke (machine, settings=keep|delete).

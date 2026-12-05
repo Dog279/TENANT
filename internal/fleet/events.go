@@ -101,6 +101,11 @@ var SettingsChanged = Events.Event(5003, event.Info, "Setup", "Fleet {what}: {ch
 		"tenant fleet group, tenant fleet permissions --defaults set|unset|add|rm, /fleet group in the terminal app, or the dashboard's Fleet page.",
 		"None when intended. To lay a group's rules over its members: tenant fleet group apply <group>.")
 
+var DesktopSwitched = Events.Event(5004, event.Info, "Setup", "Computer use on {name} switched {state} from the master, {by}", "name", "machine", "state", "by").
+	Doc("The operator turned a machine's switch for computer use from the master. On, the master's agent may be shown that machine's screen and may click and type on it, each look and action still asked of the master; off, the machine serves no screen tool. The machine saved the switch in its own child.json and wrote the change in its audit log.",
+		"/fleet desktop in the terminal app, or Computer use on the machine's page of the dashboard. The same switch is turned on the machine itself with tenant child desktop.",
+		"None when intended. If it was not you, switch it off, and find out who has the master's terminal or dashboard.")
+
 // Enrollment and confirmation turned away (the operational side of
 // security/4321, 4322 and 4324).
 

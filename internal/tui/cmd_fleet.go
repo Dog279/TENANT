@@ -53,6 +53,10 @@ type FleetControl interface {
 	// Relay shows or sets whether a relay's turns may reach the fleet: args is
 	// nothing, a relay, or a relay and on|off.
 	Relay(args []string) (string, error)
+	// Desktop shows or turns one machine's switch for computer use, over its
+	// link: word is nothing, enable or disable. The machine has to be
+	// connected, and it is the machine that keeps the switch.
+	Desktop(name, word string) (string, error)
 	// RemoteConfirm shows or sets whether a signed-in dashboard browser on
 	// another computer may confirm a machine, with the sign-in key again:
 	// args is nothing, or on|off.
@@ -137,7 +141,7 @@ type CronFleetControl interface {
 	SetFleet(id string, machines []string) (CronJobView, error)
 }
 
-const fleetUsage = "usage: /fleet   |   /fleet init [--listen ADDR] [--address HOST:PORT]...   |   /fleet show <name>   |   /fleet enroll <name> [--group <group>]...   |   /fleet confirm <name> [<six digits> [category=mode ...]]   |   /fleet revoke <name> [keep|delete]   |   /fleet remove <name> [yes]   |   /fleet relay [discord|imessage [on|off]]   |   /fleet remote-confirm [on|off]   |   /fleet group [show|create|delete|add|remove|rules|apply ...]   (a machine's permissions: /permissions fleet <name>)"
+const fleetUsage = "usage: /fleet   |   /fleet init [--listen ADDR] [--address HOST:PORT]...   |   /fleet show <name>   |   /fleet enroll <name> [--group <group>]...   |   /fleet confirm <name> [<six digits> [category=mode ...]]   |   /fleet revoke <name> [keep|delete]   |   /fleet remove <name> [yes]   |   /fleet desktop <name> [enable|disable]   |   /fleet relay [discord|imessage [on|off]]   |   /fleet remote-confirm [on|off]   |   /fleet group [show|create|delete|add|remove|rules|apply ...]   (a machine's permissions: /permissions fleet <name>)"
 
 // slashFleet runs /fleet.
 func slashFleet(m *model, line string) tea.Cmd {
@@ -234,6 +238,14 @@ func slashFleet(m *model, line string) tea.Cmd {
 			return nil
 		}
 		return answer(func() (string, error) { return fc.Relay(f[1:]) })
+	case sub == "desktop" && (len(f) == 2 || len(f) == 3):
+		word := ""
+		if len(f) == 3 {
+			if word = f[2]; !typed() {
+				return nil
+			}
+		}
+		return answer(func() (string, error) { return fc.Desktop(f[1], word) })
 	case sub == "group":
 		// The list, a group and its rules alone only look.
 		verb := ""
@@ -325,6 +337,7 @@ func fleetCommands() []*slashCommand {
 				{Syntax: "/fleet confirm <name> <six digits> [category=mode ...]", Desc: "confirm it with the digits it shows; a pair sets that category for this machine alone"},
 				{Syntax: "/fleet revoke <name> [keep|delete]", Desc: "end a machine; keep or delete its approval scheme"},
 				{Syntax: "/fleet remove <name> [yes]", Desc: "take a machine out of the fleet and have it wipe itself: its child deletes its key, memory copies, audit log, files and service, and only the Tenant binary stays"},
+				{Syntax: "/fleet desktop <name> [enable|disable]", Desc: "computer use on one machine: whether your agent may see that machine's screen and click and type on it (default off; the machine has to be connected)"},
 				{Syntax: "/fleet relay [discord|imessage [on|off]]", Desc: "whether a relay's turns may reach the fleet at all (default off); a machine's permissions: /permissions fleet <name>"},
 				{Syntax: "/fleet group [show <group> | create <group> [<machine>...] | delete <group>]", Desc: "named groups of machines, each with rules laid over its members; changing a group moves no machine"},
 				{Syntax: "/fleet group add|remove <group> <machine>...", Desc: "put machines (by name or id) into a group, or take them out"},
