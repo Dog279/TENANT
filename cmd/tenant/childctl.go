@@ -836,7 +836,8 @@ func childServe(ctx context.Context, dir string, log *slog.Logger, hello func() 
 	gate := fleet.NewGate(dir, audit, childRunsCommand)
 	mux, stopTools := buildChildMux(ctx, dir, gate.Confirm, gate.Current, log)
 	screen := &desktopWatch{}
-	go screen.run(ctx, gate.Current, audit, mux)
+	seeSwitch := func() { screen.look(ctx, gate.Current, audit, mux) }
+	seeSwitch()
 	defer mux.Close()
 	who := childAccount(false)
 	// The copies of this machine's memory the master sends (TEN-532): sealed
@@ -857,6 +858,7 @@ func childServe(ctx context.Context, dir string, log *slog.Logger, hello func() 
 
 	var told string
 	for {
+		seeSwitch()
 		for fleet.Paused(dir) {
 			if told != "paused" {
 				told = "paused"
@@ -865,6 +867,7 @@ func childServe(ctx context.Context, dir string, log *slog.Logger, hello func() 
 			if !sleepCtx(ctx, childPoll) {
 				return nil, nil
 			}
+			seeSwitch()
 		}
 		client, err := fleet.NewClient(cfg)
 		if err != nil {
@@ -882,8 +885,9 @@ func childServe(ctx context.Context, dir string, log *slog.Logger, hello func() 
 		}
 		told = ""
 		linkCtx, drop := context.WithCancel(ctx)
-		go func() { // the pause, noticed while the link is up
+		go func() { // the pause, noticed while the link is up, and the switch for computer use
 			for sleepCtx(linkCtx, childPoll) {
+				seeSwitch()
 				if fleet.Paused(dir) {
 					drop()
 				}

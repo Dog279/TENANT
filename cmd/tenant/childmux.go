@@ -63,8 +63,17 @@ func childMemoryDir(dir string) string { return filepath.Join(dir, "memory") }
 // with it on and at each change it sees after that. The switch is turned by `tenant child desktop`, or by
 // the master over the link, while this process holds the audit log, so this
 // process is the one that can write the record.
+//
+// It has no goroutine of its own: look is called from the waits the child
+// already makes (childServe), once a childPoll while it is paused or holds a
+// link. An idle child is held to a count of goroutines (TestFleetIdleBudget),
+// and a loop here was one more on every machine of a fleet.
 type desktopWatch struct {
 	master atomic.Bool // the change about to be seen is the master's doing
+
+	mu      sync.Mutex
+	last    bool // the switch as it was last seen
+	started bool // look has run once
 }
 
 // Whose doing a change of the switch was, as the audit record's By says it.
@@ -77,31 +86,31 @@ const (
 // switch, and the next change seen is that.
 func (w *desktopWatch) fromMaster(bool) { w.master.Store(true) }
 
-func (w *desktopWatch) run(ctx context.Context, current func() (fleet.Child, error), audit *fleet.AuditLog, mux *toolMux) {
-	word := map[bool]string{true: "on", false: "off"}
-	last, first := false, true
-	for {
-		if cur, err := current(); err == nil && cur.Desktop != last {
-			from, by := word[last], desktopByMachine
-			if first {
-				from = ""
-			}
-			if w.master.Swap(false) {
-				by = desktopByMaster
-			}
-			last = cur.Desktop
-			_, _, _ = mux.SetEnabled("desktop", last)
-			said := "by " + by
-			if err := audit.DesktopChanged(by, from, word[last]); err != nil {
-				said += " (the audit log did not take the record: " + err.Error() + ")"
-			}
-			desktop.Switched.Log(ctx, "state", word[last], "by", said)
-		}
-		first = false
-		if !sleepCtx(ctx, childPoll) {
-			return
-		}
+// look reads the switch once and acts on a change since the last look.
+func (w *desktopWatch) look(ctx context.Context, current func() (fleet.Child, error), audit *fleet.AuditLog, mux *toolMux) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	first := !w.started
+	w.started = true
+	cur, err := current()
+	if err != nil || cur.Desktop == w.last {
+		return
 	}
+	word := map[bool]string{true: "on", false: "off"}
+	from, by := word[w.last], desktopByMachine
+	if first {
+		from = ""
+	}
+	if w.master.Swap(false) {
+		by = desktopByMaster
+	}
+	w.last = cur.Desktop
+	_, _, _ = mux.SetEnabled("desktop", w.last)
+	said := "by " + by
+	if err := audit.DesktopChanged(by, from, word[w.last]); err != nil {
+		said += " (the audit log did not take the record: " + err.Error() + ")"
+	}
+	desktop.Switched.Log(ctx, "state", word[w.last], "by", said)
 }
 
 // buildChildMux builds the tools the child in dir serves. confirm is the
