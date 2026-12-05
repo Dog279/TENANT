@@ -146,7 +146,8 @@ func (d *Dispatcher) Tools() []model.ToolSpec {
 				`"right":{"type":"integer","description":"notches to turn the wheel right; negative turns it left"},`+whyDoc, "picture", "x", "y", "why")},
 		{Name: ToolType, Gated: true, ResultLabels: seen, Outbound: true,
 			Description: "Type text into the program that has the keyboard: click its field first, with desktop_click. While the keyboard is with the terminal or dashboard the operator answers in, the text goes to the program your last action went to. A newline presses Enter and a tab presses Tab. " +
-				"At most 2000 characters. Never sent to a terminal or a code editor: run a command with os_exec instead." + one,
+				"At most 2000 characters. It is typing, so the program may correct it as it would a person's (a capital at the start of a sentence): the picture shows what the program kept. " +
+				"Never sent to a terminal or a code editor: run a command with os_exec instead." + one,
 			Parameters: schema(`"text":{"type":"string"},`+whyDoc, "text", "why")},
 		{Name: ToolFront, Gated: true, ResultLabels: seen,
 			Description: "Bring a program's window to the front and give it the keyboard, by name: the way to switch to a program, instead of looking for its taskbar icon or clicking its title bar (where a tab's close button may be). " +

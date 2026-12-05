@@ -23,7 +23,9 @@ Releases page.
   button, then spent thirteen minutes looking for it. On macOS a program that is hidden, or whose
   windows are all minimized or on another Space, is listed once by its name and brought back.
   Typed text goes one character at a time on macOS too: it was sent up to sixteen characters to
-  an event, which a text view takes and a program that handles keys itself reads as one key. Keys and text go to the program the last
+  an event, which a text view takes and a program that handles keys itself reads as one key.
+  It is typing, so a program corrects it as it corrects a person's: in the macOS two-app trial
+  a line typed as `checked` was saved as `Checked`. The tool tells the model so. Keys and text go to the program the last
   action went to only while the keyboard is with Tenant's own terminal or dashboard; another
   terminal or a code editor with it is refused (text meant for VS Code had gone into Notepad).
   - **The switch.** Computer use is off until the operator turns it on: `/desktop enable` in the

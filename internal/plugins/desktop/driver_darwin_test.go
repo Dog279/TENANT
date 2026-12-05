@@ -486,6 +486,9 @@ func TestLiveTyping(t *testing.T) {
 	if err := drv.Send(ctx, te, press(Super, "down")); err != nil {
 		t.Fatal(err)
 	}
+	// Nothing here is what macOS corrects as it is typed: no sentence starts
+	// in lower case (in the two-app trial "checked" came out "Checked") and
+	// no two spaces follow a word.
 	line := " - Hello from TENANT, café ✓ 😀 AbCdEf (x) [y] {z} mmm eeee 1234×5678\t"
 	want := strings.Repeat(line, 4) + "\nDONE"
 	start := time.Now()
@@ -675,4 +678,7 @@ func TestLiveCalculator(t *testing.T) {
 		keyed = append(append(keyed, press(k.m, k.key)...), Step{Op: Pause, Wait: 50 * time.Millisecond})
 	}
 	answer("pressed as keys", keyed)
+	// Nothing is left on the display: a 36 left there was the start of a
+	// model's sum in the two-app trial.
+	drv.Send(ctx, calc, press(0, "escape"))
 }
