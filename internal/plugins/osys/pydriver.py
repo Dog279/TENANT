@@ -1,0 +1,67 @@
+# Tenant's code runner (TEN-584): a Python that keeps its variables between
+# calls. Tenant starts it where the surface's commands run (in the sandbox when
+# there is one) and speaks to it over its standard input and output: one JSON
+# request per line in, one marked JSON answer per line out. What the code
+# prints, and what any process it starts prints, goes to capture files, never
+# to the answers' stream, so nothing the code does can forge an answer.
+import ast, json, os, sys, tempfile, traceback
+
+MARK = "\x1eTENANT-PY "
+LIMIT = 64 * 1024  # characters of each of stdout, stderr, value and error
+
+def clip(text):
+    if text is None or len(text) <= LIMIT:
+        return text
+    half = LIMIT // 2
+    return text[:half] + "\n[... %d characters cut ...]\n" % (len(text) - LIMIT) + text[-half:]
+
+def drain(f):
+    f.flush()
+    f.seek(0)
+    data = f.read().decode("utf-8", "replace")
+    f.close()
+    return clip(data)
+
+def main():
+    answers = os.fdopen(os.dup(1), "w", encoding="utf-8", buffering=1)
+    requests = os.fdopen(os.dup(0), "r", encoding="utf-8")
+    null = os.open(os.devnull, os.O_RDONLY)  # input() reads nothing, never a request
+    os.dup2(null, 0)
+    os.close(null)
+    env = {"__name__": "__main__", "__builtins__": __builtins__}
+    answers.write(MARK + json.dumps({"ready": True, "python": sys.version.split()[0]}) + "\n")
+    for line in requests:
+        try:
+            req = json.loads(line)
+        except ValueError:
+            continue
+        out, err = tempfile.TemporaryFile(), tempfile.TemporaryFile()
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os.dup2(out.fileno(), 1)
+        os.dup2(err.fileno(), 2)
+        value = error = None
+        try:
+            tree = ast.parse(req.get("code", ""), "<cell>", "exec")
+            last = None
+            if tree.body and isinstance(tree.body[-1], ast.Expr):
+                last = ast.Expression(tree.body.pop().value)
+            exec(compile(tree, "<cell>", "exec"), env)
+            if last is not None:
+                result = eval(compile(last, "<cell>", "eval"), env)
+                if result is not None:
+                    value = repr(result)
+        except SystemExit as e:
+            error = "SystemExit(%r): the runner keeps running, and keeps its variables" % (e.code,)
+        except BaseException:
+            kind, exc, tb = sys.exc_info()
+            error = "".join(traceback.format_exception(kind, exc, tb.tb_next))
+        try:
+            sys.stdout.flush()
+            sys.stderr.flush()
+        except Exception:
+            pass
+        answers.write(MARK + json.dumps({"id": req.get("id"), "stdout": drain(out), "stderr": drain(err),
+                                         "value": clip(value), "error": clip(error)}) + "\n")
+
+main()

@@ -39,8 +39,9 @@ func osPlugin() *pluginDescriptor {
 		SetupOnly:  true,
 		SetupOrder: 9,
 		Actions: map[string]string{
-			"os_exec":  catExec,
-			"os_write": catWrite, "os_append": catWrite, "os_edit": catWrite, "os_mkdir": catWrite,
+			"os_exec":   catExec,
+			"os_python": catExec, // os_python's code (TEN-584): running code is running a command
+			"os_write":  catWrite, "os_append": catWrite, "os_edit": catWrite, "os_mkdir": catWrite,
 			"os_exec_dangerous": catDestructive,
 			"os_write_outside":  catDestructive, // a write outside the roots asks (TEN-489)
 		},

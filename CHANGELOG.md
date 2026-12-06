@@ -5,6 +5,18 @@ Releases page.
 
 ## Unreleased
 
+- **`os_python`: a Python that keeps its variables between calls (TEN-584).** One runner per
+  conversation, started where that surface's commands run: in the container sandbox it is a
+  supervised background job, so it ends with Tenant like any other. It returns what the code
+  printed, a last expression's value, or the traceback; a call past its timeout (default 60
+  seconds, at most 10 minutes) ends the runner and its variables, and `reset` starts a fresh
+  one. Running code is running a command: it is gated like `os_exec`, under its own approval
+  action (`os_python`, in the exec category), and nothing that auto-allows shell commands
+  lets it through. With no tool rule of its own it follows an `os_exec` rule, so a rule
+  written for commands is not stepped around by running Python; a command rule
+  (`os_exec(<glob>)`) never judges it. On the host it needs the machine's own Python; Tenant installs none.
+  Fleet machines do not offer it: they run commands with `os_exec` in their own shell.
+
 - **Background commands end whole, end with Tenant, and run in the sandbox (TEN-575).**
   - Killing a background command (`os_process kill`), or Tenant shutting down, now ends
     everything the command started. It used to end the first process only, so a dev server a

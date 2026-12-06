@@ -163,6 +163,11 @@ func (d *Dispatcher) Tools() []model.ToolSpec {
 			"There is no terminal: nothing can answer a prompt, so pass non-interactive flags (-y, --yes, --non-interactive, CI=1). sudo can't ask for a password; if a command needs it, ask the operator to run it. " +
 			"A command still running at its timeout is moved to the background (see os_process) instead of being killed; background: true starts it there at once (servers, watchers).",
 			Parameters: obj(`"command":{"type":"string"},"workdir":{"type":"string","description":"absolute directory to run in (default: the home folder)"},"timeout":{"type":"integer","description":"seconds, default 120, max 600"},"background":{"type":"boolean","description":"return at once with a process id instead of waiting"}`, "command"), Gated: true, Outbound: true},
+		{Name: "os_python", Description: "Run Python code in a runner that keeps its variables, imports and functions between calls (one runner per conversation). " +
+			"It runs where this surface's commands run: in its sandbox when it has one, else on this machine. " +
+			"Returns what the code printed, the value of a last expression, or the traceback. There is no input: input() reads nothing. " +
+			"A call still running at its timeout ends the runner and its variables; reset: true starts a fresh one. GATED: running code is running a command, so it needs exec permission or approval.",
+			Parameters: obj(`"code":{"type":"string"},"timeout":{"type":"integer","description":"seconds, default 60, max 600"},"reset":{"type":"boolean","description":"start a fresh runner first, without the variables of earlier calls"}`, "code"), Gated: true, Outbound: true},
 		{Name: "os_process", Description: "The commands os_exec left running in the background: list; log (lines from offset for limit lines, default the last 200); wait (until it exits, up to timeout seconds, default 30); kill; write (one line to its stdin, for a y/n prompt). Logs page like os_read_file. GATED: kill and write need exec permission or approval.",
 			Parameters: obj(`"action":{"type":"string","enum":["list","log","wait","kill","write"]},"id":{"type":"string","description":"the process id os_exec returned"},"offset":{"type":"integer"},"limit":{"type":"integer"},"timeout":{"type":"integer","description":"wait: seconds, default 30"},"input":{"type":"string","description":"write: the line to send"}`, "action"), Gated: true},
 	}
@@ -196,9 +201,56 @@ func (d *Dispatcher) Dispatch(ctx context.Context, call model.ToolCall) (string,
 		return d.exec(ctx, call.Arguments)
 	case "os_process":
 		return d.process(ctx, call.Arguments)
+	case "os_python":
+		return d.python(ctx, call.Arguments)
 	default:
 		return "unknown os tool: " + call.Name, true, nil
 	}
+}
+
+// python is os_python (TEN-584): gated as running a command is, under its
+// own action so that nothing meant for shell commands (the read-only
+// auto-allow, the command rules) ever lets Python through.
+func (d *Dispatcher) python(ctx context.Context, args json.RawMessage) (string, bool, error) {
+	var a struct {
+		Code    string `json:"code"`
+		Timeout int    `json:"timeout"` // seconds
+		Reset   bool   `json:"reset"`
+	}
+	if err := json.Unmarshal(args, &a); err != nil {
+		return "invalid arguments: " + err.Error(), true, nil
+	}
+	if strings.TrimSpace(a.Code) == "" {
+		return "code is required", true, nil
+	}
+	if d.svc.pyStart == nil {
+		return "os_python is not available here: this machine runs commands with os_exec only", true, nil
+	}
+	ctx = event.WithApproval(ctx, "")
+	if err := d.policy.gatePython(ctx, a.Code); err != nil {
+		return err.Error(), true, nil
+	}
+	out, err := d.svc.RunPython(ctx, a.Code, time.Duration(a.Timeout)*time.Second, a.Reset)
+	switch {
+	case errors.Is(err, errPythonRaised):
+		return out, true, nil
+	case err != nil:
+		return strings.TrimSpace(out + "\n" + err.Error()), true, nil
+	}
+	return out, false, nil
+}
+
+func (p Policy) gatePython(ctx context.Context, code string) error {
+	if p.AllowExec {
+		return nil
+	}
+	if p.Confirm != nil && p.Confirm(ctx, "os_python", code) {
+		return nil
+	}
+	if p.Confirm != nil {
+		return errNotApproved("code")
+	}
+	return fmt.Errorf("blocked: running code is command execution, which is disabled — enable it (--os-allow-exec)")
 }
 
 func (d *Dispatcher) readFile(args json.RawMessage) (string, bool, error) {

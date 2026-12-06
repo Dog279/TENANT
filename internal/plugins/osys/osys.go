@@ -55,6 +55,11 @@ type Config struct {
 	Starter starter
 	// ProcDir holds the background processes' logs (<data>/proc).
 	ProcDir string
+	// Python, when non-nil, starts os_python's runner (pyrun.go, TEN-584)
+	// for the call in ctx; nil ⇒ os_python is not available here.
+	Python pyStarter
+	// PythonKey names the runner a call uses: one per conversation.
+	PythonKey func(context.Context) string
 }
 
 // Service is the opened OS connector. Its file methods take paths as
@@ -69,6 +74,11 @@ type Service struct {
 
 	mu    sync.Mutex
 	procs map[string]*proc // background processes by id (process.go)
+
+	pyStart   pyStarter
+	pyKey     func(context.Context) string
+	pyStartMu sync.Mutex
+	pys       map[string]*pyRunner // os_python's runners by conversation (pyrun.go)
 }
 
 // Open builds a Service backed by the real OS shell.
@@ -85,7 +95,8 @@ func Open(cfg Config) (*Service, error) {
 	if dir == "" {
 		dir = filepath.Join(os.TempDir(), "tenant-proc")
 	}
-	return &Service{run: run, start: cfg.Starter, procDir: dir, timeout: to, procs: map[string]*proc{}}, nil
+	return &Service{run: run, start: cfg.Starter, procDir: dir, timeout: to, procs: map[string]*proc{},
+		pyStart: cfg.Python, pyKey: cfg.PythonKey, pys: map[string]*pyRunner{}}, nil
 }
 
 // shellArgs picks the platform shell. PowerShell on Windows, sh on

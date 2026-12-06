@@ -294,8 +294,19 @@ func matchRank(pattern, action string) (int, bool) {
 	return 0, false
 }
 
-// Lookup returns the winning rule for an action id, if any.
+// Lookup returns the winning rule for an action id, if any. os_python is
+// code run as a command is (TEN-584): with no rule of its own it follows
+// os_exec's, so a rule written for commands is not stepped around by running
+// the same thing as Python. A command rule, os_exec(<glob>), judges a shell
+// command's text and never Python.
 func (r *Rules) Lookup(action string) (mode, pattern string, ok bool) {
+	if mode, pattern, ok = r.lookup(action); !ok && action == "os_python" {
+		return r.lookup("os_exec")
+	}
+	return mode, pattern, ok
+}
+
+func (r *Rules) lookup(action string) (mode, pattern string, ok bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	bestRank, bestLen := 99, -1

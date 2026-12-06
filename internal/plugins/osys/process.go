@@ -416,9 +416,10 @@ func orExit0(status string) string {
 	return status
 }
 
-// Close kills every running background process: they die with Tenant. The
-// plugin's cleanup calls it at shutdown.
+// Close kills every running background process and os_python runner: they
+// die with Tenant. The plugin's cleanup calls it at shutdown.
 func (s *Service) Close() {
+	s.closePythons()
 	s.mu.Lock()
 	all := make([]*proc, 0, len(s.procs))
 	for _, pr := range s.procs {
