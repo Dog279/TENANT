@@ -2533,6 +2533,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 		broker:    evBroker,
 		logs:      hub, // the log book: Activity backfill + replay + the folders on disk
 		runs:      st.runs,
+		rates:     tokenRates(c.cfgDir),
 		security:  securityLogAPI(c),
 		alerts:    alertRulesAPI(c), // the alert rules in config.json (TEN-399)
 		log:       log.With("source", "dashboard"),
@@ -3010,12 +3011,11 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 	// agentControl would split the config lock.
 	agentCtl := &agentControl{cfgDir: c.cfgDir, rt: rt}
 	goalCtl := newGoalControl(ag, goalLoopCeilingFromConfig(c.lc))
-	// Dashboard v2 pages (TEN-207/209/210/212): the broker is the safety
+	// Dashboard v2 pages (TEN-207/209/210): the broker is the safety
 	// control, and the pages drive the same controls the terminal app does.
 	dashMgr.safety = broker
 	dashMgr.safetyFacts = newSafetyFacts()
 	dashMgr.agents = newDashAgents(agentCtl)
-	dashMgr.goal = newDashGoal(goalCtl, pushSys)
 	dashMgr.research = newDashResearch(ctx, life, teamCfg, rt, researchCtl, teamWeb, researchSay)
 	// Wire the dashboard's eval/quality surface (TEN-201) now that evalSched
 	// exists (it's built inside the self-improve block above; nil when

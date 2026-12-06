@@ -75,8 +75,8 @@ func TestAnnounceNewCategories_OnceAndMarkerSurvivesPersist(t *testing.T) {
 
 	broker, told := launchTUIPermissions(t, cfg)
 	all := strings.Join(told, "\n")
-	if !strings.Contains(all, "Share private data (egress)") || !strings.Contains(all, "Connect remote services (mcp)") || strings.Contains(all, "sandbox") {
-		t.Fatalf("first launch told %q, want a notice naming egress and mcp only", told)
+	if !strings.Contains(all, "Share private data (egress)") || !strings.Contains(all, "Connect remote services (mcp)") || !strings.Contains(all, "Use the computer (computer)") || strings.Contains(all, "sandbox") {
+		t.Fatalf("first launch told %q, want a notice naming egress, mcp and computer, and not sandbox, which is allowed", told)
 	}
 	for _, line := range told {
 		if n := len([]rune("⚙ " + line)); n > 40 { // a third of a 120-column terminal
@@ -91,8 +91,8 @@ func TestAnnounceNewCategories_OnceAndMarkerSurvivesPersist(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(stg.AnnouncedCategories, []string{catEgress, catMCP}) {
-		t.Fatalf("announced_categories = %v after a persist, want egress and mcp", stg.AnnouncedCategories)
+	if !slices.Equal(stg.AnnouncedCategories, []string{catEgress, catMCP, catComputer}) {
+		t.Fatalf("announced_categories = %v after a persist, want egress, mcp and computer", stg.AnnouncedCategories)
 	}
 	if !slices.Contains(stg.KnownCategories, catWeb) || slices.Contains(stg.KnownCategories, catEgress) {
 		t.Fatalf("known_categories = %v, want web and not egress", stg.KnownCategories)
@@ -103,8 +103,8 @@ func TestAnnounceNewCategories_OnceAndMarkerSurvivesPersist(t *testing.T) {
 	if len(told) != 0 {
 		t.Fatalf("second launch told %q, want nothing", told)
 	}
-	if got := broker.NewCategories(); !slices.Equal(got, []string{catEgress, catMCP}) {
-		t.Fatalf("NewCategories = %v after relaunch, want egress and mcp", got)
+	if got := broker.NewCategories(); !slices.Equal(got, []string{catEgress, catMCP, catComputer}) {
+		t.Fatalf("NewCategories = %v after relaunch, want egress, mcp and computer", got)
 	}
 }
 
@@ -145,6 +145,8 @@ func TestServeOffsiteBrokersKeepTheirOwnMarker(t *testing.T) {
 		c: c, stores: &stores{}, log: testLog(), degraded: &degradedState{}, broker: newApprovalBroker(testLog()),
 		emit: func(agent.Event) {}, notify: notify,
 	})
+	// Computer use is not among them on either: no relay reaches the screen,
+	// so both start it on deny.
 	if got := relay.broker.NewCategories(); !slices.Equal(got, []string{catEgress, catMCP, catSandbox}) {
 		t.Fatalf("Discord New = %v, want egress, mcp and sandbox", got)
 	}

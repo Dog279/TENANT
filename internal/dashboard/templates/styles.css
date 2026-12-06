@@ -48,6 +48,16 @@ a{color:inherit;text-decoration:none}
 .gname{font-family:ui-monospace,monospace;font-size:13px;color:var(--fg);font-weight:600}
 .trow{display:flex;align-items:center;gap:9px;padding:10px 16px;border-bottom:1px solid var(--line3)}
 .trow:last-child{border-bottom:none}
+/* A popup over the page (the Update page's "Tenant is restarting"). */
+.modal{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(0,0,0,.55)}
+.modal-card{width:min(440px,100%);max-height:100%;overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:13px;padding:18px 20px;box-shadow:0 12px 40px rgba(0,0,0,.4)}
+.modal-card p{margin:8px 0 0}
+.modal-card.wide{width:min(640px,100%)}
+.fl-bar.upd-bar{max-width:none}
+/* A tool group is a <details>: its head opens it (the theme draws the chevron). */
+details.tgroup>summary.ghead{cursor:pointer;list-style:none;border-bottom:0}
+details.tgroup>summary.ghead::-webkit-details-marker{display:none}
+details.tgroup[open]>summary.ghead{border-bottom:1px solid var(--line)}
 .nm{font-family:ui-monospace,monospace;font-size:12.5px;color:var(--fg)}
 .risk{font-size:10px;font-weight:700;color:var(--amber);background:color-mix(in srgb,var(--amber) 10%,transparent);border:1px solid color-mix(in srgb,var(--amber) 30%,transparent);border-radius:11px;padding:1px 7px}
 .sp{flex:1}
@@ -130,7 +140,7 @@ code{font-family:ui-monospace,monospace;color:var(--fg)}
 .ovtable td:not(:first-child){white-space:nowrap}
 
 /* TEN-200/201/202: grouped nav, status-board link cards, trend chart, eval/skills forms */
-.nav-group{font-size:9.5px;letter-spacing:.7px;text-transform:uppercase;color:var(--label);font-weight:700;padding:12px 12px 4px}
+.nav-group{font-size:12px;letter-spacing:.6px;text-transform:uppercase;color:var(--label);font-weight:700;margin:14px 6px 4px;padding:0 6px 6px;border-bottom:1px solid var(--line)}
 .linkcard{display:block;text-decoration:none;color:inherit;transition:border-color .12s}
 .linkcard:hover{border-color:var(--line2)}
 .trend-up{color:var(--green);font-weight:700}
@@ -243,7 +253,7 @@ code{font-family:ui-monospace,monospace;color:var(--fg)}
    sit in the never-patched .toast-wrap; top right here, across the top on a
    phone left of Menu, clear of the rows the thumb works on. Success fades
    after about 3s; an error stays. */
-.toast-wrap{position:fixed;top:12px;right:16px;z-index:10;display:flex;flex-direction:column;gap:8px;max-width:min(640px,calc(100vw - 32px));pointer-events:none}
+.toast-wrap{position:fixed;top:12px;right:16px;z-index:70;display:flex;flex-direction:column;gap:8px;max-width:min(640px,calc(100vw - 32px));pointer-events:none}
 #toast:empty{display:none}
 .toast{display:flex;align-items:center;gap:6px;padding:0 0 0 14px;border-radius:11px;border:1px solid color-mix(in srgb,var(--green) 50%,transparent);background:linear-gradient(color-mix(in srgb,var(--green) 10%,transparent),color-mix(in srgb,var(--green) 10%,transparent)),var(--card);box-shadow:0 8px 30px rgba(0,0,0,.6);overflow-wrap:anywhere;pointer-events:auto}
 .toast.ok{animation:ui-toast-out 3.4s forwards}
@@ -358,8 +368,6 @@ code{font-family:ui-monospace,monospace;color:var(--fg)}
 /* == end WP-agents == */
 
 /* == WP-goal == */
-.goal-text{white-space:pre-wrap}
-.busy + .goal-card{margin-top:14px}
 /* == end WP-goal == */
 
 /* == WP-research == */
@@ -433,6 +441,16 @@ details.tool summary{cursor:pointer;list-style:none;padding:8px 12px;display:fle
 details.tool summary::-webkit-details-marker{display:none}
 details.tool[open] summary{border-bottom:1px solid var(--line2)}
 .tool-body{padding:8px 12px 10px;display:flex;flex-direction:column;gap:4px}
+/* A run of tool calls (ssr_chat.go, toolRun): one line that opens to its
+   cards. The body is the fold's next sibling, hidden while the fold is
+   closed; a run of one call has no line and shows its card. */
+.toolrun,.toolrun-body{display:flex;flex-direction:column;gap:8px}
+.toolrun-fold>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:8px;flex-wrap:wrap;color:var(--dim);font-size:13px;padding:2px 2px}
+.toolrun-fold>summary::-webkit-details-marker{display:none}
+.toolrun-fold>summary::after{margin-left:0}
+.toolrun-fold>summary:hover{color:var(--fg)}
+.toolrun-fold.one{display:none}
+.toolrun-fold:not(.one):not([open])+.toolrun-body{display:none}
 .tool-body .lbl{font-size:10.5px;letter-spacing:.6px;text-transform:uppercase;color:var(--label)}
 .tool-io{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;max-height:18em;overflow:auto;font-size:12px}
 .pill{font-size:10.5px;font-weight:700;border-radius:11px;padding:1px 7px;border:1px solid var(--line2);color:var(--dim)}
@@ -635,7 +653,6 @@ summary.btn::after,details.tool summary::after,.activity summary::after{content:
 /* Sub-agents: the whole row opens that sub-agent's card */
 .agent-row{position:relative;padding:10px 8px;border-radius:8px}
 .agent-row:hover{background:var(--raised)}
-.agent-row.on{background:var(--brand-quiet)}
 .agent-row .actions>a.btn::after{content:"";position:absolute;inset:0}
 .agent-row .confirm-step{position:relative;z-index:1}
 /* Access: what a conversation may do has its buttons in one column on the left */
@@ -683,3 +700,66 @@ summary.btn::after,details.tool summary::after,.activity summary::after{content:
 .cronjob .prompt{margin:8px 0;white-space:pre-wrap}
 .cronjob .ghead{margin:-16px -18px 10px;border-radius:var(--wa-border-radius-l) var(--wa-border-radius-l) 0 0;flex-wrap:wrap}
 /* == end TEN-547 == */
+/* == Overview (overview.go): what needs the operator, the range's figures,
+   a chart of tokens and what happened. The chart is bars sized on the
+   server; the two series colours pass the palette checks on both surfaces. */
+:root{--ov-in:var(--cyan);--ov-out:#00a888}
+.ov-top{display:flex;flex-wrap:wrap;gap:12px 14px;align-items:center;margin-bottom:14px}
+.ov-needs{flex:1 1 420px;min-width:0;margin-bottom:0;display:flex;flex-wrap:wrap;align-items:center;gap:8px 22px}
+.ov-needs .card-head{margin:0}
+.ov-need{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;min-width:0}
+.ov-need a,.ov-sub a,.ov-note a{color:var(--cyan);font-weight:600}
+.ov-dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--cyan)}
+.ov-dot.warn{background:var(--amber)}
+.ov-dot.err{background:var(--red)}
+.ov-dot.ok{background:var(--green)}
+.ov-dot.off{background:none;border:1px solid var(--dim)}
+.ov-range{flex:none;display:flex;gap:2px;padding:3px;border:1px solid var(--line2);border-radius:10px;background:var(--card)}
+.ov-range a{padding:5px 12px;border-radius:7px;color:var(--dim);font-weight:600;font-size:13px;white-space:nowrap}
+.ov-range a:hover{color:var(--fg);background:var(--raised)}
+.ov-range a.on{color:var(--wa-color-brand-on-normal);background:var(--brand-quiet)}
+.ov-sub{font-size:12.5px;margin-top:2px}
+.ov-tile{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:8px 12px}
+.ov-tile>div:first-child{flex:1 1 90px;min-width:0}
+.ov-tile .stat-value{white-space:nowrap}
+.ov-spark{flex:none;display:flex;align-items:flex-end;gap:3px;height:30px}
+.ov-spark span{width:6px;border-radius:2px 2px 0 0;background:var(--ov-in);opacity:.5}
+.ov-spark span.on{opacity:1}
+.ov-legend{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center}
+.ov-key{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--dim)}
+.ov-key i{width:10px;height:10px;border-radius:2px;background:var(--ov-in)}
+.ov-key i.out,.ov-col b.out,.ov-split span.out{background:var(--ov-out)}
+.ov-note{font-size:12.5px;margin-left:auto}
+.ov-chart{display:flex;margin-top:12px;overflow:hidden}
+.ov-y{position:relative;flex:none;width:48px;height:200px}
+.ov-y span{position:absolute;right:8px;transform:translateY(-50%);font-size:11px;color:var(--dim);white-space:nowrap}
+.ov-main{flex:1 1 auto;min-width:0}
+.ov-plot{position:relative;height:200px}
+.ov-plot>i{position:absolute;left:0;right:0;height:1px;background:var(--line)}
+.ov-plot>i:first-child{background:var(--line2)}
+.ov-cols{position:absolute;inset:0;display:flex;gap:4px}
+.ov-col{flex:1 1 0;min-width:0;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:2px}
+.ov-col b{display:block;width:18px;max-width:100%;background:var(--ov-in)}
+.ov-col b:first-of-type{border-radius:4px 4px 0 0}
+.ov-col span{font-size:11px;font-weight:600;white-space:nowrap}
+.ov-col span.l{align-self:flex-start}
+.ov-col span.r{align-self:flex-end}
+.ov-x{display:flex;gap:4px;padding-top:6px}
+.ov-x span{flex:1 1 0;min-width:0;display:flex;justify-content:center;font-size:11px;color:var(--dim);white-space:nowrap}
+.ov-x span:first-child{justify-content:flex-start}
+.ov-x span:last-child{justify-content:flex-end}
+.ov-table{margin:12px 0 0}
+.ov-row{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-start}
+.ov-feed{flex:2 1 520px;min-width:0;margin-bottom:0}
+.ov-side{flex:1 1 280px;min-width:0}
+.ov-ev{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;padding:9px 6px;border-bottom:1px solid var(--line);border-radius:6px}
+.ov-ev:hover{background:var(--raised)}
+.ov-when{flex:0 0 auto;min-width:44px;font:12.5px ui-monospace,monospace;color:var(--dim)}
+.ov-tag{flex:0 0 112px}
+.ov-what{flex:1 1 200px;min-width:0}
+.ov-meta{flex:none;font-size:12.5px}
+.ov-feed .linkbtn{display:inline-block;margin-top:10px}
+.ov-split{display:flex;gap:2px;height:10px;margin-bottom:10px}
+.ov-split span{flex:0 1 0;min-width:2px;border-radius:4px 0 0 4px;background:var(--ov-in)}
+.ov-split span.out{border-radius:0 4px 4px 0}
+

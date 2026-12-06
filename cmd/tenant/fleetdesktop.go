@@ -82,7 +82,7 @@ func (f fleetTUIControl) Desktop(name, word string) (string, error) {
 		off := false
 		set = &off
 	default:
-		return "", errors.New("usage: /fleet desktop <name> [enable|disable]")
+		return "", errors.New("usage: /computer [enable|disable] --fleet <name>")
 	}
 	st, err := fleetDesktop(m, set, "the terminal app")
 	switch {
@@ -91,7 +91,7 @@ func (f fleetTUIControl) Desktop(name, word string) (string, error) {
 	case !st.Built:
 		return fmt.Sprintf("computer use on %s: the screen tools are not built for that machine's operating system yet", m.Name), nil
 	case st.On:
-		return fmt.Sprintf("computer use on %s: ON. Your agent may be shown that machine's screen and may click and type on it (fleet_call); every look and every action is asked of you first. /fleet desktop %s disable turns it off; so does `tenant child desktop disable` on the machine.", m.Name, m.Name), nil
+		return fmt.Sprintf("computer use on %s: ON. Your agent may be shown that machine's screen and may click and type on it (fleet_call). Each look and each action is asked of you first, until that machine's permissions say otherwise (/permissions fleet %s set computer allow). /computer disable --fleet %s turns it off; so does `tenant child desktop disable` on the machine.", m.Name, m.Name, m.Name), nil
 	}
-	return fmt.Sprintf("computer use on %s: OFF. That machine serves no screen tool. /fleet desktop %s enable turns it on.", m.Name, m.Name), nil
+	return fmt.Sprintf("computer use on %s: OFF. That machine serves no screen tool. /computer enable --fleet %s turns it on.", m.Name, m.Name), nil
 }

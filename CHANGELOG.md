@@ -5,6 +5,67 @@ Releases page.
 
 ## Unreleased
 
+- **Windows: a fleet machine no longer refuses calls because its `child.json` was busy for an
+  instant.** A machine reads `child.json` at every check. On Windows the file cannot be opened
+  at the instant it is being replaced, or while a virus scanner has the version just written
+  open: the read failed with "being used by another process", the call was refused, and the
+  failure was remembered until the file was next edited. The read now waits such an instant
+  out, for about a second, as the save already did, and a read that failed is tried again at
+  the next check. A file that really cannot be read still closes the machine.
+
+- **Dashboard: a new Overview.** The page now shows what the agent did, not only how it is.
+  - **Needs you**, first: requests waiting for your OK, a model it can't reach, alerts, a remote
+    service whose sign-in ended, an update's notices and skills to review, each with its link,
+    or "Nothing needs you right now."
+  - **1 day, 7 days or 30 days** (`/?range=1d`, `7d`, `30d`): tokens, estimated cost and tasks
+    for the range, each beside the last seven days as small bars. A task is one piece of work
+    the agent took on: a message, a scheduled job, a sub-agent's run.
+  - **A chart of tokens**, input and output, by the hour for a day and by the day otherwise.
+    A bar's figures are in its tip, and "Show the numbers" lists them all as a table.
+  - **What happened**: the latest tasks (where each came from, how it ended, its tool calls,
+    tokens and cost), alerts, approvals someone answered and fleet machines connecting or
+    dropping, each a link into Logs. What was said in a task is not shown.
+  - **The cost is an estimate**: the tokens at `budgets.input_cost_per_million_usd` and
+    `output_cost_per_million_usd` in `config.json`. With no rate set the page shows no cost and
+    says where to set one.
+  - The figures are read from the run records (`runs.db`, kept 90 days by default), so they
+    cover the main agent and its sub-agents on every surface.
+  - Gone from the page: the Tools enabled, Working memory and Skills learned counts, and the
+    list of connected services. "What it may do", the fleet and the quality score stay as small
+    cards.
+
+- **Dashboard: an update of this Tenant is followed live.** The Update page shows a bar and
+  the step the update is on (checking, downloading and verifying, backing up, installing,
+  restarting), above the lines it prints, and draws both again every second, with no reload.
+  The restart still ends every sign-in: the page says "Tenant is restarting" when the update
+  gets there, and its **Sign in again** button opens the sign-in page once Tenant answers.
+
+- **Dashboard chat: tool calls in a row fold into one line.** "Ran 4 tools", with the failed
+  ones counted; a click shows each call's card as before. While they run the line names the
+  tool that is running. One call alone is drawn as its card. Saved conversations are drawn the
+  same way.
+
+- **Dashboard Tools page: groups fold, and a switch no longer moves the page.** Each plugin's
+  tools are behind one line that says how many are on ("3 of 8 on"). "Turn on all" and "Turn
+  off all" reloaded the page, which jumped to the top; they now change the rows in place, as a
+  single tool's switch does, and the group stays open. The route is `POST /plugins/toggle` with
+  the plugin as a field (was `POST /plugins/{label}/toggle`).
+
+- **Dashboard: the Autopilot page is removed** (`/goal` and its routes). It showed a goal
+  started in the terminal app, and a background service never has one. `/goal` in the terminal
+  app is unchanged.
+
+- **Dashboard: the menu's section titles are larger, with a line under each.**
+
+- **Dashboard Sub-agents page: Edit opens a popup.** A sub-agent's name, model and
+  instructions are one form in a box over the page, where Edit used to open a card at the top
+  of the other column with a Save button for each. **OK** saves the boxes that were changed
+  and closes it; **Cancel** (or Escape) closes it and saves nothing; the list stays where it
+  was scrolled. The boxes show what the sub-agent has now, and picking another provider
+  empties the Model box. One route, `POST /agents/edit`, replaces `/agents/model` and
+  `/agents/rename`. Emptying the instructions box deletes nothing: **Clear instructions**
+  does, and still asks first.
+
 - **A long turn on vLLM no longer slows down with every step.** Tenant counted every message
   of the conversation again before each step, and on vLLM a count is a request to the
   server's `/tokenize`. A 200-step computer-use turn spent 12 seconds a step on it by the
@@ -28,28 +89,42 @@ Releases page.
   a line typed as `checked` was saved as `Checked`. The tool tells the model so. Keys and text go to the program the last
   action went to only while the keyboard is with Tenant's own terminal or dashboard; another
   terminal or a code editor with it is refused (text meant for VS Code had gone into Notepad).
-  - **The switch.** Computer use is off until the operator turns it on: `/desktop enable` in the
-    terminal app, or Computer use on the dashboard's Approvals & safety page (after a
-    confirmation, and only from a signed-in browser on that computer). It is saved as `desktop`
+  - **The switch.** Computer use is off until the operator turns it on: `/computer enable` in the
+    terminal app (`/desktop` is the same command), or Computer use on the dashboard's Approvals & safety page (after a
+    confirmation, from a signed-in browser, which may be on another computer; not with the API key). It is saved as `desktop`
     in `config.json`, takes effect at once, and sits above the approvals: while it is off the
     tools are not offered and nothing else turns them on.
   - **A fleet machine has its own switch**, the `desktop` key of its `child.json`. It is turned
     on the machine (`tenant child desktop enable|disable`) or from the master, over the link:
-    `/fleet desktop <name> enable|disable`, or Computer use on the machine's page of the
-    dashboard (to turn it on: a confirmation, from a browser on the master). The running child
+    `/computer enable|disable --fleet <name>`, or Computer use on the machine's page of the
+    dashboard (to turn it on: a confirmation, from a signed-in browser). The running child
     takes it up at once and writes each change in its audit log, saying whether the machine or
     the master made it. The master writes that one key of the machine's settings and no other,
     and the machine's ceiling still limits what its screen may be used for. With it on, the master's
     agent works that machine's screen through `fleet_call`, from a turn at the master's own
-    terminal app or dashboard, and every look and action is asked of the master. Under the
+    terminal app or dashboard, and each look and action is asked of the master, under that
+    machine's own `computer` permission. Under the
     `no-exec` ceiling the pointer and the keyboard are refused. A child installed as the
     machine's service runs as root, so it starts the screen programs in the logged-in user's
     session; that path has not been run on a real machine yet.
-  - Every look and every action asks the operator, each time. A category set to allow, a
-    session grant and "always" on a prompt approve none of them; only a rule that names the
-    tool does (`/permissions`). The terminal app's card for an action that asks every time
-    (these tools, a pull request merge) now offers only `/approve` and `/deny`, and `/approve
-    session` typed anyway is sent and shown as the one-time approval it is.
+  - **Its own permission, which asks.** With the switch on, every look and every action is
+    filed under a new category, `computer`, which asks until you set it otherwise:
+    `/permissions set computer allow` stops the asking, `deny` refuses them all, and a rule can
+    still name one tool (`/permissions add desktop_look allow`). `/approve session` and
+    `/approve always` on a card now cover computer use and nothing else. The `full` preset
+    leaves `computer` on ask, as it leaves `sandbox`: the screen reaches everything the other
+    categories guard. Each fleet machine's scheme has the category too, and a newly confirmed
+    machine starts it on ask whatever the master allows for its own screen. For Discord and iMessage
+    conversations it starts on deny: no relay reaches the screen, and the tools refuse such a
+    turn whatever it says. The security audit has a finding for it, `permissions.computer-allow`
+    (critical while the switch is on). An install that saved
+    its permissions before this is told once that a new category arrived. (In the first two
+    alphas these tools were filed under `egress` and `destructive` and asked every time,
+    whatever was allowed, because an "always" on one card would have opened those categories
+    for every other tool.)
+  - The terminal app's card for an action that asks every time (a pull request merge, a call
+    to a fleet machine's tool) offers only `/approve` and `/deny`, and `/approve session` typed
+    anyway is sent and shown as the one-time approval it is.
   - An action is aimed at a program, and the card says which: `left click at 640,412 in picture
     3, on Safari (window "Inbox")`, by the operating system's word, with the agent's own reason beside it.
     Answering takes the keyboard to wherever you answered, so Tenant brings that program back
@@ -61,10 +136,16 @@ Releases page.
     you answered in forward, so keep it beside the program being worked, not over it. Keys
     and text asked for while Tenant's own terminal or dashboard has the keyboard go to the
     program the last action went to, which the card names.
+  - **A dashboard opened from another computer can turn it on and use it.** A signed-in
+    browser counts wherever it is: on the local network, through `tailscale serve`, on the
+    computer itself. That is what a server needs, whose dashboard is never opened on the
+    server. In the first two alphas only a browser on the computer itself could turn computer
+    use on or have its chat reach the screen tools. What to know: the dashboard's sign-in key
+    is now enough to open this computer's screen to the agent from the network, so keep it as
+    you would a password, and leave `computer` on ask where that matters.
   - Refused before anyone is asked: a turn from Discord, iMessage or a scheduled job, and a
-    dashboard message from anywhere but a signed-in browser on this computer (nobody there is
-    watching the screen; that covers the network listener, `tailscale serve` or another proxy,
-    and the API key); anything
+    dashboard message sent with the API key and no sign-in (nobody is behind those to answer
+    for a click); anything
     aimed at Tenant's own dashboard; and, in a terminal, a script editor or a code editor, keys,
     text and everything the pointer could paste with, which leaves a plain left click and the
     scroll wheel. The terminal Tenant itself runs in counts as one.

@@ -824,12 +824,38 @@ func (s *Store) write(fn func(d *fileData) error) error {
 // 2026-11-18). The instant passes, so the save is tried again, for about a
 // second in all, before the caller is told.
 func writePrivate(path string, b []byte) error {
-	const sharingViolation = syscall.Errno(32) // ERROR_SHARING_VIOLATION
 	for wait := time.Millisecond; ; wait *= 2 {
 		err := secrets.WriteFile(path, b)
-		if err == nil || runtime.GOOS != "windows" || wait > 512*time.Millisecond ||
-			!(errors.Is(err, fs.ErrPermission) || errors.Is(err, sharingViolation)) {
+		if err == nil || wait > 512*time.Millisecond || !heldForAnInstant(err) {
 			return err
+		}
+		time.Sleep(wait)
+	}
+}
+
+// heldForAnInstant reports whether err is what Windows answers for a file
+// that something else has open at this instant: "access is denied", or a
+// sharing violation.
+func heldForAnInstant(err error) bool {
+	const sharingViolation = syscall.Errno(32) // ERROR_SHARING_VIOLATION
+	return runtime.GOOS == "windows" && (errors.Is(err, fs.ErrPermission) || errors.Is(err, sharingViolation))
+}
+
+// peekSteady reads a file that is saved with writePrivate, as it is.
+//
+// It is the other side of writePrivate's wait. On Windows a file cannot be
+// opened to read at an instant when it is being replaced, or when a scanner
+// has the version just written open on its own terms: the open fails with a
+// sharing violation ("being used by another process"). A fleet machine read
+// its child.json at such an instant, right after an edit, and refused the
+// call it was checking (CI on Windows, 2026-12-05). The instant passes, so
+// the read is tried again, for about a second in all, before the caller is
+// told.
+func peekSteady(path string) ([]byte, error) {
+	for wait := time.Millisecond; ; wait *= 2 {
+		b, err := secrets.Peek(path)
+		if err == nil || wait > 512*time.Millisecond || !heldForAnInstant(err) {
+			return b, err
 		}
 		time.Sleep(wait)
 	}

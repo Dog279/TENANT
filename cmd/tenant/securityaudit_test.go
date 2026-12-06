@@ -194,6 +194,27 @@ func TestEvaluateSecurityAudit(t *testing.T) {
 			wantCritical:  1,
 			wantFindingID: "permissions.sandbox-allow",
 		},
+		{
+			name: "computer use on and allowed unasked is critical",
+			report: securityAuditReport{
+				ComputerUse: true,
+				Permissions: effectivePermissions{Categories: map[string]effectiveCategory{
+					catComputer: {Mode: "allow"},
+				}},
+			},
+			wantCritical:  1,
+			wantFindingID: "permissions.computer-allow",
+		},
+		{
+			name: "computer use allowed while switched off waits, and is a warning",
+			report: securityAuditReport{
+				Permissions: effectivePermissions{Categories: map[string]effectiveCategory{
+					catComputer: {Mode: "allow"},
+				}},
+			},
+			wantWarnings:  1,
+			wantFindingID: "permissions.computer-allow",
+		},
 	}
 
 	for _, tt := range tests {

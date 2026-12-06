@@ -201,35 +201,39 @@ func TestFeedRows_ShowHiddenCharacters(t *testing.T) {
 }
 
 // whereRunner records, for each turn, whether the dashboard marked it as
-// started from somewhere other than a browser on this computer.
-type whereRunner struct{ remote chan bool }
+// started with the API key and no sign-in: by a script, not a person.
+type whereRunner struct{ script chan bool }
 
 func (w *whereRunner) Turn(ctx context.Context, _ agent.TurnRequest) (*agent.TurnResult, error) {
-	w.remote <- FromRemote(ctx)
+	w.script <- FromScript(ctx)
 	return &agent.TurnResult{}, nil
 }
 func (w *whereRunner) Interject(string) {}
 
-// A chat message from the signed-in browser on this computer starts a plain
-// turn. One that came through a proxy, from another address, or with the API
-// key instead of a sign-in starts a turn marked remote, which the screen
-// tools refuse.
+// A chat message from a signed-in browser starts a plain turn, whether the
+// browser is on this computer, on another, or behind a proxy: a person is
+// there to be asked. One sent with the API key instead of a sign-in starts a
+// turn marked as a script's, which the screen tools refuse.
 func TestChatSaysWhereAMessageCameFrom(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		set    func(*http.Request)
-		remote bool
+		script bool
 	}{
 		{"the signed-in browser on this computer", here, false},
-		{"through tailscale serve", and(here, header("Tailscale-User-Login", "someone@example.com")), true},
-		{"through a reverse proxy", and(here, header("X-Forwarded-For", "203.0.113.9")), true},
-		{"another computer on the network", func(r *http.Request) { here(r); r.RemoteAddr, r.Host = "192.168.1.20:50000", "192.168.1.5:9770" }, true},
+		{"through tailscale serve", and(here, header("Tailscale-User-Login", "someone@example.com")), false},
+		{"through a reverse proxy", and(here, header("X-Forwarded-For", "203.0.113.9")), false},
+		{"another computer on the network", func(r *http.Request) {
+			here(r)
+			r.RemoteAddr, r.Host = "192.168.1.20:50000", "192.168.1.5:9770"
+			r.Header.Set("Origin", "http://192.168.1.5:9770")
+		}, false},
 		{"a script with the API key", func(r *http.Request) {
 			r.RemoteAddr, r.Host = "127.0.0.1:50000", "127.0.0.1:9770"
 			bearer("s3cret")(r)
 		}, true},
 	} {
-		run := &whereRunner{remote: make(chan bool, 1)}
+		run := &whereRunner{script: make(chan bool, 1)}
 		s := withSession(New(Config{Addr: "127.0.0.1:9770", Auth: "s3cret", AllowedHosts: []string{"192.168.1.5:9770"}}, run, &fakeTools{}, nil, nil, nil))
 		r := httptest.NewRequest("POST", "/chat/send", strings.NewReader(`{"text":"hello"}`))
 		r.Header.Set("Content-Type", "application/json")
@@ -237,9 +241,9 @@ func TestChatSaysWhereAMessageCameFrom(t *testing.T) {
 		rec := httptest.NewRecorder()
 		s.Handler().ServeHTTP(rec, r)
 		select {
-		case got := <-run.remote:
-			if got != tc.remote {
-				t.Errorf("%s: the turn is marked remote = %v, want %v", tc.name, got, tc.remote)
+		case got := <-run.script:
+			if got != tc.script {
+				t.Errorf("%s: the turn is marked a script's = %v, want %v", tc.name, got, tc.script)
 			}
 		case <-time.After(2 * time.Second):
 			t.Errorf("%s: no turn started (HTTP %d: %s)", tc.name, rec.Code, strings.TrimSpace(rec.Body.String()))

@@ -76,9 +76,10 @@ type Launch struct {
 	// Desktop is the switch for computer use on this machine: the desktop_*
 	// tools, which show the model the screen and work the pointer and the
 	// keyboard. Off unless true. It is the operator's own switch, turned with
-	// /desktop or on the dashboard, and it sits above the approvals: with it
+	// /computer or on the dashboard, and it sits above the approvals: with it
 	// off the tools are not offered and nothing else turns them on; with it
-	// on, every look and every action still asks.
+	// on, each look and action is decided by the computer category, which
+	// asks by default.
 	Desktop bool `json:"desktop,omitempty"`
 	// MCPRemotes holds remote MCP connector server URLs added via `/mcp add`,
 	// so they re-register (as disabled stubs) at next launch. Non-secret; OAuth

@@ -19,9 +19,12 @@ package dashboard
 //
 // This Tenant's update is `tenant update`, run by serve as a process of its
 // own (cmd/tenant, dashSelfUpdate): the same verified download, backup, swap
-// and rollback. Tenant then starts again by itself; what the update printed
-// is on the page when it is back. The machines are updated by the fleet's
-// rollout (FleetControl.StartRollout), a few at a time.
+// and rollback. While it runs the page draws its card again every second
+// (GET /update/run): a bar with the step it is on, and what it has printed.
+// Tenant then starts again by itself, which ends every sign-in: the page says
+// so in a popup whose button leads to the sign-in page, and what the update
+// printed is on the page after signing in. The machines are updated by the
+// fleet's rollout (FleetControl.StartRollout), a few at a time.
 //
 // The Fleet card is drawn again every two seconds (GET /update/live). Each
 // box has an id, so a tick stays on its own machine when it is.
@@ -103,6 +106,12 @@ type UpdateRun struct {
 	Started string   // when, as the page shows it
 	Running bool     // it has not ended
 	Lines   []string // what the update has printed so far
+	// Step and Percent are where a running update is, for its bar. Restarting
+	// is the step in which Tenant stops and starts again: the page's sign-in
+	// ends with it, so the page says so before it loses the server.
+	Step       string
+	Percent    int
+	Restarting bool
 }
 
 // SetUpdate installs the control after construction (mirrors SetFleet).
@@ -111,6 +120,7 @@ func (s *Server) SetUpdate(c UpdateControl) { s.update = c }
 func (s *Server) mountUpdateSSR(mux *http.ServeMux) {
 	mux.HandleFunc("GET /update", s.handleUpdatePage)
 	mux.HandleFunc("GET /update/live", s.handleUpdateLive) // the machines' versions and statuses, which the page polls
+	mux.HandleFunc("GET /update/run", s.handleUpdateRun)   // this Tenant's own update, while it runs
 	mux.HandleFunc("POST /update/check", s.handleUpdateCheck)
 	mux.HandleFunc("POST /update/start", needConfirm(nil, s.handleUpdateStart))
 	// Updating machines draws its own confirm step: a page naming them.
@@ -221,6 +231,25 @@ func (s *Server) handleUpdateLive(w http.ResponseWriter, r *http.Request) {
 	_ = writeDatastarPatch(w, html)
 }
 
+// handleUpdateRun is GET /update/run: the card of this Tenant's own update,
+// drawn again. The page asks for it every second while that update runs, so
+// the bar and the lines move without a reload; the answer after the update
+// has ended draws the card without its marker, and the asking stops.
+func (s *Server) handleUpdateRun(w http.ResponseWriter, r *http.Request) {
+	d := s.updateData()
+	if !d.Configured {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	html, err := part(s.tmpl.update, "upd-run", d)
+	if err != nil {
+		RenderFailed.Log(r.Context(), "page", "upd-run", "err", err)
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	_ = writeDatastarPatch(w, html)
+}
+
 // updateDone is a form's answer where the page as it is now says it all: in
 // place for a Datastar post, with the toast and #update-body drawn again; a
 // 303 with the flash otherwise.
@@ -290,7 +319,7 @@ func (s *Server) handleUpdateStart(w http.ResponseWriter, r *http.Request) {
 			s.updateDone(w, r, "", s.flashFor(r.Context(), "update start", err, "Couldn't start the update."))
 			return
 		}
-		s.updateDone(w, r, "Updating to "+tag+". Tenant restarts; reload this page in a minute.", "")
+		s.updateDone(w, r, "Updating to "+tag+". This page follows it until Tenant restarts.", "")
 	}
 }
 

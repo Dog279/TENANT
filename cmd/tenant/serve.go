@@ -750,6 +750,7 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 		broker:      evBroker,
 		logs:        hub,
 		runs:        st.runs,
+		rates:       tokenRates(c.cfgDir),
 		security:    securityLogAPI(c),
 		alerts:      alertRulesAPI(c), // the alert rules in config.json (TEN-399)
 		log:         log.With("source", "dashboard"),
@@ -815,8 +816,7 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 	dashMgr.eval = dashEval{ev: evalTUIControl{sched: evalSched, cfgDir: c.cfgDir, dataDir: c.dataDir}, quality: qualityModelCtl{cfgDir: c.cfgDir, planner: c.vllmModel}, prog: evalProg}
 	dashMgr.mcp = dashMCP{m: mcpCtl}
 	dashMgr.integrations = dashIntegrations{c: newSkillCfgControl(c.cfgDir, skillKinds, mainTools.SetPluginEnabled)}
-	// Helpers (TEN-209) and research (TEN-210). Only the terminal app runs
-	// goals, so serve's Autopilot page stays nil.
+	// Helpers (TEN-209) and research (TEN-210).
 	dashMgr.agents = newDashAgents(&agentControl{cfgDir: c.cfgDir, rt: rt})
 	dashMgr.research = newServeDashResearch(ctx, life, teamCfg, rt,
 		researchControl{ag: ag, wiki: wikiIx, opts: defaultResearchOpts()}, c.dataDir, teamWeb)

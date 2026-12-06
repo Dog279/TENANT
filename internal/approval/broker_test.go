@@ -128,12 +128,17 @@ func TestBroker_DenyDecisionBlocks(t *testing.T) {
 // Discord broker defaults every category to ASK and routes an ask-mode action to
 // a custom backend (the button approver) instead of the TUI request channel —
 // allow/deny still short-circuit; the backend's verdict drives the ask path.
+// Computer use is the exception: no relay reaches the screen, so it denies.
 func TestDiscordBroker_AskBackend(t *testing.T) {
 	b := newTestDiscordBroker(testLog())
 	// Default is ASK for every category (faithful to the pre-TEN-231 behavior).
 	for _, c := range Categories {
-		if b.modes[c] != ModeAsk {
-			t.Fatalf("discord broker default for %s = %v, want ask", c, b.modes[c])
+		want := ModeAsk
+		if c == CatComputer {
+			want = ModeDeny
+		}
+		if b.modes[c] != want {
+			t.Fatalf("discord broker default for %s = %v, want %v", c, b.modes[c], want)
 		}
 	}
 
@@ -489,8 +494,12 @@ func TestBrokerDefaults(t *testing.T) {
 			t.Errorf("%s broker has modes for %d categories", tc.name, len(modes))
 		}
 		for cat, mode := range modes {
-			if mode != tc.want {
-				t.Errorf("%s broker: %s = %s, want %s", tc.name, cat, mode, tc.want)
+			want := tc.want
+			if cat == CatComputer && tc.name == "discord" {
+				want = "deny" // no relay reaches the screen
+			}
+			if mode != want {
+				t.Errorf("%s broker: %s = %s, want %s", tc.name, cat, mode, want)
 			}
 		}
 	}
@@ -574,16 +583,16 @@ func oldFive(mode string) map[string]string {
 	return out
 }
 
-// A save from before the marker knows only the original five: the three
-// categories an update added are New while they ask (TEN-343).
+// A save from before the marker knows only the original five: the four
+// categories updates added since are New while they ask (TEN-343).
 func TestLoadModes_FlagsNewCategories(t *testing.T) {
 	b := newTestBroker(testLog())
 	b.LoadModes(oldFive("allow"), nil)
-	if got := newCats(b); got != "egress,mcp,sandbox" {
-		t.Fatalf("NewCategories = %q, want egress,mcp,sandbox", got)
+	if got := newCats(b); got != "egress,mcp,sandbox,computer" {
+		t.Fatalf("NewCategories = %q, want egress,mcp,sandbox,computer", got)
 	}
 	for _, in := range b.Permissions() {
-		want := in.Category == CatEgress || in.Category == CatMCP || in.Category == CatSandbox
+		want := in.Category == CatEgress || in.Category == CatMCP || in.Category == CatSandbox || in.Category == CatComputer
 		if in.New != want {
 			t.Errorf("%s: New = %v, want %v", in.Category, in.New, want)
 		}
@@ -593,12 +602,13 @@ func TestLoadModes_FlagsNewCategories(t *testing.T) {
 	}
 }
 
-// Every save since the new categories arrived wrote all eight keys, so a key's
-// presence proves nothing: without the marker, only the mode decides.
+// Every save since egress, mcp and sandbox arrived wrote all eight keys, so
+// a key's presence proves nothing for those: without the marker, only the
+// mode decides. Computer use came later and is in no such save.
 func TestLoadModes_AllKeysNoMarker(t *testing.T) {
 	for _, tc := range []struct{ egress, want string }{
-		{"ask", "egress"},
-		{"allow", ""},
+		{"ask", "egress,computer"}, // computer came after all eight: it has no key at all
+		{"allow", "computer"},
 	} {
 		saved := oldFive("allow")
 		saved[CatEgress], saved[CatMCP], saved[CatSandbox] = tc.egress, "allow", "deny"
@@ -631,8 +641,8 @@ func TestLoadModes_MarkerDecides(t *testing.T) {
 	saved[CatEgress], saved[CatMCP], saved[CatSandbox] = "ask", "ask", "ask"
 	b := newTestBroker(testLog())
 	b.LoadModes(saved, []string{CatExec, CatWrite, CatDestructive, CatWeb, CatSend, CatEgress})
-	if got := newCats(b); got != "mcp,sandbox" {
-		t.Fatalf("NewCategories = %q, want mcp,sandbox", got)
+	if got := newCats(b); got != "mcp,sandbox,computer" {
+		t.Fatalf("NewCategories = %q, want mcp,sandbox,computer", got)
 	}
 }
 
@@ -648,8 +658,8 @@ func TestSetMode_MarksKnownAndPersistsMarker(t *testing.T) {
 	if _, err := b.SetPermissionFrom("dashboard", CatEgress, "ask"); err != nil {
 		t.Fatal(err)
 	}
-	if got := newCats(b); got != "mcp,sandbox" {
-		t.Fatalf("after choosing egress: NewCategories = %q, want mcp,sandbox", got)
+	if got := newCats(b); got != "mcp,sandbox,computer" {
+		t.Fatalf("after choosing egress: NewCategories = %q, want mcp,sandbox,computer", got)
 	}
 	if len(modes) != len(Categories) || modes[CatEgress] != "ask" {
 		t.Fatalf("persisted modes = %v", modes)
@@ -660,8 +670,8 @@ func TestSetMode_MarksKnownAndPersistsMarker(t *testing.T) {
 	// Reloading what was saved keeps the choice.
 	r := newTestBroker(testLog())
 	r.LoadModes(modes, known)
-	if got := newCats(r); got != "mcp,sandbox" {
-		t.Fatalf("reloaded: NewCategories = %q, want mcp,sandbox", got)
+	if got := newCats(r); got != "mcp,sandbox,computer" {
+		t.Fatalf("reloaded: NewCategories = %q, want mcp,sandbox,computer", got)
 	}
 }
 
@@ -676,8 +686,8 @@ func TestApproveAlways_MarksKnown(t *testing.T) {
 	if !b.Confirm(context.Background(), "sensitive_egress", "send it") {
 		t.Fatal("approve always should allow")
 	}
-	if got := newCats(b); got != "mcp,sandbox" {
-		t.Fatalf("NewCategories = %q, want mcp,sandbox", got)
+	if got := newCats(b); got != "mcp,sandbox,computer" {
+		t.Fatalf("NewCategories = %q, want mcp,sandbox,computer", got)
 	}
 	if !slices.Contains(known, CatEgress) {
 		t.Fatalf("persisted marker %v lacks egress", known)

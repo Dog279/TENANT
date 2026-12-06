@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 
@@ -18,23 +19,19 @@ import (
 // programs that have no other tool. Where it is built (macOS and Windows so far) the
 // launch path always registers it, and it is offered only while this
 // machine's switch for computer use is on (config.json `desktop`, turned
-// with /desktop or on the dashboard): the switch is above the approvals, and
-// nothing else turns the tools on. Elsewhere its stub says it is not built.
+// with /computer or on the dashboard): the switch is above the approvals, and
+// nothing else turns the tools on.
 //
-// Looking is filed under egress, because the picture leaves the machine with
-// the model; acting is filed under destructive, because nobody can say what
-// a click undoes. An action also hands the model a picture of the screen
-// just after it, and its card says so: approving one (or a rule that allows
-// one) sends that picture too. Every one of its actions is explicit-only (init): a
-// category set to allow, or "always" on one prompt, approves none of them.
-// The operator is asked each time, or writes a rule that names the tool.
+// With the switch on, every look and every action is filed under one
+// category, computer, which asks until the operator sets it otherwise
+// (/permissions set computer allow|deny) or writes a rule for one tool. It
+// is a category of its own because the screen reaches everything the other
+// categories guard. An action also hands the model a picture of the screen
+// just after it, and its card says so: approving one sends that picture too.
 func desktopPlugin() *pluginDescriptor {
 	actions := map[string]string{}
-	for _, t := range desktop.Looks {
-		actions[t] = catEgress
-	}
-	for _, t := range desktop.Acts {
-		actions[t] = catDestructive
+	for _, t := range append(slices.Clone(desktop.Looks), desktop.Acts...) {
+		actions[t] = catComputer
 	}
 	return &pluginDescriptor{
 		ID:       "desktop",
@@ -50,19 +47,13 @@ func desktopPlugin() *pluginDescriptor {
 	}
 }
 
-func init() {
-	for _, t := range append(append([]string{}, desktop.Looks...), desktop.Acts...) {
-		approval.RequireExplicit(t)
-	}
-}
-
 // screenSwitch is this machine's switch for computer use: config.json's
 // `desktop`, read at launch and turned live by desktopCtl. The tools read it
 // for every call. It is one switch for the process, like the screen it opens.
 var screenSwitch atomic.Bool
 
 // howOn is what a refusal tells the model about turning the switch on.
-const howOn = "`/desktop enable` in the terminal app, or Computer use on the dashboard's Approvals & safety page"
+const howOn = "`/computer enable` in the terminal app, or Computer use on the dashboard's Approvals & safety page"
 
 // desktopCtl is the switch as the terminal app and the dashboard turn it
 // (tui.DesktopControl, dashboard.DesktopControl).
@@ -112,23 +103,25 @@ func launchDesktop(_ context.Context, e *pluginEnv) ([]plugin, func(), error) {
 	screenSwitch.Store(e.c != nil && e.c.lc != nil && e.c.lc.Desktop)
 	return []plugin{desktop.NewDispatcher(desktop.New(desktop.Native()), desktop.Policy{
 		On: screenSwitch.Load, HowOn: howOn,
-		Confirm: e.confirm, Present: atThisMachine, Waiting: approval.Asking, Own: ownDashboard, Asked: approval.Asked,
+		Confirm: e.confirm, Present: operatorTurn, Waiting: approval.Asking, Own: ownDashboard, Asked: approval.Asked,
 	})}, nil, nil
 }
 
-// atThisMachine reports whether a turn was started by someone at this
-// machine: in its terminal app, or in its dashboard, signed in, in a browser
-// on this computer. A turn from Discord, iMessage or a scheduled job is
-// stamped with its surface and its own approver, and the dashboard marks a
-// message that came from another computer, through a proxy such as
-// `tailscale serve`, or from a script with the API key; the people behind
-// those cannot see this screen, so they are never asked about a click on it.
+// operatorTurn reports whether a turn was started by a person who can be
+// asked about it: in this machine's terminal app, or in its dashboard from a
+// signed-in browser, on this computer or another. A turn from Discord,
+// iMessage or a scheduled job is stamped with its surface and its own
+// approver, and the dashboard marks a message that came with the API key and
+// no sign-in, which is a script: nobody is behind those to answer for a click
+// on a screen, so they never reach the screen tools.
 //
-// The dashboard's test is the one it uses for a fleet confirmation, with the
-// same exception: a browser that reaches the loopback port through an SSH
-// tunnel passes, being as local as a command line run over that SSH.
-func atThisMachine(ctx context.Context) bool {
-	return offsiteConfirmFrom(ctx) == nil && execSurfaceFrom(ctx) == surfaceLocal && !dashboard.FromRemote(ctx)
+// A signed-in browser on another computer was refused too, at first: whoever
+// sits there cannot see this screen. But a server has no other operator, and
+// a fleet machine's screen is never in front of the master's operator either:
+// what they judge is the card, which names the program and the action, and
+// they are asked as the terminal's operator is.
+func operatorTurn(ctx context.Context) bool {
+	return offsiteConfirmFrom(ctx) == nil && execSurfaceFrom(ctx) == surfaceLocal && !dashboard.FromScript(ctx)
 }
 
 // ownDashboard reports whether a window with this title shows Tenant's own

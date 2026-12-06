@@ -337,7 +337,7 @@ func fleetCommands() []*slashCommand {
 				{Syntax: "/fleet confirm <name> <six digits> [category=mode ...]", Desc: "confirm it with the digits it shows; a pair sets that category for this machine alone"},
 				{Syntax: "/fleet revoke <name> [keep|delete]", Desc: "end a machine; keep or delete its approval scheme"},
 				{Syntax: "/fleet remove <name> [yes]", Desc: "take a machine out of the fleet and have it wipe itself: its child deletes its key, memory copies, audit log, files and service, and only the Tenant binary stays"},
-				{Syntax: "/fleet desktop <name> [enable|disable]", Desc: "computer use on one machine: whether your agent may see that machine's screen and click and type on it (default off; the machine has to be connected)"},
+				{Syntax: "/fleet desktop <name> [enable|disable]", Desc: "computer use on one machine, the same as /computer [enable|disable] --fleet <name>: whether your agent may see that machine's screen and click and type on it (default off; the machine has to be connected)"},
 				{Syntax: "/fleet relay [discord|imessage [on|off]]", Desc: "whether a relay's turns may reach the fleet at all (default off); a machine's permissions: /permissions fleet <name>"},
 				{Syntax: "/fleet group [show <group> | create <group> [<machine>...] | delete <group>]", Desc: "named groups of machines, each with rules laid over its members; changing a group moves no machine"},
 				{Syntax: "/fleet group add|remove <group> <machine>...", Desc: "put machines (by name or id) into a group, or take them out"},

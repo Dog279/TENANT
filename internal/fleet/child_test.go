@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -158,6 +159,35 @@ func TestParseChildRejects(t *testing.T) {
 	}
 	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
 		t.Error("a refused save wrote the file")
+	}
+}
+
+// A read that failed is not remembered: a file that could not be opened at
+// one check is read again at the next, though nothing about it changed. (On
+// Windows the file is held open instead: child_windows_test.go.)
+func TestChildFileReadsAgainAfterAFailedRead(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a file its owner can be refused: not Windows, not root")
+	}
+	path := ChildPath(t.TempDir())
+	c := validChild()
+	c.Ceiling = CeilingFull
+	if err := SaveChild(path, c); err != nil {
+		t.Fatal(err)
+	}
+	f := OpenChild(path)
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := f.Current(); !errors.Is(err, fs.ErrPermission) || got.Serves("os_read_file") {
+		t.Fatalf("a file that cannot be read: %+v, %v; want the refusal and a Child that serves nothing", got, err)
+	}
+	// Readable again, with the size and the time it had: only a read can tell.
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := must(f.Current())(t); got.Ceiling != CeilingFull {
+		t.Errorf("once the file could be read again: %+v", got)
 	}
 }
 

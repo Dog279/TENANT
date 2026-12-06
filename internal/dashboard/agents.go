@@ -5,8 +5,10 @@ package dashboard
 // terminal app's /agents through the same control: list, add, change the
 // model (the instructions stay), set or clear the instructions, rename,
 // remove, and Reset a customized built-in. Built-ins can be edited but never
-// renamed or removed. Its forms answer in place (agentsDone), or with a
-// redirect when posted without Datastar; no stream.
+// renamed or removed. Edit opens a popup over the page with one form: OK
+// saves what was changed in it and closes it, Cancel closes it. Its forms
+// answer in place (agentsDone), or with a redirect when posted without
+// Datastar; no stream.
 
 import (
 	"context"
@@ -51,8 +53,7 @@ func (s *Server) SetAgents(c AgentControl) { s.agents = c }
 func (s *Server) mountAgentsSSR(mux *http.ServeMux) {
 	mux.HandleFunc("GET /agents", s.handleAgentsPage)
 	mux.HandleFunc("POST /agents/add", s.handleAgentAdd)
-	mux.HandleFunc("POST /agents/model", s.handleAgentModel)
-	mux.HandleFunc("POST /agents/rename", s.handleAgentRename)
+	mux.HandleFunc("POST /agents/edit", s.handleAgentEdit)
 	// Clearing the instructions, removing a helper and resetting a built-in
 	// each lose something the page can't bring back (DESIGN.md §5 (a)).
 	mux.HandleFunc("POST /agents/soul", needConfirm(func(r *http.Request) bool {
@@ -69,8 +70,9 @@ type agentsPageData struct {
 	Providers  []ModelView          // the Model page's providers, which a helper can use
 	SendsTo    map[string]string    // provider name → who its work goes to, hosted ones only (D18)
 	Limits     []orchestra.LimitRow // team-run limits (TEN-508)
-	Edit       *AgentProfileView    // ?edit=: the helper whose panel is open
+	Edit       *AgentProfileView    // ?edit=: the helper whose popup is open
 	EditSoul   string
+	EditListed bool // its provider is one of Providers; if not, the popup lists it too, so OK doesn't change it
 	LoadErr    string
 	Msg, Err   string
 }
@@ -78,11 +80,17 @@ type agentsPageData struct {
 func (s *Server) handleAgentsPage(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	d := s.agentsData(r.Context(), q.Get("edit"))
+	if r.Header.Get("Datastar-Request") != "" {
+		// Edit, tapped on the page: its popup alone, so the page behind it
+		// stays as it is and where it is.
+		s.formReply(w, r, "/agents", "", d.LoadErr, func() (string, error) { return part(s.tmpl.agents, "agent-edit", d) })
+		return
+	}
 	d.Msg, d.Err = q.Get("msg"), q.Get("err")
 	s.render(w, s.tmpl.agents, d)
 }
 
-// agentsData is the page with edit's panel open ("" = none), no flash.
+// agentsData is the page with edit's popup open ("" = none), no flash.
 func (s *Server) agentsData(ctx context.Context, edit string) agentsPageData {
 	d := agentsPageData{
 		layoutData: layoutData{Title: "Sub-agents", Page: "agents"},
@@ -112,23 +120,24 @@ func (s *Server) agentsData(ctx context.Context, edit string) agentsPageData {
 	d.Agents = agents
 	if i := slices.IndexFunc(agents, func(a AgentProfileView) bool { return a.Name == edit }); i >= 0 {
 		// Without its current instructions the editor would offer an empty
-		// box, and saving that would lose them: no panel instead.
+		// box, and saving that would lose them: no popup instead.
 		if soul, err := s.agents.Soul(agents[i].Name); err != nil {
 			d.LoadErr = s.flashFor(ctx, "helper instructions", err, "Couldn't read this sub-agent's instructions. Reload the page to try again.")
 		} else {
 			d.Edit, d.EditSoul = &agents[i], soul
+			d.EditListed = slices.ContainsFunc(d.Providers, func(p ModelView) bool { return p.Name == agents[i].Provider })
 		}
 	}
 	return d
 }
 
-// agentsRegion renders #agents-body with edit's panel open ("" = none).
+// agentsRegion renders #agents-body with edit's popup open ("" = none).
 func (s *Server) agentsRegion(r *http.Request, edit string) func() (string, error) {
 	return func() (string, error) { return part(s.tmpl.agents, "agents-body", s.agentsData(r.Context(), edit)) }
 }
 
 // agentsDone answers a helper form where its plain post would land: the
-// list ("" = no panel), or edit's own panel. A Datastar post is answered in
+// list ("" = no popup), or edit's own popup. A Datastar post is answered in
 // place, with #agents-body re-rendered as that page would show it.
 func (s *Server) agentsDone(w http.ResponseWriter, r *http.Request, edit, msg, errMsg string) {
 	page := "/agents"
@@ -149,7 +158,7 @@ func (s *Server) agentsForm(w http.ResponseWriter, r *http.Request) (string, boo
 	return name, true
 }
 
-// editPage is the helper's own panel, where model and instruction saves land.
+// editPage is the page with the helper's popup open, where a save that failed lands.
 func editPage(name string) string { return "/agents?" + url.Values{"edit": {name}}.Encode() }
 
 // learnsOnRestart is the note after an add or a rename: the main agent's list
@@ -201,30 +210,87 @@ func (s *Server) handleAgentAdd(w http.ResponseWriter, r *http.Request) {
 	s.createDone(w, r, "/agents", "Added "+name+". "+s.learnsOnRestart(name), s.agentsRegion(r, ""))
 }
 
-func (s *Server) handleAgentModel(w http.ResponseWriter, r *http.Request) {
+// handleAgentEdit is the popup's OK: it saves what the form changed, the
+// model, the instructions and the name, in that order (the name last: the
+// other two go by it), and says what it saved. Everything is checked before
+// anything is saved. A box left as it was changes nothing, so OK on an
+// untouched popup only closes it. Emptying the instructions is not a way to
+// delete them: Clear instructions is, and asks first.
+func (s *Server) handleAgentEdit(w http.ResponseWriter, r *http.Request) {
 	name, ok := s.agentsForm(w, r)
 	if !ok {
 		return
 	}
+	fail := func(msg string) { s.agentsDone(w, r, name, "", msg) }
+	rows, err := s.agents.Agents()
+	if err != nil {
+		fail(s.flashFor(r.Context(), "helpers list", err, "Couldn't read your sub-agents. Nothing was saved."))
+		return
+	}
+	i := slices.IndexFunc(rows, func(a AgentProfileView) bool { return a.Name == name })
+	if i < 0 {
+		s.agentsDone(w, r, "", "", "That sub-agent isn't there anymore.")
+		return
+	}
+	cur := rows[i]
+	was, err := s.agents.Soul(name)
+	if err != nil {
+		fail(s.flashFor(r.Context(), "helper instructions", err, "Couldn't read this sub-agent's instructions. Nothing was saved."))
+		return
+	}
 	provider := strings.TrimSpace(r.FormValue("provider"))
 	model := strings.TrimSpace(r.FormValue("model"))
+	to := strings.TrimSpace(r.FormValue("new_name"))
+	soul := r.FormValue("soul")
+	// A browser sends a textarea's lines with CRLF and drops a first newline:
+	// only a difference in the text itself is a change.
+	same := func(a, b string) bool {
+		return strings.TrimSpace(strings.ReplaceAll(a, "\r\n", "\n")) == strings.TrimSpace(strings.ReplaceAll(b, "\r\n", "\n"))
+	}
+	newModel := provider != "" && (provider != cur.Provider || model != cur.Model)
+	newSoul := !same(soul, was)
+	rename := to != "" && to != name
 	switch {
-	case provider == "":
-		s.agentsDone(w, r, name, "", "Pick a model provider for the sub-agent.")
+	case provider == "" && model != "":
+		fail("Pick a model provider for the sub-agent.")
 		return
 	case tooLongModel(model):
-		s.agentsDone(w, r, name, "", "Keep the model name to 200 characters or fewer.")
+		fail("Keep the model name to 200 characters or fewer.")
+		return
+	case utf8.RuneCountInString(to) > 64:
+		fail("Keep the name to 64 characters or fewer.")
+		return
+	case newSoul && strings.TrimSpace(soul) == "":
+		fail("To delete the instructions, use Clear instructions.")
 		return
 	}
-	if err := s.agents.SetModel(name, provider, model); err != nil {
-		s.agentsDone(w, r, name, "", s.flashFor(r.Context(), "helper model", err, "Couldn't change that sub-agent's model."))
-		return
+	var said []string
+	if newModel {
+		if err := s.agents.SetModel(name, provider, model); err != nil {
+			fail(s.flashFor(r.Context(), "helper model", err, "Couldn't change that sub-agent's model."))
+			return
+		}
+		uses := provider
+		if model != "" {
+			uses += " · " + model
+		}
+		said = append(said, name+" will use "+uses+" from its next task.")
 	}
-	uses := provider
-	if model != "" {
-		uses += " · " + model
+	if newSoul {
+		if err := s.agents.SetSoul(name, soul); err != nil {
+			fail(s.flashFor(r.Context(), "helper instructions", err, "Couldn't save the instructions."))
+			return
+		}
+		said = append(said, "Saved "+name+"'s instructions.")
 	}
-	s.agentsDone(w, r, name, name+" will use "+uses+" from its next task.", "")
+	if rename {
+		if err := s.agents.Rename(name, to); err != nil {
+			fail(s.flashFor(r.Context(), "helper rename", err, "Couldn't rename that sub-agent."))
+			return
+		}
+		said = append(said, "Renamed "+name+" to "+to+". "+s.learnsOnRestart(to))
+	}
+	s.agentsDone(w, r, "", strings.Join(said, " "), "")
 }
 
 func (s *Server) handleAgentSoul(w http.ResponseWriter, r *http.Request) {
@@ -242,27 +308,6 @@ func (s *Server) handleAgentSoul(w http.ResponseWriter, r *http.Request) {
 		msg = "Cleared " + name + "'s instructions."
 	}
 	s.agentsDone(w, r, name, msg, "")
-}
-
-func (s *Server) handleAgentRename(w http.ResponseWriter, r *http.Request) {
-	name, ok := s.agentsForm(w, r)
-	if !ok {
-		return
-	}
-	to := strings.TrimSpace(r.FormValue("new_name"))
-	switch {
-	case to == "":
-		s.agentsDone(w, r, name, "", "Type the sub-agent's new name.")
-		return
-	case utf8.RuneCountInString(to) > 64:
-		s.agentsDone(w, r, name, "", "Keep the name to 64 characters or fewer.")
-		return
-	}
-	if err := s.agents.Rename(name, to); err != nil {
-		s.agentsDone(w, r, name, "", s.flashFor(r.Context(), "helper rename", err, "Couldn't rename that sub-agent."))
-		return
-	}
-	s.agentsDone(w, r, "", "Renamed "+name+" to "+to+". "+s.learnsOnRestart(to), "")
 }
 
 func (s *Server) handleAgentRemove(w http.ResponseWriter, r *http.Request) {

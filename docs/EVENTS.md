@@ -4291,7 +4291,7 @@ Writes the `plugin.desktop` log.
 | [1101](#plugindesktop-1101) | info | Look | `picture {picture} of the screen taken: {width} by {height}` |
 | [1102](#plugindesktop-1102) | info | Act | `{tool} sent: {what}` |
 | [1103](#plugindesktop-1103) | info | Switch | `computer use switched {state} on this machine, {by}` |
-| [2101](#plugindesktop-2101) | warning | Refusal | `{tool} refused: the request did not come from this machine's terminal app or dashboard` |
+| [2101](#plugindesktop-2101) | warning | Refusal | `{tool} refused: the request did not come from the terminal app or a signed-in dashboard` |
 | [2102](#plugindesktop-2102) | warning | Refusal | `{tool} refused: {reason}` |
 | [2103](#plugindesktop-2103) | warning | Refusal | `the key combination {keys} was refused: it ends or locks the session` |
 | [2104](#plugindesktop-2104) | warning | Refusal | `{tool} was approved and not sent: another request was waiting for an answer` |
@@ -4377,25 +4377,25 @@ Writes the `plugin.desktop` log.
 - **Fields:** `state`, `by`
 - **Find it:** `provider:plugin.desktop id:1103`
 
-**What it means.** The machine's switch for computer use was turned on or off. With it on, the agent may be shown the screen and may click and type, each time after approval; with it off the screen tools do not run at all.
+**What it means.** The machine's switch for computer use was turned on or off. With it on, the agent may be shown the screen and may click and type, after approval or as the computer permission allows; with it off the screen tools do not run at all.
 
-**Why it happens.** The operator used /desktop or the dashboard's switch on a master, or `tenant child desktop` on a fleet machine.
+**Why it happens.** The operator used /computer or the dashboard's switch on a master, or `tenant child desktop` on a fleet machine.
 
 **What to do.** Nothing to do if that was you. If it was not, switch it off and find out who has the terminal, the dashboard or the machine.
 
 ### plugin.desktop 2101
 
-`{tool} refused: the request did not come from this machine's terminal app or dashboard`
+`{tool} refused: the request did not come from the terminal app or a signed-in dashboard`
 
 - **Level:** warning · **Channel:** operational · **Task:** Refusal · **Log:** plugin.desktop
 - **Fields:** `tool`
 - **Find it:** `provider:plugin.desktop id:2101`
 
-**What it means.** A screen tool was refused before anyone was asked, because the turn came from a chat relay or a scheduled job.
+**What it means.** A screen tool was refused before anyone was asked, because the turn came from a chat relay, a scheduled job or a script with the API key.
 
-**Why it happens.** A message over Discord or iMessage, or a scheduled job, led the model to call a screen tool. Nobody is watching the screen there, so nobody could judge what a click would do.
+**Why it happens.** A message over Discord or iMessage, a scheduled job, or a request made with the dashboard's API key led the model to call a screen tool. Nobody is behind those to answer for what a click would do.
 
-**What to do.** Nothing to do if that was not meant. To work the screen, ask from the terminal app or the dashboard on this machine.
+**What to do.** Nothing to do if that was not meant. To work the screen, ask from the terminal app, or from the dashboard in a signed-in browser.
 
 ### plugin.desktop 2102
 
@@ -4451,7 +4451,7 @@ Writes the `plugin.desktop` log.
 
 **Why it happens.** The tools were enabled some other way (the Tools page, a fleet call) or the model called one from memory.
 
-**What to do.** Nothing to do. To let the agent work the screen, switch computer use on: /desktop enable, the dashboard, or `tenant child desktop enable` on a fleet machine.
+**What to do.** Nothing to do. To let the agent work the screen, switch computer use on: /computer enable, the dashboard, or `tenant child desktop enable` on a fleet machine.
 
 ### plugin.desktop 3001
 

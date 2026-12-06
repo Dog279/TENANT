@@ -19,6 +19,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -102,9 +103,39 @@ func (d *dashSelfUpdate) View() dashboard.UpdateView {
 	case marked || running:
 		if v.Run != nil {
 			v.Run.Running = true
+			v.Run.Step, v.Run.Percent, v.Run.Restarting = updateProgress(v.Run.Lines, st.Step)
 		}
 	}
 	return v
+}
+
+// updateProgress is where a running update is, for the page's bar: read from
+// what it has printed so far and, once the binary is being swapped, from the
+// step its marker names (update.go: swap, restart, confirm). The percentages
+// are steps on the way, not a measure of time: the download and the backup
+// are the long ones. restarting is from the step in which serve is asked to
+// start again: the page's sign-in ends there.
+func updateProgress(lines []string, marker string) (step string, percent int, restarting bool) {
+	switch marker {
+	case "confirm":
+		return "Waiting for the new version to answer", 92, true
+	case "restart":
+		return "Restarting Tenant", 82, true
+	case "swap":
+		return "Installing the new version", 70, false
+	}
+	has := func(prefix string) bool {
+		return slices.ContainsFunc(lines, func(l string) bool { return strings.HasPrefix(l, prefix) })
+	}
+	switch {
+	case has("backup written"):
+		return "Installing the new version", 62, false
+	case has("verified "):
+		return "Backing up your data", 45, false
+	case has("update available"):
+		return "Downloading and verifying the release", 20, false
+	}
+	return "Checking the release", 5, false
 }
 
 // readUpdateRun reads the file of the update last started from the page; nil

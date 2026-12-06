@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strings"
@@ -265,6 +266,59 @@ func TestUpdateStartRefusals(t *testing.T) {
 
 // A row's button starts its version: a newer one, an older one, and one that
 // cannot be ordered against what runs, each with the one confirmation.
+// This Tenant's update is followed without a reload: the page holds the
+// element that asks every second while #upd-running is there, and the answer
+// (GET /update/run) is its card alone, with the bar and the step above what
+// the update printed. In the step that restarts Tenant the card carries the
+// mark that opens the "sign in again" popup. Once the update has ended the
+// card has no bar and no #upd-running, so the asking stops.
+func TestUpdateRunIsFollowedLive(t *testing.T) {
+	f := newUpdateFake()
+	s := updateServer(f)
+	run := func() string {
+		r := httptest.NewRequest("GET", "/update/run", nil)
+		here(r)
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, r)
+		return rec.Body.String()
+	}
+	page := get(t, s, "/update").Body.String()
+	for _, want := range []string{`@get('/update/run', {retryMaxCount:0})`, `document.getElementById('upd-running')`, `<div id="upd-run">`, `data-show="$_updgone"`, "Sign in again", `fetch('/healthz'`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the page lacks %s", want)
+		}
+	}
+	if strings.Contains(page, `id="upd-running"`) || strings.Contains(run(), "<progress") {
+		t.Error("with no update running the page has a bar, or would keep asking")
+	}
+
+	f.set(func(v *UpdateView) {
+		v.Run = &UpdateRun{To: "v0.4.0-alpha.3", Started: "2026-11-28 20:01", Running: true, Step: "Backing up your data", Percent: 45, Lines: []string{"update available: a -> b"}}
+	})
+	got := run()
+	for _, want := range []string{`data: elements <div id="upd-run">`, `<div id="upd-running" class="mt">`, `<progress class="fl-bar upd-bar" max="100" value="45" aria-label="Backing up your data">`, "Backing up your data · 45%", "update available: a -&gt; b"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("a running update's card lacks %s:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "upd-restarting") || strings.Contains(got, `id="update-body"`) {
+		t.Errorf("before the restart the card opens the popup, or the answer draws the whole page:\n%s", got)
+	}
+	if strings.Index(got, "<progress") > strings.Index(got, "<pre") {
+		t.Error("the bar is not above what the update printed")
+	}
+
+	f.set(func(v *UpdateView) { v.Run.Step, v.Run.Percent, v.Run.Restarting = "Restarting Tenant", 82, true })
+	if got := run(); !strings.Contains(got, `<div id="upd-restarting" data-init="$_updgone = true"></div>`) {
+		t.Errorf("the restarting step does not open the popup:\n%s", got)
+	}
+
+	f.set(func(v *UpdateView) { v.Run.Running, v.Run.Restarting = false, false })
+	if got := run(); strings.Contains(got, "upd-running") || strings.Contains(got, "<progress") || !strings.Contains(got, "Last update") {
+		t.Errorf("an ended update still has its bar, or its card is gone:\n%s", got)
+	}
+}
+
 func TestUpdateStart(t *testing.T) {
 	ds := and(here, header("Datastar-Request", "true"))
 	f := newUpdateFake()

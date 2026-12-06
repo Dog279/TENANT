@@ -5,3 +5,18 @@
   <button type="button" class="btn sm{{if .Enabled}} on{{end}}"
     data-on:click="@post('{{.ToggleURL}}', {retryMaxCount:0})">{{if .Enabled}}on{{else}}off{{end}}</button>
 </div>{{end}}
+
+{{/* tgroup-head is a group's line: its name, how many of its tools are on,
+     and the button that turns them all on or off, posted to a fixed route
+     with the plugin in a field (a remote service names its own plugin). It
+     is the group's <summary>, so a tap on it opens the group; a tap on the
+     button does not. */}}
+{{define "tgroup-head"}}<summary class="ghead" id="{{.ID}}-head">
+  <span class="gname">{{visibleText .Label}}</span>
+  <span class="dim">{{.On}} of {{len .Tools}} on</span>
+  <span class="sp"></span>
+  {{if .Plugin}}<form method="POST" action="/plugins/toggle" class="inline" data-on:submit__prevent__throttle.1s="@post('/plugins/toggle', {contentType:'form', retryMaxCount:0})">
+    <input type="hidden" name="plugin" value="{{.Plugin}}"><input type="hidden" name="enabled" value="{{if .AllOn}}false{{else}}true{{end}}">
+    <button type="submit" class="btn sm">{{if .AllOn}}Turn off all{{else}}Turn on all{{end}}</button>
+  </form>{{end}}
+</summary>{{end}}

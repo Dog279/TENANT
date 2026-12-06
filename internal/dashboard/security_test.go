@@ -242,8 +242,7 @@ var reviewedMutations = map[string]confirmGate{
 	"POST /access/discord/permission":  unless("mode", "ask", "deny"),
 	// Helpers (TEN-209): clearing instructions, removing and resetting lose them.
 	"POST /agents/add":    noStep,
-	"POST /agents/model":  noStep,
-	"POST /agents/rename": noStep,
+	"POST /agents/edit":   noStep,
 	"POST /agents/soul":   {confirms: []url.Values{{}, {"soul": {"  "}}}, passes: []url.Values{{"soul": {"Be terse."}}}},
 	"POST /agents/remove": always,
 	"POST /agents/reset":  always,
@@ -265,8 +264,6 @@ var reviewedMutations = map[string]confirmGate{
 	"POST /mcp/connect": noStep,
 	"POST /mcp/remove":  always,
 	"POST /mcp/trust":   unless("mode", "ask", "deny"),
-	// Autopilot (TEN-212): Stop is the safe direction.
-	"POST /goal/stop": noStep,
 	// Integrations: a repository starts watch-only; write asks first.
 	"POST /integrations/save":                noStep,
 	"POST /integrations/test":                noStep,
@@ -348,11 +345,11 @@ var reviewedMutations = map[string]confirmGate{
 	"POST /skills/forget": always,
 	"POST /skills/trust":  unless("trusted", "", "false"),
 	// Tools. A switched-on tool still asks through its category's check.
-	"POST /tools/{name}/toggle":    noStep,
-	"POST /plugins/{label}/toggle": noStep,
-	"POST /posture":                unless("allow_send", "", "false"),
-	"POST /tools/rules/add":        unless("mode", "ask", "deny"),
-	"POST /tools/rules/remove":     always, // unless the rule itself is allow (ruleMode); the harness has none
+	"POST /tools/{name}/toggle": noStep,
+	"POST /plugins/toggle":      noStep,
+	"POST /posture":             unless("allow_send", "", "false"),
+	"POST /tools/rules/add":     unless("mode", "ask", "deny"),
+	"POST /tools/rules/remove":  always, // unless the rule itself is allow (ruleMode); the harness has none
 	// Chat.
 	"POST /chat/send":      noStep,
 	"POST /chat/interject": noStep,

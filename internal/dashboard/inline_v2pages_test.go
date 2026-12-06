@@ -23,12 +23,10 @@ func TestV2Pages_InlineAnswers(t *testing.T) {
 		f.live = ResearchLiveView{Phase: "writing", Running: true}
 		return researchServer(f)
 	}
-	goal := func() *Server { return goalServer(&fakeGoal{view: activeGoal()}) }
 	const (
 		modes   = `<div id="safety-modes">`
 		helpers = `<div id="agents-body">`
 		ask     = `<div id="research-ask">`
-		goalRgn = `<div id="goal-body">`
 	)
 	for _, c := range []struct {
 		name, path string
@@ -49,10 +47,10 @@ func TestV2Pages_InlineAnswers(t *testing.T) {
 		{name: "safety off", path: "/safety/new", srv: func() *Server { return safetyServer(nil, &fakeQueue{}, SafetyFacts{}) }, toast: modesOff, err: true, region: modes},
 
 		{name: "helper add", path: "/agents/add", form: url.Values{"name": {"h1"}, "provider": {"cloud"}}, srv: agents, toast: "Added h1. Your main agent learns", region: helpers, create: true},
-		{name: "helper model", path: "/agents/model", form: url.Values{"name": {"QA"}, "provider": {"cloud"}}, srv: agents, toast: "QA will use cloud from its next task.", region: helpers, has: `id="edit"`},
+		{name: "helper model", path: "/agents/edit", form: url.Values{"name": {"QA"}, "provider": {"cloud"}}, srv: agents, toast: "QA will use cloud from its next task.", region: helpers, lacks: `id="edit"`},
 		{name: "helper instructions", path: "/agents/soul", form: url.Values{"name": {"QA"}, "soul": {"Be thorough."}}, srv: agents, toast: "Saved QA's instructions.", region: helpers, has: `id="edit"`},
 		{name: "helper clear", path: "/agents/soul", form: url.Values{"name": {"QA"}, "confirm": {"yes"}}, srv: agents, toast: "Cleared QA's instructions.", region: helpers, has: `id="edit"`},
-		{name: "helper rename", path: "/agents/rename", form: url.Values{"name": {"researcher"}, "new_name": {"reader"}}, srv: agents, toast: "Renamed researcher to reader.", region: helpers, lacks: `id="edit"`},
+		{name: "helper rename", path: "/agents/edit", form: url.Values{"name": {"researcher"}, "provider": {"cloud"}, "model": {"gpt-4o"}, "new_name": {"reader"}}, srv: agents, toast: "Renamed researcher to reader.", region: helpers, lacks: `id="edit"`},
 		{name: "helper remove", path: "/agents/remove", form: url.Values{"name": {"researcher"}, "confirm": {"yes"}}, srv: agents, toast: "Removed researcher.", region: helpers},
 		{name: "helper reset", path: "/agents/reset", form: url.Values{"name": {"QA"}, "confirm": {"yes"}}, srv: agents, toast: "QA is back to its built-in model and instructions.", region: helpers},
 		{name: "helper refused", path: "/agents/add", form: url.Values{"name": {"h1"}}, srv: agents, toast: "Pick a model provider for the sub-agent.", err: true, region: helpers},
@@ -68,10 +66,6 @@ func TestV2Pages_InlineAnswers(t *testing.T) {
 		{name: "research replay", path: "/research/replay", form: url.Values{"run": {"r-1"}}, srv: research, toast: "Running it again with the current model.", region: ask},
 		{name: "research delete", path: "/research/delete", form: url.Values{"run": {"r-1"}, "confirm": {"yes"}}, srv: research, toast: "Deleted from the list.", region: ask, lacks: `value="r-1"`},
 		{name: "research refused", path: "/research/start", form: url.Values{"question": {" "}}, srv: research, toast: "Type a question first.", err: true, region: ask},
-
-		{name: "autopilot stop", path: "/goal/stop", srv: goal, toast: "Stopped. The step in progress finishes, then no new step starts.", region: goalRgn, has: "Autopilot is off;", lacks: `class="busy"`},
-		{name: "autopilot refused", path: "/goal/stop", srv: func() *Server { return goalServer(&fakeGoal{}) }, toast: "Autopilot isn't running.", err: true, region: goalRgn},
-		{name: "autopilot off", path: "/goal/stop", srv: func() *Server { return goalServer(nil) }, region: goalRgn, has: "Autopilot isn't available here:"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			rec := sendForm(c.srv().Handler(), http.MethodPost, c.path, c.form, datastar)

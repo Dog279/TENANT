@@ -285,7 +285,7 @@ func TestExistingPages_States(t *testing.T) {
 		flash bool            // ?msg= and ?err= show
 		errOK bool            // ?err= only (the page has no success flash)
 	}{
-		{route: "/", empty: func(*Server) {}},
+		{route: "/", empty: func(s *Server) { s.SetUsage(noRuns, nil) }},
 		{route: "/logs", off: true, flash: true},
 		{route: "/memory", off: true},
 		{route: "/memory/soul", off: true, empty: func(*Server) {}, errOK: true},
@@ -367,16 +367,21 @@ func TestRendered_NoRawControlErrors(t *testing.T) {
 	}
 }
 
-// Home answers "is anything waiting for my OK?", no included (D13).
+// Home answers "is anything waiting for my OK?", no included (D13): its
+// first card is "Needs you", which says so when nothing does.
 func TestHome_WaitingForYourOK(t *testing.T) {
 	s := New(Config{}, nil, nil, nil, nil, nil)
-	if body := get(t, s, "/").Body.String(); !strings.Contains(body, `<a href="/safety" class="card stat linkcard">`) ||
-		!strings.Contains(body, `<div class="stat-label">Waiting for your OK</div>`) || !strings.Contains(body, `<span class="dim">nothing</span>`) {
+	if body := get(t, s, "/").Body.String(); !strings.Contains(body, `<div class="card-head">Needs you</div>`) ||
+		!strings.Contains(body, `<span class="dim">Nothing needs you right now.</span>`) {
 		t.Errorf("home with nothing waiting:\n%s", body)
 	}
 	s.SetApprovals(&fakeApprovals{pending: []PendingApproval{{ID: "a"}, {ID: "b"}}})
-	if body := get(t, s, "/").Body.String(); !strings.Contains(body, `<span class="needs">2</span>`) {
+	if body := get(t, s, "/").Body.String(); !strings.Contains(body, `<span>2 actions are waiting for your OK</span> <a href="/safety">Answer</a>`) || strings.Contains(body, `<span class="dim">Nothing needs you right now.</span>`) {
 		t.Errorf("home with 2 waiting:\n%s", body)
+	}
+	s.SetApprovals(&fakeApprovals{pending: []PendingApproval{{ID: "a"}}})
+	if body := get(t, s, "/").Body.String(); !strings.Contains(body, `<span>1 action is waiting for your OK</span>`) {
+		t.Errorf("home with 1 waiting:\n%s", body)
 	}
 }
 

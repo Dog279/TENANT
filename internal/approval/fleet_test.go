@@ -444,6 +444,7 @@ func TestFleet_Inherit(t *testing.T) {
 		Permissions: map[string]string{
 			CatExec: "allow", CatWrite: "allow", CatDestructive: "allow", CatSend: "allow", CatSandbox: "allow",
 			CatWeb: "allow", CatEgress: "deny", "bogus": "allow", // a junk entry the master skips too
+			CatComputer: "allow", // the master's own screen: not another machine's
 		},
 		ToolRules: map[string]string{
 			"os_exec(brew install *)": "allow", // a command: exec
@@ -461,7 +462,7 @@ func TestFleet_Inherit(t *testing.T) {
 	got := mustInherit(t, r.fleet, local)
 	wantModes := map[string]string{
 		CatExec: "allow", CatWrite: "allow", CatDestructive: "allow", CatSend: "allow", CatSandbox: "allow",
-		CatWeb: "allow", CatEgress: "deny", CatMCP: "ask",
+		CatWeb: "allow", CatEgress: "deny", CatMCP: "ask", CatComputer: "ask",
 	}
 	if !maps.Equal(got.Permissions, wantModes) {
 		t.Errorf("modes = %v\nwant    %v", got.Permissions, wantModes)

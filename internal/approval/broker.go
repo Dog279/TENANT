@@ -172,6 +172,10 @@ func NewDiscordBroker(log *slog.Logger, categorize func(action string) string) *
 	for _, c := range Categories {
 		b.modes[c] = ModeAsk
 	}
+	// Nobody in a Discord channel sees this computer's screen, and the screen
+	// tools refuse a relay's turn before any category is asked: the category
+	// says so here, and not that it would ask.
+	b.modes[CatComputer] = ModeDeny
 	return b
 }
 

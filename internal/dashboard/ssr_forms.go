@@ -6,7 +6,11 @@ package dashboard
 // can't double-submit. Values come from r.FormValue, not JSON. The posture and
 // rule forms answer a Datastar post in place instead (toolsDone).
 
-import "net/http"
+import (
+	"errors"
+	"net/http"
+	"slices"
+)
 
 // toolsView is the Tools page's data: the tools by group, the posture, and
 // the rules card.
@@ -48,8 +52,42 @@ func (s *Server) toolsDone(w http.ResponseWriter, r *http.Request, msg, errMsg s
 	})
 }
 
-// handleToolToggleForm toggles a tool. A Datastar request (data-on-click) gets a
-// single-row SSE patch (no full reload); a plain form POST falls back to 303.
+// toolsPatch answers a tool's or a group's toggle. A Datastar post gets what
+// changed and nothing else: the rows named (every row of the group when rows
+// is nil), the group's head, which counts the tools that are on, and the
+// posture bar. The group's <details> is not among them, so it stays as open
+// as it was, and the page stays where it was scrolled. A plain post gets a
+// 303 to the page.
+func (s *Server) toolsPatch(w http.ResponseWriter, r *http.Request, plugin string, rows []string) {
+	if r.Header.Get("Datastar-Request") == "" {
+		http.Redirect(w, r, "/tools", http.StatusSeeOther)
+		return
+	}
+	d := s.toolsView()
+	html, err := part(s.tmpl.tools, "tools-posture", d)
+	for _, g := range d.Groups {
+		if g.Plugin != plugin {
+			continue
+		}
+		head, herr := part(s.tmpl.tools, "tgroup-head", g)
+		html, err = html+head, errors.Join(err, herr)
+		for _, t := range g.Tools {
+			if rows != nil && !slices.Contains(rows, t.Name) {
+				continue
+			}
+			row, rerr := s.renderToolRow(t)
+			html, err = html+row, errors.Join(err, rerr)
+		}
+	}
+	if err != nil {
+		RenderFailed.Log(r.Context(), "page", "tools", "err", err)
+	}
+	if perr := writeDatastarPatch(w, html); perr != nil {
+		s.log.Debug("dashboard: tools patch not sent", "plugin", plugin, "err", perr) // the page went away
+	}
+}
+
+// handleToolToggleForm is POST /tools/{name}/toggle: one tool on or off.
 func (s *Server) handleToolToggleForm(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if s.tools != nil {
@@ -58,25 +96,19 @@ func (s *Server) handleToolToggleForm(w http.ResponseWriter, r *http.Request) {
 			ActionFailed.Log(r.Context(), "action", "tool toggle", "target", name, "err", err)
 		}
 	}
-	if r.Header.Get("Datastar-Request") != "" {
-		if row, err := s.renderToolRow(s.findTool(name)); err == nil {
-			if perr := writeDatastarPatch(w, row); perr != nil {
-				s.log.Debug("dashboard: ssr tool toggle patch not sent", "tool", name, "err", perr) // the page went away
-			}
-			return
-		}
-	}
-	http.Redirect(w, r, "/tools", http.StatusSeeOther)
+	s.toolsPatch(w, r, s.findTool(name).Plugin, []string{name})
 }
 
+// handlePluginToggleForm is POST /plugins/toggle (plugin, enabled): every
+// tool of one group on or off.
 func (s *Server) handlePluginToggleForm(w http.ResponseWriter, r *http.Request) {
-	if s.tools != nil {
-		label := r.PathValue("label")
+	label := r.FormValue("plugin")
+	if s.tools != nil && label != "" {
 		if _, _, err := s.tools.SetPluginEnabled(label, r.FormValue("enabled") == "true"); err != nil {
 			ActionFailed.Log(r.Context(), "action", "plugin toggle", "target", label, "err", err)
 		}
 	}
-	http.Redirect(w, r, "/tools", http.StatusSeeOther)
+	s.toolsPatch(w, r, label, nil)
 }
 
 // handlePostureForm flips every gated tool to allow_send — mirrors the REST

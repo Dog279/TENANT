@@ -209,6 +209,49 @@ func (s *Store) List(ctx context.Context) ([]Run, error) {
 	return out, rows.Err()
 }
 
+// Brief is a run without its bodies (its tool calls' arguments and results,
+// its approvals, its fallbacks): what a summary of many runs reads.
+type Brief struct {
+	TraceID, ParentTraceID, AgentID, Source string
+	StartedAt                               time.Time
+	LatencyMS                               int64
+	PromptTokens, CompletionTokens          int
+	ToolCalls                               int // how many, not which
+	Outcome, ErrorClass                     string
+}
+
+// Since lists the runs that started at t or later, oldest first, as Briefs.
+func (s *Store) Since(ctx context.Context, t time.Time) ([]Brief, error) {
+	if s == nil || s.db == nil {
+		return nil, nil
+	}
+	// started_at is RFC 3339 in UTC with as many fraction digits as the time
+	// had: the bound stops at the second, so it sorts before every form of it.
+	rows, err := s.db.QueryContext(ctx, `SELECT trace_id,parent_trace_id,agent_id,source,started_at,latency_ms,
+ prompt_tokens,completion_tokens,json_array_length(tool_calls),outcome,error_class FROM runs
+ WHERE started_at >= ? ORDER BY started_at, trace_id`, t.UTC().Format("2006-01-02T15:04:05"))
+	if err != nil {
+		return nil, fmt.Errorf("runtrace: since: %w", err)
+	}
+	defer rows.Close()
+	var out []Brief
+	for rows.Next() {
+		var b Brief
+		var started string
+		var parent, agent, errClass sql.NullString
+		if err := rows.Scan(&b.TraceID, &parent, &agent, &b.Source, &started, &b.LatencyMS,
+			&b.PromptTokens, &b.CompletionTokens, &b.ToolCalls, &b.Outcome, &errClass); err != nil {
+			return nil, fmt.Errorf("runtrace: since: %w", err)
+		}
+		if b.StartedAt, err = time.Parse(time.RFC3339Nano, started); err != nil {
+			return nil, fmt.Errorf("runtrace: started_at: %w", err)
+		}
+		b.ParentTraceID, b.AgentID, b.ErrorClass = parent.String, agent.String, errClass.String
+		out = append(out, b)
+	}
+	return out, rows.Err()
+}
+
 type scanner interface{ Scan(...any) error }
 
 func scanRun(row scanner) (Run, error) {

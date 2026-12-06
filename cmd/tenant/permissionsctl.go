@@ -68,13 +68,15 @@ var permissionPresets = map[string]map[string]string{
 	"full":     fullPreset(),
 }
 
-// fullPreset allows every category but sandbox, which asks: full runs
-// commands without approval inside the sandbox, never a refused one outside
-// it (TEN-347). With sandbox allowed too, every refusal re-ran on the host
-// unasked, and the sandbox was advisory.
+// fullPreset allows every category but sandbox and computer, which ask: full
+// runs commands without approval inside the sandbox, never a refused one
+// outside it (TEN-347). With sandbox allowed too, every refusal re-ran on the
+// host unasked, and the sandbox was advisory. Computer use works the screen,
+// where no sandbox and no other category applies, so allowing it is a choice
+// of its own (/permissions set computer allow).
 func fullPreset() map[string]string {
 	p := uniformPreset(modeAllow)
-	p[catSandbox] = modeAsk.String()
+	p[catSandbox], p[catComputer] = modeAsk.String(), modeAsk.String()
 	return p
 }
 

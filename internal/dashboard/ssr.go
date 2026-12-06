@@ -14,6 +14,8 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
+	"fmt"
+	"hash/fnv"
 	"html/template"
 	"net/http"
 	"net/url"
@@ -142,7 +144,6 @@ type ssrTemplates struct {
 	safety        *template.Template // approvals & safety page (TEN-207)
 	approvalQ     *template.Template // the approval queue partial, patched over /events
 	agents        *template.Template // helpers page (TEN-209)
-	goal          *template.Template // autopilot page (TEN-212)
 	research      *template.Template // research page (TEN-210)
 	researchRun   *template.Template // one past research run
 	researchParts *template.Template // the research partials, patched over /research/live
@@ -180,7 +181,6 @@ func parseSSR() *ssrTemplates {
 		safety:        must("templates/layout.html", "templates/safety.html", "templates/approvalq.html"),
 		approvalQ:     must("templates/approvalq.html"),
 		agents:        must("templates/layout.html", "templates/agents.html"),
-		goal:          must("templates/layout.html", "templates/goal.html"),
 		research:      must("templates/layout.html", "templates/research.html", "templates/research_parts.html"),
 		researchRun:   must("templates/layout.html", "templates/research_run.html", "templates/research_parts.html"),
 		researchParts: must("templates/research_parts.html"),
@@ -218,7 +218,7 @@ func (s *Server) mountSSR(mux *http.ServeMux) {
 	mux.HandleFunc("GET /memory/facts/{id}", s.handleMemoryFactPage) // the provenance inspector (TEN-297)
 
 	mux.HandleFunc("POST /tools/{name}/toggle", s.handleToolToggleForm)
-	mux.HandleFunc("POST /plugins/{label}/toggle", s.handlePluginToggleForm)
+	mux.HandleFunc("POST /plugins/toggle", s.handlePluginToggleForm) // every tool of one group; the plugin is a field
 	// Giving the agent its tools that change things, a rule that lets a tool
 	// run without asking, and removing a rule that made one ask or blocked
 	// it all confirm (TEN-211). The remove form posts the rule's current
@@ -312,133 +312,30 @@ func (s *Server) toolList() []ToolInfo {
 	return s.tools.ToolList()
 }
 
-// shortName is an integration's name without the description its label
-// carries: "Web browsing" for "Web browsing (Chrome + optional …)".
-func shortName(label string) string {
-	for _, sep := range []string{" (", " — ", " - "} {
-		if i := strings.Index(label, sep); i > 0 {
-			label = label[:i]
-		}
-	}
-	return label
-}
-
-// navLink is a name that links to its page.
-type navLink struct{ Name, Href string }
-
-type dashboardData struct {
-	layoutData
-	Plugins      []navLink // the connected services, each to its page
-	ToolsEnabled int
-	ToolsTotal   int
-	WorkingCount int
-	HasMemory    bool
-	ActTools     int // the tools that change things that are on (actTools)
-	// Quality (TEN-200): plain status-board summary of the eval gate. HasQuality
-	// is false when no EvalControl is wired or no check has run yet.
-	HasQuality      bool
-	QualityScore    float64
-	QualityUnscored bool   // the last run graded too few tasks to be a score (EvalScheduleView.Unscored)
-	QualityTrend    string // "up" | "steady" | "down"
-	// Skills learned (live count) — 0/absent when no SkillControl is wired.
-	HasSkills     bool
-	SkillsLive    int
-	SkillsWaiting int
-	// Active model (TEN-204) — "" when no ModelControl is wired.
-	ActiveModel   string
-	ModelDegraded bool
-	// Alerts fired in the last day (TEN-399), and the newest one's message.
-	Alerts      int
-	AlertLatest string
-	// ModelTrouble is how long ago a model call last failed, within the
-	// hour; "" with none.
-	ModelTrouble string
-	// Waiting is how many actions wait for the operator's OK (D13): the
-	// card answers "is anything waiting?" even when the answer is no.
-	Waiting int
-}
-
-func (s *Server) handleDashboardPage(w http.ResponseWriter, r *http.Request) {
-	tools := s.toolList()
-	enabled := 0
-	for _, t := range tools {
-		if t.Enabled {
-			enabled++
-		}
-	}
-	// Connected services are the integrations set up and the remote services
-	// connected, by name: not every plugin built in, set up or not (UX-5).
-	var services []navLink
-	if s.integrations != nil {
-		for _, v := range s.integrations.Integrations() {
-			if v.Configured {
-				services = append(services, navLink{shortName(v.Label), "/integrations"})
-			}
-		}
-	}
-	if s.mcp != nil {
-		for _, v := range s.mcp.Servers() {
-			if v.Enabled {
-				services = append(services, navLink{strings.TrimPrefix(v.Label, "mcp:"), "/mcp"})
-			}
-		}
-	}
-	d := dashboardData{
-		layoutData:   layoutData{Title: "Overview", Page: "dashboard"},
-		Plugins:      services,
-		ToolsEnabled: enabled,
-		ToolsTotal:   len(tools),
-		ActTools:     actTools(tools),
-	}
-	if s.mem != nil {
-		d.HasMemory = true
-		d.WorkingCount = s.mem.WorkingCount()
-	}
-	if s.eval != nil {
-		if sch := s.eval.Schedule(); sch.HasRun {
-			d.HasQuality = true
-			d.QualityScore = sch.LastScore
-			d.QualityUnscored = sch.Unscored
-			d.QualityTrend = sch.Trend
-		}
-	}
-	if s.skills != nil {
-		d.HasSkills = true
-		for _, sk := range s.skills.Skills() {
-			switch sk.Status {
-			case "proposed":
-				d.SkillsWaiting++
-			case "tombstoned":
-			default:
-				d.SkillsLive++
-			}
-		}
-	}
-	if s.models != nil {
-		for _, m := range s.models.Models() {
-			if m.Active {
-				d.ActiveModel = m.Name
-				if m.Model != "" {
-					d.ActiveModel = m.Name + " · " + m.Model
-				}
-				d.ModelDegraded = m.Degraded
-				break
-			}
-		}
-	}
-	d.Alerts, d.AlertLatest = s.recentAlerts(r.Context())
-	if at := s.modelTrouble(r.Context()); !at.IsZero() {
-		d.ModelTrouble = relAge(at)
-	}
-	d.Waiting = s.statusView().Approvals
-	s.render(w, s.tmpl.dashboard, d)
-}
-
 type toolGroup struct {
 	Plugin string // "" for tools no plugin owns
 	Label  string // the group's heading
 	AllOn  bool
 	Tools  []ToolInfo
+}
+
+// ID is the group's element id. A remote service names its own plugin, so
+// the id is a hash of the name: safe in an id whatever the name holds.
+func (g toolGroup) ID() string {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(g.Plugin))
+	return fmt.Sprintf("tg-%08x", h.Sum32())
+}
+
+// On is how many of the group's tools are on.
+func (g toolGroup) On() int {
+	n := 0
+	for _, t := range g.Tools {
+		if t.Enabled {
+			n++
+		}
+	}
+	return n
 }
 
 // groupLabel is a tool group's heading: a remote service's plugin

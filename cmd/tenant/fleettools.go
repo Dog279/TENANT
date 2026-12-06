@@ -431,11 +431,12 @@ func (p *fleetToolPlugin) onMachine(ctx context.Context, t *fleetTarget, tool st
 		return t.say(ctx, "the result of call "+a.ID, res, err)
 	case tool == "fleet_call":
 		// As on this machine (plugin_desktop.go): the screen of a fleet
-		// machine is worked for someone at the master's own terminal app or
-		// dashboard, not for a relay, a scheduled job or a browser elsewhere.
-		if strings.HasPrefix(a.Tool, "desktop_") && !atThisMachine(ctx) {
-			return "A fleet machine's screen is worked only when the request comes from the master's own terminal app, or from its dashboard in a browser on the master. " +
-				"This one came from a chat relay, a scheduled job or another computer. This is a safety boundary, not a bug.", true, nil
+		// machine is worked for a person at the master's terminal app or
+		// signed in to its dashboard, not for a relay, a scheduled job or a
+		// script with the API key.
+		if strings.HasPrefix(a.Tool, "desktop_") && !operatorTurn(ctx) {
+			return "A fleet machine's screen is worked only when the request comes from the master's terminal app, or from its dashboard in a signed-in browser. " +
+				"This one came from a chat relay, a scheduled job or a script with the API key. This is a safety boundary, not a bug.", true, nil
 		}
 		if refusal := t.askBefore(ctx, a); refusal != "" {
 			fleetNotMade(ctx, tool, t.m.Name, refusal)

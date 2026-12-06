@@ -140,7 +140,8 @@ func TestTools_InlinePostureAndRules(t *testing.T) {
 	if rec := sendForm(s.Handler(), http.MethodPost, "/tools/rules/add", url.Values{"pattern": {"x"}, "mode": {"allow"}}, datastar); rec.Code != http.StatusPreconditionRequired || len(fr.sets) != sets {
 		t.Errorf("Don't ask without its confirm step over Datastar: %d, sets %v; want 428 and nothing added", rec.Code, fr.sets)
 	}
-	if page := get(t, s, "/tools").Body.String(); !strings.Contains(page, `<form method="POST" action="/plugins/web/toggle" class="inline">`) {
-		t.Errorf("Turn on all isn't a plain post:\n%s", page)
+	// "Turn on all" posts through Datastar to a fixed route, the plugin a field.
+	if page := get(t, s, "/tools").Body.String(); !strings.Contains(page, `action="/plugins/toggle" class="inline" data-on:submit__prevent`) || !strings.Contains(page, `<input type="hidden" name="plugin" value="web">`) {
+		t.Errorf("Turn on all isn't an in-place post to /plugins/toggle with the plugin in a field:\n%s", page)
 	}
 }

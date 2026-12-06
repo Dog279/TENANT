@@ -337,6 +337,11 @@ func (s *Server) modeRows() []ModeRow {
 		if p.Category == "sandbox" || p.Category == "exec" && !boxed {
 			risk = " Commands run as " + facts.runsAs() + ". With this on, your agent could also change its own settings and answer its own requests on this page."
 		}
+		// The screen is outside every sandbox and every other area: said on
+		// Allow, with what the area waits for.
+		if p.Category == "computer" {
+			risk = " This applies while computer use is switched on. No sandbox applies to a click: with this on, your agent works any program you can."
+		}
 		switch {
 		case p.Session:
 			row.Consequence = "Allowed without asking until Tenant restarts." + risk
@@ -437,18 +442,19 @@ func (s *Server) handleSafetyKeepNewForm(w http.ResponseWriter, r *http.Request)
 }
 
 // handleDesktopForm is POST /safety/desktop: this machine's switch for
-// computer use. Turning it on is for a signed-in browser on this computer
-// (atThisComputer), like a fleet confirmation: it opens this computer's
-// screen to the agent, and whoever does that should be at it. Turning it off
-// is taken from anywhere.
+// computer use. Turning it on is for a signed-in browser, on this computer
+// or another (a server's dashboard is opened from elsewhere), after the
+// confirmation step: it opens this computer's screen to the agent, and a
+// script holding the API key does not do that. Turning it off is taken from
+// anywhere.
 func (s *Server) handleDesktopForm(w http.ResponseWriter, r *http.Request) {
 	if s.desktop == nil || !s.desktop.Built() {
 		s.safetyDone(w, r, "", "Computer use isn't available on this Tenant.")
 		return
 	}
 	on := r.FormValue("enabled") == "true"
-	if on && !s.atThisComputer(r) {
-		s.safetyDone(w, r, "", "Computer use is switched on from a browser on this computer, or with /desktop enable in the terminal app. It was not switched on.")
+	if on && !s.validCookie(r) {
+		s.safetyDone(w, r, "", "Computer use is switched on from a signed-in browser, or with /computer enable in the terminal app, not with the API key. It was not switched on.")
 		return
 	}
 	if err := s.desktop.Set(on, "the dashboard"); err != nil {
@@ -456,7 +462,7 @@ func (s *Server) handleDesktopForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if on {
-		s.safetyDone(w, r, "Computer use is on: your agent can ask to see this computer's screen and to click and type in it. It asks you before every look and every action.", "")
+		s.safetyDone(w, r, "Computer use is on: your agent can ask to see this computer's screen and to click and type in it. It asks you before each look and each action, until you set Use the computer to Allow.", "")
 		return
 	}
 	s.safetyDone(w, r, "Computer use is off: the screen tools don't run.", "")

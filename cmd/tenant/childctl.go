@@ -544,7 +544,7 @@ func desktopLine(c fleet.Child) string {
 	case !desktop.Built:
 		return "Computer use: not built for " + runtime.GOOS + " yet, so the master cannot see or work this machine's screen."
 	case c.Desktop:
-		return "Computer use: on. The master's agent may be shown this machine's screen and may click and type on it; every look and every action is asked of the master first. `tenant child desktop disable` turns it off."
+		return "Computer use: on. The master's agent may be shown this machine's screen and may click and type on it; each look and each action is asked of the master first, unless the master's permissions for this machine allow computer use. `tenant child desktop disable` turns it off."
 	}
 	return "Computer use: off. The master cannot see or work this machine's screen. `tenant child desktop enable` turns it on, and so can its master."
 }

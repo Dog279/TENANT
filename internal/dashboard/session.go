@@ -63,8 +63,8 @@ func (co *wsCoordinator) startTurn(conn *wsConn, parent context.Context, query s
 		return
 	}
 	turnCtx, cancel := context.WithCancel(parent)
-	if conn.remote {
-		turnCtx = RemoteTurn(turnCtx)
+	if conn.script {
+		turnCtx = ScriptTurn(turnCtx)
 	}
 	co.id++
 	turnID := co.id
@@ -151,21 +151,21 @@ func (co *wsCoordinator) disconnected(conn *wsConn) {
 	co.stop(conn)
 }
 
-type remoteTurnKey struct{}
+type scriptTurnKey struct{}
 
-// RemoteTurn marks ctx as a chat turn whose message did not come from a
-// browser on this computer (atThisComputer): it came through the listener
-// that serves the local network, through a proxy such as `tailscale serve`,
-// or from a script holding the API key. FromRemote reads the mark.
-func RemoteTurn(ctx context.Context) context.Context {
-	return context.WithValue(ctx, remoteTurnKey{}, true)
+// ScriptTurn marks ctx as a chat turn whose message came with no sign-in
+// session: the API key (Authorization: Bearer) is what a script holds, not a
+// person at a browser. A signed-in browser's turn is not marked, on this
+// computer or another: until computer use could be worked from a server's
+// dashboard, a browser elsewhere was marked too. FromScript reads the mark.
+func ScriptTurn(ctx context.Context) context.Context {
+	return context.WithValue(ctx, scriptTurnKey{}, true)
 }
 
-// FromRemote reports whether ctx is a chat turn started from somewhere other
-// than a browser on this computer. A tool that needs somebody at this
-// machine's screen (the screen tools) asks.
-func FromRemote(ctx context.Context) bool {
-	v, _ := ctx.Value(remoteTurnKey{}).(bool)
+// FromScript reports whether ctx is a chat turn nobody signed in for. A tool
+// that needs a person behind the turn (the screen tools) asks.
+func FromScript(ctx context.Context) bool {
+	v, _ := ctx.Value(scriptTurnKey{}).(bool)
 	return v
 }
 
@@ -175,15 +175,15 @@ func FromRemote(ctx context.Context) bool {
 // unavailable or a turn is already running. The turn runs under a background
 // context (not a request), so it survives the POST returning; stopActive (or a
 // natural finish) ends it. Single-active-turn is preserved.
-func (co *wsCoordinator) startBackground(query string, meta map[string]any, remote bool) bool {
+func (co *wsCoordinator) startBackground(query string, meta map[string]any, script bool) bool {
 	co.mu.Lock()
 	if co.runner == nil || co.active {
 		co.mu.Unlock()
 		return false
 	}
 	turnCtx, cancel := context.WithCancel(context.Background())
-	if remote {
-		turnCtx = RemoteTurn(turnCtx)
+	if script {
+		turnCtx = ScriptTurn(turnCtx)
 	}
 	co.id++
 	turnID := co.id

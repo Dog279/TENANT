@@ -1,68 +1,128 @@
+{{/* The Overview (overview.go): what needs the operator, how the agent is,
+     and what it did over the range the switch picks (?range=1d, 7d or 30d;
+     plain links, so the page is asked for again). The chart is bars sized on
+     the server: a bar an hour or a day, input under output, each with its
+     figures in its tip and in the table under the chart. */}}
 {{define "content"}}
+<div class="ov-top">
+  <div class="card ov-needs">
+    <div class="card-head">Needs you</div>
+    {{range .Needs}}<div class="ov-need"><span class="ov-dot {{.Tone}}" aria-hidden="true"></span><span>{{.Text}}</span> <a href="{{.Href}}">{{.Link}}</a></div>
+    {{else}}<span class="dim">Nothing needs you right now.</span>{{end}}
+  </div>
+  <div class="ov-range" role="group" aria-label="Time range">
+    {{range .Ranges}}<a href="/?range={{.Key}}"{{if .On}} class="on" aria-current="true"{{end}}>{{.Label}}</a>{{end}}
+  </div>
+</div>
+
 <div class="cards">
   {{if .Alerts}}
   <a href="/logs?q=log:alerts" class="card stat linkcard" title="{{.AlertLatest}}">
     <div class="stat-label">Agent</div>
     <div class="stat-value"><span class="trend-down">{{.Alerts}} alert{{if ne .Alerts 1}}s{{end}}</span></div>
+    {{template "ov-model" .}}
   </a>
   {{else if .ModelTrouble}}
   <a href="/logs?q=log:model" class="card stat linkcard">
     <div class="stat-label">Agent</div>
     <div class="stat-value small"><span class="trend-down">Can't reach its model</span> <span class="dim">· failed {{.ModelTrouble}}</span></div>
+    {{template "ov-model" .}}
   </a>
   {{else}}
-  <div class="card stat">
+  <a href="/models" class="card stat linkcard">
     <div class="stat-label">Agent</div>
     <div class="stat-value"><span class="trend-up">●</span> healthy</div>
+    {{template "ov-model" .}}
+  </a>
+  {{end}}
+  {{if and .HasUsage (not .LoadErr)}}
+  {{template "ov-tile" .Tokens}}
+  {{if .HasRates}}{{template "ov-tile" .Cost}}{{else}}
+  <div class="card stat">
+    <div class="stat-label">{{.Cost.Label}}</div>
+    <div class="stat-value small"><span class="dim">No rates set</span></div>
+    <div class="dim ov-sub">Say what a million tokens cost to see an estimate. <a href="/agents#limits">Where to set it</a></div>
   </div>
   {{end}}
-  <a href="/safety" class="card stat linkcard">
-    <div class="stat-label">Waiting for your OK</div>
-    <div class="stat-value">{{if .Waiting}}<span class="needs">{{.Waiting}}</span>{{else}}<span class="dim">nothing</span>{{end}}</div>
-  </a>
-  {{if .ActiveModel}}
-  <a href="/models" class="card stat linkcard">
-    <div class="stat-label">Model</div>
-    <div class="stat-value small">{{.ActiveModel}}{{if .ModelDegraded}} <span class="risk">offline</span>{{end}}</div>
-  </a>
+  {{template "ov-tile" .Turns}}
   {{end}}
-  {{if .HasQuality}}
-  <a href="/eval" class="card stat linkcard">
-    <div class="stat-label">Quality</div>
-    <div class="stat-value">{{if .QualityUnscored}}<span class="risk">Not scored</span>{{else}}{{printf "%.0f" .QualityScore}}<span class="dim"> / 100</span>
-      {{if eq .QualityTrend "up"}}<span class="trend-up">↑</span>{{else if eq .QualityTrend "down"}}<span class="trend-down">↓</span>{{else}}<span class="dim">→</span>{{end}}{{end}}
-    </div>
-  </a>
-  {{end}}
-  {{if .HasSkills}}
-  <a href="/skills" class="card stat linkcard">
-    <div class="stat-label">Skills learned</div>
-    <div class="stat-value">{{.SkillsLive}}{{if .SkillsWaiting}} <span class="trend-up">+{{.SkillsWaiting}} waiting</span>{{end}}</div>
-  </a>
-  {{end}}
-  <a href="/tools" class="card stat linkcard">
-    <div class="stat-label">Tools enabled</div>
-    <div class="stat-value">{{.ToolsEnabled}} <span class="dim">/ {{.ToolsTotal}}</span></div>
-  </a>
-  {{if .HasMemory}}
-  <a href="/memory" class="card stat linkcard">
-    <div class="stat-label">Working memory</div>
-    <div class="stat-value">{{.WorkingCount}}</div>
-  </a>
-  {{end}}
-  <a href="/safety" class="card stat linkcard">
-    <div class="stat-label">What it may do</div>
-    <div class="stat-value">{{if .ActTools}}Change things <span class="dim">· {{.ActTools}} tool{{if ne .ActTools 1}}s{{end}}</span>{{else}}Look only{{end}}</div>
-  </a>
 </div>
 
-{{if .SkillsWaiting}}
-<div class="banner info">{{.SkillsWaiting}} new skill{{if ne .SkillsWaiting 1}}s{{end}} your agent learned {{if eq .SkillsWaiting 1}}is{{else}}are{{end}} waiting for your OK. <a href="/skills">Review</a></div>
-{{end}}
-
+{{with .LoadErr}}<div class="banner err" role="alert">{{.}}</div>{{end}}
+{{if and .HasUsage (not .LoadErr)}}
 <div class="card">
-  <div class="card-head">Connected services</div>
-  {{if .Plugins}}<div class="chips">{{range .Plugins}}<a class="chip" href="{{.Href}}">{{visibleText .Name}}</a>{{end}}</div>
-  {{else}}<div class="empty">No services connected yet. <a href="/integrations">Connect one</a></div>{{end}}
+  <div class="card-head">{{.Chart.Title}}</div>
+  {{if .Chart.Empty}}{{template "ui-empty" "No tasks in this range yet."}}{{else}}
+  <div class="ov-legend">
+    <span class="ov-key"><i></i>Input tokens</span><span class="ov-key"><i class="out"></i>Output tokens</span>
+    <span class="dim ov-note">{{.Chart.Note}}{{if .HasRates}} Cost uses your rates. <a href="/agents#limits">See them</a>{{end}}</span>
+  </div>
+  <div class="ov-chart">
+    <div class="ov-y" aria-hidden="true">{{range .Chart.Ticks}}<span style="top:{{.Top}}px">{{.Label}}</span>{{end}}</div>
+    <div class="ov-main">
+      <div class="ov-plot">{{range .Chart.Ticks}}<i style="top:{{.Top}}px"></i>{{end}}
+        <div class="ov-cols">{{range .Chart.Cols}}<div class="ov-col" title="{{.Tip}}">{{if .Label}}<span class="{{.Side}}">{{.Label}}</span>{{end}}{{if .Out}}<b class="out" style="height:{{.Out}}px"></b>{{end}}{{if .In}}<b style="height:{{.In}}px"></b>{{end}}</div>{{end}}</div>
+      </div>
+      <div class="ov-x" aria-hidden="true">{{range .Chart.Cols}}<span>{{.X}}</span>{{end}}</div>
+    </div>
+  </div>
+  <details class="advanced ov-table"><summary>Show the numbers</summary>
+    <div class="table-wrap"><table>
+      <thead><tr><th>When</th><th>Tasks</th><th>Input tokens</th><th>Output tokens</th>{{if .HasRates}}<th>Estimated cost</th>{{end}}</tr></thead>
+      <tbody>{{range .Chart.Cols}}{{if not .Future}}<tr><td>{{.Name}}</td><td>{{.Turns}}</td><td>{{.InText}}</td><td>{{.OutText}}</td>{{if $.HasRates}}<td>{{.Cost}}</td>{{end}}</tr>{{end}}{{end}}</tbody>
+    </table></div>
+  </details>
+  {{end}}
 </div>
 {{end}}
+
+<div class="ov-row">
+  {{if and .HasUsage (not .LoadErr)}}
+  <div class="card ov-feed">
+    <div class="card-head">{{.FeedHead}}</div>
+    {{range .Feed}}<a class="ov-ev" href="{{.Href}}"><span class="ov-when">{{.When}}</span><span class="ov-tag"><span class="pill{{if eq .Tone "err"}} err{{else if eq .Tone "warn"}} run{{end}}">{{.Tag}}</span></span><span class="ov-what">{{.Text}}</span><span class="ov-meta dim">{{.Meta}}</span></a>
+    {{else}}{{template "ui-empty" "Nothing yet."}}{{end}}
+    <a class="linkbtn" href="/logs">Open Logs</a>
+  </div>
+  {{end}}
+  <div class="ov-side">
+    {{if and .HasUsage (not .LoadErr) (or .In .Out)}}
+    <div class="card">
+      <div class="card-head">Tokens in and out</div>
+      <div class="ov-split" role="img" aria-label="{{.InText}} input tokens and {{.OutText}} output tokens"><span style="flex-grow:{{.In}}"></span><span class="out" style="flex-grow:{{.Out}}"></span></div>
+      <div class="ov-legend"><span class="ov-key"><i></i>{{.InText}} in</span><span class="ov-key"><i class="out"></i>{{.OutText}} out</span></div>
+    </div>
+    {{end}}
+    {{with .Fleet}}
+    <a href="/fleet" class="card linkcard">
+      <div class="card-head">Fleet</div>
+      <div class="ov-need">{{range .Dots}}<span class="ov-dot {{if .}}ok{{else}}off{{end}}" aria-hidden="true"></span>{{end}}<span>{{.Online}} of {{len .Dots}} machine{{if ne (len .Dots) 1}}s{{end}} online</span></div>
+      {{with .Off}}<div class="dim ov-sub">Offline: {{visibleText .}}</div>{{end}}
+    </a>
+    {{end}}
+    <a href="/safety" class="card stat linkcard">
+      <div class="stat-label">What it may do</div>
+      <div class="stat-value small">{{if .ActTools}}Change things <span class="dim">· {{.ActTools}} tool{{if ne .ActTools 1}}s{{end}}</span>{{else}}Look only{{end}}</div>
+    </a>
+    {{if .HasQuality}}
+    <a href="/eval" class="card stat linkcard">
+      <div class="stat-label">Quality</div>
+      <div class="stat-value">{{if .QualityUnscored}}<span class="risk">Not scored</span>{{else}}{{printf "%.0f" .QualityScore}}<span class="dim"> / 100</span>
+        {{if eq .QualityTrend "up"}}<span class="trend-up">↑</span>{{else if eq .QualityTrend "down"}}<span class="trend-down">↓</span>{{else}}<span class="dim">→</span>{{end}}{{end}}
+      </div>
+    </a>
+    {{end}}
+  </div>
+</div>
+{{end}}
+
+{{define "ov-model"}}{{with .ActiveModel}}<div class="dim ov-sub">{{.}}{{if $.ModelOffline}} <span class="risk">offline</span>{{end}}</div>{{end}}{{end}}
+
+{{/* ov-tile is one figure of the range: its number, the other range's beside
+     it in words, and the last seven days as small bars, today's the solid one. */}}
+{{define "ov-tile"}}<div class="card stat">
+  <div class="stat-label">{{.Label}}</div>
+  <div class="ov-tile"><div><div class="stat-value">{{.Value}}</div><div class="dim ov-sub">{{.Sub}}</div></div>
+    {{if .Spark}}<div class="ov-spark" aria-hidden="true" title="The last 7 days">{{range .Spark}}<span{{if .Today}} class="on"{{end}} style="height:{{.H}}px"></span>{{end}}</div>{{end}}
+  </div>
+</div>{{end}}
