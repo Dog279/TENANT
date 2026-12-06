@@ -222,9 +222,30 @@ func TestServeStopsThroughItsHelpersWindow(t *testing.T) {
 	}
 }
 
+// bornSince reports whether the process was created at t or later. A process
+// that can't be asked (a system process, or one that has gone) was not.
+func bornSince(pid uint32, t time.Time) bool {
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return false
+	}
+	defer windows.CloseHandle(h)
+	var created, exited, kernel, user windows.Filetime
+	if windows.GetProcessTimes(h, &created, &exited, &kernel, &user) != nil {
+		return false
+	}
+	return !time.Unix(0, created.Nanoseconds()).Before(t)
+}
+
 // processTree is root and every process started by it or by one it started,
-// console hosts among them, as the system lists them now.
-func processTree(t *testing.T, root uint32) map[uint32]string {
+// console hosts among them, as the system lists them now. since is a moment
+// before root was started: Windows keeps a process's parent as a number, which
+// outlives the parent and is handed to a new process, so a process is one of
+// root's only if it was also created after that moment. Without it, a serve
+// that was given the number of a process long gone, the one that started the
+// session's own system processes, appears to have started the whole desktop,
+// the terminal the tests run in included.
+func processTree(t *testing.T, root uint32, since time.Time) map[uint32]string {
 	t.Helper()
 	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
@@ -240,7 +261,10 @@ func processTree(t *testing.T, root uint32) map[uint32]string {
 	for grew := true; grew; {
 		grew = false
 		for pid, p := range parent {
-			if _, in := tree[p]; in && tree[pid] == "" && pid != p {
+			if _, in := tree[p]; !in || pid == p {
+				continue
+			}
+			if _, seen := tree[pid]; !seen && bornSince(pid, since) {
 				tree[pid], grew = name[pid], true
 			}
 		}
@@ -290,6 +314,9 @@ func TestAServeWithNoConsoleShowsNoWindow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A moment before serve exists, with room for the clocks' steps: what it
+	// starts is created after this (processTree).
+	before := time.Now().Add(-time.Second)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -306,7 +333,7 @@ func TestAServeWithNoConsoleShowsNoWindow(t *testing.T) {
 	go func() {
 		defer close(watching)
 		for {
-			tree := processTree(t, serve)
+			tree := processTree(t, serve, before)
 			mu.Lock()
 			for _, w := range visibleWindows(tree) {
 				shown[w] = true
@@ -342,7 +369,7 @@ func TestAServeWithNoConsoleShowsNoWindow(t *testing.T) {
 	if !<-up {
 		t.Fatalf("serve did not come up:\n%s", errb.String())
 	}
-	if hosts := processTree(t, serve); hosts[serve] == "" {
+	if hosts := processTree(t, serve, before); hosts[serve] == "" {
 		t.Fatal("serve is not in the process list")
 	}
 	hwnd := findWindow(t, u.data)
