@@ -473,6 +473,38 @@ func TestTheConsoleHostsHandleIsNoWayIn(t *testing.T) {
 	}
 }
 
+// born is when the process was created. A process that can't be asked (a
+// system process, or one that has gone) has no answer.
+func born(pid uint32) (time.Time, bool) {
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return time.Time{}, false
+	}
+	defer windows.CloseHandle(h)
+	var created, exited, kernel, user windows.Filetime
+	if windows.GetProcessTimes(h, &created, &exited, &kernel, &user) != nil {
+		return time.Time{}, false
+	}
+	return time.Unix(0, created.Nanoseconds()), true
+}
+
+// startedBy reports whether child, whose parent the system lists as parent,
+// can be one that parent started. Windows keeps a process's parent as a
+// number, which outlives the parent and is handed to a new process: a
+// process that was given the number of one long gone would otherwise seem to
+// have started that one's children. So child was also created no earlier
+// than parent. On a CI run a victim seemed to have started the runner's own
+// terminal that way, and its window was held against it (2026-12-05). A
+// parent that can't be asked is taken at the system's word.
+func startedBy(child, parent uint32) bool {
+	from, ok := born(parent)
+	if !ok {
+		return true
+	}
+	at, ok := born(child)
+	return ok && !at.Before(from)
+}
+
 // processTree is root and every process started by it or by one it started,
 // console hosts among them, as the system lists them now.
 func processTree(root uint32) map[uint32]string {
@@ -490,7 +522,10 @@ func processTree(root uint32) map[uint32]string {
 	for grew := true; grew; {
 		grew = false
 		for pid, p := range parent {
-			if _, in := tree[p]; in && tree[pid] == "" && pid != p {
+			if _, in := tree[p]; !in || pid == p {
+				continue
+			}
+			if _, seen := tree[pid]; !seen && startedBy(pid, p) {
 				tree[pid], grew = name[pid], true
 			}
 		}
@@ -720,7 +755,7 @@ func consoleHostsOf(pid uint32) []uint32 {
 	pe := windows.ProcessEntry32{Size: uint32(unsafe.Sizeof(windows.ProcessEntry32{}))}
 	for err := windows.Process32First(snap, &pe); err == nil; err = windows.Process32Next(snap, &pe) {
 		name := strings.ToLower(windows.UTF16ToString(pe.ExeFile[:]))
-		if pe.ParentProcessID == pid && (name == "conhost.exe" || name == "openconsole.exe") {
+		if pe.ParentProcessID == pid && (name == "conhost.exe" || name == "openconsole.exe") && startedBy(pe.ProcessID, pid) {
 			out = append(out, pe.ProcessID)
 		}
 	}
