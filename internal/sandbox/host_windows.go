@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"errors"
 	"os/exec"
 	"syscall"
 
@@ -32,3 +33,30 @@ func procAttr(flags uint32) *syscall.SysProcAttr {
 // detach has no controlling terminal to escape on Windows; what it keeps a
 // command from is a console window of its own (procAttr).
 func detach(c *exec.Cmd) { c.SysProcAttr = procAttr(0) }
+
+// startHost starts c, already set up, as a long-lived host process inside a
+// Job Object of its own with kill-on-close and no other limit (TEN-575). The
+// child starts suspended and joins the job before it runs any code, so it
+// cannot start anything outside it. Close terminates the job, and so does the
+// kernel when Tenant exits however it exits, since Tenant holds the only
+// handle: everything the command started ends with it.
+func startHost(c *exec.Cmd, pol Policy) (*Process, error) {
+	job, err := newLimitedJob(Limits{})
+	if err != nil {
+		return nil, err
+	}
+	c.SysProcAttr = procAttr(windows.CREATE_SUSPENDED)
+	p, err := startProcess(c, pol.Stderr, func(pid int) error { return assignAndResume(job, pid) },
+		func() { windows.CloseHandle(job) })
+	if err != nil {
+		return nil, err
+	}
+	p.kill = func() error { return windows.TerminateJobObject(job, 1) }
+	return p, nil
+}
+
+// deathWatch has no Windows form: a Job Object ends a host job with Tenant, and
+// a container job's supervisor ends its container.
+func deathWatch(string, []string, []string) (func(), error) {
+	return nil, errors.New("sandbox: no death watcher on Windows")
+}

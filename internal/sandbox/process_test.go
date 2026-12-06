@@ -34,6 +34,8 @@ func TestMain(m *testing.M) {
 	case "env":
 		fmt.Println(os.Getenv("FOO_318") + "|" + os.Getenv("SECRET_318"))
 		os.Exit(0)
+	case "tenant-hostjob", "tenant-containerjob": // stands in for Tenant: starts a job, reports it, waits to be killed
+		os.Exit(jobHelperMain(os.Getenv("TENANT_SANDBOX_HELPER")))
 	case "alloc": // grab and touch 1 GiB
 		b := make([]byte, 1<<30)
 		for i := 0; i < len(b); i += 4096 {

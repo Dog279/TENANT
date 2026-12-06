@@ -102,6 +102,7 @@ dashboard: also serving the local network at https://192.168.1.5:9771 (listening
   A browser warns about this certificate the first time: …
   Windows asks once whether Tenant may accept connections: choose Allow access. …
   sign in: the auth token is in …/dashboard-auth-token
+  This computer connected to it just now, at 127.0.0.1:9771. If a browser on another computer waits and then gives up, …
 ```
 
 - **While Tenant is already running.** A running Tenant looks at `dashboard.lan` in config.json
@@ -117,6 +118,17 @@ dashboard: also serving the local network at https://192.168.1.5:9771 (listening
   app through firewall. On Linux a firewall that is on has to allow the port. A Tenant installed
   as a Windows service with `--system` runs where no desktop can show that question: allow the
   app in that list by hand.
+- **Another computer waits and then gives up.** That is a firewall, not Tenant. The command and
+  `tenant dashboard status` both connect to the listener from this computer and say so ("This
+  computer connected to it just now"): a listener that answers that is listening. Let the port
+  in, with the command the firewall line gives:
+  - Windows, from an elevated PowerShell: `New-NetFirewallRule -DisplayName "Tenant dashboard"
+    -Direction Inbound -Action Allow -Protocol TCP -LocalPort 9771`
+  - Linux: `sudo ufw allow 9771/tcp`, or `sudo firewall-cmd --permanent --add-port=9771/tcp` and
+    then `sudo firewall-cmd --reload`
+- **What `netstat`, `ss` or `lsof` show.** The default address, `0.0.0.0:9771`, is one socket for
+  IPv4 and IPv6 together. Those tools may list it as IPv6 only (`[::]:9771`, `*:9771`); it takes
+  IPv4 connections all the same.
 
 - **The certificate.** Tenant makes it once and keeps it in the config dir
   (`dashboard-lan-cert.pem`, `dashboard-lan-key.pem`, owner-only), good for two years, then

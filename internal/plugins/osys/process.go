@@ -42,15 +42,71 @@ type Proc interface {
 // this surface's backend cannot, and os_exec runs the command the old way.
 type starter func(ctx context.Context, command string, log io.Writer) (Proc, error)
 
-// ErrNoBackground is a starter's answer on a confined surface.
-var ErrNoBackground = errors.New("background processes run on the host only; this surface runs commands in a sandbox")
+// ErrNoBackground is a starter's answer where it starts nothing: a foreground
+// command on a sandboxed surface, which keeps the runner (its refusals,
+// approvals and timeout), or a backend that cannot start a process.
+var ErrNoBackground = errors.New("this surface cannot run a background process")
+
+// bgKey marks a context as an explicit background start (os_exec background:
+// true), which a sandboxed surface runs as a job; its foreground commands keep
+// the runner.
+type bgKey struct{}
+
+// AsBackground marks ctx as an explicit background start.
+func AsBackground(ctx context.Context) context.Context { return context.WithValue(ctx, bgKey{}, true) }
+
+// IsBackground reports whether ctx is an explicit background start.
+func IsBackground(ctx context.Context) bool { v, _ := ctx.Value(bgKey{}).(bool); return v }
 
 const (
 	procExpiry = time.Hour        // a finished process is forgotten this long after it exited
 	procGrace  = 2 * time.Second  // kill: stdin closes, then SIGKILL after this
 	waitMax    = 10 * time.Minute // the most os_process wait may block
 	logTail    = 200              // os_process log with no offset: the last lines
+
+	// maxJobs is the most background processes that may run at once, and
+	// maxLogBytes the most of one's output its log keeps (TEN-575): a job
+	// that prints for ever must not fill the disk.
+	maxJobs     = 8
+	maxLogBytes = 64 << 20
 )
+
+// cappedLog is a job's log file, written by its stdout pump and its stderr at
+// once: the first maxLogBytes are kept, the rest counted and said at the end.
+type cappedLog struct {
+	mu      sync.Mutex
+	f       *os.File
+	written int64
+	dropped int64
+}
+
+func (c *cappedLog) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	keep := int64(len(p))
+	if room := int64(maxLogBytes) - c.written; keep > room {
+		keep = max(room, 0)
+	}
+	if keep > 0 {
+		n, err := c.f.Write(p[:keep])
+		c.written += int64(n)
+		if err != nil {
+			return n, err
+		}
+	}
+	c.dropped += int64(len(p)) - keep
+	return len(p), nil
+}
+
+// finish notes what was dropped, and closes the file.
+func (c *cappedLog) finish() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.dropped > 0 {
+		fmt.Fprintf(c.f, "\n[the log keeps the first %d MB; %d more bytes of output were not kept]\n", maxLogBytes>>20, c.dropped)
+	}
+	c.f.Close()
+}
 
 type proc struct {
 	ID, Command, Log string
@@ -86,7 +142,8 @@ func (s *Service) launch(ctx context.Context, command string) (*proc, error) {
 	if err != nil {
 		return nil, err
 	}
-	p, err := s.start(context.WithoutCancel(ctx), command, f)
+	lw := &cappedLog{f: f}
+	p, err := s.start(context.WithoutCancel(ctx), command, lw)
 	if err != nil {
 		f.Close()
 		os.Remove(logPath)
@@ -97,9 +154,9 @@ func (s *Service) launch(ctx context.Context, command string) (*proc, error) {
 	s.procs[id] = pr
 	s.mu.Unlock()
 	go func() {
-		_, _ = io.Copy(f, p.Stdout())
+		_, _ = io.Copy(lw, p.Stdout())
 		err := p.Wait()
-		f.Close()
+		lw.finish()
 		pr.mu.Lock()
 		pr.exited = time.Now()
 		pr.status = ""
@@ -122,7 +179,10 @@ func (s *Service) forget(pr *proc) {
 
 // Background starts command and returns at once (os_exec background: true).
 func (s *Service) Background(ctx context.Context, command string) (string, error) {
-	pr, err := s.launch(ctx, command)
+	if n := s.runningCount(); n >= maxJobs {
+		return "", fmt.Errorf("%d background processes are running, the most there may be: os_process list shows them, os_process kill ends one", n)
+	}
+	pr, err := s.launch(AsBackground(ctx), command)
 	if err != nil {
 		return "", err
 	}
@@ -148,6 +208,13 @@ func (s *Service) execStarted(ctx context.Context, pr *proc, timeout time.Durati
 		s.forget(pr)
 		return out, ctx.Err()
 	case <-time.After(timeout):
+		if n := s.runningCount() - 1; n >= maxJobs {
+			_ = pr.p.Close(procGrace)
+			<-pr.pumped
+			out := s.tail(pr, maxOutputBytes)
+			s.forget(pr)
+			return out, fmt.Errorf("command timed out after %s and was ended: %d background processes already run, the most there may be", timeout, n)
+		}
 		return s.tail(pr, maxOutputBytes) + fmt.Sprintf("\n[still running after %s; moved to the background as %s — os_process log|wait|kill %s]", timeout, pr.ID, pr.ID), nil
 	}
 }
@@ -257,6 +324,23 @@ func (s *Service) ProcessLog(id string, offset, limit int) (string, error) {
 	return out, nil
 }
 
+// runningCount is how many processes are running now.
+func (s *Service) runningCount() int {
+	s.mu.Lock()
+	all := make([]*proc, 0, len(s.procs))
+	for _, pr := range s.procs {
+		all = append(all, pr)
+	}
+	s.mu.Unlock()
+	n := 0
+	for _, pr := range all {
+		if s.running(pr) {
+			n++
+		}
+	}
+	return n
+}
+
 func (s *Service) running(pr *proc) bool {
 	select {
 	case <-pr.pumped:
@@ -332,9 +416,10 @@ func orExit0(status string) string {
 	return status
 }
 
-// Close kills every running background process: they die with Tenant. The
-// plugin's cleanup calls it at shutdown.
+// Close kills every running background process and os_python runner: they
+// die with Tenant. The plugin's cleanup calls it at shutdown.
 func (s *Service) Close() {
+	s.closePythons()
 	s.mu.Lock()
 	all := make([]*proc, 0, len(s.procs))
 	for _, pr := range s.procs {

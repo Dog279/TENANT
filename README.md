@@ -72,7 +72,9 @@ a cosign signature, SBOMs and, on releases after 0.4.0-beta.1, a
 project-key signature (`checksums.txt.sig`) that `tenant update` checks with
 nothing installed. `TENANT_VERSION` pins a version and
 `TENANT_INSTALL_DIR` picks the directory. Or build from source with Go 1.27:
-`go build ./cmd/tenant`.
+`go generate ./internal/sandbox && go build ./cmd/tenant` (the first step builds the
+container job supervisor that the binary carries; without it, background commands in
+the container sandbox are refused).
 
 ## Quickstart
 

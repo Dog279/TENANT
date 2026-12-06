@@ -61,6 +61,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"tenant/internal/agent"
 	"tenant/internal/approval"
 	"tenant/internal/logs"
 	"tenant/internal/logs/capture"
@@ -454,7 +455,64 @@ func chooseBuiltinExec(restricted func() (sandbox.Backend, error)) (backend, why
 // its tool call (TEN-490); their logs live under <data>/proc.
 func osExecConfig(cfgDir, dataDir string, confirm confirmFunc) osys.Config {
 	return osys.Config{Runner: sandboxRunner(cfgDir, dataDir, confirm), Starter: sandboxStarter(cfgDir, dataDir),
-		ProcDir: filepath.Join(dataDir, "proc")}
+		ProcDir: filepath.Join(dataDir, "proc"),
+		Python:  profilePython(surfaceProfile(cfgDir, dataDir)), PythonKey: pythonRunnerKey}
+}
+
+// surfaceProfile resolves the exec profile of the surface in ctx.
+func surfaceProfile(cfgDir, dataDir string) func(ctx context.Context) (execProfile, string, error) {
+	return func(ctx context.Context) (execProfile, string, error) {
+		surface := execSurfaceFrom(ctx)
+		return resolveExecProfile(surface, cfgDir, dataDir, ""), surface, nil
+	}
+}
+
+// pythonRunnerKey is one os_python runner per surface and conversation: a
+// Discord conversation never shares variables with the terminal's.
+func pythonRunnerKey(ctx context.Context) string {
+	return execSurfaceFrom(ctx) + "\x00" + agent.Conversation(ctx)
+}
+
+// profilePython starts os_python's runner (TEN-584) under the surface's exec
+// profile, as a background job is started: in the container sandbox its
+// supervisor ends it with Tenant; on the host it ends with Tenant as any job
+// does. A backend that runs on the host side (host, Seatbelt, Job Object)
+// needs this machine's Python; Tenant installs none. Fleet children have no
+// os_python: their commands are os_exec in the machine's own shell.
+func profilePython(resolve func(ctx context.Context) (execProfile, string, error)) func(ctx context.Context, stderr io.Writer) (osys.Proc, error) {
+	return func(ctx context.Context, stderr io.Writer) (osys.Proc, error) {
+		p, surface, err := resolve(ctx)
+		if err != nil {
+			return nil, err
+		}
+		be, err := profileBackend(ctx, p, surface)
+		if err != nil {
+			return nil, fmt.Errorf("the %s surface's sandbox (%s) is unavailable, so the Python runner was not started: %w", surface, p.Backend, err)
+		}
+		pol := p.Policy
+		pol.Stderr = stderr
+		py := "python3" // the sandbox image's
+		if be.Name() != "container" {
+			if py, err = hostPython(); err != nil {
+				return nil, err
+			}
+			if be.Isolation() == sandbox.IsolationNone && pol.WorkDir == "" {
+				pol.WorkDir, _ = os.UserHomeDir()
+			}
+		}
+		argv := []string{py, "-u", "-I", "-c", osys.PythonDriver}
+		return startExec(ctx, be, sandbox.Command{Shell: "python3 (the os_python runner)", Args: argv, Surface: surface}, pol)
+	}
+}
+
+// hostPython is this machine's Python, or why there is none.
+func hostPython() (string, error) {
+	for _, name := range []string{"python3", "python"} {
+		if p, err := exec.LookPath(name); err == nil {
+			return p, nil
+		}
+	}
+	return "", errors.New("os_python needs Python, and this machine has none on its PATH. Tenant installs nothing: install Python here, or run this surface's commands in the container sandbox, whose image has it")
 }
 
 // sandboxStarter is os_exec's background seam (TEN-490): a command the
@@ -478,13 +536,26 @@ func profileStarter(resolve func(ctx context.Context) (execProfile, string, erro
 			return nil, err
 		}
 		be, err := profileBackend(ctx, p, surface)
-		if err != nil || be.Isolation() != sandbox.IsolationNone {
+		if err != nil {
+			return nil, osys.ErrNoBackground
+		}
+		confined := be.Isolation() != sandbox.IsolationNone
+		if confined && !osys.IsBackground(ctx) {
+			// A sandboxed foreground command keeps the runner: its refusals,
+			// approvals, attribution and timeout (TEN-575).
 			return nil, osys.ErrNoBackground
 		}
 		pol := p.Policy
 		pol.Stderr = log
-		if pol.WorkDir = osys.WorkDir(ctx); pol.WorkDir == "" {
-			pol.WorkDir, _ = os.UserHomeDir()
+		switch {
+		case !confined:
+			if pol.WorkDir = osys.WorkDir(ctx); pol.WorkDir == "" {
+				pol.WorkDir, _ = os.UserHomeDir()
+			}
+		case osys.WorkDir(ctx) != "":
+			// As the runner: a confining backend's work dir is a writable
+			// root, so a model-chosen folder is refused, not opened.
+			return nil, fmt.Errorf("workdir is only used when commands run on the host; the %s surface runs them in the %s sandbox, so cd inside the command instead", surface, be.Name())
 		}
 		return startExec(ctx, be, sandbox.Command{Shell: command, Surface: surface}, pol)
 	}
@@ -497,7 +568,7 @@ func startExec(ctx context.Context, be sandbox.Backend, cmd sandbox.Command, pol
 	ctx, act := event.Start(ctx, sandbox.Run, "surface", cmd.Surface, "backend", be.Name(),
 		"command", clipLog(commandText(cmd)), "background", true)
 	pol.Env.Add = capture.New(ctx, "sandbox").Env()
-	p, err := sandbox.Start(ctx, be, sandbox.ShellArgv(cmd.Shell), pol)
+	p, err := sandbox.StartJob(ctx, be, cmd, pol)
 	if err != nil {
 		act.End(&err)
 		auditExec(ctx, be.Name(), cmd, pol.Enforce, sandbox.Result{}, err)
@@ -533,6 +604,9 @@ type loggedProc struct {
 func (p *loggedProc) Wait() error {
 	err := p.Process.Wait()
 	p.once.Do(func() { p.log(err) })
+	if why := sandbox.JobEndedWhy(err); why != "" {
+		return fmt.Errorf("%w: %s", err, why)
+	}
 	return err
 }
 

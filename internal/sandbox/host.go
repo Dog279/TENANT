@@ -42,14 +42,17 @@ func (hostBackend) Probe(context.Context) Capabilities {
 
 // Start runs argv on the host, unconfined, in the policy's work dir with its
 // environment allowlist. It applies no resource caps.
+// The ctx given ends the process when it is cancelled.
 func (hostBackend) Start(ctx context.Context, argv []string, pol Policy) (*Process, error) {
 	c := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	if pol.WorkDir != "" {
 		c.Dir = pol.WorkDir
 	}
 	c.Env = pol.Env.materialize(os.Environ())
-	detach(c) // its own session, as Run's commands get: no /dev/tty for sudo to grab (TEN-489)
-	return startProcess(c, pol.Stderr, nil, nil)
+	// Its own session (Unix) or Job Object (Windows): no /dev/tty for sudo to
+	// grab (TEN-489), and Close, a clean shutdown or a Tenant that dies ends
+	// everything it started (TEN-575).
+	return startHost(c, pol)
 }
 
 func (hostBackend) Run(ctx context.Context, cmd Command, pol Policy) (Result, error) {

@@ -142,7 +142,20 @@ func dashboardSaid(ctx context.Context, cfgDir string, lc *launchConfig, out io.
 	}
 	fmt.Fprintln(out, lanSaid(bound, "SHA-256 fingerprint "+certFingerprint(cert)))
 	fmt.Fprintln(out, "  sign in: "+dashboardTokenHint(cfgDir, lc))
+	if running {
+		fmt.Fprintln(out, "  "+lanReachedHere(bound))
+	}
 	return nil
+}
+
+// lanReachedHere says that this computer just connected to the listener, and
+// what it means when another one cannot. The check dials the address the
+// line names, so a listener that answers it is listening: a browser on
+// another computer that waits and then gives up was stopped by a firewall,
+// on this computer or between the two.
+func lanReachedHere(bound string) string {
+	return "This computer connected to it just now, at " + hereAddr(bound) + ". If a browser on another computer waits and then gives up, " +
+		"Tenant is listening and a firewall is dropping the connection: see the line about the firewall above."
 }
 
 // dashboardStatus says where the dashboard is served and how to sign in. It
@@ -174,7 +187,10 @@ func dashboardStatus(ctx context.Context, c *commonFlags, out io.Writer) error {
 		if cerr == nil {
 			fmt.Fprintln(out, "  certificate: SHA-256 fingerprint "+certFingerprint(cert))
 		}
-		fmt.Fprintln(out, "  "+lanFirewallNote(runtime.GOOS))
+		fmt.Fprintln(out, "  "+lanFirewallNote(runtime.GOOS, bound))
+		if state == "answering" {
+			fmt.Fprintln(out, "  "+lanReachedHere(bound))
+		}
 	}
 	fmt.Fprintln(out, "sign in: "+dashboardTokenHint(c.cfgDir, lc))
 	return nil

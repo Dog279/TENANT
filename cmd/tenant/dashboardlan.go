@@ -299,21 +299,32 @@ func lanSaid(bound, about string) string {
 		"  certificate: " + about + "\n" +
 		"  A browser warns about this certificate the first time: compare the fingerprint it shows with this one before you go on. " +
 		"Sign in with the same key as on this computer. Only this computer and private network addresses may connect.\n" +
-		"  " + lanFirewallNote(runtime.GOOS)
+		"  " + lanFirewallNote(runtime.GOOS, bound)
 }
 
 // lanFirewallNote is what the operating system does the first time a program
-// listens to the network. Tenant adds no firewall rule of its own: the
-// system's own question is the one people know, and its answer is theirs.
-func lanFirewallNote(goos string) string {
+// listens to the network, and what to do where it does nothing, for the
+// listener at bound. Tenant adds no firewall rule of its own: the system's
+// own question is the one people know, and its answer is theirs. A Tenant
+// that runs as a service is asked nothing, and a firewall that drops the
+// connection looks, from the other computer, like a page that never loads:
+// so the note names the one command that lets the port in.
+func lanFirewallNote(goos, bound string) string {
+	_, port, err := net.SplitHostPort(bound)
+	if err != nil {
+		_, port, _ = net.SplitHostPort(defaultDashboardLANAddr)
+	}
 	switch goos {
 	case "windows":
 		return "Windows asks once whether Tenant may accept connections: choose Allow access. " +
-			"If that was refused before, allow tenant.exe under Windows Security > Firewall & network protection > Allow an app through firewall."
+			"Where it does not ask (a service is asked nothing) or was refused before, let the port in from an elevated PowerShell: " +
+			`New-NetFirewallRule -DisplayName "Tenant dashboard" -Direction Inbound -Action Allow -Protocol TCP -LocalPort ` + port
 	case "darwin":
-		return "If the macOS firewall is on, it asks once whether tenant may accept incoming connections: choose Allow."
+		return "If the macOS firewall is on, it asks once whether tenant may accept incoming connections: choose Allow. " +
+			"If that was refused before, allow tenant under System Settings > Network > Firewall > Options."
 	}
-	return "If this computer runs a firewall, it has to allow this port from the local network."
+	return "If this computer runs a firewall, it has to let this port in from the local network: " +
+		"sudo ufw allow " + port + "/tcp, or sudo firewall-cmd --permanent --add-port=" + port + "/tcp and then sudo firewall-cmd --reload."
 }
 
 // startLANLocked brings the LAN listener up beside a running dashboard.

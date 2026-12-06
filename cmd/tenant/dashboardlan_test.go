@@ -317,3 +317,24 @@ func TestDashboardLANOwnCertificateAndAllow(t *testing.T) {
 		t.Fatal("Tenant made a certificate beside the operator's own")
 	}
 }
+
+// The firewall line names the port and, where the system may ask nobody,
+// the command that lets it in.
+func TestLANFirewallNoteNamesThePort(t *testing.T) {
+	for goos, want := range map[string]string{
+		"windows": `New-NetFirewallRule -DisplayName "Tenant dashboard" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 9800`,
+		"linux":   "sudo ufw allow 9800/tcp, or sudo firewall-cmd --permanent --add-port=9800/tcp and then sudo firewall-cmd --reload.",
+		"darwin":  "System Settings > Network > Firewall > Options",
+	} {
+		if got := lanFirewallNote(goos, "0.0.0.0:9800"); !strings.Contains(got, want) {
+			t.Errorf("%s: the note lacks %q:\n%s", goos, want, got)
+		}
+	}
+	if got := lanFirewallNote("windows", "0.0.0.0:9800"); !strings.Contains(got, "a service is asked nothing") {
+		t.Errorf("the Windows note does not say a service is asked nothing:\n%s", got)
+	}
+	// An address it cannot read still names a port: the default one.
+	if got := lanFirewallNote("linux", "nonsense"); !strings.Contains(got, "sudo ufw allow 9771/tcp") {
+		t.Errorf("a note for an address with no port:\n%s", got)
+	}
+}

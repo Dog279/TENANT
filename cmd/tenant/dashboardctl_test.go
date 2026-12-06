@@ -84,7 +84,9 @@ func TestTenantDashboardServeLANReachesARunningTenant(t *testing.T) {
 	if err != nil {
 		t.Fatalf("serve lan: %v\n%s", err, out)
 	}
-	for _, want := range []string{"https://" + lanAddr, "SHA-256 fingerprint", lanFirewallNote(runtime.GOOS), "sign in: the auth token is in " + dashboardAuthTokenPath(l.c.cfgDir)} {
+	for _, want := range []string{"https://" + lanAddr, "SHA-256 fingerprint", lanFirewallNote(runtime.GOOS, lanAddr), "sign in: the auth token is in " + dashboardAuthTokenPath(l.c.cfgDir),
+		// It answered this computer: what stops another one is a firewall.
+		"This computer connected to it just now, at " + lanAddr + ".", "a firewall is dropping the connection"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("serve lan did not say %q:\n%s", want, out)
 		}
@@ -98,7 +100,7 @@ func TestTenantDashboardServeLANReachesARunningTenant(t *testing.T) {
 	if lc, _ := loadLaunchConfig(l.c.cfgDir); !lc.Dashboard.LAN.Enabled {
 		t.Error("config.json does not have the choice")
 	}
-	if out, _ := l.dash("status"); !strings.Contains(out, "https://"+lanAddr) || !strings.Contains(out, ", answering") {
+	if out, _ := l.dash("status"); !strings.Contains(out, "https://"+lanAddr) || !strings.Contains(out, ", answering") || !strings.Contains(out, "This computer connected to it just now") {
 		t.Errorf("status while served:\n%s", out)
 	}
 

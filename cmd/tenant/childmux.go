@@ -263,7 +263,11 @@ type childOS struct {
 	policy func() osys.Policy
 }
 
-func (o childOS) Tools() []model.ToolSpec { return osys.NewDispatcher(nil, osys.Policy{}).Tools() }
+// Tools leaves out os_python: a fleet machine is a light agent that runs
+// commands in its own shell, and Python is not something it may assume.
+func (o childOS) Tools() []model.ToolSpec {
+	return slices.DeleteFunc(osys.NewDispatcher(nil, osys.Policy{}).Tools(), func(t model.ToolSpec) bool { return t.Name == "os_python" })
+}
 
 func (o childOS) Dispatch(ctx context.Context, call model.ToolCall) (string, bool, error) {
 	var a struct {

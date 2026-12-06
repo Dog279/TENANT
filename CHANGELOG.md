@@ -5,6 +5,48 @@ Releases page.
 
 ## Unreleased
 
+- **`os_python`: a Python that keeps its variables between calls (TEN-584).** One runner per
+  conversation, started where that surface's commands run: in the container sandbox it is a
+  supervised background job, so it ends with Tenant like any other. It returns what the code
+  printed, a last expression's value, or the traceback; a call past its timeout (default 60
+  seconds, at most 10 minutes) ends the runner and its variables, and `reset` starts a fresh
+  one. Running code is running a command: it is gated like `os_exec`, under its own approval
+  action (`os_python`, in the exec category), and nothing that auto-allows shell commands
+  lets it through. With no tool rule of its own it follows an `os_exec` rule, so a rule
+  written for commands is not stepped around by running Python; a command rule
+  (`os_exec(<glob>)`) never judges it. On the host it needs the machine's own Python; Tenant installs none.
+  Fleet machines do not offer it: they run commands with `os_exec` in their own shell.
+
+- **Background commands end whole, end with Tenant, and run in the sandbox (TEN-575).**
+  - Killing a background command (`os_process kill`), or Tenant shutting down, now ends
+    everything the command started. It used to end the first process only, so a dev server a
+    shell had started kept running.
+  - A Tenant that dies, however it dies, takes its background commands with it: on Linux and
+    macOS a small watcher kills the command's process group when Tenant's pipe to it closes; on
+    Windows each host command runs in a Job Object that the system ends with Tenant.
+  - A surface whose commands run in a sandbox can now run a background command
+    (`background: true`) inside it. Its foreground commands are unchanged. In the container
+    sandbox each background command gets a container of its own, whose first process is a
+    small supervisor: Tenant sends it a heartbeat every 30 seconds over the container's
+    input, and the container ends when that input closes or three heartbeats in a row are
+    missed, so it never outlives its Tenant, even one that never starts again. The command
+    cannot stop the supervisor, and only Tenant can make a valid heartbeat.
+  - At most 8 background commands run at once, and a background command's log keeps its
+    first 64 MB.
+  - The supervisor is a small Go program that every Tenant build carries (about 4 MB, for
+    Linux amd64 and arm64) and mounts read-only into the container: a Tenant update brings
+    its own, and the sandbox image is never rebuilt for it. Building from source now runs
+    `go generate ./internal/sandbox` first; a build without it refuses background commands
+    in the container sandbox and says so.
+
+- **Dashboard on the local network: the command says when a firewall is what stops another
+  computer.** A browser on another computer that waits and then gives up was almost always
+  stopped by a firewall on the computer running Tenant, and a Tenant that runs as a service or a
+  logon task is asked nothing by the system. `tenant dashboard serve lan` and `tenant dashboard
+  status` now say that this computer connected to the listener just now, and the firewall line
+  names the port and the command that lets it in: `New-NetFirewallRule` on Windows, `ufw` or
+  `firewall-cmd` on Linux. Tenant still adds no firewall rule itself.
+
 - **Windows: a fleet machine no longer refuses calls because its `child.json` was busy for an
   instant.** A machine reads `child.json` at every check. On Windows the file cannot be opened
   at the instant it is being replaced, or while a virus scanner has the version just written

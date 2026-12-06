@@ -41,3 +41,6 @@ Thumbs.db
 # Internal dev/planning docs — generated during dev, not framework documentation
 docs/dev/
 /TODOS.md
+
+# The container job supervisor, built by go generate ./internal/sandbox
+/internal/sandbox/supbin/supervisor-*

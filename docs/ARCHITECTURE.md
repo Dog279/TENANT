@@ -27,11 +27,11 @@ block for drift.
 <!-- docfacts:generated:start; date=2026-12-06; command=go run ./scripts/docfacts -write docs/ARCHITECTURE.md -->
 | Measure | Result |
 |---|---:|
-| Go packages | 110 |
-| Go files | 1,678 |
-| Test files | 859 |
-| Production Go LOC | 225,820 |
-| Test Go LOC | 198,978 |
+| Go packages | 111 |
+| Go files | 1,692 |
+| Test files | 867 |
+| Production Go LOC | 227,228 |
+| Test Go LOC | 200,151 |
 | Go modules | 1 |
 | Plugin capability packages | 16 |
 | Version | `0.0.1` |
@@ -105,7 +105,7 @@ self-improvement scheduler.
 **Design intent:** preserve a pure-Go, single-binary, local-first deployment
 option while allowing operators to opt into cloud inference.
 
-**Build:** `go build -o tenant ./cmd/tenant` (pure Go, no CGO, single binary)
+**Build:** `go generate ./internal/sandbox && go build -o tenant ./cmd/tenant` (pure Go, no CGO, single binary; the generate step builds the container job supervisor the binary embeds)
 **Test:** `go test ./...` (see current Windows verification status above;
 `-race` needs `CGO_ENABLED=1`)
 **Module:** `tenant` (local, no remote) — Go 1.27, toolchain go1.27.4
@@ -1749,6 +1749,7 @@ auto-tested (no TTY in CI) — honest.
 ## 8. Commands
 
 ```
+go generate ./internal/sandbox        # the container job supervisor the binary embeds
 go build -o tenant ./cmd/tenant       # single binary, pure Go
 go test ./...                          # current Windows status is documented above
 go vet ./...                           # clean

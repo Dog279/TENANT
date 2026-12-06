@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -98,7 +99,24 @@ func (seatbelt) Start(ctx context.Context, argv []string, pol Policy) (*Process,
 		}
 		os.RemoveAll(scratch)
 	}
-	return startProcess(c, pol.Stderr, func(p int) error { pid = p; return nil }, release)
+	var stopWatch func()
+	p, err := startProcess(c, pol.Stderr, func(p int) error {
+		pid = p
+		// A Tenant that dies takes the group with it (TEN-575), as with host.
+		var err error
+		stopWatch, err = deathWatch(`kill -s KILL -- "-$1"`, []string{strconv.Itoa(p)}, nil)
+		return err
+	}, func() {
+		if stopWatch != nil {
+			stopWatch()
+		}
+		release()
+	})
+	if err != nil {
+		return nil, err
+	}
+	p.kill = func() error { return killGroup(pid) }
+	return p, nil
 }
 
 func (seatbelt) Run(ctx context.Context, cmd Command, pol Policy) (Result, error) {

@@ -38,6 +38,16 @@ type containerSpec struct {
 	envNames []string
 	limits   Limits
 	command  string
+	// supervisor, when set, makes the container a supervised background job
+	// (container_job.go): the anchor, seconds per heartbeat and beats missed.
+	// The supervisor is process 1 in place of --init, and runs the command.
+	supervisor []string
+	// supervisorFile is the supervisor binary, mounted read-only at
+	// supervisorInContainer (supervisor_bin.go). Set with supervisor.
+	supervisorFile mount
+	// argv, with a supervisor only, is the job's own argv in place of
+	// `sh -c command`: a program run directly, such as the code runner.
+	argv []string
 	// hostExists answers whether a host path exists, for ENOENT attribution
 	// (attributeContainer); nil means "unknown", which never attributes.
 	hostExists func(string) bool
@@ -119,6 +129,17 @@ func buildRunArgv(s containerSpec) ([]string, error) {
 		}
 		a = append(a, "--mount", marg)
 	}
+	if s.supervisor != nil {
+		f := s.supervisorFile
+		if f.host == "" || f.ctr != supervisorInContainer || !f.ro {
+			return nil, fmt.Errorf("supervisor: its binary must be mounted read-only at %s", supervisorInContainer)
+		}
+		marg, err := mountArg(f)
+		if err != nil {
+			return nil, fmt.Errorf("supervisor mount: %w", err)
+		}
+		a = append(a, "--mount", marg)
+	}
 
 	// Identity and privilege: non-root, no capabilities, no new privileges. These
 	// are load-bearing together — the probe showed cap-drop without NNP still
@@ -151,7 +172,11 @@ func buildRunArgv(s containerSpec) ([]string, error) {
 		a = append(a, "--ulimit", "cpu="+secs+":"+secs)
 	}
 
-	a = append(a, "--network", s.network, "--init", "--log-driver", "none")
+	a = append(a, "--network", s.network)
+	if s.supervisor == nil {
+		a = append(a, "--init") // a supervised job's process 1 is its supervisor, which reaps
+	}
+	a = append(a, "--log-driver", "none")
 
 	// Environment by name only: docker reads each value from the CLI's own
 	// environment, so no value ever appears on the argv.
@@ -167,6 +192,18 @@ func buildRunArgv(s containerSpec) ([]string, error) {
 	// With a wall clock, coreutils' timeout wraps the shell inside the
 	// container, so the command dies there even if nothing outside kills it.
 	a = append(a, s.image)
+	if s.supervisor != nil {
+		if len(s.supervisor) != 3 {
+			return nil, fmt.Errorf("supervisor: want anchor, seconds and misses")
+		}
+		a = append(a, supervisorInContainer)
+		a = append(a, s.supervisor...)
+		if len(s.argv) > 0 {
+			return append(a, s.argv...), nil
+		}
+	} else if len(s.argv) > 0 {
+		return nil, fmt.Errorf("an argv job needs its supervisor")
+	}
 	if s.limits.Wall > 0 {
 		secs := int64((s.limits.Wall + deadlineGrace + time.Second - 1) / time.Second)
 		a = append(a, "timeout", "-s", "KILL", strconv.FormatInt(secs, 10))

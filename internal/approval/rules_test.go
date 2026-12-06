@@ -223,3 +223,26 @@ func TestToolRules_PatternMustBeUTF8(t *testing.T) {
 		t.Fatalf("the rules changed on the way through JSON: %v, %d skipped", got, skipped)
 	}
 }
+
+// os_python follows os_exec's rule when it has none of its own (TEN-584): a
+// rule written for commands is not stepped around by running Python. Its own
+// rule wins, and a command rule never judges it.
+func TestPythonFollowsTheExecRule(t *testing.T) {
+	r := NewRules()
+	if _, _, ok := r.Lookup("os_python"); ok {
+		t.Fatal("a rule with no rules set")
+	}
+	_ = r.Set("os_exec", "ask")
+	if m, p, ok := r.Lookup("os_python"); !ok || m != "ask" || p != "os_exec" {
+		t.Fatalf("os_python with only an os_exec rule: %q %q %v", m, p, ok)
+	}
+	_ = r.Set("os_python", "deny")
+	if m, p, _ := r.Lookup("os_python"); m != "deny" || p != "os_python" {
+		t.Fatalf("os_python's own rule did not win: %q %q", m, p)
+	}
+	r2 := NewRules()
+	_ = r2.Set("os_exec(brew install *)", "allow")
+	if m, p, ok := r2.Lookup("os_python"); ok {
+		t.Fatalf("a command rule judged Python: %q %q", m, p)
+	}
+}

@@ -34,6 +34,11 @@ var strayAllowed = map[string]int{
 	"cmd/tenant/skills_setup.go":    9,
 	"cmd/tenant/wiring.go":          1,
 	"internal/plugins/x/auth.go":    1,
+	// Neither runs in serve or the TUI: the container job supervisor runs
+	// inside the container as process 1, where its stderr is the job's, and
+	// its generator runs at build time (TEN-575).
+	"internal/sandbox/gen_supervisor.go":  1,
+	"internal/sandbox/supervisor/main.go": 1,
 }
 
 // longRunning reports whether file belongs to code serve and the TUI run.
