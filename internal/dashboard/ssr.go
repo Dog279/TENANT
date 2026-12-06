@@ -14,6 +14,8 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
+	"fmt"
+	"hash/fnv"
 	"html/template"
 	"net/http"
 	"net/url"
@@ -142,7 +144,6 @@ type ssrTemplates struct {
 	safety        *template.Template // approvals & safety page (TEN-207)
 	approvalQ     *template.Template // the approval queue partial, patched over /events
 	agents        *template.Template // helpers page (TEN-209)
-	goal          *template.Template // autopilot page (TEN-212)
 	research      *template.Template // research page (TEN-210)
 	researchRun   *template.Template // one past research run
 	researchParts *template.Template // the research partials, patched over /research/live
@@ -180,7 +181,6 @@ func parseSSR() *ssrTemplates {
 		safety:        must("templates/layout.html", "templates/safety.html", "templates/approvalq.html"),
 		approvalQ:     must("templates/approvalq.html"),
 		agents:        must("templates/layout.html", "templates/agents.html"),
-		goal:          must("templates/layout.html", "templates/goal.html"),
 		research:      must("templates/layout.html", "templates/research.html", "templates/research_parts.html"),
 		researchRun:   must("templates/layout.html", "templates/research_run.html", "templates/research_parts.html"),
 		researchParts: must("templates/research_parts.html"),
@@ -218,7 +218,7 @@ func (s *Server) mountSSR(mux *http.ServeMux) {
 	mux.HandleFunc("GET /memory/facts/{id}", s.handleMemoryFactPage) // the provenance inspector (TEN-297)
 
 	mux.HandleFunc("POST /tools/{name}/toggle", s.handleToolToggleForm)
-	mux.HandleFunc("POST /plugins/{label}/toggle", s.handlePluginToggleForm)
+	mux.HandleFunc("POST /plugins/toggle", s.handlePluginToggleForm) // every tool of one group; the plugin is a field
 	// Giving the agent its tools that change things, a rule that lets a tool
 	// run without asking, and removing a rule that made one ask or blocked
 	// it all confirm (TEN-211). The remove form posts the rule's current
@@ -439,6 +439,25 @@ type toolGroup struct {
 	Label  string // the group's heading
 	AllOn  bool
 	Tools  []ToolInfo
+}
+
+// ID is the group's element id. A remote service names its own plugin, so
+// the id is a hash of the name: safe in an id whatever the name holds.
+func (g toolGroup) ID() string {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(g.Plugin))
+	return fmt.Sprintf("tg-%08x", h.Sum32())
+}
+
+// On is how many of the group's tools are on.
+func (g toolGroup) On() int {
+	n := 0
+	for _, t := range g.Tools {
+		if t.Enabled {
+			n++
+		}
+	}
+	return n
 }
 
 // groupLabel is a tool group's heading: a remote service's plugin

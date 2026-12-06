@@ -120,15 +120,121 @@ func TestChatStream_ToolCardsSettleInPlace(t *testing.T) {
 	}
 }
 
+// Tool calls in a row fold into one line. The first shows its card bare (its
+// line is marked .one, which the page hides); the second draws the line,
+// closed; later ones are added to the body and change only the line's text,
+// so a run the operator opened stays open. The line counts the calls, names
+// the one running and says how many failed. A "thought" row between two calls
+// goes into the run; the agent's own words end it, and the next call starts
+// a new one. Nothing in a selector comes from a model's call id.
+func TestChatStream_ToolCallsInARowFold(t *testing.T) {
+	cs := newChatStream()
+	cs.patches(agent.Event{Kind: agent.EventTurnStart})
+	call := func(tool, id string) []string {
+		var out []string
+		for _, p := range cs.patches(agent.Event{Kind: agent.EventToolCall, Tool: tool, ToolCallID: id}) {
+			out = append(out, string(p))
+		}
+		return out
+	}
+	done := func(tool, id string, failed bool) []string {
+		var out []string
+		for _, p := range cs.patches(agent.Event{Kind: agent.EventToolResult, Tool: tool, ToolCallID: id, Result: "r", IsErr: failed}) {
+			out = append(out, string(p))
+		}
+		return out
+	}
+	run := "run-" + cs.tag + "-1"
+	if c := run[0]; c < 'a' || c > 'z' {
+		t.Fatalf("the run's id %q does not start with a letter: it is used in a selector", run)
+	}
+
+	first := call("os_read", "functions.os_read:0") // an id no selector could hold
+	if len(first) != 1 || !strings.Contains(first[0], "selector #chat-log") || !strings.Contains(first[0], `<div class="toolrun" id="`+run+`">`) ||
+		!strings.Contains(first[0], `<details class="toolrun-fold one" id="`+run+`-fold">`) || !strings.Contains(first[0], `<div class="toolrun-body" id="`+run+`-body"><details class="tool running"`) {
+		t.Fatalf("the first call of a run:\n%v", first)
+	}
+	if got := done("os_read", "functions.os_read:0", false); len(got) != 1 || strings.Contains(got[0], "selector") {
+		t.Errorf("a run of one settles its card and draws no line: %v", got)
+	}
+	thought := string(cs.patches(agent.Event{Kind: agent.EventThought, Duration: 2 * time.Second})[0])
+	if !strings.Contains(thought, "selector #"+run+"-body") || !strings.Contains(thought, "thought for 2s") {
+		t.Errorf("a thought between two calls is not put in the run: %s", thought)
+	}
+
+	second := call("os_exec", "c2")
+	if len(second) != 2 || !strings.Contains(second[0], "selector #"+run+"-body") || !strings.Contains(second[0], "mode append") ||
+		!strings.Contains(second[1], `<details class="toolrun-fold" id="`+run+`-fold"><summary id="`+run+`-sum">2 tools <span class="pill run">os_exec running…</span></summary></details>`) {
+		t.Fatalf("the second call does not fold the run:\n%v", second)
+	}
+	third := call("os_write", "c3")
+	if len(third) != 2 || strings.Contains(third[1], "<details") || !strings.Contains(third[1], `<summary id="`+run+`-sum">3 tools`) {
+		t.Errorf("a later call redraws more than the line (an opened run would close):\n%v", third)
+	}
+	done("os_exec", "c2", true)
+	last := done("os_write", "c3", false)
+	if len(last) != 2 || !strings.Contains(last[1], `<summary id="`+run+`-sum">Ran 3 tools <span class="pill err">1 failed</span></summary>`) {
+		t.Errorf("the settled run's line:\n%v", last)
+	}
+	for _, p := range append(append(first, second...), third...) {
+		if strings.Contains(p, "selector #tool-") || strings.Contains(p, "selector #functions") {
+			t.Errorf("a selector holds a model's call id: %s", p)
+		}
+	}
+
+	// The agent speaks: the run is over, and the next call starts another.
+	cs.patches(agent.Event{Kind: agent.EventToken, Text: "Done."})
+	cs.patches(agent.Event{Kind: agent.EventFinal, Text: "Done."})
+	if next := call("os_read", "c4"); len(next) != 1 || !strings.Contains(next[0], `id="run-`+cs.tag+`-2"`) || !strings.Contains(next[0], "selector #chat-log") {
+		t.Errorf("a call after the agent spoke does not start a new run:\n%v", next)
+	}
+}
+
+// A reloaded page folds the same way: calls in a row are one closed run with
+// its count, a call on its own is a bare card, and a message between two
+// calls keeps them apart.
+func TestTranscriptFoldsToolCallsInARow(t *testing.T) {
+	tc := func(id string) model.ToolCall {
+		return model.ToolCall{ID: id, Name: "os_read", Arguments: json.RawMessage(`{}`)}
+	}
+	s := New(Config{}, nil, &fakeTools{}, nil, nil, nil)
+	s.SetTranscript(func() []working.Message {
+		return []working.Message{
+			{Role: "user", Content: "go"},
+			{Role: "assistant", ToolCalls: []model.ToolCall{tc("a"), tc("b")}},
+			{Role: "tool", ToolCallID: "a", Content: "ra"}, {Role: "tool", ToolCallID: "b", Content: "rb"},
+			{Role: "assistant", ToolCalls: []model.ToolCall{tc("c")}},
+			{Role: "tool", ToolCallID: "c", Content: "rc"},
+			{Role: "assistant", Content: "Half way.", ToolCalls: []model.ToolCall{tc("d")}},
+			{Role: "tool", ToolCallID: "d", Content: "rd"},
+			{Role: "assistant", Content: "Done."},
+		}
+	})
+	var page strings.Builder
+	for _, h := range s.transcriptHTML(20) {
+		page.WriteString(string(h))
+	}
+	got := page.String()
+	if !strings.Contains(got, `<details class="toolrun-fold" id="h-run-1-fold"><summary id="h-run-1-sum">Ran 3 tools</summary></details>`) {
+		t.Errorf("three calls in a row are not one closed run:\n%s", got)
+	}
+	if !strings.Contains(got, `<details class="toolrun-fold one" id="h-run-2-fold">`) || strings.Count(got, `class="toolrun"`) != 2 {
+		t.Errorf("the call after the agent spoke is not a run of its own, of one:\n%s", got)
+	}
+	if strings.Index(got, "Half way.") < strings.Index(got, "h-run-1") || strings.Index(got, "Half way.") > strings.Index(got, "h-run-2") {
+		t.Error("the agent's words are not between the two runs")
+	}
+}
+
 // A stream opens by clearing what an earlier connection may have left on the
 // page: the answer it was writing, its thinking row, its running cards. The
 // /events handler sends that sweep before anything else.
 func TestChatStream_StartSweepsStaleLiveElements(t *testing.T) {
 	sweep := newChatStream().start()
-	if len(sweep) != 3 {
+	if len(sweep) != 4 {
 		t.Fatalf("sweep = %d patches", len(sweep))
 	}
-	for i, sel := range []string{"#chat-cur", "#chat-thinking", "details.tool.running"} {
+	for i, sel := range []string{"#chat-cur", "#chat-thinking", "details.tool.running", ".toolrun-fold .pill.run"} {
 		if p := string(sweep[i]); !strings.Contains(p, "mode remove") || !strings.Contains(p, "selector "+sel) {
 			t.Errorf("sweep %d = %q, want remove %s", i, p, sel)
 		}

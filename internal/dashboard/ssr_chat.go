@@ -72,7 +72,26 @@ func (s *Server) transcriptHTML(n int) []template.HTML {
 		}
 	}
 	var out []template.HTML
-	add := func(h string) { out = append(out, template.HTML(h)) } //nolint:gosec // built by the escaping renderers below
+	// Tool calls in a row are one folded run (toolRun); anything else between
+	// two calls ends it.
+	var run []toolCardData
+	runs := 0
+	put := func(h string) { out = append(out, template.HTML(h)) } //nolint:gosec // built by the escaping renderers below
+	flush := func() {
+		if len(run) > 0 {
+			runs++
+			put(toolRunOf("h-run-"+strconv.Itoa(runs), run))
+			run = nil
+		}
+	}
+	add := func(h string) { flush(); put(h) }
+	card := func(d toolCardData) {
+		if h, ok := componentCard(d); ok { // a component is an answer, not a step
+			add(h)
+			return
+		}
+		run = append(run, d)
+	}
 	summarized := false
 	for _, m := range msgs[start:] {
 		switch {
@@ -89,13 +108,14 @@ func (s *Server) transcriptHTML(n int) []template.HTML {
 			}
 			for _, tc := range m.ToolCalls {
 				r, ok := results[tc.ID]
-				add(toolCard(toolCardData{id: tc.ID, name: tc.Name, args: string(tc.Arguments), done: ok, result: r.Content}))
+				card(toolCardData{id: tc.ID, name: tc.Name, args: string(tc.Arguments), done: ok, result: r.Content})
 			}
 		case m.Role == "tool" && !called[m.ToolCallID]:
 			// Its call was compacted away: the result still shows, on its own.
-			add(toolCard(toolCardData{id: m.ToolCallID, name: "tool", result: m.Content, done: true}))
+			card(toolCardData{id: m.ToolCallID, name: "tool", result: m.Content, done: true})
 		}
 	}
+	flush()
 	return out
 }
 
@@ -231,6 +251,10 @@ type chatStream struct {
 	turn int
 	sent map[string]bool
 	rail int // activity lines sent so far (TEN-520)
+	// run is the run of tool calls the next call joins (toolRun), nil once
+	// anything else has been said; runs counts the runs this stream started.
+	run  *toolRun
+	runs int
 }
 
 // newChatStream starts a stream's state with its own tag.
@@ -249,6 +273,7 @@ func (cs *chatStream) start() [][]byte {
 		patchElements("#chat-cur", "remove", ""),
 		patchElements("#chat-thinking", "remove", ""),
 		patchElements("details.tool.running", "remove", ""),
+		patchElements(".toolrun-fold .pill.run", "remove", ""), // a run that no stream will settle
 	}
 }
 
@@ -339,16 +364,19 @@ func (cs *chatStream) chatPatches(ev agent.Event) [][]byte {
 	case agent.EventTurnStart:
 		cs.turn++
 		cs.sent = map[string]bool{} // a result answers a call of its own turn
+		cs.run = nil
 		return nil
 	case agent.EventToken:
 		cs.cur.WriteString(ev.Text)
 		if !cs.open {
 			cs.open = true
+			cs.run = nil // the agent is talking: the next call starts a run of its own
 			return [][]byte{patchElements("#chat-log", "append", streamingBubble(cs.cur.String()))}
 		}
 		cs.dirty = true
 		return nil
 	case agent.EventFinal, agent.EventTruncated, agent.EventStuck:
+		cs.run = nil
 		text := ev.Text
 		if strings.TrimSpace(text) == "" {
 			text = cs.cur.String()
@@ -387,7 +415,12 @@ func (cs *chatStream) chatPatches(ev agent.Event) [][]byte {
 		}
 		cid := cs.cardID(id)
 		cs.sent[cid] = true
-		return append(out, patchElements("#chat-log", "append", toolCard(toolCardData{id: cid, name: ev.Tool, args: ev.Args, trace: ev.TraceID})))
+		d := toolCardData{id: cid, name: ev.Tool, args: ev.Args, trace: ev.TraceID}
+		if h, ok := componentCard(d); ok { // a component is an answer, not a step of a run
+			cs.run = nil
+			return append(out, patchElements("#chat-log", "append", h))
+		}
+		return append(out, cs.runCall(d)...)
 	case agent.EventToolResult:
 		id := ev.ToolCallID
 		if id == "" {
@@ -401,7 +434,7 @@ func (cs *chatStream) chatPatches(ev agent.Event) [][]byte {
 		cid := cs.cardID(id)
 		card := toolCard(toolCardData{id: cid, name: ev.Tool, args: ev.Args, result: ev.Result, dur: ev.Duration, done: true, isErr: ev.IsErr, trace: ev.TraceID})
 		if cs.sent[cid] {
-			return [][]byte{patchElements("", "", card)}
+			return append([][]byte{patchElements("", "", card)}, cs.runResult(cid, ev.IsErr)...)
 		}
 		// This stream never put the call's card on the page (the broker
 		// dropped the call, or the page opened mid-turn): the settled card
@@ -410,9 +443,113 @@ func (cs *chatStream) chatPatches(ev agent.Event) [][]byte {
 		return [][]byte{patchElements("#chat-log", "append", card)}
 	}
 	if b := chatBubble(ev); b != "" {
+		// "thought for 3s" between two calls belongs to the run they make;
+		// any other row ends it.
+		if ev.Kind == agent.EventThought && cs.run != nil {
+			return [][]byte{patchElements("#"+cs.run.id+"-body", "append", b)}
+		}
+		cs.run = nil
 		return [][]byte{patchElements("#chat-log", "append", b)}
 	}
 	return nil
+}
+
+// toolRun is a row of tool calls in the chat, folded into one line once it
+// is more than one call ("Ran 4 tools"), which opens to show every card. A
+// long turn is then a few lines and not a wall of cards.
+//
+// On the page it is a container with two children: the fold, a <details>
+// that holds only the summary line, and the body, which holds the cards and
+// is hidden while the fold is closed (styles.css). A run of one shows its
+// card bare: the fold is marked .one and not shown. The fold is drawn once
+// more, when the second call arrives, and after that only its summary is:
+// so a run the operator opened stays open while calls are added. Its ids are
+// the stream's own and start with a letter, never a model's call id, so they
+// are safe in a selector.
+type toolRun struct {
+	id              string
+	n, open, failed int             // calls, calls still running, calls that failed
+	now             string          // the call that last started
+	cards           map[string]bool // its cards' ids
+}
+
+// runCall puts a call's card on the page: as the first of a new run, or
+// added to the run that is open.
+func (cs *chatStream) runCall(d toolCardData) [][]byte {
+	if cs.run == nil {
+		cs.runs++
+		// "run-" first: the tag may start with a digit, and an id that does is
+		// no selector (the first live run lost every card after its first).
+		cs.run = &toolRun{id: "run-" + cs.tag + "-" + strconv.Itoa(cs.runs), n: 1, open: 1, now: d.name, cards: map[string]bool{d.id: true}}
+		return [][]byte{patchElements("#chat-log", "append", cs.run.html(toolCard(d)))}
+	}
+	r := cs.run
+	r.n, r.open, r.now, r.cards[d.id] = r.n+1, r.open+1, d.name, true
+	out := [][]byte{patchElements("#"+r.id+"-body", "append", toolCard(d))}
+	if r.n == 2 {
+		return append(out, patchElements("", "", r.fold()))
+	}
+	return append(out, patchElements("", "", r.summary()))
+}
+
+// runResult counts a settled call in the open run and draws its line again;
+// nothing for a call of an earlier run, whose line said so already, or for a
+// run of one, which shows no line.
+func (cs *chatStream) runResult(cid string, failed bool) [][]byte {
+	r := cs.run
+	if r == nil || !r.cards[cid] {
+		return nil
+	}
+	delete(r.cards, cid) // a result counts once
+	r.open--
+	if failed {
+		r.failed++
+	}
+	if r.n < 2 {
+		return nil
+	}
+	return [][]byte{patchElements("", "", r.summary())}
+}
+
+// summary is the run's line: how many tools ran, the one running now, and
+// how many failed.
+func (r *toolRun) summary() string {
+	label, pills := "Ran "+strconv.Itoa(r.n)+" tools", ""
+	if r.open > 0 {
+		label = strconv.Itoa(r.n) + " tools"
+		pills = ` <span class="pill run">` + html.EscapeString(r.now) + ` running…</span>`
+	}
+	if r.failed > 0 {
+		pills += ` <span class="pill err">` + strconv.Itoa(r.failed) + ` failed</span>`
+	}
+	return `<summary id="` + r.id + `-sum">` + label + pills + `</summary>`
+}
+
+// fold is the run's <details>: hidden for a run of one call.
+func (r *toolRun) fold() string {
+	class := "toolrun-fold"
+	if r.n < 2 {
+		class += " one"
+	}
+	return `<details class="` + class + `" id="` + r.id + `-fold">` + r.summary() + `</details>`
+}
+
+// html is the whole run, with cards as its body.
+func (r *toolRun) html(cards string) string {
+	return `<div class="toolrun" id="` + r.id + `">` + r.fold() + `<div class="toolrun-body" id="` + r.id + `-body">` + cards + `</div></div>`
+}
+
+// toolRunOf is a settled run as the transcript draws it.
+func toolRunOf(id string, cards []toolCardData) string {
+	r := &toolRun{id: id, n: len(cards)}
+	var b strings.Builder
+	for _, d := range cards {
+		if d.isErr {
+			r.failed++
+		}
+		b.WriteString(toolCard(d))
+	}
+	return r.html(b.String())
 }
 
 // flush is the streaming bubble with the tokens that arrived since the last

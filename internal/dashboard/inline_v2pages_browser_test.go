@@ -59,7 +59,7 @@ func (f *shrinkingAgents) changes() []string {
 // empty. TENANT_UI_SCREENSHOT=<dir> keeps screenshots.
 func TestV2PagesInlineInChrome(t *testing.T) {
 	s := harnessServer(t, Config{Addr: "127.0.0.1:0", Auth: GenerateToken()}, populated, nil)
-	fs, fr, fg := s.safety.(*fakeSafety), s.research.(*fakeResearch), s.goal.(*fakeGoal)
+	fs, fr := s.safety.(*fakeSafety), s.research.(*fakeResearch)
 	fa := &shrinkingAgents{fakeAgents: s.agents.(*fakeAgents)}
 	s.SetAgents(fa)
 	ctx, srv := chromeSignedIn(t, s, 390, 844, "/safety")
@@ -183,23 +183,5 @@ func TestV2PagesInlineInChrome(t *testing.T) {
 	}
 	if c := fr.called(); !slices.Equal(c, []string{"delete r-6", "replay r-8", `start "What is new?" false`}) || question != "" {
 		t.Errorf("calls %q and %q left in the question box; want one each and an empty box", c, question)
-	}
-
-	// Autopilot: Stop, double-tapped, stops once.
-	err = run(ctx,
-		visit(srv.URL+"/goal"),
-		markPlace(`form[action="/goal/stop"] button`, `#goal-body`, &before),
-		doubleTap(`form[action="/goal/stop"] button`),
-		toastSays("ok", "Stopped. The step in progress finishes, then no new step starts."),
-		chromedp.WaitVisible(`#goal-body .empty`, chromedp.ByQuery),
-		shot("goal"),
-		tapsOpen,
-		stayed(t, "Stop", `#goal-body`, &before),
-	)
-	if err != nil {
-		t.Fatalf("Stop: %v", err)
-	}
-	if n := fg.clearCalls(); n != 1 {
-		t.Errorf("a double tap on Stop: %d Clear calls, want one", n)
 	}
 }

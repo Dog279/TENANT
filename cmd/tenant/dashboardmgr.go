@@ -53,7 +53,6 @@ type dashboardManager struct {
 	safety       dashboard.SafetyControl       // TEN-207: the main broker's category modes (nil-safe)
 	safetyFacts  func() dashboard.SafetyFacts  // who commands run as, and whether sandboxed (nil-safe)
 	agents       dashboard.AgentControl        // TEN-209: named helpers (nil-safe)
-	goal         dashboard.GoalControl         // TEN-212: the goal loop; nil under serve
 	research     dashboard.ResearchControl     // TEN-210: deep research (nil-safe)
 	fleet        dashboard.FleetControl        // TEN-533: the fleet's machines (nil-safe)
 	update       dashboard.UpdateControl       // Tenant's own update; serve only (nil-safe)
@@ -230,9 +229,6 @@ func (m *dashboardManager) enable(wait time.Duration) (string, error) {
 	}
 	if m.agents != nil {
 		srv.SetAgents(m.agents)
-	}
-	if m.goal != nil {
-		srv.SetGoal(m.goal)
 	}
 	if m.research != nil {
 		srv.SetResearch(m.research)

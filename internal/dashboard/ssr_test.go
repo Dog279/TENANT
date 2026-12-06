@@ -332,9 +332,53 @@ func TestSSR_PostureForm(t *testing.T) {
 	}
 }
 
+// A toggle over Datastar is answered with what changed and not the page: the
+// rows, the group's head with its count, and the posture bar. The group's own
+// <details> is never sent, so an open group stays open and the page stays
+// where it was scrolled. A group is closed on the page until its head is
+// tapped.
+func TestToolTogglesAnswerInPlace(t *testing.T) {
+	s, ft := ssrServer()
+	page := get(t, s, "/tools").Body.String()
+	if n := strings.Count(page, `<details class="tgroup" id="tg-`); n != 2 || strings.Contains(page, `<details class="tgroup" open`) {
+		t.Fatalf("the page has %d closed tool groups, want the two", n)
+	}
+	if !strings.Contains(page, `<span class="dim">1 of 1 on</span>`) || !strings.Contains(page, `<span class="dim">0 of 1 on</span>`) {
+		t.Error("a group's head does not count its tools that are on")
+	}
+	for _, c := range []struct {
+		name, path string
+		form       url.Values
+		call       string
+		has, lacks []string
+	}{
+		{"a group", "/plugins/toggle", url.Values{"plugin": {"sql"}, "enabled": {"true"}}, "plugin:sql=true",
+			[]string{`id="tools-posture"`, `-head">`, `id="tool-sql_exec"`}, []string{`<details class="tgroup"`, `id="tool-web_read"`, `<html`}},
+		{"one tool", "/tools/web_read/toggle?enabled=false", nil, "web_read=false",
+			[]string{`id="tools-posture"`, `-head">`, `id="tool-web_read"`}, []string{`<details class="tgroup"`, `id="tool-sql_exec"`, `<html`}},
+	} {
+		ft.setCalls = nil
+		rec := sendForm(s.Handler(), http.MethodPost, c.path, c.form, datastar)
+		body := rec.Body.String()
+		if rec.Code != http.StatusOK || len(ft.setCalls) != 1 || ft.setCalls[0] != c.call {
+			t.Errorf("%s: HTTP %d, calls %v, want 200 and %s", c.name, rec.Code, ft.setCalls, c.call)
+		}
+		for _, want := range c.has {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s: the answer lacks %s:\n%s", c.name, want, body)
+			}
+		}
+		for _, not := range c.lacks {
+			if strings.Contains(body, not) {
+				t.Errorf("%s: the answer holds %s, which would redraw more than changed", c.name, not)
+			}
+		}
+	}
+}
+
 func TestSSR_PluginToggleForm(t *testing.T) {
 	s, ft := ssrServer()
-	rec := ssrPost(t, s, "/plugins/web/toggle", url.Values{"enabled": {"false"}})
+	rec := ssrPost(t, s, "/plugins/toggle", url.Values{"plugin": {"web"}, "enabled": {"false"}})
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("plugin toggle should 303, got %d", rec.Code)
 	}

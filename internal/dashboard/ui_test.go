@@ -430,7 +430,7 @@ func TestPages_ShellAndStates(t *testing.T) {
 		}
 	}
 	// The new pages: off with a nil control, flash in both kinds.
-	for _, p := range []string{"/safety", "/agents", "/goal", "/research", "/research/r-1"} {
+	for _, p := range []string{"/safety", "/agents", "/research", "/research/r-1"} {
 		body := get(t, s, p+"?msg=Saved.&err=Nope.").Body.String()
 		for _, want := range []string{`class="card state-off"`, `<div class="banner ok" role="status">Saved.</div>`, `<div class="banner err" role="alert">Nope.</div>`} {
 			if !strings.Contains(body, want) {
@@ -460,7 +460,7 @@ func TestNav_GroupsAndLabels(t *testing.T) {
 		}
 	}
 	want := []string{"/ Overview",
-		"[Activity]", "/chat Chat", "/goal Autopilot", "/logs Logs",
+		"[Activity]", "/chat Chat", "/logs Logs",
 		"[Knowledge]", "/memory Memory", "/skills Skills", "/eval Quality", "/research Research",
 		"[Capabilities]", "/tools Tools", "/agents Sub-agents", "/mcp Remote services", "/cron Scheduled jobs", "/fleet Fleet",
 		"[Safety]", "/safety Approvals & safety", "/access Access",

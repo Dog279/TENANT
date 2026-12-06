@@ -7,18 +7,17 @@
      form field (F1). A rule's row has no id, so the morph reuses its form for
      the rule that moves up and the throttle stops a double tap removing that
      one too, and layout.html's tap guard stops one opening the next rule's
-     confirm step or flipping a tool's toggle back. The tool toggles patch
-     their own #tool- row; "Turn on all" is still a plain post: its URL names
-     the plugin. */}}
+     confirm step or flipping a tool's toggle back. A group is a native
+     <details>, closed until its head is tapped, so twenty groups are twenty
+     lines. A tool's toggle and a group's "Turn on all" are answered with the
+     rows that changed, the group's head and the posture bar (toolsPatch):
+     nothing reloads, the page stays where it was scrolled, and an open group
+     stays open, because its <details> is never patched. */}}
 {{define "tools-body"}}<div id="tools-body">
 {{template "ui-flash" .}}
 <div class="cols">
 <div class="col">
-<div class="postbar">
-  <span class="dim">Tools that change things:</span>
-  <form method="POST" action="/posture" class="inline" data-on:submit__prevent__throttle.1s="@post('/posture', {contentType:'form', retryMaxCount:0})"><input type="hidden" name="allow_send" value="false"><button type="submit" class="btn{{if not .ActTools}} on{{end}}">All off</button></form>
-  {{if .AllowSend}}<span class="btn on">All on</span>{{else}}{{template "ui-confirm" (inline (confirmGo "/posture" "All on" "Your agent gets its tools that change things and send messages. Your safety settings still decide which of them ask you first." "allow_send" "true"))}}{{end}}
-</div>
+{{template "tools-posture" .}}
 {{if .RulesOn}}
 <div class="card">
   <div class="card-head">Tool rules</div>
@@ -28,19 +27,22 @@
 </div>
 <div class="col">
 {{range .Groups}}
-<div class="tgroup">
-  <div class="ghead">
-    <span class="gname">{{visibleText .Label}}</span>
-    <span class="sp"></span>
-    {{if .Plugin}}<form method="POST" action="/plugins/{{.Plugin}}/toggle" class="inline">
-      <button name="enabled" value="{{if .AllOn}}false{{else}}true{{end}}" class="btn sm">{{if .AllOn}}Turn off all{{else}}Turn on all{{end}}</button>
-    </form>{{end}}
-  </div>
+<details class="tgroup" id="{{.ID}}">
+  {{template "tgroup-head" .}}
   {{range .Tools}}{{template "toolrow" .}}{{end}}
-</div>
+</details>
 {{else}}
 {{template "ui-empty" "No tools yet."}}
 {{end}}
 </div>
 </div>
+</div>{{end}}
+
+{{/* tools-posture is the bar that turns every tool that changes things on or
+     off. It has an id: a tool's toggle draws it again, since it says whether
+     any of them is on. */}}
+{{define "tools-posture"}}<div class="postbar" id="tools-posture">
+  <span class="dim">Tools that change things:</span>
+  <form method="POST" action="/posture" class="inline" data-on:submit__prevent__throttle.1s="@post('/posture', {contentType:'form', retryMaxCount:0})"><input type="hidden" name="allow_send" value="false"><button type="submit" class="btn{{if not .ActTools}} on{{end}}">All off</button></form>
+  {{if .AllowSend}}<span class="btn on">All on</span>{{else}}{{template "ui-confirm" (inline (confirmGo "/posture" "All on" "Your agent gets its tools that change things and send messages. Your safety settings still decide which of them ask you first." "allow_send" "true"))}}{{end}}
 </div>{{end}}

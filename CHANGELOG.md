@@ -5,6 +5,29 @@ Releases page.
 
 ## Unreleased
 
+- **Dashboard: an update of this Tenant is followed live.** The Update page shows a bar and
+  the step the update is on (checking, downloading and verifying, backing up, installing,
+  restarting), above the lines it prints, and draws both again every second, with no reload.
+  The restart still ends every sign-in: the page says "Tenant is restarting" when the update
+  gets there, and its **Sign in again** button opens the sign-in page once Tenant answers.
+
+- **Dashboard chat: tool calls in a row fold into one line.** "Ran 4 tools", with the failed
+  ones counted; a click shows each call's card as before. While they run the line names the
+  tool that is running. One call alone is drawn as its card. Saved conversations are drawn the
+  same way.
+
+- **Dashboard Tools page: groups fold, and a switch no longer moves the page.** Each plugin's
+  tools are behind one line that says how many are on ("3 of 8 on"). "Turn on all" and "Turn
+  off all" reloaded the page, which jumped to the top; they now change the rows in place, as a
+  single tool's switch does, and the group stays open. The route is `POST /plugins/toggle` with
+  the plugin as a field (was `POST /plugins/{label}/toggle`).
+
+- **Dashboard: the Autopilot page is removed** (`/goal` and its routes). It showed a goal
+  started in the terminal app, and a background service never has one. `/goal` in the terminal
+  app is unchanged.
+
+- **Dashboard: the menu's section titles are larger, with a line under each.**
+
 - **A long turn on vLLM no longer slows down with every step.** Tenant counted every message
   of the conversation again before each step, and on vLLM a count is a request to the
   server's `/tokenize`. A 200-step computer-use turn spent 12 seconds a step on it by the

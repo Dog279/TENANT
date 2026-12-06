@@ -265,8 +265,6 @@ var reviewedMutations = map[string]confirmGate{
 	"POST /mcp/connect": noStep,
 	"POST /mcp/remove":  always,
 	"POST /mcp/trust":   unless("mode", "ask", "deny"),
-	// Autopilot (TEN-212): Stop is the safe direction.
-	"POST /goal/stop": noStep,
 	// Integrations: a repository starts watch-only; write asks first.
 	"POST /integrations/save":                noStep,
 	"POST /integrations/test":                noStep,
@@ -348,11 +346,11 @@ var reviewedMutations = map[string]confirmGate{
 	"POST /skills/forget": always,
 	"POST /skills/trust":  unless("trusted", "", "false"),
 	// Tools. A switched-on tool still asks through its category's check.
-	"POST /tools/{name}/toggle":    noStep,
-	"POST /plugins/{label}/toggle": noStep,
-	"POST /posture":                unless("allow_send", "", "false"),
-	"POST /tools/rules/add":        unless("mode", "ask", "deny"),
-	"POST /tools/rules/remove":     always, // unless the rule itself is allow (ruleMode); the harness has none
+	"POST /tools/{name}/toggle": noStep,
+	"POST /plugins/toggle":      noStep,
+	"POST /posture":             unless("allow_send", "", "false"),
+	"POST /tools/rules/add":     unless("mode", "ask", "deny"),
+	"POST /tools/rules/remove":  always, // unless the rule itself is allow (ruleMode); the harness has none
 	// Chat.
 	"POST /chat/send":      noStep,
 	"POST /chat/interject": noStep,

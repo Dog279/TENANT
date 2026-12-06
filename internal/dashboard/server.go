@@ -102,7 +102,6 @@ type Server struct {
 	desktop      DesktopControl      // this machine's switch for computer use; nil = no card
 	safetyFacts  func() SafetyFacts  // who commands run as, and whether sandboxed (nil-safe)
 	agents       AgentControl        // TEN-209: named helpers; nil = "isn't available"
-	goal         GoalControl         // TEN-212: the goal loop; nil under serve
 	research     ResearchControl     // TEN-210: deep research; nil = "isn't available"
 	fleet        FleetControl        // TEN-533: the fleet's machines; nil = "isn't available"
 	update       UpdateControl       // Tenant's own update (update.go); nil = "isn't available"
@@ -362,10 +361,9 @@ func (s *Server) routes() {
 	s.mountAccessSSR(s.mux)
 
 	// Dashboard v2 pages (TEN-207/209/210/212). Same nil-safe pattern; SetSafety
-	// / SetAgents / SetGoal / SetResearch wire after construction.
+	// / SetAgents / SetResearch wire after construction.
 	s.mountSafetySSR(s.mux)
 	s.mountAgentsSSR(s.mux)
-	s.mountGoalSSR(s.mux)
 	s.mountResearchSSR(s.mux)
 
 	// The fleet's machines (TEN-533). SetFleet wires after construction.

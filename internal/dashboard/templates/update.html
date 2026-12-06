@@ -2,6 +2,26 @@
 {{/* The Fleet card is drawn again every two seconds. The poll sits here,
      outside update-body, on an element no answer ever patches. */}}
 {{if .Fleet}}<div data-on-interval__duration.2s="document.getElementById('upd-fleet') && @get('/update/live')"></div>{{end}}
+{{/* This Tenant's own update. While it runs (#upd-running is on the page) its
+     card is asked for every second. Tenant then starts again, and that ends
+     every sign-in: the popup says so as soon as the update says it is
+     restarting (#upd-restarting sets the signal) or the page loses the server
+     in the middle of an update, and its button goes to the sign-in page once
+     Tenant answers again. */}}
+{{if .Configured}}
+<div data-signals:_updgone="false" data-signals:_updwait="false"
+     data-on-interval__duration.1s="!$_updgone && document.getElementById('upd-running') && @get('/update/run', {retryMaxCount:0})"
+     data-on:datastar-fetch="evt.detail.el === el && ['error', 'retrying', 'retries-failed'].includes(evt.detail.type) && document.getElementById('upd-running') && ($_updgone = true)"></div>
+<div class="modal" style="display:none" data-show="$_updgone" role="alertdialog" aria-labelledby="upd-gone-head">
+  <div class="modal-card">
+    <div class="card-head" id="upd-gone-head">Tenant is restarting</div>
+    <p>The new version is installed.</p>
+    <p class="dim">Give it a few seconds, then sign in again to see how the update ended.</p>
+    <p class="banner warn" style="display:none" data-show="$_updwait">Tenant isn't back yet. Try again in a few seconds.</p>
+    <div class="cronactions mt"><button type="button" class="btn on" data-on:click="$_updwait = false; fetch('/healthz', {cache: 'no-store'}).then(() => location.assign('/update'), () => { $_updwait = true })">Sign in again</button></div>
+  </div>
+</div>
+{{end}}
 {{template "update-body" .}}
 {{end}}
 
@@ -43,14 +63,7 @@
   {{end}}
 </div>
 
-{{with .View.Run}}
-<div class="card">
-  <div class="card-head">{{if .Running}}Updating{{else}}Last update{{end}}</div>
-  <p><span class="nm">{{.To}}</span> <span class="dim">· {{.Started}}</span></p>
-  {{if .Lines}}<pre class="mt">{{range .Lines}}{{.}}
-{{end}}</pre>{{end}}
-</div>
-{{end}}
+{{template "upd-run" .}}
 {{end}}
 
 {{if .Fleet}}{{template "upd-fleet" .}}{{end}}
@@ -116,3 +129,24 @@
   </form>
   {{end}}
 </div>{{end}}
+
+{{/* upd-run is this Tenant's own update: under way, with a bar and the step
+     it is on above what it has printed, or the last one, with what it
+     printed. The element is always there, so the answer that draws it has
+     somewhere to go; #upd-running inside it is what keeps the page asking,
+     and is gone once the update has ended. */}}
+{{define "upd-run"}}<div id="upd-run">{{with .View.Run}}
+<div class="card">
+  <div class="card-head">{{if .Running}}Updating{{else}}Last update{{end}}</div>
+  <p><span class="nm">{{.To}}</span> <span class="dim">· {{.Started}}</span></p>
+  {{if .Running}}
+  <div id="upd-running" class="mt">
+    <progress class="fl-bar upd-bar" max="100" value="{{.Percent}}" aria-label="{{.Step}}">{{.Percent}}%</progress>
+    <div class="dim" role="status">{{.Step}} · {{.Percent}}%</div>
+  </div>
+  {{if .Restarting}}<div id="upd-restarting" data-init="$_updgone = true"></div>{{end}}
+  {{end}}
+  {{if .Lines}}<pre class="mt">{{range .Lines}}{{.}}
+{{end}}</pre>{{end}}
+</div>
+{{end}}</div>{{end}}

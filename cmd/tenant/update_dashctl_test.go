@@ -37,6 +37,33 @@ func TestUpdateRunHelper(t *testing.T) {
 // The Update page's control: what runs, what each stage offers against it,
 // the update it starts and what that printed, and the marker of an update
 // that is under way or was interrupted.
+// The page's bar follows the update: what it has printed says where it is
+// until the binary is swapped, and from there its marker does. The steps
+// only go up, and the two that stop this serve say so.
+func TestUpdateProgressFollowsTheUpdate(t *testing.T) {
+	last := 0
+	for _, c := range []struct {
+		lines      []string
+		marker     string
+		step       string
+		restarting bool
+	}{
+		{nil, "", "Checking the release", false},
+		{[]string{"update available: 0.4.0 -> 0.4.1"}, "", "Downloading and verifying the release", false},
+		{[]string{"update available: 0.4.0 -> 0.4.1", "verified checksum and the project key's signature"}, "", "Backing up your data", false},
+		{[]string{"update available: 0.4.0 -> 0.4.1", "verified checksum only (no key)", "backup written: /x"}, "", "Installing the new version", false},
+		{[]string{"backup written: /x"}, "swap", "Installing the new version", false},
+		{[]string{"backup written: /x"}, "restart", "Restarting Tenant", true},
+		{[]string{"backup written: /x"}, "confirm", "Waiting for the new version to answer", true},
+	} {
+		step, percent, restarting := updateProgress(c.lines, c.marker)
+		if step != c.step || restarting != c.restarting || percent <= last || percent >= 100 {
+			t.Errorf("%v with marker %q: %q %d%% restarting=%v, want %q after %d%%, restarting=%v", c.lines, c.marker, step, percent, restarting, c.step, last, c.restarting)
+		}
+		last = percent
+	}
+}
+
 func TestDashSelfUpdate(t *testing.T) {
 	releaseBuild(t, "9.9.9")
 	f := newFakeRelease(t, "v9.9.9", nil)

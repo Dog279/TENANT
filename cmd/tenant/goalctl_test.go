@@ -364,80 +364,8 @@ func TestGoalControl_ContinueAfterClearIsEmpty(t *testing.T) {
 	}
 }
 
-// The dashboard adapter shows the live goal, and Stop clears it once with one
-// line to the terminal feed; a second Stop, or one on a met goal, is "not
-// running" and says nothing.
-func TestDashGoal_ShowAndClear(t *testing.T) {
-	if newDashGoal(nil, nil) != nil {
-		t.Fatal("newDashGoal(nil) should be an untyped nil")
-	}
-	gc := &goalControl{maxTurns: 20}
-	var said []string
-	d := newDashGoal(gc, func(s string) { said = append(said, s) })
-	if v := d.Show(); v.Active || v.Met {
-		t.Errorf("fresh goal view = %+v, want idle", v)
-	}
-	if d.Clear() || len(said) != 0 {
-		t.Errorf("Clear with no goal: stopped or said %q", said)
-	}
-
-	_, _, _ = gc.Set(context.Background(), "keep the build green")
-	gc.turns, gc.lastJudge = 3, "the tests still fail"
-	v := d.Show()
-	if !v.Active || v.Met || v.Condition != "keep the build green" || v.Turns != 3 || v.MaxTurns != 20 || v.LastCheck != "the tests still fail" || v.Elapsed == "" {
-		t.Errorf("active view = %+v", v)
-	}
-	if !d.Clear() {
-		t.Fatal("Clear on a running goal should report it stopped")
-	}
-	if len(said) != 1 || !strings.Contains(said[0], "stopped from the dashboard") || !strings.Contains(said[0], "keep the build green") {
-		t.Errorf("notify = %q, want one line naming the goal and the dashboard", said)
-	}
-	if gc.Active() || d.Show().Active {
-		t.Error("the goal is still active after Clear")
-	}
-	if d.Clear() || len(said) != 1 {
-		t.Errorf("a second Clear stopped something or said more: %q", said)
-	}
-
-	_, _, _ = gc.Set(context.Background(), "done already")
-	gc.met = true
-	if v := d.Show(); v.Active || !v.Met || v.Condition != "done already" {
-		t.Errorf("met view = %+v, want Met only", v)
-	}
-	if d.Clear() {
-		t.Error("Clear on a met goal should report nothing running")
-	}
-}
-
-// goalctl's own status texts never reach the page as "Latest check" (D21):
-// an empty judge reply reads plainly, the cap line is dropped, and the
-// judge's own reason passes through.
-func TestDashGoal_LatestCheckIsPlain(t *testing.T) {
-	gc := &goalControl{maxTurns: 2}
-	d := newDashGoal(gc, nil)
-	_, _, _ = gc.Set(context.Background(), "x")
-	_, empty := parseJudgeVerdict("")
-	gc.turns = gc.maxTurns
-	if _, _, atCap, _ := gc.Judge(context.Background(), ""); !atCap {
-		t.Fatal("Judge at the cap should report atCap")
-	}
-	capLine := gc.Show().LastJudge
-	for raw, want := range map[string]string{
-		empty:                            "The check gave no clear answer.",
-		"judge response was unparseable": "The check gave no clear answer.",
-		capLine:                          "",
-		"the tests still fail":           "the tests still fail",
-	} {
-		gc.lastJudge = raw
-		if got := d.Show().LastCheck; got != want {
-			t.Errorf("LastJudge %q shows %q, want %q", raw, got, want)
-		}
-	}
-}
-
-// C-5: a Stop on the dashboard while the judge runs, then a new goal set
-// before it answers: the old verdict must not mark the new goal met (or
+// C-5: a /goal clear while the judge runs, then a new goal set before it
+// answers: the old verdict must not mark the new goal met (or
 // count a step of it), and no extra turn is started for it.
 func TestGoalControl_StaleJudgeLeavesTheNextGoalAlone(t *testing.T) {
 	for _, verdict := range []string{"MET", "NOT_MET: still missing the file"} {
@@ -462,7 +390,6 @@ func TestGoalControl_StaleJudgeLeavesTheNextGoalAlone(t *testing.T) {
 		if _, _, err := gc.Set(context.Background(), "old goal"); err != nil {
 			t.Fatal(err)
 		}
-		d := newDashGoal(gc, nil)
 		type verdictOut struct {
 			met, atCap bool
 			reason     string
@@ -473,9 +400,7 @@ func TestGoalControl_StaleJudgeLeavesTheNextGoalAlone(t *testing.T) {
 			done <- verdictOut{met, atCap, reason}
 		}()
 		<-entered
-		if !d.Clear() { // the dashboard's Stop
-			t.Fatal("stop refused")
-		}
+		gc.Clear() // /goal clear, while the judge is still out
 		if _, _, err := gc.Set(context.Background(), "new goal"); err != nil {
 			t.Fatal(err)
 		}
