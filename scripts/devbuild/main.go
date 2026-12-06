@@ -74,6 +74,14 @@ var (
 	// goBuild builds ./cmd/tenant of the checkout at root for one target, as
 	// a release does (no cgo, no local paths in the binary), into out.
 	goBuild = func(root, out, goos, goarch, ldflags string) error {
+		// The container job supervisor is embedded in Tenant (TEN-575), as a
+		// release embeds it (.goreleaser.yaml's before hook).
+		gen := exec.Command("go", "generate", "./internal/sandbox")
+		gen.Dir = root
+		gen.Stdout, gen.Stderr = os.Stderr, os.Stderr
+		if err := gen.Run(); err != nil {
+			return fmt.Errorf("go generate ./internal/sandbox: %w", err)
+		}
 		cmd := exec.Command("go", "build", "-trimpath", "-ldflags", ldflags, "-o", out, "./cmd/tenant")
 		cmd.Dir = root
 		cmd.Env = append(os.Environ(), "GOOS="+goos, "GOARCH="+goarch, "CGO_ENABLED=0")

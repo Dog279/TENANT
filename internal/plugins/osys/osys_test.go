@@ -1079,8 +1079,79 @@ func TestExecBackgroundAndProcess(t *testing.T) {
 	if out, _, _ := od.Dispatch(ctx, call("os_exec", map[string]any{"command": "make", "timeout": 7})); out != "ran" || ranTO != 7*time.Second {
 		t.Fatalf("without a starter the runner runs it: %q %s", out, ranTO)
 	}
-	if out, isErr, _ := od.Dispatch(ctx, call("os_exec", map[string]any{"command": "make", "background": true})); !isErr || !strings.Contains(out, "host only") {
-		t.Fatalf("background on a confined surface is refused: isErr=%v %q", isErr, out)
+	if out, isErr, _ := od.Dispatch(ctx, call("os_exec", map[string]any{"command": "make", "background": true})); !isErr || !strings.Contains(out, "cannot run a background process") {
+		t.Fatalf("background where the starter refuses is refused: isErr=%v %q", isErr, out)
+	}
+}
+
+// TEN-575: background: true reaches the starter marked as such, so a
+// sandboxed surface runs it as a job while its foreground commands keep the
+// runner; no more than maxJobs run at once; and a log keeps maxLogBytes.
+func TestBackgroundJobsAreMarkedCappedAndBounded(t *testing.T) {
+	var procs []*fakeProc
+	var logs []io.Writer
+	var marked []bool
+	var mu sync.Mutex
+	svc := &Service{run: func(context.Context, string, time.Duration) (string, error) { return "ran", nil },
+		start: func(ctx context.Context, _ string, log io.Writer) (Proc, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			f := newFakeProc(2000 + len(procs))
+			procs, logs, marked = append(procs, f), append(logs, log), append(marked, IsBackground(ctx))
+			return f, nil
+		}, procDir: t.TempDir(), timeout: time.Second, procs: map[string]*proc{}}
+	t.Cleanup(svc.Close)
+	ctx := context.Background()
+	for i := 0; i < maxJobs; i++ {
+		if _, err := svc.Background(ctx, "sleep 300"); err != nil {
+			t.Fatalf("job %d: %v", i+1, err)
+		}
+	}
+	if !marked[0] {
+		t.Fatal("background: true did not reach the starter marked as a background start")
+	}
+	if _, err := svc.Background(ctx, "one too many"); err == nil || !strings.Contains(err.Error(), "the most there may be") {
+		t.Fatalf("job %d was started: %v", maxJobs+1, err)
+	}
+	procs[0].exit(nil)
+	<-svc.procs[func() string {
+		for id, pr := range svc.procs {
+			if pr.PID == procs[0].pid {
+				return id
+			}
+		}
+		return ""
+	}()].pumped
+	if _, err := svc.Background(ctx, "room again"); err != nil {
+		t.Fatalf("a job ended, yet another may not start: %v", err)
+	}
+
+	// The log: the first maxLogBytes kept, the rest counted in a last line.
+	lw := logs[1].(*cappedLog)
+	big := bytes.Repeat([]byte("x"), 1<<20)
+	for i := 0; i < maxLogBytes>>20; i++ {
+		_, _ = lw.Write(big)
+	}
+	if n, err := lw.Write([]byte("over the cap")); err != nil || n != len("over the cap") {
+		t.Fatalf("a write past the cap: %d %v", n, err)
+	}
+	path := lw.f.Name()
+	procs[1].exit(nil)
+	for _, pr := range svc.procs {
+		if pr.PID == procs[1].pid {
+			<-pr.pumped
+		}
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Size() > maxLogBytes+200 {
+		t.Fatalf("the log grew to %d bytes, past its %d", fi.Size(), maxLogBytes)
+	}
+	tail, _ := os.ReadFile(path)
+	if !strings.Contains(string(tail[len(tail)-200:]), "12 more bytes of output were not kept") {
+		t.Fatalf("the log does not end by saying what it dropped: %q", tail[len(tail)-200:])
 	}
 }
 

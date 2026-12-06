@@ -28,7 +28,15 @@ type Process struct {
 	done    chan struct{}
 	err     error  // Wait's result; set before done closes
 	release func() // the backend's cleanup once the process has exited
-	killed  atomic.Bool
+	// kill ends the process and everything it started: the backend's process
+	// group, Job Object or container. nil kills the started process alone.
+	kill   func() error
+	killed atomic.Bool
+	// pauseBeats stops a supervised container's heartbeats without closing
+	// its stdin: the tests' stand-in for a Tenant that hangs (container_job.go).
+	pauseBeats atomic.Bool
+	// container is a container job's container name, "" for anything else.
+	container string
 }
 
 // Starter is a backend that can start a long-lived process.
@@ -152,7 +160,11 @@ func (p *Process) Close(grace time.Duration) error {
 	case <-time.After(grace):
 	}
 	p.killed.Store(true)
-	_ = p.cmd.Process.Kill()
+	if p.kill != nil {
+		_ = p.kill()
+	} else {
+		_ = p.cmd.Process.Kill()
+	}
 	select {
 	case <-p.done:
 		_ = p.stdout.Close() // whatever still held the write end, the reader is done

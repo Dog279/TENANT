@@ -478,13 +478,26 @@ func profileStarter(resolve func(ctx context.Context) (execProfile, string, erro
 			return nil, err
 		}
 		be, err := profileBackend(ctx, p, surface)
-		if err != nil || be.Isolation() != sandbox.IsolationNone {
+		if err != nil {
+			return nil, osys.ErrNoBackground
+		}
+		confined := be.Isolation() != sandbox.IsolationNone
+		if confined && !osys.IsBackground(ctx) {
+			// A sandboxed foreground command keeps the runner: its refusals,
+			// approvals, attribution and timeout (TEN-575).
 			return nil, osys.ErrNoBackground
 		}
 		pol := p.Policy
 		pol.Stderr = log
-		if pol.WorkDir = osys.WorkDir(ctx); pol.WorkDir == "" {
-			pol.WorkDir, _ = os.UserHomeDir()
+		switch {
+		case !confined:
+			if pol.WorkDir = osys.WorkDir(ctx); pol.WorkDir == "" {
+				pol.WorkDir, _ = os.UserHomeDir()
+			}
+		case osys.WorkDir(ctx) != "":
+			// As the runner: a confining backend's work dir is a writable
+			// root, so a model-chosen folder is refused, not opened.
+			return nil, fmt.Errorf("workdir is only used when commands run on the host; the %s surface runs them in the %s sandbox, so cd inside the command instead", surface, be.Name())
 		}
 		return startExec(ctx, be, sandbox.Command{Shell: command, Surface: surface}, pol)
 	}
@@ -497,7 +510,7 @@ func startExec(ctx context.Context, be sandbox.Backend, cmd sandbox.Command, pol
 	ctx, act := event.Start(ctx, sandbox.Run, "surface", cmd.Surface, "backend", be.Name(),
 		"command", clipLog(commandText(cmd)), "background", true)
 	pol.Env.Add = capture.New(ctx, "sandbox").Env()
-	p, err := sandbox.Start(ctx, be, sandbox.ShellArgv(cmd.Shell), pol)
+	p, err := sandbox.StartJob(ctx, be, cmd, pol)
 	if err != nil {
 		act.End(&err)
 		auditExec(ctx, be.Name(), cmd, pol.Enforce, sandbox.Result{}, err)
@@ -533,6 +546,9 @@ type loggedProc struct {
 func (p *loggedProc) Wait() error {
 	err := p.Process.Wait()
 	p.once.Do(func() { p.log(err) })
+	if why := sandbox.JobEndedWhy(err); why != "" {
+		return fmt.Errorf("%w: %s", err, why)
+	}
 	return err
 }
 

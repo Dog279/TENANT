@@ -5,6 +5,28 @@ Releases page.
 
 ## Unreleased
 
+- **Background commands end whole, end with Tenant, and run in the sandbox (TEN-575).**
+  - Killing a background command (`os_process kill`), or Tenant shutting down, now ends
+    everything the command started. It used to end the first process only, so a dev server a
+    shell had started kept running.
+  - A Tenant that dies, however it dies, takes its background commands with it: on Linux and
+    macOS a small watcher kills the command's process group when Tenant's pipe to it closes; on
+    Windows each host command runs in a Job Object that the system ends with Tenant.
+  - A surface whose commands run in a sandbox can now run a background command
+    (`background: true`) inside it. Its foreground commands are unchanged. In the container
+    sandbox each background command gets a container of its own, whose first process is a
+    small supervisor: Tenant sends it a heartbeat every 30 seconds over the container's
+    input, and the container ends when that input closes or three heartbeats in a row are
+    missed, so it never outlives its Tenant, even one that never starts again. The command
+    cannot stop the supervisor, and only Tenant can make a valid heartbeat.
+  - At most 8 background commands run at once, and a background command's log keeps its
+    first 64 MB.
+  - The supervisor is a small Go program that every Tenant build carries (about 4 MB, for
+    Linux amd64 and arm64) and mounts read-only into the container: a Tenant update brings
+    its own, and the sandbox image is never rebuilt for it. Building from source now runs
+    `go generate ./internal/sandbox` first; a build without it refuses background commands
+    in the container sandbox and says so.
+
 - **Dashboard on the local network: the command says when a firewall is what stops another
   computer.** A browser on another computer that waits and then gives up was almost always
   stopped by a firewall on the computer running Tenant, and a Tenant that runs as a service or a

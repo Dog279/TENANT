@@ -105,7 +105,7 @@ self-improvement scheduler.
 **Design intent:** preserve a pure-Go, single-binary, local-first deployment
 option while allowing operators to opt into cloud inference.
 
-**Build:** `go build -o tenant ./cmd/tenant` (pure Go, no CGO, single binary)
+**Build:** `go generate ./internal/sandbox && go build -o tenant ./cmd/tenant` (pure Go, no CGO, single binary; the generate step builds the container job supervisor the binary embeds)
 **Test:** `go test ./...` (see current Windows verification status above;
 `-race` needs `CGO_ENABLED=1`)
 **Module:** `tenant` (local, no remote) — Go 1.27, toolchain go1.27.4
@@ -1749,6 +1749,7 @@ auto-tested (no TTY in CI) — honest.
 ## 8. Commands
 
 ```
+go generate ./internal/sandbox        # the container job supervisor the binary embeds
 go build -o tenant ./cmd/tenant       # single binary, pure Go
 go test ./...                          # current Windows status is documented above
 go vet ./...                           # clean

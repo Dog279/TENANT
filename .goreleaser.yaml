@@ -2,6 +2,12 @@ version: 2
 
 project_name: tenant
 
+before:
+  hooks:
+    # The container job supervisor (TEN-575) is embedded in every build: a
+    # Tenant built without it refuses background jobs in the container sandbox.
+    - go generate ./internal/sandbox
+
 builds:
   - id: tenant
     main: ./cmd/tenant

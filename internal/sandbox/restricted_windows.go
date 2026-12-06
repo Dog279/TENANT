@@ -164,8 +164,13 @@ func (b *windowsRestricted) Start(ctx context.Context, argv []string, pol Policy
 	}
 	c.Env = pol.Env.materialize(os.Environ())
 	c.SysProcAttr = procAttr(windows.CREATE_SUSPENDED)
-	return startProcess(c, pol.Stderr, func(pid int) error { return assignAndResume(job, pid) },
+	p, err := startProcess(c, pol.Stderr, func(pid int) error { return assignAndResume(job, pid) },
 		func() { windows.CloseHandle(job) }) // kill-on-close ends anything the server left behind
+	if err != nil {
+		return nil, err
+	}
+	p.kill = func() error { return windows.TerminateJobObject(job, 1) }
+	return p, nil
 }
 
 func init() { registerJobObject(newJobObjectBackend) }
