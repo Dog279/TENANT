@@ -28,6 +28,15 @@ Releases page.
 
 - **Dashboard: the menu's section titles are larger, with a line under each.**
 
+- **Dashboard Sub-agents page: Edit opens a popup.** A sub-agent's name, model and
+  instructions are one form in a box over the page, where Edit used to open a card at the top
+  of the other column with a Save button for each. **OK** saves the boxes that were changed
+  and closes it; **Cancel** (or Escape) closes it and saves nothing; the list stays where it
+  was scrolled. The boxes show what the sub-agent has now, and picking another provider
+  empties the Model box. One route, `POST /agents/edit`, replaces `/agents/model` and
+  `/agents/rename`. Emptying the instructions box deletes nothing: **Clear instructions**
+  does, and still asks first.
+
 - **A long turn on vLLM no longer slows down with every step.** Tenant counted every message
   of the conversation again before each step, and on vLLM a count is a request to the
   server's `/tokenize`. A 200-step computer-use turn spent 12 seconds a step on it by the

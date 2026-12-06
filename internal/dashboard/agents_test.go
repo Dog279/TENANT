@@ -148,7 +148,7 @@ func TestAgents_List(t *testing.T) {
 		`<span class="tag">Built in</span>`, `<span class="tag">Customized</span>`,
 		"Uses your main model", "cloud · gpt-4o", "Sends its work to OpenAI.",
 		"Needs attention: its model provider is missing",
-		`href="/agents?edit=researcher#edit"`,
+		`href="/agents?edit=researcher" data-on:click__prevent="@get(el.href, {retryMaxCount:0})"`,
 		`action="/agents/reset"`, "Undo your changes to QA?",
 		`action="/agents/remove"`, "Remove researcher?",
 		`action="/agents/add"`,
@@ -172,7 +172,7 @@ func TestAgents_List(t *testing.T) {
 		t.Errorf("a customized built-in offers Remove, not just Reset:\n%s", qa)
 	}
 	if strings.Contains(body, `id="edit"`) {
-		t.Error("the edit panel shows without ?edit=")
+		t.Error("the edit popup shows without ?edit=")
 	}
 }
 
@@ -194,10 +194,11 @@ func TestAgents_LimitsCard(t *testing.T) {
 	}
 }
 
-// ?edit= opens the helper's panel: model, name (only for the operator's own
-// helpers), and the instructions editor behind Advanced (D32), with Clear as
-// a confirm step.
-func TestAgents_EditPanelAdvanced(t *testing.T) {
+// ?edit= opens the helper's popup: one form with its name (only for the
+// operator's own helpers), its model and, behind Advanced (D32), its
+// instructions, each box holding what the helper has now; OK, Cancel, and
+// Clear as a confirm step of its own.
+func TestAgents_EditPopup(t *testing.T) {
 	fa := sampleAgents()
 	// A Windows checkout gives the templates CRLF line ends.
 	body := strings.ReplaceAll(get(t, agentsServer(fa, cloudModels...), "/agents?edit=Programmer").Body.String(), "\r\n", "\n")
@@ -206,14 +207,26 @@ func TestAgents_EditPanelAdvanced(t *testing.T) {
 	}
 	adv := body[strings.Index(body, `<details class="advanced" data-preserve-attr="open"><summary>Advanced</summary>`):]
 	adv = adv[:strings.Index(adv, "</details>\n")]
-	for _, want := range []string{`<textarea name="soul"`, "Smallest diff first.</textarea>", `action="/agents/soul"`, `class="confirm-step"`,
-		"Clear this sub-agent&#39;s instructions? Its current instructions are deleted and can&#39;t be brought back here."} {
+	for _, want := range []string{`<textarea name="soul"`, "Smallest diff first.</textarea>"} {
 		if !strings.Contains(adv, want) {
 			t.Errorf("Advanced lacks %q:\n%s", want, adv)
 		}
 	}
-	if strings.Contains(body, `action="/agents/rename"`) {
-		t.Error("a built-in's panel offers Rename")
+	for _, want := range []string{`role="dialog" aria-modal="true"`, `<form method="POST" action="/agents/edit" id="agent-edit-form"`,
+		`<button type="submit" form="agent-edit-form" class="btn on">OK</button>`, `href="/agents" data-on:click__prevent=`,
+		`action="/agents/soul"`, `class="confirm-step"`,
+		"Clear this sub-agent&#39;s instructions? Its current instructions are deleted and can&#39;t be brought back here.",
+		// It uses the main model: that is the choice shown, so OK moves it to no other.
+		`<option value="" selected>Your main model</option>`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the popup lacks %q", want)
+		}
+	}
+	if strings.Count(body, "<form") != strings.Count(body, "</form>") || strings.Contains(body[strings.Index(body, `id="agent-edit-form"`):strings.Index(body, `form="agent-edit-form"`)], `action="/agents/soul"`) {
+		t.Error("Clear instructions is a form inside the popup's form")
+	}
+	if strings.Contains(body, `name="new_name"`) {
+		t.Error("a built-in's popup offers a new name")
 	}
 	// A hosted provider says where the work goes before it's picked (D18).
 	if !strings.Contains(body, `<option value="cloud">cloud · gpt-4o · sends its work to OpenAI</option>`) || !strings.Contains(body, `<option value="gpu">gpu · aeon</option>`) {
@@ -221,17 +234,31 @@ func TestAgents_EditPanelAdvanced(t *testing.T) {
 	}
 
 	body = get(t, agentsServer(sampleAgents(), cloudModels...), "/agents?edit=researcher").Body.String()
-	if !strings.Contains(body, `action="/agents/rename"`) || !strings.Contains(body, `<option value="cloud" selected>`) {
-		t.Error("the operator's own helper lacks Rename, or its provider isn't selected")
+	for _, want := range []string{`name="new_name" class="cinput" required maxlength="64" pattern="[A-Za-z0-9_\-]+" value="researcher"`,
+		`<option value="cloud" selected>cloud · gpt-4o · sends its work to OpenAI</option>`, `name="model" class="cinput" maxlength="200" value="gpt-4o"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the operator's own helper's popup lacks %q", want)
+		}
 	}
-	if !strings.Contains(body, "Now: cloud · gpt-4o. Sends its work to OpenAI.") {
-		t.Error("the current model doesn't say where the work goes")
+	if strings.Contains(body, "Your main model</option>") || strings.Contains(body, "Clear instructions") {
+		t.Error("a helper with a listed provider is offered the main model, or Clear with no instructions")
 	}
-	if strings.Contains(body, "Clear instructions") {
-		t.Error("Clear is offered for a helper with no instructions")
+	// A provider that is gone from the Model page stays the choice shown.
+	if body = get(t, agentsServer(sampleAgents(), cloudModels...), "/agents?edit=orphan").Body.String(); !strings.Contains(body, `<option value="gone" selected>gone (not on the Model page)</option>`) {
+		t.Error("a missing provider isn't the choice shown: OK would move the helper to another")
 	}
 	if strings.Contains(get(t, agentsServer(sampleAgents(), cloudModels...), "/agents?edit=nobody").Body.String(), `id="edit"`) {
-		t.Error("a panel opened for a helper that doesn't exist")
+		t.Error("a popup opened for a helper that doesn't exist")
+	}
+
+	// A tap on Edit asks through Datastar: the answer is the popup alone,
+	// so the page behind it is not drawn again.
+	req := httptest.NewRequest("GET", "/agents?edit=researcher", nil)
+	req.Header.Set("Datastar-Request", "true")
+	rec := httptest.NewRecorder()
+	agentsServer(sampleAgents(), cloudModels...).handleAgentsPage(rec, req)
+	if got := rec.Body.String(); !strings.Contains(got, `<div id="agent-edit">`) || !strings.Contains(got, `id="agent-edit-form"`) || strings.Contains(got, `id="agents-body"`) || strings.Contains(got, `action="/agents/add"`) {
+		t.Errorf("a tap on Edit is answered with:\n%s", got)
 	}
 }
 
@@ -239,7 +266,7 @@ func TestAgents_EditPanelAdvanced(t *testing.T) {
 func TestAgents_NoModels(t *testing.T) {
 	for _, s := range []*Server{agentsServer(sampleAgents()), agentsServer(sampleAgents(), []ModelView{}...)} {
 		body := get(t, s, "/agents?edit=researcher").Body.String()
-		if strings.Contains(body, `action="/agents/add"`) || strings.Contains(body, `action="/agents/model"`) {
+		if strings.Contains(body, `action="/agents/add"`) || strings.Contains(body, `name="provider"`) {
 			t.Error("the add or model form shows without any model")
 		}
 		if !strings.Contains(body, `<a href="/models">Model page</a>`) {
@@ -305,12 +332,15 @@ func TestAgents_Changes(t *testing.T) {
 	}{
 		{"/agents/add", url.Values{"name": {" helper1 "}, "provider": {" cloud "}, "model": {" gpt-4o "}, "description": {" checks things "}},
 			"Add|helper1|cloud|gpt-4o|checks things", "/agents?", "Added helper1. Your main agent learns about new and renamed sub-agents when Tenant restarts; until then, ask for helper1 by name in chat."},
-		{"/agents/model", url.Values{"name": {"QA"}, "provider": {"cloud"}, "model": {" gpt-4o "}},
-			"SetModel|QA|cloud|gpt-4o", "/agents?QA", "QA will use cloud · gpt-4o from its next task."},
-		{"/agents/model", url.Values{"name": {"QA"}, "provider": {"gpu"}},
-			"SetModel|QA|gpu|", "/agents?QA", "QA will use gpu from its next task."},
-		{"/agents/rename", url.Values{"name": {"researcher"}, "new_name": {" reader "}},
+		// The popup's OK saves the one thing that was changed, and closes.
+		{"/agents/edit", url.Values{"name": {"QA"}, "provider": {"cloud"}, "model": {" gpt-4o "}},
+			"SetModel|QA|cloud|gpt-4o", "/agents?", "QA will use cloud · gpt-4o from its next task."},
+		{"/agents/edit", url.Values{"name": {"QA"}, "provider": {"gpu"}},
+			"SetModel|QA|gpu|", "/agents?", "QA will use gpu from its next task."},
+		{"/agents/edit", url.Values{"name": {"researcher"}, "provider": {"cloud"}, "model": {"gpt-4o"}, "new_name": {" reader "}},
 			"Rename|researcher|reader", "/agents?", "Renamed researcher to reader. Your main agent learns about new and renamed sub-agents when Tenant restarts; until then, ask for reader by name in chat."},
+		{"/agents/edit", url.Values{"name": {"Programmer"}, "soul": {"Smallest diff first.\r\nThen test."}},
+			"SetSoul|Programmer|Smallest diff first.\r\nThen test.", "/agents?", "Saved Programmer's instructions."},
 		{"/agents/remove", url.Values{"name": {"researcher"}, "confirm": {"yes"}}, "Remove|researcher", "/agents?", "Removed researcher."},
 		{"/agents/reset", url.Values{"name": {"QA"}, "confirm": {"yes"}}, "Remove|QA", "/agents?", "QA is back to its built-in model and instructions."},
 		{"/agents/soul", url.Values{"name": {"QA"}, "confirm": {"yes"}}, "SetSoul|QA|", "/agents?QA", "Cleared QA's instructions."},
@@ -321,8 +351,29 @@ func TestAgents_Changes(t *testing.T) {
 			t.Errorf("%s: calls %q, back to %q, msg %q, err %q\nwant %q, %q, %q", tc.path, fa.changes(), page, msg, errMsg, tc.call, tc.page, tc.msg)
 		}
 	}
-	// A Windows service says how to restart it.
+	// Everything changed at once: the model, the instructions, and the name
+	// last, since the other two go by it.
 	fa := sampleAgents()
+	_, msg, _ := agentsFlash(t, post(t, agentsServer(fa, cloudModels...), "/agents/edit",
+		url.Values{"name": {"researcher"}, "provider": {"gpu"}, "new_name": {"reader"}, "soul": {"Read twice."}}))
+	if !slices.Equal(fa.changes(), []string{"SetModel|researcher|gpu|", "SetSoul|researcher|Read twice.", "Rename|researcher|reader"}) ||
+		!strings.HasPrefix(msg, "researcher will use gpu from its next task. Saved researcher's instructions. Renamed researcher to reader.") {
+		t.Errorf("OK with everything changed: calls %q, msg %q", fa.changes(), msg)
+	}
+	// OK on a popup nobody typed in changes nothing and closes it: a browser
+	// sends the instructions back with CRLF and a newline at the end.
+	for _, form := range []url.Values{
+		{"name": {"researcher"}, "provider": {"cloud"}, "model": {"gpt-4o"}, "new_name": {"researcher"}, "soul": {""}},
+		{"name": {"Programmer"}, "provider": {""}, "model": {""}, "soul": {"Smallest diff first.\r\n"}},
+		{"name": {"orphan"}, "provider": {"gone"}, "new_name": {"orphan"}},
+	} {
+		fa = sampleAgents()
+		if page, msg, errMsg := agentsFlash(t, post(t, agentsServer(fa, cloudModels...), "/agents/edit", form)); len(fa.changes()) != 0 || page != "/agents?" || msg != "" || errMsg != "" {
+			t.Errorf("OK with nothing changed (%v): calls %q, back to %q, msg %q, err %q", form, fa.changes(), page, msg, errMsg)
+		}
+	}
+	// A Windows service says how to restart it.
+	fa = sampleAgents()
 	fa.restart = "Restart the Tenant service (open Services, find Tenant, click Restart)."
 	if _, msg, _ := agentsFlash(t, post(t, agentsServer(fa, cloudModels...), "/agents/add", url.Values{"name": {"h"}, "provider": {"cloud"}})); !strings.HasSuffix(msg, "by name in chat. "+fa.restart) {
 		t.Errorf("add on a service: %q", msg)
@@ -339,11 +390,13 @@ func TestAgents_Validation(t *testing.T) {
 		{"/agents/add", url.Values{"name": {"h"}}, "Pick a model provider for the sub-agent."},
 		{"/agents/add", url.Values{"name": {strings.Repeat("n", 65)}, "provider": {"cloud"}}, "Keep the name to 64 characters or fewer."},
 		{"/agents/add", url.Values{"name": {"h"}, "provider": {"cloud"}, "description": {strings.Repeat("é", 501)}}, "Keep what it's for to 500 characters or fewer."},
-		{"/agents/model", url.Values{"name": {"QA"}}, "Pick a model provider for the sub-agent."},
-		{"/agents/rename", url.Values{"name": {"researcher"}, "new_name": {"  "}}, "Type the sub-agent's new name."},
-		{"/agents/rename", url.Values{"name": {"researcher"}, "new_name": {strings.Repeat("n", 65)}}, "Keep the name to 64 characters or fewer."},
+		{"/agents/edit", url.Values{"name": {"QA"}, "model": {"gpt-4o"}}, "Pick a model provider for the sub-agent."},
+		{"/agents/edit", url.Values{"name": {"researcher"}, "provider": {"gpu"}, "new_name": {strings.Repeat("n", 65)}}, "Keep the name to 64 characters or fewer."},
+		// Emptying the box deletes nothing: Clear instructions does, and asks first.
+		{"/agents/edit", url.Values{"name": {"Programmer"}, "provider": {"gpu"}, "soul": {" \r\n "}}, "To delete the instructions, use Clear instructions."},
+		{"/agents/edit", url.Values{"name": {"nobody"}, "provider": {"gpu"}}, "That sub-agent isn't there anymore."},
 		{"/agents/add", url.Values{"name": {"h"}, "provider": {"cloud"}, "model": {strings.Repeat("m", 201)}}, "Keep the model name to 200 characters or fewer."},
-		{"/agents/model", url.Values{"name": {"QA"}, "provider": {"cloud"}, "model": {strings.Repeat("m", 201)}}, "Keep the model name to 200 characters or fewer."},
+		{"/agents/edit", url.Values{"name": {"QA"}, "provider": {"cloud"}, "model": {strings.Repeat("m", 201)}, "soul": {"Be thorough."}}, "Keep the model name to 200 characters or fewer."},
 		// Reset and Remove both end in the control's Remove: each acts only
 		// on its own kind of helper.
 		{"/agents/reset", url.Values{"name": {"researcher"}, "confirm": {"yes"}}, "Only a changed built-in sub-agent can be reset."},
@@ -358,7 +411,7 @@ func TestAgents_Validation(t *testing.T) {
 	}
 	// No name, or no control: straight back to the page.
 	for _, s := range []*Server{agentsServer(sampleAgents()), agentsServer(nil)} {
-		for _, p := range []string{"/agents/add", "/agents/model", "/agents/soul", "/agents/rename", "/agents/remove", "/agents/reset"} {
+		for _, p := range []string{"/agents/add", "/agents/edit", "/agents/soul", "/agents/remove", "/agents/reset"} {
 			rec := post(t, s, p, url.Values{"name": {""}, "confirm": {"yes"}, "provider": {"cloud"}, "new_name": {"x"}, "soul": {"x"}})
 			if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/agents" {
 				t.Errorf("%s with no name or control = %d → %q", p, rec.Code, rec.Header().Get("Location"))
@@ -382,9 +435,8 @@ func TestAgents_ControlErrors(t *testing.T) {
 	fa.err = errors.New(rawProviderErr)
 	for path, want := range map[string]string{
 		"/agents/add":    "Couldn't add that sub-agent.",
-		"/agents/model":  "Couldn't change that sub-agent's model.",
+		"/agents/edit":   "Couldn't change that sub-agent's model.", // the first of its three saves
 		"/agents/soul":   "Couldn't save the instructions.",
-		"/agents/rename": "Couldn't rename that sub-agent.",
 		"/agents/remove": "Couldn't remove that sub-agent.",
 		"/agents/reset":  "Couldn't reset that sub-agent.",
 	} {
@@ -395,6 +447,15 @@ func TestAgents_ControlErrors(t *testing.T) {
 		rec := post(t, agentsServer(fa, cloudModels...), path, url.Values{"name": {name}, "provider": {"cloud"}, "new_name": {"reader"}, "soul": {"x"}, "confirm": {"yes"}})
 		if _, _, e := agentsFlash(t, rec); e != want || strings.Contains(rec.Header().Get("Location"), "configured") {
 			t.Errorf("%s: err %q (Location %q), want %q", path, e, rec.Header().Get("Location"), want)
+		}
+	}
+	// The popup's other two saves, each the only thing changed.
+	for want, form := range map[string]url.Values{
+		"Couldn't save the instructions.": {"name": {"researcher"}, "provider": {"cloud"}, "model": {"gpt-4o"}, "soul": {"x"}},
+		"Couldn't rename that sub-agent.": {"name": {"researcher"}, "provider": {"cloud"}, "model": {"gpt-4o"}, "new_name": {"reader"}},
+	} {
+		if page, _, e := agentsFlash(t, post(t, agentsServer(fa, cloudModels...), "/agents/edit", form)); e != want || page != "/agents?researcher" {
+			t.Errorf("OK that fails: err %q, back to %q; want %q and the popup still open", e, page, want)
 		}
 	}
 	// Remove and Reset check the list first; when it can't be read, neither
@@ -440,7 +501,7 @@ func TestAgents_RefusesCrossSite(t *testing.T) {
 		s.served().ServeHTTP(rec, req)
 		return rec.Code
 	}
-	for _, p := range []string{"/agents/add", "/agents/model", "/agents/soul", "/agents/rename", "/agents/remove", "/agents/reset"} {
+	for _, p := range []string{"/agents/add", "/agents/edit", "/agents/soul", "/agents/remove", "/agents/reset"} {
 		if code := send(p, ""); code != http.StatusForbidden {
 			t.Errorf("%s without an Origin = %d, want 403", p, code)
 		}

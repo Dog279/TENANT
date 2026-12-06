@@ -242,8 +242,7 @@ var reviewedMutations = map[string]confirmGate{
 	"POST /access/discord/permission":  unless("mode", "ask", "deny"),
 	// Helpers (TEN-209): clearing instructions, removing and resetting lose them.
 	"POST /agents/add":    noStep,
-	"POST /agents/model":  noStep,
-	"POST /agents/rename": noStep,
+	"POST /agents/edit":   noStep,
 	"POST /agents/soul":   {confirms: []url.Values{{}, {"soul": {"  "}}}, passes: []url.Values{{"soul": {"Be terse."}}}},
 	"POST /agents/remove": always,
 	"POST /agents/reset":  always,
