@@ -327,7 +327,9 @@ func TestTapGuardInChrome(t *testing.T) {
 	// which posts without one): #toast-fail shows, and the guard ends at
 	// once, as no post is sent again.
 	fa.setFail(false)
-	err = run(ctx, visit(srv.URL+"/tools"))
+	err = run(ctx, visit(srv.URL+"/tools"),
+		// A group's tools are behind its line: open the one the tap is in.
+		chromedp.Evaluate(`document.getElementById('tool-web_read').closest('details').open = true`, nil))
 	if err != nil {
 		t.Fatalf("opening Tools: %v", err)
 	}
