@@ -57,10 +57,11 @@ type dashboardManager struct {
 	fleet        dashboard.FleetControl        // TEN-533: the fleet's machines (nil-safe)
 	update       dashboard.UpdateControl       // Tenant's own update; serve only (nil-safe)
 	broker       *agent.Broker
-	logs         *logs.Hub          // the unified log book: its folders and ring (nil-safe)
-	runs         *runtrace.Store    // run records, for the log book's timelines (nil-safe)
-	security     logapi.SecurityLog // the Security log's verify and audit export
-	alerts       logapi.AlertConfig // the alert rules in config.json
+	logs         *logs.Hub                // the unified log book: its folders and ring (nil-safe)
+	runs         *runtrace.Store          // run records, for the log book's timelines and the Overview's figures (nil-safe)
+	rates        func() (in, out float64) // what a million tokens cost, for the Overview's estimate (nil-safe)
+	security     logapi.SecurityLog       // the Security log's verify and audit export
+	alerts       logapi.AlertConfig       // the alert rules in config.json
 	log          *slog.Logger
 	notify       func(string)             // feed sink (pushSys) for async status
 	persist      func(enabled bool) error // record the on/off choice to config
@@ -244,6 +245,7 @@ func (m *dashboardManager) enable(wait time.Duration) (string, error) {
 	}
 	if m.runs != nil {
 		srv.SetRunRecords(m.runs.Get)
+		srv.SetUsage(m.runs.Since, m.rates)
 	}
 	srv.SetSecurityLog(m.security)
 	srv.SetAlertRules(m.alerts)
@@ -381,3 +383,18 @@ func (m *dashboardManager) Status() (bool, string) {
 // It is intentionally optional so alternate DashboardControl implementations
 // and test fakes remain source-compatible.
 func (m *dashboardManager) AuthToken() string { return m.cfg.Auth }
+
+// tokenRates reads what a million input and output tokens cost, in dollars,
+// as config.json's budgets name it now (input_cost_per_million_usd,
+// output_cost_per_million_usd): the Overview's cost estimate. 0, 0 while no
+// rate is set or the file can't be read: then the page shows no estimate.
+func tokenRates(cfgDir string) func() (in, out float64) {
+	return func() (float64, float64) {
+		lc, err := loadLaunchConfig(cfgDir)
+		if err != nil {
+			return 0, 0
+		}
+		b := configuredBudgets(lc)
+		return b.InputCostPerMillionUSD, b.OutputCostPerMillionUSD
+	}
+}

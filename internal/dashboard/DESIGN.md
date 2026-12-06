@@ -31,7 +31,7 @@ The operator is not a developer. They run Tenant on a home computer or a Windows
 | soul | personality, instructions |
 | compaction, working set | summaries |
 | superseded | replaced |
-| turn | message, conversation, step |
+| turn | message, conversation, step; on Overview, where they are counted, a task |
 | posture, Read-only / Allow-send | Tools that change things: All off / All on (Overview: What it may do: Look only / Change things) |
 | gated | asks you first |
 | cron, cron-exec | scheduled jobs; "Scheduled jobs may make changes" |
@@ -77,6 +77,8 @@ Pills: `.on-tag` (green, "active"), `.risk` (amber, "can change things"), `.tag`
 Buttons: `.btn`, `.btn.sm`, `.btn.on` (primary), `.btn.danger`.
 
 Banners: `.banner.ok`, `.banner.err`, `.banner.info`, `.banner.warn` (the ui-flash and status-strip partials make them).
+
+Overview (`overview.go`, `dashboard.html`): "Needs you" (`.ov-needs`: a line each for what waits, with its link, or "Nothing needs you right now"), a range switch (`.ov-range`: plain links to `/?range=1d`, `7d`, `30d`), the tiles (`.cards`: the agent's state, then tokens, estimated cost and tasks for the range, each with the last seven days as small bars, `.ov-spark`), one chart, and under it what happened (`.ov-feed`, each line a link into Logs) beside the small cards (`.ov-side`). The figures come from the run records; the cost is those tokens at the operator's rates and is left out, everywhere on the page, while none is set. The chart (`.ov-chart`) is bars sized on the server, a bar an hour (1 day) or a day, input under output with a 2px gap, against a scale whose quarters are round numbers; no script and no chart library. The tallest bar carries its figure, every bar has its figures in its `title`, and "Show the numbers" under the chart is the same data as a table. Its two series colours, `--ov-in` (the brand blue) and `--ov-out` (`#00a888`), pass the colour-blind and contrast checks on both the light and the dark card. What happened is written in the page's words from a record's fields, never as the record's own message, and never with what was said in a turn, which the log book keeps masked.
 
 Tool calls in a row: the chat draws a turn's tool cards inside a `.toolrun`, a `<details class="toolrun-fold">` (its `<summary>` says "Ran 4 tools", or "4 tools" and the one that runs, and counts the failed) followed by `.toolrun-body`, which holds the cards and the "thought for" lines between them. The fold is closed, so a run takes one line; one call alone is drawn as its card (`.toolrun-fold.one` is hidden). A run ends at the agent's next words, a component or a notice. The live stream (`toolRun` in `ssr_chat.go`) and the saved transcript (`toolRunOf`) draw the same elements. A run's id starts with a letter: the stream appends to `#<id>-body`.
 

@@ -64,28 +64,9 @@ func TestSSR_DashboardPage(t *testing.T) {
 	}
 	body := rec.Body.String()
 	// Home was renamed Dashboard→Overview and turned into a status board (TEN-200).
-	for _, want := range []string{"Overview", "Tools enabled", "Look only", "No services connected yet"} {
+	for _, want := range []string{"Overview", "Needs you", `<span class="dim">Nothing needs you right now.</span>`, "Look only", `href="/?range=7d"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("dashboard page missing %q", want)
-		}
-	}
-}
-
-// UX-5: Connected services are the integrations set up and the remote
-// services connected, by name, not every built-in plugin.
-func TestSSR_ConnectedServicesAreTheConnectedOnes(t *testing.T) {
-	s, _ := ssrServer()
-	s.SetIntegrations(&fakeIntegrationsCtl{list: []IntegrationView{{ID: "gsuite", Label: "Google (Gmail, Calendar, Drive) — business / SA + DWD", Configured: true}, {ID: "github", Label: "GitHub"}}})
-	s.SetMCP(&fakeMCPCtl{servers: []MCPServerView{{Label: "mcp:atlassian", Enabled: true}, {Label: "mcp:gone"}}})
-	body := get(t, s, "/").Body.String()
-	for _, want := range []string{`<a class="chip" href="/integrations">Google</a>`, `<a class="chip" href="/mcp">atlassian</a>`} {
-		if !strings.Contains(body, want) {
-			t.Errorf("Overview lacks %q", want)
-		}
-	}
-	for _, not := range []string{">GitHub<", ">gone<", `class="chip">web<`, `class="chip">sql<`} {
-		if strings.Contains(body, not) {
-			t.Errorf("Overview lists %q, which isn't connected", not)
 		}
 	}
 }

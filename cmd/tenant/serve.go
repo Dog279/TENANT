@@ -750,6 +750,7 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 		broker:      evBroker,
 		logs:        hub,
 		runs:        st.runs,
+		rates:       tokenRates(c.cfgDir),
 		security:    securityLogAPI(c),
 		alerts:      alertRulesAPI(c), // the alert rules in config.json (TEN-399)
 		log:         log.With("source", "dashboard"),

@@ -5,6 +5,27 @@ Releases page.
 
 ## Unreleased
 
+- **Dashboard: a new Overview.** The page now shows what the agent did, not only how it is.
+  - **Needs you**, first: requests waiting for your OK, a model it can't reach, alerts, a remote
+    service whose sign-in ended, an update's notices and skills to review, each with its link,
+    or "Nothing needs you right now."
+  - **1 day, 7 days or 30 days** (`/?range=1d`, `7d`, `30d`): tokens, estimated cost and tasks
+    for the range, each beside the last seven days as small bars. A task is one piece of work
+    the agent took on: a message, a scheduled job, a sub-agent's run.
+  - **A chart of tokens**, input and output, by the hour for a day and by the day otherwise.
+    A bar's figures are in its tip, and "Show the numbers" lists them all as a table.
+  - **What happened**: the latest tasks (where each came from, how it ended, its tool calls,
+    tokens and cost), alerts, approvals someone answered and fleet machines connecting or
+    dropping, each a link into Logs. What was said in a task is not shown.
+  - **The cost is an estimate**: the tokens at `budgets.input_cost_per_million_usd` and
+    `output_cost_per_million_usd` in `config.json`. With no rate set the page shows no cost and
+    says where to set one.
+  - The figures are read from the run records (`runs.db`, kept 90 days by default), so they
+    cover the main agent and its sub-agents on every surface.
+  - Gone from the page: the Tools enabled, Working memory and Skills learned counts, and the
+    list of connected services. "What it may do", the fleet and the quality score stay as small
+    cards.
+
 - **Dashboard: an update of this Tenant is followed live.** The Update page shows a bar and
   the step the update is on (checking, downloading and verifying, backing up, installing,
   restarting), above the lines it prints, and draws both again every second, with no reload.

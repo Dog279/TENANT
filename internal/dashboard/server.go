@@ -27,6 +27,7 @@ import (
 	"tenant/internal/logs/event"
 	"tenant/internal/logs/logapi"
 	"tenant/internal/memory/working"
+	"tenant/internal/runtrace"
 )
 
 const maxDashboardRequestBodyBytes = 1 << 20
@@ -105,9 +106,14 @@ type Server struct {
 	research     ResearchControl     // TEN-210: deep research; nil = "isn't available"
 	fleet        FleetControl        // TEN-533: the fleet's machines; nil = "isn't available"
 	update       UpdateControl       // Tenant's own update (update.go); nil = "isn't available"
-	broker       *agent.Broker
-	mux          *http.ServeMux
-	log          *slog.Logger
+	// The Overview's figures (overview.go): the run records from a time on,
+	// and what a million tokens cost; nil = the page shows none.
+	usageRuns  func(ctx context.Context, since time.Time) ([]runtrace.Brief, error)
+	usageRates func() (in, out float64)
+	usageNow   func() time.Time // tests set the page's clock; nil = time.Now
+	broker     *agent.Broker
+	mux        *http.ServeMux
+	log        *slog.Logger
 	// coord serializes Turn execution across ALL /ws connections (TEN-80):
 	// the agent is a single shared instance, so only one turn may run at a
 	// time server-wide. See session.go.

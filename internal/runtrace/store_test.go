@@ -264,3 +264,55 @@ func TestTransactionsTakeTheWriteLockAtBegin(t *testing.T) {
 		t.Fatal("a write went through while an open transaction should hold the write lock")
 	}
 }
+
+// Since gives the runs from a time on, oldest first, without their bodies:
+// the count of a run's tool calls, not the calls. A run that started inside
+// the bound's own second is in, whatever fraction of it its time carries.
+func TestSinceListsBriefsFromATime(t *testing.T) {
+	s, err := Open(":memory:", Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	day := time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)
+	for _, r := range []struct {
+		id   string
+		at   time.Time
+		done bool
+	}{
+		{"old", day.Add(-time.Second), true},
+		{"edge", day.Add(500 * time.Millisecond), true},
+		{"later", day.Add(time.Hour), true},
+		{"running", day.Add(2 * time.Hour), false},
+	} {
+		run := Run{TraceID: r.id, ParentTraceID: "p-" + r.id, AgentID: "main", Source: "cron", StartedAt: r.at}
+		if err := s.Start(ctx, run); err != nil {
+			t.Fatal(err)
+		}
+		if !r.done {
+			continue
+		}
+		run.LatencyMS, run.ThinkMS, run.ToolsMS, run.PromptTokens, run.CompletionTokens = 900, 700, 200, 1200, 80
+		run.ToolCalls = []ToolCall{{ID: "1", Name: "web_read", Arguments: `{"url":"x"}`, Result: "body"}, {ID: "2", Name: "exec"}}
+		run.Outcome, run.ErrorClass = "error", "timeout"
+		if err := s.Finish(ctx, run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.Since(ctx, day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 || got[0].TraceID != "edge" || got[1].TraceID != "later" || got[2].TraceID != "running" {
+		t.Fatalf("Since(day) = %+v; want edge, later, running", got)
+	}
+	want := Brief{TraceID: "later", ParentTraceID: "p-later", AgentID: "main", Source: "cron", StartedAt: day.Add(time.Hour),
+		LatencyMS: 900, ThinkMS: 700, ToolsMS: 200, PromptTokens: 1200, CompletionTokens: 80, ToolCalls: 2, Outcome: "error", ErrorClass: "timeout"}
+	if got[1] != want {
+		t.Errorf("a finished run reads %+v\nwant %+v", got[1], want)
+	}
+	if r := got[2]; r.Outcome != "running" || r.ToolCalls != 0 {
+		t.Errorf("a run still under way reads %+v", r)
+	}
+}

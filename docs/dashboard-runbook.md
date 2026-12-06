@@ -160,7 +160,7 @@ Some things your agent wants to do wait for you first: running a command, changi
 - on **Approvals & safety**, under "Waiting for your OK";
 - above the message box on **Chat**, when you are there;
 - on every page, on the bell at the top right: a red number counts what is waiting, and a click on the bell shows "1 action is waiting for your OK", with an **Answer it** link. While your Chat message is the one waiting, the bell turns amber and that line reads "Your agent is answering a message · It's paused until you answer a request. Answer it";
-- on **Overview**, in the "Waiting for your OK" count.
+- on **Overview**, under "Needs you".
 
 Each request says what your agent wants to do, in which area, which of its tools asked, how long it has waited, and the full text of what it wants to run or send. Special characters that could hide text show as markers like ⟨U+202E⟩. A long request says so ("This request is 41 lines long. Read all of it before you allow it."): scroll through it before you answer.
 
@@ -222,7 +222,7 @@ The menu groups the pages. On a phone, **Menu** at the top opens it; **Log out**
 
 | Page | What it's for | Asks first |
 |---|---|---|
-| **Overview** | How your agent is (an alert, or a model it can't reach), what's waiting for you, what it may do, and the services it's connected to. Its model and quality score show once they have data. | Nothing. |
+| **Overview** | What needs you (requests for your OK, a model it can't reach, alerts, a remote service whose sign-in ended, skills to review), how your agent is, and what it did over **1 day**, **7 days** or **30 days**: tokens, estimated cost and tasks (each message, scheduled job or sub-agent's piece of work it took on), a chart of tokens by hour or by day, and the latest of what happened, each line a link into **Logs**. The cost is an estimate from the rates you set in `config.json` under `"budgets"`; with none set the page shows no cost. Also what it may do, the fleet's machines and the quality score, where there are any. | Nothing. |
 | **Chat** | Talk to your agent. Its requests for your OK appear above the message box. Tool calls made one after another fold into one line ("Ran 4 tools"); click it to see each call. | Nothing. **Stop** is immediate. |
 | **Logs** | Everything your agent and Tenant do, newest first: look into any event, with filters and saved views, and press **○ live** to see new events as they are written. Saving a view, a log's properties and clearing a log answer on the page, with a short note at the top. An old link to the Activity feed opens here. | **Clear** a log. **Reveal** shows a hidden value and is recorded. The Security log can never be cleared. |
 | **Memory** | What your agent knows about you and remembers. | Nothing: a removed fact goes to **Recently removed**, where you can restore it. |
