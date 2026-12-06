@@ -214,7 +214,7 @@ func (s *Store) List(ctx context.Context) ([]Run, error) {
 type Brief struct {
 	TraceID, ParentTraceID, AgentID, Source string
 	StartedAt                               time.Time
-	LatencyMS, ThinkMS, ToolsMS             int64
+	LatencyMS                               int64
 	PromptTokens, CompletionTokens          int
 	ToolCalls                               int // how many, not which
 	Outcome, ErrorClass                     string
@@ -227,7 +227,7 @@ func (s *Store) Since(ctx context.Context, t time.Time) ([]Brief, error) {
 	}
 	// started_at is RFC 3339 in UTC with as many fraction digits as the time
 	// had: the bound stops at the second, so it sorts before every form of it.
-	rows, err := s.db.QueryContext(ctx, `SELECT trace_id,parent_trace_id,agent_id,source,started_at,latency_ms,think_ms,tools_ms,
+	rows, err := s.db.QueryContext(ctx, `SELECT trace_id,parent_trace_id,agent_id,source,started_at,latency_ms,
  prompt_tokens,completion_tokens,json_array_length(tool_calls),outcome,error_class FROM runs
  WHERE started_at >= ? ORDER BY started_at, trace_id`, t.UTC().Format("2006-01-02T15:04:05"))
 	if err != nil {
@@ -239,7 +239,7 @@ func (s *Store) Since(ctx context.Context, t time.Time) ([]Brief, error) {
 		var b Brief
 		var started string
 		var parent, agent, errClass sql.NullString
-		if err := rows.Scan(&b.TraceID, &parent, &agent, &b.Source, &started, &b.LatencyMS, &b.ThinkMS, &b.ToolsMS,
+		if err := rows.Scan(&b.TraceID, &parent, &agent, &b.Source, &started, &b.LatencyMS,
 			&b.PromptTokens, &b.CompletionTokens, &b.ToolCalls, &b.Outcome, &errClass); err != nil {
 			return nil, fmt.Errorf("runtrace: since: %w", err)
 		}

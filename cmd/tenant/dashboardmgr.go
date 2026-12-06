@@ -245,7 +245,7 @@ func (m *dashboardManager) enable(wait time.Duration) (string, error) {
 	}
 	if m.runs != nil {
 		srv.SetRunRecords(m.runs.Get)
-		srv.SetUsage(m.runs.Since, m.rates)
+		srv.SetUsage(usageRuns(m.runs), m.rates)
 	}
 	srv.SetSecurityLog(m.security)
 	srv.SetAlertRules(m.alerts)
@@ -383,6 +383,23 @@ func (m *dashboardManager) Status() (bool, string) {
 // It is intentionally optional so alternate DashboardControl implementations
 // and test fakes remain source-compatible.
 func (m *dashboardManager) AuthToken() string { return m.cfg.Auth }
+
+// usageRuns reads the run records from a time on as the Overview's rows.
+func usageRuns(st *runtrace.Store) func(ctx context.Context, since time.Time) ([]dashboard.UsageRun, error) {
+	return func(ctx context.Context, since time.Time) ([]dashboard.UsageRun, error) {
+		runs, err := st.Since(ctx, since)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]dashboard.UsageRun, len(runs))
+		for i, r := range runs {
+			out[i] = dashboard.UsageRun{TraceID: r.TraceID, ParentTraceID: r.ParentTraceID, AgentID: r.AgentID, Source: r.Source,
+				StartedAt: r.StartedAt, LatencyMS: r.LatencyMS, PromptTokens: r.PromptTokens, CompletionTokens: r.CompletionTokens,
+				ToolCalls: r.ToolCalls, Outcome: r.Outcome, ErrorClass: r.ErrorClass}
+		}
+		return out, nil
+	}
+}
 
 // tokenRates reads what a million input and output tokens cost, in dollars,
 // as config.json's budgets name it now (input_cost_per_million_usd,

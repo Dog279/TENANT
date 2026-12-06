@@ -10,10 +10,9 @@ import (
 
 	"tenant/internal/control"
 	"tenant/internal/logs/event"
-	"tenant/internal/runtrace"
 )
 
-func noRuns(context.Context, time.Time) ([]runtrace.Brief, error) { return nil, nil }
+func noRuns(context.Context, time.Time) ([]UsageRun, error) { return nil, nil }
 
 // ovZone is a zone that is not UTC and not the test machine's: a day is the
 // operator's, whatever the records' own time zone.
@@ -29,8 +28,8 @@ func ovAt(day, hour, min int) time.Time {
 // ovRuns is a week of runs: three turns and a sub-agent's run today (one
 // still running, one failed), one turn yesterday, one six days back, one
 // eight days back, and one after "now", which a clock that jumped could leave.
-func ovRuns() []runtrace.Brief {
-	return []runtrace.Brief{
+func ovRuns() []UsageRun {
+	return []UsageRun{
 		{TraceID: "t-old", Source: "tui", StartedAt: time.Date(2026, 11, 27, 9, 0, 0, 0, ovZone), PromptTokens: 9000, CompletionTokens: 900, Outcome: "success", LatencyMS: 1000},
 		{TraceID: "t-wk", Source: "cron", StartedAt: time.Date(2026, 11, 29, 7, 0, 0, 0, ovZone), PromptTokens: 40000, CompletionTokens: 4000, Outcome: "success", LatencyMS: 100000},
 		{TraceID: "t-yd", Source: "relay", StartedAt: ovAt(4, 23, 59), PromptTokens: 8000, CompletionTokens: 0, Outcome: "partial", LatencyMS: 4000},
@@ -148,7 +147,7 @@ func TestOvChartOf(t *testing.T) {
 	}
 }
 
-func overviewServer(runs func(context.Context, time.Time) ([]runtrace.Brief, error), in, out float64) *Server {
+func overviewServer(runs func(context.Context, time.Time) ([]UsageRun, error), in, out float64) *Server {
 	s := New(Config{}, nil, nil, nil, nil, nil)
 	s.usageNow = func() time.Time { return ovNow }
 	s.SetUsage(runs, func() (float64, float64) { return in, out })
@@ -161,7 +160,7 @@ func overviewServer(runs func(context.Context, time.Time) ([]runtrace.Brief, err
 // "task" on the page.
 func TestOverview_Page(t *testing.T) {
 	var asked time.Time
-	s := overviewServer(func(_ context.Context, since time.Time) ([]runtrace.Brief, error) {
+	s := overviewServer(func(_ context.Context, since time.Time) ([]UsageRun, error) {
 		asked = since
 		return ovRuns(), nil
 	}, 3, 15)
@@ -219,7 +218,7 @@ func TestOverview_Page(t *testing.T) {
 // With no rate set there is no cost: the tile says so and where to set one,
 // and nothing on the page shows a dollar.
 func TestOverview_NoRatesNoCost(t *testing.T) {
-	body := get(t, overviewServer(func(context.Context, time.Time) ([]runtrace.Brief, error) { return ovRuns(), nil }, 0, 0), "/").Body.String()
+	body := get(t, overviewServer(func(context.Context, time.Time) ([]UsageRun, error) { return ovRuns(), nil }, 0, 0), "/").Body.String()
 	if !strings.Contains(body, "No rates set") || !strings.Contains(body, `<a href="/agents#limits">Where to set it</a>`) || regexp.MustCompile(`\$[0-9]`).MatchString(body) || strings.Contains(body, "Estimated cost</th>") || strings.Contains(body, "Cost uses your rates") {
 		t.Errorf("no rates:\n%s", body)
 	}
@@ -249,7 +248,7 @@ func TestOverview_NoFiguresStates(t *testing.T) {
 	if strings.Contains(empty, "Tokens in and out") || strings.Contains(empty, "ov-chart") {
 		t.Error("a range with no runs draws a chart or an in and out bar")
 	}
-	failed := get(t, overviewServer(func(context.Context, time.Time) ([]runtrace.Brief, error) { return nil, errors.New(rawStoreClosed) }, 3, 15), "/").Body.String()
+	failed := get(t, overviewServer(func(context.Context, time.Time) ([]UsageRun, error) { return nil, errors.New(rawStoreClosed) }, 3, 15), "/").Body.String()
 	if !strings.Contains(failed, "Couldn&#39;t read the run records. Reload the page to try again.") || strings.Contains(failed, rawStoreClosed) || strings.Contains(failed, "Tokens today") {
 		t.Errorf("run records that can't be read:\n%s", failed)
 	}
@@ -353,14 +352,14 @@ func TestOverview_FleetCard(t *testing.T) {
 // The harness: a busy day with long names, and run records that can't be read.
 func init() {
 	harnessFakes = append(harnessFakes, func(s *Server, mode fakeMode) {
-		s.SetUsage(func(context.Context, time.Time) ([]runtrace.Brief, error) {
+		s.SetUsage(func(context.Context, time.Time) ([]UsageRun, error) {
 			if mode == failing {
 				return nil, errors.New(rawStoreClosed)
 			}
-			var runs []runtrace.Brief
+			var runs []UsageRun
 			now := time.Now()
 			for i := range 40 {
-				r := runtrace.Brief{TraceID: longName(i), Source: []string{"tui", "cron", "relay", "dashboard"}[i%4], StartedAt: now.Add(-time.Duration(i) * 7 * time.Hour),
+				r := UsageRun{TraceID: longName(i), Source: []string{"tui", "cron", "relay", "dashboard"}[i%4], StartedAt: now.Add(-time.Duration(i) * 7 * time.Hour),
 					PromptTokens: 90000 * (i%5 + 1), CompletionTokens: 9000 * (i%3 + 1), ToolCalls: i, LatencyMS: int64(40000 * (i + 1)), Outcome: []string{"success", "error", "partial"}[i%3], ErrorClass: longName(i + 40)}
 				if i%4 == 3 {
 					r.ParentTraceID, r.AgentID = longName(i-1), longName(i+80)

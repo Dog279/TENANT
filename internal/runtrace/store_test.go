@@ -308,7 +308,7 @@ func TestSinceListsBriefsFromATime(t *testing.T) {
 		t.Fatalf("Since(day) = %+v; want edge, later, running", got)
 	}
 	want := Brief{TraceID: "later", ParentTraceID: "p-later", AgentID: "main", Source: "cron", StartedAt: day.Add(time.Hour),
-		LatencyMS: 900, ThinkMS: 700, ToolsMS: 200, PromptTokens: 1200, CompletionTokens: 80, ToolCalls: 2, Outcome: "error", ErrorClass: "timeout"}
+		LatencyMS: 900, PromptTokens: 1200, CompletionTokens: 80, ToolCalls: 2, Outcome: "error", ErrorClass: "timeout"}
 	if got[1] != want {
 		t.Errorf("a finished run reads %+v\nwant %+v", got[1], want)
 	}

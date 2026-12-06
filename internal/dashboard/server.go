@@ -27,7 +27,6 @@ import (
 	"tenant/internal/logs/event"
 	"tenant/internal/logs/logapi"
 	"tenant/internal/memory/working"
-	"tenant/internal/runtrace"
 )
 
 const maxDashboardRequestBodyBytes = 1 << 20
@@ -108,7 +107,7 @@ type Server struct {
 	update       UpdateControl       // Tenant's own update (update.go); nil = "isn't available"
 	// The Overview's figures (overview.go): the run records from a time on,
 	// and what a million tokens cost; nil = the page shows none.
-	usageRuns  func(ctx context.Context, since time.Time) ([]runtrace.Brief, error)
+	usageRuns  func(ctx context.Context, since time.Time) ([]UsageRun, error)
 	usageRates func() (in, out float64)
 	usageNow   func() time.Time // tests set the page's clock; nil = time.Now
 	broker     *agent.Broker

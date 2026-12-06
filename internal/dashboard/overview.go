@@ -27,13 +27,25 @@ import (
 	"tenant/internal/logs/event"
 	"tenant/internal/logs/query"
 	"tenant/internal/logs/store"
-	"tenant/internal/runtrace"
 )
 
+// UsageRun is one run record as the Overview reads it: a turn, or a
+// sub-agent's run inside one (ParentTraceID), without what was said or
+// called in it. cmd/tenant fills it from runs.db.
+type UsageRun struct {
+	TraceID, ParentTraceID, AgentID string
+	Source                          string // where the turn came from: tui, dashboard, relay, cron, peer, research, headless
+	StartedAt                       time.Time
+	LatencyMS                       int64
+	PromptTokens, CompletionTokens  int
+	ToolCalls                       int    // how many
+	Outcome, ErrorClass             string // running, success, partial or error
+}
+
 // SetUsage gives the Overview its figures: runs lists the run records from a
-// time on, and rates is what a million input and output tokens cost, in
-// dollars, as config.json has it now (0, 0: no estimate).
-func (s *Server) SetUsage(runs func(ctx context.Context, since time.Time) ([]runtrace.Brief, error), rates func() (in, out float64)) {
+// time on, oldest first, and rates is what a million input and output tokens
+// cost, in dollars, as config.json has it now (0, 0: no estimate).
+func (s *Server) SetUsage(runs func(ctx context.Context, since time.Time) ([]UsageRun, error), rates func() (in, out float64)) {
 	s.usageRuns, s.usageRates = runs, rates
 }
 
@@ -162,7 +174,7 @@ func ovSince(days int, now time.Time) time.Time {
 
 // ovSummarize sums runs for a range of days ending now. A day is the
 // operator's: now carries the time zone.
-func ovSummarize(runs []runtrace.Brief, days int, now time.Time) ovUsage {
+func ovSummarize(runs []UsageRun, days int, now time.Time) ovUsage {
 	today := dayStart(now)
 	daily := func(n int) []ovBucket {
 		b := make([]ovBucket, n)
@@ -386,7 +398,7 @@ var ovSources = map[string]string{
 
 // ovRunEvent is a run as a line of "what happened": where it came from, how
 // it ended, and what it used. Never what was said in it.
-func ovRunEvent(r runtrace.Brief, loc *time.Location, rateIn, rateOut float64) ovEvent {
+func ovRunEvent(r UsageRun, loc *time.Location, rateIn, rateOut float64) ovEvent {
 	e := ovEvent{at: r.StartedAt, Tag: ovSources[r.Source], Href: "/logs?q=" + url.QueryEscape("trace:"+r.TraceID)}
 	if e.Tag == "" {
 		e.Tag = "Task"
@@ -482,7 +494,7 @@ func ovLogEvent(e event.Event, tag string, areas map[string]string) ovEvent {
 
 // ovFeed is the newest of what happened since from: the turns, and the log
 // book's events of ovLogKinds, newest first.
-func (s *Server) ovFeed(ctx context.Context, runs []runtrace.Brief, from, now time.Time, days int, rateIn, rateOut float64) []ovEvent {
+func (s *Server) ovFeed(ctx context.Context, runs []UsageRun, from, now time.Time, days int, rateIn, rateOut float64) []ovEvent {
 	var evs []ovEvent
 	for i := len(runs) - 1; i >= 0 && len(evs) < ovFeedN; i-- {
 		if r := runs[i]; !r.StartedAt.Before(from) && !r.StartedAt.After(now) {
