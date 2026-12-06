@@ -5,6 +5,14 @@ Releases page.
 
 ## Unreleased
 
+- **Dashboard on the local network: the command says when a firewall is what stops another
+  computer.** A browser on another computer that waits and then gives up was almost always
+  stopped by a firewall on the computer running Tenant, and a Tenant that runs as a service or a
+  logon task is asked nothing by the system. `tenant dashboard serve lan` and `tenant dashboard
+  status` now say that this computer connected to the listener just now, and the firewall line
+  names the port and the command that lets it in: `New-NetFirewallRule` on Windows, `ufw` or
+  `firewall-cmd` on Linux. Tenant still adds no firewall rule itself.
+
 - **Windows: a fleet machine no longer refuses calls because its `child.json` was busy for an
   instant.** A machine reads `child.json` at every check. On Windows the file cannot be opened
   at the instant it is being replaced, or while a virus scanner has the version just written
