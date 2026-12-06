@@ -97,9 +97,11 @@ func TestEveryToolAsksTheOperatorEveryTime(t *testing.T) {
 	}
 }
 
-func TestATurnFromElsewhereIsRefusedUnasked(t *testing.T) {
+// A turn with nobody behind it to ask (a relay, a scheduled job, a script
+// with the API key) reaches no screen tool, and nobody is asked.
+func TestATurnWithNoOperatorIsRefusedUnasked(t *testing.T) {
 	for name, pol := range map[string]func(*operator) Policy{
-		"a relay or a scheduled job": func(o *operator) Policy {
+		"a relay, a scheduled job or a script": func(o *operator) Policy {
 			return Policy{On: on, Confirm: o.confirm, Present: func(context.Context) bool { return false }}
 		},
 		"a switch and nothing else": func(*operator) Policy { return Policy{On: on} },
@@ -107,7 +109,7 @@ func TestATurnFromElsewhereIsRefusedUnasked(t *testing.T) {
 		drv, op := one(100, 100, 100, 100), &operator{yes: true}
 		d := NewDispatcher(New(drv), pol(op))
 		for _, c := range everyTool {
-			if out, isErr := use(t, d, c.tool, c.args); !isErr || !strings.Contains(out, "own terminal app") {
+			if out, isErr := use(t, d, c.tool, c.args); !isErr || !strings.Contains(out, "terminal app, or from its dashboard in a signed-in browser") {
 				t.Errorf("%s, %s: %q", name, c.tool, out)
 			}
 		}

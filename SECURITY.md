@@ -215,11 +215,16 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
     Tenant brings the program back to the front after the operator answers,
     and sends nothing if another window is in its place.
   - A turn from Discord, iMessage or a scheduled job is refused before anyone
-    is asked, and so is a dashboard message that did not come from a signed-in
-    browser on this computer (the network listener, a proxy such as `tailscale
-    serve`, the API key): an approver who cannot see the screen cannot judge a
-    click on it. A browser that reaches the loopback port through an SSH
-    tunnel counts as on this computer, as it does for a fleet confirmation.
+    is asked, and so is a dashboard message sent with the API key and no
+    sign-in: nobody is behind those to answer for a click. A signed-in
+    browser's turn is taken, on this computer or another (the network
+    listener, `tailscale serve`): a server has no other operator. That
+    operator does not see the screen: what they judge is the card, which
+    names the program and the action. **The dashboard's sign-in key is
+    therefore enough to switch computer use on and, with the `computer`
+    category allowed, to work this computer's screen from the network.** Keep
+    the key as you would a password for this computer, and leave `computer`
+    on ask where that matters.
   - Tenant's own dashboard is never acted on (it is known by its window's
     title), and nothing is sent while any other approval request is open, on
     any surface: a click could answer it.
@@ -235,14 +240,14 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
   - A fleet machine has its own switch (`desktop` in its `child.json`), set
     on the machine with `tenant child desktop` or by its master over the link
     (`fleet/desktop`: `/computer --fleet`, or the machine's page of the
-    dashboard, where turning it on takes a confirmation from a browser on the
-    master). It is the one key of a machine's settings, besides the master's
+    dashboard, where turning it on takes a confirmation from a signed-in
+    browser). It is the one key of a machine's settings, besides the master's
     own addresses, that a master may write; the ceiling, which a master
     cannot lift, still refuses what it refuses. The switch is read for every
     call, and each change is written to the machine's audit log with whose
     doing it was.
     With it on, the master works that machine's screen through `fleet_call`,
-    only from a turn at the master's own terminal app or local dashboard, and
+    only from a turn at the master's terminal app or a signed-in dashboard, and
     each look and action is asked of the master under that machine's scheme.
     The `no-exec` ceiling refuses the pointer and the keyboard. A child that
     runs as root starts the screen programs in the logged-in user's session,

@@ -93,25 +93,27 @@ func TestScreenActionsHaveTheirOwnCategory(t *testing.T) {
 	}
 }
 
-// Nobody is asked about a click on a screen they cannot see: a turn from a
-// relay or a scheduled job is not at this machine, and the surface that runs
-// with nobody watching does not have the tools at all.
-func TestScreenToolsNeedSomeoneAtTheMachine(t *testing.T) {
+// The screen is worked for a person who can be asked: at the terminal app, or
+// signed in to the dashboard, on this computer or another. A turn from a
+// relay, a scheduled job or a script with the API key has nobody behind it,
+// and the surface that runs with nobody watching does not have the tools at
+// all.
+func TestScreenToolsNeedAnOperatorBehindTheTurn(t *testing.T) {
 	ctx := context.Background()
-	if !atThisMachine(ctx) {
-		t.Error("a turn from the terminal app or the dashboard is not at this machine")
+	if !operatorTurn(ctx) {
+		t.Error("a turn from the terminal app or a signed-in dashboard has no operator")
 	}
 	yes := func(context.Context, string, string) bool { return true }
-	if atThisMachine(withOffsiteConfirm(ctx, yes)) {
-		t.Error("a turn with a relay's own approver counts as at this machine")
+	if operatorTurn(withOffsiteConfirm(ctx, yes)) {
+		t.Error("a turn with a relay's own approver counts as an operator's")
 	}
 	for _, s := range []string{surfaceDiscord, surfaceIMessage, surfaceCronExec, surfaceCronShell} {
-		if atThisMachine(withExecSurface(ctx, s)) {
-			t.Errorf("a turn from %s counts as at this machine", s)
+		if operatorTurn(withExecSurface(ctx, s)) {
+			t.Errorf("a turn from %s counts as an operator's", s)
 		}
 	}
-	if atThisMachine(dashboard.RemoteTurn(ctx)) {
-		t.Error("a turn typed into the dashboard from another computer counts as at this machine")
+	if operatorTurn(dashboard.ScriptTurn(ctx)) {
+		t.Error("a turn sent to the dashboard with the API key, by nobody signed in, counts as an operator's")
 	}
 	for _, sp := range desktopPlugin().Tools() {
 		if readCommsSafe(sp) {
@@ -375,23 +377,24 @@ func TestChildDesktopCommand(t *testing.T) {
 	}
 }
 
-// A fleet machine's screen is worked for someone at the master. A turn from a
-// relay or a scheduled job gets no call through to the machine at all; one
-// from the master's own terminal app goes to the machine, whose own switch
-// and the master's approval then decide.
-func TestAFleetMachinesScreenNeedsSomeoneAtTheMaster(t *testing.T) {
+// A fleet machine's screen is worked for an operator of the master. A turn
+// from a relay, a scheduled job or a script with the API key gets no call
+// through to the machine at all; one from the master's terminal app or a
+// signed-in dashboard goes to the machine, whose own switch and the master's
+// approval then decide.
+func TestAFleetMachinesScreenNeedsAnOperatorOfTheMaster(t *testing.T) {
 	r := newFleetToolRig(t)
 	kid := &kidTools{on: func(context.Context, model.ToolCall) (string, bool, error) { return "looked", false, nil }}
 	r.child("beta", kid)
 	args := map[string]any{"host": "beta", "tool": "desktop_look"}
 	for name, ctx := range map[string]context.Context{
-		"Discord":             withExecSurface(fleetTurnCtx(), surfaceDiscord),
-		"a scheduled job":     withExecSurface(fleetTurnCtx(), surfaceCronExec),
-		"a relay's turn":      withOffsiteConfirm(fleetTurnCtx(), func(context.Context, string, string) bool { return true }),
-		"a browser elsewhere": dashboard.RemoteTurn(fleetTurnCtx()),
+		"Discord":         withExecSurface(fleetTurnCtx(), surfaceDiscord),
+		"a scheduled job": withExecSurface(fleetTurnCtx(), surfaceCronExec),
+		"a relay's turn":  withOffsiteConfirm(fleetTurnCtx(), func(context.Context, string, string) bool { return true }),
+		"the API key":     dashboard.ScriptTurn(fleetTurnCtx()),
 	} {
 		out, isErr := r.call(ctx, "fleet_call", args)
-		if calls, _ := kid.seen(); !isErr || calls != 0 || !strings.Contains(out, "master's own terminal app") {
+		if calls, _ := kid.seen(); !isErr || calls != 0 || !strings.Contains(out, "master's terminal app") {
 			t.Errorf("a look at a fleet machine's screen from %s: %d calls reached the machine, answer %q", name, calls, out)
 		}
 	}

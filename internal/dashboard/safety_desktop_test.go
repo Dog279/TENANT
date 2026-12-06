@@ -23,8 +23,10 @@ func (f *fakeDesktop) Set(on bool, surface string) error {
 }
 
 // The Approvals & safety page has the switch for computer use. It is turned
-// on only after the confirmation step and only from a signed-in browser on
-// this computer; it is turned off from anywhere.
+// on only after the confirmation step and only from a signed-in browser,
+// which may be on another computer (a server's dashboard is opened from
+// elsewhere); the API key does not turn it on. It is turned off from
+// anywhere.
 func TestComputerUseSwitchOnTheSafetyPage(t *testing.T) {
 	f := &fakeDesktop{built: true}
 	s := fleetServer(nil)
@@ -53,15 +55,25 @@ func TestComputerUseSwitchOnTheSafetyPage(t *testing.T) {
 	if f.on {
 		t.Fatal("computer use was switched on without the confirmation step")
 	}
-	proxied := and(here, header("Tailscale-User-Login", "someone@example.com"))
-	if rec := post(proxied, "enabled=true&confirm=yes"); f.on {
-		t.Fatalf("computer use was switched on from a browser that is not on this computer (HTTP %d)", rec.Code)
+	script := func(r *http.Request) {
+		r.RemoteAddr, r.Host = "127.0.0.1:50000", "127.0.0.1:9770"
+		bearer("s3cret")(r)
 	}
-	if post(here, "enabled=true&confirm=yes"); !f.on || len(f.calls) != 1 || f.calls[0] != "true from the dashboard" {
-		t.Fatalf("switching it on from this computer: on %v, calls %v", f.on, f.calls)
+	if rec := post(script, "enabled=true&confirm=yes"); f.on {
+		t.Fatalf("computer use was switched on with the API key, by nobody signed in (HTTP %d)", rec.Code)
+	}
+	proxied := and(here, header("Tailscale-User-Login", "someone@example.com"))
+	if post(proxied, "enabled=true&confirm=yes"); !f.on || len(f.calls) != 1 || f.calls[0] != "true from the dashboard" {
+		t.Fatalf("switching it on from a signed-in browser on another computer: on %v, calls %v", f.on, f.calls)
 	}
 	if body := page(); !strings.Contains(body, `<span class="on-tag">on</span>`) || !strings.Contains(body, "Turn off") {
 		t.Error("the page does not show the switch on")
+	}
+	if post(script, "enabled=false"); f.on {
+		t.Error("switching it off with the API key was not taken")
+	}
+	if post(here, "enabled=true&confirm=yes"); !f.on {
+		t.Error("switching it on from this computer was not taken")
 	}
 	if post(proxied, "enabled=false"); f.on {
 		t.Error("switching it off from elsewhere was not taken")
@@ -79,9 +91,9 @@ func TestComputerUseSwitchOnTheSafetyPage(t *testing.T) {
 
 // A confirmed machine's page has that machine's switch for computer use,
 // asked of the machine as the page is drawn. It is turned on only after the
-// confirmation step and from a signed-in browser on the computer running
-// Tenant; it is turned off from anywhere. An offline machine has no switch
-// to turn.
+// confirmation step and from a signed-in browser, wherever it is, not with
+// the API key; it is turned off from anywhere. An offline machine has no
+// switch to turn.
 func TestComputerUseOnAFleetMachinesPage(t *testing.T) {
 	f := fleetFake(3)
 	s := fleetServer(f)
@@ -122,13 +134,17 @@ func TestComputerUseOnAFleetMachinesPage(t *testing.T) {
 	if rec := post(here, "enabled", "true"); rec.Code != http.StatusPreconditionRequired || asked() {
 		t.Fatalf("switching on without the confirmation step: HTTP %d, reached the machine %v", rec.Code, asked())
 	}
-	proxied := and(here, header("Tailscale-User-Login", "someone@example.com"))
-	if rec := post(proxied, "enabled", "true", "confirm", "yes"); asked() {
-		t.Fatalf("switched on from a browser that is not on this computer (HTTP %d)", rec.Code)
+	script := func(r *http.Request) {
+		r.RemoteAddr, r.Host = "127.0.0.1:50000", "127.0.0.1:9770"
+		bearer("s3cret")(r)
 	}
-	if rec := post(here, "enabled", "true", "confirm", "yes"); !isOn() {
+	if rec := post(script, "enabled", "true", "confirm", "yes"); asked() {
+		t.Fatalf("switched on with the API key, by nobody signed in (HTTP %d)", rec.Code)
+	}
+	proxied := and(here, header("Tailscale-User-Login", "someone@example.com"))
+	if rec := post(proxied, "enabled", "true", "confirm", "yes"); !isOn() {
 		_, msg, errMsg := fleetFlash(rec)
-		t.Fatalf("switching on from this computer did not reach the machine: %q %q", msg, errMsg)
+		t.Fatalf("switching on from a signed-in browser on another computer did not reach the machine: %q %q", msg, errMsg)
 	}
 	if body := page(fleetConfirmed); !strings.Contains(body, `<span class="on-tag">on</span>`) || !strings.Contains(body, "Turn off") {
 		t.Error("the page does not show the switch on")

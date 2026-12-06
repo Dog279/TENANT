@@ -103,23 +103,25 @@ func launchDesktop(_ context.Context, e *pluginEnv) ([]plugin, func(), error) {
 	screenSwitch.Store(e.c != nil && e.c.lc != nil && e.c.lc.Desktop)
 	return []plugin{desktop.NewDispatcher(desktop.New(desktop.Native()), desktop.Policy{
 		On: screenSwitch.Load, HowOn: howOn,
-		Confirm: e.confirm, Present: atThisMachine, Waiting: approval.Asking, Own: ownDashboard, Asked: approval.Asked,
+		Confirm: e.confirm, Present: operatorTurn, Waiting: approval.Asking, Own: ownDashboard, Asked: approval.Asked,
 	})}, nil, nil
 }
 
-// atThisMachine reports whether a turn was started by someone at this
-// machine: in its terminal app, or in its dashboard, signed in, in a browser
-// on this computer. A turn from Discord, iMessage or a scheduled job is
-// stamped with its surface and its own approver, and the dashboard marks a
-// message that came from another computer, through a proxy such as
-// `tailscale serve`, or from a script with the API key; the people behind
-// those cannot see this screen, so they are never asked about a click on it.
+// operatorTurn reports whether a turn was started by a person who can be
+// asked about it: in this machine's terminal app, or in its dashboard from a
+// signed-in browser, on this computer or another. A turn from Discord,
+// iMessage or a scheduled job is stamped with its surface and its own
+// approver, and the dashboard marks a message that came with the API key and
+// no sign-in, which is a script: nobody is behind those to answer for a click
+// on a screen, so they never reach the screen tools.
 //
-// The dashboard's test is the one it uses for a fleet confirmation, with the
-// same exception: a browser that reaches the loopback port through an SSH
-// tunnel passes, being as local as a command line run over that SSH.
-func atThisMachine(ctx context.Context) bool {
-	return offsiteConfirmFrom(ctx) == nil && execSurfaceFrom(ctx) == surfaceLocal && !dashboard.FromRemote(ctx)
+// A signed-in browser on another computer was refused too, at first: whoever
+// sits there cannot see this screen. But a server has no other operator, and
+// a fleet machine's screen is never in front of the master's operator either:
+// what they judge is the card, which names the program and the action, and
+// they are asked as the terminal's operator is.
+func operatorTurn(ctx context.Context) bool {
+	return offsiteConfirmFrom(ctx) == nil && execSurfaceFrom(ctx) == surfaceLocal && !dashboard.FromScript(ctx)
 }
 
 // ownDashboard reports whether a window with this title shows Tenant's own

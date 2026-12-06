@@ -37,11 +37,11 @@ var (
 			"The tools were enabled some other way (the Tools page, a fleet call) or the model called one from memory.",
 			"Nothing to do. To let the agent work the screen, switch computer use on: /computer enable, the dashboard, or `tenant child desktop enable` on a fleet machine.")
 
-	// NotPresent: a turn nobody at the machine started asked for the screen.
-	NotPresent = Events.Provider.Event(2101, event.Warning, "Refusal", "{tool} refused: the request did not come from this machine's terminal app or dashboard", "tool").
-			Doc("A screen tool was refused before anyone was asked, because the turn came from a chat relay or a scheduled job.",
-			"A message over Discord or iMessage, or a scheduled job, led the model to call a screen tool. Nobody is watching the screen there, so nobody could judge what a click would do.",
-			"Nothing to do if that was not meant. To work the screen, ask from the terminal app or the dashboard on this machine.")
+	// NotPresent: a turn no operator started asked for the screen.
+	NotPresent = Events.Provider.Event(2101, event.Warning, "Refusal", "{tool} refused: the request did not come from the terminal app or a signed-in dashboard", "tool").
+			Doc("A screen tool was refused before anyone was asked, because the turn came from a chat relay, a scheduled job or a script with the API key.",
+			"A message over Discord or iMessage, a scheduled job, or a request made with the dashboard's API key led the model to call a screen tool. Nobody is behind those to answer for what a click would do.",
+			"Nothing to do if that was not meant. To work the screen, ask from the terminal app, or from the dashboard in a signed-in browser.")
 
 	// Guarded: an action was aimed at a terminal, a code editor or Tenant's
 	// own dashboard.

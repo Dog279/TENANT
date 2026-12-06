@@ -570,8 +570,8 @@ tenant child desktop             # how it stands; `tenant child status` says so 
 ```
 
 The dashboard has the same switch on the machine's page (Fleet, the machine, **Computer use**).
-Turning it on there takes the confirmation step and a signed-in browser on the master itself;
-turning it off is taken from anywhere. `tenant fleet` has no command for it: the switch is
+Turning it on there takes the confirmation step and a signed-in browser, which may be on another
+computer; the API key does not turn it on. Turning it off is taken from anywhere. `tenant fleet` has no command for it: the switch is
 turned over the link, and only the process that holds the fleet has the links.
 
 - The switch is the `desktop` key of the machine's `child.json`, and the machine keeps it: the
@@ -589,9 +589,9 @@ turned over the link, and only the process that holds the fleet has the links.
   command on the machine or the master, over the link, made it. The master's side is event
   5004 in the fleet log.
 - With it on, the master's agent lists the machine's tools with `fleet_tools` and calls one
-  with `fleet_call`. The master refuses the call unless the turn was started at its own
-  terminal app or in a signed-in browser on the master: not Discord, iMessage, a scheduled job
-  or a dashboard elsewhere. Each look and each action is then asked of the master, under that
+  with `fleet_call`. The master refuses the call unless the turn was started at its
+  terminal app or in a signed-in browser, on the master or elsewhere: not Discord, iMessage, a
+  scheduled job or a script with the API key. Each look and each action is then asked of the master, under that
   machine's scheme: its `computer` category, which asks until the master sets it otherwise
   (`/permissions fleet web1 set computer allow`).
 - The ceiling holds: `no-exec` refuses the pointer and the keyboard (they can start any

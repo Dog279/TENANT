@@ -442,18 +442,19 @@ func (s *Server) handleSafetyKeepNewForm(w http.ResponseWriter, r *http.Request)
 }
 
 // handleDesktopForm is POST /safety/desktop: this machine's switch for
-// computer use. Turning it on is for a signed-in browser on this computer
-// (atThisComputer), like a fleet confirmation: it opens this computer's
-// screen to the agent, and whoever does that should be at it. Turning it off
-// is taken from anywhere.
+// computer use. Turning it on is for a signed-in browser, on this computer
+// or another (a server's dashboard is opened from elsewhere), after the
+// confirmation step: it opens this computer's screen to the agent, and a
+// script holding the API key does not do that. Turning it off is taken from
+// anywhere.
 func (s *Server) handleDesktopForm(w http.ResponseWriter, r *http.Request) {
 	if s.desktop == nil || !s.desktop.Built() {
 		s.safetyDone(w, r, "", "Computer use isn't available on this Tenant.")
 		return
 	}
 	on := r.FormValue("enabled") == "true"
-	if on && !s.atThisComputer(r) {
-		s.safetyDone(w, r, "", "Computer use is switched on from a browser on this computer, or with /computer enable in the terminal app. It was not switched on.")
+	if on && !s.validCookie(r) {
+		s.safetyDone(w, r, "", "Computer use is switched on from a signed-in browser, or with /computer enable in the terminal app, not with the API key. It was not switched on.")
 		return
 	}
 	if err := s.desktop.Set(on, "the dashboard"); err != nil {

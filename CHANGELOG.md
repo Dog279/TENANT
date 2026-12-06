@@ -30,13 +30,13 @@ Releases page.
   terminal or a code editor with it is refused (text meant for VS Code had gone into Notepad).
   - **The switch.** Computer use is off until the operator turns it on: `/computer enable` in the
     terminal app (`/desktop` is the same command), or Computer use on the dashboard's Approvals & safety page (after a
-    confirmation, and only from a signed-in browser on that computer). It is saved as `desktop`
+    confirmation, from a signed-in browser, which may be on another computer; not with the API key). It is saved as `desktop`
     in `config.json`, takes effect at once, and sits above the approvals: while it is off the
     tools are not offered and nothing else turns them on.
   - **A fleet machine has its own switch**, the `desktop` key of its `child.json`. It is turned
     on the machine (`tenant child desktop enable|disable`) or from the master, over the link:
     `/computer enable|disable --fleet <name>`, or Computer use on the machine's page of the
-    dashboard (to turn it on: a confirmation, from a browser on the master). The running child
+    dashboard (to turn it on: a confirmation, from a signed-in browser). The running child
     takes it up at once and writes each change in its audit log, saying whether the machine or
     the master made it. The master writes that one key of the machine's settings and no other,
     and the machine's ceiling still limits what its screen may be used for. With it on, the master's
@@ -75,10 +75,16 @@ Releases page.
     you answered in forward, so keep it beside the program being worked, not over it. Keys
     and text asked for while Tenant's own terminal or dashboard has the keyboard go to the
     program the last action went to, which the card names.
+  - **A dashboard opened from another computer can turn it on and use it.** A signed-in
+    browser counts wherever it is: on the local network, through `tailscale serve`, on the
+    computer itself. That is what a server needs, whose dashboard is never opened on the
+    server. In the first two alphas only a browser on the computer itself could turn computer
+    use on or have its chat reach the screen tools. What to know: the dashboard's sign-in key
+    is now enough to open this computer's screen to the agent from the network, so keep it as
+    you would a password, and leave `computer` on ask where that matters.
   - Refused before anyone is asked: a turn from Discord, iMessage or a scheduled job, and a
-    dashboard message from anywhere but a signed-in browser on this computer (nobody there is
-    watching the screen; that covers the network listener, `tailscale serve` or another proxy,
-    and the API key); anything
+    dashboard message sent with the API key and no sign-in (nobody is behind those to answer
+    for a click); anything
     aimed at Tenant's own dashboard; and, in a terminal, a script editor or a code editor, keys,
     text and everything the pointer could paste with, which leaves a plain left click and the
     scroll wheel. The terminal Tenant itself runs in counts as one.

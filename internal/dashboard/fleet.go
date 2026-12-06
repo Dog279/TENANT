@@ -1041,9 +1041,9 @@ func (s *Server) handleFleetRename(w http.ResponseWriter, r *http.Request) {
 
 // handleFleetDesktop is POST /fleet/desktop (machine, enabled=true|false):
 // one machine's switch for computer use, turned over its link. Turning it on
-// is for a signed-in browser on the computer running Tenant, as this
-// computer's own switch is (handleDesktopForm): it opens a machine's screen
-// to the agent. Turning it off is taken from anywhere.
+// is for a signed-in browser, wherever it is, as this computer's own switch
+// is (handleDesktopForm): it opens a machine's screen to the agent, and the
+// API key does not do that. Turning it off is taken from anywhere.
 func (s *Server) handleFleetDesktop(w http.ResponseWriter, r *http.Request) {
 	if s.fleet == nil {
 		s.fleetDone(w, r, "", "", "")
@@ -1055,8 +1055,8 @@ func (s *Server) handleFleetDesktop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	on := r.FormValue("enabled") == "true"
-	if on && !s.atThisComputer(r) {
-		s.fleetDone(w, r, m.ID, "", "Computer use on a machine is switched on from a browser on the computer running Tenant, with /fleet desktop in its terminal app, or on the machine itself. It was not switched on.")
+	if on && !s.validCookie(r) {
+		s.fleetDone(w, r, m.ID, "", "Computer use on a machine is switched on from a signed-in browser, with /computer enable --fleet in the terminal app, or on the machine itself, not with the API key. It was not switched on.")
 		return
 	}
 	if err := s.fleet.SetDesktop(m.ID, on); err != nil {

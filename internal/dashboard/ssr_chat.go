@@ -576,7 +576,7 @@ func (s *Server) handleChatSend(w http.ResponseWriter, r *http.Request) {
 	case s.agent == nil:
 		_, _ = w.Write(patchElements("#chat-log", "append",
 			`<div class="msg sys"><div class="dim">Chat isn't available on this Tenant.</div></div>`))
-	case s.coord.startBackground(text, meta, !s.atThisComputer(r)):
+	case s.coord.startBackground(text, meta, !s.validCookie(r)):
 		_, _ = w.Write(patchElements("#chat-log", "append", userBubble(text, via)))
 		_, _ = w.Write([]byte(clearChatBox))
 		s.writeStatusPatch(w)

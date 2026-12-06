@@ -47,10 +47,11 @@ type Policy struct {
 	// computer category or a rule for the tool has answered. With no Confirm
 	// nothing runs.
 	Confirm func(ctx context.Context, action, detail string) bool
-	// Present reports whether the turn comes from someone at this machine
-	// (its terminal app, or its dashboard opened on this machine) and not
-	// from a chat relay, a scheduled job or another computer, where nobody
-	// is watching the screen. With no Present, nobody is.
+	// Present reports whether the turn comes from a person who can be asked
+	// about it (the terminal app, or the dashboard in a signed-in browser,
+	// wherever that browser is) and not from a chat relay, a scheduled job
+	// or a script holding the API key, where nobody answers for a click on a
+	// screen. With no Present, nobody is.
 	Present func(ctx context.Context) bool
 	// Waiting is how many requests for the operator's answer are open right
 	// now, anywhere in Tenant. An action that was approved is still not sent
@@ -183,8 +184,8 @@ func (n *num) UnmarshalJSON(b []byte) error {
 }
 
 // Dispatch runs one tool. Its order is the plugin's whole policy: is computer
-// use switched on, is anyone at the machine (or, on a fleet machine, has its
-// master asked), is the request one that could be carried out and what
+// use switched on, is a person behind the turn (or, on a fleet machine, has
+// its master asked), is the request one that could be carried out and what
 // would it act on, does the operator approve that, is anything else waiting
 // for an answer, and only then the screen.
 func (d *Dispatcher) Dispatch(ctx context.Context, call model.ToolCall) (string, bool, error) {
@@ -202,8 +203,8 @@ func (d *Dispatcher) Dispatch(ctx context.Context, call model.ToolCall) (string,
 	}
 	if d.pol.Present == nil || !d.pol.Present(ctx) {
 		NotPresent.Log(ctx, "tool", tool)
-		return "The screen tools run only when the request comes from this machine's own terminal app, or from its dashboard opened on this machine. " +
-			"This one came from a chat relay, a scheduled job or another computer, where nobody is watching the screen. This is a safety boundary, not a bug.", true, nil
+		return "The screen tools run only when the request comes from this machine's terminal app, or from its dashboard in a signed-in browser. " +
+			"This one came from a chat relay, a scheduled job or a script with the API key, where nobody is there to answer for it. This is a safety boundary, not a bug.", true, nil
 	}
 	var a args
 	if len(call.Arguments) > 0 {
