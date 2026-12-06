@@ -27,15 +27,15 @@ var (
 
 	// Switched: the operator turned computer use on or off.
 	Switched = Events.Provider.Event(1103, event.Info, "Switch", "computer use switched {state} on this machine, {by}", "state", "by").
-			Doc("The machine's switch for computer use was turned on or off. With it on, the agent may be shown the screen and may click and type, each time after approval; with it off the screen tools do not run at all.",
-			"The operator used /desktop or the dashboard's switch on a master, or `tenant child desktop` on a fleet machine.",
+			Doc("The machine's switch for computer use was turned on or off. With it on, the agent may be shown the screen and may click and type, after approval or as the computer permission allows; with it off the screen tools do not run at all.",
+			"The operator used /computer or the dashboard's switch on a master, or `tenant child desktop` on a fleet machine.",
 			"Nothing to do if that was you. If it was not, switch it off and find out who has the terminal, the dashboard or the machine.")
 
 	// SwitchedOff: a screen tool was called with computer use off.
 	SwitchedOff = Events.Provider.Event(2105, event.Warning, "Refusal", "{tool} refused: computer use is switched off on this machine", "tool").
 			Doc("A screen tool was called while the machine's switch for computer use was off. Nothing ran and nobody was asked.",
 			"The tools were enabled some other way (the Tools page, a fleet call) or the model called one from memory.",
-			"Nothing to do. To let the agent work the screen, switch computer use on: /desktop enable, the dashboard, or `tenant child desktop enable` on a fleet machine.")
+			"Nothing to do. To let the agent work the screen, switch computer use on: /computer enable, the dashboard, or `tenant child desktop enable` on a fleet machine.")
 
 	// NotPresent: a turn nobody at the machine started asked for the screen.
 	NotPresent = Events.Provider.Event(2101, event.Warning, "Refusal", "{tool} refused: the request did not come from this machine's terminal app or dashboard", "tool").

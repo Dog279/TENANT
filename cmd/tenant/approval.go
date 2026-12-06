@@ -29,6 +29,7 @@ const (
 	catEgress      = approval.CatEgress
 	catMCP         = approval.CatMCP
 	catSandbox     = approval.CatSandbox
+	catComputer    = approval.CatComputer
 
 	modeAsk   = approval.ModeAsk
 	modeAllow = approval.ModeAllow

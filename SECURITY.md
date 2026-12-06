@@ -197,18 +197,19 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
 - Interactive destructive paths ask unless the operator has already selected an
   applicable allow mode; scheduled exec runs only after separate job/global
   opt-ins and applies additional destructive-command checks.
-- **The screen (the `desktop` plugin, macOS, off by default).** The agent can be
+- **The screen (the `desktop` plugin, macOS and Windows, off by default).** The agent can be
   given a picture of the screen and can click and type in it. Computer use has
   its own switch, above the approvals: `desktop` in `config.json`, turned with
-  `/desktop` or on the dashboard (to turn it on: a confirmation, from a
+  `/computer` or on the dashboard (to turn it on: a confirmation, from a
   signed-in browser on that computer). While it is off the tools are not
-  offered and do not run, whatever else enables them. Every look and
-  every action asks the operator, each time: its actions are explicit-only, so
-  a category's allow, a session grant and "always" on a prompt approve none of
-  them, and only a tool rule that names the tool answers without a prompt.
-  - A look sends whatever is on the display to the model provider. It files
-    under `egress`, and its result is tracked as sensitive, so quoting it into
-    an outbound call asks again.
+  offered and do not run, whatever else enables them. While it is on,
+  every look and every action is filed under one category, `computer`, which
+  asks by default. It is a category of its own because the screen reaches
+  everything the other categories guard: setting it to allow lets the agent
+  look, click and type unasked, and the security audit reports that as
+  critical. The `full` preset leaves it on ask.
+  - A look sends whatever is on the display to the model provider. Its result
+    is tracked as sensitive, so quoting it into an outbound call asks again.
   - An action is aimed at one program, named on the card by the operating
     system and not by the agent. It is sent to that program or not at all:
     Tenant brings the program back to the front after the operator answers,
@@ -233,7 +234,7 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
     included. The plugin's own log holds a count of characters.
   - A fleet machine has its own switch (`desktop` in its `child.json`), set
     on the machine with `tenant child desktop` or by its master over the link
-    (`fleet/desktop`: `/fleet desktop`, or the machine's page of the
+    (`fleet/desktop`: `/computer --fleet`, or the machine's page of the
     dashboard, where turning it on takes a confirmation from a browser on the
     master). It is the one key of a machine's settings, besides the master's
     own addresses, that a master may write; the ceiling, which a master

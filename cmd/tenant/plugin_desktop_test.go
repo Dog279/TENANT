@@ -19,56 +19,77 @@ import (
 	"tenant/internal/plugins/desktop"
 )
 
-// Looking files under egress and acting under destructive, and neither
-// category's allow approves any of them: the operator is asked each time.
-// "Always" on one prompt opens nothing, and only a rule that names the tool
-// answers for it.
-func TestScreenActionsAreExplicitOnly(t *testing.T) {
-	b := approval.NewBroker(nil, categorize)
-	b.SetRules(approval.NewRules())
+// Every look and every action files under computer, and under nothing else:
+// allowing the categories they used to share (egress, destructive) approves
+// none of them, and the category asks until the operator sets it. Then it
+// works as any category does: deny refuses unasked, allow answers unasked,
+// "always" on a card opens computer use alone, and a rule can name one tool.
+func TestScreenActionsHaveTheirOwnCategory(t *testing.T) {
+	ctx := context.Background()
+	asked := 0
+	fresh := func(answer control.ApprovalDecision) *approvalBroker {
+		b := approval.NewBroker(nil, categorize)
+		b.SetRules(approval.NewRules())
+		b.SetAsk(func(context.Context, control.ApprovalRequest) control.ApprovalDecision {
+			asked++
+			return answer
+		})
+		return b
+	}
+	tools := append(slices.Clone(desktop.Looks), desktop.Acts...)
+	if specs := desktopPlugin().Tools(); len(specs) != len(tools) {
+		t.Fatalf("%d tools and %d filed actions", len(specs), len(tools))
+	}
+
+	b := fresh(control.ApproveOnce)
 	b.SetPermission(catEgress, "allow")
 	b.SetPermission(catDestructive, "allow")
-	asked := 0
-	b.SetAsk(func(context.Context, control.ApprovalRequest) control.ApprovalDecision {
-		asked++
-		return control.ApproveAlways
-	})
-	want := map[string]string{}
-	for _, tool := range desktop.Looks {
-		want[tool] = catEgress
-	}
-	for _, tool := range desktop.Acts {
-		want[tool] = catDestructive
-	}
-	if specs := desktopPlugin().Tools(); len(specs) != len(want) {
-		t.Fatalf("%d tools and %d filed actions", len(specs), len(want))
-	}
-	ctx := context.Background()
-	for tool, cat := range want {
-		if got := categorize(tool); got != cat {
-			t.Errorf("%s files under %q, want %q", tool, got, cat)
+	for _, tool := range tools {
+		if got := categorize(tool); got != catComputer {
+			t.Errorf("%s files under %q, want %q", tool, got, catComputer)
 		}
-		for range 2 { // the second time: "always" on the first opened nothing
+		for range 2 { // approved once is asked again
 			before := asked
 			if !b.Confirm(ctx, tool, "x") || asked != before+1 {
-				t.Errorf("%s was answered without asking the operator", tool)
+				t.Errorf("%s was answered without asking the operator, by another category's allow", tool)
 			}
 		}
 	}
-	// A rule written for the family does not answer; one that names the tool does.
-	if err := b.SetRule("desktop_*", "allow"); err != nil {
-		t.Fatal(err)
-	}
-	before := asked
-	if b.Confirm(ctx, desktop.ToolClick, "x"); asked != before+1 {
-		t.Error("a rule for desktop_* approved a click without asking")
-	}
+	// A rule that names one tool answers for it and for no other.
 	if err := b.SetRule(desktop.ToolLook, "allow"); err != nil {
 		t.Fatal(err)
 	}
-	before = asked
+	before := asked
 	if !b.Confirm(ctx, desktop.ToolLook, "x") || asked != before {
 		t.Error("a rule naming desktop_look did not answer for it")
+	}
+	if b.Confirm(ctx, desktop.ToolClick, "x"); asked != before+1 {
+		t.Error("a rule naming desktop_look answered for a click")
+	}
+
+	// Deny refuses every one unasked; allow answers every one unasked.
+	b.SetPermission(catComputer, "deny")
+	before = asked
+	for _, tool := range desktop.Acts {
+		if b.Confirm(ctx, tool, "x") || asked != before {
+			t.Errorf("%s with computer on deny: allowed, or the operator was asked", tool)
+		}
+	}
+	b.SetPermission(catComputer, "allow")
+	for _, tool := range tools {
+		if !b.Confirm(ctx, tool, "x") || asked != before {
+			t.Errorf("%s with computer on allow: refused, or the operator was asked", tool)
+		}
+	}
+
+	// "Always" on one card opens computer use, and only computer use.
+	b = fresh(control.ApproveAlways)
+	before = asked
+	if !b.Confirm(ctx, desktop.ToolClick, "x") || !b.Confirm(ctx, desktop.ToolType, "x") || asked != before+1 {
+		t.Errorf("always on a click's card: the next screen action asked again (%d asks)", asked-before)
+	}
+	if b.Confirm(ctx, "os_delete", "x"); asked != before+2 {
+		t.Error("always on a click's card answered for an action that is not computer use")
 	}
 }
 
@@ -152,7 +173,7 @@ func TestScreenPluginTurnsOnLive(t *testing.T) {
 	if !desktop.Built && !strings.Contains(out, "macOS and Windows only") {
 		t.Errorf("the stub answers %q", out)
 	}
-	if desktop.Built && (!strings.Contains(out, "switched off") || !strings.Contains(out, "/desktop enable")) {
+	if desktop.Built && (!strings.Contains(out, "switched off") || !strings.Contains(out, "/computer enable")) {
 		t.Errorf("enabled in the registry with the switch off, a look answered %q", out)
 	}
 }

@@ -4377,9 +4377,9 @@ Writes the `plugin.desktop` log.
 - **Fields:** `state`, `by`
 - **Find it:** `provider:plugin.desktop id:1103`
 
-**What it means.** The machine's switch for computer use was turned on or off. With it on, the agent may be shown the screen and may click and type, each time after approval; with it off the screen tools do not run at all.
+**What it means.** The machine's switch for computer use was turned on or off. With it on, the agent may be shown the screen and may click and type, after approval or as the computer permission allows; with it off the screen tools do not run at all.
 
-**Why it happens.** The operator used /desktop or the dashboard's switch on a master, or `tenant child desktop` on a fleet machine.
+**Why it happens.** The operator used /computer or the dashboard's switch on a master, or `tenant child desktop` on a fleet machine.
 
 **What to do.** Nothing to do if that was you. If it was not, switch it off and find out who has the terminal, the dashboard or the machine.
 
@@ -4451,7 +4451,7 @@ Writes the `plugin.desktop` log.
 
 **Why it happens.** The tools were enabled some other way (the Tools page, a fleet call) or the model called one from memory.
 
-**What to do.** Nothing to do. To let the agent work the screen, switch computer use on: /desktop enable, the dashboard, or `tenant child desktop enable` on a fleet machine.
+**What to do.** Nothing to do. To let the agent work the screen, switch computer use on: /computer enable, the dashboard, or `tenant child desktop enable` on a fleet machine.
 
 ### plugin.desktop 3001
 

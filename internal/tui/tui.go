@@ -96,7 +96,7 @@ type Config struct {
 	IMessage IMessageControl
 	// Cron, if set, powers /cron: manage recurring agent-prompt jobs.
 	Cron CronControl
-	// Desktop, if set, powers /desktop: this machine's switch for computer use.
+	// Desktop, if set, powers /computer: this machine's switch for computer use.
 	Desktop DesktopControl
 	// Logs, if set, powers /logs: the log book's events, an event's detail
 	// and its correlated timeline (TEN-381).

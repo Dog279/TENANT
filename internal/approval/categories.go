@@ -31,10 +31,18 @@ const (
 	// "approve session/always" on an escalation grants only further escalations;
 	// filed under destructive, it granted every irreversible action.
 	CatSandbox = "sandbox"
+	// CatComputer governs computer use: seeing this computer's screen and
+	// working it with the pointer and the keyboard (the desktop_* tools).
+	// Its own category, because the screen reaches everything the others
+	// guard: filed under egress and destructive, the tools could only be
+	// made to ask every time, since an "always" on one of their prompts
+	// would have opened those categories for every other tool. It matters
+	// only while the machine's switch for computer use is on.
+	CatComputer = "computer"
 )
 
 // Categories lists every category in display order.
-var Categories = []string{CatExec, CatWrite, CatDestructive, CatWeb, CatSend, CatEgress, CatMCP, CatSandbox}
+var Categories = []string{CatExec, CatWrite, CatDestructive, CatWeb, CatSend, CatEgress, CatMCP, CatSandbox, CatComputer}
 
 // CategoryDesc describes each category for /permissions and the dashboard.
 var CategoryDesc = map[string]string{
@@ -46,6 +54,7 @@ var CategoryDesc = map[string]string{
 	CatEgress:      "send sensitive tool results across a trust boundary",
 	CatMCP:         "adopt / reconfigure tool servers (mcp_add, mcp_remove, mcp_trust)",
 	CatSandbox:     "re-run a command outside the execution sandbox after it refused it",
+	CatComputer:    "computer use: see the screen, click and type (desktop_*); only while its switch is on, and only at this computer",
 }
 
 // CategoryPlain names each category in plain words for the dashboard and the
@@ -59,6 +68,7 @@ var CategoryPlain = map[string]struct{ Title, Can string }{
 	CatEgress:      {"Share private data", "send private information it has read (mail, files, tickets) to an outside service"},
 	CatMCP:         {"Connect remote services", "connect new remote services and trust their tools"},
 	CatSandbox:     {"Leave the sandbox", "run a command outside the safety box after the box stopped it"},
+	CatComputer:    {"Use the computer", "see the screen and click and type in any program"},
 }
 
 // OriginalCategories are the categories that predate the known_categories

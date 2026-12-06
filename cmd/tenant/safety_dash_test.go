@@ -342,7 +342,7 @@ func TestSafetyDash_ModePersistsAndApplies(t *testing.T) {
 }
 
 // After an update (TEN-343): a save from before it knows five categories, so
-// the other three are New until "Keep them at Ask" saves the marker; a
+// the other four are New until "Keep them at Ask" saves the marker; a
 // broker loaded from the file afterwards has nothing New.
 func TestSafetyDash_KeepNewSavesMarker(t *testing.T) {
 	cfg := t.TempDir()
@@ -351,17 +351,17 @@ func TestSafetyDash_KeepNewSavesMarker(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := newSafetyDashIn(t, cfg)
-	if p := d.page(); strings.Count(p, `<span class="tag-new">New</span>`) != 3 || !strings.Contains(p, "An update added 3 new safety checks.") {
+	if p := d.page(); strings.Count(p, `<span class="tag-new">New</span>`) != 4 || !strings.Contains(p, "An update added 4 new safety checks.") {
 		t.Fatalf("an older save: no New checks on the page:\n%s", p)
 	}
-	if msg, e := d.post("/safety/new", nil); msg != "Kept at Ask: Share private data, Connect remote services, Leave the sandbox. Your agent asks you first." || e != "" {
+	if msg, e := d.post("/safety/new", nil); msg != "Kept at Ask: Share private data, Connect remote services, Leave the sandbox, Use the computer. Your agent asks you first." || e != "" {
 		t.Fatalf("Keep them at Ask: msg %q err %q", msg, e)
 	}
 	stg, err := loadSettings(cfg, "main")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range []string{catEgress, catMCP, catSandbox} {
+	for _, c := range []string{catEgress, catMCP, catSandbox, catComputer} {
 		if !slices.Contains(stg.KnownCategories, c) || stg.Permissions[c] != "ask" {
 			t.Errorf("%s not saved as chosen: known %q, modes %v", c, stg.KnownCategories, stg.Permissions)
 		}

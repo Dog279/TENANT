@@ -590,12 +590,15 @@ func (f *Fleet) appliedLocked(id string) (s Scheme, groups []string, err error) 
 
 // MasterCopy is the category modes a new machine takes from local, the
 // master's local scheme, before any fleet default: the master's own (the
-// first step of Inherit).
+// first step of Inherit). Computer use is not copied: allowing the agent the
+// master's own screen says nothing about another machine's, so a new machine
+// asks until the fleet's defaults or that machine's scheme say otherwise.
 func MasterCopy(local Scheme) map[string]string {
 	out := make(map[string]string, len(Categories))
 	modes := SavedModes(local.Permissions) // as the master reads them: an entry it skips is not copied
 	for _, c := range Categories {
 		out[c] = modes[c].String()
 	}
+	out[CatComputer] = ModeAsk.String()
 	return out
 }

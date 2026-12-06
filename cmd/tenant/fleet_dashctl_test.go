@@ -382,7 +382,7 @@ func TestFleetDashSettingsAndDrift(t *testing.T) {
 		`<span class="on-tag">online</span>`, `<td>online since `,
 		`<td class="fl-said">&#34;root&#34;</td>`, // what it says now that it is linked
 		`<td>unknown</td>`,
-		`<td>6 ask first, 1 allowed, 1 blocked, 3 rules</td>`,
+		`<td>7 ask first, 1 allowed, 1 blocked, 3 rules</td>`,
 		`<span class="nm">os_exec(systemctl status *)</span> <span class="tag">runs without asking</span>`,
 	} {
 		if !strings.Contains(list, want) {
@@ -759,7 +759,7 @@ func TestFleetDashWhenAnotherProcessHoldsTheFleet(t *testing.T) {
 	if want := "tenant serve (process 4242) holds the fleet, on 0.0.0.0:9777 since " + since.Local().Format(time.DateTime); !v.Master || v.Here || v.Holder != want {
 		t.Errorf("who holds the fleet: here %v, %q; want %q", v.Here, v.Holder, want)
 	}
-	if len(v.Machines) != 1 || v.Machines[0].Link != "" || v.Machines[0].Online || !v.Machines[0].HasScheme || len(v.Machines[0].Perms) != 8 {
+	if len(v.Machines) != 1 || v.Machines[0].Link != "" || v.Machines[0].Online || !v.Machines[0].HasScheme || len(v.Machines[0].Perms) != len(catOrder) {
 		t.Fatalf("the machine, seen from a process that does not hold the fleet: %+v", v.Machines)
 	}
 	srv := dashboard.New(dashboard.Config{}, nil, nil, nil, nil, nil)

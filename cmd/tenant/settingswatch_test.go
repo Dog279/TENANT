@@ -81,8 +81,8 @@ func TestApplySettingsFile_ReloadKeepsKnownMarker(t *testing.T) {
 	if got := applySettingsFile(cfg, "main", broker, nil, &mu, stg); got != "1 category mode(s)" {
 		t.Fatalf("summary = %q", got)
 	}
-	if got := strings.Join(broker.NewCategories(), ","); got != "mcp,sandbox" {
-		t.Fatalf("NewCategories = %q, want mcp,sandbox", got)
+	if got := strings.Join(broker.NewCategories(), ","); got != "mcp,sandbox,computer" {
+		t.Fatalf("NewCategories = %q, want mcp,sandbox,computer", got)
 	}
 	if len(stg.KnownCategories) != 6 || len(stg.AnnouncedCategories) != 3 {
 		t.Fatalf("live settings lost a marker: known %v announced %v", stg.KnownCategories, stg.AnnouncedCategories)
@@ -93,8 +93,8 @@ func TestApplySettingsFile_ReloadKeepsKnownMarker(t *testing.T) {
 	if got := applySettingsFile(cfg, "main", broker, nil, &mu, stg); got != "the known categories" {
 		t.Fatalf("summary = %q", got)
 	}
-	if got := strings.Join(broker.NewCategories(), ","); got != "sandbox" {
-		t.Fatalf("NewCategories = %q, want sandbox", got)
+	if got := strings.Join(broker.NewCategories(), ","); got != "sandbox,computer" {
+		t.Fatalf("NewCategories = %q, want sandbox,computer", got)
 	}
 	if got := applySettingsFile(cfg, "main", broker, nil, &mu, stg); got != "" {
 		t.Errorf("unchanged file should be a no-op, got %q", got)
@@ -142,7 +142,7 @@ func TestApproveAlways_SaveFailureTellsOperator(t *testing.T) {
 	}
 }
 
-// C-4: "Keep them at Ask" saves three times in a row while the settings
+// C-4: "Keep them at Ask" saves once for each new category while the settings
 // watcher may tick at any moment. The persist hook changes stg and the file
 // in one hold, and the watcher reads the file in one, so it never mistakes
 // the process's own save for an edit and puts a kept category back to New.
@@ -173,7 +173,7 @@ func TestSettingsWatcher_KeepsTheMarkerAcrossSaves(t *testing.T) {
 				}
 			}
 		}()
-		for _, c := range []string{"egress", "mcp", "sandbox"} { // POST /safety/new
+		for _, c := range []string{"egress", "mcp", "sandbox", "computer"} { // POST /safety/new
 			if _, err := broker.SetPermissionFrom("dashboard", c, "ask"); err != nil {
 				t.Fatal(err)
 			}

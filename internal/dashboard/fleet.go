@@ -1064,7 +1064,7 @@ func (s *Server) handleFleetDesktop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if on {
-		s.fleetDone(w, r, m.ID, "Computer use is on for this machine: your agent can ask to see its screen and to click and type on it. It asks you before every look and every action.", "")
+		s.fleetDone(w, r, m.ID, "Computer use is on for this machine: your agent can ask to see its screen and to click and type on it. It asks you before each look and each action, until this machine's permissions allow Use the computer.", "")
 		return
 	}
 	s.fleetDone(w, r, m.ID, "Computer use is off for this machine: it serves no screen tool.", "")

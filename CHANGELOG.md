@@ -28,28 +28,42 @@ Releases page.
   a line typed as `checked` was saved as `Checked`. The tool tells the model so. Keys and text go to the program the last
   action went to only while the keyboard is with Tenant's own terminal or dashboard; another
   terminal or a code editor with it is refused (text meant for VS Code had gone into Notepad).
-  - **The switch.** Computer use is off until the operator turns it on: `/desktop enable` in the
-    terminal app, or Computer use on the dashboard's Approvals & safety page (after a
+  - **The switch.** Computer use is off until the operator turns it on: `/computer enable` in the
+    terminal app (`/desktop` is the same command), or Computer use on the dashboard's Approvals & safety page (after a
     confirmation, and only from a signed-in browser on that computer). It is saved as `desktop`
     in `config.json`, takes effect at once, and sits above the approvals: while it is off the
     tools are not offered and nothing else turns them on.
   - **A fleet machine has its own switch**, the `desktop` key of its `child.json`. It is turned
     on the machine (`tenant child desktop enable|disable`) or from the master, over the link:
-    `/fleet desktop <name> enable|disable`, or Computer use on the machine's page of the
+    `/computer enable|disable --fleet <name>`, or Computer use on the machine's page of the
     dashboard (to turn it on: a confirmation, from a browser on the master). The running child
     takes it up at once and writes each change in its audit log, saying whether the machine or
     the master made it. The master writes that one key of the machine's settings and no other,
     and the machine's ceiling still limits what its screen may be used for. With it on, the master's
     agent works that machine's screen through `fleet_call`, from a turn at the master's own
-    terminal app or dashboard, and every look and action is asked of the master. Under the
+    terminal app or dashboard, and each look and action is asked of the master, under that
+    machine's own `computer` permission. Under the
     `no-exec` ceiling the pointer and the keyboard are refused. A child installed as the
     machine's service runs as root, so it starts the screen programs in the logged-in user's
     session; that path has not been run on a real machine yet.
-  - Every look and every action asks the operator, each time. A category set to allow, a
-    session grant and "always" on a prompt approve none of them; only a rule that names the
-    tool does (`/permissions`). The terminal app's card for an action that asks every time
-    (these tools, a pull request merge) now offers only `/approve` and `/deny`, and `/approve
-    session` typed anyway is sent and shown as the one-time approval it is.
+  - **Its own permission, which asks.** With the switch on, every look and every action is
+    filed under a new category, `computer`, which asks until you set it otherwise:
+    `/permissions set computer allow` stops the asking, `deny` refuses them all, and a rule can
+    still name one tool (`/permissions add desktop_look allow`). `/approve session` and
+    `/approve always` on a card now cover computer use and nothing else. The `full` preset
+    leaves `computer` on ask, as it leaves `sandbox`: the screen reaches everything the other
+    categories guard. Each fleet machine's scheme has the category too, and a newly confirmed
+    machine starts it on ask whatever the master allows for its own screen. For Discord and iMessage
+    conversations it starts on deny: no relay reaches the screen, and the tools refuse such a
+    turn whatever it says. The security audit has a finding for it, `permissions.computer-allow`
+    (critical while the switch is on). An install that saved
+    its permissions before this is told once that a new category arrived. (In the first two
+    alphas these tools were filed under `egress` and `destructive` and asked every time,
+    whatever was allowed, because an "always" on one card would have opened those categories
+    for every other tool.)
+  - The terminal app's card for an action that asks every time (a pull request merge, a call
+    to a fleet machine's tool) offers only `/approve` and `/deny`, and `/approve session` typed
+    anyway is sent and shown as the one-time approval it is.
   - An action is aimed at a program, and the card says which: `left click at 640,412 in picture
     3, on Safari (window "Inbox")`, by the operating system's word, with the agent's own reason beside it.
     Answering takes the keyboard to wherever you answered, so Tenant brings that program back

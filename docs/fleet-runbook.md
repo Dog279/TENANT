@@ -564,9 +564,9 @@ tenant child desktop enable      # on the machine: an elevated terminal, for the
 tenant child desktop disable
 tenant child desktop             # how it stands; `tenant child status` says so too
 
-/fleet desktop web1 enable       # on the master, in the terminal app; the machine has to be connected
-/fleet desktop web1 disable
-/fleet desktop web1              # asks the machine how it stands
+/computer enable --fleet web1    # on the master, in the terminal app; the machine has to be connected
+/computer disable --fleet web1
+/computer --fleet web1           # asks the machine how it stands (/fleet desktop web1 ... is the same command)
 ```
 
 The dashboard has the same switch on the machine's page (Fleet, the machine, **Computer use**).
@@ -592,7 +592,8 @@ turned over the link, and only the process that holds the fleet has the links.
   with `fleet_call`. The master refuses the call unless the turn was started at its own
   terminal app or in a signed-in browser on the master: not Discord, iMessage, a scheduled job
   or a dashboard elsewhere. Each look and each action is then asked of the master, under that
-  machine's scheme; every one is explicit-only, so nothing saved allows it without asking.
+  machine's scheme: its `computer` category, which asks until the master sets it otherwise
+  (`/permissions fleet web1 set computer allow`).
 - The ceiling holds: `no-exec` refuses the pointer and the keyboard (they can start any
   program), `read-only` refuses looks too.
 - Built for macOS and Windows so far. On Linux `tenant child desktop enable` refuses, and the

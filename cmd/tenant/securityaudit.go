@@ -121,7 +121,10 @@ type securityAuditReport struct {
 	Browser   browserAudit    `json:"browser"`
 	Web       webAudit        `json:"web"`
 	// Permissions is the local surface, as before surfaces were added.
-	Permissions   effectivePermissions  `json:"permissions"`
+	Permissions effectivePermissions `json:"permissions"`
+	// ComputerUse is this machine's switch for the screen tools (config.json
+	// `desktop`): what the computer category's mode applies to.
+	ComputerUse   bool                  `json:"computer_use"`
 	Surfaces      []surfaceAudit        `json:"surfaces"`
 	RemoteMCP     remoteMCPAudit        `json:"remote_mcp"`
 	Files         []fileProtectionAudit `json:"file_protection"`
@@ -234,6 +237,7 @@ func buildSecurityAuditReport(c *commonFlags, pf *pluginFlags, permissions effec
 			RemoteReader: "Jina Reader (r.jina.ai)", RemoteReaderEnabled: remoteReaderOn,
 		},
 		Permissions: permissions,
+		ComputerUse: c.lc != nil && c.lc.Desktop,
 		RemoteMCP: remoteMCPAudit{
 			Servers: servers, TrustAnnotations: pf.mcpTrustAnnotations, AllowWrite: pf.mcpAllowWrite,
 		},
@@ -384,6 +388,19 @@ func evaluateSecurityAudit(report *securityAuditReport) {
 		add("permissions.sandbox-allow", "permissions", auditCritical,
 			"commands the execution sandbox refuses re-run outside it without approval, so the sandbox is advisory",
 			"use the safe or balanced preset, or set sandbox to ask/deny")
+	}
+	// The screen reaches everything the other categories guard, and no
+	// sandbox applies to a click. With the switch off the setting waits.
+	if category, ok := report.Permissions.Categories[catComputer]; ok && category.Mode == modeAllow.String() {
+		if report.ComputerUse {
+			add("permissions.computer-allow", "permissions", auditCritical,
+				"computer use is switched on and allowed without approval: the agent sees the screen and clicks and types in any program unasked",
+				"set computer to ask/deny, or switch computer use off (/computer disable)")
+		} else {
+			add("permissions.computer-allow", "permissions", auditWarning,
+				"computer use is allowed without approval, and will run unasked as soon as it is switched on",
+				"set computer to ask/deny before switching computer use on")
+		}
 	}
 	// Isolation is the local surface's RESOLVED backend (auditExecution): exec
 	// allowed on a restricted profile, dry run included, is not host exec.

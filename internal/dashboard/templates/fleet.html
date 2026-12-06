@@ -379,7 +379,7 @@
         <button type="submit" class="btn">Turn off</button>
       </form>
       {{else}}
-      {{template "ui-confirm" (inline (confirmGo "/fleet/desktop" "Turn on" "Your agent can then ask to be shown this machine's screen, and to click and type in any program on it. It still asks you before every look and every action." "machine" $m.ID "enabled" "true"))}}
+      {{template "ui-confirm" (inline (confirmGo "/fleet/desktop" "Turn on" "Your agent can then ask to be shown this machine's screen, and to click and type in any program on it. It asks you before each look and each action, until this machine's permissions allow Use the computer." "machine" $m.ID "enabled" "true"))}}
       {{end}}
     </div>
   </div>

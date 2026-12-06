@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 
@@ -18,23 +19,19 @@ import (
 // programs that have no other tool. Where it is built (macOS and Windows so far) the
 // launch path always registers it, and it is offered only while this
 // machine's switch for computer use is on (config.json `desktop`, turned
-// with /desktop or on the dashboard): the switch is above the approvals, and
-// nothing else turns the tools on. Elsewhere its stub says it is not built.
+// with /computer or on the dashboard): the switch is above the approvals, and
+// nothing else turns the tools on.
 //
-// Looking is filed under egress, because the picture leaves the machine with
-// the model; acting is filed under destructive, because nobody can say what
-// a click undoes. An action also hands the model a picture of the screen
-// just after it, and its card says so: approving one (or a rule that allows
-// one) sends that picture too. Every one of its actions is explicit-only (init): a
-// category set to allow, or "always" on one prompt, approves none of them.
-// The operator is asked each time, or writes a rule that names the tool.
+// With the switch on, every look and every action is filed under one
+// category, computer, which asks until the operator sets it otherwise
+// (/permissions set computer allow|deny) or writes a rule for one tool. It
+// is a category of its own because the screen reaches everything the other
+// categories guard. An action also hands the model a picture of the screen
+// just after it, and its card says so: approving one sends that picture too.
 func desktopPlugin() *pluginDescriptor {
 	actions := map[string]string{}
-	for _, t := range desktop.Looks {
-		actions[t] = catEgress
-	}
-	for _, t := range desktop.Acts {
-		actions[t] = catDestructive
+	for _, t := range append(slices.Clone(desktop.Looks), desktop.Acts...) {
+		actions[t] = catComputer
 	}
 	return &pluginDescriptor{
 		ID:       "desktop",
@@ -50,19 +47,13 @@ func desktopPlugin() *pluginDescriptor {
 	}
 }
 
-func init() {
-	for _, t := range append(append([]string{}, desktop.Looks...), desktop.Acts...) {
-		approval.RequireExplicit(t)
-	}
-}
-
 // screenSwitch is this machine's switch for computer use: config.json's
 // `desktop`, read at launch and turned live by desktopCtl. The tools read it
 // for every call. It is one switch for the process, like the screen it opens.
 var screenSwitch atomic.Bool
 
 // howOn is what a refusal tells the model about turning the switch on.
-const howOn = "`/desktop enable` in the terminal app, or Computer use on the dashboard's Approvals & safety page"
+const howOn = "`/computer enable` in the terminal app, or Computer use on the dashboard's Approvals & safety page"
 
 // desktopCtl is the switch as the terminal app and the dashboard turn it
 // (tui.DesktopControl, dashboard.DesktopControl).
