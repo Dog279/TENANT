@@ -5,6 +5,14 @@ Releases page.
 
 ## Unreleased
 
+- **Windows: a fleet machine no longer refuses calls because its `child.json` was busy for an
+  instant.** A machine reads `child.json` at every check. On Windows the file cannot be opened
+  at the instant it is being replaced, or while a virus scanner has the version just written
+  open: the read failed with "being used by another process", the call was refused, and the
+  failure was remembered until the file was next edited. The read now waits such an instant
+  out, for about a second, as the save already did, and a read that failed is tried again at
+  the next check. A file that really cannot be read still closes the machine.
+
 - **Dashboard: a new Overview.** The page now shows what the agent did, not only how it is.
   - **Needs you**, first: requests waiting for your OK, a model it can't reach, alerts, a remote
     service whose sign-in ended, an update's notices and skills to review, each with its link,

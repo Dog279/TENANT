@@ -13,7 +13,6 @@ import (
 	"unicode"
 
 	"tenant/internal/datalock"
-	"tenant/internal/secrets"
 )
 
 const (
@@ -241,7 +240,7 @@ func LoadChild(path string) (Child, error) {
 	if fi.Size() > maxChildBytes {
 		return Child{}, fmt.Errorf("fleet: child.json is larger than %d bytes", maxChildBytes)
 	}
-	b, err := secrets.Peek(path)
+	b, err := peekSteady(path)
 	if err != nil {
 		return Child{}, fmt.Errorf("fleet: child.json: %w", err)
 	}
@@ -305,7 +304,10 @@ func OpenChild(path string) *ChildFile { return &ChildFile{path: path} }
 // Current is child.json as it is on disk now. It costs one stat while the
 // file is unchanged and re-reads it when the stat differs. While the file is
 // missing or does not pass LoadChild it returns the error and a Child that
-// serves nothing: a child that cannot read its ceiling refuses.
+// serves nothing: a child that cannot read its ceiling refuses. A read that
+// failed is not kept: the file is read again at the next check, so a file
+// that could not be opened for a moment does not close the machine until
+// its next edit.
 func (f *ChildFile) Current() (Child, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -321,7 +323,7 @@ func (f *ChildFile) Current() (Child, error) {
 	// ever gets a writer that could do that.
 	if st := (stamp{mod: fi.ModTime(), size: fi.Size(), exists: true}); !f.loaded || !f.stamp.same(st) {
 		f.cur, f.err = LoadChild(f.path)
-		f.stamp, f.loaded = st, true
+		f.stamp, f.loaded = st, f.err == nil
 	}
 	c := f.cur
 	c.MasterAddresses, c.Tools, c.SecretPaths = slices.Clone(c.MasterAddresses), slices.Clone(c.Tools), slices.Clone(c.SecretPaths)
