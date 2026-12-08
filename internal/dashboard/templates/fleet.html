@@ -1,0 +1,491 @@
+{{define "content"}}
+{{template "fleet-body" .}}
+{{end}}
+
+{{/* fleet.html: the Fleet page (TEN-533), the list at /fleet and one
+     machine at /fleet/<id>. fleet-body is the region a form re-renders in
+     place (formDone); every form posts to a fixed URL with the machine's id
+     in a field (F1), and revoking or removing is a plain post: it can take
+     the page's own machine away. What a machine says about itself arrives escaped and in
+     quotes (the control does it) and is shown in element content only:
+     class fl-said. */}}
+{{define "fleet-body"}}<div id="fleet-body">
+{{template "ui-flash" .}}
+{{if not .Configured}}
+{{template "ui-off" "The fleet isn't available on this Tenant."}}
+{{else if not .View.Master}}
+<div class="empty">This Tenant has no fleet yet.</div>
+<div class="card">
+  <div class="card-head">Set up the fleet</div>
+  <form method="POST" action="/fleet/init" data-on:submit__prevent__throttle.1s="@post('/fleet/init', {contentType:'form', retryMaxCount:0})">
+    <div><label class="dim">The fleet port listens on <input type="text" name="listen" class="cinput" maxlength="255" value="{{.View.Listen}}" placeholder="host:port" aria-label="The address the fleet port listens on"></label></div>
+    <div class="mt"><label class="dim">Machines dial, in this order <input type="text" name="addresses" class="cinput wide" maxlength="2048" value="{{.View.Dial}}" placeholder="host:port, host:port" aria-label="The addresses a new machine dials to reach this Tenant, separated by commas"></label></div>
+    <div class="mt"><button type="submit" class="btn sm">Make this Tenant a fleet master</button></div>
+  </form>
+</div>
+{{else if .Step}}
+{{template "fleet-step" .Step}}
+{{else if .Group}}
+{{template "fleet-group" .}}
+{{else if .One}}
+{{template "fleet-machine" .}}
+{{else}}
+{{template "fleet-list" .}}
+{{end}}
+</div>{{end}}
+
+{{define "fl-mode"}}{{if eq . "allow"}}Allow{{else if eq . "deny"}}Block{{else}}Ask first{{end}}{{end}}
+
+{{define "fleet-list"}}
+{{with .Added}}{{template "fleet-added" .}}{{end}}
+{{with .Result}}{{template "fleet-result" .}}{{end}}
+{{if .View.NoRecovery}}<div class="banner warn" role="status"><span>This fleet has no recovery key yet, so no machine's memory is kept. Make it in a terminal on the computer running Tenant, where its identity is shown once: run <code>tenant fleet init</code> there, or the terminal app's own fleet init command.</span></div>{{end}}
+{{if .Problem}}
+<div class="card">
+  <div class="card-head">Who holds the fleet</div>
+  <div>{{.View.Holder}}</div>
+</div>
+<div class="banner err" role="alert">{{.Problem}}</div>
+{{else}}
+{{/* Two columns on a wide screen (TEN-547): the machines are first here, so
+     a phone shows them first, and .swap puts them on the right with the
+     fleet's settings on the left. */}}
+<div class="cols swap">
+<div class="col">
+<div class="card">
+  <div class="card-head">Machines</div>
+  {{if .View.Groups}}<div class="fl-groups"><span class="dim">Show:</span> {{if .Filter}}<a class="linkbtn" href="/fleet">All</a>{{else}}<strong>All</strong>{{end}}{{range .View.Groups}} · <a class="linkbtn" href="/fleet?group={{.Name}}">{{visibleText .Name}}</a> <span class="dim">({{len .Members}})</span>{{end}}</div>{{end}}
+  {{if .NoGroup}}
+  {{template "ui-empty" "There is no group by that name."}}
+  {{else if .Shown}}
+  {{/* One form around the table: the row's box names the machine by its id,
+       and the bar under the table says what to do with the boxes checked, or
+       with every machine shown (all=shown: the server works that out from the
+       same filter). Select all is a Datastar expression on its own box. */}}
+  <form id="fleet-bulk" method="POST" action="/fleet/bulk" data-on:submit__prevent__throttle.1s="@post('/fleet/bulk', {contentType:'form', retryMaxCount:0})">
+  {{if .Filter}}<input type="hidden" name="group" value="{{.Filter}}">{{end}}
+  <label class="dim"><input type="checkbox" data-on:change="el.form.querySelectorAll('input[name=machine]').forEach(c => { c.checked = el.checked })"> Select every machine shown</label>
+  <div class="table-wrap"><table class="ovtable fl-table">
+    <tr><th>Machine</th><th>State</th><th>Last call</th><th>System</th><th>Runs as</th><th>Version</th><th>Memory</th><th>Approval settings</th></tr>
+    {{range .Shown}}
+    <tr>
+      <td class="fl-pick"><input type="checkbox" name="machine" value="{{.ID}}" aria-label="Choose this machine"> <a class="linkbtn" href="{{.Href}}">{{.Name}}</a><div class="dim nm">{{.ID}}</div></td>
+      <td><span class="{{.Pill}}">{{.StateWords}}</span></td>
+      <td>{{if .Link}}{{.Link}}{{else}}<span class="dim">known to the process that holds the fleet</span>{{end}}</td>
+      <td class="fl-said">{{.OS}}</td>
+      <td class="fl-said">{{.User}}</td>
+      <td class="fl-said">{{.Version}}</td>
+      <td>{{.MemoryWords}}</td>
+      <td>{{.Approvals}}{{if .Drift}} <span class="dim">· differs from a fresh copy</span>{{end}}</td>
+    </tr>
+    {{end}}
+  </table></div>
+  {{template "fl-bulk-bar" .}}
+  </form>
+  {{else if .Filter}}
+  {{template "ui-empty" "This group has no machines yet."}}
+  {{else}}
+  {{template "ui-empty" "No machines yet."}}
+  {{end}}
+</div>
+</div>
+<div class="col">
+<div class="card">
+  <div class="card-head">Who holds the fleet</div>
+  <div>{{.View.Holder}}</div>
+</div>
+<div class="card">
+  <div class="card-head">Add machine</div>
+  <form method="POST" action="/fleet/add" class="cronactions" data-on:submit__prevent__throttle.1s="@post('/fleet/add', {contentType:'form', retryMaxCount:0})">
+    <input type="text" name="name" class="cinput" maxlength="63" placeholder="a name, e.g. web1" aria-label="A name for the new machine" required>
+    {{if and .View.Groups (not .GroupsProblem)}}<select name="join" aria-label="A group the new machine joins"><option value="">No group</option>{{range .View.Groups}}<option value="{{.Name}}">{{visibleText .Name}}</option>{{end}}</select>{{end}}
+    <button type="submit" class="btn sm">Make a code</button>
+  </form>
+</div>
+{{template "fl-defaults" .}}
+{{template "fl-groups" .}}
+</div>
+</div>
+{{end}}
+{{end}}
+
+{{/* fl-bulk-bar acts on the boxes checked above, or on every machine shown.
+     Apply fleet rules comes first: it is the button Enter presses in a box,
+     and it only opens its confirm step. A change that lets your agent do
+     more or replaces settings answers with that step, naming every machine;
+     Ask, Deny, Block and removing a Don't ask rule go at once. Machines are
+     updated from the Update page. */}}
+{{define "fl-bulk-bar"}}
+<div class="fl-bulk mt">
+  <div class="card-head">Command Fleet</div>
+  <div class="fl-cmd">
+    <span class="dim">Machines</span>
+    <div class="cronactions">
+      <label><input type="radio" name="all" value="" checked> Checked</label>
+      <label><input type="radio" name="all" value="shown"> All shown ({{len .Shown}})</label>
+    </div>
+    <span class="dim">Fleet rules</span>
+    <div class="cronactions">
+      <button type="submit" name="action" value="apply" class="btn sm">Apply</button>
+      <button type="submit" name="action" value="copy" class="btn sm danger">Copy again</button>
+    </div>
+    <span class="dim">Setting</span>
+    <div class="cronactions">
+      <select name="category" aria-label="A safety setting">{{range .Categories}}<option value="{{.Category}}">{{.Title}}</option>{{end}}</select>
+      <select name="cat_mode" aria-label="Ask, Allow or Deny"><option value="ask">Ask</option><option value="allow">Allow</option><option value="deny">Deny</option></select>
+      <button type="submit" name="action" value="permission" class="btn sm">Set</button>
+    </div>
+    <span class="dim">Rule</span>
+    <div class="cronactions">
+      <input type="text" name="pattern" class="cinput" placeholder="a tool name, or a command rule" aria-label="A rule">
+      <select name="rule_mode" aria-label="Ask first, Don't ask or Block"><option value="ask">Ask first</option><option value="allow">Don't ask</option><option value="deny">Block</option></select>
+      <button type="submit" name="action" value="rule" class="btn sm">Add</button>
+      <button type="submit" name="action" value="unrule" class="btn sm">Remove</button>
+    </div>
+  </div>
+</div>
+{{end}}
+
+{{/* fl-defaults is the fleet's defaults: what a newly confirmed machine
+     starts with. The categories use /safety's control with a fourth state,
+     From this Tenant (unset); the rules use a machine's rule editor. */}}
+{{define "fl-defaults"}}
+<div class="card">
+  <div class="card-head">The fleet's defaults</div>
+  {{if .DefaultsProblem}}
+  <div class="banner err" role="alert">{{.DefaultsProblem}}</div>
+  {{else if .View.Defaults}}
+  {{range $i, $p := .View.Defaults}}
+  <div class="perm">
+    <div class="perm-text"><b>{{$p.Title}}</b>
+      <div class="dim">{{$p.Said}}</div></div>
+    {{template "perm-seg" (index $.DefaultSegs $i)}}
+  </div>
+  {{end}}
+  {{else}}
+  <div class="dim">The fleet's default safety settings can't be shown on this Tenant. A new machine starts with a copy of this Tenant's own.</div>
+  {{end}}
+  <div class="mt"><b>Fleet rules</b></div>
+  {{template "rule-editor" .DefaultRules}}
+</div>
+{{end}}
+
+{{/* fl-groups lists the groups. A group's name is the operator's own word:
+     visibleText, in element content; in a link it is escaped as a URL. */}}
+{{define "fl-groups"}}
+<div class="card">
+  <div class="card-head">Groups</div>
+  {{if .GroupsProblem}}
+  <div class="banner err" role="alert">{{.GroupsProblem}}</div>
+  {{else}}
+  {{range .View.Groups}}
+  <div class="ghead"><a class="linkbtn nm" href="{{.Href}}">{{visibleText .Name}}</a> <span class="dim">{{.Counts}}</span></div>
+  {{else}}
+  {{template "ui-empty" "No groups yet."}}
+  {{end}}
+  <form method="POST" action="/fleet/groups/create" class="cronactions mt" data-on:submit__prevent__throttle.1s="@post('/fleet/groups/create', {contentType:'form', retryMaxCount:0})">
+    <input type="text" name="name" class="cinput" maxlength="63" placeholder="a name, e.g. web-servers" aria-label="A name for the new group" required>
+    {{if .Shown}}<select name="member" multiple size="4" aria-label="Machines to put in the new group, of those shown">{{range .Shown}}<option value="{{.ID}}">{{.Name}} ({{.StateWords}})</option>{{end}}</select>{{end}}
+    <button type="submit" class="btn sm">Make a group</button>
+  </form>
+  {{end}}
+</div>
+{{end}}
+
+{{/* fleet-added is the code Add machine made, in the answer to that
+     request only (handleFleetAdd): the code is a secret while it lives, so it
+     is in no URL, flash or form, and a reload does not show it again. Each
+     line is plain text in a block that selects whole; Copy reads the block's
+     own text, so the code is never in an attribute or an expression. */}}
+{{define "fleet-added"}}
+<div class="card" role="status">
+  <div class="card-head">Paste one line on {{.Name}}, in an elevated terminal</div>
+  <p>The code in it works once, until {{.Expires}}. This page shows it this once.</p>
+  {{with .Note}}<div class="banner info">{{.}}</div>{{end}}
+  {{range .Lines}}
+  <div class="mt"><strong>{{.For}}</strong></div>
+  <div class="cronactions"><code class="fl-paste">{{.Line}}</code><button type="button" class="btn sm" data-on:click="navigator.clipboard.writeText(el.previousElementSibling.textContent)">Copy</button></div>
+  {{end}}
+  <p class="mt">The code tells the machine to dial {{range $i, $a := .Addresses}}{{if $i}}, {{end}}<span class="nm">{{$a}}</span>{{end}}. Change the list in a terminal: <code>tenant fleet address add HOST:PORT</code>.</p>
+  {{with .Warning}}<div class="banner err" role="alert">{{.}}</div>{{end}}
+  {{if .Digits}}<p class="mt">The machine then shows six digits and waits. It appears under Machines as waiting for you (reload this page): open it and type those digits, in a browser on the computer running Tenant (or in this one, where its page offers the form).</p>{{else}}<p class="mt">That is all: the code confirms the machine, and it appears under Machines (reload this page) with a copy of this Tenant's approval settings. Whoever has the code can join under this name until it is used or expires, so paste it only on that machine.</p>{{end}}
+</div>
+{{end}}
+
+{{/* fl-start lists what a pending machine would start with. Its argument is
+     the page: the choice per category shows only where the form around it
+     can be sent (.Local, or .Remote with the sign-in key again). */}}
+{{define "fl-start"}}{{$local := or .Local .Remote}}{{with .One.Start}}
+{{range .Perms}}
+<div class="perm">
+  <div class="perm-text"><strong>{{.Title}}</strong>: {{template "fl-mode" .Mode}}{{with .Note}} <span class="dim">{{.}}</span>{{end}}
+    <div class="dim">{{if eq .Mode "allow"}}Can {{.Can}} without asking you.{{else if eq .Mode "deny"}}Can't {{.Can}}. It won't ask.{{else}}Asks you before it can {{.Can}}.{{end}}</div></div>
+  {{if $local}}<select name="set" aria-label="{{.Title}}">
+    <option value="">Start as shown</option>
+    <option value="{{.Category}}=ask">Ask first</option>
+    <option value="{{.Category}}=allow">Allow</option>
+    <option value="{{.Category}}=deny">Block</option>
+  </select>{{end}}
+</div>
+{{end}}
+{{range .Rules}}
+<div class="perm"><div class="perm-text">Rule <span class="nm">{{visibleText .Pattern}}</span> {{template "rule-tag" .Mode}}{{with .Note}} <span class="dim">{{.}}</span>{{end}}</div></div>
+{{end}}
+{{end}}{{end}}
+
+{{define "fleet-machine"}}{{$m := .One}}
+<p><a class="linkbtn" href="/fleet">All machines</a></p>
+<div class="cols swap">
+<div class="col">
+<div class="card">
+  <div class="row"><div><strong>{{$m.Name}}</strong> <span class="{{$m.Pill}}">{{$m.StateWords}}</span></div></div>
+  <table class="ovtable fl-facts">
+    <tr><th>Id</th><td><span class="nm">{{$m.ID}}</span></td></tr>
+    <tr><th>Certificate</th><td class="nm">{{$m.Certificate}}</td></tr>
+    {{with $m.Enrolled}}<tr><th>Enrolled</th><td>{{.}}</td></tr>{{end}}
+    {{with $m.Confirmed}}<tr><th>Confirmed</th><td>{{.}}</td></tr>{{end}}
+    {{with $m.Revoked}}<tr><th>Revoked</th><td>{{.}}</td></tr>{{end}}
+    <tr><th>Last call</th><td>{{if $m.Link}}{{$m.Link}}{{if $m.Online}}, from <span class="fl-said">{{$m.Remote}}</span>, link version {{$m.LinkVersion}}, requests in progress: {{$m.Calls}}{{end}}{{else}}<span class="dim">known to the process that holds the fleet</span>{{end}}</td></tr>
+    {{with $m.LastEnded}}<tr><th>Last ended</th><td class="fl-said">{{.}}</td></tr>{{end}}
+    <tr><th>Memory</th><td>{{$m.MemoryWords}}{{with $m.MemoryDetail}} <span class="dim">{{visibleText .}}</span>{{end}}</td></tr>
+  </table>
+</div>
+
+<div class="card">
+  <div class="card-head">Reported by the machine</div>
+  <table class="ovtable fl-facts">
+    <tr><th>System</th><td class="fl-said">{{$m.OS}}</td></tr>
+    <tr><th>Runs as</th><td class="fl-said">{{$m.User}}</td></tr>
+    <tr><th>Version</th><td class="fl-said">{{$m.Version}}</td></tr>
+    <tr><th>Sandbox</th><td class="fl-said">{{$m.Sandbox}}</td></tr>
+    <tr><th>Its own limit</th><td class="fl-said">{{$m.Ceiling}}</td></tr>
+  </table>
+</div>
+</div>
+<div class="col">
+{{if eq $m.State "pending"}}
+<div class="card">
+  <div class="card-head">Confirm this machine</div>
+  {{if not $m.Start}}
+  <div class="dim">The settings this machine would start with can't be worked out right now: the fleet's rules can't be read. Until they can, it can't be confirmed.</div>
+  {{else}}
+  <p>{{if $m.Start.Kept}}It starts with the approval settings kept under its id from the machine that had this id before. Nothing is copied from this Tenant.{{else}}It starts with a copy of this Tenant's own approval settings: what this Tenant allows without asking, this machine will too. The fleet's defaults and rules are laid over the copy, and they win.{{end}} After this the two are independent: a later change here does not move this machine.</p>
+  {{if or .Local .Remote}}
+  <form method="POST" action="/fleet/confirm" data-on:submit__prevent__throttle.1s="@post('/fleet/confirm', {contentType:'form', retryMaxCount:0})">
+    <input type="hidden" name="machine" value="{{$m.ID}}">
+    <input type="hidden" name="start" value="{{$m.Start.Key}}">
+    {{template "fl-start" .}}
+    <p class="mt">Until you confirm it, this Tenant sends the machine nothing. Confirm it only if the six digits on the machine's own screen are the ones you type here: they tie this record to that machine, and to no other that got hold of its enrollment code.</p>
+    {{if .Remote}}<div class="banner info mt">This browser is not on the computer running Tenant. Remote confirmation is on there, so this browser can confirm the machine once you give the dashboard's sign-in key again. Read the six digits from the machine's own screen yourself, or have someone you trust at it read them to you: digits that arrive any other way prove nothing.</div>{{end}}
+    <div class="cronactions">
+      <input type="text" name="code" class="cinput short" inputmode="numeric" autocomplete="off" maxlength="11" pattern="[0-9 ]{6,11}" placeholder="six digits" aria-label="The six digits the machine shows" required>
+      {{if .Remote}}<input type="password" name="key" class="cinput" autocomplete="new-password" placeholder="the sign-in key, again" aria-label="The dashboard's sign-in key, again" required>{{end}}
+      <button type="submit" class="btn on">Confirm this machine</button>
+    </div>
+  </form>
+  {{else}}
+  {{template "fl-start" .}}
+  <div class="banner info mt">A machine is confirmed on the computer running Tenant: open the dashboard there at its 127.0.0.1 address, sign in, and type the six digits the machine shows on its own screen. The terminal on that computer can confirm it too. This browser can't. To let a signed-in browser elsewhere confirm machines, with the sign-in key again, run <code>tenant fleet remote-confirm on</code> in a terminal on that computer.</div>
+  {{end}}
+  {{end}}
+</div>
+{{else if ne $m.State "revoked"}}
+<div class="card">
+  <div class="card-head">What your agent may do on this machine</div>
+  {{if not $m.HasScheme}}
+  <div class="banner err" role="alert">This machine has no approval settings that can be read, so every request to it is refused. Copy again, below, gives it a fresh copy of this Tenant's.</div>
+  {{else}}
+  {{$segs := .MachineSegs}}
+  {{range $i, $p := $m.Perms}}
+  <div class="perm">
+    <div class="perm-text"><strong>{{or $p.Title $p.Category}}</strong>
+      <div class="dim">{{if eq $p.Mode "allow"}}Can {{$p.Can}} without asking you.{{else if eq $p.Mode "deny"}}Can't {{$p.Can}}. It won't ask.{{else}}Asks you before it can {{$p.Can}}.{{end}}</div></div>
+    {{template "perm-seg" (index $segs $i)}}
+  </div>
+  {{end}}
+  {{end}}
+</div>
+
+{{if $m.HasScheme}}
+<div class="card">
+  <div class="card-head">Rules for this machine</div>
+  {{template "rule-editor" .MachineRules}}
+</div>
+{{end}}
+
+<div class="card">
+  <div class="card-head">Groups</div>
+  {{if .GroupsProblem}}
+  <div class="banner err" role="alert">{{.GroupsProblem}}</div>
+  {{else}}
+  {{range $m.Groups}}
+  <div class="ghead">
+    <a class="linkbtn nm" href="{{$.GroupHref .}}">{{visibleText .}}</a>
+    <span class="sp"></span>
+    <form method="POST" action="/fleet/groups/members/remove" class="inline" data-on:submit__prevent__throttle.1s="@post('/fleet/groups/members/remove', {contentType:'form', retryMaxCount:0})"><input type="hidden" name="group" value="{{.}}"><input type="hidden" name="machine" value="{{$m.ID}}"><input type="hidden" name="back" value="{{$m.ID}}"><button type="submit" class="btn sm">Take out</button></form>
+  </div>
+  {{else}}
+  {{template "ui-empty" "This machine is in no group."}}
+  {{end}}
+  {{with .JoinGroups}}
+  <form method="POST" action="/fleet/groups/members/add" class="cronactions mt" data-on:submit__prevent__throttle.1s="@post('/fleet/groups/members/add', {contentType:'form', retryMaxCount:0})">
+    <input type="hidden" name="machine" value="{{$m.ID}}">
+    <input type="hidden" name="back" value="{{$m.ID}}">
+    <select name="group" aria-label="A group to add this machine to">{{range .}}<option value="{{.Name}}">{{visibleText .Name}}</option>{{end}}</select>
+    <button type="submit" class="btn sm">Add to group</button>
+  </form>
+  {{end}}
+  {{end}}
+</div>
+
+<div class="card">
+  <div class="card-head">Compared with a fresh copy</div>
+  {{if .View.NoFresh}}
+  <div class="dim">A fresh copy can't be worked out right now: the fleet's rules can't be read. Until they can, this machine's settings can't be compared or copied again.</div>
+  {{else}}
+  {{range $m.Drift}}
+  <div class="perm"><div class="perm-text"><strong>{{if .Rule}}Rule <span class="nm">{{visibleText .Key}}</span>{{else}}{{.Title}}{{end}}</strong>: {{.Words}}</div></div>
+  {{else}}
+  {{if $m.HasScheme}}{{template "ui-empty" "No differences."}}{{end}}
+  {{end}}
+  {{if or $m.Drift (not $m.HasScheme)}}
+  <div class="cronactions mt">
+    {{template "ui-confirm" (inline (confirm "/fleet/scheme" "Copy again" "This machine's approval settings are replaced by a fresh copy of this Tenant's, with the fleet's rules. Every difference listed here goes, and so does anything you set or allowed for this machine alone." "machine" $m.ID "from" "master"))}}
+    {{if $m.HasScheme}}{{template "ui-confirm" (inline (confirmGo "/fleet/scheme" "Apply fleet rules" "The fleet's rules, then the rules of the groups it is in, are laid over this machine's approval settings again. A rule of its own that one of them covers is replaced; its safety settings stay as they are." "machine" $m.ID "from" "defaults"))}}{{end}}
+  </div>
+  {{end}}
+  {{end}}
+</div>
+{{end}}
+
+{{if or (eq $m.State "confirmed") $m.Update}}
+{{if eq $m.State "confirmed"}}
+<div class="card" id="fleet-computer-use">
+  <div class="card-head">Computer use</div>
+  {{if not $m.Online}}
+  <div class="dim">This machine is offline. Its switch is shown, and can be turned, while it is connected.</div>
+  {{else if not $.Desktop}}
+  <div class="dim">{{$.DesktopNote}}</div>
+  {{else if not $.Desktop.Built}}
+  <div class="dim">The screen tools are not built for this machine's operating system yet.</div>
+  {{else}}
+  <div class="row">
+    <div><strong>Your agent may see and work this machine's screen:</strong> {{if $.Desktop.On}}<span class="on-tag">on</span>{{else}}<span class="dim">off</span>{{end}}</div>
+    <div class="cronactions">
+      {{if $.Desktop.On}}
+      <form method="POST" action="/fleet/desktop" class="inline" data-on:submit__prevent__throttle.1s="@post('/fleet/desktop', {contentType:'form', retryMaxCount:0})">
+        <input type="hidden" name="machine" value="{{$m.ID}}">
+        <input type="hidden" name="enabled" value="false">
+        <button type="submit" class="btn">Turn off</button>
+      </form>
+      {{else}}
+      {{template "ui-confirm" (inline (confirmGo "/fleet/desktop" "Turn on" "Your agent can then ask to be shown this machine's screen, and to click and type in any program on it. It asks you before each look and each action, until this machine's permissions allow Use the computer." "machine" $m.ID "enabled" "true"))}}
+      {{end}}
+    </div>
+  </div>
+  <div class="dim">The machine keeps this switch itself, and it can be turned there too (tenant child desktop). What its screen may be used for is still limited by the machine's ceiling and by the settings above.</div>
+  {{end}}
+</div>
+{{end}}
+<div class="card">
+  <div class="card-head">Update</div>
+  {{with $m.Update}}
+  <div><span class="{{if eq .Stage "done"}}on-tag{{else if .Running}}risk{{else}}act-errtag{{end}}">{{.Words}}</span>{{with .To}} to {{.}}{{end}} <span class="dim">· started {{.Started}}{{with .Finished}}, ended {{.}}{{end}}</span></div>
+  {{range .Lines}}<div class="dim">{{.}}</div>{{end}}
+  {{with .Away}}<div class="banner warn mt">This machine took the update and has not redialled since {{.}}. What it says when it links again is recorded here.</div>{{end}}
+  {{if .Running}}<p class="mt"><a class="linkbtn" href="{{$m.Href}}">Reload</a> to see how far it has got.</p>{{end}}
+  {{end}}
+  {{if ne $m.State "confirmed"}}
+  {{else if not $m.Online}}
+  <div class="dim mt">This machine is offline.</div>
+  {{else if not (and $m.Update $m.Update.Running)}}
+  <form method="POST" action="/fleet/update" class="cronactions mt" data-on:submit__prevent__throttle.1s="@post('/fleet/update', {contentType:'form', retryMaxCount:0})">
+    <input type="hidden" name="machine" value="{{$m.ID}}">
+    <input type="hidden" name="confirm" value="yes">
+    <input type="text" name="version" class="cinput short" maxlength="48" placeholder="{{or $.View.OwnRelease "latest"}}" aria-label="The version to install, or empty for {{if $.View.OwnRelease}}the version this Tenant runs{{else}}the latest release{{end}}">
+    <label class="dim"><input type="checkbox" name="allow_older" value="yes"> allow an older version</label>
+    <details class="confirm-step go"><summary class="btn sm"><span class="c-open">Update this machine</span><span class="c-cancel">Cancel</span></summary><div class="confirm-box" role="group" aria-label="Update this machine"><p>The machine restarts into the new version, and its background commands end. If the new version does not reach this Tenant within a minute, the machine puts the old one back and connects on it.</p><button type="submit" class="btn sm">Yes, update it</button></div></details>
+  </form>
+  {{end}}
+</div>
+{{end}}
+
+<div class="card">
+  <div class="card-head">Name and removal</div>
+  {{if ne $m.State "revoked"}}
+  <form method="POST" action="/fleet/rename" class="cronactions" data-on:submit__prevent__throttle.1s="@post('/fleet/rename', {contentType:'form', retryMaxCount:0})">
+    <input type="hidden" name="machine" value="{{$m.ID}}">
+    <input type="text" name="name" class="cinput" maxlength="63" placeholder="a new name" aria-label="A new name for this machine" required>
+    <button type="submit" class="btn sm">Rename</button>
+  </form>
+  <div class="cronactions mt">
+    {{template "ui-confirm" (confirm "/fleet/remove" "Remove and wipe" "This machine is taken out of the fleet and deletes everything of its child's: its fleet key, the copies of its memory, its audit log, its working files and its own service. Only the Tenant binary stays, as after a fresh install. Here its record and approval settings are deleted, and this Tenant moves its copy of the machine's memory to an archive folder. An offline machine wipes itself when it next connects. To use it again it has to be enrolled again." "machine" $m.ID)}}
+    {{template "ui-confirm" (confirm "/fleet/revoke" "Revoke, keep its settings" "This machine can no longer connect, and its link closes within a second. Its approval settings stay under its id, for a machine enrolled later to take over." "machine" $m.ID "settings" "keep")}}
+    {{template "ui-confirm" (confirm "/fleet/revoke" "Revoke and delete" "This machine can no longer connect, and its record and approval settings are deleted. To use it again it has to be enrolled again." "machine" $m.ID "settings" "delete")}}
+  </div>
+  {{else if $m.Wipe}}
+  <div class="dim">This machine is removed. Its child deletes itself when it next connects, and this record goes then.</div>
+  <div class="cronactions mt">
+    {{template "ui-confirm" (confirm "/fleet/revoke" "Delete its record now" "Its record is deleted now. The machine is then never told to wipe itself: its child keeps its files until tenant child uninstall is run on it." "machine" $m.ID "settings" "delete")}}
+  </div>
+  {{else}}
+  <div class="dim">This machine is revoked.</div>
+  <div class="cronactions mt">
+    {{template "ui-confirm" (confirm "/fleet/revoke" "Delete its record" "Its record and approval settings are deleted, and no machine enrolled later can take over its id." "machine" $m.ID "settings" "delete")}}
+  </div>
+  {{end}}
+</div>
+</div>
+</div>
+{{end}}
+
+{{/* fleet-group is a group's own page (TEN-546): its members, its rules and
+     Apply. Changing a group moves no machine; Apply is the step that does,
+     and it names how many. Delete is a plain post: the page it is on is the
+     group it deletes, so the answer is the list. */}}
+{{define "fleet-group"}}{{$g := .Group}}
+<p><a class="linkbtn" href="/fleet">All machines</a></p>
+{{with .Result}}{{template "fleet-result" .}}{{end}}
+<div class="card">
+  <div class="row"><div><strong class="nm">{{visibleText $g.Name}}</strong> <span class="dim">· group of {{$g.Counts}}</span></div></div>
+  <div class="cronactions">
+    {{if .Members}}
+    <form method="POST" action="/fleet/groups/apply" class="inline" data-on:submit__prevent__throttle.1s="@post('/fleet/groups/apply', {contentType:'form', retryMaxCount:0})"><input type="hidden" name="group" value="{{$g.Name}}"><button type="submit" class="btn sm on">Apply to its {{len .Members}} members</button></form>
+    {{end}}
+    {{template "ui-confirm" (confirm "/fleet/groups/delete" "Delete this group" "The group, its rules and its list of machines are deleted. Its machines keep the settings they have now." "group" $g.Name)}}
+  </div>
+  {{if ge $g.Differ 0}}<div class="dim mt">{{if eq $g.Differ 0}}Every member's settings are what Apply would give them now.{{else if eq $g.Differ 1}}1 member's settings differ from what Apply would give it now.{{else}}{{$g.Differ}} members' settings differ from what Apply would give them now.{{end}}</div>{{end}}
+</div>
+
+<div class="card">
+  <div class="card-head">Its machines</div>
+  {{range .Members}}
+  <div class="ghead">
+    <a class="linkbtn" href="{{.Href}}">{{.Name}}</a> <span class="{{.Pill}}">{{.StateWords}}</span>
+    <span class="sp"></span>
+    <form method="POST" action="/fleet/groups/members/remove" class="inline" data-on:submit__prevent__throttle.1s="@post('/fleet/groups/members/remove', {contentType:'form', retryMaxCount:0})"><input type="hidden" name="group" value="{{$g.Name}}"><input type="hidden" name="machine" value="{{.ID}}"><button type="submit" class="btn sm">Take out</button></form>
+  </div>
+  {{else}}
+  {{template "ui-empty" "No machines in this group yet."}}
+  {{end}}
+  {{range .Strays}}
+  <div class="ghead">
+    <span class="nm">{{.}}</span> <span class="dim">no longer one of the fleet's machines</span>
+    <span class="sp"></span>
+    <form method="POST" action="/fleet/groups/members/remove" class="inline" data-on:submit__prevent__throttle.1s="@post('/fleet/groups/members/remove', {contentType:'form', retryMaxCount:0})"><input type="hidden" name="group" value="{{$g.Name}}"><input type="hidden" name="machine" value="{{.}}"><button type="submit" class="btn sm">Take out</button></form>
+  </div>
+  {{end}}
+  {{if .Others}}
+  <form method="POST" action="/fleet/groups/members/add" class="cronactions mt" data-on:submit__prevent__throttle.1s="@post('/fleet/groups/members/add', {contentType:'form', retryMaxCount:0})">
+    <input type="hidden" name="group" value="{{$g.Name}}">
+    <select name="machine" multiple size="4" aria-label="Machines to add to this group" required>{{range .Others}}<option value="{{.ID}}">{{.Name}} ({{.StateWords}})</option>{{end}}</select>
+    <button type="submit" class="btn sm">Add to this group</button>
+  </form>
+  {{end}}
+</div>
+
+<div class="card">
+  <div class="card-head">Its rules</div>
+  {{template "rule-editor" .GroupRules}}
+</div>
+{{end}}

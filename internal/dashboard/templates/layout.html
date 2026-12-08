@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en" class="wa-theme-default">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>tenant{{if .Title}} · {{.Title}}{{end}}</title>
+  <meta name="color-scheme" content="light dark">
+  {{/* The page brings its own light and dark, so a browser or an extension
+       must not darken it again: styles.css says "only" for Chromium's forced
+       dark mode, and this line is Dark Reader's switch (TEN-547). */}}
+  <meta name="darkreader-lock">
+  <script src="{{themeURL}}"></script>
+  <link rel="stylesheet" href="{{waURL}}">
+  <link rel="stylesheet" href="{{stylesURL}}">
+</head>
+<body>
+  {{/* The tap guard (DESIGN.md "Forms that don't reload"): from the moment a
+       form or a button posts until its answer is 400ms old, and for 400ms
+       after a tap opens a confirm step, a tap anywhere in .app does nothing.
+       So the second tap of a double tap can't land on what the answer moved
+       under the finger (the next row, the page under a phone's confirm sheet
+       that just closed, the Turn on step where Turn off was), or on the Yes
+       of the sheet it just opened. An open confirm step's Cancel still
+       works, and the toasts sit outside .app. Datastar sends finished from a
+       finally block, and no post retries, so an error or a lost connection
+       ends it at once; without JavaScript there is no guard. The chat box
+       (a form with no action) and the GET streams don't start it. */}}
+  <div class="app" data-on:datastar-fetch="evt.detail.el.matches('form[action], button') && (evt.detail.type === 'started' ? (el.tapUntil = Infinity) : evt.detail.type === 'finished' && (el.tapUntil = performance.now() + 400))" data-on:click__capture="performance.now() < el.tapUntil && !evt.target.closest('.confirm-step[open] > summary') ? (evt.preventDefault(), evt.stopPropagation()) : evt.target.closest('.confirm-step:not([open]) > summary') && (el.tapUntil = performance.now() + 400)">
+    <aside class="side">
+      <div class="brand"><span class="logo">t</span> tenant <span class="dim">control</span><button type="button" class="btn menu-btn" popovertarget="nav" aria-label="Open the menu">Menu</button></div>
+      <nav class="nav" id="nav" popover>
+        <a href="/" class="{{if eq .Page "dashboard"}}on{{end}}">Overview</a>
+
+        <div class="nav-group">Activity</div>
+        <a href="/chat" class="{{if eq .Page "chat"}}on{{end}}">Chat</a>
+        <a href="/logs" class="{{if eq .Page "logs"}}on{{end}}">Logs</a>
+
+        <div class="nav-group">Knowledge</div>
+        <a href="/memory" class="{{if eq .Page "memory"}}on{{end}}">Memory</a>
+        <a href="/skills" class="{{if eq .Page "skills"}}on{{end}}">Skills</a>
+        <a href="/eval" class="{{if eq .Page "eval"}}on{{end}}">Quality</a>
+        <a href="/research" class="{{if eq .Page "research"}}on{{end}}">Research</a>
+
+        <div class="nav-group">Capabilities</div>
+        <a href="/tools" class="{{if eq .Page "tools"}}on{{end}}">Tools</a>
+        <a href="/agents" class="{{if eq .Page "agents"}}on{{end}}">Sub-agents</a>
+        <a href="/mcp" class="{{if eq .Page "mcp"}}on{{end}}">Remote services</a>
+        <a href="/cron" class="{{if eq .Page "cron"}}on{{end}}">Scheduled jobs</a>
+        <a href="/fleet" class="{{if eq .Page "fleet"}}on{{end}}">Fleet</a>
+
+        <div class="nav-group">Safety</div>
+        <a href="/safety" class="{{if eq .Page "safety"}}on{{end}}">Approvals &amp; safety</a>
+        <a href="/access" class="{{if eq .Page "access"}}on{{end}}">Access</a>
+
+        <div class="nav-group">Settings</div>
+        <a href="/models" class="{{if eq .Page "models"}}on{{end}}">Model</a>
+        <a href="/integrations" class="{{if eq .Page "integrations"}}on{{end}}">Integrations</a>
+        <a href="/settings/keys" class="{{if eq .Page "keys"}}on{{end}}">Provider keys</a>
+        <a href="/update" class="{{if eq .Page "update"}}on{{end}}">Update</a>
+
+        <form method="POST" action="/auth/logout" class="logout-form"><button type="submit" class="logout">Log out</button></form>
+      </nav>
+    </aside>
+    <main class="main">
+      {{/* The alerts bell (TEN-547). What the strip used to show across the top
+           of every page now sits in a popover behind the bell: the agent's
+           busy line, the approvals waiting, an update's notices. #alert-n is
+           the red count on the bell; ui-status patches it with #ui-status. */}}
+      <header class="hdr"><div class="hdr-in"><h1>{{.Title}}</h1>
+        <div class="alerts">
+          <button type="button" class="bell" popovertarget="alerts" aria-label="Alerts"></button>
+          <span id="alert-n" class="bell-n"></span>
+          <div id="alerts" class="alerts-pop" popover>
+            <div class="card-head">Alerts</div>
+            <div class="status-wrap" data-init="@get('/ui/status')" data-on-interval__duration.20s="@get('/ui/status')" data-on:datastar-fetch="evt.detail.type === 'error' && evt.detail.argsRaw.status === '401' && location.assign('/settings?next=' + encodeURIComponent(location.pathname + location.search))"><div id="ui-status" class="status-strip"></div></div>
+            <div class="alerts-none dim">Nothing needs you right now.</div>
+          </div>
+        </div>
+        {{/* Light or dark: a sun while the page is light, a moon while it is
+             dark (CSS draws it); theme.js switches on a click. */}}
+        <button type="button" id="theme-toggle" class="theme-toggle" aria-label="Switch between light and dark" title="Switch between light and dark"></button>
+      </div></header>
+      <section class="page">{{block "content" .}}{{end}}</section>
+    </main>
+  </div>
+  {{/* The toast (formDone). A post from a form or a button that Datastar
+       gets no toast for (a 403, a 428 from a stale page, a 500, no
+       connection) shows #toast-fail; inline forms keep their action for the
+       no-JS post, the chat box has none. */}}
+  <div class="toast-wrap" aria-live="polite" data-signals:_formfail="false" data-on:datastar-fetch="evt.detail.el.matches('form[action], button') && ['started', 'error', 'retries-failed'].includes(evt.detail.type) && ($_formfail = evt.detail.type !== 'started')"><div id="toast"></div><div id="toast-fail" class="toast err" role="alert" style="display:none" data-show="$_formfail"><span class="toast-text">That didn't go through. Reload the page and try again.</span><button type="button" class="toast-x" aria-label="Close" data-on:click="$_formfail = false">×</button></div></div>
+  <script type="module" src="{{datastarURL}}"></script>
+</body>
+</html>

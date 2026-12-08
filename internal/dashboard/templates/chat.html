@@ -1,0 +1,19 @@
+{{define "content"}}
+<div class="chat-row">
+<div class="chat" id="chat-log" data-init="@get('/events', {retryMaxCount:1000000, retryMaxWait:5000})">{{range .Transcript}}{{.}}{{end}}</div>
+{{/* The activity rail (TEN-520): the same live lines the terminal app's
+     feed shows, beside the chat, behind a native toggle. */}}
+<details class="activity"><summary>Show activity</summary><div class="rail"><div id="activity-rail" class="rail-lines"></div></div></details>
+</div>
+{{/* The approval queue (TEN-207): /events fills it, so a message that
+     pauses for your OK shows its buttons here, without leaving the page. */}}
+<div class="chat-q"><div id="approval-queue"></div><div id="approval-note"></div></div>
+{{/* requestCancellation off: a second tap must not throw away the answer
+     (bubble, cleared box) of a message that already started. */}}
+<form class="composer" data-on:submit__prevent="@post('/chat/send', {requestCancellation:'disabled'})">
+  <input id="chat-input" class="box" name="text" type="text" autocomplete="off"
+         data-bind:text placeholder="Message tenant… (Enter to send)">
+  <button type="submit" class="btn on">Send</button>
+  <button type="button" class="btn" data-on:click="@post('/chat/stop', {retryMaxCount:0})">Stop</button>
+</form>
+{{end}}

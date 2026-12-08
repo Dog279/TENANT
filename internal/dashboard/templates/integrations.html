@@ -1,0 +1,132 @@
+{{define "content"}}
+{{template "integrations-body" .}}
+{{end}}
+
+{{/* integrations-body is the region an Integrations form re-renders in place
+     (formDone). Every form posts through Datastar to its own static URL, the
+     integration's id or the repository in a field. A settings form empties
+     its secret boxes when its answer arrives, so a secret never stays in the page. */}}
+{{define "integrations-body"}}<div id="integrations-body">
+{{template "ui-flash" .}}
+
+{{if not .Configured}}
+{{template "ui-off" "Integrations aren't available on this Tenant."}}
+{{else}}
+
+<div class="dim mb">A sign-in (Google, Atlassian) opens a window <strong>on the computer running Tenant</strong>.</div>
+
+{{/* What you add is at the top, what you have is a list below it (TEN-547).
+     A service not connected yet is a closed card that opens to its settings;
+     a connected one is a row, with its settings behind Settings. */}}
+{{$any := false}}{{range .Cards}}{{if .Configured}}{{$any = true}}{{end}}{{end}}
+<h2>Add</h2>
+<div class="int-add">
+{{range .Cards}}{{if not .Configured}}
+<details class="card int-card" id="int-{{.ID}}" data-preserve-attr="open">
+  <summary><span class="nm">{{.Label}}</span> <span class="dim">not connected</span></summary>
+{{template "int-form" .}}
+</details>
+{{end}}{{else}}
+{{template "ui-empty" "No integrations are available in this version of Tenant."}}
+{{end}}
+{{if .GitHubConfigured}}
+<div class="card" id="github-add">
+  <div class="ghead"><span class="nm">GitHub: watch a repository</span></div>
+  <form method="POST" action="/integrations/github/repos/add" class="cronadd mt" data-on:submit__prevent__throttle.1s="@post('/integrations/github/repos/add', {contentType:'form', retryMaxCount:0})">
+    <div class="crow">
+      <input type="text" name="repo" placeholder="owner/name" class="cinput" required>
+      <button type="submit" class="btn">Watch</button>
+    </div>
+    <div class="dim">Changes apply when Tenant next starts.</div>
+  </form>
+</div>
+{{end}}
+</div>
+
+<h2>Connected</h2>
+{{if $any}}
+<div class="card int-list">
+{{range .Cards}}{{if .Configured}}
+<div class="row int-row" id="int-{{.ID}}">
+  <div><span class="nm">{{.Label}}</span> <span class="on-tag">connected</span>{{if not .Enabled}} <span class="dim">· off</span>{{end}}</div>
+  <details class="advanced int-set" data-preserve-attr="open"><summary>Settings</summary>
+{{template "int-form" .}}
+  </details>
+</div>
+{{end}}{{end}}
+</div>
+{{else}}
+{{template "ui-empty" "Nothing is connected yet."}}
+{{end}}
+
+{{end}}
+
+{{if .GitHubConfigured}}
+<div class="card" id="github-repos">
+  <div class="ghead"><span class="nm">GitHub: watched repositories</span></div>
+
+  {{range .GitHubRepos}}
+  <div class="row">
+    <div>
+      <span class="nm">{{.Slug}}</span>
+      {{if .Primary}}<span class="dim">default</span>{{end}}
+      {{if .Write}}<span class="risk">may change it</span>{{else}}<span class="dim">watch-only</span>{{end}}
+    </div>
+    <div class="cronactions">
+      {{if .Write}}
+      <form method="POST" action="/integrations/github/repos/mode" class="inline" data-on:submit__prevent__throttle.1s="@post('/integrations/github/repos/mode', {contentType:'form', retryMaxCount:0})">
+        <input type="hidden" name="repo" value="{{.Slug}}">
+        <input type="hidden" name="mode" value="read">
+        <button type="submit" class="btn sm">Make watch-only</button>
+      </form>
+      {{else}}
+      {{template "ui-confirm" (inline (confirmGo "/integrations/github/repos/mode" "Allow changes" (printf "Your agent may change %s. It still asks you before each change." .Slug) "repo" .Slug "mode" "write"))}}
+      {{end}}
+      <form method="POST" action="/integrations/github/repos/remove" class="inline" data-on:submit__prevent__throttle.1s="@post('/integrations/github/repos/remove', {contentType:'form', retryMaxCount:0})">
+        <input type="hidden" name="repo" value="{{.Slug}}">
+        <button type="submit" class="btn sm">Stop watching</button>
+      </form>
+    </div>
+  </div>
+  {{else}}
+  {{template "ui-empty" "No repositories watched yet."}}
+  {{end}}
+</div>
+{{end}}
+</div>{{end}}
+
+
+{{/* int-form is one integration's settings (an IntegrationCard): its hint,
+     the form that saves them, Test connection, and Disconnect once it is
+     connected. */}}
+{{define "int-form"}}
+  {{if .SetupHint}}<div class="dim mb">{{.SetupHint}}</div>{{end}}
+  <form method="POST" action="/integrations/save" class="evalsched" data-on:submit__prevent__throttle.1s="@post('/integrations/save', {contentType:'form', retryMaxCount:0})" data-on:datastar-fetch="evt.detail.el === el && evt.detail.type === 'finished' && el.querySelectorAll('input[type=password]').forEach(i => { i.value = '' })">
+    <input type="hidden" name="integration" value="{{.ID}}">
+    {{range .Fields}}
+    <label>{{.Prompt}}
+      {{if .Options}}
+      <select name="{{.Key}}">
+        {{$labels := .OptionLabels}}{{range $i, $o := .Options}}<option value="{{$o}}">{{if lt $i (len $labels)}}{{index $labels $i}}{{else}}{{$o}}{{end}}</option>{{end}}
+      </select>
+      {{else if .Secret}}
+      <input type="password" name="{{.Key}}" class="cinput" autocomplete="off" placeholder="{{if .Required}}required{{else}}optional{{end}}">
+      {{else}}
+      <input type="text" name="{{.Key}}" class="cinput" value="{{.Default}}" placeholder="{{if .Required}}required{{else}}optional{{end}}">
+      {{end}}
+    </label>
+    {{end}}
+    <div class="cronactions">
+      <button type="submit" class="btn">Save</button>
+    </div>
+  </form>
+  <div class="cronactions mt">
+    <form method="POST" action="/integrations/test" class="inline" data-on:submit__prevent__throttle.1s="@post('/integrations/test', {contentType:'form', retryMaxCount:0})">
+      <input type="hidden" name="integration" value="{{.ID}}">
+      <button type="submit" class="btn sm">Test connection</button>
+    </form>
+    {{if .Configured}}
+    {{template "ui-confirm" (inline (confirm "/integrations/disconnect" "Disconnect" (printf "Your agent can no longer use %s, and its saved sign-in is deleted. To use it again you enter its settings again." .Label) "integration" .ID))}}
+    {{end}}
+  </div>
+{{end}}

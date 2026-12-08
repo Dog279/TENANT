@@ -1,0 +1,152 @@
+{{define "content"}}
+{{/* The Fleet card is drawn again every two seconds. The poll sits here,
+     outside update-body, on an element no answer ever patches. */}}
+{{if .Fleet}}<div data-on-interval__duration.2s="document.getElementById('upd-fleet') && @get('/update/live')"></div>{{end}}
+{{/* This Tenant's own update. While it runs (#upd-running is on the page) its
+     card is asked for every second. Tenant then starts again, and that ends
+     every sign-in: the popup says so as soon as the update says it is
+     restarting (#upd-restarting sets the signal) or the page loses the server
+     in the middle of an update, and its button goes to the sign-in page once
+     Tenant answers again. */}}
+{{if .Configured}}
+<div data-signals:_updgone="false" data-signals:_updwait="false"
+     data-on-interval__duration.1s="!$_updgone && document.getElementById('upd-running') && @get('/update/run', {retryMaxCount:0})"
+     data-on:datastar-fetch="evt.detail.el === el && ['error', 'retrying', 'retries-failed'].includes(evt.detail.type) && document.getElementById('upd-running') && ($_updgone = true)"></div>
+<div class="modal" style="display:none" data-show="$_updgone" role="alertdialog" aria-labelledby="upd-gone-head">
+  <div class="modal-card">
+    <div class="card-head" id="upd-gone-head">Tenant is restarting</div>
+    <p>The new version is installed.</p>
+    <p class="dim">Give it a few seconds, then sign in again to see how the update ended.</p>
+    <p class="banner warn" style="display:none" data-show="$_updwait">Tenant isn't back yet. Try again in a few seconds.</p>
+    <div class="cronactions mt"><button type="button" class="btn on" data-on:click="$_updwait = false; fetch('/healthz', {cache: 'no-store'}).then(() => location.assign('/update'), () => { $_updwait = true })">Sign in again</button></div>
+  </div>
+</div>
+{{end}}
+{{template "update-body" .}}
+{{end}}
+
+{{/* update-body is the region an Update form re-renders in place (formDone).
+     Every form posts through Datastar to its own literal URL. A stage's form
+     sends back the version the row named (tag), so the update that starts is
+     the one the page showed. */}}
+{{define "update-body"}}<div id="update-body">
+{{template "ui-flash" .}}
+{{if .Step}}
+{{template "fleet-step" .Step}}
+{{else}}
+{{with .Result}}{{template "fleet-result" .}}{{end}}
+
+{{if not .Configured}}
+{{template "ui-off" "This Tenant isn't updated from this page. Run tenant update in a terminal."}}
+{{else}}
+<div class="card">
+  <div class="card-head">This Tenant</div>
+  <p><strong>Tenant {{.View.Version}}</strong></p>
+  {{with .View.Refused}}<div class="banner warn mt">{{.}}</div>{{end}}
+  <form method="POST" action="/update/check" class="cronactions mt" data-on:submit__prevent__throttle.1s="@post('/update/check', {contentType:'form', retryMaxCount:0})">
+    <button type="submit" class="btn sm">Check for updates</button>
+    {{with .View.Checked}}<span class="dim">Last checked {{.}}</span>{{end}}
+  </form>
+  {{if .View.Offers}}
+  <table class="mt">
+    <thead><tr><th>Stage</th><th>Newest version</th><th></th></tr></thead>
+    <tbody>
+    {{range .View.Offers}}
+    <tr><td>{{.Label}}</td><td>{{if .Tag}}<span class="nm">{{.Tag}}</span>{{else}}<span class="dim">none</span>{{end}}</td><td>
+      {{- if or $.Locked (not .Button)}}<button type="button" class="btn sm" disabled>Update</button>
+      {{- else if eq .Button "Update"}}{{template "ui-confirm" (inline (confirmGo "/update/start" "Update" (printf "Tenant restarts on %s." .Tag) "stage" .Stage "tag" .Tag))}}
+      {{- else}}{{template "ui-confirm" (inline (confirm "/update/start" "Downgrade" (printf "Tenant restarts on %s. An older version may not read what a newer one wrote. A backup is made first." .Tag) "stage" .Stage "tag" .Tag))}}
+      {{- end}}</td></tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{end}}
+</div>
+
+{{template "upd-run" .}}
+{{end}}
+
+{{if .Fleet}}{{template "upd-fleet" .}}{{end}}
+{{end}}
+</div>{{end}}
+
+{{/* upd-fleet is the fleet's machines: a box each, a box for each group
+     that ticks its members (its value is their ids; the group's name, the
+     operator's own word, is in no expression), and Update selected or Update
+     all (POST
+     /update/fleet, which names every machine on a page before anything is
+     sent). The page draws the card again every two seconds (GET
+     /update/live): a running update shows its step and its bar, a machine's
+     version changes when it is back, and a box greys out while its machine
+     can't be sent an update. Every box has an id, so a tick stays on its own
+     machine when the card is drawn again. A machine's own words are element
+     content only. */}}
+{{define "upd-fleet"}}<div id="upd-fleet" class="card">
+  <div class="card-head">Fleet</div>
+  {{if .FleetProblem}}
+  <div class="banner err" role="alert">{{.FleetProblem}}</div>
+  {{else if not .Fleet.Here}}
+  <div class="dim">{{.Fleet.Holder}}</div>
+  {{else if not .Fleet.Machines}}
+  {{template "ui-empty" "No machines yet."}}
+  {{else}}
+  {{with .Fleet.Rollout}}{{if .Running}}
+  <div class="cronactions">
+    <span class="risk">Updating {{len .Machines}} to {{or .Version $.Fleet.OwnRelease "latest"}}</span>
+    <form method="POST" action="/update/fleet/stop" class="inline" data-on:submit__prevent__throttle.1s="@post('/update/fleet/stop', {contentType:'form', retryMaxCount:0})"><button type="submit" class="btn sm">Stop</button></form>
+  </div>
+  {{else if .Stopped}}<div class="dim">Last update {{.Stopped}}</div>
+  {{end}}{{end}}
+  <form method="POST" action="/update/fleet" data-on:submit__prevent__throttle.1s="@post('/update/fleet', {contentType:'form', retryMaxCount:0})">
+  <div class="cronactions fl-updbar mt">
+    <label class="dim">Version <input type="text" name="version" class="cinput short" maxlength="48" placeholder="{{or .Fleet.OwnRelease "latest"}}" aria-label="The version to install, or empty for {{if .Fleet.OwnRelease}}the version this Tenant runs{{else}}the latest release{{end}}"></label>
+    <label class="dim">At once <input type="number" name="at_once" class="cinput short" min="1" max="8" value="{{.AtOnce}}" aria-label="How many machines update at once"></label>
+    <button type="submit" class="btn sm"{{if .Rolling}} disabled{{end}}>Update selected</button>
+    <button type="submit" name="all" value="shown" class="btn sm"{{if .Rolling}} disabled{{end}}>Update all</button>
+  </div>
+  {{if .Fleet.Groups}}
+  <div class="cronactions mt"><span class="dim">Groups</span>
+    {{range .Fleet.Groups}}<label><input type="checkbox" id="upd-group-{{.Name}}" value="{{.MemberList}}" aria-label="Choose this group's machines" data-on:change="el.form.querySelectorAll('input[name=machine]').forEach(c => { if (!c.disabled && el.value.split(' ').includes(c.value)) c.checked = el.checked })"> {{visibleText .Name}} ({{len .Members}})</label>{{end}}
+  </div>
+  {{end}}
+  <div class="table-wrap mt"><table class="ovtable fl-facts fl-upd">
+    <tr><th><input type="checkbox" id="upd-pick-all" aria-label="Choose every machine" data-on:change="el.form.querySelectorAll('input[name=machine]').forEach(c => { if (!c.disabled) c.checked = el.checked })"> Machine</th><th>Version</th><th>Status</th></tr>
+    {{range .Fleet.Machines}}
+    <tr id="upd-row-{{.ID}}">
+      <td><input type="checkbox" name="machine" id="upd-pick-{{.ID}}" value="{{.ID}}" aria-label="Choose this machine"{{if or (not .Updatable) ($.Queued .ID)}} disabled{{end}}> <a class="linkbtn" href="{{.Href}}">{{.Name}}</a>{{if ne .State "confirmed"}} <span class="dim">{{.StateWords}}</span>{{else if not .Online}} <span class="dim">Offline</span>{{end}}</td>
+      <td class="fl-said">{{.Version}}</td>
+      <td>
+        {{- if $.Queued .ID}}<span class="dim">Queued</span>
+        {{- else}}{{with .Update}}
+          {{- if .Running}}<progress class="fl-bar" max="100" value="{{.Percent}}" aria-label="{{.Step}}">{{.Percent}}%</progress><div class="dim">{{.Step}} · {{.Percent}}%</div>
+          {{- else}}<span class="{{if eq .Stage "done"}}on-tag{{else}}act-errtag{{end}}">{{.Status}}</span>
+          {{- end}}
+        {{- end}}{{end -}}
+      </td>
+    </tr>
+    {{end}}
+  </table></div>
+  </form>
+  {{end}}
+</div>{{end}}
+
+{{/* upd-run is this Tenant's own update: under way, with a bar and the step
+     it is on above what it has printed, or the last one, with what it
+     printed. The element is always there, so the answer that draws it has
+     somewhere to go; #upd-running inside it is what keeps the page asking,
+     and is gone once the update has ended. */}}
+{{define "upd-run"}}<div id="upd-run">{{with .View.Run}}
+<div class="card">
+  <div class="card-head">{{if .Running}}Updating{{else}}Last update{{end}}</div>
+  <p><span class="nm">{{.To}}</span> <span class="dim">· {{.Started}}</span></p>
+  {{if .Running}}
+  <div id="upd-running" class="mt">
+    <progress class="fl-bar upd-bar" max="100" value="{{.Percent}}" aria-label="{{.Step}}">{{.Percent}}%</progress>
+    <div class="dim" role="status">{{.Step}} · {{.Percent}}%</div>
+  </div>
+  {{if .Restarting}}<div id="upd-restarting" data-init="$_updgone = true"></div>{{end}}
+  {{end}}
+  {{if .Lines}}<pre class="mt">{{range .Lines}}{{.}}
+{{end}}</pre>{{end}}
+</div>
+{{end}}</div>{{end}}

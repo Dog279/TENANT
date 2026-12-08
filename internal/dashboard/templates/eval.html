@@ -1,0 +1,103 @@
+{{define "content"}}
+{{template "eval-body" .}}
+{{end}}
+
+{{/* eval-body is the region a Quality form re-renders in place (evalDone).
+     Every form posts through Datastar to its own fixed URL. The flash is
+     inside it, so a banner from a plain post goes once a toast replies. The
+     grader's section keeps open across the morph (data-preserve-attr). */}}
+{{define "eval-body"}}<div id="eval-body">
+{{template "ui-flash" .}}
+
+{{if not .Configured}}
+{{template "ui-off" "Quality checks aren't available on this Tenant."}}
+{{else}}
+
+<div class="cards">
+  <div class="card stat">
+    <div class="stat-label">Quality score</div>
+    <div class="stat-value">
+      {{if .Sched.Unscored}}<span class="risk">Not scored</span>
+      {{else if .Sched.HasRun}}{{printf "%.0f" .Sched.LastScore}}<span class="dim"> / 100</span>
+        {{if eq .Sched.Trend "up"}}<span class="trend-up">↑</span>{{else if eq .Sched.Trend "down"}}<span class="trend-down">↓</span>{{else}}<span class="dim">→</span>{{end}}
+      {{else}}<span class="dim">—</span>{{end}}
+    </div>
+  </div>
+  <div class="card stat">
+    <div class="stat-label">Last check</div>
+    <div class="stat-value">{{if .Sched.HasRun}}{{.Sched.LastPass}}<span class="dim"> / {{.Sched.LastTotal}} passed</span>{{else}}<span class="dim">never run</span>{{end}}</div>
+  </div>
+  <div class="card stat">
+    <div class="stat-label">Schedule</div>
+    <div class="stat-value small">{{.Sched.Desc}}</div>
+  </div>
+</div>
+
+{{if .Sched.Running}}
+<div class="card" data-on-interval__duration.20s="window.location.reload()">
+  <div class="card-head"><span class="loading">Check in progress</span></div>
+  <progress class="evalbar" value="{{.Sched.RunDone}}" max="{{if .Sched.RunTotal}}{{.Sched.RunTotal}}{{else}}1{{end}}"></progress>
+  <div class="dim">{{.Sched.RunDone}} of {{.Sched.RunTotal}} checks · {{.Sched.RunMins}}m so far{{if .Sched.RunTask}} · last finished: {{.Sched.RunTask}}{{end}}{{if not .Sched.RunTotal}} · getting ready{{end}}</div>
+</div>
+{{end}}
+
+{{if .Sched.HasRun}}
+<div class="dim mb">Last checked {{.Sched.LastWhen}}{{if .Sched.Skipped}} · {{.Sched.Skipped}} skipped (tools your agent doesn't have){{end}}{{if .Sched.Ungraded}} · {{.Sched.Ungraded}} couldn't be graded{{end}}</div>
+{{end}}
+
+<div class="card">
+  <div class="card-head">How is my agent doing over time?</div>
+  {{if .Chart}}{{.Chart}}<div class="dim mt">Red dots scored worse than the saved baseline.</div>
+  {{else}}{{template "ui-empty" "Not enough checks yet to draw a trend."}}{{end}}
+</div>
+
+<div class="card">
+  <div class="card-head">Run a check</div>
+  {{if .Sched.Live}}
+  <form method="POST" action="/eval/run" class="inline" data-on:submit__prevent__throttle.1s="@post('/eval/run', {contentType:'form', retryMaxCount:0})">
+    <button type="submit" class="btn on">Run a quality check now</button>
+  </form>
+  <div class="dim mt">Takes a few minutes.</div>
+  {{else}}
+  <button type="button" class="btn" disabled>Run a quality check now</button>
+  {{end}}
+</div>
+
+<div class="card">
+  <div class="card-head">Automatic checks</div>
+  <div class="dim mb">Now: <strong>{{.Sched.Desc}}</strong>{{if not .Sched.Live}} <span class="dim">(applies when Tenant next starts)</span>{{end}}</div>
+  <form method="POST" action="/eval/schedule" class="evalsched" data-on:submit__prevent__throttle.1s="@post('/eval/schedule', {contentType:'form', retryMaxCount:0})">
+    <label><input type="radio" name="mode" value="every"{{if eq .Sched.Mode "every"}} checked{{end}}> Every
+      <input type="text" name="spec_every" value="{{if eq .Sched.Mode "every"}}{{.Sched.Spec}}{{else}}24h{{end}}" class="cinput short" placeholder="24h"> (for example 24h, 12h)</label>
+    <label><input type="radio" name="mode" value="at"{{if eq .Sched.Mode "at"}} checked{{end}}> Daily at
+      <input type="text" name="spec_at" value="{{if eq .Sched.Mode "at"}}{{.Sched.Spec}}{{end}}" class="cinput short" placeholder="03:15"> (24-hour clock)</label>
+    <label><input type="radio" name="mode" value="off"{{if eq .Sched.Mode "off"}} checked{{end}}> Off: only run checks by hand</label>
+    <button type="submit" class="btn">Save schedule</button>
+  </form>
+</div>
+
+{{if .Diff}}
+<div class="card">
+  <div class="card-head">What changed since the baseline</div>
+  <pre class="diff">{{.Diff}}</pre>
+</div>
+{{end}}
+
+<div class="card">
+  <details class="advanced" data-preserve-attr="open"><summary>Quality model: who grades the checks</summary>
+  <div class="dim">{{.QualityModel}}</div>
+  <form method="POST" action="/eval/quality-model" class="evalsched mt" data-on:submit__prevent__throttle.1s="@post('/eval/quality-model', {contentType:'form', retryMaxCount:0})">
+    <input type="text" name="kind" placeholder="provider: anthropic, zai, openai…" class="cinput" required>
+    <input type="text" name="model" placeholder="model name" class="cinput" required>
+    <input type="text" name="endpoint" placeholder="address (optional)" class="cinput">
+    <button type="submit" class="btn">Set the Quality model</button>
+  </form>
+  <form method="POST" action="/eval/quality-model/clear" class="mt" data-on:submit__prevent__throttle.1s="@post('/eval/quality-model/clear', {contentType:'form', retryMaxCount:0})">
+    <button type="submit" class="btn">Let the main model grade</button>
+  </form>
+  <div class="dim mt">A separate Quality model's API key comes from the environment of the computer running Tenant.</div>
+  </details>
+</div>
+
+{{end}}
+</div>{{end}}

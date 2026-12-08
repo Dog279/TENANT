@@ -1,0 +1,123 @@
+{{define "content"}}
+{{template "models-body" .}}
+{{end}}
+
+{{/* models-body is the region a Models form re-renders in place (formDone).
+     Every form posts through Datastar to its own static URL. The key form
+     empties its key box when its answer arrives, so a key never stays in the page. */}}
+{{define "models-body"}}<div id="models-body">
+{{template "ui-flash" .}}
+
+{{if not .Configured}}
+{{template "ui-off" "Model settings aren't available on this Tenant."}}
+{{else}}
+
+<div class="card">
+  <div class="card-head">Which brain your agent is using</div>
+  {{range .Models}}
+  <div class="soul-row" id="model-{{.Name}}">
+    <div>
+      <div class="nm">{{.Name}}
+        {{if .Active}}<span class="on-tag">active</span>{{end}}
+        {{if .Degraded}}<span class="risk">offline — using fallback</span>{{end}}
+      </div>
+      <div class="dim">{{.Kind}}{{if .Model}} · {{.Model}}{{else if .AutoModel}} · model found automatically{{end}}</div>
+      {{with .Address}}<div class="dim">{{.}}</div>{{end}}
+    </div>
+    <div class="cronactions">
+      {{if not .Active}}
+      {{template "ui-confirm" (inline (confirmGo "/models/use" "Use this model" (printf "Every answer from now on comes from %s." .Name) "name" .Name))}}
+      {{template "ui-confirm" (inline (confirm "/models/remove" "Remove" (printf "Your agent can no longer use %s. To use it again you add it and paste its key again." .Name) "name" .Name))}}
+      {{else}}<span class="dim">in use</span>{{end}}
+    </div>
+  </div>
+  {{else}}
+  {{template "ui-empty" "No models yet. Add a server on your network or a cloud model below."}}
+  {{end}}
+</div>
+
+<div class="card">
+  <div class="card-head">Add a model from a server on your network</div>
+  <form method="POST" action="/models/add-server" class="evalsched server-add" data-indicator:_checking data-on:submit__prevent__throttle.1s="@post('/models/add-server', {contentType:'form', retryMaxCount:0})" data-on:datastar-fetch="evt.detail.el === el && evt.detail.type === 'finished' && el.querySelectorAll('input[type=password]').forEach(i => { i.value = '' })">
+    <label>Address
+      <input type="url" name="address" class="cinput wide" required autocomplete="off" spellcheck="false" placeholder="http://my-server:8080">
+    </label>
+    <label>Model
+      <input type="text" name="model" class="cinput wide" autocomplete="off" spellcheck="false" placeholder="blank: the one the server offers">
+    </label>
+    <details class="advanced"><summary>More options</summary>
+      <div class="evalsched">
+        <label>Name
+          <input type="text" name="name" class="cinput wide" autocomplete="off" spellcheck="false" maxlength="40" placeholder="blank: named after the model">
+        </label>
+        <label>API key
+          <input type="password" name="key" class="cinput wide" autocomplete="off" placeholder="only if the server asks for one">
+        </label>
+      </div>
+    </details>
+    <button type="submit" class="btn" data-attr:disabled="$_checking">Add server</button>
+    <span class="loading" style="display:none" data-show="$_checking">Checking the server</span>
+  </form>
+</div>
+
+<div class="card">
+  <div class="card-head">Add a cloud model</div>
+  <form method="POST" action="/models/add" class="evalsched" data-on:submit__prevent__throttle.1s="@post('/models/add', {contentType:'form', retryMaxCount:0})" data-on:datastar-fetch="evt.detail.el === el && evt.detail.type === 'finished' && el.querySelectorAll('input[type=password]').forEach(i => { i.value = '' })">
+    <label>Provider
+      <select name="kind">
+        <option value="zai">Z.ai (GLM)</option>
+        <option value="anthropic">Anthropic (Claude)</option>
+        <option value="openai">OpenAI (GPT)</option>
+        <option value="grok">Grok (xAI)</option>
+      </select>
+    </label>
+    <label>API key
+      <input type="password" name="key" class="cinput" autocomplete="off" placeholder="paste the provider's API key">
+    </label>
+    <button type="submit" class="btn">Add model</button>
+  </form>
+</div>
+
+<div class="card">
+  <div class="card-head">Advanced</div>
+  <form method="POST" action="/models/ceiling" class="inline mb" data-on:submit__prevent__throttle.1s="@post('/models/ceiling', {contentType:'form', retryMaxCount:0})">
+    <label class="dim">Max steps per answer
+      <input type="number" name="ceiling" value="{{.Ceiling}}" min="1" max="200" class="cinput num">
+    </label>
+    <button type="submit" class="btn sm">Save</button>
+  </form>
+  <div class="dim mb">How many tool steps the agent may take before it must answer. Higher = more thorough, slower.</div>
+  <form method="POST" action="/models/repeat" class="inline mb" data-on:submit__prevent__throttle.1s="@post('/models/repeat', {contentType:'form', retryMaxCount:0})">
+    <label class="dim">Stop after identical steps
+      <input type="number" name="repeat" value="{{.Repeat}}" min="0" max="200" class="cinput num">
+    </label>
+    <button type="submit" class="btn sm">Save</button>
+  </form>
+  <div class="dim mb">If the agent repeats the same step and gets the same result this many times in a row, it stops and answers. 0 = off. A step whose result changes (a job still running) never counts.</div>
+  {{with .Vision}}<div class="dim mb">Images: {{.}}.</div>{{end}}
+  {{with .Judge}}
+  <form method="POST" action="/models/judge" class="inline mb" autocomplete="off" data-on:submit__prevent__throttle.1s="@post('/models/judge', {contentType:'form', retryMaxCount:0})" data-on:datastar-fetch="evt.detail.el === el && evt.detail.type === 'finished' && el.querySelectorAll('input[type=password]').forEach(i => { i.value = '' })">
+    <label class="dim">Judge
+      <select name="judge" class="cinput">
+        <option value="off"{{if not .On}} selected{{end}}>Off</option>
+        <option value="on"{{if .On}} selected{{end}}>On</option>
+      </select>
+    </label>
+    <label class="dim">Kind
+      <select name="kind" class="cinput">{{$k := .Kind}}{{range .Kinds}}<option value="{{.}}"{{if eq . $k}} selected{{end}}>{{.}}</option>{{end}}</select>
+    </label>
+    <label class="dim">Server <input type="text" name="endpoint" value="{{.Endpoint}}" placeholder="http://host:30000" class="cinput"></label>
+    <label class="dim">Key <input type="password" name="key" autocomplete="off" placeholder="{{if .HasKey}}a key is saved; blank keeps it{{else}}only if the server asks for one{{end}}" class="cinput"></label>
+    <label class="dim">Model <input type="text" name="model" value="{{.Model}}" placeholder="clef-flash" class="cinput"></label>
+    <label class="dim">Rounds <input type="number" name="rounds" value="{{.Rounds}}" min="1" max="5" class="cinput"></label>
+    <button type="submit" class="btn sm">Save</button>
+  </form>
+  <div class="dim mb">The judge is a decision model (such as Clef-flash on your own server) that checks the agent's answers to tasks and sends unfinished work back, up to the rounds above.</div>
+  {{end}}
+  <form method="POST" action="/models/reload" class="inline" data-on:submit__prevent__throttle.1s="@post('/models/reload', {contentType:'form', retryMaxCount:0})">
+    <button type="submit" class="btn sm">Reload API keys</button>
+  </form>
+</div>
+
+{{end}}
+</div>{{end}}

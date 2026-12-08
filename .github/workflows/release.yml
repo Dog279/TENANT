@@ -1,0 +1,196 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.x"
+          check-latest: true
+
+      - name: Install Syft
+        uses: anchore/sbom-action/download-syft@v0
+
+      # Keyless signing and attestations are recorded in Sigstore's PUBLIC
+      # transparency log, with the repository and workflow in the certificate.
+      # While the repository is private that would publish its identity, so a
+      # private release carries checksums and SBOMs only; both come back on
+      # their own once the repository is public (TEN-322).
+      - name: Install Cosign
+        if: ${{ !github.event.repository.private }}
+        uses: sigstore/cosign-installer@v3
+
+      # The tracked scripts carry __REPO__ and __VERSION__ placeholders; the
+      # stamped copies ship as release assets (release.extra_files in
+      # .goreleaser.yaml). __VERSION__ becomes this tag, so a script taken from
+      # a release installs that release, a prerelease included: `latest` skips
+      # prereleases. Comment lines are left alone: the scripts' own header
+      # names the placeholders.
+      - name: Stamp the install scripts with the repository and version
+        run: |
+          mkdir -p dist-scripts
+          for f in install.sh install.ps1; do
+            sed -e "/^#/!s|__REPO__|$GITHUB_REPOSITORY|g" \
+                -e "/^#/!s|__VERSION__|${GITHUB_REF_NAME#v}|g" "scripts/$f" > "dist-scripts/$f"
+            if grep -v '^#' "dist-scripts/$f" | grep -q '__REPO__\|__VERSION__'; then
+              echo "::error::dist-scripts/$f still has a placeholder"; exit 1
+            fi
+          done
+
+      # The project key (TEN-542). The main releases also sign checksums.txt
+      # with an Ed25519 key kept in the secret TENANT_RELEASE_SIGNING_KEY; its
+      # public half, the variable TENANT_RELEASE_PUBKEYS, is built into the
+      # binaries. A repository with neither (a fork) gets sign=false, and its
+      # release is exactly as before. One with only one of the two, a variable
+      # that does not parse, or a secret whose public half is not in the
+      # variable fails here, before anything is built or published. A secret
+      # cannot be tested in a step's `if:`, so this step turns it into an
+      # output; the secret reaches the script through the environment only.
+      - name: Check the project key
+        id: project_key
+        env:
+          TENANT_RELEASE_SIGNING_KEY: ${{ secrets.TENANT_RELEASE_SIGNING_KEY }}
+          TENANT_RELEASE_PUBKEYS: ${{ vars.TENANT_RELEASE_PUBKEYS }}
+        run: go run ./scripts/releasekey check >> "$GITHUB_OUTPUT"
+
+      - name: Publish release
+        uses: goreleaser/goreleaser-action@v7
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: release --clean ${{ github.event.repository.private && '--skip=sign' || '' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TENANT_RELEASE_PUBKEYS: ${{ vars.TENANT_RELEASE_PUBKEYS }}
+
+      # Signs the exact checksums.txt GoReleaser published, checks the
+      # signature with the keys the binaries carry, and adds it to the
+      # release as checksums.txt.sig. GoReleaser's own signs: section cannot
+      # be skipped per entry without GoReleaser Pro, so this runs after it:
+      # for the seconds between the two, a binary that carries the key
+      # refuses the release as unsigned.
+      - name: Sign checksums.txt with the project key
+        if: ${{ steps.project_key.outputs.sign == 'true' }}
+        env:
+          TENANT_RELEASE_SIGNING_KEY: ${{ secrets.TENANT_RELEASE_SIGNING_KEY }}
+          TENANT_RELEASE_PUBKEYS: ${{ vars.TENANT_RELEASE_PUBKEYS }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          go run ./scripts/releasekey sign dist/checksums.txt
+          gh release upload "$GITHUB_REF_NAME" dist/checksums.txt.sig --repo "$GITHUB_REPOSITORY"
+
+      - name: Attest release artifacts
+        if: ${{ !github.event.repository.private }}
+        uses: actions/attest@v4
+        with:
+          subject-checksums: ./dist/checksums.txt
+
+  # Installs the release just published through its own install scripts on all
+  # three OSes, then exercises `tenant service` and `tenant update` against it.
+  # The scripts download from releases/download, which answers 404 on a private
+  # repository even with a token, so the job runs for public releases only; a
+  # private release succeeds without it.
+  smoke:
+    name: smoke (${{ matrix.os }})
+    needs: release
+    if: ${{ !github.event.repository.private }}
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+
+    steps:
+      # The assets belong to this tag, which `latest` skips for a prerelease.
+      # No TENANT_VERSION: the script must install its own release by itself,
+      # as it does for someone who pastes the line from the release notes or
+      # the fleet's Add machine.
+      - name: Install with install.sh from the release
+        if: runner.os != 'Windows'
+        run: |
+          curl -fsSL "https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/install.sh" \
+            | TENANT_INSTALL_DIR="$RUNNER_TEMP/bin" sh
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Install with install.ps1 from the release
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $env:TENANT_INSTALL_DIR = "$env:RUNNER_TEMP\bin"
+          irm "https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/install.ps1" | iex
+          Add-Content $env:GITHUB_PATH "$env:RUNNER_TEMP\bin"
+
+      - name: Installed binary reports the tag's version
+        shell: bash
+        run: tenant version | grep -F -- "${GITHUB_REF_NAME#v}"
+
+      - name: No quarantine mark (macOS)
+        if: runner.os == 'macOS'
+        run: if xattr -p com.apple.quarantine "$RUNNER_TEMP/bin/tenant" 2>/dev/null; then exit 1; fi
+
+      - name: No Zone.Identifier mark (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: if (Get-Item "$env:RUNNER_TEMP\bin\tenant.exe" -Stream Zone.Identifier -ErrorAction SilentlyContinue) { exit 1 }
+
+      - name: Render the service unit
+        run: tenant service install --print
+
+      # first verified on the TEN-449 rc tag; drop to --print if the runner cannot
+      - name: Install, query and remove the LaunchAgent
+        if: runner.os == 'macOS'
+        continue-on-error: true
+        run: |
+          tenant service install
+          tenant service status
+          tenant service uninstall
+
+      # first verified on the TEN-449 rc tag; drop to --print if the runner cannot
+      - name: Verify the systemd unit
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        run: |
+          tenant service install --print > "$RUNNER_TEMP/tenant.service"
+          systemd-analyze --user verify "$RUNNER_TEMP/tenant.service"
+
+      # first verified on the TEN-449 rc tag; drop to --print if the runner cannot
+      - name: Install, query and remove the scheduled task
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        shell: powershell
+        run: |
+          tenant service install
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          tenant service status
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          tenant service uninstall
+
+      # A reinstall of the same version through the full download, checksum,
+      # project-key signature, smoke-test, backup and swap path. Nothing is
+      # installed for it: the binary checks the signature itself, and a release
+      # built with the key that lacks checksums.txt.sig fails here. No service is installed
+      # here, so it ends with the restart hint. The token keeps the API calls
+      # off the unauthenticated rate limit.
+      - name: Reinstall through tenant update
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: tenant update --version ${{ github.ref_name }} --force --yes

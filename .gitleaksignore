@@ -1,0 +1,30 @@
+# Each entry is file:rule:line, without a commit. This repository's history
+# starts at one commit that holds every file, and an entry cannot name the
+# commit it is part of. gitleaks reads such an entry as that line in any
+# commit. A line that moves is reported again, and its entry is updated then.
+
+# False positives: "searchJiraIssuesUsingJql" is an Atlassian MCP tool name in
+# cron approver test fixtures; at 24 characters it reads as an Atlassian token.
+cmd/tenant/cronmgr_test.go:atlassian-api-token:112
+cmd/tenant/cronmgr_test.go:atlassian-api-token:114
+# False positives: the archtest tables list "internal/fsperm" and other
+# package paths right after "internal/secrets", which the generic rule reads
+# as a keyword and a key.
+internal/archtest/coverage.go:generic-api-key:51
+internal/archtest/rules.go:generic-api-key:63
+internal/archtest/rules.go:generic-api-key:74
+# False positives: "dGhlIHNhbXBsZSBub25jZQ==" is the sample Sec-WebSocket-Key
+# of RFC 6455 ("the sample nonce"), which the WebSocket handshake tests send.
+cmd/tenant/fleet_e2e_accept_test.go:generic-api-key:609
+internal/fleet/link_hostile_test.go:generic-api-key:249
+internal/mcp/transport/ws_fuzz_test.go:generic-api-key:68
+internal/mcp/transport/ws_fuzz_test.go:generic-api-key:70
+internal/mcp/transport/ws_test.go:generic-api-key:607
+# False positives: made-up values typed into tests that check a secret is
+# redacted, tracked or kept out of the log. None was ever a credential.
+cmd/tenant/leak_defense_test.go:github-pat:46
+cmd/tenant/plugindesc_test.go:generic-api-key:369
+internal/agent/infoflow_internal_test.go:generic-api-key:16
+internal/agent/infoflow_internal_test.go:generic-api-key:110
+internal/dashboard/security_test.go:generic-api-key:788
+internal/fleet/memory_fuzz_test.go:generic-api-key:130
