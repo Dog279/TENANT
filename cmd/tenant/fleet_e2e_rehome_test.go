@@ -1,7 +1,7 @@
 package main
 
-// fleet_e2e_rehome_test.go: losing the master (TEN-533; gap6-fleet-plan.md
-// section 6), with every piece a process of its own. Master A has a machine
+// fleet_e2e_rehome_test.go: losing the master (TEN-533),
+// with every piece a process of its own. Master A has a machine
 // with memory; master B is built from nothing; the machine is re-homed to B
 // with `tenant child rehome`, confirmed there, and B works on it while A is
 // refused; B reads the machine's memory only once the old fleet's recovery

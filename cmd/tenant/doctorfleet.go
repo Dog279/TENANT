@@ -1,6 +1,6 @@
 package main
 
-// doctorfleet.go (TEN-533; docs/plans/gap6-fleet-plan.md, section 7): on a
+// doctorfleet.go (TEN-533): on a
 // fleet master, one doctor check per machine. Doctor is a process of its own
 // and cannot see which machines are online: only the process that holds the
 // fleet can. It asks the running Tenant's dashboard (GET /api/fleet), as

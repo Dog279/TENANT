@@ -1,7 +1,7 @@
 package main
 
-// fleettools.go is the fleet as the master's agent sees it (docs/plans/
-// gap6-fleet-plan.md, sections 4 and 5): the fleet_* tools, the roster line in
+// fleettools.go is the fleet as the master's agent sees it:
+// the fleet_* tools, the roster line in
 // its context, and everything between a child's answer and the model.
 //
 // What holds here, whatever a child sends:

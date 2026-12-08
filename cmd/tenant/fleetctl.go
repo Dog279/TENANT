@@ -1,7 +1,7 @@
 package main
 
-// fleetctl.go is `tenant fleet …` (TEN-531; docs/plans/gap6-fleet-plan.md,
-// sections 2, 5 and 7): the operator's side of a master's fleet. It works on
+// fleetctl.go is `tenant fleet …` (TEN-531):
+// the operator's side of a master's fleet. It works on
 // the files (fleet.json, the settings file, config.json), so it works whether
 // or not a Tenant is running, and whichever process holds the fleet: the
 // holder sees a change within seconds (fleethub.go). The same operations are
@@ -1101,7 +1101,7 @@ var errRecoveryNotSetUp = errors.New("the fleet is set up but its machines' memo
 const recoveryTries = 3
 
 // ensureRecovery makes the fleet's recovery key if it has none, at a
-// terminal (gap6-fleet-plan.md section 6, "Encryption"): the identity is
+// terminal: the identity is
 // shown once, from locked memory and nowhere else, and the operator gives it
 // back; only once a test decryption opens with what they gave is the public
 // half recorded in fleet.json. Without a terminal nothing is shown, nothing

@@ -1,7 +1,7 @@
 package fleet
 
-// memory.go is the link's part in a machine's memory (TEN-532,
-// docs/plans/gap6-fleet-plan.md section 6). The master asks a child which
+// memory.go is the link's part in a machine's memory (TEN-532).
+// The master asks a child which
 // copies of its memory it keeps, sends it one, fetches one back, and tells it
 // to drop the ones older than a copy it keeps. A copy is a snapshot the child
 // cannot read (internal/fleet/shadow): all the child checks is that the bytes

@@ -1245,7 +1245,7 @@ boundary. Operator guide and change record:
     processes outside the sandbox.
 - There is no `restricted` backend on Linux or Windows: the bubblewrap
   backends (Linux, and Windows through WSL2) were removed on 2026-09-30.
-  The confining tier for every OS is the planned container backend.
+  The confining tier for every OS is the container backend (`container.go`).
 - The Job Object (`restricted_windows.go`, `newJobObjectBackend`) is a
   Windows resource-limit primitive, resolved as `jobobject`: memory,
   active-process and per-process CPU caps from `Limits` (mapped by the

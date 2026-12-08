@@ -1,6 +1,6 @@
 package main
 
-// fleetupdate.go (TEN-533; docs/plans/gap6-fleet-plan.md, section 8): `tenant
+// fleetupdate.go (TEN-533): `tenant
 // fleet update`, the master's half. Updating a machine is an operation on its
 // link, not a command run there, and it is allowed whatever link version the
 // machine speaks (fleet/update never changes shape).

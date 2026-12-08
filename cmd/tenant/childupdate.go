@@ -1,6 +1,6 @@
 package main
 
-// childupdate.go (TEN-533; docs/plans/gap6-fleet-plan.md, section 8): a fleet
+// childupdate.go (TEN-533): a fleet
 // child replaced by a newer Tenant its master sent over the link, with no way
 // to the internet of its own and no moment at which the machine has no
 // working child.

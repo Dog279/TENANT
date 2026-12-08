@@ -5,7 +5,7 @@ run as `tenant child` on a machine you own: no model, no agent, no dashboard. It
 master, holds one link open, and serves that machine's tools to the master's agent. Every
 approval is decided on the master.
 
-Design: `docs/plans/gap6-fleet-plan.md`. The link, enrollment, the `fleet_*` tools,
+The link, enrollment, the `fleet_*` tools,
 per-machine approval schemes and the child's ceiling, pause and audit log came first (TEN-531);
 a machine's memory second (TEN-532); updates over the link, the dashboard's Fleet page, doctor's
 checks and re-homing a machine after the master is lost last (TEN-533).

@@ -1,8 +1,8 @@
 package main
 
 // fleet_e2e_memory_test.go: a machine's memory with every piece a process of
-// its own (TEN-532; docs/plans/gap6-fleet-plan.md section 6 and the "Phases"
-// acceptance list). The master is a real `tenant serve`, the machine a real
+// its own (TEN-532).
+// The master is a real `tenant serve`, the machine a real
 // `tenant child run`; the master is stopped, killed and restarted, and the
 // files are changed between, as an operator or a disk would.
 //

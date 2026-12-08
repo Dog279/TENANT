@@ -1,7 +1,7 @@
 package dashboard
 
-// fleet.go is the Fleet page (TEN-533; docs/plans/gap6-fleet-plan.md, sections
-// 2, 5 and 7): the machines this Tenant owns as a fleet master, each one's
+// fleet.go is the Fleet page (TEN-533):
+// the machines this Tenant owns as a fleet master, each one's
 // link, what it reports about itself, its memory and its approval settings,
 // and the operator's changes to them: confirm, rename, revoke, the settings,
 // and the drift view. cmd/tenant adapts the fleet to FleetControl (dashFleet),

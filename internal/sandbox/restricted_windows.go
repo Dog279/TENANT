@@ -18,7 +18,7 @@ import (
 )
 
 // Windows has no restricted backend: the confining sandbox on every OS is the
-// planned container backend (docs/plans/docker-sandbox-plan.md). The Job Object
+// container backend (container.go). The Job Object
 // backend below is a resource-limit primitive, resolved as "jobobject": it
 // enforces job memory / CPU-time / active-process caps and kill-on-close, and
 // confines no filesystem root or network.

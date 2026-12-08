@@ -1,7 +1,7 @@
 package main
 
 // fleetmemory.go is the master's memory of its machines, wired to the link
-// (TEN-532; docs/plans/gap6-fleet-plan.md, section 6). The library is
+// (TEN-532). The library is
 // internal/fleet/shadow: a machine's shadow lives in RAM, its snapshot on disk
 // encrypted to the fleet key and the recovery key; its child keeps the last
 // three generations, which it cannot read. Here the process that holds the

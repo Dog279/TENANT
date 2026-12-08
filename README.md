@@ -137,12 +137,13 @@ printf 'remember I prefer Go\nwhat do I prefer?\n' | tenant chat
 - **Agent Skills.** Reusable recipes in the open `SKILL.md` format: import,
   export, version, diff, revert, and trust explicitly. Nothing untrusted reaches
   the agent, including what the agent saves for itself.
-- **Safety.** Eight categories (`exec`, `write`, `destructive`, `web`, `send`,
-  `egress`, `mcp`, `sandbox`), each `ask` / `allow` / `deny`, per surface. Per-tool
+- **Safety.** Nine categories (`exec`, `write`, `destructive`, `web`, `send`,
+  `egress`, `mcp`, `sandbox`, `computer`), each `ask` / `allow` / `deny`, per surface. Per-tool
   rules (`/permissions add delete_* deny`) and command rules
   (`/permissions add "os_exec(brew install *)" allow`) for tools nobody
-  pre-programmed. An execution sandbox (Seatbelt on macOS; dry run, enforcement,
-  per-surface profiles). A Security log that cannot be cleared.
+  pre-programmed. An execution sandbox with a profile per surface: Seatbelt on
+  macOS, and a fresh, hardened container per command on any system with Docker.
+  A Security log that cannot be cleared.
   `tenant security audit` reports the whole posture.
 - **Helpers and teams.** Five specialists ship in the binary (Programmer,
   Researcher, Writer, QA, Strategist) and inherit your model, so
@@ -247,7 +248,7 @@ internal/model/        # model router + backends (OpenAI-compatible, anthropic, 
 internal/plugins/      # first-party tools: osys, web, sql, wiki, gsuite, x, imessage, discord, github, atlassian, simplefin, onepassword, cron, mcpremote, desktop
 internal/mcp/          # the MCP client; internal/mcpserver is the memory server
 internal/approval/     # the control plane's decision point for dangerous actions
-internal/sandbox/      # the execution sandbox (host, restricted, jobobject backends)
+internal/sandbox/      # the execution sandbox (host, restricted, jobobject and container backends)
 internal/dashboard/    # server-rendered web control panel + JSON API
 internal/logs/         # the unified log book: store, text folders, alerts, the API
 internal/tui/          # terminal UI

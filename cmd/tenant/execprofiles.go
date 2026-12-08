@@ -431,8 +431,8 @@ var builtinExec = sync.OnceValues(func() (backend, why string) {
 
 // chooseBuiltinExec picks the restricted backend where this OS has one that
 // runs a test command (macOS Seatbelt), else the host with why: Linux and
-// Windows have no restricted backend (the container backend is planned,
-// docs/plans/docker-sandbox-plan.md).
+// Windows have no restricted backend. The container backend confines on
+// every OS, but only for a surface whose exec profile names it.
 func chooseBuiltinExec(restricted func() (sandbox.Backend, error)) (backend, why string) {
 	be, err := restricted()
 	if err != nil {

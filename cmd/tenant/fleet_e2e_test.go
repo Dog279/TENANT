@@ -1,7 +1,7 @@
 package main
 
 // fleet_e2e_test.go: the fleet with every piece a process of its own
-// (TEN-531; docs/plans/gap6-fleet-plan.md, "Phases"). A master is a real
+// (TEN-531). A master is a real
 // `tenant serve`; a machine is a real `tenant child install` and `tenant
 // child run`; the operator is `tenant fleet …` in further processes and the
 // dashboard's HTTP API. Every process is this test binary started again as
