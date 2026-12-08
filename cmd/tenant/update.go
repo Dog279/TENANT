@@ -393,12 +393,16 @@ func runUpdate(ctx context.Context, u *updateEnv, o updateOpts) (err error) {
 		sweepOldBinaries(u.exe)
 		swap = childSwap
 	}
-	if err := swap(u.exe, staged); err != nil {
+	waited, err := swap(u.exe, staged)
+	if err != nil {
 		_ = selfupdate.ClearState(marker)
 		if errors.Is(err, selfupdate.ErrPrevInUse) {
 			return exitError{2, err.Error()}
 		}
 		return err
+	}
+	if waited > 0 {
+		fmt.Fprintf(u.out, "waited %s for the binary: another program had it open\n", waited.Round(100*time.Millisecond))
 	}
 	_ = os.RemoveAll(stage)
 	// 9. Restart: the service manager's, where it runs Tenant; else the

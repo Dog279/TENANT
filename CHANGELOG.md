@@ -10,6 +10,15 @@ Releases page.
   flags `--crm-tool-path` and `--crm-allow-mutate` and the environment variable
   `CRM_TOOL_PATH` are gone. This breaks a launch that still passes one of those flags: it
   stops with "flag provided but not defined". Remove the flag.
+- **Update (Windows): a binary that another program holds for a moment no longer stops the
+  update.** At the swap, `tenant update` and a fleet machine's update rename the running
+  `tenant.exe` aside and the new one into place. A virus scanner that opened either file at
+  that instant made the rename fail: the update stopped with "being used by another
+  process", and a fleet machine went back to its old version. Both renames now wait for the
+  file, for up to 15 seconds. Before, only the second one waited, for 5. An update that waited
+  says so ("waited 1.2s for the binary: another program had it open"; a fleet machine writes
+  the same to its log). A file that stays held still ends the update with the old version in
+  place, and the error now names the file (TEN-620).
 - **Container sandbox (Linux): a command can write the folder it is given on a Docker Engine
   installed on the machine itself.** Tenant's containers run as the image's own user, uid 65532.
   Docker Desktop shares a folder so that whoever the container runs as can write it. A Docker

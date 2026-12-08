@@ -519,8 +519,12 @@ func childApply(ctx context.Context, dir, exe string, s childStaged, log *slog.L
 	if err := fleet.WriteChildUpdate(dir, st); err != nil {
 		return fail("the update's state cannot be recorded: " + err.Error())
 	}
-	if err := childSwap(exe, s.binary); err != nil {
+	waited, err := childSwap(exe, s.binary)
+	if err != nil {
 		return fail("the new version could not be put in place: " + err.Error())
+	}
+	if waited > 0 {
+		log.Info("fleet child: waited for the binary, which another program had open", "waited", waited.Round(100*time.Millisecond).String())
 	}
 	removeStage(exe)
 	log.Info("fleet child: the new version reached the master in its trial and is in place; restarting into it", "to", s.to)
@@ -682,12 +686,12 @@ func childKeep(ctx context.Context, exe, dir string, log *slog.Logger) error {
 // previous binary may still run (a keeper, childKeep), and a running binary
 // cannot be deleted but can be renamed, so it is renamed aside to be
 // deleted once it has exited.
-func childSwap(exe, staged string) error {
+func childSwap(exe, staged string) (waited time.Duration, err error) {
 	prev := selfupdate.PrevPath(exe)
 	if runtime.GOOS == "windows" {
 		if err := os.Remove(prev); err != nil && !errors.Is(err, os.ErrNotExist) {
 			if err := os.Rename(prev, fmt.Sprintf("%s.%d.old", prev, time.Now().UnixNano())); err != nil {
-				return err
+				return 0, err
 			}
 		}
 	}

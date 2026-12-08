@@ -30,20 +30,45 @@ func PrevPath(exe string) string { return sibling(exe, ".prev") }
 // newPath is where Rollback parks the binary it demotes on Windows.
 func newPath(exe string) string { return sibling(exe, ".new") }
 
-// held runs a rename again while Windows refuses it because another handle
-// has the file open. A binary that has just run or been written is held for
-// an instant by its own process on the way out or by a virus scanner, and a
-// rename then fails with access denied or a sharing violation (errors 5 and
-// 32; windows-latest, 2026-11-27: a fleet machine's update rolled back at
-// its swap, right after the trial run). The instant passes, so the rename is
-// tried again, for about 5 seconds in all, before the caller is told.
-func held(rename func() error) error {
+// heldFor is how long a rename waits for a file that another handle has
+// open. It was 5 seconds until a staged binary stayed held for longer on a
+// machine with an endpoint security agent, in the middle of a full test run
+// (2026-12-08). A variable so that the test of a file that stays held does
+// not take as long.
+var heldFor = 15 * time.Second
+
+// held runs a rename of file again while Windows refuses it because another
+// handle has the file open. A binary that has just run or been written is
+// held for an instant by its own process on the way out or by a virus
+// scanner, and so is the running binary at the moment another process starts
+// from it. A rename then fails with access denied or a sharing violation
+// (errors 5 and 32; windows-latest, 2026-11-27: a fleet machine's update
+// rolled back at its swap, right after the trial run). The instant passes,
+// so the rename is tried again, for heldFor in all, before the caller is
+// told. held reports how long it waited, and an error for a file that stayed
+// held names the file.
+func held(file string, rename func() error) (time.Duration, error) {
 	err := rename()
-	for try := 0; try < 50 && runtime.GOOS == "windows" && (errors.Is(err, syscall.Errno(5)) || errors.Is(err, syscall.Errno(32))); try++ {
+	if runtime.GOOS != "windows" || !heldNow(err) {
+		return 0, err
+	}
+	start := time.Now()
+	for heldNow(err) && time.Since(start) < heldFor {
 		time.Sleep(100 * time.Millisecond)
 		err = rename()
 	}
-	return err
+	waited := time.Since(start)
+	if heldNow(err) {
+		return waited, fmt.Errorf("%s stayed open in another program for %s (a virus scanner, or a process that has not finished exiting): %w",
+			filepath.Base(file), waited.Round(time.Second), err)
+	}
+	return waited, err
+}
+
+// heldNow reports whether err is what Windows answers for a file that
+// another handle has open: access denied, or a sharing violation.
+func heldNow(err error) bool {
+	return errors.Is(err, syscall.Errno(5)) || errors.Is(err, syscall.Errno(32))
 }
 
 func sibling(exe, tag string) string {
@@ -66,40 +91,48 @@ func sibling(exe, tag string) string {
 // old binary is renamed aside and the new one renamed in. Between those two
 // syscalls there is no tenant.exe; an OS stop landing there leaves the
 // operator one line, `ren tenant.new.exe tenant.exe` (whatever the staged
-// file is called). A staged binary still open in another handle is waited
-// for (held); a second rename that fails puts the old binary back itself.
-func Swap(exe, staged string) error {
+// file is called). Either binary still open in another handle is waited for
+// (held): the one that runs, at the first rename, and the staged one, at the
+// second. A first rename that fails has touched nothing; a second rename
+// that fails puts the old binary back itself.
+//
+// waited is how long the renames waited for a held file, for the caller to
+// say so: zero on Unix, and on Windows when nothing held either file.
+func Swap(exe, staged string) (waited time.Duration, err error) {
 	info, err := os.Stat(exe)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if err := os.Chmod(staged, info.Mode().Perm()); err != nil {
-		return err
+		return 0, err
 	}
 	prev := PrevPath(exe)
 	if err := os.Remove(prev); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		if runtime.GOOS == "windows" {
-			return fmt.Errorf("%w (%v)", ErrPrevInUse, err)
+			return 0, fmt.Errorf("%w (%v)", ErrPrevInUse, err)
 		}
-		return err
+		return 0, err
 	}
 	if runtime.GOOS != "windows" && linkFn(exe, prev) == nil {
 		if err := renameFn(staged, exe); err != nil {
 			_ = os.Remove(prev) // exe was never touched; a spare link to it would only confuse a rollback
-			return err
+			return 0, err
 		}
-		return nil
+		return 0, nil
 	}
-	if err := os.Rename(exe, prev); err != nil {
-		return err
+	waited, err = held(exe, func() error { return os.Rename(exe, prev) })
+	if err != nil {
+		return waited, err
 	}
-	if err := held(func() error { return renameFn(staged, exe) }); err != nil {
-		if back := os.Rename(prev, exe); back != nil {
-			return fmt.Errorf("%w; and %s could not be put back (%v): rename it to %s by hand", err, prev, back, filepath.Base(exe))
+	w, err := held(staged, func() error { return renameFn(staged, exe) })
+	waited += w
+	if err != nil {
+		if _, back := held(prev, func() error { return os.Rename(prev, exe) }); back != nil {
+			return waited, fmt.Errorf("%w; and %s could not be put back (%v): rename it to %s by hand", err, prev, back, filepath.Base(exe))
 		}
-		return err
+		return waited, err
 	}
-	return nil
+	return waited, nil
 }
 
 // Rollback puts PrevPath(exe) back as exe. On Unix one rename does it with no
@@ -115,10 +148,10 @@ func Rollback(exe string) error {
 		return os.Rename(prev, exe)
 	}
 	parked := newPath(exe)
-	if err := held(func() error { return os.Rename(exe, parked) }); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if _, err := held(exe, func() error { return os.Rename(exe, parked) }); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	if err := held(func() error { return os.Rename(prev, exe) }); err != nil {
+	if _, err := held(prev, func() error { return os.Rename(prev, exe) }); err != nil {
 		return fmt.Errorf("%w: %s is parked at %s; rename it back by hand", err, filepath.Base(exe), filepath.Base(parked))
 	}
 	_ = os.Remove(parked) // fails while the demoted binary still runs; then it is harmless until it exits
