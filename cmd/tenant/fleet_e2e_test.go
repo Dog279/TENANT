@@ -385,10 +385,30 @@ var e2eHomeVars = []string{"HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XD
 func thisHost(t *testing.T) *e2eHost {
 	t.Helper()
 	h := &e2eHost{t: t, bin: os.Args[0], root: realTemp(t), os: runtime.GOOS}
+	// Registered right after the temp dir, so it runs just before the testing
+	// package removes that, once every process of the test has been stopped.
+	t.Cleanup(func() { e2eRemoveAll(h.root) })
 	if err := os.MkdirAll(h.join("home"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	return h
+}
+
+// e2eRemoveAll removes a test's folder on Windows, and keeps trying for half
+// a minute. The testing package gives up after two seconds, and fails the
+// test; a virus scanner can keep a program that ran a moment ago open for
+// longer, and these tests write and run several copies of a large one
+// (2026-12-08: `unlinkat ...\bin\tenant.exe: The process cannot access the
+// file because it is being used by another process`, with every process of
+// the test gone). What is still there after that is the testing package's to
+// report.
+func e2eRemoveAll(dir string) {
+	if runtime.GOOS != "windows" {
+		return
+	}
+	for deadline := time.Now().Add(30 * time.Second); os.RemoveAll(dir) != nil && time.Now().Before(deadline); {
+		time.Sleep(200 * time.Millisecond)
+	}
 }
 
 func (h *e2eHost) join(elem ...string) string {

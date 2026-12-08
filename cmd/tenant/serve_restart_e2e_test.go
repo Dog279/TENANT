@@ -88,6 +88,11 @@ func TestServeStartsAgainAfterAnUpdate(t *testing.T) {
 	if m.proc.exited() {
 		t.Fatalf("the process that was started ended in the rollback\n%s", m.proc.said())
 	}
+	// Rare, and worth a line in a run that passed: the keeper could not read
+	// the update's marker at once (updateMarked).
+	if _, line, ok := m.proc.out.find(0, "update-state.json"); ok {
+		t.Logf("serve said: %s", line)
+	}
 }
 
 // keptAddr is an address a dashboard can keep across its starts.

@@ -19,6 +19,16 @@ Releases page.
   says so ("waited 1.2s for the binary: another program had it open"; a fleet machine writes
   the same to its log). A file that stays held still ends the update with the old version in
   place, and the error now names the file (TEN-620).
+- **Update: when a new version does not start, the old one is running again afterwards, not
+  only back on disk.** Where no service manager runs Tenant, and for an update started from
+  the dashboard, serve starts the new version itself and stays to watch it. When that version
+  died, serve read the update's marker file to learn that an update was under way and that it
+  should wait for the old binary. A read that failed was taken for no update at all: serve
+  ended, and the update then put the old binary back with nothing left to start it ("rolled
+  the binary back (restart failed: nothing took the request to start again)"). On Windows
+  such a read is refused in the instant the update rewrites the marker, which it does at each
+  step. Serve now reads the marker again for up to two seconds, and takes one that still
+  cannot be read for an update under way (TEN-620).
 - **Container sandbox (Linux): a command can write the folder it is given on a Docker Engine
   installed on the machine itself.** Tenant's containers run as the image's own user, uid 65532.
   Docker Desktop shares a folder so that whoever the container runs as can write it. A Docker
