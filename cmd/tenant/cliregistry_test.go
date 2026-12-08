@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -100,11 +101,15 @@ func TestCompletionCoversEveryCommand(t *testing.T) {
 	}
 }
 
-// The bash script at least parses, when bash is here to ask.
+// The bash script at least parses, when a bash that can read this machine's
+// files is here to ask.
 func TestBashCompletionParses(t *testing.T) {
 	bash, err := exec.LookPath("bash")
 	if err != nil {
 		t.Skip("no bash on PATH")
+	}
+	if wslLauncher(bash) {
+		t.Skipf("%s starts the Linux subsystem, which cannot open the script's Windows path", bash)
 	}
 	var b bytes.Buffer
 	if err := writeCompletion(&b, "bash"); err != nil {
@@ -117,6 +122,23 @@ func TestBashCompletionParses(t *testing.T) {
 	if out, err := exec.Command(bash, "-n", script).CombinedOutput(); err != nil {
 		t.Fatalf("bash -n: %v\n%s", err, out)
 	}
+}
+
+// wslLauncher reports whether bash is Windows' own bash.exe. That one is no
+// shell: it starts the default Linux distribution, where a path such as
+// C:\Users\...\tenant.bash does not exist, so `bash -n` fails on a script
+// that is fine. It is what "bash" finds when the tests are started from
+// PowerShell with Git's tools off the PATH (TEN-605). Windows keeps it in
+// its own folder, and a copy among the Store's app aliases.
+func wslLauncher(bash string) bool {
+	if runtime.GOOS != "windows" {
+		return false
+	}
+	p := strings.ToLower(filepath.Clean(bash))
+	if root := os.Getenv("SystemRoot"); root != "" && strings.HasPrefix(p, strings.ToLower(filepath.Clean(root))+`\`) {
+		return true
+	}
+	return strings.Contains(p, `\microsoft\windowsapps\`)
 }
 
 func writeFileForTest(path string, data []byte) error { return os.WriteFile(path, data, 0o600) }
