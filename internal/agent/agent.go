@@ -1919,6 +1919,7 @@ func (a *Agent) feedValidationError(ctx context.Context, call model.ToolCall, va
 		Role:       "tool",
 		ToolCallID: call.ID,
 		Content:    errMsg,
+		ToolError:  true,
 		Timestamp:  now,
 	})
 	a.archiveEvent(ctx, archive.Event{
@@ -1947,6 +1948,7 @@ func (a *Agent) feedToolResult(ctx context.Context, r ToolCallResult, maxResultT
 		Role:       "tool",
 		ToolCallID: r.Call.ID,
 		Content:    body + note,
+		ToolError:  r.IsError || r.Err != nil,
 		Images:     r.Images,
 		Timestamp:  now,
 		Meta:       infoFlowMeta(r.Labels),

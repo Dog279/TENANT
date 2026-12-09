@@ -5,6 +5,15 @@ Releases page.
 
 ## Unreleased
 
+- **Dashboard Chat: a call that failed or was refused is marked so after a reload too.** The
+  Chat page drew every finished tool call as "ok" when it was loaded again, because the
+  conversation it draws from did not keep how a call ended. A screen action the operator had
+  denied came back with a green "ok" above the words "blocked: this wasn't approved". The
+  agent now keeps that with each tool result, and a reloaded page draws the call as the live
+  page did: marked "error", its card open, and counted in its run ("Ran 3 tools, 1 failed").
+  Found in the real-desktop run of computer use (`docs/qa/2026-12-09-computer-use-denied-windows-11.md`).
+  (TEN-644)
+
 - **Computer use: more places that run what is typed are refused.** Keys and text are never
   sent to a terminal or a code editor. On Windows the Run dialog and the management console
   (Task Scheduler, Services, Group Policy) now count as one, and `win+r` is never sent. On

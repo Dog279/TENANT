@@ -1045,6 +1045,49 @@ func TestAgent_Turn_ParallelToolDispatch(t *testing.T) {
 
 // --- helpers ---
 
+// A tool result is stored with how its call ended, so whoever draws the
+// conversation again can show a failed or refused call as one (TEN-644).
+func TestAgent_Turn_StoresHowAToolCallEnded(t *testing.T) {
+	tools := []model.ToolSpec{{Name: "search", Parameters: json.RawMessage(`{"required":["q"]}`)}}
+	dispatch := agent.DispatcherFunc(func(_ context.Context, c model.ToolCall) (string, bool, error) {
+		switch c.ID {
+		case "refused":
+			return "blocked: this wasn't approved", true, nil
+		case "broke":
+			return "", false, errors.New("no such host")
+		}
+		return "found it", false, nil
+	})
+	a, fake, ws, _ := buildAgent(t, model.Profile{}, tools, dispatch)
+	calls := []model.ToolCall{
+		{ID: "refused", Name: "search", Arguments: json.RawMessage(`{"q":"one"}`)},
+		{ID: "fine", Name: "search", Arguments: json.RawMessage(`{"q":"two"}`)},
+		{ID: "broke", Name: "search", Arguments: json.RawMessage(`{"q":"three"}`)},
+		{ID: "invalid", Name: "search", Arguments: json.RawMessage(`{}`)},
+	}
+	fake.GenerateFn = func(_ context.Context, _ model.GenerateRequest) (*model.GenerateResponse, error) {
+		if n := len(fake.Generated); n <= len(calls) {
+			return &model.GenerateResponse{ToolCalls: []model.ToolCall{calls[n-1]}, FinishReason: "tool_calls"}, nil
+		}
+		return &model.GenerateResponse{Text: "done", FinishReason: "stop"}, nil
+	}
+	if _, err := a.Turn(context.Background(), agent.TurnRequest{UserQuery: "search four times"}); err != nil {
+		t.Fatalf("Turn: %v", err)
+	}
+	got := map[string]bool{}
+	for _, m := range ws.Messages() {
+		if m.Role == "tool" {
+			got[m.ToolCallID] = m.ToolError
+		}
+	}
+	want := map[string]bool{"refused": true, "fine": false, "broke": true, "invalid": true}
+	for id, failed := range want {
+		if stored, ok := got[id]; !ok || stored != failed {
+			t.Errorf("call %s: stored as failed = %v (stored at all: %v), want %v", id, stored, ok, failed)
+		}
+	}
+}
+
 func dispatchOK(s string) agent.ToolDispatcher {
 	return agent.DispatcherFunc(func(_ context.Context, _ model.ToolCall) (string, bool, error) {
 		return s, false, nil
