@@ -37,7 +37,7 @@ failed=""
 for p in $PACKAGES; do
 	echo "== $p"
 	# In a directory Gobra reads the files that carry its header and no other.
-	# With none it would have nothing to check, and say so with a success.
+	# With none it stops with "no sources found". Say here what that means.
 	if ! grep -q -s -E '//[[:space:]]*\+gobra' "$root/$p"/*.go "$root/$p"/*.gobra; then
 		echo "proofs: $p has no file with the Gobra header: nothing would be checked." >&2
 		failed="$failed $p"
