@@ -5,6 +5,13 @@ Releases page.
 
 ## Unreleased
 
+- **Fleet: a revoked machine is told once.** The master could send the "revoked" notice
+  twice to a machine that did not hang up on the first: once when it saw the change in
+  `fleet.json`, and again when the machine's failed hello or its next message found it
+  revoked too, in the moment before the connection was shut. A real child hangs up on the
+  first notice, so nothing changes for one. It showed as a test that failed now and then
+  on macOS. (TEN-647)
+
 - **Computer use: the rule for a terminal is machine-checked.** The screen tools send no
   keys and no text to a terminal, a code editor or the Run dialog, and of the pointer only
   a plain left click and the wheel. That rule is now one function that the Gobra verifier

@@ -133,6 +133,32 @@ func TestLinkRevokedMachineThatWillNotHangUp(t *testing.T) {
 	h.intact(t)
 }
 
+// A machine is told it is revoked once, whoever finds it out next. The watch
+// tells it and gives it a second to hang up; what it sends in that second
+// finds it revoked as well, the state being checked on every message, and
+// ends the link without a second notice.
+func TestLinkARevokedMachineIsToldOnce(t *testing.T) {
+	h := newHostile(t)
+	c, id := h.raw(t, "talks-on")
+	if err := h.store.Revoke(id); err != nil {
+		t.Fatal(err)
+	}
+	if msg := c.next(); msg.Method != noticeRevoked || !msg.IsNotification() {
+		t.Fatalf("the master sent %+v, want the notice that the machine is revoked", msg)
+	}
+	if err := c.send(`{"jsonrpc":"2.0","id":1,"method":"ping"}`); err != nil {
+		t.Fatal(err)
+	}
+	c.ended()
+	for len(c.in) > 0 {
+		if msg := <-c.in; msg.Method == noticeRevoked {
+			t.Error("it was told a second time that it is revoked")
+		}
+	}
+	h.awaitOnline(t, id, false)
+	h.intact(t)
+}
+
 // A machine revoked or paused while its hello is still out loses the
 // connection it has, there and then, and a revoked one is told first. The
 // watch reports a change once: if it found nothing to close because the
