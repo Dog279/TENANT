@@ -176,4 +176,24 @@ func TestDashSelfUpdate(t *testing.T) {
 	if v := d.View(); !strings.Contains(v.Refused, "from 9.9.9 to 10.0.0 was interrupted") || v.Run != nil {
 		t.Errorf("an interrupted update: refused %q, run %+v", v.Refused, v.Run)
 	}
+
+	// A downgrade is asked for with --force: the page's button has warned
+	// and asked, and tenant update installs no older version without it. So
+	// is a version that cannot be ordered against what runs, which the page
+	// offers as a downgrade too.
+	for _, tag := range []string{"v9.0.0", "nightly"} {
+		if err := selfupdate.ClearState(marker); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.Start(tag); err != nil {
+			t.Fatal(err)
+		}
+		for deadline := time.Now().Add(20 * time.Second); d.View().Run.Running && time.Now().Before(deadline); {
+			time.Sleep(20 * time.Millisecond)
+		}
+		want := "asked: --yes --self-restart --version " + tag + " --hub 127.0.0.1:1 --config " + cfg + " --data " + data + " --agent main --force"
+		if run := d.View().Run; run.Running || len(run.Lines) == 0 || run.Lines[0] != want {
+			t.Errorf("a downgrade to %s: running %v, asked\n%q\nwant\n%q", tag, run.Running, run.Lines, want)
+		}
+	}
 }

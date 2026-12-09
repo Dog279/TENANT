@@ -29,6 +29,17 @@ Releases page.
   such a read is refused in the instant the update rewrites the marker, which it does at each
   step. Serve now reads the marker again for up to two seconds, and takes one that still
   cannot be read for an update under way (TEN-620).
+- **Update: an older version by name now takes `--force`.** `tenant update --version vX.Y.Z`
+  installed the tag it was given whatever its order, so one mistyped tag was a downgrade, and
+  a newer version may already have changed a store that the older one cannot read. A named
+  version that is older than the one that runs is now refused (exit 2) before anything is
+  fetched or changed. The message names both versions and the command that goes back:
+  `tenant update --force --version vX.Y.Z`. A version that cannot be ordered against what
+  runs counts as older, as `tenant fleet update` counts it. `--check --version` on an older
+  version says "no update" and exits 0. The dashboard's **Downgrade** button works as before:
+  its confirmation stands for the flag. `--rollback` and a plain `tenant update --force` are
+  unchanged. This breaks a script that goes back with `--version` alone: add `--force`
+  (TEN-616).
 - **Token counts: a turn on vLLM, Ollama or another OpenAI-compatible server is no longer
   recorded with zero tokens.** Tenant streams its model calls, and such a server sends a
   stream's token counts only when the request asks for them (`stream_options`). Tenant did

@@ -243,6 +243,7 @@ func TestUpdateFlow(t *testing.T) {
 		prev      bool   // tenant.prev holds the old one
 		backup    bool   // the pre-update backup was written
 		restarts  []bool
+		untouched bool   // nothing was fetched and no staging folder was made
 		path      string // a request path the release API must have seen
 		auth      string // an Authorization header it must have seen
 	}{
@@ -289,7 +290,7 @@ func TestUpdateFlow(t *testing.T) {
 		{name: "--stage alpha on a candidate", running: "9.9.9-rc.2", opts: updateOpts{check: true, stage: "alpha"},
 			code: 10, out: "update available: 9.9.9-rc.2 -> 99.0.0-alpha.1", path: "/repos/o/r/releases"},
 		{name: "--stage stable on an alpha that is ahead of it", running: "10.0.0-alpha.1", opts: updateOpts{yes: true, stage: "stable"},
-			out: "not updated: the newest stable version is v9.9.9, which is not later than the 10.0.0-alpha.1 that runs. To go to it all the same, name it: tenant update --version v9.9.9", path: "/repos/o/r/releases/latest"},
+			out: "not updated: the newest stable version is v9.9.9, which is not later than the 10.0.0-alpha.1 that runs. To go to it all the same: tenant update --force --version v9.9.9", path: "/repos/o/r/releases/latest"},
 		{name: "--stage with a word that is no stage", running: "1.0.0", opts: updateOpts{check: true, stage: "nightly"}, code: 2, errText: "it is stable, rc, beta or alpha"},
 		{name: "--stage with --version", running: "1.0.0", opts: updateOpts{check: true, stage: "beta", version: "v9.9.9"}, code: 2, errText: "give one of them"},
 		// And it never goes backwards unless that is asked for.
@@ -300,9 +301,21 @@ func TestUpdateFlow(t *testing.T) {
 		{name: "--check: nothing older is available", running: "10.0.0", opts: updateOpts{check: true}, out: "up to date (10.0.0; the newest release for it is v9.9.9"},
 		{name: "a build of one's own of the newest version stays", running: "9.9.9+own", hub: "9.9.9", opts: updateOpts{yes: true},
 			out: "up to date (9.9.9+own; the newest release for it is v9.9.9"},
-		{name: "an older version by name", running: "10.0.0", hub: "9.9.9", opts: updateOpts{yes: true, version: "v9.9.9"},
+		// Not by name either: an older version takes --force (TEN-616).
+		{name: "an older version by name is refused", running: "10.0.0", hub: "9.9.9", opts: updateOpts{yes: true, version: "v9.9.9"}, code: 2, untouched: true,
+			errText: "v9.9.9 is older than the 10.0.0 that runs: nothing was changed. An older version may not read what a newer one wrote. To install it all the same: tenant update --force --version v9.9.9",
+			path:    "/repos/o/r/releases/tags/v9.9.9"},
+		{name: "an older version by name with --force", running: "10.0.0", hub: "9.9.9", opts: updateOpts{yes: true, force: true, version: "v9.9.9"},
 			out: "updated 10.0.0 -> 9.9.9", swapped: true, prev: true, backup: true, restarts: []bool{false}},
-		{name: "an older version with --force", running: "10.0.0", hub: "9.9.9", opts: updateOpts{yes: true, force: true},
+		{name: "a version by name that cannot be ordered is refused", running: "nightly", hub: "9.9.9", opts: updateOpts{yes: true, version: "v9.9.9"}, code: 2, untouched: true,
+			errText: "v9.9.9 cannot be ordered against the nightly that runs, so it may be older: nothing was changed"},
+		{name: "a version by name that cannot be ordered, with --force", running: "nightly", hub: "9.9.9", opts: updateOpts{yes: true, force: true, version: "v9.9.9"},
+			out: "updated nightly -> 9.9.9", swapped: true, prev: true, backup: true, restarts: []bool{false}},
+		{name: "--check on an older version by name", running: "10.0.0", opts: updateOpts{check: true, version: "v9.9.9"}, untouched: true,
+			out: "no update: v9.9.9 is older than the 10.0.0 that runs"},
+		{name: "a build of one's own of a version, by that version's name", running: "9.9.9+own", hub: "9.9.9", opts: updateOpts{yes: true, version: "v9.9.9"},
+			out: "updated 9.9.9+own -> 9.9.9", swapped: true, prev: true, backup: true, restarts: []bool{false}},
+		{name: "the latest release with --force, though it is older", running: "10.0.0", hub: "9.9.9", opts: updateOpts{yes: true, force: true},
 			out: "updated 10.0.0 -> 9.9.9", swapped: true, prev: true, backup: true, restarts: []bool{false}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -375,6 +388,14 @@ func TestUpdateFlow(t *testing.T) {
 			}
 			if !slices.Equal(in.restarts, tc.restarts) {
 				t.Errorf("restarts (now flags) = %v, want %v", in.restarts, tc.restarts)
+			}
+			if tc.untouched {
+				if slices.ContainsFunc(f.paths, func(p string) bool { return strings.HasPrefix(p, "/assets/") }) {
+					t.Errorf("requests %v: something was fetched", f.paths)
+				}
+				if _, err := os.Stat(filepath.Join(filepath.Dir(in.exe), ".tenant-update")); err == nil {
+					t.Error("a staging folder was made")
+				}
 			}
 			if tc.path != "" && !slices.Contains(f.paths, tc.path) {
 				t.Errorf("requests %v, want %s among them", f.paths, tc.path)

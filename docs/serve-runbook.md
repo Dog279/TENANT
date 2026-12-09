@@ -318,11 +318,12 @@ before the release they lead to (`0.4.0-alpha.1`, `0.4.0-beta.1`, `0.4.0-rc.1`, 
   the latest release. The dashboard's Update page has a button for each stage (below). Or install
   one version by name: `tenant update --version v0.4.0-beta.1`. The install then follows the
   stage of what it runs.
-- It never goes to an older version. An older one is installed only when it is named with
-  `--version`, or forced. When the newest release for the install is older than what runs,
-  `tenant update`, `--check`, the daily check and `tenant doctor` say "up to date"; with
-  `--stage`, the update says that the stage's newest version is older and names the `--version`
-  command that goes back to it.
+- It never goes to an older version. An older one is installed only with `--force`: a version
+  named with `--version` that is older than what runs is refused without it (exit 2, nothing
+  fetched or changed), and so is one that cannot be ordered against what runs. When the newest
+  release for the install is older than what runs, `tenant update`, `--check`, the daily check
+  and `tenant doctor` say "up to date"; with `--stage`, the update says that the stage's newest
+  version is older and names the `--force --version` command that goes back to it.
 
 **From the dashboard.** The **Update** page, the last link of the left pane, shows the version
 that runs. **Check for updates** lists the four stages (Stable, RC, Beta, Alpha) with the newest
@@ -334,7 +335,7 @@ paragraph), and the page is away for a minute or so.
 
 - It takes a browser signed in to the dashboard. The API key starts no update.
 - **Downgrade** warns before it goes back: an older version may not read what a newer one wrote
-  (schemas move forward only, below).
+  (schemas move forward only, below). Its confirmation is what `--force` is at a terminal.
 - What the update printed is on the page afterwards, from `<data>/update-run.log`.
 - An update that needs an answer at a terminal (a process protection the new version cannot
   apply, below) changes nothing and says so in those lines.
