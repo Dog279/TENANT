@@ -30,7 +30,7 @@ type core struct {
 	File     string              // the Go file, from the module root: *_core.go
 	Claims   string              // the .gobra file of claims beside it
 	Evidence []string            // unexported struct types: only File makes a value of one or writes its fields
-	Callers  map[string][]string // a function of File: the functions of its package that may name it
+	Callers  map[string][]string // a function of File: the functions of its package that may name it, a method as Type.name
 }
 
 var cores = []core{
@@ -40,7 +40,15 @@ var cores = []core{
 		File:     "internal/sandbox/container_idmap_core.go",
 		Claims:   "internal/sandbox/container_idmap_claims.gobra",
 		Evidence: []string{"mappedRoot"},
-		Callers:  map[string][]string{"proveMappedRoot": {"settleMappedRoot"}},
+		Callers:  map[string][]string{"proveMappedRoot": {"containerBackend.settleMappedRoot"}},
+	},
+	{
+		// A fleet machine refuses by itself what its own ceiling rules out,
+		// and its master is asked about the rest and nothing else.
+		File:     "internal/fleet/gate_core.go",
+		Claims:   "internal/fleet/gate_claims.gobra",
+		Evidence: []string{"forMaster"},
+		Callers:  map[string][]string{"leaveToMaster": {"Gate.Confirm"}, "gateAnswer": {"Gate.Confirm"}},
 	},
 }
 
@@ -305,10 +313,22 @@ func declaresFunc(f *ast.File, name string) bool {
 
 // declName is the function a declaration is, or a name for the rest.
 func declName(decl ast.Decl) string {
-	if fd, ok := decl.(*ast.FuncDecl); ok {
+	fd, ok := decl.(*ast.FuncDecl)
+	if !ok {
+		return "(package level)"
+	}
+	if fd.Recv == nil || len(fd.Recv.List) == 0 {
 		return fd.Name.Name
 	}
-	return "(package level)"
+	// A method is named with its type: Gate.Confirm is not the package's Confirm.
+	t := fd.Recv.List[0].Type
+	if s, ok := t.(*ast.StarExpr); ok {
+		t = s.X
+	}
+	if id, ok := t.(*ast.Ident); ok {
+		return id.Name + "." + fd.Name.Name
+	}
+	return "(method)." + fd.Name.Name
 }
 
 // namesIdent reports whether n uses the identifier name. A field or method

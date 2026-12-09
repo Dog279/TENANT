@@ -98,6 +98,7 @@ func TestCoreViolationsOnAFixture(t *testing.T) {
 				"internal/p/use.go: (package level) declares a pass by value, a zero value nobody proved: only",
 				"internal/p/use.go: (package level) holds a pass by value: only",
 				"internal/p/use.go: sneaky names prove, which only allowed may outside internal/p/gate_core.go",
+				"internal/p/use.go: keeper.allowed names prove, which only allowed may outside internal/p/gate_core.go",
 				"internal/q/wide_core.go carries the header",
 				"internal/r/note.go carries the header",
 				"internal/s/late_claims.gobra carries the header",
@@ -117,7 +118,7 @@ func TestCoreViolationsOnAFixture(t *testing.T) {
 			script: "PACKAGES=\"internal/p internal/q internal/s internal/t\"\n" + fixtureImage, workflow: fixtureWorkflow,
 			want: []string{
 				"internal/p/use.go: forged makes", "internal/p/use.go: fresh makes", "internal/p/use.go: several makes", "internal/p/use.go: rewritten writes",
-				"internal/p/use.go: (package level) declares", "internal/p/use.go: (package level) holds", "internal/p/use.go: sneaky names prove",
+				"internal/p/use.go: (package level) declares", "internal/p/use.go: (package level) holds", "internal/p/use.go: sneaky names prove", "internal/p/use.go: keeper.allowed names prove",
 				"internal/q/wide_claims.gobra is listed as a core's file, but it is missing or lacks the header",
 				`internal/q/wide_core.go imports "os", which Gobra has no stand-in for`,
 				"internal/q/wide_core.go uses generics",
@@ -138,7 +139,7 @@ func TestCoreViolationsOnAFixture(t *testing.T) {
 			workflow: strings.Replace(strings.Replace(fixtureWorkflow, "sh scripts/proofs.sh", "true", 1), "'**/*.gobra', ", "", 1),
 			want: []string{
 				"internal/p/use.go: forged makes", "internal/p/use.go: fresh makes", "internal/p/use.go: several makes", "internal/p/use.go: rewritten writes",
-				"internal/p/use.go: (package level) declares", "internal/p/use.go: (package level) holds", "internal/p/use.go: sneaky names prove",
+				"internal/p/use.go: (package level) declares", "internal/p/use.go: (package level) holds", "internal/p/use.go: sneaky names prove", "internal/p/use.go: keeper.allowed names prove",
 				"internal/q/wide_core.go carries", "internal/r/note.go carries", "internal/s/late_claims.gobra carries", "internal/s/late_core.go carries",
 				"internal/t/gate.go carries", "internal/t/gate_claims.gobra carries",
 				"scripts/proofs.sh does not verify internal/p, which holds a core",

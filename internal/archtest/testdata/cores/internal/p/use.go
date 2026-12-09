@@ -23,3 +23,8 @@ type other struct{ prove bool }
 var zero pass
 
 type holder struct{ p pass }
+
+// A method with an allowed function's name is another function.
+type keeper struct{}
+
+func (keeper) allowed(n int) *pass { return prove(n) }

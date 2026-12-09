@@ -144,28 +144,34 @@ func (c *gatedCall) taken() ([]AuditAsk, int) {
 // everything that runs a command under no-exec, and everything while the
 // machine is paused or its child.json cannot be read. What is left is the
 // master's to decide (the package's Confirm).
+//
+// The decision is leaveToMaster and gateAnswer in gate_core.go, which Gobra
+// checks for every input (docs/VERIFIED-CORES.md). This function reads the
+// machine's state for them, asks the master when they leave it the action,
+// and writes what happened.
 func (g *Gate) Confirm(ctx context.Context, action, detail string) bool {
 	ask := AuditAsk{Answer: AskRefused}
 	ask.Action, _ = cut(action, maxToolLen)
-	switch cur, why, _ := g.state(); {
-	case why != "":
-		ask.Why = why
-	case cur.Ceiling == CeilingFull:
-		ask.Answer = ""
-	case cur.Ceiling == CeilingNoExec && g.commands != nil && !g.commands(action):
-		ask.Answer = ""
-	default:
-		ask.Why = "ceiling " + string(cur.Ceiling)
-	}
-	if ask.Answer == "" {
-		if ask.Answer = AskDenied; g.ask(ctx, action, detail) {
+	cur, why, _ := g.state()
+	serving := why == ""
+	// With no way to tell which actions run a command, every one does.
+	runs := !serving || g.commands == nil || g.commands(action)
+	allowed := false
+	switch m := leaveToMaster(serving, cur.Ceiling, runs); {
+	case m != nil:
+		allowed = gateAnswer(m, g.ask(ctx, action, detail))
+		if ask.Answer = AskDenied; allowed {
 			ask.Answer = AskAllowed
 		}
+	case !serving:
+		ask.Why = why
+	default:
+		ask.Why = "ceiling " + string(cur.Ceiling)
 	}
 	if c, _ := ctx.Value(gateKey{}).(*gatedCall); c != nil {
 		c.add(ask)
 	}
-	return ask.Answer == AskAllowed
+	return allowed
 }
 
 // Tools is t as the child serves it to its master: behind the gate.

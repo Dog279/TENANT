@@ -5,6 +5,14 @@ Releases page.
 
 ## Unreleased
 
+- **Fleet: a machine's ceiling is machine-checked.** A fleet machine's own limit
+  (`ceiling` in its `child.json`: `full`, `no-exec` or `read-only`) is refused on the
+  machine, before its master is asked. That decision is now two small functions that the
+  Gobra verifier proves for every state of the machine, every word a ceiling can hold,
+  every action and every answer a master can give: the master is asked only about what
+  the ceiling leaves to it, and the machine says yes only when the master did. Nothing
+  changes in what a machine allows. (TEN-632)
+
 - **Computer use: a helper started by an API-key message is refused the screen tools too.**
   The screen tools run only with a person behind the request: the terminal app, or a
   signed-in dashboard. A chat message sent with the API key and no sign-in was refused, but

@@ -1,0 +1,37 @@
+// +gobra
+
+package fleet
+
+// gate_claims.gobra: the claims written on the functions of gate_core.go,
+// each as a function that calls the real ones and asserts what the claim
+// says. Gobra checks them for every input: every state of the machine, every
+// word a ceiling can hold, every action, and every answer its master can
+// give. Go does not compile this file.
+
+// claim (the ceiling): whatever the master answers, the gate says yes only to
+// what the machine's own limits leave to its master, and only when the master
+// said yes.
+decreases
+func claimTheMasterCannotLiftTheCeiling(serving bool, c Ceiling, runsCommand bool, master bool) {
+	m := leaveToMaster(serving, c, runsCommand)
+	res := gateAnswer(m, master)
+	assert res ==> within(serving, c, runsCommand) && master
+	// Under read-only nothing passes.
+	assert c == CeilingReadOnly ==> !res
+	// Under no-exec nothing that runs a command passes.
+	assert c == CeilingNoExec && runsCommand ==> !res
+	// A machine that is paused, or cannot read its child.json, passes nothing.
+	assert !serving ==> !res
+	// A ceiling that is none of the three words passes nothing.
+	assert c != CeilingFull && c != CeilingNoExec && c != CeilingReadOnly ==> !res
+}
+
+// claim (asking): the master is asked exactly about what the machine's own
+// limits leave to it, so a refusal by the machine is never put to the master.
+decreases
+func claimTheMasterIsAskedOnlyWithinTheCeiling(serving bool, c Ceiling, runsCommand bool) {
+	m := leaveToMaster(serving, c, runsCommand)
+	assert (m != nil) == within(serving, c, runsCommand)
+	assert c == CeilingFull && serving ==> m != nil
+	assert c == CeilingNoExec && serving && !runsCommand ==> m != nil
+}

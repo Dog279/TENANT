@@ -26,18 +26,8 @@ const (
 	maxPathLen     = 1024
 )
 
-// Ceiling is the limit a machine sets on itself, in its own child.json,
-// which its master cannot lift.
-type Ceiling string
-
-const (
-	// CeilingFull: the machine does whatever its master approves.
-	CeilingFull Ceiling = "full"
-	// CeilingNoExec: the machine refuses every action that runs a command.
-	CeilingNoExec Ceiling = "no-exec"
-	// CeilingReadOnly: the machine refuses every action that needs approval.
-	CeilingReadOnly Ceiling = "read-only"
-)
+// The Ceiling type and its three words are in gate_core.go, with the decision
+// that reads them.
 
 func (c Ceiling) valid() bool {
 	switch c {

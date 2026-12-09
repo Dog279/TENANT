@@ -13,6 +13,7 @@ proof does not say.
 | Decision | Core | Claims | Evidence |
 |---|---|---|---|
 | A command may be uid 0 in its container only where that is the account Tenant runs as (rootless Docker, decision D10 of `docs/plans/docker-sandbox-hardening.md`) | `internal/sandbox/container_idmap_core.go` | `internal/sandbox/container_idmap_claims.gobra` | `mappedRoot`, made only by `proveMappedRoot` |
+| A fleet machine refuses by itself what its own ceiling rules out, and asks its master about the rest and nothing else | `internal/fleet/gate_core.go` | `internal/fleet/gate_claims.gobra` | `forMaster`, made only by `leaveToMaster` |
 
 The list the tests read is `cores` in `internal/archtest/cores.go`.
 
@@ -61,7 +62,7 @@ sh scripts/proofs.sh
 The script needs Docker with a Linux engine and nothing else. It runs Gobra from the
 project's own image, `ghcr.io/viperproject/gobra` at release v26.09, named by digest. The
 repository is mounted read-only and the container has no network. The id-map core takes
-about a minute.
+about a minute and the fleet gate a few seconds.
 
 The Proofs job (`.github/workflows/proofs.yml`) runs the same script on the Ubuntu runner.
 It starts only when a `*_core.go` file, a `.gobra` file, the script or the workflow

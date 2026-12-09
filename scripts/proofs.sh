@@ -17,7 +17,7 @@ IMAGE="ghcr.io/viperproject/gobra:v26.09@sha256:5e96431b06c2e6209aa767df9153bb4c
 
 # Every directory that holds a core. internal/archtest (TestVerifiedCores)
 # fails when this list and its own list of cores differ.
-PACKAGES="internal/sandbox"
+PACKAGES="internal/fleet internal/sandbox"
 
 # A proof that does not hold often gets no answer at all: the solver runs
 # until something stops it. So each directory has a time limit in seconds, and
