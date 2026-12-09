@@ -480,12 +480,15 @@ This is the whole list. Nothing else in Tenant is machine-checked.
 | `leaveToMaster` in `internal/fleet/gate_core.go` | A fleet machine leaves an action to its master exactly when the machine is serving (not paused, its `child.json` readable) and its ceiling is `full`, or is `no-exec` and the action runs no command. Under `read-only`, and under a ceiling that is none of the three words, it leaves nothing. |
 | `gateAnswer`, same file | The machine's answer to a tool is yes only when the action was left to the master and the master said yes. So no answer of the master's lifts the machine's ceiling. |
 
+| `ruleFor` in `internal/plugins/desktop/terminal_core.go` | The screen tools refuse keys and text to a program classed as a terminal, and of the pointer's actions pass only a plain left click and the wheel, off the menu bar. To any other program this rule refuses nothing. |
+
 The first three decide the one case where a sandboxed command is uid 0 inside
 its container: on rootless Docker, where uid 0 inside is the account Tenant
-runs as. The last two are a fleet machine's ceiling, the limit it sets on
+runs as. The next two are a fleet machine's ceiling, the limit it sets on
 itself in its own `child.json`: what the ceiling rules out is refused on the
 machine and never put to the master. No other code can make the evidence
-these functions return.
+those five return. The last is what computer use may do to a terminal, a
+code editor or the Run dialog, where what is typed runs as a command.
 
 What a proof does not cover:
 
@@ -502,7 +505,13 @@ What a proof does not cover:
   everything no plugin declares counted as running one. The list is data, and
   is not proven. That a fleet machine's tools ask through the gate is wiring:
   one function builds them with the gate as their approval hook, and tests
-  run the file and command tools through it.
+  run the file and command tools through it. The screen tools' rule is told
+  whether a program is a terminal. That comes from a list of programs for
+  each operating system, which is data and is not proven: a program that
+  runs what is typed and is not on the list is not refused. That the rule is
+  asked before the operator is, and again before anything is sent, is the
+  order of the code around it, held by tests. So is the list of key chords
+  that are never sent.
 - **The compiled program.** A proof is about the source.
 - **More than the stated property.** The proof of `rootIsOnly` is that a yes
   is safe. It is not that every safe map gets a yes.
@@ -551,7 +560,7 @@ What a proof does not cover:
 - 2026-12-09 (TEN-637): added What is machine-checked: the three functions
   behind uid 0 on rootless Docker, the property proven of each, and what a
   proof does not cover. Added the two functions of a fleet machine's ceiling
-  (TEN-632).
+  (TEN-632) and the screen tools' rule for a terminal (TEN-633).
 - 2026-12-03 (TEN-562): Tenant no longer runs cosign. A binary that carries
   the project key checks that signature and no other; a build with no key
   checks the release's checksums. The release still publishes its cosign

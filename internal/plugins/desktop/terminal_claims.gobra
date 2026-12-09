@@ -1,0 +1,35 @@
+// +gobra
+
+package desktop
+
+// terminal_claims.gobra: the claims written on ruleFor of terminal_core.go,
+// each as a function that calls the real one and asserts what the claim
+// says. Gobra checks them for every input. Go does not compile this file.
+
+// claim (keys): keys and text for a terminal are refused, wherever they land.
+decreases
+func claimATerminalTakesNoKeys(onMenuBar bool) {
+	r := ruleFor(true, keys, onMenuBar)
+	assert r == noKeys
+	assert r != passes
+}
+
+// claim (pointer): of everything else, a terminal takes only a plain left
+// click or the wheel, off the menu bar. Every other kind is refused, one this
+// file does not know included.
+decreases
+func claimATerminalTakesOnlyAPlainClick(k kind, onMenuBar bool) {
+	r := ruleFor(true, k, onMenuBar)
+	assert r == passes ==> k == plain && !onMenuBar
+	assert k == pointer ==> r != passes
+	assert onMenuBar ==> r != passes
+	assert k != plain && k != pointer && k != keys ==> r != passes
+}
+
+// claim (other programs): this rule refuses nothing to a program that is no
+// terminal. What is sent there is the operator's approval to decide.
+decreases
+func claimAnotherProgramIsNotRuledOn(k kind, onMenuBar bool) {
+	r := ruleFor(false, k, onMenuBar)
+	assert r == passes
+}

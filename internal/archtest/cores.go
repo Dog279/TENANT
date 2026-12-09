@@ -50,6 +50,13 @@ var cores = []core{
 		Evidence: []string{"forMaster"},
 		Callers:  map[string][]string{"leaveToMaster": {"Gate.Confirm"}, "gateAnswer": {"Gate.Confirm"}},
 	},
+	{
+		// The screen tools send a terminal no keys and no text, and of the
+		// pointer only a plain left click and the wheel.
+		File:    "internal/plugins/desktop/terminal_core.go",
+		Claims:  "internal/plugins/desktop/terminal_claims.gobra",
+		Callers: map[string][]string{"ruleFor": {"Target.allows"}},
+	},
 }
 
 // coreImports is what a core may import: the standard packages Gobra v26.09

@@ -358,6 +358,18 @@ func TestSomeChordsAreNeverSent(t *testing.T) {
 	}
 }
 
+// A kind of action the rule does not know is refused to a terminal, and not
+// passed for want of a case that names it.
+func TestATerminalRefusesAKindItDoesNotKnow(t *testing.T) {
+	term := Target{Name: "Terminal", Where: OnWindow, Shell: true}
+	if err := term.allows(kind(7)); !errors.Is(err, ErrTerminal) {
+		t.Errorf("a terminal and a kind of action nobody declared: %v", err)
+	}
+	if err := (Target{Name: "Notes", Where: OnWindow}).allows(kind(7)); err != nil {
+		t.Errorf("a program that is no terminal: %v", err)
+	}
+}
+
 // In a terminal, or a program with one inside it, the pointer does only what
 // cannot paste, and the keyboard does nothing. The same holds for the
 // terminal's menu bar, where Paste lives.

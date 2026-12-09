@@ -5,6 +5,12 @@ Releases page.
 
 ## Unreleased
 
+- **Computer use: the rule for a terminal is machine-checked.** The screen tools send no
+  keys and no text to a terminal, a code editor or the Run dialog, and of the pointer only
+  a plain left click and the wheel. That rule is now one function that the Gobra verifier
+  proves for every input. Which program counts as a terminal is still a list, and is not
+  proven. Nothing changes in what is sent. (TEN-633)
+
 - **Fleet: a machine's ceiling is machine-checked.** A fleet machine's own limit
   (`ceiling` in its `child.json`: `full`, `no-exec` or `read-only`) is refused on the
   machine, before its master is asked. That decision is now two small functions that the
