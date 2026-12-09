@@ -5,6 +5,16 @@ Releases page.
 
 ## Unreleased
 
+- **Computer use: a helper started by an API-key message is refused the screen tools too.**
+  The screen tools run only with a person behind the request: the terminal app, or a
+  signed-in dashboard. A chat message sent with the API key and no sign-in was refused, but
+  a helper that turn started was not: the mark that says "sent with the API key" was not
+  passed on to it, and a helper has every tool its parent has. It took computer use
+  switched on, a message sent with the key, and the model starting a helper that called a
+  screen tool. The mark now travels with the rest of what says who is behind a turn, and a
+  test goes through each of them. Helpers of Discord, iMessage and scheduled turns were
+  already held. (TEN-646)
+
 - **Sandbox: the rule behind uid 0 on rootless Docker is machine-checked.** A sandboxed
   command may be uid 0 in its container only on an engine where that id is the account
   Tenant runs as. The three functions that decide it now carry specifications that the
