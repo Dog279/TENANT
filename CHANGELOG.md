@@ -5,6 +5,16 @@ Releases page.
 
 ## Unreleased
 
+- **Sandbox: the rule behind uid 0 on rootless Docker is machine-checked.** A sandboxed
+  command may be uid 0 in its container only on an engine where that id is the account
+  Tenant runs as. The three functions that decide it now carry specifications that the
+  Gobra verifier proves for every id map, every account and every id, in CI whenever they
+  change (`docs/VERIFIED-CORES.md`). The proof found a gap first: with numbers past 32
+  bits in an id map, the check could pass a map that gave the account to a second id. The
+  kernel does not write such numbers and Tenant's reader of the map already refused them,
+  so no install was exposed. An id map row now holds 32-bit numbers and such a row cannot
+  exist. Nothing changes in how commands run. (TEN-630, TEN-631, TEN-645)
+
 - **Dashboard Chat: a call that failed or was refused is marked so after a reload too.** The
   Chat page drew every finished tool call as "ok" when it was loaded again, because the
   conversation it draws from did not keep how a call ended. A screen action the operator had

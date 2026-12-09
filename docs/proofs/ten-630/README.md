@@ -2,6 +2,13 @@
 
 Date: 2026-12-09. Decision D10 in `docs/plans/docker-sandbox-hardening.md`.
 
+**Since then.** This folder is the spike as it ended, and it is not kept up to date. The
+proof now lives beside the code and CI runs it: the functions moved to
+`internal/sandbox/container_idmap_core.go` with their specifications, the claims to
+`internal/sandbox/container_idmap_claims.gobra`, and the gap the spike found is closed
+(`idMapRow` has 32-bit fields, TEN-645). The convention is `docs/VERIFIED-CORES.md`
+(TEN-631).
+
 The three functions in `internal/sandbox/container_idmap.go` that decide whether a
 command may be uid 0 inside its container each carry a `claim:` comment. This folder
 holds a proof of those claims that the Gobra verifier accepts, and what it took.

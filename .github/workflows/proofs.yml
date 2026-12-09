@@ -1,0 +1,43 @@
+name: Proofs
+
+# The Gobra verifier checks the verified cores: the few security decisions
+# written so that a machine can check their claims for every input
+# (docs/VERIFIED-CORES.md). The job starts only when a core, its claims,
+# the script or this file changes, because a run pulls an 800 MB image and its
+# minutes are paid for. A change that touches none of them cannot change what
+# is proven.
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - '**/*_core.go'
+      - '**/*.gobra'
+      - 'scripts/proofs.sh'
+      - '.github/workflows/proofs.yml'
+  pull_request:
+    branches: [main, master]
+    paths:
+      - '**/*_core.go'
+      - '**/*.gobra'
+      - 'scripts/proofs.sh'
+      - '.github/workflows/proofs.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  gobra:
+    name: Gobra verifies the cores
+    runs-on: ubuntu-latest
+    # The script stops each directory after ten minutes without an answer.
+    # This is the limit for a run that hangs somewhere else.
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6.1.0
+
+      # The same command a developer runs. It takes Gobra from its own image,
+      # named by release and digest in the script.
+      - name: Verify
+        run: sh scripts/proofs.sh

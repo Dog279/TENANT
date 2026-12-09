@@ -1,0 +1,145 @@
+# Verified cores
+
+A verified core is a security decision written small enough for a machine to check it for
+every input. The [Gobra](https://github.com/viperproject/gobra) verifier reads the Go code
+and the claims written on it, and either proves the claims or does not. A test tries the
+inputs someone thought of. A proof has no such list.
+
+This page is the convention: what a core is, how it is checked, how to add one, and what a
+proof does not say.
+
+## The cores
+
+| Decision | Core | Claims | Evidence |
+|---|---|---|---|
+| A command may be uid 0 in its container only where that is the account Tenant runs as (rootless Docker, decision D10 of `docs/plans/docker-sandbox-hardening.md`) | `internal/sandbox/container_idmap_core.go` | `internal/sandbox/container_idmap_claims.gobra` | `mappedRoot`, made only by `proveMappedRoot` |
+
+The list the tests read is `cores` in `internal/archtest/cores.go`.
+
+## What a core is
+
+- **One Go file, named `*_core.go`**, in the package that uses it. The rest of the package
+  calls it. It holds the decision and the types the decision needs, and nothing else.
+- **Its first line is the Gobra header**, `// +gobra`. Gobra reads the files of a directory
+  that carry the header and skips the others. It finds the header anywhere in a file, in a
+  comment or a string too, so no other `.go` or `.gobra` file may contain it (tests and
+  `testdata` aside, which Gobra skips).
+- **It imports nothing Gobra has no stand-in for.** The allowed list is `coreImports` in
+  `internal/archtest/cores.go`. A stand-in covers some functions of its package, not all.
+  The id-map core imports nothing, and that is the easiest state to keep.
+- **No generics.** Gobra v26.09 also refuses `for i := range 3`, the `min` builtin and the
+  `slices` package. The proof run says so in a few seconds.
+- **The specifications are comments in the Go file**: lines that start with `// @`, and
+  text between `/*@` and `@*/`. Go ignores them.
+- **The claims are a `.gobra` file beside it**, with the same header and the same package
+  name. Each claim is a function that calls the real functions and asserts what the claim
+  says. Go never compiles this file. In a `.gobra` file the specification lines are written
+  without the comment marks.
+- **It names what is its alone.** A proof says something about the program only while the
+  proven function is the one that decides. A core that gates an action returns evidence: a
+  pointer to an unexported struct that only the core makes. The entry in `cores` lists the
+  evidence types and, for each function that makes one, the functions allowed to call it.
+
+`TestVerifiedCores` in `internal/archtest` holds the tree to all of this on every
+`go test` run. It fails when:
+
+- a file carries the header and is not a listed core, or a listed core lacks it;
+- a core imports a package outside the list, or uses generics;
+- any other file of the package makes a value of an evidence type, keeps one by value,
+  or writes one of its fields;
+- a function outside the allowed callers names a function the core restricts;
+- `scripts/proofs.sh` does not verify exactly the directories that hold a core, or takes
+  Gobra from an image that is not named by a release and a digest;
+- the Proofs job does not run that script, or does not start when a core changes.
+
+## How the proofs are checked
+
+```sh
+sh scripts/proofs.sh
+```
+
+The script needs Docker with a Linux engine and nothing else. It runs Gobra from the
+project's own image, `ghcr.io/viperproject/gobra` at release v26.09, named by digest. The
+repository is mounted read-only and the container has no network. The id-map core takes
+about a minute.
+
+The Proofs job (`.github/workflows/proofs.yml`) runs the same script on the Ubuntu runner.
+It starts only when a `*_core.go` file, a `.gobra` file, the script or the workflow
+changes. A run pulls an 800 MB image, and CI minutes are paid for.
+
+Two things about the result:
+
+- **"Gobra found 0 errors"** and exit code 0 is a proof.
+- **No answer is a failure.** When a claim does not hold, Gobra often prints no error: the
+  solver runs until something stops it. The script stops each directory after ten minutes
+  (`PROOFS_LIMIT`, in seconds) and reports it as not proven. Gobra then names the function
+  it was still working on.
+
+## Adding a core
+
+1. Move the decision into a `*_core.go` file in its package: plain functions over numbers,
+   booleans, structs and slices. Leave parsing, formatting and anything that touches the
+   machine in the callers. Give each result a name, so a specification can speak of it.
+2. Put the header on line one. Write what each function requires and ensures, each loop's
+   invariants, and `decreases` for termination.
+3. Write the claims in a `.gobra` file beside it.
+4. Add the core to `cores` in `internal/archtest/cores.go`, with its evidence types and
+   allowed callers, and its directory to `PACKAGES` in `scripts/proofs.sh`.
+5. Run `sh scripts/proofs.sh` and `go test ./internal/archtest/`.
+6. Plant a bug in the Go code and run the script again. It must fail. A specification that
+   accepts wrong code proves nothing. Take the bug out.
+7. Keep the ordinary tests. They run on every platform on every change, and they check the
+   compiled program. The proof checks the source.
+
+## What writing a proof takes
+
+Learned on the first core. The spike's full notes are in `docs/proofs/ten-630/`.
+
+- **State the range of every unsigned number.** Gobra does not know that a `uint32` is 0 or
+  more, or where it stops. The id-map core says it in `rowOK` and `isUint64`, and each
+  function requires it of its inputs. Go's types keep that promise at every call.
+- **Do not rely on `--overflow`.** It stopped with an internal error on a helper that has a
+  quantifier. Show that a sum has room by the ranges instead.
+- **Use a named constant for a shift.** Gobra does not work out `1<<31 - 1` inside an
+  expression. It does in a constant declaration.
+- **A loop forgets what was known about a slice.** Repeat the fact as an invariant.
+- **A call forgets it too**, unless the caller keeps part of its access to the slice. The
+  claims hold half (`acc(rows, 1/2)`) and the functions take a quarter.
+- **A range loop over an empty slice leaves its index unconstrained.** Write invariants
+  that hold for any index then: guard with `j < len(rows)`, not `0 <= i0`.
+- **"There exists" is hard for the solver.** Promise it in one direction
+  (`res ==> exists ...`), and name the witness before using it: `var k int :| P(k)`.
+- **Calling a proven lemma can cost more than repeating its steps.** One claim that called
+  a lemma twice got no answer in eight minutes.
+
+To find what does not hold when there is no answer, cut the proof into pieces. Remove the
+body of every function but one: a function without a body is taken on trust. Or put
+`assume false` after a line of a claim: what stands before it is checked, the rest is
+skipped. Always run with a time limit.
+
+## What a proof does not say
+
+- **That Gobra and its solver are right.** Gobra calls itself a prototype.
+- **Anything about code outside the core.** The parser that feeds it, the code that acts on
+  its answer and the kernel are not in the proof. The architecture test holds the callers
+  to the evidence, and the ordinary tests cover the rest.
+- **Anything about the compiled binary.** The proof is about the source.
+- **More than the claims say.** Read the `ensures` lines. A property nobody wrote down is
+  not proven.
+
+Each core's file says what its own proof assumes and leaves out.
+
+## The tool version
+
+Gobra is pinned in one place, `IMAGE` in `scripts/proofs.sh`, as `name:release@digest`. To
+take a newer release, change the tag and the digest together and run the script. A newer
+Gobra can reject a proof an older one accepted, or the other way round, so treat it like a
+compiler upgrade and read the output.
+
+The job does not use the `viperproject/gobra-action` wrapper. That action builds two images
+on every run from parts that are not pinned (`alpine:latest`, and a package installed with
+`apt-get`), so the run would be only partly pinned and slower. The script is also the same
+command on a developer's machine and in CI.
+
+The job keeps no result cache. A cached result is a claim that was not checked again, the
+job runs only when a core changes, and a run costs about a minute of proving.
