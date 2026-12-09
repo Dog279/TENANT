@@ -3,6 +3,7 @@ package archtest
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -31,6 +32,29 @@ func TestVerifiedCores(t *testing.T) {
 	}
 	for _, v := range coreViolations(cores, files, marked, read("scripts/proofs.sh"), read(".github/workflows/proofs.yml")) {
 		t.Error(v)
+	}
+}
+
+// SECURITY.md says which functions are machine-checked. It names every core,
+// and no file as a core that is not one (TEN-637).
+func TestSecurityPolicyNamesTheCores(t *testing.T) {
+	root, _ := moduleRoot(t)
+	b, err := os.ReadFile(filepath.Join(root, "SECURITY.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := string(b)
+	listed := map[string]bool{}
+	for _, c := range cores {
+		listed[c.File] = true
+		if !strings.Contains(policy, "`"+c.File+"`") {
+			t.Errorf("SECURITY.md does not name the core %s under What is machine-checked", c.File)
+		}
+	}
+	for _, name := range regexp.MustCompile(`[A-Za-z0-9_./-]+_core\.go`).FindAllString(policy, -1) {
+		if !listed[name] {
+			t.Errorf("SECURITY.md names %s as machine-checked, and it is no listed core", name)
+		}
 	}
 }
 

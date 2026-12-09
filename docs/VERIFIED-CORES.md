@@ -84,7 +84,9 @@ Two things about the result:
    invariants, and `decreases` for termination.
 3. Write the claims in a `.gobra` file beside it.
 4. Add the core to `cores` in `internal/archtest/cores.go`, with its evidence types and
-   allowed callers, and its directory to `PACKAGES` in `scripts/proofs.sh`.
+   allowed callers, and its directory to `PACKAGES` in `scripts/proofs.sh`. Add a row for
+   each proven function to "What is machine-checked" in `SECURITY.md`: the function and
+   the property in one sentence. A test fails while the two lists differ.
 5. Run `sh scripts/proofs.sh` and `go test ./internal/archtest/`.
 6. Plant a bug in the Go code and run the script again. It must fail. A specification that
    accepts wrong code proves nothing. Take the bug out.

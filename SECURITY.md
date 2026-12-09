@@ -460,6 +460,41 @@ whenever the insecure mode is activated. Do not use it on a normal desktop or
 as a workaround for Chrome installation or permission problems. Run
 `tenant security audit` to report the effective state.
 
+### What is machine-checked
+
+A few of Tenant's security decisions are written as *verified cores*: small
+functions that carry a specification, which the
+[Gobra](https://github.com/viperproject/gobra) verifier (release v26.09) proves
+against the source code for every input. The proof is run again in CI whenever
+one of them changes. `docs/VERIFIED-CORES.md` is the convention, and an
+architecture test holds the rest of the code to calling them.
+
+This is the whole list. Nothing else in Tenant is machine-checked.
+
+| Function | What is proven |
+| -------- | -------------- |
+| `outsideID` in `internal/sandbox/container_idmap_core.go` | Given the id map of a container, an answer for an id is the id it maps to by the first row that covers it, and the sum does not overflow. No answer means no row covers the id. |
+| `rootIsOnly`, same file | A yes means the account is not uid 0, id 0 inside the container is that account outside it, and no other id inside is that account. |
+| `proveMappedRoot`, same file | It returns evidence only for an account whose uid and gid are not 0, with those ids, and only when `rootIsOnly` holds for the uid map and for the gid map. |
+
+These three decide the one case where a sandboxed command is uid 0 inside its
+container: on rootless Docker, where uid 0 inside is the account Tenant runs
+as. No other code can make the evidence they return.
+
+What a proof does not cover:
+
+- **The verifier.** Gobra and its solver (Z3) are taken to be right. Gobra
+  calls itself a prototype.
+- **The kernel and the container engine.** That the id maps the kernel prints
+  are true, and that Docker starts what its arguments say. The guard every
+  such container starts in, which reads the maps again from inside, is the
+  answer to an engine that changed. It is tested, not proven.
+- **Code outside the cores.** The function that reads an id map from text,
+  the code that acts on the answer, and everything else. Tests hold those.
+- **The compiled program.** A proof is about the source.
+- **More than the stated property.** The proof of `rootIsOnly` is that a yes
+  is safe. It is not that every safe map gets a yes.
+
 ## Known Security Considerations
 
 | Area | Status |
@@ -501,6 +536,9 @@ as a workaround for Chrome installation or permission problems. Run
 
 ## Security Document Changelog
 
+- 2026-12-09 (TEN-637): added What is machine-checked: the three functions
+  behind uid 0 on rootless Docker, the property proven of each, and what a
+  proof does not cover.
 - 2026-12-03 (TEN-562): Tenant no longer runs cosign. A binary that carries
   the project key checks that signature and no other; a build with no key
   checks the release's checksums. The release still publishes its cosign
