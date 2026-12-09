@@ -37,7 +37,10 @@ Releases page.
   vLLM 0.30 and Ollama 0.40: no counts in a stream without the field, the counts with it.
   A server that refuses a request because of the field is asked once more without it and is
   not sent it again: its turns are answered, without counts, and the log says so once. The
-  Anthropic and Claude Code backends always counted, and are unchanged (TEN-626).
+  Anthropic and Claude Code backends always counted, and are unchanged. One thing to expect:
+  a team run's token and cost limits (`max_tokens_per_run`, `max_cost_usd`) counted nothing
+  on those servers either, and a limit you had set there now stops a run that passes it
+  (TEN-626).
 - **Container sandbox (Linux): a command can write the folder it is given on a Docker Engine
   installed on the machine itself.** Tenant's containers run as the image's own user, uid 65532.
   Docker Desktop shares a folder so that whoever the container runs as can write it. A Docker
