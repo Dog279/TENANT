@@ -93,6 +93,9 @@ var (
 	// With childUpdateHealth it has to fit inside fleet.UpdateHold, the time
 	// the master keeps new calls back for. Tests shorten it.
 	childUpdateDrain = 2 * time.Minute
+	// childSmokeWait is how long a new binary has to answer `version`, its
+	// first run on this machine. Tests shorten it.
+	childSmokeWait = 20 * time.Second
 	// childCommand starts this binary, or the one an update unpacked, again:
 	// the smoke test, the trial, the restart. With no console window: a child
 	// runs as a service with no console, and Windows would open one for a
@@ -405,17 +408,35 @@ func (u *childUpdater) stage(ctx context.Context, archive, want string) (string,
 			return "", fmt.Errorf("the new binary could not be signed with the hardened runtime: %w", err)
 		}
 	}
-	smoke, cancel := context.WithTimeout(ctx, 20*time.Second)
+	smoke, cancel := context.WithTimeout(ctx, childSmokeWait)
 	defer cancel()
 	out, err := procprotect.Output(childCommand(smoke, bin, "version"))
 	if err != nil {
-		return "", fmt.Errorf("the new binary does not run on this machine (%s/%s): %v", runtime.GOOS, runtime.GOARCH, err)
+		return "", fmt.Errorf("the new binary does not run on this machine (%s/%s): %v", runtime.GOOS, runtime.GOARCH, firstRunFailure(smoke, childSmokeWait, err))
 	}
 	if f := strings.Fields(string(out)); len(f) < 2 || f[1] != want {
 		said, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
 		return "", fmt.Errorf("the new binary says it is %s, not version %s", fleetQuote(said), want)
 	}
 	return bin, nil
+}
+
+// firstRunFailure says why the first run of a new binary failed. A run that
+// is stopped at its time limit leaves "exit status 1" on Windows, which
+// reads like a binary that cannot run; and a first start can take that long
+// where a virus scanner reads every binary it has not seen. So the limit is
+// named, and for a binary that ended by itself, the first line it wrote.
+func firstRunFailure(ctx context.Context, wait time.Duration, err error) error {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return fmt.Errorf("it did not answer within %s and was stopped", wait)
+	}
+	var ended *exec.ExitError
+	if errors.As(err, &ended) {
+		if said, _, _ := strings.Cut(strings.TrimSpace(string(ended.Stderr)), "\n"); said != "" {
+			return fmt.Errorf("%w: %s", err, fleetQuote(said))
+		}
+	}
+	return err
 }
 
 // archiveKind tells a zip from a gzip'd tar by their first bytes.

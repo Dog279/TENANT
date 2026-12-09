@@ -10,9 +10,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -250,6 +252,56 @@ func TestChildUpdateRefusals(t *testing.T) {
 // version on its first run confirms one, by its first hello, before the
 // deadline; anything else interrupted is recorded as rolled back, and the
 // installed binary is the old one.
+// TestChildSmokeHelper is not a test: it stands in for a new binary whose
+// first run goes wrong, in the way TENANT_TEST_SMOKE says.
+func TestChildSmokeHelper(t *testing.T) {
+	switch os.Getenv("TENANT_TEST_SMOKE") {
+	case "slow":
+		time.Sleep(time.Minute)
+		os.Exit(0)
+	case "broken":
+		fmt.Fprintln(os.Stderr, "a library this build needs is not here\nand a second line")
+		os.Exit(3)
+	}
+}
+
+// A new binary whose first run fails: the refusal says whether the run was
+// stopped at its time limit or ended by itself, and then what it wrote.
+// "exit status 1" alone, all that a stopped process leaves on Windows, reads
+// like a binary that cannot run, and a scanner that reads a new binary
+// before it starts can take the whole limit.
+func TestChildUpdateSaysWhyTheNewBinaryDidNotRun(t *testing.T) {
+	if testing.Short() {
+		t.Skip("starts helper processes")
+	}
+	prevCmd, prevWait := childCommand, childSmokeWait
+	t.Cleanup(func() { childCommand, childSmokeWait = prevCmd, prevWait })
+	here := "does not run on this machine (" + runtime.GOOS + "/" + runtime.GOARCH + "): "
+	for _, tc := range []struct {
+		name, behave string
+		wait         time.Duration
+		want         string
+	}{
+		{"it takes longer than it is given", "slow", 300 * time.Millisecond, here + "it did not answer within 300ms and was stopped"},
+		{"it ends by itself", "broken", 20 * time.Second, here + `exit status 3: "a library this build needs is not here"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			childSmokeWait = tc.wait
+			childCommand = func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
+				cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestChildSmokeHelper$")
+				cmd.Env = append(os.Environ(), "TENANT_TEST_SMOKE="+tc.behave)
+				return cmd
+			}
+			u, _ := childUpdaterRig(t)
+			archive := archiveOf(t, runtime.GOOS == "windows", map[string][]byte{exeName(): []byte("stands in for a binary")})
+			if _, err := send(t, u, "2.0.0", archive, 1<<20); err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "nothing was changed") {
+				t.Errorf("%v\nwant %q", err, tc.want)
+			}
+			noStage(t, u, tc.name)
+		})
+	}
+}
+
 func TestChildUpdateSettles(t *testing.T) {
 	prevV := version.Version
 	t.Cleanup(func() { version.Version = prevV })

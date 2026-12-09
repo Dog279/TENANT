@@ -40,6 +40,14 @@ Releases page.
   its confirmation stands for the flag. `--rollback` and a plain `tenant update --force` are
   unchanged. This breaks a script that goes back with `--version` alone: add `--force`
   (TEN-616).
+- **Update: a new binary that fails its first run says why.** Before a new version is put in
+  place it is run once (`tenant version`) and given 20 seconds to answer, by `tenant update`
+  and by a fleet machine. A run that was stopped at that limit was reported as "exit status
+  1" on Windows, which reads like a binary that cannot run. The refusal now says which it
+  was: "it did not answer within 20s and was stopped", or the exit status with the first line
+  the binary wrote. The limit is unchanged, and so is the outcome: nothing is changed, and
+  the update can be asked for again. On a Windows machine whose virus scanner reads a new
+  binary before it first runs, a busy moment can use up the limit (TEN-641).
 - **Token counts: a turn on vLLM, Ollama or another OpenAI-compatible server is no longer
   recorded with zero tokens.** Tenant streams its model calls, and such a server sends a
   stream's token counts only when the request asks for them (`stream_options`). Tenant did

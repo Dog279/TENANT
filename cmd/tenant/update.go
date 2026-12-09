@@ -336,6 +336,9 @@ func runUpdate(ctx context.Context, u *updateEnv, o updateOpts) (err error) {
 	defer cancel()
 	smokeOut, err := procprotect.CombinedOutput(updateSmoke(smoke, staged))
 	if err != nil || !strings.Contains(string(smokeOut), newV) {
+		if err != nil {
+			err = firstRunFailure(smoke, 20*time.Second, err)
+		}
 		return fmt.Errorf("the new binary failed its smoke test (%s version: %v): %s", member, err, strings.TrimSpace(string(smokeOut)))
 	}
 	// 5b. The same run is the new binary's process protection on this system
