@@ -29,6 +29,15 @@ Releases page.
   such a read is refused in the instant the update rewrites the marker, which it does at each
   step. Serve now reads the marker again for up to two seconds, and takes one that still
   cannot be read for an update under way (TEN-620).
+- **Token counts: a turn on vLLM, Ollama or another OpenAI-compatible server is no longer
+  recorded with zero tokens.** Tenant streams its model calls, and such a server sends a
+  stream's token counts only when the request asks for them (`stream_options`). Tenant did
+  not ask, so the run record (`runs.db`) and the usage ledger (`usage.db`) held zero tokens
+  for every such turn, and so did everything that reads them. It asks now. Tried against
+  vLLM 0.30 and Ollama 0.40: no counts in a stream without the field, the counts with it.
+  A server that refuses a request because of the field is asked once more without it and is
+  not sent it again: its turns are answered, without counts, and the log says so once. The
+  Anthropic and Claude Code backends always counted, and are unchanged (TEN-626).
 - **Container sandbox (Linux): a command can write the folder it is given on a Docker Engine
   installed on the machine itself.** Tenant's containers run as the image's own user, uid 65532.
   Docker Desktop shares a folder so that whoever the container runs as can write it. A Docker
