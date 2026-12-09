@@ -49,10 +49,21 @@ func childrenOf(t *testing.T, parent uint32) (pids []uint32) {
 
 // loadedModules lists the libraries loaded in the process, lower case. A
 // process whose access list is the restricted one refuses to be asked.
+//
+// While the process is loading or dropping a library Windows answers
+// ERROR_BAD_LENGTH, and its documentation says to ask again until it does
+// not. serve has only just come up when the test asks, so that happens.
 func loadedModules(pid uint32) ([]string, error) {
-	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPMODULE|windows.TH32CS_SNAPMODULE32, pid)
-	if err != nil {
-		return nil, err
+	var snap windows.Handle
+	for asked := time.Now(); ; time.Sleep(20 * time.Millisecond) {
+		var err error
+		snap, err = windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPMODULE|windows.TH32CS_SNAPMODULE32, pid)
+		if err == nil {
+			break
+		}
+		if err != windows.ERROR_BAD_LENGTH || time.Since(asked) > 10*time.Second {
+			return nil, err
+		}
 	}
 	defer windows.CloseHandle(snap)
 	var out []string
