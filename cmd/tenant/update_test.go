@@ -219,6 +219,17 @@ func noSigning(t *testing.T) {
 
 // The flow against a fake release and hub: what each outcome leaves on
 // disk, prints, and asks of the service.
+// slowFirstRun makes the fake binary take d to answer, and sets when the
+// update says it is waiting for a first run and when it gives up on one,
+// until the test ends.
+func slowFirstRun(t *testing.T, d string, slow, limit time.Duration) {
+	t.Helper()
+	t.Setenv("TENANT_FAKE_SLOW", d)
+	prevSlow, prevLimit := updateSmokeSlow, updateSmokeLimit
+	updateSmokeSlow, updateSmokeLimit = slow, limit
+	t.Cleanup(func() { updateSmokeSlow, updateSmokeLimit = prevSlow, prevLimit })
+}
+
 func TestUpdateFlow(t *testing.T) {
 	noSigning(t)
 	bin := buildFakeBin(t)
@@ -259,6 +270,15 @@ func TestUpdateFlow(t *testing.T) {
 			prep: func(_ *testing.T, f *fakeRelease) { f.badSums = true }, code: 1, errText: "sha256 mismatch"},
 		{name: "smoke failure", running: "1.0.0", hub: "9.9.9", opts: updateOpts{yes: true},
 			prep: func(t *testing.T, _ *fakeRelease) { t.Setenv("TENANT_FAKE_FAIL", "1") }, code: 1, errText: "smoke test"},
+		// The new binary's first run may take long (TEN-641): the update says
+		// that it is waiting and goes on. One that never answers is stopped,
+		// and the error says that it was, not "exit status 1".
+		{name: "a first run that takes long is waited for", running: "1.0.0", hub: "9.9.9", opts: updateOpts{yes: true},
+			prep: func(t *testing.T, _ *fakeRelease) { slowFirstRun(t, "1500ms", 100*time.Millisecond, time.Minute) },
+			out:  "the new binary has not answered in 100ms, on its first run here: waiting for it, for up to 1m0s in all", swapped: true, prev: true, backup: true, restarts: []bool{false}},
+		{name: "a first run that never answers is stopped", running: "1.0.0", hub: "9.9.9", opts: updateOpts{yes: true},
+			prep: func(t *testing.T, _ *fakeRelease) { slowFirstRun(t, "1m", 100*time.Millisecond, time.Second) },
+			code: 1, errText: "version: it did not answer within 1s and was stopped"},
 		{name: "health mismatch rolls back", running: "1.0.0", hub: "1.0.0", opts: updateOpts{yes: true},
 			code: 1, errText: "rolled the binary back; if the new version migrated data, restore with: tenant service stop && tenant backup restore",
 			backup: true, restarts: []bool{false, true}},

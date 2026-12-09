@@ -40,14 +40,18 @@ Releases page.
   its confirmation stands for the flag. `--rollback` and a plain `tenant update --force` are
   unchanged. This breaks a script that goes back with `--version` alone: add `--force`
   (TEN-616).
-- **Update: a new binary that fails its first run says why.** Before a new version is put in
-  place it is run once (`tenant version`) and given 20 seconds to answer, by `tenant update`
-  and by a fleet machine. A run that was stopped at that limit was reported as "exit status
-  1" on Windows, which reads like a binary that cannot run. The refusal now says which it
-  was: "it did not answer within 20s and was stopped", or the exit status with the first line
-  the binary wrote. The limit is unchanged, and so is the outcome: nothing is changed, and
-  the update can be asked for again. On a Windows machine whose virus scanner reads a new
-  binary before it first runs, a busy moment can use up the limit (TEN-641).
+- **Update: a new binary that is slow to start the first time no longer fails the update.**
+  Before a new version is put in place it is run once (`tenant version`). It had 20 seconds,
+  and a run that took longer was stopped and the update refused, on Windows as "the new
+  binary does not run on this machine: exit status 1". Where a virus scanner reads every
+  program it has not seen before it lets it start, a first run can take longer than that, and
+  every update brings such a program. The first run now has 90 seconds, and is not stopped
+  at 20. `tenant update` says when it has waited 20 seconds, and goes on when the binary
+  answers. A fleet machine still answers its master after 20 seconds, goes on with the
+  update, and waits for the first run before the trial run; a first run that fails after
+  that is the update rolled back, with the reason. A first run that fails now also says
+  how: "it did not answer within 1m30s and was stopped", or the exit status with the first
+  line the binary wrote (TEN-641).
 - **Token counts: a turn on vLLM, Ollama or another OpenAI-compatible server is no longer
   recorded with zero tokens.** Tenant streams its model calls, and such a server sends a
   stream's token counts only when the request asks for them (`stream_options`). Tenant did

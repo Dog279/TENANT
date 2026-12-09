@@ -210,6 +210,12 @@ func TestChildUpdateRefusals(t *testing.T) {
 		return
 	}
 	helperCommands(t)
+	// These two are about what a first run says, not how long it takes, so
+	// the answer waits for all of it: a scanner can hold a build it has not
+	// seen past childSmokeWait, and the update then goes on (TEN-641).
+	prevWait := childSmokeWait
+	childSmokeWait = childSmokeLimit
+	t.Cleanup(func() { childSmokeWait = prevWait })
 	build := e2eBuild(t, filepath.Join(realTemp(t), "b"), "3.0.0", "")
 	raw, err := os.ReadFile(build)
 	if err != nil {
@@ -248,16 +254,16 @@ func TestChildUpdateRefusals(t *testing.T) {
 	})
 }
 
-// What the next process does with an update the last one left: only the new
-// version on its first run confirms one, by its first hello, before the
-// deadline; anything else interrupted is recorded as rolled back, and the
-// installed binary is the old one.
-// TestChildSmokeHelper is not a test: it stands in for a new binary whose
-// first run goes wrong, in the way TENANT_TEST_SMOKE says.
+// TestChildSmokeHelper is not a test: it stands in for a new binary on its
+// first run, which goes the way TENANT_TEST_SMOKE says.
 func TestChildSmokeHelper(t *testing.T) {
 	switch os.Getenv("TENANT_TEST_SMOKE") {
-	case "slow":
+	case "never":
 		time.Sleep(time.Minute)
+		os.Exit(0)
+	case "late": // as when a scanner reads a new program before it lets it start
+		time.Sleep(1500 * time.Millisecond)
+		fmt.Println("tenant 2.0.0")
 		os.Exit(0)
 	case "broken":
 		fmt.Fprintln(os.Stderr, "a library this build needs is not here\nand a second line")
@@ -265,43 +271,92 @@ func TestChildSmokeHelper(t *testing.T) {
 	}
 }
 
-// A new binary whose first run fails: the refusal says whether the run was
-// stopped at its time limit or ended by itself, and then what it wrote.
-// "exit status 1" alone, all that a stopped process leaves on Windows, reads
-// like a binary that cannot run, and a scanner that reads a new binary
-// before it starts can take the whole limit.
-func TestChildUpdateSaysWhyTheNewBinaryDidNotRun(t *testing.T) {
+// A new binary's first run, `version`, when it does not go well at once
+// (TEN-641). A run that ends by itself with an error refuses the update, and
+// the refusal has what the binary wrote. A run that is still going when the
+// master is owed its answer is not stopped: a scanner that reads a new
+// program before it lets it start can take that long, and a stopped run
+// made a good update a refused one, as "exit status 1", which is all that a
+// stopped process leaves on Windows. The update goes on, and what the run
+// says in the end decides it, before the trial.
+func TestChildUpdateAndASlowFirstRun(t *testing.T) {
 	if testing.Short() {
 		t.Skip("starts helper processes")
 	}
-	prevCmd, prevWait := childCommand, childSmokeWait
-	t.Cleanup(func() { childCommand, childSmokeWait = prevCmd, prevWait })
-	here := "does not run on this machine (" + runtime.GOOS + "/" + runtime.GOARCH + "): "
-	for _, tc := range []struct {
-		name, behave string
-		wait         time.Duration
-		want         string
-	}{
-		{"it takes longer than it is given", "slow", 300 * time.Millisecond, here + "it did not answer within 300ms and was stopped"},
-		{"it ends by itself", "broken", 20 * time.Second, here + `exit status 3: "a library this build needs is not here"`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			childSmokeWait = tc.wait
-			childCommand = func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
-				cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestChildSmokeHelper$")
-				cmd.Env = append(os.Environ(), "TENANT_TEST_SMOKE="+tc.behave)
-				return cmd
-			}
-			u, _ := childUpdaterRig(t)
-			archive := archiveOf(t, runtime.GOOS == "windows", map[string][]byte{exeName(): []byte("stands in for a binary")})
-			if _, err := send(t, u, "2.0.0", archive, 1<<20); err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "nothing was changed") {
-				t.Errorf("%v\nwant %q", err, tc.want)
-			}
-			noStage(t, u, tc.name)
-		})
+	noSigning(t) // not about the macOS signing step (see noSigning)
+	prevCmd, prevWait, prevLimit := childCommand, childSmokeWait, childSmokeLimit
+	t.Cleanup(func() { childCommand, childSmokeWait, childSmokeLimit = prevCmd, prevWait, prevLimit })
+	here := "the new binary does not run on this machine (" + runtime.GOOS + "/" + runtime.GOARCH + "): "
+	rig := func(t *testing.T, behave string, wait, limit time.Duration) (*childUpdater, string, []byte) {
+		t.Helper()
+		childSmokeWait, childSmokeLimit = wait, limit
+		childCommand = func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
+			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestChildSmokeHelper$")
+			cmd.Env = append(os.Environ(), "TENANT_TEST_SMOKE="+behave)
+			return cmd
+		}
+		u, dir := childUpdaterRig(t)
+		return u, dir, archiveOf(t, runtime.GOOS == "windows", map[string][]byte{exeName(): []byte("stands in for a binary")})
 	}
+	// staged is the update as it is handed on, its first run still going.
+	staged := func(t *testing.T, u *childUpdater, ver string, archive []byte) childStaged {
+		t.Helper()
+		ack, err := send(t, u, ver, archive, 1<<20)
+		if err != nil || !ack.Applying {
+			t.Fatalf("%+v, %v; want the update taken while the first run goes on", ack, err)
+		}
+		s := <-u.ready
+		if s.first == nil {
+			t.Fatal("the first run had ended when the master was answered: this is about one that has not")
+		}
+		return s
+	}
+	rolledBackFor := func(t *testing.T, u *childUpdater, dir string, s childStaged, want string) {
+		t.Helper()
+		if childApply(context.Background(), dir, u.exe, s, quietLog) {
+			t.Fatal("the update was applied")
+		}
+		st, ok, err := fleet.ReadChildUpdate(dir)
+		if err != nil || !ok || st.State != fleet.UpdateRolledBack || !strings.Contains(st.Reason, want) {
+			t.Errorf("recorded %+v (%v, %v)\nwant rolled back, for %q", st, ok, err, want)
+		}
+		if _, err := os.Stat(childStageDir(u.exe)); err == nil {
+			t.Error("the binary that did not prove itself was left beside the installed one")
+		}
+	}
+
+	t.Run("it ends by itself with an error: refused, with what it wrote", func(t *testing.T) {
+		u, _, archive := rig(t, "broken", 20*time.Second, 90*time.Second)
+		want := here + `exit status 3: "a library this build needs is not here"`
+		if _, err := send(t, u, "2.0.0", archive, 1<<20); err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "nothing was changed") {
+			t.Errorf("%v\nwant %q", err, want)
+		}
+		noStage(t, u, "a broken binary")
+	})
+	t.Run("it answers after the master had to be answered: the update goes on", func(t *testing.T) {
+		u, _, archive := rig(t, "late", 100*time.Millisecond, time.Minute)
+		s := staged(t, u, "2.0.0", archive)
+		if err := s.firstRan(context.Background(), quietLog); err != nil {
+			t.Errorf("the first run: %v", err)
+		}
+		if s.first.took < time.Second {
+			t.Errorf("the first run took %s, and the helper answers after 1.5s", s.first.took)
+		}
+	})
+	t.Run("it never answers: rolled back before the trial, and the reason names the limit", func(t *testing.T) {
+		u, dir, archive := rig(t, "never", 100*time.Millisecond, time.Second)
+		rolledBackFor(t, u, dir, staged(t, u, "2.0.0", archive), here+"it did not answer within 1s and was stopped")
+	})
+	t.Run("it answers late and is another version: rolled back before the trial", func(t *testing.T) {
+		u, dir, archive := rig(t, "late", 100*time.Millisecond, time.Minute)
+		rolledBackFor(t, u, dir, staged(t, u, "2.0.1", archive), `the new binary says it is "tenant 2.0.0", not version 2.0.1`)
+	})
 }
 
+// What the next process does with an update the last one left: only the new
+// version on its first run confirms one, by its first hello, before the
+// deadline; anything else interrupted is recorded as rolled back, and the
+// installed binary is the old one.
 func TestChildUpdateSettles(t *testing.T) {
 	prevV := version.Version
 	t.Cleanup(func() { version.Version = prevV })

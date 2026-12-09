@@ -268,7 +268,9 @@ touching it.
 It downloads the
 release archive for this OS and architecture, verifies its SHA-256 (and the release's project
 signature, below), on macOS signs the new binary with the hardened runtime, runs the new binary's
-`version --protection` before touching anything, asks, then:
+`version --protection` before touching anything (it has 90 seconds to answer, and the update
+says so when it has waited 20: a virus scanner that reads a new program before it lets it
+start can take that long, TEN-641), asks, then:
 
 (A binary built with the project key, TEN-542, first checks the release's `checksums.txt.sig`
 against that key with nothing installed, and refuses a release whose signature is missing,

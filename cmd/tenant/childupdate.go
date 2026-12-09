@@ -20,12 +20,19 @@ package main
 //     installed one (same filesystem, for the swap), and runs it with
 //     `version`: it must run here and say the version it was sent as. Only
 //     then does the master hear "applying". Any failure up to here deletes
-//     what arrived and changes nothing.
+//     what arrived and changes nothing. One case goes on unproven: a first
+//     run that has not ended after childSmokeWait, which is as long as the
+//     master's wait for a piece's answer allows. Where a virus scanner reads
+//     every program it has not seen before it lets it start, a first run can
+//     take longer, and every update is such a program (TEN-641). That run is
+//     not stopped: the master hears "applying", and step 2 waits for it.
 //  2. The trial. The running child lets the calls it is running finish
 //     (childDrain; its master sends it no new one from "applying" on, and
 //     keeps them back until this machine says how the update went:
 //     fleet.Manager, TEN-552). Then it drops its link, ends its background
-//     commands and its browser, gives up its audit log, and starts the new
+//     commands and its browser, gives up its audit log, waits for a first
+//     run that had not ended (it has childSmokeLimit from its start; one
+//     that fails is the update rolled back), and starts the new
 //     binary from where it was unpacked, as `child run --trial`, reading its
 //     standard input: the trial ends when the old child closes it or dies.
 //     The old child waits, up to childUpdateHealth, for the trial to say hello
@@ -93,9 +100,17 @@ var (
 	// With childUpdateHealth it has to fit inside fleet.UpdateHold, the time
 	// the master keeps new calls back for. Tests shorten it.
 	childUpdateDrain = 2 * time.Minute
-	// childSmokeWait is how long a new binary has to answer `version`, its
-	// first run on this machine. Tests shorten it.
+	// childSmokeWait is how long the answer to an archive's last piece waits
+	// for the new binary's first run on this machine, `version`. The master
+	// gives a piece's answer 30 seconds (fleetPieceWait), an older master
+	// too, so this stays well inside that. Tests shorten it.
 	childSmokeWait = 20 * time.Second
+	// childSmokeLimit is all the time that first run has. A run that goes on
+	// past childSmokeWait is not stopped (TEN-641): the update goes on, and
+	// waits for the run before the trial (childApply). The wait runs beside
+	// the one for the calls that are running, so it adds nothing to the time
+	// fleet.UpdateHold allows for. Tests shorten it.
+	childSmokeLimit = 90 * time.Second
 	// childCommand starts this binary, or the one an update unpacked, again:
 	// the smoke test, the trial, the restart. With no console window: a child
 	// runs as a service with no console, and Windows would open one for a
@@ -125,9 +140,63 @@ func removeStage(exe string) {
 }
 
 // childStaged is an update whose archive arrived whole and checked, and whose
-// binary is unpacked and ran.
+// binary is unpacked and ran, or (first) is still on its first run.
 type childStaged struct {
 	to, sha, binary string
+	// first is the binary's first run when it had not ended by the time the
+	// master had to be answered; nil when it had, and well.
+	first *childFirstRun
+}
+
+// childFirstRun is a new binary's first run on this machine, `version`: it
+// must run here, and say it is the version it was sent as.
+type childFirstRun struct {
+	done chan error // how it ended, once
+	took time.Duration
+	stop context.CancelFunc
+}
+
+// startFirstRun runs bin with `version`, for up to childSmokeLimit. The run
+// is not tied to the call that brought the archive's last piece: that call
+// is answered while the run may still be going.
+func startFirstRun(bin, want string) *childFirstRun {
+	limit, began := childSmokeLimit, time.Now()
+	ctx, stop := context.WithTimeout(context.Background(), limit)
+	r := &childFirstRun{done: make(chan error, 1), stop: stop}
+	cmd := childCommand(ctx, bin, "version")
+	go func() {
+		defer stop()
+		out, err := procprotect.Output(cmd)
+		r.took = time.Since(began)
+		switch f := strings.Fields(string(out)); {
+		case err != nil:
+			r.done <- fmt.Errorf("the new binary does not run on this machine (%s/%s): %v", runtime.GOOS, runtime.GOARCH, firstRunFailure(ctx, limit, err))
+		case len(f) < 2 || f[1] != want:
+			said, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
+			r.done <- fmt.Errorf("the new binary says it is %s, not version %s", fleetQuote(said), want)
+		default:
+			r.done <- nil
+		}
+	}()
+	return r
+}
+
+// firstRan waits for a first run that had not ended when the master was
+// answered, and says how it ended. With none to wait for it is nil at once.
+func (s childStaged) firstRan(ctx context.Context, log *slog.Logger) error {
+	if s.first == nil {
+		return nil
+	}
+	select {
+	case err := <-s.first.done:
+		if err == nil {
+			log.Info("fleet child: the new binary answered on its first run", "after", s.first.took.Round(100*time.Millisecond).String())
+		}
+		return err
+	case <-ctx.Done():
+		s.first.stop()
+		return errors.New("the child was stopped before the new version had first run")
+	}
 }
 
 // childUpdater takes the pieces of an update (fleet.ClientConfig.Update).
@@ -364,12 +433,12 @@ func (u *childUpdater) write(ctx context.Context, p fleet.Update, dir, part stri
 		u.log.Warn("fleet child: an update arrived damaged and was deleted", "want", p.SHA256, "got", got)
 		return fleet.UpdateAck{}, errors.New("the archive that arrived does not hash to the SHA-256 it was sent with: it was deleted and nothing was changed")
 	}
-	bin, err := u.stage(ctx, part, p.Version)
+	bin, first, err := u.stage(ctx, part, p.Version)
 	if err != nil {
 		removeStage(u.exe)
 		return fleet.UpdateAck{}, fmt.Errorf("%w; nothing was changed", err)
 	}
-	s := childStaged{to: p.Version, sha: p.SHA256, binary: bin}
+	s := childStaged{to: p.Version, sha: p.SHA256, binary: bin, first: first}
 	u.applying = &s
 	select {
 	case u.ready <- s:
@@ -380,52 +449,60 @@ func (u *childUpdater) write(ctx context.Context, p fleet.Update, dir, part stri
 }
 
 // stage unpacks this OS's binary from the archive beside the installed one
-// and runs it once: it must run here, and say it is version want.
-func (u *childUpdater) stage(ctx context.Context, archive, want string) (string, error) {
+// and runs it once: it must run here, and say it is version want. A first
+// run that has not ended after childSmokeWait is returned still going, for
+// childApply to wait for: the master is owed its answer by then.
+func (u *childUpdater) stage(ctx context.Context, archive, want string) (string, *childFirstRun, error) {
 	ext, err := archiveKind(archive)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	named := archive + ext // ExtractBinary goes by the name
 	if err := os.Rename(archive, named); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	defer os.Remove(named)
 	stage := childStageDir(u.exe)
 	if err := os.RemoveAll(stage); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if err := os.MkdirAll(stage, 0o700); err != nil {
-		return "", fmt.Errorf("the folder of this machine's tenant binary cannot be written to: %w", err)
+		return "", nil, fmt.Errorf("the folder of this machine's tenant binary cannot be written to: %w", err)
 	}
 	bin := filepath.Join(stage, exeName())
 	if err := selfupdate.ExtractBinary(named, bin, exeName()); err != nil {
-		return "", fmt.Errorf("the archive is not a Tenant for this machine (%s/%s): %w", runtime.GOOS, runtime.GOARCH, err)
+		return "", nil, fmt.Errorf("the archive is not a Tenant for this machine (%s/%s): %w", runtime.GOOS, runtime.GOARCH, err)
 	}
 	// macOS: as `tenant update` does (codesign.go), before it first runs.
 	if signsBinaries {
 		if err := signHardened(ctx, bin); err != nil {
-			return "", fmt.Errorf("the new binary could not be signed with the hardened runtime: %w", err)
+			return "", nil, fmt.Errorf("the new binary could not be signed with the hardened runtime: %w", err)
 		}
 	}
-	smoke, cancel := context.WithTimeout(ctx, childSmokeWait)
-	defer cancel()
-	out, err := procprotect.Output(childCommand(smoke, bin, "version"))
-	if err != nil {
-		return "", fmt.Errorf("the new binary does not run on this machine (%s/%s): %v", runtime.GOOS, runtime.GOARCH, firstRunFailure(smoke, childSmokeWait, err))
+	first := startFirstRun(bin, want)
+	wait := time.NewTimer(childSmokeWait)
+	defer wait.Stop()
+	select {
+	case err := <-first.done:
+		if err != nil {
+			return "", nil, err
+		}
+		return bin, nil, nil
+	case <-wait.C:
+		u.log.Info("fleet child: the new binary has not answered yet on its first run; the update goes on, and waits for it before the trial",
+			"after", childSmokeWait.String(), "limit", childSmokeLimit.String())
+		return bin, first, nil
+	case <-ctx.Done():
+		first.stop()
+		<-first.done
+		return "", nil, ctx.Err()
 	}
-	if f := strings.Fields(string(out)); len(f) < 2 || f[1] != want {
-		said, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
-		return "", fmt.Errorf("the new binary says it is %s, not version %s", fleetQuote(said), want)
-	}
-	return bin, nil
 }
 
 // firstRunFailure says why the first run of a new binary failed. A run that
 // is stopped at its time limit leaves "exit status 1" on Windows, which
-// reads like a binary that cannot run; and a first start can take that long
-// where a virus scanner reads every binary it has not seen. So the limit is
-// named, and for a binary that ended by itself, the first line it wrote.
+// reads like a binary that cannot run. So the limit is named, and for a
+// binary that ended by itself, the first line it wrote.
 func firstRunFailure(ctx context.Context, wait time.Duration, err error) error {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return fmt.Errorf("it did not answer within %s and was stopped", wait)
@@ -510,6 +587,12 @@ func childApply(ctx context.Context, dir, exe string, s childStaged, log *slog.L
 		removeStage(exe)
 		rolledBack(dir, st, reason, log)
 		return false
+	}
+	// A first run that had not ended when the master had to be answered
+	// (stage): it is what says this binary runs here and is the version
+	// asked for, so the trial waits for it.
+	if err := s.firstRan(ctx, log); err != nil {
+		return fail(err.Error())
 	}
 	trial, err := startChildProc(s.binary, dir, "--trial")
 	if err != nil {

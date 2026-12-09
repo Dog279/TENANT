@@ -52,6 +52,13 @@ var (
 	updateSmoke = func(ctx context.Context, staged string) *exec.Cmd {
 		return exec.CommandContext(ctx, staged, "version", "--protection")
 	}
+	// updateSmokeLimit is all the time that first run has, and
+	// updateSmokeSlow how long it goes on before the update says that it is
+	// waiting for it. Where a virus scanner reads every program it has not
+	// seen before it lets it start, a first run can take longer than the 20
+	// seconds it once had, and every update is such a program (TEN-641).
+	// Tests shorten both.
+	updateSmokeSlow, updateSmokeLimit = 20 * time.Second, 90 * time.Second
 )
 
 // exitError is a command result with an exit status of its own: `tenant
@@ -332,12 +339,34 @@ func runUpdate(ctx context.Context, u *updateEnv, o updateOpts) (err error) {
 			return fmt.Errorf("not updated; %s keeps running: the new binary could not be signed with the hardened runtime: %w", version.Version, err)
 		}
 	}
-	smoke, cancel := context.WithTimeout(ctx, 20*time.Second)
+	smokeLimit := updateSmokeLimit
+	smoke, cancel := context.WithTimeout(ctx, smokeLimit)
 	defer cancel()
-	smokeOut, err := procprotect.CombinedOutput(updateSmoke(smoke, staged))
+	type firstRun struct {
+		out []byte
+		err error
+	}
+	began, ran, smokeCmd := time.Now(), make(chan firstRun, 1), updateSmoke(smoke, staged)
+	go func() {
+		out, err := procprotect.CombinedOutput(smokeCmd)
+		ran <- firstRun{out, err}
+	}()
+	var first firstRun
+	slow := time.NewTimer(updateSmokeSlow)
+	defer slow.Stop()
+	select {
+	case first = <-ran:
+	case <-slow.C:
+		fmt.Fprintf(u.out, "the new binary has not answered in %s, on its first run here: waiting for it, for up to %s in all (a virus scanner that reads a new program before it starts can take this long)\n",
+			updateSmokeSlow, smokeLimit)
+		if first = <-ran; first.err == nil {
+			fmt.Fprintf(u.out, "waited %s for the new binary's first run\n", time.Since(began).Round(100*time.Millisecond))
+		}
+	}
+	smokeOut, err := first.out, first.err
 	if err != nil || !strings.Contains(string(smokeOut), newV) {
 		if err != nil {
-			err = firstRunFailure(smoke, 20*time.Second, err)
+			err = firstRunFailure(smoke, smokeLimit, err)
 		}
 		return fmt.Errorf("the new binary failed its smoke test (%s version: %v): %s", member, err, strings.TrimSpace(string(smokeOut)))
 	}
