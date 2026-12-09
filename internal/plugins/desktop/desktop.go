@@ -449,7 +449,7 @@ func CheckChord(chord string) (string, error) {
 	}
 	name := chordName(mods, key)
 	if never(runtime.GOOS, mods, key) {
-		return name, fmt.Errorf("%w: %s ends or locks the session", ErrBlocked, name)
+		return name, fmt.Errorf("%w: %s %s", ErrBlocked, name, whyNever(runtime.GOOS, name))
 	}
 	return name, nil
 }

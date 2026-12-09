@@ -202,7 +202,8 @@ func TestTheProgramTenantRunsInIsATerminal(t *testing.T) {
 	if macShell("com.example.unlisted", 1) || macShell("com.apple.Notes", 0) {
 		t.Error("an ordinary program is treated as a terminal")
 	}
-	for _, id := range []string{"com.apple.Terminal", "com.googlecode.iterm2", "com.jetbrains.goland", "com.microsoft.VSCode"} {
+	for _, id := range []string{"com.apple.Terminal", "com.googlecode.iterm2", "com.jetbrains.goland", "com.microsoft.VSCode",
+		"com.apple.ScriptEditor2", "com.apple.Automator", "com.apple.shortcuts"} {
 		if !macShell(id, 0) {
 			t.Errorf("%s is not treated as a terminal", id)
 		}

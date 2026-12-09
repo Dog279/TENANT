@@ -230,9 +230,15 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
     any surface: a click could answer it.
   - In a terminal, a script editor, a code editor, and the terminal Tenant
     runs in, keys and text are never sent, and the pointer does only a plain
-    left click and the scroll wheel. The list of such programs is a list: one
-    that is neither on it nor Tenant's own is worked like any other program,
-    after the operator's approval.
+    left click and the scroll wheel. The same holds for the Run dialog and
+    the management console (Task Scheduler) on Windows, where `win+r` is
+    never sent, and for Automator and Shortcuts on macOS. The list of such
+    programs is a list: one that is neither on it nor Tenant's own is worked
+    like any other program, after the operator's approval. **Places that run
+    what is typed and are not on it: the Start menu's search box, an
+    Explorer window's address bar, a browser's address bar and its developer
+    console. With the `computer` category allowed, nobody reads what is
+    typed there first.**
   - What the screen shows is untrusted: a page or a document can carry text
     written to steer the agent. The approval of each action is the control.
   - The approval's record holds what the card showed, the text to be typed

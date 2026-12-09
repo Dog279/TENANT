@@ -5,6 +5,16 @@ Releases page.
 
 ## Unreleased
 
+- **Computer use: more places that run what is typed are refused.** Keys and text are never
+  sent to a terminal or a code editor. On Windows the Run dialog and the management console
+  (Task Scheduler, Services, Group Policy) now count as one, and `win+r` is never sent. On
+  macOS Automator and Shortcuts count as one. The Run dialog is known by what is in it, so
+  it is refused in any display language and however it was opened, Task Manager's "Run new
+  task" included. The list is still a list: the Start menu's search box, an Explorer
+  window's address bar and a browser's address bar and developer console also run what is
+  typed, and are typed into like any other program, after your approval. With `computer` on
+  `allow` nobody reads that text first, and the security audit's `permissions.computer-allow`
+  finding now says so (TEN-622).
 - **Removed: the `crm` plugin.** It ran an external `crm-tool` program that Tenant never
   shipped, so on an install without that program it did nothing. Its seven `crm_*` tools, the
   flags `--crm-tool-path` and `--crm-allow-mutate` and the environment variable

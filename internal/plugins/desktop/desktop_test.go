@@ -331,6 +331,7 @@ func TestSomeChordsAreNeverSent(t *testing.T) {
 		{"darwin", "cmd+ctrl+q", true}, {"darwin", "cmd+shift+q", true}, {"darwin", "cmd+opt+esc", true},
 		{"darwin", "cmd+q", false}, {"darwin", "cmd+w", false}, {"darwin", "ctrl+alt+f2", false},
 		{"windows", "win+l", true}, {"windows", "ctrl+alt+del", true}, {"windows", "alt+f4", false},
+		{"windows", "win+r", true}, {"windows", "ctrl+r", false}, {"windows", "win+shift+r", false}, {"darwin", "cmd+r", false},
 		{"linux", "ctrl+alt+f2", true}, {"linux", "ctrl+alt+backspace", true}, {"linux", "ctrl+alt+f", false}, {"linux", "ctrl+f2", false},
 	} {
 		m, k, err := ParseChord(c.chord)
@@ -340,6 +341,9 @@ func TestSomeChordsAreNeverSent(t *testing.T) {
 		if got := never(c.goos, m, k); got != c.want {
 			t.Errorf("never(%s, %s) = %v, want %v", c.goos, c.chord, got, c.want)
 		}
+	}
+	if why := whyNever("windows", "super+r"); !strings.Contains(why, "Run dialog") || strings.Contains(whyNever("windows", "super+l"), "Run dialog") {
+		t.Errorf("the reasons given for win+r and win+l: %q, %q", why, whyNever("windows", "super+l"))
 	}
 	// Through a Desk, on whatever this test runs on.
 	chords := neverSent[runtime.GOOS]

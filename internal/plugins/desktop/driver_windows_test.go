@@ -10,8 +10,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 	"unsafe"
@@ -282,10 +284,114 @@ func TestTheProgramTenantRunsInIsATerminal(t *testing.T) {
 	for _, c := range [][2]string{
 		{`C:\Program Files\PowerShell\7\pwsh.exe`, ""}, {`C:\Users\x\AppData\Local\Programs\Microsoft VS Code\Code.exe`, ""},
 		{`C:\anything.exe`, "ConsoleWindowClass"}, {`C:\anything.exe`, "CASCADIA_HOSTING_WINDOW_CLASS"},
+		{`C:\Windows\System32\mmc.exe`, "MMCMainFrame"}, // Task Scheduler and the other management consoles
 	} {
 		if !winShell(c[0], c[1], 0) {
 			t.Errorf("%s (%s) is not treated as a terminal", c[0], c[1])
 		}
+	}
+}
+
+// The Run dialog is a terminal: what is typed there runs as a command. The
+// driver knows it by the text box inside it, whose number is the same in
+// every language, so this builds a dialog with that box and ones that only
+// look like it. Nothing is shown on the screen.
+func TestTheRunDialogIsATerminal(t *testing.T) {
+	runtime.LockOSThread() // a window belongs to the thread that made it
+	defer runtime.UnlockOSThread()
+	create, destroy := user32.NewProc("CreateWindowExW"), user32.NewProc("DestroyWindow")
+	const wsPopup, wsChild = 0x80000000, 0x40000000
+	window := func(class string, style, parent, id uintptr) uintptr {
+		c, _ := windows.UTF16PtrFromString(class)
+		h, _, err := create.Call(0, uintptr(unsafe.Pointer(c)), 0, style, 0, 0, 200, 100, parent, id, 0, 0)
+		if h == 0 {
+			t.Fatalf("no %s window: %v", class, err)
+		}
+		return h
+	}
+	for _, c := range []struct {
+		name, top, box string
+		id             uintptr
+		want           bool
+	}{
+		{"the Run dialog", "#32770", "ComboBox", winRunBox, true},
+		{"a dialog whose box has another number", "#32770", "ComboBox", 1001, false},
+		{"a dialog with a plain field under that number", "#32770", "Edit", winRunBox, false},
+		{"a window that is not a dialog", "Static", "ComboBox", winRunBox, false},
+	} {
+		top := window(c.top, wsPopup, 0, 0)
+		defer destroy.Call(top) // takes the box inside it along
+		window(c.box, wsChild, top, c.id)
+		if got := winRunDialog(top, winClass(top)); got != c.want {
+			t.Errorf("%s: taken for the Run dialog: %v, want %v", c.name, got, c.want)
+		}
+		tg := winTarget(top, OnKeyboard)
+		if tg.Shell != c.want || errors.Is(tg.allows(keys), ErrTerminal) != c.want {
+			t.Errorf("%s: a terminal to the Desk: %v (typing: %v), want %v", c.name, tg.Shell, tg.allows(keys), c.want)
+		}
+		if c.want && tg.Name != "the Run dialog" {
+			t.Errorf("%s is named %q on the card", c.name, tg.Name)
+		}
+	}
+}
+
+// TestLiveRunDialog opens the real Run dialog, checks that the driver takes
+// it for a terminal, and closes it. Nothing is typed into it. The dialog is
+// the shell's own (shell32's RunFileDlg, the one Win+R, the Start button's
+// menu and Task Manager open), started from this process.
+func TestLiveRunDialog(t *testing.T) {
+	if os.Getenv("TENANT_LIVE_DESKTOP") != "1" {
+		t.Skip("set TENANT_LIVE_DESKTOP=1 to open the Run dialog for a moment and close it")
+	}
+	find := func() uintptr {
+		class, _ := windows.UTF16PtrFromString("#32770")
+		for h := uintptr(0); ; {
+			if h, _, _ = pFindWindowExW.Call(0, h, uintptr(unsafe.Pointer(class)), 0); h == 0 {
+				return 0
+			}
+			if winRunDialog(h, "#32770") {
+				return h
+			}
+		}
+	}
+	if find() != 0 {
+		t.Skip("a Run dialog is open already: close it and run this again")
+	}
+	shell, err := windows.LoadLibrary("shell32.dll")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runFileDlg, err := windows.GetProcAddressByOrdinal(shell, 61)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := make(chan struct{})
+	go func() { // the call returns when the dialog closes
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		_, _, _ = syscall.SyscallN(runFileDlg, 0, 0, 0, 0, 0, 0)
+		close(closed)
+	}()
+	var h uintptr
+	for range 100 {
+		if h = find(); h != 0 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if h == 0 {
+		t.Fatal("the Run dialog did not open, or the driver does not know it")
+	}
+	tg := winTarget(h, OnKeyboard)
+	t.Logf("the Run dialog: %s; window class %s, text box %d", tg, winClass(h), winRunBox)
+	if !tg.Shell || !errors.Is(tg.allows(keys), ErrTerminal) {
+		t.Errorf("the Run dialog is not a terminal to the Desk: %+v, typing: %v", tg, tg.allows(keys))
+	}
+	_, _, _ = user32.NewProc("PostMessageW").Call(h, 0x0010 /* WM_CLOSE */, 0, 0)
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Error("the Run dialog did not close when asked: close it by hand")
 	}
 }
 

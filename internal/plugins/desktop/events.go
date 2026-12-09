@@ -43,16 +43,16 @@ var (
 			"A message over Discord or iMessage, a scheduled job, or a request made with the dashboard's API key led the model to call a screen tool. Nobody is behind those to answer for what a click would do.",
 			"Nothing to do if that was not meant. To work the screen, ask from the terminal app, or from the dashboard in a signed-in browser.")
 
-	// Guarded: an action was aimed at a terminal, a code editor or Tenant's
-	// own dashboard.
+	// Guarded: an action was aimed at a terminal, a code editor, another
+	// place that runs what is typed, or Tenant's own dashboard.
 	Guarded = Events.Provider.Event(2102, event.Warning, "Refusal", "{tool} refused: {reason}", "tool", "reason").
-		Doc("A screen action was refused, before anyone was asked, because of the program it was aimed at: a terminal, a script editor or a code editor (keys, text and anything that could paste), or Tenant's own dashboard (everything).",
+		Doc("A screen action was refused, before anyone was asked, because of the program it was aimed at: a terminal, a script editor, a code editor or another place on the list that runs what is typed, such as the Run dialog and Task Scheduler on Windows (keys, text and anything that could paste), or Tenant's own dashboard (everything).",
 			"What is typed into a terminal runs as a command, past the rules os_exec answers to; and the dashboard's buttons answer Tenant's own requests and change its permissions.",
 			"Nothing to do. To run a command, the agent uses os_exec. If the dashboard was in the way, keep it in a window of its own.")
 
 	// ChordRefused: a key chord on the never-sent list was asked for.
-	ChordRefused = Events.Provider.Event(2103, event.Warning, "Refusal", "the key combination {keys} was refused: it ends or locks the session", "keys").
-			Doc("The model asked for a key combination Tenant never sends: one that locks the screen, logs out, force quits or switches console.",
+	ChordRefused = Events.Provider.Event(2103, event.Warning, "Refusal", "the key combination {keys} was refused: Tenant never sends it", "keys").
+			Doc("The model asked for a key combination Tenant never sends: one that locks the screen, logs out, force quits or switches console, or on Windows opens the Run dialog.",
 			"The model chose it, by mistake or because something on the screen told it to.",
 			"Nothing to do. If it follows text the agent read on the screen, treat that page or document as hostile.")
 
