@@ -142,10 +142,15 @@ Releases page.
   for the service to follow as SYSTEM. The install now closes that folder the same way before
   the enrollment code is spent. It refuses, with exit 2 and the path to delete, a folder that is
   a link, or that another account made, or that holds something that is either. A child that an
-  earlier version installed closes the folder at its next start, after an update. Its log
-  says so if something in the folder was made by another account. Sealing the child's own
-  files now refuses a link too, where it used to set the access list on whatever the link
-  pointed to. Found by the standard-user check of the hardening scripts below, on the
+  earlier version installed closes the folder at its next start, after an update. **If it
+  cannot, it does not start** (TEN-621): the folder or something in it is a link, or was made
+  by another account, so the `child.json` there may be one that account put in. The child's
+  log and `tenant child status` name what to delete, and Windows starts the service again
+  within five minutes once it is gone. A fleet update to this version is rolled back on such
+  a machine, and the master shows the same reason. This breaks a machine with such a folder:
+  until now it wrote a warning to its own log and ran on. Sealing the child's own files now
+  refuses a link too, where it used to set the access list on whatever the link pointed to.
+  Found by the standard-user check of the hardening scripts below, on the
   security-test lab's Windows child.
 
 - **Hardening scripts: a fresh machine to a hardened Tenant host in three steps.**

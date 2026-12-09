@@ -220,6 +220,23 @@ func isSystemChild(dir string) bool {
 	return a == b
 }
 
+// unsafeFolderError is what the look at the folder above a --system child's
+// found (checkSystemParent): something its maker can change. what names it.
+type unsafeFolderError struct{ what string }
+
+func (e unsafeFolderError) Error() string { return e.what + ": delete it, then run this again" }
+
+// childFolderRefusal is why a child does not start on a folder that could
+// not be closed, and what to do about it.
+func childFolderRefusal(err error) string {
+	var unsafe unsafeFolderError
+	if errors.As(err, &unsafe) {
+		return "this machine's child does not start, because the folder that holds its files is not safe to use: " + unsafe.what +
+			". Delete it from an elevated terminal, then start the service again"
+	}
+	return "this machine's child does not start, because the folder that holds its files could not be closed to other accounts: " + err.Error()
+}
+
 // --- install ---
 
 type childInstallOpts struct {
@@ -725,9 +742,18 @@ func childRun(ctx context.Context, dir string, log *slog.Logger, o childRunOpts)
 		return fmt.Errorf("no child is enrolled in %s (tenant child install)", dir)
 	}
 	if isSystemChild(dir) {
-		// A child an earlier Tenant installed left this folder open to every account.
+		// The folder that holds the child's is closed at install. A child an
+		// earlier Tenant installed left it open to every account, and it is
+		// closed here, at the first start of a version that knows to. One that
+		// cannot be closed, because something in it is a link or another
+		// account's, may hold a child.json that account put there, and this
+		// process would follow it as the service account. So it does not start
+		// (TEN-621). An update's trial run is refused the same way: the update
+		// is then rolled back, and the master is told this line.
 		if err := sealSystemParent(dir); err != nil {
-			log.Warn("fleet child: the folder that holds the child's files is not closed to other accounts", "folder", filepath.Dir(dir), "err", err)
+			msg := childFolderRefusal(err)
+			log.Error("fleet child: "+msg, "folder", filepath.Dir(dir))
+			return exitError{2, msg}
 		}
 	}
 	exe, err := selfExe()
@@ -1072,6 +1098,12 @@ func childStatus(ctx context.Context, out io.Writer, dir string) error {
 			fmt.Fprintf(out, "service:  %s\n", where)
 		} else {
 			fmt.Fprintf(out, "service:  not installed (`tenant child run --dir %q` holds the link from a terminal)\n", dir)
+		}
+	}
+	if isSystemChild(dir) {
+		var unsafe unsafeFolderError
+		if err := checkSystemParent(dir); errors.As(err, &unsafe) {
+			fmt.Fprintf(out, "folder:   not safe to use, and the child does not start while it is: %s. Delete it, then start the service again\n", unsafe.what)
 		}
 	}
 	state, connected := childStateLine(dir, child)

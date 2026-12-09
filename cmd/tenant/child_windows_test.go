@@ -5,6 +5,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +14,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -247,6 +250,84 @@ func TestChildInstallRefusesALinkedParentWindows(t *testing.T) {
 	}
 	if len(rec.calls) != 0 {
 		t.Errorf("the service manager was asked: %v", rec.calls)
+	}
+}
+
+// A --system child whose folder cannot be closed does not start (TEN-621).
+// Something in the folder above its own that is a link, or another
+// account's, means the child.json there may be one that account put in, and
+// the service would follow it as SYSTEM. Before, that was a warning in the
+// child's own log and the child ran on. Here the folder is a link, which
+// needs no administrator to make, and the child reached through it is a
+// real, confirmed one that starts by its own path.
+func TestASystemChildDoesNotStartOnAFolderItCannotClose(t *testing.T) {
+	m := newFleetMaster(t)
+	dir, digits, _ := enrollChild(t, m, "box", childInstallOpts{})
+	mach := m.confirm("box", digits)
+	link := filepath.Join(realTemp(t), "tenant")
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, filepath.Dir(dir)).CombinedOutput(); err != nil {
+		t.Fatalf("mklink /J: %v %s", err, out)
+	}
+	sysDir := filepath.Join(link, filepath.Base(dir))
+	prev := childSystemDir
+	childSystemDir = func() string { return sysDir }
+	t.Cleanup(func() { childSystemDir = prev })
+
+	var logged bytes.Buffer
+	for _, o := range []childRunOpts{{}, {trial: true}} { // the service's own start, and an update's trial of a new version
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		err := childRun(ctx, sysDir, slog.New(slog.NewTextHandler(&logged, nil)), o)
+		cancel()
+		if exitCode(err) != 2 || !strings.Contains(err.Error(), "does not start") || !strings.Contains(err.Error(), " is a link") ||
+			!strings.Contains(err.Error(), "start the service again") {
+			t.Fatalf("child run (%+v) on a folder that is a link: %v", o, err)
+		}
+	}
+	if !strings.Contains(logged.String(), "level=ERROR") || !strings.Contains(logged.String(), " is a link") {
+		t.Errorf("the child's log does not have the refusal as an error:\n%s", logged.String())
+	}
+	if _, err := fleet.ReadChildStatus(dir); err == nil {
+		t.Error("the refused child recorded a link state: it got as far as its master")
+	}
+	if _, protected := sids(t, filepath.Dir(dir)); protected {
+		t.Error("the refusal closed the folder the link points to")
+	}
+	// `tenant child status` says why, and looks only.
+	said, err := status(sysDir)
+	if exitCode(err) != 3 || !strings.Contains(said, "folder:   not safe to use") || !strings.Contains(said, " is a link") {
+		t.Errorf("status on the linked folder: %v\n%s", err, said)
+	}
+
+	// The same child by its own path is not the machine's own: nothing is
+	// looked at, and it starts.
+	childSystemDir = prev
+	if said, _ := status(dir); strings.Contains(said, "folder:") {
+		t.Errorf("status of a child that is not the machine's own names a folder:\n%s", said)
+	}
+	startChild(t, dir)
+	m.awaitOnline(mach.ID, true)
+}
+
+// The look at the folder changes nothing: `tenant child status` uses it.
+func TestCheckSystemParentOnlyLooks(t *testing.T) {
+	parent := filepath.Join(realTemp(t), "tenant")
+	sysDir := filepath.Join(parent, "child")
+	if err := os.MkdirAll(sysDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkSystemParent(sysDir); err != nil {
+		t.Fatalf("a folder this account made: %v", err)
+	}
+	if names, protected := sids(t, parent); protected {
+		t.Errorf("the look closed the folder: %v", names)
+	}
+	link := filepath.Join(parent, "aside")
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, sysDir).CombinedOutput(); err != nil {
+		t.Fatalf("mklink /J: %v %s", err, out)
+	}
+	var unsafe unsafeFolderError
+	if err := checkSystemParent(sysDir); !errors.As(err, &unsafe) || unsafe.what != link+" is a link" {
+		t.Errorf("a link beside the child's folder: %v", err)
 	}
 }
 
