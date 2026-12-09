@@ -1,7 +1,7 @@
 package sandbox
 
 // container_idmap_test.go holds the rule "a sandboxed command is never root on
-// the machine" to what container_idmap.go claims, three ways:
+// the machine" to what container_idmap_core.go claims, three ways:
 //
 //   - the claims on outsideID, rootIsOnly and proveMappedRoot are checked for
 //     every id map of up to three rows over a small set of numbers, the edges
@@ -90,9 +90,9 @@ func TestParseIDMap(t *testing.T) {
 // all of them. The numbers are the edges (0, 1, the whole 32-bit range) and
 // enough ordinary ones for rows to overlap, touch and miss.
 func TestMappedRoot_ClaimsHoldForEveryMap(t *testing.T) {
-	insides := []uint64{0, 1, 2}
-	outsides := []uint64{0, 1, 2, 5}
-	counts := []uint64{0, 1, 2, 3, 4294967295}
+	insides := []uint32{0, 1, 2}
+	outsides := []uint32{0, 1, 2, 5}
+	counts := []uint32{0, 1, 2, 3, 4294967295}
 	owns := []int{-1, 0, 1, 2, 5, 6}
 	ids := []uint64{0, 1, 2, 3, 4, 5, 6, 4294967294}
 
@@ -116,7 +116,8 @@ func TestMappedRoot_ClaimsHoldForEveryMap(t *testing.T) {
 				}
 				covered := false
 				for _, r := range rows {
-					covered = covered || (id >= r.inside && id-r.inside < r.count && out == r.outside+(id-r.inside))
+					in, n := uint64(r.inside), uint64(r.count)
+					covered = covered || (id >= in && id-in < n && out == uint64(r.outside)+(id-in))
 				}
 				if !covered {
 					t.Fatalf("outsideID(%v, %d) = %d from no row", rows, id, out)
@@ -136,7 +137,7 @@ func TestMappedRoot_ClaimsHoldForEveryMap(t *testing.T) {
 				}
 				// And uid 0 inside is nobody else: no second row gives it another id.
 				for _, r := range rows {
-					if r.inside == 0 && r.count > 0 && r.outside != uint64(own) {
+					if r.inside == 0 && r.count > 0 && uint64(r.outside) != uint64(own) {
 						t.Fatalf("rootIsOnly(%v, %d), but a row maps uid 0 to %d as well", rows, own, r.outside)
 					}
 				}
@@ -289,6 +290,40 @@ func TestBuildRunArgv_MappedRoot(t *testing.T) {
 	}
 }
 
+// The largest number a row can hold does not make a second id the account
+// (TEN-645). The fields hold 32 bits and outsideID adds in 64, so the sum has
+// room. With 64-bit fields this map passed rootIsOnly while the sum for id 1006
+// wrapped round to the account: the claim on rootIsOnly was false for it, and
+// the bounded test above never tried a number that large. The Gobra proof
+// (docs/VERIFIED-CORES.md) covers every value; this is the one that failed.
+func TestMappedRoot_TheLargestRowDoesNotWrap(t *testing.T) {
+	var r idMapRow
+	top := ^r.outside // the largest value the field's type holds
+	const own = 1000
+	rows := []idMapRow{{0, own, 1}, {5, top, 2000}}
+	if !rootIsOnly(rows, own) {
+		t.Fatalf("rootIsOnly(%v, %d) = false: the second row starts far above the account", rows, own)
+	}
+	if out, ok := outsideID(rows, 0); !ok || out != own {
+		t.Fatalf("outsideID(%v, 0) = %d, %v, want the account", rows, out, ok)
+	}
+	for id := uint64(1); id < 2100; id++ {
+		out, ok := outsideID(rows, id)
+		if ok && out == own {
+			t.Fatalf("rootIsOnly(%v, %d), but id %d inside is the account too", rows, own, id)
+		}
+		if covered := id >= 5 && id < 2005; ok != covered {
+			t.Fatalf("outsideID(%v, %d) = %d, %v, want an answer: %v", rows, id, out, ok, covered)
+		}
+		if ok && out-uint64(top) != id-5 {
+			t.Fatalf("outsideID(%v, %d) = %d, want %d ids above %d", rows, id, out, id-5, top)
+		}
+	}
+	if m := proveMappedRoot(rows, rows, own, own); m == nil {
+		t.Fatalf("proveMappedRoot(%v) = nil for account %d", rows, own)
+	}
+}
+
 // The evidence is made in one function, and uid 0 is spelled in one place.
 // This reads the package's own source (tests aside), so a later change that
 // makes a mappedRoot somewhere else, writes its fields, or types "0:0" into an
@@ -329,7 +364,7 @@ func TestMappedRoot_IsSealed(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, imp := range f.Imports {
-			if imp.Path.Value == `"unsafe"` && name == "container_idmap.go" {
+			if imp.Path.Value == `"unsafe"` && (name == "container_idmap.go" || name == "container_idmap_core.go") {
 				t.Errorf("%s imports unsafe", name)
 			}
 		}
