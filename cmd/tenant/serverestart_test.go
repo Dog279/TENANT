@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,9 +16,28 @@ import (
 // fastRestart shortens the waits of serverestart.go for a test.
 func fastRestart(t *testing.T) {
 	t.Helper()
-	poll, linger, take := serveRestartPoll, serveKeepLinger, serveRestartTake
-	serveRestartPoll, serveKeepLinger, serveRestartTake = 5*time.Millisecond, 300*time.Millisecond, 200*time.Millisecond
-	t.Cleanup(func() { serveRestartPoll, serveKeepLinger, serveRestartTake = poll, linger, take })
+	poll, linger, take, retry := serveRestartPoll, serveKeepLinger, serveRestartTake, serveMarkerRetry
+	serveRestartPoll, serveKeepLinger, serveRestartTake, serveMarkerRetry = 5*time.Millisecond, 300*time.Millisecond, 200*time.Millisecond, 150*time.Millisecond
+	t.Cleanup(func() {
+		serveRestartPoll, serveKeepLinger, serveRestartTake, serveMarkerRetry = poll, linger, take, retry
+	})
+}
+
+// markerRefused makes the first n readings of an update's marker fail, as a
+// reading does on Windows in the instant the update replaces the file. Call
+// it before the keeper starts: its cleanup then runs after the keeper's.
+func markerRefused(t *testing.T, n int32) *atomic.Int32 {
+	t.Helper()
+	prev := readUpdateState
+	var read atomic.Int32
+	readUpdateState = func(path string) (selfupdate.State, bool, error) {
+		if read.Add(1) <= n {
+			return selfupdate.State{}, false, errors.New("the process cannot access the file because it is being used by another process")
+		}
+		return prev(path)
+	}
+	t.Cleanup(func() { readUpdateState = prev })
+	return &read
 }
 
 func closedSoon(ch <-chan struct{}, d time.Duration) bool {
@@ -239,6 +259,40 @@ func TestServeKeep(t *testing.T) {
 		}
 		if took, err := askServeRestart(context.Background(), r.dir, "a rollback", 5*time.Second); err != nil || !took {
 			t.Fatalf("the keeper was not there for the rollback's request: %v, %v", took, err)
+		}
+		r.next().end(0)
+		if err := r.ends("the old version stopped"); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	// The keeper reads the marker in the moment the new version died, which is
+	// a moment in which the update may be writing it.
+	t.Run("a marker that does not read at once is read again", func(t *testing.T) {
+		read := markerRefused(t, 2)
+		r := newKeeperRig(t)
+		updating(t, r.dir)
+		r.next().end(1)
+		if took, err := askServeRestart(context.Background(), r.dir, "a rollback", 5*time.Second); err != nil || !took {
+			t.Fatalf("the keeper left on a marker it could not read at once: took %v, %v", took, err)
+		}
+		old := r.next() // started only once the marker has been read
+		if n := read.Load(); n != 3 {
+			t.Errorf("the marker was read %d times, want 3: twice refused, then read", n)
+		}
+		old.end(0)
+		if err := r.ends("the old version stopped"); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("a marker that never reads counts as an update under way", func(t *testing.T) {
+		markerRefused(t, 1<<30)
+		r := newKeeperRig(t)
+		r.next().end(1)
+		time.Sleep(200 * time.Millisecond) // past the readings, into the wait
+		if took, err := askServeRestart(context.Background(), r.dir, "a rollback", 5*time.Second); err != nil || !took {
+			t.Fatalf("the keeper left on a marker it could not read: took %v, %v", took, err)
 		}
 		r.next().end(0)
 		if err := r.ends("the old version stopped"); err != nil {

@@ -36,7 +36,7 @@ func TestChildUpdateSignsTheNewBinaryBeforeItRuns(t *testing.T) {
 			if err := os.WriteFile(archive, archiveOf(t, runtime.GOOS == "windows", map[string][]byte{exeName(): []byte("binary")}), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			_, err := u.stage(context.Background(), archive, "9.9.9")
+			_, _, err := u.stage(context.Background(), archive, "9.9.9")
 			if fake.failSign {
 				if err == nil || !strings.Contains(err.Error(), "could not be signed with the hardened runtime") || ran {
 					t.Errorf("stage = %v, ran = %v; want refused unsigned, before it runs", err, ran)

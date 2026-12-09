@@ -201,9 +201,15 @@ func (d *dashSelfUpdate) Start(tag string) error {
 		return err
 	}
 	defer out.Close() // the update holds the file itself from here
+	args := []string{"--yes", "--self-restart", "--version", tag, "--hub", d.addr(),
+		"--config", d.c.cfgDir, "--data", d.c.dataDir, "--agent", d.c.agent}
+	if olderThanRunning(tag) {
+		// The page's Downgrade button has asked, with its warning: tenant
+		// update installs no older version without this.
+		args = append(args, "--force")
+	}
 	start := func(away bool) error {
-		cmd := updateCommand(exe, []string{"--yes", "--self-restart", "--version", tag, "--hub", d.addr(),
-			"--config", d.c.cfgDir, "--data", d.c.dataDir, "--agent", d.c.agent})
+		cmd := updateCommand(exe, args)
 		cmd.Stdout, cmd.Stderr = out, out
 		if away {
 			breakAway(cmd)

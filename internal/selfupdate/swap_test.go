@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -63,7 +64,7 @@ func TestSwapNoGap(t *testing.T) {
 	// A failure between the link and the rename: exe untouched, still old,
 	// still runnable, and no .prev left to mislead a rollback.
 	renameFn = func(string, string) error { return errors.New("injected") }
-	if err := Swap(exe, stage("new")); err == nil || !strings.Contains(err.Error(), "injected") {
+	if _, err := Swap(exe, stage("new")); err == nil || !strings.Contains(err.Error(), "injected") {
 		t.Fatalf("Swap with a failing rename = %v", err)
 	}
 	renameFn = os.Rename
@@ -85,7 +86,7 @@ func TestSwapNoGap(t *testing.T) {
 		return nil
 	}
 	staged := stage("new")
-	if err := Swap(exe, staged); err != nil {
+	if _, err := Swap(exe, staged); err != nil {
 		t.Fatal(err)
 	}
 	linkFn = os.Link
@@ -116,7 +117,7 @@ func TestSwapNoGap(t *testing.T) {
 	// puts the old binary back.
 	linkFn = func(string, string) error { return errors.New("operation not permitted") }
 	renameFn = func(string, string) error { return errors.New("injected") }
-	if err := Swap(exe, stage("new")); err == nil || !strings.Contains(err.Error(), "injected") {
+	if _, err := Swap(exe, stage("new")); err == nil || !strings.Contains(err.Error(), "injected") {
 		t.Fatalf("fallback Swap with a failing rename = %v", err)
 	}
 	if got := run(exe); got != "old" {
@@ -124,7 +125,7 @@ func TestSwapNoGap(t *testing.T) {
 	}
 	absent(prev, "a failed fallback swap must put the old binary back under its own name")
 	renameFn = os.Rename
-	if err := Swap(exe, stage("new")); err != nil {
+	if _, err := Swap(exe, stage("new")); err != nil {
 		t.Fatal(err)
 	}
 	if a, b := run(exe), run(prev); a != "new" || b != "old" {
@@ -168,7 +169,7 @@ func TestSwapWindows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = Swap(exe, staged)
+	_, err = Swap(exe, staged)
 	if !errors.Is(err, ErrPrevInUse) || !strings.Contains(err.Error(), "restart Tenant, then retry") {
 		t.Fatalf("Swap over a held prev = %v, want ErrPrevInUse", err)
 	}
@@ -178,7 +179,7 @@ func TestSwapWindows(t *testing.T) {
 	_ = h.Close()
 
 	// The two-rename path.
-	if err := Swap(exe, staged); err != nil {
+	if _, err := Swap(exe, staged); err != nil {
 		t.Fatal(err)
 	}
 	if read(exe) != "new" || read(prev) != "old" {
@@ -226,8 +227,13 @@ func TestSwapWaitsForAHeldBinary(t *testing.T) {
 		time.AfterFunc(300*time.Millisecond, func() { _ = h.Close() })
 	}
 	hold(staged)
-	if err := Swap(exe, staged); err != nil {
-		t.Fatalf("Swap of a staged binary held for an instant = %v", err)
+	hold(exe) // the binary that runs, at the moment a scanner looks at it (TEN-620)
+	waited, err := Swap(exe, staged)
+	if err != nil {
+		t.Fatalf("Swap of two binaries held for an instant = %v", err)
+	}
+	if waited < 200*time.Millisecond || waited > 5*time.Second {
+		t.Fatalf("Swap says it waited %s for files held 300ms", waited)
 	}
 	hold(exe) // the new binary, as it is just after its process ended
 	if err := Rollback(exe); err != nil {
@@ -235,5 +241,57 @@ func TestSwapWaitsForAHeldBinary(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(exe); string(b) != "old" {
 		t.Fatalf("after Rollback exe = %q, want old", b)
+	}
+}
+
+// TestSwapNamesABinaryThatStaysHeld: a file that another program keeps open
+// past the wait is not waited for without end. Swap gives up, says which
+// file it was, and leaves the old binary as tenant.exe: untouched when the
+// running binary was the one held, put back when the staged one was (TEN-620).
+func TestSwapNamesABinaryThatStaysHeld(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("only Windows refuses to rename a file another handle has open")
+	}
+	was := heldFor
+	heldFor = 300 * time.Millisecond
+	t.Cleanup(func() { heldFor = was })
+
+	for _, tc := range []struct{ name, held string }{
+		{"the binary that runs", "tenant.exe"},
+		{"the staged binary", "staged.exe"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			exe, staged := filepath.Join(dir, "tenant.exe"), filepath.Join(dir, "staged.exe")
+			for path, content := range map[string]string{exe: "old", staged: "new"} {
+				if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			h, err := os.Open(filepath.Join(dir, tc.held))
+			if err != nil {
+				t.Fatal(err)
+			}
+			waited, err := Swap(exe, staged)
+			_ = h.Close()
+			if err == nil || !strings.Contains(err.Error(), tc.held+" stayed open in another program") {
+				t.Fatalf("Swap with %s held for good = %v, want an error that names the file", tc.held, err)
+			}
+			if !errors.Is(err, syscall.Errno(32)) {
+				t.Fatalf("the error must still carry what Windows said (a sharing violation): %v", err)
+			}
+			if waited < heldFor {
+				t.Fatalf("Swap gave up after %s, before the %s it is to wait", waited, heldFor)
+			}
+			if b, _ := os.ReadFile(exe); string(b) != "old" {
+				t.Fatalf("after a swap that gave up tenant.exe holds %q, want the old binary", b)
+			}
+			if b, _ := os.ReadFile(staged); string(b) != "new" {
+				t.Fatalf("after a swap that gave up the staged file holds %q, want it left as it was", b)
+			}
+			if _, err := os.Stat(PrevPath(exe)); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("after a swap that gave up there must be no .prev binary: %v", err)
+			}
+		})
 	}
 }

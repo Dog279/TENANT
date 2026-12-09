@@ -1,7 +1,7 @@
 package main
 
 // fleethub.go is the master's end of the fleet inside a running Tenant
-// (TEN-531; docs/plans/gap6-fleet-plan.md, sections 3 and 5): the second
+// (TEN-531): the second
 // listener, held by one process, and where a turn came from as a fleet call
 // sees it.
 //

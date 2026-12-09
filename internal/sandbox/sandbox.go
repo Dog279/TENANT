@@ -378,7 +378,7 @@ func registerRestricted(f func() (Backend, error)) { restrictedFactory = f }
 // build/host has none (callers on unattended surfaces fail closed).
 func Restricted() (Backend, error) {
 	if restrictedFactory == nil {
-		return nil, fmt.Errorf("sandbox: no restricted backend on %s: restricted is macOS-only; use host, or the container backend once it ships", runtime.GOOS)
+		return nil, fmt.Errorf("sandbox: no restricted backend on %s: restricted is macOS-only; use host, or the container backend", runtime.GOOS)
 	}
 	return restrictedFactory()
 }

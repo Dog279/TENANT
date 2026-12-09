@@ -5,7 +5,7 @@ run as `tenant child` on a machine you own: no model, no agent, no dashboard. It
 master, holds one link open, and serves that machine's tools to the master's agent. Every
 approval is decided on the master.
 
-Design: `docs/plans/gap6-fleet-plan.md`. The link, enrollment, the `fleet_*` tools,
+The link, enrollment, the `fleet_*` tools,
 per-machine approval schemes and the child's ceiling, pause and audit log came first (TEN-531);
 a machine's memory second (TEN-532); updates over the link, the dashboard's Fleet page, doctor's
 checks and re-homing a machine after the master is lost last (TEN-533).
@@ -843,7 +843,12 @@ web1: back on the new version 0.3.0-dev.20261126193000.e56d774
 
 On the machine: the archive goes to `<dir>-data/update/<sha256>.part` (a dropped link resumes
 there), and nothing else is touched until it is whole and hashes right. The binary is unpacked
-beside the installed one (`.tenant-child-update/`) and run once with `version`. Then the child
+beside the installed one (`.tenant-child-update/`) and run once with `version`. That first run
+has 90 seconds. The master is answered after 20 at the latest (it waits 30 for a piece's
+answer), and a run that is still going then is not stopped: where a virus scanner reads a new
+program before it lets it start, a first run can take that long (TEN-641). The update goes on,
+and the trial waits for the first run; if it fails, the update is rolled back with the reason.
+Then the child
 drops its link and its background commands, and runs the new binary as `child run --trial`;
 when that reaches the master (`child-update.json` step `proven`) it stops it, swaps the
 binaries (the old one stays as `tenant.prev`), and restarts into the new one: `exec` in place

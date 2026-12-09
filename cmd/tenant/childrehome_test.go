@@ -1,7 +1,7 @@
 package main
 
-// childrehome_test.go: `tenant child rehome` (TEN-533; gap6-fleet-plan.md
-// section 6, "Losing the master"). Refusals first: every one leaves the
+// childrehome_test.go: `tenant child rehome` (TEN-533, losing the
+// master). Refusals first: every one leaves the
 // machine exactly as it was, its old master's. Then what a rehome changes
 // and what it keeps, and that the old master is refused afterwards.
 

@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"tenant/internal/model"
@@ -37,6 +38,9 @@ type Backend struct {
 	profile model.Profile
 	client  *http.Client
 	log     *slog.Logger
+	// streamUsage is what this server made of stream_options so far (see
+	// generateStream): usageUntried, usageTaken or usageRefused.
+	streamUsage atomic.Int32
 }
 
 // New constructs a Backend for the given Profile. http.Client carries
@@ -82,6 +86,9 @@ type chatRequest struct {
 	Stop        []string        `json:"stop,omitempty"`
 	Stream      bool            `json:"stream"`
 	GuidedJSON  json.RawMessage `json:"guided_json,omitempty"` // vLLM guided decoding
+	// StreamOptions asks for a streamed reply's token counts. Set only by
+	// generateStream; a nil pointer keeps it off the wire.
+	StreamOptions *streamOptions `json:"stream_options,omitempty"`
 	// Reasoning carries the reasoning-effort hint for providers that accept it
 	// (Sakana Fugu: {"reasoning":{"effort":"high"|"xhigh"}}). omitempty + a nil
 	// pointer keep it off the wire for every provider whose profile leaves
@@ -89,6 +96,22 @@ type chatRequest struct {
 	// unrecognized field.
 	Reasoning *reasoningSpec `json:"reasoning,omitempty"`
 }
+
+// streamOptions is OpenAI's stream_options. A streamed reply carries no usage
+// unless include_usage asks for it; the counts then come in one more frame,
+// with no choices, before [DONE]. vLLM 0.30 and Ollama 0.40 both answered so
+// when tried (2026-12-08): no usage in a stream that did not ask, which is why
+// every streamed turn was recorded with zero tokens (TEN-626).
+type streamOptions struct {
+	IncludeUsage bool `json:"include_usage"`
+}
+
+// What a server made of stream_options (Backend.streamUsage).
+const (
+	usageUntried int32 = iota // no streamed request has been answered yet
+	usageTaken                // a request that carried it was answered
+	usageRefused              // refused with it and answered without: not sent again
+)
 
 // reasoningSpec is the nested {"effort":<level>} object Fugu's chat-completions
 // API reads (per console.sakana.ai/get-started). Built only by applyReasoning.

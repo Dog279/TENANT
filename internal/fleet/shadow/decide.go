@@ -83,7 +83,7 @@ type Decision struct {
 	Diverged bool
 }
 
-// Decide is the "who wins" table (gap6-fleet-plan.md, section 6): the child
+// Decide is the "who wins" table: the child
 // wins, and nothing is overwritten that the master cannot read.
 //
 // child is what the child states it keeps, in any order. Only its intact

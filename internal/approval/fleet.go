@@ -1,7 +1,7 @@
 package approval
 
-// fleet.go is the approval side of the fleet (docs/plans/gap6-fleet-plan.md,
-// section 5). An action that lands on a child machine is checked twice, and
+// fleet.go is the approval side of the fleet.
+// An action that lands on a child machine is checked twice, and
 // both checks must pass: by the origin of the turn (local, a relay, cron),
 // and by that machine's own scheme. Deny beats ask beats allow, and from an
 // origin with nobody to ask, ask is deny.

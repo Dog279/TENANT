@@ -1,8 +1,8 @@
 package main
 
 // fleetforget.go: what the process that holds the fleet does to its
-// machines' memory besides keeping it (TEN-532; docs/plans/gap6-fleet-plan.md,
-// section 6): a forget, the inventory taken at confirmation, and
+// machines' memory besides keeping it (TEN-532):
+// a forget, the inventory taken at confirmation, and
 // distillation over each machine's own episodes.
 //
 // Forget. `tenant privacy forget` runs in a process of its own, which may not

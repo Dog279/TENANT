@@ -1,5 +1,5 @@
-// Package shadow is the memory of a fleet's machines (TEN-532,
-// docs/plans/gap6-fleet-plan.md section 6), without the link that carries it.
+// Package shadow is the memory of a fleet's machines (TEN-532),
+// without the link that carries it.
 //
 // On the master, a machine's memory is its shadow: an episodic and a semantic
 // store that exist in RAM only (Store). What the master's disk holds of a

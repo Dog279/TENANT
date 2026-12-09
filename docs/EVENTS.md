@@ -3507,6 +3507,7 @@ Writes the `model` log.
 | [2010](#model-2010) | warning | Server | `A model server at {endpoint} was not added: {problem}` |
 | [2011](#model-2011) | warning | Server | `{provider}'s tool calls weren't confirmed ({tools}): {detail}` |
 | [2012](#model-2012) | warning | Vision | `Couldn't tell whether {model} at {endpoint} can see images: {err}` |
+| [2013](#model-2013) | warning | Usage | `{model} at {endpoint} refused stream_options; its streamed calls are recorded without token counts` |
 | [3001](#model-3001) | error | Call | `Model {profile} unavailable ({reason}): {err}` |
 | [3002](#model-3002) | error | Usage | `Token usage for {model} was not recorded: {err}` |
 | [5001](#model-5001) | info | Swap | `Primary model switched to {provider} ({model})` |
@@ -3694,6 +3695,20 @@ Writes the `model` log.
 **Why it happens.** The server was unreachable, refused the key, rate-limited the request, failed, or the reply named no colours (a thinking model cut off).
 
 **What to do.** None if it settles. To decide it yourself, use /model vision on or off.
+
+### model 2013
+
+`{model} at {endpoint} refused stream_options; its streamed calls are recorded without token counts`
+
+- **Level:** warning · **Channel:** operational · **Task:** Usage · **Log:** model
+- **Fields:** `profile`, `model`, `endpoint`, `err`
+- **Find it:** `provider:model id:2013`
+
+**What it means.** A model server refused a streamed request that asked for the reply's token counts, and answered the same request without that field. Tenant stopped sending the field to it; err is the refusal.
+
+**Why it happens.** The server takes OpenAI's stream_options for an unknown field. Without it a streamed reply carries no usage.
+
+**What to do.** None for the turns: they are answered. Their tokens read zero in the run records and in the usage ledger. A newer version of the server may take the field; Tenant asks again after a restart or a model switch.
 
 ### model 3001
 

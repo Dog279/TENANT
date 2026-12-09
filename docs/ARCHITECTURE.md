@@ -24,14 +24,14 @@ includes comments and blank lines. “Plugin capability packages” counts immed
 with `go run ./scripts/docfacts -write docs/ARCHITECTURE.md`; CI checks this
 block for drift.
 
-<!-- docfacts:generated:start; date=2026-12-08; command=go run ./scripts/docfacts -write docs/ARCHITECTURE.md -->
+<!-- docfacts:generated:start; date=2026-12-09; command=go run ./scripts/docfacts -write docs/ARCHITECTURE.md -->
 | Measure | Result |
 |---|---:|
 | Go packages | 110 |
-| Go files | 1,712 |
-| Test files | 877 |
-| Production Go LOC | 228,906 |
-| Test Go LOC | 203,172 |
+| Go files | 1,714 |
+| Test files | 879 |
+| Production Go LOC | 229,222 |
+| Test Go LOC | 203,857 |
 | Go modules | 1 |
 | Plugin capability packages | 15 |
 | Version | `0.0.1` |
@@ -1245,7 +1245,7 @@ boundary. Operator guide and change record:
     processes outside the sandbox.
 - There is no `restricted` backend on Linux or Windows: the bubblewrap
   backends (Linux, and Windows through WSL2) were removed on 2026-09-30.
-  The confining tier for every OS is the planned container backend.
+  The confining tier for every OS is the container backend (`container.go`).
 - The Job Object (`restricted_windows.go`, `newJobObjectBackend`) is a
   Windows resource-limit primitive, resolved as `jobobject`: memory,
   active-process and per-process CPU caps from `Limits` (mapped by the

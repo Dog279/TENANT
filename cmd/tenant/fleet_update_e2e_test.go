@@ -1,7 +1,7 @@
 package main
 
 // fleet_update_e2e_test.go: `tenant fleet update` with every piece a process
-// of its own (TEN-533; docs/plans/gap6-fleet-plan.md, section 8). The master
+// of its own (TEN-533). The master
 // is a real `tenant serve`, the machine a real `tenant child run` started
 // from a copy of this test binary, and the release a GitHub of the test's own
 // on loopback, whose archives hold further copies of this test binary marked

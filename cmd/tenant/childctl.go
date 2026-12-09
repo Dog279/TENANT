@@ -401,7 +401,7 @@ func childAccount(system bool) string {
 // --- rehome ---
 
 // childRehome gives this machine another master: the one whose enrollment
-// code it is given (gap6-fleet-plan.md section 6, "Losing the master": a
+// code it is given (the case of a lost master: a
 // master restored from a plain backup, or rebuilt from nothing, is a
 // stranger to its machines). It is enrollment again with the key this
 // machine already has: the code comes from the new master's `tenant fleet

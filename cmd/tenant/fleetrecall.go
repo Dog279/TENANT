@@ -1,8 +1,8 @@
 package main
 
 // fleetrecall.go is what goes into a fleet machine's memory and how the agent
-// is given it back (TEN-532; docs/plans/gap6-fleet-plan.md, section 6, "What
-// belongs to a host"). fleetmemory.go keeps the memory; this file fills it
+// is given it back (TEN-532, what belongs to a host).
+// fleetmemory.go keeps the memory; this file fills it
 // and reads it.
 //
 // What holds here:

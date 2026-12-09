@@ -54,6 +54,14 @@ type streamFrame struct {
 // closes after the terminal chunk is emitted. On error, the terminal chunk
 // carries Error set — callers MUST check it (this is the silent-failure
 // gap flagged in the eng review).
+//
+// The request asks for the reply's token counts (stream_options), which a
+// stream does not carry unasked. A server that knows no such field may
+// refuse the whole request, so the first refusal with 400 or 422 is tried
+// once more without it: when that is answered, this backend stops sending
+// the field, and its streamed turns go on without counts. Once a request
+// that carried the field has been answered, a refusal is the request's own
+// and is not tried again.
 func (b *Backend) generateStream(ctx context.Context, req model.GenerateRequest) (<-chan model.StreamChunk, error) {
 	body := chatRequest{
 		Model:       b.profile.Model,
@@ -76,14 +84,47 @@ func (b *Backend) generateStream(ctx context.Context, req model.GenerateRequest)
 	}
 	b.applyReasoning(&body)
 
+	state := b.streamUsage.Load()
+	if state != usageRefused {
+		body.StreamOptions = &streamOptions{IncludeUsage: true}
+	}
+	resp, status, err := b.postStream(ctx, body)
+	switch {
+	case err == nil && state == usageUntried:
+		b.streamUsage.CompareAndSwap(usageUntried, usageTaken)
+	case err != nil && state == usageUntried && (status == http.StatusBadRequest || status == http.StatusUnprocessableEntity) &&
+		!errors.Is(err, model.ErrContextOverflow):
+		body.StreamOptions = nil
+		bare, _, bareErr := b.postStream(ctx, body)
+		if bareErr != nil {
+			return nil, err // refused either way: the request's own fault, as first told
+		}
+		if b.streamUsage.CompareAndSwap(usageUntried, usageRefused) {
+			model.UsageNotSent.Log(ctx, "profile", b.profile.ID, "model", b.profile.Model, "endpoint", b.profile.Endpoint, "err", err)
+		}
+		resp, err = bare, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	out := make(chan model.StreamChunk, 16)
+	go b.pumpSSE(ctx, resp, out)
+	return out, nil
+}
+
+// postStream sends one streaming chat request. An answer that is an error
+// comes back classified, with its HTTP status; status is 0 when the server
+// did not answer.
+func (b *Backend) postStream(ctx context.Context, body chatRequest) (resp *http.Response, status int, err error) {
 	buf, err := json.Marshal(body)
 	if err != nil {
-		return nil, fmt.Errorf("%w: marshal stream req: %v", model.ErrInternal, err)
+		return nil, 0, fmt.Errorf("%w: marshal stream req: %v", model.ErrInternal, err)
 	}
 	url := strings.TrimRight(b.profile.Endpoint, "/") + b.chatPath()
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(buf))
 	if err != nil {
-		return nil, fmt.Errorf("%w: build stream req: %v", model.ErrInternal, err)
+		return nil, 0, fmt.Errorf("%w: build stream req: %v", model.ErrInternal, err)
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "text/event-stream")
@@ -91,22 +132,19 @@ func (b *Backend) generateStream(ctx context.Context, req model.GenerateRequest)
 		httpReq.Header.Set("Authorization", "Bearer "+b.profile.APIKey)
 	}
 
-	resp, err := b.client.Do(httpReq)
+	resp, err = b.client.Do(httpReq)
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return nil, fmt.Errorf("%w: %v", model.ErrCancelled, err)
+			return nil, 0, fmt.Errorf("%w: %v", model.ErrCancelled, err)
 		}
-		return nil, fmt.Errorf("%w: %v", model.ErrEndpointDown, err)
+		return nil, 0, fmt.Errorf("%w: %v", model.ErrEndpointDown, err)
 	}
 	if resp.StatusCode >= 400 {
 		err := classifyHTTPError(resp)
 		_ = resp.Body.Close()
-		return nil, err
+		return nil, resp.StatusCode, err
 	}
-
-	out := make(chan model.StreamChunk, 16)
-	go b.pumpSSE(ctx, resp, out)
-	return out, nil
+	return resp, 0, nil
 }
 
 // pumpSSE reads SSE lines until [DONE] or transport error, then closes

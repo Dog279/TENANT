@@ -52,6 +52,13 @@ var (
 	updateSmoke = func(ctx context.Context, staged string) *exec.Cmd {
 		return exec.CommandContext(ctx, staged, "version", "--protection")
 	}
+	// updateSmokeLimit is all the time that first run has, and
+	// updateSmokeSlow how long it goes on before the update says that it is
+	// waiting for it. Where a virus scanner reads every program it has not
+	// seen before it lets it start, a first run can take longer than the 20
+	// seconds it once had, and every update is such a program (TEN-641).
+	// Tests shorten both.
+	updateSmokeSlow, updateSmokeLimit = 20 * time.Second, 90 * time.Second
 )
 
 // exitError is a command result with an exit status of its own: `tenant
@@ -102,10 +109,10 @@ func cmdUpdate(ctx context.Context, args []string) error {
 	var o updateOpts
 	fs.BoolVar(&o.check, "check", false, "only say whether a newer release exists; exit 10 when one does")
 	fs.StringVar(&o.version, "version", "", "install this tag (vX.Y.Z) instead of the next release for what runs: the latest release, or on a prerelease the newest version that is at least as finished (alpha, beta, rc, release)")
-	fs.StringVar(&o.stage, "stage", "", "take the newest version of this stage (stable, rc, beta or alpha) in place of the stage that runs; an older version is still installed only by --version")
+	fs.StringVar(&o.stage, "stage", "", "take the newest version of this stage (stable, rc, beta or alpha) in place of the stage that runs; an older version is still installed only with --force")
 	fs.BoolVar(&o.yes, "yes", false, "don't ask before updating")
 	fs.BoolVar(&o.now, "now", false, "restart without waiting for the running turn to finish")
-	fs.BoolVar(&o.force, "force", false, "update a development build, or reinstall the running version")
+	fs.BoolVar(&o.force, "force", false, "update a development build, reinstall the running version, or install a version older than the one that runs")
 	fs.BoolVar(&o.rollback, "rollback", false, "put the previous binary back")
 	hub := fs.String("hub", "", "the running Tenant's dashboard address, when it is not where config.json says")
 	fs.BoolVar(&o.selfRestart, "self-restart", false, "have the running Tenant start again by itself instead of asking the service manager (the dashboard's Update page passes it)")
@@ -191,6 +198,19 @@ func newerThanRunning(tag string) bool {
 	return v != version.Version
 }
 
+// olderThanRunning: would the release tagged tag be a step back from the
+// version that runs? It is asked of a version the operator named. One that
+// cannot be ordered against what runs counts as older when it differs, as
+// `fleet update` and the dashboard's Downgrade button count it: nothing says
+// that it is the later one.
+func olderThanRunning(tag string) bool {
+	v := selfupdate.VersionOf(tag)
+	if c, ok := selfupdate.Compare(v, version.Version); ok {
+		return c < 0
+	}
+	return v != version.Version
+}
+
 func updateMarker(dataDir string) string { return filepath.Join(dataDir, "update-state.json") }
 
 // exeName is the binary's name in a release archive (GoReleaser's flat
@@ -259,12 +279,26 @@ func runUpdate(ctx context.Context, u *updateEnv, o updateOpts) (err error) {
 		fmt.Fprintf(u.out, "up to date (%s)\n", version.Version)
 		return nil
 	}
-	// Never backwards unasked. An older version is installed when it is named
-	// (--version) or forced, not because it is the newest release there is:
-	// GitHub's latest is 0.2.0 while this computer runs 0.3.0-rc.3.
+	// Never backwards unasked. An older version is installed when it is
+	// forced. Not because it was named: a newer version may have changed a
+	// store that the older one cannot read, and one mistyped tag is all it
+	// takes. Nothing has been fetched or changed at this point.
+	if o.version != "" && !o.force && olderThanRunning(rel.Tag) {
+		msg := fmt.Sprintf("%s is older than the %s that runs", rel.Tag, version.Version)
+		if _, ordered := selfupdate.Compare(newV, version.Version); !ordered {
+			msg = fmt.Sprintf("%s cannot be ordered against the %s that runs, so it may be older", rel.Tag, version.Version)
+		}
+		if o.check {
+			fmt.Fprintf(u.out, "no update: %s\n", msg)
+			return nil
+		}
+		return exitError{2, msg + ": nothing was changed. An older version may not read what a newer one wrote. To install it all the same: tenant update --force --version " + rel.Tag}
+	}
+	// And not because it is the newest release there is: GitHub's latest is
+	// 0.2.0 while this computer runs 0.3.0-rc.3.
 	if o.version == "" && !o.force && !newerThanRunning(rel.Tag) {
 		if byStage {
-			fmt.Fprintf(u.out, "not updated: the newest %s version is %s, which is not later than the %s that runs. To go to it all the same, name it: tenant update --version %s\n",
+			fmt.Fprintf(u.out, "not updated: the newest %s version is %s, which is not later than the %s that runs. To go to it all the same: tenant update --force --version %s\n",
 				o.stage, rel.Tag, version.Version, rel.Tag)
 			return nil
 		}
@@ -305,10 +339,35 @@ func runUpdate(ctx context.Context, u *updateEnv, o updateOpts) (err error) {
 			return fmt.Errorf("not updated; %s keeps running: the new binary could not be signed with the hardened runtime: %w", version.Version, err)
 		}
 	}
-	smoke, cancel := context.WithTimeout(ctx, 20*time.Second)
+	smokeLimit := updateSmokeLimit
+	smoke, cancel := context.WithTimeout(ctx, smokeLimit)
 	defer cancel()
-	smokeOut, err := procprotect.CombinedOutput(updateSmoke(smoke, staged))
+	type firstRun struct {
+		out []byte
+		err error
+	}
+	began, ran, smokeCmd := time.Now(), make(chan firstRun, 1), updateSmoke(smoke, staged)
+	go func() {
+		out, err := procprotect.CombinedOutput(smokeCmd)
+		ran <- firstRun{out, err}
+	}()
+	var first firstRun
+	slow := time.NewTimer(updateSmokeSlow)
+	defer slow.Stop()
+	select {
+	case first = <-ran:
+	case <-slow.C:
+		fmt.Fprintf(u.out, "the new binary has not answered in %s, on its first run here: waiting for it, for up to %s in all (a virus scanner that reads a new program before it starts can take this long)\n",
+			updateSmokeSlow, smokeLimit)
+		if first = <-ran; first.err == nil {
+			fmt.Fprintf(u.out, "waited %s for the new binary's first run\n", time.Since(began).Round(100*time.Millisecond))
+		}
+	}
+	smokeOut, err := first.out, first.err
 	if err != nil || !strings.Contains(string(smokeOut), newV) {
+		if err != nil {
+			err = firstRunFailure(smoke, smokeLimit, err)
+		}
 		return fmt.Errorf("the new binary failed its smoke test (%s version: %v): %s", member, err, strings.TrimSpace(string(smokeOut)))
 	}
 	// 5b. The same run is the new binary's process protection on this system
@@ -393,12 +452,16 @@ func runUpdate(ctx context.Context, u *updateEnv, o updateOpts) (err error) {
 		sweepOldBinaries(u.exe)
 		swap = childSwap
 	}
-	if err := swap(u.exe, staged); err != nil {
+	waited, err := swap(u.exe, staged)
+	if err != nil {
 		_ = selfupdate.ClearState(marker)
 		if errors.Is(err, selfupdate.ErrPrevInUse) {
 			return exitError{2, err.Error()}
 		}
 		return err
+	}
+	if waited > 0 {
+		fmt.Fprintf(u.out, "waited %s for the binary: another program had it open\n", waited.Round(100*time.Millisecond))
 	}
 	_ = os.RemoveAll(stage)
 	// 9. Restart: the service manager's, where it runs Tenant; else the

@@ -65,7 +65,41 @@ var (
 	// serveRestartTake is how long an update waits for a serve to take its
 	// request before it concludes that none will.
 	serveRestartTake = 10 * time.Second
+	// serveMarkerRetry is how long a keeper goes on reading an update's
+	// marker that does not read. Tests shorten it.
+	serveMarkerRetry = 2 * time.Second
 )
+
+// readUpdateState reads an update's marker. Tests replace it.
+var readUpdateState = selfupdate.ReadState
+
+// updateMarked reports whether an update is under way in dataDir: its marker
+// is there. The update writes the marker anew at each step, and on Windows a
+// read in the instant a file is replaced is refused, as is one of a file a
+// virus scanner has open. So a marker that does not read is read again, and
+// one that still does not counts as an update: a keeper that waits for
+// nothing loses minutes, and one that leaves in the middle of an update
+// leaves nobody to start the old version again. (2026-12-08: one run in ten
+// of TestServeStartsAgainAfterAnUpdate ended that way on a machine with an
+// endpoint security agent.)
+func updateMarked(dataDir string) bool {
+	path := updateMarker(dataDir)
+	said := false
+	for start := time.Now(); ; time.Sleep(50 * time.Millisecond) {
+		_, marked, err := readUpdateState(path)
+		if err == nil {
+			return marked
+		}
+		if time.Since(start) >= serveMarkerRetry {
+			fmt.Printf("still could not read %s: taking it for an update under way\n", filepath.Base(path))
+			return true
+		}
+		if !said {
+			said = true
+			fmt.Printf("could not read %s (%v); reading it again\n", filepath.Base(path), err)
+		}
+	}
+}
 
 func serveKept() bool { return os.Getenv(serveKeptEnv) == "1" }
 
@@ -276,7 +310,7 @@ func serveKeep(ctx context.Context, exe string, args []string) error {
 			return nil
 		}
 		gone := exitError{code: max(1, code), msg: "serve ended: " + p.how()}
-		if _, updating, _ := selfupdate.ReadState(updateMarker(serveDataDir)); !updating {
+		if !updateMarked(serveDataDir) {
 			stopWatch()
 			return gone
 		}

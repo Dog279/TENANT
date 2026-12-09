@@ -16,8 +16,8 @@ func cp(keyID string, gen uint64, hash string, ok bool) Copy {
 	return Copy{KeyID: keyID, Gen: gen, Hash: hash, OK: ok}
 }
 
-// Every row of the "who wins" table in gap6-fleet-plan.md section 6, and the
-// paragraph under it, as Decide answers it.
+// Every case of "who wins" between a master's memory of a machine and the
+// copies the machine keeps, as Decide answers it.
 func TestDecide(t *testing.T) {
 	master := func(gen uint64, hash string) Master { return Master{KeyID: keyA, Gen: gen, Hash: hash, ShadowOK: true} }
 	broken := func(gen uint64, hash string) Master { return Master{KeyID: keyA, Gen: gen, Hash: hash} }

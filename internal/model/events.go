@@ -113,3 +113,8 @@ var VisionInconclusive = Events.Event(2012, event.Warning, "Vision", "Couldn't t
 	Doc("The vision probe got no clear answer, so images to this model go as notes for now; it tries again in five minutes (TEN-493).",
 		"The server was unreachable, refused the key, rate-limited the request, failed, or the reply named no colours (a thinking model cut off).",
 		"None if it settles. To decide it yourself, use /model vision on or off.")
+
+var UsageNotSent = Events.Event(2013, event.Warning, "Usage", "{model} at {endpoint} refused stream_options; its streamed calls are recorded without token counts", "profile", "model", "endpoint", "err").
+	Doc("A model server refused a streamed request that asked for the reply's token counts, and answered the same request without that field. Tenant stopped sending the field to it; err is the refusal.",
+		"The server takes OpenAI's stream_options for an unknown field. Without it a streamed reply carries no usage.",
+		"None for the turns: they are answered. Their tokens read zero in the run records and in the usage ledger. A newer version of the server may take the field; Tenant asks again after a restart or a model switch.")

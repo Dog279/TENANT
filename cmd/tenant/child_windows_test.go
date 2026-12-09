@@ -152,6 +152,15 @@ func unseal(t *testing.T, root string) {
 // own location, SYSTEM's and the administrators' alone, before the service
 // is first started.
 func TestChildInstallSystemWindows(t *testing.T) {
+	// The test fakes the administrator (elevated, below), but the seal it
+	// then checks is real: it leaves the folder to SYSTEM and the
+	// administrators alone. An account without administrator rights has
+	// then locked itself out of its own temp folder, and the install fails
+	// with "Access is denied" (TEN-624). CI's Windows runner is an
+	// administrator, so the seal is tested there.
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		t.Skip("needs administrator rights: the seal is real, and would lock this account out of the folder it tests")
+	}
 	m := newFleetMaster(t)
 	root := realTemp(t)
 	sysDir := filepath.Join(root, "ProgramData", "tenant", "child")

@@ -1,7 +1,7 @@
 //go:build linux
 
 // Command supervisor is a background job's process 1 in its container
-// (TEN-575, docs/plans/exec-depth-plan.md). Tenant mounts it read-only into
+// (TEN-575). Tenant mounts it read-only into
 // the container and the job is its child. It ends the container, by exiting,
 // when Tenant is gone: when its standard input closes (Tenant's process, or
 // the engine client Tenant started, has ended), or when Tenant's heartbeats

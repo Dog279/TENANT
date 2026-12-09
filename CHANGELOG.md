@@ -10,6 +10,60 @@ Releases page.
   flags `--crm-tool-path` and `--crm-allow-mutate` and the environment variable
   `CRM_TOOL_PATH` are gone. This breaks a launch that still passes one of those flags: it
   stops with "flag provided but not defined". Remove the flag.
+- **Update (Windows): a binary that another program holds for a moment no longer stops the
+  update.** At the swap, `tenant update` and a fleet machine's update rename the running
+  `tenant.exe` aside and the new one into place. A virus scanner that opened either file at
+  that instant made the rename fail: the update stopped with "being used by another
+  process", and a fleet machine went back to its old version. Both renames now wait for the
+  file, for up to 15 seconds. Before, only the second one waited, for 5. An update that waited
+  says so ("waited 1.2s for the binary: another program had it open"; a fleet machine writes
+  the same to its log). A file that stays held still ends the update with the old version in
+  place, and the error now names the file (TEN-620).
+- **Update: when a new version does not start, the old one is running again afterwards, not
+  only back on disk.** Where no service manager runs Tenant, and for an update started from
+  the dashboard, serve starts the new version itself and stays to watch it. When that version
+  died, serve read the update's marker file to learn that an update was under way and that it
+  should wait for the old binary. A read that failed was taken for no update at all: serve
+  ended, and the update then put the old binary back with nothing left to start it ("rolled
+  the binary back (restart failed: nothing took the request to start again)"). On Windows
+  such a read is refused in the instant the update rewrites the marker, which it does at each
+  step. Serve now reads the marker again for up to two seconds, and takes one that still
+  cannot be read for an update under way (TEN-620).
+- **Update: an older version by name now takes `--force`.** `tenant update --version vX.Y.Z`
+  installed the tag it was given whatever its order, so one mistyped tag was a downgrade, and
+  a newer version may already have changed a store that the older one cannot read. A named
+  version that is older than the one that runs is now refused (exit 2) before anything is
+  fetched or changed. The message names both versions and the command that goes back:
+  `tenant update --force --version vX.Y.Z`. A version that cannot be ordered against what
+  runs counts as older, as `tenant fleet update` counts it. `--check --version` on an older
+  version says "no update" and exits 0. The dashboard's **Downgrade** button works as before:
+  its confirmation stands for the flag. `--rollback` and a plain `tenant update --force` are
+  unchanged. This breaks a script that goes back with `--version` alone: add `--force`
+  (TEN-616).
+- **Update: a new binary that is slow to start the first time no longer fails the update.**
+  Before a new version is put in place it is run once (`tenant version`). It had 20 seconds,
+  and a run that took longer was stopped and the update refused, on Windows as "the new
+  binary does not run on this machine: exit status 1". Where a virus scanner reads every
+  program it has not seen before it lets it start, a first run can take longer than that, and
+  every update brings such a program. The first run now has 90 seconds, and is not stopped
+  at 20. `tenant update` says when it has waited 20 seconds, and goes on when the binary
+  answers. A fleet machine still answers its master after 20 seconds, goes on with the
+  update, and waits for the first run before the trial run; a first run that fails after
+  that is the update rolled back, with the reason. A first run that fails now also says
+  how: "it did not answer within 1m30s and was stopped", or the exit status with the first
+  line the binary wrote (TEN-641).
+- **Token counts: a turn on vLLM, Ollama or another OpenAI-compatible server is no longer
+  recorded with zero tokens.** Tenant streams its model calls, and such a server sends a
+  stream's token counts only when the request asks for them (`stream_options`). Tenant did
+  not ask, so the run record (`runs.db`) and the usage ledger (`usage.db`) held zero tokens
+  for every such turn, and so did everything that reads them. It asks now. Tried against
+  vLLM 0.30 and Ollama 0.40: no counts in a stream without the field, the counts with it.
+  A server that refuses a request because of the field is asked once more without it and is
+  not sent it again: its turns are answered, without counts, and the log says so once. The
+  Anthropic and Claude Code backends always counted, and are unchanged. One thing to expect:
+  a team run's token and cost limits (`max_tokens_per_run`, `max_cost_usd`) counted nothing
+  on those servers either, and a limit you had set there now stops a run that passes it
+  (TEN-626).
 - **Container sandbox (Linux): a command can write the folder it is given on a Docker Engine
   installed on the machine itself.** Tenant's containers run as the image's own user, uid 65532.
   Docker Desktop shares a folder so that whoever the container runs as can write it. A Docker

@@ -1,7 +1,7 @@
 package sandbox
 
-// container_job.go: a background job in a container of its own (TEN-575,
-// docs/plans/exec-depth-plan.md). The container's process 1 is a supervisor
+// container_job.go: a background job in a container of its own (TEN-575).
+// The container's process 1 is a supervisor
 // (container_supervisor.py) and the job is its child. Tenant sends the
 // supervisor a heartbeat over the container's attached stdin; the supervisor
 // ends the container when that stream closes (Tenant is gone) or when the
