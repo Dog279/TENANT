@@ -69,7 +69,7 @@ Releases page.
   the released builds: the planted module ran as SYSTEM on 0.4.2-alpha.1 and is "not
   recognized" on 0.4.2-rc.1. Found on the way: a rollback on Windows leaves `tenant.new.exe`
   behind (TEN-658), a Mac's service waited 20 seconds at each of the update test's two
-  restarts for a `docker` command that did not answer, and at none of seven restarts
+  restarts for a `docker` command that did not answer, and at none of eight starts
   afterwards (TEN-659), and the permissions on the Windows binary depend on whether it was
   installed or updated (TEN-660). The records are
   `docs/qa/2026-12-09-macos-acceptance-macos-26.md` and
