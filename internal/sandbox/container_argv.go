@@ -32,6 +32,7 @@ type containerSpec struct {
 	name     string
 	trace    string
 	instance string
+	run      string // the process that starts it (labelRun); "" leaves the label out
 	work     mount
 	mounts   []mount
 	network  string // "none" or sandboxNetwork only (dockerNetwork maps the mode)
@@ -159,6 +160,9 @@ func buildRunArgv(s containerSpec) ([]string, error) {
 	}
 	if s.instance != "" {
 		a = append(a, "--label", labelInstance+"="+labelValue(s.instance))
+	}
+	if s.run != "" {
+		a = append(a, "--label", labelRun+"="+labelValue(s.run))
 	}
 
 	// Read-only rootfs, a small nosuid tmpfs for /tmp, and one for HOME that

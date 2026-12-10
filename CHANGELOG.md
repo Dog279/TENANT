@@ -5,6 +5,15 @@ Releases page.
 
 ## Unreleased
 
+- **Start-up no longer waits for the container sweep.** When it starts, Tenant removes the
+  sandbox containers that an earlier run of this install left behind, and every surface
+  waited for that to finish. With a `docker` command that was slow to answer, that was up to
+  20 seconds, seen twice on a Mac's service at the restarts an update made. The sweep now
+  runs beside start-up. So that it cannot remove a container this run has already started,
+  every container carries one more label, `tenant.run`, which names the process that started
+  it, and the sweep leaves that process's own alone. A sweep that a stop cuts short no longer
+  logs a warning. (TEN-659)
+
 ## 0.4.2 (2026-12-10)
 
 - **Security, Windows: a command no longer loads a PowerShell module from the folder it runs

@@ -29,6 +29,7 @@ package sandbox
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -56,7 +57,20 @@ const (
 	labelSandbox  = "tenant.sandbox"  // =1 on every sandbox container
 	labelTrace    = "tenant.trace"    // the run's trace id
 	labelInstance = "tenant.instance" // this Tenant install's id (InstanceID)
+	labelRun      = "tenant.run"      // the Tenant process that started it (processRun)
 )
+
+// processRun names this process on the containers it starts: eight random
+// bytes, made once. The start-up sweep removes this install's containers that
+// carry another value, or none (an earlier run's, an older Tenant's), so it
+// can run while this process is already starting containers of its own.
+var processRun = sync.OnceValue(func() string {
+	b := make([]byte, 8)
+	if _, err := rand.Read(b); err != nil {
+		return strconv.FormatInt(time.Now().UnixNano(), 16) // crypto/rand does not fail; this only has to differ from the last run's
+	}
+	return hex.EncodeToString(b)
+})
 
 // defaultImage is the sandbox image the backend runs when a profile names none.
 // It is a local build, pinned by image id at build time (tenant sandbox image
@@ -68,6 +82,7 @@ type containerBackend struct {
 	cli      string // the docker-compatible binary: "docker", "podman", or a path
 	image    string // the pinned image reference
 	instance string // this install's instance id, for the container labels
+	run      string // this process's id, for the run label (processRun)
 	// imageSeen is the id the image tag resolved to at the last readiness
 	// check (Available), for the run record. Shared by pointer with nothing:
 	// each backend value keeps its own, and a zero value means "not known".
@@ -173,6 +188,7 @@ func Container(opts ContainerOptions) *containerBackend {
 		cli:        firstNonEmptyStr(opts.CLI, "docker"),
 		image:      firstNonEmptyStr(opts.Image, defaultImage),
 		instance:   firstNonEmptyStr(opts.Instance, processInstance()),
+		run:        processRun(),
 		explicitEP: opts.Endpoint,
 		tlsVerify:  opts.TLSVerify || opts.TLSCertDir != "",
 		tlsCertDir: opts.TLSCertDir,
@@ -187,10 +203,12 @@ func Container(opts ContainerOptions) *containerBackend {
 // running under our label. A missing CLI or engine is not an error here —
 // there is nothing to sweep — so startup never fails on it.
 //
-// It runs before any surface starts work (a later sweep would remove this
-// run's own containers, which carry the same label), so start-up waits for it:
-// the whole sweep is held to sweepTimeout, and a CLI that does not answer is
-// an error the caller logs and carries on from, never a start-up that hangs.
+// Start-up does not wait for it (TEN-659: a docker CLI that was slow to answer
+// held every surface back for the whole of sweepTimeout). It can run beside a
+// process that is already starting containers because it leaves that
+// process's own alone: they carry its run label (processRun). The whole sweep
+// is held to sweepTimeout, and a CLI that does not answer is an error the
+// caller logs.
 func SweepContainers(ctx context.Context) (int, error) {
 	b := Container(containerDefaults())
 	if _, err := b.resolvedBin(); err != nil {
@@ -753,6 +771,7 @@ func (b *containerBackend) specFor(cmd Command, pol Policy) (containerSpec, erro
 		name:       containerName(),
 		trace:      cmd.Origin,
 		instance:   b.instance,
+		run:        b.run,
 		work:       work,
 		mounts:     mounts,
 		network:    dockerNetwork(pol.Network),
@@ -840,7 +859,7 @@ func (b *containerBackend) reap(name string) error {
 // the TEN-401 lesson (an orphaned headless Chrome). It matches only this
 // instance's label, never another live Tenant's containers (W1-4).
 func (b *containerBackend) SweepLeftovers(ctx context.Context) (int, error) {
-	ids, err := b.instanceContainers(ctx)
+	ids, err := b.leftoverContainers(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -852,21 +871,42 @@ func (b *containerBackend) SweepLeftovers(ctx context.Context) (int, error) {
 	return len(ids), nil
 }
 
-// instanceContainers lists the containers, running or not, that carry this
-// install's instance label. Every container is listed with that label's value
-// and matched here: the engine's own `--filter label=…` is what stalled (see
+// leftoverContainers lists the containers, running or not, that carry this install's
+// instance label and were not started by this process: their run label is
+// another run's, or missing. Every container is listed with both labels and
+// matched here: the engine's own `--filter label=…` is what stalled (see
 // controlTimeout), and an unfiltered list answers where it does not. An exact
-// match on the value, so another install's containers are never returned.
-func (b *containerBackend) instanceContainers(ctx context.Context) ([]string, error) {
+// match on the instance, so another install's containers are never returned.
+func (b *containerBackend) leftoverContainers(ctx context.Context) ([]string, error) {
 	if b.instance == "" {
 		return nil, nil
 	}
-	return b.labelledContainers(ctx, labelInstance, b.instance)
+	lc, done, err := b.control(ctx, "a container listing", "ps", "-a", "--no-trunc", "--format",
+		`{{.ID}}`+"\t"+`{{.Label "`+labelInstance+`"}}`+"\t"+`{{.Label "`+labelRun+`"}}`)
+	if err != nil {
+		return nil, err
+	}
+	list, err := procprotect.Output(lc)
+	if err = done(err); err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, line := range strings.Split(string(list), "\n") {
+		f := strings.Split(strings.TrimRight(line, "\r"), "\t")
+		for len(f) < 3 {
+			f = append(f, "")
+		}
+		id, instance, run := strings.TrimSpace(f[0]), strings.TrimSpace(f[1]), strings.TrimSpace(f[2])
+		if id != "" && instance == b.instance && (run == "" || run != b.run) {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
 }
 
 // labelledContainers lists the containers, running or not, whose label has
 // exactly the value want, matched here and not by the engine (see
-// instanceContainers).
+// leftoverContainers).
 func (b *containerBackend) labelledContainers(ctx context.Context, label, want string) ([]string, error) {
 	lc, done, err := b.control(ctx, "a container listing", "ps", "-a", "--no-trunc", "--format", `{{.ID}}`+"\t"+`{{.Label "`+label+`"}}`)
 	if err != nil {
