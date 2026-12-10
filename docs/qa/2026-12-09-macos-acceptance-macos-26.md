@@ -332,14 +332,19 @@ Two things about the service steps:
 - **The first try read "not reachable" after every step.** It asked `tenant service status`
   within a second or two. The service needs some seconds before it answers (about 14 on its
   first start here), so the second try waited, and that is the one in the table.
-- **Finding 8 (TEN-659): a restart of the service waits 20 seconds for `docker`.** The
-  service's log has "sandbox: could not sweep leftover containers ... the docker CLI did not
-  answer a container listing in time" at both restarts, on 0.4.2-rc.1 and on 0.4.1-alpha.2
-  alike, so it is not new in this release. Docker Desktop was running, and `docker ps`
-  answered in a quarter of a second from a shell, also with the bare environment a launchd
-  service has. Start-up is held to the sweep's 20-second limit and then goes on, which is
-  most of the time the two restarts took. Why the command does not answer under the service
-  was not established.
+- **Finding 8 (TEN-659): at both restarts of this test the service waited 20 seconds for
+  `docker`.** The service's log has "sandbox: could not sweep leftover containers ... the
+  docker CLI did not answer a container listing in time" at the restart after the update and
+  at the one after the rollback, on 0.4.2-rc.1 and on 0.4.1-alpha.2 alike, so it is not new
+  in this release. Start-up is held to the sweep's 20-second limit and then goes on, which
+  is a good part of the time those two restarts took. Docker Desktop was running, and
+  `docker ps` answered in a quarter of a second from a shell a minute later.
+  **It is not every restart.** Twenty minutes later the same service was restarted seven
+  times, four with the unit as `tenant service install` writes it and three with its
+  `ProcessType: Background` taken out, and it answered in 2 to 6 seconds each time with no
+  warning. Run alone as a launchd job, the sweep's two `docker` calls took a second each,
+  and 4 and 2 seconds under a unit marked Background. What made the two restarts of the
+  update different was not established.
 
 ## Not run, and why
 
