@@ -5,6 +5,19 @@ Releases page.
 
 ## Unreleased
 
+- **Fleet: a revoked machine that is sending at that moment is still told.** A revoked
+  machine is sent a "revoked" notice, so that its child stops for good. When the master's
+  once-a-second look at `fleet.json` found the change, the machine got the notice and a
+  second to hang up. When the machine's own next message found it first, the master sent the
+  notice and closed the connection in the same instant, and any message from the machine
+  cut the other path's second short the same way. A connection closed on a machine that is
+  still sending can lose what was sent just before: the machine never read the notice,
+  dialed again, was refused in the handshake, and dialed on with the status "the master
+  rejected this machine" until it was uninstalled. Whichever check finds the machine
+  revoked, the master now sends the notice once, gives the machine its second, and reads
+  and drops what the machine sends meanwhile. Nothing a revoked machine sends is answered,
+  as before. Shown on Linux and macOS by a test that failed every time before. (TEN-663)
+
 - **Start-up no longer waits for the container sweep.** When it starts, Tenant removes the
   sandbox containers that an earlier run of this install left behind, and every surface
   waited for that to finish. With a `docker` command that was slow to answer, that was up to

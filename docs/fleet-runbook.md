@@ -627,7 +627,9 @@ tenant fleet revoke web1 --delete-scheme    # both go
 
 From then on the master refuses the machine's certificate. The process that holds the fleet
 sends the machine a "revoked" notice and closes its link within a second; the machine's child
-stops and does not start again. A machine revoked while it was offline is refused at its next
+stops and does not start again. The link is not closed right behind the notice: the machine
+has that second to hang up, and what it sends meanwhile is read and dropped, so a machine
+that was in the middle of sending still reads the notice (TEN-663). A machine revoked while it was offline is refused at its next
 handshake: its `tenant child status` says the master rejected it, and it keeps trying, slowly,
 until it is uninstalled. A kept scheme can be given to a machine enrolled later:
 `tenant fleet enroll <name> --adopt <id>`. A new machine under an old name starts clean

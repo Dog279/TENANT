@@ -159,6 +159,82 @@ func TestLinkARevokedMachineIsToldOnce(t *testing.T) {
 	h.intact(t)
 }
 
+// A machine that is sending when it is found revoked is still told (TEN-663).
+// What finds it here is its own next message, with nothing watching
+// fleet.json. The master used to send the notice from the goroutine that
+// reads and close the connection in the same instant, on whatever the
+// machine had sent after that message. A connection closed on data nobody
+// read can be reset, and a reset discards what the other side has not read
+// yet: the notice. The machine was then never told, dialed again, was refused
+// in the handshake and dialed on for good.
+//
+// The machine here holds its reader still, sends a burst and only then reads:
+// the notice has to be there.
+func TestLinkARevokedMachineThatIsSendingIsStillTold(t *testing.T) {
+	h := newHostile(t, func(m *Manager) { m.store.watchEvery = time.Hour })
+	mach, id := h.add(t, "busy", StateConfirmed)
+	addressed, hold := make(chan struct{}), make(chan struct{})
+	c, err := h.dialRaw(t, id, func(c *rawChild, msg mcp.Message) bool {
+		switch msg.Method {
+		case methodHello:
+			c.reply(msg, `{"link":1,"os":"linux","ceiling":"full"}`)
+		case methodAddresses:
+			c.reply(msg, `{}`)
+			close(addressed)
+			<-hold // the reader reads nothing more until the test lets it
+		default:
+			return false
+		}
+		return true
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.awaitOnline(t, mach.ID, true)
+	select {
+	case <-addressed:
+	case <-time.After(waitLong):
+		t.Fatal("the master never sent its address list")
+	}
+	l := h.link(t, mach.ID)
+	for deadline := time.Now().Add(waitLong); l.credit.Load() != 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the master is still waiting for %d answers", l.credit.Load())
+		}
+	}
+
+	if err := h.store.Revoke(mach.ID); err != nil {
+		t.Fatal(err)
+	}
+	// The burst: the first frame finds the machine revoked, and the rest is
+	// what the master has not read when it deals with that.
+	frame := `{"jsonrpc":"2.0","id":1,"method":"ping","params":{"pad":"` + strings.Repeat("x", 8<<10) + `"}}`
+	sent := make(chan int, 1)
+	go func() {
+		n := 0
+		for ; n < 2048 && c.send(frame) == nil; n++ {
+		}
+		sent <- n
+	}()
+	time.Sleep(300 * time.Millisecond)
+	close(hold)
+
+	c.ended()
+	told := 0
+	for len(c.in) > 0 {
+		if msg := <-c.in; msg.Method == noticeRevoked && msg.IsNotification() {
+			told++
+		}
+	}
+	if told != 1 {
+		t.Errorf("a machine that was sending when it was revoked was told %d times, want once (it sent %d frames; its link ended with: %v)", told, <-sent, c.err)
+	}
+	if m := h.awaitOnline(t, mach.ID, false); !strings.Contains(m.LastError, "revoked") {
+		t.Errorf("last error = %q", m.LastError)
+	}
+	h.intact(t)
+}
+
 // A machine revoked or paused while its hello is still out loses the
 // connection it has, there and then, and a revoked one is told first. The
 // watch reports a change once: if it found nothing to close because the
