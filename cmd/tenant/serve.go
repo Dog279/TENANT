@@ -188,17 +188,23 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 	startRetention(ctx, c)
 	// The container sandbox labels every container with this install's id, so a
 	// previous run of this install (a crash, a hard restart) that left one
-	// behind is swept before any surface starts work (W1-4 / TEN-458). Another
-	// install's containers, under another id, are never touched. No Docker here
-	// is nothing to sweep, not a failure. Start-up waits for the sweep, so it is
-	// held to a deadline (sandbox.SweepContainers): a docker CLI that does not
-	// answer is a warning here, never a hub that stays down.
+	// behind is swept at start-up (W1-4 / TEN-458). Another install's
+	// containers, under another id, are never touched, and neither are this
+	// run's own, which carry its run label. No Docker here is nothing to sweep,
+	// not a failure. Start-up does not wait for the sweep (TEN-659): a docker
+	// CLI that is slow to answer once held every surface back for the sweep's
+	// whole deadline. A CLI that does not answer is a warning, and a stop that
+	// ends the sweep early is neither.
 	sandbox.SetContainerDefaults(containerOptions(c, true))
-	if n, serr := sandbox.SweepContainers(ctx); serr != nil {
-		log.Warn("sandbox: could not sweep leftover containers", "err", serr)
-	} else if n > 0 {
-		log.Info("sandbox: swept leftover containers from a previous run", "count", n)
-	}
+	go func() {
+		n, serr := sandbox.SweepContainers(ctx)
+		switch {
+		case serr != nil && ctx.Err() == nil:
+			log.Warn("sandbox: could not sweep leftover containers", "err", serr)
+		case serr == nil && n > 0:
+			log.Info("sandbox: swept leftover containers from a previous run", "count", n)
+		}
+	}()
 
 	// Graceful, ordered teardown (TEN-194), in stages (internal/lifecycle):
 	// deny pending approvals so no gated turn stays blocked; STOP ACCEPTING NEW

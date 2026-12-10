@@ -526,7 +526,13 @@ func TestCtrlBreakStopsServeQuietly(t *testing.T) {
 	u := newTenantUnderTest(t, bin)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	s, err := startOnConsole(consoleShapes[0], u.command(ctx, nil, u.startArgs("serve")...))
+	// A stop that runs past its budget is serve's error, exit code 1, and the
+	// budget of a serve started by hand is five seconds. That is not what
+	// this test is about, and a loaded runner once took longer (TEN-661): so
+	// this serve has a budget a runner fits in, and a stop that would have
+	// overrun the five seconds is reported with what serve logged of it.
+	const byHand, budget = 5 * time.Second, time.Minute
+	s, err := startOnConsole(consoleShapes[0], u.command(ctx, nil, append(u.startArgs("serve"), "--stop-budget", budget.String())...))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -537,8 +543,14 @@ func TestCtrlBreakStopsServeQuietly(t *testing.T) {
 	if reply, err := s.console.(*hiddenConsole).ask("break"); err != nil || reply != "sent" {
 		t.Fatalf("Ctrl-Break: %q %v", reply, err)
 	}
-	if code, err := s.exited(time.Minute); err != nil || code != 0 {
-		t.Fatalf("serve after Ctrl-Break: exit code %d, %v", code, err)
+	asked := time.Now()
+	code, err := s.exited(budget + 30*time.Second)
+	took := time.Since(asked).Round(time.Millisecond)
+	if err != nil || code != 0 {
+		t.Fatalf("serve after Ctrl-Break: exit code %d, %v, after %s\n%s", code, err, took, stopRecord(s.console, u.data))
+	}
+	if took > byHand {
+		t.Logf("serve took %s to stop, longer than the %s a serve started by hand has\n%s", took, byHand, stopRecord(s.console, u.data))
 	}
 	const helperGone = "the helper that owns serve's window"
 	_ = filepath.WalkDir(filepath.Join(u.data, "logs"), func(p string, d os.DirEntry, err error) error {
@@ -549,6 +561,41 @@ func TestCtrlBreakStopsServeQuietly(t *testing.T) {
 		}
 		return nil
 	})
+}
+
+// stopRecord is what a serve that has stopped left to read: the end of its
+// console, and its system log from the first line of the shutdown on, where
+// each stage and each component says when it stopped. It is what tells a
+// slow step from a stop that went wrong.
+func stopRecord(c testConsole, dataDir string) string {
+	screen := strings.TrimSpace(ansi.ReplaceAllString(c.text(), ""))
+	if len(screen) > 800 {
+		screen = "…" + screen[len(screen)-800:]
+	}
+	var logged []string
+	files, _ := filepath.Glob(filepath.Join(dataDir, "logs", "system", "*.log"))
+	for _, f := range files {
+		b, _ := os.ReadFile(f)
+		lines := strings.Split(strings.TrimRight(string(b), "\r\n"), "\n")
+		from := len(lines)
+		for i, l := range lines {
+			if strings.Contains(l, "Shutdown of ") {
+				from = i
+				break
+			}
+		}
+		// A step back, for the components that stop before the stages begin.
+		logged = append(logged, lines[max(0, min(from, len(lines))-6):]...)
+	}
+	if len(logged) > 80 {
+		logged = logged[len(logged)-80:]
+	}
+	for i, l := range logged {
+		if len(l) > 220 {
+			logged[i] = l[:220] + "…"
+		}
+	}
+	return "the end of serve's console:\n" + screen + "\nserve's system log, from the stop on:\n" + strings.Join(logged, "\n")
 }
 
 func TestConsoleStartsAreClean(t *testing.T) {

@@ -676,13 +676,21 @@ func preUpdateBackup(ctx context.Context, c *commonFlags, dest, surface string) 
 
 // The daily check (D2: check, never apply).
 
-// startUpdateCheck files a marker an interrupted update left behind, then
-// looks for a newer release 5 minutes after boot and daily after that, an
+// startUpdateCheck files a marker an interrupted update left behind, deletes
+// the binaries an update or a rollback set aside, then looks for a newer
+// release 5 minutes after boot and daily after that, an
 // hour of jitter either way so a fleet does not poll in step. One
 // UpdateAvailable event per new tag; the existing alert rules can turn it
 // into a message. Off with "update_check": false.
 func startUpdateCheck(ctx context.Context, life *lifecycle.Group, c *commonFlags) {
 	reportInterruptedUpdate(ctx, c.dataDir)
+	// What an update or a rollback set aside while its process still ran is
+	// deleted by the Tenant that starts next: this one (TEN-658).
+	if exe, err := selfExe(); err == nil {
+		if exe, err = resolveExe(exe); err == nil {
+			sweepOldBinaries(exe)
+		}
+	}
 	if !updateCheckOn(c.lc) {
 		return
 	}

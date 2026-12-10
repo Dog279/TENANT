@@ -5,6 +5,30 @@ Releases page.
 
 ## Unreleased
 
+- **Start-up no longer waits for the container sweep.** When it starts, Tenant removes the
+  sandbox containers that an earlier run of this install left behind, and every surface
+  waited for that to finish. With a `docker` command that was slow to answer, that was up to
+  20 seconds, seen twice on a Mac's service at the restarts an update made. The sweep now
+  runs beside start-up. So that it cannot remove a container this run has already started,
+  every container carries one more label, `tenant.run`, which names the process that started
+  it, and the sweep leaves that process's own alone. A sweep that a stop cuts short no longer
+  logs a warning. (TEN-659)
+
+- **Update (Windows): a rollback no longer leaves `tenant.new.exe` behind.** Windows does not
+  delete a program that is running, so `tenant update --rollback` renames the newer binary
+  aside before it puts the old one back. Nothing deleted it afterwards for a Tenant that runs
+  as a service: a second, 50 MB `tenant` beside the real one, which nobody ran. The Tenant
+  that starts next deletes it, and so does the next update. (TEN-658)
+
+- **Install (Windows): the binary has the install folder's permissions from the start.** The
+  script moved `tenant.exe` in from a temp folder, and a file moved within a drive keeps the
+  permissions it had. Installed under `C:\Program Files` by an administrator, that left a
+  binary only administrators and SYSTEM could run, until the first `tenant update`, which
+  leaves the folder's own: any account may read and run it, and only administrators may
+  change it. The script now gives the binary the folder's permissions itself, so an install
+  and an update leave the same. Who may write the binary was the folder's to say before and
+  still is. Shown on Windows Server 2025 with both scripts. (TEN-660)
+
 ## 0.4.2 (2026-12-10)
 
 - **Security, Windows: a command no longer loads a PowerShell module from the folder it runs

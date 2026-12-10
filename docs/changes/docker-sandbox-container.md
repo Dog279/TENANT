@@ -35,8 +35,11 @@ The wave-1 hardening the live Windows probe motivated is baked in:
   is only ever a destination. A grant that names a deny root is refused at spec time.
 - **A reaper (W1-4).** Killing the CLI leaves the container running, so a cancel or timeout runs
   `docker kill` by name, a deferred cleanup sweeps it, and `SweepLeftovers` clears this instance's
-  containers at startup. Every container carries `tenant.sandbox`, `tenant.trace` and
-  `tenant.instance` labels. Output is capped as it streams, and reaching the cap kills the run.
+  containers at startup. Every container carries `tenant.sandbox`, `tenant.trace`,
+  `tenant.instance` and `tenant.run` labels. The last names the process that started the
+  container: the startup sweep runs beside start-up, not before it (TEN-659), and removes this
+  instance's containers whose run label is another process's or missing, so never one this run
+  has already started. Output is capped as it streams, and reaching the cap kills the run.
 - **Network fail-closed (W1-5).** `inherit` and `allowlist` both map to `--network none`; only an
   operator's explicit `full` opens the bridge. The model can never select it.
 - **Conservative attribution (W1-6, in part).** Only EROFS is a filesystem refusal; a network

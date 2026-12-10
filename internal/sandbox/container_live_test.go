@@ -83,7 +83,7 @@ func livePolicy(work string, wall time.Duration) Policy {
 // leftovers lists the containers carrying b's instance label.
 func leftovers(t *testing.T, b *containerBackend) []string {
 	t.Helper()
-	ids, err := b.instanceContainers(context.Background())
+	ids, err := b.labelledContainers(context.Background(), labelInstance, b.instance)
 	if err != nil {
 		t.Skipf("could not list containers: %v", err)
 	}

@@ -30,6 +30,19 @@ func PrevPath(exe string) string { return sibling(exe, ".prev") }
 // newPath is where Rollback parks the binary it demotes on Windows.
 func newPath(exe string) string { return sibling(exe, ".new") }
 
+// RemoveParked deletes the binary Rollback set aside on Windows
+// (tenant.new.exe), once no process runs it. Rollback cannot do it itself:
+// the binary it demotes is the one that is still running, and Windows does
+// not delete a running image. So the next Tenant to start from exe calls
+// this, and so does the next update (TEN-658: the file stayed for good). A
+// file that is still held stays for the next call. On other systems Rollback
+// parks nothing, and a file of that name is not Tenant's to delete.
+func RemoveParked(exe string) {
+	if runtime.GOOS == "windows" {
+		_ = os.Remove(newPath(exe))
+	}
+}
+
 // heldFor is how long a rename waits for a file that another handle has
 // open. It was 5 seconds until a staged binary stayed held for longer on a
 // machine with an endpoint security agent, in the middle of a full test run
@@ -154,6 +167,6 @@ func Rollback(exe string) error {
 	if _, err := held(prev, func() error { return os.Rename(prev, exe) }); err != nil {
 		return fmt.Errorf("%w: %s is parked at %s; rename it back by hand", err, filepath.Base(exe), filepath.Base(parked))
 	}
-	_ = os.Remove(parked) // fails while the demoted binary still runs; then it is harmless until it exits
+	_ = os.Remove(parked) // fails while the demoted binary still runs; RemoveParked deletes it after it has exited
 	return nil
 }

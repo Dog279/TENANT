@@ -86,16 +86,19 @@ func fakeDockerMain() int {
 		}
 		return 0
 	case "ps":
-		// TENANT_FAKE_DOCKER_PS is "id=instance,id=instance,id": one line per
-		// container, the id and its instance label (empty without one), as the
-		// sweep's --format asks. TENANT_FAKE_DOCKER_STALL=ps never answers.
+		// TENANT_FAKE_DOCKER_PS is "id=instance=run,id=instance,id": one line
+		// per container, the id and the labels after it (empty without one),
+		// as the --format asks. TENANT_FAKE_DOCKER_STALL=ps never answers.
 		if os.Getenv("TENANT_FAKE_DOCKER_STALL") == "ps" {
 			time.Sleep(time.Minute)
 			return 0
 		}
 		for _, entry := range strings.Split(os.Getenv("TENANT_FAKE_DOCKER_PS"), ",") {
-			if id, instance, _ := strings.Cut(entry, "="); id != "" {
-				fmt.Printf("%s\t%s\n", id, instance)
+			if f := strings.SplitN(entry, "=", 3); f[0] != "" {
+				for len(f) < 2 {
+					f = append(f, "")
+				}
+				fmt.Println(strings.Join(f, "\t"))
 			}
 		}
 		return 0
@@ -1048,13 +1051,16 @@ func TestTLSArgs_OnlyForTCP(t *testing.T) {
 	}
 }
 
-// W1-4: the startup sweep lists the containers with their instance label and
-// removes exactly this install's: not another install's, not an unlabelled
-// one. The engine's own label filter is not used (it stalled on one Docker
-// Desktop; see controlTimeout).
+// W1-4: the startup sweep lists the containers with their instance and run
+// labels and removes exactly this install's leftovers: not another install's,
+// not an unlabelled one, and not one this process started (TEN-659: the
+// sweep runs beside start-up, so this run's own containers may be there
+// already). A container of this install with no run label is an older
+// Tenant's, and goes. The engine's own label filter is not used (it stalled
+// on one Docker Desktop; see controlTimeout).
 func TestFakeDocker_SweepLeftovers(t *testing.T) {
 	b, logPath := fakeDocker(t)
-	t.Setenv("TENANT_FAKE_DOCKER_PS", "aaa111=inst-test,zzz999=inst-other,bbb222=inst-test,ccc333,ddd444=inst-test-2")
+	t.Setenv("TENANT_FAKE_DOCKER_PS", "aaa111=inst-test,zzz999=inst-other=run-old,bbb222=inst-test=run-old,ccc333,ddd444=inst-test-2,eee555=inst-test="+b.run)
 	n, err := b.SweepLeftovers(context.Background())
 	if err != nil || n != 2 {
 		t.Fatalf("SweepLeftovers = (%d, %v), want (2, nil)", n, err)
@@ -1064,12 +1070,46 @@ func TestFakeDocker_SweepLeftovers(t *testing.T) {
 		seen = append(seen, strings.Join(c.argv[2:], " "))
 	}
 	want := []string{
-		"ps -a --no-trunc --format {{.ID}}\t{{.Label \"" + labelInstance + "\"}}",
+		"ps -a --no-trunc --format {{.ID}}\t{{.Label \"" + labelInstance + "\"}}\t{{.Label \"" + labelRun + "\"}}",
 		"rm -f aaa111",
 		"rm -f bbb222",
 	}
 	if strings.Join(seen, "|") != strings.Join(want, "|") {
 		t.Fatalf("sweep ran %q, want %q", seen, want)
+	}
+	if b.run == "" || b.run != Container(ContainerOptions{}).run {
+		t.Fatalf("the run label is %q on one backend and %q on another: one process, one value, never empty", b.run, Container(ContainerOptions{}).run)
+	}
+}
+
+// Every container a backend starts carries its process's run label beside
+// the install's: it is what lets the sweep, which no longer runs before the
+// first container can start, leave this run's own alone (TEN-659).
+func TestFakeDocker_RunCarriesTheRunLabel(t *testing.T) {
+	b, logPath := fakeDocker(t)
+	ctx := context.Background()
+	if err := b.Available(ctx); err != nil {
+		t.Fatalf("Available: %v", err)
+	}
+	if _, err := b.Run(ctx, Command{Shell: "echo hi"}, Policy{WorkDir: t.TempDir(), Network: NetNone, Enforce: true,
+		Limits: Limits{Wall: 30 * time.Second, MaxOutputBytes: 4096}}); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	calls, runs := readCalls(t, logPath), 0
+	for _, c := range calls {
+		if len(c.argv) < 3 || c.argv[2] != "run" {
+			continue
+		}
+		runs++
+		argv := "\x00" + strings.Join(c.argv, "\x00") + "\x00"
+		for _, label := range []string{labelInstance + "=" + b.instance, labelRun + "=" + b.run} {
+			if !strings.Contains(argv, "\x00--label\x00"+label+"\x00") {
+				t.Errorf("a run without the label %s: %q", label, c.argv)
+			}
+		}
+	}
+	if runs == 0 {
+		t.Fatalf("the fake CLI ran no container: %v", calls)
 	}
 }
 

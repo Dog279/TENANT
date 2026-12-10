@@ -97,3 +97,14 @@ jobs:
           $env:TENANT_INSTALL_DIR = "$env:RUNNER_TEMP\bin"
           Invoke-Expression (Get-Content -Raw scripts/install.ps1)
           & "$env:RUNNER_TEMP\bin\tenant.exe" version
+          # TEN-660: the binary takes the install folder's permissions. A moved file keeps the
+          # ones it had, the temp folder's, so this installs once more into a folder on the temp
+          # folder's volume that grants BUILTIN\Users (S-1-5-32-545) something the temp folder
+          # does not, and looks for that entry on the binary.
+          $acl = Join-Path ([IO.Path]::GetTempPath()) 'tenant-install-acl'
+          New-Item -ItemType Directory -Force $acl | Out-Null
+          icacls $acl /grant '*S-1-5-32-545:(OI)(CI)RX' /q | Out-Null
+          $env:TENANT_INSTALL_DIR = $acl
+          Invoke-Expression (Get-Content -Raw scripts/install.ps1)
+          $users = @((Get-Acl "$acl\tenant.exe").Access | Where-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-545' })
+          if ($users.Count -eq 0) { throw "tenant.exe has the temp folder's permissions, not the install folder's" }
