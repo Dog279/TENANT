@@ -5,6 +5,17 @@ Releases page.
 
 ## Unreleased
 
+- **macOS: what process protection stops, as measured on a Mac.** The macOS controls had
+  been compiled and tested, and never run on a Mac. On macOS 26.5 a debugger is refused,
+  outright on the binary that `tenant service install` signs, and an ordinary program of the
+  same user is refused the process's memory by macOS itself. Apple's own inspection tools
+  (`vmmap`, `sample`, `heap`, `leaks`) are not stopped: they print the memory map, the call
+  stacks and the sizes of allocations, and showed no contents of writable memory. The
+  runbook expected `vmmap` to be refused; it and `SECURITY.md` now say what was measured.
+  The same run showed a background job on a macOS host ending with Tenant, after a clean
+  stop and after a kill. Nothing changes in what Tenant does. The record is
+  `docs/qa/2026-12-09-macos-acceptance-macos-26.md`. (TEN-648, TEN-650)
+
 - **Fleet: a revoked machine is told once.** The master could send the "revoked" notice
   twice to a machine that did not hang up on the first: once when it saw the change in
   `fleet.json`, and again when the machine's failed hello or its next message found it
@@ -1159,7 +1170,9 @@ Releases page.
     check the flag on the copy, and only then move it into place. If signing fails, what was
     installed stays as it was and the command says so. Doctor reports the flag and the kind of
     signature, and the audit raises a release binary that lacks it. The signing step has not
-    yet run on a Mac either: it is tested against a stand-in for `codesign`. The command line
+    yet run on a Mac either: it is tested against a stand-in for `codesign`. (Both ran on a
+    Mac on 2026-12-09, after this release: `docs/qa/2026-12-09-macos-acceptance-macos-26.md`.)
+    The command line
     and the environment Tenant started with stay readable to your other programs, so a key set
     in an environment variable is reported: a warning in the system log at start, and a finding
     in `tenant security audit`. Save keys with `/configure <plugin>` or the dashboard's keys

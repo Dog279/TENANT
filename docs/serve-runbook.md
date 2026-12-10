@@ -436,12 +436,13 @@ protection"; `tenant security audit` raises a finding when one is off.
 |---|---|---|
 | Linux | a debugger (`ptrace`), `/proc/<pid>/mem`, `/proc/<pid>/environ`, `process_vm_readv`, `pidfd_getfd`, `perf_event_open`; no crash dump, to a file or to a crash collector | the command line, `/proc/<pid>/status` |
 | Windows | reading memory, a dump (Task Manager, procdump), a debugger, reading, suspending or redirecting a thread, rewriting the access lists, changing the process's token, the full-access handle the console host would hold, code loaded through a window (serve owns none) | the command line, the program's path, the account |
-| macOS | a later debugger attach (reported as "attach denied, not verified"), core files; with the hardened runtime on the installed binary, a debugger outright (see below) | the command line, and the environment Tenant started with |
+| macOS | a later debugger attach (reported as "attach denied, not verified"), core files; with the hardened runtime on the installed binary, a debugger outright (see below) | the command line, and the environment Tenant started with; through Apple's own tools (`vmmap`, `sample`, `heap`, `leaks`), the memory map, the call stacks and the sizes of allocations |
 
 It is one layer. The files on disk are as readable as before, an administrator or root is not
 stopped, and neither is a program that started Tenant itself, or one that gets in during the
-instant between Tenant's start and these controls. The Linux and Windows rows were run on real
-machines (WSL2 kernel 6.18, Windows 11); the macOS row has not been run on a Mac.
+instant between Tenant's start and these controls. Each row was run on a real machine: WSL2
+kernel 6.18, Windows 11, and macOS 26.5 on Apple silicon
+(`docs/qa/2026-12-09-macos-acceptance-macos-26.md`).
 
 Not stopped on Windows, and open in this release:
 
@@ -600,7 +601,9 @@ Where to read why a service did not start:
 - **Linux:** `journalctl -t tenant` (the syslog line), and `journalctl --user -u tenant` for the
   `error:` line the unit's stderr carries.
 - **macOS:** `~/Library/Logs/tenant/serve.err.log` has the `error:` line; the syslog line is
-  `log show --last 10m --predicate 'eventMessage CONTAINS "did not start"'`.
+  `/usr/bin/log show --last 10m --predicate 'eventMessage CONTAINS "did not start"'` (in zsh a
+  bare `log` is the shell's own command). On macOS 26.5 the line Tenant writes could not be
+  read back there, so go by `serve.err.log` (TEN-651).
 
 A start that did not happen (this refusal, and since 2026-12 any failure before the log book is
 open) is the one thing Tenant writes to the system's own log. The writes themselves are
@@ -637,9 +640,13 @@ a release binary without it. A source build without it is not a finding: it is "
 not verified", and `tenant service install` signs it. A release signed and notarized with a
 Developer ID certificate is TEN-539.
 
-**None of this has run on a Mac.** The Go side is tested against a stand-in for `codesign`, the
-script under `sh` against one on `PATH`, and the Packaging workflow's macOS job checks the flag
-on what the script installs. On a Mac, check:
+**Checks 2, 3, 4 and 6 below were run on a Mac on 2026-12-09** (macOS 26.5, Apple silicon;
+`docs/qa/2026-12-09-macos-acceptance-macos-26.md`): `tenant service install` signed a source
+build where it was and the service ran on it, doctor saw the flag, and `lldb` was refused
+outright with no prompt. Checks 1 and 5 have not been run: they need a release. Apart from
+that the Go side is tested against a stand-in for `codesign`, the script under `sh` against
+one on `PATH`, and the Packaging workflow's macOS job checks the flag on what the script
+installs. On a Mac, check:
 
 ```sh
 # 1. The install script signs what it installs.
@@ -651,10 +658,11 @@ codesign --verify --strict "$HOME/.local/bin/tenant" && echo verified
 tenant version
 tenant doctor | grep -A12 'process protection'   # want "on:  the hardened runtime on this binary … (ad hoc, signed on this machine)"
 
-# 3. A debugger and vmmap are refused outright, with no password prompt.
+# 3. A debugger is refused outright, with no password prompt. vmmap is not: it is one of
+#    Apple's own tools, which read the map of any process of the same user (TEN-650).
 tenant serve --backend echo --dashboard=false --data /tmp/t-data --config /tmp/t-cfg &
-lldb -p "$!" -o detach -o quit                   # want "attach failed … Not allowed to attach to process"
-vmmap "$!" | head -3                             # want a refusal, and no password prompt
+lldb -p "$!" -o detach -o quit </dev/null        # want "attach failed … Not allowed to attach to process"
+vmmap "$!" | head -3                             # prints its listing, and no password prompt
 kill "$!"
 
 # 4. A source build: nothing warns, and `service install` signs it where it is.
@@ -673,7 +681,7 @@ tenant update && codesign -dv "$(command -v tenant)" 2>&1 | grep '^CodeDirectory
 # 6. The tests, on the Mac, and the system-log line.
 go test ./cmd/tenant ./internal/procprotect
 TENANT_LIVE_SYSTEM_LOG=1 go test ./cmd/tenant -run TestSystemLogLive
-log show --last 5m --predicate 'eventMessage CONTAINS "TEN-535"'
+/usr/bin/log show --last 5m --predicate 'eventMessage CONTAINS "TEN-535"'   # macOS 26.5 showed no line: TEN-651
 ```
 
 ## Health
