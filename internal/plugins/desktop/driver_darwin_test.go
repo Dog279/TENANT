@@ -621,6 +621,56 @@ func TestLiveFront(t *testing.T) {
 	}
 }
 
+// A panel that takes the keyboard without its program coming to the front, on
+// request: TENANT_LIVE_DESKTOP=1 go test -run LiveSpotlight ./internal/plugins/desktop
+// It opens Spotlight with cmd+space over the program this runs in, and checks
+// that the driver names Spotlight as the program with the keyboard: the card
+// an operator approves is worded from that name, and it said "into TextEdit"
+// for text that went into Spotlight (TEN-652). Keys aimed at the program
+// behind are not sent while Spotlight has the keyboard, and Escape, sent to
+// Spotlight, gives the keyboard back.
+func TestLiveSpotlight(t *testing.T) {
+	if os.Getenv("TENANT_LIVE_DESKTOP") != "1" {
+		t.Skip("set TENANT_LIVE_DESKTOP=1 to open Spotlight and close it again")
+	}
+	drv := Native()
+	behind, err := drv.Aim(ctx, nil)
+	if err != nil || behind.PID == 0 {
+		t.Fatalf("the program this runs in: %+v, %v", behind, err)
+	}
+	if err := drv.Send(ctx, behind, press(Super, "space")); err != nil {
+		t.Fatal(err)
+	}
+	// Whatever the checks below find, Spotlight is not left open.
+	defer macSend(ctx, nil, press(0, "escape"), true, false)
+	has := func(want func(Target) bool) (now Target) {
+		for range 40 {
+			if now, _ = drv.Aim(ctx, nil); want(now) {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		return now
+	}
+	spot := has(func(now Target) bool { return now.ID == "com.apple.Spotlight" })
+	if spot.ID != "com.apple.Spotlight" {
+		t.Fatalf("after cmd+space the keyboard is reported as %s: either cmd+space does not open Spotlight on this Mac, or its panel is not seen", spot)
+	}
+	t.Logf("with Spotlight open over %s, the keyboard is %s's (terminal or editor: %v)", behind, spot, spot.Shell)
+	if spot.Shell {
+		t.Error("Spotlight is taken for a terminal")
+	}
+	if err := macSend(ctx, &behind, press(0, "right"), true, false); !errors.Is(err, errOffTarget) || !strings.Contains(err.Error(), "Spotlight") {
+		t.Errorf("a key aimed at %s while Spotlight has the keyboard: %v, want it not sent and Spotlight named", behind, err)
+	}
+	if err := drv.Send(ctx, spot, press(0, "escape")); err != nil {
+		t.Errorf("Escape to Spotlight: %v", err)
+	}
+	if back := has(func(now Target) bool { return now.PID == behind.PID }); back.PID != behind.PID {
+		t.Errorf("after Escape the keyboard is %s's, want it back with %s", back, behind)
+	}
+}
+
 // Text and keys into a program that is not a text view, on request:
 // TENANT_LIVE_DESKTOP=1 go test -run LiveCalculator ./internal/plugins/desktop
 // It opens Calculator, works out 12 × 3 twice (typed as text, then pressed

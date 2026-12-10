@@ -110,8 +110,14 @@ afterwards, and doctor's log-book checks do not notice. It does not
 protect the data: the dashboard token, the credentials file, memory, logs and
 run traces are plain files that a program of the same user can read, and such
 a program can also stop Tenant and run its own copy against them. The Linux
-and Windows controls were shown to refuse each access on a real machine; the
-macOS ones have not been run on a Mac. There is no run-time switch; a build
+and Windows controls were shown to refuse each access on a real machine. On a
+Mac (macOS 26.5, Apple silicon, developer mode off) a debugger was refused,
+outright on a binary with the hardened runtime, and an ordinary program of the
+same user was refused the process's memory by macOS itself. Apple's own
+inspection tools (`vmmap`, `sample`, `heap`, `leaks`) are not stopped there:
+for any process of the same user they print the memory map, the call stacks
+and the sizes of allocations. They showed no contents of writable memory
+(`docs/qa/2026-12-09-macos-acceptance-macos-26.md`). There is no run-time switch; a build
 made with `-tags debugattach` has no protection and says so in
 `tenant version`, `tenant doctor` and `tenant security audit`.
 

@@ -334,6 +334,30 @@ func TestAFleetMachinesScreenIsBehindItsOwnSwitch(t *testing.T) {
 	}
 }
 
+// `enable` and `disable` reach the switch through the command line. The check
+// for stray arguments once let only `updates` keep its word, so the command
+// the runbook names answered "unexpected argument" (TEN-656).
+func TestChildDesktopWordsReachTheCommand(t *testing.T) {
+	m := newFleetMaster(t)
+	dir, _, _ := enrollChild(t, m, "box", childInstallOpts{})
+	for _, word := range []string{"enable", "disable"} {
+		err := cmdChild(context.Background(), []string{"desktop", "--dir", dir, word})
+		if word == "enable" && !desktop.Built {
+			if exitCode(err) != 2 || !strings.Contains(err.Error(), "not built") {
+				t.Fatalf("desktop enable where nothing is built: %v", err)
+			}
+			continue
+		}
+		c, lerr := fleet.LoadChild(fleet.ChildPath(dir))
+		if err != nil || lerr != nil || c.Desktop != (word == "enable") {
+			t.Fatalf("tenant child desktop %s: %v; child.json has desktop=%v (%v)", word, err, c.Desktop, lerr)
+		}
+	}
+	if err := cmdChild(context.Background(), []string{"desktop", "--dir", dir, "enable", "again"}); err == nil || !strings.Contains(err.Error(), "unexpected argument") {
+		t.Errorf("a second word: %v, want it refused", err)
+	}
+}
+
 // `tenant child desktop` turns a fleet machine's switch on that machine, a
 // running child takes it up at once, and the child writes the change in its
 // audit log.
