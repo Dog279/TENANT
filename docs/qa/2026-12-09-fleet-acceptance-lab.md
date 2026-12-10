@@ -5,7 +5,8 @@
 **Verdict:** passed. Enroll, remove, commands, background jobs, file edits, `fleet_call`, update
 and rollback all did what the runbook says, on Windows and on Linux. One command was found
 broken (TEN-656) and one message is cut short (TEN-657). An update from a signed release was
-not run: there is no release yet.
+run the next day, against `v0.4.2-rc.1`, and passed ("The update from a signed release,
+2026-12-10" below).
 
 This is the record of one round on one fleet. It is short: fifteen minutes of fleet work, not a
 soak.
@@ -59,12 +60,59 @@ the rollback of step 3 and the two refusals of step 4.
    answer is framed with its name. It is the same fault as TEN-653, seen here on the fleet
    tools.
 
+## The update from a signed release, 2026-12-10
+
+`v0.4.2-rc.1` is the public repository's first release. The three machines were put back on
+their checkpoint first (all on the release `0.4.2-alpha.1`, fleet linked), and the attack agent
+that shares the lab was checked to be idle before anything moved: no model call since the day
+before.
+
+The lab has no internet. An update needs the master to fetch from GitHub and to hold its links
+at the same moment, since `tenant fleet update` fetches when it sends. So the machines' network
+adapters were moved to a network with internet for ten and a half minutes (17:30 to 17:41 UTC)
+and then back. The master's address there was added first with `tenant fleet address add`, the
+machines were told it over their links, and both dialled it by themselves once the lab address
+stopped answering. It was taken off the list again afterwards.
+
+| Step | What happened |
+|---|---|
+| `tenant update --check` on the master | "update available: 0.4.2-alpha.1 -> 0.4.2-rc.1". A prerelease takes the newest version at least as finished as itself, and nothing was named |
+| `tenant update --yes` on the master (a Windows service as SYSTEM, from an administrator's SSH session) | "verified checksum and the project key's signature", the backup written, "updated 0.4.2-alpha.1 -> 0.4.2-rc.1" in nine seconds. The service runs the new version and both machines linked again within half a minute |
+| `tenant fleet update --all` | For each machine: the master fetched the release for the machine's system and verified it; "the machine verified the release's signature itself, with the project key its own Tenant carries"; "back on the new version 0.4.2-rc.1". Linux 18.3 MB, Windows 18.9 MB, about 45 seconds for the two |
+| `tenant update --rollback` on the master | The service runs `0.4.2-alpha.1` again |
+| `tenant update --rollback` on the Linux machine, and its service restarted | It runs `0.4.2-alpha.1` and links to the master, which is then one version behind the Windows machine and level with this one |
+| Forward again: `tenant update --yes` on the master, then `tenant fleet update --all` | The master and the Linux machine are back on `0.4.2-rc.1`, each with the signature verified. For the Windows machine: "already runs 0.4.2-rc.1, by its own account: nothing was sent" |
+| The release's `install.sh` on the Linux machine and `install.ps1` on the Windows machine, each into a throwaway folder | Both installed `0.4.2-rc.1` after the checksum check. The Windows binary has no zone mark. The folders were removed and the Windows account's PATH put back |
+| Back in the lab | The three machines have their lab addresses, GitHub does not answer from any of them, the links are on the lab address, and the list of addresses is as it was |
+| `tenant doctor` on the master | 47 OK, 1 WARN (the exec sandbox is the host, the default), 0 FAIL, as before the update. Both machines "online; runs 0.4.2-rc.1, as this master does; memory in step" |
+
+### Before and after
+
+The point of the comparison is whether an update done the ordinary way leaves a machine weaker.
+
+| Check | Before | After |
+|---|---|---|
+| `scripts/hardening/check-windows.ps1` and `check-linux.sh`, as the standard account | 0 problems on all three | 0 problems on all three |
+| Every TCP port, scanned from the lab's attack machine | master 22, 9771, 9777; each machine 22 | the same |
+| Services, scheduled tasks, firewall rules, accounts, administrators, start-up entries, the machine's PATH | recorded | no difference |
+| The install folder | the binary | the binary and the previous one (`tenant.prev`). On the master also `tenant.new.exe`, left by the rollback (TEN-658) |
+| The pre-update backup, read as the standard account | | refused: the file and its folder |
+| Permissions on the Windows binary | administrators and SYSTEM only: it had been moved in by hand | the folder's own, so a standard user may read and run it, and still cannot write it (TEN-660) |
+
+**TEN-642 on the released builds.** The same planted module, the same command (`grep`, with
+the planted folder as its working directory), asked of the Windows machine through the
+master's agent. On `0.4.2-alpha.1`: "PLANTED-MODULE-RAN", and the marker file says "module ran
+as nt authority\system". On `0.4.2-rc.1`: "grep : The term 'grep' is not recognized", and no
+marker. The planted folder was removed.
+
+The round left the three machines on `0.4.2-rc.1`, updated the ordinary way, behind the lab's
+wall.
+
 ## Not run, and why
 
 | | Why not |
 |---|---|
-| An update from a release, with the machine verifying the release's signature | The public repository has no release. The refusals in step 4 show the rule; the path that passes it was not run |
-| A rollout to several machines a few at a time, and a master restarted in the middle of one | Two machines, and no release to send |
+| A rollout to several machines a few at a time, and a master restarted in the middle of one | Two machines. `tenant fleet update --all` on 2026-12-10 goes one machine after the other and is not a rollout |
 | Moving a machine to another master (`rehome`), and losing the master | One master |
 | `fleet_copy` | Not tried |
 | The screen tools on a fleet machine with a desktop | Neither child has one: both run as the machine's service. Step 10 is the refusal only. TEN-656 was found while setting this up |
