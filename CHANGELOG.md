@@ -5,6 +5,14 @@ Releases page.
 
 ## Unreleased
 
+- **Fleet: an acceptance round on three real machines.** A Windows Server master with a
+  Windows and a Linux machine, on builds of `main`: an older machine under a newer master,
+  an update through the fleet, a broken build rolled back by the machine itself, the default
+  rule refusing a build, removing and enrolling a machine, and the agent's commands,
+  background jobs, file edits and `fleet_call` on both. The record is
+  `docs/qa/2026-12-09-fleet-acceptance-lab.md`. An update from a signed release is not in
+  it: there was no release to send. (TEN-598)
+
 - **macOS: what process protection stops, as measured on a Mac.** The macOS controls had
   been compiled and tested, and never run on a Mac. On macOS 26.5 a debugger is refused,
   outright on the binary that `tenant service install` signs, and an ordinary program of the

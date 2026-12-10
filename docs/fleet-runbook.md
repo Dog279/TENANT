@@ -32,8 +32,10 @@ tenant fleet init --listen 0.0.0.0:9777 --address master.example.net:9777
 - `--listen` is where the one fleet port binds (`fleet.listen` in `config.json`; the default
   is `0.0.0.0:9777`). Children dial in, so it is not a loopback address on a real fleet. On a
   Windows master, expect Windows Firewall to ask about the first listener on an address that
-  is not loopback; allow it for the networks your machines are on. (Not yet tried on a real
-  master: the tests listen on loopback only.)
+  is not loopback; allow it for the networks your machines are on. A Tenant that runs as a
+  service has no desktop for Windows to ask on: add the rule yourself, or the port stays
+  closed. (Tried on a real master, a Windows Server 2025 with Tenant as a service and two
+  machines: `docs/qa/2026-12-09-fleet-acceptance-lab.md`. The rule there was added by hand.)
 - `--address` (repeatable) is what the machines dial. Without it `init` offers this
   computer's name and its IPv4 addresses. Change the list one address at a time with
   `tenant fleet address list | add HOST:PORT | remove HOST:PORT` (or replace it whole with
