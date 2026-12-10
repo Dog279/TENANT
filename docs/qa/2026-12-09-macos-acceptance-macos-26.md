@@ -5,8 +5,9 @@
 TEN-647 and TEN-598.
 **Verdict:** ten of the eleven rows ran. Seven passed outright. Rows 3, 5 and 7 did what they
 are for and turned up seven findings between them (TEN-649 to TEN-655), one of them a failing
-test. Row 10 and everything that needs a release were not run. The fleet round ran later the
-same evening and has a record of its own (`docs/qa/2026-12-09-fleet-acceptance-lab.md`).
+test. Row 10 was not run. Everything that needs a release was run the next day, against
+`v0.4.2-rc.1` ("The release path, 2026-12-10" below). The fleet round ran later the same
+evening and has a record of its own (`docs/qa/2026-12-09-fleet-acceptance-lab.md`).
 
 This is the record of one run on one Mac. It is the first time Tenant's test suite ran under
 the race detector on macOS, and the first time the macOS paths that CI's runner cannot reach
@@ -38,7 +39,7 @@ The rows and their order are TEN-648's.
 | 2 | Build, vet, and the whole suite with `-race` | **Passed.** 97 packages ok, 13 with no tests, `cmd/tenant` 1,507 s |
 | 3 | The gated live tests: desktop, launchd service, container | **Service passed. Desktop: 4 of 4 passed**, once a system dialog was answered (finding 7) and after one failure that was the test's own (finding 6). **Container: 25 of 26 passed, 1 failed (finding 1)** |
 | 4 | The Seatbelt escape harness and red-team suite, then the container backend | **Passed.** Every attack contained on both backends |
-| 5 | Process protection: the checks in `docs/serve-runbook.md` | **Checks 2, 3, 4 and 6 run; 1 and 5 not run (no release).** The debugger is refused outright on the signed binary. `vmmap` is not refused (finding 2). The system-log line cannot be read back (finding 3) |
+| 5 | Process protection: the checks in `docs/serve-runbook.md` | **Checks 2, 3, 4 and 6 run that day; 1 and 5 the next day against `v0.4.2-rc.1`, and they passed.** The debugger is refused outright on the signed binary. `vmmap` is not refused (finding 2). The system-log line cannot be read back (finding 3) |
 | 6 | A background job on the host ends when Tenant ends | **Passed**, for a clean stop and for a kill |
 | 7 | Computer use: approved, denied, a terminal, and the TEN-622 cases | **Passed, with two findings.** The approved actions happened, the denied ones touched nothing, and Terminal, Script Editor, Automator and Shortcuts were refused keys. With Spotlight open the card names the wrong program (finding 4), and typing raises a private-data question it should not (finding 5) |
 | 8 | A helper started by an API-key turn is refused the screen tools (TEN-646) | **Passed.** No request filed for the API-key turn's helper; one request waited for the signed-in turn's |
@@ -162,7 +163,8 @@ place the suite runs with it.
 ### 5. Process protection
 
 The runbook's paths under `/tmp` were a scratch folder here; nothing else differs. Checks 1
-(the install script) and 5 (`tenant update`) were not run: they need a release.
+(the install script) and 5 (`tenant update`) need a release. They were run on 2026-12-10 against
+`v0.4.2-rc.1` and are in "The release path, 2026-12-10".
 
 **Check 4, a source build.** `codesign -dv` on a fresh build shows
 `flags=0x20002(adhoc,linker-signed)`. `tenant doctor` says "a source build without the hardened
@@ -304,14 +306,52 @@ approval came up, because both switches were given at start.
 Not seen, because nothing here was rebuilt between grants and no service used the screen:
 whether macOS asks again after a rebuild, and what it asks of Tenant's own binary under launchd.
 
+## The release path, 2026-12-10
+
+`v0.4.2-rc.1` is the public repository's first tag and first release (commit `4157418`). Its
+release run was the first to do the keyless signing, the attestations and the install smoke
+jobs on three systems, which a private repository skips. All of it passed, and the release has
+17 files, `checksums.txt.sig` among them.
+
+On this Mac everything below ran in a scratch folder. The Tenant installed on it
+(0.4.1-alpha.2, a root fleet child) was not touched: the update steps worked on a copy of its
+binary, with scratch config and data folders.
+
+| Step | What happened |
+|---|---|
+| The release's own `install.sh`, with `TENANT_INSTALL_DIR` set to a scratch folder | It downloaded the archive, checked it against `checksums.txt` and installed `0.4.2-rc.1`. `codesign -dv` shows `flags=0x10002(adhoc,runtime)`, `codesign --verify --strict` says verified, and the binary has no quarantine mark. This is runbook check 1 |
+| `tenant update --check` on a copy of the installed 0.4.1-alpha.2 | "update available: 0.4.1-alpha.2 -> 0.4.2-rc.1", exit status 10. That binary was built from the repository this one replaced, and it carries the project key |
+| `tenant update --yes` on that copy | "verified checksum and the project key's signature", the backup written, "updated 0.4.1-alpha.2 -> 0.4.2-rc.1". So this repository signs with the key that the Tenants already installed carry |
+| `tenant update --rollback` | The previous binary is back: `0.4.1-alpha.2` |
+| The same with a service: `tenant service install` on a copy of 0.4.1-alpha.2, then `tenant update --yes` | The service answered on 0.4.1-alpha.2; the update verified the signature; the service then answered on `0.4.2-rc.1`. The binary it runs shows `flags=0x10002(adhoc,runtime)` and verifies. This is runbook check 5. The command took about 85 seconds |
+| `tenant update --rollback` with the service running | The service answered on 0.4.1-alpha.2 again, about 40 seconds later |
+| `tenant service uninstall` | The LaunchAgent, its process and its listener are gone |
+
+Two things about the service steps:
+
+- **The first try read "not reachable" after every step.** It asked `tenant service status`
+  within a second or two. The service needs some seconds before it answers (about 14 on its
+  first start here), so the second try waited, and that is the one in the table.
+- **Finding 8 (TEN-659): at both restarts of this test the service waited 20 seconds for
+  `docker`.** The service's log has "sandbox: could not sweep leftover containers ... the
+  docker CLI did not answer a container listing in time" at the restart after the update and
+  at the one after the rollback, on 0.4.2-rc.1 and on 0.4.1-alpha.2 alike, so it is not new
+  in this release. Start-up is held to the sweep's 20-second limit and then goes on, which
+  is a good part of the time those two restarts took. Docker Desktop was running, and
+  `docker ps` answered in a quarter of a second from a shell a minute later.
+  **It is not every restart.** Twenty minutes later the same service was started eight
+  times, four with the unit as `tenant service install` writes it and four with its
+  `ProcessType: Background` taken out, and it answered within 6 seconds each time with no
+  warning. Run alone as a launchd job, the sweep's two `docker` calls took a second each,
+  and 4 and 2 seconds under a unit marked Background. What made the two restarts of the
+  update different was not established.
+
 ## Not run, and why
 
 | Check | Why not |
 |---|---|
-| Install from the one-line installer, update with the signature check, roll back | The public repository has no tag and no release |
-| Process-protection checks 1 and 5 | The same |
 | Row 10: a fleet child installed as root, reaching the logged-in user's screen (TEN-625 line 3) | This Mac already runs an older released Tenant as its root fleet child, under the label and in the folder a new one would take. The test would have to replace it and put it back, with the administrator password, and that was not done without the owner's word. The open question stays open: whether macOS grants the screen to a service at all |
-| A fleet round with the Windows and Ubuntu machines (TEN-598) | Run later the same evening, driven from this Mac over its VPN, and written up by itself: `docs/qa/2026-12-09-fleet-acceptance-lab.md`. Each machine answered with the SSH host key already on file. What it leaves out is an update from a signed release, for want of one |
+| A fleet round with the Windows and Ubuntu machines (TEN-598) | Run later the same evening, driven from this Mac over its VPN, and written up by itself: `docs/qa/2026-12-09-fleet-acceptance-lab.md`. Each machine answered with the SSH host key already on file. The update from a signed release was run the next day and is in that record too |
 | The screen tools through `fleet_call` against a second machine (TEN-625 line 2) | Neither lab machine has a desktop: both run their child as the machine's service. The fleet round shows only that a script's turn is refused on the master |
 
 ## What this run does not show
@@ -323,7 +363,8 @@ whether macOS asks again after a rebuild, and what it asks of Tenant's own binar
   was seen with the mode off only.
 - **A Developer ID signature or a notarized binary** (TEN-539). The signed binary here was
   signed on the machine, ad hoc.
-- **A release binary.** Everything ran from a source build of `ab3fe79`.
+- **A release binary, for the rows of 2026-12-09.** Those ran from a source build of `ab3fe79`.
+  The release path was run the next day on `v0.4.2-rc.1`; the screen rows were not repeated on it.
 - The race detector found nothing in one pass of the suite and 200 passes of two tests. It
   reports the races that happen in a run, not the ones that could.
 
@@ -337,7 +378,7 @@ TEN-625 lists five real-machine runs. The first was the Windows run of 2026-12-0
 | 2. `/computer --fleet` and the screen tools through `fleet_call`, against a second machine | Not run with a screen: no second machine with a desktop. The fleet round has the refusal of a script's turn |
 | 3. A fleet child installed as the machine's service, starting the screen programs in the signed-in user's session | Not run (row 10) |
 | 4. The exit path of a background job on a macOS host | **Run, passed** (row 6): no job left after a clean stop or a kill |
-| 5. macOS process protection | **Run** (row 5): checks 2, 3, 4 and 6 of the runbook, with findings 2 and 3. Checks 1 and 5 wait for a release |
+| 5. macOS process protection | **Run** (row 5): checks 2, 3, 4 and 6 of the runbook, with findings 2 and 3. Checks 1 and 5 were run on 2026-12-10 against `v0.4.2-rc.1` and passed |
 
 This run also adds to line 1 what the Windows run left out on purpose: an approved look and an
 approved action, and a denied typed text (row 7).

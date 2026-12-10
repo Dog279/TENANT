@@ -5,6 +5,8 @@ Releases page.
 
 ## Unreleased
 
+## 0.4.2 (2026-12-10)
+
 - **Security, Windows: a command no longer loads a PowerShell module from the folder it runs
   in.** Windows PowerShell puts the account's own module folder first in its search path, and
   for an account with no Documents folder, which is what a service runs as, that entry is the
@@ -53,6 +55,25 @@ Releases page.
   The same run showed a background job on a macOS host ending with Tenant, after a clean
   stop and after a kill. Nothing changes in what Tenant does. The record is
   `docs/qa/2026-12-09-macos-acceptance-macos-26.md`. (TEN-648, TEN-650)
+
+- **The release path, run on real machines against `v0.4.2-rc.1`.** That tag is this
+  repository's first release, and its release run was the first to do the keyless signing,
+  the attestations and the install smoke jobs on three systems. On a Mac: the release's
+  install script, `tenant update` from 0.4.1-alpha.2 with the signature checked by the key
+  that older binary carries, a rollback, and the same under a launchd service (the runbook's
+  macOS checks 1 and 5). On the lab fleet: `tenant update` on a Windows service, then
+  `tenant fleet update --all` to a Windows and a Linux machine, each machine verifying the
+  release's signature itself; a rollback and forward again; both install scripts. Each lab
+  machine was compared before and after: the standard-user check finds 0 problems both
+  times, and the open ports, services, tasks and accounts are the same. TEN-642 was shown on
+  the released builds: the planted module ran as SYSTEM on 0.4.2-alpha.1 and is "not
+  recognized" on 0.4.2-rc.1. Found on the way: a rollback on Windows leaves `tenant.new.exe`
+  behind (TEN-658), a Mac's service waited 20 seconds at each of the update test's two
+  restarts for a `docker` command that did not answer, and at none of eight starts
+  afterwards (TEN-659), and the permissions on the Windows binary depend on whether it was
+  installed or updated (TEN-660). The records are
+  `docs/qa/2026-12-09-macos-acceptance-macos-26.md` and
+  `docs/qa/2026-12-09-fleet-acceptance-lab.md`. (TEN-648, TEN-598)
 
 - **Fleet: a revoked machine is told once.** The master could send the "revoked" notice
   twice to a machine that did not hang up on the first: once when it saw the change in

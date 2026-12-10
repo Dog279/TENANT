@@ -643,10 +643,11 @@ Developer ID certificate is TEN-539.
 **Checks 2, 3, 4 and 6 below were run on a Mac on 2026-12-09** (macOS 26.5, Apple silicon;
 `docs/qa/2026-12-09-macos-acceptance-macos-26.md`): `tenant service install` signed a source
 build where it was and the service ran on it, doctor saw the flag, and `lldb` was refused
-outright with no prompt. Checks 1 and 5 have not been run: they need a release. Apart from
-that the Go side is tested against a stand-in for `codesign`, the script under `sh` against
-one on `PATH`, and the Packaging workflow's macOS job checks the flag on what the script
-installs. On a Mac, check:
+outright with no prompt. **Checks 1 and 5 were run there the next day, against `v0.4.2-rc.1`**:
+the release's install script left a binary with the flag that verifies, and `tenant update`
+from 0.4.1-alpha.2 left one that a launchd service then ran. Apart from that the Go side is
+tested against a stand-in for `codesign`, the script under `sh` against one on `PATH`, and the
+Packaging workflow's macOS job checks the flag on what the script installs. On a Mac, check:
 
 ```sh
 # 1. The install script signs what it installs.
