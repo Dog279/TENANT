@@ -860,6 +860,7 @@ type link struct {
 	slots  chan struct{}         // tools/call in flight
 	credit atomic.Int64          // results the child may still send: one per request sent
 	why    atomic.Pointer[error] // why the master ended the link
+	told   atomic.Bool           // the notice that it is revoked went out, or is being sent
 
 	mu    sync.Mutex
 	calls map[string]*call // tools/call in flight, by call id
@@ -968,6 +969,12 @@ func (l *link) sendAddresses() {
 // the other side has not read yet can lose that data, the notice with it.
 // The read loop cannot wait for what only it can read, and passes false. If
 // the notice is lost all the same, the machine's next handshake is refused.
+//
+// The machine is told once. refuse runs again for a link it has refused: a
+// hello that failed of it asks fleet.json once more, and so does every
+// message the machine still sends. A session that is being closed takes a
+// send until its connection is shut, so the second notice went out too
+// (TEN-647).
 func (l *link) refuse(err error, wait bool) {
 	l.why.CompareAndSwap(nil, &err)
 	// A removed machine is not told "revoked", which would stop it: it dials
@@ -976,7 +983,7 @@ func (l *link) refuse(err error, wait bool) {
 		l.end(err)
 		return
 	}
-	if errors.Is(err, ErrRevoked) || errors.Is(err, ErrUnknown) {
+	if (errors.Is(err, ErrRevoked) || errors.Is(err, ErrUnknown)) && l.told.CompareAndSwap(false, true) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		if l.sess.Notify(ctx, noticeRevoked, nil) == nil && wait {
 			select {

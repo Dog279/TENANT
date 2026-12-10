@@ -331,6 +331,7 @@ func TestSomeChordsAreNeverSent(t *testing.T) {
 		{"darwin", "cmd+ctrl+q", true}, {"darwin", "cmd+shift+q", true}, {"darwin", "cmd+opt+esc", true},
 		{"darwin", "cmd+q", false}, {"darwin", "cmd+w", false}, {"darwin", "ctrl+alt+f2", false},
 		{"windows", "win+l", true}, {"windows", "ctrl+alt+del", true}, {"windows", "alt+f4", false},
+		{"windows", "win+r", true}, {"windows", "ctrl+r", false}, {"windows", "win+shift+r", false}, {"darwin", "cmd+r", false},
 		{"linux", "ctrl+alt+f2", true}, {"linux", "ctrl+alt+backspace", true}, {"linux", "ctrl+alt+f", false}, {"linux", "ctrl+f2", false},
 	} {
 		m, k, err := ParseChord(c.chord)
@@ -340,6 +341,9 @@ func TestSomeChordsAreNeverSent(t *testing.T) {
 		if got := never(c.goos, m, k); got != c.want {
 			t.Errorf("never(%s, %s) = %v, want %v", c.goos, c.chord, got, c.want)
 		}
+	}
+	if why := whyNever("windows", "super+r"); !strings.Contains(why, "Run dialog") || strings.Contains(whyNever("windows", "super+l"), "Run dialog") {
+		t.Errorf("the reasons given for win+r and win+l: %q, %q", why, whyNever("windows", "super+l"))
 	}
 	// Through a Desk, on whatever this test runs on.
 	chords := neverSent[runtime.GOOS]
@@ -351,6 +355,18 @@ func TestSomeChordsAreNeverSent(t *testing.T) {
 	d.Look(ctx, 1)
 	if err := d.Press(ctx, notes, chords[0]); !errors.Is(err, ErrBlocked) || len(drv.sent) != 0 {
 		t.Errorf("Press(%s): %v, sent %d, want ErrBlocked and nothing sent", chords[0], err, len(drv.sent))
+	}
+}
+
+// A kind of action the rule does not know is refused to a terminal, and not
+// passed for want of a case that names it.
+func TestATerminalRefusesAKindItDoesNotKnow(t *testing.T) {
+	term := Target{Name: "Terminal", Where: OnWindow, Shell: true}
+	if err := term.allows(kind(7)); !errors.Is(err, ErrTerminal) {
+		t.Errorf("a terminal and a kind of action nobody declared: %v", err)
+	}
+	if err := (Target{Name: "Notes", Where: OnWindow}).allows(kind(7)); err != nil {
+		t.Errorf("a program that is no terminal: %v", err)
 	}
 }
 

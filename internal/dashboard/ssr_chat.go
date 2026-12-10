@@ -44,6 +44,8 @@ func (s *Server) SetTranscript(fn func() []working.Message) { s.transcript = fn 
 // transcriptHTML renders the last n exchanges of the conversation (TEN-515):
 // each message you sent, the agent's answers as Markdown, and its tool calls
 // as settled cards, so an opened or reloaded page starts where things are.
+// A call that failed or was refused is drawn as the live page drew it, as an
+// error, from what the agent stored with its result (TEN-644).
 // A summary left by compaction is a dim row. nil when no source is wired.
 func (s *Server) transcriptHTML(n int) []template.HTML {
 	if s.transcript == nil {
@@ -108,11 +110,11 @@ func (s *Server) transcriptHTML(n int) []template.HTML {
 			}
 			for _, tc := range m.ToolCalls {
 				r, ok := results[tc.ID]
-				card(toolCardData{id: tc.ID, name: tc.Name, args: string(tc.Arguments), done: ok, result: r.Content})
+				card(toolCardData{id: tc.ID, name: tc.Name, args: string(tc.Arguments), done: ok, result: r.Content, isErr: r.ToolError})
 			}
 		case m.Role == "tool" && !called[m.ToolCallID]:
 			// Its call was compacted away: the result still shows, on its own.
-			card(toolCardData{id: m.ToolCallID, name: "tool", result: m.Content, done: true})
+			card(toolCardData{id: m.ToolCallID, name: "tool", result: m.Content, done: true, isErr: m.ToolError})
 		}
 	}
 	flush()

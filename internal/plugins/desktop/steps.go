@@ -191,9 +191,12 @@ func chordName(m Mods, key string) string {
 // neverSent lists, per operating system, the chords Press refuses whoever
 // approved the action. Each ends the session or takes the screen away from
 // the person watching it (lock, log out, force quit, kill the display
-// server), and nothing the agent is asked to do needs one. What a chord does
-// inside a program (quit it, close a window, delete a file) is not this
-// list's business: that is what approval is for.
+// server), or opens the Run dialog, where what is typed runs as a command
+// (the dialog itself is a terminal to the Desk, however it was opened).
+// Nothing the agent is asked to do needs one: a program is started from the
+// Start menu, a command with os_exec. What a chord does inside a program
+// (quit it, close a window, delete a file) is not this list's business:
+// that is what approval is for.
 var neverSent = map[string][]string{
 	"darwin": {
 		"ctrl+super+q",      // lock the screen
@@ -201,8 +204,17 @@ var neverSent = map[string][]string{
 		"alt+shift+super+q", // log out without asking
 		"alt+super+escape",  // force quit
 	},
-	"windows": {"ctrl+alt+delete", "super+l"},
+	"windows": {"ctrl+alt+delete", "super+l", "super+r"},
 	"linux":   {"ctrl+alt+delete", "ctrl+alt+backspace", "super+l"},
+}
+
+// whyNever is what a chord on the list would do, for the refusal the model
+// reads.
+func whyNever(goos, chord string) string {
+	if goos == "windows" && chord == "super+r" {
+		return "opens the Run dialog, where what is typed runs as a command: start a program from the Start menu, and run a command with os_exec"
+	}
+	return "ends or locks the session"
 }
 
 func never(goos string, m Mods, key string) bool {

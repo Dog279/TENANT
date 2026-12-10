@@ -70,6 +70,7 @@ var (
 	pGetClassNameW                = user32.NewProc("GetClassNameW")
 	pGetWindowTextW               = user32.NewProc("GetWindowTextW")
 	pFindWindowExW                = user32.NewProc("FindWindowExW")
+	pGetDlgItem                   = user32.NewProc("GetDlgItem")
 	pSendInput                    = user32.NewProc("SendInput")
 	pSetCursorPos                 = user32.NewProc("SetCursorPos")
 	pGetCursorPos                 = user32.NewProc("GetCursorPos")
@@ -405,11 +406,15 @@ func winTarget(root uintptr, where string) Target {
 	}
 	prog := winProgram(pid)
 	title := winTitle(root)
+	run := winRunDialog(root, class)
+	if run {
+		prog.name = "the Run dialog" // Explorer's or Task Manager's: the card and a refusal say what it is
+	}
 	if class == "ApplicationFrameWindow" && strings.EqualFold(filepath.Base(prog.exe), "ApplicationFrameHost.exe") && title != "" {
 		prog.name = title // a suspended Store app has no window inside the frame to find it by
 	}
 	return Target{Name: prog.name, Title: title, Where: where, PID: pid,
-		ID: "hwnd:" + strconv.FormatUint(uint64(root), 16), Shell: winShell(prog.exe, class, pid),
+		ID: "hwnd:" + strconv.FormatUint(uint64(root), 16), Shell: run || winShell(prog.exe, class, pid),
 		Tenant: pid > 0 && slices.Contains(winAncestors(), pid)}
 }
 
@@ -486,6 +491,10 @@ func winDescription(exe string) string {
 // the shells (a console window reports the program running in it), the
 // terminals, and the code editors that have a terminal inside them. The
 // terminal Tenant itself runs in is one too, whatever it is (winAncestors).
+// The management console is on it for Task Scheduler and the snap-ins like
+// it (Services, Group Policy, Event Viewer): what is typed into their forms
+// is a command Windows runs later, as another account if the form says so.
+// The Run dialog is known by what is in it, not by a name (winRunDialog).
 //
 // ponytail: a list of the ones in common use, as on macOS. Every action still
 // asks the operator first, naming the program; this stops the ones that
@@ -499,6 +508,31 @@ var winShells = []string{
 	"idea64.exe", "goland64.exe", "pycharm64.exe", "webstorm64.exe", "rider64.exe", "clion64.exe",
 	"phpstorm64.exe", "rubymine64.exe", "datagrip64.exe", "rustrover64.exe", "dataspell64.exe",
 	"claude.exe",
+	"mmc.exe",
+}
+
+// winRunBox is the number of the text box in the Run dialog. It is the same
+// in every language, which the dialog's title is not, and no other dialog
+// of the shell has a control with it.
+const winRunBox = 12298
+
+// winRunDialog reports whether top-level window h is the Run dialog: a
+// dialog whose control winRunBox is a combo box. What is typed there runs as
+// a command, so it is a terminal to the Desk. The dialog belongs to whoever
+// opened it: Explorer for Win+R and the Start button's menu, Task Manager
+// for "Run new task".
+//
+// ponytail: the other places that run what is typed are not known this way,
+// or at all: the Start menu's search box, an Explorer window's address bar,
+// a browser's address bar and its developer console. Typing there is what
+// the operator's approval is for, and the docs say so where computer is set
+// to allow.
+func winRunDialog(h uintptr, class string) bool {
+	if class != "#32770" {
+		return false
+	}
+	box, _, _ := pGetDlgItem.Call(h, winRunBox)
+	return box != 0 && winClass(box) == "ComboBox"
 }
 
 // winShellClasses are window classes that are a terminal whoever draws them:

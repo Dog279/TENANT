@@ -63,6 +63,7 @@ import (
 
 	"tenant/internal/agent"
 	"tenant/internal/approval"
+	"tenant/internal/dashboard"
 	"tenant/internal/logs"
 	"tenant/internal/logs/capture"
 	"tenant/internal/logs/event"
@@ -105,12 +106,20 @@ func execSurfaceFrom(ctx context.Context) string {
 }
 
 // inheritExecSurface carries the exec surface stamped on from onto to, with
-// the offsite approver and lock stamped beside it. A team runtime starts
-// sub-agents on its run window's context (a BaseCtx, or the turn that opened
-// the window) instead of the spawning turn's, which would otherwise drop the
-// stamps: a sub-agent's os_exec would run under the local profile, and a
-// Discord turn's sub-agent would ask the local broker, past Discord's lock.
+// the offsite approver and lock stamped beside it, and the mark of a turn
+// sent with the API key. A team runtime starts sub-agents on its run window's
+// context (a BaseCtx, or the turn that opened the window) instead of the
+// spawning turn's, which would otherwise drop the stamps: a sub-agent's
+// os_exec would run under the local profile, a Discord turn's sub-agent would
+// ask the local broker, past Discord's lock, and the sub-agent of a turn
+// nobody signed in for would work the screen (TEN-646).
+//
+// Everything operatorTurn reads is carried here: a stamp that says who is
+// behind a turn, and is not, gives the turn's helpers more than the turn has.
 func inheritExecSurface(to, from context.Context) context.Context {
+	if dashboard.FromScript(from) {
+		to = dashboard.ScriptTurn(to)
+	}
 	if c := offsiteConfirmFrom(from); c != nil {
 		to = withOffsiteConfirm(to, c)
 	}

@@ -4318,7 +4318,7 @@ Writes the `plugin.desktop` log.
 | [1103](#plugindesktop-1103) | info | Switch | `computer use switched {state} on this machine, {by}` |
 | [2101](#plugindesktop-2101) | warning | Refusal | `{tool} refused: the request did not come from the terminal app or a signed-in dashboard` |
 | [2102](#plugindesktop-2102) | warning | Refusal | `{tool} refused: {reason}` |
-| [2103](#plugindesktop-2103) | warning | Refusal | `the key combination {keys} was refused: it ends or locks the session` |
+| [2103](#plugindesktop-2103) | warning | Refusal | `the key combination {keys} was refused: Tenant never sends it` |
 | [2104](#plugindesktop-2104) | warning | Refusal | `{tool} was approved and not sent: another request was waiting for an answer` |
 | [2105](#plugindesktop-2105) | warning | Refusal | `{tool} refused: computer use is switched off on this machine` |
 | [3001](#plugindesktop-3001) | error | Lifecycle | `Screen could not start: {err}` |
@@ -4430,7 +4430,7 @@ Writes the `plugin.desktop` log.
 - **Fields:** `tool`, `reason`
 - **Find it:** `provider:plugin.desktop id:2102`
 
-**What it means.** A screen action was refused, before anyone was asked, because of the program it was aimed at: a terminal, a script editor or a code editor (keys, text and anything that could paste), or Tenant's own dashboard (everything).
+**What it means.** A screen action was refused, before anyone was asked, because of the program it was aimed at: a terminal, a script editor, a code editor or another place on the list that runs what is typed, such as the Run dialog and Task Scheduler on Windows (keys, text and anything that could paste), or Tenant's own dashboard (everything).
 
 **Why it happens.** What is typed into a terminal runs as a command, past the rules os_exec answers to; and the dashboard's buttons answer Tenant's own requests and change its permissions.
 
@@ -4438,13 +4438,13 @@ Writes the `plugin.desktop` log.
 
 ### plugin.desktop 2103
 
-`the key combination {keys} was refused: it ends or locks the session`
+`the key combination {keys} was refused: Tenant never sends it`
 
 - **Level:** warning · **Channel:** operational · **Task:** Refusal · **Log:** plugin.desktop
 - **Fields:** `keys`
 - **Find it:** `provider:plugin.desktop id:2103`
 
-**What it means.** The model asked for a key combination Tenant never sends: one that locks the screen, logs out, force quits or switches console.
+**What it means.** The model asked for a key combination Tenant never sends: one that locks the screen, logs out, force quits or switches console, or on Windows opens the Run dialog.
 
 **Why it happens.** The model chose it, by mistake or because something on the screen told it to.
 

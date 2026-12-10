@@ -394,7 +394,7 @@ func evaluateSecurityAudit(report *securityAuditReport) {
 	if category, ok := report.Permissions.Categories[catComputer]; ok && category.Mode == modeAllow.String() {
 		if report.ComputerUse {
 			add("permissions.computer-allow", "permissions", auditCritical,
-				"computer use is switched on and allowed without approval: the agent sees the screen and clicks and types in any program unasked",
+				"computer use is switched on and allowed without approval: the agent sees the screen and clicks and types in any program unasked. Terminals, code editors and the Run dialog are refused, but not every place that runs what is typed: the Start menu's search box, an Explorer address bar and a browser's developer console are typed into like any other",
 				"set computer to ask/deny, or switch computer use off (/computer disable)")
 		} else {
 			add("permissions.computer-allow", "permissions", auditWarning,

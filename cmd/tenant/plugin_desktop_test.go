@@ -122,6 +122,32 @@ func TestScreenToolsNeedAnOperatorBehindTheTurn(t *testing.T) {
 	}
 }
 
+// A helper is started on the team run's context, not on its parent turn's
+// (TeamRuntime.Spawn), and takes from the parent what says who is behind the
+// turn. Whatever keeps a turn off the screen tools keeps its helpers off them:
+// a helper has every tool its parent has.
+func TestAHelperHasNoMoreOfAnOperatorThanItsParent(t *testing.T) {
+	yes := func(context.Context, string, string) bool { return true }
+	parents := map[string]context.Context{
+		"a relay's own approver":     withOffsiteConfirm(context.Background(), yes),
+		"the API key and no sign-in": dashboard.ScriptTurn(context.Background()),
+	}
+	for _, s := range []string{surfaceDiscord, surfaceIMessage, surfaceCronExec, surfaceCronShell} {
+		parents["the surface "+s] = withExecSurface(context.Background(), s)
+	}
+	for name, parent := range parents {
+		if operatorTurn(parent) {
+			t.Fatalf("%s: the parent turn counts as an operator's", name)
+		}
+		if operatorTurn(inheritExecSurface(context.Background(), parent)) {
+			t.Errorf("%s: the turn has no operator behind it, and its helper counts as an operator's turn", name)
+		}
+	}
+	if !operatorTurn(inheritExecSurface(context.Background(), context.Background())) {
+		t.Error("the helper of a turn from the terminal app has no operator")
+	}
+}
+
 func TestScreenPluginIsOffUntilAskedFor(t *testing.T) {
 	d := desktopPlugin()
 	if d.On(&pluginFlags{}) {

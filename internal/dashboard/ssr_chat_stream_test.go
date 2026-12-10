@@ -226,6 +226,62 @@ func TestTranscriptFoldsToolCallsInARow(t *testing.T) {
 	}
 }
 
+// A reloaded page shows how each call ended (TEN-644). It used to mark every
+// finished call "ok": a screen action the operator had denied came back with
+// a green label over the words "blocked: this wasn't approved".
+func TestTranscriptMarksACallThatFailed(t *testing.T) {
+	tc := func(id, name string) model.ToolCall {
+		return model.ToolCall{ID: id, Name: name, Arguments: json.RawMessage(`{}`)}
+	}
+	s := New(Config{}, nil, &fakeTools{}, nil, nil, nil)
+	s.SetTranscript(func() []working.Message {
+		return []working.Message{
+			{Role: "user", Content: "go"},
+			{Role: "assistant", ToolCalls: []model.ToolCall{tc("denied", "desktop_front")}},
+			{Role: "tool", ToolCallID: "denied", Content: "blocked: this wasn't approved", ToolError: true},
+			{Role: "assistant", Content: "It was refused.", ToolCalls: []model.ToolCall{tc("a", "os_read"), tc("b", "os_read"), tc("c", "os_read")}},
+			{Role: "tool", ToolCallID: "a", Content: "ra"},
+			{Role: "tool", ToolCallID: "b", Content: "no such file", ToolError: true},
+			{Role: "tool", ToolCallID: "c", Content: "rc"},
+			{Role: "assistant", Content: "Done."},
+			// a result whose call was compacted away
+			{Role: "tool", ToolCallID: "gone", Content: "timed out", ToolError: true},
+		}
+	})
+	var page strings.Builder
+	for _, h := range s.transcriptHTML(20) {
+		page.WriteString(string(h))
+	}
+	got := page.String()
+	label := func(id string) string {
+		at := strings.Index(got, `id="tool-`+id+`"`)
+		if at < 0 {
+			t.Fatalf("no card for call %s:\n%s", id, got)
+		}
+		card := got[at:]
+		card = card[:strings.Index(card, "</summary>")]
+		switch {
+		case strings.Contains(card, `<span class="pill err">error</span>`):
+			return "error"
+		case strings.Contains(card, `<span class="pill ok">ok</span>`):
+			return "ok"
+		}
+		return card
+	}
+	for id, want := range map[string]string{"denied": "error", "a": "ok", "b": "error", "c": "ok", "gone": "error"} {
+		if l := label(id); l != want {
+			t.Errorf("call %s is marked %q after a reload, want %q", id, l, want)
+		}
+	}
+	// A failed call's card is open, as on the live page, and its run counts it.
+	if !strings.Contains(got, `<details class="tool" id="tool-denied" open>`) {
+		t.Errorf("the denied call's card is not open:\n%s", got)
+	}
+	if !strings.Contains(got, `Ran 3 tools <span class="pill err">1 failed</span>`) {
+		t.Errorf("the run of three does not say that one failed:\n%s", got)
+	}
+}
+
 // A stream opens by clearing what an earlier connection may have left on the
 // page: the answer it was writing, its thinking row, its running cards. The
 // /events handler sends that sweep before anything else.

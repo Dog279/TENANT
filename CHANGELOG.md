@@ -5,6 +5,66 @@ Releases page.
 
 ## Unreleased
 
+- **Fleet: a revoked machine is told once.** The master could send the "revoked" notice
+  twice to a machine that did not hang up on the first: once when it saw the change in
+  `fleet.json`, and again when the machine's failed hello or its next message found it
+  revoked too, in the moment before the connection was shut. A real child hangs up on the
+  first notice, so nothing changes for one. It showed as a test that failed now and then
+  on macOS. (TEN-647)
+
+- **Computer use: the rule for a terminal is machine-checked.** The screen tools send no
+  keys and no text to a terminal, a code editor or the Run dialog, and of the pointer only
+  a plain left click and the wheel. That rule is now one function that the Gobra verifier
+  proves for every input. Which program counts as a terminal is still a list, and is not
+  proven. Nothing changes in what is sent. (TEN-633)
+
+- **Fleet: a machine's ceiling is machine-checked.** A fleet machine's own limit
+  (`ceiling` in its `child.json`: `full`, `no-exec` or `read-only`) is refused on the
+  machine, before its master is asked. That decision is now two small functions that the
+  Gobra verifier proves for every state of the machine, every word a ceiling can hold,
+  every action and every answer a master can give: the master is asked only about what
+  the ceiling leaves to it, and the machine says yes only when the master did. Nothing
+  changes in what a machine allows. (TEN-632)
+
+- **Computer use: a helper started by an API-key message is refused the screen tools too.**
+  The screen tools run only with a person behind the request: the terminal app, or a
+  signed-in dashboard. A chat message sent with the API key and no sign-in was refused, but
+  a helper that turn started was not: the mark that says "sent with the API key" was not
+  passed on to it, and a helper has every tool its parent has. It took computer use
+  switched on, a message sent with the key, and the model starting a helper that called a
+  screen tool. The mark now travels with the rest of what says who is behind a turn, and a
+  test goes through each of them. Helpers of Discord, iMessage and scheduled turns were
+  already held. (TEN-646)
+
+- **Sandbox: the rule behind uid 0 on rootless Docker is machine-checked.** A sandboxed
+  command may be uid 0 in its container only on an engine where that id is the account
+  Tenant runs as. The three functions that decide it now carry specifications that the
+  Gobra verifier proves for every id map, every account and every id, in CI whenever they
+  change (`docs/VERIFIED-CORES.md`). The proof found a gap first: with numbers past 32
+  bits in an id map, the check could pass a map that gave the account to a second id. The
+  kernel does not write such numbers and Tenant's reader of the map already refused them,
+  so no install was exposed. An id map row now holds 32-bit numbers and such a row cannot
+  exist. Nothing changes in how commands run. (TEN-630, TEN-631, TEN-645)
+
+- **Dashboard Chat: a call that failed or was refused is marked so after a reload too.** The
+  Chat page drew every finished tool call as "ok" when it was loaded again, because the
+  conversation it draws from did not keep how a call ended. A screen action the operator had
+  denied came back with a green "ok" above the words "blocked: this wasn't approved". The
+  agent now keeps that with each tool result, and a reloaded page draws the call as the live
+  page did: marked "error", its card open, and counted in its run ("Ran 3 tools, 1 failed").
+  Found in the real-desktop run of computer use (`docs/qa/2026-12-09-computer-use-denied-windows-11.md`).
+  (TEN-644)
+
+- **Computer use: more places that run what is typed are refused.** Keys and text are never
+  sent to a terminal or a code editor. On Windows the Run dialog and the management console
+  (Task Scheduler, Services, Group Policy) now count as one, and `win+r` is never sent. On
+  macOS Automator and Shortcuts count as one. The Run dialog is known by what is in it, so
+  it is refused in any display language and however it was opened, Task Manager's "Run new
+  task" included. The list is still a list: the Start menu's search box, an Explorer
+  window's address bar and a browser's address bar and developer console also run what is
+  typed, and are typed into like any other program, after your approval. With `computer` on
+  `allow` nobody reads that text first, and the security audit's `permissions.computer-allow`
+  finding now says so (TEN-622).
 - **Removed: the `crm` plugin.** It ran an external `crm-tool` program that Tenant never
   shipped, so on an install without that program it did nothing. Its seven `crm_*` tools, the
   flags `--crm-tool-path` and `--crm-allow-mutate` and the environment variable
@@ -132,10 +192,15 @@ Releases page.
   for the service to follow as SYSTEM. The install now closes that folder the same way before
   the enrollment code is spent. It refuses, with exit 2 and the path to delete, a folder that is
   a link, or that another account made, or that holds something that is either. A child that an
-  earlier version installed closes the folder at its next start, after an update. Its log
-  says so if something in the folder was made by another account. Sealing the child's own
-  files now refuses a link too, where it used to set the access list on whatever the link
-  pointed to. Found by the standard-user check of the hardening scripts below, on the
+  earlier version installed closes the folder at its next start, after an update. **If it
+  cannot, it does not start** (TEN-621): the folder or something in it is a link, or was made
+  by another account, so the `child.json` there may be one that account put in. The child's
+  log and `tenant child status` name what to delete, and Windows starts the service again
+  within five minutes once it is gone. A fleet update to this version is rolled back on such
+  a machine, and the master shows the same reason. This breaks a machine with such a folder:
+  until now it wrote a warning to its own log and ran on. Sealing the child's own files now
+  refuses a link too, where it used to set the access list on whatever the link pointed to.
+  Found by the standard-user check of the hardening scripts below, on the
   security-test lab's Windows child.
 
 - **Hardening scripts: a fresh machine to a hardened Tenant host in three steps.**

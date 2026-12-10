@@ -230,9 +230,15 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
     any surface: a click could answer it.
   - In a terminal, a script editor, a code editor, and the terminal Tenant
     runs in, keys and text are never sent, and the pointer does only a plain
-    left click and the scroll wheel. The list of such programs is a list: one
-    that is neither on it nor Tenant's own is worked like any other program,
-    after the operator's approval.
+    left click and the scroll wheel. The same holds for the Run dialog and
+    the management console (Task Scheduler) on Windows, where `win+r` is
+    never sent, and for Automator and Shortcuts on macOS. The list of such
+    programs is a list: one that is neither on it nor Tenant's own is worked
+    like any other program, after the operator's approval. **Places that run
+    what is typed and are not on it: the Start menu's search box, an
+    Explorer window's address bar, a browser's address bar and its developer
+    console. With the `computer` category allowed, nobody reads what is
+    typed there first.**
   - What the screen shows is untrusted: a page or a document can carry text
     written to steer the agent. The approval of each action is the control.
   - The approval's record holds what the card showed, the text to be typed
@@ -454,6 +460,62 @@ whenever the insecure mode is activated. Do not use it on a normal desktop or
 as a workaround for Chrome installation or permission problems. Run
 `tenant security audit` to report the effective state.
 
+### What is machine-checked
+
+A few of Tenant's security decisions are written as *verified cores*: small
+functions that carry a specification, which the
+[Gobra](https://github.com/viperproject/gobra) verifier (release v26.09) proves
+against the source code for every input. The proof is run again in CI whenever
+one of them changes. `docs/VERIFIED-CORES.md` is the convention, and an
+architecture test holds the rest of the code to calling them.
+
+This is the whole list. Nothing else in Tenant is machine-checked.
+
+| Function | What is proven |
+| -------- | -------------- |
+| `outsideID` in `internal/sandbox/container_idmap_core.go` | Given the id map of a container, an answer for an id is the id it maps to by the first row that covers it, and the sum does not overflow. No answer means no row covers the id. |
+| `rootIsOnly`, same file | A yes means the account is not uid 0, id 0 inside the container is that account outside it, and no other id inside is that account. |
+| `proveMappedRoot`, same file | It returns evidence only for an account whose uid and gid are not 0, with those ids, and only when `rootIsOnly` holds for the uid map and for the gid map. |
+
+| `leaveToMaster` in `internal/fleet/gate_core.go` | A fleet machine leaves an action to its master exactly when the machine is serving (not paused, its `child.json` readable) and its ceiling is `full`, or is `no-exec` and the action runs no command. Under `read-only`, and under a ceiling that is none of the three words, it leaves nothing. |
+| `gateAnswer`, same file | The machine's answer to a tool is yes only when the action was left to the master and the master said yes. So no answer of the master's lifts the machine's ceiling. |
+
+| `ruleFor` in `internal/plugins/desktop/terminal_core.go` | The screen tools refuse keys and text to a program classed as a terminal, and of the pointer's actions pass only a plain left click and the wheel, off the menu bar. To any other program this rule refuses nothing. |
+
+The first three decide the one case where a sandboxed command is uid 0 inside
+its container: on rootless Docker, where uid 0 inside is the account Tenant
+runs as. The next two are a fleet machine's ceiling, the limit it sets on
+itself in its own `child.json`: what the ceiling rules out is refused on the
+machine and never put to the master. No other code can make the evidence
+those five return. The last is what computer use may do to a terminal, a
+code editor or the Run dialog, where what is typed runs as a command.
+
+What a proof does not cover:
+
+- **The verifier.** Gobra and its solver (Z3) are taken to be right. Gobra
+  calls itself a prototype.
+- **The kernel and the container engine.** That the id maps the kernel prints
+  are true, and that Docker starts what its arguments say. The guard every
+  such container starts in, which reads the maps again from inside, is the
+  answer to an engine that changed. It is tested, not proven.
+- **Code outside the cores.** The function that reads an id map from text,
+  the code that acts on the answer, and everything else. Tests hold those.
+- **What a core is told.** The fleet machine's gate is told whether an action
+  runs a command. That answer comes from a list of the tools that do, with
+  everything no plugin declares counted as running one. The list is data, and
+  is not proven. That a fleet machine's tools ask through the gate is wiring:
+  one function builds them with the gate as their approval hook, and tests
+  run the file and command tools through it. The screen tools' rule is told
+  whether a program is a terminal. That comes from a list of programs for
+  each operating system, which is data and is not proven: a program that
+  runs what is typed and is not on the list is not refused. That the rule is
+  asked before the operator is, and again before anything is sent, is the
+  order of the code around it, held by tests. So is the list of key chords
+  that are never sent.
+- **The compiled program.** A proof is about the source.
+- **More than the stated property.** The proof of `rootIsOnly` is that a yes
+  is safe. It is not that every safe map gets a yes.
+
 ## Known Security Considerations
 
 | Area | Status |
@@ -495,6 +557,10 @@ as a workaround for Chrome installation or permission problems. Run
 
 ## Security Document Changelog
 
+- 2026-12-09 (TEN-637): added What is machine-checked: the three functions
+  behind uid 0 on rootless Docker, the property proven of each, and what a
+  proof does not cover. Added the two functions of a fleet machine's ceiling
+  (TEN-632) and the screen tools' rule for a terminal (TEN-633).
 - 2026-12-03 (TEN-562): Tenant no longer runs cosign. A binary that carries
   the project key checks that signature and no other; a build with no key
   checks the release's checksums. The release still publishes its cosign

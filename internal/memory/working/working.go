@@ -28,9 +28,14 @@ type Message struct {
 	Content    string           // text content
 	ToolCalls  []model.ToolCall // emitted by assistant
 	ToolCallID string           // for role=tool, references the call this responds to
-	Timestamp  time.Time
-	Kind       string         // optional compaction tag (e.g. "tool-elided"); "" = ordinary turn
-	Meta       map[string]any // optional structured provenance; nil = none
+	// ToolError says, for role=tool, that the call ended in an error: the tool
+	// said so (a refusal counts), it could not be run, or its arguments were
+	// not valid. The model reads that in Content; this is for whoever draws
+	// the conversation again later (TEN-644).
+	ToolError bool
+	Timestamp time.Time
+	Kind      string         // optional compaction tag (e.g. "tool-elided"); "" = ordinary turn
+	Meta      map[string]any // optional structured provenance; nil = none
 	// Images are pictures this message carries (TEN-493), by reference.
 	Images []model.Image
 }

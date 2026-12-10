@@ -1,0 +1,68 @@
+// +gobra
+
+package sandbox
+
+// container_idmap_claims.gobra: the claims written on the functions of
+// container_idmap_core.go, each as a function that calls the real ones and
+// asserts what the claim says. Gobra checks them for every input the
+// preconditions allow, which is every value the types can hold. Go does not
+// compile this file.
+
+// What onlyRoot means for outsideID: id 0 inside is own outside, and no other
+// id inside is.
+requires acc(rows, 1/2)
+requires forall k int :: 0 <= k && k < len(rows) ==> rowOK(rows[k])
+requires isUint64(own) && isUint64(id)
+requires onlyRoot(rows, own)
+ensures acc(rows, 1/2)
+decreases
+func onlyRootMeans(rows []idMapRow, own uint64, id uint64) {
+	var k int :| 0 <= k && k < len(rows) && isRootRow(rows[k], own) &&
+		(forall j int :: 0 <= j && j < len(rows) && j != k ==> !covers(rows[j], 0) && !reaches(rows[j], own))
+	assert covers(rows[k], 0)
+	out0, ok0 := outsideID(rows, 0)
+	assert ok0
+	var c0 int :| 0 <= c0 && c0 < len(rows) && covers(rows[c0], 0) && out0 == uint64(rows[c0].outside) + (0 - uint64(rows[c0].inside))
+	assert c0 == k
+	assert out0 == own
+	out, ok := outsideID(rows, id)
+	if ok && id != 0 {
+		var c int :| 0 <= c && c < len(rows) && covers(rows[c], id) && out == uint64(rows[c].outside) + (id - uint64(rows[c].inside))
+		assert c != k
+		assert !reaches(rows[c], own)
+		assert out != own
+	}
+	assert id != 0 ==> !(ok && out == own)
+}
+
+// claim (rootIsOnly): rootIsOnly(rows, own) implies own != 0, and
+// outsideID(rows, 0) == (own, true), and for every id != 0,
+// outsideID(rows, id) != (own, true).
+requires acc(rows, 1/2)
+requires forall k int :: 0 <= k && k < len(rows) ==> rowOK(rows[k])
+requires isUint64(own) && isUint64(id)
+decreases
+func claimRootIsOnly(rows []idMapRow, own uint64, id uint64) {
+	if rootIsOnly(rows, own) {
+		assert own != 0
+		onlyRootMeans(rows, own, id)
+	}
+}
+
+// claim (proveMappedRoot): a non-nil result m has m.uid == ownUID != 0,
+// m.gid == ownGID != 0, and what rootIsOnly promises (onlyRoot) for both maps.
+// What onlyRoot means for outsideID is onlyRootMeans above, proven for every
+// map and account that have it. Calling it from here got no answer from the
+// solver in eight minutes, so the two are joined by reading, not by Gobra.
+requires acc(uidMap, 1/2) && acc(gidMap, 1/2)
+requires forall k int :: 0 <= k && k < len(uidMap) ==> rowOK(uidMap[k])
+requires forall k int :: 0 <= k && k < len(gidMap) ==> rowOK(gidMap[k])
+decreases
+func claimProveMappedRoot(uidMap, gidMap []idMapRow, ownUID, ownGID int) {
+	m := proveMappedRoot(uidMap, gidMap, ownUID, ownGID)
+	if m != nil {
+		assert int(m.uid) == ownUID && ownUID != 0
+		assert int(m.gid) == ownGID && ownGID != 0
+		assert onlyRoot(uidMap, uint64(m.uid)) && onlyRoot(gidMap, uint64(m.gid))
+	}
+}

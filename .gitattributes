@@ -2,3 +2,7 @@
 # compare rendered HTML byte for byte. A Windows checkout with core.autocrlf
 # would turn them CRLF, so keep them LF everywhere.
 internal/dashboard/templates/** text eol=lf
+
+# The proof script is run with sh on Windows too (Git Bash, with Docker
+# Desktop), and sh does not read CRLF lines.
+scripts/proofs.sh text eol=lf

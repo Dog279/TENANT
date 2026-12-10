@@ -188,8 +188,11 @@ func (mac) Capture(ctx context.Context, r Rect) ([]byte, error) {
 
 // macShells are the programs whose keyboard runs commands, by bundle id, or
 // by the start of one when it ends in a dot: terminals, the script editor,
-// and the code editors that have a terminal inside them. The terminal Tenant
-// itself runs in is one too, whatever it is (macAncestors).
+// Automator and Shortcuts (a workflow there can hold a shell script, typed
+// into it), and the code editors that have a terminal inside them. The
+// terminal Tenant itself runs in is one too, whatever it is (macAncestors).
+// Spotlight is not one: it starts a program or opens a file, as a double
+// click does, and takes no command line.
 //
 // ponytail: a list of the ones in common use, so a terminal that is neither
 // on it nor Tenant's own is typed into like any other program. Every action
@@ -198,7 +201,7 @@ func (mac) Capture(ctx context.Context, r Rect) ([]byte, error) {
 var macShells = []string{
 	"com.apple.Terminal", "com.googlecode.iterm2", "dev.warp.Warp-Stable", "net.kovidgoyal.kitty",
 	"com.github.wez.wezterm", "org.alacritty", "io.alacritty", "com.mitchellh.ghostty", "co.zeit.hyper", "org.tabby",
-	"com.apple.ScriptEditor2",
+	"com.apple.ScriptEditor2", "com.apple.Automator", "com.apple.shortcuts",
 	"com.microsoft.VSCode", "com.microsoft.VSCodeInsiders", "com.vscodium", "com.todesktop.230313mzl4w4u92", // the last is Cursor
 	"com.exafunction.windsurf", "dev.zed.Zed", "com.jetbrains.", "com.anthropic.claudefordesktop",
 }

@@ -175,26 +175,17 @@ func (t Target) String() string {
 	return s
 }
 
-// What an action does, for what a Target allows.
-type kind int
-
-const (
-	plain   kind = iota // a left click with no key held, or the wheel
-	pointer             // anything else the pointer does
-	keys                // keys and text
-)
-
-// allows reports why k may not be done to t, or nil.
+// allows reports why k may not be done to t, or nil. The decision is ruleFor
+// in terminal_core.go, which Gobra checks for every input
+// (docs/VERIFIED-CORES.md); the kinds of action are declared there.
 func (t Target) allows(k kind) error {
-	switch {
-	case !t.Shell:
+	switch ruleFor(t.Shell, k, t.Where == OnMenuBar) {
+	case passes:
 		return nil
-	case k == keys:
+	case noKeys:
 		return fmt.Errorf("%w, and %s has the keyboard", ErrTerminal, t.Name)
-	case k == pointer || t.Where == OnMenuBar:
-		return fmt.Errorf("%w: in %s it sends only a plain left click and the scroll wheel, which cannot paste", ErrTerminal, t.Name)
 	}
-	return nil
+	return fmt.Errorf("%w: in %s it sends only a plain left click and the scroll wheel, which cannot paste", ErrTerminal, t.Name)
 }
 
 // Driver is one operating system's screen, pointer and keyboard.
@@ -449,7 +440,7 @@ func CheckChord(chord string) (string, error) {
 	}
 	name := chordName(mods, key)
 	if never(runtime.GOOS, mods, key) {
-		return name, fmt.Errorf("%w: %s ends or locks the session", ErrBlocked, name)
+		return name, fmt.Errorf("%w: %s %s", ErrBlocked, name, whyNever(runtime.GOOS, name))
 	}
 	return name, nil
 }

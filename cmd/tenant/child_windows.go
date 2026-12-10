@@ -132,13 +132,32 @@ func sealSystemParent(dir string) error {
 	if err != nil {
 		return err
 	}
+	if err := checkSystemParent(dir); err != nil {
+		return err
+	}
+	if err := sealPath(parent, system, admins); err != nil {
+		return err
+	}
+	return checkSystemParent(dir) // anything put in it before it was closed
+}
+
+// checkSystemParent is the looking sealSystemParent does, and changes
+// nothing: the folder that holds the child's two and each thing in it must
+// be a real folder or file made by SYSTEM, the Administrators group or this
+// account. What is not is an unsafeFolderError that names it.
+func checkSystemParent(dir string) error {
+	parent := filepath.Dir(dir)
+	system, admins, err := systemAndAdmins()
+	if err != nil {
+		return err
+	}
 	me, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		return err
 	}
 	check := func(p string, mode fs.FileMode) error {
 		if mode&linkModes != 0 {
-			return fmt.Errorf("%s is a link: delete it, then run this again", p)
+			return unsafeFolderError{p + " is a link"}
 		}
 		sd, err := windows.GetNamedSecurityInfo(p, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
 		if err != nil {
@@ -153,36 +172,27 @@ func sealSystemParent(dir string) error {
 			if account, domain, _, err := owner.LookupAccount(""); err == nil {
 				name = domain + `\` + account
 			}
-			return fmt.Errorf("%s was made by %s, not by SYSTEM, the Administrators group or you, and its maker can change what is in it: delete it, then run this again", p, name)
+			return unsafeFolderError{fmt.Sprintf("%s was made by %s, not by SYSTEM, the Administrators group or you, and its maker can change what is in it", p, name)}
 		}
 		return nil
 	}
-	checkAll := func() error {
-		info, err := os.Lstat(parent)
-		if err != nil {
-			return err
-		}
-		if err := check(parent, info.Mode()); err != nil {
-			return err
-		}
-		entries, err := os.ReadDir(parent)
-		if err != nil {
-			return err
-		}
-		for _, e := range entries {
-			if err := check(filepath.Join(parent, e.Name()), e.Type()); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	if err := checkAll(); err != nil {
+	info, err := os.Lstat(parent)
+	if err != nil {
 		return err
 	}
-	if err := sealPath(parent, system, admins); err != nil {
+	if err := check(parent, info.Mode()); err != nil {
 		return err
 	}
-	return checkAll() // anything put in it before it was closed
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if err := check(filepath.Join(parent, e.Name()), e.Type()); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // childExeSafe refuses a binary anywhere but under Program Files: the service

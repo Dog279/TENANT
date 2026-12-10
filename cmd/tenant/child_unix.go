@@ -70,6 +70,9 @@ func sealSystemChild(paths ...string) error {
 // (on Windows it is ProgramData, which every account can).
 func sealSystemParent(string) error { return nil }
 
+// checkSystemParent has nothing to look at here, for the same reason.
+func checkSystemParent(string) error { return nil }
+
 // childExeSafe refuses a binary that an account other than root could
 // replace: the service would run whatever was put there, as root. The file
 // and every directory above it must be root's and closed to writing by

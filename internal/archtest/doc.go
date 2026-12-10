@@ -4,5 +4,7 @@
 // the tests load the import graph and hold the tree to them. The rules are
 // documented, as a generated table, in docs/ARCHITECTURE.md §2. coverage.go
 // measures how much of each provider's logging carries a catalogued event ID
-// (logging v2), and holds catalogued packages to a ratchet.
+// (logging v2), and holds catalogued packages to a ratchet. cores.go lists the
+// verified cores, the security decisions a verifier checks, and holds them to
+// their convention (docs/VERIFIED-CORES.md).
 package archtest
