@@ -5,6 +5,21 @@ Releases page.
 
 ## Unreleased
 
+- **Security, Windows: a command no longer loads a PowerShell module from the folder it runs
+  in.** Windows PowerShell puts the account's own module folder first in its search path, and
+  for an account with no Documents folder, which is what a service runs as, that entry is the
+  bare relative `WindowsPowerShell\Modules`: it is looked up from the directory the command
+  runs in. The model chooses that directory. So a command whose name Windows does not have
+  (`grep`, which the read-only check lets through without a prompt) loaded a module of that
+  name planted in the folder, and ran it as SYSTEM. Every PowerShell that Tenant starts
+  (`os_exec` on the host and in the Windows sandbox, background commands, a fleet machine's
+  commands, the terminal app's clipboard reader) now begins by taking every folder that is
+  not absolute out of the search path, and leaves it so that a PowerShell the command itself
+  starts keeps it that way. Shown on Windows Server 2025 with Tenant as a service: the planted
+  module ran before, and after it the command is "not recognized". One thing changes for a
+  script: one that opens with a `using` statement no longer parses, so write the namespace
+  out. Found by the pentest agent in the lab. (TEN-642)
+
 - **Fleet: an acceptance round on three real machines.** A Windows Server master with a
   Windows and a Linux machine, on builds of `main`: an older machine under a newer master,
   an update through the fleet, a broken build rolled back by the machine itself, the default

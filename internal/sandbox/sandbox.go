@@ -36,6 +36,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"tenant/internal/procprotect"
 )
 
 // Isolation is how strong a backend's boundary is. It feeds the security audit's
@@ -557,7 +559,7 @@ func shellArgs(cmd Command) (string, []string) {
 		return cmd.Args[0], cmd.Args[1:]
 	}
 	if runtime.GOOS == "windows" {
-		return "powershell.exe", []string{"-NoProfile", "-NonInteractive", "-Command", cmd.Shell}
+		return "powershell.exe", []string{"-NoProfile", "-NonInteractive", "-Command", procprotect.PowerShell(cmd.Shell)}
 	}
 	return "sh", []string{"-c", cmd.Shell}
 }

@@ -103,7 +103,7 @@ func Open(cfg Config) (*Service, error) {
 // Unix. Non-interactive, no profile, so it behaves predictably.
 func shellArgs(command string) (string, []string) {
 	if runtime.GOOS == "windows" {
-		return "powershell.exe", []string{"-NoProfile", "-NonInteractive", "-Command", command}
+		return "powershell.exe", []string{"-NoProfile", "-NonInteractive", "-Command", procprotect.PowerShell(command)}
 	}
 	return "sh", []string{"-c", command}
 }

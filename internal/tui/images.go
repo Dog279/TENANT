@@ -406,7 +406,7 @@ func clipboardImageWindows(ctx context.Context, dir string) ([]byte, error) {
 	script := "Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; " +
 		"$i = [System.Windows.Forms.Clipboard]::GetImage(); " +
 		"if ($i) { $i.Save('" + strings.ReplaceAll(out, "'", "''") + "', [System.Drawing.Imaging.ImageFormat]::Png); 'ok' } else { 'none' }"
-	res, err := runClipboardCmd(ctx, "powershell", "-NoProfile", "-STA", "-Command", script)
+	res, err := runClipboardCmd(ctx, "powershell", "-NoProfile", "-STA", "-Command", procprotect.PowerShell(script))
 	if err != nil {
 		return nil, fmt.Errorf("powershell: %v", err)
 	}
