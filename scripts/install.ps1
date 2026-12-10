@@ -81,6 +81,15 @@ try {
   Expand-Archive -Force (Join-Path $Tmp $Archive) -DestinationPath $Tmp
   New-Item -ItemType Directory -Force $Dir | Out-Null
   Move-Item -Force (Join-Path $Tmp 'tenant.exe') (Join-Path $Dir 'tenant.exe')
+  # A file moved within a volume keeps the permissions it had: here the temp
+  # folder's. Under Program Files that left a binary only administrators could
+  # run, until the first `tenant update`, which leaves the install folder's own
+  # (TEN-660). Give it the folder's now, so an install and an update leave the
+  # same. Who may write the binary is the folder's to say either way.
+  & (Join-Path $env:SystemRoot 'System32\icacls.exe') (Join-Path $Dir 'tenant.exe') /reset /q | Out-Null
+  if ($LASTEXITCODE -ne 0) {
+    Write-Warning "install.ps1: tenant.exe keeps the temp folder's permissions, not the install folder's (icacls /reset: exit $LASTEXITCODE)"
+  }
 } finally {
   Remove-Item -Recurse -Force $Tmp -ErrorAction SilentlyContinue
 }

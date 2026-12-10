@@ -20,6 +20,15 @@ Releases page.
   as a service: a second, 50 MB `tenant` beside the real one, which nobody ran. The Tenant
   that starts next deletes it, and so does the next update. (TEN-658)
 
+- **Install (Windows): the binary has the install folder's permissions from the start.** The
+  script moved `tenant.exe` in from a temp folder, and a file moved within a drive keeps the
+  permissions it had. Installed under `C:\Program Files` by an administrator, that left a
+  binary only administrators and SYSTEM could run, until the first `tenant update`, which
+  leaves the folder's own: any account may read and run it, and only administrators may
+  change it. The script now gives the binary the folder's permissions itself, so an install
+  and an update leave the same. Who may write the binary was the folder's to say before and
+  still is. Shown on Windows Server 2025 with both scripts. (TEN-660)
+
 ## 0.4.2 (2026-12-10)
 
 - **Security, Windows: a command no longer loads a PowerShell module from the folder it runs
