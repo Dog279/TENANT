@@ -20,6 +20,9 @@ ObjC.bindFunction("AXUIElementCreateApplication", ["id", ["int"]]);
 ObjC.bindFunction("AXUIElementCopyAttributeValue", ["int", ["id", "id", "id *"]]);
 ObjC.bindFunction("AXUIElementSetAttributeValue", ["int", ["id", "id", "id"]]);
 ObjC.bindFunction("AXUIElementPerformAction", ["int", ["id", "id"]]);
+// The accessibility calls that say which program has the keyboard (front).
+ObjC.bindFunction("AXUIElementCreateSystemWide", ["id", []]);
+ObjC.bindFunction("AXUIElementGetPid", ["int", ["id", "int *"]]);
 
 // Event types by button: left, right, middle.
 var DOWN = [1, 3, 25], UP = [2, 4, 26], DRAGGED = [6, 7, 27];
@@ -59,11 +62,33 @@ function program(pid) {
   return programs[pid] = p;
 }
 
-// front is the program that has the keyboard.
+// front is the program that has the keyboard. That is the program in front,
+// unless a panel of another program has taken the keyboard without coming to
+// the front, as Spotlight's does. macOS then still names the program behind
+// the panel as the one in front, and the accessibility API names the one the
+// keys go to (TEN-652: a card said "into TextEdit" for text that went into
+// Spotlight).
+//
+// The accessibility API answers only a process that has the grant to work
+// other programs and has spoken to the window server (asking for the screens
+// does it), and for some programs in front it has no answer. In each of those
+// cases the program in front stands. Measured on macOS 26.5: an answer in
+// under 100 ms the first time and about 1 ms after.
+//
+// ponytail: a panel that takes the keyboard while the accessibility API has
+// no answer is still reported as the program behind it. Nothing else public
+// says who has the keyboard.
+var spoken = false;
 function front() {
   var app = $.NSWorkspace.sharedWorkspace.frontmostApplication;
-  if (!app || app.isNil()) return {pid: 0, name: "", id: "", regular: false};
-  return program(app.processIdentifier);
+  var f = (!app || app.isNil()) ? {pid: 0, name: "", id: "", regular: false} : program(app.processIdentifier);
+  if (!$.AXIsProcessTrusted()) return f;
+  if (!spoken) spoken = $.NSScreen.screens.count >= 0;
+  var holder = Ref(), pid = Ref();
+  if ($.AXUIElementCopyAttributeValue($.AXUIElementCreateSystemWide(), $("AXFocusedApplication"), holder)) return f;
+  if ($.AXUIElementGetPid(holder[0], pid) || !pid[0] || pid[0] === f.pid) return f;
+  var k = program(pid[0]);
+  return k.name ? k : f;
 }
 
 // windows lists what is on screen, front to back.
@@ -113,7 +138,9 @@ function aim(at) {
     var w = list[i], b = w.kCGWindowBounds;
     if (w.kCGWindowAlpha === 0 || at.x < b.X || at.x >= b.X + b.Width || at.y < b.Y || at.y >= b.Y + b.Height) continue;
     var p = program(w.kCGWindowOwnerPID);
-    if (!p.regular) continue;
+    // A panel that has the keyboard is clicked like a window, whatever kind
+    // of program owns it: Spotlight's results are.
+    if (!p.regular && p.pid !== f.pid) continue;
     return {pid: p.pid, name: p.name, id: p.id, title: w.kCGWindowName || "", win: w.kCGWindowNumber, where: "window"};
   }
   return {pid: 0, name: "", id: "", title: "", where: "nothing"};

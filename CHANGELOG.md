@@ -20,6 +20,16 @@ Releases page.
   script: one that opens with a `using` statement no longer parses, so write the namespace
   out. Found by the pentest agent in the lab. (TEN-642)
 
+- **Computer use, macOS: the card names the program that has the keyboard, with Spotlight
+  open too.** Spotlight's panel takes the keyboard without its program coming to the front,
+  and the driver asked macOS which program was in front. So with Spotlight open over
+  TextEdit, the card, the tool's answer and the log said "into TextEdit" for keys and text
+  that went into Spotlight, and the rule for a terminal was decided for the program behind.
+  The driver now asks the accessibility API who has the keyboard, and falls back to the
+  program in front where that has no answer. A key aimed at the program behind is not sent
+  while Spotlight has the keyboard, and a click on Spotlight's panel is named as Spotlight's.
+  Shown on macOS 26.5 by a new live test. (TEN-652)
+
 - **Fleet: `tenant child desktop enable` and `disable` work.** Both answered "unexpected
   argument" and printed the usage that lists them: the check for stray arguments let one
   word through for `updates` and for nothing else. The master could still turn a machine's
