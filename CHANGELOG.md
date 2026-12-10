@@ -5,6 +5,8 @@ Releases page.
 
 ## Unreleased
 
+## 0.4.2 (2026-12-10)
+
 - **Security, Windows: a command no longer loads a PowerShell module from the folder it runs
   in.** Windows PowerShell puts the account's own module folder first in its search path, and
   for an account with no Documents folder, which is what a service runs as, that entry is the
