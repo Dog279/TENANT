@@ -106,7 +106,8 @@ func cmdChild(ctx context.Context, args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if fs.NArg() > 0 && !(verb == "updates" && fs.NArg() == 1) {
+	// `updates` and `desktop` take one word after them; nothing else takes any.
+	if fs.NArg() > 0 && !((verb == "updates" || verb == "desktop") && fs.NArg() == 1) {
 		if verb == "install" || verb == "rehome" {
 			return exitError{2, "the enrollment code is read from standard input or from $" + childCodeEnv +
 				", never from an argument: an argument shows in the process list and stays in the shell's history"}

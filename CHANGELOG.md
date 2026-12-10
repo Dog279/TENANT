@@ -20,6 +20,11 @@ Releases page.
   script: one that opens with a `using` statement no longer parses, so write the namespace
   out. Found by the pentest agent in the lab. (TEN-642)
 
+- **Fleet: `tenant child desktop enable` and `disable` work.** Both answered "unexpected
+  argument" and printed the usage that lists them: the check for stray arguments let one
+  word through for `updates` and for nothing else. The master could still turn a machine's
+  screen on. Found in the fleet round below. (TEN-656)
+
 - **Fleet: an acceptance round on three real machines.** A Windows Server master with a
   Windows and a Linux machine, on builds of `main`: an older machine under a newer master,
   an update through the fleet, a broken build rolled back by the machine itself, the default
