@@ -14,6 +14,12 @@ Releases page.
   it, and the sweep leaves that process's own alone. A sweep that a stop cuts short no longer
   logs a warning. (TEN-659)
 
+- **Update (Windows): a rollback no longer leaves `tenant.new.exe` behind.** Windows does not
+  delete a program that is running, so `tenant update --rollback` renames the newer binary
+  aside before it puts the old one back. Nothing deleted it afterwards for a Tenant that runs
+  as a service: a second, 50 MB `tenant` beside the real one, which nobody ran. The Tenant
+  that starts next deletes it, and so does the next update. (TEN-658)
+
 ## 0.4.2 (2026-12-10)
 
 - **Security, Windows: a command no longer loads a PowerShell module from the folder it runs

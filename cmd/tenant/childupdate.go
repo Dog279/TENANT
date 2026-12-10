@@ -802,13 +802,16 @@ func childSwap(exe, staged string) (waited time.Duration, err error) {
 	return selfupdate.Swap(exe, staged)
 }
 
-// sweepOldBinaries deletes binaries childSwap renamed aside, those whose
-// process has exited.
+// sweepOldBinaries deletes the binaries an update or a rollback set aside
+// because their process was still running: those childSwap renamed, and the
+// one a rollback on Windows parked (selfupdate.RemoveParked). Each goes once
+// its process has exited; one that still runs stays for the next sweep.
 func sweepOldBinaries(exe string) {
 	old, _ := filepath.Glob(selfupdate.PrevPath(exe) + ".*.old")
 	for _, p := range old {
 		_ = os.Remove(p)
 	}
+	selfupdate.RemoveParked(exe)
 }
 
 // --- what the next process does ---

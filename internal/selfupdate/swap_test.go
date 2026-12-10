@@ -199,6 +199,47 @@ func TestSwapWindows(t *testing.T) {
 	if _, err := os.Stat(prev); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatal("rollback must consume prev")
 	}
+
+	// The binary a rollback demotes is still running, so it stays parked
+	// (TEN-658). RemoveParked leaves it while it is held, and deletes it once
+	// the process has gone.
+	parked := newPath(exe)
+	if filepath.Base(parked) != "tenant.new.exe" {
+		t.Fatalf("parked = %s, want tenant.new.exe", parked)
+	}
+	write(parked, "new, demoted")
+	running, err := os.Open(parked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	RemoveParked(exe)
+	if read(parked) != "new, demoted" {
+		t.Fatal("RemoveParked deleted a binary that is still open")
+	}
+	_ = running.Close()
+	RemoveParked(exe)
+	if _, err := os.Stat(parked); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("RemoveParked left %s after its process had gone", filepath.Base(parked))
+	}
+	if read(exe) != "old" {
+		t.Fatal("RemoveParked touched the installed binary")
+	}
+}
+
+// Off Windows a rollback parks nothing, so a file named like the parked
+// binary is somebody else's, and stays.
+func TestRemoveParkedIsWindowsOnly(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("on Windows the parked binary is Tenant's own")
+	}
+	exe := filepath.Join(t.TempDir(), "tenant")
+	if err := os.WriteFile(newPath(exe), []byte("not ours"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	RemoveParked(exe)
+	if _, err := os.Stat(newPath(exe)); err != nil {
+		t.Fatalf("RemoveParked deleted %s on %s: %v", filepath.Base(newPath(exe)), runtime.GOOS, err)
+	}
 }
 
 // TestSwapWaitsForAHeldBinary: on Windows a binary that has just run can
