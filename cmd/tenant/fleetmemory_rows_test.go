@@ -217,9 +217,15 @@ func TestFleetRevokeDeleteInTheHoldersProcess(t *testing.T) {
 	l.compare(memoryInStep, "generation 1")
 	l.disconnect()
 	out := l.must("revoke", "web1", "--delete-scheme")
-	if _, err := os.Lstat(filepath.Join(fleetShadowDir(l.data), l.ch.id)); !errors.Is(err, fs.ErrNotExist) || !strings.Contains(out, "its memory is deleted") {
-		t.Fatalf("revoke delete left the memory (%v):\n%s", err, out)
+	if !strings.Contains(out, "its memory is deleted") {
+		t.Fatalf("revoke delete:\n%s", out)
 	}
+	// At once, or at the holder's next tick when a background call held the
+	// memory at that instant (the removal is then left for the sweep).
+	eventually(t, "the holder deletes the machine's memory", func() bool {
+		_, err := os.Lstat(filepath.Join(fleetShadowDir(l.data), l.ch.id))
+		return errors.Is(err, fs.ErrNotExist)
+	})
 }
 
 // Doctor reports the fleet key's locked memory and whether the recovery key
