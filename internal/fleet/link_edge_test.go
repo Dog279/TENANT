@@ -402,7 +402,10 @@ func TestLinkChildRevokedWhileItsHelloIsOut(t *testing.T) {
 // master asks fleet.json once more before it hangs up, and a machine that was
 // revoked meanwhile is told. The watch does not look during this test.
 func TestLinkRevokedMachineWhoseHelloFails(t *testing.T) {
-	h := newHostile(t, func(m *Manager) { m.helloTime, m.store.watchEvery = 300*time.Millisecond, time.Hour })
+	// The hello's time is what the revoke below has to be saved in: seconds,
+	// not the 300 ms it had, which a save that waits on a busy file, as one on
+	// Windows may for a second, would miss (TEN-664).
+	h := newHostile(t, func(m *Manager) { m.helloTime, m.store.watchEvery = 3*time.Second, time.Hour })
 	mach, id := h.add(t, "slow", StateConfirmed)
 	asked := make(chan struct{}, 1)
 	c, err := h.dialRaw(t, id, func(_ *rawChild, msg mcp.Message) bool {
