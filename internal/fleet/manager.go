@@ -862,6 +862,8 @@ type link struct {
 	why    atomic.Pointer[error] // why the master ended the link
 	told   atomic.Bool           // the notice that it is revoked went out, or is being sent
 
+	pushing sync.Mutex // one push of the address list at a time (sendAddresses)
+
 	mu    sync.Mutex
 	calls map[string]*call // tools/call in flight, by call id
 }
@@ -951,9 +953,18 @@ func (l *link) hello(mach Machine) error {
 }
 
 // sendAddresses gives the child the master's address list as it is now.
+//
+// One push per link at a time, from reading the list to the child's answer.
+// A child takes every request on a goroutine of its own, so of two pushes on
+// their way at once either could be the one it saves last: the push made when
+// it connected, holding the list it read, and the one for a list that changed
+// just then. The older list then stayed in its child.json, and nothing pushed
+// again until the list changed once more (TEN-664).
 // ponytail: one try per connection and per change of the list; a child that
 // fails to take it is sent it again when it reconnects.
 func (l *link) sendAddresses() {
+	l.pushing.Lock()
+	defer l.pushing.Unlock()
 	addrs, err := l.m.store.Addresses()
 	if err != nil || len(addrs) == 0 {
 		return

@@ -5,6 +5,14 @@ Releases page.
 
 ## Unreleased
 
+- **Fleet: a machine no longer keeps an old list of the master's addresses.** The master
+  sends a machine its address list when the machine connects, and again when the list
+  changes. When the list changed just as a machine connected, both were on their way at
+  once, the machine could save them in either order, and the older list could be the one
+  left in its `child.json`: after the master moved, that machine's child dialed only the
+  old addresses when it next started. The master now sends a machine one list at a time and
+  waits for the answer before it sends the next. (TEN-664)
+
 - **Fleet: a revoked machine that is sending at that moment is still told.** A revoked
   machine is sent a "revoked" notice, so that its child stops for good. When the master's
   once-a-second look at `fleet.json` found the change, the machine got the notice and a

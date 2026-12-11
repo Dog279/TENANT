@@ -2,6 +2,7 @@ package fleet
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -651,6 +653,56 @@ func TestLinkEmptyAddressListIsNotPushed(t *testing.T) {
 		t.Errorf("child.json addresses = %v", c.MasterAddresses)
 	}
 	r.echo(t, k.mach.ID)
+}
+
+// The master pushes its address list to a machine one push at a time. A
+// machine takes every request on a goroutine of its own, so two pushes on
+// their way at once could be saved in either order, and the older list be the
+// one its child.json kept (TEN-664): the push made when it connected, and the
+// one for a list that changed just then. So the second waits for the answer
+// to the first, and carries the list as it is when it goes.
+func TestLinkAddressPushesDoNotOverlap(t *testing.T) {
+	r := newRig(t)
+	_, id := r.add(t, "box", StateConfirmed)
+	pushes := make(chan mcp.Message, 8)
+	c, err := r.dialRaw(t, id, func(c *rawChild, msg mcp.Message) bool {
+		switch msg.Method {
+		case methodHello:
+			c.reply(msg, `{"link":1,"os":"linux","ceiling":"full"}`)
+		case methodAddresses:
+			pushes <- msg // answered by the test, when it chooses
+		default:
+			return false
+		}
+		return true
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := func(msg mcp.Message) []string {
+		var p addressParams
+		if err := json.Unmarshal(msg.Params, &p); err != nil {
+			t.Fatal(err)
+		}
+		return p.Addresses
+	}
+	first := soon(t, pushes, "the push made when the machine connected")
+	want := []string{"127.0.0.1:9", r.addr}
+	if err := r.store.SetAddresses(want); err != nil {
+		t.Fatal(err)
+	}
+	// The master has seen the new list several times over by now.
+	select {
+	case msg := <-pushes:
+		t.Fatalf("%v was pushed while the push of %v was still unanswered", listed(msg), listed(first))
+	case <-time.After(10 * testWatch):
+	}
+	c.reply(first, `{}`)
+	second := soon(t, pushes, "the push of the new list")
+	if got := listed(second); !slices.Equal(got, want) {
+		t.Errorf("the push after the change carried %v, want %v", got, want)
+	}
+	c.reply(second, `{}`)
 }
 
 // A machine counts itself linked as soon as the connection is upgraded, and
