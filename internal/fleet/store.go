@@ -712,6 +712,11 @@ func (s *Store) Check(id string) error {
 	if err != nil {
 		return err
 	}
+	return m.check()
+}
+
+// check is Check for a record that has been read: what its state lets it do.
+func (m Machine) check() error {
 	switch m.State {
 	case StateConfirmed:
 		return nil

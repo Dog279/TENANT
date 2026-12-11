@@ -5,6 +5,13 @@ Releases page.
 
 ## Unreleased
 
+- **Fleet: a machine removed at the moment it dials is told "removed", not "revoked".** The
+  master looked a dialing machine up twice, once for who it is and once for whether it may
+  have a link. `tenant fleet remove` landing between the two was answered "revoked": the
+  machine's child stopped for good with all its files still there, and its record stayed in
+  `fleet.json`. The master now decides from one look. Shown by forcing the removal into
+  that gap; no test can open it otherwise. (TEN-664)
+
 - **Fleet: a `fleet.json` that is out of its place for a moment no longer revokes the
   fleet.** A file that is not there is an empty fleet, and a running master that found its
   `fleet.json` gone read it as one: every connected machine was told it is revoked, and

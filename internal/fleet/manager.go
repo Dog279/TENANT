@@ -634,10 +634,15 @@ func (m *Manager) Ping(ctx context.Context, id string) (time.Duration, error) {
 
 func (m *Manager) serveLink(w http.ResponseWriter, r *http.Request) {
 	// Who is asking comes from the certificate the handshake checked, and
-	// whether it may have a link from fleet.json as it is this moment.
+	// whether it may have a link from its record as that same read of
+	// fleet.json found it: its state, and whether the operator removed it, are
+	// of one moment. Asked for separately, a removal that landed between the
+	// two reads was answered "revoked", which stops a child for good with all
+	// its files and leaves its record behind (TEN-664). A change after this
+	// read is found by the checks below, once there is a connection to close.
 	mach, err := m.store.Identify(r.TLS)
 	if err == nil {
-		err = m.store.Check(mach.ID)
+		err = mach.check()
 	}
 	if err != nil {
 		status, answer := statusUnknown, "this machine is not part of the fleet"
