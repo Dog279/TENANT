@@ -5,6 +5,14 @@ Releases page.
 
 ## Unreleased
 
+- **macOS: the line Tenant writes to the system log can be read back.** A start that did
+  not happen, and a start without a process protection, are written to the system's own
+  log. On a Mac that write went to the syslog socket, which macOS 26 accepts without
+  putting the line where `log show` reads, so the write succeeded and the line was
+  nowhere. Tenant now writes it with the system's `/usr/bin/logger`, and
+  `/usr/bin/log show --last 10m --predicate 'eventMessage CONTAINS "did not start"'` finds
+  it. Linux and Windows are unchanged. (TEN-651)
+
 - **Sandbox (macOS): a command finds a folder by the name it was granted under.** macOS
   keeps `/tmp` and `/var` as links into `/private`, and every temp folder is under
   `/var/folders`. The container backend mounted a granted folder only at the path its

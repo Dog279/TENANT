@@ -600,10 +600,11 @@ Where to read why a service did not start:
   and Server 2025).
 - **Linux:** `journalctl -t tenant` (the syslog line), and `journalctl --user -u tenant` for the
   `error:` line the unit's stderr carries.
-- **macOS:** `~/Library/Logs/tenant/serve.err.log` has the `error:` line; the syslog line is
+- **macOS:** `~/Library/Logs/tenant/serve.err.log` has the `error:` line; the system-log line is
   `/usr/bin/log show --last 10m --predicate 'eventMessage CONTAINS "did not start"'` (in zsh a
-  bare `log` is the shell's own command). On macOS 26.5 the line Tenant writes could not be
-  read back there, so go by `serve.err.log` (TEN-651).
+  bare `log` is the shell's own command). Tenant writes it with the system's `/usr/bin/logger`.
+  Up to 0.4.2 it wrote to the syslog socket, which macOS 26.5 takes without putting the line
+  where `log show` reads: on such a Tenant go by `serve.err.log` (TEN-651).
 
 A start that did not happen (this refusal, and since 2026-12 any failure before the log book is
 open) is the one thing Tenant writes to the system's own log. The writes themselves are
@@ -682,7 +683,7 @@ tenant update && codesign -dv "$(command -v tenant)" 2>&1 | grep '^CodeDirectory
 # 6. The tests, on the Mac, and the system-log line.
 go test ./cmd/tenant ./internal/procprotect
 TENANT_LIVE_SYSTEM_LOG=1 go test ./cmd/tenant -run TestSystemLogLive
-/usr/bin/log show --last 5m --predicate 'eventMessage CONTAINS "TEN-535"'   # macOS 26.5 showed no line: TEN-651
+/usr/bin/log show --last 5m --predicate 'eventMessage CONTAINS "TEN-535"'   # the test reads this line back itself, and fails without it
 ```
 
 ## Health
