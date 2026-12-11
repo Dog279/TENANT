@@ -345,6 +345,18 @@ Two things about the service steps:
   warning. Run alone as a launchd job, the sweep's two `docker` calls took a second each,
   and 4 and 2 seconds under a unit marked Background. What made the two restarts of the
   update different was not established.
+- **Correction, 2026-12-11: this Mac was under a heavy CPU load during everything in this
+  section, and the section did not say so.** From 16:19 UTC on 2026-12-10 it carried 12
+  processes that do nothing but use a processor, started to load the machine for an earlier
+  race test and left running by mistake: the command meant to stop them stopped nothing.
+  There were 26 from 21:02 UTC, until they were found and stopped at 02:36 UTC on the 11th,
+  with the load average at about 120. Every time in this section was measured under that
+  load: the 14 and 40 seconds above, the two restarts of Finding 8, its eight clean starts
+  and its launchd runs. For Finding 8 it is a likely cause of a `docker` that was slow to
+  answer, the more so for a service marked Background, and it was not separated out: the
+  eight clean starts ran under the same load. What the table shows passed, passed on a
+  loaded machine. The fix for TEN-659 does not rest on the cause: start-up no longer waits
+  for `docker`, whatever makes it slow.
 
 ## Not run, and why
 
