@@ -1266,8 +1266,13 @@ func TestLinkAddressPush(t *testing.T) {
 	r.awaitOnline(t, k.mach.ID, true)
 	r.echo(t, k.mach.ID)
 
-	// A list a child cannot save is still dialed by that process.
-	c := k.c
+	// A list a child cannot save is still dialed by that process. Asked of a
+	// client that is not running: the master pushes its list to every new
+	// link, and a push still on its way when child.json goes could not be
+	// saved either, and would be the list found here, written while this
+	// test reads it (TEN-664).
+	k.stop()
+	c := k.client()
 	if err := os.Remove(ChildPath(k.dir)); err != nil {
 		t.Fatal(err)
 	}
