@@ -251,8 +251,8 @@ func (m *Manager) serve(ln net.Listener) {
 	}
 
 	mux := http.NewServeMux()
-	mux.Handle(EnrollPath, newEnrollHandler(m.store, m.cfg.Refused, m.cfg.Alert, m.cfg.Enrolled))
-	mux.HandleFunc(LinkPath, m.serveLink)
+	mux.Handle(EnrollPath, m.counted(newEnrollHandler(m.store, m.cfg.Refused, m.cfg.Alert, m.cfg.Enrolled)))
+	mux.Handle(LinkPath, m.counted(http.HandlerFunc(m.serveLink)))
 	m.srv = &http.Server{
 		Handler:      mux,
 		TLSNextProto: map[string]func(*http.Server, *tls.Conn, http.Handler){}, // no HTTP/2: a link is an HTTP/1.1 upgrade
@@ -299,6 +299,28 @@ func (m *Manager) serve(ln net.Listener) {
 			}
 		}
 	}()
+}
+
+// counted is a handler of the fleet port that Close waits for, from its
+// first line to its last. Both handlers write fleet.json: a code is spent, a
+// removed machine's record is deleted, what a hello said is recorded. Close
+// must not give the fleet up with such a write still to come, into a config
+// dir this process no longer holds (TEN-664). A request that arrives once the
+// fleet is closing is turned away.
+func (m *Manager) counted(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		m.mu.Lock()
+		if m.closed {
+			m.mu.Unlock()
+			w.Header().Set("Connection", "close")
+			http.Error(w, "the fleet is not available", statusUnavailable)
+			return
+		}
+		m.wg.Add(1)
+		m.mu.Unlock()
+		defer m.wg.Done()
+		h.ServeHTTP(w, r)
+	})
 }
 
 // limited bounds how many connections can be in their handshake or their
@@ -439,8 +461,9 @@ func (m *Manager) Tools(ctx context.Context, id string) ([]model.ToolSpec, error
 // calls in flight (ErrBusy), or unreadable in fleet.json. A context without
 // a deadline gets one of fifteen minutes; when the context ends the machine is
 // told to stop. A link that drops mid-call ends it with ErrOutcomeUnknown,
-// and nothing is sent again. A call for a machine that is applying an update
-// is kept back, unsent, until the machine says how the update went
+// and nothing is sent again; so does a result that comes while fleet.json
+// cannot be read (ErrAnswerUnread). A call for a machine that is applying an
+// update is kept back, unsent, until the machine says how the update went
 // (awaitUpdate).
 func (m *Manager) Call(ctx context.Context, id string, c Call) (Result, error) {
 	if err := m.awaitUpdate(ctx, id); err != nil {
@@ -634,10 +657,15 @@ func (m *Manager) Ping(ctx context.Context, id string) (time.Duration, error) {
 
 func (m *Manager) serveLink(w http.ResponseWriter, r *http.Request) {
 	// Who is asking comes from the certificate the handshake checked, and
-	// whether it may have a link from fleet.json as it is this moment.
+	// whether it may have a link from its record as that same read of
+	// fleet.json found it: its state, and whether the operator removed it, are
+	// of one moment. Asked for separately, a removal that landed between the
+	// two reads was answered "revoked", which stops a child for good with all
+	// its files and leaves its record behind (TEN-664). A change after this
+	// read is found by the checks below, once there is a connection to close.
 	mach, err := m.store.Identify(r.TLS)
 	if err == nil {
-		err = m.store.Check(mach.ID)
+		err = mach.check()
 	}
 	if err != nil {
 		status, answer := statusUnknown, "this machine is not part of the fleet"
@@ -689,14 +717,13 @@ func (m *Manager) serveLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m.greeting[mach.ID] = nil
-	// Two counts for Close to wait on. One is the link's, given back when its
-	// transport is closed (guard.Close). The other is this handler's: a machine
-	// counts itself linked before its hello, so it can hang up while the
-	// handler is still recording what the hello said (store.SetReported), and
-	// Close must not give the fleet up with that write still to come.
-	m.wg.Add(2)
+	// The link's count for Close to wait on, given back when its transport is
+	// closed (guard.Close). This handler has one of its own (counted): a
+	// machine counts itself linked before its hello, so it can hang up while
+	// the handler is still recording what the hello said (store.SetReported),
+	// and Close must not give the fleet up with that write still to come.
+	m.wg.Add(1)
 	m.mu.Unlock()
-	defer m.wg.Done()
 	greeted := func() {
 		m.mu.Lock()
 		delete(m.greeting, mach.ID)
@@ -777,16 +804,18 @@ func (m *Manager) serveLink(w http.ResponseWriter, r *http.Request) {
 // a link to a machine that is no longer confirmed is closed, and so is a
 // connection of the machine's that is still saying hello. Watch tells of a
 // change once, so a connection that is not found here is not found later.
+//
+// The report is as old as the watch's read of fleet.json, and a connection
+// found here may be newer: a machine read as pending can have been confirmed
+// and linked since. So nothing is closed on the report alone. For each
+// connection fleet.json is asked again, after the connection is in hand, and
+// what it says then decides: a machine it lets have a link keeps this one
+// (TEN-664). While the file cannot be read the question waits, for as long
+// as the connection lasts: the report is not acted on in its place, and a
+// machine that is revoked is still told when the file reads again.
 func (m *Manager) onState(id string, state State) {
 	if state == StateConfirmed {
 		return
-	}
-	err := ErrPending
-	switch state {
-	case StateRevoked:
-		err = ErrRevoked
-	case StatePaused:
-		err = ErrPaused
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -798,7 +827,26 @@ func (m *Manager) onState(id string, state State) {
 		if l != nil {
 			// Not on Watch's goroutine: a machine that is slow to hang up must
 			// not hold up the news about the next one.
-			m.wg.Go(func() { l.refuse(err) })
+			m.wg.Go(func() {
+				err := m.store.Check(id)
+				for errors.Is(err, ErrUnreadable) {
+					select {
+					case <-m.ctx.Done():
+						return
+					case <-l.sess.Done():
+						return
+					case <-time.After(holdPoll):
+					}
+					err = m.store.Check(id)
+				}
+				switch {
+				case err == nil:
+					return
+				case errors.Is(err, ErrUnknown):
+					err = ErrRevoked // a record that is gone, as Watch reports it
+				}
+				l.refuse(err)
+			})
 		}
 	}
 }
@@ -862,6 +910,8 @@ type link struct {
 	why    atomic.Pointer[error] // why the master ended the link
 	told   atomic.Bool           // the notice that it is revoked went out, or is being sent
 
+	pushing sync.Mutex // one push of the address list at a time (sendAddresses)
+
 	mu    sync.Mutex
 	calls map[string]*call // tools/call in flight, by call id
 }
@@ -877,7 +927,8 @@ type call struct {
 // request sends the child a request and waits for the answer. ctx gets a
 // deadline of d unless it has one. What it returns for a failure:
 // the context's error; ErrBusy or ErrIncompatible when the child said so;
-// ErrOutcomeUnknown when the link ended first; otherwise the reason the
+// ErrOutcomeUnknown when the link ended first; ErrAnswerUnread when the
+// answer came while fleet.json could not be read; otherwise the reason the
 // request did not go out or its answer could not be read.
 func (l *link) request(ctx context.Context, d time.Duration, method string, params, out any) error {
 	ctx, cancel := withDeadline(ctx, d)
@@ -909,6 +960,8 @@ func (l *link) request(ctx context.Context, d time.Duration, method string, para
 			return fmt.Errorf("%w: %s", shadow.ErrConflict, text)
 		case codeNoCopy:
 			return fmt.Errorf("%w: %s", shadow.ErrNoCopy, text)
+		case codeUnread: // the guard's word, not the machine's
+			return ErrAnswerUnread
 		}
 		return errors.New("fleet: " + text)
 	case ctx.Err() != nil && errors.Is(err, ctx.Err()):
@@ -951,9 +1004,18 @@ func (l *link) hello(mach Machine) error {
 }
 
 // sendAddresses gives the child the master's address list as it is now.
+//
+// One push per link at a time, from reading the list to the child's answer.
+// A child takes every request on a goroutine of its own, so of two pushes on
+// their way at once either could be the one it saves last: the push made when
+// it connected, holding the list it read, and the one for a list that changed
+// just then. The older list then stayed in its child.json, and nothing pushed
+// again until the list changed once more (TEN-664).
 // ponytail: one try per connection and per change of the list; a child that
 // fails to take it is sent it again when it reconnects.
 func (l *link) sendAddresses() {
+	l.pushing.Lock()
+	defer l.pushing.Unlock()
 	addrs, err := l.m.store.Addresses()
 	if err != nil || len(addrs) == 0 {
 		return
@@ -985,15 +1047,20 @@ func (l *link) refuse(err error) {
 	l.why.CompareAndSwap(nil, &err)
 	// A removed machine is not told "revoked", which would stop it: it dials
 	// again at once and is told "removed" then (serveLink).
-	if mach, merr := l.m.store.Machine(l.id); merr == nil && mach.Wipe {
+	// Nor is one whose record cannot be read at this moment, which may be one
+	// the operator removed: the notice stops a child for good, and its next
+	// dial is answered from a fleet.json that reads.
+	mach, merr := l.m.store.Machine(l.id)
+	gone := errors.Is(err, ErrRevoked) || errors.Is(err, ErrUnknown)
+	wipe := merr == nil && mach.Wipe || errors.Is(merr, ErrUnreadable)
+	// The one step on told, taken only for a machine that is owed the notice.
+	// refuseStep decides what this call does (refuse_core.go).
+	won := owesNotice(gone, wipe) && l.told.CompareAndSwap(false, true)
+	switch refuseStep(gone, wipe, won) {
+	case refuseEnd:
 		l.end(err)
 		return
-	}
-	if !errors.Is(err, ErrRevoked) && !errors.Is(err, ErrUnknown) {
-		l.end(err)
-		return
-	}
-	if !l.told.CompareAndSwap(false, true) {
+	case refuseLeave:
 		return // being told: that call ends the link within its second
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -1115,7 +1182,8 @@ var errStrikes = errors.New("fleet: the machine kept sending what the link does 
 //
 //   - the machine's state is checked for every frame. A machine that is no
 //     longer confirmed loses the link; while fleet.json cannot be read,
-//     every frame is dropped.
+//     every frame is dropped, and a request of the master's whose result
+//     was dropped so is answered that it was (unread).
 //   - a result is let through only against a request the master sent.
 //   - a request or a cancellation is paid for from a bucket (requestBurst,
 //     requestsPerSec), which bounds the goroutines one child can cause.
@@ -1144,8 +1212,8 @@ func (g *guard) Recv(ctx context.Context) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		if pass {
-			return raw, nil
+		if pass != nil {
+			return pass, nil
 		}
 	}
 }
@@ -1158,51 +1226,97 @@ func (g *guard) Close() error {
 	return err
 }
 
-func (g *guard) admit(raw []byte) (pass bool, err error) {
+// admit decides what the session is handed for a frame the machine sent:
+// the frame, or nil for one that is dropped, or, for a result that came while
+// fleet.json could not be read, the answer its caller gets in its place
+// (unread).
+func (g *guard) admit(raw []byte) (pass []byte, err error) {
 	l := g.l
-	switch err := l.m.store.Check(l.id); {
-	case err == nil:
-	case errors.Is(err, ErrUnreadable):
-		return false, nil // the fleet refuses everything until fleet.json can be read
-	case errors.Is(err, ErrRevoked) || errors.Is(err, ErrUnknown):
+	cerr := l.m.store.Check(l.id)
+	unreadable := errors.Is(cerr, ErrUnreadable)
+	gone := errors.Is(cerr, ErrRevoked) || errors.Is(cerr, ErrUnknown)
+	// frameStep decides (refuse_core.go): only a confirmed machine's frame
+	// goes on to the checks below.
+	switch frameStep(cerr == nil, unreadable, gone, l.told.Load()) {
+	case frameRead:
+	case frameTell:
 		// Told, and given its second to hang up, on another goroutine. Until
 		// the link ends, what the machine sends is read here and dropped: no
 		// frame of a machine that is no longer confirmed reaches the session,
 		// and the connection is not closed on the machine while it sends,
 		// which is how the notice was lost (TEN-663). A removed machine is
 		// not told, and its link ends at once (refuse).
-		if !l.told.Load() {
-			l.tell(err)
-		}
-		return false, nil
+		l.tell(cerr)
+		return nil, nil
+	case frameEnd:
+		l.end(cerr)
+		return nil, cerr
 	default:
-		l.end(err)
-		return false, err
+		// Dropped: a machine that is being told is read and not heard, and
+		// the fleet refuses everything until fleet.json can be read. A request
+		// of the master's whose result is dropped for that is answered here.
+		if unreadable {
+			return g.unread(raw), nil
+		}
+		return nil, nil
 	}
 	// Decoded exactly as the session will decode it, so the two cannot
 	// disagree about what a frame is.
 	var msg mcp.Message
 	if json.Unmarshal(raw, &msg) != nil {
-		return false, g.strike("bytes that are not a JSON-RPC message")
+		return nil, g.strike("bytes that are not a JSON-RPC message")
 	}
 	switch {
 	case msg.IsResponse():
+		if msg.Error != nil && msg.Error.Code == codeUnread {
+			// The guard's own word (unread), in a machine's mouth: it would have
+			// the master say of itself that it could not read its fleet.json.
+			return nil, g.strike("an answer with a code that is the master's own")
+		}
 		if l.credit.Add(-1) < 0 {
 			l.credit.Add(1)
-			return false, g.strike("a result for a request that was not made")
+			return nil, g.strike("a result for a request that was not made")
 		}
-		return true, nil
+		return raw, nil
 	case msg.IsRequest(), msg.Method == mcp.MethodCancelled:
 		if !g.take() {
-			return false, g.strike("more requests than the link allows")
+			return nil, g.strike("more requests than the link allows")
 		}
 		if msg.IsRequest() && msg.Method != methodConfirm && msg.Method != methodPing {
 			// Let through to be refused by name, and counted.
-			return true, g.strike("a request for " + clip(msg.Method))
+			return raw, g.strike("a request for " + clip(msg.Method))
 		}
-		return true, nil
+		return raw, nil
 	}
-	return false, g.strike("a notification the link does not have")
+	return nil, g.strike("a notification the link does not have")
+}
+
+// unread is what the session is handed for a frame that came while
+// fleet.json could not be read. The frame is dropped, as every frame is then.
+// For the result of a request the master made, an answer made here takes its
+// place: that the result was not read. The machine's own answer reaches
+// nobody, and the request is answered. Dropped with nothing in its place, it
+// left its caller waiting out its deadline, fifteen minutes for a tool call,
+// for a result that had come and gone (TEN-664); the caller of a tool call
+// now asks the machine for the result by the call's id (ErrAnswerUnread).
+func (g *guard) unread(raw []byte) []byte {
+	if g.l.credit.Load() <= 0 {
+		return nil // no request is waiting: the frame is not so much as parsed
+	}
+	var msg mcp.Message
+	if json.Unmarshal(raw, &msg) != nil || !msg.IsResponse() {
+		return nil
+	}
+	if g.l.credit.Add(-1) < 0 {
+		g.l.credit.Add(1)
+		return nil
+	}
+	out, err := encode(mcp.Message{Jsonrpc: "2.0", ID: msg.ID,
+		Error: mcp.NewError(codeUnread, "the answer came while fleet.json could not be read")})
+	if err != nil {
+		return nil // an id is a number or a string: it cannot fail
+	}
+	return out
 }
 
 // take pays for one request from the bucket.

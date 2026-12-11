@@ -1208,8 +1208,8 @@ func TestLinkUnreadableStoreRefusesCalls(t *testing.T) {
 		t.Error("a confirm was decided while fleet.json could not be read")
 	}
 	g := &guard{l: l, tokens: requestBurst, refilled: time.Now()}
-	if pass, err := g.admit([]byte(`{"jsonrpc":"2.0","id":1,"method":"ping"}`)); pass || err != nil {
-		t.Errorf("a frame was let through while fleet.json could not be read: %v, %v", pass, err)
+	if pass, err := g.admit([]byte(`{"jsonrpc":"2.0","id":1,"method":"ping"}`)); pass != nil || err != nil {
+		t.Errorf("a frame was let through while fleet.json could not be read: %s, %v", pass, err)
 	}
 	if len(approved) != 0 {
 		t.Error("something was approved")
@@ -1266,8 +1266,13 @@ func TestLinkAddressPush(t *testing.T) {
 	r.awaitOnline(t, k.mach.ID, true)
 	r.echo(t, k.mach.ID)
 
-	// A list a child cannot save is still dialed by that process.
-	c := k.c
+	// A list a child cannot save is still dialed by that process. Asked of a
+	// client that is not running: the master pushes its list to every new
+	// link, and a push still on its way when child.json goes could not be
+	// saved either, and would be the list found here, written while this
+	// test reads it (TEN-664).
+	k.stop()
+	c := k.client()
 	if err := os.Remove(ChildPath(k.dir)); err != nil {
 		t.Fatal(err)
 	}

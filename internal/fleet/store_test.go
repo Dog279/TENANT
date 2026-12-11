@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -595,8 +596,8 @@ func TestWatchReportsAHeldMachineWithNoRecord(t *testing.T) {
 		<-stopped
 	})
 	// read waits for Watch to finish a read of fleet.json that began after
-	// the call. It asks what is held once per read, in the middle of it, so by
-	// the third time it asks, the read around the second is over and reported.
+	// the call. It asks what is held once per read, before it, so by the third
+	// time it asks, the read after the second is over and reported.
 	read := func() {
 		t.Helper()
 		mu.Lock()
@@ -689,6 +690,216 @@ func TestWatchReportsAHeldMachineWithNoRecord(t *testing.T) {
 	}
 	if got := reported(); len(got) != 0 {
 		t.Fatalf("a revoked machine's record removed: Watch reported %v", got)
+	}
+}
+
+// A machine whose record goes is reported once, also when its socket is
+// named a read late. Watch asks what is held before it reads, so a socket
+// that appears between the question and the read is in the next question,
+// not this one; the record that went in that same moment is reported by this
+// read, and the socket named by the next must not be taken for one of a
+// machine Watch never read, and reported again.
+func TestWatchReportsARecordThatWentOnceThoughItsSocketIsNamedLate(t *testing.T) {
+	m := newMaster(t)
+	m.store.watchEvery = 5 * time.Millisecond
+	gone, _ := m.add(t, "gone", StateConfirmed)
+	var d fileData
+	if err := json.Unmarshal(must(os.ReadFile(StorePath(m.dir)))(t), &d); err != nil {
+		t.Fatal(err)
+	}
+	delete(d.Machines, gone.ID)
+	without := must(json.Marshal(d))(t)
+
+	var asked atomic.Int32
+	revoked, wrote := make(chan struct{}, 8), make(chan error, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		m.store.Watch(ctx, func() []string {
+			switch n := asked.Add(1); {
+			case n < 3:
+				return nil
+			case n == 3: // the record goes behind this question, and the socket is not named yet
+				wrote <- os.WriteFile(StorePath(m.dir), without, 0o600)
+				return nil
+			}
+			return []string{gone.ID}
+		}, func(id string, state State) {
+			if id == gone.ID && state == StateRevoked {
+				revoked <- struct{}{}
+			}
+		})
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-stopped
+	})
+	if err := soon(t, wrote, "Watch to ask a third time"); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); asked.Load() < 8; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("Watch stopped reading fleet.json")
+		}
+	}
+	if n := len(revoked); n != 1 {
+		t.Errorf("a machine whose record went was reported revoked %d times, want once", n)
+	}
+}
+
+// Watch asks which machines are held before it reads fleet.json, not after.
+// A machine that enrolled, was confirmed and got its socket while the file was
+// being read is in no read made before that; asked afterwards, Watch found it
+// held and without a record, and reported a healthy machine as revoked
+// (TEN-664). Here the machine's record is written at the very moment Watch
+// asks.
+func TestWatchNamesTheHeldMachinesBeforeItReads(t *testing.T) {
+	m := newMaster(t)
+	m.store.watchEvery = time.Hour // the one read at the start is the test
+	before := must(os.ReadFile(StorePath(m.dir)))(t)
+	late, _ := m.add(t, "late", StateConfirmed)
+	with := must(os.ReadFile(StorePath(m.dir)))(t)
+	writeRaw(t, StorePath(m.dir), before) // not enrolled yet
+
+	type event struct {
+		id    string
+		state State
+	}
+	events, wrote := make(chan event, 4), make(chan error, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		var once sync.Once
+		m.store.Watch(ctx, func() []string {
+			once.Do(func() { wrote <- os.WriteFile(StorePath(m.dir), with, 0o600) })
+			return []string{late.ID}
+		}, func(id string, state State) { events <- event{id, state} })
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-stopped
+	})
+	if err := soon(t, wrote, "Watch to ask what is held"); err != nil {
+		t.Fatal(err)
+	}
+	if got := soon(t, events, "Watch's report"); got != (event{late.ID, StateConfirmed}) {
+		t.Errorf("a machine that was enrolled and linked as Watch looked: reported %+v, want it confirmed", got)
+	}
+}
+
+// A fleet.json that this store has read and that is then not there is a file
+// that cannot be read, not an empty fleet. Tenant never leaves the file out
+// of place, but a restore, a sync tool or a hand can, for a moment; read as
+// an empty fleet, that moment told every connected machine it is revoked,
+// for good (TEN-664). Nothing is written in its place either, and it is read
+// again when it is back.
+func TestAStoreFileThatGoesMissingIsUnreadable(t *testing.T) {
+	m := newMaster(t)
+	a, _ := m.add(t, "a", StateConfirmed)
+	path := StorePath(m.dir)
+	if err := os.Rename(path, path+".away"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.store.Check(a.ID); !errors.Is(err, ErrUnreadable) {
+		t.Errorf("Check with fleet.json gone = %v, want ErrUnreadable", err)
+	}
+	if err := m.store.Err(); !errors.Is(err, ErrUnreadable) {
+		t.Errorf("Err with fleet.json gone = %v", err)
+	}
+	if now := m.store.states(true); now != nil {
+		t.Errorf("the watch would be told %v", now)
+	}
+	if err := m.store.SetAddresses([]string{"10.0.0.1:1"}); !errors.Is(err, ErrUnreadable) {
+		t.Errorf("SetAddresses with fleet.json gone = %v", err)
+	}
+	if fileExists(path) {
+		t.Fatal("a new fleet.json was written where the fleet's own had been")
+	}
+	// A store that never read the file has no fleet to miss: an empty one.
+	if list, err := Open(m.dir).Machines(); err != nil || len(list) != 0 {
+		t.Errorf("a store opened with no fleet.json: %v, %v", list, err)
+	}
+	if err := os.Rename(path+".away", path); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.store.Check(a.ID); err != nil {
+		t.Errorf("Check with fleet.json back = %v", err)
+	}
+	if err := m.store.SetAddresses([]string{"10.0.0.1:1"}); err != nil {
+		t.Errorf("SetAddresses with fleet.json back = %v", err)
+	}
+}
+
+// With the file gone, lookups and a change on one store do not wait on each
+// other. A lookup holds the store's own lock while it asks for the file's,
+// and a change that looked into the store while it held the file's lock had
+// the two the other way round: each waited out the other's ten seconds, and
+// every lookup of the master with them.
+func TestAGoneStoreFileDoesNotStallTheStore(t *testing.T) {
+	m := newMaster(t)
+	a, _ := m.add(t, "a", StateConfirmed)
+	path := StorePath(m.dir)
+	if err := os.Rename(path, path+".away"); err != nil {
+		t.Fatal(err)
+	}
+	stop := make(chan struct{})
+	var worst atomic.Int64
+	timed := func(call func()) {
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			start := time.Now()
+			call()
+			for took := int64(time.Since(start)); ; {
+				if old := worst.Load(); took <= old || worst.CompareAndSwap(old, took) {
+					break
+				}
+			}
+		}
+	}
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() { timed(func() { _ = m.store.Check(a.ID) }) })
+	}
+	wg.Go(func() { timed(func() { _ = m.store.SetAddresses([]string{"10.0.0.1:1"}) }) })
+	time.Sleep(500 * time.Millisecond)
+	close(stop)
+	wg.Wait()
+	if took := time.Duration(worst.Load()); took > 3*time.Second {
+		t.Errorf("a call on the store took %v", took)
+	}
+}
+
+// A store that is told to forget the file it read sees no fleet where none
+// is, and a fleet can be started over there without a new process: what
+// fleet init does once it has made a new master identity.
+func TestAStoreForgetsAFileThatIsMeantToBeGone(t *testing.T) {
+	m := newMaster(t)
+	m.add(t, "a", StateConfirmed)
+	if err := os.Remove(StorePath(m.dir)); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.store.Err(); !errors.Is(err, ErrUnreadable) {
+		t.Fatalf("Err with fleet.json gone = %v", err)
+	}
+	m.store.Forget()
+	if list, err := m.store.Machines(); err != nil || len(list) != 0 {
+		t.Errorf("after Forget: %v, %v, want an empty fleet", list, err)
+	}
+	if err := m.store.SetAddresses([]string{"10.0.0.1:1"}); err != nil {
+		t.Errorf("SetAddresses after Forget = %v", err)
+	}
+	// And it has a file to miss again.
+	if err := os.Remove(StorePath(m.dir)); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.store.Err(); !errors.Is(err, ErrUnreadable) {
+		t.Errorf("Err with the new fleet.json gone = %v", err)
 	}
 }
 

@@ -30,7 +30,7 @@ type core struct {
 	File     string              // the Go file, from the module root: *_core.go
 	Claims   string              // the .gobra file of claims beside it
 	Evidence []string            // unexported struct types: only File makes a value of one or writes its fields
-	Callers  map[string][]string // a function of File: the functions of its package that may name it, a method as Type.name
+	Callers  map[string][]string // a function of File: the functions of its package that may name it, and do, a method as Type.name
 }
 
 var cores = []core{
@@ -49,6 +49,14 @@ var cores = []core{
 		Claims:   "internal/fleet/gate_claims.gobra",
 		Evidence: []string{"forMaster"},
 		Callers:  map[string][]string{"leaveToMaster": {"Gate.Confirm"}, "gateAnswer": {"Gate.Confirm"}},
+	},
+	{
+		// The master reads a frame only of a machine fleet.json says is
+		// confirmed, and of the calls that refuse a machine its link one
+		// tells it, and only a machine that is owed the notice.
+		File:    "internal/fleet/refuse_core.go",
+		Claims:  "internal/fleet/refuse_claims.gobra",
+		Callers: map[string][]string{"frameStep": {"guard.admit"}, "owesNotice": {"link.refuse"}, "refuseStep": {"link.refuse"}},
 	},
 	{
 		// The screen tools send a terminal no keys and no text, and of the
@@ -186,11 +194,23 @@ func coreViolations(cs []core, files []srcFile, marked map[string]bool, script, 
 				say("%s: %s has a list of callers, but is not a function declared in it", c.File, fn)
 				continue
 			}
+			calls := map[string]bool{}
 			for _, o := range others {
 				for _, decl := range o.ast.Decls {
-					if in := declName(decl); namesIdent(decl, fn) && !slices.Contains(c.Callers[fn], in) {
+					in := declName(decl)
+					if !namesIdent(decl, fn) {
+						continue
+					}
+					if calls[in] = true; !slices.Contains(c.Callers[fn], in) {
 						say("%s: %s names %s, which only %s may outside %s", o.rel, in, fn, strings.Join(c.Callers[fn], ", "), c.File)
 					}
+				}
+			}
+			// A listed caller that no longer asks the core decides by itself,
+			// and the proof says nothing of what it decides.
+			for _, caller := range c.Callers[fn] {
+				if !calls[caller] {
+					say("%s: %s is listed as a caller of %s and does not name it", c.File, caller, fn)
 				}
 			}
 		}

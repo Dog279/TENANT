@@ -229,8 +229,8 @@ func TestChildEndsACallAtItsDeadlineWithoutTheLink(t *testing.T) {
 	}
 
 	// The link is gone, and the request's context with it, as the session
-	// ends them: the session first. The tool runs on, and its own deadline,
-	// the call's plus the grace, is what ends it.
+	// ends them: with no word of the master's for a cause. The tool runs on,
+	// and its own deadline, the call's plus the grace, is what ends it.
 	gone := link()
 	reqCtx, drop := context.WithCancel(context.Background())
 	_ = gone.sess.Close()
@@ -238,12 +238,24 @@ func TestChildEndsACallAtItsDeadlineWithoutTheLink(t *testing.T) {
 	if text, took := call(gone, reqCtx, "linkgone"); text != "stopped: context deadline exceeded" || took < 100*time.Millisecond+callGrace {
 		t.Errorf("a call whose link is gone ended after %v with %q", took, text)
 	}
-	// The link is there and the request's context ends: the master gave the
-	// call up. That stops the tool at once.
-	reqCtx, drop = context.WithCancel(context.Background())
-	drop()
-	if text, _ := call(link(), reqCtx, "givenup"); text != "stopped: context canceled" {
+	// The request's context ends because the master gave the call up, which
+	// is what the session gives it for a cause. That stops the tool at once.
+	givenUp := func() context.Context {
+		ctx, give := context.WithCancelCause(context.Background())
+		give(mcp.ErrPeerCancelled)
+		return ctx
+	}
+	if text, _ := call(link(), givenUp(), "givenup"); text != "stopped: context canceled" {
 		t.Errorf("a call the master gave up ended with %q", text)
+	}
+	// And so it does when the link went right behind the master's word: the
+	// cause is the master's still, whatever has become of the session by the
+	// time it is asked. Judged by the session, this tool ran on (TEN-664).
+	both := link()
+	reqCtx = givenUp()
+	_ = both.sess.Close()
+	if text, _ := call(both, reqCtx, "givenupthengone"); text != "stopped: context canceled" {
+		t.Errorf("a call the master gave up, its link gone right behind, ended with %q", text)
 	}
 	// Neither: the deadline alone.
 	if text, _ := call(link(), context.Background(), "deadline"); text != "stopped: context deadline exceeded" {

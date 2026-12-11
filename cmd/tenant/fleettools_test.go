@@ -1310,6 +1310,8 @@ func TestFleetProblem(t *testing.T) {
 		{"never seen", &fleet.OfflineError{Machine: target.m.ID, Started: at}, []string{"not been seen since this master started at 2026-11-18 09:30:00"}},
 		{"outcome unknown", inCall(fmt.Errorf("%w (link closed)", fleet.ErrOutcomeUnknown)), []string{"OUTCOME UNKNOWN", "call c0ffee", "was not sent again", `"action":"result","id":"c0ffee"`}},
 		{"a question whose link dropped", fleet.ErrOutcomeUnknown, []string{"web1 did not answer", "Nothing was changed by asking"}},
+		{"an answer that was not read", inCall(fleet.ErrAnswerUnread), []string{"OUTCOME UNKNOWN", "web1 answered call c0ffee", "could not read its fleet.json", "was not sent again", `"action":"result","id":"c0ffee"`}},
+		{"a question whose answer was not read", fleet.ErrAnswerUnread, []string{"could not read its fleet.json", "Nothing was changed by asking"}},
 		{"busy here", fmt.Errorf("%w: 8", fleet.ErrBusy), []string{"web1 is busy", "did not run"}},
 		{"busy there", inCall(fmt.Errorf("%w: the machine refused", fleet.ErrBusy)), []string{"web1 is busy", "did not run"}},
 		{"versions", fmt.Errorf("%w: the master speaks 1", fleet.ErrIncompatible), []string{"link versions that do not go together", "did not run"}},

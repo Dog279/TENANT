@@ -472,8 +472,10 @@ A few of Tenant's security decisions are written as *verified cores*: small
 functions that carry a specification, which the
 [Gobra](https://github.com/viperproject/gobra) verifier (release v26.09) proves
 against the source code for every input. The proof is run again in CI whenever
-one of them changes. `docs/VERIFIED-CORES.md` is the convention, and an
-architecture test holds the rest of the code to calling them.
+one of them changes. `docs/VERIFIED-CORES.md` is the convention. An
+architecture test keeps each function's name to the callers listed for it,
+and those callers to naming it. That a caller hands a function the right
+values and acts on its answer is not proven: ordinary tests hold that.
 
 This is the whole list. Nothing else in Tenant is machine-checked.
 
@@ -482,10 +484,11 @@ This is the whole list. Nothing else in Tenant is machine-checked.
 | `outsideID` in `internal/sandbox/container_idmap_core.go` | Given the id map of a container, an answer for an id is the id it maps to by the first row that covers it, and the sum does not overflow. No answer means no row covers the id. |
 | `rootIsOnly`, same file | A yes means the account is not uid 0, id 0 inside the container is that account outside it, and no other id inside is that account. |
 | `proveMappedRoot`, same file | It returns evidence only for an account whose uid and gid are not 0, with those ids, and only when `rootIsOnly` holds for the uid map and for the gid map. |
-
 | `leaveToMaster` in `internal/fleet/gate_core.go` | A fleet machine leaves an action to its master exactly when the machine is serving (not paused, its `child.json` readable) and its ceiling is `full`, or is `no-exec` and the action runs no command. Under `read-only`, and under a ceiling that is none of the three words, it leaves nothing. |
 | `gateAnswer`, same file | The machine's answer to a tool is yes only when the action was left to the master and the master said yes. So no answer of the master's lifts the machine's ceiling. |
-
+| `frameStep` in `internal/fleet/refuse_core.go` | A frame of a fleet machine goes on to the master's other checks only when `fleet.json` said, for that frame, that the machine is confirmed. For a revoked or unknown machine the answer is never to end the link: the frame is dropped and the machine handed to the code that tells it. For a paused or pending machine the answer is to end the link at once. While `fleet.json` cannot be read the answer is to drop the frame; the caller then takes from it only which of the master's requests it answers, and ends that request itself. |
+| `owesNotice`, same file | The "revoked" notice sent over a link is owed exactly when the machine is revoked or unknown and is not marked as removed. The caller counts a machine whose record it cannot read at that moment as removed, so that one is not told. |
+| `refuseStep`, same file | A call that refuses a machine its link tells it only when the notice is owed and the call is the one that took the link's `told` flag. A call that finds the notice owed and did not take the flag leaves the link alone; one that finds it not owed ends the link at once. In a model of the flag written beside the claims, of any run of such calls at most one tells. |
 | `ruleFor` in `internal/plugins/desktop/terminal_core.go` | The screen tools refuse keys and text to a program classed as a terminal, and of the pointer's actions pass only a plain left click and the wheel, off the menu bar. To any other program this rule refuses nothing. |
 
 The first three decide the one case where a sandboxed command is uid 0 inside
@@ -493,8 +496,17 @@ its container: on rootless Docker, where uid 0 inside is the account Tenant
 runs as. The next two are a fleet machine's ceiling, the limit it sets on
 itself in its own `child.json`: what the ceiling rules out is refused on the
 machine and never put to the master. No other code can make the evidence
-those five return. The last is what computer use may do to a terminal, a
-code editor or the Run dialog, where what is typed runs as a command.
+those five return. The three after them are what the master does with a
+link when `fleet.json` no longer says its machine is confirmed. Each is
+proven as one decision on the values it is given. Not part of the proof:
+that the caller gives them what `fleet.json` said and does what they
+answer; that the `told` flag changes in one step and is used as the claims
+model it (false at first, set only by the refusing call that takes it,
+only read by the link's reader); and the order in which a link's
+goroutines send, wait and close. Tests hold those. The last is what
+computer use may do
+to a terminal, a code editor or the Run dialog, where what is typed runs as
+a command.
 
 What a proof does not cover:
 
@@ -563,6 +575,13 @@ What a proof does not cover:
 
 ## Security Document Changelog
 
+- 2026-12-11 (TEN-664): added to What is machine-checked the three functions
+  that decide what the master does with a link whose machine is no longer
+  confirmed, and what their proof leaves out: how their callers use them,
+  the `told` flag's one step and its use, and the order in which a link's
+  goroutines act. Said what the architecture test does and does not hold
+  callers to. The table's rows are one table again: blank lines between
+  them had left all but the first three outside it.
 - 2026-12-09 (TEN-637): added What is machine-checked: the three functions
   behind uid 0 on rootless Docker, the property proven of each, and what a
   proof does not cover. Added the two functions of a fleet machine's ceiling

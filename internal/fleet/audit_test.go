@@ -309,6 +309,49 @@ func TestAuditRotates(t *testing.T) {
 	}
 }
 
+// VerifyAudit may run beside the child that is writing, and that child may
+// close a full file and start the next at any moment. A verification that
+// listed the files before such a moment and opened audit.jsonl after it read
+// the new file in place of the one just closed, and reported a broken chain
+// on a log nobody had touched (TEN-664). Here the files are a few records
+// long, so the writer closes one every few records while the log is verified
+// over and over.
+func TestAuditVerifiesBesideARotation(t *testing.T) {
+	dir := t.TempDir()
+	l, _ := openAudit(t, dir)
+	l.oslog, l.max = nil, 600
+	stop, wrote := make(chan struct{}), make(chan error, 1)
+	go func() {
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				wrote <- nil
+				return
+			default:
+			}
+			if _, err := l.append(AuditRecord{Event: AuditCall, Call: fmt.Sprintf("c%d", i), Tool: "os_exec"}); err != nil {
+				wrote <- err
+				return
+			}
+		}
+	}()
+	checks := 0
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); checks++ {
+		if _, err := VerifyAudit(dir); err != nil {
+			t.Errorf("verification %d beside the writer: %v", checks+1, err)
+			break
+		}
+	}
+	close(stop)
+	if err := <-wrote; err != nil {
+		t.Fatal(err)
+	}
+	sum, err := VerifyAudit(dir)
+	if err != nil || sum.Files < 3 || checks < 3 {
+		t.Errorf("after %d verifications the log has %d files, %d records: %v", checks, sum.Files, sum.Records, err)
+	}
+}
+
 func TestAuditCountsOnFromAClosedFileAfterATornStart(t *testing.T) {
 	dir := t.TempDir()
 	l, _ := openAudit(t, dir)

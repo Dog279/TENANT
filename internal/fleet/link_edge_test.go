@@ -2,6 +2,7 @@ package fleet
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -68,6 +70,82 @@ func TestLinkStateIsCheckedOnEveryMessage(t *testing.T) {
 			}
 			h.intact(t)
 		})
+	}
+}
+
+// A machine whose record is gone from fleet.json is told it is revoked by its
+// own next message, as one that is revoked is: with nothing watching, the
+// reader is what finds it, and a machine fleet.json does not know is owed the
+// notice like any other that was not removed.
+func TestLinkAMachineWithNoRecordIsToldByItsOwnMessage(t *testing.T) {
+	h := newHostile(t, func(m *Manager) { m.store.watchEvery = time.Hour })
+	c, id := h.raw(t, "gone")
+	var d fileData
+	if err := json.Unmarshal(must(os.ReadFile(StorePath(h.dir)))(t), &d); err != nil {
+		t.Fatal(err)
+	}
+	delete(d.Machines, id)
+	writeRaw(t, StorePath(h.dir), must(json.Marshal(d))(t))
+	if err := c.send(`{"jsonrpc":"2.0","id":1,"method":"ping"}`); err != nil {
+		t.Fatal(err)
+	}
+	c.ended()
+	told := 0
+	for len(c.in) > 0 {
+		msg := <-c.in
+		if msg.Method == noticeRevoked && msg.IsNotification() {
+			told++
+		}
+		if msg.IsResponse() {
+			t.Errorf("the message was answered: %+v", msg)
+		}
+	}
+	if told != 1 {
+		t.Errorf("told it is revoked %d times, want once", told)
+	}
+	h.intact(t)
+}
+
+// The "revoked" notice stops a child for good, so it is not sent on a guess.
+// A machine the operator removed is not told it; it dials again and is told
+// "removed". Whether a machine was removed is in its record, and a refusal
+// that cannot read the record at that moment could not know: it sent the
+// notice, and a removed machine stopped with all its files and was never
+// told to wipe them. Such a refusal now closes the link and says nothing; the
+// machine's next dial is answered from a fleet.json that reads.
+func TestLinkARefusalThatCannotReadTheRecordTellsNothing(t *testing.T) {
+	told := make(removals, 1)
+	r := newRig(t, told.hook, func(m *Manager) { m.store.watchEvery = time.Hour })
+	k := r.up(t, "box")
+	id := k.mach.ID
+	l := r.link(t, id)
+	path := StorePath(r.dir)
+	// fleet.json as it is after the removal, made in a copy of it.
+	side := t.TempDir()
+	if err := os.WriteFile(StorePath(side), must(os.ReadFile(path))(t), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Open(side).Wipe(id); err != nil {
+		t.Fatal(err)
+	}
+	removed := must(os.ReadFile(StorePath(side)))(t)
+
+	// A refusal for a machine that is revoked, made at a moment when its
+	// record cannot be read: one of the master's checks found it revoked, and
+	// the file broke before refuse asked for the record.
+	writeRaw(t, path, []byte("{"))
+	go l.refuse(ErrRevoked)
+	for deadline := time.Now().Add(waitLong); l.sess.Err() == nil; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the link was not closed")
+		}
+	}
+	writeRaw(t, path, removed)
+	if err := k.ended("the removed child's Run"); !errors.Is(err, ErrRemoved) {
+		t.Fatalf("Run returned %v, want ErrRemoved", err)
+	}
+	if !soon(t, told, "the manager's word that the machine was told") {
+		t.Error("the machine was not told to wipe itself")
 	}
 }
 
@@ -400,7 +478,10 @@ func TestLinkChildRevokedWhileItsHelloIsOut(t *testing.T) {
 // master asks fleet.json once more before it hangs up, and a machine that was
 // revoked meanwhile is told. The watch does not look during this test.
 func TestLinkRevokedMachineWhoseHelloFails(t *testing.T) {
-	h := newHostile(t, func(m *Manager) { m.helloTime, m.store.watchEvery = 300*time.Millisecond, time.Hour })
+	// The hello's time is what the revoke below has to be saved in: seconds,
+	// not the 300 ms it had, which a save that waits on a busy file, as one on
+	// Windows may for a second, would miss (TEN-664).
+	h := newHostile(t, func(m *Manager) { m.helloTime, m.store.watchEvery = 3*time.Second, time.Hour })
 	mach, id := h.add(t, "slow", StateConfirmed)
 	asked := make(chan struct{}, 1)
 	c, err := h.dialRaw(t, id, func(_ *rawChild, msg mcp.Message) bool {
@@ -653,6 +734,206 @@ func TestLinkEmptyAddressListIsNotPushed(t *testing.T) {
 	r.echo(t, k.mach.ID)
 }
 
+// What the watch reports is as old as its read of fleet.json, and the master
+// asks the file again before it closes a connection on the strength of it. A
+// machine read as pending and confirmed a moment later had its new link
+// closed; one the read was too early to see at all was told it is revoked,
+// and stopped for good with fleet.json saying confirmed (TEN-664). The watch
+// does not look during this test: the reports are made by hand.
+func TestLinkAStaleReportFromTheWatchClosesNothing(t *testing.T) {
+	r := newRig(t, func(m *Manager) { m.store.watchEvery = time.Hour })
+	k := r.up(t, "box")
+	id := k.mach.ID
+	l := r.link(t, id)
+	for _, stale := range []State{StatePending, StatePaused, StateRevoked} {
+		r.mgr.onState(id, stale)
+	}
+	time.Sleep(200 * time.Millisecond) // what a report sets off runs on a goroutine of its own
+	r.echo(t, id)
+	if r.link(t, id) != l {
+		t.Error("a stale report closed the link of a confirmed machine")
+	}
+	if st := k.c.Status(); st.State != LinkConnected {
+		t.Errorf("the machine is %q (%s) after stale reports", st.State, st.Detail)
+	}
+
+	// While fleet.json cannot be asked, a report closes nothing either: the
+	// question waits, and is answered by the file when it reads again. Here
+	// that file says the machine is paused, whatever the report said.
+	side := t.TempDir()
+	if err := os.WriteFile(StorePath(side), must(os.ReadFile(StorePath(r.dir)))(t), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Open(side).Pause(id); err != nil {
+		t.Fatal(err)
+	}
+	paused := must(os.ReadFile(StorePath(side)))(t)
+	writeRaw(t, StorePath(r.dir), []byte("{"))
+	r.mgr.onState(id, StateRevoked)
+	time.Sleep(200 * time.Millisecond)
+	if err := l.sess.Err(); err != nil {
+		t.Fatalf("a report closed the link while fleet.json could not be asked: %v", err)
+	}
+	writeRaw(t, StorePath(r.dir), paused)
+	for deadline := time.Now().Add(waitLong); l.sess.Err() == nil; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the report was dropped: the paused machine kept its link when fleet.json read again")
+		}
+	}
+	if st := k.await(LinkPaused); st.State != LinkPaused {
+		t.Errorf("the machine is %q (%s), want it told it is paused", st.State, st.Detail)
+	}
+}
+
+// fleet.json out of its place for a moment costs no machine its link. Read
+// as an empty fleet, it had every connected machine told it is revoked, and
+// their children stopped for good (TEN-664).
+func TestLinkStoreFileGoneForAMoment(t *testing.T) {
+	r := newRig(t)
+	kids := []*kid{r.up(t, "a"), r.up(t, "b")}
+	links := []*link{r.link(t, kids[0].mach.ID), r.link(t, kids[1].mach.ID)}
+	// The master reads the file every few milliseconds, and on Windows a file
+	// that is open at that instant is not renamed: tried again, as a hand would.
+	path := StorePath(r.dir)
+	if err := steady(func() error { return os.Rename(path, path+".away") }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.call(t, kids[0].mach.ID, "echo", `1`); !errors.Is(err, ErrUnreadable) {
+		t.Errorf("a call with fleet.json gone = %v, want ErrUnreadable", err)
+	}
+	time.Sleep(6 * testWatch) // the watch has looked several times
+	if err := steady(func() error { return os.Rename(path+".away", path) }); err != nil {
+		t.Fatal(err)
+	}
+	for i, k := range kids {
+		r.echo(t, k.mach.ID)
+		if st := k.c.Status(); st.State != LinkConnected {
+			t.Errorf("%s is %q (%s)", k.mach.Name, st.State, st.Detail)
+		}
+		if r.link(t, k.mach.ID) != links[i] {
+			t.Errorf("%s lost its link", k.mach.Name)
+		}
+	}
+}
+
+// A result that arrives while fleet.json cannot be read is not read, like
+// everything a machine sends then; but the call that waits for it is told so
+// at once, and the machine still has the result to give by the call's id.
+// Dropped without a word, it left its caller to wait out its deadline,
+// fifteen minutes for a tool call, for a result that had come (TEN-664).
+func TestLinkResultWhileTheStoreIsUnreadable(t *testing.T) {
+	r := newRig(t)
+	// The master pushes its address list to a new link, and the answer to
+	// that is a result like any other. It is waited for here, so that the
+	// only result on its way below is the tool's: with a list that is not the
+	// machine's own, the push is one that can be seen arriving.
+	pushed := []string{r.addr, "127.0.0.1:9"}
+	if err := r.store.SetAddresses(pushed); err != nil {
+		t.Fatal(err)
+	}
+	k := r.up(t, "box")
+	id := k.mach.ID
+	l := r.link(t, id)
+	for deadline := time.Now().Add(waitLong); ; time.Sleep(time.Millisecond) {
+		c, err := LoadChild(ChildPath(k.dir))
+		if err == nil && slices.Equal(c.MasterAddresses, pushed) && l.credit.Load() == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the master's address list never arrived: %+v, %v; the master waits for %d answers", c, err, l.credit.Load())
+		}
+	}
+	good := must(os.ReadFile(StorePath(r.dir)))(t)
+	done := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, err := r.mgr.Call(ctx, id, Call{Tool: "hold"})
+		done <- err
+	}()
+	held := k.started()
+	writeRaw(t, StorePath(r.dir), []byte("{"))
+	k.tools.release() // the tool finishes, and its result is sent
+	err := soon(t, done, "the call whose result came while fleet.json could not be read")
+	var failed *CallError
+	if !errors.Is(err, ErrAnswerUnread) || !errors.Is(err, ErrOutcomeUnknown) || !errors.As(err, &failed) || failed.CallID != held.ID {
+		t.Errorf("the call = %v, want ErrAnswerUnread for call %s", err, held.ID)
+	}
+	if n := l.credit.Load(); n != 0 {
+		t.Errorf("the master still waits for %d answers", n)
+	}
+	// A frame it is not waiting for is dropped then, as ever.
+	g := &guard{l: l, tokens: requestBurst, refilled: time.Now()}
+	if pass, err := g.admit([]byte(`{"jsonrpc":"2.0","id":99,"result":{}}`)); pass != nil || err != nil || g.strikes != 0 {
+		t.Errorf("a result nobody waits for, while fleet.json cannot be read: %s, %v, %d strikes", pass, err, g.strikes)
+	}
+
+	writeRaw(t, StorePath(r.dir), good)
+	awaitResult(t, r, id, held.ID, "held")
+	if r.link(t, id) != l {
+		t.Error("the link did not survive")
+	}
+	// The code of that answer is the master's alone. A machine that answers
+	// with it, to have the master say of itself that it could not read its
+	// fleet.json, is not heard: its frame is dropped, and counted.
+	l.credit.Add(1) // a request it could be the answer to
+	defer l.credit.Add(-1)
+	forged := []byte(`{"jsonrpc":"2.0","id":7,"error":{"code":-32099,"message":"the answer came while fleet.json could not be read"}}`)
+	if pass, err := g.admit(forged); pass != nil || err != nil || g.strikes != 1 || l.credit.Load() != 1 {
+		t.Errorf("a machine's own answer with the code: %s, %v, %d strikes, credit %d", pass, err, g.strikes, l.credit.Load())
+	}
+}
+
+// The master pushes its address list to a machine one push at a time. A
+// machine takes every request on a goroutine of its own, so two pushes on
+// their way at once could be saved in either order, and the older list be the
+// one its child.json kept (TEN-664): the push made when it connected, and the
+// one for a list that changed just then. So the second waits for the answer
+// to the first, and carries the list as it is when it goes.
+func TestLinkAddressPushesDoNotOverlap(t *testing.T) {
+	r := newRig(t)
+	_, id := r.add(t, "box", StateConfirmed)
+	pushes := make(chan mcp.Message, 8)
+	c, err := r.dialRaw(t, id, func(c *rawChild, msg mcp.Message) bool {
+		switch msg.Method {
+		case methodHello:
+			c.reply(msg, `{"link":1,"os":"linux","ceiling":"full"}`)
+		case methodAddresses:
+			pushes <- msg // answered by the test, when it chooses
+		default:
+			return false
+		}
+		return true
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := func(msg mcp.Message) []string {
+		var p addressParams
+		if err := json.Unmarshal(msg.Params, &p); err != nil {
+			t.Fatal(err)
+		}
+		return p.Addresses
+	}
+	first := soon(t, pushes, "the push made when the machine connected")
+	want := []string{"127.0.0.1:9", r.addr}
+	if err := r.store.SetAddresses(want); err != nil {
+		t.Fatal(err)
+	}
+	// The master has seen the new list several times over by now.
+	select {
+	case msg := <-pushes:
+		t.Fatalf("%v was pushed while the push of %v was still unanswered", listed(msg), listed(first))
+	case <-time.After(10 * testWatch):
+	}
+	c.reply(first, `{}`)
+	second := soon(t, pushes, "the push of the new list")
+	if got := listed(second); !slices.Equal(got, want) {
+		t.Errorf("the push after the change carried %v, want %v", got, want)
+	}
+	c.reply(second, `{}`)
+}
+
 // A machine counts itself linked as soon as the connection is upgraded, and
 // the master records what its hello said (its version, for one) after that.
 // So a machine can hang up while the master's handler is still writing
@@ -719,4 +1000,91 @@ func TestCloseWaitsForAHandlerWhoseLinkIsGone(t *testing.T) {
 	if got := must(r.store.Machine(k.mach.ID))(t).Reported.Version; got != "1.2.3" {
 		t.Errorf("after Close the machine's reported version is %q: its hello was not recorded before the fleet was given up", got)
 	}
+}
+
+// saveGate holds one save of fleet.json where it is, inside the store and
+// under the file's lock. The store's clock is asked in every save: the n-th
+// time it is asked after left is set to n, it waits for letGo.
+type saveGate struct {
+	left    atomic.Int32
+	writing chan struct{} // closed when the save is held
+	gate    chan struct{}
+	once    sync.Once
+}
+
+// gatedRig is a master whose saves g can hold. Nothing else reads the file
+// while a save holds its lock: the watch's reads take the lock too, and
+// would wait behind it.
+func gatedRig(t *testing.T) (*rig, *saveGate) {
+	g := &saveGate{writing: make(chan struct{}), gate: make(chan struct{})}
+	r := newRig(t, func(m *Manager) {
+		m.store.now = func() time.Time {
+			if g.left.Load() > 0 && g.left.Add(-1) == 0 {
+				close(g.writing)
+				<-g.gate
+			}
+			return time.Now()
+		}
+		m.store.watchEvery = time.Hour
+	})
+	t.Cleanup(g.letGo)
+	return r, g
+}
+
+func (g *saveGate) letGo() { g.once.Do(func() { close(g.gate) }) }
+
+// closeWaits closes the fleet while g holds a save, and fails the test if
+// Close returns before the save is let go.
+func (g *saveGate) closeWaits(t *testing.T, r *rig, what string) {
+	t.Helper()
+	closed := make(chan struct{})
+	go func() {
+		_ = r.mgr.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+		t.Errorf("Close returned while %s", what)
+	case <-time.After(300 * time.Millisecond):
+	}
+	g.letGo()
+	soon(t, closed, "Close, once the handler had written")
+}
+
+// Every handler of the fleet port is one Close waits for, from its first
+// line: what it writes to fleet.json is written before the fleet is given up.
+// The link's handler counted itself in only once it had a connection to
+// upgrade, after the write that deletes a removed machine's record, and the
+// enroll handler not at all (TEN-664).
+func TestCloseWaitsForARemovedMachinesRecord(t *testing.T) {
+	r, g := gatedRig(t)
+	k := r.kid(t, "box", StateConfirmed)
+	if err := r.store.Wipe(k.mach.ID); err != nil {
+		t.Fatal(err)
+	}
+	g.left.Store(1) // the next save is the one that deletes its record
+	k.start()
+	soon(t, g.writing, "the master to delete the record of the machine it is telling")
+	g.closeWaits(t, r, "the link's handler was still deleting a removed machine's record")
+	if _, err := Open(r.dir).Machine(k.mach.ID); !errors.Is(err, ErrUnknown) {
+		t.Errorf("after Close the removed machine's record: %v, want none", err)
+	}
+}
+
+func TestCloseWaitsForAnEnrollment(t *testing.T) {
+	r, g := gatedRig(t)
+	code := must(r.store.CreateEnrollment(r.id.Fingerprint, "late", 0, ""))(t)
+	id := must(MintIdentity(ChildIdentityPath(t.TempDir())))(t)
+	g.left.Store(2) // the handler asks the time once for its own record; the save is the second
+	answered := make(chan error, 1)
+	go func() {
+		_, _, err := Enroll(ctxFor(t), code, id, linuxBox)
+		answered <- err
+	}()
+	soon(t, g.writing, "the enroll handler to be spending the code")
+	g.closeWaits(t, r, "the enroll handler was still spending a code")
+	if m, err := Open(r.dir).ByName("late"); err != nil || m.State != StatePending {
+		t.Errorf("after Close the machine that was enrolling: %+v, %v, want it pending", m, err)
+	}
+	soon(t, answered, "Enroll, on the machine") // whatever it was told
 }

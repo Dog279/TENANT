@@ -1,0 +1,106 @@
+// +gobra
+
+package fleet
+
+// refuse_claims.gobra: the claims written on the functions of refuse_core.go,
+// each as a function that calls the real ones and asserts what the claim
+// says. Gobra checks them for every input: every answer of fleet.json, every
+// value of a link's told flag, and in the last claim every run of checks. Go
+// does not compile this file.
+
+// claim (frames): a frame is passed on to the guard's other checks only when
+// fleet.json said, for that frame, that the machine is confirmed. Whatever
+// else it said, the frame is not read.
+decreases
+func claimOnlyAConfirmedMachinesFrameIsRead(confirmed, unreadable, gone, told bool) {
+	a := frameStep(confirmed, unreadable, gone, told)
+	assert a == frameRead ==> confirmed
+	assert !confirmed ==> a == frameDrop || a == frameTell || a == frameEnd
+	// While fleet.json cannot be read the link is left as it is.
+	assert !confirmed && unreadable ==> a == frameDrop
+}
+
+// claim (the reader): frameStep never has the goroutine that reads a link end
+// the link of a gone machine. Its answer hands the machine to refuse while
+// nobody has told it, and from then on only drops what the machine sends
+// (TEN-663). A machine that is paused or pending, and any other answer, ends
+// the link at once. (link.tell, which the reader runs on the first of those
+// answers, ends the link there only while the fleet is closing: not proven.)
+decreases
+func claimTheReaderLeavesAGoneMachineToRefuse(gone, told bool) {
+	a := frameStep(false, false, gone, told)
+	assert gone ==> a != frameEnd && a != frameRead
+	assert gone && !told ==> a == frameTell
+	assert gone && told ==> a == frameDrop
+	assert !gone ==> a == frameEnd
+}
+
+// claim (who is told): a call of refuse tells only a gone machine that is not
+// marked as removed (wipe), and only when it is the call that won told. A paused or pending
+// machine and a removed one are not told, and the link is ended at once. A
+// call that finds the machine owed the notice and did not win told does
+// nothing to the link: not a second notice (TEN-647), and no end behind the
+// first one (TEN-663).
+decreases
+func claimWhoIsTold(gone, wipe, won bool) {
+	owed := owesNotice(gone, wipe)
+	r := refuseStep(gone, wipe, won)
+	assert r == refuseEnd || r == refuseLeave || r == refuseTell
+	assert r == refuseTell ==> gone && !wipe && won
+	assert !gone ==> r == refuseEnd
+	assert wipe ==> r == refuseEnd
+	assert owed && !won ==> r == refuseLeave
+}
+
+// check is one check of a link in a run: a frame the guard reads, or a call
+// of link.refuse, with what fleet.json said to it.
+type check struct {
+	frame                             bool // a frame; otherwise a call of refuse
+	confirmed, unreadable, gone, wipe bool
+}
+
+// claim (once): take any run of checks of one link, in the order in which
+// they read or take told, each with any answer of fleet.json. At most one
+// call of refuse tells the machine, and it is the first that finds it owed
+// the notice. Every later call that finds it owed the notice leaves the link
+// alone, and no frame is handed to refuse once a call has told.
+//
+// told is written here as what link.refuse does with it: one step,
+// CompareAndSwap(false, true), tried only for a machine that is owed the
+// notice. That the step is one step in the running program is sync/atomic's
+// word, not this proof's. Nor is it this proof's that manager.go uses the
+// flag as written here: false on a new link, set by that step and nowhere
+// else, and only read by guard.admit. That is read off the code, and held by
+// its tests.
+preserves acc(run, 1/2)
+decreases
+func claimARunTellsOnce(run []check) {
+	told := false // link.told of a new link
+	tells := 0    // the calls of refuse that told the machine
+	invariant acc(run, 1/2)
+	invariant 0 <= i && i <= len(run)
+	invariant 0 <= tells && tells <= 1
+	invariant told == (tells == 1)
+	decreases len(run) - i
+	for i := 0; i < len(run); i++ {
+		c := run[i]
+		if c.frame {
+			a := frameStep(c.confirmed, c.unreadable, c.gone, told)
+			assert a == frameRead ==> c.confirmed
+			assert a == frameTell ==> tells == 0
+		} else {
+			owed := owesNotice(c.gone, c.wipe)
+			won := owed && !told
+			if owed {
+				told = true
+			}
+			r := refuseStep(c.gone, c.wipe, won)
+			assert owed && tells == 0 ==> r == refuseTell
+			assert owed && tells == 1 ==> r == refuseLeave
+			if r == refuseTell {
+				tells++
+			}
+		}
+	}
+	assert tells <= 1
+}

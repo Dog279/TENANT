@@ -562,12 +562,12 @@ func (l *childLink) call(ctx context.Context, params json.RawMessage) (json.RawM
 	tctx, cancel := context.WithTimeout(c.runCtx, timeout+callGrace)
 	defer cancel()
 	// The request's context ends when the master cancels the call and when
-	// the link ends. The session marks itself done before it cancels its
-	// requests, which tells the two apart.
+	// the link ends, and its cause says which. Whether the session was over
+	// used to say, looked at once the context had ended: a cancel with the
+	// link's end right behind it then read as the link's end, and the tool the
+	// master had cancelled ran on to its timeout (TEN-664).
 	defer context.AfterFunc(ctx, func() {
-		select {
-		case <-l.sess.Done():
-		default:
+		if errors.Is(context.Cause(ctx), mcp.ErrPeerCancelled) {
 			cancel()
 		}
 	})()

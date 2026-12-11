@@ -5,6 +5,104 @@ Releases page.
 
 ## Unreleased
 
+- **Fleet: a machine is not told it is revoked while its record cannot be read.** The
+  "revoked" notice stops a machine's child for good, and a machine the operator removed
+  must not get it: it is told "removed" when it next dials, and wipes itself. Whether a
+  machine was removed is in its record. A master that closed a link at a moment when
+  `fleet.json` could not be read sent the notice all the same, so a removed machine could
+  stop with all its files and never be told to wipe them. Such a link is now closed
+  without the notice, and the machine's next dial is answered once the file reads. It took
+  a removal and an unreadable file in the same second; found by the review of this
+  change. (TEN-664)
+
+- **Fleet: what the master does with a link it has to refuse is machine-checked.** When
+  `fleet.json` no longer says a machine is confirmed, three decisions follow: whether a
+  frame the machine sent is read, whether it is owed the "revoked" notice, and which of
+  the checks that find it is the one to tell it. Each is now a small function that the
+  Gobra verifier proves for every answer `fleet.json` can give: a frame goes on only of a
+  confirmed machine, the notice is owed exactly when a machine is revoked or unknown and
+  not marked as removed, and in a model of the link's flag at most one of any run of
+  checks tells it (`docs/VERIFIED-CORES.md`). The proof is of each decision on the values
+  it is given: not of the code that calls them, which tests hold, and not of the order in
+  which a live link's parts act. An architecture test now also fails when a function
+  listed as a core's caller no longer calls it. (TEN-664)
+
+- **Fleet: a call the master cancels stops on the machine even when the link drops right
+  behind the cancel.** A machine stops a tool when its master cancels the call, and lets it
+  run on when only the link drops, so that the result can be asked for later. It told the
+  two apart a moment after the fact. A cancel followed at once by the link ending, as when
+  a master cancels a turn and exits, could look like the link dropping, and the cancelled
+  command ran on to its timeout. Which of the two ended the request is now recorded at the
+  moment it happens. (TEN-664)
+
+- **Fleet: `tenant child audit` no longer reports tampering when the log starts a new file
+  under it.** A machine's audit log is closed and started anew when a file is full (8 MiB).
+  A check that was reading at that moment could read the new file in place of the one just
+  closed, and reported "the log was changed here", or "no such file", on a log nobody had
+  touched. It now notices that a file was closed while it read, and reads that one first.
+  (TEN-664)
+
+- **Fleet: enrollment switched off mid-request enrolls nothing.** The master checked
+  whether enrollment is on when a request arrived, and spent the code a moment later.
+  Switched off in between, the code was spent and a pending machine written all the same.
+  Whether enrollment is on is now read in the same step that spends the code, and the code
+  stays good for when enrollment is back on. The switch is the `enroll_off` key of
+  `fleet.json`; no command sets it. (TEN-664)
+
+- **Fleet: stopping a master waits for every request it is still serving.** A master that
+  stops gives up its hold on the fleet, and could do so while a request on the fleet port
+  was still writing `fleet.json`: a machine spending its enrollment code, or a removed
+  machine's record being deleted. The write then landed after the fleet was given up. A
+  stop now waits for both kinds of request from their first line, as it already did for a
+  machine's hello, and a request that arrives while the master is stopping is turned away.
+  (TEN-664)
+
+- **Fleet: a tool's result that arrives while `fleet.json` cannot be read no longer hangs
+  its call.** While the master cannot read `fleet.json` it reads nothing a machine sends. A
+  result that came at such a moment was dropped without a word, and the call that waited
+  for it waited out its whole deadline, fifteen minutes for a tool call. The result is
+  still not read, but the call now ends at once with OUTCOME UNKNOWN and says why, and the
+  machine still has the result to give: `fleet_process` with `action: result` and the
+  call's id, once `fleet.json` reads again. (TEN-664)
+
+- **Fleet: a machine removed at the moment it dials is told "removed", not "revoked".** The
+  master looked a dialing machine up twice, once for who it is and once for whether it may
+  have a link. `tenant fleet remove` landing between the two was answered "revoked": the
+  machine's child stopped for good with all its files still there, and its record stayed in
+  `fleet.json`. The master now decides from one look. Shown by forcing the removal into
+  that gap; no test can open it otherwise. (TEN-664)
+
+- **Fleet: a `fleet.json` that is out of its place for a moment no longer revokes the
+  fleet.** A file that is not there is an empty fleet, and a running master that found its
+  `fleet.json` gone read it as one: every connected machine was told it is revoked, and
+  every child stopped for good. Tenant's own saves never leave the file out of place, but a
+  restore, a sync tool or a move by hand can. A Tenant that has read its `fleet.json` now
+  treats a missing one as a file it cannot read: calls and enrollments are refused, no
+  machine is told anything or loses its link, and that Tenant writes no new file in its
+  place. Put the file back and the fleet carries on. A Tenant started with no `fleet.json`
+  has no fleet, as before, and that is the limit of this: a `tenant fleet` command run
+  from a shell while the file is away sees no fleet, and one that changes the fleet writes
+  a new, empty `fleet.json`, which the running master then reads. To start a fleet over on
+  purpose, move `fleet-identity.pem` away as well and run `fleet init`, which works in a
+  running Tenant too. (TEN-664)
+
+- **Fleet: a machine is no longer dropped, or told it is revoked, on old news.** The master
+  looks at `fleet.json` once a second and closes the connections of machines that are no
+  longer confirmed. It acted on what that look had read, which could be out of date by the
+  time it acted. A machine confirmed a moment after the look had its new link closed once.
+  A machine that enrolled, was confirmed and connected inside that moment could be told it
+  is revoked, which stops its child for good while `fleet.json` says confirmed. The master
+  now asks `fleet.json` again before it closes anything on the strength of the look. Seen
+  only with the look slowed down by 40 ms or more in a test. (TEN-664)
+
+- **Fleet: a machine no longer keeps an old list of the master's addresses.** The master
+  sends a machine its address list when the machine connects, and again when the list
+  changes. When the list changed just as a machine connected, both were on their way at
+  once, the machine could save them in either order, and the older list could be the one
+  left in its `child.json`: after the master moved, that machine's child dialed only the
+  old addresses when it next started. The master now sends a machine one list at a time and
+  waits for the answer before it sends the next. (TEN-664)
+
 - **Fleet: a revoked machine that is sending at that moment is still told.** A revoked
   machine is sent a "revoked" notice, so that its child stops for good. When the master's
   once-a-second look at `fleet.json` found the change, the machine got the notice and a

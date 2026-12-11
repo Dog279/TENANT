@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unicode"
@@ -55,8 +56,9 @@ const WaitingForConfirmation = "waiting for confirmation"
 
 // What a lookup or a change can fail with. Test with errors.Is.
 var (
-	// ErrUnreadable: fleet.json is there and cannot be read or understood.
-	// Every lookup fails with it until the file can be read again.
+	// ErrUnreadable: fleet.json is there and cannot be read or understood, or
+	// was there and is gone. Every lookup fails with it until the file can be
+	// read again.
 	ErrUnreadable = errors.New("fleet: fleet.json cannot be read")
 	// ErrUnknown: no machine with that id, name or certificate.
 	ErrUnknown = errors.New("fleet: unknown machine")
@@ -436,6 +438,20 @@ type pin struct {
 // changed. While the file cannot be read every lookup fails with
 // ErrUnreadable. A change re-reads the file under a lock every Tenant process
 // takes, applies itself to what it read, and replaces the file whole.
+//
+// A file that is not there is an empty fleet to a store that has never read
+// one. To a store that has, it is a file that cannot be read, and nothing is
+// written in its place (errGone): no save of Tenant's leaves the file out of
+// its place, but a restore, a sync tool or a hand can for a moment, and a
+// master that took that moment for an empty fleet told every machine it held
+// a link to that it is revoked, for good (TEN-664). The file put back is read
+// again; a fleet that is to start over starts with a Tenant that was started
+// after the file went, or with Forget.
+//
+// That is one store's memory, and no more. A store that never read the file,
+// another process's or one opened after the file went, sees an empty fleet
+// there, and a change it makes writes a new file, which a running master
+// then reads as its fleet.
 type Store struct {
 	path string
 	// now and watchEvery are replaced by tests.
@@ -449,7 +465,16 @@ type Store struct {
 	pins  []pin
 	stamp stamp
 	err   error // why the file cannot be read; nil when it can
+
+	// had says that a read of this store found the file there. Not under mu:
+	// a change asks while it holds the file's lock, and a lookup holds mu
+	// while it asks for that lock.
+	had atomic.Bool
 }
+
+// errGone is why a store that has read fleet.json cannot read it when it is
+// no longer there.
+var errGone = errors.New("fleet.json was here and is gone: put it back (to start the fleet over, move the master's identity away too and run fleet init)")
 
 // stamp is what one stat says about a version of the file.
 type stamp struct {
@@ -468,7 +493,8 @@ func StorePath(dir string) string { return filepath.Join(dir, storeFileName) }
 // Open returns the store for the fleet.json in dir. A file that is not
 // there is an empty fleet. A file that cannot be read does not fail Open: the
 // store reports it from Err and from every lookup, and recovers by itself
-// once the file can be read.
+// once the file can be read. So does a file that goes missing after the store
+// has read it (Store).
 func Open(dir string) *Store {
 	s := &Store{path: StorePath(dir), now: time.Now, watchEvery: time.Second, data: emptyData()}
 	s.mu.Lock()
@@ -525,8 +551,8 @@ func (s *Store) refreshLocked(force bool) {
 		fi, err := os.Lstat(s.path)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
-			if !s.stamp.exists && s.err == nil {
-				return
+			if !s.stamp.exists && (s.err == nil || s.err == errGone) {
+				return // still no file: an empty fleet, or one whose file is gone
 			}
 		case err == nil:
 			if s.stamp.same(stamp{mod: fi.ModTime(), size: fi.Size(), exists: true}) {
@@ -535,10 +561,16 @@ func (s *Store) refreshLocked(force bool) {
 		}
 	}
 	d, st, err := readStore(s.path, true)
+	if err == nil && !st.exists && s.had.Load() {
+		err = errGone
+	}
 	if err != nil {
 		// Nothing from the last good read stays usable.
 		s.data, s.pins, s.stamp, s.err = emptyData(), nil, st, err
 		return
+	}
+	if st.exists {
+		s.had.Store(true)
 	}
 	pins := make([]pin, 0, len(d.Machines))
 	for _, m := range d.Machines {
@@ -558,6 +590,18 @@ func (s *Store) view() (*fileData, []pin, error) {
 		return nil, nil, fmt.Errorf("%w: %w", ErrUnreadable, s.err)
 	}
 	return s.data, s.pins, nil
+}
+
+// Forget makes the store one that has never read fleet.json: a file that is
+// not there is an empty fleet to it again, and its next change writes a new
+// one. It is for the one caller that knows the file is meant to be gone:
+// fleet init, when it has just made a new master identity, which no machine
+// of an earlier fleet.json would dial anyway.
+func (s *Store) Forget() {
+	s.had.Store(false)
+	s.mu.Lock()
+	s.refreshLocked(true)
+	s.mu.Unlock()
 }
 
 // Err is nil while fleet.json can be read (or is not there), and otherwise
@@ -668,6 +712,11 @@ func (s *Store) Check(id string) error {
 	if err != nil {
 		return err
 	}
+	return m.check()
+}
+
+// check is Check for a record that has been read: what its state lets it do.
+func (m Machine) check() error {
 	switch m.State {
 	case StateConfirmed:
 		return nil
@@ -705,16 +754,24 @@ func (s *Store) EnrollOpen() bool {
 // One of them that has no record is reported as StateRevoked, once, though
 // Watch never read a record for it: a record can be written and removed
 // between two reads, and a socket opened in between is still one to close.
+// held is asked before the file is read: a machine whose record and socket
+// are both newer than the read would be found held and without a record, and
+// a healthy machine reported as revoked (TEN-664).
 //
 // Watch reads the file once a second whether or not it looks changed, so a
 // change is reported within that second. fn and held run on Watch's goroutine,
 // one call at a time, and may call the store. While the file cannot be read
-// nothing is reported; Check already refuses every call.
+// nothing is reported; Check already refuses every call. A report is as old
+// as the read it comes from: fn asks the store again before it acts on one.
 func (s *Store) Watch(ctx context.Context, held func() []string, fn func(id string, state State)) {
 	known := map[string]State{}
 	tick := time.NewTicker(s.watchEvery)
 	defer tick.Stop()
 	for {
+		var holding []string
+		if held != nil {
+			holding = held()
+		}
 		if now := s.states(true); now != nil {
 			for id, state := range now {
 				if known[id] != state {
@@ -724,19 +781,21 @@ func (s *Store) Watch(ctx context.Context, held func() []string, fn func(id stri
 			for id, state := range known {
 				if _, ok := now[id]; !ok && state != StateRevoked {
 					fn(id, StateRevoked)
-				}
-			}
-			if held != nil {
-				for _, id := range held() {
-					if _, ok := now[id]; ok {
-						continue
-					}
-					if _, read := known[id]; !read {
-						fn(id, StateRevoked)
-					}
-					// Remembered for as long as it is held, so it is told once.
+					// Remembered through the next read: a socket of this machine
+					// that was opened after held was asked is named there, and is
+					// not one of a machine never read, to be told a second time.
 					now[id] = StateRevoked
 				}
+			}
+			for _, id := range holding {
+				if _, ok := now[id]; ok {
+					continue
+				}
+				if _, read := known[id]; !read {
+					fn(id, StateRevoked)
+				}
+				// Remembered for as long as it is held, so it is told once.
+				now[id] = StateRevoked
 			}
 			known = now
 		}
@@ -792,6 +851,11 @@ func (s *Store) write(fn func(d *fileData) error) error {
 	}
 	defer lock.Release()
 	d, prev, err := readStore(s.path, false)
+	if err == nil && !prev.exists && s.had.Load() {
+		// Not replaced by an empty fleet's file, which every lookup would then
+		// read as the fleet.
+		err = errGone
+	}
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrUnreadable, err)
 	}
@@ -856,6 +920,23 @@ func writePrivate(path string, b []byte) error {
 func heldForAnInstant(err error) bool {
 	const sharingViolation = syscall.Errno(32) // ERROR_SHARING_VIOLATION
 	return runtime.GOOS == "windows" && (errors.Is(err, fs.ErrPermission) || errors.Is(err, sharingViolation))
+}
+
+// steady runs a rename or an open of a file that another process may have
+// open at this instant, and runs it again while Windows answers that it has
+// (heldForAnInstant), for about a second in all, as writePrivate does for a
+// save. Go opens a file on Windows without leave to rename it meanwhile: a
+// child that closes its full audit file while `tenant child audit` reads it
+// is refused the rename, and the reader's open is refused in the instant of
+// the rename.
+func steady(op func() error) error {
+	for wait := time.Millisecond; ; wait *= 2 {
+		err := op()
+		if err == nil || wait > 512*time.Millisecond || !heldForAnInstant(err) {
+			return err
+		}
+		time.Sleep(wait)
+	}
 }
 
 // peekSteady reads a file that is saved with writePrivate, as it is.

@@ -88,6 +88,11 @@ const (
 	codeTooMany      = -32004 // fleet/confirm: one is already being decided, or the call has asked too often
 	codeUnavailable  = -32005 // not possible here right now: no updater, child.json cannot be saved, fleet.json cannot be read
 	codeDuplicate    = -32006 // tools/call with a call id this machine has seen
+
+	// Not a code of the link's: the master's guard makes it itself, for its own
+	// session, in place of an answer it did not read (guard.unread). An answer
+	// of a machine's that carries it is dropped (guard.admit).
+	codeUnread = -32099
 )
 
 // What the master answers a connection it does not upgrade. The status is
@@ -149,6 +154,11 @@ var (
 	// may have run, may still be running, or may never have arrived; it is
 	// not sent again. Ask with Manager.Result once the machine is back.
 	ErrOutcomeUnknown = errors.New("fleet: the link dropped during the call: outcome unknown")
+	// ErrAnswerUnread: the machine's answer came while fleet.json could not be
+	// read, and was dropped unread like everything a machine sends then. It is
+	// an ErrOutcomeUnknown to errors.Is: the request was made, is not sent
+	// again, and what became of a tool call is asked with Manager.Result.
+	ErrAnswerUnread error = answerUnread{}
 	// ErrIncompatible: the machine's link version and this one do not go
 	// together. Only the hello, ping and Manager.Update pass.
 	ErrIncompatible = errors.New("fleet: the link versions do not go together")
@@ -157,6 +167,14 @@ var (
 	// ErrCallUnknown: Manager.Result for a call the machine has no record of.
 	ErrCallUnknown = errors.New("fleet: the machine has no record of the call")
 )
+
+type answerUnread struct{}
+
+func (answerUnread) Error() string {
+	return "fleet: the machine's answer came while fleet.json could not be read, and was not read: outcome unknown"
+}
+
+func (answerUnread) Is(target error) bool { return target == ErrOutcomeUnknown }
 
 // OfflineError is ErrOffline with when the machine was last connected.
 type OfflineError struct {
