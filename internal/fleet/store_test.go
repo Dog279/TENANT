@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -595,8 +596,8 @@ func TestWatchReportsAHeldMachineWithNoRecord(t *testing.T) {
 		<-stopped
 	})
 	// read waits for Watch to finish a read of fleet.json that began after
-	// the call. It asks what is held once per read, in the middle of it, so by
-	// the third time it asks, the read around the second is over and reported.
+	// the call. It asks what is held once per read, before it, so by the third
+	// time it asks, the read after the second is over and reported.
 	read := func() {
 		t.Helper()
 		mu.Lock()
@@ -689,6 +690,102 @@ func TestWatchReportsAHeldMachineWithNoRecord(t *testing.T) {
 	}
 	if got := reported(); len(got) != 0 {
 		t.Fatalf("a revoked machine's record removed: Watch reported %v", got)
+	}
+}
+
+// A machine whose record goes is reported once, also when its socket is
+// named a read late. Watch asks what is held before it reads, so a socket
+// that appears between the question and the read is in the next question,
+// not this one; the record that went in that same moment is reported by this
+// read, and the socket named by the next must not be taken for one of a
+// machine Watch never read, and reported again.
+func TestWatchReportsARecordThatWentOnceThoughItsSocketIsNamedLate(t *testing.T) {
+	m := newMaster(t)
+	m.store.watchEvery = 5 * time.Millisecond
+	gone, _ := m.add(t, "gone", StateConfirmed)
+	var d fileData
+	if err := json.Unmarshal(must(os.ReadFile(StorePath(m.dir)))(t), &d); err != nil {
+		t.Fatal(err)
+	}
+	delete(d.Machines, gone.ID)
+	without := must(json.Marshal(d))(t)
+
+	var asked atomic.Int32
+	revoked, wrote := make(chan struct{}, 8), make(chan error, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		m.store.Watch(ctx, func() []string {
+			switch n := asked.Add(1); {
+			case n < 3:
+				return nil
+			case n == 3: // the record goes behind this question, and the socket is not named yet
+				wrote <- os.WriteFile(StorePath(m.dir), without, 0o600)
+				return nil
+			}
+			return []string{gone.ID}
+		}, func(id string, state State) {
+			if id == gone.ID && state == StateRevoked {
+				revoked <- struct{}{}
+			}
+		})
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-stopped
+	})
+	if err := soon(t, wrote, "Watch to ask a third time"); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); asked.Load() < 8; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("Watch stopped reading fleet.json")
+		}
+	}
+	if n := len(revoked); n != 1 {
+		t.Errorf("a machine whose record went was reported revoked %d times, want once", n)
+	}
+}
+
+// Watch asks which machines are held before it reads fleet.json, not after.
+// A machine that enrolled, was confirmed and got its socket while the file was
+// being read is in no read made before that; asked afterwards, Watch found it
+// held and without a record, and reported a healthy machine as revoked
+// (TEN-664). Here the machine's record is written at the very moment Watch
+// asks.
+func TestWatchNamesTheHeldMachinesBeforeItReads(t *testing.T) {
+	m := newMaster(t)
+	m.store.watchEvery = time.Hour // the one read at the start is the test
+	before := must(os.ReadFile(StorePath(m.dir)))(t)
+	late, _ := m.add(t, "late", StateConfirmed)
+	with := must(os.ReadFile(StorePath(m.dir)))(t)
+	writeRaw(t, StorePath(m.dir), before) // not enrolled yet
+
+	type event struct {
+		id    string
+		state State
+	}
+	events, wrote := make(chan event, 4), make(chan error, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		var once sync.Once
+		m.store.Watch(ctx, func() []string {
+			once.Do(func() { wrote <- os.WriteFile(StorePath(m.dir), with, 0o600) })
+			return []string{late.ID}
+		}, func(id string, state State) { events <- event{id, state} })
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-stopped
+	})
+	if err := soon(t, wrote, "Watch to ask what is held"); err != nil {
+		t.Fatal(err)
+	}
+	if got := soon(t, events, "Watch's report"); got != (event{late.ID, StateConfirmed}) {
+		t.Errorf("a machine that was enrolled and linked as Watch looked: reported %+v, want it confirmed", got)
 	}
 }
 

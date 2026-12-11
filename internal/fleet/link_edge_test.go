@@ -655,6 +655,57 @@ func TestLinkEmptyAddressListIsNotPushed(t *testing.T) {
 	r.echo(t, k.mach.ID)
 }
 
+// What the watch reports is as old as its read of fleet.json, and the master
+// asks the file again before it closes a connection on the strength of it. A
+// machine read as pending and confirmed a moment later had its new link
+// closed; one the read was too early to see at all was told it is revoked,
+// and stopped for good with fleet.json saying confirmed (TEN-664). The watch
+// does not look during this test: the reports are made by hand.
+func TestLinkAStaleReportFromTheWatchClosesNothing(t *testing.T) {
+	r := newRig(t, func(m *Manager) { m.store.watchEvery = time.Hour })
+	k := r.up(t, "box")
+	id := k.mach.ID
+	l := r.link(t, id)
+	for _, stale := range []State{StatePending, StatePaused, StateRevoked} {
+		r.mgr.onState(id, stale)
+	}
+	time.Sleep(200 * time.Millisecond) // what a report sets off runs on a goroutine of its own
+	r.echo(t, id)
+	if r.link(t, id) != l {
+		t.Error("a stale report closed the link of a confirmed machine")
+	}
+	if st := k.c.Status(); st.State != LinkConnected {
+		t.Errorf("the machine is %q (%s) after stale reports", st.State, st.Detail)
+	}
+
+	// While fleet.json cannot be asked, a report closes nothing either: the
+	// question waits, and is answered by the file when it reads again. Here
+	// that file says the machine is paused, whatever the report said.
+	side := t.TempDir()
+	if err := os.WriteFile(StorePath(side), must(os.ReadFile(StorePath(r.dir)))(t), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Open(side).Pause(id); err != nil {
+		t.Fatal(err)
+	}
+	paused := must(os.ReadFile(StorePath(side)))(t)
+	writeRaw(t, StorePath(r.dir), []byte("{"))
+	r.mgr.onState(id, StateRevoked)
+	time.Sleep(200 * time.Millisecond)
+	if err := l.sess.Err(); err != nil {
+		t.Fatalf("a report closed the link while fleet.json could not be asked: %v", err)
+	}
+	writeRaw(t, StorePath(r.dir), paused)
+	for deadline := time.Now().Add(waitLong); l.sess.Err() == nil; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the report was dropped: the paused machine kept its link when fleet.json read again")
+		}
+	}
+	if st := k.await(LinkPaused); st.State != LinkPaused {
+		t.Errorf("the machine is %q (%s), want it told it is paused", st.State, st.Detail)
+	}
+}
+
 // The master pushes its address list to a machine one push at a time. A
 // machine takes every request on a goroutine of its own, so two pushes on
 // their way at once could be saved in either order, and the older list be the

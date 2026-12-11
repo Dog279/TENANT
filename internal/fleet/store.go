@@ -705,16 +705,24 @@ func (s *Store) EnrollOpen() bool {
 // One of them that has no record is reported as StateRevoked, once, though
 // Watch never read a record for it: a record can be written and removed
 // between two reads, and a socket opened in between is still one to close.
+// held is asked before the file is read: a machine whose record and socket
+// are both newer than the read would be found held and without a record, and
+// a healthy machine reported as revoked (TEN-664).
 //
 // Watch reads the file once a second whether or not it looks changed, so a
 // change is reported within that second. fn and held run on Watch's goroutine,
 // one call at a time, and may call the store. While the file cannot be read
-// nothing is reported; Check already refuses every call.
+// nothing is reported; Check already refuses every call. A report is as old
+// as the read it comes from: fn asks the store again before it acts on one.
 func (s *Store) Watch(ctx context.Context, held func() []string, fn func(id string, state State)) {
 	known := map[string]State{}
 	tick := time.NewTicker(s.watchEvery)
 	defer tick.Stop()
 	for {
+		var holding []string
+		if held != nil {
+			holding = held()
+		}
 		if now := s.states(true); now != nil {
 			for id, state := range now {
 				if known[id] != state {
@@ -724,19 +732,21 @@ func (s *Store) Watch(ctx context.Context, held func() []string, fn func(id stri
 			for id, state := range known {
 				if _, ok := now[id]; !ok && state != StateRevoked {
 					fn(id, StateRevoked)
-				}
-			}
-			if held != nil {
-				for _, id := range held() {
-					if _, ok := now[id]; ok {
-						continue
-					}
-					if _, read := known[id]; !read {
-						fn(id, StateRevoked)
-					}
-					// Remembered for as long as it is held, so it is told once.
+					// Remembered through the next read: a socket of this machine
+					// that was opened after held was asked is named there, and is
+					// not one of a machine never read, to be told a second time.
 					now[id] = StateRevoked
 				}
+			}
+			for _, id := range holding {
+				if _, ok := now[id]; ok {
+					continue
+				}
+				if _, read := known[id]; !read {
+					fn(id, StateRevoked)
+				}
+				// Remembered for as long as it is held, so it is told once.
+				now[id] = StateRevoked
 			}
 			known = now
 		}

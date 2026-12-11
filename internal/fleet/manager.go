@@ -777,16 +777,18 @@ func (m *Manager) serveLink(w http.ResponseWriter, r *http.Request) {
 // a link to a machine that is no longer confirmed is closed, and so is a
 // connection of the machine's that is still saying hello. Watch tells of a
 // change once, so a connection that is not found here is not found later.
+//
+// The report is as old as the watch's read of fleet.json, and a connection
+// found here may be newer: a machine read as pending can have been confirmed
+// and linked since. So nothing is closed on the report alone. For each
+// connection fleet.json is asked again, after the connection is in hand, and
+// what it says then decides: a machine it lets have a link keeps this one
+// (TEN-664). While the file cannot be read the question waits, for as long
+// as the connection lasts: the report is not acted on in its place, and a
+// machine that is revoked is still told when the file reads again.
 func (m *Manager) onState(id string, state State) {
 	if state == StateConfirmed {
 		return
-	}
-	err := ErrPending
-	switch state {
-	case StateRevoked:
-		err = ErrRevoked
-	case StatePaused:
-		err = ErrPaused
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -798,7 +800,26 @@ func (m *Manager) onState(id string, state State) {
 		if l != nil {
 			// Not on Watch's goroutine: a machine that is slow to hang up must
 			// not hold up the news about the next one.
-			m.wg.Go(func() { l.refuse(err) })
+			m.wg.Go(func() {
+				err := m.store.Check(id)
+				for errors.Is(err, ErrUnreadable) {
+					select {
+					case <-m.ctx.Done():
+						return
+					case <-l.sess.Done():
+						return
+					case <-time.After(holdPoll):
+					}
+					err = m.store.Check(id)
+				}
+				switch {
+				case err == nil:
+					return
+				case errors.Is(err, ErrUnknown):
+					err = ErrRevoked // a record that is gone, as Watch reports it
+				}
+				l.refuse(err)
+			})
 		}
 	}
 }

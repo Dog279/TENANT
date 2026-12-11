@@ -5,6 +5,15 @@ Releases page.
 
 ## Unreleased
 
+- **Fleet: a machine is no longer dropped, or told it is revoked, on old news.** The master
+  looks at `fleet.json` once a second and closes the connections of machines that are no
+  longer confirmed. It acted on what that look had read, which could be out of date by the
+  time it acted. A machine confirmed a moment after the look had its new link closed once.
+  A machine that enrolled, was confirmed and connected inside that moment could be told it
+  is revoked, which stops its child for good while `fleet.json` says confirmed. The master
+  now asks `fleet.json` again before it closes anything on the strength of the look. Seen
+  only with the look slowed down by 40 ms or more in a test. (TEN-664)
+
 - **Fleet: a machine no longer keeps an old list of the master's addresses.** The master
   sends a machine its address list when the machine connects, and again when the list
   changes. When the list changed just as a machine connected, both were on their way at
