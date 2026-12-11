@@ -33,6 +33,11 @@ func desktopVersion() string {
 	return ""
 }
 
+// containerAlias has nothing to add on Windows: a folder is mounted under
+// /mnt/<drive>, a place no host name is, and a path through a reparse point
+// is refused or resolved by containerMount.
+func containerAlias(string, mount) (mount, bool) { return mount{}, false }
+
 // containerMount canonicalises a Windows host path into a bind mount, rejecting
 // everything the live probe showed Docker Desktop resolves in a way that escapes
 // the declared roots (W1-3 / H5):

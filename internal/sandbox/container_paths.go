@@ -36,6 +36,46 @@ func containerDest(hostAbs, goos string) string {
 	return "/mnt/host/" + strings.Trim(strings.ReplaceAll(hostAbs, `\`, "/"), "/")
 }
 
+// aliasNever are the image's own software and configuration and the
+// kernel's filesystems. A folder is never mounted a second time at one of
+// them, above one or inside one: a Mac's /etc is a link, and a grant named
+// /etc would otherwise be laid over the container's /etc, where the engine
+// then cannot put the hostname and the run does not start; one named
+// /etc/ssl would replace the image's certificates with the Mac's.
+var aliasNever = []string{"/bin", "/boot", "/dev", "/etc", "/lib", "/lib32", "/lib64", "/libx32", "/opt", "/proc", "/root", "/run", "/sbin", "/sys", "/usr"}
+
+// aliasNotOver are the folders of the image and of the backend that a grant
+// may sit inside under its second name and may not replace: the two the
+// backend mounts a filesystem of its own at (/tmp and the command's home),
+// and the image's own. /tmp/demo and /var/folders/… are what the second
+// name is for.
+var aliasNotOver = []string{"/home", "/media", "/mnt", "/srv", "/tmp", "/var", sandboxHome}
+
+// aliasAllowed reports whether a folder may be mounted a second time at a,
+// the name it was granted under (containerAlias). The second name is a
+// convenience, so it gives way wherever it could change what the container
+// has of its own (aliasNever, aliasNotOver): the folder is then reached at
+// its resolved path alone, as before there was a second name, and the run is
+// never worse off for it. A container's paths are matched as written; they
+// are Linux's.
+func aliasAllowed(a mount) bool {
+	if a.ctr == "/" {
+		return false
+	}
+	under := func(p, root string) bool { return p == root || strings.HasPrefix(p, root+"/") }
+	for _, own := range aliasNever {
+		if under(a.ctr, own) || under(own, a.ctr) {
+			return false
+		}
+	}
+	for _, own := range aliasNotOver {
+		if under(own, a.ctr) {
+			return false
+		}
+	}
+	return true
+}
+
 func isDriveLetter(b byte) bool {
 	return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z')
 }

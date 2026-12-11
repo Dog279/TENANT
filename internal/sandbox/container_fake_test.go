@@ -384,9 +384,19 @@ func TestFakeDocker_RunReportsItsConfinement(t *testing.T) {
 	if strings.Join(c.Env, " ") != "LANG CI" {
 		t.Errorf("env names = %q, want LANG and CI", c.Env)
 	}
-	if len(c.Mounts) != 2 || !strings.HasSuffix(c.Mounts[0], "(rw)") || !strings.HasSuffix(c.Mounts[1], "(ro)") ||
+	// Where a temp folder's name has a link in it, as every one has on a Mac
+	// (/var), each folder is mounted a second time at that name, and reported
+	// (TEN-649).
+	want := 2
+	if r, err := filepath.EvalSymlinks(work); err == nil && r != work {
+		want = 4
+	}
+	if len(c.Mounts) != want || !strings.HasSuffix(c.Mounts[0], "(rw)") || !strings.HasSuffix(c.Mounts[1], "(ro)") ||
 		!strings.Contains(c.Mounts[0], " -> ") {
 		t.Errorf("mounts = %q, want the work dir read-write then the read root read-only", c.Mounts)
+	}
+	if want == 4 && (!strings.HasSuffix(c.Mounts[2], " -> "+work+" (rw)") || !strings.HasSuffix(c.Mounts[3], " -> "+src+" (ro)")) {
+		t.Errorf("mounts = %q, want each folder again at the name it was given", c.Mounts)
 	}
 	for _, want := range []string{"pids=32", "memory=", "cpus=", "wall=30s", "output=4096B"} {
 		if !strings.Contains(c.Limits, want) {

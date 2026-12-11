@@ -244,13 +244,19 @@ func hostPathFor(ctr, goos string) string {
 func (s containerSpec) hostPathOf(ctr string) string { return hostPathFor(ctr, runtime.GOOS) }
 
 // mounted reports whether host lies inside the work dir or any mount, i.e. the
-// container could see it.
+// container could see it. A folder that is also mounted at the name it was
+// granted under (containerSpec.aliases) is seen under that name as well.
 func (s containerSpec) mounted(host string) bool {
 	if withinHost(host, s.work.host) {
 		return true
 	}
 	for _, m := range s.mounts {
 		if withinHost(host, m.host) {
+			return true
+		}
+	}
+	for _, a := range s.aliases {
+		if named := s.hostPathOf(a.ctr); named != "" && withinHost(host, named) {
 			return true
 		}
 	}

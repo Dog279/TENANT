@@ -5,6 +5,19 @@ Releases page.
 
 ## Unreleased
 
+- **Sandbox (macOS): a command finds a folder by the name it was granted under.** macOS
+  keeps `/tmp` and `/var` as links into `/private`, and every temp folder is under
+  `/var/folders`. The container backend mounted a granted folder only at the path its
+  links resolve to, so a folder granted as `/tmp/demo` was in the container as
+  `/private/tmp/demo` and nowhere else. A command that named it `/tmp/demo` got "No such
+  file or directory", and a write there failed with no approval offered. A folder whose
+  name has a link in it is now mounted at that name as well, with the same access. What
+  is mounted is still the resolved folder, never the link. The second name gives way
+  where the container has something of its own: a folder granted as `/etc` or `/var`, or
+  as anything under `/etc` or `/usr`, is reached at its resolved path alone, as before.
+  The same holds on Linux for a folder granted under a name with a link in it; paths
+  with no link in them, and all Windows paths, are unchanged. (TEN-649)
+
 - **Fleet: a machine is not told it is revoked while its record cannot be read.** The
   "revoked" notice stops a machine's child for good, and a machine the operator removed
   must not get it: it is told "removed" when it next dials, and wipes itself. Whether a
