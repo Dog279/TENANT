@@ -134,6 +134,19 @@ func TestCoreViolationsOnAFixture(t *testing.T) {
 			},
 		},
 		{
+			name: "a caller that is listed and no longer asks the core",
+			cores: []core{{File: good.File, Claims: good.Claims, Evidence: good.Evidence,
+				Callers: map[string][]string{"prove": {"allowed", "forged"}}}},
+			script: "PACKAGES=\"internal/p\"\n" + fixtureImage, workflow: fixtureWorkflow,
+			want: []string{
+				"internal/p/use.go: forged makes", "internal/p/use.go: fresh makes", "internal/p/use.go: several makes", "internal/p/use.go: rewritten writes",
+				"internal/p/use.go: (package level) declares", "internal/p/use.go: (package level) holds", "internal/p/use.go: sneaky names prove", "internal/p/use.go: keeper.allowed names prove",
+				"internal/p/gate_core.go: forged is listed as a caller of prove and does not name it",
+				"internal/q/wide_core.go carries", "internal/r/note.go carries", "internal/s/late_claims.gobra carries", "internal/s/late_core.go carries",
+				"internal/t/gate.go carries", "internal/t/gate_claims.gobra carries",
+			},
+		},
+		{
 			name:  "a proof run that does not cover the cores",
 			cores: []core{good}, script: "PACKAGES=\"internal/x\"\nIMAGE=\"ghcr.io/viperproject/gobra:latest\"\n",
 			workflow: strings.Replace(strings.Replace(fixtureWorkflow, "sh scripts/proofs.sh", "true", 1), "'**/*.gobra', ", "", 1),

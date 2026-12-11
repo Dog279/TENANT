@@ -15,19 +15,21 @@ package fleet
 // What the proof assumes and leaves out. Each function here is one decision,
 // taken on values its caller read a moment before: the proof says what is
 // decided for those values, and nothing about when. It does not say that
-// fleet.json still reads the same when the decision is acted on, that
-// link.told changes in one step (that is sync/atomic's CompareAndSwap, in
-// link.refuse), in what order the goroutines of a link send, wait and close,
-// or that a link's end is recorded once (sync.Once, in guard.Close).
+// the caller hands over what fleet.json said, or does what is answered
+// (manager.go is not verified: tests hold it); that fleet.json still reads
+// the same when the decision is acted on; that link.told changes in one step
+// (that is sync/atomic's CompareAndSwap, in link.refuse); in what order the
+// goroutines of a link send, wait and close; or that a link's end is
+// recorded once (sync.Once, in guard.Close).
 
 // frameAct is what the guard does with one frame it has read from a machine.
 type frameAct int
 
 const (
 	// frameDrop: not passed on, and nothing is done to the link. While
-	// fleet.json cannot be read, the guard itself answers a request of the
-	// master's whose result the frame was (guard.unread, in manager.go): the
-	// machine's frame is still not read.
+	// fleet.json cannot be read, the guard takes from a dropped frame which
+	// request of the master's it answers, and answers that request itself
+	// (guard.unread, in manager.go): nothing of the frame reaches the session.
 	frameDrop frameAct = iota
 	frameRead          // the machine is confirmed: the frame goes on to the guard's other checks
 	frameTell          // not passed on, and the machine is handed to refuse (link.tell)
@@ -68,11 +70,13 @@ func frameStep(confirmed, unreadable, gone, told bool) (a frameAct) {
 }
 
 // owesNotice reports whether a machine that is refused its link is owed the
-// "revoked" notice. gone is as for frameStep. wipe says the operator removed
-// the machine: that one dials again and is told "removed" instead.
+// "revoked" notice. gone is as for frameStep. wipe says the machine's record
+// marks it as removed by the operator: that one dials again and is told
+// "removed" instead. link.refuse also passes wipe for a record it cannot
+// read at that moment, which may be such a one.
 //
-// claim: the notice is for a gone machine that was not removed, and for no
-// other. Checked by Gobra.
+// claim: the notice is owed exactly when the machine is gone and wipe is
+// false. Checked by Gobra.
 //
 // @ ensures owed == (gone && !wipe)
 // @ decreases

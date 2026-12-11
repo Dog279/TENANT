@@ -20,10 +20,12 @@ func claimOnlyAConfirmedMachinesFrameIsRead(confirmed, unreadable, gone, told bo
 	assert !confirmed && unreadable ==> a == frameDrop
 }
 
-// claim (the reader): the goroutine that reads a link never ends the link of
-// a gone machine itself. It hands the machine to refuse while nobody has told
-// it, and from then on only drops what the machine sends (TEN-663). A machine
-// that is paused or pending, and any other answer, ends the link at once.
+// claim (the reader): frameStep never has the goroutine that reads a link end
+// the link of a gone machine. Its answer hands the machine to refuse while
+// nobody has told it, and from then on only drops what the machine sends
+// (TEN-663). A machine that is paused or pending, and any other answer, ends
+// the link at once. (link.tell, which the reader runs on the first of those
+// answers, ends the link there only while the fleet is closing: not proven.)
 decreases
 func claimTheReaderLeavesAGoneMachineToRefuse(gone, told bool) {
 	a := frameStep(false, false, gone, told)
@@ -33,8 +35,8 @@ func claimTheReaderLeavesAGoneMachineToRefuse(gone, told bool) {
 	assert !gone ==> a == frameEnd
 }
 
-// claim (who is told): a call of refuse tells only a gone machine that was not
-// removed, and only when it is the call that won told. A paused or pending
+// claim (who is told): a call of refuse tells only a gone machine that is not
+// marked as removed (wipe), and only when it is the call that won told. A paused or pending
 // machine and a removed one are not told, and the link is ended at once. A
 // call that finds the machine owed the notice and did not win told does
 // nothing to the link: not a second notice (TEN-647), and no end behind the
@@ -66,7 +68,10 @@ type check struct {
 // told is written here as what link.refuse does with it: one step,
 // CompareAndSwap(false, true), tried only for a machine that is owed the
 // notice. That the step is one step in the running program is sync/atomic's
-// word, not this proof's.
+// word, not this proof's. Nor is it this proof's that manager.go uses the
+// flag as written here: false on a new link, set by that step and nowhere
+// else, and only read by guard.admit. That is read off the code, and held by
+// its tests.
 preserves acc(run, 1/2)
 decreases
 func claimARunTellsOnce(run []check) {

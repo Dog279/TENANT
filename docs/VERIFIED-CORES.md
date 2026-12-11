@@ -14,7 +14,7 @@ proof does not say.
 |---|---|---|---|
 | A command may be uid 0 in its container only where that is the account Tenant runs as (rootless Docker, decision D10 of `docs/plans/docker-sandbox-hardening.md`) | `internal/sandbox/container_idmap_core.go` | `internal/sandbox/container_idmap_claims.gobra` | `mappedRoot`, made only by `proveMappedRoot` |
 | A fleet machine refuses by itself what its own ceiling rules out, and asks its master about the rest and nothing else | `internal/fleet/gate_core.go` | `internal/fleet/gate_claims.gobra` | `forMaster`, made only by `leaveToMaster` |
-| The master reads a frame only of a machine `fleet.json` says is confirmed; of the calls that refuse a machine its link, the one that took the link's `told` flag tells it, and only a revoked or unknown machine that was not removed | `internal/fleet/refuse_core.go` | `internal/fleet/refuse_claims.gobra` | none: `frameStep` and `refuseStep` answer with a value; only `guard.admit` may call the first, only `link.refuse` the second and `owesNotice`. The proof is of each decision, not of the order in which a link's goroutines act |
+| A frame goes on to the master's other checks only of a machine `fleet.json` says is confirmed; of the calls that refuse a machine its link, the one that took the link's `told` flag tells it, and only a revoked or unknown machine that is not marked as removed | `internal/fleet/refuse_core.go` | `internal/fleet/refuse_claims.gobra` | none: `frameStep` and `refuseStep` answer with a value; only `guard.admit` may call the first, only `link.refuse` the second and `owesNotice`. The proof is of each decision on the values it is given: not of how the two callers use the answers and the flag, and not of the order in which a link's goroutines act |
 | The screen tools send a terminal no keys and no text, and of the pointer only a plain left click and the wheel | `internal/plugins/desktop/terminal_core.go` | `internal/plugins/desktop/terminal_claims.gobra` | none: `ruleFor` answers with a value, and only `Target.allows` may call it |
 
 The list the tests read is `cores` in `internal/archtest/cores.go`.
@@ -89,7 +89,8 @@ Two things about the result:
 4. Add the core to `cores` in `internal/archtest/cores.go`, with its evidence types and
    allowed callers, and its directory to `PACKAGES` in `scripts/proofs.sh`. Add a row for
    each proven function to "What is machine-checked" in `SECURITY.md`: the function and
-   the property in one sentence. A test fails while the two lists differ.
+   the property in one sentence. A test fails while a core's file is not named there; the
+   rows themselves are yours to keep true.
 5. Run `sh scripts/proofs.sh` and `go test ./internal/archtest/`.
 6. Plant a bug in the Go code and run the script again. It must fail. A specification that
    accepts wrong code proves nothing. Take the bug out.
@@ -127,7 +128,9 @@ skipped. Always run with a time limit.
 - **That Gobra and its solver are right.** Gobra calls itself a prototype.
 - **Anything about code outside the core.** The parser that feeds it, the code that acts on
   its answer and the kernel are not in the proof. The architecture test holds the callers
-  to the evidence, and the ordinary tests cover the rest.
+  to the evidence, where a core has one, and a core's listed callers to naming its
+  functions. That a caller passes the right values and does what the answer says is for
+  the ordinary tests.
 - **Anything about the compiled binary.** The proof is about the source.
 - **More than the claims say.** Read the `ensures` lines. A property nobody wrote down is
   not proven.
