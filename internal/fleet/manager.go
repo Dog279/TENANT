@@ -727,7 +727,7 @@ func (m *Manager) serveLink(w http.ResponseWriter, r *http.Request) {
 		// lets have a link is told so, whatever its hello failed of. This does
 		// nothing more to a link that was refused already.
 		if cerr := m.store.Check(l.id); cerr != nil && !errors.Is(cerr, ErrUnreadable) {
-			l.refuse(cerr, true)
+			l.refuse(cerr)
 			return
 		}
 		l.end(fmt.Errorf("no hello: %w", err))
@@ -763,7 +763,7 @@ func (m *Manager) serveLink(w http.ResponseWriter, r *http.Request) {
 	}
 	// A revoke or a pause since the check above found no link to close.
 	if err := m.store.Check(l.id); err != nil && !errors.Is(err, ErrUnreadable) {
-		l.refuse(err, true)
+		l.refuse(err)
 		return
 	}
 	Connected.Log(m.ctx, "name", m.label(l.id), "machine", l.id, "remote", l.remote, "link", l.version)
@@ -798,7 +798,7 @@ func (m *Manager) onState(id string, state State) {
 		if l != nil {
 			// Not on Watch's goroutine: a machine that is slow to hang up must
 			// not hold up the news about the next one.
-			m.wg.Go(func() { l.refuse(err, true) })
+			m.wg.Go(func() { l.refuse(err) })
 		}
 	}
 }
@@ -964,18 +964,24 @@ func (l *link) sendAddresses() {
 }
 
 // refuse ends the link of a machine that fleet.json no longer lets have one.
-// A revoked machine is told first, so that it stops dialing. With wait, the
-// machine gets up to a second to hang up itself: a connection closed on data
-// the other side has not read yet can lose that data, the notice with it.
-// The read loop cannot wait for what only it can read, and passes false. If
-// the notice is lost all the same, the machine's next handshake is refused.
+// A revoked machine is told first, so that it stops dialing, and is given up
+// to a second to hang up itself: a connection closed while the other side is
+// still sending, or on data it has not read yet, can lose what was sent just
+// before, the notice with it. If the notice is lost all the same, the
+// machine's next handshake is refused.
 //
-// The machine is told once. refuse runs again for a link it has refused: a
-// hello that failed of it asks fleet.json once more, and so does every
-// message the machine still sends. A session that is being closed takes a
-// send until its connection is shut, so the second notice went out too
-// (TEN-647).
-func (l *link) refuse(err error, wait bool) {
+// The machine is told once, by the first refuse that finds it revoked, and
+// that call is the one that ends the link. refuse runs again for a link it
+// has refused (a hello that failed of it asks fleet.json once more, and the
+// watch and the machine's own messages find the same change): those calls
+// leave the link to the one that is telling. Ending it there cut the second
+// short, right behind the notice (TEN-663), and before that a second notice
+// went out (TEN-647).
+//
+// refuse must not run on the goroutine that reads the link: only that
+// goroutine sees the machine hang up, and it has to go on reading what the
+// machine sends meanwhile (guard.admit starts it with told).
+func (l *link) refuse(err error) {
 	l.why.CompareAndSwap(nil, &err)
 	// A removed machine is not told "revoked", which would stop it: it dials
 	// again at once and is told "removed" then (serveLink).
@@ -983,17 +989,40 @@ func (l *link) refuse(err error, wait bool) {
 		l.end(err)
 		return
 	}
-	if (errors.Is(err, ErrRevoked) || errors.Is(err, ErrUnknown)) && l.told.CompareAndSwap(false, true) {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		if l.sess.Notify(ctx, noticeRevoked, nil) == nil && wait {
-			select {
-			case <-l.sess.Done():
-			case <-ctx.Done():
-			}
-		}
-		cancel()
+	if !errors.Is(err, ErrRevoked) && !errors.Is(err, ErrUnknown) {
+		l.end(err)
+		return
 	}
+	if !l.told.CompareAndSwap(false, true) {
+		return // being told: that call ends the link within its second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	if l.sess.Notify(ctx, noticeRevoked, nil) == nil {
+		select {
+		case <-l.sess.Done():
+		case <-ctx.Done():
+		}
+	}
+	cancel()
 	l.end(err)
+}
+
+// tell is refuse for the goroutine that reads the link, which cannot wait
+// for what only it can read: the telling runs on another goroutine, and this
+// one goes on reading. While the fleet is closing there is nobody to wait,
+// and the link is ended.
+func (l *link) tell(err error) {
+	l.why.CompareAndSwap(nil, &err)
+	m := l.m
+	m.mu.Lock()
+	closed := m.closed
+	if !closed {
+		m.wg.Go(func() { l.refuse(err) })
+	}
+	m.mu.Unlock()
+	if closed {
+		l.end(err)
+	}
 }
 
 // end closes the link for a reason of the master's. The first reason stands.
@@ -1135,8 +1164,19 @@ func (g *guard) admit(raw []byte) (pass bool, err error) {
 	case err == nil:
 	case errors.Is(err, ErrUnreadable):
 		return false, nil // the fleet refuses everything until fleet.json can be read
+	case errors.Is(err, ErrRevoked) || errors.Is(err, ErrUnknown):
+		// Told, and given its second to hang up, on another goroutine. Until
+		// the link ends, what the machine sends is read here and dropped: no
+		// frame of a machine that is no longer confirmed reaches the session,
+		// and the connection is not closed on the machine while it sends,
+		// which is how the notice was lost (TEN-663). A removed machine is
+		// not told, and its link ends at once (refuse).
+		if !l.told.Load() {
+			l.tell(err)
+		}
+		return false, nil
 	default:
-		l.refuse(err, false)
+		l.end(err)
 		return false, err
 	}
 	// Decoded exactly as the session will decode it, so the two cannot
