@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"runtime"
 	"sync"
@@ -317,6 +318,87 @@ func TestSession_CancelOrderings(t *testing.T) {
 			if time.Now().After(deadline) {
 				t.Fatalf("%d goroutines before, %d after", before, runtime.NumGoroutine())
 			}
+		}
+	})
+}
+
+// causes is a handler whose every request runs until its context ends, and
+// then says why it ended: after is waited for first, when there is one.
+type causes struct {
+	began chan struct{}
+	after <-chan struct{}
+	why   chan error
+}
+
+func (h *causes) HandleRequest(ctx context.Context, _ string, _ json.RawMessage) (json.RawMessage, error) {
+	h.began <- struct{}{}
+	<-ctx.Done()
+	if h.after != nil {
+		<-h.after
+	}
+	h.why <- context.Cause(ctx)
+	return nil, ctx.Err()
+}
+
+func (*causes) HandleNotification(context.Context, string, json.RawMessage) {}
+
+// A handler can ask why its request's context ended: the peer cancelled the
+// request, or something else did, the session's end for one. The cause is
+// set when the context ends and does not change. A fleet machine stops a
+// tool for the first and lets it run on for the second; it told them apart by
+// looking, some time after the context had ended, at whether the session had
+// too, and a cancel with the link's end right behind it read as the link's
+// end: the cancelled tool ran on to its timeout (TEN-664).
+func TestSession_ARequestKnowsWhoEndedIt(t *testing.T) {
+	start := func(t *testing.T) (*causes, *Session, *scripted) {
+		t.Helper()
+		h := &causes{began: make(chan struct{}, 1), why: make(chan error, 1)}
+		tr := newScripted(waitReq)
+		s := NewSession(tr, h)
+		ctx, stop := context.WithCancel(context.Background())
+		t.Cleanup(func() {
+			stop()
+			_ = s.Close()
+		})
+		h.after = s.Done() // the cause is asked for when the session is over, every time
+		s.Start(ctx)
+		select {
+		case <-h.began:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the request never started")
+		}
+		return h, s, tr
+	}
+	why := func(t *testing.T, h *causes) error {
+		t.Helper()
+		select {
+		case err := <-h.why:
+			return err
+		case <-time.After(10 * time.Second):
+			t.Fatal("the request's context never ended")
+			return nil
+		}
+	}
+	t.Run("the peer cancelled it, and the session ended right behind", func(t *testing.T) {
+		h, _, tr := start(t)
+		tr.feed(cancelOne) // read before the close is seen: what is queued is read first
+		_ = tr.Close()
+		if err := why(t, h); !errors.Is(err, ErrPeerCancelled) {
+			t.Errorf("the cause of a request the peer cancelled = %v, want ErrPeerCancelled", err)
+		}
+	})
+	t.Run("the session ended", func(t *testing.T) {
+		h, _, tr := start(t)
+		_ = tr.Close()
+		if err := why(t, h); errors.Is(err, ErrPeerCancelled) || !errors.Is(err, context.Canceled) {
+			t.Errorf("the cause of a request whose session ended = %v, want context.Canceled", err)
+		}
+	})
+	t.Run("the session was closed", func(t *testing.T) {
+		h, s, _ := start(t)
+		_ = s.Close()
+		if err := why(t, h); errors.Is(err, ErrPeerCancelled) {
+			t.Errorf("the cause of a request whose session was closed = %v", err)
 		}
 	})
 }

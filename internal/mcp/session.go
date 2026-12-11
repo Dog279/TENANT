@@ -16,6 +16,13 @@ import (
 // ErrSessionClosed is returned by Call and Notify after Close.
 var ErrSessionClosed = errors.New("mcp: session closed")
 
+// ErrPeerCancelled is the cause (context.Cause) of the context of a request
+// that the peer cancelled with notifications/cancelled. A request's context
+// also ends with its session, and when its handler returns; then the cause
+// is another. It is set when the context ends, so a handler that has to
+// tell a cancelled request from an ended session can ask at any time after.
+var ErrPeerCancelled = errors.New("mcp: the peer cancelled the request")
+
 // Handler dispatches inbound requests and notifications. The session
 // invokes one goroutine per inbound message, so implementations MUST
 // be safe for concurrent use. Long-running handlers should respect
@@ -51,7 +58,7 @@ type Session struct {
 	// notifications/cancelled can stop the right handler. An entry is a
 	// pointer so that a request can tell its own entry from that of a
 	// later request under the same id.
-	inflight sync.Map // string(id raw) -> *context.CancelFunc
+	inflight sync.Map // string(id raw) -> *context.CancelCauseFunc
 	// progressSinks routes incoming notifications/progress to the
 	// CallWithProgress caller, keyed by string(progressToken raw).
 	progressSinks sync.Map // string(token raw) -> func(ProgressParams)
@@ -269,7 +276,7 @@ func (s *Session) dispatch(ctx context.Context, msg *Message) {
 		// for it can be the very next frame, is handled on this pump too,
 		// and must find it. Registered in the goroutine, a cancel read right
 		// behind its request found nothing and the handler ran on.
-		reqCtx, cancel := context.WithCancel(ctx)
+		reqCtx, cancel := context.WithCancelCause(ctx)
 		s.inflight.Store(string(msg.ID.Raw()), &cancel)
 		go s.handleRequest(ctx, reqCtx, &cancel, msg)
 	case msg.IsNotification():
@@ -289,14 +296,15 @@ func (s *Session) dispatch(ctx context.Context, msg *Message) {
 }
 
 // handleCancelled cancels the in-flight handler for the named request,
-// if we are still working on it.
+// if we are still working on it. The request's context then says who ended
+// it (ErrPeerCancelled).
 func (s *Session) handleCancelled(params json.RawMessage) {
 	var p CancelledParams
 	if json.Unmarshal(params, &p) != nil || len(p.RequestID) == 0 {
 		return
 	}
 	if v, ok := s.inflight.Load(string(p.RequestID)); ok {
-		(*v.(*context.CancelFunc))()
+		(*v.(*context.CancelCauseFunc))(ErrPeerCancelled)
 	}
 }
 
@@ -327,12 +335,12 @@ func (s *Session) routeResponse(msg *Message) {
 
 // handleRequest runs one inbound request. reqCtx is its per-request
 // cancellable ctx and cancel its entry in inflight, both made by dispatch.
-func (s *Session) handleRequest(ctx, reqCtx context.Context, cancel *context.CancelFunc, msg *Message) {
+func (s *Session) handleRequest(ctx, reqCtx context.Context, cancel *context.CancelCauseFunc, msg *Message) {
 	defer func() {
 		// Only its own entry: the peer may have used the id again by now,
 		// and that request's cancel must stay findable.
 		s.inflight.CompareAndDelete(string(msg.ID.Raw()), cancel)
-		(*cancel)()
+		(*cancel)(nil)
 	}()
 	// Cancelled before it started, by the peer or by the session ending:
 	// the handler is not run, and a cancelled request is not answered.

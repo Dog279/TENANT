@@ -5,6 +5,14 @@ Releases page.
 
 ## Unreleased
 
+- **Fleet: a call the master cancels stops on the machine even when the link drops right
+  behind the cancel.** A machine stops a tool when its master cancels the call, and lets it
+  run on when only the link drops, so that the result can be asked for later. It told the
+  two apart a moment after the fact. A cancel followed at once by the link ending, as when
+  a master cancels a turn and exits, could look like the link dropping, and the cancelled
+  command ran on to its timeout. Which of the two ended the request is now recorded at the
+  moment it happens. (TEN-664)
+
 - **Fleet: `tenant child audit` no longer reports tampering when the log starts a new file
   under it.** A machine's audit log is closed and started anew when a file is full (8 MiB).
   A check that was reading at that moment could read the new file in place of the one just
