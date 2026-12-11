@@ -5,15 +5,27 @@ Releases page.
 
 ## Unreleased
 
+- **Fleet: a machine is not told it is revoked while its record cannot be read.** The
+  "revoked" notice stops a machine's child for good, and a machine the operator removed
+  must not get it: it is told "removed" when it next dials, and wipes itself. Whether a
+  machine was removed is in its record. A master that closed a link at a moment when
+  `fleet.json` could not be read sent the notice all the same, so a removed machine could
+  stop with all its files and never be told to wipe them. Such a link is now closed
+  without the notice, and the machine's next dial is answered once the file reads. It took
+  a removal and an unreadable file in the same second; found by the review of this
+  change. (TEN-664)
+
 - **Fleet: what the master does with a link it has to refuse is machine-checked.** When
   `fleet.json` no longer says a machine is confirmed, three decisions follow: whether a
   frame the machine sent is read, whether it is owed the "revoked" notice, and which of
   the checks that find it is the one to tell it. Each is now a small function that the
-  Gobra verifier proves for every answer `fleet.json` can give: a frame is read only of a
-  confirmed machine, the notice is for a revoked or unknown machine that was not removed
-  and for no other, and of any run of checks at most one tells it
-  (`docs/VERIFIED-CORES.md`). The proof is of each decision, not of the order in which a
-  live link's parts act. Nothing changes in what the master does. (TEN-664)
+  Gobra verifier proves for every answer `fleet.json` can give: a frame goes on only of a
+  confirmed machine, the notice is owed exactly when a machine is revoked or unknown and
+  not marked as removed, and in a model of the link's flag at most one of any run of
+  checks tells it (`docs/VERIFIED-CORES.md`). The proof is of each decision on the values
+  it is given: not of the code that calls them, which tests hold, and not of the order in
+  which a live link's parts act. An architecture test now also fails when a function
+  listed as a core's caller no longer calls it. (TEN-664)
 
 - **Fleet: a call the master cancels stops on the machine even when the link drops right
   behind the cancel.** A machine stops a tool when its master cancels the call, and lets it

@@ -1047,8 +1047,12 @@ func (l *link) refuse(err error) {
 	l.why.CompareAndSwap(nil, &err)
 	// A removed machine is not told "revoked", which would stop it: it dials
 	// again at once and is told "removed" then (serveLink).
+	// Nor is one whose record cannot be read at this moment, which may be one
+	// the operator removed: the notice stops a child for good, and its next
+	// dial is answered from a fleet.json that reads.
 	mach, merr := l.m.store.Machine(l.id)
-	gone, wipe := errors.Is(err, ErrRevoked) || errors.Is(err, ErrUnknown), merr == nil && mach.Wipe
+	gone := errors.Is(err, ErrRevoked) || errors.Is(err, ErrUnknown)
+	wipe := merr == nil && mach.Wipe || errors.Is(merr, ErrUnreadable)
 	// The one step on told, taken only for a machine that is owed the notice.
 	// refuseStep decides what this call does (refuse_core.go).
 	won := owesNotice(gone, wipe) && l.told.CompareAndSwap(false, true)

@@ -73,6 +73,82 @@ func TestLinkStateIsCheckedOnEveryMessage(t *testing.T) {
 	}
 }
 
+// A machine whose record is gone from fleet.json is told it is revoked by its
+// own next message, as one that is revoked is: with nothing watching, the
+// reader is what finds it, and a machine fleet.json does not know is owed the
+// notice like any other that was not removed.
+func TestLinkAMachineWithNoRecordIsToldByItsOwnMessage(t *testing.T) {
+	h := newHostile(t, func(m *Manager) { m.store.watchEvery = time.Hour })
+	c, id := h.raw(t, "gone")
+	var d fileData
+	if err := json.Unmarshal(must(os.ReadFile(StorePath(h.dir)))(t), &d); err != nil {
+		t.Fatal(err)
+	}
+	delete(d.Machines, id)
+	writeRaw(t, StorePath(h.dir), must(json.Marshal(d))(t))
+	if err := c.send(`{"jsonrpc":"2.0","id":1,"method":"ping"}`); err != nil {
+		t.Fatal(err)
+	}
+	c.ended()
+	told := 0
+	for len(c.in) > 0 {
+		msg := <-c.in
+		if msg.Method == noticeRevoked && msg.IsNotification() {
+			told++
+		}
+		if msg.IsResponse() {
+			t.Errorf("the message was answered: %+v", msg)
+		}
+	}
+	if told != 1 {
+		t.Errorf("told it is revoked %d times, want once", told)
+	}
+	h.intact(t)
+}
+
+// The "revoked" notice stops a child for good, so it is not sent on a guess.
+// A machine the operator removed is not told it; it dials again and is told
+// "removed". Whether a machine was removed is in its record, and a refusal
+// that cannot read the record at that moment could not know: it sent the
+// notice, and a removed machine stopped with all its files and was never
+// told to wipe them. Such a refusal now closes the link and says nothing; the
+// machine's next dial is answered from a fleet.json that reads.
+func TestLinkARefusalThatCannotReadTheRecordTellsNothing(t *testing.T) {
+	told := make(removals, 1)
+	r := newRig(t, told.hook, func(m *Manager) { m.store.watchEvery = time.Hour })
+	k := r.up(t, "box")
+	id := k.mach.ID
+	l := r.link(t, id)
+	path := StorePath(r.dir)
+	// fleet.json as it is after the removal, made in a copy of it.
+	side := t.TempDir()
+	if err := os.WriteFile(StorePath(side), must(os.ReadFile(path))(t), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Open(side).Wipe(id); err != nil {
+		t.Fatal(err)
+	}
+	removed := must(os.ReadFile(StorePath(side)))(t)
+
+	// A refusal for a machine that is revoked, made at a moment when its
+	// record cannot be read: one of the master's checks found it revoked, and
+	// the file broke before refuse asked for the record.
+	writeRaw(t, path, []byte("{"))
+	go l.refuse(ErrRevoked)
+	for deadline := time.Now().Add(waitLong); l.sess.Err() == nil; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the link was not closed")
+		}
+	}
+	writeRaw(t, path, removed)
+	if err := k.ended("the removed child's Run"); !errors.Is(err, ErrRemoved) {
+		t.Fatalf("Run returned %v, want ErrRemoved", err)
+	}
+	if !soon(t, told, "the manager's word that the machine was told") {
+		t.Error("the machine was not told to wipe itself")
+	}
+}
+
 // A machine paused or revoked between its upgrade and the end of its hello
 // gets no link: the hello's answer is a message like any other.
 func TestLinkStateChangesDuringTheHello(t *testing.T) {
