@@ -5,6 +5,14 @@ Releases page.
 
 ## Unreleased
 
+- **Fleet: stopping a master waits for every request it is still serving.** A master that
+  stops gives up its hold on the fleet, and could do so while a request on the fleet port
+  was still writing `fleet.json`: a machine spending its enrollment code, or a removed
+  machine's record being deleted. The write then landed after the fleet was given up. A
+  stop now waits for both kinds of request from their first line, as it already did for a
+  machine's hello, and a request that arrives while the master is stopping is turned away.
+  (TEN-664)
+
 - **Fleet: a tool's result that arrives while `fleet.json` cannot be read no longer hangs
   its call.** While the master cannot read `fleet.json` it reads nothing a machine sends. A
   result that came at such a moment was dropped without a word, and the call that waited

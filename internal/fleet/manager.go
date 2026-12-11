@@ -251,8 +251,8 @@ func (m *Manager) serve(ln net.Listener) {
 	}
 
 	mux := http.NewServeMux()
-	mux.Handle(EnrollPath, newEnrollHandler(m.store, m.cfg.Refused, m.cfg.Alert, m.cfg.Enrolled))
-	mux.HandleFunc(LinkPath, m.serveLink)
+	mux.Handle(EnrollPath, m.counted(newEnrollHandler(m.store, m.cfg.Refused, m.cfg.Alert, m.cfg.Enrolled)))
+	mux.Handle(LinkPath, m.counted(http.HandlerFunc(m.serveLink)))
 	m.srv = &http.Server{
 		Handler:      mux,
 		TLSNextProto: map[string]func(*http.Server, *tls.Conn, http.Handler){}, // no HTTP/2: a link is an HTTP/1.1 upgrade
@@ -299,6 +299,28 @@ func (m *Manager) serve(ln net.Listener) {
 			}
 		}
 	}()
+}
+
+// counted is a handler of the fleet port that Close waits for, from its
+// first line to its last. Both handlers write fleet.json: a code is spent, a
+// removed machine's record is deleted, what a hello said is recorded. Close
+// must not give the fleet up with such a write still to come, into a config
+// dir this process no longer holds (TEN-664). A request that arrives once the
+// fleet is closing is turned away.
+func (m *Manager) counted(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		m.mu.Lock()
+		if m.closed {
+			m.mu.Unlock()
+			w.Header().Set("Connection", "close")
+			http.Error(w, "the fleet is not available", statusUnavailable)
+			return
+		}
+		m.wg.Add(1)
+		m.mu.Unlock()
+		defer m.wg.Done()
+		h.ServeHTTP(w, r)
+	})
 }
 
 // limited bounds how many connections can be in their handshake or their
@@ -695,14 +717,13 @@ func (m *Manager) serveLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m.greeting[mach.ID] = nil
-	// Two counts for Close to wait on. One is the link's, given back when its
-	// transport is closed (guard.Close). The other is this handler's: a machine
-	// counts itself linked before its hello, so it can hang up while the
-	// handler is still recording what the hello said (store.SetReported), and
-	// Close must not give the fleet up with that write still to come.
-	m.wg.Add(2)
+	// The link's count for Close to wait on, given back when its transport is
+	// closed (guard.Close). This handler has one of its own (counted): a
+	// machine counts itself linked before its hello, so it can hang up while
+	// the handler is still recording what the hello said (store.SetReported),
+	// and Close must not give the fleet up with that write still to come.
+	m.wg.Add(1)
 	m.mu.Unlock()
-	defer m.wg.Done()
 	greeted := func() {
 		m.mu.Lock()
 		delete(m.greeting, mach.ID)

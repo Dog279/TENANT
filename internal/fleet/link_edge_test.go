@@ -922,3 +922,90 @@ func TestCloseWaitsForAHandlerWhoseLinkIsGone(t *testing.T) {
 		t.Errorf("after Close the machine's reported version is %q: its hello was not recorded before the fleet was given up", got)
 	}
 }
+
+// saveGate holds one save of fleet.json where it is, inside the store and
+// under the file's lock. The store's clock is asked in every save: the n-th
+// time it is asked after left is set to n, it waits for letGo.
+type saveGate struct {
+	left    atomic.Int32
+	writing chan struct{} // closed when the save is held
+	gate    chan struct{}
+	once    sync.Once
+}
+
+// gatedRig is a master whose saves g can hold. Nothing else reads the file
+// while a save holds its lock: the watch's reads take the lock too, and
+// would wait behind it.
+func gatedRig(t *testing.T) (*rig, *saveGate) {
+	g := &saveGate{writing: make(chan struct{}), gate: make(chan struct{})}
+	r := newRig(t, func(m *Manager) {
+		m.store.now = func() time.Time {
+			if g.left.Load() > 0 && g.left.Add(-1) == 0 {
+				close(g.writing)
+				<-g.gate
+			}
+			return time.Now()
+		}
+		m.store.watchEvery = time.Hour
+	})
+	t.Cleanup(g.letGo)
+	return r, g
+}
+
+func (g *saveGate) letGo() { g.once.Do(func() { close(g.gate) }) }
+
+// closeWaits closes the fleet while g holds a save, and fails the test if
+// Close returns before the save is let go.
+func (g *saveGate) closeWaits(t *testing.T, r *rig, what string) {
+	t.Helper()
+	closed := make(chan struct{})
+	go func() {
+		_ = r.mgr.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+		t.Errorf("Close returned while %s", what)
+	case <-time.After(300 * time.Millisecond):
+	}
+	g.letGo()
+	soon(t, closed, "Close, once the handler had written")
+}
+
+// Every handler of the fleet port is one Close waits for, from its first
+// line: what it writes to fleet.json is written before the fleet is given up.
+// The link's handler counted itself in only once it had a connection to
+// upgrade, after the write that deletes a removed machine's record, and the
+// enroll handler not at all (TEN-664).
+func TestCloseWaitsForARemovedMachinesRecord(t *testing.T) {
+	r, g := gatedRig(t)
+	k := r.kid(t, "box", StateConfirmed)
+	if err := r.store.Wipe(k.mach.ID); err != nil {
+		t.Fatal(err)
+	}
+	g.left.Store(1) // the next save is the one that deletes its record
+	k.start()
+	soon(t, g.writing, "the master to delete the record of the machine it is telling")
+	g.closeWaits(t, r, "the link's handler was still deleting a removed machine's record")
+	if _, err := Open(r.dir).Machine(k.mach.ID); !errors.Is(err, ErrUnknown) {
+		t.Errorf("after Close the removed machine's record: %v, want none", err)
+	}
+}
+
+func TestCloseWaitsForAnEnrollment(t *testing.T) {
+	r, g := gatedRig(t)
+	code := must(r.store.CreateEnrollment(r.id.Fingerprint, "late", 0, ""))(t)
+	id := must(MintIdentity(ChildIdentityPath(t.TempDir())))(t)
+	g.left.Store(2) // the handler asks the time once for its own record; the save is the second
+	answered := make(chan error, 1)
+	go func() {
+		_, _, err := Enroll(ctxFor(t), code, id, linuxBox)
+		answered <- err
+	}()
+	soon(t, g.writing, "the enroll handler to be spending the code")
+	g.closeWaits(t, r, "the enroll handler was still spending a code")
+	if m, err := Open(r.dir).ByName("late"); err != nil || m.State != StatePending {
+		t.Errorf("after Close the machine that was enrolling: %+v, %v, want it pending", m, err)
+	}
+	soon(t, answered, "Enroll, on the machine") // whatever it was told
+}
