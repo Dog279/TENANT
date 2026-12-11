@@ -340,11 +340,20 @@ func TestLinkOfAMachineTheWatchNeverRead(t *testing.T) {
 	if told != 1 {
 		t.Errorf("told it is revoked %d times, want 1", told)
 	}
+	// Waited for: the machine sees its connection closed a moment before the
+	// master has taken the link out of its table (guard.Close closes the
+	// transport, then records the end), and a removed machine is in no list
+	// awaitOnline could ask.
 	h.mgr.mu.Lock()
 	l := h.mgr.links[id]
 	h.mgr.mu.Unlock()
-	if l != nil {
-		t.Error("the machine still has its link")
+	for deadline := time.Now().Add(waitLong); l != nil; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the machine still has its link")
+		}
+		h.mgr.mu.Lock()
+		l = h.mgr.links[id]
+		h.mgr.mu.Unlock()
 	}
 	h.intact(t)
 }
