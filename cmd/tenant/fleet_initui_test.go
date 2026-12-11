@@ -119,6 +119,40 @@ func TestFleetInitFromTheTerminalAppCancelled(t *testing.T) {
 	}
 }
 
+// A fleet started over under a running Tenant: the operator moves the
+// master's identity and fleet.json out of the way, and /fleet init makes a
+// new fleet there and then. The store this Tenant has had open all along
+// takes a fleet.json that went missing for one it cannot read, and writes no
+// new one (TEN-664); init, which has just made a new identity, tells it the
+// file is meant to be gone.
+func TestFleetInitStartsOverInARunningTenant(t *testing.T) {
+	l := newFleetLab(t)
+	notes(t)
+	ctl := newFleetTUIControl(l.c, l.saved(), &l.stgMu)
+	if _, err := ctl.Init("127.0.0.1:0", []string{"10.0.0.1:9777"}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	first, err := fleetIdentity(l.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{fleet.MasterIdentityPath(l.cfg), fleet.StorePath(l.cfg)} {
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := ctl.Init("", []string{"10.0.0.2:9777"}); err != nil {
+		t.Fatalf("init after the fleet's files were moved away: %v", err)
+	}
+	second, err := fleetIdentity(l.cfg)
+	if err != nil || second.Fingerprint == first.Fingerprint {
+		t.Fatalf("the new fleet's identity: %v (the same as before: %v)", err, second.Fingerprint == first.Fingerprint)
+	}
+	if got, err := fleet.Open(l.cfg).Addresses(); err != nil || len(got) != 1 || got[0] != "10.0.0.2:9777" {
+		t.Errorf("the new fleet.json's addresses = %v, %v", got, err)
+	}
+}
+
 // Set up the fleet on the real dashboard of a Tenant with no fleet: the API
 // key makes none and a refused address makes none; a signed-in browser's form
 // makes the Tenant a master, its running hub takes the fleet, the Security

@@ -706,6 +706,37 @@ func TestLinkAStaleReportFromTheWatchClosesNothing(t *testing.T) {
 	}
 }
 
+// fleet.json out of its place for a moment costs no machine its link. Read
+// as an empty fleet, it had every connected machine told it is revoked, and
+// their children stopped for good (TEN-664).
+func TestLinkStoreFileGoneForAMoment(t *testing.T) {
+	r := newRig(t)
+	kids := []*kid{r.up(t, "a"), r.up(t, "b")}
+	links := []*link{r.link(t, kids[0].mach.ID), r.link(t, kids[1].mach.ID)}
+	// The master reads the file every few milliseconds, and on Windows a file
+	// that is open at that instant is not renamed: tried again, as a hand would.
+	path := StorePath(r.dir)
+	if err := steady(func() error { return os.Rename(path, path+".away") }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.call(t, kids[0].mach.ID, "echo", `1`); !errors.Is(err, ErrUnreadable) {
+		t.Errorf("a call with fleet.json gone = %v, want ErrUnreadable", err)
+	}
+	time.Sleep(6 * testWatch) // the watch has looked several times
+	if err := steady(func() error { return os.Rename(path+".away", path) }); err != nil {
+		t.Fatal(err)
+	}
+	for i, k := range kids {
+		r.echo(t, k.mach.ID)
+		if st := k.c.Status(); st.State != LinkConnected {
+			t.Errorf("%s is %q (%s)", k.mach.Name, st.State, st.Detail)
+		}
+		if r.link(t, k.mach.ID) != links[i] {
+			t.Errorf("%s lost its link", k.mach.Name)
+		}
+	}
+}
+
 // The master pushes its address list to a machine one push at a time. A
 // machine takes every request on a goroutine of its own, so two pushes on
 // their way at once could be saved in either order, and the older list be the

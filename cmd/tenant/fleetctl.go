@@ -953,6 +953,11 @@ func initFleet(o fleetOps, lc *launchConfig, listen string, addresses []string, 
 	if id, err = fleet.LoadMasterIdentity(o.cfgDir); errors.Is(err, fs.ErrNotExist) {
 		if id, err = fleet.MintIdentity(path); err == nil {
 			created = true
+			// A new master, which no machine of an earlier fleet.json would
+			// dial: a store of a running Tenant that read that file and now
+			// finds it gone is told that is meant, so the fleet starts over
+			// here and now, not at the next start.
+			o.store.Forget()
 			detail := "certificate " + id.Fingerprint
 			if by != "" {
 				detail += "; asked by " + by

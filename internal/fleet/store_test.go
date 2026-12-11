@@ -789,6 +789,120 @@ func TestWatchNamesTheHeldMachinesBeforeItReads(t *testing.T) {
 	}
 }
 
+// A fleet.json that this store has read and that is then not there is a file
+// that cannot be read, not an empty fleet. Tenant never leaves the file out
+// of place, but a restore, a sync tool or a hand can, for a moment; read as
+// an empty fleet, that moment told every connected machine it is revoked,
+// for good (TEN-664). Nothing is written in its place either, and it is read
+// again when it is back.
+func TestAStoreFileThatGoesMissingIsUnreadable(t *testing.T) {
+	m := newMaster(t)
+	a, _ := m.add(t, "a", StateConfirmed)
+	path := StorePath(m.dir)
+	if err := os.Rename(path, path+".away"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.store.Check(a.ID); !errors.Is(err, ErrUnreadable) {
+		t.Errorf("Check with fleet.json gone = %v, want ErrUnreadable", err)
+	}
+	if err := m.store.Err(); !errors.Is(err, ErrUnreadable) {
+		t.Errorf("Err with fleet.json gone = %v", err)
+	}
+	if now := m.store.states(true); now != nil {
+		t.Errorf("the watch would be told %v", now)
+	}
+	if err := m.store.SetAddresses([]string{"10.0.0.1:1"}); !errors.Is(err, ErrUnreadable) {
+		t.Errorf("SetAddresses with fleet.json gone = %v", err)
+	}
+	if fileExists(path) {
+		t.Fatal("a new fleet.json was written where the fleet's own had been")
+	}
+	// A store that never read the file has no fleet to miss: an empty one.
+	if list, err := Open(m.dir).Machines(); err != nil || len(list) != 0 {
+		t.Errorf("a store opened with no fleet.json: %v, %v", list, err)
+	}
+	if err := os.Rename(path+".away", path); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.store.Check(a.ID); err != nil {
+		t.Errorf("Check with fleet.json back = %v", err)
+	}
+	if err := m.store.SetAddresses([]string{"10.0.0.1:1"}); err != nil {
+		t.Errorf("SetAddresses with fleet.json back = %v", err)
+	}
+}
+
+// With the file gone, lookups and a change on one store do not wait on each
+// other. A lookup holds the store's own lock while it asks for the file's,
+// and a change that looked into the store while it held the file's lock had
+// the two the other way round: each waited out the other's ten seconds, and
+// every lookup of the master with them.
+func TestAGoneStoreFileDoesNotStallTheStore(t *testing.T) {
+	m := newMaster(t)
+	a, _ := m.add(t, "a", StateConfirmed)
+	path := StorePath(m.dir)
+	if err := os.Rename(path, path+".away"); err != nil {
+		t.Fatal(err)
+	}
+	stop := make(chan struct{})
+	var worst atomic.Int64
+	timed := func(call func()) {
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			start := time.Now()
+			call()
+			for took := int64(time.Since(start)); ; {
+				if old := worst.Load(); took <= old || worst.CompareAndSwap(old, took) {
+					break
+				}
+			}
+		}
+	}
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() { timed(func() { _ = m.store.Check(a.ID) }) })
+	}
+	wg.Go(func() { timed(func() { _ = m.store.SetAddresses([]string{"10.0.0.1:1"}) }) })
+	time.Sleep(500 * time.Millisecond)
+	close(stop)
+	wg.Wait()
+	if took := time.Duration(worst.Load()); took > 3*time.Second {
+		t.Errorf("a call on the store took %v", took)
+	}
+}
+
+// A store that is told to forget the file it read sees no fleet where none
+// is, and a fleet can be started over there without a new process: what
+// fleet init does once it has made a new master identity.
+func TestAStoreForgetsAFileThatIsMeantToBeGone(t *testing.T) {
+	m := newMaster(t)
+	m.add(t, "a", StateConfirmed)
+	if err := os.Remove(StorePath(m.dir)); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.store.Err(); !errors.Is(err, ErrUnreadable) {
+		t.Fatalf("Err with fleet.json gone = %v", err)
+	}
+	m.store.Forget()
+	if list, err := m.store.Machines(); err != nil || len(list) != 0 {
+		t.Errorf("after Forget: %v, %v, want an empty fleet", list, err)
+	}
+	if err := m.store.SetAddresses([]string{"10.0.0.1:1"}); err != nil {
+		t.Errorf("SetAddresses after Forget = %v", err)
+	}
+	// And it has a file to miss again.
+	if err := os.Remove(StorePath(m.dir)); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.store.Err(); !errors.Is(err, ErrUnreadable) {
+		t.Errorf("Err with the new fleet.json gone = %v", err)
+	}
+}
+
 // Something that is not a file where fleet.json should be: unreadable, like
 // any other fleet.json that cannot be read.
 func TestADirectoryInPlaceOfTheStore(t *testing.T) {

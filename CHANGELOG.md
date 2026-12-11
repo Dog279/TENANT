@@ -5,6 +5,20 @@ Releases page.
 
 ## Unreleased
 
+- **Fleet: a `fleet.json` that is out of its place for a moment no longer revokes the
+  fleet.** A file that is not there is an empty fleet, and a running master that found its
+  `fleet.json` gone read it as one: every connected machine was told it is revoked, and
+  every child stopped for good. Tenant's own saves never leave the file out of place, but a
+  restore, a sync tool or a move by hand can. A Tenant that has read its `fleet.json` now
+  treats a missing one as a file it cannot read: calls and enrollments are refused, no
+  machine is told anything or loses its link, and that Tenant writes no new file in its
+  place. Put the file back and the fleet carries on. A Tenant started with no `fleet.json`
+  has no fleet, as before, and that is the limit of this: a `tenant fleet` command run
+  from a shell while the file is away sees no fleet, and one that changes the fleet writes
+  a new, empty `fleet.json`, which the running master then reads. To start a fleet over on
+  purpose, move `fleet-identity.pem` away as well and run `fleet init`, which works in a
+  running Tenant too. (TEN-664)
+
 - **Fleet: a machine is no longer dropped, or told it is revoked, on old news.** The master
   looks at `fleet.json` once a second and closes the connections of machines that are no
   longer confirmed. It acted on what that look had read, which could be out of date by the
