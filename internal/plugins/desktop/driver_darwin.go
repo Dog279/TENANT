@@ -112,7 +112,7 @@ func (mac) State(ctx context.Context) (State, error) {
 	if err := osa(ctx, macRequest{Op: "info"}, &r); err != nil {
 		return State{}, err
 	}
-	st := State{Screen: r.Screen, Input: r.Input, Grant: macGrant(r.Screen, r.Input), Front: r.Front}
+	st := State{Screen: r.Screen, Input: r.Input, Grant: macGrant(r.Screen, r.Input), Note: macAlert, Front: r.Front}
 	for _, d := range r.Displays {
 		disp := Display{Main: d.Main, Area: Rect{X: d.X, Y: d.Y, W: d.W, H: d.H}}
 		if d.Main {
@@ -124,9 +124,24 @@ func (mac) State(ctx context.Context) (State, error) {
 	return st, nil
 }
 
+// macAlert is the question macOS puts apart from the two switches, to a
+// program that reads the screen without the system's own window picker
+// (TEN-655). It was met on macOS 26 with both switches on: the picture was
+// taken all the same, and the dialog (the program UserNotificationCenter) had
+// the keyboard until a person clicked Allow. Tenant does not answer it by
+// itself, and by the owner's ruling does not hold keys back while it is up:
+// keys an operator approves then go to it. A managed Mac can be told not to
+// show it: the restriction
+// forceBypassScreenCaptureAlert, macOS 15.1 and later, supervised Macs.
+const macAlert = "With both switched on, macOS may still ask in a dialog of its own whether that program may " +
+	"\"bypass the system private window picker and directly access your screen and audio\", " +
+	"the first time the screen is read and again from time to time. " +
+	"The dialog holds the keyboard until someone at the Mac clicks Allow."
+
 // macGrant says what to switch on. macOS grants both to the program a
 // process was started from, not to the process, and reads the screen
-// recording grant only when that program starts.
+// recording grant only when that program starts. Where the screen is what is
+// missing, it names the dialog that comes next as well (macAlert).
 func macGrant(screen, input bool) string {
 	var need []string
 	if !screen {
@@ -138,9 +153,13 @@ func macGrant(screen, input bool) string {
 	if need == nil {
 		return ""
 	}
-	return "macOS decides this for the program Tenant was started from: the terminal app, or Tenant itself when it runs as a service. " +
+	words := "macOS decides this for the program Tenant was started from: the terminal app, or Tenant itself when it runs as a service. " +
 		"In System Settings > Privacy & Security, switch that program on under " + strings.Join(need, " and under ") +
 		", then quit it and start it again."
+	if !screen {
+		words += " " + macAlert
+	}
+	return words
 }
 
 // Capture takes the picture with the pointer in it, so the model can see

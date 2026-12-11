@@ -5,6 +5,19 @@ Releases page.
 
 ## Unreleased
 
+- **Computer use on a Mac: the third question macOS asks is named.** With **Screen & System
+  Audio Recording** and **Accessibility** both switched on, macOS may still put up a dialog
+  of its own the first time the screen is read, and again from time to time: the program
+  "is requesting to bypass the system private window picker and directly access your screen
+  and audio". It holds the keyboard until someone at the Mac clicks **Allow**, and nothing
+  in Tenant said so. The screen tools' own message about what to switch on, the
+  `screen access` line of `tenant doctor` and the fleet runbook now name it. Tenant's
+  behaviour is unchanged: it does not answer the dialog, and it does not hold keys back
+  while the dialog is up (the approval card names `UserNotificationCenter` as the program
+  with the keyboard). A Mac with nobody at it can have the dialog switched off by its
+  management profile, with the restriction `forceBypassScreenCaptureAlert` (supervised
+  Macs, macOS 15.1 and later). (TEN-655)
+
 - **Computer use: typing raises the private-data question when it repeats something read,
   and not otherwise.** `desktop_type` puts a second question to you when the text it is
   about to type repeats something private the agent has read. With nothing private

@@ -155,7 +155,12 @@ func checkDesktopAccess(ctx context.Context, _ *doctorEnv) checkResult {
 	case err != nil:
 		return checkResult{Status: statusSkip, Detail: "the screen could not be asked about: " + err.Error()}
 	case st.Screen && st.Input:
-		return checkResult{Status: statusOK, Detail: "this program may see the screen and send clicks and keys"}
+		return checkResult{Status: statusOK, Detail: strings.TrimSpace("this program may see the screen and send clicks and keys. " + st.Note)}
 	}
-	return checkResult{Status: statusSkip, Detail: "the screen tools would not work yet (this only matters once computer use is switched on: " + howOn + "). " + st.Grant}
+	detail := "the screen tools would not work yet (this only matters once computer use is switched on: " + howOn + "). " + st.Grant
+	if st.Screen {
+		// With the screen missing, Grant names the system's own dialog itself.
+		detail = strings.TrimSpace(detail + " " + st.Note)
+	}
+	return checkResult{Status: statusSkip, Detail: detail}
 }

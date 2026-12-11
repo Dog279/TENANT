@@ -513,6 +513,33 @@ func TestLiveTyping(t *testing.T) {
 	t.Logf("%d characters typed in %v", len([]rune(want)), typedIn.Round(time.Millisecond))
 }
 
+// The sentence that tells an operator what to switch on also names the
+// dialog macOS puts up after the screen switch is on, which nothing else
+// tells them about (TEN-655). It is about reading the screen, so a sentence
+// about Accessibility alone leaves it out, and with nothing missing there is
+// no sentence.
+func TestMacGrantNamesTheDialogThatComesAfterTheSwitches(t *testing.T) {
+	const dialog = "bypass the system private window picker"
+	for _, c := range []struct {
+		screen, input, names bool
+	}{
+		{false, false, true},
+		{false, true, true},
+		{true, false, false},
+	} {
+		got := macGrant(c.screen, c.input)
+		if got == "" || strings.Contains(got, dialog) != c.names {
+			t.Errorf("macGrant(screen %v, input %v) = %q; names the dialog: want %v", c.screen, c.input, got, c.names)
+		}
+	}
+	if got := macGrant(true, true); got != "" {
+		t.Errorf("with nothing missing: %q", got)
+	}
+	if !strings.Contains(macAlert, dialog) || !strings.Contains(macAlert, "Allow") {
+		t.Errorf("the note for a Mac with both switched on does not name the dialog and its answer: %q", macAlert)
+	}
+}
+
 // Switching windows on request: TENANT_LIVE_DESKTOP=1 go test -run LiveFront ./internal/plugins/desktop
 // It opens TextEdit on two new temporary files and then, as desktop_front
 // and the keyboard's return to Tenant's terminal do:
