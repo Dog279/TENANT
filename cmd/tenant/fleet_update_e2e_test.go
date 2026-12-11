@@ -934,6 +934,11 @@ func TestFleetUpdateRealProcesses(t *testing.T) {
 		if exit == 0 || !strings.Contains(out, "the machine refused the update") || !strings.Contains(out, "`tenant child updates master`, run on that machine") {
 			t.Errorf("a build to a machine that verifies releases: exit %d\n%s", exit, out)
 		}
+		// The machine's own reason arrives whole, the command at its end
+		// included: it was cut in the middle of that command (TEN-657).
+		if !strings.Contains(out, "or on this machine `tenant child updates master`)") {
+			t.Errorf("the machine's reason for refusing was cut:\n%s", out)
+		}
 		if parts, _ := filepath.Glob(filepath.Join(childDataDir(delta.dir), "update", "*")); len(parts) != 0 {
 			t.Errorf("the refused build left %v on the machine", parts)
 		}

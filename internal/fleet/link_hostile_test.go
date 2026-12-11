@@ -749,8 +749,8 @@ func TestHostileResults(t *testing.T) {
 	// A result and an error at once is an error.
 	if _, err := answer(waitLong, func(id string) []string {
 		return []string{`{"jsonrpc":"2.0","id":` + id + `,"result":{"text":"x"},"error":{"code":-32002,"message":"busy\u0000\u001b[31m` + strings.Repeat("!", 500) + `"}}`}
-	}); !errors.Is(err, ErrBusy) || len(err.Error()) > 400 || strings.ContainsAny(err.Error(), "\x00\x1b") {
-		t.Errorf("an error with a result: %q", err)
+	}); !errors.Is(err, ErrBusy) || len(err.Error()) > clipMost+200 || !strings.Contains(err.Error(), "…") || strings.ContainsAny(err.Error(), "\x00\x1b") {
+		t.Errorf("an error with a result: %q", err) // the machine's words are bounded (clip), and marked as cut
 	}
 	// A result the child did not clip is clipped here; bytes that are not
 	// text come out as text.

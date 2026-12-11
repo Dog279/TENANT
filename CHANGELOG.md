@@ -5,6 +5,13 @@ Releases page.
 
 ## Unreleased
 
+- **Fleet: a machine's reason for refusing is no longer cut in the middle of a word.**
+  What a machine says over the link is bounded before the master repeats it. The bound was
+  200 bytes with nothing to show a cut, and a machine's reason for not taking an update
+  ended in half of the command it was telling the operator to run ("or on this machine
+  `tenan"). The bound is now 400 bytes, which Tenant's own sentences fit in, and words
+  that are still cut end at a word and in "…". (TEN-657)
+
 - **macOS: the line Tenant writes to the system log can be read back.** A start that did
   not happen, and a start without a process protection, are written to the system's own
   log. On a Mac that write went to the syslog socket, which macOS 26 accepts without
