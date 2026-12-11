@@ -524,6 +524,9 @@ func TestLiveTyping(t *testing.T) {
 //   - minimizes the other with cmd+m, finds TextEdit listed with no window
 //     here, and brings it back;
 //   - closes that one and gives the terminal the keyboard again.
+//
+// Quit TextEdit the ordinary way between runs. Ended with a signal, it comes
+// back with the windows it had, and the minimizing steps are then left out.
 func TestLiveFront(t *testing.T) {
 	if os.Getenv("TENANT_LIVE_DESKTOP") != "1" {
 		t.Skip("set TENANT_LIVE_DESKTOP=1 to open TextEdit and switch windows")
@@ -534,11 +537,16 @@ func TestLiveFront(t *testing.T) {
 	if err != nil || home.Win == 0 {
 		t.Fatalf("the window this runs in: %+v, %v", home, err)
 	}
-	// TextEdit's own windows, open before this test, change what it can try.
-	before, _ := sw.Windows(ctx)
-	busy := slices.ContainsFunc(before, func(w Window) bool { return w.ID == "com.apple.TextEdit" && !w.Minimized })
 	_, wins := liveTextEdit(t, "switching-a.txt", "switching-b.txt")
 	a, b := wins[0], wins[1]
+	// TextEdit's other windows change what this can try. They are looked for
+	// once TextEdit runs, not before: macOS reopens the windows of a TextEdit
+	// that was ended with a signal, and those are nowhere until it starts
+	// again (TEN-654).
+	open, _ := sw.Windows(ctx)
+	busy := slices.ContainsFunc(open, func(w Window) bool {
+		return w.ID == "com.apple.TextEdit" && !w.Minimized && w.Win != a.Win && w.Win != b.Win
+	})
 	t.Logf("a: %s at %+v; b: %s at %+v; home: %s", a.Target, a.Area, b.Target, b.Area, home)
 	defer sw.Raise(ctx, Window{Target: home})
 
@@ -578,7 +586,7 @@ func TestLiveFront(t *testing.T) {
 	}
 
 	if busy {
-		t.Log("TextEdit had a window open before this test, so minimizing its only window and bringing the program back is not tried: quit TextEdit and run again for that")
+		t.Log("TextEdit has a window this test did not open, so minimizing its only window and bringing the program back is not tried: close TextEdit's windows, quit it and run again for that")
 		if err := drv.Send(ctx, kbd(b), press(Super, "w")); err != nil {
 			t.Error(err)
 		}
