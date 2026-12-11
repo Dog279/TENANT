@@ -214,8 +214,11 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
   everything the other categories guard: setting it to allow lets the agent
   look, click and type unasked, and the security audit reports that as
   critical. The `full` preset leaves it on ask.
-  - A look sends whatever is on the display to the model provider. Its result
-    is tracked as sensitive, so quoting it into an outbound call asks again.
+  - A look sends whatever is on the display to the model provider. What the
+    model reads in a picture cannot be compared with what it sends later. Of
+    what the screen tools answer in words, the title of each window they name
+    is tracked as sensitive, so repeating one in an outbound call asks again;
+    the tools' own sentences are not.
   - An action is aimed at one program, named on the card by the operating
     system and not by the agent. It is sent to that program or not at all:
     Tenant brings the program back to the front after the operator answers,

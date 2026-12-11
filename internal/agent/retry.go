@@ -114,6 +114,12 @@ func (r *RetryDecorator) Dispatch(ctx context.Context, call model.ToolCall) (str
 	return "", false, nil
 }
 
+// Refuses passes the question on to the dispatcher it wraps (ToolRefuser).
+// The main agents are handed this decorator, not the tools themselves.
+func (r *RetryDecorator) Refuses(ctx context.Context, call model.ToolCall) (string, bool) {
+	return Refusal(ctx, r.Inner, call)
+}
+
 // DefaultEligibleTransient is the shipped eligibility policy. Inspects
 // both typed err and the wrapped-string result. Hard-denies any tool
 // that mutates state (retrying a failed INSERT would corrupt). The

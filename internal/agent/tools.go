@@ -108,6 +108,47 @@ func (r *StaticRegistry) All() []model.ToolSpec {
 	return out
 }
 
+// ToolRefuser is a ToolDispatcher that can say, without running a call and
+// without asking anybody, that it would refuse it outright, and in what
+// words: a tool that is switched off, or aimed at something it never acts on.
+// The agent asks before it puts a question of its own about a call (private
+// data that would leave), so that a call nobody would be allowed is refused
+// and not asked about first (TEN-653). refused false means "not refused
+// here": the call may still fail, or be denied, when it is dispatched.
+type ToolRefuser interface {
+	Refuses(ctx context.Context, call model.ToolCall) (words string, refused bool)
+}
+
+// Refusal asks d what it would refuse (ToolRefuser); a dispatcher that cannot
+// say refuses nothing here. A dispatcher that wraps another passes the
+// question on with it, or the agent it is handed to never hears the answer:
+// the architecture tests hold every wrapper to that (TEN-653).
+func Refusal(ctx context.Context, d ToolDispatcher, call model.ToolCall) (words string, refused bool) {
+	if r, ok := d.(ToolRefuser); ok {
+		return r.Refuses(ctx, call)
+	}
+	return "", false
+}
+
+// askRefusal asks d whether it would refuse call outright, under the same
+// call id and with the same sink for what the tool read as a dispatch has: a
+// refusal names what it was aimed at, a window's title say, and that is
+// tracked as it is for a call refused at dispatch. The result is the one a
+// dispatch that was refused would have given.
+func askRefusal(ctx context.Context, d ToolDispatcher, call model.ToolCall) (ToolCallResult, bool) {
+	start := time.Now()
+	var read []string
+	callCtx := model.WithReadSink(event.WithToolCall(ctx, call.ID), func(text string) { read = append(read, text) })
+	words, refused := Refusal(callCtx, d, call)
+	if !refused {
+		return ToolCallResult{}, false
+	}
+	if words == "" {
+		words = fmt.Sprintf("%s was refused by its tool", call.Name)
+	}
+	return ToolCallResult{Call: call, Result: words, IsError: true, read: read, Duration: time.Since(start).Round(time.Millisecond)}, true
+}
+
 // ToolDispatcher actually runs a tool. v1 implementations either
 // shell out to in-process functions (the AsyncDispatcher pattern) or
 // forward to MCP plugin servers. The interface is intentionally narrow:
@@ -170,6 +211,9 @@ type ToolCallResult struct {
 	reported Flow
 	// rawImages are the bytes the tool passed to model.AttachImage.
 	rawImages []rawImage
+	// read is the text the tool passed to model.NoteRead: what it read from a
+	// sensitive source, for a tool that says so itself (ToolSpec.ReportsRead).
+	read []string
 }
 
 // rawImage is one image a tool attached, before the agent saves it.
@@ -184,8 +228,10 @@ type rawImage struct {
 // is the approved provenance calls[i] carries (see DispatchFlow); each call
 // also gets a sink for what its tool reports back (see ReportFlow). A tool
 // that panics fails only its own call: the model gets an error result and
-// the log a critical record with the stack (TEN-365).
-func dispatchBatch(ctx context.Context, calls []model.ToolCall, flows []Flow, maxParallel int, d ToolDispatcher) []ToolCallResult {
+// the log a critical record with the stack (TEN-365). settled[i], when
+// present, is the result calls[i] already has (askRefusal): that call is not
+// run.
+func dispatchBatch(ctx context.Context, calls []model.ToolCall, flows []Flow, settled map[int]ToolCallResult, maxParallel int, d ToolDispatcher) []ToolCallResult {
 	if maxParallel < 1 {
 		maxParallel = 1
 	}
@@ -193,6 +239,10 @@ func dispatchBatch(ctx context.Context, calls []model.ToolCall, flows []Flow, ma
 	sem := make(chan struct{}, maxParallel)
 	var wg sync.WaitGroup
 	for i, call := range calls {
+		if r, ok := settled[i]; ok {
+			results[i] = r
+			continue
+		}
 		wg.Add(1)
 		sem <- struct{}{}
 		go func(i int, call model.ToolCall) {
@@ -209,10 +259,16 @@ func dispatchBatch(ctx context.Context, calls []model.ToolCall, flows []Flow, ma
 			report := &flowReport{}
 			var imgMu sync.Mutex
 			var imgs []rawImage
+			var read []string
 			callCtx := context.WithValue(event.WithToolCall(ctx, call.ID), flowReportKey{}, report)
 			callCtx = model.WithImageSink(callCtx, func(data []byte, name string) {
 				imgMu.Lock()
 				imgs = append(imgs, rawImage{data: data, name: name})
+				imgMu.Unlock()
+			})
+			callCtx = model.WithReadSink(callCtx, func(text string) {
+				imgMu.Lock()
+				read = append(read, text)
 				imgMu.Unlock()
 			})
 			if i < len(flows) && !flows[i].Empty() {
@@ -220,7 +276,7 @@ func dispatchBatch(ctx context.Context, calls []model.ToolCall, flows []Flow, ma
 			}
 			out, isErr, err := d.Dispatch(callCtx, call)
 			imgMu.Lock()
-			results[i] = ToolCallResult{Call: call, Result: out, IsError: isErr, Err: err, reported: report.get(), rawImages: imgs}
+			results[i] = ToolCallResult{Call: call, Result: out, IsError: isErr, Err: err, reported: report.get(), rawImages: imgs, read: read}
 			imgMu.Unlock()
 		}(i, call)
 	}

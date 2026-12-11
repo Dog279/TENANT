@@ -161,3 +161,24 @@ func AttachImage(ctx context.Context, data []byte, name string) {
 		sink(data, name)
 	}
 }
+
+type readSinkKey struct{}
+
+// WithReadSink returns ctx carrying sink, which receives the pieces of text a
+// tool says it read from a sensitive source during one dispatch (TEN-653).
+// The agent installs one per call; tools call NoteRead and never import the
+// agent.
+func WithReadSink(ctx context.Context, sink func(text string)) context.Context {
+	return context.WithValue(ctx, readSinkKey{}, sink)
+}
+
+// NoteRead hands the agent a piece of text a tool read and put in its result:
+// the title of a window on the screen, say. For a tool marked ReportsRead,
+// that text is what a later outbound call is compared with, and the tool's
+// own sentences around it are not. A no-op without a sink, so tools work the
+// same outside an agent turn.
+func NoteRead(ctx context.Context, text string) {
+	if sink, ok := ctx.Value(readSinkKey{}).(func(string)); ok && sink != nil && text != "" {
+		sink(text)
+	}
+}

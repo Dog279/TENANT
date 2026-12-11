@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"tenant/internal/agent"
 	"tenant/internal/approval"
 	"tenant/internal/control"
 	"tenant/internal/dashboard"
@@ -119,6 +120,45 @@ func TestScreenToolsNeedAnOperatorBehindTheTurn(t *testing.T) {
 		if readCommsSafe(sp) {
 			t.Errorf("%s is on the surface that runs with nobody watching", sp.Name)
 		}
+	}
+}
+
+// "Would you refuse this?" reaches the screen tools through what each kind of
+// agent is handed, so a call they refuse outright is refused before the
+// operator is asked about the private data in it (TEN-653). A helper is
+// handed the tools themselves; the main agent of the terminal app and of
+// serve a retry decorator around them, which did not pass the question on
+// until a review found it; the Discord agent and the scheduled runs their
+// own wrappers. The tools here have no screen behind them, which they refuse
+// every call for.
+func TestTheScreenToolsAreAskedWhatTheyRefuse(t *testing.T) {
+	mux := newToolMux()
+	mux.Add("desktop", desktop.NewDispatcher(nil, desktop.Policy{}))
+	tools := composite{local: mux}
+	_, discordRest := restrictForDiscord(tools, tools)
+	_, scheduled := restrictExec(tools, tools, "scheduled cron jobs (exec)", nil)
+	_, readOnly := restrictReadComms(tools, tools, "scheduled cron jobs", nil)
+	typing := model.ToolCall{Name: desktop.ToolType, Arguments: []byte(`{"text":"x","why":"y"}`)}
+	for _, c := range []struct {
+		agent  string
+		handed agent.ToolDispatcher
+	}{
+		{"a helper", tools},
+		{"the terminal app and serve", &agent.RetryDecorator{Inner: tools, Eligible: agent.DefaultEligibleTransient, Backoff: time.Second, MaxRetries: 1}},
+		{"Discord", &discordRoutingDispatcher{discord: noopDispatcher{}, rest: discordRest}},
+		{"a scheduled run that may act", scheduled},
+	} {
+		if words, refused := agent.Refusal(context.Background(), c.handed, typing); !refused || words != desktop.ErrUnsupported.Error() {
+			t.Errorf("%s: the screen tools with no screen answered %q, %v; want their own refusal", c.agent, words, refused)
+		}
+		if words, refused := agent.Refusal(context.Background(), c.handed, model.ToolCall{Name: "no_such_tool"}); refused {
+			t.Errorf("%s: a tool nobody has was refused here: %q", c.agent, words)
+		}
+	}
+	// A run that only reads has no screen tool that acts: Dispatch refuses it
+	// there in its own words, and the question is not passed on.
+	if words, refused := agent.Refusal(context.Background(), readOnly, typing); refused {
+		t.Errorf("a read-only scheduled run passed the question on for a tool it does not have: %q", words)
 	}
 }
 

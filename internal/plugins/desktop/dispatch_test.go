@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image/png"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -589,5 +590,105 @@ func TestTheKeyboardGoesBackToTheWindowAnAnswerWasGivenIn(t *testing.T) {
 	use(t, plain, ToolLook, `{}`)
 	if out, isErr := use(t, plain, ToolClick, `{"picture":P,"x":5,"y":5,"why":"w"}`); isErr {
 		t.Errorf("with a driver that brings nothing forward, the click answered %q", out)
+	}
+}
+
+// What the screen tools read off the screen and put in an answer, a window's
+// title, is handed to the agent (model.NoteRead), so that it can treat that
+// text as private and not the tools' own sentences around it
+// (TEN-653). A program's name is not handed over: it is the same on every
+// machine. A title that is only the program's name is not either.
+func TestTheTitlesReadFromTheScreenAreHandedOver(t *testing.T) {
+	d, drv, _ := plugin()
+	read := func(tool, args string) []string {
+		t.Helper()
+		var got []string
+		args = strings.ReplaceAll(args, `"picture":P`, fmt.Sprintf(`"picture":%d`, d.desk.last.N))
+		out, isErr, err := d.Dispatch(model.WithReadSink(ctx, func(s string) { got = append(got, s) }), model.ToolCall{Name: tool, Arguments: []byte(args)})
+		if err != nil || isErr {
+			t.Fatalf("%s: %s, %v", tool, out, err)
+		}
+		return got
+	}
+	if got := read(ToolLook, `{}`); len(got) != 0 {
+		t.Errorf("a look handed over %q: its words are the tool's own and a program's name", got)
+	}
+	for _, c := range []struct{ tool, args string }{
+		{ToolType, `{"text":"milk","why":"add it"}`},
+		{ToolClick, `{"picture":P,"x":5,"y":5,"why":"tick it"}`},
+		{ToolKey, `{"keys":"cmd+s","why":"save"}`},
+	} {
+		if got := read(c.tool, c.args); len(got) == 0 || got[0] != "Shopping" || strings.Contains(strings.Join(got, " "), "Notes") {
+			t.Errorf("%s on Notes (window \"Shopping\") handed over %q, want the title and not the program", c.tool, got)
+		}
+	}
+	// Bringing a window forward names its title in the answer as well.
+	drv.wins = append(drv.wins, Window{Target: Target{Name: "Notes", Title: "Old list", Where: OnWindow, PID: 77, ID: "notes2"}, Minimized: true})
+	if got := read(ToolFront, `{"program":"old list","why":"w"}`); !slices.Contains(got, "Old list") {
+		t.Errorf("desktop_front on the window \"Old list\" handed over %q, want its title", got)
+	}
+	// A title that is only the program's name is handed over all the same: on
+	// Windows a suspended Store app's name IS its window's title (winTarget),
+	// "Inbox - someone@example.com - Mail" say, and nothing tells the two
+	// apart here.
+	drv.aim = Target{Name: "Inbox - someone@example.com - Mail", Title: "Inbox - someone@example.com - Mail", Where: OnWindow, PID: 7}
+	if got := read(ToolType, `{"text":"hello","why":"reply"}`); !slices.Contains(got, "Inbox - someone@example.com - Mail") {
+		t.Errorf("a window whose program is named by its title handed over %q, want the title", got)
+	}
+}
+
+// Every screen tool says itself what it read (ReportsRead) and labels its
+// answers: without the mark the tool's own sentences count as read again, and
+// without the labels what it hands over is tracked as nothing (TEN-653).
+func TestEveryScreenToolSaysWhatItRead(t *testing.T) {
+	d, _, _ := plugin()
+	for _, spec := range d.Tools() {
+		tracked := slices.ContainsFunc(spec.ResultLabels, func(l model.InfoFlowLabel) bool { return l.Tracked() })
+		if !spec.ReportsRead || !tracked {
+			t.Errorf("%s: ReportsRead %v, a tracked result label %v; want both", spec.Name, spec.ReportsRead, tracked)
+		}
+	}
+	if spec, ok := specNamed(d.Tools(), ToolType); !ok || !slices.Equal(spec.OutboundArgs, []string{"text"}) || !spec.Outbound {
+		t.Errorf("desktop_type: outbound %v with arguments %q; want the text alone to be what leaves", spec.Outbound, spec.OutboundArgs)
+	}
+}
+
+func specNamed(specs []model.ToolSpec, name string) (model.ToolSpec, bool) {
+	i := slices.IndexFunc(specs, func(s model.ToolSpec) bool { return s.Name == name })
+	if i < 0 {
+		return model.ToolSpec{}, false
+	}
+	return specs[i], true
+}
+
+// Refuses answers, without asking anybody and without sending anything, what
+// Dispatch would answer for a call it refuses before the operator is asked:
+// computer use switched off, a turn with no operator, a terminal with the
+// keyboard. The agent asks it before its own question about private data, so
+// that a call nobody would be allowed is not asked about first (TEN-653).
+func TestRefusesSaysWhatDispatchWouldRefuseUnasked(t *testing.T) {
+	typing := model.ToolCall{Name: ToolType, Arguments: []byte(`{"text":"milk","why":"add it"}`)}
+	d, drv, op := plugin()
+	use(t, d, ToolLook, `{}`)
+	asked, sent := len(op.asked), len(drv.sent)
+	if why, refused := d.Refuses(ctx, typing); refused {
+		t.Errorf("typing into Notes would be refused: %s", why)
+	}
+	drv.aim = Target{Name: "Terminal", Where: OnWindow, PID: 5, Shell: true}
+	why, refused := d.Refuses(ctx, typing)
+	out, isErr := use(t, d, ToolType, string(typing.Arguments))
+	if !refused || !isErr || why != out || !strings.Contains(why, "Terminal") {
+		t.Errorf("typing into a terminal: Refuses said %v, %q; Dispatch answered %q", refused, why, out)
+	}
+	if len(op.asked) != asked || len(drv.sent) != sent {
+		t.Errorf("the operator was asked %d times and %d gestures were sent, want neither", len(op.asked)-asked, len(drv.sent)-sent)
+	}
+	off := NewDispatcher(New(one(100, 100, 100, 100)), Policy{On: func() bool { return false }, HowOn: "/computer enable", Confirm: op.confirm, Present: here})
+	if why, refused := off.Refuses(ctx, typing); !refused || !strings.Contains(why, "switched off") {
+		t.Errorf("with computer use off: %v, %q", refused, why)
+	}
+	nobody := NewDispatcher(New(one(100, 100, 100, 100)), Policy{On: on, Confirm: op.confirm, Present: func(context.Context) bool { return false }})
+	if why, refused := nobody.Refuses(ctx, typing); !refused || !strings.Contains(why, "nobody is there") {
+		t.Errorf("a turn with no operator: %v, %q", refused, why)
 	}
 }

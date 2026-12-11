@@ -5,6 +5,26 @@ Releases page.
 
 ## Unreleased
 
+- **Computer use: typing raises the private-data question when it repeats something read,
+  and not otherwise.** `desktop_type` puts a second question to you when the text it is
+  about to type repeats something private the agent has read. With nothing private
+  involved it still came up on most typing, for three reasons, each changed:
+  - The agent's stated reason was compared as well as the text, and the reason nearly
+    always names the program. Only the text is compared now; the reason is shown on the
+    card and typed nowhere.
+  - Every word of a screen tool's answer counted as private, Tenant's own fixed sentences
+    included, so typing "document" or "information" raised the question. What counts now
+    is what was read off the screen: the title of a window an answer names, whatever
+    the title says. A program's name does not count, unless it is all the window's title
+    is.
+  - The question was put before the screen tools refused a call they refuse outright,
+    such as typing into a terminal. That call is now refused first, with no question,
+    in the terminal app, the dashboard, Discord and scheduled runs alike. It holds for
+    the first call of a response; a call that follows another in the same response is
+    asked about as before, since the earlier one can change what it meets.
+
+  Text read by other tools (files, mail, secrets) is checked as before. (TEN-653)
+
 - **Fleet: a machine's reason for refusing is no longer cut in the middle of a word.**
   What a machine says over the link is bounded before the master repeats it. The bound was
   200 bytes with nothing to show a cut, and a machine's reason for not taking an update

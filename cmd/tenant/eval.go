@@ -541,6 +541,12 @@ func (g *browserGate) Dispatch(ctx context.Context, call model.ToolCall) (string
 	return g.base.Dispatch(ctx, call)
 }
 
+// Refuses passes the question on with the call (agent.ToolRefuser). Asking
+// takes no browser lock: nothing runs.
+func (g *browserGate) Refuses(ctx context.Context, call model.ToolCall) (string, bool) {
+	return agent.Refusal(ctx, g.base, call)
+}
+
 // release drops the browser lock if this task acquired it. Called from the
 // task's cleanup, after the agent's Turn has fully returned (no in-flight
 // dispatch can race it).

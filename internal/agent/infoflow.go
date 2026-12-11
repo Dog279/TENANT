@@ -196,6 +196,34 @@ func outboundArgumentForms(args json.RawMessage) []string {
 	return forms.out
 }
 
+// outboundPart is the part of a call's arguments that leaves: all of them,
+// or, for a tool that names the ones that do (ToolSpec.OutboundArgs), those
+// alone. A key counts in any case, as the tool's own decoder takes it:
+// "Text" is not a way round a check on "text". Arguments that are not an
+// object are compared whole.
+func outboundPart(args json.RawMessage, only []string) json.RawMessage {
+	if len(only) == 0 {
+		return args
+	}
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(args, &obj) != nil {
+		return args
+	}
+	kept := map[string]json.RawMessage{}
+	for key, value := range obj {
+		for _, name := range only {
+			if strings.EqualFold(key, name) {
+				kept[key] = value
+			}
+		}
+	}
+	out, err := json.Marshal(kept)
+	if err != nil {
+		return args
+	}
+	return out
+}
+
 func walkJSONStrings(v any, add func(string)) {
 	switch x := v.(type) {
 	case string:

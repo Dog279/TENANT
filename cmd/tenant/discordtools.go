@@ -74,6 +74,11 @@ func (d *restrictedDispatcher) Dispatch(ctx context.Context, call model.ToolCall
 	return d.inner.Dispatch(ctx, call)
 }
 
+// Refuses passes the question on with the call (agent.ToolRefuser).
+func (d *restrictedDispatcher) Refuses(ctx context.Context, call model.ToolCall) (string, bool) {
+	return agent.Refusal(ctx, d.inner, call)
+}
+
 // discordRoutingDispatcher routes discord_* tools to the approver-wired Discord
 // dispatcher (so a gated discord_send prompts via the button approver, not the
 // shared TUI broker) and everything else to the (now full) restricted surface.
@@ -87,4 +92,12 @@ func (d *discordRoutingDispatcher) Dispatch(ctx context.Context, call model.Tool
 		return d.discord.Dispatch(ctx, call)
 	}
 	return d.rest.Dispatch(ctx, call)
+}
+
+// Refuses asks the side that would run the call (agent.ToolRefuser).
+func (d *discordRoutingDispatcher) Refuses(ctx context.Context, call model.ToolCall) (string, bool) {
+	if strings.HasPrefix(call.Name, "discord_") {
+		return agent.Refusal(ctx, d.discord, call)
+	}
+	return agent.Refusal(ctx, d.rest, call)
 }
