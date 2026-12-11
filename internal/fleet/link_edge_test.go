@@ -737,6 +737,74 @@ func TestLinkStoreFileGoneForAMoment(t *testing.T) {
 	}
 }
 
+// A result that arrives while fleet.json cannot be read is not read, like
+// everything a machine sends then; but the call that waits for it is told so
+// at once, and the machine still has the result to give by the call's id.
+// Dropped without a word, it left its caller to wait out its deadline,
+// fifteen minutes for a tool call, for a result that had come (TEN-664).
+func TestLinkResultWhileTheStoreIsUnreadable(t *testing.T) {
+	r := newRig(t)
+	// The master pushes its address list to a new link, and the answer to
+	// that is a result like any other. It is waited for here, so that the
+	// only result on its way below is the tool's: with a list that is not the
+	// machine's own, the push is one that can be seen arriving.
+	pushed := []string{r.addr, "127.0.0.1:9"}
+	if err := r.store.SetAddresses(pushed); err != nil {
+		t.Fatal(err)
+	}
+	k := r.up(t, "box")
+	id := k.mach.ID
+	l := r.link(t, id)
+	for deadline := time.Now().Add(waitLong); ; time.Sleep(time.Millisecond) {
+		c, err := LoadChild(ChildPath(k.dir))
+		if err == nil && slices.Equal(c.MasterAddresses, pushed) && l.credit.Load() == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the master's address list never arrived: %+v, %v; the master waits for %d answers", c, err, l.credit.Load())
+		}
+	}
+	good := must(os.ReadFile(StorePath(r.dir)))(t)
+	done := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, err := r.mgr.Call(ctx, id, Call{Tool: "hold"})
+		done <- err
+	}()
+	held := k.started()
+	writeRaw(t, StorePath(r.dir), []byte("{"))
+	k.tools.release() // the tool finishes, and its result is sent
+	err := soon(t, done, "the call whose result came while fleet.json could not be read")
+	var failed *CallError
+	if !errors.Is(err, ErrAnswerUnread) || !errors.Is(err, ErrOutcomeUnknown) || !errors.As(err, &failed) || failed.CallID != held.ID {
+		t.Errorf("the call = %v, want ErrAnswerUnread for call %s", err, held.ID)
+	}
+	if n := l.credit.Load(); n != 0 {
+		t.Errorf("the master still waits for %d answers", n)
+	}
+	// A frame it is not waiting for is dropped then, as ever.
+	g := &guard{l: l, tokens: requestBurst, refilled: time.Now()}
+	if pass, err := g.admit([]byte(`{"jsonrpc":"2.0","id":99,"result":{}}`)); pass != nil || err != nil || g.strikes != 0 {
+		t.Errorf("a result nobody waits for, while fleet.json cannot be read: %s, %v, %d strikes", pass, err, g.strikes)
+	}
+
+	writeRaw(t, StorePath(r.dir), good)
+	awaitResult(t, r, id, held.ID, "held")
+	if r.link(t, id) != l {
+		t.Error("the link did not survive")
+	}
+	// The code of that answer is the master's alone. A machine that answers
+	// with it, to have the master say of itself that it could not read its
+	// fleet.json, is not heard: its frame is dropped, and counted.
+	l.credit.Add(1) // a request it could be the answer to
+	defer l.credit.Add(-1)
+	forged := []byte(`{"jsonrpc":"2.0","id":7,"error":{"code":-32099,"message":"the answer came while fleet.json could not be read"}}`)
+	if pass, err := g.admit(forged); pass != nil || err != nil || g.strikes != 1 || l.credit.Load() != 1 {
+		t.Errorf("a machine's own answer with the code: %s, %v, %d strikes, credit %d", pass, err, g.strikes, l.credit.Load())
+	}
+}
+
 // The master pushes its address list to a machine one push at a time. A
 // machine takes every request on a goroutine of its own, so two pushes on
 // their way at once could be saved in either order, and the older list be the

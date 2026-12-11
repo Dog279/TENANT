@@ -5,6 +5,14 @@ Releases page.
 
 ## Unreleased
 
+- **Fleet: a tool's result that arrives while `fleet.json` cannot be read no longer hangs
+  its call.** While the master cannot read `fleet.json` it reads nothing a machine sends. A
+  result that came at such a moment was dropped without a word, and the call that waited
+  for it waited out its whole deadline, fifteen minutes for a tool call. The result is
+  still not read, but the call now ends at once with OUTCOME UNKNOWN and says why, and the
+  machine still has the result to give: `fleet_process` with `action: result` and the
+  call's id, once `fleet.json` reads again. (TEN-664)
+
 - **Fleet: a machine removed at the moment it dials is told "removed", not "revoked".** The
   master looked a dialing machine up twice, once for who it is and once for whether it may
   have a link. `tenant fleet remove` landing between the two was answered "revoked": the

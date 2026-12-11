@@ -116,11 +116,12 @@ func FuzzMasterTakesAChildsFrame(f *testing.F) {
 		}
 		var msg mcp.Message
 		parsed := json.Unmarshal(frame, &msg) == nil
-		if !pass {
+		if pass == nil {
 			if g.strikes != 1 {
 				t.Fatalf("a dropped frame counted %d strikes", g.strikes)
 			}
-			if parsed && (msg.IsResponse() || msg.Method == mcp.MethodCancelled || msg.IsRequest()) {
+			forged := parsed && msg.IsResponse() && msg.Error != nil && msg.Error.Code == codeUnread // the guard's own code, from a machine
+			if parsed && !forged && (msg.IsResponse() || msg.Method == mcp.MethodCancelled || msg.IsRequest()) {
 				t.Fatalf("a frame the link has was dropped: %q", frame)
 			}
 			return
@@ -131,6 +132,9 @@ func FuzzMasterTakesAChildsFrame(f *testing.F) {
 		case msg.IsResponse():
 			if l.credit.Load() != 0 || g.strikes != 0 {
 				t.Fatalf("a result was let through and not paid for")
+			}
+			if msg.Error != nil && msg.Error.Code == codeUnread {
+				t.Fatalf("a machine's answer with the guard's own code was let through: %q", frame)
 			}
 		case msg.IsNotification():
 			if msg.Method != mcp.MethodCancelled || g.strikes != 0 {

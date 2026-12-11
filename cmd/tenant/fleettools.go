@@ -1002,6 +1002,11 @@ func (t *fleetTarget) problem(callID string, err error) (text, theirs string) {
 	later := fmt.Sprintf(`fleet_process {"host":"%s","action":"result","id":"%s"}`, name, callID)
 	asked := callID == "" // a question (the tool list, an earlier result), not a tool call: it changed nothing
 	switch {
+	case errors.Is(err, fleet.ErrAnswerUnread) && asked:
+		return fmt.Sprintf("fleet: %s answered at a moment when this master could not read its fleet.json, and the answer was not read. Nothing was changed by asking; ask again.", name), ""
+	case errors.Is(err, fleet.ErrAnswerUnread):
+		return fmt.Sprintf("fleet: OUTCOME UNKNOWN. %s answered call %s at a moment when this master could not read its fleet.json, and the answer was not read. "+
+			"The call was made, and was not sent again: do not repeat it blindly. Ask what became of it with %s.", name, callID, later), ""
 	case asked && (errors.Is(err, fleet.ErrOutcomeUnknown) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)):
 		return fmt.Sprintf("fleet: %s did not answer: the link dropped or the time ran out first. Nothing was changed by asking; ask again when fleet_list shows it online.", name), ""
 	case errors.As(err, &off):

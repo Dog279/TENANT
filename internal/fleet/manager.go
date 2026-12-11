@@ -439,8 +439,9 @@ func (m *Manager) Tools(ctx context.Context, id string) ([]model.ToolSpec, error
 // calls in flight (ErrBusy), or unreadable in fleet.json. A context without
 // a deadline gets one of fifteen minutes; when the context ends the machine is
 // told to stop. A link that drops mid-call ends it with ErrOutcomeUnknown,
-// and nothing is sent again. A call for a machine that is applying an update
-// is kept back, unsent, until the machine says how the update went
+// and nothing is sent again; so does a result that comes while fleet.json
+// cannot be read (ErrAnswerUnread). A call for a machine that is applying an
+// update is kept back, unsent, until the machine says how the update went
 // (awaitUpdate).
 func (m *Manager) Call(ctx context.Context, id string, c Call) (Result, error) {
 	if err := m.awaitUpdate(ctx, id); err != nil {
@@ -905,7 +906,8 @@ type call struct {
 // request sends the child a request and waits for the answer. ctx gets a
 // deadline of d unless it has one. What it returns for a failure:
 // the context's error; ErrBusy or ErrIncompatible when the child said so;
-// ErrOutcomeUnknown when the link ended first; otherwise the reason the
+// ErrOutcomeUnknown when the link ended first; ErrAnswerUnread when the
+// answer came while fleet.json could not be read; otherwise the reason the
 // request did not go out or its answer could not be read.
 func (l *link) request(ctx context.Context, d time.Duration, method string, params, out any) error {
 	ctx, cancel := withDeadline(ctx, d)
@@ -937,6 +939,8 @@ func (l *link) request(ctx context.Context, d time.Duration, method string, para
 			return fmt.Errorf("%w: %s", shadow.ErrConflict, text)
 		case codeNoCopy:
 			return fmt.Errorf("%w: %s", shadow.ErrNoCopy, text)
+		case codeUnread: // the guard's word, not the machine's
+			return ErrAnswerUnread
 		}
 		return errors.New("fleet: " + text)
 	case ctx.Err() != nil && errors.Is(err, ctx.Err()):
@@ -1152,7 +1156,8 @@ var errStrikes = errors.New("fleet: the machine kept sending what the link does 
 //
 //   - the machine's state is checked for every frame. A machine that is no
 //     longer confirmed loses the link; while fleet.json cannot be read,
-//     every frame is dropped.
+//     every frame is dropped, and a request of the master's whose result
+//     was dropped so is answered that it was (unread).
 //   - a result is let through only against a request the master sent.
 //   - a request or a cancellation is paid for from a bucket (requestBurst,
 //     requestsPerSec), which bounds the goroutines one child can cause.
@@ -1181,8 +1186,8 @@ func (g *guard) Recv(ctx context.Context) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		if pass {
-			return raw, nil
+		if pass != nil {
+			return pass, nil
 		}
 	}
 }
@@ -1195,12 +1200,17 @@ func (g *guard) Close() error {
 	return err
 }
 
-func (g *guard) admit(raw []byte) (pass bool, err error) {
+// admit decides what the session is handed for a frame the machine sent:
+// the frame, or nil for one that is dropped, or, for a result that came while
+// fleet.json could not be read, the answer its caller gets in its place
+// (unread).
+func (g *guard) admit(raw []byte) (pass []byte, err error) {
 	l := g.l
 	switch err := l.m.store.Check(l.id); {
 	case err == nil:
 	case errors.Is(err, ErrUnreadable):
-		return false, nil // the fleet refuses everything until fleet.json can be read
+		// The fleet refuses everything until fleet.json can be read.
+		return g.unread(raw), nil
 	case errors.Is(err, ErrRevoked) || errors.Is(err, ErrUnknown):
 		// Told, and given its second to hang up, on another goroutine. Until
 		// the link ends, what the machine sends is read here and dropped: no
@@ -1211,35 +1221,68 @@ func (g *guard) admit(raw []byte) (pass bool, err error) {
 		if !l.told.Load() {
 			l.tell(err)
 		}
-		return false, nil
+		return nil, nil
 	default:
 		l.end(err)
-		return false, err
+		return nil, err
 	}
 	// Decoded exactly as the session will decode it, so the two cannot
 	// disagree about what a frame is.
 	var msg mcp.Message
 	if json.Unmarshal(raw, &msg) != nil {
-		return false, g.strike("bytes that are not a JSON-RPC message")
+		return nil, g.strike("bytes that are not a JSON-RPC message")
 	}
 	switch {
 	case msg.IsResponse():
+		if msg.Error != nil && msg.Error.Code == codeUnread {
+			// The guard's own word (unread), in a machine's mouth: it would have
+			// the master say of itself that it could not read its fleet.json.
+			return nil, g.strike("an answer with a code that is the master's own")
+		}
 		if l.credit.Add(-1) < 0 {
 			l.credit.Add(1)
-			return false, g.strike("a result for a request that was not made")
+			return nil, g.strike("a result for a request that was not made")
 		}
-		return true, nil
+		return raw, nil
 	case msg.IsRequest(), msg.Method == mcp.MethodCancelled:
 		if !g.take() {
-			return false, g.strike("more requests than the link allows")
+			return nil, g.strike("more requests than the link allows")
 		}
 		if msg.IsRequest() && msg.Method != methodConfirm && msg.Method != methodPing {
 			// Let through to be refused by name, and counted.
-			return true, g.strike("a request for " + clip(msg.Method))
+			return raw, g.strike("a request for " + clip(msg.Method))
 		}
-		return true, nil
+		return raw, nil
 	}
-	return false, g.strike("a notification the link does not have")
+	return nil, g.strike("a notification the link does not have")
+}
+
+// unread is what the session is handed for a frame that came while
+// fleet.json could not be read. The frame is dropped, as every frame is then.
+// For the result of a request the master made, an answer made here takes its
+// place: that the result was not read. The machine's own answer reaches
+// nobody, and the request is answered. Dropped with nothing in its place, it
+// left its caller waiting out its deadline, fifteen minutes for a tool call,
+// for a result that had come and gone (TEN-664); the caller of a tool call
+// now asks the machine for the result by the call's id (ErrAnswerUnread).
+func (g *guard) unread(raw []byte) []byte {
+	if g.l.credit.Load() <= 0 {
+		return nil // no request is waiting: the frame is not so much as parsed
+	}
+	var msg mcp.Message
+	if json.Unmarshal(raw, &msg) != nil || !msg.IsResponse() {
+		return nil
+	}
+	if g.l.credit.Add(-1) < 0 {
+		g.l.credit.Add(1)
+		return nil
+	}
+	out, err := encode(mcp.Message{Jsonrpc: "2.0", ID: msg.ID,
+		Error: mcp.NewError(codeUnread, "the answer came while fleet.json could not be read")})
+	if err != nil {
+		return nil // an id is a number or a string: it cannot fail
+	}
+	return out
 }
 
 // take pays for one request from the bucket.
