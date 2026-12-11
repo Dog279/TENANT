@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -510,7 +511,8 @@ func (l *AuditLog) rotate() error {
 		return fmt.Errorf("fleet: audit log: %w", err)
 	}
 	l.f = nil
-	if err := os.Rename(cur, old); err != nil {
+	// A check of the log (VerifyAudit) may have the file open at this instant.
+	if err := steady(func() error { return os.Rename(cur, old) }); err != nil {
 		return fmt.Errorf("fleet: audit log: %w", err)
 	}
 	seq, prev := l.seq, l.prev
@@ -572,25 +574,77 @@ func (c *auditCheck) line(where string, line []byte, hash string) error {
 // record on.
 //
 // It only reads, so it may run beside the child that is writing: a record
-// being written at that moment can show as a torn last line.
+// being written at that moment can show as a torn last line. The child may
+// also close audit.jsonl and start the next one at that moment (rotate): the
+// full file gets a closed file's name, and a new one is made under its own.
+// Opened by its name after such a moment, audit.jsonl is the new file, and
+// the records of the one just closed were never read: a chain with a hole in
+// it, in a log nobody touched (TEN-664). So the closed files are listed again
+// once audit.jsonl is open. If none has been added, the open file is the one
+// that follows the files read. If one has, it is read first, and audit.jsonl
+// is opened again.
+// ponytail: no limit on the times it starts over; each takes a file the child
+// filled and closed meanwhile, megabytes of records, and one pass is a
+// listing.
 func VerifyAudit(dir string) (AuditSummary, error) {
-	var c auditCheck
-	for _, path := range auditFiles(AuditDir(dir), true) {
-		f, err := os.Open(path)
-		if err != nil {
-			return c.sum, fmt.Errorf("fleet: audit log: %w", err)
-		}
+	dir = AuditDir(dir)
+	var (
+		c    auditCheck
+		last string // the last closed file read; names sort as they count
+	)
+	read := func(f *os.File) error {
 		c.sum.Files++
 		n := 0
-		_, err = auditLines(f, func(line []byte, hash string) error {
+		_, err := auditLines(f, func(line []byte, hash string) error {
 			n++
-			return c.line(fmt.Sprintf("%s line %d", filepath.Base(path), n), line, hash)
+			return c.line(fmt.Sprintf("%s line %d", filepath.Base(f.Name()), n), line, hash)
 		})
-		_ = f.Close()
-		if err != nil {
-			return c.sum, err
-		}
+		return err
 	}
-	c.sum.LastHash = c.prev
-	return c.sum, nil
+	unread := func() (out []string) {
+		for _, path := range auditFiles(dir, false) {
+			if path > last {
+				out = append(out, path)
+			}
+		}
+		return out
+	}
+	// The child may be renaming the file at the instant it is opened.
+	open := func(path string) (f *os.File, err error) {
+		err = steady(func() error { f, err = os.Open(path); return err })
+		return f, err
+	}
+	for {
+		for _, path := range unread() {
+			f, err := open(path)
+			if err != nil {
+				return c.sum, fmt.Errorf("fleet: audit log: %w", err)
+			}
+			err = read(f)
+			_ = f.Close()
+			if err != nil {
+				return c.sum, err
+			}
+			last = path
+		}
+		cur, err := open(filepath.Join(dir, auditFileName))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return c.sum, fmt.Errorf("fleet: audit log: %w", err)
+		}
+		if len(unread()) != 0 {
+			if cur != nil {
+				_ = cur.Close()
+			}
+			continue
+		}
+		if cur != nil { // none: an empty log, or one whose child stopped between two files
+			err = read(cur)
+			_ = cur.Close()
+			if err != nil {
+				return c.sum, err
+			}
+		}
+		c.sum.LastHash = c.prev
+		return c.sum, nil
+	}
 }

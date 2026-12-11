@@ -5,6 +5,13 @@ Releases page.
 
 ## Unreleased
 
+- **Fleet: `tenant child audit` no longer reports tampering when the log starts a new file
+  under it.** A machine's audit log is closed and started anew when a file is full (8 MiB).
+  A check that was reading at that moment could read the new file in place of the one just
+  closed, and reported "the log was changed here", or "no such file", on a log nobody had
+  touched. It now notices that a file was closed while it read, and reads that one first.
+  (TEN-664)
+
 - **Fleet: enrollment switched off mid-request enrolls nothing.** The master checked
   whether enrollment is on when a request arrived, and spent the code a moment later.
   Switched off in between, the code was spent and a pending machine written all the same.
