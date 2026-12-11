@@ -705,6 +705,33 @@ func TestEnrollSwitchedOff(t *testing.T) {
 	}
 }
 
+// Whether enrollment is on is read with the code, under fleet.json's lock,
+// in the step that spends it. The handler looks before it checks the proof;
+// switched off between that look and the spending, the code was spent and a
+// pending machine written all the same (TEN-664). The code stays good.
+func TestEnrollSwitchedOffIsReadWithTheCode(t *testing.T) {
+	m := newMaster(t)
+	code := must(m.store.CreateEnrollment(m.id.Fingerprint, "box", 0, ""))(t)
+	child := newIdentity(t)
+	if err := m.store.SetEnrollOpen(false); err != nil {
+		t.Fatal(err)
+	}
+	_, err := m.store.enroll(keyHashOf(t, code), child.Fingerprint, linuxBox)
+	var why *Refusal
+	if !errors.As(err, &why) || why.Reason != RefusedOff {
+		t.Errorf("a code spent with enrollment switched off: %v, want the refusal %q", err, RefusedOff)
+	}
+	if list := must(m.store.Machines())(t); len(list) != 0 {
+		t.Errorf("enrolled with enrollment switched off: %+v", list)
+	}
+	if err := m.store.SetEnrollOpen(true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.store.enroll(keyHashOf(t, code), child.Fingerprint, linuxBox); err != nil {
+		t.Errorf("the same code with enrollment back on: %v", err)
+	}
+}
+
 // Served on a port of its own, the enroll endpoint refuses by itself when
 // it is switched off or the fleet cannot be read.
 func TestEnrollOnItsOwnPort(t *testing.T) {

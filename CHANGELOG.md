@@ -5,6 +5,13 @@ Releases page.
 
 ## Unreleased
 
+- **Fleet: enrollment switched off mid-request enrolls nothing.** The master checked
+  whether enrollment is on when a request arrived, and spent the code a moment later.
+  Switched off in between, the code was spent and a pending machine written all the same.
+  Whether enrollment is on is now read in the same step that spends the code, and the code
+  stays good for when enrollment is back on. The switch is the `enroll_off` key of
+  `fleet.json`; no command sets it. (TEN-664)
+
 - **Fleet: stopping a master waits for every request it is still serving.** A master that
   stops gives up its hold on the fleet, and could do so while a request on the fleet port
   was still writing `fleet.json`: a machine spending its enrollment code, or a removed

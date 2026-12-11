@@ -337,7 +337,9 @@ func (r *Refusal) Error() string { return "fleet: enrollment refused: " + string
 // enroll spends a code: in one step under the file's lock the code is marked
 // spent and the certificate is pinned to a new pending machine. Two attempts
 // with one code cannot both get through, and a spent code enrolls nothing
-// again. A refusal is returned as a *Refusal.
+// again. Whether enrollment is on is read in that step too: the handler's
+// own look is made before the proof is checked, and enrollment switched off
+// since then spends nothing (TEN-664). A refusal is returned as a *Refusal.
 //
 // hash is the hash of the key the machine proved it holds (enrollHandler):
 // the code is known by it.
@@ -347,6 +349,8 @@ func (s *Store) enroll(hash, fingerprint string, rep Reported) (Machine, error) 
 		now := s.now()
 		e := d.enrollment(hash)
 		switch {
+		case d.EnrollOff:
+			return &Refusal{Reason: RefusedOff}
 		case e == nil:
 			return &Refusal{Reason: RefusedUnknownCode}
 		case e.UsedBy != "":
@@ -613,6 +617,10 @@ func (h *enrollHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var why *Refusal
 		if !errors.As(err, &why) {
 			refuse(http.StatusServiceUnavailable, RefusedUnavailable, "enrollment is not available")
+			return
+		}
+		if why.Reason == RefusedOff { // switched off since the look above
+			refuse(http.StatusServiceUnavailable, RefusedOff, "enrollment is switched off on the master")
 			return
 		}
 		// One answer for every code that does not enroll: the reason is the
