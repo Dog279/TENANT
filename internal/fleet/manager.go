@@ -1047,15 +1047,16 @@ func (l *link) refuse(err error) {
 	l.why.CompareAndSwap(nil, &err)
 	// A removed machine is not told "revoked", which would stop it: it dials
 	// again at once and is told "removed" then (serveLink).
-	if mach, merr := l.m.store.Machine(l.id); merr == nil && mach.Wipe {
+	mach, merr := l.m.store.Machine(l.id)
+	gone, wipe := errors.Is(err, ErrRevoked) || errors.Is(err, ErrUnknown), merr == nil && mach.Wipe
+	// The one step on told, taken only for a machine that is owed the notice.
+	// refuseStep decides what this call does (refuse_core.go).
+	won := owesNotice(gone, wipe) && l.told.CompareAndSwap(false, true)
+	switch refuseStep(gone, wipe, won) {
+	case refuseEnd:
 		l.end(err)
 		return
-	}
-	if !errors.Is(err, ErrRevoked) && !errors.Is(err, ErrUnknown) {
-		l.end(err)
-		return
-	}
-	if !l.told.CompareAndSwap(false, true) {
+	case refuseLeave:
 		return // being told: that call ends the link within its second
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -1227,25 +1228,33 @@ func (g *guard) Close() error {
 // (unread).
 func (g *guard) admit(raw []byte) (pass []byte, err error) {
 	l := g.l
-	switch err := l.m.store.Check(l.id); {
-	case err == nil:
-	case errors.Is(err, ErrUnreadable):
-		// The fleet refuses everything until fleet.json can be read.
-		return g.unread(raw), nil
-	case errors.Is(err, ErrRevoked) || errors.Is(err, ErrUnknown):
+	cerr := l.m.store.Check(l.id)
+	unreadable := errors.Is(cerr, ErrUnreadable)
+	gone := errors.Is(cerr, ErrRevoked) || errors.Is(cerr, ErrUnknown)
+	// frameStep decides (refuse_core.go): only a confirmed machine's frame
+	// goes on to the checks below.
+	switch frameStep(cerr == nil, unreadable, gone, l.told.Load()) {
+	case frameRead:
+	case frameTell:
 		// Told, and given its second to hang up, on another goroutine. Until
 		// the link ends, what the machine sends is read here and dropped: no
 		// frame of a machine that is no longer confirmed reaches the session,
 		// and the connection is not closed on the machine while it sends,
 		// which is how the notice was lost (TEN-663). A removed machine is
 		// not told, and its link ends at once (refuse).
-		if !l.told.Load() {
-			l.tell(err)
+		l.tell(cerr)
+		return nil, nil
+	case frameEnd:
+		l.end(cerr)
+		return nil, cerr
+	default:
+		// Dropped: a machine that is being told is read and not heard, and
+		// the fleet refuses everything until fleet.json can be read. A request
+		// of the master's whose result is dropped for that is answered here.
+		if unreadable {
+			return g.unread(raw), nil
 		}
 		return nil, nil
-	default:
-		l.end(err)
-		return nil, err
 	}
 	// Decoded exactly as the session will decode it, so the two cannot
 	// disagree about what a frame is.

@@ -486,6 +486,10 @@ This is the whole list. Nothing else in Tenant is machine-checked.
 | `leaveToMaster` in `internal/fleet/gate_core.go` | A fleet machine leaves an action to its master exactly when the machine is serving (not paused, its `child.json` readable) and its ceiling is `full`, or is `no-exec` and the action runs no command. Under `read-only`, and under a ceiling that is none of the three words, it leaves nothing. |
 | `gateAnswer`, same file | The machine's answer to a tool is yes only when the action was left to the master and the master said yes. So no answer of the master's lifts the machine's ceiling. |
 
+| `frameStep` in `internal/fleet/refuse_core.go` | The master passes a frame of a fleet machine on to its other checks only when `fleet.json` said, for that frame, that the machine is confirmed. A revoked or unknown machine's frame is dropped, and the goroutine that reads the link does not end it. A paused or pending machine's link is ended at once. |
+| `owesNotice`, same file | The "revoked" notice is for a machine that is revoked or unknown and that the operator did not remove, and for no other. |
+| `refuseStep`, same file | A call that refuses a machine its link tells it only when the notice is owed and the call is the one that took the link's `told` flag. A call that did not take it leaves the link alone. Taken one after another in any order, at most one such call tells. |
+
 | `ruleFor` in `internal/plugins/desktop/terminal_core.go` | The screen tools refuse keys and text to a program classed as a terminal, and of the pointer's actions pass only a plain left click and the wheel, off the menu bar. To any other program this rule refuses nothing. |
 
 The first three decide the one case where a sandboxed command is uid 0 inside
@@ -493,8 +497,13 @@ its container: on rootless Docker, where uid 0 inside is the account Tenant
 runs as. The next two are a fleet machine's ceiling, the limit it sets on
 itself in its own `child.json`: what the ceiling rules out is refused on the
 machine and never put to the master. No other code can make the evidence
-those five return. The last is what computer use may do to a terminal, a
-code editor or the Run dialog, where what is typed runs as a command.
+those five return. The three after them are what the master does with a
+link when `fleet.json` no longer says its machine is confirmed. Each is
+proven as one decision on the values it is given: that the `told` flag
+changes in one step, and the order in which a link's goroutines send, wait
+and close, are not part of the proof. The last is what computer use may do
+to a terminal, a code editor or the Run dialog, where what is typed runs as
+a command.
 
 What a proof does not cover:
 
@@ -563,6 +572,10 @@ What a proof does not cover:
 
 ## Security Document Changelog
 
+- 2026-12-11 (TEN-664): added to What is machine-checked the three functions
+  that decide what the master does with a link whose machine is no longer
+  confirmed, and what their proof leaves out: the `told` flag's one step and
+  the order in which a link's goroutines act.
 - 2026-12-09 (TEN-637): added What is machine-checked: the three functions
   behind uid 0 on rootless Docker, the property proven of each, and what a
   proof does not cover. Added the two functions of a fleet machine's ceiling

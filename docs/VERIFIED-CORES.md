@@ -14,6 +14,7 @@ proof does not say.
 |---|---|---|---|
 | A command may be uid 0 in its container only where that is the account Tenant runs as (rootless Docker, decision D10 of `docs/plans/docker-sandbox-hardening.md`) | `internal/sandbox/container_idmap_core.go` | `internal/sandbox/container_idmap_claims.gobra` | `mappedRoot`, made only by `proveMappedRoot` |
 | A fleet machine refuses by itself what its own ceiling rules out, and asks its master about the rest and nothing else | `internal/fleet/gate_core.go` | `internal/fleet/gate_claims.gobra` | `forMaster`, made only by `leaveToMaster` |
+| The master reads a frame only of a machine `fleet.json` says is confirmed; of the calls that refuse a machine its link, the one that took the link's `told` flag tells it, and only a revoked or unknown machine that was not removed | `internal/fleet/refuse_core.go` | `internal/fleet/refuse_claims.gobra` | none: `frameStep` and `refuseStep` answer with a value; only `guard.admit` may call the first, only `link.refuse` the second and `owesNotice`. The proof is of each decision, not of the order in which a link's goroutines act |
 | The screen tools send a terminal no keys and no text, and of the pointer only a plain left click and the wheel | `internal/plugins/desktop/terminal_core.go` | `internal/plugins/desktop/terminal_claims.gobra` | none: `ruleFor` answers with a value, and only `Target.allows` may call it |
 
 The list the tests read is `cores` in `internal/archtest/cores.go`.

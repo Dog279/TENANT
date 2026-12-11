@@ -51,6 +51,14 @@ var cores = []core{
 		Callers:  map[string][]string{"leaveToMaster": {"Gate.Confirm"}, "gateAnswer": {"Gate.Confirm"}},
 	},
 	{
+		// The master reads a frame only of a machine fleet.json says is
+		// confirmed, and of the calls that refuse a machine its link one
+		// tells it, and only a machine that is owed the notice.
+		File:    "internal/fleet/refuse_core.go",
+		Claims:  "internal/fleet/refuse_claims.gobra",
+		Callers: map[string][]string{"frameStep": {"guard.admit"}, "owesNotice": {"link.refuse"}, "refuseStep": {"link.refuse"}},
+	},
+	{
 		// The screen tools send a terminal no keys and no text, and of the
 		// pointer only a plain left click and the wheel.
 		File:    "internal/plugins/desktop/terminal_core.go",
