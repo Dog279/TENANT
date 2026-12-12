@@ -894,23 +894,11 @@ func TestLinkConfirmWhileTheStoreIsUnreadable(t *testing.T) {
 	k := r.kid(t, "box", StateConfirmed)
 	path := StorePath(r.dir)
 	var good []byte
-	rewrite := func(b []byte) { // writeRaw, for the tool's goroutine, where t.Fatal may not be called
-		prev, err := os.Stat(path)
-		if err == nil {
-			err = os.WriteFile(path, b, 0o600)
-		}
-		if err == nil {
-			err = os.Chtimes(path, time.Time{}, prev.ModTime().Add(time.Second))
-		}
-		if err != nil {
-			t.Error(err)
-		}
-	}
 	answered := make(chan bool, 1)
 	k.tools.fns["ask"] = func(ctx context.Context, _ json.RawMessage) (string, bool, error) {
-		rewrite([]byte("{"))
+		writeRawAside(t, path, []byte("{"))
 		answered <- Confirm(ctx, "exec", "ls")
-		rewrite(good)
+		writeRawAside(t, path, good)
 		return "asked", false, nil
 	}
 	k.start()

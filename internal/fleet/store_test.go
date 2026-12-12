@@ -1002,6 +1002,21 @@ func writeRaw(t *testing.T, path string, b []byte) {
 	}
 }
 
+// writeRawAside is writeRaw for a goroutine that is not the test's own, where
+// t.Fatal may not be called: a failure is reported, and the test goes on.
+func writeRawAside(t *testing.T, path string, b []byte) {
+	prev, err := os.Stat(path)
+	if err == nil {
+		err = os.WriteFile(path, b, 0o600)
+	}
+	if err == nil {
+		err = os.Chtimes(path, time.Time{}, prev.ModTime().Add(time.Second))
+	}
+	if err != nil {
+		t.Error(err)
+	}
+}
+
 func TestParseStoreRejects(t *testing.T) {
 	fp := strings.Repeat("ab", 48)
 	machine := func(extra string) string {

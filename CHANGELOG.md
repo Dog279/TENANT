@@ -5,6 +5,18 @@ Releases page.
 
 ## Unreleased
 
+- **Fleet: an update whose last answer comes while the master cannot read `fleet.json`
+  still keeps calls back.** While a machine applies an update it restarts into the new
+  version, and the master holds calls to it until it says how that went. If the machine's
+  "applying" answer arrived in a moment when the master could not read `fleet.json`, the
+  answer was not read: no call was held back, and `tenant fleet update` said the link had
+  dropped with the last piece. The master now asks the machine again, with a piece that
+  carries no data, until it can read the answer, and holds calls as for any update. That
+  covers a moment of up to about a second: a machine that applies an update drops its link
+  a second after it says so, and a longer moment still ends as a dropped link. If the file
+  stays unreadable while the link is up (30 seconds at most), the message says so instead
+  of blaming the link. (TEN-664)
+
 - **Fleet: a machine's ask for a decision is answered no while the master cannot read
   `fleet.json`.** A gated action on a fleet machine asks the master to decide. If that ask
   arrived in a moment when the master could not read `fleet.json` (a hand edit, an editor

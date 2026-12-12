@@ -579,6 +579,9 @@ func (m *Manager) Update(ctx context.Context, id string, u Update) (UpdateAck, e
 	}
 	var ack UpdateAck
 	err = l.request(ctx, requestTime, methodUpdate, u, &ack)
+	if errors.Is(err, ErrAnswerUnread) && len(u.Data) > 0 {
+		ack, err = l.askUpdateAgain(ctx, u)
+	}
 	if err == nil && ack.Applying {
 		// From here the machine restarts into the new version, more than once.
 		m.mu.Lock()
@@ -1362,6 +1365,37 @@ func (g *guard) refuseConfirm(id *mcp.ID) {
 		defer cancel()
 		_ = g.Transport.Send(ctx, out) // not sent within that: the link is failing, and the call ends with it
 	})
+}
+
+// askUpdateAgain asks a machine again what it has of an update, after its
+// answer to a piece with data came while fleet.json could not be read and was
+// not read: the machine may be applying it, and the calls kept back while it
+// does are kept back only on an answer that says so (TEN-664). The question is
+// a piece with no data and none of the release's material: a machine answers
+// it with what it has of the archive, or that it is applying it. That is its
+// first answer again, unless the first was a refusal (the archive arrived
+// damaged, say): then the transfer goes on from what the machine has, and the
+// refusal comes again if the cause is still there. The opening piece, which
+// carries the material, is not asked again: the machine would verify again
+// with no material and refuse for that instead. It is asked every holdPoll
+// while the answers still come unread, for requestTime at most, and while the
+// link is up: a machine that applies an update drops its link about a second
+// after it says so, and a moment longer than that ends as a dropped link.
+func (l *link) askUpdateAgain(ctx context.Context, u Update) (UpdateAck, error) {
+	ctx, cancel := context.WithTimeout(ctx, requestTime)
+	defer cancel()
+	again := Update{Version: u.Version, SHA256: u.SHA256, Size: u.Size, Offset: u.Offset}
+	for {
+		select {
+		case <-ctx.Done():
+			return UpdateAck{}, ErrAnswerUnread
+		case <-time.After(holdPoll):
+		}
+		var ack UpdateAck
+		if err := l.request(ctx, requestTime, methodUpdate, again, &ack); !errors.Is(err, ErrAnswerUnread) {
+			return ack, err
+		}
+	}
 }
 
 // take pays for one request from the bucket.

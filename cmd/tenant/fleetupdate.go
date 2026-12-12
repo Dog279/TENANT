@@ -734,9 +734,9 @@ func (u *fleetUpdates) send(ctx context.Context, mgr *fleet.Manager, st fleet.Ma
 	case errors.Is(err, fleet.ErrOutcomeUnknown) && sent == size:
 		// The link went with the last piece's answer: the machine may well
 		// be applying it. Its next hello says.
-		u.say(s, fleetUpdApplying, fmt.Sprintf("sent %s%s; the link dropped with the last piece, so the machine may be applying it", fleetMB(size), resumed))
+		u.say(s, fleetUpdApplying, fmt.Sprintf("sent %s%s; %s with the last piece, so the machine may be applying it", fleetMB(size), resumed, lostAnswer(err)))
 	case errors.Is(err, fleet.ErrOffline), errors.Is(err, fleet.ErrOutcomeUnknown):
-		fail(fleetUpdFailed, updErrOffline, fmt.Sprintf("the machine went offline during the transfer, after %s of %s. Nothing changed there: a machine applies an update only once all of it has arrived and checked", fleetMB(sent), fleetMB(size)))
+		stoppedTransfer(fail, err, sent, size)
 		return
 	case err != nil:
 		line, code := err.Error(), updErrTransfer
@@ -986,6 +986,26 @@ func sendPieces(ctx context.Context, mgr *fleet.Manager, id, path string, u flee
 			return got, updateRefused(err)
 		}
 	}
+}
+
+// lostAnswer says how a piece's answer was lost: the link dropped, or, with
+// the link up, this Tenant could not read fleet.json for longer than it asks
+// the machine again (fleet.ErrAnswerUnread, TEN-664).
+func lostAnswer(err error) string {
+	if errors.Is(err, fleet.ErrAnswerUnread) {
+		return "this Tenant could not read fleet.json when the machine answered"
+	}
+	return "the link dropped"
+}
+
+// stoppedTransfer ends an update whose transfer stopped before its last
+// piece, with the machine gone or its answer lost.
+func stoppedTransfer(fail func(stage string, code int, line string), err error, sent, size int64) {
+	code, how := updErrOffline, "the machine went offline during the transfer"
+	if errors.Is(err, fleet.ErrAnswerUnread) {
+		code, how = updErrTransfer, "this Tenant could not read fleet.json when the machine answered"
+	}
+	fail(fleetUpdFailed, code, fmt.Sprintf("%s, after %s of %s. Nothing changed there: a machine applies an update only once all of it has arrived and checked", how, fleetMB(sent), fleetMB(size)))
 }
 
 // updateRefused is a failed fleet/update in the operator's words. What the
