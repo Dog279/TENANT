@@ -1081,8 +1081,37 @@ func TestEnrollDistrustsTheAnswer(t *testing.T) {
 		}
 		srv.Close()
 	}
-	if got := clip("  refused\x1b[2J\nnow \xff " + strings.Repeat("é", 300)); len(got) > 200 || !utf8.ValidString(got) || strings.ContainsAny(got, "\x1b\n") || !strings.HasPrefix(got, "refused") {
+	if got := clip("  refused\x1b[2J\nnow \xff " + strings.Repeat("é", 300)); len(got) > clipMost || !utf8.ValidString(got) || strings.ContainsAny(got, "\x1b\n") || !strings.HasPrefix(got, "refused") {
 		t.Errorf("clip = %q", got)
+	}
+}
+
+// A machine's words are bounded, and words that were cut say so: they end
+// in "…", and not in the middle of a word. A machine's reason for refusing an
+// update ends with the command that would make it take one, and cut at 200
+// bytes without a mark it ended "or on this machine `tenan" (TEN-657). What
+// Tenant itself says there fits whole.
+func TestClipMarksWhatItCut(t *testing.T) {
+	own := "fleet: update: the master sent no release checksums or signature with the update, and this machine takes only an update whose release it verified " +
+		"(update the master's Tenant, or on this machine `tenant child updates master`)"
+	if got := clip(own); got != own {
+		t.Errorf("Tenant's own refusal was changed: %q", got)
+	}
+	long := strings.Repeat("a machine may say a great deal about why it refused ", 20)
+	got := clip(long)
+	if len(got) > clipMost || !strings.HasSuffix(got, "…") {
+		t.Errorf("clip of %d bytes = %q", len(long), got)
+	}
+	words := strings.Fields(strings.TrimSuffix(got, "…"))
+	if last := words[len(words)-1]; !strings.Contains(" a machine may say great deal about why it refused ", " "+last+" ") {
+		t.Errorf("cut in the middle of a word: it ends %q", last)
+	}
+	// One word longer than everything is cut where it must be, and marked.
+	if got := clip(strings.Repeat("x", 3*clipMost)); len(got) > clipMost || !strings.HasSuffix(got, "x…") {
+		t.Errorf("clip of one long word ends %q (%d bytes)", got[len(got)-8:], len(got))
+	}
+	if got := clip(strings.Repeat("x", clipMost)); got != strings.Repeat("x", clipMost) {
+		t.Error("words that fit were cut")
 	}
 }
 

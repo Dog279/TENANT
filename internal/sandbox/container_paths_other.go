@@ -53,6 +53,27 @@ func containerMount(hostPath string, ro bool) (mount, error) {
 	return mount{host: resolved, ctr: containerDest(resolved, runtime.GOOS), ro: ro}, nil
 }
 
+// containerAlias is the mount of a granted folder at the name it was granted
+// under, when that name has a link in it: m's own source, the resolved path,
+// at a second place in the container. macOS keeps /tmp, /var and /etc as
+// links into /private, and every temp folder under /var/folders, so a folder
+// granted as /tmp/demo was in the container as /private/tmp/demo and nowhere
+// else: a command that named it the way it was granted did not find it, and
+// for a write no approval was offered (TEN-649). The source is still never a
+// link, which could be swapped; only the place in the container is the name.
+// ok is false for a name with no link in it.
+func containerAlias(named string, m mount) (alias mount, ok bool) {
+	abs, err := filepath.Abs(named)
+	if err != nil {
+		return mount{}, false
+	}
+	abs = filepath.Clean(abs)
+	if abs == m.host || strings.ContainsAny(abs, "\x00\n\r") {
+		return mount{}, false
+	}
+	return mount{host: m.host, ctr: containerDest(abs, runtime.GOOS), ro: m.ro}, true
+}
+
 // resolveExisting resolves symlinks on the deepest existing ancestor of p and
 // re-joins the remaining tail, so a not-yet-created leaf under a real parent
 // resolves to <real parent>/<leaf>.

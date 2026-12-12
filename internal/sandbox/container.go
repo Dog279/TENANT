@@ -510,6 +510,9 @@ func (b *containerBackend) confinement(spec containerSpec, out *cappedBuffer, el
 	for _, m := range spec.mounts {
 		mounts = append(mounts, describe(m))
 	}
+	for _, m := range spec.aliases {
+		mounts = append(mounts, describe(m))
+	}
 	for _, m := range spec.idFiles {
 		mounts = append(mounts, describe(m))
 	}
@@ -670,6 +673,12 @@ func (b *containerBackend) grantedRun(ctx context.Context, cmd Command, pol Poli
 	for _, m := range spec.mounts {
 		mounts = append(mounts, describe(m))
 	}
+	for _, m := range spec.aliases {
+		if scratch && m.host == spec.work.host {
+			continue // the scratch folder under the name it was made with: new every run, as its path is
+		}
+		mounts = append(mounts, "alias\x00"+describe(m))
+	}
 	if spec.user != "" || spec.root != nil {
 		// Who the command runs as is part of the run that was approved. The
 		// sandbox user adds nothing, so its digests are what they always were.
@@ -726,15 +735,22 @@ func (b *containerBackend) specFor(cmd Command, pol Policy) (containerSpec, erro
 	// grant: the work dir over anything, writable over read-only. That is what
 	// an approved re-run asks for when the refused folder was already granted
 	// read-only, and on a real engine that re-run never started before this.
-	taken := map[string]bool{work.ctr: true}
+	// held is the mount each place in the container has.
+	held := map[string]mount{work.ctr: work}
+	// A folder whose name has a link in it is mounted at that name too
+	// (containerAlias), once every folder has its own place: the widest grant
+	// first here as well, and never over a place another mount has.
+	type named struct{ as, at string } // the name a folder was given under, and its place in the container
+	given := []named{{pol.WorkDir, work.ctr}}
 	var writes []mount
 	for _, r := range dedupPathList(pol.WriteRoots) {
 		m, err := containerMount(r, false)
 		if err != nil {
 			return containerSpec{}, fmt.Errorf("write root %s: %w", r, err)
 		}
-		if !taken[m.ctr] {
-			taken[m.ctr] = true
+		given = append(given, named{r, m.ctr})
+		if _, taken := held[m.ctr]; !taken {
+			held[m.ctr] = m
 			writes = append(writes, m)
 		}
 	}
@@ -744,12 +760,27 @@ func (b *containerBackend) specFor(cmd Command, pol Policy) (containerSpec, erro
 		if err != nil {
 			return containerSpec{}, fmt.Errorf("read root %s: %w", r, err)
 		}
-		if !taken[m.ctr] {
-			taken[m.ctr] = true
+		given = append(given, named{r, m.ctr})
+		if _, taken := held[m.ctr]; !taken {
+			held[m.ctr] = m
 			mounts = append(mounts, m)
 		}
 	}
 	mounts = append(mounts, writes...)
+	var aliases []mount
+	for _, g := range given {
+		// The second name repeats the mount its folder has, which is the
+		// widest one it was granted: a folder given writable under one name
+		// and read-only under a linked one is one writable folder.
+		a, ok := containerAlias(g.as, held[g.at])
+		if !ok || !aliasAllowed(a) {
+			continue
+		}
+		if _, taken := held[a.ctr]; !taken {
+			held[a.ctr] = a
+			aliases = append(aliases, a)
+		}
+	}
 	if err := grantsClearDenyRoots(work, mounts, pol.DenyRoots); err != nil {
 		return containerSpec{}, err
 	}
@@ -774,6 +805,7 @@ func (b *containerBackend) specFor(cmd Command, pol Policy) (containerSpec, erro
 		run:        b.run,
 		work:       work,
 		mounts:     mounts,
+		aliases:    aliases,
 		network:    dockerNetwork(pol.Network),
 		envNames:   envNamesFor(pol.Env),
 		limits:     pol.Limits,

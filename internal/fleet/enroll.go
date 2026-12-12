@@ -738,8 +738,18 @@ func Enroll(ctx context.Context, code string, id Identity, self Reported) (Child
 	return child, ConfirmCode(ec.Fingerprint, id.Fingerprint), nil
 }
 
+// clipMost is the most of a server's or a machine's words clip keeps, in
+// bytes. Tenant's own longest sentence there, a machine's reason for not
+// taking an update with the command that would change that at its end, is
+// some 225; the fleet tools show the operator 512 characters of what the
+// link hands them.
+const clipMost = 400
+
 // clip makes a server's words safe to print in an error: one short line of
-// printable text.
+// printable text. Words that are cut end in "…", and not in the middle of a
+// word when a space is near: cut at 200 bytes without a mark, a machine's
+// refusal ended in half of the command it was telling the operator to run
+// (TEN-657).
 func clip(s string) string {
 	s = strings.Map(func(r rune) rune {
 		if !unicode.IsPrint(r) {
@@ -747,8 +757,13 @@ func clip(s string) string {
 		}
 		return r
 	}, strings.ToValidUTF8(s, "?"))
-	if s = strings.TrimSpace(s); len(s) > 200 {
-		s = strings.ToValidUTF8(s[:200], "")
+	if s = strings.TrimSpace(s); len(s) <= clipMost {
+		return s
 	}
-	return s
+	const mark = "…"
+	s = strings.ToValidUTF8(s[:clipMost-len(mark)], "")
+	if i := strings.LastIndexByte(s, ' '); i > 0 && i >= len(s)-40 {
+		s = s[:i]
+	}
+	return strings.TrimRight(s, " ") + mark
 }

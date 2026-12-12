@@ -4,7 +4,9 @@ package desktop
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"image"
 	"os"
 	"os/exec"
@@ -104,8 +106,46 @@ func TestTheScriptBuildsEveryStep(t *testing.T) {
 	}
 }
 
+// errScreenMoved is what a check answers when it saw the screen change under
+// it: what it asked about is no longer what it read.
+var errScreenMoved = errors.New("the screen changed under the check")
+
+// whileStill runs check with the program that has the keyboard, read just
+// before it and again just after. The tests that use it read the screen of
+// a Mac somebody may be using. When the two readings differ, or the check
+// says the screen moved (errScreenMoved), the screen changed under the check
+// and its answer says nothing either way: it is tried again, and after three
+// tries it is left unjudged, and says so. A wrong answer on a screen that
+// held still fails as it always did. What a step does on a given screen is
+// held, without a screen, by TestAStepGoesByWhatIsThereWhenItIsSent.
+func whileStill(t *testing.T, drv Driver, what string, check func(front Target) error) {
+	t.Helper()
+	for range 3 {
+		before, err := drv.Aim(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		failure := check(before)
+		after, err := drv.Aim(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if after.PID == before.PID && after.Win == before.Win && !errors.Is(failure, errScreenMoved) {
+			if failure != nil {
+				t.Errorf("%s: %v", what, failure)
+			}
+			return
+		}
+		t.Logf("%s: the screen changed while it was asked (%s had the keyboard before, %s after), so it is asked again", what, before.Name, after.Name)
+	}
+	t.Logf("%s: not judged, the screen changed every time it was asked", what)
+}
+
 // Steps go to the program they were aimed at or nowhere. Whatever has the
-// keyboard while this runs is the target; nothing is posted.
+// keyboard while this runs is the target; nothing is posted. Each step is
+// judged by the screen as it is when the step is tried (whileStill): the
+// program in front read once at the start is not what a later step meets
+// when somebody is working at this Mac, and two runs failed on that.
 func TestStepsGoToTheirTargetOrNowhere(t *testing.T) {
 	drv := Native()
 	front, err := drv.Aim(ctx, nil)
@@ -118,57 +158,211 @@ func TestStepsGoToTheirTargetOrNowhere(t *testing.T) {
 	if front.Where != OnKeyboard || front.Name == "" {
 		t.Errorf("the keyboard's target is %+v", front)
 	}
-	if err := macSend(ctx, &front, typed("ls\n"), false, false); err != nil {
-		t.Errorf("keys to the program that has the keyboard: %v", err)
-	}
-	other := front
-	other.PID = 1
-	err = macSend(ctx, &other, typed("ls\n"), false, false)
-	if !errors.Is(err, ErrMoved) || !errors.Is(err, errOffTarget) || !strings.Contains(err.Error(), front.Name) {
-		t.Errorf("keys aimed at another program: %v, want nothing sent and %s named", err, front.Name)
-	}
+	whileStill(t, drv, "keys to the program that has the keyboard", func(front Target) error {
+		return macSend(ctx, &front, typed("ls\n"), false, false)
+	})
+	whileStill(t, drv, "keys aimed at another program", func(front Target) error {
+		other := front
+		other.PID = 1
+		err := macSend(ctx, &other, typed("ls\n"), false, false)
+		if !errors.Is(err, ErrMoved) || !errors.Is(err, errOffTarget) || !strings.Contains(err.Error(), front.Name) {
+			return fmt.Errorf("%v, want nothing sent and %s named", err, front.Name)
+		}
+		return nil
+	})
 
 	// A position on the main display: whatever is there is the target.
 	st, err := drv.State(ctx)
 	if err != nil || len(st.Displays) == 0 {
 		t.Skip("this machine has no display")
 	}
-	mid := Point{st.Displays[0].Area.W / 2, st.Displays[0].Area.H / 2}
-	under, err := drv.Aim(ctx, &mid)
-	if err != nil {
-		t.Fatal(err)
+	at := func(p Point) Target {
+		t.Helper()
+		u, err := drv.Aim(ctx, &p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u
 	}
+	mid := Point{st.Displays[0].Area.W / 2, st.Displays[0].Area.H / 2}
+	top := st.Displays[0].Area.Y // of the display mid is on
 	// A press waits for its program to be in front, where Send can bring it
 	// there: the first press on a window behind only wakes the program up.
 	// The wheel never waits. A window of a program behind is looked for,
 	// so that both cases are tried when the screen has one.
-	behind := func(u Target) bool { return macNeedsFront(u) && u.PID != front.PID }
-	for i := 0; i < 6*len(st.Displays) && !behind(under); i++ {
+	behind := func(u, front Target) bool { return macNeedsFront(u) && u.PID != front.PID }
+	found := behind(at(mid), front)
+	for i := 0; i < 6*len(st.Displays) && !found; i++ {
 		a := st.Displays[i/6].Area
 		p := Point{a.X + a.W*float64(i%3*2+1)/6, a.Y + a.H*float64(i%6/3*2+1)/4}
-		if u, err := drv.Aim(ctx, &p); err == nil && behind(u) {
-			mid, under = p, u
+		if u, err := drv.Aim(ctx, &p); err == nil && behind(u, front) {
+			mid, top, found = p, a.Y, true
 		}
 	}
-	err = macSend(ctx, &under, click(mid.X, mid.Y, Left, 1, 0), false, false)
-	if behind(under) && (!errors.Is(err, errOffTarget) || !strings.Contains(err.Error(), front.Name)) {
-		t.Errorf("a click on %s while %s is in front: %v, want nothing sent and %s named", under, front.Name, err, front.Name)
-	} else if !behind(under) && err != nil {
-		t.Errorf("a click on what is at %v (%s): %v", mid, under, err)
+	// under reads what is at mid and runs send on it. held is false when
+	// something else is at mid afterwards: the screen moved.
+	under := func(send func(u Target) error) (u Target, held bool, err error) {
+		u = at(mid)
+		err = send(u)
+		now := at(mid)
+		return u, now.PID == u.PID && now.Where == u.Where, err
 	}
-	if err := macSend(ctx, &under, wheel(mid.X, mid.Y, 0, 3), false, false); err != nil {
-		t.Errorf("the wheel over what is at %v (%s): %v", mid, under, err)
+	var tried Target
+	var wasBehind bool
+	whileStill(t, drv, "a click on what is at the point", func(front Target) error {
+		u, held, err := under(func(u Target) error { return macSend(ctx, &u, click(mid.X, mid.Y, Left, 1, 0), false, false) })
+		if !held {
+			return errScreenMoved
+		}
+		tried, wasBehind = u, behind(u, front)
+		if wasBehind && (!errors.Is(err, errOffTarget) || !strings.Contains(err.Error(), front.Name)) {
+			return fmt.Errorf("on %s while %s is in front: %v, want nothing sent and %s named", u, front.Name, err, front.Name)
+		} else if !wasBehind && err != nil {
+			return fmt.Errorf("at %v (%s): %v", mid, u, err)
+		}
+		return nil
+	})
+	whileStill(t, drv, "the wheel over what is at the point", func(Target) error {
+		u, held, err := under(func(u Target) error { return macSend(ctx, &u, wheel(mid.X, mid.Y, 0, 3), false, false) })
+		if !held {
+			return errScreenMoved
+		}
+		if err != nil {
+			return fmt.Errorf("at %v (%s): %v", mid, u, err)
+		}
+		return nil
+	})
+	t.Logf("tried on %s; a program behind: %v", tried, wasBehind)
+	whileStill(t, drv, "a click aimed at a program that is not there", func(Target) error {
+		elsewhere := at(mid)
+		elsewhere.PID, elsewhere.Where = 1, OnWindow
+		if err := macSend(ctx, &elsewhere, click(mid.X, mid.Y, Left, 1, 0), false, false); !errors.Is(err, errOffTarget) {
+			return fmt.Errorf("%v, want nothing sent", err)
+		}
+		return nil
+	})
+	// A drag may not end in another program: the menu bar is never the
+	// window's. The menu bar is looked for at the top of the display the
+	// window is on. Another display's top is not at the main one's, and a
+	// full-screen window has no menu bar over it: there the top row is the
+	// window's own, and a drag to it stays inside the window.
+	whileStill(t, drv, "a drag from a window to the menu bar", func(Target) error {
+		bar := Point{mid.X, top + 2}
+		if at(mid).Where != OnWindow || at(bar).Where != OnMenuBar {
+			t.Logf("a drag from a window to the menu bar: not tried, there is no window at %v with the menu bar above it at %v", mid, bar)
+			return nil
+		}
+		_, held, err := under(func(u Target) error { return macSend(ctx, &u, drag(mid.X, mid.Y, bar.X, bar.Y, Left), false, false) })
+		if !held || at(bar).Where != OnMenuBar {
+			return errScreenMoved
+		}
+		if !errors.Is(err, errOffTarget) {
+			return fmt.Errorf("%v, want nothing sent", err)
+		}
+		return nil
+	})
+}
+
+// macScreen is a screen for darwin.js to answer about in place of this
+// Mac's: the program that has the keyboard, and what is at each point.
+type macScreen struct {
+	front Target
+	at    map[Point]Target
+}
+
+// pretend makes darwin.js see screen until the test ends or pretends
+// another. Only the two readings are replaced, which program has the
+// keyboard (front) and what is at a point (aim); the rest of the script runs
+// as it is, the decision whether a step is on its target included.
+func pretend(t *testing.T, screen macScreen) {
+	t.Helper()
+	type place struct {
+		X     float64 `json:"x"`
+		Y     float64 `json:"y"`
+		PID   int     `json:"pid"`
+		Name  string  `json:"name"`
+		ID    string  `json:"id"`
+		Where string  `json:"where"`
 	}
-	t.Logf("tried on %s; in front: %s; a program behind: %v", under, front.Name, behind(under))
-	elsewhere := under
-	elsewhere.PID, elsewhere.Where = 1, OnWindow
-	if err := macSend(ctx, &elsewhere, click(mid.X, mid.Y, Left, 1, 0), false, false); !errors.Is(err, errOffTarget) {
-		t.Errorf("a click aimed at a program that is not there: %v, want nothing sent", err)
+	places := []place{}
+	for p, u := range screen.at {
+		places = append(places, place{p.X, p.Y, u.PID, u.Name, u.ID, u.Where})
 	}
-	// A drag may not end in another program: the menu bar is never the window's.
-	if under.Where == OnWindow {
-		if err := macSend(ctx, &under, drag(mid.X, mid.Y, mid.X, 2, Left), false, false); !errors.Is(err, errOffTarget) {
-			t.Errorf("a drag from a window to the menu bar: %v, want nothing sent", err)
+	front, err := json.Marshal(place{PID: screen.front.PID, Name: screen.front.Name, ID: screen.front.ID, Where: OnKeyboard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	at, err := json.Marshal(places)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if realDarwinJS == "" {
+		realDarwinJS = darwinJS
+	}
+	t.Cleanup(func() { darwinJS = realDarwinJS })
+	// A function declared again later in a script replaces the earlier one.
+	darwinJS = realDarwinJS + `
+var PRETEND_FRONT = ` + string(front) + `, PRETEND_AT = ` + string(at) + `;
+function front() { return PRETEND_FRONT; }
+function aim(at) {
+  if (!at) return PRETEND_FRONT;
+  for (var i = 0; i < PRETEND_AT.length; i++) if (PRETEND_AT[i].x === at.x && PRETEND_AT[i].y === at.y) return PRETEND_AT[i];
+  return {pid: 0, name: "", id: "", title: "", where: "nothing"};
+}
+`
+}
+
+// realDarwinJS is the script as it is built in, once a test has pretended a
+// screen.
+var realDarwinJS string
+
+// A step goes by what is on the screen at the moment it is sent, and to the
+// program it was aimed at or nowhere. The screen here is one the test
+// describes (pretend), so every case is tried on every run, whatever this
+// Mac's screen holds and whoever is using it: the test above tries the case
+// of a press on a program behind only when a window of one happens to be
+// under one of the points it looks at, which on a Mac with one program
+// filling the display is never.
+//
+// The second and third cases are the two answers of one call. A press on
+// Notes is refused while Numbers is in front, and sent once Notes is: that
+// the answer follows the screen, and not what a caller read earlier, is what
+// two runs of the test above failed on while somebody brought the program
+// forward in the middle of them.
+func TestAStepGoesByWhatIsThereWhenItIsSent(t *testing.T) {
+	numbers := Target{Name: "Numbers", ID: "com.apple.iWork.Numbers", PID: 100, Where: OnWindow}
+	notes := Target{Name: "Notes", ID: "com.apple.Notes", PID: 200, Where: OnWindow}
+	textedit := Target{Name: "TextEdit", ID: "com.apple.TextEdit", PID: 300, Where: OnWindow}
+	menu := func(of Target) Target { of.Where = OnMenuBar; return of }
+	keys := func(of Target) Target { of.Where = OnKeyboard; return of }
+	p, q, bar := Point{300, 400}, Point{300, 40}, Point{300, 2}
+	for _, c := range []struct {
+		name   string
+		screen macScreen
+		to     Target
+		steps  []Step
+		names  string // "": the steps are sent; else nothing is, and this program is named
+	}{
+		{"keys to the program that has the keyboard", macScreen{front: numbers}, keys(numbers), typed("ls\n"), ""},
+		{"keys to a program that does not have it", macScreen{front: numbers}, keys(notes), typed("ls\n"), "Numbers"},
+		{"a press on a window of a program behind", macScreen{numbers, map[Point]Target{p: notes}}, notes, click(p.X, p.Y, Left, 1, 0), "Numbers"},
+		{"the same press once that program is in front", macScreen{notes, map[Point]Target{p: notes}}, notes, click(p.X, p.Y, Left, 1, 0), ""},
+		{"the wheel over a window of a program behind", macScreen{numbers, map[Point]Target{p: notes}}, notes, wheel(p.X, p.Y, 0, 3), ""},
+		{"a press where another program's window now is", macScreen{notes, map[Point]Target{p: textedit}}, notes, click(p.X, p.Y, Left, 1, 0), "TextEdit"},
+		{"a press where nothing is any more", macScreen{front: notes}, notes, click(p.X, p.Y, Left, 1, 0), "something else"},
+		{"a drag inside one window", macScreen{notes, map[Point]Target{p: notes, q: notes}}, notes, drag(p.X, p.Y, q.X, q.Y, Left), ""},
+		{"a drag from a window to the menu bar", macScreen{notes, map[Point]Target{p: notes, bar: menu(notes)}}, notes, drag(p.X, p.Y, bar.X, bar.Y, Left), "Notes"},
+		{"a drag that ends in another program's window", macScreen{notes, map[Point]Target{p: notes, q: textedit}}, notes, drag(p.X, p.Y, q.X, q.Y, Left), "TextEdit"},
+		{"a press on the menu bar, which is the front program's", macScreen{notes, map[Point]Target{bar: menu(notes)}}, menu(notes), click(bar.X, bar.Y, Left, 1, 0), ""},
+		{"a press on the menu bar aimed at a program that is not in front", macScreen{notes, map[Point]Target{bar: menu(notes)}}, menu(numbers), click(bar.X, bar.Y, Left, 1, 0), "Notes"},
+	} {
+		pretend(t, c.screen)
+		err := macSend(ctx, &c.to, c.steps, false, false)
+		switch {
+		case c.names == "" && err != nil:
+			t.Errorf("%s: %v, want it sent", c.name, err)
+		case c.names != "" && (!errors.Is(err, errOffTarget) || !strings.Contains(err.Error(), c.names+" is there instead")):
+			t.Errorf("%s: %v, want nothing sent and %s named", c.name, err, c.names)
 		}
 	}
 }
@@ -266,9 +460,19 @@ func TestTheWindowsAPersonCouldSwitchTo(t *testing.T) {
 		}
 	}
 	t.Logf("%d windows on screen, %d programs with none here; in front: %s", len(ws)-away, away, ws[0].Target)
-	if front.Win != 0 && (ws[0].PID != front.PID || ws[0].Win != front.Win) {
-		t.Errorf("the first window is %+v, and the keyboard is with %+v", ws[0].Target, front)
-	}
+	// What follows compares with the program that has the keyboard, which
+	// somebody working at this Mac changes: each is judged by a reading
+	// taken with it (whileStill), not by the one at the start.
+	whileStill(t, drv, "the first window listed", func(front Target) error {
+		ws, err := sw.Windows(ctx)
+		if err != nil || len(ws) == 0 {
+			return fmt.Errorf("the windows: %d, %v", len(ws), err)
+		}
+		if front.Win != 0 && (ws[0].PID != front.PID || ws[0].Win != front.Win) {
+			return fmt.Errorf("it is %+v, and the keyboard is with %+v", ws[0].Target, front)
+		}
+		return nil
+	})
 
 	// A window that is there is not gone; a number no window has is.
 	if ws[0].Win != 0 && sw.Gone(ctx, ws[0].Target) {
@@ -280,15 +484,19 @@ func TestTheWindowsAPersonCouldSwitchTo(t *testing.T) {
 
 	// The window already in front has arrived; a program that is not in
 	// front has not, and the answer names what is there.
-	if front.Win != 0 {
-		if err := macRaised(ctx, Window{Target: front}); err != nil {
-			t.Errorf("the window in front: %v", err)
+	whileStill(t, drv, "the window in front", func(front Target) error {
+		if front.Win == 0 {
+			return nil
 		}
-	}
-	err = macRaised(ctx, Window{Target: Target{Name: "Nothing", PID: 1}})
-	if !errors.Is(err, ErrMoved) || !strings.Contains(err.Error(), front.Name) {
-		t.Errorf("a program that never came forward: %v, want ErrMoved naming %s", err, front.Name)
-	}
+		return macRaised(ctx, Window{Target: front})
+	})
+	whileStill(t, drv, "a program that never came forward", func(front Target) error {
+		err := macRaised(ctx, Window{Target: Target{Name: "Nothing", PID: 1}})
+		if !errors.Is(err, ErrMoved) || !strings.Contains(err.Error(), front.Name) {
+			return fmt.Errorf("%v, want ErrMoved naming %s", err, front.Name)
+		}
+		return nil
+	})
 
 	// Raise asks open for nothing it cannot name, and never starts a program
 	// that has quit.
@@ -513,6 +721,33 @@ func TestLiveTyping(t *testing.T) {
 	t.Logf("%d characters typed in %v", len([]rune(want)), typedIn.Round(time.Millisecond))
 }
 
+// The sentence that tells an operator what to switch on also names the
+// dialog macOS puts up after the screen switch is on, which nothing else
+// tells them about (TEN-655). It is about reading the screen, so a sentence
+// about Accessibility alone leaves it out, and with nothing missing there is
+// no sentence.
+func TestMacGrantNamesTheDialogThatComesAfterTheSwitches(t *testing.T) {
+	const dialog = "bypass the system private window picker"
+	for _, c := range []struct {
+		screen, input, names bool
+	}{
+		{false, false, true},
+		{false, true, true},
+		{true, false, false},
+	} {
+		got := macGrant(c.screen, c.input)
+		if got == "" || strings.Contains(got, dialog) != c.names {
+			t.Errorf("macGrant(screen %v, input %v) = %q; names the dialog: want %v", c.screen, c.input, got, c.names)
+		}
+	}
+	if got := macGrant(true, true); got != "" {
+		t.Errorf("with nothing missing: %q", got)
+	}
+	if !strings.Contains(macAlert, dialog) || !strings.Contains(macAlert, "Allow") {
+		t.Errorf("the note for a Mac with both switched on does not name the dialog and its answer: %q", macAlert)
+	}
+}
+
 // Switching windows on request: TENANT_LIVE_DESKTOP=1 go test -run LiveFront ./internal/plugins/desktop
 // It opens TextEdit on two new temporary files and then, as desktop_front
 // and the keyboard's return to Tenant's terminal do:
@@ -524,6 +759,9 @@ func TestLiveTyping(t *testing.T) {
 //   - minimizes the other with cmd+m, finds TextEdit listed with no window
 //     here, and brings it back;
 //   - closes that one and gives the terminal the keyboard again.
+//
+// Quit TextEdit the ordinary way between runs. Ended with a signal, it comes
+// back with the windows it had, and the minimizing steps are then left out.
 func TestLiveFront(t *testing.T) {
 	if os.Getenv("TENANT_LIVE_DESKTOP") != "1" {
 		t.Skip("set TENANT_LIVE_DESKTOP=1 to open TextEdit and switch windows")
@@ -534,11 +772,16 @@ func TestLiveFront(t *testing.T) {
 	if err != nil || home.Win == 0 {
 		t.Fatalf("the window this runs in: %+v, %v", home, err)
 	}
-	// TextEdit's own windows, open before this test, change what it can try.
-	before, _ := sw.Windows(ctx)
-	busy := slices.ContainsFunc(before, func(w Window) bool { return w.ID == "com.apple.TextEdit" && !w.Minimized })
 	_, wins := liveTextEdit(t, "switching-a.txt", "switching-b.txt")
 	a, b := wins[0], wins[1]
+	// TextEdit's other windows change what this can try. They are looked for
+	// once TextEdit runs, not before: macOS reopens the windows of a TextEdit
+	// that was ended with a signal, and those are nowhere until it starts
+	// again (TEN-654).
+	open, _ := sw.Windows(ctx)
+	busy := slices.ContainsFunc(open, func(w Window) bool {
+		return w.ID == "com.apple.TextEdit" && !w.Minimized && w.Win != a.Win && w.Win != b.Win
+	})
 	t.Logf("a: %s at %+v; b: %s at %+v; home: %s", a.Target, a.Area, b.Target, b.Area, home)
 	defer sw.Raise(ctx, Window{Target: home})
 
@@ -578,7 +821,7 @@ func TestLiveFront(t *testing.T) {
 	}
 
 	if busy {
-		t.Log("TextEdit had a window open before this test, so minimizing its only window and bringing the program back is not tried: quit TextEdit and run again for that")
+		t.Log("TextEdit has a window this test did not open, so minimizing its only window and bringing the program back is not tried: close TextEdit's windows, quit it and run again for that")
 		if err := drv.Send(ctx, kbd(b), press(Super, "w")); err != nil {
 			t.Error(err)
 		}

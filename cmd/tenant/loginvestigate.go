@@ -361,6 +361,16 @@ func (s *investigationSurface) Search(context.Context, []float32, int) ([]model.
 	return s.All(), nil
 }
 
+// Refuses passes the question on for a read it hands to the full tools
+// (agent.ToolRefuser). Its own tool and one it does not have are answered by
+// Dispatch.
+func (s *investigationSurface) Refuses(ctx context.Context, call model.ToolCall) (string, bool) {
+	if _, ok := s.Get(call.Name); !ok || call.Name == logsQueryTool.Name {
+		return "", false
+	}
+	return agent.Refusal(ctx, s.disp, call)
+}
+
 func (s *investigationSurface) Dispatch(ctx context.Context, call model.ToolCall) (string, bool, error) {
 	if _, ok := s.Get(call.Name); !ok {
 		return fmt.Sprintf("%q is not available to an alert investigation: it is read-only (logs_query and memory reads). "+

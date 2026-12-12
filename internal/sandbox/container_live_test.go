@@ -567,6 +567,40 @@ func TestContainerLive_RefusalPastOutputCap(t *testing.T) {
 	}
 }
 
+// On a real engine a command finds a folder by the name it was granted under
+// when that name has a link in it, as every temp folder's has on a Mac
+// (TEN-649): its own work folder, and one under /tmp, where the container has
+// a filesystem of its own that the folder is mounted inside. Skipped where
+// the names have no link in them.
+func TestContainerLive_AFolderIsFoundByTheNameItWasGrantedUnder(t *testing.T) {
+	b := liveContainer(t)
+	work := liveWorkDir(t)
+	if r, err := filepath.EvalSymlinks(work); err != nil || r == work {
+		t.Skip("a temp folder's name has no link in it on this system")
+	}
+	under, err := os.MkdirTemp("/tmp", "tenant-alias-")
+	if err != nil {
+		t.Skipf("no folder could be made under /tmp: %v", err)
+	}
+	t.Cleanup(func() { os.RemoveAll(under) })
+	if err := os.WriteFile(filepath.Join(under, "in.txt"), []byte("under tmp\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	liveOwn(t, under)
+	pol := livePolicy(work, 30*time.Second)
+	pol.WriteRoots = append(pol.WriteRoots, under)
+	cmd := Command{Shell: "cat '" + work + "/in.txt' '" + under + "/in.txt' && echo by-name > '" + work + "/out.txt' && echo by-name > '" + under + "/out.txt'", Surface: "test"}
+	res, err := b.Run(context.Background(), cmd, pol)
+	if err != nil || res.ExitCode != 0 || res.Refused() || !strings.Contains(res.Output, "hello") || !strings.Contains(res.Output, "under tmp") {
+		t.Fatalf("a command that names its folders as they were granted: %+v, %v", res, err)
+	}
+	for _, dir := range []string{work, under} {
+		if b, err := os.ReadFile(filepath.Join(dir, "out.txt")); err != nil || strings.TrimSpace(string(b)) != "by-name" {
+			t.Errorf("the file written under %s: %q, %v", dir, b, err)
+		}
+	}
+}
+
 // W1-6 on a real engine: a write into a folder granted read-only is refused
 // and names the folder; an approval re-runs the same command with that one
 // folder writable, started from the description that was hashed and by the
@@ -687,5 +721,28 @@ func TestContainerLive_FullIsOffTheDefaultBridge(t *testing.T) {
 	}
 	if got := fetch(neighbour(sandboxNetwork)); strings.Contains(got, "neighbour-page") {
 		t.Errorf("a full command reached another container on the sandbox network: %q", got)
+	}
+}
+
+// A folder granted by a name that is one of the system's own in a container
+// gets no second mount there, and the run starts. On a Mac /etc is a link to
+// /private/etc: with a second mount at /etc the engine could not put the
+// container's hostname file there, and every run with that grant ended
+// "read-only file system" before it began (found in review of TEN-649). The
+// container keeps its own /etc, and the Mac's is at its resolved path, as it
+// was before folders had a second name.
+func TestContainerLive_AGrantNamedAsASystemFolderStillRuns(t *testing.T) {
+	b := liveContainer(t)
+	if r, err := filepath.EvalSymlinks("/etc"); err != nil || r == "/etc" {
+		t.Skip("/etc has no link in its name on this system")
+	}
+	work := liveWorkDir(t)
+	pol := livePolicy(work, 30*time.Second)
+	pol.ReadRoots = append(pol.ReadRoots, "/etc")
+	// The image's own /etc has its os-release; the Mac's /etc has none.
+	cmd := Command{Shell: "test -f /etc/os-release && test -d /private/etc && echo both-there", Surface: "test"}
+	res, err := b.Run(context.Background(), cmd, pol)
+	if err != nil || res.ExitCode != 0 || res.Refused() || !strings.Contains(res.Output, "both-there") {
+		t.Fatalf("a run with /etc granted: %+v, %v", res, err)
 	}
 }

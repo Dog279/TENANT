@@ -117,10 +117,21 @@ type ToolSpec struct {
 	// labels onto the result envelope after dispatch; models never see policy
 	// metadata in the tool schema. (TEN-311)
 	ResultLabels []InfoFlowLabel `json:"-"`
+	// ReportsRead marks a tool that says itself which text of its result was
+	// read from a sensitive source (NoteRead). The rest of the result is the
+	// tool's own words, the same in every answer, and is not compared with
+	// what later leaves. ResultLabels still label the result, and what was
+	// read. Internal only. (TEN-653)
+	ReportsRead bool `json:"-"`
 	// Outbound marks tools whose arguments can cross a process, host, account,
 	// or human boundary. The agent checks sensitive-result flows immediately
 	// before dispatch. Internal only. (TEN-311)
 	Outbound bool `json:"-"`
+	// OutboundArgs, for an Outbound tool, names the arguments that cross the
+	// boundary when not all of them do. The others, such as a reason that is
+	// shown to the operator and sent nowhere, are not compared with what was
+	// read. Empty means every argument. Internal only. (TEN-653)
+	OutboundArgs []string `json:"-"`
 }
 
 // InfoFlowLabel is security metadata carried by a tool result. Sensitivity is

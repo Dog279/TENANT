@@ -125,3 +125,24 @@ func TestInfoFlowTracker_IgnoresUnlabelledResults(t *testing.T) {
 		t.Fatal("unlabelled result must not create sensitive provenance")
 	}
 }
+
+// outboundPart keeps the arguments a tool says leave, under any case of
+// their keys: a tool's own decoder takes "Text" for "text", so the check must
+// too. With no list, and for arguments that are not an object, it keeps all.
+func TestOutboundPartKeepsWhatLeaves(t *testing.T) {
+	for _, tc := range []struct{ args, want string }{
+		{`{"text":"a","why":"b"}`, `{"text":"a"}`},
+		{`{"Text":"a","why":"b"}`, `{"Text":"a"}`},
+		{`{"TEXT":"a","text":"c","why":"b"}`, `{"TEXT":"a","text":"c"}`},
+		{`{"why":"b"}`, `{}`},
+		{`["a","b"]`, `["a","b"]`},
+		{`not json`, `not json`},
+	} {
+		if got := string(outboundPart(json.RawMessage(tc.args), []string{"text"})); got != tc.want {
+			t.Errorf("outboundPart(%s) = %s, want %s", tc.args, got, tc.want)
+		}
+	}
+	if got := string(outboundPart(json.RawMessage(`{"text":"a","why":"b"}`), nil)); got != `{"text":"a","why":"b"}` {
+		t.Errorf("with no list every argument leaves: got %s", got)
+	}
+}

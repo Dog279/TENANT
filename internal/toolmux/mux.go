@@ -1249,6 +1249,27 @@ func (m *Mux) All() []model.ToolSpec {
 
 // --- agent.ToolDispatcher ---
 
+// Refuses asks the plugin that owns a tool whether it would refuse the call
+// outright, without running it (agent.ToolRefuser). False for a tool that is
+// unknown or switched off here, which Dispatch answers for, and for a plugin
+// that cannot say. Nothing is counted: it is a question, not a call.
+func (m *Mux) Refuses(ctx context.Context, call model.ToolCall) (words string, refused bool) {
+	m.mu.RLock()
+	e, ok := m.byName[call.Name]
+	var owner agent.ToolDispatcher
+	if ok && e.enabled {
+		owner = e.owner
+	}
+	m.mu.RUnlock()
+	r, ok := owner.(agent.ToolRefuser)
+	if !ok {
+		return "", false
+	}
+	// As Dispatch does: the plugin may start a program to ask the system.
+	procprotect.Ordinary(func() { words, refused = r.Refuses(ctx, call) })
+	return words, refused
+}
+
 func (m *Mux) Dispatch(ctx context.Context, call model.ToolCall) (string, bool, error) {
 	m.mu.RLock()
 	e, ok := m.byName[call.Name]

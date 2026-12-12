@@ -158,3 +158,12 @@ func (d *readCommsDispatcher) Dispatch(ctx context.Context, call model.ToolCall)
 	}
 	return d.inner.Dispatch(ctx, call)
 }
+
+// Refuses passes the question on for a tool these runs have (agent.ToolRefuser).
+// One they do not have is refused by Dispatch, in its own words.
+func (d *readCommsDispatcher) Refuses(ctx context.Context, call model.ToolCall) (string, bool) {
+	if _, ok := d.view.Get(call.Name); !ok {
+		return "", false
+	}
+	return agent.Refusal(ctx, d.inner, call)
+}

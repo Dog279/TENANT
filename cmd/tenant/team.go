@@ -434,6 +434,24 @@ func (c composite) Dispatch(ctx context.Context, call model.ToolCall) (string, b
 	return "unknown tool: " + call.Name, true, nil
 }
 
+// Refuses asks the layer that would run the call whether its tool refuses it
+// outright (agent.ToolRefuser). It is a question, not a call: nothing is
+// counted against the turn's budget.
+func (c composite) Refuses(ctx context.Context, call model.ToolCall) (string, bool) {
+	if _, ok := c.local.Get(call.Name); ok {
+		return c.local.Refuses(ctx, call)
+	}
+	if c.shared != nil {
+		return c.shared.Refuses(ctx, call)
+	}
+	return "", false
+}
+
+// Compile-time guard: the tools an agent is handed, or that are wrapped for
+// it, can be asked. What wraps them must pass the question on as well, which
+// the architecture tests hold every wrapper to (TEN-653).
+var _ agent.ToolRefuser = composite{}
+
 // --- tui.ToolControl (so /tools + /enable work over both layers) ---
 
 func (c composite) ToolList() []tui.ToolInfo {

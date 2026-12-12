@@ -613,6 +613,16 @@ service.** Expect to switch Tenant on under Screen & System Audio Recording and 
 Accessibility on that Mac; if macOS will not grant a service, the next step is a small agent
 in the user's session that the child talks to.
 
+With both switched on, macOS may still put up a dialog of its own, the first time the screen
+is read and again from time to time: the program "is requesting to bypass the system private
+window picker and directly access your screen and audio". It holds the keyboard until someone
+at that Mac clicks **Allow**. Tenant does not answer it by itself and does not hold keys
+back while it is up: a card for an action on that machine then names
+`UserNotificationCenter` as the program with the keyboard, and keys approved on such a card
+go to the dialog. A Mac with nobody at it needs the dialog switched off by its management
+profile: the restriction `forceBypassScreenCaptureAlert`, for supervised Macs on macOS 15.1
+and later.
+
 Before going back to a Tenant older than this, run `tenant child desktop disable`: an older
 Tenant refuses a `child.json` with a key it does not know and serves nothing until it is gone.
 An older Tenant's `tenant child audit` also refuses a log that holds a `desktop` record.

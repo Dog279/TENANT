@@ -1219,6 +1219,9 @@ func (a *Agent) Turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 		// the operator approved the flow; a delegating tool hands it to the
 		// agent it starts (DispatchFlow, TEN-336).
 		callFlows := make([]Flow, 0, len(resp.ToolCalls))
+		// refusedCalls[i] is the result validCalls[i] already has: its tool
+		// said it would refuse it, and it is not run (TEN-653).
+		var refusedCalls map[int]ToolCallResult
 		for _, call := range resp.ToolCalls {
 			call = unstringifyArgs(call, a.cfg.Tools)
 			if err := validateToolCall(call, a.cfg.Tools); err != nil {
@@ -1242,7 +1245,27 @@ func (a *Agent) Turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 			}
 			var flow Flow
 			if spec, ok := a.cfg.Tools.Get(call.Name); ok && spec.Outbound {
-				if label, matched := a.infoFlow.match(call.Arguments); matched {
+				leaving := outboundPart(call.Arguments, spec.OutboundArgs)
+				if label, matched := a.infoFlow.match(leaving); matched {
+					// A call its tool would refuse outright is refused in the
+					// tool's words, and the operator is not asked about data
+					// that was never going to leave (TEN-653). The tool is asked
+					// only here, where there is a question to put, and only for
+					// a call nothing in this response runs before: an earlier
+					// call can change what a later one meets, and then the
+					// answer now is not the answer at its turn. The refusal is
+					// the call's result, as if it had been dispatched and
+					// refused there; the call itself is never run, since what
+					// refused it may be gone by then.
+					if len(validCalls) == 0 {
+						if res, refused := askRefusal(a.ev(ctx), a.cfg.Dispatcher, call); refused {
+							refusedCalls = map[int]ToolCallResult{0: res}
+							allInvalid = false
+							validCalls = append(validCalls, call)
+							callFlows = append(callFlows, Flow{})
+							continue
+						}
+					}
 					// Two gates, said on every surface's card (TEN-343): this one asks
 					// whether the data may leave; the tool's own permission, checked
 					// at dispatch, whether it may run.
@@ -1257,7 +1280,7 @@ func (a *Agent) Turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 						}, profile.ToolResultCap())
 						continue
 					}
-					flow = Flow{results: a.infoFlow.quotedByArgs(call.Arguments)}
+					flow = Flow{results: a.infoFlow.quotedByArgs(leaving)}
 				}
 			}
 			allInvalid = false
@@ -1283,7 +1306,7 @@ func (a *Agent) Turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 			a.emit(Event{Kind: EventToolCall, Iter: iter, Tool: call.Name, Host: callHost(call), ToolCallID: call.ID, Args: string(call.Arguments)})
 		}
 		toolStart := time.Now()
-		batchResults := dispatchBatch(a.ev(ctx), validCalls, callFlows, parallel, a.cfg.Dispatcher)
+		batchResults := dispatchBatch(a.ev(ctx), validCalls, callFlows, refusedCalls, parallel, a.cfg.Dispatcher)
 		seen := make([]string, 0, len(batchResults)) // what the model saw this round, for the repeat guard
 		span.AddToolTime(time.Since(toolStart))
 		for _, br := range batchResults {
@@ -1292,8 +1315,14 @@ func (a *Agent) Turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 				// record keeps up to infoFlowMaxResultBytes, the same bound
 				// contextView holds a sensitive result to, so every byte the
 				// model can see is tracked, even past a token cap that archive-
-				// sourced compaction may still summarize from (TEN-336).
-				a.infoFlow.record(br.Labels, br.Result)
+				// sourced compaction may still summarize from (TEN-336). For a
+				// tool that says what it read (ReportsRead), that is what is
+				// tracked, and its own words around it are not (TEN-653).
+				if spec.ReportsRead {
+					a.infoFlow.record(br.Labels, strings.Join(br.read, "\n"))
+				} else {
+					a.infoFlow.record(br.Labels, br.Result)
+				}
 				// A delegating tool's result can quote its sub-agents' sensitive
 				// reads: track those and label the result with them (TEN-336).
 				a.infoFlow.adopt(br.reported.results)
@@ -1304,8 +1333,12 @@ func (a *Agent) Turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 			} else {
 				// A failed call's text can be somebody else's too (a fleet
 				// machine's error is that machine's words): what the tool
-				// reported is tracked and labelled all the same (TEN-531).
+				// reported is tracked and labelled all the same (TEN-531), and
+				// so is what a refused call had read by then (TEN-653).
 				a.infoFlow.adopt(br.reported.results)
+				if ok && spec.ReportsRead {
+					a.infoFlow.record(spec.ResultLabels, strings.Join(br.read, "\n"))
+				}
 				for _, label := range br.reported.Labels() {
 					br.Labels = appendLabel(br.Labels, label)
 				}

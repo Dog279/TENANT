@@ -471,3 +471,48 @@ func TestToolMux_LaunchBuiltRebuildsOnReenable(t *testing.T) {
 		t.Fatalf("disable→enable should tear down the launch build and rebuild: builds=%d cleanups=%d", builds, cleanups)
 	}
 }
+
+// refusingPlugin can say, without being called, that it would refuse.
+type refusingPlugin struct {
+	fakePlugin
+	words string
+}
+
+func (p refusingPlugin) Refuses(context.Context, model.ToolCall) (string, bool) {
+	return p.words, p.words != ""
+}
+
+// The mux passes "would you refuse this?" to the plugin that owns the tool,
+// and to no other; it runs nothing and counts nothing. A tool that is
+// switched off or unknown, and a plugin that cannot say, are "not refused
+// here": Dispatch is what answers for those (TEN-653).
+func TestToolMux_AsksAToolsOwnPluginWhatItRefuses(t *testing.T) {
+	var hit string
+	mux := New()
+	mux.Add("plain", fakePlugin{name: "plain", lastHit: &hit})
+	mux.Add("strict", refusingPlugin{fakePlugin{name: "strict", lastHit: &hit}, "never into a terminal"})
+	mux.Add("easy", refusingPlugin{fakePlugin{name: "easy", lastHit: &hit}, ""})
+	ctx := context.Background()
+	for _, c := range []struct {
+		tool, words string
+		refused     bool
+	}{
+		{"strict_do", "never into a terminal", true},
+		{"easy_do", "", false},
+		{"plain_do", "", false},
+		{"nothere_do", "", false},
+	} {
+		if words, refused := mux.Refuses(ctx, model.ToolCall{Name: c.tool}); words != c.words || refused != c.refused {
+			t.Errorf("Refuses(%s) = %q, %v; want %q, %v", c.tool, words, refused, c.words, c.refused)
+		}
+	}
+	if hit != "" {
+		t.Errorf("asking ran a tool of %q", hit)
+	}
+	if _, _, err := mux.SetEnabled("strict_do", false); err != nil {
+		t.Fatal(err)
+	}
+	if words, refused := mux.Refuses(ctx, model.ToolCall{Name: "strict_do"}); refused {
+		t.Errorf("a tool that is switched off was asked: %q", words)
+	}
+}

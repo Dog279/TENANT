@@ -35,6 +35,12 @@ type containerSpec struct {
 	run      string // the process that starts it (labelRun); "" leaves the label out
 	work     mount
 	mounts   []mount
+	// aliases mount a folder of work or mounts a second time, at the name it
+	// was granted under, when that name has a link in it (containerAlias). They
+	// add no source and no access: each has the source and the mode of the
+	// mount its folder has, and none is at a place the container has
+	// something of its own (aliasAllowed).
+	aliases  []mount
 	network  string // "none" or sandboxNetwork only (dockerNetwork maps the mode)
 	envNames []string
 	limits   Limits
@@ -177,7 +183,7 @@ func buildRunArgv(s containerSpec) ([]string, error) {
 	}
 	a = append(a, "--mount", warg, "-w", s.work.ctr)
 
-	for _, m := range s.mounts {
+	for _, m := range append(append([]mount(nil), s.mounts...), s.aliases...) {
 		marg, err := mountArg(m)
 		if err != nil {
 			return nil, fmt.Errorf("mount %s: %w", m.host, err)

@@ -5,6 +5,67 @@ Releases page.
 
 ## Unreleased
 
+- **Computer use on a Mac: the third question macOS asks is named.** With **Screen & System
+  Audio Recording** and **Accessibility** both switched on, macOS may still put up a dialog
+  of its own the first time the screen is read, and again from time to time: the program
+  "is requesting to bypass the system private window picker and directly access your screen
+  and audio". It holds the keyboard until someone at the Mac clicks **Allow**, and nothing
+  in Tenant said so. The screen tools' own message about what to switch on, the
+  `screen access` line of `tenant doctor` and the fleet runbook now name it. Tenant's
+  behaviour is unchanged: it does not answer the dialog, and it does not hold keys back
+  while the dialog is up (the approval card names `UserNotificationCenter` as the program
+  with the keyboard). A Mac with nobody at it can have the dialog switched off by its
+  management profile, with the restriction `forceBypassScreenCaptureAlert` (supervised
+  Macs, macOS 15.1 and later). (TEN-655)
+
+- **Computer use: typing raises the private-data question when it repeats something read,
+  and not otherwise.** `desktop_type` puts a second question to you when the text it is
+  about to type repeats something private the agent has read. With nothing private
+  involved it still came up on most typing, for three reasons, each changed:
+  - The agent's stated reason was compared as well as the text, and the reason nearly
+    always names the program. Only the text is compared now; the reason is shown on the
+    card and typed nowhere.
+  - Every word of a screen tool's answer counted as private, Tenant's own fixed sentences
+    included, so typing "document" or "information" raised the question. What counts now
+    is what was read off the screen: the title of a window an answer names, whatever
+    the title says. A program's name does not count, unless it is all the window's title
+    is.
+  - The question was put before the screen tools refused a call they refuse outright,
+    such as typing into a terminal. That call is now refused first, with no question,
+    in the terminal app, the dashboard, Discord and scheduled runs alike. It holds for
+    the first call of a response; a call that follows another in the same response is
+    asked about as before, since the earlier one can change what it meets.
+
+  Text read by other tools (files, mail, secrets) is checked as before. (TEN-653)
+
+- **Fleet: a machine's reason for refusing is no longer cut in the middle of a word.**
+  What a machine says over the link is bounded before the master repeats it. The bound was
+  200 bytes with nothing to show a cut, and a machine's reason for not taking an update
+  ended in half of the command it was telling the operator to run ("or on this machine
+  `tenan"). The bound is now 400 bytes, which Tenant's own sentences fit in, and words
+  that are still cut end at a word and in "…". (TEN-657)
+
+- **macOS: the line Tenant writes to the system log can be read back.** A start that did
+  not happen, and a start without a process protection, are written to the system's own
+  log. On a Mac that write went to the syslog socket, which macOS 26 accepts without
+  putting the line where `log show` reads, so the write succeeded and the line was
+  nowhere. Tenant now writes it with the system's `/usr/bin/logger`, and
+  `/usr/bin/log show --last 10m --predicate 'eventMessage CONTAINS "did not start"'` finds
+  it. Linux and Windows are unchanged. (TEN-651)
+
+- **Sandbox (macOS): a command finds a folder by the name it was granted under.** macOS
+  keeps `/tmp` and `/var` as links into `/private`, and every temp folder is under
+  `/var/folders`. The container backend mounted a granted folder only at the path its
+  links resolve to, so a folder granted as `/tmp/demo` was in the container as
+  `/private/tmp/demo` and nowhere else. A command that named it `/tmp/demo` got "No such
+  file or directory", and a write there failed with no approval offered. A folder whose
+  name has a link in it is now mounted at that name as well, with the same access. What
+  is mounted is still the resolved folder, never the link. The second name gives way
+  where the container has something of its own: a folder granted as `/etc` or `/var`, or
+  as anything under `/etc` or `/usr`, is reached at its resolved path alone, as before.
+  The same holds on Linux for a folder granted under a name with a link in it; paths
+  with no link in them, and all Windows paths, are unchanged. (TEN-649)
+
 - **Fleet: a machine is not told it is revoked while its record cannot be read.** The
   "revoked" notice stops a machine's child for good, and a machine the operator removed
   must not get it: it is told "removed" when it next dials, and wipes itself. Whether a

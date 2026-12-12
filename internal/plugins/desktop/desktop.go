@@ -118,6 +118,7 @@ type State struct {
 	Screen   bool      // this process may read the screen
 	Input    bool      // this process may send pointer and keyboard events
 	Grant    string    // when either is false: what to switch on and where, for the operator
+	Note     string    // what the system may ask a person apart from those two, whatever is switched on
 	Displays []Display // the main display first
 	Front    string    // the name of the program that has the keyboard, "" when unknown
 }
