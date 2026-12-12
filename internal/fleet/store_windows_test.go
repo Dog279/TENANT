@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -56,5 +57,27 @@ func TestSaveOutlastsAFileHeldOpen(t *testing.T) {
 	}
 	if err := m.store.Check(two.ID); !errors.Is(err, ErrPaused) {
 		t.Errorf("Check = %v", err)
+	}
+}
+
+// A lookup outlasts fleet.json held for itself alone for a moment, as a
+// scanner holds a file that was just written. One refused read made the
+// lookup ErrUnreadable, which drops a tool's result or refuses a machine's
+// handshake (TEN-664). The pattern of TestChildFileOutlastsAFileHeldForItselfAlone.
+func TestLookupOutlastsAFileHeldForItselfAlone(t *testing.T) {
+	withoutBackupPrivilege(t)
+	m := newMaster(t)
+	one, _ := m.add(t, "one", StateConfirmed)
+	if err := m.store.Check(one.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := Open(m.dir).Pause(one.ID); err != nil { // another process's change: the next lookup reads the file
+		t.Fatal(err)
+	}
+	held := holdUnshared(t, StorePath(m.dir))
+	release := time.AfterFunc(150*time.Millisecond, func() { _ = syscall.CloseHandle(held) })
+	defer release.Stop()
+	if err := m.store.Check(one.ID); err != ErrPaused {
+		t.Errorf("a lookup while fleet.json was held for a moment = %v, want ErrPaused", err)
 	}
 }

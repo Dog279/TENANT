@@ -5,6 +5,13 @@ Releases page.
 
 ## Unreleased
 
+- **Fleet on Windows: a read of `fleet.json` waits out a program that holds it for an
+  instant.** A scanner, an indexer or a sync tool that opens `fleet.json` just after it
+  is saved, without letting others read it, made the master's next read of it fail. One
+  such moment dropped a tool's result or refused a machine's connection. The master now
+  tries the read again for up to about a second, as it already did for its saves.
+  (TEN-664)
+
 - **Fleet: looking at a fleet or a child no longer makes its files again, and a crashed
   master is not named as holding the fleet.** Three things only look (`tenant child
   status`, the check for who holds a fleet, and the master's read of `fleet.json`, once a

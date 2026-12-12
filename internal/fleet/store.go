@@ -534,7 +534,17 @@ func readStore(path string, lock bool) (*fileData, stamp, error) {
 	if fi.Size() > maxStoreBytes {
 		return nil, st, fmt.Errorf("fleet.json is larger than %d bytes", maxStoreBytes)
 	}
-	b, err := secrets.ReadFile(path)
+	// On Windows a scanner, an indexer or a sync tool that opens the file
+	// just after a save, without leave for others to read it, refuses this
+	// read for an instant; one such refusal made the lookup unreadable, and
+	// dropped a tool's result or refused a machine's handshake (TEN-664).
+	// Only a sharing violation is tried again: a file that is refused for
+	// good ("access is denied") would cost every lookup a second.
+	var b []byte
+	err = retry(func() (err error) {
+		b, err = secrets.ReadFile(path)
+		return err
+	}, sharedForAnInstant)
 	if err != nil {
 		return nil, stamp{}, err
 	}
@@ -933,11 +943,23 @@ func heldForAnInstant(err error) bool {
 // save. Go opens a file on Windows without leave to rename it meanwhile: a
 // child that closes its full audit file while `tenant child audit` reads it
 // is refused the rename, and the reader's open is refused in the instant of
-// the rename.
-func steady(op func() error) error {
+// the rename. A read of fleet.json is tried again too, on a sharing violation
+// only (readStore).
+func steady(op func() error) error { return retry(op, heldForAnInstant) }
+
+// sharedForAnInstant is heldForAnInstant without "access is denied": only a
+// sharing violation, which a program that holds the file causes and ends.
+func sharedForAnInstant(err error) bool {
+	const sharingViolation = syscall.Errno(32) // ERROR_SHARING_VIOLATION
+	return runtime.GOOS == "windows" && errors.Is(err, sharingViolation)
+}
+
+// retry runs op again while held says its error is a moment's, for about a
+// second in all.
+func retry(op func() error, held func(error) bool) error {
 	for wait := time.Millisecond; ; wait *= 2 {
 		err := op()
-		if err == nil || wait > 512*time.Millisecond || !heldForAnInstant(err) {
+		if err == nil || wait > 512*time.Millisecond || !held(err) {
 			return err
 		}
 		time.Sleep(wait)
