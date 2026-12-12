@@ -88,7 +88,7 @@ func WriteFile(path string, data []byte) error {
 		return &os.PathError{Op: "write", Path: path, Err: os.ErrInvalid}
 	}
 	dir, base := filepath.Dir(path), filepath.Base(path)
-	if err := ensurePrivateDir(dir); err != nil {
+	if err := ensurePrivateDir(dir, true); err != nil {
 		return fmt.Errorf("secrets: protect parent %s: %w", dir, err)
 	}
 	f, err := os.CreateTemp(dir, base+".*.tmp")
@@ -136,7 +136,7 @@ func CreateExclusive(path string, data []byte) (created bool, err error) {
 		return false, &os.PathError{Op: "create", Path: path, Err: os.ErrInvalid}
 	}
 	dir, base := filepath.Dir(path), filepath.Base(path)
-	if err := ensurePrivateDir(dir); err != nil {
+	if err := ensurePrivateDir(dir, true); err != nil {
 		return false, fmt.Errorf("secrets: protect parent %s: %w", dir, err)
 	}
 	f, err := os.CreateTemp(dir, base+".*.tmp")
@@ -213,7 +213,10 @@ func Harden(path string) error {
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("secrets: %s is not a regular file", path)
 	}
-	if err := ensurePrivateDir(filepath.Dir(path)); err != nil {
+	// The folder is there, since the file is; a folder that has gone since the
+	// file was looked at is not made again. Making it let a read of a file
+	// that another process was deleting leave its folder behind (TEN-664).
+	if err := ensurePrivateDir(filepath.Dir(path), false); err != nil {
 		return err
 	}
 	// Like ensurePrivateDir, leave a file that already probes private alone:
@@ -312,9 +315,14 @@ func Probe(path string) Protection {
 	return report
 }
 
-func ensurePrivateDir(path string) error {
-	if err := os.MkdirAll(path, dirMode); err != nil {
-		return err
+// ensurePrivateDir applies and verifies owner-only protection on the folder
+// at path, making it first when create is set. Without create a missing
+// folder is an error that is fs.ErrNotExist.
+func ensurePrivateDir(path string, create bool) error {
+	if create {
+		if err := os.MkdirAll(path, dirMode); err != nil {
+			return err
+		}
 	}
 	info, err := os.Lstat(path)
 	if err != nil {

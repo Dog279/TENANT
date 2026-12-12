@@ -203,7 +203,7 @@ func newManager(cfg ManagerConfig) (*Manager, error) {
 
 // hold takes the fleet for this process, or says who has it.
 func (m *Manager) hold() error {
-	lock, err := datalock.ExclusiveFile(m.holder + ".lock")
+	lock, err := takeHolder(m.holder, true)
 	if errors.Is(err, datalock.ErrBusy) {
 		held := &HeldError{}
 		if b, err := os.ReadFile(m.holder); err == nil && len(b) <= 4<<10 {

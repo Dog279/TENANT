@@ -3,7 +3,6 @@ package fleet
 import (
 	"encoding/json"
 	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
 
@@ -25,6 +24,32 @@ func AtRestPaths(dir string) []string {
 // nothing may read it into a Go string.
 func KeyPath(dir string) string { return filepath.Join(dir, "fleet-key") }
 
+// takeHolder takes the lock on the fleet's holder file at path, exclusively,
+// making the lock file only when create is set. Having it, it removes the
+// holder file: while the lock is held by whoever took it, a holder file there
+// was left by a process that died holding the fleet. Left there, it named the
+// dead process to anyone who looked while a new master started, between
+// taking the fleet and recording itself, about 3 ms (TEN-664); with no file, a
+// reader finds the fleet held and no record yet, and waits for the record.
+//
+// ponytail: a look in the instant between taking the lock and removing the
+// file still finds the old record and names the dead process. Closing that
+// needs the record tied to the lock it was written under.
+func takeHolder(path string, create bool) (*datalock.Lock, error) {
+	take := datalock.ExclusiveFileIfThere
+	if create {
+		take = datalock.ExclusiveFile
+	}
+	lock, err := take(path + ".lock")
+	if fi, serr := os.Lstat(path); err == nil && serr == nil && fi.Mode().IsRegular() {
+		// A record, and only a record: whatever else is there is not the
+		// fleet's to remove. One that cannot be removed is overwritten when
+		// the new master records itself.
+		_ = os.Remove(path)
+	}
+	return lock, err
+}
+
 // LockPaths are the fleet's lock files. They hold nothing, but one that is
 // replaced no longer excludes anybody, so nothing but the fleet writes them.
 func LockPaths(dir string) []string {
@@ -41,10 +66,7 @@ func LockPaths(dir string) []string {
 // for long tries again, so the instant costs it a few seconds at worst.
 func CurrentHolder(dir string) (h Holder, held bool) {
 	path := filepath.Join(dir, holderFileName)
-	if _, err := os.Lstat(path + ".lock"); errors.Is(err, fs.ErrNotExist) {
-		return Holder{}, false // no master ever ran here; leave nothing behind for having looked
-	}
-	lock, err := datalock.ExclusiveFile(path + ".lock")
+	lock, err := takeHolder(path, false) // no lock file: no master ever ran here, and looking makes none
 	if err == nil {
 		_ = lock.Release()
 		return Holder{}, false

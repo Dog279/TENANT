@@ -5,6 +5,20 @@ Releases page.
 
 ## Unreleased
 
+- **Fleet: looking at a fleet or a child no longer makes its files again, and a crashed
+  master is not named as holding the fleet.** Three things only look (`tenant child
+  status`, the check for who holds a fleet, and the master's read of `fleet.json`, once a
+  second) took their lock by creating the lock file and its folder. One that met the
+  deletion of that folder, a fleet machine's removal or a config directory deleted by
+  hand, made the folder again or left the deletion unfinished ("directory not empty"):
+  about half the time for the master's read. Reading a protected file made its folder
+  again too. None of them creates anything now. (On Windows a look can still hold up a
+  deletion for its moment, since an open file cannot be deleted there.) And after a
+  master crashed, a look in the moment a new master started (about 3 ms) could name the
+  dead process as holding the fleet: whoever takes the fleet's lock now removes the dead
+  process's record first, a new master and a look that finds the fleet free alike. A look
+  in the instant between the lock and the removal can still name it. (TEN-664)
+
 - **Fleet: a machine paused, resumed and paused again within a second loses its link.**
   The master looks at `fleet.json` once a second for machines to disconnect. A machine
   paused, resumed and paused again between two looks, that had reconnected while it was

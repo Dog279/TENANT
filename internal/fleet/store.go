@@ -507,23 +507,21 @@ func Open(dir string) *Store {
 // file's lock shared for the read; a caller that holds the lock passes false.
 func readStore(path string, lock bool) (*fileData, stamp, error) {
 	if lock {
-		// No fleet was ever written here if even its lock file is missing: a
-		// Tenant without a fleet leaves nothing behind for having looked.
-		// Once there is a lock file, only a stat made under the lock says
-		// whether fleet.json is there, since a save is replacing it.
-		if _, err := os.Lstat(path + ".lock"); errors.Is(err, fs.ErrNotExist) {
-			if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
-				return emptyData(), stamp{}, nil
-			}
-		}
 		// Shared with other readers, excluded by a writer: on Windows a file
 		// that is open cannot be replaced, so an unlocked read would make a
-		// writer's save fail.
-		l, err := datalock.File(path, false)
-		if err != nil {
+		// writer's save fail. Taken only if the lock file is there: a reader
+		// never makes it, so a Tenant without a fleet leaves nothing behind
+		// for having looked, and a look at a fleet being deleted does not make
+		// its folder again (TEN-664). Without it no fleet was saved here, or
+		// it is being deleted, or fleet.json came from elsewhere (a restore, a
+		// copy); the file is read as it is, and the next save makes the lock.
+		l, err := datalock.FileIfThere(path, false)
+		switch {
+		case err == nil:
+			defer l.Release()
+		case !errors.Is(err, fs.ErrNotExist):
 			return nil, stamp{}, err
 		}
-		defer l.Release()
 	}
 	fi, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {

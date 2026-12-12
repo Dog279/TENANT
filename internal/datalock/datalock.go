@@ -46,6 +46,13 @@ func Exclusive(dataDir string) (*Lock, error) { return acquire(Path(dataDir), tr
 // be taken belongs to a process that has exited.
 func ExclusiveFile(path string) (*Lock, error) { return acquire(path, true) }
 
+// ExclusiveFileIfThere is ExclusiveFile for a process that only looks: it
+// never makes the lock file or its folder, and fails with an error that is
+// fs.ErrNotExist when the file is not there. A look that made them would
+// make a folder another process is deleting again, or leave the delete
+// unfinished ("directory not empty"), as a look could (TEN-664).
+func ExclusiveFileIfThere(path string) (*Lock, error) { return take(path, true, false) }
+
 // fileWait bounds how long File waits out a conflicting holder: each hold is
 // one append or one compaction.
 var fileWait = 10 * time.Second
@@ -55,10 +62,17 @@ var fileWait = 10 * time.Second
 // it shared; a compaction that rewrites the file takes it exclusively, so no
 // append lands in a copy the rewrite is about to replace. Unlike the data-dir
 // lock it waits, up to fileWait, and then fails with ErrBusy.
-func File(path string, exclusive bool) (*Lock, error) {
+func File(path string, exclusive bool) (*Lock, error) { return file(path, exclusive, true) }
+
+// FileIfThere is File for a reader of a record whose lock file may be gone:
+// like ExclusiveFileIfThere it never makes path+".lock" or its folder, and
+// fails with an error that is fs.ErrNotExist when the lock file is not there.
+func FileIfThere(path string, exclusive bool) (*Lock, error) { return file(path, exclusive, false) }
+
+func file(path string, exclusive, create bool) (*Lock, error) {
 	deadline := time.Now().Add(fileWait)
 	for {
-		l, err := acquire(path+".lock", exclusive)
+		l, err := take(path+".lock", exclusive, create)
 		if !errors.Is(err, ErrBusy) || time.Now().After(deadline) {
 			return l, err
 		}
@@ -68,11 +82,19 @@ func File(path string, exclusive bool) (*Lock, error) {
 	}
 }
 
-func acquire(path string, exclusive bool) (*Lock, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, fmt.Errorf("datalock: %w", err)
+func acquire(path string, exclusive bool) (*Lock, error) { return take(path, exclusive, true) }
+
+// take locks the file at path, making it and its folder first when create is
+// set. Without create a missing file is an error that is fs.ErrNotExist.
+func take(path string, exclusive, create bool) (*Lock, error) {
+	flag := os.O_RDWR
+	if create {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return nil, fmt.Errorf("datalock: %w", err)
+		}
+		flag |= os.O_CREATE
 	}
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	f, err := os.OpenFile(path, flag, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("datalock: %w", err)
 	}

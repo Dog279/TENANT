@@ -2,6 +2,8 @@ package datalock
 
 import (
 	"errors"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -88,5 +90,53 @@ func TestFileWaitsForTheHolder(t *testing.T) {
 	defer func() { fileWait = saved }()
 	if _, err := File(path, false); !errors.Is(err, ErrBusy) {
 		t.Fatalf("shared while exclusive held: err = %v, want ErrBusy", err)
+	}
+}
+
+// The IfThere locks are for a process that only looks: a lock file that is
+// not there is not made, nor its folder, and is fs.ErrNotExist. One that is
+// there is locked as ExclusiveFile and File lock it (TEN-664).
+func TestIfThereMakesNothing(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "gone")
+	path := filepath.Join(dir, "x.lock")
+	if _, err := ExclusiveFileIfThere(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("ExclusiveFileIfThere on a missing file = %v, want fs.ErrNotExist", err)
+	}
+	if _, err := FileIfThere(filepath.Join(dir, "x"), false); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("FileIfThere on a missing file = %v, want fs.ErrNotExist", err)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("a look made the folder: %v", err)
+	}
+	held, err := ExclusiveFile(path) // made by a process that holds it
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ExclusiveFileIfThere(path); !errors.Is(err, ErrBusy) {
+		t.Errorf("ExclusiveFileIfThere on a held file = %v, want ErrBusy", err)
+	}
+	if err := held.Release(); err != nil {
+		t.Fatal(err)
+	}
+	l, err := ExclusiveFileIfThere(path)
+	if err != nil {
+		t.Fatalf("ExclusiveFileIfThere on a free file = %v", err)
+	}
+	if err := l.Release(); err != nil {
+		t.Fatal(err)
+	}
+	made, err := ExclusiveFile(filepath.Join(dir, "y.lock")) // a lock file that is there, and free
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := made.Release(); err != nil {
+		t.Fatal(err)
+	}
+	shared, err := FileIfThere(filepath.Join(dir, "y"), false)
+	if err != nil {
+		t.Fatalf("FileIfThere on a file that is there = %v", err)
+	}
+	if err := shared.Release(); err != nil {
+		t.Fatal(err)
 	}
 }
