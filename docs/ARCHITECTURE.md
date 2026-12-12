@@ -140,7 +140,7 @@ generated from `internal/archtest/rules.go`, and
 | `internal/cnsa` | nothing in the module | leaf: the one TLS profile of every Fleet and Peer connection (TLS 1.3, AES-256-GCM, ML-KEM-1024, ML-DSA-87), and the check that a connection got it |
 | `internal/version` | nothing in the module | leaf |
 | `internal/procprotect` | nothing in the module | leaf: asks the operating system to keep other programs out of the process |
-| `internal/selfupdate` | nothing in the module | leaf: finding, verifying and swapping in a release binary; tenant update sequences it |
+| `internal/selfupdate` | `internal/version` | finding, verifying and swapping in a release binary; tenant update sequences it. It reads the project keys the build carries from internal/version itself (checks.go), so no caller can say a build carries fewer (TEN-636); version is a leaf, so it stays stdlib-only below |
 | `internal/runtrace` | nothing in the module | leaf |
 | `internal/cmdreg` | nothing in the module | leaf |
 | `internal/cron` | nothing in the module | leaf |

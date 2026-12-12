@@ -842,7 +842,7 @@ func (u *fleetUpdates) fetchFor(ctx context.Context, client *http.Client, repo, 
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", "", "", err
 	}
-	archive, said, err = fetchRelease(ctx, client, gh, rel, goos, arch, dir)
+	archive, said, _, err = fetchRelease(ctx, client, gh, rel, goos, arch, dir)
 	if err == nil {
 		var f *os.File
 		if f, err = os.Open(filepath.Join(dir, "checksums.txt")); err == nil {

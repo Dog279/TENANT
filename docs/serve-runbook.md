@@ -287,9 +287,18 @@ runs no other program to check a release. SECURITY.md, "Release signatures".)
 2. swaps the binary in with no gap, keeping the old one as `tenant.prev`;
 3. restarts Tenant, waiting for the running turn unless `--now`: the service (`tenant service
    restart`), or, where `tenant service` installed none, the running serve, which starts again by
-   itself (below);
+   itself (below). If the restart fails, the old binary goes back, the service is asked to start
+   it, and the update says how that went; a turn that ran past the wait stopped nothing, and the
+   old version still runs. If the old binary cannot be put back, the update says that, the new
+   binary stays in place, and `tenant update --rollback` tries again (TEN-636);
 4. polls `/api/status` for up to 90 s until it reports the new version; if it never does, the old binary
-   goes back and Tenant is restarted again.
+   goes back and Tenant is restarted again. When no running Tenant answered before the swap (it
+   was not running, or not at the address the update looked at), there is nothing to poll: the
+   update ends at the restart and prints `not confirmed: ...` under `updated X -> Y`.
+
+The binary is swapped in only on the verdict of a proven function (`selfupdate.Decide`,
+docs/VERIFIED-CORES.md) on what the update checked: the signature with the key this build
+carries, or with no key the checksums. Without one, nothing is installed.
 
 ```
 tenant update --check                 # one line, running vs the newest release; exit 10 when an update exists

@@ -42,7 +42,8 @@ package main
 //  3. The swap. The trial proved the new binary starts and reaches the
 //     master on this machine. The old child stops it, records StepCommit with
 //     a deadline, and swaps the binaries the way `tenant update` does
-//     (selfupdate.Swap), keeping the old one beside it.
+//     (selfupdate.Swap), keeping the old one beside it. The swap takes the
+//     verdict of what steps 0 and 1 checked (selfupdate.Decide, TEN-636).
 //  4. The restart, by the child itself, not by the service manager (whose
 //     restart rules differ by OS and by what an operator installed): on
 //     Linux and macOS the process execs the new binary in place, same
@@ -146,6 +147,9 @@ type childStaged struct {
 	// first is the binary's first run when it had not ended by the time the
 	// master had to be answered; nil when it had, and well.
 	first *childFirstRun
+	// checked is what held of the archive, for the verdict the swap takes
+	// (selfupdate.Decide): the rule it was taken under and its checks.
+	checked selfupdate.Checked
 }
 
 // childFirstRun is a new binary's first run on this machine, `version`: it
@@ -207,7 +211,8 @@ type childUpdater struct {
 
 	mu       sync.Mutex
 	applying *childStaged
-	verified string // the SHA-256 the release's verified material lists for this machine's archive
+	verified string             // the SHA-256 the release's verified material lists for this machine's archive
+	checked  selfupdate.Checked // what verifyRelease established about that material
 }
 
 var (
@@ -248,36 +253,37 @@ func childReason(err error) error {
 // build that sets none) can check no signature and asks the repository itself
 // instead (verifyPublished), which is the one step here that needs the
 // network. It says which check it was (fleet.VerifiedProjectKey,
-// fleet.VerifiedPublished).
-func (u *childUpdater) verifyRelease(ctx context.Context, p fleet.Update) (string, error) {
+// fleet.VerifiedPublished), and what selfupdate recorded of the checks it ran
+// (selfupdate.Checked), which the verdict at the swap is given.
+func (u *childUpdater) verifyRelease(ctx context.Context, p fleet.Update) (string, selfupdate.Checked, error) {
 	repo := childReleaseRepo()
-	keys, err := selfupdate.ParseKeys(version.ReleaseKeys)
+	chk, err := selfupdate.ReleaseChecks()
 	if err != nil {
-		return "", fmt.Errorf("this build's project key does not read (%v), and this machine takes no update until it runs a build whose key does", err)
+		return "", chk, fmt.Errorf("this build's project key does not read (%v), and this machine takes no update until it runs a build whose key does", err)
 	}
 	switch want := selfupdate.AssetName(p.Version, runtime.GOOS, runtime.GOARCH); {
-	case repo == "" && len(keys) == 0:
-		return "", errors.New(errNoReleaseIdentity)
+	case repo == "" && chk.Keys() == 0:
+		return "", chk, errors.New(errNoReleaseIdentity)
 	case p.Asset == "" || len(p.Checksums) == 0:
-		return "", errors.New("the master sent no release checksums or signature with the update, and this machine takes only an update whose release it verified " +
+		return "", chk, errors.New("the master sent no release checksums or signature with the update, and this machine takes only an update whose release it verified " +
 			"(update the master's Tenant, or on this machine `tenant child updates master`)")
 	case p.Asset != want:
-		return "", fmt.Errorf("the archive is %s, not %s, this machine's for version %s", fleetQuote(p.Asset), want, fleetQuote(p.Version))
-	case len(keys) == 0:
+		return "", chk, fmt.Errorf("the archive is %s, not %s, this machine's for version %s", fleetQuote(p.Asset), want, fleetQuote(p.Version))
+	case chk.Keys() == 0:
 		// A build that names no release and carries no key was refused above,
 		// so there is a repository to ask.
-		return verifyPublished(ctx, p, repo)
+		return verifyPublished(ctx, p, repo, chk)
 	case len(p.Signature) == 0:
-		return "", errors.New("the master sent no project signature with the release (its Tenant may be older, or the release carries none), and this machine takes only a release signed with the project key its Tenant carries " +
+		return "", chk, errors.New("the master sent no project signature with the release (its Tenant may be older, or the release carries none), and this machine takes only a release signed with the project key its Tenant carries " +
 			"(`tenant child updates master` on this machine trusts the master's hash instead)")
 	}
-	if _, err := selfupdate.VerifyProject(p.Checksums, p.Signature, keys); err != nil {
-		return "", fmt.Errorf("the release's project signature does not verify on this machine: %v", err)
+	if chk, err = chk.Signed(p.Checksums, p.Signature); err != nil {
+		return "", chk, fmt.Errorf("the release's project signature does not verify on this machine: %v", err)
 	}
-	if err := checksumsList(p); err != nil {
-		return "", err
+	if chk, err = chk.Lists(p.Asset, p.SHA256); err != nil {
+		return "", chk, err
 	}
-	return fleet.VerifiedProjectKey, nil
+	return fleet.VerifiedProjectKey, chk, nil
 }
 
 // verifyPublished is the default rule on a machine that can check no
@@ -291,38 +297,30 @@ func (u *childUpdater) verifyRelease(ctx context.Context, p fleet.Update) (strin
 // someone who can answer for the repository's host to this machine as well
 // as for its master. A machine whose Tenant carries the key never comes
 // here, so that it cannot be talked down to this.
-func verifyPublished(ctx context.Context, p fleet.Update, repo string) (string, error) {
+func verifyPublished(ctx context.Context, p fleet.Update, repo string, chk selfupdate.Checked) (string, selfupdate.Checked, error) {
 	// Both go into an address. The repository is this binary's own; the
 	// version is the master's word, and is held to a version's form.
 	if !repoShape.MatchString(repo) || strings.Contains(repo, "..") || !releaseShape.MatchString(p.Version) {
-		return "", fmt.Errorf("this machine can check no signature, and cannot ask for a release's checksums either: %s is not a release's version, or %s not a repository", fleetQuote(p.Version), fleetQuote(repo))
+		return "", chk, fmt.Errorf("this machine can check no signature, and cannot ask for a release's checksums either: %s is not a release's version, or %s not a repository", fleetQuote(p.Version), fleetQuote(repo))
 	}
 	fctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	sums, err := childFetchChecksums(fctx, repo, p.Version)
 	if err != nil {
-		return "", fmt.Errorf("this machine can check no signature (its Tenant carries no project key), so it asked %s itself for release %s's checksums, and did not get them: %v. "+
+		return "", chk, fmt.Errorf("this machine can check no signature (its Tenant carries no project key), so it asked %s itself for release %s's checksums, and did not get them: %v. "+
 			"To update it: on the machine, `tenant update --version v%s`, then restart its child; or `tenant child updates master` there, and it takes its master's word", repo, p.Version, err, p.Version)
 	}
 	switch got, ok := selfupdate.ParseChecksums(bytes.NewReader(sums))[p.Asset]; {
 	case !ok:
-		return "", fmt.Errorf("release %s of %s, as this machine fetched its checksums, lists no %s", p.Version, repo, p.Asset)
+		return "", chk, fmt.Errorf("release %s of %s, as this machine fetched its checksums, lists no %s", p.Version, repo, p.Asset)
 	case got != p.SHA256:
-		return "", fmt.Errorf("the archive is not the one release %s of %s lists: this machine fetched that release's checksums itself, and they give another SHA-256 for %s than the master named", p.Version, repo, p.Asset)
+		return "", chk, fmt.Errorf("the archive is not the one release %s of %s lists: this machine fetched that release's checksums itself, and they give another SHA-256 for %s than the master named", p.Version, repo, p.Asset)
 	}
-	return fleet.VerifiedPublished, nil
-}
-
-// checksumsList checks that a release's verified checksums list the archive
-// with the SHA-256 the master named.
-func checksumsList(p fleet.Update) error {
-	switch got, ok := selfupdate.ParseChecksums(bytes.NewReader(p.Checksums))[p.Asset]; {
-	case !ok:
-		return fmt.Errorf("the release's checksums list no %s", p.Asset)
-	case got != p.SHA256:
-		return fmt.Errorf("the release's checksums list another SHA-256 for %s than the master named", p.Asset)
+	chk, err = chk.Published(sums).Lists(p.Asset, p.SHA256)
+	if err != nil {
+		return "", chk, err
 	}
-	return nil
+	return fleet.VerifiedPublished, chk, nil
 }
 
 func newChildUpdater(dir, exe string, log *slog.Logger) *childUpdater {
@@ -370,26 +368,47 @@ func (u *childUpdater) take(ctx context.Context, p fleet.Update) (fleet.UpdateAc
 	}
 	// One transfer at a time: anything else in the folder is an older one.
 	part := filepath.Join(dir, p.SHA256+".part") // p.SHA256 is 64 lowercase hex digits (fleet.Update.validate)
-	how := ""
-	if rule == fleet.UpdatesRelease {
-		sent := p.Asset != "" || len(p.Checksums) > 0 || len(p.Signature) > 0
-		if sent || u.verified != p.SHA256 {
-			u.verified = ""
-			var err error
-			if how, err = u.verifyRelease(ctx, p); err != nil {
-				_ = os.Remove(part) // nothing of an archive this machine will not take stays
-				return fleet.UpdateAck{}, fmt.Errorf("%w; nothing was changed", err)
-			}
-			u.verified = p.SHA256
-		}
+	how, chk, err := u.checksFor(ctx, p, rule)
+	if err != nil {
+		_ = os.Remove(part) // nothing of an archive this machine will not take stays
+		return fleet.UpdateAck{}, fmt.Errorf("%w; nothing was changed", err)
 	}
-	ack, err := u.write(ctx, p, dir, part)
+	ack, err := u.write(ctx, p, dir, part, chk)
 	ack.Rule, ack.Verified = string(rule), how
 	return ack, err
 }
 
-// write takes one piece of an archive whose rule has been applied.
-func (u *childUpdater) write(ctx context.Context, p fleet.Update, dir, part string) (fleet.UpdateAck, error) {
+// write takes one piece of an archive whose rule has been applied: chk is
+// what held of the archive under it.
+// checksFor starts what the swap's verdict will be given, under the rule in
+// force on this machine, read from its own child.json by take: under the
+// master rule the archive is held to the SHA-256 the master named; under the
+// release rule the release's material is verified first (verifyRelease),
+// once per archive. Only this function may start the master rule's checks
+// (internal/archtest): which rule applies is this machine's word, not a
+// caller's. A rule that is neither fails closed.
+func (u *childUpdater) checksFor(ctx context.Context, p fleet.Update, rule fleet.UpdateRule) (string, selfupdate.Checked, error) {
+	switch rule {
+	case fleet.UpdatesMaster:
+		return "", selfupdate.MasterChecks(p.SHA256), nil
+	case fleet.UpdatesRelease:
+	default:
+		return "", selfupdate.Checked{}, fmt.Errorf("this machine's update rule %q is neither %q nor %q", rule, fleet.UpdatesRelease, fleet.UpdatesMaster)
+	}
+	sent := p.Asset != "" || len(p.Checksums) > 0 || len(p.Signature) > 0
+	if sent || u.verified != p.SHA256 {
+		u.verified = ""
+		how, checked, err := u.verifyRelease(ctx, p)
+		if err != nil {
+			return "", checked, err
+		}
+		u.verified, u.checked = p.SHA256, checked
+		return how, checked, nil
+	}
+	return "", u.checked, nil
+}
+
+func (u *childUpdater) write(ctx context.Context, p fleet.Update, dir, part string, chk selfupdate.Checked) (fleet.UpdateAck, error) {
 	if old, err := os.ReadDir(dir); err == nil {
 		for _, e := range old {
 			if e.Name() != filepath.Base(part) {
@@ -425,20 +444,20 @@ func (u *childUpdater) write(ctx context.Context, p fleet.Update, dir, part stri
 	}
 	// Whole. Untrusted until its hash is the one it was sent with.
 	defer os.Remove(part)
-	got, err := selfupdate.SHA256(part)
+	chk, err = chk.Hashed(part) // held to the SHA-256 it was sent with: the master's, which a release's checksums list under the release rule
+	if errors.Is(err, selfupdate.ErrMismatch) {
+		u.log.Warn("fleet child: an update arrived damaged and was deleted", "err", err)
+		return fleet.UpdateAck{}, errors.New("the archive that arrived does not hash to the SHA-256 it was sent with: it was deleted and nothing was changed")
+	}
 	if err != nil {
 		return fleet.UpdateAck{}, err
-	}
-	if got != p.SHA256 {
-		u.log.Warn("fleet child: an update arrived damaged and was deleted", "want", p.SHA256, "got", got)
-		return fleet.UpdateAck{}, errors.New("the archive that arrived does not hash to the SHA-256 it was sent with: it was deleted and nothing was changed")
 	}
 	bin, first, err := u.stage(ctx, part, p.Version)
 	if err != nil {
 		removeStage(u.exe)
 		return fleet.UpdateAck{}, fmt.Errorf("%w; nothing was changed", err)
 	}
-	s := childStaged{to: p.Version, sha: p.SHA256, binary: bin, first: first}
+	s := childStaged{to: p.Version, sha: p.SHA256, binary: bin, first: first, checked: chk}
 	u.applying = &s
 	select {
 	case u.ready <- s:
@@ -623,7 +642,7 @@ func childApply(ctx context.Context, dir, exe string, s childStaged, log *slog.L
 	if err := fleet.WriteChildUpdate(dir, st); err != nil {
 		return fail("the update's state cannot be recorded: " + err.Error())
 	}
-	waited, err := childSwap(exe, s.binary)
+	waited, err := childSwap(exe, s.binary, s.checked)
 	if err != nil {
 		return fail("the new version could not be put in place: " + err.Error())
 	}
@@ -786,20 +805,23 @@ func childKeep(ctx context.Context, exe, dir string, log *slog.Logger) error {
 	}
 }
 
-// childSwap is selfupdate.Swap, with room made for it: on Windows the
+// childSwap is selfupdate.Swap on the verdict chk adds up to
+// (selfupdate.Decide, TEN-636), with room made for it: on Windows the
 // previous binary may still run (a keeper, childKeep), and a running binary
 // cannot be deleted but can be renamed, so it is renamed aside to be
-// deleted once it has exited.
-func childSwap(exe, staged string) (waited time.Duration, err error) {
+// deleted once it has exited. With no verdict nothing is moved, and Swap
+// refuses.
+func childSwap(exe, staged string, chk selfupdate.Checked) (waited time.Duration, err error) {
+	v := selfupdate.Decide(chk)
 	prev := selfupdate.PrevPath(exe)
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS == "windows" && v != nil {
 		if err := os.Remove(prev); err != nil && !errors.Is(err, os.ErrNotExist) {
 			if err := os.Rename(prev, fmt.Sprintf("%s.%d.old", prev, time.Now().UnixNano())); err != nil {
 				return 0, err
 			}
 		}
 	}
-	return selfupdate.Swap(exe, staged)
+	return selfupdate.Swap(exe, staged, v)
 }
 
 // sweepOldBinaries deletes the binaries an update or a rollback set aside

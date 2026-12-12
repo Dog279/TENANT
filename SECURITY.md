@@ -502,6 +502,8 @@ This is the whole list. Nothing else in Tenant is machine-checked.
 | `chainFrom`, same file | The link a record must chain from: the last record's for the next one; for a record read again, 64 zeros for record 1 and the link kept of the record before it for any other; none for a record out of place. |
 | `chainOpen`, same file | It reports an archive or a bundle whose last line so far is not its closing line, which the walk calls cut short when the next source starts or the walk ends. |
 | `follows`, same file | Whether a record's number is the one after the head's; it never adds past the largest number, where Go's addition would wrap to the smallest. |
+| `Decide` in `internal/selfupdate/verdict_core.go` | An update gets the verdict a binary is swapped in on exactly when one of three cases held, and in each the archive's own bytes were found to hash to the SHA-256 it is held to: under the release rule, the build carries at least one project key, the release's signature verified with one of them and its checksums list the archive; or the build carries no key, no signature is claimed, and the checksums list the archive; or under `updates master`, the archive hashes to the SHA-256 the master named. So a build that carries a key never takes a release on its checksums alone, under `updates master` nothing but the master's hash counts, and a rule that is neither word, or a count of keys below zero, gets no verdict. |
+| `MasterChecks`, same file | It starts the master rule's checks with nothing found yet: the archive held to the SHA-256 given, no key, no signature, no checksums, not hashed. Only the fleet machine's `childUpdater.checksFor` may call it. |
 
 The first three decide the one case where a sandboxed command is uid 0 inside
 its container: on rootless Docker, where uid 0 inside is the account Tenant
@@ -536,7 +538,7 @@ what they start and nothing else does, that a helper takes its parent's
 stamps (`inheritExecSurface`), and which actions the relay's lock counts as
 guarded (`relayExecLocks`). Tests hold those.
 
-The last six (TEN-635) check the two logs kept as hash chains: a
+The six after those (TEN-635) check the two logs kept as hash chains: a
 fleet machine's audit log, and the Security log. Both are proven with the
 hash functions taken as given: a hash is a string the caller computed, and
 the proof is told only whether two are equal. Not part of the proof: that
@@ -550,6 +552,28 @@ written new from its start by whoever can write it (with the key, for the
 Security log): the anchor and the witness find a truncated or rolled back
 Security log, and a fleet master's copy of the hash of each call's record
 finds a cut audit log.
+
+The last two decide whether an update swaps a new binary in, in `tenant
+update` and on a fleet machine. `Swap` installs nothing without the evidence
+`Decide` returns, and refuses a verdict that names no case, so a zero one,
+which Go lets another package make without naming the type, installs
+nothing. The architecture test keeps the asking to the two places that swap
+(`updateEnv.swapIn` and `childSwap` in `cmd/tenant`). What `Decide` is asked
+about is `selfupdate`'s own: its fields are set only in
+`internal/selfupdate/checks.go`, each by the check it names on the bytes it
+is given, and each step clears what follows it, so a later step is made
+again. The build's keys are read there too, and only the build's link flags
+set them (an architecture test). Which rule applies is the fleet machine's
+own word, in its `child.json`: only `childUpdater.checksFor`, which reads
+it, may start the master rule's checks (`MasterChecks`, held to that
+caller), and a rule that is neither word is refused. Not part of its proof:
+that a signature that verified was made with the project key (Ed25519) and
+that a hash names one file (SHA-256); where the bytes the checks run on came
+from (the checksums a build with no key fetched for itself, and under
+`updates master` the SHA-256 the master named); and that the binary swapped
+in is the one unpacked from the archive that was hashed. Tests hold the
+last. A rollback puts back the binary that was installed before, and takes
+no verdict.
 
 What a proof does not cover:
 
@@ -622,6 +646,10 @@ What a proof does not cover:
   check the fleet audit log's chain and the Security log's, and what their
   proof leaves out: the hash functions, what the callers read and compute,
   and what a chain cannot show.
+- 2026-12-12 (TEN-636): added to What is machine-checked the function that
+  decides whether an update may swap a binary in, and what its proof leaves
+  out: the signature and hash algorithms, how its callers set what they
+  checked, and that the binary is the one they checked.
 - 2026-12-12 (TEN-664): the `frameStep` row says the dropped frame leaves
   the link up, and, apart from what is proven, that the caller now answers a
   machine's ask for a decision no while `fleet.json` cannot be read.

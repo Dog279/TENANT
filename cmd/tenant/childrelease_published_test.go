@@ -55,6 +55,11 @@ func TestChildWithNoKeyAsksTheRepository(t *testing.T) {
 			if want := []string{testReleaseRepo + " 3.0.0"}; !slices.Equal(*asked, want) {
 				t.Errorf("asked %q, want %q: this Tenant's own repository, for the version named", *asked, want)
 			}
+			// What goes to the swap's verdict (TEN-636): no key, no
+			// signature, and the release's checksums.
+			if got, want := u.checked.String(), `rule "release", 0 keys, signed false, listed true, hashed false`; got != want {
+				t.Errorf("checked %s, want %s: the release rule with no key and the checksums listed", got, want)
+			}
 			data := fleet.Update{Version: "3.0.0", SHA256: shaOf(genuine), Size: int64(len(genuine)), Data: genuine[:100]}
 			if ack, err := u.piece(ctx, data); err != nil || ack.Received != 100 {
 				t.Fatalf("a piece: %+v, %v", ack, err)

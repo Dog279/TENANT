@@ -241,6 +241,11 @@ func TestChildUpdateRefusals(t *testing.T) {
 		if s.to != "3.0.0" || s.sha != shaOf(archive) || filepath.Dir(s.binary) != childStageDir(u.exe) || e2eMarkOf(t, s.binary) != "3.0.0" {
 			t.Errorf("staged %+v", s)
 		}
+		// Under `updates master` the master's hash is what goes to the
+		// swap's verdict, and nothing else (TEN-636).
+		if got, want := s.checked.String(), `rule "master", 0 keys, signed false, listed false, hashed true`; got != want || selfupdate.Decide(s.checked) == nil {
+			t.Errorf("checked %s, want %s: the master rule and its hash, a verdict", got, want)
+		}
 		// The master asks again: the same archive is being applied; another
 		// one is not taken.
 		p := fleet.Update{Version: "3.0.0", SHA256: shaOf(archive), Size: int64(len(archive))}
@@ -1184,6 +1189,53 @@ func FuzzChildUpdatePieces(f *testing.F) {
 			}
 		}
 	})
+}
+
+// A fleet machine's swap takes the verdict of what its checks found
+// (TEN-636): checks that add up to no case install nothing and move nothing,
+// the rollback point included; the master's hash under `updates master` does.
+func TestChildSwapTakesOnlyAVerdict(t *testing.T) {
+	dir := t.TempDir()
+	exe, staged := filepath.Join(dir, exeName()), filepath.Join(dir, "staged")
+	prev := selfupdate.PrevPath(exe)
+	for path, body := range map[string]string{exe: "old", staged: "new", prev: "older"} {
+		if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// What a driver can have of the checks comes from selfupdate alone, which
+	// records only a check it ran: nothing checked, and a hash not yet found
+	// to hold, are no case.
+	sha, err := selfupdate.SHA256(staged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]selfupdate.Checked{
+		"nothing checked":                   {},
+		"the master's word, not yet hashed": selfupdate.MasterChecks(sha),
+	} {
+		if _, err := childSwap(exe, staged, c); !errors.Is(err, selfupdate.ErrUnverified) {
+			t.Errorf("childSwap on %s (%s) = %v, want ErrUnverified", name, c, err)
+		}
+	}
+	if _, err := selfupdate.MasterChecks(strings.Repeat("0", 64)).Hashed(staged); !errors.Is(err, selfupdate.ErrMismatch) {
+		t.Errorf("an archive held to another hash = %v, want ErrMismatch", err)
+	}
+	for path, want := range map[string]string{exe: "old", staged: "new", prev: "older"} {
+		if b, err := os.ReadFile(path); err != nil || string(b) != want {
+			t.Errorf("%s holds %q (%v) after refused swaps, want %q", filepath.Base(path), b, err, want)
+		}
+	}
+	hashed, err := selfupdate.MasterChecks(sha).Hashed(staged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := childSwap(exe, staged, hashed); err != nil {
+		t.Fatalf("childSwap on the master's hash: %v", err)
+	}
+	if b, _ := os.ReadFile(exe); string(b) != "new" {
+		t.Errorf("after the swap the binary holds %q, want the new one", b)
+	}
 }
 
 // What an update unpacked is removed even when the file is still held for a

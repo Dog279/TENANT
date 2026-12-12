@@ -257,6 +257,12 @@ func TestUpdateFlow(t *testing.T) {
 		untouched bool   // nothing was fetched and no staging folder was made
 		path      string // a request path the release API must have seen
 		auth      string // an Authorization header it must have seen
+		// restartErr fails the service's restart, after it removes the
+		// previous binary when noPrev (only the first when failOnce); marker
+		// says the update's marker is left.
+		restartErr               error
+		noPrev, marker, failOnce bool
+		noHub                    bool // no running Tenant answers before the swap
 	}{
 		{name: "happy path", running: "1.0.0", hub: "9.9.9", opts: updateOpts{yes: true},
 			out: "updated 1.0.0 -> 9.9.9", swapped: true, prev: true, backup: true, restarts: []bool{false}},
@@ -279,6 +285,31 @@ func TestUpdateFlow(t *testing.T) {
 		{name: "a first run that never answers is stopped", running: "1.0.0", hub: "9.9.9", opts: updateOpts{yes: true},
 			prep: func(t *testing.T, _ *fakeRelease) { slowFirstRun(t, "1m", 100*time.Millisecond, time.Second) },
 			code: 1, errText: "version: it did not answer within 1s and was stopped"},
+		// A restart that fails puts the previous binary back (TEN-636), and
+		// says so; if that fails too, it says that, and the marker stays.
+		// A failed service restart may have stopped Tenant: the old binary,
+		// put back, is started again, and the error says how that went.
+		{name: "a failed restart rolls back", running: "1.0.0", hub: "9.9.9", opts: updateOpts{yes: true}, restartErr: errors.New("the service manager said no"), failOnce: true,
+			code: 1, errText: "the service manager said no; Tenant was not restarted on 9.9.9, so the previous binary was put back, and 1.0.0 was started again; if the new version migrated data, restore with:",
+			backup: true, restarts: []bool{false, true}},
+		{name: "a failed restart rolls back, and the old binary does not start either", running: "1.0.0", hub: "9.9.9", opts: updateOpts{yes: true}, restartErr: errors.New("the service manager said no"),
+			code: 1, errText: "so the previous binary was put back, and starting it failed too (the service manager said no): `tenant service start` starts 1.0.0; if the new version migrated data, restore with:",
+			backup: true, restarts: []bool{false, true}},
+		// A turn that ran past the wait stopped nothing: the old version
+		// still runs, and the new one never ran, so no restore is said.
+		{name: "a turn that runs past the wait", running: "1.0.0", hub: "9.9.9", opts: updateOpts{yes: true}, restartErr: notStopped{errStillBusy},
+			code: 1, errText: "still busy; use --now; Tenant was not restarted on 9.9.9, so the previous binary was put back: 1.0.0 still runs, and the update can be run again",
+			backup: true, restarts: []bool{false}},
+		{name: "the wait for the turn is interrupted", running: "1.0.0", hub: "9.9.9", opts: updateOpts{yes: true}, restartErr: notStopped{context.Canceled},
+			code: 1, errText: "context canceled; Tenant was not restarted on 9.9.9, so the previous binary was put back: 1.0.0 still runs, and the update can be run again",
+			backup: true, restarts: []bool{false}},
+		{name: "a failed restart whose rollback fails", running: "1.0.0", hub: "9.9.9", opts: updateOpts{yes: true}, restartErr: errors.New("the service manager said no"), noPrev: true,
+			code: 1, errText: "the service manager said no; Tenant was not restarted on 9.9.9, and the previous binary could not be put back (nothing to roll back to",
+			swapped: true, backup: true, restarts: []bool{false}, marker: true},
+		// With no running Tenant to ask, the update ends at the restart and
+		// says that nothing confirmed it.
+		{name: "no running Tenant to confirm with", running: "1.0.0", opts: updateOpts{yes: true}, noHub: true,
+			out: "updated 1.0.0 -> 9.9.9\nnot confirmed: no running Tenant answered at ", swapped: true, prev: true, backup: true, restarts: []bool{false}},
 		{name: "health mismatch rolls back", running: "1.0.0", hub: "1.0.0", opts: updateOpts{yes: true},
 			code: 1, errText: "rolled the binary back; if the new version migrated data, restore with: tenant service stop && tenant backup restore",
 			backup: true, restarts: []bool{false, true}},
@@ -347,6 +378,21 @@ func TestUpdateFlow(t *testing.T) {
 			}
 			in := newInstall(t)
 			u := in.env(f, tc.stdin)
+			if tc.restartErr != nil {
+				u.restart = func(_ context.Context, now bool) error {
+					in.restarts = append(in.restarts, now)
+					if tc.noPrev {
+						_ = os.Remove(selfupdate.PrevPath(in.exe))
+					}
+					if tc.failOnce && len(in.restarts) > 1 {
+						return nil
+					}
+					return tc.restartErr
+				}
+			}
+			if tc.noHub {
+				u.hub = f.srv.URL + "/nothing-here"
+			}
 			if tc.noService {
 				u.restart = nil
 				wasRunning, wasStarters := runningTenant, startersOf
@@ -403,8 +449,8 @@ func TestUpdateFlow(t *testing.T) {
 			if _, err := os.Stat(preUpdateBackupPath(in.data, tc.running)); (err == nil) != tc.backup {
 				t.Errorf("backup written = %v, want %v", err == nil, tc.backup)
 			}
-			if _, ok, _ := selfupdate.ReadState(updateMarker(in.data)); ok {
-				t.Error("the marker was left behind")
+			if _, ok, _ := selfupdate.ReadState(updateMarker(in.data)); ok != tc.marker {
+				t.Errorf("the marker left = %v, want %v", ok, tc.marker)
 			}
 			if !slices.Equal(in.restarts, tc.restarts) {
 				t.Errorf("restarts (now flags) = %v, want %v", in.restarts, tc.restarts)
@@ -595,7 +641,7 @@ func TestUpdateLive(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := selfupdate.Verify(filepath.Join(dir, asset), filepath.Join(dir, "checksums.txt")); err != nil {
+	if _, err := checkRelease(dir, asset, rel.Tag, false); err != nil {
 		t.Fatal(err)
 	}
 	bin := filepath.Join(dir, exeName())

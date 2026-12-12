@@ -17,6 +17,10 @@ import (
 // cannot make way until that process exits.
 var ErrPrevInUse = errors.New("the previous version is still running and holds the .prev binary; restart Tenant, then retry")
 
+// ErrUnverified is Swap's refusal of a binary that no verdict vouches for
+// (Decide, TEN-636). Nothing was changed.
+var ErrUnverified = errors.New("refused to install the new binary: nothing verified the release it came from (no verdict), so nothing was changed")
+
 // Test seams: TestSwapNoGap fails each to prove what every step leaves behind.
 var (
 	linkFn   = os.Link
@@ -91,9 +95,10 @@ func sibling(exe, tag string) string {
 	return exe + tag
 }
 
-// Swap installs staged (a verified, smoke-tested binary on exe's filesystem)
-// as exe, keeps the old binary at PrevPath(exe) for Rollback, and gives the
-// new file the old one's mode.
+// Swap installs staged (a smoke-tested binary on exe's filesystem) as exe,
+// keeps the old binary at PrevPath(exe) for Rollback, and gives the new file
+// the old one's mode. v is the verdict on the archive staged came from
+// (Decide): without one Swap refuses with ErrUnverified and touches nothing.
 //
 // Unix: a hard link puts the old binary under both names, then one rename
 // replaces the exe entry atomically, so there is no instant at which exe is
@@ -111,7 +116,14 @@ func sibling(exe, tag string) string {
 //
 // waited is how long the renames waited for a held file, for the caller to
 // say so: zero on Unix, and on Windows when nothing held either file.
-func Swap(exe, staged string) (waited time.Duration, err error) {
+//
+// Swap takes only a verdict that names a case Decide gives (vouches): another
+// package cannot name the type, but Go's type inference can make a zero one
+// (new(T), T inferred from Swap's own signature), which names no case.
+func Swap(exe, staged string, v *verdict) (waited time.Duration, err error) {
+	if !vouches(v) {
+		return 0, ErrUnverified
+	}
 	info, err := os.Stat(exe)
 	if err != nil {
 		return 0, err
@@ -169,4 +181,10 @@ func Rollback(exe string) error {
 	}
 	_ = os.Remove(parked) // fails while the demoted binary still runs; RemoveParked deletes it after it has exited
 	return nil
+}
+
+// vouches reports whether v is a verdict Decide could have given: one that
+// names a case. A nil one, or a zero one made without Decide, does not.
+func vouches(v *verdict) bool {
+	return v != nil && v.basis >= bySignature && v.basis <= byMaster
 }

@@ -30,7 +30,7 @@ type core struct {
 	File     string              // the Go file, from the module root: *_core.go
 	Claims   string              // the .gobra file of claims beside it
 	Evidence []string            // unexported struct types: only File makes a value of one or writes its fields
-	Callers  map[string][]string // a function of File: the functions of its package that may name it, and do, a method as Type.name
+	Callers  map[string][]string // a function of File: the functions that may name it, and do: in its package as Func or Type.method, elsewhere as dir:Func
 }
 
 var cores = []core{
@@ -97,6 +97,18 @@ var cores = []core{
 		File:    "cmd/tenant/origin_core.go",
 		Claims:  "cmd/tenant/origin_claims.gobra",
 		Callers: map[string][]string{"screenAllowed": {"operatorTurn"}, "switchAllows": {"discordRelayManager.execLocked", "buildCronRunner"}},
+	},
+	{
+		// A binary is swapped in only on a verdict: a release whose signature
+		// verified with a key the build carries, a release's checksums on a
+		// build that carries none, or the master's hash under `updates
+		// master` (TEN-636). Swap refuses without one; the two drivers of an
+		// update ask for it at their swap and nowhere else.
+		File:     "internal/selfupdate/verdict_core.go",
+		Claims:   "internal/selfupdate/verdict_claims.gobra",
+		Evidence: []string{"verdict"},
+		Callers: map[string][]string{"Decide": {"cmd/tenant:updateEnv.swapIn", "cmd/tenant:childSwap"},
+			"MasterChecks": {"cmd/tenant:childUpdater.checksFor"}},
 	},
 }
 
@@ -217,36 +229,7 @@ func coreViolations(cs []core, files []srcFile, marked map[string]bool, script, 
 				}
 			}
 		}
-		fns := make([]string, 0, len(c.Callers))
-		for fn := range c.Callers {
-			fns = append(fns, fn)
-		}
-		sort.Strings(fns)
-		for _, fn := range fns {
-			if !declaresFunc(f, fn) {
-				say("%s: %s has a list of callers, but is not a function declared in it", c.File, fn)
-				continue
-			}
-			calls := map[string]bool{}
-			for _, o := range others {
-				for _, decl := range o.ast.Decls {
-					in := declName(decl)
-					if !namesIdent(decl, fn) {
-						continue
-					}
-					if calls[in] = true; !slices.Contains(c.Callers[fn], in) {
-						say("%s: %s names %s, which only %s may outside %s", o.rel, in, fn, strings.Join(c.Callers[fn], ", "), c.File)
-					}
-				}
-			}
-			// A listed caller that no longer asks the core decides by itself,
-			// and the proof says nothing of what it decides.
-			for _, caller := range c.Callers[fn] {
-				if !calls[caller] {
-					say("%s: %s is listed as a caller of %s and does not name it", c.File, caller, fn)
-				}
-			}
-		}
+		out = append(out, callerViolations(c, f, files)...)
 	}
 	var unlisted []string
 	for name := range marked {
@@ -259,6 +242,103 @@ func coreViolations(cs []core, files []srcFile, marked map[string]bool, script, 
 		say("%s carries the header %q, so Gobra takes it as a file to verify, but it is no listed core (internal/archtest/cores.go)", name, gobraHeader)
 	}
 	return append(out, proofJobViolations(dirs, script, workflow)...)
+}
+
+// callerViolations holds each function of core c that has a list of callers
+// to that list. In the core's package a caller is named as it is declared
+// (allowed, Type.method). An exported function is held in the rest of the
+// tree too, where a caller is named by its directory and then its name
+// ("cmd/tenant:childSwap"), and a use is the function's name after the name
+// the file imports the core's package as.
+func callerViolations(c core, f *ast.File, files []srcFile) []string {
+	var out []string
+	say := func(format string, a ...any) { out = append(out, fmt.Sprintf(format, a...)) }
+	dir := path.Dir(c.File)
+	fns := make([]string, 0, len(c.Callers))
+	for fn := range c.Callers {
+		fns = append(fns, fn)
+	}
+	sort.Strings(fns)
+	for _, fn := range fns {
+		if !declaresFunc(f, fn) {
+			say("%s: %s has a list of callers, but is not a function declared in it", c.File, fn)
+			continue
+		}
+		calls := map[string]bool{}
+		for _, o := range files {
+			names, prefix := func(d ast.Decl) bool { return namesIdent(d, fn) }, ""
+			if od := path.Dir(o.rel); od != dir {
+				pkgs := importedAs(o.ast, dir)
+				if len(pkgs) == 0 {
+					continue
+				}
+				names = func(d ast.Decl) bool { return namesFrom(d, pkgs, fn) }
+				prefix = od + ":"
+			} else if o.rel == c.File {
+				continue
+			}
+			for _, decl := range o.ast.Decls {
+				if !names(decl) {
+					continue
+				}
+				in := prefix + declName(decl)
+				if calls[in] = true; !slices.Contains(c.Callers[fn], in) {
+					say("%s: %s names %s, which only %s may outside %s", o.rel, in, fn, strings.Join(c.Callers[fn], ", "), c.File)
+				}
+			}
+		}
+		// A listed caller that no longer asks the core decides by itself,
+		// and the proof says nothing of what it decides.
+		for _, caller := range c.Callers[fn] {
+			if !calls[caller] {
+				say("%s: %s is listed as a caller of %s and does not name it", c.File, caller, fn)
+			}
+		}
+	}
+	return out
+}
+
+// importedAs lists every name f imports the package in directory dir of this
+// module under ("." for a dot import): a file may import it twice, under two
+// names. None when it does not import it. It reads the imports themselves,
+// not a map by name: two dot imports share the name ".".
+func importedAs(f *ast.File, dir string) []string {
+	var out []string
+	for _, im := range f.Imports {
+		if p, _ := strconv.Unquote(im.Path.Value); strings.HasSuffix(p, "/"+dir) {
+			name := path.Base(dir)
+			if im.Name != nil {
+				name = im.Name.Name
+			}
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// namesFrom reports whether d names fn under any of the names its file
+// imports fn's package as.
+func namesFrom(d ast.Decl, pkgs []string, fn string) bool {
+	for _, pkg := range pkgs {
+		if pkg == "." && namesIdent(d, fn) || pkg != "." && namesSelector(d, pkg, fn) {
+			return true
+		}
+	}
+	return false
+}
+
+// namesSelector reports whether n uses pkg.name. A selector of the same name
+// on something else, later in n, does not undo one found earlier.
+func namesSelector(n ast.Node, pkg, name string) bool {
+	found := false
+	ast.Inspect(n, func(n ast.Node) bool {
+		if sel, ok := n.(*ast.SelectorExpr); ok && sel.Sel.Name == name {
+			id, ok := sel.X.(*ast.Ident)
+			found = found || ok && id.Name == pkg
+		}
+		return !found
+	})
+	return found
 }
 
 var (

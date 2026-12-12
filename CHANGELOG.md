@@ -33,6 +33,24 @@ Releases page.
   header naming the largest record number, a record numbered with the smallest is no
   longer taken as the next one. (TEN-635)
 
+- **`tenant update`: a restart that fails puts the previous binary back, and a binary is
+  swapped in only on a verdict that is proven.** When the new binary was in place and the
+  restart failed (the service manager refused, a turn ran past the wait, or the running
+  serve could not be asked), the update stopped there and said that a restart would finish
+  it, though nothing had shown that the new version runs. It now puts the previous binary
+  back, asks the service manager to start it again (a failed restart may have stopped
+  Tenant), and says how each step went. A turn that ran past the wait stopped nothing: the
+  old version still runs, and the update can simply be run again. An update that found no
+  running Tenant to ask whether the new version came up now says that nothing confirmed
+  it. And both updates, `tenant update` and a fleet machine's, now swap a binary in only
+  on a verdict that one function makes from what the update checked: a release signed with
+  a key the build carries, a release's checksums on a build that carries none, or under
+  `updates master` the hash the master named, and in each case the archive's own bytes
+  found to have that hash. Without one, nothing is installed. Gobra proves that the
+  function gives a verdict in those cases and in no other, and what it is asked about is
+  recorded only by the checks themselves, so no other code can claim a check it did not
+  run (SECURITY.md, "What is machine-checked"). (TEN-636)
+
 - **Fleet on Windows: a read of `fleet.json` waits out a program that holds it for an
   instant.** A scanner, an indexer or a sync tool that opens `fleet.json` just after it
   is saved, without letting others read it, made the master's next read of it fail. One

@@ -13,7 +13,6 @@ import (
 	"bufio"
 	"cmp"
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"flag"
 	"fmt"
@@ -319,7 +318,7 @@ func runUpdate(ctx context.Context, u *updateEnv, o updateOpts) (err error) {
 	if err := os.MkdirAll(stage, 0o700); err != nil {
 		return err
 	}
-	archive, said, err := fetchRelease(ctx, u.client, gh, rel, runtime.GOOS, runtime.GOARCH, stage)
+	archive, said, chk, err := fetchRelease(ctx, u.client, gh, rel, runtime.GOOS, runtime.GOARCH, stage)
 	if err != nil {
 		return err
 	}
@@ -443,16 +442,7 @@ func runUpdate(ctx context.Context, u *updateEnv, o updateOpts) (err error) {
 	if u.restart == nil {
 		running, tasks = runningTenant(u.exe), startersOf(ctx, u.exe)
 	}
-	// A serve that started again by itself after an earlier update is kept
-	// by the process of the version before (serverestart.go), which on
-	// Windows still holds that binary's file: it is set aside as a fleet
-	// child's is (childSwap), and deleted once that process has gone.
-	swap := selfupdate.Swap
-	if u.ask != nil {
-		sweepOldBinaries(u.exe)
-		swap = childSwap
-	}
-	waited, err := swap(u.exe, staged)
+	waited, err := u.swapIn(staged, chk)
 	if err != nil {
 		_ = selfupdate.ClearState(marker)
 		if errors.Is(err, selfupdate.ErrPrevInUse) {
@@ -464,31 +454,14 @@ func runUpdate(ctx context.Context, u *updateEnv, o updateOpts) (err error) {
 		fmt.Fprintf(u.out, "waited %s for the binary: another program had it open\n", waited.Round(100*time.Millisecond))
 	}
 	_ = os.RemoveAll(stage)
-	// 9. Restart: the service manager's, where it runs Tenant; else the
-	// running serve is asked to start again by itself. When nothing takes
-	// that request (no serve runs here, or one from before it could), there
-	// is nothing more to do: the operator restarts, and the new binary is
-	// simply what starts.
+	// 9. Restart (restartNew). One that fails has put the previous binary
+	// back. When nothing was restarted, the operator restarts, and the new
+	// binary is simply what starts.
 	st.Step = "restart"
 	_ = selfupdate.WriteState(marker, st)
-	restart := u.restart
-	if restart == nil && u.ask != nil {
-		took, err := u.ask(ctx, o.now)
-		if err != nil {
-			return fmt.Errorf("%w; the new binary is in place, and restarting Tenant finishes the update", err)
-		}
-		if took {
-			restart = func(ctx context.Context, now bool) error {
-				if took, err := u.ask(ctx, now); err != nil || !took {
-					return cmp.Or(err, errors.New("nothing took the request to start again"))
-				}
-				return nil
-			}
-		}
-	} else if restart != nil {
-		if err := restart(ctx, o.now); err != nil {
-			return fmt.Errorf("%w; the new binary is in place, `tenant service restart --now` finishes the update", err)
-		}
+	restart, err := u.restartNew(ctx, o.now, marker, newV, backupPath)
+	if err != nil {
+		return err
 	}
 	if restart == nil {
 		_ = selfupdate.ClearState(marker)
@@ -496,9 +469,11 @@ func runUpdate(ctx context.Context, u *updateEnv, o updateOpts) (err error) {
 		fmt.Fprint(u.out, restartNotice(version.Version, newV, running, tasks))
 		return nil
 	}
-	// 10. Confirm, when there was a hub to confirm with: the new version
-	// must answer, or the old binary goes back. Data is never restored
-	// unasked; the command for it is printed.
+	// 10. Confirm, when a running Tenant answered before the swap: the new
+	// version must answer, or the old binary goes back. When none answered
+	// (Tenant was not running, or not where this looked), there is nothing to
+	// ask: the update ends at the restart, and says that nothing confirmed
+	// it. Data is never restored unasked; the command for it is printed.
 	if hubUp {
 		st.Step = "confirm"
 		_ = selfupdate.WriteState(marker, st)
@@ -521,7 +496,92 @@ func runUpdate(ctx context.Context, u *updateEnv, o updateOpts) (err error) {
 	}
 	_ = catalog.UpdateDone.Audit(ctx, append(who, "restart", by)...)
 	fmt.Fprintf(u.out, "updated %s -> %s\n", version.Version, newV)
+	if !hubUp {
+		fmt.Fprintf(u.out, "not confirmed: no running Tenant answered at %s before the update, so nothing was asked whether %s came up. `tenant update --rollback` puts %s back\n", u.hub, newV, version.Version)
+	}
 	return nil
+}
+
+// swapIn is step 8's swap, on the verdict that the checks fetchRelease made
+// add up to (selfupdate.Decide, TEN-636): without one selfupdate.Swap
+// installs nothing. A serve that started again by itself after an earlier
+// update is kept by the process of the version before (serverestart.go),
+// which on Windows still holds that binary's file: it is set aside as a fleet
+// child's is (childSwap), and deleted once that process has gone.
+func (u *updateEnv) swapIn(staged string, chk selfupdate.Checked) (time.Duration, error) {
+	if u.ask == nil {
+		return selfupdate.Swap(u.exe, staged, selfupdate.Decide(chk))
+	}
+	sweepOldBinaries(u.exe)
+	return childSwap(u.exe, staged, chk)
+}
+
+// restartNew is step 9: the service manager's restart, where it runs Tenant;
+// else the running serve is asked to start again by itself. It returns the
+// restart that starts Tenant again after a rollback, or nil when nothing was
+// restarted: no serve took the request (none runs here, or one from before it
+// could). A restart that fails puts the previous binary back (TEN-636):
+// nothing has shown that the new version runs here, and the binary on disk is
+// then the one that runs, or starts next.
+func (u *updateEnv) restartNew(ctx context.Context, now bool, marker, newV, backupPath string) (func(context.Context, bool) error, error) {
+	if u.restart != nil {
+		if err := u.restart(ctx, now); err != nil {
+			return nil, u.notRestarted(ctx, err, marker, newV, backupPath)
+		}
+		return u.restart, nil
+	}
+	if u.ask == nil {
+		return nil, nil
+	}
+	took, err := u.ask(ctx, now)
+	if err != nil && took { // stopped after serve took the request: it starts again on the new binary
+		return nil, fmt.Errorf("%w after serve took the request to start again on %s: nothing confirmed that it came up; `tenant update --rollback` puts %s back", err, newV, version.Version)
+	}
+	if err != nil {
+		return nil, u.notRestarted(ctx, err, marker, newV, backupPath)
+	}
+	if !took {
+		return nil, nil
+	}
+	return func(ctx context.Context, now bool) error {
+		if took, err := u.ask(ctx, now); err != nil || !took {
+			return cmp.Or(err, errors.New("nothing took the request to start again"))
+		}
+		return nil
+	}, nil
+}
+
+// notRestarted is a restart that failed with the new binary in place: the
+// previous binary goes back, the marker with it, and the error says so. When
+// the previous binary cannot be put back the marker stays, so that `tenant
+// update` and serve go on reporting an update that did not finish.
+//
+// A turn that ran past the wait stopped nothing: the old version still runs
+// and the new one never did. A service manager's restart that failed may
+// have stopped Tenant (Windows stops, then starts; launchctl's kickstart
+// ends the process first), so the service manager is asked again, now to
+// start the old binary, and the error says how that went. Only a version
+// that may have run can have migrated data: only then is the restore said.
+func (u *updateEnv) notRestarted(ctx context.Context, err error, marker, newV, backupPath string) error {
+	if rerr := selfupdate.Rollback(u.exe); rerr != nil {
+		return fmt.Errorf("%w; Tenant was not restarted on %s, and the previous binary could not be put back (%v): %s is in place and is what starts next; `tenant update --rollback` tries again to put %s back",
+			err, newV, rerr, newV, version.Version)
+	}
+	_ = selfupdate.ClearState(marker)
+	back := fmt.Sprintf("Tenant was not restarted on %s, so the previous binary was put back", newV)
+	switch {
+	case errors.Is(err, errNotStopped):
+		return fmt.Errorf("%w; %s: %s still runs, and the update can be run again", err, back, version.Version)
+	case u.restart == nil: // the running serve was not asked, or did not take it: the new version never ran
+		return fmt.Errorf("%w; %s: %s is what runs, or starts next", err, back, version.Version)
+	}
+	// Started even when this update was interrupted: Tenant may be stopped.
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+	defer cancel()
+	if serr := u.restart(rctx, true); serr != nil {
+		return fmt.Errorf("%w; %s, and starting it failed too (%v): `tenant service start` starts %s; %s", err, back, serr, version.Version, restoreHint(backupPath))
+	}
+	return fmt.Errorf("%w; %s, and %s was started again; %s", err, back, version.Version, restoreHint(backupPath))
 }
 
 // fetchRelease is steps 3 and 4 for one target: the archive release rel
@@ -531,19 +591,20 @@ func runUpdate(ctx context.Context, u *updateEnv, o updateOpts) (err error) {
 // key, and then it is required. `tenant update` takes its own target;
 // `tenant fleet update` takes the machine's (fleetupdate.go), so a child is
 // sent nothing this Tenant would not install on itself. said is the line
-// that tells the operator what was verified.
-func fetchRelease(ctx context.Context, client *http.Client, gh string, rel selfupdate.Release, goos, goarch, stage string) (archive, said string, err error) {
+// that tells the operator what was verified, and chk what held, for the
+// verdict a swap takes (selfupdate.Decide).
+func fetchRelease(ctx context.Context, client *http.Client, gh string, rel selfupdate.Release, goos, goarch, stage string) (archive, said string, chk selfupdate.Checked, err error) {
 	asset := selfupdate.AssetName(selfupdate.VersionOf(rel.Tag), goos, goarch)
 	for _, name := range []string{asset, "checksums.txt"} {
 		url, ok := rel.Assets[name]
 		if !ok {
-			return "", "", fmt.Errorf("release %s has no %s", rel.Tag, name)
+			return "", "", selfupdate.Checked{}, fmt.Errorf("release %s has no %s", rel.Tag, name)
 		}
 		if err := selfupdate.Download(ctx, client, url, gh, filepath.Join(stage, name)); err != nil {
-			return "", "", err
+			return "", "", selfupdate.Checked{}, err
 		}
 	}
-	archive, sums := filepath.Join(stage, asset), filepath.Join(stage, "checksums.txt")
+	archive = filepath.Join(stage, asset)
 	// The project signature (TEN-542), fetched whenever the release has one
 	// (a master sends it on to its machines), checked when this build
 	// carries the project key, and then required.
@@ -551,43 +612,54 @@ func fetchRelease(ctx context.Context, client *http.Client, gh string, rel selfu
 	if url, ok := rel.Assets[selfupdate.SignatureAsset]; ok {
 		signed = true
 		if err := selfupdate.Download(ctx, client, url, gh, filepath.Join(stage, selfupdate.SignatureAsset)); err != nil {
-			return "", "", err
+			return "", "", selfupdate.Checked{}, err
 		}
 	}
-	keys, err := selfupdate.ParseKeys(version.ReleaseKeys)
-	if err != nil {
-		return "", "", fmt.Errorf("this build's project key does not read (%v), so it takes no update", err)
+	if chk, err = checkRelease(stage, asset, rel.Tag, signed); err != nil {
+		return "", "", selfupdate.Checked{}, err
 	}
-	if len(keys) > 0 {
-		if !signed {
-			return "", "", fmt.Errorf("release %s carries no project signature (%s), and this build of Tenant takes only a release signed with the project key it carries", rel.Tag, selfupdate.SignatureAsset)
-		}
-		if err := verifyProjectFiles(stage, keys); err != nil {
-			return "", "", fmt.Errorf("release %s: %w", rel.Tag, err)
-		}
+	if chk.Keys() > 0 {
+		return archive, "verified checksum and the project key's signature", chk, nil
 	}
-	if err := selfupdate.Verify(archive, sums); err != nil {
-		return "", "", err
-	}
-	if len(keys) > 0 {
-		return archive, "verified checksum and the project key's signature", nil
-	}
-	return archive, "verified checksum only (this build of Tenant carries no project key to check a signature with)", nil
+	return archive, "verified checksum only (this build of Tenant carries no project key to check a signature with)", chk, nil
 }
 
-// verifyProjectFiles checks the checksums.txt.sig fetchRelease left in dir
-// over the checksums.txt beside it, both read within their bounds.
-func verifyProjectFiles(dir string, keys []ed25519.PublicKey) error {
+// checkRelease runs the release rule's checks on what fetchRelease left in
+// dir, through selfupdate, which alone records them (selfupdate.Checked): the
+// project signature over checksums.txt when this build carries the key, and
+// then it is required (signed says the release has one); the archive found in
+// those checksums; and its bytes hashed to what they list. Each file is read
+// within its bound.
+func checkRelease(dir, asset, tag string, signed bool) (selfupdate.Checked, error) {
+	chk, err := selfupdate.ReleaseChecks()
+	if err != nil {
+		return chk, fmt.Errorf("this build's project key does not read (%v), so it takes no update", err)
+	}
 	sums, err := readReleaseFile(dir, "checksums.txt", selfupdate.MaxChecksums, true)
 	if err != nil {
-		return err
+		return chk, err
 	}
-	sig, err := readReleaseFile(dir, selfupdate.SignatureAsset, selfupdate.MaxSignature, true)
-	if err != nil {
-		return err
+	if chk.Keys() == 0 {
+		chk = chk.Published(sums)
+	} else {
+		if !signed {
+			return chk, fmt.Errorf("release %s carries no project signature (%s), and this build of Tenant takes only a release signed with the project key it carries", tag, selfupdate.SignatureAsset)
+		}
+		sig, err := readReleaseFile(dir, selfupdate.SignatureAsset, selfupdate.MaxSignature, true)
+		if err != nil {
+			return chk, fmt.Errorf("release %s: %w", tag, err)
+		}
+		if chk, err = chk.Signed(sums, sig); err != nil {
+			return chk, fmt.Errorf("release %s: %w", tag, err)
+		}
 	}
-	_, err = selfupdate.VerifyProject(sums, sig, keys)
-	return err
+	if chk, err = chk.Lists(asset, ""); err != nil {
+		return chk, fmt.Errorf("checksums.txt lists no checksum for %s", asset)
+	}
+	if chk, err = chk.Hashed(filepath.Join(dir, asset)); err != nil {
+		return chk, fmt.Errorf("%s: %w", asset, err)
+	}
+	return chk, nil
 }
 
 // rollback is --rollback: the previous binary back, a restart, and the

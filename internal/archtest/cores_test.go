@@ -1,6 +1,8 @@
 package archtest
 
 import (
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -147,6 +149,21 @@ func TestCoreViolationsOnAFixture(t *testing.T) {
 			},
 		},
 		{
+			name: "an exported function, named from another package",
+			cores: []core{{File: good.File, Claims: good.Claims, Evidence: good.Evidence,
+				Callers: map[string][]string{"prove": {"allowed"}, "Prove": {"internal/w:asks", "internal/w:gone"}}}},
+			script: "PACKAGES=\"internal/p\"\n" + fixtureImage, workflow: fixtureWorkflow,
+			want: []string{
+				"internal/p/use.go: forged makes", "internal/p/use.go: fresh makes", "internal/p/use.go: several makes", "internal/p/use.go: rewritten writes",
+				"internal/p/use.go: (package level) declares", "internal/p/use.go: (package level) holds", "internal/p/use.go: sneaky names prove", "internal/p/use.go: keeper.allowed names prove",
+				"internal/w/far.go: internal/w:sneaks names Prove, which only internal/w:asks, internal/w:gone may outside internal/p/gate_core.go",
+				"internal/w/alias.go: internal/w:(package level) names Prove",
+				"internal/p/gate_core.go: internal/w:gone is listed as a caller of Prove and does not name it",
+				"internal/q/wide_core.go carries", "internal/r/note.go carries", "internal/s/late_claims.gobra carries", "internal/s/late_core.go carries",
+				"internal/t/gate.go carries", "internal/t/gate_claims.gobra carries",
+			},
+		},
+		{
 			name:  "a proof run that does not cover the cores",
 			cores: []core{good}, script: "PACKAGES=\"internal/x\"\nIMAGE=\"ghcr.io/viperproject/gobra:latest\"\n",
 			workflow: strings.Replace(strings.Replace(fixtureWorkflow, "sh scripts/proofs.sh", "true", 1), "'**/*.gobra', ", "", 1),
@@ -188,5 +205,104 @@ func TestCoreViolationsOnAFixture(t *testing.T) {
 		if len(got) != len(c.want) {
 			t.Errorf("%s: %d violations, want %d:\n%s", c.name, len(got), len(c.want), strings.Join(got, "\n"))
 		}
+	}
+}
+
+// A function a core restricts is found named from another package however the
+// file reaches it: under a second name the same package is imported as, and
+// beside a selector of the same name on something else, later in the same
+// expression, and through a dot import beside another dot import. Each was
+// missed once (reviews of TEN-636).
+func TestCallersAreFoundUnderEveryName(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel, body string) {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("internal/p/gate_core.go", "// +gobra\n\npackage p\n\ntype pass struct{ ok bool }\n\nfunc Prove(n int) *pass { return &pass{ok: n > 0} }\n")
+	write("internal/p/gate_claims.gobra", "// +gobra\n\npackage p\n")
+	// 1: a later selector with the same name resets namesSelector's found.
+	write("internal/w/reset.go", `package w
+
+import "fixture/internal/p"
+
+type judge struct{}
+
+func (judge) Prove(int) int { return 0 }
+
+func resets() {
+	_, _ = p.Prove, judge{}.Prove
+}
+`)
+	// 2: the same package imported twice, under two names.
+	write("internal/w/twice.go", `package w
+
+import (
+	"fixture/internal/p"
+	q "fixture/internal/p"
+)
+
+func allowedHere() { _ = p.Prove(1) }
+
+func twice() { _ = q.Prove(1) }
+`)
+	// 3: a dot import of it beside another dot import: both are named ".".
+	write("internal/w/dots.go", `package w
+
+import (
+	. "fixture/internal/p"
+	. "unicode/utf8"
+)
+
+func dotted() { _, _ = Prove(1), RuneLen('x') }
+`)
+	files, err := parseTree(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := core{File: "internal/p/gate_core.go", Claims: "internal/p/gate_claims.gobra", Evidence: []string{"pass"},
+		Callers: map[string][]string{"Prove": {"internal/w:allowedHere"}}}
+	f := files[0].ast
+	for _, s := range files {
+		if s.rel == c.File {
+			f = s.ast
+		}
+	}
+	got := callerViolations(c, f, files)
+	for _, want := range []string{"internal/w:resets names Prove", "internal/w:twice names Prove", "internal/w:dotted names Prove"} {
+		found := false
+		for _, g := range got {
+			found = found || strings.Contains(g, want)
+		}
+		if !found {
+			t.Errorf("a use was missed: %s (violations %q)", want, got)
+		}
+	}
+}
+
+// Nothing but the build's link flags sets the project keys it carries
+// (TEN-636): selfupdate takes them as the build's own word.
+func TestReleaseKeysAreTheBuildsAlone(t *testing.T) {
+	root, _ := moduleRoot(t)
+	files, err := parseTree(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range releaseKeyWrites(files) {
+		t.Errorf("%s writes version.ReleaseKeys: only the build's -X flag may set it", w)
+	}
+	fset := token.NewFileSet()
+	src := "package x\n\nimport \"tenant/internal/version\"\n\nfunc f() { version.ReleaseKeys = \"\" }\n"
+	f, err := parser.ParseFile(fset, "x/a.go", src, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := releaseKeyWrites([]srcFile{{"x/a.go", f, fset}}); len(got) != 1 {
+		t.Errorf("a write in a fixture was found %d times, want once: %q", len(got), got)
 	}
 }
