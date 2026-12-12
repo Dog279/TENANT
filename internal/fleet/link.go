@@ -126,9 +126,12 @@ const (
 	maxCallIDLen  = 64
 	maxActionLen  = 64
 	maxDetailLen  = 8 << 10
-	maxConfirms   = 16 // fleet/confirm per call
-	maxTools      = 2048
-	maxToolDesc   = 8 << 10
+	// maxConfirmFrame bounds a fleet/confirm frame: an id, a call id, an
+	// action and a detail of maxDetailLen, every character of it escaped.
+	maxConfirmFrame = 64 << 10
+	maxConfirms     = 16 // fleet/confirm per call
+	maxTools        = 2048
+	maxToolDesc     = 8 << 10
 
 	// What a child keeps of finished calls, for fleet/result.
 	resultsKept     = 32

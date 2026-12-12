@@ -489,7 +489,7 @@ This is the whole list. Nothing else in Tenant is machine-checked.
 | `proveMappedRoot`, same file | It returns evidence only for an account whose uid and gid are not 0, with those ids, and only when `rootIsOnly` holds for the uid map and for the gid map. |
 | `leaveToMaster` in `internal/fleet/gate_core.go` | A fleet machine leaves an action to its master exactly when the machine is serving (not paused, its `child.json` readable) and its ceiling is `full`, or is `no-exec` and the action runs no command. Under `read-only`, and under a ceiling that is none of the three words, it leaves nothing. |
 | `gateAnswer`, same file | The machine's answer to a tool is yes only when the action was left to the master and the master said yes. So no answer of the master's lifts the machine's ceiling. |
-| `frameStep` in `internal/fleet/refuse_core.go` | A frame of a fleet machine goes on to the master's other checks only when `fleet.json` said, for that frame, that the machine is confirmed. For a revoked or unknown machine the answer is never to end the link: the frame is dropped and the machine handed to the code that tells it. For a paused or pending machine the answer is to end the link at once. While `fleet.json` cannot be read the answer is to drop the frame; the caller then takes from it only which of the master's requests it answers, and ends that request itself. |
+| `frameStep` in `internal/fleet/refuse_core.go` | A frame of a fleet machine goes on to the master's other checks only when `fleet.json` said, for that frame, that the machine is confirmed. For a revoked or unknown machine the answer is never to end the link: the frame is dropped and the machine handed to the code that tells it. For a paused or pending machine the answer is to end the link at once. While `fleet.json` cannot be read the answer is to drop the frame and not end the link. (Not part of the proof: the caller then takes from a dropped frame only which of the master's requests it answers, and ends that request itself, or that it is the machine's ask for a decision, and answers that no itself.) |
 | `owesNotice`, same file | The "revoked" notice sent over a link is owed exactly when the machine is revoked or unknown and is not marked as removed. The caller counts a machine whose record it cannot read at that moment as removed, so that one is not told. |
 | `refuseStep`, same file | A call that refuses a machine its link tells it only when the notice is owed and the call is the one that took the link's `told` flag. A call that finds the notice owed and did not take the flag leaves the link alone; one that finds it not owed ends the link at once. In a model of the flag written beside the claims, of any run of such calls at most one tells. |
 | `ruleFor` in `internal/plugins/desktop/terminal_core.go` | The screen tools refuse keys and text to a program classed as a terminal, and of the pointer's actions pass only a plain left click and the wheel, off the menu bar. To any other program this rule refuses nothing. |
@@ -589,6 +589,9 @@ What a proof does not cover:
 
 ## Security Document Changelog
 
+- 2026-12-12 (TEN-664): the `frameStep` row says the dropped frame leaves
+  the link up, and, apart from what is proven, that the caller now answers a
+  machine's ask for a decision no while `fleet.json` cannot be read.
 - 2026-12-11: added to What is machine-checked the function that matches a
   tool rule's wildcards, and what its proof leaves out: what a rule matches
   beyond what the function answers, and how long the function takes.

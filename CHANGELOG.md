@@ -5,6 +5,14 @@ Releases page.
 
 ## Unreleased
 
+- **Fleet: a machine's ask for a decision is answered no while the master cannot read
+  `fleet.json`.** A gated action on a fleet machine asks the master to decide. If that ask
+  arrived in a moment when the master could not read `fleet.json` (a hand edit, an editor
+  or a sync tool replacing the file), it was dropped unanswered, and the machine's tool
+  waited the call's whole time, fifteen minutes by default, before the action was denied.
+  The master now answers it no at once, and the machine's tool goes on. Nothing of the ask
+  reaches the master's own decision while the file cannot be read. (TEN-664)
+
 - **A file Tenant writes reports a failure that only its close shows.** A write can
   succeed and the bytes still fail to reach the disk, which the file's close then reports.
   Eight places wrote a file and closed it without looking: the SimpleFIN ledger, `tenant

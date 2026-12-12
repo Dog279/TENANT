@@ -1182,8 +1182,9 @@ var errStrikes = errors.New("fleet: the machine kept sending what the link does 
 //
 //   - the machine's state is checked for every frame. A machine that is no
 //     longer confirmed loses the link; while fleet.json cannot be read,
-//     every frame is dropped, and a request of the master's whose result
-//     was dropped so is answered that it was (unread).
+//     every frame is dropped, a request of the master's whose result was
+//     dropped so is answered that it was, and a machine's ask for a
+//     decision is answered no (unread).
 //   - a result is let through only against a request the master sent.
 //   - a request or a cancellation is paid for from a bucket (requestBurst,
 //     requestsPerSec), which bounds the goroutines one child can cause.
@@ -1299,12 +1300,26 @@ func (g *guard) admit(raw []byte) (pass []byte, err error) {
 // left its caller waiting out its deadline, fifteen minutes for a tool call,
 // for a result that had come and gone (TEN-664); the caller of a tool call
 // now asks the machine for the result by the call's id (ErrAnswerUnread).
+//
+// A machine's ask to have an action decided (fleet/confirm) is answered here
+// too, the other way: the machine is told no at once (refuseConfirm), and
+// nothing of the ask reaches the master's handlers. Dropped, it left the
+// machine's tool waiting on the answer for the call's whole time (TEN-664).
+// A frame too large to be an ask, while no request of the master's waits,
+// is not so much as parsed.
 func (g *guard) unread(raw []byte) []byte {
-	if g.l.credit.Load() <= 0 {
-		return nil // no request is waiting: the frame is not so much as parsed
+	if len(raw) > maxConfirmFrame && g.l.credit.Load() <= 0 {
+		return nil
 	}
 	var msg mcp.Message
-	if json.Unmarshal(raw, &msg) != nil || !msg.IsResponse() {
+	if json.Unmarshal(raw, &msg) != nil {
+		return nil
+	}
+	if msg.IsRequest() && msg.Method == methodConfirm {
+		g.refuseConfirm(msg.ID)
+		return nil
+	}
+	if !msg.IsResponse() || g.l.credit.Load() <= 0 {
 		return nil
 	}
 	if g.l.credit.Add(-1) < 0 {
@@ -1314,9 +1329,39 @@ func (g *guard) unread(raw []byte) []byte {
 	out, err := encode(mcp.Message{Jsonrpc: "2.0", ID: msg.ID,
 		Error: mcp.NewError(codeUnread, "the answer came while fleet.json could not be read")})
 	if err != nil {
-		return nil // an id is a number or a string: it cannot fail
+		return nil // an id is JSON as it came, and so is the rest: encoding cannot fail
 	}
 	return out
+}
+
+// refuseConfirm answers a machine's fleet/confirm with no, on the link,
+// without the session: what link.confirm answers when the master cannot read
+// fleet.json, and what the machine takes as a denial. The ask is paid for from
+// the bucket like any request, so a machine cannot have the master write to it
+// faster than it may ask; past that it is dropped, and its tool waits on it.
+// The answer is sent on a goroutine of its own: the reader never waits for a
+// sender (internal/mcp/transport), and a large send of the master's on a slow
+// link would otherwise hold up every frame behind it.
+func (g *guard) refuseConfirm(id *mcp.ID) {
+	if id == nil || !g.take() {
+		return
+	}
+	out, err := encode(mcp.Message{Jsonrpc: "2.0", ID: id,
+		Error: mcp.NewError(codeUnavailable, "fleet: the master cannot decide right now")})
+	if err != nil {
+		return // an id is JSON as it came, and so is the rest: encoding cannot fail
+	}
+	m := g.l.m
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return
+	}
+	m.wg.Go(func() {
+		ctx, cancel := context.WithTimeout(m.ctx, requestTime)
+		defer cancel()
+		_ = g.Transport.Send(ctx, out) // not sent within that: the link is failing, and the call ends with it
+	})
 }
 
 // take pays for one request from the bucket.

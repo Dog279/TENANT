@@ -26,9 +26,10 @@ package fleet
 type frameAct int
 
 const (
-	// frameDrop: not passed on, and nothing is done to the link. While
+	// frameDrop: not passed on, and the link is not ended. While
 	// fleet.json cannot be read, the guard takes from a dropped frame which
-	// request of the master's it answers, and answers that request itself
+	// request of the master's it answers, and answers that request itself;
+	// and a machine's ask for a decision (fleet/confirm) it answers no
 	// (guard.unread, in manager.go): nothing of the frame reaches the session.
 	frameDrop frameAct = iota
 	frameRead          // the machine is confirmed: the frame goes on to the guard's other checks
@@ -44,7 +45,7 @@ const (
 // told is link.told as the guard read it.
 //
 // claim: a frame is read only when the machine is confirmed. While fleet.json
-// cannot be read the frame is dropped and the link is left alone. A gone
+// cannot be read the frame is dropped and the link is not ended. A gone
 // machine's frame is dropped too, and its link is never ended here: it is
 // handed to refuse while told is false, and left to the call that is telling
 // it after. Everything else ends the link at once. Checked by Gobra.
