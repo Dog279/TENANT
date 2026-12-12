@@ -1207,9 +1207,24 @@ func TestLinkUnreadableStoreRefusesCalls(t *testing.T) {
 	if _, err := l.HandleRequest(context.Background(), methodConfirm, raw); err == nil {
 		t.Error("a confirm was decided while fleet.json could not be read")
 	}
-	g := &guard{l: l, tokens: requestBurst, refilled: time.Now()}
+	rec := &recorder{frames: make(chan string, 1)}
+	g := &guard{Transport: rec, l: l, tokens: requestBurst, refilled: time.Now()}
 	if pass, err := g.admit([]byte(`{"jsonrpc":"2.0","id":1,"method":"ping"}`)); pass != nil || err != nil {
 		t.Errorf("a frame was let through while fleet.json could not be read: %s, %v", pass, err)
+	}
+	// The machine's own ask for a decision is not let through either: the
+	// guard answers it no, on the link (TEN-664).
+	ask := `{"jsonrpc":"2.0","id":5,"method":"fleet/confirm","params":` + string(raw) + `}`
+	if pass, err := g.admit([]byte(ask)); pass != nil || err != nil {
+		t.Errorf("a confirm was let through while fleet.json could not be read: %s, %v", pass, err)
+	}
+	select {
+	case got := <-rec.frames:
+		if !strings.Contains(got, `"id":5`) || !strings.Contains(got, `"code":-32005`) {
+			t.Errorf("the confirm was answered %s, want no (code -32005) for id 5", got)
+		}
+	case <-time.After(waitLong):
+		t.Error("the confirm was not answered")
 	}
 	if len(approved) != 0 {
 		t.Error("something was approved")

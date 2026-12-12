@@ -1,6 +1,8 @@
 package secrets
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -119,5 +121,20 @@ func TestOnWriteSeesWritesAndCreates(t *testing.T) {
 	}
 	if len(got) != 2 || got[0] != "a.json" || got[1] != "b" {
 		t.Fatalf("hook saw %v, want [a.json b]", got)
+	}
+}
+
+// Hardening a file never makes its folder: a folder gone since the file was
+// looked at stays gone (TEN-664). Writing still makes it.
+func TestEnsurePrivateDirMakesAFolderOnlyToWrite(t *testing.T) {
+	gone := filepath.Join(t.TempDir(), "gone")
+	if err := ensurePrivateDir(gone, false); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("ensurePrivateDir on a missing folder, without create = %v, want fs.ErrNotExist", err)
+	}
+	if _, err := os.Stat(gone); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the folder was made: %v", err)
+	}
+	if err := WriteFile(filepath.Join(gone, "s"), []byte("x")); err != nil {
+		t.Fatalf("a write did not make its folder: %v", err)
 	}
 }

@@ -265,8 +265,11 @@ func (l *Ledger) append(recs []record) error {
 	if err != nil {
 		return fmt.Errorf("simplefin: open ledger for append: %w", err)
 	}
-	defer f.Close()
-	if _, err := f.WriteString(b.String()); err != nil {
+	_, err = f.WriteString(b.String())
+	if cerr := f.Close(); err == nil {
+		err = cerr // a write the system had not finished can fail here
+	}
+	if err != nil {
 		return fmt.Errorf("simplefin: append ledger: %w", err)
 	}
 	return nil

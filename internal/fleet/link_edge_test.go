@@ -884,6 +884,64 @@ func TestLinkResultWhileTheStoreIsUnreadable(t *testing.T) {
 	}
 }
 
+// A machine that asks the master to decide an action (fleet/confirm) while
+// fleet.json cannot be read is told no at once, by the guard, and nothing of
+// its frame reaches the master's handlers. Dropped without a word, the ask
+// left the machine's tool waiting on it for the call's whole time, fifteen
+// minutes by default, and then the action was denied anyway (TEN-664).
+func TestLinkConfirmWhileTheStoreIsUnreadable(t *testing.T) {
+	r := newRig(t)
+	k := r.kid(t, "box", StateConfirmed)
+	path := StorePath(r.dir)
+	var good []byte
+	answered := make(chan bool, 1)
+	k.tools.fns["ask"] = func(ctx context.Context, _ json.RawMessage) (string, bool, error) {
+		writeRawAside(t, path, []byte("{"))
+		answered <- Confirm(ctx, "exec", "ls")
+		writeRawAside(t, path, good)
+		return "asked", false, nil
+	}
+	k.start()
+	k.await(LinkConnected)
+	r.awaitOnline(t, k.mach.ID, true)
+	l := r.link(t, k.mach.ID)
+	for deadline := time.Now().Add(waitLong); l.credit.Load() != 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the master still waits for %d answers", l.credit.Load()) // the address push made when it connected
+		}
+	}
+	good = must(os.ReadFile(path))(t)
+
+	var asked atomic.Int32
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.mgr.Call(ctx, k.mach.ID, Call{Tool: "ask", Confirm: func(context.Context, string, string) bool {
+			asked.Add(1)
+			return true
+		}})
+		done <- err
+	}()
+	select {
+	case ok := <-answered:
+		if ok {
+			t.Error("an action was allowed while fleet.json could not be read")
+		}
+	case <-time.After(waitLong):
+		t.Fatal("the machine's ask was not answered: it waits on it for the call's whole time")
+	}
+	if err := soon(t, done, "the call whose tool asked while fleet.json could not be read"); err != nil {
+		t.Errorf("the call = %v", err)
+	}
+	if n := asked.Load(); n != 0 {
+		t.Errorf("the master's own decision was asked %d times, with fleet.json unreadable", n)
+	}
+	if r.link(t, k.mach.ID) != l {
+		t.Error("the link did not survive")
+	}
+}
+
 // The master pushes its address list to a machine one push at a time. A
 // machine takes every request on a goroutine of its own, so two pushes on
 // their way at once could be saved in either order, and the older list be the

@@ -89,8 +89,10 @@ func writeEvalTrend(artifactDir, path string, e evalTrendEntry) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
 	_, err = f.Write(append(line, '\n')) // one syscall, one line
+	if cerr := f.Close(); err == nil {
+		err = cerr // a write the system had not finished can fail here
+	}
 	return err
 }
 

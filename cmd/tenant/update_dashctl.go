@@ -200,7 +200,9 @@ func (d *dashSelfUpdate) Start(tag string) error {
 	if err != nil {
 		return err
 	}
-	defer out.Close() // the update holds the file itself from here
+	// This process writes nothing through out: the update holds its own copy
+	// as its output from here, so what closing this one says is of no use.
+	defer func() { _ = out.Close() }()
 	args := []string{"--yes", "--self-restart", "--version", tag, "--hub", d.addr(),
 		"--config", d.c.cfgDir, "--data", d.c.dataDir, "--agent", d.c.agent}
 	if olderThanRunning(tag) {

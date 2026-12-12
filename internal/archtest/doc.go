@@ -8,7 +8,8 @@
 // verified cores, the security decisions a verifier checks, and holds them to
 // their convention (docs/VERIFIED-CORES.md), and annotations.go holds what a
 // core writes for the verifier to what cannot change the program Go builds.
-// funclen.go and recursion.go hold
-// the tree to two of the coding rules at the top of CLAUDE.md: a function fits
-// on a page, and one that calls itself has a stated bound on its depth.
+// funclen.go, recursion.go and writeclose.go hold the tree to three of the
+// coding rules at the top of CLAUDE.md: a function fits on a page, one that
+// calls itself has a stated bound on its depth, and a file opened for writing
+// has its Close checked.
 package archtest

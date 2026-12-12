@@ -47,8 +47,10 @@ func init() { // before main, so before Protect
 			if err != nil {
 				return err
 			}
-			defer f.Close()
 			_, err = f.WriteString(msg + "\n")
+			if cerr := f.Close(); err == nil {
+				err = cerr
+			}
 			return err
 		}
 		// A fleet child's audit lines too: a test's child stays out of the

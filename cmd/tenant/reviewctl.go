@@ -274,11 +274,11 @@ func appendToFile(path, text string) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	if _, err := f.WriteString(text); err != nil {
-		return err
+	_, err = f.WriteString(text)
+	if cerr := f.Close(); err == nil {
+		err = cerr // a write the system had not finished can fail here
 	}
-	return nil
+	return err
 }
 
 // --- CLI: `tenant review <path> [--reviewers csv]` ---

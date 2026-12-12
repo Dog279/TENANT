@@ -5,6 +5,63 @@ Releases page.
 
 ## Unreleased
 
+- **Fleet on Windows: a read of `fleet.json` waits out a program that holds it for an
+  instant.** A scanner, an indexer or a sync tool that opens `fleet.json` just after it
+  is saved, without letting others read it, made the master's next read of it fail. One
+  such moment dropped a tool's result or refused a machine's connection. The master now
+  tries the read again for up to about a second, as it already did for its saves.
+  (TEN-664)
+
+- **Fleet: looking at a fleet or a child no longer makes its files again, and a crashed
+  master is not named as holding the fleet.** Three things only look (`tenant child
+  status`, the check for who holds a fleet, and the master's read of `fleet.json`, once a
+  second) took their lock by creating the lock file and its folder. One that met the
+  deletion of that folder, a fleet machine's removal or a config directory deleted by
+  hand, made the folder again or left the deletion unfinished ("directory not empty"):
+  about half the time for the master's read. Reading a protected file made its folder
+  again too. None of them creates anything now. (On Windows a look can still hold up a
+  deletion for its moment, since an open file cannot be deleted there.) And after a
+  master crashed, a look in the moment a new master started (about 3 ms) could name the
+  dead process as holding the fleet: whoever takes the fleet's lock now removes the dead
+  process's record first, a new master and a look that finds the fleet free alike. A look
+  in the instant between the lock and the removal can still name it. (TEN-664)
+
+- **Fleet: a machine paused, resumed and paused again within a second loses its link.**
+  The master looks at `fleet.json` once a second for machines to disconnect. A machine
+  paused, resumed and paused again between two looks, that had reconnected while it was
+  resumed, stayed online with its link up until it next sent something, though nothing
+  could be called on it. A machine that holds a link and is paused or pending is now
+  disconnected at every look, not only when its state changes. (TEN-664)
+
+- **Fleet: an update whose last answer comes while the master cannot read `fleet.json`
+  still keeps calls back.** While a machine applies an update it restarts into the new
+  version, and the master holds calls to it until it says how that went. If the machine's
+  "applying" answer arrived in a moment when the master could not read `fleet.json`, the
+  answer was not read: no call was held back, and `tenant fleet update` said the link had
+  dropped with the last piece. The master now asks the machine again, with a piece that
+  carries no data, until it can read the answer, and holds calls as for any update. That
+  covers a moment of up to about a second: a machine that applies an update drops its link
+  a second after it says so, and a longer moment still ends as a dropped link. If the file
+  stays unreadable while the link is up (30 seconds at most), the message says so instead
+  of blaming the link. (TEN-664)
+
+- **Fleet: a machine's ask for a decision is answered no while the master cannot read
+  `fleet.json`.** A gated action on a fleet machine asks the master to decide. If that ask
+  arrived in a moment when the master could not read `fleet.json` (a hand edit, an editor
+  or a sync tool replacing the file), it was dropped unanswered, and the machine's tool
+  waited the call's whole time, fifteen minutes by default, before the action was denied.
+  The master now answers it no at once, and the machine's tool goes on. Nothing of the ask
+  reaches the master's own decision while the file cannot be read. (TEN-664)
+
+- **A file Tenant writes reports a failure that only its close shows.** A write can
+  succeed and the bytes still fail to reach the disk, which the file's close then reports.
+  Eight places wrote a file and closed it without looking: the SimpleFIN ledger, `tenant
+  review`'s report, an eval baseline and its trend log, `tenant runs export`, the example
+  MCP tool server's notes, and two places where nothing was lost. Each now fails as a
+  failed write would. A new architecture test fails for a file opened for writing (by
+  `os.Create`, `os.CreateTemp`, or `os.OpenFile` with a writing flag in the call) and
+  closed only by `defer`. (TEN-665)
+
 - **A reply cannot stall or end Tenant with deep Markdown.** The dashboard's chat and the
   terminal app draw an answer's Markdown by following it as deep as it nests, and nothing
   limited that: a line of sixteen million `>` ended the process, and twenty thousand

@@ -1,0 +1,86 @@
+name: Sandbox live
+
+# The container sandbox's live tests, against a real Docker Engine installed
+# on the machine (TEN-629). The unit tests drive a fake docker CLI that accepts
+# any arguments, so a change to mounts or run flags meets a real engine only
+# here: the sandbox could not write its own work folder on such an engine, and
+# no CI job saw it (TEN-618). The job builds the sandbox image and pulls its
+# base, and CI minutes are paid, so it starts only when the sandbox, its
+# image or this file changes, and by hand.
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - 'internal/sandbox/**'
+      - 'cmd/tenant/sandboxctl.go'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/sandbox-live.yml'
+  pull_request:
+    branches: [main, master]
+    paths:
+      - 'internal/sandbox/**'
+      - 'cmd/tenant/sandboxctl.go'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/sandbox-live.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    name: Container sandbox on Docker Engine
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false # nothing here pushes
+
+      - name: Set up Go
+        uses: actions/setup-go@v6.4.0
+        with:
+          go-version: '1.27'
+          cache: true
+          cache-dependency-path: go.sum
+
+      # The runner's own engine is older than the sandbox's version floors
+      # (internal/sandbox/container_engine.go), and Tenant refuses an engine
+      # below them. Install the current one from Docker's own repository,
+      # which is what a Linux machine that follows Docker's instructions has.
+      - name: Install a current Docker Engine
+        run: |
+          sudo install -m 0755 -d /etc/apt/keyrings
+          sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+          sudo chmod a+r /etc/apt/keyrings/docker.asc
+          echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" |
+            sudo tee /etc/apt/sources.list.d/docker.list >/dev/null
+          sudo apt-get update
+          sudo apt-get install -y docker-ce docker-ce-cli containerd.io
+          sudo systemctl restart docker
+          docker version
+
+      - name: Build the sandbox image
+        run: |
+          go generate ./internal/sandbox
+          go run ./cmd/tenant sandbox image build
+
+      # A live test skips when the engine or the image is not ready, which
+      # would pass the job having tested nothing: that skip fails it. Other
+      # skips are about the machine (no link in a temp folder's name, no
+      # named time zone) and are fine.
+      - name: Live tests
+        env:
+          TENANT_SANDBOX_LIVE: '1'
+        run: |
+          set -o pipefail
+          go test -count=1 -timeout 30m -v -run 'ContainerLive|LiveJob' ./internal/sandbox 2>&1 | tee "$RUNNER_TEMP/live.log"
+          if grep -E 'not ready on this host|set TENANT_SANDBOX_LIVE=1|could not list containers' "$RUNNER_TEMP/live.log"; then
+            echo "The engine or the image was not ready, so those tests tested nothing."
+            exit 1
+          fi
+          echo "Passed: $(grep -c -- '--- PASS' "$RUNNER_TEMP/live.log"), skipped: $(grep -c -- '--- SKIP' "$RUNNER_TEMP/live.log")."

@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -183,6 +185,93 @@ func TestCallsWaitOutAnUpdate(t *testing.T) {
 		made(t, got, "once the machine said rolled back")
 		if err := <-tools; err != nil {
 			t.Errorf("tools after the rollback: %v", err)
+		}
+	})
+	t.Run("when its answer came while fleet.json could not be read", func(t *testing.T) {
+		// The machine answers the last piece, and fleet.json cannot be read
+		// at that moment: the answer is not read. The master asks again until
+		// it can read one, and calls are kept back as for any update. Before,
+		// the update ended as "the link dropped", and no call was kept back
+		// (TEN-664).
+		r := newRig(t, long)
+		k := r.kid(t, "box", StateConfirmed)
+		path := StorePath(r.dir)
+		var applyingIt atomic.Bool
+		var asked atomic.Int32
+		restored := make(chan struct{})
+		t.Cleanup(func() {
+			select { // the file is put back before the test's folder goes
+			case <-restored:
+			case <-time.After(waitLong):
+			}
+		})
+		k.c.cfg.Update = func(_ context.Context, u Update) (UpdateAck, error) {
+			asked.Add(1)
+			if applyingIt.Load() {
+				return UpdateAck{Received: u.Size, Applying: true}, nil // as a machine answers any piece of the archive it applies
+			}
+			if u.Offset+int64(len(u.Data)) < u.Size {
+				return UpdateAck{Received: u.Offset + int64(len(u.Data))}, nil
+			}
+			applyingIt.Store(true)
+			good, err := os.ReadFile(path)
+			if err != nil {
+				t.Error(err)
+			}
+			writeRawAside(t, path, []byte("{"))
+			go func() {
+				time.Sleep(3 * holdPoll)
+				writeRawAside(t, path, good)
+				close(restored)
+			}()
+			return UpdateAck{Received: u.Size, Applying: true}, nil
+		}
+		k.start()
+		k.await(LinkConnected)
+		r.awaitOnline(t, k.mach.ID, true)
+		l := r.link(t, k.mach.ID)
+		for deadline := time.Now().Add(waitLong); l.credit.Load() != 0; time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("the master still waits for %d answers", l.credit.Load()) // the address push made when it connected
+			}
+		}
+		if ack, err := r.mgr.Update(ctxFor(t), k.mach.ID, update); err != nil || !ack.Applying {
+			t.Fatalf("update = %+v, %v; want the machine applying it", ack, err)
+		}
+		if n := asked.Load(); n < 2 {
+			t.Errorf("the machine was asked %d times; the unread answer was not asked for again", n)
+		}
+		kept(t, k, calling(t, r, k), "after an answer that came while fleet.json could not be read")
+	})
+	t.Run("but not the opening piece, which carries the release's material", func(t *testing.T) {
+		// Asked again with no material, a machine that verifies the release
+		// itself would verify again with nothing and refuse for that,
+		// instead of for its first reason: the unread answer stays unread.
+		r := newRig(t, long)
+		k := r.kid(t, "box", StateConfirmed)
+		path := StorePath(r.dir)
+		var asked atomic.Int32
+		k.c.cfg.Update = func(_ context.Context, u Update) (UpdateAck, error) {
+			if asked.Add(1) == 1 {
+				writeRawAside(t, path, []byte("{"))
+			}
+			return UpdateAck{}, errors.New("the release's project signature does not verify")
+		}
+		k.start()
+		k.await(LinkConnected)
+		r.awaitOnline(t, k.mach.ID, true)
+		l := r.link(t, k.mach.ID)
+		for deadline := time.Now().Add(waitLong); l.credit.Load() != 0; time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("the master still waits for %d answers", l.credit.Load())
+			}
+		}
+		good := must(os.ReadFile(path))(t)
+		opening := Update{Version: "2.0.0", SHA256: fuzzSum, Size: 4, Asset: "tenant.tar.gz", Checksums: []byte("sums"), Signature: []byte("sig")}
+		_, err := r.mgr.Update(ctxFor(t), k.mach.ID, opening)
+		writeRaw(t, path, good)
+		if !errors.Is(err, ErrAnswerUnread) || asked.Load() != 1 {
+			t.Errorf("the opening piece = %v, asked %d times; want ErrAnswerUnread, asked once", err, asked.Load())
 		}
 	})
 	t.Run("no longer than the limit", func(t *testing.T) {

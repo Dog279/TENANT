@@ -48,6 +48,18 @@ type rawChild struct {
 	once      sync.Once
 }
 
+// write puts bytes on the connection under the WebSocket. The transport left
+// the connection the write deadline of its last ping or frame (500 ms in a
+// test that pings at silencePing): a write that came later than that, on a
+// loaded machine, failed with "i/o timeout" before the test had tested
+// anything (TEN-664).
+func (c *rawChild) write(b []byte) (int, error) {
+	if err := c.conn.SetWriteDeadline(time.Now().Add(waitLong)); err != nil {
+		return 0, err
+	}
+	return c.conn.Write(b)
+}
+
 // dialRaw connects to the master as id and asks for the link. answer, when
 // it is not nil, gets every message the master sends first, and says whether
 // it dealt with it; a nil answer says hello as an honest child would.
@@ -631,7 +643,7 @@ func TestHostileGiantFrame(t *testing.T) {
 	if err := ws.WriteHeader(&hdr, ws.Header{Fin: true, OpCode: ws.OpBinary, Masked: true, Length: transport.DefaultMaxFrameSize + 1}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.conn.Write(hdr.Bytes()); err != nil {
+	if _, err := c.write(hdr.Bytes()); err != nil {
 		t.Fatal(err)
 	}
 	c.ended()
@@ -652,7 +664,7 @@ func TestHostileStallsInsideAFrame(t *testing.T) {
 	_ = ws.WriteHeader(&half, ws.Header{Fin: true, OpCode: ws.OpBinary, Masked: true, Length: 1 << 20})
 	half.WriteString(`{"jsonrpc":"2.0","id":1,"me`)
 	start := time.Now()
-	if _, err := c.conn.Write(half.Bytes()); err != nil {
+	if _, err := c.write(half.Bytes()); err != nil {
 		t.Fatal(err)
 	}
 	h.intact(t) // while it stalls

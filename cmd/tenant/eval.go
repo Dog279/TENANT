@@ -203,8 +203,11 @@ func handleBaseline(rep *eval.Report, writePath, checkPath, judgeProfile string)
 		if err != nil {
 			return fmt.Errorf("eval: create baseline %s: %w", writePath, err)
 		}
-		defer f.Close()
-		if err := b.WriteJSON(f); err != nil {
+		err = b.WriteJSON(f)
+		if cerr := f.Close(); err == nil {
+			err = cerr // a write the system had not finished can fail here
+		}
+		if err != nil {
 			return fmt.Errorf("eval: write baseline: %w", err)
 		}
 		fmt.Fprintf(os.Stderr, "eval: wrote baseline (%d tasks, overall %.1f) → %s\n",

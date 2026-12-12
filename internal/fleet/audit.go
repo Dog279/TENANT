@@ -239,11 +239,9 @@ func OpenAudit(dir string, oslog func(line string)) (*AuditLog, error) {
 // AuditHeld reports whether a process holds the audit log of the child in
 // dir for writing: whether a child is running there. It creates nothing.
 func AuditHeld(dir string) bool {
-	path := filepath.Join(AuditDir(dir), auditLockName)
-	if !fileExists(path) {
-		return false
-	}
-	lock, err := datalock.ExclusiveFile(path)
+	// Only a lock file that is there: a look never makes it or its folder, so
+	// a look at a child being wiped does not make its folder again (TEN-664).
+	lock, err := datalock.ExclusiveFileIfThere(filepath.Join(AuditDir(dir), auditLockName))
 	if err != nil {
 		return errors.Is(err, datalock.ErrBusy)
 	}

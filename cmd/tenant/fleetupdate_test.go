@@ -1210,3 +1210,31 @@ func TestRemoveStageWaitsForAFileStillHeld(t *testing.T) {
 		t.Error("what was unpacked is still there after the file was let go")
 	}
 }
+
+// An update whose answer was lost is worded by how: the link dropped, or,
+// with the link up, this Tenant could not read fleet.json (TEN-664).
+func TestALostUpdateAnswerIsWordedByHowItWasLost(t *testing.T) {
+	unread := fmt.Errorf("piece: %w", fleet.ErrAnswerUnread)
+	dropped := fmt.Errorf("piece: %w (the link went)", fleet.ErrOutcomeUnknown)
+	if got := lostAnswer(unread); !strings.Contains(got, "could not read fleet.json") {
+		t.Errorf("lostAnswer(unread) = %q", got)
+	}
+	if got := lostAnswer(dropped); got != "the link dropped" {
+		t.Errorf("lostAnswer(dropped) = %q", got)
+	}
+	for _, c := range []struct {
+		err  error
+		code int
+		want string
+	}{
+		{unread, updErrTransfer, "could not read fleet.json"},
+		{dropped, updErrOffline, "went offline"},
+	} {
+		var code int
+		var line string
+		stoppedTransfer(func(_ string, c int, l string) { code, line = c, l }, c.err, 1<<20, 4<<20)
+		if code != c.code || !strings.Contains(line, c.want) {
+			t.Errorf("stoppedTransfer(%v) = %d %q, want %d and %q", c.err, code, line, c.code, c.want)
+		}
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -691,6 +692,31 @@ func TestWatchReportsAHeldMachineWithNoRecord(t *testing.T) {
 	if got := reported(); len(got) != 0 {
 		t.Fatalf("a revoked machine's record removed: Watch reported %v", got)
 	}
+
+	// A held machine that is paused is reported at every read while it is
+	// held, not only when its state changes. Paused, resumed and paused
+	// again between two reads, it was never reported again, and the link it
+	// made while it was confirmed stayed up (TEN-664).
+	quiet, _ := m.add(t, "quiet", StateConfirmed)
+	reported() // its enrollment, pending and then confirmed
+	hold(quiet.ID)
+	if got := reported(); len(got) != 0 {
+		t.Fatalf("a held machine that is confirmed: Watch reported %v", got)
+	}
+	if err := m.store.Pause(quiet.ID); err != nil {
+		t.Fatal(err)
+	}
+	for read := 1; read <= 2; read++ {
+		got := reported()
+		if len(got) == 0 || slices.ContainsFunc(got, func(e event) bool { return e != event{quiet.ID, StatePaused} }) {
+			t.Fatalf("a held machine that is paused, at read %d: Watch reported %v", read, got)
+		}
+	}
+	hold()
+	reported() // a read that asked what is held before it was let go
+	if got := reported(); len(got) != 0 {
+		t.Fatalf("a paused machine that is no longer held: Watch reported %v", got)
+	}
 }
 
 // A machine whose record goes is reported once, also when its socket is
@@ -999,6 +1025,21 @@ func writeRaw(t *testing.T, path string, b []byte) {
 		if err := os.Chtimes(path, time.Time{}, prev.ModTime().Add(time.Second)); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// writeRawAside is writeRaw for a goroutine that is not the test's own, where
+// t.Fatal may not be called: a failure is reported, and the test goes on.
+func writeRawAside(t *testing.T, path string, b []byte) {
+	prev, err := os.Stat(path)
+	if err == nil {
+		err = os.WriteFile(path, b, 0o600)
+	}
+	if err == nil {
+		err = os.Chtimes(path, time.Time{}, prev.ModTime().Add(time.Second))
+	}
+	if err != nil {
+		t.Error(err)
 	}
 }
 

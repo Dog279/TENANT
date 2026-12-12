@@ -74,8 +74,14 @@ func main() {
 			logbook.Error("write_note failed", "err", err)
 			return text("could not open notes file: " + err.Error()), nil, nil
 		}
-		defer f.Close()
-		fmt.Fprintf(f, "%s %s\n", time.Now().Format(time.RFC3339), line)
+		_, err = fmt.Fprintf(f, "%s %s\n", time.Now().Format(time.RFC3339), line)
+		if cerr := f.Close(); err == nil {
+			err = cerr // a write the system had not finished can fail here
+		}
+		if err != nil {
+			logbook.Error("write_note failed", "err", err)
+			return text("could not write the notes file: " + err.Error()), nil, nil
+		}
 		logbook.Info("write_note", "chars", len(line), "file", *notes)
 		return text("appended to " + *notes), nil, nil
 	})
