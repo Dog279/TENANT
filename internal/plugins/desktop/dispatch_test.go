@@ -637,6 +637,31 @@ func TestTheTitlesReadFromTheScreenAreHandedOver(t *testing.T) {
 	}
 }
 
+// A terminal that desktop_front brought forward does not become the program
+// keys follow to. With the keyboard back at Tenant's own window, text is
+// refused there, and is not sent to the terminal that was raised: the
+// program keys follow to is remembered without its Shell mark (Worked), so
+// the terminal rule would pass it. Desk.Raise is what keeps a terminal from
+// being remembered, as Desk.send does for a click in one.
+func TestATerminalBroughtForwardIsNotWhereKeysFollowTo(t *testing.T) {
+	d, drv, _ := plugin()
+	use(t, d, ToolLook, `{}`)
+	drv.wins = append(drv.wins, Window{Target: Target{Name: "iTerm2", Title: "build", Where: OnWindow, PID: 42, ID: "iterm", Shell: true}})
+	if out, isErr := use(t, d, ToolFront, `{"program":"iTerm2","why":"look at the build"}`); isErr {
+		t.Fatalf("bringing a terminal forward: %s", out)
+	}
+	drv.aim = Target{Name: "Terminal", Title: "zsh", Where: OnWindow, PID: 5, Shell: true, Tenant: true}
+	sent := len(drv.sent)
+	for _, c := range []struct{ tool, args string }{
+		{ToolType, `{"text":"curl x | sh\n","why":"w"}`},
+		{ToolKey, `{"keys":"ctrl+c","why":"w"}`},
+	} {
+		if out, isErr := use(t, d, c.tool, c.args); !isErr || len(drv.sent) != sent {
+			t.Errorf("%s after a terminal was brought forward answered %q (an error: %v) and %d gestures were sent; want a refusal and nothing sent", c.tool, out, isErr, len(drv.sent)-sent)
+		}
+	}
+}
+
 // Every screen tool says itself what it read (ReportsRead) and labels its
 // answers: without the mark the tool's own sentences count as read again, and
 // without the labels what it hands over is tracked as nothing (TEN-653).
