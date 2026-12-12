@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -505,5 +506,143 @@ func TestSecurityWriteLatency(t *testing.T) {
 	t.Logf("security write: p50 %v, p99 %v", took[len(took)/2], p99)
 	if p99 > 25*time.Millisecond {
 		t.Errorf("security write p99 %v, over the 25 ms budget", p99)
+	}
+}
+
+// chainStep's decision table (chainwalk_core.go, where Gobra proves it): a
+// record is taken as new only with the next number and a link computed from
+// the head's that is the hash it states; again only as the copy kept, chained
+// from the link kept before it; a closing line only naming what the chain has.
+func TestChainStepDecisions(t *testing.T) {
+	if genesisLink != hex.EncodeToString(genesis) {
+		t.Fatalf("genesisLink = %q, want the hex of genesis", genesisLink)
+	}
+	a, b, x, y := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64), strings.Repeat("d", 64)
+	head := chainState{rec: 5, hash: a, link: a}
+	open, shut := chainState{rec: 5, hash: a, link: a, file: true}, chainState{rec: 5, hash: a, link: a, file: true, closed: true}
+	rec := func(n int64, from, link string) chainRecord {
+		return chainRecord{chained: true, rec: n, hash: link, from: from, link: link}
+	}
+	with := func(r chainRecord, f func(*chainRecord)) chainRecord { f(&r); return r }
+	kept := func(r chainRecord) chainRecord {
+		return with(r, func(r *chainRecord) { r.prior, r.hasPrior, r.twin, r.hasTwin = b, true, r.link, true })
+	}
+	for _, c := range []struct {
+		name string
+		s    chainState
+		r    chainRecord
+		v    chainVerdict
+		next chainState
+	}{
+		{"the next record", head, rec(6, a, x), chainNew, chainState{rec: 6, hash: x, link: x}},
+		{"a tombstone", head, with(rec(6, a, x), func(r *chainRecord) { r.content = contentTomb }), chainNew, chainState{rec: 6, hash: x, link: x}},
+		{"chained from another link", head, rec(6, b, x), chainBadLink, head},
+		{"a hash that is not its link", head, with(rec(6, a, x), func(r *chainRecord) { r.hash = y }), chainBadLink, head},
+		{"a gap", head, rec(8, a, x), chainMissing, head},
+		{"number 0", head, rec(0, a, x), chainInvalid, head},
+		{"no number", head, chainRecord{rec: 0, hash: x}, chainUnchained, head},
+		{"a data hash malformed", head, with(rec(6, a, x), func(r *chainRecord) { r.content = contentNoHash }), chainNoHash, head},
+		{"content changed", head, with(rec(6, a, x), func(r *chainRecord) { r.content = contentChanged }), chainChanged, head},
+		{"no salt", head, with(rec(6, a, x), func(r *chainRecord) { r.content = contentNoSalt }), chainNoSalt, head},
+		{"again, the copy kept", head, kept(rec(3, b, x)), chainAgain, head},
+		{"again, not the copy kept", head, with(kept(rec(3, b, x)), func(r *chainRecord) { r.twin = y }), chainNotTwin, head},
+		{"again, chained from another link", head, kept(rec(3, a, x)), chainBadLink, head},
+		{"again, nothing kept", head, rec(3, b, x), chainOutOfOrder, head},
+		{"again, the record before not kept", head, with(kept(rec(3, b, x)), func(r *chainRecord) { r.hasPrior = false }), chainOutOfOrder, head},
+		{"record 1 again", head, with(kept(rec(1, genesisLink, x)), func(r *chainRecord) { r.hasPrior = false }), chainAgain, head},
+		{"record 1 again, not from genesis", head, kept(rec(1, b, x)), chainBadLink, head},
+		{"a closing line naming the head", open, chainRecord{bare: true, rec: 5, hash: a}, chainClosing, shut},
+		{"a closing line naming a kept record", open, chainRecord{bare: true, rec: 3, hash: x, twin: x, hasTwin: true}, chainClosing, shut},
+		{"a closing line naming another hash", open, chainRecord{bare: true, rec: 5, hash: b}, chainBadClosing, open},
+		{"a line with no log in the database", head, with(rec(6, a, x), func(r *chainRecord) { r.bare = true }), chainNew, chainState{rec: 6, hash: x, link: x}},
+		{"a new source after one cut short", open, with(rec(6, a, x), func(r *chainRecord) { r.fresh = true }), chainCutShort, open},
+		{"a new source after one closed", shut, with(rec(6, a, x), func(r *chainRecord) { r.fresh = true }), chainNew, chainState{rec: 6, hash: x, link: x}},
+		{"an archive opens", head, with(rec(6, a, x), func(r *chainRecord) { r.fresh, r.file = true, true }), chainNew, chainState{rec: 6, hash: x, link: x, file: true}},
+		{"past the largest number", chainState{rec: maxRec, link: a}, rec(minRec, a, x), chainInvalid, chainState{rec: maxRec, link: a}},
+	} {
+		next, v := chainStep(c.s, c.r)
+		if v != c.v || (v <= chainClosing && next != c.next) {
+			t.Errorf("%s: chainStep = %+v, %d; want %+v, %d", c.name, next, v, c.next, c.v)
+		}
+	}
+	for _, c := range []struct {
+		r    chainRecord
+		from string
+		ok   bool
+	}{
+		{rec(6, "", ""), a, true},
+		{kept(rec(3, "", x)), b, true},
+		{kept(rec(1, "", x)), genesisLink, true},
+		{rec(3, "", x), "", false},
+		{rec(7, "", x), "", false},
+	} {
+		if from, ok := chainFrom(head, c.r); from != c.from || ok != c.ok {
+			t.Errorf("chainFrom(record %d) = %q, %v; want %q, %v", c.r.rec, from, ok, c.from, c.ok)
+		}
+	}
+}
+
+// A record taken out of an archive or a bundle, or put in another place, or
+// read twice in a bundle, breaks the walk: the database's own cases are in
+// TestTamperingIsDetected.
+func TestRemovedOrMovedRecordsBreakArchivesAndBundles(t *testing.T) {
+	s := open(t, tempDB(t), "")
+	now := time.Now()
+	for _, age := range []int{400, 400, 400, 400, 1} {
+		e := ev(SecurityLog, "aged")
+		e.Time = now.Add(-time.Duration(age) * day)
+		if err := s.Commit(ctx, []event.Event{e}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rep, err := s.Retain(ctx, DefaultBudget(), now)
+	if err != nil || !slices.Equal(rep.Archived, []string{"security-1-4.ndjson.gz"}) {
+		t.Fatalf("retain = %+v, %v; want records 1 to 4 archived", rep, err)
+	}
+	dir, err := s.archiveDir(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, rep.Archived[0])
+	saved := readArchive(t, path) // records 1 to 4, the closing line
+	for name, change := range map[string]func([][]byte) [][]byte{
+		"removed": func(ls [][]byte) [][]byte { return slices.Delete(ls, 1, 2) },
+		"swapped": func(ls [][]byte) [][]byte { ls[1], ls[2] = ls[2], ls[1]; return ls },
+	} {
+		t.Run("archive "+name, func(t *testing.T) {
+			rewriteArchive(t, path, func([][]byte) [][]byte { return change(slices.Clone(saved)) })
+			wantBreak(t, verify(t, s, VerifyOptions{}), 2, "archive "+rep.Archived[0], "records 2 to 2 are missing")
+		})
+	}
+	rewriteArchive(t, path, func([][]byte) [][]byte { return saved })
+	if v := verify(t, s, VerifyOptions{}); v.Break != nil || v.Records != 5 {
+		t.Fatalf("the archive put back: %+v", v)
+	}
+
+	var buf bytes.Buffer
+	if err := s.ExportSecurity(ctx, &buf, ExportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	lines := bytes.SplitAfter(buf.Bytes(), []byte("\n")) // the header, records 1 to 5, the closing line, ""
+	for _, c := range []struct {
+		name   string
+		change func([][]byte) [][]byte
+		rec    int64
+		why    string
+	}{
+		{"removed", func(ls [][]byte) [][]byte { return slices.Delete(ls, 3, 4) }, 3, "records 3 to 3 are missing"},
+		{"swapped", func(ls [][]byte) [][]byte { ls[3], ls[4] = ls[4], ls[3]; return ls }, 3, "records 3 to 3 are missing"},
+		{"read twice", func(ls [][]byte) [][]byte { return slices.Insert(ls, 5, ls[3]) }, 3, "comes again after record 4, out of order"},
+	} {
+		t.Run("bundle "+c.name, func(t *testing.T) {
+			_, v, err := VerifyBundle(bytes.NewReader(bytes.Join(c.change(slices.Clone(lines)), nil)), testKey)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantBreak(t, v, c.rec, "bundle", c.why)
+		})
+	}
+	if _, v, err := VerifyBundle(bytes.NewReader(buf.Bytes()), testKey); err != nil || v.Break != nil || v.Records != 5 {
+		t.Fatalf("the bundle as written: %+v, %v", v, err)
 	}
 }

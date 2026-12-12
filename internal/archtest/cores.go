@@ -59,6 +59,23 @@ var cores = []core{
 		Callers: map[string][]string{"frameStep": {"guard.admit"}, "owesNotice": {"link.refuse"}, "refuseStep": {"link.refuse"}},
 	},
 	{
+		// A fleet machine's audit log: the next line keeps the chain only
+		// when it names the hash of the line before and the next number.
+		File:    "internal/fleet/auditchain_core.go",
+		Claims:  "internal/fleet/auditchain_claims.gobra",
+		Callers: map[string][]string{"auditStep": {"auditCheck.line"}},
+	},
+	{
+		// The Security log's chain: a record is taken only when the link
+		// computed from the link of the record before it is the hash it
+		// states. Verify and VerifyBundle both walk it through checker.
+		File:   "internal/logs/store/chainwalk_core.go",
+		Claims: "internal/logs/store/chainwalk_claims.gobra",
+		Callers: map[string][]string{
+			"chainStep": {"checker.check"}, "chainFrom": {"checker.record"}, "chainOpen": {"checker.endSource"},
+		},
+	},
+	{
 		// The screen tools send a terminal no keys and no text, and of the
 		// pointer only a plain left click and the wheel.
 		File:    "internal/plugins/desktop/terminal_core.go",

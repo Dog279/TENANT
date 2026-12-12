@@ -1,0 +1,171 @@
+// +gobra
+
+package store
+
+// chainwalk_claims.gobra: the claims written on the functions of
+// chainwalk_core.go, each as a function that calls the real ones and asserts
+// what the claim says. Gobra checks them for every input: every state a walk
+// can be in, every line, and in the last two claims every run of lines. Go
+// does not compile this file.
+//
+// A link here is the string the caller computed: HMAC-SHA256 over the link a
+// record chains from (from), its header and its data hash. So "the record
+// names the link before it" reads: the hash the line states is the one
+// computed from that link.
+
+// claim (the next record): a record is taken as new only when it is numbered
+// one after the head, and the hash it states is its link computed from the
+// head's link. A record whose content is not what its data hash says, and is
+// no tombstone, is never taken.
+requires inRange(s, r)
+decreases
+func claimANewRecordChainsFromTheHead(s chainState, r chainRecord) {
+	next, v := chainStep(s, r)
+	assert v == chainNew ==> r.chained && r.rec == s.rec+1 && r.from == s.link && r.hash == r.link
+	assert v == chainNew ==> next.rec == r.rec && next.link == r.hash
+	assert (v == chainNew || v == chainAgain) ==> r.content == contentSalted || r.content == contentTomb
+	// What the head's link is, the record names: no other link will do.
+	assert r.from != s.link && takesNext(s, r.rec) ==> v != chainNew && v != chainAgain
+}
+
+// claim (the start): from the start of Verify, the first record taken is
+// record 1, chained from genesisLink; and no record is taken again, since
+// none was taken before.
+requires minRec <= r.rec && r.rec <= maxRec
+decreases
+func claimTheChainStartsAtGenesis(r chainRecord) {
+	start := chainState{rec: 0, hash: "", link: genesisLink, file: false, closed: false}
+	_, v := chainStep(start, r)
+	assert v == chainNew ==> r.rec == 1 && r.from == genesisLink && r.hash == r.link
+	assert v != chainAgain
+}
+
+// claim (a bundle): from the head a bundle's header names, the first record
+// taken is the one after it, chained from that head's link.
+requires minRec <= h && h <= maxRec && minRec <= r.rec && r.rec <= maxRec
+decreases
+func claimABundleStartsAtItsHeader(h int64, hash, link string, r chainRecord) {
+	start := chainState{rec: h, hash: hash, link: link, file: false, closed: false}
+	_, v := chainStep(start, r)
+	assert v == chainNew ==> r.rec == h+1 && r.from == link && r.hash == r.link
+}
+
+// claim (again): a record at or before the head is taken again only when its
+// link, computed from the link kept of the record before it (genesisLink for
+// record 1), is the hash it states and the link kept of it: a copy of the
+// record taken before, link for link. The walk does not move.
+requires inRange(s, r)
+decreases
+func claimARecordAgainIsTheCopyTakenBefore(s chainState, r chainRecord) {
+	next, v := chainStep(s, r)
+	assert v == chainAgain ==> 1 <= r.rec && r.rec <= s.rec && r.hasTwin && r.hash == r.link && r.link == r.twin
+	assert v == chainAgain && r.rec == 1 ==> r.from == genesisLink
+	assert v == chainAgain && r.rec != 1 ==> r.hasPrior && r.from == r.prior
+	assert v == chainAgain ==> next.rec == s.rec && next.hash == s.hash && next.link == s.link
+	// Without a copy kept, it is a break.
+	assert comesAgain(s, r.rec) && !r.hasTwin ==> v != chainNew && v != chainAgain
+}
+
+// claim (gaps and order): a record numbered past the one after the head, or
+// at or below 0, is never taken.
+requires inRange(s, r)
+decreases
+func claimAGapIsABreak(s chainState, r chainRecord) {
+	_, v := chainStep(s, r)
+	assert r.rec > s.rec+1 ==> v != chainNew && v != chainAgain
+	assert r.rec < 1 && r.rec != s.rec+1 ==> v != chainNew && v != chainAgain
+}
+
+// claim (closing lines): a closing line is taken only when it names the head
+// with the hash its line stated, or a record kept with its link. A source
+// that starts while the archive or bundle before it has not closed is a
+// break, and so is the end of the walk then (chainOpen).
+requires inRange(s, r)
+decreases
+func claimAClosingLineNamesWhatTheChainHas(s chainState, r chainRecord) {
+	next, v := chainStep(s, r)
+	wasOpen := chainOpen(s)
+	isOpen := chainOpen(next)
+	assert v == chainClosing ==> r.bare && ((r.hasTwin && r.twin == r.hash) || (r.rec == s.rec && r.hash == s.hash))
+	assert v == chainClosing ==> next.closed && !isOpen
+	assert r.fresh && wasOpen ==> v == chainCutShort
+	assert v == chainNew || v == chainAgain ==> !next.closed
+}
+
+// claim (a run): take any lines, read in order from any state, all of them
+// taken. The records taken as new are numbered one after another from the
+// head the walk started at, the first chained from the start's link and
+// each after it from the link of the one before it, and each states its
+// link as its hash. So from Verify's start, record 1 chains from genesisLink
+// and every record after it from the record before it.
+requires acc(run, 1/2)
+requires minRec <= s0.rec && s0.rec <= maxRec
+requires forall k int :: 0 <= k && k < len(run) ==> minRec <= run[k].rec && run[k].rec <= maxRec
+ensures acc(run, 1/2)
+decreases
+func claimATakenRunIsUnbroken(s0 chainState, run []chainRecord) {
+	s := s0
+	ok := true // every line so far was taken
+	last := -1 // the place in run of the last record taken as new
+	invariant acc(run, 1/2)
+	invariant forall k int :: 0 <= k && k < len(run) ==> minRec <= run[k].rec && run[k].rec <= maxRec
+	invariant 0 <= i && i <= len(run) && -1 <= last && last < i
+	invariant minRec <= s.rec && s.rec <= maxRec
+	invariant ok && last < 0 ==> s.rec == s0.rec && s.link == s0.link
+	invariant ok && last >= 0 ==> s.rec == run[last].rec && s.link == run[last].link && run[last].link == run[last].hash
+	decreases len(run) - i
+	for i := 0; i < len(run); i++ {
+		r := run[i]
+		next, v := chainStep(s, r)
+		if v != chainNew && v != chainAgain && v != chainClosing {
+			ok = false
+		}
+		if ok && v == chainNew {
+			assert last < 0 ==> r.rec == s0.rec+1 && r.from == s0.link
+			assert last >= 0 ==> r.rec == run[last].rec+1 && r.from == run[last].link
+			assert r.link == r.hash
+			last = i
+		}
+		if ok {
+			s = next
+		}
+	}
+}
+
+// claim (copies): take any run of lines from any state, all of them taken,
+// in which what the caller keeps is what the walk took: the link it passes as
+// twin of record k, or as prior of record k+1, is the link of record k, as
+// the start state names it (k is the start's head) or as the run took it.
+// Then a record taken again is the record taken before with its number, link
+// for link, and record k+1 taken again chains from record k's link. links is
+// the history of that: links[k - s0.rec] is the link of record k.
+requires acc(run, 1/2)
+requires minRec <= s0.rec && s0.rec <= maxRec
+requires forall k int :: 0 <= k && k < len(run) ==> minRec <= run[k].rec && run[k].rec <= maxRec
+ensures acc(run, 1/2)
+decreases
+func claimARecordAgainIsACopyOfOneTaken(s0 chainState, run []chainRecord) {
+	s := s0
+	ghost var links seq[string] = seq[string]{s0.link}
+	ghost var ok bool = true // every line so far was taken, and the caller kept only what the walk took
+	invariant acc(run, 1/2)
+	invariant forall k int :: 0 <= k && k < len(run) ==> minRec <= run[k].rec && run[k].rec <= maxRec
+	invariant 0 <= i && i <= len(run)
+	invariant minRec <= s.rec && s.rec <= maxRec
+	invariant ok ==> s0.rec <= s.rec && len(links) == int(s.rec-s0.rec)+1 && links[len(links)-1] == s.link
+	decreases len(run) - i
+	for i := 0; i < len(run); i++ {
+		r := run[i]
+		ghost var honest bool = ok && (r.hasTwin ==> s0.rec <= r.rec && r.rec <= s.rec && r.twin == links[int(r.rec-s0.rec)]) && (r.hasPrior ==> s0.rec <= r.rec-1 && r.rec-1 <= s.rec && r.prior == links[int(r.rec-1-s0.rec)])
+		next, v := chainStep(s, r)
+		ghost if honest && v == chainAgain {
+			assert r.hash == r.link && r.link == links[int(r.rec-s0.rec)]
+			assert r.rec != 1 ==> r.from == links[int(r.rec-1-s0.rec)]
+		}
+		ghost if honest && v == chainNew {
+			links = links ++ seq[string]{r.link}
+		}
+		ok = honest && (v == chainNew || v == chainAgain || v == chainClosing)
+		s = next
+	}
+}

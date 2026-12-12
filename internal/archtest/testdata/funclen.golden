@@ -140,7 +140,6 @@ internal/logs/logapi/api.go:API.Change 64
 internal/logs/logapi/api.go:API.export 70
 internal/logs/store/retention.go:retention.fit 72
 internal/logs/store/store.go:Store.Commit 67
-internal/logs/store/verify.go:checker.check 96
 internal/md/goldmark/extension/table.go:tableParagraphTransformer.parseRow 65
 internal/md/goldmark/parser/delimiter.go:ProcessDelimiters 75
 internal/md/goldmark/parser/delimiter.go:parseSimpleDelimitedText 83

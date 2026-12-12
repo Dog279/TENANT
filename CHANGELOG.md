@@ -21,6 +21,18 @@ Releases page.
   scheduled jobs' exec switches unlock, are now proven with Gobra
   (`cmd/tenant/origin_core.go`). (TEN-634)
 
+- **The checks of the two hash-chained logs are proven.** Each line of a fleet machine's
+  audit log (`tenant child audit`) and of the Security log (`tenant logs verify security`,
+  `tenant security audit`, the dashboard and `tenant logs verify --bundle`) is now taken
+  or refused by one small function each, which the Gobra verifier checks for every input:
+  a record is taken only when it names the record before it and has the next number, and
+  each exception the checks make (a line a crash cut short, a record read twice where an
+  archive overlaps the database, a privacy tombstone, a bundle that starts from the head
+  its header names) only as it was made before. The hash functions are taken as given.
+  What the checks find is unchanged but for one case only a forged bundle reaches: after a
+  header naming the largest record number, a record numbered with the smallest is no
+  longer taken as the next one. (TEN-635)
+
 - **Fleet on Windows: a read of `fleet.json` waits out a program that holds it for an
   instant.** A scanner, an indexer or a sync tool that opens `fleet.json` just after it
   is saved, without letting others read it, made the master's next read of it fail. One
