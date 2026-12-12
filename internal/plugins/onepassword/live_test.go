@@ -207,7 +207,7 @@ func TestLive_OnePassword(t *testing.T) {
 	}
 
 	// A secure note.
-	out = mustOK("op_create", map[string]any{"vault": vault, "title": noteTitle, "category": "secure_note", "notes": "runbook: step one"})
+	mustOK("op_create", map[string]any{"vault": vault, "title": noteTitle, "category": "secure_note", "notes": "runbook: step one"})
 	created = append(created, noteTitle)
 	if out := mustOK("op_item", map[string]any{"vault": vault, "item": noteTitle}); !strings.Contains(out, "runbook: step one") {
 		t.Errorf("secure note:\n%s", out)

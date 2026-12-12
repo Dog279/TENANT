@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -268,5 +267,5 @@ func waitUp(t *testing.T, addr string) {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	t.Fatal(fmt.Sprintf("bridge never bound %s", addr))
+	t.Fatalf("bridge never bound %s", addr)
 }

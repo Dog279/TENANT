@@ -5,6 +5,49 @@ Releases page.
 
 ## Unreleased
 
+- **A reply cannot stall or end Tenant with deep Markdown.** The dashboard's chat and the
+  terminal app draw an answer's Markdown by following it as deep as it nests, and nothing
+  limited that: a line of sixteen million `>` ended the process, and twenty thousand
+  emphasis marks in one paragraph took two seconds to draw (a hundred thousand, a
+  minute). Quotes and lists now nest a hundred levels and no deeper; past that the
+  marker is shown as text. A paragraph keeps at most a thousand emphasis marks and a
+  thousand link brackets waiting to be paired, and the rest are text. An answer that
+  still nests more than 200 levels is shown as it was written, in one block, and is not
+  drawn as Markdown. Two million levels of any of these now draw in under a second, and
+  what people write is drawn exactly as before.
+
+- **Matching a tool rule with several `*` no longer blows up, and the matcher is proven.**
+  The time to match a rule with wildcards could grow with the length of the action's name
+  to the power of the number of `*`: 33 seconds for a name of 800 `a` against the rule
+  `*a*a*a*b`. A tool's name is rarely long, but a remote MCP server chooses its own. The
+  matcher is rewritten without recursion, and its time now grows no faster than the
+  name's length times the rule's. It is a verified core (`internal/approval/glob_core.go`,
+  `docs/VERIFIED-CORES.md`): the Gobra verifier proves, for every pattern and every
+  name, that it answers as the meaning of `*` and `?` says and that it always returns.
+  Which actions a rule matches is unchanged, and matching is by byte, as before.
+
+- **A verified core's proof is held to the program Go builds.** The Gobra verifier reads
+  a core's annotations as code, and Go reads them as comments. Gobra accepted the rule
+  matcher with one of its statements moved into an annotation, and with a `return`
+  written in one, and would have gone on calling it proven. A new architecture test
+  (`TestCoreAnnotations`) allows an annotation inside a core's function only the forms
+  that cannot change what the function does, and refuses `assume`, `inhale` and
+  `trusted` anywhere in a core or its claims. The five cores pass it as they are.
+
+- **The reference logging client writes a time as RFC 3339.** A `time.Time` given to
+  `reference/logging/tenantlog.go` as a field was written in Go's long form, because the
+  case that formats it came after one that catches it first.
+
+- **Coding rules, and checks that hold the tree to them.** `CLAUDE.md` opens with NASA's
+  Power of 10 as Tenant follows them. The checks are new. In `internal/archtest`: no
+  function over 60 lines of code beyond the 239 listed, none of which may grow (a table
+  of data does not count as code); no function that can call itself, by itself or by way
+  of others in its package, beyond the 47 listed with what bounds each; and no new
+  `goto`. The Security workflow runs `sh scripts/lint.sh`: `staticcheck` with no finding,
+  and `errcheck` with no unchecked error beyond a list of 128, on Linux, macOS and
+  Windows. Making `staticcheck` pass removed 24 pieces of unused code and wrote the
+  invisible characters in 11 test strings as escapes.
+
 - **Computer use on a Mac: the third question macOS asks is named.** With **Screen & System
   Audio Recording** and **Accessibility** both switched on, macOS may still put up a dialog
   of its own the first time the screen is read, and again from time to time: the program

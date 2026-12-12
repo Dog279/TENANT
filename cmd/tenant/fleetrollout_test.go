@@ -247,7 +247,7 @@ func TestRolloutStopAndSecondStart(t *testing.T) {
 			t.Fatalf("a never ran on its own: %s", statuses(s))
 		}
 	}
-	if !r.Stop() || !r.Stop() {
+	if first, again := r.Stop(), r.Stop(); !first || !again {
 		t.Error("Stop on a running rollout said none ran")
 	}
 	if s, _ := r.State(); s.Over() || s.Stopped != "stopped by the operator" {

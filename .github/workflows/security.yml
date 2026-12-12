@@ -46,6 +46,11 @@ jobs:
             exit 1
           fi
 
+      # staticcheck with no finding, and errcheck with no unchecked error the
+      # baseline does not list (CLAUDE.md, rules 7 and 10).
+      - name: Static analysis
+        run: sh scripts/lint.sh
+
       - name: Check generated docs
         shell: bash
         run: |

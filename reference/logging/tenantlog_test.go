@@ -60,6 +60,15 @@ func TestLineMatchesHubByteForByte(t *testing.T) {
 	}
 }
 
+// A time among the fields is written as the hub writes one, RFC 3339, and not
+// in Go's long form: a Time is a fmt.Stringer too, and that case came first.
+func TestATimeFieldIsRFC3339(t *testing.T) {
+	at := time.Date(2026, 9, 22, 14, 3, 11, 0, time.UTC)
+	if got := kvFields([]any{"at", at})["at"]; got != "2026-09-22T14:03:11Z" {
+		t.Errorf("a time field is written as %q, want 2026-09-22T14:03:11Z", got)
+	}
+}
+
 func TestNormalizeSourceMatchesHub(t *testing.T) {
 	for _, in := range []string{"deploy", "My Sidecar!", "  Sub Agents ", "..", "", ".hidden", "a/b", "UPPER_case.1", strings.Repeat("x", 60), "-x", "9lives",
 		"con", "NUL.txt", "com1", "LPT9.log", "aux.x.y", "prn-x", "com10", "consul", "a."} {

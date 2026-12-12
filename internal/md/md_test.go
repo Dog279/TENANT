@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"tenant/internal/md"
+	"tenant/internal/md/goldmark/parser"
 )
 
 // HTML in the Markdown is text on the page: escaped, never a tag. Script
@@ -88,5 +89,67 @@ func TestHTML_FormerHTMLBlockBodyIsMarkdown(t *testing.T) {
 	out := string(md.HTML("<!--\n# Inside\n-->\n"))
 	if !strings.Contains(out, "&lt;!--") || !strings.Contains(out, "<h1>Inside</h1>") || strings.Contains(out, "<!--") {
 		t.Fatalf("former HTML block rendered unexpectedly:\n%s", out)
+	}
+}
+
+// A text decides neither how deep the renderers go nor how long they take.
+// Each of these nested one level for each repeat, or took time that grew with
+// the square of the repeats: sixteen million '>' ended the process, and
+// twenty thousand "*a " took two seconds. Now they are a quarter of a million
+// each, and the text is still shown.
+func TestHTML_NestingIsLimited(t *testing.T) {
+	const n = 250_000
+	for name, src := range map[string]string{
+		"quotes":       strings.Repeat(">", n) + " the end",
+		"lists":        strings.Repeat("- ", n) + "the end",
+		"emphasis":     strings.Repeat("*a ", n) + "x" + strings.Repeat("*", n) + " the end",
+		"underscores":  strings.Repeat("_a ", n) + "x" + strings.Repeat("_", n) + " the end",
+		"only openers": strings.Repeat("*a ", n) + strings.Repeat("*", n) + " the end",
+		"mixed marks":  strings.Repeat("*a **b ", n/2) + "x" + strings.Repeat("** *", n/2) + " the end",
+		"images":       strings.Repeat("![", n) + "the end" + strings.Repeat("](u)", n),
+		"links":        strings.Repeat("[", n) + "the end" + strings.Repeat("](u)", n),
+		"quote lines":  strings.Repeat(strings.Repeat("> ", 300)+"the end\n", 200),
+	} {
+		out := string(md.HTML(src))
+		if !strings.Contains(out, "the end") {
+			t.Errorf("%s: the text is not shown", name)
+		}
+		if got := strings.Count(out, "<blockquote>"); got > parser.MaxBlockNesting {
+			t.Errorf("%s: %d quotes nest, more than %d", name, got, parser.MaxBlockNesting)
+		}
+	}
+}
+
+// Up to the limit a quote in a quote is a quote; past it the marker is text.
+// What people write nests a few levels and is not touched.
+func TestHTML_NestingUpToTheLimit(t *testing.T) {
+	limit := parser.MaxBlockNesting
+	for _, c := range []struct{ depth, quotes int }{{3, 3}, {limit, limit}, {limit + 5, limit}} {
+		out := string(md.HTML(strings.Repeat("> ", c.depth) + "inside"))
+		if got := strings.Count(out, "<blockquote>"); got != c.quotes {
+			t.Errorf("%d '>': %d quotes, want %d", c.depth, got, c.quotes)
+		}
+		if past := c.depth > limit; strings.Contains(out, "&gt;") != past {
+			t.Errorf("%d '>': a marker shown as text = %v, want %v", c.depth, !past, past)
+		}
+	}
+	out := string(md.HTML("- a\n  - b\n    - c\n      > *d **e** f*\n"))
+	for _, want := range []string{"<ul>\n<li>a\n<ul>\n<li>b\n<ul>\n<li>c", "<blockquote>\n<p><em>d <strong>e</strong> f</em></p>"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("ordinary nesting lost %q:\n%s", want, out)
+		}
+	}
+}
+
+// A tree deeper than the limit of the whole tree comes back as the text as
+// written, in one block: emphasis inside emphasis is how to make one.
+func TestParse_ADeepTreeIsShownAsWritten(t *testing.T) {
+	deep := strings.Repeat("*a ", 400) + "x" + strings.Repeat("*", 400)
+	out := string(md.HTML(deep))
+	if strings.Contains(out, "<em>") || !strings.HasPrefix(out, "<pre><code>*a *a ") {
+		t.Errorf("a tree 400 deep was drawn as Markdown:\n%.200s", out)
+	}
+	if out := string(md.HTML(strings.Repeat("*a ", 20) + "x" + strings.Repeat("*", 20))); strings.Count(out, "<em>") != 20 {
+		t.Errorf("emphasis 20 deep was not drawn as emphasis:\n%.300s", out)
 	}
 }

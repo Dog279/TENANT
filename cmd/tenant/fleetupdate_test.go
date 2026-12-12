@@ -1050,7 +1050,7 @@ func TestFleetDoctorChecks(t *testing.T) {
 			{"id": "m4", "online": true, "link": "online", "link_version": 1, "reported_by_the_machine": map[string]any{"version": fleetQuote("2.0.0")},
 				"memory": "needs_recovery_key", "memory_detail": "key b0b"},
 			{"id": "m5", "online": true, "link": "online", "link_version": 1, "reported_by_the_machine": map[string]any{"version": fleetQuote("2.0.0")}, "memory": "in_step"},
-			{"id": "m7", "online": true, "link": "online", "link_version": 1, "reported_by_the_machine": map[string]any{"version": fleetQuote("‮9")}},
+			{"id": "m7", "online": true, "link": "online", "link_version": 1, "reported_by_the_machine": map[string]any{"version": fleetQuote("\u202e9")}},
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"held_here": held.get(), "holder": "tenant serve (process 7)", "machines": rows})
 	}))

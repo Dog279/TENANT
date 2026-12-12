@@ -15,6 +15,18 @@ the GFM table (`table.go`, `ast/table.go`) and task-list (`tasklist.go`) extensi
 tests and test data. The CommonMark spec cases (`testdata/spec.json`) and goldmark's extra cases
 (`testdata/extra.txt`) run in `commonmark_test.go` and `extra_test.go`.
 
+## What was added, and why
+
+Three limits, in `parser/parser.go` (`MaxBlockNesting`, `MaxPendingDelimiters`,
+`MaxOpenBrackets`) with their checks in `openBlocks`, `parser/delimiter.go` and
+`parser/link.go`, and a count of the hops the fast path for plain emphasis makes
+(`maxFastPathHops`, `parser/delimiter.go`). Upstream has none of them. The text parsed here is
+a model's, and without them it decides how deep the parser and the renderers call themselves
+(a line of `>` nests one quote for each, a row of `![` one image for each) and how long a
+paragraph of emphasis marks takes (the square of their number). Past a limit the marker stays
+text. `internal/md` adds a limit on the depth of the whole tree it hands on. The spec cases
+run unchanged: none comes near a limit.
+
 ## What was removed, and why
 
 - The raw-HTML parsers (`parser/html_block.go`, `parser/raw_html.go`), the `HTMLBlock` and

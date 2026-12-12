@@ -184,13 +184,13 @@ func TestChatBubble_LeavesOutOtherAgents(t *testing.T) {
 // REVSEC-8: hidden characters show as markers in the chat transcript, as on
 // the approval card, and a cut never splits a character.
 func TestFeedRows_ShowHiddenCharacters(t *testing.T) {
-	cmd := "run echo safe ‮ evil ⁦ done"
+	cmd := "run echo safe \u202e evil \u2066 done"
 	rows := []string{
 		chatBubble(agent.Event{Kind: agent.EventToolCall, Tool: "os_exec", Args: cmd}),
 		chatBubble(agent.Event{Kind: "final", Text: cmd}),
 	}
 	for _, row := range rows {
-		if strings.ContainsAny(row, "‮⁦") || !strings.Contains(row, "⟨U+202E⟩") {
+		if strings.ContainsAny(row, "\u202e\u2066") || !strings.Contains(row, "⟨U+202E⟩") {
 			t.Errorf("a row shows the raw characters: %q", row)
 		}
 	}

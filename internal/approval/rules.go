@@ -15,7 +15,7 @@ package approval
 //
 //	exact action id    mcp:127.0.0.1:9000:write_note      os_exec
 //	bare tool name     write_note   → that tool on ANY connector, or the local tool of that name
-//	glob               mcp:127.0.0.1:9000:*   delete_*   *:search_*   (* = any run, ? = one char)
+//	glob               mcp:127.0.0.1:9000:*   delete_*   *:search_*   (* = any run of bytes, ? = one byte)
 //
 // Rules persist in settings.<agent>.json under "tool_rules". Edit that file by
 // hand and the running hub applies it within seconds (the settings watcher),
@@ -232,39 +232,6 @@ func CommandPrefix(command string) string {
 		words = f[:2]
 	}
 	return cmdRuleOpen + strings.Join(words, " ") + " *)"
-}
-
-// globMatch matches s against pattern where '*' is any run of characters
-// (including ':' and '/') and '?' is exactly one. Case-sensitive.
-func globMatch(pattern, s string) bool {
-	for len(pattern) > 0 {
-		switch pattern[0] {
-		case '*':
-			for len(pattern) > 0 && pattern[0] == '*' {
-				pattern = pattern[1:]
-			}
-			if pattern == "" {
-				return true
-			}
-			for i := 0; i <= len(s); i++ {
-				if globMatch(pattern, s[i:]) {
-					return true
-				}
-			}
-			return false
-		case '?':
-			if s == "" {
-				return false
-			}
-			pattern, s = pattern[1:], s[1:]
-		default:
-			if s == "" || s[0] != pattern[0] {
-				return false
-			}
-			pattern, s = pattern[1:], s[1:]
-		}
-	}
-	return s == ""
 }
 
 // matchRank reports whether pattern matches action and how specifically:

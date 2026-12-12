@@ -409,16 +409,8 @@ func judgeRoundsOK(n int) error {
 	return nil
 }
 
-// setKey stores the Judge's key in credentials.json ("" removes it) and
-// applies it live, without asking the server. Setup is the path that asks
-// first; this one serves tests and a key change on its own.
-func (j *judgeLoop) setKey(key, surface string) error {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	return j.storeKey(key, surface)
-}
-
-// storeKey is setKey under j.mu.
+// storeKey stores the Judge's key in credentials.json ("" removes it) and
+// applies it live, without asking the server. The caller holds j.mu.
 func (j *judgeLoop) storeKey(key, surface string) error {
 	key = strings.TrimSpace(key)
 	creds, err := loadCredentials(j.cfgDir)

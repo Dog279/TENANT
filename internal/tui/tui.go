@@ -1746,16 +1746,16 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.logsWheel(up)
 			} else if msg.X < m.chat.Width {
 				if up {
-					m.chat.LineUp(step)
+					m.chat.ScrollUp(step)
 				} else {
-					m.chat.LineDown(step)
+					m.chat.ScrollDown(step)
 				}
 				m.chatFollow = m.chat.AtBottom()
 			} else {
 				if up {
-					m.feed.LineUp(step)
+					m.feed.ScrollUp(step)
 				} else {
-					m.feed.LineDown(step)
+					m.feed.ScrollDown(step)
 				}
 				m.feedFollow = m.feed.AtBottom()
 			}
@@ -2929,9 +2929,9 @@ func (m *model) refresh() {
 // re-engages follow once the user pages back to the bottom.
 func (m *model) scrollChat(lines int) {
 	if lines < 0 {
-		m.chat.LineUp(-lines)
+		m.chat.ScrollUp(-lines)
 	} else {
-		m.chat.LineDown(lines)
+		m.chat.ScrollDown(lines)
 	}
 	m.chatFollow = m.chat.AtBottom()
 }
@@ -2940,9 +2940,9 @@ func (m *model) scrollChat(lines int) {
 // scroll it, mouse capture or not (TEN-381).
 func (m *model) scrollFeed(lines int) {
 	if lines < 0 {
-		m.feed.LineUp(-lines)
+		m.feed.ScrollUp(-lines)
 	} else {
-		m.feed.LineDown(lines)
+		m.feed.ScrollDown(lines)
 	}
 	m.feedFollow = m.feed.AtBottom()
 }

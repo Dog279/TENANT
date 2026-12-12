@@ -14,12 +14,11 @@ import (
 )
 
 type fakeJudge struct {
-	on       bool
-	ep       string
-	key      string
-	hasKey   bool
-	calls    []string // "set:on", "use:kind|endpoint|model", "key:<len>", "rounds:n"
-	roundErr bool
+	on     bool
+	ep     string
+	key    string
+	hasKey bool
+	calls  []string // "set:on", "use:kind|endpoint|model", "key:<len>", "rounds:n"
 }
 
 func (f *fakeJudge) Status() string {

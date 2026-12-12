@@ -38,7 +38,7 @@ func init() {
 func HTML(src string) template.HTML {
 	source := []byte(src)
 	var buf bytes.Buffer
-	doc := mdParser.Parse(source)
+	doc := Parse(source)
 	imagesToLinks(doc, source)
 	if err := htmlOut.Render(&buf, source, doc); err != nil {
 		return template.HTML(template.HTMLEscapeString(src)) //nolint:gosec // escaped above
@@ -115,6 +115,63 @@ func showsText(n ast.Node, source []byte) bool {
 	return shows
 }
 
+// maxDepth is how deep a tree Parse hands on. The renderers of both surfaces,
+// and imagesToLinks, walk a tree by calling themselves once for each level,
+// and the text is a model's: without a limit, how deep they go is for that
+// text to decide, and deep enough ends the process. The parser itself stops
+// quotes and lists at parser.MaxBlockNesting; this is the limit on the whole
+// tree, emphasis inside emphasis and images inside images included. Nothing
+// anyone writes to be read comes near it.
+const maxDepth = 200
+
 // Parse returns the document tree of source, with GFM tables and task boxes.
-// Node values refer into source, so a renderer takes both.
-func Parse(source []byte) ast.Node { return mdParser.Parse(source) }
+// Node values refer into source, so a renderer takes both. A text that nests
+// deeper than maxDepth comes back as one block of the text as written: it is
+// still shown, and it is not drawn as Markdown.
+func Parse(source []byte) ast.Node {
+	doc := mdParser.Parse(source)
+	if deeperThan(doc, maxDepth) {
+		return asWritten(source)
+	}
+	return doc
+}
+
+// deeperThan reports whether any node of the tree sits more than max levels
+// under root. It goes down and across by the tree's own links, with no call
+// for a level, and each pass moves to a node not yet left behind.
+func deeperThan(root ast.Node, max int) bool {
+	depth := 0
+	for n := root; ; {
+		if child := n.FirstChild(); child != nil {
+			if depth++; depth > max {
+				return true
+			}
+			n = child
+			continue
+		}
+		for n != root && n.NextSibling() == nil {
+			n = n.Parent()
+			depth--
+		}
+		if n == root {
+			return false
+		}
+		n = n.NextSibling()
+	}
+}
+
+// asWritten is a document of one code block that holds source line for line.
+func asWritten(source []byte) ast.Node {
+	var lines []text.Segment
+	for start := 0; start < len(source); {
+		stop := len(source)
+		if nl := bytes.IndexByte(source[start:], '\n'); nl >= 0 {
+			stop = start + nl + 1
+		}
+		lines = append(lines, text.NewSegment(start, stop))
+		start = stop
+	}
+	doc := ast.NewDocument()
+	doc.AppendChild(ast.NewCodeBlock(ast.CodeBlockKindIndented, text.NewLinesFromSegments(lines)))
+	return doc
+}

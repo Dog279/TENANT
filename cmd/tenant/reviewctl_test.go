@@ -32,11 +32,7 @@ func (s *stubReview) drive(planPath string, roles []string) (string, error) {
 	if strings.TrimSpace(plan) == "" {
 		return "", errors.New("review: plan file is empty")
 	}
-	truncated := false
-	if len(plan) > reviewMaxPlanBytes {
-		plan = plan[:reviewMaxPlanBytes]
-		truncated = true
-	}
+	truncated := len(plan) > reviewMaxPlanBytes
 	specs, err := selectReviewers(roles)
 	if err != nil {
 		return "", err

@@ -493,6 +493,7 @@ This is the whole list. Nothing else in Tenant is machine-checked.
 | `owesNotice`, same file | The "revoked" notice sent over a link is owed exactly when the machine is revoked or unknown and is not marked as removed. The caller counts a machine whose record it cannot read at that moment as removed, so that one is not told. |
 | `refuseStep`, same file | A call that refuses a machine its link tells it only when the notice is owed and the call is the one that took the link's `told` flag. A call that finds the notice owed and did not take the flag leaves the link alone; one that finds it not owed ends the link at once. In a model of the flag written beside the claims, of any run of such calls at most one tells. |
 | `ruleFor` in `internal/plugins/desktop/terminal_core.go` | The screen tools refuse keys and text to a program classed as a terminal, and of the pointer's actions pass only a plain left click and the wheel, off the menu bar. To any other program this rule refuses nothing. |
+| `globMatch` in `internal/approval/glob_core.go` | Its answer for a pattern and an action is what the wildcards mean, for every pattern and every action: `*` is any run of bytes, `?` is one byte, any other byte is itself, and the whole action has to be matched. So for a pattern with one `*` and no `?`, the answer is yes exactly when the action begins with what stands before the `*`, ends with what stands after it, and is long enough to hold both. The function always returns. |
 
 The first three decide the one case where a sandboxed command is uid 0 inside
 its container: on rootless Docker, where uid 0 inside is the account Tenant
@@ -506,10 +507,20 @@ that the caller gives them what `fleet.json` said and does what they
 answer; that the `told` flag changes in one step and is used as the claims
 model it (false at first, set only by the refusing call that takes it,
 only read by the link's reader); and the order in which a link's
-goroutines send, wait and close. Tests hold those. The last is what
+goroutines send, wait and close. Tests hold those. The one after is what
 computer use may do
 to a terminal, a code editor or the Run dialog, where what is typed runs as
-a command.
+a command. The last is the match behind a tool rule written with a
+wildcard, such as `mcp:host:*`. It is proven of the function, and a rule is
+more than the function. Not part of its proof: a rule with no wildcard
+never reaches it, and is matched as an exact id or as a bare tool name on
+any connector; a rule with no `:` is also tried with `*:` in front, so
+`delete_*` matches `mcp:host:delete_user`; which rule wins when several
+match, and what the winning rule says; the command rules
+(`os_exec(git *)`), which are matched by other code; and how long it
+takes. Each pass of its loops is checked to lower a measure, which bounds
+the time by the action's length times the pattern's; a pattern is at most
+200 bytes, and nothing limits the length of an action's name.
 
 What a proof does not cover:
 
@@ -578,6 +589,9 @@ What a proof does not cover:
 
 ## Security Document Changelog
 
+- 2026-12-11: added to What is machine-checked the function that matches a
+  tool rule's wildcards, and what its proof leaves out: what a rule matches
+  beyond what the function answers, and how long the function takes.
 - 2026-12-11 (TEN-664): added to What is machine-checked the three functions
   that decide what the master does with a link whose machine is no longer
   confirmed, and what their proof leaves out: how their callers use them,

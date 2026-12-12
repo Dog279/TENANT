@@ -610,12 +610,12 @@ func valueString(v any) string {
 		return x
 	case error:
 		return x.Error()
+	case time.Time: // before fmt.Stringer, which a Time is too
+		return x.Format(time.RFC3339)
 	case fmt.Stringer:
 		return x.String()
 	case []byte:
 		return string(x)
-	case time.Time:
-		return x.Format(time.RFC3339)
 	}
 	return fmt.Sprint(v)
 }

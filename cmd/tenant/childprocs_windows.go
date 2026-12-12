@@ -20,6 +20,8 @@ import (
 // in it when its last handle closes. The handle is held for the process's
 // life, so the OS reaps the tree however tenant.exe ends. A child that must
 // outlive Tenant (the user's browser for a sign-in) breaks away.
+//
+//lint:ignore U1000 never read: it names the handle that is left open
 var childJob windows.Handle
 
 func killChildrenOnExit() {

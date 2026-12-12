@@ -12,7 +12,7 @@ import (
 	"testing"
 )
 
-var update = flag.Bool("update", false, "rewrite the rules table in docs/ARCHITECTURE.md")
+var update = flag.Bool("update", false, "rewrite the rules table in docs/ARCHITECTURE.md and lower testdata/funclen.golden")
 
 const (
 	docPath    = "docs/ARCHITECTURE.md"

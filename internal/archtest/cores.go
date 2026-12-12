@@ -65,6 +65,14 @@ var cores = []core{
 		Claims:  "internal/plugins/desktop/terminal_claims.gobra",
 		Callers: map[string][]string{"ruleFor": {"Target.allows"}},
 	},
+	{
+		// The wildcard match behind a tool rule: for a pattern and an action
+		// the answer is what '*' and '?' mean. What matchRank does around the
+		// answer is not in the proof.
+		File:    "internal/approval/glob_core.go",
+		Claims:  "internal/approval/glob_claims.gobra",
+		Callers: map[string][]string{"globMatch": {"matchRank"}},
+	},
 }
 
 // coreImports is what a core may import: the standard packages Gobra v26.09

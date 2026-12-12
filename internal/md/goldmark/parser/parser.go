@@ -233,6 +233,10 @@ type Context interface {
 	// RemoveDelimiter removes the given delimiter from the current delimiter list.
 	RemoveDelimiter(d *Delimiter)
 
+	// PendingDelimiters is how many delimiters are in the current delimiter
+	// list, waiting to be paired (Tenant's addition: see MaxPendingDelimiters).
+	PendingDelimiters() int
+
 	// ClearDelimiters clears the current delimiter list.
 	ClearDelimiters(bottom ast.Node)
 
@@ -267,6 +271,7 @@ type parseContext struct {
 	blockIndent    int
 	delimiters     *Delimiter
 	lastDelimiter  *Delimiter
+	pending        int // the delimiters in the list
 	openedBlocks   []Block
 
 	inlineParsers *[256][]InlineParser
@@ -342,7 +347,32 @@ func (p *parseContext) FirstDelimiter() *Delimiter {
 	return p.delimiters
 }
 
+// Tenant's additions: limits on what a text can make the parser build.
+// Upstream has none, and a model's reply is not written by the operator.
+const (
+	// MaxBlockNesting is how deep quotes and lists may nest. The marker that
+	// would open one deeper stays text. The parser and every renderer walk a
+	// document by calling themselves once for each level, so without this a
+	// line of '>' as long as the text allows decides how deep they go.
+	MaxBlockNesting = 100
+
+	// MaxPendingDelimiters is how many emphasis marks may wait to be paired
+	// in one paragraph. A run met while that many wait stays text. Each new
+	// run is checked against the ones waiting, so without this the time to
+	// parse a paragraph grows with the square of its marks.
+	MaxPendingDelimiters = 1000
+
+	// MaxOpenBrackets is how many '[' of links and images may be open at
+	// once in one paragraph. One met while that many are open stays text. An
+	// image may hold an image, so without this a row of "![" nests as deep
+	// as it is long.
+	MaxOpenBrackets = 1000
+)
+
+func (p *parseContext) PendingDelimiters() int { return p.pending }
+
 func (p *parseContext) PushDelimiter(d *Delimiter) {
+	p.pending++
 	if p.delimiters == nil {
 		p.delimiters = d
 		p.lastDelimiter = d
@@ -374,6 +404,9 @@ func (p *parseContext) RemoveDelimiter(d *Delimiter) {
 	}
 	d.NextDelimiter = nil
 	d.PreviousDelimiter = nil
+	if p.pending--; p.pending < 0 || p.delimiters == nil {
+		p.pending = 0
+	}
 	if d.Length != 0 {
 		d.toText()
 	} else {
@@ -1086,7 +1119,9 @@ retry:
 	}
 
 	for _, bp := range bps {
-		if continuable && result == noBlocksOpened && !bp.CanInterruptParagraph() {
+		// Tenant's addition: tooDeep. The marker then stays text, for the
+		// paragraph parser.
+		if (continuable && result == noBlocksOpened && !bp.CanInterruptParagraph()) || tooDeep(bp, parent) {
 			continue
 		}
 
@@ -1163,6 +1198,27 @@ func isBlankLine(level int, prevLineBlank []bool) bool {
 		level = len(prevLineBlank) - 1
 	}
 	return prevLineBlank[level]
+}
+
+// tooDeep reports whether bp would open a quote or a list inside parent
+// where MaxBlockNesting does not allow another. (A list's items open inside
+// the list, and are not counted a second time.)
+func tooDeep(bp BlockParser, parent ast.Node) bool {
+	switch bp.(type) {
+	case *blockquoteParser, *listParser:
+		return blockNesting(parent) >= MaxBlockNesting
+	}
+	return false
+}
+
+// blockNesting is how many blocks n sits inside, itself counted and the
+// document not. It walks up from n, and MaxBlockNesting keeps that short.
+func blockNesting(n ast.Node) int {
+	depth := 0
+	for ; n != nil && n.Kind() != ast.KindDocument; n = n.Parent() {
+		depth++
+	}
+	return depth
 }
 
 func (p *parser) parseBlocks(parent ast.Node, reader text.Reader, pc Context) {

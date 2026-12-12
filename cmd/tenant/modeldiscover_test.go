@@ -200,7 +200,7 @@ func TestDiscover_Ollama(t *testing.T) {
 	}
 	fs.chat = func(w http.ResponseWriter, _ map[string]any) {
 		w.WriteHeader(http.StatusBadRequest)
-		_, _ = io.WriteString(w, `{"error":{"message":"nomic-embed-text:latest does not support tools‮!","type":"api_error"}}`)
+		_, _ = io.WriteString(w, `{"error":{"message":"nomic-embed-text:latest does not support tools`+"\u202e"+`!","type":"api_error"}}`)
 	}
 	_, err = discoverServer(context.Background(), srv.URL, "", "nomic-embed-text:latest")
 	if p := plainOf(t, err); p != "nomic-embed-text:latest refused a test message (it said: nomic-embed-text:latest does not support tools), so your agent can't use it as the server is set up." {
@@ -365,7 +365,7 @@ func TestDiscover_Live(t *testing.T) {
 
 // Text a server sends reaches the page as one clean line.
 func TestDisplayText(t *testing.T) {
-	if got := displayText("evil‮model​\nname\x07", 80); got != "evilmodel name" {
+	if got := displayText("evil\u202emodel\u200b\nname\x07", 80); got != "evilmodel name" {
 		t.Errorf("displayText = %q", got)
 	}
 	if got := displayText(strings.Repeat("x", 100), 10); got != strings.Repeat("x", 10)+"…" {

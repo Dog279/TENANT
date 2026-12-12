@@ -212,15 +212,6 @@ func (f *fakeFleet) StartRollout(ids []string, version string, allowOlder bool, 
 	return nil
 }
 
-func (f *fakeFleet) nameOf(id string) string {
-	for _, m := range f.view.Machines {
-		if m.ID == id {
-			return m.Name
-		}
-	}
-	return id
-}
-
 func (f *fakeFleet) StopRollout() bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()

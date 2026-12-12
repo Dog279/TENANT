@@ -49,7 +49,7 @@ func TestHelloArchAndUpdate(t *testing.T) {
 		{"done", `{"link":1,"os":"linux","ceiling":"full","update":{"from":"1","to":"2","state":"done","at":"2026-11-19T00:00:00Z"}}`, "", UpdateDone},
 		{"a state that is not one", `{"link":1,"os":"linux","ceiling":"full","update":{"from":"1","to":"2","state":"pwned"}}`, "", ""},
 		{"no version it went to", `{"link":1,"os":"linux","ceiling":"full","update":{"from":"1","state":"done"}}`, "", ""},
-		{"a version that is not text", `{"link":1,"os":"linux","ceiling":"full","update":{"from":"1","to":"2‮","state":"done"}}`, "", ""},
+		{"a version that is not text", `{"link":1,"os":"linux","ceiling":"full","update":{"from":"1","to":"2` + "\u202e" + `","state":"done"}}`, "", ""},
 		{"a long version", `{"link":1,"os":"linux","ceiling":"full","update":{"from":"1","to":"` + strings.Repeat("9", maxReportedLen+1) + `","state":"done"}}`, "", ""},
 		{"null", `{"link":1,"os":"linux","ceiling":"full","update":null,"arch":null}`, "", ""},
 	} {
@@ -273,7 +273,7 @@ func FuzzHelloUpdate(f *testing.F) {
 		`{"link":1,"update":{"from":"1","to":"2","state":"rolled_back","reason":"it exited with code 1"}}`,
 		`{"link":1,"update":{"from":"1","to":"2","state":"trial"}}`,
 		`{"link":1,"arch":"amd64\u0000"}`,
-		`{"link":1,"update":{"to":"‮","state":"done","reason":"\u001b[2J"}}`,
+		`{"link":1,"update":{"to":"` + "\u202e" + `","state":"done","reason":"\u001b[2J"}}`,
 		`{"link":1,"update":[]}`,
 		`{"link":1,"update":{"to":"2","state":"done","reason":"` + strings.Repeat("\u00e9", 600) + `"}}`,
 	} {
@@ -347,7 +347,7 @@ func FuzzUpdateParams(f *testing.F) {
 		`{"version":"3.0.0","sha256":"` + sha + `","size":10,"signature":"not base64!"}`,
 		`{"version":"3.0.0","sha256":"` + sha + `","size":10,"signature":["x"],"later":{"field":1}}`,
 		`{"version":"3.0.0","sha256":"` + sha + `","size":-1,"offset":5}`,
-		`{"version":"3.0.0","sha256":"` + sha + `","size":10,"asset":"‮zip.exe"}`,
+		`{"version":"3.0.0","sha256":"` + sha + `","size":10,"asset":"` + "\u202e" + `zip.exe"}`,
 	} {
 		f.Add([]byte(seed))
 	}
