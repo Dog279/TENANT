@@ -46,6 +46,9 @@ func cmdRuns(ctx context.Context, args []string) error {
 		if err := f.Sync(); err != nil {
 			return fmt.Errorf("runs export: sync: %w", err)
 		}
+		if err := f.Close(); err != nil {
+			return fmt.Errorf("runs export: close: %w", err)
+		}
 	}
 	return nil
 }

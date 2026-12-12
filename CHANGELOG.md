@@ -5,6 +5,15 @@ Releases page.
 
 ## Unreleased
 
+- **A file Tenant writes reports a failure that only its close shows.** A write can
+  succeed and the bytes still fail to reach the disk, which the file's close then reports.
+  Eight places wrote a file and closed it without looking: the SimpleFIN ledger, `tenant
+  review`'s report, an eval baseline and its trend log, `tenant runs export`, the example
+  MCP tool server's notes, and two places where nothing was lost. Each now fails as a
+  failed write would. A new architecture test fails for a file opened for writing (by
+  `os.Create`, `os.CreateTemp`, or `os.OpenFile` with a writing flag in the call) and
+  closed only by `defer`. (TEN-665)
+
 - **A reply cannot stall or end Tenant with deep Markdown.** The dashboard's chat and the
   terminal app draw an answer's Markdown by following it as deep as it nests, and nothing
   limited that: a line of sixteen million `>` ended the process, and twenty thousand
