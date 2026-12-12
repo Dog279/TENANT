@@ -154,7 +154,11 @@ func addTo(sets map[int]map[string]bool, key int, name string) {
 }
 
 // annotations parses a core and returns its annotation comments in order.
+// CRLF line ends, as a Windows checkout has them, are read as LF: Go's
+// scanner takes the '\r' out of a comment's text, so with them a comment's
+// End() falls short of where it ends in the file.
 func annotations(file string, src []byte) ([]annotation, error) {
+	src = bytes.ReplaceAll(src, []byte("\r\n"), []byte("\n"))
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, file, src, parser.ParseComments|parser.SkipObjectResolution)
 	if err != nil {

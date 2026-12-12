@@ -89,6 +89,17 @@ func TestAnnotationViolationsOnAFixture(t *testing.T) {
 			t.Errorf("%s: got %q, want %q", c.name, msg, c.want)
 		}
 	}
+	// A Windows checkout has CRLF line ends. Go's scanner takes the '\r' out
+	// of a comment's text, so a comment's End() is not where it ends in the
+	// file: the first CI run on Windows read every multi-line annotation as
+	// sharing a line with code.
+	crlf := func(s string) []byte { return []byte(strings.ReplaceAll(s, "\n", "\r\n")) }
+	if v := annotationViolations("p.go", crlf(annotated), "p.gobra", crlf(claims)); len(v) != 0 {
+		t.Errorf("the fixture with CRLF line ends: %v", v)
+	}
+	if msg := strings.Join(annotationViolations("p.go", crlf(strings.Replace(annotated, "\t\t_ = x\n", "\t\t// @ n++\n", 1)), "p.gobra", crlf(claims)), "\n"); !strings.Contains(msg, `"n++" is none of the forms`) {
+		t.Errorf("a statement in an annotation, with CRLF line ends: got %q", msg)
+	}
 	ghostParam := strings.Replace(annotated, "n int) (r int) {", "n int /*@, ghost m int @*/) (r int) {", 1)
 	if v := annotationViolations("p.go", []byte(ghostParam), "p.gobra", []byte(claims)); len(v) != 0 {
 		t.Errorf("a ghost parameter is allowed: %v", v)
