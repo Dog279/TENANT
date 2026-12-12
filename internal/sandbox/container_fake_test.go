@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -386,14 +387,19 @@ func TestFakeDocker_RunReportsItsConfinement(t *testing.T) {
 	}
 	// Where a temp folder's name has a link in it, as every one has on a Mac
 	// (/var), each folder is mounted a second time at that name, and reported
-	// (TEN-649).
+	// (TEN-649). Windows has no second names (containerAlias). A temp
+	// folder's name is not its resolved one there either, with no link in
+	// it: on the CI runner it is the short form of the account's folder
+	// (RUNNER~1), and this test first took that for a link and looked for
+	// four mounts where there are, rightly, two.
 	want := 2
-	if r, err := filepath.EvalSymlinks(work); err == nil && r != work {
+	if r, err := filepath.EvalSymlinks(work); err == nil && r != work && runtime.GOOS != "windows" {
 		want = 4
 	}
 	if len(c.Mounts) != want || !strings.HasSuffix(c.Mounts[0], "(rw)") || !strings.HasSuffix(c.Mounts[1], "(ro)") ||
 		!strings.Contains(c.Mounts[0], " -> ") {
-		t.Errorf("mounts = %q, want the work dir read-write then the read root read-only", c.Mounts)
+		// Fatal: what follows reads the mounts by their place in the list.
+		t.Fatalf("mounts = %q, want %d: the work dir read-write then the read root read-only", c.Mounts, want)
 	}
 	if want == 4 && (!strings.HasSuffix(c.Mounts[2], " -> "+work+" (rw)") || !strings.HasSuffix(c.Mounts[3], " -> "+src+" (ro)")) {
 		t.Errorf("mounts = %q, want each folder again at the name it was given", c.Mounts)
