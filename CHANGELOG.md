@@ -5,6 +5,13 @@ Releases page.
 
 ## Unreleased
 
+- **Fleet: a machine paused, resumed and paused again within a second loses its link.**
+  The master looks at `fleet.json` once a second for machines to disconnect. A machine
+  paused, resumed and paused again between two looks, that had reconnected while it was
+  resumed, stayed online with its link up until it next sent something, though nothing
+  could be called on it. A machine that holds a link and is paused or pending is now
+  disconnected at every look, not only when its state changes. (TEN-664)
+
 - **Fleet: an update whose last answer comes while the master cannot read `fleet.json`
   still keeps calls back.** While a machine applies an update it restarts into the new
   version, and the master holds calls to it until it says how that went. If the machine's

@@ -758,6 +758,12 @@ func (s *Store) EnrollOpen() bool {
 // are both newer than the read would be found held and without a record, and
 // a healthy machine reported as revoked (TEN-664).
 //
+// One of them that is paused or pending is reported at every read for as long
+// as it is held, not only when its state changes: paused, resumed and paused
+// again between two reads, it was never reported again, and the socket it
+// opened while it was confirmed stayed up (TEN-664). fn re-asks the store, and
+// closing a socket that is already closing does nothing more.
+//
 // Watch reads the file once a second whether or not it looks changed, so a
 // change is reported within that second. fn and held run on Watch's goroutine,
 // one call at a time, and may call the store. While the file cannot be read
@@ -774,7 +780,8 @@ func (s *Store) Watch(ctx context.Context, held func() []string, fn func(id stri
 		}
 		if now := s.states(true); now != nil {
 			for id, state := range now {
-				if known[id] != state {
+				held := (state == StatePaused || state == StatePending) && slices.Contains(holding, id)
+				if known[id] != state || held {
 					fn(id, state)
 				}
 			}

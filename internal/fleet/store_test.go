@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -690,6 +691,31 @@ func TestWatchReportsAHeldMachineWithNoRecord(t *testing.T) {
 	}
 	if got := reported(); len(got) != 0 {
 		t.Fatalf("a revoked machine's record removed: Watch reported %v", got)
+	}
+
+	// A held machine that is paused is reported at every read while it is
+	// held, not only when its state changes. Paused, resumed and paused
+	// again between two reads, it was never reported again, and the link it
+	// made while it was confirmed stayed up (TEN-664).
+	quiet, _ := m.add(t, "quiet", StateConfirmed)
+	reported() // its enrollment, pending and then confirmed
+	hold(quiet.ID)
+	if got := reported(); len(got) != 0 {
+		t.Fatalf("a held machine that is confirmed: Watch reported %v", got)
+	}
+	if err := m.store.Pause(quiet.ID); err != nil {
+		t.Fatal(err)
+	}
+	for read := 1; read <= 2; read++ {
+		got := reported()
+		if len(got) == 0 || slices.ContainsFunc(got, func(e event) bool { return e != event{quiet.ID, StatePaused} }) {
+			t.Fatalf("a held machine that is paused, at read %d: Watch reported %v", read, got)
+		}
+	}
+	hold()
+	reported() // a read that asked what is held before it was let go
+	if got := reported(); len(got) != 0 {
+		t.Fatalf("a paused machine that is no longer held: Watch reported %v", got)
 	}
 }
 
