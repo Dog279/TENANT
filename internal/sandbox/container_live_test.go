@@ -1,9 +1,11 @@
 package sandbox
 
 // container_live_test.go exercises the real container backend against a live
-// engine. It is gated on TENANT_SANDBOX_LIVE=1 so the offline CI never needs
-// Docker; the operator (and the Windows box that CI cannot mirror) runs it with
-// the env var set. `tenant sandbox selftest --backend container` runs the same
+// engine. It is gated on TENANT_SANDBOX_LIVE=1 so the ordinary test jobs never
+// need Docker. The Sandbox live job (.github/workflows/sandbox-live.yml) runs
+// it on Linux, against a Docker Engine installed on the runner, when the
+// sandbox changes (TEN-629); the operator runs it elsewhere (Docker Desktop on
+// Windows and macOS) with the env var set. `tenant sandbox selftest --backend container` runs the same
 // escapecore suite, and W1-7 (TEN-461) makes selftest the security test of
 // record on Windows.
 //
