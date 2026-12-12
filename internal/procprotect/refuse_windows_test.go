@@ -193,7 +193,7 @@ func selfState() map[string]string {
 		go func() {
 			defer wg.Done()
 			runtime.LockOSThread() // a thread of its own; it ends with the goroutine
-			h, _ := windows.GetCurrentThread()
+			h := windows.CurrentThread()
 			s := sddl(h)
 			mu.Lock()
 			seen[s] = true

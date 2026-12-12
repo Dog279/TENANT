@@ -101,7 +101,7 @@ func TestBreakerThresholdIsConsecutive(t *testing.T) {
 		t.Fatal("closed breaker rejected success")
 	}
 	b.RecordSuccess(permit)
-	if fail() || fail() {
+	if first, again := fail(), fail(); first || again {
 		t.Fatal("two failures after a success tripped the breaker")
 	}
 	if got := b.State(now); got != route.BreakerClosed {

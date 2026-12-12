@@ -407,7 +407,7 @@ func fieldInputs(args []fieldArg) ([]FieldInput, error) {
 		if strings.TrimSpace(f.Label) == "" {
 			return nil, errors.New("every field needs a label")
 		}
-		out = append(out, FieldInput{Label: f.Label, Value: f.Value, Concealed: f.Concealed})
+		out = append(out, FieldInput(f))
 	}
 	return out, nil
 }

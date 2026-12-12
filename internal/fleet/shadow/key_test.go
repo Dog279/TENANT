@@ -394,6 +394,7 @@ func TestKey_PrintsNoSecret(t *testing.T) {
 	scalar := make([]byte, 32)
 	bech32Decode(scalar, identityHRP, []byte(id.String()))
 	verbs := "%v|%+v|%#v|%s|%x|%q" // not a constant: vet would object to %s of a struct
+	//lint:ignore SA5009 what %s of a Key prints is the thing under test
 	out := fmt.Sprintf(verbs, k, k, k, k, k, k) + fmt.Sprintf(verbs, *k, *k, *k, *k, *k, *k)
 	for _, secret := range []string{
 		id.String(), strings.ToLower(id.String()), id.String()[16:],

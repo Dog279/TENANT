@@ -377,11 +377,6 @@ func (m *model) resolveApproval(arg string) {
 	m.sendDecision(d)
 }
 
-// renderPermissions builds the /permissions view as (plain, styled).
-func (m *model) renderPermissions() (string, string) {
-	return renderPermissionsFor(m.cfg.Perms, "Permissions", "/permissions")
-}
-
 // renderPermissionsFor renders any PermissionControl's per-category modes — used
 // by both /permissions (global) and /imessage permissions (offsite), so they
 // look identical (TEN-230).

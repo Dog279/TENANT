@@ -144,8 +144,6 @@ func call(t *testing.T, d *Dispatcher, name, args string) (string, bool) {
 	return out, isErr
 }
 
-func allow(string, string) bool { return true }
-
 func TestToolsAreDeclaredAndGated(t *testing.T) {
 	tools := NewDispatcher(nil, Policy{}).Tools()
 	gated := map[string]bool{}

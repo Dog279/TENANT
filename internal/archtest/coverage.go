@@ -259,8 +259,9 @@ func countSites(root, mod string) (map[string]tally, error) {
 
 // srcFile is a parsed Go file and its path relative to the tree's root.
 type srcFile struct {
-	rel string
-	ast *ast.File
+	rel  string
+	ast  *ast.File
+	fset *token.FileSet
 }
 
 // parseTree parses the non-test Go files under root, skipping testdata,
@@ -287,7 +288,7 @@ func parseTree(root string) ([]srcFile, error) {
 			return err
 		}
 		rel, err := filepath.Rel(root, p)
-		files = append(files, srcFile{filepath.ToSlash(rel), f})
+		files = append(files, srcFile{filepath.ToSlash(rel), f, fset})
 		return err
 	})
 	return files, err

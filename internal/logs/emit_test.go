@@ -18,8 +18,9 @@ var (
 	testProvider = event.NewProvider("logstest", "logstest")
 	testOp       = testProvider.Event(1001, event.Info, "Sync", "Sync {name}", "name", "payload").Sensitive("payload")
 	testLost     = testProvider.Event(3001, event.Critical, "Store", "Store {name} lost", "name")
-	testDiag     = testProvider.Event(9001, event.Info, "Sync", "Sync {name} body", "name", "body").
-			Sensitive("body").Keywords("payload").Diagnostic()
+	// Declared for the catalog alone: the tests reach it by its ID, 9001.
+	_ = testProvider.Event(9001, event.Info, "Sync", "Sync {name} body", "name", "body").
+		Sensitive("body").Keywords("payload").Diagnostic()
 )
 
 // A v1 line that names a catalogued event (agent.EntryFor writes them) reads

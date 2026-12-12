@@ -61,9 +61,7 @@ func chunkParagraphs(text string, maxSize int) []string {
 		// preserved, then emit the word-split pieces directly.
 		if pLen > maxSize {
 			flush()
-			for _, piece := range splitWords(p, maxSize) {
-				chunks = append(chunks, piece)
-			}
+			chunks = append(chunks, splitWords(p, maxSize)...)
 			continue
 		}
 
@@ -121,9 +119,7 @@ func splitWords(p string, maxSize int) []string {
 			// A single word longer than a whole bubble. Flush the buffer,
 			// then rune-split the word so we never split mid-rune.
 			flush()
-			for _, frag := range splitRunes(w, maxSize) {
-				out = append(out, frag)
-			}
+			out = append(out, splitRunes(w, maxSize)...)
 			continue
 		}
 		joinLen := 0

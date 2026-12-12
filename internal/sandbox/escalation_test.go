@@ -10,12 +10,11 @@ import (
 )
 
 // refusingBackend refuses the first run with the given violations and succeeds on
-// a within-tier re-run (when tier). It records what was asked of it so Execute's
+// a within-tier re-run. It records what was asked of it so Execute's
 // routing can be asserted without an engine.
 type refusingBackend struct {
 	refuse  []Violation
 	shell   string // what CommandShell reports; "" means not a shellReporter
-	tier    bool
 	runs    int
 	granted []Policy
 }

@@ -186,12 +186,19 @@ func ParseDelimiter(block text.Reader, minimum int, processor DelimiterProcessor
 		}
 	}
 
+	if pc.PendingDelimiters() >= MaxPendingDelimiters {
+		return consumeText(j) // too many wait to be paired: this run stays text
+	}
 	node := NewDelimiter(canOpen, canClose, j, c, processor)
 	node.Value = text.NewSingleLineValueFromSegment(segment.WithStop(segment.Start+j), block.Decoder())
 	block.Advance(j)
 	pc.PushDelimiter(node)
 	return node
 }
+
+// maxFastPathHops is how many later runs of the same mark the fast path for
+// plain emphasis looks at before it leaves the text to the ordinary path.
+const maxFastPathHops = 32
 
 func parseSimpleDelimitedText(block text.Reader, line []byte, segment text.Segment,
 	c byte, openerLen int, canOpen, canClose bool,
@@ -206,11 +213,15 @@ func parseSimpleDelimitedText(block text.Reader, line []byte, segment text.Segme
 	parsers := pctx.inlineParsers
 
 	// hop to the next occurrence of c and check whether it can close our opener.
+	// Tenant's addition: the hops are counted. Upstream follows them to the
+	// end of the line, for every opener on the line, so a line of openers took
+	// time that grew with the square of its length. Giving up loses nothing:
+	// the caller then takes the ordinary path.
 	scanStart := openerLen
 	var absIdx, closerLen int
-	for {
+	for hops := 0; ; hops++ {
 		idx := bytes.IndexByte(line[scanStart:], c)
-		if idx < 0 {
+		if idx < 0 || hops >= maxFastPathHops {
 			return nil
 		}
 		absIdx = scanStart + idx
@@ -356,6 +367,9 @@ func ParseDelimiterSimple(block text.Reader, minimum int, processor DelimiterPro
 		canClose = isRight
 	}
 
+	if pc.PendingDelimiters() >= MaxPendingDelimiters {
+		return consumeText(j) // too many wait to be paired: this run stays text
+	}
 	node := NewDelimiter(canOpen, canClose, j, c, processor)
 	node.Value = text.NewSingleLineValueFromSegment(segment.WithStop(segment.Start+j), block.Decoder())
 	block.Advance(j)

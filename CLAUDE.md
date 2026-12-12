@@ -1,9 +1,52 @@
 # Tenant: notes for Claude Code sessions
 
 Tenant is a Go-native, single-binary AI agent (see README.md and docs/ARCHITECTURE.md).
-`go build ./...`, `go test ./...`, `go vet ./...` are the checks; CI runs them plus the
-security workflow, and a CI run costs real money, so run the equivalent locally and batch
-fixes before pushing.
+`go build ./...`, `go test ./...`, `go vet ./...` and `sh scripts/lint.sh` are the checks;
+CI runs them plus the security workflow, and a CI run costs real money, so run the
+equivalent locally and batch fixes before pushing.
+
+## Coding rules: the Power of 10, as Tenant follows them
+
+NASA's ten rules for safety-critical code (Holzmann, 2006:
+https://en.wikipedia.org/wiki/The_Power_of_10:_Rules_for_Developing_Safety-Critical_Code),
+read for Go and for an agent. They were written for C that flies, so two of them (3 and 9)
+cannot hold here as written; each says what holds in its place. New code follows all ten.
+For rules 1, 4 and 7 a check holds the tree, and what old code breaks them is on a list
+that only gets shorter; the others are held by review. The code of a security decision
+(approval, the sandbox, the fleet link, secrets, the verified cores of
+`docs/VERIFIED-CORES.md`) gets the strict reading of every rule.
+
+| # | The rule here | Held by |
+|---|---|---|
+| 1 | No new `goto`. No function that calls itself, by itself or by way of other functions: write a loop. One that must recurse is listed with what bounds its depth. | `internal/archtest/recursion.go` |
+| 2 | Every loop ends on something a reader can point to: a length, a count, a named cap on retries, a deadline. A loop meant to run for the life of the process ends on its context. Where an input decides how long a loop runs (a model's reply, a remote answer, a file), the input has a size limit first. | review |
+| 3 | Cannot hold: Go allocates everywhere. In its place, nothing from outside is read without a size limit (`io.LimitReader`, `http.MaxBytesReader`), and no queue, cache or history grows without a cap. | review |
+| 4 | A function is at most 60 lines of code. A longer one that is already listed may only shrink: new code goes in a function of its own. | `internal/archtest/funclen.go` |
+| 5 | Go has no assertions. A function checks what must be true of its arguments and returns an error when it is not; it does not panic on input. A verified core states the same as a contract. | review; `scripts/proofs.sh` |
+| 6 | Declare a thing in the smallest scope that works. No new package-level variable that changes after start-up. | review |
+| 7 | Every returned error is handled, or discarded in the open with `_ =`. What crosses a trust boundary (a model, a remote machine, a file, a request) is validated where it comes in. | `scripts/lint.sh` (errcheck), which does not ask about `fmt.Fprint*`, a deferred `Close` or `Rollback`, or tests: after writing a file, check its `Close` |
+| 8 | Go has no preprocessor. The nearest things stay rare: no new kind of build tag beyond the operating system, the processor and the few test builds there are; no cgo; `unsafe` only where a system call needs it; `reflect` only where a type is not known until the program runs. | review |
+| 9 | Cannot hold: every interface call in Go is a function pointer, and Tenant's tools are added while it runs. In its place, no pointer to a pointer, and the code of a security decision calls functions by name, so a reader can follow it. | review |
+| 10 | `go vet`, `staticcheck` and `govulncheck` find nothing, the race detector passes and the proofs verify, on every change. | `scripts/lint.sh`, CI |
+
+The lists, and how each gets shorter:
+
+- `internal/archtest/testdata/funclen.golden`: the functions over 60 lines of code when the
+  rule came in, and their length then. The lines of a table (a composite literal) are not
+  counted; a function written inside one is. `go test ./internal/archtest -update` lowers
+  the list after a function is shortened or split, and the test fails until then for one
+  that is no longer over the limit. A listed function that is renamed or moved keeps its
+  line under the new name; nothing else is added.
+- `recursionBound` in `internal/archtest/recursion.go`: the functions that can call
+  themselves, each with its bound. A new entry needs a bound a reader can check. The check
+  reads syntax, one package at a time; its comment says what that misses and the command
+  that shows it. `gotoAllowed`, in the same file, is the `goto` statements there were.
+- `scripts/errcheck-baseline.txt`: the errors nobody checked when the rule came in.
+  `sh scripts/lint.sh -update` drops the ones since handled. Nothing is added: handle the
+  error, or discard it with `_ =`.
+
+`sh scripts/lint.sh` installs its two tools with `go install`, at pinned versions, and adds
+nothing to `go.mod`.
 
 ## The public documentation lives on the website
 

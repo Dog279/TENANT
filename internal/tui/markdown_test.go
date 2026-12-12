@@ -100,3 +100,20 @@ func TestMarkdownANSI_CodeSpanKeepsInnerSpaces(t *testing.T) {
 		t.Fatalf("code spans = %q", out)
 	}
 }
+
+// The terminal draws what md.Parse hands it, and that is never deep: text
+// that nests fifty thousand levels is drawn at once and still shown. (Lists
+// that deep took it seconds, before the parser had a limit.)
+func TestMarkdownANSI_DeepTextIsDrawnAtOnce(t *testing.T) {
+	const n = 50_000
+	for name, src := range map[string]string{
+		"quotes":   strings.Repeat(">", n) + " TAIL",
+		"lists":    strings.Repeat("- ", n) + "TAIL",
+		"emphasis": strings.Repeat("*a ", n) + "x" + strings.Repeat("*", n) + " TAIL",
+		"images":   strings.Repeat("![", n) + "TAIL" + strings.Repeat("](u)", n),
+	} {
+		if out := plain(markdownANSI(src, 80, defaultMDTheme())); !strings.Contains(out, "TAIL") {
+			t.Errorf("%s: the text is not shown", name)
+		}
+	}
+}

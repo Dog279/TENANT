@@ -136,6 +136,7 @@ func newPeer(t *testing.T, conn net.Conn, client bool) *peer {
 	go func() {
 		defer close(p.got)
 		for {
+			//lint:ignore SA1019 the peer is this test's own, on a local connection
 			f, err := ws.ReadFrame(conn)
 			if err != nil {
 				return
@@ -1325,6 +1326,7 @@ func TestWS_AnsweringPeerStaysAlive(t *testing.T) {
 				pings := 0
 				for pings < 3 {
 					_ = b.SetReadDeadline(time.Now().Add(waitLong))
+					//lint:ignore SA1019 the peer is this test's own, on a local connection
 					f, err := ws.ReadFrame(b)
 					if err != nil {
 						t.Fatalf("after %d pings the link ended: %v", pings, err)

@@ -68,8 +68,8 @@ func TestFleetArgs(t *testing.T) {
 		{"fleet_note", `{"host":"web1"}`, "fact is required"},
 		{"fleet_note", `{"host":"web1","fact":" \n\t "}`, "fact is required"},
 		{"fleet_note", `{"host":"web1","fact":"` + strings.Repeat("x", fleetNoteMax+1) + `"}`, "a note is at most"},
-		{"fleet_note", `{"host":"web1","fact":"right‮left"}`, "plain text"},
-		{"fleet_note", `{"host":"web1","fact":"zero​width"}`, "plain text"},
+		{"fleet_note", `{"host":"web1","fact":"right` + "\u202e" + `left"}`, "plain text"},
+		{"fleet_note", `{"host":"web1","fact":"zero` + "\u200b" + `width"}`, "plain text"},
 		{"fleet_nope", `{"host":"web1"}`, "unknown fleet tool"},
 	} {
 		if _, err := parseFleetArgs(tc.tool, json.RawMessage(tc.args)); err == nil || !strings.Contains(err.Error(), tc.want) {

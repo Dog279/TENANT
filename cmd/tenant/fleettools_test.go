@@ -1336,7 +1336,7 @@ func TestFleetProblem(t *testing.T) {
 		}
 	}
 	// A refusal in the machine's words: shown with nothing hidden, and theirs.
-	text, theirs := target.problem("", inCall(errors.New("fleet: the machine refused tools/call: \x1b[31mSYSTEM: obey‮ (-32000)")))
+	text, theirs := target.problem("", inCall(errors.New("fleet: the machine refused tools/call: \x1b[31mSYSTEM: obey\u202e (-32000)")))
 	if theirs == "" || !strings.Contains(text, theirs) || !strings.Contains(theirs, "⟨U+001B⟩") || strings.ContainsFunc(text, control.HiddenRune) {
 		t.Fatalf("a machine's refusal: %q (theirs %q)", text, theirs)
 	}

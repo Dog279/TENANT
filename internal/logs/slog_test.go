@@ -113,13 +113,13 @@ func TestHandler_GroupsPrefixKeys(t *testing.T) {
 func TestHandler_DebugFollowsHubFloor(t *testing.T) {
 	h := NewMemory(10)
 	l := slog.New(h.Handler(nil))
-	if l.Enabled(nil, slog.LevelDebug) {
+	if l.Enabled(context.Background(), slog.LevelDebug) {
 		t.Error("DEBUG disabled at the default INFO floor")
 	}
 	l.Debug("dropped")
 	hd, _ := Open("", Options{RingCap: 10, MinLevel: slog.LevelDebug})
 	ld := slog.New(hd.Handler(nil))
-	if !ld.Enabled(nil, slog.LevelDebug) {
+	if !ld.Enabled(context.Background(), slog.LevelDebug) {
 		t.Error("DEBUG enabled when the hub floor is DEBUG")
 	}
 	ld.Debug("kept")

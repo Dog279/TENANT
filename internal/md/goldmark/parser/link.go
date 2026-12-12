@@ -124,23 +124,32 @@ func (s *linkParser) Trigger() []byte {
 	return []byte{'!', '[', ']'}
 }
 
-func (s *linkParser) Parse(parent ast.Node, block text.Reader, pc Context) ast.Node {
-	line, segment := block.PeekLine()
-	if line[0] == '!' {
-		if len(line) > 1 && line[1] == '[' {
-			if fast := s.parseSimpleLink(block, true, pc); fast != nil {
-				return fast
-			}
-			block.Advance(1)
-			return processLinkLabelOpen(block, segment.Start+1, true, pc)
-		}
+// open is the start of a link ('[') or an image ("![") at the head of line.
+// It is the first part of Parse as upstream has it, moved here with one
+// addition of Tenant's: with MaxOpenBrackets open already, this one stays
+// text.
+func (s *linkParser) open(line []byte, segment text.Segment, block text.Reader, pc Context) ast.Node {
+	image := line[0] == '!'
+	if image && (len(line) < 2 || line[1] != '[') {
 		return nil
 	}
-	if line[0] == '[' {
-		if fast := s.parseSimpleLink(block, false, pc); fast != nil {
-			return fast
-		}
-		return processLinkLabelOpen(block, segment.Start, false, pc)
+	if fast := s.parseSimpleLink(block, image, pc); fast != nil {
+		return fast
+	}
+	if len(openLinkLabelStates(pc)) >= MaxOpenBrackets {
+		return nil
+	}
+	if image {
+		block.Advance(1)
+		return processLinkLabelOpen(block, segment.Start+1, true, pc)
+	}
+	return processLinkLabelOpen(block, segment.Start, false, pc)
+}
+
+func (s *linkParser) Parse(parent ast.Node, block text.Reader, pc Context) ast.Node {
+	line, segment := block.PeekLine()
+	if line[0] != ']' {
+		return s.open(line, segment, block, pc)
 	}
 
 	// line[0] == ']'

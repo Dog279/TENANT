@@ -15,7 +15,7 @@ func TestTurnDedupeKey_Images(t *testing.T) {
 	if turnDedupeKey(agent.RouteSurfaceTUI, a) == turnDedupeKey(agent.RouteSurfaceTUI, b) {
 		t.Fatal("different images coalesced into one turn")
 	}
-	if turnDedupeKey(agent.RouteSurfaceTUI, a) != turnDedupeKey(agent.RouteSurfaceTUI, a) {
+	if first, again := turnDedupeKey(agent.RouteSurfaceTUI, a), turnDedupeKey(agent.RouteSurfaceTUI, a); first != again {
 		t.Fatal("the same request keyed differently")
 	}
 }

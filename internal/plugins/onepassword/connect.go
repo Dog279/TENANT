@@ -262,7 +262,7 @@ func (c *Connect) vaults(ctx context.Context) ([]Vault, error) {
 	}
 	vaults := make([]Vault, 0, len(raw))
 	for _, v := range raw {
-		vaults = append(vaults, Vault{ID: v.ID, Name: v.Name})
+		vaults = append(vaults, Vault(v))
 	}
 	return vaults, nil
 }

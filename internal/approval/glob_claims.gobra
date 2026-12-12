@@ -1,0 +1,163 @@
+// +gobra
+
+package approval
+
+// glob_claims.gobra: the claims written on globMatch of glob_core.go, each as
+// a function that calls the real one and asserts what the claim says. Gobra
+// checks them for every input. Go does not compile this file.
+//
+// glob_core.go proves that globMatch answers as matchesFrom does, for every
+// pattern. The two claims here say what that comes to for the two plainest
+// kinds of pattern, in words that do not need matchesFrom read first: one
+// with no '*', and one with a single '*' and no '?'. They are claims about
+// globMatch(pattern, s). What a rule matches is more than that: matchRank
+// (rules.go) never sends a pattern with no wildcard here, and tries a
+// pattern with no ':' a second time with "*:" in front. The lemmas are the
+// steps between.
+
+// lemma: with no '*' left in the pattern, a match means s is as long as the
+// pattern, and from i on each byte of s is the pattern's or stands under a
+// '?'.
+ghost
+requires 0 <= i && i <= len(p) && i <= len(s)
+requires forall t int :: i <= t && t < len(p) ==> p[t] != '*'
+requires matchesFrom(p, s, i, i)
+ensures len(s) == len(p)
+ensures forall t int :: i <= t && t < len(p) ==> (p[t] == '?' || s[t] == p[t])
+decreases len(p) - i
+func lemmaNoStarMeans(p, s string, i int) {
+	if i < len(p) {
+		lemmaNoStarMeans(p, s, i+1)
+	}
+}
+
+// lemma: the other way round.
+ghost
+requires 0 <= i && i <= len(p) && len(s) == len(p)
+requires forall t int :: i <= t && t < len(p) ==> p[t] != '*'
+requires forall t int :: i <= t && t < len(p) ==> (p[t] == '?' || s[t] == p[t])
+ensures matchesFrom(p, s, i, i)
+decreases len(p) - i
+func lemmaNoStarMatches(p, s string, i int) {
+	if i < len(p) {
+		lemmaNoStarMatches(p, s, i+1)
+	}
+}
+
+// lemma: up to a '*' at k, with no wildcard before it, the pattern matches
+// from i exactly when s has those bytes there and the '*' matches the rest.
+ghost
+requires 0 <= i && i <= k && k < len(p) && i <= len(s)
+requires forall t int :: i <= t && t < k ==> p[t] != '*' && p[t] != '?'
+ensures matchesFrom(p, s, i, i) ==> k <= len(s) && (forall t int :: i <= t && t < k ==> s[t] == p[t]) && matchesFrom(p, s, k, k)
+ensures (k <= len(s) && (forall t int :: i <= t && t < k ==> s[t] == p[t]) && matchesFrom(p, s, k, k)) ==> matchesFrom(p, s, i, i)
+decreases k - i
+func lemmaUpToTheStar(p, s string, i, k int) {
+	if i < k && i < len(s) {
+		lemmaUpToTheStar(p, s, i+1, k)
+	}
+}
+
+// lemma: a stretch with no wildcard that runs to the end of the pattern,
+// matching s where as much of s is left as the stretch is long, means the end
+// of s is spelled as the stretch is.
+ghost
+requires 0 <= i && i <= len(p) && 0 <= i + (len(s) - len(p))
+requires forall t int :: i <= t && t < len(p) ==> p[t] != '*' && p[t] != '?'
+requires matchesFrom(p, s, i, i + (len(s) - len(p)))
+ensures forall t int :: i <= t && t < len(p) ==> s[t + (len(s) - len(p))] == p[t]
+decreases len(p) - i
+func lemmaEndSpelledSame(p, s string, i int) {
+	if i < len(p) {
+		lemmaEndSpelledSame(p, s, i+1)
+	}
+}
+
+// lemma: the other way round.
+ghost
+requires 0 <= i && i <= len(p) && 0 <= i + (len(s) - len(p))
+requires forall t int :: i <= t && t < len(p) ==> p[t] != '*' && p[t] != '?'
+requires forall t int :: i <= t && t < len(p) ==> s[t + (len(s) - len(p))] == p[t]
+ensures matchesFrom(p, s, i, i + (len(s) - len(p)))
+decreases len(p) - i
+func lemmaEndSameMatches(p, s string, i int) {
+	if i < len(p) {
+		lemmaEndSameMatches(p, s, i+1)
+	}
+}
+
+// lemma: a stretch with no '*' that runs to the end of the pattern can match
+// s at one place only, where as much of s is left as the stretch is long. So
+// if it matches from j or after, that place is not before j, and it matches
+// there.
+ghost
+requires 0 <= q && q <= len(p) && 0 <= j
+requires forall t int :: q <= t && t < len(p) ==> p[t] != '*'
+requires anyFrom(p, s, q, j)
+ensures j <= q + (len(s) - len(p)) && matchesFrom(p, s, q, q + (len(s) - len(p)))
+decreases len(s) + 1 - j
+func lemmaOnlyAtTheEnd(p, s string, q, j int) {
+	assert j <= len(s)
+	if matchesFrom(p, s, q, j) {
+		lemmaSeg(p, s, q, len(p), j)
+	} else {
+		lemmaOnlyAtTheEnd(p, s, q, j+1)
+	}
+}
+
+// lemma: and what matches at that place matches from that place or after,
+// counted from anywhere before it.
+ghost
+requires 0 <= q && q <= len(p) && 0 <= j && j <= q + (len(s) - len(p))
+requires matchesFrom(p, s, q, q + (len(s) - len(p)))
+ensures anyFrom(p, s, q, j)
+decreases q + (len(s) - len(p)) - j
+func lemmaFromAnywhereBefore(p, s string, q, j int) {
+	if j < q + (len(s) - len(p)) {
+		lemmaFromAnywhereBefore(p, s, q, j+1)
+	}
+}
+
+// claim (no star): for a pattern with no '*' in it, globMatch says yes
+// exactly when s is as long as the pattern and each of its bytes is the
+// pattern's byte there or stands under a '?'. So a '?' takes one byte, never
+// none and never two.
+requires forall t int :: 0 <= t && t < len(pattern) ==> pattern[t] != '*'
+decreases
+func claimWithNoStarEveryByteIsAccountedFor(pattern, s string) {
+	res := globMatch(pattern, s)
+	ghost if res {
+		lemmaNoStarMeans(pattern, s, 0)
+	}
+	ghost if len(s) == len(pattern) && (forall t int :: 0 <= t && t < len(pattern) ==> (pattern[t] == '?' || s[t] == pattern[t])) {
+		lemmaNoStarMatches(pattern, s, 0)
+	}
+	assert res ==> len(s) == len(pattern) && (forall t int :: 0 <= t && t < len(pattern) ==> (pattern[t] == '?' || s[t] == pattern[t]))
+	assert (len(s) == len(pattern) && (forall t int :: 0 <= t && t < len(pattern) ==> (pattern[t] == '?' || s[t] == pattern[t]))) ==> res
+}
+
+// claim (one star): for a pattern with one '*', at k, and no other wildcard,
+// globMatch says yes exactly when s begins with what stands before the '*',
+// ends with what stands after it, and is long enough to hold both without
+// overlap. mcp:host:* is such a pattern (nothing after the '*'), and so are
+// *:search and mcp:*:delete.
+requires 0 <= k && k < len(pattern) && pattern[k] == '*'
+requires forall t int :: 0 <= t && t < len(pattern) && t != k ==> pattern[t] != '*' && pattern[t] != '?'
+decreases
+func claimOneStarMatchesTheBeginningAndTheEnd(pattern, s string, k int) {
+	res := globMatch(pattern, s)
+	lemmaUpToTheStar(pattern, s, 0, k)
+	ghost if k <= len(s) {
+		lemmaStar(pattern, s, k, k)
+		ghost if anyFrom(pattern, s, k+1, k) {
+			lemmaOnlyAtTheEnd(pattern, s, k+1, k)
+			lemmaEndSpelledSame(pattern, s, k+1)
+		}
+		ghost if len(s) >= len(pattern)-1 && (forall t int :: k < t && t < len(pattern) ==> s[t+(len(s)-len(pattern))] == pattern[t]) {
+			lemmaEndSameMatches(pattern, s, k+1)
+			lemmaFromAnywhereBefore(pattern, s, k+1, k)
+		}
+	}
+	assert res ==> len(s) >= len(pattern)-1 && (forall t int :: 0 <= t && t < k ==> s[t] == pattern[t]) && (forall t int :: k < t && t < len(pattern) ==> s[t+(len(s)-len(pattern))] == pattern[t])
+	assert (len(s) >= len(pattern)-1 && (forall t int :: 0 <= t && t < k ==> s[t] == pattern[t]) && (forall t int :: k < t && t < len(pattern) ==> s[t+(len(s)-len(pattern))] == pattern[t])) ==> res
+}

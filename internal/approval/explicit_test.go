@@ -152,7 +152,7 @@ func TestOnAlways_SavesScopeNeverTheCategory(t *testing.T) {
 	scopedSaved = nil
 	b, asked := explicitBroker(t, control.ApproveAlways)
 	ctx := context.WithValue(context.Background(), scopedKey{}, "/work")
-	if !b.Confirm(ctx, scopedAction, "re-run") || !b.Confirm(ctx, scopedAction, "re-run") {
+	if first, again := b.Confirm(ctx, scopedAction, "re-run"), b.Confirm(ctx, scopedAction, "re-run"); !first || !again {
 		t.Fatal("always must approve")
 	}
 	if *asked != 2 || b.Modes()[CatDestructive] != ModeAsk.String() {

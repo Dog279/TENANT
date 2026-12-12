@@ -6,5 +6,9 @@
 // measures how much of each provider's logging carries a catalogued event ID
 // (logging v2), and holds catalogued packages to a ratchet. cores.go lists the
 // verified cores, the security decisions a verifier checks, and holds them to
-// their convention (docs/VERIFIED-CORES.md).
+// their convention (docs/VERIFIED-CORES.md), and annotations.go holds what a
+// core writes for the verifier to what cannot change the program Go builds.
+// funclen.go and recursion.go hold
+// the tree to two of the coding rules at the top of CLAUDE.md: a function fits
+// on a page, and one that calls itself has a stated bound on its depth.
 package archtest

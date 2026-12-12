@@ -1087,13 +1087,6 @@ type dockerVersionInfo struct {
 	}
 }
 
-func (v dockerVersionInfo) clientName() string {
-	if v.Client.Version == "" {
-		return "docker"
-	}
-	return "docker " + v.Client.Version
-}
-
 // component is the version of a named server component (runc, containerd), or
 // "" when the engine did not report it.
 func (v dockerVersionInfo) component(name string) string {
@@ -1104,8 +1097,6 @@ func (v dockerVersionInfo) component(name string) string {
 	}
 	return ""
 }
-
-func (v dockerVersionInfo) runcVersion() string { return orUnknown(v.component("runc")) }
 
 // dockerVersion reads the engine's version through c (a prepared `docker -H …
 // version --format {{json .}}` command).

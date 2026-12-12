@@ -95,7 +95,7 @@ func TestFetchModels_NoFallbackFor401(t *testing.T) {
 		switch r.URL.Path {
 		case "/v1/models":
 			atomic.AddInt32(&v1Hits, 1)
-			http.Error(w, "missing api key", 401)
+			http.Error(w, "missing api key", http.StatusUnauthorized)
 		case "/models":
 			atomic.AddInt32(&modelsHits, 1)
 			http.Error(w, "should not reach here on 401", 500)

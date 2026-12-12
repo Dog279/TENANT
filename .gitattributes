@@ -6,3 +6,8 @@ internal/dashboard/templates/** text eol=lf
 # The proof script is run with sh on Windows too (Git Bash, with Docker
 # Desktop), and sh does not read CRLF lines.
 scripts/proofs.sh text eol=lf
+
+# The lint script is run with sh, and compares its sorted findings with the
+# baseline line for line.
+scripts/lint.sh text eol=lf
+scripts/errcheck-*.txt text eol=lf
