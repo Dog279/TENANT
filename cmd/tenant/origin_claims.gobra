@@ -1,0 +1,63 @@
+// +gobra
+
+package main
+
+// origin_claims.gobra: the claims written on the functions of origin_core.go,
+// each as a function that calls the real ones and asserts what the claim
+// says. Gobra checks them for every input: every combination of stamps and
+// every string a surface can hold. Go does not compile this file.
+
+// claim (nobody stamped it): a turn no operator stamped never has the screen
+// tools, whatever else it carries.
+decreases
+func claimAnUnstampedTurnIsRefused(o turnOrigin) {
+	ok := screenAllowed(o)
+	assert !o.operator ==> !ok
+}
+
+// claim (the remote surfaces): a turn from Discord, iMessage or a scheduled
+// job never has the screen tools, even when it carries an operator's stamp.
+decreases
+func claimTheRemoteSurfacesAreRefused(o turnOrigin) {
+	ok := screenAllowed(o)
+	assert o.surface == surfaceDiscord ==> !ok
+	assert o.surface == surfaceIMessage ==> !ok
+	assert o.surface == surfaceCronExec ==> !ok
+	assert o.surface == surfaceCronShell ==> !ok
+}
+
+// claim (fails closed): any surface other than local is refused, a word this
+// function has never heard of included.
+decreases
+func claimAnUnknownSurfaceIsRefused(o turnOrigin) {
+	ok := screenAllowed(o)
+	assert o.surface != surfaceLocal ==> !ok
+}
+
+// claim (approved elsewhere): a turn with a relay's or a job's own approver,
+// or one sent with the API key and no sign-in, never has the screen tools.
+decreases
+func claimAnotherApproverOrAScriptIsRefused(o turnOrigin) {
+	ok := screenAllowed(o)
+	assert o.offsite ==> !ok
+	assert o.script ==> !ok
+}
+
+// claim (the one way in): an operator's own local turn, with no relay, job
+// or script behind it, has the screen tools.
+decreases
+func claimTheOperatorsOwnTurnIsServed() {
+	ok := screenAllowed(turnOrigin{operator: true, surface: surfaceLocal})
+	assert ok
+}
+
+// claim (the switch): an action the switch guards runs only with the switch
+// on; nothing else turns it on; and the switch never refuses what it does not
+// guard.
+decreases
+func claimTheSwitchIsTheOnlyWay(guarded bool, switchOn bool) {
+	ok := switchAllows(guarded, switchOn)
+	assert guarded && !switchOn ==> !ok
+	assert guarded && ok ==> switchOn
+	assert !guarded ==> ok
+}

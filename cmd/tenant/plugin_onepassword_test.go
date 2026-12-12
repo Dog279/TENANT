@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"tenant/internal/agent"
+	"tenant/internal/dashboard"
 	"tenant/internal/plugins/onepassword"
 )
 
@@ -69,16 +71,23 @@ func TestOnePasswordDesktopSignInNeedsTheVaultAllowlist(t *testing.T) {
 	}
 }
 
-// With desktop sign-in only a turn on the local surface has a person to
-// approve: cron and the relays are refused before op is started.
-func TestOnePasswordDesktopSignInIsForTheLocalSurfaceOnly(t *testing.T) {
+// With desktop sign-in only an operator's turn has a person to approve: one
+// the terminal app or a signed-in dashboard started. Cron, the relays, a
+// script with the API key and a turn nobody marked (an alert's
+// investigation, an eval, an MCP client) are refused before op is started
+// (TEN-634).
+func TestOnePasswordDesktopSignInIsForTheOperatorsTurnOnly(t *testing.T) {
+	op := agent.ByOperator(context.Background())
 	for surface, want := range map[string]bool{surfaceLocal: true, surfaceCronExec: false, surfaceCronShell: false, surfaceDiscord: false, surfaceIMessage: false} {
-		if got := onepasswordPresent(withExecSurface(context.Background(), surface)); got != want {
+		if got := onepasswordPresent(withExecSurface(op, surface)); got != want {
 			t.Errorf("%s: present=%v, want %v", surface, got, want)
 		}
 	}
-	if !onepasswordPresent(context.Background()) {
-		t.Errorf("an unstamped turn is the local surface")
+	if onepasswordPresent(context.Background()) {
+		t.Error("a turn nobody marked has a person at the machine")
+	}
+	if onepasswordPresent(dashboard.ScriptTurn(op)) {
+		t.Error("a script with the dashboard's API key has a person at the machine")
 	}
 }
 

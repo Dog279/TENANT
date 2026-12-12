@@ -17,6 +17,7 @@ proof does not say.
 | A frame goes on to the master's other checks only of a machine `fleet.json` says is confirmed; of the calls that refuse a machine its link, the one that took the link's `told` flag tells it, and only a revoked or unknown machine that is not marked as removed | `internal/fleet/refuse_core.go` | `internal/fleet/refuse_claims.gobra` | none: `frameStep` and `refuseStep` answer with a value; only `guard.admit` may call the first, only `link.refuse` the second and `owesNotice`. The proof is of each decision on the values it is given: not of how the two callers use the answers and the flag, and not of the order in which a link's goroutines act |
 | The screen tools send a terminal no keys and no text, and of the pointer only a plain left click and the wheel | `internal/plugins/desktop/terminal_core.go` | `internal/plugins/desktop/terminal_claims.gobra` | none: `ruleFor` answers with a value, and only `Target.allows` may call it |
 | The wildcard match behind a tool rule: for a pattern and an action, the answer is what `*` and `?` mean | `internal/approval/glob_core.go` | `internal/approval/glob_claims.gobra` | none: `globMatch` answers with a value, and only `matchRank` may call it. The proof is that its loops agree with the definition of matching written beside them (`matchesFrom`), so that definition is what a reader checks. What `matchRank` adds around the answer is not in the proof |
+| Only a turn an operator stamped, with no relay, scheduled job or script behind it, is answered yes for the screen tools; an action the relay's or the scheduled jobs' exec switch guards is answered yes only with the switch on | `cmd/tenant/origin_core.go` | `cmd/tenant/origin_claims.gobra` | none: `screenAllowed` and `switchAllows` answer with a value. Only `operatorTurn` may call the first, only the relay's lock (`discordRelayManager.execLocked`) and the cron runner (`buildCronRunner`) the second. That the stamps on a turn are set where they should be and carried to its helpers is not in the proof |
 
 The list the tests read is `cores` in `internal/archtest/cores.go`.
 
@@ -77,7 +78,7 @@ sh scripts/proofs.sh
 The script needs Docker with a Linux engine and nothing else. It runs Gobra from the
 project's own image, `ghcr.io/viperproject/gobra` at release v26.09, named by digest. The
 repository is mounted read-only and the container has no network. The id-map core takes
-about a minute, the fleet gate, the terminal rule and the rule matcher a few seconds each.
+about a minute, the fleet gate, the terminal rule, the rule matcher and the turn's origin a few seconds each.
 
 The Proofs job (`.github/workflows/proofs.yml`) runs the same script on the Ubuntu runner.
 It starts only when a `*_core.go` file, a `.gobra` file, the script or the workflow

@@ -494,6 +494,8 @@ This is the whole list. Nothing else in Tenant is machine-checked.
 | `refuseStep`, same file | A call that refuses a machine its link tells it only when the notice is owed and the call is the one that took the link's `told` flag. A call that finds the notice owed and did not take the flag leaves the link alone; one that finds it not owed ends the link at once. In a model of the flag written beside the claims, of any run of such calls at most one tells. |
 | `ruleFor` in `internal/plugins/desktop/terminal_core.go` | The screen tools refuse keys and text to a program classed as a terminal, and of the pointer's actions pass only a plain left click and the wheel, off the menu bar. To any other program this rule refuses nothing. |
 | `globMatch` in `internal/approval/glob_core.go` | Its answer for a pattern and an action is what the wildcards mean, for every pattern and every action: `*` is any run of bytes, `?` is one byte, any other byte is itself, and the whole action has to be matched. So for a pattern with one `*` and no `?`, the answer is yes exactly when the action begins with what stands before the `*`, ends with what stands after it, and is long enough to hold both. The function always returns. |
+| `screenAllowed` in `cmd/tenant/origin_core.go` | Its answer, which the screen tools and `fleet_call`'s check for them both take, is yes exactly when an operator stamped the turn (the terminal app, or the dashboard for a signed-in browser), its exec surface is `local`, and no relay's or scheduled job's approver and no API-key mark is on it. So a turn nobody stamped is refused, and so is one from Discord, iMessage or a scheduled job, or with a surface the function does not know. Where the stamps are set, the computer-use switch and the approval that follows are outside it. |
+| `switchAllows`, same file | Its answer for an action the Discord relay's or the scheduled jobs' exec switch guards is yes only with that switch on, and for an action it does not guard always yes. Which actions are guarded (`relayExecLocks`), and what an action then needs past the switch (the relay's broker and modes, the cron approver), are outside it. |
 
 The first three decide the one case where a sandboxed command is uid 0 inside
 its container: on rootless Docker, where uid 0 inside is the account Tenant
@@ -510,7 +512,7 @@ only read by the link's reader); and the order in which a link's
 goroutines send, wait and close. Tests hold those. The one after is what
 computer use may do
 to a terminal, a code editor or the Run dialog, where what is typed runs as
-a command. The last is the match behind a tool rule written with a
+a command. The next is the match behind a tool rule written with a
 wildcard, such as `mcp:host:*`. It is proven of the function, and a rule is
 more than the function. Not part of its proof: a rule with no wildcard
 never reaches it, and is matched as an exact id or as a bare tool name on
@@ -520,7 +522,13 @@ match, and what the winning rule says; the command rules
 (`os_exec(git *)`), which are matched by other code; and how long it
 takes. Each pass of its loops is checked to lower a measure, which bounds
 the time by the action's length times the pattern's; a pattern is at most
-200 bytes, and nothing limits the length of an action's name.
+200 bytes, and nothing limits the length of an action's name. The last two
+(TEN-634) are who may have the screen tools and what the relay's and the
+scheduled jobs' exec switches unlock. They are proven of the values they are
+given. Not part of the proof: that the terminal app and the dashboard stamp
+what they start and nothing else does, that a helper takes its parent's
+stamps (`inheritExecSurface`), and which actions the relay's lock counts as
+guarded (`relayExecLocks`). Tests hold those.
 
 What a proof does not cover:
 
@@ -592,6 +600,9 @@ What a proof does not cover:
 - 2026-12-12 (TEN-664): the `frameStep` row says the dropped frame leaves
   the link up, and, apart from what is proven, that the caller now answers a
   machine's ask for a decision no while `fleet.json` cannot be read.
+- 2026-12-12 (TEN-634): added to What is machine-checked who may have the
+  screen tools and what the exec switches unlock. A turn nobody stamped no
+  longer counts as the operator's.
 - 2026-12-11: added to What is machine-checked the function that matches a
   tool rule's wildcards, and what its proof leaves out: what a rule matches
   beyond what the function answers, and how long the function takes.

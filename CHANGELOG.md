@@ -5,6 +5,22 @@ Releases page.
 
 ## Unreleased
 
+- **Computer use: the screen tools serve only a turn an operator started.** A turn that
+  nothing marked used to count as the operator's. Now the terminal app marks what it
+  starts, and the dashboard marks each turn of a signed-in browser; helpers, goals,
+  research and reviews started from those carry the mark. Anything else that starts a turn
+  of its own, such as an alert's investigation, an eval or an MCP client driving Tenant,
+  is refused the screen tools before anyone is asked, on this machine and on a fleet
+  machine's through `fleet_call`, as a relay, a scheduled job and a script with the API
+  key already were. A dashboard chat page left open after a sign-out, or after its session
+  ran out, no longer speaks for the operator: its next turn is treated like a script's,
+  and what it adds to the operator's running turn, as a script's own does, no longer
+  reaches it. A message added while no turn runs is dropped, not kept for the next turn.
+  1Password's desktop sign-in follows the same rule: only an operator's turn may raise the
+  1Password app's prompt. Who may have the screen tools, and what the relay's and the
+  scheduled jobs' exec switches unlock, are now proven with Gobra
+  (`cmd/tenant/origin_core.go`). (TEN-634)
+
 - **Fleet on Windows: a read of `fleet.json` waits out a program that holds it for an
   instant.** A scanner, an indexer or a sync tool that opens `fleet.json` just after it
   is saved, without letting others read it, made the master's next read of it fail. One

@@ -35,6 +35,7 @@ type wsCoordinator struct {
 	owner   *wsConn            // the connection that started the active turn
 	cancel  context.CancelFunc // cancels the active turn's context
 	id      uint64             // monotonic id of the active turn (and counter)
+	byOp    bool               // the active turn is the signed-in operator's (markTurn)
 }
 
 // newWSCoordinator builds the coordinator over the shared agent runner. The
@@ -63,9 +64,8 @@ func (co *wsCoordinator) startTurn(conn *wsConn, parent context.Context, query s
 		return
 	}
 	turnCtx, cancel := context.WithCancel(parent)
-	if conn.script {
-		turnCtx = ScriptTurn(turnCtx)
-	}
+	co.byOp = conn.signedIn()
+	turnCtx = markTurn(turnCtx, !co.byOp)
 	co.id++
 	turnID := co.id
 	co.active = true
@@ -118,13 +118,20 @@ func (co *wsCoordinator) finish(turnID uint64, cancel context.CancelFunc) {
 	cancel() // release the context's resources regardless
 }
 
-// interject forwards a mid-turn message to the shared agent. Always allowed:
-// it queues regardless of who (if anyone) owns the active turn, matching the
-// agent's own no-op-when-idle semantics.
-func (co *wsCoordinator) interject(msg string) {
-	if co.runner != nil {
-		co.runner.Interject(msg)
+// interject forwards a mid-turn message to the shared agent, from any
+// client, while a turn runs: one sent when none does is dropped, since the
+// agent would hold it for whatever turn starts next. Into the signed-in
+// operator's turn only an operator's message goes (byOp, the sender's own
+// sign-in as it is now): a script with the API key, or a page left open after
+// a sign-out, cannot put words into a turn that has the screen tools
+// (TEN-634).
+func (co *wsCoordinator) interject(msg string, byOp bool) {
+	co.mu.Lock()
+	defer co.mu.Unlock()
+	if co.runner == nil || !co.active || co.byOp && !byOp {
+		return
 	}
+	co.runner.Interject(msg)
 }
 
 // stop cancels the active turn if conn owns it. A stop from a non-owner (a
@@ -169,6 +176,17 @@ func FromScript(ctx context.Context) bool {
 	return v
 }
 
+// markTurn says who is behind a chat turn: a script, with the API key and no
+// sign-in, or the operator in a signed-in browser (agent.ByOperator). A turn
+// is one or the other; one that is neither would have nobody behind it, and
+// a tool that needs a person refuses it (TEN-634).
+func markTurn(ctx context.Context, script bool) context.Context {
+	if script {
+		return ScriptTurn(ctx)
+	}
+	return agent.ByOperator(ctx)
+}
+
 // startBackground launches a turn with NO connection owner — the SSR/SSE path
 // (TEN-109), where a stateless POST starts the turn and its events fan out to
 // every /events SSE stream via the broker. Returns false if the agent is
@@ -182,9 +200,8 @@ func (co *wsCoordinator) startBackground(query string, meta map[string]any, scri
 		return false
 	}
 	turnCtx, cancel := context.WithCancel(context.Background())
-	if script {
-		turnCtx = ScriptTurn(turnCtx)
-	}
+	co.byOp = !script
+	turnCtx = markTurn(turnCtx, script)
 	co.id++
 	turnID := co.id
 	co.active = true

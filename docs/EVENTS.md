@@ -4416,9 +4416,9 @@ Writes the `plugin.desktop` log.
 - **Fields:** `tool`
 - **Find it:** `provider:plugin.desktop id:2101`
 
-**What it means.** A screen tool was refused before anyone was asked, because the turn came from a chat relay, a scheduled job or a script with the API key.
+**What it means.** A screen tool was refused before anyone was asked, because the turn came from a chat relay, a scheduled job, a script with the API key, or a program that starts turns of its own.
 
-**Why it happens.** A message over Discord or iMessage, a scheduled job, or a request made with the dashboard's API key led the model to call a screen tool. Nobody is behind those to answer for what a click would do.
+**Why it happens.** A message over Discord or iMessage, a scheduled job, a request made with the dashboard's API key, or a turn neither the terminal app nor a signed-in dashboard started (an eval, an MCP client driving Tenant) led the model to call a screen tool. Nobody is behind those to answer for what a click would do.
 
 **What to do.** Nothing to do if that was not meant. To work the screen, ask from the terminal app, or from the dashboard in a signed-in browser.
 

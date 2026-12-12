@@ -73,6 +73,14 @@ var cores = []core{
 		Claims:  "internal/approval/glob_claims.gobra",
 		Callers: map[string][]string{"globMatch": {"matchRank"}},
 	},
+	{
+		// Only a turn an operator stamped, with no relay, scheduled job or
+		// script behind it, has the screen tools; the exec switches of the
+		// relay and of scheduled jobs are the only way to what they guard.
+		File:    "cmd/tenant/origin_core.go",
+		Claims:  "cmd/tenant/origin_claims.gobra",
+		Callers: map[string][]string{"screenAllowed": {"operatorTurn"}, "switchAllows": {"discordRelayManager.execLocked", "buildCronRunner"}},
+	},
 }
 
 // coreImports is what a core may import: the standard packages Gobra v26.09

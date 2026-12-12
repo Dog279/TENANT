@@ -39,8 +39,8 @@ var (
 
 	// NotPresent: a turn no operator started asked for the screen.
 	NotPresent = Events.Provider.Event(2101, event.Warning, "Refusal", "{tool} refused: the request did not come from the terminal app or a signed-in dashboard", "tool").
-			Doc("A screen tool was refused before anyone was asked, because the turn came from a chat relay, a scheduled job or a script with the API key.",
-			"A message over Discord or iMessage, a scheduled job, or a request made with the dashboard's API key led the model to call a screen tool. Nobody is behind those to answer for what a click would do.",
+			Doc("A screen tool was refused before anyone was asked, because the turn came from a chat relay, a scheduled job, a script with the API key, or a program that starts turns of its own.",
+			"A message over Discord or iMessage, a scheduled job, a request made with the dashboard's API key, or a turn neither the terminal app nor a signed-in dashboard started (an eval, an MCP client driving Tenant) led the model to call a screen tool. Nobody is behind those to answer for what a click would do.",
 			"Nothing to do if that was not meant. To work the screen, ask from the terminal app, or from the dashboard in a signed-in browser.")
 
 	// Guarded: an action was aimed at a terminal, a code editor, another

@@ -252,7 +252,7 @@ func (d *Dispatcher) prepare(ctx context.Context, call model.ToolCall) (p planne
 	if d.pol.Present == nil || !d.pol.Present(ctx) {
 		NotPresent.Log(ctx, "tool", tool)
 		return planned{}, "The screen tools run only when the request comes from this machine's terminal app, or from its dashboard in a signed-in browser. " +
-			"This one came from a chat relay, a scheduled job or a script with the API key, where nobody is there to answer for it. This is a safety boundary, not a bug.", false
+			"This one came from a chat relay, a scheduled job, a script with the API key or another program that starts turns, such as an eval or an MCP client, where nobody is there to answer for it. This is a safety boundary, not a bug.", false
 	}
 	var a args
 	if len(call.Arguments) > 0 {

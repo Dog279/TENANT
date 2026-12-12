@@ -76,10 +76,11 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, act := event.Start(r.Context(), Stream, "stream", "chat", "remote", r.RemoteAddr)
 	defer act.End(nil)
-	if !s.validCookie(r) {
-		ctx = ScriptTurn(ctx)
+	session := ""
+	if c, err := r.Cookie(dashCookieName); err == nil && s.validSession(c.Value) {
+		session = c.Value
 	}
-	s.serveWSConn(ctx, conn, r.RemoteAddr)
+	s.serveWSConn(ctx, conn, r.RemoteAddr, session)
 }
 
 // wsConn wraps one upgraded socket with a write mutex so the writer pump and
@@ -90,16 +91,26 @@ type wsConn struct {
 	server *Server
 	raw    net.Conn
 	wmu    sync.Mutex
-	script bool // it came with the API key and no sign-in session (ScriptTurn)
+	// session is the sign-in session the socket was opened under, "" for one
+	// that came with the API key and no sign-in. A socket outlives a sign-out,
+	// so each turn asks whether the session still holds (signedIn).
+	session string
+}
+
+// signedIn reports whether the socket's sign-in session still holds: not
+// signed out, not expired. A turn of a socket whose session ended is a
+// script's, as one opened with the API key is (TEN-634).
+func (c *wsConn) signedIn() bool {
+	return c.session != "" && c.server.validSession(c.session)
 }
 
 // serveWSConn drives one upgraded connection: a broker subscription fed to a
 // writer goroutine, and a reader loop that dispatches client commands. It
 // returns only after both goroutines have stopped and the socket is closed,
 // so no goroutine outlives the connection.
-func (s *Server) serveWSConn(ctx context.Context, raw net.Conn, remote string) {
+func (s *Server) serveWSConn(ctx context.Context, raw net.Conn, remote, session string) {
 	defer raw.Close()
-	c := &wsConn{server: s, raw: raw, script: FromScript(ctx)}
+	c := &wsConn{server: s, raw: raw, session: session}
 
 	// connCtx is the lifetime of this connection; canceling it stops the
 	// writer pump and any in-flight turn.
@@ -186,7 +197,7 @@ func (c *wsConn) readLoop(connCtx context.Context) {
 		case "turn":
 			c.server.coord.startTurn(c, connCtx, msg.Text)
 		case "interject":
-			c.server.coord.interject(msg.Text)
+			c.server.coord.interject(msg.Text, c.signedIn())
 		case "stop":
 			c.server.coord.stop(c)
 		default:

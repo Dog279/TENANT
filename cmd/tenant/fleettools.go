@@ -436,7 +436,7 @@ func (p *fleetToolPlugin) onMachine(ctx context.Context, t *fleetTarget, tool st
 		// script with the API key.
 		if strings.HasPrefix(a.Tool, "desktop_") && !operatorTurn(ctx) {
 			return "A fleet machine's screen is worked only when the request comes from the master's terminal app, or from its dashboard in a signed-in browser. " +
-				"This one came from a chat relay, a scheduled job or a script with the API key. This is a safety boundary, not a bug.", true, nil
+				"This one came from a chat relay, a scheduled job, a script with the API key or another program that starts turns. This is a safety boundary, not a bug.", true, nil
 		}
 		if refusal := t.askBefore(ctx, a); refusal != "" {
 			fleetNotMade(ctx, tool, t.m.Name, refusal)

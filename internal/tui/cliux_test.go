@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	"tenant/internal/agent"
 )
 
 func newBareModel() *model { return newModel(context.Background(), Config{}) }
@@ -116,5 +118,16 @@ func TestClear_NilAgentGraceful(t *testing.T) {
 	last := m.msgs[len(m.msgs)-1].content
 	if !strings.Contains(last, "not available") {
 		t.Fatalf("/clear with no agent should be graceful, got %q", last)
+	}
+}
+
+// Everything the terminal app starts carries its operator's stamp: a turn,
+// and a goal, a research run or a review typed into it, all start on the
+// model's context. A tool that needs a person behind the work, the screen
+// tools first, refuses what nobody stamped (TEN-634).
+func TestTheTerminalAppsWorkIsItsOperators(t *testing.T) {
+	m := newModel(context.Background(), Config{})
+	if !agent.FromOperator(m.ctx) {
+		t.Error("the terminal app's context carries no operator's stamp")
 	}
 }

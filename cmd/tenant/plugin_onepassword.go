@@ -223,12 +223,17 @@ func buildOnePassword(e *pluginEnv, settings map[string]string, allowWrite bool)
 	return onepassword.NewDispatcher(be, policy), nil
 }
 
-// onepasswordPresent reports whether a turn has a person at this machine,
-// which desktop sign-in needs: the 1Password app asks whoever is there. A
-// cron job or a Discord or iMessage turn has nobody, and must not raise a
-// prompt on an empty desk.
+// onepasswordPresent reports whether a turn has a person who can be asked,
+// which desktop sign-in needs: the 1Password app asks whoever is at this
+// machine (an operator signed in to its dashboard from elsewhere counts, as
+// for the screen tools, though the prompt still comes up on this machine). A
+// cron job, a Discord or iMessage turn, a script with the dashboard's API key
+// and a turn nobody marked (an alert's investigation, an eval, an MCP client)
+// have nobody, and must not raise a prompt on an empty desk. It is the screen
+// tools' rule (operatorTurn): a turn the terminal app or a signed-in
+// dashboard started, or one of theirs started (TEN-634).
 func onepasswordPresent(ctx context.Context) bool {
-	return execSurfaceFrom(ctx) == surfaceLocal
+	return operatorTurn(ctx)
 }
 
 // launchOnePassword builds the plugin from the launch flags (and the saved
