@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"net/http"
@@ -30,6 +31,8 @@ type fakeCronCtl struct {
 	removeCalls []string
 	enableCalls []string // "id:true"/"id:false"
 	runCalls    []string
+	trigCalls   []string // "id|payload"
+	trigErr     error
 	execOn      bool
 	execCalls   []bool
 	execErr     error
@@ -73,6 +76,12 @@ func (f *fakeCronCtl) RunNow(id string) error {
 	defer f.mu.Unlock()
 	f.runCalls = append(f.runCalls, id)
 	return nil
+}
+func (f *fakeCronCtl) Trigger(id, payload string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.trigCalls = append(f.trigCalls, id+"|"+payload)
+	return f.trigErr
 }
 func (f *fakeCronCtl) ExecEnabled() bool {
 	f.mu.Lock()
@@ -434,5 +443,61 @@ func TestCronAdd_CustomSchedule(t *testing.T) {
 	rec = sendForm(s.Handler(), http.MethodPost, "/cron/add", url.Values{"preset": {"custom"}, "prompt": {"report"}}, here)
 	if loc := rec.Header().Get("Location"); fc.addCalls != 1 || !strings.Contains(loc, url.QueryEscape("Tick at least one hour in the week.")) {
 		t.Errorf("an empty week: %d adds, sent to %q; want no add and the reason", fc.addCalls, loc)
+	}
+}
+
+// TestCron_Webhook is POST /api/cron/{id}/run (TEN-593): with the dashboard's
+// key it starts the job with the body as its payload (whitespace trimmed) and
+// answers 202; without the key nothing runs; an unknown job, a payload that is
+// not text or is too large, and a job that refuses a payload each say why.
+func TestCron_Webhook(t *testing.T) {
+	fc := &fakeCronCtl{jobs: []CronJobView{{ID: "abc", Name: "alerts", Enabled: true}}}
+	s := authedServer()
+	s.SetCron(fc)
+	post := func(path string, body []byte, key bool) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", path, bytes.NewReader(body))
+		if key {
+			req.Header.Set("Authorization", "Bearer s3cret")
+		}
+		rec := httptest.NewRecorder()
+		s.served().ServeHTTP(rec, req) // the production chain: secure() checks the key
+		return rec
+	}
+	if rec := post("/api/cron/abc/run", []byte(" {\"alert\":\"disk full\"}\n"), true); rec.Code != http.StatusAccepted ||
+		!strings.Contains(rec.Body.String(), `"queued":true`) || !strings.Contains(rec.Body.String(), `"name":"alerts"`) {
+		t.Fatalf("webhook with the key: %d %s", rec.Code, rec.Body)
+	}
+	if rec := post("/api/cron/abc/run", nil, true); rec.Code != http.StatusAccepted {
+		t.Fatalf("webhook with no body: %d %s", rec.Code, rec.Body)
+	}
+	if want := []string{`abc|{"alert":"disk full"}`, "abc|"}; !slices.Equal(fc.trigCalls, want) {
+		t.Fatalf("Trigger calls = %q, want %q", fc.trigCalls, want)
+	}
+	for _, c := range []struct {
+		name, path string
+		body       []byte
+		key        bool
+		code       int
+	}{
+		{"no key", "/api/cron/abc/run", []byte("x"), false, http.StatusUnauthorized},
+		{"unknown job", "/api/cron/nope/run", []byte("x"), true, http.StatusNotFound},
+		{"not text", "/api/cron/abc/run", []byte{0xff, 0xfe}, true, http.StatusBadRequest},
+		{"a NUL", "/api/cron/abc/run", []byte("a\x00b"), true, http.StatusBadRequest},
+		{"too large", "/api/cron/abc/run", bytes.Repeat([]byte("a"), maxWebhookPayload+1), true, http.StatusRequestEntityTooLarge},
+	} {
+		if rec := post(c.path, c.body, c.key); rec.Code != c.code {
+			t.Errorf("%s: %d, want %d (%s)", c.name, rec.Code, c.code, rec.Body)
+		}
+	}
+	if len(fc.trigCalls) != 2 {
+		t.Errorf("a refused request still reached the job: %q", fc.trigCalls)
+	}
+	fc.set(func() { fc.trigErr = errors.New("this job runs commands") })
+	if rec := post("/api/cron/abc/run", []byte("x"), true); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "runs commands") {
+		t.Errorf("a job that refuses the payload: %d %s", rec.Code, rec.Body)
+	}
+	fc.set(func() { fc.trigErr = ErrWebhookBusy })
+	if rec := post("/api/cron/abc/run", nil, true); rec.Code != http.StatusTooManyRequests {
+		t.Errorf("a call while the job's webhook run waits: %d %s", rec.Code, rec.Body)
 	}
 }

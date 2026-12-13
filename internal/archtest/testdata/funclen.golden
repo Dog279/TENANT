@@ -27,7 +27,6 @@ cmd/tenant/commands.go:cmdWeb 74
 cmd/tenant/commands.go:cmdWiki 97
 cmd/tenant/commands.go:cmdX 77
 cmd/tenant/completion.go:writeCompletion 73
-cmd/tenant/cronmgr.go:buildCronRunner 66
 cmd/tenant/dashboardmgr.go:dashboardManager.enable 126
 cmd/tenant/discordrelay.go:relay.handleInbound 63
 cmd/tenant/doctor.go:cmdDoctor 91
@@ -105,7 +104,6 @@ internal/backup/create.go:Create 111
 internal/backup/create.go:planSources 112
 internal/backup/restore.go:Restore 98
 internal/config/route.go:ResolveRoute 133
-internal/cron/engine.go:Engine.execute 62
 internal/dashboard/agents.go:Server.handleAgentEdit 74
 internal/dashboard/overview.go:ovChartOf 73
 internal/dashboard/overview.go:ovSummarize 66

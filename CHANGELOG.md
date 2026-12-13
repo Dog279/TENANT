@@ -5,6 +5,24 @@ Releases page.
 
 ## Unreleased
 
+- **A webhook can start a scheduled job.** `POST /api/cron/<id>/run` on the dashboard, with
+  the dashboard's key (`Authorization: Bearer <key>`), queues that job's run now and answers
+  `202`; it starts behind any job already running, and the result is in the feed and on the
+  Logs page, as for **Run now**. A job that is turned off is not started (`409`), nor is one
+  turned off while its run waits; and a job has one webhook run at a time: a call while one
+  waits or runs gets `429`. Whatever the
+  request's body holds (text, up to 64 KiB) goes to that one run after the job's prompt,
+  framed as untrusted data the model is told never to take as instructions. That run can
+  neither keep anything for later nor send what it reads anywhere: memory, skills and mail
+  drafts are off for it, and so are outbound tools (the web, mail, chats, remote MCP
+  servers) and those that reach a peer or a fleet machine; the next such run starts with
+  nothing of it. Only a
+  prompt job without exec takes a body: a shell job or an exec job refuses one (`409`),
+  since a webhook relays words its caller did not write, so trigger those with an empty
+  body. Each call taken is in the Security log (`security/4705`), with the caller's address
+  and the size of the body. The endpoint listens where the dashboard does: this computer
+  only, unless the dashboard is served to the network. (TEN-593)
+
 - **Two more hosted providers: OpenRouter and Google Gemini.** `tenant setup` and `/model
   add-cloud` now offer them as presets, with their addresses, OpenAI tool
   calls and key variables (`OPENROUTER_API_KEY`, `GEMINI_API_KEY`) filled in, so no

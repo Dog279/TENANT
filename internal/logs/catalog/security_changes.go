@@ -62,6 +62,12 @@ var CronExecSwitched = Security.Event(4704, event.Info, "Scheduled job", "cron-e
 		"The operator flipped it: /cron exec, or the dashboard.",
 		"None when expected. Turn it off if nobody meant to.")
 
+var ScheduledJobTriggered = Security.Event(4705, event.Info, "Scheduled job", "Scheduled job {job} queued by a webhook from {remote}", "job", "id", "bytes", "remote").
+	Keywords("audit.success").
+	Doc("A webhook queued a run of a scheduled job: POST /api/cron/{id}/run with the dashboard's key (TEN-593). bytes is the size of the payload it sent with the run, 0 for none; the payload goes to that run as data, never to a job that runs commands, and the run keeps nothing for later.",
+		"A program holding the dashboard's key called the job's webhook.",
+		"None when expected. If nothing should be calling it, the dashboard's key is known outside: replace it (dashboard-auth-token in the config folder, or dashboard.auth in config.json).")
+
 var DataDeleted = Security.Event(4801, event.Info, "Data lifecycle", "Privacy deletion ({reason}) by the {actor}: {removed}", "reason", "removed", "actor", "surface", "err").
 	Keywords("audit.success").
 	Doc("Personal data was deleted for good. removed counts what went, kind by kind; err is set when the deletion stopped part way, after what removed lists.",
