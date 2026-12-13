@@ -387,8 +387,10 @@ func withAuthBanner(summary string, probs []string) string {
 // yes: it hard-denies the irreversible/destructive category (so a catastrophic
 // command/DDL/web-purchase still can't run unattended) and denies writes into
 // the config/data dirs (so an exec job can't rewrite Tenant's own cron defs to
-// self-replicate). The Gated cron_add approval pre-authorizes the rest. It
-// asks nobody, so each verdict is its own Security record (and, under
+// self-replicate), what the operator's rules deny, and every cron_* action.
+// Only the operator makes an exec job (TEN-670); making it is what
+// authorizes the rest. It asks nobody, so each verdict is its own Security
+// record (and, under
 // logs.security.on_failure: deny, a grant it can't record is a denial).
 func cronExecApprover(cfgDir, dataDir string) offsiteConfirm {
 	return cronExecApproverWith(cfgDir, dataDir, nil)
@@ -414,6 +416,15 @@ func cronExecApproverWith(cfgDir, dataDir string, writeRoots func() []string) of
 // protected whatever they hold.
 func cronExecAllows(cfgDir, dataDir string, writeRoots func() []string) func(action, detail string) bool {
 	return func(action, detail string) bool {
+		// The operator's deny rules bind here too (TEN-670): an unattended
+		// run allows what nobody is there to ask about, never what the
+		// operator refused.
+		// Nor does a scheduled job use the cron tools: they are cut from its
+		// surface, and refused here whatever they map to. (A job with exec
+		// runs commands, which this approver does not read for paths.)
+		if defaultToolRules.Denies(action, detail) || strings.HasPrefix(action, "cron_") {
+			return false
+		}
 		switch categorize(action) {
 		case catSandbox:
 			// Unattended: a sandbox refusal is final. Re-running outside the

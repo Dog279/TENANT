@@ -2451,7 +2451,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 			return persistLaunchConfig(c.cfgDir, c.lc, func(lc *launchConfig) { lc.Cron.AllowExec = on })
 		})
 		// cron_* tools for the MAIN agent (cut from the cron runners above).
-		mainLocal.Add("cron", cronplugin.NewDispatcher(cronMgr))
+		mainLocal.Add("cron", cronplugin.NewDispatcher(cronMgr, mux.MCPConfirm()))
 		tuiCronCtl = tuiCron{cronMgr}
 		dashCronCtl = dashCron{cronMgr}
 		if serr := cronEngine.Start(ctx); serr != nil {

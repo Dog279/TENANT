@@ -165,7 +165,15 @@ func NewEngine(defs []JobDef, runner Runner, persist func([]JobDef) error) *Engi
 		runner: runner, persist: persist, now: time.Now, defaultLoc: time.Local,
 		tick: defaultTick, perRun: defaultPerRun, maxJobs: defaultMaxJobs, histCap: defaultHistory,
 	}
+	seen := map[string]bool{}
 	for _, d := range defs {
+		// Two jobs with one id (a block copied in config.json) would let a
+		// check read one and a change act on the other: the second gets an
+		// id of its own (TEN-670).
+		if seen[d.ID] || d.ID == "" {
+			d.ID = newID()
+		}
+		seen[d.ID] = true
 		j := &Job{JobDef: d}
 		if sched, err := Parse(d.Spec); err != nil {
 			// A persisted spec that no longer parses is kept but inert, with the

@@ -282,6 +282,26 @@ func (r *Rules) Lookup(action string) (mode, pattern string, ok bool) {
 	return mode, pattern, ok
 }
 
+// Denies reports whether r refuses action outright, without asking: a deny
+// tool rule as Lookup finds it (os_exec's for a skill's script included), or,
+// for a shell command, a deny command rule its text matches. An approver that
+// answers without a broker, such as a cron job with exec, still owes the
+// operator's denies (TEN-670).
+func (r *Rules) Denies(action, detail string) bool {
+	if r == nil {
+		return false
+	}
+	if mode, _, ok := r.Lookup(action); ok && mode == "deny" {
+		return true
+	}
+	if cmd, ok := execCommand(action, detail); ok {
+		if mode, _, ok := r.LookupCommand(cmd); ok && mode == "deny" {
+			return true
+		}
+	}
+	return false
+}
+
 func (r *Rules) lookup(action string) (mode, pattern string, ok bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()

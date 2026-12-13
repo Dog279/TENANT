@@ -566,3 +566,17 @@ func TestEngineSetFleet(t *testing.T) {
 		t.Fatalf("a list that was not saved was kept: %v %v", e.List()[0].Fleet, err)
 	}
 }
+
+// Two jobs with one id (a block copied in config.json) are told apart on load
+// (TEN-670): the second gets an id of its own, so a check and a change cannot
+// read different jobs.
+func TestNewEngineGivesADuplicateIDItsOwn(t *testing.T) {
+	e := NewEngine([]JobDef{
+		{ID: "a1", Name: "safe", Spec: "@daily", Prompt: "p"},
+		{ID: "a1", Name: "shell", Spec: "@daily", Prompt: "ls", Kind: KindShell},
+	}, nil, nil)
+	jobs := e.List()
+	if len(jobs) != 2 || jobs[0].ID == jobs[1].ID {
+		t.Fatalf("jobs = %+v", jobs)
+	}
+}

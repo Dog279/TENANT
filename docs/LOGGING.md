@@ -872,7 +872,8 @@ for the agent, its turn's surface: `local`, `discord`, `imessage`,
   refreshes a plugin makes on its own aren't recorded.
 - **Scheduled jobs** (`4701` added, `4702` enabled or disabled, `4703`
   removed, `4704` the cron-exec switch): from `/cron`, the dashboard, and the
-  agent's `cron_*` tools, which ask nobody (audit item D4). `4705` is a run a
+  agent's `cron_*` tools, which ask first since TEN-670 (the record names the
+  approval) and never make, turn on or run a job that runs commands. `4705` is a run a
   webhook queued (`POST /api/cron/{id}/run`), with the remote address and the
   size of the payload it sent.
 - **Data lifecycle**: `4801` a privacy deletion (forget, prune, and the

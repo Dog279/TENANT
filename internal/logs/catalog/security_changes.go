@@ -41,7 +41,7 @@ var SecretDeleted = Security.Event(4603, event.Info, "Secret", "Secret {secret} 
 var ScheduledJobAdded = Security.Event(4701, event.Info, "Scheduled job", "Scheduled job {job} added by the {actor} from {surface}", "job", "id", "spec", "kind", "exec", "actor", "surface").
 	Keywords("audit.success", "config").
 	Doc("A cron job was created. A job runs unattended: a prompt job as a turn of the agent, a shell job as a command.",
-		"The operator added it (/cron add, the dashboard), or the agent did with cron_add, which asks nobody (audit item D4).",
+		"The operator added it (/cron add, the dashboard), or the agent did with cron_add after the operator approved it (TEN-670); the record names that approval.",
 		"None when expected. Otherwise remove it (/cron remove, the dashboard), and read the turn that added it (its trace).")
 
 var ScheduledJobChanged = Security.Event(4702, event.Info, "Scheduled job", "Scheduled job {job} {state} by the {actor} from {surface}", "job", "id", "state", "actor", "surface").

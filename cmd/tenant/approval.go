@@ -120,7 +120,25 @@ var hostActionCategories = map[string]string{
 
 	"mcp_add": catMCP, "mcp_remove": catMCP, "mcp_trust": catMCP,
 
+	// The agent's changes to the schedule (TEN-670): a standing change to
+	// what Tenant does unattended, filed with writes; deleting a job is not
+	// undone. Each is explicit-only (init below), so neither a write grant
+	// nor an answer on a cron card covers anything else. A job that runs
+	// commands the agent's tools never touch (plugins/cron).
+	"cron_add": catWrite, "cron_set_enabled": catWrite, "cron_run_now": catWrite,
+	"cron_remove": catDestructive,
+
 	"sensitive_egress": catEgress,
+}
+
+// Every change the agent makes to the schedule is asked about (TEN-670): a
+// write grant (--os-allow-write, a session or "always" given on a file's card)
+// does not answer it, and "always" on its card covers that change only. A
+// rule written for the action, made on purpose, does.
+func init() {
+	for _, a := range []string{"cron_add", "cron_set_enabled", "cron_run_now", "cron_remove"} {
+		approval.RequireExplicit(a)
+	}
 }
 
 // allActionCategories is every known action id with its category: the host's

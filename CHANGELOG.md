@@ -5,6 +5,24 @@ Releases page.
 
 ## Unreleased
 
+- **The agent's scheduled-job tools ask first, and leave jobs that run commands to you.**
+  `cron_add`, `cron_set_enabled`, `cron_run_now` and `cron_remove` changed the schedule
+  without asking anyone, from any surface, Discord and iMessage included, so a turn that
+  read something hostile could schedule a job that runs commands. Now each change shows a
+  card that says first what the job does (its schedule and prompt), every time: a write
+  grant does not answer it, **Always** covers that change only, and only a rule written
+  for the tool (`/permissions add cron_add allow`) runs one unasked. Adding, switching or
+  running a job is filed as a write and deleting one as an irreversible action, so from
+  Discord or iMessage they follow the relay's exec mode and are refused while it is off.
+  Where nobody can be asked a change is refused. The agent never schedules, turns on or
+  runs now a shell job or a prompt job with exec, whatever the answer would be: only you
+  do, with `/cron` or the dashboard. It may still turn one off or delete it, after asking. A prompt job with exec now obeys
+  your deny rules (a tool rule, an `os_exec` command rule, an `os_exec` deny for a skill's
+  script), and no scheduled job can use the cron tools. A command rule matches a command's
+  text as written, so a deny for `curl *` does not catch `/usr/bin/curl` or `env curl`;
+  in an exec job nothing else asks. Each change's Security record names the approval that
+  let it through. (TEN-670)
+
 - **A trusted skill's scripts can run.** Importing a skill package now installs the text
   files under its `scripts/` folder (at most 32, each at most 120 KiB) in the data folder,
   with their SHA-256 sums. The agent runs one with the new `skill_script` tool: `.sh`,

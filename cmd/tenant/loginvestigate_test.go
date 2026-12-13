@@ -41,7 +41,7 @@ type fakeMain struct {
 
 func newFakeMain() *fakeMain {
 	reg := agent.NewStaticRegistry()
-	for _, sp := range append(osys.NewDispatcher(nil, osys.Policy{}).Tools(), cronp.NewDispatcher(nil).Tools()...) {
+	for _, sp := range append(osys.NewDispatcher(nil, osys.Policy{}).Tools(), cronp.NewDispatcher(nil, nil).Tools()...) {
 		reg.Register(sp)
 	}
 	obj := json.RawMessage(`{"type":"object","properties":{}}`)

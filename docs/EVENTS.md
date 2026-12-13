@@ -6567,7 +6567,7 @@ Writes the `security` log.
 
 **What it means.** A cron job was created. A job runs unattended: a prompt job as a turn of the agent, a shell job as a command.
 
-**Why it happens.** The operator added it (/cron add, the dashboard), or the agent did with cron_add, which asks nobody (audit item D4).
+**Why it happens.** The operator added it (/cron add, the dashboard), or the agent did with cron_add after the operator approved it (TEN-670); the record names that approval.
 
 **What to do.** None when expected. Otherwise remove it (/cron remove, the dashboard), and read the turn that added it (its trace).
 
