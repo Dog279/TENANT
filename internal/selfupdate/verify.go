@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 )
 
@@ -40,28 +39,4 @@ func SHA256(path string) (string, error) {
 		return "", err
 	}
 	return fmt.Sprintf("%x", h.Sum(nil)), nil
-}
-
-// Verify checks archivePath against the entry for its base name in
-// checksumsPath. A missing entry fails too: an archive the release does not
-// list is not one of ours.
-func Verify(archivePath, checksumsPath string) error {
-	f, err := os.Open(checksumsPath)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	name, list := filepath.Base(archivePath), filepath.Base(checksumsPath)
-	want, ok := ParseChecksums(f)[name]
-	if !ok {
-		return fmt.Errorf("%s lists no checksum for %s", list, name)
-	}
-	got, err := SHA256(archivePath)
-	if err != nil {
-		return err
-	}
-	if got != want {
-		return fmt.Errorf("%s: sha256 mismatch: %s lists %s, the file hashes to %s", name, list, want, got)
-	}
-	return nil
 }

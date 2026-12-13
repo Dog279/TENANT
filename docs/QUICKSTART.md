@@ -298,7 +298,7 @@ tenant update              # download, verify, back up, swap, restart the servic
 project-key signature, `checksums.txt.sig`, which needs nothing installed), smoke-runs the new binary, writes an unencrypted backup to
 `<data dir>-backups/pre-update-<version>.tenant-backup`, swaps the binary keeping the
 old one as `tenant.prev`, restarts the service and confirms the new version
-answers; if it does not, the old binary goes back by itself. `--version vX.Y.Z`
+answers; if it does not, or the restart fails, the old binary goes back by itself. `--version vX.Y.Z`
 picks a release, `--yes` skips the prompt, `--now` restarts without waiting for
 the running turn. Tenant checks for a newer release once a day and writes one
 log line; `"update_check": false` in `config.json` turns that off. Nothing is

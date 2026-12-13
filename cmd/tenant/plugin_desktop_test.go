@@ -98,9 +98,14 @@ func TestScreenActionsHaveTheirOwnCategory(t *testing.T) {
 // signed in to the dashboard, on this computer or another. A turn from a
 // relay, a scheduled job or a script with the API key has nobody behind it,
 // and the surface that runs with nobody watching does not have the tools at
-// all.
+// all. Since TEN-634 neither has a turn nobody stamped: an eval, an MCP
+// client driving Tenant. The checks below on a stamped turn hold of the
+// stamp and anything that says a relay, a job or a script is behind it.
 func TestScreenToolsNeedAnOperatorBehindTheTurn(t *testing.T) {
-	ctx := context.Background()
+	if operatorTurn(context.Background()) {
+		t.Error("a turn nobody stamped counts as an operator's")
+	}
+	ctx := agent.ByOperator(context.Background())
 	if !operatorTurn(ctx) {
 		t.Error("a turn from the terminal app or a signed-in dashboard has no operator")
 	}
@@ -183,8 +188,11 @@ func TestAHelperHasNoMoreOfAnOperatorThanItsParent(t *testing.T) {
 			t.Errorf("%s: the turn has no operator behind it, and its helper counts as an operator's turn", name)
 		}
 	}
-	if !operatorTurn(inheritExecSurface(context.Background(), context.Background())) {
+	if !operatorTurn(inheritExecSurface(context.Background(), agent.ByOperator(context.Background()))) {
 		t.Error("the helper of a turn from the terminal app has no operator")
+	}
+	if operatorTurn(inheritExecSurface(context.Background(), context.Background())) {
+		t.Error("the helper of a turn nobody stamped counts as an operator's")
 	}
 }
 
@@ -280,7 +288,7 @@ func TestComputerUseSwitch(t *testing.T) {
 		return n
 	}
 	look := func() string {
-		out, _, _ := mux.Dispatch(ctx, model.ToolCall{Name: "desktop_look", Arguments: []byte(`{}`)})
+		out, _, _ := mux.Dispatch(agent.ByOperator(ctx), model.ToolCall{Name: "desktop_look", Arguments: []byte(`{}`)})
 		return out
 	}
 	saved := func() bool {
@@ -488,7 +496,10 @@ func TestAFleetMachinesScreenNeedsAnOperatorOfTheMaster(t *testing.T) {
 			t.Errorf("a look at a fleet machine's screen from %s: %d calls reached the machine, answer %q", name, calls, out)
 		}
 	}
-	if out, isErr := r.call(fleetTurnCtx(), "fleet_call", args); isErr || out == "" {
+	if out, isErr := r.call(fleetTurnCtx(), "fleet_call", args); !isErr || !strings.Contains(out, "master's terminal app") {
+		t.Errorf("from a turn nobody stamped, as an eval's or an MCP client's: %q", out)
+	}
+	if out, isErr := r.call(agent.ByOperator(fleetTurnCtx()), "fleet_call", args); isErr || out == "" {
 		t.Errorf("from the master's own terminal app: %q", out)
 	}
 	if calls, _ := kid.seen(); calls != 1 || kid.last().Name != "desktop_look" {

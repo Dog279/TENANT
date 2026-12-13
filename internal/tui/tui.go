@@ -1442,7 +1442,9 @@ func newModel(ctx context.Context, cfg Config) *model {
 	sp := spinner.New()
 	sp.Spinner = spinner.Dot
 	return &model{
-		ctx:        ctx,
+		// Everything the terminal app starts is its operator's: its turns,
+		// and the goals, research and reviews typed into it (TEN-634).
+		ctx:        agent.ByOperator(ctx),
 		cfg:        cfg,
 		ta:         ta,
 		input:      ti, // reserved for secret/password entry (configure, setup)

@@ -246,21 +246,22 @@ func parsed(fn func(l *line) error) func([]byte) error {
 	}
 }
 
-// checker verifies records in chain order.
+// checker verifies records in chain order. chainStep (chainwalk_core.go)
+// decides each line; the checker reads the line for it, keeps what the walk
+// found, and says why it broke.
 type checker struct {
-	key  []byte
-	v    Verification
-	prev []byte // the hash of v.Head
-	brk  *Break
+	key []byte
+	v   Verification
+	s   chainState // where the walk stands
+	brk *Break
 
-	where  string
-	closed bool             // the source's last line was a closing (rec, hash) line
-	seen   map[int64][]byte // the archives' hashes, for records that come twice
-	at     map[int64]string // the anchor's and witness's records: the hash the chain has
+	where string           // the source of the last line read
+	seen  map[int64]string // the archives' links, for records that come twice
+	at    map[int64]string // the anchor's and witness's records: the hash the chain has
 }
 
 func newChecker(key []byte, opts VerifyOptions) *checker {
-	c := &checker{key: key, prev: genesis, seen: map[int64][]byte{}, at: map[int64]string{}}
+	c := &checker{key: key, s: chainState{link: genesisLink}, seen: map[int64]string{}, at: map[int64]string{}}
 	for _, h := range []*Head{opts.Anchor, opts.Witness} {
 		if h != nil {
 			c.at[h.Rec] = ""
@@ -271,87 +272,87 @@ func newChecker(key []byte, opts VerifyOptions) *checker {
 
 // check verifies one line from where; the first break stops the walk.
 func (c *checker) check(where string, l *line) error {
+	r := c.record(where, l)
+	next, v := chainStep(c.s, r)
+	if v == chainCutShort {
+		return c.endSource()
+	}
 	if where != c.where {
-		if err := c.endSource(); err != nil {
-			return err
-		}
-		c.where, c.closed = where, false
+		c.where = where
 		if strings.HasPrefix(where, "archive ") {
 			c.v.Archives++
 		}
-		for r := range c.seen { // a source overlaps only the one before it
-			if r < l.rec()-1 {
-				delete(c.seen, r)
+		for rec := range c.seen { // a source overlaps only the one before it
+			if rec < r.rec-1 {
+				delete(c.seen, rec)
 			}
 		}
 	}
-	brk := func(rec int64, format string, args ...any) error {
-		return &Break{Rec: rec, Where: where, Reason: fmt.Sprintf(format, args...)}
-	}
-	rec := l.rec()
-	if l.Log == "" && where != "logbook.db" { // a closing line
-		if seen, ok := c.seen[rec]; !(ok && hex.EncodeToString(seen) == l.Hash || rec == c.v.Head.Rec && l.Hash == c.v.Head.Hash) {
-			return brk(rec, "the closing line names record %d with a hash the chain doesn't have", rec)
-		}
-		c.closed = true
-		return nil
-	}
-	c.closed = false
-	if l.Rec == nil {
-		return brk(c.v.Head.Rec+1, "a security record (seq %d) has no record number: it was never chained", l.Seq)
-	}
-	prev, want := c.prev, []byte(nil)
-	switch {
-	case rec == c.v.Head.Rec+1:
-	case rec >= 1 && rec <= c.v.Head.Rec: // again: it must be the record verified before
-		var ok1, ok2 bool
-		if prev, ok1 = c.seen[rec-1]; rec == 1 {
-			prev, ok1 = genesis, true
-		}
-		want, ok2 = c.seen[rec]
-		if !ok1 || !ok2 {
-			return brk(rec, "record %d comes again after record %d, out of order", rec, c.v.Head.Rec)
-		}
-	case rec > c.v.Head.Rec+1:
-		return brk(c.v.Head.Rec+1, "records %d to %d are missing", c.v.Head.Rec+1, rec-1)
+	c.s = next
+	switch v {
+	case chainNew:
+		c.took(where, l, r)
+	case chainAgain, chainClosing:
 	default:
-		return brk(rec, "record number %d is not valid", rec)
+		return c.broke(v, where, l)
 	}
+	return nil
+}
+
+// record reads l, from where, as chainStep takes it: what the line says,
+// what the checker keeps of the records around it, and its link, computed
+// from the link chainFrom names. A line chainStep breaks on before it looks
+// at the link gets none.
+func (c *checker) record(where string, l *line) chainRecord {
+	rec := l.rec()
+	r := chainRecord{fresh: where != c.where, file: where != "logbook.db", bare: l.Log == "", chained: l.Rec != nil, rec: rec, hash: l.Hash}
+	r.prior, r.hasPrior = c.seen[rec-1]
+	r.twin, r.hasTwin = c.seen[rec]
+	dh, content := l.content()
+	r.content = content
+	from, ok := chainFrom(c.s, r)
+	if !ok || (r.bare && r.file) || (content != contentSalted && content != contentTomb) {
+		return r
+	}
+	prev, err := hex.DecodeString(from)
+	if err != nil { // not reached: every link the checker keeps is hex it wrote
+		return r
+	}
+	r.from, r.link = from, hex.EncodeToString(link(c.key, prev, l.header(rec), dh))
+	return r
+}
+
+// content checks a record's content against its data hash. It returns the
+// data hash, and what chainStep is told of the content.
+func (l *line) content() ([]byte, chainContent) {
 	dh, err := hex.DecodeString(l.DataHash)
 	if err != nil || len(dh) != len(genesis) {
-		return brk(rec, "its data hash is missing or malformed")
+		return nil, contentNoHash
 	}
-	tomb := false
 	switch salt, err := hex.DecodeString(l.Salt); {
 	case l.Salt != "":
 		if err != nil || len(salt) != saltSize || !bytes.Equal(dataHash(salt, l.Msg, l.Data, l.Dtypes), dh) {
-			return brk(rec, "its message or data was changed")
+			return dh, contentChanged
 		}
+		return dh, contentSalted
 	case l.Msg == Tombstone && l.Data == "" && l.Dtypes == "":
-		tomb = true
-	default:
-		return brk(rec, "its salt is gone but it is not a privacy tombstone")
+		return dh, contentTomb
 	}
-	h := link(c.key, prev, l.header(rec), dh)
-	if hex.EncodeToString(h) != l.Hash {
-		return brk(rec, "its hash does not match: the record was changed, moved or forged, or the key is not the one that wrote it")
-	}
-	if want != nil {
-		if !bytes.Equal(h, want) {
-			return brk(rec, "it differs from the copy of record %d verified before", rec)
-		}
-		return nil
-	}
-	c.prev, c.v.Head = h, Head{Rec: rec, Hash: l.Hash}
+	return dh, contentNoSalt
+}
+
+// took keeps what the walk found of r, a record chainStep took as new.
+func (c *checker) took(where string, l *line, r chainRecord) {
+	c.v.Head = Head{Rec: r.rec, Hash: l.Hash}
 	c.v.Records++
-	if tomb {
+	if r.content == contentTomb {
 		c.v.Tombstones++
 	}
 	if strings.HasPrefix(where, "archive ") {
-		c.seen[rec] = h
+		c.seen[r.rec] = r.link
 	}
-	if _, ok := c.at[rec]; ok {
-		c.at[rec] = l.Hash
+	if _, ok := c.at[r.rec]; ok {
+		c.at[r.rec] = l.Hash
 	}
 	if l.Provider == ReanchorProvider && l.EventID == ReanchorID {
 		var d struct {
@@ -362,15 +363,43 @@ func (c *checker) check(where string, l *line) error {
 			ReplacedHash string `json:"replaced_hash"`
 		}
 		_ = json.Unmarshal([]byte(l.Data), &d)
-		c.v.Restores = append(c.v.Restores, Restore{Rec: rec, Backup: d.Backup,
+		c.v.Restores = append(c.v.Restores, Restore{Rec: r.rec, Backup: d.Backup,
 			Restored: Head{Rec: d.RestoredRec, Hash: d.RestoredHash}, Replaced: Head{Rec: d.ReplacedRec, Hash: d.ReplacedHash}})
 	}
-	return nil
+}
+
+// broke is the break of a line chainStep did not take, where v says why.
+func (c *checker) broke(v chainVerdict, where string, l *line) error {
+	rec, head := l.rec(), c.v.Head.Rec
+	brk := func(rec int64, format string, args ...any) error {
+		return &Break{Rec: rec, Where: where, Reason: fmt.Sprintf(format, args...)}
+	}
+	switch v {
+	case chainBadClosing:
+		return brk(rec, "the closing line names record %d with a hash the chain doesn't have", rec)
+	case chainUnchained:
+		return brk(head+1, "a security record (seq %d) has no record number: it was never chained", l.Seq)
+	case chainOutOfOrder:
+		return brk(rec, "record %d comes again after record %d, out of order", rec, head)
+	case chainMissing:
+		return brk(head+1, "records %d to %d are missing", head+1, rec-1)
+	case chainNoHash:
+		return brk(rec, "its data hash is missing or malformed")
+	case chainChanged:
+		return brk(rec, "its message or data was changed")
+	case chainNoSalt:
+		return brk(rec, "its salt is gone but it is not a privacy tombstone")
+	case chainBadLink:
+		return brk(rec, "its hash does not match: the record was changed, moved or forged, or the key is not the one that wrote it")
+	case chainNotTwin:
+		return brk(rec, "it differs from the copy of record %d verified before", rec)
+	}
+	return brk(rec, "record number %d is not valid", rec) // chainInvalid
 }
 
 // endSource checks that an archive or a bundle ended with its closing line.
 func (c *checker) endSource() error {
-	if c.where != "" && c.where != "logbook.db" && !c.closed {
+	if chainOpen(c.s) {
 		return &Break{Rec: c.v.Head.Rec + 1, Where: c.where, Reason: "it has no closing (rec, hash) line: it was cut short"}
 	}
 	return nil
@@ -512,11 +541,13 @@ func VerifyBundle(r io.Reader, key []byte) (BundleHeader, Verification, error) {
 	}
 	opts := VerifyOptions{Anchor: hdr.Anchor}
 	c := newChecker(key, opts)
-	if c.prev, err = prevHash(hdr.Prev); err != nil {
+	prev, err := prevHash(hdr.Prev)
+	if err != nil {
 		return hdr, Verification{}, err
 	}
 	c.v.Head = hdr.Prev
-	c.seen[hdr.Prev.Rec] = c.prev // an empty bundle's closing line names it
+	c.s = chainState{rec: hdr.Prev.Rec, hash: hdr.Prev.Hash, link: hex.EncodeToString(prev)}
+	c.seen[hdr.Prev.Rec] = c.s.link // an empty bundle's closing line names it
 	err = scanLines(br, parsed(func(l *line) error { return c.check("bundle", l) }))
 	var b *Break
 	switch {

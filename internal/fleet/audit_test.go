@@ -2,6 +2,7 @@ package fleet
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -416,6 +417,47 @@ func TestParseAuditRecordIsStrict(t *testing.T) {
 	} {
 		if rec, err := parseAuditRecord([]byte(line)); err == nil {
 			t.Errorf("%s: parsed as %+v", name, rec)
+		}
+	}
+}
+
+// auditStep's decision table (auditchain_core.go, where Gobra proves it): a
+// record keeps the chain only by naming the line before it and the next
+// number, record 1 as the first line only by naming auditStart, and a line
+// that is not a record is chained through.
+func TestAuditStepDecisions(t *testing.T) {
+	if auditStart != strings.Repeat("0", 2*sha256.Size) {
+		t.Fatalf("auditStart = %q, want the hex of a zero SHA-256", auditStart)
+	}
+	a, b, z := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
+	start, after := auditState{}, auditState{prev: a, last: 7}
+	rec := func(num uint64, prev string) auditLine {
+		return auditLine{record: true, num: num, prev: prev, hash: z}
+	}
+	for _, c := range []struct {
+		name string
+		s    auditState
+		l    auditLine
+		v    auditVerdict
+		next auditState
+	}{
+		{"record 1 starts the chain", start, rec(1, auditStart), auditNext, auditState{prev: z, last: 1}},
+		{"record 1 names another start", start, rec(1, a), auditNoStart, start},
+		{"a later first record names anything", start, rec(40, b), auditNext, auditState{prev: z, last: 40}},
+		{"the next record", after, rec(8, a), auditNext, auditState{prev: z, last: 8}},
+		{"a record naming another line", after, rec(8, b), auditNotFollow, after},
+		{"a record naming the start in the middle", after, rec(8, auditStart), auditNotFollow, after},
+		{"a record skipped", after, rec(9, a), auditNotNext, after},
+		{"a record again", after, rec(7, a), auditNotNext, after},
+		{"record 1 after a line", after, rec(1, a), auditNotNext, after},
+		{"after the largest number", auditState{prev: a, last: maxAuditSeq}, rec(0, a), auditNotNext, auditState{prev: a, last: maxAuditSeq}},
+		{"a torn first line", start, auditLine{hash: z}, auditTorn, auditState{prev: z}},
+		{"a torn line in the middle", after, auditLine{num: 8, prev: b, hash: z}, auditTorn, auditState{prev: z, last: 7}},
+		{"a record after a torn line", auditState{prev: z, last: 7}, rec(8, z), auditNext, auditState{prev: z, last: 8}},
+		{"record 1 after a torn first line", auditState{prev: b}, rec(1, b), auditNext, auditState{prev: z, last: 1}},
+	} {
+		if next, v := auditStep(c.s, c.l); v != c.v || next != c.next {
+			t.Errorf("%s: auditStep = %+v, %d; want %+v, %d", c.name, next, v, c.next, c.v)
 		}
 	}
 }

@@ -70,7 +70,7 @@ func NewDispatcher(be Backend, policy Policy) *Dispatcher {
 const notConfigured = "1Password is not configured - run `/configure onepassword` and `/enable onepassword`"
 
 const nobodyPresent = "1Password is signed in through the desktop app on this machine, which asks the person there to approve. " +
-	"This turn has nobody at the machine (a scheduled or remote run), so the call was not made. " +
+	"This turn has nobody at the machine (a scheduled or remote run, a script, or a program that starts turns of its own), so the call was not made. " +
 	"This is the operator's boundary, not a bug - a scheduled or remote run needs a service account or a Connect server"
 
 var sensitive = []model.InfoFlowLabel{{Sensitivity: model.SensitivitySensitive, Provenance: model.ProvenanceVault}}

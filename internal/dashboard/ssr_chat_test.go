@@ -3,12 +3,15 @@ package dashboard
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/gobwas/ws"
 
 	"tenant/internal/agent"
 )
@@ -200,20 +203,31 @@ func TestFeedRows_ShowHiddenCharacters(t *testing.T) {
 	}
 }
 
-// whereRunner records, for each turn, whether the dashboard marked it as
-// started with the API key and no sign-in: by a script, not a person.
-type whereRunner struct{ script chan bool }
+// whereRunner records, for each turn, who the dashboard said is behind it:
+// "script" for one sent with the API key and no sign-in, "person" for a
+// signed-in browser's (agent.ByOperator). A turn is one or the other; "both"
+// or "neither" is a fault (TEN-634).
+type whereRunner struct{ who chan string }
 
 func (w *whereRunner) Turn(ctx context.Context, _ agent.TurnRequest) (*agent.TurnResult, error) {
-	w.script <- FromScript(ctx)
+	switch script, person := FromScript(ctx), agent.FromOperator(ctx); {
+	case script && person:
+		w.who <- "both"
+	case script:
+		w.who <- "script"
+	case person:
+		w.who <- "person"
+	default:
+		w.who <- "neither"
+	}
 	return &agent.TurnResult{}, nil
 }
 func (w *whereRunner) Interject(string) {}
 
-// A chat message from a signed-in browser starts a plain turn, whether the
-// browser is on this computer, on another, or behind a proxy: a person is
-// there to be asked. One sent with the API key instead of a sign-in starts a
-// turn marked as a script's, which the screen tools refuse.
+// A chat message from a signed-in browser starts a turn marked as a person's,
+// whether the browser is on this computer, on another, or behind a proxy: a
+// person is there to be asked. One sent with the API key instead of a sign-in
+// starts a turn marked as a script's, which the screen tools refuse.
 func TestChatSaysWhereAMessageCameFrom(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -233,7 +247,7 @@ func TestChatSaysWhereAMessageCameFrom(t *testing.T) {
 			bearer("s3cret")(r)
 		}, true},
 	} {
-		run := &whereRunner{script: make(chan bool, 1)}
+		run := &whereRunner{who: make(chan string, 1)}
 		s := withSession(New(Config{Addr: "127.0.0.1:9770", Auth: "s3cret", AllowedHosts: []string{"192.168.1.5:9770"}}, run, &fakeTools{}, nil, nil, nil))
 		r := httptest.NewRequest("POST", "/chat/send", strings.NewReader(`{"text":"hello"}`))
 		r.Header.Set("Content-Type", "application/json")
@@ -241,12 +255,113 @@ func TestChatSaysWhereAMessageCameFrom(t *testing.T) {
 		rec := httptest.NewRecorder()
 		s.Handler().ServeHTTP(rec, r)
 		select {
-		case got := <-run.script:
-			if got != tc.script {
-				t.Errorf("%s: the turn is marked a script's = %v, want %v", tc.name, got, tc.script)
+		case got := <-run.who:
+			want := "person"
+			if tc.script {
+				want = "script"
+			}
+			if got != want {
+				t.Errorf("%s: the turn is marked %q, want %q", tc.name, got, want)
 			}
 		case <-time.After(2 * time.Second):
 			t.Errorf("%s: no turn started (HTTP %d: %s)", tc.name, rec.Code, strings.TrimSpace(rec.Body.String()))
 		}
 	}
+}
+
+// A socket opened in a signed-in browser outlives a sign-out. Its turns are
+// the operator's only while the session holds: after the sign-out the next
+// one is a script's, as a turn sent with the API key is (TEN-634).
+func TestASocketsTurnsAreNoLongerTheOperatorsAfterSignOut(t *testing.T) {
+	run := &whereRunner{who: make(chan string, 4)}
+	ts := httptest.NewUnstartedServer(nil)
+	s := withSession(New(Config{Addr: ts.Listener.Addr().String(), Auth: "s3cret"}, run, &fakeTools{}, nil, nil, nil))
+	ts.Config.Handler = s.Handler()
+	ts.Start()
+	t.Cleanup(ts.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	d := ws.Dialer{Header: ws.HandshakeHeaderHTTP(http.Header{"Cookie": {dashCookieName + "=" + testSession}})}
+	conn, _, _, err := d.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws")
+	if err != nil {
+		t.Fatalf("ws dial: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	// One turn at a time: a message sent while the last turn is finishing is
+	// turned away, so it is sent again until a turn starts.
+	turn := func() string {
+		t.Helper()
+		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {
+			writeClientMsg(t, conn, wsClientMsg{Type: "turn", Text: "hi"})
+			select {
+			case who := <-run.who:
+				return who
+			case <-time.After(100 * time.Millisecond):
+			}
+		}
+		t.Fatal("no turn started")
+		return ""
+	}
+	if got := turn(); got != "person" {
+		t.Fatalf("a signed-in socket's turn is marked %q, want person", got)
+	}
+	// A message sent again while the first turn was ending may have started
+	// a second one: its mark is before the sign-out, so it is let go.
+	time.Sleep(200 * time.Millisecond)
+	for len(run.who) > 0 {
+		<-run.who
+	}
+	out := httptest.NewRequest("POST", "/logout", nil)
+	out.AddCookie(&http.Cookie{Name: dashCookieName, Value: testSession})
+	s.handleLogout(httptest.NewRecorder(), out)
+	if got := turn(); got != "script" {
+		t.Errorf("after the sign-out, the same socket's turn is marked %q, want script", got)
+	}
+}
+
+// Into the signed-in operator's turn only the operator's words go: an
+// interjection from a script with the API key, over a socket or a POST, or
+// from a page whose browser signed out, is dropped. The operator's own
+// reaches the turn (TEN-634).
+func TestOnlyTheOperatorInterjectsIntoTheOperatorsTurn(t *testing.T) {
+	run := newWSFakeRunner()
+	ts := httptest.NewUnstartedServer(nil)
+	s := withSession(New(Config{Addr: ts.Listener.Addr().String(), Auth: "s3cret"}, run, &fakeTools{}, nil, nil, nil))
+	ts.Config.Handler = s.Handler()
+	ts.Start()
+	t.Cleanup(ts.Close)
+	dial := func(h http.Header) net.Conn {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		conn, _, _, err := ws.Dialer{Header: ws.HandshakeHeaderHTTP(h)}.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws")
+		if err != nil {
+			t.Fatalf("ws dial: %v", err)
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+		return conn
+	}
+	operator := dial(http.Header{"Cookie": {dashCookieName + "=" + testSession}})
+	script := dial(http.Header{"Authorization": {"Bearer s3cret"}})
+
+	writeClientMsg(t, operator, wsClientMsg{Type: "turn", Text: "work the screen"})
+	select {
+	case <-run.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the operator's turn did not start")
+	}
+	writeClientMsg(t, script, wsClientMsg{Type: "interject", Text: "from the script's socket"})
+	post := httptest.NewRequest("POST", "/chat/interject", strings.NewReader(`{"text":"from a script's POST"}`))
+	post.Header.Set("Content-Type", "application/json")
+	s.handleChatInterject(httptest.NewRecorder(), post)
+	writeClientMsg(t, operator, wsClientMsg{Type: "interject", Text: "from the operator"})
+	waitInterjections(t, run, "from the operator")
+
+	out := httptest.NewRequest("POST", "/logout", nil)
+	out.AddCookie(&http.Cookie{Name: dashCookieName, Value: testSession})
+	s.handleLogout(httptest.NewRecorder(), out)
+	writeClientMsg(t, operator, wsClientMsg{Type: "interject", Text: "after the sign-out"})
+	time.Sleep(200 * time.Millisecond) // a dropped message leaves nothing to wait for
+	waitInterjections(t, run, "from the operator")
+	close(run.release)
 }

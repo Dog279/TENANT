@@ -368,6 +368,19 @@ func serviceRestart(ctx context.Context, spec serviceSpec, base, token string, n
 	return spec.restart(ctx)
 }
 
+// errStillBusy is waitDrained's answer when a turn ran past the wait.
+var errStillBusy = errors.New("still busy; use --now")
+
+// errNotStopped marks a restart that stopped nothing, because its wait for
+// the running turn ended first: the turn ran past it, or the wait was
+// interrupted. The version that runs still runs.
+var errNotStopped = errors.New("nothing was stopped")
+
+// notStopped is err, as a restart that stopped nothing; its text is err's.
+type notStopped struct{ error }
+
+func (e notStopped) Unwrap() []error { return []error{e.error, errNotStopped} }
+
 // waitDrained polls /api/status until no turn is active. A hub that does
 // not answer has nothing to drain, so that returns at once.
 func waitDrained(ctx context.Context, base, token string, timeout time.Duration) error {
@@ -384,11 +397,11 @@ func waitDrained(ctx context.Context, base, token string, timeout time.Duration)
 			told = true
 		}
 		if !time.Now().Before(deadline) {
-			return errors.New("still busy; use --now")
+			return notStopped{errStillBusy}
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return notStopped{ctx.Err()}
 		case <-time.After(drainPoll):
 		}
 	}

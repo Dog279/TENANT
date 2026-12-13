@@ -1,0 +1,64 @@
+// +gobra
+
+package selfupdate
+
+// verdict_claims.gobra: the claims written on Decide in verdict_core.go, each
+// as a function that calls it and asserts what the claim says. Gobra checks
+// them for every input: every rule a Checked can name, every count of keys,
+// and every combination of the checks. Go does not compile this file.
+
+// claim (the cases): there is a verdict exactly when one of the three cases
+// held, and it names the one that did.
+decreases
+func claimAVerdictOnlyForALegitimateCase(c Checked) {
+	v := Decide(c)
+	assert (v != nil) == (signedCase(c) || checksumCase(c) || masterCase(c))
+	assert v != nil && v.basis == bySignature ==> c.rule == RuleRelease && c.keys > 0 && c.signed && c.listed && c.hashed
+	assert v != nil && v.basis == byChecksums ==> c.rule == RuleRelease && c.keys == 0 && !c.signed && c.listed && c.hashed
+	assert v != nil && v.basis == byMaster ==> c.rule == RuleMaster && c.hashed
+	assert v != nil ==> v.basis == bySignature || v.basis == byChecksums || v.basis == byMaster
+}
+
+// claim (a signature needs a key): a verdict on a signature is had only by a
+// build that carries at least one project key, and a signature said to have
+// verified with none is no case at all. A build that carries a key is never
+// talked down to checksums: without its signature it takes nothing.
+decreases
+func claimASignatureNeedsAKey(c Checked) {
+	v := Decide(c)
+	assert v != nil && v.basis == bySignature ==> c.keys >= 1
+	assert c.rule == RuleRelease && c.signed && c.keys <= 0 ==> v == nil
+	assert c.rule == RuleRelease && c.keys > 0 && !c.signed ==> v == nil
+	// And under the release rule nothing passes that its checksums do not
+	// list, whatever else held.
+	assert c.rule == RuleRelease && !c.listed ==> v == nil
+}
+
+// claim (the master rule): under `updates master` the master's hash is the
+// one thing that counts. Without it nothing passes, a signature and checksums
+// included; with it the binary passes.
+decreases
+func claimUnderTheMasterRuleOnlyItsHash(c Checked) {
+	v := Decide(c)
+	assert c.rule == RuleMaster ==> ((v != nil) == c.hashed)
+	assert c.rule == RuleMaster && v != nil ==> v.basis == byMaster
+	// And the master's hash counts for nothing under the release rule.
+	assert c.rule == RuleRelease && v != nil ==> v.basis != byMaster
+}
+
+// claim (the bytes): whatever vouches for a hash, a signature, the checksums
+// or the master, nothing passes whose archive was not found to have it.
+decreases
+func claimNothingPassesUnhashed(c Checked) {
+	v := Decide(c)
+	assert !c.hashed ==> v == nil
+}
+
+// claim (failing closed): a rule that is neither word, and a count of keys
+// below zero, give no verdict, whatever the checks say.
+decreases
+func claimWhatIsNotKnownGivesNone(c Checked) {
+	v := Decide(c)
+	assert c.rule != RuleRelease && c.rule != RuleMaster ==> v == nil
+	assert c.rule != RuleMaster && c.keys < 0 ==> v == nil
+}

@@ -494,6 +494,16 @@ This is the whole list. Nothing else in Tenant is machine-checked.
 | `refuseStep`, same file | A call that refuses a machine its link tells it only when the notice is owed and the call is the one that took the link's `told` flag. A call that finds the notice owed and did not take the flag leaves the link alone; one that finds it not owed ends the link at once. In a model of the flag written beside the claims, of any run of such calls at most one tells. |
 | `ruleFor` in `internal/plugins/desktop/terminal_core.go` | The screen tools refuse keys and text to a program classed as a terminal, and of the pointer's actions pass only a plain left click and the wheel, off the menu bar. To any other program this rule refuses nothing. |
 | `globMatch` in `internal/approval/glob_core.go` | Its answer for a pattern and an action is what the wildcards mean, for every pattern and every action: `*` is any run of bytes, `?` is one byte, any other byte is itself, and the whole action has to be matched. So for a pattern with one `*` and no `?`, the answer is yes exactly when the action begins with what stands before the `*`, ends with what stands after it, and is long enough to hold both. The function always returns. |
+| `screenAllowed` in `cmd/tenant/origin_core.go` | Its answer, which the screen tools and `fleet_call`'s check for them both take, is yes exactly when an operator stamped the turn (the terminal app, or the dashboard for a signed-in browser), its exec surface is `local`, and no relay's or scheduled job's approver and no API-key mark is on it. So a turn nobody stamped is refused, and so is one from Discord, iMessage or a scheduled job, or with a surface the function does not know. Where the stamps are set, the computer-use switch and the approval that follows are outside it. |
+| `switchAllows`, same file | Its answer for an action the Discord relay's or the scheduled jobs' exec switch guards is yes only with that switch on, and for an action it does not guard always yes. Which actions are guarded (`relayExecLocks`), and what an action then needs past the switch (the relay's broker and modes, the cron approver), are outside it. |
+| `auditStep` in `internal/fleet/auditchain_core.go` | A line of a fleet machine's audit log is taken as a record only when it names the hash of the line before it (as the log's first line and numbered 1, the start value, 64 zeros) and its number is one more than the last record's. The first record of a log whose oldest files were removed (numbered above 1) may name any hash, and the first record after lines that are not records may have any number. A line that is not a record is taken, and the line after it must name its hash. The number after the largest is no number: the code does not add past it (`nextSeq`), which an assert in the code holds the proof to, and the tests hold too. So of two records with no line between them, the second names the first's hash and the next number, and a record that is not taken changes nothing. `tenant child audit` checks every line through it. |
+| `nextSeq`, same file | Whether a record's number is the one after the last record's; it never adds past the largest number, where Go's addition would wrap to 0. |
+| `chainStep` in `internal/logs/store/chainwalk_core.go` | A line of the Security log is taken as the next record only when it has the next number, its content is what its data hash says (or it is a privacy tombstone), and the hash it states is its link computed from the link of the record before it: from 64 zeros for record 1, or from the head a bundle's header names. A record read again, where an archive overlaps what follows it, is taken only as the copy kept of it, link for link, chained from the link kept of the record before it. A closing line is taken only when it names the last record taken, or a kept one, with its hash, and a source that follows an archive or bundle with no closing line is a break. Over any run of lines all taken, the records taken as new count up by one from the start, each chained from the one before it. `tenant logs verify security`, `tenant security audit`, the dashboard and `tenant logs verify --bundle` check every line through it. |
+| `chainFrom`, same file | The link a record must chain from: the last record's for the next one; for a record read again, 64 zeros for record 1 and the link kept of the record before it for any other; none for a record out of place. |
+| `chainOpen`, same file | It reports an archive or a bundle whose last line so far is not its closing line, which the walk calls cut short when the next source starts or the walk ends. |
+| `follows`, same file | Whether a record's number is the one after the head's; it never adds past the largest number, where Go's addition would wrap to the smallest. |
+| `Decide` in `internal/selfupdate/verdict_core.go` | An update gets the verdict a binary is swapped in on exactly when one of three cases held, and in each the archive's own bytes were found to hash to the SHA-256 it is held to: under the release rule, the build carries at least one project key, the release's signature verified with one of them and its checksums list the archive; or the build carries no key, no signature is claimed, and the checksums list the archive; or under `updates master`, the archive hashes to the SHA-256 the master named. So a build that carries a key never takes a release on its checksums alone, under `updates master` nothing but the master's hash counts, and a rule that is neither word, or a count of keys below zero, gets no verdict. |
+| `MasterChecks`, same file | It starts the master rule's checks with nothing found yet: the archive held to the SHA-256 given, no key, no signature, no checksums, not hashed. Only the fleet machine's `childUpdater.checksFor` may call it. |
 
 The first three decide the one case where a sandboxed command is uid 0 inside
 its container: on rootless Docker, where uid 0 inside is the account Tenant
@@ -510,7 +520,7 @@ only read by the link's reader); and the order in which a link's
 goroutines send, wait and close. Tests hold those. The one after is what
 computer use may do
 to a terminal, a code editor or the Run dialog, where what is typed runs as
-a command. The last is the match behind a tool rule written with a
+a command. The next is the match behind a tool rule written with a
 wildcard, such as `mcp:host:*`. It is proven of the function, and a rule is
 more than the function. Not part of its proof: a rule with no wildcard
 never reaches it, and is matched as an exact id or as a bare tool name on
@@ -520,7 +530,50 @@ match, and what the winning rule says; the command rules
 (`os_exec(git *)`), which are matched by other code; and how long it
 takes. Each pass of its loops is checked to lower a measure, which bounds
 the time by the action's length times the pattern's; a pattern is at most
-200 bytes, and nothing limits the length of an action's name.
+200 bytes, and nothing limits the length of an action's name. The two after
+it (TEN-634) are who may have the screen tools and what the relay's and the
+scheduled jobs' exec switches unlock. They are proven of the values they are
+given. Not part of the proof: that the terminal app and the dashboard stamp
+what they start and nothing else does, that a helper takes its parent's
+stamps (`inheritExecSurface`), and which actions the relay's lock counts as
+guarded (`relayExecLocks`). Tests hold those.
+
+The six after those (TEN-635) check the two logs kept as hash chains: a
+fleet machine's audit log, and the Security log. Both are proven with the
+hash functions taken as given: a hash is a string the caller computed, and
+the proof is told only whether two are equal. Not part of the proof: that
+SHA-256 and HMAC-SHA256 tell two inputs apart; that the caller hashed the
+line it read, and computed a link from the link the core named; that the
+files and rows read are the log's, all of them and in order; and, for the
+Security log, that the copies a record read again is held to are the links
+the walk took from the archive before it (a claim shows what follows when
+they are). The chains do not find records cut off the end, or a log
+written new from its start by whoever can write it (with the key, for the
+Security log): the anchor and the witness find a truncated or rolled back
+Security log, and a fleet master's copy of the hash of each call's record
+finds a cut audit log.
+
+The last two decide whether an update swaps a new binary in, in `tenant
+update` and on a fleet machine. `Swap` installs nothing without the evidence
+`Decide` returns, and refuses a verdict that names no case, so a zero one,
+which Go lets another package make without naming the type, installs
+nothing. The architecture test keeps the asking to the two places that swap
+(`updateEnv.swapIn` and `childSwap` in `cmd/tenant`). What `Decide` is asked
+about is `selfupdate`'s own: its fields are set only in
+`internal/selfupdate/checks.go`, each by the check it names on the bytes it
+is given, and each step clears what follows it, so a later step is made
+again. The build's keys are read there too, and only the build's link flags
+set them (an architecture test). Which rule applies is the fleet machine's
+own word, in its `child.json`: only `childUpdater.checksFor`, which reads
+it, may start the master rule's checks (`MasterChecks`, held to that
+caller), and a rule that is neither word is refused. Not part of its proof:
+that a signature that verified was made with the project key (Ed25519) and
+that a hash names one file (SHA-256); where the bytes the checks run on came
+from (the checksums a build with no key fetched for itself, and under
+`updates master` the SHA-256 the master named); and that the binary swapped
+in is the one unpacked from the archive that was hashed. Tests hold the
+last. A rollback puts back the binary that was installed before, and takes
+no verdict.
 
 What a proof does not cover:
 
@@ -589,9 +642,20 @@ What a proof does not cover:
 
 ## Security Document Changelog
 
+- 2026-12-12 (TEN-635): added to What is machine-checked the functions that
+  check the fleet audit log's chain and the Security log's, and what their
+  proof leaves out: the hash functions, what the callers read and compute,
+  and what a chain cannot show.
+- 2026-12-12 (TEN-636): added to What is machine-checked the function that
+  decides whether an update may swap a binary in, and what its proof leaves
+  out: the signature and hash algorithms, how its callers set what they
+  checked, and that the binary is the one they checked.
 - 2026-12-12 (TEN-664): the `frameStep` row says the dropped frame leaves
   the link up, and, apart from what is proven, that the caller now answers a
   machine's ask for a decision no while `fleet.json` cannot be read.
+- 2026-12-12 (TEN-634): added to What is machine-checked who may have the
+  screen tools and what the exec switches unlock. A turn nobody stamped no
+  longer counts as the operator's.
 - 2026-12-11: added to What is machine-checked the function that matches a
   tool rule's wildcards, and what its proof leaves out: what a rule matches
   beyond what the function answers, and how long the function takes.

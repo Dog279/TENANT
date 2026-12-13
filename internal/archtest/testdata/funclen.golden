@@ -90,7 +90,7 @@ cmd/tenant/skillctl_gsuite.go:probeGSuiteWith 112
 cmd/tenant/skills_cli.go:cmdSkillsLibrary 106
 cmd/tenant/skills_setup.go:configureSkillCatalog 84
 cmd/tenant/team.go:TeamRuntime.Spawn 119
-cmd/tenant/update.go:runUpdate 246
+cmd/tenant/update.go:runUpdate 229
 cmd/tenant/wikisave.go:wikiSaveDispatcher.Dispatch 65
 cmd/tenant/wiring.go:buildRouter 62
 cmd/tenant/wiring.go:commonFlags.applyLaunchConfig 61
@@ -98,7 +98,7 @@ internal/agent/agent.go:Agent.Turn 497
 internal/agent/logentry.go:EntryFor 228
 internal/approval/broker.go:Broker.Confirm 130
 internal/approval/broker.go:Broker.askDecision 84
-internal/archtest/cores.go:coreViolations 101
+internal/archtest/cores.go:coreViolations 74
 internal/archtest/cores.go:forgeries 73
 internal/archtest/coverage.go:countSites 102
 internal/backup/create.go:Create 111
@@ -140,7 +140,6 @@ internal/logs/logapi/api.go:API.Change 64
 internal/logs/logapi/api.go:API.export 70
 internal/logs/store/retention.go:retention.fit 72
 internal/logs/store/store.go:Store.Commit 67
-internal/logs/store/verify.go:checker.check 96
 internal/md/goldmark/extension/table.go:tableParagraphTransformer.parseRow 65
 internal/md/goldmark/parser/delimiter.go:ProcessDelimiters 75
 internal/md/goldmark/parser/delimiter.go:parseSimpleDelimitedText 83

@@ -635,6 +635,22 @@ func Conversation(ctx context.Context) string {
 	return id
 }
 
+type operatorKey struct{}
+
+// ByOperator stamps ctx as work a person started and can be asked about: the
+// terminal app stamps everything it starts, and the dashboard each turn of a
+// signed-in browser. What nobody stamped has nobody behind it, so a tool that
+// needs a person, the screen tools first, refuses it (TEN-634).
+func ByOperator(ctx context.Context) context.Context {
+	return context.WithValue(ctx, operatorKey{}, true)
+}
+
+// FromOperator reports whether ctx was stamped by ByOperator.
+func FromOperator(ctx context.Context) bool {
+	v, _ := ctx.Value(operatorKey{}).(bool)
+	return v
+}
+
 // Turn runs one full conversational turn: receives the user query,
 // loops planner ↔ tools up to PlanLoopCeiling, and returns the
 // assistant's final response. Side effects:

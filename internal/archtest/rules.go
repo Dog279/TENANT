@@ -37,7 +37,7 @@ var rules = []rule{
 	{Pkg: "internal/cnsa", Notes: "leaf: the one TLS profile of every Fleet and Peer connection (TLS 1.3, AES-256-GCM, ML-KEM-1024, ML-DSA-87), and the check that a connection got it"},
 	{Pkg: "internal/version", Notes: "leaf"},
 	{Pkg: "internal/procprotect", Notes: "leaf: asks the operating system to keep other programs out of the process"},
-	{Pkg: "internal/selfupdate", Notes: "leaf: finding, verifying and swapping in a release binary; tenant update sequences it"},
+	{Pkg: "internal/selfupdate", May: []string{"internal/version"}, Notes: "finding, verifying and swapping in a release binary; tenant update sequences it. It reads the project keys the build carries from internal/version itself (checks.go), so no caller can say a build carries fewer (TEN-636); version is a leaf, so it stays stdlib-only below"},
 	{Pkg: "internal/runtrace", Notes: "leaf"},
 	{Pkg: "internal/cmdreg", Notes: "leaf"},
 	{Pkg: "internal/cron", Notes: "leaf"},

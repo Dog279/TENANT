@@ -50,9 +50,6 @@ const (
 	maxAuditAsks = 32       // approvals listed per call; the rest are counted
 )
 
-// auditStart is the prev of the first record ever written.
-var auditStart = strings.Repeat("0", 2*sha256.Size)
-
 // The two records of a call.
 const (
 	// AuditCall: a call arrived. Written before anything runs.
@@ -540,28 +537,26 @@ type auditCheck struct {
 }
 
 // line takes the next line of the log. where names it in an error.
+// auditStep (auditchain_core.go) decides; this counts and says why.
 func (c *auditCheck) line(where string, line []byte, hash string) error {
 	rec, err := parseAuditRecord(line)
-	if err != nil {
-		// A line that is not a record is chained to like any other, so the
-		// record after it tells whether it was here when that one was written.
-		c.sum.Torn++
-		c.prev = hash
-		return nil
-	}
-	switch {
-	case c.prev == "" && rec.Seq == 1 && rec.Prev != auditStart:
+	next, v := auditStep(auditState{prev: c.prev, last: c.sum.Last}, auditLine{record: err == nil, num: rec.Seq, prev: rec.Prev, hash: hash})
+	switch v {
+	case auditNoStart:
 		return fmt.Errorf("fleet: audit log: %s: the first record does not start a chain", where)
-	case c.prev != "" && rec.Prev != c.prev:
+	case auditNotFollow:
 		return fmt.Errorf("fleet: audit log: %s: record %d does not follow the line before it: the log was changed here", where, rec.Seq)
-	case c.sum.Last != 0 && rec.Seq != c.sum.Last+1:
+	case auditNotNext:
 		return fmt.Errorf("fleet: audit log: %s: record %d follows record %d: records are missing or were put in", where, rec.Seq, c.sum.Last)
+	case auditTorn:
+		c.sum.Torn++
+	case auditNext:
+		if c.sum.First == 0 {
+			c.sum.First = rec.Seq
+		}
+		c.sum.Records++
 	}
-	if c.sum.First == 0 {
-		c.sum.First = rec.Seq
-	}
-	c.sum.Records++
-	c.sum.Last, c.prev = rec.Seq, hash
+	c.prev, c.sum.Last = next.prev, next.last
 	return nil
 }
 

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"tenant/internal/agent"
 	"tenant/internal/approval"
 	"tenant/internal/dashboard"
 	"tenant/internal/model"
@@ -120,8 +121,19 @@ func launchDesktop(_ context.Context, e *pluginEnv) ([]plugin, func(), error) {
 // a fleet machine's screen is never in front of the master's operator either:
 // what they judge is the card, which names the program and the action, and
 // they are asked as the terminal's operator is.
+//
+// Since TEN-634 a turn nobody stamped is nobody's: the terminal app and the
+// dashboard's signed-in turns are stamped (agent.ByOperator), and their
+// helpers take the stamp from them (inheritExecSurface). An eval, an MCP
+// client driving Tenant, or anything else that starts a turn of its own is
+// refused. The decision is screenAllowed, proven in origin_core.go.
 func operatorTurn(ctx context.Context) bool {
-	return offsiteConfirmFrom(ctx) == nil && execSurfaceFrom(ctx) == surfaceLocal && !dashboard.FromScript(ctx)
+	return screenAllowed(turnOrigin{
+		operator: agent.FromOperator(ctx),
+		surface:  execSurfaceFrom(ctx),
+		offsite:  offsiteConfirmFrom(ctx) != nil,
+		script:   dashboard.FromScript(ctx),
+	})
 }
 
 // ownDashboard reports whether a window with this title shows Tenant's own

@@ -24,14 +24,14 @@ includes comments and blank lines. “Plugin capability packages” counts immed
 with `go run ./scripts/docfacts -write docs/ARCHITECTURE.md`; CI checks this
 block for drift.
 
-<!-- docfacts:generated:start; date=2026-12-12; command=go run ./scripts/docfacts -write docs/ARCHITECTURE.md -->
+<!-- docfacts:generated:start; date=2026-12-13; command=go run ./scripts/docfacts -write docs/ARCHITECTURE.md -->
 | Measure | Result |
 |---|---:|
 | Go packages | 110 |
-| Go files | 1,742 |
-| Test files | 890 |
-| Production Go LOC | 232,307 |
-| Test Go LOC | 207,935 |
+| Go files | 1,752 |
+| Test files | 892 |
+| Production Go LOC | 233,390 |
+| Test Go LOC | 208,703 |
 | Go modules | 1 |
 | Plugin capability packages | 15 |
 | Version | `0.0.1` |
@@ -140,7 +140,7 @@ generated from `internal/archtest/rules.go`, and
 | `internal/cnsa` | nothing in the module | leaf: the one TLS profile of every Fleet and Peer connection (TLS 1.3, AES-256-GCM, ML-KEM-1024, ML-DSA-87), and the check that a connection got it |
 | `internal/version` | nothing in the module | leaf |
 | `internal/procprotect` | nothing in the module | leaf: asks the operating system to keep other programs out of the process |
-| `internal/selfupdate` | nothing in the module | leaf: finding, verifying and swapping in a release binary; tenant update sequences it |
+| `internal/selfupdate` | `internal/version` | finding, verifying and swapping in a release binary; tenant update sequences it. It reads the project keys the build carries from internal/version itself (checks.go), so no caller can say a build carries fewer (TEN-636); version is a leaf, so it stays stdlib-only below |
 | `internal/runtrace` | nothing in the module | leaf |
 | `internal/cmdreg` | nothing in the module | leaf |
 | `internal/cron` | nothing in the module | leaf |

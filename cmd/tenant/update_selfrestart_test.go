@@ -53,8 +53,16 @@ func TestUpdateAsksServeToStartAgain(t *testing.T) {
 			code: 1, errText: "rolled the binary back; if the new version migrated data", asked: []bool{false, true}},
 		{name: "and nothing takes the second request", hub: "1.0.0", takes: []bool{true, false},
 			code: 1, errText: "rolled the binary back (restart failed: nothing took the request to start again)", asked: []bool{false, true}},
+		// A request that cannot be made is a restart that failed: the
+		// previous binary goes back (TEN-636), and serve runs on as it was.
 		{name: "the request cannot be made", hub: "9.9.9", askErr: errors.New("the data folder is read-only"),
-			code: 1, errText: "the new binary is in place, and restarting Tenant finishes the update", swapped: true, asked: []bool{false}, marker: true},
+			code: 1, errText: "the data folder is read-only; Tenant was not restarted on 9.9.9, so the previous binary was put back: 1.0.0 is what runs, or starts next", asked: []bool{false}},
+		// Interrupted just after serve took the request: serve starts again
+		// on the new binary, so it is not taken back from under it; the
+		// update says that nothing confirmed it, and its marker stays.
+		{name: "interrupted after serve took the request", hub: "9.9.9", takes: []bool{true}, askErr: context.Canceled,
+			code: 1, errText: "context canceled after serve took the request to start again on 9.9.9: nothing confirmed that it came up; `tenant update --rollback` puts 1.0.0 back",
+			swapped: true, asked: []bool{false}, marker: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			releaseBuild(t, "1.0.0")
@@ -67,7 +75,7 @@ func TestUpdateAsksServeToStartAgain(t *testing.T) {
 			u.ask = func(_ context.Context, now bool) (bool, error) {
 				asked = append(asked, now)
 				if tc.askErr != nil {
-					return false, tc.askErr
+					return len(tc.takes) > 0 && tc.takes[0], tc.askErr
 				}
 				return tc.takes[len(asked)-1], nil
 			}

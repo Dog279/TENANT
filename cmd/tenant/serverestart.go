@@ -182,7 +182,12 @@ func askServeRestart(ctx context.Context, dataDir, why string, wait time.Duratio
 		}
 		select {
 		case <-ctx.Done():
-			_ = os.Remove(path)
+			// Taken in this instant counts as taken, as at the deadline: the
+			// caller is told both, and does not take the binary back from
+			// under a serve that is starting again.
+			if err := os.Remove(path); errors.Is(err, os.ErrNotExist) {
+				return true, ctx.Err()
+			}
 			return false, ctx.Err()
 		case <-deadline.C:
 			// Taken in this instant counts as taken: the remove says which.

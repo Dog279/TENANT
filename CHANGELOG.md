@@ -5,6 +5,52 @@ Releases page.
 
 ## Unreleased
 
+- **Computer use: the screen tools serve only a turn an operator started.** A turn that
+  nothing marked used to count as the operator's. Now the terminal app marks what it
+  starts, and the dashboard marks each turn of a signed-in browser; helpers, goals,
+  research and reviews started from those carry the mark. Anything else that starts a turn
+  of its own, such as an alert's investigation, an eval or an MCP client driving Tenant,
+  is refused the screen tools before anyone is asked, on this machine and on a fleet
+  machine's through `fleet_call`, as a relay, a scheduled job and a script with the API
+  key already were. A dashboard chat page left open after a sign-out, or after its session
+  ran out, no longer speaks for the operator: its next turn is treated like a script's,
+  and what it adds to the operator's running turn, as a script's own does, no longer
+  reaches it. A message added while no turn runs is dropped, not kept for the next turn.
+  1Password's desktop sign-in follows the same rule: only an operator's turn may raise the
+  1Password app's prompt. Who may have the screen tools, and what the relay's and the
+  scheduled jobs' exec switches unlock, are now proven with Gobra
+  (`cmd/tenant/origin_core.go`). (TEN-634)
+
+- **The checks of the two hash-chained logs are proven.** Each line of a fleet machine's
+  audit log (`tenant child audit`) and of the Security log (`tenant logs verify security`,
+  `tenant security audit`, the dashboard and `tenant logs verify --bundle`) is now taken
+  or refused by one small function each, which the Gobra verifier checks for every input:
+  a record is taken only when it names the record before it and has the next number, and
+  each exception the checks make (a line a crash cut short, a record read twice where an
+  archive overlaps the database, a privacy tombstone, a bundle that starts from the head
+  its header names) only as it was made before. The hash functions are taken as given.
+  What the checks find is unchanged but for one case only a forged bundle reaches: after a
+  header naming the largest record number, a record numbered with the smallest is no
+  longer taken as the next one. (TEN-635)
+
+- **`tenant update`: a restart that fails puts the previous binary back, and a binary is
+  swapped in only on a verdict that is proven.** When the new binary was in place and the
+  restart failed (the service manager refused, a turn ran past the wait, or the running
+  serve could not be asked), the update stopped there and said that a restart would finish
+  it, though nothing had shown that the new version runs. It now puts the previous binary
+  back, asks the service manager to start it again (a failed restart may have stopped
+  Tenant), and says how each step went. A turn that ran past the wait stopped nothing: the
+  old version still runs, and the update can simply be run again. An update that found no
+  running Tenant to ask whether the new version came up now says that nothing confirmed
+  it. And both updates, `tenant update` and a fleet machine's, now swap a binary in only
+  on a verdict that one function makes from what the update checked: a release signed with
+  a key the build carries, a release's checksums on a build that carries none, or under
+  `updates master` the hash the master named, and in each case the archive's own bytes
+  found to have that hash. Without one, nothing is installed. Gobra proves that the
+  function gives a verdict in those cases and in no other, and what it is asked about is
+  recorded only by the checks themselves, so no other code can claim a check it did not
+  run (SECURITY.md, "What is machine-checked"). (TEN-636)
+
 - **Fleet on Windows: a read of `fleet.json` waits out a program that holds it for an
   instant.** A scanner, an indexer or a sync tool that opens `fleet.json` just after it
   is saved, without letting others read it, made the master's next read of it fail. One

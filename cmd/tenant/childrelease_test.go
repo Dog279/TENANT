@@ -196,8 +196,14 @@ func TestChildReleaseRuleStagesAGenuineRelease(t *testing.T) {
 	if err != nil || !ack.Applying || ack.Rule != "release" {
 		t.Fatalf("%+v, %v", ack, err)
 	}
-	if s := <-u.ready; s.to != "3.0.0" || e2eMarkOf(t, s.binary) != "3.0.0" {
+	s := <-u.ready
+	if s.to != "3.0.0" || e2eMarkOf(t, s.binary) != "3.0.0" {
 		t.Fatalf("staged %+v", s)
+	}
+	// What goes to the swap's verdict (TEN-636): the release's signature,
+	// with the key this build carries, and checksums that list the archive.
+	if c := s.checked; !strings.HasPrefix(c.String(), `rule "release", `) || c.Keys() < 1 || !strings.HasSuffix(c.String(), "signed true, listed true, hashed true") || selfupdate.Decide(c) == nil {
+		t.Errorf("checked %s, want the release rule, signed, listed and hashed: a verdict", c)
 	}
 }
 

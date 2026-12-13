@@ -71,16 +71,7 @@ import (
 	"tenant/internal/sandbox"
 )
 
-// Exec surfaces: where a process spawn originates.
-const (
-	surfaceLocal     = "local"      // TUI / dashboard / serve chat
-	surfaceDiscord   = "discord"    // the Discord relay
-	surfaceIMessage  = "imessage"   // the iMessage responder
-	surfaceCronExec  = "cron-exec"  // an exec=true scheduled prompt job
-	surfaceCronShell = "cron-shell" // a scheduled shell job
-)
-
-// execSurfaces lists every exec surface, in display order.
+// execSurfaces lists every exec surface (origin_core.go), in display order.
 var execSurfaces = []string{surfaceLocal, surfaceDiscord, surfaceIMessage, surfaceCronExec, surfaceCronShell}
 
 // actionExecUnsandboxed is the approval action raised when a sandbox refused an
@@ -115,8 +106,13 @@ func execSurfaceFrom(ctx context.Context) string {
 // nobody signed in for would work the screen (TEN-646).
 //
 // Everything operatorTurn reads is carried here: a stamp that says who is
-// behind a turn, and is not, gives the turn's helpers more than the turn has.
+// behind a turn, and is not, gives the turn's helpers more than the turn has;
+// the operator's own stamp, not carried, would take from a helper of the
+// terminal app's turn what its parent has (TEN-634).
 func inheritExecSurface(to, from context.Context) context.Context {
+	if agent.FromOperator(from) {
+		to = agent.ByOperator(to)
+	}
 	if dashboard.FromScript(from) {
 		to = dashboard.ScriptTurn(to)
 	}

@@ -17,6 +17,10 @@ proof does not say.
 | A frame goes on to the master's other checks only of a machine `fleet.json` says is confirmed; of the calls that refuse a machine its link, the one that took the link's `told` flag tells it, and only a revoked or unknown machine that is not marked as removed | `internal/fleet/refuse_core.go` | `internal/fleet/refuse_claims.gobra` | none: `frameStep` and `refuseStep` answer with a value; only `guard.admit` may call the first, only `link.refuse` the second and `owesNotice`. The proof is of each decision on the values it is given: not of how the two callers use the answers and the flag, and not of the order in which a link's goroutines act |
 | The screen tools send a terminal no keys and no text, and of the pointer only a plain left click and the wheel | `internal/plugins/desktop/terminal_core.go` | `internal/plugins/desktop/terminal_claims.gobra` | none: `ruleFor` answers with a value, and only `Target.allows` may call it |
 | The wildcard match behind a tool rule: for a pattern and an action, the answer is what `*` and `?` mean | `internal/approval/glob_core.go` | `internal/approval/glob_claims.gobra` | none: `globMatch` answers with a value, and only `matchRank` may call it. The proof is that its loops agree with the definition of matching written beside them (`matchesFrom`), so that definition is what a reader checks. What `matchRank` adds around the answer is not in the proof |
+| Only a turn an operator stamped, with no relay, scheduled job or script behind it, is answered yes for the screen tools; an action the relay's or the scheduled jobs' exec switch guards is answered yes only with the switch on | `cmd/tenant/origin_core.go` | `cmd/tenant/origin_claims.gobra` | none: `screenAllowed` and `switchAllows` answer with a value. Only `operatorTurn` may call the first, only the relay's lock (`discordRelayManager.execLocked`) and the cron runner (`buildCronRunner`) the second. That the stamps on a turn are set where they should be and carried to its helpers is not in the proof |
+| A fleet machine's audit log checks out only as an unbroken chain: each record names the hash of the line before it and the next number, record 1 as the first line the start value; a line that is not a record is chained through | `internal/fleet/auditchain_core.go` | `internal/fleet/auditchain_claims.gobra` | none: `auditStep` answers with a value, and only `auditCheck.line` may call it. A hash is a string the caller computed: SHA-256 is taken as given, and so is the parse that says a line is a record |
+| The Security log's chain checks out only unbroken: each record's hash is its link computed from the link of the record before it (from the start value, or a bundle's header), a record read again only as the copy kept of it, a closing line only naming what the chain has | `internal/logs/store/chainwalk_core.go` | `internal/logs/store/chainwalk_claims.gobra` | none: `chainStep`, `chainFrom` and `chainOpen` answer with values; only `checker.check`, `checker.record` and `checker.endSource` may call them, and `Store.Verify` and `VerifyBundle` walk every line through `checker.check`. The proof is of each line's decision, with two claims over any run of lines. A link is a string the caller computed: HMAC-SHA256 is taken as given, and so are the content check and the links the checker keeps of an overlapping archive |
+| An update swaps a binary in only on a release whose signature verified with a key the build carries, on a release's checksums in a build that carries none, or under `updates master` on the archive its master named (TEN-636) | `internal/selfupdate/verdict_core.go` | `internal/selfupdate/verdict_claims.gobra` | `verdict`, made only by `Decide`, which only `updateEnv.swapIn` and `childSwap` in `cmd/tenant` may call; `MasterChecks`, which only `childUpdater.checksFor` may call, since which rule applies is the machine's own word; `Swap` refuses without one, and refuses a zero one, which Go's type inference lets another package make. What `Decide` is asked about is set only in `selfupdate`'s `checks.go`, each fact by the check it names |
 
 The list the tests read is `cores` in `internal/archtest/cores.go`.
 
@@ -53,6 +57,8 @@ The list the tests read is `cores` in `internal/archtest/cores.go`.
   proven function is the one that decides. A core that gates an action returns evidence: a
   pointer to an unexported struct that only the core makes. The entry in `cores` lists the
   evidence types and, for each function that makes one, the functions allowed to call it.
+  A function another package calls is exported, and its callers there are listed by their
+  directory and name (`cmd/tenant:childSwap`).
 
 `TestVerifiedCores` in `internal/archtest` holds the tree to all of this on every
 `go test` run. It fails when:
@@ -77,7 +83,8 @@ sh scripts/proofs.sh
 The script needs Docker with a Linux engine and nothing else. It runs Gobra from the
 project's own image, `ghcr.io/viperproject/gobra` at release v26.09, named by digest. The
 repository is mounted read-only and the container has no network. The id-map core takes
-about a minute, the fleet gate, the terminal rule and the rule matcher a few seconds each.
+about a minute, each of the others under a minute,
+most of it Gobra starting; the whole run about four minutes.
 
 The Proofs job (`.github/workflows/proofs.yml`) runs the same script on the Ubuntu runner.
 It starts only when a `*_core.go` file, a `.gobra` file, the script or the workflow
@@ -172,4 +179,4 @@ on every run from parts that are not pinned (`alpine:latest`, and a package inst
 command on a developer's machine and in CI.
 
 The job keeps no result cache. A cached result is a claim that was not checked again, the
-job runs only when a core changes, and a run costs about a minute of proving.
+job runs only when a core changes, and a run costs about four minutes of proving.

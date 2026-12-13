@@ -64,7 +64,7 @@ func TestSwapNoGap(t *testing.T) {
 	// A failure between the link and the rename: exe untouched, still old,
 	// still runnable, and no .prev left to mislead a rollback.
 	renameFn = func(string, string) error { return errors.New("injected") }
-	if _, err := Swap(exe, stage("new")); err == nil || !strings.Contains(err.Error(), "injected") {
+	if _, err := Swap(exe, stage("new"), vouched()); err == nil || !strings.Contains(err.Error(), "injected") {
 		t.Fatalf("Swap with a failing rename = %v", err)
 	}
 	renameFn = os.Rename
@@ -86,7 +86,7 @@ func TestSwapNoGap(t *testing.T) {
 		return nil
 	}
 	staged := stage("new")
-	if _, err := Swap(exe, staged); err != nil {
+	if _, err := Swap(exe, staged, vouched()); err != nil {
 		t.Fatal(err)
 	}
 	linkFn = os.Link
@@ -117,7 +117,7 @@ func TestSwapNoGap(t *testing.T) {
 	// puts the old binary back.
 	linkFn = func(string, string) error { return errors.New("operation not permitted") }
 	renameFn = func(string, string) error { return errors.New("injected") }
-	if _, err := Swap(exe, stage("new")); err == nil || !strings.Contains(err.Error(), "injected") {
+	if _, err := Swap(exe, stage("new"), vouched()); err == nil || !strings.Contains(err.Error(), "injected") {
 		t.Fatalf("fallback Swap with a failing rename = %v", err)
 	}
 	if got := run(exe); got != "old" {
@@ -125,7 +125,7 @@ func TestSwapNoGap(t *testing.T) {
 	}
 	absent(prev, "a failed fallback swap must put the old binary back under its own name")
 	renameFn = os.Rename
-	if _, err := Swap(exe, stage("new")); err != nil {
+	if _, err := Swap(exe, stage("new"), vouched()); err != nil {
 		t.Fatal(err)
 	}
 	if a, b := run(exe), run(prev); a != "new" || b != "old" {
@@ -169,7 +169,7 @@ func TestSwapWindows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = Swap(exe, staged)
+	_, err = Swap(exe, staged, vouched())
 	if !errors.Is(err, ErrPrevInUse) || !strings.Contains(err.Error(), "restart Tenant, then retry") {
 		t.Fatalf("Swap over a held prev = %v, want ErrPrevInUse", err)
 	}
@@ -179,7 +179,7 @@ func TestSwapWindows(t *testing.T) {
 	_ = h.Close()
 
 	// The two-rename path.
-	if _, err := Swap(exe, staged); err != nil {
+	if _, err := Swap(exe, staged, vouched()); err != nil {
 		t.Fatal(err)
 	}
 	if read(exe) != "new" || read(prev) != "old" {
@@ -269,7 +269,7 @@ func TestSwapWaitsForAHeldBinary(t *testing.T) {
 	}
 	hold(staged)
 	hold(exe) // the binary that runs, at the moment a scanner looks at it (TEN-620)
-	waited, err := Swap(exe, staged)
+	waited, err := Swap(exe, staged, vouched())
 	if err != nil {
 		t.Fatalf("Swap of two binaries held for an instant = %v", err)
 	}
@@ -313,7 +313,7 @@ func TestSwapNamesABinaryThatStaysHeld(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			waited, err := Swap(exe, staged)
+			waited, err := Swap(exe, staged, vouched())
 			_ = h.Close()
 			if err == nil || !strings.Contains(err.Error(), tc.held+" stayed open in another program") {
 				t.Fatalf("Swap with %s held for good = %v, want an error that names the file", tc.held, err)

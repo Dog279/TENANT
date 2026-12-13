@@ -190,8 +190,10 @@ func buildCronRunner(d cronAgentDeps) (croneng.Runner, error) {
 		}
 		ctx, act := event.Start(ctx, croneng.JobRun, "job", job.Label(), "id", job.ID, "kind", job.KindOf(), "exec", job.Exec)
 		defer act.End(&err)
+		// A shell job, or a prompt job that runs commands, needs cron-exec on
+		// (switchAllows, origin_core.go).
 		if job.KindOf() == croneng.KindShell {
-			if !execOn() {
+			if !switchAllows(true, execOn()) {
 				return "", "", fmt.Errorf("cron-exec is disabled — enable it (/cron exec on) to run shell jobs")
 			}
 			summary, err = runCronShell(ctx, job.Prompt, d.cfgDir, d.dataDir)
@@ -204,7 +206,7 @@ func buildCronRunner(d cronAgentDeps) (croneng.Runner, error) {
 		ag := safeAg
 		runCtx := ctx
 		if job.Exec {
-			if !execOn() {
+			if !switchAllows(true, execOn()) {
 				return "", "", fmt.Errorf("cron-exec is disabled — enable it (/cron exec on) to run exec jobs")
 			}
 			ag = execAg

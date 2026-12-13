@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"net"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -203,23 +204,37 @@ func TestWSDispatchesTurn(t *testing.T) {
 	close(runner.release)
 }
 
-// TestWSInterject: a {"type":"interject"} frame invokes Interject (no turn
-// required to be running — it queues regardless).
+// TestWSInterject: a {"type":"interject"} frame reaches the running turn.
+// One sent while no turn runs is dropped: the agent would hold it for
+// whatever turn starts next, and that may be someone else's (TEN-634).
 func TestWSInterject(t *testing.T) {
 	runner := newWSFakeRunner()
 	_, ts := wsTestServer(t, runner)
 	conn := wsDial(t, ts)
 
+	writeClientMsg(t, conn, wsClientMsg{Type: "interject", Text: "before any turn"})
+	writeClientMsg(t, conn, wsClientMsg{Type: "turn", Text: "hi"})
+	select {
+	case <-runner.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Turn was not invoked")
+	}
 	writeClientMsg(t, conn, wsClientMsg{Type: "interject", Text: "also do X"})
+	waitInterjections(t, runner, "also do X")
+	close(runner.release)
+}
 
+// waitInterjections waits until the runner has had exactly want.
+func waitInterjections(t *testing.T, runner *wsFakeRunner, want ...string) {
+	t.Helper()
 	deadline := time.After(3 * time.Second)
 	for {
-		if got := runner.interjections(); len(got) == 1 && got[0] == "also do X" {
+		if got := runner.interjections(); slices.Equal(got, want) {
 			return
 		}
 		select {
 		case <-deadline:
-			t.Fatalf("Interject not recorded, got %v", runner.interjections())
+			t.Fatalf("interjections %q, want %q", runner.interjections(), want)
 		case <-time.After(20 * time.Millisecond):
 		}
 	}

@@ -1,0 +1,98 @@
+// +gobra
+
+package fleet
+
+// auditchain_claims.gobra: the claims written on auditStep of
+// auditchain_core.go, each as a function that calls the real one and asserts
+// what the claim says. Gobra checks them for every input: every state a check
+// can be in, every line, and in the last claim every run of lines. Go does
+// not compile this file.
+//
+// Two facts about the caller's values are required where a claim needs them,
+// and audit.go keeps them: a line's hash is never "" (it is 64 hex digits),
+// and a record's number is never 0 (parseAuditRecord refuses one).
+
+// claim (two records): of two records with no other line between them, the
+// second is taken only when it names the hash of the first's line and its
+// number is one more than the first's.
+requires 0 <= s.last && s.last <= maxAuditSeq
+requires 0 <= a.num && a.num <= maxAuditSeq && 0 <= b.num && b.num <= maxAuditSeq
+requires a.hash != "" && a.num != 0
+decreases
+func claimARecordFollowsTheRecordBeforeIt(s auditState, a, b auditLine) {
+	s1, v1 := auditStep(s, a)
+	s2, v2 := auditStep(s1, b)
+	assert v1 == auditNext && v2 == auditNext ==> b.prev == a.hash && b.num == a.num+1
+	// The first is torn instead: the second names its hash, and nothing is
+	// asked of its number that was not asked before.
+	assert v1 == auditTorn && v2 == auditNext ==> b.prev == a.hash
+}
+
+// claim (the start): record 1 as the first line of a log is taken only when
+// it names auditStart. Any other record as the first line is taken whatever
+// it names: the log's oldest files may have been removed.
+requires 0 <= l.num && l.num <= maxAuditSeq
+decreases
+func claimRecordOneStartsTheChain(l auditLine) {
+	start := auditState{prev: "", last: 0}
+	next, v := auditStep(start, l)
+	assert l.record && l.num == 1 ==> (v == auditNext) == (l.prev == auditStart)
+	assert l.record && l.num != 1 ==> v == auditNext
+	assert v == auditNext ==> next.prev == l.hash && next.last == l.num
+}
+
+// claim (a torn line): a line that is not a record is taken, whatever came
+// before it. The record count stays, and the next line must name its hash.
+requires 0 <= s.last && s.last <= maxAuditSeq && 0 <= l.num && l.num <= maxAuditSeq
+requires !l.record
+decreases
+func claimATornLineIsChainedThrough(s auditState, l auditLine) {
+	next, v := auditStep(s, l)
+	assert v == auditTorn
+	assert next.prev == l.hash && next.last == s.last
+}
+
+// claim (a break): a record that is not taken leaves the check where it was.
+requires 0 <= s.last && s.last <= maxAuditSeq && 0 <= l.num && l.num <= maxAuditSeq
+decreases
+func claimABreakMovesNothing(s auditState, l auditLine) {
+	next, v := auditStep(s, l)
+	assert v != auditTorn && v != auditNext ==> next == s && l.record
+}
+
+// claim (a run): take any lines, read in order from the start of a check,
+// all of them taken. Each record after the first line names the hash of the
+// line just before it, torn or not; and each record after the first record
+// is numbered one more than the record before it, whatever torn lines stand
+// between them.
+requires acc(run, 1/2)
+requires forall k int :: 0 <= k && k < len(run) ==> run[k].hash != "" && 0 <= run[k].num && run[k].num <= maxAuditSeq && (run[k].record ==> run[k].num != 0)
+ensures acc(run, 1/2)
+decreases
+func claimATakenRunIsAChain(run []auditLine) {
+	s := auditState{prev: "", last: 0}
+	ok := true  // every line so far was taken
+	last := -1  // the place in run of the last record taken
+	invariant acc(run, 1/2)
+	invariant forall k int :: 0 <= k && k < len(run) ==> run[k].hash != "" && 0 <= run[k].num && run[k].num <= maxAuditSeq && (run[k].record ==> run[k].num != 0)
+	invariant 0 <= i && i <= len(run) && -1 <= last && last < i
+	invariant 0 <= s.last && s.last <= maxAuditSeq
+	invariant ok && i > 0 ==> s.prev == run[i-1].hash
+	invariant ok && i == 0 ==> s.prev == ""
+	invariant ok && last < 0 ==> s.last == 0
+	invariant ok && last >= 0 ==> run[last].record && s.last == run[last].num
+	decreases len(run) - i
+	for i := 0; i < len(run); i++ {
+		l := run[i]
+		next, v := auditStep(s, l)
+		if v != auditTorn && v != auditNext {
+			ok = false
+		}
+		if ok && v == auditNext {
+			assert i > 0 ==> l.prev == run[i-1].hash
+			assert last >= 0 ==> l.num == run[last].num+1
+			last = i
+		}
+		s = next
+	}
+}

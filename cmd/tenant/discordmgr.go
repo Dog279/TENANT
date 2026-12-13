@@ -357,9 +357,10 @@ func (m *discordRelayManager) ExecOn() bool {
 
 // execLocked is the Discord broker's lock (approvalBroker.locked): with exec
 // mode off it refuses what relayExecLocks names, before any tool rule or
-// relay.permissions mode is consulted.
+// relay.permissions mode is consulted. The decision is switchAllows, proven
+// in origin_core.go.
 func (m *discordRelayManager) execLocked(action, cat string) bool {
-	return !m.ExecOn() && relayExecLocks(action, cat)
+	return !switchAllows(relayExecLocks(action, cat), m.ExecOn())
 }
 
 // Status reports whether the relay is running, whether an operator id is set,
