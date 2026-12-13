@@ -266,6 +266,17 @@ go test ./...
 go vet ./...
 ```
 
+## Getting help
+
+- **Documentation:** [findtime.net/tenant/docs](https://findtime.net/tenant/docs/).
+- **A question, a bug or an idea:** [open an issue](https://github.com/Dog279/TENANT/issues/new/choose);
+  each kind has a short form.
+- **A security problem:** never in an issue. Report it privately, through a
+  [security advisory](https://github.com/Dog279/TENANT/security/advisories/new) or as
+  [SECURITY.md](SECURITY.md) says.
+- **What is planned:** [ROADMAP.md](ROADMAP.md). **Contributing:** [CONTRIBUTING.md](CONTRIBUTING.md)
+  and the [code of conduct](CODE_OF_CONDUCT.md).
+
 ## License
 
 [MIT](LICENSE) © 2026 Dylan.

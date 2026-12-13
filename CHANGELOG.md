@@ -5,6 +5,12 @@ Releases page.
 
 ## Unreleased
 
+- **Where to ask, and how to take part.** Issues now open on a short form: a bug report, an
+  idea, or a question. A security problem points to GitHub's private advisory form (also
+  named in `SECURITY.md`) and never to an issue. The repository has a code of conduct (the
+  Contributor Covenant), a contributing guide, a pull request template, a short public
+  `ROADMAP.md`, and a **Getting help** section in the README. (TEN-585)
+
 - **A webhook can start a scheduled job.** `POST /api/cron/<id>/run` on the dashboard, with
   the dashboard's key (`Authorization: Bearer <key>`), queues that job's run now and answers
   `202`; it starts behind any job already running, and the result is in the feed and on the
