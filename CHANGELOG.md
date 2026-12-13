@@ -5,6 +5,15 @@ Releases page.
 
 ## Unreleased
 
+- **Two more hosted providers: OpenRouter and Google Gemini.** `tenant setup` and `/model
+  add-cloud` now offer them as presets, with their addresses, OpenAI tool
+  calls and key variables (`OPENROUTER_API_KEY`, `GEMINI_API_KEY`) filled in, so no
+  endpoint is typed by hand. OpenRouter starts on `openrouter/auto`, its own router;
+  Gemini on `gemini-flash-latest`, Google's name for the newest Flash model. `/model pick`
+  lists the rest from each provider. Their keys can be stored from the settings page like
+  the other providers'. As for every hosted provider, Tenant assumes a 128K context and does
+  not ask the provider for the model's own window. (TEN-588)
+
 - **Computer use: the screen tools serve only a turn an operator started.** A turn that
   nothing marked used to count as the operator's. Now the terminal app marks what it
   starts, and the dashboard marks each turn of a signed-in browser; helpers, goals,

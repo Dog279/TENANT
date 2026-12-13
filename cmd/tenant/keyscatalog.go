@@ -55,6 +55,8 @@ var providerKeys = []keySpec{
 	{CredID: "zai-coding-cn", Name: "Z.ai (GLM — China)", Category: "LLM provider", EnvVars: []string{"ZAI_API_KEY"}, Kind: keyProvider},
 	{CredID: "zai-metered", Name: "Z.ai (GLM — metered)", Category: "LLM provider", EnvVars: []string{"ZAI_API_KEY"}, Kind: keyProvider},
 	{CredID: "sakana", Name: "Sakana AI (Fugu)", Category: "LLM provider", EnvVars: []string{"SAKANA_API_KEY"}, Kind: keyProvider},
+	{CredID: "openrouter", Name: "OpenRouter", Category: "LLM provider", EnvVars: []string{"OPENROUTER_API_KEY"}, Kind: keyProvider},
+	{CredID: "gemini", Name: "Google Gemini", Category: "LLM provider", EnvVars: []string{"GEMINI_API_KEY"}, Kind: keyProvider},
 }
 
 // lookupKeySpec is the single mutation chokepoint: only a catalog CredID is
