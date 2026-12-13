@@ -220,6 +220,8 @@ type SkillDetail struct {
 
 	// An imported skill's package: where it came from and what it held.
 	Source, Digest, License, Compatibility string
+	Scripts                                []string // scripts installed, which skill_script runs (TEN-590)
+	ScriptsDir                             string   // the folder they are installed in
 	Files                                  []string // bundled files not installed
 	ImportedAt                             time.Time
 }

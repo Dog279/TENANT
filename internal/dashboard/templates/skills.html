@@ -46,6 +46,7 @@
       <div class="nm">{{visibleText .Name}} <span class="dim">({{if eq .Origin "agent"}}saved by your agent{{else if eq .Origin "import"}}imported{{if .Source}} from {{visibleText .Source}}{{end}}{{else if .Origin}}{{visibleText .Origin}}{{else}}changed{{end}})</span></div>
       <div class="dim">{{visibleText .Description}}</div>
       {{if .RequiresTools}}<div class="dim">Expects tools: {{range $i, $t := .RequiresTools}}{{if $i}}, {{end}}{{visibleText $t}}{{end}}. Used only where they're on; this approves nothing.</div>{{end}}
+      {{if .Scripts}}<div class="dim">Bundled scripts: {{range $i, $t := .Scripts}}{{if $i}}, {{end}}{{visibleText $t}}{{end}}. Once trusted, your agent can ask to run them, each behind an approval.</div>{{end}}
       <details><summary class="dim">Instructions</summary><pre class="recipe">{{visibleText .Recipe}}</pre></details>
     </div>
     <div class="cronactions">

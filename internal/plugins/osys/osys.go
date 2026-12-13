@@ -60,6 +60,11 @@ type Config struct {
 	Python pyStarter
 	// PythonKey names the runner a call uses: one per conversation.
 	PythonKey func(context.Context) string
+	// Shell, when non-nil, names the shell a command for the call in ctx runs
+	// under, "sh" or "powershell"; nil ⇒ this machine's own. skill_script
+	// writes its command for it (TEN-590): on Windows the container sandbox
+	// runs sh.
+	Shell func(context.Context) string
 }
 
 // Service is the opened OS connector. Its file methods take paths as
@@ -79,6 +84,8 @@ type Service struct {
 	pyKey     func(context.Context) string
 	pyStartMu sync.Mutex
 	pys       map[string]*pyRunner // os_python's runners by conversation (pyrun.go)
+
+	shellFor func(context.Context) string // Config.Shell
 }
 
 // Open builds a Service backed by the real OS shell.
@@ -96,7 +103,19 @@ func Open(cfg Config) (*Service, error) {
 		dir = filepath.Join(os.TempDir(), "tenant-proc")
 	}
 	return &Service{run: run, start: cfg.Starter, procDir: dir, timeout: to, procs: map[string]*proc{},
-		pyStart: cfg.Python, pyKey: cfg.PythonKey, pys: map[string]*pyRunner{}}, nil
+		pyStart: cfg.Python, pyKey: cfg.PythonKey, pys: map[string]*pyRunner{}, shellFor: cfg.Shell}, nil
+}
+
+// shell is the shell a command for the call in ctx runs under: "sh" or
+// "powershell".
+func (s *Service) shell(ctx context.Context) string {
+	if s.shellFor != nil {
+		return s.shellFor(ctx)
+	}
+	if runtime.GOOS == "windows" {
+		return "powershell"
+	}
+	return "sh"
 }
 
 // shellArgs picks the platform shell. PowerShell on Windows, sh on

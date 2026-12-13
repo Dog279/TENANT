@@ -24,7 +24,7 @@ func (d dashSkill) Skills() []dashboard.SkillView {
 		// An untrusted skill waits for review: show what it would add.
 		if v.Untrusted {
 			if det, err := d.c.SkillDetail(sk.Name); err == nil && det != nil {
-				v.Recipe, v.Source, v.RequiresTools = det.Recipe, det.Source, det.RequiresTools
+				v.Recipe, v.Source, v.RequiresTools, v.Scripts = det.Recipe, det.Source, det.RequiresTools, det.Scripts
 			}
 		}
 		out = append(out, v)

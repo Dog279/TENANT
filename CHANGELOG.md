@@ -5,6 +5,29 @@ Releases page.
 
 ## Unreleased
 
+- **A trusted skill's scripts can run.** Importing a skill package now installs the text
+  files under its `scripts/` folder (at most 32, each at most 120 KiB) in the data folder,
+  with their SHA-256 sums. The agent runs one with the new `skill_script` tool: `.sh`,
+  `.bash` and `.py` where commands run under `sh`, `.ps1` and `.py` under PowerShell. Only a
+  trusted skill's scripts run, and only while each is still what was imported. Every run
+  asks, in the `exec` category: the card names the skill and the folder it runs in, says the
+  skill is not vetted (there is no signed marketplace yet) and that you trusted it, then
+  shows the whole command. Neither `exec` set to allow, nor **for this session**, nor an
+  `os_exec` allow rule answers it, and **Always** approves that run only; a `skill_script`
+  allow rule, made on purpose, runs one unasked, and an `os_exec` deny still refuses one. A
+  scheduled job with exec runs them unasked, as it runs any command, whatever the rules.
+  Where nobody can be asked (`tenant run`, evals, research) the tool is not offered.
+  Command rules and the read-only allowance never apply. The script travels inside the
+  command, so it runs where the surface's commands run: on this computer, under macOS's
+  sandbox, or in the container sandbox. Python scripts run isolated (`-I`): modules in the
+  folder they run in, `PYTHON*` variables and packages installed with `pip --user` are not
+  used. No script runs from Discord or iMessage, whose
+  approval cards are too short to show it. A changed package, scripts included, comes back
+  untrusted, and so does a revert of a skill with scripts; trusting a skill checks its
+  installed scripts against the import first, and the agent's file tools cannot change them.
+  `/skills show` and the dashboard's review card list a skill's scripts; forgetting a skill
+  removes them. Fleet machines do not run skill scripts. (TEN-590)
+
 - **Where to ask, and how to take part.** Issues now open on a short form: a bug report, an
   idea, or a question. A security problem points to GitHub's private advisory form (also
   named in `SECURITY.md`) and never to an issue. The repository has a code of conduct (the

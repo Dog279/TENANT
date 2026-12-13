@@ -490,30 +490,43 @@ func RenderSkillDetail(d *SkillDetail) string {
 		fmt.Fprintf(&b, "  expects tools: %s (offered only where they are enabled; approves nothing)\n", strings.Join(d.RequiresTools, ", "))
 	}
 	if d.Source != "" {
-		fmt.Fprintf(&b, "  imported from %s", d.Source)
-		if !d.ImportedAt.IsZero() {
-			fmt.Fprintf(&b, " on %s", d.ImportedAt.Local().Format("2006-01-02 15:04"))
-		}
-		b.WriteString("\n")
-		if d.Digest != "" {
-			fmt.Fprintf(&b, "  SKILL.md sha256 %s\n", d.Digest)
-		}
-		if d.License != "" {
-			fmt.Fprintf(&b, "  license: %s\n", d.License)
-		}
-		if d.Compatibility != "" {
-			fmt.Fprintf(&b, "  compatibility: %s\n", d.Compatibility)
-		}
-		if len(d.Files) > 0 {
-			fmt.Fprintf(&b, "  not installed: %s\n", strings.Join(d.Files, ", "))
-		}
+		renderSkillPackage(&b, d)
 	}
 	b.WriteString("\n")
 	b.WriteString(strings.TrimRight(d.Recipe, "\n"))
-	if !d.Trusted {
+	switch {
+	case !d.Trusted && len(d.Scripts) > 0:
+		fmt.Fprintf(&b, "\n\n(review the instructions above and the scripts in %s; /skills trust %s to let the agent use them and ask to run the scripts)", d.ScriptsDir, d.Name)
+	case !d.Trusted:
 		fmt.Fprintf(&b, "\n\n(review the instructions above; /skills trust %s to let the agent use them)", d.Name)
 	}
 	return strings.TrimRight(b.String(), "\n")
+}
+
+// renderSkillPackage is an imported skill's package, for RenderSkillDetail:
+// where it came from, and what of it is installed.
+func renderSkillPackage(b *strings.Builder, d *SkillDetail) {
+	fmt.Fprintf(b, "  imported from %s", d.Source)
+	if !d.ImportedAt.IsZero() {
+		fmt.Fprintf(b, " on %s", d.ImportedAt.Local().Format("2006-01-02 15:04"))
+	}
+	b.WriteString("\n")
+	if d.Digest != "" {
+		fmt.Fprintf(b, "  SKILL.md sha256 %s\n", d.Digest)
+	}
+	if d.License != "" {
+		fmt.Fprintf(b, "  license: %s\n", d.License)
+	}
+	if d.Compatibility != "" {
+		fmt.Fprintf(b, "  compatibility: %s\n", d.Compatibility)
+	}
+	if len(d.Scripts) > 0 {
+		fmt.Fprintf(b, "  scripts (skill_script runs them once trusted, each behind an approval): %s\n", strings.Join(d.Scripts, ", "))
+		fmt.Fprintf(b, "  installed in %s\n", d.ScriptsDir)
+	}
+	if len(d.Files) > 0 {
+		fmt.Fprintf(b, "  not installed: %s\n", strings.Join(d.Files, ", "))
+	}
 }
 
 // parseSkillVersion accepts "N" or "vN" (case-insensitive) so the operator

@@ -262,13 +262,22 @@ func matchRank(pattern, action string) (int, bool) {
 }
 
 // Lookup returns the winning rule for an action id, if any. os_python is
-// code run as a command is (TEN-584): with no rule of its own it follows
-// os_exec's, so a rule written for commands is not stepped around by running
-// the same thing as Python. A command rule, os_exec(<glob>), judges a shell
-// command's text and never Python.
+// code run as a command is (TEN-584), and so is skill_script, a skill's
+// script (TEN-590): with no rule of its own each follows os_exec's, so a rule
+// written for commands is not stepped around by running the same thing as
+// Python or as a script. skill_script is explicit-only (RequireExplicit), so
+// of os_exec's rule only a deny answers it, and that deny wins over any rule
+// for skill_script, a pattern's (skill_*: allow) or its own: a script is
+// refused wherever commands are. A command rule, os_exec(<glob>), judges a
+// shell command's text and never either.
 func (r *Rules) Lookup(action string) (mode, pattern string, ok bool) {
-	if mode, pattern, ok = r.lookup(action); !ok && action == "os_python" {
-		return r.lookup("os_exec")
+	mode, pattern, ok = r.lookup(action)
+	if action != "os_python" && action != "skill_script" {
+		return mode, pattern, ok
+	}
+	emode, epattern, eok := r.lookup("os_exec")
+	if !ok || (action == "skill_script" && eok && emode == "deny") {
+		return emode, epattern, eok
 	}
 	return mode, pattern, ok
 }

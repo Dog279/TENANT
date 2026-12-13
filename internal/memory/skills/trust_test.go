@@ -31,7 +31,8 @@ func TestTrustAndProvenanceRoundTrip(t *testing.T) {
 		Trust: TrustUntrusted, Origin: OriginImport, Version: "1.2",
 		RequiresTools: []string{"Bash(pdftk:*)", "Read"},
 		Package: &PackageInfo{Source: "/pkgs/pdf-forms", Digest: "abc", License: "MIT",
-			Metadata: map[string]string{"author": "x"}, Files: []string{"scripts/fill.py"}, ImportedAt: at},
+			Metadata: map[string]string{"author": "x"}, Files: []string{"references/a.md", "scripts/fill.py"},
+			Scripts: []Script{{Path: "scripts/fill.py", SHA256: "f00d"}}, ImportedAt: at},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +47,8 @@ func TestTrustAndProvenanceRoundTrip(t *testing.T) {
 	if !reflect.DeepEqual(got.RequiresTools, []string{"Bash(pdftk:*)", "Read"}) {
 		t.Errorf("requires = %v", got.RequiresTools)
 	}
-	if got.Package == nil || got.Package.Source != "/pkgs/pdf-forms" || !got.Package.ImportedAt.Equal(at) || got.Package.Files[0] != "scripts/fill.py" {
+	if got.Package == nil || got.Package.Source != "/pkgs/pdf-forms" || !got.Package.ImportedAt.Equal(at) || got.Package.Files[1] != "scripts/fill.py" ||
+		!reflect.DeepEqual(got.Package.Scripts, []Script{{Path: "scripts/fill.py", SHA256: "f00d"}}) || !reflect.DeepEqual(got.Package.NotInstalled(), []string{"references/a.md"}) {
 		t.Errorf("package = %+v", got.Package)
 	}
 	// A write that leaves the new fields empty keeps them.
@@ -273,5 +275,40 @@ func TestOldDatabasesMigrateTrusted(t *testing.T) {
 	}
 	if cur.Description != "d0" || cur.Trust != TrustTrusted {
 		t.Errorf("reverted = %+v", cur)
+	}
+}
+
+// TestRevertWithScriptsIsUntrusted (TEN-590): a revert restores a version's
+// instructions and trust, but the installed scripts stay as the last import
+// left them. A skill with scripts therefore comes back untrusted, whatever the
+// version it returns to was.
+func TestRevertWithScriptsIsUntrusted(t *testing.T) {
+	ctx := context.Background()
+	s := mk(t)
+	pkg := func(sum string) *PackageInfo {
+		return &PackageInfo{Digest: sum, Scripts: []Script{{Path: "scripts/run.sh", SHA256: sum}}}
+	}
+	if _, err := s.UpsertWithSource(ctx, &Skill{AgentID: "main", Name: "x", Description: "v1", Recipe: "r1", Trust: TrustUntrusted, Package: pkg("aaaa")}, "import"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetTrust(ctx, "main", "x", TrustTrusted); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpsertWithSource(ctx, &Skill{AgentID: "main", Name: "x", Description: "v2", Recipe: "r2", Trust: TrustUntrusted, Package: pkg("bbbb")}, "import"); err != nil {
+		t.Fatal(err)
+	}
+	hs, err := s.History(ctx, "main", "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cur, err := s.RevertTo(ctx, "main", "x", hs[0].Version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cur.Description != "v1" || cur.Trust != TrustUntrusted {
+		t.Errorf("reverted to the trusted v1 with v2's scripts installed: %+v", cur)
+	}
+	if again, _ := s.GetByName(ctx, "main", "x"); again.Trust != TrustUntrusted {
+		t.Errorf("stored after the revert: trust %s", again.Trust)
 	}
 }

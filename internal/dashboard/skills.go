@@ -45,6 +45,7 @@ type SkillView struct {
 	Origin        string   // operator, agent, induction, seed, import
 	Source        string   // an imported skill's package
 	RequiresTools []string // tools it expects; offered only where they are enabled
+	Scripts       []string // the scripts it bundles, which skill_script runs once it is trusted (TEN-590)
 	Recipe        string   // the instructions, shown for review
 }
 

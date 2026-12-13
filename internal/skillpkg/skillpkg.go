@@ -17,7 +17,8 @@
 //	1. …
 //
 // A package may also bundle scripts/, references/ and assets/. This package
-// only reads them as a list: the caller decides what, if anything, to install.
+// reads them as a list, and the text files under scripts/ for a caller that
+// installs them (ReadScripts); the caller decides what to install.
 package skillpkg
 
 import (
@@ -26,6 +27,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -50,6 +52,23 @@ const (
 	// not instructions.
 	MaxFileSize = 1 << 20
 )
+
+// Limits on the scripts a package bundles (TEN-590).
+const (
+	ScriptsDir = "scripts/" // the folder of Files that holds them
+	// MaxScriptSize keeps a script inside what one command can carry, since
+	// skill_script sends it as part of the command: Linux takes 128 KiB in
+	// one argument (in the container sandbox too). Windows takes less, and
+	// skill_script refuses there what will not fit.
+	MaxScriptSize = 120 << 10
+	MaxScripts    = 32
+)
+
+// Script is one file under scripts/, as ReadScripts read it.
+type Script struct {
+	Path string // slash-separated, relative to the package: scripts/fill.py
+	Body []byte
+}
 
 // Package is one Agent Skills package.
 type Package struct {
@@ -370,6 +389,70 @@ func Read(path string) (*Package, error) {
 	}
 	sort.Strings(p.Files)
 	return p, nil
+}
+
+// ReadScripts reads the files under the package's scripts/ folder, for a
+// caller that installs them. A file ReadScript will not take (a link, a large
+// file, one that is not text) is not read: it is in skipped, with why. More
+// than MaxScripts files there is an error, before any is read.
+func (p *Package) ReadScripts() (scripts []Script, skipped []string, err error) {
+	var paths []string
+	for _, f := range p.Files {
+		if strings.HasPrefix(f, ScriptsDir) {
+			paths = append(paths, f)
+		}
+	}
+	if len(paths) > MaxScripts {
+		return nil, nil, fmt.Errorf("the package has %d files under %s; at most %d are installed", len(paths), ScriptsDir, MaxScripts)
+	}
+	for _, rel := range paths {
+		body, err := ReadScript(p.Dir, rel)
+		if err != nil {
+			skipped = append(skipped, rel+" ("+err.Error()+")")
+			continue
+		}
+		scripts = append(scripts, Script{Path: rel, Body: body})
+	}
+	return scripts, skipped, nil
+}
+
+// ReadScript reads the script rel (slash-separated) under dir: a regular
+// file, not a link, of at most MaxScriptSize bytes of UTF-8 text with no NUL
+// byte. It is opened through dir (os.Root), so nothing resolves outside it.
+func ReadScript(dir, rel string) ([]byte, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	name := filepath.FromSlash(rel)
+	if fi, err := root.Lstat(name); err != nil {
+		return nil, err
+	} else if !fi.Mode().IsRegular() {
+		return nil, errors.New("not a regular file")
+	}
+	f, err := root.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		return nil, errors.New("not a regular file")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, MaxScriptSize+1))
+	switch {
+	case err != nil:
+		return nil, err
+	case len(data) > MaxScriptSize:
+		return nil, fmt.Errorf("larger than %d KiB", MaxScriptSize>>10)
+	case len(data)+3*bytes.Count(data, []byte("'")) > MaxScriptSize:
+		// skill_script carries the script in single quotes, where each ' takes
+		// four bytes: what will not fit then is never run.
+		return nil, fmt.Errorf("larger than %d KiB as quoted in a command (each ' takes four bytes)", MaxScriptSize>>10)
+	case !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0:
+		return nil, errors.New("not UTF-8 text")
+	}
+	return data, nil
 }
 
 // Write writes the package as parent/<name>/SKILL.md and returns the

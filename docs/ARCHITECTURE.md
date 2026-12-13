@@ -681,10 +681,14 @@ tool it requires enabled. Each skill records:
 - a declared version;
 - its required tools;
 - for an import, its package provenance (source, SKILL.md digest, license,
-  compatibility, metadata, and the bundled files that were not installed).
+  compatibility, metadata, the bundled files), and the scripts it installed
+  under `<data>/skills/<agent>/<skill>-<hash>/` with their sha256 (TEN-590).
+  The OS plugin's `skill_script` runs one for a trusted skill only, if it is
+  still what was imported, as a command behind an approval asked every time.
 
 Trust changes are history entries (`trust` / `distrust`), and a revert
-restores the trust and required tools the version had. A write that widens
+restores the trust and required tools the version had, except that a skill
+with installed scripts comes back untrusted: a revert does not restore them. A write that widens
 a skill's required tools, without an explicit trust decision, makes it
 untrusted.
 

@@ -835,6 +835,13 @@ func (s *Store) RevertTo(ctx context.Context, agentID, name string, version int)
 	if entry.PriorTrust != "" {
 		cur.Trust = entry.PriorTrust
 	}
+	// A revert brings back the instructions, not the scripts a package
+	// installed (TEN-590): those stay as the last import left them, and the
+	// trust being restored was given to other ones. So a skill with scripts
+	// comes back untrusted, to be reviewed with the scripts it has now.
+	if cur.Package != nil && len(cur.Package.Scripts) > 0 {
+		cur.Trust = TrustUntrusted
+	}
 	if entry.PriorRequiresTools != nil {
 		cur.RequiresTools = entry.PriorRequiresTools
 	}

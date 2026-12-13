@@ -29,6 +29,7 @@ package sandbox
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -256,6 +257,24 @@ func TestContainerLive_ScratchWorkFolderIsWritable(t *testing.T) {
 		Policy{Network: NetNone, Enforce: true, Limits: Limits{Wall: 30 * time.Second, MaxOutputBytes: 1 << 16}})
 	if err != nil || res.ExitCode != 0 || !strings.Contains(res.Output, "hi") {
 		t.Fatalf("writing the scratch work folder: exit %d, %v\n%s", res.ExitCode, err, res.Output)
+	}
+}
+
+// TEN-590: a skill's script runs as skill_script sends it, as one quoted
+// argument with its arguments quoted for sh, with no input; a 120 KiB script
+// fits in one command. Python's form too: the image has python3, run isolated.
+func TestContainerLive_SkillScriptCommand(t *testing.T) {
+	b := liveContainer(t)
+	big := "x=" + strings.Repeat("y", 120<<10) + "\necho ${#x}\n"
+	for _, tc := range []struct{ cmd, want string }{
+		{"sh -c 'printf '\\''[%s]'\\'' \"$@\"\ncat\necho\n' 'a.sh' 'a b' 'it'\\''s' '$(id)' </dev/null", "[a b][it's][$(id)]\n"},
+		{"python3 -I -c 'import sys\nprint(sys.argv[1:])\n' 'a b' </dev/null", "['a b']\n"},
+		{"sh -c '" + big + "' 'big.sh' </dev/null", fmt.Sprintf("%d\n", 120<<10)},
+	} {
+		res, err := b.Run(context.Background(), Command{Shell: tc.cmd, Surface: "test"}, livePolicy(liveWorkDir(t), 30*time.Second))
+		if err != nil || res.ExitCode != 0 || res.Output != tc.want {
+			t.Errorf("%.80q: exit %d, %v\n%.200q", tc.cmd, res.ExitCode, err, res.Output)
+		}
 	}
 }
 

@@ -461,7 +461,22 @@ func chooseBuiltinExec(restricted func() (sandbox.Backend, error)) (backend, why
 func osExecConfig(cfgDir, dataDir string, confirm confirmFunc) osys.Config {
 	return osys.Config{Runner: sandboxRunner(cfgDir, dataDir, confirm), Starter: sandboxStarter(cfgDir, dataDir),
 		ProcDir: filepath.Join(dataDir, "proc"),
-		Python:  profilePython(surfaceProfile(cfgDir, dataDir)), PythonKey: pythonRunnerKey}
+		Python:  profilePython(surfaceProfile(cfgDir, dataDir)), PythonKey: pythonRunnerKey,
+		Shell: surfaceShell(cfgDir, dataDir)}
+}
+
+// surfaceShell is the shell the surface in ctx runs a command under: sh in the
+// container sandbox, whatever the host, else this machine's own. A container
+// profile that falls back to the host (a dry run with Docker down) runs an sh
+// command under PowerShell on Windows, where it fails to parse and runs
+// nothing.
+func surfaceShell(cfgDir, dataDir string) func(context.Context) string {
+	return func(ctx context.Context) string {
+		if resolveExecProfile(execSurfaceFrom(ctx), cfgDir, dataDir, "").Backend == "container" || runtime.GOOS != "windows" {
+			return "sh"
+		}
+		return "powershell"
+	}
 }
 
 // surfaceProfile resolves the exec profile of the surface in ctx.

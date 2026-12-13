@@ -264,7 +264,9 @@ type childOS struct {
 }
 
 // Tools leaves out os_python: a fleet machine is a light agent that runs
-// commands in its own shell, and Python is not something it may assume.
+// commands in its own shell, and Python is not something it may assume. Nor
+// is skill_script there (TEN-590): a child's dispatchers have no skills to
+// take scripts from, so they neither offer nor run it.
 func (o childOS) Tools() []model.ToolSpec {
 	return slices.DeleteFunc(osys.NewDispatcher(nil, osys.Policy{}).Tools(), func(t model.ToolSpec) bool { return t.Name == "os_python" })
 }

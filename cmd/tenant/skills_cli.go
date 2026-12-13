@@ -41,7 +41,7 @@ func cmdSkillsLibrary(ctx context.Context, sub string, args []string) error {
 		return fmt.Errorf("open skills db: %w", err)
 	}
 	defer st.Close()
-	sc := skillControl{st: st, agentID: c.agent}
+	sc := skillControl{st: st, agentID: c.agent, dataDir: c.dataDir}
 	out := os.Stdout
 	need := func(n int, usage string) error {
 		if len(pos) < n {

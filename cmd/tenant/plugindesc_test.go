@@ -90,6 +90,9 @@ func TestTheStubCatalogIsTheRegistry(t *testing.T) {
 			continue
 		}
 		want := d.ToolNames()
+		if d.ID == "os" { // skill_script is offered only where someone can be asked: this mux has no confirm (TEN-590)
+			want = slices.DeleteFunc(want, func(name string) bool { return name == "skill_script" })
+		}
 		slices.Sort(got)
 		slices.Sort(want)
 		if !slices.Equal(got, want) {
