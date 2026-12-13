@@ -195,6 +195,9 @@ func TestSkillScriptTool(t *testing.T) {
 		return answer
 	}}
 	d, rr := newDisp(t, pol, "hi\n")
+	// The sh form on every system: the shell is the surface's to say
+	// (Config.Shell), and on Windows the default would be PowerShell.
+	d.svc.shellFor = func(context.Context) string { return "sh" }
 	d.WithSkillScripts(src)
 	if !slices.ContainsFunc(d.Tools(), func(s model.ToolSpec) bool { return s.Name == "skill_script" }) {
 		t.Fatal("skill_script not offered")
