@@ -57,6 +57,9 @@ type goalControl struct {
 	// judges (judgedGen) and drops its verdict if another goal replaced it
 	// while the model answered, and Continue then starts no turn (C-5).
 	gen, judgedGen uint64
+	// deliver, when set, sends a finished goal to the configured channel
+	// (deliverRouter.toChannel); the terminal shows it itself.
+	deliver func(string)
 
 	// loopCeiling is the per-turn planner↔tool iteration budget applied WHILE
 	// this goal loop is active, decoupled from the global PlanLoopCeiling
@@ -65,8 +68,8 @@ type goalControl struct {
 	loopCeiling int
 }
 
-func newGoalControl(ag *agent.Agent, loopCeiling int) *goalControl {
-	return &goalControl{ag: ag, maxTurns: defaultGoalMaxTurns, loopCeiling: loopCeiling}
+func newGoalControl(ag *agent.Agent, loopCeiling int, deliver func(string)) *goalControl {
+	return &goalControl{ag: ag, maxTurns: defaultGoalMaxTurns, loopCeiling: loopCeiling, deliver: deliver}
 }
 
 // LoopCeiling reports the per-turn loop ceiling the TUI should apply to turns
@@ -180,7 +183,31 @@ func (gc *goalControl) clearLocked() string {
 // Always returns met=true with no error when no goal is active — so the TUI
 // can call Judge unconditionally after turnDoneMsg and only act when it
 // matters.
+// Judge is judge, and a goal that ends (met, or at its turn cap) is also
+// handed to deliver: its condition, the verdict and the last answer, for the
+// channel the operator set results to go to (TEN-527).
 func (gc *goalControl) Judge(ctx context.Context, lastResponse string) (met bool, reason string, atCap bool, err error) {
+	condition := gc.Show().Condition
+	met, reason, atCap, err = gc.judge(ctx, lastResponse)
+	if err == nil && condition != "" && (met || atCap) && gc.deliver != nil {
+		gc.deliver(goalOutcome(condition, met, reason, lastResponse))
+	}
+	return met, reason, atCap, err
+}
+
+// goalOutcome is a finished goal as one message.
+func goalOutcome(condition string, met bool, reason, last string) string {
+	head := "🎯 goal met: " + condition
+	if !met {
+		head = "🎯 goal hit its turn cap: " + condition + "\nLast judge: " + reason
+	}
+	if last = strings.TrimSpace(stripStatusToken(last)); last != "" {
+		head += "\n\n" + last
+	}
+	return head
+}
+
+func (gc *goalControl) judge(ctx context.Context, lastResponse string) (met bool, reason string, atCap bool, err error) {
 	gc.mu.Lock()
 	condition := gc.condition
 	turns := gc.turns
@@ -527,7 +554,7 @@ func cmdGoal(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	gc := newGoalControl(ag, goalLoopCeilingFromConfig(c.lc)) // honor goal.loop_ceiling (TEN-216)
+	gc := newGoalControl(ag, goalLoopCeilingFromConfig(c.lc), nil) // honor goal.loop_ceiling (TEN-216); the CLI prints the outcome itself
 	gc.maxTurns = *maxTurns
 
 	firstPrompt, status, err := gc.Set(ctx, condition)

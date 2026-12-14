@@ -221,7 +221,7 @@ func (s *Server) flashFor(ctx context.Context, action string, err error, fallbac
 type StatusView struct {
 	Busy      *BusyView
 	Approvals int          // len(Pending()), 0 when no approval control is wired
-	Notices   []NoticeView // main broker New → /safety; Access Discord/iMessage New → /access
+	Notices   []NoticeView // main broker New → /safety; Access Discord/Telegram/iMessage New → /access
 }
 
 // AlertCount is the number on the alerts bell: the approvals waiting plus
@@ -278,6 +278,7 @@ func (s *Server) statusView() StatusView {
 			inUse bool
 		}{
 			{"Discord", av.DiscordPerms, av.DiscordAvailable && av.RelayConfigured},
+			{"Telegram", av.Telegram.Perms, av.Telegram.Available && av.Telegram.Configured},
 			{"iMessage", av.IMessagePerms, av.IMessageAvailable && (av.ResponderOn || len(av.Handles) > 0)},
 		} {
 			if !ch.inUse {

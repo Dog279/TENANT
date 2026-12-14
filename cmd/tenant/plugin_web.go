@@ -36,7 +36,7 @@ func webPlugin() *pluginDescriptor {
 		Version:     1,
 		Tools:       func() []model.ToolSpec { return web.NewDispatcher(nil, web.Policy{}, "").Tools() },
 		Configure:   webSkillKind,
-		SetupOrder:  8,
+		SetupOrder:  9,
 		Actions: map[string]string{
 			"web_interact": catWeb,         // click / fill / select
 			"web_transact": catDestructive, // a purchase- or delete-shaped click

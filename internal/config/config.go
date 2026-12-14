@@ -63,6 +63,13 @@ type Launch struct {
 	TUI TUI `json:"tui,omitzero"`
 	// Relay configures the offsite Discord relay (TEN-114).
 	Relay Relay `json:"relay,omitempty"`
+	// Telegram configures the Telegram relay (TEN-526): a bot reached over
+	// the Bot API's long poll, driven by one operator.
+	Telegram Channel `json:"telegram,omitempty"`
+	// Deliver is where cron and /goal results go besides the activity feed
+	// (TEN-527): "feed" (the default: the feed only), "discord" or
+	// "telegram". Read live.
+	Deliver string `json:"deliver,omitempty"`
 	// IMessage holds the iMessage drive-allowlist (TEN-68 follow-up): the
 	// handles permitted to drive the agent over iMessage. Deny-by-default.
 	IMessage IMessage `json:"imessage,omitempty"`
@@ -536,12 +543,14 @@ type Peer struct {
 	Transport string `json:"transport,omitempty"` // "" | "overlay"
 }
 
-// Relay is the offsite Discord relay's persisted state (TEN-114): whether
-// it auto-starts and the single operator's Discord user id. Default OFF — the
-// relay is an explicit opt-in (exposes the agent over a third-party network).
-type Relay struct {
+// Channel is the persisted state every offsite chat channel shares (TEN-526):
+// whether it auto-starts, the one user who drives it, its exec mode, its
+// per-category permissions and its approval timeout. Default OFF: a channel
+// is an explicit opt-in (it exposes the agent over a third-party network).
+// Relay (Discord) embeds it, so its JSON is unchanged; Telegram is one.
+type Channel struct {
 	Enabled    bool   `json:"enabled,omitempty"`     // default false = opt-in
-	OperatorID string `json:"operator_id,omitempty"` // the single allowed Discord user id
+	OperatorID string `json:"operator_id,omitempty"` // the single allowed user id on the channel
 	// AllowExec is the relay's exec mode (TEN-123; enforced at the Discord
 	// broker again since TEN-338). False, the default: exec, write,
 	// destructive, sandbox and send are refused offsite whatever Permissions or
@@ -560,6 +569,12 @@ type Relay struct {
 	// ApprovalTimeout is how long an approval card waits for the operator before
 	// auto-denying (a Go duration, e.g. "10m"). Empty ⇒ 10m. /relay timeout.
 	ApprovalTimeout string `json:"approval_timeout,omitempty"`
+}
+
+// Relay is the offsite Discord relay's persisted state (TEN-114): the shared
+// channel state plus Discord's own card layout and fleet switch.
+type Relay struct {
+	Channel
 	// CardStyle selects the approval card layout: "v2" (a Components-v2
 	// container card — the default) or "legacy" (plain content + a button row).
 	// v2 falls back to legacy on its own if Discord rejects the post.

@@ -140,7 +140,7 @@ func TestServeOffsiteBrokersKeepTheirOwnMarker(t *testing.T) {
 	if err := creds.Save(cfg); err != nil {
 		t.Fatal(err)
 	}
-	relay := buildServeRelay(context.Background(), relayDeps)
+	relay, _ := buildServeRelay(context.Background(), relayDeps)
 	imsg := buildServeIMessage(context.Background(), serveIMessageDeps{
 		c: c, stores: &stores{}, log: testLog(), degraded: &degradedState{}, broker: newApprovalBroker(testLog()),
 		emit: func(agent.Event) {}, notify: notify,

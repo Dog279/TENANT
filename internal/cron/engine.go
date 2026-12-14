@@ -139,7 +139,7 @@ type Engine struct {
 	persist        func([]JobDef) error
 	historyPersist func(RunRecord) error
 	now            func() time.Time
-	notify         func(string) // optional feed sink for run results (non-blocking)
+	notify         func(string, RunRecord) // optional sink for run results (non-blocking)
 
 	defaultLoc *time.Location // default timezone for jobs without an explicit TZ
 	catchup    bool           // fire a missed safe job once on startup
@@ -251,8 +251,9 @@ func (e *Engine) Prime(o PrimeOptions) {
 	e.scheduleAllLocked(e.now())
 }
 
-// SetNotify installs an optional sink for one-line run-result notices.
-func (e *Engine) SetNotify(fn func(string)) {
+// SetNotify installs an optional sink for run results: the one-line notice
+// and the run's record, whose summary a sink may send on (TEN-527).
+func (e *Engine) SetNotify(fn func(line string, rec RunRecord)) {
 	e.mu.Lock()
 	e.notify = fn
 	e.mu.Unlock()
@@ -657,7 +658,7 @@ func (e *Engine) execute(ctx context.Context, job Job) RunRecord {
 		}
 	}
 	if notify != nil {
-		notify(formatRunLine(rec))
+		notify(formatRunLine(rec), rec)
 	}
 	return rec
 }

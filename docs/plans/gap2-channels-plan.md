@@ -4,8 +4,31 @@ Status: plan, written 2026-10-23 from the code as it was then (`main` f3664d3, a
 private history before the public repository); reviewed the same day by GLM (glm-5.3-flash, 17
 findings, 15 adopted, see the Review section). Brought into this repository on 2026-12-13 for the
 reach round (TEN-666), where PR 1 below is Batch B. The owner decided D1, D2, D5 and D7 on
-2026-12-13, as recommended; D3, D4 and D6 (Slack) are open. The code has moved since October: read
-each path named here again before building on it. Jira tasks filed. Nothing built yet.
+2026-12-13, as recommended; D3, D4 and D6 (Slack) are open. PR 1 (TEN-525, TEN-526, TEN-527) was
+built on 2026-12-13; where it departs from this plan it says so below, under "As built". PR 2
+(Slack) is not started.
+
+## As built (PR 1)
+
+- **The seam** is smaller than §1: the relay, approver and manager were parameterized rather than
+  re-typed. A `relayChannel` (`cmd/tenant/relaychannel.go`) carries the name, label, slash
+  command, message limit, plain-text cards, file cap, discovery mode, exec locks and events; its
+  zero value is Discord. `discordApprover` became `cardApprover` over `cardIO` (was `discordIO`),
+  `discordRelayManager` became `relayManager` over a two-method `relayDriver`. A channel's
+  messages, clicks and buttons travel in the Discord plugin's shapes, translated at Telegram's
+  edge.
+- **The Telegram cursor** is the relay's existing per-chat message-id cursor
+  (`<data>/telegram-cursor.json`), not a persisted `update_id` offset: Telegram itself holds an
+  update until a later poll confirms it, and the poll confirms a batch only after the relay took
+  it, so a crash replays and the cursor routes each message once.
+- **Chunking** is at 2,048 runes, not 4,096: Telegram counts UTF-16 units and the relay counts
+  runes, so half the cap cannot overrun it.
+- **`/start` (D7)** needs the relay running with no operator: a Telegram relay may be turned on
+  without one, drives nobody, and answers `/start` with the sender's id. Setting the operator
+  restarts a running relay (Discord's too), which closes the window at once.
+- **`telegram_send_message`** sends to the operator's chat only; it takes no chat id.
+- **`deliver`** is `cmd/tenant/deliver.go`; the cron engine's notifier now passes the run record,
+  so the channel gets the run line and the job's summary while the feed keeps the line only.
 
 ## The problem
 

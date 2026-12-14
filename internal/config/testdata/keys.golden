@@ -46,6 +46,7 @@ config.json: dashboard.lan.allow
 config.json: dashboard.lan.enabled
 config.json: dashboard.tls_cert
 config.json: dashboard.tls_key
+config.json: deliver
 config.json: desktop
 config.json: embed
 config.json: embed.auth
@@ -232,6 +233,13 @@ config.json: skills.*.settings
 config.json: sse_addr
 config.json: tailscale
 config.json: tailscale.serve
+config.json: telegram
+config.json: telegram.allow_exec
+config.json: telegram.approval_timeout
+config.json: telegram.enabled
+config.json: telegram.known_categories
+config.json: telegram.operator_id
+config.json: telegram.permissions
 config.json: tui
 config.json: tui.feed
 config.json: turn_scheduler

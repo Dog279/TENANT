@@ -34,7 +34,7 @@ func githubPlugin() *pluginDescriptor {
 		Version:     1,
 		Tools:       func() []model.ToolSpec { return githubp.NewDispatcher(nil, githubp.Policy{}).Tools() },
 		Configure:   githubSkillKind,
-		SetupOrder:  7,
+		SetupOrder:  8,
 		Actions: map[string]string{
 			"github_write":      catDestructive, // branch, issue, comment, PR writes
 			githubp.ActionMerge: catDestructive, // explicit-only (init below): a rule or a live yes

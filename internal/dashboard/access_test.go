@@ -60,6 +60,29 @@ func (f *fakeAccess) SetRelayPermission(c, m string) (bool, error) {
 	f.calls = append(f.calls, "dcperm="+c+":"+m)
 	return true, nil
 }
+func (f *fakeAccess) SetTelegramEnabled(on bool) error {
+	f.calls = append(f.calls, fmt.Sprintf("tg-enable=%t", on))
+	return nil
+}
+func (f *fakeAccess) SetTelegramOperator(id string) error {
+	f.calls = append(f.calls, "tg-operator="+id)
+	return nil
+}
+func (f *fakeAccess) SetTelegramExec(on bool) error {
+	f.calls = append(f.calls, fmt.Sprintf("tg-exec=%t", on))
+	return nil
+}
+func (f *fakeAccess) SetTelegramPermission(c, m string) (bool, error) {
+	f.calls = append(f.calls, "tgperm="+c+":"+m)
+	return true, nil
+}
+func (f *fakeAccess) SetDeliver(t string) error {
+	f.calls = append(f.calls, "deliver="+t)
+	if t == "discord" { // as the router refuses a stopped channel
+		return PlainError("Discord is stopped: start its relay below first.")
+	}
+	return nil
+}
 
 func accessServer(fa AccessControl) *Server {
 	s := New(Config{}, nil, nil, nil, nil, nil)
@@ -300,6 +323,8 @@ func TestAccess_NilGuardPostRedirects(t *testing.T) {
 		"/access/imessage/responder", "/access/imessage/permission",
 		"/access/discord/enable", "/access/discord/operator", "/access/discord/exec",
 		"/access/discord/permission",
+		"/access/telegram/enable", "/access/telegram/operator", "/access/telegram/exec",
+		"/access/telegram/permission", "/access/deliver",
 	} {
 		rec := accessPost(t, s, path, url.Values{"confirm": {"yes"}})
 		if rec.Code != http.StatusSeeOther {
@@ -383,6 +408,11 @@ func TestAccess_InlineAnswersEveryForm(t *testing.T) {
 		"/access/discord/operator":    {"operator": {"4242"}},
 		"/access/discord/exec":        {"on": {"true"}},
 		"/access/discord/permission":  {"category": {"exec"}, "mode": {"allow"}},
+		"/access/telegram/enable":     {"on": {"true"}},
+		"/access/telegram/operator":   {"operator": {"777"}},
+		"/access/telegram/exec":       {"on": {"true"}},
+		"/access/telegram/permission": {"category": {"exec"}, "mode": {"allow"}},
+		"/access/deliver":             {"deliver": {"telegram"}},
 	}
 	full := &permAccess{fakeAccess: fakeAccess{view: AccessView{IMessageAvailable: true, DiscordAvailable: true, RelayConfigured: true, DiscordPerms: harnessPerms(false)}}}
 	for path, f := range forms {
@@ -456,5 +486,106 @@ func TestAccess_InlinePermission(t *testing.T) {
 	rec = post(url.Values{"category": {"web"}, "mode": {"allow"}}, datastar)
 	if web := fa.View().DiscordPerms[3]; rec.Code != http.StatusPreconditionRequired || web.Mode != "deny" {
 		t.Errorf("Allow without its confirm step over Datastar: %d and %s is %s, want 428 and nothing changed", rec.Code, web.Category, web.Mode)
+	}
+}
+
+// The harness's Access page (render_all_test.go) also has a running
+// Telegram relay waiting out trouble, and the deliver select (TEN-526/527).
+func init() {
+	harnessFakes = append(harnessFakes, func(s *Server, _ fakeMode) {
+		if fa, ok := s.access.(*fakeAccess); ok {
+			fa.view.Telegram = RelayView{Available: true, Configured: true, Running: true, ExecOn: true,
+				OperatorSet: true, OperatorID: strings.Repeat("7", 60), Perms: harnessPerms(true),
+				Trouble: "token in use elsewhere: another client is polling this bot (a second Tenant, or a webhook); paused until it stops"}
+			fa.view.Deliver, fa.view.DeliverTargets = "telegram", []string{"feed", "discord", "telegram"}
+		}
+	})
+}
+
+// Telegram's section is Discord's, posting to its own routes, with its own
+// words: it runs with no user ID (and says how to learn yours), a user ID
+// set while it runs restarts it, and its trouble shows.
+func TestAccess_TelegramSection(t *testing.T) {
+	fa := &fakeAccess{view: AccessView{
+		DiscordAvailable: true, RelayConfigured: true,
+		Telegram: RelayView{Available: true, Configured: true, Running: true, Trouble: "token in use elsewhere",
+			Perms: []PermissionRow{{Category: "exec", Mode: "deny", Title: "Run commands", Can: "run commands and programs on this computer"}}},
+	}}
+	body := accessGet(t, accessServer(fa), "/access").Body.String()
+	_, tg, _ := strings.Cut(body, "<h2>Telegram</h2>")
+	for _, want := range []string{
+		`<div class="banner warn" role="status">token in use elsewhere</div>`,
+		`<strong>Telegram relay</strong> <span class="on-tag">running</span>`,
+		`action="/access/telegram/enable"`, `<input type="hidden" name="on" value="false">`,
+		inlineForm("/access/telegram/exec") + `<input type="hidden" name="on" value="true"><input type="hidden" name="confirm" value="yes">`,
+		`action="/access/telegram/operator"`, `placeholder="your numeric Telegram user ID"`, "The relay restarts to use it.",
+		"No Telegram user ID set: nobody can message your agent on Telegram. Open your bot's chat in Telegram and tap Start",
+		"Telegram conversations can run commands and programs on this computer without asking you.",
+		`action="/access/telegram/permission"`,
+	} {
+		if !strings.Contains(tg, want) {
+			t.Errorf("the Telegram section is missing %q:\n%s", want, tg)
+		}
+	}
+	if strings.Contains(tg, "/access/discord/") || strings.Contains(tg, "Discord posts and reactions") || strings.Contains(tg, "won't start until") {
+		t.Errorf("the Telegram section has Discord's forms or words:\n%s", tg)
+	}
+}
+
+// With no Telegram relay or deliver router wired, both say they aren't
+// available here, and the page offers none of their forms.
+func TestAccess_TelegramAndDeliverUnavailable(t *testing.T) {
+	body := accessGet(t, accessServer(&fakeAccess{}), "/access").Body.String()
+	for _, want := range []string{"Telegram isn&#39;t available on this Tenant.", "Choosing where results go isn&#39;t available on this Tenant."} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	if strings.Contains(body, "/access/telegram/") || strings.Contains(body, "/access/deliver") {
+		t.Error("an unavailable section offers its forms")
+	}
+	fa := &fakeAccess{view: AccessView{Telegram: RelayView{Available: true}}}
+	if body := accessGet(t, accessServer(fa), "/access").Body.String(); !strings.Contains(body, "Telegram isn't set up yet: add a bot token") {
+		t.Error("Telegram with no bot token should point to Integrations")
+	}
+}
+
+// The deliver select lists the targets by name with the current one chosen.
+func TestAccess_DeliverSelect(t *testing.T) {
+	fa := &fakeAccess{view: AccessView{Deliver: "telegram", DeliverTargets: []string{"feed", "discord", "telegram"}}}
+	body := accessGet(t, accessServer(fa), "/access").Body.String()
+	want := `<form method="POST" action="/access/deliver" class="inline" data-on:submit__prevent__throttle.1s="@post('/access/deliver', {contentType:'form', retryMaxCount:0})">` +
+		"\n" + `      <select name="deliver" class="cinput" aria-label="Where results go">` +
+		`<option value="feed">The activity feed only</option><option value="discord">Discord</option><option value="telegram" selected>Telegram</option></select>`
+	if !strings.Contains(body, want) {
+		t.Errorf("missing the deliver select %q:\n%s", want, body)
+	}
+}
+
+// Each Telegram form reaches its control method, and the deliver form
+// SetDeliver; a refused channel shows the control's reason.
+func TestAccess_TelegramAndDeliverForms(t *testing.T) {
+	fa := &fakeAccess{}
+	s := accessServer(fa)
+	yes := func(v url.Values) url.Values { v.Set("confirm", "yes"); return v }
+	accessPost(t, s, "/access/telegram/enable", yes(url.Values{"on": {"true"}}))
+	accessPost(t, s, "/access/telegram/enable", url.Values{"on": {"false"}})
+	accessPost(t, s, "/access/telegram/operator", yes(url.Values{"operator": {" 777 "}}))
+	accessPost(t, s, "/access/telegram/exec", yes(url.Values{"on": {"true"}}))
+	accessPost(t, s, "/access/telegram/permission", url.Values{"category": {"web"}, "mode": {"deny"}})
+	accessPost(t, s, "/access/telegram/permission", url.Values{"category": {"exec"}, "mode": {"always"}, "confirm": {"yes"}})
+	accessPost(t, s, "/access/telegram/operator", yes(url.Values{"operator": {"  "}}))
+	rec := accessPost(t, s, "/access/deliver", url.Values{"deliver": {" Telegram "}})
+	if loc := rec.Header().Get("Location"); !strings.Contains(loc, "msg=") || !strings.Contains(loc, "Telegram") {
+		t.Errorf("deliver to Telegram: want a flash naming it, got %q", loc)
+	}
+	rec = accessPost(t, s, "/access/deliver", url.Values{"deliver": {"discord"}})
+	if loc, _ := url.QueryUnescape(rec.Header().Get("Location")); !strings.Contains(loc, "err=Discord is stopped: start its relay below first.") {
+		t.Errorf("a refused target: want the control's reason, got %q", loc)
+	}
+	accessPost(t, s, "/access/deliver", url.Values{"deliver": {"  "}})
+	want := []string{"tg-enable=true", "tg-enable=false", "tg-operator=777", "tg-exec=true", "tgperm=web:deny", "deliver=telegram", "deliver=discord"}
+	if !slices.Equal(fa.calls, want) {
+		t.Errorf("calls %v, want %v", fa.calls, want)
 	}
 }

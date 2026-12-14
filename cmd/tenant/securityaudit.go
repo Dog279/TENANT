@@ -497,6 +497,8 @@ func surfaceLabel(surface string) string {
 	switch surface {
 	case permissionSurfaceDiscord:
 		return "Discord"
+	case permissionSurfaceTelegram:
+		return "Telegram"
 	case permissionSurfaceIMessage:
 		return "iMessage"
 	}
@@ -509,10 +511,11 @@ func offsiteRemedy(surface, category, source string) string {
 		return fmt.Sprintf("remove or narrow the tool rule %q (/permissions rm %s): tool rules apply on every surface", pattern, pattern)
 	}
 	switch surface {
-	case permissionSurfaceDiscord:
-		remedy := fmt.Sprintf("set it to ask or deny (/relay permissions set %s ask)", category)
+	case permissionSurfaceDiscord, permissionSurfaceTelegram:
+		cmd := map[string]string{permissionSurfaceDiscord: "/relay", permissionSurfaceTelegram: "/telegram"}[surface]
+		remedy := fmt.Sprintf("set it to ask or deny (%s permissions set %s ask)", cmd, category)
 		if containsString(relayExecCategories, category) {
-			remedy += ", or turn off exec mode (/relay exec off)"
+			remedy += fmt.Sprintf(", or turn off exec mode (%s exec off)", cmd)
 		}
 		return remedy
 	case permissionSurfaceIMessage:

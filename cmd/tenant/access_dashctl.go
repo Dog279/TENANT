@@ -1,8 +1,9 @@
 package main
 
-// access_dashctl.go adapts the live iMessage allowlist/responder manager and the
-// Discord relay manager to dashboard.AccessControl (TEN-208) — the web "Access"
-// page. It is THIN: it only translates types (tui.PermissionInfo →
+// access_dashctl.go adapts the live iMessage allowlist/responder manager, the
+// Discord and Telegram relay managers and the deliver router to
+// dashboard.AccessControl (TEN-208, TEN-526, TEN-527) — the web "Access" page.
+// It is THIN: it only translates types (tui.PermissionInfo →
 // dashboard.PermissionRow) and forwards to the existing managers' methods, which
 // already own all persistence + locking + fail-soft behavior. This is the only
 // place tui types touch the dashboard contract, so internal/dashboard never
@@ -10,6 +11,7 @@ package main
 
 import (
 	"runtime"
+	"strings"
 
 	"tenant/internal/dashboard"
 	"tenant/internal/tui"
@@ -21,8 +23,10 @@ import (
 // View() and the managers themselves return friendly errors for platform/config
 // -gated actions (responder off-macOS, relay without a token).
 type dashAccess struct {
-	im    *imessageAllowManager
-	relay *relayManager
+	im       *imessageAllowManager
+	relay    *relayManager  // Discord's
+	telegram *relayManager  // nil: the Telegram section shows as not available
+	deliver  *deliverRouter // nil: so does the deliver select
 }
 
 var _ dashboard.AccessControl = dashAccess{}
@@ -62,6 +66,17 @@ func (a dashAccess) View() dashboard.AccessView {
 		v.ExecOn = execOn
 		v.OperatorID = a.relay.OperatorID()
 		v.DiscordPerms = toPermRows(a.relay.Perms())
+	}
+	if a.telegram != nil {
+		running, opSet, execOn := a.telegram.Status()
+		v.Telegram = dashboard.RelayView{
+			Available: a.telegram.Perms() != nil, Configured: a.telegram.Configured(),
+			Running: running, OperatorSet: opSet, OperatorID: a.telegram.OperatorID(), ExecOn: execOn,
+			Perms: toPermRows(a.telegram.Perms()), Trouble: a.telegram.Trouble(),
+		}
+	}
+	if a.deliver != nil {
+		v.Deliver, v.DeliverTargets = a.deliver.Deliver(), a.deliver.DeliverTargets()
 	}
 	return v
 }
@@ -149,6 +164,57 @@ func (a dashAccess) SetRelayPermission(cat, mode string) (bool, error) {
 	return setPermissionFromDashboard(p, cat, mode)
 }
 
+func (a dashAccess) SetTelegramEnabled(on bool) error {
+	switch {
+	case a.telegram == nil:
+		return errTelegramUnavailable
+	case on:
+		return a.telegram.Enable()
+	}
+	return a.telegram.Disable()
+}
+
+// SetTelegramOperator restarts a running relay, bound to the new operator.
+func (a dashAccess) SetTelegramOperator(id string) error {
+	if a.telegram == nil {
+		return errTelegramUnavailable
+	}
+	return a.telegram.SetOperator(id)
+}
+
+func (a dashAccess) SetTelegramExec(on bool) error {
+	if a.telegram == nil {
+		return errTelegramUnavailable
+	}
+	return a.telegram.setExecFrom(on, "dashboard")
+}
+
+func (a dashAccess) SetTelegramPermission(cat, mode string) (bool, error) {
+	if a.telegram == nil || a.telegram.Perms() == nil {
+		return false, errTelegramUnavailable
+	}
+	return setPermissionFromDashboard(a.telegram.Perms(), cat, mode)
+}
+
+// SetDeliver says in the page's words why a channel can't take results
+// (the router's own reason names the terminal's commands), then lets the
+// router check again and save.
+func (a dashAccess) SetDeliver(target string) error {
+	if a.deliver == nil {
+		return errDeliverUnavailable
+	}
+	if m := a.deliver.channel(strings.ToLower(strings.TrimSpace(target))); m != nil {
+		label := m.kind().label
+		switch running, opSet, _ := m.Status(); {
+		case !running:
+			return dashboard.PlainError(label + " is stopped: start its relay below first.")
+		case !opSet:
+			return dashboard.PlainError(label + " has no user ID set: set yours below first.")
+		}
+	}
+	return a.deliver.SetDeliver(target)
+}
+
 // setPermissionFromDashboard sets a category's mode, naming the dashboard in
 // the change's Security record when p is a broker.
 func setPermissionFromDashboard(p tui.PermissionControl, cat, mode string) (bool, error) {
@@ -162,4 +228,6 @@ func setPermissionFromDashboard(p tui.PermissionControl, cat, mode string) (bool
 var (
 	errIMessageUnavailable = dashboard.PlainError("iMessage isn't available here: it needs Tenant running on a Mac.")
 	errDiscordUnavailable  = dashboard.PlainError("Discord isn't set up yet: add a bot token on the Integrations page first.")
+	errTelegramUnavailable = dashboard.PlainError("Telegram isn't available on this Tenant.")
+	errDeliverUnavailable  = dashboard.PlainError("Choosing where results go isn't available on this Tenant.")
 )

@@ -7,8 +7,8 @@
 you run yourself, built on the Model Context Protocol (MCP). A planner↔tool loop
 with parallel fan-out, a layered memory that learns from your conversations,
 first-party tools built in, approvals before anything dangerous, and every
-surface you need to drive it: a terminal UI, a web dashboard, Discord and
-iMessage. One statically linked, CGO-free binary; no Python, no service mesh,
+surface you need to drive it: a terminal UI, a web dashboard, Discord,
+Telegram and iMessage. One statically linked, CGO-free binary; no Python, no service mesh,
 no account.
 
 Bring your own LLM: a **local** model (Ollama, llama.cpp, vLLM, anything
@@ -38,7 +38,7 @@ organized by area with every command, setting and slash command:
 | [First launch](https://findtime.net/tenant/docs/first-launch/setup-wizard) | the setup wizard, doctor, the terminal UI, permissions and approvals, the execution sandbox, memory and soul, skills |
 | [Models & helpers](https://findtime.net/tenant/docs/models/providers) | providers, switching live, local models, fallbacks, prompt routing, the loop ceiling, helpers, teams and research |
 | [MCPs & tools](https://findtime.net/tenant/docs/mcp/overview) | remote and local MCP servers, trust and tool rules, built-in tools, integrations, Tenant as an MCP server |
-| [Dashboard](https://findtime.net/tenant/docs/dashboard/overview) | sign-in, every page, approvals, Discord and iMessage access, scheduled jobs, logs and alerts, the REST API |
+| [Dashboard](https://findtime.net/tenant/docs/dashboard/overview) | sign-in, every page, approvals, Discord, Telegram and iMessage access, scheduled jobs, logs and alerts, the REST API |
 | [Reference](https://findtime.net/tenant/docs/reference/config) | `config.json` and `settings.<agent>.json` key by key, the CLI, the slash commands, environment variables |
 
 In this repository: [docs/QUICKSTART.md](docs/QUICKSTART.md) (a first-time
@@ -113,7 +113,7 @@ printf 'remember I prefer Go\nwhat do I prefer?\n' | tenant chat
   chain `fallbacks` for rate limits and outages, and route each prompt between a
   small local model and a big one with a local classifier (`/route`).
 - **Images.** Paste a screenshot into the TUI (Ctrl+V), drag a file in, or
-  send a photo over Discord or iMessage, and a model that can see gets the
+  send a photo over Discord, Telegram or iMessage, and a model that can see gets the
   picture. Tenant tests which local models can see at launch.
 - **Layered memory.** Working set → episodic memory → distilled semantic facts →
   a skill library → an append-only archive, plus an editable, operator-only
@@ -124,7 +124,7 @@ printf 'remember I prefer Go\nwhat do I prefer?\n' | tenant chat
 - **Tools, read by default.** OS (shell, files, processes), web (browse,
   search, read, screenshot, click), SQL (SQLite), a plain-Markdown wiki, Google
   Workspace (Gmail, Calendar, Drive), X, iMessage (Messages on a Mac, or
-  BlueBubbles), Discord, GitHub (branches, PRs, issues, CI, a gated merge),
+  BlueBubbles), Discord, Telegram, GitHub (branches, PRs, issues, CI, a gated merge),
   Atlassian (Jira), SimpleFIN (bank balances), 1Password (vaults, items and
   one secret at a time, through the `op` CLI), cron, and on a Mac the screen
   itself (look, click and type in programs that have no other tool; every look
@@ -153,8 +153,9 @@ printf 'remember I prefer Go\nwhat do I prefer?\n' | tenant chat
   holds.
 - **Surfaces.** Full-screen TUI (streaming chat + live activity feed), a
   server-rendered web dashboard (no JS build step; publish it to your tailnet
-  with `/tailscale serve`), an **offsite Discord relay** (text your agent from
-  your phone and approve each privileged action with a tap; DM it files), an
+  with `/tailscale serve`), **offsite Discord and Telegram relays** (text your
+  agent from your phone and approve each privileged action with a tap; DM it
+  files; send scheduled jobs' and goals' results there with `/deliver`), an
   **iMessage responder** (an allowlist, passive or respond modes, approvals by
   text from the operator handle), a JSON API, and `tenant mcp-memory` to serve
   Tenant's memory to other MCP clients.

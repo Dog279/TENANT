@@ -11,7 +11,24 @@
 {{template "ui-off" "Access settings aren't available on this Tenant."}}
 {{else}}
 
-{{/* iMessage on the left, Discord on the right on a wide screen (TEN-547). */}}
+{{/* Where scheduled job and goal results go besides the feed (TEN-527). */}}
+{{if .View.DeliverTargets}}
+<div class="card">
+  <div class="row">
+    <div><strong>Where results go</strong>
+      <div class="dim">Scheduled jobs and goals always report to the activity feed. Pick a channel to send their results there too.</div></div>
+    <form method="POST" action="/access/deliver" class="inline" data-on:submit__prevent__throttle.1s="@post('/access/deliver', {contentType:'form', retryMaxCount:0})">
+      <select name="deliver" class="cinput" aria-label="Where results go">{{range .View.DeliverTargets}}<option value="{{.}}"{{if eq . $.View.Deliver}} selected{{end}}>{{$.View.TargetLabel .}}</option>{{end}}</select>
+      <button type="submit" class="btn sm">Save</button>
+    </form>
+  </div>
+</div>
+{{else}}
+{{template "ui-off" "Choosing where results go isn't available on this Tenant."}}
+{{end}}
+
+{{/* iMessage on the left, Discord and Telegram on the right on a wide
+     screen (TEN-547). */}}
 <div class="cols even">
 <div class="col">
 <h2>iMessage</h2>
@@ -91,64 +108,73 @@
 {{end}}
 </div>
 <div class="col">
-<h2>Discord</h2>
-{{if not .View.DiscordAvailable}}
-{{template "ui-off" "Discord isn't available on this Tenant."}}
-{{else if not .View.RelayConfigured}}
-<div class="empty">Discord isn't set up yet: add a bot token on the <a href="/integrations">Integrations</a> page first.</div>
-{{else}}
-<div class="card">
-  <div class="row">
-    <div><strong>Discord relay</strong> {{if .View.RelayRunning}}<span class="on-tag">running</span>{{else}}<span class="dim">stopped</span>{{end}}</div>
-    {{if .View.RelayRunning}}
-    <form method="POST" action="/access/discord/enable" class="inline" data-on:submit__prevent__throttle.1s="@post('/access/discord/enable', {contentType:'form', retryMaxCount:0})">
-      <input type="hidden" name="on" value="false">
-      <button type="submit" class="btn">Stop</button>
-    </form>
-    {{else}}
-    {{template "ui-confirm" (inline (confirmGo "/access/discord/enable" "Start" "Messages in your Discord conversations reach your agent, and it answers them as the settings below allow." "on" "true"))}}
-    {{end}}
-  </div>
-  <div class="row">
-    <div><strong>Let Discord messages make changes</strong> {{if .View.ExecOn}}<span class="on-tag">on</span>{{else}}<span class="dim">off</span>{{end}}</div>
-    {{if .View.ExecOn}}
-    <form method="POST" action="/access/discord/exec" class="inline" data-on:submit__prevent__throttle.1s="@post('/access/discord/exec', {contentType:'form', retryMaxCount:0})">
-      <input type="hidden" name="on" value="false">
-      <button type="submit" class="btn">Turn off</button>
-    </form>
-    {{else}}
-    {{template "ui-confirm" (inline (confirmGo "/access/discord/exec" "Turn on" "Discord messages can then ask your agent to run commands, change files, take irreversible actions and send messages, each as its safety setting below says." "on" "true"))}}
-    {{end}}
-  </div>
-  {{if not .View.ExecOn}}<div class="dim">While this is off, running commands, changing files, irreversible actions, leaving the sandbox and sending messages are refused over Discord, whatever the settings below say. Discord posts and reactions still follow Send messages.</div>{{end}}
-</div>
-
-<div class="card">
-  <div class="row">
-    <div><strong>Your Discord user ID</strong> <span class="dim">{{if .View.OperatorID}}{{.View.OperatorID}}{{else}}not set{{end}}</span></div>
-    <details class="confirm-step go"><summary class="btn sm"><span class="c-open">{{if .View.OperatorID}}Change{{else}}Set it{{end}}</span><span class="c-cancel">Cancel</span></summary><div class="confirm-box" role="group" aria-label="Your Discord user ID"><p>Only this Discord account will be able to approve your agent's risky actions from Discord.</p><form method="POST" action="/access/discord/operator" data-on:submit__prevent__throttle.1s="@post('/access/discord/operator', {contentType:'form', retryMaxCount:0})"><input type="text" name="operator" value="{{.View.OperatorID}}" placeholder="your numeric Discord user ID" class="cinput" required><input type="hidden" name="confirm" value="yes"> <button type="submit" class="btn sm">Yes, save it</button></form></div></details>
-  </div>
-  {{if not .View.OperatorSet}}<div class="dim risk">No Discord user ID set: the relay won't start until you set one.</div>{{end}}
-</div>
-
-<div class="card">
-  <div class="card-head">What Discord conversations may do</div>
-  <div class="dim">Ask first shows buttons on the Discord card for you to answer.</div>
-  {{range .View.DiscordPerms}}
-  <div class="perm">
-    <div><strong>{{or .Title .Category}}</strong>{{if .New}} <span class="tag-new">New</span>{{end}}
-      <div class="dim">{{if eq .Mode "allow"}}Can {{.Can}} without asking you.{{else if eq .Mode "deny"}}Can't {{.Can}}. It won't ask.{{else}}Asks you before it can {{.Can}}.{{end}}</div></div>
-    <div class="cronactions">
-      {{if or .New (ne .Mode "ask")}}<form method="POST" action="/access/discord/permission" class="inline" data-on:submit__prevent__throttle.1s="@post('/access/discord/permission', {contentType:'form', retryMaxCount:0})"><input type="hidden" name="category" value="{{.Category}}"><input type="hidden" name="mode" value="ask"><button type="submit" class="btn sm">{{if .New}}Keep asking{{else}}Ask first{{end}}</button></form>{{end}}
-      {{if ne .Mode "allow"}}{{template "ui-confirm" (inline (confirmGo "/access/discord/permission" "Allow" (printf "Discord conversations can %s without asking you." .Can) "category" .Category "mode" "allow"))}}{{end}}
-      {{if ne .Mode "deny"}}<form method="POST" action="/access/discord/permission" class="inline" data-on:submit__prevent__throttle.1s="@post('/access/discord/permission', {contentType:'form', retryMaxCount:0})"><input type="hidden" name="category" value="{{.Category}}"><input type="hidden" name="mode" value="deny"><button type="submit" class="btn sm">Block</button></form>{{end}}
-    </div>
-  </div>
-  {{end}}
-</div>
-{{end}}
+{{range .View.Relays}}{{template "access-relay" .}}{{end}}
 </div>
 </div>
 
 {{end}}
 </div>{{end}}
+
+
+{{/* access-relay is one relay's section, Discord's or Telegram's (a
+     relaySection): its forms post to /access/<Name>/... . Telegram's relay
+     may run with no user ID set: it then answers /start with the sender's. */}}
+{{define "access-relay"}}{{$p := printf "/access/%s/" .Name}}
+<h2>{{.Label}}</h2>
+{{if not .Available}}
+{{template "ui-off" (printf "%s isn't available on this Tenant." .Label)}}
+{{else if not .Configured}}
+<div class="empty">{{.Label}} isn't set up yet: add a bot token on the <a href="/integrations">Integrations</a> page first.</div>
+{{else}}
+<div class="card">
+  {{with .Trouble}}<div class="banner warn" role="status">{{.}}</div>{{end}}
+  <div class="row">
+    <div><strong>{{.Label}} relay</strong> {{if .Running}}<span class="on-tag">running</span>{{else}}<span class="dim">stopped</span>{{end}}</div>
+    {{if .Running}}
+    <form method="POST" action="{{$p}}enable" class="inline" data-on:submit__prevent__throttle.1s="@post('{{$p}}enable', {contentType:'form', retryMaxCount:0})">
+      <input type="hidden" name="on" value="false">
+      <button type="submit" class="btn">Stop</button>
+    </form>
+    {{else}}
+    {{template "ui-confirm" (inline (confirmGo (print $p "enable") "Start" (printf "Messages in your %s conversations reach your agent, and it answers them as the settings below allow." .Label) "on" "true"))}}
+    {{end}}
+  </div>
+  <div class="row">
+    <div><strong>Let {{.Label}} messages make changes</strong> {{if .ExecOn}}<span class="on-tag">on</span>{{else}}<span class="dim">off</span>{{end}}</div>
+    {{if .ExecOn}}
+    <form method="POST" action="{{$p}}exec" class="inline" data-on:submit__prevent__throttle.1s="@post('{{$p}}exec', {contentType:'form', retryMaxCount:0})">
+      <input type="hidden" name="on" value="false">
+      <button type="submit" class="btn">Turn off</button>
+    </form>
+    {{else}}
+    {{template "ui-confirm" (inline (confirmGo (print $p "exec") "Turn on" (printf "%s messages can then ask your agent to run commands, change files, take irreversible actions and send messages, each as its safety setting below says." .Label) "on" "true"))}}
+    {{end}}
+  </div>
+  {{if not .ExecOn}}<div class="dim">While this is off, running commands, changing files, irreversible actions, leaving the sandbox and sending messages are refused over {{.Label}}, whatever the settings below say.{{if eq .Name "discord"}} Discord posts and reactions still follow Send messages.{{end}}</div>{{end}}
+</div>
+
+<div class="card">
+  <div class="row">
+    <div><strong>Your {{.Label}} user ID</strong> <span class="dim">{{if .OperatorID}}{{.OperatorID}}{{else}}not set{{end}}</span></div>
+    <details class="confirm-step go"><summary class="btn sm"><span class="c-open">{{if .OperatorID}}Change{{else}}Set it{{end}}</span><span class="c-cancel">Cancel</span></summary><div class="confirm-box" role="group" aria-label="Your {{.Label}} user ID"><p>{{if eq .Name "telegram"}}Only this Telegram account will be able to message your agent and approve its risky actions from Telegram.{{if .Running}} The relay restarts to use it.{{end}}{{else}}Only this {{.Label}} account will be able to approve your agent's risky actions from {{.Label}}.{{end}}</p><form method="POST" action="{{$p}}operator" data-on:submit__prevent__throttle.1s="@post('{{$p}}operator', {contentType:'form', retryMaxCount:0})"><input type="text" name="operator" value="{{.OperatorID}}" placeholder="your numeric {{.Label}} user ID" class="cinput" required><input type="hidden" name="confirm" value="yes"> <button type="submit" class="btn sm">Yes, save it</button></form></div></details>
+  </div>
+  {{if not .OperatorSet}}<div class="dim risk">No {{.Label}} user ID set: {{if eq .Name "telegram"}}nobody can message your agent on Telegram. {{if .Running}}Open your bot's chat in Telegram and tap Start: it answers with your user ID.{{else}}Start the relay, then open your bot's chat in Telegram and tap Start: it answers with your user ID.{{end}}{{else}}the relay won't start until you set one.{{end}}</div>{{end}}
+</div>
+
+<div class="card">
+  <div class="card-head">What {{.Label}} conversations may do</div>
+  <div class="dim">{{if eq .Name "telegram"}}Ask first sends you a Telegram message with buttons to answer.{{else}}Ask first shows buttons on the {{.Label}} card for you to answer.{{end}}</div>
+  {{range .Perms}}
+  <div class="perm">
+    <div><strong>{{or .Title .Category}}</strong>{{if .New}} <span class="tag-new">New</span>{{end}}
+      <div class="dim">{{if eq .Mode "allow"}}Can {{.Can}} without asking you.{{else if eq .Mode "deny"}}Can't {{.Can}}. It won't ask.{{else}}Asks you before it can {{.Can}}.{{end}}</div></div>
+    <div class="cronactions">
+      {{if or .New (ne .Mode "ask")}}<form method="POST" action="{{$p}}permission" class="inline" data-on:submit__prevent__throttle.1s="@post('{{$p}}permission', {contentType:'form', retryMaxCount:0})"><input type="hidden" name="category" value="{{.Category}}"><input type="hidden" name="mode" value="ask"><button type="submit" class="btn sm">{{if .New}}Keep asking{{else}}Ask first{{end}}</button></form>{{end}}
+      {{if ne .Mode "allow"}}{{template "ui-confirm" (inline (confirmGo (print $p "permission") "Allow" (printf "%s conversations can %s without asking you." $.Label .Can) "category" .Category "mode" "allow"))}}{{end}}
+      {{if ne .Mode "deny"}}<form method="POST" action="{{$p}}permission" class="inline" data-on:submit__prevent__throttle.1s="@post('{{$p}}permission', {contentType:'form', retryMaxCount:0})"><input type="hidden" name="category" value="{{.Category}}"><input type="hidden" name="mode" value="deny"><button type="submit" class="btn sm">Block</button></form>{{end}}
+    </div>
+  </div>
+  {{end}}
+</div>
+{{end}}
+{{end}}

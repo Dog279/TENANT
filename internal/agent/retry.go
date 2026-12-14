@@ -168,20 +168,21 @@ func DefaultEligibleTransient(toolName, result string, isErr bool, err error) bo
 // Anything that performs a write, post, send, or other side effect MUST
 // be here, or a flaky network could double-fire it on retry.
 var mutatingTools = map[string]bool{
-	"sql_exec":             true,
-	"web_click":            true,
-	"web_fill":             true,
-	"web_select":           true,
-	"x_post":               true,
-	"imessage_send":        true,
-	"gsuite_send":          true,
-	"gsuite_send_email":    true, // alias safety; harmless if name doesn't exist
-	"memory_remember":      true, // any memory mutation
-	"discord_send_message": true, // posts publicly as the bot — never silently retry
-	"discord_react":        true, // adds a reaction — never silently retry
-	"op_create":            true, // a create that timed out may have landed: a retry is a second item
-	"op_edit":              true,
-	"op_delete":            true,
+	"sql_exec":              true,
+	"web_click":             true,
+	"web_fill":              true,
+	"web_select":            true,
+	"x_post":                true,
+	"imessage_send":         true,
+	"gsuite_send":           true,
+	"gsuite_send_email":     true, // alias safety; harmless if name doesn't exist
+	"memory_remember":       true, // any memory mutation
+	"discord_send_message":  true, // posts publicly as the bot — never silently retry
+	"telegram_send_message": true, // messages the operator as the bot — a retry would send it twice
+	"discord_react":         true, // adds a reaction — never silently retry
+	"op_create":             true, // a create that timed out may have landed: a retry is a second item
+	"op_edit":               true,
+	"op_delete":             true,
 }
 
 // transientResultSubstrings — lower-cased substrings that flag a result

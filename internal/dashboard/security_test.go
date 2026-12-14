@@ -240,6 +240,14 @@ var reviewedMutations = map[string]confirmGate{
 	"POST /access/discord/operator":    always,
 	"POST /access/discord/exec":        unless("on", "", "false", "off"),
 	"POST /access/discord/permission":  unless("mode", "ask", "deny"),
+	// Telegram (TEN-526): Discord's steps.
+	"POST /access/telegram/enable":     unless("on", "", "false", "off"),
+	"POST /access/telegram/operator":   always,
+	"POST /access/telegram/exec":       unless("on", "", "false", "off"),
+	"POST /access/telegram/permission": unless("mode", "ask", "deny"),
+	// Where results go (TEN-527): picked from a list and undone the same
+	// way, and only to a channel already running with your user ID.
+	"POST /access/deliver": noStep,
 	// Helpers (TEN-209): clearing instructions, removing and resetting lose them.
 	"POST /agents/add":    noStep,
 	"POST /agents/edit":   noStep,

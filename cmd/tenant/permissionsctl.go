@@ -13,6 +13,7 @@ import (
 const (
 	permissionSurfaceLocal    = "local"
 	permissionSurfaceDiscord  = "discord"
+	permissionSurfaceTelegram = "telegram"
 	permissionSurfaceIMessage = "imessage"
 )
 
@@ -108,7 +109,7 @@ func cmdPermissionsEffective(args []string) error {
 	fs := flag.NewFlagSet("permissions effective", flag.ContinueOnError)
 	c := bindCommon(fs)
 	pf := bindPluginFlags(fs)
-	surface := fs.String("surface", permissionSurfaceLocal, "authority surface: local|discord|imessage")
+	surface := fs.String("surface", permissionSurfaceLocal, "authority surface: local|discord|telegram|imessage")
 	asJSON := fs.Bool("json", false, "machine-readable output")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -146,7 +147,7 @@ func cmdPermissionsPreset(args []string) error {
 	}
 	fs := flag.NewFlagSet("permissions preset", flag.ContinueOnError)
 	c := bindCommon(fs)
-	surface := fs.String("surface", permissionSurfaceLocal, "authority surface: local|discord|imessage")
+	surface := fs.String("surface", permissionSurfaceLocal, "authority surface: local|discord|telegram|imessage")
 	asJSON := fs.Bool("json", false, "machine-readable output")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
@@ -198,8 +199,11 @@ func composeEffectivePermissions(c *commonFlags, pf *pluginFlags, surface string
 
 	var locked func(action, cat string) bool
 	lockSource := ""
-	if normalized == permissionSurfaceDiscord && !lc.Relay.AllowExec {
+	switch {
+	case normalized == permissionSurfaceDiscord && !lc.Relay.AllowExec:
 		locked, lockSource = relayExecLocks, "relay.allow_exec=false"
+	case normalized == permissionSurfaceTelegram && !lc.Telegram.AllowExec:
+		locked, lockSource = telegramExecLocks, "telegram.allow_exec=false"
 	}
 	categories := foldAuthority(surfaceModes(normalized, pf, stg, lc), rules, locked, lockSource)
 
@@ -243,6 +247,9 @@ func surfaceModes(surface string, pf *pluginFlags, stg *settings, lc *launchConf
 	case permissionSurfaceDiscord:
 		b, base = newDiscordApprovalBroker(nil), "discord default"
 		saved, known, savedSource = lc.Relay.Permissions, lc.Relay.KnownCategories, "relay.permissions"
+	case permissionSurfaceTelegram:
+		b, base = newDiscordApprovalBroker(nil), "telegram default"
+		saved, known, savedSource = lc.Telegram.Permissions, lc.Telegram.KnownCategories, "telegram.permissions"
 	case permissionSurfaceIMessage:
 		b, base = newOffsiteApprovalBroker(nil, newApprovalBroker(nil)), "imessage deny-by-default"
 		saved, known, savedSource = lc.IMessage.Permissions, lc.IMessage.KnownCategories, "imessage.permissions"
@@ -361,6 +368,15 @@ func authoritySurfaces(lc *launchConfig, goos string) []authoritySurface {
 	}
 	out = append(out, relay)
 
+	tg := authoritySurface{Surface: permissionSurfaceTelegram, Reason: "telegram.enabled=false"}
+	switch {
+	case lc.Telegram.Enabled && lc.Telegram.OperatorID == "":
+		tg.Reason = "telegram.enabled=true, but no operator: it answers /start and drives nobody"
+	case lc.Telegram.Enabled:
+		tg.Active, tg.Reason = true, "telegram.enabled=true"
+	}
+	out = append(out, tg)
+
 	imsg := authoritySurface{Surface: permissionSurfaceIMessage}
 	switch {
 	case !lc.IMessage.Enabled:
@@ -384,10 +400,12 @@ func normalizePermissionSurface(surface string) (string, error) {
 		return permissionSurfaceLocal, nil
 	case "discord", "relay":
 		return permissionSurfaceDiscord, nil
+	case "telegram":
+		return permissionSurfaceTelegram, nil
 	case "imessage", "message":
 		return permissionSurfaceIMessage, nil
 	default:
-		return "", fmt.Errorf("unknown permission surface %q (want local, discord, or imessage)", surface)
+		return "", fmt.Errorf("unknown permission surface %q (want local, discord, telegram, or imessage)", surface)
 	}
 }
 
@@ -406,6 +424,9 @@ func applyPermissionPreset(c *commonFlags, surface, name string, modes map[strin
 	case permissionSurfaceDiscord:
 		c.lc.Relay.Permissions, c.lc.Relay.KnownCategories = copyModes, known
 		c.lc.Relay.AllowExec = name != "safe"
+	case permissionSurfaceTelegram:
+		c.lc.Telegram.Permissions, c.lc.Telegram.KnownCategories = copyModes, known
+		c.lc.Telegram.AllowExec = name != "safe"
 	case permissionSurfaceIMessage:
 		c.lc.IMessage.Permissions, c.lc.IMessage.KnownCategories = copyModes, known
 	}

@@ -220,7 +220,7 @@ func plugins() *pluginreg.Registry[*pluginDescriptor] {
 	pluginsOnce.Do(func() {
 		pluginsReg = pluginreg.MustNew(pluginreg.Rules{Categories: catOrder, Reserved: hostToolLabels},
 			sqlPlugin(), wikiPlugin(), webPlugin(), gsuitePlugin(), atlassianPlugin(), githubPlugin(),
-			xPlugin(), imessagePlugin(), discordPlugin(), osPlugin(), simplefinPlugin(),
+			xPlugin(), imessagePlugin(), discordPlugin(), telegramPlugin(), osPlugin(), simplefinPlugin(),
 			onepasswordPlugin(), desktopPlugin(),
 		)
 	})

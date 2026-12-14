@@ -7683,6 +7683,237 @@ Writes the `system` log.
 
 **What to do.** Save the key with /configure <plugin> or the dashboard's keys page, remove the variable, and start Tenant again.
 
+## telegram
+
+Writes the `telegram` log.
+
+| ID | Level | Task | Message |
+|---|---|---|---|
+| [1](#telegram-1) | info | Connection | `Telegram long-poll connection` |
+| [1001](#telegram-1001) | info | Message | `Message {message} from {author} in chat {channel}` |
+| [1002](#telegram-1002) | info | Relay turn | `Relay turn in chat {channel} (approvals: {approvals})` |
+| [1003](#telegram-1003) | info | Delivery | `Message to chat {channel}` |
+| [1004](#telegram-1004) | info | Message | `Ignored a message from {author}, who is not the operator` |
+| [1201](#telegram-1201) | info | Approval card | `Approval card {message} posted in chat {channel} ({layout})` |
+| [2001](#telegram-2001) | warning | Connection | `Polling Telegram failed; retrying: {err}` |
+| [2002](#telegram-2002) | warning | Connection | `Another client is polling this bot token; the relay is paused` |
+| [2101](#telegram-2101) | warning | Message | `Messages from {author} are coming too fast; told them to slow down` |
+| [2102](#telegram-2102) | warning | Delivery | `Telegram rate-limited {method}; retry after {retry_after}` |
+| [2103](#telegram-2103) | warning | Message | `An attachment could not be downloaded: {err}` |
+| [2201](#telegram-2201) | warning | Approval card | `Approval card fell back to {fallback} in chat {channel}: {err}` |
+| [2202](#telegram-2202) | warning | Approval card | `Approval for {action} denied: no operator chat to post the card in` |
+| [2203](#telegram-2203) | warning | Approval card | `Approval card {message} could not be updated to {verdict}: {err}` |
+| [2204](#telegram-2204) | warning | Approval card | `A button click ({click}) could not be acknowledged: {err}` |
+
+### telegram 1
+
+`Telegram long-poll connection`
+
+- **Level:** info · **Channel:** operational · **Task:** Connection · **Log:** telegram
+- **Find it:** `provider:telegram id:1`
+
+**What it means.** The relay's long poll of the Telegram Bot API (getUpdates), from the relay starting to it stopping. Failed polls in between are retried inside it; it fails only when Telegram refuses the bot token for good.
+
+**Why it happens.** Start: the relay was turned on. Stop: it was turned off, its token was swapped, or Tenant stopped. Fail: Telegram answered 401, the bot token is wrong or was revoked.
+
+**What to do.** On a fail, get the token from @BotFather (/token, or /revoke for a new one), configure it again, then turn the relay on again (/relay on).
+
+### telegram 1001
+
+`Message {message} from {author} in chat {channel}`
+
+- **Level:** info · **Channel:** operational · **Task:** Message · **Log:** telegram
+- **Fields:** `message`, `channel`, `guild`, `author`, `bytes`, `attachments`, `text` (sensitive, masked: `text`)
+- **Find it:** `provider:telegram id:1001`
+
+**What it means.** The relay accepted a message from the operator in a private chat with the bot. Guild is always empty on Telegram.
+
+**Why it happens.** The operator wrote to the bot.
+
+**What to do.** None. Messages from anyone else are ignored (see the stranger event).
+
+### telegram 1002
+
+`Relay turn in chat {channel} (approvals: {approvals})`
+
+- **Level:** info · **Channel:** operational · **Task:** Relay turn · **Log:** telegram
+- **Fields:** `channel`, `approvals`
+- **Find it:** `provider:telegram id:1002`
+
+**What it means.** A turn of the Telegram agent, from the message that started it until its answer is ready. Approvals says where its gated actions ask: the broker (relay.permissions), the approver (buttons) or none.
+
+**Why it happens.** The operator asked the bot something. A fail is a turn that ended with an error, which the relay also replies in Telegram; a stopped turn is not a fail.
+
+**What to do.** On a fail, read the error and the turns log for the same trace.
+
+### telegram 1003
+
+`Message to chat {channel}`
+
+- **Level:** info · **Channel:** operational · **Task:** Delivery · **Log:** telegram
+- **Fields:** `channel`, `bytes`
+- **Find it:** `provider:telegram id:1003`
+
+**What it means.** The bot sending one message to a chat: a relay answer, a notice or an approval card.
+
+**Why it happens.** A fail is a message Telegram did not accept: the operator blocked the bot or never started a chat with it (403), the message is empty or too long, Telegram rate-limited it, or the network failed.
+
+**What to do.** On a fail, check the error: open the chat with the bot and press Start, or check the host's network. The message was not sent and is not retried.
+
+### telegram 1004
+
+`Ignored a message from {author}, who is not the operator`
+
+- **Level:** info · **Channel:** operational · **Task:** Message · **Log:** telegram
+- **Fields:** `author`
+- **Find it:** `provider:telegram id:1004`
+
+**What it means.** Someone other than the operator wrote to the bot, and the relay ignored it. It is logged once per sender per hour.
+
+**Why it happens.** The bot's username is public: anyone can find it and write to it.
+
+**What to do.** None, unless it is you writing from another account: set telegram.operator_id to that account's numeric id.
+
+### telegram 1201
+
+`Approval card {message} posted in chat {channel} ({layout})`
+
+- **Level:** info · **Channel:** operational · **Task:** Approval card · **Log:** telegram
+- **Fields:** `message`, `channel`, `layout`, `action`
+- **Find it:** `provider:telegram id:1201`
+
+**What it means.** An approval card for a gated action reached Telegram, with Approve and Deny buttons.
+
+**Why it happens.** A Telegram-driven turn reached an action whose category asks for approval.
+
+**What to do.** Approve or deny it on the card.
+
+### telegram 2001
+
+`Polling Telegram failed; retrying: {err}`
+
+- **Level:** warning · **Channel:** operational · **Task:** Connection · **Log:** telegram
+- **Fields:** `err`
+- **Find it:** `provider:telegram id:2001`
+
+**What it means.** One getUpdates long poll failed, and the relay polls again with backoff. Messages wait at Telegram meanwhile and are not lost.
+
+**Why it happens.** The host is offline, DNS or a proxy fails, Telegram is down, or it rate-limited the poll.
+
+**What to do.** None when it is rare. If it repeats, check the host's network and that api.telegram.org is reachable from it.
+
+### telegram 2002
+
+`Another client is polling this bot token; the relay is paused`
+
+- **Level:** warning · **Channel:** operational · **Task:** Connection · **Log:** telegram
+- **Fields:** `err`
+- **Find it:** `provider:telegram id:2002`
+
+**What it means.** Telegram answered 409 Conflict: the bot token is in use elsewhere, so the relay stopped polling rather than fight for the updates.
+
+**Why it happens.** A second Tenant, a development checkout or another program polls the same bot token, or a webhook is set for the bot (getUpdates and a webhook exclude each other).
+
+**What to do.** Stop the other program, or give it a bot of its own. If a webhook is set, remove it (the Bot API's deleteWebhook). Then turn the relay on again (/relay on).
+
+### telegram 2101
+
+`Messages from {author} are coming too fast; told them to slow down`
+
+- **Level:** warning · **Channel:** operational · **Task:** Message · **Log:** telegram
+- **Fields:** `author`, `channel`
+- **Find it:** `provider:telegram id:2101`
+
+**What it means.** The relay dropped a message because its sender is over the relay's rate limit (about 6 messages in 30 seconds).
+
+**Why it happens.** The operator is sending messages faster than the limit: a burst, or a paste Telegram split into many messages.
+
+**What to do.** Wait and send again.
+
+### telegram 2102
+
+`Telegram rate-limited {method}; retry after {retry_after}`
+
+- **Level:** warning · **Channel:** operational · **Task:** Delivery · **Log:** telegram
+- **Fields:** `method`, `retry_after`
+- **Find it:** `provider:telegram id:2102`
+
+**What it means.** Telegram refused a request with 429 Too Many Requests. A wait of 30 seconds or less is waited out and the request sent once more; a longer one fails the request.
+
+**Why it happens.** The bot sent too many requests in a short time: a long answer in many chunks, a burst of approval cards, or another program using the same bot token.
+
+**What to do.** None when it is rare. If it repeats, make sure no other program uses this bot's token.
+
+### telegram 2103
+
+`An attachment could not be downloaded: {err}`
+
+- **Level:** warning · **Channel:** operational · **Task:** Message · **Log:** telegram
+- **Fields:** `file`, `err` (sensitive, masked: `file`)
+- **Find it:** `provider:telegram id:2103`
+
+**What it means.** A file the operator sent could not be saved to the relay inbox; the turn goes ahead without it and the operator is told.
+
+**Why it happens.** Telegram's getFile or the download failed, the file is over the Bot API's 20 MB download limit, or the inbox folder could not be written.
+
+**What to do.** Send the file again, smaller than 20 MB. If it repeats, check free disk space and the permissions of <data>/relay-inbox.
+
+### telegram 2201
+
+`Approval card fell back to {fallback} in chat {channel}: {err}`
+
+- **Level:** warning · **Channel:** operational · **Task:** Approval card · **Log:** telegram
+- **Fields:** `fallback`, `channel`, `err`
+- **Find it:** `provider:telegram id:2201`
+
+**What it means.** Telegram rejected an approval card, so the relay posted it in a simpler form: a text prompt the operator answers with APPROVE-<nonce> or deny.
+
+**Why it happens.** Telegram did not accept the card's buttons, or could not be reached.
+
+**What to do.** None when it is rare; the prompt still reached the operator. If the text prompt fails too, the action is denied when the card times out.
+
+### telegram 2202
+
+`Approval for {action} denied: no operator chat to post the card in`
+
+- **Level:** warning · **Channel:** operational · **Task:** Approval card · **Log:** telegram
+- **Fields:** `action`
+- **Find it:** `provider:telegram id:2202`
+
+**What it means.** A gated action was denied without asking, because the relay had no chat to ask the operator in.
+
+**Why it happens.** The action came from a Telegram-driven turn after the relay stopped, or the relay is not fully configured.
+
+**What to do.** Turn the relay on (/relay on) with telegram.operator_id set, and ask again from Telegram.
+
+### telegram 2203
+
+`Approval card {message} could not be updated to {verdict}: {err}`
+
+- **Level:** warning · **Channel:** operational · **Task:** Approval card · **Log:** telegram
+- **Fields:** `message`, `verdict`, `err`
+- **Find it:** `provider:telegram id:2203`
+
+**What it means.** An approval card was resolved, but its message in Telegram still shows live buttons. The verdict applies anyway; a later click only gets a generic reply.
+
+**Why it happens.** Telegram refused the edit: the message was deleted, is older than 48 hours, or the network failed.
+
+**What to do.** None: the decision stands. Delete the stale card if it confuses.
+
+### telegram 2204
+
+`A button click ({click}) could not be acknowledged: {err}`
+
+- **Level:** warning · **Channel:** operational · **Task:** Approval card · **Log:** telegram
+- **Fields:** `click`, `err`
+- **Find it:** `provider:telegram id:2204`
+
+**What it means.** Telegram was not told that a button click was handled, so the button keeps its loading spinner for a while. For a verdict click, the verdict still applies.
+
+**Why it happens.** answerCallbackQuery failed: the click was older than Telegram allows, the host is busy or the network failed.
+
+**What to do.** None when it is rare. Check the card or the relay's reply to see what was decided.
+
 ## toolmux
 
 Writes the `toolmux` log.

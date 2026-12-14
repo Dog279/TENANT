@@ -12,10 +12,10 @@ func TestComposeEffectivePermissions(t *testing.T) {
 	c := &commonFlags{
 		agent: "alpha", cfgDir: cfgDir,
 		lc: &launchConfig{
-			Relay: relayConfig{
+			Relay: relayConfig{Channel: channelConfig{
 				AllowExec:   false,
 				Permissions: map[string]string{catExec: "allow", catSend: "allow"},
-			},
+			}},
 			IMessage: imessageConfig{Permissions: map[string]string{catSend: "ask"}},
 		},
 	}

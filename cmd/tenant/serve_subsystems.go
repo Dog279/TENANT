@@ -53,7 +53,8 @@ type serveRelayDeps struct {
 	routeHook   agent.RouteHook
 	routeActive agent.RouteActive
 	routeSticky agent.RouteSticky
-	stopping    func() bool // true while serve is stopping (TEN-499)
+	stopping    func() bool    // true while serve is stopping (TEN-499)
+	deliver     *deliverRouter // both relays become its targets (TEN-527); nil in tests
 }
 
 // buildServeRelay constructs the Discord relay manager (always non-nil so the
@@ -61,16 +62,10 @@ type serveRelayDeps struct {
 // config has it on. Off by default; OPT-IN — it exposes the agent over a
 // third-party network. The relay drives a DEDICATED agent, not the shared
 // brain, so it never contends on the hub's turn gate.
-func buildServeRelay(ctx context.Context, d serveRelayDeps) *relayManager {
+func buildServeRelay(ctx context.Context, d serveRelayDeps) (discordMgr, telegramMgr *relayManager) {
 	c := d.c
 	ret := skillRetriever{st: d.skills, agentID: c.agent}
-	ingest := func(t string) {
-		preview := strings.TrimSpace(t)
-		if r := []rune(preview); len(r) > 100 {
-			preview = string(r[:100]) + "…"
-		}
-		d.emit(agent.Event{Kind: agent.EventIngest, Text: "Discord: " + preview})
-	}
+	ingest := feedIngest(d.emit, "Discord")
 
 	discordBroker := newDiscordApprovalBroker(d.log.With("source", "approvals"))
 	discordBroker.SetEvents(d.emit) // visibility bridge: surface Discord-routed approvals on the feed (TEN-203)
@@ -154,7 +149,31 @@ func buildServeRelay(ctx context.Context, d serveRelayDeps) *relayManager {
 			}
 		}
 	}
-	return relayMgr
+	tgMgr := serveTelegram(ctx, d, deps)
+	d.deliver.addRelays(relayMgr, tgMgr)
+	return relayMgr, tgMgr
+}
+
+// serveTelegram builds serve's Telegram relay from the Discord agent's
+// ingredients, with its own log source and no Discord broker.
+func serveTelegram(ctx context.Context, d serveRelayDeps, deps discordAgentDeps) *relayManager {
+	return buildTelegramRelay(ctx, telegramRelayDeps{
+		c: d.c, agent: deps.forChannel(d.log.With("source", "telegram")), emit: d.emit, notify: d.notify, ingest: feedIngest(d.emit, "Telegram"),
+		degraded: d.degraded.Degraded, stopping: d.stopping,
+		inboxKeep: func() time.Duration { return relayInboxKeep(d.c.cfgDir) },
+	})
+}
+
+// feedIngest surfaces an inbound offsite message on the activity feed,
+// prefixed with its channel and clipped to 100 characters (TEN-232).
+func feedIngest(emit func(agent.Event), label string) func(string) {
+	return func(t string) {
+		preview := strings.TrimSpace(t)
+		if r := []rune(preview); len(r) > 100 {
+			preview = string(r[:100]) + "…"
+		}
+		emit(agent.Event{Kind: agent.EventIngest, Text: label + ": " + preview})
+	}
 }
 
 // serveIMessageDeps bundles what the native iMessage responder needs. Mirrors

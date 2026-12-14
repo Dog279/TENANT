@@ -60,10 +60,10 @@ func TestSecurityAuditFailsOnLaunchFlagHostExec(t *testing.T) {
 // local surface only and exit zero.
 func TestSecurityAuditEvaluatesDiscordSurface(t *testing.T) {
 	cfgDir, dataDir := t.TempDir(), t.TempDir()
-	lc := &launchConfig{Relay: relayConfig{
+	lc := &launchConfig{Relay: relayConfig{Channel: channelConfig{
 		Enabled: true, OperatorID: "op", AllowExec: true,
 		Permissions: map[string]string{catExec: "allow", catSend: "allow"},
-	}}
+	}}}
 	saveConfig := func() {
 		t.Helper()
 		if err := lc.Save(cfgDir); err != nil {
@@ -174,7 +174,7 @@ func TestAuthoritySurfaces(t *testing.T) {
 	if s := get(nil, "linux", permissionSurfaceDiscord); s.Active || s.Reason != "relay.enabled=false" {
 		t.Errorf("discord with no config = %+v", s)
 	}
-	if s := get(&launchConfig{Relay: relayConfig{Enabled: true}}, "linux", permissionSurfaceDiscord); !s.Active {
+	if s := get(&launchConfig{Relay: relayConfig{Channel: channelConfig{Enabled: true}}}, "linux", permissionSurfaceDiscord); !s.Active {
 		t.Errorf("an enabled relay is active: %+v", s)
 	}
 	on := &launchConfig{IMessage: imessageConfig{Enabled: true}}
@@ -257,7 +257,7 @@ func TestComposeMatchesConfirm(t *testing.T) {
 	pf := testPluginFlags(func(pf *pluginFlags) { osFlagsOf(pf).allowExec = true; gsuiteFlagsOf(pf).allowSend = true })
 	saved := map[string]string{catWrite: "deny", catWeb: "allow", catSandbox: "allow"}
 	lc := &launchConfig{
-		Relay:    relayConfig{Permissions: map[string]string{catExec: "allow", catSend: "allow", catDestructive: "deny"}},
+		Relay:    relayConfig{Channel: channelConfig{Permissions: map[string]string{catExec: "allow", catSend: "allow", catDestructive: "deny"}}},
 		IMessage: imessageConfig{Permissions: map[string]string{catSend: "ask", catEgress: "allow"}},
 	}
 	probes := map[string][]string{}
@@ -368,8 +368,8 @@ func TestDiscordExecLockOutranksRulesAndModes(t *testing.T) {
 // that back over the operator's choice.
 func TestServeRelayWiresExecLock(t *testing.T) {
 	for _, allowExec := range []bool{false, true} {
-		c := &commonFlags{agent: "main", cfgDir: t.TempDir(), lc: &launchConfig{Relay: relayConfig{AllowExec: allowExec}}}
-		m := buildServeRelay(context.Background(), serveRelayDeps{
+		c := &commonFlags{agent: "main", cfgDir: t.TempDir(), lc: &launchConfig{Relay: relayConfig{Channel: channelConfig{AllowExec: allowExec}}}}
+		m, _ := buildServeRelay(context.Background(), serveRelayDeps{
 			c: c, stores: &stores{}, log: testLog(), degraded: &degradedState{},
 			emit: func(agent.Event) {}, notify: func(string) {},
 		})

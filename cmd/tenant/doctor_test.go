@@ -36,7 +36,7 @@ func TestDoctor_CheckExecSandbox(t *testing.T) {
 	withBuiltinExec(t, "host", "no restricted backend on linux: restricted is macOS-only")
 	r := checkExecSandbox(context.Background(), e)
 	if r.Status != statusWarn || !strings.Contains(r.Detail, "cron-exec, cron-shell: host, unconfined (restricted can't run here: no restricted backend") ||
-		!strings.Contains(r.Detail, "local, discord, imessage: host, unconfined\n") { // TEN-489: host by choice, no reason
+		!strings.Contains(r.Detail, "local, discord, telegram, imessage: host, unconfined\n") { // TEN-489: host by choice, no reason
 		t.Fatalf("fallback: %s %q", r.Status.tag(), r.Detail)
 	}
 

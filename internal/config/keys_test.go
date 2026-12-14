@@ -44,6 +44,10 @@ func jsonKeys(t reflect.Type, prefix string, out map[string]bool, seen map[refle
 		if name == "-" {
 			continue
 		}
+		if name == "" && f.Anonymous && f.Type.Kind() == reflect.Struct {
+			jsonKeys(f.Type, prefix, out, seen) // encoding/json flattens an untagged embedded struct
+			continue
+		}
 		if name == "" {
 			name = f.Name
 		}

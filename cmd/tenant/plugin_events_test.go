@@ -13,7 +13,7 @@ import (
 // operator's enable and disable.
 func TestPluginsLogThroughTheirOwnCatalog(t *testing.T) {
 	for _, d := range plugins().All() {
-		if channel := d.ID == "discord" || d.ID == "imessage"; (d.Events == nil) != channel {
+		if channel := d.ID == "discord" || d.ID == "imessage" || d.ID == "telegram"; (d.Events == nil) != channel {
 			t.Errorf("plugin %q: Events = %v; every plugin but the channels declares its catalog", d.ID, d.Events)
 		}
 	}

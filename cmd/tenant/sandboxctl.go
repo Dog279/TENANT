@@ -53,7 +53,7 @@ import (
 // sandboxSurfaces are the spawn surfaces an exec profile is resolved for.
 var sandboxSurfaces = execSurfaces
 
-const sandboxRunUsage = "usage: tenant sandbox run --surface <local|discord|imessage|cron-exec|cron-shell> " +
+const sandboxRunUsage = "usage: tenant sandbox run --surface <local|discord|telegram|imessage|cron-exec|cron-shell> " +
 	"[--backend host|restricted|container] [--timeout 60s] [--workdir DIR] -- <command...>"
 
 const sandboxUsage = `usage: tenant sandbox <probe|selftest|run|stop-all>

@@ -70,6 +70,13 @@ type discordAgentDeps struct {
 	stopping func() bool
 }
 
+// forChannel is d for another channel's agent: its own log, and no Discord
+// broker (that channel's broker reaches its tools through the turn's stamp).
+func (d discordAgentDeps) forChannel(log *slog.Logger) discordAgentDeps {
+	d.log, d.gateConfirm = log, nil
+	return d
+}
+
 const discordSysSuffix = " You are reachable over Discord while the operator is away from the machine. " +
 	"You have the same tools as the local TUI. While the operator has Discord exec mode off, running " +
 	"commands, writing files, irreversible actions and sends other than Discord posts are refused; they " +
@@ -100,8 +107,20 @@ func buildDiscordAgent(token string, d discordAgentDeps) (relayParts, error) {
 	reg, restDisp := restrictForDiscord(d.fullTools, d.fullDisp)
 	disp := &discordRoutingDispatcher{discord: ddisc, rest: restDisp}
 
+	ag, err := newRelayAgent(&discordChannel, d, reg, disp, discordSysSuffix)
+	if err != nil {
+		return relayParts{}, err
+	}
+	return relayParts{runner: ag, drv: discordDriver{svc: svc, token: token}, approver: approver, sender: sender}, nil
+}
+
+// newRelayAgent builds a channel's dedicated agent: the shared long-term
+// memory, its own working set, the live tool surface through disp, and the
+// system prompt with the channel's suffix.
+func newRelayAgent(ch *relayChannel, d discordAgentDeps, reg agent.ToolRegistry, disp agent.ToolDispatcher, suffix string) (relayRunner, error) {
+	id := "tenant-" + ch.name
 	ag, err := agent.New(agent.Config{
-		AgentID:    "tenant-discord",
+		AgentID:    id,
 		Router:     d.router,
 		SoulLive:   d.soulLive,
 		Working:    working.New(),
@@ -112,25 +131,25 @@ func buildDiscordAgent(token string, d discordAgentDeps) (relayParts, error) {
 		Tools:      reg,
 		Dispatcher: disp,
 		// A sensitive outbound flow asks the approver stamped on the turn
-		// ctx (the Discord broker), like any gated tool; unstamped fails
+		// ctx (the channel's broker), like any gated tool; unstamped fails
 		// closed. nil here denied every such flow outright (TEN-336).
 		ConfirmSensitiveEgress: originConfirm(nil),
 		Logger:                 d.log,
 		Skills:                 d.skills,
 		Compactor:              d.compactor,
 		UserProfile:            d.userProfile,
-		SystemPrompt:           d.sysPrompt + discordSysSuffix,
-		RenderAgents:           func() string { return fleetRelayRoster(surfaceDiscord) }, // once this relay is opened for the fleet
-		Observer:               mirrorObserver(d.events, "tenant-discord", "discord"),
+		SystemPrompt:           d.sysPrompt + suffix,
+		RenderAgents:           func() string { return fleetRelayRoster(ch.name) }, // once this relay is opened for the fleet
+		Observer:               mirrorObserver(d.events, id, ch.name),
 		RouteHook:              d.routeHook,
 		RouteActive:            d.routeActive,
 		RouteSticky:            d.routeSticky,
 		Stopping:               d.stopping,
 	})
 	if err != nil {
-		return relayParts{}, err
+		return nil, err // not a typed nil in the interface
 	}
-	return relayParts{runner: ag, drv: discordDriver{svc: svc, token: token}, approver: approver, sender: sender}, nil
+	return ag, nil
 }
 
 // relayManager owns one channel's relay lifecycle (Discord's, Telegram's).
@@ -180,6 +199,7 @@ type relayManager struct {
 	persistTimeout  func(d time.Duration) error // writes relay.approval_timeout
 
 	dmChannel string // the operator's DM channel, opened on first NotifyOperator
+	trouble   string // what the running driver is waiting out (setTrouble)
 }
 
 // NotifyOperator DMs the operator directly — the out-of-band channel for
@@ -264,16 +284,57 @@ func (m *relayManager) realStart(ctx context.Context, operatorID string) error {
 		rl.dataDir = m.dataDir
 	}
 	rl.Start(ctx)
-	m.drv.serve(ctx, rl, func(e error) {
+	m.drv.serve(ctx, rl, relayReport{fatal: func(e error) {
 		m.track(lifecycle.Failed, e)
 		if m.notify != nil {
 			m.notify(m.kind().name + " relay stopped: " + e.Error())
 		}
-	})
-	if m.notify != nil {
+	}, trouble: m.setTrouble})
+	if m.notify == nil {
+		return nil
+	}
+	if operatorID == "" {
+		m.notify(m.kind().name + " relay: listening for /start — message the bot from your account, then " + m.kind().cmd + " allow <the id it answers with>")
+	} else {
 		m.notify(m.kind().name + " relay: connecting (operator " + operatorID + ")")
 	}
 	return nil
+}
+
+// setTrouble files a state the driver is waiting out (nil once it clears):
+// degraded in the Components view, and in Trouble for the status line.
+func (m *relayManager) setTrouble(err error) {
+	m.mu.Lock()
+	was := m.trouble
+	m.trouble = ""
+	if err != nil {
+		m.trouble = err.Error()
+	}
+	now := m.trouble
+	m.mu.Unlock()
+	if now == was {
+		return
+	}
+	if err != nil {
+		m.track(lifecycle.Degraded, err)
+	} else {
+		m.track(lifecycle.Running, nil)
+	}
+	if m.notify == nil {
+		return
+	}
+	if err != nil {
+		m.notify(m.kind().name + " relay: " + now)
+	} else {
+		m.notify(m.kind().name + " relay: running again")
+	}
+}
+
+// Trouble is what the running relay is waiting out, "" when nothing.
+func (m *relayManager) Trouble() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.trouble
 }
 
 // Enable starts the relay. FAILS LOUDLY with no operator id (never a silent bot
@@ -284,7 +345,7 @@ func (m *relayManager) Enable() error {
 	if m.running {
 		return nil
 	}
-	if strings.TrimSpace(m.operatorID) == "" {
+	if strings.TrimSpace(m.operatorID) == "" && !m.kind().discover {
 		return fmt.Errorf("no operator set — run `%s allow <your-%s-user-id>` first", m.kind().cmd, m.kind().name)
 	}
 	if m.runner == nil {
@@ -316,7 +377,7 @@ func (m *relayManager) Disable() error {
 	defer m.mu.Unlock()
 	if m.running {
 		m.cancel()
-		m.running = false
+		m.running, m.trouble = false, ""
 		m.track(lifecycle.Stopped, nil)
 	}
 	if m.persist != nil {
@@ -335,7 +396,7 @@ func (m *relayManager) Shutdown() {
 	defer m.mu.Unlock()
 	if m.running {
 		m.cancel()
-		m.running = false
+		m.running, m.trouble = false, ""
 		m.track(lifecycle.Stopped, nil)
 	}
 }
@@ -357,7 +418,7 @@ func (m *relayManager) ExecOn() bool {
 // relay.permissions mode is consulted. The decision is switchAllows, proven
 // in origin_core.go.
 func (m *relayManager) execLocked(action, cat string) bool {
-	return !switchAllows(relayExecLocks(action, cat), m.ExecOn())
+	return !switchAllows(m.kind().execLocks(action, cat), m.ExecOn())
 }
 
 // Status reports whether the relay is running, whether an operator id is set,
@@ -408,9 +469,10 @@ func (m *relayManager) ReconfigureAndStart(token, operatorID string) error {
 	if err := m.Reconfigure(token); err != nil {
 		return fmt.Errorf("%s: rebuild: %w", m.kind().name, err)
 	}
-	// Auto-enable if operator is set and relay isn't already running.
+	// Auto-enable if operator is set and relay isn't already running; a
+	// channel that discovers its operator (Telegram's /start) starts without.
 	running, _, _ := m.Status()
-	if !running && strings.TrimSpace(m.operatorID) != "" {
+	if !running && (strings.TrimSpace(m.operatorID) != "" || m.kind().discover) {
 		if err := m.Enable(); err != nil {
 			return fmt.Errorf("%s: auto-enable: %w", m.kind().name, err)
 		}
@@ -564,7 +626,13 @@ func relayApprovalTimeout(lc *launchConfig) time.Duration {
 	if lc == nil {
 		return 0
 	}
-	d, err := time.ParseDuration(strings.TrimSpace(lc.Relay.ApprovalTimeout))
+	return channelTimeout(lc.Relay.ApprovalTimeout)
+}
+
+// channelTimeout reads a channel's approval_timeout (a Go duration such as
+// "10m"). Unset or unparseable ⇒ 0 ⇒ the approver's default.
+func channelTimeout(s string) time.Duration {
+	d, err := time.ParseDuration(strings.TrimSpace(s))
 	if err != nil || d <= 0 {
 		return 0
 	}
@@ -587,15 +655,46 @@ func relayCardStyle(lc *launchConfig) string {
 func (m *relayManager) SetOperator(id string) error {
 	id = strings.TrimSpace(id)
 	if id == "" {
-		return fmt.Errorf("operator id required (your numeric Discord user id)")
+		return fmt.Errorf("operator id required (your numeric %s user id)", m.kind().label)
 	}
 	m.mu.Lock()
+	changed := m.operatorID != id
 	m.operatorID = id
 	running := m.running
 	allowExec := m.allowExec
 	m.mu.Unlock()
 	if m.persist != nil {
-		return m.persist(running, id, allowExec)
+		if err := m.persist(running, id, allowExec); err != nil {
+			return err
+		}
 	}
+	if running && changed {
+		return m.restart()
+	}
+	return nil
+}
+
+// restart starts a running relay again bound to the current operator, so a
+// new operator takes effect at once and a relay that was listening for
+// /start stops answering anyone else.
+func (m *relayManager) restart() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.running {
+		return nil
+	}
+	m.cancel()
+	m.running, m.cancel, m.trouble = false, nil, ""
+	start := m.start
+	if start == nil {
+		start = m.realStart
+	}
+	dctx, cancel := context.WithCancel(m.base)
+	if err := start(dctx, m.operatorID); err != nil {
+		cancel()
+		m.track(lifecycle.Failed, err)
+		return fmt.Errorf("%s: restart relay: %w", m.kind().name, err)
+	}
+	m.running, m.cancel = true, cancel
 	return nil
 }
