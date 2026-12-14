@@ -20,7 +20,7 @@ import (
 )
 
 // AccessControl is the runtime Access surface the dashboard drives. cmd/tenant
-// adapts its imessageAllowManager + discordRelayManager to it (see dashAccess).
+// adapts its imessageAllowManager + relayManager to it (see dashAccess).
 // A nil control renders an "isn't configured" state rather than 404ing the nav
 // link; each channel degrades independently via the *Available flags on
 // AccessView (iMessage responder needs a Mac or a BlueBubbles server; Discord needs a bot token).

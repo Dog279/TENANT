@@ -12,7 +12,7 @@ import (
 // imessageAllowManager implements tui.IMessageControl: it owns the persisted
 // iMessage drive-allowlist — the handles permitted to drive the agent over
 // iMessage — and edits it live from the /imessage TUI command. It mirrors
-// dashboardManager / discordRelayManager: it holds the live policy value plus a
+// dashboardManager / relayManager: it holds the live policy value plus a
 // persist closure that writes through to config.json.
 //
 // The list is DENY-BY-DEFAULT (see imessage.AllowList): empty permits nobody.

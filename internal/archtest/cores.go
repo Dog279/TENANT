@@ -96,7 +96,7 @@ var cores = []core{
 		// relay and of scheduled jobs are the only way to what they guard.
 		File:    "cmd/tenant/origin_core.go",
 		Claims:  "cmd/tenant/origin_claims.gobra",
-		Callers: map[string][]string{"screenAllowed": {"operatorTurn"}, "switchAllows": {"discordRelayManager.execLocked", "buildCronRunner"}},
+		Callers: map[string][]string{"screenAllowed": {"operatorTurn"}, "switchAllows": {"relayManager.execLocked", "buildCronRunner"}},
 	},
 	{
 		// A binary is swapped in only on a verdict: a release whose signature

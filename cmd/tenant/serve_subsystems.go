@@ -18,7 +18,6 @@ import (
 	"tenant/internal/memory/soul"
 	"tenant/internal/memory/userprofile"
 	"tenant/internal/model"
-	"tenant/internal/plugins/discord"
 	"tenant/internal/plugins/imessage"
 	"tenant/internal/tui"
 )
@@ -62,7 +61,7 @@ type serveRelayDeps struct {
 // config has it on. Off by default; OPT-IN — it exposes the agent over a
 // third-party network. The relay drives a DEDICATED agent, not the shared
 // brain, so it never contends on the hub's turn gate.
-func buildServeRelay(ctx context.Context, d serveRelayDeps) *discordRelayManager {
+func buildServeRelay(ctx context.Context, d serveRelayDeps) *relayManager {
 	c := d.c
 	ret := skillRetriever{st: d.skills, agentID: c.agent}
 	ingest := func(t string) {
@@ -103,23 +102,18 @@ func buildServeRelay(ctx context.Context, d serveRelayDeps) *discordRelayManager
 		stopping: d.stopping,
 	}
 
-	var (
-		relayRunnerAg relayRunner
-		relaySvc      *discord.Service
-		relayApprover *discordApprover
-		relaySender   messageSender
-	)
+	var relayBuilt relayParts
 	discordToken := discordRelayToken(c.cfgDir)
 	if strings.TrimSpace(discordToken) != "" {
-		if r, svc, appr, snd, derr := buildDiscordAgent(discordToken, deps); derr != nil {
+		if parts, derr := buildDiscordAgent(discordToken, deps); derr != nil {
 			d.notify("discord relay: " + derr.Error())
 		} else {
-			relayRunnerAg, relaySvc, relayApprover, relaySender = r, svc, appr, snd
+			relayBuilt = parts
 		}
 	}
-	relayMgr := &discordRelayManager{
-		base: ctx, runner: relayRunnerAg, svc: relaySvc, approver: relayApprover,
-		sender: relaySender, broker: discordBroker, token: discordToken,
+	relayMgr := &relayManager{
+		base: ctx, runner: relayBuilt.runner, drv: relayBuilt.drv, approver: relayBuilt.approver,
+		sender: relayBuilt.sender, broker: discordBroker, token: discordToken,
 		dataDir: c.dataDir,
 		log:     d.log, notify: d.notify, ingest: ingest, degraded: d.degraded.Degraded,
 		stopping:        d.stopping,
@@ -140,7 +134,7 @@ func buildServeRelay(ctx context.Context, d serveRelayDeps) *discordRelayManager
 				lc.Relay.AllowExec = allowExec
 			})
 		},
-		buildFn: func(token string) (relayRunner, *discord.Service, *discordApprover, messageSender, error) {
+		buildFn: func(token string) (relayParts, error) {
 			return buildDiscordAgent(token, deps)
 		},
 	}

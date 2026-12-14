@@ -41,7 +41,6 @@ import (
 	"tenant/internal/model"
 	"tenant/internal/orchestra"
 	cronplugin "tenant/internal/plugins/cron"
-	"tenant/internal/plugins/discord"
 	"tenant/internal/plugins/gsuite"
 	"tenant/internal/plugins/imessage"
 	"tenant/internal/plugins/osys"
@@ -2568,12 +2567,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 	// Built only when a bot token is configured; OFF by default (explicit
 	// opt-in — it exposes the agent over a third-party network). The manager is
 	// always wired into the TUI so /relay works even when it launched off.
-	var (
-		relayRunnerAg relayRunner
-		relaySvc      *discord.Service
-		relayApprover *discordApprover
-		relaySender   messageSender
-	)
+	var relayBuilt relayParts
 	// ingestEvent surfaces an inbound offsite message (Discord/iMessage) in the
 	// SHARED activity feed: emit publishes to evBroker, which fans out to BOTH the
 	// TUI feed AND the dashboard SSE stream. Prefixed with the channel so the
@@ -2605,7 +2599,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 	}
 	discordToken := discordRelayToken(c.cfgDir)
 	if strings.TrimSpace(discordToken) != "" {
-		if r, svc, appr, snd, derr := buildDiscordAgent(discordToken, discordAgentDeps{
+		if parts, derr := buildDiscordAgent(discordToken, discordAgentDeps{
 			router: router, soulLive: soulLive, archive: st.archive,
 			episodic: st.episodic, semantic: st.semantic,
 			runs:      st.runs,
@@ -2619,12 +2613,12 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 		}); derr != nil {
 			pushSys("discord relay: " + derr.Error())
 		} else {
-			relayRunnerAg, relaySvc, relayApprover, relaySender = r, svc, appr, snd
+			relayBuilt = parts
 		}
 	}
-	relayMgr := &discordRelayManager{
-		base: ctx, runner: relayRunnerAg, svc: relaySvc, approver: relayApprover,
-		sender: relaySender, broker: discordBroker, token: discordToken,
+	relayMgr := &relayManager{
+		base: ctx, runner: relayBuilt.runner, drv: relayBuilt.drv, approver: relayBuilt.approver,
+		sender: relayBuilt.sender, broker: discordBroker, token: discordToken,
 		dataDir: c.dataDir, log: log.With("source", "discord"), notify: pushSys,
 		inboxKeep:       func() time.Duration { return relayInboxKeep(c.cfgDir) },
 		approvalTimeout: relayApprovalTimeout(c.lc), cardStyle: relayCardStyle(c.lc),
@@ -2648,7 +2642,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 		},
 		// buildFn lets Reconfigure (triggered by /skill configure discord)
 		// rebuild the agent+gateway with a new token without restarting.
-		buildFn: func(token string) (relayRunner, *discord.Service, *discordApprover, messageSender, error) {
+		buildFn: func(token string) (relayParts, error) {
 			return buildDiscordAgent(token, discordAgentDeps{
 				router: router, soulLive: soulLive, archive: st.archive,
 				episodic: st.episodic, semantic: st.semantic,

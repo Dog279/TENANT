@@ -233,7 +233,7 @@ func TestExternalApprovalSecurityRecords(t *testing.T) {
 func TestModeChangeSecurityRecords(t *testing.T) {
 	s := installSecSink(t)
 	br := newDiscordApprovalBroker(testLog())
-	m := &discordRelayManager{base: context.Background(), runner: &fakeRunner{}, broker: br}
+	m := &relayManager{base: context.Background(), runner: &fakeRunner{}, broker: br}
 	access := dashAccess{relay: m}
 	if _, err := access.SetRelayPermission(catExec, "allow"); err != nil {
 		t.Fatal(err)

@@ -22,7 +22,7 @@ import (
 // -gated actions (responder off-macOS, relay without a token).
 type dashAccess struct {
 	im    *imessageAllowManager
-	relay *discordRelayManager
+	relay *relayManager
 }
 
 var _ dashboard.AccessControl = dashAccess{}

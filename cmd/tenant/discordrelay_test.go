@@ -92,7 +92,7 @@ func (s *fakeSender) RespondInteraction(_ context.Context, _, _, content string)
 	return nil
 }
 
-func (s *fakeSender) RespondUpdate(_ context.Context, _, _, content string, buttons []discord.Button, _ bool) error {
+func (s *fakeSender) RespondUpdate(_ context.Context, _ discord.Interaction, content string, buttons []discord.Button, _ bool) error {
 	s.mu.Lock()
 	s.updates = append(s.updates, content)
 	s.updateBtns = append(s.updateBtns, buttons)
@@ -100,7 +100,7 @@ func (s *fakeSender) RespondUpdate(_ context.Context, _, _, content string, butt
 	return nil
 }
 
-func (s *fakeSender) RespondEphemeral(_ context.Context, _, _, text string) error {
+func (s *fakeSender) RespondEphemeral(_ context.Context, _ discord.Interaction, text string) error {
 	s.mu.Lock()
 	s.ephemerals = append(s.ephemerals, text)
 	s.mu.Unlock()

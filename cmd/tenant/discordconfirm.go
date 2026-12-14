@@ -19,7 +19,7 @@ package main
 import "context"
 
 // offsiteConfirm is the approval surface (the same shape as approvalBroker.Confirm
-// and discordApprover.Confirm). A defined type so it's collision-safe as a
+// and cardApprover.Confirm). A defined type so it's collision-safe as a
 // context value.
 type offsiteConfirm func(ctx context.Context, action, detail string) bool
 

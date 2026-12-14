@@ -79,10 +79,10 @@ const discordSysSuffix = " You are reachable over Discord while the operator is 
 // buildDiscordAgent constructs the dedicated Discord agent + Discord service +
 // nonce approver + reply sender. Shares the long-term memory stores (continuity)
 // but gets its OWN working set and the restricted, approver-wired tool surface.
-func buildDiscordAgent(token string, d discordAgentDeps) (relayRunner, *discord.Service, *discordApprover, messageSender, error) {
+func buildDiscordAgent(token string, d discordAgentDeps) (relayParts, error) {
 	svc, err := discord.Open(discord.Config{Token: token})
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return relayParts{}, err
 	}
 	sender := discordSender{svc: svc}
 	approver := newDiscordApprover(sender, d.log)
@@ -128,17 +128,19 @@ func buildDiscordAgent(token string, d discordAgentDeps) (relayRunner, *discord.
 		Stopping:               d.stopping,
 	})
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return relayParts{}, err
 	}
-	return ag, svc, approver, sender, nil
+	return relayParts{runner: ag, drv: discordDriver{svc: svc, token: token}, approver: approver, sender: sender}, nil
 }
 
-// discordRelayManager owns the relay lifecycle. tui.RelayControl.
-type discordRelayManager struct {
+// relayManager owns one channel's relay lifecycle (Discord's, Telegram's).
+// tui.RelayControl.
+type relayManager struct {
 	base     context.Context
+	ch       *relayChannel // which channel; nil is Discord (relaychannel.go)
 	runner   relayRunner
-	svc      *discord.Service
-	approver *discordApprover
+	drv      relayDriver // the channel's inbound and DM opener; set with runner
+	approver *cardApprover
 	sender   messageSender
 	// broker is the per-category permission broker (TEN-231) that fronts every
 	// gated tool the Discord agent reaches. Its "ask" backend is askOperator (the
@@ -159,7 +161,7 @@ type discordRelayManager struct {
 	// buildFn rebuilds the Discord agent + gateway internals with a fresh token.
 	// Set at the serve wiring point so Reconfigure can hot-swap after a live
 	// /skill configure discord without restarting the process.
-	buildFn func(token string) (relayRunner, *discord.Service, *discordApprover, messageSender, error)
+	buildFn func(token string) (relayParts, error)
 
 	// start is the test seam (real = realStart: wire+run gateway/relay).
 	start func(ctx context.Context, operatorID string) error
@@ -184,17 +186,17 @@ type discordRelayManager struct {
 // conditions no in-flight turn will report, like a connector that needs the
 // operator's browser to re-authorize. Best-effort beside the feed line: it
 // fails (never blocks) when the relay isn't configured.
-func (m *discordRelayManager) NotifyOperator(text string) error {
+func (m *relayManager) NotifyOperator(text string) error {
 	m.mu.Lock()
-	svc, op, dm := m.svc, strings.TrimSpace(m.operatorID), m.dmChannel
+	drv, snd, op, dm := m.drv, m.sender, strings.TrimSpace(m.operatorID), m.dmChannel
 	m.mu.Unlock()
-	if svc == nil || op == "" {
-		return fmt.Errorf("discord relay not configured (no bot or no operator)")
+	if drv == nil || snd == nil || op == "" {
+		return fmt.Errorf("%s relay not configured (no bot or no operator)", m.kind().name)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	if dm == "" {
-		id, err := svc.OpenDM(ctx, op)
+		id, err := drv.openDM(ctx, op)
 		if err != nil {
 			return fmt.Errorf("open operator DM: %w", err)
 		}
@@ -203,27 +205,33 @@ func (m *discordRelayManager) NotifyOperator(text string) error {
 		m.mu.Unlock()
 		dm = id
 	}
-	_, err := svc.SendMessage(ctx, dm, text)
-	return err
+	return snd.Send(ctx, dm, text)
 }
+
+// kind is the channel the manager runs.
+func (m *relayManager) kind() *relayChannel { return orDiscord(m.ch) }
 
 // sendTo posts text to a channel through the relay's sender: the boot-time
 // notice for a turn a stop cut (TEN-499). An error while the relay is off or
 // unconfigured, so the caller keeps the notice for the next start.
-func (m *discordRelayManager) sendTo(ctx context.Context, channelID, text string) error {
+func (m *relayManager) sendTo(ctx context.Context, channelID, text string) error {
 	m.mu.Lock()
 	snd, running := m.sender, m.running
 	m.mu.Unlock()
 	if snd == nil || !running {
-		return fmt.Errorf("discord relay not running")
+		return fmt.Errorf("%s relay not running", m.kind().name)
 	}
 	return snd.Send(ctx, channelID, text)
 }
 
-// realStart wires a fresh relay (bound to operatorID) + gateway and runs the
-// gateway under ctx. Returns once started (the gateway connects asynchronously).
-func (m *discordRelayManager) realStart(ctx context.Context, operatorID string) error {
+// realStart wires a fresh relay (bound to operatorID) and runs the channel's
+// inbound under ctx. Returns once started (it connects asynchronously).
+func (m *relayManager) realStart(ctx context.Context, operatorID string) error {
+	if m.drv == nil {
+		return fmt.Errorf("%s relay: no bot built", m.kind().name)
+	}
 	rl := newRelay(m.runner, m.sender, operatorID)
+	rl.ch = m.ch
 	rl.approver = m.approver
 	if m.approver != nil {
 		// A prompt that degrades to text surfaces on the operator feed, and the
@@ -243,55 +251,44 @@ func (m *discordRelayManager) realStart(ctx context.Context, operatorID string) 
 	rl.ingest = m.ingest // surface inbound DMs in the shared activity feed (TEN-232)
 	rl.degraded = m.degraded
 	rl.stopping = m.stopping
-	if m.svc != nil {
-		rl.reader = m.svc // the catch-up after a READY (TEN-499)
-	}
 	if m.dataDir != "" {
 		// Operator file ingest: DMed attachments land in <dataDir>/relay-inbox
 		// and the turn text carries the saved-path manifest.
 		rl.files = newAttachmentIngestor(m.dataDir)
 		rl.images = attach.NewStore(m.dataDir)
 		rl.files.keep = m.inboxKeep
+		rl.files.max = m.kind().fileCap
+		rl.files.failEv = m.kind().ev.AttachmentFailed
 		// External-automation approvals: ext-approve button verdicts land under
 		// <dataDir>/approvals/<ns> (extapprove.go).
 		rl.dataDir = m.dataDir
 	}
 	rl.Start(ctx)
-	gw := &discord.Gateway{
-		Token:         m.token,
-		GetURL:        m.svc.GatewayURL,
-		OnMessage:     rl.handleInbound,
-		OnInteraction: rl.handleInteraction,
-		OnReady:       rl.ready, // the bot id, then the DMs missed while down (TEN-499)
-		OnFatal: func(e error) {
-			m.track(lifecycle.Failed, e)
-			if m.notify != nil {
-				m.notify("discord relay stopped: " + e.Error())
-			}
-		},
-	}
-	// Run returns nil once ctx ends; an error is a fatal close, which OnFatal
-	// already told the operator and Run's Connection activity records as failed.
-	go gw.Run(ctx)
+	m.drv.serve(ctx, rl, func(e error) {
+		m.track(lifecycle.Failed, e)
+		if m.notify != nil {
+			m.notify(m.kind().name + " relay stopped: " + e.Error())
+		}
+	})
 	if m.notify != nil {
-		m.notify("discord relay: connecting (operator " + operatorID + ")")
+		m.notify(m.kind().name + " relay: connecting (operator " + operatorID + ")")
 	}
 	return nil
 }
 
 // Enable starts the relay. FAILS LOUDLY with no operator id (never a silent bot
 // that answers no one) or with Discord unconfigured.
-func (m *discordRelayManager) Enable() error {
+func (m *relayManager) Enable() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.running {
 		return nil
 	}
 	if strings.TrimSpace(m.operatorID) == "" {
-		return fmt.Errorf("no operator set — run `/relay allow <your-discord-user-id>` first")
+		return fmt.Errorf("no operator set — run `%s allow <your-%s-user-id>` first", m.kind().cmd, m.kind().name)
 	}
 	if m.runner == nil {
-		return fmt.Errorf("discord not configured — run `/skill configure discord <bot-token>`")
+		return fmt.Errorf("%s not configured — run `/skill configure %s <bot-token>`", m.kind().name, m.kind().name)
 	}
 	start := m.start
 	if start == nil {
@@ -314,7 +311,7 @@ func (m *discordRelayManager) Enable() error {
 }
 
 // Disable stops a running relay (cancel its context) and persists "off".
-func (m *discordRelayManager) Disable() error {
+func (m *relayManager) Disable() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.running {
@@ -333,7 +330,7 @@ func (m *discordRelayManager) Disable() error {
 // disabling the relay, so the saved enabled=true must survive — otherwise
 // every graceful serve stop silently wrote relay.enabled=false and the bot
 // came back offline. Mirrors dashboardManager.Shutdown (same bug, same fix).
-func (m *discordRelayManager) Shutdown() {
+func (m *relayManager) Shutdown() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.running {
@@ -344,12 +341,12 @@ func (m *discordRelayManager) Shutdown() {
 }
 
 // track files the relay's state in the Components view (lifecycle).
-func (m *discordRelayManager) track(st lifecycle.State, err error) {
-	lifecycle.Track(m.base, "discord relay", lifecycle.Connector, "discord", st, err)
+func (m *relayManager) track(st lifecycle.State, err error) {
+	lifecycle.Track(m.base, m.kind().name+" relay", lifecycle.Connector, m.kind().name, st, err)
 }
 
 // ExecOn reports whether offsite exec mode is on.
-func (m *discordRelayManager) ExecOn() bool {
+func (m *relayManager) ExecOn() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.allowExec
@@ -359,13 +356,13 @@ func (m *discordRelayManager) ExecOn() bool {
 // mode off it refuses what relayExecLocks names, before any tool rule or
 // relay.permissions mode is consulted. The decision is switchAllows, proven
 // in origin_core.go.
-func (m *discordRelayManager) execLocked(action, cat string) bool {
+func (m *relayManager) execLocked(action, cat string) bool {
 	return !switchAllows(relayExecLocks(action, cat), m.ExecOn())
 }
 
 // Status reports whether the relay is running, whether an operator id is set,
 // and whether offsite exec mode is on.
-func (m *discordRelayManager) Status() (running bool, operatorSet bool, execOn bool) {
+func (m *relayManager) Status() (running bool, operatorSet bool, execOn bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.running, strings.TrimSpace(m.operatorID) != "", m.allowExec
@@ -375,13 +372,13 @@ func (m *discordRelayManager) Status() (running bool, operatorSet bool, execOn b
 // next gated call, including one in a turn already running: the Discord
 // broker's lock (execLocked) reads the mode on every call. The tools stay
 // visible either way (TEN-229); the broker refuses what exec mode keeps closed.
-func (m *discordRelayManager) SetExec(on bool) error { return m.setExecFrom(on, "tui") }
+func (m *relayManager) SetExec(on bool) error { return m.setExecFrom(on, "tui") }
 
 // setExecFrom is SetExec from surface (tui or dashboard), which the change's
 // Security record names.
-func (m *discordRelayManager) setExecFrom(on bool, surface string) error {
+func (m *relayManager) setExecFrom(on bool, surface string) error {
 	if m.runner == nil {
-		return fmt.Errorf("discord not configured — run `/skill configure discord <bot-token>` first")
+		return fmt.Errorf("%s not configured — run `/skill configure %s <bot-token>` first", m.kind().name, m.kind().name)
 	}
 	m.mu.Lock()
 	m.allowExec = on
@@ -398,24 +395,24 @@ func (m *discordRelayManager) setExecFrom(on bool, surface string) error {
 // the relay. Called after /configure discord completes (token + operator_id
 // both provided). If operatorID is empty, falls back to Reconfigure-only
 // (preserves the old behavior for token-only updates).
-func (m *discordRelayManager) ReconfigureAndStart(token, operatorID string) error {
+func (m *relayManager) ReconfigureAndStart(token, operatorID string) error {
 	token = strings.TrimSpace(token)
 	if token == "" {
-		return fmt.Errorf("discord: token required")
+		return fmt.Errorf("%s: token required", m.kind().name)
 	}
 	if strings.TrimSpace(operatorID) != "" {
 		if err := m.SetOperator(operatorID); err != nil {
-			return fmt.Errorf("discord: set operator: %w", err)
+			return fmt.Errorf("%s: set operator: %w", m.kind().name, err)
 		}
 	}
 	if err := m.Reconfigure(token); err != nil {
-		return fmt.Errorf("discord: rebuild: %w", err)
+		return fmt.Errorf("%s: rebuild: %w", m.kind().name, err)
 	}
 	// Auto-enable if operator is set and relay isn't already running.
 	running, _, _ := m.Status()
 	if !running && strings.TrimSpace(m.operatorID) != "" {
 		if err := m.Enable(); err != nil {
-			return fmt.Errorf("discord: auto-enable: %w", err)
+			return fmt.Errorf("%s: auto-enable: %w", m.kind().name, err)
 		}
 	}
 	return nil
@@ -426,13 +423,13 @@ func (m *discordRelayManager) ReconfigureAndStart(token, operatorID string) erro
 // /skill configure discord. If the relay was off, it just swaps the internals
 // (so the next /relay on uses the new token). If it was on, it stops the old
 // gateway, rebuilds, and restarts.
-func (m *discordRelayManager) Reconfigure(token string) error {
+func (m *relayManager) Reconfigure(token string) error {
 	token = strings.TrimSpace(token)
 	if token == "" {
-		return fmt.Errorf("discord: token required")
+		return fmt.Errorf("%s: token required", m.kind().name)
 	}
 	if m.buildFn == nil {
-		return fmt.Errorf("discord: reconfigure not wired (no buildFn)")
+		return fmt.Errorf("%s: reconfigure not wired (no buildFn)", m.kind().name)
 	}
 
 	// Stop the old gateway if running (cancel its context).
@@ -446,19 +443,20 @@ func (m *discordRelayManager) Reconfigure(token string) error {
 	m.mu.Unlock()
 
 	// Rebuild outside the lock — buildFn calls discord.Open (network).
-	runner, svc, appr, snd, err := m.buildFn(token)
+	parts, err := m.buildFn(token)
 	if err != nil {
 		if m.notify != nil {
-			m.notify("discord relay: reconfigure FAILED — " + err.Error())
+			m.notify(m.kind().name + " relay: reconfigure FAILED — " + err.Error())
 		}
-		return fmt.Errorf("discord: rebuild agent: %w", err)
+		return fmt.Errorf("%s: rebuild agent: %w", m.kind().name, err)
 	}
 
 	m.mu.Lock()
-	m.runner = runner
-	m.svc = svc
-	m.approver = appr
-	m.sender = snd
+	m.runner = parts.runner
+	m.drv = parts.drv
+	m.approver = parts.approver
+	m.sender = parts.sender
+	m.dmChannel = "" // a new bot opens its own DM
 	m.token = token
 	m.mu.Unlock()
 
@@ -473,13 +471,13 @@ func (m *discordRelayManager) Reconfigure(token string) error {
 		if err := start(dctx, m.operatorID); err != nil {
 			cancel()
 			m.mu.Unlock()
-			return fmt.Errorf("discord: restart relay: %w", err)
+			return fmt.Errorf("%s: restart relay: %w", m.kind().name, err)
 		}
 		m.running = true
 		m.cancel = cancel
 		m.mu.Unlock()
 		if m.notify != nil {
-			m.notify("discord relay: reconnected with new token")
+			m.notify(m.kind().name + " relay: reconnected with new token")
 		}
 	}
 	return nil
@@ -488,7 +486,7 @@ func (m *discordRelayManager) Reconfigure(token string) error {
 // Perms exposes the per-category permission broker (TEN-231) so /relay
 // permissions drives it with the SAME ask|allow|deny syntax as /permissions.
 // nil when Discord is unconfigured (no broker wired).
-func (m *discordRelayManager) Perms() tui.PermissionControl {
+func (m *relayManager) Perms() tui.PermissionControl {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.broker == nil {
@@ -502,7 +500,7 @@ func (m *discordRelayManager) Perms() tui.PermissionControl {
 // lock so a Reconfigure token swap is picked up). It denies when the relay
 // isn't built or the operator can't be reached — fail closed — and says
 // Expired when the card timed out, so the record isn't an operator's deny.
-func (m *discordRelayManager) askOperator(ctx context.Context, action, detail string) tui.ApprovalDecision {
+func (m *relayManager) askOperator(ctx context.Context, action, detail string) tui.ApprovalDecision {
 	m.mu.Lock()
 	appr := m.approver
 	m.mu.Unlock()
@@ -515,7 +513,7 @@ func (m *discordRelayManager) askOperator(ctx context.Context, action, detail st
 // Configured reports whether a relay agent is built (a bot token is set) — the
 // relay can actually run. Used by the dashboard Access page (TEN-208) to gate
 // the relay controls (vs. the broker, which exists even without a token).
-func (m *discordRelayManager) Configured() bool {
+func (m *relayManager) Configured() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.runner != nil
@@ -523,7 +521,7 @@ func (m *discordRelayManager) Configured() bool {
 
 // OperatorID returns the configured operator id under the lock (for display on
 // the dashboard Access page, TEN-208).
-func (m *discordRelayManager) OperatorID() string {
+func (m *relayManager) OperatorID() string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.operatorID
@@ -533,7 +531,7 @@ func (m *discordRelayManager) OperatorID() string {
 // auto-denying, applies it to the live approver, and persists it. Bounded so a
 // typo can't make dangerous actions hang for a day or auto-deny before a human
 // could possibly tap.
-func (m *discordRelayManager) SetApprovalTimeout(d time.Duration) error {
+func (m *relayManager) SetApprovalTimeout(d time.Duration) error {
 	if d < 30*time.Second || d > 24*time.Hour {
 		return fmt.Errorf("approval timeout must be between 30s and 24h (got %s)", d)
 	}
@@ -551,7 +549,7 @@ func (m *discordRelayManager) SetApprovalTimeout(d time.Duration) error {
 }
 
 // ApprovalTimeout reports the effective card timeout (the default when unset).
-func (m *discordRelayManager) ApprovalTimeout() time.Duration {
+func (m *relayManager) ApprovalTimeout() time.Duration {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.approvalTimeout > 0 {
@@ -586,7 +584,7 @@ func relayCardStyle(lc *launchConfig) string {
 }
 
 // SetOperator records the single operator's Discord user id (and persists it).
-func (m *discordRelayManager) SetOperator(id string) error {
+func (m *relayManager) SetOperator(id string) error {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return fmt.Errorf("operator id required (your numeric Discord user id)")

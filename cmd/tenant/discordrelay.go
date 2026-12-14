@@ -70,7 +70,7 @@ type relay struct {
 	operatorID string
 	botID      string // the bot's own Discord user ID; set from READY via OnReady
 	rl         *rateLimiter
-	approver   *discordApprover    // optional; set by the manager (TEN-117/119) — drives the button prompts
+	approver   *cardApprover       // optional; set by the manager (TEN-117/119) — drives the button prompts
 	confirm    offsiteConfirm      // optional; the per-category permission broker (TEN-231) the turn's gated tools route through; nil ⇒ fall back to approver.Confirm
 	locked     func(string) bool   // optional; that broker's lock, stamped for the tools that don't ask it (withOffsiteLock)
 	degraded   func() bool         // optional; when true the model is on the echo fallback
@@ -80,6 +80,7 @@ type relay struct {
 	dataDir    string              // optional; enables ext-approve button verdicts under <dataDir>/approvals (extapprove.go), the interrupted-turn record and the DM cursor (TEN-499)
 	stopping   func() bool         // optional; true while Tenant is stopping (TEN-499): a cut turn is recorded and the operator told
 	reader     channelReader       // optional; the catch-up after a READY reads the DMs missed while down (TEN-499)
+	ch         *relayChannel       // which channel this relay serves; nil is Discord (relaychannel.go)
 
 	mu     sync.Mutex
 	base   context.Context // lifetime of the relay; background turns derive from it
@@ -92,6 +93,9 @@ type relay struct {
 	// carry no guild id, and a guild turn needs a mention anyway).
 	cursor map[string]string
 }
+
+// kind is the channel the relay serves.
+func (r *relay) kind() *relayChannel { return orDiscord(r.ch) }
 
 func newRelay(runner relayRunner, sender messageSender, operatorID string) *relay {
 	return &relay{
@@ -113,13 +117,13 @@ func (r *relay) Start(ctx context.Context) {
 		if b, err := os.ReadFile(r.cursorPath()); err == nil {
 			_ = json.Unmarshal(b, &r.cursor) // unreadable ⇒ no cursor: nothing is caught up, nothing is skipped
 		} else if !errors.Is(err, fs.ErrNotExist) {
-			sysConfigNotLoaded.Log(ctx, "path", r.cursorPath(), "fallback", "no Discord catch-up this start", "err", err)
+			sysConfigNotLoaded.Log(ctx, "path", r.cursorPath(), "fallback", "no "+r.kind().label+" catch-up this start", "err", err)
 		}
 	}
 	r.mu.Unlock()
 }
 
-func (r *relay) cursorPath() string { return filepath.Join(r.dataDir, "discord-cursor.json") }
+func (r *relay) cursorPath() string { return filepath.Join(r.dataDir, r.kind().name+"-cursor.json") }
 
 // setBotID records the bot's own Discord user ID (from the READY event via
 // the gateway's OnReady callback). Required for guild mention detection + stripping.
@@ -163,7 +167,7 @@ func (r *relay) accept(channelID, messageID string) bool {
 	if r.dataDir != "" {
 		if b, err := json.Marshal(r.cursor); err == nil {
 			if err := atomicWrite(r.cursorPath(), b); err != nil {
-				sysNotSaved.Log(context.Background(), "what", "the Discord cursor", "path", r.cursorPath(), "err", err)
+				sysNotSaved.Log(context.Background(), "what", "the "+r.kind().label+" cursor", "path", r.cursorPath(), "err", err)
 			}
 		}
 	}
@@ -251,7 +255,7 @@ func (r *relay) handleInbound(in discord.Inbound) {
 		}
 	}
 
-	discord.Received.Log(context.Background(), "message", in.MessageID, "channel", in.ChannelID, "guild", in.GuildID,
+	r.kind().ev.Received.Log(context.Background(), "message", in.MessageID, "channel", in.ChannelID, "guild", in.GuildID,
 		"author", in.AuthorID, "bytes", len(in.Content), "attachments", len(in.Attachments), "text", in.Content)
 
 	// An approval reply (exact nonce / "deny") is consumed by the approver, not
@@ -273,7 +277,7 @@ func (r *relay) handleInbound(in discord.Inbound) {
 		text = text[:maxInboundLen]
 	}
 	if !r.rl.allow(in.AuthorID) {
-		discord.Throttled.Log(context.Background(), "author", in.AuthorID, "channel", in.ChannelID)
+		r.kind().ev.Throttled.Log(context.Background(), "author", in.AuthorID, "channel", in.ChannelID)
 		r.reply(in.ChannelID, "slow down — rate limited; try again shortly.")
 		return
 	}
@@ -323,7 +327,7 @@ func (r *relay) ingestAndRoute(channelID, messageID, text string, atts []discord
 	if len(saved) == 0 && text == "" {
 		// Attachment-only message, nothing usable — answer directly instead
 		// of driving a turn about files that don't exist.
-		msg := "no attachments accepted (allowed: png, jpg, gif, webp, heic, pdf, csv, txt, mp4; max 100 MB)."
+		msg := fmt.Sprintf("no attachments accepted (allowed: png, jpg, gif, webp, heic, pdf, csv, txt, mp4; max %d MB).", r.files.limit()>>20)
 		if len(rejected) > 0 {
 			msg = "no attachments accepted: " + strings.Join(rejected, "; ")
 		}
@@ -466,14 +470,14 @@ func (r *relay) start(channelID, messageID, text string, images []model.Image) b
 		turnCtx = withOffsiteConfirm(ctx, r.approver.Confirm)
 		approvals = "approver"
 	}
-	turnCtx = withExecSurface(withOffsiteLock(turnCtx, r.locked), surfaceDiscord) // picks the discord exec profile
+	turnCtx = withExecSurface(withOffsiteLock(turnCtx, r.locked), r.kind().name) // picks the channel's exec profile
 
 	go func() {
 		defer r.finish(cancel)
 		// The turn is a RelayTurn activity naming where its approvals go — the
 		// diagnostic that was missing when prompts seemed to land on the wrong
 		// surface. A turn the operator stopped is not a failure.
-		actCtx, act := event.Start(turnCtx, discord.RelayTurn, "channel", channelID, "approvals", approvals)
+		actCtx, act := event.Start(turnCtx, r.kind().ev.RelayTurn, "channel", channelID, "approvals", approvals)
 		res, err := r.runner.Turn(actCtx, agent.TurnRequest{
 			UserQuery: text, RouteSurface: agent.RouteSurfaceRelay, Images: images,
 		})
@@ -486,7 +490,7 @@ func (r *relay) start(channelID, messageID, text string, images []model.Image) b
 			// Tenant stopping cut the turn (TEN-499): record it for the next
 			// start and tell the operator now, on a fresh, short context —
 			// the turn's is gone and the teardown is waiting.
-			if err := recordInterrupted(r.dataDir, newInterrupted("discord", channelID, messageID, text, res)); err != nil {
+			if err := recordInterrupted(r.dataDir, newInterrupted(r.kind().name, channelID, messageID, text, res)); err != nil {
 				sysNotSaved.Log(context.Background(), "what", "the interrupted-turn record", "path", interruptedPath(r.dataDir), "err", err)
 			}
 			r.replyWithin(channelID, stopNotice, 2*time.Second)
@@ -535,7 +539,7 @@ func (r *relay) deliver(ctx context.Context, channelID string, res *agent.TurnRe
 	if text == "" {
 		text = "(no answer)"
 	}
-	for _, c := range chunkMessage(text, discordMsgLimit) {
+	for _, c := range chunkMessage(text, r.kind().limit) {
 		r.reply(channelID, c)
 	}
 }
@@ -670,7 +674,7 @@ func stripMention(content, botID string) string {
 }
 
 // discordSender adapts *discord.Service to messageSender (the relay's replies)
-// AND discordIO (the approver's button prompts + interaction ACKs).
+// AND cardIO (the approver's button prompts + interaction ACKs).
 type discordSender struct{ svc *discord.Service }
 
 func (d discordSender) Send(ctx context.Context, channelID, content string) error {
@@ -698,12 +702,12 @@ func (d discordSender) SendCard(ctx context.Context, channelID, content string, 
 	return m.ID, nil
 }
 
-func (d discordSender) RespondUpdate(ctx context.Context, interactionID, token, content string, buttons []discord.Button, v2 bool) error {
-	return d.svc.RespondUpdate(ctx, interactionID, token, content, buttons, v2)
+func (d discordSender) RespondUpdate(ctx context.Context, in discord.Interaction, content string, buttons []discord.Button, v2 bool) error {
+	return d.svc.RespondUpdate(ctx, in.ID, in.Token, content, buttons, v2)
 }
 
-func (d discordSender) RespondEphemeral(ctx context.Context, interactionID, token, text string) error {
-	return d.svc.RespondEphemeral(ctx, interactionID, token, text)
+func (d discordSender) RespondEphemeral(ctx context.Context, in discord.Interaction, text string) error {
+	return d.svc.RespondEphemeral(ctx, in.ID, in.Token, text)
 }
 
 func (d discordSender) EditMessage(ctx context.Context, channelID, messageID, content string, buttons []discord.Button, v2 bool) error {

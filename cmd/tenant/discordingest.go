@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"tenant/internal/fsperm"
+	"tenant/internal/logs/event"
 	"tenant/internal/plugins/discord"
 )
 
@@ -82,6 +83,22 @@ type attachmentIngestor struct {
 	// keep is the configured retention (privacy.retention_days.relay_inbox,
 	// TEN-309); nil means relayInboxRetention, and 0 keeps files forever.
 	keep func() time.Duration
+	// max caps one file; 0 is maxAttachmentBytes (Telegram's is 20 MB).
+	max int64
+	// fetch, when set, downloads a file the channel names by id rather than
+	// by URL (Telegram), writing at most max+1 bytes to w; nil is an HTTPS
+	// GET of the attachment's URL, which must be Discord's CDN.
+	fetch func(ctx context.Context, a discord.Attachment, w io.Writer, max int64) (int64, error)
+	// failEv is the channel's AttachmentFailed event; nil is Discord's.
+	failEv *event.Def
+}
+
+// limit is the per-file cap.
+func (ai *attachmentIngestor) limit() int64 {
+	if ai == nil || ai.max <= 0 {
+		return maxAttachmentBytes
+	}
+	return ai.max
 }
 
 func newAttachmentIngestor(dataDir string) *attachmentIngestor {
@@ -106,7 +123,11 @@ func (ai *attachmentIngestor) Ingest(ctx context.Context, atts []discord.Attachm
 		}
 		sa, err := ai.download(ctx, a)
 		if err != nil {
-			discord.AttachmentFailed.Log(ctx, "file", a.Filename, "err", err)
+			failEv := ai.failEv
+			if failEv == nil {
+				failEv = discord.AttachmentFailed
+			}
+			failEv.Log(ctx, "file", a.Filename, "err", err)
 			rejected = append(rejected, fmt.Sprintf("%s — download failed", displayFilename(a.Filename)))
 			continue
 		}
@@ -124,10 +145,10 @@ func (ai *attachmentIngestor) acceptable(a discord.Attachment) string {
 	if a.Size <= 0 {
 		return "empty file"
 	}
-	if a.Size > maxAttachmentBytes {
-		return fmt.Sprintf("too large (max %d MB)", maxAttachmentBytes>>20)
+	if a.Size > ai.limit() {
+		return fmt.Sprintf("too large (max %d MB)", ai.limit()>>20)
 	}
-	if !ai.anyHost {
+	if !ai.anyHost && ai.fetch == nil {
 		u, err := url.Parse(a.URL)
 		if err != nil || u.Scheme != "https" || !isDiscordCDNHost(u.Host) {
 			return "unexpected download host"
@@ -148,6 +169,9 @@ func isDiscordCDNHost(host string) bool {
 // download fetches one attachment to the dated inbox dir via a temp file, so
 // a partial download never masquerades as a complete one.
 func (ai *attachmentIngestor) download(ctx context.Context, a discord.Attachment) (savedAttachment, error) {
+	if ai.fetch != nil {
+		return ai.save(a, func(w io.Writer) (int64, error) { return ai.fetch(ctx, a, w, ai.limit()) })
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.URL, nil)
 	if err != nil {
 		return savedAttachment{}, err
@@ -160,7 +184,17 @@ func (ai *attachmentIngestor) download(ctx context.Context, a discord.Attachment
 	if resp.StatusCode != http.StatusOK {
 		return savedAttachment{}, fmt.Errorf("cdn status %d", resp.StatusCode)
 	}
+	return ai.save(a, func(w io.Writer) (int64, error) {
+		// +1 so a body larger than the cap is detectable rather than silently
+		// truncated (the Discord-reported Size was already checked, but the
+		// body is what actually counts).
+		return io.Copy(w, io.LimitReader(resp.Body, ai.limit()+1))
+	})
+}
 
+// save writes one file to the dated inbox dir through fill, via a temp file
+// so a partial download never masquerades as a complete one.
+func (ai *attachmentIngestor) save(a discord.Attachment, fill func(io.Writer) (int64, error)) (savedAttachment, error) {
 	dayDir := filepath.Join(ai.dir, time.Now().Format("2006-01-02"))
 	if err := os.MkdirAll(dayDir, 0o755); err != nil {
 		return savedAttachment{}, err
@@ -171,10 +205,7 @@ func (ai *attachmentIngestor) download(ctx context.Context, a discord.Attachment
 	if err != nil {
 		return savedAttachment{}, err
 	}
-	// +1 so a body larger than the cap is detectable rather than silently
-	// truncated (the Discord-reported Size was already checked, but the
-	// body is what actually counts).
-	n, err := io.Copy(f, io.LimitReader(resp.Body, maxAttachmentBytes+1))
+	n, err := fill(f)
 	if err == nil {
 		err = fsperm.Flush(f) // on the disk before the rename below (fsperm.Replace says why)
 	}
@@ -186,9 +217,9 @@ func (ai *attachmentIngestor) download(ctx context.Context, a discord.Attachment
 		}
 		return savedAttachment{}, err
 	}
-	if n > maxAttachmentBytes {
+	if n > ai.limit() {
 		_ = os.Remove(tmp)
-		return savedAttachment{}, fmt.Errorf("body exceeds %d bytes", int64(maxAttachmentBytes))
+		return savedAttachment{}, fmt.Errorf("body exceeds %d bytes", ai.limit())
 	}
 	if err := os.Rename(tmp, dest); err != nil {
 		_ = os.Remove(tmp)

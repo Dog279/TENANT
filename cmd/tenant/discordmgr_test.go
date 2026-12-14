@@ -14,7 +14,7 @@ import (
 // backend) fails closed when no approver is built (operator unreachable → deny).
 func TestRelayManager_PermsAndAskOperator(t *testing.T) {
 	// Unconfigured manager: no broker → Perms() is nil (the TUI reports unavailable).
-	bare := &discordRelayManager{base: context.Background()}
+	bare := &relayManager{base: context.Background()}
 	if bare.Perms() != nil {
 		t.Fatal("Perms() must be nil with no broker (discord unconfigured)")
 	}
@@ -25,7 +25,7 @@ func TestRelayManager_PermsAndAskOperator(t *testing.T) {
 	// Configured broker but still no live approver (relay not built) → ask denies,
 	// but Perms() drives the per-category modes regardless.
 	br := newDiscordApprovalBroker(testLog())
-	m := &discordRelayManager{base: context.Background(), broker: br}
+	m := &relayManager{base: context.Background(), broker: br}
 	if m.Perms() == nil {
 		t.Fatal("Perms() must expose the broker once wired")
 	}
@@ -40,7 +40,7 @@ func TestRelayManager_PermsAndAskOperator(t *testing.T) {
 func TestRelayManager_Lifecycle(t *testing.T) {
 	started := 0
 	var persisted []string
-	m := &discordRelayManager{
+	m := &relayManager{
 		base:   context.Background(),
 		runner: &fakeRunner{}, // non-nil so the "not configured" guard passes
 		start:  func(_ context.Context, _ string) error { started++; return nil },
@@ -103,7 +103,7 @@ func TestRelayManager_Lifecycle(t *testing.T) {
 // teardown must go through Shutdown, which persists nothing.
 func TestRelayManager_ShutdownDoesNotPersistOff(t *testing.T) {
 	var persisted []bool
-	m := &discordRelayManager{
+	m := &relayManager{
 		base:       context.Background(),
 		runner:     &fakeRunner{},
 		operatorID: "op123",
@@ -141,7 +141,7 @@ func TestRelayManager_ShutdownDoesNotPersistOff(t *testing.T) {
 func TestRelayManager_ExecToggle(t *testing.T) {
 	var lastPersist string
 	br := newDiscordApprovalBroker(testLog())
-	m := &discordRelayManager{
+	m := &relayManager{
 		base:       context.Background(),
 		runner:     &fakeRunner{}, // non-nil so SetExec's "not configured" guard passes
 		broker:     br,
@@ -184,14 +184,14 @@ func TestRelayManager_ExecToggle(t *testing.T) {
 // SetExec on an unconfigured relay (nil runner) fails loudly instead of
 // silently persisting a mode that can never take effect.
 func TestRelayManager_ExecNotConfigured(t *testing.T) {
-	m := &discordRelayManager{base: context.Background()}
+	m := &relayManager{base: context.Background()}
 	if err := m.SetExec(true); err == nil || !strings.Contains(err.Error(), "not configured") {
 		t.Fatalf("SetExec on a nil runner should fail 'not configured', got %v", err)
 	}
 }
 
 func TestRelayManager_NotConfigured(t *testing.T) {
-	m := &discordRelayManager{base: context.Background(), operatorID: "op", start: func(context.Context, string) error { return nil }}
+	m := &relayManager{base: context.Background(), operatorID: "op", start: func(context.Context, string) error { return nil }}
 	if err := m.Enable(); err == nil || !strings.Contains(err.Error(), "not configured") {
 		t.Fatalf("Enable with a nil runner should fail 'not configured', got %v", err)
 	}
