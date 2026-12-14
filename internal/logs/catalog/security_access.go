@@ -83,6 +83,12 @@ var RelayExecMode = Security.Event(4204, event.Info, "Execution", "The Discord r
 		"/relay exec in the terminal, or the dashboard's Access page.",
 		"None when intended.")
 
+var TelegramExecMode = Security.Event(4205, event.Info, "Execution", "The Telegram relay's exec mode turned {mode}", "mode").
+	Keywords("audit.success").
+	Doc("The operator turned the Telegram relay's exec mode on or off. Off refuses exec, write, destructive, sandbox and send actions from Telegram whatever the relay's category modes say.",
+		"/telegram exec in the terminal, or the dashboard's Access page.",
+		"None when intended.")
+
 // Access: the dashboard's sign-in and the requests it refuses, and peering.
 
 var SignedIn = Security.Event(4301, event.Info, "Access", "Dashboard sign-in from {remote}", "remote").

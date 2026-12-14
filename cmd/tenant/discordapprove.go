@@ -117,6 +117,30 @@ func newDiscordApprover(io cardIO, log *slog.Logger) *cardApprover {
 	}
 }
 
+// configure sets the operator's card knobs on a live approver, under its
+// lock, since a turn may be reading them in decide or postCard. A zero
+// timeout, an empty style or a nil notify leaves that knob as it is.
+func (a *cardApprover) configure(timeout time.Duration, style string, notify func(string)) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if timeout > 0 {
+		a.timeout = timeout
+	}
+	if style != "" {
+		a.cardStyle = style
+	}
+	if notify != nil {
+		a.notify = notify
+	}
+}
+
+// knobs reads what configure sets.
+func (a *cardApprover) knobs() (time.Duration, string, func(string)) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.timeout, a.cardStyle, a.notify
+}
+
 // setChannel records where approval prompts for the active turn should post.
 func (a *cardApprover) setChannel(ch string) {
 	a.mu.Lock()
@@ -206,7 +230,8 @@ func (a *cardApprover) decide(ctx context.Context, action, detail string) contro
 
 	a.postCard(ctx, nonce, p)
 
-	tctx, cancel := context.WithTimeout(ctx, a.timeout)
+	timeout, _, _ := a.knobs()
+	tctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	select {
 	case v := <-p.reply: // the resolver already rewrote the card
@@ -229,7 +254,8 @@ func (a *cardApprover) decide(ctx context.Context, action, detail string) contro
 func (a *cardApprover) postCard(ctx context.Context, nonce string, p *pendingApproval) {
 	content := a.cardText(p.action, p.detail)
 	buttons := approvalButtons(nonce, false)
-	if a.cardStyle != cardStyleLegacy {
+	timeout, style, notify := a.knobs()
+	if style != cardStyleLegacy {
 		id, err := a.io.SendCard(ctx, p.channel, content, buttons)
 		if err == nil {
 			a.setCard(p, id, true)
@@ -245,10 +271,10 @@ func (a *cardApprover) postCard(ctx context.Context, nonce string, p *pendingApp
 		return
 	}
 	a.kind().ev.CardFallback.Log(ctx, "fallback", "a text prompt", "channel", p.channel, "err", err)
-	if a.notify != nil {
-		a.notify(a.kind().name + " approval: buttons failed to post in " + p.channel + " — sent a text prompt instead (reply APPROVE-" + nonce + " / deny)")
+	if notify != nil {
+		notify(a.kind().name + " approval: buttons failed to post in " + p.channel + " — sent a text prompt instead (reply APPROVE-" + nonce + " / deny)")
 	}
-	a.post(p.channel, fmt.Sprintf("%s\nReply %s to approve or %s (auto-denies in %s).", content, a.code("APPROVE-"+nonce), a.code("deny"), a.timeout))
+	a.post(p.channel, fmt.Sprintf("%s\nReply %s to approve or %s (auto-denies in %s).", content, a.code("APPROVE-"+nonce), a.code("deny"), timeout))
 }
 
 // setCard and card guard the posted card's id and layout: postCard sets them

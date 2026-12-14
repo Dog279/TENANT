@@ -11,7 +11,7 @@ import (
 // dmDriver opens "dm-<user>" and runs nothing.
 type dmDriver struct{}
 
-func (dmDriver) serve(context.Context, *relay, relayReport) {}
+func (dmDriver) serve(context.Context, *relay, func(error)) {}
 func (dmDriver) openDM(_ context.Context, user string) (string, error) {
 	return "dm-" + user, nil
 }

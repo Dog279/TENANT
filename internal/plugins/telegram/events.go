@@ -12,17 +12,17 @@ var Telegram = event.NewProvider("telegram", "telegram")
 var Connection = Telegram.Event(1, event.Info, "Connection", "Telegram long-poll connection").
 	Doc("The relay's long poll of the Telegram Bot API (getUpdates), from the relay starting to it stopping. Failed polls in between are retried inside it; it fails only when Telegram refuses the bot token for good.",
 		"Start: the relay was turned on. Stop: it was turned off, its token was swapped, or Tenant stopped. Fail: Telegram answered 401, the bot token is wrong or was revoked.",
-		"On a fail, get the token from @BotFather (/token, or /revoke for a new one), configure it again, then turn the relay on again (/relay on).")
+		"On a fail, get the token from @BotFather (/token, or /revoke for a new one), configure it again, then turn the relay on again (/telegram on).")
 
 var PollFailed = Telegram.Event(2001, event.Warning, "Connection", "Polling Telegram failed; retrying: {err}", "err").
 	Doc("One getUpdates long poll failed, and the relay polls again with backoff. Messages wait at Telegram meanwhile and are not lost.",
 		"The host is offline, DNS or a proxy fails, Telegram is down, or it rate-limited the poll.",
 		"None when it is rare. If it repeats, check the host's network and that api.telegram.org is reachable from it.")
 
-var TokenInUse = Telegram.Event(2002, event.Warning, "Connection", "Another client is polling this bot token; the relay is paused", "err").
+var TokenInUse = Telegram.Event(2002, event.Warning, "Connection", "Another client is polling this bot token; the relay stopped", "err").
 	Doc("Telegram answered 409 Conflict: the bot token is in use elsewhere, so the relay stopped polling rather than fight for the updates.",
 		"A second Tenant, a development checkout or another program polls the same bot token, or a webhook is set for the bot (getUpdates and a webhook exclude each other).",
-		"Stop the other program, or give it a bot of its own. If a webhook is set, remove it (the Bot API's deleteWebhook). Then turn the relay on again (/relay on).")
+		"Stop the other program, or give it a bot of its own. If a webhook is set, remove it (the Bot API's deleteWebhook). Then turn the relay on again (/telegram on).")
 
 // Messages (1000s) and their warnings (2100s).
 var Received = Telegram.Event(1001, event.Info, "Message", "Message {message} from {author} in chat {channel}",
@@ -76,7 +76,7 @@ var CardFallback = Telegram.Event(2201, event.Warning, "Approval card", "Approva
 var CardNoChannel = Telegram.Event(2202, event.Warning, "Approval card", "Approval for {action} denied: no operator chat to post the card in", "action").
 	Doc("A gated action was denied without asking, because the relay had no chat to ask the operator in.",
 		"The action came from a Telegram-driven turn after the relay stopped, or the relay is not fully configured.",
-		"Turn the relay on (/relay on) with telegram.operator_id set, and ask again from Telegram.")
+		"Turn the relay on (/telegram on) with telegram.operator_id set, and ask again from Telegram.")
 
 var CardEditFailed = Telegram.Event(2203, event.Warning, "Approval card", "Approval card {message} could not be updated to {verdict}: {err}", "message", "verdict", "err").
 	Doc("An approval card was resolved, but its message in Telegram still shows live buttons. The verdict applies anyway; a later click only gets a generic reply.",

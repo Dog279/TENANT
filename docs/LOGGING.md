@@ -338,8 +338,8 @@ what the operator believes reach the operator too:
   `telegram/…`, `imessage/…` in [EVENTS.md](EVENTS.md)). Telegram's long poll
   is one `Connection` activity from the relay starting to it stopping; a
   failed poll is a warning and retried with backoff, and another client
-  polling the same bot token (`telegram/2002`) is logged once per episode and
-  shown as the relay's status, "token in use elsewhere". A message from anyone
+  polling the same bot token (`telegram/2002`) stops the relay, which shows
+  "token in use elsewhere" as its status until it is turned on again. A message from anyone
   but the operator is logged at most once an hour per sender (`telegram/1004`),
   never its text. The bot token is never in a line: the client strips it from
   every error. The gateway records how each
@@ -840,8 +840,8 @@ filled in as for any event. Keywords are `audit.success` or `audit.failure`.
   whether that hit the output cap, and the time taken. A sandbox refusal is
   `4202`, a refused command re-run after one `4203` (`why`: `approved` or
   `dry_run`; `where`: on the host, or in a container with one more grant),
-  and the Discord relay's exec mode turned on or off `4204` (cron-exec's is
-  `4704`, below).
+  the Discord relay's exec mode turned on or off `4204` and the Telegram
+  relay's `4205` (cron-exec's is `4704`, below).
 - **Access:** dashboard sign-in and sign-out (`4301`, `4302`); a request
   refused (`4303`, `reason`: `token` for a wrong dashboard or peer token,
   `sign_in`, `csrf`, `host`, `origin`; a request with no token at all is only

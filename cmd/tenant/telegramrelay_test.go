@@ -186,7 +186,7 @@ type tgHarness struct {
 	rl       *relay
 	runner   *fakeRunner
 	approver *cardApprover
-	trouble  chan error
+	fatal    chan error
 	dataDir  string
 }
 
@@ -198,20 +198,18 @@ func newTelegramHarness(t *testing.T, operator string, setup func(*fakeBot)) *tg
 	}
 	c := fb.client(t)
 	tio := telegramIO{c: c}
-	h := &tgHarness{fb: fb, runner: &fakeRunner{turns: make(chan string, 8)}, trouble: make(chan error, 8), dataDir: t.TempDir()}
+	h := &tgHarness{fb: fb, runner: &fakeRunner{turns: make(chan string, 8)}, fatal: make(chan error, 8), dataDir: t.TempDir()}
 	h.approver = newDiscordApprover(tio, nil)
 	h.approver.ch, h.approver.cardStyle, h.approver.timeout = &telegramChannel, cardStyleLegacy, 2*time.Second
 	h.rl = newRelay(h.runner, tio, operator)
-	h.rl.ch, h.rl.approver, h.rl.dataDir = &telegramChannel, h.approver, h.dataDir
+	drv := telegramDriver{c: c, botID: "123456"}
+	h.rl.ch, h.rl.approver, h.rl.dataDir, h.rl.cursorFile = &telegramChannel, h.approver, h.dataDir, drv.cursorName()
 	h.rl.files = newAttachmentIngestor(h.dataDir)
 	h.rl.files.max = telegramChannel.fileCap
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	h.rl.Start(ctx)
-	telegramDriver{c: c}.serve(ctx, h.rl, relayReport{
-		fatal:   func(err error) { t.Errorf("fatal: %v", err) },
-		trouble: func(err error) { h.trouble <- err },
-	})
+	drv.serve(ctx, h.rl, func(err error) { h.fatal <- err })
 	return h
 }
 
@@ -430,7 +428,7 @@ func TestTelegram_ReplayedUpdateRoutedOnce(t *testing.T) {
 	if q := h.turn(t); q != "second" {
 		t.Fatalf("then %q", q)
 	}
-	if b, err := os.ReadFile(filepath.Join(h.dataDir, "telegram-cursor.json")); err != nil || !strings.Contains(string(b), `"42":"6"`) {
+	if b, err := os.ReadFile(filepath.Join(h.dataDir, "telegram-123456-cursor.json")); err != nil || !strings.Contains(string(b), `"42":"6"`) {
 		t.Errorf("the cursor file: %s %v", b, err)
 	}
 }
@@ -438,7 +436,7 @@ func TestTelegram_ReplayedUpdateRoutedOnce(t *testing.T) {
 func TestTelegram_TokenInUseIsAStatus(t *testing.T) {
 	h := newTelegramHarness(t, "42", func(fb *fakeBot) { fb.conflicts = 1 })
 	select {
-	case err := <-h.trouble:
+	case err := <-h.fatal:
 		if !errors.Is(err, errTokenInUse) {
 			t.Fatalf("the first report is %v", err)
 		}

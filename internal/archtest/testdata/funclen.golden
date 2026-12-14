@@ -79,7 +79,7 @@ cmd/tenant/securityaudit_logbook.go:scanLogSecrets 67
 cmd/tenant/serve.go:serveOnce 527
 cmd/tenant/serve_subsystems.go:buildServeIMessage 85
 cmd/tenant/serve_subsystems.go:buildServeImprove 83
-cmd/tenant/serve_subsystems.go:buildServeRelay 77
+cmd/tenant/serve_subsystems.go:buildServeRelay 68
 cmd/tenant/service.go:cmdService 65
 cmd/tenant/sessionend_windows.go:watchSessionEnd 64
 cmd/tenant/settingswatch.go:applySettingsFile 92
@@ -212,7 +212,7 @@ internal/toolmux/mux.go:Mux.searchRanked 61
 internal/tui/cmd_agents.go:model.handleAgents 159
 internal/tui/cmd_agents.go:model.startAgentModelPicker 70
 internal/tui/cmd_approvals.go:slashIMessage 102
-internal/tui/cmd_approvals.go:slashRelay 109
+internal/tui/cmd_approvals.go:slashRelay 77
 internal/tui/cmd_cron.go:model.renderCronList 71
 internal/tui/cmd_cron.go:slashCron 125
 internal/tui/cmd_fleet.go:slashFleet 116

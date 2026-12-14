@@ -703,7 +703,7 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 				return appendCronHistory(c.dataDir, r)
 			},
 		})
-		cronEngine.SetNotify(func(line string, rec cron.RunRecord) { deliver.send(line, rec.Summary) }) // the feed, and the deliver channel (TEN-527)
+		cronEngine.SetNotify(deliver.cronRun) // the feed, and the deliver channel (TEN-527)
 		cronMgr := newCronManager(ctx, cronEngine, cronExecGate, func(on bool) error {
 			if c.lc == nil {
 				return nil

@@ -199,7 +199,8 @@ type relayManager struct {
 	persistTimeout  func(d time.Duration) error // writes relay.approval_timeout
 
 	dmChannel string // the operator's DM channel, opened on first NotifyOperator
-	trouble   string // what the running driver is waiting out (setTrouble)
+	trouble   string // why the relay stopped on its own (fatalFor); cleared by the next start
+	gen       uint64 // counts starts, so a stale run's report changes nothing
 }
 
 // NotifyOperator DMs the operator directly — the out-of-band channel for
@@ -256,13 +257,10 @@ func (m *relayManager) realStart(ctx context.Context, operatorID string) error {
 	if m.approver != nil {
 		// A prompt that degrades to text surfaces on the operator feed, and the
 		// card knobs follow the config across restarts and token swaps.
-		m.approver.notify = m.notify
-		if m.approvalTimeout > 0 {
-			m.approver.timeout = m.approvalTimeout
-		}
-		if m.cardStyle != "" {
-			m.approver.cardStyle = m.cardStyle
-		}
+		m.approver.configure(m.approvalTimeout, m.cardStyle, m.notify)
+	}
+	if c, ok := m.drv.(interface{ cursorName() string }); ok {
+		rl.cursorFile = c.cursorName() // a cursor per bot, where message ids are the bot's own
 	}
 	if m.broker != nil {
 		rl.confirm = m.broker.Confirm // gated tools route through the per-category broker (TEN-231)
@@ -284,12 +282,9 @@ func (m *relayManager) realStart(ctx context.Context, operatorID string) error {
 		rl.dataDir = m.dataDir
 	}
 	rl.Start(ctx)
-	m.drv.serve(ctx, rl, relayReport{fatal: func(e error) {
-		m.track(lifecycle.Failed, e)
-		if m.notify != nil {
-			m.notify(m.kind().name + " relay stopped: " + e.Error())
-		}
-	}, trouble: m.setTrouble})
+	m.gen++
+	m.trouble = ""
+	m.drv.serve(ctx, rl, m.fatalFor(m.gen))
 	if m.notify == nil {
 		return nil
 	}
@@ -301,36 +296,32 @@ func (m *relayManager) realStart(ctx context.Context, operatorID string) error {
 	return nil
 }
 
-// setTrouble files a state the driver is waiting out (nil once it clears):
-// degraded in the Components view, and in Trouble for the status line.
-func (m *relayManager) setTrouble(err error) {
-	m.mu.Lock()
-	was := m.trouble
-	m.trouble = ""
-	if err != nil {
-		m.trouble = err.Error()
-	}
-	now := m.trouble
-	m.mu.Unlock()
-	if now == was {
-		return
-	}
-	if err != nil {
-		m.track(lifecycle.Degraded, err)
-	} else {
-		m.track(lifecycle.Running, nil)
-	}
-	if m.notify == nil {
-		return
-	}
-	if err != nil {
-		m.notify(m.kind().name + " relay: " + now)
-	} else {
-		m.notify(m.kind().name + " relay: running again")
+// fatalFor is run gen's report of a stop it cannot recover from (a revoked
+// token, Telegram's token polled elsewhere): the relay is marked stopped, so
+// the status says so and "on" starts it again, and the reason is kept for
+// the status line. A report from an older run, which a restart already
+// replaced, changes nothing.
+func (m *relayManager) fatalFor(gen uint64) func(error) {
+	return func(e error) {
+		m.mu.Lock()
+		if m.gen != gen {
+			m.mu.Unlock()
+			return
+		}
+		if m.running {
+			m.cancel()
+			m.running, m.cancel = false, nil
+		}
+		m.trouble = e.Error()
+		m.mu.Unlock()
+		m.track(lifecycle.Failed, e)
+		if m.notify != nil {
+			m.notify(m.kind().name + " relay stopped: " + e.Error())
+		}
 	}
 }
 
-// Trouble is what the running relay is waiting out, "" when nothing.
+// Trouble is why the relay stopped on its own, "" when it did not.
 func (m *relayManager) Trouble() string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -377,9 +368,10 @@ func (m *relayManager) Disable() error {
 	defer m.mu.Unlock()
 	if m.running {
 		m.cancel()
-		m.running, m.trouble = false, ""
+		m.running = false
 		m.track(lifecycle.Stopped, nil)
 	}
+	m.trouble = "" // a stop the operator chose ends the one the relay reported
 	if m.persist != nil {
 		return m.persist(false, m.operatorID, m.allowExec)
 	}
@@ -396,9 +388,10 @@ func (m *relayManager) Shutdown() {
 	defer m.mu.Unlock()
 	if m.running {
 		m.cancel()
-		m.running, m.trouble = false, ""
+		m.running = false
 		m.track(lifecycle.Stopped, nil)
 	}
+	m.trouble = "" // a stop the operator chose ends the one the relay reported
 }
 
 // track files the relay's state in the Components view (lifecycle).
@@ -445,7 +438,7 @@ func (m *relayManager) setExecFrom(on bool, surface string) error {
 	m.allowExec = on
 	running, opID := m.running, m.operatorID
 	m.mu.Unlock()
-	auditRelayExec(on, surface)
+	auditRelayExec(m.kind().execAudit, on, surface)
 	if m.persist != nil {
 		return m.persist(running, opID, on)
 	}
@@ -502,6 +495,7 @@ func (m *relayManager) Reconfigure(token string) error {
 	}
 	m.running = false
 	m.cancel = nil
+	m.trouble = "" // the old token's
 	m.mu.Unlock()
 
 	// Rebuild outside the lock — buildFn calls discord.Open (network).
@@ -538,6 +532,7 @@ func (m *relayManager) Reconfigure(token string) error {
 		m.running = true
 		m.cancel = cancel
 		m.mu.Unlock()
+		m.track(lifecycle.Running, nil)
 		if m.notify != nil {
 			m.notify(m.kind().name + " relay: reconnected with new token")
 		}
@@ -600,7 +595,7 @@ func (m *relayManager) SetApprovalTimeout(d time.Duration) error {
 	m.mu.Lock()
 	m.approvalTimeout = d
 	if m.approver != nil {
-		m.approver.timeout = d
+		m.approver.configure(d, "", nil)
 	}
 	persist := m.persistTimeout
 	m.mu.Unlock()
@@ -654,12 +649,23 @@ func relayCardStyle(lc *launchConfig) string {
 // SetOperator records the single operator's Discord user id (and persists it).
 func (m *relayManager) SetOperator(id string) error {
 	id = strings.TrimSpace(id)
-	if id == "" {
-		return fmt.Errorf("operator id required (your numeric %s user id)", m.kind().label)
+	ch := m.kind()
+	switch {
+	case ch.discover && strings.EqualFold(id, "none"):
+		id = "" // back to answering /start, driving nobody
+	case id == "":
+		return fmt.Errorf("operator id required (your numeric %s user id)", ch.label)
+	case ch.validID != nil:
+		if err := ch.validID(id); err != nil {
+			return err
+		}
 	}
 	m.mu.Lock()
 	changed := m.operatorID != id
 	m.operatorID = id
+	if changed {
+		m.dmChannel = "" // the old operator's chat
+	}
 	running := m.running
 	allowExec := m.allowExec
 	m.mu.Unlock()
@@ -696,5 +702,6 @@ func (m *relayManager) restart() error {
 		return fmt.Errorf("%s: restart relay: %w", m.kind().name, err)
 	}
 	m.running, m.cancel = true, cancel
+	m.track(lifecycle.Running, nil)
 	return nil
 }

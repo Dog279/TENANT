@@ -81,6 +81,7 @@ type relay struct {
 	stopping   func() bool         // optional; true while Tenant is stopping (TEN-499): a cut turn is recorded and the operator told
 	reader     channelReader       // optional; the catch-up after a READY reads the DMs missed while down (TEN-499)
 	ch         *relayChannel       // which channel this relay serves; nil is Discord (relaychannel.go)
+	cursorFile string              // the cursor's file in dataDir; "" is <channel>-cursor.json
 
 	mu     sync.Mutex
 	base   context.Context // lifetime of the relay; background turns derive from it
@@ -123,7 +124,9 @@ func (r *relay) Start(ctx context.Context) {
 	r.mu.Unlock()
 }
 
-func (r *relay) cursorPath() string { return filepath.Join(r.dataDir, r.kind().name+"-cursor.json") }
+func (r *relay) cursorPath() string {
+	return filepath.Join(r.dataDir, cmp.Or(r.cursorFile, r.kind().name+"-cursor.json"))
+}
 
 // setBotID records the bot's own Discord user ID (from the READY event via
 // the gateway's OnReady callback). Required for guild mention detection + stripping.
@@ -259,8 +262,10 @@ func (r *relay) handleInbound(in discord.Inbound) {
 		"author", in.AuthorID, "bytes", len(in.Content), "attachments", len(in.Attachments), "text", in.Content)
 
 	// An approval reply (exact nonce / "deny") is consumed by the approver, not
-	// routed as a new turn or counted against the rate limit.
-	if r.approver != nil && r.approver.tryConsume(in) {
+	// routed as a new turn or counted against the rate limit. Only the
+	// operator's: a server member who mentions the bot may chat, never answer
+	// an approval (a text-fallback card's nonce is visible in the channel).
+	if r.approver != nil && r.operatorID != "" && in.AuthorID == r.operatorID && r.approver.tryConsume(in) {
 		return
 	}
 	// Attachments are OPERATOR-ONLY on every surface: guild members may drive
@@ -421,7 +426,7 @@ func (r *relay) handleInteraction(in discord.Interaction) {
 		}
 		return
 	}
-	if strings.HasPrefix(in.CustomID, "ext-") {
+	if strings.HasPrefix(in.CustomID, "ext-") && r.kind().name == surfaceDiscord { // external automation posts to Discord only
 		r.handleExtApprove(in)
 		return
 	}

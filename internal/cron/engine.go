@@ -105,6 +105,9 @@ type RunRecord struct {
 	Summary   string    `json:"summary,omitempty"`
 	Err       string    `json:"err,omitempty"`
 	OK        bool      `json:"ok"`
+	// Webhook marks a run a webhook started (TEN-593): its summary may hold
+	// what the payload steered it to read, so it stays on this machine.
+	Webhook bool `json:"webhook,omitempty"`
 }
 
 // PrimeOptions configures the engine once after construction, before Start:
@@ -608,7 +611,7 @@ func (e *Engine) execute(ctx context.Context, job Job) RunRecord {
 	defer e.runMu.Unlock()
 
 	start := e.now()
-	rec := RunRecord{JobID: job.ID, Name: job.Name, StartedAt: start}
+	rec := RunRecord{JobID: job.ID, Name: job.Name, StartedAt: start, Webhook: fromWebhook(ctx)}
 
 	summary, trace, err := e.runOne(ctx, job)
 	rec.TraceID = trace

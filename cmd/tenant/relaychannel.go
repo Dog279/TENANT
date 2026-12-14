@@ -16,6 +16,7 @@ package main
 import (
 	"context"
 
+	"tenant/internal/logs/catalog"
 	"tenant/internal/logs/event"
 	"tenant/internal/plugins/discord"
 )
@@ -41,7 +42,11 @@ type relayChannel struct {
 	// locks is what exec mode off refuses on this channel's turns; nil is
 	// relayExecLocks (Discord's, which spares its own post and react).
 	locks func(action, cat string) bool
-	ev    chanEvents
+	// validID checks an operator id before it is set; nil takes any.
+	validID func(string) error
+	// execAudit is the Security event an exec-mode switch writes.
+	execAudit *event.Def
+	ev        chanEvents
 }
 
 // execLocks is the channel's exec-mode lock.
@@ -62,7 +67,7 @@ type chanEvents struct {
 // discordChannel is the zero value's meaning everywhere: a relay, an
 // approver or a manager with no channel set is Discord's.
 var discordChannel = relayChannel{
-	name: surfaceDiscord, label: "Discord", cmd: "/relay", limit: discordMsgLimit,
+	name: surfaceDiscord, label: "Discord", cmd: "/relay", limit: discordMsgLimit, execAudit: catalog.RelayExecMode,
 	ev: chanEvents{
 		Received: discord.Received, RelayTurn: discord.RelayTurn, Throttled: discord.Throttled,
 		AttachmentFailed: discord.AttachmentFailed,
@@ -84,19 +89,11 @@ func orDiscord(ch *relayChannel) *relayChannel {
 // reach the operator in.
 type relayDriver interface {
 	// serve wires rl to the channel's inbound and runs it under ctx,
-	// returning once started; rep is how it reports trouble.
-	serve(ctx context.Context, rl *relay, rep relayReport)
+	// returning once started; fatal reports a stop it cannot recover from.
+	serve(ctx context.Context, rl *relay, fatal func(error))
 	// openDM is the chat with userID: Discord opens a DM channel, Telegram's
 	// private chat id is the user id.
 	openDM(ctx context.Context, userID string) (string, error)
-}
-
-// relayReport is how a running driver tells its manager what went wrong:
-// fatal for a stop it cannot recover from (a revoked token), trouble for a
-// state it waits out (Telegram's token polled elsewhere), nil once it clears.
-type relayReport struct {
-	fatal   func(error)
-	trouble func(error)
 }
 
 // relayParts is what building a channel's agent yields for its manager.
@@ -113,7 +110,7 @@ type discordDriver struct {
 	token string
 }
 
-func (d discordDriver) serve(ctx context.Context, rl *relay, rep relayReport) {
+func (d discordDriver) serve(ctx context.Context, rl *relay, fatal func(error)) {
 	rl.reader = d.svc // the catch-up after a READY (TEN-499)
 	gw := &discord.Gateway{
 		Token:         d.token,
@@ -121,7 +118,7 @@ func (d discordDriver) serve(ctx context.Context, rl *relay, rep relayReport) {
 		OnMessage:     rl.handleInbound,
 		OnInteraction: rl.handleInteraction,
 		OnReady:       rl.ready, // the bot id, then the DMs missed while down (TEN-499)
-		OnFatal:       rep.fatal,
+		OnFatal:       fatal,
 	}
 	// Run returns nil once ctx ends; an error is a fatal close, which OnFatal
 	// already reported and Run's Connection activity records as failed.

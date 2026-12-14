@@ -125,6 +125,9 @@ type Message struct {
 	Caption   string      `json:"caption"`
 	Photo     []PhotoSize `json:"photo"`
 	Document  *Document   `json:"document"`
+	// ForwardOrigin is set on a forwarded message: who first wrote it. Only
+	// its presence is read.
+	ForwardOrigin json.RawMessage `json:"forward_origin,omitempty"`
 }
 
 // CallbackQuery is a click on an inline-keyboard button.

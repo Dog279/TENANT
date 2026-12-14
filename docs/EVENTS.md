@@ -6134,6 +6134,7 @@ Writes the `security` log.
 | [4202](#security-4202) | warning | Execution | `The sandbox refused a command on {backend}: {violations}` |
 | [4203](#security-4203) | warning | Execution | `A command the sandbox refused was re-run {where} ({why}): {violations}` |
 | [4204](#security-4204) | info | Execution | `The Discord relay's exec mode turned {mode}` |
+| [4205](#security-4205) | info | Execution | `The Telegram relay's exec mode turned {mode}` |
 | [4301](#security-4301) | info | Access | `Dashboard sign-in from {remote}` |
 | [4302](#security-4302) | info | Access | `Dashboard sign-out from {remote}` |
 | [4303](#security-4303) | warning | Access | `Request from {remote} refused: {reason}` |
@@ -6313,6 +6314,21 @@ Writes the `security` log.
 **What it means.** The operator turned the Discord relay's exec mode on or off. Off refuses exec, write, destructive, sandbox and send actions offsite whatever the relay's category modes say. cron-exec's switch is security/4704.
 
 **Why it happens.** /relay exec in the terminal, or the dashboard's Access page.
+
+**What to do.** None when intended.
+
+### security 4205
+
+`The Telegram relay's exec mode turned {mode}`
+
+- **Level:** info · **Channel:** operational · **Task:** Execution · **Log:** security
+- **Fields:** `mode`
+- **Keywords:** `audit.success`
+- **Find it:** `provider:security id:4205`
+
+**What it means.** The operator turned the Telegram relay's exec mode on or off. Off refuses exec, write, destructive, sandbox and send actions from Telegram whatever the relay's category modes say.
+
+**Why it happens.** /telegram exec in the terminal, or the dashboard's Access page.
 
 **What to do.** None when intended.
 
@@ -7696,7 +7712,7 @@ Writes the `telegram` log.
 | [1004](#telegram-1004) | info | Message | `Ignored a message from {author}, who is not the operator` |
 | [1201](#telegram-1201) | info | Approval card | `Approval card {message} posted in chat {channel} ({layout})` |
 | [2001](#telegram-2001) | warning | Connection | `Polling Telegram failed; retrying: {err}` |
-| [2002](#telegram-2002) | warning | Connection | `Another client is polling this bot token; the relay is paused` |
+| [2002](#telegram-2002) | warning | Connection | `Another client is polling this bot token; the relay stopped` |
 | [2101](#telegram-2101) | warning | Message | `Messages from {author} are coming too fast; told them to slow down` |
 | [2102](#telegram-2102) | warning | Delivery | `Telegram rate-limited {method}; retry after {retry_after}` |
 | [2103](#telegram-2103) | warning | Message | `An attachment could not be downloaded: {err}` |
@@ -7716,7 +7732,7 @@ Writes the `telegram` log.
 
 **Why it happens.** Start: the relay was turned on. Stop: it was turned off, its token was swapped, or Tenant stopped. Fail: Telegram answered 401, the bot token is wrong or was revoked.
 
-**What to do.** On a fail, get the token from @BotFather (/token, or /revoke for a new one), configure it again, then turn the relay on again (/relay on).
+**What to do.** On a fail, get the token from @BotFather (/token, or /revoke for a new one), configure it again, then turn the relay on again (/telegram on).
 
 ### telegram 1001
 
@@ -7804,7 +7820,7 @@ Writes the `telegram` log.
 
 ### telegram 2002
 
-`Another client is polling this bot token; the relay is paused`
+`Another client is polling this bot token; the relay stopped`
 
 - **Level:** warning · **Channel:** operational · **Task:** Connection · **Log:** telegram
 - **Fields:** `err`
@@ -7814,7 +7830,7 @@ Writes the `telegram` log.
 
 **Why it happens.** A second Tenant, a development checkout or another program polls the same bot token, or a webhook is set for the bot (getUpdates and a webhook exclude each other).
 
-**What to do.** Stop the other program, or give it a bot of its own. If a webhook is set, remove it (the Bot API's deleteWebhook). Then turn the relay on again (/relay on).
+**What to do.** Stop the other program, or give it a bot of its own. If a webhook is set, remove it (the Bot API's deleteWebhook). Then turn the relay on again (/telegram on).
 
 ### telegram 2101
 
@@ -7884,7 +7900,7 @@ Writes the `telegram` log.
 
 **Why it happens.** The action came from a Telegram-driven turn after the relay stopped, or the relay is not fully configured.
 
-**What to do.** Turn the relay on (/relay on) with telegram.operator_id set, and ask again from Telegram.
+**What to do.** Turn the relay on (/telegram on) with telegram.operator_id set, and ask again from Telegram.
 
 ### telegram 2203
 

@@ -17,8 +17,9 @@ built on 2026-12-13; where it departs from this plan it says so below, under "As
   `discordRelayManager` became `relayManager` over a two-method `relayDriver`. A channel's
   messages, clicks and buttons travel in the Discord plugin's shapes, translated at Telegram's
   edge.
-- **The Telegram cursor** is the relay's existing per-chat message-id cursor
-  (`<data>/telegram-cursor.json`), not a persisted `update_id` offset: Telegram itself holds an
+- **The Telegram cursor** is the relay's existing per-chat message-id cursor, one file per bot
+  (`<data>/telegram-<bot id>-cursor.json`: a private chat's id is the user's for every bot, its
+  message ids the bot's own), not a persisted `update_id` offset: Telegram itself holds an
   update until a later poll confirms it, and the poll confirms a batch only after the relay took
   it, so a crash replays and the cursor routes each message once.
 - **Chunking** is at 2,048 runes, not 4,096: Telegram counts UTF-16 units and the relay counts
@@ -27,6 +28,9 @@ built on 2026-12-13; where it departs from this plan it says so below, under "As
   without one, drives nobody, and answers `/start` with the sender's id. Setting the operator
   restarts a running relay (Discord's too), which closes the window at once.
 - **`telegram_send_message`** sends to the operator's chat only; it takes no chat id.
+- **HTTP 409** stops the relay (a fatal stop, status "token in use elsewhere") rather than polling
+  on, which would split the updates with the other client.
+- **A webhook run's** summary is not delivered, only its line: it stays on the machine.
 - **`deliver`** is `cmd/tenant/deliver.go`; the cron engine's notifier now passes the run record,
   so the channel gets the run line and the job's summary while the feed keeps the line only.
 

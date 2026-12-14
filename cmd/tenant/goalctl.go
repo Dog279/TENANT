@@ -57,6 +57,7 @@ type goalControl struct {
 	// judges (judgedGen) and drops its verdict if another goal replaced it
 	// while the model answered, and Continue then starts no turn (C-5).
 	gen, judgedGen uint64
+	judgedCond     string // the condition the last judge read, with judgedGen
 	// deliver, when set, sends a finished goal to the configured channel
 	// (deliverRouter.toChannel); the terminal shows it itself.
 	deliver func(string)
@@ -187,8 +188,10 @@ func (gc *goalControl) clearLocked() string {
 // handed to deliver: its condition, the verdict and the last answer, for the
 // channel the operator set results to go to (TEN-527).
 func (gc *goalControl) Judge(ctx context.Context, lastResponse string) (met bool, reason string, atCap bool, err error) {
-	condition := gc.Show().Condition
 	met, reason, atCap, err = gc.judge(ctx, lastResponse)
+	gc.mu.Lock()
+	condition := gc.judgedCond // the goal judge read, under its lock
+	gc.mu.Unlock()
 	if err == nil && condition != "" && (met || atCap) && gc.deliver != nil {
 		gc.deliver(goalOutcome(condition, met, reason, lastResponse))
 	}
@@ -213,7 +216,7 @@ func (gc *goalControl) judge(ctx context.Context, lastResponse string) (met bool
 	turns := gc.turns
 	max := gc.maxTurns
 	gen := gc.gen
-	gc.judgedGen = gen
+	gc.judgedGen, gc.judgedCond = gen, condition
 	gc.mu.Unlock()
 	if condition == "" {
 		return true, "", false, nil // no goal → nothing to judge

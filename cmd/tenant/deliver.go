@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"tenant/internal/cron"
 )
 
 const deliverFeed = "feed"
@@ -117,6 +119,18 @@ func (d *deliverRouter) send(line, body string) {
 		text += "\n\n" + body
 	}
 	d.toChannel(text)
+}
+
+// cronRun is the scheduler's notifier: the run line to the feed, and the line
+// and the job's summary to the channel. A webhook run's summary stays on this
+// machine: the payload may have steered the run to read anything, and a run
+// given one sends nothing out (TEN-593).
+func (d *deliverRouter) cronRun(line string, rec cron.RunRecord) {
+	body := rec.Summary
+	if rec.Webhook {
+		body = "(a webhook started this run; its result stays on this machine: the Scheduled jobs page has it)"
+	}
+	d.send(line, body)
 }
 
 // toChannel sends text to the configured channel, chunked to its limit,
