@@ -11,7 +11,7 @@ package main
 // HANDLE approves JUST that action; "deny <nonce>" / no reply / timeout / a
 // reply from anyone else → DENY.
 //
-// Why a SEPARATE type (mirrors discordApprover, NOT a new approvalBroker mode):
+// Why a SEPARATE type (mirrors cardApprover, NOT a new approvalBroker mode):
 // the dedicated iMessage agent gets its OWN approver wired to its tool policies,
 // so this approver is STRUCTURALLY unable to read or mutate the shared
 // approvalBroker's modes/session/registry — an offsite phone decision can never
@@ -59,7 +59,7 @@ type imsgPending struct {
 
 // imessageApprover satisfies a plugin Policy.Confirm: func(ctx, action, detail) bool.
 // It is the "ask"-mode backend for the iMessage offsite broker (set as
-// approvalBroker.ask), exactly like discordApprover backs the Discord broker.
+// approvalBroker.ask), exactly like cardApprover backs the Discord broker.
 //
 // operator is the canonical (NormalizeHandle'd) handle whose reply approves.
 // chatGUID is where the prompt is texted — the active inbound turn's chat, set
@@ -96,7 +96,7 @@ func newIMessageApprover(sender imsgApproveSender, operator string, log *slog.Lo
 }
 
 // setChat records the chat the active turn's approval prompts should text into.
-// The responder calls this before each turn (mirrors discordApprover.setChannel).
+// The responder calls this before each turn (mirrors cardApprover.setChannel).
 func (a *imessageApprover) setChat(chatGUID string) {
 	a.mu.Lock()
 	a.chatGUID = chatGUID

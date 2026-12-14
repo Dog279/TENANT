@@ -41,7 +41,7 @@ func osPlugin() *pluginDescriptor {
 			return skillKind{ID: "os", Label: "OS access (sysinfo, files, gated shell)", Wired: true}
 		},
 		SetupOnly:  true,
-		SetupOrder: 9,
+		SetupOrder: 10,
 		Actions: map[string]string{
 			"os_exec":      catExec,
 			"os_python":    catExec, // os_python's code (TEN-584): running code is running a command

@@ -12,6 +12,7 @@ import (
 
 	"tenant/internal/logs"
 	"tenant/internal/logs/catalog"
+	"tenant/internal/logs/event"
 	"tenant/internal/sandbox"
 )
 
@@ -84,12 +85,13 @@ func confinementFields(c *sandbox.Confinement) []any {
 		"elapsed_ms", c.Elapsed.Milliseconds())
 }
 
-// auditRelayExec records the operator turning the Discord relay's exec mode
-// on or off, from surface. (cron-exec's switch is TEN-398's CronExecSwitched.)
-func auditRelayExec(on bool, surface string) {
+// auditRelayExec records the operator turning a relay's exec mode on or off,
+// from surface, as ev: the channel's event (security/4204 Discord, 4205
+// Telegram). (cron-exec's switch is TEN-398's CronExecSwitched.)
+func auditRelayExec(ev *event.Def, on bool, surface string) {
 	mode := "off"
 	if on {
 		mode = "on"
 	}
-	_ = catalog.RelayExecMode.Audit(context.Background(), "mode", mode, "actor", "operator", "surface", surface)
+	_ = ev.Audit(context.Background(), "mode", mode, "actor", "operator", "surface", surface)
 }

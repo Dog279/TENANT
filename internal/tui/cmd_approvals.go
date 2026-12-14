@@ -1,6 +1,6 @@
 package tui
 
-// Safety and approval commands: /approve, /deny, /permissions, and the offsite surfaces /relay and /imessage.
+// Safety and approval commands: /approve, /deny, /permissions, and the offsite surfaces /relay, /telegram and /imessage.
 
 import (
 	"fmt"
@@ -98,12 +98,36 @@ func (m *model) editPermissions(pc PermissionControl, header, cmd, usage string,
 	}
 }
 
-// slashRelay runs /relay.
+// relayChannel is what /relay (Discord) and /telegram say differently;
+// slashRelay is the one implementation of both.
+type relayChannel struct {
+	cmd, tag, name string // "/telegram"; "telegram", its replies' prefix; "Telegram"
+	execOff        string // the status line's mode with exec off
+	sendExcept     string // the sends exec off leaves open, as the permissions table notes them
+	execOffTail    string // what "exec off" adds
+	startHint      string // how the operator learns their id while none is set; "" when Enable refuses that
+}
+
+var (
+	discordRelay = relayChannel{cmd: "/relay", tag: "relay", name: "Discord",
+		execOff: "read/research/Discord comms only", sendExcept: " (Discord posts excepted)",
+		execOffTail: " (Discord posts still follow /relay permissions)"}
+	// On Telegram exec mode off refuses every send.
+	telegramRelay = relayChannel{cmd: "/telegram", tag: "telegram", name: "Telegram",
+		execOff: "read/research only", startHint: "the bot answers /start with your id"}
+)
+
+// slashRelay runs /relay (the Discord relay) and /telegram (TEN-526): start
+// and stop the offsite relay live; the choice persists.
 func slashRelay(m *model, line string) tea.Cmd {
-	_, _, arg := slashParts(line)
-	// Start/stop the offsite Discord relay live; the choice persists.
-	if m.cfg.Relay == nil {
-		m.sysChat("discord relay not available in this session")
+	_, cmd, arg := slashParts(line)
+	ch, ctl := discordRelay, m.cfg.Relay
+	if cmd == telegramRelay.cmd {
+		ch, ctl = telegramRelay, m.cfg.Telegram
+	}
+	low := strings.ToLower(ch.name)
+	if ctl == nil {
+		m.sysChat(low + " relay not available in this session")
 		return nil
 	}
 	fields := strings.Fields(arg)
@@ -114,100 +138,126 @@ func slashRelay(m *model, line string) tea.Cmd {
 	}
 	switch sub {
 	case "", "status":
-		running, opset, execOn := m.cfg.Relay.Status()
-		state := "stopped"
-		if running {
-			state = "running"
-		}
-		who := "no operator set — /relay allow <id>"
-		if opset {
-			who = "operator set"
-		}
-		mode := "exec off: read/research/Discord comms only"
-		if execOn {
-			mode = "EXEC ON: dangerous tools follow /relay permissions"
-		}
-		m.sysChat("discord relay: " + state + " (" + who + "; " + mode + ")  ·  approvals auto-deny after " + m.cfg.Relay.ApprovalTimeout().String() + "  ·  /relay permissions for per-category gating")
+		m.sysChat(relayStatus(ch, ctl))
 	case "permissions", "perms", "permission":
-		pc := m.cfg.Relay.Perms()
-		if pc == nil {
-			m.sysChat("relay permissions unavailable (discord not configured — /skill configure discord)")
-			return nil
-		}
-		pf := strings.Fields(rest)
-		switch {
-		case len(pf) == 0:
-			plain, styled := renderPermissionsFor(pc, "Discord relay permissions", "/relay permissions")
-			if _, _, execOn := m.cfg.Relay.Status(); !execOn {
-				note := "exec mode is off: exec, write, destructive, sandbox and send (Discord posts excepted) are refused whatever these modes say — /relay exec on to unlock"
-				plain += note + "\n"
-				styled += cErr.Render(note) + "\n"
-			}
-			m.sysChatStyled(plain, styled)
-		case strings.ToLower(pf[0]) == "set" && len(pf) >= 3:
-			cat, mode := strings.ToLower(pf[1]), strings.ToLower(pf[2])
-			ok, err := pc.SetPermission(cat, mode)
-			switch {
-			case err != nil:
-				m.sysChat("relay: " + err.Error())
-			case !ok:
-				m.sysChat("no such category " + pf[1] + " (see /relay permissions)")
-			default:
-				m.sysChat("🔐 relay " + cat + " → " + mode)
-			}
-		default:
-			m.sysChat("usage: /relay permissions   |   /relay permissions set <category> <ask|allow|deny>   (ask = button-approve in Discord)")
-		}
+		m.relayPermissions(ch, ctl, rest)
 	case "allow":
 		if rest == "" {
-			m.sysChat("usage: /relay allow <your-discord-user-id>")
+			m.sysChat("usage: " + ch.cmd + " allow <your-" + low + "-user-id>")
 			return nil
 		}
-		if err := m.cfg.Relay.SetOperator(rest); err != nil {
-			m.sysChat("relay: " + err.Error())
+		// SetOperator restarts a running relay bound to the new operator.
+		if err := ctl.SetOperator(rest); err != nil {
+			m.sysChat(ch.tag + ": " + err.Error())
+		} else if running, _, _ := ctl.Status(); running {
+			m.sysChat(ch.tag + ": operator set to " + rest + " — takes effect now")
 		} else {
-			m.sysChat("relay: operator set to " + rest + " — run /relay on to start")
+			m.sysChat(ch.tag + ": operator set to " + rest + " — run " + ch.cmd + " on to start")
 		}
 	case "on", "start", "enable":
-		if err := m.cfg.Relay.Enable(); err != nil {
-			m.sysChat("relay: " + err.Error())
+		if err := ctl.Enable(); err != nil {
+			m.sysChat(ch.tag + ": " + err.Error())
+		} else if _, opset, _ := ctl.Status(); !opset && ch.startHint != "" {
+			m.sysChat(ch.tag + ": started — with no operator set " + ch.startHint + "; then " + ch.cmd + " allow <id>")
 		} else {
-			m.sysChat("relay: started — DM your bot from the allowed account")
+			m.sysChat(ch.tag + ": started — DM your bot from the allowed account")
 		}
 	case "off", "stop", "disable":
-		if err := m.cfg.Relay.Disable(); err != nil {
-			m.sysChat("relay: " + err.Error())
+		if err := ctl.Disable(); err != nil {
+			m.sysChat(ch.tag + ": " + err.Error())
 		} else {
-			m.sysChat("relay: stopped")
+			m.sysChat(ch.tag + ": stopped")
 		}
 	case "exec":
 		on, ok := parseOnOff(rest)
 		if !ok {
-			m.sysChat("usage: /relay exec on|off  (on = unlock dangerous tools offsite, each following /relay permissions)")
+			m.sysChat("usage: " + ch.cmd + " exec on|off  (on = unlock dangerous tools offsite, each following " + ch.cmd + " permissions)")
 			return nil
 		}
-		if err := m.cfg.Relay.SetExec(on); err != nil {
-			m.sysChat("relay: " + err.Error())
+		if err := ctl.SetExec(on); err != nil {
+			m.sysChat(ch.tag + ": " + err.Error())
 		} else if on {
-			m.sysChat("relay: EXEC MODE ON — offsite exec/write/destructive/sandbox/send are now reachable, each following /relay permissions (ask = your button approval). /relay exec off to revoke.")
+			m.sysChat(ch.tag + ": EXEC MODE ON — offsite exec/write/destructive/sandbox/send are now reachable, each following " + ch.cmd + " permissions (ask = your button approval). " + ch.cmd + " exec off to revoke.")
 		} else {
-			m.sysChat("relay: exec mode off — offsite exec/write/destructive/sandbox/send are refused again (Discord posts still follow /relay permissions)")
+			m.sysChat(ch.tag + ": exec mode off — offsite exec/write/destructive/sandbox/send are refused again" + ch.execOffTail)
 		}
 	case "timeout":
 		d, err := time.ParseDuration(rest)
 		if rest == "" || err != nil {
-			m.sysChat("usage: /relay timeout <duration>  (e.g. 10m — how long an approval card waits for your tap before auto-denying; currently " + m.cfg.Relay.ApprovalTimeout().String() + ")")
+			m.sysChat("usage: " + ch.cmd + " timeout <duration>  (e.g. 10m — how long an approval card waits for your tap before auto-denying; currently " + ctl.ApprovalTimeout().String() + ")")
 			return nil
 		}
-		if err := m.cfg.Relay.SetApprovalTimeout(d); err != nil {
-			m.sysChat("relay: " + err.Error())
+		if err := ctl.SetApprovalTimeout(d); err != nil {
+			m.sysChat(ch.tag + ": " + err.Error())
 		} else {
-			m.sysChat("relay: approval cards now auto-deny after " + d.String())
+			m.sysChat(ch.tag + ": approval cards now auto-deny after " + d.String())
 		}
 	default:
-		m.sysChat("usage: /relay [status|allow <id>|on|off|exec on|off|timeout <duration>|permissions [set <cat> <mode>]]")
+		m.sysChat("usage: " + ch.cmd + " [status|allow <id>|on|off|exec on|off|timeout <duration>|permissions [set <cat> <mode>]]")
 	}
 	return nil
+}
+
+// relayStatus is the status line of /relay and /telegram, with what the relay
+// is waiting out when it says.
+func relayStatus(ch relayChannel, ctl RelayControl) string {
+	running, opset, execOn := ctl.Status()
+	state := "stopped"
+	if running {
+		state = "running"
+	}
+	who := "no operator set — " + ch.cmd + " allow <id>"
+	if ch.startHint != "" {
+		who = "no operator set — " + ch.startHint + "; then " + ch.cmd + " allow <id>"
+	}
+	if opset {
+		who = "operator set"
+	}
+	mode := "exec off: " + ch.execOff
+	if execOn {
+		mode = "EXEC ON: dangerous tools follow " + ch.cmd + " permissions"
+	}
+	trouble := ""
+	if t, ok := ctl.(interface{ Trouble() string }); ok && t.Trouble() != "" {
+		trouble = "  ·  " + t.Trouble()
+	}
+	return strings.ToLower(ch.name) + " relay: " + state + " (" + who + "; " + mode + ")" + trouble +
+		"  ·  approvals auto-deny after " + ctl.ApprovalTimeout().String() + "  ·  " + ch.cmd + " permissions for per-category gating"
+}
+
+// relayPermissions runs /relay permissions and /telegram permissions: the
+// relay's per-category ask|allow|deny, "ask" a button in the chat (TEN-231).
+func (m *model) relayPermissions(ch relayChannel, ctl RelayControl, rest string) {
+	pc := ctl.Perms()
+	if pc == nil {
+		low := strings.ToLower(ch.name)
+		m.sysChat(ch.tag + " permissions unavailable (" + low + " not configured — /skill configure " + low + ")")
+		return
+	}
+	pf := strings.Fields(rest)
+	switch {
+	case len(pf) == 0:
+		plain, styled := renderPermissionsFor(pc, ch.name+" relay permissions", ch.cmd+" permissions")
+		if _, _, execOn := ctl.Status(); !execOn {
+			note := "exec mode is off: exec, write, destructive, sandbox and send" + ch.sendExcept + " are refused whatever these modes say — " + ch.cmd + " exec on to unlock"
+			plain += "\n" + note
+			styled += "\n" + cErr.Render(note)
+		}
+		m.sysChatStyled(plain, styled)
+	case strings.ToLower(pf[0]) == "set" && len(pf) >= 3:
+		cat, mode := strings.ToLower(pf[1]), strings.ToLower(pf[2])
+		ok, err := pc.SetPermission(cat, mode)
+		switch {
+		case err != nil:
+			m.sysChat(ch.tag + ": " + err.Error())
+		case !ok:
+			m.sysChat("no such category " + pf[1] + " (see " + ch.cmd + " permissions)")
+		default:
+			m.sysChat("🔐 " + ch.tag + " " + cat + " → " + mode)
+		}
+	default:
+		m.sysChat("usage: " + ch.cmd + " permissions   |   " + ch.cmd + " permissions set <category> <ask|allow|deny>   (ask = button-approve in " + ch.name + ")")
+	}
 }
 
 // slashIMessage runs /imessage, /imsg.
@@ -475,6 +525,16 @@ func approvalCommands() []*slashCommand {
 				{Syntax: "/relay exec on|off", Desc: "unlock dangerous tools offsite, each following /relay permissions (default off)"},
 				{Syntax: "/relay timeout <duration>", Desc: "how long an approval card waits for your tap before auto-denying"},
 				{Syntax: "/relay permissions [set <cat> <mode>]", Desc: "per-category ask|allow|deny for the relay (ask = button-approve in Discord)"},
+			}},
+		{Names: []string{"/telegram"}, Section: "safety", Run: slashRelay,
+			Summary: "the offsite Telegram relay: status, operator, on/off, exec, timeout, permissions",
+			Rows: []cmdreg.Row{
+				{Syntax: "/telegram [status]", Desc: "whether the Telegram relay runs, its operator, whether exec is on, and any trouble"},
+				{Syntax: "/telegram on | off", Desc: "start/stop the relay live (the choice persists); with no operator set the bot answers /start with your id"},
+				{Syntax: "/telegram allow <telegram-user-id>", Desc: "set the one operator whose messages drive the agent; a running relay switches at once"},
+				{Syntax: "/telegram exec on|off", Desc: "unlock dangerous tools offsite, each following /telegram permissions (default off; off refuses every send)"},
+				{Syntax: "/telegram timeout <duration>", Desc: "how long an approval card waits for your tap before auto-denying"},
+				{Syntax: "/telegram permissions [set <cat> <mode>]", Desc: "per-category ask|allow|deny for the relay (ask = button-approve in Telegram)"},
 			}},
 		{Names: []string{"/imessage", "/imsg"}, Section: "safety", Run: slashIMessage,
 			Summary: "the iMessage responder: allowlist, on/off, permissions",

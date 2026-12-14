@@ -182,7 +182,7 @@ func TestApprover_TextReplyFreezesCard(t *testing.T) {
 // and persists it.
 func TestRelayManager_ApprovalTimeout(t *testing.T) {
 	a := newDiscordApprover(&fakeSender{}, nil)
-	m := &discordRelayManager{approver: a}
+	m := &relayManager{approver: a}
 	if m.ApprovalTimeout() != approvalTimeout {
 		t.Errorf("default = %s, got %s", approvalTimeout, m.ApprovalTimeout())
 	}

@@ -61,17 +61,18 @@ const (
 	cardStyleLegacy = "legacy"
 )
 
-// discordIO is the approver's Discord surface: a plain message, the two card
-// layouts (returning the message id so the card can be rewritten later), the
-// interaction ACKs, and an out-of-band edit for resolutions that happen without
-// an interaction token (expiry, text replies).
-type discordIO interface {
+// cardIO is the approver's channel surface, in Discord's terms: a plain
+// message, the two card layouts (returning the message id so the card can be
+// rewritten later), the click ACKs, and an out-of-band edit for resolutions
+// that happen without a click (expiry, text replies). Telegram implements it
+// too (telegramrelay.go): one layout, a click answered then edited.
+type cardIO interface {
 	Send(ctx context.Context, channelID, content string) error
 	SendComponents(ctx context.Context, channelID, content string, buttons []discord.Button) (messageID string, err error)
 	SendCard(ctx context.Context, channelID, content string, buttons []discord.Button) (messageID string, err error)
 	RespondInteraction(ctx context.Context, interactionID, token, content string) error
-	RespondUpdate(ctx context.Context, interactionID, token, content string, buttons []discord.Button, v2 bool) error
-	RespondEphemeral(ctx context.Context, interactionID, token, text string) error
+	RespondUpdate(ctx context.Context, in discord.Interaction, content string, buttons []discord.Button, v2 bool) error
+	RespondEphemeral(ctx context.Context, in discord.Interaction, text string) error
 	EditMessage(ctx context.Context, channelID, messageID, content string, buttons []discord.Button, v2 bool) error
 }
 
@@ -88,15 +89,16 @@ type pendingApproval struct {
 }
 
 // cardVerdict is a resolution handed to the waiting decide: the answer, and
-// the Discord user who gave it, for the approval's Security record.
+// the channel's user who gave it, for the approval's Security record.
 type cardVerdict struct {
 	ok bool
 	by string
 }
 
-// discordApprover satisfies a plugin Policy.Confirm: func(ctx, action, detail) bool.
-type discordApprover struct {
-	io        discordIO
+// cardApprover satisfies a plugin Policy.Confirm: func(ctx, action, detail) bool.
+type cardApprover struct {
+	io        cardIO
+	ch        *relayChannel // which channel's cards; nil is Discord (relaychannel.go)
 	log       *slog.Logger
 	timeout   time.Duration
 	cardStyle string           // cardStyleV2 (default) | cardStyleLegacy
@@ -108,21 +110,45 @@ type discordApprover struct {
 	pending map[string]*pendingApproval // nonce → outstanding prompt
 }
 
-func newDiscordApprover(io discordIO, log *slog.Logger) *discordApprover {
-	return &discordApprover{
+func newDiscordApprover(io cardIO, log *slog.Logger) *cardApprover {
+	return &cardApprover{
 		io: io, log: log, timeout: approvalTimeout, cardStyle: cardStyleV2, now: time.Now,
 		pending: map[string]*pendingApproval{},
 	}
 }
 
+// configure sets the operator's card knobs on a live approver, under its
+// lock, since a turn may be reading them in decide or postCard. A zero
+// timeout, an empty style or a nil notify leaves that knob as it is.
+func (a *cardApprover) configure(timeout time.Duration, style string, notify func(string)) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if timeout > 0 {
+		a.timeout = timeout
+	}
+	if style != "" {
+		a.cardStyle = style
+	}
+	if notify != nil {
+		a.notify = notify
+	}
+}
+
+// knobs reads what configure sets.
+func (a *cardApprover) knobs() (time.Duration, string, func(string)) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.timeout, a.cardStyle, a.notify
+}
+
 // setChannel records where approval prompts for the active turn should post.
-func (a *discordApprover) setChannel(ch string) {
+func (a *cardApprover) setChannel(ch string) {
 	a.mu.Lock()
 	a.channel = ch
 	a.mu.Unlock()
 }
 
-func (a *discordApprover) curChannel() string {
+func (a *cardApprover) curChannel() string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.channel
@@ -137,10 +163,16 @@ func approvalButtons(nonce string, disabled bool) []discord.Button {
 	}
 }
 
+// kind is the channel the approver's cards go to.
+func (a *cardApprover) kind() *relayChannel { return orDiscord(a.ch) }
+
 // cardText is the prompt body: what is being asked, nothing else. The nonce
 // reply instructions only appear on the plain-text fallback.
-func cardText(action, detail string) string {
+func (a *cardApprover) cardText(action, detail string) string {
 	s := "**Approval needed:** " + action
+	if a.kind().plain {
+		s = "Approval needed: " + action
+	}
 	if d := clipDetail(detail); d != "" {
 		s += "\n" + d
 	}
@@ -149,7 +181,7 @@ func cardText(action, detail string) string {
 
 // verdictText rewrites a card to its outcome while KEEPING the action/detail,
 // so the message remains a record of what was decided, by whom, and when.
-func verdictText(p *pendingApproval, verdict, by string, at time.Time) string {
+func (a *cardApprover) verdictText(p *pendingApproval, verdict, by string, at time.Time) string {
 	var line string
 	switch verdict {
 	case "approved":
@@ -159,27 +191,30 @@ func verdictText(p *pendingApproval, verdict, by string, at time.Time) string {
 	default:
 		line = "⌛ Expired — auto-denied"
 	}
-	if by != "" {
+	switch {
+	case by != "" && a.kind().plain:
+		line += " by " + by
+	case by != "":
 		line += " by <@" + by + ">"
 	}
 	line += " · " + at.UTC().Format("15:04 UTC")
-	return cardText(p.action, p.detail) + "\n\n" + line
+	return a.cardText(p.action, p.detail) + "\n\n" + line
 }
 
 // Confirm posts a card and blocks for the operator's verdict. It is
 // approve-ONCE (the bool is "proceed with THIS action"); ctx/timeout/no-channel
 // all DENY (fail closed). Holds no mode/session state.
-func (a *discordApprover) Confirm(ctx context.Context, action, detail string) bool {
+func (a *cardApprover) Confirm(ctx context.Context, action, detail string) bool {
 	return a.decide(ctx, action, detail) == control.ApproveOnce
 }
 
 // decide is Confirm with the cause of a no kept, for the approval record:
 // DenyOnce when the operator denied (or there is no channel to ask in),
 // Expired when nobody answered before the timeout or the turn ended.
-func (a *discordApprover) decide(ctx context.Context, action, detail string) control.ApprovalDecision {
+func (a *cardApprover) decide(ctx context.Context, action, detail string) control.ApprovalDecision {
 	channel := a.curChannel()
 	if channel == "" || a.io == nil {
-		discord.CardNoChannel.Log(ctx, "action", action)
+		a.kind().ev.CardNoChannel.Log(ctx, "action", action)
 		return control.DenyOnce
 	}
 	nonce := genNonce()
@@ -195,11 +230,12 @@ func (a *discordApprover) decide(ctx context.Context, action, detail string) con
 
 	a.postCard(ctx, nonce, p)
 
-	tctx, cancel := context.WithTimeout(ctx, a.timeout)
+	timeout, _, _ := a.knobs()
+	tctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	select {
 	case v := <-p.reply: // the resolver already rewrote the card
-		approval.DecidedBy(ctx, "discord:"+v.by, "nonce", nonce)
+		approval.DecidedBy(ctx, a.kind().name+":"+v.by, "nonce", nonce)
 		if v.ok {
 			return control.ApproveOnce
 		}
@@ -215,41 +251,42 @@ func (a *discordApprover) decide(ctx context.Context, action, detail string) con
 // nonce reply instructions. Each degradation is logged, and the last one also
 // surfaces on the operator feed, so a prompt can never fail to reach Discord
 // silently again.
-func (a *discordApprover) postCard(ctx context.Context, nonce string, p *pendingApproval) {
-	content := cardText(p.action, p.detail)
+func (a *cardApprover) postCard(ctx context.Context, nonce string, p *pendingApproval) {
+	content := a.cardText(p.action, p.detail)
 	buttons := approvalButtons(nonce, false)
-	if a.cardStyle != cardStyleLegacy {
+	timeout, style, notify := a.knobs()
+	if style != cardStyleLegacy {
 		id, err := a.io.SendCard(ctx, p.channel, content, buttons)
 		if err == nil {
 			a.setCard(p, id, true)
-			discord.CardPosted.Log(ctx, "message", id, "channel", p.channel, "layout", "v2", "action", p.action)
+			a.kind().ev.CardPosted.Log(ctx, "message", id, "channel", p.channel, "layout", "v2", "action", p.action)
 			return
 		}
-		discord.CardFallback.Log(ctx, "fallback", "legacy buttons", "channel", p.channel, "err", err)
+		a.kind().ev.CardFallback.Log(ctx, "fallback", "legacy buttons", "channel", p.channel, "err", err)
 	}
 	id, err := a.io.SendComponents(ctx, p.channel, content, buttons)
 	if err == nil {
 		a.setCard(p, id, false)
-		discord.CardPosted.Log(ctx, "message", id, "channel", p.channel, "layout", "legacy", "action", p.action)
+		a.kind().ev.CardPosted.Log(ctx, "message", id, "channel", p.channel, "layout", "legacy", "action", p.action)
 		return
 	}
-	discord.CardFallback.Log(ctx, "fallback", "a text prompt", "channel", p.channel, "err", err)
-	if a.notify != nil {
-		a.notify("discord approval: buttons failed to post in " + p.channel + " — sent a text prompt instead (reply APPROVE-" + nonce + " / deny)")
+	a.kind().ev.CardFallback.Log(ctx, "fallback", "a text prompt", "channel", p.channel, "err", err)
+	if notify != nil {
+		notify(a.kind().name + " approval: buttons failed to post in " + p.channel + " — sent a text prompt instead (reply APPROVE-" + nonce + " / deny)")
 	}
-	a.post(p.channel, fmt.Sprintf("%s\nReply `APPROVE-%s` to approve or `deny` (auto-denies in %s).", content, nonce, a.timeout))
+	a.post(p.channel, fmt.Sprintf("%s\nReply %s to approve or %s (auto-denies in %s).", content, a.code("APPROVE-"+nonce), a.code("deny"), timeout))
 }
 
 // setCard and card guard the posted card's id and layout: postCard sets them
 // after the entry is already pending (so an early reply still finds it), while
 // the click and text resolvers read them from other goroutines.
-func (a *discordApprover) setCard(p *pendingApproval, msgID string, v2 bool) {
+func (a *cardApprover) setCard(p *pendingApproval, msgID string, v2 bool) {
 	a.mu.Lock()
 	p.msgID, p.v2 = msgID, v2
 	a.mu.Unlock()
 }
 
-func (a *discordApprover) card(p *pendingApproval) (msgID string, v2 bool) {
+func (a *cardApprover) card(p *pendingApproval) (msgID string, v2 bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return p.msgID, p.v2
@@ -258,32 +295,32 @@ func (a *discordApprover) card(p *pendingApproval) (msgID string, v2 bool) {
 // expire freezes the ORIGINAL card as expired (buttons disabled) so no live
 // buttons linger after the auto-deny, then logs the outcome. When no card ever
 // posted, it falls back to a line.
-func (a *discordApprover) expire(nonce string, p *pendingApproval) {
-	a.logInfo("discord approval expired — denied", "channel", p.channel, "action", p.action,
+func (a *cardApprover) expire(nonce string, p *pendingApproval) {
+	a.logInfo(a.kind().name+" approval expired — denied", "channel", p.channel, "action", p.action,
 		"waited", a.now().Sub(p.postedAt).Round(time.Second))
 	if msgID, v2 := a.card(p); msgID != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		if err := a.io.EditMessage(ctx, p.channel, msgID, verdictText(p, "expired", "", a.now()), approvalButtons(nonce, true), v2); err == nil {
+		if err := a.io.EditMessage(ctx, p.channel, msgID, a.verdictText(p, "expired", "", a.now()), approvalButtons(nonce, true), v2); err == nil {
 			return
 		} else {
-			discord.CardEditFailed.Log(ctx, "message", msgID, "verdict", "expired", "err", err)
+			a.kind().ev.CardEditFailed.Log(ctx, "message", msgID, "verdict", "expired", "err", err)
 		}
 	}
-	a.post(p.channel, fmt.Sprintf("⌛ approval `%s` expired — denied.", nonce))
+	a.post(p.channel, fmt.Sprintf("⌛ approval %s expired — denied.", a.code(nonce)))
 }
 
 // freeze rewrites a card to its verdict after a TEXT resolution (there is no
 // interaction token to ACK with), via an out-of-band edit. Best-effort.
-func (a *discordApprover) freeze(nonce string, p *pendingApproval, verdict, by string) {
+func (a *cardApprover) freeze(nonce string, p *pendingApproval, verdict, by string) {
 	msgID, v2 := a.card(p)
 	if msgID == "" {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	if err := a.io.EditMessage(ctx, p.channel, msgID, verdictText(p, verdict, by, a.now()), approvalButtons(nonce, true), v2); err != nil {
-		discord.CardEditFailed.Log(ctx, "message", msgID, "verdict", verdict, "err", err)
+	if err := a.io.EditMessage(ctx, p.channel, msgID, a.verdictText(p, verdict, by, a.now()), approvalButtons(nonce, true), v2); err != nil {
+		a.kind().ev.CardEditFailed.Log(ctx, "message", msgID, "verdict", verdict, "err", err)
 	}
 }
 
@@ -291,7 +328,7 @@ func (a *discordApprover) freeze(nonce string, p *pendingApproval, verdict, by s
 // the message WAS an approval reply (exact nonce → approve that one; deny/no →
 // deny all pending), so the relay must not treat it as a new turn or rate-limit
 // it. A non-matching message returns false (it's a normal turn).
-func (a *discordApprover) tryConsume(in discord.Inbound) bool {
+func (a *cardApprover) tryConsume(in discord.Inbound) bool {
 	text := strings.ToLower(strings.TrimSpace(in.Content))
 	a.mu.Lock()
 	if len(a.pending) == 0 {
@@ -312,7 +349,7 @@ func (a *discordApprover) tryConsume(in discord.Inbound) bool {
 		a.mu.Unlock()
 		for _, h := range denied {
 			a.freeze(h.nonce, h.p, "denied", in.AuthorID)
-			a.logInfo("discord approval resolved", "outcome", "denied", "via", "text", "by", in.AuthorID,
+			a.logInfo(a.kind().name+" approval resolved", "outcome", "denied", "via", "text", "by", in.AuthorID,
 				"channel", h.p.channel, "action", h.p.action, "latency", a.now().Sub(h.p.postedAt).Round(time.Millisecond))
 		}
 		a.post(channel, "⛔ denied.")
@@ -324,7 +361,7 @@ func (a *discordApprover) tryConsume(in discord.Inbound) bool {
 			trySignal(p.reply, cardVerdict{true, in.AuthorID})
 			a.mu.Unlock()
 			a.freeze(nonce, p, "approved", in.AuthorID)
-			a.logInfo("discord approval resolved", "outcome", "approved", "via", "text", "by", in.AuthorID,
+			a.logInfo(a.kind().name+" approval resolved", "outcome", "approved", "via", "text", "by", in.AuthorID,
 				"channel", p.channel, "action", p.action, "latency", a.now().Sub(p.postedAt).Round(time.Millisecond))
 			a.post(channel, "✅ approved.")
 			return true
@@ -339,7 +376,7 @@ func (a *discordApprover) tryConsume(in discord.Inbound) bool {
 // under a bounded ctx — and only then releases the waiting Confirm. Discord
 // invalidates the interaction 3 s after the click, so nothing may run ahead of
 // the ACK. Returns true when the click was an approval button.
-func (a *discordApprover) tryInteraction(in discord.Interaction) bool {
+func (a *cardApprover) tryInteraction(in discord.Interaction) bool {
 	approve, nonce, ok := parseButtonID(in.CustomID)
 	if !ok {
 		return false
@@ -352,8 +389,8 @@ func (a *discordApprover) tryInteraction(in discord.Interaction) bool {
 	if p == nil {
 		// Stale click (already resolved / expired): tell only the clicker and
 		// leave the card exactly as its resolution left it.
-		if err := a.io.RespondEphemeral(ctx, in.ID, in.Token, "⌛ This approval already resolved or expired."); err != nil {
-			discord.AckFailed.Log(ctx, "click", "stale", "err", err)
+		if err := a.io.RespondEphemeral(ctx, in, "⌛ This approval already resolved or expired."); err != nil {
+			a.kind().ev.AckFailed.Log(ctx, "click", "stale", "err", err)
 		}
 		return true
 	}
@@ -362,25 +399,25 @@ func (a *discordApprover) tryInteraction(in discord.Interaction) bool {
 		verdict = "denied"
 	}
 	_, v2 := a.card(p)
-	if err := a.io.RespondUpdate(ctx, in.ID, in.Token, verdictText(p, verdict, in.UserID, a.now()), approvalButtons(nonce, true), v2); err != nil {
-		discord.AckFailed.Log(ctx, "click", verdict, "err", err)
+	if err := a.io.RespondUpdate(ctx, in, a.verdictText(p, verdict, in.UserID, a.now()), approvalButtons(nonce, true), v2); err != nil {
+		a.kind().ev.AckFailed.Log(ctx, "click", verdict, "err", err)
 	}
 	trySignal(p.reply, cardVerdict{approve, in.UserID})
-	a.logInfo("discord approval resolved", "outcome", verdict, "via", "button", "by", in.UserID,
+	a.logInfo(a.kind().name+" approval resolved", "outcome", verdict, "via", "button", "by", in.UserID,
 		"channel", p.channel, "action", p.action, "latency", a.now().Sub(p.postedAt).Round(time.Millisecond))
 	return true
 }
 
 // ackEphemeral answers a click the approver will not act on (not the operator,
 // or a button that isn't wired) so it never shows "interaction failed".
-func (a *discordApprover) ackEphemeral(in discord.Interaction, text string) {
+func (a *cardApprover) ackEphemeral(in discord.Interaction, text string) {
 	if a.io == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), ackTimeout)
 	defer cancel()
-	if err := a.io.RespondEphemeral(ctx, in.ID, in.Token, text); err != nil {
-		discord.AckFailed.Log(ctx, "click", "ignored", "err", err)
+	if err := a.io.RespondEphemeral(ctx, in, text); err != nil {
+		a.kind().ev.AckFailed.Log(ctx, "click", "ignored", "err", err)
 	}
 }
 
@@ -397,7 +434,7 @@ func parseButtonID(custom string) (approve bool, nonce string, ok bool) {
 
 // post sends a line best-effort; discord.Service.SendMessage's Delivery
 // activity records a failure.
-func (a *discordApprover) post(channel, content string) {
+func (a *cardApprover) post(channel, content string) {
 	if a.io == nil {
 		return
 	}
@@ -406,7 +443,15 @@ func (a *discordApprover) post(channel, content string) {
 	_ = a.io.Send(ctx, channel, content)
 }
 
-func (a *discordApprover) logInfo(msg string, kv ...any) {
+// code marks s as typed text: backticks where the channel renders them.
+func (a *cardApprover) code(s string) string {
+	if a.kind().plain {
+		return s
+	}
+	return "`" + s + "`"
+}
+
+func (a *cardApprover) logInfo(msg string, kv ...any) {
 	if a.log != nil {
 		a.log.Info(msg, kv...)
 	}

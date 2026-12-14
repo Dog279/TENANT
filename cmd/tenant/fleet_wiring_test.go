@@ -360,7 +360,9 @@ func TestARelaysAgentIsToldTheFleetOnceTheRelayIsOpened(t *testing.T) {
 		}
 		var err error
 		if relay == surfaceDiscord {
-			ag, _, _, _, err = buildDiscordAgent("not-a-token", discordAgentDeps{router: router, soulLive: live, fullTools: mux, fullDisp: mux, log: quietLog})
+			var parts relayParts
+			parts, err = buildDiscordAgent("not-a-token", discordAgentDeps{router: router, soulLive: live, fullTools: mux, fullDisp: mux, log: quietLog})
+			ag = parts.runner
 		} else {
 			ag, err = buildIMessageAgent(imessageAgentDeps{router: router, soulLive: live, fullTools: mux, fullDisp: mux, log: quietLog})
 		}

@@ -46,7 +46,7 @@ func onepasswordPlugin() *pluginDescriptor {
 		Version:     1,
 		Tools:       func() []model.ToolSpec { return onepassword.NewDispatcher(nil, onepassword.Policy{}).Tools() },
 		Configure:   onepasswordSkillKind,
-		SetupOrder:  10,
+		SetupOrder:  11,
 		Actions: map[string]string{
 			onepassword.ActionReveal:  catEgress,      // a secret enters the model's context
 			onepassword.ActionWrite:   catWrite,       // op_create, op_edit

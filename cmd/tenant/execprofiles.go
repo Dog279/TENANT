@@ -72,7 +72,7 @@ import (
 )
 
 // execSurfaces lists every exec surface (origin_core.go), in display order.
-var execSurfaces = []string{surfaceLocal, surfaceDiscord, surfaceIMessage, surfaceCronExec, surfaceCronShell}
+var execSurfaces = []string{surfaceLocal, surfaceDiscord, surfaceTelegram, surfaceIMessage, surfaceCronExec, surfaceCronShell}
 
 // actionExecUnsandboxed is the approval action raised when a sandbox refused an
 // os_exec command and the turn wants it re-run outside the sandbox. categorize

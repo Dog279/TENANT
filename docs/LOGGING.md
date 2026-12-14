@@ -15,6 +15,7 @@ book's store ([below](#the-dashboard)).
 ├── research/                     ← /research passes and their record failures
 ├── approvals/                    ← every gated-action decision: pending / approved / denied / expired (kept this release; they move into security)
 ├── discord/                      ← the relay: inbound messages, the relay agent's actions, relay logs
+├── telegram/                     ← the Telegram relay: its long poll, messages, cards, the relay agent's actions
 ├── imessage/
 ├── cron/                         ← scheduled-job runner agents + the engine
 ├── eval/                         ← each eval run and its tasks, regressions, trend updates, harness errors; the task agents' turns
@@ -105,9 +106,9 @@ Nothing in serve or the TUI writes around the log book (TEN-363):
   only its own copy: serve's setup and health lines under `system`, the TUI's
   self-improvement results under `improve`, research progress under `research`
   and the model reconnect monitor under `model`.
-- The Discord relay, iMessage and cron agents' tool calls, results and finals
-  are filed under `discord`, `imessage` and `cron` under the TUI as under
-  serve. Sub-agents' own lines go to `subagents`, not `turns`. A peer that stops
+- The Discord relay, Telegram relay, iMessage and cron agents' tool calls,
+  results and finals are filed under `discord`, `telegram`, `imessage` and
+  `cron` under the TUI as under serve. Sub-agents' own lines go to `subagents`, not `turns`. A peer that stops
   answering health probes, or comes back, is logged under `peering`.
 - A scheduled job's tool calls show in the TUI's activity feed as
   `cron:<tool>` (`→ cron:web_search …`), and the log views (the TUI's `/logs`,
@@ -333,8 +334,15 @@ what the operator believes reach the operator too:
 - **A dashboard chat turn that failed** (a full turn queue, a model that will
   not resolve) is logged under `dashboard` and shown in the chat as
   `⚠ turn failed: …`. A turn you stopped is not a failure.
-- **Discord and iMessage** write catalogued events (`discord/…`,
-  `imessage/…` in [EVENTS.md](EVENTS.md)). The gateway records how each
+- **Discord, Telegram and iMessage** write catalogued events (`discord/…`,
+  `telegram/…`, `imessage/…` in [EVENTS.md](EVENTS.md)). Telegram's long poll
+  is one `Connection` activity from the relay starting to it stopping; a
+  failed poll is a warning and retried with backoff, and another client
+  polling the same bot token (`telegram/2002`) stops the relay, which shows
+  "token in use elsewhere" as its status until it is turned on again. A message from anyone
+  but the operator is logged at most once an hour per sender (`telegram/1004`),
+  never its text. The bot token is never in a line: the client strips it from
+  every error. The gateway records how each
   session ended and how it reconnects: a drop, a failed RESUME or IDENTIFY,
   an invalidated session or a missed heartbeat at WARN, a reconnect Discord
   asked for at INFO. Undecodable payloads are recorded, and a fatal stop fails
@@ -810,7 +818,8 @@ filled in as for any event. Keywords are `audit.success` or `audit.failure`.
   (`4104`), expired (`4105`), each with `category`, `action`, `detail`
   (scrubbed) and `origin` (the surface that raised it). `via` says what
   decided: `operator` (the actor names who: `operator` on the TUI or the
-  dashboard, `discord:<user id>` on a Discord card, with the card's `nonce`;
+  dashboard, `discord:<user id>` on a Discord card and `telegram:<user id>` on
+  a Telegram one, with the card's `nonce`;
   the operator on an iMessage reply, with its nonce), or a standing setting
   (`mode`, `session`, `rule`, `lock`, `cron`), or `no_surface`. Every broker
   path writes them, prompts and policy verdicts alike; so do the cron-exec
@@ -831,8 +840,8 @@ filled in as for any event. Keywords are `audit.success` or `audit.failure`.
   whether that hit the output cap, and the time taken. A sandbox refusal is
   `4202`, a refused command re-run after one `4203` (`why`: `approved` or
   `dry_run`; `where`: on the host, or in a container with one more grant),
-  and the Discord relay's exec mode turned on or off `4204` (cron-exec's is
-  `4704`, below).
+  the Discord relay's exec mode turned on or off `4204` and the Telegram
+  relay's `4205` (cron-exec's is `4704`, below).
 - **Access:** dashboard sign-in and sign-out (`4301`, `4302`); a request
   refused (`4303`, `reason`: `token` for a wrong dashboard or peer token,
   `sign_in`, `csrf`, `host`, `origin`; a request with no token at all is only
@@ -855,8 +864,8 @@ Each record below is written through `Def.Audit` by the code that makes the
 change, before it returns (design §10.1; `docs/EVENTS.md` has each ID). It
 names who made the change, `actor` (`operator`, `agent`, or `tenant` for a
 scheduled sweep), and from where, `surface` (`tui`, `dashboard`, `cli`, or,
-for the agent, its turn's surface: `local`, `discord`, `imessage`,
-`cron-exec`); an agent's change also carries its turn's `trace_id`.
+for the agent, its turn's surface: `local`, `discord`, `telegram`,
+`imessage`, `cron-exec`); an agent's change also carries its turn's `trace_id`.
 
 - **Configuration** (`security/4501`): every save of `config.json` or
   `settings.<agent>.json` that changes something, whoever saves it (the

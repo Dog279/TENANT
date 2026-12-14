@@ -5,6 +5,43 @@ Releases page.
 
 ## Unreleased
 
+- **Telegram.** Tenant answers you over Telegram as it does over Discord: make a bot with
+  @BotFather, `/configure telegram` and paste its token, then message the bot `/start`.
+  Until you name an operator it answers `/start` with your numeric user id and drives
+  nobody; `/telegram allow <id>` makes you the operator, at once. From then on your private
+  messages drive a dedicated Telegram agent (its own working set, the shared memory),
+  photos and documents up to the Bot API's 20 MB land in the relay inbox, and a gated
+  action asks with Approve and Deny buttons that only your account can press; a resolved
+  card loses its buttons and keeps the verdict. `/telegram` has `/relay`'s rows (status,
+  on, off, allow, exec, timeout, permissions), the dashboard's Access page has a Telegram
+  section, and exec mode is off by default, refusing commands, writes, irreversible
+  actions and sends from Telegram until you turn it on. The bot long-polls, so nothing
+  listens on a port, and a message sent while Tenant was down arrives when it starts. If
+  a second client polls the same token, the relay stops ("token in use elsewhere") rather
+  than share your messages with it. A message you forward to the bot reaches the agent
+  marked as someone else's words. `/telegram allow none` reopens the `/start` window. A
+  skill's scripts do not run from Telegram, as from Discord and iMessage. The main agent
+  can message you there with `telegram_send_message`. (TEN-526)
+
+- **Results to your phone: `deliver`.** A scheduled job's result and a finished `/goal`
+  can now reach you on Discord or Telegram as well as on the activity feed:
+  `/deliver telegram` (or the Access page, or `"deliver"` in config.json, read on every
+  result). The feed always keeps its line; the channel gets the line and the job's
+  answer, once. Pointing it at a channel that is off or has no operator is refused with
+  the reason, and if the channel is off when a result comes, the feed says so. A run a
+  webhook started sends only its line: its result stays on this machine. (TEN-527)
+
+- **`/relay allow` and `/telegram allow` take effect at once.** Setting the operator of a
+  running relay restarts it bound to the new one; before, the old operator kept driving
+  it until the next start, and messages Tenant sent you (a remote sign-in that died, the
+  Security log's witness) still went to the old operator's DM. (TEN-525)
+
+- **Only the operator answers a Discord approval.** Someone in a server who mentioned the
+  bot could type `deny` and deny every pending card, or type a text-fallback card's
+  nonce shown in the channel and approve it. Now only the operator's reply counts, as
+  only the operator's button click always did. A relay that stopped on its own (a
+  revoked token) now shows as stopped, and `/relay on` starts it again. (TEN-525)
+
 - **The agent's scheduled-job tools ask first, and leave jobs that run commands to you.**
   `cron_add`, `cron_set_enabled`, `cron_run_now` and `cron_remove` changed the schedule
   without asking anyone, from any surface, Discord and iMessage included, so a turn that

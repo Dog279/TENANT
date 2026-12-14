@@ -21,10 +21,10 @@ func TestConfigureSkills_EndToEnd(t *testing.T) {
 	dir := t.TempDir()
 	creds, _ := loadCredentials(dir)
 
-	// Wizard order is wiki, sql, gsuite, x, imessage, discord, github, web, os.
+	// Wizard order is wiki, sql, gsuite, x, imessage, discord, telegram, github, web, os.
 	// Enable wiki (local, no probe), skip sql/gsuite, enable x (framework:
 	// invalid bearer → re-ask → valid; decline the probe), enable imessage
-	// (local secret), skip discord/github/web, enable os (no fields).
+	// (local secret), skip discord/telegram/github/web, enable os (no fields).
 	validBearer := strings.Repeat("A", 90)
 	in := feed(
 		"y", "/tmp/wiki", // wiki: enable + dir
@@ -33,6 +33,7 @@ func TestConfigureSkills_EndToEnd(t *testing.T) {
 		"y", "bad", validBearer, "n", // x: enable, invalid bearer, valid bearer, decline verify
 		"y", "http://localhost:1234", "imsg-pass", // imessage: enable + url + password
 		"n", // discord: skip
+		"n", // telegram: skip
 		"n", // github: skip
 		"n", // web: skip
 		"y", // os: enable (no fields)

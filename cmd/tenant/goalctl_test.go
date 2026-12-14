@@ -386,7 +386,7 @@ func TestGoalControl_StaleJudgeLeavesTheNextGoalAlone(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		gc := newGoalControl(ag, 0)
+		gc := newGoalControl(ag, 0, nil)
 		if _, _, err := gc.Set(context.Background(), "old goal"); err != nil {
 			t.Fatal(err)
 		}

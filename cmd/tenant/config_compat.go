@@ -28,6 +28,7 @@ type (
 	dashboardConfig     = config.Dashboard
 	peerConfig          = config.Peer
 	relayConfig         = config.Relay
+	channelConfig       = config.Channel
 	imessageConfig      = config.IMessage
 	improveConfig       = config.Improve
 	cronJobConfig       = config.CronJob

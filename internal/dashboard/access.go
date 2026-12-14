@@ -2,9 +2,10 @@ package dashboard
 
 // access.go is the server-rendered "Access" admin section (TEN-208): manage who
 // can reach the agent over the offsite channels, from the web GUI. It mirrors
-// the TUI's /imessage and /relay commands — the iMessage drive-allowlist +
-// responder + per-category permissions, and the Discord relay (operator /
-// on-off / exec / per-category permissions). Same idiom as cron.go: an
+// the TUI's /imessage, /relay and /telegram commands — the iMessage
+// drive-allowlist + responder + per-category permissions, the Discord and
+// Telegram relays (operator / on-off / exec / per-category permissions), and
+// where scheduled job and goal results go (/deliver). Same idiom as cron.go: an
 // AccessControl interface (satisfied in cmd/tenant via dashAccess), unconditional
 // route mounting with nil-guarded handlers, and form mutations answered by
 // formDone: in place when Datastar posts them (the page keeps its scroll and a
@@ -14,13 +15,14 @@ package dashboard
 // dashboard's existing auth (Run wraps the mux in secure()); mutations are POST.
 
 import (
+	"cmp"
 	"fmt"
 	"net/http"
 	"strings"
 )
 
 // AccessControl is the runtime Access surface the dashboard drives. cmd/tenant
-// adapts its imessageAllowManager + discordRelayManager to it (see dashAccess).
+// adapts its imessageAllowManager + relayManager to it (see dashAccess).
 // A nil control renders an "isn't configured" state rather than 404ing the nav
 // link; each channel degrades independently via the *Available flags on
 // AccessView (iMessage responder needs a Mac or a BlueBubbles server; Discord needs a bot token).
@@ -42,6 +44,18 @@ type AccessControl interface {
 	SetRelayOperator(id string) error
 	SetRelayExec(on bool) error
 	SetRelayPermission(category, mode string) (changed bool, err error)
+
+	// Telegram relay (TEN-526): Discord's controls. Setting the operator
+	// restarts a running relay.
+	SetTelegramEnabled(on bool) error
+	SetTelegramOperator(id string) error
+	SetTelegramExec(on bool) error
+	SetTelegramPermission(category, mode string) (changed bool, err error)
+
+	// SetDeliver points scheduled job and goal results at "feed" or a
+	// channel (TEN-527). A channel that is off or has no operator is refused,
+	// with a PlainError saying why.
+	SetDeliver(target string) error
 }
 
 // PermissionRow is one safety category's current mode, render-ready. It mirrors
@@ -77,7 +91,50 @@ type AccessView struct {
 	OperatorID       string
 	ExecOn           bool
 	DiscordPerms     []PermissionRow
+
+	// Telegram (TEN-526): its relay may run with no operator, answering
+	// /start with the sender's user ID.
+	Telegram RelayView
+
+	// Where scheduled job and goal results go besides the activity feed
+	// (TEN-527): "feed" or a channel's name. No targets: not available here.
+	Deliver        string
+	DeliverTargets []string // "feed" first
 }
+
+// RelayView is a relay channel's state: Telegram's. Discord's is
+// AccessView's own fields, which came first; Relays draws both alike.
+type RelayView struct {
+	Available   bool // the relay permission surface is wired
+	Configured  bool // a bot token is set (the relay can actually run)
+	Running     bool
+	OperatorSet bool
+	OperatorID  string
+	ExecOn      bool
+	Perms       []PermissionRow
+	Trouble     string // what the running relay is waiting out, e.g. its token polled elsewhere
+}
+
+// relaySection is one relay's section of the page: its state, and its name
+// in the form paths (/access/<Name>/...) and in a sentence.
+type relaySection struct {
+	RelayView
+	Name, Label string
+}
+
+// Relays are the page's relay sections, Discord's then Telegram's, both
+// drawn by the template access-relay.
+func (v AccessView) Relays() []relaySection {
+	discord := RelayView{Available: v.DiscordAvailable, Configured: v.RelayConfigured, Running: v.RelayRunning,
+		OperatorSet: v.OperatorSet, OperatorID: v.OperatorID, ExecOn: v.ExecOn, Perms: v.DiscordPerms}
+	return []relaySection{{discord, "discord", "Discord"}, {v.Telegram, "telegram", "Telegram"}}
+}
+
+// targetLabels name the deliver targets on the page.
+var targetLabels = map[string]string{"feed": "The activity feed only", "discord": "Discord", "telegram": "Telegram"}
+
+// TargetLabel names a deliver target; one it doesn't know shows as it is.
+func (AccessView) TargetLabel(t string) string { return cmp.Or(targetLabels[t], t) }
 
 // SetAccess installs the access control after construction (mirrors SetCron).
 // Safe to call before serving; handlers nil-guard until it's set.
@@ -102,10 +159,17 @@ func (s *Server) mountAccessSSR(mux *http.ServeMux) {
 	mux.HandleFunc("POST /access/imessage/passive", needConfirm(confirmUnless("on", "true", "on"), s.handleIMessagePassiveForm))
 	mux.HandleFunc("POST /access/imessage/permission", needConfirm(loosens, s.handleIMessagePermissionForm))
 	// Discord
-	mux.HandleFunc("POST /access/discord/enable", needConfirm(on, s.handleRelayEnableForm))
-	mux.HandleFunc("POST /access/discord/operator", needConfirm(nil, s.handleRelayOperatorForm))
-	mux.HandleFunc("POST /access/discord/exec", needConfirm(on, s.handleRelayExecForm))
+	mux.HandleFunc("POST /access/discord/enable", needConfirm(on, s.relayEnableForm("Discord", "relay enable", " It needs your Discord user ID, set below.", AccessControl.SetRelayEnabled)))
+	mux.HandleFunc("POST /access/discord/operator", needConfirm(nil, s.relayOperatorForm("Discord", "relay operator", "Saved. Only that Discord account can approve your agent's risky actions from Discord.", AccessControl.SetRelayOperator)))
+	mux.HandleFunc("POST /access/discord/exec", needConfirm(on, s.relayExecForm("Discord", "relay exec", AccessControl.SetRelayExec)))
 	mux.HandleFunc("POST /access/discord/permission", needConfirm(loosens, s.handleRelayPermissionForm))
+	// Telegram (TEN-526): Discord's forms. It may run with no user ID set.
+	mux.HandleFunc("POST /access/telegram/enable", needConfirm(on, s.relayEnableForm("Telegram", "telegram enable", "", AccessControl.SetTelegramEnabled)))
+	mux.HandleFunc("POST /access/telegram/operator", needConfirm(nil, s.relayOperatorForm("Telegram", "telegram operator", "Saved. Only that Telegram account can message your agent and approve its risky actions from Telegram.", AccessControl.SetTelegramOperator)))
+	mux.HandleFunc("POST /access/telegram/exec", needConfirm(on, s.relayExecForm("Telegram", "telegram exec", AccessControl.SetTelegramExec)))
+	mux.HandleFunc("POST /access/telegram/permission", needConfirm(loosens, s.handleTelegramPermissionForm))
+	// Where results go (TEN-527): picked from a list, undone the same way.
+	mux.HandleFunc("POST /access/deliver", s.handleDeliverForm)
 }
 
 type accessPageData struct {
@@ -240,61 +304,99 @@ func (s *Server) handleIMessagePermissionForm(w http.ResponseWriter, r *http.Req
 	s.permissionForm(w, r, "iMessage", "imessage permission", func(v AccessView) []PermissionRow { return v.IMessagePerms }, AccessControl.SetIMessagePermission)
 }
 
-// --- Discord relay POST handlers ---
+// --- relay POST handlers (Discord's and Telegram's) ---
 
-func (s *Server) handleRelayEnableForm(w http.ResponseWriter, r *http.Request) {
-	if s.access == nil {
-		s.accessDone(w, r, "", "")
-		return
-	}
-	on := formOn(r)
-	if err := s.access.SetRelayEnabled(on); err != nil {
-		s.accessDone(w, r, "", s.flashFor(r.Context(), "relay enable", err, "Couldn't change the Discord relay. It needs your Discord user ID, set below."))
-		return
-	}
-	if on {
-		s.accessDone(w, r, "The Discord relay is starting.", "")
-	} else {
-		s.accessDone(w, r, "The Discord relay stopped.", "")
+// relayEnableForm starts or stops a relay. hint ends the flash when the
+// control fails with an error of its own.
+func (s *Server) relayEnableForm(label, action, hint string, set func(AccessControl, bool) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if s.access == nil {
+			s.accessDone(w, r, "", "")
+			return
+		}
+		on := formOn(r)
+		if err := set(s.access, on); err != nil {
+			s.accessDone(w, r, "", s.flashFor(r.Context(), action, err, "Couldn't change the "+label+" relay."+hint))
+			return
+		}
+		if on {
+			s.accessDone(w, r, "The "+label+" relay is starting.", "")
+		} else {
+			s.accessDone(w, r, "The "+label+" relay stopped.", "")
+		}
 	}
 }
 
-func (s *Server) handleRelayOperatorForm(w http.ResponseWriter, r *http.Request) {
-	if s.access == nil {
-		s.accessDone(w, r, "", "")
-		return
+// relayOperatorForm sets the one account that may drive a relay; saved is
+// the flash when it's done.
+func (s *Server) relayOperatorForm(label, action, saved string, set func(AccessControl, string) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if s.access == nil {
+			s.accessDone(w, r, "", "")
+			return
+		}
+		id := strings.TrimSpace(r.FormValue("operator"))
+		if id == "" {
+			s.accessDone(w, r, "", "Enter your "+label+" user ID.")
+			return
+		}
+		if err := set(s.access, id); err != nil {
+			s.accessDone(w, r, "", s.flashFor(r.Context(), action, err, "Couldn't save that "+label+" user ID."))
+			return
+		}
+		s.accessDone(w, r, saved, "")
 	}
-	id := strings.TrimSpace(r.FormValue("operator"))
-	if id == "" {
-		s.accessDone(w, r, "", "Enter your Discord user ID.")
-		return
-	}
-	if err := s.access.SetRelayOperator(id); err != nil {
-		s.accessDone(w, r, "", s.flashFor(r.Context(), "relay operator", err, "Couldn't save that Discord user ID."))
-		return
-	}
-	s.accessDone(w, r, "Saved. Only that Discord account can approve your agent's risky actions from Discord.", "")
 }
 
-func (s *Server) handleRelayExecForm(w http.ResponseWriter, r *http.Request) {
-	if s.access == nil {
-		s.accessDone(w, r, "", "")
-		return
-	}
-	on := formOn(r)
-	if err := s.access.SetRelayExec(on); err != nil {
-		s.accessDone(w, r, "", s.flashFor(r.Context(), "relay exec", err, "Couldn't change whether Discord messages may make changes."))
-		return
-	}
-	if on {
-		s.accessDone(w, r, "Discord messages may make changes now, each as its safety setting below says.", "")
-	} else {
-		s.accessDone(w, r, "Discord messages can't make changes now: running commands, changing files, irreversible actions, leaving the sandbox and sending messages are refused.", "")
+// relayExecForm switches whether a relay's messages may make changes.
+func (s *Server) relayExecForm(label, action string, set func(AccessControl, bool) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if s.access == nil {
+			s.accessDone(w, r, "", "")
+			return
+		}
+		on := formOn(r)
+		if err := set(s.access, on); err != nil {
+			s.accessDone(w, r, "", s.flashFor(r.Context(), action, err, "Couldn't change whether "+label+" messages may make changes."))
+			return
+		}
+		if on {
+			s.accessDone(w, r, label+" messages may make changes now, each as its safety setting below says.", "")
+		} else {
+			s.accessDone(w, r, label+" messages can't make changes now: running commands, changing files, irreversible actions, leaving the sandbox and sending messages are refused.", "")
+		}
 	}
 }
 
 func (s *Server) handleRelayPermissionForm(w http.ResponseWriter, r *http.Request) {
 	s.permissionForm(w, r, "Discord", "relay permission", func(v AccessView) []PermissionRow { return v.DiscordPerms }, AccessControl.SetRelayPermission)
+}
+
+func (s *Server) handleTelegramPermissionForm(w http.ResponseWriter, r *http.Request) {
+	s.permissionForm(w, r, "Telegram", "telegram permission", func(v AccessView) []PermissionRow { return v.Telegram.Perms }, AccessControl.SetTelegramPermission)
+}
+
+// handleDeliverForm sets where scheduled job and goal results go besides
+// the activity feed (TEN-527).
+func (s *Server) handleDeliverForm(w http.ResponseWriter, r *http.Request) {
+	if s.access == nil {
+		s.accessDone(w, r, "", "")
+		return
+	}
+	t := strings.ToLower(strings.TrimSpace(r.FormValue("deliver")))
+	if t == "" {
+		s.accessDone(w, r, "", "Pick where results go.")
+		return
+	}
+	if err := s.access.SetDeliver(t); err != nil {
+		s.accessDone(w, r, "", s.flashFor(r.Context(), "deliver", err, "Couldn't change where results go."))
+		return
+	}
+	if t == "feed" {
+		s.accessDone(w, r, "Scheduled jobs and goals report to the activity feed only.", "")
+		return
+	}
+	s.accessDone(w, r, "Scheduled jobs and goals report to "+s.access.View().TargetLabel(t)+" now, and to the activity feed.", "")
 }
 
 // modeWords says what a safety setting does, for the flash after a change.

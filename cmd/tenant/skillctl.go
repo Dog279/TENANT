@@ -128,6 +128,10 @@ type skillCfgControl struct {
 	// Nil-safe; only relevant for the "discord" skill.
 	onDiscordConfigured func(token, operatorID string) error
 
+	// onTelegramConfigured is the same for the Telegram relay (TEN-526);
+	// operatorID may be empty. Nil-safe; only relevant for "telegram".
+	onTelegramConfigured func(token, operatorID string) error
+
 	// surface is where this control's changes are made, for the Security
 	// records of the secrets they store: the dashboard's unless the TUI's
 	// sets its own.

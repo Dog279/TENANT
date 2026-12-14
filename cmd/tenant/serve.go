@@ -621,6 +621,10 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 	gated := newTurnGateConfigured(ag, turnSchedCfg)
 	lifecycle.Track(ctx, "turn gate", lifecycle.Subsystem, "turns", lifecycle.Running, nil) // lives as long as serve
 
+	// Where cron results go besides the feed (TEN-527); the relays join it
+	// once they are built.
+	deliver := newDeliverRouter(c.cfgDir, c.lc, pushSys)
+
 	// Cron (recurring jobs): dedicated read/comms-safe runner agents on a
 	// schedule; cron_* management tools go to the MAIN agent.
 	var (
@@ -699,7 +703,7 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 				return appendCronHistory(c.dataDir, r)
 			},
 		})
-		cronEngine.SetNotify(pushSys)
+		cronEngine.SetNotify(deliver.cronRun) // the feed, and the deliver channel (TEN-527)
 		cronMgr := newCronManager(ctx, cronEngine, cronExecGate, func(on bool) error {
 			if c.lc == nil {
 				return nil
@@ -798,15 +802,12 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 	// Discord relay (TEN-114): opt-in, off by default; drives a DEDICATED relay
 	// agent (own working set, shared memory) so it never touches the shared
 	// brain's turn. The prime away-from-desk drive surface for a 24/7 hub.
-	relayMgr := buildServeRelay(ctx, serveRelayDeps{
-		c: c, router: router, soulLive: soulLive, stores: st, skills: skillStore,
-		compressor: compressor, profile: prof, tools: mainTools, sysPrompt: sysPrompt,
-		emit: emit, notify: pushSys, degraded: degraded, log: log.With("source", "discord"), routeHook: routeRT.Hook(),
-		routeActive: routeRT.Active, routeSticky: routeRT.Sticky, stopping: serveStopping.Load,
-	})
-	if relayMgr != nil {
-		life.AddFunc(lifecycle.Intake, "discord relay", relayMgr.Shutdown) // stop Discord ingest
-	}
+	relayMgr, tgMgr := buildServeRelay(ctx, serveRelayDeps{
+		c: c, router: router, soulLive: soulLive, stores: st, skills: skillStore, compressor: compressor, profile: prof, tools: mainTools,
+		sysPrompt: sysPrompt, emit: emit, notify: pushSys, degraded: degraded, log: log.With("source", "discord"),
+		routeHook: routeRT.Hook(), routeActive: routeRT.Active, routeSticky: routeRT.Sticky, stopping: serveStopping.Load, deliver: deliver})
+	life.AddFunc(lifecycle.Intake, "discord relay", relayMgr.Shutdown) // stop Discord ingest; persists nothing
+	life.AddFunc(lifecycle.Intake, "telegram relay", tgMgr.Shutdown)   // stop the Telegram poll; persists nothing
 
 	// Native iMessage responder (TEN-230): the away-from-desk drive surface a Mac
 	// hub answers texts on. Auto-starts when left enabled; needs Full Disk Access
@@ -817,10 +818,10 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 		meta: meta, broker: broker, degraded: degraded, emit: emit, notify: pushSys, log: log.With("source", "imessage"),
 		routeHook: routeRT.Hook(), routeActive: routeRT.Active, routeSticky: routeRT.Sticky, stopping: serveStopping.Load,
 	})
-	dashMgr.access = dashAccess{im: imsgAllowMgr, relay: relayMgr}
+	dashMgr.access = dashAccess{im: imsgAllowMgr, relay: relayMgr, telegram: tgMgr, deliver: deliver}
 	// The turns the last stop cut (TEN-499): tell each channel once, now that
 	// both relays are up; a notice that cannot go out waits for the next start.
-	go resumeInterrupted(c.dataDir, map[string]sendFunc{"discord": relayMgr.sendTo, "imessage": imsgAllowMgr.sendTo}, pushSys)
+	go resumeInterrupted(c.dataDir, map[string]sendFunc{"discord": relayMgr.sendTo, "telegram": tgMgr.sendTo, "imessage": imsgAllowMgr.sendTo}, pushSys)
 
 	// Self-improvement scheduler (preserves the old serve's distill+consolidate
 	// and adds the full job set). Suspended while degraded.

@@ -91,6 +91,12 @@ type Config struct {
 	Judge JudgeControl
 	// Relay, if set, powers /relay: start/stop the offsite Discord relay live.
 	Relay RelayControl
+	// Telegram, if set, powers /telegram: the Telegram relay, the same
+	// controls as /relay (TEN-526).
+	Telegram RelayControl
+	// Deliver, if set, powers /deliver: where cron and /goal results go
+	// besides the activity feed (TEN-527).
+	Deliver DeliverControl
 	// IMessage, if set, powers /imessage: manage the deny-by-default allowlist
 	// of phone numbers / emails permitted to drive the agent over iMessage.
 	IMessage IMessageControl
@@ -539,8 +545,10 @@ type TailscaleStatus struct {
 	Detail    string // human note when something's off (e.g. parse/CLI error)
 }
 
-// RelayControl powers /relay: start/stop the offsite Discord relay at runtime,
-// set the single operator's Discord user id, and report state. The
+// RelayControl powers /relay and /telegram: start/stop an offsite relay
+// (Discord, Telegram) at runtime, set its single operator's user id, and
+// report state. A relay may also have Trouble() string, what it is waiting
+// out ("" when nothing), which the status line shows. The
 // implementation persists the on/off + operator choices.
 type RelayControl interface {
 	Enable() error
@@ -559,6 +567,14 @@ type RelayControl interface {
 	// for the operator's tap before auto-denying (/relay timeout <duration>).
 	SetApprovalTimeout(d time.Duration) error
 	ApprovalTimeout() time.Duration
+}
+
+// DeliverControl powers /deliver (TEN-527): where cron and /goal results
+// go besides the activity feed.
+type DeliverControl interface {
+	Deliver() string                // "feed" | "discord" | "telegram"
+	SetDeliver(target string) error // refuses a channel that is off or has no operator, with the reason in the error
+	DeliverTargets() []string       // the names SetDeliver accepts, "feed" first
 }
 
 // IMessageControl powers /imessage: manage the DENY-BY-DEFAULT allowlist of

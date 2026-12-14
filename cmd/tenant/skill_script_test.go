@@ -134,7 +134,7 @@ func TestSkillScriptChecks(t *testing.T) {
 	refused("pdf-forms", "scripts/nope.sh", "its scripts: scripts/fill.py, scripts/hello.sh")
 	refused("pdf-forms", "SKILL.md", "has no script")
 	// A relay's card is cut short before the script: none runs from there.
-	for _, surface := range []string{surfaceDiscord, surfaceIMessage} {
+	for _, surface := range []string{surfaceDiscord, surfaceTelegram, surfaceIMessage} {
 		if _, err := src.SkillScript(withExecSurface(ctx, surface), "pdf-forms", "scripts/hello.sh"); err == nil || !strings.Contains(err.Error(), "does not run from "+surface) {
 			t.Errorf("from %s: %v", surface, err)
 		}

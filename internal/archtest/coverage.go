@@ -31,6 +31,7 @@ var providers = []struct {
 	{"subagents", []string{"internal/orchestra", "cmd/tenant/team.go", "cmd/tenant/builtinagents.go"}},
 	{"research", []string{"internal/research", "cmd/tenant/research.go"}},
 	{"discord", []string{"internal/plugins/discord", "cmd/tenant/discord*.go", "cmd/tenant/plugin_discord.go"}},
+	{"telegram", []string{"internal/plugins/telegram", "cmd/tenant/telegram*.go", "cmd/tenant/plugin_telegram.go"}},
 	{"imessage", []string{"internal/plugins/imessage", "cmd/tenant/imessage*.go", "cmd/tenant/plugin_imessage.go"}},
 	{"cron", []string{"internal/cron", "internal/plugins/cron", "cmd/tenant/cron*.go"}},
 	{"mcp.*", []string{"internal/mcp/**", "internal/mcpserver", "internal/plugins/mcpremote", "cmd/tenant/mcp*.go"}},

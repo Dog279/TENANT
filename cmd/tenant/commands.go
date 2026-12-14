@@ -41,7 +41,6 @@ import (
 	"tenant/internal/model"
 	"tenant/internal/orchestra"
 	cronplugin "tenant/internal/plugins/cron"
-	"tenant/internal/plugins/discord"
 	"tenant/internal/plugins/gsuite"
 	"tenant/internal/plugins/imessage"
 	"tenant/internal/plugins/osys"
@@ -2363,6 +2362,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 	// surface (so the agent can schedule jobs) but are CUT from the cron runners
 	// so a scheduled job cannot schedule more jobs. An add-on: a build failure
 	// degrades to "cron unavailable" rather than killing the session.
+	deliver := newDeliverRouter(c.cfgDir, c.lc, pushSys) // where cron and goal results go besides the feed (TEN-527)
 	var (
 		cronEngine  *cron.Engine
 		tuiCronCtl  tui.CronControl
@@ -2443,7 +2443,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 				return appendCronHistory(c.dataDir, r)
 			},
 		})
-		cronEngine.SetNotify(pushSys)
+		cronEngine.SetNotify(deliver.cronRun) // the feed, and the deliver channel (TEN-527)
 		cronMgr := newCronManager(ctx, cronEngine, cronExecGate, func(on bool) error {
 			if c.lc == nil {
 				return nil
@@ -2568,12 +2568,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 	// Built only when a bot token is configured; OFF by default (explicit
 	// opt-in — it exposes the agent over a third-party network). The manager is
 	// always wired into the TUI so /relay works even when it launched off.
-	var (
-		relayRunnerAg relayRunner
-		relaySvc      *discord.Service
-		relayApprover *discordApprover
-		relaySender   messageSender
-	)
+	var relayBuilt relayParts
 	// ingestEvent surfaces an inbound offsite message (Discord/iMessage) in the
 	// SHARED activity feed: emit publishes to evBroker, which fans out to BOTH the
 	// TUI feed AND the dashboard SSE stream. Prefixed with the channel so the
@@ -2603,28 +2598,26 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 	if c.lc != nil {
 		discordBroker.LoadModes(c.lc.Relay.Permissions, c.lc.Relay.KnownCategories)
 	}
+	// The relay agents' shared ingredients: the live registry (TEN-229), the
+	// long-term memory, the router and its hooks.
+	relayDeps := discordAgentDeps{
+		router: router, soulLive: soulLive, archive: st.archive, episodic: st.episodic, semantic: st.semantic, runs: st.runs,
+		skills: skillRetriever{st: skillStore, agentID: c.agent}, compactor: compressor, userProfile: prof,
+		fullTools: mainTools, fullDisp: mainTools, sysPrompt: sysPrompt, log: log.With("source", "discord"),
+		gateConfirm: discordBroker.Confirm, events: emit,
+		routeHook: routeRT.Hook(), routeActive: routeRT.Active, routeSticky: routeRT.Sticky,
+	}
 	discordToken := discordRelayToken(c.cfgDir)
 	if strings.TrimSpace(discordToken) != "" {
-		if r, svc, appr, snd, derr := buildDiscordAgent(discordToken, discordAgentDeps{
-			router: router, soulLive: soulLive, archive: st.archive,
-			episodic: st.episodic, semantic: st.semantic,
-			runs:      st.runs,
-			skills:    skillRetriever{st: skillStore, agentID: c.agent},
-			compactor: compressor, userProfile: prof,
-			fullTools: mainTools, fullDisp: mainTools, // live registry (TEN-229)
-			sysPrompt: sysPrompt, log: log.With("source", "discord"), gateConfirm: discordBroker.Confirm,
-			events:      emit,
-			routeHook:   routeRT.Hook(),
-			routeActive: routeRT.Active, routeSticky: routeRT.Sticky,
-		}); derr != nil {
+		if parts, derr := buildDiscordAgent(discordToken, relayDeps); derr != nil {
 			pushSys("discord relay: " + derr.Error())
 		} else {
-			relayRunnerAg, relaySvc, relayApprover, relaySender = r, svc, appr, snd
+			relayBuilt = parts
 		}
 	}
-	relayMgr := &discordRelayManager{
-		base: ctx, runner: relayRunnerAg, svc: relaySvc, approver: relayApprover,
-		sender: relaySender, broker: discordBroker, token: discordToken,
+	relayMgr := &relayManager{
+		base: ctx, runner: relayBuilt.runner, drv: relayBuilt.drv, approver: relayBuilt.approver,
+		sender: relayBuilt.sender, broker: discordBroker, token: discordToken,
 		dataDir: c.dataDir, log: log.With("source", "discord"), notify: pushSys,
 		inboxKeep:       func() time.Duration { return relayInboxKeep(c.cfgDir) },
 		approvalTimeout: relayApprovalTimeout(c.lc), cardStyle: relayCardStyle(c.lc),
@@ -2648,22 +2641,15 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 		},
 		// buildFn lets Reconfigure (triggered by /skill configure discord)
 		// rebuild the agent+gateway with a new token without restarting.
-		buildFn: func(token string) (relayRunner, *discord.Service, *discordApprover, messageSender, error) {
-			return buildDiscordAgent(token, discordAgentDeps{
-				router: router, soulLive: soulLive, archive: st.archive,
-				episodic: st.episodic, semantic: st.semantic,
-				runs:      st.runs,
-				skills:    skillRetriever{st: skillStore, agentID: c.agent},
-				compactor: compressor, userProfile: prof,
-				fullTools: mainTools, fullDisp: mainTools, // live registry (TEN-229)
-				sysPrompt: sysPrompt, log: log.With("source", "discord"), gateConfirm: discordBroker.Confirm,
-				events:      emit,
-				routeHook:   routeRT.Hook(),
-				routeActive: routeRT.Active, routeSticky: routeRT.Sticky,
-			})
-		},
+		buildFn: func(token string) (relayParts, error) { return buildDiscordAgent(token, relayDeps) },
 	}
+	// Telegram relay (TEN-526): the same channel seam, its own agent and broker.
+	tgMgr := buildTelegramRelay(ctx, telegramRelayDeps{c: c, agent: relayDeps.forChannel(log.With("source", "telegram")), emit: emit, notify: pushSys,
+		ingest: func(t string) { ingestEvent("Telegram", t) }, degraded: degraded.Degraded,
+		inboxKeep: func() time.Duration { return relayInboxKeep(c.cfgDir) }})
 	life.AddFunc(lifecycle.Intake, "discord relay", relayMgr.Shutdown) // stop Discord ingest; persists nothing
+	life.AddFunc(lifecycle.Intake, "telegram relay", tgMgr.Shutdown)   // stop the Telegram poll; persists nothing
+	deliver.addRelays(relayMgr, tgMgr)
 	// Wire the broker's "ask" backend now that the manager exists: an ask-tier
 	// category raises the Discord button approval via the live approver. A button
 	// tap is per-action ("once"); to stop being prompted the operator sets the
@@ -3010,7 +2996,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 	// dashboard. A second goalControl would show nothing; a second
 	// agentControl would split the config lock.
 	agentCtl := &agentControl{cfgDir: c.cfgDir, rt: rt}
-	goalCtl := newGoalControl(ag, goalLoopCeilingFromConfig(c.lc))
+	goalCtl := newGoalControl(ag, goalLoopCeilingFromConfig(c.lc), deliver.toChannel) // a finished goal reaches the deliver channel too (TEN-527)
 	// Dashboard v2 pages (TEN-207/209/210): the broker is the safety
 	// control, and the pages drive the same controls the terminal app does.
 	dashMgr.safety = broker
@@ -3035,7 +3021,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 	// Access page (TEN-208): iMessage drive-allowlist + responder + perms, and
 	// the Discord relay (operator/on-off/exec/perms) — wraps the same live
 	// managers the TUI's /imessage + /relay drive; degrades per channel.
-	dashMgr.access = dashAccess{im: imsgAllowMgr, relay: relayMgr}
+	dashMgr.access = dashAccess{im: imsgAllowMgr, relay: relayMgr, telegram: tgMgr, deliver: deliver}
 	if dashOn {
 		if addr, derr := dashMgr.Enable(); derr != nil {
 			pushSys("dashboard: " + derr.Error())
@@ -3182,6 +3168,8 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 		Quality:         qualityModelCtl{cfgDir: c.cfgDir, planner: modelName},
 		Judge:           judge,
 		Relay:           relayMgr,
+		Telegram:        tgMgr,
+		Deliver:         deliver,
 		IMessage:        imsgAllowMgr,
 		Cron:            tuiCronCtl,
 		Desktop:         desktopCtl{mux: mux, cfgDir: c.cfgDir, lc: c.lc},
@@ -3201,7 +3189,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 		// auto-start it with the operator's Discord user ID.
 		SkillConfig: func() *skillCfgControl {
 			sc := newSkillCfgControl(c.cfgDir, skillKinds, mainTools.SetPluginEnabled, atlassianMCP)
-			sc.onDiscordConfigured = relayMgr.ReconfigureAndStart
+			sc.onDiscordConfigured, sc.onTelegramConfigured = relayMgr.ReconfigureAndStart, tgMgr.ReconfigureAndStart
 			sc.surface = surfaceTUI
 			return sc
 		}(),

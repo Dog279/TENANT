@@ -292,7 +292,7 @@ The descriptor's fields, by concern:
   operator's enable and disable (2 and 3). A web API's client sends its
   requests through `Events.Observe(transport)`, which logs a rate limit
   (2001), refused credentials (3002) and a failed call (3003). Only the
-  channels (discord, imessage) have none: theirs are their own providers'.
+  channels (discord, imessage, telegram) have none: theirs are their own providers'.
 
 A plugin fills in only the fields it needs.
 
@@ -379,6 +379,7 @@ result and keep using it.
 | `gsuite`  | `internal/plugins/gsuite/`            | Yes (OAuth) | At launch with `--gsuite`, or by its activator from `/configure` |
 | `imessage`| `internal/plugins/imessage/`          | Yes (chat.db on a Mac, or a BlueBubbles server) | At launch with `--imessage`; stub otherwise. The responder (`/imessage passive\|respond`) opens its own transport the same way |
 | `discord` | `internal/plugins/discord/`           | No (REST-only Surface A) | At launch with `--discord`; stub otherwise |
+| `telegram`| `internal/plugins/telegram/`          | No (Bot API over HTTPS; one tool, `telegram_send_message`, to the operator's chat only) | At launch with `--telegram`, or rebuilt from `/configure telegram` on `/enable`; stub otherwise. The relay (`cmd/tenant/telegramrelay.go`) is a channel on the same token |
 | `x`       | `internal/plugins/x/`                 | Yes (login) | At launch with `--x`, or by its activator |
 | `atlassian`| `internal/plugins/atlassian/`        | Yes (API token or OAuth 3LO) | At launch with `--atlassian`, or by its activator |
 | `mcpremote`| `internal/plugins/mcpremote/`        | Only if the server asks (OAuth2.1 + DCR, browser; a local no-auth server connects instantly) | The MCP connector family, not a descriptor: one stub and activator per connector, remote (`mcp_remotes`) or local (`mcp_servers`: out of process under the execution sandbox, TEN-318); per-connector trust `ask` / `allow` / `deny`, live (`/mcp trust`, dashboard, `mcp_trust`); under `ask` every unannotated tool prompts |

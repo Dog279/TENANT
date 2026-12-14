@@ -20,6 +20,7 @@ const (
 	surfaceLocal     = "local"      // the terminal app, the dashboard, serve's chat
 	surfaceDiscord   = "discord"    // the Discord relay
 	surfaceIMessage  = "imessage"   // the iMessage responder
+	surfaceTelegram  = "telegram"   // the Telegram relay
 	surfaceCronExec  = "cron-exec"  // an exec=true scheduled prompt job
 	surfaceCronShell = "cron-shell" // a scheduled shell job
 )

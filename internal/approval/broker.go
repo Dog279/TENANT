@@ -230,6 +230,11 @@ func (b *Broker) Locked(action string) bool {
 // is in use.
 func (b *Broker) SetRules(rules *Rules) { b.rules = rules }
 
+// SetOrigin names the surface a relay broker's decisions are filed under
+// ("telegram"); NewDiscordBroker's is "discord". Set it before the first
+// Confirm.
+func (b *Broker) SetOrigin(origin string) { b.origin = origin }
+
 // Requests is the channel the TUI drains for approval prompts. It is a
 // best-effort NOTIFIER (the registry is the source of truth); the broker posts
 // to it non-blocking so a full buffer never wedges the agent (TEN-203).

@@ -1,6 +1,6 @@
 package tui
 
-// Automation commands: /cron.
+// Automation commands: /cron, /deliver.
 
 import (
 	"fmt"
@@ -267,6 +267,37 @@ func cronClip(s string, n int) string {
 }
 
 // cronCommands are the recurring-job commands.
+// slashDeliver runs /deliver (TEN-527): where cron and /goal results go
+// besides the activity feed, which always keeps them.
+func slashDeliver(m *model, line string) tea.Cmd {
+	_, _, arg := slashParts(line)
+	d := m.cfg.Deliver
+	if d == nil {
+		m.sysChat("deliver not available in this session")
+		return nil
+	}
+	if arg == "" {
+		cur := d.Deliver()
+		m.sysChat("deliver: " + cur + " (" + deliverWhere(cur) + ")  ·  choices: " + strings.Join(d.DeliverTargets(), ", "))
+		return nil
+	}
+	target := strings.ToLower(arg)
+	if err := d.SetDeliver(target); err != nil {
+		m.sysChat("deliver: " + err.Error())
+		return nil
+	}
+	m.sysChat("deliver: " + target + " — " + deliverWhere(target))
+	return nil
+}
+
+// deliverWhere says where cron and /goal results go for a deliver target.
+func deliverWhere(target string) string {
+	if target == "" || target == "feed" {
+		return "cron and /goal results go to the activity feed only"
+	}
+	return "cron and /goal results also go to " + strings.ToUpper(target[:1]) + target[1:] + "; the feed always keeps them"
+}
+
 func cronCommands() []*slashCommand {
 	return []*slashCommand{
 		{Names: []string{"/cron", "/cronjob"}, Section: "automation", Run: slashCron,
@@ -279,6 +310,12 @@ func cronCommands() []*slashCommand {
 				{Syntax: "/cron rm <id>", Desc: "delete a job"},
 				{Syntax: "/cron exec on|off", Desc: "global kill-switch for dangerous shell/exec jobs (default off)"},
 				{Syntax: "/cron fleet <id> <machine>... | none", Desc: "the fleet machines a job may reach (none by default)"},
+			}},
+		{Names: []string{"/deliver"}, Section: "automation", Run: slashDeliver,
+			Summary: "where cron and /goal results go besides the activity feed",
+			Rows: []cmdreg.Row{
+				{Syntax: "/deliver", Desc: "where cron and /goal results go besides the feed, and the choices"},
+				{Syntax: "/deliver feed|discord|telegram", Desc: "send them to a channel too (it must be on with an operator set); feed = the feed only"},
 			}},
 	}
 }

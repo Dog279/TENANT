@@ -90,6 +90,7 @@ func TestServeAndTUITearDownAlike(t *testing.T) {
 		"pending approvals": "Unblock",
 		"peer listener":     "Intake",
 		"discord relay":     "Intake",
+		"telegram relay":    "Intake",
 		"dashboard":         "Intake",
 		"cron":              "Drain",
 		"improve scheduler": "Drain",

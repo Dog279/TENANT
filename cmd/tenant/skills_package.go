@@ -227,7 +227,7 @@ type skillScripts struct {
 // and the script is one it imported, still as it was. A relay's turn gets
 // none: its approval card is cut short before the script and its arguments.
 func (s skillScripts) SkillScript(ctx context.Context, skill, script string) (osys.SkillScript, error) {
-	if surface := execSurfaceFrom(ctx); surface == surfaceDiscord || surface == surfaceIMessage {
+	if surface := execSurfaceFrom(ctx); slices.Contains([]string{surfaceDiscord, surfaceTelegram, surfaceIMessage}, surface) {
 		return osys.SkillScript{}, fmt.Errorf("a skill's script does not run from %s: the approval card there is cut short, before the script and its arguments. Run it from the terminal app or the dashboard", surface)
 	}
 	sk, err := s.st.GetByName(ctx, s.agentID, skill)

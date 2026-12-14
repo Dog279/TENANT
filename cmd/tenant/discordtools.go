@@ -83,7 +83,7 @@ func (d *restrictedDispatcher) Refuses(ctx context.Context, call model.ToolCall)
 // dispatcher (so a gated discord_send prompts via the button approver, not the
 // shared TUI broker) and everything else to the (now full) restricted surface.
 type discordRoutingDispatcher struct {
-	discord agent.ToolDispatcher // discord plugin wired to the discordApprover
+	discord agent.ToolDispatcher // discord plugin wired to the cardApprover
 	rest    agent.ToolDispatcher // full tool surface
 }
 
