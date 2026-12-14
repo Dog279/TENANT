@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -34,10 +35,32 @@ type PackageInfo struct {
 	License       string            `json:"license,omitempty"`
 	Compatibility string            `json:"compatibility,omitempty"`
 	Metadata      map[string]string `json:"metadata,omitempty"`
-	// Files lists the package's other files (scripts/, references/, assets/).
-	// Tenant installs none of them: it keeps the instructions only.
-	Files      []string  `json:"files,omitempty"`
+	// Files lists the package's other files (scripts/, references/, assets/),
+	// installed or not.
+	Files []string `json:"files,omitempty"`
+	// Scripts are the files under scripts/ Tenant installed (TEN-590), which
+	// skill_script runs once the skill is trusted, each behind an approval.
+	// The rest of Files is not installed.
+	Scripts    []Script  `json:"scripts,omitempty"`
 	ImportedAt time.Time `json:"imported_at"`
+}
+
+// Script is one installed script: where it is in the package, and the sha256
+// of its content as installed, checked again before every run.
+type Script struct {
+	Path   string `json:"path"`   // slash-separated, relative to the package: scripts/fill.py
+	SHA256 string `json:"sha256"` // hex
+}
+
+// NotInstalled is Files less the installed scripts.
+func (p *PackageInfo) NotInstalled() []string {
+	var out []string
+	for _, f := range p.Files {
+		if !slices.ContainsFunc(p.Scripts, func(s Script) bool { return s.Path == f }) {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // Eligible reports whether the agent may be offered sk. A skill is eligible

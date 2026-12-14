@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -164,7 +165,15 @@ func NewEngine(defs []JobDef, runner Runner, persist func([]JobDef) error) *Engi
 		runner: runner, persist: persist, now: time.Now, defaultLoc: time.Local,
 		tick: defaultTick, perRun: defaultPerRun, maxJobs: defaultMaxJobs, histCap: defaultHistory,
 	}
+	seen := map[string]bool{}
 	for _, d := range defs {
+		// Two jobs with one id (a block copied in config.json) would let a
+		// check read one and a change act on the other: the second gets an
+		// id of its own (TEN-670).
+		if seen[d.ID] || d.ID == "" {
+			d.ID = newID()
+		}
+		seen[d.ID] = true
 		j := &Job{JobDef: d}
 		if sched, err := Parse(d.Spec); err != nil {
 			// A persisted spec that no longer parses is kept but inert, with the
@@ -492,6 +501,64 @@ func (e *Engine) RunNow(ctx context.Context, id string) (RunRecord, error) {
 	return e.execute(ctx, job), nil
 }
 
+// webhookKey marks a run a webhook started, with what it sent (TEN-593).
+type webhookKey struct{}
+
+// WithPayload is ctx for a run a webhook starts, carrying what it sent (""
+// for nothing). RunNow hands its ctx on to the Runner, so the payload reaches
+// the one run it starts and no other. Such a run waits for the run lock like
+// any other, and once it has it the job is read again: a job turned off or
+// removed meanwhile is not run, and the job as it is now is the one run.
+func WithPayload(ctx context.Context, payload string) context.Context {
+	return context.WithValue(ctx, webhookKey{}, payload)
+}
+
+// PayloadOf is the payload WithPayload put on ctx: "" for a run nothing sent
+// anything with.
+func PayloadOf(ctx context.Context) string {
+	p, _ := ctx.Value(webhookKey{}).(string)
+	return p
+}
+
+// fromWebhook reports a run WithPayload marked.
+func fromWebhook(ctx context.Context) bool {
+	_, ok := ctx.Value(webhookKey{}).(string)
+	return ok
+}
+
+// runOne runs job, under the run lock execute holds. A webhook's run takes
+// the job as it is now, and runs nothing if it was turned off or removed
+// while the run waited for the lock.
+func (e *Engine) runOne(ctx context.Context, job Job) (summary, trace string, err error) {
+	if e.runner == nil {
+		return "", "", fmt.Errorf("cron: no runner configured")
+	}
+	if fromWebhook(ctx) {
+		fresh, on := e.stillOn(job.ID)
+		if !on {
+			return "", "", errors.New("not run: the job was turned off or removed while the webhook's run waited")
+		}
+		job = fresh
+	}
+	runCtx := ctx
+	if e.perRun > 0 {
+		var cancel context.CancelFunc
+		runCtx, cancel = context.WithTimeout(ctx, e.perRun)
+		defer cancel()
+	}
+	return e.runner(runCtx, job)
+}
+
+// stillOn is a webhook's job as it is now, if it is still there and on.
+func (e *Engine) stillOn(id string) (Job, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if i := e.indexLocked(id); i >= 0 && e.jobs[i].Enabled {
+		return *e.jobs[i], true
+	}
+	return Job{}, false
+}
+
 // RunOnce runs def now, once, without adding it to the jobs: a one-off
 // prompt, such as an alert rule's cron action (TEN-399). It is serialized
 // with the other runs and kept in the history like them.
@@ -542,23 +609,8 @@ func (e *Engine) execute(ctx context.Context, job Job) RunRecord {
 	start := e.now()
 	rec := RunRecord{JobID: job.ID, Name: job.Name, StartedAt: start}
 
-	var (
-		summary string
-		err     error
-	)
-	if e.runner == nil {
-		err = fmt.Errorf("cron: no runner configured")
-	} else {
-		runCtx := ctx
-		var cancel context.CancelFunc
-		if e.perRun > 0 {
-			runCtx, cancel = context.WithTimeout(ctx, e.perRun)
-		}
-		summary, rec.TraceID, err = e.runner(runCtx, job)
-		if cancel != nil {
-			cancel()
-		}
-	}
+	summary, trace, err := e.runOne(ctx, job)
+	rec.TraceID = trace
 
 	rec.Duration = e.now().Sub(start).Milliseconds()
 	rec.Summary = summary

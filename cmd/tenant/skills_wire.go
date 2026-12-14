@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 
 	"tenant/internal/agent"
@@ -103,6 +104,7 @@ type skillControl struct {
 	emb     model.Embedder
 	agentID string
 	cfgDir  string // for the auto-accept policy (TEN-152); "" disables the toggle
+	dataDir string // where imported skills keep their scripts (TEN-590)
 }
 
 // AutoAcceptMode returns the induced-skill auto-accept policy (TEN-152).
@@ -170,7 +172,7 @@ func (c skillControl) addSkill(name, description, recipe, origin string) error {
 // ImportSkill imports an Agent Skills package (TEN-298): untrusted unless
 // trust is set.
 func (c skillControl) ImportSkill(path string, trust bool) (string, error) {
-	res, err := importSkillPackage(context.Background(), c.st, c.emb, c.agentID, path, trust)
+	res, err := importSkillPackage(context.Background(), c.st, c.emb, c.dataDir, c.agentID, path, trust)
 	if err != nil {
 		return "", err
 	}
@@ -183,10 +185,19 @@ func (c skillControl) ExportSkill(name, dir string) (string, error) {
 }
 
 // SetSkillTrust trusts or distrusts a skill; false when there is no such skill.
+// A skill whose installed scripts are no longer what its import recorded is
+// not trusted (TEN-590): the copy on disk is what would run.
 func (c skillControl) SetSkillTrust(name string, trusted bool) (bool, error) {
 	trust := skills.TrustUntrusted
 	if trusted {
 		trust = skills.TrustTrusted
+		sk, err := c.st.GetByName(context.Background(), c.agentID, name)
+		if err != nil {
+			return false, err
+		}
+		if err := scriptsAsImported(c.dataDir, c.agentID, sk); err != nil {
+			return true, fmt.Errorf("not trusted: %w", err)
+		}
 	}
 	return c.st.SetTrust(context.Background(), c.agentID, name, trust)
 }
@@ -207,8 +218,12 @@ func (c skillControl) SkillDetail(name string) (*tui.SkillDetail, error) {
 		d.NotOffered = why
 	}
 	if p := sk.Package; p != nil {
-		d.Source, d.Digest, d.License, d.Compatibility, d.Files = p.Source, p.Digest, p.License, p.Compatibility, p.Files
+		d.Source, d.Digest, d.License, d.Compatibility, d.Files = p.Source, p.Digest, p.License, p.Compatibility, p.NotInstalled()
 		d.ImportedAt = p.ImportedAt
+		for _, sc := range p.Scripts {
+			d.Scripts = append(d.Scripts, sc.Path)
+		}
+		d.ScriptsDir, _ = skillScriptDir(c.dataDir, c.agentID, sk.Name)
 	}
 	return d, nil
 }
@@ -223,9 +238,22 @@ func (c skillControl) ForgetSkill(name string) (bool, error) {
 		return false, err
 	}
 	for _, sk := range list {
-		if sk.Name == name {
-			return true, c.st.Tombstone(context.Background(), sk.ID)
+		if sk.Name != name {
+			continue
 		}
+		if err := c.st.Tombstone(context.Background(), sk.ID); err != nil {
+			return true, err
+		}
+		// Its installed scripts go with it (TEN-590); a revert brings the skill
+		// back without them, and skill_script then asks for a new import.
+		if sk.Package != nil && len(sk.Package.Scripts) > 0 {
+			dir, err := skillScriptDir(c.dataDir, c.agentID, sk.Name)
+			if err != nil {
+				return true, err
+			}
+			return true, os.RemoveAll(dir)
+		}
+		return true, nil
 	}
 	return false, nil
 }

@@ -13,6 +13,7 @@ guaranteed response windows until the first stable release.
 ## Reporting a Vulnerability
 
 **Email:** dtaylor@findtime.net  
+**Or:** GitHub's private form, [Report a vulnerability](https://github.com/Dog279/TENANT/security/advisories/new).
 
 **Do not** file a public GitHub issue for a security vulnerability.
 

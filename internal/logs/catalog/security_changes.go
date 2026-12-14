@@ -41,7 +41,7 @@ var SecretDeleted = Security.Event(4603, event.Info, "Secret", "Secret {secret} 
 var ScheduledJobAdded = Security.Event(4701, event.Info, "Scheduled job", "Scheduled job {job} added by the {actor} from {surface}", "job", "id", "spec", "kind", "exec", "actor", "surface").
 	Keywords("audit.success", "config").
 	Doc("A cron job was created. A job runs unattended: a prompt job as a turn of the agent, a shell job as a command.",
-		"The operator added it (/cron add, the dashboard), or the agent did with cron_add, which asks nobody (audit item D4).",
+		"The operator added it (/cron add, the dashboard), or the agent did with cron_add after the operator approved it (TEN-670); the record names that approval.",
 		"None when expected. Otherwise remove it (/cron remove, the dashboard), and read the turn that added it (its trace).")
 
 var ScheduledJobChanged = Security.Event(4702, event.Info, "Scheduled job", "Scheduled job {job} {state} by the {actor} from {surface}", "job", "id", "state", "actor", "surface").
@@ -61,6 +61,12 @@ var CronExecSwitched = Security.Event(4704, event.Info, "Scheduled job", "cron-e
 	Doc("The global cron-exec switch changed. While it is on, shell jobs and exec prompt jobs run commands unattended.",
 		"The operator flipped it: /cron exec, or the dashboard.",
 		"None when expected. Turn it off if nobody meant to.")
+
+var ScheduledJobTriggered = Security.Event(4705, event.Info, "Scheduled job", "Scheduled job {job} queued by a webhook from {remote}", "job", "id", "bytes", "remote").
+	Keywords("audit.success").
+	Doc("A webhook queued a run of a scheduled job: POST /api/cron/{id}/run with the dashboard's key (TEN-593). bytes is the size of the payload it sent with the run, 0 for none; the payload goes to that run as data, never to a job that runs commands, and the run keeps nothing for later.",
+		"A program holding the dashboard's key called the job's webhook.",
+		"None when expected. If nothing should be calling it, the dashboard's key is known outside: replace it (dashboard-auth-token in the config folder, or dashboard.auth in config.json).")
 
 var DataDeleted = Security.Event(4801, event.Info, "Data lifecycle", "Privacy deletion ({reason}) by the {actor}: {removed}", "reason", "removed", "actor", "surface", "err").
 	Keywords("audit.success").

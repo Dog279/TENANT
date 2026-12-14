@@ -2451,7 +2451,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 			return persistLaunchConfig(c.cfgDir, c.lc, func(lc *launchConfig) { lc.Cron.AllowExec = on })
 		})
 		// cron_* tools for the MAIN agent (cut from the cron runners above).
-		mainLocal.Add("cron", cronplugin.NewDispatcher(cronMgr))
+		mainLocal.Add("cron", cronplugin.NewDispatcher(cronMgr, mux.MCPConfirm()))
 		tuiCronCtl = tuiCron{cronMgr}
 		dashCronCtl = dashCron{cronMgr}
 		if serr := cronEngine.Start(ctx); serr != nil {
@@ -2523,7 +2523,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 		// Skills page (TEN-202) reuses the same skill store as the TUI /skills.
 		// Models page (TEN-204) reuses modelCtl. Eval (TEN-201) wired below,
 		// after evalSched is built.
-		skills: dashSkill{c: skillControl{st: skillStore, emb: skEmb, agentID: c.agent, cfgDir: c.cfgDir}},
+		skills: dashSkill{c: skillControl{st: skillStore, emb: skEmb, agentID: c.agent, cfgDir: c.cfgDir, dataDir: c.dataDir}},
 		models: dashModel{mc: modelCtl},
 		// The broker IS the ApprovalControl (TEN-203): a dashboard open alongside
 		// the TUI now shows + resolves the SAME pending queue, no channel-stealing.
@@ -3160,7 +3160,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 				}
 			})
 		},
-		Skills:   skillControl{st: skillStore, emb: skEmb, agentID: c.agent, cfgDir: c.cfgDir},
+		Skills:   skillControl{st: skillStore, emb: skEmb, agentID: c.agent, cfgDir: c.cfgDir, dataDir: c.dataDir},
 		Feedback: feedbackControl{es: st.episodic, agentID: c.agent},
 		Eval:     evalTUIControl{sched: evalSched, cfgDir: c.cfgDir, dataDir: c.dataDir},
 		Route:    routeRT,

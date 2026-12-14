@@ -1,0 +1,20 @@
+name: Question
+description: How to do something with Tenant, or why it behaves as it does.
+labels: [question]
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: Your question
+    validations:
+      required: true
+  - type: textarea
+    id: tried
+    attributes:
+      label: What you tried or read
+      description: Commands you ran and pages of the documentation (https://findtime.net/tenant/docs/) you looked at.
+  - type: input
+    id: version
+    attributes:
+      label: Tenant version
+      description: What `tenant --version` prints.

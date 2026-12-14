@@ -6154,6 +6154,7 @@ Writes the `security` log.
 | [4702](#security-4702) | info | Scheduled job | `Scheduled job {job} {state} by the {actor} from {surface}` |
 | [4703](#security-4703) | info | Scheduled job | `Scheduled job {id} removed by the {actor} from {surface}` |
 | [4704](#security-4704) | info | Scheduled job | `cron-exec turned {state} from {surface}` |
+| [4705](#security-4705) | info | Scheduled job | `Scheduled job {job} queued by a webhook from {remote}` |
 | [4801](#security-4801) | info | Data lifecycle | `Privacy deletion ({reason}) by the {actor}: {removed}` |
 | [4802](#security-4802) | info | Data lifecycle | `Personal data exported to {dir}: {files} files` |
 | [4803](#security-4803) | info | Data lifecycle | `Backup written to {path}` |
@@ -6566,7 +6567,7 @@ Writes the `security` log.
 
 **What it means.** A cron job was created. A job runs unattended: a prompt job as a turn of the agent, a shell job as a command.
 
-**Why it happens.** The operator added it (/cron add, the dashboard), or the agent did with cron_add, which asks nobody (audit item D4).
+**Why it happens.** The operator added it (/cron add, the dashboard), or the agent did with cron_add after the operator approved it (TEN-670); the record names that approval.
 
 **What to do.** None when expected. Otherwise remove it (/cron remove, the dashboard), and read the turn that added it (its trace).
 
@@ -6614,6 +6615,21 @@ Writes the `security` log.
 **Why it happens.** The operator flipped it: /cron exec, or the dashboard.
 
 **What to do.** None when expected. Turn it off if nobody meant to.
+
+### security 4705
+
+`Scheduled job {job} queued by a webhook from {remote}`
+
+- **Level:** info · **Channel:** operational · **Task:** Scheduled job · **Log:** security
+- **Fields:** `job`, `id`, `bytes`, `remote`
+- **Keywords:** `audit.success`
+- **Find it:** `provider:security id:4705`
+
+**What it means.** A webhook queued a run of a scheduled job: POST /api/cron/{id}/run with the dashboard's key (TEN-593). bytes is the size of the payload it sent with the run, 0 for none; the payload goes to that run as data, never to a job that runs commands, and the run keeps nothing for later.
+
+**Why it happens.** A program holding the dashboard's key called the job's webhook.
+
+**What to do.** None when expected. If nothing should be calling it, the dashboard's key is known outside: replace it (dashboard-auth-token in the config folder, or dashboard.auth in config.json).
 
 ### security 4801
 

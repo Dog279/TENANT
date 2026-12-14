@@ -225,3 +225,70 @@ func TestReadAndWrite(t *testing.T) {
 		t.Error("a package whose name differs from its directory must fail validation")
 	}
 }
+
+// ReadScripts takes the text files under scripts/, through folders of the
+// package only; a link, a large file and one that is not text are skipped
+// with why, and nothing outside the package is read (TEN-590).
+func TestReadScripts(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "pdf-forms")
+	outside := t.TempDir()
+	files := map[string]string{
+		"SKILL.md":            example,
+		"scripts/fill.py":     "print(1)\n",
+		"scripts/lib/a.sh":    "echo a\n",
+		"scripts/big.sh":      strings.Repeat("#", MaxScriptSize+1),
+		"scripts/quotes.sh":   strings.Repeat("'", MaxScriptSize/3),
+		"scripts/nul.sh":      "a\x00b",
+		"scripts/latin1.sh":   "caf\xe9",
+		"references/notes.md": "x",
+	}
+	for rel, body := range files {
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(outside, "secret.sh"), []byte("echo secret\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	links := os.Symlink(filepath.Join(outside, "secret.sh"), filepath.Join(dir, "scripts", "link.sh")) == nil &&
+		os.Symlink(outside, filepath.Join(dir, "scripts", "away")) == nil
+	p, err := Read(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scripts, skipped, err := p.ReadScripts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, s := range scripts {
+		got = append(got, s.Path+"="+string(s.Body))
+	}
+	if want := []string{"scripts/fill.py=print(1)\n", "scripts/lib/a.sh=echo a\n"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("read %q, want %q", got, want)
+	}
+	want := []string{"scripts/big.sh (larger than 120 KiB)", "scripts/latin1.sh (not UTF-8 text)", "scripts/nul.sh (not UTF-8 text)",
+		"scripts/quotes.sh (larger than 120 KiB as quoted in a command (each ' takes four bytes))"}
+	if links {
+		want = append([]string{"scripts/away (not a regular file)"}, want...)
+		want = append(want[:3], append([]string{"scripts/link.sh (not a regular file)"}, want[3:]...)...)
+	}
+	if !reflect.DeepEqual(skipped, want) {
+		t.Errorf("skipped %q, want %q", skipped, want)
+	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(dir), "beside.sh"), []byte("echo beside\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadScript(dir, "../beside.sh"); err == nil {
+		t.Error("a path out of the package was read")
+	}
+	if links {
+		if _, err := ReadScript(dir, "scripts/away/secret.sh"); err == nil {
+			t.Error("a file was read through a link out of the package")
+		}
+	}
+}

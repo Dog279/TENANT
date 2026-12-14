@@ -251,7 +251,10 @@ var reviewedMutations = map[string]confirmGate{
 	"POST /cron/enable": noStep,
 	"POST /cron/delete": always,
 	"POST /cron/run":    noStep,
-	"POST /cron/exec":   unless("enabled", "", "false"),
+	// A webhook for one job (TEN-593): what Run does, with the key; a
+	// payload goes only to a job that cannot run commands.
+	"POST /api/cron/{id}/run": noStep,
+	"POST /cron/exec":         unless("enabled", "", "false"),
 	// Provider keys: storing one is typed; removing it loses it.
 	"POST /settings/keys/set":    noStep,
 	"POST /settings/keys/remove": always,

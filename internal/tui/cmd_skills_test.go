@@ -115,14 +115,15 @@ func TestSkillsShow(t *testing.T) {
 	f := &fakeSkills{detail: &SkillDetail{
 		Name: "pdf-forms", Description: "fill PDF forms", Recipe: "1. list fields", Status: "live", Enabled: true,
 		Origin: "import", Version: "2.1", RequiresTools: []string{"Bash(pdftk:*)"}, NotOffered: "untrusted: review it, then trust it",
-		Source: "/pkgs/pdf-forms", Digest: "abc123", License: "MIT", Files: []string{"scripts/fill.py"},
+		Source: "/pkgs/pdf-forms", Digest: "abc123", License: "MIT", Files: []string{"references/forms.md"}, Scripts: []string{"scripts/fill.py"}, ScriptsDir: "/data/skills/main/pdf-forms",
 		ImportedAt: time.Date(2026, 9, 27, 9, 0, 0, 0, time.UTC),
 	}}
 	m := skillsModel(f)
 	out, _ := m.handleSkills("show pdf-forms")
 	for _, want := range []string{"trust: untrusted", "origin: import", "version 2.1", "not offered to the agent: untrusted",
 		"expects tools: Bash(pdftk:*)", "approves nothing", "imported from /pkgs/pdf-forms", "sha256 abc123",
-		"license: MIT", "not installed: scripts/fill.py", "1. list fields", "/skills trust pdf-forms"} {
+		"license: MIT", "scripts (skill_script runs them once trusted, each behind an approval): scripts/fill.py",
+		"not installed: references/forms.md", "1. list fields", "installed in /data/skills/main/pdf-forms", "the scripts in /data/skills/main/pdf-forms; /skills trust pdf-forms"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("show lacks %q:\n%s", want, out)
 		}

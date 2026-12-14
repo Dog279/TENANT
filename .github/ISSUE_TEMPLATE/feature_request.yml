@@ -1,0 +1,20 @@
+name: Idea
+description: Something Tenant could do, or do better.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: want
+    attributes:
+      label: What you want to do
+      description: The job you are trying to get done, more than the feature that would do it.
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: What you do today instead
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: Other tools that do it well, limits it must respect, links.

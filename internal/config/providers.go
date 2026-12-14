@@ -119,6 +119,29 @@ var ProviderKinds = map[string]ProviderKind{
 		DefaultModel: "fugu-ultra", NeedsKey: true, KeyEnv: "SAKANA_API_KEY",
 		EstimateTokens: true, Wired: true, SupportsReasoning: true,
 	},
+	// OpenRouter is one OpenAI-compatible API in front of many providers'
+	// models (https://openrouter.ai/docs/api/reference/overview): base
+	// https://openrouter.ai/api/v1, Bearer key, model ids "<vendor>/<model>".
+	// The base is given without /v1, as for "openai", so the default ChatPath
+	// and the /v1/models listing resolve. openrouter/auto is OpenRouter's own
+	// router, an id that does not go stale; /model pick lists the rest.
+	"openrouter": {
+		ID: "openrouter", Label: "OpenRouter", Backend: "vllm",
+		DefaultEndpoint: "https://openrouter.ai/api", DefaultToolFmt: "openai",
+		DefaultModel: "openrouter/auto", NeedsKey: true, KeyEnv: "OPENROUTER_API_KEY",
+		EstimateTokens: true, Wired: true,
+	},
+	// Google's Gemini API has an OpenAI-compatible surface
+	// (https://ai.google.dev/gemini-api/docs/openai): base
+	// .../v1beta/openai/, Bearer key, chat at /chat/completions, models at
+	// /models (the /v1/models probe 404s and the /models fallback answers).
+	// gemini-flash-latest is Google's alias for the newest Flash model.
+	"gemini": {
+		ID: "gemini", Label: "Google Gemini", Backend: "vllm",
+		DefaultEndpoint: "https://generativelanguage.googleapis.com/v1beta/openai", ChatPath: "/chat/completions",
+		DefaultToolFmt: "openai", DefaultModel: "gemini-flash-latest", NeedsKey: true,
+		KeyEnv: "GEMINI_API_KEY", EstimateTokens: true, Wired: true,
+	},
 	"anthropic": {
 		ID: "anthropic", Label: "Anthropic (Claude)", Backend: "anthropic",
 		DefaultEndpoint: "https://api.anthropic.com", DefaultModel: "claude-sonnet-4-20250514",
@@ -148,4 +171,4 @@ var ProviderKinds = map[string]ProviderKind{
 }
 
 // ProviderOrder is the stable display order for the wizard menu.
-var ProviderOrder = []string{"vllm", "ollama", "llamacpp", "openai-compat", "openai", "grok", "zai", "zai-coding", "zai-coding-cn", "zai-metered", "sakana", "anthropic", "claudecode", "echo"}
+var ProviderOrder = []string{"vllm", "ollama", "llamacpp", "openai-compat", "openai", "grok", "zai", "zai-coding", "zai-coding-cn", "zai-metered", "sakana", "openrouter", "gemini", "anthropic", "claudecode", "echo"}

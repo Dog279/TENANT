@@ -1,12 +1,14 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"flag"
 	"fmt"
 	"io"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -451,7 +453,7 @@ func TestProviderKinds_SakanaShape(t *testing.T) {
 }
 
 func TestProviderKinds_KeyedHaveDefaults(t *testing.T) {
-	for _, id := range []string{"zai", "zai-coding", "zai-coding-cn", "openai", "grok", "sakana", "anthropic"} {
+	for _, id := range []string{"zai", "zai-coding", "zai-coding-cn", "openai", "grok", "sakana", "openrouter", "gemini", "anthropic"} {
 		pk, ok := providerKinds[id]
 		if !ok {
 			t.Errorf("%s missing from providerKinds", id)
@@ -503,5 +505,40 @@ func TestRecordUsage(t *testing.T) {
 	}
 	if want := "main qwen 3 4 t1|main echo 1 1 "; strings.Join(got, "|") != want {
 		t.Fatalf("rows = %q, want %q", strings.Join(got, "|"), want)
+	}
+}
+
+// TestProviderKinds_HostedPresets holds the OpenRouter and Gemini presets
+// (TEN-588) to the URLs their providers document: the base plus the chat path
+// the vllm backend appends (its default /v1/chat/completions unless the kind
+// sets one) must be the documented chat-completions address, once. Both speak
+// OpenAI tool calls, need a key read from their own variable, are offered in
+// setup, and can have the key stored from the settings page.
+func TestProviderKinds_HostedPresets(t *testing.T) {
+	for id, want := range map[string]struct{ chat, env, model string }{
+		"openrouter": {"https://openrouter.ai/api/v1/chat/completions", "OPENROUTER_API_KEY", "openrouter/auto"},
+		"gemini":     {"https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", "GEMINI_API_KEY", "gemini-flash-latest"},
+	} {
+		pk, ok := providerKinds[id]
+		if !ok {
+			t.Errorf("%s missing from providerKinds", id)
+			continue
+		}
+		chatPath := cmp.Or(pk.ChatPath, "/v1/chat/completions") // vllm.Backend.chatPath
+		if got := strings.TrimRight(pk.DefaultEndpoint, "/") + chatPath; got != want.chat {
+			t.Errorf("%s chat URL = %s, want %s", id, got, want.chat)
+		}
+		if pk.Backend != "vllm" || pk.DefaultToolFmt != "openai" || !pk.NeedsKey || !pk.Wired || pk.Local || !pk.EstimateTokens {
+			t.Errorf("%s = %+v: want the vllm backend, openai tool calls, a key, wired, hosted, estimated tokens", id, pk)
+		}
+		if pk.KeyEnv != want.env || pk.DefaultModel != want.model {
+			t.Errorf("%s KeyEnv=%q DefaultModel=%q, want %q %q", id, pk.KeyEnv, pk.DefaultModel, want.env, want.model)
+		}
+		if !slices.Contains(providerOrder, id) {
+			t.Errorf("%s missing from providerOrder: setup would not offer it", id)
+		}
+		if s, ok := lookupKeySpec(id); !ok || s.Kind != keyProvider || !slices.Contains(s.EnvVars, want.env) {
+			t.Errorf("%s key spec = %+v (ok %v): want a provider key read from %s", id, s, ok, want.env)
+		}
 	}
 }

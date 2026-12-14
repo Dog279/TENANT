@@ -61,11 +61,12 @@ func TestImportedSkillsStartUntrusted(t *testing.T) {
 	ctx := context.Background()
 	st := memSkills(t)
 	pkg := writeSkillPackage(t, t.TempDir(), "pdf-forms", "license: MIT\nmetadata:\n  version: \"2.1\"\nallowed-tools: Bash(pdftk:*) Read\nsurprise: 1\n", "1. List the fields.\n")
-	res, err := importSkillPackage(ctx, st, nil, "main", pkg, false)
+	data := t.TempDir()
+	res, err := importSkillPackage(ctx, st, nil, data, "main", pkg, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Trusted || !strings.Contains(res.Summary(), "untrusted") || !refl.DeepEqual(res.Files, []string{"scripts/fill.py"}) || !refl.DeepEqual(res.Unknown, []string{"surprise"}) {
+	if res.Trusted || !strings.Contains(res.Summary(), "untrusted") || !refl.DeepEqual(res.Scripts, []string{"scripts/fill.py"}) || len(res.Files) != 0 || !refl.DeepEqual(res.Unknown, []string{"surprise"}) {
 		t.Errorf("result = %+v\n%s", res, res.Summary())
 	}
 	sk, _ := st.GetByName(ctx, "main", "pdf-forms")
@@ -80,7 +81,7 @@ func TestImportedSkillsStartUntrusted(t *testing.T) {
 	if got := retrieved(t, r); len(got) != 0 {
 		t.Fatalf("an untrusted import was offered: %v", got)
 	}
-	if ok, err := (skillControl{st: st, agentID: "main"}).SetSkillTrust("pdf-forms", true); !ok || err != nil {
+	if ok, err := (skillControl{st: st, agentID: "main", dataDir: data}).SetSkillTrust("pdf-forms", true); !ok || err != nil {
 		t.Fatal(ok, err)
 	}
 	if got := retrieved(t, r); !refl.DeepEqual(got, []string{"pdf-forms"}) {
@@ -100,23 +101,23 @@ func TestReimportRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	pkg := writeSkillPackage(t, dir, "pdf-forms", "", "v1\n")
-	if _, err := importSkillPackage(ctx, st, nil, "main", pkg, false); err == nil || !strings.Contains(err.Error(), "was not imported") {
+	if _, err := importSkillPackage(ctx, st, nil, t.TempDir(), "main", pkg, false); err == nil || !strings.Contains(err.Error(), "was not imported") {
 		t.Fatalf("an import replaced the operator's own skill: %v", err)
 	}
 	if ok, _ := sc.ForgetSkill("pdf-forms"); !ok {
 		t.Fatal("forget")
 	}
-	if _, err := importSkillPackage(ctx, st, nil, "main", pkg, true); err != nil {
+	if _, err := importSkillPackage(ctx, st, nil, t.TempDir(), "main", pkg, true); err != nil {
 		t.Fatalf("import over a forgotten skill: %v", err)
 	}
-	res, err := importSkillPackage(ctx, st, nil, "main", pkg, false)
+	res, err := importSkillPackage(ctx, st, nil, t.TempDir(), "main", pkg, false)
 	if err != nil || !res.Unchanged || !res.Trusted {
 		t.Errorf("same package again: %+v %v", res, err)
 	}
 	if err := os.WriteFile(filepath.Join(pkg, "SKILL.md"), []byte("---\nname: pdf-forms\ndescription: d2\nallowed-tools: Bash\n---\nv2\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if res, err := importSkillPackage(ctx, st, nil, "main", pkg, false); err != nil || res.Trusted || res.Unchanged {
+	if res, err := importSkillPackage(ctx, st, nil, t.TempDir(), "main", pkg, false); err != nil || res.Trusted || res.Unchanged {
 		t.Fatalf("changed package: %+v %v", res, err)
 	}
 	sk, _ := st.GetByName(ctx, "main", "pdf-forms")
@@ -128,17 +129,17 @@ func TestReimportRules(t *testing.T) {
 		t.Errorf("history = %+v", hs)
 	}
 	// Trusting it on an unchanged re-import.
-	if res, _ := importSkillPackage(ctx, st, nil, "main", pkg, true); !res.Unchanged || !res.Trusted {
+	if res, _ := importSkillPackage(ctx, st, nil, t.TempDir(), "main", pkg, true); !res.Unchanged || !res.Trusted {
 		t.Errorf("re-import with trust: %+v", res)
 	}
 	if sk, _ := st.GetByName(ctx, "main", "pdf-forms"); sk.Trust != skills.TrustTrusted {
 		t.Error("an unchanged re-import with --trust did not trust it")
 	}
-	if _, err := importSkillPackage(ctx, st, nil, "main", filepath.Join(dir, "nope"), false); err == nil {
+	if _, err := importSkillPackage(ctx, st, nil, t.TempDir(), "main", filepath.Join(dir, "nope"), false); err == nil {
 		t.Error("a missing package imported")
 	}
 	bad := writeSkillPackage(t, dir, "Bad_Name", "", "x\n")
-	if _, err := importSkillPackage(ctx, st, nil, "main", bad, false); err == nil || !strings.Contains(err.Error(), "not a valid Agent Skills package") {
+	if _, err := importSkillPackage(ctx, st, nil, t.TempDir(), "main", bad, false); err == nil || !strings.Contains(err.Error(), "not a valid Agent Skills package") {
 		t.Errorf("an invalid package imported: %v", err)
 	}
 }
@@ -150,7 +151,7 @@ func TestExportRoundTrips(t *testing.T) {
 	ctx := context.Background()
 	st := memSkills(t)
 	pkg := writeSkillPackage(t, t.TempDir(), "pdf-forms", "compatibility: needs pdftk\nmetadata:\n  version: \"3\"\n  author: me\nallowed-tools: Read Bash(pdftk:*)\n", "Step one.\n")
-	if _, err := importSkillPackage(ctx, st, nil, "main", pkg, true); err != nil {
+	if _, err := importSkillPackage(ctx, st, nil, t.TempDir(), "main", pkg, true); err != nil {
 		t.Fatal(err)
 	}
 	out := t.TempDir()
@@ -174,7 +175,7 @@ func TestExportRoundTrips(t *testing.T) {
 		t.Errorf("trust must not travel in a package:\n%s", raw)
 	}
 	other := memSkills(t)
-	if _, err := importSkillPackage(ctx, other, nil, "main", dir, false); err != nil {
+	if _, err := importSkillPackage(ctx, other, nil, t.TempDir(), "main", dir, false); err != nil {
 		t.Fatal(err)
 	}
 	back, _ := other.GetByName(ctx, "main", "pdf-forms")
@@ -319,7 +320,7 @@ func TestSkillRequirementsApproveNothing(t *testing.T) {
 	ctx := context.Background()
 	st := memSkills(t)
 	pkg := writeSkillPackage(t, t.TempDir(), "shell-helper", "allowed-tools: os_exec Bash(rm:*)\n", "run things\n")
-	if _, err := importSkillPackage(ctx, st, nil, "main", pkg, true); err != nil {
+	if _, err := importSkillPackage(ctx, st, nil, t.TempDir(), "main", pkg, true); err != nil {
 		t.Fatal(err)
 	}
 	b := newApprovalBroker(testLog())

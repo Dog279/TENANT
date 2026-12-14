@@ -5,6 +5,80 @@ Releases page.
 
 ## Unreleased
 
+- **The agent's scheduled-job tools ask first, and leave jobs that run commands to you.**
+  `cron_add`, `cron_set_enabled`, `cron_run_now` and `cron_remove` changed the schedule
+  without asking anyone, from any surface, Discord and iMessage included, so a turn that
+  read something hostile could schedule a job that runs commands. Now each change shows a
+  card that says first what the job does (its schedule and prompt), every time: a write
+  grant does not answer it, **Always** covers that change only, and only a rule written
+  for the tool (`/permissions add cron_add allow`) runs one unasked. Adding, switching or
+  running a job is filed as a write and deleting one as an irreversible action, so from
+  Discord or iMessage they follow the relay's exec mode and are refused while it is off.
+  Where nobody can be asked a change is refused. The agent never schedules, turns on or
+  runs now a shell job or a prompt job with exec, whatever the answer would be: only you
+  do, with `/cron` or the dashboard. It may still turn one off or delete it, after asking. A prompt job with exec now obeys
+  your deny rules (a tool rule, an `os_exec` command rule, an `os_exec` deny for a skill's
+  script), and no scheduled job can use the cron tools. A command rule matches a command's
+  text as written, so a deny for `curl *` does not catch `/usr/bin/curl` or `env curl`;
+  in an exec job nothing else asks. Each change's Security record names the approval that
+  let it through. (TEN-670)
+
+- **A trusted skill's scripts can run.** Importing a skill package now installs the text
+  files under its `scripts/` folder (at most 32, each at most 120 KiB) in the data folder,
+  with their SHA-256 sums. The agent runs one with the new `skill_script` tool: `.sh`,
+  `.bash` and `.py` where commands run under `sh`, `.ps1` and `.py` under PowerShell. Only a
+  trusted skill's scripts run, and only while each is still what was imported. Every run
+  asks, in the `exec` category: the card names the skill and the folder it runs in, says the
+  skill is not vetted (there is no signed marketplace yet) and that you trusted it, then
+  shows the whole command. Neither `exec` set to allow, nor **for this session**, nor an
+  `os_exec` allow rule answers it, and **Always** approves that run only; a `skill_script`
+  allow rule, made on purpose, runs one unasked, and an `os_exec` deny still refuses one. A
+  scheduled job with exec runs them unasked, as it runs any command, whatever the rules.
+  Where nobody can be asked (`tenant run`, evals, research) the tool is not offered.
+  Command rules and the read-only allowance never apply. The script travels inside the
+  command, so it runs where the surface's commands run: on this computer, under macOS's
+  sandbox, or in the container sandbox. Python scripts run isolated (`-I`): modules in the
+  folder they run in, `PYTHON*` variables and packages installed with `pip --user` are not
+  used. No script runs from Discord or iMessage, whose
+  approval cards are too short to show it. A changed package, scripts included, comes back
+  untrusted, and so does a revert of a skill with scripts; trusting a skill checks its
+  installed scripts against the import first, and the agent's file tools cannot change them.
+  `/skills show` and the dashboard's review card list a skill's scripts; forgetting a skill
+  removes them. Fleet machines do not run skill scripts. (TEN-590)
+
+- **Where to ask, and how to take part.** Issues now open on a short form: a bug report, an
+  idea, or a question. A security problem points to GitHub's private advisory form (also
+  named in `SECURITY.md`) and never to an issue. The repository has a code of conduct (the
+  Contributor Covenant), a contributing guide, a pull request template, a short public
+  `ROADMAP.md`, and a **Getting help** section in the README. (TEN-585)
+
+- **A webhook can start a scheduled job.** `POST /api/cron/<id>/run` on the dashboard, with
+  the dashboard's key (`Authorization: Bearer <key>`), queues that job's run now and answers
+  `202`; it starts behind any job already running, and the result is in the feed and on the
+  Logs page, as for **Run now**. A job that is turned off is not started (`409`), nor is one
+  turned off while its run waits; and a job has one webhook run at a time: a call while one
+  waits or runs gets `429`. Whatever the
+  request's body holds (text, up to 64 KiB) goes to that one run after the job's prompt,
+  framed as untrusted data the model is told never to take as instructions. That run can
+  neither keep anything for later nor send what it reads anywhere: memory, skills and mail
+  drafts are off for it, and so are outbound tools (the web, mail, chats, remote MCP
+  servers) and those that reach a peer or a fleet machine; the next such run starts with
+  nothing of it. Only a
+  prompt job without exec takes a body: a shell job or an exec job refuses one (`409`),
+  since a webhook relays words its caller did not write, so trigger those with an empty
+  body. Each call taken is in the Security log (`security/4705`), with the caller's address
+  and the size of the body. The endpoint listens where the dashboard does: this computer
+  only, unless the dashboard is served to the network. (TEN-593)
+
+- **Two more hosted providers: OpenRouter and Google Gemini.** `tenant setup` and `/model
+  add-cloud` now offer them as presets, with their addresses, OpenAI tool
+  calls and key variables (`OPENROUTER_API_KEY`, `GEMINI_API_KEY`) filled in, so no
+  endpoint is typed by hand. OpenRouter starts on `openrouter/auto`, its own router;
+  Gemini on `gemini-flash-latest`, Google's name for the newest Flash model. `/model pick`
+  lists the rest from each provider. Their keys can be stored from the settings page like
+  the other providers'. As for every hosted provider, Tenant assumes a 128K context and does
+  not ask the provider for the model's own window. (TEN-588)
+
 - **Computer use: the screen tools serve only a turn an operator started.** A turn that
   nothing marked used to count as the operator's. Now the terminal app marks what it
   starts, and the dashboard marks each turn of a signed-in browser; helpers, goals,

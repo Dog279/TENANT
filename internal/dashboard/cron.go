@@ -17,13 +17,18 @@ import (
 	"bytes"
 	"cmp"
 	"crypto/rand"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
+
+	"tenant/internal/logs/catalog"
 )
 
 // CronControl is the runtime cron surface the dashboard drives. cmd/tenant
@@ -35,6 +40,9 @@ type CronControl interface {
 	Remove(id string) error
 	SetEnabled(id string, on bool) error
 	RunNow(id string) error
+	// Trigger is RunNow for a webhook (TEN-593): payload, when not empty, goes
+	// to the run as data, and a job that runs commands refuses one.
+	Trigger(id, payload string) error
 	// ExecEnabled reports the GLOBAL cron-exec kill-switch. Distinct from a job's
 	// own Exec opt-in: a job marked exec still runs read/comms-safe while this is
 	// off, which silently strips gated tools (e.g. discord_send_message) from it.
@@ -90,6 +98,59 @@ func (s *Server) mountCronSSR(mux *http.ServeMux) {
 	mux.HandleFunc("POST /cron/delete", needConfirm(nil, s.handleCronDeleteForm))
 	mux.HandleFunc("POST /cron/run", s.handleCronRunForm)
 	mux.HandleFunc("POST /cron/exec", needConfirm(confirmUnless("enabled", "", "false"), s.handleCronExecForm))
+	mux.HandleFunc("POST /api/cron/{id}/run", s.handleCronTrigger)
+}
+
+// maxWebhookPayload bounds what a webhook may send with a run (TEN-593).
+const maxWebhookPayload = 64 << 10
+
+// ErrWebhookBusy is a webhook's call while a run it started of the same job
+// is still waiting or running (429).
+var ErrWebhookBusy = errors.New("a run this job's webhook started is still waiting or running: call again when it has ended")
+
+// handleCronTrigger is POST /api/cron/{id}/run, a webhook for one job
+// (TEN-593). It is behind the dashboard's key like every /api route, and it
+// starts the job as Run on the page does, if the job is turned on. A body,
+// when there is one, is a
+// payload: text that goes to that run as data after the job's prompt, and
+// only to a prompt job without exec. It answers once the run is queued, behind
+// any job running; the result is on the Logs page and in the feed.
+func (s *Server) handleCronTrigger(w http.ResponseWriter, r *http.Request) {
+	if s.cron == nil {
+		writeError(w, http.StatusNotFound, "scheduled jobs are not running here")
+		return
+	}
+	id := r.PathValue("id")
+	name, ok := s.cronJob(id)
+	if !ok {
+		writeError(w, http.StatusNotFound, "no scheduled job has that id")
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxWebhookPayload))
+	var tooBig *http.MaxBytesError
+	switch {
+	case errors.As(err, &tooBig):
+		writeError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("the payload is over %d KiB", maxWebhookPayload>>10))
+		return
+	case err != nil:
+		writeError(w, http.StatusBadRequest, "the payload could not be read whole")
+		return
+	}
+	if !utf8.Valid(body) || bytes.IndexByte(body, 0) >= 0 {
+		writeError(w, http.StatusBadRequest, "the payload must be text (UTF-8)")
+		return
+	}
+	payload := strings.TrimSpace(string(body))
+	switch err := s.cron.Trigger(id, payload); {
+	case errors.Is(err, ErrWebhookBusy):
+		writeError(w, http.StatusTooManyRequests, err.Error())
+		return
+	case err != nil:
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
+	catalog.ScheduledJobTriggered.Log(r.Context(), "job", name, "id", id, "bytes", len(payload), "remote", r.RemoteAddr)
+	writeJSON(w, http.StatusAccepted, map[string]any{"job": id, "name": name, "queued": true})
 }
 
 type cronPageData struct {

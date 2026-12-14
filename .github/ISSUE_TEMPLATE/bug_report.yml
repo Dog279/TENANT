@@ -1,0 +1,51 @@
+name: Bug report
+description: Tenant did something it should not, or did not do something it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for the report. A security problem goes through a private advisory instead (see SECURITY.md), never into an issue.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what Tenant did instead. Paste messages as text, not pictures.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to make it happen again
+      placeholder: |
+        1. tenant setup, with ...
+        2. ...
+  - type: input
+    id: version
+    attributes:
+      label: Tenant version
+      description: What `tenant --version` prints, or the commit you built.
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - macOS
+        - Windows
+        - Linux
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: provider
+    attributes:
+      label: Model provider
+      description: For example Ollama, vLLM, OpenAI or Anthropic. Leave it empty if it does not matter.
+  - type: textarea
+    id: doctor
+    attributes:
+      label: tenant doctor
+      description: What `tenant doctor` prints, if any line is not OK. Take out anything private first.
+      render: text

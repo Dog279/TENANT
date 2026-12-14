@@ -164,7 +164,7 @@ func TestDashAgents_PlainErrors(t *testing.T) {
 func TestSendsTo_HostedKindsOnly(t *testing.T) {
 	for kind, want := range map[string]string{
 		"openai": "OpenAI", "anthropic": "Anthropic", "claudecode": "Anthropic", "grok": "Grok",
-		"zai": "Z.ai", "zai-metered": "Z.ai", "sakana": "Sakana AI",
+		"zai": "Z.ai", "zai-metered": "Z.ai", "sakana": "Sakana AI", "openrouter": "OpenRouter", "gemini": "Google Gemini",
 		"vllm": "", "llamacpp": "", "ollama": "", "echo": "", "nosuch": "",
 	} {
 		if got := sendsTo(kind); got != want {

@@ -12,9 +12,9 @@ iMessage. One statically linked, CGO-free binary; no Python, no service mesh,
 no account.
 
 Bring your own LLM: a **local** model (Ollama, llama.cpp, vLLM, anything
-OpenAI-compatible), a **cloud** API (OpenAI, Anthropic, Z.ai, xAI, Sakana), or
-the Claude Code CLI on your subscription. Switch with one command, mix per
-helper, fall back automatically.
+OpenAI-compatible), a **cloud** API (OpenAI, Anthropic, Gemini, OpenRouter, Z.ai,
+xAI, Sakana), or the Claude Code CLI on your subscription. Switch with one
+command, mix per helper, fall back automatically.
 
 Tenant is an **appliance, not a library**: you extend it with MCP servers (your
 tools, run out of process) and Agent Skills (your know-how), never by importing
@@ -107,11 +107,11 @@ printf 'remember I prefer Go\nwhat do I prefer?\n' | tenant chat
 - **One static binary.** CGO-free; the only external dependency is a model
   endpoint you point it at.
 - **Pluggable model backends.** Local (Ollama, llama.cpp, vLLM, any
-  OpenAI-compatible server) or cloud (OpenAI, Anthropic, Z.ai, xAI Grok,
-  Sakana Fugu, the Claude Code CLI). Switch live with `/model use`, pick from a
-  provider's live model list with `/model pick`, chain `fallbacks` for rate
-  limits and outages, and route each prompt between a small local model and a
-  big one with a local classifier (`/route`).
+  OpenAI-compatible server) or cloud (OpenAI, Anthropic, Google Gemini,
+  OpenRouter, Z.ai, xAI Grok, Sakana Fugu, the Claude Code CLI). Switch live
+  with `/model use`, pick from a provider's live model list with `/model pick`,
+  chain `fallbacks` for rate limits and outages, and route each prompt between a
+  small local model and a big one with a local classifier (`/route`).
 - **Images.** Paste a screenshot into the TUI (Ctrl+V), drag a file in, or
   send a photo over Discord or iMessage, and a model that can see gets the
   picture. Tenant tests which local models can see at launch.
@@ -265,6 +265,17 @@ go build ./...
 go test ./...
 go vet ./...
 ```
+
+## Getting help
+
+- **Documentation:** [findtime.net/tenant/docs](https://findtime.net/tenant/docs/).
+- **A question, a bug or an idea:** [open an issue](https://github.com/Dog279/TENANT/issues/new/choose);
+  each kind has a short form.
+- **A security problem:** never in an issue. Report it privately, through a
+  [security advisory](https://github.com/Dog279/TENANT/security/advisories/new) or as
+  [SECURITY.md](SECURITY.md) says.
+- **What is planned:** [ROADMAP.md](ROADMAP.md). **Contributing:** [CONTRIBUTING.md](CONTRIBUTING.md)
+  and the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## License
 

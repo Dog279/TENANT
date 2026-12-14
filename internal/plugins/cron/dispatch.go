@@ -5,16 +5,21 @@
 // no import cycle and the plugin can be unit-tested with a fake.
 //
 // The mutating tools are Gated (write/blast-radius: scheduling autonomous future
-// work). The cron runner itself never sees these tools — they are cut from its
-// surface — so a scheduled job cannot schedule more jobs.
+// work): each change asks the operator through the turn's approver, and with
+// no approver it is refused. A job that runs commands (a shell job, or a prompt
+// job with exec) is the operator's alone: the agent's tools never make, turn on
+// or run one, from any surface. The cron runner itself never sees these tools
+// (they are cut from its surface), so a scheduled job cannot schedule more.
 package cron
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
 
+	"tenant/internal/logs/event"
 	"tenant/internal/model"
 )
 
@@ -56,10 +61,70 @@ type Manager interface {
 }
 
 // Dispatcher implements agent.ToolDispatcher for cron management.
-type Dispatcher struct{ mgr Manager }
+type Dispatcher struct {
+	mgr     Manager
+	confirm func(ctx context.Context, action, detail string) bool // the turn's approver; nil refuses every change
+}
 
-// NewDispatcher wires a dispatcher over a Manager.
-func NewDispatcher(mgr Manager) *Dispatcher { return &Dispatcher{mgr: mgr} }
+// NewDispatcher wires a dispatcher over a Manager, asking confirm before each
+// change.
+func NewDispatcher(mgr Manager, confirm func(ctx context.Context, action, detail string) bool) *Dispatcher {
+	return &Dispatcher{mgr: mgr, confirm: confirm}
+}
+
+// errCommandJob is the agent's answer for a job that runs commands.
+const errCommandJob = "refused: only the operator schedules, turns on or runs a job that runs commands (a shell job, or a prompt job with exec). " +
+	"Ask them to do it with /cron in the terminal app or on the dashboard's Scheduled jobs page"
+
+// commandJob reports a job that runs commands: any kind but a prompt job, or a
+// prompt job with exec.
+func commandJob(kind string, exec bool) bool {
+	return exec || (kind != "" && kind != "prompt")
+}
+
+// asked is the operator's answer about a change; with no approver it is no.
+// From Discord or iMessage it also follows the relay's exec mode: with that
+// off, a change is refused there without a card.
+func (d *Dispatcher) asked(ctx context.Context, action, detail string) bool {
+	return d.confirm != nil && d.confirm(ctx, action, detail)
+}
+
+// job is the job with id, as the manager lists it.
+func (d *Dispatcher) job(id string) (JobView, bool) {
+	for _, j := range d.mgr.ListJobs() {
+		if j.ID == id {
+			return j, true
+		}
+	}
+	return JobView{}, false
+}
+
+// describe is a job as an approval card names it: what it does first, then
+// its id and name. A relay's card is cut short (300 characters), so the
+// schedule and the prompt come before anything the model could pad, and the
+// name is capped.
+func describe(j JobView) string {
+	return fmt.Sprintf("schedule %q, prompt %q, job %s (%s)", j.Spec, j.Prompt, j.ID, capName(j.Name))
+}
+
+// capName is a job's name as a card shows it: quoted, at most 60 characters.
+func capName(name string) string {
+	if r := []rune(name); len(r) > 60 {
+		name = string(r[:59]) + "…"
+	}
+	return fmt.Sprintf("%q", cmp.Or(name, "no name"))
+}
+
+// tzNote is a job's timezone as a card names it.
+func tzNote(tz string) string {
+	if tz == "" {
+		return ""
+	}
+	return " (" + tz + ")"
+}
+
+// notApproved is the answer when the operator said no, or nobody could be asked.
+const notApproved = "not done: the operator did not approve it (denied, timed out, or nobody could be asked here)"
 
 const specHelp = "Schedule: standard 5-field crontab (\"m h dom mon dow\", e.g. \"0 9 * * 1-5\" = 9am Mon-Fri), " +
 	"or @every <dur> (e.g. \"@every 30m\", minimum 1m), or a macro (@hourly/@daily/@weekly/@monthly)."
@@ -83,26 +148,24 @@ func (d *Dispatcher) Tools() []model.ToolSpec {
 			Description: "List the scheduled recurring jobs (id, name, schedule, next run, last status). Read-only.",
 			Parameters:  obj(``)},
 		{Name: "cron_add",
-			Description: "Schedule a new recurring job. By default the job runs an agent prompt UNATTENDED and read/comms-safe (cannot exec, write, send, or schedule more jobs). " +
-				"DANGEROUS opt-ins (require the operator to have enabled cron-exec globally): kind=\"shell\" runs a shell command; exec=true gives a prompt job the dangerous tool surface. Prefer the safe default. " + specHelp,
+			Description: "Schedule a new recurring job: an agent prompt that runs UNATTENDED and read/comms-safe (it cannot exec, write, send, or schedule more jobs). The operator is asked first. " +
+				"A job that runs commands (a shell job, or a prompt job with exec) only the operator can schedule, with /cron or the dashboard. " + specHelp,
 			Parameters: obj(`"spec":{"type":"string","description":"the schedule, e.g. \"0 9 * * 1-5\" or \"@every 30m\""},`+
-				`"prompt":{"type":"string","description":"the instruction (kind=prompt) or the shell command (kind=shell) to run each time"},`+
+				`"prompt":{"type":"string","description":"the instruction to run each time"},`+
 				`"name":{"type":"string","description":"optional short label"},`+
 				`"enabled":{"type":"boolean","description":"start enabled (default true)"},`+
-				`"kind":{"type":"string","enum":["prompt","shell"],"description":"prompt (default, safe agent turn) or shell (runs a command, DANGEROUS)"},`+
-				`"exec":{"type":"boolean","description":"prompt jobs only: run with the exec/dangerous tool surface, auto-approved unattended (DANGEROUS; default false)"},`+
 				`"tz":{"type":"string","description":"optional IANA timezone, e.g. America/New_York (default: server timezone)"}`, "spec", "prompt"),
 			Gated: true},
 		{Name: "cron_remove",
-			Description: "Delete a scheduled job by id.",
+			Description: "Delete a scheduled job by id. The operator is asked first.",
 			Parameters:  obj(`"id":{"type":"string","description":"the job id from cron_list"}`, "id"), Gated: true},
 		{Name: "cron_set_enabled",
-			Description: "Enable or disable a scheduled job by id.",
+			Description: "Enable or disable a scheduled job by id. The operator is asked first; a job that runs commands only the operator turns on.",
 			Parameters: obj(`"id":{"type":"string","description":"the job id"},`+
 				`"enabled":{"type":"boolean","description":"true to enable, false to disable"}`, "id", "enabled"),
 			Gated: true},
 		{Name: "cron_run_now",
-			Description: "Run a scheduled job once right now (does not change its schedule). Returns the run summary.",
+			Description: "Run a scheduled job once right now (does not change its schedule). Returns the run summary. The operator is asked first; a job that runs commands only the operator runs.",
 			Parameters:  obj(`"id":{"type":"string","description":"the job id"}`, "id"), Gated: true},
 	}
 }
@@ -110,6 +173,11 @@ func (d *Dispatcher) Tools() []model.ToolSpec {
 func (d *Dispatcher) Dispatch(ctx context.Context, call model.ToolCall) (string, bool, error) {
 	if d.mgr == nil {
 		return "cron management is not available in this session", true, nil
+	}
+	if call.Name != "cron_list" {
+		// The approval a change gets fills this slot, so the change's
+		// Security record names it (TEN-670).
+		ctx = event.WithApproval(ctx, "")
 	}
 	switch call.Name {
 	case "cron_list":
@@ -178,15 +246,19 @@ func (d *Dispatcher) add(ctx context.Context, args json.RawMessage) (string, boo
 		return "spec is required (" + specHelp + ")", true, nil
 	}
 	if strings.TrimSpace(a.Prompt) == "" {
-		return "prompt (or command, for kind=shell) is required", true, nil
+		return "prompt is required", true, nil
 	}
 	enabled := true
 	if a.Enabled != nil {
 		enabled = *a.Enabled
 	}
-	exec := false
-	if a.Exec != nil {
-		exec = *a.Exec
+	exec := a.Exec != nil && *a.Exec
+	if commandJob(a.Kind, exec) {
+		return errCommandJob, true, nil
+	}
+	detail := fmt.Sprintf("schedule a job: schedule %q%s, prompt %q, enabled %t, name %s", a.Spec, tzNote(a.TZ), a.Prompt, enabled, capName(a.Name))
+	if !d.asked(ctx, "cron_add", detail) {
+		return notApproved, true, nil
 	}
 	j, err := d.mgr.AddJob(ctx, AddSpec{
 		Name: a.Name, Spec: a.Spec, Prompt: a.Prompt, Kind: a.Kind, TZ: a.TZ, Enabled: enabled, Exec: exec,
@@ -210,6 +282,13 @@ func (d *Dispatcher) remove(ctx context.Context, args json.RawMessage) (string, 
 	}
 	if strings.TrimSpace(a.ID) == "" {
 		return "id is required", true, nil
+	}
+	j, ok := d.job(a.ID)
+	if !ok {
+		return "no job with id " + a.ID, false, nil
+	}
+	if !d.asked(ctx, "cron_remove", "delete the job "+describe(j)) {
+		return notApproved, true, nil
 	}
 	removed, err := d.mgr.RemoveJob(ctx, a.ID)
 	if err != nil {
@@ -235,6 +314,20 @@ func (d *Dispatcher) setEnabled(ctx context.Context, args json.RawMessage) (stri
 	if a.Enabled == nil {
 		return "enabled is required (true or false)", true, nil
 	}
+	cur, ok := d.job(a.ID)
+	if !ok {
+		return "no change (job not found)", false, nil
+	}
+	if *a.Enabled && commandJob(cur.Kind, cur.Exec) {
+		return errCommandJob, true, nil
+	}
+	verb := "turn off"
+	if *a.Enabled {
+		verb = "turn on"
+	}
+	if !d.asked(ctx, "cron_set_enabled", verb+" the job "+describe(cur)) {
+		return notApproved, true, nil
+	}
 	j, changed, err := d.mgr.SetJobEnabled(ctx, a.ID, *a.Enabled)
 	if err != nil {
 		return "could not update job: " + err.Error(), true, nil
@@ -258,6 +351,16 @@ func (d *Dispatcher) runNow(ctx context.Context, args json.RawMessage) (string, 
 	}
 	if strings.TrimSpace(a.ID) == "" {
 		return "id is required", true, nil
+	}
+	j, ok := d.job(a.ID)
+	if !ok {
+		return "no job with id " + a.ID, true, nil
+	}
+	if commandJob(j.Kind, j.Exec) {
+		return errCommandJob, true, nil
+	}
+	if !d.asked(ctx, "cron_run_now", "run now the job "+describe(j)) {
+		return notApproved, true, nil
 	}
 	summary, err := d.mgr.RunJobNow(ctx, a.ID)
 	if err != nil {

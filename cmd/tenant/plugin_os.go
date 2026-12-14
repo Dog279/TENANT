@@ -9,7 +9,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"tenant/internal/approval"
 	"tenant/internal/cmdreg"
+	"tenant/internal/memory/skills"
 	"tenant/internal/memory/soul"
 	"tenant/internal/model"
 	"tenant/internal/model/backend/claudecode"
@@ -32,16 +34,19 @@ func osPlugin() *pluginDescriptor {
 		Eval:        evalOS,
 		Title:       "OS access (sysinfo, files, gated shell)",
 		Version:     1,
-		Tools:       func() []model.ToolSpec { return osys.NewDispatcher(nil, osys.Policy{}).Tools() },
+		Tools: func() []model.ToolSpec {
+			return append(osys.NewDispatcher(nil, osys.Policy{}).Tools(), osys.SkillScriptTool()) // launchOS offers skill_script
+		},
 		Configure: func() skillKind {
 			return skillKind{ID: "os", Label: "OS access (sysinfo, files, gated shell)", Wired: true}
 		},
 		SetupOnly:  true,
 		SetupOrder: 9,
 		Actions: map[string]string{
-			"os_exec":   catExec,
-			"os_python": catExec, // os_python's code (TEN-584): running code is running a command
-			"os_write":  catWrite, "os_append": catWrite, "os_edit": catWrite, "os_mkdir": catWrite,
+			"os_exec":      catExec,
+			"os_python":    catExec, // os_python's code (TEN-584): running code is running a command
+			"skill_script": catExec, // a skill's script (TEN-590): the same
+			"os_write":     catWrite, "os_append": catWrite, "os_edit": catWrite, "os_mkdir": catWrite,
 			"os_exec_dangerous": catDestructive,
 			"os_write_outside":  catDestructive, // a write outside the roots asks (TEN-489)
 		},
@@ -99,26 +104,47 @@ func osGrants(pf *pluginFlags) map[string]string {
 }
 
 // The read-only command judgement the brokers skip the prompt for (TEN-491).
-func init() { readOnlyExec = osys.ReadOnly }
+// A skill's script (TEN-590) is asked about every time: its card is the only
+// place the operator sees the arguments the model chose, so neither the exec
+// category's allow nor "for this session" answers it, and "always" covers
+// that run. A skill_script allow rule, made on purpose, runs one unasked; so
+// does a cron job with exec, whose approver allows the exec category
+// (cronExecAllows) without asking the broker.
+func init() {
+	readOnlyExec = osys.ReadOnly
+	approval.RequireExplicit("skill_script")
+}
 
 // launchOS always registers the OS plugin — it needs no config, so it is
 // visible in /tools and `/enable os` activates it instantly; it starts
 // enabled only with --os. os_exec runs through the execution-backend seam
 // (execprofiles.go): the turn's surface picks its exec profile per call, and a
 // sandbox refusal escalates through the same origin-routed confirm as every
-// other gated action.
+// other gated action. skill_script runs the scripts of the skills the agent
+// imported (TEN-590), read from its own handle on the skills store; without
+// one the tool is not offered.
 func launchOS(_ context.Context, e *pluginEnv) ([]plugin, func(), error) {
 	svc, err := osys.Open(osExecConfig(e.c.cfgDir, e.c.dataDir, e.confirm))
 	if err != nil {
 		return nil, nil, nil // no OS service here: the plugin is simply absent
 	}
 	f := osFlagsOf(e.pf)
-	return []plugin{osys.NewDispatcher(svc, osys.Policy{
+	d := osys.NewDispatcher(svc, osys.Policy{
 		AllowExec:  e.gateAllow(f.allowExec),
 		AllowWrite: e.gateAllow(f.allowWrite),
 		Confirm:    e.confirm,
 		Roots:      resolveOSRoots(e.pf, e.c.cfgDir, e.c.dataDir, e.c.lc),
-	})}, svc.Close, nil // the background processes die with Tenant (TEN-490)
+	})
+	closeAll := svc.Close // the background processes die with Tenant (TEN-490)
+	// skill_script is offered only where someone can be asked: with no
+	// confirm (tenant run, an eval, research) every call would be refused.
+	if e.c.dataDir != "" && e.confirm != nil {
+		if st, err := skills.Open(filepath.Join(e.c.dataDir, "skills.db")); err == nil {
+			d.WithSkillScripts(skillScripts{st: st, dataDir: e.c.dataDir, agentID: e.c.agent})
+			closeAll = func() { svc.Close(); _ = st.Close() }
+		}
+	}
+	return []plugin{d}, closeAll, nil
 }
 
 // evalOS: the OS plugin is pure Go and always available; eval needs real
@@ -272,6 +298,13 @@ func fileToolGuards(cfgDir, dataDir string, pf *pluginFlags, lc *launchConfig) (
 		// A fleet child on this machine (TEN-531): its key, its limits, its
 		// pause mark and its audit log, this account's and the machine's.
 		add(&secret, filepath.Join(cfgDir, "child"), childSystemDir())
+	}
+	// A skill's installed scripts and the skill store (TEN-590): what the
+	// operator trusts is checked against the sums the import recorded, so
+	// the file tools change neither.
+	if dataDir != "" {
+		db := filepath.Join(dataDir, "skills.db")
+		add(&protect, filepath.Join(dataDir, "skills"), db, db+"-wal", db+"-shm")
 	}
 	// Every file on the authoritative secret list, config and data dirs both
 	// (TEN-337). A listing error still leaves every other entry.

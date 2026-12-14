@@ -120,12 +120,19 @@ func unnestPowerShell(command string) (run, note string) {
 
 // Dispatcher implements agent.ToolDispatcher for the OS plugin.
 type Dispatcher struct {
-	svc    *Service
-	policy Policy
+	svc     *Service
+	policy  Policy
+	scripts SkillScripts // nil: no skill_script (skillscript.go)
 }
 
 func NewDispatcher(svc *Service, policy Policy) *Dispatcher {
 	return &Dispatcher{svc: svc, policy: policy}
+}
+
+// WithSkillScripts offers skill_script, running the scripts s finds.
+func (d *Dispatcher) WithSkillScripts(s SkillScripts) *Dispatcher {
+	d.scripts = s
+	return d
 }
 
 func (d *Dispatcher) Tools() []model.ToolSpec {
@@ -139,7 +146,7 @@ func (d *Dispatcher) Tools() []model.ToolSpec {
 		}
 		return json.RawMessage(`{"type":"object","properties":{` + props + `},"required":[` + r + `]}`)
 	}
-	return []model.ToolSpec{
+	tools := []model.ToolSpec{
 		{Name: "os_sysinfo", Description: "Report this machine's OS, arch, hostname, CPU count, user, home and working directory.",
 			Parameters: obj(``)},
 		{Name: "os_read_file", Description: "Read a text file from this machine by absolute or relative path: lines from offset (1-based) for limit lines, default the whole file up to one page (~100K chars). A cut read ends with next_offset; read again from there for the rest.",
@@ -171,6 +178,10 @@ func (d *Dispatcher) Tools() []model.ToolSpec {
 		{Name: "os_process", Description: "The commands os_exec left running in the background: list; log (lines from offset for limit lines, default the last 200); wait (until it exits, up to timeout seconds, default 30); kill; write (one line to its stdin, for a y/n prompt). Logs page like os_read_file. GATED: kill and write need exec permission or approval.",
 			Parameters: obj(`"action":{"type":"string","enum":["list","log","wait","kill","write"]},"id":{"type":"string","description":"the process id os_exec returned"},"offset":{"type":"integer"},"limit":{"type":"integer"},"timeout":{"type":"integer","description":"wait: seconds, default 30"},"input":{"type":"string","description":"write: the line to send"}`, "action"), Gated: true},
 	}
+	if d.scripts != nil {
+		tools = append(tools, SkillScriptTool())
+	}
+	return tools
 }
 
 func (d *Dispatcher) Dispatch(ctx context.Context, call model.ToolCall) (string, bool, error) {
@@ -203,6 +214,8 @@ func (d *Dispatcher) Dispatch(ctx context.Context, call model.ToolCall) (string,
 		return d.process(ctx, call.Arguments)
 	case "os_python":
 		return d.python(ctx, call.Arguments)
+	case "skill_script":
+		return d.skillScript(ctx, call.Arguments)
 	default:
 		return "unknown os tool: " + call.Name, true, nil
 	}
@@ -456,24 +469,9 @@ func (d *Dispatcher) exec(ctx context.Context, args json.RawMessage) (string, bo
 	if strings.TrimSpace(a.Command) == "" {
 		return "command is required", true, nil
 	}
-	if a.Workdir != "" {
-		dir := a.Workdir
-		if dir == "~" || strings.HasPrefix(dir, "~/") { // not ~user
-			home, _ := os.UserHomeDir()
-			dir = home + dir[1:]
-		}
-		// The working directory is not in the command the approval judges
-		// (TEN-534), and on a network share even a command that only looks
-		// opens a session with that host and offers it the user's credentials:
-		// \\host, //host, \\?\UNC\, \??\UNC\, or /net (an automount: from
-		// /net itself, a relative path names the host).
-		if (len(dir) > 1 && strings.ContainsRune(`\/`, rune(dir[0])) && strings.ContainsRune(`\/`, rune(dir[1]))) || networkPath(dir) {
-			return `workdir must not be a network path (\\host\share): cd there inside the command instead, so that it is approved with the command`, true, nil
-		}
-		if !filepath.IsAbs(dir) {
-			return "workdir must be an absolute path (or start with ~)", true, nil
-		}
-		ctx = WithWorkDir(ctx, filepath.Clean(dir))
+	ctx, err := withWorkDir(ctx, a.Workdir)
+	if err != nil {
+		return err.Error(), true, nil
 	}
 	// Before the approval, so that what is approved is what runs.
 	note := ""
@@ -494,16 +492,43 @@ func (d *Dispatcher) exec(ctx context.Context, args json.RawMessage) (string, bo
 		return out + note, false, nil
 	}
 	out, err := d.svc.Exec(ctx, a.Command, time.Duration(a.Timeout)*time.Second)
-	out += note
+	return execResult(out+note, err)
+}
+
+// execResult is a command's output as os_exec reports it: the output AND the
+// error, since a non-zero exit is signal, not a tool failure.
+func execResult(out string, err error) (string, bool, error) {
 	if err != nil {
-		// Surface the output AND the error — a non-zero exit is signal,
-		// not a tool failure.
 		return fmt.Sprintf("%s\n[exit error: %v]", out, err), true, nil
 	}
 	if strings.TrimSpace(out) == "" {
 		out = "(no output)"
 	}
 	return out, false, nil
+}
+
+// withWorkDir is ctx with the working directory a call asked for: absolute,
+// or starting with ~ (not ~user). The working directory is not in the command
+// the approval judges (TEN-534), and on a network share even a command that
+// only looks opens a session with that host and offers it the user's
+// credentials: \\host, //host, \\?\UNC\, \??\UNC\, or /net (an automount: from
+// /net itself, a relative path names the host). Such a directory is refused.
+func withWorkDir(ctx context.Context, workdir string) (context.Context, error) {
+	if workdir == "" {
+		return ctx, nil
+	}
+	dir := workdir
+	if dir == "~" || strings.HasPrefix(dir, "~/") {
+		home, _ := os.UserHomeDir()
+		dir = home + dir[1:]
+	}
+	if (len(dir) > 1 && strings.ContainsRune(`\/`, rune(dir[0])) && strings.ContainsRune(`\/`, rune(dir[1]))) || networkPath(dir) {
+		return ctx, errors.New(`workdir must not be a network path (\\host\share): cd there inside the command instead, so that it is approved with the command`)
+	}
+	if !filepath.IsAbs(dir) {
+		return ctx, errors.New("workdir must be an absolute path (or start with ~)")
+	}
+	return WithWorkDir(ctx, filepath.Clean(dir)), nil
 }
 
 // process is os_process (TEN-490). list, log and wait only look; kill and

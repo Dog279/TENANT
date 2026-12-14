@@ -5,11 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"tenant/internal/approval"
+	"tenant/internal/control"
 	croneng "tenant/internal/cron"
 	"tenant/internal/dashboard"
 	"tenant/internal/logs"
@@ -127,7 +130,7 @@ func TestScheduledJobChangesAreAuditedFromEverySurface(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The agent's tools, in a TUI turn (no surface stamped: local).
-	disp := cronp.NewDispatcher(m)
+	disp := cronp.NewDispatcher(m, func(context.Context, string, string) bool { return true })
 	out, _, _ := disp.Dispatch(context.Background(), model.ToolCall{Name: "cron_add", Arguments: json.RawMessage(`{"spec":"@hourly","prompt":"check mail","name":"mail"}`)})
 	agentID := m.engine.List()[0].ID
 	for _, c := range []model.ToolCall{
@@ -156,8 +159,8 @@ func TestScheduledJobChangesAreAuditedFromEverySurface(t *testing.T) {
 // Discovery question 6 (docs/design/logging-v2.md §9.1): "Who did this, from
 // where, and with whose approval?" The agent schedules a job from a Discord
 // turn; the Security log, read back from logbook.db by that turn's trace,
-// answers it: the agent did it, from Discord, in that turn, and nobody
-// approved it, because cron_add asks nobody (audit item D4).
+// answers it: the agent did it, from Discord, in that turn, with the approval
+// the operator gave on the card: cron_add asks first (TEN-670).
 func TestDiscoveryQuestion6WhoWhereAndWithWhoseApproval(t *testing.T) {
 	ctx := context.Background()
 	h, err := logs.Open(t.TempDir(), logs.Options{})
@@ -180,7 +183,9 @@ func TestDiscoveryQuestion6WhoWhereAndWithWhoseApproval(t *testing.T) {
 	m := newCronManager(ctx, croneng.NewEngine(nil, nil, func([]croneng.JobDef) error { return nil }), &execGate{}, nil)
 	trace := runtrace.NewID()
 	turn := withExecSurface(runtrace.WithSpan(ctx, runtrace.NewSpan(trace)), surfaceDiscord)
-	if _, isErr, err := cronp.NewDispatcher(m).Dispatch(turn, model.ToolCall{Name: "cron_add",
+	b := approval.NewBroker(nil, categorize)
+	b.SetAsk(func(context.Context, control.ApprovalRequest) control.ApprovalDecision { return control.ApproveOnce })
+	if _, isErr, err := cronp.NewDispatcher(m, b.Confirm).Dispatch(turn, model.ToolCall{Name: "cron_add",
 		Arguments: json.RawMessage(`{"spec":"*/5 * * * *","prompt":"post the price","name":"ticker"}`)}); isErr || err != nil {
 		t.Fatalf("cron_add: %v", err)
 	}
@@ -190,18 +195,22 @@ func TestDiscoveryQuestion6WhoWhereAndWithWhoseApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	evs, _, _, err := st.Query(ctx, f, store.Cursor{}, 10, false)
-	if err != nil || len(evs) != 1 {
-		t.Fatalf("the turn's security records: %v, %v", evs, err)
+	if err != nil {
+		t.Fatalf("the turn's security records: %v", err)
 	}
-	r := &evs[0]
+	i := slices.IndexFunc(evs, func(e event.Event) bool { return e.ID == 4701 })
+	if i < 0 {
+		t.Fatalf("no record of the job in the turn's security records: %v", evs)
+	}
+	r := &evs[i]
 	who, where := r.Actor, r.Surface
-	if r.ID != 4701 || who != actorAgent || where != surfaceDiscord || r.Corr.TraceID != trace || r.Corr.ApprovalID != "" {
+	if who != actorAgent || where != surfaceDiscord || r.Corr.TraceID != trace || r.Corr.ApprovalID == "" {
 		t.Errorf("who %q, from %q, turn %q, approval %q: %s", who, where, r.Corr.TraceID, r.Corr.ApprovalID, fields(r))
 	}
 	if r.Msg != "Scheduled job ticker added by the agent from discord" {
 		t.Errorf("message %q", r.Msg)
 	}
-	if v, err := st.Verify(ctx, store.VerifyOptions{}); err != nil || v.Records != 1 || v.Break != nil {
+	if v, err := st.Verify(ctx, store.VerifyOptions{}); err != nil || v.Records != int64(len(evs)) || v.Break != nil {
 		t.Errorf("the record is not on the chain: %+v, %v", v, err)
 	}
 }
