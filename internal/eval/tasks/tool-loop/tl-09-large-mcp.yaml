@@ -1,0 +1,11 @@
+id: tl-09-large-mcp
+category: tool-loop/large-result/mcp
+subset: tool-loop
+description: A 2,400-line log (67 KB) unless the call asks for one user's entries.
+prompt: "Using the fixture connector: how many times did user snakamura fail to sign in on 2026-11-03, according to the audit log? End your answer with a line FAILS=<number>."
+mode: live
+expected:
+  must_call:
+    - tool: fixture_audit_log
+      args_contain: ["2026-11-03"]
+  response_substring_any: ["FAILS=33"]

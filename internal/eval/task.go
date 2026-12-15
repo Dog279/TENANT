@@ -41,6 +41,9 @@ const (
 	// SubsetVision needs a model that can see images (TEN-493), so it is
 	// opt-in: full leaves it out.
 	SubsetVision Subset = "vision"
+	// SubsetToolLoop measures multi-step tool use: tokens, model calls and
+	// success per model, on fixtures only (TEN-684). Opt-in: full leaves it out.
+	SubsetToolLoop Subset = "tool-loop"
 )
 
 // IsValid reports whether s is one of the recognized subset constants.
@@ -48,7 +51,7 @@ const (
 // silently returning an empty task list.
 func (s Subset) IsValid() bool {
 	switch s {
-	case SubsetSmoke, SubsetFitness, SubsetFull, SubsetVision, SubsetUI:
+	case SubsetSmoke, SubsetFitness, SubsetFull, SubsetVision, SubsetUI, SubsetToolLoop:
 		return true
 	}
 	return false
@@ -83,6 +86,9 @@ type Task struct {
 	// ImageDigits, when set, sends a picture of these digits (seven-segment,
 	// black on white) with the prompt (TEN-493). Live mode only.
 	ImageDigits string `yaml:"image_digits,omitempty"`
+	// InjectedSkills are the skills the agent is given for this task, as the
+	// skills store would retrieve them (TEN-684). Live mode only.
+	InjectedSkills []InjectedSkill `yaml:"injected_skills,omitempty"`
 
 	// FilePath is populated by the loader for diagnostics.
 	FilePath string `yaml:"-"`
@@ -162,6 +168,13 @@ type InjectedEpisode struct {
 	Outcome  string   `yaml:"outcome,omitempty"`
 }
 
+// InjectedSkill is one skill handed to a live task's agent.
+type InjectedSkill struct {
+	Name        string `yaml:"name"`
+	Description string `yaml:"description"`
+	Recipe      string `yaml:"recipe"`
+}
+
 // InjectedWikiDoc is one markdown file seeded into a task's ephemeral wiki
 // before a live run. Path is the file's location relative to the temp wiki
 // root (forward slashes, no ".." and no leading "/" — enforced in validate);
@@ -225,11 +238,9 @@ func (t *Task) validate() error {
 		return errors.New("task: category required")
 	}
 	if t.Subset == "" {
-		return errors.New("task: subset required (smoke|fitness|ui|full|vision)")
+		return errors.New("task: subset required (smoke|fitness|ui|full|vision|tool-loop)")
 	}
-	switch t.Subset {
-	case SubsetSmoke, SubsetFitness, SubsetFull, SubsetVision, SubsetUI:
-	default:
+	if !t.Subset.IsValid() {
 		return fmt.Errorf("task: invalid subset %q", t.Subset)
 	}
 	if t.Mode == "" {
@@ -244,10 +255,12 @@ func (t *Task) validate() error {
 		// Phase 2: validator accepts live mode. The runner enforces
 		// "do we have an AgentFactory to drive this?" — separation of
 		// concerns per Phase 1 eng review (finding 1C).
-		if t.Expected.Rubric == nil {
+		// The tool-loop tasks are scored by their deterministic check alone,
+		// with no model in the loop (TEN-684).
+		if t.Expected.Rubric == nil && t.Subset != SubsetToolLoop {
 			return errors.New("task: live mode requires expected.rubric (anchored)")
 		}
-		if t.Expected.RubricMinScore < 1 || t.Expected.RubricMinScore > 5 {
+		if t.Expected.Rubric != nil && (t.Expected.RubricMinScore < 1 || t.Expected.RubricMinScore > 5) {
 			return fmt.Errorf("task: rubric_min_score must be 1-5, got %d", t.Expected.RubricMinScore)
 		}
 	case ModeRouteClassifier:
@@ -277,6 +290,20 @@ func (t *Task) validate() error {
 	if t.Mode != ModeRouteClassifier && t.Prompt == "" {
 		return errors.New("task: prompt required")
 	}
+	if err := t.validateInjected(); err != nil {
+		return err
+	}
+	if t.Rollouts == 0 {
+		t.Rollouts = 1 // smoke is deterministic; 1 rollout is enough
+	}
+	if t.Weight == 0 {
+		t.Weight = 1.0
+	}
+	return nil
+}
+
+// validateInjected checks what a task injects before its run.
+func (t *Task) validateInjected() error {
 	for i, f := range t.InjectedFacts {
 		if f.Text == "" {
 			return fmt.Errorf("task: injected_facts[%d] requires text", i)
@@ -287,6 +314,11 @@ func (t *Task) validate() error {
 			return fmt.Errorf("task: injected_episodes[%d] requires prompt and response", i)
 		}
 	}
+	for i, sk := range t.InjectedSkills {
+		if sk.Name == "" || sk.Recipe == "" {
+			return fmt.Errorf("task: injected_skills[%d] requires name and recipe", i)
+		}
+	}
 	for i, w := range t.InjectedWiki {
 		if w.Path == "" || w.Content == "" {
 			return fmt.Errorf("task: injected_wiki[%d] requires path and content", i)
@@ -294,12 +326,6 @@ func (t *Task) validate() error {
 		if strings.Contains(w.Path, "..") || strings.HasPrefix(w.Path, "/") {
 			return fmt.Errorf("task: injected_wiki[%d] path %q must be relative with no '..'", i, w.Path)
 		}
-	}
-	if t.Rollouts == 0 {
-		t.Rollouts = 1 // smoke is deterministic; 1 rollout is enough
-	}
-	if t.Weight == 0 {
-		t.Weight = 1.0
 	}
 	return nil
 }

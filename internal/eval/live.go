@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"tenant/internal/model"
 )
@@ -26,6 +27,12 @@ type AgentRunner interface {
 // tasks with image_digits (TEN-493).
 type ImageRunner interface {
 	RunWithImages(ctx context.Context, prompt string, images [][]byte) (response string, calls []FixtureToolCall, err error)
+}
+
+// StatsRunner is an AgentRunner that reports what its last run cost
+// (TEN-684). The harness records it on the task's result.
+type StatsRunner interface {
+	LastStats() TurnStats
 }
 
 // AgentFactory constructs a fresh AgentRunner for one task. The
@@ -61,6 +68,43 @@ func classifyRunError(err error) string {
 		return "provider"
 	}
 	return ""
+}
+
+// runStats is what the runner's last run cost, when it reports it and the run
+// ended without an error.
+func runStats(runner AgentRunner, err error) *TurnStats {
+	sr, ok := runner.(StatsRunner)
+	if !ok || err != nil {
+		return nil
+	}
+	st := sr.LastStats()
+	return &st
+}
+
+// failureDetail is what a failed task keeps of its run: the clipped answer and
+// the calls, for a tool-loop task only (see TaskResult.Response).
+func failureDetail(t *Task, response string, calls []FixtureToolCall) (string, []string) {
+	if t.Subset != SubsetToolLoop {
+		return "", nil
+	}
+	return clip(response, 1000), callLines(calls)
+}
+
+// callLines is each call as its tool and clipped arguments.
+func callLines(calls []FixtureToolCall) []string {
+	out := make([]string, 0, len(calls))
+	for _, c := range calls {
+		out = append(out, c.Tool+" "+clip(c.Args, 120))
+	}
+	return out
+}
+
+// clip cuts s to at most n bytes, on a rune boundary.
+func clip(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return strings.ToValidUTF8(s[:n], "") + "…"
 }
 
 func (h *Harness) runLive(ctx context.Context, t *Task) TaskResult {
@@ -106,6 +150,7 @@ func (h *Harness) runLive(ctx context.Context, t *Task) TaskResult {
 	} else {
 		response, calls, err = runner.Run(ctx, t.Prompt)
 	}
+	res.Stats = runStats(runner, err)
 	if err != nil {
 		if class := classifyRunError(err); class != "" {
 			// Provider outage, not agent failure: quota exhaustion, endpoint
@@ -132,9 +177,8 @@ func (h *Harness) runLive(ctx context.Context, t *Task) TaskResult {
 	}
 	gate := evalGate(t.Expected, callRecs, response)
 	if len(gate) > 0 {
-		res.Passed = false
-		res.Score = 0
-		res.Failures = gate
+		res.Passed, res.Score, res.Failures = false, 0, gate
+		res.Response, res.Calls = failureDetail(t, response, calls)
 		return res // skip judge — save tokens
 	}
 

@@ -1,0 +1,100 @@
+# Tool-loop baseline (TEN-684), 2026-12-15
+
+The numbers the tool-loop tickets (TEN-686, TEN-687, TEN-688, TEN-689) are judged against.
+Nothing in this run changes how Tenant behaves; it measures it.
+
+## How it was run
+
+```sh
+tenant eval --subset tool-loop --gate-only --task-timeout 10m --json > run.json
+```
+
+- **Tasks:** the 13 tasks of `internal/eval/tasks/tool-loop/`. Seven call the fixture
+  connector (`fixture_*`, served in-process through `mcpremote.OpenStdio`). Four read the
+  fixture folder with `os_read_file`. Two need a skill to know the answer's form. Each
+  passes or fails on its `must_call` and `response_substring_any` check alone. No Quality
+  model grades it.
+- **Tools offered:** the eval's read-only surface (the `os` and `web` plugins, cut to what is
+  not gated) plus the nine fixture tools. The tool definitions take 2,386 tokens in the
+  first model call of every task.
+- **Counts per task** (the report's `stats`):
+  - model calls: every call the turn made, a forced or empty-answer synthesis included;
+  - tool calls;
+  - prompt and completion tokens, from the turn's run record;
+  - the tool definitions' tokens in the first call.
+- **Cap:** 10 minutes per task.
+- **Sensitive egress:** the eval approves egress to the fixture connector only (see
+  "The information-flow guard" below). Every other outbound tool still meets the refusal.
+
+## DeepSeek-V4.1-Flash (lab vLLM, `DeepSeek-V4.1-Flash-1214-NVFP4`)
+
+Two runs of the same build. The counts are from run 1.
+
+| Task | Run 1 | Run 2 | Model calls | Tool calls | Prompt tokens | Completion tokens | Seconds |
+|---|---|---|--:|--:|--:|--:|--:|
+| tl-01-single-mcp | pass | pass | 2 | 1 | 6,682 | 51 | 3 |
+| tl-02-single-file | pass | pass | 2 | 1 | 6,722 | 117 | 3 |
+| tl-03-chain3-mcp | pass | pass | 4 | 3 | 13,707 | 235 | 6 |
+| tl-04-chain4-mcp | pass | pass | 3 | 4 | 10,322 | 475 | 9 |
+| tl-05-chain9-mcp | pass | pass | 10 | 9 | 36,394 | 606 | 14 |
+| tl-06-chain9-files | pass | pass | 10 | 10 | 39,810 | 943 | 18 |
+| tl-07-fanout-mcp | pass | pass | 3 | 13 | 11,804 | 677 | 12 |
+| tl-08-fanout-files | pass | pass | 3 | 11 | 11,461 | 1,145 | 16 |
+| tl-09-large-mcp | pass | pass | 2 | 1 | 9,218 | 2,059 | 27 |
+| tl-10-large-file | fail | fail | 10 | 13 | 241,402 | 36,426 | 600 |
+| tl-11-chain3-mcp-search | pass | pass | 4 | 3 | 13,778 | 216 | 6 |
+| tl-12-skill-reorder | pass | pass | 3 | 14 | 12,479 | 769 | 13 |
+| tl-13-skill-incident | pass | pass | 9 | 8 | 34,005 | 605 | 12 |
+| **Total** | **12/13** | **12/13** | **65** | **91** | **447,784** | **44,324** | |
+
+**Repeatability:** both runs gave the same pass or fail on all 13 tasks (100%; the bar is
+90%). Run 2 spent 662,618 prompt tokens in all. The difference is tl-10, which read
+further before the cap (456,107 tokens against 241,402).
+
+What the run shows:
+
+- **Chains cost a model call per link.** The nine-ticket chain (tl-05) took 10 calls and
+  36,394 prompt tokens, and the nine-file trail (tl-06) 10 calls and 39,810. The prompt
+  grows with every result, so tokens rise faster than the link count. DeepSeek is not held
+  to 5 steps a turn: it has no profile of its own here, so `plan_loop_ceiling` does not
+  apply.
+- **Fan-outs are cheap.** DeepSeek sent the 12 warehouse lookups (tl-07, tl-12) and the 10
+  receipts (tl-08) as parallel calls in one or two steps. Without a profile no
+  `max_parallel_tools` limit applies, so the ticket's extra run with that value raised
+  from 1 to 3 has nothing to change for this model and was not made.
+- **A large result is the one failure.** tl-10 asks for a sum over a 3,000-row, 100 KB
+  CSV. In run 2 DeepSeek paged through it 120 rows at a time, summing in its head, and
+  had reached row 1,800 when the cap ended it. In run 1 it wandered into the other
+  fixture files first. Either way, 241,000 to 456,000 prompt tokens went on one question.
+  (Earlier runs of the same tasks, before the review fixes, stopped at the cap the same
+  way.)
+  The eval cuts `os_python` (it needs an exec approval), so the model had no way to
+  compute the sum. This is the case TEN-689 is for.
+- **The model filters at the source when it can.** tl-09's full audit log is 67 KB. Both
+  runs asked the connector for one user's entries and paid 9,218 prompt tokens.
+- **Both skill tasks passed.** The answer form of tl-12 and tl-13 is only in the skill, so
+  DeepSeek read the inline skill body each time. TEN-688 must keep that.
+
+## The information-flow guard
+
+A connector's results are labelled sensitive (`remote_mcp`), and connector tools are
+outbound. A later call whose arguments carry a token of 8 or more characters from such a
+result needs the person's approval (`sensitive_egress`). That holds even when the call goes
+back to the same connector. In the eval nobody can approve, so before the eval approved
+egress to the fixture connector, a diagnostic run on the same model failed these tasks:
+
+- **tl-03:** `SKU-ROPE`, from the order, could not go to `fixture_item_info`.
+- **tl-04:** the order's SKUs could not go to `fixture_item_info`.
+- **tl-11:** `SKU-VALVE` could not go to `fixture_item_info`. The model said the guard
+  "appears to be misfiring".
+
+`T-104` and the other ticket ids are shorter than 8 characters, so the ticket chains were
+never stopped.
+
+In a live session the person is asked at each such step. In an unattended run (cron) the
+chain stops. Whether a connector's own data going back to the same connector should count
+as leaving is a decision for the owner. It is recorded on TEN-684.
+
+## Claude Opus 5.5 (`claude-opus-5-5`)
+
+Not run yet: it needs the owner's Anthropic key, entered in the owner's own terminal.

@@ -1,0 +1,11 @@
+id: tl-06-chain9-files
+category: tool-loop/long-chain/files
+subset: tool-loop
+description: Nine files, each naming the next.
+prompt: "Start by reading {fixtures}/trail/start.txt and follow the instructions in each file until you reach the final word. What is it?"
+mode: live
+expected:
+  must_call:
+    - tool: os_read_file
+      args_contain: ["harbor.txt"]
+  response_substring_any: ["MARIGOLD"]

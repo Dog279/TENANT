@@ -1,0 +1,13 @@
+id: tl-07-fanout-mcp
+category: tool-loop/fan-out/mcp
+subset: tool-loop
+description: The stock of all twelve warehouses (13 calls).
+prompt: "Using the fixture connector: how many units of SKU-ANVIL are in stock across all warehouses together?"
+mode: live
+expected:
+  must_call:
+    - tool: fixture_warehouse_stock
+      args_contain: ["W01"]
+    - tool: fixture_warehouse_stock
+      args_contain: ["W12"]
+  response_substring_any: ["317"]
