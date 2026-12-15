@@ -65,6 +65,11 @@ type Config struct {
 	// writes its command for it (TEN-590): on Windows the container sandbox
 	// runs sh.
 	Shell func(context.Context) string
+	// RunDir, when non-nil, makes the folder a skill's script runs in when the
+	// surface of the call in ctx confines commands (TEN-683): a new, empty
+	// folder, so the sandbox may let the script write there and nowhere new.
+	// "" where commands run on the host. nil ⇒ the host's rules everywhere.
+	RunDir func(context.Context) (string, error)
 }
 
 // Service is the opened OS connector. Its file methods take paths as
@@ -85,7 +90,8 @@ type Service struct {
 	pyStartMu sync.Mutex
 	pys       map[string]*pyRunner // os_python's runners by conversation (pyrun.go)
 
-	shellFor func(context.Context) string // Config.Shell
+	shellFor func(context.Context) string          // Config.Shell
+	runDir   func(context.Context) (string, error) // Config.RunDir
 }
 
 // Open builds a Service backed by the real OS shell.
@@ -103,7 +109,7 @@ func Open(cfg Config) (*Service, error) {
 		dir = filepath.Join(os.TempDir(), "tenant-proc")
 	}
 	return &Service{run: run, start: cfg.Starter, procDir: dir, timeout: to, procs: map[string]*proc{},
-		pyStart: cfg.Python, pyKey: cfg.PythonKey, pys: map[string]*pyRunner{}, shellFor: cfg.Shell}, nil
+		pyStart: cfg.Python, pyKey: cfg.PythonKey, pys: map[string]*pyRunner{}, shellFor: cfg.Shell, runDir: cfg.RunDir}, nil
 }
 
 // shell is the shell a command for the call in ctx runs under: "sh" or
@@ -561,6 +567,21 @@ func WithWorkDir(ctx context.Context, dir string) context.Context {
 // WorkDir is the working directory os_exec asked for, or "".
 func WorkDir(ctx context.Context) string {
 	d, _ := ctx.Value(workDirKey{}).(string)
+	return d
+}
+
+type runDirKey struct{}
+
+// WithRunDir carries the folder Tenant made for one run (Config.RunDir) to the
+// runner. Unlike WorkDir, which the model names, a confining backend may make
+// it the run's writable work folder: it is new and empty.
+func WithRunDir(ctx context.Context, dir string) context.Context {
+	return context.WithValue(ctx, runDirKey{}, dir)
+}
+
+// RunDir is the folder Tenant made for the run in ctx, or "".
+func RunDir(ctx context.Context) string {
+	d, _ := ctx.Value(runDirKey{}).(string)
 	return d
 }
 

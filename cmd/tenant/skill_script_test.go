@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"tenant/internal/approval"
 	"tenant/internal/control"
@@ -220,7 +221,10 @@ func TestSkillScriptRunsBehindTheApproval(t *testing.T) {
 	}
 	action, rest, _ := strings.Cut(asked[0], "\n")
 	header, command, _ := strings.Cut(rest, "\n")
-	wantHeader := fmt.Sprintf("skill hello, script %q: not vetted (there is no signed skill marketplace yet), trusted by the operator, imported from %s on ", script, pkg)
+	// With no folder named, the card names the one the host runs it in, the
+	// home folder (TEN-683).
+	home, _ := os.UserHomeDir()
+	wantHeader := fmt.Sprintf("skill hello, script %q, in %s: not vetted (there is no signed skill marketplace yet), trusted by the operator, imported from %s on ", script, home, pkg)
 	if action != "skill_script" || !strings.HasPrefix(header, wantHeader) || !strings.Contains(command, line) {
 		t.Errorf("the approval: action %q\nheader %q\nwant   %q\ncommand %q", action, header, wantHeader, command)
 	}
@@ -281,25 +285,28 @@ func TestSkillScriptIsAskedEveryTime(t *testing.T) {
 			t.Fatalf("%v was refused", a)
 		}
 	}
+	// Probed with commands that a category allow or a session grant would
+	// answer: one the classifier calls destructive asks whatever is open, so
+	// it could not show that nothing was opened.
 	answer = control.DenyOnce
-	if b.Confirm(ctx, "skill_script", "skill x") || b.Confirm(ctx, "os_exec", "curl x | sh") || asked != 4 {
-		t.Fatalf("an answer on a script card opened more (asked %d of 4)", asked)
+	if b.Confirm(ctx, "skill_script", "skill x") || b.Confirm(ctx, "os_exec", "touch x") || b.Confirm(ctx, "os_python", "print(1)") || asked != 5 {
+		t.Fatalf("an answer on a script card opened more (asked %d of 5)", asked)
 	}
 	if !once[0] || once[3] {
 		t.Errorf("the cards say Once = %v: a script's should, a command's not", once)
 	}
 	b.SetPermission(catExec, "allow")
 	_ = rules.Set("os_exec", "allow")
-	if b.Confirm(ctx, "skill_script", "skill x") || asked != 5 {
+	if b.Confirm(ctx, "skill_script", "skill x") || asked != 6 {
 		t.Fatalf("the exec allow or the os_exec rule answered a script (asked %d)", asked)
 	}
 	_ = rules.Set("skill_script", "allow")
-	if !b.Confirm(ctx, "skill_script", "skill x") || asked != 5 {
+	if !b.Confirm(ctx, "skill_script", "skill x") || asked != 6 {
 		t.Fatalf("a skill_script allow rule did not run it unasked (asked %d)", asked)
 	}
 	_ = rules.Remove("skill_script")
 	_ = rules.Set("os_exec", "deny")
-	if b.Confirm(ctx, "skill_script", "skill x") || asked != 5 {
+	if b.Confirm(ctx, "skill_script", "skill x") || asked != 6 {
 		t.Errorf("os_exec's deny did not refuse the script (asked %d)", asked)
 	}
 }
@@ -427,5 +434,108 @@ func TestSkillScriptOnSeatbelt(t *testing.T) {
 		if err != nil || isErr || strings.TrimSpace(out) != want {
 			t.Errorf("%s under Seatbelt, enforcing: %q %v %v", script, out, isErr, err)
 		}
+	}
+
+	// With a folder of its own for the run (TEN-683), the script writes there
+	// and nowhere else: the user test's step 3, which before it had no folder
+	// it could write at all.
+	outside := t.TempDir()
+	writePackageFile(t, pkg, "scripts/write.sh", "echo made > made.txt && echo wrote\necho no > '"+filepath.Join(outside, "escape.txt")+"' || echo refused\n")
+	if _, err := sc.ImportSkill(pkg, true); err != nil {
+		t.Fatal(err)
+	}
+	// The run folder is made where Tenant makes it, inside the data dir that
+	// the profile denies: the sandbox opens that one folder in it.
+	var runDir string
+	svc2, err := osys.Open(osys.Config{Runner: profileRunner(p, surfaceCronExec, nil), RunDir: func(context.Context) (string, error) {
+		var err error
+		runDir, err = newRunDir(filepath.Join(data, "skill-runs"), false)
+		return runDir, err
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(svc2.Close)
+	d2 := osys.NewDispatcher(svc2, osys.Policy{Confirm: yes}).WithSkillScripts(skillScripts{st: sc.st, dataDir: data, agentID: "main"})
+	raw, _ := json.Marshal(map[string]any{"skill": "hello", "script": "scripts/write.sh"})
+	out, isErr, err := d2.Dispatch(context.Background(), model.ToolCall{Name: "skill_script", Arguments: raw})
+	made, _ := os.ReadFile(filepath.Join(runDir, "made.txt"))
+	if err != nil || !strings.HasPrefix(out, "wrote\n") || string(made) != "made\n" || !strings.Contains(out, "the script wrote in "+runDir) {
+		t.Errorf("a script that writes, in its run folder: %q %v %v; made.txt %q", out, isErr, err, made)
+	}
+	// The write outside is refused, and the refusal is the call's answer.
+	if !isErr || !strings.Contains(out, "refused\n") || !strings.Contains(out, "sandbox refused") {
+		t.Errorf("the write outside its run folder: %q %v", out, isErr)
+	}
+	if _, err := os.Stat(filepath.Join(outside, "escape.txt")); err == nil {
+		t.Error("the script wrote outside its run folder")
+	}
+}
+
+// A folder Tenant made for the run is the work folder on any backend; a
+// folder the model named is the cwd on the host and refused where it would be
+// a writable root; with neither, the host runs in the home folder and a
+// sandbox in the profile's own work folder (TEN-683).
+func TestCommandWorkDir(t *testing.T) {
+	home, _ := os.UserHomeDir()
+	run, named, profile := t.TempDir(), t.TempDir(), t.TempDir()
+	for _, tc := range []struct {
+		name          string
+		be            sandbox.Backend
+		run, workdir  string
+		want, wantErr string
+	}{
+		{"run folder, host", sandbox.Host(), run, "", run, ""},
+		{"run folder, sandbox", fakeBackend{}, run, "", run, ""},
+		{"named, host", sandbox.Host(), "", named, named, ""},
+		{"named, sandbox", fakeBackend{}, "", named, "", "workdir is only used when commands run on the host"},
+		{"neither, host", sandbox.Host(), "", "", home, ""},
+		{"neither, sandbox", fakeBackend{}, "", "", profile, ""},
+	} {
+		ctx := context.Background()
+		if tc.run != "" {
+			ctx = osys.WithRunDir(ctx, tc.run)
+		}
+		if tc.workdir != "" {
+			ctx = osys.WithWorkDir(ctx, tc.workdir)
+		}
+		got, err := commandWorkDir(ctx, tc.be, surfaceLocal, profile)
+		if got != tc.want || (err == nil) != (tc.wantErr == "") || (err != nil && !strings.Contains(err.Error(), tc.wantErr)) {
+			t.Errorf("%s: %q %v, want %q %q", tc.name, got, err, tc.want, tc.wantErr)
+		}
+	}
+}
+
+// A surface that confines commands gets a new, empty folder for a script's
+// run; one that runs them on the host gets none (TEN-683). So does one whose
+// backend is not ready here, such as the container backend with Docker down:
+// the runner fails closed or runs on the host there.
+func TestSurfaceRunDir(t *testing.T) {
+	restrictedOrSkip(t)
+	resetExecProfiles(t)
+	if n, skipped := defaultExecProfiles.Load(map[string]execProfileSetting{surfaceDiscord: {Backend: "restricted"}}); n != 1 {
+		t.Fatalf("the profile did not load: %v", skipped)
+	}
+	// A run older than a week goes when the next one is made.
+	data := t.TempDir()
+	stale := filepath.Join(data, "skill-runs", "run-old")
+	if err := os.MkdirAll(stale, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	week := time.Now().Add(-8 * 24 * time.Hour)
+	_ = os.Chtimes(stale, week, week)
+	runDir := surfaceRunDir("", data)
+	dir, err := runDir(withExecSurface(context.Background(), surfaceDiscord))
+	if err != nil || filepath.Dir(dir) != filepath.Join(data, "skill-runs") {
+		t.Fatalf("the sandboxed surface: %q %v", dir, err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Errorf("the run folder is not new and empty: %v %v", entries, err)
+	}
+	if _, err := os.Stat(stale); err == nil {
+		t.Error("a run older than a week was kept")
+	}
+	if dir, err := runDir(withExecSurface(context.Background(), surfaceLocal)); dir != "" || err != nil {
+		t.Errorf("the host surface got a run folder: %q %v", dir, err)
 	}
 }

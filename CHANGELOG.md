@@ -5,6 +5,21 @@ Releases page.
 
 ## Unreleased
 
+- **A skill's script can write under a sandbox.** Where commands run in a sandbox (macOS's
+  sandbox, the container sandbox, or a Windows job-object profile), a skill's script now
+  runs in a new, empty folder made for that run in the data directory's `skill-runs/`,
+  which it may write: the approval card names it, what the script writes stays there for
+  a week (a folder left empty is removed at once), and the agent is told where. A `.git`
+  or a symbolic link the script leaves is removed after the run: git would run what such
+  a `.git` names in any command there, and a link points past the folder. The data
+  directory stays closed to every other sandboxed command, so one run cannot read
+  another's output. Before, under macOS's sandbox it ran in the folder Tenant was
+  started in, which the sandbox would not let it write, and the only way on was a re-run
+  outside the sandbox; in the container sandbox its folder was deleted after the run,
+  with what it wrote. A folder the agent named (`workdir`) was refused only after you had
+  approved the card; now that refusal comes before you are asked. On this computer, the
+  card also names the folder when the agent named none: your home folder. (TEN-683)
+
 - **Telegram.** Tenant answers you over Telegram as it does over Discord: make a bot with
   @BotFather, `/configure telegram` and paste its token, then message the bot `/start`.
   Until you name an operator it answers `/start` with your numeric user id and drives
