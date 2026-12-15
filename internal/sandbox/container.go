@@ -392,10 +392,19 @@ func scratchWorkDir() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("container: scratch work dir: %w", err)
 	}
-	if os.Geteuid() == 0 {
-		_ = os.Chown(dir, sandboxUID, sandboxUID)
-	}
+	_ = ShareWithSandboxUser(dir)
 	return dir, nil
+}
+
+// ShareWithSandboxUser hands dir to the container sandbox's user when Tenant
+// itself runs as root, as the backend does for the folders it makes, so that a
+// command in the container can enter and write it. As anyone else it does
+// nothing: the container check settles who a command runs as (runUser).
+func ShareWithSandboxUser(dir string) error {
+	if os.Geteuid() != 0 {
+		return nil
+	}
+	return os.Chown(dir, sandboxUID, sandboxUID)
 }
 
 // runSpec starts one container from spec, which is everything about the run

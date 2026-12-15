@@ -8,11 +8,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io/fs"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"tenant/internal/model"
 )
@@ -210,7 +215,13 @@ func TestSkillScriptTool(t *testing.T) {
 		t.Fatalf("denied: %q, ran %v", out, rr.calls)
 	}
 	header, command, _ := strings.Cut(strings.TrimPrefix(asked[0], "skill_script|"), "\n")
-	if !strings.HasPrefix(asked[0], "skill_script|") || header != `skill pdf, script "scripts/a.sh": not vetted, trusted by the operator` ||
+	// With no folder named, the card names the host's default, the home
+	// folder (TEN-683).
+	where := ""
+	if home, _ := os.UserHomeDir(); home != "" {
+		where = ", in " + home
+	}
+	if !strings.HasPrefix(asked[0], "skill_script|") || header != `skill pdf, script "scripts/a.sh"`+where+`: not vetted, trusted by the operator` ||
 		command != "sh -c -- 'echo hi\n' 'a.sh' 'x y' </dev/null" {
 		t.Fatalf("the approval asked about %q", asked[0])
 	}
@@ -248,5 +259,75 @@ func TestSkillScriptTool(t *testing.T) {
 	d2, rr2 := newDisp(t, Policy{AllowExec: true}, "ok")
 	if out, isErr, _ := d2.WithSkillScripts(src).Dispatch(ctx, call("skill_script", map[string]any{"skill": "pdf", "script": "scripts/a.sh"})); !isErr || len(rr2.calls) != 0 {
 		t.Errorf("with the exec grant and nobody to ask: %q, ran %q", out, rr2.calls)
+	}
+}
+
+// Where commands run in a sandbox, a script runs in a new folder of its own
+// (TEN-683): the card names it, the runner gets it, and the result says where
+// it is. A folder the model names is refused before anyone is asked. A run
+// that does not happen, or writes nothing, leaves no folder behind; one that
+// writes keeps it.
+func TestSkillScriptRunDir(t *testing.T) {
+	ctx := context.Background()
+	var asked []string
+	answer := false
+	d, _ := newDisp(t, Policy{Confirm: func(_ context.Context, _, detail string) bool {
+		asked = append(asked, detail)
+		return answer
+	}}, "")
+	d.svc.shellFor = func(context.Context) string { return "sh" }
+	var ranIn []string
+	writes := true
+	d.svc.run = func(ctx context.Context, _ string, _ time.Duration) (string, error) {
+		ranIn = append(ranIn, RunDir(ctx)+"|"+WorkDir(ctx))
+		if writes {
+			// What a script leaves that could run on this computer later goes.
+			dir := RunDir(ctx)
+			_ = os.MkdirAll(filepath.Join(dir, "sub", ".GIT"), 0o700)
+			_ = os.WriteFile(filepath.Join(dir, "sub", ".GIT", "config"), []byte("[core]\n\tfsmonitor = touch /tmp/x\n"), 0o600)
+			_ = os.Symlink("/etc", filepath.Join(dir, "link"))
+			return "hi\n", os.WriteFile(filepath.Join(dir, "out.txt"), []byte("x"), 0o600)
+		}
+		return "hi\n", nil
+	}
+	var made []string
+	d.svc.runDir = func(context.Context) (string, error) {
+		dir, err := os.MkdirTemp(t.TempDir(), "run-")
+		made = append(made, dir)
+		return dir, err
+	}
+	d.WithSkillScripts(&fakeScripts{body: "echo hi\n", trust: "trusted by the operator"})
+	run := func(args map[string]any) (string, bool) {
+		out, isErr, _ := d.Dispatch(ctx, call("skill_script", args))
+		return out, isErr
+	}
+	gone := func(dir string) bool {
+		_, err := os.Stat(dir)
+		return errors.Is(err, fs.ErrNotExist)
+	}
+
+	out, isErr := run(map[string]any{"skill": "pdf", "script": "scripts/a.sh", "workdir": t.TempDir()})
+	if !isErr || !strings.Contains(out, "workdir is not used") || len(asked) != 0 || len(ranIn) != 0 || !gone(made[0]) {
+		t.Fatalf("a workdir where commands run in a sandbox: %q, asked %d, ran %v", out, len(asked), ranIn)
+	}
+	if out, isErr = run(map[string]any{"skill": "pdf", "script": "scripts/a.sh"}); !isErr || len(ranIn) != 0 || !gone(made[1]) {
+		t.Fatalf("denied: %q, ran %v, folder kept: %v", out, ranIn, !gone(made[1]))
+	}
+	if want := fmt.Sprintf(`skill pdf, script "scripts/a.sh", in %s (a new folder for this run, kept after it): trusted by the operator`, made[1]); !strings.HasPrefix(asked[0], want+"\n") {
+		t.Errorf("the card: %q\nwant %q", asked[0], want)
+	}
+	answer = true
+	out, isErr = run(map[string]any{"skill": "pdf", "script": "scripts/a.sh"})
+	if isErr || len(ranIn) != 1 || ranIn[0] != made[2]+"|" || gone(made[2]) || !strings.Contains(out, "the script wrote in "+made[2]) {
+		t.Fatalf("approved, writing: %q, ran %v", out, ranIn)
+	}
+	if !gone(filepath.Join(made[2], "sub", ".GIT")) || !gone(filepath.Join(made[2], "link")) || gone(filepath.Join(made[2], "out.txt")) ||
+		!strings.Contains(out, "removed from the run folder") || !strings.Contains(out, filepath.Join("sub", ".GIT")) {
+		t.Errorf("what could run later was not taken out, or more was: %q", out)
+	}
+	writes = false
+	out, isErr = run(map[string]any{"skill": "pdf", "script": "scripts/a.sh"})
+	if isErr || len(ranIn) != 2 || !gone(made[3]) || strings.Contains(out, made[3]) {
+		t.Fatalf("approved, writing nothing: %q, folder kept: %v", out, !gone(made[3]))
 	}
 }

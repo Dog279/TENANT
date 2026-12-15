@@ -14,7 +14,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -49,7 +52,7 @@ func SkillScriptTool() model.ToolSpec {
 			`"skill":{"type":"string","description":"the skill's name"},` +
 			`"script":{"type":"string","description":"the script's path in the skill's package, e.g. scripts/fill.py"},` +
 			`"args":{"type":"array","items":{"type":"string"},"description":"arguments for the script, passed as they are"},` +
-			`"workdir":{"type":"string","description":"absolute directory to run in (default: the home folder)"},` +
+			`"workdir":{"type":"string","description":"absolute directory to run in where commands run on this computer (default: the home folder). Where they run in a sandbox the script gets a new folder of its own and workdir is refused: leave it out"},` +
 			`"timeout":{"type":"integer","description":"seconds, default 120, max 600"}},"required":["skill","script"]}`),
 		Gated:    true,
 		Outbound: true,
@@ -89,18 +92,90 @@ func (d *Dispatcher) skillScript(ctx context.Context, args json.RawMessage) (str
 	if err != nil {
 		return err.Error(), true, nil
 	}
+	ctx, dir, runDir, err := d.svc.scriptFolder(ctx)
+	if err != nil {
+		return err.Error(), true, nil
+	}
 	// The approval gateSkillScript gets fills this slot, so the command's
 	// Security record names the approval that let it run.
 	ctx = event.WithApproval(ctx, "")
 	where := ""
-	if dir := WorkDir(ctx); dir != "" {
+	if dir != "" {
 		where = ", in " + noControls(dir) // a line break in it cannot fake another line
 	}
+	if runDir != "" {
+		where += " (a new folder for this run, kept after it)"
+	}
 	if err := d.policy.gateSkillScript(ctx, fmt.Sprintf("skill %s, script %q%s: %s", a.Skill, a.Script, where, sc.Trust), command); err != nil {
+		if runDir != "" {
+			_ = os.Remove(runDir)
+		}
 		return err.Error(), true, nil
 	}
-	out, err := d.svc.Exec(ctx, command, time.Duration(a.Timeout)*time.Second)
-	return execResult(out, err)
+	out, isErr, err := execResult(d.svc.Exec(ctx, command, time.Duration(a.Timeout)*time.Second))
+	if runDir != "" {
+		out += runDirNote(runDir)
+	}
+	return out, isErr, err
+}
+
+// runDirNote settles a run folder once its script has run, and says so. What
+// could run on this computer later goes: a .git, whose config git obeys in
+// any command run there (core.fsmonitor, TEN-607), and symbolic links, which
+// point past the folder the sandbox let the script write. A folder left empty
+// (the script wrote nothing, or never started) goes too; one with what the
+// script wrote stays, and the answer says where.
+func runDirNote(dir string) string {
+	var gone []string
+	_ = filepath.WalkDir(dir, func(p string, e fs.DirEntry, err error) error {
+		if err != nil || p == dir || (e.Type()&fs.ModeSymlink == 0 && !strings.EqualFold(e.Name(), ".git")) {
+			return nil
+		}
+		if os.RemoveAll(p) == nil {
+			rel, _ := filepath.Rel(dir, p)
+			gone = append(gone, rel)
+		}
+		if e.IsDir() {
+			return fs.SkipDir
+		}
+		return nil
+	})
+	note := ""
+	if len(gone) > 0 {
+		note = "\n[removed from the run folder, since it could run something on this computer later: " + strings.Join(gone, ", ") + "]"
+	}
+	if os.Remove(dir) != nil {
+		note += "\n[the script wrote in " + dir + ", a folder made for this run and kept: what it wrote is there]"
+	}
+	return note
+}
+
+// scriptFolder decides where a skill's script runs (TEN-683): ctx carrying
+// that, the folder the card names, and the folder made for the run, if any.
+// Where commands run in a sandbox, the script runs in a new folder of its own
+// (Config.RunDir), the one place it may write that it could not before. A
+// folder the model names there would open the sandbox wherever the model
+// likes, so it is refused, before anyone is asked. On the host the script
+// runs in the folder the model named, else in the home folder.
+func (s *Service) scriptFolder(ctx context.Context) (context.Context, string, string, error) {
+	runDir := ""
+	if s.runDir != nil {
+		var err error
+		if runDir, err = s.runDir(ctx); err != nil {
+			return ctx, "", "", fmt.Errorf("no folder could be made for the script to run in: %w", err)
+		}
+	}
+	switch {
+	case runDir != "" && WorkDir(ctx) != "":
+		_ = os.Remove(runDir)
+		return ctx, "", "", errors.New("workdir is not used where commands run in a sandbox: the script runs in a new folder of its own, which the approval names. Leave workdir out")
+	case runDir != "":
+		return WithRunDir(ctx, runDir), runDir, runDir, nil
+	case WorkDir(ctx) != "":
+		return ctx, WorkDir(ctx), "", nil
+	}
+	home, _ := os.UserHomeDir() // where the host runs a command that names no folder
+	return ctx, home, "", nil
 }
 
 // gateSkillScript asks about a script every time: the approval's detail is a

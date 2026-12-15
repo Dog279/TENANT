@@ -462,7 +462,76 @@ func osExecConfig(cfgDir, dataDir string, confirm confirmFunc) osys.Config {
 	return osys.Config{Runner: sandboxRunner(cfgDir, dataDir, confirm), Starter: sandboxStarter(cfgDir, dataDir),
 		ProcDir: filepath.Join(dataDir, "proc"),
 		Python:  profilePython(surfaceProfile(cfgDir, dataDir)), PythonKey: pythonRunnerKey,
-		Shell: surfaceShell(cfgDir, dataDir)}
+		Shell: surfaceShell(cfgDir, dataDir), RunDir: surfaceRunDir(cfgDir, dataDir)}
+}
+
+// surfaceRunDir makes the folder a skill's script runs in when the surface in
+// ctx confines commands (TEN-683): new and empty, so letting the script write
+// there opens nothing that held anything, and the approval names it. "" where
+// the surface runs commands on the host, and where its backend is not ready
+// here: the runner then fails closed, or runs the script on the host, where a
+// folder the model names is still the cwd.
+func surfaceRunDir(cfgDir, dataDir string) func(context.Context) (string, error) {
+	return func(ctx context.Context) (string, error) {
+		be, err := readyBackend(ctx, resolveExecProfile(execSurfaceFrom(ctx), cfgDir, dataDir, "").Backend)
+		if err != nil || be.Isolation() == sandbox.IsolationNone {
+			return "", nil
+		}
+		return newRunDir(filepath.Join(dataDir, "skill-runs"), be.Name() == "container")
+	}
+}
+
+// runDirsKeptFor is how long a script's run folder stays in <data>/skill-runs.
+// ponytail: an age limit only; a cap on count or size if scheduled runs pile up.
+const runDirsKeptFor = 7 * 24 * time.Hour
+
+// newRunDir makes a script's run folder in parent, <data>/skill-runs: inside
+// the data dir, which every confining profile denies, so the sandbox opens
+// this run's folder alone and a later sandboxed command cannot read an
+// earlier run's output, and with a parent nobody else can write, so nobody
+// can swap the folder for a link while its card waits. Runs older than
+// runDirsKeptFor go first. In the container sandbox the folder is the image
+// user's when Tenant runs as root; elsewhere the script runs as Tenant does.
+func newRunDir(parent string, container bool) (string, error) {
+	if err := os.MkdirAll(parent, 0o700); err != nil {
+		return "", err
+	}
+	if old, err := os.ReadDir(parent); err == nil {
+		for _, e := range old {
+			if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > runDirsKeptFor {
+				_ = os.RemoveAll(filepath.Join(parent, e.Name()))
+			}
+		}
+	}
+	dir, err := os.MkdirTemp(parent, "run-")
+	if err == nil && container {
+		if err = sandbox.ShareWithSandboxUser(dir); err != nil {
+			_ = os.Remove(dir)
+		}
+	}
+	return dir, err
+}
+
+// commandWorkDir is the work folder of a command run under be, or an error
+// for a folder the model chose that be would have to open for writing. A
+// folder Tenant made for the run (osys.RunDir, a skill's script on a confining
+// surface) is new and empty, so any backend may have it. On the host the
+// model's workdir is only the cwd, by default the home folder. Otherwise the
+// profile's own work folder (profileDir) stands.
+func commandWorkDir(ctx context.Context, be sandbox.Backend, surface, profileDir string) (string, error) {
+	switch {
+	case osys.RunDir(ctx) != "":
+		return osys.RunDir(ctx), nil
+	case be.Isolation() == sandbox.IsolationNone:
+		if dir := osys.WorkDir(ctx); dir != "" {
+			return dir, nil
+		}
+		home, _ := os.UserHomeDir()
+		return home, nil
+	case osys.WorkDir(ctx) != "":
+		return "", fmt.Errorf("workdir is only used when commands run on the host; the %s surface runs them in the %s sandbox, so cd inside the command instead", surface, be.Name())
+	}
+	return profileDir, nil
 }
 
 // surfaceShell is the shell the surface in ctx runs a command under: sh in the
@@ -578,15 +647,10 @@ func profileStarter(resolve func(ctx context.Context) (execProfile, string, erro
 		}
 		pol := p.Policy
 		pol.Stderr = log
-		switch {
-		case !confined:
-			if pol.WorkDir = osys.WorkDir(ctx); pol.WorkDir == "" {
-				pol.WorkDir, _ = os.UserHomeDir()
-			}
-		case osys.WorkDir(ctx) != "":
-			// As the runner: a confining backend's work dir is a writable
-			// root, so a model-chosen folder is refused, not opened.
-			return nil, fmt.Errorf("workdir is only used when commands run on the host; the %s surface runs them in the %s sandbox, so cd inside the command instead", surface, be.Name())
+		// As the runner: a confining backend's work dir is a writable root,
+		// so a model-chosen folder is refused, not opened.
+		if pol.WorkDir, err = commandWorkDir(ctx, be, surface, pol.WorkDir); err != nil {
+			return nil, err
 		}
 		return startExec(ctx, be, sandbox.Command{Shell: command, Surface: surface}, pol)
 	}
@@ -887,12 +951,8 @@ func profileRunner(p execProfile, surface string, confirm confirmFunc) runnerFun
 		// os_exec's workdir (default: home) is the cwd on the host. A confining
 		// backend's WorkDir is also a writable root, so there a model-chosen
 		// folder is refused rather than quietly opened for writing.
-		if be.Isolation() == sandbox.IsolationNone {
-			if pol.WorkDir = osys.WorkDir(ctx); pol.WorkDir == "" {
-				pol.WorkDir, _ = os.UserHomeDir()
-			}
-		} else if osys.WorkDir(ctx) != "" {
-			return "", fmt.Errorf("workdir is only used when commands run on the host; the %s surface runs them in the %s sandbox, so cd inside the command instead", surface, be.Name())
+		if pol.WorkDir, err = commandWorkDir(ctx, be, surface, pol.WorkDir); err != nil {
+			return "", err
 		}
 		cmd := sandbox.Command{Shell: command, Surface: surface}
 		res, err := execute(ctx, be, cmd, pol, execEscalator(confirm, pol, be))
@@ -928,15 +988,7 @@ func profileRunner(p execProfile, surface string, confirm confirmFunc) runnerFun
 // enforcing profile closed (the error), but a dry run never blocks a command:
 // it runs on the host, and the sandbox log says so.
 func profileBackend(ctx context.Context, p execProfile, surface string) (sandbox.Backend, error) {
-	be, err := sandbox.For(p.Backend)
-	if err == nil {
-		// A backend that is known but not ready here (the container backend when
-		// Docker is down or the image is unbuilt) is unavailable too, so it fails
-		// closed / falls back the same way an unknown backend does (W1-1).
-		if a, ok := be.(sandbox.Available); ok {
-			err = a.Available(ctx)
-		}
-	}
+	be, err := readyBackend(ctx, p.Backend)
 	switch {
 	case err == nil:
 		return be, nil
@@ -946,6 +998,20 @@ func profileBackend(ctx context.Context, p execProfile, surface string) (sandbox
 	}
 	sandbox.DryRunOnHost.Log(ctx, "surface", surface, "backend", p.Backend, "err", err)
 	return sandbox.Host(), nil
+}
+
+// readyBackend is the backend named, if this machine has it and it is ready:
+// one that is known but not ready (the container backend when Docker is down
+// or the image is unbuilt) is unavailable too, so it fails closed / falls back
+// the same way an unknown backend does (W1-1).
+func readyBackend(ctx context.Context, name string) (sandbox.Backend, error) {
+	be, err := sandbox.For(name)
+	if err == nil {
+		if a, ok := be.(sandbox.Available); ok {
+			err = a.Available(ctx)
+		}
+	}
+	return be, err
 }
 
 // execEscalator turns the approval callback into a sandbox.Escalator whose
