@@ -17,15 +17,39 @@ package mcpremote
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
+
+	"github.com/modelcontextprotocol/go-sdk/auth"
 )
 
 type issuerRewriteTransport struct{ base http.RoundTripper }
+
+// rewrittenIssuers maps each issuer the transport rewrote to what it wrote
+// instead. A sign-in answer that names the original issuer (RFC 9207) is
+// taken as the rewritten one, which the SDK checks it against (asRewritten).
+var rewrittenIssuers sync.Map // string → string
+
+// asRewritten passes a sign-in answer's issuer on as the metadata rewrite
+// left it, so the two agree. An issuer the transport never rewrote is passed
+// on as it came, and checked as it came.
+func asRewritten(f auth.AuthorizationCodeFetcher) auth.AuthorizationCodeFetcher {
+	return func(ctx context.Context, args *auth.AuthorizationArgs) (*auth.AuthorizationResult, error) {
+		res, err := f(ctx, args)
+		if err == nil && res != nil {
+			if to, ok := rewrittenIssuers.Load(res.Iss); ok {
+				res.Iss = to.(string)
+			}
+		}
+		return res, err
+	}
+}
 
 func newRewritingClient() *http.Client {
 	return &http.Client{Transport: issuerRewriteTransport{base: http.DefaultTransport}}
@@ -48,6 +72,12 @@ func (t issuerRewriteTransport) RoundTrip(req *http.Request) (*http.Response, er
 	}
 	want := req.URL.Scheme + "://" + req.URL.Host
 	if nb, changed := rewriteASIssuer(body, want); changed {
+		var m struct {
+			Issuer string `json:"issuer"`
+		}
+		if json.Unmarshal(body, &m) == nil {
+			rewrittenIssuers.Store(m.Issuer, want)
+		}
 		body = nb
 		resp.ContentLength = int64(len(body))
 		resp.Header.Set("Content-Length", strconv.Itoa(len(body)))

@@ -132,6 +132,10 @@ type ToolSpec struct {
 	// shown to the operator and sent nowhere, are not compared with what was
 	// read. Empty means every argument. Internal only. (TEN-653)
 	OutboundArgs []string `json:"-"`
+	// Returns is the tool's declared return shape (an MCP tool's
+	// outputSchema), when it declares one. Internal only: the ordinary loop
+	// does not show it to the model. (TEN-685)
+	Returns json.RawMessage `json:"-"`
 }
 
 // InfoFlowLabel is security metadata carried by a tool result. Sensitivity is

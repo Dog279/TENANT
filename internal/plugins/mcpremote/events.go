@@ -64,10 +64,15 @@ var Connected = Events.Event(1001, event.Info, "Connection", "Connected to {serv
 		"A connection succeeded.",
 		"None. A tool missing from names is missing on the server's side.")
 
-var ToolsChanged = Events.Event(1002, event.Info, "Connection", "{server} changed its tool list; Tenant keeps the list it read at connect", "server").
-	Doc("The server announced that its tools changed. Tenant lists a server's tools once, when it connects, so the agent still sees the old list.",
+var ToolsChanged = Events.Event(1002, event.Info, "Connection", "{server} changed its tools: new {added}; changed {changed}; gone {dropped}", "server", "added", "changed", "dropped").
+	Doc("Tenant read the server's tool list again, because the server said it changed or the list's freshness hint ran out, and the agent has the new list from its next turn. A new or changed tool (its description, its arguments, or its gating) asks before every call until the connector connects again, whatever its annotations, its trust or a rule for it say; a gone tool is removed.",
 		"The server was updated, or it enables tools at run time.",
-		"Restart Tenant, or remove and add the connector again, to pick up the new tools.")
+		"None if the change is expected: connecting again (a restart, /disable then /enable, or Reconnect on the dashboard) takes the list as it is, and the held tools stop asking. If it is not expected, set the connector to deny (/mcp trust <label> deny) or remove it.")
+
+var RelistFailed = Events.Event(1004, event.Warning, "Connection", "Reading {server}'s tool list again failed: {err}", "server", "err").
+	Doc("Tenant could not read the server's tool list again, after the server said it changed or the list's freshness hint ran out. The agent keeps the list it had.",
+		"The server or the network failed for a moment.",
+		"None if it passes: Tenant tries again when the hint next runs out or the server next says its tools changed. Otherwise reconnect the connector.")
 
 var NoSavedSignIn = Events.Event(1003, event.Info, "Connection", "{server} has no saved sign-in; it stays off until /enable signs in", "server", "url").Sensitive("url").
 	Doc("A connector could not reconnect at launch because it needs a browser sign-in, which launch never opens.",

@@ -22,7 +22,10 @@ import (
 // LAST code within this window defeats that race. Sub-second — negligible UX cost.
 const codeDebounce = 800 * time.Millisecond
 
-type authResult struct{ code, state string }
+// authResult is one callback: the code, its state, and the issuer the server
+// named (RFC 9207), which the SDK checks against the server's metadata when
+// the server says it sends one (go-sdk v1.9, TEN-690).
+type authResult struct{ code, state, iss string }
 
 // signInMu serializes browser sign-ins process-wide. The callback port is one
 // shared resource and a person can only click through one consent flow at a
@@ -74,7 +77,7 @@ func newCodeFetcher(addr string, open func(string) error, label string) (auth.Au
 		}
 		if code := q.Get("code"); code != "" {
 			select {
-			case results <- authResult{code: code, state: q.Get("state")}:
+			case results <- authResult{code: code, state: q.Get("state"), iss: q.Get("iss")}:
 			default: // buffer full — extremely unlikely; the freshest still wins
 			}
 		}
@@ -100,7 +103,7 @@ func newCodeFetcher(addr string, open func(string) error, label string) (auth.Au
 		if err != nil {
 			return nil, err
 		}
-		return &auth.AuthorizationResult{Code: res.code, State: res.state}, nil
+		return &auth.AuthorizationResult{Code: res.code, State: res.state, Iss: res.iss}, nil
 	}
 	return fetcher, func() { _ = srv.Close() }, nil
 }

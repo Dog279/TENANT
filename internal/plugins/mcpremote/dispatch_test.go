@@ -146,7 +146,7 @@ func TestDispatcher_RulesBeforeTrust(t *testing.T) {
 // read-only tool still runs, and without the lock both paths still skip.
 func TestDispatcher_LockOutranksTrustAndRuleAllow(t *testing.T) {
 	locked := true
-	d := &Dispatcher{label: "mcp:t", gated: map[string]bool{"delete_all": true, "send_mail": true},
+	d := &Dispatcher{label: "mcp:t", gated: map[string]bool{"delete_all": true, "send_mail": true, "search": false},
 		policy: Policy{
 			Confirm: func(context.Context, string, string) bool { t.Error("the broker was asked"); return false },
 			Rule: func(action string) string {

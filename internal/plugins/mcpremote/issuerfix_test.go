@@ -1,9 +1,12 @@
 package mcpremote
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/auth"
 )
 
 func TestIssuerHostRelated(t *testing.T) {
@@ -54,5 +57,25 @@ func TestRewriteASIssuer(t *testing.T) {
 	evil := `{"issuer":"https://evil.com"}`
 	if _, changed := rewriteASIssuer([]byte(evil), "https://mcp.atlassian.com"); changed {
 		t.Error("unrelated issuer must not be rewritten")
+	}
+}
+
+// A sign-in answer naming an issuer the metadata rewrite replaced is passed on
+// as the replacement, which the SDK compares it with; any other issuer is
+// passed on as it came, to be checked as it came (TEN-690).
+func TestSignInIssuerFollowsTheRewrite(t *testing.T) {
+	rewrittenIssuers.Store("https://cf.mcp.example", "https://mcp.example")
+	defer rewrittenIssuers.Delete("https://cf.mcp.example")
+	for iss, want := range map[string]string{
+		"https://cf.mcp.example": "https://mcp.example",
+		"https://evil.example":   "https://evil.example",
+		"":                       "",
+	} {
+		f := asRewritten(func(context.Context, *auth.AuthorizationArgs) (*auth.AuthorizationResult, error) {
+			return &auth.AuthorizationResult{Code: "c", Iss: iss}, nil
+		})
+		if res, _ := f(context.Background(), &auth.AuthorizationArgs{}); res.Iss != want {
+			t.Errorf("iss %q became %q, want %q", iss, res.Iss, want)
+		}
 	}
 }

@@ -411,12 +411,55 @@ func (s *refreshingSource) refreshLocked(mem *tokenCache) (*tokenCache, error) {
 	return c, nil
 }
 
-// Authorize discovers + dynamically-registers a client (once), runs the browser
+// signInTry is one connect attempt's sign-in. From SDK v1.7 on, a connect
+// asks twice when signing in fails: server/discover, then the legacy
+// initialize the SDK falls back to on any error. The second ask gets the
+// first's failure, so the person is not sent to the browser again; and once a
+// sign-in went through, a server that still answers 401 gets an error, not a
+// second sign-in. A 403 after it (more scope) may still ask (TEN-690).
+type signInTry struct {
+	mu   sync.Mutex
+	done bool
+	err  error
+}
+
+type signInTryKey struct{}
+
+// withSignInTry marks ctx as one connect attempt.
+func withSignInTry(ctx context.Context) context.Context {
+	return context.WithValue(ctx, signInTryKey{}, &signInTry{})
+}
+
+var errRefusedAfterSignIn = errors.New("the server still refuses the session after signing in")
+
+// Authorize signs in when the server says the session needs it, once for each
+// connect attempt marked by withSignInTry.
+func (h *persistentHandler) Authorize(ctx context.Context, req *http.Request, resp *http.Response) error {
+	try, _ := ctx.Value(signInTryKey{}).(*signInTry)
+	if try == nil {
+		return h.authorize(ctx, req, resp)
+	}
+	try.mu.Lock()
+	defer try.mu.Unlock()
+	if try.done && (try.err != nil || resp == nil || resp.StatusCode == http.StatusUnauthorized) {
+		if resp != nil && resp.Body != nil {
+			resp.Body.Close()
+		}
+		if try.err != nil {
+			return try.err
+		}
+		return errRefusedAfterSignIn
+	}
+	try.done, try.err = true, h.authorize(ctx, req, resp)
+	return try.err
+}
+
+// authorize discovers + dynamically-registers a client (once), runs the browser
 // auth-code flow via the SDK's handler (proven; honors the server's PKCE/resource
 // quirks) with that client, then captures + persists the token. Non-interactive
 // handlers return errNoCachedSession instead of opening a browser, unless a
 // sign-in elsewhere has saved a token they can take on.
-func (h *persistentHandler) Authorize(ctx context.Context, req *http.Request, resp *http.Response) error {
+func (h *persistentHandler) authorize(ctx context.Context, req *http.Request, resp *http.Response) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.ensureLoaded()
@@ -504,9 +547,12 @@ func (h *persistentHandler) Authorize(ctx context.Context, req *http.Request, re
 	}
 	inner, err := auth.NewAuthorizationCodeHandler(&auth.AuthorizationCodeHandlerConfig{
 		RedirectURL:              h.redirect,
-		AuthorizationCodeFetcher: h.fetcher,
+		AuthorizationCodeFetcher: asRewritten(h.fetcher),
 		Client:                   h.httpClient,
-		PreregisteredClient:      &oauthex.ClientCredentials{ClientID: h.cache.ClientID, ClientSecretAuth: secretAuth},
+		// A matching RFC 9207 issuer is taken even from a server whose metadata
+		// does not say it sends one: the fetcher passes it on (TEN-690).
+		AcceptUnadvertisedIss: true,
+		PreregisteredClient:   &oauthex.ClientCredentials{ClientID: h.cache.ClientID, ClientSecretAuth: secretAuth},
 	})
 	if err != nil {
 		if resp != nil && resp.Body != nil {

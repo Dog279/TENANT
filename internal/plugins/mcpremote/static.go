@@ -66,7 +66,7 @@ func OpenStatic(ctx context.Context, cfg StaticConfig, policy Policy) (*Dispatch
 		httpClient.CloseIdleConnections()
 		return nil, nil, fmt.Errorf("mcpremote: list peer tools: %w", err)
 	}
-	return d, func() { _ = session.Close() }, nil
+	return d, func() { d.stop(); _ = session.Close() }, nil
 }
 
 // newStaticClient builds the pairing-token HTTP client: a bearer-injecting

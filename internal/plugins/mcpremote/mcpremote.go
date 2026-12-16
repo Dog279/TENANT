@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -101,7 +102,7 @@ func connect(ctx context.Context, cfg Config) (*mcp.ClientSession, *persistentHa
 		DisableStandaloneSSE: true,
 		OAuthHandler:         handler,
 	}
-	session, err := newClient(ctx, cfg.Label).Connect(ctx, transport, nil)
+	session, err := newClient(nil).Connect(withSignInTry(ctx), transport, nil)
 	// The browser is for this connect, which someone is waiting on. A sign-in
 	// that dies later is announced and repaired with `tenant mcp connect`, not
 	// signed in again by a browser opened in the middle of a task.
@@ -145,28 +146,38 @@ func Open(ctx context.Context, cfg Config, trustAnnotations bool, policy Policy)
 	return d, d.live(ctx, act, cleanup), nil
 }
 
-// newClient is Tenant's MCP client for a connection to label, which files a
-// server's announcement that its tools changed under ctx.
-func newClient(ctx context.Context, label string) *mcp.Client {
-	ctx = context.WithoutCancel(ctx)
-	return mcp.NewClient(&mcp.Implementation{Name: "tenant", Version: "0.1"}, &mcp.ClientOptions{
-		ToolListChangedHandler: func(context.Context, *mcp.ToolListChangedRequest) {
-			ToolsChanged.Log(ctx, "server", label)
-		},
-	})
+// newClient is Tenant's MCP client. With d, a server's notice that its tools
+// changed makes the dispatcher in d, once it is set, read them again
+// (TEN-691); a notice that comes before it is set is covered by its first
+// list. A remote connector takes no notices (nil d): on the 2026-07-28
+// revision a handler opens a long-lived subscriptions/listen stream, the kind
+// of stream that dies on sleep and takes the session with it (TEN-180). It
+// re-reads its tools when the list's freshness hint runs out instead.
+func newClient(d *atomic.Pointer[Dispatcher]) *mcp.Client {
+	var opts *mcp.ClientOptions
+	if d != nil {
+		opts = &mcp.ClientOptions{ToolListChangedHandler: func(context.Context, *mcp.ToolListChangedRequest) {
+			if disp := d.Load(); disp != nil {
+				disp.noticeChanged()
+			}
+		}}
+	}
+	return mcp.NewClient(&mcp.Implementation{Name: "tenant", Version: "0.1"}, opts)
 }
 
 // live finishes a connection that is up: it files Connected with the tools d
 // lists, marks d's calls as its own to log, and returns the cleanup that
 // closes the session and ends act, once.
 func (d *Dispatcher) live(ctx context.Context, act *event.Activity, closeSession func()) func() {
-	names := make([]string, 0, len(d.specs))
-	for _, s := range d.specs {
+	specs := d.Tools()
+	names := make([]string, 0, len(specs))
+	for _, s := range specs {
 		names = append(names, s.Name)
 	}
 	Connected.Log(ctx, "server", d.label, "tools", len(names), "names", strings.Join(names, ","))
 	d.ownLog = true
 	return sync.OnceFunc(func() {
+		d.stop()
 		closeSession()
 		act.End(nil)
 	})

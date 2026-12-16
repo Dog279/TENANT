@@ -5,6 +5,25 @@ Releases page.
 
 ## Unreleased
 
+- **A server's changed tools are picked up without a restart.** A local server's tools are
+  read again when it says they changed; a remote connector's, when its list's freshness
+  hint runs out (servers on the `2026-07-28` revision give one). A remote connector on an
+  older revision keeps the list it read at connect, as before: taking its notices would
+  need the long-lived stream that TEN-180 turned off. The agent has a new list from its
+  next turn. A new tool, or one whose description, arguments or gating changed, asks
+  before every call until the connector connects again (a restart, `/disable` then
+  `/enable`, or **Reconnect**), whatever its annotations, the connector's trust or a rule
+  for it say, and "always" on its card covers that call only: a trusted tool that
+  changes after the fact is how tool poisoning works. Its new description does reach the
+  model. A dropped tool is gone. The change is logged as what is new, changed and gone
+  (`mcp/1002`), and a client of `tenant mcp-memory --tools` is told its tool list changed,
+  as it now also is when a connector's tools come in after the bridge started (TEN-691).
+- **Connectors give the model more of a result.** A tool's structured content reaches the
+  model as JSON when no text says the same, and an image, audio or resource the model is
+  not given is named in a line, so it knows it was there; before, all but text was
+  dropped without a word. A tool's declared return shape is read and kept (TEN-685).
+- **The MCP SDK is v1.9.1, and Tenant speaks the `2026-07-28` revision** to servers that
+  do, `2025-11-25` or older to those that don't (TEN-690).
 - **A skill's script can write under a sandbox.** Where commands run in a sandbox (macOS's
   sandbox, the container sandbox, or a Windows job-object profile), a skill's script now
   runs in a new, empty folder made for that run in the data directory's `skill-runs/`,

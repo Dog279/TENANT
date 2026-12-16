@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"tenant/internal/approval"
+	"tenant/internal/plugins/mcpremote"
 )
 
 // approval.go wires the approval broker (internal/approval, TEN-314) to this
@@ -129,6 +130,8 @@ var hostActionCategories = map[string]string{
 	"cron_remove": catDestructive,
 
 	"sensitive_egress": catEgress,
+
+	mcpremote.HeldAction: catDestructive,
 }
 
 // Every change the agent makes to the schedule is asked about (TEN-670): a
@@ -136,7 +139,7 @@ var hostActionCategories = map[string]string{
 // does not answer it, and "always" on its card covers that change only. A
 // rule written for the action, made on purpose, does.
 func init() {
-	for _, a := range []string{"cron_add", "cron_set_enabled", "cron_run_now", "cron_remove"} {
+	for _, a := range []string{"cron_add", "cron_set_enabled", "cron_run_now", "cron_remove", mcpremote.HeldAction} {
 		approval.RequireExplicit(a)
 	}
 }

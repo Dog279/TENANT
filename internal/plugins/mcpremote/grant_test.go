@@ -370,7 +370,7 @@ func connectWith(t *testing.T, endpoint string, h *persistentHandler) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	tr := &mcp.StreamableClientTransport{Endpoint: endpoint, DisableStandaloneSSE: true, OAuthHandler: h}
-	s, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "0"}, nil).Connect(ctx, tr, nil)
+	s, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "0"}, nil).Connect(withSignInTry(ctx), tr, nil)
 	if s != nil {
 		_ = s.Close()
 	}

@@ -533,6 +533,9 @@ func cmdMCPMemory(ctx context.Context, args []string) error {
 	}
 	if mux != nil {
 		mux.SetOnChange(func(map[string]bool) { srv.NotifyToolsChanged(ctx) })
+		// A connector's tools coming in late or changing (a re-list, TEN-691)
+		// reaches the bridge's clients too.
+		mux.SetOnToolsChanged(func() { srv.NotifyToolsChanged(ctx) })
 	}
 
 	// --sse-addr: serve over HTTP+SSE for clients that connect over the
