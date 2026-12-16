@@ -132,7 +132,7 @@ func (b *Backend) Generate(ctx context.Context, req model.GenerateRequest) (*mod
 	if err != nil {
 		return nil, fmt.Errorf("%w: claude -p: %v", model.ErrInternal, err)
 	}
-	defer b.dropScratch(scratch)
+	defer dropScratch(scratch)
 	args, workdir, err := cliArgs(b.profile, scratch, system, imageDirs(req.Messages))
 	if err != nil {
 		return nil, fmt.Errorf("%w: claude -p: %v", model.ErrInternal, err)
@@ -190,9 +190,9 @@ func (b *Backend) Generate(ctx context.Context, req model.GenerateRequest) (*mod
 
 // dropScratch removes a call's folder. One left behind holds that call's
 // system prompt, so a failure is said.
-func (b *Backend) dropScratch(dir string) {
+func dropScratch(dir string) {
 	if err := os.RemoveAll(dir); err != nil {
-		b.log.Warn("claudecode: a call's folder was not removed", "path", dir, "err", err)
+		model.ScratchNotRemoved.Log(context.Background(), "path", dir, "err", err)
 	}
 }
 
