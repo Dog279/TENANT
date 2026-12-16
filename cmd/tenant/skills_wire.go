@@ -124,7 +124,7 @@ func (t skillTool) readSkill(ctx context.Context, call model.ToolCall) (string, 
 	case sk == nil:
 		return fmt.Sprintf("There is no skill named %q.", name), true, nil
 	}
-	ok, why := sk.Eligible(skillToolsAvailable(t.tools))
+	ok, why := sk.Eligible(skillToolsAvailable(t.readTools(ctx)))
 	if !ok {
 		if strings.HasPrefix(why, "untrusted") { // Eligible's words are for the operator
 			why = "it is not trusted yet; the operator reviews a skill before it is used"
@@ -132,6 +132,17 @@ func (t skillTool) readSkill(ctx context.Context, call model.ToolCall) (string, 
 		return fmt.Sprintf("Skill %q cannot be read: %s.", name, why), true, nil
 	}
 	return skillReadText(sk.Name, sk.Description, sk.Recipe), false, nil
+}
+
+// readTools is the registry skill_read checks a skill's required tools
+// against: the one the calling turn's retriever checked when it listed the
+// skill, none when that retriever checks none (the relays and cron list
+// without the check), and t.tools outside a turn (TEN-688).
+func (t skillTool) readTools(ctx context.Context) toolLister {
+	if r, ok := agent.SkillSource(ctx).(skillRetriever); ok {
+		return r.tools
+	}
+	return t.tools
 }
 
 func (t skillTool) Dispatch(ctx context.Context, call model.ToolCall) (string, bool, error) {

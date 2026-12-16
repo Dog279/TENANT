@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"tenant/internal/agent"
 	"tenant/internal/memory/skills"
 	"tenant/internal/model"
 	"tenant/internal/skillpkg"
@@ -325,6 +326,21 @@ func TestSkillReadOnlyReadsOfferedSkills(t *testing.T) {
 	}
 	if out, isErr, _ := (skillTool{st: st, agentID: "main"}).readSkill(ctx, model.ToolCall{Arguments: json.RawMessage(`{"name":"shell"}`)}); isErr {
 		t.Errorf("with no tool list (as the retriever has none), the tools are not checked: %q", out)
+	}
+	// On a surface whose retriever lists skills without the tool check (the
+	// relays, cron), skill_read reads what that retriever listed; a turn whose
+	// retriever checks the tools is refused as before. Trust is checked
+	// either way.
+	relay := agent.WithSkillSource(ctx, skillRetriever{st: st, agentID: "main"})
+	if out, isErr, _ := tool.readSkill(relay, model.ToolCall{Arguments: json.RawMessage(`{"name":"shell"}`)}); isErr || !strings.Contains(out, "SECRET-STEPS shell") {
+		t.Errorf("listed by a retriever without the tool check: %q, %v", out, isErr)
+	}
+	if out, isErr, _ := tool.readSkill(relay, model.ToolCall{Arguments: json.RawMessage(`{"name":"habit"}`)}); !isErr || strings.Contains(out, "SECRET-STEPS") {
+		t.Errorf("an untrusted skill on the relay: %q, %v", out, isErr)
+	}
+	strict := agent.WithSkillSource(ctx, skillRetriever{st: st, agentID: "main", tools: fakeToolList{{Name: "os_exec", Enabled: false}}})
+	if out, isErr, _ := tool.readSkill(strict, model.ToolCall{Arguments: json.RawMessage(`{"name":"shell"}`)}); !isErr {
+		t.Errorf("listed by a retriever with the tool check: %q", out)
 	}
 }
 

@@ -123,3 +123,52 @@ func toolNames(specs []model.ToolSpec) string {
 	}
 	return strings.Join(names, ",")
 }
+
+// turnSkills hands a different skill to each turn.
+type turnSkills struct{ n int }
+
+func (s *turnSkills) RetrieveSkills(context.Context, []float32, int) ([]agent.SkillCard, error) {
+	s.n++
+	return []agent.SkillCard{{Name: fmt.Sprintf("skill-%d", s.n), Description: "A skill.", Recipe: "Do it."}}, nil
+}
+
+// The tool catalog comes before the skills and the helper roster, which vary
+// from turn to turn, so the system prompt up to and including the catalog is
+// the same on two turns that pick different skills (TEN-687).
+func TestAgent_Turn_CatalogBeforeSkills(t *testing.T) {
+	var tools []model.ToolSpec
+	for i := range 7 {
+		tools = append(tools, model.ToolSpec{Name: fmt.Sprintf("filler_%d", i), Description: "Does a filler thing.", Parameters: json.RawMessage(`{}`)})
+	}
+	roster := 0
+	a, fake, _, _ := buildAgentFull(t, model.Profile{}, tools, dispatchOK("ok"), nil, nil, func(cfg *agent.Config) {
+		on := true
+		cfg.LazyTools = &on
+		cfg.Skills = &turnSkills{}
+		cfg.RenderAgents = func() string { roster++; return fmt.Sprintf("\n\nroster %d", roster) }
+	})
+	fake.GenerateFn = func(context.Context, model.GenerateRequest) (*model.GenerateResponse, error) {
+		return &model.GenerateResponse{Text: "done", FinishReason: "stop"}, nil
+	}
+	var prefixes []string
+	for turn := range 2 {
+		if _, err := a.Turn(context.Background(), agent.TurnRequest{UserQuery: "do the thing"}); err != nil {
+			t.Fatal(err)
+		}
+		var system string
+		for _, m := range fake.Generated[turn].Messages {
+			if m.Role == "system" {
+				system = m.Content
+			}
+		}
+		cat, skills := strings.Index(system, "## Tool catalog"), strings.Index(system, "## Skills")
+		end := strings.Index(system, "\n\nroster ")
+		if cat < 0 || skills < 0 || end < cat || skills < end || !strings.Contains(system[cat:end], "- filler_6: ") {
+			t.Fatalf("turn %d: want the catalog, then the roster, then the skills:\n%s", turn, system)
+		}
+		prefixes = append(prefixes, system[:end])
+	}
+	if prefixes[0] != prefixes[1] {
+		t.Errorf("the prompt through the catalog changed between turns:\n%s\n---\n%s", prefixes[0], prefixes[1])
+	}
+}

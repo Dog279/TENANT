@@ -30,7 +30,7 @@ func TestRecallByCallID(t *testing.T) {
 	}
 	rt := &recallTool{archive: w.Reader(), agentID: "main"}
 	call := func(args string) (string, bool, error) {
-		return rt.Dispatch(context.Background(), model.ToolCall{Name: "recall", Arguments: json.RawMessage(args)})
+		return rt.Dispatch(agent.WithCaller(context.Background(), "main"), model.ToolCall{Name: "recall", Arguments: json.RawMessage(args)})
 	}
 
 	// Hit: returns the full body, reference-framed.
@@ -91,7 +91,7 @@ func TestRecallByCallID_RangeReads(t *testing.T) {
 		t.Fatal(err)
 	}
 	rt := &recallTool{archive: w.Reader(), agentID: "main"}
-	ctx := agent.WithConversation(context.Background(), "s1")
+	ctx := agent.WithConversation(agent.WithCaller(context.Background(), "main"), "s1")
 	pages := 0
 	read := func(args string) string {
 		t.Helper()
@@ -178,17 +178,113 @@ func TestRecallByCallID_FindsTheCallingSession(t *testing.T) {
 		out, _, _ := rt.Dispatch(ctx, model.ToolCall{Name: "recall", Arguments: json.RawMessage(`{"call_id":"` + id + `"}`)})
 		return out
 	}
-	cur := agent.WithConversation(context.Background(), "z-cur")
+	main := agent.WithCaller(context.Background(), "main")
+	cur := agent.WithConversation(main, "z-cur")
 	if out := recall(cur, "call_late"); !strings.Contains(out, "ONLY IN THE CURRENT SESSION") {
 		t.Fatalf("current session's result past the scan bound not found: %q", out)
 	}
-	if out := recall(context.Background(), "call_late"); !strings.Contains(out, "no archived tool result") {
+	if out := recall(main, "call_late"); !strings.Contains(out, "no archived tool result") {
 		t.Fatalf("without the session the bounded scan should miss it: %q", out)
 	}
 	if out := recall(cur, "call_0"); !strings.Contains(out, "NEWEST CURRENT RESULT") {
 		t.Fatalf("call_0 in the current session: %q, want its newest result", out)
 	}
-	if out := recall(context.Background(), "call_0"); !strings.Contains(out, "OLD SESSION RESULT") {
+	if out := recall(main, "call_0"); !strings.Contains(out, "OLD SESSION RESULT") {
 		t.Fatalf("no session: %q, want the agent-wide first match as before", out)
+	}
+}
+
+// TestRecallByCallID_BelongsToTheCaller covers TEN-686: the tool is built for
+// the main agent, but a relay agent sharing it reads back its own session's
+// results, never the main agent's archive; the main agent still reaches its
+// own earlier sessions; and two sessions with the same id each get their own.
+func TestRecallByCallID_BelongsToTheCaller(t *testing.T) {
+	w := archive.NewWriter(t.TempDir())
+	add := func(agentID, session, id, content string) {
+		t.Helper()
+		if err := w.Append(archive.Event{Timestamp: time.Now().UTC(), AgentID: agentID, SessionID: session, Role: "tool",
+			ToolResult: &archive.ToolResult{CallID: id, Content: content}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("main", "m-old", "call_main", "MAIN EARLIER SESSION")
+	add("main", "m-old", "call_0", "MAIN CALL_0")
+	add("tenant-discord", "d-1", "call_0", "RELAY SESSION ONE")
+	add("tenant-discord", "d-2", "call_0", "RELAY SESSION TWO")
+	add("tenant-discord", "d-2", "call_cut", "RELAY CUT RESULT")
+	rt := &recallTool{archive: w.Reader(), agentID: "main"}
+	recall := func(caller, session, id string) string {
+		t.Helper()
+		ctx := agent.WithConversation(agent.WithCaller(context.Background(), caller), session)
+		out, _, _ := rt.Dispatch(ctx, model.ToolCall{Name: "recall", Arguments: json.RawMessage(`{"call_id":"` + id + `"}`)})
+		return out
+	}
+	for _, c := range []struct{ caller, session, id, want string }{
+		{"tenant-discord", "d-2", "call_cut", "RELAY CUT RESULT"},         // a relay reads its own cut result
+		{"tenant-discord", "d-2", "call_main", "no archived tool result"}, // only in the main agent's archive
+		{"tenant-discord", "d-new", "call_0", "no archived tool result"},  // no fallback to other sessions for a relay
+		{"tenant-discord", "d-1", "call_0", "RELAY SESSION ONE"},          // same id, each session its own
+		{"tenant-discord", "d-2", "call_0", "RELAY SESSION TWO"},          //
+		{"main", "m-new", "call_main", "MAIN EARLIER SESSION"},            // the main agent's earlier session
+		{"main", "m-new", "call_0", "MAIN CALL_0"},                        // never the relay's
+		{"", "d-2", "call_cut", "no archived tool result"},                // no caller, nothing
+	} {
+		if out := recall(c.caller, c.session, c.id); !strings.Contains(out, c.want) {
+			t.Errorf("%s in %s recalls %s = %q, want %q", c.caller, c.session, c.id, out, c.want)
+		}
+	}
+}
+
+// TestRecallByCallID_FitsTheResultCap covers TEN-686: under the calling
+// model's per-result cap (4,096 tokens, as a self-hosted vLLM server gets, and
+// an explicit 1,000), recall(limit=32000) comes back whole with its read-on
+// line, and back-to-back reads cover every byte once.
+func TestRecallByCallID_FitsTheResultCap(t *testing.T) {
+	w := archive.NewWriter(t.TempDir())
+	full := strings.Repeat("héllo 世界 🙂 line\n", 6000)
+	if err := w.Append(archive.Event{Timestamp: time.Now().UTC(), AgentID: "main", SessionID: "s1", Role: "tool",
+		ToolResult: &archive.ToolResult{CallID: "call_9", Content: full}}); err != nil {
+		t.Fatal(err)
+	}
+	rt := &recallTool{archive: w.Reader(), agentID: "main"}
+	for _, capTokens := range []int{4096, 1000} {
+		ctx := agent.WithResultCap(agent.WithConversation(agent.WithCaller(context.Background(), "main"), "s1"), capTokens)
+		room := agent.ResultRoom(ctx, true)
+		if room != capTokens*4 {
+			t.Fatalf("cap %d: room %d", capTokens, room)
+		}
+		var got strings.Builder
+		for offset := 0; ; {
+			out, isErr, err := rt.Dispatch(ctx, model.ToolCall{Name: "recall",
+				Arguments: json.RawMessage(fmt.Sprintf(`{"call_id":"call_9","offset":%d,"limit":32000}`, offset))})
+			if err != nil || isErr {
+				t.Fatalf("cap %d offset %d: %v %v %q", capTokens, offset, isErr, err, out)
+			}
+			if len(out) > room {
+				t.Fatalf("cap %d offset %d: %d bytes, over the %d the model sees whole", capTokens, offset, len(out), room)
+			}
+			lines := strings.SplitN(out, "\n", 3)
+			body := lines[2][:strings.LastIndex(lines[2], "\n[")]
+			var start, end int
+			if _, err := fmt.Sscanf(lines[1][strings.Index(lines[1], "bytes "):], "bytes %d to %d", &start, &end); err != nil || start != offset {
+				t.Fatalf("cap %d: header %q starts at %d, want %d (%v)", capTokens, lines[1], start, offset, err)
+			}
+			got.WriteString(body)
+			if strings.Contains(out, "[End of tool result call_9") {
+				break
+			}
+			if !strings.Contains(out, fmt.Sprintf("To read on: recall(call_id=\"call_9\", offset=%d).]\n</recalled-memory>", end)) {
+				t.Fatalf("cap %d: no read-on line at %d: %q", capTokens, end, out[len(out)-120:])
+			}
+			offset = end
+		}
+		if got.String() != full {
+			t.Fatalf("cap %d: reassembled %d bytes, want %d", capTokens, got.Len(), len(full))
+		}
+		// The plain read (no offset or limit) fits too.
+		out, _, _ := rt.Dispatch(ctx, model.ToolCall{Name: "recall", Arguments: json.RawMessage(`{"call_id":"call_9"}`)})
+		if len(out) > room {
+			t.Fatalf("cap %d: plain read %d bytes, over %d", capTokens, len(out), room)
+		}
 	}
 }

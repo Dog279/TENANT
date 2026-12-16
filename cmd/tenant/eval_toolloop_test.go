@@ -367,7 +367,7 @@ func TestEvalTaskOffersRecallAndTheCutNoteNamesIt(t *testing.T) {
 		!strings.Contains(note, "250 of 10000 bytes shown, through line 25 of this result.") {
 		t.Fatalf("cut note = %q (%v), want it to name recall through line 25", note, err)
 	}
-	out, isErr, err := tr.disp.Dispatch(agent.WithConversation(ctx, "s-eval"),
+	out, isErr, err := tr.disp.Dispatch(agent.WithConversation(agent.WithCaller(ctx, "eval-tl"), "s-eval"),
 		model.ToolCall{Name: "recall", Arguments: json.RawMessage(fmt.Sprintf(`{"call_id":%q,"offset":%d,"limit":20}`, id, offset))})
 	if err != nil || isErr || !strings.Contains(out, "]\nline 0026\nline 0027\n\n[") {
 		t.Fatalf("recall from the note's offset = %q, %v, %v; want lines 26 and 27", out, isErr, err)

@@ -39,7 +39,10 @@ Releases page.
   when the model may use `recall` it names the call and the byte offset to read on from.
   Evals offer `recall` as a live session does. `recall` takes `offset` and `limit`
   to page through a long result, and each read ends with the next offset or says it reached
-  the end. Change the cap with `max_tool_result_tokens` in a model profile or on a provider
+  the end, and is shortened to fit under the cap so that closing line is never cut. A
+  session reads back only its own results with `recall`; only the main agent also reaches
+  results from its own earlier sessions, so a chat relay or another agent sharing the tool
+  never reads the main agent's. Change the cap with `max_tool_result_tokens` in a model profile or on a provider
   in `config.json`; a negative value turns it off. The `echo` backend stays uncapped.
   A tool call from a model on a text tool format (Qwen, GLM, Gemma, Llama, Mistral, Claude
   Code) now gets an id of its own, `call_<tag>_<n>`, in the logs and the archive, where

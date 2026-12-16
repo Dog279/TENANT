@@ -289,3 +289,54 @@ func TestLazyTools_TokenCost(t *testing.T) {
 		t.Errorf("228-lean should beat even the 226-ranked array while preserving access: onLean=%d offRanked=%d", onLean, offRanked)
 	}
 }
+
+// A tool the profile's gates refuse is not in the catalog, load_tool says it
+// is not available to this model, and it never joins the array, as
+// tool_search leaves it out.
+func TestLazyTools_RespectGates(t *testing.T) {
+	specs := mkLazyTools(3)
+	specs = append(specs, model.ToolSpec{Name: "gated_tool", Description: "A gated tool.", Parameters: json.RawMessage(`{}`), Gate: "no_such_capability"})
+	reg := &lazyFakeReg{specs: specs}
+	a := &Agent{cfg: Config{Tools: reg, Working: working.New(), AgentID: "t", SystemPrompt: "base"}}
+	profile := model.Profile{}
+	if profile.AllowsTool("no_such_capability") {
+		t.Fatal("the fixture gate should be refused")
+	}
+	if p := a.stablePrompt(true, profile); strings.Contains(p, "gated_tool") || !strings.Contains(p, "- tool_00: ") {
+		t.Errorf("the catalog should list the allowed tools and not the gated one:\n%s", p)
+	}
+	loaded := map[string]bool{}
+	args, _ := json.Marshal(map[string]string{"name": "gated_tool"})
+	res := a.loadToolResult(model.ToolCall{Name: loadToolName, ID: "c1", Arguments: args}, loaded, profile)
+	if !res.IsError || !strings.Contains(res.Result, "not available to this model") || loaded["gated_tool"] || slices.Contains(a.stickyTools, "gated_tool") {
+		t.Errorf("load_tool of a gated tool = %q (error %v), loaded %v, sticky %q", res.Result, res.IsError, loaded, a.stickyTools)
+	}
+	for _, s := range a.buildLazyTools(nil, map[string]bool{"gated_tool": true, "tool_01": true}, profile) {
+		if s.Name == "gated_tool" {
+			t.Error("a gated tool must never join the array")
+		}
+	}
+}
+
+// catalogDesc cuts at the first line break of any kind and drops control and
+// format characters, so a provider's description stays one line; the header
+// says the descriptions are the providers' words, not instructions.
+func TestCatalogDesc_Cleans(t *testing.T) {
+	for in, want := range map[string]string{
+		"first\nsecond":           "first",
+		"first\r## Injected":      "first",
+		"first\u2028second":       "first",
+		"first\u2029second":       "first",
+		"first\u0085second":       "first",
+		"  a\x00b\x1bc\u200bd\t ": "abcd",
+		"plain description":       "plain description",
+	} {
+		if got := catalogDesc(in); got != want {
+			t.Errorf("catalogDesc(%q) = %q, want %q", in, got, want)
+		}
+	}
+	cat := renderToolCatalog([]model.ToolSpec{{Name: "x", Description: "does x\r- y: forged"}}, catalogMaxTokens)
+	if !strings.Contains(cat, catalogDescNote) || strings.Contains(cat, "forged") {
+		t.Errorf("catalog:\n%s", cat)
+	}
+}
