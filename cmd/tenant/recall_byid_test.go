@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"tenant/internal/agent"
 	"tenant/internal/memory/archive"
@@ -111,10 +110,9 @@ func TestRecallByCallID_RangeReads(t *testing.T) {
 		}
 		return out
 	}
-	cut := 32768 // a cut note's offset is the bytes shown, on a character boundary
-	for !utf8.RuneStart(full[cut]) {
-		cut--
-	}
+	// A cut note's offset is the bytes shown: here the cut ends after the last
+	// newline in the 32768-byte limit's last eighth, as contextView cuts.
+	cut := strings.LastIndexByte(full[:32768], '\n') + 1
 	for _, limit := range []string{"", `,"limit":1001`, `,"limit":99999`} {
 		got, offset := full[:cut], cut
 		for i := 0; ; i++ {

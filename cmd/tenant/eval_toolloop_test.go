@@ -4,13 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"tenant/internal/agent"
 	"tenant/internal/eval"
+	"tenant/internal/memory/archive"
+	"tenant/internal/memory/working"
 	"tenant/internal/model"
+	"tenant/internal/model/testllm"
 )
 
 // Every tool-loop task passes its own gate on what its fixtures say, reached
@@ -261,7 +266,7 @@ func TestEvalSkillReadOnlyForTasksWithSkills(t *testing.T) {
 		task *eval.Task
 		want bool
 	}{{withSkills, true}, {&eval.Task{}, false}, {nil, false}} {
-		tr, err := openEvalTask(ctx, "eval-x", c.task, &stubSurface{}, nil, "")
+		tr, err := openEvalTask(ctx, "eval-x", c.task, &stubSurface{}, nil, "", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -276,5 +281,92 @@ func TestEvalSkillReadOnlyForTasksWithSkills(t *testing.T) {
 			}
 		}
 		tr.close()
+	}
+}
+
+// bigSurface is an eval tool surface with one tool whose result is 1,000
+// numbered lines, longer than a 64-token cap.
+type bigSurface struct{ stubSurface }
+
+var bigSpec = model.ToolSpec{Name: "big_read", Description: "read a long file", Parameters: json.RawMessage(`{}`)}
+
+func (*bigSurface) Get(name string) (model.ToolSpec, bool) { return bigSpec, name == bigSpec.Name }
+func (*bigSurface) All() []model.ToolSpec                  { return []model.ToolSpec{bigSpec} }
+func (*bigSurface) Dispatch(context.Context, model.ToolCall) (string, bool, error) {
+	var b strings.Builder
+	for i := 1; i <= 1000; i++ {
+		fmt.Fprintf(&b, "line %04d\n", i)
+	}
+	return b.String(), false, nil
+}
+
+// An eval task is given the recall tools a live session has, over the run's
+// archive, so a cut result's note names recall and recall reads on from it,
+// as a person's session would (TEN-686). Without an archive it gets neither.
+func TestEvalTaskOffersRecallAndTheCutNoteNamesIt(t *testing.T) {
+	ctx := context.Background()
+	arc := archive.NewWriter(t.TempDir())
+	tr, err := openEvalTask(ctx, "eval-tl", &eval.Task{}, &bigSurface{}, nil, "", arc.Reader())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tr.close()
+	for _, name := range []string{"recall", "memory_recall", "big_read"} {
+		if _, ok := tr.tools.Get(name); !ok {
+			t.Fatalf("eval task does not offer %s", name)
+		}
+	}
+	if bare, err := openEvalTask(ctx, "eval-tl", &eval.Task{}, &bigSurface{}, nil, "", nil); err != nil {
+		t.Fatal(err)
+	} else if _, ok := bare.tools.Get("recall"); ok {
+		t.Fatal("recall offered without an archive")
+	} else {
+		bare.close()
+	}
+
+	reg := model.NewEmptyRegistry()
+	for _, p := range []model.Profile{
+		{ID: "pl", Role: model.RolePlanner, Backend: "fake", ProviderKind: "anthropic", Endpoint: "http://pl", ContextLength: 200000,
+			MaxToolResultTokens: 64, Capabilities: map[string]any{"recall": true}},
+		{ID: "em", Role: model.RoleEmbedder, Backend: "fake", ProviderKind: "vllm", Endpoint: "http://em", ContextLength: 8000},
+	} {
+		if err := reg.Add(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	router := model.NewRouter(reg, nil)
+	fake := testllm.New()
+	fake.GenerateFn = func(context.Context, model.GenerateRequest) (*model.GenerateResponse, error) {
+		if len(fake.Generated) == 1 {
+			return &model.GenerateResponse{ToolCalls: []model.ToolCall{{ID: "call_0", Name: "big_read", Arguments: json.RawMessage(`{}`)}}, FinishReason: "tool_calls"}, nil
+		}
+		return &model.GenerateResponse{Text: "done", FinishReason: "stop"}, nil
+	}
+	router.RegisterBackend("fake", func(context.Context, model.Profile, *slog.Logger) (any, error) { return fake, nil })
+	ws := working.New()
+	ag, err := agent.New(agent.Config{AgentID: "eval-tl", SessionID: "s-eval", Router: router, Working: ws, Archive: arc,
+		Episodic: tr.es, Semantic: tr.ss, Tools: tr.tools, Dispatcher: tr.disp})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ag.Turn(ctx, agent.TurnRequest{UserQuery: "read it"}); err != nil {
+		t.Fatal(err)
+	}
+	var note string
+	for _, m := range ws.Messages() {
+		if m.Role == "tool" {
+			note = m.Content[strings.LastIndex(m.Content, "\n…["):]
+		}
+	}
+	var id string
+	var offset int
+	if _, err := fmt.Sscanf(note[strings.Index(note, "recall("):], "recall(call_id=%q, offset=%d).]", &id, &offset); err != nil ||
+		!strings.Contains(note, "250 of 10000 bytes shown, through line 25 of this result.") {
+		t.Fatalf("cut note = %q (%v), want it to name recall through line 25", note, err)
+	}
+	out, isErr, err := tr.disp.Dispatch(agent.WithConversation(ctx, "s-eval"),
+		model.ToolCall{Name: "recall", Arguments: json.RawMessage(fmt.Sprintf(`{"call_id":%q,"offset":%d,"limit":20}`, id, offset))})
+	if err != nil || isErr || !strings.Contains(out, "]\nline 0026\nline 0027\n\n[") {
+		t.Fatalf("recall from the note's offset = %q, %v, %v; want lines 26 and 27", out, isErr, err)
 	}
 }

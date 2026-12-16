@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -185,5 +186,37 @@ func TestPerReplyCallID(t *testing.T) {
 		if got := perReplyCallID(id); got != want {
 			t.Errorf("perReplyCallID(%q) = %v, want %v", id, got, want)
 		}
+	}
+}
+
+// A cut ends right after a newline in the limit's last eighth, and the note
+// says through which line, for a tool that pages by line; with no newline
+// there it falls back to the character boundary and leaves the line out
+// (TEN-686).
+func TestContextView_CutsOnALineWhenOneEndsNearTheLimit(t *testing.T) {
+	var b strings.Builder
+	for i := 1; i <= 100; i++ {
+		fmt.Fprintf(&b, "line %04d\n", i) // 10 bytes a line
+	}
+	lines := b.String() // 1000 bytes; the 256-byte limit falls inside line 26
+	body, note := contextView(lines, 64, false, "call_ab12cd34_7")
+	if body != lines[:250] || !strings.HasSuffix(body, "line 0025\n") {
+		t.Fatalf("body ends %q, want it to end after line 25", body[len(body)-12:])
+	}
+	if want := "\n…[cut at the 64-token context cap: 250 of 1000 bytes shown, through line 25 of this result. To read on: recall(call_id=\"call_ab12cd34_7\", offset=250).]"; note != want {
+		t.Fatalf("note = %q\nwant   %q", note, want)
+	}
+	if _, note := contextView(lines, 64, false, ""); note != "\n…[truncated: tool result exceeded the 64-token context cap (250 of 1000 bytes shown, through line 25 of this result). Refine the query or request a specific section to see the rest.]" {
+		t.Fatalf("generic note = %q", note)
+	}
+	// The only newline is far from the limit: the character cut, no line.
+	early := "ab\n" + strings.Repeat("x", 400)
+	body, note = contextView(early, 64, false, "call_1")
+	if len(body) != 256 || strings.Contains(note, "through line") {
+		t.Fatalf("fallback cut %d bytes, note %q", len(body), note)
+	}
+	big := strings.Repeat("0123456\n", infoFlowMaxResultBytes/8+10)
+	if _, note := contextView(big, 0, true, ""); !strings.Contains(note, fmt.Sprintf("(%d of %d bytes shown, through line %d of this result)", infoFlowMaxResultBytes, len(big), infoFlowMaxResultBytes/8)) {
+		t.Fatalf("sensitive note = %q", note)
 	}
 }

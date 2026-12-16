@@ -29,9 +29,11 @@ Releases page.
   tools, the working set is the core tools. Evals honour `lazy_tools` too (TEN-687).
 - **A hosted model gets at most 8,192 tokens of one tool result.** Before, only a
   self-hosted vLLM server's model had a cap (4,096 tokens); every other model was given each
-  result whole, however large. A longer result is now cut on a character boundary, the full
-  result stays in the archive, and when the model may use `recall` the note after the cut
-  names the call and the byte offset to read on from. `recall` takes `offset` and `limit`
+  result whole, however large. A longer result is now cut at the end of a line near the cap
+  (else on a character boundary) and the full result stays in the archive. The note after
+  the cut says through which line it shows, so a tool that reads by line can carry on, and
+  when the model may use `recall` it names the call and the byte offset to read on from.
+  Evals offer `recall` as a live session does. `recall` takes `offset` and `limit`
   to page through a long result, and each read ends with the next offset or says it reached
   the end. Change the cap with `max_tool_result_tokens` in a model profile or on a provider
   in `config.json`; a negative value turns it off. The `echo` backend stays uncapped.

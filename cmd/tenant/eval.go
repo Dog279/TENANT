@@ -698,7 +698,7 @@ func wireLiveHarness(ctx context.Context, h *eval.Harness, c *commonFlags, pf *p
 	h.AgentFactory = func(fctx context.Context, taskID string) (eval.AgentRunner, func() error, error) {
 		agentID := "eval-" + taskID
 		t := tasksByID[taskID]
-		tr, err := openEvalTask(fctx, agentID, t, surface, emb, embedderID)
+		tr, err := openEvalTask(fctx, agentID, t, surface, emb, embedderID, arc.Reader())
 		if err != nil {
 			return nil, nil, fmt.Errorf("eval task %s: %w", taskID, err)
 		}
@@ -809,10 +809,12 @@ type evalTask struct {
 // retrieval can't leak one task's turns into another and the operator's real
 // stores are never written; memory-recall tasks are seeded before the turn. A
 // task with injected_wiki gets a per-task wiki overlay so its corpus is
-// isolated (TEN-220); one with injected skills gets skill_read (TEN-688). The
+// isolated (TEN-220); one with injected skills gets skill_read (TEN-688).
+// Over arc, the run's archive, it gets the recall tools a live session has,
+// so a cut result can be read on (TEN-686). The
 // run store lets the runner read what the turn cost without touching the
 // operator's runs.db (TEN-684).
-func openEvalTask(ctx context.Context, agentID string, t *eval.Task, surface evalToolSurface, emb model.Embedder, embedderID string) (*evalTask, error) {
+func openEvalTask(ctx context.Context, agentID string, t *eval.Task, surface evalToolSurface, emb model.Embedder, embedderID string, arc *archive.Reader) (*evalTask, error) {
 	tr := &evalTask{tools: surface, disp: surface}
 	var err error
 	if tr.es, err = episodic.Open(":memory:"); err != nil {
@@ -829,6 +831,10 @@ func openEvalTask(ctx context.Context, agentID string, t *eval.Task, surface eva
 		if err = seedTaskMemory(ctx, tr.es, tr.ss, emb, embedderID, agentID, t); err != nil {
 			return fail("seed memory", err)
 		}
+	}
+	if arc != nil { // recall and memory_recall over the task's own memory, as a live session has them (TEN-686)
+		ov := newEvalOverlay(tr.tools, &recallTool{episodic: tr.es, semantic: tr.ss, archive: arc, emb: emb, embedderID: embedderID, agentID: agentID})
+		tr.tools, tr.disp = ov, ov
 	}
 	if sk, ok := taskSkills(t).(tlSkills); ok { // skill_read, for a task that injects skills (TEN-688)
 		ov := newEvalOverlay(surface, sk)

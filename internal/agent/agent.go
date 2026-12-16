@@ -2139,9 +2139,10 @@ func (a *Agent) canReadOn(profile model.Profile) bool {
 // contextView splits a tool result into the body that re-enters the model's
 // context and the truncation note that follows it when anything was cut.
 // maxTokens > 0 caps every result at roughly that many tokens; <= 0 disables
-// the cap. The cut lands on a UTF-8 character boundary at or below the limit,
-// so the body is an exact prefix and its length is the byte offset a later
-// recall reads on from (TEN-686). With a recallID the note names that call;
+// the cap. The cut ends on a whole line when one ends near the limit, else on
+// a UTF-8 character boundary (cutPoint); the body is an exact prefix and its
+// length is the byte offset a later recall reads on from, and a cut on a line
+// says through which line (TEN-686). With a recallID the note names that call;
 // without one (no archive or no recall tool) it only says what was cut. The
 // caller keeps the full result in the archive. A sensitive result is also held
 // to infoFlowMaxResultBytes, the size the flow tracker records, so every byte
@@ -2157,24 +2158,41 @@ func contextView(content string, maxTokens int, sensitive bool, recallID string)
 	if limit == 0 || len(content) <= limit {
 		return content, ""
 	}
-	cut := limit
-	for cut > 0 && !utf8.RuneStart(content[cut]) {
-		cut--
-	}
+	cut := cutPoint(content, limit)
 	body = content[:cut]
+	shown := fmt.Sprintf("%d of %d bytes shown", cut, len(content))
+	if strings.HasSuffix(body, "\n") {
+		// A tool that pages by line (os_read_file) can carry on from here.
+		shown += fmt.Sprintf(", through line %d of this result", strings.Count(body, "\n"))
+	}
 	if recallID != "" {
-		readOn := fmt.Sprintf("%d of %d bytes shown. To read on: recall(call_id=%q, offset=%d).", cut, len(content), recallID, cut)
+		readOn := fmt.Sprintf("%s. To read on: recall(call_id=%q, offset=%d).", shown, recallID, cut)
 		if byTokens {
 			return body, fmt.Sprintf("\n…[cut at the %d-token context cap: %s]", maxTokens, readOn)
 		}
 		return body, fmt.Sprintf("\n…[sensitive tool result cut at %d bytes: %s]", infoFlowMaxResultBytes, readOn)
 	}
 	if byTokens {
-		return body, fmt.Sprintf("\n…[truncated: tool result exceeded the %d-token context cap (%d of %d bytes shown). Refine the query or request a specific section to see the rest.]",
-			maxTokens, cut, len(content))
+		return body, fmt.Sprintf("\n…[truncated: tool result exceeded the %d-token context cap (%s). Refine the query or request a specific section to see the rest.]",
+			maxTokens, shown)
 	}
-	return body, fmt.Sprintf("\n…[truncated: sensitive tool result exceeded %d bytes (%d of %d bytes shown). Request a specific section to see the rest.]",
-		infoFlowMaxResultBytes, cut, len(content))
+	return body, fmt.Sprintf("\n…[truncated: sensitive tool result exceeded %d bytes (%s). Request a specific section to see the rest.]",
+		infoFlowMaxResultBytes, shown)
+}
+
+// cutPoint is where a result longer than limit bytes is cut: right after the
+// last newline in the limit's last eighth, so the shown part ends on a whole
+// line, else at the last character boundary at or below the limit (TEN-686).
+func cutPoint(content string, limit int) int {
+	from := limit - limit/8
+	if nl := strings.LastIndexByte(content[from:limit], '\n'); nl >= 0 {
+		return from + nl + 1
+	}
+	cut := limit
+	for cut > 0 && !utf8.RuneStart(content[cut]) {
+		cut--
+	}
+	return cut
 }
 
 func hasSensitiveLabel(labels []model.InfoFlowLabel) bool {
