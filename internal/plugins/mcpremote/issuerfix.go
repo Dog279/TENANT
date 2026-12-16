@@ -29,21 +29,31 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/auth"
 )
 
-type issuerRewriteTransport struct{ base http.RoundTripper }
+// issuerRewriteTransport belongs to one connection (connect makes one per
+// connector). rewritten maps each issuer it rewrote to what it wrote instead:
+// a sign-in answer that names the original issuer (RFC 9207) is taken as the
+// rewritten one, which the SDK checks it against (asRewritten). The record is
+// the connection's own: kept process-wide, another server's metadata could
+// map an honest issuer to its own origin, so that an answer from the honest
+// provider passed the check of the other server's sign-in (the mix-up RFC
+// 9207 stops), or a later honest sign-in failed.
+type issuerRewriteTransport struct {
+	base      http.RoundTripper
+	rewritten sync.Map // string → string
+}
 
-// rewrittenIssuers maps each issuer the transport rewrote to what it wrote
-// instead. A sign-in answer that names the original issuer (RFC 9207) is
-// taken as the rewritten one, which the SDK checks it against (asRewritten).
-var rewrittenIssuers sync.Map // string → string
-
-// asRewritten passes a sign-in answer's issuer on as the metadata rewrite
-// left it, so the two agree. An issuer the transport never rewrote is passed
-// on as it came, and checked as it came.
-func asRewritten(f auth.AuthorizationCodeFetcher) auth.AuthorizationCodeFetcher {
+// asRewritten passes a sign-in answer's issuer on as client's metadata
+// rewrites left it, so the two agree. An issuer client never rewrote is
+// passed on as it came, and checked as it came.
+func asRewritten(f auth.AuthorizationCodeFetcher, client *http.Client) auth.AuthorizationCodeFetcher {
+	var t *issuerRewriteTransport
+	if client != nil {
+		t, _ = client.Transport.(*issuerRewriteTransport)
+	}
 	return func(ctx context.Context, args *auth.AuthorizationArgs) (*auth.AuthorizationResult, error) {
 		res, err := f(ctx, args)
-		if err == nil && res != nil {
-			if to, ok := rewrittenIssuers.Load(res.Iss); ok {
+		if err == nil && res != nil && t != nil {
+			if to, ok := t.rewritten.Load(res.Iss); ok {
 				res.Iss = to.(string)
 			}
 		}
@@ -52,10 +62,10 @@ func asRewritten(f auth.AuthorizationCodeFetcher) auth.AuthorizationCodeFetcher 
 }
 
 func newRewritingClient() *http.Client {
-	return &http.Client{Transport: issuerRewriteTransport{base: http.DefaultTransport}}
+	return &http.Client{Transport: &issuerRewriteTransport{base: http.DefaultTransport}}
 }
 
-func (t issuerRewriteTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+func (t *issuerRewriteTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	base := t.base
 	if base == nil {
 		base = http.DefaultTransport
@@ -76,7 +86,7 @@ func (t issuerRewriteTransport) RoundTrip(req *http.Request) (*http.Response, er
 			Issuer string `json:"issuer"`
 		}
 		if json.Unmarshal(body, &m) == nil {
-			rewrittenIssuers.Store(m.Issuer, want)
+			t.rewritten.Store(m.Issuer, want)
 		}
 		body = nb
 		resp.ContentLength = int64(len(body))

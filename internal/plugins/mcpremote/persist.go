@@ -547,7 +547,7 @@ func (h *persistentHandler) authorize(ctx context.Context, req *http.Request, re
 	}
 	inner, err := auth.NewAuthorizationCodeHandler(&auth.AuthorizationCodeHandlerConfig{
 		RedirectURL:              h.redirect,
-		AuthorizationCodeFetcher: asRewritten(h.fetcher),
+		AuthorizationCodeFetcher: asRewritten(h.fetcher, h.httpClient),
 		Client:                   h.httpClient,
 		// A matching RFC 9207 issuer is taken even from a server whose metadata
 		// does not say it sends one: the fetcher passes it on (TEN-690).

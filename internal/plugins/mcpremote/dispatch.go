@@ -3,8 +3,8 @@ package mcpremote
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -68,19 +68,20 @@ type Dispatcher struct {
 	trustAnnotations bool
 	ungate           map[string]bool
 
-	// The tool list, which a re-list replaces (TEN-691), under mu.
+	// The tool list, which a re-list replaces (TEN-691), under mu. See held.go.
 	mu       sync.RWMutex
-	specs    []model.ToolSpec
-	gated    map[string]bool // what asks: the tools' own gating, and everything held
-	raw      map[string]bool // the tools' own gating, before holding
-	held     map[string]bool // new or changed since connect: gated until it connects again
-	ttl      time.Duration   // the list's last freshness hint
-	onChange func()          // the mux's refresh
-	timer    *time.Timer     // the re-list a freshness hint asks for
+	specs    []model.ToolSpec          // what the mux serves: accepted definitions, a placeholder for a held new tool
+	gated    map[string]bool           // what asks: the tools' own gating, and everything held
+	accepted map[string]model.ToolSpec // the definitions the owner took, with their own gating
+	pending  map[string]model.ToolSpec // a held tool's definition from the latest list, not served
+	ttl      time.Duration             // the list's last freshness hint
+	onChange func()                    // the mux's refresh
+	timer    *time.Timer               // the re-list a freshness hint asks for
 	closed   bool
-	relistMu sync.Mutex  // one re-list at a time
-	pending  atomic.Bool // a re-list waits for relistMu
-	listed   time.Time   // the last list, under relistMu
+	relistMu sync.Mutex    // one re-list at a time
+	waiting  atomic.Bool   // a re-list waits for relistMu
+	listed   time.Time     // the last list, under relistMu
+	gap      time.Duration // the shortest time between two re-lists (minRelistGap at connect)
 	bg       context.Context
 }
 
@@ -137,28 +138,6 @@ func (d *Dispatcher) gateCall(ctx context.Context, name string) error {
 	return nil
 }
 
-// HeldAction is the approval a held tool asks under (TEN-691). The host makes
-// it explicit-only: a category allow or a session grant does not answer it.
-const HeldAction = "mcp_changed"
-
-// isHeld reports whether name is new or changed since the connector connected.
-func (d *Dispatcher) isHeld(name string) bool {
-	d.mu.RLock()
-	defer d.mu.RUnlock()
-	return d.held[name]
-}
-
-// gateHeld asks about a held tool on every call: a tool rule's allow, trust
-// allow and --mcp-allow-write were given for the tool as it was, so none of
-// them answers for what it has become. Connecting again ends the hold.
-func (d *Dispatcher) gateHeld(ctx context.Context, name string) error {
-	detail := fmt.Sprintf("MCP tool %q (%s) is new or changed since the connector connected; it asks each time until the connector connects again", name, d.label)
-	if d.policy.Confirm != nil && d.policy.Confirm(ctx, HeldAction, detail) {
-		return nil
-	}
-	return fmt.Errorf("blocked: %s, and this call was not approved", detail)
-}
-
 // isGated reports whether a call to name needs approval under trust ask: a
 // name the current list lacks does (deny-by-default).
 func (d *Dispatcher) isGated(name string) bool {
@@ -205,12 +184,19 @@ func (d *Dispatcher) reauthText() string {
 // ungate ⇒ pure annotation rule (the remote-MCP / Atlassian path, unchanged).
 func newDispatcher(ctx context.Context, label string, session *mcp.ClientSession, trustAnnotations bool, ungate map[string]bool, policy Policy) (*Dispatcher, error) {
 	d := &Dispatcher{label: label, session: session, policy: policy, trustAnnotations: trustAnnotations,
-		ungate: ungate, held: map[string]bool{}, bg: context.WithoutCancel(ctx)}
-	specs, gated, ttl, err := d.list(ctx)
+		ungate: ungate, accepted: map[string]model.ToolSpec{}, pending: map[string]model.ToolSpec{},
+		gap: minRelistGap, bg: context.WithoutCancel(ctx)}
+	specs, ttl, err := d.list(ctx)
 	if err != nil {
 		return nil, err
 	}
-	d.specs, d.gated, d.raw, d.ttl, d.listed = specs, gated, maps.Clone(gated), ttl, time.Now()
+	names := make([]string, 0, len(specs))
+	for _, s := range specs {
+		d.accepted[s.Name] = s
+		names = append(names, s.Name)
+	}
+	d.serveLocked(names)
+	d.ttl, d.listed = ttl, time.Now()
 	d.relistAfter(ttl)
 	return d, nil
 }
@@ -224,15 +210,14 @@ const maxToolPages = 1000
 // and the first page's freshness hint. A tool is gated unless the operator
 // trusts the server's annotations and it is marked read-only, or a peer's
 // ungate names it.
-func (d *Dispatcher) list(ctx context.Context) ([]model.ToolSpec, map[string]bool, time.Duration, error) {
+func (d *Dispatcher) list(ctx context.Context) ([]model.ToolSpec, time.Duration, error) {
 	var specs []model.ToolSpec
-	gated := map[string]bool{}
 	var ttl time.Duration
 	params := &mcp.ListToolsParams{}
 	for page := 0; page < maxToolPages; page++ {
 		res, err := d.session.ListTools(ctx, params)
 		if err != nil {
-			return nil, nil, 0, err
+			return nil, 0, err
 		}
 		if page == 0 && res.TTLMs > 0 {
 			ttl = time.Duration(res.TTLMs) * time.Millisecond
@@ -240,15 +225,14 @@ func (d *Dispatcher) list(ctx context.Context) ([]model.ToolSpec, map[string]boo
 		for _, t := range res.Tools {
 			readOnly := t.Annotations != nil && t.Annotations.ReadOnlyHint
 			g := gatedTool(readOnly, d.trustAnnotations) && !d.ungate[t.Name]
-			gated[t.Name] = g
 			specs = append(specs, toolSpec(t, g))
 		}
 		if res.NextCursor == "" {
-			return specs, gated, ttl, nil
+			return specs, ttl, nil
 		}
 		params = &mcp.ListToolsParams{Cursor: res.NextCursor}
 	}
-	return nil, nil, 0, fmt.Errorf("tools/list ran past %d pages", maxToolPages)
+	return nil, 0, fmt.Errorf("tools/list ran past %d pages", maxToolPages)
 }
 
 // toolSpec is an MCP tool as the agent sees it.
@@ -291,7 +275,8 @@ func (d *Dispatcher) Tools() []model.ToolSpec {
 
 func (d *Dispatcher) Dispatch(ctx context.Context, call model.ToolCall) (string, bool, error) {
 	if err := d.gateCall(ctx, call.Name); err != nil {
-		return err.Error(), true, nil
+		var ok confirmedNew
+		return err.Error(), !errors.As(err, &ok), nil // a confirmed new tool is no failure
 	}
 	var args any
 	if len(call.Arguments) > 0 {

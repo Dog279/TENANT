@@ -1,29 +1,25 @@
 package mcpremote
 
 import (
-	"bytes"
 	"context"
-	"maps"
-	"slices"
 	"strings"
 	"time"
-
-	"tenant/internal/model"
 )
 
 // A server's tool list can change while Tenant runs: it was updated, or it
 // enables tools at run time. The connector reads the list again when a local
 // server says so, or when the list's freshness hint runs out, and takes it
 // (TEN-691). A tool that is new, or whose description, arguments or gating
-// changed, is held: it asks on every call until the connector connects again
-// (a restart, /disable then /enable, or Reconnect on the dashboard), whatever
-// the trusted annotations, its trust, or a rule for it say: a trusted tool
-// that changes after the fact is how tool poisoning works. Connecting again is
-// the operator taking the list as it then is.
+// changed, is held (held.go): the model keeps the definition the owner
+// accepted, and each call asks the owner, whatever the trusted annotations,
+// its trust, or a rule for it say, until the owner approves the new one: a
+// trusted tool that changes after the fact is how tool poisoning works.
+// Connecting again (a restart, /disable then /enable, or Reconnect on the
+// dashboard) is the operator taking the list as it then is.
 
 // minRelist is the shortest wait a freshness hint can set, and minRelistGap
-// the shortest time between two re-lists however many notices a server sends
-// (vars for tests).
+// the shortest time between two re-lists however many notices a server sends;
+// a dispatcher takes it when it connects (vars for tests).
 var (
 	minRelist    = time.Minute
 	minRelistGap = 5 * time.Second
@@ -43,7 +39,7 @@ func (d *Dispatcher) OnToolsChanged(fn func()) {
 // noticeChanged is a server's notice that its tools changed. Notices that
 // come while one re-list waits share it: the one waiting lists after them all.
 func (d *Dispatcher) noticeChanged() {
-	if d.pending.CompareAndSwap(false, true) {
+	if d.waiting.CompareAndSwap(false, true) {
 		go d.relist()
 	}
 }
@@ -52,16 +48,16 @@ func (d *Dispatcher) noticeChanged() {
 func (d *Dispatcher) relist() {
 	d.relistMu.Lock()
 	defer d.relistMu.Unlock()
-	if wait := minRelistGap - time.Since(d.listed); wait > 0 {
-		time.Sleep(wait) // notices meanwhile wait on this one: pending is still set
+	if wait := d.gap - time.Since(d.listed); wait > 0 {
+		time.Sleep(wait) // notices meanwhile wait on this one: waiting is still set
 	}
-	d.pending.Store(false)
+	d.waiting.Store(false)
 	if d.isClosed() {
 		return
 	}
 	ctx, cancel := context.WithTimeout(d.bg, relistTimeout)
 	defer cancel()
-	specs, gated, ttl, err := d.list(ctx)
+	specs, ttl, err := d.list(ctx)
 	d.listed = time.Now()
 	if err != nil {
 		if d.isClosed() {
@@ -76,9 +72,8 @@ func (d *Dispatcher) relist() {
 		d.mu.Unlock()
 		return
 	}
-	raw := maps.Clone(gated)
-	added, changed, dropped := d.hold(specs, gated)
-	d.specs, d.gated, d.raw, d.ttl = specs, gated, raw, ttl
+	added, changed, dropped := d.take(specs)
+	d.ttl = ttl
 	onChange := d.onChange
 	d.mu.Unlock()
 	if len(added)+len(changed)+len(dropped) > 0 {
@@ -89,36 +84,6 @@ func (d *Dispatcher) relist() {
 		}
 	}
 	d.relistAfter(ttl)
-}
-
-// hold compares a new list with the current one (d.mu held), marks what is
-// new or changed as held, and gates everything held. gated holds the new
-// list's own gating and is changed in place; d.raw holds the old list's.
-func (d *Dispatcher) hold(specs []model.ToolSpec, gated map[string]bool) (added, changed, dropped []string) {
-	old := make(map[string]model.ToolSpec, len(d.specs))
-	for _, s := range d.specs {
-		old[s.Name] = s
-	}
-	for i, s := range specs {
-		o, ok := old[s.Name]
-		delete(old, s.Name)
-		switch {
-		case !ok:
-			added = append(added, s.Name)
-			d.held[s.Name] = true
-		case o.Description != s.Description || !bytes.Equal(o.Parameters, s.Parameters) || d.raw[s.Name] != gated[s.Name]:
-			changed = append(changed, s.Name)
-			d.held[s.Name] = true
-		}
-		if d.held[s.Name] {
-			gated[s.Name], specs[i].Gated = true, true
-		}
-	}
-	for name := range old {
-		dropped = append(dropped, name)
-	}
-	slices.Sort(dropped)
-	return added, changed, dropped
 }
 
 // relistAfter schedules a re-list when a freshness hint runs out, at most once
