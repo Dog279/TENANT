@@ -176,6 +176,28 @@ Tenant's system prompt. Build `0.4.3-dev`, a local merge, commit `87a4aa7`, 2026
   manages still apply to the CLI, instructions it adds to every call included: about
   1,200 tokens a call on the account used here. Tool definitions were 2,450 tokens.
 
+**Through `claude -p` with the TEN-693 fix as well: 12, 13 and 13 of 13.** The provider
+now reads a call written in Claude's own form, and shows the model its earlier calls in
+the format it is asked for. Build `0.4.3-dev`, a local merge, commit `42fbc75`, 2026-12-16.
+
+| Run | Passed | Model calls | Tool calls | Prompt tokens | Completion tokens | Seconds |
+|---|---|---|---|---|---|---|
+| Run 1 | 12 of 13 | 57 | 68 | 495,473 | 10,152 | 142.5 |
+| Run 2 | 13 of 13 | 59 | 79 | 511,349 | 9,445 | 133.9 |
+| Run 3 | 13 of 13 | 61 | 80 | 524,880 | 10,032 | 141.6 |
+
+- **tl-06 and tl-13 passed all three runs,** in 10 and 9 model calls each time. The chains
+  now run to their end, which is where the extra prompt tokens come from.
+- **Every task but one had the same outcome in all three runs.**
+- **The one failure is an invented answer, TEN-694.** In run 1, tl-08 (ten receipts to add
+  up) got one model call and no tool call: the model gave a total of 742.30 EUR with a
+  table of ten figures and a store name, none of which is in the receipts. It passed in
+  the other two runs and in both runs before. That is 1 of 5 runs of the task and 1 of
+  65 task runs on the fixed builds.
+
+These three runs are the Opus baseline that TEN-686, TEN-687 and TEN-688 are compared
+against on this provider.
+
 **Through the API: not run.** It needs the owner's Anthropic key, entered in the owner's
 own terminal. It would measure Anthropic's own tool calls, where the runs above measure the
 text format.
