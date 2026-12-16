@@ -205,6 +205,12 @@ func (d *fleetToolDeps) holder() *fleet.Manager {
 // refused then anyway.
 func fleetToolSync(local *toolMux, host agent.ToolDispatcher) func() {
 	p := &fleetToolPlugin{host: host}
+	// The fleet speaks in the prompt (its Fleet section), so its tools stay in
+	// the working set when tools load on demand, while they are registered
+	// (TEN-687).
+	for _, s := range p.Tools() {
+		local.Pin(s.Name)
+	}
 	return func() {
 		list, _, err := fleetChildren()
 		if err != nil {
