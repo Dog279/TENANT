@@ -8,8 +8,10 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"tenant/internal/logs/event"
@@ -22,11 +24,16 @@ import (
 // is how it was started (fakeStart).
 func TestMain(m *testing.M) {
 	if os.Getenv("CLAUDECODE_FAKE") == "echo" {
-		_, _ = io.Copy(io.Discard, os.Stdin)
-		st := fakeStart{Args: os.Args[1:]}
+		prompt, _ := io.ReadAll(os.Stdin)
+		st := fakeStart{Args: os.Args[1:], Prompt: string(prompt)}
 		st.Dir, _ = os.Getwd()
 		entries, _ := os.ReadDir(st.Dir)
 		st.Entries = len(entries)
+		st.Files = map[string]string{}
+		for _, e := range entries {
+			b, _ := os.ReadFile(e.Name())
+			st.Files[e.Name()] = string(b)
+		}
 		if i := slices.Index(st.Args, "--system-prompt-file"); i >= 0 && i+1 < len(st.Args) {
 			b, _ := os.ReadFile(st.Args[i+1])
 			st.System = string(b)
@@ -87,10 +94,12 @@ func fieldOf(e *event.Event, key string) string {
 
 // fakeStart is what the fake CLI reports of its own start.
 type fakeStart struct {
-	Args    []string // its arguments
-	Dir     string   // the folder it ran in
-	Entries int      // how many entries that folder had
-	System  string   // what the --system-prompt-file held
+	Args    []string          // its arguments
+	Dir     string            // the folder it ran in
+	Entries int               // how many entries that folder had
+	System  string            // what the --system-prompt-file held
+	Prompt  string            // what it read on stdin
+	Files   map[string]string // what that folder held, by name
 }
 
 // startOf runs one call against the fake CLI and returns how it was started.
@@ -154,20 +163,50 @@ func TestGenerateStartsTheCLIBare(t *testing.T) {
 	}
 }
 
-// A request with images is the one that gets a CLI tool: Read, and only the
-// folders its images are saved in (TEN-493).
+// A request with images is the one that gets a CLI tool: Read, with no folder
+// but its working one, which holds this call's copies of the images and
+// nothing else of the attachments folder (TEN-493).
 func TestGenerateGivesReadForImagesOnly(t *testing.T) {
 	t.Setenv(extraArgsEnv, "")
 	att := filepath.Join(t.TempDir(), "attachments")
-	st := startOf(t, model.GenerateRequest{Messages: []model.Message{{
-		Role: "user", Content: "what is this?",
-		Images: []model.Image{{Path: filepath.Join(att, "a.png")}, {Path: filepath.Join(att, "b.png")}},
-	}}})
-	if !follows(st.Args, "--tools", "Read") || !follows(st.Args, "--add-dir", att) {
-		t.Errorf("want Read and the images' folder: %q", st.Args)
+	if err := os.Mkdir(att, 0o700); err != nil {
+		t.Fatal(err)
 	}
-	if n := len(slices.DeleteFunc(slices.Clone(st.Args), func(a string) bool { return a != "--add-dir" })); n != 1 {
-		t.Errorf("%d --add-dir flags, want the one folder once: %q", n, st.Args)
+	for name, data := range map[string]string{"a.png": "png-a", "b.jpg": "jpg-b", "other.png": "someone else's"} {
+		if err := os.WriteFile(filepath.Join(att, name), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A relative path resolves from Tenant's working folder, not the CLI's.
+	t.Chdir(att)
+	st := startOf(t, model.GenerateRequest{Messages: []model.Message{
+		{Role: "user", Content: "what is this?", Images: []model.Image{{Path: filepath.Join(att, "a.png")}}},
+		{Role: "user", Content: "and this?", Images: []model.Image{{Path: "b.jpg"}, {Path: filepath.Join(att, "gone.png")}}},
+	}})
+	if !follows(st.Args, "--tools", "Read") || slices.Contains(st.Args, "--add-dir") {
+		t.Errorf("want Read and no --add-dir: %q", st.Args)
+	}
+	if want := map[string]string{"image-1.png": "png-a", "image-2.jpg": "jpg-b"}; !reflect.DeepEqual(st.Files, want) {
+		t.Errorf("the working folder held %q, want %q", st.Files, want)
+	}
+	for _, name := range []string{"saved at image-1.png", "saved at image-2.jpg", model.ReasonFileGone} {
+		if !strings.Contains(st.Prompt, name) {
+			t.Errorf("the prompt does not say %q:\n%s", name, st.Prompt)
+		}
+	}
+	if strings.Contains(strings.ReplaceAll(st.Prompt, filepath.Join(att, "gone.png"), ""), att) {
+		t.Errorf("the prompt names the attachments folder:\n%s", st.Prompt)
+	}
+}
+
+// With every image gone the call gets no tool at all.
+func TestGenerateNoReadWhenNoImageCopies(t *testing.T) {
+	t.Setenv(extraArgsEnv, "")
+	st := startOf(t, model.GenerateRequest{Messages: []model.Message{
+		{Role: "user", Content: "hi", Images: []model.Image{{Path: filepath.Join(t.TempDir(), "gone.png")}}},
+	}})
+	if !follows(st.Args, "--tools", "") || st.Entries != 0 {
+		t.Errorf("args %q, %d entries", st.Args, st.Entries)
 	}
 }
 
@@ -177,5 +216,32 @@ func TestGenerateAppendsTheOperatorsFlags(t *testing.T) {
 	st := startOf(t, model.GenerateRequest{Messages: []model.Message{{Role: "user", Content: "hi"}}})
 	if n := len(st.Args); n < 2 || st.Args[n-2] != "--fallback-model" || st.Args[n-1] != "sonnet" {
 		t.Errorf("args = %q", st.Args)
+	}
+}
+
+// Extra arguments are said once, by their flags and never their values.
+func TestExtraArgsLogsFlagsOnly(t *testing.T) {
+	t.Setenv(extraArgsEnv, "--tools default --settings=/home/x/secret.json --model s3cr3t-model")
+	extraArgsLogged = sync.Once{}
+	t.Cleanup(func() { extraArgsLogged = sync.Once{} })
+	var buf strings.Builder
+	log := slog.New(slog.NewTextHandler(&buf, nil))
+	if got := extraArgs(log); len(got) != 5 {
+		t.Fatalf("extraArgs = %q", got)
+	}
+	extraArgs(log)
+	out := buf.String()
+	if strings.Count(out, "level=INFO") != 1 || strings.Count(out, "\n") != 1 {
+		t.Fatalf("want one info line, got:\n%s", out)
+	}
+	for _, flag := range []string{"--tools", "--settings", "--model"} {
+		if !strings.Contains(out, flag) {
+			t.Errorf("%s not named: %s", flag, out)
+		}
+	}
+	for _, value := range []string{"default", "secret", "s3cr3t"} {
+		if strings.Contains(out, value) {
+			t.Errorf("value %q logged: %s", value, out)
+		}
 	}
 }

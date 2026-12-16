@@ -32,8 +32,9 @@
 // reach the model called those instead of Tenant's, outside the approval
 // broker, the sandbox and the logs, and every call carried the operator's
 // whole Claude Code setup. The one exception is a request with images: the
-// transcript can only name the saved files, so that call gets the Read tool,
-// confined to the folders the images are in.
+// transcript can only name the files, so that call's images are copied into
+// its working folder and the call gets the Read tool, which reaches no other
+// folder.
 package claudecode
 
 import (
@@ -123,10 +124,6 @@ func (b *Backend) Generate(ctx context.Context, req model.GenerateRequest) (*mod
 	}
 
 	adapter := toolfmt.AdapterFor(b.profile.ToolFormat)
-	system, prompt, err := buildPrompt(req, adapter)
-	if err != nil {
-		return nil, fmt.Errorf("%w: build prompt: %v", model.ErrInternal, err)
-	}
 	// A folder of this call's own: the CLI runs in it and reads the system
 	// prompt from it, and nothing of it outlives the call.
 	scratch, err := os.MkdirTemp("", "tenant-claude-")
@@ -134,9 +131,9 @@ func (b *Backend) Generate(ctx context.Context, req model.GenerateRequest) (*mod
 		return nil, fmt.Errorf("%w: claude -p: %v", model.ErrInternal, err)
 	}
 	defer dropScratch(scratch)
-	args, workdir, err := cliArgs(b.profile, scratch, system, imageDirs(req.Messages))
+	args, workdir, prompt, err := b.callSetup(req, adapter, scratch)
 	if err != nil {
-		return nil, fmt.Errorf("%w: claude -p: %v", model.ErrInternal, err)
+		return nil, err
 	}
 
 	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
@@ -197,29 +194,43 @@ func dropScratch(dir string) {
 	}
 }
 
-// cliArgs is one call's command line and the folder it runs in, both made
-// under scratch. The CLI starts with nothing of its own (TEN-692): no built-in
-// tools, none of the operator's MCP servers, settings, hooks or skills, no
-// saved session, an empty folder, and Tenant's system prompt in place of
-// Claude Code's. imageDirs are the folders of the request's images: with any,
-// the CLI gets its Read tool and those folders, and no others.
-func cliArgs(p model.Profile, scratch, system string, imageDirs []string) (args []string, workdir string, err error) {
+// callSetup makes one call's working folder under scratch, copies the
+// request's images into it, and returns the command line, that folder and
+// the transcript for the CLI's stdin.
+func (b *Backend) callSetup(req model.GenerateRequest, adapter toolfmt.Adapter, scratch string) (args []string, workdir, prompt string, err error) {
 	workdir = filepath.Join(scratch, "work")
 	if err := os.Mkdir(workdir, 0o700); err != nil {
-		return nil, "", err
+		return nil, "", "", fmt.Errorf("%w: claude -p: %v", model.ErrInternal, err)
 	}
+	req.Messages = copyImages(req.Messages, workdir)
+	system, prompt, err := buildPrompt(req, adapter)
+	if err != nil {
+		return nil, "", "", fmt.Errorf("%w: build prompt: %v", model.ErrInternal, err)
+	}
+	args, err = cliArgs(b.profile, scratch, system, model.HasImages(req.Messages), extraArgs(b.log))
+	if err != nil {
+		return nil, "", "", fmt.Errorf("%w: claude -p: %v", model.ErrInternal, err)
+	}
+	return args, workdir, prompt, nil
+}
+
+// cliArgs is one call's command line. The CLI starts with nothing of its own
+// (TEN-692): no built-in tools, none of the operator's MCP servers, settings,
+// hooks or skills, no saved session, and Tenant's system prompt, written under
+// scratch, in place of Claude Code's. With images, the CLI gets its Read tool
+// and no folder beyond its working one, which holds this call's copies of
+// them (copyImages). extra (TENANT_CLAUDECODE_ARGS) comes last, so it can
+// undo any of this.
+func cliArgs(p model.Profile, scratch, system string, images bool, extra []string) ([]string, error) {
 	// stream-json (needs --verbose in -p mode) reports the CLI's own tool calls
 	// as they happen; its last line is the same result envelope json mode prints.
-	args = []string{"-p", "--output-format", "stream-json", "--verbose",
+	args := []string{"-p", "--output-format", "stream-json", "--verbose",
 		"--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands", "--no-session-persistence"}
 	tools := "" // none
-	if len(imageDirs) > 0 {
+	if images {
 		tools = "Read"
 	}
 	args = append(args, "--tools", tools)
-	for _, d := range imageDirs {
-		args = append(args, "--add-dir", d)
-	}
 	if p.Model != "" {
 		args = append(args, "--model", p.Model)
 	}
@@ -230,27 +241,74 @@ func cliArgs(p model.Profile, scratch, system string, imageDirs []string) (args 
 	}
 	if system != "" {
 		// A file, not an argument: the tool schemas of a full mux pass
-		// Windows' ~32K command-line cap. Outside workdir, so Read never
-		// reaches it.
+		// Windows' ~32K command-line cap. Outside the working folder, so
+		// Read never reaches it.
 		f := filepath.Join(scratch, "system.txt")
 		if err := os.WriteFile(f, []byte(system), 0o600); err != nil {
-			return nil, "", err
+			return nil, err
 		}
 		args = append(args, "--system-prompt-file", f)
 	}
-	return append(args, strings.Fields(os.Getenv(extraArgsEnv))...), workdir, nil
+	return append(args, extra...), nil
 }
 
-// imageDirs lists the folders msgs' images are saved in, each once, sorted.
-func imageDirs(msgs []model.Message) []string {
-	var dirs []string
-	for _, m := range msgs {
-		for _, img := range m.Images {
-			dirs = append(dirs, filepath.Dir(img.Path))
+// extraArgsLogged says the operator's extra arguments once per process.
+var extraArgsLogged sync.Once
+
+// extraArgs is TENANT_CLAUDECODE_ARGS split on spaces. They come last on the
+// command line and can undo the limits cliArgs sets (--tools default), so
+// their use is said once, naming the flags and never a value.
+func extraArgs(log *slog.Logger) []string {
+	extra := strings.Fields(os.Getenv(extraArgsEnv))
+	var flags []string
+	for _, a := range extra {
+		if strings.HasPrefix(a, "-") {
+			flags = append(flags, strings.SplitN(a, "=", 2)[0])
 		}
 	}
-	sort.Strings(dirs)
-	return slices.Compact(dirs)
+	if len(extra) > 0 {
+		extraArgsLogged.Do(func() {
+			log.Info("claudecode: extra CLI arguments in use", "env", extraArgsEnv, "flags", strings.Join(flags, " "))
+		})
+	}
+	return extra
+}
+
+// copyImages copies each image in msgs into dir, the CLI's working folder, as
+// image-N with the image's extension, and returns msgs naming those copies by
+// that name: the CLI's Read tool then reaches this call's images and nothing
+// else in the attachments folder. The copy is made here, so a relative path
+// resolves from Tenant's working folder. An image that cannot be read becomes
+// a note that the file is gone, as in the other backends, and the call goes on.
+//
+// ponytail: every image in the transcript is copied on every call; hardlink
+// or cache the copies if this shows up in a profile.
+func copyImages(msgs []model.Message, dir string) []model.Message {
+	if !model.HasImages(msgs) {
+		return msgs
+	}
+	out := slices.Clone(msgs)
+	n := 0
+	for i, m := range out {
+		var kept, gone []model.Image
+		for _, img := range m.Images {
+			n++
+			name := fmt.Sprintf("image-%d%s", n, filepath.Ext(img.Path))
+			data, err := os.ReadFile(img.Path)
+			if err == nil {
+				err = os.WriteFile(filepath.Join(dir, name), data, 0o600)
+			}
+			if err != nil {
+				gone = append(gone, img)
+				continue
+			}
+			img.Path = name
+			kept = append(kept, img)
+		}
+		out[i].Images = kept
+		out[i].Content = model.WithNotes(m.Content, gone, model.ReasonFileGone)
+	}
+	return out
 }
 
 // GenerateStream satisfies the interface with a buffered single-shot: the
@@ -293,8 +351,8 @@ func (b *Backend) TokenCount(_ context.Context, text string) (int, error) {
 // role-tagged transcript because `claude -p` accepts exactly one user prompt.
 func buildPrompt(req model.GenerateRequest, adapter toolfmt.Adapter) (system, prompt string, err error) {
 	// The CLI takes a text transcript, so images become notes naming the
-	// saved file; the CLI's Read tool, given for such a call only, opens it
-	// (TEN-493, cliArgs).
+	// call's copy of the file; the CLI's Read tool, given for such a call
+	// only, opens it (TEN-493, copyImages, cliArgs).
 	req.Messages = model.StripImages(req.Messages, model.ReasonNoPreview)
 	var sys strings.Builder
 	for _, m := range req.Messages {
@@ -406,12 +464,12 @@ func buildResponse(res *cliResult, adapter toolfmt.Adapter, tools []model.ToolSp
 
 	raw := res.Result
 	calls, err := adapter.ParseToolCalls(raw)
-	if err != nil {
+	switch {
+	case err != nil:
 		// A malformed tool block degrades to plain text rather than failing
 		// the turn — same posture as the vllm safety net.
 		calls = nil
-	}
-	if len(calls) == 0 {
+	case len(calls) == 0 && len(tools) > 0:
 		// Claude's own form, when it slips out of the format asked for.
 		calls, raw = parseInvokeCalls(raw, tools)
 	}
@@ -432,66 +490,162 @@ func buildResponse(res *cliResult, adapter toolfmt.Adapter, tools []model.ToolSp
 //	<parameter name="path">/tmp/trail/birch.txt</parameter>
 //	</invoke>
 //
-// The tags may carry a namespace prefix, and a <function_calls> pair may wrap
-// the calls.
+// The tags may carry a namespace prefix, a name may be in single quotes, and a
+// <function_calls> pair may wrap the calls. A value may itself hold these
+// tags: it runs to the </parameter> that the next <parameter or the
+// </invoke> follows (scanInvoke).
 var (
-	invokeRE      = regexp.MustCompile(`(?s)<(?:\w+:)?invoke name="([^"]+)">(.*?)</(?:\w+:)?invoke>`)
-	invokeParamRE = regexp.MustCompile(`(?s)<(?:\w+:)?parameter name="([^"]+)">(.*?)</(?:\w+:)?parameter>`)
+	invokeOpenRE  = regexp.MustCompile(`<(?:\w+:)?invoke name=(?:"([^"]*)"|'([^']*)')>`)
+	invokeCloseRE = regexp.MustCompile(`^\s*</(?:\w+:)?invoke>`)
+	paramOpenRE   = regexp.MustCompile(`^\s*<(?:\w+:)?parameter name=(?:"([^"]*)"|'([^']*)')>`)
+	paramCloseRE  = regexp.MustCompile(`</(?:\w+:)?parameter>`)
+	paramNextRE   = regexp.MustCompile(`^\s*(?:<(?:\w+:)?parameter name=|</(?:\w+:)?invoke>)`)
 	invokeWrapRE  = regexp.MustCompile(`</?(?:\w+:)?function_calls>`)
 )
 
 // parseInvokeCalls reads the calls text makes in Claude's own form and returns
 // them with the text that is left. Only a call to one of tools counts: any
-// other block is prose about calls and stays where it is. A parameter the
-// tool's schema declares a string is taken as written; any other is JSON when
-// it parses as JSON (a number, true, a list), else a string.
+// other block is prose about calls and stays where it is. A parameter whose
+// schema allows a string is taken as written; any other is JSON when it
+// parses as JSON (a number, true, a list), else a string.
 func parseInvokeCalls(text string, tools []model.ToolSpec) (calls []model.ToolCall, rest string) {
 	strs := map[string]map[string]bool{}
 	for _, t := range tools {
 		strs[t.Name] = stringParams(t.Parameters)
 	}
-	rest = invokeRE.ReplaceAllStringFunc(text, func(block string) string {
-		m := invokeRE.FindStringSubmatch(block)
-		isString, offered := strs[m[1]]
-		if !offered {
-			return block
+	var out strings.Builder
+	for {
+		loc := invokeOpenRE.FindStringIndex(text)
+		if loc == nil {
+			break
 		}
-		args := map[string]json.RawMessage{}
-		for _, pm := range invokeParamRE.FindAllStringSubmatch(m[2], -1) {
-			if v := strings.TrimSpace(pm[2]); !isString[pm[1]] && json.Valid([]byte(v)) {
-				args[pm[1]] = json.RawMessage(v)
-				continue
-			}
-			quoted, _ := json.Marshal(pm[2])
-			args[pm[1]] = quoted
+		name, params, n := scanInvoke(text[loc[0]:])
+		isString, offered := strs[name]
+		switch {
+		case n == 0: // not a whole call: the tag is text
+			n = loc[1] - loc[0]
+			out.WriteString(text[:loc[1]])
+		case !offered:
+			out.WriteString(text[:loc[0]+n])
+		default:
+			out.WriteString(text[:loc[0]])
+			calls = append(calls, invokeCall(len(calls), name, params, isString))
 		}
-		argsJSON, _ := json.Marshal(args)
-		calls = append(calls, model.ToolCall{ID: fmt.Sprintf("call_%d", len(calls)), Name: m[1], Arguments: argsJSON})
-		return ""
-	})
+		text = text[loc[0]+n:]
+	}
+	out.WriteString(text)
+	rest = out.String()
 	if len(calls) > 0 {
 		rest = invokeWrapRE.ReplaceAllString(rest, "")
 	}
 	return calls, rest
 }
 
-// stringParams reports, per parameter of a tool's JSON schema, whether it is
-// declared a string ("string", or a list of types with "string" in it).
+// invokeParam is one <parameter> of a call in Claude's own form.
+type invokeParam struct{ name, value string }
+
+// scanInvoke reads the call s opens with: its name, its parameters, and how
+// long it is, 0 when s does not hold a whole call.
+func scanInvoke(s string) (name string, params []invokeParam, n int) {
+	m := invokeOpenRE.FindStringSubmatchIndex(s)
+	if m == nil || m[0] != 0 {
+		return "", nil, 0
+	}
+	name, i := tagName(s, m), m[1]
+	for {
+		if c := invokeCloseRE.FindStringIndex(s[i:]); c != nil {
+			return name, params, i + c[1]
+		}
+		p := paramOpenRE.FindStringSubmatchIndex(s[i:])
+		if p == nil {
+			return "", nil, 0
+		}
+		pname := tagName(s[i:], p)
+		i += p[1]
+		end, next := paramEnd(s[i:])
+		if end < 0 {
+			return "", nil, 0
+		}
+		params = append(params, invokeParam{pname, s[i : i+end]})
+		i += next
+	}
+}
+
+// paramEnd finds where a parameter's value in s ends: at the first
+// </parameter> that another <parameter or the </invoke> follows. It returns
+// the value's length and where the closing tag ends, or -1, -1.
+func paramEnd(s string) (end, next int) {
+	for off := 0; ; {
+		c := paramCloseRE.FindStringIndex(s[off:])
+		if c == nil {
+			return -1, -1
+		}
+		if paramNextRE.MatchString(s[off+c[1]:]) {
+			return off + c[0], off + c[1]
+		}
+		off += c[1]
+	}
+}
+
+// tagName is the name attribute a tag match m in s carries, in double or
+// single quotes.
+func tagName(s string, m []int) string {
+	if m[2] >= 0 {
+		return s[m[2]:m[3]]
+	}
+	return s[m[4]:m[5]]
+}
+
+// invokeCall is call number i to name with params: a parameter isString
+// marks is a string as written, any other is JSON when it parses as JSON.
+func invokeCall(i int, name string, params []invokeParam, isString map[string]bool) model.ToolCall {
+	args := map[string]json.RawMessage{}
+	for _, p := range params {
+		if v := strings.TrimSpace(p.value); !isString[p.name] && json.Valid([]byte(v)) {
+			args[p.name] = json.RawMessage(v)
+			continue
+		}
+		quoted, _ := json.Marshal(p.value)
+		args[p.name] = quoted
+	}
+	argsJSON, _ := json.Marshal(args)
+	return model.ToolCall{ID: fmt.Sprintf("call_%d", i), Name: name, Arguments: argsJSON}
+}
+
+// paramSchema is as much of a parameter's JSON schema as says whether it
+// allows a string.
+type paramSchema struct {
+	Type  any           `json:"type"`
+	AnyOf []paramSchema `json:"anyOf"`
+	OneOf []paramSchema `json:"oneOf"`
+}
+
+// allowsString reports whether s allows a string: "string", a list of types
+// with "string" in it, or an anyOf / oneOf branch that allows one.
+func (s paramSchema) allowsString() bool {
+	switch t := s.Type.(type) {
+	case string:
+		if t == "string" {
+			return true
+		}
+	case []any:
+		if slices.Contains(t, any("string")) {
+			return true
+		}
+	}
+	return slices.ContainsFunc(s.AnyOf, paramSchema.allowsString) || slices.ContainsFunc(s.OneOf, paramSchema.allowsString)
+}
+
+// stringParams reports, per parameter of a tool's JSON schema, whether its
+// schema allows a string.
 func stringParams(schema json.RawMessage) map[string]bool {
 	var s struct {
-		Properties map[string]struct {
-			Type any `json:"type"`
-		} `json:"properties"`
+		Properties map[string]paramSchema `json:"properties"`
 	}
 	_ = json.Unmarshal(schema, &s) // no schema, or an odd one: no parameter is a string
 	out := make(map[string]bool, len(s.Properties))
 	for name, p := range s.Properties {
-		switch t := p.Type.(type) {
-		case string:
-			out[name] = t == "string"
-		case []any:
-			out[name] = slices.Contains(t, any("string"))
-		}
+		out[name] = p.allowsString()
 	}
 	return out
 }
@@ -501,7 +655,7 @@ func stringParams(schema json.RawMessage) map[string]bool {
 // format with no text form of its own keeps name(args).
 func pastCall(adapter toolfmt.Adapter, tc model.ToolCall) string {
 	args := tc.Arguments
-	if len(args) == 0 {
+	if !json.Valid(args) { // none, or not JSON: no broken example in the transcript
 		args = json.RawMessage(`{}`)
 	}
 	if adapter.Name() != "qwen" {

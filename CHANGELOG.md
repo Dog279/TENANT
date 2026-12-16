@@ -18,8 +18,9 @@ Releases page.
   least 55,000 tokens of that setup. The CLI now gets no tools, no connectors, no
   settings, no skills and no saved session, a new empty folder for each call, and
   Tenant's system prompt in place of Claude Code's. A message with images still gets the
-  CLI's `Read` tool, for the folders those images are saved in and no others. To give the
-  CLI tools of its own on purpose: `TENANT_CLAUDECODE_ARGS="--tools Read,Grep"`. Settings
+  CLI's `Read` tool, which sees only that call's own copies of the images. To give the
+  CLI tools of its own on purpose: `TENANT_CLAUDECODE_ARGS="--tools Read,Grep"`; Tenant
+  logs once that extra arguments are in use. Settings
   your Claude organization's administrator manages still apply. (TEN-692)
 - **A skill's script can write under a sandbox.** Where commands run in a sandbox (macOS's
   sandbox, the container sandbox, or a Windows job-object profile), a skill's script now
