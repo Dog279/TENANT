@@ -64,6 +64,9 @@ func (d *Dispatcher) relist() {
 	specs, gated, ttl, err := d.list(ctx)
 	d.listed = time.Now()
 	if err != nil {
+		if d.isClosed() {
+			return // the connection was closed meanwhile: not a failure, and nothing to re-read
+		}
 		RelistFailed.Log(ctx, "server", d.label, "err", err)
 		d.relistAfter(d.lastTTL()) // keep to the last hint, so one failure does not end re-reading
 		return

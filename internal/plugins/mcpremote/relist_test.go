@@ -14,6 +14,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"tenant/internal/logs/event/eventtest"
 	"tenant/internal/model"
 )
 
@@ -192,5 +193,55 @@ func TestRelistNoticesAreSpaced(t *testing.T) {
 	// One list at connect, then one per 100 ms at most over about half a second.
 	if n, most := lists.Load(), int32(2+time.Since(start)/(100*time.Millisecond)); n > most {
 		t.Errorf("tools/list read %d times in %v; want at most %d", n, time.Since(start).Round(time.Millisecond), most)
+	}
+}
+
+// A re-list that fails because the connection was closed while it read is not
+// a failure: nothing is logged and no further re-list is armed.
+func TestRelistQuietWhenClosedMeanwhile(t *testing.T) {
+	saved := minRelistGap
+	minRelistGap = 0
+	defer func() { minRelistGap = saved }()
+	r := eventtest.Capture(t)
+	in, release := make(chan struct{}), make(chan struct{})
+	var lists atomic.Int32
+	srv := mcp.NewServer(&mcp.Implementation{Name: "fake", Version: "1"}, &mcp.ServerOptions{
+		SetCacheable: func(_ context.Context, _ mcp.Request, c *mcp.Cacheable) { c.TTLMs = 3_600_000 },
+	})
+	srv.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if method == "tools/list" && lists.Add(1) == 2 {
+				close(in)
+				<-release
+				return nil, errors.New("the connection closed")
+			}
+			return next(ctx, method, req)
+		}
+	})
+	addEcho(srv, "ping", "reads", nil)
+	d, cleanup, err := OpenStdio(context.Background(), StdioConfig{Label: "mcp:closing", Connect: servePipe(srv)}, false, Policy{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	d.mu.RLock()
+	armed := d.timer
+	d.mu.RUnlock()
+	if armed == nil {
+		t.Fatal("the freshness hint armed no re-list")
+	}
+	done := make(chan struct{})
+	go func() { d.relist(); close(done) }()
+	<-in
+	d.stop()
+	close(release)
+	<-done
+	if e := find(r, 1004); e != nil {
+		t.Errorf("a re-list cut short by the close logged %+v", e)
+	}
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	if d.timer != armed {
+		t.Error("a re-list cut short by the close armed another")
 	}
 }
