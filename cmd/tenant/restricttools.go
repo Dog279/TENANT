@@ -117,7 +117,33 @@ func (v *restrictedView) Search(ctx context.Context, embedding []float32, k int)
 	return out, nil
 }
 
-var _ agent.ToolRegistry = (*restrictedView)(nil)
+// CoreTools is the inner registry's core tools that this view permits
+// (agent.CoreToolLister): a view never offers a core tool it hides (TEN-687).
+func (v *restrictedView) CoreTools() []model.ToolSpec {
+	var out []model.ToolSpec
+	for _, sp := range coreToolsOf(v.inner) {
+		if v.permitted(sp) {
+			out = append(out, sp)
+		}
+	}
+	return out
+}
+
+// coreToolsOf is r's core tools (agent.CoreToolLister), or none when r
+// cannot name them. Every registry type in this package forwards them
+// (TestLazyTools_EveryRegistryForwardsCoreTools), so with on-demand loading
+// the working set shrinks to the core tools when nothing is ranked (TEN-687).
+func coreToolsOf(r agent.ToolRegistry) []model.ToolSpec {
+	if cl, ok := r.(agent.CoreToolLister); ok {
+		return cl.CoreTools()
+	}
+	return nil
+}
+
+var (
+	_ agent.ToolRegistry   = (*restrictedView)(nil)
+	_ agent.CoreToolLister = (*restrictedView)(nil)
+)
 
 // restrictSurface builds (registry, dispatcher) as live filtered views over the
 // full registry/dispatcher. The registry is what the model SEES; the dispatcher

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -16,6 +17,8 @@ import (
 	"tenant/internal/memory/working"
 	"tenant/internal/model"
 	"tenant/internal/model/testllm"
+	"tenant/internal/plugins/osys"
+	"tenant/internal/toolmux"
 )
 
 // Every tool-loop task passes its own gate on what its fixtures say, reached
@@ -368,5 +371,133 @@ func TestEvalTaskOffersRecallAndTheCutNoteNamesIt(t *testing.T) {
 		model.ToolCall{Name: "recall", Arguments: json.RawMessage(fmt.Sprintf(`{"call_id":%q,"offset":%d,"limit":20}`, id, offset))})
 	if err != nil || isErr || !strings.Contains(out, "]\nline 0026\nline 0027\n\n[") {
 		t.Fatalf("recall from the note's offset = %q, %v, %v; want lines 26 and 27", out, isErr, err)
+	}
+}
+
+// With on-demand loading forced on and nothing to rank with, a tool-loop
+// task's first model call carries the meta-tools and the core tools the eval
+// surface exposes, not the fixture connector's tools, and a tool_search for a
+// fixture tool's words finds and loads it (TEN-687). This goes through the
+// eval's own wiring: the read/comms restriction of a mux, the fixture overlay
+// and openEvalTask's recall overlay.
+func TestEvalLazyToolsFirstCallIsCoreTools(t *testing.T) {
+	ctx := context.Background()
+	mux := newToolMux()
+	mux.Add("os", osys.NewDispatcher(nil, osys.Policy{}))
+	mux.Add("stub", toolmux.Stub{Specs: []model.ToolSpec{
+		{Name: "memory_search", Description: "Search memory.", Parameters: json.RawMessage(`{}`)},
+		{Name: "web_search", Description: "Search the web.", Parameters: json.RawMessage(`{}`)},
+	}})
+	view, disp := restrictReadComms(mux, mux, "quality evals", nil)
+	surface, fixtures, closeTools, err := withToolLoopFixtures(ctx, eval.SubsetToolLoop, &evalSurface{view, disp}, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeTools()
+	arc := archive.NewWriter(t.TempDir())
+	tr, err := openEvalTask(ctx, "eval-tl", &eval.Task{}, surface, nil, "", arc.Reader())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tr.close()
+
+	reg := model.NewEmptyRegistry()
+	for _, p := range []model.Profile{
+		{ID: "pl", Role: model.RolePlanner, Backend: "fake", ProviderKind: "anthropic", Endpoint: "http://pl", ContextLength: 200000, PlanLoopCeiling: 5},
+		{ID: "em", Role: model.RoleEmbedder, Backend: "fake", ProviderKind: "vllm", Endpoint: "http://em", ContextLength: 8000},
+	} {
+		if err := reg.Add(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	router := model.NewRouter(reg, nil)
+	fake := testllm.New()
+	fake.GenerateFn = func(context.Context, model.GenerateRequest) (*model.GenerateResponse, error) {
+		if len(fake.Generated) == 1 {
+			return &model.GenerateResponse{ToolCalls: []model.ToolCall{{ID: "s1", Name: "tool_search", Arguments: json.RawMessage(`{"query":"warehouse stock"}`)}}, FinishReason: "tool_calls"}, nil
+		}
+		return &model.GenerateResponse{Text: "done", FinishReason: "stop"}, nil
+	}
+	router.RegisterBackend("fake", func(context.Context, model.Profile, *slog.Logger) (any, error) { return fake, nil })
+	on := true
+	ag, err := agent.New(agent.Config{AgentID: "eval-tl", SessionID: "s-eval", Router: router, Working: working.New(), Archive: arc,
+		Episodic: tr.es, Semantic: tr.ss, Tools: tr.tools, Dispatcher: tr.disp, LazyTools: &on})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ag.Turn(ctx, agent.TurnRequest{UserQuery: "how many units of SKU A1 are in stock?"}); err != nil {
+		t.Fatal(err)
+	}
+	names := func(i int) []string {
+		var out []string
+		for _, s := range fake.Generated[i].Tools {
+			out = append(out, s.Name)
+		}
+		return out
+	}
+	first := names(0)
+	t.Logf("first call: %d tools: %s", len(first), strings.Join(first, ", "))
+	for _, want := range []string{"load_tool", "tool_search", "os_read_file", "os_list_dir", "memory_search"} {
+		if !slices.Contains(first, want) {
+			t.Errorf("first call lacks %s: %q", want, first)
+		}
+	}
+	for _, n := range first {
+		if fixtures.names[n] || n == "web_search" || n == "os_write_file" || n == "os_exec" {
+			t.Errorf("first call offers %s, which is not a core tool the eval surface exposes: %q", n, first)
+		}
+	}
+	if !slices.Contains(names(1), "fixture_warehouse_stock") {
+		t.Errorf("tool_search for the fixture's words did not load it; second call: %q", names(1))
+	}
+}
+
+// A live tool-loop task with injected skills and an archive gets every
+// overlay together: skill_read stacks on the recall overlay, which stacks on
+// the fixture overlay (TEN-688, TEN-686). CoreTools is the base surface's
+// core tools, and a core name an overlay shadows (memory_recall here) comes
+// back as the overlay's spec, which Get also returns (TEN-687).
+func TestEvalTaskStacksSkillsOnRecallAndFixtures(t *testing.T) {
+	ctx := context.Background()
+	mux := newToolMux()
+	mux.Add("os", osys.NewDispatcher(nil, osys.Policy{}))
+	mux.Add("stub", toolmux.Stub{Specs: []model.ToolSpec{
+		{Name: "memory_search", Description: "Search memory.", Parameters: json.RawMessage(`{}`)},
+		{Name: "memory_recall", Description: "the base surface's memory_recall", Parameters: json.RawMessage(`{}`)},
+	}})
+	view, disp := restrictReadComms(mux, mux, "quality evals", nil)
+	surface, _, closeTools, err := withToolLoopFixtures(ctx, eval.SubsetToolLoop, &evalSurface{view, disp}, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeTools()
+	task := &eval.Task{InjectedSkills: []eval.InjectedSkill{{Name: "hold", Description: "d", Recipe: "the steps"}}}
+	tr, err := openEvalTask(ctx, "eval-tl", task, surface, nil, "", archive.NewWriter(t.TempDir()).Reader())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tr.close()
+	for _, name := range []string{"skill_read", "recall", "memory_recall", "fixture_warehouse_stock", "os_read_file"} {
+		if _, ok := tr.tools.Get(name); !ok {
+			t.Errorf("a task with skills and an archive does not offer %s", name)
+		}
+	}
+	recallSpec, _ := tr.tools.Get("memory_recall")
+	if recallSpec.Description == "the base surface's memory_recall" {
+		t.Error("Get(memory_recall) gave the base spec; the recall overlay should shadow it")
+	}
+	core, ok := tr.tools.(agent.CoreToolLister)
+	if !ok {
+		t.Fatal("the task's tools do not list core tools")
+	}
+	var names []string
+	for _, s := range core.CoreTools() {
+		names = append(names, s.Name)
+		if s.Name == "memory_recall" && s.Description != recallSpec.Description {
+			t.Errorf("CoreTools' memory_recall = %q, want the overlay's spec, as Get gives", s.Description)
+		}
+	}
+	if got := strings.Join(names, ","); got != "os_read_file,os_list_dir,memory_search,memory_recall" {
+		t.Errorf("CoreTools = %s, want the base surface's permitted core tools", got)
 	}
 }

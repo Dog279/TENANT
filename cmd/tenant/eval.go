@@ -470,6 +470,19 @@ func (o *evalOverlay) Search(ctx context.Context, emb []float32, k int) ([]model
 	return o.merge(specs), nil
 }
 
+// CoreTools is the base surface's core tools (overlay tools are not core). A
+// core name the overlay shadows comes back as the overlay's spec, since the
+// overlay is what runs it (TEN-687).
+func (o *evalOverlay) CoreTools() []model.ToolSpec {
+	core := coreToolsOf(o.base)
+	for i, s := range core {
+		if over, ok := o.names[s.Name]; ok {
+			core[i] = over
+		}
+	}
+	return core
+}
+
 // merge drops the base specs the overlay shadows and appends its own.
 func (o *evalOverlay) merge(specs []model.ToolSpec) []model.ToolSpec {
 	out := make([]model.ToolSpec, 0, len(specs)+len(o.names))
@@ -837,7 +850,7 @@ func openEvalTask(ctx context.Context, agentID string, t *eval.Task, surface eva
 		tr.tools, tr.disp = ov, ov
 	}
 	if sk, ok := taskSkills(t).(tlSkills); ok { // skill_read, for a task that injects skills (TEN-688)
-		ov := newEvalOverlay(surface, sk)
+		ov := newEvalOverlay(tr.tools, sk)
 		tr.tools, tr.disp = ov, ov
 	}
 	if t != nil && len(t.InjectedWiki) > 0 {

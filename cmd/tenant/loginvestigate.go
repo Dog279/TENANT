@@ -358,6 +358,10 @@ func (s *investigationSurface) All() []model.ToolSpec {
 	return out
 }
 
+// CoreTools is every allowed tool: the surface is already the minimum an
+// investigation needs, four tools at most (TEN-687).
+func (s *investigationSurface) CoreTools() []model.ToolSpec { return s.All() }
+
 // Search offers every allowed tool: there are four at most.
 func (s *investigationSurface) Search(context.Context, []float32, int) ([]model.ToolSpec, error) {
 	return s.All(), nil

@@ -57,6 +57,9 @@ func (r *discordRegistry) Search(ctx context.Context, emb []float32, k int) ([]m
 }
 func (r *discordRegistry) All() []model.ToolSpec { return r.live.All() }
 
+// CoreTools forwards the live registry's core tools (TEN-687).
+func (r *discordRegistry) CoreTools() []model.ToolSpec { return coreToolsOf(r.live) }
+
 // restrictForDiscord builds the offsite tool surface over the LIVE registry (no
 // filtering, no snapshot). Dangerous calls route to the Discord broker via
 // originConfirm; the operator allowlist gates who can drive the agent at all.
