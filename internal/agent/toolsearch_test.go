@@ -120,27 +120,51 @@ func TestToolSearch(t *testing.T) {
 }
 
 // The automatic switch (TEN-687): on above the profile's threshold of enabled
-// tools (40 by default), unless config.json says true or false.
+// tools (40 by default on a hosted provider, never by itself on a self-hosted
+// vLLM, Ollama, llama.cpp or openai-compat server), unless config.json says true or false.
 func TestLazyOn_Threshold(t *testing.T) {
 	on, off := true, false
+	hosted := model.Profile{Backend: "vllm", ProviderKind: "openai", EstimateTokensOnly: true}
+	vllm := model.Profile{Backend: "vllm", ProviderKind: "vllm", SupportsGrammar: true}
+	vllm40 := vllm
+	vllm40.LazyToolsAbove = 40
+	compat := model.Profile{Backend: "vllm", ProviderKind: "openai-compat", EstimateTokensOnly: true}
+	compat40 := compat
+	compat40.LazyToolsAbove = 40
 	cases := []struct {
-		name  string
-		tools int
-		set   *bool
-		above int
-		want  bool
+		name      string
+		p         model.Profile
+		tools     int
+		set       *bool
+		wantAbove int
+		want      bool
 	}{
-		{"40 tools, default", 40, nil, 0, false},
-		{"41 tools, default", 41, nil, 0, true},
-		{"false forces off", 100, &off, 0, false},
-		{"true forces on", 3, &on, 0, true},
-		{"profile override", 41, nil, 50, false},
-		{"profile override exceeded", 51, nil, 50, true},
-		{"negative override never", 500, nil, -1, false},
+		{"40 tools, default", model.Profile{}, 40, nil, 40, false},
+		{"41 tools, default", model.Profile{}, 41, nil, 40, true},
+		{"hosted, 41 tools, default", hosted, 41, nil, 40, true},
+		{"claudecode, 41 tools, default", model.Profile{Backend: "claudecode", ProviderKind: "claudecode"}, 41, nil, 40, true},
+		{"anthropic, 41 tools, default", model.Profile{Backend: "anthropic", ProviderKind: "anthropic"}, 41, nil, 40, true},
+		{"false forces off", model.Profile{}, 100, &off, 40, false},
+		{"true forces on", model.Profile{}, 3, &on, 40, true},
+		{"profile override", model.Profile{LazyToolsAbove: 50}, 41, nil, 50, false},
+		{"profile override exceeded", model.Profile{LazyToolsAbove: 50}, 51, nil, 50, true},
+		{"negative override never", model.Profile{LazyToolsAbove: -1}, 500, nil, -1, false},
+		{"vllm, default never", vllm, 500, nil, -1, false},
+		{"vllm without a kind, default never", model.Profile{Backend: "vllm", SupportsGrammar: true}, 500, nil, -1, false},
+		{"ollama, default never", model.Profile{Backend: "vllm", ProviderKind: "ollama", EstimateTokensOnly: true}, 500, nil, -1, false},
+		{"llamacpp, default never", model.Profile{Backend: "vllm", ProviderKind: "llamacpp", EstimateTokensOnly: true}, 500, nil, -1, false},
+		{"openai-compat, default never", compat, 500, nil, -1, false},
+		{"openai-compat, explicit 40, 41 tools", compat40, 41, nil, 40, true},
+		{"vllm, explicit 40, 40 tools", vllm40, 40, nil, 40, false},
+		{"vllm, explicit 40, 41 tools", vllm40, 41, nil, 40, true},
+		{"vllm, lazy_tools true forces on", vllm, 3, &on, -1, true},
 	}
 	for _, c := range cases {
+		if got := c.p.LazyToolsThreshold(); got != c.wantAbove {
+			t.Errorf("%s: LazyToolsThreshold = %d, want %d", c.name, got, c.wantAbove)
+		}
 		a := &Agent{cfg: Config{Tools: &lazyFakeReg{specs: mkLazyTools(c.tools)}, LazyTools: c.set}}
-		if got := a.lazyOn(model.Profile{LazyToolsAbove: c.above}); got != c.want {
+		if got := a.lazyOn(c.p); got != c.want {
 			t.Errorf("%s: lazyOn = %v, want %v", c.name, got, c.want)
 		}
 	}

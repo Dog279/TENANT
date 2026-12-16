@@ -381,8 +381,9 @@ type Provider struct {
 	// no cap. The full result stays in the archive (TEN-686).
 	MaxToolResultTokens int `json:"max_tool_result_tokens,omitempty"`
 	// LazyToolsAbove is how many enabled tools turn on-demand tool loading on
-	// by itself while lazy_tools is unset: 0 = the default of 40, a negative
-	// value = never by itself (TEN-687).
+	// by itself while lazy_tools is unset: 0 = the default (40 on a hosted
+	// provider, never on a self-hosted vLLM, Ollama, llama.cpp or openai-compat
+	// server), a negative value = never by itself (TEN-687).
 	LazyToolsAbove int `json:"lazy_tools_above,omitempty"`
 	// SkillsInline keeps every picked skill's full body in the prompt, for a
 	// model that does not read a skill before acting; off, a long one is

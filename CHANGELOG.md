@@ -16,7 +16,7 @@ Releases page.
   acts. The eval's per-task stats gain `skills_tokens`, and the tool-loop eval a task whose
   answer is only in a long skill (TEN-688).
 - **With many tools, the model finds the one it needs by searching.** On-demand tool
-  loading now turns itself on above 40 enabled tools: each step carries a small working set
+  loading now turns itself on above 40 enabled tools on a hosted provider: each step carries a small working set
   plus `tool_search` and `load_tool`, and the system prompt lists every enabled tool in a
   catalog that only changes when the enabled tools do. `tool_search` ranks the tools by
   name, description and argument names (BM25) and loads the best five. The catalog costs at
@@ -25,8 +25,12 @@ Releases page.
   comes back in the result and the tools array waits for the next turn, so the server's
   prompt cache survives. `lazy_tools` in `config.json` is now three-way: unset is automatic,
   `true` is always on, `false` is always off; a model profile or provider sets the count
-  with `lazy_tools_above` (a negative value means never by itself). With no embedder to rank
-  tools, the working set is the core tools. Evals honour `lazy_tools` too (TEN-687).
+  with `lazy_tools_above` (a negative value means never by itself). On a self-hosted server
+  (vLLM, Ollama, llama.cpp or another OpenAI-compatible server set up as `openai-compat`) it
+  does not turn itself on, since each load is one more model call: set `lazy_tools: true`,
+  or `lazy_tools_above` on that provider. An `openai-compat` provider that is really a
+  hosted API can set `lazy_tools_above` to 40. With no embedder to rank tools, the working
+  set is the core tools. Evals honour `lazy_tools` too (TEN-687).
 - **A hosted model gets at most 8,192 tokens of one tool result.** Before, only a
   self-hosted vLLM server's model had a cap (4,096 tokens); every other model was given each
   result whole, however large. A longer result is now cut at the end of a line near the cap

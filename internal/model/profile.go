@@ -93,7 +93,8 @@ type Profile struct {
 	MaxToolResultTokens int `yaml:"max_tool_result_tokens"`
 	// LazyToolsAbove is how many enabled tools turn on-demand tool loading on
 	// by itself when config.json leaves lazy_tools unset: on above this many.
-	// 0 = defaultLazyToolsAbove; a negative value = never by itself (TEN-687).
+	// 0 = the default (see LazyToolsThreshold); a negative value = never by
+	// itself (TEN-687).
 	LazyToolsAbove int `yaml:"lazy_tools_above,omitempty"`
 	// SkillsInline keeps every picked skill's full body in the prompt, for a
 	// model that does not read a skill before acting. Off, a body of 600
@@ -161,18 +162,35 @@ func (p Profile) SelfHostedVLLM() bool {
 	return p.Backend == "vllm" && p.SupportsGrammar
 }
 
+// selfHostedServer reports whether this profile talks to a self-hosted model
+// server: the provider kinds the provider registry (config.ProviderKinds)
+// marks Local, the echo test backend aside, or a profile without a kind that
+// SelfHostedVLLM recognises.
+func (p Profile) selfHostedServer() bool {
+	switch p.ProviderKind {
+	case "vllm", "ollama", "llamacpp", "openai-compat":
+		return true
+	}
+	return p.SelfHostedVLLM()
+}
+
 // defaultLazyToolsAbove is the enabled-tool count above which on-demand tool
-// loading turns on by itself (TEN-687).
+// loading turns on by itself on a hosted provider (TEN-687).
 const defaultLazyToolsAbove = 40
 
 // LazyToolsThreshold is the enabled-tool count above which on-demand tool
-// loading turns on by itself: LazyToolsAbove, or defaultLazyToolsAbove when it
-// is 0. A negative result means never (TEN-687).
+// loading turns on by itself: LazyToolsAbove when set; otherwise never (-1) on
+// a self-hosted server, where each load is one more unbilled but slow model
+// call, and defaultLazyToolsAbove on a hosted provider. A negative result
+// means never (TEN-687).
 func (p Profile) LazyToolsThreshold() int {
-	if p.LazyToolsAbove == 0 {
-		return defaultLazyToolsAbove
+	switch {
+	case p.LazyToolsAbove != 0:
+		return p.LazyToolsAbove
+	case p.selfHostedServer():
+		return -1
 	}
-	return p.LazyToolsAbove
+	return defaultLazyToolsAbove
 }
 
 // WritableBudget reports the tokens available for the working set +
