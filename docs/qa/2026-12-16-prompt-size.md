@@ -187,13 +187,33 @@ independent calls together. Opus, two runs, 14 tasks.
 - **The one failure in run 2 is `tl-13`:** one model call, no tool call. It is the same
   shape as TEN-694. The failing reply is not kept in the report, so what it said is not
   known.
-- **This rests on two runs against one run off,** and the off side of this build has
-  never been repeated. The off runs on the previous build (TEN-686 `5bf022d`, without
+- **This rests on two runs against one run off,** and the off side of this build was not
+  repeated (the next section has one more pair on the final build). The off runs on the previous build (TEN-686 `5bf022d`, without
   tl-10 and tl-14) were 489,616, 397,447 and 398,421, so the off side alone moves by up to
   23%. Both forced-on runs here (333,855 and 293,194) are below all four off figures, but
   the saving is a few runs wide. Treat "loading saves prompt tokens" as likely, not as
   established.
 - **`tl-10` passed in both runs** at 219,221 and 219,376 prompt tokens (303,635 off).
+
+### After the review fixes (the branch at `6136fde`, built with the TEN-692 and TEN-693 fixes)
+
+Two reviewers read the branch. Their fixes touch what the model sees: the catalog moved
+ahead of the helper roster and the skills, its lines are cleaned and labelled as the tool
+provider's words, and a tool the model's gates deny is left out. One run each, Opus, 14
+tasks, to see that nothing was lost.
+
+| Run | Passed | Model calls | Prompt tokens | Without tl-10 | Without tl-10 and tl-14 | Tool-definition tokens per first call |
+|---|---|--:|--:|--:|--:|--:|
+| Opus, off | 14 of 14 | 69 | 768,445 | 465,072 | 416,140 | 3,046 (3,144) |
+| Opus, forced on | 14 of 14 | 77 | 598,702 | 378,206 | 330,041 | 792 (889) |
+
+- **Nothing was lost.** Both runs passed all 14, and no task took more than four model
+  calls beyond its tool calls.
+- **Forced on is 21% below off** without `tl-10` and `tl-14` (330,041 against 416,140),
+  for 8 more model calls. That agrees with the two runs before the review fixes (333,855
+  and 293,194 against 382,196).
+- This is one run a side. An earlier forced-on run of this build was lost to a full disk
+  and is not counted.
 
 ### On the self-hosted server
 
