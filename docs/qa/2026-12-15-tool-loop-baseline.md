@@ -124,9 +124,6 @@ against the two connector-build runs, without tl-10.
 
 ## Claude Opus 5.5 (`claude-opus-5-5`)
 
-**Through the API: not run yet.** It needs the owner's Anthropic key, entered in the
-owner's own terminal.
-
 **Through `claude -p` (the `claudecode` provider): run twice, and not a measure of the tool
 loop.** On the connector build, with claude CLI 2.1.286 signed in with a subscription, 4 of
 13 and then 2 of 13 tasks passed, and only tl-09 passed both times. The reports show why:
@@ -145,6 +142,40 @@ loop.** On the connector build, with claude CLI 2.1.286 signed in with a subscri
 - **Every model call carried at least 55,000 prompt tokens** (DeepSeek: about 3,300), 2.4
   million for the 13 tasks.
 
-The provider starts the CLI with its tools, the operator's connectors and settings, and
-the current folder. That is TEN-692. Until it is fixed, an Opus number has to come from the
-API.
+The provider started the CLI with its tools, the operator's connectors and settings, and
+the current folder. That is TEN-692.
+
+**Through `claude -p` with the TEN-692 fix: 11 of 13, then 12 of 13.** The fix starts the
+CLI with no tools, connectors, settings or skills of its own, in an empty folder, with
+Tenant's system prompt. Build `0.4.3-dev`, a local merge, commit `87a4aa7`, 2026-12-16.
+
+| Run | Passed | Model calls | Tool calls | Prompt tokens | Completion tokens | Seconds |
+|---|---|---|---|---|---|---|
+| Before the fix, run 1 | 4 of 13 | 24 | 23 | 2,470,200 | 11,175 | 183.5 |
+| Before the fix, run 2 | 2 of 13 | 19 | 6 | 2,361,931 | 9,188 | 159.5 |
+| Fixed, run 1 | 11 of 13 | 45 | 66 | 411,989 | 8,149 | 115.0 |
+| Fixed, run 2 | 12 of 13 | 55 | 76 | 410,241 | 9,354 | 129.2 |
+| DeepSeek, connector build, run 1 | 12 of 13 | 70 | 104 | 528,726 | 39,766 | 735.2 |
+| DeepSeek, connector build, run 2 | 12 of 13 | 74 | 95 | 810,768 | 36,238 | 731.2 |
+
+- **Tenant's tools are the ones called.** No failed answer mentions a missing tool, a
+  connector that is not Tenant's, or an earlier report, and every passed task has Tenant
+  tool calls on record.
+- **Opus passes the large-CSV task both times,** in 17 seconds: 1 tool call and 77,402
+  prompt tokens in one run, 2 calls and 150,553 in the other. That is the size of the
+  whole file per read. DeepSeek pages through it until the 10-minute cap.
+- **It makes fewer model calls than DeepSeek for the same work** (45 and 55 against 70 and
+  74). The 12 warehouse lookups take 3 model calls and 13 tool calls, the 10 receipts 3
+  and 11. A whole run takes about two minutes.
+- **The three failures are one defect, TEN-693.** In tl-06 (both runs) and tl-13 (run 1),
+  after several correct calls the model wrote the next one in Claude's own
+  `<invoke name="…">` form. Tenant asks for another text format and does not parse that
+  one, so it took the text as the answer and the turn ended in the middle of the chain.
+- **12 of the 13 outcomes repeated.** Only tl-13 differed between the two runs.
+- **The numbers carry what the account adds.** Settings an organization's administrator
+  manages still apply to the CLI, instructions it adds to every call included: about
+  1,200 tokens a call on the account used here. Tool definitions were 2,450 tokens.
+
+**Through the API: not run.** It needs the owner's Anthropic key, entered in the owner's
+own terminal. It would measure Anthropic's own tool calls, where the runs above measure the
+text format.
