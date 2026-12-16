@@ -20,15 +20,20 @@
 //
 // Tool support: Claude Code has no wire-level tool_calls field in -p mode, so
 // tools ride the toolfmt text path — the profile's ToolFormat adapter renders
-// ToolSpecs into the appended system prompt and parses structured calls back
-// out of the result text (the "backends WITHOUT native tool-call support" case
+// ToolSpecs into the system prompt and parses structured calls back out of
+// the result text (the "backends WITHOUT native tool-call support" case
 // toolfmt was designed for). Claude follows the qwen/hermes XML format
 // reliably, so claudecode profiles default to ToolFormat "qwen".
 //
-// The spawned CLI runs non-interactively, so its own permission-gated tools
-// (Bash writes, file edits) auto-deny; read-only tools still work. We do NOT
-// pass --dangerously-skip-permissions: an escalation backend should reason,
-// not mutate the host.
+// The CLI is only the way to the model, so it starts with nothing of its own
+// (TEN-692, cliArgs): no built-in tools, none of the operator's MCP servers,
+// settings, hooks or skills, no saved session, a new empty folder to run in,
+// and Tenant's system prompt in place of Claude Code's. With its own tools in
+// reach the model called those instead of Tenant's, outside the approval
+// broker, the sandbox and the logs, and every call carried the operator's
+// whole Claude Code setup. The one exception is a request with images: the
+// transcript can only name the saved files, so that call gets the Read tool,
+// confined to the folders the images are in.
 package claudecode
 
 import (
@@ -42,6 +47,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -75,12 +81,6 @@ const extraArgsEnv = "TENANT_CLAUDECODE_ARGS"
 
 // binEnv overrides binary discovery.
 const binEnv = "TENANT_CLAUDE_BIN"
-
-// maxArgvSystem is the size above which the system prompt moves from an
-// --append-system-prompt argument into the stdin transcript. Windows caps the
-// whole command line at ~32K chars; tool schemas for a full mux can approach
-// that on their own.
-const maxArgvSystem = 24000
 
 // Backend implements model.LLM over the claude CLI.
 type Backend struct {
@@ -126,26 +126,16 @@ func (b *Backend) Generate(ctx context.Context, req model.GenerateRequest) (*mod
 	if err != nil {
 		return nil, fmt.Errorf("%w: build prompt: %v", model.ErrInternal, err)
 	}
-
-	// stream-json (needs --verbose in -p mode) reports the CLI's own tool calls
-	// as they happen; its last line is the same result envelope json mode prints.
-	args := []string{"-p", "--output-format", "stream-json", "--verbose"}
-	if b.profile.Model != "" {
-		args = append(args, "--model", b.profile.Model)
+	// A folder of this call's own: the CLI runs in it and reads the system
+	// prompt from it, and nothing of it outlives the call.
+	scratch, err := os.MkdirTemp("", "tenant-claude-")
+	if err != nil {
+		return nil, fmt.Errorf("%w: claude -p: %v", model.ErrInternal, err)
 	}
-	// Native CLI effort flag (low|medium|high|xhigh|max). "" = CLI default;
-	// set per-provider via /reasoning, same operator surface as Fugu.
-	if b.profile.ReasoningEffort != "" {
-		args = append(args, "--effort", b.profile.ReasoningEffort)
-	}
-	if system != "" && len(system) <= maxArgvSystem {
-		args = append(args, "--append-system-prompt", system)
-	} else if system != "" {
-		// Too big for argv (Windows ~32K command-line cap): fold into stdin.
-		prompt = "System instructions (follow these for this task):\n" + system + "\n\n---\n\n" + prompt
-	}
-	if extra := strings.Fields(os.Getenv(extraArgsEnv)); len(extra) > 0 {
-		args = append(args, extra...)
+	defer os.RemoveAll(scratch)
+	args, workdir, err := cliArgs(b.profile, scratch, system, imageDirs(req.Messages))
+	if err != nil {
+		return nil, fmt.Errorf("%w: claude -p: %v", model.ErrInternal, err)
 	}
 
 	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
@@ -155,6 +145,7 @@ func (b *Backend) Generate(ctx context.Context, req model.GenerateRequest) (*mod
 	}
 
 	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.Dir = workdir
 	cmd.Stdin = strings.NewReader(prompt)
 	cmd.Env = scrubbedEnv(os.Environ())
 	var stdout, stderr strings.Builder
@@ -197,6 +188,62 @@ func (b *Backend) Generate(ctx context.Context, req model.GenerateRequest) (*mod
 	return buildResponse(res, adapter)
 }
 
+// cliArgs is one call's command line and the folder it runs in, both made
+// under scratch. The CLI starts with nothing of its own (TEN-692): no built-in
+// tools, none of the operator's MCP servers, settings, hooks or skills, no
+// saved session, an empty folder, and Tenant's system prompt in place of
+// Claude Code's. imageDirs are the folders of the request's images: with any,
+// the CLI gets its Read tool and those folders, and no others.
+func cliArgs(p model.Profile, scratch, system string, imageDirs []string) (args []string, workdir string, err error) {
+	workdir = filepath.Join(scratch, "work")
+	if err := os.Mkdir(workdir, 0o700); err != nil {
+		return nil, "", err
+	}
+	// stream-json (needs --verbose in -p mode) reports the CLI's own tool calls
+	// as they happen; its last line is the same result envelope json mode prints.
+	args = []string{"-p", "--output-format", "stream-json", "--verbose",
+		"--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands", "--no-session-persistence"}
+	tools := "" // none
+	if len(imageDirs) > 0 {
+		tools = "Read"
+	}
+	args = append(args, "--tools", tools)
+	for _, d := range imageDirs {
+		args = append(args, "--add-dir", d)
+	}
+	if p.Model != "" {
+		args = append(args, "--model", p.Model)
+	}
+	// Native CLI effort flag (low|medium|high|xhigh|max). "" = CLI default;
+	// set per-provider via /reasoning, same operator surface as Fugu.
+	if p.ReasoningEffort != "" {
+		args = append(args, "--effort", p.ReasoningEffort)
+	}
+	if system != "" {
+		// A file, not an argument: the tool schemas of a full mux pass
+		// Windows' ~32K command-line cap. Outside workdir, so Read never
+		// reaches it.
+		f := filepath.Join(scratch, "system.txt")
+		if err := os.WriteFile(f, []byte(system), 0o600); err != nil {
+			return nil, "", err
+		}
+		args = append(args, "--system-prompt-file", f)
+	}
+	return append(args, strings.Fields(os.Getenv(extraArgsEnv))...), workdir, nil
+}
+
+// imageDirs lists the folders msgs' images are saved in, each once, sorted.
+func imageDirs(msgs []model.Message) []string {
+	var dirs []string
+	for _, m := range msgs {
+		for _, img := range m.Images {
+			dirs = append(dirs, filepath.Dir(img.Path))
+		}
+	}
+	sort.Strings(dirs)
+	return slices.Compact(dirs)
+}
+
 // GenerateStream satisfies the interface with a buffered single-shot: the
 // full result is computed, then replayed as chunks. Real incremental
 // streaming (--output-format stream-json) is a follow-up; the fallback
@@ -237,7 +284,8 @@ func (b *Backend) TokenCount(_ context.Context, text string) (int, error) {
 // role-tagged transcript because `claude -p` accepts exactly one user prompt.
 func buildPrompt(req model.GenerateRequest, adapter toolfmt.Adapter) (system, prompt string, err error) {
 	// The CLI takes a text transcript, so images become notes naming the
-	// saved file; Claude Code's own Read tool can open it (TEN-493).
+	// saved file; the CLI's Read tool, given for such a call only, opens it
+	// (TEN-493, cliArgs).
 	req.Messages = model.StripImages(req.Messages, model.ReasonNoPreview)
 	var sys strings.Builder
 	for _, m := range req.Messages {
