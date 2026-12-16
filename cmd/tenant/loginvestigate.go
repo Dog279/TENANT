@@ -94,6 +94,7 @@ var alertInvestigator atomic.Pointer[investigator]
 // investigator starts investigations: one at a time, so a burst of alerts
 // asks the operator once, not once per alert.
 type investigator struct {
+	lazyTools *bool // config.json lazy_tools (TEN-687)
 	router    *model.Router
 	tools     agent.ToolRegistry // the main agent's, live
 	disp      agent.ToolDispatcher
@@ -114,7 +115,7 @@ func setAlertInvestigator(d cronAgentDeps) {
 		log = log.With("source", alerts.Events.Log) // its turns go to the alerts log, which no rule reads: no loops
 	}
 	alertInvestigator.Store(&investigator{
-		router: d.router, tools: d.fullReg, disp: d.fullDisp, runs: d.runs, sysPrompt: d.sysPrompt, log: log,
+		router: d.router, tools: d.fullReg, disp: d.fullDisp, runs: d.runs, sysPrompt: d.sysPrompt, log: log, lazyTools: d.lazyTools,
 		events: d.events, ask: d.ask,
 		budgets: func() orchestra.Budgets {
 			lc, _ := loadLaunchConfig(d.cfgDir)
@@ -249,7 +250,8 @@ func (inv *investigator) turn(ctx context.Context, st *store.Store, prompt, atta
 	surface := &investigationSurface{st: st, tools: inv.tools, disp: inv.disp, gov: gov}
 	mirror := mirrorObserver(inv.events, investigatorID, alerts.Events.Log)
 	ag, err := agent.New(agent.Config{
-		AgentID: investigatorID, Router: inv.router, Working: working.New(),
+		LazyTools: inv.lazyTools, // config.json lazy_tools reaches every agent (TEN-687)
+		AgentID:   investigatorID, Router: inv.router, Working: working.New(),
 		Tools: surface, Dispatcher: surface, Runs: inv.runs, Logger: inv.log,
 		SystemPrompt: inv.sysPrompt + investigateSysSuffix,
 		InboundFlow:  agent.NewFlow(logLabel, attached),

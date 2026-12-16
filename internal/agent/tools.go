@@ -51,6 +51,15 @@ type RankingReporter interface {
 	RankingStatus() (ranked bool, surfaced, catalog int, reason string, ok bool)
 }
 
+// CoreToolLister is an OPTIONAL capability of a ToolRegistry: it returns the
+// enabled core tools, the ones a turn may need whatever it asks. When tools
+// load on demand and Search ranked nothing, the agent offers these as the
+// working set, so the tool array still shrinks (TEN-687). A registry without
+// it keeps the whole enabled set.
+type CoreToolLister interface {
+	CoreTools() []model.ToolSpec
+}
+
 // StaticRegistry is the simple map-backed implementation. Thread-safe
 // for concurrent reads; Register is for setup time, not hot path.
 type StaticRegistry struct {

@@ -38,10 +38,10 @@ func TestRequestTimeout_ProviderToProfiles(t *testing.T) {
 
 // providers.<name>.max_tool_result_tokens in config.json reaches every
 // generation profile, both on a live swap (genProfiles) and at launch
-// (applyToolResultCap in finishModelRouter) (TEN-686).
+// (applyProviderLimits in finishModelRouter) (TEN-686).
 func TestMaxToolResultTokens_ProviderToProfiles(t *testing.T) {
 	dir := t.TempDir()
-	cfg := `{"provider":"a","providers":{"a":{"kind":"anthropic","model":"claude-test","max_tool_result_tokens":2048}}}`
+	cfg := `{"provider":"a","providers":{"a":{"kind":"anthropic","model":"claude-test","max_tool_result_tokens":2048,"lazy_tools_above":60}}}`
 	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -49,8 +49,8 @@ func TestMaxToolResultTokens_ProviderToProfiles(t *testing.T) {
 	if err := c.applyLaunchConfig(); err != nil {
 		t.Fatal(err)
 	}
-	if c.maxToolResult != 2048 {
-		t.Fatalf("maxToolResult = %d, want 2048", c.maxToolResult)
+	if c.maxToolResult != 2048 || c.lazyAbove != 60 {
+		t.Fatalf("maxToolResult = %d, lazyAbove = %d, want 2048 and 60", c.maxToolResult, c.lazyAbove)
 	}
 	c.genAPIKey = "test"
 	gen, _, err := genProfiles(c)
@@ -58,8 +58,8 @@ func TestMaxToolResultTokens_ProviderToProfiles(t *testing.T) {
 		t.Fatalf("genProfiles: %d profiles, %v", len(gen), err)
 	}
 	for _, p := range gen {
-		if p.ToolResultCap() != 2048 {
-			t.Errorf("%s: cap %d, want 2048", p.ID, p.ToolResultCap())
+		if p.ToolResultCap() != 2048 || p.LazyToolsThreshold() != 60 {
+			t.Errorf("%s: cap %d, lazy threshold %d, want 2048 and 60 (TEN-687)", p.ID, p.ToolResultCap(), p.LazyToolsThreshold())
 		}
 	}
 	reg := model.NewEmptyRegistry()
@@ -68,12 +68,12 @@ func TestMaxToolResultTokens_ProviderToProfiles(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := applyToolResultCap(reg, -1); err != nil {
+	if err := applyProviderLimits(reg, -1, -1); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range reg.IDs() {
-		if p, _ := reg.ByID(id); p.ToolResultCap() != -1 {
-			t.Errorf("%s: cap %d after a launch-time -1, want -1 (off)", id, p.ToolResultCap())
+		if p, _ := reg.ByID(id); p.ToolResultCap() != -1 || p.LazyToolsThreshold() != -1 {
+			t.Errorf("%s: cap %d, lazy threshold %d after a launch-time -1, want -1 (off)", id, p.ToolResultCap(), p.LazyToolsThreshold())
 		}
 	}
 }

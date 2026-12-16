@@ -542,6 +542,7 @@ func cmdGoal(ctx context.Context, args []string) error {
 	defer closeStores()
 
 	ag, err := agent.New(agent.Config{
+		LazyTools:  launchLazyTools(c.lc), // config.json lazy_tools reaches every agent (TEN-687)
 		AgentID:    c.agent,
 		Router:     router,
 		Soul:       st.soul,

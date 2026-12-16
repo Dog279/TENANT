@@ -209,14 +209,15 @@ type Config struct {
 	// (default) → falls through to `VisibilityPrivate`.
 	EpisodeVisibility string
 
-	// LazyToolLoad enables on-demand tool loading (TEN-228): the per-turn tool
-	// array carries only the ranked working set + a `load_tool` meta-tool, while
-	// a cheap name+one-line-description CATALOG of every other enabled tool goes
-	// in the system prompt. The model calls load_tool(name) to pull a catalog
-	// tool's full (minified) schema into the next loop iteration. Keeps tool
-	// tokens flat as the catalog grows AND preserves access to unranked tools
-	// (closes ranking's "needed a hidden tool" risk). Off by default — additive.
-	LazyToolLoad bool
+	// LazyTools sets on-demand tool loading (TEN-228): the per-turn tool array
+	// carries only the working set plus the `tool_search` and `load_tool`
+	// meta-tools, while a cheap CATALOG of every enabled tool goes in the
+	// system prompt. The model finds a tool with tool_search or names it to
+	// load_tool. Keeps tool tokens flat as the catalog grows AND preserves
+	// access to unranked tools. nil = automatic: on when more tools are
+	// enabled than the profile's LazyToolsThreshold; true / false = always on
+	// / off (TEN-687). Decided per turn, so a model swap re-decides it.
+	LazyTools *bool
 
 	// PerTurnToolRanking re-ranks the surfaced tools against every turn's query
 	// (the pre-TEN-505 behaviour). Off (the default) keeps a sticky set per
@@ -857,6 +858,10 @@ func (a *Agent) Turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 	// already stable, and must not stick, or one embedder blip would pin the
 	// full catalog for the rest of the session (TEN-505).
 	wholeCatalog := len(availableTools) >= len(a.cfg.Tools.All())
+	// On-demand loading (TEN-228) decides per turn from the profile (TEN-687);
+	// with nothing ranked, its working set is the core tools.
+	lazy, loaded := a.lazyOn(profile), map[string]bool{}
+	availableTools, wholeCatalog = a.lazyWorkingSet(lazy, availableTools, wholeCatalog)
 	// Capability gate (TEN-103): only offer tools the active model may use, so a
 	// small local planner never sees an augmentation tool like memory_recall.
 	availableTools, droppedGated := filterGatedTools(availableTools, profile)
@@ -896,7 +901,7 @@ func (a *Agent) Turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 					Text: fmt.Sprintf("tool ranking ON — %d of %d enabled tools surfaced this turn%s", surfaced, catalog, stickNote)})
 			} else {
 				a.emit(Event{Kind: EventToolCatalog,
-					Text: fmt.Sprintf("tool ranking OFF — full catalog of %d tools surfaced (%s)", catalog, reason)})
+					Text: rankingOffNote(catalog, reason, !wholeCatalog, len(availableTools), stickNote)})
 			}
 		}
 	} else if all := a.cfg.Tools.All(); len(availableTools) < len(all) {
@@ -927,18 +932,13 @@ func (a *Agent) Turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 		}
 	}
 
-	// 5d. Lazy tool loading (TEN-228): inject the cheap catalog of every OTHER
-	// enabled tool into the system prompt and seed the per-turn loaded set. The
-	// per-iteration tool array carries the working set + load_tool + whatever the
-	// model loads; the catalog tells it what else it can pull on demand. Off by
-	// default — when off, `loaded` stays empty and nothing below changes.
-	loaded := map[string]bool{}
-	if a.cfg.LazyToolLoad {
-		active := make(map[string]bool, len(availableTools))
-		for _, t := range availableTools {
-			active[t.Name] = true
-		}
-		sysPrompt += renderToolCatalog(a.cfg.Tools.All(), active)
+	// 5d. Lazy tool loading (TEN-228): inject the cheap catalog of every
+	// enabled tool into the system prompt. It lists all of them, active or not,
+	// so it only changes when the enabled set does (TEN-687). The per-iteration
+	// tool array carries the working set + the meta-tools + whatever the model
+	// loads. When off, `loaded` stays empty and nothing below changes.
+	if lazy {
+		sysPrompt += renderToolCatalog(a.cfg.Tools.All(), catalogBudget(profile))
 	}
 
 	// 5c. Derive the persistent goal header (TEN-102) from the latest compaction
@@ -1055,8 +1055,8 @@ func (a *Agent) Turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 		// iteration so a just-loaded tool's schema appears on the next step.
 		// Otherwise it's the static surfaced set.
 		iterTools := availableTools
-		if a.cfg.LazyToolLoad {
-			iterTools = a.buildLazyTools(availableTools, loaded)
+		if lazy {
+			iterTools = a.buildLazyTools(availableTools, loaded, profile)
 		}
 
 		assembled, err := asm.Assemble(ctx, assemble.Request{
@@ -1207,16 +1207,16 @@ func (a *Agent) Turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 			return result, nil
 		}
 
-		// Lazy tool loading (TEN-228): intercept load_tool calls in-agent — it
-		// isn't a mux tool (so it would fail validation), and the agent owns the
-		// per-turn loaded set. Handle them here, then drop them from the batch.
-		// If load_tool was the ONLY call this iteration, re-plan so the next
-		// iteration's tool array carries the freshly-loaded schema.
-		if a.cfg.LazyToolLoad {
+		// Lazy tool loading (TEN-228): intercept load_tool and tool_search
+		// calls in-agent — they aren't mux tools (so they would fail
+		// validation), and the agent owns the per-turn loaded set. Handle them
+		// here, then drop them from the batch. If they were the ONLY calls this
+		// iteration, re-plan with the freshly-loaded tools (TEN-687).
+		if lazy {
 			if loads, rest := splitLoadToolCalls(resp.ToolCalls); len(loads) > 0 {
 				for _, call := range loads {
 					a.emit(Event{Kind: EventToolCall, Iter: iter, Tool: call.Name, ToolCallID: call.ID, Args: string(call.Arguments)})
-					a.handleLoadTool(ctx, call, loaded)
+					a.handleMetaTool(ctx, call, loaded, iterTools, profile)
 				}
 				// rest is a FRESH slice — does NOT alias the assistant message's
 				// ToolCalls already recorded in the working set (see

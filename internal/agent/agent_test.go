@@ -1330,3 +1330,102 @@ func TestAgent_Turn_OwnCallIDsForAdapterNumberedCalls(t *testing.T) {
 		t.Fatalf("cut note = %q, want it to end %q", notes[asked[1]], want)
 	}
 }
+
+// TestAgent_Turn_ToolSearchThenCall drives a whole turn with tools loading on
+// demand (TEN-687): the model searches, the hit is loaded, the model calls it
+// and it runs. On a self-hosted vLLM server the tools array stays the same for
+// the rest of the turn (the schema rides in the search result) and the tool
+// joins it at the next turn; on a hosted profile it joins on the next step.
+// The system prompt, catalog included, never changes.
+func TestAgent_Turn_ToolSearchThenCall(t *testing.T) {
+	for _, hosted := range []bool{false, true} {
+		t.Run(fmt.Sprintf("hosted=%v", hosted), func(t *testing.T) {
+			var tools []model.ToolSpec
+			for i := range 7 { // the shipped planner surfaces the first 5
+				tools = append(tools, model.ToolSpec{Name: fmt.Sprintf("filler_%d", i), Description: "Does a filler thing.", Parameters: json.RawMessage(`{}`)})
+			}
+			tools = append(tools, model.ToolSpec{Name: "weather_now", Description: "Current weather for a city.",
+				Parameters: json.RawMessage(`{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}`)})
+			var ran []string
+			disp := agent.DispatcherFunc(func(_ context.Context, c model.ToolCall) (string, bool, error) {
+				ran = append(ran, c.Name)
+				return "sunny", false, nil
+			})
+			on := true
+			a, fake, ws, _ := buildAgentFull(t, model.Profile{}, tools, disp, nil, nil, func(c *agent.Config) {
+				c.LazyTools = &on
+				p, err := c.Router.ForRole(model.RolePlanner)
+				if err != nil {
+					t.Fatal(err)
+				}
+				p.SupportsGrammar = !hosted
+				if err := c.Router.SetProfiles([]model.Profile{p}); err != nil {
+					t.Fatal(err)
+				}
+			})
+			fake.GenerateFn = func(context.Context, model.GenerateRequest) (*model.GenerateResponse, error) {
+				switch len(fake.Generated) {
+				case 1:
+					return &model.GenerateResponse{ToolCalls: []model.ToolCall{{ID: "s1", Name: "tool_search", Arguments: json.RawMessage(`{"query":"weather in a city"}`)}}, FinishReason: "tool_calls"}, nil
+				case 2:
+					return &model.GenerateResponse{ToolCalls: []model.ToolCall{{ID: "w1", Name: "weather_now", Arguments: json.RawMessage(`{"city":"Paris"}`)}}, FinishReason: "tool_calls"}, nil
+				}
+				return &model.GenerateResponse{Text: "sunny in Paris", FinishReason: "stop"}, nil
+			}
+			for range 2 {
+				if _, err := a.Turn(context.Background(), agent.TurnRequest{UserQuery: "weather in Paris?"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if strings.Join(ran, ",") != "weather_now" {
+				t.Fatalf("dispatched %q, want the found tool once", ran)
+			}
+			if len(fake.Generated) != 4 {
+				t.Fatalf("%d model calls, want 3 in the first turn and 1 in the second", len(fake.Generated))
+			}
+			names := func(i int) string {
+				var out []string
+				for _, s := range fake.Generated[i].Tools {
+					out = append(out, s.Name)
+				}
+				return strings.Join(out, ",")
+			}
+			if first := names(0); !strings.Contains(first, "tool_search") || strings.Contains(first, "weather_now") {
+				t.Fatalf("first step's tools = %s, want tool_search and not weather_now", first)
+			}
+			grew := strings.Contains(names(1), "weather_now")
+			if grew != hosted {
+				t.Fatalf("after the search the tools are %s; want weather_now there only on a hosted profile", names(1))
+			}
+			if !hosted && (names(1) != names(0) || names(2) != names(0)) {
+				t.Fatalf("vLLM tools changed mid-turn: %s / %s / %s", names(0), names(1), names(2))
+			}
+			if !strings.Contains(names(3), "weather_now") {
+				t.Fatalf("next turn's tools = %s, want the loaded tool to have joined", names(3))
+			}
+			// The catalog part of the system prompt never changes; the
+			// assembler's "Available Tools" list after it follows the array.
+			catalog := func(i int) string {
+				for _, m := range fake.Generated[i].Messages {
+					if m.Role == "system" {
+						c, _, _ := strings.Cut(m.Content, "## Available Tools")
+						return c
+					}
+				}
+				return ""
+			}
+			if !strings.Contains(catalog(0), "- weather_now: Current weather for a city.") || catalog(0) != catalog(2) || catalog(0) != catalog(3) {
+				t.Fatalf("the catalog should list every tool and not change:\n---0\n%s\n---2\n%s", catalog(0), catalog(2))
+			}
+			var searched string
+			for _, m := range ws.Messages() {
+				if m.Role == "tool" && m.ToolCallID == "s1" {
+					searched = m.Content
+				}
+			}
+			if hasSchema := strings.Contains(searched, `"city"`); hasSchema == hosted {
+				t.Fatalf("search result (schema expected: %v):\n%s", !hosted, searched)
+			}
+		})
+	}
+}

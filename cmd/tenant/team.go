@@ -101,6 +101,8 @@ type TeamConfig struct {
 	// nil/empty = no profiles (legacy behavior: every spawn shares the
 	// orchestrator's router).
 	AgentProfiles map[string]*agentProfile
+	// LazyTools is config.json lazy_tools for every spawned agent (TEN-687).
+	LazyTools *bool
 	// SpawnRole, when set, classifies a spawn task (TEN-292 N-way rules) and
 	// suggests a planner role for UNPINNED spawns only — spawns matching a
 	// pinned AgentProfile always bypass routing. Best-effort: (_, false)
@@ -678,6 +680,7 @@ func (r *TeamRuntime) Spawn(ctx context.Context, role, task string) (string, err
 	}
 
 	ag, err := agent.New(agent.Config{
+		LazyTools:              r.cfg.LazyTools, // config.json lazy_tools reaches every agent (TEN-687)
 		AgentID:                id,
 		PlannerRole:            plannerRole,
 		Router:                 router,

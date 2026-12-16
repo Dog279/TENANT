@@ -107,6 +107,7 @@ func cmdChat(ctx context.Context, args []string) error {
 	}
 
 	ag, err := agent.New(agent.Config{
+		LazyTools:   launchLazyTools(c.lc), // config.json lazy_tools reaches every agent (TEN-687)
 		AgentID:     c.agent,
 		Router:      router,
 		Soul:        st.soul,
@@ -488,7 +489,8 @@ func cmdMCPMemory(ctx context.Context, args []string) error {
 		// to mcpserver, so it is what a remote client actually sees.
 		bus := orchestra.NewBus()
 		rt := newTeamRuntime(TeamConfig{
-			Bus: bus, Router: router, Stores: st, Shared: mux,
+			LazyTools: launchLazyTools(c.lc), // TEN-687
+			Bus:       bus, Router: router, Stores: st, Shared: mux,
 			// A tool call is one request; a sub-agent has to outlive it.
 			BaseCtx:  ctx,
 			Embedder: emb, EmbedderID: string(embProfile.ID),
@@ -862,6 +864,7 @@ func cmdToolTest(ctx context.Context, args []string) error {
 	})
 
 	ag, err := agent.New(agent.Config{
+		LazyTools:  launchLazyTools(c.lc), // config.json lazy_tools reaches every agent (TEN-687)
 		AgentID:    c.agent,
 		Router:     router,
 		Soul:       st.soul,
@@ -979,6 +982,7 @@ func cmdWeb(ctx context.Context, args []string) error {
 	}
 
 	ag, err := agent.New(agent.Config{
+		LazyTools:  launchLazyTools(c.lc), // config.json lazy_tools reaches every agent (TEN-687)
 		AgentID:    c.agent,
 		Router:     router,
 		Soul:       st.soul,
@@ -1079,6 +1083,7 @@ func cmdSQL(ctx context.Context, args []string) error {
 	}
 
 	ag, err := agent.New(agent.Config{
+		LazyTools:  launchLazyTools(c.lc), // config.json lazy_tools reaches every agent (TEN-687)
 		AgentID:    c.agent,
 		Router:     router,
 		Soul:       st.soul,
@@ -1215,6 +1220,7 @@ func cmdWiki(ctx context.Context, args []string) error {
 	}
 
 	ag, err := agent.New(agent.Config{
+		LazyTools:  launchLazyTools(c.lc), // config.json lazy_tools reaches every agent (TEN-687)
 		AgentID:    c.agent,
 		Router:     router,
 		Soul:       st.soul,
@@ -1318,6 +1324,7 @@ func cmdGSuite(ctx context.Context, args []string) error {
 	}
 
 	ag, err := agent.New(agent.Config{
+		LazyTools:  launchLazyTools(c.lc), // config.json lazy_tools reaches every agent (TEN-687)
 		AgentID:    c.agent,
 		Router:     router,
 		Soul:       st.soul,
@@ -1429,6 +1436,7 @@ func cmdX(ctx context.Context, args []string) error {
 	}
 
 	ag, err := agent.New(agent.Config{
+		LazyTools:  launchLazyTools(c.lc), // config.json lazy_tools reaches every agent (TEN-687)
 		AgentID:    c.agent,
 		Router:     router,
 		Soul:       st.soul,
@@ -1522,6 +1530,7 @@ func cmdIMessage(ctx context.Context, args []string) error {
 	}
 
 	ag, err := agent.New(agent.Config{
+		LazyTools:  launchLazyTools(c.lc), // config.json lazy_tools reaches every agent (TEN-687)
 		AgentID:    c.agent,
 		Router:     router,
 		Soul:       st.soul,
@@ -1678,7 +1687,8 @@ func cmdOrchestrate(ctx context.Context, args []string) error {
 		orcAgents = effectiveAgents(nil)
 	}
 	rt := newTeamRuntime(TeamConfig{
-		Bus: bus, Router: router, Stores: st, Shared: shared, Skills: skillStore,
+		LazyTools: launchLazyTools(c.lc), // TEN-687
+		Bus:       bus, Router: router, Stores: st, Shared: shared, Skills: skillStore,
 		Embedder: skEmb, EmbedderID: embedderID, Compressor: compressor, Profile: prof,
 		OrchID: orchID, Log: log, Observe: observe, Budgets: budgets,
 		Web: teamWeb, WebConfig: webCfg, WebPolicy: webPolicy,
@@ -1701,6 +1711,7 @@ func cmdOrchestrate(ctx context.Context, args []string) error {
 	otools := composite{shared: shared, local: olocal, budget: rt.budget, agentID: orchID}
 
 	orch, err := agent.New(agent.Config{
+		LazyTools:  launchLazyTools(c.lc), // config.json lazy_tools reaches every agent (TEN-687)
 		AgentID:    orchID,
 		Router:     router,
 		Soul:       roleSoul(st.soul, orchID, "orchestrator"),
@@ -2145,7 +2156,8 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 	// teamCfg is kept: the dashboard's research builds its own runtime from a
 	// copy of it (TEN-210, C-1).
 	teamCfg := TeamConfig{
-		Bus: bus, Router: router, Stores: st, Shared: mux, Skills: skillStore,
+		LazyTools: launchLazyTools(c.lc), // TEN-687
+		Bus:       bus, Router: router, Stores: st, Shared: mux, Skills: skillStore,
 		Embedder: skEmb, EmbedderID: embedderID, Compressor: compressor, Profile: prof,
 		OrchID: c.agent, Log: log, Observe: subObserve, Budgets: budgets,
 		ConfirmSensitiveEgress: egressConfirm,
@@ -2337,9 +2349,10 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 		Judge:                  judge, // the judge in the loop, off unless switched on (TEN-510)
 		RouteActive:            routeRT.Active,
 		RouteSticky:            routeRT.Sticky,
-		// On-demand tool loading (TEN-228): cheap catalog + load_tool meta-tool.
-		// Off unless `lazy_tools` is set in config.json — additive.
-		LazyToolLoad:       c.lc.LazyTools,
+		// On-demand tool loading (TEN-228): cheap catalog + tool_search and
+		// load_tool. config.json `lazy_tools`: unset = automatic above the
+		// profile's tool count, true / false = always on / off (TEN-687).
+		LazyTools:          launchLazyTools(c.lc),
 		PerTurnToolRanking: c.lc.PerTurnToolRanking,
 		Skills:             skillRetriever{st: skillStore, agentID: c.agent, tools: mainTools},
 		SystemPrompt:       mainPrompt,
@@ -2392,6 +2405,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 		}
 	}
 	if cronRunner, cerr := buildCronRunner(cronAgentDeps{
+		lazyTools:    launchLazyTools(c.lc), // TEN-687
 		router:       router,
 		soulLive:     soulLive,
 		runs:         st.runs,
@@ -2610,7 +2624,8 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 	// The relay agents' shared ingredients: the live registry (TEN-229), the
 	// long-term memory, the router and its hooks.
 	relayDeps := discordAgentDeps{
-		router: router, soulLive: soulLive, archive: st.archive, episodic: st.episodic, semantic: st.semantic, runs: st.runs,
+		lazyTools: launchLazyTools(c.lc), // TEN-687
+		router:    router, soulLive: soulLive, archive: st.archive, episodic: st.episodic, semantic: st.semantic, runs: st.runs,
 		skills: skillRetriever{st: skillStore, agentID: c.agent}, compactor: compressor, userProfile: prof,
 		fullTools: mainTools, fullDisp: mainTools, sysPrompt: sysPrompt, log: log.With("source", "discord"),
 		gateConfirm: discordBroker.Confirm, events: emit,
@@ -2763,7 +2778,8 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 				return nil, nil, fmt.Errorf("watcher: %w", err)
 			}
 			ag, err := buildIMessageAgent(imessageAgentDeps{
-				router: router, soulLive: soulLive, archive: st.archive,
+				lazyTools: launchLazyTools(c.lc), // TEN-687
+				router:    router, soulLive: soulLive, archive: st.archive,
 				episodic: st.episodic, semantic: st.semantic,
 				runs:      st.runs,
 				skills:    skillRetriever{st: skillStore, agentID: c.agent},
@@ -3363,7 +3379,8 @@ func cmdOS(ctx context.Context, args []string) error {
 	}
 
 	ag, err := agent.New(agent.Config{
-		AgentID: c.agent, Router: router, Soul: st.soul, Working: working.New(),
+		LazyTools: launchLazyTools(c.lc), // config.json lazy_tools reaches every agent (TEN-687)
+		AgentID:   c.agent, Router: router, Soul: st.soul, Working: working.New(),
 		Archive: st.archive, Episodic: st.episodic, Semantic: st.semantic, Runs: st.runs,
 		Tools: reg, Dispatcher: wd, Logger: log,
 		SystemPrompt: oneShotOSPrompt,

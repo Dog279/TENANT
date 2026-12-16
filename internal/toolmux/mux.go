@@ -1246,6 +1246,21 @@ func (m *Mux) PrecomputeEmbeddings(ctx context.Context) {
 	}
 }
 
+// CoreTools returns the enabled core tools (coreToolNames) in registration
+// order (agent.CoreToolLister): the working set the agent offers when tools
+// load on demand and Search ranked nothing (TEN-687).
+func (m *Mux) CoreTools() []model.ToolSpec {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var out []model.ToolSpec
+	for _, n := range m.order {
+		if e := m.byName[n]; e.enabled && coreToolNames[n] {
+			out = append(out, e.spec)
+		}
+	}
+	return out
+}
+
 func (m *Mux) All() []model.ToolSpec {
 	m.mu.RLock()
 	defer m.mu.RUnlock()

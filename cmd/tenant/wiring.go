@@ -62,6 +62,7 @@ type commonFlags struct {
 	requestTimeout time.Duration // providers.<name>.request_timeout; 0 = none
 	vision         string        // active provider's vision setting: on | off | "" (probe); TEN-493
 	maxToolResult  int           // providers.<name>.max_tool_result_tokens; 0 = backend default (TEN-686)
+	lazyAbove      int           // providers.<name>.lazy_tools_above; 0 = default 40 (TEN-687)
 	genAPIKey      string        // resolved generation API key (env ref or stored secret or --api-key)
 	embedAPIKey    string        // resolved embeddings API key (usually empty — local)
 	contextLen     int           // served model's max_model_len (auto-detected); 0 = use default
@@ -255,7 +256,7 @@ func (c *commonFlags) applyLaunchConfig() error {
 		if pk.SupportsReasoning {
 			c.reasoning = p.Reasoning
 		}
-		c.vision, c.maxToolResult = p.Vision, p.MaxToolResultTokens
+		c.vision, c.maxToolResult, c.lazyAbove = p.Vision, p.MaxToolResultTokens, p.LazyToolsAbove
 		d, err := requestTimeoutOf(p)
 		if err != nil {
 			return fmt.Errorf("providers.%s.%w", lc.Provider, err)
@@ -779,7 +780,7 @@ func degradeBanner(genKind string, class degradeClass, cause string) string {
 // plus the vLLM factory the embedder needs. Shared by the vllm + anthropic
 // generation paths.
 func finishModelRouter(reg *model.Registry, c *commonFlags, log *slog.Logger, genFactories map[string]model.BackendFactory) (*model.Router, error) {
-	if err := applyToolResultCap(reg, c.maxToolResult); err != nil {
+	if err := applyProviderLimits(reg, c.maxToolResult, c.lazyAbove); err != nil {
 		return nil, err
 	}
 	usesEcho, err := attachEmbedder(reg, c)
@@ -798,18 +799,32 @@ func finishModelRouter(reg *model.Registry, c *commonFlags, log *slog.Logger, ge
 	return r, nil
 }
 
-// applyToolResultCap sets the provider's max_tool_result_tokens on every
-// generation profile in reg, the launch-time twin of genProfiles (TEN-686).
-// 0 leaves each profile's default.
-func applyToolResultCap(reg *model.Registry, tokens int) error {
-	if tokens == 0 {
+// launchLazyTools is config.json's lazy_tools for an agent built from the
+// launch config: nil (automatic) when there is no config (TEN-687).
+func launchLazyTools(lc *launchConfig) *bool {
+	if lc == nil {
+		return nil
+	}
+	return lc.LazyTools
+}
+
+// applyProviderLimits sets the provider's max_tool_result_tokens (TEN-686)
+// and lazy_tools_above (TEN-687) on every generation profile in reg, the
+// launch-time twin of genProfiles. 0 leaves each profile's default.
+func applyProviderLimits(reg *model.Registry, tokens, lazyAbove int) error {
+	if tokens == 0 && lazyAbove == 0 {
 		return nil
 	}
 	for _, id := range reg.IDs() {
 		p, _ := reg.ByID(id)
-		p.MaxToolResultTokens = tokens
+		if tokens != 0 {
+			p.MaxToolResultTokens = tokens
+		}
+		if lazyAbove != 0 {
+			p.LazyToolsAbove = lazyAbove
+		}
 		if err := reg.Upsert(p); err != nil {
-			return fmt.Errorf("set max_tool_result_tokens on %s: %w", id, err)
+			return fmt.Errorf("set max_tool_result_tokens / lazy_tools_above on %s: %w", id, err)
 		}
 	}
 	return nil
@@ -1014,6 +1029,7 @@ func genProfiles(c *commonFlags) ([]model.Profile, map[string]model.BackendFacto
 	for i := range gen {
 		gen[i].Vision = c.vision // the provider's vision setting reaches every role (TEN-493)
 		gen[i].MaxToolResultTokens = c.maxToolResult
+		gen[i].LazyToolsAbove = c.lazyAbove
 	}
 	return gen, factories, err
 }

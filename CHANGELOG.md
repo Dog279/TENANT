@@ -5,6 +5,18 @@ Releases page.
 
 ## Unreleased
 
+- **With many tools, the model finds the one it needs by searching.** On-demand tool
+  loading now turns itself on above 40 enabled tools: each step carries a small working set
+  plus `tool_search` and `load_tool`, and the system prompt lists every enabled tool in a
+  catalog that only changes when the enabled tools do. `tool_search` ranks the tools by
+  name, description and argument names (BM25) and loads the best five. The catalog costs at
+  most 4,000 tokens or 5% of the context, whichever is smaller, and falls back to names
+  alone, then to as many names as fit. On a self-hosted vLLM server a loaded tool's schema
+  comes back in the result and the tools array waits for the next turn, so the server's
+  prompt cache survives. `lazy_tools` in `config.json` is now three-way: unset is automatic,
+  `true` is always on, `false` is always off; a model profile or provider sets the count
+  with `lazy_tools_above` (a negative value means never by itself). With no embedder to rank
+  tools, the working set is the core tools. Evals honour `lazy_tools` too (TEN-687).
 - **A hosted model gets at most 8,192 tokens of one tool result.** Before, only a
   self-hosted vLLM server's model had a cap (4,096 tokens); every other model was given each
   result whole, however large. A longer result is now cut on a character boundary, the full

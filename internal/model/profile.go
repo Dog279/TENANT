@@ -90,8 +90,12 @@ type Profile struct {
 	// (working set). 0 = the backend's default (see ToolResultCap); a negative
 	// value turns the cap off. The full result is always kept in the archive;
 	// only the in-context copy is cut.
-	MaxToolResultTokens int            `yaml:"max_tool_result_tokens"`
-	Capabilities        map[string]any `yaml:"capabilities,omitempty"`
+	MaxToolResultTokens int `yaml:"max_tool_result_tokens"`
+	// LazyToolsAbove is how many enabled tools turn on-demand tool loading on
+	// by itself when config.json leaves lazy_tools unset: on above this many.
+	// 0 = defaultLazyToolsAbove; a negative value = never by itself (TEN-687).
+	LazyToolsAbove int            `yaml:"lazy_tools_above,omitempty"`
+	Capabilities   map[string]any `yaml:"capabilities,omitempty"`
 }
 
 // OperationalBudget is the token budget the runtime actually plans against
@@ -136,13 +140,35 @@ func (p Profile) ToolResultCap() int {
 	// the same "vllm" backend (Z.ai/GLM, OpenAI, Grok) and Ollama/llama.cpp set
 	// EstimateTokens and leave SupportsGrammar false, so they take the general
 	// default below.
-	if p.Backend == "vllm" && p.SupportsGrammar {
+	if p.SelfHostedVLLM() {
 		return defaultVLLMToolResultTokens
 	}
 	if p.Backend == "echo" {
 		return 0
 	}
 	return defaultToolResultTokens
+}
+
+// SelfHostedVLLM reports whether this profile talks to a self-hosted vLLM
+// server: the vllm backend with guided decoding, which hosted providers on the
+// same backend leave off. Such a server keeps a prompt prefix cache, so the
+// agent avoids changing the tools array in the middle of a turn (TEN-687).
+func (p Profile) SelfHostedVLLM() bool {
+	return p.Backend == "vllm" && p.SupportsGrammar
+}
+
+// defaultLazyToolsAbove is the enabled-tool count above which on-demand tool
+// loading turns on by itself (TEN-687).
+const defaultLazyToolsAbove = 40
+
+// LazyToolsThreshold is the enabled-tool count above which on-demand tool
+// loading turns on by itself: LazyToolsAbove, or defaultLazyToolsAbove when it
+// is 0. A negative result means never (TEN-687).
+func (p Profile) LazyToolsThreshold() int {
+	if p.LazyToolsAbove == 0 {
+		return defaultLazyToolsAbove
+	}
+	return p.LazyToolsAbove
 }
 
 // WritableBudget reports the tokens available for the working set +

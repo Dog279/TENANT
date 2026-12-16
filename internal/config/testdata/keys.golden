@@ -56,6 +56,8 @@ config.json: embed.auth.stored
 config.json: embed.embed_dim
 config.json: embed.endpoint
 config.json: embed.kind
+config.json: embed.lazy_tools_above
+config.json: embed.max_tool_result_tokens
 config.json: embed.model
 config.json: embed.reasoning
 config.json: embed.request_timeout
@@ -183,6 +185,8 @@ config.json: providers.*.auth.stored
 config.json: providers.*.embed_dim
 config.json: providers.*.endpoint
 config.json: providers.*.kind
+config.json: providers.*.lazy_tools_above
+config.json: providers.*.max_tool_result_tokens
 config.json: providers.*.model
 config.json: providers.*.reasoning
 config.json: providers.*.request_timeout

@@ -728,6 +728,7 @@ func wireLiveHarness(ctx context.Context, h *eval.Harness, c *commonFlags, pf *p
 			Runs:                   tr.runs,
 			Skills:                 taskSkills(t),
 			ConfirmSensitiveEgress: fixtures.egress(),
+			LazyTools:              launchLazyTools(c.lc), // as the live agent loads tools (TEN-687)
 		})
 		if aerr != nil {
 			cleanupTask()

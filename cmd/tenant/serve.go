@@ -471,7 +471,8 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 	// teamCfg is kept: the dashboard's research builds its own runtime from a
 	// copy of it (TEN-210).
 	teamCfg := TeamConfig{
-		Bus: bus, Router: router, Stores: st, Shared: mux, Skills: skillStore,
+		LazyTools: launchLazyTools(c.lc), // TEN-687
+		Bus:       bus, Router: router, Stores: st, Shared: mux, Skills: skillStore,
 		Embedder: skEmb, EmbedderID: embedderID, Compressor: compressor, Profile: prof,
 		OrchID: c.agent, Log: log, Observe: subObserve, Budgets: budgets,
 		ConfirmSensitiveEgress: egressConfirm,
@@ -594,7 +595,7 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 		Judge:                  judge, // the judge in the loop, off unless switched on (TEN-510)
 		RouteActive:            routeRT.Active,
 		RouteSticky:            routeRT.Sticky,
-		LazyToolLoad:           c.lc.LazyTools,
+		LazyTools:              launchLazyTools(c.lc),
 		PerTurnToolRanking:     c.lc.PerTurnToolRanking,
 		Skills:                 skillRetriever{st: skillStore, agentID: c.agent, tools: mainTools},
 		SystemPrompt:           mainPrompt,
@@ -646,6 +647,7 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 		}
 	}
 	if cronRunner, cerr := buildCronRunner(cronAgentDeps{
+		lazyTools:    launchLazyTools(c.lc), // TEN-687
 		router:       router,
 		soulLive:     soulLive,
 		runs:         st.runs,

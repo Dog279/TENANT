@@ -351,6 +351,7 @@ func (r *imessageResponder) send(ctx context.Context, chatGUID, text string) {
 // is the LIVE registry (TEN-229) so the texted agent sees the same surface as
 // the TUI.
 type imessageAgentDeps struct {
+	lazyTools   *bool // config.json lazy_tools (TEN-687)
 	router      *model.Router
 	soulLive    *soul.Live
 	archive     *archive.Writer
@@ -504,6 +505,7 @@ func (m *imessageResponderManager) Stop() (string, error) {
 // surface (gating enforced per-turn via the responder's offsite-confirm).
 func buildIMessageAgent(d imessageAgentDeps) (*agent.Agent, error) {
 	return agent.New(agent.Config{
+		LazyTools:  d.lazyTools, // config.json lazy_tools reaches every agent (TEN-687)
 		AgentID:    "tenant-imessage",
 		Router:     d.router,
 		SoulLive:   d.soulLive,

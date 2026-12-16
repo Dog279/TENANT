@@ -155,11 +155,12 @@ type Launch struct {
 	// the next provider in Fallbacks serves. Nil or a zero slow_threshold_ms
 	// keeps it off (TEN-358).
 	HealthGating *HealthGating `json:"health_gating,omitempty"`
-	// LazyTools enables on-demand tool loading (TEN-228): the per-turn tool array
-	// carries only the ranked working set + a load_tool meta-tool, with a cheap
-	// name+description catalog of the rest in the system prompt. Off by default
-	// (additive). Set `"lazy_tools": true` in config.json to try it.
-	LazyTools bool `json:"lazy_tools,omitempty"`
+	// LazyTools sets on-demand tool loading (TEN-228): the per-turn tool array
+	// carries only the working set plus the tool_search and load_tool
+	// meta-tools, with a cheap catalog of every tool in the system prompt.
+	// Absent = automatic, on above the model's lazy_tools_above enabled tools
+	// (40 by default); true = always on; false = always off (TEN-687).
+	LazyTools *bool `json:"lazy_tools,omitempty"`
 	// PerTurnToolRanking re-ranks the surfaced tools every turn instead of
 	// keeping a sticky, append-only set per session (TEN-505). The sticky set
 	// (default) keeps the tools array stable so a self-hosted model server's
@@ -379,6 +380,10 @@ type Provider struct {
 	// model is given, in tokens: 0 = the backend's default, a negative value =
 	// no cap. The full result stays in the archive (TEN-686).
 	MaxToolResultTokens int `json:"max_tool_result_tokens,omitempty"`
+	// LazyToolsAbove is how many enabled tools turn on-demand tool loading on
+	// by itself while lazy_tools is unset: 0 = the default of 40, a negative
+	// value = never by itself (TEN-687).
+	LazyToolsAbove int `json:"lazy_tools_above,omitempty"`
 }
 
 // Route is the persisted prompt-router configuration. Provider is
