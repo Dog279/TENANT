@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -58,7 +59,7 @@ func TestParseResultGarbage(t *testing.T) {
 
 func TestBuildResponsePlainText(t *testing.T) {
 	res, _ := parseResult(successEnvelope)
-	out, err := buildResponse(res, toolfmt.AdapterFor("qwen"))
+	out, err := buildResponse(res, toolfmt.AdapterFor("qwen"), nil)
 	if err != nil {
 		t.Fatalf("buildResponse: %v", err)
 	}
@@ -75,7 +76,7 @@ func TestBuildResponseExtractsQwenToolCalls(t *testing.T) {
 	res := &cliResult{
 		Result: "I'll check the ledger.\n<tool_call>\n{\"name\": \"memory_recall\", \"arguments\": {\"q\": \"burn rate\"}}\n</tool_call>",
 	}
-	out, err := buildResponse(res, toolfmt.AdapterFor("qwen"))
+	out, err := buildResponse(res, toolfmt.AdapterFor("qwen"), nil)
 	if err != nil {
 		t.Fatalf("buildResponse: %v", err)
 	}
@@ -118,6 +119,58 @@ func TestBuildPromptSplitsSystemAndTranscript(t *testing.T) {
 	}
 	if strings.Contains(prompt, "planner") {
 		t.Fatalf("system leaked into transcript:\n%s", prompt)
+	}
+	// An earlier call is written in the form the next one is asked for (TEN-693).
+	if want := "<tool_call>\n{\"name\": \"list_tasks\", \"arguments\": {}}\n</tool_call>"; !strings.Contains(prompt, want) {
+		t.Fatalf("the earlier call is not in the qwen form:\n%s", prompt)
+	}
+}
+
+// Claude's own call form is read when the asked-for format found nothing
+// (TEN-693): a parameter the schema declares a string stays as written, any
+// other is typed, and the call's markup leaves the text.
+func TestBuildResponseReadsClaudesOwnCallForm(t *testing.T) {
+	tools := []model.ToolSpec{{Name: "os_read_file", Parameters: json.RawMessage(
+		`{"type":"object","properties":{"path":{"type":"string"},"note":{"type":["string","null"]},"limit":{"type":"integer"},"tags":{"type":"array"}}}`)}}
+	res := &cliResult{Result: "Continuing to birch.txt.\n\n\n<invoke name=\"os_read_file\">\n" +
+		"<parameter name=\"path\">/tmp/trail/birch.txt</parameter>\n<parameter name=\"note\">7</parameter>\n" +
+		"<parameter name=\"limit\">5</parameter>\n<parameter name=\"tags\">[\"a\", \"b\"]</parameter>\n</invoke>"}
+	out, err := buildResponse(res, toolfmt.AdapterFor("qwen"), tools)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.FinishReason != "tool_calls" || len(out.ToolCalls) != 1 || out.ToolCalls[0].Name != "os_read_file" {
+		t.Fatalf("the call was not read: %+v", out)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(out.ToolCalls[0].Arguments, &got); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"path": "/tmp/trail/birch.txt", "note": "7", "limit": float64(5), "tags": []any{"a", "b"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("arguments = %v, want %v", got, want)
+	}
+	if out.Text != "Continuing to birch.txt." {
+		t.Errorf("text = %q", out.Text)
+	}
+}
+
+// Several calls, a wrapper and namespaced tags are read; a block naming a tool
+// that was not offered is prose and stays in the answer.
+func TestBuildResponseClaudesFormEdges(t *testing.T) {
+	tools := []model.ToolSpec{{Name: "fixture_ticket_get", Parameters: json.RawMessage(`{"type":"object","properties":{"ticket_id":{"type":"string"}}}`)}}
+	res := &cliResult{Result: "<function_calls>\n<invoke name=\"fixture_ticket_get\">\n<parameter name=\"ticket_id\">T-203</parameter>\n</invoke>\n" +
+		"<x:invoke name=\"fixture_ticket_get\">\n<x:parameter name=\"ticket_id\">T-204</x:parameter>\n</x:invoke>\n</function_calls>"}
+	out, _ := buildResponse(res, toolfmt.AdapterFor("qwen"), tools)
+	if len(out.ToolCalls) != 2 || out.ToolCalls[0].ID != "call_0" || out.ToolCalls[1].ID != "call_1" ||
+		string(out.ToolCalls[1].Arguments) != `{"ticket_id":"T-204"}` || out.Text != "" {
+		t.Fatalf("calls = %+v, text = %q", out.ToolCalls, out.Text)
+	}
+
+	prose := "To read a file you would write <invoke name=\"os_delete\"><parameter name=\"path\">/x</parameter></invoke>."
+	out, _ = buildResponse(&cliResult{Result: prose}, toolfmt.AdapterFor("qwen"), tools)
+	if len(out.ToolCalls) != 0 || out.FinishReason != "stop" || out.Text != prose {
+		t.Fatalf("a call to a tool that was not offered was read: %+v", out)
 	}
 }
 

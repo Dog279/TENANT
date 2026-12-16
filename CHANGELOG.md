@@ -5,6 +5,11 @@ Releases page.
 
 ## Unreleased
 
+- **The Claude Code provider reads a tool call written in Claude's own form.** Some calls
+  into a chain, Opus now and then wrote the next call as `<invoke name="…">` in place of
+  the format Tenant asks for. Tenant took that text for the answer, and the turn stopped
+  in the middle. The provider now reads that form, for the tools on offer only, and shows
+  the model its earlier calls in the format it is asked for. (TEN-693)
 - **The Claude Code provider starts the CLI with nothing of its own.** `claude -p` used to
   run with the CLI's built-in tools, your own Claude Code connectors, settings, hooks and
   skills, in the folder Tenant was started in. The model then called the CLI's tools

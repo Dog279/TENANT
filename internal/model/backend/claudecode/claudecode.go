@@ -46,6 +46,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"sort"
@@ -185,7 +186,7 @@ func (b *Backend) Generate(ctx context.Context, req model.GenerateRequest) (*mod
 		"in", res.Usage.InputTokens, "out", res.Usage.OutputTokens,
 		"cache_read", res.Usage.CacheReadInputTokens, "cost_usd", res.TotalCostUSD)
 
-	return buildResponse(res, adapter)
+	return buildResponse(res, adapter, req.Tools)
 }
 
 // dropScratch removes a call's folder. One left behind holds that call's
@@ -329,7 +330,7 @@ func buildPrompt(req model.GenerateRequest, adapter toolfmt.Adapter) (system, pr
 				fmt.Fprintf(&tr, "[assistant]\n%s\n\n", m.Content)
 			}
 			for _, tc := range m.ToolCalls {
-				fmt.Fprintf(&tr, "[assistant tool call %s]\n%s(%s)\n\n", tc.ID, tc.Name, string(tc.Arguments))
+				fmt.Fprintf(&tr, "[assistant tool call %s]\n%s\n\n", tc.ID, pastCall(adapter, tc))
 			}
 		default: // user
 			if m.Content != "" {
@@ -393,7 +394,7 @@ func parseResult(stdout string) (*cliResult, error) {
 
 // buildResponse maps a parsed CLI result onto the model contract, running the
 // toolfmt safety-net parse so text-format tool calls become structured calls.
-func buildResponse(res *cliResult, adapter toolfmt.Adapter) (*model.GenerateResponse, error) {
+func buildResponse(res *cliResult, adapter toolfmt.Adapter, tools []model.ToolSpec) (*model.GenerateResponse, error) {
 	out := &model.GenerateResponse{
 		FinishReason: "stop",
 		Usage: model.Usage{
@@ -410,6 +411,10 @@ func buildResponse(res *cliResult, adapter toolfmt.Adapter) (*model.GenerateResp
 		// the turn — same posture as the vllm safety net.
 		calls = nil
 	}
+	if len(calls) == 0 {
+		// Claude's own form, when it slips out of the format asked for.
+		calls, raw = parseInvokeCalls(raw, tools)
+	}
 	if len(calls) > 0 {
 		out.ToolCalls = calls
 		out.FinishReason = "tool_calls"
@@ -417,6 +422,93 @@ func buildResponse(res *cliResult, adapter toolfmt.Adapter) (*model.GenerateResp
 	}
 	out.Text = strings.TrimSpace(adapter.CleanText(raw))
 	return out, nil
+}
+
+// A tool call in Claude's own form, which the model now and then writes in
+// place of the format it was asked for, most often some calls into a chain
+// (TEN-693):
+//
+//	<invoke name="os_read_file">
+//	<parameter name="path">/tmp/trail/birch.txt</parameter>
+//	</invoke>
+//
+// The tags may carry a namespace prefix, and a <function_calls> pair may wrap
+// the calls.
+var (
+	invokeRE      = regexp.MustCompile(`(?s)<(?:\w+:)?invoke name="([^"]+)">(.*?)</(?:\w+:)?invoke>`)
+	invokeParamRE = regexp.MustCompile(`(?s)<(?:\w+:)?parameter name="([^"]+)">(.*?)</(?:\w+:)?parameter>`)
+	invokeWrapRE  = regexp.MustCompile(`</?(?:\w+:)?function_calls>`)
+)
+
+// parseInvokeCalls reads the calls text makes in Claude's own form and returns
+// them with the text that is left. Only a call to one of tools counts: any
+// other block is prose about calls and stays where it is. A parameter the
+// tool's schema declares a string is taken as written; any other is JSON when
+// it parses as JSON (a number, true, a list), else a string.
+func parseInvokeCalls(text string, tools []model.ToolSpec) (calls []model.ToolCall, rest string) {
+	strs := map[string]map[string]bool{}
+	for _, t := range tools {
+		strs[t.Name] = stringParams(t.Parameters)
+	}
+	rest = invokeRE.ReplaceAllStringFunc(text, func(block string) string {
+		m := invokeRE.FindStringSubmatch(block)
+		isString, offered := strs[m[1]]
+		if !offered {
+			return block
+		}
+		args := map[string]json.RawMessage{}
+		for _, pm := range invokeParamRE.FindAllStringSubmatch(m[2], -1) {
+			if v := strings.TrimSpace(pm[2]); !isString[pm[1]] && json.Valid([]byte(v)) {
+				args[pm[1]] = json.RawMessage(v)
+				continue
+			}
+			quoted, _ := json.Marshal(pm[2])
+			args[pm[1]] = quoted
+		}
+		argsJSON, _ := json.Marshal(args)
+		calls = append(calls, model.ToolCall{ID: fmt.Sprintf("call_%d", len(calls)), Name: m[1], Arguments: argsJSON})
+		return ""
+	})
+	if len(calls) > 0 {
+		rest = invokeWrapRE.ReplaceAllString(rest, "")
+	}
+	return calls, rest
+}
+
+// stringParams reports, per parameter of a tool's JSON schema, whether it is
+// declared a string ("string", or a list of types with "string" in it).
+func stringParams(schema json.RawMessage) map[string]bool {
+	var s struct {
+		Properties map[string]struct {
+			Type any `json:"type"`
+		} `json:"properties"`
+	}
+	_ = json.Unmarshal(schema, &s) // no schema, or an odd one: no parameter is a string
+	out := make(map[string]bool, len(s.Properties))
+	for name, p := range s.Properties {
+		switch t := p.Type.(type) {
+		case string:
+			out[name] = t == "string"
+		case []any:
+			out[name] = slices.Contains(t, any("string"))
+		}
+	}
+	return out
+}
+
+// pastCall writes a call the model made earlier in the form its next call is
+// asked for, so the transcript shows that form and not another (TEN-693). A
+// format with no text form of its own keeps name(args).
+func pastCall(adapter toolfmt.Adapter, tc model.ToolCall) string {
+	args := tc.Arguments
+	if len(args) == 0 {
+		args = json.RawMessage(`{}`)
+	}
+	if adapter.Name() != "qwen" {
+		return tc.Name + "(" + string(args) + ")"
+	}
+	name, _ := json.Marshal(tc.Name)
+	return fmt.Sprintf("<tool_call>\n{\"name\": %s, \"arguments\": %s}\n</tool_call>", name, args)
 }
 
 // ----- inner tool reporting -----
