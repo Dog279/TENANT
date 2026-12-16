@@ -279,6 +279,55 @@ func TestRetrieverChecksRequiredTools(t *testing.T) {
 	}
 }
 
+// skill_read returns the steps of a skill that would be offered here, and for
+// any other says why without the steps: no such skill, not trusted, turned
+// off, or needing tools that are off, checked as the retriever checks them
+// (TEN-688).
+func TestSkillReadOnlyReadsOfferedSkills(t *testing.T) {
+	ctx := context.Background()
+	st := memSkills(t)
+	add := func(name, trust string, reqs ...string) {
+		t.Helper()
+		if _, err := st.Upsert(ctx, &skills.Skill{AgentID: "main", Name: name, Description: "d " + name, Recipe: "SECRET-STEPS " + name,
+			Enabled: true, Trust: trust, RequiresTools: reqs}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("deploy", skills.TrustTrusted)
+	add("habit", skills.TrustUntrusted)
+	add("paused", skills.TrustTrusted)
+	add("shell", skills.TrustTrusted, "os_exec")
+	if _, err := st.SetEnabledByName(ctx, "main", "paused", false); err != nil {
+		t.Fatal(err)
+	}
+	tool := skillTool{st: st, agentID: "main", tools: fakeToolList{{Name: "os_exec", Enabled: false}}}
+	read := func(name string) (string, bool) {
+		args, _ := json.Marshal(map[string]string{"name": name})
+		out, isErr, err := tool.Dispatch(ctx, model.ToolCall{Name: "skill_read", Arguments: args})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out, isErr
+	}
+	if out, isErr := read("deploy"); isErr || out != "Skill \"deploy\": d deploy\n\nSECRET-STEPS deploy" {
+		t.Errorf("trusted skill: %q, %v", out, isErr)
+	}
+	for name, why := range map[string]string{
+		"nope":   `There is no skill named "nope".`,
+		"habit":  "not trusted yet; the operator reviews a skill before it is used",
+		"paused": "disabled",
+		"shell":  "needs tools not available here: os_exec",
+	} {
+		out, isErr := read(name)
+		if !isErr || !strings.Contains(out, why) || strings.Contains(out, "SECRET-STEPS") {
+			t.Errorf("%s: %q, %v; want a refusal with %q and no steps", name, out, isErr, why)
+		}
+	}
+	if out, isErr, _ := (skillTool{st: st, agentID: "main"}).readSkill(ctx, model.ToolCall{Arguments: json.RawMessage(`{"name":"shell"}`)}); isErr {
+		t.Errorf("with no tool list (as the retriever has none), the tools are not checked: %q", out)
+	}
+}
+
 // Seeds are recorded as seeds, trusted, not as skills the operator wrote.
 func TestSeedsAreRecordedAsSeeds(t *testing.T) {
 	ctx := context.Background()

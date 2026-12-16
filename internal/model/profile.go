@@ -94,8 +94,12 @@ type Profile struct {
 	// LazyToolsAbove is how many enabled tools turn on-demand tool loading on
 	// by itself when config.json leaves lazy_tools unset: on above this many.
 	// 0 = defaultLazyToolsAbove; a negative value = never by itself (TEN-687).
-	LazyToolsAbove int            `yaml:"lazy_tools_above,omitempty"`
-	Capabilities   map[string]any `yaml:"capabilities,omitempty"`
+	LazyToolsAbove int `yaml:"lazy_tools_above,omitempty"`
+	// SkillsInline keeps every picked skill's full body in the prompt, for a
+	// model that does not read a skill before acting. Off, a body of 600
+	// characters or more is listed by name and read with skill_read (TEN-688).
+	SkillsInline bool           `yaml:"skills_inline,omitempty"`
+	Capabilities map[string]any `yaml:"capabilities,omitempty"`
 }
 
 // OperationalBudget is the token budget the runtime actually plans against

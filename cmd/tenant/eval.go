@@ -809,8 +809,9 @@ type evalTask struct {
 // retrieval can't leak one task's turns into another and the operator's real
 // stores are never written; memory-recall tasks are seeded before the turn. A
 // task with injected_wiki gets a per-task wiki overlay so its corpus is
-// isolated (TEN-220). The run store lets the runner read what the turn cost
-// without touching the operator's runs.db (TEN-684).
+// isolated (TEN-220); one with injected skills gets skill_read (TEN-688). The
+// run store lets the runner read what the turn cost without touching the
+// operator's runs.db (TEN-684).
 func openEvalTask(ctx context.Context, agentID string, t *eval.Task, surface evalToolSurface, emb model.Embedder, embedderID string) (*evalTask, error) {
 	tr := &evalTask{tools: surface, disp: surface}
 	var err error
@@ -829,12 +830,16 @@ func openEvalTask(ctx context.Context, agentID string, t *eval.Task, surface eva
 			return fail("seed memory", err)
 		}
 	}
+	if sk, ok := taskSkills(t).(tlSkills); ok { // skill_read, for a task that injects skills (TEN-688)
+		ov := newEvalOverlay(surface, sk)
+		tr.tools, tr.disp = ov, ov
+	}
 	if t != nil && len(t.InjectedWiki) > 0 {
 		wd, cu, werr := buildInjectedWiki(ctx, t.InjectedWiki, emb, embedderID)
 		if werr != nil {
 			return fail("inject wiki", werr)
 		}
-		ov := newEvalOverlay(surface, wd)
+		ov := newEvalOverlay(tr.tools, wd)
 		tr.wikiCleanup, tr.tools, tr.disp = cu, ov, ov
 	}
 	if tr.runs, err = runtrace.Open(":memory:", runtrace.Config{}); err != nil {
@@ -924,13 +929,14 @@ func (r *evalAgentRunner) run(ctx context.Context, req agent.TurnRequest) (strin
 }
 
 // turnStats is what a turn cost, but its model calls (the runner counts
-// those): its tool calls, the tokens its run record counted, and the tool
-// definitions' tokens in its first call.
+// those): its tool calls, the tokens its run record counted, the tool
+// definitions' tokens in its first call, and its skills section's (TEN-688).
 func turnStats(ctx context.Context, res *agent.TurnResult, runs *runtrace.Store) eval.TurnStats {
 	st := eval.TurnStats{ToolCalls: len(res.ToolTrace)}
 	if len(res.Reports) > 0 {
 		st.ToolDefTokens = res.Reports[0].ToolTokens
 	}
+	st.SkillsTokens = res.SkillsTokens
 	if runs != nil {
 		// The turn's own deadline may have passed; its record was still written.
 		if run, err := runs.Get(context.WithoutCancel(ctx), res.TraceID); err == nil {

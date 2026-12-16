@@ -620,6 +620,9 @@ type TurnResult struct {
 	Reports    []assemble.BudgetReport // per-iteration budget reports
 	Truncated  bool                    // true if ceiling forced a synthesis
 	Error      error
+	// SkillsTokens estimates the skills section of the system prompt, at
+	// toolResultCharsPerToken; 0 when no skill was picked (TEN-688).
+	SkillsTokens int
 }
 
 type conversationKey struct{}
@@ -919,18 +922,12 @@ func (a *Agent) Turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 
 	// 5b. Retrieve relevant T4 skills (reusable recipes) and fold them
 	// into the system prompt for this turn — rides the existing
-	// system-prompt budget; no assembler surgery.
+	// system-prompt budget; no assembler surgery. A long one is indexed and
+	// skill_read joins the tools (TEN-688).
 	sysPrompt := a.systemPrompt()
-	if a.cfg.Skills != nil {
-		if cards, serr := a.cfg.Skills.RetrieveSkills(ctx, queryEmbedding, 3); serr == nil && len(cards) > 0 {
-			sysPrompt += renderSkills(cards)
-			names := make([]string, len(cards))
-			for i, c := range cards {
-				names[i] = c.Name
-			}
-			a.emit(Event{Kind: EventSkills, Text: strings.Join(names, ", ")})
-		}
-	}
+	skillsSection, availableTools := a.turnSkills(ctx, queryEmbedding, profile, availableTools)
+	sysPrompt += skillsSection
+	result.SkillsTokens = len(skillsSection) / toolResultCharsPerToken
 
 	// 5d. Lazy tool loading (TEN-228): inject the cheap catalog of every
 	// enabled tool into the system prompt. It lists all of them, active or not,
@@ -1787,14 +1784,61 @@ func summarizeToolMemory(msgs []working.Message) string {
 	return b.String()
 }
 
-// renderSkills formats retrieved T4 skills as a system-prompt block.
-func renderSkills(cards []SkillCard) string {
+// SkillReadTool is the tool that returns a skill's full body (TEN-688).
+const SkillReadTool = "skill_read"
+
+// skillInlineMax is the body length, in characters, from which a picked skill
+// is listed in the prompt by name and description and read with SkillReadTool,
+// instead of written out in full (TEN-688).
+const skillInlineMax = 600
+
+// turnSkills retrieves the turn's skills, emits their names and renders the
+// prompt section ("" when none). A long body is indexed only when the model
+// can read it: skill_read is enabled and allowed for the profile, and the
+// profile does not keep skills inline. When one is, skill_read is appended to
+// tools if the ranker left it out, at the end so the array only grows, and
+// joins the sticky set so later turns keep it in place (TEN-505, TEN-688).
+func (a *Agent) turnSkills(ctx context.Context, emb []float32, profile model.Profile, tools []model.ToolSpec) (string, []model.ToolSpec) {
+	if a.cfg.Skills == nil {
+		return "", tools
+	}
+	cards, err := a.cfg.Skills.RetrieveSkills(ctx, emb, 3)
+	if err != nil || len(cards) == 0 {
+		return "", tools
+	}
+	names := make([]string, len(cards))
+	for i, c := range cards {
+		names[i] = c.Name
+	}
+	a.emit(Event{Kind: EventSkills, Text: strings.Join(names, ", ")})
+	read, canRead := a.cfg.Tools.Get(SkillReadTool)
+	canRead = canRead && !profile.SkillsInline && (read.Gate == "" || profile.AllowsTool(read.Gate))
+	section, indexed := renderSkills(cards, canRead)
+	offered := slices.ContainsFunc(tools, func(s model.ToolSpec) bool { return s.Name == SkillReadTool })
+	if indexed && !offered {
+		read.Parameters = model.MinifySchema(read.Parameters) // as the ranked tools were (TEN-227)
+		tools = append(tools, read)
+		a.stickTool(SkillReadTool)
+	}
+	return section, tools
+}
+
+// renderSkills formats retrieved T4 skills as a system-prompt block. With
+// index set, a body of skillInlineMax characters or more is left out and a
+// line names the skill_read call that returns it; indexed reports whether
+// any was (TEN-688).
+func renderSkills(cards []SkillCard, index bool) (section string, indexed bool) {
 	var b strings.Builder
 	b.WriteString("\n\n## Skills — reusable procedures you can follow when relevant:\n")
 	for _, c := range cards {
+		if index && utf8.RuneCountInString(c.Recipe) >= skillInlineMax {
+			fmt.Fprintf(&b, "- %s: %s\n  Read its steps with %s(name=%q) before you follow it.\n", c.Name, c.Description, SkillReadTool, c.Name)
+			indexed = true
+			continue
+		}
 		fmt.Fprintf(&b, "- %s: %s\n  %s\n", c.Name, c.Description, c.Recipe)
 	}
-	return b.String()
+	return b.String(), indexed
 }
 
 // thinking tells the live feed a model call is starting (TEN-342), so a slow

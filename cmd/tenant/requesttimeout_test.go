@@ -41,7 +41,7 @@ func TestRequestTimeout_ProviderToProfiles(t *testing.T) {
 // (applyProviderLimits in finishModelRouter) (TEN-686).
 func TestMaxToolResultTokens_ProviderToProfiles(t *testing.T) {
 	dir := t.TempDir()
-	cfg := `{"provider":"a","providers":{"a":{"kind":"anthropic","model":"claude-test","max_tool_result_tokens":2048,"lazy_tools_above":60}}}`
+	cfg := `{"provider":"a","providers":{"a":{"kind":"anthropic","model":"claude-test","max_tool_result_tokens":2048,"lazy_tools_above":60,"skills_inline":true}}}`
 	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -49,8 +49,8 @@ func TestMaxToolResultTokens_ProviderToProfiles(t *testing.T) {
 	if err := c.applyLaunchConfig(); err != nil {
 		t.Fatal(err)
 	}
-	if c.maxToolResult != 2048 || c.lazyAbove != 60 {
-		t.Fatalf("maxToolResult = %d, lazyAbove = %d, want 2048 and 60", c.maxToolResult, c.lazyAbove)
+	if c.maxToolResult != 2048 || c.lazyAbove != 60 || !c.skillsInline {
+		t.Fatalf("maxToolResult = %d, lazyAbove = %d, skillsInline = %v, want 2048, 60 and true", c.maxToolResult, c.lazyAbove, c.skillsInline)
 	}
 	c.genAPIKey = "test"
 	gen, _, err := genProfiles(c)
@@ -58,8 +58,8 @@ func TestMaxToolResultTokens_ProviderToProfiles(t *testing.T) {
 		t.Fatalf("genProfiles: %d profiles, %v", len(gen), err)
 	}
 	for _, p := range gen {
-		if p.ToolResultCap() != 2048 || p.LazyToolsThreshold() != 60 {
-			t.Errorf("%s: cap %d, lazy threshold %d, want 2048 and 60 (TEN-687)", p.ID, p.ToolResultCap(), p.LazyToolsThreshold())
+		if p.ToolResultCap() != 2048 || p.LazyToolsThreshold() != 60 || !p.SkillsInline {
+			t.Errorf("%s: cap %d, lazy threshold %d, skills inline %v, want 2048, 60 and true (TEN-687, TEN-688)", p.ID, p.ToolResultCap(), p.LazyToolsThreshold(), p.SkillsInline)
 		}
 	}
 	reg := model.NewEmptyRegistry()
@@ -68,12 +68,12 @@ func TestMaxToolResultTokens_ProviderToProfiles(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := applyProviderLimits(reg, -1, -1); err != nil {
+	if err := applyProviderLimits(reg, -1, -1, true); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range reg.IDs() {
-		if p, _ := reg.ByID(id); p.ToolResultCap() != -1 || p.LazyToolsThreshold() != -1 {
-			t.Errorf("%s: cap %d, lazy threshold %d after a launch-time -1, want -1 (off)", id, p.ToolResultCap(), p.LazyToolsThreshold())
+		if p, _ := reg.ByID(id); p.ToolResultCap() != -1 || p.LazyToolsThreshold() != -1 || !p.SkillsInline {
+			t.Errorf("%s: cap %d, lazy threshold %d, skills inline %v after a launch-time -1, -1, true", id, p.ToolResultCap(), p.LazyToolsThreshold(), p.SkillsInline)
 		}
 	}
 }

@@ -161,6 +161,17 @@ func TestToolLoopFixturesAnswerTheTasks(t *testing.T) {
 	cur = "tl-13-skill-incident"
 	code, hops := follow("T-200")
 	answers[cur] = fmt.Sprintf("RES/%s/%d", code, hops)
+	cur = "tl-14-skill-long-hold"
+	_ = json.Unmarshal([]byte(call("order_get", map[string]string{"order_id": "O-1002"})), &order)
+	held, least, heldSupplier := "", 0, ""
+	for _, l := range order.Lines {
+		itemInfo(l.SKU)
+		if v := l.Qty * cents(item.Price); held == "" || v < least {
+			held, least, heldSupplier = l.SKU, v, item.Supplier
+		}
+	}
+	call("supplier_info", map[string]string{"supplier_id": heldSupplier})
+	answers[cur] = fmt.Sprintf("Note:\nHOLD/%s/%s/%d/%d", heldSupplier, strings.TrimPrefix(held, "SKU-"), least/100, units(held))
 
 	if len(made["tl-06-chain9-files"]) < 8 || len(call("audit_log", map[string]string{"day": tlAuditDay})) < 60_000 {
 		t.Errorf("the trail is shorter than 8 files, or the whole log is not large")
@@ -170,7 +181,7 @@ func TestToolLoopFixturesAnswerTheTasks(t *testing.T) {
 		t.Fatal(err)
 	}
 	tasks := h.FilterSubset(eval.SubsetToolLoop)
-	if len(tasks) != 13 {
+	if len(tasks) != 14 {
 		t.Fatalf("%d tool-loop tasks", len(tasks))
 	}
 	for _, task := range h.FilterSubset(eval.SubsetFull) {
@@ -183,6 +194,10 @@ func TestToolLoopFixturesAnswerTheTasks(t *testing.T) {
 		scored.Fixture = &eval.Fixture{ToolCalls: made[task.ID], Response: answers[task.ID]}
 		if res := eval.ScoreFixture(&scored); !res.Passed {
 			t.Errorf("%s fails on a correct run of its fixtures: %v", task.ID, res.Failures)
+		}
+		// tl-14's skill must be long enough to be indexed, not inlined (TEN-688).
+		if task.ID == "tl-14-skill-long-hold" && (len(task.InjectedSkills) != 1 || len([]rune(task.InjectedSkills[0].Recipe)) < 900) {
+			t.Errorf("tl-14 injects %d skills, or its body is not well over 600 characters", len(task.InjectedSkills))
 		}
 	}
 }
@@ -235,4 +250,31 @@ func (*stubSurface) Search(context.Context, []float32, int) ([]model.ToolSpec, e
 func (*stubSurface) All() []model.ToolSpec { return nil }
 func (*stubSurface) Dispatch(context.Context, model.ToolCall) (string, bool, error) {
 	return "", true, nil
+}
+
+// A task that injects skills is given skill_read, which serves them by name;
+// one that injects none is not (TEN-688).
+func TestEvalSkillReadOnlyForTasksWithSkills(t *testing.T) {
+	ctx := context.Background()
+	withSkills := &eval.Task{InjectedSkills: []eval.InjectedSkill{{Name: "hold", Description: "d", Recipe: "the steps"}}}
+	for _, c := range []struct {
+		task *eval.Task
+		want bool
+	}{{withSkills, true}, {&eval.Task{}, false}, {nil, false}} {
+		tr, err := openEvalTask(ctx, "eval-x", c.task, &stubSurface{}, nil, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, got := tr.tools.Get("skill_read")
+		if got != c.want {
+			t.Errorf("task %+v: skill_read offered = %v, want %v", c.task, got, c.want)
+		}
+		if got {
+			out, isErr, _ := tr.disp.Dispatch(ctx, model.ToolCall{Name: "skill_read", Arguments: json.RawMessage(`{"name":"hold"}`)})
+			if isErr || !strings.Contains(out, "the steps") {
+				t.Errorf("skill_read(hold) = %q, %v", out, isErr)
+			}
+		}
+		tr.close()
+	}
 }

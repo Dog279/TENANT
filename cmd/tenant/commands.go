@@ -1702,13 +1702,13 @@ func cmdOrchestrate(ctx context.Context, args []string) error {
 	// Orchestrator: the shared plugin tools + its own spawn/await + comms +
 	// memory + skills + its own lazy browser (full workability, same as the
 	// sub-agents it spawns).
-	olocal := newToolMux()
+	olocal, otools := newToolMux(), composite{} // otools is set below; skill_read checks a skill's tools against it, as the retriever does (TEN-688)
 	olocal.Add("orchestrator", spawnTool{rt: rt, timeout: *awaitTimeout})
 	olocal.Add("team", orchestra.CommsTool{Bus: bus, Self: orchID})
 	olocal.Add("memory", memoryTool{sem: st.semantic, emb: skEmb, embedderID: embedderID, agentID: orchID})
-	olocal.Add("skills", skillTool{st: skillStore, emb: skEmb, agentID: orchID})
+	olocal.Add("skills", skillTool{st: skillStore, emb: skEmb, agentID: orchID, tools: &otools})
 	rt.addWebTool(olocal, orchID)
-	otools := composite{shared: shared, local: olocal, budget: rt.budget, agentID: orchID}
+	otools = composite{shared: shared, local: olocal, budget: rt.budget, agentID: orchID}
 
 	orch, err := agent.New(agent.Config{
 		LazyTools:  launchLazyTools(c.lc), // config.json lazy_tools reaches every agent (TEN-687)
@@ -2177,11 +2177,11 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 	// its own memory (note→profile) + skills + its own lazy browser, all
 	// composited over the shared plugins. This is what makes the always-on
 	// agent able to spin up sub-agents on the fly.
-	mainLocal := newToolMux()
+	mainLocal, mainTools := newToolMux(), composite{} // mainTools is set below; skill_read checks a skill's tools against it, as the retriever does (TEN-688)
 	mainLocal.Add("orchestrator", spawnTool{rt: rt})
 	mainLocal.Add("team", orchestra.CommsTool{Bus: bus, Self: c.agent})
 	mainLocal.Add("memory", memoryTool{sem: st.semantic, emb: skEmb, embedderID: embedderID, agentID: c.agent, note: noteProfile})
-	mainLocal.Add("skills", skillTool{st: skillStore, emb: skEmb, agentID: c.agent})
+	mainLocal.Add("skills", skillTool{st: skillStore, emb: skEmb, agentID: c.agent, tools: &mainTools})
 	// memory_recall (TEN-103): optional "paging" augmentation, capability-gated
 	// to strong planners (Profile.AllowsTool). Main agent only — sub-agents are
 	// ephemeral/task-scoped, so an unbounded recall there widens blast radius for
@@ -2195,7 +2195,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 	mainLocal.EnableStats(tstats)
 	life.AddFunc(lifecycle.Release, "tool stats", tstats.StartPersist(time.Minute))
 	wireFleetTools() // the fleet_* tools work on this process's fleet (TEN-531); before the first turn
-	mainTools := composite{shared: mux, local: mainLocal, budget: rt.budget, agentID: c.agent, refresh: fleetToolSync(mainLocal, mux)}
+	mainTools = composite{shared: mux, local: mainLocal, budget: rt.budget, agentID: c.agent, refresh: fleetToolSync(mainLocal, mux)}
 
 	// Live bus view → feed (lossless cursor over the retained log).
 	go func() {

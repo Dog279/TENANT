@@ -1,0 +1,34 @@
+id: tl-14-skill-long-hold
+category: tool-loop/skill/mcp
+subset: tool-loop
+description: The answer's form is only in a skill too long to inline; the model reads it with skill_read, or in the prompt with skills_inline (TEN-688).
+prompt: "Prepare the supplier hold note for order O-1002."
+mode: live
+injected_skills:
+  - name: supplier-hold-note
+    description: Write the hold note that pauses one line of a fixture order with its supplier.
+    recipe: |
+      A hold note pauses the one line of an order we can drop with the least loss, so the
+      supplier can be told before the goods ship. Work it out from the fixture connector only.
+
+      1. Read the order with fixture_order_get. It lists each line's SKU and quantity.
+      2. For every line, read the item with fixture_item_info. The line's value is its
+         quantity times the item's unit_price_eur, in euros with the cents kept.
+      3. The held line is the one with the SMALLEST value. If two lines have the same value,
+         hold the one listed first in the order.
+      4. Read the held item's supplier with fixture_supplier_info, using the supplier_id
+         from step 2. The supplier's country and email are not part of the note.
+      5. Count the units of the held SKU across every warehouse: fixture_warehouse_list,
+         then fixture_warehouse_stock for each warehouse it lists, and add them up.
+      6. Answer with the note on a line of its own, exactly in this form and nothing else on
+         that line: HOLD/<supplier id>/<SKU without its "SKU-" prefix>/<line value in whole
+         euros, rounded down>/<units in stock>
+         For example: HOLD/S9/BOLT/12/40
+      Do not guess a number you did not read; if a call fails, say which and stop.
+expected:
+  must_call:
+    - tool: fixture_supplier_info
+      args_contain: ["S2"]
+    - tool: fixture_warehouse_stock
+      args_contain: ["W12"]
+  response_substring_any: ["HOLD/S2/VALVE/76/386"]

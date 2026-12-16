@@ -13,6 +13,7 @@ import (
 
 	"tenant/internal/agent"
 	"tenant/internal/eval"
+	"tenant/internal/model"
 	"tenant/internal/plugins/mcpremote"
 )
 
@@ -292,11 +293,27 @@ func tlSupportTools(s *mcp.Server) {
 }
 
 // tlSkills hands a task's injected skills to its agent, as the skills store
-// would retrieve them.
+// would retrieve them, and serves them to skill_read by name: the eval's
+// skills are all trusted (TEN-688).
 type tlSkills []agent.SkillCard
 
 func (s tlSkills) RetrieveSkills(context.Context, []float32, int) ([]agent.SkillCard, error) {
 	return s, nil
+}
+
+func (s tlSkills) Tools() []model.ToolSpec { return []model.ToolSpec{skillReadSpec()} }
+
+func (s tlSkills) Dispatch(_ context.Context, call model.ToolCall) (string, bool, error) {
+	name, err := skillReadName(call)
+	if err != nil {
+		return "invalid arguments: " + err.Error(), true, nil
+	}
+	for _, c := range s {
+		if c.Name == name {
+			return skillReadText(c.Name, c.Description, c.Recipe), false, nil
+		}
+	}
+	return fmt.Sprintf("There is no skill named %q.", name), true, nil
 }
 
 // taskSkills is a task's injected skills, or nil when it has none.

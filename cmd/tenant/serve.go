@@ -493,11 +493,11 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 	rt := newTeamRuntime(teamCfg)
 	life.AddFunc(lifecycle.Release, "team runtime", rt.Close)
 
-	mainLocal := newToolMux()
+	mainLocal, mainTools := newToolMux(), composite{} // mainTools is set below; skill_read checks a skill's tools against it, as the retriever does (TEN-688)
 	mainLocal.Add("orchestrator", spawnTool{rt: rt})
 	mainLocal.Add("team", orchestra.CommsTool{Bus: bus, Self: c.agent})
 	mainLocal.Add("memory", memoryTool{sem: st.semantic, emb: skEmb, embedderID: embedderID, agentID: c.agent, note: noteProfile})
-	mainLocal.Add("skills", skillTool{st: skillStore, emb: skEmb, agentID: c.agent})
+	mainLocal.Add("skills", skillTool{st: skillStore, emb: skEmb, agentID: c.agent, tools: &mainTools})
 	mainLocal.Add("recall", &recallTool{episodic: st.episodic, semantic: st.semantic, archive: st.archive.Reader(), emb: skEmb, embedderID: embedderID, agentID: c.agent})
 	rt.addWebTool(mainLocal, c.agent)
 	// Quality v2 Phase 1: count every dispatch. One shared stats set across
@@ -508,7 +508,7 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 	mainLocal.EnableStats(stats)
 	life.AddFunc(lifecycle.Release, "tool stats", stats.StartPersist(time.Minute))
 	wireFleetTools() // the fleet_* tools work on this process's fleet (TEN-531); before the first turn
-	mainTools := composite{shared: mux, local: mainLocal, budget: rt.budget, agentID: c.agent, refresh: fleetToolSync(mainLocal, mux)}
+	mainTools = composite{shared: mux, local: mainLocal, budget: rt.budget, agentID: c.agent, refresh: fleetToolSync(mainLocal, mux)}
 
 	// Bus traffic → dashboard feed (lossless cursor over the retained log).
 	go func() {

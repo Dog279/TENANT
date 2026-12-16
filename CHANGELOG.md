@@ -5,6 +5,16 @@ Releases page.
 
 ## Unreleased
 
+- **A long skill is listed in the prompt, and the model reads it when it needs it.** A
+  skill picked for a turn whose steps run to fewer than 600 characters is written into the
+  system prompt as before. A longer one is listed by name and description, with a line
+  that tells the model to read it with the new `skill_read` tool, which then joins the
+  model's tools for the turn, on-demand loading included. `skill_read` returns only a skill
+  that would be offered anyway (trusted, turned on, its tools enabled) and says why for any
+  other. Set `skills_inline: true` on a model profile or a provider in `config.json` to keep
+  every picked skill whole in the prompt, for a model that does not read a skill before it
+  acts. The eval's per-task stats gain `skills_tokens`, and the tool-loop eval a task whose
+  answer is only in a long skill (TEN-688).
 - **With many tools, the model finds the one it needs by searching.** On-demand tool
   loading now turns itself on above 40 enabled tools: each step carries a small working set
   plus `tool_search` and `load_tool`, and the system prompt lists every enabled tool in a
@@ -52,10 +62,10 @@ Releases page.
   when the only thing allowing it was a pattern rule (`cron_*: allow`) that such an
   action (a skill's script, a schedule change, a merge, a changed connector tool) does
   not take. Asking itself was always right; the overview now agrees with it.
-- **A tool-loop eval.** `tenant eval --subset tool-loop` runs 13 multi-step tasks against
+- **A tool-loop eval.** `tenant eval --subset tool-loop` runs 14 multi-step tasks against
   a fixture connector and a fixture folder that the run sets up and removes: single
   calls, chains of three to nine calls, fan-outs over ten or more items, large results to
-  filter, and two tasks whose answer comes from a skill. Each passes or fails on a fixed
+  filter, and three tasks whose answer comes from a skill. Each passes or fails on a fixed
   check, with no Quality model, and the JSON report gives each task's model calls, tool
   calls, prompt and completion tokens, and the tokens of the tool definitions in its first
   call. It is the baseline the tool-loop changes are measured against (TEN-684). It is
