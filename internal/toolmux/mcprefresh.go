@@ -100,8 +100,15 @@ func (m *Mux) replaceToolsLocked(label string, fresh map[string]model.ToolSpec) 
 
 // addToolsLocked brings label's new tools in, in name order: on as the
 // connector's others are, unless the operator saved a state for the name or
-// the connector is denied. A name another plugin owns is left to it.
+// the connector is denied. A name another plugin owns is left to it. A name
+// new to the mux is new to the model, so the connector holds it as new even
+// when it is not new to the connector (another connector served the name
+// until it dropped it or was removed): the model sees a placeholder until the
+// owner confirms this connector's definition.
 func (m *Mux) addToolsLocked(label string, p Plugin, fresh map[string]model.ToolSpec, on bool) {
+	h, _ := p.(interface {
+		HoldNew(name string) (model.ToolSpec, bool)
+	})
 	names := make([]string, 0, len(fresh))
 	for n := range fresh {
 		names = append(names, n)
@@ -118,7 +125,13 @@ func (m *Mux) addToolsLocked(label string, p Plugin, fresh map[string]model.Tool
 		if m.mcpTrust[label] == mcpremote.TrustDeny {
 			enabled = false // a denied connector's tools stay hidden, as at adoption
 		}
+		s := fresh[n]
+		if h != nil {
+			if held, ok := h.HoldNew(n); ok {
+				s = held
+			}
+		}
 		m.order = append(m.order, n)
-		m.byName[n] = &toolEntry{spec: fresh[n], owner: p, Plugin: label, enabled: enabled}
+		m.byName[n] = &toolEntry{spec: s, owner: p, Plugin: label, enabled: enabled}
 	}
 }

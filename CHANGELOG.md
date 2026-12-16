@@ -10,12 +10,14 @@ Releases page.
   hint runs out (servers on the `2026-07-28` revision give one). A remote connector on an
   older revision keeps the list it read at connect, as before: taking its notices would
   need the long-lived stream that TEN-180 turned off. The agent has a new list from its
-  next turn. A new tool, or one whose description, arguments or gating changed, asks
-  before every call until the connector connects again (a restart, `/disable` then
-  `/enable`, or **Reconnect**), whatever its annotations, the connector's trust or a rule
-  for it say, and "always" on its card covers that call only: a trusted tool that
-  changes after the fact is how tool poisoning works. Its new description does reach the
-  model. A dropped tool is gone. The change is logged as what is new, changed and gone
+  next turn. A new tool, or one whose description, arguments or gating changed, is held:
+  the model keeps the definition you accepted (a new tool shows only a placeholder), and
+  each call asks you, whatever its annotations, the connector's trust or a rule for it
+  say, showing the old and new description and the changed parameters, until you approve
+  the new definition ("always" on its card saves nothing). The hold lasts as long as the
+  connection: a change made while Tenant is stopped, or any reconnect (the one at launch
+  included), takes the server's list without asking, and a rule that allows `mcp_changed`
+  approves every held tool on every connector. A dropped tool is gone. The change is logged as what is new, changed and gone
   (`mcp/1002`), and a client of `tenant mcp-memory --tools` is told its tool list changed,
   as it now also is when a connector's tools come in after the bridge started (TEN-691).
 - **Connectors give the model more of a result.** A tool's structured content reaches the

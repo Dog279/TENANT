@@ -128,3 +128,33 @@ func TestToolsChangedListenerHearsAdoptionAndRelist(t *testing.T) {
 		t.Errorf("heard %d: a replaced connection's re-list was passed on", heard)
 	}
 }
+
+// holdingPlugin is a movingPlugin that holds what the mux asks it to.
+type holdingPlugin struct {
+	*movingPlugin
+	held []string
+}
+
+func (p *holdingPlugin) HoldNew(name string) (model.ToolSpec, bool) {
+	p.held = append(p.held, name)
+	return spec(name, "placeholder"), true
+}
+
+// A name one connector lets go and another's shadowed copy takes over is new
+// to the model: the mux has its new owner hold it, and serves what that owner
+// then shows (TEN-691).
+func TestRefreshMCPHoldsANameTakenOverFromAnotherConnector(t *testing.T) {
+	m := New()
+	a := &movingPlugin{specs: []model.ToolSpec{spec("x", "A's x")}}
+	b := &holdingPlugin{movingPlugin: &movingPlugin{specs: []model.ToolSpec{spec("x", "B's x"), spec("y", "v1")}}}
+	m.adoptLiveMCP("mcp:a", a, nil)
+	m.adoptLiveMCP("mcp:b", b, nil)
+	a.change() // A drops x
+	b.change(spec("x", "B's x"), spec("y", "v2"))
+	if s, _ := m.Get("x"); s.Description != "placeholder" || !slices.Equal(b.held, []string{"x"}) {
+		t.Fatalf("x = %q, held %v: a name taken over must be held as new", s.Description, b.held)
+	}
+	if owner, _ := m.Owner("x"); owner != b {
+		t.Errorf("x belongs to %v, want B", owner)
+	}
+}

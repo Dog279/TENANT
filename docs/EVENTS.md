@@ -3020,11 +3020,11 @@ Writes the `mcp` log.
 - **Fields:** `server`, `added`, `changed`, `dropped`
 - **Find it:** `provider:mcp id:1002`
 
-**What it means.** Tenant read the server's tool list again, because the server said it changed or the list's freshness hint ran out, and the agent has the new list from its next turn. A new or changed tool (its description, its arguments, or its gating) asks before every call until the connector connects again, whatever its annotations, its trust or a rule for it say; a gone tool is removed.
+**What it means.** Tenant read the server's tool list again, because the server said it changed or the list's freshness hint ran out, and the agent has the new list from its next turn. A new or changed tool (its description, its arguments, or its gating) is held: the agent keeps seeing the definition the owner accepted (a new tool only a placeholder), and each call asks the owner, whatever its annotations, its trust or a rule for it say, until the owner approves the new definition; a gone tool is removed.
 
 **Why it happens.** The server was updated, or it enables tools at run time.
 
-**What to do.** None if the change is expected: connecting again (a restart, /disable then /enable, or Reconnect on the dashboard) takes the list as it is, and the held tools stop asking. If it is not expected, set the connector to deny (/mcp trust <label> deny) or remove it.
+**What to do.** None if the change is expected: approve the tool when it asks, or connect again (a restart, /disable then /enable, or Reconnect on the dashboard), which takes the list as it is. If it is not expected, deny the prompt and set the connector to deny (/mcp trust <label> deny) or remove it.
 
 ### mcp 1003
 
