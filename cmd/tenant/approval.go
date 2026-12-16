@@ -7,7 +7,6 @@ import (
 	"sync"
 
 	"tenant/internal/approval"
-	"tenant/internal/plugins/mcpremote"
 )
 
 // approval.go wires the approval broker (internal/approval, TEN-314) to this
@@ -131,15 +130,20 @@ var hostActionCategories = map[string]string{
 
 	"sensitive_egress": catEgress,
 
-	mcpremote.HeldAction: catDestructive,
+	actionMCPChanged: catDestructive,
 }
+
+// actionMCPChanged is what a connector's new or changed tool asks under until
+// the operator has seen it (mcpremote.HeldAction, TEN-691). This file imports
+// no plugin, so it keeps its own copy; a test holds the two equal.
+const actionMCPChanged = "mcp_changed"
 
 // Every change the agent makes to the schedule is asked about (TEN-670): a
 // write grant (--os-allow-write, a session or "always" given on a file's card)
 // does not answer it, and "always" on its card covers that change only. A
 // rule written for the action, made on purpose, does.
 func init() {
-	for _, a := range []string{"cron_add", "cron_set_enabled", "cron_run_now", "cron_remove", mcpremote.HeldAction} {
+	for _, a := range []string{"cron_add", "cron_set_enabled", "cron_run_now", "cron_remove", actionMCPChanged} {
 		approval.RequireExplicit(a)
 	}
 }

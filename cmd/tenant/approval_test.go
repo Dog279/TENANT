@@ -4,6 +4,9 @@ import (
 	"io"
 	"log/slog"
 	"testing"
+
+	"tenant/internal/approval"
+	"tenant/internal/plugins/mcpremote"
 )
 
 func testLog() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
@@ -55,5 +58,21 @@ func TestBroker_SeedAndLoadModes(t *testing.T) {
 	}
 	if _, ok := modes["bogus"]; ok {
 		t.Fatal("unknown categories must be ignored")
+	}
+}
+
+// approval.go imports no plugin, so it keeps its own copy of the action a
+// connector's new or changed tool asks under (TEN-691). The copy must be the
+// connector's, filed as destructive, and explicit-only: a "destructive: allow"
+// or an "mcp_*" rule written for other tools does not answer it.
+func TestHeldToolActionIsTheConnectors(t *testing.T) {
+	if actionMCPChanged != mcpremote.HeldAction {
+		t.Fatalf("actionMCPChanged = %q, the connector asks under %q", actionMCPChanged, mcpremote.HeldAction)
+	}
+	if got := categorize(actionMCPChanged); got != catDestructive {
+		t.Errorf("categorize(%q) = %q, want %q", actionMCPChanged, got, catDestructive)
+	}
+	if !approval.IsExplicit(actionMCPChanged) {
+		t.Errorf("%q is not explicit-only", actionMCPChanged)
 	}
 }

@@ -24,6 +24,11 @@ Releases page.
   dropped without a word. A tool's declared return shape is read and kept (TEN-685).
 - **The MCP SDK is v1.9.1, and Tenant speaks the `2026-07-28` revision** to servers that
   do, `2025-11-25` or older to those that don't (TEN-690).
+- **The permissions overview no longer says allow for an action that asks every time.**
+  `tenant permissions`, `/permissions` and the dashboard showed a category as allowed
+  when the only thing allowing it was a pattern rule (`cron_*: allow`) that such an
+  action (a skill's script, a schedule change, a merge, a changed connector tool) does
+  not take. Asking itself was always right; the overview now agrees with it.
 - **A skill's script can write under a sandbox.** Where commands run in a sandbox (macOS's
   sandbox, the container sandbox, or a Windows job-object profile), a skill's script now
   runs in a new, empty folder made for that run in the data directory's `skill-runs/`,

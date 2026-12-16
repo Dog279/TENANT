@@ -8,6 +8,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"tenant/internal/approval"
 )
 
 const (
@@ -310,11 +312,19 @@ func foldAuthority(modes map[string]effectiveCategory, rules *toolRules, locked 
 				consider(outcome{effectiveCategory{Mode: modeDeny.String(), Source: lockSource}, 2})
 				return
 			}
+			// As Confirm does: a rule answers an explicit-only action only if
+			// it names it exactly, or denies; and the action asks past its
+			// category's allow.
+			explicit := approval.IsExplicit(action)
 			if checkRules {
-				if mode, pattern, ok := rules.Lookup(action); ok {
+				if mode, pattern, ok := rules.Lookup(action); ok && (!explicit || pattern == action || mode == modeDeny.String()) {
 					consider(outcome{effectiveCategory{Mode: mode, Source: "tool rule " + pattern}, 0})
 					return
 				}
+			}
+			if explicit && modes[cat].Mode == modeAllow.String() {
+				consider(outcome{effectiveCategory{Mode: modeAsk.String(), Source: "asks every time"}, -1})
+				return
 			}
 			consider(outcome{modes[cat], 1})
 		}

@@ -42,6 +42,10 @@ func requiresExplicit(action string) bool {
 	return ok
 }
 
+// IsExplicit reports whether action is explicit-only (RequireExplicit), for a
+// caller that shows what Confirm would answer without asking it.
+func IsExplicit(action string) bool { return requiresExplicit(action) }
+
 // scopedAlways holds, per action, what "approve always" on its prompt saves
 // instead of a blanket grant (OnAlways).
 var scopedAlways sync.Map // action → func(context.Context)
