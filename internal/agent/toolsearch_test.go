@@ -88,7 +88,7 @@ func TestToolSearch(t *testing.T) {
 	}
 	if !strings.Contains(got, "- gmail_send: Send a message from the mailbox.\n") ||
 		!strings.Contains(got, "- calendar_list: List events. Can also email a summary of the day. (already available)") ||
-		!strings.Contains(got, "Loaded: gmail_send. They are in your tools from your next step") {
+		!strings.Contains(got, "Loaded: gmail_send. A loaded tool is in your tools from your next reply") {
 		t.Errorf("unexpected hosted result:\n%s", got)
 	}
 	if strings.Contains(got, "arguments:") {
@@ -104,7 +104,7 @@ func TestToolSearch(t *testing.T) {
 	// vLLM: the schema rides in the text.
 	a.handleMetaTool(ctx, call("city"), loaded, offered, model.Profile{Backend: "vllm", SupportsGrammar: true})
 	if got := lastToolMsg(a); !strings.Contains(got, `  arguments: {"properties":{"cityName":{"type":"string"}},"type":"object"}`) ||
-		!strings.Contains(got, "You can call them now") {
+		!strings.Contains(got, "you can call them now") {
 		t.Errorf("a vLLM search should carry each loaded tool's schema; got:\n%s", got)
 	}
 

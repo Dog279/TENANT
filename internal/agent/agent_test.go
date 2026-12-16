@@ -1429,3 +1429,56 @@ func TestAgent_Turn_ToolSearchThenCall(t *testing.T) {
 		})
 	}
 }
+
+// TestAgent_Turn_VLLMReloadKeepsSchema: on a self-hosted vLLM server a found
+// tool stays out of the tools array for the rest of the turn, so a second
+// tool_search or load_tool for it must give its schema again, not "already
+// loaded — call it directly" about a tool the model's list does not show
+// (TEN-687; DeepSeek looped on that reply and never called the tool).
+func TestAgent_Turn_VLLMReloadKeepsSchema(t *testing.T) {
+	var tools []model.ToolSpec
+	for i := range 7 {
+		tools = append(tools, model.ToolSpec{Name: fmt.Sprintf("filler_%d", i), Description: "Does a filler thing.", Parameters: json.RawMessage(`{}`)})
+	}
+	tools = append(tools, model.ToolSpec{Name: "weather_now", Description: "Current weather for a city.",
+		Parameters: json.RawMessage(`{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}`)})
+	disp := agent.DispatcherFunc(func(context.Context, model.ToolCall) (string, bool, error) { return "sunny", false, nil })
+	on := true
+	a, fake, _, _ := buildAgentFull(t, model.Profile{}, tools, disp, nil, nil, func(c *agent.Config) {
+		c.LazyTools = &on
+		p, err := c.Router.ForRole(model.RolePlanner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.SupportsGrammar = true // self-hosted vLLM
+		if err := c.Router.SetProfiles([]model.Profile{p}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	steps := []model.ToolCall{
+		{ID: "s1", Name: "tool_search", Arguments: json.RawMessage(`{"query":"weather in a city"}`)},
+		{ID: "s2", Name: "tool_search", Arguments: json.RawMessage(`{"query":"weather in a city"}`)},
+		{ID: "l1", Name: "load_tool", Arguments: json.RawMessage(`{"name":"weather_now"}`)},
+	}
+	fake.GenerateFn = func(context.Context, model.GenerateRequest) (*model.GenerateResponse, error) {
+		if n := len(fake.Generated); n <= len(steps) {
+			return &model.GenerateResponse{ToolCalls: []model.ToolCall{steps[n-1]}, FinishReason: "tool_calls"}, nil
+		}
+		return &model.GenerateResponse{Text: "done", FinishReason: "stop"}, nil
+	}
+	if _, err := a.Turn(context.Background(), agent.TurnRequest{UserQuery: "weather in Paris?"}); err != nil {
+		t.Fatal(err)
+	}
+	last := fake.Generated[len(fake.Generated)-1].Messages
+	for _, id := range []string{"s2", "l1"} {
+		var got string
+		for _, m := range last {
+			if m.Role == "tool" && m.ToolCallID == id {
+				got = m.Content
+			}
+		}
+		if !strings.Contains(got, `"city"`) || strings.Contains(got, "weather_now: Current weather for a city. (already") || strings.Contains(got, "already loaded") {
+			t.Errorf("result of %s should carry weather_now's schema again, got %q", id, got)
+		}
+	}
+}

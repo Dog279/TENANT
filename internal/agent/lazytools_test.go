@@ -74,6 +74,12 @@ func TestRenderToolCatalog(t *testing.T) {
 	if renderToolCatalog(nil, catalogMaxTokens) != "" {
 		t.Error("no tools → empty catalog")
 	}
+	// Loading one tool a reply set a one-call-a-reply rhythm that ran fan-out
+	// tasks into the loop ceiling (TEN-687).
+	if !strings.Contains(cat, "several "+loadToolName+" calls, or one "+toolSearchName+", in one reply") ||
+		!strings.Contains(cat, "together in that reply, not one at a time") {
+		t.Errorf("the catalog should ask for loads and calls in one reply:\n%s", cat)
+	}
 }
 
 // The three shapes of the catalog's budget (TEN-687): full lines when they
@@ -176,7 +182,7 @@ func TestHandleLoadTool(t *testing.T) {
 	if !loaded["tool_03"] {
 		t.Error("a valid load_tool should add the tool to the loaded set")
 	}
-	if got := lastToolMsg(a); !strings.Contains(got, "loaded") || !strings.Contains(got, "next step") {
+	if got := lastToolMsg(a); !strings.Contains(got, "loaded") || !strings.Contains(got, "next reply") {
 		t.Errorf("should feed a confirmation result; got %q", got)
 	}
 

@@ -164,8 +164,17 @@ func renderToolCatalog(all []model.ToolSpec, budgetTokens int) string {
 	}
 	return "\n\n## Tool catalog (load on demand)\n" +
 		"These are all the tools you can use. One that is not in your tool set right now must be loaded before you call it: find it with " +
-		toolSearchName + ", or load it by its exact name with " + loadToolName + ".\n" + strings.TrimRight(list, "\n")
+		toolSearchName + ", or load it by its exact name with " + loadToolName + ". " + loadAtOnce + "\n" + strings.TrimRight(list, "\n")
 }
+
+// loadAtOnce asks for loads and calls in batches: a model that loads one tool
+// a reply keeps that rhythm for the calls after it and spends the loop
+// ceiling one call at a time (TEN-687).
+const loadAtOnce = "Load every tool the task needs at once (several " + loadToolName +
+	" calls, or one " + toolSearchName + ", in one reply). " + callsAtOnce
+
+// callsAtOnce ends the load results: when to call, and all together.
+const callsAtOnce = "A loaded tool is in your tools from your next reply; make every call that does not need another's result together in that reply, not one at a time."
 
 // catalogNames lists names comma-separated within limit bytes; when they do
 // not all fit, as many as fit and a line saying how many more there are.
@@ -279,7 +288,7 @@ func (a *Agent) loadToolResult(call model.ToolCall, loaded map[string]bool, prof
 		res.Result, res.IsError = "load_tool needs a non-empty \"name\" (the exact tool name from the catalog).", true
 	case isMetaTool(name):
 		res.Result, res.IsError = name+" is always available; name a catalog tool instead.", true
-	case loaded[name]:
+	case loaded[name] && !profile.SelfHostedVLLM():
 		res.Result = fmt.Sprintf("%q is already loaded — call it directly.", name)
 	default:
 		spec, ok := a.cfg.Tools.Get(name)
@@ -290,9 +299,11 @@ func (a *Agent) loadToolResult(call model.ToolCall, loaded map[string]bool, prof
 		loaded[name] = true
 		a.stickTool(name)
 		if profile.SelfHostedVLLM() {
-			res.Result = fmt.Sprintf("Loaded %q (%s). You can call it now, by name, with arguments that match this schema: %s", name, catalogDesc(spec.Description), model.MinifySchema(spec.Parameters))
+			// Again on a repeat: the tool is not in the array until the next
+			// turn, so this text is the model's only copy of how to call it.
+			res.Result = fmt.Sprintf("Loaded %q (%s). It joins your tool list at the next turn, but you can call it now, by name, with arguments that match this schema: %s", name, catalogDesc(spec.Description), model.MinifySchema(spec.Parameters))
 		} else {
-			res.Result = fmt.Sprintf("✓ loaded %q (%s) — it's now in your tools; call it on your next step.", name, catalogDesc(spec.Description))
+			res.Result = fmt.Sprintf("✓ loaded %q (%s). %s", name, catalogDesc(spec.Description), callsAtOnce)
 		}
 	}
 	return res

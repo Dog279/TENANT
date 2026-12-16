@@ -182,7 +182,9 @@ func (a *Agent) toolSearchResult(call model.ToolCall, loaded map[string]bool, of
 	var fresh []string
 	for _, h := range hits {
 		fmt.Fprintf(&b, "- %s: %s", h.Name, catalogDesc(h.Description))
-		if have[h.Name] || loaded[h.Name] {
+		// On vLLM a loaded tool is still missing from the array this turn,
+		// so it is listed again with its schema, never as available.
+		if have[h.Name] || loaded[h.Name] && !vllm {
 			b.WriteString(" (already available)\n")
 			continue
 		}
@@ -198,9 +200,9 @@ func (a *Agent) toolSearchResult(call model.ToolCall, loaded map[string]bool, of
 	case len(fresh) == 0:
 		b.WriteString("All of these are already in your tools: call them by name.")
 	case vllm:
-		fmt.Fprintf(&b, "Loaded: %s. You can call them now, by name, with arguments that match the schema under each one.", strings.Join(fresh, ", "))
+		fmt.Fprintf(&b, "Loaded: %s. They join your tool list at the next turn, but you can call them now, by name, with arguments that match the schema under each one.", strings.Join(fresh, ", "))
 	default:
-		fmt.Fprintf(&b, "Loaded: %s. They are in your tools from your next step; call them by name then.", strings.Join(fresh, ", "))
+		fmt.Fprintf(&b, "Loaded: %s. %s", strings.Join(fresh, ", "), callsAtOnce)
 	}
 	res.Result = b.String()
 	return res
