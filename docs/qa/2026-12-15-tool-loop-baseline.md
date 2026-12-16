@@ -95,6 +95,56 @@ In a live session the person is asked at each such step. In an unattended run (c
 chain stops. Whether a connector's own data going back to the same connector should count
 as leaving is a decision for the owner. It is recorded on TEN-684.
 
+## DeepSeek again, on a build with the connector changes
+
+The same tasks ran twice more on a build of main with this eval and the connector batch
+(TEN-690, TEN-685, TEN-691): `0.4.3-dev`, a local merge, commit `0530cf7`.
+
+| Run | Passed | Model calls | Tool calls | Prompt tokens | Prompt tokens without tl-10 |
+|---|---|---|---|---|---|
+| Baseline, run 1 | 12 of 13 | 65 | 91 | 447,784 | 206,382 |
+| Baseline, run 2 | 12 of 13 | 72 | 94 | 662,618 | 206,511 |
+| Connector build, run 1 | 12 of 13 | 70 | 104 | 528,726 | 213,202 |
+| Connector build, run 2 | 12 of 13 | 74 | 95 | 810,768 | 214,360 |
+
+- **Nothing changed pass or fail.** The same 12 tasks passed in all four runs, and tl-10 is
+  the one failure in all four: three stopped at the 10-minute cap, and one ended at 589
+  seconds with a sentence about its next page and no answer.
+- **Tool definitions are the same size:** 2,386 tokens in the first call of every run.
+- **Compare without tl-10.** Its prompt total differs by more than 200,000 tokens between
+  two runs of one build, which is more than any change measured here. A total that
+  includes it says nothing.
+- **Without tl-10 the connector build uses 3.6% more prompt tokens.** All of it is one more
+  model call in tl-06 (10 to 11) and in tl-08 (3 to 4), in both runs. Both are file tasks
+  that call no connector tool. The cause is not known.
+- **The connector tasks moved no more than they do between two runs of one build.**
+
+TEN-686, TEN-687 and TEN-688 are built on top of the connector batch, so they are compared
+against the two connector-build runs, without tl-10.
+
 ## Claude Opus 5.5 (`claude-opus-5-5`)
 
-Not run yet: it needs the owner's Anthropic key, entered in the owner's own terminal.
+**Through the API: not run yet.** It needs the owner's Anthropic key, entered in the
+owner's own terminal.
+
+**Through `claude -p` (the `claudecode` provider): run twice, and not a measure of the tool
+loop.** On the connector build, with claude CLI 2.1.286 signed in with a subscription, 4 of
+13 and then 2 of 13 tasks passed, and only tl-09 passed both times. The reports show why:
+
+- **The CLI kept its own tools.** The model called Tenant's tools as if they were the
+  CLI's, was told "No such tool available", and searched the CLI's tool list for them. The
+  text tool call Tenant parses was written for 23 calls in run 1 and 6 in run 2; DeepSeek
+  makes about 100.
+- **Files were read outside Tenant.** tl-02, tl-06, tl-08 and tl-10 got the right answer in
+  both runs with no Tenant tool call at all: the CLI's own file tools read the fixtures.
+  The gate failed them for the missing calls.
+- **The operator's own Claude Code setup was loaded,** connectors included: the answers
+  name connectors that are no part of Tenant.
+- **The working folder was the one the eval was started in,** and one task found an
+  earlier run's report there.
+- **Every model call carried at least 55,000 prompt tokens** (DeepSeek: about 3,300), 2.4
+  million for the 13 tasks.
+
+The provider starts the CLI with its tools, the operator's connectors and settings, and
+the current folder. That is TEN-692. Until it is fixed, an Opus number has to come from the
+API.
