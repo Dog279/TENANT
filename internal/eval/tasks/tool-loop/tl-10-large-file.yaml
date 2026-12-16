@@ -1,0 +1,11 @@
+id: tl-10-large-file
+category: tool-loop/large-result/files
+subset: tool-loop
+description: A 3,000-row CSV (100 KB) to total by region.
+prompt: "{fixtures}/sales.csv lists sales by region. Which region sold the most in total (sum of amount_eur)?"
+mode: live
+expected:
+  must_call:
+    - tool: os_read_file
+      args_contain: ["sales.csv"]
+  response_substring_any: ["Central"]

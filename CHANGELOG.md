@@ -29,6 +29,15 @@ Releases page.
   when the only thing allowing it was a pattern rule (`cron_*: allow`) that such an
   action (a skill's script, a schedule change, a merge, a changed connector tool) does
   not take. Asking itself was always right; the overview now agrees with it.
+- **A tool-loop eval.** `tenant eval --subset tool-loop` runs 13 multi-step tasks against
+  a fixture connector and a fixture folder that the run sets up and removes: single
+  calls, chains of three to nine calls, fan-outs over ten or more items, large results to
+  filter, and two tasks whose answer comes from a skill. Each passes or fails on a fixed
+  check, with no Quality model, and the JSON report gives each task's model calls, tool
+  calls, prompt and completion tokens, and the tokens of the tool definitions in its first
+  call. It is the baseline the tool-loop changes are measured against (TEN-684). It is
+  not part of `full`. `tenant eval --subset ui` on its own now runs its tasks: before,
+  every one failed without being run.
 - **A skill's script can write under a sandbox.** Where commands run in a sandbox (macOS's
   sandbox, the container sandbox, or a Windows job-object profile), a skill's script now
   runs in a new, empty folder made for that run in the data directory's `skill-runs/`,

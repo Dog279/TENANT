@@ -1,0 +1,11 @@
+id: tl-11-chain3-mcp-search
+category: tool-loop/chain/mcp
+subset: tool-loop
+description: Find an item by name, then its supplier's contact (3 calls).
+prompt: "Using the fixture connector: who supplies the brass valve, and what is their contact email?"
+mode: live
+expected:
+  must_call:
+    - tool: fixture_supplier_info
+      args_contain: ["S2"]
+  response_substring_any: ["orders@rhine-seals.example"]

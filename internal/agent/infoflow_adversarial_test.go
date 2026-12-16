@@ -123,6 +123,11 @@ func TestSensitiveEgress_OSReadToWebNavigate_DeniedAndApproved(t *testing.T) {
 		if action != "sensitive_egress" || !strings.Contains(detail, model.ProvenanceLocalFile) {
 			t.Fatalf("approval = action %q detail %q", action, detail)
 		}
+		// The detail opens with the called tool's name and a space: the
+		// tool-loop eval reads it there to approve only its fixture tools.
+		if !strings.HasPrefix(detail, "web_navigate ") {
+			t.Fatalf("approval detail does not open with the tool's name: %q", detail)
+		}
 		if strings.Contains(detail, osSentinel) {
 			t.Fatal("approval detail must identify provenance without echoing the secret")
 		}
