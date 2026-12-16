@@ -15,7 +15,7 @@ cmd/tenant/childmux.go:buildChildMux 66
 cmd/tenant/commands.go:cmdChat 82
 cmd/tenant/commands.go:cmdGSuite 73
 cmd/tenant/commands.go:cmdIMessage 65
-cmd/tenant/commands.go:cmdMCPMemory 182
+cmd/tenant/commands.go:cmdMCPMemory 180
 cmd/tenant/commands.go:cmdMCPSelftest 95
 cmd/tenant/commands.go:cmdMemory 71
 cmd/tenant/commands.go:cmdOS 65

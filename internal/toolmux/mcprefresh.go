@@ -64,7 +64,18 @@ func (m *Mux) refreshMCP(label string, p Plugin) {
 	if m.replaced(label, p) {
 		return // a hook from a connection that has since been replaced
 	}
-	enabled, seen := false, false
+	enabled, seen := m.replaceToolsLocked(label, fresh)
+	m.addToolsLocked(label, p, fresh, enabled || !seen)
+	m.refreshFederationDescLocked()
+	m.applyTrustLocked(label)
+	m.toolEmbeddings = nil
+	notify = m.onToolsChanged
+}
+
+// replaceToolsLocked gives label's tools their new specs and drops the ones
+// that are gone, taking each kept name out of fresh: what is left there is new.
+// It reports whether any of label's tools was enabled, and whether it had any.
+func (m *Mux) replaceToolsLocked(label string, fresh map[string]model.ToolSpec) (enabled, seen bool) {
 	kept := m.order[:0]
 	for _, n := range m.order {
 		e := m.byName[n]
@@ -73,18 +84,24 @@ func (m *Mux) refreshMCP(label string, p Plugin) {
 			continue
 		}
 		enabled, seen = enabled || e.enabled, true
+		delete(m.baseDesc, n)
 		s, ok := fresh[n]
 		if !ok {
 			delete(m.byName, n)
-			delete(m.baseDesc, n)
 			continue
 		}
 		e.spec = s
-		delete(m.baseDesc, n)
 		delete(fresh, n)
 		kept = append(kept, n)
 	}
 	m.order = kept
+	return enabled, seen
+}
+
+// addToolsLocked brings label's new tools in, in name order: on as the
+// connector's others are, unless the operator saved a state for the name or
+// the connector is denied. A name another plugin owns is left to it.
+func (m *Mux) addToolsLocked(label string, p Plugin, fresh map[string]model.ToolSpec, on bool) {
 	names := make([]string, 0, len(fresh))
 	for n := range fresh {
 		names = append(names, n)
@@ -94,18 +111,14 @@ func (m *Mux) refreshMCP(label string, p Plugin) {
 		if _, exists := m.byName[n]; exists {
 			continue
 		}
-		on := enabled || !seen
+		enabled := on
 		if v, ok := m.savedStates[n]; ok {
-			on = v
+			enabled = v
 		}
 		if m.mcpTrust[label] == mcpremote.TrustDeny {
-			on = false // a denied connector's tools stay hidden, as at adoption
+			enabled = false // a denied connector's tools stay hidden, as at adoption
 		}
 		m.order = append(m.order, n)
-		m.byName[n] = &toolEntry{spec: fresh[n], owner: p, Plugin: label, enabled: on}
+		m.byName[n] = &toolEntry{spec: fresh[n], owner: p, Plugin: label, enabled: enabled}
 	}
-	m.refreshFederationDescLocked()
-	m.applyTrustLocked(label)
-	m.toolEmbeddings = nil
-	notify = m.onToolsChanged
 }
