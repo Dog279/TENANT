@@ -5,6 +5,17 @@ Releases page.
 
 ## Unreleased
 
+- **A hosted model gets at most 8,192 tokens of one tool result.** Before, only a
+  self-hosted vLLM server's model had a cap (4,096 tokens); every other model was given each
+  result whole, however large. A longer result is now cut on a character boundary, the full
+  result stays in the archive, and when the model may use `recall` the note after the cut
+  names the call and the byte offset to read on from. `recall` takes `offset` and `limit`
+  to page through a long result, and each read ends with the next offset or says it reached
+  the end. Change the cap with `max_tool_result_tokens` in a model profile or on a provider
+  in `config.json`; a negative value turns it off. The `echo` backend stays uncapped.
+  A tool call from a model on a text tool format (Qwen, GLM, Gemma, Llama, Mistral, Claude
+  Code) now gets an id of its own, `call_<tag>_<n>`, in the logs and the archive, where
+  every reply used to start again at `call_0` (TEN-686).
 - **A server's changed tools are picked up without a restart.** A local server's tools are
   read again when it says they changed; a remote connector's, when its list's freshness
   hint runs out (servers on the `2026-07-28` revision give one). A remote connector on an

@@ -174,5 +174,5 @@ func (a *Agent) handleLoadTool(ctx context.Context, call model.ToolCall, loaded 
 		span.AddTool(runtrace.ToolCall{ID: call.ID, Name: call.Name, Arguments: string(call.Arguments), Result: res.Result, Outcome: toolOutcome})
 	}
 	a.emit(Event{Kind: EventToolResult, Tool: loadToolName, Result: res.Result, IsErr: res.IsError})
-	a.feedToolResult(ctx, res, 0) // short fixed control message — never needs a context cap
+	a.feedToolResult(ctx, res, 0, false) // short fixed control message — never needs a context cap
 }

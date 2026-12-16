@@ -98,16 +98,17 @@ func buildProfileRouter(profileName string, ap *agentProfile, lc *launchConfig, 
 	// Build a commonFlags view that genProfiles can consume — same shape as
 	// the live `/model use` swap path.
 	c := &commonFlags{
-		cfgDir:       cfgDir,
-		backend:      pk.Backend,
-		genKind:      pc.Kind,
-		vllmEndpoint: pc.Endpoint,
-		vllmModel:    mdl,
-		vllmToolFmt:  firstNonEmpty(pc.ToolFmt, pk.DefaultToolFmt),
-		genAPIKey:    apiKey,
-		contextLen:   served.MaxLen,
-		planCeiling:  lc.PlanLoopCeiling,
-		vision:       pc.Vision,
+		cfgDir:        cfgDir,
+		backend:       pk.Backend,
+		genKind:       pc.Kind,
+		vllmEndpoint:  pc.Endpoint,
+		vllmModel:     mdl,
+		vllmToolFmt:   firstNonEmpty(pc.ToolFmt, pk.DefaultToolFmt),
+		genAPIKey:     apiKey,
+		contextLen:    served.MaxLen,
+		planCeiling:   lc.PlanLoopCeiling,
+		vision:        pc.Vision,
+		maxToolResult: pc.MaxToolResultTokens,
 	}
 	if d, err := requestTimeoutOf(pc); err != nil {
 		return nil, fmt.Errorf("agent %q: provider %q: %w", profileName, ap.Provider, err)

@@ -52,16 +52,17 @@ func providerGenProfiles(cfgDir string, lc *launchConfig, name string, planCeili
 		contextLen = m.MaxLen
 	}
 	c := &commonFlags{
-		cfgDir:       cfgDir,
-		backend:      pk.Backend,
-		genKind:      pc.Kind,
-		vllmEndpoint: endpoint,
-		vllmModel:    mdl,
-		vllmToolFmt:  firstNonEmpty(pc.ToolFmt, pk.DefaultToolFmt),
-		genAPIKey:    apiKey,
-		contextLen:   contextLen,
-		planCeiling:  planCeiling,
-		vision:       pc.Vision,
+		cfgDir:        cfgDir,
+		backend:       pk.Backend,
+		genKind:       pc.Kind,
+		vllmEndpoint:  endpoint,
+		vllmModel:     mdl,
+		vllmToolFmt:   firstNonEmpty(pc.ToolFmt, pk.DefaultToolFmt),
+		genAPIKey:     apiKey,
+		contextLen:    contextLen,
+		planCeiling:   planCeiling,
+		vision:        pc.Vision,
+		maxToolResult: pc.MaxToolResultTokens,
 	}
 	if d, err := requestTimeoutOf(pc); err != nil {
 		return nil, nil, err

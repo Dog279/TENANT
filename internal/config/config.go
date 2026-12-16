@@ -375,6 +375,10 @@ type Provider struct {
 	// a Go duration like "90s". Empty = no limit beyond the turn's own. Read by
 	// the OpenAI-compatible (vllm-family) backend only.
 	RequestTimeout string `json:"request_timeout,omitempty"`
+	// MaxToolResultTokens caps how much of one tool result this provider's
+	// model is given, in tokens: 0 = the backend's default, a negative value =
+	// no cap. The full result stays in the archive (TEN-686).
+	MaxToolResultTokens int `json:"max_tool_result_tokens,omitempty"`
 }
 
 // Route is the persisted prompt-router configuration. Provider is

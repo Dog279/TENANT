@@ -61,6 +61,7 @@ type commonFlags struct {
 	reasoning      string        // active provider's reasoning-effort hint ("" = off); reasoning kinds only
 	requestTimeout time.Duration // providers.<name>.request_timeout; 0 = none
 	vision         string        // active provider's vision setting: on | off | "" (probe); TEN-493
+	maxToolResult  int           // providers.<name>.max_tool_result_tokens; 0 = backend default (TEN-686)
 	genAPIKey      string        // resolved generation API key (env ref or stored secret or --api-key)
 	embedAPIKey    string        // resolved embeddings API key (usually empty — local)
 	contextLen     int           // served model's max_model_len (auto-detected); 0 = use default
@@ -254,7 +255,7 @@ func (c *commonFlags) applyLaunchConfig() error {
 		if pk.SupportsReasoning {
 			c.reasoning = p.Reasoning
 		}
-		c.vision = p.Vision
+		c.vision, c.maxToolResult = p.Vision, p.MaxToolResultTokens
 		d, err := requestTimeoutOf(p)
 		if err != nil {
 			return fmt.Errorf("providers.%s.%w", lc.Provider, err)
@@ -778,6 +779,9 @@ func degradeBanner(genKind string, class degradeClass, cause string) string {
 // plus the vLLM factory the embedder needs. Shared by the vllm + anthropic
 // generation paths.
 func finishModelRouter(reg *model.Registry, c *commonFlags, log *slog.Logger, genFactories map[string]model.BackendFactory) (*model.Router, error) {
+	if err := applyToolResultCap(reg, c.maxToolResult); err != nil {
+		return nil, err
+	}
 	usesEcho, err := attachEmbedder(reg, c)
 	if err != nil {
 		return nil, err
@@ -792,6 +796,23 @@ func finishModelRouter(reg *model.Registry, c *commonFlags, log *slog.Logger, ge
 		r.RegisterBackend("echo", echo.New)
 	}
 	return r, nil
+}
+
+// applyToolResultCap sets the provider's max_tool_result_tokens on every
+// generation profile in reg, the launch-time twin of genProfiles (TEN-686).
+// 0 leaves each profile's default.
+func applyToolResultCap(reg *model.Registry, tokens int) error {
+	if tokens == 0 {
+		return nil
+	}
+	for _, id := range reg.IDs() {
+		p, _ := reg.ByID(id)
+		p.MaxToolResultTokens = tokens
+		if err := reg.Upsert(p); err != nil {
+			return fmt.Errorf("set max_tool_result_tokens on %s: %w", id, err)
+		}
+	}
+	return nil
 }
 
 // attachEmbedder adds the embedder profile to reg. Embeddings default to a
@@ -992,6 +1013,7 @@ func genProfiles(c *commonFlags) ([]model.Profile, map[string]model.BackendFacto
 	gen, factories, err := buildGenProfiles(c)
 	for i := range gen {
 		gen[i].Vision = c.vision // the provider's vision setting reaches every role (TEN-493)
+		gen[i].MaxToolResultTokens = c.maxToolResult
 	}
 	return gen, factories, err
 }

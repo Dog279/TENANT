@@ -1272,3 +1272,61 @@ func TestAgent_LoopCeilingOverride(t *testing.T) {
 		t.Errorf("LoopCeiling=5 ran %d tool-call iterations, want 5", got)
 	}
 }
+
+// TEN-686: a text-format adapter numbers each reply's calls call_0, call_1, …,
+// so two replies of one turn both carry call_0. The agent gives each its own
+// id before it is stored, the cut note names that id, and a provider's own id
+// passes through unchanged.
+func TestAgent_Turn_OwnCallIDsForAdapterNumberedCalls(t *testing.T) {
+	tools := []model.ToolSpec{
+		{Name: "search", Description: "search the web", Parameters: json.RawMessage(`{}`)},
+		{Name: "recall", Description: "read an archived result", Parameters: json.RawMessage(`{}`), Gate: "recall"},
+	}
+	big := strings.Repeat("r", 20_000) // over the shipped vLLM planner's 4096-token cap
+	disp := agent.DispatcherFunc(func(context.Context, model.ToolCall) (string, bool, error) { return big, false, nil })
+	a, fake, ws, _ := buildAgentFull(t, model.Profile{}, tools, disp, nil, nil, func(c *agent.Config) {
+		p, err := c.Router.ForRole(model.RolePlanner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.Capabilities = map[string]any{"recall": true} // the model may read on
+		if err := c.Router.SetProfiles([]model.Profile{p}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	ids := []string{"call_0", "call_0", "toolu_01AbC"}
+	fake.GenerateFn = func(context.Context, model.GenerateRequest) (*model.GenerateResponse, error) {
+		if n := len(fake.Generated); n <= len(ids) {
+			return &model.GenerateResponse{ToolCalls: []model.ToolCall{{
+				ID: ids[n-1], Name: "search", Arguments: json.RawMessage(fmt.Sprintf(`{"q":%d}`, n)),
+			}}, FinishReason: "tool_calls"}, nil
+		}
+		return &model.GenerateResponse{Text: "done", FinishReason: "stop"}, nil
+	}
+	if _, err := a.Turn(context.Background(), agent.TurnRequest{UserQuery: "q"}); err != nil {
+		t.Fatal(err)
+	}
+	var asked, answered []string
+	notes := map[string]string{}
+	for _, m := range ws.Messages() {
+		for _, c := range m.ToolCalls {
+			asked = append(asked, c.ID)
+		}
+		if m.Role == "tool" {
+			answered = append(answered, m.ToolCallID)
+			notes[m.ToolCallID] = m.Content[len(m.Content)-120:]
+		}
+	}
+	if len(asked) != 3 || asked[0] == asked[1] || !strings.HasPrefix(asked[0], "call_") || asked[0] == "call_0" {
+		t.Fatalf("assistant call ids = %q, want two distinct minted ids and the provider's", asked)
+	}
+	if asked[2] != "toolu_01AbC" {
+		t.Fatalf("provider id rewritten to %q", asked[2])
+	}
+	if strings.Join(answered, ",") != strings.Join(asked, ",") {
+		t.Fatalf("tool results answer %q, calls are %q", answered, asked)
+	}
+	if want := fmt.Sprintf(`recall(call_id=%q, offset=16384).]`, asked[1]); !strings.HasSuffix(notes[asked[1]], want) {
+		t.Fatalf("cut note = %q, want it to end %q", notes[asked[1]], want)
+	}
+}

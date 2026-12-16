@@ -1,9 +1,13 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"tenant/internal/model"
 )
 
 // providers.<name>.request_timeout reaches every generation profile the
@@ -28,6 +32,48 @@ func TestRequestTimeout_ProviderToProfiles(t *testing.T) {
 			t.Errorf("%q: got %s, %v; want %s", c.in, got, err, c.want)
 		case c.err != "" && (err == nil || !strings.Contains(err.Error(), c.err)):
 			t.Errorf("%q: err %v, want %q", c.in, err, c.err)
+		}
+	}
+}
+
+// providers.<name>.max_tool_result_tokens in config.json reaches every
+// generation profile, both on a live swap (genProfiles) and at launch
+// (applyToolResultCap in finishModelRouter) (TEN-686).
+func TestMaxToolResultTokens_ProviderToProfiles(t *testing.T) {
+	dir := t.TempDir()
+	cfg := `{"provider":"a","providers":{"a":{"kind":"anthropic","model":"claude-test","max_tool_result_tokens":2048}}}`
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := &commonFlags{cfgDir: dir, dataDir: t.TempDir()}
+	if err := c.applyLaunchConfig(); err != nil {
+		t.Fatal(err)
+	}
+	if c.maxToolResult != 2048 {
+		t.Fatalf("maxToolResult = %d, want 2048", c.maxToolResult)
+	}
+	c.genAPIKey = "test"
+	gen, _, err := genProfiles(c)
+	if err != nil || len(gen) == 0 {
+		t.Fatalf("genProfiles: %d profiles, %v", len(gen), err)
+	}
+	for _, p := range gen {
+		if p.ToolResultCap() != 2048 {
+			t.Errorf("%s: cap %d, want 2048", p.ID, p.ToolResultCap())
+		}
+	}
+	reg := model.NewEmptyRegistry()
+	for _, p := range anthropicGenProfiles("", "claude-test", "test", "anthropic", 0) {
+		if err := reg.Add(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := applyToolResultCap(reg, -1); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range reg.IDs() {
+		if p, _ := reg.ByID(id); p.ToolResultCap() != -1 {
+			t.Errorf("%s: cap %d after a launch-time -1, want -1 (off)", id, p.ToolResultCap())
 		}
 	}
 }

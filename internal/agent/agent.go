@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"tenant/internal/attach"
 	"tenant/internal/logs"
@@ -353,7 +354,8 @@ type SkillRetriever interface {
 // Agent runs the bounded ReAct loop.
 type Agent struct {
 	cfg                       Config
-	judgeRetryAt              atomic.Int64 // unix ns: a judge outage skips judging until then (TEN-510)
+	judgeRetryAt              atomic.Int64  // unix ns: a judge outage skips judging until then (TEN-510)
+	callSeq                   atomic.Uint64 // numbers the tool call ids ownCallIDs mints (TEN-686)
 	log                       *slog.Logger
 	evlog                     string // the log its turns events go to: its logger's (logs.SourceOf), else turns
 	plannerRole, embedderRole model.Role
@@ -1256,7 +1258,7 @@ func (a *Agent) Turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 					Call:    call,
 					Result:  fmt.Sprintf("%q is not available for the current model.", call.Name),
 					IsError: true,
-				}, profile.ToolResultCap())
+				}, profile.ToolResultCap(), a.canReadOn(profile))
 				continue
 			}
 			var flow Flow
@@ -1293,7 +1295,7 @@ func (a *Agent) Turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 						a.feedToolResult(ctx, ToolCallResult{
 							Call: call, IsError: true,
 							Result: fmt.Sprintf("blocked: %s arguments contain %s data from %s and outbound egress was not approved", call.Name, label.Sensitivity, label.Provenance),
-						}, profile.ToolResultCap())
+						}, profile.ToolResultCap(), a.canReadOn(profile))
 						continue
 					}
 					flow = Flow{results: a.infoFlow.quotedByArgs(leaving)}
@@ -1390,7 +1392,7 @@ func (a *Agent) Turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 			} else {
 				ToolDone.Log(a.ev(ctx), kv...)
 			}
-			seen = append(seen, fmt.Sprintf("%q %q %q %q", br.Call.Name, br.Call.Arguments, a.feedToolResult(ctx, br, profile.ToolResultCap()), imagePaths(br.Images)))
+			seen = append(seen, fmt.Sprintf("%q %q %q %q", br.Call.Name, br.Call.Arguments, a.feedToolResult(ctx, br, profile.ToolResultCap(), a.canReadOn(profile)), imagePaths(br.Images)))
 		}
 
 		// Oscillation guard (TEN-261): the same calls getting the same results for
@@ -1833,6 +1835,9 @@ func (a *Agent) plan(ctx context.Context, planner model.LLM, format string, iter
 	for attempt := 1; ; attempt++ {
 		resp, err := a.planOnce(ctx, planner, format, iter, req)
 		if err == nil {
+			if resp != nil {
+				a.ownCallIDs(ctx, resp.ToolCalls)
+			}
 			return resp, nil
 		}
 		if ctx.Err() != nil || attempt >= planMaxAttempts || !isRetryableStreamErr(err) {
@@ -1851,6 +1856,49 @@ func (a *Agent) plan(ctx context.Context, planner model.LLM, format string, iter
 		case <-time.After(time.Duration(attempt) * 300 * time.Millisecond):
 		}
 	}
+}
+
+// ownCallIDs gives a tool call an id of its own where the backend did not:
+// the text-format adapters number the calls of each reply call_0, call_1, …,
+// so one turn repeats them and recall(call_id) could not name one result, and
+// a call may come with no id at all. Such an id becomes call_<tag>_<n>, the
+// tag the last 8 characters of the turn's trace id and n this agent's count.
+// Any other id (Anthropic toolu_…, OpenAI call_<letters>, vLLM
+// chatcmpl-tool-…) goes back to its provider unchanged. It runs in plan,
+// before the calls are stored, emitted or archived, so the assistant message
+// and the tool results carry the same id (TEN-686).
+func (a *Agent) ownCallIDs(ctx context.Context, calls []model.ToolCall) {
+	tag := ""
+	for i := range calls {
+		if !perReplyCallID(calls[i].ID) {
+			continue
+		}
+		if tag == "" {
+			if tag = runtrace.IDFromContext(ctx); len(tag) < 8 {
+				tag = runtrace.NewID()
+			}
+			tag = tag[len(tag)-8:]
+		}
+		calls[i].ID = fmt.Sprintf("call_%s_%d", tag, a.callSeq.Add(1))
+	}
+}
+
+// perReplyCallID reports an id that is empty or call_<digits>, the shape an
+// adapter numbers per reply.
+func perReplyCallID(id string) bool {
+	n, ok := strings.CutPrefix(id, "call_")
+	if id == "" {
+		return true
+	}
+	if !ok || n == "" {
+		return false
+	}
+	for _, r := range n {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // innerToolEvents surfaces tools a backend ran in its own process (Claude
@@ -1980,8 +2028,9 @@ func (a *Agent) feedValidationError(ctx context.Context, call model.ToolCall, va
 
 // It returns the result body the model is shown, without the truncation note
 // (whose full-length count would make a growing hidden tail look like new
-// information to the repeat guard).
-func (a *Agent) feedToolResult(ctx context.Context, r ToolCallResult, maxResultTokens int) (shown string) {
+// information to the repeat guard). readOn says the model can page the rest of
+// a cut result back with recall (canReadOn), so the note tells it how.
+func (a *Agent) feedToolResult(ctx context.Context, r ToolCallResult, maxResultTokens int, readOn bool) (shown string) {
 	content := r.Result
 	if r.Err != nil {
 		content = fmt.Sprintf("tool dispatch error: %s", r.Err.Error())
@@ -1992,7 +2041,11 @@ func (a *Agent) feedToolResult(ctx context.Context, r ToolCallResult, maxResultT
 	// model's attention or blow the working budget. The archive below always
 	// keeps the FULL body, so nothing durable is lost (microcompaction and
 	// recall read the archive, not this capped copy).
-	body, note := contextView(content, maxResultTokens, hasSensitiveLabel(r.Labels))
+	recallID := ""
+	if readOn {
+		recallID = r.Call.ID
+	}
+	body, note := contextView(content, maxResultTokens, hasSensitiveLabel(r.Labels), recallID)
 	a.cfg.Working.Append(working.Message{
 		Role:       "tool",
 		ToolCallID: r.Call.ID,
@@ -2026,16 +2079,30 @@ func infoFlowMeta(labels []model.InfoFlowLabel) map[string]any {
 // tokenizer.
 const toolResultCharsPerToken = 4
 
+// canReadOn reports whether the model can read the rest of a cut tool result:
+// the full body goes to an archive, and recall is enabled and allowed for this
+// profile. Only then does the cut note point at recall (TEN-686).
+func (a *Agent) canReadOn(profile model.Profile) bool {
+	// archive.Writer.Append refuses an event without a session, and
+	// feedToolResult archives under a.cfg.SessionID.
+	if a.cfg.Archive == nil || a.cfg.SessionID == "" {
+		return false
+	}
+	spec, ok := a.cfg.Tools.Get("recall")
+	return ok && profile.AllowsTool(spec.Gate)
+}
+
 // contextView splits a tool result into the body that re-enters the model's
 // context and the truncation note that follows it when anything was cut.
 // maxTokens > 0 caps every result at roughly that many tokens; <= 0 disables
-// the cap (frontier path). The cut is scrubbed to a valid UTF-8 boundary, and
-// the note tells the model the result was truncated so it can refine the query
-// or request a specific section. The caller keeps the full result in the
-// archive. A sensitive result is also held to infoFlowMaxResultBytes, the size
-// the flow tracker records, so every byte of it the model sees is tracked
-// (TEN-336).
-func contextView(content string, maxTokens int, sensitive bool) (body, note string) {
+// the cap. The cut lands on a UTF-8 character boundary at or below the limit,
+// so the body is an exact prefix and its length is the byte offset a later
+// recall reads on from (TEN-686). With a recallID the note names that call;
+// without one (no archive or no recall tool) it only says what was cut. The
+// caller keeps the full result in the archive. A sensitive result is also held
+// to infoFlowMaxResultBytes, the size the flow tracker records, so every byte
+// of it the model sees is tracked (TEN-336).
+func contextView(content string, maxTokens int, sensitive bool, recallID string) (body, note string) {
 	limit, byTokens := 0, maxTokens > 0
 	if byTokens {
 		limit = maxTokens * toolResultCharsPerToken
@@ -2046,15 +2113,24 @@ func contextView(content string, maxTokens int, sensitive bool) (body, note stri
 	if limit == 0 || len(content) <= limit {
 		return content, ""
 	}
-	// Slicing can split a multi-byte rune; ToValidUTF8 drops the partial tail so
-	// we never emit invalid UTF-8 into the prompt.
-	body = strings.ToValidUTF8(content[:limit], "")
+	cut := limit
+	for cut > 0 && !utf8.RuneStart(content[cut]) {
+		cut--
+	}
+	body = content[:cut]
+	if recallID != "" {
+		readOn := fmt.Sprintf("%d of %d bytes shown. To read on: recall(call_id=%q, offset=%d).", cut, len(content), recallID, cut)
+		if byTokens {
+			return body, fmt.Sprintf("\n…[cut at the %d-token context cap: %s]", maxTokens, readOn)
+		}
+		return body, fmt.Sprintf("\n…[sensitive tool result cut at %d bytes: %s]", infoFlowMaxResultBytes, readOn)
+	}
 	if byTokens {
 		return body, fmt.Sprintf("\n…[truncated: tool result exceeded the %d-token context cap (%d of %d bytes shown). Refine the query or request a specific section to see the rest.]",
-			maxTokens, len(body), len(content))
+			maxTokens, cut, len(content))
 	}
 	return body, fmt.Sprintf("\n…[truncated: sensitive tool result exceeded %d bytes (%d of %d bytes shown). Request a specific section to see the rest.]",
-		infoFlowMaxResultBytes, len(body), len(content))
+		infoFlowMaxResultBytes, cut, len(content))
 }
 
 func hasSensitiveLabel(labels []model.InfoFlowLabel) bool {
