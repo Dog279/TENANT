@@ -30,8 +30,8 @@ block for drift.
 | Go packages | 111 |
 | Go files | 1,770 |
 | Test files | 901 |
-| Production Go LOC | 237,133 |
-| Test Go LOC | 212,134 |
+| Production Go LOC | 237,287 |
+| Test Go LOC | 212,275 |
 | Go modules | 1 |
 | Plugin capability packages | 16 |
 | Version | `0.0.1` |
