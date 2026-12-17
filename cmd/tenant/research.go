@@ -1466,7 +1466,8 @@ func cmdResearch(ctx context.Context, args []string) error {
 		researchAgents = effectiveAgents(nil)
 	}
 	rt := newTeamRuntime(TeamConfig{
-		Bus: bus, Router: router, Stores: st, Shared: shared, Skills: skillStore,
+		LazyTools: launchLazyTools(c.lc), // TEN-687
+		Bus:       bus, Router: router, Stores: st, Shared: shared, Skills: skillStore,
 		Embedder: skEmb, EmbedderID: string(embProfile.ID), Compressor: &compress.Compressor{Router: router},
 		Profile: prof, OrchID: c.agent, Log: log, Observe: observe, Budgets: budgets,
 		Web: teamWeb, WebConfig: webCfg, WebPolicy: webPolicy,

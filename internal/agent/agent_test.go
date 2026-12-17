@@ -1272,3 +1272,213 @@ func TestAgent_LoopCeilingOverride(t *testing.T) {
 		t.Errorf("LoopCeiling=5 ran %d tool-call iterations, want 5", got)
 	}
 }
+
+// TEN-686: a text-format adapter numbers each reply's calls call_0, call_1, …,
+// so two replies of one turn both carry call_0. The agent gives each its own
+// id before it is stored, the cut note names that id, and a provider's own id
+// passes through unchanged.
+func TestAgent_Turn_OwnCallIDsForAdapterNumberedCalls(t *testing.T) {
+	tools := []model.ToolSpec{
+		{Name: "search", Description: "search the web", Parameters: json.RawMessage(`{}`)},
+		{Name: "recall", Description: "read an archived result", Parameters: json.RawMessage(`{}`), Gate: "recall"},
+	}
+	big := strings.Repeat("r", 20_000) // over the shipped vLLM planner's 4096-token cap
+	disp := agent.DispatcherFunc(func(context.Context, model.ToolCall) (string, bool, error) { return big, false, nil })
+	a, fake, ws, _ := buildAgentFull(t, model.Profile{}, tools, disp, nil, nil, func(c *agent.Config) {
+		p, err := c.Router.ForRole(model.RolePlanner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.Capabilities = map[string]any{"recall": true} // the model may read on
+		if err := c.Router.SetProfiles([]model.Profile{p}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	ids := []string{"call_0", "call_0", "toolu_01AbC"}
+	fake.GenerateFn = func(context.Context, model.GenerateRequest) (*model.GenerateResponse, error) {
+		if n := len(fake.Generated); n <= len(ids) {
+			return &model.GenerateResponse{ToolCalls: []model.ToolCall{{
+				ID: ids[n-1], Name: "search", Arguments: json.RawMessage(fmt.Sprintf(`{"q":%d}`, n)),
+			}}, FinishReason: "tool_calls"}, nil
+		}
+		return &model.GenerateResponse{Text: "done", FinishReason: "stop"}, nil
+	}
+	if _, err := a.Turn(context.Background(), agent.TurnRequest{UserQuery: "q"}); err != nil {
+		t.Fatal(err)
+	}
+	var asked, answered []string
+	notes := map[string]string{}
+	for _, m := range ws.Messages() {
+		for _, c := range m.ToolCalls {
+			asked = append(asked, c.ID)
+		}
+		if m.Role == "tool" {
+			answered = append(answered, m.ToolCallID)
+			notes[m.ToolCallID] = m.Content[len(m.Content)-120:]
+		}
+	}
+	if len(asked) != 3 || asked[0] == asked[1] || !strings.HasPrefix(asked[0], "call_") || asked[0] == "call_0" {
+		t.Fatalf("assistant call ids = %q, want two distinct minted ids and the provider's", asked)
+	}
+	if asked[2] != "toolu_01AbC" {
+		t.Fatalf("provider id rewritten to %q", asked[2])
+	}
+	if strings.Join(answered, ",") != strings.Join(asked, ",") {
+		t.Fatalf("tool results answer %q, calls are %q", answered, asked)
+	}
+	if want := fmt.Sprintf(`recall(call_id=%q, offset=16384).]`, asked[1]); !strings.HasSuffix(notes[asked[1]], want) {
+		t.Fatalf("cut note = %q, want it to end %q", notes[asked[1]], want)
+	}
+}
+
+// TestAgent_Turn_ToolSearchThenCall drives a whole turn with tools loading on
+// demand (TEN-687): the model searches, the hit is loaded, the model calls it
+// and it runs. On a self-hosted vLLM server the tools array stays the same for
+// the rest of the turn (the schema rides in the search result) and the tool
+// joins it at the next turn; on a hosted profile it joins on the next step.
+// The system prompt, catalog included, never changes.
+func TestAgent_Turn_ToolSearchThenCall(t *testing.T) {
+	for _, hosted := range []bool{false, true} {
+		t.Run(fmt.Sprintf("hosted=%v", hosted), func(t *testing.T) {
+			var tools []model.ToolSpec
+			for i := range 7 { // the shipped planner surfaces the first 5
+				tools = append(tools, model.ToolSpec{Name: fmt.Sprintf("filler_%d", i), Description: "Does a filler thing.", Parameters: json.RawMessage(`{}`)})
+			}
+			tools = append(tools, model.ToolSpec{Name: "weather_now", Description: "Current weather for a city.",
+				Parameters: json.RawMessage(`{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}`)})
+			var ran []string
+			disp := agent.DispatcherFunc(func(_ context.Context, c model.ToolCall) (string, bool, error) {
+				ran = append(ran, c.Name)
+				return "sunny", false, nil
+			})
+			on := true
+			a, fake, ws, _ := buildAgentFull(t, model.Profile{}, tools, disp, nil, nil, func(c *agent.Config) {
+				c.LazyTools = &on
+				p, err := c.Router.ForRole(model.RolePlanner)
+				if err != nil {
+					t.Fatal(err)
+				}
+				p.SupportsGrammar = !hosted
+				if err := c.Router.SetProfiles([]model.Profile{p}); err != nil {
+					t.Fatal(err)
+				}
+			})
+			fake.GenerateFn = func(context.Context, model.GenerateRequest) (*model.GenerateResponse, error) {
+				switch len(fake.Generated) {
+				case 1:
+					return &model.GenerateResponse{ToolCalls: []model.ToolCall{{ID: "s1", Name: "tool_search", Arguments: json.RawMessage(`{"query":"weather in a city"}`)}}, FinishReason: "tool_calls"}, nil
+				case 2:
+					return &model.GenerateResponse{ToolCalls: []model.ToolCall{{ID: "w1", Name: "weather_now", Arguments: json.RawMessage(`{"city":"Paris"}`)}}, FinishReason: "tool_calls"}, nil
+				}
+				return &model.GenerateResponse{Text: "sunny in Paris", FinishReason: "stop"}, nil
+			}
+			for range 2 {
+				if _, err := a.Turn(context.Background(), agent.TurnRequest{UserQuery: "weather in Paris?"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if strings.Join(ran, ",") != "weather_now" {
+				t.Fatalf("dispatched %q, want the found tool once", ran)
+			}
+			if len(fake.Generated) != 4 {
+				t.Fatalf("%d model calls, want 3 in the first turn and 1 in the second", len(fake.Generated))
+			}
+			names := func(i int) string {
+				var out []string
+				for _, s := range fake.Generated[i].Tools {
+					out = append(out, s.Name)
+				}
+				return strings.Join(out, ",")
+			}
+			if first := names(0); !strings.Contains(first, "tool_search") || strings.Contains(first, "weather_now") {
+				t.Fatalf("first step's tools = %s, want tool_search and not weather_now", first)
+			}
+			grew := strings.Contains(names(1), "weather_now")
+			if grew != hosted {
+				t.Fatalf("after the search the tools are %s; want weather_now there only on a hosted profile", names(1))
+			}
+			if !hosted && (names(1) != names(0) || names(2) != names(0)) {
+				t.Fatalf("vLLM tools changed mid-turn: %s / %s / %s", names(0), names(1), names(2))
+			}
+			if !strings.Contains(names(3), "weather_now") {
+				t.Fatalf("next turn's tools = %s, want the loaded tool to have joined", names(3))
+			}
+			// The catalog part of the system prompt never changes; the
+			// assembler's "Available Tools" list after it follows the array.
+			catalog := func(i int) string {
+				for _, m := range fake.Generated[i].Messages {
+					if m.Role == "system" {
+						c, _, _ := strings.Cut(m.Content, "## Available Tools")
+						return c
+					}
+				}
+				return ""
+			}
+			if !strings.Contains(catalog(0), "- weather_now: Current weather for a city.") || catalog(0) != catalog(2) || catalog(0) != catalog(3) {
+				t.Fatalf("the catalog should list every tool and not change:\n---0\n%s\n---2\n%s", catalog(0), catalog(2))
+			}
+			var searched string
+			for _, m := range ws.Messages() {
+				if m.Role == "tool" && m.ToolCallID == "s1" {
+					searched = m.Content
+				}
+			}
+			if hasSchema := strings.Contains(searched, `"city"`); hasSchema == hosted {
+				t.Fatalf("search result (schema expected: %v):\n%s", !hosted, searched)
+			}
+		})
+	}
+}
+
+// TestAgent_Turn_VLLMReloadKeepsSchema: on a self-hosted vLLM server a found
+// tool stays out of the tools array for the rest of the turn, so a second
+// tool_search or load_tool for it must give its schema again, not "already
+// loaded — call it directly" about a tool the model's list does not show
+// (TEN-687; DeepSeek looped on that reply and never called the tool).
+func TestAgent_Turn_VLLMReloadKeepsSchema(t *testing.T) {
+	var tools []model.ToolSpec
+	for i := range 7 {
+		tools = append(tools, model.ToolSpec{Name: fmt.Sprintf("filler_%d", i), Description: "Does a filler thing.", Parameters: json.RawMessage(`{}`)})
+	}
+	tools = append(tools, model.ToolSpec{Name: "weather_now", Description: "Current weather for a city.",
+		Parameters: json.RawMessage(`{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}`)})
+	disp := agent.DispatcherFunc(func(context.Context, model.ToolCall) (string, bool, error) { return "sunny", false, nil })
+	on := true
+	a, fake, _, _ := buildAgentFull(t, model.Profile{}, tools, disp, nil, nil, func(c *agent.Config) {
+		c.LazyTools = &on
+		p, err := c.Router.ForRole(model.RolePlanner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.SupportsGrammar = true // self-hosted vLLM
+		if err := c.Router.SetProfiles([]model.Profile{p}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	steps := []model.ToolCall{
+		{ID: "s1", Name: "tool_search", Arguments: json.RawMessage(`{"query":"weather in a city"}`)},
+		{ID: "s2", Name: "tool_search", Arguments: json.RawMessage(`{"query":"weather in a city"}`)},
+		{ID: "l1", Name: "load_tool", Arguments: json.RawMessage(`{"name":"weather_now"}`)},
+	}
+	fake.GenerateFn = func(context.Context, model.GenerateRequest) (*model.GenerateResponse, error) {
+		if n := len(fake.Generated); n <= len(steps) {
+			return &model.GenerateResponse{ToolCalls: []model.ToolCall{steps[n-1]}, FinishReason: "tool_calls"}, nil
+		}
+		return &model.GenerateResponse{Text: "done", FinishReason: "stop"}, nil
+	}
+	if _, err := a.Turn(context.Background(), agent.TurnRequest{UserQuery: "weather in Paris?"}); err != nil {
+		t.Fatal(err)
+	}
+	last := fake.Generated[len(fake.Generated)-1].Messages
+	for _, id := range []string{"s2", "l1"} {
+		var got string
+		for _, m := range last {
+			if m.Role == "tool" && m.ToolCallID == id {
+				got = m.Content
+			}
+		}
+		if !strings.Contains(got, `"city"`) || strings.Contains(got, "weather_now: Current weather for a city. (already") || strings.Contains(got, "already loaded") {
+			t.Errorf("result of %s should carry weather_now's schema again, got %q", id, got)
+		}
+	}
+}

@@ -69,6 +69,7 @@ const cronExecSysSuffix = " You are a SCHEDULED background job running UNATTENDE
 // surface) but is built with NO long-term memory stores so unattended runs are
 // memory-isolated (no injection persistence into the interactive agent).
 type cronAgentDeps struct {
+	lazyTools   *bool // config.json lazy_tools (TEN-687)
 	router      *model.Router
 	soulLive    *soul.Live
 	skills      agent.SkillRetriever
@@ -264,7 +265,8 @@ func buildCronRunner(d cronAgentDeps) (croneng.Runner, error) {
 // system prompt adds for unattended runs. None has long-term memory stores.
 func (d cronAgentDeps) agentConfig(id string, reg agent.ToolRegistry, disp agent.ToolDispatcher, suffix string) agent.Config {
 	return agent.Config{
-		AgentID: id, Router: d.router, SoulLive: d.soulLive, Working: working.New(),
+		LazyTools: d.lazyTools, // config.json lazy_tools reaches every agent (TEN-687)
+		AgentID:   id, Router: d.router, SoulLive: d.soulLive, Working: working.New(),
 		Tools: reg, Dispatcher: disp, Logger: d.log, Skills: d.skills, Runs: d.runs,
 		Observer:  mirrorObserver(d.events, id, "cron"),
 		Compactor: d.compactor, UserProfile: d.userProfile, SystemPrompt: d.sysPrompt + suffix,

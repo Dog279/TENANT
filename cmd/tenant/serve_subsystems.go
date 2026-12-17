@@ -86,7 +86,8 @@ func buildServeRelay(ctx context.Context, d serveRelayDeps) (discordMgr, telegra
 	}
 
 	deps := discordAgentDeps{
-		router: d.router, soulLive: d.soulLive, archive: d.stores.archive,
+		lazyTools: launchLazyTools(c.lc), // TEN-687
+		router:    d.router, soulLive: d.soulLive, archive: d.stores.archive,
 		episodic: d.stores.episodic, semantic: d.stores.semantic,
 		runs:   d.stores.runs,
 		skills: ret, compactor: d.compressor, userProfile: d.profile,
@@ -281,7 +282,8 @@ func buildServeIMessage(ctx context.Context, d serveIMessageDeps) *imessageAllow
 				return nil, nil, fmt.Errorf("watcher: %w", err)
 			}
 			ag, err := buildIMessageAgent(imessageAgentDeps{
-				router: d.router, soulLive: d.soulLive, archive: d.stores.archive,
+				lazyTools: launchLazyTools(c.lc), // TEN-687
+				router:    d.router, soulLive: d.soulLive, archive: d.stores.archive,
 				episodic: d.stores.episodic, semantic: d.stores.semantic,
 				runs:      d.stores.runs,
 				skills:    skillRetriever{st: d.skills, agentID: c.agent},

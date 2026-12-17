@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"tenant/internal/attach"
 	"tenant/internal/logs"
@@ -208,14 +209,15 @@ type Config struct {
 	// (default) → falls through to `VisibilityPrivate`.
 	EpisodeVisibility string
 
-	// LazyToolLoad enables on-demand tool loading (TEN-228): the per-turn tool
-	// array carries only the ranked working set + a `load_tool` meta-tool, while
-	// a cheap name+one-line-description CATALOG of every other enabled tool goes
-	// in the system prompt. The model calls load_tool(name) to pull a catalog
-	// tool's full (minified) schema into the next loop iteration. Keeps tool
-	// tokens flat as the catalog grows AND preserves access to unranked tools
-	// (closes ranking's "needed a hidden tool" risk). Off by default — additive.
-	LazyToolLoad bool
+	// LazyTools sets on-demand tool loading (TEN-228): the per-turn tool array
+	// carries only the working set plus the `tool_search` and `load_tool`
+	// meta-tools, while a cheap CATALOG of every enabled tool goes in the
+	// system prompt. The model finds a tool with tool_search or names it to
+	// load_tool. Keeps tool tokens flat as the catalog grows AND preserves
+	// access to unranked tools. nil = automatic: on when more tools are
+	// enabled than the profile's LazyToolsThreshold; true / false = always on
+	// / off (TEN-687). Decided per turn, so a model swap re-decides it.
+	LazyTools *bool
 
 	// PerTurnToolRanking re-ranks the surfaced tools against every turn's query
 	// (the pre-TEN-505 behaviour). Off (the default) keeps a sticky set per
@@ -353,7 +355,8 @@ type SkillRetriever interface {
 // Agent runs the bounded ReAct loop.
 type Agent struct {
 	cfg                       Config
-	judgeRetryAt              atomic.Int64 // unix ns: a judge outage skips judging until then (TEN-510)
+	judgeRetryAt              atomic.Int64  // unix ns: a judge outage skips judging until then (TEN-510)
+	callSeq                   atomic.Uint64 // numbers the tool call ids ownCallIDs mints (TEN-686)
 	log                       *slog.Logger
 	evlog                     string // the log its turns events go to: its logger's (logs.SourceOf), else turns
 	plannerRole, embedderRole model.Role
@@ -420,6 +423,22 @@ func (a *Agent) soul() *soul.Soul {
 		return a.cfg.SoulLive.Load()
 	}
 	return a.cfg.Soul
+}
+
+// stablePrompt is the configured prompt, then, when tools load on demand,
+// the tool catalog of the tools this profile may use, then this turn's helper
+// catalog: the catalog changes only with the enabled tools and the model, so
+// it comes before what may change each turn (TEN-687).
+func (a *Agent) stablePrompt(lazy bool, profile model.Profile) string {
+	if !lazy {
+		return a.systemPrompt()
+	}
+	tools, _ := filterGatedTools(a.cfg.Tools.All(), profile)
+	p := a.cfg.SystemPrompt + renderToolCatalog(tools, catalogBudget(profile))
+	if a.cfg.RenderAgents != nil {
+		p += a.cfg.RenderAgents()
+	}
+	return p
 }
 
 // systemPrompt is the configured prompt plus this turn's helper catalog.
@@ -617,6 +636,9 @@ type TurnResult struct {
 	Reports    []assemble.BudgetReport // per-iteration budget reports
 	Truncated  bool                    // true if ceiling forced a synthesis
 	Error      error
+	// SkillsTokens estimates the skills section of the system prompt, at
+	// toolResultCharsPerToken; 0 when no skill was picked (TEN-688).
+	SkillsTokens int
 }
 
 type conversationKey struct{}
@@ -633,6 +655,69 @@ func WithConversation(ctx context.Context, id string) context.Context {
 func Conversation(ctx context.Context) string {
 	id, _ := ctx.Value(conversationKey{}).(string)
 	return id
+}
+
+type callerKey struct{}
+
+// WithCaller stamps ctx with the id of the agent whose turn makes the tool
+// calls under it. Turn stamps it beside the conversation, so a tool shared by
+// several agents (the chat relays share the main agent's tools) can tell whose
+// records it may read: recall reads only the caller's (TEN-686).
+func WithCaller(ctx context.Context, agentID string) context.Context {
+	return context.WithValue(ctx, callerKey{}, agentID)
+}
+
+// Caller is the agent id ctx is stamped with, "" when none.
+func Caller(ctx context.Context) string {
+	id, _ := ctx.Value(callerKey{}).(string)
+	return id
+}
+
+type resultCapKey struct{}
+
+// WithResultCap stamps ctx with the per-result token cap the calling model's
+// context applies to what the tool returns (Profile.ToolResultCap).
+func WithResultCap(ctx context.Context, maxTokens int) context.Context {
+	return context.WithValue(ctx, resultCapKey{}, maxTokens)
+}
+
+// ResultRoom is the most bytes a tool result can be and still reach the
+// calling model whole, as contextView measures it; 0 when nothing caps it or
+// ctx carries no cap. A tool that pages (recall) sizes its pages by it, so its
+// own framing is never cut (TEN-686).
+func ResultRoom(ctx context.Context, sensitive bool) int {
+	maxTokens, ok := ctx.Value(resultCapKey{}).(int)
+	if !ok {
+		return 0
+	}
+	limit, _ := resultLimit(maxTokens, sensitive)
+	return limit
+}
+
+type skillSourceKey struct{}
+
+// WithSkillSource stamps ctx with the skill retriever of the agent whose turn
+// it is (Turn does; nil leaves ctx as it is).
+func WithSkillSource(ctx context.Context, r SkillRetriever) context.Context {
+	if r == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, skillSourceKey{}, r)
+}
+
+// SkillSource is the skill retriever of the agent whose turn ctx belongs to,
+// nil when none: skill_read applies the same eligibility as the retriever
+// that listed the skill (TEN-688).
+func SkillSource(ctx context.Context) SkillRetriever {
+	r, _ := ctx.Value(skillSourceKey{}).(SkillRetriever)
+	return r
+}
+
+// turnContext stamps a turn's ctx with what its tool calls may ask about:
+// the run span, the conversation, the calling agent and its skill retriever.
+func (a *Agent) turnContext(ctx context.Context, span *runtrace.Span) context.Context {
+	ctx = WithSkillSource(WithCaller(runtrace.WithSpan(ctx, span), a.cfg.AgentID), a.cfg.Skills)
+	return WithConversation(ctx, a.cfg.SessionID)
 }
 
 type operatorKey struct{}
@@ -684,7 +769,7 @@ func (a *Agent) Turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 	defer a.turnTrace.Store(nil)
 	span := runtrace.NewSpan(traceID)
 	span.SetModel(string(a.plannerRole), "unresolved")
-	ctx = WithConversation(runtrace.WithSpan(ctx, span), a.cfg.SessionID)
+	ctx = a.turnContext(ctx, span)
 	result = &TurnResult{TraceID: traceID}
 	started := time.Now().UTC()
 	source := string(req.RouteSurface)
@@ -855,6 +940,10 @@ func (a *Agent) Turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 	// already stable, and must not stick, or one embedder blip would pin the
 	// full catalog for the rest of the session (TEN-505).
 	wholeCatalog := len(availableTools) >= len(a.cfg.Tools.All())
+	// On-demand loading (TEN-228) decides per turn from the profile (TEN-687);
+	// with nothing ranked, its working set is the core tools.
+	lazy, loaded := a.lazyOn(profile), map[string]bool{}
+	availableTools, wholeCatalog = a.lazyWorkingSet(lazy, availableTools, wholeCatalog)
 	// Capability gate (TEN-103): only offer tools the active model may use, so a
 	// small local planner never sees an augmentation tool like memory_recall.
 	availableTools, droppedGated := filterGatedTools(availableTools, profile)
@@ -894,7 +983,7 @@ func (a *Agent) Turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 					Text: fmt.Sprintf("tool ranking ON — %d of %d enabled tools surfaced this turn%s", surfaced, catalog, stickNote)})
 			} else {
 				a.emit(Event{Kind: EventToolCatalog,
-					Text: fmt.Sprintf("tool ranking OFF — full catalog of %d tools surfaced (%s)", catalog, reason)})
+					Text: rankingOffNote(catalog, reason, !wholeCatalog, len(availableTools), stickNote)})
 			}
 		}
 	} else if all := a.cfg.Tools.All(); len(availableTools) < len(all) {
@@ -910,34 +999,16 @@ func (a *Agent) Turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 		asm = assemble.New(assemble.NewLLMCounter(planner))
 	}
 
-	// 5b. Retrieve relevant T4 skills (reusable recipes) and fold them
-	// into the system prompt for this turn — rides the existing
-	// system-prompt budget; no assembler surgery.
-	sysPrompt := a.systemPrompt()
-	if a.cfg.Skills != nil {
-		if cards, serr := a.cfg.Skills.RetrieveSkills(ctx, queryEmbedding, 3); serr == nil && len(cards) > 0 {
-			sysPrompt += renderSkills(cards)
-			names := make([]string, len(cards))
-			for i, c := range cards {
-				names[i] = c.Name
-			}
-			a.emit(Event{Kind: EventSkills, Text: strings.Join(names, ", ")})
-		}
-	}
-
-	// 5d. Lazy tool loading (TEN-228): inject the cheap catalog of every OTHER
-	// enabled tool into the system prompt and seed the per-turn loaded set. The
-	// per-iteration tool array carries the working set + load_tool + whatever the
-	// model loads; the catalog tells it what else it can pull on demand. Off by
-	// default — when off, `loaded` stays empty and nothing below changes.
-	loaded := map[string]bool{}
-	if a.cfg.LazyToolLoad {
-		active := make(map[string]bool, len(availableTools))
-		for _, t := range availableTools {
-			active[t.Name] = true
-		}
-		sysPrompt += renderToolCatalog(a.cfg.Tools.All(), active)
-	}
+	// 5b. The system prompt: with lazy loading (TEN-228) the tool catalog
+	// comes right after the configured prompt, before the helper roster and
+	// the skills, which vary from turn to turn, so it stays in a server's
+	// cached prefix (TEN-687). Then the relevant T4 skills (reusable recipes)
+	// for this turn; a long one is indexed and skill_read joins the tools
+	// (TEN-688).
+	sysPrompt := a.stablePrompt(lazy, profile)
+	skillsSection, availableTools := a.turnSkills(ctx, queryEmbedding, profile, availableTools)
+	sysPrompt += skillsSection
+	result.SkillsTokens = len(skillsSection) / toolResultCharsPerToken
 
 	// 5c. Derive the persistent goal header (TEN-102) from the latest compaction
 	// summary in the DURABLE working set (not the assembler's truncated view, so
@@ -1053,8 +1124,8 @@ func (a *Agent) Turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 		// iteration so a just-loaded tool's schema appears on the next step.
 		// Otherwise it's the static surfaced set.
 		iterTools := availableTools
-		if a.cfg.LazyToolLoad {
-			iterTools = a.buildLazyTools(availableTools, loaded)
+		if lazy {
+			iterTools = a.buildLazyTools(availableTools, loaded, profile)
 		}
 
 		assembled, err := asm.Assemble(ctx, assemble.Request{
@@ -1205,16 +1276,16 @@ func (a *Agent) Turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 			return result, nil
 		}
 
-		// Lazy tool loading (TEN-228): intercept load_tool calls in-agent — it
-		// isn't a mux tool (so it would fail validation), and the agent owns the
-		// per-turn loaded set. Handle them here, then drop them from the batch.
-		// If load_tool was the ONLY call this iteration, re-plan so the next
-		// iteration's tool array carries the freshly-loaded schema.
-		if a.cfg.LazyToolLoad {
+		// Lazy tool loading (TEN-228): intercept load_tool and tool_search
+		// calls in-agent — they aren't mux tools (so they would fail
+		// validation), and the agent owns the per-turn loaded set. Handle them
+		// here, then drop them from the batch. If they were the ONLY calls this
+		// iteration, re-plan with the freshly-loaded tools (TEN-687).
+		if lazy {
 			if loads, rest := splitLoadToolCalls(resp.ToolCalls); len(loads) > 0 {
 				for _, call := range loads {
 					a.emit(Event{Kind: EventToolCall, Iter: iter, Tool: call.Name, ToolCallID: call.ID, Args: string(call.Arguments)})
-					a.handleLoadTool(ctx, call, loaded)
+					a.handleMetaTool(ctx, call, loaded, iterTools, profile)
 				}
 				// rest is a FRESH slice — does NOT alias the assistant message's
 				// ToolCalls already recorded in the working set (see
@@ -1256,7 +1327,7 @@ func (a *Agent) Turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 					Call:    call,
 					Result:  fmt.Sprintf("%q is not available for the current model.", call.Name),
 					IsError: true,
-				}, profile.ToolResultCap())
+				}, profile.ToolResultCap(), a.canReadOn(profile))
 				continue
 			}
 			var flow Flow
@@ -1293,7 +1364,7 @@ func (a *Agent) Turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 						a.feedToolResult(ctx, ToolCallResult{
 							Call: call, IsError: true,
 							Result: fmt.Sprintf("blocked: %s arguments contain %s data from %s and outbound egress was not approved", call.Name, label.Sensitivity, label.Provenance),
-						}, profile.ToolResultCap())
+						}, profile.ToolResultCap(), a.canReadOn(profile))
 						continue
 					}
 					flow = Flow{results: a.infoFlow.quotedByArgs(leaving)}
@@ -1322,7 +1393,7 @@ func (a *Agent) Turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 			a.emit(Event{Kind: EventToolCall, Iter: iter, Tool: call.Name, Host: callHost(call), ToolCallID: call.ID, Args: string(call.Arguments)})
 		}
 		toolStart := time.Now()
-		batchResults := dispatchBatch(a.ev(ctx), validCalls, callFlows, refusedCalls, parallel, a.cfg.Dispatcher)
+		batchResults := dispatchBatch(WithResultCap(a.ev(ctx), profile.ToolResultCap()), validCalls, callFlows, refusedCalls, parallel, a.cfg.Dispatcher)
 		seen := make([]string, 0, len(batchResults)) // what the model saw this round, for the repeat guard
 		span.AddToolTime(time.Since(toolStart))
 		for _, br := range batchResults {
@@ -1390,7 +1461,7 @@ func (a *Agent) Turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 			} else {
 				ToolDone.Log(a.ev(ctx), kv...)
 			}
-			seen = append(seen, fmt.Sprintf("%q %q %q %q", br.Call.Name, br.Call.Arguments, a.feedToolResult(ctx, br, profile.ToolResultCap()), imagePaths(br.Images)))
+			seen = append(seen, fmt.Sprintf("%q %q %q %q", br.Call.Name, br.Call.Arguments, a.feedToolResult(ctx, br, profile.ToolResultCap(), a.canReadOn(profile)), imagePaths(br.Images)))
 		}
 
 		// Oscillation guard (TEN-261): the same calls getting the same results for
@@ -1785,14 +1856,61 @@ func summarizeToolMemory(msgs []working.Message) string {
 	return b.String()
 }
 
-// renderSkills formats retrieved T4 skills as a system-prompt block.
-func renderSkills(cards []SkillCard) string {
+// SkillReadTool is the tool that returns a skill's full body (TEN-688).
+const SkillReadTool = "skill_read"
+
+// skillInlineMax is the body length, in characters, from which a picked skill
+// is listed in the prompt by name and description and read with SkillReadTool,
+// instead of written out in full (TEN-688).
+const skillInlineMax = 600
+
+// turnSkills retrieves the turn's skills, emits their names and renders the
+// prompt section ("" when none). A long body is indexed only when the model
+// can read it: skill_read is enabled and allowed for the profile, and the
+// profile does not keep skills inline. When one is, skill_read is appended to
+// tools if the ranker left it out, at the end so the array only grows, and
+// joins the sticky set so later turns keep it in place (TEN-505, TEN-688).
+func (a *Agent) turnSkills(ctx context.Context, emb []float32, profile model.Profile, tools []model.ToolSpec) (string, []model.ToolSpec) {
+	if a.cfg.Skills == nil {
+		return "", tools
+	}
+	cards, err := a.cfg.Skills.RetrieveSkills(ctx, emb, 3)
+	if err != nil || len(cards) == 0 {
+		return "", tools
+	}
+	names := make([]string, len(cards))
+	for i, c := range cards {
+		names[i] = c.Name
+	}
+	a.emit(Event{Kind: EventSkills, Text: strings.Join(names, ", ")})
+	read, canRead := a.cfg.Tools.Get(SkillReadTool)
+	canRead = canRead && !profile.SkillsInline && (read.Gate == "" || profile.AllowsTool(read.Gate))
+	section, indexed := renderSkills(cards, canRead)
+	offered := slices.ContainsFunc(tools, func(s model.ToolSpec) bool { return s.Name == SkillReadTool })
+	if indexed && !offered {
+		read.Parameters = model.MinifySchema(read.Parameters) // as the ranked tools were (TEN-227)
+		tools = append(tools, read)
+		a.stickTool(SkillReadTool)
+	}
+	return section, tools
+}
+
+// renderSkills formats retrieved T4 skills as a system-prompt block. With
+// index set, a body of skillInlineMax characters or more is left out and a
+// line names the skill_read call that returns it; indexed reports whether
+// any was (TEN-688).
+func renderSkills(cards []SkillCard, index bool) (section string, indexed bool) {
 	var b strings.Builder
 	b.WriteString("\n\n## Skills — reusable procedures you can follow when relevant:\n")
 	for _, c := range cards {
+		if index && utf8.RuneCountInString(c.Recipe) >= skillInlineMax {
+			fmt.Fprintf(&b, "- %s: %s\n  Read its steps with %s(name=%q) before you follow it.\n", c.Name, c.Description, SkillReadTool, c.Name)
+			indexed = true
+			continue
+		}
 		fmt.Fprintf(&b, "- %s: %s\n  %s\n", c.Name, c.Description, c.Recipe)
 	}
-	return b.String()
+	return b.String(), indexed
 }
 
 // thinking tells the live feed a model call is starting (TEN-342), so a slow
@@ -1833,6 +1951,9 @@ func (a *Agent) plan(ctx context.Context, planner model.LLM, format string, iter
 	for attempt := 1; ; attempt++ {
 		resp, err := a.planOnce(ctx, planner, format, iter, req)
 		if err == nil {
+			if resp != nil {
+				a.ownCallIDs(ctx, resp.ToolCalls)
+			}
 			return resp, nil
 		}
 		if ctx.Err() != nil || attempt >= planMaxAttempts || !isRetryableStreamErr(err) {
@@ -1851,6 +1972,49 @@ func (a *Agent) plan(ctx context.Context, planner model.LLM, format string, iter
 		case <-time.After(time.Duration(attempt) * 300 * time.Millisecond):
 		}
 	}
+}
+
+// ownCallIDs gives a tool call an id of its own where the backend did not:
+// the text-format adapters number the calls of each reply call_0, call_1, …,
+// so one turn repeats them and recall(call_id) could not name one result, and
+// a call may come with no id at all. Such an id becomes call_<tag>_<n>, the
+// tag the last 8 characters of the turn's trace id and n this agent's count.
+// Any other id (Anthropic toolu_…, OpenAI call_<letters>, vLLM
+// chatcmpl-tool-…) goes back to its provider unchanged. It runs in plan,
+// before the calls are stored, emitted or archived, so the assistant message
+// and the tool results carry the same id (TEN-686).
+func (a *Agent) ownCallIDs(ctx context.Context, calls []model.ToolCall) {
+	tag := ""
+	for i := range calls {
+		if !perReplyCallID(calls[i].ID) {
+			continue
+		}
+		if tag == "" {
+			if tag = runtrace.IDFromContext(ctx); len(tag) < 8 {
+				tag = runtrace.NewID()
+			}
+			tag = tag[len(tag)-8:]
+		}
+		calls[i].ID = fmt.Sprintf("call_%s_%d", tag, a.callSeq.Add(1))
+	}
+}
+
+// perReplyCallID reports an id that is empty or call_<digits>, the shape an
+// adapter numbers per reply.
+func perReplyCallID(id string) bool {
+	n, ok := strings.CutPrefix(id, "call_")
+	if id == "" {
+		return true
+	}
+	if !ok || n == "" {
+		return false
+	}
+	for _, r := range n {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // innerToolEvents surfaces tools a backend ran in its own process (Claude
@@ -1980,8 +2144,9 @@ func (a *Agent) feedValidationError(ctx context.Context, call model.ToolCall, va
 
 // It returns the result body the model is shown, without the truncation note
 // (whose full-length count would make a growing hidden tail look like new
-// information to the repeat guard).
-func (a *Agent) feedToolResult(ctx context.Context, r ToolCallResult, maxResultTokens int) (shown string) {
+// information to the repeat guard). readOn says the model can page the rest of
+// a cut result back with recall (canReadOn), so the note tells it how.
+func (a *Agent) feedToolResult(ctx context.Context, r ToolCallResult, maxResultTokens int, readOn bool) (shown string) {
 	content := r.Result
 	if r.Err != nil {
 		content = fmt.Sprintf("tool dispatch error: %s", r.Err.Error())
@@ -1992,7 +2157,11 @@ func (a *Agent) feedToolResult(ctx context.Context, r ToolCallResult, maxResultT
 	// model's attention or blow the working budget. The archive below always
 	// keeps the FULL body, so nothing durable is lost (microcompaction and
 	// recall read the archive, not this capped copy).
-	body, note := contextView(content, maxResultTokens, hasSensitiveLabel(r.Labels))
+	recallID := ""
+	if readOn {
+		recallID = r.Call.ID
+	}
+	body, note := contextView(content, maxResultTokens, hasSensitiveLabel(r.Labels), recallID)
 	a.cfg.Working.Append(working.Message{
 		Role:       "tool",
 		ToolCallID: r.Call.ID,
@@ -2026,35 +2195,82 @@ func infoFlowMeta(labels []model.InfoFlowLabel) map[string]any {
 // tokenizer.
 const toolResultCharsPerToken = 4
 
+// canReadOn reports whether the model can read the rest of a cut tool result:
+// the full body goes to an archive, and recall is enabled and allowed for this
+// profile. Only then does the cut note point at recall (TEN-686).
+func (a *Agent) canReadOn(profile model.Profile) bool {
+	// archive.Writer.Append refuses an event without a session, and
+	// feedToolResult archives under a.cfg.SessionID.
+	if a.cfg.Archive == nil || a.cfg.SessionID == "" {
+		return false
+	}
+	spec, ok := a.cfg.Tools.Get("recall")
+	return ok && profile.AllowsTool(spec.Gate)
+}
+
 // contextView splits a tool result into the body that re-enters the model's
 // context and the truncation note that follows it when anything was cut.
 // maxTokens > 0 caps every result at roughly that many tokens; <= 0 disables
-// the cap (frontier path). The cut is scrubbed to a valid UTF-8 boundary, and
-// the note tells the model the result was truncated so it can refine the query
-// or request a specific section. The caller keeps the full result in the
-// archive. A sensitive result is also held to infoFlowMaxResultBytes, the size
-// the flow tracker records, so every byte of it the model sees is tracked
-// (TEN-336).
-func contextView(content string, maxTokens int, sensitive bool) (body, note string) {
-	limit, byTokens := 0, maxTokens > 0
+// the cap. The cut ends on a whole line when one ends near the limit, else on
+// a UTF-8 character boundary (cutPoint); the body is an exact prefix and its
+// length is the byte offset a later recall reads on from, and a cut on a line
+// says through which line (TEN-686). With a recallID the note names that call;
+// without one (no archive or no recall tool) it only says what was cut. The
+// caller keeps the full result in the archive. A sensitive result is also held
+// to infoFlowMaxResultBytes, the size the flow tracker records, so every byte
+// of it the model sees is tracked (TEN-336).
+func contextView(content string, maxTokens int, sensitive bool, recallID string) (body, note string) {
+	limit, byTokens := resultLimit(maxTokens, sensitive)
+	if limit == 0 || len(content) <= limit {
+		return content, ""
+	}
+	cut := cutPoint(content, limit)
+	body = content[:cut]
+	shown := fmt.Sprintf("%d of %d bytes shown", cut, len(content))
+	if strings.HasSuffix(body, "\n") {
+		// A tool that pages by line (os_read_file) can carry on from here.
+		shown += fmt.Sprintf(", through line %d of this result", strings.Count(body, "\n"))
+	}
+	if recallID != "" {
+		readOn := fmt.Sprintf("%s. To read on: recall(call_id=%q, offset=%d).", shown, recallID, cut)
+		if byTokens {
+			return body, fmt.Sprintf("\n…[cut at the %d-token context cap: %s]", maxTokens, readOn)
+		}
+		return body, fmt.Sprintf("\n…[sensitive tool result cut at %d bytes: %s]", infoFlowMaxResultBytes, readOn)
+	}
 	if byTokens {
-		limit = maxTokens * toolResultCharsPerToken
+		return body, fmt.Sprintf("\n…[truncated: tool result exceeded the %d-token context cap (%s). Refine the query or request a specific section to see the rest.]",
+			maxTokens, shown)
+	}
+	return body, fmt.Sprintf("\n…[truncated: sensitive tool result exceeded %d bytes (%s). Request a specific section to see the rest.]",
+		infoFlowMaxResultBytes, shown)
+}
+
+// resultLimit is the byte length past which contextView cuts a result, 0 for
+// none, and whether that limit is the token cap (else the sensitive bound).
+func resultLimit(maxTokens int, sensitive bool) (limit int, byTokens bool) {
+	if maxTokens > 0 {
+		limit, byTokens = maxTokens*toolResultCharsPerToken, true
 	}
 	if sensitive && (limit == 0 || infoFlowMaxResultBytes < limit) {
 		limit, byTokens = infoFlowMaxResultBytes, false
 	}
-	if limit == 0 || len(content) <= limit {
-		return content, ""
+	return limit, byTokens
+}
+
+// cutPoint is where a result longer than limit bytes is cut: right after the
+// last newline in the limit's last eighth, so the shown part ends on a whole
+// line, else at the last character boundary at or below the limit (TEN-686).
+func cutPoint(content string, limit int) int {
+	from := limit - limit/8
+	if nl := strings.LastIndexByte(content[from:limit], '\n'); nl >= 0 {
+		return from + nl + 1
 	}
-	// Slicing can split a multi-byte rune; ToValidUTF8 drops the partial tail so
-	// we never emit invalid UTF-8 into the prompt.
-	body = strings.ToValidUTF8(content[:limit], "")
-	if byTokens {
-		return body, fmt.Sprintf("\n…[truncated: tool result exceeded the %d-token context cap (%d of %d bytes shown). Refine the query or request a specific section to see the rest.]",
-			maxTokens, len(body), len(content))
+	cut := limit
+	for cut > 0 && !utf8.RuneStart(content[cut]) {
+		cut--
 	}
-	return body, fmt.Sprintf("\n…[truncated: sensitive tool result exceeded %d bytes (%d of %d bytes shown). Request a specific section to see the rest.]",
-		infoFlowMaxResultBytes, len(body), len(content))
+	return cut
 }
 
 func hasSensitiveLabel(labels []model.InfoFlowLabel) bool {

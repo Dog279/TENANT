@@ -36,6 +36,7 @@ import (
 // everything except its own working set + restricted tools. Sourced from the
 // serve path's main-agent construction.
 type discordAgentDeps struct {
+	lazyTools   *bool // config.json lazy_tools (TEN-687)
 	router      *model.Router
 	soulLive    *soul.Live
 	archive     *archive.Writer
@@ -120,6 +121,7 @@ func buildDiscordAgent(token string, d discordAgentDeps) (relayParts, error) {
 func newRelayAgent(ch *relayChannel, d discordAgentDeps, reg agent.ToolRegistry, disp agent.ToolDispatcher, suffix string) (relayRunner, error) {
 	id := "tenant-" + ch.name
 	ag, err := agent.New(agent.Config{
+		LazyTools:  d.lazyTools, // config.json lazy_tools reaches every agent (TEN-687)
 		AgentID:    id,
 		Router:     d.router,
 		SoulLive:   d.soulLive,

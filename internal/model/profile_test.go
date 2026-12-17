@@ -25,12 +25,16 @@ supports_grammar: true
 max_tools_per_call: 5
 max_parallel_tools: 3
 plan_loop_ceiling: 10
+skills_inline: true
 capabilities:
   reasoning_depth: high
 `)
 	p, err := model.LoadProfileYAML(y)
 	if err != nil {
 		t.Fatalf("LoadProfileYAML: %v", err)
+	}
+	if !p.SkillsInline {
+		t.Fatal("skills_inline: true did not reach the profile (TEN-688)")
 	}
 	if p.ID != "test-profile" {
 		t.Fatalf("ID = %q, want %q", p.ID, "test-profile")

@@ -52,6 +52,10 @@ type Mux struct {
 	mu     sync.RWMutex
 	order  []string // tool names, registration order (deterministic Search)
 	byName map[string]*toolEntry
+	// pinned are tool names the code that registers them marks as always in
+	// the working set, like coreToolNames, because their feature speaks in
+	// the prompt (Pin; TEN-687).
+	pinned map[string]bool
 	// activators turn a stubbed, config-free plugin into the real thing on
 	// first /enable — e.g. web spawns Chrome at runtime instead of needing
 	// --web at launch. Keyed by plugin label; runs once per enable (see
@@ -1172,7 +1176,7 @@ func (m *Mux) searchRanked(queryEmb []float32, maxTools int) []model.ToolSpec {
 		chosen[rows[i].spec.Name] = true
 	}
 	for _, r := range rows {
-		if chosen[r.spec.Name] || !coreToolNames[r.spec.Name] {
+		if chosen[r.spec.Name] || !m.alwaysOn(r.spec.Name) {
 			continue
 		}
 		out = append(out, r.spec)
@@ -1244,6 +1248,41 @@ func (m *Mux) PrecomputeEmbeddings(ctx context.Context) {
 	for i, n := range names {
 		m.toolEmbeddings[n] = vecs[i]
 	}
+}
+
+// Pin marks tools as always in the working set, as coreToolNames are: in
+// every ranked Search and in CoreTools, while they are registered and
+// enabled. For a tool whose feature tells the model about itself in the
+// prompt, so the model has it at once rather than after a search (TEN-687).
+func (m *Mux) Pin(names ...string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.pinned == nil {
+		m.pinned = map[string]bool{}
+	}
+	for _, n := range names {
+		m.pinned[n] = true
+	}
+}
+
+// alwaysOn reports whether a tool is core or pinned. Callers hold m.mu.
+func (m *Mux) alwaysOn(name string) bool {
+	return coreToolNames[name] || m.pinned[name]
+}
+
+// CoreTools returns the enabled core and pinned tools in registration
+// order (agent.CoreToolLister): the working set the agent offers when tools
+// load on demand and Search ranked nothing (TEN-687).
+func (m *Mux) CoreTools() []model.ToolSpec {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var out []model.ToolSpec
+	for _, n := range m.order {
+		if e := m.byName[n]; e.enabled && m.alwaysOn(n) {
+			out = append(out, e.spec)
+		}
+	}
+	return out
 }
 
 func (m *Mux) All() []model.ToolSpec {

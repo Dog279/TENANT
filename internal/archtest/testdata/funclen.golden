@@ -93,7 +93,7 @@ cmd/tenant/update.go:runUpdate 229
 cmd/tenant/wikisave.go:wikiSaveDispatcher.Dispatch 65
 cmd/tenant/wiring.go:buildRouter 62
 cmd/tenant/wiring.go:commonFlags.applyLaunchConfig 61
-internal/agent/agent.go:Agent.Turn 497
+internal/agent/agent.go:Agent.Turn 487
 internal/agent/logentry.go:EntryFor 228
 internal/approval/broker.go:Broker.Confirm 130
 internal/approval/broker.go:Broker.askDecision 84

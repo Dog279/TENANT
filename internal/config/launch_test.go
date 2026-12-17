@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -523,5 +524,23 @@ func TestLaunchConfig_MigrateJudgeAndQualityModel(t *testing.T) {
 	// Rounds is bounded however the file spells it.
 	if (&Judge{Rounds: 500}).RoundsOrDefault() != JudgeMaxRounds || (&Judge{}).RoundsOrDefault() != JudgeDefaultRounds || (*Judge)(nil).RoundsOrDefault() != JudgeDefaultRounds {
 		t.Fatal("RoundsOrDefault bounds")
+	}
+}
+
+// lazy_tools has three states (TEN-687): absent = automatic (nil), true and
+// false = always on and always off. Existing configs keep reading.
+func TestLaunch_LazyToolsThreeStates(t *testing.T) {
+	for body, want := range map[string]string{`{}`: "nil", `{"lazy_tools":true}`: "true", `{"lazy_tools":false}`: "false"} {
+		var l Launch
+		if err := json.Unmarshal([]byte(body), &l); err != nil {
+			t.Fatal(err)
+		}
+		got := "nil"
+		if l.LazyTools != nil {
+			got = strconv.FormatBool(*l.LazyTools)
+		}
+		if got != want {
+			t.Errorf("%s: LazyTools = %s, want %s", body, got, want)
+		}
 	}
 }

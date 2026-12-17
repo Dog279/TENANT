@@ -87,10 +87,20 @@ type Profile struct {
 	MaxParallelTools int    `yaml:"max_parallel_tools"`
 	PlanLoopCeiling  int    `yaml:"plan_loop_ceiling"`
 	// MaxToolResultTokens caps each tool result fed into the model's CONTEXT
-	// (working set). 0 = no cap (frontier path unchanged). The full result is
-	// always kept in the archive; only the in-context copy is truncated.
-	MaxToolResultTokens int            `yaml:"max_tool_result_tokens"`
-	Capabilities        map[string]any `yaml:"capabilities,omitempty"`
+	// (working set). 0 = the backend's default (see ToolResultCap); a negative
+	// value turns the cap off. The full result is always kept in the archive;
+	// only the in-context copy is cut.
+	MaxToolResultTokens int `yaml:"max_tool_result_tokens"`
+	// LazyToolsAbove is how many enabled tools turn on-demand tool loading on
+	// by itself when config.json leaves lazy_tools unset: on above this many.
+	// 0 = the default (see LazyToolsThreshold); a negative value = never by
+	// itself (TEN-687).
+	LazyToolsAbove int `yaml:"lazy_tools_above,omitempty"`
+	// SkillsInline keeps every picked skill's full body in the prompt, for a
+	// model that does not read a skill before acting. Off, a body of 600
+	// characters or more is listed by name and read with skill_read (TEN-688).
+	SkillsInline bool           `yaml:"skills_inline,omitempty"`
+	Capabilities map[string]any `yaml:"capabilities,omitempty"`
 }
 
 // OperationalBudget is the token budget the runtime actually plans against
@@ -110,30 +120,77 @@ func (p Profile) OperationalBudget() int {
 
 // defaultVLLMToolResultTokens caps tool results fed into a LOCAL vLLM model's
 // context when a profile doesn't set MaxToolResultTokens explicitly. Local
-// (often weak/30B) models drown in a 20K web_read or a wide SQL dump; hosted
-// frontier backends (Backend != "vllm") stay uncapped unless they opt in. (TEN-259)
+// (often weak/30B) models drown in a 20K web_read or a wide SQL dump. (TEN-259)
 const defaultVLLMToolResultTokens = 4096
+
+// defaultToolResultTokens is the cap for every other backend but echo, which
+// before were given every result whole, however large. The rest of a cut result stays in the archive, where recall reads
+// on from the cut. (TEN-686)
+const defaultToolResultTokens = 8192
 
 // ToolResultCap is the effective per-tool-result token cap the agent applies
 // before feeding a result back into the model's context. An explicit
-// MaxToolResultTokens wins (a negative value force-disables the cap); otherwise
-// local vLLM profiles get a sane default and other backends are uncapped. This
-// keeps the cap live for config-provider runtimes (which don't carry the field)
-// without threading it through every profile builder. (TEN-259)
+// MaxToolResultTokens wins (a negative value turns the cap off); otherwise a
+// self-hosted vLLM server gets defaultVLLMToolResultTokens, the echo backend
+// stays uncapped (offline fixtures), and every other backend gets
+// defaultToolResultTokens. This keeps the cap live for config-provider
+// runtimes without threading it through every profile builder. (TEN-259,
+// TEN-686)
 func (p Profile) ToolResultCap() int {
 	if p.MaxToolResultTokens != 0 {
 		return p.MaxToolResultTokens
 	}
 	// Self-hosted vLLM is the only OpenAI-compatible backend that exposes
 	// guided_json / a /tokenize endpoint (SupportsGrammar). Hosted providers on
-	// the same "vllm" backend — Z.ai/GLM, OpenAI, Grok — and Ollama/llama.cpp set
-	// EstimateTokens and leave SupportsGrammar false. We use that as the proxy
-	// for "local inference that benefits from a context cap", so frontier
-	// providers stay uncapped by default.
-	if p.Backend == "vllm" && p.SupportsGrammar {
+	// the same "vllm" backend (Z.ai/GLM, OpenAI, Grok) and Ollama/llama.cpp set
+	// EstimateTokens and leave SupportsGrammar false, so they take the general
+	// default below.
+	if p.SelfHostedVLLM() {
 		return defaultVLLMToolResultTokens
 	}
-	return 0
+	if p.Backend == "echo" {
+		return 0
+	}
+	return defaultToolResultTokens
+}
+
+// SelfHostedVLLM reports whether this profile talks to a self-hosted vLLM
+// server: the vllm backend with guided decoding, which hosted providers on the
+// same backend leave off. Such a server keeps a prompt prefix cache, so the
+// agent avoids changing the tools array in the middle of a turn (TEN-687).
+func (p Profile) SelfHostedVLLM() bool {
+	return p.Backend == "vllm" && p.SupportsGrammar
+}
+
+// selfHostedServer reports whether this profile talks to a self-hosted model
+// server: the provider kinds the provider registry (config.ProviderKinds)
+// marks Local, the echo test backend aside, or a profile without a kind that
+// SelfHostedVLLM recognises.
+func (p Profile) selfHostedServer() bool {
+	switch p.ProviderKind {
+	case "vllm", "ollama", "llamacpp", "openai-compat":
+		return true
+	}
+	return p.SelfHostedVLLM()
+}
+
+// defaultLazyToolsAbove is the enabled-tool count above which on-demand tool
+// loading turns on by itself on a hosted provider (TEN-687).
+const defaultLazyToolsAbove = 40
+
+// LazyToolsThreshold is the enabled-tool count above which on-demand tool
+// loading turns on by itself: LazyToolsAbove when set; otherwise never (-1) on
+// a self-hosted server, where each load is one more unbilled but slow model
+// call, and defaultLazyToolsAbove on a hosted provider. A negative result
+// means never (TEN-687).
+func (p Profile) LazyToolsThreshold() int {
+	switch {
+	case p.LazyToolsAbove != 0:
+		return p.LazyToolsAbove
+	case p.selfHostedServer():
+		return -1
+	}
+	return defaultLazyToolsAbove
 }
 
 // WritableBudget reports the tokens available for the working set +

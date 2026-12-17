@@ -124,3 +124,38 @@ func mustSearch(t *testing.T, m *Mux, q []float32, maxTools int) []model.ToolSpe
 	}
 	return got
 }
+
+// A pinned tool (Pin, TEN-687) is in CoreTools and in a ranked Search even
+// when it ranks last under a tight cap, as a core tool is, and only while it
+// is enabled.
+func TestToolMux_PinnedToolsAreAlwaysInTheWorkingSet(t *testing.T) {
+	const n = 25
+	m := newRankMux(t, n)
+	m.Add("fleet", &rankFakePlugin{specs: []model.ToolSpec{{
+		Name: "fleet_status", Description: "COLD pinned", Parameters: json.RawMessage(`{"type":"object"}`),
+	}}})
+	emb := &rankFakeEmbedder{byDesc: map[string][]float32{"COLD pinned": {0, 1, 0, 0}}}
+	for i := 0; i < n; i++ {
+		emb.byDesc[fmt.Sprintf("tool %d description", i)] = []float32{1, 0, 0, 0}
+	}
+	m.SetEmbedder("test-emb", emb)
+	has := func(specs []model.ToolSpec) bool {
+		return strings.Contains(","+strings.Join(toolNames(specs), ",")+",", ",fleet_status,")
+	}
+	if got, _ := m.Search(context.Background(), []float32{1, 0, 0, 0}, 12); has(got) || has(m.CoreTools()) {
+		t.Fatal("an unpinned cold tool should be ranked out and not core")
+	}
+	m.Pin("fleet_status")
+	if got, _ := m.Search(context.Background(), []float32{1, 0, 0, 0}, 12); !has(got) {
+		t.Errorf("a pinned tool must survive ranking; surfaced=%v", toolNames(got))
+	}
+	if !has(m.CoreTools()) {
+		t.Errorf("a pinned tool must be in CoreTools; got %v", toolNames(m.CoreTools()))
+	}
+	if _, _, err := m.SetEnabled("fleet_status", false); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := m.Search(context.Background(), []float32{1, 0, 0, 0}, 12); has(got) || has(m.CoreTools()) {
+		t.Error("a disabled pinned tool must not be offered")
+	}
+}

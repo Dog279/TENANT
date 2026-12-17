@@ -101,6 +101,8 @@ type TeamConfig struct {
 	// nil/empty = no profiles (legacy behavior: every spawn shares the
 	// orchestrator's router).
 	AgentProfiles map[string]*agentProfile
+	// LazyTools is config.json lazy_tools for every spawned agent (TEN-687).
+	LazyTools *bool
 	// SpawnRole, when set, classifies a spawn task (TEN-292 N-way rules) and
 	// suggests a planner role for UNPINNED spawns only — spawns matching a
 	// pinned AgentProfile always bypass routing. Best-effort: (_, false)
@@ -341,6 +343,10 @@ type composite struct {
 // paths (which hand the agent a composite, not a bare mux) — TEN-225.
 var _ agent.RankingReporter = composite{}
 
+// And agent.CoreToolLister, or on-demand loading keeps the whole catalog when
+// nothing is ranked (TEN-687).
+var _ agent.CoreToolLister = composite{}
+
 // SetMCPAuthNotifier installs the connector auth-change notifier on both
 // muxes: remote MCP connectors register on whichever mux built them, and the
 // callback is read at fire time, so forwarding to both is exact.
@@ -403,6 +409,21 @@ func (c composite) Search(ctx context.Context, emb []float32, k int) ([]model.To
 		out = append(out, s...)
 	}
 	return out, nil
+}
+
+// CoreTools merges the core tools of the local and shared muxes, local first
+// and without duplicates, as Get resolves a name (TEN-687).
+func (c composite) CoreTools() []model.ToolSpec {
+	out := c.local.CoreTools()
+	if c.shared == nil {
+		return out
+	}
+	for _, s := range c.shared.CoreTools() {
+		if _, dup := c.local.Get(s.Name); !dup {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func (c composite) All() []model.ToolSpec {
@@ -678,6 +699,7 @@ func (r *TeamRuntime) Spawn(ctx context.Context, role, task string) (string, err
 	}
 
 	ag, err := agent.New(agent.Config{
+		LazyTools:              r.cfg.LazyTools, // config.json lazy_tools reaches every agent (TEN-687)
 		AgentID:                id,
 		PlannerRole:            plannerRole,
 		Router:                 router,

@@ -91,14 +91,14 @@ func TestInfoFlowTracker_TracksPastTheOld64KiBCap(t *testing.T) {
 func TestContextViewHoldsSensitiveResultsToTheTrackedSize(t *testing.T) {
 	big := strings.Repeat("y", infoFlowMaxResultBytes+100)
 
-	body, note := contextView(big, 0, true)
+	body, note := contextView(big, 0, true, "")
 	if len(body) != infoFlowMaxResultBytes || !strings.Contains(note, "sensitive tool result exceeded") {
 		t.Fatalf("sensitive uncapped: body %d bytes, note %q; want %d bytes and a sensitive note", len(body), note, infoFlowMaxResultBytes)
 	}
-	if body, note := contextView(big, 0, false); body != big || note != "" {
+	if body, note := contextView(big, 0, false, ""); body != big || note != "" {
 		t.Fatalf("non-sensitive uncapped result was cut to %d bytes", len(body))
 	}
-	body, note = contextView(big, 100, true)
+	body, note = contextView(big, 100, true, "")
 	if len(body) != 100*toolResultCharsPerToken || !strings.Contains(note, "100-token context cap") {
 		t.Fatalf("a tighter token cap should win: body %d bytes, note %q", len(body), note)
 	}

@@ -27,16 +27,7 @@ type skillRetriever struct {
 type toolLister interface{ ToolList() []tui.ToolInfo }
 
 func (r skillRetriever) RetrieveSkills(ctx context.Context, emb []float32, k int) ([]agent.SkillCard, error) {
-	q := skills.Query{AgentID: r.agentID, Embedding: emb, K: k}
-	if r.tools != nil {
-		enabled := map[string]bool{}
-		for _, ti := range r.tools.ToolList() {
-			if ti.Enabled {
-				enabled[ti.Name] = true
-			}
-		}
-		q.Available = func(tool string) bool { return skillToolAvailable(enabled, tool) }
-	}
+	q := skills.Query{AgentID: r.agentID, Embedding: emb, K: k, Available: skillToolsAvailable(r.tools)}
 	hits, err := r.st.Search(ctx, q)
 	if err != nil {
 		return nil, err
@@ -48,10 +39,26 @@ func (r skillRetriever) RetrieveSkills(ctx context.Context, emb []float32, k int
 	return cards, nil
 }
 
+// skillToolsAvailable is the check of a skill's required tools against the
+// tools enabled in tools; nil when tools is nil, which skips the check.
+func skillToolsAvailable(tools toolLister) func(string) bool {
+	if tools == nil {
+		return nil
+	}
+	enabled := map[string]bool{}
+	for _, ti := range tools.ToolList() {
+		if ti.Enabled {
+			enabled[ti.Name] = true
+		}
+	}
+	return func(tool string) bool { return skillToolAvailable(enabled, tool) }
+}
+
 // skillTool is the agent-facing way to author a T4 skill (it satisfies
 // the `plugin` interface so it slots into the tool mux and shows in
 // /tools). The agent calls skill_save when it works out a reusable
-// procedure worth keeping.
+// procedure worth keeping, and skill_read for the steps of a skill the
+// prompt lists by name only (TEN-688).
 //
 // What the agent saves is untrusted until the operator trusts it (TEN-298).
 // A skill is injected into every later turn's operating rules, and the agent
@@ -62,6 +69,7 @@ type skillTool struct {
 	st      *skills.Store
 	emb     model.Embedder
 	agentID string
+	tools   toolLister // as the surface's skillRetriever has it; nil skips the tool check
 }
 
 func (skillTool) Tools() []model.ToolSpec {
@@ -72,10 +80,75 @@ func (skillTool) Tools() []model.ToolSpec {
 		Name:        "skill_save",
 		Description: "Save a reusable procedure (a 'skill') so it can be recalled for similar future tasks. Use after you work out a multi-step approach worth keeping. The operator reviews a saved skill before it is used.",
 		Parameters:  params,
-	}}
+	}, skillReadSpec()}
+}
+
+// skillReadSpec is skill_read, the read of a skill's full steps (TEN-688). It
+// only reads, so it is not gated.
+func skillReadSpec() model.ToolSpec {
+	return model.ToolSpec{
+		Name:        agent.SkillReadTool,
+		Description: "Read the full steps of a skill by its exact name. Use it when the Skills section lists a skill to read before you follow it.",
+		Parameters:  json.RawMessage(`{"type":"object","properties":{"name":{"type":"string","description":"the skill's exact name"}},"required":["name"]}`),
+	}
+}
+
+// skillReadName is the name a skill_read call asks for.
+func skillReadName(call model.ToolCall) (string, error) {
+	var a struct {
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal(call.Arguments, &a); err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(a.Name), nil
+}
+
+// skillReadText is what skill_read returns for a skill the agent may follow.
+func skillReadText(name, description, recipe string) string {
+	return fmt.Sprintf("Skill %q: %s\n\n%s", name, description, recipe)
+}
+
+// readSkill returns a skill's steps only when it would be offered on this
+// surface: the same Eligible check, with the same tool check, as retrieval.
+// Otherwise it says why, and never gives the steps (TEN-688).
+func (t skillTool) readSkill(ctx context.Context, call model.ToolCall) (string, bool, error) {
+	name, err := skillReadName(call)
+	if err != nil {
+		return "invalid arguments: " + err.Error(), true, nil
+	}
+	sk, err := t.st.GetByName(ctx, t.agentID, name)
+	switch {
+	case err != nil:
+		return "skill read failed: " + err.Error(), true, nil
+	case sk == nil:
+		return fmt.Sprintf("There is no skill named %q.", name), true, nil
+	}
+	ok, why := sk.Eligible(skillToolsAvailable(t.readTools(ctx)))
+	if !ok {
+		if strings.HasPrefix(why, "untrusted") { // Eligible's words are for the operator
+			why = "it is not trusted yet; the operator reviews a skill before it is used"
+		}
+		return fmt.Sprintf("Skill %q cannot be read: %s.", name, why), true, nil
+	}
+	return skillReadText(sk.Name, sk.Description, sk.Recipe), false, nil
+}
+
+// readTools is the registry skill_read checks a skill's required tools
+// against: the one the calling turn's retriever checked when it listed the
+// skill, none when that retriever checks none (the relays and cron list
+// without the check), and t.tools outside a turn (TEN-688).
+func (t skillTool) readTools(ctx context.Context) toolLister {
+	if r, ok := agent.SkillSource(ctx).(skillRetriever); ok {
+		return r.tools
+	}
+	return t.tools
 }
 
 func (t skillTool) Dispatch(ctx context.Context, call model.ToolCall) (string, bool, error) {
+	if call.Name == agent.SkillReadTool {
+		return t.readSkill(ctx, call)
+	}
 	var a struct {
 		Name        string `json:"name"`
 		Description string `json:"description"`

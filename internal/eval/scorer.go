@@ -15,6 +15,9 @@ type TurnStats struct {
 	PromptTokens     int `json:"prompt_tokens"`
 	CompletionTokens int `json:"completion_tokens"`
 	ToolDefTokens    int `json:"tool_def_tokens"`
+	// SkillsTokens estimates the skills section of the system prompt (four
+	// characters a token); 0 when no skill was picked (TEN-688).
+	SkillsTokens int `json:"skills_tokens"`
 }
 
 // TaskResult is one task's scoring outcome. Phase 1 shipped binary
