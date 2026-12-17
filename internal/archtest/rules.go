@@ -38,7 +38,7 @@ var rules = []rule{
 	{Pkg: "internal/version", Notes: "leaf"},
 	{Pkg: "internal/procprotect", Notes: "leaf: asks the operating system to keep other programs out of the process"},
 	{Pkg: "internal/selfupdate", May: []string{"internal/version"}, Notes: "finding, verifying and swapping in a release binary; tenant update sequences it. It reads the project keys the build carries from internal/version itself (checks.go), so no caller can say a build carries fewer (TEN-636); version is a leaf, so it stays stdlib-only below"},
-	{Pkg: "internal/runtrace", Notes: "leaf"},
+	{Pkg: "internal/runtrace", May: []string{"internal/fsperm"}, Notes: "leaf but for fsperm, which makes runs.db owner-only before SQLite opens it (TEN-701)"},
 	{Pkg: "internal/cmdreg", Notes: "leaf"},
 	{Pkg: "internal/cron", Notes: "leaf"},
 	{Pkg: "internal/mcp/transport", Notes: "leaf"},

@@ -172,6 +172,13 @@ func RestrictDir(path string) error { return restrict(path, PrivateDirMode) }
 
 // PrepareFile creates or tightens a private file before another library opens
 // it. This is used for SQLite, whose driver otherwise chooses the create mode.
+//
+// It never opens a file that is there already: the database may be open in
+// this process, and closing any descriptor of a file drops every POSIX lock
+// the process holds on it. Without SQLite's lock, another program that opens
+// the database and closes it believes it was the last connection and deletes
+// the -wal and -shm under the running process, which from then on never sees
+// another process's writes (TEN-701).
 func PrepareFile(path string) error {
 	if dir := filepath.Dir(path); dir != "" && dir != "." && !isVolumeRoot(dir) {
 		if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
@@ -182,7 +189,24 @@ func PrepareFile(path string) error {
 			return err
 		}
 	}
-	f, err := OpenFile(path, os.O_CREATE|os.O_RDWR)
+	if info, err := os.Stat(path); err == nil {
+		if !info.Mode().IsRegular() { // an operator's --sql-db pointed at a folder: never chmod it
+			return fmt.Errorf("fsperm: %s is not a regular file", path)
+		}
+		return restrict(path, PrivateFileMode)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return createAbsent(path)
+}
+
+// createByOpening makes path, an empty private file, by opening it and
+// closing it again; one that appeared meanwhile is kept and tightened.
+func createByOpening(path string) error {
+	f, err := OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR)
+	if errors.Is(err, fs.ErrExist) {
+		return restrict(path, PrivateFileMode)
+	}
 	if err != nil {
 		return err
 	}

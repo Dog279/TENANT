@@ -141,7 +141,7 @@ generated from `internal/archtest/rules.go`, and
 | `internal/version` | nothing in the module | leaf |
 | `internal/procprotect` | nothing in the module | leaf: asks the operating system to keep other programs out of the process |
 | `internal/selfupdate` | `internal/version` | finding, verifying and swapping in a release binary; tenant update sequences it. It reads the project keys the build carries from internal/version itself (checks.go), so no caller can say a build carries fewer (TEN-636); version is a leaf, so it stays stdlib-only below |
-| `internal/runtrace` | nothing in the module | leaf |
+| `internal/runtrace` | `internal/fsperm` | leaf but for fsperm, which makes runs.db owner-only before SQLite opens it (TEN-701) |
 | `internal/cmdreg` | nothing in the module | leaf |
 | `internal/cron` | nothing in the module | leaf |
 | `internal/mcp/transport` | nothing in the module | leaf |

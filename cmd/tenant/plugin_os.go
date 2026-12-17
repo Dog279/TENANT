@@ -133,7 +133,7 @@ func launchOS(_ context.Context, e *pluginEnv) ([]plugin, func(), error) {
 		AllowExec:  e.gateAllow(f.allowExec),
 		AllowWrite: e.gateAllow(f.allowWrite),
 		Confirm:    e.confirm,
-		Roots:      resolveOSRoots(e.pf, e.c.cfgDir, e.c.dataDir, e.c.lc),
+		Roots:      resolveOSRoots(e.pf, e.c.cfgDir, e.c.dataDir, e.c.logsRoot(), e.c.lc),
 	})
 	closeAll := svc.Close // the background processes die with Tenant (TEN-490)
 	// skill_script is offered only where someone can be asked: with no
@@ -205,7 +205,7 @@ func checkOSProcesses(_ context.Context, _ *doctorEnv) checkResult {
 //
 // This bounds the FILE tools only. os_exec takes an opaque command string and
 // is bounded by the OS account Tenant runs as, not by this list.
-func resolveOSRoots(pf *pluginFlags, cfgDir, dataDir string, lc *launchConfig) osys.Roots {
+func resolveOSRoots(pf *pluginFlags, cfgDir, dataDir, logsRoot string, lc *launchConfig) osys.Roots {
 	split := func(v string) []string {
 		var out []string
 		for _, part := range strings.Split(v, ",") {
@@ -239,7 +239,7 @@ func resolveOSRoots(pf *pluginFlags, cfgDir, dataDir string, lc *launchConfig) o
 			add(tmp)
 		}
 	}
-	protect, secret := fileToolGuards(cfgDir, dataDir, pf, lc)
+	protect, secret := fileToolGuards(cfgDir, dataDir, logsRoot, pf, lc)
 	return osys.Roots{Deny: deny, Write: write, Protect: protect, Secret: secret}
 }
 
@@ -273,8 +273,13 @@ func resolveOSRoots(pf *pluginFlags, cfgDir, dataDir string, lc *launchConfig) o
 //   - the claude CLI's config ($CLAUDE_CONFIG_DIR, else ~/.claude and
 //     ~/.claude.json): its login, and the hooks and MCP servers it runs;
 //   - the credential stores and browser profiles the exec sandbox denies to
-//     confined commands (credentialStoreRoots).
-func fileToolGuards(cfgDir, dataDir string, pf *pluginFlags, lc *launchConfig) (protect, secret []string) {
+//     confined commands (credentialStoreRoots);
+//   - Tenant's own SQLite files in the data dir and in logsRoot, the log
+//     book's folder (tenantDatabases), not for what they hold but because a
+//     read opens one and closes it, and that close drops the lock SQLite
+//     holds on it in this process (TEN-701). skills.db stays on the protected
+//     list as well, for TEN-590.
+func fileToolGuards(cfgDir, dataDir, logsRoot string, pf *pluginFlags, lc *launchConfig) (protect, secret []string) {
 	add := func(list *[]string, paths ...string) {
 		for _, p := range paths {
 			if p = strings.TrimSpace(p); p != "" {
@@ -336,5 +341,32 @@ func fileToolGuards(cfgDir, dataDir string, pf *pluginFlags, lc *launchConfig) (
 		add(&secret, filepath.Join(home, ".claude"), filepath.Join(home, ".claude.json"))
 	}
 	add(&secret, credentialStoreRoots()...)
+	add(&secret, tenantDatabases(dataDir, logsRoot)...)
 	return protect, secret
+}
+
+// tenantDatabases lists Tenant's own SQLite files for the file tools to
+// refuse: *.db, *.db-wal and *.db-shm in the data dir and in logsRoot, the log
+// book's folder as commonFlags.logsRoot resolves it (--log-dir, else config
+// logs.dir, else <data>/logs, which is also what an empty one means). Closing any descriptor of a
+// database drops every POSIX lock this process holds on it, SQLite's
+// included, and then another program that closes the database deletes the
+// -wal and -shm under the running Tenant (TEN-701).
+func tenantDatabases(dataDir, logsRoot string) []string {
+	if logsRoot == "" && dataDir != "" {
+		logsRoot = filepath.Join(dataDir, "logs")
+	}
+	var dirs []string
+	for _, d := range []string{dataDir, logsRoot} {
+		if d != "" {
+			dirs = append(dirs, d)
+		}
+	}
+	var out []string
+	for _, d := range dirs {
+		for _, pattern := range []string{"*.db", "*.db-wal", "*.db-shm"} {
+			out = append(out, filepath.Join(d, pattern))
+		}
+	}
+	return out
 }
