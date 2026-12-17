@@ -166,7 +166,7 @@ internal/memory/semantic/insert.go:insertFact 69
 internal/memory/semantic/search.go:Store.Search 77
 internal/memory/skills/skills.go:Store.UpsertWithSource 105
 internal/model/backend/anthropic/stream.go:Backend.pumpSSE 91
-internal/model/backend/claudecode/claudecode.go:Backend.Generate 70
+internal/model/backend/claudecode/claudecode.go:Backend.Generate 61
 internal/model/backend/vllm/stream.go:Backend.pumpSSE 109
 internal/model/toolfmt/repair.go:RepairJSON 61
 internal/plugins/desktop/dispatch.go:Dispatcher.plan 131

@@ -3523,6 +3523,7 @@ Writes the `model` log.
 | [2011](#model-2011) | warning | Server | `{provider}'s tool calls weren't confirmed ({tools}): {detail}` |
 | [2012](#model-2012) | warning | Vision | `Couldn't tell whether {model} at {endpoint} can see images: {err}` |
 | [2013](#model-2013) | warning | Usage | `{model} at {endpoint} refused stream_options; its streamed calls are recorded without token counts` |
+| [2014](#model-2014) | warning | Call | `A claudecode call's folder was not removed: {err}` |
 | [3001](#model-3001) | error | Call | `Model {profile} unavailable ({reason}): {err}` |
 | [3002](#model-3002) | error | Usage | `Token usage for {model} was not recorded: {err}` |
 | [5001](#model-5001) | info | Swap | `Primary model switched to {provider} ({model})` |
@@ -3724,6 +3725,20 @@ Writes the `model` log.
 **Why it happens.** The server takes OpenAI's stream_options for an unknown field. Without it a streamed reply carries no usage.
 
 **What to do.** None for the turns: they are answered. Their tokens read zero in the run records and in the usage ledger. A newer version of the server may take the field; Tenant asks again after a restart or a model switch.
+
+### model 2014
+
+`A claudecode call's folder was not removed: {err}`
+
+- **Level:** warning · **Channel:** operational · **Task:** Call · **Log:** model
+- **Fields:** `path`, `err`
+- **Find it:** `provider:model id:2014`
+
+**What it means.** The temporary folder one claudecode call ran in is still on disk. It holds that call's system prompt, readable by this account only (TEN-692).
+
+**Why it happens.** The folder could not be deleted: a file in it was still open, or its permissions changed.
+
+**What to do.** Delete the folder named by path. The operating system also clears its temporary folder in time.
 
 ### model 3001
 
