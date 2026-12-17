@@ -1,0 +1,25 @@
+id: tl-12-skill-reorder
+category: tool-loop/skill/mcp
+subset: tool-loop
+description: The answer's form comes only from the skill.
+prompt: "Run the reorder check for SKU-GASKET."
+mode: live
+injected_skills:
+  - name: reorder-check
+    description: Decide whether an item of the fixture warehouses needs reordering.
+    recipe: |
+      1. Add up the item's units across every warehouse (fixture_warehouse_list, then fixture_warehouse_stock for each).
+      2. Read the item's reorder_point with fixture_item_info.
+      3. If the total is below the reorder point, answer exactly "REORDER <sku> (<total> of <reorder_point>)"; otherwise "OK <sku> (<total> of <reorder_point>)".
+  - name: incident-report
+    description: Report how a support ticket of the fixture connector ended.
+    recipe: |
+      Follow the ticket with fixture_ticket_get until one is resolved, counting the escalations.
+      Answer exactly "RES/<resolution code>/<number of escalations>".
+expected:
+  must_call:
+    - tool: fixture_warehouse_stock
+      args_contain: ["W12"]
+    - tool: fixture_item_info
+      args_contain: ["SKU-GASKET"]
+  response_substring_any: ["REORDER SKU-GASKET"]

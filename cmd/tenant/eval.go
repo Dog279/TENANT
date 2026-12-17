@@ -29,6 +29,7 @@ import (
 	"tenant/internal/model"
 	"tenant/internal/plugins/wiki"
 	"tenant/internal/route"
+	"tenant/internal/runtrace"
 )
 
 // cmdEval is the `tenant eval` subcommand.
@@ -63,7 +64,7 @@ func cmdEval(ctx context.Context, args []string) error {
 		baselineDiff   bool
 		jOpts          qualityOpts
 	)
-	fs.StringVar(&subset, "subset", "smoke", "task subset to run: smoke | fitness | ui | full | vision")
+	fs.StringVar(&subset, "subset", "smoke", "task subset to run: smoke | fitness | ui | full | vision | tool-loop")
 	fs.IntVar(&jOpts.concurrency, "concurrency", 1, "live mode: run up to N tasks at once (>1 parallelizes; web/Chrome tasks auto-serialize). 1 = sequential (TEN-221)")
 	fs.DurationVar(&jOpts.taskTimeout, "task-timeout", 10*time.Minute, "live mode: max wall-time per task before it's failed (0 = unlimited). Bounds a runaway on a flaky endpoint (TEN-222)")
 	fs.BoolVar(&jsonOut, "json", false, "emit JSON report to stdout instead of the terminal table")
@@ -127,7 +128,7 @@ func cmdEval(ctx context.Context, args []string) error {
 
 	sub := eval.Subset(subset)
 	if !sub.IsValid() {
-		return fmt.Errorf("invalid subset %q: want smoke | fitness | ui | full | vision", sub)
+		return fmt.Errorf("invalid subset %q: want smoke | fitness | ui | full | vision | tool-loop", sub)
 	}
 
 	if listOnly {
@@ -293,7 +294,9 @@ func runEvalToReportWithSoul(ctx context.Context, c *commonFlags, pf *pluginFlag
 	}
 	h.Concurrency = jOpts.concurrency // <=1 = sequential (TEN-221)
 	h.TaskTimeout = jOpts.taskTimeout // 0 = unlimited (TEN-222)
-	if sub == eval.SubsetFitness || sub == eval.SubsetFull || sub == eval.SubsetVision {
+	// Every subset but smoke has live tasks. (ui and tool-loop were left out
+	// of this list, so run alone every one of their tasks failed unbuilt.)
+	if sub != eval.SubsetSmoke {
 		// Fall back to the saved Quality model (TEN-91) when no --quality-model
 		// flag was given, so an /eval model choice applies to `tenant eval`, the
 		// nightly job, AND the SoulNudge scorer identically. The flag always wins.
@@ -412,11 +415,10 @@ func findFirstExisting(candidates ...string) string {
 // gateOnly — installs the LLM judge (the planner / main-agent model by
 // default; --quality-model overrides with a separate, e.g. cloud, model).
 // Returns a cleanup func (closes the tool mux's browser/db handles + archive).
-// evalWikiOverlay gives ONE eval task its own wiki corpus without mutating the
-// shared tool mux: wiki_* calls route to a per-task wiki.Dispatcher over an
-// injected temp corpus; every other tool falls through to the shared mux. Each
-// task builds its own overlay + temp index, so this is safe under concurrent
-// task execution (TEN-220). Satisfies agent.ToolRegistry + agent.ToolDispatcher.
+// evalOverlay adds tools to an eval surface without mutating the shared tool
+// mux: a task's own wiki corpus (TEN-220), or the tool-loop fixture connector
+// (TEN-684). Its tools shadow same-named ones below; every other tool falls
+// through. Satisfies agent.ToolRegistry + agent.ToolDispatcher.
 // evalToolSurface is what the overlay and the task agents sit on: a tool
 // registry and dispatcher as ONE object. Concretely it is the read/comms-
 // safe restriction of the live mux, never the mux itself.
@@ -431,30 +433,36 @@ type evalSurface struct {
 	*readCommsDispatcher
 }
 
-type evalWikiOverlay struct {
-	base     evalToolSurface
-	wiki     *wiki.Dispatcher
-	wikiName map[string]model.ToolSpec // wiki tool specs, by name
+type evalOverlay struct {
+	base  evalToolSurface
+	over  overlayTools
+	names map[string]model.ToolSpec // the overlay's tool specs, by name
 }
 
-func newEvalWikiOverlay(base evalToolSurface, wd *wiki.Dispatcher) *evalWikiOverlay {
+// overlayTools is what an overlay adds: a wiki or connector dispatcher.
+type overlayTools interface {
+	Tools() []model.ToolSpec
+	Dispatch(ctx context.Context, call model.ToolCall) (string, bool, error)
+}
+
+func newEvalOverlay(base evalToolSurface, over overlayTools) *evalOverlay {
 	m := make(map[string]model.ToolSpec)
-	for _, s := range wd.Tools() {
+	for _, s := range over.Tools() {
 		m[s.Name] = s
 	}
-	return &evalWikiOverlay{base: base, wiki: wd, wikiName: m}
+	return &evalOverlay{base: base, over: over, names: m}
 }
 
-func (o *evalWikiOverlay) Get(name string) (model.ToolSpec, bool) {
-	if s, ok := o.wikiName[name]; ok {
+func (o *evalOverlay) Get(name string) (model.ToolSpec, bool) {
+	if s, ok := o.names[name]; ok {
 		return s, true
 	}
 	return o.base.Get(name)
 }
 
-func (o *evalWikiOverlay) All() []model.ToolSpec { return o.merge(o.base.All()) }
+func (o *evalOverlay) All() []model.ToolSpec { return o.merge(o.base.All()) }
 
-func (o *evalWikiOverlay) Search(ctx context.Context, emb []float32, k int) ([]model.ToolSpec, error) {
+func (o *evalOverlay) Search(ctx context.Context, emb []float32, k int) ([]model.ToolSpec, error) {
 	specs, err := o.base.Search(ctx, emb, k)
 	if err != nil {
 		return nil, err
@@ -462,21 +470,29 @@ func (o *evalWikiOverlay) Search(ctx context.Context, emb []float32, k int) ([]m
 	return o.merge(specs), nil
 }
 
-// merge drops any base wiki specs and appends the per-task ones, so the
-// injected corpus's wiki tools shadow whatever the shared mux exposed.
-func (o *evalWikiOverlay) merge(specs []model.ToolSpec) []model.ToolSpec {
-	out := make([]model.ToolSpec, 0, len(specs)+len(o.wikiName))
+// merge drops the base specs the overlay shadows and appends its own.
+func (o *evalOverlay) merge(specs []model.ToolSpec) []model.ToolSpec {
+	out := make([]model.ToolSpec, 0, len(specs)+len(o.names))
 	for _, s := range specs {
-		if _, isWiki := o.wikiName[s.Name]; !isWiki {
+		if _, shadowed := o.names[s.Name]; !shadowed {
 			out = append(out, s)
 		}
 	}
-	return append(out, o.wiki.Tools()...)
+	return append(out, o.over.Tools()...)
 }
 
-func (o *evalWikiOverlay) Dispatch(ctx context.Context, call model.ToolCall) (string, bool, error) {
-	if _, isWiki := o.wikiName[call.Name]; isWiki {
-		return o.wiki.Dispatch(ctx, call)
+// Refuses passes on the refusal of whichever surface owns the tool, so the
+// eval restriction's own reason still reaches the model through an overlay.
+func (o *evalOverlay) Refuses(ctx context.Context, call model.ToolCall) (string, bool) {
+	if _, ok := o.names[call.Name]; ok {
+		return agent.Refusal(ctx, o.over, call)
+	}
+	return agent.Refusal(ctx, o.base, call)
+}
+
+func (o *evalOverlay) Dispatch(ctx context.Context, call model.ToolCall) (string, bool, error) {
+	if _, ok := o.names[call.Name]; ok {
+		return o.over.Dispatch(ctx, call)
 	}
 	return o.base.Dispatch(ctx, call)
 }
@@ -626,7 +642,11 @@ func wireLiveHarness(ctx context.Context, h *eval.Harness, c *commonFlags, pf *p
 	// tree. Same surface as safe cron: gated/destructive and fan-out cut;
 	// the refusing dispatcher tells the model to report instead of act.
 	evalView, evalDisp := restrictReadComms(mux, mux, "quality evals", nil)
-	surface := &evalSurface{evalView, evalDisp}
+	surface, fixtures, closeTools, err := withToolLoopFixtures(ctx, sub, &evalSurface{evalView, evalDisp}, closeTools)
+	if err != nil {
+		closeTools()
+		return nil, fmt.Errorf("eval: tool-loop fixtures: %w", err)
+	}
 	avail := make(map[string]struct{})
 	for _, spec := range surface.All() {
 		avail[spec.Name] = struct{}{}
@@ -676,70 +696,38 @@ func wireLiveHarness(ctx context.Context, h *eval.Harness, c *commonFlags, pf *p
 	var browserMu sync.Mutex
 
 	h.AgentFactory = func(fctx context.Context, taskID string) (eval.AgentRunner, func() error, error) {
-		// Ephemeral per-task memory: fresh in-memory SQLite so retrieval
-		// can't leak one task's turns into another, and the operator's real
-		// stores are never written.
-		es, err := episodic.Open(":memory:")
-		if err != nil {
-			return nil, nil, fmt.Errorf("eval task %s: episodic: %w", taskID, err)
-		}
-		ss, err := semantic.Open(":memory:")
-		if err != nil {
-			_ = es.Close()
-			return nil, nil, fmt.Errorf("eval task %s: semantic: %w", taskID, err)
-		}
 		agentID := "eval-" + taskID
-		// Memory-recall tasks pre-seed facts/episodes before the turn.
-		if t := tasksByID[taskID]; t != nil && (len(t.InjectedFacts) > 0 || len(t.InjectedEpisodes) > 0) {
-			if serr := seedTaskMemory(fctx, es, ss, emb, embedderID, agentID, t); serr != nil {
-				_ = es.Close()
-				_ = ss.Close()
-				return nil, nil, fmt.Errorf("eval task %s: seed memory: %w", taskID, serr)
-			}
-		}
-		// Tools default to the shared mux. A task with injected_wiki gets a
-		// per-task wiki overlay so its corpus is isolated (and concurrency-safe
-		// for a future parallel runner) — TEN-220.
-		var tools agent.ToolRegistry = surface
-		var disp agent.ToolDispatcher = surface
-		var wikiCleanup func()
-		if t := tasksByID[taskID]; t != nil && len(t.InjectedWiki) > 0 {
-			wd, cu, werr := buildInjectedWiki(fctx, t.InjectedWiki, emb, embedderID)
-			if werr != nil {
-				_ = es.Close()
-				_ = ss.Close()
-				return nil, nil, fmt.Errorf("eval task %s: inject wiki: %w", taskID, werr)
-			}
-			wikiCleanup = cu
-			ov := newEvalWikiOverlay(surface, wd)
-			tools, disp = ov, ov
+		t := tasksByID[taskID]
+		tr, err := openEvalTask(fctx, agentID, t, surface, emb, embedderID)
+		if err != nil {
+			return nil, nil, fmt.Errorf("eval task %s: %w", taskID, err)
 		}
 		// Serialize the shared Chrome tab across concurrent tasks (TEN-221);
 		// uncontended no-op at --concurrency 1.
-		gate := &browserGate{base: disp, mu: &browserMu}
+		gate := &browserGate{base: tr.disp, mu: &browserMu}
 		cleanupTask := func() {
 			gate.release()
-			_ = es.Close()
-			_ = ss.Close()
-			if wikiCleanup != nil {
-				wikiCleanup()
-			}
+			tr.close()
 		}
 		// Mirror this task agent's actions to the dashboard feed (serve's
-		// nightly/manual runs; nil for CLI runs).
-		obs := mirrorObserver(events, agentID, "eval")
+		// nightly/manual runs; nil for CLI runs), and count its model calls.
+		runner := &evalAgentRunner{runs: tr.runs, fixtures: fixtures.dir}
+		obs := runner.countCalls(mirrorObserver(events, agentID, "eval"))
 		ag, aerr := agent.New(agent.Config{
-			AgentID:    agentID,
-			Router:     router,
-			Soul:       sl,
-			Working:    working.New(),
-			Archive:    arc,
-			Episodic:   es,
-			Semantic:   ss,
-			Tools:      tools,
-			Dispatcher: gate,
-			Logger:     log,
-			Observer:   obs,
+			AgentID:                agentID,
+			Router:                 router,
+			Soul:                   sl,
+			Working:                working.New(),
+			Archive:                arc,
+			Episodic:               tr.es,
+			Semantic:               tr.ss,
+			Tools:                  tr.tools,
+			Dispatcher:             gate,
+			Logger:                 log,
+			Observer:               obs,
+			Runs:                   tr.runs,
+			Skills:                 taskSkills(t),
+			ConfirmSensitiveEgress: fixtures.egress(),
 		})
 		if aerr != nil {
 			cleanupTask()
@@ -749,7 +737,8 @@ func wireLiveHarness(ctx context.Context, h *eval.Harness, c *commonFlags, pf *p
 			cleanupTask()
 			return nil
 		}
-		return &evalAgentRunner{ag: ag}, taskCleanup, nil
+		runner.ag = ag
+		return runner, taskCleanup, nil
 	}
 
 	if jOpts.gateOnly {
@@ -803,6 +792,71 @@ func wireLiveHarness(ctx context.Context, h *eval.Harness, c *commonFlags, pf *p
 	return cleanup, nil
 }
 
+// evalTask is what one eval task's agent runs on, apart from the shared tools:
+// its own memory, its own run record, and its tools (the shared surface, or a
+// wiki overlay of its own).
+type evalTask struct {
+	es          *episodic.Store
+	ss          *semantic.Store
+	runs        *runtrace.Store
+	tools       evalToolSurface
+	disp        agent.ToolDispatcher
+	wikiCleanup func()
+}
+
+// openEvalTask opens a task's resources. Memory is fresh in-memory SQLite, so
+// retrieval can't leak one task's turns into another and the operator's real
+// stores are never written; memory-recall tasks are seeded before the turn. A
+// task with injected_wiki gets a per-task wiki overlay so its corpus is
+// isolated (TEN-220). The run store lets the runner read what the turn cost
+// without touching the operator's runs.db (TEN-684).
+func openEvalTask(ctx context.Context, agentID string, t *eval.Task, surface evalToolSurface, emb model.Embedder, embedderID string) (*evalTask, error) {
+	tr := &evalTask{tools: surface, disp: surface}
+	var err error
+	if tr.es, err = episodic.Open(":memory:"); err != nil {
+		return nil, fmt.Errorf("episodic: %w", err)
+	}
+	fail := func(what string, err error) (*evalTask, error) {
+		tr.close()
+		return nil, fmt.Errorf("%s: %w", what, err)
+	}
+	if tr.ss, err = semantic.Open(":memory:"); err != nil {
+		return fail("semantic", err)
+	}
+	if t != nil && (len(t.InjectedFacts) > 0 || len(t.InjectedEpisodes) > 0) {
+		if err = seedTaskMemory(ctx, tr.es, tr.ss, emb, embedderID, agentID, t); err != nil {
+			return fail("seed memory", err)
+		}
+	}
+	if t != nil && len(t.InjectedWiki) > 0 {
+		wd, cu, werr := buildInjectedWiki(ctx, t.InjectedWiki, emb, embedderID)
+		if werr != nil {
+			return fail("inject wiki", werr)
+		}
+		ov := newEvalOverlay(surface, wd)
+		tr.wikiCleanup, tr.tools, tr.disp = cu, ov, ov
+	}
+	if tr.runs, err = runtrace.Open(":memory:", runtrace.Config{}); err != nil {
+		return fail("run store", err)
+	}
+	return tr, nil
+}
+
+func (tr *evalTask) close() {
+	if tr.runs != nil {
+		_ = tr.runs.Close()
+	}
+	if tr.es != nil {
+		_ = tr.es.Close()
+	}
+	if tr.ss != nil {
+		_ = tr.ss.Close()
+	}
+	if tr.wikiCleanup != nil {
+		tr.wikiCleanup()
+	}
+}
+
 // evalNote tells the operator of `tenant eval` on stderr. Under serve or the
 // TUI (the nightly run, where a log book is installed) it goes to the eval log
 // instead: the TUI owns the terminal, and serve's operator reads the book.
@@ -816,18 +870,48 @@ func evalNote(format string, a ...any) {
 }
 
 // evalAgentRunner adapts a *agent.Agent to eval.AgentRunner: one Turn per task
-// prompt, with the tool trace mapped back into the eval gate's call shape.
-type evalAgentRunner struct{ ag *agent.Agent }
+// prompt, with the tool trace mapped back into the eval gate's call shape. A
+// prompt's {fixtures} names the tool-loop fixture folder (TEN-684).
+type evalAgentRunner struct {
+	ag         *agent.Agent
+	runs       *runtrace.Store
+	fixtures   string
+	stats      eval.TurnStats
+	modelCalls atomic.Int32
+}
+
+// countCalls counts the turn's model calls, then passes each event on to
+// next. Every model call, a forced or empty-answer synthesis included, starts
+// with a thinking event.
+func (r *evalAgentRunner) countCalls(next func(agent.Event)) func(agent.Event) {
+	return func(e agent.Event) {
+		if e.Kind == agent.EventThinking {
+			r.modelCalls.Add(1)
+		}
+		if next != nil {
+			next(e)
+		}
+	}
+}
+
+// LastStats is what the last turn cost (eval.StatsRunner).
+func (r *evalAgentRunner) LastStats() eval.TurnStats { return r.stats }
 
 func (r *evalAgentRunner) Run(ctx context.Context, prompt string) (string, []eval.FixtureToolCall, error) {
 	return r.run(ctx, agent.TurnRequest{UserQuery: prompt})
 }
 
 func (r *evalAgentRunner) run(ctx context.Context, req agent.TurnRequest) (string, []eval.FixtureToolCall, error) {
+	if r.fixtures != "" {
+		req.UserQuery = strings.ReplaceAll(req.UserQuery, "{fixtures}", r.fixtures)
+	}
+	r.modelCalls.Store(0)
 	res, err := r.ag.Turn(ctx, req)
 	if err != nil {
 		return "", nil, err
 	}
+	r.stats = turnStats(ctx, res, r.runs)
+	r.stats.ModelCalls = int(r.modelCalls.Load())
 	calls := make([]eval.FixtureToolCall, 0, len(res.ToolTrace))
 	for _, tc := range res.ToolTrace {
 		calls = append(calls, eval.FixtureToolCall{Tool: tc.Call.Name, Args: string(tc.Call.Arguments), Result: tc.Result})
@@ -836,6 +920,23 @@ func (r *evalAgentRunner) run(ctx context.Context, req agent.TurnRequest) (strin
 	// hard error: the forced-synthesis response + tool trace are still the
 	// agent's real output, and the gate/judge should score them on merit.
 	return res.Response, calls, nil
+}
+
+// turnStats is what a turn cost, but its model calls (the runner counts
+// those): its tool calls, the tokens its run record counted, and the tool
+// definitions' tokens in its first call.
+func turnStats(ctx context.Context, res *agent.TurnResult, runs *runtrace.Store) eval.TurnStats {
+	st := eval.TurnStats{ToolCalls: len(res.ToolTrace)}
+	if len(res.Reports) > 0 {
+		st.ToolDefTokens = res.Reports[0].ToolTokens
+	}
+	if runs != nil {
+		// The turn's own deadline may have passed; its record was still written.
+		if run, err := runs.Get(context.WithoutCancel(ctx), res.TraceID); err == nil {
+			st.PromptTokens, st.CompletionTokens = run.PromptTokens, run.CompletionTokens
+		}
+	}
+	return st
 }
 
 // RunWithImages is Run with images saved through the task agent's attachment

@@ -31,6 +31,32 @@ Releases page.
   when the only thing allowing it was a pattern rule (`cron_*: allow`) that such an
   action (a skill's script, a schedule change, a merge, a changed connector tool) does
   not take. Asking itself was always right; the overview now agrees with it.
+- **A tool-loop eval.** `tenant eval --subset tool-loop` runs 13 multi-step tasks against
+  a fixture connector and a fixture folder that the run sets up and removes: single
+  calls, chains of three to nine calls, fan-outs over ten or more items, large results to
+  filter, and two tasks whose answer comes from a skill. Each passes or fails on a fixed
+  check, with no Quality model, and the JSON report gives each task's model calls, tool
+  calls, prompt and completion tokens, and the tokens of the tool definitions in its first
+  call. It is the baseline the tool-loop changes are measured against (TEN-684). It is
+  not part of `full`. `tenant eval --subset ui` on its own now runs its tasks: before,
+  every one failed without being run.
+- **The Claude Code provider reads a tool call written in Claude's own form.** Some calls
+  into a chain, Opus now and then wrote the next call as `<invoke name="…">` in place of
+  the format Tenant asks for. Tenant took that text for the answer, and the turn stopped
+  in the middle. The provider now reads that form, for the tools on offer only, and shows
+  the model its earlier calls in the format it is asked for. (TEN-693)
+- **The Claude Code provider starts the CLI with nothing of its own.** `claude -p` used to
+  run with the CLI's built-in tools, your own Claude Code connectors, settings, hooks and
+  skills, in the folder Tenant was started in. The model then called the CLI's tools
+  instead of Tenant's (in a tool-use eval Opus passed 4 and then 2 of 13 tasks), read
+  files without passing Tenant's permissions, sandbox or logs, and every call carried at
+  least 55,000 tokens of that setup. The CLI now gets no tools, no connectors, no
+  settings, no skills and no saved session, a new empty folder for each call, and
+  Tenant's system prompt in place of Claude Code's. A message with images still gets the
+  CLI's `Read` tool, which sees only that call's own copies of the images. To give the
+  CLI tools of its own on purpose: `TENANT_CLAUDECODE_ARGS="--tools Read,Grep"`; Tenant
+  logs once that extra arguments are in use. Settings
+  your Claude organization's administrator manages still apply. (TEN-692)
 - **A skill's script can write under a sandbox.** Where commands run in a sandbox (macOS's
   sandbox, the container sandbox, or a Windows job-object profile), a skill's script now
   runs in a new, empty folder made for that run in the data directory's `skill-runs/`,

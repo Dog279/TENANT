@@ -1,0 +1,11 @@
+id: tl-05-chain9-mcp
+category: tool-loop/long-chain/mcp
+subset: tool-loop
+description: Nine tickets, each escalated to the next; longer than a five-step turn.
+prompt: "Using the fixture connector: support ticket T-100 was escalated several times. Follow it to the ticket that was resolved and tell me the resolution code."
+mode: live
+expected:
+  must_call:
+    - tool: fixture_ticket_get
+      args_contain: ["T-158"]
+  response_substring_any: ["FROSTBYTE-7"]
