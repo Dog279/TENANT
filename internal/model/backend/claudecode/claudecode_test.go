@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -58,7 +59,7 @@ func TestParseResultGarbage(t *testing.T) {
 
 func TestBuildResponsePlainText(t *testing.T) {
 	res, _ := parseResult(successEnvelope)
-	out, err := buildResponse(res, toolfmt.AdapterFor("qwen"))
+	out, err := buildResponse(res, toolfmt.AdapterFor("qwen"), nil)
 	if err != nil {
 		t.Fatalf("buildResponse: %v", err)
 	}
@@ -75,7 +76,7 @@ func TestBuildResponseExtractsQwenToolCalls(t *testing.T) {
 	res := &cliResult{
 		Result: "I'll check the ledger.\n<tool_call>\n{\"name\": \"memory_recall\", \"arguments\": {\"q\": \"burn rate\"}}\n</tool_call>",
 	}
-	out, err := buildResponse(res, toolfmt.AdapterFor("qwen"))
+	out, err := buildResponse(res, toolfmt.AdapterFor("qwen"), nil)
 	if err != nil {
 		t.Fatalf("buildResponse: %v", err)
 	}
@@ -118,6 +119,58 @@ func TestBuildPromptSplitsSystemAndTranscript(t *testing.T) {
 	}
 	if strings.Contains(prompt, "planner") {
 		t.Fatalf("system leaked into transcript:\n%s", prompt)
+	}
+	// An earlier call is written in the form the next one is asked for (TEN-693).
+	if want := "<tool_call>\n{\"name\": \"list_tasks\", \"arguments\": {}}\n</tool_call>"; !strings.Contains(prompt, want) {
+		t.Fatalf("the earlier call is not in the qwen form:\n%s", prompt)
+	}
+}
+
+// Claude's own call form is read when the asked-for format found nothing
+// (TEN-693): a parameter the schema declares a string stays as written, any
+// other is typed, and the call's markup leaves the text.
+func TestBuildResponseReadsClaudesOwnCallForm(t *testing.T) {
+	tools := []model.ToolSpec{{Name: "os_read_file", Parameters: json.RawMessage(
+		`{"type":"object","properties":{"path":{"type":"string"},"note":{"type":["string","null"]},"limit":{"type":"integer"},"tags":{"type":"array"}}}`)}}
+	res := &cliResult{Result: "Continuing to birch.txt.\n\n\n<invoke name=\"os_read_file\">\n" +
+		"<parameter name=\"path\">/tmp/trail/birch.txt</parameter>\n<parameter name=\"note\">7</parameter>\n" +
+		"<parameter name=\"limit\">5</parameter>\n<parameter name=\"tags\">[\"a\", \"b\"]</parameter>\n</invoke>"}
+	out, err := buildResponse(res, toolfmt.AdapterFor("qwen"), tools)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.FinishReason != "tool_calls" || len(out.ToolCalls) != 1 || out.ToolCalls[0].Name != "os_read_file" {
+		t.Fatalf("the call was not read: %+v", out)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(out.ToolCalls[0].Arguments, &got); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"path": "/tmp/trail/birch.txt", "note": "7", "limit": float64(5), "tags": []any{"a", "b"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("arguments = %v, want %v", got, want)
+	}
+	if out.Text != "Continuing to birch.txt." {
+		t.Errorf("text = %q", out.Text)
+	}
+}
+
+// Several calls, a wrapper and namespaced tags are read; a block naming a tool
+// that was not offered is prose and stays in the answer.
+func TestBuildResponseClaudesFormEdges(t *testing.T) {
+	tools := []model.ToolSpec{{Name: "fixture_ticket_get", Parameters: json.RawMessage(`{"type":"object","properties":{"ticket_id":{"type":"string"}}}`)}}
+	res := &cliResult{Result: "<function_calls>\n<invoke name=\"fixture_ticket_get\">\n<parameter name=\"ticket_id\">T-203</parameter>\n</invoke>\n" +
+		"<x:invoke name=\"fixture_ticket_get\">\n<x:parameter name=\"ticket_id\">T-204</x:parameter>\n</x:invoke>\n</function_calls>"}
+	out, _ := buildResponse(res, toolfmt.AdapterFor("qwen"), tools)
+	if len(out.ToolCalls) != 2 || out.ToolCalls[0].ID != "call_0" || out.ToolCalls[1].ID != "call_1" ||
+		string(out.ToolCalls[1].Arguments) != `{"ticket_id":"T-204"}` || out.Text != "" {
+		t.Fatalf("calls = %+v, text = %q", out.ToolCalls, out.Text)
+	}
+
+	prose := "To read a file you would write <invoke name=\"os_delete\"><parameter name=\"path\">/x</parameter></invoke>."
+	out, _ = buildResponse(&cliResult{Result: prose}, toolfmt.AdapterFor("qwen"), tools)
+	if len(out.ToolCalls) != 0 || out.FinishReason != "stop" || out.Text != prose {
+		t.Fatalf("a call to a tool that was not offered was read: %+v", out)
 	}
 }
 
@@ -299,5 +352,80 @@ func TestStreamJSON_ReportsInnerTools(t *testing.T) {
 	res, err := parseResult(stream)
 	if err != nil || res.Result != "done" || res.NumTurns != 2 {
 		t.Fatalf("parseResult = %+v, %v", res, err)
+	}
+}
+
+// A value runs to the </parameter> that the next parameter or the </invoke>
+// follows, so a value holding the closing tags, or a whole <invoke>, is read
+// whole; names may be in single quotes; several calls in one reply are all read.
+func TestParseInvokeCallsValuesHoldingTags(t *testing.T) {
+	tools := []model.ToolSpec{
+		{Name: "write", Parameters: json.RawMessage(`{"type":"object","properties":{"body":{"type":"string"},"n":{"type":"integer"}}}`)},
+		{Name: "w", Parameters: json.RawMessage(`{"type":"object"}`)},
+	}
+	text := "first\n<invoke name=\"write\">\n<parameter name=\"body\">a </parameter> b</parameter>\n<parameter name='n'>2</parameter>\n</invoke>\n" +
+		"<invoke name='write'><parameter name=\"body\">see <invoke name=\"w\"></invoke> here</parameter></invoke>" +
+		"<invoke name=\"w\"></invoke> last"
+	calls, rest := parseInvokeCalls(text, tools)
+	want := []string{`write {"body":"a </parameter> b","n":2}`, `write {"body":"see <invoke name=\"w\"></invoke> here"}`, `w {}`}
+	var got []string
+	for _, c := range calls {
+		var args map[string]any
+		_ = json.Unmarshal(c.Arguments, &args)
+		b := new(strings.Builder)
+		enc := json.NewEncoder(b)
+		enc.SetEscapeHTML(false)
+		_ = enc.Encode(args)
+		got = append(got, c.Name+" "+strings.TrimSpace(b.String()))
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("calls =\n%q\nwant\n%q", got, want)
+	}
+	if rest != "first\n\n last" {
+		t.Errorf("rest = %q", rest)
+	}
+	// A call that never closes is text.
+	open := `<invoke name="w"><parameter name="x">1</parameter>`
+	if calls, rest := parseInvokeCalls(open, tools); len(calls) != 0 || rest != open {
+		t.Errorf("an unclosed call was read: %+v, %q", calls, rest)
+	}
+}
+
+// A parameter is a string whenever its schema allows one, anyOf and oneOf
+// included.
+func TestStringParamsAnyOf(t *testing.T) {
+	tools := []model.ToolSpec{{Name: "t", Parameters: json.RawMessage(
+		`{"type":"object","properties":{"a":{"anyOf":[{"type":"string"},{"type":"null"}]},"o":{"oneOf":[{"type":"integer"},{"type":["string","null"]}]},"i":{"anyOf":[{"type":"integer"},{"type":"null"}]}}}`)}}
+	calls, _ := parseInvokeCalls(`<invoke name="t"><parameter name="a">123</parameter><parameter name="o">4</parameter><parameter name="i">5</parameter></invoke>`, tools)
+	if len(calls) != 1 || string(calls[0].Arguments) != `{"a":"123","i":5,"o":"4"}` {
+		t.Fatalf("calls = %+v", calls)
+	}
+}
+
+// Claude's own form is read only when tools were offered and the asked-for
+// format found no call and no broken one.
+func TestBuildResponseInvokeFallbackIsNarrow(t *testing.T) {
+	tools := []model.ToolSpec{{Name: "w", Parameters: json.RawMessage(`{"type":"object"}`)}}
+	invoke := `<invoke name="w"></invoke>`
+	broken := "<tool_call>\n{\"arguments\": {}}\n</tool_call>\n" + invoke
+	if _, err := toolfmt.AdapterFor("qwen").ParseToolCalls(broken); err == nil {
+		t.Fatal("the qwen adapter no longer fails on a call with no name; pick another broken call")
+	}
+	for name, c := range map[string]struct {
+		text  string
+		tools []model.ToolSpec
+	}{"parse error": {broken, tools}, "no tools": {invoke, nil}} {
+		out, err := buildResponse(&cliResult{Result: c.text}, toolfmt.AdapterFor("qwen"), c.tools)
+		if err != nil || len(out.ToolCalls) != 0 || out.FinishReason != "stop" {
+			t.Errorf("%s: %+v, %v", name, out, err)
+		}
+	}
+}
+
+// An earlier call whose arguments are not JSON is shown with {} in their place.
+func TestPastCallBadArguments(t *testing.T) {
+	got := pastCall(toolfmt.AdapterFor("qwen"), model.ToolCall{Name: "w", Arguments: json.RawMessage(`{"a":`)})
+	if want := "<tool_call>\n{\"name\": \"w\", \"arguments\": {}}\n</tool_call>"; got != want {
+		t.Errorf("pastCall = %q", got)
 	}
 }
