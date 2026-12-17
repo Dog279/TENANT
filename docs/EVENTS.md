@@ -2947,8 +2947,9 @@ Writes the `mcp` log.
 | [1](#mcp-1) | info | Connection | `Connection to {server}` |
 | [2](#mcp-2) | info | Server | `Local server {server} under the {backend} sandbox` |
 | [1001](#mcp-1001) | info | Connection | `Connected to {server}: {tools} tools` |
-| [1002](#mcp-1002) | info | Connection | `{server} changed its tool list; Tenant keeps the list it read at connect` |
+| [1002](#mcp-1002) | info | Connection | `{server} changed its tools: new {added}; changed {changed}; gone {dropped}` |
 | [1003](#mcp-1003) | info | Connection | `{server} has no saved sign-in; it stays off until /enable signs in` |
+| [1004](#mcp-1004) | warning | Connection | `Reading {server}'s tool list again failed: {err}` |
 | [1101](#mcp-1101) | info | Sign-in | `Signed in to {server}` |
 | [1102](#mcp-1102) | info | Sign-in | `Token for {server} refreshed` |
 | [1103](#mcp-1103) | info | Sign-in | `{server} is authorized again` |
@@ -3013,17 +3014,17 @@ Writes the `mcp` log.
 
 ### mcp 1002
 
-`{server} changed its tool list; Tenant keeps the list it read at connect`
+`{server} changed its tools: new {added}; changed {changed}; gone {dropped}`
 
 - **Level:** info · **Channel:** operational · **Task:** Connection · **Log:** mcp
-- **Fields:** `server`
+- **Fields:** `server`, `added`, `changed`, `dropped`
 - **Find it:** `provider:mcp id:1002`
 
-**What it means.** The server announced that its tools changed. Tenant lists a server's tools once, when it connects, so the agent still sees the old list.
+**What it means.** Tenant read the server's tool list again, because the server said it changed or the list's freshness hint ran out, and the agent has the new list from its next turn. A new or changed tool (its description, its arguments, or its gating) is held: the agent keeps seeing the definition the owner accepted (a new tool only a placeholder), and each call asks the owner, whatever its annotations, its trust or a rule for it say, until the owner approves the new definition; a gone tool is removed.
 
 **Why it happens.** The server was updated, or it enables tools at run time.
 
-**What to do.** Restart Tenant, or remove and add the connector again, to pick up the new tools.
+**What to do.** None if the change is expected: approve the tool when it asks, or connect again (a restart, /disable then /enable, or Reconnect on the dashboard), which takes the list as it is. If it is not expected, deny the prompt and set the connector to deny (/mcp trust <label> deny) or remove it.
 
 ### mcp 1003
 
@@ -3038,6 +3039,20 @@ Writes the `mcp` log.
 **Why it happens.** It was never signed in from this config directory, or its saved sign-in was removed.
 
 **What to do.** `/enable <label>`, or the dashboard's Remote services page, signs in.
+
+### mcp 1004
+
+`Reading {server}'s tool list again failed: {err}`
+
+- **Level:** warning · **Channel:** operational · **Task:** Connection · **Log:** mcp
+- **Fields:** `server`, `err`
+- **Find it:** `provider:mcp id:1004`
+
+**What it means.** Tenant could not read the server's tool list again, after the server said it changed or the list's freshness hint ran out. The agent keeps the list it had.
+
+**Why it happens.** The server or the network failed for a moment.
+
+**What to do.** None if it passes: Tenant tries again when the hint next runs out or the server next says its tools changed. Otherwise reconnect the connector.
 
 ### mcp 1101
 

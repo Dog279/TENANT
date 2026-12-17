@@ -2,6 +2,7 @@ package peering
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -106,7 +107,8 @@ func TestListener_AuthAndHandshake(t *testing.T) {
 	if hr["instance_id"] != "hub-id" {
 		t.Errorf("hello instance_id = %v, want hub-id", hr["instance_id"])
 	}
-	if pv, _ := hr["protocol_version"].(float64); int(pv) != PeerProtocolVersion {
+	// A number arrives as json.Number from SDK v1.9 on, float64 before.
+	if pv := fmt.Sprint(hr["protocol_version"]); pv != fmt.Sprint(PeerProtocolVersion) {
 		t.Errorf("hello protocol_version = %v, want %d", hr["protocol_version"], PeerProtocolVersion)
 	}
 	if hr["you"] != "spoke" {

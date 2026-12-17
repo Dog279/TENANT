@@ -235,9 +235,10 @@ The viewer groups them under Integrations › MCP. They are catalogued
   reached, refuses the sign-in or the MCP handshake, and stops when Tenant
   closes the session. A connector reconnecting at launch has
   `interactive=false`; one with no saved sign-in stops with `mcp 1003`, not a
-  failure. `mcp 1001` lists the tools it came up with; `mcp 1002` is a server
-  announcing that its tools changed. A call that could not reach the server
-  is `mcp 3001`.
+  failure. `mcp 1001` lists the tools it came up with; `mcp 1002` is its list
+  read again and changed (what is new, changed and gone), after the server's
+  notice or when the list's freshness hint ran out, and `mcp 1004` a re-read
+  that failed. A call that could not reach the server is `mcp 3001`.
 - **Sign-in:** a refresh (`mcp 1102`), an early refresh that failed while the
   token still works (`mcp 2101`), the sign-in dying, once, with the fix
   (`mcp 3101`), and coming back (`mcp 1103`). A URL no browser opened is

@@ -122,6 +122,9 @@ func TestNoSavedSignInIsNotAFailure(t *testing.T) {
 // A local server's connection is an activity under the server's own, and a
 // server that says its tools changed is logged.
 func TestStdioConnectionAndToolListChange(t *testing.T) {
+	saved := minRelistGap
+	minRelistGap = 0
+	defer func() { minRelistGap = saved }()
 	r := eventtest.Capture(t)
 	srv := mcp.NewServer(&mcp.Implementation{Name: "fake", Version: "1"}, nil)
 	mcp.AddTool(srv, &mcp.Tool{Name: "a"}, func(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.CallToolResult, struct{}, error) {

@@ -3,9 +3,14 @@ package mcpremote
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"reflect"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"tenant/internal/model"
@@ -55,12 +60,29 @@ func ParseTrust(s string) (string, bool) {
 type Dispatcher struct {
 	label   string
 	session *mcp.ClientSession
-	specs   []model.ToolSpec
-	gated   map[string]bool
 	policy  Policy
 	auth    *persistentHandler // nil for peers / static servers (no OAuth)
 	trust   atomic.Value       // string: TrustAsk / TrustAllow / TrustDeny ("" ⇒ ask)
 	ownLog  bool               // a connector's or local server's: its failed calls go to its log (a peer's are peering's)
+
+	trustAnnotations bool
+	ungate           map[string]bool
+
+	// The tool list, which a re-list replaces (TEN-691), under mu. See held.go.
+	mu       sync.RWMutex
+	specs    []model.ToolSpec          // what the mux serves: accepted definitions, a placeholder for a held new tool
+	gated    map[string]bool           // what asks: the tools' own gating, and everything held
+	accepted map[string]model.ToolSpec // the definitions the owner took, with their own gating
+	pending  map[string]model.ToolSpec // a held tool's definition from the latest list, not served
+	ttl      time.Duration             // the list's last freshness hint
+	onChange func()                    // the mux's refresh
+	timer    *time.Timer               // the re-list a freshness hint asks for
+	closed   bool
+	relistMu sync.Mutex    // one re-list at a time
+	waiting  atomic.Bool   // a re-list waits for relistMu
+	listed   time.Time     // the last list, under relistMu
+	gap      time.Duration // the shortest time between two re-lists (minRelistGap at connect)
+	bg       context.Context
 }
 
 // Label is the connector's tool-group label in the mux.
@@ -88,14 +110,19 @@ func (d *Dispatcher) gateCall(ctx context.Context, name string) error {
 	if d.Trust() == TrustDeny {
 		return fmt.Errorf("blocked: connector %s is set to deny — its tools cannot run until an operator sets it to ask or allow (/mcp trust %s allow, or the dashboard's Remote services page)", d.label, d.label)
 	}
-	if d.gated[name] && d.policy.Locked != nil && d.policy.Locked(ctx, d.label+":"+name) {
+	gated := d.isGated(name)
+	if gated && d.policy.Locked != nil && d.policy.Locked(ctx, d.label+":"+name) {
 		return fmt.Errorf("blocked: %s:%s can change things, and this conversation can't make changes now (for Discord, exec mode is off: /relay exec on at the machine, or the dashboard's Access page)", d.label, name)
+	}
+	if d.policy.Rule != nil && d.policy.Rule(d.label+":"+name) == "deny" {
+		return fmt.Errorf("blocked: %s:%s is denied by a tool rule (an operator can change it: /permissions rm %s, or the dashboard's Tools page)", d.label, name, name)
+	}
+	if d.isHeld(name) {
+		return d.gateHeld(ctx, name)
 	}
 	if d.policy.Rule != nil {
 		action := d.label + ":" + name
 		switch d.policy.Rule(action) {
-		case "deny":
-			return fmt.Errorf("blocked: %s is denied by a tool rule (an operator can change it: /permissions rm %s, or the dashboard's Tools page)", action, name)
 		case "allow":
 			return nil
 		case "ask":
@@ -105,10 +132,19 @@ func (d *Dispatcher) gateCall(ctx context.Context, name string) error {
 	if d.Trust() == TrustAllow {
 		return nil
 	}
-	if d.gated[name] {
+	if gated {
 		return d.gate(ctx, name)
 	}
 	return nil
+}
+
+// isGated reports whether a call to name needs approval under trust ask: a
+// name the current list lacks does (deny-by-default).
+func (d *Dispatcher) isGated(name string) bool {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	g, ok := d.gated[name]
+	return g || !ok
 }
 
 // AuthHealth reports the connector's authorization state (zero for connectors
@@ -147,36 +183,80 @@ func (d *Dispatcher) reauthText() string {
 // tool can't get it auto-called — only the known federation tools ungate. nil
 // ungate ⇒ pure annotation rule (the remote-MCP / Atlassian path, unchanged).
 func newDispatcher(ctx context.Context, label string, session *mcp.ClientSession, trustAnnotations bool, ungate map[string]bool, policy Policy) (*Dispatcher, error) {
-	// session.Tools iterates ALL pages of tools/list. The old single-shot
-	// ListTools(ctx, nil) read only page one, so a server whose manifest
-	// paginates (or reorders across sessions) silently lost tools — on
-	// 2026-08-26 Atlassian's searchJiraIssuesUsingJql vanished from the cron
-	// surface after a restart while create/edit survived.
-	d := &Dispatcher{label: label, session: session, policy: policy, gated: map[string]bool{}}
-	for t, err := range session.Tools(ctx, nil) {
-		if err != nil {
-			return nil, err
-		}
-		readOnly := t.Annotations != nil && t.Annotations.ReadOnlyHint
-		gated := gatedTool(readOnly, trustAnnotations) && !ungate[t.Name]
-		d.gated[t.Name] = gated
-		schema, _ := json.Marshal(t.InputSchema)
-		if len(schema) == 0 || string(schema) == "null" {
-			schema = json.RawMessage(`{"type":"object"}`)
-		}
-		d.specs = append(d.specs, model.ToolSpec{
-			Name:        t.Name,
-			Description: t.Description,
-			Parameters:  schema,
-			Gated:       gated,
-			Outbound:    true,
-			ResultLabels: []model.InfoFlowLabel{{
-				Sensitivity: model.SensitivitySensitive,
-				Provenance:  model.ProvenanceRemoteMCP,
-			}},
-		})
+	d := &Dispatcher{label: label, session: session, policy: policy, trustAnnotations: trustAnnotations,
+		ungate: ungate, accepted: map[string]model.ToolSpec{}, pending: map[string]model.ToolSpec{},
+		gap: minRelistGap, bg: context.WithoutCancel(ctx)}
+	specs, ttl, err := d.list(ctx)
+	if err != nil {
+		return nil, err
 	}
+	names := make([]string, 0, len(specs))
+	for _, s := range specs {
+		d.accepted[s.Name] = s
+		names = append(names, s.Name)
+	}
+	d.serveLocked(names)
+	d.ttl, d.listed = ttl, time.Now()
+	d.relistAfter(ttl)
 	return d, nil
+}
+
+// maxToolPages bounds a tools/list walk: a server whose cursor never ends
+// cannot hold a connect or a re-list forever.
+const maxToolPages = 1000
+
+// list reads every page of the server's tools (the old single-shot read lost
+// Atlassian's searchJiraIssuesUsingJql on 2026-08-26 when the list paginated)
+// and the first page's freshness hint. A tool is gated unless the operator
+// trusts the server's annotations and it is marked read-only, or a peer's
+// ungate names it.
+func (d *Dispatcher) list(ctx context.Context) ([]model.ToolSpec, time.Duration, error) {
+	var specs []model.ToolSpec
+	var ttl time.Duration
+	params := &mcp.ListToolsParams{}
+	for page := 0; page < maxToolPages; page++ {
+		res, err := d.session.ListTools(ctx, params)
+		if err != nil {
+			return nil, 0, err
+		}
+		if page == 0 && res.TTLMs > 0 {
+			ttl = time.Duration(res.TTLMs) * time.Millisecond
+		}
+		for _, t := range res.Tools {
+			readOnly := t.Annotations != nil && t.Annotations.ReadOnlyHint
+			g := gatedTool(readOnly, d.trustAnnotations) && !d.ungate[t.Name]
+			specs = append(specs, toolSpec(t, g))
+		}
+		if res.NextCursor == "" {
+			return specs, ttl, nil
+		}
+		params = &mcp.ListToolsParams{Cursor: res.NextCursor}
+	}
+	return nil, 0, fmt.Errorf("tools/list ran past %d pages", maxToolPages)
+}
+
+// toolSpec is an MCP tool as the agent sees it.
+func toolSpec(t *mcp.Tool, gated bool) model.ToolSpec {
+	schema, _ := json.Marshal(t.InputSchema)
+	if len(schema) == 0 || string(schema) == "null" {
+		schema = json.RawMessage(`{"type":"object"}`)
+	}
+	var returns json.RawMessage
+	if t.OutputSchema != nil {
+		returns, _ = json.Marshal(t.OutputSchema)
+	}
+	return model.ToolSpec{
+		Name:        t.Name,
+		Description: t.Description,
+		Parameters:  schema,
+		Returns:     returns,
+		Gated:       gated,
+		Outbound:    true,
+		ResultLabels: []model.InfoFlowLabel{{
+			Sensitivity: model.SensitivitySensitive,
+			Provenance:  model.ProvenanceRemoteMCP,
+		}},
+	}
 }
 
 // gatedTool decides whether a remote tool requires approval. Deny-by-default:
@@ -186,11 +266,17 @@ func gatedTool(readOnly, trustAnnotations bool) bool {
 	return !(trustAnnotations && readOnly)
 }
 
-func (d *Dispatcher) Tools() []model.ToolSpec { return d.specs }
+// Tools is the connector's current tool list.
+func (d *Dispatcher) Tools() []model.ToolSpec {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return slices.Clone(d.specs)
+}
 
 func (d *Dispatcher) Dispatch(ctx context.Context, call model.ToolCall) (string, bool, error) {
 	if err := d.gateCall(ctx, call.Name); err != nil {
-		return err.Error(), true, nil
+		var ok confirmedNew
+		return err.Error(), !errors.As(err, &ok), nil // a confirmed new tool is no failure
 	}
 	var args any
 	if len(call.Arguments) > 0 {
@@ -206,7 +292,7 @@ func (d *Dispatcher) Dispatch(ctx context.Context, call model.ToolCall) (string,
 		}
 		return "remote tool call failed: " + err.Error(), true, nil
 	}
-	text := renderContent(res.Content)
+	text := renderResult(res)
 	if text == "" && res.IsError {
 		text = "remote tool reported an error"
 	}
@@ -257,8 +343,73 @@ func (d *Dispatcher) gate(ctx context.Context, name string) error {
 		"Approve it, or trust this server's annotations. Blast-radius boundary, not a bug", detail)
 }
 
-// renderContent flattens an MCP tool result's content blocks to text (the agent
-// consumes strings). Non-text blocks (images, etc.) are skipped.
+// renderResult is what the model is given of a tool result: its text blocks;
+// a line naming each block it is not shown; and the structured content as
+// JSON, unless a text block already says the same (servers are asked to send
+// both). (TEN-685)
+func renderResult(res *mcp.CallToolResult) string {
+	var parts []string
+	if text := renderContent(res.Content); text != "" {
+		parts = append(parts, text)
+	}
+	for _, c := range res.Content {
+		if note := droppedBlock(c); note != "" {
+			parts = append(parts, note)
+		}
+	}
+	if s := structuredText(res); s != "" {
+		parts = append(parts, s)
+	}
+	return strings.Join(parts, "\n")
+}
+
+// droppedBlock names a content block the model is not given, "" for text.
+func droppedBlock(c mcp.Content) string {
+	switch b := c.(type) {
+	case *mcp.TextContent:
+		return ""
+	case *mcp.ImageContent:
+		return fmt.Sprintf("[an image (%s) was returned and is not shown]", b.MIMEType)
+	case *mcp.AudioContent:
+		return fmt.Sprintf("[audio (%s) was returned and is not played]", b.MIMEType)
+	case *mcp.ResourceLink:
+		return fmt.Sprintf("[a link to a resource was returned and not read: %s %s]", b.Name, b.URI)
+	case *mcp.EmbeddedResource:
+		if b.Resource == nil {
+			return "[an embedded resource was returned and is not shown]"
+		}
+		return fmt.Sprintf("[an embedded resource was returned and is not shown: %s (%s)]", b.Resource.URI, b.Resource.MIMEType)
+	}
+	return fmt.Sprintf("[a %T block was returned and is not shown]", c)
+}
+
+// structuredText is a result's structured content as JSON, or "" when it has
+// none or a text block carries the same value.
+func structuredText(res *mcp.CallToolResult) string {
+	if res.StructuredContent == nil {
+		return ""
+	}
+	b, err := json.Marshal(res.StructuredContent)
+	if err != nil || string(b) == "null" {
+		return ""
+	}
+	var want any
+	if json.Unmarshal(b, &want) != nil {
+		return ""
+	}
+	for _, c := range res.Content {
+		if tc, ok := c.(*mcp.TextContent); ok {
+			var got any
+			if json.Unmarshal([]byte(tc.Text), &got) == nil && reflect.DeepEqual(got, want) {
+				return ""
+			}
+		}
+	}
+	return string(b)
+}
+
+// renderContent flattens an MCP tool result's text blocks to text (the agent
+// consumes strings). renderResult adds what the other blocks were.
 func renderContent(content []mcp.Content) string {
 	var b strings.Builder
 	for _, c := range content {

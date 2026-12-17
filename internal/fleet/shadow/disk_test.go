@@ -731,6 +731,12 @@ func TestBudget_LoadingAMachinesMemory(t *testing.T) {
 // one the load was measured on, where it takes about 20 ms, and more in
 // proportion on a slower one, never less. So three times today's cost fails
 // anywhere, and a slow CI runner does not fail for being slow.
+//
+// The loop measures the CPU only. On Windows the load also pays for the file
+// system (and the virus scanner opening a freshly written file): the GitHub
+// runner loaded in 98 ms against a 50 ms loop, about 2 loops per load where a
+// Mac takes 0.7, so 55 ms there left no room at all. Windows gets three times
+// the allowance, which again fails at about three times today's cost.
 func timeCeiling() time.Duration {
 	// A plain loop over 32 MB, the fastest of three runs: it measures the
 	// machine, not this package. 28 ms where the 20 ms was measured.
@@ -746,5 +752,9 @@ func timeCeiling() time.Duration {
 		runtime.KeepAlive(h)
 		ref = min(ref, time.Since(start))
 	}
-	return 55 * time.Millisecond * max(ref, here) / here
+	allowance := 55 * time.Millisecond
+	if runtime.GOOS == "windows" {
+		allowance *= 3
+	}
+	return allowance * max(ref, here) / here
 }

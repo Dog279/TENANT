@@ -15,7 +15,7 @@ cmd/tenant/childmux.go:buildChildMux 66
 cmd/tenant/commands.go:cmdChat 82
 cmd/tenant/commands.go:cmdGSuite 73
 cmd/tenant/commands.go:cmdIMessage 65
-cmd/tenant/commands.go:cmdMCPMemory 182
+cmd/tenant/commands.go:cmdMCPMemory 180
 cmd/tenant/commands.go:cmdMCPSelftest 95
 cmd/tenant/commands.go:cmdMemory 71
 cmd/tenant/commands.go:cmdOS 65
@@ -178,7 +178,7 @@ internal/plugins/github/merge.go:Dispatcher.merge 84
 internal/plugins/github/merge.go:ciRule 61
 internal/plugins/gsuite/oauth_flow.go:runLoopbackFlow 96
 internal/plugins/imessage/chatdb.go:chatReader.ListChats 75
-internal/plugins/mcpremote/persist.go:persistentHandler.Authorize 101
+internal/plugins/mcpremote/persist.go:persistentHandler.authorize 101
 internal/plugins/onepassword/connect.go:Connect.Edit 77
 internal/plugins/osys/classify.go:readOnlyArgs 88
 internal/plugins/web/egress.go:parseNumericHost 65

@@ -85,6 +85,9 @@ type Mux struct {
 	onChange func(map[string]bool)
 	// onToggle hears the same changes, one at a time (SetOnToggle).
 	onToggle func(label, target string, on bool, tools int)
+	// onToolsChanged hears that a connector's tools came or changed: at
+	// adoption and on a re-list (TEN-691). It saves nothing (SetOnToolsChanged).
+	onToolsChanged func()
 
 	// stats, when set (enableStats), counts every dispatch outcome per tool.
 	// nil = off (the eval harness stays uninstrumented on purpose - synthetic
@@ -630,6 +633,12 @@ func (m *Mux) ReconnectMCPSilently(url string) {
 // ENABLED (first-registrant-wins, so it can't shadow a local tool) and marks the
 // label activated so the interactive activator won't double-run.
 func (m *Mux) adoptLiveMCP(label string, p Plugin, cleanup func()) {
+	var notify func()
+	defer func() { // after the unlock below
+		if notify != nil {
+			notify()
+		}
+	}()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.activated[label] {
@@ -660,7 +669,9 @@ func (m *Mux) adoptLiveMCP(label string, p Plugin, cleanup func()) {
 		added = true
 	}
 	m.applyTrustLocked(label)
+	m.watchToolsLocked(label, p)
 	if added {
+		notify = m.onToolsChanged
 		// Invalidate the ranking cache so the newly-adopted tools (e.g. a 31-tool
 		// remote MCP) get real description embeddings on the next Search instead of
 		// sitting at the neutral sim=0.5 — which would let them crowd out genuinely
@@ -1544,6 +1555,7 @@ func (m *Mux) maybeActivate(target string) error {
 		}
 	}
 	m.refreshFederationDescLocked() // re-append the peer note to refreshed specs
+	m.watchToolsLocked(label, p)
 	// Zero-spec stubs (e.g. a remote MCP connector) only learn their tool
 	// list AFTER connecting, so the stub registered no specs to swap above.
 	// Merge whatever the live plugin now advertises. First-registrant-wins:

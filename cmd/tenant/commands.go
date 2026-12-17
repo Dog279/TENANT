@@ -531,9 +531,7 @@ func cmdMCPMemory(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if mux != nil {
-		mux.SetOnChange(func(map[string]bool) { srv.NotifyToolsChanged(ctx) })
-	}
+	watchBridgeTools(ctx, mux, srv)
 
 	// --sse-addr: serve over HTTP+SSE for clients that connect over the
 	// network (an editor, a coding assistant) rather than spawning us as a
@@ -659,6 +657,17 @@ func cmdMCPMemory(ctx context.Context, args []string) error {
 	}
 
 	return srv.Serve(ctx) // blocks until client disconnect / ctx
+}
+
+// watchBridgeTools tells the bridge's clients when the tool list changes: the
+// operator's switches, and a connector's tools coming in late or changing (a
+// re-list, TEN-691). A nil mux has no tools to watch.
+func watchBridgeTools(ctx context.Context, mux *toolMux, srv *mcpserver.Server) {
+	if mux == nil {
+		return
+	}
+	mux.SetOnChange(func(map[string]bool) { srv.NotifyToolsChanged(ctx) })
+	mux.SetOnToolsChanged(func() { srv.NotifyToolsChanged(ctx) })
 }
 
 // cmdMCPSelftest spawns `tenant mcp-memory` as a real subprocess

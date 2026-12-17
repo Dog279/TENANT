@@ -5,6 +5,32 @@ Releases page.
 
 ## Unreleased
 
+- **A server's changed tools are picked up without a restart.** A local server's tools are
+  read again when it says they changed; a remote connector's, when its list's freshness
+  hint runs out (servers on the `2026-07-28` revision give one). A remote connector on an
+  older revision keeps the list it read at connect, as before: taking its notices would
+  need the long-lived stream that TEN-180 turned off. The agent has a new list from its
+  next turn. A new tool, or one whose description, arguments or gating changed, is held:
+  the model keeps the definition you accepted (a new tool shows only a placeholder), and
+  each call asks you, whatever its annotations, the connector's trust or a rule for it
+  say, showing the old and new description and the changed parameters, until you approve
+  the new definition ("always" on its card saves nothing). The hold lasts as long as the
+  connection: a change made while Tenant is stopped, or any reconnect (the one at launch
+  included), takes the server's list without asking, and a rule that allows `mcp_changed`
+  approves every held tool on every connector. A dropped tool is gone. The change is logged as what is new, changed and gone
+  (`mcp/1002`), and a client of `tenant mcp-memory --tools` is told its tool list changed,
+  as it now also is when a connector's tools come in after the bridge started (TEN-691).
+- **Connectors give the model more of a result.** A tool's structured content reaches the
+  model as JSON when no text says the same, and an image, audio or resource the model is
+  not given is named in a line, so it knows it was there; before, all but text was
+  dropped without a word. A tool's declared return shape is read and kept (TEN-685).
+- **The MCP SDK is v1.9.1, and Tenant speaks the `2026-07-28` revision** to servers that
+  do, `2025-11-25` or older to those that don't (TEN-690).
+- **The permissions overview no longer says allow for an action that asks every time.**
+  `tenant permissions`, `/permissions` and the dashboard showed a category as allowed
+  when the only thing allowing it was a pattern rule (`cron_*: allow`) that such an
+  action (a skill's script, a schedule change, a merge, a changed connector tool) does
+  not take. Asking itself was always right; the overview now agrees with it.
 - **A tool-loop eval.** `tenant eval --subset tool-loop` runs 13 multi-step tasks against
   a fixture connector and a fixture folder that the run sets up and removes: single
   calls, chains of three to nine calls, fan-outs over ten or more items, large results to

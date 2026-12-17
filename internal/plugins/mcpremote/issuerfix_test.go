@@ -1,9 +1,14 @@
 package mcpremote
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/auth"
 )
 
 func TestIssuerHostRelated(t *testing.T) {
@@ -54,5 +59,42 @@ func TestRewriteASIssuer(t *testing.T) {
 	evil := `{"issuer":"https://evil.com"}`
 	if _, changed := rewriteASIssuer([]byte(evil), "https://mcp.atlassian.com"); changed {
 		t.Error("unrelated issuer must not be rewritten")
+	}
+}
+
+// A sign-in answer naming an issuer the metadata rewrite replaced is passed on
+// as the replacement, which the SDK compares it with; any other issuer is
+// passed on as it came, to be checked as it came (TEN-690). The record is the
+// connection's own: what one server's metadata rewrote does not change how
+// another connection's sign-in answer is checked.
+func TestSignInIssuerFollowsTheRewrite(t *testing.T) {
+	meta := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"issuer":"https://127.0.0.1"}`))
+	}))
+	defer meta.Close()
+	rewrote, other := newRewritingClient(), newRewritingClient()
+	resp, err := rewrote.Get(meta.URL + "/.well-known/oauth-authorization-server")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	answer := func(iss string, client *http.Client) string {
+		f := asRewritten(func(context.Context, *auth.AuthorizationArgs) (*auth.AuthorizationResult, error) {
+			return &auth.AuthorizationResult{Code: "c", Iss: iss}, nil
+		}, client)
+		res, _ := f(context.Background(), &auth.AuthorizationArgs{})
+		return res.Iss
+	}
+	for iss, want := range map[string]string{
+		"https://127.0.0.1":    meta.URL,
+		"https://evil.example": "https://evil.example",
+		"":                     "",
+	} {
+		if got := answer(iss, rewrote); got != want {
+			t.Errorf("iss %q became %q, want %q", iss, got, want)
+		}
+	}
+	if got := answer("https://127.0.0.1", other); got != "https://127.0.0.1" {
+		t.Errorf("another connection's answer was taken as %q: the rewrite record must be the connection's own", got)
 	}
 }

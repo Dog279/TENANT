@@ -17,21 +17,55 @@ package mcpremote
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
+
+	"github.com/modelcontextprotocol/go-sdk/auth"
 )
 
-type issuerRewriteTransport struct{ base http.RoundTripper }
-
-func newRewritingClient() *http.Client {
-	return &http.Client{Transport: issuerRewriteTransport{base: http.DefaultTransport}}
+// issuerRewriteTransport belongs to one connection (connect makes one per
+// connector). rewritten maps each issuer it rewrote to what it wrote instead:
+// a sign-in answer that names the original issuer (RFC 9207) is taken as the
+// rewritten one, which the SDK checks it against (asRewritten). The record is
+// the connection's own: kept process-wide, another server's metadata could
+// map an honest issuer to its own origin, so that an answer from the honest
+// provider passed the check of the other server's sign-in (the mix-up RFC
+// 9207 stops), or a later honest sign-in failed.
+type issuerRewriteTransport struct {
+	base      http.RoundTripper
+	rewritten sync.Map // string → string
 }
 
-func (t issuerRewriteTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+// asRewritten passes a sign-in answer's issuer on as client's metadata
+// rewrites left it, so the two agree. An issuer client never rewrote is
+// passed on as it came, and checked as it came.
+func asRewritten(f auth.AuthorizationCodeFetcher, client *http.Client) auth.AuthorizationCodeFetcher {
+	var t *issuerRewriteTransport
+	if client != nil {
+		t, _ = client.Transport.(*issuerRewriteTransport)
+	}
+	return func(ctx context.Context, args *auth.AuthorizationArgs) (*auth.AuthorizationResult, error) {
+		res, err := f(ctx, args)
+		if err == nil && res != nil && t != nil {
+			if to, ok := t.rewritten.Load(res.Iss); ok {
+				res.Iss = to.(string)
+			}
+		}
+		return res, err
+	}
+}
+
+func newRewritingClient() *http.Client {
+	return &http.Client{Transport: &issuerRewriteTransport{base: http.DefaultTransport}}
+}
+
+func (t *issuerRewriteTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	base := t.base
 	if base == nil {
 		base = http.DefaultTransport
@@ -48,6 +82,12 @@ func (t issuerRewriteTransport) RoundTrip(req *http.Request) (*http.Response, er
 	}
 	want := req.URL.Scheme + "://" + req.URL.Host
 	if nb, changed := rewriteASIssuer(body, want); changed {
+		var m struct {
+			Issuer string `json:"issuer"`
+		}
+		if json.Unmarshal(body, &m) == nil {
+			t.rewritten.Store(m.Issuer, want)
+		}
 		body = nb
 		resp.ContentLength = int64(len(body))
 		resp.Header.Set("Content-Length", strconv.Itoa(len(body)))

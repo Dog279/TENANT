@@ -52,6 +52,8 @@ jobs:
       # (internal/sandbox/container_engine.go), and Tenant refuses an engine
       # below them. Install the current one from Docker's own repository,
       # which is what a Linux machine that follows Docker's instructions has.
+      # The full refresh may fail on a broken third-party source of the runner
+      # image (not ours); only the refresh of Docker's own list must succeed.
       - name: Install a current Docker Engine
         run: |
           sudo install -m 0755 -d /etc/apt/keyrings
@@ -59,7 +61,8 @@ jobs:
           sudo chmod a+r /etc/apt/keyrings/docker.asc
           echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" |
             sudo tee /etc/apt/sources.list.d/docker.list >/dev/null
-          sudo apt-get update
+          sudo apt-get update || echo "::warning::apt-get update failed on a runner source; checking Docker's list on its own"
+          sudo apt-get update -o Dir::Etc::sourcelist="sources.list.d/docker.list" -o Dir::Etc::sourceparts="-" -o APT::Get::List-Cleanup="0"
           sudo apt-get install -y docker-ce docker-ce-cli containerd.io
           sudo systemctl restart docker
           docker version

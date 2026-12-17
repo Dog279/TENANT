@@ -46,7 +46,13 @@ func OpenStdio(ctx context.Context, cfg StdioConfig, trustAnnotations bool, poli
 	ctx, act := event.Start(WithServerLog(ctx, cfg.Label), Connection, "server", cfg.Label)
 	hctx, cancel := context.WithTimeout(ctx, StdioHandshake)
 	defer cancel()
-	session, err := newClient(ctx, cfg.Label).Connect(hctx, &mcp.IOTransport{Reader: stdout, Writer: stdin}, nil)
+	relistTo := &relistHook{}
+	// The 2025-11-25 handshake, as before the SDK spoke 2026-07-28: an older
+	// local server must otherwise answer a server/discover it does not know
+	// before it is initialized, and one that ignores it holds the connect for
+	// the whole handshake time. Its notices come over the pipe either way.
+	session, err := newClient(relistTo).Connect(hctx, &mcp.IOTransport{Reader: stdout, Writer: stdin},
+		&mcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
 	if err != nil {
 		_ = stdin.Close()
 		err = fmt.Errorf("mcpremote: connect %s: %w", cfg.Label, err)
@@ -61,5 +67,6 @@ func OpenStdio(ctx context.Context, cfg StdioConfig, trustAnnotations bool, poli
 		act.End(&err)
 		return nil, nil, err
 	}
+	relistTo.set(d)
 	return d, d.live(ctx, act, cleanup), nil
 }

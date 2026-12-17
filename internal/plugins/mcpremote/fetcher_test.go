@@ -26,7 +26,7 @@ func TestOAuthCallbackNoCodeInLogs(t *testing.T) {
 		open := func(string) error {
 			go func() {
 				time.Sleep(50 * time.Millisecond)
-				for _, q := range []string{"error=access_denied&state=FORGED-STATE", "code=FORGED-CODE&state=FORGED-STATE", "code=CODE-SENTINEL&state=st8"} {
+				for _, q := range []string{"error=access_denied&state=FORGED-STATE", "code=FORGED-CODE&state=FORGED-STATE", "code=CODE-SENTINEL&state=st8&iss=https%3A%2F%2Fas.example"} {
 					if resp, err := http.Get("http://" + addr + "/callback?" + q); err == nil {
 						resp.Body.Close()
 					}
@@ -40,6 +40,11 @@ func TestOAuthCallbackNoCodeInLogs(t *testing.T) {
 		res, err := newLazyCodeFetcher(addr, open, "mcp:example")(context.Background(), &auth.AuthorizationArgs{URL: "https://as.example/authorize?client_id=c&state=st8"})
 		if err != nil || res.Code != "CODE-SENTINEL" || res.State != "st8" {
 			t.Fatalf("browser %v: fetch = %+v, %v; want the code for this sign-in's state", browser, res, err)
+		}
+		// The issuer the server named goes to the SDK, which checks it when the
+		// server's metadata says it sends one (RFC 9207; TEN-690).
+		if res.Iss != "https://as.example" {
+			t.Fatalf("browser %v: iss = %q, want the callback's", browser, res.Iss)
 		}
 	}
 	links := 0
