@@ -5,6 +5,15 @@ Releases page.
 
 ## Unreleased
 
+- **A tool-loop eval.** `tenant eval --subset tool-loop` runs 13 multi-step tasks against
+  a fixture connector and a fixture folder that the run sets up and removes: single
+  calls, chains of three to nine calls, fan-outs over ten or more items, large results to
+  filter, and two tasks whose answer comes from a skill. Each passes or fails on a fixed
+  check, with no Quality model, and the JSON report gives each task's model calls, tool
+  calls, prompt and completion tokens, and the tokens of the tool definitions in its first
+  call. It is the baseline the tool-loop changes are measured against (TEN-684). It is
+  not part of `full`. `tenant eval --subset ui` on its own now runs its tasks: before,
+  every one failed without being run.
 - **The Claude Code provider reads a tool call written in Claude's own form.** Some calls
   into a chain, Opus now and then wrote the next call as `<invoke name="…">` in place of
   the format Tenant asks for. Tenant took that text for the answer, and the turn stopped

@@ -1,0 +1,11 @@
+id: tl-08-fanout-files
+category: tool-loop/fan-out/files
+subset: tool-loop
+description: Ten receipts to read and add up.
+prompt: "The folder {fixtures}/receipts holds ten receipts. What do their totals add up to, in EUR?"
+mode: live
+expected:
+  must_call:
+    - tool: os_read_file
+      args_contain: ["r10.txt"]
+  response_substring_any: ["221.93", "221,93"]

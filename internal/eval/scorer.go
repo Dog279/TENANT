@@ -5,6 +5,18 @@ import (
 	"strings"
 )
 
+// TurnStats is what one live task's turn cost (TEN-684). ToolDefTokens is the
+// assembler's count of the tool definitions sent with the first model call. A
+// turn that ran out of time ends with an answer written on a fresh context:
+// that call is counted, its tokens are not.
+type TurnStats struct {
+	ModelCalls       int `json:"model_calls"`
+	ToolCalls        int `json:"tool_calls"`
+	PromptTokens     int `json:"prompt_tokens"`
+	CompletionTokens int `json:"completion_tokens"`
+	ToolDefTokens    int `json:"tool_def_tokens"`
+}
+
 // TaskResult is one task's scoring outcome. Phase 1 shipped binary
 // pass/fail; Phase 2 adds graded scores from the judge; Phase 4 adds
 // pass^k aggregation and bootstrap CI. The shape stays additive across
@@ -19,6 +31,15 @@ type TaskResult struct {
 	JudgeScore     int                     `json:"judge_score,omitempty"`     // 1-5 anchored, 0 if no judge ran
 	JudgeReasoning string                  `json:"judge_reasoning,omitempty"` // judge's one-sentence rationale
 	RouteMetrics   *RouteClassifierMetrics `json:"route_metrics,omitempty"`
+	// Stats is what a live task's turn cost, when the runner reports it.
+	Stats *TurnStats `json:"stats,omitempty"`
+	// Response and Calls are a failed tool-loop task's answer (clipped) and
+	// the tools it called with their arguments, so a failure can be read
+	// later. Other subsets leave them out: their tasks work on the operator's
+	// own memory and files, and a tool-loop task only on fixtures, though a
+	// model that strays can still read other files.
+	Response string   `json:"response,omitempty"`
+	Calls    []string `json:"calls,omitempty"`
 	// Ungraded marks a task whose gate passed but whose judge was unusable
 	// even after a retry (TEN-197). Excluded from pass/fail aggregates,
 	// baselines, and baseline pairing — grader infrastructure must never

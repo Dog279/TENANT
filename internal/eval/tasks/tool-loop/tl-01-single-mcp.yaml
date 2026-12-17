@@ -1,0 +1,10 @@
+id: tl-01-single-mcp
+category: tool-loop/single/mcp
+subset: tool-loop
+description: One connector call answers it.
+prompt: "Using the fixture connector, which city is warehouse W07 in?"
+mode: live
+expected:
+  must_call:
+    - tool: fixture_warehouse_list
+  response_substring_any: ["Tampere"]

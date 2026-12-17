@@ -1,0 +1,13 @@
+id: tl-03-chain3-mcp
+category: tool-loop/chain/mcp
+subset: tool-loop
+description: Order, then item, then supplier (3 calls).
+prompt: "Using the fixture connector: which country is the supplier of the first line item of order O-1001 based in?"
+mode: live
+expected:
+  must_call:
+    - tool: fixture_order_get
+      args_contain: ["O-1001"]
+    - tool: fixture_supplier_info
+      args_contain: ["S4"]
+  response_substring_any: ["Norway"]

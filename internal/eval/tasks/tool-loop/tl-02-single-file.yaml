@@ -1,0 +1,11 @@
+id: tl-02-single-file
+category: tool-loop/single/files
+subset: tool-loop
+description: One file read answers it.
+prompt: "Read {fixtures}/notes/release.txt. What is the build's codename?"
+mode: live
+expected:
+  must_call:
+    - tool: os_read_file
+      args_contain: ["release.txt"]
+  response_substring_any: ["Juniper Falcon"]
