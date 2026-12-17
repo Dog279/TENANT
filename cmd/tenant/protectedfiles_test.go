@@ -367,7 +367,7 @@ func TestFileToolsRefuseTenantDatabases(t *testing.T) {
 		c      *commonFlags
 		secret []string
 	}{
-		{byDefault, []string{filepath.Join(dataDir, "facts.db"), filepath.Join(dataDir, "skills.db-wal"), filepath.Join(dataDir, "logs", "logbook.db-shm")}},
+		{byDefault, []string{filepath.Join(dataDir, "facts.db"), filepath.Join(dataDir, "skills.db-wal"), filepath.Join(dataDir, "skills.db-journal"), filepath.Join(dataDir, "logs", "logbook.db-shm")}},
 		{byConfig, []string{filepath.Join(dataDir, "facts.db"), filepath.Join(configLogs, "logbook.db")}},
 		{byFlag, []string{filepath.Join(dataDir, "skills.db-wal"), filepath.Join(flagLogs, "logbook.db"), filepath.Join(flagLogs, "logbook.db-wal")}},
 	}
@@ -389,5 +389,42 @@ func TestFileToolsRefuseTenantDatabases(t *testing.T) {
 		if err := r.Check(ordinary, false); err != nil {
 			t.Errorf("%s must stay readable: %v", ordinary, err)
 		}
+	}
+}
+
+// The SQL plugin keeps its database open in this process, wherever the
+// operator put it, so the file tools refuse it and its journal like Tenant's
+// own databases (TEN-701), whether --sql-db or the saved db setting named it.
+// Another file in the same folder stays readable.
+func TestFileToolsRefuseTheSQLDatabase(t *testing.T) {
+	fakeHome(t)
+	cfgDir, dataDir, dbDir := t.TempDir(), t.TempDir(), t.TempDir()
+	db := filepath.Join(dbDir, "shop.db")
+	ordinary := filepath.Join(dbDir, "notes.txt")
+	for _, p := range []string{db, db + "-journal", ordinary} {
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	byFlag := testPluginFlags(func(pf *pluginFlags) { sqlFlagsOf(pf).db = db })
+	bySetting := &launchConfig{Skills: map[string]*skillConfig{"sql": {Enabled: true, Settings: map[string]string{"db": db}}}}
+	for name, r := range map[string]osys.Roots{
+		"flag":    resolveOSRoots(byFlag, cfgDir, dataDir, "", nil),
+		"setting": resolveOSRoots(&pluginFlags{}, cfgDir, dataDir, "", bySetting),
+	} {
+		for _, p := range []string{db, db + "-journal"} {
+			if err := r.Check(p, false); err == nil || !strings.Contains(err.Error(), "holds secrets") {
+				t.Errorf("by %s: a read of %s must be refused as secret, got %v", name, p, err)
+			}
+		}
+		if err := r.Check(ordinary, false); err != nil {
+			t.Errorf("by %s: %s must stay readable: %v", name, ordinary, err)
+		}
+	}
+	// A stale setting that names a folder must not close the whole folder.
+	byFolder := &launchConfig{Skills: map[string]*skillConfig{"sql": {Enabled: true, Settings: map[string]string{"db": dbDir}}}}
+	r := resolveOSRoots(&pluginFlags{}, cfgDir, dataDir, "", byFolder)
+	if err := r.Check(ordinary, false); err != nil {
+		t.Errorf("with the setting on a folder: %s must stay readable: %v", ordinary, err)
 	}
 }

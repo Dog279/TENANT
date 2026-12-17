@@ -16,10 +16,13 @@ Releases page.
   `tenant skills import` was missing from the dashboard and the agent until a restart.
   Tenant now creates and tightens its database files without opening one that is already
   there, and measures the log book by its path. The file tools no longer read or write
-  Tenant's own database files (`*.db`, `*.db-wal` and `*.db-shm` in the data folder and the
-  log book's folder), since a read alone dropped the lock the same way. `runs.db` is now
-  made owner-only (0600) like the other databases, and one made readable by others before
-  is tightened the next time Tenant opens it (TEN-701).
+  Tenant's own database files (`*.db` and its `-wal`, `-shm` and `-journal` files in the
+  data folder and the log book's folder) or the SQL plugin's database as it is set when
+  Tenant starts, since a read alone dropped the lock the same way. `runs.db` is now made
+  owner-only (0600) like the other databases, and one made readable by others before is
+  tightened the next time Tenant opens it. A database path that is a symbolic link to a
+  file that does not exist is now refused, where before Tenant created the file the link
+  pointed at (TEN-701).
 
 - **A long skill is listed in the prompt, and the model reads it when it needs it.** A
   skill picked for a turn whose steps run to fewer than 600 characters is written into the

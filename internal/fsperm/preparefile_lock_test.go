@@ -71,6 +71,76 @@ func TestPrepareFileRefusesADirectory(t *testing.T) {
 	}
 }
 
+// TestPrepareFileMakesAMissingFile: a missing database is made as a private
+// regular file, and no other name is left in the folder once PrepareFile
+// returns.
+func TestPrepareFileMakesAMissingFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "skills.db")
+	if err := PrepareFile(path); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.Mode().IsRegular() {
+		t.Fatalf("PrepareFile made %v, want a regular file", info.Mode())
+	}
+	assertAtMost(t, path, PrivateFileMode)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "skills.db" {
+		var names []string
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		t.Fatalf("the folder holds %v, want only skills.db", names)
+	}
+}
+
+// TestPrepareFileRefusesADanglingLink: a database path that is a symbolic
+// link to a file that does not exist is refused, and the target is not made:
+// whoever can write the folder could point the link anywhere.
+func TestPrepareFileRefusesADanglingLink(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "real", "skills.db")
+	if err := os.Mkdir(filepath.Dir(target), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "skills.db")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	err := PrepareFile(link)
+	if err == nil || !strings.Contains(err.Error(), "is a symbolic link to a file that does not exist") {
+		t.Fatalf("PrepareFile on a dangling link: got %v, want the refusal", err)
+	}
+	if _, err := os.Lstat(target); !os.IsNotExist(err) {
+		t.Fatalf("the link's target must not be made: Lstat says %v", err)
+	}
+}
+
+// TestPrepareFileTightensALinkedFile: a database path that is a symbolic
+// link to a file that exists works, and the file is tightened.
+func TestPrepareFileTightensALinkedFile(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "real.db")
+	if err := os.WriteFile(target, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "skills.db")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := PrepareFile(link); err != nil {
+		t.Fatalf("PrepareFile on a link to a file: %v", err)
+	}
+	assertAtMost(t, target, PrivateFileMode)
+}
+
 // probeLock asks a child process whether a lock is held on SQLite's SHARED
 // range of path, and returns its answer: "held" or "free".
 func probeLock(t *testing.T, path string) string {

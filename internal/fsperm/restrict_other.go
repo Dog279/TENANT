@@ -35,14 +35,19 @@ func createAbsent(path string) error {
 		return err
 	}
 	name := tmp.Name()
-	defer func() { _ = os.Remove(name) }()
 	if err := tmp.Close(); err != nil {
+		_ = os.Remove(name)
 		return err
 	}
-	switch err := os.Link(name, path); {
+	err = os.Link(name, path)
+	// At once, before anything else: until it is gone a crash leaves a second
+	// name for what may already be a live database.
+	_ = os.Remove(name)
+	switch {
+	case err == nil:
+		return restrict(path, PrivateFileMode)
 	case errors.Is(err, fs.ErrExist):
-	case err != nil:
-		return createByOpening(path)
+		return tightenExisting(path)
 	}
-	return restrict(path, PrivateFileMode)
+	return createByOpening(path)
 }

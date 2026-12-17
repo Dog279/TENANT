@@ -270,7 +270,7 @@ func protectedErr(target, entry string) error {
 }
 
 func secretErr(target, entry string) error {
-	return fmt.Errorf("refused: %s holds secrets (%s) that the file tools may never read or write. "+
+	return fmt.Errorf("refused: %s holds secrets or is a database Tenant keeps open (%s), and the file tools may never read or write it. "+
 		"This is a hard boundary — it is not approvable, and any other path to the same file "+
 		"is refused too. If you need something from it, ask the operator", target, entry)
 }

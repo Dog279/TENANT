@@ -274,11 +274,12 @@ func resolveOSRoots(pf *pluginFlags, cfgDir, dataDir, logsRoot string, lc *launc
 //     ~/.claude.json): its login, and the hooks and MCP servers it runs;
 //   - the credential stores and browser profiles the exec sandbox denies to
 //     confined commands (credentialStoreRoots);
-//   - Tenant's own SQLite files in the data dir and in logsRoot, the log
-//     book's folder (tenantDatabases), not for what they hold but because a
-//     read opens one and closes it, and that close drops the lock SQLite
-//     holds on it in this process (TEN-701). skills.db stays on the protected
-//     list as well, for TEN-590.
+//   - Tenant's own SQLite files (*.db, -wal, -shm, -journal) in the data dir
+//     and in logsRoot, the log book's folder (tenantDatabases), and the SQL
+//     plugin's database (its PointedSecrets), not for what they hold but
+//     because a read opens one and closes it, and that close drops the lock
+//     SQLite holds on it in this process (TEN-701). skills.db stays on the
+//     protected list as well, for TEN-590.
 func fileToolGuards(cfgDir, dataDir, logsRoot string, pf *pluginFlags, lc *launchConfig) (protect, secret []string) {
 	add := func(list *[]string, paths ...string) {
 		for _, p := range paths {
@@ -346,12 +347,15 @@ func fileToolGuards(cfgDir, dataDir, logsRoot string, pf *pluginFlags, lc *launc
 }
 
 // tenantDatabases lists Tenant's own SQLite files for the file tools to
-// refuse: *.db, *.db-wal and *.db-shm in the data dir and in logsRoot, the log
-// book's folder as commonFlags.logsRoot resolves it (--log-dir, else config
-// logs.dir, else <data>/logs, which is also what an empty one means). Closing any descriptor of a
-// database drops every POSIX lock this process holds on it, SQLite's
-// included, and then another program that closes the database deletes the
-// -wal and -shm under the running Tenant (TEN-701).
+// refuse: *.db, *.db-wal, *.db-shm and *.db-journal in the data dir and in
+// logsRoot, the log book's folder as commonFlags.logsRoot resolves it
+// (--log-dir, else config logs.dir, else <data>/logs, which is also what an
+// empty one means). Closing any descriptor of a database drops every POSIX
+// lock this process holds on it, SQLite's included, and then another program
+// that closes the database deletes the -wal and -shm under the running Tenant
+// (TEN-701). A rollback journal planted next to a database is replayed into
+// it at its next open, which would get around the write protection of
+// skills.db.
 func tenantDatabases(dataDir, logsRoot string) []string {
 	if logsRoot == "" && dataDir != "" {
 		logsRoot = filepath.Join(dataDir, "logs")
@@ -364,7 +368,7 @@ func tenantDatabases(dataDir, logsRoot string) []string {
 	}
 	var out []string
 	for _, d := range dirs {
-		for _, pattern := range []string{"*.db", "*.db-wal", "*.db-shm"} {
+		for _, pattern := range []string{"*.db", "*.db-wal", "*.db-shm", "*.db-journal"} {
 			out = append(out, filepath.Join(d, pattern))
 		}
 	}
