@@ -28,10 +28,10 @@ block for drift.
 | Measure | Result |
 |---|---:|
 | Go packages | 111 |
-| Go files | 1,783 |
-| Test files | 909 |
-| Production Go LOC | 239,816 |
-| Test Go LOC | 214,914 |
+| Go files | 1,789 |
+| Test files | 913 |
+| Production Go LOC | 239,986 |
+| Test Go LOC | 215,386 |
 | Go modules | 1 |
 | Plugin capability packages | 16 |
 | Version | `0.0.1` |
@@ -141,7 +141,7 @@ generated from `internal/archtest/rules.go`, and
 | `internal/version` | nothing in the module | leaf |
 | `internal/procprotect` | nothing in the module | leaf: asks the operating system to keep other programs out of the process |
 | `internal/selfupdate` | `internal/version` | finding, verifying and swapping in a release binary; tenant update sequences it. It reads the project keys the build carries from internal/version itself (checks.go), so no caller can say a build carries fewer (TEN-636); version is a leaf, so it stays stdlib-only below |
-| `internal/runtrace` | nothing in the module | leaf |
+| `internal/runtrace` | `internal/fsperm` | leaf but for fsperm, which makes runs.db owner-only before SQLite opens it (TEN-701) |
 | `internal/cmdreg` | nothing in the module | leaf |
 | `internal/cron` | nothing in the module | leaf |
 | `internal/mcp/transport` | nothing in the module | leaf |

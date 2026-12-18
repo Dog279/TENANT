@@ -315,7 +315,7 @@ func TestSkillScriptIsAskedEveryTime(t *testing.T) {
 // installed scripts and the skill store are protected.
 func TestFileToolsProtectSkillScripts(t *testing.T) {
 	data := t.TempDir()
-	protect, _ := fileToolGuards(t.TempDir(), data, &pluginFlags{}, nil)
+	protect, _ := fileToolGuards(t.TempDir(), data, "", &pluginFlags{}, nil)
 	for _, want := range []string{filepath.Join(data, "skills"), filepath.Join(data, "skills.db"), filepath.Join(data, "skills.db-wal")} {
 		if !slices.Contains(protect, want) {
 			t.Errorf("%s is not protected from the file tools", want)

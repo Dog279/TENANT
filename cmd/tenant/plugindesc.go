@@ -123,9 +123,10 @@ type pluginDescriptor struct {
 	// the file tools may read them but never write them, and backup files them
 	// under the config dir.
 	ConfigFiles func(cfgDir string) []string
-	// PointedSecrets lists secret files the operator pointed the plugin at (a
-	// service-account key, an OAuth client), by flag or saved setting: the
-	// file tools refuse them.
+	// PointedSecrets lists files the operator pointed the plugin at, by flag
+	// or saved setting, that the file tools refuse: secrets (a service-account
+	// key, an OAuth client) and a database the plugin keeps open in this
+	// process, whose lock a file-tool read would drop (TEN-701).
 	PointedSecrets func(pf *pluginFlags, settings map[string]string) []string
 	// External names what the plugin uses outside Tenant's directories (a
 	// wiki vault, a database), path to what it is, from its saved settings,

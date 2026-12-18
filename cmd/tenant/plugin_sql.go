@@ -21,17 +21,18 @@ func sqlPlugin() *pluginDescriptor {
 		External: func(settings map[string]string) map[string]string {
 			return map[string]string{settings["db"]: "SQL plugin database"}
 		},
-		Flags:       bindSQLFlags,
-		On:          func(pf *pluginFlags) bool { return sqlFlagsOf(pf).db != "" },
-		ApplyConfig: applySQLConfig,
-		ExpandPaths: expandSQLPaths,
-		Launch:      launchSQL,
-		Relaunch:    true, // config edits apply on /disable → /enable (TEN-483)
-		Prepare:     prepareSQL,
-		Eval:        evalSQL,
-		Title:       "SQL (SQLite database)",
-		Version:     1,
-		Tools:       func() []model.ToolSpec { return sqlp.NewDispatcher(nil, sqlp.Policy{}).Tools() },
+		PointedSecrets: sqlDatabaseFiles,
+		Flags:          bindSQLFlags,
+		On:             func(pf *pluginFlags) bool { return sqlFlagsOf(pf).db != "" },
+		ApplyConfig:    applySQLConfig,
+		ExpandPaths:    expandSQLPaths,
+		Launch:         launchSQL,
+		Relaunch:       true, // config edits apply on /disable → /enable (TEN-483)
+		Prepare:        prepareSQL,
+		Eval:           evalSQL,
+		Title:          "SQL (SQLite database)",
+		Version:        1,
+		Tools:          func() []model.ToolSpec { return sqlp.NewDispatcher(nil, sqlp.Policy{}).Tools() },
 		Configure: func() skillKind {
 			return skillKind{ID: "sql", Label: "SQL (SQLite database)", Wired: true, Fields: []skillKindField{
 				{Key: "db", Prompt: "SQLite database file path", Validate: validateSQLiteFile},
@@ -84,6 +85,28 @@ func launchSQL(_ context.Context, e *pluginEnv) ([]plugin, func(), error) {
 		return nil, nil, fmt.Errorf("sql plugin: %w", err)
 	}
 	return []plugin{sqlp.NewDispatcher(db, sqlp.Policy{AllowWrite: f.allowWrite, Confirm: e.confirm})}, func() { _ = db.Close() }, nil
+}
+
+// sqlDatabaseFiles lists the SQL plugin's database and its -wal, -shm and
+// -journal, by flag and by saved setting, for the file tools to refuse: the
+// plugin keeps the database open in this process, and a file-tool read would
+// close a descriptor of it and drop SQLite's lock (TEN-701). The list is
+// worked out when the file tools start, so it covers the database configured
+// then; one set or changed while Tenant runs is covered from the next start
+// (TEN-704). A path that is a folder is skipped: a guard on a folder would
+// make everything in it secret.
+func sqlDatabaseFiles(pf *pluginFlags, settings map[string]string) []string {
+	var out []string
+	for _, db := range []string{sqlFlagsOf(pf).db, expandPath(strings.TrimSpace(settings["db"]))} {
+		if db == "" || db == ":memory:" {
+			continue
+		}
+		if info, err := os.Stat(db); err == nil && info.IsDir() {
+			continue
+		}
+		out = append(out, db, db+"-wal", db+"-shm", db+"-journal")
+	}
+	return out
 }
 
 func prepareSQL(pf *pluginFlags, ensureDir func(label, dir string), _ *[]string) {

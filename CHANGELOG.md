@@ -5,6 +5,25 @@ Releases page.
 
 ## Unreleased
 
+- **A running Tenant sees a skill imported from another process again.** On macOS and
+  Linux a running `tenant serve` (or terminal app) could lose its hold on `skills.db`,
+  `episodes.db`, `facts.db` and the log book's `logbook.db`, because opening the same
+  database a second time, or measuring the log book's size, briefly opened and closed the
+  file outside SQLite, and closing any handle of a file drops every lock the process holds
+  on it. Another program that then opened the database and closed it (the `sqlite3` shell,
+  for one) took itself for the last user and deleted the `-wal` and `-shm` files, and from
+  then on the running Tenant never saw another process's writes: a skill added with
+  `tenant skills import` was missing from the dashboard and the agent until a restart.
+  Tenant now creates and tightens its database files without opening one that is already
+  there, and measures the log book by its path. The file tools no longer read or write
+  Tenant's own database files (`*.db` and its `-wal`, `-shm` and `-journal` files in the
+  data folder and the log book's folder) or the SQL plugin's database as it is set when
+  Tenant starts, since a read alone dropped the lock the same way. `runs.db` is now made
+  owner-only (0600) like the other databases, and one made readable by others before is
+  tightened the next time Tenant opens it. A database path that is a symbolic link to a
+  file that does not exist is now refused, where before Tenant created the file the link
+  pointed at (TEN-701).
+
 - **A long skill is listed in the prompt, and the model reads it when it needs it.** A
   skill picked for a turn whose steps run to fewer than 600 characters is written into the
   system prompt as before. A longer one is listed by name and description, with a line

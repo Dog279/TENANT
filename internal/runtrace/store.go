@@ -12,6 +12,8 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite"
+
+	"tenant/internal/fsperm"
 )
 
 const schema = `CREATE TABLE IF NOT EXISTS runs (
@@ -46,6 +48,11 @@ var pruneEvery = time.Hour
 func Open(path string, cfg Config) (*Store, error) {
 	dsn := path
 	if path != ":memory:" {
+		// Owner-only before SQLite makes it with its own mode, and an older
+		// runs.db made 0644 is tightened here.
+		if err := fsperm.PrepareFile(path); err != nil {
+			return nil, fmt.Errorf("runtrace: prepare private database: %w", err)
+		}
 		// _txlock=immediate: a transaction takes the write lock when it begins,
 		// so a second process waits on busy_timeout instead of failing to upgrade.
 		dsn = fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)&_txlock=immediate", path)

@@ -1063,7 +1063,7 @@ func TestFleetFilesAreGuarded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	roots := resolveOSRoots(&pluginFlags{}, l.cfg, l.data, &launchConfig{})
+	roots := resolveOSRoots(&pluginFlags{}, l.cfg, l.data, "", &launchConfig{})
 	for _, name := range []string{"fleet.json", "fleet-identity.pem", "fleet.holder"} {
 		path := filepath.Join(l.cfg, name)
 		if _, err := os.Stat(path); err != nil {

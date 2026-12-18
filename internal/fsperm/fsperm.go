@@ -172,6 +172,18 @@ func RestrictDir(path string) error { return restrict(path, PrivateDirMode) }
 
 // PrepareFile creates or tightens a private file before another library opens
 // it. This is used for SQLite, whose driver otherwise chooses the create mode.
+//
+// It never opens a file that is there already: the database may be open in
+// this process, and closing any descriptor of a file drops every POSIX lock
+// the process holds on it. Without SQLite's lock, another program that opens
+// the database and closes it believes it was the last connection and deletes
+// the -wal and -shm under the running process, which from then on never sees
+// another process's writes (TEN-701).
+//
+// A path that is a symbolic link to a file that does not exist is refused,
+// not followed: whoever can write the database's folder (a sandboxed command,
+// say) could point it anywhere, and Tenant would create that file with the
+// owner's rights for SQLite to write into. A link to a file that exists works.
 func PrepareFile(path string) error {
 	if dir := filepath.Dir(path); dir != "" && dir != "." && !isVolumeRoot(dir) {
 		if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
@@ -182,7 +194,39 @@ func PrepareFile(path string) error {
 			return err
 		}
 	}
-	f, err := OpenFile(path, os.O_CREATE|os.O_RDWR)
+	if _, err := os.Stat(path); err == nil {
+		return tightenExisting(path)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("fsperm: %s is a symbolic link to a file that does not exist: create the file it points at first", path)
+	}
+	return createAbsent(path)
+}
+
+// tightenExisting tightens path, which is there already, and refuses
+// anything that is not a regular file: a folder at the path (an operator's
+// --sql-db pointed at one, or one that appeared there a moment ago) is never
+// chmod'ed.
+func tightenExisting(path string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("fsperm: %s is not a regular file", path)
+	}
+	return restrict(path, PrivateFileMode)
+}
+
+// createByOpening makes path, an empty private file, by opening it and
+// closing it again; one that appeared meanwhile is kept and tightened.
+func createByOpening(path string) error {
+	f, err := OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR)
+	if errors.Is(err, fs.ErrExist) {
+		return tightenExisting(path)
+	}
 	if err != nil {
 		return err
 	}

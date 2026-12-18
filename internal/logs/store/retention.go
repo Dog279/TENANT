@@ -437,21 +437,6 @@ func (s *Store) Size(ctx context.Context) (db, wal int64, err error) {
 	return db, wal, nil
 }
 
-// fileSize stats through a handle: on Windows a directory listing reports a
-// stale size for a file another handle has open, which SQLite's always are.
-func fileSize(path string) (int64, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return 0, err
-	}
-	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil {
-		return 0, err
-	}
-	return fi.Size(), nil
-}
-
 // file is the database's path, as SQLite opened it.
 func (s *Store) file(ctx context.Context) (string, error) {
 	var path string

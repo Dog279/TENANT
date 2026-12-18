@@ -264,7 +264,7 @@ func TestPointedSecretsAreGuarded(t *testing.T) {
 	lc := &launchConfig{Skills: map[string]*skillConfig{"gsuite": {Enabled: true, Settings: map[string]string{
 		"sa_json": "/keys/sa.json", "oauth_creds_json": "/keys/client.json",
 	}}}}
-	_, secret := fileToolGuards(t.TempDir(), t.TempDir(), testPluginFlags(func(pf *pluginFlags) { gsuiteFlagsOf(pf).saJSON = "/keys/flag.json" }), lc)
+	_, secret := fileToolGuards(t.TempDir(), t.TempDir(), "", testPluginFlags(func(pf *pluginFlags) { gsuiteFlagsOf(pf).saJSON = "/keys/flag.json" }), lc)
 	for _, want := range []string{"/keys/sa.json", "/keys/client.json", "/keys/flag.json"} {
 		if !slices.ContainsFunc(secret, func(p string) bool {
 			return filepath.ToSlash(p) == want || strings.HasSuffix(filepath.ToSlash(p), want)

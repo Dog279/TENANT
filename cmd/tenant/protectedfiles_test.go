@@ -167,7 +167,7 @@ func TestFileToolsCannotRewriteControlFiles(t *testing.T) {
 func TestControlFilesProtectedWhateverTheRoots(t *testing.T) {
 	cfgDir, dataDir, _ := controlFilesFixture(t)
 	settingsFile := settingsPath(cfgDir, "main")
-	oneShot := oneShotOSPolicy(cfgDir, dataDir, nil, false, true).Roots
+	oneShot := oneShotOSPolicy(cfgDir, dataDir, "", nil, false, true).Roots
 	peerCert, _ := peering.CertPaths(cfgDir)
 
 	for _, tc := range []struct {
@@ -175,8 +175,8 @@ func TestControlFilesProtectedWhateverTheRoots(t *testing.T) {
 		roots osys.Roots
 		path  string
 	}{
-		{"default roots", resolveOSRoots(&pluginFlags{}, cfgDir, dataDir, nil), settingsFile},
-		{"explicit write roots", resolveOSRoots(testPluginFlags(func(pf *pluginFlags) { osFlagsOf(pf).writeRoots = cfgDir }), cfgDir, dataDir, nil), settingsFile},
+		{"default roots", resolveOSRoots(&pluginFlags{}, cfgDir, dataDir, "", nil), settingsFile},
+		{"explicit write roots", resolveOSRoots(testPluginFlags(func(pf *pluginFlags) { osFlagsOf(pf).writeRoots = cfgDir }), cfgDir, dataDir, "", nil), settingsFile},
 		{"tenant os (no roots)", oneShot, settingsFile},
 		{"another agent's file", oneShot, settingsPath(cfgDir, "helper")},
 		{"the settings temp file", oneShot, settingsFile + ".123.tmp"},
@@ -185,7 +185,7 @@ func TestControlFilesProtectedWhateverTheRoots(t *testing.T) {
 		{"the spend ledger", oneShot, claudecode.LedgerPath()},
 		{"the Tenant binary", oneShot, exePath()},
 		{"config.json", oneShot, launchConfigPath(cfgDir)},
-		{"the merge rules", resolveOSRoots(&pluginFlags{}, cfgDir, dataDir, nil), githubp.MergeConfigPath(cfgDir)},
+		{"the merge rules", resolveOSRoots(&pluginFlags{}, cfgDir, dataDir, "", nil), githubp.MergeConfigPath(cfgDir)},
 		{"the merge rules temp file", oneShot, githubp.MergeConfigPath(cfgDir) + ".456.tmp"},
 	} {
 		if err := tc.roots.Check(tc.path, true); err == nil || !strings.Contains(err.Error(), "hard boundary") {
@@ -195,7 +195,7 @@ func TestControlFilesProtectedWhateverTheRoots(t *testing.T) {
 	if err := oneShot.Check(filepath.Join(dataDir, "out.txt"), true); err != nil {
 		t.Errorf("tenant os must still write anywhere else: %v", err)
 	}
-	if protect, secret := fileToolGuards("", "", nil, nil); slices.ContainsFunc(append(protect, secret...), func(p string) bool {
+	if protect, secret := fileToolGuards("", "", "", nil, nil); slices.ContainsFunc(append(protect, secret...), func(p string) bool {
 		return strings.Contains(p, "settings.") || strings.HasSuffix(p, "config.json")
 	}) {
 		t.Errorf("no config dir, no config-dir guards: %v %v", protect, secret)
@@ -304,7 +304,7 @@ func TestDefaultWriteRootsSkipTheParents(t *testing.T) {
 	}
 	fakeHome(t)
 
-	r := resolveOSRoots(&pluginFlags{}, cfgDir, dataDir, nil)
+	r := resolveOSRoots(&pluginFlags{}, cfgDir, dataDir, "", nil)
 	if slices.Contains(r.Write, install) {
 		t.Errorf("the write roots include the config/data parent %s: %v", install, r.Write)
 	}
@@ -334,7 +334,7 @@ func TestPowerShellProfilesAreProtected(t *testing.T) {
 	}
 	home, _, _ := fakeHome(t)
 	cfgDir, dataDir, _ := controlFilesFixture(t)
-	r := resolveOSRoots(&pluginFlags{}, cfgDir, dataDir, nil)
+	r := resolveOSRoots(&pluginFlags{}, cfgDir, dataDir, "", nil)
 	for _, p := range []string{
 		filepath.Join(home, "Documents", "WindowsPowerShell", "Microsoft.PowerShell_profile.ps1"),
 		filepath.Join(home, "Documents", "PowerShell", "Modules", "Evil", "Evil.psm1"),
@@ -345,5 +345,86 @@ func TestPowerShellProfilesAreProtected(t *testing.T) {
 	}
 	if err := r.Check(filepath.Join(home, "Documents", "report.md"), true); err != nil {
 		t.Errorf("an ordinary Documents file must stay writable: %v", err)
+	}
+}
+
+// The file tools refuse Tenant's own SQLite files, reads included: closing a
+// database a tool opened drops the lock SQLite holds on it in this process
+// (TEN-701). The log book's folder is covered wherever it is: <data>/logs by
+// default, config logs.dir, or a --log-dir given only on the command line.
+// An ordinary file in the data dir stays readable.
+func TestFileToolsRefuseTenantDatabases(t *testing.T) {
+	fakeHome(t)
+	cfgDir, dataDir := t.TempDir(), t.TempDir()
+	configLogs, flagLogs := t.TempDir(), t.TempDir()
+	lc := &launchConfig{}
+	lc.Logs.Dir = configLogs
+	byConfig := &commonFlags{cfgDir: cfgDir, dataDir: dataDir, lc: lc}
+	byFlag := &commonFlags{cfgDir: cfgDir, dataDir: dataDir, lc: lc, logDir: flagLogs}
+	byDefault := &commonFlags{cfgDir: cfgDir, dataDir: dataDir}
+	ordinary := filepath.Join(dataDir, "cron-history.json")
+	cases := []struct {
+		c      *commonFlags
+		secret []string
+	}{
+		{byDefault, []string{filepath.Join(dataDir, "facts.db"), filepath.Join(dataDir, "skills.db-wal"), filepath.Join(dataDir, "skills.db-journal"), filepath.Join(dataDir, "logs", "logbook.db-shm")}},
+		{byConfig, []string{filepath.Join(dataDir, "facts.db"), filepath.Join(configLogs, "logbook.db")}},
+		{byFlag, []string{filepath.Join(dataDir, "skills.db-wal"), filepath.Join(flagLogs, "logbook.db"), filepath.Join(flagLogs, "logbook.db-wal")}},
+	}
+	for _, tc := range cases {
+		for _, p := range append([]string{ordinary}, tc.secret...) {
+			if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r := resolveOSRoots(&pluginFlags{}, cfgDir, dataDir, tc.c.logsRoot(), tc.c.lc)
+		for _, p := range tc.secret {
+			if err := r.Check(p, false); err == nil || !strings.Contains(err.Error(), "holds secrets") {
+				t.Errorf("logs root %s: a read of %s must be refused as secret, got %v", tc.c.logsRoot(), p, err)
+			}
+		}
+		if err := r.Check(ordinary, false); err != nil {
+			t.Errorf("%s must stay readable: %v", ordinary, err)
+		}
+	}
+}
+
+// The SQL plugin keeps its database open in this process, wherever the
+// operator put it, so the file tools refuse it and its journal like Tenant's
+// own databases (TEN-701), whether --sql-db or the saved db setting named it.
+// Another file in the same folder stays readable.
+func TestFileToolsRefuseTheSQLDatabase(t *testing.T) {
+	fakeHome(t)
+	cfgDir, dataDir, dbDir := t.TempDir(), t.TempDir(), t.TempDir()
+	db := filepath.Join(dbDir, "shop.db")
+	ordinary := filepath.Join(dbDir, "notes.txt")
+	for _, p := range []string{db, db + "-journal", ordinary} {
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	byFlag := testPluginFlags(func(pf *pluginFlags) { sqlFlagsOf(pf).db = db })
+	bySetting := &launchConfig{Skills: map[string]*skillConfig{"sql": {Enabled: true, Settings: map[string]string{"db": db}}}}
+	for name, r := range map[string]osys.Roots{
+		"flag":    resolveOSRoots(byFlag, cfgDir, dataDir, "", nil),
+		"setting": resolveOSRoots(&pluginFlags{}, cfgDir, dataDir, "", bySetting),
+	} {
+		for _, p := range []string{db, db + "-journal"} {
+			if err := r.Check(p, false); err == nil || !strings.Contains(err.Error(), "holds secrets") {
+				t.Errorf("by %s: a read of %s must be refused as secret, got %v", name, p, err)
+			}
+		}
+		if err := r.Check(ordinary, false); err != nil {
+			t.Errorf("by %s: %s must stay readable: %v", name, ordinary, err)
+		}
+	}
+	// A stale setting that names a folder must not close the whole folder.
+	byFolder := &launchConfig{Skills: map[string]*skillConfig{"sql": {Enabled: true, Settings: map[string]string{"db": dbDir}}}}
+	r := resolveOSRoots(&pluginFlags{}, cfgDir, dataDir, "", byFolder)
+	if err := r.Check(ordinary, false); err != nil {
+		t.Errorf("with the setting on a folder: %s must stay readable: %v", ordinary, err)
 	}
 }

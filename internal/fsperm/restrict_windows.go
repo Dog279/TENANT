@@ -15,6 +15,10 @@ func Supported() bool { return false }
 // model Windows DACLs. TEN-325 tracks applying an equivalent DACL policy.
 func restrict(_ string, _ os.FileMode) error { return nil }
 
+// createAbsent makes path, an empty private file. Windows locks belong to a
+// handle, so closing the one used to make the file drops nobody's lock.
+func createAbsent(path string) error { return createByOpening(path) }
+
 // passOn makes a directory MkdirAll has just made pass its permissions on to
 // the files and folders made in it, when it passes on none: a folder whose
 // access list has no inheritable entry, which is what a folder made where
