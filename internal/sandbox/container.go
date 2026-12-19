@@ -139,6 +139,11 @@ func SweepContainers(ctx context.Context) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, sweepTimeout)
 	defer cancel()
 	n, err := b.SweepLeftovers(ctx)
+	if err != nil && ctx.Err() == nil {
+		if _, perr := b.facts(ctx); perr != nil {
+			return 0, nil
+		}
+	}
 	return n, stalled(ctx, "the start-up sweep", err)
 }
 

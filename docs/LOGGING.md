@@ -128,10 +128,13 @@ Nothing in serve or the TUI writes around the log book (TEN-363):
   still reach the dashboard feed) and the failure is shown: in the TUI's feed,
   on serve's stderr.
 
-A one-shot command (and `tenant mcp-memory`) files its warnings and errors in
-the log book too, under the same sources, while still printing them on stderr
-at the TENANT_LOG level. Its hub runs no background loops and opens a day
-file only when the first warning comes. The nightly eval harness's notes go to
+A one-shot command files its warnings and errors in the log book too, under
+the same sources, while still printing them on stderr at the TENANT_LOG level.
+Its hub runs no background loops and opens a day file only when the first
+warning comes. `tenant mcp-memory` is set up the same way, but it is a bridge
+that runs for as long as its client does, so it files from the same floor as
+serve (Info, or `logs.level`): a connector's events, such as `mcp/1002` when a
+server changes its tools under the bridge, land in its `mcp.<server>` folder. The nightly eval harness's notes go to
 `eval` under serve and the TUI, and to stderr from `tenant eval`, whose table
 and summary stay the command's output.
 

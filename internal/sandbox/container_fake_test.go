@@ -44,6 +44,10 @@ func fakeDockerMain() int {
 	if len(args) == 0 {
 		return 2
 	}
+	if os.Getenv("TENANT_FAKE_DOCKER_DOWN") == "1" {
+		fmt.Fprintln(os.Stderr, "Cannot connect to the Docker daemon. Is the docker daemon running?")
+		return 1
+	}
 	switch args[0] {
 	case "version":
 		engine := firstNonEmptyStr(os.Getenv("TENANT_FAKE_DOCKER_ENGINE"), "29.8.0")
@@ -1030,6 +1034,16 @@ func TestSweepContainers_StalledCLIIsBounded(t *testing.T) {
 		if len(c.argv) > 2 && c.argv[2] == "rm" {
 			t.Fatalf("the sweep removed a container after the listing stalled: %q", c.argv)
 		}
+	}
+}
+
+func TestSweepContainers_NoEngineRunningIsNotAnError(t *testing.T) {
+	b, _ := fakeDocker(t)
+	SetContainerDefaults(ContainerOptions{CLI: b.cli, Endpoint: b.explicitEP, Instance: b.instance})
+	t.Cleanup(func() { SetContainerDefaults(ContainerOptions{}) })
+	t.Setenv("TENANT_FAKE_DOCKER_DOWN", "1")
+	if n, err := SweepContainers(context.Background()); n != 0 || err != nil {
+		t.Fatalf("SweepContainers with no engine running = (%d, %v), want (0, nil)", n, err)
 	}
 }
 

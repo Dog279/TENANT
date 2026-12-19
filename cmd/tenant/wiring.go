@@ -423,7 +423,10 @@ func openOneShotLog(c *commonFlags) {
 		cc.lc, _ = loadLaunchConfig(c.cfgDir)
 	}
 	opts := cc.logsOptions()
-	opts.MinLevel = max(opts.MinLevel, slog.LevelWarn)
+	bridge := runningCommand == "mcp-memory"
+	if !bridge {
+		opts.MinLevel = max(opts.MinLevel, slog.LevelWarn)
+	}
 	h, err := logs.Open(cc.logsRoot(), opts)
 	if err != nil {
 		return
@@ -432,15 +435,26 @@ func openOneShotLog(c *commonFlags) {
 	handler := h.Handler(slog.NewTextHandler(logs.ScrubWriter(os.Stderr), &slog.HandlerOptions{Level: logLevel()}))
 	slog.SetDefault(slog.New(handler))
 	logs.SetFallback(handler)
-	event.Install(logs.AuditEmitter(h, func() (*store.Store, error) {
+	var em event.Emitter = logs.AuditEmitter(h, func() (*store.Store, error) {
 		key, err := chainKey(cc.cfgDir)
 		if err != nil {
 			return nil, err
 		}
 		return store.Open(filepath.Join(h.Root(), "logbook.db"), store.Options{BootID: runtrace.BootID(), ChainKey: key})
-	}))
+	})
+	if bridge {
+		em = hubEmitter{Emitter: em, hub: h}
+	}
+	event.Install(em)
 	commandLog = h
 }
+
+type hubEmitter struct {
+	event.Emitter
+	hub *logs.Hub
+}
+
+func (e hubEmitter) Emit(ctx context.Context, ev *event.Event) { e.hub.Emit(ctx, ev) }
 
 func closeCommandLog() {
 	if commandLog != nil {
