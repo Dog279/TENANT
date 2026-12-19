@@ -48,7 +48,6 @@ func TestHostRun_WorkDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// macOS /var is a symlink to /private/var; compare suffix.
 	if !strings.HasSuffix(strings.TrimSpace(res.Output), strings.TrimPrefix(dir, "/private")) &&
 		!strings.Contains(res.Output, dir) {
 		t.Fatalf("pwd = %q, want work dir %q", strings.TrimSpace(res.Output), dir)
@@ -94,7 +93,7 @@ func TestEnvPolicy_InheritDefault(t *testing.T) {
 
 func TestEnvPolicy_Allowlist(t *testing.T) {
 	skipWindows(t)
-	t.Setenv("TENANT_SBX_SECRET", "s3cr3t") // a var whose NAME has no KEY/TOKEN marker
+	t.Setenv("TENANT_SBX_SECRET", "s3cr3t")
 	t.Setenv("TENANT_SBX_KEEP", "keepme")
 	pol := Policy{Env: EnvPolicy{Isolate: true, Pass: []string{"TENANT_SBX_KEEP"}, Set: map[string]string{"ADDED": "yes"}}}
 	res, err := Host().Run(context.Background(),
@@ -120,7 +119,6 @@ func TestMaterialize_InheritVsScope(t *testing.T) {
 	if len(got) != 1 || got[0] != "KEEP=1" {
 		t.Fatalf("scoped policy = %v, want [KEEP=1]", got)
 	}
-	// Add joins either mode and never scopes the environment.
 	add := []string{"TENANT_TRACE_ID=abc"}
 	if got := (EnvPolicy{Add: add}).materialize(parent); len(got) != 4 || got[3] != add[0] {
 		t.Fatalf("inherit + Add = %v", got)
@@ -153,8 +151,6 @@ func TestFor_Resolution(t *testing.T) {
 	if _, err := For("bogus"); err == nil {
 		t.Fatalf("bogus backend should error")
 	}
-	// "restricted" is registered only by a build-tagged OS file; in the core-only
-	// build it must error cleanly rather than panic.
 	if restrictedFactory == nil {
 		if _, err := For("restricted"); err == nil {
 			t.Fatalf("restricted with no registered factory should error")

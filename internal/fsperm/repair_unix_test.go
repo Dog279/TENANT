@@ -8,10 +8,6 @@ import (
 	"testing"
 )
 
-// TEN-333 swap race: an attacker who can write a legacy group/world-writable
-// directory replaces an audited entry with a symlink before the repair
-// reaches it. The repair must skip the symlink, never chmod its target.
-
 func TestRepairTreeSkipsEntriesSwappedForSymlinksMidWalk(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "data")
 	mustMkdir(t, filepath.Join(root, "sub"), 0o777)
@@ -42,7 +38,6 @@ func TestRepairTreeSkipsEntriesSwappedForSymlinksMidWalk(t *testing.T) {
 	t.Cleanup(func() { beforeRepairOpen = nil })
 
 	fixed, err := RepairTree(root)
-	// The symlink targets are the property under test, so check them first.
 	assertMode(t, targetFile, 0o666)
 	assertMode(t, targetDir, 0o777)
 	if err != nil {
@@ -77,8 +72,6 @@ func TestRepairSkipsPathSwappedForSymlinkAfterAudit(t *testing.T) {
 	if err != nil || changed {
 		t.Fatalf("Repair = %v, %v; want the swapped-in symlink skipped", changed, err)
 	}
-	// The old path-based repair would have applied the file policy to the
-	// directory, leaving it 0600 and unusable.
 	assertMode(t, victim, 0o755)
 }
 
@@ -95,8 +88,6 @@ func TestRepairTreeAppliesThePolicyOfWhatItOpened(t *testing.T) {
 	if fixed != 3 {
 		t.Errorf("fixed = %d, want 3", fixed)
 	}
-	// Owner bits survive: directories keep search permission, files are not
-	// made executable.
 	assertMode(t, root, 0o700)
 	assertMode(t, filepath.Join(root, "nested"), 0o700)
 	assertMode(t, filepath.Join(root, "nested", "log.jsonl"), 0o600)

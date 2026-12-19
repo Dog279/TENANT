@@ -9,8 +9,6 @@ import (
 	"tenant/internal/logs/event/eventtest"
 )
 
-// Every mint of an access token, whatever the auth mode, is logged: a
-// refresh, or its failure (TEN-393).
 func TestCachedSourceLogsItsRefreshes(t *testing.T) {
 	rec := eventtest.Capture(t)
 	ctx := context.Background()

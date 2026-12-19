@@ -11,9 +11,6 @@ import (
 var attrNameID = []byte("id")
 var attrNameClass = []byte("class")
 
-// ParseAttributes parses attributes into a slice of ast.Attribute.
-// ParseAttributes returns a parsed attributes and true if could parse
-// attributes, otherwise nil and false.
 func ParseAttributes(reader text.Reader) ([]gast.Attribute, bool) {
 	savedLine, savedPosition := reader.Position()
 	reader.SkipSpaces()
@@ -65,9 +62,6 @@ func parseAttribute(reader text.Reader) (gast.Attribute, bool) {
 		reader.Advance(1)
 		line, _ := reader.PeekLine()
 		i := 0
-		// HTML5 allows any kind of characters as id, but XHTML restricts characters for id.
-		// CommonMark is basically defined for XHTML(even though it is legacy).
-		// So we restrict id characters.
 		for ; i < len(line) && !util.IsSpace(line[i]) &&
 			(!util.IsPunct(line[i]) || line[i] == '_' ||
 				line[i] == '-' || line[i] == ':' || line[i] == '.'); i++ {

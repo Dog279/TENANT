@@ -10,14 +10,6 @@ import (
 	"tenant/internal/tui"
 )
 
-// Control surface for the /route configure wizard (TUI side:
-// internal/tui/routewizard.go). The mutating methods follow SetMode's
-// persist-and-apply shape: load config.json fresh from disk (other writers
-// exist) → mutate → resolveRouteConfig → live-bind when a router is present →
-// save (which re-validates) → swap r.cfg under r.mu.
-
-// routeLadderWord maps a resolved config onto the operator-facing rollout
-// ladder vocabulary SetMode accepts: off | shadow | assisted | on | everywhere.
 func routeLadderWord(cfg resolvedRouteConfig) string {
 	switch {
 	case !cfg.Enabled:
@@ -33,9 +25,6 @@ func routeLadderWord(cfg resolvedRouteConfig) string {
 	}
 }
 
-// ConfigureInfo implements tui.RouteControl: the provider inventory (wired
-// kinds only, echo excluded — the offline stub is not a routing candidate)
-// plus the current defaults-applied policy.
 func (r *routeRuntime) ConfigureInfo() (tui.RouteConfigureInfo, error) {
 	if r == nil || r.cfgDir == "" {
 		return tui.RouteConfigureInfo{}, fmt.Errorf("config persistence unavailable")
@@ -77,16 +66,13 @@ func (r *routeRuntime) ConfigureInfo() (tui.RouteConfigureInfo, error) {
 			continue
 		}
 		if mi.Model == "" {
-			mi.Model = pk.DefaultModel // what an empty cloud model resolves to
+			mi.Model = pk.DefaultModel
 		}
 		info.Cloud = append(info.Cloud, mi)
 	}
 	return info, nil
 }
 
-// SetBig implements tui.RouteControl: persist the big-leg provider
-// (route.big_role names a PROVIDER; the model lives on that provider) and
-// bind planner-big live so the next routed turn uses it.
 func (r *routeRuntime) SetBig(providerName, modelID string) (string, error) {
 	if r == nil || r.cfgDir == "" {
 		return "", fmt.Errorf("config persistence unavailable")
@@ -124,9 +110,6 @@ func (r *routeRuntime) SetBig(providerName, modelID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// Save BEFORE touching the live router (Force's ordering): a failed bind
-	// rolls the file back, so disk, r.cfg, and the router can't be left
-	// disagreeing in either failure order.
 	if err := lc.Save(r.cfgDir); err != nil {
 		return "", err
 	}
@@ -141,9 +124,6 @@ func (r *routeRuntime) SetBig(providerName, modelID string) (string, error) {
 		}
 		installFallbackChain(r.router, r.cfgDir, lc, lc.PlanLoopCeiling, r.log)
 	}
-	// configuredSmall/Big stay construction-immutable (targets() reads them
-	// lock-free): with a live router the binding above is what targets()
-	// resolves, and headless runtimes are rebuilt per invocation.
 	r.mu.Lock()
 	prev := r.cfg
 	r.cfg = cfg
@@ -160,9 +140,6 @@ func (r *routeRuntime) SetBig(providerName, modelID string) (string, error) {
 	return status, nil
 }
 
-// SetPolicy implements tui.RouteControl: persist one policy knob. The pointer
-// booleans are written explicitly — an operator decision must stay
-// distinguishable from the omitted deny-by-default.
 func (r *routeRuntime) SetPolicy(field, value string) (string, error) {
 	if r == nil || r.cfgDir == "" {
 		return "", fmt.Errorf("config persistence unavailable")
@@ -203,9 +180,6 @@ func (r *routeRuntime) SetPolicy(field, value string) (string, error) {
 			status = "sticky sessions off: the tier is re-decided every turn"
 		}
 	case "min_complexity_for_big":
-		// Explicit 1-5 here: resolveRouteConfig tolerates 0 as "unset, use the
-		// default", which would make a SetPolicy(…, "0") success status lie
-		// about the live threshold.
 		n, perr := strconv.Atoi(value)
 		if perr != nil || n < 1 || n > 5 {
 			return "", fmt.Errorf("min_complexity_for_big wants 1-5, got %q", value)

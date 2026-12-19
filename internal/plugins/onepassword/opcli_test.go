@@ -13,13 +13,11 @@ import (
 	"time"
 )
 
-// recorder stands in for the op process: it records the call and answers
-// from a table keyed by the first two arguments.
 type recorder struct {
 	calls   [][]string
 	envs    [][]string
 	stdins  []string
-	answers map[string]string // "item get" -> stdout
+	answers map[string]string
 	stderr  string
 	fail    bool
 }
@@ -231,7 +229,6 @@ func TestNewCLIFindsTheBinaryOrSaysSo(t *testing.T) {
 	if _, err := NewCLI(filepath.Join(t.TempDir(), "no-such-op"), "ops_x"); !errors.Is(err, ErrCLINotFound) {
 		t.Errorf("missing binary: %v", err)
 	}
-	// A real executable at a full path is found, whatever it is called.
 	self, err := os.Executable()
 	if err != nil {
 		t.Skip(err)
@@ -262,7 +259,6 @@ func TestATimeoutIsNamed(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "timed out") {
 		t.Errorf("timeout: %v", err)
 	}
-	// A binary that cannot start is the CLI missing, not a plain failure.
 	c = &CLI{path: "op", token: "ops_x", timeout: time.Second, run: func(context.Context, string, []string, string, ...string) ([]byte, []byte, error) {
 		return nil, nil, &exec.Error{Name: "op", Err: exec.ErrNotFound}
 	}}

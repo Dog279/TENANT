@@ -5,12 +5,6 @@ import (
 	"go/token"
 )
 
-// releaseKeyWrites lists the statements outside internal/version that assign
-// version.ReleaseKeys. The project keys a build carries are set by its link
-// flags alone (-X); selfupdate reads them to decide whether a release must be
-// signed (TEN-636), and code that set them to "" would have a build that
-// carries a key take a release on its checksums alone. Tests set them, and
-// parseTree reads no tests.
 func releaseKeyWrites(files []srcFile) []string {
 	var out []string
 	for _, f := range files {
@@ -21,7 +15,7 @@ func releaseKeyWrites(files []srcFile) []string {
 				lhs = s.Lhs
 			case *ast.IncDecStmt:
 				lhs = []ast.Expr{s.X}
-			case *ast.UnaryExpr: // &version.ReleaseKeys hands it to a writer
+			case *ast.UnaryExpr:
 				if s.Op == token.AND {
 					lhs = []ast.Expr{s.X}
 				}

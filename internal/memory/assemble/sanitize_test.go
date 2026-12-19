@@ -6,10 +6,6 @@ import (
 	"tenant/internal/model"
 )
 
-// validateToolPairing is the structural-validity predicate the backends enforce:
-// every tool result must follow an earlier assistant tool_use with the same id,
-// and every assistant tool_use must have a matching tool result. Returns "" when
-// valid, else a description of the first violation.
 func validateToolPairing(msgs []model.Message) string {
 	issued := map[string]bool{}
 	resulted := map[string]bool{}
@@ -44,15 +40,10 @@ func toolRes(id string) model.Message {
 	return model.Message{Role: "tool", ToolCallID: id, Content: "result"}
 }
 
-// TestSanitizePairs_DropsOrphanedResult is the 400 regression: a truncated
-// working set whose oldest tool_use was dropped leaves an orphaned tool result —
-// the exact shape that makes the backend reject the request.
 func TestSanitizePairs_DropsOrphanedResult(t *testing.T) {
-	// Simulates truncateWorking having dropped the assistant that issued t1,
-	// leaving its result orphaned at the head, followed by a clean t2 pair.
 	in := []model.Message{
 		{Role: "system", Content: "sys"},
-		toolRes("t1"), // orphan — its tool_use was trimmed
+		toolRes("t1"),
 		asst("calling", "t2"),
 		toolRes("t2"),
 		{Role: "user", Content: "next"},
@@ -66,7 +57,6 @@ func TestSanitizePairs_DropsOrphanedResult(t *testing.T) {
 			t.Fatal("orphaned t1 result was not dropped")
 		}
 	}
-	// The valid t2 pair + surrounding messages must survive.
 	if len(out) != 4 {
 		t.Errorf("expected 4 messages after dropping the orphan, got %d", len(out))
 	}
@@ -74,7 +64,7 @@ func TestSanitizePairs_DropsOrphanedResult(t *testing.T) {
 
 func TestSanitizePairs_StripsChildlessToolUse(t *testing.T) {
 	in := []model.Message{
-		asst("I'll look it up", "t9"), // tool_use whose result was trimmed
+		asst("I'll look it up", "t9"),
 		{Role: "user", Content: "hi"},
 	}
 	out := sanitizePairs(in)
@@ -91,7 +81,7 @@ func TestSanitizePairs_StripsChildlessToolUse(t *testing.T) {
 
 func TestSanitizePairs_DropsEmptyAssistantTurn(t *testing.T) {
 	in := []model.Message{
-		asst("", "t1"), // no content, childless call → whole turn is empty
+		asst("", "t1"),
 		{Role: "user", Content: "hi"},
 	}
 	out := sanitizePairs(in)

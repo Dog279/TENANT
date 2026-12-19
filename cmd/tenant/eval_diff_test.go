@@ -1,9 +1,5 @@
 package main
 
-// eval_diff_test.go covers the TEN-198 movers diff: improved/declined
-// tables with decliner autopsy, skipped/ungraded never pairing, and
-// newest-artifact selection.
-
 import (
 	"encoding/json"
 	"os"
@@ -35,7 +31,6 @@ func writeDiffFixtures(t *testing.T) (baselinePath, artifactDir string) {
 	}
 	rep.Aggregates = eval.Aggregates{Overall: 50, PassCount: 1, FailCount: 2}
 
-	// An older artifact that must NOT be picked, then the newest.
 	old := filepath.Join(artifactDir, "eval-20260601-000000.json")
 	if err := os.WriteFile(old, []byte(`{"subset":"full","results":[],"aggregates":{}}`), 0o644); err != nil {
 		t.Fatal(err)
@@ -70,11 +65,11 @@ func TestRenderBaselineDiff(t *testing.T) {
 	}
 
 	for _, want := range []string{
-		"eval-20260612-120000.json",    // newest artifact picked, not the older one
-		"+50.0", "up", "[fitness/web]", // improved mover
-		"-50.0", "down", // declined mover
-		"agent run error: endpoint down", // decliner autopsy inline
-		"paired: 3",                      // up, down, flat — limbo/ghost excluded
+		"eval-20260612-120000.json",
+		"+50.0", "up", "[fitness/web]",
+		"-50.0", "down",
+		"agent run error: endpoint down",
+		"paired: 3",
 		"stuck at 0 in both",
 		"ungraded now: 1",
 		"skipped now: 1",
@@ -98,8 +93,6 @@ func TestRenderBaselineDiff_Errors(t *testing.T) {
 	}
 }
 
-// With no --baseline-check, the diff reads the baseline from beside its
-// artifacts, whatever the working directory: a service starts with none.
 func TestRenderBaselineDiff_FindsTheBaselineBesideItsArtifacts(t *testing.T) {
 	baselinePath, artifactDir := writeDiffFixtures(t)
 	data, err := os.ReadFile(baselinePath)
@@ -109,7 +102,7 @@ func TestRenderBaselineDiff_FindsTheBaselineBesideItsArtifacts(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(artifactDir, "baseline.full.json"), data, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	t.Chdir(t.TempDir()) // no baselines/ here
+	t.Chdir(t.TempDir())
 	out, err := renderBaselineDiff("", artifactDir)
 	if err != nil || !strings.Contains(out, "paired: 3") {
 		t.Fatalf("renderBaselineDiff = %v\n%s", err, out)

@@ -17,8 +17,6 @@ import (
 	"tenant/internal/logs/store"
 )
 
-// hubAt opens a hub on root with the shared store attached, as a Tenant
-// process does; n names the process.
 func hubAt(t *testing.T, root string, n int) *Hub {
 	t.Helper()
 	h, err := Open(root, Options{})
@@ -34,7 +32,6 @@ func hubAt(t *testing.T, root string, n int) *Hub {
 	return h
 }
 
-// readerAt is a handle on root's store for the test to read.
 func readerAt(t *testing.T, root string) *store.Store {
 	t.Helper()
 	st, err := store.Open(filepath.Join(root, "logbook.db"), store.Options{})
@@ -45,7 +42,6 @@ func readerAt(t *testing.T, root string) *store.Store {
 	return st
 }
 
-// waitLogs waits until st holds an event of each log, and returns them all.
 func waitLogs(t *testing.T, st *store.Store, logs ...string) []event.Event {
 	t.Helper()
 	var evs []event.Event
@@ -93,11 +89,6 @@ func intake(t *testing.T, hubs ...*Hub) {
 	}
 }
 
-// Two processes share a log book, each writing its own logs. Neither files
-// the other's mirror folder as an external log, not even when it looks at a
-// folder between a log's first mirror line and its commit. A folder no
-// Tenant log owns is filed once, as ext.<folder>, tagged external: never
-// catalogued, never mirrored.
 func TestIntakeNeverFilesAnotherProcesssMirror(t *testing.T) {
 	root := t.TempDir()
 	a, b := hubAt(t, root, 1), hubAt(t, root, 2)
@@ -107,14 +98,14 @@ func TestIntakeNeverFilesAnotherProcesssMirror(t *testing.T) {
 	waitLogs(t, st, "alpha", "beta")
 
 	day := time.Now().Format(time.DateOnly)
-	writeFile(t, filepath.Join(root, "gamma", day+".log"), // a script's folder
+	writeFile(t, filepath.Join(root, "gamma", day+".log"),
 		Entry{At: time.Now(), Source: "gamma", Level: slog.LevelWarn, Msg: "disk at 91%",
 			Fields: []Field{{"event", "security/4103"}, {"host", "box"}}}.Line()+"\nplain text\n")
-	writeFile(t, filepath.Join(root, "delta", day+".log"), // b's first line of a new log, not committed yet
+	writeFile(t, filepath.Join(root, "delta", day+".log"),
 		Entry{At: time.Now(), Source: "delta", Level: slog.LevelInfo, Msg: "from b, first"}.Line()+"\n")
 
 	intake(t, a, b)
-	b.Logf("delta", slog.LevelInfo, "from b, first") // its commit lands
+	b.Logf("delta", slog.LevelInfo, "from b, first")
 	waitLogs(t, st, "delta")
 	intake(t, a, b)
 	a.Logf("alpha", slog.LevelInfo, "from a, again")
@@ -147,9 +138,6 @@ func TestIntakeNeverFilesAnotherProcesssMirror(t *testing.T) {
 	}
 }
 
-// v1's text files are imported once, scrubbed, as events of their logs
-// tagged imported; a foreign folder's are left to the foreign intake. A run
-// that lost its progress after a commit files nothing twice.
 func TestHistoryImportedOnceAndScrubbed(t *testing.T) {
 	root := t.TempDir()
 	const token = "dash-token-0123456789abcdef"
@@ -189,14 +177,14 @@ func TestHistoryImportedOnceAndScrubbed(t *testing.T) {
 		t.Errorf("logbook event = %+v, want 3 lines from 3 files (today's system file is read too)", e)
 	}
 
-	intake(t, h) // done: nothing again
+	intake(t, h)
 	w := h.store()
 	var hs history
 	raw, _ := w.Meta(context.Background(), historyKey)
 	if err := json.Unmarshal([]byte(raw), &hs); err != nil || !hs.Done {
 		t.Fatalf("progress = %q, %v", raw, err)
 	}
-	hs.Done, hs.Files = false, map[string]int64{"system/" + day + ".log": 0} // as if its offset was never saved
+	hs.Done, hs.Files = false, map[string]int64{"system/" + day + ".log": 0}
 	if err := saveMeta(context.Background(), w, historyKey, hs); err != nil {
 		t.Fatal(err)
 	}
@@ -206,10 +194,6 @@ func TestHistoryImportedOnceAndScrubbed(t *testing.T) {
 	}
 }
 
-// The spool: a writer's finished file is claimed, filed as external and
-// deleted; a .tmp is never read; a claim that fails is retried; a file a
-// stopped run had half filed is finished without filing anything twice;
-// Tenant's own logs and providers are refused, and the refusal reported.
 func TestSpoolIsClaimedFiledAndDeleted(t *testing.T) {
 	root := t.TempDir()
 	h := hubAt(t, root, 1)
@@ -234,13 +218,13 @@ func TestSpoolIsClaimedFiledAndDeleted(t *testing.T) {
 	}
 	j1, _ := json.Marshal(held)
 	j2, _ := json.Marshal(event.Event{Time: at, Log: "deploy", Msg: "not filed yet"})
-	writeFile(t, filepath.Join(dir, "y.ingesting"), string(j1)+"\n"+string(j2)) // no final newline
+	writeFile(t, filepath.Join(dir, "y.ingesting"), string(j1)+"\n"+string(j2))
 	if err := h.drainSpool(ctx, h.store()); err != nil {
 		t.Fatal(err)
 	}
 
 	evs := waitLogs(t, st, "logbook")
-	deploy := inLog(evs, "ext.deploy") // outside writers file under ext.
+	deploy := inLog(evs, "ext.deploy")
 	if len(deploy) != 3 {
 		t.Fatalf("deploy = %+v, want three events", deploy)
 	}
@@ -280,8 +264,6 @@ func TestSpoolIsClaimedFiledAndDeleted(t *testing.T) {
 	}
 }
 
-// blockRename makes renaming the spool's .ndjson files fail, as another
-// process holding one open does on Windows.
 func blockRename(t *testing.T, dir string) func() {
 	t.Helper()
 	if runtime.GOOS == "windows" {
@@ -310,10 +292,6 @@ func blockRename(t *testing.T, dir string) func() {
 	return func() { _ = os.Chmod(dir, 0o700) }
 }
 
-// After an outage, the mirror lines of that time are filed with the given
-// keyword: each once, a catalogued line with its event ID, none the store
-// already holds, none from outside the window, and nothing from the
-// Security log's folder or with a sealed provider's ID.
 func TestImportMirrorFilesAnOutage(t *testing.T) {
 	root := t.TempDir()
 	h := hubAt(t, root, 1)
@@ -326,7 +304,7 @@ func TestImportMirrorFilesAnOutage(t *testing.T) {
 	now := time.Now()
 	day := now.Format(time.DateOnly)
 	lost := Entry{At: now, Source: "alpha", Level: slog.LevelWarn, Msg: "lost", Fields: []Field{{"k", "v"}}}.Line() + "\n"
-	writeFile(t, filepath.Join(root, "alpha", day+".log"), lost+lost+ // twice in one millisecond: both are lines
+	writeFile(t, filepath.Join(root, "alpha", day+".log"), lost+lost+
 		Entry{At: now, Source: "alpha", Level: slog.LevelInfo, Msg: "claims", Fields: []Field{{"event", "security/4103"}}}.Line()+"\n"+
 		Entry{At: from.Add(-time.Hour), Source: "alpha", Level: slog.LevelInfo, Msg: "before"}.Line()+"\n"+
 		"not a mirror line\n")
@@ -356,9 +334,6 @@ func TestImportMirrorFilesAnOutage(t *testing.T) {
 	}
 }
 
-// The mirror the pipeline writes is safe to tail: a message's control
-// characters are escaped, a sensitive value is «sensitive», and a critical
-// event is ERROR with severity=critical.
 func TestMirrorLinesAreSafeToTail(t *testing.T) {
 	h, root, _ := openHub(t, Options{})
 	attach(t, h)

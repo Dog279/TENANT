@@ -11,9 +11,6 @@ import (
 	"tenant/internal/fleet"
 )
 
-// fakeUpdates stands in for fleetUpdates: each machine's update ends the way
-// plan says after polls looks at its state, and the fake checks that no more
-// than limit run at once.
 type fakeUpdates struct {
 	t     *testing.T
 	limit int
@@ -22,16 +19,16 @@ type fakeUpdates struct {
 	plan     map[string]fakeRun
 	runs     map[string]*fleetUpdateState
 	polls    map[string]int
-	held     map[string]bool // stays running until released
-	order    []string        // the order machines were started in
+	held     map[string]bool
+	order    []string
 	inFlight int
 	most     int
 }
 
 type fakeRun struct {
-	refuse string // Start refuses with this
-	end    string // the stage it ends in; "vanish": its state is gone
-	polls  int    // State calls before it ends
+	refuse string
+	end    string
+	polls  int
 	hold   bool
 }
 
@@ -116,7 +113,6 @@ func rolloutMachines(ids ...string) []fleetRolloutMachine {
 	return out
 }
 
-// waitRollout waits for the rollout to end and returns how it ended.
 func waitRollout(t *testing.T, r *fleetRollout) fleetRolloutState {
 	t.Helper()
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
@@ -128,7 +124,6 @@ func waitRollout(t *testing.T, r *fleetRollout) fleetRolloutState {
 	return fleetRolloutState{}
 }
 
-// statuses is each machine as "id=status".
 func statuses(s fleetRolloutState) string {
 	var b []string
 	for _, m := range s.Machines {
@@ -183,8 +178,6 @@ func TestRolloutStopsAtFirstRollback(t *testing.T) {
 	}
 }
 
-// With a limit of 2 the failing machine's sibling is in flight: it finishes
-// and is reported, and nothing more starts.
 func TestRolloutStopsAtFirstFailureAndSiblingFinishes(t *testing.T) {
 	r, f := rolloutRig(t, 2, map[string]fakeRun{
 		"a": {end: fleetUpdFailed}, "b": {end: fleetUpdDone, polls: 5}, "c": {end: fleetUpdDone}})
@@ -215,8 +208,6 @@ func TestRolloutSkipsRefusedAndGoesOn(t *testing.T) {
 	}
 }
 
-// A machine whose update state is gone ends the rollout as a failure rather
-// than leaving it waiting forever.
 func TestRolloutEndsWhenAnUpdateStateVanishes(t *testing.T) {
 	r, _ := rolloutRig(t, 1, map[string]fakeRun{"a": {end: "vanish"}, "b": {end: fleetUpdDone}})
 	if err := r.Start(nil, rolloutMachines("a", "b"), fleetUpdateOpts{}, 1); err != nil {
@@ -261,7 +252,6 @@ func TestRolloutStopAndSecondStart(t *testing.T) {
 	if r.Stop() {
 		t.Error("Stop on an ended rollout said it stopped one")
 	}
-	// The ended one stays readable until the next starts.
 	if s2, ok := r.State(); !ok || statuses(s2) != statuses(s) {
 		t.Errorf("after the end: %v %s", ok, statuses(s2))
 	}
@@ -312,10 +302,6 @@ func TestRolloutStateIsACopy(t *testing.T) {
 	}
 }
 
-// The rollout is handed to keep after each change, and the Tenant that starts
-// next closes one it finds in the middle where it stood: nothing is started
-// from it, and it says which machines were done, which were being updated
-// and which never started.
 func TestRolloutKeptAndRestored(t *testing.T) {
 	r, f := rolloutRig(t, 1, map[string]fakeRun{"a": {end: fleetUpdDone}, "b": {end: fleetUpdDone, hold: true}, "c": {end: fleetUpdDone}})
 	var mu sync.Mutex
@@ -345,8 +331,6 @@ func TestRolloutKeptAndRestored(t *testing.T) {
 	if s, _ := r.State(); statuses(s) != statuses(mid) || mid.Over() || mid.Version != "v2.0.0" || mid.Limit != 1 {
 		t.Fatalf("kept %+v, the rollout is at %s", mid, statuses(s))
 	}
-	// A rollout that is running is this process's own, whatever is read
-	// (it took the fleet again, and a file says a later one).
 	if r.restore(fleetRolloutState{Started: time.Now().Add(time.Hour), Machines: rolloutMachines("z")}, time.Now()) {
 		t.Error("a saved rollout was taken over one that is running")
 	}
@@ -354,7 +338,6 @@ func TestRolloutKeptAndRestored(t *testing.T) {
 		t.Errorf("a saved rollout replaced one that is running: %s", statuses(s))
 	}
 
-	// The Tenant that starts next, a minute after that was saved.
 	at := time.Now().Add(-time.Minute)
 	started := len(f.started())
 	next := &fleetRollout{updates: f}
@@ -380,8 +363,6 @@ func TestRolloutKeptAndRestored(t *testing.T) {
 	if got := rolloutCutWords(s); !strings.Contains(got, "Of its 3 machines, 1 had ended, 1 never started, being updated: name-b. The dashboard's Update page shows each one. Before a new rollout, give those a few minutes to link again and say how their update went. A new rollout sends nothing") {
 		t.Errorf("the operator is told: %s", got)
 	}
-	// A second read (this process took the fleet again) changes nothing when
-	// it is the same rollout, or an earlier one...
 	older := mid
 	older.Started, older.Machines = mid.Started.Add(-time.Hour), rolloutMachines("z")
 	if next.restore(mid, time.Now()) || next.restore(older, at) {
@@ -390,7 +371,6 @@ func TestRolloutKeptAndRestored(t *testing.T) {
 	if again, _ := next.State(); statuses(again) != statuses(s) || !again.Finished.Equal(at) {
 		t.Errorf("a second restore replaced the rollout: %s", statuses(again))
 	}
-	// ...and takes a later one, which another Tenant ran in between.
 	twice := &fleetRollout{updates: f}
 	twice.restore(mid, at)
 	newer := fleetRolloutState{Started: mid.Started.Add(time.Hour), Limit: 2, Machines: []fleetRolloutMachine{{ID: "z", Name: "name-z", Status: fleetRollWaiting}}}
@@ -401,8 +381,6 @@ func TestRolloutKeptAndRestored(t *testing.T) {
 		t.Errorf("a later saved rollout did not replace an ended one: %+v", got)
 	}
 
-	// One the operator had stopped, with a machine still in flight, keeps its
-	// reason; a file with no time of its own ends now.
 	stopped := mid
 	stopped.Machines = append([]fleetRolloutMachine(nil), mid.Machines...)
 	stopped.Stopped = "stopped by the operator"
@@ -416,7 +394,6 @@ func TestRolloutKeptAndRestored(t *testing.T) {
 		t.Errorf("with none in flight: %s", got)
 	}
 
-	// One that had ended reads back as it ended, and a new one starts after it.
 	f.release("b")
 	done := waitRollout(t, r)
 	if statuses(last()) != "a=done b=done c=done" || !last().Finished.Equal(done.Finished) {
@@ -429,8 +406,6 @@ func TestRolloutKeptAndRestored(t *testing.T) {
 	if s, _ := ended.State(); statuses(s) != "a=done b=done c=done" || s.Stopped != "" || !s.Finished.Equal(done.Finished) {
 		t.Errorf("an ended rollout, restored: %+v", s)
 	}
-	// Every machine had ended and only the rollout's own end was not written
-	// yet: it ended, and was not cut short.
 	almost := done
 	almost.Finished = time.Time{}
 	last1 := &fleetRollout{updates: f}

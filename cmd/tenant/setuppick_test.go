@@ -26,7 +26,6 @@ func TestPickModelNavigation(t *testing.T) {
 		t.Fatalf("down should wrap to first: cursor=%d want 0", m.cursor)
 	}
 
-	// Enter selects the current row and quits.
 	m.cursor = 1
 	nm, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	m = nm.(pickModel)
@@ -37,7 +36,6 @@ func TestPickModelNavigation(t *testing.T) {
 		t.Error("enter should return a quit cmd")
 	}
 
-	// Esc cancels (chosen stays -1).
 	c := pickModel{opts: opts, cursor: 2, chosen: -1}
 	nm, _ = c.Update(tea.KeyMsg{Type: tea.KeyEsc})
 	if nm.(pickModel).chosen != -1 {
@@ -45,8 +43,6 @@ func TestPickModelNavigation(t *testing.T) {
 	}
 }
 
-// In `go test`, stdin/stderr are pipes (not TTYs), so selectOne must degrade to
-// returning the current value rather than blocking on a bubbletea program.
 func TestSelectOneNonTTYReturnsCurrent(t *testing.T) {
 	opts := []pickOption{{Label: "a", Value: "a"}, {Label: "b", Value: "b"}}
 	if got := selectOne("pick", opts, "b"); got != "b" {

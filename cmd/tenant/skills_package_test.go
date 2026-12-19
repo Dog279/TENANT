@@ -16,7 +16,6 @@ import (
 	"tenant/internal/tui"
 )
 
-// writeSkillPackage writes dir/<name>/SKILL.md and returns the package dir.
 func writeSkillPackage(t *testing.T, dir, name, frontmatterExtra, body string) string {
 	t.Helper()
 	pkg := filepath.Join(dir, name)
@@ -56,8 +55,6 @@ func retrieved(t *testing.T, r skillRetriever) []string {
 	return out
 }
 
-// An imported package is untrusted until the operator trusts it: stored with
-// its provenance and required tools, but not offered to the agent.
 func TestImportedSkillsStartUntrusted(t *testing.T) {
 	ctx := context.Background()
 	st := memSkills(t)
@@ -90,9 +87,6 @@ func TestImportedSkillsStartUntrusted(t *testing.T) {
 	}
 }
 
-// A package replaces only a skill it imported before; the same package again
-// changes nothing; a changed one comes back untrusted, its prior version in
-// the history.
 func TestReimportRules(t *testing.T) {
 	ctx := context.Background()
 	st := memSkills(t)
@@ -129,7 +123,6 @@ func TestReimportRules(t *testing.T) {
 	if len(hs) == 0 || hs[0].ChangeSource != "import" || hs[0].PriorRecipe != "v1\n" || hs[0].PriorTrust != skills.TrustTrusted {
 		t.Errorf("history = %+v", hs)
 	}
-	// Trusting it on an unchanged re-import.
 	if res, _ := importSkillPackage(ctx, st, nil, t.TempDir(), "main", pkg, true); !res.Unchanged || !res.Trusted {
 		t.Errorf("re-import with trust: %+v", res)
 	}
@@ -145,9 +138,6 @@ func TestReimportRules(t *testing.T) {
 	}
 }
 
-// Export writes a standard package: the instructions, the required tools as
-// allowed-tools, and Tenant's version and origin in metadata. It imports back
-// the same; trust does not travel.
 func TestExportRoundTrips(t *testing.T) {
 	ctx := context.Background()
 	st := memSkills(t)
@@ -183,7 +173,6 @@ func TestExportRoundTrips(t *testing.T) {
 	if back.Trust != skills.TrustUntrusted || back.Recipe != "Step one.\n" || back.Version != "3" {
 		t.Errorf("imported elsewhere = %+v", back)
 	}
-	// A native name the format disallows exports under its slug.
 	sc := skillControl{st: st, agentID: "main"}
 	if err := sc.AddSkill("Code Review!", "review code", "look closely"); err != nil {
 		t.Fatal(err)
@@ -196,9 +185,6 @@ func TestExportRoundTrips(t *testing.T) {
 	}
 }
 
-// What the agent saves is untrusted until the operator trusts it, and an agent
-// edit of a trusted skill makes it untrusted: content the agent may have been
-// told to write never reaches later turns unreviewed.
 func TestSkillSaveIsUntrusted(t *testing.T) {
 	ctx := context.Background()
 	st := memSkills(t)
@@ -245,8 +231,6 @@ type fakeToolList []tui.ToolInfo
 
 func (f fakeToolList) ToolList() []tui.ToolInfo { return f }
 
-// A skill is offered only where the tools it expects are enabled, by Tenant's
-// name or the name a package uses for it.
 func TestRetrieverChecksRequiredTools(t *testing.T) {
 	ctx := context.Background()
 	st := memSkills(t)
@@ -280,10 +264,6 @@ func TestRetrieverChecksRequiredTools(t *testing.T) {
 	}
 }
 
-// skill_read returns the steps of a skill that would be offered here, and for
-// any other says why without the steps: no such skill, not trusted, turned
-// off, or needing tools that are off, checked as the retriever checks them
-// (TEN-688).
 func TestSkillReadOnlyReadsOfferedSkills(t *testing.T) {
 	ctx := context.Background()
 	st := memSkills(t)
@@ -327,10 +307,6 @@ func TestSkillReadOnlyReadsOfferedSkills(t *testing.T) {
 	if out, isErr, _ := (skillTool{st: st, agentID: "main"}).readSkill(ctx, model.ToolCall{Arguments: json.RawMessage(`{"name":"shell"}`)}); isErr {
 		t.Errorf("with no tool list (as the retriever has none), the tools are not checked: %q", out)
 	}
-	// On a surface whose retriever lists skills without the tool check (the
-	// relays, cron), skill_read reads what that retriever listed; a turn whose
-	// retriever checks the tools is refused as before. Trust is checked
-	// either way.
 	relay := agent.WithSkillSource(ctx, skillRetriever{st: st, agentID: "main"})
 	if out, isErr, _ := tool.readSkill(relay, model.ToolCall{Arguments: json.RawMessage(`{"name":"shell"}`)}); isErr || !strings.Contains(out, "SECRET-STEPS shell") {
 		t.Errorf("listed by a retriever without the tool check: %q, %v", out, isErr)
@@ -344,7 +320,6 @@ func TestSkillReadOnlyReadsOfferedSkills(t *testing.T) {
 	}
 }
 
-// Seeds are recorded as seeds, trusted, not as skills the operator wrote.
 func TestSeedsAreRecordedAsSeeds(t *testing.T) {
 	ctx := context.Background()
 	st := memSkills(t)
@@ -360,8 +335,6 @@ func TestSeedsAreRecordedAsSeeds(t *testing.T) {
 	}
 }
 
-// Nothing in the approval path reads a skill: a package's allowed-tools
-// decide only where the skill is offered, and never approve or enable a tool.
 func TestSkillRequirementsApproveNothing(t *testing.T) {
 	for _, f := range []string{"approval.go", "toolmux_build.go", "permissionsctl.go", "plugindesc.go"} {
 		src, err := os.ReadFile(f)
@@ -381,7 +354,6 @@ func TestSkillRequirementsApproveNothing(t *testing.T) {
 			t.Errorf("%s imports the skill library", f)
 		}
 	}
-	// And behaviourally: a trusted import that lists os_exec leaves os_exec asking.
 	ctx := context.Background()
 	st := memSkills(t)
 	pkg := writeSkillPackage(t, t.TempDir(), "shell-helper", "allowed-tools: os_exec Bash(rm:*)\n", "run things\n")

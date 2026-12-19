@@ -24,16 +24,13 @@ type effectiveCategory struct {
 	Source string `json:"source"`
 }
 
-// effectiveExecution is where the surface's commands run: its exec profile,
-// resolved as the spawn site resolves it, and what that backend enforces here.
 type effectiveExecution struct {
-	Backend  string       `json:"backend"`  // host | restricted
-	Isolated bool         `json:"isolated"` // a confining backend that runs on this host
+	Backend  string       `json:"backend"`
+	Isolated bool         `json:"isolated"`
 	Enabled  bool         `json:"enabled"`
-	Profile  surfaceProbe `json:"profile"` // mode, network, roots, probed capabilities, exceptions
+	Profile  surfaceProbe `json:"profile"`
 }
 
-// surfaceExecution resolves and probes surface's exec profile.
 func surfaceExecution(c *commonFlags, surface string, enabled bool) effectiveExecution {
 	p := probeSurface(context.Background(), surface, c.cfgDir, c.dataDir)
 	return effectiveExecution{Backend: p.Backend, Isolated: p.Caps != nil && !p.unconfined(), Enabled: enabled, Profile: p}
@@ -46,45 +43,31 @@ type effectiveRemoteMCP struct {
 }
 
 type effectivePermissions struct {
-	Agent           string                       `json:"agent"`
-	Surface         string                       `json:"surface"`
-	Preset          string                       `json:"preset,omitempty"`
-	Categories      map[string]effectiveCategory `json:"categories"`
-	ToolRules       map[string]string            `json:"tool_rules"`
-	ConfiguredTools []string                     `json:"configured_tool_groups"`
-	ToolOverrides   map[string]bool              `json:"tool_overrides"`
-	Execution       effectiveExecution           `json:"execution"`
-	RemoteMCP       effectiveRemoteMCP           `json:"remote_mcp"`
-	// Integrations says where each integration's code runs (TEN-318): the
-	// first-party plugins in Tenant's process, MCP servers out of it.
-	Integrations     []effectiveIntegration `json:"integrations"`
-	AvailablePresets []string               `json:"available_presets"`
+	Agent            string                       `json:"agent"`
+	Surface          string                       `json:"surface"`
+	Preset           string                       `json:"preset,omitempty"`
+	Categories       map[string]effectiveCategory `json:"categories"`
+	ToolRules        map[string]string            `json:"tool_rules"`
+	ConfiguredTools  []string                     `json:"configured_tool_groups"`
+	ToolOverrides    map[string]bool              `json:"tool_overrides"`
+	Execution        effectiveExecution           `json:"execution"`
+	RemoteMCP        effectiveRemoteMCP           `json:"remote_mcp"`
+	Integrations     []effectiveIntegration       `json:"integrations"`
+	AvailablePresets []string                     `json:"available_presets"`
 }
 
-// The presets set category modes; where commands run is exec_profiles'. With
-// the built-in profile that is the restricted sandbox wherever it can run, so
-// full's exec allow is not a naked host shell there, and the audit's
-// permissions.host-exec-allow flags it where it is.
 var permissionPresets = map[string]map[string]string{
 	"safe":     uniformPreset(modeDeny),
 	"balanced": uniformPreset(modeAsk),
 	"full":     fullPreset(),
 }
 
-// fullPreset allows every category but sandbox and computer, which ask: full
-// runs commands without approval inside the sandbox, never a refused one
-// outside it (TEN-347). With sandbox allowed too, every refusal re-ran on the
-// host unasked, and the sandbox was advisory. Computer use works the screen,
-// where no sandbox and no other category applies, so allowing it is a choice
-// of its own (/permissions set computer allow).
 func fullPreset() map[string]string {
 	p := uniformPreset(modeAllow)
 	p[catSandbox], p[catComputer] = modeAsk.String(), modeAsk.String()
 	return p
 }
 
-// uniformPreset puts every category on one mode, so a new category joins each
-// preset without an edit here.
 func uniformPreset(m permMode) map[string]string {
 	p := make(map[string]string, len(catOrder))
 	for _, c := range catOrder {
@@ -116,12 +99,12 @@ func cmdPermissionsEffective(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	c.auditOnly = true // a report: it must not create or tighten anything
+	c.auditOnly = true
 	if err := c.resolve(); err != nil {
 		return err
 	}
 	applyPluginConfig(c, pf)
-	_, _, _ = loadExecProfilesFromSettings(c.cfgDir, c.dataDir, c.agent) // an unreadable file fails the compose below
+	_, _, _ = loadExecProfilesFromSettings(c.cfgDir, c.dataDir, c.agent)
 	report, err := composeEffectivePermissions(c, pf, *surface)
 	if err != nil {
 		return err
@@ -173,13 +156,6 @@ func cmdPermissionsPreset(args []string) error {
 	return nil
 }
 
-// composeEffectivePermissions reports what a surface's approval broker would
-// decide, built the way the runtime builds it (TEN-338): the surface's real
-// constructor defaults, then the launch --*-allow-* flags (local only), then the
-// saved modes, then the tool rules Confirm checks first, then the surface's
-// lock (the Discord exec mode), which outranks all of them. Pass the flags the
-// surface is launched with: an audit run without --os-allow-exec cannot know
-// that a running `tenant serve --os-allow-exec` has it.
 func composeEffectivePermissions(c *commonFlags, pf *pluginFlags, surface string) (effectivePermissions, error) {
 	normalized, err := normalizePermissionSurface(surface)
 	if err != nil {
@@ -234,9 +210,6 @@ func composeEffectivePermissions(c *commonFlags, pf *pluginFlags, surface string
 	return report, nil
 }
 
-// surfaceModes builds the surface's broker the way the runtime does (its
-// constructor, seedFromFlags on the local surface, then LoadModes) and names
-// the layer that set each category's mode.
 func surfaceModes(surface string, pf *pluginFlags, stg *settings, lc *launchConfig) map[string]effectiveCategory {
 	var (
 		b                 *approvalBroker
@@ -277,16 +250,8 @@ func surfaceModes(surface string, pf *pluginFlags, stg *settings, lc *launchConf
 	return out
 }
 
-// openCategories also take action ids allActionCategories does not list:
-// destructive is where every unknown id lands (a remote connector's tools, a
-// plugin's own ids) and web takes any web_ id. A tool rule for those ids cannot
-// be checked here, so the category mode stands for them.
 var openCategories = map[string]bool{catDestructive: true, catWeb: true}
 
-// foldAuthority applies what Confirm checks before the category mode — the
-// surface lock, then tool rules — to each action a category holds, and reports
-// the most permissive result: the authority a caller can actually reach in
-// that category. The source names the layer that produced it.
 func foldAuthority(modes map[string]effectiveCategory, rules *toolRules, locked func(action, cat string) bool, lockSource string) map[string]effectiveCategory {
 	actions := map[string][]string{}
 	for action, cat := range allActionCategories() {
@@ -294,7 +259,7 @@ func foldAuthority(modes map[string]effectiveCategory, rules *toolRules, locked 
 	}
 	type outcome struct {
 		effectiveCategory
-		priority int // breaks a tie in mode: the lock, then the category mode, then a rule
+		priority int
 	}
 	out := make(map[string]effectiveCategory, len(catOrder))
 	for _, cat := range catOrder {
@@ -312,9 +277,6 @@ func foldAuthority(modes map[string]effectiveCategory, rules *toolRules, locked 
 				consider(outcome{effectiveCategory{Mode: modeDeny.String(), Source: lockSource}, 2})
 				return
 			}
-			// As Confirm does: a rule answers an explicit-only action only if
-			// it names it exactly, or denies; and the action asks past its
-			// category's allow.
 			explicit := approval.IsExplicit(action)
 			if checkRules {
 				if mode, pattern, ok := rules.Lookup(action); ok && (!explicit || pattern == action || mode == modeDeny.String()) {
@@ -333,7 +295,7 @@ func foldAuthority(modes map[string]effectiveCategory, rules *toolRules, locked 
 			decide(action, true)
 		}
 		if openCategories[cat] {
-			decide("", false) // an id the table does not list
+			decide("", false)
 		}
 		result := best.effectiveCategory
 		if lockedSome && result.Source != lockSource {
@@ -344,7 +306,6 @@ func foldAuthority(modes map[string]effectiveCategory, rules *toolRules, locked 
 	return out
 }
 
-// modeRank orders modes by how much they let through.
 func modeRank(mode string) int {
 	switch mode {
 	case "allow":
@@ -355,17 +316,12 @@ func modeRank(mode string) int {
 	return 0
 }
 
-// authoritySurface is a surface a turn can arrive from, and whether this
-// configuration has it live.
 type authoritySurface struct {
 	Surface string `json:"surface"`
 	Active  bool   `json:"active"`
 	Reason  string `json:"reason"`
 }
 
-// authoritySurfaces lists every surface with the setting that makes it live
-// or not. goos is runtime.GOOS: the iMessage responder needs a Mac or a
-// BlueBubbles server.
 func authoritySurfaces(lc *launchConfig, goos string) []authoritySurface {
 	if lc == nil {
 		lc = &launchConfig{}
@@ -419,8 +375,6 @@ func normalizePermissionSurface(surface string) (string, error) {
 	}
 }
 
-// applyPermissionPreset saves a preset's modes. A preset chooses every
-// category, so all of them are known (TEN-343): none is marked new after it.
 func applyPermissionPreset(c *commonFlags, surface, name string, modes map[string]string) error {
 	copyModes, known := cloneStringMap(modes), slices.Clone(catOrder)
 	switch surface {

@@ -1,16 +1,5 @@
 package main
 
-// skills_package.go imports and exports skills as Agent Skills packages
-// (SKILL.md, TEN-298; the format is internal/skillpkg). An imported skill is
-// untrusted until the operator trusts it, and nothing in a package grants
-// anything: allowed-tools become the skill's required tools, which decide only
-// where it is offered (skillToolAvailable), never what is approved.
-//
-// The text files under a package's scripts/ are installed in the data dir
-// (TEN-590), each with its sha256 on the skill. The OS plugin's skill_script
-// runs one, for a trusted skill only, if it is still what was imported, as a
-// command behind an approval asked every time (skillScripts).
-
 import (
 	"context"
 	"crypto/sha256"
@@ -32,25 +21,21 @@ import (
 	"tenant/internal/skillpkg"
 )
 
-// Metadata keys Tenant writes into an exported package. Other tools ignore
-// metadata they do not know, so the package opens anywhere (ADR 0001).
 const (
-	metaVersion = "version"       // the conventional key; read back on import
-	metaOrigin  = "tenant-origin" // how the skill came to be where it was exported
+	metaVersion = "version"
+	metaOrigin  = "tenant-origin"
 )
 
-// importedSkill reports what importSkillPackage did.
 type importedSkill struct {
 	Name      string
 	Trusted   bool
-	Unchanged bool     // the same package was already imported
-	Scripts   []string // the scripts installed
-	Files     []string // bundled files not installed, a skipped script with why
-	Unknown   []string // frontmatter keys the specification does not define
+	Unchanged bool
+	Scripts   []string
+	Files     []string
+	Unknown   []string
 	Requires  []string
 }
 
-// Summary is the one-paragraph report a surface prints.
 func (r importedSkill) Summary() string {
 	var b strings.Builder
 	switch {
@@ -78,11 +63,6 @@ func (r importedSkill) Summary() string {
 	return b.String()
 }
 
-// importSkillPackage stores the package at path (its directory or SKILL.md)
-// as agentID's skill, and installs its scripts under dataDir. It is untrusted
-// unless trust is set. A package may replace a skill it imported before, never
-// one made another way; one whose instructions or scripts changed comes back
-// untrusted.
 func importSkillPackage(ctx context.Context, st *skills.Store, emb model.Embedder, dataDir, agentID, path string, trust bool) (importedSkill, error) {
 	p, err := skillpkg.Read(path)
 	if err != nil {
@@ -117,8 +97,6 @@ func importSkillPackage(ctx context.Context, st *skills.Store, emb model.Embedde
 	if live && cur.Origin != skills.OriginImport {
 		return res, fmt.Errorf("a skill named %q already exists and was not imported: forget or rename it first", p.Name)
 	}
-	// Before the store: a store that fails afterwards leaves scripts whose
-	// sums the skill does not hold, which skill_script refuses.
 	if err := installSkillScripts(dataDir, agentID, p.Name, scripts); err != nil {
 		return res, fmt.Errorf("install the scripts of %q: %w", p.Name, err)
 	}
@@ -126,7 +104,7 @@ func importSkillPackage(ctx context.Context, st *skills.Store, emb model.Embedde
 		return reimportUnchanged(ctx, st, agentID, p, cur, trust, res)
 	}
 
-	requires := append([]string{}, p.AllowedTools...) // non-nil: a re-import replaces the list
+	requires := append([]string{}, p.AllowedTools...)
 	sk := &skills.Skill{
 		AgentID: agentID, Name: p.Name, Description: p.Description, Recipe: p.Body,
 		Status: skills.StatusLive, Enabled: true,
@@ -145,8 +123,6 @@ func importSkillPackage(ctx context.Context, st *skills.Store, emb model.Embedde
 	return res, nil
 }
 
-// reimportUnchanged is an import of the package cur already holds: it changes
-// nothing but the trust, when trust asks for it.
 func reimportUnchanged(ctx context.Context, st *skills.Store, agentID string, p *skillpkg.Package, cur *skills.Skill, trust bool, res importedSkill) (importedSkill, error) {
 	res.Unchanged = true
 	if trust && cur.Trust != skills.TrustTrusted {
@@ -159,12 +135,6 @@ func reimportUnchanged(ctx context.Context, st *skills.Store, agentID string, p 
 	return res, nil
 }
 
-// skillScriptDir is where agentID's skill name keeps its scripts:
-// <data>/skills/<agent>/<skill>-<8 hex>/, as in its package (scripts/…). The
-// hex is the start of the name's sha256, so two names a file system folds
-// into one (aς and aσ on APFS or NTFS) still get folders of their own, and a
-// name Windows reserves (con, nul) is not a folder's whole name. A valid name
-// has no separator or dot to escape with.
 func skillScriptDir(dataDir, agentID, name string) (string, error) {
 	switch {
 	case dataDir == "":
@@ -178,9 +148,6 @@ func skillScriptDir(dataDir, agentID, name string) (string, error) {
 	return filepath.Join(dataDir, "skills", agentID, name+"-"+hex.EncodeToString(sum[:4])), nil
 }
 
-// installSkillScripts replaces the scripts folder of agentID's skill name with
-// scripts: written in a folder of its own beside it, which then takes its
-// place. With no scripts the folder goes.
 func installSkillScripts(dataDir, agentID, name string, scripts []skillpkg.Script) error {
 	dir, err := skillScriptDir(dataDir, agentID, name)
 	if err != nil {
@@ -196,7 +163,7 @@ func installSkillScripts(dataDir, agentID, name string, scripts []skillpkg.Scrip
 	if err != nil {
 		return err
 	}
-	defer func() { _ = os.RemoveAll(tmp) }() // nothing left once renamed
+	defer func() { _ = os.RemoveAll(tmp) }()
 	for _, sc := range scripts {
 		if !filepath.IsLocal(filepath.FromSlash(sc.Path)) {
 			return fmt.Errorf("%s is not a path inside the package", sc.Path)
@@ -215,17 +182,12 @@ func installSkillScripts(dataDir, agentID, name string, scripts []skillpkg.Scrip
 	return os.Rename(tmp, dir)
 }
 
-// skillScripts is the OS plugin's source of skill scripts (osys.SkillScripts):
-// the skills agentID imported, from the store, and their installed scripts.
 type skillScripts struct {
 	st      *skills.Store
 	dataDir string
 	agentID string
 }
 
-// SkillScript is script of skill, if the skill is live, enabled and trusted,
-// and the script is one it imported, still as it was. A relay's turn gets
-// none: its approval card is cut short before the script and its arguments.
 func (s skillScripts) SkillScript(ctx context.Context, skill, script string) (osys.SkillScript, error) {
 	if surface := execSurfaceFrom(ctx); slices.Contains([]string{surfaceDiscord, surfaceTelegram, surfaceIMessage}, surface) {
 		return osys.SkillScript{}, fmt.Errorf("a skill's script does not run from %s: the approval card there is cut short, before the script and its arguments. Run it from the terminal app or the dashboard", surface)
@@ -250,8 +212,6 @@ func (s skillScripts) SkillScript(ctx context.Context, skill, script string) (os
 		return osys.SkillScript{}, err
 	}
 	p := sk.Package
-	// The approval's first line: a control character in the folder's name
-	// cannot start another.
 	source := strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return '?'
@@ -263,8 +223,6 @@ func (s skillScripts) SkillScript(ctx context.Context, skill, script string) (os
 	return osys.SkillScript{Body: string(body), Trust: trust}, nil
 }
 
-// installedScript is the installed copy of sc, a script of sk, if it is still
-// what the import recorded.
 func installedScript(dataDir, agentID string, sk *skills.Skill, sc skills.Script) ([]byte, error) {
 	dir, err := skillScriptDir(dataDir, agentID, sk.Name)
 	if err != nil {
@@ -280,9 +238,6 @@ func installedScript(dataDir, agentID string, sk *skills.Skill, sc skills.Script
 	return body, nil
 }
 
-// scriptsAsImported reports the first installed script of sk that is no
-// longer what its import recorded, or that cannot be read: trusting the skill
-// would trust that copy, which nobody imported.
 func scriptsAsImported(dataDir, agentID string, sk *skills.Skill) error {
 	if sk == nil || sk.Package == nil {
 		return nil
@@ -295,8 +250,6 @@ func scriptsAsImported(dataDir, agentID string, sk *skills.Skill) error {
 	return nil
 }
 
-// skillMayRun says why the scripts of sk (named name) may not run, if they
-// may not.
 func skillMayRun(sk *skills.Skill, name string) error {
 	switch {
 	case sk == nil || sk.Status == skills.StatusTombstoned:
@@ -313,9 +266,6 @@ func skillMayRun(sk *skills.Skill, name string) error {
 	return nil
 }
 
-// exportSkillPackage writes agentID's skill name as parent/<name>/SKILL.md and
-// returns the directory. A name the format does not allow is exported under
-// its slug. Trust is not written: it is the importing operator's decision.
 func exportSkillPackage(ctx context.Context, st *skills.Store, agentID, name, parent string) (string, error) {
 	sk, err := st.GetByName(ctx, agentID, name)
 	if err != nil {
@@ -355,9 +305,6 @@ func exportSkillPackage(ctx context.Context, st *skills.Store, agentID, name, pa
 	return dir, err
 }
 
-// embedSkill embeds "name: description", the text retrieval compares a turn
-// against; nil when there is no embedder or it fails (the skill then ranks
-// last, and `tenant memory reembed` can fill it in).
 func embedSkill(ctx context.Context, emb model.Embedder, name, description string) []float32 {
 	if emb == nil {
 		return nil
@@ -369,9 +316,6 @@ func embedSkill(ctx context.Context, emb model.Embedder, name, description strin
 	return vecs[0]
 }
 
-// skillToolAliases maps the tool names Agent Skills packages list in
-// allowed-tools (the names of the agents they were written for) to Tenant's.
-// A name Tenant does not know stays as written and is never available.
 var skillToolAliases = map[string][]string{
 	"bash":       {"os_exec"},
 	"shell":      {"os_exec"},
@@ -386,8 +330,6 @@ var skillToolAliases = map[string][]string{
 	"websearch":  {"web_search"},
 }
 
-// skillToolAvailable reports whether a required tool (as a package lists it:
-// "Bash(git:*)", "Read", or a Tenant tool name) is enabled in tools.
 func skillToolAvailable(enabled map[string]bool, required string) bool {
 	name := strings.TrimSpace(required)
 	if i := strings.IndexByte(name, '('); i > 0 {

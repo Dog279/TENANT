@@ -14,7 +14,7 @@ func seedSetupConfig(t *testing.T) (string, setupControl) {
 	if err := lc.Save(dir); err != nil {
 		t.Fatal(err)
 	}
-	return dir, setupControl{cfgDir: dir} // mc nil → reload() returns "saved"
+	return dir, setupControl{cfgDir: dir}
 }
 
 func TestSetupControl_Snapshot(t *testing.T) {
@@ -45,7 +45,7 @@ func TestSetupControl_SettersPersist(t *testing.T) {
 	}
 	lc, _ := loadLaunchConfig(dir)
 	pc := lc.Providers["zai"]
-	if pc.Endpoint != "https://new" { // trailing slash trimmed
+	if pc.Endpoint != "https://new" {
 		t.Errorf("endpoint=%q", pc.Endpoint)
 	}
 	if pc.Model != "glm-5.1" {
@@ -94,7 +94,7 @@ func TestSetupControl_EmbeddingsAndGateway(t *testing.T) {
 }
 
 func TestSetupControl_SetProviderNeedsModelControl(t *testing.T) {
-	_, s := seedSetupConfig(t) // mc nil
+	_, s := seedSetupConfig(t)
 	if _, err := s.SetProvider("openai"); err == nil {
 		t.Error("SetProvider with no model control should error, not panic")
 	}

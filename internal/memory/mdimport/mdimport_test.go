@@ -59,7 +59,6 @@ fmt.Println("not a claim")
 		}
 	}
 
-	// Scaffolding must NOT appear anywhere.
 	for _, bad := range []string{"#", "```", "Memory Index", "Section", "fmt.Println", "not a claim", "| col |", "| --- |"} {
 		if strings.Contains(joined, bad) {
 			t.Errorf("claim text leaked scaffolding %q:\n%s", bad, joined)
@@ -98,7 +97,6 @@ func TestParse_DedupsWithinDocument(t *testing.T) {
 func TestParse_DropsShortNoise(t *testing.T) {
 	src := "- ok\n- this is a real claim\n- .\n- >"
 	claims := Parse(src)
-	// "ok" (2 runes) and the punctuation lines are below the min length.
 	if len(claims) != 1 || claims[0].Text != "this is a real claim" {
 		t.Fatalf("got %+v, want exactly the real claim", claims)
 	}

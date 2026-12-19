@@ -14,9 +14,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// In a mapping's flags "lo" is locked and "dd" is do not dump. A mapping with
-// "dd" is a buffer's, whatever else is given the address later: nothing else
-// in a Go program asks for MADV_DONTDUMP.
 func init() {
 	osLocked = func(addr uintptr) bool {
 		flags, _ := smaps(addr)
@@ -31,9 +28,6 @@ func init() {
 	}
 }
 
-// smaps returns what the kernel reports in /proc/self/smaps for the mapping
-// that holds addr: its VmFlags and its "Locked:" size in kB. No flags means
-// no mapping holds addr.
 func smaps(addr uintptr) (flags []string, lockedKB int) {
 	f, err := os.Open("/proc/self/smaps")
 	if err != nil {
@@ -78,9 +72,6 @@ func TestLockedBufferSmaps(t *testing.T) {
 	}
 }
 
-// The kernel refuses mlock to a process whose RLIMIT_MEMLOCK is zero and that
-// lacks CAP_IPC_LOCK. Both are arranged in a second process, so that neither
-// touches the other tests.
 func TestLockedBufferLockRefused(t *testing.T) {
 	if os.Getenv("TENANT_LOCKBUF_REFUSED") == "" {
 		cmd := exec.Command(os.Args[0], "-test.run=^TestLockedBufferLockRefused$", "-test.v")
@@ -92,7 +83,6 @@ func TestLockedBufferLockRefused(t *testing.T) {
 		t.Logf("the second process:\n%s", out)
 		return
 	}
-	// Capabilities belong to the thread, so stay on this one.
 	runtime.LockOSThread()
 	if err := unix.Setrlimit(unix.RLIMIT_MEMLOCK, &unix.Rlimit{}); err != nil {
 		t.Fatal(err)

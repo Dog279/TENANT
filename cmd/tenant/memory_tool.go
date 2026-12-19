@@ -9,24 +9,12 @@ import (
 	"tenant/internal/model"
 )
 
-// memoryTool is the agent-facing way to WRITE durable memory on a user
-// directive ("remember that…", "from now on…"). It satisfies the plugin
-// interface so it slots into the tool mux and shows in /tools.
-//
-// It writes only to T3 semantic facts — the durable, retrievable store
-// that also feeds the user-profile synthesis. It deliberately CANNOT touch
-// the soul/identity (T0): that stays operator-curated so the agent's
-// persona behaves predictably. The model persists facts; only the human
-// edits who the agent is.
 type memoryTool struct {
 	sem        *semantic.Store
 	emb        model.Embedder
 	embedderID string
 	agentID    string
-	// note, if set, records the fact in the always-on user profile
-	// immediately — so an explicit directive takes effect next turn, not
-	// on the background synthesis cadence. Optional.
-	note func(fact string)
+	note       func(fact string)
 }
 
 func (memoryTool) Tools() []model.ToolSpec {
@@ -59,15 +47,13 @@ func (t memoryTool) Dispatch(ctx context.Context, call model.ToolCall) (string, 
 	}
 	vecs, err := t.emb.Embed(ctx, []string{fact})
 	if err != nil || len(vecs) != 1 || len(vecs[0]) == 0 {
-		// T3 requires an embedding to be retrievable; surface honestly
-		// rather than silently dropping the user's directive.
 		return "could not save to memory: the embedder is unavailable, so this fact can't be made retrievable. Try again once embeddings are back.", true, nil
 	}
 	id, err := t.sem.Insert(ctx, &semantic.Fact{
 		AgentID:    t.agentID,
 		Visibility: semantic.VisibilityPrivate,
 		Fact:       fact,
-		Confidence: 0.95, // explicit user directive ⇒ high confidence
+		Confidence: 0.95,
 		EmbedderID: t.embedderID,
 		Embedding:  vecs[0],
 		OriginJob:  "remember",
@@ -76,8 +62,6 @@ func (t memoryTool) Dispatch(ctx context.Context, call model.ToolCall) (string, 
 		return "memory write failed: " + err.Error(), true, nil
 	}
 	_ = id
-	// Reflect it in the always-on profile right now so it's in context next
-	// turn (the background pass would otherwise delay it minutes).
 	if t.note != nil {
 		t.note(fact)
 	}

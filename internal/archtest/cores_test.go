@@ -10,8 +10,6 @@ import (
 	"testing"
 )
 
-// Every verified core keeps to the convention, nothing else makes its
-// decision, and the Proofs job reads each one (docs/VERIFIED-CORES.md).
 func TestVerifiedCores(t *testing.T) {
 	root, _ := moduleRoot(t)
 	files, err := parseTree(root)
@@ -37,8 +35,6 @@ func TestVerifiedCores(t *testing.T) {
 	}
 }
 
-// SECURITY.md says which functions are machine-checked. It names every core,
-// and no file as a core that is not one (TEN-637).
 func TestSecurityPolicyNamesTheCores(t *testing.T) {
 	root, _ := moduleRoot(t)
 	b, err := os.ReadFile(filepath.Join(root, "SECURITY.md"))
@@ -67,7 +63,6 @@ const (
 		"jobs:\n  gobra:\n    steps:\n      - run: sh scripts/proofs.sh\n"
 )
 
-// The checker on a tree where each rule is broken once.
 func TestCoreViolationsOnAFixture(t *testing.T) {
 	files, err := parseTree("testdata/cores")
 	if err != nil {
@@ -208,11 +203,6 @@ func TestCoreViolationsOnAFixture(t *testing.T) {
 	}
 }
 
-// A function a core restricts is found named from another package however the
-// file reaches it: under a second name the same package is imported as, and
-// beside a selector of the same name on something else, later in the same
-// expression, and through a dot import beside another dot import. Each was
-// missed once (reviews of TEN-636).
 func TestCallersAreFoundUnderEveryName(t *testing.T) {
 	root := t.TempDir()
 	write := func(rel, body string) {
@@ -226,7 +216,6 @@ func TestCallersAreFoundUnderEveryName(t *testing.T) {
 	}
 	write("internal/p/gate_core.go", "// +gobra\n\npackage p\n\ntype pass struct{ ok bool }\n\nfunc Prove(n int) *pass { return &pass{ok: n > 0} }\n")
 	write("internal/p/gate_claims.gobra", "// +gobra\n\npackage p\n")
-	// 1: a later selector with the same name resets namesSelector's found.
 	write("internal/w/reset.go", `package w
 
 import "fixture/internal/p"
@@ -239,7 +228,6 @@ func resets() {
 	_, _ = p.Prove, judge{}.Prove
 }
 `)
-	// 2: the same package imported twice, under two names.
 	write("internal/w/twice.go", `package w
 
 import (
@@ -251,7 +239,6 @@ func allowedHere() { _ = p.Prove(1) }
 
 func twice() { _ = q.Prove(1) }
 `)
-	// 3: a dot import of it beside another dot import: both are named ".".
 	write("internal/w/dots.go", `package w
 
 import (
@@ -285,8 +272,6 @@ func dotted() { _, _ = Prove(1), RuneLen('x') }
 	}
 }
 
-// Nothing but the build's link flags sets the project keys it carries
-// (TEN-636): selfupdate takes them as the build's own word.
 func TestReleaseKeysAreTheBuildsAlone(t *testing.T) {
 	root, _ := moduleRoot(t)
 	files, err := parseTree(root)

@@ -1,27 +1,5 @@
 package main
 
-// fleetrollout.go (TEN-546, section 2.5): a rollout, the staggered update of
-// many machines. It runs in the process that holds the fleet, beside
-// fleetUpdates, and updates each machine through the same fleetUpdates.Start
-// a single update uses: up to limit at once, the next one started each time
-// one ends.
-//
-// A machine that ends done is updated. One that is refused, at the start or
-// once its update looked at it, is skipped with its reason and the rollout
-// goes on. The first that ends rolled back or failed stops the rollout: no
-// further machine is started, those in flight finish, and those never started
-// are reported as not started.
-//
-// A rollout is saved in the data dir as it advances, with the machines' own
-// updates (fleetUpdates.save), so a restart of the master does not forget it
-// (TEN-552). A rollout the master was in the middle of is not run on by the
-// Tenant that starts next: it is closed where it stood (restore), which says
-// which machines were done, which were being updated and which never started.
-// Going on by itself would mean updating machines on the word of a process
-// that is gone, to a version that may no longer be the one meant; a new
-// rollout over the same machines sends nothing to one that already runs the
-// version.
-
 import (
 	"cmp"
 	"context"
@@ -36,10 +14,6 @@ import (
 	"tenant/internal/logs/event"
 )
 
-// What a machine in a rollout is at. done, rolled_back and failed are the
-// update's own stages. interrupted is a machine whose update was under way
-// when the Tenant that ran the rollout stopped: how it ended is its update's
-// record to say (fleetUpdates.heard).
 const (
 	fleetRollWaiting     = "waiting"
 	fleetRollRunning     = "running"
@@ -48,17 +22,10 @@ const (
 	fleetRollInterrupted = "interrupted"
 )
 
-// fleetRolloutLimit is the most machines a rollout updates at once.
 const fleetRolloutLimit = 8
 
-// fleetRolloutCut is why a rollout stopped that a restart cut short.
 const fleetRolloutCut = "cut short when this Tenant stopped"
 
-// fleetRolloutMachine is one machine of a rollout. ID and Name are what the
-// caller gave; Status is one of waiting, running, done, skipped, rolled_back,
-// failed, not_started, interrupted; Reason is the line that says why, where
-// there is one. A running machine's stage is its update's
-// (fleetUpdates.State). The names are the saved file's.
 type fleetRolloutMachine struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
@@ -66,51 +33,37 @@ type fleetRolloutMachine struct {
 	Reason string `json:"reason,omitempty"`
 }
 
-// fleetRolloutState is a rollout, as far as it has got. Stopped is "" while
-// it runs on its own and once it ended on its own, "stopped by the operator",
-// "stopped at <name>" after a machine rolled back or failed, "stopped when
-// this Tenant no longer held the fleet's links", or "cut short when this
-// Tenant stopped".
 type fleetRolloutState struct {
 	Started  time.Time             `json:"started"`
 	Finished time.Time             `json:"finished,omitzero"`
 	Limit    int                   `json:"limit"`
-	Version  string                `json:"version,omitempty"` // what it aims at (fleetUpdateOpts.aimed): "" is the latest release
+	Version  string                `json:"version,omitempty"`
 	Stopped  string                `json:"stopped,omitempty"`
-	Machines []fleetRolloutMachine `json:"machines"` // in the order given
+	Machines []fleetRolloutMachine `json:"machines"`
 }
 
-// Over reports whether the rollout has ended.
 func (s fleetRolloutState) Over() bool { return !s.Finished.IsZero() }
 
-// fleetRollout is this process's rollout: one at a time, the last one kept
-// until the next starts.
 type fleetRollout struct {
-	updates interface { // *fleetUpdates; tests fake it
+	updates interface {
 		Start(mgr *fleet.Manager, machine string, o fleetUpdateOpts) error
 		State(machine string) (fleetUpdateState, bool)
 	}
 
-	// holds reports whether mgr is still the manager that holds the fleet's
-	// links; nil (tests) is always. A rollout whose manager has gone starts
-	// no more machines: their links are another manager's now, or nobody's.
 	holds func(mgr *fleet.Manager) bool
 
-	// keep, when set, is given the rollout after each change, to save it
-	// (fleetUpdates.keepRollout). Tests leave it nil.
 	keep func(fleetRolloutState)
 
 	mu   sync.Mutex
 	cur  *fleetRolloutState
-	stop chan struct{}   // closed by Stop
-	act  *event.Activity // the running rollout's, in the fleet log (fleet.Rollout)
+	stop chan struct{}
+	act  *event.Activity
 }
 
 func newFleetRollout(u *fleetUpdates) *fleetRollout {
 	return &fleetRollout{updates: u, keep: u.keepRollout, holds: func(mgr *fleet.Manager) bool { return fleetManager() == mgr }}
 }
 
-// saved hands the rollout as it stands to keep; r.mu is held.
 func (r *fleetRollout) saved() {
 	if r.keep != nil && r.cur != nil {
 		out := *r.cur
@@ -119,16 +72,8 @@ func (r *fleetRollout) saved() {
 	}
 }
 
-// restore takes the rollout an earlier Tenant on this data dir saved, as the
-// last one. One that Tenant was in the middle of is closed as of at, when it
-// was last saved: a machine that was being updated is interrupted, one that
-// was waiting never started, and nothing more is sent. cut reports that there
-// was such a machine: the rollout did not get to its end. It does nothing
-// while this process has a rollout running, or one that started no earlier
-// than s: a second read (this process took the fleet again) brings in only a
-// later rollout, one another Tenant ran in between.
 func (r *fleetRollout) restore(s fleetRolloutState, at time.Time) (cut bool) {
-	s.Machines = slices.Clone(s.Machines) // the caller's are not this rollout's to change
+	s.Machines = slices.Clone(s.Machines)
 	if !s.Over() {
 		cut = slices.ContainsFunc(s.Machines, func(m fleetRolloutMachine) bool {
 			return m.Status == fleetRollRunning || m.Status == fleetRollWaiting
@@ -158,12 +103,8 @@ func (r *fleetRollout) restore(s fleetRolloutState, at time.Time) (cut bool) {
 	return cut
 }
 
-// rolloutCutWords tells the operator where a rollout stood that a restart
-// cut short.
 func rolloutCutWords(s fleetRolloutState) string {
 	ended, never, mid := rolloutCutCounts(s)
-	// A new update replaces a machine's record: sent before an interrupted
-	// one is settled, how that one went may never be recorded. So wait first.
 	under, wait := "none was being updated", ""
 	if len(mid) > 0 {
 		under = "being updated: " + strings.Join(mid, ", ")
@@ -173,8 +114,6 @@ func rolloutCutWords(s fleetRolloutState) string {
 		fleetTime(s.Started), len(s.Machines), ended, never, under, wait)
 }
 
-// State is a copy of the current or last rollout; ok is false when there was
-// none.
 func (r *fleetRollout) State() (fleetRolloutState, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -186,8 +125,6 @@ func (r *fleetRollout) State() (fleetRolloutState, bool) {
 	return out, true
 }
 
-// Start begins a rollout of machines, in their order, limit at a time (0 is
-// 1), or says at once why it will not.
 func (r *fleetRollout) Start(mgr *fleet.Manager, machines []fleetRolloutMachine, o fleetUpdateOpts, limit int) error {
 	switch {
 	case len(machines) == 0:
@@ -211,7 +148,7 @@ func (r *fleetRollout) Start(mgr *fleet.Manager, machines []fleetRolloutMachine,
 	if r.cur != nil && !r.cur.Over() {
 		return errors.New("a rollout is running already: stop it, or wait for it to end")
 	}
-	o = o.aimed() // the record names the version, not "whatever this Tenant runs by then"
+	o = o.aimed()
 	r.cur = &fleetRolloutState{Started: time.Now(), Limit: limit, Version: o.version, Machines: ms}
 	r.saved()
 	r.stop = make(chan struct{})
@@ -225,8 +162,6 @@ func (r *fleetRollout) Start(mgr *fleet.Manager, machines []fleetRolloutMachine,
 	return nil
 }
 
-// Stop asks the running rollout to start no more machines; those in flight
-// finish. It reports whether a rollout was running.
 func (r *fleetRollout) Stop() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -241,8 +176,6 @@ func (r *fleetRollout) Stop() bool {
 	return true
 }
 
-// set records machine i's status, and a rollback or a failure stops the
-// rollout there.
 func (r *fleetRollout) set(s *fleetRolloutState, i int, status, reason string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -251,7 +184,7 @@ func (r *fleetRollout) set(s *fleetRolloutState, i int, status, reason string) {
 		s.Stopped = "stopped at " + fleetName(s.Machines[i].Name)
 	}
 	r.saved()
-	if status != fleetRollRunning { // how the machine ended, in the fleet log
+	if status != fleetRollRunning {
 		rolloutMachineEnded(s.Machines[i])
 	}
 }
@@ -260,10 +193,8 @@ func rolloutMachineEnded(m fleetRolloutMachine) {
 	fleet.RolloutMachine.Log(context.Background(), "name", fleetName(m.Name), "machine", m.ID, "status", m.Status, "reason", m.Reason)
 }
 
-// rolloutEnded closes the rollout's activity in the fleet log: how many of its
-// machines ended which way, and a failure when a machine stopped it.
 func (r *fleetRollout) rolloutEnded(s *fleetRolloutState) {
-	if r.act == nil { // a rollout restored from an earlier Tenant has none
+	if r.act == nil {
 		return
 	}
 	var done, skipped, failed, never int
@@ -293,9 +224,6 @@ func (r *fleetRollout) stopped(s *fleetRolloutState) string {
 	return s.Stopped
 }
 
-// run is the rollout, after Start. Only it writes the machines' statuses, so
-// it reads them without the lock. It ends once no machine is in flight and no
-// more will be started.
 func (r *fleetRollout) run(mgr *fleet.Manager, s *fleetRolloutState, o fleetUpdateOpts, stop <-chan struct{}, poll time.Duration) {
 	next, inFlight := 0, 0
 	for {
@@ -313,7 +241,7 @@ func (r *fleetRollout) run(mgr *fleet.Manager, s *fleetRolloutState, o fleetUpda
 				r.set(s, i, fleetRollSkipped, lastLine(u.Lines))
 			case u.Stage == fleetUpdDone || u.Stage == fleetUpdRolledBack:
 				r.set(s, i, u.Stage, lastLine(u.Lines))
-			default: // failed, or a stage this does not know
+			default:
 				r.set(s, i, fleetUpdFailed, lastLine(u.Lines))
 			}
 			inFlight--
@@ -349,14 +277,11 @@ func (r *fleetRollout) run(mgr *fleet.Manager, s *fleetRolloutState, o fleetUpda
 		select {
 		case <-time.After(poll):
 		case <-stop:
-			stop = nil // closed: wake once, then poll
+			stop = nil
 		}
 	}
 }
 
-// rolloutCutCounts is where a rollout stood that a restart cut short: how many
-// of its machines had ended, how many never started, and those whose update
-// was under way.
 func rolloutCutCounts(s fleetRolloutState) (ended, never int, mid []string) {
 	for _, m := range s.Machines {
 		switch m.Status {
@@ -371,7 +296,6 @@ func rolloutCutCounts(s fleetRolloutState) (ended, never int, mid []string) {
 	return ended, never, mid
 }
 
-// lastLine is what an update last said: why it ended.
 func lastLine(lines []string) string {
 	if len(lines) == 0 {
 		return ""

@@ -5,8 +5,6 @@ import (
 	"testing"
 )
 
-// TestNewBaseline_SnapshotShape: NewBaseline captures per-task scores
-// and overall as plain JSON-friendly values. Idempotent.
 func TestNewBaseline_SnapshotShape(t *testing.T) {
 	rep := &Report{
 		Subset: SubsetFitness,
@@ -28,7 +26,6 @@ func TestNewBaseline_SnapshotShape(t *testing.T) {
 	}
 }
 
-// TestBaseline_RoundTrip: WriteTo → ReadBaseline preserves all fields.
 func TestBaseline_RoundTrip(t *testing.T) {
 	in := &Baseline{
 		SchemaVersion: BaselineSchemaVersion,
@@ -52,8 +49,6 @@ func TestBaseline_RoundTrip(t *testing.T) {
 	}
 }
 
-// TestBaseline_SchemaVersionMismatch: a future-version baseline must
-// fail to load loudly, not silently degrade.
 func TestBaseline_SchemaVersionMismatch(t *testing.T) {
 	data := []byte(`{"schema_version": 99, "subset": "fitness", "task_scores": {}, "overall": 0}`)
 	if _, err := ReadBaseline(data); err == nil {
@@ -61,8 +56,6 @@ func TestBaseline_SchemaVersionMismatch(t *testing.T) {
 	}
 }
 
-// TestCompareToBaseline_NoRegressionOnEqual: baseline equals current →
-// Δ=0, no regression. The 95% CI on Δ should bracket 0.
 func TestCompareToBaseline_NoRegressionOnEqual(t *testing.T) {
 	base := &Baseline{
 		SchemaVersion: BaselineSchemaVersion,
@@ -81,9 +74,6 @@ func TestCompareToBaseline_NoRegressionOnEqual(t *testing.T) {
 	}
 }
 
-// TestCompareToBaseline_RegressionFlagged: every task drops by 20 →
-// strong regression signal, both CI bounds below 0. This is the Phase 4
-// DoD test ("deliberate one-line code change causes a regression flag").
 func TestCompareToBaseline_RegressionFlagged(t *testing.T) {
 	base := &Baseline{
 		SchemaVersion: BaselineSchemaVersion,
@@ -104,8 +94,6 @@ func TestCompareToBaseline_RegressionFlagged(t *testing.T) {
 	}
 }
 
-// TestCompareToBaseline_MissingAndNewIDs: tasks added/removed since
-// baseline are reported, not silently dropped.
 func TestCompareToBaseline_MissingAndNewIDs(t *testing.T) {
 	base := &Baseline{
 		SchemaVersion: BaselineSchemaVersion,
@@ -123,7 +111,6 @@ func TestCompareToBaseline_MissingAndNewIDs(t *testing.T) {
 	}
 }
 
-// TestPassK: classic τ-Bench shape. 4 of 5 rollouts passed = 0.8.
 func TestPassK(t *testing.T) {
 	rollouts := []TaskResult{
 		{Passed: true}, {Passed: true}, {Passed: true}, {Passed: true}, {Passed: false},
@@ -137,7 +124,6 @@ func TestPassK(t *testing.T) {
 	}
 }
 
-// TestPassFraction_EmptyTotal: no rollouts → fraction 0, no division-by-zero.
 func TestPassFraction_EmptyTotal(t *testing.T) {
 	if got := PassFraction(0, 0); got != 0 {
 		t.Errorf("want 0, got %.2f", got)

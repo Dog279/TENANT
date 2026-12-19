@@ -73,16 +73,11 @@ func TestRoleSoul_StampsIdentityKeepsTeamRules(t *testing.T) {
 	if len(s.Values.Items) != 1 || s.Values.Items[0] != "honesty" {
 		t.Fatalf("team values should carry over: %+v", s.Values.Items)
 	}
-	// Base must be untouched (shallow copy only overwrites scalars).
 	if base.Agent.ID != "main" {
 		t.Fatalf("base soul mutated: %s", base.Agent.ID)
 	}
 }
 
-// Integration: with the echo backend (no real model needed), spawning
-// sub-agents must actually run them concurrently, Await must block until
-// they finish, and each must report DONE back to the orchestrator on the
-// bus. Exercises the real TeamRuntime wiring end-to-end.
 func TestTeamRuntime_SpawnAndAwait(t *testing.T) {
 	hub := logs.NewMemory(500)
 	prev := logs.Default()
@@ -102,12 +97,11 @@ func TestTeamRuntime_SpawnAndAwait(t *testing.T) {
 
 	bus := orchestra.NewBus()
 	bus.Register("main")
-	bus.Register("peer") // a passive teammate to prove completions are broadcast
+	bus.Register("peer")
 	rt := newTeamRuntime(TeamConfig{
 		Bus: bus, Router: router, Stores: st, Shared: newToolMux(), OrchID: "main", Log: log,
 	})
 
-	// The spawning turn's trace becomes each sub-agent run's parent (TEN-368).
 	ctx := runtrace.WithSpan(context.Background(), runtrace.NewSpan("orchestrator-turn"))
 	id1, err := rt.Spawn(ctx, "researcher", "find the answer")
 	if err != nil {
@@ -128,9 +122,6 @@ func TestTeamRuntime_SpawnAndAwait(t *testing.T) {
 		}
 	}
 
-	// Each finished sub-agent BROADCASTs DONE — so both the orchestrator and
-	// a passive peer see both completions (bug fix: results are no longer
-	// direct-to-orchestrator only, so a still-working peer can observe them).
 	for _, who := range []string{"main", "peer"} {
 		inbox := bus.Inbox(who)
 		if len(inbox) != 2 {
@@ -156,8 +147,6 @@ func TestTeamRuntime_SpawnAndAwait(t *testing.T) {
 		}
 	}
 
-	// Each sub-agent's run is an activity in subagents: related to the
-	// spawning turn, naming its own run's trace, stopped with a duration.
 	es, _ := hub.Snapshot()
 	ops := map[string]int{}
 	for _, e := range es {
@@ -180,15 +169,9 @@ func TestTeamRuntime_SpawnAndAwait(t *testing.T) {
 	}
 }
 
-// The per-agent web tool must appear exactly ONCE in an agent's toolset:
-// the shared mux's web stub is disabled (suppressed) so it isn't
-// advertised, and the agent's own lazyWeb provides web. Duplicated specs
-// would confuse the model.
 func TestComposite_PerAgentWebNotDuplicated(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	c := &commonFlags{agent: "main", dataDir: t.TempDir()}
-	// pluginFlags{} ⇒ web NOT enabled in the shared mux (registered as a
-	// disabled stub, which Search/All exclude).
 	shared, _, cleanup, err := buildToolMux(context.Background(), c, nil, &pluginFlags{}, nil, log)
 	if err != nil {
 		t.Fatalf("buildToolMux: %v", err)
@@ -210,10 +193,6 @@ func TestComposite_PerAgentWebNotDuplicated(t *testing.T) {
 	}
 }
 
-// routerForProfile looks up the role in AgentProfiles. Unknown role → falls
-// back to the shared orchestrator router with nil profile. Known role → builds
-// + caches a per-profile router and returns the profile. Cache hit on the
-// second call returns the SAME router pointer.
 func TestRouterForProfile_Lookup(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	dir := t.TempDir()
@@ -222,8 +201,6 @@ func TestRouterForProfile_Lookup(t *testing.T) {
 	st, closeStores, _ := openStores(c)
 	defer closeStores()
 
-	// Seed launchConfig with a provider + agent profile so the lookup has
-	// real data to resolve against.
 	lc := &launchConfig{
 		Provider: "echo-fallback",
 		Providers: map[string]*providerConfig{
@@ -245,7 +222,6 @@ func TestRouterForProfile_Lookup(t *testing.T) {
 		CfgDir:        dir,
 	})
 
-	// Unknown role → shared router, nil profile.
 	gotR, gotP := rt.routerForProfile("unknown-role")
 	if gotR != router {
 		t.Error("unknown role should return the shared router")
@@ -254,7 +230,6 @@ func TestRouterForProfile_Lookup(t *testing.T) {
 		t.Errorf("unknown role profile should be nil, got %+v", gotP)
 	}
 
-	// Known role → new router + profile.
 	gotR, gotP = rt.routerForProfile("researcher")
 	if gotR == router {
 		t.Error("researcher should get its own router, not the shared one")
@@ -262,16 +237,13 @@ func TestRouterForProfile_Lookup(t *testing.T) {
 	if gotP == nil || gotP.Provider != "echo-fallback" {
 		t.Errorf("profile lookup wrong: %+v", gotP)
 	}
-	// Cache: second call returns the same pointer.
 	gotR2, _ := rt.routerForProfile("researcher")
 	if gotR2 != gotR {
 		t.Error("router cache miss on second lookup")
 	}
 
-	// SetAgentProfiles flushes the cache.
 	rt.SetAgentProfiles(map[string]*agentProfile{
 		"researcher": {Provider: "echo-fallback", Description: "edited"},
-		// echo's model needs to be resolvable from the provider (no change there).
 	})
 	gotR3, gotP3 := rt.routerForProfile("researcher")
 	if gotR3 == gotR {
@@ -282,7 +254,6 @@ func TestRouterForProfile_Lookup(t *testing.T) {
 	}
 }
 
-// AgentProfiles snapshot returns a defensive copy.
 func TestAgentProfiles_Snapshot(t *testing.T) {
 	rt := newTeamRuntime(TeamConfig{
 		AgentProfiles: map[string]*agentProfile{
@@ -291,7 +262,6 @@ func TestAgentProfiles_Snapshot(t *testing.T) {
 	})
 	snap := rt.AgentProfiles()
 	snap["b"] = &agentProfile{Provider: "evil"}
-	// Internal map must not have been mutated.
 	if _, leaked := rt.cfg.AgentProfiles["b"]; leaked {
 		t.Error("AgentProfiles() should return a defensive copy")
 	}
@@ -339,17 +309,13 @@ func TestTeamRuntime_SpawnRefusedAtAgentsPerRunCap(t *testing.T) {
 	if _, err := rt.Spawn(context.Background(), "first", "work"); err != nil {
 		t.Fatalf("first spawn: %v", err)
 	}
-	rt.Await(context.Background(), 30*time.Second) // returns once the agent is done; it must not outlive the stores
+	rt.Await(context.Background(), 30*time.Second)
 	if _, err := rt.Spawn(context.Background(), "second", "work"); err == nil || !strings.Contains(err.Error(), "agents per run") {
 		t.Fatalf("second spawn should be structurally refused with cap context, got %v", err)
 	}
 }
 
-// TEN-140: the orchestrator prompt gains the delegate-and-keep-working pattern
-// WITHOUT regressing the fan-out → await → synthesize default or its guardrails.
 func TestOrchestratorPrompt_KeepWorkingAndDefaults(t *testing.T) {
-	// Keep-working steering is present (TEN-140), with the must-await boundary
-	// front-loaded so it can't be read as license to under-await.
 	keepWorking := []string{
 		"don't have to await the instant you spawn",
 		"more independent workers",
@@ -361,7 +327,6 @@ func TestOrchestratorPrompt_KeepWorkingAndDefaults(t *testing.T) {
 			t.Errorf("orchestratorPrompt missing keep-working steering %q", w)
 		}
 	}
-	// Fan-out → await (until every result is in, TEN-529) → synthesize default + guardrails are PRESERVED.
 	defaults := []string{
 		"spawn_agent(role, task)",
 		"CONCURRENTLY",
@@ -377,17 +342,13 @@ func TestOrchestratorPrompt_KeepWorkingAndDefaults(t *testing.T) {
 	}
 }
 
-// TEN-225: the composite (what the TUI/orchestrate agent actually holds) must
-// delegate RankingStatus to the SHARED mux, where ranking runs — otherwise the
-// per-turn diagnostic + /tools status silently fall through.
 func TestComposite_RankingStatus_DelegatesToShared(t *testing.T) {
 	shared := newToolMux()
-	for i := 0; i < 25; i++ { // above toolmux.RankActivateThreshold, no embedder → fallback
+	for i := 0; i < 25; i++ {
 		shared.Add("p", fakePlugin{name: "tool" + strconv.Itoa(i)})
 	}
 	c := composite{shared: shared, local: newToolMux()}
 
-	// Before any Search → not measured.
 	if _, _, _, _, ok := c.RankingStatus(); ok {
 		t.Error("RankingStatus should be unmeasured before the shared mux runs a Search")
 	}
@@ -407,10 +368,6 @@ func TestComposite_RankingStatus_DelegatesToShared(t *testing.T) {
 	}
 }
 
-// Unlimited spawning is what let one question become ~30 contradictory
-// sub-agents that never converged (and leaked a browser session each). The cap
-// must refuse in code rather than rely on the orchestrator's restraint, and it
-// must say what to do instead so the model awaits rather than retrying.
 func TestTeamRuntime_SpawnCapRefusesRunaway(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	c := &commonFlags{backend: "echo", agent: "main", dataDir: t.TempDir(), cfgDir: t.TempDir()}
@@ -435,8 +392,6 @@ func TestTeamRuntime_SpawnCapRefusesRunaway(t *testing.T) {
 		t.Fatalf("configured cap = %d, want 2", got)
 	}
 
-	// Hold two slots open so the third spawn hits the bound deterministically,
-	// without depending on how fast the echo backend finishes.
 	rt.mu.Lock()
 	for _, id := range []string{"held-1", "held-2"} {
 		rt.agents[id] = &member{id: id, role: "held", task: "t", status: "running", done: make(chan struct{})}
@@ -455,8 +410,6 @@ func TestTeamRuntime_SpawnCapRefusesRunaway(t *testing.T) {
 		t.Errorf("refusal should tell the orchestrator to await rather than retry: %v", err)
 	}
 
-	// Freeing a slot lets work proceed - the cap bounds concurrency, it does
-	// not permanently disable spawning.
 	rt.mu.Lock()
 	rt.agents["held-1"].status = "done"
 	rt.mu.Unlock()
@@ -464,8 +417,6 @@ func TestTeamRuntime_SpawnCapRefusesRunaway(t *testing.T) {
 	if err != nil {
 		t.Fatalf("spawn after a slot freed should succeed: %v", err)
 	}
-	// Let that turn finish before the deferred store close: an agent still
-	// searching memory when the stores close races the DB (or hits a nil one).
 	rt.mu.Lock()
 	done := rt.agents[id].done
 	rt.mu.Unlock()
@@ -476,8 +427,6 @@ func TestTeamRuntime_SpawnCapRefusesRunaway(t *testing.T) {
 	}
 }
 
-// An unset cap must fall back to the documented default rather than 0, which
-// would refuse every spawn.
 func TestTeamRuntime_DefaultCap(t *testing.T) {
 	rt := newTeamRuntime(TeamConfig{})
 	if got := rt.maxConcurrent(); got != defaultMaxConcurrentAgents {
@@ -489,11 +438,6 @@ func TestTeamRuntime_DefaultCap(t *testing.T) {
 	}
 }
 
-// Over the MCP bridge the caller's context is a single JSON-RPC request that
-// ends as soon as spawn_agent returns. Inheriting it killed every sub-agent
-// mid-thought — the spawn "succeeded", the roster listed it, and the await
-// reported "(no result)", which reads as a model problem rather than a
-// lifetime problem.
 func TestTeamRuntime_BaseCtxOutlivesTheCallingRequest(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	c := &commonFlags{backend: "echo", agent: "main", dataDir: t.TempDir(), cfgDir: t.TempDir()}
@@ -514,8 +458,6 @@ func TestTeamRuntime_BaseCtxOutlivesTheCallingRequest(t *testing.T) {
 		OrchID: "main", Log: log, BaseCtx: context.Background(),
 	})
 
-	// Exactly the bridge's shape: the request context dies the instant the
-	// tool call returns.
 	reqCtx, endRequest := context.WithCancel(context.Background())
 	id, err := rt.Spawn(reqCtx, "researcher", "find the answer")
 	if err != nil {
@@ -535,8 +477,6 @@ func TestTeamRuntime_BaseCtxOutlivesTheCallingRequest(t *testing.T) {
 	}
 }
 
-// echoTeam is a team runtime whose sub-agents run on the echo backend, under
-// budgets b and concurrency cap max (0 = the default); the bus holds "main".
 func echoTeam(t *testing.T, b orchestra.Budgets, max int) (*TeamRuntime, *orchestra.Bus) {
 	t.Helper()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -556,7 +496,6 @@ func echoTeam(t *testing.T, b orchestra.Budgets, max int) (*TeamRuntime, *orches
 		OrchID: "main", Log: log, Budgets: b, MaxConcurrent: max}), bus
 }
 
-// teamAwait is the orchestrator calling team_await in the turn of ctx.
 func teamAwait(t *testing.T, rt *TeamRuntime, ctx context.Context) string {
 	t.Helper()
 	out, isErr, err := spawnTool{rt: rt, timeout: 30 * time.Second}.Dispatch(ctx, model.ToolCall{Name: "team_await", Arguments: json.RawMessage(`{}`)})
@@ -566,7 +505,6 @@ func teamAwait(t *testing.T, rt *TeamRuntime, ctx context.Context) string {
 	return out
 }
 
-// held is what the runtime keeps: its members, in spawn order.
 func held(rt *TeamRuntime) []string {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
@@ -576,9 +514,6 @@ func held(rt *TeamRuntime) []string {
 	return slices.Clone(rt.order)
 }
 
-// TEN-326: a server runs for months, so the runtime must not keep every
-// sub-agent it ever spawned. team_await returns each result once, then drops
-// it, and a finished agent has left the bus.
 func TestTeamAwait_ReturnsEachResultOnceThenDropsIt(t *testing.T) {
 	rt, bus := echoTeam(t, orchestra.Budgets{MaxAgentsPerRun: 100}, 0)
 	turn := runtrace.WithSpan(context.Background(), runtrace.NewSpan("turn"))
@@ -602,13 +537,10 @@ func TestTeamAwait_ReturnsEachResultOnceThenDropsIt(t *testing.T) {
 	}
 }
 
-// inConversation is a turn of conversation conv, stamped as an agent's Turn
-// stamps its tool calls: its session and the turn's trace.
 func inConversation(conv, turn string) context.Context {
 	return agent.WithConversation(runtrace.WithSpan(context.Background(), runtrace.NewSpan(turn)), conv)
 }
 
-// spawnFinished spawns a worker in ctx's turn and waits for it to finish.
 func spawnFinished(t *testing.T, rt *TeamRuntime, ctx context.Context, task string) string {
 	t.Helper()
 	id, err := rt.Spawn(ctx, "worker", task)
@@ -626,10 +558,6 @@ func spawnFinished(t *testing.T, rt *TeamRuntime, ctx context.Context, task stri
 	return id
 }
 
-// Serve shares one runtime between the dashboard, the relays and cron: a
-// team_await reports its own conversation's sub-agents, never another's
-// (TEN-326, and so no other conversation's provenance, TEN-336), and an
-// await whose caller is gone takes nothing.
 func TestTeamAwait_ReportsOnlyItsConversation(t *testing.T) {
 	rt, _ := echoTeam(t, orchestra.Budgets{MaxAgentsPerRun: 100}, 0)
 	dash, relay := inConversation("dashboard", "turn-1"), inConversation("discord", "turn-2")
@@ -649,12 +577,9 @@ func TestTeamAwait_ReportsOnlyItsConversation(t *testing.T) {
 	}
 }
 
-// A result nobody awaited stays with its conversation: the next turn's
-// team_await there takes it, once, after that turn's own results, which come
-// first so a long leftover can't push them past the tool-result cap.
 func TestTeamAwait_NextTurnTakesItsConversationsLeftovers(t *testing.T) {
 	rt, _ := echoTeam(t, orchestra.Budgets{MaxAgentsPerRun: 100}, 0)
-	idX := spawnFinished(t, rt, inConversation("chat", "turn-1"), "turn 1's task") // turn 1 ends unawaited
+	idX := spawnFinished(t, rt, inConversation("chat", "turn-1"), "turn 1's task")
 	turn2 := inConversation("chat", "turn-2")
 	idY := spawnFinished(t, rt, turn2, "turn 2's task")
 	out := teamAwait(t, rt, turn2)
@@ -667,27 +592,21 @@ func TestTeamAwait_NextTurnTakesItsConversationsLeftovers(t *testing.T) {
 	}
 }
 
-// A conversation's unreported result is bounded by its own cap, not by what
-// other conversations spawn across runs a third one's awaits end (TEN-326).
-// The review's repro, at two agents per run.
 func TestTeamRuntime_OtherConversationsDontEvictLeftovers(t *testing.T) {
 	rt, _ := echoTeam(t, orchestra.Budgets{MaxAgentsPerRun: 2}, 0)
 	idA := spawnFinished(t, rt, inConversation("t1", "a"), "a's task")
 	t2, t3 := inConversation("t2", "b"), inConversation("t3", "c")
-	teamAwait(t, rt, t2) // ends run 1
+	teamAwait(t, rt, t2)
 	spawnFinished(t, rt, t3, "b's task")
 	spawnFinished(t, rt, t3, "c's task")
-	teamAwait(t, rt, t2) // ends run 2
+	teamAwait(t, rt, t2)
 	spawnFinished(t, rt, t3, "d's task")
 	if out := teamAwait(t, rt, inConversation("t1", "a2")); strings.Count(out, "## "+idA+" ") != 1 {
 		t.Fatalf("t1's result was evicted by t3's spawns:\n%s", out)
 	}
-	teamAwait(t, rt, t3) // join t3's before the stores close
+	teamAwait(t, rt, t3)
 }
 
-// A member nobody takes with team_await (/research reads its own with
-// ResultsFor) is kept while it is among the newest run's worth of finished
-// ones. The oldest finished go first, a running one never.
 func TestTeamRuntime_SpawnDropsTheOldestFinishedPastARunsWorth(t *testing.T) {
 	rt, _ := echoTeam(t, orchestra.Budgets{MaxAgentsPerRun: 3}, 0)
 	closed := make(chan struct{})
@@ -710,14 +629,12 @@ func TestTeamRuntime_SpawnDropsTheOldestFinishedPastARunsWorth(t *testing.T) {
 	rt.mu.Lock()
 	done := rt.agents[id].done
 	rt.mu.Unlock()
-	<-done // before the stores close
+	<-done
 	if want := []string{"stuck", "done-3", "done-4", "done-5", id}; !slices.Equal(h, want) {
 		t.Fatalf("held %v, want %v", h, want)
 	}
 }
 
-// /research's shape, run after run on one runtime: each run's results are all
-// there for ResultsFor, and the runtime holds at most a run's worth besides.
 func TestTeamRuntime_ResearchRunsStayBounded(t *testing.T) {
 	const perRun = 3
 	rt, bus := echoTeam(t, orchestra.Budgets{MaxAgentsPerRun: perRun}, 0)
@@ -746,16 +663,11 @@ func TestTeamRuntime_ResearchRunsStayBounded(t *testing.T) {
 	}
 }
 
-// A sub-agent's budget slot comes back before it finishes (its done closes):
-// team_await, having seen every child finish, must find none holding a slot,
-// or it skips ending the run and the accounting window stays open (TEN-326).
-// The hook runs inside the release, so it sees the order, not a race: the one
-// agent must still be running then.
 func TestTeamRuntime_SlotComesBackBeforeDone(t *testing.T) {
 	rt, _ := echoTeam(t, orchestra.Budgets{}, 0)
 	var mu sync.Mutex
 	active := 0
-	late := make(chan bool, 1) // at the release: had the agent finished?
+	late := make(chan bool, 1)
 	rt.budget = orchestra.NewGovernor(orchestra.Budgets{}, func(st orchestra.BudgetStatus) {
 		mu.Lock()
 		released := st.ActiveSubagents < active
@@ -772,7 +684,7 @@ func TestTeamRuntime_SlotComesBackBeforeDone(t *testing.T) {
 			}
 		}
 		rt.mu.Unlock()
-		late <- running == 0 // finished, or even reported and dropped
+		late <- running == 0
 	})
 	turn := runtrace.WithSpan(context.Background(), runtrace.NewSpan("turn"))
 	if _, err := rt.Spawn(turn, "worker", "task"); err != nil {
@@ -787,16 +699,12 @@ func TestTeamRuntime_SlotComesBackBeforeDone(t *testing.T) {
 	}
 }
 
-// Ending the run and admitting a spawn are decided under one lock (TEN-326).
-// Here turn x's team_await runs at the moment turn y's spawn opens the run,
-// before y would take its slot: x must not close that run, and y's agent must
-// get its slot in it and run to the end, not be refused or cancelled.
 func TestTeamAwait_CantEndTheRunASpawnJoins(t *testing.T) {
 	rt, _ := echoTeam(t, orchestra.Budgets{}, 0)
 	x, y := inConversation("dashboard", "turn-x"), inConversation("discord", "turn-y")
 	var once sync.Once
 	rt.budget = orchestra.NewGovernor(orchestra.Budgets{}, func(st orchestra.BudgetStatus) {
-		if st.Active { // y's spawn has opened the run
+		if st.Active {
 			once.Do(func() { teamAwait(t, rt, x) })
 		}
 	})
@@ -809,13 +717,8 @@ func TestTeamAwait_CantEndTheRunASpawnJoins(t *testing.T) {
 	}
 }
 
-// Conversations on one runtime spawn and await at the same time: each gets
-// each of its own results exactly once, and the runtime ends up holding
-// nothing.
 func TestTeamRuntime_ConcurrentSpawnAndAwait(t *testing.T) {
 	const turns, rounds = 4, 5
-	// Exactly a slot per turn, and no retries: a slot comes back before its
-	// agent's done, and no turn's await can end the run under another's spawn.
 	rt, bus := echoTeam(t, orchestra.Budgets{MaxAgentsPerRun: turns * rounds, MaxConcurrentSubagents: turns}, turns)
 	var wg sync.WaitGroup
 	for n := range turns {
@@ -842,7 +745,7 @@ func TestTeamRuntime_ConcurrentSpawnAndAwait(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	rt.Await(context.Background(), 30*time.Second) // nothing may outlive the stores
+	rt.Await(context.Background(), 30*time.Second)
 	if h := held(rt); len(h) != 0 {
 		t.Errorf("the runtime still holds %v", h)
 	}
@@ -851,8 +754,6 @@ func TestTeamRuntime_ConcurrentSpawnAndAwait(t *testing.T) {
 	}
 }
 
-// blockingTeam is a team runtime whose sub-agents wait in their first model
-// call until their context ends: they run until something stops them.
 func blockingTeam(t *testing.T) *TeamRuntime {
 	t.Helper()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -883,9 +784,6 @@ func blockingTeam(t *testing.T) *TeamRuntime {
 	return newTeamRuntime(TeamConfig{Bus: bus, Router: router, Stores: st, Shared: newToolMux(), OrchID: "main", Log: log})
 }
 
-// The team run is no turn's (TEN-326): a turn that ends stops its own
-// sub-agents only. Another conversation's worker runs on, in a run that
-// isn't terminated with that turn.
 func TestTeamRuntime_TurnEndStopsOnlyItsOwnSubAgents(t *testing.T) {
 	rt := blockingTeam(t)
 	a, endA := context.WithCancel(inConversation("dashboard", "turn-a"))
@@ -922,9 +820,6 @@ func TestTeamRuntime_TurnEndStopsOnlyItsOwnSubAgents(t *testing.T) {
 	<-doneB
 }
 
-// A run past its wall time, with no agent left in it, blocks nothing (TEN-326):
-// the next spawn_agent opens a fresh run, and the orchestrator's tool calls
-// and browser go ahead, without anybody having to team_await first.
 func TestTeamRuntime_TerminatedIdleRunBlocksNothing(t *testing.T) {
 	rt, _ := echoTeam(t, orchestra.Budgets{}, 0)
 	terminated := make(chan struct{})
@@ -935,15 +830,12 @@ func TestTeamRuntime_TerminatedIdleRunBlocksNothing(t *testing.T) {
 		}
 	})
 	turn := inConversation("chat", "turn")
-	spawnFinished(t, rt, turn, "first") // its run's wall time ends it
+	spawnFinished(t, rt, turn, "first")
 	select {
 	case <-terminated:
 	case <-time.After(30 * time.Second):
 		t.Fatal("the run's wall time never ended it")
 	}
-	// While the terminated run is idle, the browser is free. Checked before the
-	// next spawn: that spawn opens a fresh run, whose own 1ms wall time can end
-	// it while its worker still runs, and then refusing the browser is right.
 	if release, err := rt.budget.AcquireBrowser(); err != nil {
 		t.Errorf("the orchestrator's browser after the run's wall time: %v", err)
 	} else {
@@ -956,17 +848,10 @@ func TestTeamRuntime_TerminatedIdleRunBlocksNothing(t *testing.T) {
 	if err != nil || isErr {
 		t.Errorf("spawn_agent after the run's wall time: %q %v", out, err)
 	}
-	// Join the second before the stores close. team_await returns on news
-	// (TEN-529), and the first worker's unreported result is news, so one await
-	// can come back with the second still running.
 	for strings.Contains(teamAwait(t, rt, turn), "still running") {
 	}
 }
 
-// The per-turn tool-call cap is a turn's (TEN-326). Serve's surfaces share
-// one orchestrator, and so one agent ID: a dashboard turn running past the
-// cap used to terminate the team run, cancelling the relay's worker and
-// refusing the relay's tool calls. Now only that turn is refused.
 func TestTeamRuntime_PerTurnToolCapStopsOnlyThatTurn(t *testing.T) {
 	rt := blockingTeam(t)
 	rt.budget = orchestra.NewGovernor(orchestra.Budgets{MaxToolCallsPerTurn: 2}, nil)
@@ -974,7 +859,7 @@ func TestTeamRuntime_PerTurnToolCapStopsOnlyThatTurn(t *testing.T) {
 	local := newToolMux()
 	local.Add("orchestrator", spawnTool{rt: rt, timeout: 30 * time.Second})
 	local.Add("look", fakePlugin{name: "look", lastHit: &hit})
-	orch := composite{local: local, budget: rt.budget, agentID: "main"} // every serve surface's
+	orch := composite{local: local, budget: rt.budget, agentID: "main"}
 	call := func(ctx context.Context, name, args string) (string, bool) {
 		t.Helper()
 		out, isErr, err := orch.Dispatch(ctx, model.ToolCall{Name: name, Arguments: json.RawMessage(args)})

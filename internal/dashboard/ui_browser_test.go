@@ -27,10 +27,6 @@ import (
 	"tenant/internal/plugins/web"
 )
 
-// fitsJS lists what doesn't fit a phone: the page, the sidebar or the menu
-// scrolling sideways, a visible control ending past the screen's edge or
-// squeezed too short to read, or the Logs panes drawn over each other.
-// Only the inner scrollers (DESIGN.md) may be wider than the screen.
 const fitsJS = `(() => {
   const bad = [];
   for (const sel of ['.page', '.side', '#nav']) {
@@ -55,35 +51,21 @@ const fitsJS = `(() => {
   return bad;
 })()`
 
-// tapsOpen waits out layout.html's tap guard: once a form or a button
-// posts, the page takes no tap until the answer is 400ms old. A step that
-// taps soon after an answer waits here first.
-// It is also how a step waits out a double tap: while a post is in flight
-// the guard is up, so once it is open any second post has been answered.
 var tapsOpen = chromedp.Poll(`!(performance.now() < document.querySelector('.app').tapUntil)`, nil, chromedp.WithPollingTimeout(6*time.Second))
 
-// datastarUpJS is true once Datastar is up: the status strip's first GET is
-// back.
 const datastarUpJS = `performance.getEntriesByType('resource').some(e => e.name.includes('/ui/status'))`
 
-// datastarUp waits for Datastar on a page of a warm browser.
 var datastarUp = chromedp.Poll(datastarUpJS, nil, chromedp.WithPollingTimeout(6*time.Second))
 
-// visit opens to and waits for Datastar.
 func visit(to string) chromedp.Action {
 	return chromedp.Tasks{chromedp.Navigate(to), datastarUp}
 }
 
-// toastSays waits for the toast of kind ok or err to say text, and for the
-// answer that brought it to end (the tap guard is no longer up for it): the
-// toast is its first patch, and the rest (a create's fresh region, sent
-// after a flush) can land a moment later.
 func toastSays(kind, text string) chromedp.Action {
-	q := strconv.Quote // a Go-quoted ASCII string is a JS string literal
+	q := strconv.Quote
 	return chromedp.Poll(`(t => t.classList.contains(`+q(kind)+`) && t.textContent.includes(`+q(text)+`))(document.getElementById('toast')) && document.querySelector('.app').tapUntil !== Infinity`, nil, chromedp.WithPollingTimeout(6*time.Second))
 }
 
-// tapTwice taps twice, 120ms apart, at the spot the JS expression at gives.
 func tapTwice(at string) chromedp.Action {
 	return chromedp.ActionFunc(func(ctx context.Context) error {
 		var xy []float64
@@ -101,14 +83,10 @@ func tapTwice(at string) chromedp.Action {
 	})
 }
 
-// doubleTap taps the middle of sel twice at one spot.
 func doubleTap(sel string) chromedp.Action {
 	return tapTwice(`(r => [r.left + r.width / 2, r.top + r.height / 2])(document.querySelector(` + strconv.Quote(sel) + `).getBoundingClientRect())`)
 }
 
-// transientCDP are the errors of a step that met a JavaScript context or a
-// node just replaced, by a navigation or a morph: the same step a moment
-// later works.
 var transientCDP = []string{
 	"Cannot find context with specified id",
 	"Execution context was destroyed",
@@ -117,9 +95,6 @@ var transientCDP = []string{
 	"No node with given id found",
 }
 
-// run is chromedp.Run giving each step (each one in a Tasks) up to five
-// tries, 100ms apart, while it fails on a transient CDP error. A step fails
-// that way in its lookups, before a tap it makes, so it taps once.
 func run(ctx context.Context, actions ...chromedp.Action) error {
 	return chromedp.Run(ctx, retried(actions))
 }
@@ -149,25 +124,14 @@ func retried(actions chromedp.Tasks) chromedp.Action {
 	})
 }
 
-// placeJS is where the page is: how far down it is scrolled (the .page
-// scroller and the window), and ref's top and bottom on a screen innerHeight
-// tall; null without ref.
 func placeJS(ref string) string {
 	return `(e => e && (r => [(document.querySelector('.page')?.scrollTop || 0) + scrollY, r.top, r.bottom, innerHeight])(e.getBoundingClientRect()))(document.querySelector(` + strconv.Quote(ref) + `))`
 }
 
-// markPlace puts sel's element in the middle of the screen, sets the marker
-// a reload would lose, and notes the place (placeJS) of ref's element: the
-// one tapped, or a neighbour when the answer replaces it.
 func markPlace(sel, ref string, at *[]float64) chromedp.Action {
 	return chromedp.Evaluate(`document.querySelector(`+strconv.Quote(sel)+`).scrollIntoView({block: 'center'}); window.inlineMark = 'kept'; `+placeJS(ref), at)
 }
 
-// stayed checks, after markPlace and an answer in place, that the page stayed
-// where the operator was: the marker is there (no reload); a page scrolled
-// past 100px still is (it didn't jump to the top); ref is still on the
-// screen, within 60px of where it was (room for Chrome's scroll anchoring and
-// a line of text changing above it); and the page fits.
 func stayed(t *testing.T, step, ref string, at *[]float64) chromedp.Action {
 	return chromedp.ActionFunc(func(ctx context.Context) error {
 		var now []float64
@@ -199,22 +163,12 @@ func stayed(t *testing.T, step, ref string, at *[]float64) chromedp.Action {
 	})
 }
 
-// chromeSignedIn starts Chrome at w×h and signs in to s, served through
-// served(), the chain the operator's browser meets: opening page sends the
-// visitor to the sign-in form, which brings them back there (a
-// Referrer-Policy or Origin regression breaks this first). Narrower than
-// 640px it is a phone: mobile and touch emulation, since headless windows are
-// at least 500px wide and touch makes the 44px targets apply. Every browser
-// test starts here (plan §6.2). It skips without Chrome; the browser and then
-// the server close when the test ends.
 func chromeSignedIn(t *testing.T, s *Server, w, h int, page string) (context.Context, *httptest.Server) {
 	t.Helper()
 	chrome := testChrome(t)
 	stress := os.Getenv("TENANT_CHROME_STRESS") == "1"
 	handler := s.served()
 	if stress {
-		// A busy runner's server answers late and out of order: each
-		// request waits up to a quarter second first.
 		served := handler
 		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			time.Sleep(rand.N(250 * time.Millisecond))
@@ -223,9 +177,6 @@ func chromeSignedIn(t *testing.T, s *Server, w, h int, page string) (context.Con
 	}
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
-	// chromedp waits 20s for Chrome's DevTools URL by default; a cold Chrome on
-	// the Windows runner has taken longer than that on both tries (PR #40's CI),
-	// so the start-up gets the minute the sign-in gets.
 	opts := append(chromedp.DefaultExecAllocatorOptions[:], chromedp.ExecPath(chrome), chromedp.WindowSize(w, h), chromedp.WSURLReadTimeout(time.Minute))
 	var phone []chromedp.EmulateViewportOption
 	if w < 640 {
@@ -233,21 +184,15 @@ func chromeSignedIn(t *testing.T, s *Server, w, h int, page string) (context.Con
 	}
 	var signIn, back string
 	var width int
-	var gaps []float64 // the sign-in card's space on the left and right
+	var gaps []float64
 	var err error
 	var ctx context.Context
-	// A CI runner's Chrome now and then hangs before the first page loads
-	// (seen on macOS): the sign-in gets a minute, then one fresh browser.
-	// An app bug fails both tries.
 	for try := 1; ; try++ {
 		actx, cancelAlloc := chromedp.NewExecAllocator(context.Background(), opts...)
 		bctx, cancelBrowser := chromedp.NewContext(actx)
 		tctx, cancelTimeout := context.WithTimeout(bctx, 3*time.Minute)
 		stop := func() { cancelTimeout(); cancelBrowser(); cancelAlloc() }
 		signIn, back, width, gaps = "", "", 0, nil
-		// The first Run starts the browser and ties it to tctx, so the minute
-		// is a timer that stops this browser, not a child context (whose end
-		// would close the browser after a good sign-in too).
 		done := make(chan error, 1)
 		go func() {
 			done <- chromedp.Run(tctx,
@@ -266,8 +211,6 @@ func chromeSignedIn(t *testing.T, s *Server, w, h int, page string) (context.Con
 		select {
 		case err = <-done:
 		case <-time.After(time.Minute):
-			// Kill the hung Chrome first: the browser context's cancel
-			// waits for its process to exit, which only the allocator does.
 			cancelAlloc()
 			<-done
 			err = errors.New("no sign-in within a minute")
@@ -286,8 +229,6 @@ func chromeSignedIn(t *testing.T, s *Server, w, h int, page string) (context.Con
 	if next := "/settings?" + (url.Values{"next": {page}}).Encode(); !strings.HasSuffix(signIn, next) || back != srv.URL+page {
 		t.Fatalf("sign-in went %s → %s, want %s → %s", signIn, back, next, page)
 	}
-	// A cold Chrome on the Windows runner can drop the first viewport
-	// override; set it again before measuring anything.
 	for try := 0; width != w && try < 20; try++ {
 		time.Sleep(100 * time.Millisecond)
 		if err := chromedp.Run(ctx, chromedp.EmulateViewport(int64(w), int64(h), phone...), chromedp.Evaluate(`innerWidth`, &width)); err != nil {
@@ -295,20 +236,14 @@ func chromeSignedIn(t *testing.T, s *Server, w, h int, page string) (context.Con
 		}
 	}
 	if width != w {
-		if runtime.GOOS == "windows" { // now and then that runner's Chrome ignores it for good (innerWidth 489 = the 500px minimum window); the phone layout is checked on the other runners
+		if runtime.GOOS == "windows" {
 			t.Skipf("Chrome on this Windows runner ignores the viewport override: innerWidth = %d, want %d", width, w)
 		}
 		t.Fatalf("innerWidth = %d, want %d", width, w)
 	}
-	// #ui-status is there before Datastar: a tap sooner can miss its
-	// handlers (a Logs row, a link, then opened its own page). The browser is
-	// still cold, so this wait gets the sign-in's minute: a busy Windows
-	// runner has taken most of a minute to sign in, then over 6s for this.
 	if err := run(ctx, chromedp.Poll(datastarUpJS, nil, chromedp.WithPollingTimeout(time.Minute))); err != nil {
 		t.Fatalf("waiting for Datastar: %v", err)
 	}
-	// TENANT_CHROME_STRESS=1 also slows the page's CPU fourfold, as a busy
-	// CI runner does, to find the waits that only hold on a fast machine.
 	if stress {
 		if err := chromedp.Run(ctx, emulation.SetCPUThrottlingRate(4)); err != nil {
 			t.Fatalf("slowing the CPU: %v", err)
@@ -320,10 +255,6 @@ func chromeSignedIn(t *testing.T, s *Server, w, h int, page string) (context.Con
 	return ctx, srv
 }
 
-// The dashboard shell on a phone (390x844), signed in through the form: every
-// page fits the screen with the populated fakes, the menu opens and
-// navigates, Models' Remove goes through its confirm step, and the busy strip
-// comes and goes. TENANT_UI_SCREENSHOT=<dir> keeps a screenshot of each page.
 func TestUIShellInChrome(t *testing.T) {
 	runner := newBlockRunner()
 	s := harnessServer(t, Config{Addr: "127.0.0.1:0", Auth: GenerateToken()}, populated, runner)
@@ -354,7 +285,6 @@ func TestUIShellInChrome(t *testing.T) {
 		}
 	}
 
-	// The menu: hidden until Menu opens it, fits, ends with Log out, navigates.
 	var hidden, open, logoutShown bool
 	var navBad []string
 	var loc string
@@ -381,7 +311,6 @@ func TestUIShellInChrome(t *testing.T) {
 		t.Errorf("the open menu at 390px: %s", b)
 	}
 
-	// Models' Remove: the first click only opens the step; Yes removes.
 	models := s.models.(*fakeModelCtl)
 	name := models.models[1].Name
 	row := `#model-` + name
@@ -391,12 +320,12 @@ func TestUIShellInChrome(t *testing.T) {
 		chromedp.Navigate(srv.URL+"/models"),
 		chromedp.WaitVisible(row, chromedp.ByQuery),
 		chromedp.Click(row+` details.confirm-step:last-of-type > summary`, chromedp.ByQuery),
-		tapsOpen, // a step just opened
+		tapsOpen,
 		chromedp.WaitVisible(row+` details[open] .confirm-box`, chromedp.ByQuery),
 		chromedp.Evaluate(fitsJS, &boxBad),
 		shoot("models-confirm"),
 		chromedp.Click(row+` details[open] .confirm-box button`, chromedp.ByQuery),
-		chromedp.WaitVisible(`#toast.ok`, chromedp.ByQuery), // in place (formDone)
+		chromedp.WaitVisible(`#toast.ok`, chromedp.ByQuery),
 		chromedp.Text(`#toast`, &flash, chromedp.ByQuery),
 	)
 	if err != nil {
@@ -409,8 +338,6 @@ func TestUIShellInChrome(t *testing.T) {
 		t.Errorf("the open confirm step at 390px: %s", b)
 	}
 
-	// The busy line: a chat turn shows behind the bell on another page, and
-	// goes within 4s of the turn ending (the 3s poll while busy).
 	chatSend(t, s, "hello")
 	awaitStart(t, runner)
 	var busy string
@@ -432,11 +359,6 @@ func TestUIShellInChrome(t *testing.T) {
 	}
 }
 
-// The paused banner and a stale sign-in, in a real browser (§2.7, D30). A
-// live stream keeps the banner hidden; a dropped one shows it at once. Once
-// the sign-in goes stale (a new key), the next Datastar request's 401 sends
-// the page to the sign-in form, rather than the tab polling on, refused, into
-// the Security log.
 func TestLiveBannerInChrome(t *testing.T) {
 	s := New(Config{Addr: "127.0.0.1:0", Auth: GenerateToken()}, nil, nil, nil, agent.NewBroker(0), nil)
 	s.SetSafety(&stripSafety{}, nil)
@@ -459,8 +381,6 @@ func TestLiveBannerInChrome(t *testing.T) {
 	sctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 	err = run(sctx,
-		// The stream retries a second after the drop, now with a stale key;
-		// if it beat the cookie, the strip's 20s poll is the next request.
 		network.SetCookie(dashCookieName, "stale").WithURL(srv.URL).WithPath("/").WithHTTPOnly(true),
 		chromedp.WaitVisible(`input[name=token]`, chromedp.ByQuery),
 		chromedp.Location(&loc),
@@ -473,11 +393,6 @@ func TestLiveBannerInChrome(t *testing.T) {
 	}
 }
 
-// testChrome is the browser the browser tests drive: the one the web plugin
-// would find, or the one at TENANT_CHROME, which is how a page is seen as an
-// older Chromium draws it (Edge 143 put the open alerts off a phone's screen
-// while 158 did not, Windows Server 2025, 2026-12-07). The test skips where
-// there is no browser, and fails when the one that was named is not there.
 func testChrome(t *testing.T) string {
 	t.Helper()
 	named := os.Getenv("TENANT_CHROME")
@@ -491,12 +406,6 @@ func testChrome(t *testing.T) string {
 	return chrome
 }
 
-// The alerts bell on a phone (TEN-547, once UX-9's strip): two notices and a
-// waiting request take no room on the page, the bell counts them, and a tap
-// opens them on the screen with 44px links: under the bell, with a margin on
-// both sides. Chromium 143 hung the box 40px off the left of the screen, and
-// 158 put it flush against the edge, while it was placed with position-area
-// (Windows Server 2025's Edge, 2026-12-07; TENANT_CHROME names the browser).
 func TestStatusStripPhoneInChrome(t *testing.T) {
 	s := New(Config{Addr: "127.0.0.1:0", Auth: GenerateToken()}, nil, nil, nil, nil, nil)
 	s.SetApprovals(&fakeApprovals{pending: []PendingApproval{{ID: "ap-1"}}})
@@ -511,7 +420,7 @@ func TestStatusStripPhoneInChrome(t *testing.T) {
 	var closed float64
 	var count string
 	var small, off []string
-	var gap []float64 // the open box: its space on the left and the right, and below the bell
+	var gap []float64
 	if err := run(ctx,
 		chromedp.WaitReady("#ui-status .notice", chromedp.ByQuery),
 		chromedp.Evaluate(`document.getElementById('alerts').getBoundingClientRect().height`, &closed),
@@ -538,16 +447,11 @@ func TestStatusStripPhoneInChrome(t *testing.T) {
 	}
 }
 
-// A small phone (360px) signs in with room on both sides of the card: the
-// page's grid track used to size to the card's 360px and push it off the
-// right edge. chromeSignedIn measures the gaps.
 func TestSignInSmallPhoneInChrome(t *testing.T) {
 	s := New(Config{Addr: "127.0.0.1:0", Auth: GenerateToken()}, nil, nil, nil, agent.NewBroker(0), nil)
 	chromeSignedIn(t, s, 360, 740, "/")
 }
 
-// run's retries: a step failing on a transient CDP error runs again, one in
-// a Tasks too; any other error ends the run there.
 func TestRetriedSteps(t *testing.T) {
 	var tries []string
 	step := func(name string, errs ...error) chromedp.Action {

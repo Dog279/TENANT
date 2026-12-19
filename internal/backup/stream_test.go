@@ -19,7 +19,6 @@ import (
 	"filippo.io/age/armor"
 )
 
-// testFiles is the staged content the stream tests round-trip.
 var testFiles = []struct {
 	path, body string
 	kind       Kind
@@ -34,8 +33,6 @@ func sum(s string) string {
 	return hex.EncodeToString(h[:])
 }
 
-// stage writes testFiles under a temp dir and returns a manifest for them and
-// an opener for writeStream.
 func stage(t *testing.T) (*Manifest, func(Entry) (*os.File, error)) {
 	t.Helper()
 	dir := t.TempDir()
@@ -97,7 +94,7 @@ func scrypt(t *testing.T, pass string) (*age.ScryptRecipient, *age.ScryptIdentit
 	if err != nil {
 		t.Fatal(err)
 	}
-	rcp.SetWorkFactor(10) // fast for tests
+	rcp.SetWorkFactor(10)
 	id, err := age.NewScryptIdentity(pass)
 	if err != nil {
 		t.Fatal(err)
@@ -144,7 +141,6 @@ func TestStreamRoundTripX25519AndArmor(t *testing.T) {
 	if _, _, err := readAll(t, bin.Bytes(), id); err != nil {
 		t.Fatalf("binary: %v", err)
 	}
-	// The age CLI can armor a backup; Tenant reads that form too.
 	var armored bytes.Buffer
 	aw := armor.NewWriter(&armored)
 	if _, err := aw.Write(bin.Bytes()); err != nil {
@@ -158,8 +154,6 @@ func TestStreamRoundTripX25519AndArmor(t *testing.T) {
 	}
 }
 
-// rawTar builds a backup stream entry by entry, so tests can write what
-// writeStream never would.
 type rawEntry struct {
 	name, body string
 	typ        byte

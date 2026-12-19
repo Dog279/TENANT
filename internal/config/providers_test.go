@@ -6,8 +6,6 @@ import (
 	"tenant/internal/model/backend/claudecode"
 )
 
-// config keeps its own copy of the claudecode discovery sentinel so it need
-// not import a model backend; the two must never drift.
 func TestClaudeCodeSentinelMatchesTheBackend(t *testing.T) {
 	if ClaudeCodeAutoEndpoint != claudecode.AutoEndpoint {
 		t.Fatalf("ClaudeCodeAutoEndpoint = %q, backend says %q", ClaudeCodeAutoEndpoint, claudecode.AutoEndpoint)

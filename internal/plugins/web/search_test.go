@@ -9,9 +9,6 @@ import (
 	"testing"
 )
 
-// NewSearcher picks Brave when a key is present, DDG otherwise. A whitespace-
-// only key counts as "no key" — so a stray space in credentials.json doesn't
-// silently route to Brave without auth.
 func TestNewSearcher_PicksByKey(t *testing.T) {
 	if s := NewSearcher(Config{}); s.Name() != "duckduckgo" {
 		t.Fatalf("no key: want duckduckgo, got %s", s.Name())
@@ -24,8 +21,6 @@ func TestNewSearcher_PicksByKey(t *testing.T) {
 	}
 }
 
-// parseDDGResults must extract title/url/snippet from DDG's lite HTML layout,
-// decode the uddg redirect param, strip HTML tags, and honor the k cap.
 func TestParseDDGResults(t *testing.T) {
 	const html = `
 <html><body>
@@ -60,9 +55,6 @@ func TestParseDDGResults(t *testing.T) {
 	}
 }
 
-// decodeDDGHref handles both the "//duckduckgo.com/l/?uddg=..." redirect form
-// and a direct http(s) link. Anything else (mailto:, javascript:, malformed)
-// must be dropped — we do NOT want the agent following weird schemes.
 func TestDecodeDDGHref(t *testing.T) {
 	cases := []struct{ in, want string }{
 		{"//duckduckgo.com/l/?uddg=https%3A%2F%2Fgo.dev%2F", "https://go.dev/"},
@@ -78,8 +70,6 @@ func TestDecodeDDGHref(t *testing.T) {
 	}
 }
 
-// stripTags removes HTML, collapses whitespace, decodes the entities DDG
-// actually emits. Regression-guards the "<b>foo</b>" + "&amp;" cases.
 func TestStripTags(t *testing.T) {
 	in := `<a href="x"><b>Foo</b>&amp;Bar    baz</a>`
 	if got := stripTags(in); got != "Foo&Bar baz" {
@@ -87,12 +77,10 @@ func TestStripTags(t *testing.T) {
 	}
 }
 
-// FormatSearchResults must produce a numbered list the model can act on —
-// title, URL, optional snippet on the next indented line.
 func TestFormatSearchResults(t *testing.T) {
 	out := FormatSearchResults("duckduckgo", "go", []SearchResult{
 		{Title: "Go", URL: "https://go.dev", Snippet: "the lang"},
-		{Title: "Spec", URL: "https://go.dev/ref/spec"}, // no snippet
+		{Title: "Spec", URL: "https://go.dev/ref/spec"},
 	})
 	if !strings.Contains(out, "2 result(s) from duckduckgo for \"go\":") {
 		t.Fatalf("header wrong: %q", out)
@@ -108,7 +96,6 @@ func TestFormatSearchResults(t *testing.T) {
 	}
 }
 
-// parseBraveResults decodes the documented JSON shape and honors k.
 func TestParseBraveResults(t *testing.T) {
 	const body = `{"web":{"results":[
 		{"title":"Go","url":"https://go.dev","description":"The <b>Go</b> language"},
@@ -130,10 +117,6 @@ func TestParseBraveResults(t *testing.T) {
 	}
 }
 
-// HandleSearch validates args (empty query → tool-level error), clamps k to a
-// sane range, calls the configured searcher, and formats the result. We
-// stand up a fake Brave endpoint via httptest so this stays hermetic — no
-// network, no DDG flakiness.
 func TestHandleSearch_BraveEndToEnd(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Subscription-Token") != "test-key" {
@@ -147,13 +130,7 @@ func TestHandleSearch_BraveEndToEnd(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	// Swap the package-level client + override the endpoint via a key/test-only
-	// constructor would be cleaner — but the simplest hermetic seam is to point
-	// the brave searcher at the test server directly.
 	s := &braveSearcher{key: "test-key", http: srv.Client()}
-	// Re-implement the request against our test URL: we exercise the parser +
-	// auth header contract; the URL builder is straightforward string concat
-	// already covered by Search itself when reachable.
 	results, err := s.search(context.Background(), "go modules", 5, srv.URL)
 	if err != nil {
 		t.Fatalf("search: %v", err)
@@ -163,9 +140,6 @@ func TestHandleSearch_BraveEndToEnd(t *testing.T) {
 	}
 }
 
-// HandleSearch surface contract: missing query is a tool-level error (isErr
-// true), not a transport error (err nil) — the model sees the message and can
-// fix its call, the run continues.
 func TestHandleSearch_RejectsEmptyQuery(t *testing.T) {
 	out, isErr, err := HandleSearch(context.Background(), Config{}, json.RawMessage(`{"query":""}`))
 	if err != nil {

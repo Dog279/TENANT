@@ -2,16 +2,12 @@ package imessage
 
 import "testing"
 
-// The invisible runes we strip, named for readable test cases. Defined via
-// numeric (\u) escapes so the test source file itself never embeds a
-// literal BOM (Go rejects a BOM mid-file) or an invisible-but-present
-// character a reviewer can't see.
 const (
-	bom = "\uFEFF" // ZERO WIDTH NO-BREAK SPACE / byte-order mark
-	zws = "\u200B" // ZERO WIDTH SPACE
-	zwn = "\u200C" // ZERO WIDTH NON-JOINER
-	zwj = "\u200D" // ZERO WIDTH JOINER
-	wj  = "\u2060" // WORD JOINER
+	bom = "\uFEFF"
+	zws = "\u200B"
+	zwn = "\u200C"
+	zwj = "\u200D"
+	wj  = "\u2060"
 )
 
 func TestSanitizeOutbound(t *testing.T) {
@@ -31,16 +27,10 @@ func TestSanitizeOutbound(t *testing.T) {
 		{"leading ZWJ stripped", zwj + "hi", "hi"},
 		{"leading word-joiner stripped", wj + "hi", "hi"},
 		{"mixed run of edge zero-width stripped", bom + zws + zwj + "ok" + zwn + wj, "ok"},
-		// Interior zero-width MUST be preserved: a ZWJ between two
-		// codepoints is exactly how composed emoji are built; rewriting it
-		// would corrupt the visible glyph.
 		{"interior ZWJ preserved", "a" + zwj + "b", "a" + zwj + "b"},
 		{"interior BOM preserved", "a" + bom + "b", "a" + bom + "b"},
 		{"emoji ZWJ sequence preserved", "\U0001F468" + zwj + "\U0001F469", "\U0001F468" + zwj + "\U0001F469"},
-		// Edges trimmed but a load-bearing interior ZWJ kept.
 		{"edges trimmed interior kept", bom + "a" + zwj + "b" + bom, "a" + zwj + "b"},
-		// Ordinary whitespace is NOT our concern -- it is visible content and
-		// must survive (only the invisible send-drop triggers are removed).
 		{"surrounding spaces preserved", "  hi  ", "  hi  "},
 		{"only zero-width collapses to empty", bom + zws + wj, ""},
 		{"newlines preserved", "line1\nline2", "line1\nline2"},

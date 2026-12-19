@@ -7,10 +7,6 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
-// railScrollJS opens the rail, appends 200 lines the way the events stream
-// does, and returns what is wrong: the rail has to stay inside the chat row
-// and scroll there, the page must not get longer, and the newest line has to
-// show, also after more lines arrive.
 const railScrollJS = `(() => {
 	const d = document.querySelector('.activity'), lines = document.querySelector('#activity-rail'),
 		rail = lines.parentElement, page = document.querySelector('.page'), row = document.querySelector('.chat-row');
@@ -28,9 +24,6 @@ const railScrollJS = `(() => {
 	return bad.join('; ');
 })()`
 
-// The activity rail scrolls on its own beside the chat, and under it on a
-// phone (DESIGN.md "The activity rail"): a long run's lines never make the
-// page longer or run under the message box, and the rail follows the newest.
 func TestChatRailScrollsInChrome(t *testing.T) {
 	s := harnessServer(t, Config{Addr: "127.0.0.1:0", Auth: GenerateToken()}, populated, nil)
 	for _, size := range [][2]int{{1280, 800}, {390, 844}} {

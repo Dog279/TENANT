@@ -1,11 +1,5 @@
 package eval
 
-// skip_test.go pins the TEN-198 contract: a live task requiring a tool the
-// environment doesn't have is SKIPPED — recorded with a reason, excluded
-// from pass/fail aggregates, baselines, and baseline pairing. ~20 of 57
-// catalog tasks need plugins eval never auto-enables (interactive auth);
-// scoring them zero measured the environment, not the agent.
-
 import (
 	"context"
 	"strings"
@@ -54,7 +48,7 @@ func TestRunOne_RunsWhenToolsPresent(t *testing.T) {
 
 func TestRunOne_NoMustCallNeverSkips(t *testing.T) {
 	h := &Harness{
-		AvailableTools: map[string]struct{}{}, // empty set, nothing available
+		AvailableTools: map[string]struct{}{},
 		AgentFactory: func(context.Context, string) (AgentRunner, func() error, error) {
 			return ten197Runner{}, nil, nil
 		},
@@ -88,7 +82,7 @@ func TestRunOne_FixtureNeverSkips(t *testing.T) {
 		},
 	}
 	task.Expected.MustCall = []ExpectedToolCall{{Tool: "imessage_read_chat"}}
-	h := &Harness{AvailableTools: map[string]struct{}{}} // nothing available
+	h := &Harness{AvailableTools: map[string]struct{}{}}
 	res := h.runOne(context.Background(), task)
 	if res.Skipped {
 		t.Fatal("fixture tasks carry their own canned calls — never environment-skipped")
@@ -98,7 +92,6 @@ func TestRunOne_FixtureNeverSkips(t *testing.T) {
 	}
 }
 
-// Skipped tasks are invisible to every consumer that judges the agent.
 func TestSkipped_ExcludedEverywhere(t *testing.T) {
 	skipped := TaskResult{TaskID: "limbo", Category: "c", Skipped: true, SkipReason: "tool unavailable: x_post"}
 	rep := &Report{

@@ -9,8 +9,6 @@ import (
 	"testing"
 )
 
-// --- validateDiscordToken ---
-
 func TestValidateDiscordToken_TooShort(t *testing.T) {
 	err := validateDiscordToken("short")
 	if err == nil {
@@ -22,9 +20,6 @@ func TestValidateDiscordToken_TooShort(t *testing.T) {
 }
 
 func TestValidateDiscordToken_LeadingSpace(t *testing.T) {
-	// TrimSpace strips leading/trailing space, so the whitespace check
-	// only fires on *internal* whitespace.  Use an embedded space to
-	// exercise that path.
 	err := validateDiscordToken("abcd 12345678901234567890123456789012345678901234567890123456")
 	if err == nil {
 		t.Fatal("expected error for token with embedded space")
@@ -52,7 +47,7 @@ func TestValidateDiscordToken_SurroundedQuotes(t *testing.T) {
 }
 
 func TestValidateDiscordToken_Valid72(t *testing.T) {
-	token := strings.Repeat("a", 72) // valid, long enough, no whitespace/quotes
+	token := strings.Repeat("a", 72)
 	err := validateDiscordToken(token)
 	if err != nil {
 		t.Fatalf("valid 72-char token rejected: %v", err)
@@ -60,14 +55,12 @@ func TestValidateDiscordToken_Valid72(t *testing.T) {
 }
 
 func TestValidateDiscordToken_Boundary60(t *testing.T) {
-	token := strings.Repeat("a", 60) // exactly 60 chars — boundary
+	token := strings.Repeat("a", 60)
 	err := validateDiscordToken(token)
 	if err != nil {
 		t.Fatalf("60-char token (boundary) rejected: %v", err)
 	}
 }
-
-// --- probeDiscordWith ---
 
 func TestProbeDiscordWith_200OK(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -196,7 +189,6 @@ func TestProbeDiscordWith_500(t *testing.T) {
 
 func TestProbeDiscordWith_MissingToken(t *testing.T) {
 	creds, _ := loadCredentials(t.TempDir())
-	// deliberately do NOT set the token
 	_, err := probeDiscordWith(context.Background(), creds, nil, discordProbeDeps{})
 	if err == nil {
 		t.Fatal("expected error when token is missing")
@@ -207,20 +199,12 @@ func TestProbeDiscordWith_MissingToken(t *testing.T) {
 }
 
 func TestProbeDiscordWith_DefaultHTTP(t *testing.T) {
-	// Verify that a zero-valued discordProbeDeps falls through to
-	// http.DefaultClient (production path). We don't want a test
-	// server in this case, so we verify the deps field is optional.
-	// Since we can't reach actual discord.com reliably in CI, just
-	// confirm the code path compiles and doesn't panic with nil HTTP.
-	// This is a compile-time + zero-value sanity check.
 	_ = func() {
 		d := discordProbeDeps{}
-		_ = d.HTTP    // nil — should be OK, default client used
-		_ = d.baseURL // empty — should use prod URL
+		_ = d.HTTP
+		_ = d.baseURL
 	}
 }
-
-// --- Catalog registration ---
 
 func TestDiscordRegisteredInSkillKinds(t *testing.T) {
 	if _, ok := skillKinds["discord"]; !ok {
@@ -236,7 +220,6 @@ func TestDiscordRegisteredInSkillKinds(t *testing.T) {
 	if len(k.Fields) != 2 {
 		t.Errorf("expected 2 fields (token + operator_id), got %d", len(k.Fields))
 	}
-	// Field 0: token (secret)
 	tok := k.Fields[0]
 	if tok.Key != "token" {
 		t.Errorf("field 0 key = %q, want %q", tok.Key, "token")
@@ -250,7 +233,6 @@ func TestDiscordRegisteredInSkillKinds(t *testing.T) {
 	if tok.Validate == nil {
 		t.Error("token field must have a Validate function")
 	}
-	// Field 1: operator_id (non-secret)
 	op := k.Fields[1]
 	if op.Key != "operator_id" {
 		t.Errorf("field 1 key = %q, want %q", op.Key, "operator_id")
@@ -266,8 +248,6 @@ func TestDiscordRegisteredInSkillKinds(t *testing.T) {
 	}
 }
 
-// --- validateDiscordUserID ---
-
 func TestValidateDiscordUserID_Valid(t *testing.T) {
 	err := validateDiscordUserID("123456789012345678")
 	if err != nil {
@@ -276,7 +256,6 @@ func TestValidateDiscordUserID_Valid(t *testing.T) {
 }
 
 func TestValidateDiscordUserID_ValidShort(t *testing.T) {
-	// 17-digit snowflake — minimum length
 	err := validateDiscordUserID("10000000000000000")
 	if err != nil {
 		t.Fatalf("17-digit snowflake rejected: %v", err)
@@ -284,7 +263,6 @@ func TestValidateDiscordUserID_ValidShort(t *testing.T) {
 }
 
 func TestValidateDiscordUserID_ValidLong(t *testing.T) {
-	// 20-digit snowflake — maximum length
 	err := validateDiscordUserID("99999999999999999999")
 	if err != nil {
 		t.Fatalf("20-digit snowflake rejected: %v", err)

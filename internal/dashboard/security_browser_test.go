@@ -12,18 +12,9 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
-// cspWatch runs in every document before its own scripts: it keeps the
-// Content-Security-Policy violations the browser reports, and counts
-// Datastar's fetches, which only happen once Datastar has evaluated an
-// expression (it needs unsafe-eval to).
 const cspWatch = `addEventListener('securitypolicyviolation', e => (window.__csp = window.__csp || []).push(e.violatedDirective + ' ' + e.blockedURI));
 document.addEventListener('datastar-fetch', () => { window.__ds = (window.__ds || 0) + 1 });`
 
-// D31 in a real browser: under the dashboard's Content-Security-Policy every
-// page still works, signed in through the form (Datastar runs: each page's
-// status strip fetches /ui/status), with no violation reported and no script
-// error. And the policy bites: an inline script, an on*= handler and a
-// javascript: link put into a page never run.
 func TestCSPInChrome(t *testing.T) {
 	s := harnessServer(t, Config{Addr: "127.0.0.1:0", Auth: GenerateToken()}, populated, nil)
 	ctx, srv := chromeSignedIn(t, s, 1280, 900, "/")

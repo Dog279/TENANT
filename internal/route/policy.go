@@ -8,18 +8,11 @@ import (
 )
 
 var (
-	// ErrInvalidClassifierLabel marks a malformed short-prompt verdict. The
-	// engine treats it as a classifier failure for circuit-breaker purposes.
 	ErrInvalidClassifierLabel = errors.New("route: policy: invalid classifier label")
-	// ErrInvalidPolicyInput marks caller-owned policy metadata errors. These
-	// degrade to the planner but must not make a healthy classifier look dead.
-	ErrInvalidPolicyInput = errors.New("route: policy: invalid input")
+	ErrInvalidPolicyInput     = errors.New("route: policy: invalid input")
 )
 
 const (
-	// LongPromptTokens is the deterministic threshold above which the
-	// classifier is not trusted. Supra's input is intentionally bounded, so a
-	// long prompt is routed by policy instead of classifying a truncation.
 	LongPromptTokens = 3500
 
 	DefaultNeverCloud          = true
@@ -27,8 +20,6 @@ const (
 	DefaultStickySession       = true
 )
 
-// Tier is the binary routing tier. Tiers map to roles at wiring time; they are
-// never profile IDs.
 type Tier string
 
 const (
@@ -36,7 +27,6 @@ const (
 	TierBig   Tier = "big"
 )
 
-// Override is a one-turn operator clamp carried separately from the prompt.
 type Override string
 
 const (
@@ -45,7 +35,6 @@ const (
 	OverrideLocal Override = "local"
 )
 
-// PolicyReason is a stable, loggable explanation of the clamp that won.
 type PolicyReason string
 
 const (
@@ -63,9 +52,6 @@ const (
 	ReasonBreakerOpen       PolicyReason = "breaker_open"
 )
 
-// Target is one immutable role binding available to the policy. Local must be
-// recomputed from the live provider kind for every turn; callers must not cache
-// it across /model swaps.
 type Target struct {
 	Tier              Tier
 	Role              model.Role
@@ -74,10 +60,6 @@ type Target struct {
 	OperationalBudget int
 }
 
-// PolicyInput contains every fact the code-owned clamps may use. Signal and
-// EstTokens are filled by Engine.DecideWithPolicy. StickyTier is non-empty once
-// tool-call syntax has entered the session context; PriorTier is the actual
-// tier used by the previous turn (after any role-resolution fallback).
 type PolicyInput struct {
 	Signal    Signal
 	EstTokens int
@@ -95,14 +77,9 @@ type PolicyInput struct {
 	RunningContextTokens int
 	RunningContextKnown  bool
 
-	// Candidates is the RESERVED TEN-17 join surface. Apply ignores it today:
-	// learned per-(role,profile) evidence blends here once RouteScoringJob
-	// ships, without another PolicyInput schema change.
 	Candidates []Candidate
 }
 
-// PolicyResult is the selected role binding plus the winning explanation.
-// Label is retained as a compatibility alias for the selected tier.
 type PolicyResult struct {
 	Label          string
 	Tier           Tier
@@ -112,21 +89,12 @@ type PolicyResult struct {
 	PrivacyPierced bool
 }
 
-// Policy applies the deterministic clamps. It has no mutable state: session
-// stickiness is represented explicitly in PolicyInput so concurrent agents do
-// not share accidental state.
 type Policy struct{}
 
-// Apply evaluates the clamps in safety order. Named force is the sole privacy
-// escape hatch. One-turn overrides beat stickiness, while never_cloud beats
-// every non-force request for the big target.
 func (Policy) Apply(in PolicyInput) (PolicyResult, error) {
 	small := withTier(in.Small, TierSmall)
 	big := withTier(in.Big, TierBig)
 
-	// Operator overrides are evaluated before session stickiness. !big means
-	// biggest ALLOWED: privacy can still clamp a cloud big target to small. A
-	// one-shot override also beats a standing named force for this turn.
 	switch in.Override {
 	case OverrideBig:
 		if in.NeverCloud && !big.Local {
@@ -140,12 +108,8 @@ func (Policy) Apply(in PolicyInput) (PolicyResult, error) {
 		if small.Local {
 			return makePolicyResult(small, in.Signal.Label, ReasonOperatorLocal, true, false), nil
 		}
-		// The policy cannot manufacture a local model. Degrade to today's
-		// planner path and let the operator-facing status report the standing
-		// cloud-planner notice.
 		return makePolicyResult(small, in.Signal.Label, ReasonNoLocalTarget, true, false), nil
 	case OverrideNone:
-		// continue
 	default:
 		return PolicyResult{}, fmt.Errorf("%w: operator override %q", ErrInvalidPolicyInput, in.Override)
 	}
@@ -162,9 +126,6 @@ func (Policy) Apply(in PolicyInput) (PolicyResult, error) {
 			in.NeverCloud && !force.Local), nil
 	}
 
-	// Once tool-call syntax is in context, keep the actual tier that produced
-	// it. Privacy remains stronger so a live provider swap cannot open a stale
-	// cloud hole.
 	if in.StickySession && (in.StickyTier == TierSmall || in.StickyTier == TierBig) {
 		target := small
 		if in.StickyTier == TierBig {
@@ -173,7 +134,6 @@ func (Policy) Apply(in PolicyInput) (PolicyResult, error) {
 		return finalizeSelection(in, small, big, target, ReasonStickySession, true)
 	}
 
-	// Long prompts never depend on a potentially truncated classifier result.
 	if in.EstTokens > LongPromptTokens {
 		return finalizeSelection(in, small, big, big, ReasonLongPrompt, true)
 	}
@@ -198,9 +158,6 @@ func (Policy) Apply(in PolicyInput) (PolicyResult, error) {
 		return PolicyResult{}, fmt.Errorf("%w %q", ErrInvalidClassifierLabel, in.Signal.Label)
 	}
 
-	// A downswitch is allowed only when the smaller operational budget is
-	// known and can hold the running context. Unknown capacity is not proof of
-	// fit. Privacy still wins if the only safe-capacity target is cloud.
 	return finalizeSelection(in, small, big, target, reason, false)
 }
 

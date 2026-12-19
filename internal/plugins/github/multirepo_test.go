@@ -9,9 +9,6 @@ import (
 	"time"
 )
 
-// openMulti builds a service watching two repos: the primary is writable, the
-// second is watch-only. That is the shape the operator asked for - every repo
-// reports, only some are worked on autonomously.
 func openMulti(t *testing.T, srv *httptest.Server) *Service {
 	t.Helper()
 	svc, err := Open(Config{
@@ -53,8 +50,6 @@ func TestParseRepoEntry_WriteSuffix(t *testing.T) {
 	}
 }
 
-// The round trip through config must not silently downgrade a writable repo to
-// read-only - that would be a safety setting quietly evaporating.
 func TestParseRepos_RoundTripPreservesWrite(t *testing.T) {
 	out, err := ParseRepos("Dog279/TENANT:write, Dog279/bitematch")
 	if err != nil {
@@ -63,15 +58,12 @@ func TestParseRepos_RoundTripPreservesWrite(t *testing.T) {
 	if len(out) != 2 || out[0] != "Dog279/TENANT:write" || out[1] != "Dog279/bitematch" {
 		t.Fatalf("round trip lost the write flag: %v", out)
 	}
-	// Duplicates collapse.
 	out, err = ParseRepos("a/b, a/b, c/d")
 	if err != nil || len(out) != 2 {
 		t.Fatalf("dedup failed: %v %v", out, err)
 	}
 }
 
-// A repo outside the watch list is refused, even though the token may well have
-// access to it. The config is the boundary, not the token's reach.
 func TestResolve_RefusesUnwatchedRepo(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Errorf("unwatched repo reached the network: %s", r.URL.Path)
@@ -84,19 +76,13 @@ func TestResolve_RefusesUnwatchedRepo(t *testing.T) {
 	if !isErr || !strings.Contains(out, "not a configured repository") {
 		t.Fatalf("expected a scope refusal, got isErr=%v out=%q", isErr, out)
 	}
-	// The refusal should tell the operator what IS in scope.
 	if !strings.Contains(out, "Dog279/TENANT") {
 		t.Errorf("refusal should list the configured repos: %q", out)
 	}
 }
 
-// The per-repo authorization: a watch-only repo refuses writes even with the
-// most permissive policy possible. This is the property that makes it safe to
-// watch a repo you never want touched.
 func TestGateWrite_ReadOnlyRepoRefusesEvenWhenApproved(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Only a write aimed at the READ-ONLY repo is a failure; the writable
-		// repo is supposed to reach the network in the second half of this test.
 		if r.Method != http.MethodGet && strings.Contains(r.URL.Path, "/bitematch/") {
 			t.Errorf("write reached the network for a read-only repo: %s %s", r.Method, r.URL.Path)
 		}
@@ -116,8 +102,6 @@ func TestGateWrite_ReadOnlyRepoRefusesEvenWhenApproved(t *testing.T) {
 		t.Fatalf("write to a read-only repo must be refused, got isErr=%v out=%q", isErr, out)
 	}
 
-	// ...while the writable repo still works, so the flag is a real distinction
-	// and not a blanket block.
 	out, isErr, _ = d.Dispatch(context.Background(), call("github_comment",
 		map[string]any{"number": 1, "body": "hi", "repo": "Dog279/TENANT"}))
 	if isErr && strings.Contains(out, "watched read-only") {
@@ -125,7 +109,6 @@ func TestGateWrite_ReadOnlyRepoRefusesEvenWhenApproved(t *testing.T) {
 	}
 }
 
-// Reads must work on a watch-only repo - that is the entire point of watching it.
 func TestReads_WorkOnWatchOnlyRepo(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -137,7 +120,7 @@ func TestReads_WorkOnWatchOnlyRepo(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	d := NewDispatcher(openMulti(t, srv), Policy{}) // no write policy at all
+	d := NewDispatcher(openMulti(t, srv), Policy{})
 	out, isErr, err := d.Dispatch(context.Background(),
 		call("github_get_issue", map[string]any{"number": 3, "repo": "Dog279/bitematch"}))
 	if err != nil || isErr {
@@ -148,8 +131,6 @@ func TestReads_WorkOnWatchOnlyRepo(t *testing.T) {
 	}
 }
 
-// github_changes fans out across every watched repo when no repo is named, and
-// must survive one repo erroring without losing the others.
 func TestChanges_FansOutAndSurvivesPartialFailure(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

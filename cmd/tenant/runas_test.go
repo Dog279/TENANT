@@ -16,7 +16,7 @@ func TestIsServiceAccount(t *testing.T) {
 		{`nt authority\local service`, true},
 		{`NT AUTHORITY\NETWORK SERVICE`, true},
 		{" NETWORK SERVICE ", true},
-		{"S-1-5-18", true}, // SIDs: the same in every language
+		{"S-1-5-18", true},
 		{"s-1-5-19", true},
 		{"S-1-5-20", true},
 		{"S-1-5-18-1", false},

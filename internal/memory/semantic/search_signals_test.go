@@ -8,8 +8,6 @@ import (
 	"tenant/internal/memory/semantic"
 )
 
-// A neutral signals row must not change a fact's search score vs. having
-// no signals row at all — the additive guarantee at the Search level.
 func TestSearch_NeutralSignalsDoNotChangeScore(t *testing.T) {
 	s := mkStore(t)
 	ctx := context.Background()
@@ -32,9 +30,6 @@ func TestSearch_NeutralSignalsDoNotChangeScore(t *testing.T) {
 	}
 }
 
-// A clearly-more-relevant fact must outrank a less-relevant one even when
-// the latter is maximally important + pinned — the MODULATE-never-reorder
-// invariant the ranking comment documents.
 func TestSearch_RelevanceDominatesOverImportance(t *testing.T) {
 	s := mkStore(t)
 	ctx := context.Background()
@@ -42,9 +37,7 @@ func TestSearch_RelevanceDominatesOverImportance(t *testing.T) {
 	relevant, _ := s.Insert(ctx, mkFact("on topic", vecA()))
 	other, _ := s.Insert(ctx, mkFact("off topic", vecB()))
 
-	// Make the off-topic fact maximally important + pinned.
 	_ = s.UpsertSignals(ctx, semantic.Signals{FactID: other, Importance: 1.0, Pinned: true})
-	// And the relevant fact low importance.
 	_ = s.UpsertSignals(ctx, semantic.Signals{FactID: relevant, Importance: 0.1})
 
 	hits, err := s.Search(ctx, semantic.Query{AgentIDs: []string{"main"}, Embedding: vecA(), K: 10, Now: now})
@@ -56,16 +49,13 @@ func TestSearch_RelevanceDominatesOverImportance(t *testing.T) {
 	}
 }
 
-// Among equally-relevant but AGED facts, the higher-importance one ranks
-// higher (stretched decay horizon + quality modulation), where it
-// previously would have tied / been arbitrary.
 func TestSearch_ImportanceRanksAgedFactsHigher(t *testing.T) {
 	s := mkStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
 
 	mk := func(claim string) int64 {
-		f := mkFact(claim, vecA()) // identical embedding ⇒ identical relevance
+		f := mkFact(claim, vecA())
 		f.LastConfirmed = now.Add(-200 * day)
 		f.FirstSeen = now.Add(-200 * day)
 		id, err := s.Insert(ctx, f)

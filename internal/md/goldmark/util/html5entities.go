@@ -30,14 +30,11 @@ func buildHTML5Entities() {
 	})
 }
 
-// HTML5Entity struct represents HTML5 entitites.
 type HTML5Entity struct {
 	Name       string
 	Characters []byte
 }
 
-// LookUpHTML5EntityByName returns (an HTML5Entity, true) if an entity named
-// given name is found, otherwise (nil, false).
 func LookUpHTML5EntityByName(name string) (*HTML5Entity, bool) {
 	buildHTML5Entities()
 	v, ok := _html5entitiesMap[name]

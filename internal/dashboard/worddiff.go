@@ -2,15 +2,11 @@ package dashboard
 
 import "strings"
 
-// diffPart is one run of a word diff: text kept, removed or added.
 type diffPart struct {
 	Text string
-	Op   string // "same", "del" or "ins"
+	Op   string
 }
 
-// wordDiff compares two short texts word by word (longest common
-// subsequence), for comparing versions of a fact. Facts are one sentence, so
-// the quadratic table is small.
 func wordDiff(a, b string) []diffPart {
 	aw, bw := strings.Fields(a), strings.Fields(b)
 	n, m := len(aw), len(bw)

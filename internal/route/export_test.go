@@ -40,9 +40,6 @@ func TestDeriveRowLabelPolicy(t *testing.T) {
 			wantLabel: ExportLabelSmall, wantWeight: ExportWeightDerived, wantSource: ExportSourceDerived,
 		},
 		{
-			// The verification workflow's #8: a shadow decision that SELECTED
-			// big but never ran it must still export as a small correction
-			// when the local turn succeeded.
 			name:    "shadow big-SELECTION over successful local turn → small correction",
 			mutate:  func(d *Decision) { d.SelectedTier = TierBig; d.Label = "big" },
 			outcome: "success", applied: false,
@@ -115,9 +112,6 @@ func TestDeriveRowSkipsWithoutSignalOrPrompt(t *testing.T) {
 	}
 }
 
-// TestFormatTrainingTextRoundTripsThroughParser is the load-bearing property:
-// exported rows must be exactly the frame the strict parser (and therefore the
-// fine-tune) understands, with the derived label substituted.
 func TestFormatTrainingTextRoundTripsThroughParser(t *testing.T) {
 	sig := Signal{Domain: "software", Complexity: 4, Math: false, Code: true, Justification: "multi-step refactor"}
 	text := FormatTrainingText("refactor the auth handler", sig, ExportLabelBig)

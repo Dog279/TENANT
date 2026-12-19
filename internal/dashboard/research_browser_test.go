@@ -13,10 +13,6 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
-// Research in a real browser, on a phone and on a desktop: the phases and
-// then the report stream in with no reload, the report's links are only the
-// web ones, nothing scrolls sideways, a re-render leaves an open Stop step
-// or Details open, and Delete goes through its confirm step. TENANT_UI_SCREENSHOT=<dir> keeps the screenshots.
 func TestResearchPageInChrome(t *testing.T) {
 	for _, w := range []int{390, 1440} {
 		t.Run(fmt.Sprint(w), func(t *testing.T) {
@@ -57,7 +53,7 @@ func TestResearchPageInChrome(t *testing.T) {
 				chromedp.Evaluate(fitsJS, &bad),
 				shoot("running"),
 				chromedp.Click(`#research-live details.confirm-step > summary`, chromedp.ByQuery),
-				tapsOpen, // a step just opened
+				tapsOpen,
 				chromedp.Click(`#research-live details.research-lines > summary`, chromedp.ByQuery),
 				set(ResearchLiveView{Phase: "writing", Running: true, Question: longName(2), Elapsed: "4 min", Lines: lines}),
 				has("#research-live", "Writing the report"),
@@ -88,8 +84,6 @@ func TestResearchPageInChrome(t *testing.T) {
 			for _, b := range bad {
 				t.Errorf("at %dpx: %s", w, b)
 			}
-			// A dropped stream shows the paused banner; the reconnect's
-			// snapshot takes it away again.
 			const shown = `getComputedStyle(document.querySelector('.live-off')).display !== 'none'`
 			var early bool
 			err = run(ctx,
@@ -104,11 +98,10 @@ func TestResearchPageInChrome(t *testing.T) {
 			if w != 390 {
 				return
 			}
-			// Delete: the first click only opens the step; Yes deletes.
 			var flash string
 			err = run(ctx,
 				chromedp.Click(`#research-history details.confirm-step > summary`, chromedp.ByQuery),
-				tapsOpen, // a step just opened
+				tapsOpen,
 				chromedp.WaitVisible(`#research-history details[open] .confirm-box`, chromedp.ByQuery),
 				chromedp.Evaluate(fitsJS, &bad),
 				shoot("delete"),

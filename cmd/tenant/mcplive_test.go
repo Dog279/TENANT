@@ -1,9 +1,5 @@
 package main
 
-// A real Streamable-HTTP MCP server (the go-sdk's, like one the agent would
-// write), adopted into a live mux with no sign-in, no browser and no callback
-// port: the end-to-end path an LLM-built tool takes into Tenant.
-
 import (
 	"context"
 	"encoding/json"
@@ -23,10 +19,6 @@ type echoIn struct {
 	Text string `json:"text"`
 }
 
-// startToolServer serves two tools, "<prefix>echo" (read-only annotated) and
-// "<prefix>write_note". Tool names are GLOBAL in the mux (first registrant
-// wins), so a second server in one test needs its own prefix — as two real
-// servers would need distinct tool names to both be usable.
 func startToolServer(t *testing.T, name, prefix string) *httptest.Server {
 	t.Helper()
 	srv := mcp.NewServer(&mcp.Implementation{Name: name, Version: "0.1"}, nil)
@@ -45,14 +37,13 @@ func startToolServer(t *testing.T, name, prefix string) *httptest.Server {
 
 func liveMux(t *testing.T) (*toolMux, *[]string) { return liveMuxTrust(t, nil) }
 
-// liveMuxTrust is liveMux with persisted connector trust by URL.
 func liveMuxTrust(t *testing.T, trust map[string]string) (*toolMux, *[]string) {
 	t.Helper()
 	asked := &[]string{}
 	mux := newToolMux()
 	mux.SetMCPDeps(mcpRuntimeDeps{
 		Ctx:      context.Background(),
-		Callback: "127.0.0.1:0", // never bound on this path — no server here answers 401
+		Callback: "127.0.0.1:0",
 		CacheDir: t.TempDir(),
 		Log:      slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Confirm: func(_ context.Context, action, detail string) bool {
@@ -90,14 +81,12 @@ func TestToolMux_AdoptsLocalServerLive(t *testing.T) {
 		t.Fatalf("RemoteMCPList = %+v", list)
 	}
 
-	// ask (default): every tool is gated (annotations untrusted) → the operator is prompted.
 	args, _ := json.Marshal(echoIn{Text: "hi"})
 	out, isErr, _ := mux.Dispatch(ctx, model.ToolCall{Name: "echo", Arguments: args})
 	if isErr || out != "echo:hi" || len(*asked) != 1 {
 		t.Fatalf("ask: out=%q isErr=%v asked=%v", out, isErr, *asked)
 	}
 
-	// allow: no prompt at all.
 	if err := mux.SetMCPTrust(label, "allow"); err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +95,6 @@ func TestToolMux_AdoptsLocalServerLive(t *testing.T) {
 		t.Fatalf("allow: out=%q isErr=%v asked=%v", out, isErr, *asked)
 	}
 
-	// deny: tools hidden (disabled) and refused.
 	if err := mux.SetMCPTrust(label, "deny"); err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +107,6 @@ func TestToolMux_AdoptsLocalServerLive(t *testing.T) {
 		t.Errorf("deny state = %+v", list[0])
 	}
 
-	// back to ask: tools visible again, gate active again.
 	if err := mux.SetMCPTrust(label, "ask"); err != nil {
 		t.Fatal(err)
 	}
@@ -134,8 +121,6 @@ func TestToolMux_AdoptsLocalServerLive(t *testing.T) {
 		t.Error("bad mode must error")
 	}
 
-	// A SECOND local server adopts into the same hub without a restart and gets
-	// its own label (the port is part of it).
 	ts2 := startToolServer(t, "second", "s2_")
 	label2, n2, err := mux.AddRemoteMCP(ts2.URL)
 	if err != nil || n2 != 2 {
@@ -149,12 +134,11 @@ func TestToolMux_AdoptsLocalServerLive(t *testing.T) {
 	}
 }
 
-// Persisted trust is applied when a connector reconnects at launch.
 func TestToolMux_TrustAppliedOnSilentReconnect(t *testing.T) {
 	ts := startToolServer(t, "watcher", "")
 	mux, asked := liveMuxTrust(t, map[string]string{ts.URL: "allow"})
 	label := mux.RegisterMCPRemote(ts.URL)
-	mux.ReconnectMCPSilently(ts.URL) // no cached token, no 401 → connects, adopts live
+	mux.ReconnectMCPSilently(ts.URL)
 	args, _ := json.Marshal(echoIn{Text: "x"})
 	out, isErr, _ := mux.Dispatch(context.Background(), model.ToolCall{Name: "write_note", Arguments: args})
 	if isErr || out != "wrote:x" || len(*asked) != 0 {
@@ -172,7 +156,7 @@ func TestMCPControl_PersistTrust(t *testing.T) {
 	if lc.MCPTrust["http://x/mcp"] != "allow" {
 		t.Fatalf("persist allow: %v", lc.MCPTrust)
 	}
-	a.persistTrust("http://x/mcp", "ask") // ask is the default → not stored
+	a.persistTrust("http://x/mcp", "ask")
 	if _, ok := lc.MCPTrust["http://x/mcp"]; ok {
 		t.Errorf("ask should clear the entry: %v", lc.MCPTrust)
 	}

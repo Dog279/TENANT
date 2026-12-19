@@ -24,14 +24,14 @@ includes comments and blank lines. “Plugin capability packages” counts immed
 with `go run ./scripts/docfacts -write docs/ARCHITECTURE.md`; CI checks this
 block for drift.
 
-<!-- docfacts:generated:start; date=2026-12-17; command=go run ./scripts/docfacts -write docs/ARCHITECTURE.md -->
+<!-- docfacts:generated:start; date=2026-12-19; command=go run ./scripts/docfacts -write docs/ARCHITECTURE.md -->
 | Measure | Result |
 |---|---:|
 | Go packages | 111 |
-| Go files | 1,789 |
+| Go files | 1,783 |
 | Test files | 913 |
-| Production Go LOC | 239,986 |
-| Test Go LOC | 215,386 |
+| Production Go LOC | 196,962 |
+| Test Go LOC | 196,973 |
 | Go modules | 1 |
 | Plugin capability packages | 16 |
 | Version | `0.0.1` |
@@ -278,8 +278,10 @@ NewStdioSelf / NewStdioStreams / NewStdioProcess), `transport/sse.go`
 (HTTP with Server-Sent Events), `transport/ws.go` (WebSocket over a
 connection the caller supplies, for the fleet link: NewWSClient /
 NewWSServer / UpgradeWSClient / UpgradeWSServer; a frame limit both ways,
-a write deadline, and a dead peer noticed within two ping intervals, see
-the package comment).
+a write deadline, and a dead peer noticed within two ping intervals: each
+side pings after about one quiet interval (the accepting side waits a quarter longer),
+any byte from the peer counts as alive, and a link silent for two intervals is closed,
+one minute by default).
 
 **Public API:**
 - `mcp.NewSession(t transport.Transport, h Handler) *Session`
@@ -1720,6 +1722,139 @@ auto-tested (no TTY in CI) — honest.
 8. **Storage co-location pattern.** New SQLite-backed state = its own
    `Open(path)` + `CREATE TABLE IF NOT EXISTS`; safe to share a file
    with sibling tables.
+
+### 6.1 Invariants the code does not state
+
+These are rules a change must keep. Nothing in the code will remind you
+of them, and a change that breaks one still compiles and passes most tests.
+
+**Database files and file locks** (`internal/fsperm`,
+`internal/logs/store`). On macOS and Linux a lock taken with `fcntl`
+belongs to the process and the file, and closing any descriptor of that
+file drops every lock the process holds on it. SQLite takes such locks on
+a database, and Tenant often has the same database open twice (`serve`
+opens `skills.db` twice). So Tenant never opens, and so never closes, a
+database file it may already have open:
+- `fsperm.PrepareFile` tightens a file that exists by path (a `stat` and a
+  `chmod`) and refuses anything that is not a regular file. A missing file
+  is made by `createAbsent`: an empty file under a temporary name in the
+  same directory (`.<name>.new-*`), hard-linked to its place, the
+  temporary name removed at once, then tightened by path. A file that
+  appeared meanwhile is kept. Only where the file system has no hard links
+  does it open and close the new file after all.
+- `internal/logs/store` measures a database and its `-wal` by path
+  (`fileSize` is a `stat`) on macOS and Linux. On Windows locks belong to a
+  handle, so closing one drops nobody's lock, and `fileSize` opens the
+  file because a directory listing there reports a stale size for a file
+  another handle has open.
+- A database path that is a symbolic link to a file that does not exist is
+  refused. Whoever can write the database's folder, a sandboxed command
+  for one, could point the link anywhere, and Tenant would create that
+  file with the owner's rights for SQLite to write into. A link to a file
+  that exists works.
+
+Break this and the damage is in another program: one that opens the
+database and closes it takes itself for the last user and removes the
+`-wal` and `-shm` files under the running Tenant, which from then on
+never sees another process's writes. The stores that open a database call
+`PrepareFile` before they open it: the log book, episodic, semantic,
+skills, usage and run-trace stores, the improvement meta store and the
+SQL plugin.
+
+**The Seatbelt profile** (`internal/sandbox/restricted_darwin.go`).
+- Later rules win in SBPL, so the order of the generated profile is the
+  policy. The deny roots (read, write and metadata) come after every grant,
+  including a read grant of `/` when `ReadRoots` is empty. Only the work-dir
+  carve-out and the re-deny of deny roots at or inside the work dir come
+  after them. A rule added after the denies can reopen what they closed.
+- Deny roots deny `file-read-metadata` too. The broad metadata grant is not
+  masked by a `file-read*` deny, so without it `stat` on a known name
+  inside a deny root leaked its existence, size and modification time.
+- Seatbelt canonicalizes `..` before it matches, so `<workdir>/../secret`
+  is contained like a direct read. It also matches the symlink-resolved
+  path, and macOS temp folders sit behind `/var` -> `/private/var`. So every
+  path goes through `resolvePath` before it is written into the profile:
+  absolute, cleaned and symlink-resolved (for a path that does not exist
+  yet, its deepest existing ancestor is resolved and the rest re-joined).
+  A path written as given matches nothing, and access under a work dir
+  silently fails.
+- `(deny default)` needs the dyld bootstrap allowances or nothing starts: a
+  child is killed with SIGABRT unless it can read the root directory node
+  itself and stat the path to its own working directory. So the profile
+  always allows `file-read-metadata` broadly, `file-read*` on the literal
+  `/` only (never its subtree) and the system read roots a shell and
+  `/usr/bin` tools need. Broad metadata leaks existence and size, never
+  contents or any write.
+
+**Locked secret buffers** (`internal/secrets/lockbuf.go`).
+- The function handed to `LockedBuffer.With` gets the locked memory itself,
+  not a copy, and it is valid only until the function returns. The function
+  must not keep the slice or any slice of it: a later use crashes the
+  process once the pages are gone. Whatever it copies out, or converts to a
+  string, is no longer protected.
+- It must not call a method of the same buffer. `With`, `Locked` and
+  `Release` all take one mutex that `With` holds while the function runs,
+  so the call would wait for the function itself and deadlock. `Release`
+  waits for a running function for the same reason.
+- `Release` zeroes the pages first, then unlocks and unmaps them, and the
+  bytes are zero even if the unlock or unmap fails. `NewLockedBuffer` zeroes
+  its source, so the caller keeps no second copy.
+- The buffer keeps the mapping as an address, not a slice, so that nothing
+  that walks a value by reflection can reach the bytes: `fmt` printed them
+  for a struct that held a buffer in an unexported field, where `Format`
+  is not called. Do not change the field to a slice.
+
+**The approval broker's wiring order** (`internal/approval/broker.go`).
+`SetEvents`, `SetRules` and `SetOrigin` write a field that is read without
+a lock afterwards (`SetEvents` writes the registry's event hook, which a
+broker that shares its registry shares too). Call them while wiring, before
+the broker is in use: `SetOrigin` before the first `Confirm`. `SetPersist`,
+`SetAsk`, `SetLock` and `SetReadOnly` take the broker's lock and may be
+called at any time. An "ask" needs a way to reach an operator: with no
+`SetAsk` backend and no request channel it is denied before anything is
+registered, and records `denied_no_surface`, because a broker that cannot
+reach an operator must never allow and must never block on a request nobody
+can see. A Discord broker is built without that backend, so until the
+relay installs its buttons an "ask" on it is denied.
+
+**Other rules the code does not say**
+- Approved sandbox escalation is bound to the run the operator saw
+  (`internal/sandbox/escalation.go`). `Execute` takes the digest of the
+  interpreter, command, mounts, network and image before it asks, takes it
+  again immediately before the re-run, and runs nothing if the two differ
+  or the approval is older than `EscalationTTL` (two minutes). A backend
+  that can start the run it hashed (`PinnedEscalator`) does so by the image
+  id that was hashed, never by its tag. A re-run that cannot be granted
+  stays refused and never falls through to the host.
+- A fleet machine's approval prompts are rate limited per machine
+  (`askBurst`, then one every `askEvery`, in `internal/approval/fleet.go`),
+  so a taken-over child cannot bury the operator in cards until one is
+  approved by mistake.
+- The hook given to the fleet's `SetPersist` must call `snapshot` and write
+  the settings file in one hold of the lock under which that file is read
+  back, and write what `snapshot` returned. `snapshot` also records that
+  value as the file's next expected content, which is how `Load` tells
+  Tenant's own write from a hand edit that undoes it. A caller that calls
+  `snapshot` and does not write what it returned makes `Load` take the file
+  for an edit.
+- A fleet machine's gate writes its audit record before it runs a call
+  (`internal/fleet/gate.go`). A gate with no audit log, or one whose record
+  cannot be written, does not run the call. When the record of how the call
+  ended cannot be written, the result says so and the next call is refused
+  until the log can be written.
+- A fleet identity that is missing is never replaced by a new one
+  (`LoadIdentity`, `internal/fleet/tls.go`): a new key is a machine nobody
+  has enrolled. A presented certificate is refused when it has expired,
+  but its start date is not checked, because it says nothing about a pinned
+  certificate and a clock that is behind would lock a machine out.
+- A fleet enrollment code is spent in one step under the file's lock, and
+  the "enrollment is on" check is made in that step too, so two attempts
+  with one code cannot both get through and a switch-off since the handler
+  looked spends nothing (`Store.enroll`, `internal/fleet/enroll.go`). The
+  code's one-time key seed never leaves the machine the code is typed into.
+  `Store.Confirm` has no check on who calls it, and nothing but the
+  operator's confirm flow (`cmd/tenant/fleetctl.go`) calls it: it must stay
+  out of reach of a relay and of the agent.
 
 ---
 

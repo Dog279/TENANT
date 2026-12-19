@@ -4,20 +4,15 @@ import (
 	"bytes"
 	"image"
 	"image/jpeg"
-	_ "image/png" // decode PNG captures
+	_ "image/png"
 	"net/http"
 	"net/url"
 	"os"
 	"strings"
 )
 
-// maxViewPixels bounds the capture decoded for the model's view (TEN-493):
-// a very long page is left as the saved file only.
 const maxViewPixels = 40_000_000
 
-// nameByContent renames a capture to the extension its bytes call for:
-// chromedp's FullScreenshot at quality 80 writes JPEG, which the old .png
-// name hid. It returns the (possibly new) path.
 func nameByContent(path string) string {
 	f, err := os.Open(path)
 	if err != nil {
@@ -36,10 +31,6 @@ func nameByContent(path string) string {
 	return jpg
 }
 
-// screenshotView is what the model is shown of a capture: the top of the
-// page, cropped to at most twice as tall as it is wide, as a JPEG. A
-// full-page capture of a long page would otherwise scale to an unreadable
-// sliver. ok is false when the file can't be read or is too large to decode.
 func screenshotView(path string) ([]byte, bool) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -50,7 +41,7 @@ func screenshotView(path string) ([]byte, bool) {
 		return nil, false
 	}
 	if cfg.Height <= 2*cfg.Width {
-		return data, true // already a viewable shape
+		return data, true
 	}
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
@@ -71,7 +62,6 @@ func screenshotView(path string) ([]byte, bool) {
 	return out.Bytes(), true
 }
 
-// hostOf is the host of a page URL, or the URL itself.
 func hostOf(raw string) string {
 	if u, err := url.Parse(raw); err == nil && u.Host != "" {
 		return u.Host

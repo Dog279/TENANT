@@ -10,17 +10,13 @@ import (
 	"tenant/internal/plugins/atlassian"
 )
 
-// atlassianPlugin declares Atlassian: Jira search, read and board writes.
 func atlassianPlugin() *pluginDescriptor {
 	return &pluginDescriptor{
 		ID:     "atlassian",
 		Events: atlassian.Events,
 		AdaptConfigure: func(k skillKind, h configureHost) skillKind {
-			return adaptAtlassianForCfgDir(k, h.cfgDir, h.mcpConnect) // TEN-160/164
+			return adaptAtlassianForCfgDir(k, h.cfgDir, h.mcpConnect)
 		},
-		// "mcp" mode is self-enabling: the probe connected via the remote MCP
-		// connector, which already brought its tools live under the mcp:<host>
-		// label; the native plugin has no site in that mode.
 		SelfEnables:   func(settings map[string]string) bool { return settings["auth"] == "mcp" },
 		Connector:     true,
 		Forget:        func(cfg, _ string) []string { return []string{atlassianTokenPath(cfg)} },
@@ -33,7 +29,7 @@ func atlassianPlugin() *pluginDescriptor {
 		Version:       1,
 		Tools:         func() []model.ToolSpec { return atlassian.NewDispatcher(nil, atlassian.Policy{}).Tools() },
 		Configure:     atlassianSkillKind,
-		Actions:       map[string]string{"jira_write": catDestructive}, // create, comment, transition
+		Actions:       map[string]string{"jira_write": catDestructive},
 		StubHint:      "run `/configure atlassian` (OAuth sign-in or API token), then `/enable atlassian`",
 		Activate:      activateAtlassian,
 		CLI: []*cliCommand{
@@ -44,8 +40,6 @@ func atlassianPlugin() *pluginDescriptor {
 	}
 }
 
-// activateAtlassian builds the real Jira plugin from /configure-saved
-// settings (TEN-160).
 func activateAtlassian(ctx context.Context, e *pluginEnv) (plugin, func(), error) {
 	lc, err := loadLaunchConfig(e.c.cfgDir)
 	if err != nil {
@@ -65,7 +59,7 @@ func activateAtlassian(ctx context.Context, e *pluginEnv) (plugin, func(), error
 	case "token":
 		acfg.Email = sk.Settings["email"]
 		acfg.APIToken = creds.Get(skillSecretID("atlassian", "api_token"))
-	default: // oauth
+	default:
 		acfg.ClientID = sk.Settings["client_id"]
 		acfg.ClientSecret = creds.Get(skillSecretID("atlassian", "client_secret"))
 	}
@@ -76,7 +70,6 @@ func activateAtlassian(ctx context.Context, e *pluginEnv) (plugin, func(), error
 	return atlassian.NewDispatcher(svc, atlassian.Policy{AllowWrite: e.gateAllow(atlassianFlagsOf(e.pf).allowWrite), Confirm: e.confirm}), func() {}, nil
 }
 
-// atlassianFlags are Atlassian's launch flags.
 type atlassianFlags struct {
 	on         bool
 	site       string
@@ -103,7 +96,6 @@ func bindAtlassianFlags(fs *flag.FlagSet) any {
 	return f
 }
 
-// launchAtlassian builds the Jira plugin from the launch flags.
 func launchAtlassian(ctx context.Context, e *pluginEnv) ([]plugin, func(), error) {
 	f := atlassianFlagsOf(e.pf)
 	if !f.on {
@@ -117,10 +109,6 @@ func launchAtlassian(ctx context.Context, e *pluginEnv) ([]plugin, func(), error
 		TokenPath:     atlassianTokenPath(e.c.cfgDir),
 		OAuthCallback: f.callback,
 	}
-	// The secrets are never flags. As in the activator, each is the one
-	// /configure stored, else $ATLASSIAN_TOKEN or $ATLASSIAN_CLIENT_SECRET
-	// (atlassian.Open reads those). The launch used to read only the
-	// environment, so eval's auto-enable failed the whole eval (D14).
 	creds, _ := loadCredentials(e.c.cfgDir)
 	if f.email != "" {
 		cfg.APIToken = creds.Get(skillSecretID("atlassian", "api_token"))
@@ -135,8 +123,6 @@ func launchAtlassian(ctx context.Context, e *pluginEnv) ([]plugin, func(), error
 	return []plugin{atlassian.NewDispatcher(svc, atlassian.Policy{AllowWrite: e.gateAllow(f.allowWrite), Confirm: e.confirm})}, nil, nil
 }
 
-// evalAtlassian turns Jira on when /configure already set it up (a site and
-// auth). The token path needs no browser.
 func evalAtlassian(pf *pluginFlags, c *commonFlags, explicit map[string]bool) bool {
 	f := atlassianFlagsOf(pf)
 	if explicit["atlassian"] || f.on {
@@ -154,8 +140,6 @@ func evalAtlassian(pf *pluginFlags, c *commonFlags, explicit map[string]bool) bo
 	f.site = sk.Settings["site"]
 	f.project = sk.Settings["project"]
 	f.allowWrite = true
-	// The launch adds the stored secret for the mode: the API token with an
-	// email, the client secret with a client id.
 	if sk.Settings["auth"] == "token" {
 		f.email = sk.Settings["email"]
 	} else {

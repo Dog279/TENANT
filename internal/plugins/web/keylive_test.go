@@ -2,8 +2,6 @@ package web
 
 import "testing"
 
-// A resolver func wins over the static field and is re-read on EVERY call, so a
-// rotated key is picked up live (the whole point of TEN-147).
 func TestConfigLazyKeyResolvers(t *testing.T) {
 	calls := 0
 	cfg := Config{TavilyKey: "static", TavilyKeyFunc: func() string { calls++; return "live" }}
@@ -14,7 +12,6 @@ func TestConfigLazyKeyResolvers(t *testing.T) {
 	if calls != 2 {
 		t.Errorf("resolver must be re-read each call, got %d calls", calls)
 	}
-	// nil func → static fallback (back-compat).
 	if (Config{BraveKey: "b"}).braveKey() != "b" {
 		t.Error("nil resolver should fall back to the static field")
 	}
@@ -23,8 +20,6 @@ func TestConfigLazyKeyResolvers(t *testing.T) {
 	}
 }
 
-// NewSearcher must reflect the CURRENT resolver value each time it's called, so
-// adding/removing a key at runtime changes the selected backend live.
 func TestNewSearcherLive(t *testing.T) {
 	key := ""
 	cfg := Config{TavilyKeyFunc: func() string { return key }}
@@ -32,11 +27,11 @@ func TestNewSearcherLive(t *testing.T) {
 	if _, ok := NewSearcher(cfg).(*ddgSearcher); !ok {
 		t.Error("empty key → DuckDuckGo")
 	}
-	key = "tav-key" // rotate in
+	key = "tav-key"
 	if _, ok := NewSearcher(cfg).(*tavilySearcher); !ok {
 		t.Error("after key added, NewSearcher should pick Tavily (live re-read)")
 	}
-	key = "" // rotate out
+	key = ""
 	if _, ok := NewSearcher(cfg).(*ddgSearcher); !ok {
 		t.Error("after key removed, NewSearcher should fall back to DuckDuckGo")
 	}

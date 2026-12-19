@@ -16,26 +16,13 @@ import (
 	"tenant/internal/model"
 )
 
-// Policy gates command execution — the dangerous capability. Read
-// tools (sysinfo/read/list/processes) are always allowed once the
-// plugin is enabled. Exec is OFF unless AllowExec; even then a command
-// the classifier flags as catastrophic is denied unless Confirm
-// approves it. With AllowExec off, Confirm (if set) can still approve
-// individual commands. nil Confirm + AllowExec off ⇒ no exec at all.
 type Policy struct {
 	AllowExec  bool
 	AllowWrite bool
 	Confirm    func(ctx context.Context, action, detail string) bool
-	// Roots bounds the FILE tools. Empty = unrestricted (historical behavior).
-	// Deny is a hard boundary checked before any approval gate: an operator
-	// saying yes to "write a file" is not saying yes to writing into System32.
-	// NOTE: this does not bound os_exec — see paths.go.
-	Roots Roots
+	Roots      Roots
 }
 
-// gateWrite gates the file-mutating tools (write/append/edit/mkdir). Mirrors
-// gateExec: AllowWrite is the blanket grant; otherwise Confirm must approve.
-// With neither, writes are blocked — a safety boundary, not a bug.
 func (p Policy) gateWrite(ctx context.Context, action, detail string) error {
 	if p.AllowWrite {
 		return nil
@@ -49,9 +36,6 @@ func (p Policy) gateWrite(ctx context.Context, action, detail string) error {
 	return errNotApproved("write")
 }
 
-// errNotApproved is a gated action the approval gate said no to: denied,
-// timed out, or refused by a setting. Not "disabled": the operator may just
-// have pressed Deny (UX-6).
 func errNotApproved(what string) error {
 	return fmt.Errorf("blocked: this %s wasn't approved (denied, timed out, or refused by a safety setting). "+
 		"This is a safety boundary, not a bug", what)
@@ -59,20 +43,10 @@ func errNotApproved(what string) error {
 
 func (p Policy) gateExec(ctx context.Context, command string) error {
 	dangerous, reason := Classify(command)
-	// Action id encodes the category for the approval broker: a destructive
-	// command is "os_exec_dangerous" regardless of AllowExec, so it maps to
-	// the destructive category and isn't blanket-approved by an exec grant.
-	// The broker reads the command back out of the detail (approval.execCommand,
-	// TEN-534): an os_exec detail is the command and nothing else, and the
-	// danger note ends an os_exec_dangerous one. The reason can quote the
-	// command (a path), so its blanks are folded: with no two spaces in a row
-	// it cannot hold the note's own marker, and the last marker in the detail
-	// is always the one written here.
 	action, detail := "os_exec", command
 	if dangerous {
 		action, detail = "os_exec_dangerous", command+"  [DANGER: "+strings.Join(strings.Fields(reason), " ")+"]"
 	}
-	// Fast path: a plainly-allowed, non-destructive command needs no asking.
 	if p.AllowExec && !dangerous {
 		return nil
 	}
@@ -90,24 +64,11 @@ func (p Policy) gateExec(ctx context.Context, command string) error {
 		"Running shell commands is the highest-risk capability; off by default")
 }
 
-// A model that does not trust the shell it was given wraps its script in one
-// more: powershell -Command "$os = ...; $os". The command already runs in
-// PowerShell, which expands $os inside those double quotes (to nothing)
-// before the inner PowerShell starts, so the script arrives as "= ...; " and
-// dies. nestedPS is a command that is nothing but that wrapper; psDollar is
-// the same mistake anywhere in a command.
 var (
 	nestedPS = regexp.MustCompile("(?is)^\\s*powershell(?:\\.exe)?(?:\\s+-(?:NoProfile|NonInteractive|NoLogo|nop|noni|nol|(?:ExecutionPolicy|ep|ex)\\s+\\w+))*\\s+-c(?:ommand)?\\s+\"([^\"`]*\\$[^\"`]*)\"\\s*$")
 	psDollar = regexp.MustCompile("(?is)\\b(?:powershell|pwsh)(?:\\.exe)?\\s[^|;&\"]*-c(?:ommand)?\\s+\"[^\"`]*\\$")
 )
 
-// unnestPowerShell is command as it should run where the shell is already
-// Windows PowerShell, and what to tell the model about it. A wrapper around
-// a script with a $ in it and no quote or backtick of its own (those would
-// need unescaping, and a wrong guess runs another command) is taken off and
-// the script runs as written. Any other nested PowerShell whose double
-// quotes hold a $ runs as given, with the reason it probably failed. pwsh is
-// never unwrapped: it is another PowerShell than the one that runs here.
 func unnestPowerShell(command string) (run, note string) {
 	if m := nestedPS.FindStringSubmatch(command); m != nil {
 		return m[1], "\n[note: this already runs in PowerShell, so the script inside your powershell -Command \"...\" was run directly: wrapped, the outer shell expands its $variables to nothing first. Send the script by itself.]"
@@ -118,18 +79,16 @@ func unnestPowerShell(command string) (run, note string) {
 	return command, ""
 }
 
-// Dispatcher implements agent.ToolDispatcher for the OS plugin.
 type Dispatcher struct {
 	svc     *Service
 	policy  Policy
-	scripts SkillScripts // nil: no skill_script (skillscript.go)
+	scripts SkillScripts
 }
 
 func NewDispatcher(svc *Service, policy Policy) *Dispatcher {
 	return &Dispatcher{svc: svc, policy: policy}
 }
 
-// WithSkillScripts offers skill_script, running the scripts s finds.
 func (d *Dispatcher) WithSkillScripts(s SkillScripts) *Dispatcher {
 	d.scripts = s
 	return d
@@ -221,13 +180,10 @@ func (d *Dispatcher) Dispatch(ctx context.Context, call model.ToolCall) (string,
 	}
 }
 
-// python is os_python (TEN-584): gated as running a command is, under its
-// own action so that nothing meant for shell commands (the read-only
-// auto-allow, the command rules) ever lets Python through.
 func (d *Dispatcher) python(ctx context.Context, args json.RawMessage) (string, bool, error) {
 	var a struct {
 		Code    string `json:"code"`
-		Timeout int    `json:"timeout"` // seconds
+		Timeout int    `json:"timeout"`
 		Reset   bool   `json:"reset"`
 	}
 	if err := json.Unmarshal(args, &a); err != nil {
@@ -305,7 +261,7 @@ func (d *Dispatcher) readImage(ctx context.Context, args json.RawMessage) (strin
 	}
 	out, data, err := d.svc.ReadImageBytes(target, d.policy.Roots.checkOpenedRead)
 	if err == nil {
-		model.AttachImage(ctx, data, filepath.Base(target)) // shown to a model that can see (TEN-493)
+		model.AttachImage(ctx, data, filepath.Base(target))
 	}
 	if err != nil {
 		return err.Error(), true, nil
@@ -441,9 +397,6 @@ func (d *Dispatcher) listDir(args json.RawMessage) (string, bool, error) {
 	return out, false, nil
 }
 
-// resolveWrite resolves a path for writing. Outside the writable roots it asks
-// (os_write_outside, destructive) rather than refusing; Deny, Protect and
-// Secret stay hard refusals.
 func (d *Dispatcher) resolveWrite(ctx context.Context, path string) (string, error) {
 	target, err := d.policy.Roots.Resolve(path, true)
 	var out *OutsideRootsError
@@ -460,8 +413,8 @@ func (d *Dispatcher) exec(ctx context.Context, args json.RawMessage) (string, bo
 	var a struct {
 		Command    string `json:"command"`
 		Workdir    string `json:"workdir"`
-		Timeout    int    `json:"timeout"`    // seconds
-		Background bool   `json:"background"` // start it and return at once (TEN-490)
+		Timeout    int    `json:"timeout"`
+		Background bool   `json:"background"`
 	}
 	if err := json.Unmarshal(args, &a); err != nil {
 		return "invalid arguments: " + err.Error(), true, nil
@@ -473,13 +426,10 @@ func (d *Dispatcher) exec(ctx context.Context, args json.RawMessage) (string, bo
 	if err != nil {
 		return err.Error(), true, nil
 	}
-	// Before the approval, so that what is approved is what runs.
 	note := ""
 	if runtime.GOOS == "windows" {
 		a.Command, note = unnestPowerShell(a.Command)
 	}
-	// The approval gateExec gets fills this slot, so the command's Security
-	// record names the approval that let it run.
 	ctx = event.WithApproval(ctx, "")
 	if err := d.policy.gateExec(ctx, a.Command); err != nil {
 		return err.Error(), true, nil
@@ -495,8 +445,6 @@ func (d *Dispatcher) exec(ctx context.Context, args json.RawMessage) (string, bo
 	return execResult(out+note, err)
 }
 
-// execResult is a command's output as os_exec reports it: the output AND the
-// error, since a non-zero exit is signal, not a tool failure.
 func execResult(out string, err error) (string, bool, error) {
 	if err != nil {
 		return fmt.Sprintf("%s\n[exit error: %v]", out, err), true, nil
@@ -507,12 +455,6 @@ func execResult(out string, err error) (string, bool, error) {
 	return out, false, nil
 }
 
-// withWorkDir is ctx with the working directory a call asked for: absolute,
-// or starting with ~ (not ~user). The working directory is not in the command
-// the approval judges (TEN-534), and on a network share even a command that
-// only looks opens a session with that host and offers it the user's
-// credentials: \\host, //host, \\?\UNC\, \??\UNC\, or /net (an automount: from
-// /net itself, a relative path names the host). Such a directory is refused.
 func withWorkDir(ctx context.Context, workdir string) (context.Context, error) {
 	if workdir == "" {
 		return ctx, nil
@@ -531,16 +473,13 @@ func withWorkDir(ctx context.Context, workdir string) (context.Context, error) {
 	return WithWorkDir(ctx, filepath.Clean(dir)), nil
 }
 
-// process is os_process (TEN-490). list, log and wait only look; kill and
-// write act on a process the operator's exec grant or approval let start,
-// so they are gated like a command.
 func (d *Dispatcher) process(ctx context.Context, args json.RawMessage) (string, bool, error) {
 	var a struct {
 		Action  string `json:"action"`
 		ID      string `json:"id"`
 		Offset  int    `json:"offset"`
 		Limit   int    `json:"limit"`
-		Timeout int    `json:"timeout"` // seconds
+		Timeout int    `json:"timeout"`
 		Input   string `json:"input"`
 	}
 	if err := json.Unmarshal(args, &a); err != nil {
@@ -560,8 +499,6 @@ func (d *Dispatcher) process(ctx context.Context, args json.RawMessage) (string,
 		out, err = d.svc.ProcessWait(ctx, a.ID, time.Duration(a.Timeout)*time.Second)
 	case "kill", "write":
 		if !d.policy.AllowExec {
-			// Gated as an os_exec: the same category, rules and surface locks as the
-			// command that started the process.
 			if d.policy.Confirm == nil || !d.policy.Confirm(ctx, "os_exec", "os_process "+a.Action+" "+a.ID) {
 				return errNotApproved("command").Error(), true, nil
 			}

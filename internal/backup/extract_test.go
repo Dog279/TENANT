@@ -49,7 +49,6 @@ func TestExtractStopsOnDamageAndNeverOverwrites(t *testing.T) {
 		t.Fatalf("err = %v, want a checksum failure", err)
 	}
 
-	// A second extract into the same staging dir must not overwrite.
 	good := rawBackup(t, m, []rawEntry{a, b}, "")
 	r, err = NewReader(bytes.NewReader(good), nil)
 	if err != nil {

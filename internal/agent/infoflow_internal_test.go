@@ -31,9 +31,6 @@ func TestInfoFlowTracker_MatchesLateAndShortSensitiveValues(t *testing.T) {
 	})
 }
 
-// One approval speaks for a whole outbound call. A call that quotes a vault
-// secret and something read after it must be judged as carrying the secret,
-// or the later read would hide it from the unattended approver.
 func TestInfoFlowTracker_MatchNamesAVaultSecretOverALaterRead(t *testing.T) {
 	tracker := newInfoFlowTracker()
 	secret, note := "VAULT_SENTINEL_4c1e9b7a", "WIKI_SENTINEL_77d20e5f"
@@ -50,8 +47,6 @@ func TestInfoFlowTracker_MatchNamesAVaultSecretOverALaterRead(t *testing.T) {
 	}
 }
 
-// TEN-336: one malformed escape used to make both unescapers fail, so the
-// whole form was dropped and an otherwise encoded secret went out unmatched.
 func TestPercentDecodeKeepsMalformedEscapes(t *testing.T) {
 	tests := []struct {
 		in          string
@@ -72,8 +67,6 @@ func TestPercentDecodeKeepsMalformedEscapes(t *testing.T) {
 	}
 }
 
-// TEN-336: tracking stopped at 64 KiB while uncapped profiles saw the whole
-// result, so a secret past that point was model-visible but untracked.
 func TestInfoFlowTracker_TracksPastTheOld64KiBCap(t *testing.T) {
 	label := []model.InfoFlowLabel{{Sensitivity: model.SensitivitySensitive, Provenance: model.ProvenanceLocalService}}
 	secret := "TEN336_LATE_CHAT_SENTINEL_31c4"
@@ -86,8 +79,6 @@ func TestInfoFlowTracker_TracksPastTheOld64KiBCap(t *testing.T) {
 	}
 }
 
-// Every byte of a sensitive result the model can see is tracked: the context
-// view holds it to the same bound the tracker records (TEN-336).
 func TestContextViewHoldsSensitiveResultsToTheTrackedSize(t *testing.T) {
 	big := strings.Repeat("y", infoFlowMaxResultBytes+100)
 
@@ -126,9 +117,6 @@ func TestInfoFlowTracker_IgnoresUnlabelledResults(t *testing.T) {
 	}
 }
 
-// outboundPart keeps the arguments a tool says leave, under any case of
-// their keys: a tool's own decoder takes "Text" for "text", so the check must
-// too. With no list, and for arguments that are not an object, it keeps all.
 func TestOutboundPartKeepsWhatLeaves(t *testing.T) {
 	for _, tc := range []struct{ args, want string }{
 		{`{"text":"a","why":"b"}`, `{"text":"a"}`},

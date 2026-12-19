@@ -20,44 +20,25 @@ import (
 	"tenant/internal/secrets"
 )
 
-// Errors of the fleet key and the recovery identity.
 var (
-	// ErrKeyExists is CreateKey finding a key file already there. A second
-	// key would orphan every snapshot made under the first.
-	ErrKeyExists = errors.New("shadow: a fleet key already exists")
-	// ErrKeyFile is a key file that cannot be read as one.
-	ErrKeyFile = errors.New("shadow: the fleet key file is not valid")
-	// ErrNotRecovery is text that is not an age secret key, or a recovery
-	// identity that does not open what was encrypted to the recovery key.
+	ErrKeyExists   = errors.New("shadow: a fleet key already exists")
+	ErrKeyFile     = errors.New("shadow: the fleet key file is not valid")
 	ErrNotRecovery = errors.New("shadow: not the recovery identity")
 )
 
 const (
-	keySize    = 32
-	keyIDBytes = 16
-	// The human-readable parts of age's X25519 keys.
+	keySize      = 32
+	keyIDBytes   = 16
 	recipientHRP = "age"
 	identityHRP  = "age-secret-key-"
 	x25519Label  = "age-encryption.org/v1/X25519"
 	fileKeySize  = 16
 
-	// The key file: one of these two lines, then the key. With a protector
-	// the key is sealed by it and written in base64; without one it is
-	// written in hex and the file's owner-only mode is all that guards it.
 	keyFileSealed = "tenant-fleet-key/1 sealed\n"
 	keyFilePlain  = "tenant-fleet-key/1 plain\n"
 	maxKeyFile    = 4096
 )
 
-// Key is an X25519 secret key held in locked memory: the fleet key, for as
-// long as Tenant runs, or the recovery identity, for the length of one
-// decryption. It is an age.Identity that age's own X25519 recipient encrypts
-// to, and it never exists as a Go string or on the Go heap.
-//
-// What a decryption does put on the heap is that one file's secrets: the
-// shared secret, the key that wraps the file key, and the file key, the last
-// of which age itself holds for as long as it reads the file. They open that
-// one file and nothing else.
 type Key struct {
 	buf      *secrets.LockedBuffer
 	pub      [keySize]byte
@@ -66,7 +47,6 @@ type Key struct {
 	recovery bool
 }
 
-// newKey takes ownership of buf, which holds the 32-byte scalar.
 func newKey(buf *secrets.LockedBuffer, recovery bool) (*Key, error) {
 	k := &Key{buf: buf, recovery: recovery}
 	if err := buf.With(func(p []byte) error {
@@ -92,21 +72,10 @@ func newKey(buf *secrets.LockedBuffer, recovery bool) (*Key, error) {
 	return k, nil
 }
 
-// ID identifies the key without revealing it or its public half: snapshots
-// carry it in the clear, on machines that must not be able to encrypt to the
-// fleet.
 func (k *Key) ID() string { return k.id }
 
-// recipient is the public half, the standard age recipient snapshots are
-// encrypted to. It is not exported: whoever has the fleet key's can make a
-// snapshot the master will accept, so it is derived when the key is opened
-// and written nowhere.
 func (k *Key) recipient() *age.X25519Recipient { return k.to }
 
-// Seal encrypts data to this fleet key and to the recovery recipient, the
-// two a snapshot is encrypted to, without making the public half known: for
-// what the master keeps beside its machines' memory that is as private as
-// that memory (the forgets a rebuilt shadow must have applied again).
 func (k *Key) Seal(data []byte, recovery string) ([]byte, error) {
 	rec, err := age.ParseX25519Recipient(recovery)
 	if err != nil {
@@ -126,7 +95,6 @@ func (k *Key) Seal(data []byte, recovery string) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
-// Unseal decrypts what Seal made, reading at most limit bytes of it.
 func (k *Key) Unseal(blob []byte, limit int64) ([]byte, error) {
 	r, err := age.Decrypt(bytes.NewReader(blob), k)
 	if err != nil {
@@ -139,21 +107,12 @@ func (k *Key) Unseal(blob []byte, limit int64) ([]byte, error) {
 	return data, err
 }
 
-// macLabel is what the snapshot authenticator's key is derived under. It is
-// a key of its own: the fleet secret itself is never used as one.
 const macLabel = "tenant fleet snapshot authenticator v1"
 
-// macSize is the length of the authenticator a snapshot ends with.
 const macSize = sha256.Size
 
-// errNoMAC is a key that makes no authenticator: a recovery identity, which
-// can read what the old fleet made and can vouch for none of it.
 var errNoMAC = errors.New("shadow: a recovery identity makes no authenticator")
 
-// mac is the snapshot authenticator, HMAC-SHA-256 under a key derived from
-// the fleet secret with HKDF (macLabel). Only the holder of the fleet key's
-// secret can make one; its public half, which anyone who can encrypt to the
-// fleet has, does not help. The derived key is cleared when done returns.
 func (k *Key) mac() (h hash.Hash, done func(), err error) {
 	if k.recovery {
 		return nil, nil, errNoMAC
@@ -169,11 +128,6 @@ func (k *Key) mac() (h hash.Hash, done func(), err error) {
 	return hmac.New(sha256.New, key), func() { clear(key) }, nil
 }
 
-// authentic reports whether the first size bytes of r are a snapshot this
-// fleet key made: its last macSize bytes are the authenticator of all that
-// comes before them. It reads r through once, from the start, keeps nothing
-// of it, and parses nothing. The comparison takes the same time however
-// much of the authenticator is right.
 func (k *Key) authentic(r io.ReadSeeker, size int64) bool {
 	if size <= macSize {
 		return false
@@ -196,15 +150,10 @@ func (k *Key) authentic(r io.ReadSeeker, size int64) bool {
 	return hmac.Equal(h.Sum(nil), tag[:])
 }
 
-// Locked reports whether the key's memory is locked into RAM, and if not,
-// why not, as secrets.LockedBuffer.Locked does.
 func (k *Key) Locked() (bool, string) { return k.buf.Locked() }
 
-// Close zeroes the key and gives its memory back. The Key decrypts nothing
-// afterwards.
 func (k *Key) Close() error { return k.buf.Release() }
 
-// Unwrap makes Key an age.Identity for files encrypted to its public half.
 func (k *Key) Unwrap(stanzas []*age.Stanza) ([]byte, error) {
 	for _, s := range stanzas {
 		fileKey, err := k.unwrap(s)
@@ -262,11 +211,6 @@ func (k *Key) unwrap(s *age.Stanza) ([]byte, error) {
 	return fileKey, nil
 }
 
-// CreateKey makes the fleet key and stores it at path: sealed by the
-// operating system's secret protector where there is one (Windows), and as an
-// owner-only file otherwise. The key is made in locked memory and is written
-// from there. It fails with ErrKeyExists, and changes nothing, when path
-// already holds a key.
 func CreateKey(path string) (*Key, error) {
 	buf, err := secrets.NewLockedBuffer(make([]byte, keySize))
 	if err != nil {
@@ -290,7 +234,6 @@ func CreateKey(path string) (*Key, error) {
 	return k, nil
 }
 
-// protector is the operating system's, replaced in tests.
 var protector = secrets.NewUserProtector
 
 func (k *Key) store(path string) error {
@@ -298,8 +241,6 @@ func (k *Key) store(path string) error {
 	if err != nil && !errors.Is(err, secrets.ErrProtectorUnavailable) {
 		return err
 	}
-	// The file is put together in locked memory as well: without a protector
-	// it holds the key itself.
 	size := len(keyFilePlain) + hex.EncodedLen(keySize) + 1
 	file, err := secrets.NewLockedBuffer(make([]byte, size))
 	if err != nil {
@@ -334,7 +275,6 @@ func (k *Key) store(path string) error {
 	return nil
 }
 
-// OpenKey unlocks the fleet key at path into locked memory.
 func OpenKey(path string) (*Key, error) {
 	if err := secrets.Harden(path); err != nil {
 		return nil, err
@@ -344,8 +284,6 @@ func OpenKey(path string) (*Key, error) {
 		return nil, err
 	}
 	defer f.Close()
-	// The file is read straight into locked memory, never through the heap:
-	// without a protector it holds the key itself.
 	file, err := secrets.NewLockedBuffer(make([]byte, maxKeyFile))
 	if err != nil {
 		return nil, err
@@ -355,7 +293,7 @@ func OpenKey(path string) (*Key, error) {
 	err = file.With(func(p []byte) error {
 		n, err := io.ReadFull(f, p)
 		if err == nil {
-			return ErrKeyFile // longer than any key file
+			return ErrKeyFile
 		}
 		if err != io.ErrUnexpectedEOF && err != io.EOF {
 			return err
@@ -369,8 +307,6 @@ func OpenKey(path string) (*Key, error) {
 	return newKey(buf, false)
 }
 
-// parseKeyFile returns the key a key file holds, in a locked buffer. p is
-// locked memory.
 func parseKeyFile(p []byte) (*secrets.LockedBuffer, error) {
 	if body, ok := bytes.CutPrefix(p, []byte(keyFilePlain)); ok {
 		body = bytes.TrimSuffix(bytes.TrimSuffix(body, []byte("\n")), []byte("\r"))
@@ -383,7 +319,7 @@ func parseKeyFile(p []byte) (*secrets.LockedBuffer, error) {
 		}
 		if err := buf.With(func(scalar []byte) error {
 			if _, err := hex.Decode(scalar, body); err != nil {
-				return ErrKeyFile // not hex.Decode's error: it quotes the byte it choked on
+				return ErrKeyFile
 			}
 			return nil
 		}); err != nil {
@@ -404,8 +340,6 @@ func parseKeyFile(p []byte) (*secrets.LockedBuffer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("shadow: the fleet key was sealed on a system with a secret protector: %w", err)
 	}
-	// The protector hands the key back on the heap. NewLockedBuffer moves it
-	// into locked memory and zeroes that copy at once.
 	scalar, err := prot.Unprotect(sealed)
 	if err != nil {
 		return nil, fmt.Errorf("shadow: unseal the fleet key: %w", err)
@@ -417,12 +351,6 @@ func parseKeyFile(p []byte) (*secrets.LockedBuffer, error) {
 	return secrets.NewLockedBuffer(scalar)
 }
 
-// NewRecovery makes the recovery identity. It returns the identity in a
-// locked buffer as the line of text age itself reads ("AGE-SECRET-KEY-1…",
-// no newline), for the caller to show the operator once and then release,
-// and its public half ("age1…"), which is what to keep: snapshots are
-// encrypted to it, and ProveRecovery checks the operator's copy against it.
-// The identity is not stored anywhere by Tenant.
 func NewRecovery() (identity *secrets.LockedBuffer, recipient string, err error) {
 	scalar, err := secrets.NewLockedBuffer(make([]byte, keySize))
 	if err != nil {
@@ -460,11 +388,6 @@ func NewRecovery() (identity *secrets.LockedBuffer, recipient string, err error)
 	return identity, k.to.String(), nil
 }
 
-// ParseRecovery reads a recovery identity from the text NewRecovery made, as
-// the operator gives it back: spaces and line ends around it are ignored.
-// text is not kept and is the caller's to release. The Key it returns opens
-// a snapshot made under any fleet key, as long as it was encrypted to this
-// recovery key.
 func ParseRecovery(text *secrets.LockedBuffer) (*Key, error) {
 	scalar, err := secrets.NewLockedBuffer(make([]byte, keySize))
 	if err != nil {
@@ -485,11 +408,6 @@ func ParseRecovery(text *secrets.LockedBuffer) (*Key, error) {
 	return newKey(scalar, true)
 }
 
-// ProveRecovery is the test decryption that shows the operator saved the
-// recovery identity: a fresh random message is encrypted to recipient, the
-// public half NewRecovery returned, and must decrypt with the identity in
-// text. It returns ErrNotRecovery when text is not an identity or is the
-// wrong one.
 func ProveRecovery(text *secrets.LockedBuffer, recipient string) error {
 	to, err := age.ParseX25519Recipient(recipient)
 	if err != nil {

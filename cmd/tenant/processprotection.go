@@ -13,49 +13,20 @@ import (
 	"tenant/internal/version"
 )
 
-// processprotection.go (TEN-535): what `tenant doctor` and `tenant security
-// audit` say about process protection. Doctor asks the Tenant that is
-// running, over the dashboard's /api/status, and reports that process as it
-// stands now; with none running it reports this process, and says that this
-// is what a start would get. The audit reports this process: the same binary
-// applies the same controls, in the same way, when it runs as serve or the
-// TUI.
-
-// oneLayer is the limit every system shares, in the words the plan asks for.
 const oneLayer = "This is one layer. It protects the running process, not the files on disk, which a program of the same user can still read; and it does not stop an administrator (root), a program that starts Tenant itself, or one that gets in during the instant between Tenant's start and these controls."
 
-// processProtectionAudit is the audit's process-protection section.
 type processProtectionAudit struct {
-	// CompiledOut: the build was made with -tags debugattach.
-	CompiledOut bool                  `json:"compiled_out"`
-	Controls    []procprotect.Control `json:"controls"`
-	// System is what the operating system reports about itself.
-	System []string `json:"system,omitempty"`
-	// StillReadable is what the controls do not cover on this system.
-	StillReadable string `json:"still_readable,omitempty"`
-	// SecretEnv names the secret environment variables that are set, on a
-	// system that shows them to the user's other programs (macOS).
-	SecretEnv []string `json:"secret_env,omitempty"`
-	// CrashDump is GOTRACEBACK when it asks the Go runtime for a memory dump
-	// at a crash (crash, or wer on Windows), which Tenant cannot lower.
-	CrashDump string `json:"crash_dump_requested,omitempty"`
-	// Acknowledged are the operator's acknowledgements of the controls that
-	// are off, for this version (protection_acknowledged in the settings
-	// file). A control that is off and not here stops serve and the TUI
-	// until someone says yes at a terminal (protectiongate.go).
-	Acknowledged []config.ProtectionAck `json:"acknowledged,omitempty"`
-	// Signature is this binary's code signature, on macOS: the
-	// hardened-runtime flag is what makes the system refuse a debugger
-	// outright, and the install script, `tenant service install` and `tenant
-	// update` put it on the binary they install (codesign.go).
-	Signature *codeSignature `json:"signature,omitempty"`
-	// SourceBuild: not a release build, so nothing installed it and nothing
-	// was expected to sign it.
-	SourceBuild bool `json:"source_build,omitempty"`
+	CompiledOut   bool                   `json:"compiled_out"`
+	Controls      []procprotect.Control  `json:"controls"`
+	System        []string               `json:"system,omitempty"`
+	StillReadable string                 `json:"still_readable,omitempty"`
+	SecretEnv     []string               `json:"secret_env,omitempty"`
+	CrashDump     string                 `json:"crash_dump_requested,omitempty"`
+	Acknowledged  []config.ProtectionAck `json:"acknowledged,omitempty"`
+	Signature     *codeSignature         `json:"signature,omitempty"`
+	SourceBuild   bool                   `json:"source_build,omitempty"`
 }
 
-// auditProcessProtection fills the section for this process, and for the
-// acknowledgements in c's settings file.
 func auditProcessProtection(c *commonFlags) processProtectionAudit {
 	a := newProcessProtectionAudit(protection, runtime.GOOS, procprotect.System(),
 		exposedSecretEnv(runtime.GOOS, c.lc, os.Getenv), os.Getenv("GOTRACEBACK"))
@@ -73,13 +44,11 @@ func auditProcessProtection(c *commonFlags) processProtectionAudit {
 	return a
 }
 
-// acknowledgedIn are the acknowledgements in c's settings file that cover
-// missing, for this version.
 func acknowledgedIn(c *commonFlags, missing []procprotect.Control) (acks []config.ProtectionAck) {
 	if len(missing) == 0 {
 		return nil
 	}
-	stg, _ := loadSettings(c.cfgDir, c.agent) // unreadable: nothing counts as acknowledged
+	stg, _ := loadSettings(c.cfgDir, c.agent)
 	for _, m := range missing {
 		if ack, ok := stg.Acknowledged(m.ID, m.Reason, version.Version); ok {
 			acks = append(acks, ack)
@@ -88,8 +57,6 @@ func acknowledgedIn(c *commonFlags, missing []procprotect.Control) (acks []confi
 	return acks
 }
 
-// ofRunning is the audit with a running Tenant's own report (GET
-// /api/status, procprotect.Now) in place of this process's.
 func (a processProtectionAudit) ofRunning(r procprotect.Report, c *commonFlags) processProtectionAudit {
 	a.CompiledOut, a.Controls = r.Disabled, r.Controls
 	if len(r.System) > 0 {
@@ -99,14 +66,12 @@ func (a processProtectionAudit) ofRunning(r procprotect.Report, c *commonFlags) 
 	return a
 }
 
-// unhardened: an installed macOS binary without the hardened-runtime flag.
 func (a processProtectionAudit) unhardened() bool {
 	return a.Signature != nil && !a.Signature.Runtime && !a.SourceBuild
 }
 
 const signFix = "`tenant service install` signs this binary; the install script and `tenant update` sign what they install"
 
-// acknowledgedAt is when the operator acknowledged c being off, "" if never.
 func (a processProtectionAudit) acknowledgedAt(c procprotect.Control) string {
 	for _, k := range a.Acknowledged {
 		if k.Control == c.ID && k.Reason == c.Reason {
@@ -116,7 +81,6 @@ func (a processProtectionAudit) acknowledgedAt(c procprotect.Control) string {
 	return ""
 }
 
-// ackNote says whether c being off was acknowledged, and what follows.
 func (a processProtectionAudit) ackNote(c procprotect.Control) string {
 	if at := a.acknowledgedAt(c); at != "" {
 		return "Acknowledged " + at + ": Tenant starts, with a warning in its log"
@@ -137,8 +101,6 @@ func (a processProtectionAudit) missing() []procprotect.Control {
 	return procprotect.Report{Controls: a.Controls}.Missing()
 }
 
-// crashDumpNote says what stands between GOTRACEBACK=crash and a dump on
-// goos, and whether it is in force.
 func (a processProtectionAudit) crashDumpNote(goos string) (note string, covered bool) {
 	guard := map[string]string{"linux": "linux.dumpable", "darwin": "darwin.core-limit", "windows": "windows.wer-exclusion"}[goos]
 	for _, c := range a.Controls {
@@ -149,16 +111,6 @@ func (a processProtectionAudit) crashDumpNote(goos string) (note string, covered
 	return "GOTRACEBACK=" + a.CrashDump + " asks the Go runtime for a memory dump when Tenant crashes, and nothing in force here stops it", false
 }
 
-// checkProcessProtection is doctor's "process protection": each control as
-// on or off, what the system itself reports, what stays readable on this
-// system, and the limits in plain words. It warns when a control is off, the
-// build has protection compiled out, a secret sits in the environment on
-// macOS, or a crash dump was asked for on Windows.
-//
-// The controls are those of the Tenant that is running, asked now, when one
-// answers at the dashboard address: the process the operator means, and one
-// whose controls may have been undone since it started. With none running
-// they are this command's own, and the first line says so.
 func checkProcessProtection(ctx context.Context, e *doctorEnv) checkResult {
 	a := auditProcessProtection(e.c)
 	var st struct {
@@ -183,11 +135,6 @@ func checkProcessProtection(ctx context.Context, e *doctorEnv) checkResult {
 	return r
 }
 
-// putBackBeforeAsking: this command's own start (own) put its program back
-// on the user's Windows Error Reporting exclusion list, which is kept by file
-// name, before it asked the running Tenant. A running Tenant of the same file
-// name was without the exclusion until then, and now reads it as in force:
-// r says so, rather than let the answer stand for what was there.
 func putBackBeforeAsking(r *checkResult, own procprotect.Report) {
 	for _, c := range own.Controls {
 		if c.ID != "windows.wer-exclusion" || c.Note != procprotect.ExclusionPutBack {
@@ -215,7 +162,6 @@ func processProtectionCheck(a processProtectionAudit, goos string) checkResult {
 	var lines, fixes []string
 	unacknowledged, undone, neverOn := false, false, false
 	for _, c := range a.Controls {
-		// A running Tenant cannot read every control again (procprotect.Now).
 		note := c.Note
 		if c.AsAtStart {
 			note = strings.TrimPrefix(note+"; as it was when Tenant started: not all of it can be read again", "; ")
@@ -227,7 +173,7 @@ func processProtectionCheck(a processProtectionAudit, goos string) checkResult {
 		case !c.OK:
 			r.Status, neverOn = statusWarn, true
 			why := c.Reason
-			if c.Detail != "" { // what differs from start to start, and is not matched on
+			if c.Detail != "" {
 				why += " (" + c.Detail + ")"
 			}
 			lines = append(lines, "OFF: "+c.Name+": "+why+". That leaves this open: "+c.Leaves+". "+a.ackNote(c))
@@ -286,7 +232,6 @@ func processProtectionCheck(a processProtectionAudit, goos string) checkResult {
 	return r
 }
 
-// printProcessProtection is the audit's section, a line per control.
 func printProcessProtection(a processProtectionAudit) {
 	fmt.Println("process protection (this process; serve applies the same at its start):")
 	switch {
@@ -317,9 +262,6 @@ func printProcessProtection(a processProtectionAudit) {
 	}
 }
 
-// processProtectionFindings are the audit's findings: a control that is off,
-// a build with protection compiled out, and a secret in the environment
-// where the system shows it.
 func processProtectionFindings(a processProtectionAudit, add func(id, area string, severity auditSeverity, summary, remedy string)) {
 	if a.CompiledOut {
 		add("process.debugattach", "process_protection", auditWarning, debugAttachNote,

@@ -13,7 +13,7 @@ type fakeMCPCtl struct {
 	mu           sync.Mutex
 	servers      []MCPServerView
 	connectURL   string
-	connectGate  chan struct{} // if non-nil, Connect blocks until closed (tests async)
+	connectGate  chan struct{}
 	removeCalls  []string
 	trustCalls   []string
 	connectCalls int
@@ -27,7 +27,7 @@ func (f *fakeMCPCtl) Connect(url string) error {
 	gate := f.connectGate
 	f.mu.Unlock()
 	if gate != nil {
-		<-gate // simulate a long host-side OAuth flow
+		<-gate
 	}
 	return nil
 }
@@ -73,10 +73,8 @@ func TestMCP_ListsServers(t *testing.T) {
 	}
 }
 
-// Connect must NOT block the HTTP handler — even if the underlying flow takes
-// "forever", the request returns promptly with a 303 (the async contract).
 func TestMCP_ConnectIsAsync(t *testing.T) {
-	fc := &fakeMCPCtl{connectGate: make(chan struct{})} // never closed → Connect would block forever
+	fc := &fakeMCPCtl{connectGate: make(chan struct{})}
 	s := mcpServer(fc)
 	done := make(chan int, 1)
 	go func() { done <- submitForm(t, s, "/mcp/connect", "url=https://x/v1/mcp").Code }()
@@ -88,7 +86,6 @@ func TestMCP_ConnectIsAsync(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("connect handler blocked on the host-side flow — must be async")
 	}
-	// the goroutine eventually invoked Connect with the URL
 	deadline := time.After(time.Second)
 	for fc.calls() == 0 {
 		select {
@@ -100,7 +97,7 @@ func TestMCP_ConnectIsAsync(t *testing.T) {
 	if fc.lastURL() != "https://x/v1/mcp" {
 		t.Errorf("Connect URL = %q", fc.lastURL())
 	}
-	close(fc.connectGate) // let the goroutine finish
+	close(fc.connectGate)
 }
 
 func TestMCP_ConnectRejectsEmpty(t *testing.T) {
@@ -132,10 +129,6 @@ func TestMCP_MutationsNilSafe(t *testing.T) {
 	}
 }
 
-// REVSEC-9 and UX-7: the page shows a service's address without the parts
-// that carry a key; Reconnect names the service instead of posting its
-// address; an address in the page's URL is refused; and an address that
-// can't work is refused on the page instead of failing out of sight.
 func TestMCP_AddressStaysOffThePageAndOutOfURLs(t *testing.T) {
 	s, _ := ssrServer()
 	f := &fakeMCPCtl{servers: []MCPServerView{{Label: "mcp:tools", URL: "https://user:pw@tools.example/mcp?api_key=SEKRIT#frag", Enabled: true, NeedsReauth: true}}}
@@ -185,10 +178,6 @@ func TestMCP_AddressStaysOffThePageAndOutOfURLs(t *testing.T) {
 	}
 }
 
-// Trust and Disconnect answer a Datastar post in place, with a control or
-// without one; a refused change is an alert that leaves the page alone; a
-// plain post still gets its 303; Don't ask is still a 428 without its step.
-// Connect and Reconnect stay plain posts that reload (mcp.go says why).
 func TestMCP_InlineTrustAndDisconnect(t *testing.T) {
 	fc := &fakeMCPCtl{servers: []MCPServerView{{Label: "mcp:tools", URL: "https://tools.example/mcp", Enabled: true, Trust: "ask", NeedsReauth: true}}}
 	for _, c := range []MCPControl{fc, nil} {

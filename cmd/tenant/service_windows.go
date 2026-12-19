@@ -2,22 +2,6 @@
 
 package main
 
-// service_windows.go (TEN-498): two shapes. The default is a scheduled task
-// at logon as whoever installed it (D1): no stored password, an interactive
-// token, and a console window hidden by --hidden. A logoff or a shutdown
-// reaches that serve through a window of its own (sessionend_windows.go),
-// not as a console event: hiding the console window loads user32.dll, and
-// Windows sends a process that has it loaded window messages instead.
-// --system is a real SCM service as SYSTEM (svc_windows.go), which
-// gets a proper stop control and a longer grace; it needs elevation, and it
-// keeps runas.go's consequences (browsing off under a service account).
-//
-// The task is registered from XML (taskXML), not with `schtasks /SC ONLOGON`.
-// That switch makes a trigger for any user's logon, which only an
-// administrator may register ("Access is denied" for everyone else), and it
-// leaves schtasks' defaults in place: the task is ended after 72 hours, is
-// not started on battery power and is ended when the machine goes onto it.
-
 import (
 	"bytes"
 	"context"
@@ -33,12 +17,8 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// isElevated is swapped by tests; --system needs an administrator token.
 var isElevated = func() bool { return windows.GetCurrentProcessToken().IsElevated() }
 
-// taskUser names whoever is installing the task, as the SID of this
-// process's token: no account lookup, so it works off the domain, and it is
-// the same account whatever it is renamed to. Tests swap it.
 var taskUser = func() (string, error) {
 	u, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
@@ -47,9 +27,6 @@ var taskUser = func() (string, error) {
 	return u.User.Sid.String(), nil
 }
 
-// ownTaskInstalled reports a logon task that is this account's own: the
-// task exists and names this account's SID, as taskXML writes it. Another
-// account's task, which an administrator can see, is not this one's.
 func ownTaskInstalled(ctx context.Context) bool {
 	sid, err := taskUser()
 	if err != nil {
@@ -59,9 +36,6 @@ func ownTaskInstalled(ctx context.Context) bool {
 	return err == nil && strings.Contains(out, "<UserId>"+sid+"</UserId>")
 }
 
-// writeTaskXML puts the task's definition in a temporary file for schtasks
-// to read, as UTF-16 with a byte-order mark, the encoding the XML declares.
-// Tests swap it to see the definition.
 var writeTaskXML = func(def string) (path string, remove func(), err error) {
 	f, err := os.CreateTemp("", "tenant-task-*.xml")
 	if err != nil {
@@ -80,7 +54,6 @@ var writeTaskXML = func(def string) (path string, remove func(), err error) {
 	return f.Name(), func() { _ = os.Remove(f.Name()) }, nil
 }
 
-// args is what follows the binary on the command line.
 func (s serviceSpec) args() string {
 	a := fmt.Sprintf(`serve --config "%s" --data "%s" --stop-budget %s`, s.CfgDir, s.DataDir, secs(s.StopBudget))
 	if s.Child != "" {
@@ -92,13 +65,8 @@ func (s serviceSpec) args() string {
 	return a
 }
 
-// cmdLine is what the task or service runs.
 func (s serviceSpec) cmdLine() string { return `"` + s.Exe + `" ` + s.args() }
 
-// taskXML is the logon task: started when user (a SID) logs on, as that
-// user with their interactive token and no elevation, which is what an
-// unelevated account may register for itself. It runs until it is stopped:
-// no execution time limit and no battery conditions.
 func (s serviceSpec) taskXML(user string) string {
 	esc := func(v string) string {
 		var b strings.Builder
@@ -176,7 +144,7 @@ func (s serviceSpec) installService(ctx context.Context) error {
 	}
 	config := []string{s.Label, "binPath=", s.cmdLine(), "start=", "auto", "DisplayName=", name}
 	if out, err := runCmd(ctx, "sc", append([]string{"create"}, config...)...); err != nil {
-		if !strings.Contains(out, "1073") { // ERROR_SERVICE_EXISTS: a reinstall
+		if !strings.Contains(out, "1073") {
 			return cmdErr("sc create", out, err)
 		}
 		if out, err := runCmd(ctx, "sc", append([]string{"config"}, config...)...); err != nil {
@@ -189,17 +157,11 @@ func (s serviceSpec) installService(ctx context.Context) error {
 	if out, err := runCmd(ctx, "sc", "failure", s.Label, "reset=", "86400", "actions=", "restart/10000/restart/60000/restart/300000"); err != nil {
 		return cmdErr("sc failure", out, err)
 	}
-	// Those actions are for a service that crashed. With the flag they are
-	// also for one that stopped with an exit code, which is what a serve that
-	// did not start reports (svc_windows.go): the embedding server not up yet
-	// at boot, a config.json that does not load. The SCM then starts it again
-	// after 10 s, after a minute, and every five minutes from then on, as
-	// systemd and launchd keep trying a unit.
 	if out, err := runCmd(ctx, "sc", "failureflag", s.Label, "1"); err != nil {
 		return cmdErr("sc failureflag", out, err)
 	}
 	if out, err := runCmd(ctx, "sc", "start", s.Label); err != nil {
-		if !strings.Contains(out, "1056") { // ERROR_SERVICE_ALREADY_RUNNING
+		if !strings.Contains(out, "1056") {
 			return cmdErr("sc start", out, err)
 		}
 		fmt.Println("already running; `tenant service restart` applies the new command line")
@@ -217,21 +179,16 @@ func (s serviceSpec) uninstall(ctx context.Context) error {
 		}
 		return nil
 	}
-	if s.Child == "" { // a child is not asked through its window (childctl.go): ending its task ends it
+	if s.Child == "" {
 		askTaskToStop(s.DataDir, s.StopBudget+taskStopMargin)
 	}
-	_, _ = runCmd(ctx, "schtasks", "/End", "/TN", s.Label) // not running is fine
+	_, _ = runCmd(ctx, "schtasks", "/End", "/TN", s.Label)
 	if out, err := runCmd(ctx, "schtasks", "/Delete", "/F", "/TN", s.Label); err != nil {
 		return cmdErr("schtasks /Delete", out, err)
 	}
 	return nil
 }
 
-// removeSelf takes the service or the task away from inside the process it
-// runs (a fleet child its master removed, childWipe). A running service is
-// marked for deletion and goes when this process, which is it, has stopped;
-// a task's definition goes at once and the process it started runs on.
-// uninstall would wait for this process to stop first.
 func (s serviceSpec) removeSelf(ctx context.Context) error {
 	if s.System {
 		if out, err := runCmd(ctx, "sc", "delete", s.Label); err != nil {
@@ -258,19 +215,10 @@ func (s serviceSpec) start(ctx context.Context) error {
 	return nil
 }
 
-// askTaskToStop asks the task's serve to stop and waits for it to end
-// (sessionend_windows.go). Tests swap it.
 var askTaskToStop = askServeToStop
 
-// taskStopMargin is what the wait adds to the stop budget: serve cuts its
-// own teardown at the budget, and then has to exit.
 const taskStopMargin = 2 * time.Second
 
-// stop asks the task's serve to stop and then ends the task, or sends the
-// service its Stop control and waits for STOPPED. Ending a task is a hard
-// kill, so it comes second: it is all an older serve understands, and it
-// takes down one that did not stop in time. A serve that stopped when asked
-// has already ended its task, and schtasks then has nothing to end.
 func (s serviceSpec) stop(ctx context.Context) error {
 	if !s.System {
 		stopped := s.Child == "" && askTaskToStop(s.DataDir, s.StopBudget+taskStopMargin)
@@ -279,7 +227,7 @@ func (s serviceSpec) stop(ctx context.Context) error {
 		}
 		return nil
 	}
-	if out, err := runCmd(ctx, "sc", "stop", s.Label); err != nil && !strings.Contains(out, "1062") { // ERROR_SERVICE_NOT_ACTIVE
+	if out, err := runCmd(ctx, "sc", "stop", s.Label); err != nil && !strings.Contains(out, "1062") {
 		return cmdErr("sc stop", out, err)
 	}
 	deadline := time.Now().Add(s.StopBudget + 10*time.Second)
@@ -311,9 +259,6 @@ func (s serviceSpec) installed(ctx context.Context) (bool, string) {
 	return err == nil, "scheduled task " + s.Label
 }
 
-// unitCurrent: the registered command line names this binary and these
-// dirs. ponytail: a substring check over the manager's own report; a `&`
-// in a path shows up XML-escaped in the task and reads as drift.
 func (s serviceSpec) unitCurrent(ctx context.Context) (bool, error) {
 	var out string
 	var err error

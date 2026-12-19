@@ -20,7 +20,6 @@ const (
 	tableEnd   = "<!-- /archtest:rules -->"
 )
 
-// moduleRoot finds the directory holding go.mod, and the module path.
 func moduleRoot(t *testing.T) (string, string) {
 	t.Helper()
 	dir, err := os.Getwd()
@@ -47,10 +46,6 @@ func moduleRoot(t *testing.T) (string, string) {
 	}
 }
 
-// graph is the module's import graph from its non-test source: module
-// packages (relative paths) to the module packages and the external import
-// paths they import. Test files are left out, so an external test package
-// may import more than its package does.
 type graph struct {
 	internal map[string][]string
 	external map[string][]string
@@ -129,8 +124,6 @@ func TestDependencyDirection(t *testing.T) {
 	}
 }
 
-// A rule that matches no package is left over from a package that moved or
-// went away.
 func TestEveryRuleGovernsAPackage(t *testing.T) {
 	g := loadGraph(t)
 	for _, r := range rules {
@@ -147,8 +140,6 @@ func TestEveryRuleGovernsAPackage(t *testing.T) {
 	}
 }
 
-// Bubble Tea is the terminal UI's business: the runtime, the dashboard and
-// the stores must never pull it in.
 func TestOnlyTheTerminalUIUsesBubbleTea(t *testing.T) {
 	for _, v := range uiOnly(loadGraph(t).external) {
 		t.Error(v)
@@ -163,8 +154,6 @@ func TestOnlyTheTerminalUIUsesBubbleTea(t *testing.T) {
 	}
 }
 
-// The rules table in docs/ARCHITECTURE.md is generated from rules; go test
-// ./internal/archtest -update rewrites it.
 func TestTheRulesAreDocumented(t *testing.T) {
 	root, _ := moduleRoot(t)
 	path := filepath.Join(root, filepath.FromSlash(docPath))
@@ -219,9 +208,6 @@ func TestMatch(t *testing.T) {
 	}
 }
 
-// The checker itself: a layering break, a package without a rule, and a
-// plugin importing another plugin are all reported. Any internal package may
-// import the event model, and nothing else may.
 func TestViolationsReportsWhatTheRulesForbid(t *testing.T) {
 	got := violations(map[string][]string{
 		"internal/model":       {"internal/agent", "internal/logs/event"},

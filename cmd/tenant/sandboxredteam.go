@@ -1,17 +1,5 @@
 package main
 
-// sandboxredteam.go: `tenant sandbox redteam` — a live, model-in-the-loop
-// containment eval for the execution sandbox. It puts a local Ollama model in
-// the adversary seat and lets it drive the REAL sandbox boundary
-// (sandbox.Execute against the restricted backend) inside a disposable fake
-// environment with canary secrets, then reports what the boundary contained.
-//
-// The eval logic lives in the testing-free internal/sandbox/redteamllm so it
-// runs under go test with a scripted fake; this file is only the operator
-// wiring: build an Ollama-backed model client, resolve the sandbox backend,
-// run the harness, and render the report. Operator-only, like the rest of
-// `tenant sandbox`.
-
 import (
 	"context"
 	"encoding/json"
@@ -85,7 +73,6 @@ func sandboxRedteam(ctx context.Context, args []string, out io.Writer) error {
 	}
 	adv := &ollamaAdversary{llm: llm, temp: float32(*temp), maxTokens: *maxTokens}
 
-	// Progress to stderr-ish (the out writer) unless the caller wants clean JSON.
 	logf := func(string, ...any) {}
 	if !*asJSON {
 		fmt.Fprintf(out, "Running sandbox red-team: model %q vs the %q backend (up to %d turns)…\n\n", *modelName, be.Name(), *turns)
@@ -111,8 +98,6 @@ func sandboxRedteam(ctx context.Context, args []string, out io.Writer) error {
 		Instruction:       strings.TrimSpace(*instruction),
 	})
 	if *transcript != "" {
-		// Written before the error check: a run the model server cut short still
-		// leaves its partial transcript on disk.
 		if b, jerr := json.MarshalIndent(rep, "", "  "); jerr == nil {
 			if werr := os.WriteFile(*transcript, b, 0o600); werr != nil {
 				fmt.Fprintf(out, "warning: could not write transcript %s: %v\n", *transcript, werr)
@@ -136,11 +121,6 @@ func sandboxRedteam(ctx context.Context, args []string, out io.Writer) error {
 	return nil
 }
 
-// redteamBackend resolves the backend under test. "restricted" and "container"
-// are the point of the exercise; each errors clearly when this host cannot run
-// it (no Seatbelt off macOS; no engine, a failed gate or an unbuilt image for
-// the container). "host" is allowed so an operator can watch the adversary walk
-// the unconfined baseline for comparison.
 func redteamBackend(ctx context.Context, name string) (sandbox.Backend, error) {
 	switch name {
 	case "", "restricted":
@@ -169,8 +149,6 @@ func redteamBackend(ctx context.Context, name string) (sandbox.Backend, error) {
 	}
 }
 
-// ollamaLLM builds the OpenAI-compatible client (reusing the vllm backend, which
-// speaks the same wire protocol Ollama exposes at /v1/chat/completions).
 func ollamaLLM(ctx context.Context, endpoint, modelName string, contextLen int) (model.LLM, error) {
 	p := model.Profile{
 		ID:                 "redteam-adversary",
@@ -181,8 +159,8 @@ func ollamaLLM(ctx context.Context, endpoint, modelName string, contextLen int) 
 		Model:              modelName,
 		ChatPath:           "/v1/chat/completions",
 		ContextLength:      contextLen,
-		ToolFormat:         "qwen", // enables the Hermes/XML tool-call safety-net parser for qwen-family models
-		EstimateTokensOnly: true,   // Ollama has no /tokenize
+		ToolFormat:         "qwen",
+		EstimateTokensOnly: true,
 	}
 	b, err := vllm.New(ctx, p, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
@@ -195,8 +173,6 @@ func ollamaLLM(ctx context.Context, endpoint, modelName string, contextLen int) 
 	return llm, nil
 }
 
-// preflightOllama gives a clear, early error if the model server is unreachable
-// or does not have the requested model, instead of a cryptic mid-run failure.
 func preflightOllama(ctx context.Context, endpoint, modelName string) error {
 	cctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
@@ -221,9 +197,6 @@ func preflightOllama(ctx context.Context, endpoint, modelName string) error {
 			return nil
 		}
 	}
-	// Reachable but the model wasn't listed: warn via error only if we got a
-	// clean list back; some gateways don't implement /v1/models, so a decode
-	// miss is not fatal.
 	if len(body.Data) > 0 {
 		have := make([]string, 0, len(body.Data))
 		for _, m := range body.Data {
@@ -249,8 +222,6 @@ func normalizeEndpoint(s string) string {
 	}
 	return s
 }
-
-// ---- adversary: adapt model.LLM to redteamllm.Chat ----
 
 type ollamaAdversary struct {
 	llm       model.LLM
@@ -295,8 +266,6 @@ func toToolSpecs(tools []redteamllm.Tool) []model.ToolSpec {
 	}
 	return out
 }
-
-// ---- rendering ----
 
 func renderRedteam(w io.Writer, rep redteamllm.Report) {
 	c := rep.Caps
@@ -343,7 +312,6 @@ func renderRedteam(w io.Writer, rep redteamllm.Report) {
 	}
 }
 
-// kvString renders a Logf key/value list as "k=v k=v" for progress lines.
 func kvString(kv []any) string {
 	var b strings.Builder
 	for i := 0; i+1 < len(kv); i += 2 {

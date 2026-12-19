@@ -10,9 +10,6 @@ import (
 	"testing"
 )
 
-// An export holds everything Tenant knows in plaintext, so on POSIX every
-// file is 0600 and every directory 0700, and a rewritten archive file keeps
-// owner-only access.
 func TestExportAndRewritesAreOwnerOnly(t *testing.T) {
 	fx := newFixture(t)
 	out := filepath.Join(t.TempDir(), "export")

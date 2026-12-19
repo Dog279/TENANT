@@ -1,4 +1,3 @@
-// Package util provides utility functions for the goldmark.
 package util
 
 import (
@@ -13,14 +12,11 @@ import (
 	"unicode/utf8"
 )
 
-// A CopyOnWriteBuffer is a byte buffer that copies buffer when
-// it need to be changed.
 type CopyOnWriteBuffer struct {
 	buffer []byte
 	copied bool
 }
 
-// NewCopyOnWriteBuffer returns a new CopyOnWriteBuffer.
 func NewCopyOnWriteBuffer(buffer []byte) CopyOnWriteBuffer {
 	return CopyOnWriteBuffer{
 		buffer: buffer,
@@ -28,8 +24,6 @@ func NewCopyOnWriteBuffer(buffer []byte) CopyOnWriteBuffer {
 	}
 }
 
-// Write writes given bytes to the buffer.
-// Write allocate new buffer and clears it at the first time.
 func (b *CopyOnWriteBuffer) Write(value []byte) {
 	if !b.copied {
 		b.buffer = make([]byte, 0, len(b.buffer)+20)
@@ -38,14 +32,10 @@ func (b *CopyOnWriteBuffer) Write(value []byte) {
 	b.buffer = append(b.buffer, value...)
 }
 
-// WriteString writes given string to the buffer.
-// WriteString allocate new buffer and clears it at the first time.
 func (b *CopyOnWriteBuffer) WriteString(value string) {
 	b.Write(StringToReadOnlyBytes(value))
 }
 
-// Append appends given bytes to the buffer.
-// Append copy buffer at the first time.
 func (b *CopyOnWriteBuffer) Append(value []byte) {
 	if !b.copied {
 		tmp := make([]byte, len(b.buffer), len(b.buffer)+20)
@@ -56,14 +46,10 @@ func (b *CopyOnWriteBuffer) Append(value []byte) {
 	b.buffer = append(b.buffer, value...)
 }
 
-// AppendString appends given string to the buffer.
-// AppendString copy buffer at the first time.
 func (b *CopyOnWriteBuffer) AppendString(value string) {
 	b.Append(StringToReadOnlyBytes(value))
 }
 
-// WriteByte writes the given byte to the buffer.
-// WriteByte allocate new buffer and clears it at the first time.
 func (b *CopyOnWriteBuffer) WriteByte(c byte) error {
 	if !b.copied {
 		b.buffer = make([]byte, 0, len(b.buffer)+20)
@@ -73,8 +59,6 @@ func (b *CopyOnWriteBuffer) WriteByte(c byte) error {
 	return nil
 }
 
-// AppendByte appends given bytes to the buffer.
-// AppendByte copy buffer at the first time.
 func (b *CopyOnWriteBuffer) AppendByte(c byte) {
 	if !b.copied {
 		tmp := make([]byte, len(b.buffer), len(b.buffer)+20)
@@ -85,17 +69,14 @@ func (b *CopyOnWriteBuffer) AppendByte(c byte) {
 	b.buffer = append(b.buffer, c)
 }
 
-// Bytes returns bytes of this buffer.
 func (b *CopyOnWriteBuffer) Bytes() []byte {
 	return b.buffer
 }
 
-// IsCopied returns true if buffer has been copied, otherwise false.
 func (b *CopyOnWriteBuffer) IsCopied() bool {
 	return b.copied
 }
 
-// ReadWhile read the given bytes while pred is true.
 func ReadWhile(bs []byte, index [2]int, pred func(byte) bool) (int, bool) {
 	j := index[0]
 	ok := false
@@ -110,7 +91,6 @@ func ReadWhile(bs []byte, index [2]int, pred func(byte) bool) (int, bool) {
 	return j, ok
 }
 
-// IsBlank returns true if the given string is all space characters.
 func IsBlank(bs []byte) bool {
 	for _, b := range bs {
 		if !IsSpace(b) {
@@ -120,7 +100,6 @@ func IsBlank(bs []byte) bool {
 	return true
 }
 
-// VisualizeSpaces visualize invisible space characters.
 func VisualizeSpaces(bs []byte) []byte {
 	bs = bytes.ReplaceAll(bs, []byte(" "), []byte("[SPACE]"))
 	bs = bytes.ReplaceAll(bs, []byte("\t"), []byte("[TAB]"))
@@ -132,28 +111,14 @@ func VisualizeSpaces(bs []byte) []byte {
 	return bs
 }
 
-// TabWidth calculates actual width of a tab at the given position.
 func TabWidth(currentPos int) int {
 	return 4 - currentPos%4
 }
 
-// IndentPosition searches an indent position with the given width for the given line.
-// If the line contains tab characters, paddings may be not zero.
-// currentPos==0 and width==2:
-//
-//	position: 0    1
-//	          [TAB]aaaa
-//	width:    1234 5678
-//
-// width=2 is in the tab character. In this case, IndentPosition returns
-// (pos=1, padding=2).
 func IndentPosition(bs []byte, currentPos, width int) (pos, padding int) {
 	return IndentPositionPadding(bs, currentPos, 0, width)
 }
 
-// IndentPositionPadding searches an indent position with the given width for the given line.
-// This function is mostly same as IndentPosition except this function
-// takes account into additional paddings.
 func IndentPositionPadding(bs []byte, currentPos, paddingv, width int) (pos, padding int) {
 	if width == 0 {
 		return 0, paddingv
@@ -182,7 +147,6 @@ func IndentPositionPadding(bs []byte, currentPos, paddingv, width int) (pos, pad
 	return -1, -1
 }
 
-// IndentWidth calculate an indent width for the given line.
 func IndentWidth(bs []byte, currentPos int) (width, pos int) {
 	for i := range len(bs) {
 		switch bs[i] {
@@ -199,8 +163,6 @@ func IndentWidth(bs []byte, currentPos int) (width, pos int) {
 	return
 }
 
-// FirstNonSpacePosition returns a position line that is a first nonspace
-// character.
 func FirstNonSpacePosition(bs []byte) int {
 	i := 0
 	for ; i < len(bs); i++ {
@@ -216,9 +178,6 @@ func FirstNonSpacePosition(bs []byte) int {
 	return -1
 }
 
-// TrimLeft trims characters in the given b from head of the bs.
-// bytes.TrimLeft offers same functionalities, but bytes.TrimLeft
-// allocates new buffer for the result.
 func TrimLeft(bs, b []byte) []byte {
 	i := 0
 	for ; i < len(bs); i++ {
@@ -237,7 +196,6 @@ func TrimLeft(bs, b []byte) []byte {
 	return bs[i:]
 }
 
-// TrimRight trims characters in the given b from tail of the bs.
 func TrimRight(bs, b []byte) []byte {
 	i := len(bs) - 1
 	for ; i >= 0; i-- {
@@ -256,17 +214,14 @@ func TrimRight(bs, b []byte) []byte {
 	return bs[:i+1]
 }
 
-// TrimLeftLength returns a length of leading specified characters.
 func TrimLeftLength(bs, b []byte) int {
 	return len(bs) - len(TrimLeft(bs, b))
 }
 
-// TrimRightLength returns a length of trailing specified characters.
 func TrimRightLength(bs, b []byte) int {
 	return len(bs) - len(TrimRight(bs, b))
 }
 
-// TrimLeftSpaceLength returns a length of leading space characters.
 func TrimLeftSpaceLength(bs []byte) int {
 	i := 0
 	for ; i < len(bs); i++ {
@@ -277,7 +232,6 @@ func TrimLeftSpaceLength(bs []byte) int {
 	return i
 }
 
-// TrimRightSpaceLength returns a length of trailing space characters.
 func TrimRightSpaceLength(bs []byte) int {
 	l := len(bs)
 	i := l - 1
@@ -292,19 +246,14 @@ func TrimRightSpaceLength(bs []byte) int {
 	return l - 1 - i
 }
 
-// TrimLeftSpace returns a subslice of the given bytes by slicing off all leading
-// space characters.
 func TrimLeftSpace(bs []byte) []byte {
 	return TrimLeft(bs, spaces)
 }
 
-// TrimRightSpace returns a subslice of the given bytes by slicing off all trailing
-// space characters.
 func TrimRightSpace(bs []byte) []byte {
 	return TrimRight(bs, spaces)
 }
 
-// DoFullUnicodeCaseFolding performs full unicode case folding to given bytes.
 func DoFullUnicodeCaseFolding(v []byte) []byte {
 	var rbuf []byte
 	cob := NewCopyOnWriteBuffer(v)
@@ -313,7 +262,6 @@ func DoFullUnicodeCaseFolding(v []byte) []byte {
 		c := v[i]
 		if c < 0xb5 {
 			if c >= 0x41 && c <= 0x5a {
-				// A-Z to a-z
 				cob.Write(v[n:i])
 				_ = cob.WriteByte(c + 32)
 				n = i + 1
@@ -350,7 +298,6 @@ func DoFullUnicodeCaseFolding(v []byte) []byte {
 	return cob.Bytes()
 }
 
-// ReplaceSpaces replaces sequence of spaces with the given repl.
 func ReplaceSpaces(bs []byte, repl byte) []byte {
 	cob := NewCopyOnWriteBuffer(bs)
 	start := -1
@@ -382,7 +329,6 @@ func ReplaceSpaces(bs []byte, repl byte) []byte {
 	return cob.Bytes()
 }
 
-// ToRune decode given bytes start at pos and returns a rune.
 func ToRune(bs []byte, pos int) rune {
 	i := pos
 	for ; i >= 0; i-- {
@@ -394,7 +340,6 @@ func ToRune(bs []byte, pos int) rune {
 	return r
 }
 
-// ToValidRune returns 0xFFFD if the given rune is invalid, otherwise v.
 func ToValidRune(v rune) rune {
 	if v == 0 || !utf8.ValidRune(v) {
 		return rune(0xFFFD)
@@ -402,9 +347,6 @@ func ToValidRune(v rune) rune {
 	return v
 }
 
-// ToLinkReference converts given bytes into a valid link reference string.
-// ToLinkReference trims leading and trailing spaces, performs unicode case
-// folding, and replaces sequences of spaces with a single space character.
 func ToLinkReference(v []byte) string {
 	v = TrimLeftSpace(v)
 	v = TrimRightSpace(v)
@@ -419,10 +361,8 @@ var htmlGreater = []byte("&gt;")
 var htmlNull = []byte("\ufffd")
 var htmlSpace = []byte("%20")
 
-var htmlEscapeTable = [256]*[]byte{&htmlNull, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, &htmlQuote, nil, nil, nil, &htmlAmp, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, &htmlLess, nil, &htmlGreater, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil} //nolint:lll
+var htmlEscapeTable = [256]*[]byte{&htmlNull, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, &htmlQuote, nil, nil, nil, &htmlAmp, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, &htmlLess, nil, &htmlGreater, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil}
 
-// EscapeHTMLByte returns HTML escaped bytes if the given byte should be escaped,
-// otherwise nil.
 func EscapeHTMLByte(b byte) []byte {
 	v := htmlEscapeTable[b]
 	if v != nil {
@@ -431,7 +371,6 @@ func EscapeHTMLByte(b byte) []byte {
 	return nil
 }
 
-// EscapeHTML escapes characters that should be escaped in HTML text.
 func EscapeHTML(v []byte) []byte {
 	cob := NewCopyOnWriteBuffer(v)
 	n := 0
@@ -450,9 +389,6 @@ func EscapeHTML(v []byte) []byte {
 	return cob.Bytes()
 }
 
-// URLEscape escape the given URL.
-//
-// URL encoded values (%xx) are kept as is.
 func URLEscape(v []byte) []byte {
 	cob := NewCopyOnWriteBuffer(v)
 	limit := len(v)
@@ -469,7 +405,7 @@ func URLEscape(v []byte) []byte {
 			continue
 		}
 		u8len := utf8lenTable[c]
-		if u8len == 99 { // invalid utf8 leading byte, skip it
+		if u8len == 99 {
 			i++
 			continue
 		}
@@ -522,9 +458,9 @@ func URLEscape(v []byte) []byte {
 
 var spaces = []byte(" \t\n\x0b\x0c\x0d")
 
-var spaceTable = [256]int8{0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0} //nolint:lll
+var spaceTable = [256]int8{0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
 
-var punctTable = [256]int8{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0} //nolint:lll
+var punctTable = [256]int8{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
 
 var urlEscapeTable = [256]int8{
 	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -540,49 +476,40 @@ var urlEscapeTable = [256]int8{
 	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 }
 
-var utf8lenTable = [256]int8{1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 99, 99, 99, 99, 99, 99, 99, 99} //nolint:lll
+var utf8lenTable = [256]int8{1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 99, 99, 99, 99, 99, 99, 99, 99}
 
-// UTF8Len returns a byte length of the utf-8 character.
 func UTF8Len(b byte) int8 {
 	return utf8lenTable[b]
 }
 
-// IsPunct returns true if the given character is a punctuation, otherwise false.
 func IsPunct(c byte) bool {
 	return punctTable[c] == 1
 }
 
-// IsPunctRune returns true if the given rune is a punctuation, otherwise false.
 func IsPunctRune(r rune) bool {
 	return unicode.IsSymbol(r) || unicode.IsPunct(r)
 }
 
-// IsSpace returns true if the given character is a space, otherwise false.
 func IsSpace(c byte) bool {
 	return spaceTable[c] == 1
 }
 
-// IsSpaceRune returns true if the given rune is a space, otherwise false.
 func IsSpaceRune(r rune) bool {
 	return unicode.IsSpace(r)
 }
 
-// IsNumeric returns true if the given character is a numeric, otherwise false.
 func IsNumeric(c byte) bool {
 	return c >= '0' && c <= '9'
 }
 
-// IsHexDecimal returns true if the given character is a hexdecimal, otherwise false.
 func IsHexDecimal(c byte) bool {
 	return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
 }
 
-// IsAlphaNumeric returns true if the given character is a alphabet or a numeric, otherwise false.
 func IsAlphaNumeric(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
 }
 
-// A BufWriter is a subset of the bufio.Writer .
 type BufWriter interface {
 	io.Writer
 	WriteByte(c byte) error
@@ -591,11 +518,9 @@ type BufWriter interface {
 	Flush() error
 }
 
-// ErrorBufWriter is a BufWriter that can return the first error that occurred in any of its methods.
 type ErrorBufWriter interface {
 	BufWriter
 
-	// Error returns the first error that occurred in any of its methods, or nil if no error occurred.
 	Error() error
 }
 
@@ -606,7 +531,6 @@ type errorBufWriter struct {
 	err error
 }
 
-// NewErrorBufWriter returns a new ErrorBufWriter.
 func NewErrorBufWriter(w io.Writer) ErrorBufWriter {
 	switch w := w.(type) {
 	case *bytes.Buffer:
@@ -621,7 +545,6 @@ func NewErrorBufWriter(w io.Writer) ErrorBufWriter {
 	return &errorBufWriter{bufio.NewWriter(w), nil}
 }
 
-// NewErrorBufWriterSize returns a new ErrorBufWriter with the given buffer size.
 func NewErrorBufWriterSize(w io.Writer, size int) ErrorBufWriter {
 	switch w := w.(type) {
 	case *bytes.Buffer:
@@ -635,8 +558,6 @@ func NewErrorBufWriterSize(w io.Writer, size int) ErrorBufWriter {
 	}
 	return &errorBufWriter{bufio.NewWriterSize(w, size), nil}
 }
-
-// bytes.Buffer and strings.Builder never return an error, so we can just ignore it.
 
 type bw struct {
 	*bytes.Buffer
@@ -706,25 +627,19 @@ func (w *errorBufWriter) Flush() error {
 	return w.err
 }
 
-// A PrioritizedValue struct holds pair of an arbitrary value and a priority.
 type PrioritizedValue[T any] struct {
-	// Value is an arbitrary value that you want to prioritize.
-	Value T
-	// Priority is a priority of the value.
+	Value    T
 	Priority int
 }
 
-// PrioritizedValues is a slice of PrioritizedValue.
 type PrioritizedValues[T comparable] []PrioritizedValue[T]
 
-// Sort sorts the PrioritizedValues in ascending order.
 func (s PrioritizedValues[T]) Sort() {
 	sort.Slice(s, func(i, j int) bool {
 		return s[i].Priority < s[j].Priority
 	})
 }
 
-// Remove removes the given value from this slice.
 func (s PrioritizedValues[T]) Remove(v T) PrioritizedValues[T] {
 	i := 0
 	found := false
@@ -740,7 +655,6 @@ func (s PrioritizedValues[T]) Remove(v T) PrioritizedValues[T] {
 	return slices.Delete(s, i, i+1)
 }
 
-// Prioritized returns a new PrioritizedValue.
 func Prioritized[T any](v T, priority int) PrioritizedValue[T] {
 	return PrioritizedValue[T]{v, priority}
 }
@@ -753,26 +667,17 @@ func bytesHash(b []byte) uint64 {
 	return hash
 }
 
-// BytesFilter is a efficient data structure for checking whether bytes exist or not.
-// BytesFilter is thread-safe.
 type BytesFilter interface {
-	// Add adds given bytes to this set.
 	Add([]byte)
 
-	// AddString adds given string to this set.
 	AddString(string)
 
-	// Contains return true if this set contains given bytes, otherwise false.
 	Contains([]byte) bool
 
-	// ContainsString return true if this set contains given string, otherwise false.
 	ContainsString(string) bool
 
-	// Extend copies this filter and adds given bytes to new filter.
 	Extend(...[]byte) BytesFilter
 
-	// ExtendString copies this filter and adds given string to new filter.
-	// Given string must be separated by a comma.
 	ExtendString(string) BytesFilter
 }
 
@@ -782,7 +687,6 @@ type bytesFilter struct {
 	slots     [][][]byte
 }
 
-// NewBytesFilter returns a new BytesFilter.
 func NewBytesFilter(elements ...[]byte) BytesFilter {
 	s := &bytesFilter{
 		threshold: 3,
@@ -794,8 +698,6 @@ func NewBytesFilter(elements ...[]byte) BytesFilter {
 	return s
 }
 
-// NewBytesFilterString returns a new BytesFilter.
-// Given string must be separated by a comma.
 func NewBytesFilterString(elements string) BytesFilter {
 	s := &bytesFilter{
 		threshold: 3,

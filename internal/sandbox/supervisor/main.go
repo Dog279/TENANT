@@ -1,24 +1,5 @@
 //go:build linux
 
-// Command supervisor is a background job's process 1 in its container
-// (TEN-575). Tenant mounts it read-only into
-// the container and the job is its child. It ends the container, by exiting,
-// when Tenant is gone: when its standard input closes (Tenant's process, or
-// the engine client Tenant started, has ended), or when Tenant's heartbeats
-// stop arriving (Tenant hangs, or a remote engine's connection died silently).
-//
-// The job runs as the same user and is treated as hostile. As process 1 it
-// cannot be killed or stopped by a signal sent from inside the container. It
-// is not dumpable, so the job cannot trace it or open its descriptors through
-// /proc. A heartbeat is the next value of a one-way hash chain whose end alone
-// was given at start: only Tenant, which holds the seed, can make the next.
-//
-// Usage: supervisor ANCHOR SECONDS MISSES JOB-ARGV...
-// Standard input, one frame per line: "H <hex>" a heartbeat, "D <base64>"
-// bytes for the job's standard input, "E" closes the job's standard input.
-//
-// It is built for Linux only, by `go generate ./internal/sandbox`, and never
-// runs on the host.
 package main
 
 import (
@@ -41,15 +22,14 @@ import (
 	"tenant/internal/procprotect"
 )
 
-// Exit statuses Tenant reads (sandbox.JobEndedWhy).
 const (
-	lostTenant = 117 // Tenant is gone
-	broken     = 125 // the supervisor could not do its job: fail closed
+	lostTenant = 117
+	broken     = 125
 )
 
 const (
-	maxFrame   = 2 << 20 // no frame is longer: a garbage line is dropped
-	maxPending = 1 << 20 // input queued for a job that does not read it
+	maxFrame   = 2 << 20
+	maxPending = 1 << 20
 )
 
 func say(format string, a ...any) {
@@ -58,9 +38,8 @@ func say(format string, a ...any) {
 
 func main() { os.Exit(run(os.Args[1:])) }
 
-// frame is one parsed line of standard input, or the end of it.
 type frame struct {
-	kind byte // 'H', 'D', 'E', or 0 for the end of the stream
+	kind byte
 	data []byte
 }
 
@@ -81,9 +60,6 @@ func run(args []string) int {
 		say("could not make itself non-dumpable: %v", err)
 		return broken
 	}
-	// A job-control stop sent from inside is ignored, as SIGSTOP is for
-	// process 1. A SIGTERM, SIGINT or SIGHUP ends the supervisor and so the
-	// container: the job can end itself, never keep itself alive.
 	signal.Ignore(syscall.SIGTSTP, syscall.SIGTTIN, syscall.SIGTTOU)
 	children := make(chan os.Signal, 8)
 	signal.Notify(children, syscall.SIGCHLD)
@@ -108,7 +84,7 @@ func run(args []string) int {
 	pid := job.Process.Pid
 	lost := func(why string, a ...any) int {
 		say(why, a...)
-		_ = syscall.Kill(pid, syscall.SIGKILL) // as process 1 exiting ends it anyway; this covers the tests
+		_ = syscall.Kill(pid, syscall.SIGKILL)
 		return lostTenant
 	}
 
@@ -121,12 +97,9 @@ func run(args []string) int {
 	var pendingBytes int
 	closing := false
 	beat, missed := false, 0
-	tick := time.NewTicker(every) // a ticker drops ticks it could not deliver: a long sleep counts as one
+	tick := time.NewTicker(every)
 	defer tick.Stop()
 	for {
-		// Hand the job's input to the feeder one piece at a time; a job that
-		// reads nothing fills the queue, and then input is dropped, never the
-		// supervisor blocked.
 		var send chan []byte
 		var next []byte
 		if len(pending) > 0 {
@@ -183,8 +156,6 @@ func run(args []string) int {
 	}
 }
 
-// readFrames parses standard input into frames and sends a last frame of kind
-// 0 when it ends. A line it cannot parse is skipped.
 func readFrames(r io.Reader, out chan<- frame) {
 	br := bufio.NewReaderSize(r, 64<<10)
 	for {
@@ -208,8 +179,6 @@ func readFrames(r io.Reader, out chan<- frame) {
 	}
 }
 
-// readLine is one line without its newline; a line longer than maxFrame is
-// read to its end and returned empty, so it parses as nothing.
 func readLine(br *bufio.Reader) ([]byte, error) {
 	var line []byte
 	over := false
@@ -230,8 +199,6 @@ func readLine(br *bufio.Reader) ([]byte, error) {
 	}
 }
 
-// feedJob writes the job's input to its standard input and closes it when
-// in is closed. A write that fails (the job closed its end) ends it.
 func feedJob(w *os.File, in <-chan []byte) {
 	defer w.Close()
 	for b := range in {

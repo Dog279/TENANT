@@ -2,10 +2,6 @@ package catalog
 
 import "strings"
 
-// Group is where a log sits in the viewer's tree (docs/design/logging-v2.md
-// §9.2), outermost first: Tenant's own logs, the subsystems by kind, and
-// External for logs other programs write. A log named by nobody here is a
-// subsystem of its own, so a new logs.For("x") still gets a place.
 func Group(log string) []string {
 	switch {
 	case strings.HasPrefix(log, "ext."):
@@ -30,7 +26,7 @@ var (
 
 	groups = map[string][]string{
 		"system": tenant, "security": tenant, "turns": tenant, "subagents": tenant, "alerts": tenant,
-		"approvals": tenant, // v1's folder; its records move into security (LOG-062)
+		"approvals": tenant,
 		"logbook":   tenant,
 		"discord":   channels, "imessage": channels,
 		"cron":  {"Subsystems", "Scheduler"},

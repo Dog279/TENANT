@@ -13,9 +13,6 @@ import (
 	"tenant/internal/httplimits"
 )
 
-// egressProxy forces Chrome's HTTP, HTTPS, redirect, and subresource traffic
-// through the Go egress guard. Chrome receives only a loopback proxy address;
-// destination DNS resolution and dialing happen here.
 type egressProxy struct {
 	listener  net.Listener
 	server    *http.Server

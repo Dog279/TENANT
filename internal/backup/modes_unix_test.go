@@ -10,12 +10,9 @@ import (
 	"testing"
 )
 
-// On POSIX the backup file and everything a restore writes are owner-only,
-// whatever the umask or the source modes were.
 func TestBackupAndRestoreAreOwnerOnly(t *testing.T) {
 	ctx := context.Background()
 	tr := newTree(t, false)
-	// Loose modes at the source must not leak into the backup or the restore.
 	if err := os.Chmod(filepath.Join(tr.data, "research", "r1", "report.md"), 0o644); err != nil {
 		t.Fatal(err)
 	}

@@ -7,9 +7,6 @@ import (
 	"testing"
 )
 
-// The scheduled tasks that start Tenant are read out of the task list as
-// schtasks prints it: by the command, or by the arguments of a task that
-// starts Tenant through something else (TEN-556: the R340's two tasks).
 func TestTasksNaming(t *testing.T) {
 	const listing = `<?xml version="1.0" encoding="UTF-16"?>
 <Tasks>

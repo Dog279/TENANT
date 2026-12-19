@@ -8,12 +8,6 @@ import (
 	"testing"
 )
 
-// Every form on Approvals & safety, Helpers, Research and Autopilot answers a
-// Datastar post in place (DESIGN.md "Forms that don't reload"): a 200 stream
-// with #toast and the page's region, never a 303 the fetch would follow. A
-// create swaps its region in whole, so its form starts empty. A refusal is
-// an alert and leaves the region out, so an open step keeps what was typed.
-// The same post without Datastar still gets the 303 and its flash.
 func TestV2Pages_InlineAnswers(t *testing.T) {
 	safety := func() *Server { return safetyServer(&fakeSafety{perms: safetyPerms()}, &fakeQueue{}, SafetyFacts{}) }
 	agents := func() *Server { return agentsServer(sampleAgents(), cloudModels...) }
@@ -32,10 +26,10 @@ func TestV2Pages_InlineAnswers(t *testing.T) {
 		name, path string
 		form       url.Values
 		srv        func() *Server
-		toast      string // "" = an empty toast
-		err        bool   // an alert, and no region
-		region     string // the region's opening tag
-		has, lacks string // in the answer, or not
+		toast      string
+		err        bool
+		region     string
+		has, lacks string
 		create     bool
 	}{
 		{name: "safety deny", path: "/safety/mode", form: url.Values{"category": {"web"}, "mode": {"deny"}}, srv: safety, toast: "Act on websites: your agent can't do this now.", region: modes,
@@ -60,7 +54,6 @@ func TestV2Pages_InlineAnswers(t *testing.T) {
 		{name: "research start", path: "/research/start", form: url.Values{"question": {"Why?"}}, srv: research, toast: "Research started. Its progress shows below.", region: ask, create: true,
 			has: `<div id="research-live">`},
 		{name: "research clarify", path: "/research/clarify", form: url.Values{"answer": {"2024"}}, srv: research, toast: "Research started.", region: ask, has: `<div id="research-history">`},
-		// The run's still winding down: Stop's step is there, and closes.
 		{name: "research stop", path: "/research/stop", form: url.Values{"confirm": {"yes"}}, srv: research, toast: "Stopping the research.", region: ask,
 			has: `<details class="confirm-step"><summary class="btn sm danger"><span class="c-open">Stop</span>`},
 		{name: "research replay", path: "/research/replay", form: url.Values{"run": {"r-1"}}, srv: research, toast: "Running it again with the current model.", region: ask},
@@ -105,8 +98,6 @@ func TestV2Pages_InlineAnswers(t *testing.T) {
 		})
 	}
 
-	// The confirm steps are unchanged: without confirm=yes a Datastar post is
-	// still a 428, and nothing changes.
 	fs := &fakeSafety{perms: safetyPerms()}
 	s := safetyServer(fs, nil, SafetyFacts{})
 	if rec := sendForm(s.Handler(), http.MethodPost, "/safety/mode", url.Values{"category": {"web"}, "mode": {"allow"}}, datastar); rec.Code != http.StatusPreconditionRequired || len(fs.called()) != 0 {

@@ -15,13 +15,6 @@ import (
 	"tenant/internal/memory/skills"
 )
 
-// TestSecondOpenKeepsTheDatabaseLocked: serve opens skills.db twice in one
-// process (the tool mux, then serve itself). The second open must leave the
-// first one's SQLite lock in place: without it another program that opens
-// the database and closes it believes it was the last connection, and
-// deletes the -wal and -shm under the running process, which from then on
-// never sees another process's writes (TEN-701). The lock is looked for
-// from another process: F_GETLK never reports the caller's own locks.
 func TestSecondOpenKeepsTheDatabaseLocked(t *testing.T) {
 	type closer interface{ Close() error }
 	opens := []struct {
@@ -55,8 +48,6 @@ func TestSecondOpenKeepsTheDatabaseLocked(t *testing.T) {
 	}
 }
 
-// probeLock asks a child process whether a lock is held on SQLite's SHARED
-// range of path (PENDING_BYTE + 2, 510 bytes): "held" or "free".
 func probeLock(t *testing.T, path string) string {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperLockProbe$")
@@ -74,7 +65,6 @@ func probeLock(t *testing.T, path string) string {
 	return ""
 }
 
-// TestHelperLockProbe is the child probeLock runs; on its own it does nothing.
 func TestHelperLockProbe(t *testing.T) {
 	path := os.Getenv("TENANT_LOCK_PROBE")
 	if path == "" {

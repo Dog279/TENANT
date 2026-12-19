@@ -37,9 +37,7 @@ func memCall(t *testing.T, d *memorySearchDispatcher, q string) (string, bool, e
 func TestMemorySearch_FullVisibilityIncludesPrivate(t *testing.T) {
 	ss, es := openTempStores(t)
 	ctx := context.Background()
-	// A PRIVATE fact + a private episode — the local tool must surface them
-	// (it's the user's own machine), unlike the peer tool which hides private.
-	emb := []float32{0.1, 0.2, 0.3} // dummy — search below is keyword-only
+	emb := []float32{0.1, 0.2, 0.3}
 	if _, err := ss.Insert(ctx, &semantic.Fact{AgentID: "default", Visibility: semantic.VisibilityPrivate, Fact: "the deploy key rotates on fridays", Confidence: 0.9, EmbedderID: "test", Embedding: emb}); err != nil {
 		t.Fatalf("insert fact: %v", err)
 	}
@@ -47,7 +45,7 @@ func TestMemorySearch_FullVisibilityIncludesPrivate(t *testing.T) {
 		t.Fatalf("insert episode: %v", err)
 	}
 
-	d := newMemorySearchDispatcher("me", ss, es, nil) // nil embedder ⇒ keyword-only
+	d := newMemorySearchDispatcher("me", ss, es, nil)
 	out, isErr, err := memCall(t, d, "deploy key rotate")
 	if err != nil || isErr {
 		t.Fatalf("memory_search errored: isErr=%v err=%v out=%q", isErr, err, out)
@@ -64,19 +62,16 @@ func TestMemorySearch_EmptyAndBadArgs(t *testing.T) {
 	ss, es := openTempStores(t)
 	d := newMemorySearchDispatcher("me", ss, es, nil)
 
-	// Empty query → isErr with a clear message.
 	out, isErr, _ := d.Dispatch(context.Background(), model.ToolCall{Name: "memory_search", Arguments: json.RawMessage(`{"query":"  "}`)})
 	if !isErr || !strings.Contains(out, "query is required") {
 		t.Errorf("empty query should error clearly: isErr=%v out=%q", isErr, out)
 	}
 
-	// No matches → clean "(no results)" so federation skips it.
 	out, isErr, _ = memCall(t, d, "nothing-matches-this-zzzzz")
 	if isErr || out != "(no results)" {
 		t.Errorf("no-match should be a clean empty signal: isErr=%v out=%q", isErr, out)
 	}
 
-	// Wrong tool name routed in → unknown.
 	out, isErr, _ = d.Dispatch(context.Background(), model.ToolCall{Name: "something_else"})
 	if !isErr || !strings.Contains(out, "unknown tool") {
 		t.Errorf("foreign tool name should be rejected: isErr=%v out=%q", isErr, out)

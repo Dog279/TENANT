@@ -1,13 +1,5 @@
 package tui
 
-// The slash-command registry (ARC-001 / TEN-303, DOC-003 / TEN-320). Each
-// feature file declares its commands, with their help rows, next to their
-// handlers (cmd_*.go), and lists them in its xxxCommands function. The
-// registry is built from those lists, handleSlash dispatches through it, and
-// /help renders from it, so a command cannot run without being in the help.
-// Adding a command means adding it to its feature's list; adding a feature
-// means one line in slashFeatures.
-
 import (
 	"strings"
 	"sync"
@@ -18,14 +10,10 @@ import (
 	"tenant/internal/cmdreg"
 )
 
-// slashRun handles one slash command line.
 type slashRun func(m *model, line string) tea.Cmd
 
-// slashCommand is one registered slash command.
 type slashCommand = cmdreg.Command[slashRun]
 
-// slashFeatures lists every feature's commands, in help order. It is a
-// function, not a variable, because the handlers reach back to the registry.
 func slashFeatures() []func() []*slashCommand {
 	return []func() []*slashCommand{
 		modelCommands,
@@ -44,7 +32,6 @@ func slashFeatures() []func() []*slashCommand {
 	}
 }
 
-// slashSections are the /help categories, in index order.
 var slashSections = []cmdreg.Section{
 	{ID: "model", Title: "Models", Aliases: []string{"models"},
 		Tagline: "switch the primary LLM backend (vLLM / Z.ai / OpenAI / Anthropic …)"},
@@ -94,8 +81,6 @@ var (
 	slashReg  *cmdreg.Registry[slashRun]
 )
 
-// slashRegistry builds the registry on first use. It is built lazily because
-// /help's handler reads it: a package-level initializer would be a cycle.
 func slashRegistry() *cmdreg.Registry[slashRun] {
 	slashOnce.Do(func() {
 		var all []*slashCommand
@@ -107,11 +92,8 @@ func slashRegistry() *cmdreg.Registry[slashRun] {
 	return slashReg
 }
 
-// slashCommandNamed finds a registered command by any of its names.
 func slashCommandNamed(name string) *slashCommand { return slashRegistry().Lookup(name) }
 
-// slashParts splits a command line into its fields, the lower-cased command,
-// and the rest of the line as typed.
 func slashParts(line string) (fields []string, cmd, arg string) {
 	fields = strings.Fields(line)
 	if len(fields) == 0 {
@@ -122,7 +104,6 @@ func slashParts(line string) (fields []string, cmd, arg string) {
 	return fields, cmd, arg
 }
 
-// helpSectionByID returns the section an id or alias names, or nil.
 func helpSectionByID(id string) *cmdreg.Section {
 	s, ok := slashRegistry().Section(id)
 	if !ok {
@@ -131,8 +112,6 @@ func helpSectionByID(id string) *cmdreg.Section {
 	return &s
 }
 
-// renderHelpIndex is bare /help: the few commands a new operator needs, then
-// one line per category. Compact — fits in about fifteen lines.
 func renderHelpIndex() (plain, styled string) {
 	var p, s strings.Builder
 	p.WriteString("Tenant — command help.\n\nStart here:\n")
@@ -146,8 +125,6 @@ func renderHelpIndex() (plain, styled string) {
 		key := "/help " + sec.ID
 		writeHelpRow(&p, &s, key, sec.Title+"  —  "+sec.Tagline, 18)
 	}
-	// A high-value knob people hunt for but wouldn't guess the category of
-	// (/ceiling lives under Models but is a turn control).
 	p.WriteString("\nHandy: /ceiling <n> — cap tool calls per turn before forced synthesis")
 	s.WriteString("\n" + cDim.Render("Handy: ") + cKey.Render("/ceiling <n>") + cDim.Render(" — cap tool calls per turn before forced synthesis"))
 	p.WriteString("\nFull reference: /help all")
@@ -155,7 +132,6 @@ func renderHelpIndex() (plain, styled string) {
 	return strings.TrimRight(p.String(), "\n"), strings.TrimRight(s.String(), "\n")
 }
 
-// renderHelpSection is /help <category>.
 func renderHelpSection(sec *cmdreg.Section) (plain, styled string) {
 	var p, s strings.Builder
 	p.WriteString(sec.Title + " — " + sec.Tagline + "\n")
@@ -166,7 +142,6 @@ func renderHelpSection(sec *cmdreg.Section) (plain, styled string) {
 	return strings.TrimRight(p.String(), "\n"), strings.TrimRight(s.String(), "\n")
 }
 
-// renderHelp is /help all: every command in every category.
 func renderHelp() (plain, styled string) {
 	var p, s strings.Builder
 	for i, sec := range slashRegistry().Sections() {
@@ -183,8 +158,6 @@ func renderHelp() (plain, styled string) {
 	return strings.TrimRight(p.String(), "\n"), strings.TrimRight(s.String(), "\n")
 }
 
-// writeHelpRow appends one aligned row in both forms, counting runes so
-// "↑ / ↓" lines up with the rest.
 func writeHelpRow(p, s *strings.Builder, syntax, desc string, width int) {
 	gap := width - utf8.RuneCountInString(syntax)
 	if gap < 2 {

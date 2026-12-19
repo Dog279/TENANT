@@ -98,7 +98,6 @@ func TestForgetTextRemovesItEverywhere(t *testing.T) {
 	if n := count(t, facts, `SELECT count(*) FROM facts WHERE id = ?`, fx.f["f1"]); n != 0 {
 		t.Fatal("the fact stating the address survived")
 	}
-	// f3 cited e1 and e2; it keeps e2 and records e1 as removed.
 	if got := fx.factSources(t, "f3"); !slices.Equal(got, []int64{fx.ep["e2"]}) {
 		t.Fatalf("f3 sources = %v, want [e2]", got)
 	}
@@ -120,7 +119,6 @@ func TestForgetTextRemovesItEverywhere(t *testing.T) {
 			t.Fatalf("unexpected removed source %+v", r)
 		}
 	}
-	// The SME section cited f1 and f2; f2 remains, so it stays and drops f1.
 	var cited string
 	if err := facts.QueryRow(`SELECT source_fact_ids FROM sme_docs`).Scan(&cited); err != nil {
 		t.Fatal(err)
@@ -268,7 +266,6 @@ func TestApplySelectsAfresh(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A new turn lands in the session between the preview and the apply.
 	db, err := openStore(fx.d.path(episodesDB))
 	if err != nil {
 		t.Fatal(err)
@@ -392,7 +389,6 @@ func TestForgetArchiveMonth(t *testing.T) {
 	}
 }
 
-// Forgetting both sources of an SME section removes the section version too.
 func TestForgetEverySourceOfAnSMESection(t *testing.T) {
 	fx := newFixture(t)
 	forget(t, fx, Selector{Sessions: []string{"sess_a", "sess_b"}})
@@ -404,8 +400,6 @@ func TestForgetEverySourceOfAnSMESection(t *testing.T) {
 	}
 }
 
-// A run can be forgotten on its own (its tool call mentions the text) while
-// its episode stays; the episode then drops the dangling run id.
 func TestForgetARunKeepsItsEpisodeButUnlinksIt(t *testing.T) {
 	fx := newFixture(t)
 	forget(t, fx, Selector{Match: "secret-project"})
@@ -421,8 +415,6 @@ func TestForgetARunKeepsItsEpisodeButUnlinksIt(t *testing.T) {
 	}
 }
 
-// While a running Tenant holds a store open, its uncheckpointed WAL frames
-// can still hold what was just forgotten. The forget truncates the WAL.
 func TestForgetTruncatesTheWALOfAStoreInUse(t *testing.T) {
 	fx := newFixture(t)
 	live, err := sql.Open("sqlite", "file:"+fx.d.path(episodesDB)+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)")
@@ -448,8 +440,6 @@ func TestForgetTruncatesTheWALOfAStoreInUse(t *testing.T) {
 	}
 }
 
-// With many rows the full-text index spreads over segments; deleted words
-// only leave them when the index is optimized.
 func TestForgetPurgesTheSearchIndex(t *testing.T) {
 	fx := newFixture(t)
 	db, err := openStore(fx.d.path(episodesDB))
@@ -476,8 +466,6 @@ func TestForgetPurgesTheSearchIndex(t *testing.T) {
 	}
 }
 
-// Attachments (TEN-493) follow the archive: retention prunes the old ones,
-// and forgetting an archive month removes that month's folder.
 func TestAttachmentsFollowTheArchive(t *testing.T) {
 	fx := newFixture(t)
 	ctx := context.Background()

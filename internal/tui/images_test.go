@@ -37,7 +37,6 @@ func imageModel(t *testing.T) *model {
 	return m
 }
 
-// fakeMacClipboard makes osascript write pic (or report none).
 func fakeMacClipboard(t *testing.T, pic []byte) {
 	t.Helper()
 	oldOS, oldRun := clipGOOS, runClipboardCmd
@@ -51,9 +50,6 @@ func fakeMacClipboard(t *testing.T, pic []byte) {
 	}
 }
 
-// TEN-493: Ctrl+V with an image on the clipboard inserts a placeholder (the
-// read and save run as a command, off the UI goroutine), and the image goes
-// with the message while its placeholder is in the text.
 func TestCtrlV_PastesClipboardImage(t *testing.T) {
 	fakeMacClipboard(t, pngBytes(t, 30, 20))
 	m := imageModel(t)
@@ -75,7 +71,6 @@ func TestCtrlV_PastesClipboardImage(t *testing.T) {
 	}
 }
 
-// With no image on the clipboard, Ctrl+V is bubbles' text paste, as before.
 func TestCtrlV_NoImageIsTextPaste(t *testing.T) {
 	fakeMacClipboard(t, nil)
 	m := imageModel(t)
@@ -84,7 +79,6 @@ func TestCtrlV_NoImageIsTextPaste(t *testing.T) {
 	if _, ok := msg.(imagesAttachedMsg); ok {
 		t.Fatal("no image on the clipboard, yet an image was attached")
 	}
-	// It is whatever textarea.Paste returns (its unexported paste message).
 	if want := textarea.Paste(); reflectType(msg) != reflectType(want) {
 		t.Fatalf("got %T, want bubbles' paste message %T", msg, want)
 	}
@@ -92,7 +86,6 @@ func TestCtrlV_NoImageIsTextPaste(t *testing.T) {
 
 func reflectType(v any) string { return fmt.Sprintf("%T", v) }
 
-// Alt+V reads the clipboard image only on Windows (Option+V types "√" on a Mac).
 func TestAltV_WindowsOnly(t *testing.T) {
 	old := clipGOOS
 	t.Cleanup(func() { clipGOOS = old })
@@ -106,12 +99,10 @@ func TestAltV_WindowsOnly(t *testing.T) {
 	}
 }
 
-// A paste of image file paths (a dragged file) attaches them; anything mixed
-// stays text.
 func TestPastedImagePaths(t *testing.T) {
 	old := clipGOOS
 	t.Cleanup(func() { clipGOOS = old })
-	clipGOOS = runtime.GOOS // real paths, so parse them the way this host's terminal pastes them
+	clipGOOS = runtime.GOOS
 	dir := t.TempDir()
 	a := filepath.Join(dir, "a b.png")
 	c := filepath.Join(dir, "c.png")
@@ -124,7 +115,7 @@ func TestPastedImagePaths(t *testing.T) {
 	_ = os.WriteFile(txt, []byte("hello"), 0o600)
 	fileURL := filepath.ToSlash(c)
 	if !strings.HasPrefix(fileURL, "/") {
-		fileURL = "/" + fileURL // file:///C:/… on Windows
+		fileURL = "/" + fileURL
 	}
 	cases := map[string]struct {
 		paste string
@@ -137,7 +128,7 @@ func TestPastedImagePaths(t *testing.T) {
 		"mixed with text": {"look at " + c, 0},
 		"plain text":      {"hello world", 0},
 	}
-	if runtime.GOOS != "windows" { // a backslash escapes only off Windows
+	if runtime.GOOS != "windows" {
 		cases["escaped space"] = struct {
 			paste string
 			want  int
@@ -150,15 +141,12 @@ func TestPastedImagePaths(t *testing.T) {
 	}
 }
 
-// On Windows a backslash is a path separator, not an escape.
 func TestSplitPastedPaths_Windows(t *testing.T) {
 	if got := splitPastedPaths(`"C:\Users\Pat\My Pictures\a.png"`, true); len(got) != 1 || got[0] != `C:\Users\Pat\My Pictures\a.png` {
 		t.Fatalf("windows path split = %q", got)
 	}
 }
 
-// A deleted placeholder drops its image; a placeholder-only message carries
-// its image.
 func TestTakeAttachments(t *testing.T) {
 	m := imageModel(t)
 	dir := t.TempDir()
@@ -169,13 +157,12 @@ func TestTakeAttachments(t *testing.T) {
 	if len(m.attachments) != 2 {
 		t.Fatalf("%d attachments, want 2", len(m.attachments))
 	}
-	q := placeholder(2, m.attachments[1]) // the first placeholder was deleted
+	q := placeholder(2, m.attachments[1])
 	if got := m.takeAttachments(q); len(got) != 1 {
 		t.Fatalf("took %d, want only the image whose placeholder remains", len(got))
 	}
 }
 
-// /image attaches a file by path.
 func TestSlashImage(t *testing.T) {
 	m := imageModel(t)
 	p := filepath.Join(t.TempDir(), "y.png")
@@ -211,8 +198,6 @@ func TestClipboardImageLinux(t *testing.T) {
 	}
 }
 
-// A pasted path is judged by extension and stat only (no read on the UI
-// goroutine); a .png that isn't one becomes a note when it is saved.
 func TestPastedFakePNGBecomesANote(t *testing.T) {
 	m := imageModel(t)
 	fake := filepath.Join(t.TempDir(), "fake.png")
@@ -226,7 +211,6 @@ func TestPastedFakePNGBecomesANote(t *testing.T) {
 	}
 }
 
-// Placeholders raise the input limit only until the message is sent.
 func TestCharLimitComesBack(t *testing.T) {
 	m := imageModel(t)
 	p := filepath.Join(t.TempDir(), "x.png")
@@ -241,8 +225,6 @@ func TestCharLimitComesBack(t *testing.T) {
 	}
 }
 
-// Linux: a JPEG-only clipboard is read as JPEG, and a wl-paste that fails
-// (no compositor clipboard) falls back to xclip.
 func TestClipboardImageLinux_JPEGAndFallback(t *testing.T) {
 	oldOS, oldRun := clipGOOS, runClipboardCmd
 	t.Cleanup(func() { clipGOOS, runClipboardCmd = oldOS, oldRun })
@@ -269,10 +251,6 @@ func TestClipboardImageLinux_JPEGAndFallback(t *testing.T) {
 	}
 }
 
-// No line the TUI draws is wider than the terminal: a wider line wraps, the
-// terminal scrolls, and every later redraw lands a row off (the input looked
-// unchanged after a paste until a full redraw). The footer is the long one:
-// help, token counter, context gauge and the attachment count.
 func TestView_NoLineWiderThanTheTerminal(t *testing.T) {
 	for _, w := range []int{80, 100, 120, 140, 160} {
 		m := imageModel(t)
@@ -290,9 +268,6 @@ func TestView_NoLineWiderThanTheTerminal(t *testing.T) {
 	}
 }
 
-// One Backspace right after an [image N: …] tag deletes the whole tag, and
-// the image with it; the footer says what is attached until then. A Backspace
-// anywhere else is an ordinary one.
 func TestBackspaceRemovesAnImageTag(t *testing.T) {
 	m := imageModel(t)
 	m.ta.InsertString("look at ")
@@ -318,8 +293,6 @@ func TestBackspaceRemovesAnImageTag(t *testing.T) {
 	}
 }
 
-// macOS Cmd+V: a terminal that sends an empty paste for an image-only
-// clipboard gets the clipboard image, as Ctrl+V does.
 func TestEmptyPasteReadsTheClipboardImage(t *testing.T) {
 	fakeMacClipboard(t, pngBytes(t, 30, 20))
 	m := imageModel(t)
@@ -333,9 +306,6 @@ func TestEmptyPasteReadsTheClipboardImage(t *testing.T) {
 	}
 }
 
-// macOS Cmd+V on a file copied in Finder pastes only its name: the file the
-// clipboard points at is attached when the names match; otherwise the name
-// is typed as the text it was.
 func TestFinderNamePasteAttachesTheFile(t *testing.T) {
 	old, oldRun := clipGOOS, runClipboardCmd
 	t.Cleanup(func() { clipGOOS, runClipboardCmd = old, oldRun })
@@ -363,9 +333,6 @@ func TestFinderNamePasteAttachesTheFile(t *testing.T) {
 	}
 }
 
-// A single pasted path with spaces (macOS pastes a Finder copy's full path
-// unquoted on some terminals; screenshot names have spaces and U+202F) is
-// one path, not a list.
 func TestPastedPathWithSpaces(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "Screenshot 2026-10-09 at 5.12.03 PM.png")
 	_ = os.WriteFile(p, pngBytes(t, 8, 8), 0o600)

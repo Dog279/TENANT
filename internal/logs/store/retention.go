@@ -16,48 +16,26 @@ import (
 	"tenant/internal/fsperm"
 )
 
-// Retention (docs/design/logging-v2.md §6.1, §6.2) is the housekeeper's pass
-// that keeps each log inside its policy and the whole book inside its budget.
-// It deletes the oldest events in chunks of at most chunkRows, each its own
-// short transaction, so a pass never holds the write lock for long; then it
-// gives the freed pages back and truncates the WAL.
 const (
-	chunkRows   = 500    // events per delete transaction: §12.3's 50 ms bound
-	stepRows    = 10_000 // events picked, and archived to one file, at a time
-	vacuumPages = 256    // pages per incremental_vacuum
-	sizeRounds  = 3      // measure and delete, at most this often a pass
+	chunkRows   = 500
+	stepRows    = 10_000
+	vacuumPages = 256
+	sizeRounds  = 3
 )
 
-// Report is what a retention pass did.
 type Report struct {
-	Deleted  map[string]int64 // events removed, by log
-	Full     map[string]int64 // of those, removed because their log was past its MaxBytes
-	Archived []string         // archive files written
-	Kept     []string         // logs past their MaxBytes that keep every record
-	Over     bool             // the book is over its budget with nothing left it may delete
-	Size     int64            // the database and its WAL afterwards, in bytes
+	Deleted  map[string]int64
+	Full     map[string]int64
+	Archived []string
+	Kept     []string
+	Over     bool
+	Size     int64
 
-	Chunks  int           // delete transactions
-	MaxRows int           // the most events one of them deleted
-	MaxLock time.Duration // the longest one of them held the write lock
+	Chunks  int
+	MaxRows int
+	MaxLock time.Duration
 }
 
-// Retain runs one retention pass under b, as of now:
-//  1. events older than their log's MaxAge go (the diagnostic channel's
-//     MaxAge applies to diagnostic events too);
-//  2. a log whose share of the files, apportioned by its events' summed
-//     bytes, is past its MaxBytes loses its oldest events: overwritten,
-//     archived first, or, for Keep, kept and reported;
-//  3. the same for all diagnostic events together;
-//  4. while the database and WAL are past b.TotalBytes, the oldest
-//     diagnostic events go, then the oldest events of Overwrite logs. The
-//     Security log, archived logs and kept ones are never shed; Over says
-//     when that leaves the book over budget;
-//  5. rollups older than every log's MaxAge go.
-//
-// Freed pages are vacuumed and the WAL truncated after the deletes, and sizes
-// measured again, so the files end within the budget. Only the housekeeper
-// runs it.
 func (s *Store) Retain(ctx context.Context, b Budget, now time.Time) (Report, error) {
 	rep := Report{Deleted: map[string]int64{}, Full: map[string]int64{}}
 	dir, err := s.archiveDir(ctx)
@@ -74,7 +52,7 @@ func (s *Store) Retain(ctx context.Context, b Budget, now time.Time) (Report, er
 			continue
 		}
 		where, args := "log_id = ? AND time_ns < ?", []any{l.id, now.Add(-l.MaxAge).UnixNano()}
-		if l.name == SecurityLog { // a prefix of the chain: up to its first record still young
+		if l.name == SecurityLog {
 			where = "log_id = ? AND rec < coalesce((SELECT min(rec) FROM events WHERE log_id = ? AND time_ns >= ?), 1 << 62)"
 			args = []any{l.id, l.id, now.Add(-l.MaxAge).UnixNano()}
 		}
@@ -109,9 +87,6 @@ func (s *Store) Retain(ctx context.Context, b Budget, now time.Time) (Report, er
 	return rep, err
 }
 
-// diagnostic matches the diagnostic events retention may delete: every log's
-// but the Security log's (its id is the argument). channel = 1 is written
-// literally so the planner picks events_diag.
 const diagnostic = `channel = 1 AND log_id != ?`
 
 type retention struct {
@@ -119,11 +94,10 @@ type retention struct {
 	b          Budget
 	rep        *Report
 	names      map[int64]string
-	security   int64 // the Security log's id, 0 when it has none
+	security   int64
 	archiveDir string
 }
 
-// policies reads the logs and their policies, noting their names.
 func (r *retention) policies(ctx context.Context) ([]logPolicy, error) {
 	logs, err := r.s.logPolicies(ctx, r.b)
 	for _, l := range logs {
@@ -135,8 +109,6 @@ func (r *retention) policies(ctx context.Context) ([]logPolicy, error) {
 	return logs, err
 }
 
-// archive names the log when its events are archived before they go: an
-// Archive log's, and the Security log's whatever its policy.
 func (l logPolicy) archive() string {
 	if l.OnFull == Archive || l.name == SecurityLog {
 		return l.name
@@ -144,8 +116,6 @@ func (l logPolicy) archive() string {
 	return ""
 }
 
-// fit deletes what the size limits call for with the files as they are now,
-// and returns how many events it deleted.
 func (r *retention) fit(ctx context.Context) (int64, error) {
 	logs, err := r.policies(ctx)
 	if err != nil {
@@ -164,13 +134,12 @@ func (r *retention) fit(ctx context.Context) (int64, error) {
 	if total <= 0 || size <= 0 {
 		return 0, nil
 	}
-	// payload is how many payload bytes take up disk bytes on disk.
 	payload := func(disk int64) int64 { return int64(float64(disk) * float64(total) / float64(size)) }
 	before := r.deleted()
 	var freed int64
-	var shed []string // Overwrite logs' ids: what the whole book may shed
+	var shed []string
 	for _, l := range logs {
-		if l.OnFull != Archive && l.OnFull != Keep { // secure() keeps security out
+		if l.OnFull != Archive && l.OnFull != Keep {
 			shed = append(shed, strconv.FormatInt(l.id, 10))
 		}
 		if l.MaxBytes <= 0 || l.bytes <= payload(l.MaxBytes) {
@@ -227,14 +196,10 @@ func (r *retention) deleted() (n int64) {
 	return n
 }
 
-// sweep deletes the oldest events that match where (an expression over the
-// events table's columns) until want payload bytes are gone, or every match
-// when want < 0. Events of the log archive names are written to an archive
-// file before any of them is deleted. It returns the payload bytes deleted.
 func (r *retention) sweep(ctx context.Context, archive string, want int64, where string, args ...any) (int64, error) {
 	pick := `SELECT e.seq, e.bytes FROM events e WHERE ` + where + ` ORDER BY e.time_ns, e.seq LIMIT ?`
 	switch {
-	case archive == SecurityLog: // in chain order, so the archives and the database stay contiguous; rows are picked before any is rendered
+	case archive == SecurityLog:
 		pick = archiveSelect + ` WHERE e.seq IN (SELECT seq FROM events WHERE ` + where + ` ORDER BY rec LIMIT ?) ORDER BY e.rec`
 	case archive != "":
 		pick = archiveSelect + ` WHERE ` + where + ` ORDER BY e.time_ns, e.seq LIMIT ?`
@@ -267,9 +232,6 @@ func (r *retention) sweep(ctx context.Context, archive string, want int64, where
 	return freed, nil
 }
 
-// pick reads up to stepRows events for sweep, stopping once their payload
-// reaches want (want < 0: no stop), and their archive lines when the query
-// selects them.
 func (r *retention) pick(ctx context.Context, q string, args []any, want int64) (seqs []int64, lines [][]byte, err error) {
 	rows, err := r.s.r.QueryContext(ctx, q, args...)
 	if err != nil {
@@ -293,9 +255,6 @@ func (r *retention) pick(ctx context.Context, q string, args []any, want int64) 
 	return seqs, lines, nil
 }
 
-// delete removes one chunk of events, their full-text rows and their bytes
-// from their logs' totals, in one transaction, and returns the payload bytes
-// removed. An event already gone is skipped.
 func (r *retention) delete(ctx context.Context, seqs []int64) (int64, error) {
 	start := time.Now()
 	tx, err := r.s.w.BeginTx(ctx, nil)
@@ -351,9 +310,6 @@ func (r *retention) delete(ctx context.Context, seqs []int64) (int64, error) {
 	return freed, nil
 }
 
-// pruneRollups drops the per-minute and per-hour counts older than the
-// longest MaxAge of any log: no log holds events that old. None go while a
-// log keeps forever.
 func (r *retention) pruneRollups(ctx context.Context, logs []logPolicy, now time.Time) error {
 	var longest time.Duration
 	for _, l := range logs {
@@ -367,7 +323,7 @@ func (r *retention) pruneRollups(ctx context.Context, logs []logPolicy, now time
 	}
 	cutoff := now.Add(-longest).UnixNano() / int64(time.Minute)
 	for _, q := range []struct {
-		table, key string // the key's first column is the time
+		table, key string
 		cutoff     int64
 	}{
 		{"rollup", "minute, log_id, level", cutoff},
@@ -389,8 +345,6 @@ func (r *retention) pruneRollups(ctx context.Context, logs []logPolicy, now time
 	return nil
 }
 
-// compact gives the freed pages back to the file system, vacuumPages at a
-// time so it too holds the write lock only briefly, then checkpoints.
 func (s *Store) compact(ctx context.Context) error {
 	for last := int64(-1); ; {
 		var free int64
@@ -409,9 +363,6 @@ func (s *Store) compact(ctx context.Context) error {
 	return err
 }
 
-// Checkpoint copies the WAL into the database and truncates it
-// (wal_checkpoint(TRUNCATE)). A reader in the middle of a transaction can
-// keep it from finishing, and busy says so; the next one catches up.
 func (s *Store) Checkpoint(ctx context.Context) (busy bool, err error) {
 	var b, log, done int64
 	if err := s.w.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&b, &log, &done); err != nil {
@@ -420,7 +371,6 @@ func (s *Store) Checkpoint(ctx context.Context) (busy bool, err error) {
 	return b != 0, nil
 }
 
-// Size is the store's size on disk: the database file and its WAL.
 func (s *Store) Size(ctx context.Context) (db, wal int64, err error) {
 	path, err := s.file(ctx)
 	if err != nil {
@@ -437,7 +387,6 @@ func (s *Store) Size(ctx context.Context) (db, wal int64, err error) {
 	return db, wal, nil
 }
 
-// file is the database's path, as SQLite opened it.
 func (s *Store) file(ctx context.Context) (string, error) {
 	var path string
 	if err := s.r.QueryRowContext(ctx, `SELECT file FROM pragma_database_list WHERE name = 'main'`).Scan(&path); err != nil {
@@ -446,9 +395,6 @@ func (s *Store) file(ctx context.Context) (string, error) {
 	return path, nil
 }
 
-// archiveSelect reads events as archive lines, one JSON object each: every
-// column, names resolved, IDs as hex, and data and keywords as the exact text
-// they were stored (and, for security, hashed) as.
 var archiveSelect = `SELECT e.seq, e.bytes, json_object('seq', e.seq, 'time_ns', e.time_ns,
   'log', l.name, 'provider', p.name, 'event_id', e.event_id, 'version', e.version,
   'level', e.level, 'channel', e.channel, 'task', t.name, 'opcode', o.name, 'keywords', e.keywords,
@@ -467,17 +413,10 @@ LEFT JOIN names r ON r.id = e.role
 LEFT JOIN names h ON h.id = e.host
 LEFT JOIN names v ON v.id = e.proc_version`
 
-// hexID renders an ID column as idText does: a BLOB as lowercase hex, text
-// as itself, NULL as null.
 func hexID(col string) string {
 	return "CASE typeof(" + col + ") WHEN 'blob' THEN lower(hex(" + col + ")) ELSE " + col + " END"
 }
 
-// archive writes one step's events to <archive dir>/<log>-<first seq>-<last
-// seq>.ndjson.gz before they are deleted. Writing the same events again (a
-// pass that died before its deletes) replaces the file. The Security log's
-// are named by record number instead, and end with a closing line holding
-// the last record's (rec, hash), so verification continues across files.
 func (r *retention) archive(log string, seqs []int64, lines [][]byte) error {
 	first, last := seqs[0], seqs[len(seqs)-1]
 	if log == SecurityLog {
@@ -497,9 +436,6 @@ func (r *retention) archive(log string, seqs []int64, lines [][]byte) error {
 	return nil
 }
 
-// writeArchive writes lines to path as owner-only gzip NDJSON, one per line.
-// It writes a temporary file, syncs it and renames it into place, so a file
-// under its final name is always whole.
 func writeArchive(path string, lines [][]byte) error {
 	if err := fsperm.MkdirAll(filepath.Dir(path)); err != nil {
 		return err
@@ -508,7 +444,7 @@ func writeArchive(path string, lines [][]byte) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(f.Name()) // after a successful rename there is nothing left to remove
+	defer os.Remove(f.Name())
 	z := gzip.NewWriter(f)
 	for _, line := range lines {
 		if _, err = z.Write(append(line, '\n')); err != nil {

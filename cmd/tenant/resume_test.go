@@ -30,7 +30,6 @@ func TestSeedResumeBridge(t *testing.T) {
 	resInsert(t, ep, "main", "set up wiki linking", "done, see wiki:notes/x.md", now.Add(-2*time.Hour))
 	resInsert(t, ep, "main", "recover the facts db", "salvaged 11 facts", now.Add(-30*time.Minute))
 
-	// Cold start + recent → seeds a single assistant/resume bridge message.
 	w := working.New()
 	if n := seedResumeBridge(ctx, w, ep, "main", now); n != 2 {
 		t.Fatalf("cold start: want 2 episodes recapped, got %d", n)
@@ -48,17 +47,14 @@ func TestSeedResumeBridge(t *testing.T) {
 		}
 	}
 
-	// Warm start (non-empty working set) → never seeds.
 	if n := seedResumeBridge(ctx, w, ep, "main", now); n != 0 {
 		t.Errorf("warm start seeded (%d); must no-op", n)
 	}
 
-	// Stale session (newest beyond resumeMaxAge) → no auto-resume.
 	if n := seedResumeBridge(ctx, working.New(), ep, "main", now.Add(resumeMaxAge+time.Hour)); n != 0 {
 		t.Errorf("stale session resumed (%d); must no-op", n)
 	}
 
-	// Empty store + nil guards → no-op.
 	empty, _ := episodic.Open(":memory:")
 	if seedResumeBridge(ctx, working.New(), empty, "main", now) != 0 {
 		t.Error("empty store should not seed")
@@ -67,7 +63,6 @@ func TestSeedResumeBridge(t *testing.T) {
 		t.Error("nil working/store should no-op")
 	}
 
-	// No recursion: seeding must NOT create an episode.
 	before, _ := ep.Count(ctx, true)
 	_ = seedResumeBridge(ctx, working.New(), ep, "main", now)
 	after, _ := ep.Count(ctx, true)

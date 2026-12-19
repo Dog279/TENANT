@@ -9,9 +9,6 @@ import (
 	"tenant/internal/model"
 )
 
-// Dispatcher exposes the wiki to the agent. Read-only by nature, so —
-// unlike web/sql — there is no Policy gate. search, read, list,
-// reindex + links (walk the Obsidian graph for multi-hop).
 type Dispatcher struct {
 	ix *Index
 }
@@ -29,8 +26,6 @@ func (d *Dispatcher) Tools() []model.ToolSpec {
 		}
 		return json.RawMessage(`{"type":"object","properties":{` + props + `},"required":[` + r + `]}`)
 	}
-	// Name the vault so the model needn't search the disk for it before
-	// writing a note or resolving links (TEN-478).
 	where := ""
 	if d.ix != nil {
 		where = " The wiki root is " + d.ix.Root() + "; note paths are relative to it."
@@ -52,7 +47,7 @@ func (d *Dispatcher) Tools() []model.ToolSpec {
 	for i := range tools {
 		tools[i].ResultLabels = []model.InfoFlowLabel{{Sensitivity: model.SensitivitySensitive, Provenance: model.ProvenanceWiki}}
 		if tools[i].Name == "wiki_search" || tools[i].Name == "wiki_read" {
-			tools[i].Outbound = true // these may federate to a connected peer
+			tools[i].Outbound = true
 		}
 	}
 	return tools
@@ -126,7 +121,7 @@ func (d *Dispatcher) read(args json.RawMessage) (string, bool, error) {
 	}
 	content, err := d.ix.ReadFile(a.File)
 	if err != nil {
-		return err.Error(), true, nil // includes the path-traversal refusal
+		return err.Error(), true, nil
 	}
 	const cap = 12000
 	if len(content) > cap {
@@ -174,9 +169,6 @@ func (d *Dispatcher) links(args json.RawMessage) (string, bool, error) {
 	return strings.TrimRight(b.String(), "\n"), false, nil
 }
 
-// suggestLinks surfaces a note's semantic neighbours that the author hasn't
-// manually [[linked]] yet — read-only intelligence, the user decides whether to
-// act. The virtual edges were already computed at reindex; this just filters.
 func (d *Dispatcher) suggestLinks(args json.RawMessage) (string, bool, error) {
 	var a struct {
 		File      string  `json:"file"`
@@ -191,8 +183,6 @@ func (d *Dispatcher) suggestLinks(args json.RawMessage) (string, bool, error) {
 	if a.Threshold <= 0 {
 		a.Threshold = 0.6
 	}
-	// Links() validates the note exists and gives the manual forward links to
-	// exclude — we only surface connections NOT already made.
 	fwd, _, _, _, err := d.ix.Links(a.File)
 	if err != nil {
 		return err.Error(), true, nil

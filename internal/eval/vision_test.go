@@ -8,7 +8,6 @@ import (
 	"testing"
 )
 
-// The 4817 picture: 4 lights f but not a, 1 lights b only, 8 lights g.
 func TestDigitsPNG(t *testing.T) {
 	img, err := png.Decode(bytes.NewReader(DigitsPNG("4817")))
 	if err != nil {
@@ -46,8 +45,6 @@ func (r *imageFakeRunner) RunWithImages(_ context.Context, _ string, imgs [][]by
 	return "The number is 4817.", nil, nil
 }
 
-// The shipped vision task sends its picture and passes on 4817; it stays out
-// of full; a runner that can't send images leaves it ungraded.
 func TestRunLive_VisionTask(t *testing.T) {
 	h, err := LoadHarness(EmbeddedTasks, nil)
 	if err != nil {

@@ -15,7 +15,6 @@ import (
 	"tenant/internal/model"
 )
 
-// sendFake answers sendMessage and keeps every request it got, in order.
 type sendFake struct {
 	mu   sync.Mutex
 	sent []textParams
@@ -57,7 +56,7 @@ func call(text string) model.ToolCall {
 func TestSendGoesToTheOperatorInChunks(t *testing.T) {
 	f, c := newSendFake(t)
 	d := NewDispatcher(c, operator("42"), Policy{AllowSend: true})
-	text := strings.Repeat("é", chunkRunes) + strings.Repeat("😀", 10) // the emoji take two UTF-16 units each
+	text := strings.Repeat("é", chunkRunes) + strings.Repeat("😀", 10)
 	out, isErr, err := d.Dispatch(context.Background(), call(text))
 	if err != nil || isErr {
 		t.Fatalf("Dispatch = %q, %v, %v", out, isErr, err)

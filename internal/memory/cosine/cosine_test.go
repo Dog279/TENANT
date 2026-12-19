@@ -5,10 +5,6 @@ import (
 	"testing"
 )
 
-// oldCosine is a verbatim copy of the private formula that used to live in
-// episodic/semantic/distill/skills/wiki/assemble/consolidatejob/research/toolmux.
-// The test below proves Similarity is byte-for-byte numerically equivalent so
-// the consolidation is provably behavior-preserving.
 func oldCosine(a, b []float32) float64 {
 	if len(a) != len(b) || len(a) == 0 {
 		return 0
@@ -28,16 +24,16 @@ func oldCosine(a, b []float32) float64 {
 
 func TestSimilarity_EquivalentToOldImpl(t *testing.T) {
 	cases := [][2][]float32{
-		{{1, 0, 0}, {1, 0, 0}},  // identical → 1
-		{{1, 0, 0}, {0, 1, 0}},  // orthogonal → 0
-		{{1, 0, 0}, {-1, 0, 0}}, // opposite → -1
-		{{1, 2, 3}, {4, 5, 6}},  // arbitrary
+		{{1, 0, 0}, {1, 0, 0}},
+		{{1, 0, 0}, {0, 1, 0}},
+		{{1, 0, 0}, {-1, 0, 0}},
+		{{1, 2, 3}, {4, 5, 6}},
 		{{0.1, -0.2, 0.3, 0.4}, {0.5, 0.6, -0.7, 0.8}},
 		{{3.5, 1.25, -9.0}, {-2.0, 0.0, 4.5}},
-		{{1, 2, 3}, {1, 2}},              // length mismatch → 0
-		{{}, {}},                         // empty → 0
-		{{0, 0, 0}, {1, 2, 3}},           // zero magnitude → 0
-		{{1e-20, 1e-20}, {1e-20, 1e-20}}, // tiny magnitudes
+		{{1, 2, 3}, {1, 2}},
+		{{}, {}},
+		{{0, 0, 0}, {1, 2, 3}},
+		{{1e-20, 1e-20}, {1e-20, 1e-20}},
 	}
 	for i, c := range cases {
 		got := Similarity(c[0], c[1])

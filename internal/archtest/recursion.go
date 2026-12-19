@@ -10,15 +10,6 @@ import (
 	"strings"
 )
 
-// Recursion (CLAUDE.md, rule 1): a function that calls itself, by itself or
-// by way of others, is listed here with what bounds how deep it goes, and no
-// other function may.
-// The stack of a Go program grows until the runtime kills the process, which
-// nothing can recover from, so a bound a reader can check is the rule.
-//
-// "JSON" below is the cap of encoding/json: it refuses a value nested more
-// than 10,000 deep (TestJSONNestingIsCapped), so a walk over what it decoded
-// is no deeper.
 var recursionBound = map[string]string{
 	"cmd/tenant/logsecrets.go:addSecretJSON":     "JSON; a document inside a string doubles its escaping at each level, so those levels are few",
 	"internal/agent/infoflow.go:walkJSONStrings": "JSON: tool arguments after json.Unmarshal",
@@ -47,9 +38,6 @@ var recursionBound = map[string]string{
 	"internal/plugins/osys/classify.go:selfCommand":            "its depth argument, 8",
 	"internal/plugins/osys/classify.go:selfStart":              "it hands selfRuns the last depth, 8",
 
-	// The terminal's menus: a picker is built with what to do on a choice,
-	// and the choice comes on a later key press, when the function that
-	// built the picker has long returned.
 	"internal/tui/routewizard.go:model.routeApplyPolicyCmd":   "not on the stack: a picker calls it on a later key press",
 	"internal/tui/routewizard.go:model.routeComplexityPicker": "not on the stack: as routeApplyPolicyCmd",
 	"internal/tui/routewizard.go:model.routeModePicker":       "not on the stack: as routeApplyPolicyCmd",
@@ -60,8 +48,6 @@ var recursionBound = map[string]string{
 	"internal/tui/setupmenu.go:model.setupPickDashboard":      "not on the stack: a picker calls it on a later key press",
 	"internal/tui/setupmenu.go:model.startSetupMenu":          "not on the stack: as setupPickDashboard",
 
-	// The terminal draws a reply's Markdown from the tree md.Parse hands it,
-	// and goes as deep as that tree.
 	"internal/tui/markdown.go:mdRenderer.block":      "Markdown: md.Parse hands on no tree deeper than 200 levels",
 	"internal/tui/markdown.go:mdRenderer.blocks":     "Markdown: md.Parse hands on no tree deeper than 200 levels",
 	"internal/tui/markdown.go:mdRenderer.inline":     "Markdown: md.Parse hands on no tree deeper than 200 levels",
@@ -69,12 +55,6 @@ var recursionBound = map[string]string{
 	"internal/tui/markdown.go:mdRenderer.itemBlocks": "Markdown: md.Parse hands on no tree deeper than 200 levels",
 	"internal/tui/markdown.go:mdRenderer.list":       "Markdown: md.Parse hands on no tree deeper than 200 levels",
 
-	// The in-house goldmark copy walks a Markdown tree as deep as the text
-	// nests, and the text is one reply of a model. Three limits in its parser
-	// (parser.MaxBlockNesting, MaxPendingDelimiters, MaxOpenBrackets) bound
-	// how deep a tree it builds, and md.Parse hands on none deeper than 200
-	// levels: a deeper one is shown as the text as written. Before those,
-	// sixteen million '>' on a line ended the process.
 	"internal/md/goldmark/ast/ast.go:dumpValue":                         "debug output only (Node.Dump, which nothing in Tenant calls): how deep one node's attribute values nest",
 	"internal/md/goldmark/ast/ast.go:walkHelper":                        "Markdown: about 2,100 levels while the parser builds a tree (its three limits added up), 200 once md.Parse hands it on",
 	"internal/md/goldmark/parser/parser.go:parser.walkBlock":            "Markdown: quotes and lists nest parser.MaxBlockNesting deep and no deeper, a list's items one more",
@@ -85,35 +65,13 @@ var recursionBound = map[string]string{
 	"internal/md/goldmark/testutil/testutil.go:simpleDiffAux":           "test helper: the lines of two short texts",
 }
 
-// decl is one function declaration: its key, as longFuncs gives it, and the
-// names its body calls that could be functions of its own package.
 type decl struct {
 	key   string
-	calls []string // Func, or Type.method for a call on the function's own receiver
+	calls []string
 }
 
-// recursive returns the functions that can call themselves, by themselves or
-// by way of other functions of their package, each with the functions the
-// call passes through on its way back ("" for a function that calls itself).
-//
-// A call counts when it names a function of the package, or a method of the
-// caller's own type, called on its own receiver or as T.method. What a go
-// statement starts is left out: it runs on a stack of its own.
-//
-// ponytail: syntax only, one package at a time. Not seen: a method called on
-// any value but the receiver (child.walk(), or the receiver under another
-// name), so also a function and a method that call each other; and a cycle
-// through an interface, a function value or another package. Seen though it
-// is not there: a cycle between files that are never built together (one for
-// Linux, one for Windows). The real call graph shows what this misses:
-//
-//	go install golang.org/x/tools/cmd/callgraph@latest
-//	CGO_ENABLED=0 GOOS=linux callgraph -algo static ./...    (and darwin, windows)
-//
-// and a cycle in what it prints is a recursion. When the rule came in it
-// showed none this check misses, on any of the three.
 func recursive(files []srcFile) map[string]string {
-	pkgs := map[string]map[string][]*decl{} // package folder, then name
+	pkgs := map[string]map[string][]*decl{}
 	for _, f := range files {
 		dir := path.Dir(f.rel)
 		if pkgs[dir] == nil {
@@ -139,10 +97,6 @@ func recursive(files []srcFile) map[string]string {
 	return out
 }
 
-// callsOf lists what fd's body calls, as decl.calls says. A name fd declares
-// for itself (a parameter, a variable) is not the package's function of that
-// name. Of a go statement only the arguments are read: they are worked out
-// here, and what is started runs on a stack of its own.
 func callsOf(fd *ast.FuncDecl) []string {
 	recv, typ := "", ""
 	if fd.Recv != nil && len(fd.Recv.List) > 0 {
@@ -168,7 +122,6 @@ func callsOf(fd *ast.FuncDecl) []string {
 					out = append(out, fun.Name)
 				}
 			case *ast.SelectorExpr:
-				// recv.method(), and the method expressions T.method and (*T).method.
 				if x, ok := bare(fun.X).(*ast.Ident); ok && typ != "" && (x.Name == recv || x.Name == typ) {
 					out = append(out, typ+"."+fun.Sel.Name)
 				}
@@ -180,8 +133,6 @@ func callsOf(fd *ast.FuncDecl) []string {
 	return out
 }
 
-// bare takes off what can stand around the name in a call: brackets, type
-// arguments, and the star of (*T).method. Each pass takes one off.
 func bare(e ast.Expr) ast.Expr {
 	for {
 		switch x := e.(type) {
@@ -199,8 +150,6 @@ func bare(e ast.Expr) ast.Expr {
 	}
 }
 
-// locals is the names fd declares inside itself: its parameters and results,
-// and what its body declares with :=, var or range, in function literals too.
 func locals(fd *ast.FuncDecl) map[string]bool {
 	out := map[string]bool{}
 	fields := func(fl *ast.FieldList) {
@@ -245,8 +194,6 @@ func locals(fd *ast.FuncDecl) map[string]bool {
 	return out
 }
 
-// comesBack follows start's calls through its package, nearest first, and
-// reports whether one of them leads back to start, and by way of what.
 func comesBack(byName map[string][]*decl, start *decl) (string, bool) {
 	calledBy := map[*decl]*decl{}
 	for queue := []*decl{start}; len(queue) > 0; queue = queue[1:] {
@@ -272,7 +219,6 @@ func comesBack(byName map[string][]*decl, start *decl) (string, bool) {
 	return "", false
 }
 
-// recursionRatchet holds the functions that can call themselves to the list.
 func recursionRatchet(bound, got map[string]string) []string {
 	var out []string
 	for _, key := range slices.Sorted(maps.Keys(got)) {
@@ -293,16 +239,12 @@ func recursionRatchet(bound, got map[string]string) []string {
 	return out
 }
 
-// Goto (CLAUDE.md, rule 1): gotoAllowed is the goto statements each file had
-// when the rule came in. A count only goes down, and a file that is not
-// listed may have none.
 var gotoAllowed = map[string]int{
 	"internal/md/goldmark/parser/code_span.go": 1,
 	"internal/md/goldmark/parser/parser.go":    5,
 	"internal/plugins/mcpremote/fetcher.go":    1,
 }
 
-// gotos counts the goto statements of each file that has one.
 func gotos(files []srcFile) map[string]int {
 	out := map[string]int{}
 	for _, f := range files {
@@ -316,7 +258,6 @@ func gotos(files []srcFile) map[string]int {
 	return out
 }
 
-// gotoRatchet holds each file to its allowed count of goto statements.
 func gotoRatchet(allowed, got map[string]int) []string {
 	var out []string
 	for _, file := range slices.Sorted(maps.Keys(got)) {

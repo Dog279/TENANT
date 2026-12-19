@@ -10,7 +10,6 @@ const (
 	DefaultBreakerOpenFor  = 60 * time.Second
 )
 
-// BreakerState is the classifier circuit-breaker state.
 type BreakerState string
 
 const (
@@ -19,9 +18,6 @@ const (
 	BreakerHalfOpen BreakerState = "half-open"
 )
 
-// Breaker protects turns from repeatedly waiting on a dead auxiliary runtime.
-// After the open interval, exactly one caller is admitted as the half-open
-// probe; concurrent callers continue to degrade immediately.
 type Breaker struct {
 	mu sync.Mutex
 
@@ -35,17 +31,12 @@ type Breaker struct {
 	generation       uint64
 }
 
-// BreakerPermit identifies one admitted classifier call. Completion methods
-// ignore permits from an older breaker generation, preventing a slow pre-trip
-// call from closing (or reopening) a newer open/half-open state.
 type BreakerPermit struct {
 	generation uint64
 	probe      bool
 	admitted   bool
 }
 
-// NewBreaker constructs a breaker. Non-positive parameters select the
-// production doctrine: three consecutive failures and a 60-second open state.
 func NewBreaker(failureThreshold int, openFor time.Duration) *Breaker {
 	if failureThreshold <= 0 {
 		failureThreshold = DefaultBreakerFailures
@@ -60,9 +51,6 @@ func NewBreaker(failureThreshold int, openFor time.Duration) *Breaker {
 	}
 }
 
-// Acquire reports whether this call may invoke the classifier and returns the
-// completion permit for it. The first caller after the open interval
-// atomically becomes the sole half-open probe.
 func (b *Breaker) Acquire(now time.Time) (BreakerPermit, bool) {
 	if b == nil {
 		return BreakerPermit{admitted: true}, true
@@ -82,8 +70,6 @@ func (b *Breaker) Acquire(now time.Time) (BreakerPermit, bool) {
 	case BreakerHalfOpen:
 		return BreakerPermit{}, false
 	default:
-		// A corrupt zero/unknown state fails safe by closing: routing remains an
-		// optimization and classifier errors will reopen it normally.
 		b.state = BreakerClosed
 		b.consecutive = 0
 		b.generation++
@@ -91,7 +77,6 @@ func (b *Breaker) Acquire(now time.Time) (BreakerPermit, bool) {
 	}
 }
 
-// RecordSuccess closes the breaker and resets the consecutive-failure count.
 func (b *Breaker) RecordSuccess(permit BreakerPermit) {
 	if b == nil {
 		return
@@ -116,8 +101,6 @@ func (b *Breaker) RecordSuccess(permit BreakerPermit) {
 	}
 }
 
-// RecordFailure advances the breaker and reports whether this failure caused
-// a transition to open (including a failed half-open probe).
 func (b *Breaker) RecordFailure(permit BreakerPermit, now time.Time) bool {
 	if b == nil {
 		return false
@@ -140,8 +123,6 @@ func (b *Breaker) RecordFailure(permit BreakerPermit, now time.Time) bool {
 		return true
 	}
 	if b.state == BreakerOpen {
-		// A completion that was already in flight when another caller opened
-		// the breaker must not extend the cooldown or count as another trip.
 		return false
 	}
 	b.consecutive++
@@ -156,8 +137,6 @@ func (b *Breaker) RecordFailure(permit BreakerPermit, now time.Time) bool {
 	return true
 }
 
-// State returns the current state. An elapsed open interval is reported as
-// half-open readiness, but Allow owns admission of the single probe.
 func (b *Breaker) State(now time.Time) BreakerState {
 	if b == nil {
 		return BreakerClosed
@@ -170,7 +149,6 @@ func (b *Breaker) State(now time.Time) BreakerState {
 	return b.state
 }
 
-// Trips is the number of closed->open and half-open->open transitions.
 func (b *Breaker) Trips() uint64 {
 	if b == nil {
 		return 0

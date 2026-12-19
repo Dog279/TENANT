@@ -1,24 +1,3 @@
-// Package echo is a deterministic, dependency-free LLM + Embedder
-// backend. It exists so the entire Tenant stack — agent loop, memory
-// tiers, distillation, MCP server — runs end-to-end with no vLLM, no
-// network, no GPU. Swap a profile's backend from "echo" to "vllm" and
-// point Endpoint at real hardware; nothing else changes.
-//
-// Behavior:
-//
-//   - Generate: returns a deterministic reply derived from the last
-//     user message. If the request carries a JSONSchema (distillation
-//     constrains output), returns minimal valid JSON ({"facts":[]}) so
-//     the pipeline runs end-to-end without inventing fake facts.
-//
-//   - Embed: feature-hashed bag-of-words vectors, L2-normalized. Same
-//     text → same vector; texts sharing words have nonzero cosine, so
-//     retrieval is genuinely meaningful in demos (not random noise).
-//
-//   - TokenCount: ~4 chars per token. Good enough for budget math.
-//
-// echo is real code (not _test), so the shipped binary can run a fully
-// functional agent offline. It is the local-dev / CI backend.
 package echo
 
 import (
@@ -32,25 +11,17 @@ import (
 	"tenant/internal/model"
 )
 
-// EmbedDim is the dimensionality of echo embeddings. Small (good for
-// fast brute-force cosine), fixed so stored vectors stay comparable.
 const EmbedDim = 128
 
-// Backend satisfies model.LLM and model.Embedder.
 type Backend struct {
 	profile model.Profile
 }
 
-// New is a model.BackendFactory: func(ctx, Profile, *slog.Logger) (any, error).
 func New(_ context.Context, p model.Profile, _ *slog.Logger) (any, error) {
 	return &Backend{profile: p}, nil
 }
 
-// Generate returns a deterministic response.
 func (b *Backend) Generate(_ context.Context, req model.GenerateRequest) (*model.GenerateResponse, error) {
-	// Distillation (and any structured-output caller) sets JSONSchema.
-	// Emit minimal valid JSON for the facts schema so the distill
-	// pipeline runs without a real model hallucinating facts.
 	if len(req.JSONSchema) > 0 {
 		return &model.GenerateResponse{
 			Text:         `{"facts":[]}`,
@@ -59,7 +30,7 @@ func (b *Backend) Generate(_ context.Context, req model.GenerateRequest) (*model
 		}, nil
 	}
 
-	req.Messages = model.StripImages(req.Messages, model.ReasonNoVision) // echo is text only (TEN-493)
+	req.Messages = model.StripImages(req.Messages, model.ReasonNoVision)
 	lastUser := ""
 	for i := len(req.Messages) - 1; i >= 0; i-- {
 		if req.Messages[i].Role == "user" {
@@ -79,8 +50,6 @@ func (b *Backend) Generate(_ context.Context, req model.GenerateRequest) (*model
 	}, nil
 }
 
-// GenerateStream emits the full Generate result as one chunk then a
-// terminal chunk — enough to exercise the streaming consumer path.
 func (b *Backend) GenerateStream(ctx context.Context, req model.GenerateRequest) (<-chan model.StreamChunk, error) {
 	resp, err := b.Generate(ctx, req)
 	if err != nil {
@@ -93,13 +62,10 @@ func (b *Backend) GenerateStream(ctx context.Context, req model.GenerateRequest)
 	return ch, nil
 }
 
-// TokenCount approximates 1 token per 4 chars.
 func (b *Backend) TokenCount(_ context.Context, text string) (int, error) {
 	return tokens(text), nil
 }
 
-// Embed returns one feature-hashed vector per input. Deterministic and
-// word-overlap-sensitive so semantic search is demonstrable.
 func (b *Backend) Embed(_ context.Context, texts []string) ([][]float32, error) {
 	out := make([][]float32, len(texts))
 	for i, t := range texts {
@@ -107,8 +73,6 @@ func (b *Backend) Embed(_ context.Context, texts []string) ([][]float32, error) 
 	}
 	return out, nil
 }
-
-// --- helpers ---
 
 func buildReply(userMsg string, nTools int) string {
 	u := strings.TrimSpace(strings.ReplaceAll(userMsg, "\n", " "))
@@ -148,8 +112,6 @@ func tokens(s string) int {
 	return (len(s) + 3) / 4
 }
 
-// featureHash maps tokens into a fixed-dim vector (the hashing trick),
-// then L2-normalizes. Shared words → nonzero cosine similarity.
 func featureHash(s string, dim int) []float32 {
 	v := make([]float32, dim)
 	for _, tok := range strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
@@ -165,8 +127,6 @@ func featureHash(s string, dim int) []float32 {
 		norm += float64(x) * float64(x)
 	}
 	if norm == 0 {
-		// Empty / punctuation-only text: stable nonzero unit vector so
-		// cosine is defined (avoids divide-by-zero downstream).
 		v[0] = 1
 		return v
 	}

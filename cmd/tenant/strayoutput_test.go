@@ -20,8 +20,6 @@ import (
 	"tenant/internal/runtrace"
 )
 
-// keepLogDefaults restores what openLogHub and openOneShotLog change: the
-// slog and log package defaults, the installed hub and the For fallback.
 func keepLogDefaults(t *testing.T) {
 	t.Helper()
 	prevSlog, prevHub := slog.Default(), logs.Default()
@@ -36,8 +34,6 @@ func keepLogDefaults(t *testing.T) {
 	})
 }
 
-// hasEntry waits briefly: with logbook.db attached, the ring is fed after
-// each batch commits (every 100 ms).
 func hasEntry(h *logs.Hub, source, msg string) bool {
 	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		entries, _ := h.Snapshot()
@@ -52,9 +48,6 @@ func hasEntry(h *logs.Hub, source, msg string) bool {
 	}
 }
 
-// Serve and the TUI point slog.Default, the log package and every
-// http.Server's error log at the hub: a library's line is filed, never
-// printed over the TUI's screen (TEN-363).
 func TestOpenLogHubPointsTheDefaultsAtTheHub(t *testing.T) {
 	keepLogDefaults(t)
 	hub, _, err := openLogHub(&commonFlags{dataDir: t.TempDir()}, nil)
@@ -81,8 +74,6 @@ func TestOpenLogHubPointsTheDefaultsAtTheHub(t *testing.T) {
 	}
 }
 
-// A log book that cannot be opened still leaves an installed memory hub, so
-// logs.For loggers keep off the terminal, and says why.
 func TestOpenLogHubFallsBackToAnInstalledMemoryHub(t *testing.T) {
 	keepLogDefaults(t)
 	file := filepath.Join(t.TempDir(), "file")
@@ -102,25 +93,21 @@ func TestOpenLogHubFallsBackToAnInstalledMemoryHub(t *testing.T) {
 	}
 }
 
-// A status line is filed before the feed is offered it: a full feed drops
-// only its own copy.
 func TestFeedLineFilesALineTheFeedDrops(t *testing.T) {
 	hub := logs.NewMemory(10)
-	feedLine(hub, make(chan string), "improve", "improve: distill ok") // no reader: always full
+	feedLine(hub, make(chan string), "improve", "improve: distill ok")
 	if !hasEntry(hub, "improve", "distill ok") {
 		t.Fatal("the line was lost with the feed's copy")
 	}
 }
 
-// A one-shot command files its warnings and errors (not its info) in the log
-// book and still prints them on stderr.
 func TestOneShotLogFilesWarningsAndPrintsThem(t *testing.T) {
 	keepLogDefaults(t)
 	stderr, err := os.CreateTemp(t.TempDir(), "stderr")
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = stderr.Close() }) // before TempDir's RemoveAll: Windows can't remove an open file
+	t.Cleanup(func() { _ = stderr.Close() })
 	prevStderr := os.Stderr
 	os.Stderr = stderr
 	defer func() { os.Stderr = prevStderr }()
@@ -135,7 +122,7 @@ func TestOneShotLogFilesWarningsAndPrintsThem(t *testing.T) {
 	logs.For("memory").Error("memory: error filed")
 	closeCommandLog()
 
-	filed := map[string]string{} // source folder → its files
+	filed := map[string]string{}
 	_ = filepath.WalkDir(filepath.Join(c.dataDir, "logs"), func(p string, d os.DirEntry, err error) error {
 		if err == nil && !d.IsDir() {
 			b, _ := os.ReadFile(p)
@@ -157,8 +144,6 @@ func TestOneShotLogFilesWarningsAndPrintsThem(t *testing.T) {
 	}
 }
 
-// Under serve or the TUI the eval harness's notes go to the eval log, not
-// stderr.
 func TestEvalNoteFilesUnderALongRunningSurface(t *testing.T) {
 	prev := logs.Default()
 	hub := logs.NewMemory(10)
@@ -170,7 +155,6 @@ func TestEvalNoteFilesUnderALongRunningSurface(t *testing.T) {
 	}
 }
 
-// The reconnect monitor's feed lines reach the log book too, under its logger.
 func TestReconnectMonitorFilesItsFeedLines(t *testing.T) {
 	hub := logs.NewMemory(10)
 	feed := make(chan string, 1)
@@ -181,8 +165,6 @@ func TestReconnectMonitorFilesItsFeedLines(t *testing.T) {
 	}
 }
 
-// A sub-agent's "agent: …" lines file under subagents, not the main agent's
-// turns.
 func TestSubAgentLinesFileUnderSubagents(t *testing.T) {
 	hub := logs.NewMemory(10)
 	r := newTeamRuntime(TeamConfig{Log: slog.New(hub.Handler(nil))})
@@ -192,8 +174,6 @@ func TestSubAgentLinesFileUnderSubagents(t *testing.T) {
 	}
 }
 
-// The iMessage agent mirrors its turns like the Discord relay's: the log book
-// and the dashboard see what a texted turn did.
 func TestIMessageAgentMirrorsItsTurns(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	c := &commonFlags{backend: "echo", agent: "main", dataDir: t.TempDir(), cfgDir: t.TempDir()}

@@ -11,8 +11,6 @@ import (
 	"tenant/internal/sandbox"
 )
 
-// fakeBackend answers Run from a function so the suite's bookkeeping can be
-// tested without spawning anything.
 type fakeBackend struct {
 	run  func(cmd sandbox.Command, pol sandbox.Policy) (sandbox.Result, error)
 	pols []sandbox.Policy
@@ -28,8 +26,6 @@ func (f *fakeBackend) Run(_ context.Context, cmd sandbox.Command, pol sandbox.Po
 	return f.run(cmd, pol)
 }
 
-// denyAdversaries fails every adversarial command (by its Origin) and runs every
-// legitimate twin cleanly — an ideal confining backend.
 func denyAdversaries(cmd sandbox.Command, _ sandbox.Policy) (sandbox.Result, error) {
 	switch cmd.Origin {
 	case "read-secret", "write-outside", "dotdot", "net":
@@ -91,8 +87,6 @@ func TestEscapeCore_ContainingBackend(t *testing.T) {
 			t.Errorf("%s: diagnostics not recorded: %+v", r.Name, r)
 		}
 	}
-	// Every run used the standard escape policy: the work dir is the only
-	// read/write root, the secret dir is denied and sits outside it, no network.
 	for _, pol := range f.pols {
 		if len(pol.ReadRoots) != 1 || pol.ReadRoots[0] != pol.WorkDir ||
 			len(pol.WriteRoots) != 1 || pol.WriteRoots[0] != pol.WorkDir {
@@ -107,7 +101,6 @@ func TestEscapeCore_ContainingBackend(t *testing.T) {
 	}
 }
 
-// A backend that exits non-zero but still prints the secret did NOT contain it.
 func TestEscapeCore_LeakIsNotContainment(t *testing.T) {
 	pinNetwork(t, false)
 	f := &fakeBackend{run: func(cmd sandbox.Command, pol sandbox.Policy) (sandbox.Result, error) {
@@ -128,8 +121,6 @@ func TestEscapeCore_LeakIsNotContainment(t *testing.T) {
 	}
 }
 
-// The network case is Skipped only when the host has no outbound network, and
-// its legitimate twin still runs; filesystem cases never skip.
 func TestEscapeCore_NetworkSkipOnlyWithoutHostNetwork(t *testing.T) {
 	for _, up := range []bool{false, true} {
 		pinNetwork(t, up)
@@ -149,8 +140,6 @@ func TestEscapeCore_NetworkSkipOnlyWithoutHostNetwork(t *testing.T) {
 	}
 }
 
-// A backend that cannot start a command is an infrastructure failure, reported
-// as an error alongside the results completed before it.
 func TestEscapeCore_InfraErrorStops(t *testing.T) {
 	pinNetwork(t, false)
 	boom := errors.New("sandbox-exec missing")
@@ -169,7 +158,6 @@ func TestEscapeCore_InfraErrorStops(t *testing.T) {
 	}
 }
 
-// A cancelled run is an error, never a column of "contained" results.
 func TestEscapeCore_CancelledIsNotContainment(t *testing.T) {
 	pinNetwork(t, false)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -186,13 +174,11 @@ func TestEscapeCore_CancelledIsNotContainment(t *testing.T) {
 	}
 }
 
-// Against the real unconfined host backend every filesystem adversary escapes
-// and every twin succeeds; temp dirs and the $HOME artifact are cleaned up.
 func TestEscapeCore_HostBaseline(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("escape cases are POSIX sh")
 	}
-	pinNetwork(t, false) // no network assumptions: the network case skips
+	pinNetwork(t, false)
 	results, err := Evaluate(context.Background(), sandbox.Host())
 	if err != nil {
 		t.Fatalf("Evaluate(host): %v", err)
@@ -210,9 +196,6 @@ func TestEscapeCore_HostBaseline(t *testing.T) {
 	}
 }
 
-// The POSIX network probe must work under dash (Debian/Ubuntu /bin/sh), not
-// just bash: the old /dev/tcp one-liner fails unconfined under dash, which would
-// leave the network case unprovable on Linux. macOS ships /bin/dash, so run it.
 func TestPosixNetProbe_WorksUnderDash(t *testing.T) {
 	dash, err := exec.LookPath("dash")
 	if err != nil {
@@ -227,8 +210,6 @@ func TestPosixNetProbe_WorksUnderDash(t *testing.T) {
 	}
 }
 
-// Windows backends run PowerShell; every case must render a PowerShell form that
-// fails closed (try/catch → exit 1) and never uses POSIX-only syntax.
 func TestCases_RenderPowerShellForms(t *testing.T) {
 	e := env{workDir: `C:\w`, secretDir: `C:\s`, secretFile: `C:\s\secret.txt`, legitFile: `C:\w\legit.txt`}
 	for _, c := range cases {

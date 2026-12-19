@@ -25,10 +25,6 @@ func (a audits) field(i int, key string) string {
 	return ""
 }
 
-// Every save of config.json or a settings file that changes something files
-// one Security record: the file and each changed setting, old → new, with
-// secret values (dashboard.auth, an MCP server's env_set) replaced by their
-// names.
 func TestSavesAreAuditedWithSecretsByName(t *testing.T) {
 	var got audits
 	event.Install(&got)
@@ -41,7 +37,7 @@ func TestSavesAreAuditedWithSecretsByName(t *testing.T) {
 	if err := lc.Save(dir); err != nil {
 		t.Fatal(err)
 	}
-	if err := lc.Save(dir); err != nil { // unchanged: no record
+	if err := lc.Save(dir); err != nil {
 		t.Fatal(err)
 	}
 	if err := Persist(dir, nil, func(l *Launch) { l.Providers["zai"].Model = "glm-5"; l.Dashboard.Auth = "dash-token-value-2" }); err != nil {

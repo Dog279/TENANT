@@ -13,10 +13,6 @@ import (
 	"tenant/internal/model"
 )
 
-// newTestService spins a Service against a stub httptest server.
-// h is the handler the server runs; the service's BaseURL is the
-// test server's URL. Token is a bogus literal — we just assert it
-// arrives in Authorization headers when checking auth shape.
 func newTestService(t *testing.T, h http.HandlerFunc) (*Service, *httptest.Server) {
 	t.Helper()
 	srv := httptest.NewServer(h)
@@ -28,12 +24,6 @@ func newTestService(t *testing.T, h http.HandlerFunc) (*Service, *httptest.Serve
 	return svc, srv
 }
 
-// --- Open() validation ---
-
-// TestOpen_RejectsBlankToken — token is the load-bearing credential;
-// an empty/whitespace token must error at Open, not at first call.
-// Catches operators who forget --discord-bot-token or have an empty
-// $DISCORD_BOT_TOKEN.
 func TestOpen_RejectsBlankToken(t *testing.T) {
 	for _, tok := range []string{"", "   ", "\t\n"} {
 		if _, err := Open(Config{Token: tok}); err == nil {
@@ -42,9 +32,6 @@ func TestOpen_RejectsBlankToken(t *testing.T) {
 	}
 }
 
-// TestOpen_DefaultsToProductionAPI — when BaseURL is unset, the v10
-// production API is used. Drift guard against an accidental change
-// that points at a staging URL.
 func TestOpen_DefaultsToProductionAPI(t *testing.T) {
 	svc, err := Open(Config{Token: "x"})
 	if err != nil {
@@ -55,12 +42,6 @@ func TestOpen_DefaultsToProductionAPI(t *testing.T) {
 	}
 }
 
-// --- Auth header ---
-
-// TestAuthHeader_BotPrefix — every Discord call MUST send
-// "Authorization: Bot <token>" — the literal "Bot " prefix is required
-// per discord.com/developers/reference. A previous version that sent
-// just the bare token would 401 silently against any real endpoint.
 func TestAuthHeader_BotPrefix(t *testing.T) {
 	var sawAuth string
 	svc, _ := newTestService(t, func(w http.ResponseWriter, r *http.Request) {
@@ -74,8 +55,6 @@ func TestAuthHeader_BotPrefix(t *testing.T) {
 	}
 }
 
-// TestUserAgent_Present — Discord requires a recognizable User-Agent
-// header (per their docs). Missing UA = abuse-detector trip.
 func TestUserAgent_Present(t *testing.T) {
 	var ua string
 	svc, _ := newTestService(t, func(w http.ResponseWriter, r *http.Request) {
@@ -88,8 +67,6 @@ func TestUserAgent_Present(t *testing.T) {
 		t.Errorf("User-Agent must start with 'DiscordBot '; got %q", ua)
 	}
 }
-
-// --- ListGuilds happy + sad paths ---
 
 func TestListGuilds_ParsesResponse(t *testing.T) {
 	svc, _ := newTestService(t, func(w http.ResponseWriter, r *http.Request) {
@@ -107,8 +84,6 @@ func TestListGuilds_ParsesResponse(t *testing.T) {
 	}
 }
 
-// --- ListChannels ---
-
 func TestListChannels_RequiresGuildID(t *testing.T) {
 	svc, _ := newTestService(t, func(w http.ResponseWriter, r *http.Request) {
 		t.Error("should not have made a network call")
@@ -119,14 +94,11 @@ func TestListChannels_RequiresGuildID(t *testing.T) {
 }
 
 func TestListChannels_PathEscapesID(t *testing.T) {
-	// Defense against an operator passing a malformed guild ID with
-	// reserved URL chars — we must escape, not crash. Note: r.URL.Path
-	// is the DECODED path; the on-the-wire form lives in r.URL.RawPath.
 	var sawRawPath string
 	svc, _ := newTestService(t, func(w http.ResponseWriter, r *http.Request) {
 		sawRawPath = r.URL.RawPath
 		if sawRawPath == "" {
-			sawRawPath = r.URL.Path // no escapes in URL → RawPath empty
+			sawRawPath = r.URL.Path
 		}
 		_, _ = w.Write([]byte(`[]`))
 	})
@@ -136,11 +108,7 @@ func TestListChannels_PathEscapesID(t *testing.T) {
 	}
 }
 
-// --- ReadChannel limit clamping ---
-
 func TestReadChannel_LimitClampedTo100(t *testing.T) {
-	// Discord's REST cap is 100. We must clamp so the server doesn't
-	// 400 on the operator's behalf for a too-large limit.
 	var sawLimit string
 	svc, _ := newTestService(t, func(w http.ResponseWriter, r *http.Request) {
 		sawLimit = r.URL.Query().Get("limit")
@@ -164,13 +132,6 @@ func TestReadChannel_LimitDefaultsTo25(t *testing.T) {
 	}
 }
 
-// --- SendMessage safety: allowed_mentions ---
-
-// TestSendMessage_AllowedMentionsLockedDown — the load-bearing safety
-// test. The plan's §4 commits to "@everyone/role pings auto-blocked."
-// This asserts the request body actually carries the lockdown payload
-// (parse=[]) — a refactor that drops this line would silently let a
-// hallucinating model fire mass pings.
 func TestSendMessage_AllowedMentionsLockedDown(t *testing.T) {
 	var gotBody map[string]any
 	svc, _ := newTestService(t, func(w http.ResponseWriter, r *http.Request) {
@@ -193,8 +154,6 @@ func TestSendMessage_AllowedMentionsLockedDown(t *testing.T) {
 	}
 }
 
-// --- Error path ---
-
 func TestErrorPath_StructuredDiscordError(t *testing.T) {
 	svc, _ := newTestService(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(403)
@@ -213,10 +172,6 @@ func TestErrorPath_StructuredDiscordError(t *testing.T) {
 	}
 }
 
-// TestErrorPath_429RetryAfter — 429 with a Retry-After header populates
-// RetryAfter on the apiError. The RetryDecorator (internal/agent/retry.go)
-// will see "i/o timeout"-style transients but not 429s directly — those
-// are surfaced for the caller so the model can decide whether to back off.
 func TestErrorPath_429RetryAfter(t *testing.T) {
 	svc, _ := newTestService(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Retry-After", "1.5")
@@ -233,9 +188,6 @@ func TestErrorPath_429RetryAfter(t *testing.T) {
 	}
 }
 
-// A send Discord rate-limits is recorded twice over: the rate limit, naming
-// the resource but none of the path's IDs, and the Delivery activity failing,
-// with the rate limit inside it.
 func TestSendMessage_RateLimitRecorded(t *testing.T) {
 	c := eventtest.Capture(t)
 	svc, _ := newTestService(t, func(w http.ResponseWriter, r *http.Request) {
@@ -257,12 +209,6 @@ func TestSendMessage_RateLimitRecorded(t *testing.T) {
 	}
 }
 
-// --- Dispatcher tests ---
-
-// TestDispatcher_ToolNamesStable — drift guard. The tool catalog is
-// what the model sees; renames silently break agent skills that
-// reference these tools by name. This pins the exact 5 names per the
-// shipped plan (Surface A only).
 func TestDispatcher_ToolNamesStable(t *testing.T) {
 	d := NewDispatcher(nil, Policy{})
 	names := map[string]bool{}
@@ -286,25 +232,18 @@ func TestDispatcher_ToolNamesStable(t *testing.T) {
 	}
 }
 
-// TestDispatcher_NilServiceServesTools — stub catalog usage at
-// toolmux.go:763 calls NewDispatcher(nil, Policy{}).Tools(). Must not
-// panic and must return the same spec list as the configured dispatcher.
 func TestDispatcher_NilServiceServesTools(t *testing.T) {
 	d := NewDispatcher(nil, Policy{})
 	specs := d.Tools()
 	if len(specs) != 5 {
 		t.Errorf("nil-service Tools() should return 5 specs; got %d", len(specs))
 	}
-	// And Dispatch with no service returns "not configured" — never panics.
 	r, isErr, err := d.Dispatch(context.Background(), model.ToolCall{Name: "discord_list_guilds"})
 	if err != nil || !isErr || !strings.Contains(r, "not configured") {
 		t.Errorf("nil-service dispatch shape wrong: r=%q isErr=%v err=%v", r, isErr, err)
 	}
 }
 
-// TestDispatcher_UnknownToolName — defensive return for a typo or
-// stale tool name (e.g. the model invents discord_search which we
-// intentionally don't ship).
 func TestDispatcher_UnknownToolName(t *testing.T) {
 	svc, _ := newTestService(t, func(w http.ResponseWriter, r *http.Request) {
 		t.Error("unknown tool must not hit the network")
@@ -316,10 +255,6 @@ func TestDispatcher_UnknownToolName(t *testing.T) {
 	}
 }
 
-// TestPolicy_GatesSendWithoutAllow — load-bearing safety guard.
-// Without AllowSend AND without a Confirm callback, discord_send_message
-// MUST be rejected. A regression here means the model can post publicly
-// without operator consent.
 func TestPolicy_GatesSendWithoutAllow(t *testing.T) {
 	svc, _ := newTestService(t, func(w http.ResponseWriter, r *http.Request) {
 		t.Error("gated send must NEVER reach the network")
@@ -334,7 +269,6 @@ func TestPolicy_GatesSendWithoutAllow(t *testing.T) {
 	}
 }
 
-// TestPolicy_AllowSendPermitsSend — when AllowSend=true, send goes through.
 func TestPolicy_AllowSendPermitsSend(t *testing.T) {
 	svc, _ := newTestService(t, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"id":"99","channel_id":"1","content":"x"}`))
@@ -349,9 +283,6 @@ func TestPolicy_AllowSendPermitsSend(t *testing.T) {
 	}
 }
 
-// TestPolicy_ConfirmCallbackCanGrant — operator-confirmed send goes
-// through even when AllowSend=false. Used by the interactive TUI
-// approval flow.
 func TestPolicy_ConfirmCallbackCanGrant(t *testing.T) {
 	svc, _ := newTestService(t, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"id":"99","channel_id":"1","content":"x"}`))

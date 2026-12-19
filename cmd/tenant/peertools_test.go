@@ -13,15 +13,9 @@ import (
 	"tenant/internal/plugins/mcpremote"
 )
 
-// TestPeerKnowledge_EndToEnd is the TEN-186 acceptance demo, hermetic: a paired
-// peer cross-queries shared memory and gets the SHARED fact WITH provenance but
-// NEVER the private one; and after the serving side flips memory=off, the same
-// query is DENIED at call time (no reconnect). This exercises the full client
-// (OpenStatic) ↔ server (peerKnowledgeRegistrar on the real listener) loop.
 func TestPeerKnowledge_EndToEnd(t *testing.T) {
 	ctx := context.Background()
 
-	// --- serving side: seed a shared fact + a private fact ---
 	dir := t.TempDir()
 	ss, err := semantic.Open(dir + "/facts.db")
 	if err != nil {
@@ -36,7 +30,7 @@ func TestPeerKnowledge_EndToEnd(t *testing.T) {
 	store.SetShare("spoke", "memory", true)
 	p, _ := store.Get("spoke")
 
-	deps := peerToolDeps{selfName: "hubtest", semantic: ss} // no embedder → keyword-only; no episodic/wiki
+	deps := peerToolDeps{selfName: "hubtest", semantic: ss}
 	l, _ := peering.NewListener(peering.ListenerConfig{
 		Store: store, SelfID: "hub-id", SelfVersion: "test",
 		Registrar: peerKnowledgeRegistrar(deps),
@@ -44,17 +38,15 @@ func TestPeerKnowledge_EndToEnd(t *testing.T) {
 	srv := httptest.NewServer(l.Handler())
 	defer srv.Close()
 
-	// --- dialing side: connect with the static pairing token ---
 	d, cleanup, err := mcpremote.OpenStatic(ctx, mcpremote.StaticConfig{
 		ServerURL: srv.URL, Token: p.Token, Label: "peer:hub",
-		UngateTools: peerFederationTools, // TEN-252: known federation tools must stay ungated
+		UngateTools: peerFederationTools,
 	}, mcpremote.Policy{})
 	if err != nil {
 		t.Fatalf("OpenStatic: %v", err)
 	}
 	defer cleanup()
 
-	// Query shared memory: gets the SHARED fact, never the PRIVATE one.
 	out, isErr, err := d.Dispatch(ctx, model.ToolCall{Name: "peer_memory_search", Arguments: []byte(`{"query":"zebra"}`)})
 	if err != nil || isErr {
 		t.Fatalf("peer_memory_search errored: isErr=%v err=%v out=%q", isErr, err, out)
@@ -69,7 +61,6 @@ func TestPeerKnowledge_EndToEnd(t *testing.T) {
 		t.Errorf("result should carry provenance (serving instance name); got %q", out)
 	}
 
-	// Flip memory off → the SAME query is denied at call time (no reconnect).
 	store.SetShare("spoke", "memory", false)
 	out2, isErr2, _ := d.Dispatch(ctx, model.ToolCall{Name: "peer_memory_search", Arguments: []byte(`{"query":"zebra"}`)})
 	if !isErr2 || !strings.Contains(strings.ToLower(out2), "denied") {

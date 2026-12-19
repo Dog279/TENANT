@@ -11,25 +11,20 @@ import (
 	"tenant/internal/fsperm"
 )
 
-// ledgerFile records, in the data dir, each backup Tenant writes and each
-// forget that removes something, one JSON object per line. A backup made
-// before a forget keeps what the forget removed until it is rotated out;
-// status counts those (docs/design/logging-v2.md §6.5).
 const ledgerFile = "privacy-ledger.jsonl"
 
 type ledgerLine struct {
 	At     time.Time `json:"at"`
-	Backup string    `json:"backup,omitempty"` // the backup file written
-	Forget bool      `json:"forget,omitempty"` // a forget removed data
+	Backup string    `json:"backup,omitempty"`
+	Forget bool      `json:"forget,omitempty"`
 }
 
-// NoteBackup records a backup Tenant wrote at path.
 func NoteBackup(d Data, path string, at time.Time) error {
 	return appendLedger(d, ledgerLine{At: at.UTC(), Backup: path})
 }
 
 func appendLedger(d Data, l ledgerLine) error {
-	b, _ := json.Marshal(l) // a ledgerLine always marshals
+	b, _ := json.Marshal(l)
 	f, err := fsperm.OpenFile(d.path(ledgerFile), os.O_APPEND|os.O_CREATE|os.O_WRONLY)
 	if err != nil {
 		return err
@@ -41,10 +36,6 @@ func appendLedger(d Data, l ledgerLine) error {
 	return err
 }
 
-// BackupsBeforeForget reports when a forget last removed data (zero if none
-// has), and which of the backups Tenant wrote before it are still where it
-// wrote them: each may hold what was removed. A backup moved elsewhere is
-// out of its sight.
 func BackupsBeforeForget(d Data) (last time.Time, backups []string, err error) {
 	f, err := os.Open(d.path(ledgerFile))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -59,7 +50,7 @@ func BackupsBeforeForget(d Data) (last time.Time, backups []string, err error) {
 	for sc.Scan() {
 		var l ledgerLine
 		if json.Unmarshal(sc.Bytes(), &l) != nil {
-			continue // a torn last line
+			continue
 		}
 		if l.Forget && l.At.After(last) {
 			last = l.At

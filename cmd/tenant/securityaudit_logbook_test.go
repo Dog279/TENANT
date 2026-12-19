@@ -14,9 +14,6 @@ import (
 	"tenant/internal/logs/store"
 )
 
-// TEN-375: a stored credential that reached the log book is found, in a text
-// file (raw and base64-encoded) and in logbook.db, and reported by name and
-// place: the audit never prints the value, as JSON or as text.
 func TestSecurityAuditFindsKnownSecretsInTheLogbook(t *testing.T) {
 	const secret = "planted-value-4f9c2e71ab"
 	cfg, data := t.TempDir(), t.TempDir()
@@ -85,8 +82,6 @@ func TestSecurityAuditFindsKnownSecretsInTheLogbook(t *testing.T) {
 	}
 }
 
-// TEN-375: the audit verifies the Security log and records when; an edited
-// record is a broken chain, a critical finding. The witness is reported.
 func TestSecurityAuditVerifiesTheSecurityLog(t *testing.T) {
 	cfg, data := t.TempDir(), t.TempDir()
 	witness := filepath.Join(t.TempDir(), "witness.json")

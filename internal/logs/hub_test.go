@@ -49,7 +49,6 @@ func readFile(t *testing.T, p string) string {
 	return string(b)
 }
 
-// One folder per source, one file per day, our line format.
 func TestHub_WritesDailyFilePerSource(t *testing.T) {
 	h, root, clk := openHub(t, Options{})
 	h.Logf("discord", slog.LevelInfo, "relay connected", "guild", "g1")
@@ -101,7 +100,6 @@ func TestHub_RingCursorAndEviction(t *testing.T) {
 	if s := h.Sources(); s[0].Count != 3 {
 		t.Errorf("count after eviction = %d, want 3", s[0].Count)
 	}
-	// Wake-ups coalesce: at most one pending.
 	select {
 	case <-wake:
 	default:
@@ -114,8 +112,6 @@ func TestHub_RingCursorAndEviction(t *testing.T) {
 	}
 }
 
-// Every subscriber gets its own wake-up, so a second open tab never waits for
-// the next write (TEN-367); a cancelled one is no longer woken.
 func TestHub_EverySubscriberWakes(t *testing.T) {
 	h := NewMemory(10)
 	a, _ := h.Subscribe()
@@ -185,8 +181,6 @@ func TestHub_MinLevelDrops(t *testing.T) {
 	}
 }
 
-// A restart shows history: the newest file of every folder is re-read (in
-// time order across folders), foreign lines that aren't ours are kept raw.
 func TestHub_BackfillOnStart(t *testing.T) {
 	root := t.TempDir()
 	mk := func(dir, name, body string) {
@@ -201,7 +195,6 @@ func TestHub_BackfillOnStart(t *testing.T) {
 	mk("turns", "2026-09-22.log", "2026-09-22 09:00:00.000 INFO  [turns] first\tev=turn_start\n2026-09-22 11:00:00.000 ERROR [turns] third\n")
 	mk("myscript", "run.log", "2026-09-22 10:00:00.000 INFO  [whatever] second\nplain script output\n")
 	mk("_ignored", "x.log", "2026-09-22 10:30:00.000 INFO  [x] never\n")
-	// A newer mtime decides which file is "newest" for turns.
 	now := time.Now()
 	_ = os.Chtimes(filepath.Join(root, "turns", "2026-09-21.log"), now.Add(-2*time.Hour), now.Add(-2*time.Hour))
 	_ = os.Chtimes(filepath.Join(root, "turns", "2026-09-22.log"), now, now)
@@ -222,8 +215,6 @@ func TestHub_BackfillOnStart(t *testing.T) {
 		msgs = append(msgs, e.Source+":"+e.Msg)
 	}
 	got := strings.Join(msgs, "|")
-	// "old day" is in the older file → not backfilled; the raw script line is
-	// stamped "now" (after the parsed ones); the folder overrides the bracket.
 	want := "turns:first|myscript:second|turns:third|myscript:plain script output"
 	if got != want {
 		t.Fatalf("backfill order = %s\nwant %s", got, want)
@@ -237,9 +228,6 @@ func TestHub_BackfillOnStart(t *testing.T) {
 	}
 }
 
-// A folder another process creates shows up as a source (tab) and its file is
-// tailed live; once this process writes to it, tailing stops so our own lines
-// are not re-read.
 func TestHub_DiscoversForeignFolderAndTails(t *testing.T) {
 	h, root, clk := openHub(t, Options{})
 	ctx, cancel := context.WithCancel(context.Background())
@@ -254,7 +242,7 @@ func TestHub_DiscoversForeignFolderAndTails(t *testing.T) {
 	if err := os.WriteFile(p, []byte("2026-09-22 14:00:01.000 INFO  [sidecar] hello from a script\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	clk.Add(3 * time.Second) // past the Sources() rescan gap
+	clk.Add(3 * time.Second)
 	srcs := h.Sources()
 	if len(srcs) != 1 || srcs[0].Name != "sidecar" || srcs[0].Native {
 		t.Fatalf("Sources() = %+v, want a foreign sidecar", srcs)
@@ -264,7 +252,6 @@ func TestHub_DiscoversForeignFolderAndTails(t *testing.T) {
 		t.Fatalf("discovery should seed the file's tail: %+v", all)
 	}
 
-	// Append → the tail tick ingests it (a partial line waits for its newline).
 	f, _ := os.OpenFile(p, os.O_APPEND|os.O_WRONLY, 0o644)
 	_, _ = f.WriteString("2026-09-22 14:00:02.000 WARN  [sidecar] second\tk=v\npartial")
 	_ = f.Close()
@@ -281,8 +268,6 @@ func TestHub_DiscoversForeignFolderAndTails(t *testing.T) {
 		t.Fatalf("partial line should complete: %+v", all)
 	}
 
-	// Promotion: we write to it → native; our line is on disk once and in the
-	// ring once, and later ticks don't re-read it.
 	h.Logf("sidecar", slog.LevelInfo, "ours")
 	h.tailTick()
 	h.tailTick()
@@ -315,7 +300,7 @@ func TestHub_RetentionPrunesOldFilesOnly(t *testing.T) {
 	defer h.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	h.Start(ctx) // prunes once at start
+	h.Start(ctx)
 	left, _ := os.ReadDir(dir)
 	var names []string
 	for _, e := range left {
@@ -325,7 +310,6 @@ func TestHub_RetentionPrunesOldFilesOnly(t *testing.T) {
 	if got != "2026-09-20.log,2026-09-22.log,README" {
 		t.Errorf("after prune: %s", got)
 	}
-	// Retention < 0 never prunes.
 	hn, _ := Open(t.TempDir(), Options{Now: clk.Now, Retention: -1})
 	_ = os.MkdirAll(filepath.Join(hn.root, "a"), 0o755)
 	_ = os.WriteFile(filepath.Join(hn.root, "a", "2020-01-01.log"), []byte("x\n"), 0o644)
@@ -336,8 +320,6 @@ func TestHub_RetentionPrunesOldFilesOnly(t *testing.T) {
 	_ = hn.Close()
 }
 
-// SetRetention reaches a running hub and prunes at once: the privacy command's
-// setting needs no restart (TEN-367).
 func TestHub_SetRetentionAppliesLive(t *testing.T) {
 	h, root, _ := openHub(t, Options{Retention: -1})
 	dir := filepath.Join(root, "turns")
@@ -347,7 +329,7 @@ func TestHub_SetRetentionAppliesLive(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	h.Start(ctx) // retention -1: nothing pruned
+	h.Start(ctx)
 	if _, err := os.Stat(filepath.Join(dir, "2026-09-01.log")); err != nil {
 		t.Fatal("Retention<0 must keep the file")
 	}
@@ -381,7 +363,6 @@ func TestHub_SizeRoll(t *testing.T) {
 			t.Errorf("%s is %d bytes, over the cap", f.Name, f.Size)
 		}
 	}
-	// Re-open resumes on the newest segment rather than the full first one.
 	_ = h.Close()
 	h2, _ := Open(root, Options{MaxFileBytes: 200, Now: h.opts.Now})
 	h2.Logf("turns", slog.LevelInfo, "after reopen")
@@ -452,9 +433,9 @@ func TestBuiltin(t *testing.T) {
 func TestHub_ClosedIsInert(t *testing.T) {
 	h, _, _ := openHub(t, Options{})
 	_ = h.Close()
-	h.Logf("turns", slog.LevelInfo, "after close") // no panic, no write
+	h.Logf("turns", slog.LevelInfo, "after close")
 	if all, _ := h.Snapshot(); len(all) != 0 {
 		t.Error("closed hub must not append")
 	}
-	_ = h.Close() // idempotent
+	_ = h.Close()
 }

@@ -7,14 +7,6 @@ import (
 	"time"
 )
 
-// TEN-282 health-gating tests. These reuse the package's scriptLLM fake (see
-// fallback_test.go) but drive a controllable clock so a link can simulate being
-// SLOW without any real wall-clock sleeps. The clock is the same one injected
-// into FallbackLLM.now, so the latency the gate measures == clk advance during
-// the wrapped call.
-
-// fakeClock is a monotonic, manually-advanced clock shared between the test's
-// FallbackLLM (via .now) and the latency-injecting link wrapper.
 type fakeClock struct {
 	mu sync.Mutex
 	t  time.Time
@@ -34,14 +26,10 @@ func (c *fakeClock) advance(d time.Duration) {
 	c.mu.Unlock()
 }
 
-// slowLink wraps a scriptLLM so that each Generate / GenerateStream call advances
-// the shared clock by `latency` (simulating the call taking that long). The
-// advance happens AFTER the inner call returns but the gate reads f.now() before
-// and after the inner call, so the measured duration == latency.
 type slowLink struct {
 	inner   *scriptLLM
 	clk     *fakeClock
-	latency func() time.Duration // evaluated per call so a link can "recover"
+	latency func() time.Duration
 }
 
 func (s *slowLink) Generate(ctx context.Context, req GenerateRequest) (*GenerateResponse, error) {
@@ -56,8 +44,6 @@ func (s *slowLink) GenerateStream(ctx context.Context, req GenerateRequest) (<-c
 		s.clk.advance(s.latency())
 		return ch, err
 	}
-	// Re-emit the inner chunks, advancing the clock as the LAST chunk passes so
-	// the full stream "took" latency from open to close.
 	out := make(chan StreamChunk, cap(ch)+1)
 	go func() {
 		defer close(out)
@@ -73,9 +59,6 @@ func (s *slowLink) TokenCount(ctx context.Context, text string) (int, error) {
 	return s.inner.TokenCount(ctx, text)
 }
 
-// newHealthFB builds a FallbackLLM over latency-injecting links sharing one
-// clock, with health-gating configured, and returns the chain + captured events
-// + the underlying scriptLLMs (for call-count assertions) + the clock.
 func newHealthFB(t *testing.T, cfg HealthConfig, links ...*slowLink) (*FallbackLLM, *[]FailoverEvent) {
 	t.Helper()
 	var (
@@ -98,14 +81,12 @@ func newHealthFB(t *testing.T, cfg HealthConfig, links ...*slowLink) (*FallbackL
 	return fb, &events
 }
 
-// (a) A slow-but-succeeding link is proactively cooled down and the chain then
-// prefers the next (fast) link.
 func TestHealth_SlowLinkDemotedChainPrefersNext(t *testing.T) {
 	clk := newClock()
 	primary := &slowLink{
 		inner:   &scriptLLM{name: "slow", genText: "slow-ok"},
 		clk:     clk,
-		latency: func() time.Duration { return 2 * time.Second }, // above threshold
+		latency: func() time.Duration { return 2 * time.Second },
 	}
 	backup := &slowLink{
 		inner:   &scriptLLM{name: "fast", genText: "fast-ok"},
@@ -115,23 +96,20 @@ func TestHealth_SlowLinkDemotedChainPrefersNext(t *testing.T) {
 	cfg := HealthConfig{
 		SlowThreshold: time.Second,
 		MinSamples:    3,
-		Alpha:         1.0, // no smoothing → EWMA == latest, trips as soon as MinSamples met
+		Alpha:         1.0,
 		Cooldown:      30 * time.Second,
 	}
 	fb, events := newHealthFB(t, cfg, primary, backup)
 
-	// Serve MinSamples successful calls on the slow primary so its EWMA is armed.
 	for i := 0; i < cfg.MinSamples; i++ {
 		resp, err := fb.Generate(context.Background(), GenerateRequest{})
 		if err != nil || resp.Text != "slow-ok" {
 			t.Fatalf("call %d: expected slow primary to serve; resp=%+v err=%v", i, resp, err)
 		}
 	}
-	// The MinSamples-th success crosses the threshold → primary cooled down.
 	if primary.inner.calls != cfg.MinSamples {
 		t.Fatalf("primary should have served all %d warmup calls; got %d", cfg.MinSamples, primary.inner.calls)
 	}
-	// Next call: primary is cooling → chain prefers the fast backup.
 	resp, err := fb.Generate(context.Background(), GenerateRequest{})
 	if err != nil || resp.Text != "fast-ok" {
 		t.Fatalf("after demotion the chain should prefer the fast backup; resp=%+v err=%v", resp, err)
@@ -142,7 +120,6 @@ func TestHealth_SlowLinkDemotedChainPrefersNext(t *testing.T) {
 	if backup.inner.calls != 1 {
 		t.Errorf("fast backup should have served exactly the post-demotion call; backup.calls=%d", backup.inner.calls)
 	}
-	// A synthetic "slow" demotion event should have been emitted.
 	var sawSlow bool
 	for _, ev := range *events {
 		if ev.From == "slow" && ev.Err == nil {
@@ -154,8 +131,6 @@ func TestHealth_SlowLinkDemotedChainPrefersNext(t *testing.T) {
 	}
 }
 
-// (b) A demoted link that has recovered (fast again) is restored after the
-// cooldown lapses — never permanently demoted.
 func TestHealth_RecoveredLinkRestoredAfterCooldown(t *testing.T) {
 	clk := newClock()
 	slow := time.Duration(2 * time.Second)
@@ -176,12 +151,10 @@ func TestHealth_RecoveredLinkRestoredAfterCooldown(t *testing.T) {
 	for i := 0; i < cfg.MinSamples; i++ {
 		fb.Generate(context.Background(), GenerateRequest{})
 	}
-	// Primary now cooling. Confirm the backup serves while cooling.
 	if resp, _ := fb.Generate(context.Background(), GenerateRequest{}); resp.Text != "b-ok" {
 		t.Fatalf("while cooling, backup should serve; got %q", resp.Text)
 	}
 	pCallsAtDemotion := primary.inner.calls
-	// Primary recovers (fast again) and the cooldown lapses.
 	primaryLatency = 10 * time.Millisecond
 	clk.advance(31 * time.Second)
 	resp, err := fb.Generate(context.Background(), GenerateRequest{})
@@ -191,21 +164,18 @@ func TestHealth_RecoveredLinkRestoredAfterCooldown(t *testing.T) {
 	if primary.inner.calls != pCallsAtDemotion+1 {
 		t.Errorf("primary should have been retried exactly once after recovery; calls=%d want=%d", primary.inner.calls, pCallsAtDemotion+1)
 	}
-	// And it should NOT immediately re-cool (it's fast now): one more call still primary.
 	if resp, _ := fb.Generate(context.Background(), GenerateRequest{}); resp.Text != "p-ok" {
 		t.Errorf("recovered fast primary should stay preferred; got %q", resp.Text)
 	}
 }
 
-// (c) A healthy FAST chain is NEVER demoted, even over many calls, and the
-// default zero-value config (gating off) likewise never demotes.
 func TestHealth_FastChainNeverDemoted(t *testing.T) {
 	run := func(t *testing.T, cfg HealthConfig, enabled bool) {
 		clk := newClock()
 		primary := &slowLink{
 			inner:   &scriptLLM{name: "fast1", genText: "p"},
 			clk:     clk,
-			latency: func() time.Duration { return 20 * time.Millisecond }, // well under any threshold
+			latency: func() time.Duration { return 20 * time.Millisecond },
 		}
 		backup := &slowLink{
 			inner:   &scriptLLM{name: "fast2", genText: "b"},
@@ -231,13 +201,10 @@ func TestHealth_FastChainNeverDemoted(t *testing.T) {
 		run(t, HealthConfig{SlowThreshold: time.Second, MinSamples: 3, Alpha: 0.5, Cooldown: 30 * time.Second}, true)
 	})
 	t.Run("gating-off-zero-config", func(t *testing.T) {
-		run(t, HealthConfig{}, false) // default: SlowThreshold==0 ⇒ off
+		run(t, HealthConfig{}, false)
 	})
 }
 
-// (d-fail-closed) Health-gating must not change the fail-closed invariant: a
-// non-failover error (invalid request) still surfaces and does NOT fail over,
-// even with gating enabled.
 func TestHealth_PreservesFailClosed(t *testing.T) {
 	clk := newClock()
 	primary := &slowLink{
@@ -262,16 +229,12 @@ func TestHealth_PreservesFailClosed(t *testing.T) {
 	}
 }
 
-// (d-streaming) Health-gating must not change the streaming invariant: a slow
-// stream still completes on the SAME link (no mid-stream switch after the first
-// token), and a post-token error still propagates rather than failing over.
 func TestHealth_PreservesStreamingInvariant(t *testing.T) {
 	clk := newClock()
-	// Primary streams two tokens then errors AFTER emitting — must NOT fail over.
 	primary := &slowLink{
 		inner:   &scriptLLM{name: "p", chunks: []StreamChunk{{Delta: "partial "}, {Error: ErrInternal}}},
 		clk:     clk,
-		latency: func() time.Duration { return 2 * time.Second }, // slow, but already committed
+		latency: func() time.Duration { return 2 * time.Second },
 	}
 	backup := &slowLink{
 		inner:   &scriptLLM{name: "b", chunks: []StreamChunk{{Delta: "SHOULD NOT APPEAR"}}},
@@ -300,9 +263,6 @@ func TestHealth_PreservesStreamingInvariant(t *testing.T) {
 	}
 }
 
-// A slow STREAM (completes, emits tokens, but takes a long time) should arm the
-// gate and demote on the next call — proving the latency path covers streaming,
-// not just buffered Generate.
 func TestHealth_SlowStreamDemotesNextCall(t *testing.T) {
 	clk := newClock()
 	primary := &slowLink{
@@ -324,7 +284,6 @@ func TestHealth_SlowStreamDemotesNextCall(t *testing.T) {
 			t.Fatalf("warmup stream %d should come from the slow primary; got %q", i, got)
 		}
 	}
-	// Next stream: primary cooling → backup serves.
 	if got := drain(t, fb); got != "fast" {
 		t.Errorf("after a slow-stream demotion the next stream should prefer the fast backup; got %q", got)
 	}

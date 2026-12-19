@@ -6,9 +6,6 @@ import (
 	"testing"
 )
 
-// TEN-531: `tenant child …` changes whether a machine serves its master, so
-// a command that runs it is flagged like `tenant service …`; an ordinary
-// mention of the words is not.
 func TestClassifyTenantChild(t *testing.T) {
 	for _, tc := range []struct {
 		cmd       string
@@ -30,12 +27,6 @@ func TestClassifyTenantChild(t *testing.T) {
 	}
 }
 
-// TEN-531: `tenant fleet …` on a master changes which machines it owns and
-// what the agent may do on them (permissions, relay, revoke, enroll), or
-// what runs there (update), so an
-// agent with host exec on allow does not run it unasked; an ordinary mention
-// of the words is not that. The rule is TEN-534's for `tenant service`
-// (selfCommand): wherever in the line the command runs.
 func TestClassifyTenantFleet(t *testing.T) {
 	for _, tc := range []struct {
 		cmd       string
@@ -47,7 +38,7 @@ func TestClassifyTenantFleet(t *testing.T) {
 		{"tenant fleet enroll web2", true},
 		{"tenant fleet init --listen 0.0.0.0:9777", true},
 		{"tenant fleet list", true},
-		{"tenant fleet update web1 --version v9.9.9", true}, // TEN-533: a new Tenant on a machine
+		{"tenant fleet update web1 --version v9.9.9", true},
 		{"tenant fleet update --all --allow-older", true},
 		{`C:\Tenant\tenant.exe fleet permissions --defaults add "os_exec(*)" allow`, true},
 		{"./tenant fleet confirm web1", true},
@@ -62,10 +53,6 @@ func TestClassifyTenantFleet(t *testing.T) {
 	}
 }
 
-// The Fleet's verbs in TEN-534's selfVerbs: `tenant child|fleet` is
-// dangerous wherever in a line it runs (after &&, after ;, under sudo,
-// through Start-Process), and a mention of it stays data, read-only where
-// it was.
 func TestClassifyFleetVerbsAnywhereInALine(t *testing.T) {
 	for _, cmd := range []string{
 		"true && tenant fleet revoke web1",
@@ -90,8 +77,6 @@ func TestClassifyFleetVerbsAnywhereInALine(t *testing.T) {
 	}
 }
 
-// os_processes runs a console program. Under a Tenant with no console of its
-// own, Windows would open a window for it unless it is created without one.
 func TestProcessListOpensNoConsoleWindow(t *testing.T) {
 	c := exec.Command("tasklist")
 	noWindow(c)

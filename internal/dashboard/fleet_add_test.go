@@ -10,7 +10,6 @@ import (
 	"testing"
 )
 
-// enrollCalls is what of f's calls made a code.
 func enrollCalls(f *fakeFleet) []string {
 	var out []string
 	for _, c := range f.called() {
@@ -21,8 +20,6 @@ func enrollCalls(f *fakeFleet) []string {
 	return out
 }
 
-// everything is every event written while c was installed, each as its
-// message and its fields: where a code must never be.
 func (c *capture) everything() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -37,13 +34,6 @@ func (c *capture) everything() string {
 	return b.String()
 }
 
-// --- refusals first ---
-
-// A code for a new machine is made by a signed-in browser sending the page's
-// own form, and by nothing else: not signed out, not with the API key, not
-// from another page. A refusal never reaches the fleet; one the page turns
-// away itself is in the Security log. A form that names no usable machine
-// makes nothing.
 func TestFleetAddRefusals(t *testing.T) {
 	c := installCapture(t)
 	f := fleetFake(3)
@@ -54,7 +44,7 @@ func TestFleetAddRefusals(t *testing.T) {
 		form   url.Values
 		set    func(*http.Request)
 		code   int
-		reason string // secure()'s reason; "" for the Fleet page's own refusal
+		reason string
 	}{
 		{"signed out", good, func(r *http.Request) { here(r); r.Header.Del("Cookie") }, http.StatusUnauthorized, "token"},
 		{"a stale sign-in", good, func(r *http.Request) { here(r); r.Header.Set("Cookie", dashCookieName+"=old") }, http.StatusUnauthorized, "token"},
@@ -96,7 +86,6 @@ func TestFleetAddRefusals(t *testing.T) {
 		}
 	}
 
-	// A signed-in browser's form that names nothing the fleet can take.
 	for _, tc := range []struct {
 		name string
 		form url.Values
@@ -116,13 +105,10 @@ func TestFleetAddRefusals(t *testing.T) {
 		}
 	}
 
-	// A body past the dashboard's form limit is not read at all.
 	if rec := sendForm(h, http.MethodPost, "/fleet/add", url.Values{"name": {strings.Repeat("a", 1<<20)}}, here); rec.Code < 400 || len(enrollCalls(f)) != 0 {
 		t.Errorf("a megabyte of name: %d, calls %q", rec.Code, enrollCalls(f))
 	}
 
-	// A name the fleet refuses (the same check `tenant fleet enroll` makes)
-	// is the page's plain words, and the fleet's raw words stay in the log.
 	for _, name := range []string{"web 1", "taken"} {
 		rec := sendForm(h, http.MethodPost, "/fleet/add", url.Values{"name": {name}}, here)
 		if _, _, errMsg := fleetFlash(rec); rec.Code != http.StatusSeeOther || errMsg != fleetAddName {
@@ -138,12 +124,6 @@ func TestFleetAddRefusals(t *testing.T) {
 	}
 }
 
-// The code is shown once, in the answer to the request that made it, and is
-// kept nowhere: not in a redirect or its flash, not in a cookie, not in the
-// page a reload shows, not in any log line. The fleet is told which session
-// asked, by a tag that is not the session's key. Any signed-in browser may
-// make one (A55: only the confirmation is local-only), by any name the
-// dashboard answers to.
 func TestFleetAddShowsTheCodeOnce(t *testing.T) {
 	c := installCapture(t)
 	f := fleetFake(3)
@@ -174,8 +154,6 @@ func TestFleetAddShowsTheCodeOnce(t *testing.T) {
 		if rec.Code != http.StatusOK || rec.Header().Get("Location") != "" {
 			t.Fatalf("%s: %d to %q:\n%s", tc.name, rec.Code, rec.Header().Get("Location"), body)
 		}
-		// A plain answer is never stored; a Datastar answer is the event stream's,
-		// which is a POST's answer and has no freshness to be kept for.
 		if got := rec.Header().Get("Cache-Control"); got != "no-store" && !(tc.sse && got == "no-cache") {
 			t.Errorf("%s: Cache-Control %q", tc.name, got)
 		}
@@ -200,7 +178,6 @@ func TestFleetAddShowsTheCodeOnce(t *testing.T) {
 		if len(calls) != 1 || !tag.MatchString(calls[0]) || strings.Contains(calls[0], testSession) {
 			t.Errorf("%s: the fleet was asked %q", tc.name, calls)
 		}
-		// A reload shows the page, not the code.
 		if again := sendForm(h, http.MethodGet, "/fleet", nil, tc.set); again.Code != http.StatusOK || strings.Contains(again.Body.String(), fakeEnrollCode) {
 			t.Errorf("%s: the page shows the code again (%d)", tc.name, again.Code)
 		}
@@ -210,9 +187,6 @@ func TestFleetAddShowsTheCodeOnce(t *testing.T) {
 	}
 }
 
-// The Fleet page offers Add machine on a fleet that can be listed, and the
-// form posts the one field the route takes: a child is always the machine's
-// own, so there is no way to run to choose.
 func TestFleetPageOffersAddMachine(t *testing.T) {
 	h := fleetServer(fleetFake(3)).served()
 	rec := sendForm(h, http.MethodGet, "/fleet", nil, here)
@@ -230,12 +204,6 @@ func TestFleetPageOffersAddMachine(t *testing.T) {
 	}
 }
 
-// Add machine takes a request's body, Origin, cookie and Authorization as a
-// browser or anything else sends them. However they are spelled, the fleet
-// is asked for a code only by the live session with the dashboard's own
-// Origin, for a name of 1 to 63 bytes once trimmed and a way to run that is
-// user or boot to the letter; the code is in the answer only then, never in
-// a redirect; and nothing answers 5xx.
 func FuzzFleetAdd(f *testing.F) {
 	for _, seed := range [][4]string{
 		{"name=web1&runs=user", "http://127.0.0.1:9770", testSession, ""},
@@ -291,9 +259,6 @@ func FuzzFleetAdd(f *testing.F) {
 	})
 }
 
-// sameOrigin is the dashboard's own Origin as checkOrigin reads one: an http
-// scheme in any case and the same authority as sameAuthority compares them
-// (a host's case and its root's dot do not count).
 func sameOrigin(origin string) bool {
 	u, err := url.Parse(origin)
 	return err == nil && strings.EqualFold(u.Scheme, "http") && sameAuthority(u.Host, "127.0.0.1:9770")

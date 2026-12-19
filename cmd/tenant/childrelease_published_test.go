@@ -13,10 +13,6 @@ import (
 	"tenant/internal/selfupdate"
 )
 
-// plainChild is releaseChild with a Tenant that carries no project key (a
-// fork's build that sets none), so it can check no signature. The repository
-// answers a request for a release's checksums with published (or err), and
-// asked records what it was asked.
 func plainChild(t *testing.T, published []byte, err error) (u *childUpdater, dir string, asked *[]string) {
 	t.Helper()
 	u, dir = releaseChild(t)
@@ -29,10 +25,6 @@ func plainChild(t *testing.T, published []byte, err error) (u *childUpdater, dir
 	return u, dir, asked
 }
 
-// A machine that can check no signature asks the repository its own Tenant
-// was built from for the release's checksums, and takes the archive only if
-// they list it with the hash the master named. What the master sends as the
-// release's checksums decides nothing.
 func TestChildWithNoKeyAsksTheRepository(t *testing.T) {
 	ctx := context.Background()
 	genuine := bytes.Repeat([]byte("genuine "), 64)
@@ -55,8 +47,6 @@ func TestChildWithNoKeyAsksTheRepository(t *testing.T) {
 			if want := []string{testReleaseRepo + " 3.0.0"}; !slices.Equal(*asked, want) {
 				t.Errorf("asked %q, want %q: this Tenant's own repository, for the version named", *asked, want)
 			}
-			// What goes to the swap's verdict (TEN-636): no key, no
-			// signature, and the release's checksums.
 			if got, want := u.checked.String(), `rule "release", 0 keys, signed false, listed true, hashed false`; got != want {
 				t.Errorf("checked %s, want %s: the release rule with no key and the checksums listed", got, want)
 			}
@@ -64,7 +54,6 @@ func TestChildWithNoKeyAsksTheRepository(t *testing.T) {
 			if ack, err := u.piece(ctx, data); err != nil || ack.Received != 100 {
 				t.Fatalf("a piece: %+v, %v", ack, err)
 			}
-			// Another archive's piece, which no opening checked, is refused.
 			other := fleet.Update{Version: "3.0.0", SHA256: shaOf(tampered), Size: int64(len(tampered)), Data: tampered[:100]}
 			if _, err := u.piece(ctx, other); err == nil {
 				t.Fatal("a piece of an archive no opening checked was taken")
@@ -81,18 +70,14 @@ func TestChildWithNoKeyAsksTheRepository(t *testing.T) {
 		want      []string
 		notAsked  bool
 	}{
-		// The case the rule exists for: the master names a changed archive's
-		// hash, and sends checksums (and a signature) that agree with it.
 		"a changed archive, with the master's checksums agreeing": {published: sums, p: opening("3.0.0", tampered, asset, forgedSums, forgedSig),
 			want: []string{"they give another SHA-256 for " + asset, "release 3.0.0 of " + testReleaseRepo}},
 		"a release that lists no archive for this machine": {published: otherOnly, p: opening("3.0.0", genuine, asset, sums, sig),
 			want: []string{"lists no " + asset}},
 		"an empty answer": {published: nil, p: opening("3.0.0", genuine, asset, sums, sig),
 			want: []string{"lists no " + asset}},
-		// No way to the repository: refused, with what to do on the machine.
 		"the repository cannot be reached": {fetchErr: offline, p: opening("3.0.0", genuine, asset, sums, sig),
 			want: []string{"did not get them", "no such host", "`tenant update --version v3.0.0`", "`tenant child updates master`"}},
-		// The version is the master's word and goes into an address.
 		"a version that is no version": {published: sums, notAsked: true,
 			p:    opening(badVersion, genuine, selfupdate.AssetName(badVersion, runtime.GOOS, runtime.GOARCH), sums, sig),
 			want: []string{"is not a release's version"}},
@@ -112,7 +97,6 @@ func TestChildWithNoKeyAsksTheRepository(t *testing.T) {
 				t.Errorf("the repository was asked %q", *asked)
 			}
 			nothingArrived(t, u, dir, name)
-			// And the archive's pieces after a refused opening are refused too.
 			data := tc.p
 			data.Asset, data.Checksums, data.Signature, data.Data = "", nil, nil, genuine[:10]
 			if _, err := u.piece(ctx, data); err == nil {
@@ -122,9 +106,8 @@ func TestChildWithNoKeyAsksTheRepository(t *testing.T) {
 		})
 	}
 
-	// A machine that can check a signature is never talked down to this.
 	t.Run("a Tenant that carries the project key keeps to signatures, and asks nobody", func(t *testing.T) {
-		u, dir := releaseChild(t) // its repository fails the test when asked
+		u, dir := releaseChild(t)
 		if _, err := u.piece(ctx, opening("3.0.0", tampered, asset, forgedSums, sig)); err == nil || !strings.Contains(err.Error(), "project signature does not verify") {
 			t.Fatalf("%v", err)
 		}
@@ -134,7 +117,6 @@ func TestChildWithNoKeyAsksTheRepository(t *testing.T) {
 		nothingArrived(t, u, dir, "a keyed Tenant")
 	})
 
-	// Status says which check this machine makes.
 	t.Run("status", func(t *testing.T) {
 		_, dir, _ := plainChild(t, nil, nil)
 		c, err := fleet.LoadChild(fleet.ChildPath(dir))

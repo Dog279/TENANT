@@ -1,11 +1,5 @@
 package sandbox
 
-// container_job_live_test.go: supervised container jobs against a real engine
-// (TEN-575), gated like container_live_test.go on TENANT_SANDBOX_LIVE=1. They
-// are the proof the operator asked for: the container dies with Tenant, with
-// and without the host watcher; it dies when heartbeats stop; forged
-// heartbeats keep nothing alive; and the job cannot stop its supervisor.
-
 import (
 	"bufio"
 	"context"
@@ -18,11 +12,6 @@ import (
 	"time"
 )
 
-// liveJobBackend is liveContainer for these tests, with one difference: with
-// TENANT_SANDBOX_LIVE_ANY_ENGINE=1 they run on an engine below the sandbox's
-// version floors too. What they prove (the container ends with its Tenant,
-// heartbeats, the supervisor) does not depend on the floors; Tenant itself
-// still refuses such an engine for real work.
 func liveJobBackend(t *testing.T) *containerBackend {
 	t.Helper()
 	if os.Getenv("TENANT_SANDBOX_LIVE_ANY_ENGINE") != "1" {
@@ -40,14 +29,12 @@ func liveJobBackend(t *testing.T) *containerBackend {
 	return b
 }
 
-// fastBeats shortens the heartbeat for a test: one a second, three missed.
 func fastBeats(t *testing.T) {
 	every, misses := jobBeatEvery, jobBeatMisses
 	jobBeatEvery, jobBeatMisses = time.Second, 3
 	t.Cleanup(func() { jobBeatEvery, jobBeatMisses = every, misses })
 }
 
-// containerExists asks the engine whether name is still there, running or not.
 func containerExists(t *testing.T, b *containerBackend, name string) bool {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -72,7 +59,6 @@ func waitContainerGone(t *testing.T, b *containerBackend, name string, within ti
 	return 0
 }
 
-// lines collects a job's stdout as it arrives.
 type lines struct {
 	mu  sync.Mutex
 	all []string
@@ -137,8 +123,6 @@ func waitExit(t *testing.T, p *Process, within time.Duration) (code int, took ti
 	return code, time.Since(start)
 }
 
-// The job runs under the container's sh, gets what os_process write sends,
-// and its exit status is the job's.
 func TestLiveJob_RunsAndTakesInput(t *testing.T) {
 	b := liveJobBackend(t)
 	p := startLiveJob(t, b, `read line; echo "got:$line"; exit 3`)
@@ -152,7 +136,6 @@ func TestLiveJob_RunsAndTakesInput(t *testing.T) {
 	}
 }
 
-// os_process kill removes the container.
 func TestLiveJob_CloseRemovesTheContainer(t *testing.T) {
 	b := liveJobBackend(t)
 	p := startLiveJob(t, b, "echo up; sleep 300")
@@ -165,11 +148,6 @@ func TestLiveJob_CloseRemovesTheContainer(t *testing.T) {
 	t.Logf("Close: container %s gone %s later", name, took.Round(time.Millisecond))
 }
 
-// The proof that matters: Tenant is killed outright (SIGKILL on Unix,
-// TerminateProcess on Windows, as a crash or an OOM kill ends it) and its
-// container job goes with it. Once with the host watcher, once with the
-// supervisor alone; Windows has no watcher, so there the second is the only
-// one.
 func TestLiveJob_DiesWithTenant(t *testing.T) {
 	b := liveJobBackend(t)
 	for _, tc := range []struct{ name, noWatch string }{
@@ -197,14 +175,12 @@ func TestLiveJob_DiesWithTenant(t *testing.T) {
 	}
 }
 
-// A Tenant that is alive but silent: no heartbeats, the stream still open.
-// Three missed and the container ends, with the supervisor's own status.
 func TestLiveJob_EndsWhenHeartbeatsStop(t *testing.T) {
 	fastBeats(t)
 	b := liveJobBackend(t)
 	p := startLiveJob(t, b, "echo up; sleep 300")
 	collect(p.Stdout()).wait(t, "up", 30*time.Second)
-	time.Sleep(4 * time.Second) // four heartbeat periods: heartbeats keep it running
+	time.Sleep(4 * time.Second)
 	select {
 	case <-p.Done():
 		t.Fatalf("the job ended while heartbeats arrived; stderr:\n%s", p.Stderr())
@@ -219,7 +195,6 @@ func TestLiveJob_EndsWhenHeartbeatsStop(t *testing.T) {
 	waitContainerGone(t, b, p.container, 15*time.Second)
 }
 
-// Values that are not the chain's next count as no heartbeat.
 func TestLiveJob_ForgedHeartbeatsKeepNothingAlive(t *testing.T) {
 	fastBeats(t)
 	b := liveJobBackend(t)
@@ -246,9 +221,6 @@ func TestLiveJob_ForgedHeartbeatsKeepNothingAlive(t *testing.T) {
 	}
 }
 
-// The job attacks its supervisor with what a same-user process has: signals
-// to process 1, its descriptors through /proc, ptrace. None works: the
-// supervisor still keeps time and still ends the container.
 func TestLiveJob_HostileJobCannotStopTheSupervisor(t *testing.T) {
 	fastBeats(t)
 	b := liveJobBackend(t)
@@ -269,13 +241,13 @@ func TestLiveJob_HostileJobCannotStopTheSupervisor(t *testing.T) {
 	if strings.Contains(out.text(), "ptrace-attach=0") {
 		t.Error("the job attached to the supervisor with ptrace")
 	}
-	time.Sleep(4 * time.Second) // heartbeats on: still running, so SIGKILL did nothing
+	time.Sleep(4 * time.Second)
 	select {
 	case <-p.Done():
 		t.Fatalf("the container ended after the job signalled process 1; stderr:\n%s", p.Stderr())
 	default:
 	}
-	p.pauseBeats.Store(true) // if SIGSTOP had worked, nothing would end it now
+	p.pauseBeats.Store(true)
 	if code, took := waitExit(t, p, 15*time.Second); code != jobLostTenantExit {
 		t.Fatalf("exit %d, want %d; stderr:\n%s", code, jobLostTenantExit, p.Stderr())
 	} else {

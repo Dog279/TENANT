@@ -18,37 +18,26 @@ import (
 	"tenant/internal/memory/archive"
 )
 
-// ExportOptions says what Export writes and where.
 type ExportOptions struct {
-	// Out is the directory to write. It must not exist yet, or be empty.
-	Out string
-	// NoArchive leaves out the raw session events, which can be large.
-	NoArchive bool
-	// Agent limits the export to one agent's data; empty means every agent.
-	Agent string
-	// Connectors name what each connected service has stored (names of
-	// things, never their values), for the README.
-	Connectors []Connector
-	// TenantVersion stamps the README.
+	Out           string
+	NoArchive     bool
+	Agent         string
+	Connectors    []Connector
 	TenantVersion string
 }
 
-// Connector is a connected service and what Tenant keeps for it.
 type Connector struct {
 	Name   string
 	Stored []string
 }
 
-// ExportResult says what Export wrote.
 type ExportResult struct {
 	Dir   string
 	Files int
 	Bytes int64
-	// Rows counts the rows written per table file.
-	Rows map[string]int
+	Rows  map[string]int
 }
 
-// exportTable is one store table written as JSON Lines.
 type exportTable struct {
 	db, table, file, about string
 }
@@ -65,10 +54,6 @@ var exportTables = []exportTable{
 	{usageDB, "token_usage", "token_usage.jsonl", "tokens used per model call"},
 }
 
-// Export writes what Tenant knows, readable without Tenant: each store table
-// as JSON Lines (embedding vectors left out), the synthesized user profiles,
-// the souls, research runs and the raw archive, with a README that says what
-// each file is. The directory is written owner-only.
 func Export(ctx context.Context, d Data, opts ExportOptions) (*ExportResult, error) {
 	if opts.Out == "" {
 		return nil, errors.New("privacy: export needs an output directory")
@@ -101,7 +86,6 @@ func Export(ctx context.Context, d Data, opts ExportOptions) (*ExportResult, err
 		res.Rows[t.file] = n
 		readme = append(readme, fmt.Sprintf("- `%s` (%d): %s", t.file, n, t.about))
 	}
-	// The log book, sensitive fields included.
 	if n, err := exportLogbook(ctx, d, opts.Agent, filepath.Join(out, "logbook.jsonl")); err == nil {
 		res.Rows["logbook.jsonl"] = n
 		readme = append(readme, fmt.Sprintf("- `logbook.jsonl` (%d): the log book's events (with --only-agent, those of the agent's sessions and runs), "+
@@ -109,7 +93,6 @@ func Export(ctx context.Context, d Data, opts ExportOptions) (*ExportResult, err
 	} else if !missing(err) {
 		return nil, fmt.Errorf("privacy: export the log book: %w", err)
 	}
-	// Plain files.
 	profiles, _ := filepath.Glob(d.path("profile.*.md"))
 	for _, p := range profiles {
 		if opts.Agent != "" && filepath.Base(p) != "profile."+opts.Agent+".md" {
@@ -203,9 +186,6 @@ func writeReadme(out string, d Data, opts ExportOptions, lines []string) error {
 	return fsperm.WriteFile(filepath.Join(out, "README.md"), []byte(b.String()))
 }
 
-// exportTableRows writes every row of table as a JSON object per line,
-// leaving out embedding columns, and returns the row count. A missing table
-// (an older store) writes nothing.
 func exportTableRows(ctx context.Context, dbPath, table, dst, agent string) (int, error) {
 	db, err := openReadOnly(dbPath)
 	if err != nil {
@@ -295,8 +275,6 @@ func hasColumn(ctx context.Context, q queryer, table, column string) bool {
 	return false
 }
 
-// copyTree copies a file or a directory tree owner-only. For .jsonl files a
-// filter, when set, keeps only the lines it accepts.
 func copyTree(src, dst string, filter func([]byte) bool) error {
 	info, err := os.Stat(src)
 	if err != nil {
@@ -360,13 +338,11 @@ func copyOne(src, dst string, filter func([]byte) bool) error {
 	return err
 }
 
-// within reports whether p is root or inside it.
 func within(p, root string) bool {
 	rel, err := filepath.Rel(root, p)
 	return err == nil && (rel == "." || filepath.IsLocal(rel))
 }
 
-// keysSorted is used by callers that print row counts in a stable order.
 func keysSorted(m map[string]int) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {
@@ -376,5 +352,4 @@ func keysSorted(m map[string]int) []string {
 	return out
 }
 
-// RowFiles returns the table files an export wrote, sorted.
 func (r *ExportResult) RowFiles() []string { return keysSorted(r.Rows) }

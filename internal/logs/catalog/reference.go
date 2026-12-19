@@ -10,12 +10,6 @@ import (
 	"tenant/internal/logs/event"
 )
 
-// The event reference: docs/EVENTS.md, the dashboard's Help tab and
-// tenant logs catalog all render from the registered definitions through
-// these, so they never drift apart.
-
-// Specs lists the registered definitions of provider, or of every provider
-// when it is "", by provider and then ID.
 func Specs(provider string) []event.Spec {
 	var out []event.Spec
 	for _, p := range event.Providers() {
@@ -29,15 +23,6 @@ func Specs(provider string) []event.Spec {
 	return out
 }
 
-// Check holds specs to the catalog's conventions (docs/design/logging-v2.md,
-// Appendix B). Every definition is documented. A live one's ID sits in a
-// block, the 2000s are warnings, the 3000s errors, and the 9000s, and only
-// they, the diagnostic channel. The rules run one way only: a critical
-// lifecycle event or a warning in the 4000s is fine.
-//
-// prev is a previous rendering (the committed docs/EVENTS.md): an ID it lists
-// must still be declared, since IDs are never reused. A dropped definition
-// must stay, marked Retired, instead.
 func Check(specs []event.Spec, prev string) error {
 	var errs []error
 	have := map[string]bool{}
@@ -72,20 +57,14 @@ func Check(specs []event.Spec, prev string) error {
 	return errors.Join(errs...)
 }
 
-// headingRe finds the entries of a rendering by their headings.
 var headingRe = regexp.MustCompile(`(?m)^### (\S+ \d+)$`)
 
 func heading(s event.Spec) string { return s.Provider + " " + strconv.FormatUint(uint64(s.ID), 10) }
 
-// Filter is the filter that finds s's events in the log book (Appendix A):
-// its count, first sighting and trend come from the store's statistics for
-// it.
 func Filter(s event.Spec) string {
 	return "provider:" + s.Provider + " id:" + strconv.FormatUint(uint64(s.ID), 10)
 }
 
-// Help renders one definition in Markdown: what it means, why it happens and
-// what to do. It is an event's Help tab, and its entry in the reference.
 func Help(s event.Spec) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "### %s\n\n%s\n\n", heading(s), code(s.Template))
@@ -108,8 +87,6 @@ func Help(s event.Spec) string {
 	return b.String()
 }
 
-// Markdown renders specs, sorted as Specs sorts them, as the event
-// reference: for each provider an index table, then each entry's Help.
 func Markdown(specs []event.Spec) string {
 	var b strings.Builder
 	for i := 0; i < len(specs); {
@@ -127,7 +104,6 @@ func Markdown(specs []event.Spec) string {
 			if s.Retired {
 				lvl += " (retired)"
 			}
-			// The link is GitHub's anchor for the entry's heading.
 			anchor := strings.NewReplacer(".", "", " ", "-").Replace(heading(s))
 			fmt.Fprintf(&b, "| [%d](#%s) | %s | %s | %s |\n", s.ID, anchor, lvl, cell(s.Task), cell(code(s.Template)))
 		}
@@ -146,7 +122,6 @@ func channel(s event.Spec) string {
 	return "operational"
 }
 
-// code is s as a Markdown code span, which may itself hold a backtick.
 func code(s string) string {
 	if strings.Contains(s, "`") {
 		return "`` " + s + " ``"
@@ -162,7 +137,6 @@ func codes(ss []string) string {
 	return strings.Join(out, ", ")
 }
 
-// cell keeps s inside one table cell.
 func cell(s string) string {
 	return strings.NewReplacer("|", `\|`, "\n", " ").Replace(s)
 }

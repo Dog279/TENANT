@@ -1,9 +1,3 @@
-// Package attach turns image bytes into a model.Image (TEN-493): it sniffs
-// the type, refuses decompression bombs, converts HEIC (and webp) with macOS
-// sips, scales anything larger than vision encoders use, re-encodes, and
-// saves one normalized copy under <data>/attachments. It decodes every image
-// a message carries (the web plugin decodes only its own screenshot, to crop
-// it); everything downstream carries the saved path.
 package attach
 
 import (
@@ -31,9 +25,6 @@ import (
 	"tenant/internal/procprotect"
 )
 
-// Limits. The long edge and area match what Anthropic resizes to (so an image
-// costs about 1600 tokens); 5 MB is its per-image limit; the pixel budget is
-// checked from the header before anything is decoded.
 const (
 	MaxSourceBytes = 20 << 20
 	MaxImageBytes  = 5 << 20
@@ -50,16 +41,12 @@ var (
 	ErrTooLarge    = errors.New("image too large")
 )
 
-// Store saves normalized images under dir.
 type Store struct{ dir string }
 
-// NewStore returns the store for a data directory.
 func NewStore(dataDir string) *Store { return &Store{dir: filepath.Join(dataDir, "attachments")} }
 
-// Dir is where the store saves.
 func (s *Store) Dir() string { return s.dir }
 
-// Seams for tests.
 var (
 	goos   = runtime.GOOS
 	now    = time.Now
@@ -68,10 +55,6 @@ var (
 	}
 )
 
-// Add saves a normalized copy of src and returns its reference. Callers pass
-// bytes they already read safely (a vetted handle, a download, the
-// clipboard), so the store never re-opens a caller's path. name is
-// display-only.
 func (s *Store) Add(ctx context.Context, src []byte, name string) (model.Image, error) {
 	if len(src) > MaxSourceBytes {
 		return model.Image{}, fmt.Errorf("%w: %d MB (the limit is %d MB)", ErrTooLarge, len(src)>>20, MaxSourceBytes>>20)
@@ -87,8 +70,6 @@ func (s *Store) Add(ctx context.Context, src []byte, name string) (model.Image, 
 	return model.Image{Path: path, MIME: mime, Width: w, Height: h, Name: name}, nil
 }
 
-// Sniff reports the image type of b ("image/png", "image/jpeg", "image/gif",
-// "image/webp", "image/heic"), or "" when it isn't one Tenant takes.
 func Sniff(b []byte) string {
 	if isHEIC(b) {
 		return "image/heic"
@@ -100,7 +81,6 @@ func Sniff(b []byte) string {
 	return ""
 }
 
-// normalize returns the bytes to save, their type and size.
 func normalize(ctx context.Context, src []byte) (out []byte, mime string, w, h int, err error) {
 	mime = Sniff(src)
 	switch mime {
@@ -117,7 +97,6 @@ func normalize(ctx context.Context, src []byte) (out []byte, mime string, w, h i
 		if mime == "image/heic" {
 			return nil, "", 0, 0, fmt.Errorf("%w: HEIC needs macOS to convert", ErrUnsupported)
 		}
-		// webp: the stdlib can't decode it; pass it through when it fits.
 		if len(src) > MaxImageBytes {
 			return nil, "", 0, 0, fmt.Errorf("%w: webp over %d MB", ErrTooLarge, MaxImageBytes>>20)
 		}
@@ -132,7 +111,7 @@ func normalize(ctx context.Context, src []byte) (out []byte, mime string, w, h i
 	}
 	tw, th := model.FitImage(cfg.Width, cfg.Height)
 	if tw == cfg.Width && th == cfg.Height && len(src) <= MaxImageBytes {
-		return src, mime, cfg.Width, cfg.Height, nil // already small enough: keep it byte for byte
+		return src, mime, cfg.Width, cfg.Height, nil
 	}
 	img, _, err := image.Decode(bytes.NewReader(src))
 	if err != nil {
@@ -149,13 +128,10 @@ func normalize(ctx context.Context, src []byte) (out []byte, mime string, w, h i
 	return out, mime, tw, th, nil
 }
 
-// scale resizes img to tw×th by averaging each destination pixel's source
-// box (area averaging: no aliasing on the large reductions screenshots need,
-// and no dependency beyond the stdlib).
 func scale(img image.Image, tw, th int) *image.RGBA {
 	b := img.Bounds()
 	src, ok := img.(*image.RGBA)
-	if !ok || b.Min != (image.Point{}) { // a PNG decodes to RGBA already: no second full copy
+	if !ok || b.Min != (image.Point{}) {
 		src = image.NewRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
 		draw.Draw(src, src.Bounds(), img, b.Min, draw.Src)
 	}
@@ -187,8 +163,6 @@ func scale(img image.Image, tw, th int) *image.RGBA {
 	return dst
 }
 
-// encode writes a scaled image: PNG stays PNG while it's small, otherwise
-// JPEG; a GIF becomes a single-frame GIF.
 func encode(img *image.RGBA, srcMIME string) ([]byte, string, error) {
 	var buf bytes.Buffer
 	switch srcMIME {
@@ -213,9 +187,6 @@ func encode(img *image.RGBA, srcMIME string) ([]byte, string, error) {
 	return buf.Bytes(), "image/jpeg", nil
 }
 
-// flattenOnWhite composites img over white in place: JPEG has no alpha, and
-// a transparent pixel would otherwise come out black. RGBA is premultiplied,
-// so each channel gains the white the alpha didn't cover.
 func flattenOnWhite(img *image.RGBA) {
 	for i := 0; i+3 < len(img.Pix); i += 4 {
 		pad := 255 - img.Pix[i+3]
@@ -226,9 +197,6 @@ func flattenOnWhite(img *image.RGBA) {
 	}
 }
 
-// isHEIC reports an ISO-BMFF file whose major or compatible brands name HEIC.
-// The generic HEIF brand (mif1) alone could be any HEIF container, so it
-// doesn't count.
 func isHEIC(b []byte) bool {
 	if len(b) < 16 || string(b[4:8]) != "ftyp" {
 		return false
@@ -249,7 +217,6 @@ func isHEIC(b []byte) bool {
 	return false
 }
 
-// sipsJPEG converts HEIC or webp to JPEG with macOS's built-in sips.
 func sipsJPEG(ctx context.Context, src []byte, mime string) ([]byte, error) {
 	dir, err := os.MkdirTemp("", "tenant-attach-")
 	if err != nil {
@@ -279,8 +246,6 @@ func sipsJPEG(ctx context.Context, src []byte, mime string) ([]byte, error) {
 	return jpg, nil
 }
 
-// save writes out under <dir>/YYYY-MM/<sha256[:16]>.<ext>; the same bytes
-// saved twice reuse one file.
 func (s *Store) save(out []byte, mime string) (string, error) {
 	sum := sha256.Sum256(out)
 	ext := map[string]string{"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp"}[mime]

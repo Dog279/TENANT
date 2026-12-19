@@ -7,7 +7,6 @@ import (
 	"testing"
 )
 
-// Under launchd's bare PATH, Tenant still finds what a login shell would.
 func TestFillLoginPath(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("macOS only")

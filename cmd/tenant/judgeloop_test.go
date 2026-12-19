@@ -19,8 +19,6 @@ import (
 	"tenant/internal/model/systemone"
 )
 
-// A server that answers in the wrong shape is a judge error (fail open), not
-// a "no" on every check; rounds are clamped.
 func TestJudgeLoop_WrongShapeAndClamp(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, `{"answers":{"done":{"type":"choice","choice":"yes"},"every_part":{"type":"choice"},"claims_without_tool":{"type":"choice"},"gave_up":{"type":"choice"},"kind":{"type":"noul","noul":0.9}}}`)
@@ -38,8 +36,6 @@ func TestJudgeLoop_WrongShapeAndClamp(t *testing.T) {
 	}
 }
 
-// Every check must pass; the summary names the failures, and a nudge is
-// sent once even when two checks ask for it.
 func TestJudgeVerdict(t *testing.T) {
 	ans := func(done, every, claims, gaveUp float64) map[string]systemone.Answer {
 		return map[string]systemone.Answer{"done": {Noul: done}, "every_part": {Noul: every}, "claims_without_tool": {Noul: claims}, "gave_up": {Noul: gaveUp}}
@@ -56,19 +52,14 @@ func TestJudgeVerdict(t *testing.T) {
 	}
 }
 
-// The state lists every call (name and input) but only the last outputs,
-// and counts calls past the cap instead of listing them.
 func TestJudgeState(t *testing.T) {
-	// 200 big calls: the state stays within its budget, keeps the newest calls,
-	// counts the rest, and puts the request and answer first (a right-truncating
-	// server must never lose them).
 	var tools []agent.ToolCallResult
 	for i := 0; i < 200; i++ {
 		tools = append(tools, agent.ToolCallResult{Call: model.ToolCall{Name: "os_exec", Arguments: json.RawMessage(fmt.Sprintf(`{"command":"step %d %s"}`, i, strings.Repeat("x", 1000)))}, Result: strings.Repeat("y", 1000)})
 	}
 	st := judgeState(agent.Exchange{Request: strings.Repeat("r", 2*judgeTextChars), Tools: tools, Answer: strings.Repeat("é", judgeTextChars)})
 	b, _ := json.Marshal(st)
-	if len(b) > judgeStateChars+judgeStateChars/10 { // JSON escaping adds a little over the text budget
+	if len(b) > judgeStateChars+judgeStateChars/10 {
 		t.Fatalf("state is %d bytes, budget %d", len(b), judgeStateChars)
 	}
 	if !strings.HasPrefix(string(b), `{"user_request":`) || strings.Index(string(b), `"final_answer":`) > strings.Index(string(b), `"tool_calls":`) {
@@ -98,14 +89,12 @@ func TestJudgeState(t *testing.T) {
 	if !strings.HasSuffix(got.Answer, "…") || strings.ContainsRune(got.Answer, '�') {
 		t.Fatalf("the answer wasn't cut on a rune boundary: …%q", got.Answer[len(got.Answer)-8:])
 	}
-	// A short exchange is sent whole, with an empty list rather than null.
 	small, _ := json.Marshal(judgeState(agent.Exchange{Request: "hi", Answer: "hello"}))
 	if string(small) != `{"user_request":"hi","final_answer":"hello","tool_calls":[]}` {
 		t.Fatalf("small state: %s", small)
 	}
 }
 
-// fakeSystemOne answers triage with kind and checks with the given P(true)s.
 func fakeSystemOne(t *testing.T, kind string, done float64) *httptest.Server {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -123,11 +112,8 @@ func fakeSystemOne(t *testing.T, kind string, done float64) *httptest.Server {
 	return srv
 }
 
-// Switching it on asks the server first and saves config.json; a dead
-// server is refused and the loop stays off; off is off.
 func TestJudgeLoop_SetLive(t *testing.T) {
 	dir := t.TempDir()
-	// An existing setup: switching the judge must keep it.
 	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{"provider":"dgxt","providers":{"dgxt":{"kind":"vllm","endpoint":"http://gpu:8000","model":"glm-5.3-flash"}},"repeat_guard":12}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -169,11 +155,6 @@ func TestJudgeLoop_SetLive(t *testing.T) {
 	}
 }
 
-// TEN-516: Setup asks the server with the typed key BEFORE anything is saved
-// (a dead server or a refused key leaves credentials.json and config.json as
-// they were); on success the key goes to credentials.json, never to
-// config.json, and out as a bearer token; a blank key clears it; Use keeps the
-// saved key; rounds are bounded; an unknown kind is refused by name.
 func TestJudgeLoop_SetupProbesBeforeSaving(t *testing.T) {
 	var auth []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -197,7 +178,6 @@ func TestJudgeLoop_SetupProbesBeforeSaving(t *testing.T) {
 	if _, err := j.Use("jev", srv.URL, ""); err == nil || !strings.Contains(err.Error(), "unknown judge kind") || !strings.Contains(err.Error(), "clef") {
 		t.Fatalf("unknown kind: %v", err)
 	}
-	// A dead server: nothing saved, not the key, not the address.
 	if _, err := j.Setup("clef", "http://127.0.0.1:1", "sek-dead", ""); err == nil {
 		t.Fatal("a dead server was accepted")
 	}
@@ -207,14 +187,12 @@ func TestJudgeLoop_SetupProbesBeforeSaving(t *testing.T) {
 	if lc, _ := loadLaunchConfig(dir); lc.Judge != nil {
 		t.Fatalf("a failed setup saved config: %+v", lc.Judge)
 	}
-	// A refused key: the same.
 	if _, err := j.Setup("clef", srv.URL, "bad", ""); err == nil || !strings.Contains(err.Error(), "401") {
 		t.Fatalf("refused key: %v", err)
 	}
 	if creds, _ := loadCredentials(dir); creds.Get(judgeCredID) != "" {
 		t.Fatal("a refused key was saved")
 	}
-	// Accepted: probed with the key, then saved; the key is in credentials.json only.
 	msg, err := j.Setup("clef", srv.URL, "sek-9", "")
 	if err != nil || !strings.Contains(msg, "judge: on — clef-flash (clef) at "+srv.URL) || !strings.Contains(msg, "a key is saved") || !strings.Contains(msg, "answered in") {
 		t.Fatalf("setup: %q, %v", msg, err)
@@ -237,7 +215,6 @@ func TestJudgeLoop_SetupProbesBeforeSaving(t *testing.T) {
 	if ep, has := j.Saved(); ep != srv.URL || !has {
 		t.Fatalf("Saved() = %q %v", ep, has)
 	}
-	// Use keeps the saved key; Setup with a blank key clears it after the probe.
 	if _, err := j.Use("", "", ""); err != nil || auth[len(auth)-1] != "Bearer sek-9" {
 		t.Fatalf("use with the saved key: %v %q", err, auth[len(auth)-1])
 	}
@@ -267,7 +244,6 @@ func TestJudgeLoop_SetupProbesBeforeSaving(t *testing.T) {
 	if _, err := j.Use("clef", "not a url", ""); err == nil || !strings.Contains(err.Error(), "address") {
 		t.Fatalf("bad endpoint: %v", err)
 	}
-	// A config.json that can't be saved: the key goes back and nothing changed.
 	cfgPath := launchConfigPath(dir)
 	if err := os.Remove(cfgPath); err != nil {
 		t.Fatal(err)
@@ -286,9 +262,6 @@ func TestJudgeLoop_SetupProbesBeforeSaving(t *testing.T) {
 	}
 }
 
-// TEN-516: the dashboard card saves only what the server accepted: a key
-// typed with the loop off is checked too, rounds ride in the same save as the
-// server, and a refusal leaves key, config and rounds as they were.
 func TestJudgeLoop_DashboardCardSavesOnlyAccepted(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") == "Bearer bad" {
@@ -342,9 +315,6 @@ func TestJudgeLoop_DashboardCardSavesOnlyAccepted(t *testing.T) {
 	}
 }
 
-// A kind this build doesn't know (a hand-edited config.json, or a newer
-// file) leaves the judge off, and Status names the valid kinds instead of
-// running with an empty model.
 func TestJudgeLoop_UnknownKindStaysOff(t *testing.T) {
 	j := newJudgeLoop(t.TempDir(), &config.Judge{Enabled: true, Kind: "jev", Endpoint: "http://h:30000"})
 	if on, _ := j.On(); on {

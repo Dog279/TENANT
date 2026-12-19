@@ -15,9 +15,6 @@ import (
 	"time"
 )
 
-// The JWT-bearer assertion is the security boundary: a wrong sub/scope/
-// aud/signature is a silent privilege bug. Decode what we actually send
-// and verify it against the real public key.
 func TestSASource_BuildsAndSignsValidAssertion(t *testing.T) {
 	var gotAssertion string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -54,7 +51,7 @@ func TestSASource_BuildsAndSignsValidAssertion(t *testing.T) {
 	if cl["iss"] != "robot@proj.iam.gserviceaccount.com" {
 		t.Errorf("iss=%v", cl["iss"])
 	}
-	if cl["sub"] != "alice@example.com" { // domain-wide delegation subject
+	if cl["sub"] != "alice@example.com" {
 		t.Errorf("sub=%v (impersonation target wrong)", cl["sub"])
 	}
 	if cl["scope"] != scopeGmailRead+" "+scopeCalRead {
@@ -66,7 +63,6 @@ func TestSASource_BuildsAndSignsValidAssertion(t *testing.T) {
 	if iat, exp := int64(cl["iat"].(float64)), int64(cl["exp"].(float64)); exp-iat != 3600 || iat != fixed.Unix() {
 		t.Errorf("iat/exp wrong: iat=%d exp=%d", iat, exp)
 	}
-	// Signature must verify against the real public key.
 	signing := parts[0] + "." + parts[1]
 	sum := sha256.Sum256([]byte(signing))
 	sig, _ := base64.RawURLEncoding.DecodeString(parts[2])
@@ -100,11 +96,11 @@ func TestCachedSource_RefreshesAtExpiry(t *testing.T) {
 	if v, _ := c.token(context.Background()); v != "t1" || calls != 1 {
 		t.Fatalf("first mint wrong: %q calls=%d", v, calls)
 	}
-	now = now.Add(30 * time.Minute) // still valid
+	now = now.Add(30 * time.Minute)
 	if v, _ := c.token(context.Background()); v != "t1" || calls != 1 {
 		t.Fatalf("should be cached: %q calls=%d", v, calls)
 	}
-	now = now.Add(30 * time.Minute) // now within refresh skew of expiry
+	now = now.Add(30 * time.Minute)
 	if v, _ := c.token(context.Background()); v != "t2" || calls != 2 {
 		t.Fatalf("should have refreshed: %q calls=%d", v, calls)
 	}
@@ -131,14 +127,14 @@ func TestGcloudSource_UsesCLIAndCaches(t *testing.T) {
 	if _, _ = src.token(context.Background()); runs != 1 {
 		t.Errorf("second call should be cached, runs=%d", runs)
 	}
-	now = now.Add(gcloudTTL) // past TTL
+	now = now.Add(gcloudTTL)
 	if _, _ = src.token(context.Background()); runs != 2 {
 		t.Errorf("should re-run gcloud after TTL, runs=%d", runs)
 	}
 }
 
 func TestParseRSAKey_PKCS1AndPKCS8(t *testing.T) {
-	_, saj1 := testRSA(t, "") // PKCS1 ("RSA PRIVATE KEY")
+	_, saj1 := testRSA(t, "")
 	var sa serviceAccount
 	_ = json.Unmarshal(saj1, &sa)
 	if _, err := parseRSAKey(sa.PrivateKey); err != nil {

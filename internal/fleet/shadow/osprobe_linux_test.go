@@ -7,9 +7,6 @@ import (
 	"strings"
 )
 
-// sqliteTempFiles lists the temporary files SQLite has open. On Linux SQLite
-// unlinks a temporary file as soon as it has opened it, so no directory shows
-// it: the open descriptors do.
 func sqliteTempFiles() (names []string, supported bool) {
 	entries, err := os.ReadDir("/proc/self/fd")
 	if err != nil {
@@ -23,8 +20,6 @@ func sqliteTempFiles() (names []string, supported bool) {
 	return names, true
 }
 
-// processMemory is the memory this process has resident, now and at its
-// highest, in bytes.
 func processMemory() (now, peak uint64, ok bool) {
 	f, err := os.Open("/proc/self/status")
 	if err != nil {

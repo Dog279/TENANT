@@ -2,14 +2,7 @@ package memory
 
 import "tenant/internal/logs/event"
 
-// Memory is the memory tiers' event provider (docs/EVENTS.md): changes to
-// facts, compaction, distillation's warnings and retrieval diagnostics. Fact
-// events carry fact_id, the id the dashboard's provenance inspector opens at
-// /memory/facts/{fact_id}. A fact's text is personal content: it is kept as a
-// sensitive field, never in the message.
 var Memory = event.NewProvider("memory", "memory")
-
-// Facts (1000s).
 
 var FactAdded = Memory.Event(1001, event.Info, "Fact", "Fact {fact_id} added by {job}", "fact_id", "job", "agent", "source_runs", "fact").
 	Sensitive("fact").
@@ -32,14 +25,10 @@ var FactRestored = Memory.Event(1004, event.Info, "Fact", "Fact {fact_id} restor
 		"The operator restored it.",
 		"None.")
 
-// Compaction (1100s).
-
 var Compacted = Memory.Event(1101, event.Info, "Compaction", "Compacted a conversation from {before} messages to {after}", "session", "before", "after", "origin", "source_messages").
 	Doc("The oldest turns of a conversation were summarized into one message, so it fits the model's context again. origin says whether the summary was made from the archive's raw events or from the working set.",
 		"The conversation filled most of its share of the context window, or the operator ran /compress.",
 		"None. If answers lose the thread after this, lower the model's context use or raise its context length.")
-
-// Distillation warnings (2000s).
 
 var DistillBatchSkipped = Memory.Event(2001, event.Warning, "Distillation", "Distillation skipped {episodes} episodes from #{first_episode} at {step}: {err}", "step", "first_episode", "episodes", "agent", "err").
 	Doc("Distillation could not learn facts from a batch of turns. It moved past them, so their facts are not extracted.",
@@ -55,8 +44,6 @@ var BorderlineUndecided = Memory.Event(2003, event.Warning, "Distillation", "Cou
 	Doc("Distillation added a fact that may repeat or contradict an existing one, because the model could not judge them.",
 		"The summarizer model failed or gave an answer that could not be read.",
 		"None usually: consolidation merges duplicates later. If it repeats, check the summarizer model.")
-
-// Retrieval diagnostics (9000s).
 
 var Retrieved = Memory.Event(9001, event.Info, "Retrieval", "Retrieved {facts} facts and {episodes} episodes for the turn", "facts", "episodes", "fact_ids", "episode_ids", "truncations").
 	Diagnostic().

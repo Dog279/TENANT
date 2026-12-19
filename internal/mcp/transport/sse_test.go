@@ -14,10 +14,6 @@ import (
 	"tenant/internal/mcp/transport"
 )
 
-// TestSSE_RoundTrip drives the SSE transport through a real HTTP server:
-// open the GET stream, read the endpoint event, POST an inbound frame
-// (→ Recv), Send an outbound frame (→ stream `message` event), then drop
-// the stream and confirm Recv reports io.EOF.
 func TestSSE_RoundTrip(t *testing.T) {
 	sse := transport.NewSSE(transport.SSEConfig{})
 	hs := httptest.NewServer(sse)
@@ -26,7 +22,6 @@ func TestSSE_RoundTrip(t *testing.T) {
 
 	ctx := context.Background()
 
-	// 1. Open the GET event stream.
 	streamCtx, cancelStream := context.WithCancel(ctx)
 	defer cancelStream()
 	req, _ := http.NewRequestWithContext(streamCtx, http.MethodGet, hs.URL+"/sse", nil)
@@ -40,13 +35,11 @@ func TestSSE_RoundTrip(t *testing.T) {
 	}
 	br := bufio.NewReader(resp.Body)
 
-	// 2. First event must name the POST endpoint, with this stream's session id.
 	ev := readEvent(t, br)
 	if ev.event != "endpoint" || !strings.HasPrefix(ev.data, "/message?sessionId=") || len(ev.data) < len("/message?sessionId=")+32 {
 		t.Fatalf("first event = %q/%q, want endpoint//message?sessionId=<id>", ev.event, ev.data)
 	}
 
-	// 3. Client → server: POST a frame, expect it from Recv.
 	go func() {
 		preq, _ := http.NewRequest(http.MethodPost, hs.URL+ev.data,
 			strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
@@ -64,7 +57,6 @@ func TestSSE_RoundTrip(t *testing.T) {
 		t.Fatalf("Recv frame = %s", got)
 	}
 
-	// 4. Server → client: Send a frame, expect a `message` event.
 	if err := sse.Send(ctx, []byte(`{"jsonrpc":"2.0","id":1,"result":{}}`)); err != nil {
 		t.Fatalf("Send: %v", err)
 	}
@@ -73,7 +65,6 @@ func TestSSE_RoundTrip(t *testing.T) {
 		t.Fatalf("message event = %q/%q", ev.event, ev.data)
 	}
 
-	// 5. Drop the stream → Recv reports io.EOF (clean session end).
 	cancelStream()
 	resp.Body.Close()
 	done := make(chan error, 1)
@@ -88,7 +79,6 @@ func TestSSE_RoundTrip(t *testing.T) {
 	}
 }
 
-// TestSSE_SecondStreamRejected enforces the single-connection contract.
 func TestSSE_SecondStreamRejected(t *testing.T) {
 	sse := transport.NewSSE(transport.SSEConfig{})
 	hs := httptest.NewServer(sse)
@@ -103,7 +93,6 @@ func TestSSE_SecondStreamRejected(t *testing.T) {
 		t.Fatalf("first GET: %v", err)
 	}
 	defer resp.Body.Close()
-	// Read the endpoint event so we know the stream is established.
 	readEvent(t, bufio.NewReader(resp.Body))
 
 	resp2, err := http.Get(hs.URL + "/sse")
@@ -116,7 +105,6 @@ func TestSSE_SecondStreamRejected(t *testing.T) {
 	}
 }
 
-// TestSSE_AfterClose rejects new streams once closed.
 func TestSSE_AfterClose(t *testing.T) {
 	sse := transport.NewSSE(transport.SSEConfig{})
 	hs := httptest.NewServer(sse)
@@ -136,8 +124,6 @@ func TestSSE_AfterClose(t *testing.T) {
 	}
 }
 
-// openStream opens the GET stream of sse on a test server and returns the
-// POST endpoint its first event names (path and session id).
 func openStream(t *testing.T, sse *transport.SSE) (base, endpoint string) {
 	t.Helper()
 	hs := httptest.NewServer(sse)
@@ -177,9 +163,6 @@ func TestSSE_OversizedMessageRejected(t *testing.T) {
 	}
 }
 
-// A message is accepted only at the endpoint the stream named: without the
-// session id, or with another one, it is refused and never reaches Recv. Only
-// whoever read the stream can send into its session.
 func TestSSE_MessageNeedsTheStreamsSession(t *testing.T) {
 	sse := transport.NewSSE(transport.SSEConfig{})
 	defer sse.Close()
@@ -204,8 +187,6 @@ func TestSSE_MessageNeedsTheStreamsSession(t *testing.T) {
 	}
 }
 
-// A message must be application/json: the content types a web page can send
-// across origins without the browser asking first are refused.
 func TestSSE_MessageMustBeJSON(t *testing.T) {
 	sse := transport.NewSSE(transport.SSEConfig{})
 	defer sse.Close()
@@ -223,7 +204,6 @@ func TestSSE_MessageMustBeJSON(t *testing.T) {
 
 type sseEvent struct{ event, data string }
 
-// readEvent parses one SSE event (event:/data: lines, blank-line terminated).
 func readEvent(t *testing.T, br *bufio.Reader) sseEvent {
 	t.Helper()
 	var ev sseEvent

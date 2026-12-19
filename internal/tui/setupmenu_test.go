@@ -12,7 +12,7 @@ import (
 type fakeSetup struct {
 	view     SetupView
 	provOpts []SetupOption
-	calls    []string // "Set<X>:value"
+	calls    []string
 }
 
 func (f *fakeSetup) Snapshot() SetupView            { return f.view }
@@ -68,7 +68,6 @@ func TestSetup_OpensMenu(t *testing.T) {
 	if m.picker == nil {
 		t.Fatal("/setup should open the menu picker")
 	}
-	// provider, key, model, endpoint, tool format, embeddings, gateway = 7
 	if len(m.picker.items) != 7 {
 		t.Fatalf("menu rows=%d want 7: %v", len(m.picker.items), m.picker.items)
 	}
@@ -97,11 +96,11 @@ func TestSetup_PickProvider(t *testing.T) {
 	if m.picker == nil || len(m.picker.items) != 1 {
 		t.Fatal("provider sub-picker not opened")
 	}
-	m.handlePickerKey(tea.KeyMsg{Type: tea.KeyEnter}) // pick openai
+	m.handlePickerKey(tea.KeyMsg{Type: tea.KeyEnter})
 	if len(f.calls) != 1 || f.calls[0] != "SetProvider:openai" {
 		t.Fatalf("SetProvider not called: %v", f.calls)
 	}
-	if m.picker == nil { // menu should reopen after the edit
+	if m.picker == nil {
 		t.Error("menu should reopen after setting provider")
 	}
 }
@@ -139,7 +138,7 @@ func TestSetup_TextEntryModel(t *testing.T) {
 	if m.setupEntry == nil || m.setupEntry.masked {
 		t.Fatal("model entry should be an unmasked setupEntry")
 	}
-	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("glm-5.1")}) // typed, not SetValue: catches an unfocused input
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("glm-5.1")})
 	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	if len(f.calls) != 1 || f.calls[0] != "SetModel:glm-5.1" {
 		t.Fatalf("SetModel not called: %v", f.calls)
@@ -171,11 +170,6 @@ func TestSetup_Unavailable(t *testing.T) {
 	}
 }
 
-// /setup has a Dashboard row (TEN-608): /dashboard serve lan as a menu
-// choice. It changes who can reach the dashboard, so it is there only when
-// /setup was typed at this keyboard, and it stays there when the menu is
-// drawn again after an edit. Picking the network serves it, picking this
-// computer stops serving it, and the row says which it is.
 func TestSetup_DashboardRow(t *testing.T) {
 	d := &fakeDashLAN{fakeDash: &fakeDash{addr: "127.0.0.1:9770", running: true}}
 	m := newModel(context.Background(), Config{Setup: &fakeSetup{view: fullSetupView()}, Dash: d})
@@ -193,7 +187,7 @@ func TestSetup_DashboardRow(t *testing.T) {
 		return ""
 	}
 
-	slash(m, "/setup") // a line the app submitted itself
+	slash(m, "/setup")
 	if got := row(); got != "" {
 		t.Fatalf("a /setup nobody typed offers %q", got)
 	}

@@ -9,14 +9,9 @@ import (
 	"tenant/internal/model"
 )
 
-// CommsTool is the agent-facing way to talk to teammates over the Bus. One
-// is built per agent, bound to that agent's id, and added to its tool set —
-// so an agent can message peers (or the whole team) and read replies as
-// part of its own loop, resolving issues via its soul/rules without the
-// user. It satisfies the toolMux plugin shape (Tools + Dispatch).
 type CommsTool struct {
 	Bus  *Bus
-	Self string // the calling agent's id
+	Self string
 }
 
 func (CommsTool) specObj(props string, req ...string) json.RawMessage {
@@ -135,7 +130,6 @@ func (t CommsTool) Dispatch(_ context.Context, call model.ToolCall) (string, boo
 	}
 }
 
-// formatMessages renders a message list for a tool result.
 func formatMessages(msgs []Message) string {
 	var b strings.Builder
 	for _, m := range msgs {

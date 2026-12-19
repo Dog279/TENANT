@@ -9,12 +9,9 @@ import (
 	"time"
 )
 
-// refusingBackend refuses the first run with the given violations and succeeds on
-// a within-tier re-run. It records what was asked of it so Execute's
-// routing can be asserted without an engine.
 type refusingBackend struct {
 	refuse  []Violation
-	shell   string // what CommandShell reports; "" means not a shellReporter
+	shell   string
 	runs    int
 	granted []Policy
 }
@@ -29,7 +26,6 @@ func (f *refusingBackend) Run(context.Context, Command, Policy) (Result, error) 
 	return Result{ExitCode: 1, Violations: f.refuse, Output: "refused"}, nil
 }
 
-// tierBackend adds RunGranted; shellBackend adds CommandShell.
 type tierBackend struct{ *refusingBackend }
 
 func (t tierBackend) RunGranted(_ context.Context, _ Command, pol Policy, _ Result) (Result, error) {
@@ -59,8 +55,6 @@ func TestExecute_DeniedStaysConfined(t *testing.T) {
 	}
 }
 
-// D3: a filesystem or network refusal on a backend that can widen itself goes
-// back INTO that backend with one grant, never to the host.
 func TestExecute_WithinTierFirst(t *testing.T) {
 	fb := &refusingBackend{refuse: []Violation{{Kind: "network", Detail: "no net"}}}
 	tb := tierShBackend{tierBackend{fb}}
@@ -73,15 +67,12 @@ func TestExecute_WithinTierFirst(t *testing.T) {
 	}
 }
 
-// A refusal that names nothing grantable is not escalated anywhere: the
-// confined result comes back with the reason, and the host is never touched.
 func TestExecute_NothingGrantableFailsClosed(t *testing.T) {
 	b := Container(ContainerOptions{CLI: "definitely-not-a-docker-binary-" + t.Name()})
 	refused := Result{ExitCode: 1, Violations: []Violation{{Kind: "filesystem", Detail: "EROFS, no path"}}}
 	if _, err := b.RunGranted(context.Background(), Command{Shell: "x"}, Policy{}, refused); err == nil {
 		t.Fatal("RunGranted with no path must refuse")
 	}
-	// Through Execute, with a tier backend whose RunGranted errors.
 	fb := &refusingBackend{refuse: []Violation{{Kind: "filesystem", Detail: "EROFS"}}}
 	res, err := Execute(context.Background(), failingTier{fb}, Command{Shell: "x"}, Policy{Enforce: true}, approve)
 	if err != nil || res.Escalated {
@@ -104,8 +95,6 @@ type escalationError struct{ s string }
 
 func (e *escalationError) Error() string { return e.s }
 
-// A program refusal goes to the host verbatim, even on a tier backend: the
-// container cannot run a Windows program, and only the host can.
 func TestExecute_ProgramRefusalGoesToHost(t *testing.T) {
 	fb := &refusingBackend{refuse: []Violation{{Kind: "program", Detail: "cmd.exe"}}}
 	res, err := Execute(context.Background(), tierShBackend{tierBackend{fb}}, Command{Shell: "echo hi"}, Policy{Enforce: true}, approve)
@@ -120,8 +109,6 @@ func TestExecute_ProgramRefusalGoesToHost(t *testing.T) {
 	}
 }
 
-// An sh line never reaches PowerShell: a non-tier backend that runs sh on a
-// Windows host has its re-run refused; elsewhere the host runs it as before.
 func TestExecute_ShLineNeverReachesPowerShell(t *testing.T) {
 	fb := &refusingBackend{refuse: []Violation{{Kind: "filesystem", Detail: "EROFS"}}}
 	res, err := Execute(context.Background(), shBackend{fb}, Command{Shell: "echo hi"}, Policy{Enforce: true}, approve)
@@ -142,13 +129,10 @@ func TestExecute_ShLineNeverReachesPowerShell(t *testing.T) {
 	}
 }
 
-// boundTier is a tier backend that names its granted run with a digest from
-// hashes, one per call (the last repeats): the first is taken before the
-// approval is asked for, the second before the run.
 type boundTier struct {
 	tierBackend
 	hashes []string
-	errAt  int // 1-based call that fails; 0 = none
+	errAt  int
 	calls  *int
 }
 
@@ -160,15 +144,12 @@ func (b boundTier) GrantedRunHash(context.Context, Command, Policy, Result) (str
 	return b.hashes[min(*b.calls, len(b.hashes))-1], nil
 }
 
-// W1-6: an approval covers the exact run it was asked for. If what would run
-// is different by the time the operator says yes, or cannot be pinned down,
-// or the approval is too old, nothing is re-run and the refusal says so.
 func TestExecute_ApprovalIsBoundToTheRunItWasAskedFor(t *testing.T) {
 	cases := []struct {
 		name    string
 		hashes  []string
 		errAt   int
-		elapsed time.Duration // between the approval and the check
+		elapsed time.Duration
 		granted bool
 		reason  string
 	}{
@@ -186,7 +167,7 @@ func TestExecute_ApprovalIsBoundToTheRunItWasAskedFor(t *testing.T) {
 		ticks := 0
 		escalationNow = func() time.Time {
 			ticks++
-			if ticks == 1 { // the ticket's issue; later reads are the check
+			if ticks == 1 {
 				return base
 			}
 			return base.Add(c.elapsed)
@@ -212,7 +193,6 @@ func TestExecute_ApprovalIsBoundToTheRunItWasAskedFor(t *testing.T) {
 	}
 }
 
-// A denied escalation asks the backend for its digest once and re-runs nothing.
 func TestExecute_DeniedApprovalRunsNothingBound(t *testing.T) {
 	fb := &refusingBackend{refuse: []Violation{{Kind: "filesystem", Detail: "x", Path: "/somewhere"}}}
 	calls := 0
@@ -315,8 +295,6 @@ func TestHostPathFor(t *testing.T) {
 	}
 }
 
-// pinnedTier is a bound tier that starts the run it hashes: Execute must hand
-// it the digest the operator approved, and use it in place of RunGranted.
 type pinnedTier struct {
 	boundTier
 	gotApproved *[]string

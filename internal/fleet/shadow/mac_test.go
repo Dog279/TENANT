@@ -12,10 +12,6 @@ import (
 	"tenant/internal/memory/semantic"
 )
 
-// A snapshot names the master that made it by an authenticator only the
-// fleet key's secret makes. Whoever can encrypt to the fleet (who knows its
-// public half, or the recovery key's) makes a snapshot that is refused: it
-// is never decrypted, and nothing in it is read.
 func TestSnapshot_TheMasterAloneMakesACopy(t *testing.T) {
 	f := newSealed(t, false)
 	if s, err := f.open(f.blob, f.key, testHost); err != nil || !s.authentic {
@@ -25,8 +21,6 @@ func TestSnapshot_TheMasterAloneMakesACopy(t *testing.T) {
 	}
 	ours := string(appendHeader(nil, f.key.ID(), 7))
 	inner := metaLine(t, f.meta, f.ep, f.sem)
-	// What someone who knows the fleet key's public half can make: the
-	// right first line, the right inside, encrypted to the fleet.
 	forged := craft(t, nil, ours, f.to, 6, inner, f.ep, f.sem)
 	other := testKey(t)
 	for name, blob := range map[string][]byte{
@@ -53,28 +47,16 @@ func TestSnapshot_TheMasterAloneMakesACopy(t *testing.T) {
 			}
 		}
 	}
-	// It is refused before anything is decrypted or parsed: a forged one
-	// whose inside would also be refused is refused for its authenticator.
 	if _, err := f.open(craft(t, nil, ours, f.to, 6, []byte("not json\n")), f.key, testHost); err == nil || !strings.Contains(err.Error(), "authenticator does not hold") {
 		t.Errorf("a forged snapshot was looked into: %v", err)
 	}
-	// A copy that names another fleet key is that key's, and not read with
-	// this master's: the machine needs the recovery key, nothing is taken.
 	if _, err := f.open(craft(t, nil, string(appendHeader(nil, otherKeyID, 7)), f.to, 6, inner, f.ep, f.sem), f.key, testHost); !errors.Is(err, ErrForeignKey) {
 		t.Errorf("a copy under another key's id: %v, want ErrForeignKey", err)
 	}
 }
 
-// A copy read with the recovery identity was not made by this master, and
-// only the recovery key's public half vouches for it: whoever has that can
-// write one. Every fact in it that claims an origin of the master's loses
-// it (RecoveredOrigin), before the shadow is anyone's to read. One the
-// master makes from it afterwards is authenticated as its own and keeps
-// the mark.
 func TestAdoptAs_ARecoveredCopysRecordsAreTheMachines(t *testing.T) {
 	ctx := context.Background()
-	// The forger: a fleet key of its own, encrypting to the victim fleet's
-	// recovery key, which is all it needs to know.
 	victim := newFleet(t, quick)
 	forger := newFleet(t, quick)
 	must(t, forger.Store.Close())
@@ -92,7 +74,6 @@ func TestAdoptAs_ARecoveredCopysRecordsAreTheMachines(t *testing.T) {
 	_, blob, err := forger.Newest(hostA)
 	must(t, err)
 
-	// Without the recovery identity the master reads nothing of it.
 	if _, err := victim.Adopt(ctx, hostA, c, blob, nil); !errors.Is(err, ErrForeignKey) {
 		t.Fatalf("a copy under another key, without the recovery identity: %v", err)
 	}
@@ -124,8 +105,6 @@ func TestAdoptAs_ARecoveredCopysRecordsAreTheMachines(t *testing.T) {
 	if o := origins(); len(o) != 3 || o[lie] != want[lie] || o["OS linux"] != want["OS linux"] || o["web1 runs nginx"] != want["web1 runs nginx"] {
 		t.Fatalf("origins after the recovery: %v", o)
 	}
-	// What the master made of it is its own now, authenticated, and keeps the
-	// mark through a restart: it is marked once, not again.
 	victim.restart()
 	if o := origins(); o[lie] != want[lie] {
 		t.Fatalf("after a restart: %v", o)

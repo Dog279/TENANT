@@ -12,9 +12,6 @@ import (
 	"time"
 )
 
-// New creates the research dir under the given data dir and returns a usable
-// store. Missing data dir → created. Empty data dir → error (defensive — a
-// store rooted at "" would scatter files into the cwd).
 func TestNew_CreatesDir(t *testing.T) {
 	if _, err := New(""); err == nil {
 		t.Fatal("empty data dir should error")
@@ -66,9 +63,6 @@ func assertModeAtMost(t *testing.T, path string, maximum os.FileMode) {
 	}
 }
 
-// Create writes a manifest immediately so a crash mid-run still leaves an
-// entry visible in List() — the operator can see "this run started and never
-// finished" instead of total silence.
 func TestCreate_PersistsManifestImmediately(t *testing.T) {
 	s := mustStore(t)
 	r, err := s.Create(Manifest{Question: "what is graphiti?"})
@@ -95,8 +89,6 @@ func TestCreate_PersistsManifestImmediately(t *testing.T) {
 	}
 }
 
-// IDs are time-prefixed + slug — sortable AND readable. Two creates within
-// the same second must NOT collide (the dedup suffix kicks in).
 func TestCreate_IDSlugAndCollision(t *testing.T) {
 	s := mustStore(t)
 	r1, err := s.Create(Manifest{Question: "Compare X vs Y!"})
@@ -114,15 +106,12 @@ func TestCreate_IDSlugAndCollision(t *testing.T) {
 		if !strings.Contains(id, "compare-x-vs-y") {
 			t.Errorf("id %q missing slug", id)
 		}
-		// YYYYMMDD-HHMMSS prefix → at least 15 chars before the slug.
 		if len(id) < 15 {
 			t.Errorf("id %q missing time prefix", id)
 		}
 	}
 }
 
-// AppendFinding writes the body to findings/<agent>.md (so a future viewer
-// can grep without parsing JSON) and adds a manifest entry.
 func TestAppendFinding_WritesBodyAndManifest(t *testing.T) {
 	r := newRun(t, "nvidia")
 	err := r.AppendFinding(Finding{
@@ -147,8 +136,6 @@ func TestAppendFinding_WritesBodyAndManifest(t *testing.T) {
 	}
 }
 
-// Re-appending the same agent id replaces (not duplicates) — defensive
-// against a future re-spawn pattern.
 func TestAppendFinding_ReplacesByAgentID(t *testing.T) {
 	r := newRun(t, "x")
 	for _, body := range []string{"first", "second", "third"} {
@@ -165,10 +152,6 @@ func TestAppendFinding_ReplacesByAgentID(t *testing.T) {
 	}
 }
 
-// AppendEvent appends one JSON-encoded line per call. Pre-populated timestamp
-// is preserved; missing one is filled in. Test calls Finalize at the end so
-// Windows can clean the TempDir — the events handle is held open until then,
-// matching how real runs always reach Finalize.
 func TestAppendEvent_JSONL(t *testing.T) {
 	r := newRun(t, "x")
 	if err := r.AppendEvent(Event{Kind: "tool_call", Tool: "web_search", Args: `{"q":"x"}`}); err != nil {
@@ -194,12 +177,9 @@ func TestAppendEvent_JSONL(t *testing.T) {
 			t.Errorf("event %d timestamp not auto-set", i)
 		}
 	}
-	// Close handles so TempDir cleanup can unlink on Windows.
 	_ = r.Finalize("", nil, StatusDone, "")
 }
 
-// Finalize seals the run: writes report.md, sets terminal status, computes a
-// preview, closes the events handle.
 func TestFinalize_SealsRun(t *testing.T) {
 	r := newRun(t, "x")
 	_ = r.AppendEvent(Event{Kind: "tool_call", Tool: "x"})
@@ -230,8 +210,6 @@ func TestFinalize_SealsRun(t *testing.T) {
 	}
 }
 
-// Finalize is idempotent — a second call is a no-op (covers the truncated-but-
-// completed agent re-finalize race in the wave-timeout salvage path).
 func TestFinalize_Idempotent(t *testing.T) {
 	r := newRun(t, "x")
 	if err := r.Finalize("first", nil, StatusDone, ""); err != nil {
@@ -249,8 +227,6 @@ func TestFinalize_Idempotent(t *testing.T) {
 	}
 }
 
-// Post-finalize Append calls are silently dropped (not errors — late-arriving
-// events from a cancelled sub-agent must never panic the orchestrator).
 func TestAppendAfterFinalize_Silent(t *testing.T) {
 	r := newRun(t, "x")
 	_ = r.Finalize("done", nil, StatusDone, "")
@@ -265,7 +241,6 @@ func TestAppendAfterFinalize_Silent(t *testing.T) {
 	}
 }
 
-// List returns runs most-recent-first and respects the limit.
 func TestList_OrderAndLimit(t *testing.T) {
 	s := mustStore(t)
 	for i := 0; i < 4; i++ {
@@ -274,8 +249,6 @@ func TestList_OrderAndLimit(t *testing.T) {
 			t.Fatalf("Create %d: %v", i, err)
 		}
 		_ = r.Finalize("body", nil, StatusDone, "")
-		// Sleep a tick so timestamps differ — otherwise the secondary id
-		// sort kicks in but the test is clearer with distinct stamps.
 		time.Sleep(2 * time.Millisecond)
 	}
 	got, err := s.List(0)
@@ -290,7 +263,6 @@ func TestList_OrderAndLimit(t *testing.T) {
 			t.Errorf("list not sorted desc: %v before %v", got[i-1].Started, got[i].Started)
 		}
 	}
-	// Limit applies.
 	got2, _ := s.List(2)
 	if len(got2) != 2 {
 		t.Errorf("limit=2 returned %d", len(got2))
@@ -300,14 +272,10 @@ func TestList_OrderAndLimit(t *testing.T) {
 	}
 }
 
-// List tolerates a corrupt run.json — skip the bad entry, return the rest.
-// Same principle as the episodic-hydrate fix: one bad row must not block the
-// whole list.
 func TestList_TolerantToCorruptManifest(t *testing.T) {
 	s := mustStore(t)
 	r, _ := s.Create(Manifest{Question: "good"})
 	_ = r.Finalize("body", nil, StatusDone, "")
-	// Poison: create a bad run.
 	badDir := filepath.Join(s.Dir(), "20260523-999999-bad")
 	_ = os.MkdirAll(badDir, 0o755)
 	_ = os.WriteFile(filepath.Join(badDir, "run.json"), []byte("this is not json"), 0o644)
@@ -323,7 +291,6 @@ func TestList_TolerantToCorruptManifest(t *testing.T) {
 	}
 }
 
-// Get returns manifest + the report body, errors on missing.
 func TestGet_RoundTrip(t *testing.T) {
 	s := mustStore(t)
 	r, _ := s.Create(Manifest{Question: "x"})
@@ -345,7 +312,6 @@ func TestGet_RoundTrip(t *testing.T) {
 	}
 }
 
-// GetFinding reads the raw subagent body — useful for /research show <id> drill-in.
 func TestGetFinding(t *testing.T) {
 	s := mustStore(t)
 	r, _ := s.Create(Manifest{Question: "x"})
@@ -362,7 +328,6 @@ func TestGetFinding(t *testing.T) {
 	}
 }
 
-// Delete purges the directory. Deleting a missing id is fine (intent-satisfied).
 func TestDelete(t *testing.T) {
 	s := mustStore(t)
 	r, _ := s.Create(Manifest{Question: "x"})
@@ -372,14 +337,11 @@ func TestDelete(t *testing.T) {
 	if _, err := os.Stat(r.Dir()); !os.IsNotExist(err) {
 		t.Errorf("dir not removed: %v", err)
 	}
-	// Idempotent.
 	if err := s.Delete(r.ID()); err != nil {
 		t.Errorf("delete-missing should not error: %v", err)
 	}
 }
 
-// Delete rejects path-traversal ids — defensive even though our own ids are
-// clean, an operator might paste a hand-typed id with "..".
 func TestDelete_RejectsUnsafeID(t *testing.T) {
 	s := mustStore(t)
 	bad := []string{"..", "../etc", "a/b", "a\\b", `a"b`, "."}
@@ -390,8 +352,6 @@ func TestDelete_RejectsUnsafeID(t *testing.T) {
 	}
 }
 
-// Concurrent AppendFinding from many goroutines must not interleave / corrupt
-// the manifest. (Sub-agents fan out + finalize concurrently in real runs.)
 func TestAppendFinding_Concurrent(t *testing.T) {
 	r := newRun(t, "concurrent")
 	const n = 25
@@ -421,7 +381,6 @@ func TestAppendFinding_Concurrent(t *testing.T) {
 	if len(m.Findings) != n {
 		t.Errorf("want %d findings, got %d", n, len(m.Findings))
 	}
-	// Re-read manifest from disk — must round-trip cleanly (no torn write).
 	b, err := os.ReadFile(filepath.Join(r.Dir(), "run.json"))
 	if err != nil {
 		t.Fatalf("read manifest: %v", err)
@@ -435,8 +394,6 @@ func TestAppendFinding_Concurrent(t *testing.T) {
 	}
 }
 
-// SetCycles updates the cycles-completed counter (called between reflection
-// cycles).
 func TestSetCycles(t *testing.T) {
 	r := newRun(t, "x")
 	r.SetCycles(2)
@@ -444,14 +401,12 @@ func TestSetCycles(t *testing.T) {
 		t.Errorf("Cycles = %d, want 2", r.Manifest().Cycles)
 	}
 	_ = r.Finalize("body", nil, StatusDone, "")
-	r.SetCycles(5) // post-finalize: no-op
+	r.SetCycles(5)
 	if r.Manifest().Cycles != 2 {
 		t.Errorf("Cycles changed after Finalize: %d", r.Manifest().Cycles)
 	}
 }
 
-// safeFilename strips path separators / odd characters from a subagent id
-// before using it as a filename. Tenant's ids are clean, but defensive.
 func TestSafeFilename(t *testing.T) {
 	cases := []struct{ in, want string }{
 		{"main-researcher-1", "main-researcher-1"},
@@ -466,7 +421,6 @@ func TestSafeFilename(t *testing.T) {
 	}
 }
 
-// safeID is the path-traversal guard for incoming ids.
 func TestSafeID(t *testing.T) {
 	good := []string{"20260523-110000-x", "abc", "a-b_c"}
 	bad := []string{"", ".", "..", "a/b", "a\\b", `a"b`, "a..b", "a:b"}
@@ -481,8 +435,6 @@ func TestSafeID(t *testing.T) {
 		}
 	}
 }
-
-// --- helpers ---
 
 func mustStore(t *testing.T) *Store {
 	t.Helper()
@@ -500,9 +452,6 @@ func newRun(t *testing.T, q string) *Run {
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	// Windows file-lock guard: ensure handles released before TempDir cleanup
-	// runs (which happens AFTER subtests, in any order). Close is idempotent
-	// with Finalize, so tests that finalize explicitly aren't disturbed.
 	t.Cleanup(r.Close)
 	return r
 }

@@ -30,8 +30,6 @@ func mustExec(t testing.TB, db *sql.DB, q string, args ...any) {
 	}
 }
 
-// Every way the stores write content, and deletion as privacy does it, changes
-// the hash.
 func TestContentHash_EveryContentWriteChangesIt(t *testing.T) {
 	ctx := context.Background()
 	later := longAgo.Add(48 * time.Hour)
@@ -88,7 +86,6 @@ func TestContentHash_EveryContentWriteChangesIt(t *testing.T) {
 		}
 	}
 
-	// Two that need a first step: undoing a removal, and going back a version.
 	p := someMemory(t)
 	must(t, p.ss.Tombstone(ctx, 2))
 	before := p.content(t)
@@ -106,8 +103,6 @@ func TestContentHash_EveryContentWriteChangesIt(t *testing.T) {
 	}
 }
 
-// Recall and everything else that only counts accesses or rewrites vectors
-// leaves the hash as it was.
 func TestContentHash_RecallAndVectorsDoNotChangeIt(t *testing.T) {
 	ctx := context.Background()
 	p := someMemory(t)
@@ -118,8 +113,6 @@ func TestContentHash_RecallAndVectorsDoNotChangeIt(t *testing.T) {
 			t.Fatalf("%s changed the hash", what)
 		}
 	}
-	// Recall as the agent does it: a search, then an access bump on each hit,
-	// which makes a signals row for a fact that had none.
 	facts, err := p.ss.Search(ctx, semantic.Query{Keywords: "web1", Embedding: testVec(2000), K: 10, Now: longAgo})
 	must(t, err)
 	if len(facts) != 2 {
@@ -159,12 +152,10 @@ func TestContentHash_RecallAndVectorsDoNotChangeIt(t *testing.T) {
 	must(t, err)
 	check("reading")
 
-	// Re-embedding, with another model at another width.
 	must(t, p.es.UpdateEmbedding(ctx, 1, make([]float32, 768), "another-embedder"))
 	must(t, p.ss.UpdateEmbedding(ctx, 1, make([]float32, 768), "another-embedder"))
 	check("re-embedding")
 
-	// Where SQLite keeps the rows: a copy, a compacted copy, the child's copy.
 	ep, sem := p.images(t)
 	if got := newTestPair(t, ep, sem).content(t); got != want {
 		t.Fatal("a serialized copy hashes differently")
@@ -185,8 +176,6 @@ func TestContentHash_RecallAndVectorsDoNotChangeIt(t *testing.T) {
 	}
 }
 
-// The hash separates values, so content cannot move between columns or rows
-// and hash the same.
 func TestContentHash_SeparatesValues(t *testing.T) {
 	hashOf := func(prompt, response string, rows int) string {
 		p := newTestPair(t, nil, nil)
@@ -209,8 +198,6 @@ func TestContentHash_SeparatesValues(t *testing.T) {
 		}
 		seen[h] = name
 	}
-	// An empty store is not the same as no store, and the two stores do not
-	// run together.
 	a, b := newTestPair(t, nil, nil), newTestPair(t, nil, nil)
 	h1, err := contentHash(context.Background(), a.ep.DB, a.sem.DB)
 	must(t, err)
@@ -221,8 +208,6 @@ func TestContentHash_SeparatesValues(t *testing.T) {
 	}
 }
 
-// schema is every table of a database and its columns, the FTS index's own
-// tables left out.
 func schema(t testing.TB, db *sql.DB) map[string][]string {
 	t.Helper()
 	tx, err := db.BeginTx(context.Background(), nil)
@@ -239,12 +224,6 @@ func schema(t testing.TB, db *sql.DB) map[string][]string {
 	return out
 }
 
-// The hash, and what the child's copy leaves out, are written against the
-// stores' columns as they are today. A new table or column is hashed without
-// anyone deciding so, which is the safe way round, but a column that recall
-// writes, or one that holds vectors, has to be added to unhashed or
-// embeddingColumn by hand. This fails when the schema moves, to make someone
-// look.
 func TestContentHash_SchemaIsTheOneItWasWrittenFor(t *testing.T) {
 	p := newTestPair(t, nil, nil)
 	got := schema(t, p.ep.DB)
@@ -265,7 +244,6 @@ func TestContentHash_SchemaIsTheOneItWasWrittenFor(t *testing.T) {
 		t.Errorf("the stores' schema changed.\n got: %v\nwant: %v\nDecide whether the new column is content, "+
 			"an access signal (unhashed, unhashedRows) or a vector (embeddingColumn), then update this test.", got, want)
 	}
-	// Everything the rules name exists, and every BLOB is a vector they cover.
 	for table, cols := range unhashed {
 		for _, c := range cols {
 			if !slices.ContainsFunc(got[table], func(s string) bool { return strings.HasPrefix(s, c+" ") }) {

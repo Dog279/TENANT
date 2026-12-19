@@ -79,7 +79,9 @@ out, or `tenant logs clear ext.<name>` empties it.
 
 `git pull`, then diff your copy against `reference/logging/tenantlog.go`. The
 event JSON and the text format are the only parts that must match the hub;
-the tests in this folder tell you if they drifted. A copy that only changed
+the tests in this folder tell you if they drifted. A copy taken before the comments were
+removed from `tenantlog.go` differs from the current file in comments only, so compare the
+code. A copy that only changed
 `Defaults`, `Event` kinds or transport settings needs no update at all.
 
 ## When it is more than a sidecar

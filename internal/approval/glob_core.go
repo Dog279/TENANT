@@ -2,40 +2,6 @@
 
 package approval
 
-// glob_core.go: whether a tool rule written with wildcards matches an action,
-// as a verified core (docs/VERIFIED-CORES.md). rules.go finds the rule that
-// wins and what it says; this file answers one question for it: does this
-// pattern match this action.
-//
-// The file has no imports. The lines that start with "// @", and the text
-// between "/*@" and "@*/", are specifications: Go reads them as comments, and
-// the Gobra verifier checks them against the code beside them for every input.
-// The claims built on this function are in glob_claims.gobra.
-//
-// What matching means is matchesFrom, below: the definition a reader would
-// write down, one case for each kind of byte, in terms of itself. It is the
-// specification and is never run. globMatch is what runs: two loops and no
-// recursion. The proof is that the two always agree. The lemmas between them
-// are the steps of that proof and say nothing a reader has to take on trust.
-//
-// What the proof assumes and leaves out:
-//
-//   - That matchesFrom is the meaning wanted. That is for a reader to judge,
-//     and it is four lines. Matching is by byte: '?' is one byte, not one
-//     character, and nothing is folded to one case.
-//   - What matchRank (rules.go) does around the answer. A rule with no
-//     wildcard never comes here: it is matched as an exact id or a bare
-//     tool name. A rule with no ':' is tried a second time with "*:" in
-//     front. Which rule wins, what it says, and the command rules are all
-//     decided elsewhere.
-//   - How long the strings are. A rule is at most 200 bytes
-//     (validRulePattern); nothing here limits an action's name.
-//   - That the annotations are only annotations. Gobra reads them as code
-//     and Go reads them as comments. Here they state, assert and call
-//     lemmas: none changes pattern, s, p, i, star or mark, and none
-//     returns. Gobra does not check that; internal/archtest does, for every
-//     core (TestCoreAnnotations).
-
 /*@
 // matchesFrom says whether p[i:] matches s[j:]. At the end of the pattern
 // only the end of s matches. A '*' matches no byte (go on in the pattern) or
@@ -143,28 +109,11 @@ func lemmaNoRoom(p, s string, q, e, k int) {
 }
 @*/
 
-// globMatch matches s against pattern where '*' is any run of bytes
-// (including ':' and '/') and '?' is exactly one. Case-sensitive. It is one
-// loop that remembers the last '*', and a second that passes any '*' left
-// over at the end.
-//
-// claim: the answer is matchesFrom's, for every pattern and every s. The
-// function always returns and reads no byte outside either string. Checked
-// by Gobra.
-//
-// How long it takes follows from what Gobra checks of the loops, and is for a
-// reader to conclude: every pass of the first lowers the pair (len(s)-mark,
-// len(pattern)-p), which the invariants keep within (len(s)+1) ×
-// (len(pattern)+1) values, and every pass of the second lowers
-// len(pattern)-p. There is no third loop and no call. So the time grows no
-// faster than the two lengths multiplied, however many '*' the pattern has.
-// That is still a second for a megabyte against 200 bytes.
-//
 // @ ensures res == matchesFrom(pattern, s, 0, 0)
 // @ decreases
 func globMatch(pattern, s string) (res bool) {
-	p, i := 0, 0        // the next byte of pattern, and of s
-	star, mark := -1, 0 // the last '*' passed, and where in s its run ends
+	p, i := 0, 0
+	star, mark := -1, 0
 
 	// @ invariant 0 <= p && p <= len(pattern) && 0 <= i && i <= len(s)
 	// @ invariant -1 <= star && star < p && 0 <= mark && mark <= i
@@ -186,7 +135,7 @@ func globMatch(pattern, s string) (res bool) {
 		case p < len(pattern) && (pattern[p] == '?' || pattern[p] == s[i]):
 			p++
 			i++
-		case star >= 0: // no match here: the last '*' takes one more byte
+		case star >= 0:
 			mark++
 			p, i = star+1, mark
 		default:

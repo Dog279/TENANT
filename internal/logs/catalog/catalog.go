@@ -1,22 +1,12 @@
-// Package catalog holds Tenant's built-in event providers and their
-// definitions: each event ID with its template and its documentation,
-// declared once and emitted where the action happens:
-//
-//	catalog.CompFailed.Log(ctx, "component", "discord", "err", err)
-//
-// IDs follow the blocks in internal/logs/event's package doc.
 package catalog
 
 import "tenant/internal/logs/event"
 
-// The built-in providers, each writing its own log.
 var (
-	System   = event.NewProvider("system", "system")     // the process and its components
-	Security = event.NewProvider("security", "security") // the audit trail
-	Logbook  = event.NewProvider("logbook", "logbook")   // the log book itself
+	System   = event.NewProvider("system", "system")
+	Security = event.NewProvider("security", "security")
+	Logbook  = event.NewProvider("logbook", "logbook")
 )
-
-// system: lifecycle (1–999) and components (the 100s, 2100s and 3100s).
 
 var Started = System.Event(1, event.Info, "Lifecycle", "Tenant {version} started as {role}", "version", "role").
 	Doc("Tenant started.",
@@ -32,9 +22,6 @@ var Unexpected = System.Event(3, event.Critical, "Lifecycle", "The previous run 
 	Doc("The previous run of Tenant never stopped cleanly.",
 		"It crashed or was killed, or the machine lost power or restarted.",
 		"Read the events before its last one, and any crash file filed at this start.")
-
-// A component's state changes (internal/lifecycle's registry): each run of a
-// component is one activity, so activity:<id> is its history.
 
 var CompStarting = System.Event(101, event.Info, "Component", "{component} is starting", "component", "kind", "log").
 	Doc("A component began to start.",
@@ -66,9 +53,6 @@ var CompFailed = System.Event(3101, event.Error, "Component", "{component} faile
 		"Something it depends on failed: a connection, a file or its configuration.",
 		"Open the component's log; the event before this one usually names the cause.")
 
-// system: updates (the 1500s and 2500s), tenant update and serve's daily
-// check (TEN-500). The check only reports; nothing is applied unasked.
-
 var UpdateAvailable = System.Event(1501, event.Info, "Update", "A newer release is available: {latest} (running {current})", "latest", "current").
 	Doc("A release newer than the running one exists. Nothing was changed.",
 		"serve's daily check asked the release source for the newest release: the latest one, or on a prerelease the newest version that is at least as finished.",
@@ -78,11 +62,6 @@ var UpdateInterrupted = System.Event(2501, event.Warning, "Update", "The update 
 	Doc("tenant update swapped the binary but never confirmed the new version running: its marker is still there.",
 		"An OS stop or a kill landed during the update.",
 		"Run tenant update: it clears the marker when the new version is what runs, and offers --rollback otherwise.")
-
-// What tenant update did to this computer's own Tenant. It runs as a process
-// of its own, at a terminal or started by the dashboard's Update page (the
-// event's surface says which), and these are its record in the log book: the
-// lines it prints go to the terminal, or to the page's file.
 
 var UpdateStarted = System.Event(1502, event.Info, "Update", "Update from {from} to {to} started", "from", "to", "verified").
 	Doc("tenant update fetched and checked a release, and is about to back up the data and swap the binary. verified says how the download was checked. The audit record is security/4511.",

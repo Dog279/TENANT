@@ -1,15 +1,7 @@
 package assemble
 
-// Internal tests for unexported helpers. The black-box assemble_test
-// package (assemble_test.go) cannot reach `filterAgent` or
-// `extractArtifactURIs` directly — they're load-bearing for TEN-43's
-// lost-context fixes and warrant focused unit coverage.
-
 import "testing"
 
-// TestFilterAgent_OrchestratorIncludesSubAgents — TEN-45.
-// An orchestrator id (no `-`) returns both itself and its glob pattern
-// so the episodic store's filter can match its spawned sub-agents.
 func TestFilterAgent_OrchestratorIncludesSubAgents(t *testing.T) {
 	got := filterAgent("main")
 	want := []string{"main", "main-*"}
@@ -18,9 +10,6 @@ func TestFilterAgent_OrchestratorIncludesSubAgents(t *testing.T) {
 	}
 }
 
-// TestFilterAgent_SubAgentSelfOnly — TEN-45.
-// A sub-agent id (contains `-`) returns only itself — no reaching into a
-// sibling orchestrator's namespace.
 func TestFilterAgent_SubAgentSelfOnly(t *testing.T) {
 	got := filterAgent("main-researcher-1")
 	if len(got) != 1 || got[0] != "main-researcher-1" {
@@ -28,9 +17,6 @@ func TestFilterAgent_SubAgentSelfOnly(t *testing.T) {
 	}
 }
 
-// TestFilterAgent_SiblingOrchestratorIsolation — TEN-45 negative test.
-// A sibling orchestrator like `assistant` must NOT pull in `main-*` —
-// only its own sub-agents.
 func TestFilterAgent_SiblingOrchestratorIsolation(t *testing.T) {
 	got := filterAgent("assistant")
 	want := []string{"assistant", "assistant-*"}
@@ -39,15 +25,12 @@ func TestFilterAgent_SiblingOrchestratorIsolation(t *testing.T) {
 	}
 }
 
-// TestFilterAgent_EmptyReturnsNil — preserves legacy "no filter" path.
 func TestFilterAgent_EmptyReturnsNil(t *testing.T) {
 	if got := filterAgent(""); got != nil {
 		t.Errorf("filterAgent(\"\"): want nil, got %v", got)
 	}
 }
 
-// TestExtractArtifactURIs_Basic — TEN-46.
-// Extracts wiki:/research:/file: URIs from a citation-style response.
 func TestExtractArtifactURIs_Basic(t *testing.T) {
 	text := `The summary is X.
 
@@ -75,8 +58,6 @@ func TestExtractArtifactURIs_Basic(t *testing.T) {
 	}
 }
 
-// TestExtractArtifactURIs_SkipsHTTP — TEN-46.
-// http/https are web citations, not internal handles. Excluded.
 func TestExtractArtifactURIs_SkipsHTTP(t *testing.T) {
 	text := "See https://example.com and http://foo.org/bar"
 	if got := extractArtifactURIs(text); len(got) != 0 {
@@ -84,8 +65,6 @@ func TestExtractArtifactURIs_SkipsHTTP(t *testing.T) {
 	}
 }
 
-// TestExtractArtifactURIs_Dedups — TEN-46.
-// Same URI appearing twice (cited twice in references) is returned once.
 func TestExtractArtifactURIs_Dedups(t *testing.T) {
 	text := "wiki:foo.md and again wiki:foo.md and once more wiki:foo.md"
 	got := extractArtifactURIs(text)
@@ -94,7 +73,6 @@ func TestExtractArtifactURIs_Dedups(t *testing.T) {
 	}
 }
 
-// TestExtractArtifactURIs_Empty — empty input doesn't allocate.
 func TestExtractArtifactURIs_Empty(t *testing.T) {
 	if got := extractArtifactURIs(""); got != nil {
 		t.Errorf("want nil for empty input, got %v", got)

@@ -11,7 +11,6 @@ import (
 	"tenant/internal/tui"
 )
 
-// fakeAdopter stands in for mcpTUIControl: records what the tools asked of it.
 type fakeAdopter struct {
 	servers []tui.MCPServerInfo
 	tools   map[string][]string
@@ -47,7 +46,6 @@ func (f *fakeAdopter) SetTrust(target, mode string) (tui.MCPServerInfo, error) {
 }
 func (f *fakeAdopter) ToolNames(label string) []string { return f.tools[label] }
 
-// recordingConfirm answers per action and records every prompt the tools raised.
 type recordingConfirm struct {
 	answers map[string]bool
 	asked   []string
@@ -70,8 +68,6 @@ func newTestMCPTools(answers map[string]bool) (*mcpToolPlugin, *fakeAdopter, *re
 	return newMCPToolPlugin(fa, rc.confirm), fa, rc
 }
 
-// The adoption flow: the operator approves the connect, then (because the
-// agent asked for allow) decides whether the server's tools run unprompted.
 func TestMCPTools_AddFlow_ApprovedAndTrusted(t *testing.T) {
 	p, fa, rc := newTestMCPTools(map[string]bool{"mcp_add": true, "mcp_trust": true})
 	out, isErr, err := p.Dispatch(context.Background(), model.ToolCall{Name: "mcp_add",
@@ -93,8 +89,6 @@ func TestMCPTools_AddFlow_ApprovedAndTrusted(t *testing.T) {
 	}
 }
 
-// Trust declined ⇒ connected with ask (no trust call); trust not requested ⇒ no
-// second prompt at all.
 func TestMCPTools_AddFlow_TrustDeclinedOrNotRequested(t *testing.T) {
 	p, fa, rc := newTestMCPTools(map[string]bool{"mcp_add": true, "mcp_trust": false})
 	out, isErr, _ := p.Dispatch(context.Background(), model.ToolCall{Name: "mcp_add",
@@ -111,8 +105,6 @@ func TestMCPTools_AddFlow_TrustDeclinedOrNotRequested(t *testing.T) {
 	}
 }
 
-// A declined adoption never connects; a missing confirm hook fails closed; bad
-// input never reaches the control; a connect error is reported, not hidden.
 func TestMCPTools_AddFlow_DeclinedAndInvalid(t *testing.T) {
 	p, fa, _ := newTestMCPTools(map[string]bool{})
 	out, isErr, _ := p.Dispatch(context.Background(), model.ToolCall{Name: "mcp_add", Arguments: mcpArgs(t, map[string]any{"url": "http://127.0.0.1:9000/mcp"})})
@@ -165,8 +157,6 @@ func TestMCPTools_TrustRemoveList(t *testing.T) {
 	}
 }
 
-// The management tools sit in their own permission category, and are cut from
-// unattended cron runners like the cron tools themselves.
 func TestMCPTools_CategoryAndCronCut(t *testing.T) {
 	for _, a := range []string{"mcp_add", "mcp_remove", "mcp_trust"} {
 		if categorize(a) != catMCP {

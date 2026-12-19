@@ -62,7 +62,9 @@ Open the dashboard: `ext.deploy` is under **External** in the Logs tree.
   (`dashboard.addr`, `dashboard.auth`), and on a default install, which keeps
   the token out of `config.json`, the `dashboard-auth-token` file beside it.
   Nothing to configure on a Tenant box. Override with `TENANT_URL`,
-  `TENANT_TOKEN`, `TENANT_DATA`, or `Config`.
+  `TENANT_TOKEN`, `TENANT_DATA`, or `Config`. The environment is read first, then
+  `config.json` and the token file, then the defaults Tenant itself uses; at worst that is
+  `127.0.0.1:8770`, no token and the OS data dir.
 - Each line was `POST`ed to `/api/events` as one event: its time, log,
   level, message and fields. The hub filed it in `logbook.db` and pushed it
   to open viewers.

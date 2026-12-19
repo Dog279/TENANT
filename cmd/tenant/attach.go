@@ -1,22 +1,5 @@
 package main
 
-// attach.go (TEN-248): `tenant attach` — a read-only terminal client onto a
-// RUNNING serve hub. Where `tenant serve` runs the headless 24/7 daemon and the
-// web dashboard is the rich control surface, this is the cheap "hop in to watch"
-// half of the TEN-194 vision: a structured `journalctl -f` for the hub.
-//
-// It reads the daemon's EXISTING GET /api/activity?since=<cursor> projection
-// (gap-free, cursor-based event replay) + GET /api/status — no new server-side
-// control plane, no second *agent.Agent against the shared stores. v1 is
-// read-only (monitoring); interactive chat/interject attach is deferred to a
-// follow-up (TEN-248b) pending the dashboard-transport refactor.
-//
-// Auth reuses the dashboard's bearer token: --token, else an explicit
-// config.json dashboard.auth, else the generated config-dir token.
-//
-// With no URL and logbook.db readable by this account, it reads the log book
-// directly instead, as tenant logs query does (logsctl.go).
-
 import (
 	"context"
 	"encoding/json"
@@ -33,8 +16,6 @@ import (
 	"tenant/internal/logs"
 )
 
-// attachEvent mirrors the dashboard's restActivityEvent JSON (stable since
-// TEN-194). Kept local so the client doesn't import the dashboard package.
 type attachEvent struct {
 	Seq    uint64 `json:"seq"`
 	At     string `json:"at"`
@@ -44,14 +25,14 @@ type attachEvent struct {
 	Tool   string `json:"tool,omitempty"`
 	IsErr  bool   `json:"is_err,omitempty"`
 	Text   string `json:"text,omitempty"`
-	Source string `json:"source,omitempty"` // the log-book folder (turns, discord, cron, …)
+	Source string `json:"source,omitempty"`
 	Level  string `json:"level,omitempty"`
 }
 
 type attachActivityResp struct {
 	Events []attachEvent `json:"events"`
 	Cursor uint64        `json:"cursor"`
-	Epoch  string        `json:"epoch,omitempty"` // changes when the hub restarts; "" from an older hub
+	Epoch  string        `json:"epoch,omitempty"`
 }
 
 type attachStatus struct {
@@ -61,7 +42,7 @@ type attachStatus struct {
 	TurnActive       bool   `json:"turn_active"`
 	TurnAgeSecs      int    `json:"turn_age_secs"`
 	PendingApprovals int    `json:"pending_approvals"`
-	Version          string `json:"version"` // "" from a hub older than TEN-498
+	Version          string `json:"version"`
 }
 
 func cmdAttach(ctx context.Context, args []string) error {
@@ -74,11 +55,11 @@ func cmdAttach(ctx context.Context, args []string) error {
 	level := fs.String("level", "", "only lines at or above this level: warn|error; default all")
 	trace := fs.String("trace", "", "only one turn's lines: its trace ID (runs.db trace_id, the lines' trace= field)")
 	c := bindCommon(fs)
-	pos, err := parseInterspersed(fs, args) // `attach URL --follow` works too
+	pos, err := parseInterspersed(fs, args)
 	if err != nil {
 		return err
 	}
-	if err := c.resolve(); err != nil { // loads c.lc (dashboard addr + auth)
+	if err := c.resolve(); err != nil {
 		return err
 	}
 
@@ -86,8 +67,6 @@ func cmdAttach(ctx context.Context, args []string) error {
 	if len(pos) > 0 {
 		arg = strings.TrimSpace(pos[0])
 	}
-	// With no URL and logbook.db readable here, attach is tenant logs query
-	// over it (TEN-377); the URL form reaches a hub elsewhere.
 	if arg == "" {
 		if lb, err := openLocalLogbook(c); err == nil {
 			defer lb.close()
@@ -109,8 +88,6 @@ func cmdAttach(ctx context.Context, args []string) error {
 
 	httpc := &http.Client{Timeout: 15 * time.Second}
 
-	// One status probe up front — also the reachability check. If the hub
-	// isn't up, fail loudly here rather than silently tailing nothing.
 	st, err := attachFetchStatus(ctx, httpc, base, tok)
 	if err != nil {
 		return fmt.Errorf("attach: cannot reach hub at %s: %w (is `tenant serve` running? check the URL/--token)", base, err)
@@ -159,8 +136,6 @@ func cmdAttach(ctx context.Context, args []string) error {
 	}
 }
 
-// attachFilter is attach's --source, --level and --trace in the filter
-// language, over what the Activity feed shows.
 func attachFilter(source, level, trace string) string {
 	q := "channel:operational"
 	if s := logs.NormalizeSource(source); s != "" {
@@ -178,9 +153,6 @@ func attachFilter(source, level, trace string) string {
 	return q
 }
 
-// attachBaseURL resolves the hub URL: an explicit arg wins (a bare host:port is
-// assumed http); otherwise the local config's dashboard address (TEN-194's
-// default 127.0.0.1:9770).
 func attachBaseURL(arg string, lc *launchConfig) string {
 	if arg == "" {
 		dcfg, _ := resolveDashboardConfig(lc, false, false, "")
@@ -221,11 +193,6 @@ func attachFetchStatus(ctx context.Context, httpc *http.Client, base, token stri
 	return st, err
 }
 
-// attachFetchActivityFiltered reads one page of the projection after the
-// cursor since, which belongs to the hub epoch epoch ("" before the first
-// page); filter is an optional "&source=…&level=…&trace=…" narrowing (the
-// log-book folder, level floor, one turn). It returns the next cursor and its
-// epoch.
 func attachFetchActivityFiltered(ctx context.Context, httpc *http.Client, base, token string, since uint64, epoch, filter string) ([]attachEvent, uint64, string, error) {
 	var resp attachActivityResp
 	u := fmt.Sprintf("%s/api/activity?since=%d%s", base, since, filter)
@@ -235,18 +202,12 @@ func attachFetchActivityFiltered(ctx context.Context, httpc *http.Client, base, 
 	if err := attachGet(ctx, httpc, u, token, &resp); err != nil {
 		return nil, since, epoch, err
 	}
-	// Never regress the cursor within one epoch (defensive against a
-	// malformed/older response). A new epoch means the hub restarted and
-	// numbers from 1 again, so its cursor is taken as it is.
 	if resp.Cursor < since && (epoch == "" || resp.Epoch == epoch) {
 		resp.Cursor = since
 	}
 	return resp.Events, resp.Cursor, resp.Epoch, nil
 }
 
-// formatAttachEvent renders one event as a single tail line: `HH:MM:SS KIND
-// [agent] [tool] text`. The timestamp is reduced to a clock; a parse failure
-// falls back to the raw RFC3339.
 func formatAttachEvent(e attachEvent) string {
 	ts := e.At
 	if t, err := time.Parse(time.RFC3339, e.At); err == nil {
@@ -262,7 +223,7 @@ func formatAttachEvent(e attachEvent) string {
 	}
 	if e.Tool != "" {
 		tool := e.Tool
-		if e.Source == "cron" { // a scheduled job's, as the TUI and the Logs page name it
+		if e.Source == "cron" {
 			tool = agent.CronTool(tool)
 		}
 		fmt.Fprintf(&b, " [%s]", tool)

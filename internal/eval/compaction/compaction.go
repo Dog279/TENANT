@@ -1,24 +1,3 @@
-// Package compaction is a fidelity eval for Tenant's context-window
-// compaction (the compressor in internal/memory/compress). It measures
-// whether compaction PRESERVES the information a continuing agent needs —
-// not how small it makes the context. It is the baseline/regression harness
-// for the Context Compaction Upgrade (TEN-98 / TEN-99); see
-// docs/compaction-upgrade-plan.md §4.1.
-//
-// Design: deterministic GIVEN a compactor's output. Each probe plants exact,
-// unique marker tokens ("needles") into a synthetic session, runs the
-// compactor, and checks whether each marker survives in the post-compaction
-// message text. No answerer or judge model is involved — the only model in
-// the loop is the compactor's OWN summarizer, which is the thing under test.
-//
-//   - Run against the real compress.Compressor with a real model for a true
-//     baseline (operator command).
-//   - Run with a fixture model in `go test` for a deterministic regression
-//     gate (the harness's own correctness is asserted that way).
-//
-// Per docs/compaction-upgrade-plan.md §4.1 we deliberately do NOT use
-// perplexity — these are retrieval/continuation/drift probes, which correlate
-// with task utility.
 package compaction
 
 import (
@@ -32,22 +11,14 @@ import (
 	"tenant/internal/memory/working"
 )
 
-// SchemaVersion is the Report JSON schema version, bumped on breaking shape
-// changes so external consumers can detect mismatches at parse time.
 const SchemaVersion = 1
 
-// Compactor is the unit under test: any "compact this message slice"
-// implementation. *compress.Compressor satisfies it, as does agent.Compactor.
 type Compactor interface {
 	Compact(ctx context.Context, msgs []working.Message) ([]working.Message, bool, error)
 }
 
-// TokenCounter measures a string's token length for the tokens-saved metric.
-// EstimateTokens is the dependency-free default; pass the model's real
-// counter for an exact figure.
 type TokenCounter func(string) int
 
-// EstimateTokens is a model-free ~4-chars-per-token estimate.
 func EstimateTokens(s string) int {
 	if s == "" {
 		return 0
@@ -55,21 +26,17 @@ func EstimateTokens(s string) int {
 	return (len(s) + 3) / 4
 }
 
-// Probe kinds.
 const (
-	KindNeedle       = "needle"       // do planted identifiers survive one compaction?
-	KindContinuation = "continuation" // does task state (active task + pending step) survive?
-	KindDrift        = "drift"        // do facts survive N SEQUENTIAL compactions?
+	KindNeedle       = "needle"
+	KindContinuation = "continuation"
+	KindDrift        = "drift"
 )
 
-// Options tunes the synthetic sessions. Zero values get sensible defaults via
-// withDefaults; defaults guarantee the stock compress.Compressor (1500-token
-// protected tail, MinMessages 6) actually triggers a compaction.
 type Options struct {
-	FillerTurns        int              // filler turns appended after the planted head (default 14)
-	FillerCharsPerTurn int              // approx chars per filler turn (default 1600 ≈ 400 tok)
-	DriftRounds        int              // sequential compactions in the drift probe (default 4)
-	Now                func() time.Time // clock seam for deterministic timestamps
+	FillerTurns        int
+	FillerCharsPerTurn int
+	DriftRounds        int
+	Now                func() time.Time
 }
 
 func (o Options) withDefaults() Options {
@@ -89,14 +56,12 @@ func (o Options) withDefaults() Options {
 	return o
 }
 
-// Report is the full output of one compaction-fidelity run. Recall /
-// Continuation are "higher is better"; DriftRate is "lower is better".
 type Report struct {
 	SchemaVersion  int           `json:"schema_version"`
 	RanAt          time.Time     `json:"ran_at"`
-	Recall         float64       `json:"recall_at_compaction"` // [0,1] planted identifiers surviving one compaction
-	Continuation   float64       `json:"continuation_success"` // [0,1] task-state survival
-	DriftRate      float64       `json:"drift_rate"`           // [0,1] facts LOST across N compactions (lower better)
+	Recall         float64       `json:"recall_at_compaction"`
+	Continuation   float64       `json:"continuation_success"`
+	DriftRate      float64       `json:"drift_rate"`
 	TokensBefore   int           `json:"tokens_before"`
 	TokensAfter    int           `json:"tokens_after"`
 	TokensSavedPct float64       `json:"tokens_saved_pct"`
@@ -104,23 +69,18 @@ type Report struct {
 	Probes         []ProbeResult `json:"probes"`
 }
 
-// ProbeResult is one probe's outcome. Score is survival fraction (higher
-// better) for every kind — for drift, DriftRate = 1 - Score at the report level.
 type ProbeResult struct {
 	Name      string   `json:"name"`
 	Kind      string   `json:"kind"`
 	Planted   int      `json:"planted"`
 	Survived  int      `json:"survived"`
 	Score     float64  `json:"score"`
-	Compacted bool     `json:"compacted"` // did the compactor actually change the set?
+	Compacted bool     `json:"compacted"`
 	LatencyMS int64    `json:"latency_ms"`
-	Lost      []string `json:"lost,omitempty"` // markers that did not survive
+	Lost      []string `json:"lost,omitempty"`
 	Notes     string   `json:"notes,omitempty"`
 }
 
-// Evaluate runs all probes against c and aggregates a Report. count may be nil
-// (defaults to EstimateTokens). The compactor's summarizer is the only model
-// touched; pass a real one for a baseline, a fixture for a deterministic test.
 func Evaluate(ctx context.Context, c Compactor, count TokenCounter, opt Options) (*Report, error) {
 	if c == nil {
 		return nil, fmt.Errorf("compaction: nil compactor")
@@ -157,8 +117,6 @@ func Evaluate(ctx context.Context, c Compactor, count TokenCounter, opt Options)
 	rep.AvgLatencyMS = (needle.LatencyMS + cont.LatencyMS + drift.LatencyMS) / 3
 	return rep, nil
 }
-
-// --- probes ---
 
 func needleProbe(ctx context.Context, c Compactor, count TokenCounter, opt Options) (ProbeResult, int, int, error) {
 	s := newSession(opt.Now)
@@ -260,9 +218,6 @@ func driftProbe(ctx context.Context, c Compactor, opt Options) (ProbeResult, err
 	}, nil
 }
 
-// --- synthetic session helpers ---
-
-// session accumulates synthetic turns with strictly increasing timestamps.
 type session struct {
 	now  func() time.Time
 	t    time.Time
@@ -282,8 +237,6 @@ func (s *session) filler(n, chars int) {
 	s.t = nt
 }
 
-// fillerMsgs builds n user/assistant filler pairs (~chars each) with
-// timestamps continuing from start. Returns the messages and the last stamp.
 func fillerMsgs(start time.Time, n, chars int) ([]working.Message, time.Time) {
 	body := fillerBody(chars)
 	t := start
@@ -305,8 +258,6 @@ func fillerBody(chars int) string {
 	return strings.Repeat(unit, chars/len(unit)+1)
 }
 
-// --- scoring helpers ---
-
 func timedCompact(ctx context.Context, c Compactor, msgs []working.Message) (out []working.Message, changed bool, latencyMS int64, err error) {
 	start := time.Now()
 	res, ch, e := c.Compact(ctx, msgs)
@@ -315,7 +266,6 @@ func timedCompact(ctx context.Context, c Compactor, msgs []working.Message) (out
 		return nil, false, latencyMS, e
 	}
 	if !ch {
-		// Fail-safe / below-threshold: the compactor left the set untouched.
 		return msgs, false, latencyMS, nil
 	}
 	return res, true, latencyMS, nil
@@ -381,16 +331,12 @@ func noopSuffix(changed bool) string {
 	return " — NOTE: " + noopMsg
 }
 
-// --- output ---
-
-// WriteJSON emits rep as indented JSON (stable external consumption).
 func WriteJSON(w io.Writer, rep *Report) error {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	return enc.Encode(rep)
 }
 
-// WriteTerminal prints a compact human summary.
 func WriteTerminal(w io.Writer, rep *Report) {
 	fmt.Fprintf(w, "compaction fidelity — recall %.0f%% · continuation %.0f%% · drift %.0f%% · tokens saved %.0f%% · avg %dms\n",
 		rep.Recall*100, rep.Continuation*100, rep.DriftRate*100, rep.TokensSavedPct, rep.AvgLatencyMS)

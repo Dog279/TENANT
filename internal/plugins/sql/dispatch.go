@@ -9,19 +9,9 @@ import (
 	"tenant/internal/model"
 )
 
-// Policy gates SQL by statement class — same shape as the web
-// plugin's gate (kept local; the class sets differ enough that a
-// shared abstraction would be premature for two consumers).
-//
-// Defaults are SAFE: read always; write only if AllowWrite; DDL/
-// destructive only if Confirm explicitly approves (nil ⇒ deny all).
-// The model cannot change the policy — the operator sets it.
 type Policy struct {
 	AllowWrite bool
-	// Confirm is consulted for every ClassDDL statement. nil ⇒ deny
-	// all DDL (the safe default). Receives a human-readable
-	// description of exactly what will run.
-	Confirm func(ctx context.Context, action, detail string) bool
+	Confirm    func(ctx context.Context, action, detail string) bool
 }
 
 func (p Policy) gate(ctx context.Context, c Class, stmt string) error {
@@ -34,7 +24,7 @@ func (p Policy) gate(ctx context.Context, c Class, stmt string) error {
 		}
 		return fmt.Errorf("blocked: write statements (INSERT/UPDATE/DELETE) are disabled by policy " +
 			"(enable with the write flag) — this is a data-safety boundary")
-	default: // ClassDDL
+	default:
 		if p.Confirm != nil && p.Confirm(ctx, "sql_ddl", clip(stmt, 200)) {
 			return nil
 		}
@@ -43,7 +33,6 @@ func (p Policy) gate(ctx context.Context, c Class, stmt string) error {
 	}
 }
 
-// Dispatcher implements agent.ToolDispatcher for SQL.
 type Dispatcher struct {
 	st      *Store
 	policy  Policy
@@ -52,13 +41,10 @@ type Dispatcher struct {
 
 const defaultMaxRows = 200
 
-// NewDispatcher wires a dispatcher over a Store + policy.
 func NewDispatcher(st *Store, policy Policy) *Dispatcher {
 	return &Dispatcher{st: st, policy: policy, maxRows: defaultMaxRows}
 }
 
-// Tools registers sql_schema / sql_query / sql_exec. sql_schema is the
-// single most important one — the model writes blind SQL without it.
 func (d *Dispatcher) Tools() []model.ToolSpec {
 	obj := func(props string, req ...string) json.RawMessage {
 		r := ""
@@ -132,10 +118,6 @@ func (d *Dispatcher) query(ctx context.Context, args json.RawMessage) (string, b
 	if reason != "" {
 		return "rejected: " + reason, true, nil
 	}
-	// sql_query is READ ONLY. Anything else is refused here even
-	// before the policy gate, and Query() runs the statement on a
-	// connection the engine holds to query_only, so this path stays
-	// read-only even if the classification above were wrong.
 	if class != ClassRead {
 		return fmt.Sprintf("rejected: sql_query only runs read statements; %q is %s — use sql_exec (gated)",
 			kw, class), true, nil
@@ -167,8 +149,6 @@ func (d *Dispatcher) exec(ctx context.Context, args json.RawMessage) (string, bo
 	if class == ClassRead {
 		return fmt.Sprintf("rejected: %q is a read statement — use sql_query for reads", kw), true, nil
 	}
-	// Refused before the gate: an approval must never be asked for something
-	// that leaves the database the operator configured.
 	if LeavesDatabase(kw, a.SQL) {
 		return fmt.Sprintf("rejected: %s reaches a file other than the configured database, which this tool never does "+
 			"— it is a hard boundary, not approvable. Ask the operator if another database is needed", kw), true, nil

@@ -17,7 +17,6 @@ func TestLaunchConfig_RoundTrip(t *testing.T) {
 	stickySession := false
 	relayNeverCloud := true
 
-	// Missing file → empty config, no error.
 	lc, err := Load(dir)
 	if err != nil {
 		t.Fatalf("missing file should not error: %v", err)
@@ -26,7 +25,6 @@ func TestLaunchConfig_RoundTrip(t *testing.T) {
 		t.Fatalf("missing file should yield empty config")
 	}
 
-	// Save then reload → provider/embed/gateway survive.
 	want := &Launch{
 		Provider:         "vllm",
 		BrowserNoSandbox: true,
@@ -86,7 +84,6 @@ func TestLaunchConfig_RoundTrip(t *testing.T) {
 		t.Fatalf("schema version not stamped: %d", got.SchemaVersion)
 	}
 
-	// Corrupt file → error.
 	if err := os.WriteFile(Path(dir), []byte("{not json"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +92,6 @@ func TestLaunchConfig_RoundTrip(t *testing.T) {
 	}
 }
 
-// v1 flat config migrates forward into the v2 providers model.
 func TestLaunchConfig_MigrateV1(t *testing.T) {
 	dir := t.TempDir()
 	v1 := `{"backend":"vllm","vllm_endpoint":"http://h:8000","vllm_model":"m",
@@ -118,7 +114,6 @@ func TestLaunchConfig_MigrateV1(t *testing.T) {
 	if lc.Gateway.Mode != "sse" || lc.Gateway.SSEAddr != "1.2.3.4:9" {
 		t.Fatalf("v1 gateway not migrated: %+v", lc.Gateway)
 	}
-	// Re-save must drop legacy fields.
 	if err := lc.Save(dir); err != nil {
 		t.Fatal(err)
 	}
@@ -198,8 +193,6 @@ func TestResolveRouteConfig_PolicyOverrides(t *testing.T) {
 	if !ok || relayRoute.Mode != "shadow" || relayRoute.NeverCloud == nil || *relayRoute.NeverCloud {
 		t.Fatalf("resolved relay override = %+v", relayRoute)
 	}
-	// Resolution must not alias the persisted pointer: runtime consumers may
-	// snapshot overrides while a control path reloads config concurrently.
 	relayNeverCloud = true
 	if *got.Agents["tenant-discord"].NeverCloud {
 		t.Fatal("resolved per-agent never_cloud aliases persisted config")
@@ -458,10 +451,6 @@ func TestLoadLaunchConfig_RejectsUnsafeRoute(t *testing.T) {
 	}
 }
 
-// TEN-516: the pre-rename spellings migrate on load. judge_loop becomes
-// judge (kind clef, max_rounds → rounds); improve.judge* become
-// improve.quality_model*; when a file carries both, the new key wins; a save
-// writes only the new keys.
 func TestLaunchConfig_MigrateJudgeAndQualityModel(t *testing.T) {
 	dir := t.TempDir()
 	old := `{"judge_loop":{"enabled":true,"endpoint":"http://h:30000","model":"clef-flash","max_rounds":2},
@@ -505,7 +494,6 @@ func TestLaunchConfig_MigrateJudgeAndQualityModel(t *testing.T) {
 		t.Fatalf("quality_model missing after save: %v", imp)
 	}
 
-	// Both spellings present: the new one wins.
 	both := `{"judge_loop":{"enabled":true,"endpoint":"http://old:1"},"judge":{"enabled":false,"kind":"clef","endpoint":"http://new:2"},
 	          "improve":{"judge":"old-model","quality_model":"new-model"}}`
 	if err := os.WriteFile(Path(dir), []byte(both), 0o644); err != nil {
@@ -521,14 +509,11 @@ func TestLaunchConfig_MigrateJudgeAndQualityModel(t *testing.T) {
 	if lc.Improve.QualityModel != "new-model" || lc.Improve.LegacyJudge != "" {
 		t.Fatalf("new quality_model key should win: %+v", lc.Improve)
 	}
-	// Rounds is bounded however the file spells it.
 	if (&Judge{Rounds: 500}).RoundsOrDefault() != JudgeMaxRounds || (&Judge{}).RoundsOrDefault() != JudgeDefaultRounds || (*Judge)(nil).RoundsOrDefault() != JudgeDefaultRounds {
 		t.Fatal("RoundsOrDefault bounds")
 	}
 }
 
-// lazy_tools has three states (TEN-687): absent = automatic (nil), true and
-// false = always on and always off. Existing configs keep reading.
 func TestLaunch_LazyToolsThreeStates(t *testing.T) {
 	for body, want := range map[string]string{`{}`: "nil", `{"lazy_tools":true}`: "true", `{"lazy_tools":false}`: "false"} {
 		var l Launch

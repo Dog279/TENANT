@@ -85,7 +85,6 @@ func TestExportRouteDatasetJoinsAndExcludes(t *testing.T) {
 		t.Fatalf("expected joined rows missing:\n%s", content)
 	}
 
-	// Opt-in includes the relay row.
 	summary, err = exportRouteDataset(ctx, dataDir, exportOptions{Out: out, IncludeRelay: true})
 	if err != nil {
 		t.Fatalf("exportRouteDataset(include-relay): %v", err)

@@ -11,9 +11,6 @@ import (
 	"tenant/internal/model"
 )
 
-// A profile's request_timeout bounds one request and reports the endpoint as
-// down (so fallbacks and health gating act), never as a cancel; without one
-// the request waits for the server.
 func TestPostJSON_RequestTimeout(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(300 * time.Millisecond)
@@ -36,7 +33,6 @@ func TestPostJSON_RequestTimeout(t *testing.T) {
 	if err := build(0).postJSON(context.Background(), "/x", map[string]any{}, &out); err != nil {
 		t.Fatalf("without a request_timeout the request should wait for the server: %v", err)
 	}
-	// The caller's own cancel is still a cancel, not an endpoint failure.
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
 	if err := build(time.Second).postJSON(ctx, "/x", map[string]any{}, &out); !errors.Is(err, model.ErrCancelled) {

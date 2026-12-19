@@ -5,8 +5,6 @@ import (
 	"testing"
 )
 
-// NormalizeHandle (exported) must be exactly the internal normalizeHandle —
-// same canonical form the Watcher matches against. A single source of truth.
 func TestNormalizeHandleWrapperMatchesInternal(t *testing.T) {
 	cases := []string{
 		"Foo@Example.COM", "+1 (555) 123-4567", "555-123-4567",
@@ -19,18 +17,17 @@ func TestNormalizeHandleWrapperMatchesInternal(t *testing.T) {
 	}
 }
 
-// NewAllowList normalizes, drops blanks/unparseable, dedupes, and sorts.
 func TestNewAllowListNormalizesDedupesSorts(t *testing.T) {
 	a := NewAllowList([]string{
-		"Foo@Example.com",   // -> foo@example.com
-		"foo@example.com",   // dup after normalize
-		"+1 (555) 123-4567", // -> +15551234567
-		"   ",               // dropped
-		"",                  // dropped
+		"Foo@Example.com",
+		"foo@example.com",
+		"+1 (555) 123-4567",
+		"   ",
+		"",
 		"bob@b.io",
 	})
 	got := a.Handles()
-	want := []string{"15551234567", "bob@b.io", "foo@example.com"} // phone normalized digits-only (no +)
+	want := []string{"15551234567", "bob@b.io", "foo@example.com"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Handles()=%v, want %v", got, want)
 	}
@@ -39,9 +36,6 @@ func TestNewAllowListNormalizesDedupesSorts(t *testing.T) {
 	}
 }
 
-// DENY-BY-DEFAULT: an empty (or nil) list permits nobody. This is the whole
-// point of the type — it must never behave like the Watcher's permissive
-// observe filter.
 func TestAllowListDenyByDefault(t *testing.T) {
 	empty := NewAllowList(nil)
 	if empty.Allows("foo@example.com") {
@@ -59,8 +53,6 @@ func TestAllowListDenyByDefault(t *testing.T) {
 	}
 }
 
-// Allows re-normalizes the input (never trusts a pre-normalized caller): a
-// member added in one spelling matches the canonical form of any other.
 func TestAllowsReNormalizesInput(t *testing.T) {
 	a := NewAllowList([]string{"foo@example.com", "+15551234567"})
 	if !a.Allows("FOO@example.COM") {
@@ -77,11 +69,9 @@ func TestAllowsReNormalizesInput(t *testing.T) {
 	}
 }
 
-// With/Without are immutable edits returning a new list + change flags.
 func TestAllowListWithWithoutImmutable(t *testing.T) {
 	base := NewAllowList([]string{"a@x.io"})
 
-	// Add a new handle (normalized form returned).
 	next, norm, added := base.With("B@X.io")
 	if !added || norm != "b@x.io" {
 		t.Fatalf("With new = (added=%v, norm=%q), want (true, b@x.io)", added, norm)
@@ -93,18 +83,15 @@ func TestAllowListWithWithoutImmutable(t *testing.T) {
 		t.Error("new list must contain both handles")
 	}
 
-	// Adding an existing handle is a no-op (added=false, receiver unchanged).
 	same, norm2, added2 := next.With("a@x.io")
 	if added2 || norm2 != "a@x.io" || same.Len() != next.Len() {
 		t.Errorf("With existing should be no-op; got added=%v len=%d", added2, same.Len())
 	}
 
-	// Unparseable handle: no add, empty normalized.
 	if l, n, ok := base.With("   "); ok || n != "" || l.Len() != 1 {
 		t.Errorf("With blank should be no-op; got ok=%v n=%q", ok, n)
 	}
 
-	// Remove present + absent.
 	rem, rnorm, removed := next.Without("A@x.io")
 	if !removed || rnorm != "a@x.io" || rem.Allows("a@x.io") {
 		t.Errorf("Without present = (removed=%v norm=%q)", removed, rnorm)

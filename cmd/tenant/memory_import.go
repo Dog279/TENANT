@@ -1,19 +1,5 @@
 package main
 
-// `tenant memory import <file.md>` ports operator-authored markdown notes
-// (Hermes-style MEMORY.md / USER.md / FOUNDER_PROFILE.md — non-derivable
-// context the model can't reconstruct from episodes) into the T3 semantic
-// store as durable facts (TEN-279).
-//
-// Each meaningful bullet / prose line becomes one atomic claim (see
-// internal/memory/mdimport): it is embedded with the live embedder — EXACTLY
-// the resolve/openStores/EmbedderForRole path `memory reembed` uses — and
-// Inserted as a fact for the agent. importance (--importance) and the
-// merge-protect flag (--protected, for feedback/correction files) are written
-// to the fact_signals side table. The import is idempotent: a claim whose
-// normalized text already exists as a live fact for the agent is skipped, so
-// re-running never duplicates. --dry-run reports what WOULD be imported.
-
 import (
 	"context"
 	"flag"
@@ -28,17 +14,9 @@ import (
 
 const importBatch = 16
 
-// defaultImportImportance sits above neutral (0.5): operator-curated
-// non-derivable notes are worth more than an auto-distilled fact and should
-// out-live the default decay horizon, but stay below ProtectImportance (0.9)
-// so they don't auto-starve consolidation unless --protected is set.
 const defaultImportImportance = 0.7
 
 func cmdMemoryImport(ctx context.Context, args []string) error {
-	// Go's flag package stops at the first non-flag arg, so a natural
-	// `memory import path/to/file.md --backend echo` would leave the flags
-	// unparsed. Split the leading non-flag token (the file path) from the
-	// flag tail — same trick as `memory search` (commands.go).
 	split := len(args)
 	for i, a := range args {
 		if strings.HasPrefix(a, "-") {
@@ -139,22 +117,14 @@ type importResult struct {
 	Inserted    int
 	SkippedDup  int
 	WouldImport int
-	Preview     []string // first few claim texts that would be imported (dry-run)
+	Preview     []string
 }
 
 const previewLines = 8
 
-// importClaims embeds and inserts each parsed claim as a T3 fact for agentID,
-// skipping any whose normalized text already exists as a live fact (idempotent
-// re-import). It mirrors reembedFacts' batched-embed shape. When p.DryRun is
-// set it computes the same plan but writes nothing. Importance/Protected are
-// applied via the fact_signals side table after a successful Insert.
 func importClaims(ctx context.Context, emb model.Embedder, store *semantic.Store, agentID string, claims []mdimport.Claim, p importParams) (importResult, error) {
 	res := importResult{Parsed: len(claims)}
 
-	// Build the existing-fact key set ONCE: normalized text of every live
-	// fact already stored for this agent. Re-import then skips anything that
-	// already landed (including across multiple source files).
 	existing, err := store.List(ctx, semantic.ListFilter{AgentIDs: []string{agentID}})
 	if err != nil {
 		return res, fmt.Errorf("list existing facts: %w", err)
@@ -164,15 +134,13 @@ func importClaims(ctx context.Context, emb model.Embedder, store *semantic.Store
 		seen[mdimport.Normalize(f.Fact)] = struct{}{}
 	}
 
-	// Filter to the claims that are genuinely new (and not dup'd within this
-	// run — Parse already de-dups, but guard against collisions with existing).
 	var todo []mdimport.Claim
 	for _, cl := range claims {
 		if _, dup := seen[cl.Norm]; dup {
 			res.SkippedDup++
 			continue
 		}
-		seen[cl.Norm] = struct{}{} // guard within this run too
+		seen[cl.Norm] = struct{}{}
 		todo = append(todo, cl)
 	}
 
@@ -209,10 +177,6 @@ func importClaims(ctx context.Context, emb model.Embedder, store *semantic.Store
 			if ierr != nil {
 				return res, fmt.Errorf("insert fact: %w", ierr)
 			}
-			// Write importance / protected to the side table. A non-default
-			// importance or the protect flag both warrant a signals row;
-			// when neither differs from the neutral default we still write
-			// importance so the operator's intent is explicit and durable.
 			if serr := store.UpsertSignals(ctx, semantic.Signals{
 				FactID:     id,
 				Importance: p.Importance,

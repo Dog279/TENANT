@@ -14,8 +14,6 @@ import (
 
 var oneShotAudit = testProvider.Event(4001, event.Info, "Audit", "Changed {what}", "what")
 
-// A one-shot command's audit record reaches the store, chained; its other
-// events keep the no-emitter path (warnings to slog.Default).
 func TestAuditEmitterFilesAuditsAndPassesTheRestOn(t *testing.T) {
 	root := t.TempDir()
 	h, err := Open(root, Options{})
@@ -34,7 +32,7 @@ func TestAuditEmitterFilesAuditsAndPassesTheRestOn(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&out, nil)))
 	defer slog.SetDefault(prev)
 
-	testLost.Log(context.Background(), "name", "calendar") // critical: printed, not opened
+	testLost.Log(context.Background(), "name", "calendar")
 	if opened != 0 || !strings.Contains(out.String(), "Store calendar lost") {
 		t.Fatalf("a plain event opened the store (%d) or missed slog: %q", opened, out.String())
 	}

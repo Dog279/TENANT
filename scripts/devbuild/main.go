@@ -1,34 +1,3 @@
-// Command devbuild builds Tenant from this checkout and packs each build as
-// the archive a release would publish, under a development version of its own
-// (TEN-552):
-//
-//	<the last release's numbers>-dev.<UTC time of the build>.<commit>[.dirty]
-//
-// for example 0.3.0-dev.20261126193000.e56d774. The time makes every build a
-// version of its own, so a machine and its master can tell two of them apart;
-// the commit says what it was built from; .dirty says the tree had changes
-// that were not committed. It sorts before every prerelease and the release
-// of the same numbers (selfupdate.Compare), so each of them still updates
-// over it.
-//
-// Run from anywhere in the repository:
-//
-//	go run ./scripts/devbuild                      # for this computer
-//	go run ./scripts/devbuild darwin/arm64         # for another system
-//	go run ./scripts/devbuild linux/amd64 windows/amd64
-//	go run ./scripts/devbuild all                  # the six targets a release has
-//	go run ./scripts/devbuild -o DIR darwin/arm64  # into DIR, not dist/dev
-//
-// Each archive is then sent to a fleet machine of its system, from the
-// machine's master:
-//
-//	tenant fleet update <name> --build <archive>
-//
-// The machine has to be set to trust its master's hash (`tenant child install
-// --updates master`, or `tenant child updates master` on it): a development
-// build is no release, and no signature vouches for it. Like every development
-// build it names no release repository and carries no project key, so `tenant
-// update` leaves it alone unless forced.
 package main
 
 import (
@@ -50,14 +19,10 @@ import (
 	"tenant/internal/selfupdate"
 )
 
-// releaseTargets are the systems and processors a release is built for
-// (.goreleaser.yaml): the ones `tenant fleet update` knows an archive for.
 var releaseTargets = []string{"linux/amd64", "linux/arm64", "darwin/amd64", "darwin/arm64", "windows/amd64", "windows/arm64"}
 
-// What run needs of the computer. Tests replace them.
 var (
-	now = time.Now
-	// gitOut runs git in dir and returns what it printed, trimmed.
+	now    = time.Now
 	gitOut = func(dir string, args ...string) (string, error) {
 		cmd := exec.Command("git", args...)
 		cmd.Dir = dir
@@ -71,11 +36,7 @@ var (
 		}
 		return strings.TrimSpace(string(out)), nil
 	}
-	// goBuild builds ./cmd/tenant of the checkout at root for one target, as
-	// a release does (no cgo, no local paths in the binary), into out.
 	goBuild = func(root, out, goos, goarch, ldflags string) error {
-		// The container job supervisor is embedded in Tenant (TEN-575), as a
-		// release embeds it (.goreleaser.yaml's before hook).
 		gen := exec.Command("go", "generate", "./internal/sandbox")
 		gen.Dir = root
 		gen.Stdout, gen.Stderr = os.Stderr, os.Stderr
@@ -132,9 +93,7 @@ func run(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	tag, _ := gitOut(root, "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*") // no tag yet: 0.0.0
-	// What the binary is built from, and nothing else: notes and reports
-	// lying about the checkout do not make a build dirty.
+	tag, _ := gitOut(root, "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*")
 	changed, err := gitOut(root, "status", "--porcelain", "--", "cmd", "internal", "go.mod", "go.sum")
 	if err != nil {
 		return err
@@ -182,10 +141,6 @@ func run(args []string, out io.Writer) error {
 	return nil
 }
 
-// devVersion is the version a development build is stamped with: the numbers
-// of the last release tag (0.0.0 with none), then -dev, the time of the build
-// to the second, the commit's first seven digits, and .dirty for a tree with
-// changes not committed.
 func devVersion(tag, commit string, dirty bool, built time.Time) string {
 	base := "0.0.0"
 	if v := strings.TrimPrefix(strings.TrimSpace(tag), "v"); v != "" {
@@ -205,9 +160,6 @@ func devVersion(tag, commit string, dirty bool, built time.Time) string {
 	return v
 }
 
-// pack writes the archive a release would carry the binary in: one entry,
-// member, executable. A zip for Windows, a gzip'd tar otherwise, by the
-// archive's name. The archive is whole or not there.
 func pack(archive, bin, member string) (err error) {
 	in, err := os.Open(bin)
 	if err != nil {

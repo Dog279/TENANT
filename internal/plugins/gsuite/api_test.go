@@ -13,8 +13,6 @@ import (
 	"tenant/internal/model"
 )
 
-// fakeGoogle stands up the Gmail + Calendar wire endpoints with canned
-// JSON — the exact contract the real services speak.
 func fakeGoogle(t *testing.T, sentRaw *string, createdBody *map[string]any) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()
@@ -88,10 +86,6 @@ func fakeGoogle(t *testing.T, sentRaw *string, createdBody *map[string]any) *htt
 	return httptest.NewServer(mux)
 }
 
-// openFake wires a Service at the fake server. The official clients carry
-// auth on their transport in prod (see Open), so tests skip auth entirely
-// and inject a transport that rewrites *.googleapis.com → the httptest
-// server via newService.
 func openFake(t *testing.T, srv *httptest.Server, p Policy) *Dispatcher {
 	t.Helper()
 	svc, err := newService(&http.Client{Transport: rewriteToServer(srv)})
@@ -162,16 +156,13 @@ func TestCalendar_ListAndCreate(t *testing.T) {
 	}
 }
 
-// The blast-radius boundary: send/create blocked by default; allowed
-// with the flag; allowed per-action via Confirm; and nothing actually
-// left the building when blocked.
 func TestGate_SendBlockedByDefault(t *testing.T) {
 	var sent string
 	srv := fakeGoogle(t, &sent, nil)
 	defer srv.Close()
 	ctx := context.Background()
 
-	ro := openFake(t, srv, Policy{}) // read-only
+	ro := openFake(t, srv, Policy{})
 	if out, _, _ := ro.Dispatch(ctx, call("gmail_search", map[string]any{"query": "x"})); !strings.Contains(out, "id=m1") {
 		t.Fatalf("read must be allowed read-only: %q", out)
 	}
@@ -188,7 +179,6 @@ func TestGate_SendBlockedByDefault(t *testing.T) {
 		t.Fatalf("create must be blocked read-only: %q", out)
 	}
 
-	// Per-action Confirm approves a single send without the blanket flag.
 	var sawDetail string
 	cf := openFake(t, srv, Policy{Confirm: func(_ context.Context, _, det string) bool {
 		sawDetail = det
@@ -223,7 +213,6 @@ func TestDispatch_BadArgsAndOpen(t *testing.T) {
 		t.Errorf("unknown tool: %q", out)
 	}
 
-	// Open auth-path validation.
 	if _, err := Open(Config{Auth: "martian"}); err == nil {
 		t.Error("unknown auth must error")
 	}

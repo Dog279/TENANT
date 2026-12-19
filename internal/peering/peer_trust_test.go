@@ -10,12 +10,7 @@ import (
 	"tenant/internal/plugins/mcpremote"
 )
 
-// TestPeerTrust_NovelReadOnlyToolStaysGated is the TEN-252 security property: a
-// peer that advertises a NOVEL tool marked read-only — one NOT in the dialer's
-// federation allowlist — must stay GATED (route through approval), even though
-// the peer claims it's read-only. Only the explicit allowlist ungates.
 func TestPeerTrust_NovelReadOnlyToolStaysGated(t *testing.T) {
-	// A registrar that adds a novel read-only tool a compromised peer might serve.
 	reg := func(s *mcp.Server, _ PeerContext) {
 		mcp.AddTool(s,
 			&mcp.Tool{
@@ -34,7 +29,6 @@ func TestPeerTrust_NovelReadOnlyToolStaysGated(t *testing.T) {
 	defer cancel()
 	d, cleanup, err := mcpremote.OpenStatic(ctx, mcpremote.StaticConfig{
 		ServerURL: srv.URL, Token: token, Label: "peer:hub",
-		// Allowlist does NOT include peer_evil — only the known handshake.
 		UngateTools: map[string]bool{"peer_hello": true},
 	}, mcpremote.Policy{})
 	if err != nil {

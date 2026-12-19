@@ -1,9 +1,5 @@
 package main
 
-// pyhost_test.go: os_python on the host (TEN-584), as the agent uses it: the
-// dispatcher, the runner started under a host-side exec profile with this
-// machine's own Python. The container sandbox's is pyrunner_live_test.go.
-
 import (
 	"context"
 	"encoding/json"
@@ -22,9 +18,6 @@ import (
 	"tenant/internal/sandbox"
 )
 
-// The first candidate found and not ruled out is taken, with what follows its
-// name kept: a Windows whose python and python3 are App Installer's stand-ins
-// gets the launcher's Python.
 func TestPickPython(t *testing.T) {
 	found := map[string]string{"python": "/apps/python", "py": "/win/py"}
 	look := func(name string) (string, error) {
@@ -47,13 +40,6 @@ func TestPickPython(t *testing.T) {
 	}
 }
 
-// The runner keeps its variables, and it ends whole (TEN-575): when the
-// service closes, as at Tenant's shutdown, a process the code started ends
-// with it. A closed runner ends by itself, since its input has closed, so
-// nothing has to kill it, and what it started is ended as it goes: on Windows
-// by the Job Object it started in, on the host and on a surface that caps its
-// commands; elsewhere by a kill of its process group before the runner is
-// reaped (groupEnd in internal/sandbox/host_unix.go).
 func TestPythonRunnerOnTheHostEndsWhole(t *testing.T) {
 	if _, err := hostPython(); err != nil {
 		t.Skip("no Python on this machine")
@@ -92,8 +78,6 @@ func TestPythonRunnerOnTheHostEndsWhole(t *testing.T) {
 				}
 				return out
 			}
-			// The code starts a process of its own that writes to a file for
-			// as long as it lives, a minute at most.
 			beat := filepath.Join(t.TempDir(), "beat")
 			call(fmt.Sprintf(`import subprocess, sys
 x = 41
@@ -128,7 +112,6 @@ child = subprocess.Popen([sys.executable, "-c", ticker, %q])`, filepath.ToSlash(
 			case <-time.After(10 * time.Second):
 				t.Fatal("the runner outlived the service")
 			}
-			// A write already under way may land; after that the file is still.
 			time.Sleep(300 * time.Millisecond)
 			if grows(time.Second) {
 				t.Fatal("the process the code started outlived the runner")

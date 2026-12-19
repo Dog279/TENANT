@@ -14,14 +14,8 @@ import (
 	"tenant/internal/mcp/transport"
 )
 
-// A hostile peer writes whatever bytes it likes. Whatever they are, Recv must
-// not panic, must come to an end, must never return a message over the limit,
-// and must not allocate in proportion to what a frame merely claims.
+const fuzzMax = 1024
 
-const fuzzMax = 1024 // the frame limit under fuzz: small, so that a claim over it is cheap to make
-
-// fuzzSeeds are the frames a peer may send and the ones it may not, as bytes.
-// masked says which end wrote them.
 func fuzzSeeds(masked bool) [][]byte {
 	fr := func(op ws.OpCode, fin bool, p string) []byte {
 		return encode(ws.NewFrame(op, fin, []byte(p)), masked)
@@ -78,11 +72,8 @@ func fuzzSeeds(masked bool) [][]byte {
 	}
 }
 
-// drain calls Recv on tr until it fails and checks every promise on the way.
-// script is everything the peer will ever send, so its length bounds the work.
 func drain(t *testing.T, tr *transport.WS, script []byte) {
 	t.Helper()
-	// Every message costs the peer at least a two-byte header.
 	for n := 0; ; n++ {
 		if n > len(script) {
 			t.Fatalf("Recv returned %d messages from %d bytes: it is not consuming its input", n, len(script))
@@ -98,18 +89,12 @@ func drain(t *testing.T, tr *transport.WS, script []byte) {
 			t.Fatal("Recv returned a nil message and no error")
 		}
 	}
-	// The end is final.
 	if _, err := tr.Recv(bg); err == nil {
 		t.Fatal("Recv worked again after it had failed")
 	}
 	_ = tr.Close()
 }
 
-// ceiling fails the test if run allocated more than a hostile script of that
-// size can be allowed to cost: a fixed amount for the transport itself, a
-// little per byte sent (the worst a peer can do per byte is a stream of pings,
-// each answered), and a few times the frame limit for one message on its way
-// to that limit. A frame's claimed length appears nowhere in it.
 func ceiling(t *testing.T, script []byte, run func()) {
 	t.Helper()
 	var before, after runtime.MemStats
@@ -122,9 +107,6 @@ func ceiling(t *testing.T, script []byte, run func()) {
 	}
 }
 
-// FuzzWSAccepting plays a hostile dialing peer against the accepting side:
-// first as frames on an upgraded connection, then as the HTTP request that
-// asks for the upgrade and whatever follows it.
 func FuzzWSAccepting(f *testing.F) {
 	for _, seed := range fuzzSeeds(true) {
 		f.Add(seed)
@@ -152,9 +134,6 @@ func FuzzWSAccepting(f *testing.F) {
 	})
 }
 
-// FuzzWSDialing plays a hostile accepting peer against the dialing side: first
-// as frames on an upgraded connection, then as the answer to the upgrade
-// request and whatever follows it.
 func FuzzWSDialing(f *testing.F) {
 	for _, seed := range fuzzSeeds(false) {
 		f.Add(seed)
@@ -172,16 +151,10 @@ func FuzzWSDialing(f *testing.F) {
 		if err != nil {
 			return
 		}
-		// Reaching here takes an answer with the right accept value for a key
-		// the dialing side chose at random, so it does not happen; if it ever
-		// does, the frames after the answer get the same treatment.
 		drain(t, tr, script)
 	})
 }
 
-// hijackable is an http.ResponseWriter whose connection can be taken over, as
-// a real server's can. buffered is what the server had already read past the
-// request.
 type hijackable struct {
 	conn     net.Conn
 	buffered []byte
@@ -198,6 +171,6 @@ func (h *hijackable) Write(p []byte) (int, error) { return len(p), nil }
 func (h *hijackable) WriteHeader(int)             {}
 func (h *hijackable) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	br := bufio.NewReader(io.MultiReader(bytes.NewReader(h.buffered), h.conn))
-	_, _ = br.Peek(1) // a real server's reader has these bytes buffered already
+	_, _ = br.Peek(1)
 	return h.conn, bufio.NewReadWriter(br, bufio.NewWriter(h.conn)), nil
 }

@@ -22,33 +22,8 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Windows is worked in-process, through user32 and gdi32: BitBlt takes the
-// picture, WindowFromPoint and GetForegroundWindow say what an action would
-// act on, and SendInput sends the events. Nothing is started and nothing is
-// asked of the user: Windows has no permission for either, only three walls,
-// which State and Send report.
-//
-//   - Session 0. A Windows service (`tenant service install --system`, or a
-//     fleet child installed as SYSTEM) runs where there is no screen.
-//   - The secure desktop. While the screen is locked, or a sign-in or
-//     administrator prompt is up, no program on the user's desktop may see it
-//     or send to it.
-//   - Integrity levels. A program that runs as administrator takes no input
-//     from one that does not, and Windows drops it without saying so; Send
-//     asks first instead.
-//
-// Every call runs on one locked OS thread that is per-monitor DPI aware, so
-// that every position, every display and every picture is in the screen's
-// own pixels whatever each display's scale. Without it Windows answers a
-// program in made-up units scaled to the main display.
-//
-// The build is 64-bit only: WindowFromPoint takes a POINT by value, which is
-// one register there.
-
-// Built reports whether Native is a real Driver on this operating system.
 const Built = true
 
-// Native returns this machine's Driver.
 func Native() Driver { return win{} }
 
 type win struct{}
@@ -101,7 +76,7 @@ var (
 )
 
 const (
-	dpiPerMonitorV2 = ^uintptr(3) // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, (HANDLE)-4
+	dpiPerMonitorV2 = ^uintptr(3)
 
 	smSwapButton = 23
 	smXVirtual   = 76
@@ -135,17 +110,15 @@ const (
 	keyUp       = 0x0002
 	keyUnicode  = 0x0004
 
-	vkShift = 0xA0 // the left ones: a chord is pressed the way a person presses it
+	vkShift = 0xA0
 	vkCtrl  = 0xA2
 	vkAlt   = 0xA4
 	vkWin   = 0x5B
 
-	vkShiftAny = 0x10 // either Shift, as a keyboard state reads it
-	vkCapital  = 0x14 // Caps Lock
+	vkShiftAny = 0x10
+	vkCapital  = 0x14
 )
 
-// onScreen runs f on a locked thread that is per-monitor DPI aware, and
-// puts the thread back as it was.
 func onScreen[T any](f func() (T, error)) (T, error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -158,8 +131,6 @@ func onScreen[T any](f func() (T, error)) (T, error) {
 	return f()
 }
 
-// winWall says why nothing on this desktop can be seen or sent to right now,
-// or "".
 func winWall() string {
 	var session uint32
 	if err := windows.ProcessIdToSessionId(windows.GetCurrentProcessId(), &session); err == nil && session == 0 {
@@ -173,9 +144,6 @@ func winWall() string {
 	return ""
 }
 
-// winInputDesktop names the desktop that gets the keyboard and the pointer,
-// in lower case: "default" is the person's, anything else (or "") is one no
-// program of theirs may reach.
 func winInputDesktop() string {
 	const desktopReadObjects = 0x0001
 	h, _, _ := pOpenInputDesktop.Call(0, 0, desktopReadObjects)
@@ -227,8 +195,6 @@ var (
 	})
 )
 
-// winDisplays lists the displays, the main one first, in pixels from the
-// main display's top-left corner.
 func winDisplays() ([]Display, error) {
 	monitorsMu.Lock()
 	defer monitorsMu.Unlock()
@@ -258,8 +224,6 @@ type bitmapInfoHeader struct {
 	colorsUsed, colorsImportant uint32
 }
 
-// Capture takes the picture with the pointer drawn in, so the model can see
-// where a move left it.
 func (win) Capture(_ context.Context, r Rect) ([]byte, error) {
 	return onScreen(func() ([]byte, error) {
 		if wall := winWall(); wall != "" {
@@ -291,8 +255,8 @@ func (win) Capture(_ context.Context, r Rect) ([]byte, error) {
 			return nil, fmt.Errorf("BitBlt: %w", err)
 		}
 		winDrawPointer(mem, x, y)
-		pSelectObject.Call(mem, old)                                          // GetDIBits reads a bitmap no DC holds
-		bi := bitmapInfoHeader{width: w, height: -h, planes: 1, bitCount: 32} // top-down, BGRA
+		pSelectObject.Call(mem, old)
+		bi := bitmapInfoHeader{width: w, height: -h, planes: 1, bitCount: 32}
 		bi.size = uint32(unsafe.Sizeof(bi))
 		pix := make([]byte, int(w)*int(h)*4)
 		if n, _, _ := pGetDIBits.Call(mem, bmp, 0, uintptr(h), uintptr(unsafe.Pointer(&pix[0])), uintptr(unsafe.Pointer(&bi)), 0); n == 0 {
@@ -302,7 +266,6 @@ func (win) Capture(_ context.Context, r Rect) ([]byte, error) {
 	})
 }
 
-// winPNG encodes a top-down BGRA picture as an opaque PNG.
 func winPNG(bgra []byte, w, h int) ([]byte, error) {
 	for i := 0; i+3 < len(bgra); i += 4 {
 		bgra[i], bgra[i+2], bgra[i+3] = bgra[i+2], bgra[i], 0xFF
@@ -315,8 +278,6 @@ func winPNG(bgra []byte, w, h int) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// winDrawPointer draws the pointer into a picture whose top-left corner is
-// the screen's x,y. BitBlt leaves it out.
 func winDrawPointer(dc uintptr, x, y int32) {
 	var ci struct {
 		size, flags uint32
@@ -325,7 +286,7 @@ func winDrawPointer(dc uintptr, x, y int32) {
 	}
 	ci.size = uint32(unsafe.Sizeof(ci))
 	if ok, _, _ := pGetCursorInfo.Call(uintptr(unsafe.Pointer(&ci))); ok == 0 || ci.flags&1 == 0 || ci.cursor == 0 {
-		return // hidden, as it is while typing in some programs
+		return
 	}
 	var ii struct {
 		icon        int32
@@ -361,12 +322,8 @@ func winPID(h uintptr) int {
 	return int(pid)
 }
 
-// winTaskbar are the classes of the taskbar on the main display and on the
-// others: the Dock's counterpart.
 var winTaskbar = []string{"Shell_TrayWnd", "Shell_SecondaryTrayWnd"}
 
-// winAt names what is on top at p: the program whose top-level window is
-// there, the taskbar, or nothing.
 func winAt(p Point) Target {
 	x, y := int32(p.X), int32(p.Y)
 	h, _, _ := pWindowFromPoint.Call(uintptr(uint32(x)) | uintptr(uint32(y))<<32)
@@ -383,18 +340,14 @@ func winAt(p Point) Target {
 	return winTarget(root, OnWindow)
 }
 
-// winKeyboard names the program that has the keyboard.
 func winKeyboard() Target {
 	h := uintptr(windows.GetForegroundWindow())
 	if h == 0 {
-		return Target{Where: OnKeyboard} // between two windows, or the secure desktop
+		return Target{Where: OnKeyboard}
 	}
 	return winTarget(h, OnKeyboard)
 }
 
-// winTarget names the program of top-level window root. A Store app's
-// window belongs to ApplicationFrameHost, which only draws its frame; the
-// program is the one whose window is inside it.
 func winTarget(root uintptr, where string) Target {
 	class := winClass(root)
 	pid := winPID(root)
@@ -408,10 +361,10 @@ func winTarget(root uintptr, where string) Target {
 	title := winTitle(root)
 	run := winRunDialog(root, class)
 	if run {
-		prog.name = "the Run dialog" // Explorer's or Task Manager's: the card and a refusal say what it is
+		prog.name = "the Run dialog"
 	}
 	if class == "ApplicationFrameWindow" && strings.EqualFold(filepath.Base(prog.exe), "ApplicationFrameHost.exe") && title != "" {
-		prog.name = title // a suspended Store app has no window inside the frame to find it by
+		prog.name = title
 	}
 	return Target{Name: prog.name, Title: title, Where: where, PID: pid,
 		ID: "hwnd:" + strconv.FormatUint(uint64(root), 16), Shell: run || winShell(prog.exe, class, pid),
@@ -420,10 +373,8 @@ func winTarget(root uintptr, where string) Target {
 
 type winProg struct{ name, exe string }
 
-var winDescriptions sync.Map // exe path → its FileDescription, "" when it has none
+var winDescriptions sync.Map
 
-// winProgram names a process as the operator knows it: its file's
-// description ("Notepad", "Microsoft Edge"), else its file name.
 func winProgram(pid int) winProg {
 	if pid == 0 {
 		return winProg{}
@@ -438,7 +389,7 @@ func winProgram(pid int) winProg {
 	}
 	name := desc.(string)
 	if name == "" || strings.EqualFold(name, filepath.Base(exe)) {
-		name = filepath.Base(exe) // some describe themselves by file name: Notepad says "Notepad.exe"
+		name = filepath.Base(exe)
 	}
 	if strings.EqualFold(filepath.Ext(name), ".exe") {
 		name = name[:len(name)-4]
@@ -487,18 +438,6 @@ func winDescription(exe string) string {
 	return ""
 }
 
-// winShells are the programs whose keyboard runs commands, by file name:
-// the shells (a console window reports the program running in it), the
-// terminals, and the code editors that have a terminal inside them. The
-// terminal Tenant itself runs in is one too, whatever it is (winAncestors).
-// The management console is on it for Task Scheduler and the snap-ins like
-// it (Services, Group Policy, Event Viewer): what is typed into their forms
-// is a command Windows runs later, as another account if the form says so.
-// The Run dialog is known by what is in it, not by a name (winRunDialog).
-//
-// ponytail: a list of the ones in common use, as on macOS. Every action still
-// asks the operator first, naming the program; this stops the ones that
-// would be easy to miss. Add a program here when one turns up.
 var winShells = []string{
 	"cmd.exe", "powershell.exe", "pwsh.exe", "powershell_ise.exe", "conhost.exe", "openconsole.exe",
 	"windowsterminal.exe", "wt.exe", "wsl.exe", "wslhost.exe", "bash.exe", "mintty.exe",
@@ -511,22 +450,8 @@ var winShells = []string{
 	"mmc.exe",
 }
 
-// winRunBox is the number of the text box in the Run dialog. It is the same
-// in every language, which the dialog's title is not, and no other dialog
-// of the shell has a control with it.
 const winRunBox = 12298
 
-// winRunDialog reports whether top-level window h is the Run dialog: a
-// dialog whose control winRunBox is a combo box. What is typed there runs as
-// a command, so it is a terminal to the Desk. The dialog belongs to whoever
-// opened it: Explorer for Win+R and the Start button's menu, Task Manager
-// for "Run new task".
-//
-// ponytail: the other places that run what is typed are not known this way,
-// or at all: the Start menu's search box, an Explorer window's address bar,
-// a browser's address bar and its developer console. Typing there is what
-// the operator's approval is for, and the docs say so where computer is set
-// to allow.
 func winRunDialog(h uintptr, class string) bool {
 	if class != "#32770" {
 		return false
@@ -535,8 +460,6 @@ func winRunDialog(h uintptr, class string) bool {
 	return box != 0 && winClass(box) == "ComboBox"
 }
 
-// winShellClasses are window classes that are a terminal whoever draws them:
-// the console, Windows Terminal, and mintty (Git Bash, MSYS2, Cygwin).
 var winShellClasses = []string{"ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS", "PseudoConsoleWindow", "mintty"}
 
 func winShell(exe, class string, pid int) bool {
@@ -545,8 +468,6 @@ func winShell(exe, class string, pid int) bool {
 		(pid > 0 && slices.Contains(winAncestors(), pid))
 }
 
-// winAncestors are the processes this one was started from, nearest first:
-// the shell, and the terminal program it runs in.
 func winAncestors() []int {
 	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
@@ -567,8 +488,6 @@ func winAncestors() []int {
 	return up
 }
 
-// winIntegrity is a process's integrity level (0x2000 medium, 0x3000 high:
-// an administrator's), or -1 when its token cannot be read.
 func winIntegrity(pid int) int {
 	var tok windows.Token
 	if pid == 0 || pid == int(windows.GetCurrentProcessId()) {
@@ -601,10 +520,6 @@ func winIntegrity(pid int) int {
 	return int(sid.SubAuthority(uint32(c - 1)))
 }
 
-// winAbove says why t takes no input from this process, or nil: it runs at
-// a higher integrity level (as administrator, or as the system), and Windows
-// would drop every event without a word. A token that cannot be read is
-// one of those.
 func winAbove(t Target) error {
 	if t.PID == 0 {
 		return nil
@@ -626,14 +541,12 @@ func (win) Aim(_ context.Context, p *Point) (Target, error) {
 			t = winAt(*p)
 		}
 		if t.Shell {
-			return t, nil // refused or redirected by the rules for a terminal, not by this
+			return t, nil
 		}
 		return t, winAbove(t)
 	})
 }
 
-// errOffTarget: nothing was sent, because something else is where the
-// target was.
 var errOffTarget = fmt.Errorf("%w: nothing was sent", ErrMoved)
 
 func (win) Send(_ context.Context, t Target, steps []Step) error {
@@ -641,8 +554,6 @@ func (win) Send(_ context.Context, t Target, steps []Step) error {
 	return err
 }
 
-// winIO is how a plan reaches Windows. The tests swap it so that nothing is
-// sent and the pointer stays where it is.
 type winIO struct {
 	post    func(in []winInput) error
 	move    func(x, y float64) error
@@ -653,13 +564,6 @@ var winReal = winIO{post: winPost, move: func(x, y float64) error { return winMo
 
 type winPoster func(in []winInput) error
 
-// winSend checks that every pointer step and the first key step would reach
-// t, bringing t to the front once if they would not, and then sends the
-// steps in order, checking each later key again (a key can itself change
-// which program has the keyboard). Whatever it leaves pressed when it stops
-// early, it releases.
-// winForwardSettle is the rest after a window is brought forward, before
-// anything is sent to it.
 const winForwardSettle = 150 * time.Millisecond
 
 func winSend(t Target, steps []Step, io winIO) error {
@@ -682,8 +586,6 @@ func winSend(t Target, steps []Step, io winIO) error {
 			time.Sleep(50 * time.Millisecond)
 		}
 		if off == "" {
-			// The window is in front before the place in it that takes keys
-			// has the focus back.
 			time.Sleep(winForwardSettle)
 		}
 	}
@@ -693,8 +595,6 @@ func winSend(t Target, steps []Step, io winIO) error {
 	return ev.run(t, io)
 }
 
-// winOff says what the first key step, or any press, release or wheel turn,
-// would reach instead of t, or "".
 func winOff(t Target, ev winPlan) string {
 	for _, p := range ev.at {
 		if a := winAt(p); a.PID != t.PID || a.Where != t.Where {
@@ -721,10 +621,6 @@ func cmpOr(a, b string) string {
 	return b
 }
 
-// winForward brings t's window to the front, once. Windows lets a program
-// do that only while it owns the keyboard's queue, so this one borrows the
-// queue of the program in front for the moment it asks. The window must
-// still be the one t was aimed at: a window handle can be reused.
 func winForward(t Target) bool {
 	h, ok := winHandle(t)
 	if !ok || !windows.IsWindow(windows.HWND(h)) || winTarget(h, t.Where).PID != t.PID {
@@ -750,8 +646,6 @@ func winForward(t Target) bool {
 	return set != 0
 }
 
-// winInput is INPUT: a type and the largest member of its union, which a
-// keyboard event is written over.
 type winInput struct {
 	kind uint32
 	mi   winMouse
@@ -795,55 +689,31 @@ func winPost(in []winInput) error {
 	return fmt.Errorf("SendInput sent %d of %d events: %w", n, len(in), err)
 }
 
-// winPlan is steps turned into what Windows is sent: one entry per step,
-// and where the presses, releases and wheel turns land.
 type winPlan struct {
 	steps []winStep
 	at    []Point
-	keys  bool // there is a key or text step
+	keys  bool
 }
 
 type winStep struct {
 	Step
-	vk     uint16 // KeyDown, KeyUp
+	vk     uint16
 	pieces []string
-	keyed  map[rune]winTyped // Text: the characters this layout has a key for
+	keyed  map[rune]winTyped
 }
 
-// winTyped is the key that types a character on this keyboard layout, and
-// whether Shift is held for it.
 type winTyped struct {
 	vk    uint16
 	shift bool
 }
 
-// winTextRunes is how many characters go between two checks of who has the
-// keyboard.
 const winTextRunes = 16
 
-// A character is typed with the key that makes it on the keyboard layout,
-// as a person types it, and only one the layout has no key for (a symbol, an
-// emoji, a letter of another alphabet) is sent as a Unicode character. A
-// Unicode key does not carry its character in the message the program reads:
-// a program that reads it late, as Windows 11's Notepad does, reads whichever
-// was sent last ("TTTTTTenant", "fffffrom", found in the first Windows trial).
-// A real key carries its own.
-//
-// Each character waits for the one before to be read. Notepad loses keys that
-// come faster than it reads them, and nothing Windows offers says when it has
-// (WaitForInputIdle and a WM_NULL round trip both answer at once). Measured on
-// Notepad over 272 characters: real keys 12 ms apart lost 8, 16 ms lost 2,
-// 20 and 25 ms none; Unicode characters 20 ms apart lost some, 40 ms none.
-// The gaps leave room for a slower machine.
 var (
-	winCharGap    = 30 * time.Millisecond // after a character typed with its key
-	winUnicodeGap = 40 * time.Millisecond // after one sent as Unicode
+	winCharGap    = 30 * time.Millisecond
+	winUnicodeGap = 40 * time.Millisecond
 )
 
-// winKeyFor is the key, and Shift, that types r on the layout, checked by
-// asking the layout what that key makes, with Caps Lock as it is; ok is false
-// when none does without other modifiers (AltGr is never held: ctrl+alt with
-// a key is a shortcut in some programs).
 func winKeyFor(r rune, layout uintptr, caps bool) (winTyped, bool) {
 	if r > 0xFFFF {
 		return winTyped{}, false
@@ -854,8 +724,6 @@ func winKeyFor(r rune, layout uintptr, caps bool) (winTyped, bool) {
 		return winTyped{}, false
 	}
 	vk, shift := uint16(res&0xFF), res>>8&1 != 0
-	// VkKeyScan answers for Caps Lock off: with it on, a letter takes the
-	// other Shift.
 	for _, k := range []winTyped{{vk, shift}, {vk, !shift}} {
 		var state [256]byte
 		if k.shift {
@@ -918,9 +786,6 @@ func winEvents(steps []Step) (winPlan, error) {
 	return p, nil
 }
 
-// run sends the plan. Modifier keys are held from the press they are named
-// on until a step names others, and everything held is let go at the end,
-// or where it stops.
 func (p winPlan) run(t Target, io winIO) error {
 	post := io.post
 	var mods Mods
@@ -979,7 +844,7 @@ func (p winPlan) run(t Target, io winIO) error {
 			}
 			var in []winInput
 			if s.DY != 0 {
-				in = append(in, mouseEv(mouseWheel, int32(-s.DY*wheelDelta))) // Windows counts a turn away from the person, up, as positive
+				in = append(in, mouseEv(mouseWheel, int32(-s.DY*wheelDelta)))
 			}
 			if s.DX != 0 {
 				in = append(in, mouseEv(mouseHWheel, int32(s.DX*wheelDelta)))
@@ -1019,8 +884,6 @@ func (p winPlan) run(t Target, io winIO) error {
 						m = Shift
 					}
 					if m != mods {
-						// Shift is a key too, and is lost the same way: a
-						// letter right behind it comes out in the wrong case.
 						if err = setMods(m); err != nil {
 							break
 						}
@@ -1052,9 +915,6 @@ func winMetric(i int) int {
 	return int(int32(v))
 }
 
-// winMoveTo moves the pointer to x,y with an absolute move across every
-// display, and puts it there exactly if Windows' rounding of that move did
-// not.
 func winMoveTo(x, y float64, post winPoster) error {
 	px, py := int32(x), int32(y)
 	vx, vy, vw, vh := int32(winMetric(smXVirtual)), int32(winMetric(smYVirtual)), int32(winMetric(smCXVirtual)), int32(winMetric(smCYVirtual))
@@ -1073,16 +933,13 @@ func winMoveTo(x, y float64, post winPoster) error {
 	return nil
 }
 
-// winAbs is pixel px of a span that starts at origin and is size pixels long,
-// in the 0–65535 units of an absolute move. Windows takes unit n to pixel
-// n*size/65536, rounded down, so this is the smallest n that lands on px.
 func winAbs(px, origin, size int32) int32 {
 	return int32((int64(px-origin)*65536 + int64(size) - 1) / int64(size))
 }
 
 func winButton(b Button, up, swap bool) uint32 {
 	if swap && b != Middle {
-		b = Left + Right - b // the person's primary button is the right one
+		b = Left + Right - b
 	}
 	f := [...][2]uint32{Left: {mouseLeftDown, mouseLeftUp}, Right: {mouseRightDown, mouseRightUp}, Middle: {mouseMiddleDown, mouseMiddleUp}}[b]
 	if up {
@@ -1109,9 +966,6 @@ func winKeyEv(vk uint16, up bool) winInput {
 	return keyEv(vk, uint16(scan), flags)
 }
 
-// winText is text as characters, whatever the keyboard layout: each UTF-16
-// unit pressed and released as a Unicode key. run sends one character per
-// call (winUnicodeGap).
 func winText(s string) []winInput {
 	var in []winInput
 	for _, u := range utf16.Encode([]rune(s)) {
@@ -1120,10 +974,6 @@ func winText(s string) []winInput {
 	return in
 }
 
-// winVKs are the keys that are the same key on every layout, by Windows
-// virtual key code. A letter or a digit is its own code on every layout (a
-// shortcut is read by code, so ctrl+z is the key that types z). A
-// punctuation key is found on the layout of the program in front.
 var winVKs = map[string]uint16{
 	"enter": 0x0D, "tab": 0x09, "space": 0x20, "escape": 0x1B, "backspace": 0x08, "delete": 0x2E,
 	"up": 0x26, "down": 0x28, "left": 0x25, "right": 0x27,
@@ -1132,12 +982,8 @@ var winVKs = map[string]uint16{
 	"f7": 0x76, "f8": 0x77, "f9": 0x78, "f10": 0x79, "f11": 0x7A, "f12": 0x7B,
 }
 
-// winExtended are the keys whose event says "extended": without it the
-// arrows and their block are read as the number pad's.
 var winExtended = []uint16{0x2E, 0x26, 0x28, 0x25, 0x27, 0x24, 0x23, 0x21, 0x22, vkWin}
 
-// winLayout is the keyboard layout of the program in front.
-// winKeyToggled reports whether a lock key such as Caps Lock is on.
 func winKeyToggled(vk uint16) bool {
 	s, _, _ := pGetKeyState.Call(uintptr(vk))
 	return s&1 != 0
@@ -1169,7 +1015,6 @@ func winVK(key string, layout uintptr) (uint16, error) {
 	return uint16(res & 0xFF), nil
 }
 
-// winListed are the windows EnumWindows reported to winListCB, top first.
 var (
 	winListMu sync.Mutex
 	winListed []uintptr
@@ -1181,13 +1026,8 @@ var (
 	})
 )
 
-// winNotSwitched are the classes of windows that are part of the desktop
-// itself, not a program's.
 var winNotSwitched = append([]string{"Progman", "WorkerW"}, winTaskbar...)
 
-// winSwitchable reports whether h is a window alt+tab would show: a visible
-// top-level window with a title, owned by nobody, not a tool window, and not
-// cloaked (a Store app suspended, or a window on another virtual desktop).
 func winSwitchable(h uintptr) bool {
 	const (
 		gwOwner     = 4
@@ -1202,7 +1042,7 @@ func winSwitchable(h uintptr) bool {
 	if owner, _, _ := pGetWindow.Call(h, gwOwner); owner != 0 {
 		return false
 	}
-	index := int32(gwlExStyle) // negative: passed sign-extended, as Windows reads an int
+	index := int32(gwlExStyle)
 	ex, _, _ := pGetWindowLongPtrW.Call(h, uintptr(index))
 	if ex&toolWindow != 0 && ex&appWindow == 0 {
 		return false
@@ -1269,7 +1109,6 @@ func (win) Gone(_ context.Context, t Target) bool {
 	return ok && (!windows.IsWindow(windows.HWND(h)) || !windows.IsWindowVisible(windows.HWND(h)))
 }
 
-// winHandle is the window a Target's ID names.
 func winHandle(t Target) (uintptr, bool) {
 	id, ok := strings.CutPrefix(t.ID, "hwnd:")
 	if !ok {

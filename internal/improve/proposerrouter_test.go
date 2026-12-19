@@ -11,14 +11,6 @@ import (
 	"tenant/internal/model/testllm"
 )
 
-// TEN-195: the self-improvement PROPOSER/reflection calls can be pinned to a
-// stronger reasoning model. These tests prove (a) the soul proposer resolves
-// its LLM from the router it was handed and records that model in the proposal
-// reason (provenance), and (b) the Consolidation summarizer-router selector
-// prefers the pinned router while leaving the embedder on the main Router.
-
-// routerWithSummarizerModel builds a router whose RoleSummarizer resolves to a
-// profile carrying modelID, backed by a Fake that returns canned text.
 func routerWithSummarizerModel(t *testing.T, modelID, genText string) *model.Router {
 	t.Helper()
 	reg := model.NewEmptyRegistry()
@@ -63,7 +55,6 @@ func TestLLMSoulProposer_RecordsProposerModelInReason(t *testing.T) {
 }
 
 func TestLLMSoulProposer_NoModelID_NoProvenanceMarker(t *testing.T) {
-	// A profile with no model id should not append an empty provenance marker.
 	r := routerWithSummarizerModel(t, "",
 		`{"change": true, "reason": "tighten tone", "instructions": ["be concise"]}`)
 	_, reason, _, err := NewLLMSoulProposer(r).Propose(context.Background(), &soul.Soul{}, SoulSignal{Acks: 3})
@@ -79,14 +70,11 @@ func TestConsolidationJob_SummarizerRouterSelection(t *testing.T) {
 	main := model.NewRouter(model.NewEmptyRegistry(), slog.Default())
 	pinned := model.NewRouter(model.NewEmptyRegistry(), slog.Default())
 
-	// No SummarizerRouter ⇒ falls back to the main Router (today's behavior).
 	j := &ConsolidationJob{Router: main}
 	if got := j.summarizerRouter(); got != main {
 		t.Fatalf("nil SummarizerRouter should resolve to the main Router")
 	}
 
-	// SummarizerRouter set ⇒ the pinned router is used for the summarizer, but
-	// Router (the embedder source) is left untouched.
 	j2 := &ConsolidationJob{Router: main, SummarizerRouter: pinned}
 	if got := j2.summarizerRouter(); got != pinned {
 		t.Fatalf("SummarizerRouter should win for the summarizer LLM")

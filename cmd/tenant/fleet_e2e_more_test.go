@@ -19,21 +19,10 @@ import (
 	"tenant/internal/fleet"
 )
 
-// The rest of the acceptance list (TEN-531), each in a test of its own
-// because it needs something TestFleetEndToEnd does not have: a second
-// operating system, a relay's turn, a browser, the real 30 s ping, minutes
-// of waiting, or a hundred processes. TENANT_FLEET_E2E names the ones a
-// plain `go test` leaves out: browser, long, spike.
-
-// e2eWants reports whether TENANT_FLEET_E2E asks for the tests of this kind.
 func e2eWants(kind string) bool {
 	return slices.Contains(strings.FieldsFunc(os.Getenv("TENANT_FLEET_E2E"), func(r rune) bool { return r == ',' || r == ' ' }), kind)
 }
 
-// wslHost is the Linux inside WSL, for a test that runs on Windows:
-// TENANT_FLEET_E2E_LINUX is this test binary built for Linux, as WSL names
-// it (a path under /tmp). Nothing is installed there and nothing is left:
-// the test's directory is removed when it ends.
 func wslHost(t *testing.T) *e2eHost {
 	t.Helper()
 	bin := os.Getenv("TENANT_FLEET_E2E_LINUX")
@@ -55,12 +44,6 @@ func wslHost(t *testing.T) *e2eHost {
 	return h
 }
 
-// Acceptance: enroll a Linux and a Windows machine with one master, run an
-// approved command on each, and reboot each. The master is a Linux `tenant
-// serve` inside WSL; its machines are a Linux one beside it and this Windows
-// computer, which reaches the master's loopback port through WSL's
-// forwarding. (The other direction, a Linux machine dialing a Windows
-// master, would need the master on a non-loopback address.)
 func TestFleetLinuxMasterWindowsChild(t *testing.T) {
 	lin := wslHost(t)
 	win := thisHost(t)
@@ -89,14 +72,11 @@ func TestFleetLinuxMasterWindowsChild(t *testing.T) {
 		}
 	}
 	run("first")
-	// What each machine says it is, in its own words, on the master.
 	for _, c := range machines {
 		if out := m.must(nil, "fleet", "show", c.name); !strings.Contains(out, `os        "`+c.host.os+`"`) || !strings.Contains(out, "confirmed") {
 			t.Errorf("fleet show %s:\n%s", c.name, out)
 		}
 	}
-	// A reboot: each machine's child ends and is started again, as its unit
-	// would start it at boot. It connects with no code and no confirmation.
 	for _, c := range machines {
 		c.proc.stop()
 		c.state("not running")
@@ -104,7 +84,6 @@ func TestFleetLinuxMasterWindowsChild(t *testing.T) {
 		c.state("connected to the master")
 	}
 	run("after-reboot")
-	// A file on the Windows machine, read by the Linux master's agent.
 	note := filepath.Join(win.root, "note.txt")
 	if err := os.WriteFile(note, []byte("read across two operating systems\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -114,13 +93,6 @@ func TestFleetLinuxMasterWindowsChild(t *testing.T) {
 	}
 }
 
-// Acceptance: a relay turn cannot read a file on a child, and can once that
-// relay is opened for the fleet. The machine is a real `tenant child`
-// process; the master's hub, the fleet tools and the relay's broker are the
-// real ones, in this process. What is not real is the relay: no Discord
-// gateway runs offline, so the turn's origin is stamped on the context the
-// way the relay's runner stamps it (withExecSurface), and the tool is
-// dispatched directly, with no model.
 func TestFleetARelayTurnCannotReadAFileOnAChild(t *testing.T) {
 	if testing.Short() {
 		t.Skip("starts a machine as a process")
@@ -169,7 +141,6 @@ func TestFleetARelayTurnCannotReadAFileOnAChild(t *testing.T) {
 	if n := calls(); n != 0 {
 		t.Fatalf("the machine's audit log has %d records: a refused relay's call reached it", n)
 	}
-	// The operator's own turn reads it: the refusal above is the relay's.
 	if res, isErr := fleetTool(t, fleetTurnCtx(), "fleet_read", map[string]any{"host": "web1", "path": note}); isErr || !strings.Contains(res, "only for an opened relay") {
 		t.Fatalf("a local turn's read: %q", res)
 	}
@@ -184,16 +155,11 @@ func TestFleetARelayTurnCannotReadAFileOnAChild(t *testing.T) {
 	if n := calls(); n != before+2 {
 		t.Errorf("the machine's audit log grew by %d records for the relay's read, want 2 (call, done)", n-before)
 	}
-	// Opening Discord opened nothing else.
 	if res, isErr := fleetTool(t, withExecSurface(fleetTurnCtx(), surfaceIMessage), "fleet_read", map[string]any{"host": "web1", "path": note}); !isErr || strings.Contains(res, "only for an opened relay") {
 		t.Errorf("an iMessage turn read the file after Discord was opened: %q", res)
 	}
 }
 
-// Acceptance: a dead link is reported within a minute, with the ping the
-// shipped link sends (30 s, give up after two): nothing here shortens it.
-// The wire between the machine and its master goes dead without a word, and
-// each end is asked what it sees until it says the other is gone.
 func TestFleetADeadLinkIsReportedWithinAMinute(t *testing.T) {
 	if testing.Short() {
 		t.Skip("waits a minute for the real ping")
@@ -232,11 +198,9 @@ func TestFleetADeadLinkIsReportedWithinAMinute(t *testing.T) {
 	}
 	t.Logf("the wire died; the master's agent was told alpha is offline %s later, and `tenant child status` on the machine stopped saying connected %s later",
 		master.Round(time.Second), child.Round(time.Second))
-	// Two silent pings are a minute; what is over is the time to ask.
 	if limit := 60*time.Second + 5*time.Second; master > limit || child > limit {
 		t.Errorf("a dead link was reported after %s (master) and %s (machine), want within a minute", master, child)
 	}
-	// The wire carries again: the machine finds its master by itself.
 	wire.mend()
 	c.state("connected to the master")
 	if turn := m.turn(list, nil); !strings.Contains(turn.Results[0], ", online") {
@@ -244,9 +208,6 @@ func TestFleetADeadLinkIsReportedWithinAMinute(t *testing.T) {
 	}
 }
 
-// A machine whose master is unreachable for longer than its backoff ceiling
-// (one minute) keeps trying, and is connected again within that ceiling of
-// the master's return.
 func TestFleetAnUnreachableMasterIsFoundAgain(t *testing.T) {
 	if !e2eWants("long") {
 		t.Skip("takes five minutes: TENANT_FLEET_E2E=long")
@@ -259,9 +220,9 @@ func TestFleetAnUnreachableMasterIsFoundAgain(t *testing.T) {
 	wire.to(m.fleet)
 	c := m.join(h, "alpha")
 
-	wire.away() // nothing listens where the machine dials
+	wire.away()
 	c.state("trying again")
-	const gone = 3*time.Minute + 30*time.Second // the waits double from 1 s to the ceiling within about a minute
+	const gone = 3*time.Minute + 30*time.Second
 	time.Sleep(gone)
 	if out, _ := c.tenant("status"); !strings.Contains(out, "trying again") || c.proc.exited() {
 		t.Fatalf("after %s without its master the machine's child gave up:\n%s", gone, out)
@@ -276,26 +237,11 @@ func TestFleetAnUnreachableMasterIsFoundAgain(t *testing.T) {
 	}
 }
 
-// Acceptance: a browser tool on a child. One headless browser is started by
-// the machine's child for one screenshot, and ends with that child. Nothing
-// is loaded from a network: the page is the blank one a new browser shows,
-// and the one address tried is this computer's own, which the web tools
-// refuse on a child as they do anywhere.
 func TestFleetBrowserOnAChild(t *testing.T) {
 	if !e2eWants("browser") {
 		t.Skip("starts a real browser: TENANT_FLEET_E2E=browser")
 	}
 	h := thisHost(t)
-	// The machine's child runs in this account's own environment, not in the
-	// test's bare home folder like the other helper processes: on Windows,
-	// Edge does not come up (chromedp waits 20 s and gives up) when
-	// %USERPROFILE%\AppData\Local is not there. Seen here, one start each:
-	// the account's own environment starts it; USERPROFILE alone pointed at
-	// an empty folder does not; the same folder with AppData\Local and
-	// AppData\Roaming made in it does. TENANT_FLEET_E2E_BROWSER_HOME repeats
-	// that: the variables to point at the test's home ("all": every one of
-	// e2eHomeVars), and "+layout" to make a profile's folders there. The
-	// master keeps the test's home either way.
 	kid := *h
 	kid.rehome = []string{}
 	v, layout := strings.CutSuffix(os.Getenv("TENANT_FLEET_E2E_BROWSER_HOME"), "+layout")
@@ -304,7 +250,7 @@ func TestFleetBrowserOnAChild(t *testing.T) {
 	} else if v != "" {
 		kid.rehome = strings.Split(v, ",")
 	}
-	if layout { // the folders a Windows profile has, in the test's home
+	if layout {
 		for _, d := range []string{"Local", "Roaming"} {
 			if err := os.MkdirAll(filepath.Join(h.join("home"), "AppData", d), 0o700); err != nil {
 				t.Fatal(err)
@@ -313,10 +259,6 @@ func TestFleetBrowserOnAChild(t *testing.T) {
 	}
 	t.Logf("the child's environment: %v pointed at the test's home folder (nil: all of %v); a profile's folders made there: %v", kid.rehome, e2eHomeVars, layout)
 	var c *e2eChild
-	// What the machine's child and its browser said, before the test's
-	// directory goes: a child has no log book of its own, so its browser's
-	// lines are on its standard error. Registered before the child starts,
-	// so it runs after the child has stopped.
 	t.Cleanup(func() {
 		if c == nil || c.proc == nil {
 			return
@@ -356,13 +298,11 @@ func TestFleetBrowserOnAChild(t *testing.T) {
 	if shot == nil || !strings.HasPrefix(turn.Results[1], "[fleet alpha (") {
 		t.Fatalf("web_screenshot on the machine:\n%s", turn.Results[1])
 	}
-	// A real picture is on the machine's disk: a PNG or a JPEG.
 	if raw, err := os.ReadFile(strings.TrimSpace(shot[1])); err != nil || !(strings.HasPrefix(string(raw), "\x89PNG") || strings.HasPrefix(string(raw), "\xff\xd8")) {
 		t.Errorf("the screenshot the machine says it saved: %v (%d bytes)", err, len(raw))
 	} else {
 		t.Logf("the screenshot is %d bytes on the machine's disk", len(raw))
 	}
-	// The picture stays on the machine, and the result says so.
 	if !strings.Contains(turn.Results[1], "1 picture(s) this tool made stayed on this machine") {
 		t.Errorf("the result does not say the picture was not sent:\n%s", turn.Results[1])
 	}
@@ -374,22 +314,16 @@ func TestFleetBrowserOnAChild(t *testing.T) {
 	}
 }
 
-// --- the idle budget ---
-
-// e2eIdle is what an idle fleet cost over one window.
 type e2eIdle struct {
-	Children int           `json:"children"`
-	Window   time.Duration `json:"window_ns"`
-	// The master's process.
-	MasterGoroutines int           `json:"master_goroutines"`
-	MasterCPU        time.Duration `json:"master_cpu_ns"` // over the window
-	MasterRSS        int64         `json:"master_rss"`    // at its end
-	// One machine's child process: the mean over all of them, and the worst.
-	ChildCPU, ChildCPUMax time.Duration // over the window
-	ChildRSS, ChildRSSMax int64         // at its end
-	ChildGoroutines       int           // the most any child had
-	// The wire, both directions together, per machine per minute.
-	BytesPerMinute float64 `json:"bytes_per_minute"`
+	Children              int           `json:"children"`
+	Window                time.Duration `json:"window_ns"`
+	MasterGoroutines      int           `json:"master_goroutines"`
+	MasterCPU             time.Duration `json:"master_cpu_ns"`
+	MasterRSS             int64         `json:"master_rss"`
+	ChildCPU, ChildCPUMax time.Duration
+	ChildRSS, ChildRSSMax int64
+	ChildGoroutines       int
+	BytesPerMinute        float64 `json:"bytes_per_minute"`
 }
 
 func (i e2eIdle) String() string {
@@ -399,9 +333,6 @@ func (i e2eIdle) String() string {
 		i.ChildCPU.Seconds(), i.ChildCPUMax.Seconds(), mb(i.ChildRSS), mb(i.ChildRSSMax), i.ChildGoroutines, i.BytesPerMinute)
 }
 
-// idleFleet is a master with machines that only hold their links: real
-// `tenant serve` and `tenant child run` processes on the intervals a shipped
-// Tenant runs with, the offline echo backend, and a wire that counts.
 type idleFleet struct {
 	t    *testing.T
 	h    *e2eHost
@@ -410,14 +341,11 @@ type idleFleet struct {
 	kids []*e2eChild
 }
 
-// newIdleFleet makes the master a fleet master before it starts. Its
-// machines are added by grow.
 func newIdleFleet(t *testing.T) *idleFleet {
 	t.Helper()
 	f := &idleFleet{t: t, h: thisHost(t), wire: newE2EWire(t)}
 	f.m = f.h.master(false)
 	f.m.shipped = true
-	// With no Tenant running: the bind address is on disk before the identity.
 	f.m.must(nil, "fleet", "init", "--listen", "127.0.0.1:0", "--address", f.wire.addr, "--wait", "0s")
 	f.m.master = true
 	f.m.serve()
@@ -425,12 +353,6 @@ func newIdleFleet(t *testing.T) *idleFleet {
 	return f
 }
 
-// grow adds machines until the fleet has n, each a `tenant child run`
-// process of its own, and waits until every one is connected. A machine is
-// written into the master's fleet.json as confirmed, with the certificate
-// its child will present: the enroll endpoint takes five machines a minute,
-// and how a machine joins is not what an idle fleet measures
-// (TestFleetEndToEnd enrolls through the endpoint).
 func (f *idleFleet) grow(n int) {
 	f.t.Helper()
 	master, err := fleet.LoadIdentity(fleet.MasterIdentityPath(f.m.cfg))
@@ -482,7 +404,6 @@ func (f *idleFleet) grow(n int) {
 	if _, err := fleet.Open(f.m.cfg).Machines(); err != nil {
 		f.t.Fatalf("the fleet.json with %d machines does not load: %v", n, err)
 	}
-	// In batches: a hundred processes are not started in one instant.
 	for len(fresh) > 0 {
 		batch := fresh[:min(10, len(fresh))]
 		fresh = fresh[len(batch):]
@@ -503,7 +424,6 @@ func (f *idleFleet) grow(n int) {
 	}
 }
 
-// measure lets the fleet sit idle for window and returns what that cost.
 func (f *idleFleet) measure(window time.Duration) e2eIdle {
 	f.t.Helper()
 	type sample struct {
@@ -542,15 +462,12 @@ func (f *idleFleet) measure(window time.Duration) e2eIdle {
 	return idle
 }
 
-// The spike the spec's first work item asks for: what an idle child costs,
-// and what the master costs with 1, 10 and 100 of them, measured on real
-// processes. It prints the numbers TestFleetIdleBudget's limits come from.
 func TestFleetIdleSpike(t *testing.T) {
 	if !e2eWants("spike") {
 		t.Skip("starts a hundred processes and takes twenty minutes: TENANT_FLEET_E2E=spike")
 	}
 	f := newIdleFleet(t)
-	settle := 45 * time.Second // past the connect, the hello and the first address push
+	settle := 45 * time.Second
 	base := f.measure(30 * time.Second)
 	t.Logf("SPIKE %s", base)
 	for _, step := range []struct {
@@ -563,16 +480,6 @@ func TestFleetIdleSpike(t *testing.T) {
 	}
 }
 
-// Acceptance: the idle budget. Three machines hold their links to a master
-// for a little over a minute (two pings), as real processes on the shipped
-// intervals, and what that costs stays inside limits set from the spike's
-// numbers (TestFleetIdleSpike; docs/ARCHITECTURE.md has the table).
-//
-// What is counted is held to about three times what was measured: bytes on
-// the wire, goroutines, resident memory. A link that started to poll, a child
-// that grew a second ping or a goroutine per call left behind fails it. CPU
-// seconds depend on the runner, so that limit is looser: it catches a child
-// that spins, not one that got a little slower.
 func TestFleetIdleBudget(t *testing.T) {
 	if testing.Short() {
 		t.Skip("starts a master and three machines as processes, and waits")
@@ -581,7 +488,7 @@ func TestFleetIdleBudget(t *testing.T) {
 	f := newIdleFleet(t)
 	base, _, _ := f.m.proc.usage()
 	f.grow(3)
-	time.Sleep(15 * time.Second) // past the connect, the hello and the first address push
+	time.Sleep(15 * time.Second)
 	idle := f.measure(65 * time.Second)
 	t.Logf("%s (the master alone: %d goroutines)", idle, base)
 
@@ -610,29 +517,17 @@ func TestFleetIdleBudget(t *testing.T) {
 	}
 }
 
-// The idle budget, from the spike (real processes, the test binary, the
-// shipped intervals). Measured on Windows 11 and on Linux (WSL2), with 1, 10
-// and 100 machines:
-//
-//   - the wire: 104 bytes a minute per machine, both directions together (one
-//     ping and its pong every 30 s), the same at 1, 10 and 100;
-//   - a child: 7 goroutines in the test's helper process;
-//   - the master: 1 goroutine per connected machine.
 const (
-	idleBytesPerMinute           = 300 // measured 104
-	idleChildGoroutines          = 10  // measured 7
-	idleMasterGoroutinesPerChild = 2.5 // measured 1
+	idleBytesPerMinute           = 300
+	idleChildGoroutines          = 10
+	idleMasterGoroutinesPerChild = 2.5
 )
 
-// idleLimits is what depends on the operating system.
 type idleLimits struct {
-	childCPU time.Duration // the worst child, over the budget test's 65 s
-	childRSS int64         // the worst child, resident
+	childCPU time.Duration
+	childRSS int64
 }
 
-// idleBudget has an entry for each system the spike ran on.
 var idleBudget = map[string]idleLimits{
-	// Windows 11: a child used 0.13 s of CPU in ten minutes on average (the
-	// worst of 100: 0.36 s), which is 0.014 s (0.04 s) in 65 s, and held 34 MB.
 	"windows": {childCPU: 250 * time.Millisecond, childRSS: 100 << 20},
 }

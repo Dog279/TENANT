@@ -1,13 +1,5 @@
 package main
 
-// eval_diff.go renders the per-task movers analysis between a baseline and
-// the newest eval artifact (TEN-198): which tasks improved, which declined
-// and WHY (failure autopsy inline), and how much of the catalog is inert
-// (stuck at zero in both runs, skipped, ungraded). This automates the hand
-// analysis that decomposed the first real run's "+17.9, ok" into ~+15
-// harness fix, ~+3 real improvement, and an outage misread as regressions.
-// Surfaces: `tenant eval --baseline-diff` and `/eval diff` in the TUI.
-
 import (
 	"encoding/json"
 	"fmt"
@@ -19,8 +11,6 @@ import (
 	"tenant/internal/eval"
 )
 
-// newestArtifact returns the path of the most recent eval-*.json report in
-// dir. Timestamped names (eval-20060102-150405.json) sort lexically.
 func newestArtifact(dir string) (string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -39,9 +29,6 @@ func newestArtifact(dir string) (string, error) {
 	return filepath.Join(dir, newest), nil
 }
 
-// renderBaselineDiff loads the newest artifact in artifactDir plus the
-// baseline (explicit path, else resolveBaselinePath's) and renders
-// the movers tables. Pure read — no model, no run.
 func renderBaselineDiff(baselinePath, artifactDir string) (string, error) {
 	artPath, err := newestArtifact(artifactDir)
 	if err != nil {
@@ -85,7 +72,7 @@ func renderBaselineDiff(baselinePath, artifactDir string) (string, error) {
 		}
 		baseScore, ok := base.TaskScores[r.TaskID]
 		if !ok {
-			continue // new since the baseline; not paired
+			continue
 		}
 		paired++
 		if r.Score == baseScore {
@@ -123,16 +110,13 @@ func renderBaselineDiff(baselinePath, artifactDir string) (string, error) {
 	}
 	b.WriteString("DECLINED:\n")
 	down := 0
-	for i := len(movers) - 1; i >= 0; i-- { // worst first
+	for i := len(movers) - 1; i >= 0; i-- {
 		m := movers[i]
 		if m.delta >= 0 {
 			continue
 		}
 		down++
 		fmt.Fprintf(&b, "  %+7.1f  %5.1f → %5.1f  %s  [%s]\n", m.delta, m.from, m.to, m.res.TaskID, m.res.Category)
-		// Autopsy inline: a decline caused by a network flake or grader
-		// hiccup must be distinguishable from a real regression without
-		// opening the JSON.
 		if len(m.res.Failures) > 0 {
 			fmt.Fprintf(&b, "          ↳ %s\n", clip(m.res.Failures[0], 110))
 		}

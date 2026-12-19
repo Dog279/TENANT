@@ -18,17 +18,12 @@ import (
 	"tenant/internal/plugins/osys"
 )
 
-// TEN-336 end to end through the real team runtime. The orchestrator reads a
-// secret and spawns a task quoting it; spawn_agent is outbound, so that asks
-// first. The approved flow seeds the child, whose (echo) answer quotes its
-// task, and team_await hands the flow back, labelling the result.
 func TestTeamSpawnAndAwaitCarryTheSensitiveFlow(t *testing.T) {
 	const secret = "TEN336_TEAM_SENTINEL_0b5e27"
 
 	run := func(t *testing.T, approve bool) (*agent.TurnResult, *TeamRuntime, []string) {
 		t.Helper()
 		log := slog.New(slog.NewTextHandler(io.Discard, nil))
-		// Sub-agents run on the echo backend, which answers by quoting its task.
 		c := &commonFlags{backend: "echo", agent: "main", dataDir: t.TempDir(), cfgDir: t.TempDir()}
 		childRouter, err := buildRouter(c, log)
 		if err != nil {
@@ -74,7 +69,6 @@ func TestTeamSpawnAndAwaitCarryTheSensitiveFlow(t *testing.T) {
 			return team.Dispatch(ctx, call)
 		})
 
-		// The orchestrator runs on a scripted fake model: read, spawn, await.
 		reg := model.NewEmptyRegistry()
 		for _, p := range []model.Profile{
 			{ID: "orch", Role: model.RolePlanner, Backend: "orch", ProviderKind: "vllm", Endpoint: "http://orch", ContextLength: 32000},

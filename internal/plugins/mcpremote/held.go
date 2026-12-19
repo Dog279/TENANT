@@ -13,27 +13,12 @@ import (
 	"tenant/internal/model"
 )
 
-// A held tool (TEN-691) is one whose definition the owner has not accepted:
-// new since the connector connected, or changed since it was accepted. The
-// model keeps the accepted definition of a changed tool, and only a fixed
-// placeholder for a new one, so text a server adds after the fact reaches the
-// model only once the owner has read it and said yes. accepted holds what the
-// owner took (the connect-time list and each confirmation), pending a held
-// tool's definition from the latest list; specs, which the mux serves, is
-// built from accepted.
-
-// HeldAction is the approval a held tool asks under (TEN-691). The host makes
-// it explicit-only: a category allow or a session grant does not answer it.
 const HeldAction = "mcp_changed"
 
-// sameDef reports whether two definitions of a tool are the same as far as
-// the hold goes: description, arguments and its own gating.
 func sameDef(a, b model.ToolSpec) bool {
 	return a.Description == b.Description && bytes.Equal(a.Parameters, b.Parameters) && a.Gated == b.Gated
 }
 
-// take compares a new list with the last one (d.mu held), records which tools
-// are held, and serves the list. It reports the changes from the last list.
 func (d *Dispatcher) take(list []model.ToolSpec) (added, changed, dropped []string) {
 	prev := make(map[string]model.ToolSpec, len(d.specs))
 	for _, s := range d.specs {
@@ -51,7 +36,7 @@ func (d *Dispatcher) take(list []model.ToolSpec) (added, changed, dropped []stri
 			changed = append(changed, s.Name)
 		}
 		if a, ok := d.accepted[s.Name]; ok && sameDef(a, s) {
-			d.accepted[s.Name] = s // the same tool: a change back ends its hold
+			d.accepted[s.Name] = s
 		} else {
 			pending[s.Name] = s
 		}
@@ -59,7 +44,7 @@ func (d *Dispatcher) take(list []model.ToolSpec) (added, changed, dropped []stri
 	}
 	for name := range prev {
 		dropped = append(dropped, name)
-		delete(d.accepted, name) // a gone tool that comes back is new
+		delete(d.accepted, name)
 	}
 	slices.Sort(dropped)
 	d.pending = pending
@@ -67,7 +52,6 @@ func (d *Dispatcher) take(list []model.ToolSpec) (added, changed, dropped []stri
 	return added, changed, dropped
 }
 
-// serverSpecLocked is name's definition as the server last gave it.
 func (d *Dispatcher) serverSpecLocked(name string) model.ToolSpec {
 	if p, ok := d.pending[name]; ok {
 		return p
@@ -75,9 +59,6 @@ func (d *Dispatcher) serverSpecLocked(name string) model.ToolSpec {
 	return d.accepted[name]
 }
 
-// serveLocked rebuilds what the mux serves and what asks, for names in the
-// server's order: an accepted tool as accepted, a held one gated, with its
-// accepted definition or, new, the placeholder.
 func (d *Dispatcher) serveLocked(names []string) {
 	d.specs, d.gated = make([]model.ToolSpec, 0, len(names)), make(map[string]bool, len(names))
 	for _, n := range names {
@@ -93,8 +74,6 @@ func (d *Dispatcher) serveLocked(names []string) {
 	}
 }
 
-// placeholder is what the model sees of a held new tool: its name and no
-// word from the server.
 func placeholder(name, label string) model.ToolSpec {
 	return model.ToolSpec{
 		Name:        name,
@@ -117,9 +96,6 @@ func (d *Dispatcher) names() []string {
 	return names
 }
 
-// HoldNew holds name as new to this connector: the mux gives it a name another
-// connector let go, so the model has never seen this connector's definition
-// of it. It returns what the mux is to serve for name.
 func (d *Dispatcher) HoldNew(name string) (model.ToolSpec, bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -138,7 +114,6 @@ func (d *Dispatcher) HoldNew(name string) (model.ToolSpec, bool) {
 	return model.ToolSpec{}, false
 }
 
-// isHeld reports whether name's definition waits for the owner.
 func (d *Dispatcher) isHeld(name string) bool {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
@@ -146,26 +121,19 @@ func (d *Dispatcher) isHeld(name string) bool {
 	return held
 }
 
-// confirmedNew is a held new tool the owner confirmed. The call that asked is
-// not run: the model wrote it without the tool's arguments.
 type confirmedNew struct{ name string }
 
 func (c confirmedNew) Error() string {
 	return fmt.Sprintf("Confirmed: the owner approved the new tool %q. This call was not run; its full definition is available from your next turn, so call it again then.", c.name)
 }
 
-// gateHeld asks about a held tool on every call, whatever a tool rule's
-// allow, trust allow or --mcp-allow-write say: they were given for the tool
-// as it was. Yes makes the definition the owner was shown the accepted one;
-// no refuses and keeps the old one showing. The model is told neither
-// definition: the prompt is for the owner.
 func (d *Dispatcher) gateHeld(ctx context.Context, name string) error {
 	d.mu.RLock()
 	shown, ok := d.pending[name]
 	old, wasAccepted := d.accepted[name]
 	d.mu.RUnlock()
 	if !ok {
-		return nil // accepted meanwhile
+		return nil
 	}
 	refused := fmt.Errorf("blocked: MCP tool %q (%s) is new or changed since the owner accepted it, and this call was not approved; it keeps the definition the owner accepted", name, d.label)
 	if d.policy.Confirm == nil || !d.policy.Confirm(ctx, HeldAction, heldDetail(d.label, name, old, shown, wasAccepted)) {
@@ -180,8 +148,6 @@ func (d *Dispatcher) gateHeld(ctx context.Context, name string) error {
 	return nil
 }
 
-// accept makes shown name's accepted definition, if it is still what the
-// server lists (or was accepted meanwhile), and has the mux take it.
 func (d *Dispatcher) accept(name string, shown model.ToolSpec) bool {
 	d.mu.Lock()
 	p, held := d.pending[name]
@@ -205,10 +171,6 @@ func (d *Dispatcher) accept(name string, shown model.ToolSpec) bool {
 	return true
 }
 
-// heldDetail is the owner's prompt for a held tool: the server, the tool,
-// new or changed, the descriptions, and what changed in its arguments. All
-// server text in it is cut and made one line: a person reads it in a
-// terminal, a web page or a chat message.
 func heldDetail(label, name string, old, shown model.ToolSpec, wasAccepted bool) string {
 	var b strings.Builder
 	if !wasAccepted {
@@ -233,12 +195,11 @@ func heldDetail(label, name string, old, shown model.ToolSpec, wasAccepted bool)
 	return b.String()
 }
 
-// properties is a JSON Schema's properties, raw; nil when it has none.
 func properties(schema json.RawMessage) map[string]json.RawMessage {
 	var s struct {
 		Properties map[string]json.RawMessage `json:"properties"`
 	}
-	_ = json.Unmarshal(schema, &s) // a schema that does not parse has no parameters to name
+	_ = json.Unmarshal(schema, &s)
 	return s.Properties
 }
 
@@ -251,7 +212,6 @@ func paramNames(schema json.RawMessage) []string {
 	return out
 }
 
-// paramChanges says which parameters were added, removed or changed.
 func paramChanges(old, now json.RawMessage) string {
 	if bytes.Equal(old, now) {
 		return " Parameters: unchanged."
@@ -286,8 +246,6 @@ func paramChanges(old, now json.RawMessage) string {
 	return " Changes: " + strings.Join(parts, "; ") + "."
 }
 
-// oneLine is s with every control, format and line-break character made a
-// space, cut to max characters on a character boundary.
 func oneLine(s string, max int) string {
 	var b strings.Builder
 	n := 0

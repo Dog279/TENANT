@@ -15,9 +15,6 @@ func TestDecoder(t *testing.T) {
 	}
 }
 
-// TestDecoderCursorInvalidation exercises Decode/DecodeTo's jump-based '&'/'\'
-// cursor tracking, where consuming one match can invalidate (and require
-// recomputing) the cached position of the other, or leave it untouched.
 func TestDecoderCursorInvalidation(t *testing.T) {
 	cases := []struct {
 		name string

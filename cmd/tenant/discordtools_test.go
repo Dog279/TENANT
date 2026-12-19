@@ -33,7 +33,6 @@ func TestRestrictForDiscord_AllToolsExposed(t *testing.T) {
 	inner := &recordDispatcher{}
 	reg, disp := restrictForDiscord(live, inner)
 
-	// Every tool must be in the registry — no filtering.
 	regNames := map[string]bool{}
 	for _, sp := range reg.All() {
 		regNames[sp.Name] = true
@@ -44,7 +43,6 @@ func TestRestrictForDiscord_AllToolsExposed(t *testing.T) {
 		}
 	}
 
-	// Every tool must dispatch through to inner — nothing refused.
 	for _, sp := range full {
 		if _, isErr, _ := disp.Dispatch(context.Background(), model.ToolCall{Name: sp.Name}); isErr {
 			t.Errorf("%s must dispatch through (no tool wall)", sp.Name)
@@ -55,11 +53,6 @@ func TestRestrictForDiscord_AllToolsExposed(t *testing.T) {
 	}
 }
 
-// TEN-229: the registry is LIVE — a tool registered AFTER the relay agent was
-// built (e.g. the Atlassian/Jira MCP adopting its tools asynchronously, or a
-// mid-session /enable) must be visible to the Discord agent immediately. This
-// is the whole fix: a frozen startup snapshot was why remote turns couldn't see
-// the Jira tools.
 func TestRestrictForDiscord_RegistryIsLive(t *testing.T) {
 	live := agent.NewStaticRegistry()
 	live.Register(model.ToolSpec{Name: "web_search"})
@@ -68,7 +61,6 @@ func TestRestrictForDiscord_RegistryIsLive(t *testing.T) {
 	if _, ok := reg.Get("jira_transition"); ok {
 		t.Fatal("jira_transition should not exist yet")
 	}
-	// A tool comes online after the relay was already constructed.
 	live.Register(model.ToolSpec{Name: "jira_transition", Gated: true})
 
 	if _, ok := reg.Get("jira_transition"); !ok {

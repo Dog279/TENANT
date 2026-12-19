@@ -12,8 +12,6 @@ import (
 	"tenant/internal/model"
 )
 
-// echoLLM echoes the last user message (the rendered source) back as the summary,
-// so a test can assert WHICH source the compressor summarized from.
 type echoLLM struct{}
 
 func (echoLLM) Generate(_ context.Context, req model.GenerateRequest) (*model.GenerateResponse, error) {
@@ -46,8 +44,6 @@ func TestCompactWithArchive_AllowlistPreservation(t *testing.T) {
 		{Role: "assistant", Content: "recent tail one", Timestamp: at(4)},
 		{Role: "assistant", Content: "recent tail two", Timestamp: at(5)},
 	}
-	// Fixed, marker-free summary: any identifier in the output can ONLY have come
-	// from the deterministic verbatim allowlist.
 	c := &Compressor{Router: fakeSource{llm: &fakeLLM{summary: "## Active Task\ndid stuff"}}, TailTokens: 8, MinMessages: 4}
 	out, changed, err := c.Compact(context.Background(), msgs)
 	if err != nil || !changed {
@@ -86,10 +82,6 @@ func TestCompactWithArchive_FromArchiveAndTagResolution(t *testing.T) {
 			t.Fatalf("append: %v", err)
 		}
 	}
-	// Working set: head placeholders that do NOT contain the archived token, plus a
-	// recent tail, timestamped well after the archived span. (In production the head
-	// turns are themselves archived; here we omit them to prove the summary is built
-	// from the ARCHIVE, not the in-memory head.)
 	tb := base.Add(time.Hour)
 	at := func(n int) time.Time { return tb.Add(time.Duration(n) * time.Second) }
 	msgs := []working.Message{
@@ -118,7 +110,6 @@ func TestCompactWithArchive_FromArchiveAndTagResolution(t *testing.T) {
 	if sm.Meta["source_msg_count"] != 5 {
 		t.Errorf("source_msg_count = %v, want 5", sm.Meta["source_msg_count"])
 	}
-	// Tag -> archive resolution: the source_before tag re-fetches exactly the span.
 	before, ok := sm.Meta["source_before"].(int64)
 	if !ok {
 		t.Fatalf("source_before not int64: %T", sm.Meta["source_before"])

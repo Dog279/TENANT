@@ -14,8 +14,6 @@ func (o *withXHTML) applyTaskListItemHTMLRendererOption(c *taskListItemHTMLRende
 	c.XHTML = o.value
 }
 
-// WithXHTML is a functional option that indicates that table and task list
-// elements should be rendered as XHTML.
 func WithXHTML() interface {
 	TableHTMLRendererOption
 	TaskListItemHTMLRendererOption
@@ -31,8 +29,6 @@ func (o *withIsInTightBlockFunc) applyTaskListItemHTMLRendererOption(c *taskList
 	c.IsInTightBlockFunc = o.IsInTightBlockFunc
 }
 
-// WithIsInTightBlockFunc is a functional option that sets the function to determine
-// whether the list item is in a tight block.
 func WithIsInTightBlockFunc(f html.IsInTightBlockFunc) interface {
 	TaskListItemHTMLRendererOption
 } {

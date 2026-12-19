@@ -9,16 +9,12 @@ import (
 	"time"
 )
 
-// On Windows a file that anything has open cannot be replaced. A save waits
-// a moment like that out. If the file stays open, the caller is told, the
-// change is not half made, and it goes through once the file is let go.
 func TestSaveOutlastsAFileHeldOpen(t *testing.T) {
 	m := newMaster(t)
 	one, _ := m.add(t, "one", StateConfirmed)
 	two, _ := m.add(t, "two", StateConfirmed)
 	path := StorePath(m.dir)
 
-	// Open for a moment, as a scanner has it.
 	held := must(os.Open(path))(t)
 	release := time.AfterFunc(150*time.Millisecond, func() { _ = held.Close() })
 	defer release.Stop()
@@ -29,7 +25,6 @@ func TestSaveOutlastsAFileHeldOpen(t *testing.T) {
 		t.Fatalf("the revoke is not in the file: %v", err)
 	}
 
-	// Open for good.
 	stuck := must(os.Open(path))(t)
 	defer stuck.Close()
 	before := must(os.ReadFile(path))(t)
@@ -47,7 +42,7 @@ func TestSaveOutlastsAFileHeldOpen(t *testing.T) {
 	if err := m.store.Check(two.ID); err != nil {
 		t.Errorf("after a failed pause the machine is not as it was: %v", err)
 	}
-	if left := must(os.ReadDir(m.dir))(t); len(left) != 3 { // fleet.json, its lock, the identity
+	if left := must(os.ReadDir(m.dir))(t); len(left) != 3 {
 		t.Errorf("a failed save left files behind: %v", left)
 	}
 
@@ -60,10 +55,6 @@ func TestSaveOutlastsAFileHeldOpen(t *testing.T) {
 	}
 }
 
-// A lookup outlasts fleet.json held for itself alone for a moment, as a
-// scanner holds a file that was just written. One refused read made the
-// lookup ErrUnreadable, which drops a tool's result or refuses a machine's
-// handshake (TEN-664). The pattern of TestChildFileOutlastsAFileHeldForItselfAlone.
 func TestLookupOutlastsAFileHeldForItselfAlone(t *testing.T) {
 	withoutBackupPrivilege(t)
 	m := newMaster(t)
@@ -71,7 +62,7 @@ func TestLookupOutlastsAFileHeldForItselfAlone(t *testing.T) {
 	if err := m.store.Check(one.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := Open(m.dir).Pause(one.ID); err != nil { // another process's change: the next lookup reads the file
+	if err := Open(m.dir).Pause(one.ID); err != nil {
 		t.Fatal(err)
 	}
 	held := holdUnshared(t, StorePath(m.dir))

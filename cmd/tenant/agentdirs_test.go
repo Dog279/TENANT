@@ -7,8 +7,6 @@ import (
 	"testing"
 )
 
-// `tenant agents` edits the config its --config names, in either flag form
-// and anywhere among the arguments, and never reads a flag as the model.
 func TestAgentsCommandHonorsTheDirFlags(t *testing.T) {
 	dir, data := t.TempDir(), t.TempDir()
 	cfg := `{"schema_version":2,"provider":"zai","providers":{"zai":{"kind":"zai","model":"glm-4.6"}}}`

@@ -1,14 +1,7 @@
 package shadow
 
-// Bech32 (BIP 173), the encoding age writes its keys in, over byte slices.
-// age's own encoder takes and returns Go strings, and a string that holds a
-// secret key cannot be wiped. These two functions work between slices the
-// caller owns (locked buffers, for a secret) and keep the data in no table
-// or slice of their own: a few bits at a time pass through local variables.
-
 const bech32Alphabet = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
 
-// bech32Value maps a lowercase character to its five bits, or -1.
 var bech32Value = func() (t [128]int8) {
 	for i := range t {
 		t[i] = -1
@@ -28,8 +21,6 @@ func bech32Step(chk uint32, v byte) uint32 {
 	return chk
 }
 
-// bech32Start is the checksum state after the human-readable part, which is
-// lowercase.
 func bech32Start(hrp string) uint32 {
 	chk := uint32(1)
 	for i := range len(hrp) {
@@ -42,11 +33,8 @@ func bech32Start(hrp string) uint32 {
 	return chk
 }
 
-// bech32Len is the length of the encoding of n bytes under hrp.
 func bech32Len(hrp string, n int) int { return len(hrp) + 1 + (n*8+4)/5 + 6 }
 
-// bech32Encode writes the lowercase encoding of data under hrp to dst, which
-// is bech32Len(hrp, len(data)) long.
 func bech32Encode(dst []byte, hrp string, data []byte) {
 	n := copy(dst, hrp)
 	dst[n] = '1'
@@ -80,11 +68,6 @@ func bech32Encode(dst []byte, hrp string, data []byte) {
 	}
 }
 
-// bech32Decode reads text as the encoding of len(dst) bytes under hrp and
-// writes them to dst. text is all lowercase or all uppercase. It reports
-// false, with dst in an unknown state, for anything else: another prefix,
-// another length, a character outside the alphabet, a bad checksum, padding
-// that is not zero.
 func bech32Decode(dst []byte, hrp string, text []byte) bool {
 	if len(text) != bech32Len(hrp, len(dst)) {
 		return false
@@ -124,7 +107,7 @@ func bech32Decode(dst []byte, hrp string, text []byte) bool {
 		v := byte(bech32Value[c])
 		chk = bech32Step(chk, v)
 		if i >= len(body)-6 {
-			continue // the checksum itself
+			continue
 		}
 		acc = (acc<<5 | uint32(v)) & 0xfff
 		bits += 5
@@ -134,6 +117,5 @@ func bech32Decode(dst []byte, hrp string, text []byte) bool {
 			n++
 		}
 	}
-	// What is left over is padding: less than one character's worth, all zero.
 	return chk == 1 && n == len(dst) && bits < 5 && acc&(1<<bits-1) == 0
 }

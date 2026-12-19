@@ -1,7 +1,5 @@
 package wiki
 
-// White-box tests for the Obsidian parsing/resolution internals.
-
 import (
 	"reflect"
 	"testing"
@@ -72,13 +70,13 @@ func TestResolver(t *testing.T) {
 			t.Errorf("resolve(%q)=%q,%v want %q,%v", target, got, ok, want, wantOK)
 		}
 	}
-	check("Goroutines", "Goroutines.md", true)           // basename
-	check("goroutines", "Goroutines.md", true)           // case-insensitive
-	check("Green Threads", "Goroutines.md", true)        // alias
-	check("Channels", "topics/Channels.md", true)        // basename in subdir
-	check("topics/Channels", "topics/Channels.md", true) // path-qualified
-	check("Dup", "a/Dup.md", true)                       // ambiguous → smallest path
-	check("Nope", "", false)                             // unresolved
+	check("Goroutines", "Goroutines.md", true)
+	check("goroutines", "Goroutines.md", true)
+	check("Green Threads", "Goroutines.md", true)
+	check("Channels", "topics/Channels.md", true)
+	check("topics/Channels", "topics/Channels.md", true)
+	check("Dup", "a/Dup.md", true)
+	check("Nope", "", false)
 }
 
 func eq(a, b []string) bool {

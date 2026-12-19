@@ -7,16 +7,10 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
-// assetEntriesJS is what the page's Performance API saw of the stylesheet
-// and Datastar: each one's URL and the bytes it took from the network (0
-// when the browser's cache answered).
 const assetEntriesJS = `performance.getEntriesByType('resource')
   .filter(e => /\/(styles\.css|datastar\.js)/.test(new URL(e.name).pathname))
   .map(e => ({url: e.name, transfer: e.transferSize}))`
 
-// The second page a browser opens takes the stylesheet and Datastar from its
-// cache: they are linked by content hash and immutable, so not a byte of
-// them crosses the network again.
 func TestAssetsCachedInChrome(t *testing.T) {
 	s := harnessServer(t, Config{Addr: "127.0.0.1:0", Auth: GenerateToken()}, populated, nil)
 	ctx, srv := chromeSignedIn(t, s, 1280, 900, "/")

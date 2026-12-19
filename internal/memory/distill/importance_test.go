@@ -10,8 +10,6 @@ import (
 	"tenant/internal/memory/semantic"
 )
 
-// A distilled fact's importance (1-10) must land in a fact_signals row
-// (mapped to 0..1, confirm_count=1).
 func TestRun_ImportanceFlowsToSignals(t *testing.T) {
 	s := newScaffold(t)
 	ctx := context.Background()
@@ -41,8 +39,6 @@ func TestRun_ImportanceFlowsToSignals(t *testing.T) {
 	}
 }
 
-// A missing importance score must NOT skew the signal — it falls back to
-// the neutral default at insert (echo-backend / older-model safety).
 func TestRun_MissingImportanceIsNeutral(t *testing.T) {
 	s := newScaffold(t)
 	ctx := context.Background()
@@ -65,8 +61,6 @@ func TestRun_MissingImportanceIsNeutral(t *testing.T) {
 	}
 }
 
-// Reaffirming a fact with a LOWER score must average importance DOWN
-// (agreement-averaging, not a one-way ratchet — review finding 4).
 func TestRun_ReaffirmAveragesImportanceDown(t *testing.T) {
 	s := newScaffold(t)
 	ctx := context.Background()
@@ -85,12 +79,10 @@ func TestRun_ReaffirmAveragesImportanceDown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Seed as if the distiller scored it 9/10 once.
 	if err := s.sstore.UpsertSignals(ctx, semantic.Signals{FactID: factID, Importance: 0.9, ConfirmCount: 1}); err != nil {
 		t.Fatal(err)
 	}
 
-	// A new, embedding-identical extraction scores it only 5/10.
 	ep := s.insertEpisode("I use Go", "ok", vecA())
 	scriptFacts(s.fakeLLM, `{"facts":[
 		{"fact":"User prefers Go for backend.","confidence":0.8,"importance":5,"source_episode_ids":[`+strconv.FormatInt(ep, 10)+`]}
@@ -105,7 +97,7 @@ func TestRun_ReaffirmAveragesImportanceDown(t *testing.T) {
 		t.Fatalf("expected 1 reaffirm, got %+v", res)
 	}
 	sig, _ := s.sstore.GetSignals(ctx, factID)
-	if math.Abs(sig.Importance-0.7) > 1e-9 { // (0.9*1 + 0.5)/2
+	if math.Abs(sig.Importance-0.7) > 1e-9 {
 		t.Errorf("reaffirmed importance = %v, want 0.7 (averaged down)", sig.Importance)
 	}
 	if sig.ConfirmCount != 2 {

@@ -1,10 +1,5 @@
 package main
 
-// githubdashctl.go adapts the GitHub watch list to the dashboard's Integrations
-// page, the same way dashCron adapts the cron manager. The storage, parsing and
-// per-repo write semantics all live in githubTUIControl - this is a view-type
-// translation, so the web page and /github can never drift apart in behavior.
-
 import (
 	"tenant/internal/dashboard"
 )
@@ -39,8 +34,6 @@ func (a dashGitHubRepos) Remove(repo string) error {
 		return err
 	}
 	if !ok {
-		// Report it rather than silently succeeding: on a web form a no-op
-		// "Stop watching" looks identical to a successful one.
 		return errNotWatched(repo)
 	}
 	return nil

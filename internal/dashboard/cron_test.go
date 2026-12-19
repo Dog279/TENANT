@@ -14,9 +14,6 @@ import (
 	"testing"
 )
 
-// fakeCronCtl's jobs change as the real control's do (an added job is
-// listed, a removed one goes, a job turned off shows off), under mu, so a
-// browser test's server and the test can share it.
 type fakeCronCtl struct {
 	mu          sync.Mutex
 	jobs        []CronJobView
@@ -29,9 +26,9 @@ type fakeCronCtl struct {
 	addTZ       string
 	addErr      error
 	removeCalls []string
-	enableCalls []string // "id:true"/"id:false"
+	enableCalls []string
 	runCalls    []string
-	trigCalls   []string // "id|payload"
+	trigCalls   []string
 	trigErr     error
 	execOn      bool
 	execCalls   []bool
@@ -99,7 +96,6 @@ func (f *fakeCronCtl) SetExec(on bool) error {
 	return nil
 }
 
-// set runs change under the lock, for a test sharing f with a server.
 func (f *fakeCronCtl) set(change func()) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -124,7 +120,7 @@ func cronPostForm(t *testing.T, s *Server, path, body string) *httptest.Response
 }
 
 func TestCron_PageNotConfigured(t *testing.T) {
-	s := cronServer(nil) // cron control never set
+	s := cronServer(nil)
 	rec := httptest.NewRecorder()
 	s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/cron", nil))
 	if rec.Code != http.StatusOK {
@@ -144,7 +140,6 @@ func TestCron_PageListsJobs(t *testing.T) {
 	rec := httptest.NewRecorder()
 	s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/cron", nil))
 	body := rec.Body.String()
-	// TEN-427: the job row says what went wrong; TEN-420: the when box offers presets.
 	for _, want := range []string{"nightly", "0 9 * * *", "run the tests", "abc", "Turn off", "Run now",
 		"last run failed: model unreachable", `name="preset"`, "0 9 * * 1-5"} {
 		if !strings.Contains(body, want) {
@@ -153,8 +148,6 @@ func TestCron_PageListsJobs(t *testing.T) {
 	}
 }
 
-// A hostile job name/prompt must be HTML-escaped (html/template), never
-// reflected as live markup.
 func TestCron_PageEscapesJobFields(t *testing.T) {
 	fc := &fakeCronCtl{jobs: []CronJobView{
 		{ID: "x", Name: `<img src=x onerror=alert(1)>`, Spec: "@daily", Prompt: `</script><b>pwn</b>`, Enabled: true},
@@ -186,7 +179,6 @@ func TestCron_AddForm(t *testing.T) {
 	}
 }
 
-// TEN-420: a preset schedules when nothing was typed; a typed line wins.
 func TestCron_AddFormPreset(t *testing.T) {
 	fc := &fakeCronCtl{}
 	s := cronServer(fc)
@@ -251,7 +243,6 @@ func TestCron_EnableDeleteRunForms(t *testing.T) {
 	}
 }
 
-// The nil-guarded form handlers must not panic when cron is unconfigured.
 func TestCron_FormsNilSafe(t *testing.T) {
 	s := cronServer(nil)
 	if rec := cronPostForm(t, s, "/cron/add", "spec=@daily&prompt=x"); rec.Code != http.StatusSeeOther {
@@ -259,10 +250,6 @@ func TestCron_FormsNilSafe(t *testing.T) {
 	}
 }
 
-// The global cron-exec kill-switch used to be reachable ONLY from the TUI, so an
-// operator managing the box remotely could not turn it on — and with it off, an
-// exec-opted-in job silently loses its gated tools (the daily brief could not
-// call discord_send_message). Drive it from the dashboard instead.
 func TestCron_ExecToggleFromDashboard(t *testing.T) {
 	f := &fakeCronCtl{}
 	s := cronServer(f)
@@ -281,8 +268,6 @@ func TestCron_ExecToggleFromDashboard(t *testing.T) {
 		t.Fatalf("disable did not reach the control: on=%v calls=%v", f.execOn, f.execCalls)
 	}
 
-	// The page must show the live state, or the operator cannot tell whether the
-	// switch is on without reading config.
 	f.execOn = true
 	req := httptest.NewRequest("GET", "/cron", nil)
 	rec := httptest.NewRecorder()
@@ -292,10 +277,6 @@ func TestCron_ExecToggleFromDashboard(t *testing.T) {
 	}
 }
 
-// Every Scheduled jobs form answers a Datastar post in place: the toast, the
-// status strip, an emptied #jobs-flash and #jobs-body, never a 303 the fetch
-// would follow. Only a job added sends #jobs-add. With no control the page
-// says so.
 func TestCron_InlineAnswersEveryForm(t *testing.T) {
 	forms := map[string]url.Values{
 		"/cron/add":    {"spec": {"@daily"}, "prompt": {"report"}},
@@ -330,12 +311,6 @@ func TestCron_InlineAnswersEveryForm(t *testing.T) {
 	}
 }
 
-// A job changed in place: the toast says so and its card shows it. An added
-// job is listed and the add form comes back under a new id, so its boxes are
-// empty. An error is an alert with the plain message and nothing
-// re-rendered, so what was typed stays. A plain post still gets the 303 and
-// its flash, and Delete without its confirm step is still 428. A job that
-// has gone since the page was drawn is an alert, not a false success.
 func TestCron_Inline(t *testing.T) {
 	c := installCapture(t)
 	fc := &fakeCronCtl{jobs: []CronJobView{{ID: "j1", Name: "nightly", Spec: "@daily", Enabled: true}, {ID: "j2", Spec: "@hourly", Enabled: true}}}
@@ -383,8 +358,6 @@ func TestCron_Inline(t *testing.T) {
 		t.Errorf("a plain post: %d to %q, want 303 to /cron with its flash", rec.Code, loc)
 	}
 
-	// A stale page: a job deleted elsewhere is named as gone, and nothing
-	// is called or re-rendered, rather than a success the engine didn't do.
 	for _, path := range []string{"/cron/enable", "/cron/run", "/cron/delete"} {
 		body = post(path, url.Values{"job": {"gone"}, "enabled": {"false"}, "confirm": {"yes"}}, datastar)
 		if !strings.Contains(body, `<div id="toast" class="toast err" role="alert"><span class="toast-text">That job isn&#39;t there any more.`) || strings.Contains(body, `id="jobs-body"`) {
@@ -403,14 +376,12 @@ func TestCron_Inline(t *testing.T) {
 	}
 }
 
-// The Custom card's boxes make one crontab line (TEN-547), or a plain reason
-// why they don't.
 func TestCustomSpec(t *testing.T) {
 	for _, c := range []struct {
 		form, spec, problem string
 	}{
 		{"repeat=weekly&minute=30&slot=0-9&slot=0-10&slot=0-11&slot=2-9&slot=2-10&slot=2-11", "30 9-11 * * 1,3", ""},
-		{"slot=6-8&slot=5-8", "0 8 * * 0,6", ""}, // Sunday is crontab's 0; weekly is the default
+		{"slot=6-8&slot=5-8", "0 8 * * 0,6", ""},
 		{"repeat=weekly&slot=0-9&slot=1-9&slot=2-9&slot=3-9&slot=4-9&slot=5-9&slot=6-9", "0 9 * * *", ""},
 		{"repeat=daily&minute=15&slot=3-7&slot=5-19", "15 7,19 * * *", ""},
 		{"repeat=monthly&date=2026-03-31&slot=0-6", "0 6 31 * *", ""},
@@ -429,9 +400,6 @@ func TestCustomSpec(t *testing.T) {
 	}
 }
 
-// Custom on the add form reaches the control as one schedule, with the time
-// zone picked from the list; boxes that make no schedule add nothing and say
-// why (TEN-547).
 func TestCronAdd_CustomSchedule(t *testing.T) {
 	fc := &fakeCronCtl{}
 	s := cronServer(fc)
@@ -446,10 +414,6 @@ func TestCronAdd_CustomSchedule(t *testing.T) {
 	}
 }
 
-// TestCron_Webhook is POST /api/cron/{id}/run (TEN-593): with the dashboard's
-// key it starts the job with the body as its payload (whitespace trimmed) and
-// answers 202; without the key nothing runs; an unknown job, a payload that is
-// not text or is too large, and a job that refuses a payload each say why.
 func TestCron_Webhook(t *testing.T) {
 	fc := &fakeCronCtl{jobs: []CronJobView{{ID: "abc", Name: "alerts", Enabled: true}}}
 	s := authedServer()
@@ -460,7 +424,7 @@ func TestCron_Webhook(t *testing.T) {
 			req.Header.Set("Authorization", "Bearer s3cret")
 		}
 		rec := httptest.NewRecorder()
-		s.served().ServeHTTP(rec, req) // the production chain: secure() checks the key
+		s.served().ServeHTTP(rec, req)
 		return rec
 	}
 	if rec := post("/api/cron/abc/run", []byte(" {\"alert\":\"disk full\"}\n"), true); rec.Code != http.StatusAccepted ||

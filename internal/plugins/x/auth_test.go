@@ -13,8 +13,6 @@ import (
 	"time"
 )
 
-// PKCE is the security boundary: a wrong challenge/method silently
-// breaks the flow (or weakens it). Verify the S256 math + auth URL.
 func TestPKCE_ChallengeAndAuthURL(t *testing.T) {
 	v := newVerifier()
 	if len(v) < 43 || len(v) > 128 {
@@ -58,13 +56,13 @@ func TestPKCESource_RefreshRotatesAndPersists(t *testing.T) {
 	now := time.Date(2026, 5, 18, 12, 0, 0, 0, time.UTC)
 	path := writeStore(t, tokenStore{
 		ClientID: "CID", Access: "acc-1", Refresh: "ref-1",
-		Expiry: now.Add(-time.Minute), // already expired ⇒ must refresh
+		Expiry: now.Add(-time.Minute),
 	})
 	src, err := newPKCESource(path, srv.Client(), func() time.Time { return now })
 	if err != nil {
 		t.Fatalf("newPKCESource: %v", err)
 	}
-	src.tok = srv.URL // point token endpoint at the fake
+	src.tok = srv.URL
 
 	tok, err := src.token(context.Background())
 	if err != nil || tok != "acc-2" {
@@ -75,7 +73,6 @@ func TestPKCESource_RefreshRotatesAndPersists(t *testing.T) {
 		t.Errorf("refresh form wrong: %v", gotForm)
 	}
 
-	// Rotation persisted to disk.
 	reloaded, err := loadStore(path)
 	if err != nil {
 		t.Fatal(err)
@@ -83,11 +80,9 @@ func TestPKCESource_RefreshRotatesAndPersists(t *testing.T) {
 	if reloaded.Refresh != "ref-2" || reloaded.Access != "acc-2" {
 		t.Errorf("rotated token not persisted: %+v", reloaded)
 	}
-	// Still valid ⇒ cached, no second network call.
 	if _, _ = src.token(context.Background()); calls != 1 {
 		t.Errorf("expected cached (1 call), got %d", calls)
 	}
-	// A fresh source reads the rotated token straight from disk.
 	src2, err := newPKCESource(path, srv.Client(), func() time.Time { return now })
 	if err != nil {
 		t.Fatal(err)
@@ -148,7 +143,7 @@ func TestNewPKCESource_RejectsMissing(t *testing.T) {
 	if _, err := newPKCESource("/no/such/file", http.DefaultClient, nil); err == nil {
 		t.Error("missing token store must error with a login hint")
 	}
-	p := writeStore(t, tokenStore{ClientID: "C", Access: "a"}) // no refresh
+	p := writeStore(t, tokenStore{ClientID: "C", Access: "a"})
 	if _, err := newPKCESource(p, http.DefaultClient, nil); err == nil {
 		t.Error("store without refresh_token must error")
 	}

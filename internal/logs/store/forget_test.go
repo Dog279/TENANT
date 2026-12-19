@@ -12,8 +12,6 @@ import (
 	"tenant/internal/logs/event"
 )
 
-// secretWord is what a forgotten session said; after Forget no byte of the
-// database or its WAL holds it.
 const secretWord = "zanzibarstreet"
 
 func inSession(e event.Event, session, trace string) event.Event {
@@ -34,10 +32,6 @@ func fileBytes(t *testing.T, path string) []byte {
 	return all
 }
 
-// Forgetting a session deletes its events and its runs' events from every log
-// but security, where the record is tombstoned; the full-text index, the
-// rollups and the log sizes follow, and no copy of the text stays in the
-// database or the WAL.
 func TestForgetSessionFollowsTheRecipe(t *testing.T) {
 	path := tempDB(t)
 	s := open(t, path, "")
@@ -122,9 +116,6 @@ func TestForgetSessionFollowsTheRecipe(t *testing.T) {
 	}
 }
 
-// Archives are rewritten too: another log's events go, a security record
-// becomes a tombstone that keeps its hash, a closing line stays, and a file
-// left empty is removed. A dry run only counts.
 func TestForgetArchivedRewritesTheArchives(t *testing.T) {
 	dir := t.TempDir()
 	turns := filepath.Join(dir, "turns-1-3.ndjson.gz")

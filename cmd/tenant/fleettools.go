@@ -1,28 +1,5 @@
 package main
 
-// fleettools.go is the fleet as the master's agent sees it:
-// the fleet_* tools, the roster line in
-// its context, and everything between a child's answer and the model.
-//
-// What holds here, whatever a child sends:
-//
-//   - A call is made only to a machine the operator confirmed, found by the
-//     name the operator gave it, from an origin that was opened for the fleet
-//     and may reach that machine (Decider.Reach), reads included.
-//   - Nothing is approved here by a tool's name. The child's tools keep their
-//     gates; what they ask comes up the link and the machine's scheme decides
-//     it (Call.Confirm). The one question the master asks itself is before a
-//     fleet_call that nothing vouches for.
-//   - Once a turn has an answer from one machine, a call to another machine
-//     that is not a plain read asks, whatever that machine's scheme allows.
-//   - A child's text reaches the model inside a frame it cannot close, with
-//     every character that draws nothing shown as its code point, labelled
-//     sensitive and untrusted with the machine as its source, on a failure
-//     too. A description or a schema a child gives for a tool Tenant ships is
-//     never shown: the master's own copy is.
-//   - A call is sent once. A dropped link is "outcome unknown", with the call
-//     id to ask about later; nothing is queued and nothing is sent again.
-
 import (
 	"bytes"
 	"cmp"
@@ -52,51 +29,32 @@ import (
 	"tenant/internal/runtrace"
 )
 
-// fleetToolDeps is what the tools need from the process that runs them. The
-// fleet's listener is started elsewhere; this is the whole seam.
 type fleetToolDeps struct {
-	manager func() *fleet.Manager                     // nil result: this process does not hold the fleet
-	store   func() *fleet.Store                       // nil result: no fleet in this config dir
-	origin  func(ctx context.Context) approval.Origin // the turn's origin
-	schemes *approval.Fleet                           // per-machine approval schemes
-	// heldBy names the process that holds the fleet when it is not this one,
-	// or "" (nil: this seam cannot tell).
-	heldBy func() string
+	manager func() *fleet.Manager
+	store   func() *fleet.Store
+	origin  func(ctx context.Context) approval.Origin
+	schemes *approval.Fleet
+	heldBy  func() string
 }
 
-var fleetDeps *fleetToolDeps // nil: no fleet, no tools, no roster line
+var fleetDeps *fleetToolDeps
 
 const (
-	fleetLabel = "fleet" // the tools' label in the mux
-	// fleetCallAction is the one action the master asks about itself: a
-	// fleet_call to a tool nothing vouches for. It is explicit-only, so
-	// "always" on its card covers that one call and a category's allow never
-	// answers it; an exact tool rule in the machine's scheme does.
+	fleetLabel      = "fleet"
 	fleetCallAction = "fleet_call"
-	// fleetProvenance starts the flow label of everything a machine returned.
 	fleetProvenance = "fleet:"
 
-	// fleetMaxContent is the most file content one fleet_write, fleet_edit or
-	// fleet_copy carries: a cap, not paging. The link's frame is 4 MiB with the
-	// JSON escaping counted, so the encoded call is checked too (fleetMaxArgs).
 	fleetMaxContent = 3 << 20
 	fleetMaxArgs    = transport.DefaultMaxFrameSize - 64<<10
-	fleetMaxShown   = 1 << 20 // a machine's text as the model is shown it, after escaping
-	fleetRosterMax  = 50      // machines the context lists by name
+	fleetMaxShown   = 1 << 20
+	fleetRosterMax  = 50
 	fleetNameMax    = 63
 )
 
-// fleetServedByTool are the machine's tools the fleet_* tools stand for.
-// fleet_tools leaves them out: it lists the others.
 var fleetServedByTool = map[string]bool{
 	"os_exec": true, "os_process": true, "os_read_file": true, "os_list_dir": true, "os_write_file": true, "os_edit_file": true,
 }
 
-// fleetToolSpecs are the tools as the model sees them. Gated marks the ones
-// whose call can raise an approval (an unattended read-only surface cuts
-// them); Outbound the ones whose arguments land on another machine, so the
-// egress check reads them. Results carry no static label: each is labelled
-// with its machine when it returns (fleetTarget.label).
 func fleetToolSpecs() []model.ToolSpec {
 	const host = `"host":{"type":"string","description":"the machine's name, as your context lists it"}`
 	obj := func(props string, req ...string) json.RawMessage {
@@ -131,17 +89,12 @@ func fleetToolSpecs() []model.ToolSpec {
 		{Name: "fleet_call", Description: "Call any tool a fleet machine serves, by name, with that tool's own arguments (fleet_tools lists them). GATED: a tool that asks for itself asks the operator as usual, and a tool Tenant does not ship asks before it is sent.",
 			Parameters: obj(host+`,"tool":{"type":"string"},"arguments":{"type":"object","description":"the tool's own arguments"}`, "host", "tool"),
 			Gated:      true, Outbound: true},
-		// Outbound: a note that quotes what a machine returned is checked
-		// like any other flow of that text, so a machine's words do not
-		// become a note unseen.
 		{Name: "fleet_note", Description: "Record a fact about a fleet machine in that machine's memory, in your own words: one sentence, at most 1000 characters. Nothing is sent to the machine. It is recalled later as a note made with fleet_note.",
 			Parameters: obj(host+`,"fact":{"type":"string","description":"the fact, one sentence"}`, "host", "fact"),
 			Outbound:   true},
 	}
 }
 
-// fleetBuiltins are the tools that ship in this binary, by name, as this
-// master describes them. For such a tool only the name is taken from a child.
 var fleetBuiltins = sync.OnceValue(func() map[string]model.ToolSpec {
 	out := map[string]model.ToolSpec{}
 	for _, d := range plugins().All() {
@@ -155,11 +108,6 @@ var fleetBuiltins = sync.OnceValue(func() map[string]model.ToolSpec {
 	return out
 })
 
-// --- which machines there are ---
-
-// fleetChildren lists the machines the agent is told about: the confirmed
-// ones, paused ones among them. held says this process holds their links, so
-// Online means something. A fleet.json that cannot be read is an error.
 func fleetChildren() (list []fleet.MachineStatus, held bool, err error) {
 	d := fleetDeps
 	if d == nil || d.store == nil || d.schemes == nil {
@@ -188,7 +136,6 @@ func fleetChildren() (list []fleet.MachineStatus, held bool, err error) {
 	return list, held, err
 }
 
-// holder is the manager of the process that holds the fleet, or nil.
 func (d *fleetToolDeps) holder() *fleet.Manager {
 	if d.manager == nil {
 		return nil
@@ -196,18 +143,8 @@ func (d *fleetToolDeps) holder() *fleet.Manager {
 	return d.manager()
 }
 
-// fleetToolSync returns the call that keeps the fleet tools on local in step
-// with the fleet: registered while a confirmed machine exists, gone when the
-// last one is. A main agent's tool set runs it before each turn's tools are
-// chosen (composite.Search), so no prompt carries the tools without a child.
-// host is this computer's own tool dispatcher, for fleet_copy's local end.
-// While fleet.json cannot be read the tools stay as they were: every call is
-// refused then anyway.
 func fleetToolSync(local *toolMux, host agent.ToolDispatcher) func() {
 	p := &fleetToolPlugin{host: host}
-	// The fleet speaks in the prompt (its Fleet section), so its tools stay in
-	// the working set when tools load on demand, while they are registered
-	// (TEN-687).
 	for _, s := range p.Tools() {
 		local.Pin(s.Name)
 	}
@@ -225,8 +162,6 @@ func fleetToolSync(local *toolMux, host agent.ToolDispatcher) func() {
 	}
 }
 
-// fleetOS is a machine's OS as one of four fixed words. What a machine says
-// about itself never reaches a prompt as it said it.
 func fleetOS(reported string) string {
 	switch reported {
 	case "windows", "linux":
@@ -237,7 +172,6 @@ func fleetOS(reported string) string {
 	return "unknown"
 }
 
-// fleetState is whether a machine can be worked on, as one of four fixed words.
 func fleetState(m fleet.MachineStatus, held bool) string {
 	switch {
 	case m.State == fleet.StatePaused:
@@ -250,8 +184,6 @@ func fleetState(m fleet.MachineStatus, held bool) string {
 	return "offline"
 }
 
-// fleetNameOK reports a name the store would accept: letters, digits, '.',
-// '-' and '_'. A name that is anything else is never written into a prompt.
 func fleetNameOK(s string) bool {
 	if len(s) == 0 || len(s) > fleetNameMax {
 		return false
@@ -267,15 +199,8 @@ func fleetNameOK(s string) bool {
 	return true
 }
 
-// fleetRoster is what the agent's context says about the fleet: one line per
-// machine with its name, its OS and whether it is online, each from a fixed
-// set of words. Empty while there is no machine. The agent is told the hosts
-// that exist so that it need not ask, and so that a host it was never told
-// about stands out.
 func fleetRoster() string { return fleetRosterWhere(nil) }
 
-// fleetRosterOf is the roster of the machines with these ids alone: what a
-// cron job opened for them is told. Empty for an empty list.
 func fleetRosterOf(ids []string) string {
 	if len(ids) == 0 {
 		return ""
@@ -283,7 +208,6 @@ func fleetRosterOf(ids []string) string {
 	return fleetRosterWhere(func(id string) bool { return slices.Contains(ids, id) })
 }
 
-// fleetRosterWhere is the roster of the machines keep takes (nil: all).
 func fleetRosterWhere(keep func(id string) bool) string {
 	list, held, err := fleetChildren()
 	if keep != nil {
@@ -297,7 +221,7 @@ func fleetRosterWhere(keep func(id string) bool) string {
 	shown := 0
 	for _, m := range list {
 		if !fleetNameOK(m.Name) {
-			continue // not a name the operator could have given
+			continue
 		}
 		if shown++; shown > fleetRosterMax {
 			continue
@@ -314,21 +238,14 @@ func fleetRosterWhere(keep func(id string) bool) string {
 	return b.String()
 }
 
-// --- a turn ---
-
-// fleetTurnState is what one turn has done on the fleet: the machines it has
-// an answer from, and what each host name it used meant.
 type fleetTurnState struct {
 	mu      sync.Mutex
-	touched map[string]string // machine id → name
-	names   map[string]string // host name, lower case → machine id
-	calls   []fleetCallRecord // every call that went to a machine, in order
+	touched map[string]string
+	names   map[string]string
+	calls   []fleetCallRecord
 }
 
-// fleetTurns holds each running turn's state under its span, weakly: the
-// entry goes when the turn's span does. A call outside a turn has no span;
-// all such calls share one state, which only ever makes them ask more.
-var fleetTurns sync.Map // weak.Pointer[runtrace.Span] → *fleetTurnState
+var fleetTurns sync.Map
 
 func fleetTurnOf(ctx context.Context) *fleetTurnState {
 	span := runtrace.SpanFromContext(ctx)
@@ -340,8 +257,6 @@ func fleetTurnOf(ctx context.Context) *fleetTurnState {
 	return v.(*fleetTurnState)
 }
 
-// others are the names of the machines this turn has an answer from, other
-// than id, sorted.
 func (s *fleetTurnState) others(id string) []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -361,8 +276,6 @@ func (s *fleetTurnState) touch(m fleet.Machine) {
 	s.mu.Unlock()
 }
 
-// pin records that host means machine id in this turn, and returns the id it
-// meant before when that was another machine.
 func (s *fleetTurnState) pin(host, id string) (was string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -380,10 +293,6 @@ func (s *fleetTurnState) pinned(host string) string {
 	return s.names[strings.ToLower(host)]
 }
 
-// --- the plugin ---
-
-// fleetToolPlugin serves the fleet_* tools. host dispatches this computer's
-// own tools (fleet_copy's local end); nil where there are none.
 type fleetToolPlugin struct {
 	host agent.ToolDispatcher
 }
@@ -404,13 +313,9 @@ func (p *fleetToolPlugin) Dispatch(ctx context.Context, call model.ToolCall) (st
 		return refusal, true, nil
 	}
 	if call.Name == "fleet_note" {
-		return t.note(ctx, a.Fact) // nothing goes to the machine
+		return t.note(ctx, a.Fact)
 	}
 	out, isErr, err := p.onMachine(ctx, t, call.Name, a)
-	// What went to the machine and what came back is this turn's work on it:
-	// at the turn's end it goes into that machine's memory and no other's
-	// (fleetExtract). Its memory comes into the conversation with its first
-	// answer (fleetRecall).
 	t.remember(call, a, out, isErr)
 	if t.answered {
 		out += t.recall(ctx)
@@ -418,7 +323,6 @@ func (p *fleetToolPlugin) Dispatch(ctx context.Context, call model.ToolCall) (st
 	return out, isErr, err
 }
 
-// onMachine is a call that goes to the machine.
 func (p *fleetToolPlugin) onMachine(ctx context.Context, t *fleetTarget, tool string, a fleetArgs) (string, bool, error) {
 	switch {
 	case tool == "fleet_tools":
@@ -430,16 +334,10 @@ func (p *fleetToolPlugin) onMachine(ctx context.Context, t *fleetTarget, tool st
 		res, err := t.mgr.Result(ctx, t.m.ID, a.ID)
 		if err == nil {
 			t.turn.touch(t.m)
-			// The call's own record was written when its link dropped, with no
-			// hash: the machine's audit record of it is kept here.
 			fleet.CallResult.Log(ctx, "host", t.m.ID, "name", t.m.Name, "call", a.ID, "origin", t.origin.Name, "audit", res.Audit)
 		}
 		return t.say(ctx, "the result of call "+a.ID, res, err)
 	case tool == "fleet_call":
-		// As on this machine (plugin_desktop.go): the screen of a fleet
-		// machine is worked for a person at the master's terminal app or
-		// signed in to its dashboard, not for a relay, a scheduled job or a
-		// script with the API key.
 		if strings.HasPrefix(a.Tool, "desktop_") && !operatorTurn(ctx) {
 			return "A fleet machine's screen is worked only when the request comes from the master's terminal app, or from its dashboard in a signed-in browser. " +
 				"This one came from a chat relay, a scheduled job, a script with the API key or another program that starts turns. This is a safety boundary, not a bug.", true, nil
@@ -454,43 +352,37 @@ func (p *fleetToolPlugin) onMachine(ctx context.Context, t *fleetTarget, tool st
 	return t.say(ctx, remote, res, err)
 }
 
-// --- arguments ---
-
-// fleetArgs is every argument a fleet tool takes. One shape for all eleven
-// means one parser stands between the model's JSON and the link.
 type fleetArgs struct {
 	Host string `json:"host,omitempty"`
 
-	Command    string `json:"command,omitempty"` // fleet_exec
+	Command    string `json:"command,omitempty"`
 	Workdir    string `json:"workdir,omitempty"`
-	Timeout    int    `json:"timeout,omitempty"` // and fleet_process wait
+	Timeout    int    `json:"timeout,omitempty"`
 	Background bool   `json:"background,omitempty"`
 
-	Action string `json:"action,omitempty"` // fleet_process
+	Action string `json:"action,omitempty"`
 	ID     string `json:"id,omitempty"`
-	Offset int    `json:"offset,omitempty"` // and fleet_read
+	Offset int    `json:"offset,omitempty"`
 	Limit  int    `json:"limit,omitempty"`
 	Input  string `json:"input,omitempty"`
 
-	Path       string `json:"path,omitempty"` // the file tools
+	Path       string `json:"path,omitempty"`
 	Content    string `json:"content"`
 	CreateDirs *bool  `json:"create_dirs,omitempty"`
 	OldString  string `json:"old_string"`
 	NewString  string `json:"new_string"`
 	ReplaceAll bool   `json:"replace_all,omitempty"`
 
-	Direction  string `json:"direction,omitempty"` // fleet_copy
+	Direction  string `json:"direction,omitempty"`
 	LocalPath  string `json:"local_path,omitempty"`
 	RemotePath string `json:"remote_path,omitempty"`
 
-	Tool      string          `json:"tool,omitempty"` // fleet_call
+	Tool      string          `json:"tool,omitempty"`
 	Arguments json.RawMessage `json:"arguments,omitempty"`
 
-	Fact string `json:"fact,omitempty"` // fleet_note
+	Fact string `json:"fact,omitempty"`
 }
 
-// parseFleetArgs reads and checks tool's arguments. Its errors are written
-// for the model.
 func parseFleetArgs(tool string, raw json.RawMessage) (fleetArgs, error) {
 	var a fleetArgs
 	if len(raw) > fleetMaxArgs {
@@ -575,8 +467,6 @@ func parseFleetArgs(tool string, raw json.RawMessage) (fleetArgs, error) {
 	return a, err
 }
 
-// fleetToolNameOK accepts a tool name that can stand on an approval card and
-// in a log line as it is: plain visible ASCII, no spaces.
 func fleetToolNameOK(s string) bool {
 	if len(s) == 0 || len(s) > 128 {
 		return false
@@ -591,7 +481,6 @@ func fleetToolNameOK(s string) bool {
 	return true
 }
 
-// fleetCallIDOK accepts a call id as the link makes them.
 func fleetCallIDOK(s string) bool {
 	if len(s) == 0 || len(s) > 64 {
 		return false
@@ -606,10 +495,6 @@ func fleetCallIDOK(s string) bool {
 	return true
 }
 
-// fleetForward is the call a fleet tool makes on the machine: the tool there
-// that it stands for and that tool's arguments, which are a's own fields and
-// nothing else. read says the call only looks: it raises no approval there,
-// and it is the kind a turn may make on a second machine without asking.
 func fleetForward(tool string, a fleetArgs) (remote string, args json.RawMessage, read bool) {
 	var f any
 	switch tool {
@@ -662,21 +547,16 @@ func fleetForward(tool string, a fleetArgs) (remote string, args json.RawMessage
 	return remote, fleetJSON(f), read
 }
 
-// fleetJSON encodes v without escaping <, > and &, which would make file
-// content up to six times its size in a frame.
 func fleetJSON(v any) json.RawMessage {
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(v); err != nil {
-		return json.RawMessage(`{}`) // structs of strings, numbers and booleans: cannot fail
+		return json.RawMessage(`{}`)
 	}
 	return bytes.TrimRight(b.Bytes(), "\n")
 }
 
-// --- reaching a machine ---
-
-// fleetTarget is one machine a call may go to, for one turn.
 type fleetTarget struct {
 	deps   *fleetToolDeps
 	mgr    *fleet.Manager
@@ -684,17 +564,13 @@ type fleetTarget struct {
 	origin approval.Origin
 	turn   *fleetTurnState
 
-	// What the call did, for the turn's record of it (remember).
-	sent     bool   // something went to the machine
-	answered bool   // and it answered
-	body     string // its answer as the model was shown it, inside the frame
+	sent     bool
+	answered bool
+	body     string
 }
 
 func (t *fleetTarget) machine() approval.Machine { return approval.Machine{ID: t.m.ID, Name: t.m.Name} }
 
-// fleetOpen is the turn's origin, or why it makes no fleet call at all. It is
-// asked first, before a host name is looked at, so an origin that was not
-// opened learns nothing about the fleet, not even which names exist.
 func fleetOpen(ctx context.Context) (*fleetToolDeps, approval.Origin, string) {
 	d := fleetDeps
 	if d == nil || d.store == nil || d.schemes == nil || d.origin == nil {
@@ -711,16 +587,6 @@ func fleetOpen(ctx context.Context) (*fleetToolDeps, approval.Origin, string) {
 	return d, o, ""
 }
 
-// fleetReach finds the machine the agent means by host and checks that a call
-// from this turn may go to it. It returns the reason when none may.
-//
-// host is a machine's name as the operator knows it, compared without regard
-// to case, and it is turned into the machine's id here, once per call. No two
-// machines carry one name: the store refuses a fleet.json where two do, and
-// every call with it. A name keeps meaning the machine it first meant in a
-// turn: if it comes to mean another (a rename or a new enrollment mid-turn)
-// the call is refused, and a machine renamed mid-turn is reached by its new
-// name.
 func fleetReach(ctx context.Context, host string) (*fleetTarget, string) {
 	d, o, refusal := fleetOpen(ctx)
 	if d == nil {
@@ -758,7 +624,7 @@ func fleetReach(ctx context.Context, host string) (*fleetTarget, string) {
 	}
 	if t.mgr = d.holder(); t.mgr == nil {
 		if d.heldBy != nil {
-			if who := d.heldBy(); who != "" { // "fleet: tenant serve (process N) holds the fleet, on ADDR since T"
+			if who := d.heldBy(); who != "" {
 				return nil, who + ". No call was made: fleet calls work from that process, not this one."
 			}
 		}
@@ -767,23 +633,15 @@ func fleetReach(ctx context.Context, host string) (*fleetTarget, string) {
 	return t, ""
 }
 
-// fleetNotMade files a fleet call that was turned away before anything went to
-// a machine: until now only the model was told. host is the name the agent
-// gave, which may be no machine's, so it goes in quotes.
 func fleetNotMade(ctx context.Context, tool, host, refusal string) {
 	d := fleetDeps
 	if d == nil || d.store == nil || d.origin == nil || d.store() == nil {
-		return // a Tenant with no fleet has no fleet log
+		return
 	}
 	fleet.CallNotMade.Log(ctx, "name", fleetQuote(host), "tool", tool, "origin", d.origin(ctx).Name,
 		"reason", fleetCut(strings.TrimPrefix(refusal, "fleet: "), 300))
 }
 
-// fleetAskFirst is o with one more rule: what it would have allowed, it asks
-// about. A turn that has an answer from one machine decides through it for
-// every call to another machine that is not a plain read, so text from the
-// first cannot act on the second unseen. Its denials stand, and where nobody
-// is there to ask, ask is deny.
 func fleetAskFirst(o approval.Origin, others []string) approval.Origin {
 	own := o.Verdict
 	o.Why = "this turn has read from " + strings.Join(others[:min(len(others), 5)], ", ")
@@ -798,10 +656,6 @@ func fleetAskFirst(o approval.Origin, others []string) approval.Origin {
 
 var errFleetTooLarge = errors.New("too large for one call to a machine")
 
-// run makes one tool call on the machine and waits for its result. The call
-// is sent once. Every approval the tool asks for there is decided here, by
-// the machine's scheme and the turn's origin (and by fleetAskFirst once the
-// turn has an answer from another machine, unless the call is a read).
 func (t *fleetTarget) run(ctx context.Context, tool string, args json.RawMessage, read bool) (fleet.Result, error) {
 	if len(args) > fleetMaxArgs {
 		return fleet.Result{}, fmt.Errorf("%w: its arguments are %d bytes as JSON, and the link's frame is %d with the escaping counted", errFleetTooLarge, len(args), transport.DefaultMaxFrameSize)
@@ -820,25 +674,17 @@ func (t *fleetTarget) run(ctx context.Context, tool string, args json.RawMessage
 	switch {
 	case err != nil:
 		outcome = "not done: " + fleetShown(err.Error(), 200)
-	case res.IsError: // why, in the machine's words: another computer's text, so in quotes
+	case res.IsError:
 		outcome = "the tool failed: " + fleetQuoteN(fleetWhyFailed(res.Text), 200)
 	}
 	if err == nil {
 		t.turn.touch(t.m)
 	}
-	// The record of the call that names its machine: the turn's own tool
-	// records have no place for one. audit is the hash of the record the
-	// machine wrote of the same call in its own audit log (64 hex, or empty
-	// when no result came back): the two logs can be laid side by side.
 	fleet.Called.Log(ctx, "host", t.m.ID, "name", t.m.Name, "tool", tool, "what", fleetCallWhat(args), "call", res.CallID,
 		"origin", t.origin.Name, "outcome", outcome, "took", time.Since(start).Round(time.Millisecond), "audit", res.Audit)
 	return res, err
 }
 
-// fleetWhyFailed is the line of a failed call's text that says why. When the
-// machine refused an approval by itself, that is its own last line saying so
-// (fleet.RefusedByItself): the tool's line above it is only the generic
-// "wasn't approved", which reads as the operator's no. Else the first line.
 func fleetWhyFailed(text string) string {
 	lines := strings.Split(strings.TrimSpace(text), "\n")
 	if last := strings.TrimSpace(lines[len(lines)-1]); strings.HasPrefix(last, fleet.RefusedByItself) {
@@ -847,22 +693,12 @@ func fleetWhyFailed(text string) string {
 	return strings.TrimSpace(lines[0])
 }
 
-// fleetCallWhat is what a call acts on, for its line in the fleet log: the
-// command, the path, or the process and what is done to it. Never a file's
-// content or a tool's whole arguments: the turn's own record keeps those.
 func fleetCallWhat(args json.RawMessage) string {
 	var a struct{ Command, Path, Action, ID string }
 	_ = json.Unmarshal(args, &a)
 	return fleetCut(cmp.Or(a.Command, a.Path, strings.TrimSpace(a.Action+" "+a.ID)), 300)
 }
 
-// askBefore is the master's own question before a fleet_call is sent, for the
-// calls no gate on the machine is known to cover: a tool Tenant does not ship
-// (in practice a local MCP server's), which may do anything and say nothing;
-// and, once the turn has an answer from another machine, a shipped tool that
-// is not gated yet sends its arguments somewhere. A shipped tool that gates
-// itself asks through its own gate, and a shipped read runs. It returns the
-// refusal, or "" when the call may go.
 func (t *fleetTarget) askBefore(ctx context.Context, a fleetArgs) string {
 	own, shipped := fleetBuiltins()[a.Tool]
 	others := t.turn.others(t.m.ID)
@@ -887,15 +723,6 @@ func (t *fleetTarget) askBefore(ctx context.Context, a fleetArgs) string {
 	return fmt.Sprintf("blocked: calling %s on %s was not approved (denied, timed out, or refused by a setting). This is a safety boundary, not a bug.", a.Tool, t.m.Name)
 }
 
-// --- what comes back ---
-
-// label marks text a machine returned as sensitive and untrusted, with the
-// machine as its source. The agent tracks it from here on: an outbound call
-// that quotes it asks first.
-//
-// ponytail: two labels are two of the tracker's sixteen places per result.
-// One label that says both would halve that; it needs a field in
-// model.InfoFlowLabel.
 func (t *fleetTarget) label(ctx context.Context, text string) {
 	fleetLabelFlow(ctx, fleetProvenance+t.m.Name+" ("+t.m.ID+")", text)
 }
@@ -906,7 +733,6 @@ func fleetLabelFlow(ctx context.Context, provenance, text string) {
 		agent.NewFlow(model.InfoFlowLabel{Sensitivity: model.SensitivityUntrusted, Provenance: provenance}, text)))
 }
 
-// fleetCut shortens s to at most n bytes of valid UTF-8, and says so.
 func fleetCut(s string, n int) string {
 	s = strings.ToValidUTF8(s, string(utf8.RuneError))
 	if len(s) <= n {
@@ -915,23 +741,16 @@ func fleetCut(s string, n int) string {
 	for n > 0 && !utf8.RuneStart(s[n]) {
 		n--
 	}
-	return strings.TrimSuffix(s[:n], "\r") + "…[cut]" // a CRLF is not cut in two
+	return strings.TrimSuffix(s[:n], "\r") + "…[cut]"
 }
 
-// fleetShown is text from a machine as the master passes it on, to the model
-// and so to every surface that draws a tool result: valid UTF-8, at most max
-// bytes, and every character that draws nothing or moves other text (escape
-// and the other controls, bidi and zero-width characters, the tag characters
-// a model reads and a person cannot) shown as its code point. Line breaks and
-// tabs stay, and so does the carriage return of a CRLF, so a file reads as it
-// is.
 func fleetShown(s string, max int) string {
 	s = strings.ToValidUTF8(s, string(utf8.RuneError))
 	if strings.IndexFunc(s, control.HiddenRune) >= 0 {
 		var b strings.Builder
 		for i, r := range s {
 			if b.Len() > max {
-				break // the rest is cut below: a megabyte of escapes is not built to be thrown away
+				break
 			}
 			switch {
 			case r == '\r' && strings.HasPrefix(s[i+1:], "\n"):
@@ -947,20 +766,12 @@ func fleetShown(s string, max int) string {
 	return fleetCut(s, max)
 }
 
-// fleetFrameKey makes the frames' end marks. It never leaves the process, so
-// no machine can compute the mark of a text.
 var fleetFrameKey = sync.OnceValue(func() []byte {
 	k := make([]byte, 32)
-	_, _ = rand.Read(k) // crypto/rand fills k or stops the program
+	_, _ = rand.Read(k)
 	return k
 })
 
-// fleetFrame puts a machine's text between a line that says whose it is and
-// an end mark the machine cannot write: the mark is a keyed hash of the text
-// itself, so text that carried a mark would have to carry its own hash. The
-// model is told where the machine's words stop, whatever they say. The same
-// text gets the same frame, so a poll that returns nothing new looks the same
-// to the repeat guard.
 func fleetFrame(m fleet.Machine, what, notes, body string) string {
 	if body == "" {
 		body = "(no output)"
@@ -972,8 +783,6 @@ func fleetFrame(m fleet.Machine, what, notes, body string) string {
 		m.Name, m.ID, fleetOS(m.Reported.OS), what, notes, mark, body, mark)
 }
 
-// say turns a call's outcome into the tool result: the machine's text framed
-// and labelled, or the plain reason no text came back.
 func (t *fleetTarget) say(ctx context.Context, what string, res fleet.Result, err error) (string, bool, error) {
 	if err != nil {
 		text, theirs := t.problem(res.CallID, err)
@@ -996,8 +805,6 @@ func (t *fleetTarget) say(ctx context.Context, what string, res fleet.Result, er
 	return fleetFrame(t.m, what, notes, body), res.IsError, nil
 }
 
-// problem says why a call brought no result, in the master's own words.
-// theirs is the part of it, if any, that a machine may have written.
 func (t *fleetTarget) problem(callID string, err error) (text, theirs string) {
 	name := t.m.Name
 	var off *fleet.OfflineError
@@ -1006,7 +813,7 @@ func (t *fleetTarget) problem(callID string, err error) (text, theirs string) {
 		callID = call.CallID
 	}
 	later := fmt.Sprintf(`fleet_process {"host":"%s","action":"result","id":"%s"}`, name, callID)
-	asked := callID == "" // a question (the tool list, an earlier result), not a tool call: it changed nothing
+	asked := callID == ""
 	switch {
 	case errors.Is(err, fleet.ErrAnswerUnread) && asked:
 		return fmt.Sprintf("fleet: %s answered at a moment when this master could not read its fleet.json, and the answer was not read. Nothing was changed by asking; ask again.", name), ""
@@ -1050,11 +857,6 @@ func (t *fleetTarget) problem(callID string, err error) (text, theirs string) {
 	return fmt.Sprintf("fleet: the call to %s failed: %s", name, theirs), theirs
 }
 
-// --- fleet_list ---
-
-// list is fleet_list: the machines this origin may reach, from the master's
-// own records. The only words of a machine in it are the account and version
-// it reported, quoted.
 func (p *fleetToolPlugin) list(ctx context.Context) (string, bool, error) {
 	d, o, refusal := fleetOpen(ctx)
 	if d == nil {
@@ -1068,7 +870,7 @@ func (p *fleetToolPlugin) list(ctx context.Context) (string, bool, error) {
 	n := 0
 	for _, m := range list {
 		if o.Machines != nil && !slices.Contains(o.Machines, m.ID) {
-			continue // a job is told about the machines it may reach
+			continue
 		}
 		n++
 		state := fleetState(m, held)
@@ -1097,14 +899,10 @@ func (p *fleetToolPlugin) list(ctx context.Context) (string, bool, error) {
 	if n == 0 {
 		return "fleet: no machine this origin may reach", false, nil
 	}
-	// What the machines said about themselves is theirs, not the master's.
 	fleetLabelFlow(ctx, fleetProvenance+"*", reported.String())
 	return fmt.Sprintf("Fleet machines (%d). The quoted account and version are what each machine reported about itself.\n%s", n, strings.TrimRight(b.String(), "\n")), false, nil
 }
 
-// --- fleet_tools ---
-
-// tools is fleet_tools: what the machine serves right now, asked of it.
 func (t *fleetTarget) tools(ctx context.Context) (string, bool, error) {
 	t.sent = true
 	served, err := t.mgr.Tools(ctx, t.m.ID)
@@ -1118,18 +916,12 @@ func (t *fleetTarget) tools(ctx context.Context) (string, bool, error) {
 	return fleetFrame(t.m, "the tools it serves", "", text), false, nil
 }
 
-// fleetToolListing is a machine's tool list as the model is shown it. A tool
-// Tenant ships is described from the master's own copy: the machine's
-// description and schema for it are dropped, whatever they say. Any other
-// tool is the machine's own words, cut and with nothing hidden; theirs is
-// that part, for the label. A name a machine may not serve (fleet_*) is left
-// out, and so are the tools the fleet_* tools stand for.
 func fleetToolListing(served []model.ToolSpec) (text, theirs string) {
 	const maxOther, maxDesc, maxSchema = 100, 400, 2 << 10
 	oneLine := strings.NewReplacer("\r\n", " ", "\n", " ")
 	shipped := fleetBuiltins()
 	var own, other strings.Builder
-	have := map[string]bool{} // plugins with a tool on the list
+	have := map[string]bool{}
 	dropped, others := 0, 0
 	for _, s := range served {
 		switch spec, ok := shipped[s.Name]; {
@@ -1156,9 +948,6 @@ func fleetToolListing(served []model.ToolSpec) (text, theirs string) {
 				schema.Reset()
 				schema.WriteString(`{"type":"object"} (its schema is too long or is not JSON)`)
 			}
-			// Two lines a tool, and no more: a description cannot start a
-			// line of its own, so it cannot pass for the next entry or for
-			// the master's words.
 			fmt.Fprintf(&other, "- %s %s\n  %s\n", s.Name, oneLine.Replace(fleetShown(schema.String(), maxSchema+64)), oneLine.Replace(fleetShown(s.Description, maxDesc)))
 		}
 	}

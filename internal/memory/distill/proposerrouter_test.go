@@ -7,9 +7,6 @@ import (
 	"tenant/internal/model"
 )
 
-// TEN-195: the distillation summarizer can be pinned to a stronger reasoning
-// model via SummarizerRouter, while the embedder always stays on the main
-// Router (embedding-space consistency).
 func TestDistiller_SummarizerRouterSelection(t *testing.T) {
 	main := model.NewRouter(model.NewEmptyRegistry(), slog.Default())
 	pinned := model.NewRouter(model.NewEmptyRegistry(), slog.Default())

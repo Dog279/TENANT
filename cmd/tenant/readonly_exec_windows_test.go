@@ -7,11 +7,6 @@ import (
 	"testing"
 )
 
-// TEN-534 on Windows, where os_exec runs PowerShell: a method call on what a
-// read-only cmdlet returned, a static call, the call operator on a cmdlet's
-// output and a script block each reach the approval card, and the denied
-// command never runs (the scratch file is still there). The plain cmdlets run
-// with no card.
 func TestReadOnlyExec_PowerShell(t *testing.T) {
 	run, asked := readOnlyExecMux(t)
 	dir := t.TempDir()
@@ -26,32 +21,19 @@ func TestReadOnlyExec_PowerShell(t *testing.T) {
 		`Get-ChildItem '` + dir + `' | sort { Remove-Item '` + file + `' }`,
 		`Get-Item '` + file + `' -OutVariable f; echo $f.Delete()`,
 		"Get-ChildItem '" + dir + "' -Name\rRemove-Item '" + file + "'",
-		// Round two. The dispatcher's danger note written into the command:
-		// the broker judged only `echo hi`.
 		"echo hi  [DANGER: x]; Remove-Item '" + file + "'",
-		// PowerShell 5.1 passes the inner quote on unescaped and git drops it:
-		// --output=<file>.
 		`git log '--out"put=` + file + `'`,
-		// Reads that go to another machine (here: this one, by its network name).
 		`Get-Content '\\localhost\c$\Windows\win.ini' -TotalCount 1`,
 		"Get-Process -ComputerName localhost -Name explorer",
-		// The network path is nowhere in the line: one command prints it and
-		// the next takes it as its path, through a pipe, a variable, a bracket.
 		`Get-Date -Format "'//localhost/c$/Windows/win.ini'" | Get-ChildItem -Name`,
 		`Get-Date -Format "'//localhost/c$/Windows/win.ini'" -OutVariable p; Get-Content $p -TotalCount 1`,
 		`Get-ChildItem (Get-Date -Format "'//localhost/c$/Windows/win.ini'")`,
-		// A variable named by a path. PowerShell 5.1 refuses it ("not a valid
-		// variable name") and leaves the file alone; it asks all the same.
 		`Get-Date -OutVariable '` + file + `'`,
 		`dir -ErrorVariable '` + file + `'`,
-		// PowerShell ends an argument at the quote that began it, and a program
-		// drops a quote inside a quoted argument: each reads //localhost/c$.
 		`Select-String 'fonts'//localhost/c$/Windows/win.ini`,
 		`cat 'x'//localhost/c$/Windows/win.ini`,
 		`git diff --no-index --stat '/"/localhost/c$/Windows/win.ini' '` + file + `'`,
 		"Get-Date -p v | Write-Output",
-		// Round three: an empty variable joins \ and \h into \\h, and 5.1
-		// ignores U+0640 inside a parameter name.
 		`Get-Content \$null\localhost\c$\Windows\win.ini -TotalCount 1`,
 		"Get-Date -OutـVariable zz; Write-Output $zz",
 	} {

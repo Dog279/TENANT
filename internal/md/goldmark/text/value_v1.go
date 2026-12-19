@@ -10,8 +10,6 @@ import (
 	"tenant/internal/md/goldmark/util"
 )
 
-// Any parses an attribute value and returns the parsed value if could parse
-// an attribute value, otherwise nil.
 func (v MultiLineValue) Any(source []byte) any {
 	b := v.Bytes(source)
 	r := NewReader(b, IdentityDecoder)
@@ -22,8 +20,6 @@ func (v MultiLineValue) Any(source []byte) any {
 	return a
 }
 
-// ParseAttributeValue parses an attribute value and returns the parsed value and true if could parse
-// an attribute value, otherwise nil and false.
 func ParseAttributeValue(reader Reader) (any, bool) {
 	reader.SkipSpaces()
 	c := reader.Peek()
@@ -52,7 +48,7 @@ func ParseAttributeValue(reader Reader) (any, bool) {
 }
 
 func parseAttributeMap(reder Reader) (map[string]any, bool) {
-	reder.Advance(1) // skip {
+	reder.Advance(1)
 	ret := map[string]any{}
 	for i := 0; ; i++ {
 		c := reder.Peek()
@@ -89,7 +85,7 @@ func parseAttributeMap(reder Reader) (map[string]any, bool) {
 }
 
 func parseAttributeArray(reader Reader) ([]any, bool) {
-	reader.Advance(1) // skip [
+	reader.Advance(1)
 	ret := []any{}
 	for i := 0; ; i++ {
 		c := reader.Peek()
@@ -116,7 +112,7 @@ func parseAttributeArray(reader Reader) ([]any, bool) {
 }
 
 func parseAttributeString(reader Reader) ([]byte, bool) {
-	reader.Advance(1) // skip "
+	reader.Advance(1)
 	line, _ := reader.PeekLine()
 	i := 0
 	l := len(line)

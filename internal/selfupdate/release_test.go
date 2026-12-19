@@ -30,9 +30,6 @@ func TestAssetName(t *testing.T) {
 	}
 }
 
-// ParseAssetName reads back what AssetName wrote, a development build's long
-// version included, and nothing else: the name is all a build handed to
-// `tenant fleet update --build` says of itself.
 func TestParseAssetName(t *testing.T) {
 	for _, v := range []string{"0.3.0", "0.3.0-rc.2", "0.3.0-dev.20261126193000.e56d774.dirty"} {
 		for _, goos := range []string{"linux", "darwin", "windows"} {
@@ -47,9 +44,9 @@ func TestParseAssetName(t *testing.T) {
 	}
 	for _, name := range []string{
 		"", "tenant", "tenant.exe", "tenant_0.3.0_linux_x86_64", "tenant_0.3.0_linux_x86_64.tgz",
-		"tenant_0.3.0_linux_x86_64.zip",      // a zip is Windows's
-		"tenant_0.3.0_windows_x86_64.tar.gz", // and Windows's is a zip
-		"tenant_0.3.0_linux_riscv64.tar.gz",  // no release is built for it
+		"tenant_0.3.0_linux_x86_64.zip",
+		"tenant_0.3.0_windows_x86_64.tar.gz",
+		"tenant_0.3.0_linux_riscv64.tar.gz",
 		"tenant__linux_x86_64.tar.gz", "tenant_0.3.0__x86_64.tar.gz", "tenant_linux_x86_64.tar.gz",
 		"other_0.3.0_linux_x86_64.tar.gz", "checksums.txt",
 	} {
@@ -67,26 +64,17 @@ func TestVersionOf(t *testing.T) {
 	}
 }
 
-// Newest is the highest version among a repository's releases, whatever
-// order GitHub lists them in: a release beats its own candidates, and drafts
-// and tags that are no version are passed over.
 func TestNewest(t *testing.T) {
 	lists := map[string]string{
-		// A maintenance release made last, a draft of something higher, a tag
-		// that is not a version.
 		"/repos/o/rc/releases": `[{"tag_name":"v0.2.1","assets":[]},` +
 			`{"tag_name":"v0.4.0","draft":true,"assets":[]},{"tag_name":"nightly","assets":[]},` +
 			`{"tag_name":"v0.3.0-rc.2","prerelease":true,"assets":[]},` +
 			`{"tag_name":"v0.3.0-rc.10","prerelease":true,"assets":[{"name":"checksums.txt","url":"https://api/assets/7"}]},` +
 			`{"tag_name":"v0.2.0","assets":[]}]`,
 		"/repos/o/full/releases": `[{"tag_name":"v0.3.0-rc.3","prerelease":true,"assets":[]},{"tag_name":"v0.3.0","assets":[]},{"tag_name":"v0.2.0","assets":[]}]`,
-		// Two versions under way at once: 0.4.0 at its candidate, 0.5.0 at an
-		// alpha and a beta, and a prerelease under a word of its own.
 		"/repos/o/stages/releases": `[{"tag_name":"v0.5.0-pre.1","assets":[]},{"tag_name":"v0.5.0-beta.1","assets":[]},{"tag_name":"v0.5.0-alpha.3","assets":[]},` +
 			`{"tag_name":"v0.4.0-rc.1","assets":[]},{"tag_name":"v0.4.0-beta.2","assets":[]},{"tag_name":"v0.3.0","assets":[]}]`,
-		"/repos/o/alphas/releases": `[{"tag_name":"v0.4.0-alpha.2","assets":[]},{"tag_name":"v0.4.0-alpha.1","assets":[]}]`,
-		// What GitHub calls latest: for "stages" the release on the page, and
-		// for "far" one that has scrolled off the page behind newer alphas.
+		"/repos/o/alphas/releases":        `[{"tag_name":"v0.4.0-alpha.2","assets":[]},{"tag_name":"v0.4.0-alpha.1","assets":[]}]`,
 		"/repos/o/stages/releases/latest": `{"tag_name":"v0.3.0","assets":[]}`,
 		"/repos/o/far/releases":           `[{"tag_name":"v0.9.0-alpha.2","assets":[]},{"tag_name":"v0.9.0-alpha.1","assets":[]}]`,
 		"/repos/o/far/releases/latest":    `{"tag_name":"v0.8.0","assets":[]}`,
@@ -112,14 +100,12 @@ func TestNewest(t *testing.T) {
 	if rel, err := Newest(ctx, srv.Client(), srv.URL, "o/full", "", StageRC); err != nil || rel.Tag != "v0.3.0" {
 		t.Errorf("Newest = %+v, %v; want v0.3.0: the release is after its candidates", rel, err)
 	}
-	// A computer is offered nothing less finished than the stage it runs: a
-	// candidate of 0.4.0 is not moved onto 0.5.0's alpha or beta.
 	for floor, want := range map[int]string{
 		StageRelease: "v0.3.0",
 		StageRC:      "v0.4.0-rc.1",
 		StageBeta:    "v0.5.0-beta.1",
-		StageAlpha:   "v0.5.0-beta.1", // the beta of 0.5.0 is after its alphas
-		StageOther:   "v0.5.0-pre.1",  // "pre" is after "beta" by its letters, and only a computer on such a word is offered it
+		StageAlpha:   "v0.5.0-beta.1",
+		StageOther:   "v0.5.0-pre.1",
 	} {
 		if rel, err := Newest(ctx, srv.Client(), srv.URL, "o/stages", "", floor); err != nil || rel.Tag != want {
 			t.Errorf("Newest at stage %d = %+v, %v; want %s", floor, rel, err, want)
@@ -137,8 +123,6 @@ func TestNewest(t *testing.T) {
 		}
 	}
 
-	// Offers is the same question asked for all four stages at once, with
-	// GitHub's latest release as the stable one.
 	tags := func(offers []Offer) string {
 		var s []string
 		for _, o := range offers {
@@ -152,9 +136,9 @@ func TestNewest(t *testing.T) {
 	}
 	for repo, want := range map[string]string{
 		"o/stages": "stable=v0.3.0 rc=v0.4.0-rc.1 beta=v0.5.0-beta.1 alpha=v0.5.0-beta.1",
-		"o/alphas": "stable=none rc=none beta=none alpha=v0.4.0-alpha.2",       // nothing but alphas yet
-		"o/far":    "stable=v0.8.0 rc=v0.8.0 beta=v0.8.0 alpha=v0.9.0-alpha.2", // the release is off the page, and still what rc and beta offer
-		"o/full":   "stable=v0.3.0 rc=v0.3.0 beta=v0.3.0 alpha=v0.3.0",         // no latest answer: the page's own release
+		"o/alphas": "stable=none rc=none beta=none alpha=v0.4.0-alpha.2",
+		"o/far":    "stable=v0.8.0 rc=v0.8.0 beta=v0.8.0 alpha=v0.9.0-alpha.2",
+		"o/full":   "stable=v0.3.0 rc=v0.3.0 beta=v0.3.0 alpha=v0.3.0",
 	} {
 		offers, err := Offers(ctx, srv.Client(), srv.URL, repo, "")
 		if err != nil || tags(offers) != want {
@@ -188,7 +172,6 @@ func TestStage(t *testing.T) {
 		"0.4.0-rc.1": StageRC, "v0.3.0-rc.5": StageRC, "0.3.0-rc.3.1+own": StageRC,
 		"0.4.0-beta.2": StageBeta, "0.4.0-beta": StageBeta,
 		"0.4.0-alpha.1": StageAlpha, "v0.4.0-alpha.1": StageAlpha,
-		// Only those three words are stages: nothing is guessed from a likeness.
 		"0.4.0-rc1": StageOther, "0.4.0-RC.1": StageOther, "0.4.0-pre.1": StageOther, "0.4.0-dev.20261126193000.e56d774": StageOther,
 		"": StageOther, "nightly": StageOther, "rc.1": StageOther,
 	} {
@@ -198,8 +181,6 @@ func TestStage(t *testing.T) {
 	}
 }
 
-// PublishedChecksums asks the repository's own download address, over HTTPS
-// all the way, and reads no more than a checksums file can be.
 func TestPublishedChecksums(t *testing.T) {
 	const sums = "aa11  tenant_1.2.3_linux_x86_64.tar.gz\n"
 	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -214,11 +195,11 @@ func TestPublishedChecksums(t *testing.T) {
 		}
 		switch r.URL.Path {
 		case "/o/r/releases/download/v1.2.3/checksums.txt":
-			http.Redirect(w, r, "/storage/v1.2.3", http.StatusFound) // as GitHub does, to its storage
+			http.Redirect(w, r, "/storage/v1.2.3", http.StatusFound)
 		case "/storage/v1.2.3":
 			fmt.Fprint(w, sums)
 		case "/o/r/releases/download/v6.6.6/checksums.txt":
-			http.Redirect(w, r, plain.URL+"/sums", http.StatusFound) // off HTTPS
+			http.Redirect(w, r, plain.URL+"/sums", http.StatusFound)
 		case "/o/r/releases/download/v7.7.7/checksums.txt":
 			_, _ = w.Write(make([]byte, MaxChecksums+1))
 		case "/o/r/releases/download/v8.8.8/checksums.txt":
@@ -247,7 +228,6 @@ func TestPublishedChecksums(t *testing.T) {
 			t.Errorf("%s: %q, %v; want an error mentioning %q", tag, got, err, want)
 		}
 	}
-	// An address that is not HTTPS is not asked at all.
 	if got, err := PublishedChecksums(ctx, plain.Client(), plain.URL, "o/r", "v1.2.3"); err == nil || !strings.Contains(err.Error(), "not an https address") {
 		t.Errorf("a plain address: %q, %v; want it refused", got, err)
 	}
@@ -367,8 +347,6 @@ func TestDownload(t *testing.T) {
 	}
 }
 
-// dirNames is what a directory holds, so a test can prove temp files are
-// renamed away, never left behind.
 func dirNames(t *testing.T, dir string) []string {
 	t.Helper()
 	entries, err := os.ReadDir(dir)
@@ -382,11 +360,6 @@ func dirNames(t *testing.T, dir string) []string {
 	return names
 }
 
-// Compare orders versions by their numbers, then a pre-release before its
-// release and one pre-release from the next (a release candidate from the
-// one after it, a development build from both), and refuses what is not a
-// version (a fleet machine's reported version is its own word, and anything
-// may be in it).
 func TestCompare(t *testing.T) {
 	for _, tc := range []struct {
 		a, b string
@@ -409,7 +382,6 @@ func TestCompare(t *testing.T) {
 		{"0.3.0-dev.20261126193000.e56d774", "0.3.0-dev.20261127080000.0a1b2c3", -1, true},
 		{"0.3.0-dev.20261126193000.e56d774.dirty", "0.3.0-dev.20261126193000.e56d774", 1, true},
 		{"0.3.0-dev.20261126193000.e56d774", "0.3.0", -1, true},
-		// The stages in their order, and a development build before all of them.
 		{"0.4.0-alpha.1", "0.4.0-alpha.2", -1, true},
 		{"0.4.0-alpha.9", "0.4.0-beta.1", -1, true},
 		{"0.4.0-beta.9", "0.4.0-rc.1", -1, true},
@@ -419,12 +391,12 @@ func TestCompare(t *testing.T) {
 		{"0.4.0-beta.1", "0.4.0-dev.20261126193000.e56d774", 1, true},
 		{"0.4.0-dev.20261126193000.e56d774", "0.4.0-dev", 1, true},
 		{"0.4.0-dev", "0.4.0-alpha", -1, true},
-		{"0.4.0-1", "0.4.0-dev.1", -1, true}, // a number is still before any word
+		{"0.4.0-1", "0.4.0-dev.1", -1, true},
 		{"1.0.0-alpha", "1.0.0-alpha.1", -1, true},
 		{"1.0.0-alpha.1", "1.0.0-alpha.beta", -1, true},
 		{"1.0.0-1", "1.0.0-rc", -1, true},
 		{"1.0.0-", "1.0.0", 0, true},
-		{"1.0.0-99999999999999999999", "1.0.0-rc", -1, true}, // too long for a number: a word, and "9" sorts before "r"
+		{"1.0.0-99999999999999999999", "1.0.0-rc", -1, true},
 		{"1.2.0+build.5", "1.2.1", -1, true},
 		{"0.0.1", "0.3.0", -1, true},
 		{"", "1.0.0", 0, false},

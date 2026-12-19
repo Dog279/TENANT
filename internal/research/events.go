@@ -2,13 +2,8 @@ package research
 
 import "tenant/internal/logs/event"
 
-// Events is the /research pipeline's event provider. Its sub-agents' events
-// are the subagents provider's, related to the run.
 var Events = event.NewProvider("research", "research")
 
-// RunActivity is one research pass, as an activity: start with the question,
-// then stop or fail with its duration. run is its ID in the research store
-// (tenant research show <run>), when it has one.
 var RunActivity = Events.Event(1, event.Info, "Research run", "Research run {run}", "run", "question").
 	Sensitive("question").
 	Doc("A research pass started, or ended: a stop or a fail, with its duration. Its sub-agents' activities name it as related.",

@@ -13,7 +13,6 @@ import (
 	xp "tenant/internal/plugins/x"
 )
 
-// xPlugin declares X/Twitter.
 func xPlugin() *pluginDescriptor {
 	return &pluginDescriptor{
 		ID:          "x",
@@ -31,12 +30,10 @@ func xPlugin() *pluginDescriptor {
 		Tools:       func() []model.ToolSpec { return xp.NewDispatcher(nil, xp.Policy{}).Tools() },
 		Configure:   xSkillKind,
 		SetupOrder:  4,
-		// x_post and x_delete both raise x_post.
-		Actions:  map[string]string{"x_post": catSend},
-		StubHint: "run `/configure x <bearer>`, then `/enable x` (or relaunch with --x)",
-		Activate: activateX,
+		Actions:     map[string]string{"x_post": catSend},
+		StubHint:    "run `/configure x <bearer>`, then `/enable x` (or relaunch with --x)",
+		Activate:    activateX,
 		Doctor: []doctorCheck{
-			// TEN-67: X bearer resolvable + api.x.com reachable when x enabled.
 			{"x (if enabled)", checkX},
 		},
 		CLI: []*cliCommand{
@@ -47,9 +44,6 @@ func xPlugin() *pluginDescriptor {
 	}
 }
 
-// activateX builds the X plugin from the /configure-saved bearer (or the
-// launch flag / env), TEN-67. Same resolution as the launch path via
-// resolveXBearer, so both pick the same token.
 func activateX(_ context.Context, e *pluginEnv) (plugin, func(), error) {
 	bearer := resolveXBearer(e.c.cfgDir, xFlagsOf(e.pf).bearer)
 	if bearer == "" {
@@ -62,7 +56,6 @@ func activateX(_ context.Context, e *pluginEnv) (plugin, func(), error) {
 	return xp.NewDispatcher(svc, xp.Policy{AllowPost: e.gateAllow(xFlagsOf(e.pf).allowPost), Confirm: e.confirm}), func() {}, nil
 }
 
-// xFlags are X's launch flags.
 type xFlags struct {
 	on        bool
 	bearer    string
@@ -96,7 +89,6 @@ func xGrants(pf *pluginFlags) map[string]string {
 	return nil
 }
 
-// launchX builds the X plugin from the launch flags and saved bearer.
 func launchX(_ context.Context, e *pluginEnv) ([]plugin, func(), error) {
 	f := xFlagsOf(e.pf)
 	if !f.on {
@@ -110,16 +102,6 @@ func launchX(_ context.Context, e *pluginEnv) ([]plugin, func(), error) {
 	return []plugin{xp.NewDispatcher(svc, xp.Policy{AllowPost: e.gateAllow(f.allowPost), Confirm: e.confirm})}, nil, nil
 }
 
-// checkX verifies the X / Twitter plugin can talk to api.x.com when it's
-// enabled (TEN-67). Tiers mirror checkDiscord:
-//
-//	skip — plugin not configured / not enabled
-//	FAIL — bearer unresolvable (env empty, secret missing) or 401 (revoked)
-//	WARN — bearer present but network unreachable, or a non-401 4xx/5xx
-//	OK   — /2/users/me returns the account identity
-//
-// Best-effort and offline-tolerant: a network error degrades to WARN (the
-// bearer resolved; we just can't confirm x.com is reachable).
 func checkX(ctx context.Context, e *doctorEnv) checkResult {
 	if e.lc == nil || e.lc.Skills == nil {
 		return checkResult{Status: statusSkip, Detail: "x plugin not configured"}
@@ -128,7 +110,6 @@ func checkX(ctx context.Context, e *doctorEnv) checkResult {
 	if xcfg == nil || !xcfg.Enabled {
 		return checkResult{Status: statusSkip, Detail: "x plugin not enabled"}
 	}
-	// Resolve bearer. Env wins over stored secret (matches toolmux.go).
 	bearer := os.Getenv("X_BEARER_TOKEN")
 	if bearer == "" {
 		bearer = e.resolveSecret(skillSecretID("x", "bearer"), authCfg{Stored: true})

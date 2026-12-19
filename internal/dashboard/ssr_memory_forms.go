@@ -1,15 +1,5 @@
 package dashboard
 
-// ssr_memory_forms.go is TEN-111: the mutation handlers behind the Memory
-// curator pages. Each is a POST that drives the SAME MemoryControl methods the
-// JSON REST layer uses (memory_rest.go), then answers with formDone (DESIGN.md
-// "Forms that don't reload"): a Datastar post gets a toast and the page's
-// region re-rendered in place (memRegion); a plain post still gets the 303
-// (POST/redirect/GET) with its flash, so a browser refresh can't replay the
-// mutation. Values come from r.FormValue. An in-place form posts to a literal
-// URL (F1), so the fact it acts on is its fact field (memFormID), and the view
-// it was on is its back field.
-
 import (
 	"context"
 	"net/http"
@@ -18,13 +8,8 @@ import (
 	"strings"
 )
 
-// soulDone is the toast for each soul edit.
 var soulDone = map[string]string{SoulActionAdd: "Added.", SoulActionEdit: "Saved.", SoulActionRemove: "Removed."}
 
-// handleMemorySoulEditForm applies one add/edit/remove to a soul list:
-// POST memSoulURL/edit {section,action,item,text} -> SoulEdit (item, not id:
-// see memFormID). A bad op (unknown section/action, missing target) is an
-// error toast (or ?err banner) rather than a dead 400.
 func (s *Server) handleMemorySoulEditForm(w http.ResponseWriter, r *http.Request) {
 	region := s.memRegion(r.Context(), memSoulURL)
 	if s.mem == nil {
@@ -45,10 +30,6 @@ func (s *Server) handleMemorySoulEditForm(w http.ResponseWriter, r *http.Request
 	s.formDone(w, r, memSoulURL, soulDone[op.Action], "", region)
 }
 
-// handleMemoryFactDeleteForm tombstones a fact (recoverable):
-// POST memFactsURL/delete {fact, back} -> DeleteFact. back is the view the
-// Remove was on (the list, with its search, or the fact's page); it comes
-// back with ?removed=, which on the list is the Undo banner.
 func (s *Server) handleMemoryFactDeleteForm(w http.ResponseWriter, r *http.Request) {
 	id, ok := memFormID(w, r)
 	if !ok {
@@ -69,11 +50,6 @@ func (s *Server) handleMemoryFactDeleteForm(w http.ResponseWriter, r *http.Reque
 	s.formDone(w, r, page, "Fact removed.", "", s.memRegion(r.Context(), page))
 }
 
-// handleMemoryFactRestoreForm un-tombstones a fact:
-// POST memFactsURL/restore {fact, back} -> RestoreFact, answered on the view
-// the restore was on (the Undo banner on the facts list, the Recently
-// removed page or the fact's page), defaulting to the facts list. The return
-// path is validated to our own surface to avoid an open redirect.
 func (s *Server) handleMemoryFactRestoreForm(w http.ResponseWriter, r *http.Request) {
 	id, ok := memFormID(w, r)
 	if !ok {
@@ -86,7 +62,7 @@ func (s *Server) handleMemoryFactRestoreForm(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if back == memRemovedURL {
-		region = s.restoredRow(r.Context(), id) // read now, while it's still on the list
+		region = s.restoredRow(r.Context(), id)
 	}
 	if err := s.mem.RestoreFact(id); err != nil {
 		s.formDone(w, r, back, "", s.flashFor(r.Context(), "fact restore", err, "Couldn't restore that fact."), region)
@@ -96,11 +72,6 @@ func (s *Server) handleMemoryFactRestoreForm(w http.ResponseWriter, r *http.Requ
 	s.formDone(w, r, back, "Fact restored.", "", region)
 }
 
-// handleMemoryFactRemovalForm is Remove and Restore on a fact's page:
-// POST memFactsURL/removal {fact, removed=true|false, back}. One route for
-// both, like /memory/facts/valid, so after the morph the button that takes
-// the other's place is the same form, and its throttle drops a double tap's
-// second post, which would undo the first.
 func (s *Server) handleMemoryFactRemovalForm(w http.ResponseWriter, r *http.Request) {
 	switch r.FormValue("removed") {
 	case "true":
@@ -112,11 +83,6 @@ func (s *Server) handleMemoryFactRemovalForm(w http.ResponseWriter, r *http.Requ
 	}
 }
 
-// restoredRow answers a Restore on Recently removed with that fact's row
-// alone, left in place and saying it's restored, with no form. Nothing below
-// it moves, so a double tap's second tap can't land on the next row's
-// Restore (at the bottom of a list that got shorter, it would). A fact that
-// isn't on the list gets the whole list.
 func (s *Server) restoredRow(ctx context.Context, id int64) func() (string, error) {
 	for _, row := range s.memRemovedView(ctx, nil).Rows {
 		if row.ID == id {
@@ -127,12 +93,6 @@ func (s *Server) restoredRow(ctx context.Context, id int64) func() (string, erro
 	return s.memRegion(ctx, memRemovedURL)
 }
 
-// handleMemoryResolveForm records a conflict resolution: keep_id stays, the
-// other is tombstoned (ResolveFacts). POST memFactsURL/resolve
-// {keep_id,discard_id,q} -> 303 to the list preserving search. NEVER automatic
-// — the operator chose which to keep. It stays a full page load: the picker's
-// state is in the URL (?resolve=&with=), which the answer must clear, and the
-// card sits at the top of the page, where the load lands.
 func (s *Server) handleMemoryResolveForm(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.FormValue("q"))
 	if s.mem == nil {
@@ -150,13 +110,6 @@ func (s *Server) handleMemoryResolveForm(w http.ResponseWriter, r *http.Request)
 	http.Redirect(w, r, urlWith(memFactsURL, "q", q), http.StatusSeeOther)
 }
 
-// --- form helpers ----------------------------------------------------------
-
-// memFormID is the fact a form acts on: the {id} in its path, or its fact
-// field on a literal route. A malformed id is a 400, not a store call with a
-// zero id. The field isn't named "id": an input named id hides the form's own
-// id (form.id is the input), so Datastar's morph can't match the form with
-// its new copy and replaces it, which resets its throttle.
 func memFormID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	raw := r.PathValue("id")
 	if raw == "" {
@@ -170,8 +123,6 @@ func memFormID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	return id, true
 }
 
-// memReturn returns a safe in-surface redirect target from the "back" form
-// value, or fallback. Only paths under memBase are honored (no open redirect).
 func memReturn(r *http.Request, fallback string) string {
 	back := r.FormValue("back")
 	if strings.HasPrefix(back, memBase) {
@@ -180,9 +131,6 @@ func memReturn(r *http.Request, fallback string) string {
 	return fallback
 }
 
-// memRegion renders, for an in-place answer, the region of the memory page
-// at back (a path from memReturn, with its view's query): what the page
-// would show if loaded there now.
 func (s *Server) memRegion(ctx context.Context, back string) func() (string, error) {
 	return func() (string, error) {
 		u, err := url.Parse(back)
@@ -203,7 +151,6 @@ func (s *Server) memRegion(ctx context.Context, back string) func() (string, err
 	}
 }
 
-// addParam appends key=value to a same-origin path's query.
 func addParam(path, key, value string) string {
 	sep := "?"
 	if strings.Contains(path, "?") {
@@ -212,5 +159,4 @@ func addParam(path, key, value string) string {
 	return path + sep + key + "=" + url.QueryEscape(value)
 }
 
-// i64 formats an int64 as a decimal string (urlWith handles URL-encoding).
 func i64(n int64) string { return strconv.FormatInt(n, 10) }

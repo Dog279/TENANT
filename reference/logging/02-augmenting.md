@@ -54,6 +54,15 @@ other field named like an event's own attributes: `event`, `trace`,
 can never pass for a tool call or an approval. Filter on the kind with
 `data.kind:tool_call`.
 
+## When a line is not accepted
+
+`Log` and the helpers over it never lose a line. The hub is tried first, unless `FileOnly`
+is set or it failed within the last `Retry`. A connection failure sends the line to the
+spool without an error. A line a live hub rejects (a 4xx or 5xx) also goes to the spool,
+and the rejection is returned, so check the error of `Log` and `Event` if you care.
+`Ping()` returns nil when a hub is reachable and accepts the token, so lines will go live;
+otherwise they go to the spool, which is fine.
+
 ## Several logs from one program
 
 ```go
@@ -85,6 +94,7 @@ lowercase hex characters, or the hub refuses the line.
 | `Timeout` | 3 s | the hub is across a slow link |
 | `Retry` | 30 s | after a connection failure, how long to stay on the spool before trying the hub again; raise it for a program that logs in bursts while the hub is rebooting |
 | `URL` / `Token` | from `config.json` | the hub runs on another box (`https://hub:8770`), or the program runs as a different user that cannot read Tenant's config |
+| `DataDir` / `LogDir` | Tenant's data dir; `<DataDir>/logs` | the spool is `<LogDir>/spool`; the default data dir is `%LOCALAPPDATA%\tenant` on Windows, `~/Library/Application Support/tenant` on macOS, and `$XDG_DATA_HOME/tenant` or `~/.local/share/tenant` elsewhere |
 | `Stderr` | off | `os.Stderr` while developing — every line is also printed in the log book's text format |
 
 ## Raise or remove the value cap
@@ -106,8 +116,9 @@ differs.
   (`lineFor`, `quoteValue`, `LevelName`, `timeLayout`) must stay identical to
   the hub's — the tests in this folder compare them byte-for-byte. Edit
   anything else freely.
-- Keep the file free of imports outside the standard library, or the copy
-  stops being a copy.
+- Keep the file free of imports outside the standard library, and never import anything
+  from `tenant/internal`, or the copy stops being a copy. The tests beside it, which are
+  not for copying, pin its event JSON and line format to the hub's.
 - Field keys are letters, digits, `.`, `_` and `-` (`cleanKey`); the hub
   refuses others.
 

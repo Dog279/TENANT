@@ -9,9 +9,6 @@ import (
 	"testing"
 )
 
-// Where ps is what says which program a process runs, a process is found
-// whether ps names it by its path (macOS, started by a path) or by its bare
-// name (Linux; on macOS a program started by its name from a shell).
 func TestProcessesByPS(t *testing.T) {
 	if _, err := exec.LookPath("ps"); err != nil {
 		t.Skip("no ps on this machine")

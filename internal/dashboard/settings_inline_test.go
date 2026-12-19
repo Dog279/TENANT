@@ -10,8 +10,6 @@ import (
 	"testing"
 )
 
-// settingsPages is where the Models, Provider keys and Integrations forms
-// post: every one a literal URL (F1), with the row's values in fields.
 var settingsPages = map[string][]string{
 	"/models":        {"/models/use", "/models/remove", "/models/add", "/models/add-server", "/models/ceiling", "/models/repeat", "/models/judge", "/models/reload"},
 	"/settings/keys": {"/settings/keys/set", "/settings/keys/remove"},
@@ -19,10 +17,6 @@ var settingsPages = map[string][]string{
 		"/integrations/github/repos/add", "/integrations/github/repos/mode", "/integrations/github/repos/remove"},
 }
 
-// Every form on Models, Provider keys and Integrations answers a Datastar
-// post in place: the toast, the status strip and the page's region, never a
-// 303 the fetch would follow, and no key in the answer. With no control the
-// region says so. A plain post still gets the 303 and its flash.
 func TestSettingsGroup_InlineAnswersEveryForm(t *testing.T) {
 	const secret = "sk-SENTINEL-inline"
 	brave := map[string][]IntegrationField{"brave": {{Key: "api_key", Secret: true}}}
@@ -84,8 +78,6 @@ func TestSettingsGroup_InlineAnswersEveryForm(t *testing.T) {
 	}
 }
 
-// A failure answers in place with an alert and leaves the region alone, so
-// what was typed stays; a key never comes back, in the toast or anywhere.
 func TestSettingsGroup_InlineErrorsLeaveThePage(t *testing.T) {
 	const secret = "sk-SENTINEL-err"
 	s := New(Config{}, nil, nil, nil, nil, nil)
@@ -116,8 +108,6 @@ func TestSettingsGroup_InlineErrorsLeaveThePage(t *testing.T) {
 	}
 }
 
-// A switch to a model that can't answer yet is an alert, and the rows show
-// the switch, which did happen.
 func TestSettingsGroup_ModelSwitchWarnsInPlace(t *testing.T) {
 	s := New(Config{}, nil, nil, nil, nil, nil)
 	s.SetModels(&warnModelCtl{fakeModelCtl{models: []ModelView{{Name: "m", Active: true}}}})
@@ -139,10 +129,6 @@ func TestSettingsGroup_ModelSwitchWarnsInPlace(t *testing.T) {
 	}
 }
 
-// Every form on these pages posts in place to its own literal URL,
-// throttled and never sent twice, and a form with a key in it empties its
-// key boxes when its answer arrives (and keeps what else was typed). The populated pages carry hostile names,
-// so a row's value in a URL would show here.
 func TestSettingsGroup_EveryFormPostsInPlace(t *testing.T) {
 	s := harnessServer(t, Config{}, populated, nil)
 	form := regexp.MustCompile(`<form method="POST" action="([^"]*)"(?:[^>"]|"[^"]*")*>`)

@@ -1,16 +1,5 @@
 package web
 
-// web_search — discovery layer for agentic browsing. Without it, the model
-// can only navigate to URLs it already knows (or hallucinates). DDG is the
-// always-on default (no API key, scrapes the lite HTML endpoint); Brave is
-// opt-in when an API key is configured and delivers cleaner, rate-stable
-// results. Both speak the same Searcher interface so a third backend
-// (Tavily / SearXNG / etc.) can drop in later.
-//
-// Search is HTTP-only — no Chrome — so it works even when the per-agent
-// browser failed to launch. The agent's normal flow becomes:
-//   web_search(query)  →  pick links  →  web_navigate(url)  →  web_read.
-
 import (
 	"bytes"
 	"context"
@@ -25,27 +14,22 @@ import (
 	"time"
 )
 
-// SearchResult is one web search hit.
 type SearchResult struct {
 	Title, URL, Snippet string
 }
 
-// Searcher backs the web_search tool. Implementations: DDG (default,
-// keyless), Brave (API key required).
 type Searcher interface {
 	Name() string
 	Search(ctx context.Context, query string, k int) ([]SearchResult, error)
 }
 
-// NewSearcher picks the best configured backend: Tavily (LLM-ready, free
-// tier) > Brave (now metered) > DuckDuckGo (keyless default).
 func NewSearcher(cfg Config) Searcher {
 	guard := cfg.guard
 	if guard == nil {
 		guard = newEgressGuard(cfg)
 	}
 	httpClient := guardedHTTPClient(guard, 15*time.Second)
-	httpClient.Transport = Events.Observe(httpClient.Transport) // API failures reach the plugin's log
+	httpClient.Transport = Events.Observe(httpClient.Transport)
 	if k := strings.TrimSpace(cfg.tavilyKey()); k != "" {
 		return &tavilySearcher{key: k, http: httpClient}
 	}
@@ -55,12 +39,8 @@ func NewSearcher(cfg Config) Searcher {
 	return &ddgSearcher{http: httpClient}
 }
 
-// braveEndpoint is the public Brave API base URL. Overridable for tests.
 const braveEndpoint = "https://api.search.brave.com/res/v1/web/search"
 
-// HandleSearch implements the web_search tool entry point — shared by the
-// regular Dispatcher and the per-agent lazyWeb (which routes web_search around
-// its Chrome-launch step).
 func HandleSearch(ctx context.Context, cfg Config, argsJSON json.RawMessage) (string, bool, error) {
 	var a struct {
 		Query string `json:"query"`
@@ -88,8 +68,6 @@ func HandleSearch(ctx context.Context, cfg Config, argsJSON json.RawMessage) (st
 	return FormatSearchResults(s.Name(), q, results), false, nil
 }
 
-// FormatSearchResults renders results as a numbered list the model can act on
-// directly: pick a URL, then web_navigate to it.
 func FormatSearchResults(engine, query string, results []SearchResult) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%d result(s) from %s for %q:\n", len(results), engine, query)
@@ -102,8 +80,6 @@ func FormatSearchResults(engine, query string, results []SearchResult) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
-// --- DuckDuckGo (HTML, keyless) ---
-
 type ddgSearcher struct{ http *http.Client }
 
 func (ddgSearcher) Name() string { return "duckduckgo" }
@@ -114,7 +90,6 @@ func (s *ddgSearcher) Search(ctx context.Context, query string, k int) ([]Search
 	if err != nil {
 		return nil, err
 	}
-	// DDG returns an empty body without a realistic UA.
 	req.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
 	req.Header.Set("Accept-Language", "en-US,en;q=0.9")
 	resp, err := s.http.Do(req)
@@ -125,15 +100,13 @@ func (s *ddgSearcher) Search(ctx context.Context, query string, k int) ([]Search
 	if resp.StatusCode != 200 {
 		return nil, fmt.Errorf("HTTP %d from DuckDuckGo", resp.StatusCode)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20)) // 1 MB cap
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return nil, err
 	}
 	return parseDDGResults(string(body), k), nil
 }
 
-// DDG html-only layout (stable for years): one .result block per hit, with
-// a.result__a (title + redirect href) and a.result__snippet next to it.
 var (
 	ddgTitleRE   = regexp.MustCompile(`(?s)<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>`)
 	ddgSnippetRE = regexp.MustCompile(`(?s)<a[^>]*class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</a>`)
@@ -163,9 +136,6 @@ func parseDDGResults(html string, k int) []SearchResult {
 	return out
 }
 
-// decodeDDGHref unwraps DDG's redirect URL. Real link sits in the `uddg`
-// query param; supports both "//duckduckgo.com/l/?uddg=..." and the rare
-// already-direct form.
 func decodeDDGHref(href string) string {
 	if strings.HasPrefix(href, "//") {
 		href = "https:" + href
@@ -180,7 +150,6 @@ func decodeDDGHref(href string) string {
 		}
 		return dest
 	}
-	// Direct link — accept only http(s).
 	if u.Scheme == "http" || u.Scheme == "https" {
 		return u.String()
 	}
@@ -190,12 +159,9 @@ func decodeDDGHref(href string) string {
 func stripTags(s string) string {
 	s = htmlTagRE.ReplaceAllString(s, "")
 	s = htmlWSRE.ReplaceAllString(s, " ")
-	// Minimal entity decode for the common ones we see in DDG output.
 	s = strings.NewReplacer("&amp;", "&", "&lt;", "<", "&gt;", ">", "&quot;", `"`, "&#39;", "'", "&nbsp;", " ").Replace(s)
 	return strings.TrimSpace(s)
 }
-
-// --- Brave Search API (keyed) ---
 
 type braveSearcher struct {
 	key  string
@@ -208,8 +174,6 @@ func (s *braveSearcher) Search(ctx context.Context, query string, k int) ([]Sear
 	return s.search(ctx, query, k, braveEndpoint)
 }
 
-// search is the test seam: same as Search but with the endpoint URL injected,
-// so httptest can stand in for api.search.brave.com without monkey-patching.
 func (s *braveSearcher) search(ctx context.Context, query string, k int, endpoint string) ([]SearchResult, error) {
 	full := endpoint + "?count=" + strconv.Itoa(k) +
 		"&q=" + url.QueryEscape(query) + "&safesearch=moderate"
@@ -260,9 +224,6 @@ func parseBraveResults(r io.Reader, k int) ([]SearchResult, error) {
 	return out, nil
 }
 
-// --- Tavily (keyed, LLM-ready) ---
-
-// tavilyEndpoint is the Tavily search API. Overridable for tests.
 const tavilyEndpoint = "https://api.tavily.com/search"
 
 type tavilySearcher struct {
@@ -276,11 +237,9 @@ func (s *tavilySearcher) Search(ctx context.Context, query string, k int) ([]Sea
 	return s.search(ctx, query, k, tavilyEndpoint)
 }
 
-// search is the test seam: same as Search but with the endpoint injected so
-// httptest can stand in for api.tavily.com.
 func (s *tavilySearcher) search(ctx context.Context, query string, k int, endpoint string) ([]SearchResult, error) {
 	if k > 20 {
-		k = 20 // Tavily caps max_results at 20
+		k = 20
 	}
 	body, err := json.Marshal(map[string]any{
 		"query":        query,

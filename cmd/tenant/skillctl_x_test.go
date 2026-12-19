@@ -28,7 +28,6 @@ func TestValidateXBearer(t *testing.T) {
 }
 
 func TestResolveXBearer(t *testing.T) {
-	// flag wins over env + creds.
 	t.Setenv("X_BEARER_TOKEN", "env-tok")
 	dir := t.TempDir()
 	c, _ := loadCredentials(dir)
@@ -39,16 +38,13 @@ func TestResolveXBearer(t *testing.T) {
 	if got := resolveXBearer(dir, "  flag-tok  "); got != "flag-tok" {
 		t.Errorf("flag should win (trimmed), got %q", got)
 	}
-	// no flag → env wins over creds.
 	if got := resolveXBearer(dir, ""); got != "env-tok" {
 		t.Errorf("env should win over creds, got %q", got)
 	}
-	// no flag, no env → creds.
 	t.Setenv("X_BEARER_TOKEN", "")
 	if got := resolveXBearer(dir, ""); got != "creds-tok" {
 		t.Errorf("creds should be the last resort, got %q", got)
 	}
-	// nothing anywhere → empty.
 	if got := resolveXBearer(t.TempDir(), ""); got != "" {
 		t.Errorf("no source → empty, got %q", got)
 	}
@@ -62,13 +58,11 @@ func TestProbeX(t *testing.T) {
 		return c
 	}
 
-	// Missing bearer → clear error.
 	noKey, _ := loadCredentials(t.TempDir())
 	if _, err := probeXWith(ctx, noKey, xProbeDeps{}); err == nil || !strings.Contains(err.Error(), "missing") {
 		t.Fatalf("no bearer should error, got %v", err)
 	}
 
-	// 200 → @username.
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
 			t.Error("probe must send a Bearer auth header")
@@ -81,7 +75,6 @@ func TestProbeX(t *testing.T) {
 		t.Fatalf("200 should yield @jack, got id=%q err=%v", id, err)
 	}
 
-	// Error status codes → distinct surfaces.
 	for _, tc := range []struct {
 		code      int
 		errSubstr string

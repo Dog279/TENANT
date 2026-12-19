@@ -6,9 +6,6 @@ import (
 	"testing"
 )
 
-// eqStrings compares two string slices element-wise (nil == empty). Local
-// helper because cmd/tenant declares a package-level func named `reflect`,
-// which shadows the stdlib reflect package — so we can't import it here.
 func eqStrings(a, b []string) bool {
 	if len(a) != len(b) {
 		return false
@@ -21,12 +18,10 @@ func eqStrings(a, b []string) bool {
 	return true
 }
 
-// recordingHandlePersist captures each persisted snapshot of the allowlist so
-// tests can assert what was written through to config.
 type recordingHandlePersist struct {
 	mu    sync.Mutex
 	calls [][]string
-	err   error // when set, persist fails (to test rollback semantics)
+	err   error
 }
 
 func (r *recordingHandlePersist) persist(handles []string) error {
@@ -54,8 +49,6 @@ func (r *recordingHandlePersist) count() int {
 	return len(r.calls)
 }
 
-// Allow normalizes + persists, dedupes (no-op + no persist on re-add), and
-// rejects unparseable handles.
 func TestIMessageAllowManager_Allow(t *testing.T) {
 	rp := &recordingHandlePersist{}
 	m := newIMessageAllowManager(nil, rp.persist)
@@ -71,7 +64,6 @@ func TestIMessageAllowManager_Allow(t *testing.T) {
 		t.Fatalf("persisted=%v, want %v", got, want)
 	}
 
-	// Re-add (different spelling, same normalized) is a no-op: no extra persist.
 	beforeCount := rp.count()
 	_, added2, err := m.Allow("FOO@example.com")
 	if err != nil || added2 {
@@ -81,7 +73,6 @@ func TestIMessageAllowManager_Allow(t *testing.T) {
 		t.Errorf("re-Allow must not persist again (count %d -> %d)", beforeCount, rp.count())
 	}
 
-	// Unparseable handle errors and does not persist.
 	if _, _, err := m.Allow("   "); err == nil {
 		t.Error("Allow of blank handle should error")
 	}
@@ -90,7 +81,6 @@ func TestIMessageAllowManager_Allow(t *testing.T) {
 	}
 }
 
-// Deny removes a present handle (persisting) and is a no-op for an absent one.
 func TestIMessageAllowManager_Deny(t *testing.T) {
 	rp := &recordingHandlePersist{}
 	m := newIMessageAllowManager([]string{"a@x.io", "+1 555 123 4567"}, rp.persist)
@@ -99,11 +89,10 @@ func TestIMessageAllowManager_Deny(t *testing.T) {
 	if err != nil || !removed || norm != "a@x.io" {
 		t.Fatalf("Deny = (%q, %v, %v), want (a@x.io, true, nil)", norm, removed, err)
 	}
-	if got, want := m.AllowList(), []string{"15551234567"}; !eqStrings(got, want) { // digits-only (no +)
+	if got, want := m.AllowList(), []string{"15551234567"}; !eqStrings(got, want) {
 		t.Fatalf("AllowList after Deny=%v, want %v", got, want)
 	}
 
-	// Absent handle: no-op, no persist.
 	before := rp.count()
 	_, removed2, err := m.Deny("ghost@x.io")
 	if err != nil || removed2 {
@@ -114,7 +103,6 @@ func TestIMessageAllowManager_Deny(t *testing.T) {
 	}
 }
 
-// Clear empties the list and reports the count removed.
 func TestIMessageAllowManager_Clear(t *testing.T) {
 	rp := &recordingHandlePersist{}
 	m := newIMessageAllowManager([]string{"a@x.io", "b@x.io"}, rp.persist)
@@ -130,7 +118,6 @@ func TestIMessageAllowManager_Clear(t *testing.T) {
 		t.Errorf("persisted after Clear=%v, want nil", got)
 	}
 
-	// Clearing an already-empty list is a no-op (no persist).
 	before := rp.count()
 	if n, err := m.Clear(); err != nil || n != 0 {
 		t.Fatalf("Clear empty = (%d, %v), want (0, nil)", n, err)
@@ -140,8 +127,6 @@ func TestIMessageAllowManager_Clear(t *testing.T) {
 	}
 }
 
-// A persist failure leaves the in-memory list unchanged so the UI reflects
-// what's actually on disk (commit persists THEN swaps).
 func TestIMessageAllowManager_PersistFailureRollsBack(t *testing.T) {
 	rp := &recordingHandlePersist{err: errors.New("disk full")}
 	m := newIMessageAllowManager([]string{"keep@x.io"}, rp.persist)
@@ -154,7 +139,6 @@ func TestIMessageAllowManager_PersistFailureRollsBack(t *testing.T) {
 	}
 }
 
-// A nil persist closure is tolerated (in-memory only).
 func TestIMessageAllowManager_NilPersist(t *testing.T) {
 	m := newIMessageAllowManager(nil, nil)
 	if _, added, err := m.Allow("x@y.io"); err != nil || !added {

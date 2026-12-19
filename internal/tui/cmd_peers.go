@@ -1,7 +1,5 @@
 package tui
 
-// Federation and connector commands: /peer, /mcp, /github.
-
 import (
 	"fmt"
 	"strings"
@@ -10,35 +8,21 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-// slashMCP runs /mcp.
 func slashMCP(m *model, line string) tea.Cmd {
 	_, _, arg := slashParts(line)
-	// Connect/manage remote MCP connector servers (TEN-164). `/mcp add
-	// <url>` runs the OAuth browser flow off the UI goroutine (a tea.Cmd
-	// closure) so the TUI stays responsive; tools come up gated.
 	return m.handleMCP(arg)
 }
 
-// slashGitHub runs /github, /gh.
 func slashGitHub(m *model, line string) tea.Cmd {
 	_, _, arg := slashParts(line)
-	// Watched repositories + per-repo write authorization. The token and the
-	// repo set come from /configure github; this is the day-to-day switch.
 	return m.handleGitHub(arg)
 }
 
-// slashPeer runs /peer.
 func slashPeer(m *model, line string) tea.Cmd {
 	_, _, arg := slashParts(line)
-	// Federation peers (TEN-183/188): list/show/remove + invite. Share
-	// editing is `/configure peer <name>`.
 	return m.handlePeer(arg)
 }
 
-// handleMCP powers /mcp: connect/list/remove remote MCP connector servers
-// (TEN-164). `add` runs the OAuth browser flow as a tea.Cmd closure (off the UI
-// goroutine, mirroring the /configure async pattern); its result returns via
-// sysChatMsg. list/remove are synchronous.
 func (m *model) handleMCP(arg string) tea.Cmd {
 	if m.cfg.MCP == nil {
 		m.sysChat("remote MCP connectors not available in this session")
@@ -93,7 +77,7 @@ func (m *model) handleMCP(arg string) tea.Cmd {
 		m.sysChat("🌐 connecting to " + url + " — a browser will open to authorize. If the server shows two screens (approve, then pick a site), click through once each; don't re-click.")
 		ctl := m.cfg.MCP
 		return func() tea.Msg {
-			info, err := ctl.Add(url) // BLOCKS: DCR + browser + callback
+			info, err := ctl.Add(url)
 			if err != nil {
 				return sysChatMsg{text: "✗ MCP connect failed: " + err.Error()}
 			}
@@ -106,7 +90,7 @@ func (m *model) handleMCP(arg string) tea.Cmd {
 			if len(parts) == 2 {
 				target, mode = parts[0], parts[1]
 			}
-		} else { // shorthand: /mcp allow <label>
+		} else {
 			target, mode = strings.TrimSpace(rest), sub
 		}
 		if target == "" || mode == "" {
@@ -142,12 +126,6 @@ func (m *model) handleMCP(arg string) tea.Cmd {
 	}
 }
 
-// handlePeer drives `/peer` (federation pairing, TEN-183/188): list/show/remove.
-// Share editing is `/configure peer <name>`; pairing-by-address is the `invite`
-// subcommand (push + Approve/Deny — designed, building next).
-// handleGitHub drives the watch list. Read access is not adjustable here: a
-// watched repo is always reportable, which is the point of watching it. The
-// only lever is write, per repo.
 func (m *model) handleGitHub(arg string) tea.Cmd {
 	if m.cfg.GitHub == nil {
 		m.sysChat("github is not available in this session - run `/configure github` first")
@@ -264,7 +242,7 @@ func (m *model) handlePeer(arg string) tea.Cmd {
 			m.sysChat("no peers paired yet. Pair with `/peer invite <name> <ip|url>` (they Approve/Deny), or the `tenant peer` CLI.")
 			return nil
 		}
-		health := peerHealthByName(m.cfg.Peer.Health()) // TEN-250: live status
+		health := peerHealthByName(m.cfg.Peer.Health())
 		var b strings.Builder
 		b.WriteString("Federation peers:\n")
 		for _, p := range peers {
@@ -319,8 +297,6 @@ func (m *model) handlePeer(arg string) tea.Cmd {
 		m.sysChat("✓ removed peer " + name)
 		return nil
 	case "reconnect":
-		// Bring paired peers' shared tools live in the running agent (e.g. after
-		// pairing mid-session or if a peer's listener came up late).
 		n, err := m.cfg.Peer.Reconnect()
 		if err != nil {
 			m.sysChat("peer reconnect failed: " + err.Error())
@@ -333,8 +309,6 @@ func (m *model) handlePeer(arg string) tea.Cmd {
 		m.sysChat(fmt.Sprintf("🔌 reconnecting to %d peer(s) — their shared knowledge folds into your own search shortly. wiki_search now also covers connected peers (peer hits flagged trust-but-verify).", n))
 		return nil
 	case "stats":
-		// Drift tracking: how each peer's federated search has behaved this
-		// session — a peer drifting toward all-denied/all-errored is visible here.
 		m.sysChat(renderPeerStats(m.cfg.Peer.Stats()))
 		return nil
 	case "rename", "alias":
@@ -350,8 +324,6 @@ func (m *model) handlePeer(arg string) tea.Cmd {
 		m.sysChat("✓ renamed peer " + f[0] + " → " + f[1])
 		return nil
 	case "serve":
-		// Start/restart the peer listener so others can reach us AND inbound
-		// invites prompt right here in the TUI (TEN-239 follow-up).
 		bound, err := m.cfg.Peer.Serve(strings.TrimSpace(rest))
 		if err != nil {
 			m.sysChat("peer serve failed: " + err.Error())
@@ -360,9 +332,6 @@ func (m *model) handlePeer(arg string) tea.Cmd {
 		m.sysChat("✓ peer listener on " + bound + "\n  peers can now `/peer invite <name> https://<this-host>:<port>`; their request will prompt here to Approve/Deny.")
 		return nil
 	case "invite":
-		// TEN-239 push-invite: `/peer invite <name> <ip|url>`. Mint+show the PIN
-		// synchronously, then run the (blocking) Approve/Deny request off the UI
-		// goroutine so the TUI stays responsive.
 		f := strings.Fields(rest)
 		if len(f) < 2 {
 			m.sysChat("usage: /peer invite <name> <ip|url>   (the peer's operator Approves/Denies + matches the PIN)")
@@ -388,8 +357,6 @@ func (m *model) handlePeer(arg string) tea.Cmd {
 	}
 }
 
-// peerShareDesc describes each sharable capability, shown in the /configure peer
-// editor (mirrors the per-category descriptions in the global /permissions view).
 var peerShareDesc = map[string]string{
 	"wiki":   "your shared wiki / knowledge base (read)",
 	"memory": "your shared + public memory — facts & episodes (read)",
@@ -398,11 +365,6 @@ var peerShareDesc = map[string]string{
 	"llm":    "use your model for a turn (Phase 2 — still operator-gated)",
 }
 
-// handleConfigurePeer drives `/configure peer <name>` — the per-peer share
-// editor, presented like the global /permissions view: each sharable item is
-// allow or deny (deny-by-default). No args shows the table; edits mirror
-// /permissions syntax: `set <item> <allow|deny>` (also tolerates `<item>
-// <allow|deny>` and the legacy `<item>=<on|off>`).
 func (m *model) handleConfigurePeer(args []string) {
 	if m.cfg.Peer == nil {
 		m.sysChat("peers not available in this session")
@@ -432,7 +394,6 @@ func (m *model) handleConfigurePeer(args []string) {
 	applied := 0
 	switch {
 	case len(rest) == 0:
-		// show only
 	case strings.ToLower(rest[0]) == "set":
 		if len(rest) < 3 {
 			m.sysChat("usage: /configure peer " + name + " set <item> <allow|deny>")
@@ -447,7 +408,7 @@ func (m *model) handleConfigurePeer(args []string) {
 			return
 		}
 		applied++
-	default: // legacy lenient: item=mode pairs
+	default:
 		for _, kv := range rest {
 			key, val, found := strings.Cut(kv, "=")
 			if !found {
@@ -469,8 +430,6 @@ func (m *model) handleConfigurePeer(args []string) {
 	m.sysChatStyled(plain, styled)
 }
 
-// applyPeerShare sets one share item to allow/deny; on error it posts a message
-// and returns false.
 func (m *model) applyPeerShare(name, item, mode string) bool {
 	allow, perr := parseAllow(mode)
 	if perr != nil {
@@ -484,8 +443,6 @@ func (m *model) applyPeerShare(name, item, mode string) bool {
 	return true
 }
 
-// renderPeerShare renders a peer's share policy in the same style as the global
-// /permissions view (colored mode + description), as (plain, styled).
 func renderPeerShare(name string, share map[string]bool, applied int) (string, string) {
 	var p, s strings.Builder
 	head := name + " sharing"
@@ -502,7 +459,7 @@ func renderPeerShare(name string, share map[string]bool, applied int) (string, s
 		}
 		desc := peerShareDesc[item]
 		p.WriteString(fmt.Sprintf("  %-8s %-5s  %s\n", item, mode, desc))
-		ms := cErr // deny = red
+		ms := cErr
 		if mode == "allow" {
 			ms = cOnMark
 		}
@@ -512,7 +469,6 @@ func renderPeerShare(name string, share map[string]bool, applied int) (string, s
 	return strings.TrimRight(p.String(), "\n"), strings.TrimRight(s.String(), "\n")
 }
 
-// renderShareInline lists the allowed capabilities, or "(none)".
 func renderShareInline(share map[string]bool) string {
 	on := make([]string, 0, len(PeerShareCaps))
 	for _, c := range PeerShareCaps {
@@ -533,8 +489,6 @@ func dashOr(s string) string {
 	return s
 }
 
-// peerStatusDot renders the colored liveness indicator for /peer (TEN-250):
-// green ● alive, red ● unreachable, dim ○ unknown.
 func peerStatusDot(state string) string {
 	switch state {
 	case "alive":
@@ -546,8 +500,6 @@ func peerStatusDot(state string) string {
 	}
 }
 
-// peerHealthByName indexes a Health() snapshot by peer name for the list render;
-// a peer with no entry resolves to the zero value (State "" → unknown dot).
 func peerHealthByName(hs []PeerHealth) map[string]PeerHealth {
 	m := make(map[string]PeerHealth, len(hs))
 	for _, h := range hs {
@@ -556,13 +508,6 @@ func peerHealthByName(hs []PeerHealth) map[string]PeerHealth {
 	return m
 }
 
-// renderPeerStatus is the /peer status view (TEN-251): per peer, a colored
-// liveness dot + both directions of sharing, so a glance shows whether each
-// peer is talking AND how it can talk.
-//
-//	● work          alive — seen 3s ago (12ms)
-//	    we  → them:  wiki, memory
-//	    them → we:   wiki, memory, skills
 func renderPeerStatus(peers []PeerInfo, health map[string]PeerHealth) string {
 	stateWord := map[string]string{"alive": "alive", "dead": "unreachable", "unknown": "unknown"}
 	var b strings.Builder
@@ -578,9 +523,7 @@ func renderPeerStatus(peers []PeerInfo, health map[string]PeerHealth) string {
 			line += cDim.Render(" — " + d)
 		}
 		b.WriteString(line + "\n")
-		// Outbound: what WE grant THEM (our local share policy).
 		b.WriteString("      " + cDim.Render("we  → them: ") + renderShareInline(p.Share) + "\n")
-		// Inbound: what THEY grant US (learned from their peer_hello).
 		them := "(unknown — we don't dial this peer)"
 		if h.TheirShareKnown {
 			them = renderShareList(h.TheirShare)
@@ -591,8 +534,6 @@ func renderPeerStatus(peers []PeerInfo, health map[string]PeerHealth) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
-// renderShareList formats a capability list (the peer's grant to us) like
-// renderShareInline does for our own policy. Empty ⇒ "(none)".
 func renderShareList(caps []string) string {
 	if len(caps) == 0 {
 		return "(none)"
@@ -600,7 +541,6 @@ func renderShareList(caps []string) string {
 	return strings.Join(caps, ",")
 }
 
-// renderPeerStats formats the federated-search drift tally (/peer stats).
 func renderPeerStats(stats []PeerFedStat) string {
 	if len(stats) == 0 {
 		return "No federated searches yet this session. Once a connected peer is queried via wiki_search/memory_search, per-peer hit/deny/error counts show here (drift tracking)."
@@ -626,7 +566,6 @@ func parseAllow(s string) (bool, error) {
 	return false, fmt.Errorf("want on|off (allow|deny), got %q", s)
 }
 
-// peerCommands are the MCP connector, federation and GitHub commands.
 func peerCommands() []*slashCommand {
 	return []*slashCommand{
 		{Names: []string{"/mcp"}, Section: "mcp", Run: slashMCP,

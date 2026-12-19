@@ -10,7 +10,6 @@ import (
 	"testing"
 )
 
-// Everything either side keeps is the owner's alone, whatever the umask.
 func TestFilesAreOwnerOnly(t *testing.T) {
 	old := syscall.Umask(0)
 	defer syscall.Umask(old)
@@ -20,7 +19,7 @@ func TestFilesAreOwnerOnly(t *testing.T) {
 	c := f.mint(hostA)
 	_, blob, err := f.Newest(hostA)
 	must(t, err)
-	if _, err := f.Adopt(t.Context(), hostA, c, blob, nil); err != nil { // sets a snapshot aside
+	if _, err := f.Adopt(t.Context(), hostA, c, blob, nil); err != nil {
 		t.Fatal(err)
 	}
 	must(t, f.Store.Close())

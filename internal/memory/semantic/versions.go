@@ -11,15 +11,12 @@ import (
 	"tenant/internal/memory"
 )
 
-// Origin is what created a fact (TEN-297).
 type Origin struct {
-	Job        string // distill, consolidate, import, remember, mcp, edit, restore, …
-	Model      string // the model that did the work, when one did
+	Job        string
+	Model      string
 	RecordedAt time.Time
 }
 
-// Origin returns what created fact id. ok is false for a fact from before
-// origins were recorded.
 func (s *Store) Origin(ctx context.Context, id int64) (Origin, bool, error) {
 	var o Origin
 	var model sql.NullString
@@ -36,10 +33,6 @@ func (s *Store) Origin(ctx context.Context, id int64) (Origin, bool, error) {
 	return o, true, nil
 }
 
-// Versions returns every version of the fact id belongs to, oldest first: the
-// facts it superseded (and they superseded, and so on) and the facts that
-// superseded it. A fact that was never superseded or superseding is its only
-// version.
 func (s *Store) Versions(ctx context.Context, id int64) ([]*Fact, error) {
 	seen := map[int64]*Fact{}
 	queue := []int64{id}
@@ -89,17 +82,6 @@ func (s *Store) Versions(ctx context.Context, id int64) ([]*Fact, error) {
 	return out, nil
 }
 
-// Edit replaces a fact's text with a new version: a new fact with the same
-// agent, visibility, sources and confidence, recorded as made by job
-// ("edit" or "restore"), which supersedes the old one. The old version stays,
-// so the change can be compared and undone. Pins, protection and importance
-// carry over. It returns the new version's id.
-//
-// It all happens in one transaction, so two edits of the same version cannot
-// both become current: an edit that starts after the other commits finds a
-// newer version, and one that started before cannot commit its write over the
-// other's (SQLite refuses a stale write), so it fails and leaves nothing
-// behind.
 func (s *Store) Edit(ctx context.Context, id int64, text, job, embedderID string, embedding []float32) (int64, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -151,8 +133,6 @@ func (s *Store) Edit(ctx context.Context, id int64, text, job, embedderID string
 	return newID, nil
 }
 
-// RestoreVersion makes an earlier version current again, as a new version at
-// the head of the chain, the way a revert does: history only grows.
 func (s *Store) RestoreVersion(ctx context.Context, versionID int64, embedderID string, embedding []float32) (int64, error) {
 	versions, err := s.Versions(ctx, versionID)
 	if err != nil {

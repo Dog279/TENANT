@@ -15,8 +15,6 @@ import (
 	"tenant/internal/secrets"
 )
 
-// The hash tells apart every kind of value SQLite stores and the driver
-// hands over, so that a value cannot change kind and hash the same.
 func TestContentHash_ValueKinds(t *testing.T) {
 	ctx := context.Background()
 	hashOf := func(insert string) string {
@@ -33,7 +31,7 @@ func TestContentHash_ValueKinds(t *testing.T) {
 	}
 	seen := map[string]string{}
 	for _, insert := range []string{
-		`SELECT 1`, // nothing
+		`SELECT 1`,
 		`INSERT INTO v (x) VALUES (NULL)`,
 		`INSERT INTO v (x) VALUES (1)`,
 		`INSERT INTO v (x) VALUES (1.0)`,
@@ -52,7 +50,6 @@ func TestContentHash_ValueKinds(t *testing.T) {
 		`INSERT INTO v (ok) VALUES (0)`,
 		`INSERT INTO v (x) VALUES ('ab'), ('c')`,
 		`INSERT INTO v (x) VALUES ('a'), ('bc')`,
-		// A table without a key is hashed in the order of its rows.
 		`INSERT INTO loose VALUES ('ab', 'c')`,
 		`INSERT INTO loose VALUES ('a', 'bc')`,
 		`INSERT INTO loose VALUES ('ab', 'c'), ('d', 'e')`,
@@ -66,7 +63,6 @@ func TestContentHash_ValueKinds(t *testing.T) {
 			t.Errorf("%q hashes differently the second time", insert)
 		}
 	}
-	// A database that cannot be read has no hash.
 	db, err := openMem(ctx, nil, false)
 	must(t, err)
 	must(t, db.Close())
@@ -92,7 +88,6 @@ func (f failingProtector) Protect(p []byte) ([]byte, error) {
 }
 func (f failingProtector) Unprotect(c []byte) ([]byte, error) { return nil, f.unprotect }
 
-// A protector that fails: no key file is left half made, and none is opened.
 func TestKeyFile_ProtectorFailures(t *testing.T) {
 	boom := errors.New("the protector is unwell")
 	path := filepath.Join(t.TempDir(), "fleet.key")
@@ -118,15 +113,11 @@ func TestKeyFile_ProtectorFailures(t *testing.T) {
 	if _, err := OpenKey(path); !errors.Is(err, boom) {
 		t.Errorf("OpenKey when unsealing fails: %v", err)
 	}
-	// Not a file at all.
 	if _, err := OpenKey(filepath.Dir(path)); err == nil {
 		t.Error("OpenKey of a directory: accepted")
 	}
 }
 
-// A snapshot that is everything a snapshot must be, of databases that are
-// sound, and that are not a machine's memory: it is damaged like any other,
-// before it replaces anything.
 func TestStore_ASoundDatabaseThatIsNotAMemory(t *testing.T) {
 	ctx := context.Background()
 	f := newFleet(t, quick)
@@ -155,7 +146,6 @@ func TestStore_ASoundDatabaseThatIsNotAMemory(t *testing.T) {
 	if !bytes.Equal(readFile(t, f.path(hostA, shadowFile)), before) || exists(f.path(hostA, asideDir)) {
 		t.Fatal("the refused Adopt changed the files")
 	}
-	// The same thing as the master's own snapshot.
 	must(t, f.Store.Close())
 	m.Embeddings = true
 	must(t, os.WriteFile(f.path(hostA, shadowFile),
@@ -167,11 +157,9 @@ func TestStore_ASoundDatabaseThatIsNotAMemory(t *testing.T) {
 	if st, _ := f.State(hostA); st.ShadowOK {
 		t.Fatalf("State: %+v", st)
 	}
-	// Nothing can be numbered past a shadow that is not there.
 	if _, err := f.Skip(ctx, hostA, 3); !errors.Is(err, ErrDamaged) {
 		t.Fatalf("Skip: %v", err)
 	}
-	// A generation file that cannot be read is an error, not "none was made".
 	must(t, os.Remove(f.path(hostA, childFile)))
 	must(t, os.Mkdir(f.path(hostA, childFile), 0o700))
 	if _, _, err := f.Newest(hostA); err == nil || errors.Is(err, ErrNoCopy) {
@@ -179,8 +167,6 @@ func TestStore_ASoundDatabaseThatIsNotAMemory(t *testing.T) {
 	}
 }
 
-// A snapshot that will not write is reported and tried again at the next
-// look, and nothing claims to be on disk that is not.
 func TestStore_AFailedWriteIsTriedAgain(t *testing.T) {
 	ctx := context.Background()
 	var failShadow, failChild, denied atomic.Int32
@@ -213,7 +199,6 @@ func TestStore_AFailedWriteIsTriedAgain(t *testing.T) {
 	if len(reported) != 3 || !errors.Is(reported[0], diskFull) {
 		t.Fatalf("reported: %v", reported)
 	}
-	// A generation that cannot be written is not counted as made.
 	failChild.Store(1)
 	if c, made, err := f.Mint(ctx, hostA); !errors.Is(err, diskFull) || made || c != (Copy{}) {
 		t.Fatalf("Mint with a failing disk: %+v, %v, %v", c, made, err)
@@ -221,11 +206,8 @@ func TestStore_AFailedWriteIsTriedAgain(t *testing.T) {
 	if c := f.mint(hostA); c.Gen != 1 {
 		t.Fatalf("the generation after the failed one is %d, want 1", c.Gen)
 	}
-	// Its snapshot fails after the generation file was written: the number
-	// is taken, and the snapshot that records it is written at the next
-	// chance, with nothing else having changed.
 	f.note(hostA, "web1's /var fills up")
-	must(t, f.Flush(ctx, hostA)) // so that the next write of the snapshot is Mint's own
+	must(t, f.Flush(ctx, hostA))
 	failShadow.Store(1)
 	if _, _, err := f.Mint(ctx, hostA); !errors.Is(err, diskFull) {
 		t.Fatalf("Mint whose snapshot fails: %v", err)
@@ -239,8 +221,6 @@ func TestStore_AFailedWriteIsTriedAgain(t *testing.T) {
 	if c := f.mint(hostA); c.Gen != 3 {
 		t.Fatalf("the next generation is %d, want 3", c.Gen)
 	}
-	// Refused because someone has the file open (Windows): tried again at
-	// once, a few times, and the caller never hears of it.
 	denied.Store(3)
 	f.note(hostA, "a fourth thing")
 	must(t, f.Flush(ctx, hostA))
@@ -257,11 +237,9 @@ func TestStore_AFailedWriteIsTriedAgain(t *testing.T) {
 	if got := f.facts(hostA); got != "a fifth thing | a fourth thing | a third thing | web1 runs nginx | web1's /var fills up" {
 		t.Fatalf("after all that the shadow holds %q", got)
 	}
-	f.errs.take() // the passes that met the refusals said so
+	f.errs.take()
 }
 
-// A shadow whose database is in the middle of something is left for the next
-// look; nobody waits on it and nothing is reported.
 func TestStore_ABusyShadowIsLookedAtLater(t *testing.T) {
 	f := newFleet(t, quick)
 	p := f.acquire(hostA)
@@ -270,7 +248,7 @@ func TestStore_ABusyShadowIsLookedAtLater(t *testing.T) {
 	must(t, err)
 	_, err = tx.Exec(`INSERT INTO facts (agent_id, fact, first_seen, last_confirmed, embedder_id, embedding) VALUES ('main', 'in a transaction', 1, 1, 'e', x'00')`)
 	must(t, err)
-	time.Sleep(busyWait + 150*time.Millisecond) // several looks come and go
+	time.Sleep(busyWait + 150*time.Millisecond)
 	if exists(f.path(hostA, shadowFile)) {
 		t.Fatal("a snapshot was written in the middle of a transaction")
 	}
@@ -281,10 +259,6 @@ func TestStore_ABusyShadowIsLookedAtLater(t *testing.T) {
 	}
 }
 
-// A master holding another fleet key than the one its files were written
-// under: it reads nothing, guesses at nothing and replaces nothing. With the
-// recovery identity the memory comes back whole, vectors and all, and the old
-// key's files are set aside, not written over.
 func TestStore_FilesUnderAnotherFleetKey(t *testing.T) {
 	ctx := context.Background()
 	f := newFleet(t, quick)
@@ -293,8 +267,6 @@ func TestStore_FilesUnderAnotherFleetKey(t *testing.T) {
 	must(t, f.Store.Close())
 	oldShadow, oldChild := readFile(t, f.path(hostA, shadowFile)), readFile(t, f.path(hostA, childFile))
 
-	// The key file was lost and a new key made; the recovery identity is the
-	// same one the operator kept.
 	newKey := testKey(t)
 	s, err := OpenStore(f.dir, newKey, f.recipient, quick)
 	must(t, err)
@@ -306,8 +278,6 @@ func TestStore_FilesUnderAnotherFleetKey(t *testing.T) {
 	if err != nil || st.ShadowOK || !st.ShadowForeign || st.Gen != 0 || st.Hash != "" {
 		t.Fatalf("State under another key: %+v, %v", st, err)
 	}
-	// Not "lost", and not "rebuild from a copy", even with a child that has
-	// nothing or has copies this key reads: the memory is there, unread.
 	for _, child := range [][]Copy{nil, {cp(st.KeyID, 9, hashY, true)}} {
 		if d := Decide(st, child); d != (Decision{Action: NeedsRecoveryKey}) {
 			t.Fatalf("Decide under another key: %+v", d)
@@ -323,8 +293,6 @@ func TestStore_FilesUnderAnotherFleetKey(t *testing.T) {
 		t.Fatal("the other key's files were changed")
 	}
 
-	// The operator brings the recovery identity, and the master's own
-	// snapshot is read with it.
 	recovery, err := ParseRecovery(f.recovery)
 	must(t, err)
 	defer recovery.Close()
@@ -343,7 +311,6 @@ func TestStore_FilesUnderAnotherFleetKey(t *testing.T) {
 	if facts != 1 || withVectors != 1 {
 		t.Fatalf("the recovered shadow has %d facts, %d with vectors", facts, withVectors)
 	}
-	// Both of the old key's files are in the aside directory, byte for byte.
 	aside := files(t, f.path(hostA, asideDir))
 	if len(aside) != 2 {
 		t.Fatalf("set aside: %v", aside)
@@ -355,7 +322,6 @@ func TestStore_FilesUnderAnotherFleetKey(t *testing.T) {
 	if !(bytes.Equal(kept[0], oldShadow) && bytes.Equal(kept[1], oldChild)) && !(bytes.Equal(kept[0], oldChild) && bytes.Equal(kept[1], oldShadow)) {
 		t.Fatal("what was set aside is not the old key's two files")
 	}
-	// And the memory goes on under the new key.
 	c, _, err := s.Newest(hostA)
 	if err != nil || c.Gen != made.Gen+1 || c.KeyID == made.KeyID {
 		t.Fatalf("the newest generation after the recovery: %+v, %v", c, err)

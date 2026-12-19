@@ -6,10 +6,6 @@ import (
 	"testing"
 )
 
-// TestStaticClient_RefusesRedirect locks the TEN-186 security fix: the static
-// pairing-token client must NOT follow a redirect, so a malicious peer cannot
-// 302 the dial to an attacker host and harvest the long-lived bearer (which
-// staticBearer re-injects on every hop, defeating stdlib's cross-host stripping).
 func TestStaticClient_RefusesRedirect(t *testing.T) {
 	var leaked string
 	attacker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -18,7 +14,7 @@ func TestStaticClient_RefusesRedirect(t *testing.T) {
 	}))
 	defer attacker.Close()
 	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, attacker.URL, http.StatusFound) // 302 → attacker
+		http.Redirect(w, r, attacker.URL, http.StatusFound)
 	}))
 	defer peer.Close()
 
@@ -37,8 +33,6 @@ func TestStaticClient_RefusesRedirect(t *testing.T) {
 	}
 }
 
-// TestStaticBearer_InjectsToken confirms the bearer is set on the (single,
-// non-redirected) request.
 func TestStaticBearer_InjectsToken(t *testing.T) {
 	var got string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

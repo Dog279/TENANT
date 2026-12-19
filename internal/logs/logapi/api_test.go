@@ -24,8 +24,6 @@ import (
 	"tenant/internal/runtrace"
 )
 
-// book is a hub with its store, the API over it, and a second handle on the
-// store for the test to write and read through.
 type book struct {
 	h   *logs.Hub
 	st  *store.Store
@@ -41,7 +39,7 @@ func newBook(t *testing.T) *book {
 		t.Fatal(err)
 	}
 	path := filepath.Join(root, "logbook.db")
-	key := []byte("0123456789abcdef0123456789abcdef") // the Security log's chain key
+	key := []byte("0123456789abcdef0123456789abcdef")
 	own, err := store.Open(path, store.Options{BootID: runtrace.BootID(), ChainKey: key})
 	if err != nil {
 		t.Fatal(err)
@@ -104,7 +102,6 @@ func msgs(evs []event.Event) string {
 	return strings.Join(out, ",")
 }
 
-// waitFor polls the store until pred holds for the events of log.
 func (b *book) waitFor(t *testing.T, log string, pred func([]event.Event) bool) []event.Event {
 	t.Helper()
 	f, _ := query.Parse("log:" + log)
@@ -124,8 +121,6 @@ func (b *book) waitFor(t *testing.T, log string, pred func([]event.Event) bool) 
 	}
 }
 
-// Filters, paging forward and back, counts; a cursor from another store
-// starts over and says so; bad filters and cursors are 400s.
 func TestEventsPagesAndFilters(t *testing.T) {
 	b := newBook(t)
 	b.commit(t, event.Event{Log: "a", Msg: "one"}, event.Event{Log: "b", Msg: "other"},
@@ -158,8 +153,6 @@ func TestEventsPagesAndFilters(t *testing.T) {
 	}
 }
 
-// One event with its catalog entry, Help and statistics; its sensitive
-// values masked unless asked for, and a reveal recorded.
 func TestEventDetail(t *testing.T) {
 	b := newBook(t)
 	evs := b.commit(t,
@@ -187,7 +180,6 @@ func TestEventDetail(t *testing.T) {
 	}
 }
 
-// sse reads one SSE response's messages as they come.
 type sse struct {
 	body io.Closer
 	sc   *bufio.Scanner
@@ -241,9 +233,6 @@ func (m message) event(t *testing.T) event.Event {
 	return e
 }
 
-// The live tail sends what matches after Last-Event-ID, then each new event;
-// reconnecting with the last id it got misses no row and repeats none. A
-// cursor from another store sends restart and starts over.
 func TestStreamResumesWithNoMissedRows(t *testing.T) {
 	b := newBook(t)
 	srv := httptest.NewServer(b.srv)
@@ -253,7 +242,7 @@ func TestStreamResumesWithNoMissedRows(t *testing.T) {
 	s := openStream(t, srv.URL+"/api/events/stream?q=log:a", head.String())
 	var got []string
 	var last string
-	go func() { // commits while the client reads, drops and resumes
+	go func() {
 		for i := 1; i <= 20; i++ {
 			pair := []event.Event{{Log: "a", Provider: "a", Level: event.Info, Msg: strconv.Itoa(i)}, {Log: "b", Provider: "b", Level: event.Info, Msg: "skip"}}
 			if err := b.st.Commit(context.Background(), pair); err != nil {
@@ -290,9 +279,6 @@ func TestStreamResumesWithNoMissedRows(t *testing.T) {
 	}
 }
 
-// POST /api/events files outside events under ext., marked external, with
-// only what an outside writer may set; Tenant's own logs and providers are
-// refused, and a batch is taken or refused whole.
 func TestIngest(t *testing.T) {
 	b := newBook(t)
 	trace := "0123456789abcdef0123456789abcdef"
@@ -339,15 +325,12 @@ func TestIngest(t *testing.T) {
 	if rec.Code != 403 || !strings.Contains(rec.Body.String(), "line 2") {
 		t.Errorf("a batch with a reserved line = %d %s", rec.Code, rec.Body.String())
 	}
-	time.Sleep(200 * time.Millisecond) // two pipeline batches
+	time.Sleep(200 * time.Millisecond)
 	if evs := b.waitFor(t, "ext.x", func([]event.Event) bool { return true }); len(evs) != 0 {
 		t.Errorf("a refused batch was partly filed: %+v", evs)
 	}
 }
 
-// The logs, their policies and debug switch; a change applies and is
-// recorded; the Security log is never disabled or cleared; clear empties a
-// log.
 func TestLogsChangeAndClear(t *testing.T) {
 	b := newBook(t)
 	b.commit(t, event.Event{Log: "discord", Msg: "one"}, event.Event{Log: "discord", Msg: "two"}, event.Event{Log: "security", Msg: "audit"})
@@ -406,7 +389,7 @@ func TestViews(t *testing.T) {
 		"Since last start=since:2026-09-27T08:00:00Z"}; !slices.Equal(names, want) {
 		t.Fatalf("views = %q", names)
 	}
-	for _, v := range vs.Views { // every built-in filter parses, and runs
+	for _, v := range vs.Views {
 		if rec := b.do(t, "GET", "/api/events?q="+strings.ReplaceAll(v.Filter, " ", "+"), "", ""); rec.Code != 200 {
 			t.Errorf("view %s: %d %s", v.Name, rec.Code, rec.Body.String())
 		}
@@ -431,8 +414,6 @@ func TestViews(t *testing.T) {
 	}
 }
 
-// Stats, top IDs, the timeline with and without a run record, the catalog,
-// components and verify.
 func TestAggregatesTimelineCatalogComponentsVerify(t *testing.T) {
 	b := newBook(t)
 	trace, act := runtrace.NewID(), runtrace.NewID()
@@ -519,8 +500,6 @@ func TestAggregatesTimelineCatalogComponentsVerify(t *testing.T) {
 	})
 }
 
-// The audit bundle comes from the composition root's exporter, bounded by
-// since and until; an exporter that fails at once says why.
 func TestAuditExport(t *testing.T) {
 	b := newBook(t)
 	if rec := b.do(t, "GET", "/api/logbook/audit", "", ""); rec.Code != 503 {
@@ -545,8 +524,6 @@ func TestAuditExport(t *testing.T) {
 	}
 }
 
-// An export is a header record, then every match in order, sensitive
-// values masked unless asked for; it is recorded.
 func TestExport(t *testing.T) {
 	b := newBook(t)
 	b.commit(t, event.Event{Log: "a", Msg: "one", Data: []event.Field{{Key: "k", Value: "secret", Sensitive: true}}},
@@ -580,8 +557,6 @@ func TestExport(t *testing.T) {
 	})
 }
 
-// With no store, reads are 503 and an outside event still reaches the text
-// files.
 func TestWithoutAStore(t *testing.T) {
 	root := t.TempDir()
 	h, err := logs.Open(root, logs.Options{})
@@ -626,8 +601,6 @@ func TestExternalLogAndDuration(t *testing.T) {
 	}
 }
 
-// recover salvages the newest quarantined logbook.db into the store, its
-// events marked recovered.
 func TestRecover(t *testing.T) {
 	b := newBook(t)
 	if rec := b.do(t, "POST", "/api/logbook/recover", "", ""); rec.Code != 404 {

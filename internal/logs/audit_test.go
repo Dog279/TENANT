@@ -12,14 +12,11 @@ import (
 	"tenant/internal/logs/store"
 )
 
-// A Security record that can't be written is a critical system event and
-// one banner; under deny, Gate refuses the action it records. The next
-// record written ends the outage: a system/4002 and a second banner.
 func TestAuditFailureReportedUntilRecovered(t *testing.T) {
 	var notices []string
 	h, root, _ := openHub(t, Options{AuditDeny: func() bool { return true }})
 	h.OnAlert(func(s string) { notices = append(notices, s) })
-	keyless, err := store.Open(filepath.Join(root, "keyless.db"), store.Options{}) // refuses security records
+	keyless, err := store.Open(filepath.Join(root, "keyless.db"), store.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +34,7 @@ func TestAuditFailureReportedUntilRecovered(t *testing.T) {
 		t.Fatalf("notices while failing: %q, want one banner", notices)
 	}
 
-	st := attach(t, h) // a store with its key
+	st := attach(t, h)
 	if err := catalog.SignedIn.Gate(ctx, "remote", "127.0.0.1:1"); err != nil {
 		t.Fatalf("Gate once records are written again = %v", err)
 	}

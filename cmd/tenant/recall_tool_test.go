@@ -24,8 +24,6 @@ func recallDispatch(t *testing.T, tool *recallTool, query string) (string, bool)
 	return out, isErr
 }
 
-// buildRecallTool wires a recall tool over temp-dir stores seeded with one
-// episode, one fact, and one archived turn — all matching the term "golang".
 func buildRecallTool(t *testing.T, emb model.Embedder) *recallTool {
 	t.Helper()
 	ctx := context.Background()
@@ -61,7 +59,6 @@ func buildRecallTool(t *testing.T, emb model.Embedder) *recallTool {
 	return &recallTool{episodic: es, semantic: ss, archive: aw.Reader(), emb: emb, embedderID: "t", agentID: "main"}
 }
 
-// recall fuses all three sources into one reference-framed block.
 func TestRecall_FusesAllSourcesAndFramed(t *testing.T) {
 	tool := buildRecallTool(t, stubEmbedder{vec: []float32{1, 0, 0, 0}})
 	out, isErr := recallDispatch(t, tool, "golang")
@@ -75,7 +72,6 @@ func TestRecall_FusesAllSourcesAndFramed(t *testing.T) {
 	}
 }
 
-// The cache means a span paged in once isn't re-fetched.
 func TestRecall_CacheSkipsSecondTime(t *testing.T) {
 	tool := buildRecallTool(t, stubEmbedder{vec: []float32{1, 0, 0, 0}})
 	if _, isErr := recallDispatch(t, tool, "golang"); isErr {
@@ -87,8 +83,6 @@ func TestRecall_CacheSkipsSecondTime(t *testing.T) {
 	}
 }
 
-// Embedder down → keyword (FTS) search still recalls; correctness never depends
-// on the embedder.
 func TestRecall_EmbedderDownKeywordFallback(t *testing.T) {
 	tool := buildRecallTool(t, stubEmbedder{err: context.DeadlineExceeded})
 	out, isErr := recallDispatch(t, tool, "golang")
@@ -109,7 +103,6 @@ func TestRecall_EmptyQuery(t *testing.T) {
 	}
 }
 
-// The result is hard-capped so it can't blow the budget / arm compaction.
 func TestRecall_CapHelpers(t *testing.T) {
 	if got := capRecall("short", 100); got != "short" {
 		t.Errorf("capRecall under limit changed: %q", got)

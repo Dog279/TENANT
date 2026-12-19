@@ -15,9 +15,6 @@ import (
 	"tenant/internal/memory/semantic"
 )
 
-// wire stands in for the fleet link (TEN-531): it carries statements and
-// snapshots between a master's Store and one child's ChildStore, and acts on
-// what Decide says, as the wiring will.
 type wire struct {
 	t      testing.TB
 	master *fleet
@@ -25,7 +22,7 @@ type wire struct {
 	host   string
 
 	needsRecoveryKey bool
-	told             []string // what the operator is told
+	told             []string
 	asides           []string
 }
 
@@ -33,19 +30,16 @@ func newWire(t testing.TB, master *fleet, host string) *wire {
 	return &wire{t: t, master: master, child: newChildStore(t), host: host}
 }
 
-// reconnect runs "who wins" until there is nothing left to do, and returns
-// the actions it took.
 func (w *wire) reconnect() []Action {
 	w.t.Helper()
 	ctx := context.Background()
 	var done []Action
-	refused := map[Copy]bool{} // copies the child offered that did not verify on the master
+	refused := map[Copy]bool{}
 	for range 12 {
 		m, err := w.master.State(w.host)
 		must(w.t, err)
 		listed, err := w.child.List()
 		must(w.t, err)
-		// The child's statement crosses the wire as bytes.
 		data, err := json.Marshal(listed)
 		must(w.t, err)
 		stated, err := ParseCopies(data)
@@ -68,9 +62,6 @@ func (w *wire) reconnect() []Action {
 			must(w.t, err)
 			err = w.child.Put(c, blob)
 			if errors.Is(err, ErrStale) {
-				// The child believes it holds something newer, which the
-				// master has just found is not a copy of its making. The
-				// master numbers its next generation past it.
 				var past uint64
 				for _, have := range stated {
 					if have.KeyID == m.KeyID {
@@ -109,8 +100,6 @@ func (w *wire) reconnect() []Action {
 	return nil
 }
 
-// reembed is the existing re-embed command's work on one shadow: a vector for
-// every row that has none.
 func reembed(t testing.TB, f *fleet, host string) {
 	t.Helper()
 	ctx := context.Background()
@@ -133,7 +122,6 @@ func reembed(t testing.TB, f *fleet, host string) {
 	must(t, f.Flush(ctx, host))
 }
 
-// vectors counts the facts in host's shadow that have a vector.
 func vectors(f *fleet, host string) (with, without int) {
 	f.with(host, func(p *Pair) {
 		must(f.t, p.Semantic.DB().QueryRow(`SELECT coalesce(sum(length(embedding) > 0), 0), coalesce(sum(length(embedding) = 0), 0) FROM facts`).Scan(&with, &without))
@@ -161,7 +149,6 @@ func TestMint(t *testing.T) {
 	if err != nil || !made || c1.Gen != 1 || c1.KeyID != f.key.ID() || !c1.OK {
 		t.Fatalf("the first generation: %+v, %v, %v", c1, made, err)
 	}
-	// What was made for the child is what Newest hands out and State states.
 	n, blob, err := f.Newest(hostA)
 	if err != nil || n != c1 || Hash(blob) != c1.Hash {
 		t.Fatalf("Newest: %+v, %v", n, err)
@@ -169,7 +156,6 @@ func TestMint(t *testing.T) {
 	if m, err := f.State(hostA); err != nil || m != (Master{KeyID: f.key.ID(), Gen: 1, Hash: c1.Hash, ShadowOK: true}) {
 		t.Fatalf("State: %+v, %v", m, err)
 	}
-	// It is the memory without its vectors, and its content hash is inside.
 	snap, err := openSnapshot(ctx, bytes.NewReader(blob), f.key, hostA)
 	must(t, err)
 	var facts, withVectors int
@@ -180,12 +166,10 @@ func TestMint(t *testing.T) {
 		t.Fatalf("the generation holds %d facts, %d with vectors; meta %+v; content %s", facts, withVectors, snap.meta, content)
 	}
 	snap.close()
-	// The shadow itself kept its vectors.
 	if with, without := vectors(f, hostA); with != 1 || without != 0 {
 		t.Fatalf("the shadow has %d facts with vectors and %d without", with, without)
 	}
 
-	// Nothing changed: no new generation. Recall and a re-embed change nothing.
 	if c, made, err := f.Mint(ctx, hostA); err != nil || made || c != c1 {
 		t.Fatalf("Mint with nothing new: %+v, %v, %v", c, made, err)
 	}
@@ -196,7 +180,6 @@ func TestMint(t *testing.T) {
 	if c, made, err := f.Mint(ctx, hostA); err != nil || made || c != c1 {
 		t.Fatalf("Mint after a recall and a re-embed: %+v, %v, %v", c, made, err)
 	}
-	// Content changed: the next number, another file in place of the first.
 	f.note(hostA, "web1's /var fills up")
 	c2 := f.mint(hostA)
 	if c2.Gen != 2 || c2.Hash == c1.Hash {
@@ -206,8 +189,6 @@ func TestMint(t *testing.T) {
 		t.Fatalf("the machine's directory holds %v", got)
 	}
 
-	// The numbers go on after a restart, and a shadow that is not in RAM has
-	// nothing to mint and is not loaded to find that out.
 	f.restart()
 	if c, made, err := f.Mint(ctx, hostA); err != nil || made || c != c2 || len(f.Loaded()) != 0 {
 		t.Fatalf("Mint of an unloaded shadow: %+v, %v, %v; loaded %v", c, made, err, f.Loaded())
@@ -216,7 +197,6 @@ func TestMint(t *testing.T) {
 	if c3 := f.mint(hostA); c3.Gen != 3 {
 		t.Fatalf("after a restart the next generation is %d, want 3", c3.Gen)
 	}
-	// Two machines: each its own numbers, files and content.
 	f.note(hostB, "db1 is the postgres primary")
 	if c := f.mint(hostB); c.Gen != 1 {
 		t.Fatalf("another machine's first generation is %d", c.Gen)
@@ -226,19 +206,16 @@ func TestMint(t *testing.T) {
 	}
 }
 
-// A generation made just before a crash is on disk without the snapshot that
-// records it. Its number is not used twice.
 func TestMint_AfterACrashBetweenTheTwoFiles(t *testing.T) {
 	f := newFleet(t, quick)
 	f.note(hostA, "web1 runs nginx")
 	f.mint(hostA)
 	must(t, f.Store.Close())
-	before := readFile(t, f.path(hostA, shadowFile)) // records generation 1
+	before := readFile(t, f.path(hostA, shadowFile))
 	f.open()
 	f.note(hostA, "web1's /var fills up")
 	c2 := f.mint(hostA)
 	must(t, f.Store.Close())
-	// The crash: generation 2's file is there, the snapshot is the older one.
 	must(t, os.WriteFile(f.path(hostA, shadowFile), before, 0o600))
 	f.open()
 	if m, _ := f.State(hostA); m.Gen != 2 || m.Hash != c2.Hash {
@@ -247,7 +224,6 @@ func TestMint_AfterACrashBetweenTheTwoFiles(t *testing.T) {
 	if got := f.facts(hostA); got != "web1 runs nginx" {
 		t.Fatalf("the shadow after the crash: %q", got)
 	}
-	// The shadow is at generation 1's content, and 2 is taken: the next is 3.
 	if c := f.mint(hostA); c.Gen != 3 {
 		t.Fatalf("the generation after the crash is %d, want 3", c.Gen)
 	}
@@ -257,7 +233,6 @@ func TestMint_AfterACrashBetweenTheTwoFiles(t *testing.T) {
 	}
 }
 
-// The acceptance list of the spec, with function calls for the link.
 func TestWhoWins_DeleteTheChildsCopiesAndTheyReturn(t *testing.T) {
 	f := newFleet(t, quick)
 	w := newWire(t, f, hostA)
@@ -281,7 +256,6 @@ func TestWhoWins_DeleteTheChildsCopiesAndTheyReturn(t *testing.T) {
 	if _, err := w.child.Get(c1); err != nil {
 		t.Fatalf("the copy did not return: %v", err)
 	}
-	// The child's files hold nothing readable.
 	for _, name := range files(t, w.child.dir) {
 		raw := readFile(t, filepath.Join(w.child.dir, name))
 		for _, plain := range []string{"nginx", "web1", "SQLite format 3", hostA} {
@@ -320,8 +294,6 @@ func TestWhoWins_DeleteTheShadowAndItIsRebuilt(t *testing.T) {
 
 			deleted := name == "the whole directory is deleted"
 			if !deleted {
-				// The shadow is not there, and the master does not start an
-				// empty one in its place.
 				if _, err := f.Acquire(ctx, hostA); !errors.Is(err, ErrDamaged) {
 					t.Fatalf("Acquire of the lost shadow: %v, want ErrDamaged", err)
 				}
@@ -332,7 +304,7 @@ func TestWhoWins_DeleteTheShadowAndItIsRebuilt(t *testing.T) {
 			got := w.reconnect()
 			want := actions(Rebuild, Nothing)
 			if deleted {
-				want = actions(Pull, Nothing) // nothing on the master says there ever was one
+				want = actions(Pull, Nothing)
 			}
 			if !slices.Equal(got, want) {
 				t.Fatalf("who wins: %v, want %v", got, want)
@@ -340,17 +312,14 @@ func TestWhoWins_DeleteTheShadowAndItIsRebuilt(t *testing.T) {
 			if got := f.facts(hostA); got != "web1 runs nginx | web1's /var fills up" {
 				t.Fatalf("the rebuilt shadow holds %q", got)
 			}
-			// It came without vectors and was re-embedded.
 			if with, without := vectors(f, hostA); with != 2 || without != 0 {
 				t.Fatalf("after the rebuild %d facts have vectors and %d do not", with, without)
 			}
-			// What was there, readable or not, was moved aside, not overwritten.
 			if name == "the snapshot is damaged" || name == "the snapshot is cut short" {
 				if len(w.asides) != 1 || !exists(w.asides[0]) {
 					t.Fatalf("the damaged snapshot was not kept aside: %v", w.asides)
 				}
 			}
-			// The rebuilt shadow is the generation both sides have: no new one.
 			if c, made, _ := f.Mint(ctx, hostA); made || c.Gen != 1 {
 				t.Fatalf("a rebuild made generation %d", c.Gen)
 			}
@@ -387,8 +356,6 @@ func TestWhoWins_RestoreTheMasterFromAnOldBackup(t *testing.T) {
 		copyDir(t, backup, f.dir)
 		f.open()
 	}
-	// The child is ahead: its memory comes back, and what the restored
-	// master had is kept aside.
 	restore()
 	if got := f.facts(hostA); got != "one" {
 		t.Fatalf("the restored master's shadow: %q", got)
@@ -405,7 +372,6 @@ func TestWhoWins_RestoreTheMasterFromAnOldBackup(t *testing.T) {
 	if len(w.asides) != 1 || len(w.told) != 0 {
 		t.Fatalf("asides %v, told %v", w.asides, w.told)
 	}
-	// The aside is a snapshot of what was replaced, and reads with the key.
 	aside, err := openSnapshot(ctx, bytes.NewReader(readFile(t, w.asides[0])), f.key, hostA)
 	must(t, err)
 	var kept string
@@ -415,11 +381,8 @@ func TestWhoWins_RestoreTheMasterFromAnOldBackup(t *testing.T) {
 		t.Fatalf("the aside holds %q", kept)
 	}
 
-	// Restored again, and this time the master writes before the child is
-	// back: the same generation number with other content. The child's
-	// stands, the master's is kept aside, and the operator is told.
 	w.asides = nil
-	for _, name := range files(t, w.child.dir) { // the child kept only up to generation 2
+	for _, name := range files(t, w.child.dir) {
 		if c, _ := parseCopyName(name); c.Gen == 3 {
 			must(t, os.Remove(filepath.Join(w.child.dir, name)))
 		}
@@ -445,7 +408,6 @@ func TestWhoWins_RestoreTheMasterFromAnOldBackup(t *testing.T) {
 	if kept != "one | written after the restore" {
 		t.Fatalf("the master's side kept aside holds %q", kept)
 	}
-	// Thirty days: an aside older than that goes at the next one; this one stays.
 	old := filepath.Join(filepath.Dir(w.asides[0]), "1-"+shadowFile)
 	must(t, os.WriteFile(old, []byte("x"), 0o600))
 	must(t, os.Chtimes(old, time.Now().Add(-asideKeep-time.Hour), time.Now().Add(-asideKeep-time.Hour)))
@@ -461,7 +423,6 @@ func TestWhoWins_RestoreTheMasterFromAnOldBackup(t *testing.T) {
 	if exists(old) || !exists(recent) || !exists(w.asides[0]) {
 		t.Fatalf("after the sweep: thirty-one days old %v, twenty-nine days old %v, today's %v", exists(old), exists(recent), exists(w.asides[0]))
 	}
-	// A forget removes them all.
 	must(t, f.RemoveAside(hostA))
 	if exists(w.asides[0]) || exists(recent) {
 		t.Fatal("RemoveAside left something")
@@ -481,8 +442,6 @@ func TestWhoWins_AMasterWithTheWrongKeyOverwritesNothing(t *testing.T) {
 	must(t, old.Store.Close())
 	onChild := files(t, w.child.dir)
 
-	// The master is rebuilt from nothing: a new fleet key, the same recovery
-	// identity (the operator kept it), the same child.
 	fresh := newFleet(t, quick)
 	must(t, fresh.Store.Close())
 	fresh.recovery, fresh.recipient = old.recovery, old.recipient
@@ -491,7 +450,6 @@ func TestWhoWins_AMasterWithTheWrongKeyOverwritesNothing(t *testing.T) {
 	if got := w.reconnect(); !slices.Equal(got, actions(NeedsRecoveryKey)) || !w.needsRecoveryKey {
 		t.Fatalf("who wins under another key: %v", got)
 	}
-	// Even after the new master has written and minted its own.
 	fresh.note(hostA, "noted by the new master")
 	fresh.mint(hostA)
 	if got := w.reconnect(); !slices.Equal(got, actions(NeedsRecoveryKey)) {
@@ -500,7 +458,6 @@ func TestWhoWins_AMasterWithTheWrongKeyOverwritesNothing(t *testing.T) {
 	if got := files(t, w.child.dir); !slices.Equal(got, onChild) {
 		t.Fatalf("the child's copies changed: %v, were %v", got, onChild)
 	}
-	// Without the recovery identity the copy is not read, and not guessed at.
 	blob, err := w.child.Get(c2)
 	must(t, err)
 	if _, err := fresh.Adopt(ctx, hostA, c2, blob, nil); !errors.Is(err, ErrForeignKey) {
@@ -517,7 +474,6 @@ func TestWhoWins_AMasterWithTheWrongKeyOverwritesNothing(t *testing.T) {
 		t.Fatalf("a refused Adopt changed the shadow: %q", got)
 	}
 
-	// The operator brings the recovery identity.
 	recovery, err := ParseRecovery(old.recovery)
 	must(t, err)
 	defer recovery.Close()
@@ -529,10 +485,6 @@ func TestWhoWins_AMasterWithTheWrongKeyOverwritesNothing(t *testing.T) {
 	if facts := fresh.facts(hostA); facts != "web1 runs nginx | web1's /var fills up" {
 		t.Fatalf("the recovered shadow holds %q", facts)
 	}
-	// The memory goes on under the new key, numbered after the old key's
-	// newest. Until the child has that generation its newest is still the
-	// old key's, so it is sent at once, and the old key's copies stay where
-	// they are.
 	if got := w.reconnect(); !slices.Equal(got, actions(NeedsRecoveryKey)) {
 		t.Fatalf("who wins after the recovery, before the push: %v", got)
 	}
@@ -553,8 +505,6 @@ func TestWhoWins_AMasterWithTheWrongKeyOverwritesNothing(t *testing.T) {
 	}
 }
 
-// A copy that passes the child's check and fails the master's is passed
-// over, as a damaged one is.
 func TestWhoWins_TheChildsNewestIsDamaged(t *testing.T) {
 	f := newFleet(t, quick)
 	w := newWire(t, f, hostA)
@@ -565,10 +515,9 @@ func TestWhoWins_TheChildsNewestIsDamaged(t *testing.T) {
 	c2 := f.mint(hostA)
 	w.reconnect()
 	must(t, f.Store.Close())
-	must(t, os.RemoveAll(filepath.Join(f.dir, hostA))) // the master lost this machine's memory
+	must(t, os.RemoveAll(filepath.Join(f.dir, hostA)))
 	f.open()
 
-	// Bit rot on the child, which the child itself sees.
 	damage(t, w.child, c2)
 	if got := w.reconnect(); !slices.Equal(got, actions(Pull, Nothing)) {
 		t.Fatalf("who wins with the child's newest damaged: %v", got)
@@ -579,8 +528,6 @@ func TestWhoWins_TheChildsNewestIsDamaged(t *testing.T) {
 	if m, _ := f.State(hostA); m.Gen != 1 || m.Hash != c1.Hash {
 		t.Fatalf("the master states %+v", m)
 	}
-	// A file planted on the child with a right-looking name and a first line
-	// to match: the child cannot tell, the master can.
 	must(t, f.Store.Close())
 	must(t, os.RemoveAll(filepath.Join(f.dir, hostA)))
 	f.open()
@@ -595,7 +542,6 @@ func TestWhoWins_TheChildsNewestIsDamaged(t *testing.T) {
 	if m, _ := f.State(hostA); m.Gen != 1 || m.Hash != c1.Hash {
 		t.Fatalf("the master states %+v", m)
 	}
-	// None verifies: the master pushes what it has.
 	must(t, f.Store.Close())
 	damage(t, w.child, c1)
 	f.open()
@@ -603,9 +549,6 @@ func TestWhoWins_TheChildsNewestIsDamaged(t *testing.T) {
 	if c := f.mint(hostA); c.Gen != 2 {
 		t.Fatalf("generation %d", c.Gen)
 	}
-	// The child holds 1 and 2 damaged and 9 forged; none counts, so the
-	// master pushes. The child, which believes it holds generation 9, takes
-	// nothing lower, so the master numbers its generation past it.
 	if got := w.reconnect(); !slices.Equal(got, actions(Pull, Push, Push, Nothing)) {
 		t.Fatalf("who wins when none of the child's copies verifies: %v", got)
 	}
@@ -620,8 +563,6 @@ func TestWhoWins_TheChildsNewestIsDamaged(t *testing.T) {
 	}
 }
 
-// After a forget: a fresh generation, a purge on the child, the asides gone.
-// Nothing is left that a rebuild could bring the forgotten text back from.
 func TestWhoWins_AForgetSurvivesARebuild(t *testing.T) {
 	f := newFleet(t, quick)
 	w := newWire(t, f, hostA)
@@ -632,8 +573,6 @@ func TestWhoWins_AForgetSurvivesARebuild(t *testing.T) {
 	f.mint(hostA)
 	w.reconnect()
 
-	// The forget, as tenant privacy does it: the row is deleted, and the
-	// full-text index is optimized so that the deleted words leave it.
 	f.with(hostA, func(p *Pair) {
 		mustExec(t, p.Semantic.DB(), `DELETE FROM facts WHERE fact LIKE '%4711%'`)
 		_, err := p.Semantic.DB().Exec(`INSERT INTO facts_fts(facts_fts) VALUES ('optimize')`)
@@ -646,7 +585,6 @@ func TestWhoWins_AForgetSurvivesARebuild(t *testing.T) {
 	if got := gens(t, w.child, f.key.ID()); got != "3" {
 		t.Fatalf("after the purge the child keeps %q", got)
 	}
-	// The master loses the shadow and rebuilds it.
 	must(t, f.Store.Close())
 	must(t, os.Remove(f.path(hostA, shadowFile)))
 	f.open()
@@ -654,9 +592,6 @@ func TestWhoWins_AForgetSurvivesARebuild(t *testing.T) {
 	if got := f.facts(hostA); got != "web1 runs nginx" {
 		t.Fatalf("the rebuilt shadow holds %q", got)
 	}
-	// And the deleted row's text is not lying in a freed page of anything
-	// the master or the child keeps: each file, decrypted and searched as
-	// bytes. (The shadow's databases zero what they free.)
 	must(t, f.Flush(context.Background(), hostA))
 	_, blob, err := f.Newest(hostA)
 	must(t, err)
@@ -678,11 +613,9 @@ func TestWhoWins_AForgetSurvivesARebuild(t *testing.T) {
 func TestAdopt_Refusals(t *testing.T) {
 	ctx := context.Background()
 	f := newFleet(t, quick)
-	other := newFleet(t, quick) // another fleet, with its own key
+	other := newFleet(t, quick)
 	f.note(hostA, "the shadow as it is")
 	f.mint(hostA)
-	// A generation this master made for another machine, and one for this
-	// machine at a later number, made by a second store with the same key.
 	f.note(hostB, "machine B's memory")
 	bCopy := f.mint(hostB)
 	_, bBlob, err := f.Newest(hostB)
@@ -717,7 +650,6 @@ func TestAdopt_Refusals(t *testing.T) {
 			t.Errorf("%s: %+v, %v; want %v", name, got, err, tc.want)
 		}
 	}
-	// While the stores are held, nothing replaces them.
 	held := f.acquire(hostA)
 	if _, err := f.Adopt(ctx, hostA, aCopy, aBlob, nil); !errors.Is(err, ErrInUse) {
 		t.Errorf("Adopt of a shadow in use: %v, want ErrInUse", err)
@@ -726,14 +658,12 @@ func TestAdopt_Refusals(t *testing.T) {
 		t.Errorf("Remove of a shadow in use: %v, want ErrInUse", err)
 	}
 	held.Release()
-	// None of that changed anything.
 	if got := f.facts(hostA); got != "the shadow as it is" {
 		t.Fatalf("the shadow now holds %q", got)
 	}
 	if !bytes.Equal(readFile(t, f.path(hostA, shadowFile)), before) || exists(f.path(hostA, asideDir)) {
 		t.Fatal("a refused Adopt changed the files")
 	}
-	// And the real one is taken.
 	if got, err := f.Adopt(ctx, hostA, aCopy, aBlob, nil); err != nil || got.Gen != 1 || !got.Reembed || got.Aside == "" {
 		t.Fatalf("Adopt of the master's own generation: %+v, %v", got, err)
 	}
@@ -758,8 +688,6 @@ func TestRemove(t *testing.T) {
 	if got := f.facts(hostB); got != "db1 is the postgres primary" {
 		t.Fatalf("Remove of one machine touched another: %q", got)
 	}
-	// Remove is also the way out of Lost: a shadow that cannot be read and
-	// has no copy anywhere.
 	f.note(hostA, "again")
 	f.mint(hostA)
 	must(t, f.Store.Close())
@@ -777,14 +705,9 @@ func TestRemove(t *testing.T) {
 	if got := f.facts(hostA); got != "" {
 		t.Fatalf("after Remove: %q", got)
 	}
-	must(t, f.Remove("m00000000000000cc")) // a machine that has nothing
+	must(t, f.Remove("m00000000000000cc"))
 }
 
-// A machine re-homed to a master rebuilt from nothing has another id there
-// (tenant child rehome): its copies, made under the old master, name the id
-// it had. The recovery identity reads them as that machine's, and nothing
-// else does: not the new master's own key, and not a recovery identity told
-// the wrong old id.
 func TestAdoptAs_ACopyMadeUnderTheMachinesOldID(t *testing.T) {
 	ctx := context.Background()
 	old := newFleet(t, quick)
@@ -818,8 +741,6 @@ func TestAdoptAs_ACopyMadeUnderTheMachinesOldID(t *testing.T) {
 	if facts := fresh.facts(hostB); facts != "web1 runs nginx" || got.Gen != c.Gen+1 {
 		t.Fatalf("adopted as the new id: %+v, facts %q", got, facts)
 	}
-	// What it is now is a generation of the new machine's own, under the
-	// new key: it opens as hostB's, and as nothing else's.
 	c2, blob2, err := fresh.Newest(hostB)
 	must(t, err)
 	if _, err := fresh.Adopt(ctx, hostB, c2, blob2, nil); err != nil {

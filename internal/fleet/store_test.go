@@ -34,7 +34,7 @@ func TestOpenWithoutAFleetLeavesNothingBehind(t *testing.T) {
 	if err := s.Check("m0000000000000000"); !errors.Is(err, ErrUnknown) {
 		t.Errorf("Check = %v", err)
 	}
-	s.states(true) // what Watch does every second
+	s.states(true)
 	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("looking at a fleet that does not exist created %s", dir)
 	}
@@ -45,8 +45,6 @@ func TestStoreKeepsNoToken(t *testing.T) {
 	m.add(t, "box", StateConfirmed)
 	code := must(m.store.CreateEnrollment(m.id.Fingerprint, "next", 0, ""))(t)
 	b := must(os.ReadFile(StorePath(m.dir)))(t)
-	// The file names no credential a reader could use: no token, and not
-	// the seed of the code that is still good.
 	var raw map[string]any
 	if err := json.Unmarshal(b, &raw); err != nil {
 		t.Fatal(err)
@@ -70,7 +68,6 @@ func TestMachineLifecycle(t *testing.T) {
 		t.Fatalf("enrolled machine = %+v", box)
 	}
 
-	// Pending: nothing but confirm, revoke and rename applies.
 	if err := s.Pause(box.ID); err == nil {
 		t.Error("paused a pending machine")
 	}
@@ -144,7 +141,6 @@ func TestMachineLifecycle(t *testing.T) {
 	if err := s.Check(box.ID); !errors.Is(err, ErrRevoked) {
 		t.Errorf("Check of a revoked machine = %v", err)
 	}
-	// Revoked is the end: nothing brings the certificate back.
 	for name, err := range map[string]error{
 		"Resume":      s.Resume(box.ID),
 		"Pause":       s.Pause(box.ID),
@@ -182,7 +178,7 @@ func TestNames(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{"", "-a", ".a", "_a", "a b", "a/b", `a\b`, "a\n", "é", "..", strings.Repeat("a", maxNameLen+1),
-		"m0123456789abcdef"} { // an id is not a name; "m0123456789abcdeg" is not an id
+		"m0123456789abcdef"} {
 		if validName(bad) {
 			t.Errorf("validName(%q) = true", bad)
 		}
@@ -215,7 +211,6 @@ func TestNames(t *testing.T) {
 		t.Errorf("the old name still resolves: %v", err)
 	}
 
-	// A name a code is out for is not free either.
 	must(s.CreateEnrollment(m.id.Fingerprint, "three", 0, ""))(t)
 	if err := s.Rename(one.ID, "three"); err == nil {
 		t.Error("renamed a machine to a name an enrollment code holds")
@@ -224,7 +219,6 @@ func TestNames(t *testing.T) {
 		t.Error("made a code for a name a pending machine has")
 	}
 
-	// A revoked machine gives its name up.
 	if err := s.Revoke(two.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -273,9 +267,6 @@ func TestAddresses(t *testing.T) {
 	}
 }
 
-// fleet.json that cannot be read: the store says so and nothing is allowed.
-// It never carries on with what it read before, and never writes over the
-// file it could not read.
 func TestUnreadableStoreFailsClosed(t *testing.T) {
 	m := newMaster(t)
 	box, boxID := m.add(t, "box", StateConfirmed)
@@ -340,7 +331,6 @@ func TestUnreadableStoreFailsClosed(t *testing.T) {
 				t.Error("the watcher was given states")
 			}
 
-			// No change goes through, and the file is left as it was found.
 			for op, err := range map[string]error{
 				"Revoke":        m.store.Revoke(box.ID),
 				"Pause":         m.store.Pause(box.ID),
@@ -360,7 +350,6 @@ func TestUnreadableStoreFailsClosed(t *testing.T) {
 			if now := must(os.ReadFile(path))(t); string(now) != bad {
 				t.Error("a file that could not be read was written over")
 			}
-			// A second process that starts now is no better off.
 			if err := Open(m.dir).Check(box.ID); !errors.Is(err, ErrUnreadable) {
 				t.Errorf("a fresh store: Check = %v", err)
 			}
@@ -368,9 +357,6 @@ func TestUnreadableStoreFailsClosed(t *testing.T) {
 	}
 }
 
-// A fleet.json over the size limit is unreadable, so the store never writes
-// one: a change that would take the file past the limit is refused and the
-// fleet stays as it was.
 func TestStoreRefusesToOutgrowItsLimit(t *testing.T) {
 	path := StorePath(t.TempDir())
 	if err := os.WriteFile(path, bytes.Repeat([]byte(" "), maxStoreBytes+1), 0o600); err != nil {
@@ -383,7 +369,6 @@ func TestStoreRefusesToOutgrowItsLimit(t *testing.T) {
 		t.Error("parseStore read past its limit")
 	}
 
-	// A fleet a few records short of the limit.
 	m := newMaster(t)
 	box, _ := m.add(t, "box", StateConfirmed)
 	var d fileData
@@ -416,8 +401,6 @@ func TestStoreRefusesToOutgrowItsLimit(t *testing.T) {
 	if now := must(os.Stat(StorePath(m.dir)))(t); now.Size() > maxStoreBytes {
 		t.Errorf("fleet.json is %d bytes, past the limit", now.Size())
 	}
-	// Still a working fleet, and a revoke, which matters more than a new
-	// code, still goes through.
 	if err := m.store.Revoke(box.ID); err != nil {
 		t.Errorf("a revoke on a full fleet.json: %v", err)
 	}
@@ -426,7 +409,6 @@ func TestStoreRefusesToOutgrowItsLimit(t *testing.T) {
 	}
 }
 
-// A change that changes nothing does not write the file.
 func TestNoChangeNoWrite(t *testing.T) {
 	m := newMaster(t)
 	box, _ := m.add(t, "box", StateConfirmed)
@@ -447,8 +429,6 @@ func TestNoChangeNoWrite(t *testing.T) {
 	}
 }
 
-// A change made by another process (the command line, while the master
-// runs) is seen at the next lookup, and Watch reports it.
 func TestAnotherProcessesChangeIsSeen(t *testing.T) {
 	m := newMaster(t)
 	running := m.store
@@ -480,7 +460,6 @@ func TestAnotherProcessesChangeIsSeen(t *testing.T) {
 			t.Fatalf("Watch never reported %+v", want)
 		}
 	}
-	// It starts by saying where every machine stands.
 	first := map[event]bool{}
 	for range 2 {
 		select {
@@ -503,8 +482,6 @@ func TestAnotherProcessesChangeIsSeen(t *testing.T) {
 	if err := cli.Revoke(a.ID); err != nil {
 		t.Fatal(err)
 	}
-	// With no wait at all: the running master's very next handshake and
-	// check see the revoke.
 	if err := running.Check(a.ID); !errors.Is(err, ErrRevoked) {
 		t.Errorf("Check right after another process revoked = %v", err)
 	}
@@ -522,14 +499,11 @@ func TestAnotherProcessesChangeIsSeen(t *testing.T) {
 	}
 	next(event{b.ID, StateConfirmed})
 
-	// A machine that enrolls shows up as pending; one confirmed, as confirmed.
 	c, cID := m.add(t, "c", StatePending)
 	next(event{c.ID, StatePending})
 	must(cli.Confirm(m.id.Fingerprint, c.ID, ConfirmCode(m.id.Fingerprint, cID.Fingerprint)))(t)
 	next(event{c.ID, StateConfirmed})
 
-	// A record that disappears is a revoke to whoever holds its socket; the
-	// record of a machine already revoked goes quietly.
 	if err := cli.Remove(a.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -555,16 +529,12 @@ func TestAnotherProcessesChangeIsSeen(t *testing.T) {
 	}
 }
 
-// A machine the caller holds a socket for and fleet.json has no record of is
-// reported as revoked, though Watch never read a record for it: the record was
-// written and removed between two reads. It is reported once for as long as
-// it is held, and a held machine that has a record is left to the record.
 func TestWatchReportsAHeldMachineWithNoRecord(t *testing.T) {
 	m := newMaster(t)
 	m.store.watchEvery = 5 * time.Millisecond
 	kept, _ := m.add(t, "kept", StateConfirmed)
 	gone, _ := m.add(t, "gone", StateConfirmed)
-	const ghost = "m00000000000000ff" // never in fleet.json
+	const ghost = "m00000000000000ff"
 
 	type event struct {
 		id    string
@@ -596,9 +566,6 @@ func TestWatchReportsAHeldMachineWithNoRecord(t *testing.T) {
 		cancel()
 		<-stopped
 	})
-	// read waits for Watch to finish a read of fleet.json that began after
-	// the call. It asks what is held once per read, before it, so by the third
-	// time it asks, the read after the second is over and reported.
 	read := func() {
 		t.Helper()
 		mu.Lock()
@@ -616,7 +583,6 @@ func TestWatchReportsAHeldMachineWithNoRecord(t *testing.T) {
 			}
 		}
 	}
-	// reported is what Watch said by the end of its next read.
 	reported := func() []event {
 		t.Helper()
 		read()
@@ -645,7 +611,6 @@ func TestWatchReportsAHeldMachineWithNoRecord(t *testing.T) {
 		t.Fatalf("Watch started with %v", got)
 	}
 
-	// Held and without a record: revoked, once, however long it is held.
 	hold(ghost, kept.ID)
 	if got := reported(); !same(got, event{ghost, StateRevoked}) {
 		t.Fatalf("a held machine with no record: Watch reported %v", got)
@@ -653,7 +618,6 @@ func TestWatchReportsAHeldMachineWithNoRecord(t *testing.T) {
 	if got := reported(); len(got) != 0 {
 		t.Fatalf("the same machine, still held: Watch reported %v", got)
 	}
-	// Let go and held again is another socket, to be closed like the first.
 	hold()
 	if got := reported(); len(got) != 0 {
 		t.Fatalf("nothing held: Watch reported %v", got)
@@ -663,8 +627,6 @@ func TestWatchReportsAHeldMachineWithNoRecord(t *testing.T) {
 		t.Fatalf("held again: Watch reported %v", got)
 	}
 
-	// A held machine whose record Watch did read is reported once when the
-	// record goes, not once for the record and once for the socket.
 	hold(gone.ID, kept.ID)
 	raw := must(os.ReadFile(StorePath(m.dir)))(t)
 	var d fileData
@@ -679,7 +641,6 @@ func TestWatchReportsAHeldMachineWithNoRecord(t *testing.T) {
 	if got := reported(); len(got) != 0 {
 		t.Fatalf("the same machine, still held: Watch reported %v", got)
 	}
-	// And one revoked before its record is removed was told when it was revoked.
 	if err := m.store.Revoke(kept.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -693,12 +654,8 @@ func TestWatchReportsAHeldMachineWithNoRecord(t *testing.T) {
 		t.Fatalf("a revoked machine's record removed: Watch reported %v", got)
 	}
 
-	// A held machine that is paused is reported at every read while it is
-	// held, not only when its state changes. Paused, resumed and paused
-	// again between two reads, it was never reported again, and the link it
-	// made while it was confirmed stayed up (TEN-664).
 	quiet, _ := m.add(t, "quiet", StateConfirmed)
-	reported() // its enrollment, pending and then confirmed
+	reported()
 	hold(quiet.ID)
 	if got := reported(); len(got) != 0 {
 		t.Fatalf("a held machine that is confirmed: Watch reported %v", got)
@@ -713,18 +670,12 @@ func TestWatchReportsAHeldMachineWithNoRecord(t *testing.T) {
 		}
 	}
 	hold()
-	reported() // a read that asked what is held before it was let go
+	reported()
 	if got := reported(); len(got) != 0 {
 		t.Fatalf("a paused machine that is no longer held: Watch reported %v", got)
 	}
 }
 
-// A machine whose record goes is reported once, also when its socket is
-// named a read late. Watch asks what is held before it reads, so a socket
-// that appears between the question and the read is in the next question,
-// not this one; the record that went in that same moment is reported by this
-// read, and the socket named by the next must not be taken for one of a
-// machine Watch never read, and reported again.
 func TestWatchReportsARecordThatWentOnceThoughItsSocketIsNamedLate(t *testing.T) {
 	m := newMaster(t)
 	m.store.watchEvery = 5 * time.Millisecond
@@ -746,7 +697,7 @@ func TestWatchReportsARecordThatWentOnceThoughItsSocketIsNamedLate(t *testing.T)
 			switch n := asked.Add(1); {
 			case n < 3:
 				return nil
-			case n == 3: // the record goes behind this question, and the socket is not named yet
+			case n == 3:
 				wrote <- os.WriteFile(StorePath(m.dir), without, 0o600)
 				return nil
 			}
@@ -774,19 +725,13 @@ func TestWatchReportsARecordThatWentOnceThoughItsSocketIsNamedLate(t *testing.T)
 	}
 }
 
-// Watch asks which machines are held before it reads fleet.json, not after.
-// A machine that enrolled, was confirmed and got its socket while the file was
-// being read is in no read made before that; asked afterwards, Watch found it
-// held and without a record, and reported a healthy machine as revoked
-// (TEN-664). Here the machine's record is written at the very moment Watch
-// asks.
 func TestWatchNamesTheHeldMachinesBeforeItReads(t *testing.T) {
 	m := newMaster(t)
-	m.store.watchEvery = time.Hour // the one read at the start is the test
+	m.store.watchEvery = time.Hour
 	before := must(os.ReadFile(StorePath(m.dir)))(t)
 	late, _ := m.add(t, "late", StateConfirmed)
 	with := must(os.ReadFile(StorePath(m.dir)))(t)
-	writeRaw(t, StorePath(m.dir), before) // not enrolled yet
+	writeRaw(t, StorePath(m.dir), before)
 
 	type event struct {
 		id    string
@@ -815,12 +760,6 @@ func TestWatchNamesTheHeldMachinesBeforeItReads(t *testing.T) {
 	}
 }
 
-// A fleet.json that this store has read and that is then not there is a file
-// that cannot be read, not an empty fleet. Tenant never leaves the file out
-// of place, but a restore, a sync tool or a hand can, for a moment; read as
-// an empty fleet, that moment told every connected machine it is revoked,
-// for good (TEN-664). Nothing is written in its place either, and it is read
-// again when it is back.
 func TestAStoreFileThatGoesMissingIsUnreadable(t *testing.T) {
 	m := newMaster(t)
 	a, _ := m.add(t, "a", StateConfirmed)
@@ -843,7 +782,6 @@ func TestAStoreFileThatGoesMissingIsUnreadable(t *testing.T) {
 	if fileExists(path) {
 		t.Fatal("a new fleet.json was written where the fleet's own had been")
 	}
-	// A store that never read the file has no fleet to miss: an empty one.
 	if list, err := Open(m.dir).Machines(); err != nil || len(list) != 0 {
 		t.Errorf("a store opened with no fleet.json: %v, %v", list, err)
 	}
@@ -858,11 +796,6 @@ func TestAStoreFileThatGoesMissingIsUnreadable(t *testing.T) {
 	}
 }
 
-// With the file gone, lookups and a change on one store do not wait on each
-// other. A lookup holds the store's own lock while it asks for the file's,
-// and a change that looked into the store while it held the file's lock had
-// the two the other way round: each waited out the other's ten seconds, and
-// every lookup of the master with them.
 func TestAGoneStoreFileDoesNotStallTheStore(t *testing.T) {
 	m := newMaster(t)
 	a, _ := m.add(t, "a", StateConfirmed)
@@ -901,9 +834,6 @@ func TestAGoneStoreFileDoesNotStallTheStore(t *testing.T) {
 	}
 }
 
-// A store that is told to forget the file it read sees no fleet where none
-// is, and a fleet can be started over there without a new process: what
-// fleet init does once it has made a new master identity.
 func TestAStoreForgetsAFileThatIsMeantToBeGone(t *testing.T) {
 	m := newMaster(t)
 	m.add(t, "a", StateConfirmed)
@@ -920,7 +850,6 @@ func TestAStoreForgetsAFileThatIsMeantToBeGone(t *testing.T) {
 	if err := m.store.SetAddresses([]string{"10.0.0.1:1"}); err != nil {
 		t.Errorf("SetAddresses after Forget = %v", err)
 	}
-	// And it has a file to miss again.
 	if err := os.Remove(StorePath(m.dir)); err != nil {
 		t.Fatal(err)
 	}
@@ -929,8 +858,6 @@ func TestAStoreForgetsAFileThatIsMeantToBeGone(t *testing.T) {
 	}
 }
 
-// Something that is not a file where fleet.json should be: unreadable, like
-// any other fleet.json that cannot be read.
 func TestADirectoryInPlaceOfTheStore(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.Mkdir(StorePath(dir), 0o700); err != nil {
@@ -948,9 +875,6 @@ func TestADirectoryInPlaceOfTheStore(t *testing.T) {
 	}
 }
 
-// A rewrite that leaves the file's time and size as they were is not seen
-// by the stat a lookup makes. Watch does not rely on the stat: it reads the
-// file every tick, so such a change is seen within one.
 func TestWatchReadSeesAChangeAStatMisses(t *testing.T) {
 	m := newMaster(t)
 	box, _ := m.add(t, "box", StateConfirmed)
@@ -971,7 +895,7 @@ func TestWatchReadSeesAChangeAStatMisses(t *testing.T) {
 	if err := os.Chtimes(path, before.ModTime(), before.ModTime()); err != nil {
 		t.Fatal(err)
 	}
-	if state := m.store.states(true)[box.ID]; state != StateRevoked { // what Watch does each tick
+	if state := m.store.states(true)[box.ID]; state != StateRevoked {
 		t.Fatalf("the watcher's read gave %q, want revoked", state)
 	}
 	if err := m.store.Check(box.ID); !errors.Is(err, ErrRevoked) {
@@ -979,15 +903,12 @@ func TestWatchReadSeesAChangeAStatMisses(t *testing.T) {
 	}
 }
 
-// The store's own saves never leave the stat blind: a version is dated
-// after the one it replaced, whatever the clock's tick.
 func TestEverySaveMovesTheFileTimeOn(t *testing.T) {
 	m := newMaster(t)
 	box, _ := m.add(t, "box", StateConfirmed)
 	path := StorePath(m.dir)
 	last := must(os.Stat(path))(t).ModTime()
 	for i := range 50 {
-		// Same size every time, as fast as the disk allows.
 		if err := m.store.Rename(box.ID, []string{"aaa", "bbb"}[i%2]); err != nil {
 			t.Fatal(err)
 		}
@@ -997,7 +918,6 @@ func TestEverySaveMovesTheFileTimeOn(t *testing.T) {
 		}
 		last = now
 	}
-	// Even when the clock was set back since the last save.
 	ahead := time.Now().Add(time.Hour).Truncate(time.Second)
 	if err := os.Chtimes(path, time.Time{}, ahead); err != nil {
 		t.Fatal(err)
@@ -1013,8 +933,6 @@ func TestEverySaveMovesTheFileTimeOn(t *testing.T) {
 	}
 }
 
-// writeRaw replaces a file the way a hand or a fault would, not through the
-// store, at a later time than the file had.
 func writeRaw(t *testing.T, path string, b []byte) {
 	t.Helper()
 	prev, statErr := os.Stat(path)
@@ -1028,8 +946,6 @@ func writeRaw(t *testing.T, path string, b []byte) {
 	}
 }
 
-// writeRawAside is writeRaw for a goroutine that is not the test's own, where
-// t.Fatal may not be called: a failure is reported, and the test goes on.
 func writeRawAside(t *testing.T, path string, b []byte) {
 	prev, err := os.Stat(path)
 	if err == nil {
@@ -1059,8 +975,6 @@ func TestParseStoreRejects(t *testing.T) {
 	if _, err := parseStore([]byte(enrollment(`{"name":"a","key_sha384":"` + fp + `","expires":1}`))); err != nil {
 		t.Fatalf("the valid enrollment: %v", err)
 	}
-	// The record of a code from before the cnsa profile is read and forgotten:
-	// it enrolls nothing (TestFilesFromBeforeTheProfileAreRefusedByName).
 	if d, err := parseStore([]byte(enrollment(`{"name":"a","secret_sha256":"` + fp[:64] + `","expires":1}`))); err != nil || len(d.Enrollments) != 0 {
 		t.Fatalf("an enrollment record from before the profile: %+v, %v", d, err)
 	}
@@ -1092,7 +1006,6 @@ func TestParseStoreRejects(t *testing.T) {
 	}
 }
 
-// testRecipient is the public half of a fresh recovery identity.
 func testRecipient(t testing.TB) string {
 	t.Helper()
 	identity, recipient, err := shadow.NewRecovery()
@@ -1103,8 +1016,6 @@ func testRecipient(t testing.TB) string {
 	return recipient
 }
 
-// The recovery key's public half and its proof live in fleet.json, read as
-// strictly as the rest of it; a fleet made before them reads as one without.
 func TestRecoveryInTheStore(t *testing.T) {
 	m := newMaster(t)
 	if rec, proven, err := m.store.Recovery(); err != nil || rec != "" || !proven.IsZero() {
@@ -1136,7 +1047,6 @@ func TestRecoveryInTheStore(t *testing.T) {
 	if rec, proven, err := reopened.Recovery(); err != nil || rec != recipient || !proven.Equal(at) {
 		t.Fatalf("read back: %q %v %v", rec, proven, err)
 	}
-	// Strict as the rest of the file.
 	fp := strings.Repeat("ab", 48)
 	file := func(extra string) string {
 		return `{"version":1,"machines":{"m0123456789abcdef":{"name":"box","fingerprint":"` + fp +
@@ -1160,8 +1070,6 @@ func TestRecoveryInTheStore(t *testing.T) {
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	// A key the file does not know makes every lookup fail, the recovery
-	// key's included.
 	if err := os.WriteFile(StorePath(m.dir), []byte(file(`,"recovery":"`+recipient+`","fleet_key":"x"`)), 0o600); err != nil {
 		t.Fatal(err)
 	}

@@ -13,9 +13,6 @@ import (
 	"tenant/internal/logs/store"
 )
 
-// Rules are managed in logs.alerts: a bad one is refused and nothing is
-// saved; a built-in one is disabled by an entry and back to its defaults
-// when the entry goes; and the evaluator reads each change at its next run.
 func TestManageAlertRules(t *testing.T) {
 	cfg := t.TempDir()
 	mem := &launchConfig{}
@@ -44,7 +41,7 @@ func TestManageAlertRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	rule.Throttle = "2h"
-	if err := putAlertRule(cfg, mem, rule); err != nil { // replaces it
+	if err := putAlertRule(cfg, mem, rule); err != nil {
 		t.Fatal(err)
 	}
 	if v := find("cron-errors"); v.Builtin || v.Throttle != "2h" || v.Threshold.Count != 3 {
@@ -60,7 +57,7 @@ func TestManageAlertRules(t *testing.T) {
 	if err := setAlertRuleDisabled(cfg, mem, "nosuch", true); err == nil {
 		t.Fatal("disabled a rule that doesn't exist")
 	}
-	specs := alertEvaluator(cfg, nil, nil).Specs() // what the next evaluation reads
+	specs := alertEvaluator(cfg, nil, nil).Specs()
 	if len(specs) != 2 || specs[1].Name != "critical" || !specs[1].Disabled || len(mem.Logs.Alerts) != 2 {
 		t.Fatalf("the evaluator reads %+v; memory holds %+v", specs, mem.Logs.Alerts)
 	}
@@ -76,8 +73,6 @@ func TestManageAlertRules(t *testing.T) {
 	}
 }
 
-// tenant logs alerts, here and through a dashboard: add, list, disable a
-// built-in rule, remove; a bad rule is refused.
 func TestLogsAlerts(t *testing.T) {
 	data, cfg, _ := logsBook(t)
 	root := filepath.Join(data, "logs")

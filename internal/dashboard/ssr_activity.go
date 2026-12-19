@@ -1,10 +1,5 @@
 package dashboard
 
-// ssr_activity.go is what is left of the Activity feed page: the Logs page
-// replaced it. GET /activity sends an old link or bookmark to the Logs page
-// with the same filter, and activityFilter stays for GET /api/activity, the
-// JSON feed `tenant attach` and outside pollers read.
-
 import (
 	"fmt"
 	"log/slog"
@@ -15,13 +10,8 @@ import (
 	"tenant/internal/logs"
 )
 
-// SetLogs installs the log hub after construction (mirrors SetCron). nil ⇒ the
-// Logs page says the log book isn't open, and the log API is a no-op.
 func (s *Server) SetLogs(h *logs.Hub) { s.logs = h }
 
-// activityFilter is GET /api/activity's (source, level, trace) selection.
-// Trace keeps one turn's lines: the `trace` field that joins a line to its
-// runs.db record.
 type activityFilter struct {
 	Source string
 	Level  string
@@ -44,8 +34,6 @@ func (f activityFilter) match(e logs.Entry) bool {
 	if f.Source != "" && e.Source != f.Source {
 		return false
 	}
-	// The dashboard's own live streams opening and closing (Stream, 1001)
-	// were a third of All: they stay on the dashboard source (UX-3).
 	if f.Source == "" && e.Field("event") == "dashboard/1001" {
 		return false
 	}
@@ -61,12 +49,10 @@ func (f activityFilter) match(e logs.Entry) bool {
 	return true
 }
 
-// logsQuery is the filter in the Logs page's filter language: the log, the
-// level and the trace; "" for none.
 func (f activityFilter) logsQuery() string {
 	var terms []string
 	if f.Source != "" {
-		terms = append(terms, "log:"+f.Source) // a valid source is a bare word
+		terms = append(terms, "log:"+f.Source)
 	}
 	switch f.Level {
 	case "error":
@@ -80,9 +66,6 @@ func (f activityFilter) logsQuery() string {
 	return strings.Join(terms, " ")
 }
 
-// handleActivityMoved is GET /activity: the Activity feed became the Logs
-// page, so an old link lands there with the same filter
-// (/activity?trace=X → /logs?q=trace:X).
 func (s *Server) handleActivityMoved(w http.ResponseWriter, r *http.Request) {
 	to := "/logs"
 	if q := activityFilterFrom(r).logsQuery(); q != "" {
@@ -91,7 +74,6 @@ func (s *Server) handleActivityMoved(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, to, http.StatusSeeOther)
 }
 
-// relAge formats a compact relative age ("12s", "3m", "2h", "1d").
 func relAge(t time.Time) string {
 	d := time.Since(t)
 	switch {

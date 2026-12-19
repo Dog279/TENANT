@@ -60,7 +60,6 @@ func TestParseLine_RejectsForeignFormats(t *testing.T) {
 			t.Errorf("ParseLine(%q) should fail", bad)
 		}
 	}
-	// CRLF endings (a Windows script) parse fine.
 	if e, ok := ParseLine("2026-09-22 14:03:11.123 INFO  [x] hi\r\n"); !ok || e.Msg != "hi" {
 		t.Errorf("CRLF line should parse, got ok=%v e=%+v", ok, e)
 	}
@@ -77,7 +76,6 @@ func TestNormalizeSource(t *testing.T) {
 			t.Errorf("NormalizeSource(%q) = %q, want %q", in, got, want)
 		}
 	}
-	// A source is a folder on Windows too: no device names, no trailing dot.
 	for _, bad := range []string{"..", "a/b", "A", "-x", ".x", "", strings.Repeat("x", 41),
 		"con", "prn", "aux", "nul", "com1", "com9", "lpt1", "lpt9", "nul.txt", "con.x.y", "com1.log", "x."} {
 		if ValidSource(bad) {
@@ -96,9 +94,6 @@ func TestNormalizeSource(t *testing.T) {
 	}
 }
 
-// The mirror escapes every control character in a message, so a line can't
-// drive the terminal of a `tail -f`; CR, LF and TAB still become spaces, as
-// v1 wrote them, and the line still parses. Values are quoted and escaped.
 func TestLineEscapesControlCharacters(t *testing.T) {
 	e := Entry{At: time.Date(2026, 9, 27, 9, 0, 0, 0, time.Local), Source: "x", Level: slog.LevelInfo,
 		Msg: "a\x1b[31mred\x07 c1\u009b del\x7f bad\xff é\ttab\r\nnl", Fields: []Field{{Key: "k", Value: "v\x1b]0;t\x07"}, {Key: "c", Value: "a\u0085b"}}}
@@ -119,7 +114,7 @@ func TestLineEscapesControlCharacters(t *testing.T) {
 
 func TestCapValue_RuneSafe(t *testing.T) {
 	v := "héllo wörld"
-	got := capValue(v, 2) // 'h' + first byte of 'é' → must back up to 'h'
+	got := capValue(v, 2)
 	if !strings.HasPrefix(got, "h…(+") {
 		t.Errorf("capValue cut mid-rune: %q", got)
 	}

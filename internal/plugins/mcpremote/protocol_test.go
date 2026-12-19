@@ -11,9 +11,6 @@ import (
 	"tenant/internal/model"
 )
 
-// A connector speaks the 2026-07-28 revision to a server that does (a
-// stateless one) and the 2025-11-25 revision to one that keeps sessions, and
-// its tools work either way (TEN-690).
 func TestOpenSpeaksBothRevisions(t *testing.T) {
 	for _, tc := range []struct {
 		stateless bool

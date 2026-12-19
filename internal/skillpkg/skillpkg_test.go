@@ -138,7 +138,6 @@ func TestSlugMakesAValidName(t *testing.T) {
 	}
 }
 
-// Render writes what Parse reads back.
 func TestRenderRoundTrips(t *testing.T) {
 	p, err := Parse([]byte(example))
 	if err != nil {
@@ -226,9 +225,6 @@ func TestReadAndWrite(t *testing.T) {
 	}
 }
 
-// ReadScripts takes the text files under scripts/, through folders of the
-// package only; a link, a large file and one that is not text are skipped
-// with why, and nothing outside the package is read (TEN-590).
 func TestReadScripts(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "pdf-forms")
 	outside := t.TempDir()

@@ -16,7 +16,6 @@ import (
 	"tenant/internal/model"
 )
 
-// eventData is the text of each field of the first event id of provider.
 func eventData(rec *eventtest.Recorder, provider string, id uint32) map[string]string {
 	for _, e := range rec.Events() {
 		if e.Provider == provider && e.ID == id {
@@ -30,8 +29,6 @@ func eventData(rec *eventtest.Recorder, provider string, id uint32) map[string]s
 	return nil
 }
 
-// A server whose model was found is saved blank, with the tool format that
-// follows it; a second one serving the same model gets its own name.
 func TestAddServer_SavesWhatTheCheckFound(t *testing.T) {
 	rec := eventtest.Capture(t)
 	srv := (&fakeServer{models: []string{"Qwen/Qwen3.8-27B"}, owned: "llamacpp", chat: nativeAdd}).start(t)
@@ -65,8 +62,6 @@ func TestAddServer_SavesWhatTheCheckFound(t *testing.T) {
 	}
 }
 
-// A typed model is saved as typed (the server's spelling), with its format,
-// and a key is stored under the model's name and used.
 func TestAddServer_TypedModelAndKey(t *testing.T) {
 	srv := (&fakeServer{models: []string{"Qwen3-32B", "gemma-3-27b-it"}, owned: "vllm", key: "sk-k", chat: nativeAdd}).start(t)
 	dir := t.TempDir()
@@ -85,8 +80,6 @@ func TestAddServer_TypedModelAndKey(t *testing.T) {
 	}
 }
 
-// Found automatically, but the test call wrote a format the model's name
-// wouldn't pick: that format is kept, since the check saw it.
 func TestAddServer_KeepsAFormatTheNameWouldMiss(t *testing.T) {
 	srv := (&fakeServer{models: []string{"acme-coder-7b"}, owned: "vllm",
 		chat: chatAnswer(map[string]any{"role": "assistant", "content": `<tool_call>{"name":"add","arguments":{"a":2,"b":3}}</tool_call>`})}).start(t)
@@ -101,8 +94,6 @@ func TestAddServer_KeepsAFormatTheNameWouldMiss(t *testing.T) {
 	}
 }
 
-// Names: a taken one, a catalog kind's, or one config.json can't key are
-// refused before the server is asked; a found name steers clear of both.
 func TestAddServer_Names(t *testing.T) {
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -155,7 +146,6 @@ func TestSuggestServerName(t *testing.T) {
 	}
 }
 
-// A server added without a key never inherits one left under its name.
 func TestAddServer_KeylessDropsAStaleKey(t *testing.T) {
 	srv := (&fakeServer{models: []string{"m"}, owned: "vllm", chat: nativeAdd}).start(t)
 	dir := t.TempDir()
@@ -173,8 +163,6 @@ func TestAddServer_KeylessDropsAStaleKey(t *testing.T) {
 	}
 }
 
-// A refused add is logged with what the page said and why; an address that
-// isn't one (it may be a key pasted in the wrong box) is never logged.
 func TestAddServer_FailuresAreLogged(t *testing.T) {
 	rec := eventtest.Capture(t)
 	srv := (&fakeServer{models: []string{"a", "b"}, owned: "vllm", chat: nativeAdd}).start(t)
@@ -199,9 +187,6 @@ func TestAddServer_FailuresAreLogged(t *testing.T) {
 	}
 }
 
-// The Model page's rows: a self-hosted server shows its address (the kind's
-// own when it was saved without one) and whether its model is found; a
-// hosted one shows neither.
 func TestDashModel_ServerRows(t *testing.T) {
 	dir := t.TempDir()
 	lc := &launchConfig{Provider: "zai", Providers: map[string]*providerConfig{
@@ -229,8 +214,6 @@ func TestDashModel_ServerRows(t *testing.T) {
 	}
 }
 
-// tool_format "auto" becomes the served model's family's format, or the
-// OpenAI pass-through for a family toolfmt doesn't read.
 func TestVLLMGenProfiles_AutoToolFormat(t *testing.T) {
 	for m, want := range map[string]string{"gemma-3-27b": "gemma", "Qwen3-32B": "qwen", "phi-4": "openai"} {
 		for _, p := range vllmGenProfiles(genProfileOpts{endpoint: "http://h:1", model: m, toolFmt: "auto"}) {
@@ -241,7 +224,6 @@ func TestVLLMGenProfiles_AutoToolFormat(t *testing.T) {
 	}
 }
 
-// servedModels answers /v1/models with one model and its context window.
 func servedModels(t *testing.T, id string, maxLen int) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -255,8 +237,6 @@ func servedModels(t *testing.T, id string, maxLen int) *httptest.Server {
 	return srv
 }
 
-// A server whose model is found works as a fallback or planner-big model,
-// and as a helper's: each asks the server, as the main model's start does.
 func TestAutoModel_WorksBeyondTheMainModel(t *testing.T) {
 	srv := servedModels(t, "Qwen3-32B", 32768)
 	lc := &launchConfig{Providers: map[string]*providerConfig{"gpu": {Kind: "llamacpp", Endpoint: srv.URL, ToolFmt: "auto"}}}
@@ -277,15 +257,12 @@ func TestAutoModel_WorksBeyondTheMainModel(t *testing.T) {
 	if err != nil || p.Model != "Qwen3-32B" || p.ContextLength != 32768 || p.ToolFormat != "qwen" {
 		t.Errorf("helper planner = %+v, %v", p, err)
 	}
-	// A server that can't be asked keeps the error it always gave.
 	srv.Close()
 	if _, _, err := providerGenProfiles(t.TempDir(), lc, "gpu", 0); err == nil {
 		t.Error("an unreachable server with no model: want an error")
 	}
 }
 
-// TEN-507: a named model still gets its server-reported context window, not
-// the 128K default, at launch / /model use, as a fallback and as a helper's.
 func TestNamedModel_UsesServedContextLength(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{
@@ -319,14 +296,12 @@ func TestNamedModel_UsesServedContextLength(t *testing.T) {
 		t.Errorf("helper planner = %+v, %v", p, err)
 	}
 
-	// A casing slip takes the served id (vLLM ids are case-sensitive).
 	c = &commonFlags{backend: "vllm", genKind: "llamacpp", vllmEndpoint: srv.URL, vllmModel: "GLM-5.3-Flash"}
 	c.autodetectModel()
 	if c.vllmModel != "glm-5.3-flash" || c.contextLen != 500000 {
 		t.Errorf("casing: model %q, context %d; want glm-5.3-flash, 500000", c.vllmModel, c.contextLen)
 	}
 
-	// A self-hosted judge gets the served length too.
 	jr := model.NewRouter(model.NewEmptyRegistry(), nil)
 	if err := attachJudge(jr, "llamacpp", srv.URL, "glm-5.3-flash", ""); err != nil {
 		t.Fatal(err)
@@ -335,7 +310,6 @@ func TestNamedModel_UsesServedContextLength(t *testing.T) {
 		t.Errorf("judge = %+v, %v; want context 500000", p, err)
 	}
 
-	// A model the server doesn't list keeps the default.
 	c = &commonFlags{backend: "vllm", genKind: "llamacpp", vllmEndpoint: srv.URL, vllmModel: "gone"}
 	c.autodetectModel()
 	if c.vllmModel != "gone" || c.contextLen != 0 {

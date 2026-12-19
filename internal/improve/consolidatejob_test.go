@@ -12,15 +12,13 @@ import (
 	"tenant/internal/model/testllm"
 )
 
-// --- pure helpers ---
-
 func TestClusterFacts_GroupsSimilarSeparatesDistinct(t *testing.T) {
 	mk := func(id int64, v []float32) *semantic.Fact { return &semantic.Fact{ID: id, Embedding: v} }
 	facts := []*semantic.Fact{
 		mk(1, []float32{1, 0, 0}),
-		mk(2, []float32{0.99, 0.1, 0}),  // ~same as 1
-		mk(3, []float32{0, 1, 0}),       // distinct
-		mk(4, []float32{0.98, 0.05, 0}), // ~same as 1
+		mk(2, []float32{0.99, 0.1, 0}),
+		mk(3, []float32{0, 1, 0}),
+		mk(4, []float32{0.98, 0.05, 0}),
 	}
 	var multi, singles int
 	for _, c := range clusterFacts(facts, 0.9, 8) {
@@ -75,8 +73,6 @@ func TestFirstJSONObject(t *testing.T) {
 	}
 }
 
-// --- integration: Run merges a duplicate cluster ---
-
 func consolidateScaffold(t *testing.T) (*semantic.Store, *model.Router, *testllm.Fake, *testllm.Fake) {
 	t.Helper()
 	ss, err := semantic.Open(filepath.Join(t.TempDir(), "fact.db"))
@@ -110,7 +106,6 @@ func TestConsolidationJob_MergesDuplicateCluster(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// 3 paraphrases of one claim + 1 distinct fact.
 	seed("Tenant is a Go MCP framework", []float32{1, 0, 0, 0}, "run-b")
 	seed("Tenant: an MCP framework written in Go", []float32{0.99, 0.08, 0, 0}, "run-a", "run-b")
 	seed("Go-based project Tenant implements MCP", []float32{0.98, 0.05, 0.02, 0})
@@ -136,15 +131,12 @@ func TestConsolidationJob_MergesDuplicateCluster(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	// 3 dups → 1 merged (3 superseded, 1 inserted); distinct fact untouched.
 	if after, _ := ss.Count(ctx, false, false); after != 2 {
 		t.Fatalf("live after consolidate = %d, want 2; summary=%q", after, res.Summary)
 	}
 	if !res.Changed {
 		t.Fatalf("expected Changed=true; summary=%q", res.Summary)
 	}
-	// The merged fact records that consolidation made it, and with which
-	// model (TEN-297).
 	live, err := ss.List(ctx, semantic.ListFilter{AgentIDs: []string{"main"}})
 	if err != nil {
 		t.Fatal(err)
@@ -164,8 +156,6 @@ func TestConsolidationJob_MergesDuplicateCluster(t *testing.T) {
 			if o.Job != "consolidate" || o.Model != sumProf.Model || o.Model == "" {
 				t.Fatalf("merged fact origin = %+v, want consolidate by %q", o, sumProf.Model)
 			}
-			// It keeps the runs its members were learned from, and the job
-			// reports them as its source runs.
 			if !slices.Equal(f.SourceRunIDs, []string{"run-b", "run-a"}) || !slices.Equal(res.SourceRuns, []string{"run-a", "run-b"}) {
 				t.Fatalf("merged fact runs %v, job source runs %v; want run-b, run-a and run-a, run-b", f.SourceRunIDs, res.SourceRuns)
 			}
@@ -175,7 +165,6 @@ func TestConsolidationJob_MergesDuplicateCluster(t *testing.T) {
 		t.Fatalf("%d live facts carry an origin, want the 1 merged fact", merged)
 	}
 
-	// Idempotent: a second run finds nothing left to merge.
 	res2, err := job.Run(ctx)
 	if err != nil {
 		t.Fatalf("second Run: %v", err)
@@ -215,7 +204,6 @@ func TestConsolidationJob_DryRunWritesNothing(t *testing.T) {
 func TestConsolidationJob_DistinctClusterNotMerged(t *testing.T) {
 	ctx := context.Background()
 	ss, router, fakeLLM, _ := consolidateScaffold(t)
-	// Two facts close enough to cluster but the summarizer judges them distinct.
 	_, _ = ss.Insert(ctx, &semantic.Fact{AgentID: "main", Fact: "User likes Go", EmbedderID: "e", Embedding: []float32{1, 0, 0}, Confidence: 0.8})
 	_, _ = ss.Insert(ctx, &semantic.Fact{AgentID: "main", Fact: "User likes Rust", EmbedderID: "e", Embedding: []float32{0.99, 0.05, 0}, Confidence: 0.8})
 	fakeLLM.GenerateFn = func(_ context.Context, _ model.GenerateRequest) (*model.GenerateResponse, error) {
@@ -242,10 +230,9 @@ func TestConsolidationJob_HolisticGroupsByMeaning(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Orthogonal embeddings: cosine clustering would NEVER group 1 & 2.
-	seed("Tenant is a Go MCP framework", []float32{1, 0, 0})           // 1
-	seed("Tenant: an MCP framework written in Go", []float32{0, 1, 0}) // 2 (same claim, far vector)
-	seed("User develops on Windows", []float32{0, 0, 1})               // 3 (distinct)
+	seed("Tenant is a Go MCP framework", []float32{1, 0, 0})
+	seed("Tenant: an MCP framework written in Go", []float32{0, 1, 0})
+	seed("User develops on Windows", []float32{0, 0, 1})
 
 	fakeLLM.GenerateFn = func(_ context.Context, _ model.GenerateRequest) (*model.GenerateResponse, error) {
 		return &model.GenerateResponse{Text: `{"groups":[{"members":[1,2],"fact":"Tenant is a Go MCP framework"}]}`, FinishReason: "stop"}, nil
@@ -263,7 +250,6 @@ func TestConsolidationJob_HolisticGroupsByMeaning(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	// 1+2 merged (cosine never would), 3 untouched → live = 3 - 2 + 1 = 2.
 	if after, _ := ss.Count(ctx, false, false); after != 2 {
 		t.Fatalf("holistic live=%d, want 2; summary=%q", after, res.Summary)
 	}

@@ -11,8 +11,6 @@ import (
 	"testing"
 )
 
-// onLAN is a request that arrived on the LAN listener: over TLS, at the
-// listener's address local (ip:port), from remote, naming host.
 func onLAN(lan *LAN, local, remote, host string) func(*http.Request) {
 	return func(r *http.Request) {
 		at := netip.MustParseAddrPort(local)
@@ -23,12 +21,6 @@ func onLAN(lan *LAN, local, remote, host string) func(*http.Request) {
 	}
 }
 
-// The LAN listener answers a request that names the address it arrived at, or
-// one of this computer's names, on its own port: a name another site points
-// at this computer (DNS rebinding) is neither. It takes a request from this
-// computer, a private or link-local address, or a network the operator
-// listed, and from nowhere else; that refusal is in the Security log. The
-// dashboard's own listener answers to none of it.
 func TestLANHostAndSource(t *testing.T) {
 	c := installCapture(t)
 	s := fleetServer(nil)
@@ -71,8 +63,6 @@ func TestLANHostAndSource(t *testing.T) {
 			t.Errorf("%s: the refusal is not in the Security log: %q", tc.name, c.security())
 		}
 	}
-	// The dashboard's own listener is as it was: it does not answer to a LAN
-	// address, and takes a loopback name as before.
 	if rec := sendForm(h, http.MethodGet, "/healthz", nil, func(r *http.Request) { r.RemoteAddr, r.Host = peer, "192.168.1.5:9771" }); rec.Code != http.StatusForbidden {
 		t.Errorf("the dashboard's own listener answered to a LAN address: %d", rec.Code)
 	}
@@ -81,11 +71,6 @@ func TestLANHostAndSource(t *testing.T) {
 	}
 }
 
-// A browser on the network signs in on the LAN listener with the dashboard's
-// key and gets a session cookie marked Secure, then uses the dashboard as one
-// on this computer does. What stays at this computer stays there: it is not
-// "at this computer", so it confirms no fleet machine. A sign-in on the
-// plain loopback listener keeps its cookie as it was.
 func TestLANSignInAndWhatStaysLocal(t *testing.T) {
 	f := fleetFake(1)
 	s := fleetServer(f)
@@ -114,8 +99,6 @@ func TestLANSignInAndWhatStaysLocal(t *testing.T) {
 	if rec := sendForm(h, http.MethodGet, "/fleet", nil, browser); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Add machine") {
 		t.Fatalf("the Fleet page over the LAN: %d", rec.Code)
 	}
-	// A change any signed-in browser may make goes through; the one step that
-	// is this computer's does not, and reaches nothing.
 	if rec := sendForm(h, http.MethodPost, "/fleet/rename", url.Values{"machine": {f.view.Machines[0].ID}, "name": {"web9"}}, browser); rec.Code != http.StatusSeeOther {
 		t.Errorf("a rename over the LAN: %d %s", rec.Code, rec.Body.String())
 	}
@@ -123,14 +106,10 @@ func TestLANSignInAndWhatStaysLocal(t *testing.T) {
 	if rec := sendForm(h, http.MethodPost, "/fleet/confirm", url.Values{"machine": {f.view.Machines[0].ID}, "code": {"123456"}}, browser); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), fleetNotHere) || len(f.called()) != 0 {
 		t.Errorf("a confirmation over the LAN: %d, calls %q", rec.Code, f.called())
 	}
-	// A page on another site cannot use the session, and neither can the same
-	// browser pointed at the listener by another name.
 	if rec := sendForm(h, http.MethodPost, "/fleet/rename", url.Values{"machine": {f.view.Machines[0].ID}, "name": {"x"}}, and(browser, header("Origin", "https://evil.example"))); rec.Code != http.StatusForbidden {
 		t.Errorf("another site's form over the LAN: %d", rec.Code)
 	}
 
-	// The plain loopback listener: the cookie is not marked Secure, or the
-	// browser would never send it back over http.
 	rec = sendForm(h, http.MethodPost, "/auth/login", url.Values{"token": {"s3cret"}}, func(r *http.Request) {
 		r.RemoteAddr, r.Host = "127.0.0.1:50000", "127.0.0.1:9770"
 		r.Header.Set("Origin", "http://127.0.0.1:9770")

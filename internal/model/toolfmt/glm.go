@@ -9,39 +9,6 @@ import (
 	"tenant/internal/model"
 )
 
-// GLM implements the tool-call format of Z.ai's GLM-4.5 family and later
-// (GLM-4.5/4.6/4.7, GLM-5), as the family's chat template writes it:
-//
-//	System prompt fragment:
-//	  # Tools
-//	  You may call one or more functions to assist with the user query.
-//	  You are provided with function signatures within <tools></tools> XML tags:
-//	  <tools>
-//	  {"type":"function","function":{"name":"...","description":"...","parameters":{...}}}
-//	  </tools>
-//	  For each function call, output the function name and arguments within the following XML format:
-//	  <tool_call>{function-name}
-//	  <arg_key>{arg-key-1}</arg_key>
-//	  <arg_value>{arg-value-1}</arg_value>
-//	  ...
-//	  </tool_call>
-//
-//	Model output:
-//	  <tool_call>get_weather
-//	  <arg_key>city</arg_key>
-//	  <arg_value>Beijing</arg_value>
-//	  <arg_key>days</arg_key>
-//	  <arg_value>3</arg_value>
-//	  </tool_call>
-//
-// The template writes a string value bare and any other value as JSON, so a
-// value that reads as JSON is kept typed and the rest is a string (as the
-// Hermes XML parser does). llama.cpp (--jinja) and vLLM (--tool-call-parser
-// glm45) parse this server-side; ParseToolCalls is the safety net when they
-// don't, and FormatToolPrompt the prompt for a backend without native tools.
-// The JSON `{"name":…}` and Hermes XML shapes some GLM serving stacks and
-// fine-tunes write instead are Qwen's to read. Thinking goes in <think>
-// blocks, as Qwen's.
 type GLM struct{}
 
 func (GLM) Name() string { return "glm" }
@@ -74,16 +41,10 @@ func (GLM) FormatToolPrompt(tools []model.ToolSpec) (string, error) {
 }
 
 var (
-	// glmToolCallRE matches one block: the name after the open tag, then the
-	// argument pairs up to the close tag — or the end of the text, so a call
-	// cut off by max_tokens still yields its complete pairs. Group 3 is empty
-	// for a cut-off block.
 	glmToolCallRE = regexp.MustCompile(`(?s)<tool_call>\s*([^\s<]+)\s*(.*?)(</tool_call>|\z)`)
 	glmArgRE      = regexp.MustCompile(`(?s)<arg_key>\s*(.*?)\s*</arg_key>\s*<arg_value>(.*?)</arg_value>`)
 )
 
-// glmBlock says whether a match is a tool call rather than the words
-// "<tool_call>" in prose: it closed, or it carries a whole argument pair.
 func glmBlock(m []string) bool {
 	return m[3] != "" || glmArgRE.MatchString(m[2])
 }
@@ -101,8 +62,6 @@ func (GLM) ParseToolCalls(content string) ([]model.ToolCall, error) {
 		body := strings.TrimSpace(m[2])
 		var args json.RawMessage
 		if strings.HasPrefix(body, "{") {
-			// A JSON object after the name: some servers' GLM parsers were
-			// trained on it, and a weak model writes it. Repaired as Qwen's.
 			if !json.Valid([]byte(body)) {
 				body = RepairJSON(body)
 			}
@@ -134,11 +93,8 @@ func (GLM) ParseToolCalls(content string) ([]model.ToolCall, error) {
 	return out, nil
 }
 
-// CleanText strips <think> blocks, which GLM's thinking mode writes as Qwen does.
 func (GLM) CleanText(s string) string { return Qwen{}.CleanText(s) }
 
-// StripToolCalls removes the blocks ParseToolCalls reads (a cut-off one
-// included), then the JSON and Hermes shapes.
 func (GLM) StripToolCalls(s string) string {
 	s = glmToolCallRE.ReplaceAllStringFunc(s, func(block string) string {
 		if m := glmToolCallRE.FindStringSubmatch(block); m != nil && !glmBlock(m) {

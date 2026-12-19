@@ -12,7 +12,6 @@ import (
 	"tenant/internal/memory/assemble"
 )
 
-// readyChatModel is a model with a 120x30 terminal, so the panes have a width.
 func readyChatModel(cfg Config) *model {
 	m := newModel(context.Background(), cfg)
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
@@ -21,8 +20,6 @@ func readyChatModel(cfg Config) *model {
 
 var at = time.Date(2026, 10, 11, 12, 4, 0, 0, time.Local)
 
-// A turn is a block: who, the time and the model on the header, the answer
-// rendered from Markdown (no literal markup), a rule between turns.
 func TestRenderChat_TurnBlocksRenderMarkdown(t *testing.T) {
 	m := readyChatModel(Config{Model: "glm-5.3-flash"})
 	m.msgs = append(m.msgs,
@@ -43,9 +40,6 @@ func TestRenderChat_TurnBlocksRenderMarkdown(t *testing.T) {
 	}
 }
 
-// A tool call is one closed row inside the answer where it happened; Ctrl+O
-// opens the rows to their arguments and results. The feed keeps its lines,
-// indented under the turn's header.
 func TestApplyEvent_ToolRowsCollapsedThenOpen(t *testing.T) {
 	m := readyChatModel(Config{Model: "glm"})
 	m.busy = true
@@ -87,9 +81,6 @@ func TestApplyEvent_ToolRowsCollapsedThenOpen(t *testing.T) {
 	}
 }
 
-// The final answer from the turn result is the tail of what streamed when the
-// turn called tools, so the streamed text and its rows stay; a plain answer
-// is replaced by the authoritative text as before.
 func TestFinalizeAssistant_KeepsStreamedTextAroundToolRows(t *testing.T) {
 	m := readyChatModel(Config{})
 	m.busy = true
@@ -112,7 +103,6 @@ func TestFinalizeAssistant_KeepsStreamedTextAroundToolRows(t *testing.T) {
 	}
 }
 
-// A failed call is open without Ctrl+O, with its error.
 func TestRenderChat_FailedToolRowIsOpen(t *testing.T) {
 	m := readyChatModel(Config{})
 	m.busy = true
@@ -124,8 +114,6 @@ func TestRenderChat_FailedToolRowIsOpen(t *testing.T) {
 	}
 }
 
-// While streaming, the closed paragraphs render as Markdown and the open tail
-// stays plain; the line under the answer says what the agent is doing.
 func TestRenderChat_StreamingTailAndLiveLine(t *testing.T) {
 	m := readyChatModel(Config{})
 	m.busy = true
@@ -142,8 +130,6 @@ func TestRenderChat_StreamingTailAndLiveLine(t *testing.T) {
 	}
 }
 
-// The context line is one line: the total against the window, then the
-// static breakdown and the working set.
 func TestApplyEvent_ContextBudgetIsOneLine(t *testing.T) {
 	m := readyChatModel(Config{})
 	base := len(m.feedLines)
@@ -161,8 +147,6 @@ func TestApplyEvent_ContextBudgetIsOneLine(t *testing.T) {
 	}
 }
 
-// wrap breaks lines at spaces, never inside a word; a word wider than the
-// pane is still broken at the column.
 func TestWrap_BreaksAtWords(t *testing.T) {
 	out := wrap("aaa bbb ccc dddd", 7)
 	for _, line := range strings.Split(out, "\n") {
@@ -182,8 +166,6 @@ func TestWrap_BreaksAtWords(t *testing.T) {
 	}
 }
 
-// /feed off, Alt+F and the saved choice: the feed pane goes, the chat takes
-// the width, the hook records on/off, and FeedOff starts hidden.
 func TestFeedToggle_CommandKeyAndSavedChoice(t *testing.T) {
 	var saved []bool
 	m := readyChatModel(Config{SaveFeed: func(on bool) error { saved = append(saved, on); return nil }})
@@ -207,8 +189,6 @@ func TestFeedToggle_CommandKeyAndSavedChoice(t *testing.T) {
 	}
 }
 
-// Only the main agent's own lines indent under its turn header; a scheduled
-// job or a helper that reports mid-turn stays flush left, as before.
 func TestApplyEvent_OnlyTheTurnsOwnLinesIndent(t *testing.T) {
 	m := readyChatModel(Config{})
 	m.applyEvent(agent.Event{Kind: agent.EventTurnStart, Text: "hello"})
@@ -226,7 +206,6 @@ func TestApplyEvent_OnlyTheTurnsOwnLinesIndent(t *testing.T) {
 	if strings.HasPrefix(team, " ") || !strings.Contains(team, "[writer]") {
 		t.Errorf("a helper's line was indented under the turn: %q", team)
 	}
-	// Text wider than the pane in wide characters still fits the column.
 	for _, line := range strings.Split(wrap("日本語の長い文章が折り返されるべきです", 10), "\n") {
 		if w := visibleRunes(line); w > 10 {
 			t.Errorf("wrap counted runes, not cells: %q is %d cells", line, w)
@@ -234,16 +213,11 @@ func TestApplyEvent_OnlyTheTurnsOwnLinesIndent(t *testing.T) {
 	}
 }
 
-// TEN-523: an answer never continues inside the operator's message. A message
-// typed mid-answer (an interjection) is appended as the operator's; the next
-// token opens a new assistant message. And each model call's text starts on
-// its own paragraph, so a turn that answers again does not run its sentences
-// together.
 func TestApplyEvent_InterjectionAndIterationsKeepBlocksApart(t *testing.T) {
 	m := readyChatModel(Config{})
 	m.msgs = append(m.msgs, chatMsg{role: "user", content: "add a cron"})
 	m.applyEvent(agent.Event{Kind: agent.EventToken, Iter: 1, Text: "On it."})
-	m.msgs = append(m.msgs, chatMsg{role: "user", content: "use the dns name"}) // an interjection
+	m.msgs = append(m.msgs, chatMsg{role: "user", content: "use the dns name"})
 	m.applyEvent(agent.Event{Kind: agent.EventToken, Iter: 2, Text: "Got it."})
 	roles := ""
 	for _, msg := range m.msgs {

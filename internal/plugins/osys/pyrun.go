@@ -1,12 +1,5 @@
 package osys
 
-// pyrun.go (TEN-584): os_python, a Python that keeps its variables between
-// calls, one per conversation. cmd/tenant starts it under the surface's exec
-// profile (Config.Python), so it runs where that surface's commands run: in
-// the container sandbox, its supervisor ends it with Tenant. It speaks
-// pydriver.py's protocol: a JSON request per line in, a marked JSON answer per
-// line out. A call past its timeout ends the runner, and its variables.
-
 import (
 	"bufio"
 	"context"
@@ -20,39 +13,32 @@ import (
 	"time"
 )
 
-// PythonDriver is the runner's program, for `python3 -u -I -c`.
-//
 //go:embed pydriver.py
 var PythonDriver string
 
-// pyStarter starts the driver for the call in ctx, its stderr going to
-// stderr; cmd/tenant picks the backend.
 type pyStarter func(ctx context.Context, stderr io.Writer) (Proc, error)
 
 const (
 	pyMark           = "\x1eTENANT-PY "
-	pyIdle           = 30 * time.Minute // an unused runner ends after this
+	pyIdle           = 30 * time.Minute
 	pyDefaultTimeout = 60 * time.Second
 	pyMaxTimeout     = 10 * time.Minute
-	pyStartWait      = 90 * time.Second // a container start and an interpreter's
+	pyStartWait      = 90 * time.Second
 )
 
-// errPythonRaised marks an answer whose code raised: the output is the
-// result, with the traceback, and the call is an error.
 var errPythonRaised = errors.New("the code raised an exception")
 
 type pyRunner struct {
 	key    string
 	p      Proc
-	lines  chan string   // the driver's answers
-	gone   chan struct{} // closed when its output ends
+	lines  chan string
+	gone   chan struct{}
 	stderr *tailText
-	mu     sync.Mutex // one call at a time
+	mu     sync.Mutex
 	n      int
 	idle   *time.Timer
 }
 
-// tailText keeps the last max bytes written to it.
 type tailText struct {
 	mu  sync.Mutex
 	max int
@@ -95,7 +81,6 @@ func (r *pyRunner) ended() bool {
 	}
 }
 
-// why is what the runner said on its way out, for an error.
 func (r *pyRunner) why() string {
 	if s := r.stderr.String(); s != "" {
 		return ": " + s
@@ -110,9 +95,6 @@ func (s *Service) pythonKey(ctx context.Context) string {
 	return s.pyKey(ctx)
 }
 
-// pythonRunner is the conversation's runner, started if it has none.
-// ponytail: one start at a time for the whole service, so two calls of one
-// conversation never start two runners; a lock per key if starts queue up.
 func (s *Service) pythonRunner(ctx context.Context, key string) (*pyRunner, error) {
 	s.pyStartMu.Lock()
 	defer s.pyStartMu.Unlock()
@@ -158,7 +140,6 @@ func (s *Service) pythonRunner(ctx context.Context, key string) (*pyRunner, erro
 	return r, nil
 }
 
-// dropPython ends key's runner, if it is r (nil: whichever it is).
 func (s *Service) dropPython(key string, r *pyRunner) {
 	s.mu.Lock()
 	cur := s.pys[key]
@@ -174,9 +155,6 @@ func (s *Service) dropPython(key string, r *pyRunner) {
 	_ = cur.p.Close(procGrace)
 }
 
-// RunPython runs code in the conversation's runner (reset: a fresh one) and
-// returns what it printed, its last expression's value, or its traceback
-// (with errPythonRaised).
 func (s *Service) RunPython(ctx context.Context, code string, timeout time.Duration, reset bool) (string, error) {
 	if s.pyStart == nil {
 		return "", errors.New("os_python is not available here")
@@ -264,7 +242,6 @@ func pyAnswer(stdout, stderr, value, raised *string) (string, error) {
 	return strings.TrimRight(b.String(), "\n"), nil
 }
 
-// closePythons ends every runner: they end with Tenant.
 func (s *Service) closePythons() {
 	s.mu.Lock()
 	keys := make([]string, 0, len(s.pys))

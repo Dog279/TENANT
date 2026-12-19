@@ -8,8 +8,6 @@ import (
 	"testing"
 )
 
-// runs.db is owner-only like Tenant's other stores: a new one is made so, and
-// one an older Tenant made 0644 is tightened when it is next opened.
 func TestOpenMakesRunsDBPrivate(t *testing.T) {
 	dir := t.TempDir()
 	fresh := filepath.Join(dir, "runs.db")

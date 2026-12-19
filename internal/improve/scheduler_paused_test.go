@@ -15,12 +15,10 @@ func (j countJob) Run(ctx context.Context) (JobResult, error) {
 	return JobResult{}, nil
 }
 
-// While Paused returns true, RunDue and RunAll must not execute any job (so a
-// degraded/echo model can't drive self-improvement into durable stores).
 func TestSchedulerPausedSuppresses(t *testing.T) {
 	var n int32
 	s := NewScheduler()
-	s.Register(countJob{&n}, time.Millisecond) // due immediately (lastRun zero)
+	s.Register(countJob{&n}, time.Millisecond)
 
 	paused := true
 	s.Paused = func() bool { return paused }

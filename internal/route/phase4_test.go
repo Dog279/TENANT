@@ -57,8 +57,6 @@ func TestAnnotateDecisionCannotRerouteOrFailTheTurn(t *testing.T) {
 		AgentID: "a", Prompt: "p", Mode: ModeShadow,
 		Input: phase4Input(),
 		AnnotateDecision: func(d *Decision) {
-			// A buggy annotator tries to re-route through the back door and
-			// then panics. Neither may have any effect on the selection.
 			d.SelectedTier = TierSmall
 			d.SelectedRole = "attacker"
 			d.SelectedProfileID = "cloud-p"
@@ -99,8 +97,6 @@ func TestDecisionSurfaceIsRecorded(t *testing.T) {
 	}
 }
 
-// The turn's trace rides the ctx onto the decision and its durable row, so a
-// decision joins its runs.db record (TEN-368).
 func TestDecisionCarriesTheTurnTrace(t *testing.T) {
 	dir := t.TempDir()
 	sig := Signal{Domain: "chat", Complexity: 1, Label: "small", Justification: "j", Raw: "raw"}
@@ -122,9 +118,6 @@ func TestDecisionCarriesTheTurnTrace(t *testing.T) {
 	}
 }
 
-// TestRetentionSurvivesConcurrentRecords guards the logMu contract: the
-// append-path prune shares the mutex with appends, so concurrent records
-// during a prune must neither race nor drop fresh rows.
 func TestRetentionSurvivesConcurrentRecords(t *testing.T) {
 	dir := t.TempDir()
 	e := NewEngine(nil, dir, 0)

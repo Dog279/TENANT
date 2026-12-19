@@ -32,8 +32,6 @@ func TestLooksBlocked(t *testing.T) {
 	}
 }
 
-// fetchViaReader prepends the target URL to the reader base, sends a realistic
-// UA + the Bearer key when present, and returns the body.
 func TestFetchViaReader(t *testing.T) {
 	usePublicReaderDNS(t)
 	var gotPath, gotAuth, gotUA string
@@ -90,8 +88,6 @@ func TestFetchViaReader_Non200(t *testing.T) {
 	}
 }
 
-// navigate falls back to the reader when the browser fails (timeout/blocked);
-// read then serves the cached reader-sourced text.
 func TestNavigate_ReaderFallback(t *testing.T) {
 	usePublicReaderDNS(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -116,7 +112,6 @@ func TestNavigate_ReaderFallback(t *testing.T) {
 	}
 }
 
-// read falls back to the reader when the browser "loaded" a bot-wall.
 func TestRead_ReaderFallbackOnBlock(t *testing.T) {
 	usePublicReaderDNS(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -138,8 +133,6 @@ func TestRead_ReaderFallbackOnBlock(t *testing.T) {
 	}
 }
 
-// The zero-value config keeps the remote fallback off — an empty page just
-// reports no text and no third-party request.
 func TestRead_ReaderDefaultOff(t *testing.T) {
 	fb := &fakeBrowser{text: ""}
 	d := newDispatcherWithBrowser(fb, Policy{}, ".")

@@ -1,10 +1,5 @@
 package gsuite
 
-// TEN-72: Drive plugin tests. Mirrors api_test.go's pattern — httptest
-// server with hand-written endpoint stubs, fake token source via the
-// `runner` seam exposed by gcloud auth, full request/response wired
-// through api.do.
-
 import (
 	"context"
 	"encoding/json"
@@ -21,12 +16,9 @@ import (
 	"google.golang.org/api/option"
 )
 
-// driveStubMux returns an httptest mux that fakes the Drive v3 endpoints
-// the plugin hits. Tests register expectations via the returned setters.
 type driveStub struct {
 	mux *http.ServeMux
 
-	// Per-test overrides.
 	listFunc   func(q string, w http.ResponseWriter)
 	getFunc    func(id string, w http.ResponseWriter)
 	mediaFunc  func(id string, w http.ResponseWriter)
@@ -36,7 +28,6 @@ type driveStub struct {
 func newDriveStub() *driveStub {
 	s := &driveStub{mux: http.NewServeMux()}
 	s.mux.HandleFunc("/drive/v3/files", func(w http.ResponseWriter, r *http.Request) {
-		// files.list: ?q=...&fields=...
 		if r.URL.Path == "/drive/v3/files" && s.listFunc != nil {
 			s.listFunc(r.URL.Query().Get("q"), w)
 			return
@@ -44,9 +35,6 @@ func newDriveStub() *driveStub {
 		http.NotFound(w, r)
 	})
 	s.mux.HandleFunc("/drive/v3/files/", func(w http.ResponseWriter, r *http.Request) {
-		// /drive/v3/files/{id}                — get metadata
-		// /drive/v3/files/{id}?alt=media      — raw content
-		// /drive/v3/files/{id}/export?mimeType=… — Google native export
 		path := strings.TrimPrefix(r.URL.Path, "/drive/v3/files/")
 		q := r.URL.Query()
 		switch {
@@ -72,10 +60,6 @@ func newDriveStub() *driveStub {
 	return s
 }
 
-// newDriveClientForTest wires a Drive client over an httptest server.
-// The official client carries auth on its transport in prod; tests skip
-// auth and inject a transport that rewrites googleapis.com → the test
-// server (option.WithHTTPClient short-circuits credential resolution).
 func newDriveClientForTest(t *testing.T, stub *driveStub) (*Drive, *httptest.Server) {
 	t.Helper()
 	srv := httptest.NewServer(stub.mux)
@@ -87,9 +71,6 @@ func newDriveClientForTest(t *testing.T, stub *driveStub) (*Drive, *httptest.Ser
 	return &Drive{svc: ds}, srv
 }
 
-// rewriteToServer is a tiny RoundTripper that swaps googleapis.com
-// requests to the httptest server's base. Keeps tests deterministic
-// without changing production code.
 type rewriteRT struct {
 	server *httptest.Server
 	inner  http.RoundTripper
@@ -98,7 +79,6 @@ type rewriteRT struct {
 func (r *rewriteRT) RoundTrip(req *http.Request) (*http.Response, error) {
 	if strings.Contains(req.URL.Host, "googleapis.com") {
 		u := *req.URL
-		// Replace scheme+host with the test server's.
 		u.Scheme = "http"
 		u.Host = strings.TrimPrefix(r.server.URL, "http://")
 		req2 := req.Clone(req.Context())
@@ -112,8 +92,6 @@ func (r *rewriteRT) RoundTrip(req *http.Request) (*http.Response, error) {
 func rewriteToServer(srv *httptest.Server) http.RoundTripper {
 	return &rewriteRT{server: srv, inner: http.DefaultTransport}
 }
-
-// --- tests ---
 
 func TestDriveSearch_HappyPath(t *testing.T) {
 	stub := newDriveStub()
@@ -192,7 +170,6 @@ func TestDriveList_RootDefault(t *testing.T) {
 	}
 }
 
-// Position A amendment: folder IDs with single-quotes must be escaped.
 func TestDriveList_EscapesSingleQuotes(t *testing.T) {
 	stub := newDriveStub()
 	var observedQ string
@@ -321,7 +298,6 @@ func TestDriveRead_TruncatesLargeBody(t *testing.T) {
 		})
 	}
 	stub.mediaFunc = func(id string, w http.ResponseWriter) {
-		// Write 80KB — driveReadCap is 64KB so we expect truncation.
 		_, _ = io.WriteString(w, strings.Repeat("x", 80*1024))
 	}
 	d, srv := newDriveClientForTest(t, stub)
@@ -430,7 +406,6 @@ func TestScopesFor(t *testing.T) {
 		return false
 	}
 
-	// Read-only posture: least-privilege readonly scopes, no write/send.
 	ro := scopesFor(false)
 	for _, want := range []string{scopeGmailRead, scopeCalRead, scopeDriveRead} {
 		if !has(ro, want) {
@@ -443,15 +418,12 @@ func TestScopesFor(t *testing.T) {
 		}
 	}
 
-	// Read/write posture: modify+send Gmail, full Calendar + Drive.
 	rw := scopesFor(true)
 	for _, want := range []string{scopeGmailMod, scopeGmailSend, scopeCalFull, scopeDriveFull} {
 		if !has(rw, want) {
 			t.Errorf("scopesFor(true) missing %s: %v", want, rw)
 		}
 	}
-	// Read/write deliberately does not also request the readonly scopes
-	// (modify/full subsume them) — and never the permanent-delete scope.
 	if has(rw, "https://mail.google.com/") {
 		t.Errorf("scopesFor(true) must never grant full-mailbox (permanent delete): %v", rw)
 	}

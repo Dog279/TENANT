@@ -13,14 +13,8 @@ import (
 	"tenant/internal/approval"
 )
 
-// What the operator types on the command line becomes the settings file
-// (a machine's scheme, the fleet's rules) and decides which config dir a
-// command works on. These fuzz the three places where that text is read.
-
 const fuzzMachine = "m0123456789abcdef"
 
-// fuzzFleet is a fleet with one machine, and the settings file's two keys as
-// each change saves them.
 func fuzzFleet(t *testing.T) (f *approval.Fleet, saved func() (map[string]json.RawMessage, json.RawMessage)) {
 	t.Helper()
 	f = approval.NewFleet(categorize)
@@ -37,8 +31,6 @@ func fuzzFleet(t *testing.T) (f *approval.Fleet, saved func() (map[string]json.R
 	return f, func() (map[string]json.RawMessage, json.RawMessage) { return schemes, rules }
 }
 
-// reloads fails the test unless what was saved is a file the master accepts
-// whole: every machine's entry a scheme, the rules a rule set.
 func reloads(t *testing.T, saved func() (map[string]json.RawMessage, json.RawMessage), after string) {
 	t.Helper()
 	schemes, rules := saved()
@@ -59,9 +51,6 @@ func reloads(t *testing.T, saved func() (map[string]json.RawMessage, json.RawMes
 	}
 }
 
-// The category=mode pairs of the confirm screen: a pair is taken only if it
-// names a category and a mode, and a scheme with the pairs applied is one the
-// fleet saves and the master loads.
 func FuzzFleetSet(f *testing.F) {
 	for _, seed := range []string{
 		"exec=allow", "send=ask\nwrite=deny", "EXEC = Allow", "exec=allow\nexec=deny", "", "=", "exec", "exec=", "=allow",
@@ -96,9 +85,6 @@ func FuzzFleetSet(f *testing.F) {
 	})
 }
 
-// The permissions edits (set, add, rm) for a machine and for the fleet's
-// rules: an edit is applied or refused, never half, and whatever it saved is
-// a settings file the master loads without a complaint.
 func FuzzFleetPermEdit(f *testing.F) {
 	for _, seed := range []string{
 		"set\nexec\nallow", "set\nsandbox\ndeny", "add\nos_exec(systemctl status *)\nallow", "add\nos_exec(git\nlog\n*)\nask",
@@ -139,9 +125,6 @@ func FuzzFleetPermEdit(f *testing.F) {
 	})
 }
 
-// Flags anywhere among the arguments: every flag given is applied, wherever
-// it stands, and no argument is lost or made up. A --config that was read as
-// an argument would send the command to the default config dir.
 func FuzzFleetFlagsAnywhere(f *testing.F) {
 	for _, seed := range []string{
 		"web1", "web1\n--config\nC", "--config\nC\nweb1", "--defaults\nadd\nos_exec(systemctl status *)\nallow\n--config\nC\n--data\nD",
@@ -154,7 +137,7 @@ func FuzzFleetFlagsAnywhere(f *testing.F) {
 	f.Fuzz(func(t *testing.T, in string) {
 		args := strings.Split(in, "\n")
 		if slices.Contains(args, "--") || slices.Contains(args, "-") {
-			return // the terminator and a lone dash follow the flag package's own rules
+			return
 		}
 		fs := flag.NewFlagSet("fleet", flag.ContinueOnError)
 		fs.SetOutput(io.Discard)
@@ -168,8 +151,6 @@ func FuzzFleetFlagsAnywhere(f *testing.F) {
 		if err != nil {
 			return
 		}
-		// What a plain reading of the same arguments says: a flag takes the
-		// next argument as its value unless it carries one or is the switch.
 		var wantPos, wantSet []string
 		wantCfg, wantData, wantFrom, wantDefaults := "", "", "", false
 		for i := 0; i < len(args); i++ {
@@ -207,13 +188,6 @@ func FuzzFleetFlagsAnywhere(f *testing.F) {
 	})
 }
 
-// What a machine says about itself, where it connected from and why its link
-// ended reach the dashboard's Fleet page, and its version the Update page.
-// Whatever that text is, each page has
-// the markup, the lines and the characters it has for a machine that says
-// "linux", the text stands in each place exactly as fleetQuote wrote it, and
-// what fleetQuote wrote is one quoted, printable string of at most 64
-// characters.
 func FuzzFleetDashSaid(f *testing.F) {
 	for _, s := range append(slices.Clone(fleetHostile), "linux", "", "Ubuntu 24.04.1 LTS", `NT AUTHORITY\SYSTEM`, "1.2.3+build.5 (go1.25)", "&#34;</td>") {
 		f.Add(s)
@@ -231,19 +205,19 @@ func FuzzFleetDashSaid(f *testing.F) {
 			t.Fatalf("fleetQuote(%q) = %q: not one quoted, printable string of at most 64 characters (%v)", said, q, err)
 		}
 		if said == "" {
-			return // a link that ended on nothing has no line to say so: one row fewer, not more
+			return
 		}
 		m, link := saidEverywhere(said)
 		list, one := pager.pages(t, m, link)
 		upd := pager.get(t, "/update")
 		cell := `<td class="fl-said">` + pageText(q) + `</td>`
-		if n := strings.Count(list, cell); n != 3 { // its system, its user, its version
+		if n := strings.Count(list, cell); n != 3 {
 			t.Errorf("the list for %q has exactly %q %d times, want 3", said, cell, n)
 		}
-		if n := strings.Count(upd, cell); n != 1 { // its version, beside its box
+		if n := strings.Count(upd, cell); n != 1 {
 			t.Errorf("the Update page for %q has exactly %q %d times, want 1", said, cell, n)
 		}
-		if n := strings.Count(one, cell+"</tr>"); n < 6 { // five things it reports, and why its link ended
+		if n := strings.Count(one, cell+"</tr>"); n < 6 {
 			t.Errorf("the machine's page for %q has exactly %q %d times, want 6", said, cell, n)
 		}
 		for i, pair := range [][2]string{{list, cleanList}, {one, cleanOne}, {upd, cleanUpd}} {

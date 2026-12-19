@@ -22,22 +22,15 @@ import (
 	"tenant/internal/secrets"
 )
 
-// TEN-361: no credential Tenant holds reaches any source, in the ring or on
-// disk, however it is logged: in a message, a slog attribute, a tool call's
-// arguments or result, the sandbox's command, URL-encoded or inside a Basic
-// credential, or straddling the value cap or the command clip. The set follows
-// a secret written after start-up (an OAuth refresh) and an edit made by
-// another process. It covers TEN-360 too: the dashboard token is one of the
-// secrets, so even the old start-up line comes out clean.
 func TestLogBookScrubsEveryConfiguredSecret(t *testing.T) {
-	const leak = 12 // how much of a secret counts as a leak
+	const leak = 12
 	cfgDir, dataDir := t.TempDir(), t.TempDir()
 	secret := func(name string) string {
 		b := make([]byte, 12)
 		_, _ = rand.Read(b)
 		return name + "-" + hex.EncodeToString(b)
 	}
-	want := map[string]string{} // what the test logged → where it came from
+	want := map[string]string{}
 	add := func(from, v string) string { want[v] = from; return v }
 
 	dashToken, err := resolveDashboardAuth(cfgDir, "")
@@ -89,12 +82,9 @@ func TestLogBookScrubsEveryConfiguredSecret(t *testing.T) {
 	scrubLogSecrets(hub, c)
 	hub.Logf("mcp", slog.LevelInfo, "mcp: connected", "auth", "Bearer "+retired, "raw", retired)
 
-	// An OAuth refresh after start-up is known the moment it is written. The
-	// token it replaced leaves the set: it is no longer logged anywhere.
 	rotated := add("refreshed mcp access token", secret("mcprotated"))
 	writeMCPCache(rotated)
 	hub.Logf("mcp", slog.LevelInfo, "mcp: token refreshed", "raw", rotated)
-	// Another process edits credentials.json: known on the watcher's tick.
 	creds.Set("anthropic", add("hand-edited credentials.json", secret("handkey")))
 	b, _ := json.Marshal(creds)
 	if err := os.WriteFile(credentialsPath(cfgDir), b, 0o600); err != nil {
@@ -112,13 +102,12 @@ func TestLogBookScrubsEveryConfiguredSecret(t *testing.T) {
 		hub.Logf("turns", slog.LevelInfo, "fetch", "url", "https://api.example.com/x?q="+url.QueryEscape(v))
 		for _, ev := range []agent.Event{
 			{Kind: agent.EventToolCall, Tool: "os_exec", Args: `{"command":"curl -H 'Authorization: Basic ` + basic + `' https://x"}`},
-			{Kind: agent.EventToolResult, Tool: "web_fetch", Result: strings.Repeat("r", 4096-leak) + v}, // straddles the 4 KB cap
+			{Kind: agent.EventToolResult, Tool: "web_fetch", Result: strings.Repeat("r", 4096-leak) + v},
 		} {
 			if e, ok := agent.EntryFor(ev); ok {
 				hub.Log(e)
 			}
 		}
-		// Straddles the sandbox command's 300-character clip.
 		logSandboxRun(context.Background(), "discord", "restricted", true, sandbox.Command{Shell: strings.Repeat("x", 299-leak) + " " + v}, sandbox.Result{ExitCode: 1, Violations: []sandbox.Violation{{Kind: "filesystem", Detail: "denied"}}})
 	}
 
@@ -155,9 +144,6 @@ func TestLogBookScrubsEveryConfiguredSecret(t *testing.T) {
 	}
 }
 
-// The collector names each value by file and JSON path, keeps the metadata
-// beside a token (token_type, expiry, URLs) out, and walks a JSON document
-// stored as a string by its own keys.
 func TestAddSecretTextPicksTheSecretFields(t *testing.T) {
 	out := map[string]string{}
 	addSecretText(out, "credentials.json", `{"secrets":{"openai":"sk-stored","skill:gsuite:sa_json":"{\"client_email\":\"bot@proj.iam\",\"private_key\":\"pem-body\"}"}}`)
@@ -182,11 +168,9 @@ func TestAddSecretTextPicksTheSecretFields(t *testing.T) {
 	}
 }
 
-// A secret file that exists but cannot be read just now keeps the values it
-// held; one that is gone drops them.
 func TestLogSecretValuesKeepsAFileItCannotRead(t *testing.T) {
 	cfgDir := t.TempDir()
-	if err := os.Mkdir(githubp.TokenPath(cfgDir), 0o700); err != nil { // there, but not a file Peek reads
+	if err := os.Mkdir(githubp.TokenPath(cfgDir), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	last := map[string]string{"github-token.json:token": "kept-value", "dashboard-auth-token": "gone-value"}

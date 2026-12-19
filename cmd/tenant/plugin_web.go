@@ -11,16 +11,11 @@ import (
 	"tenant/internal/plugins/web"
 )
 
-// webPlugin declares the web plugin: the agent browses the live web in a
-// Chrome session. Every agent drives its own browser, so web is registered
-// per agent (team.go addWebTool), never in the shared stub catalog.
 func webPlugin() *pluginDescriptor {
 	return &pluginDescriptor{
 		ID:        "web",
 		Events:    web.Events,
 		Connector: true,
-		// The search backends (optional; a key just upgrades the backend). env
-		// wins at runtime, so EnvVars reflect resolution order.
 		Keys: []keySpec{
 			{CredID: "tavily", Name: "Tavily Search", Category: "Web search", EnvVars: []string{"TAVILY_API_KEY", "TAVILY_KEY"}, Kind: keyDirect},
 			{CredID: "brave_search", Name: "Brave Search", Category: "Web search", EnvVars: []string{"BRAVE_SEARCH_API_KEY", "BRAVE_API_KEY"}, Kind: keyDirect},
@@ -38,12 +33,11 @@ func webPlugin() *pluginDescriptor {
 		Configure:   webSkillKind,
 		SetupOrder:  9,
 		Actions: map[string]string{
-			"web_interact": catWeb,         // click / fill / select
-			"web_transact": catDestructive, // a purchase- or delete-shaped click
+			"web_interact": catWeb,
+			"web_transact": catDestructive,
 		},
 		PerAgent: true,
 		Doctor: []doctorCheck{
-			// Chrome is detectable when the web plugin will be used.
 			{"chrome (if web enabled)", checkChrome},
 		},
 		CLI: []*cliCommand{
@@ -54,7 +48,6 @@ func webPlugin() *pluginDescriptor {
 	}
 }
 
-// webFlags are the web plugin's launch flags.
 type webFlags struct {
 	on             bool
 	show           bool
@@ -93,9 +86,6 @@ func webGrants(pf *pluginFlags) map[string]string {
 	return nil
 }
 
-// launchWeb starts a shared browser session for commands that give every
-// agent the same one (the TUI, serve and research turn --web off and give
-// each agent its own instead).
 func launchWeb(_ context.Context, e *pluginEnv) ([]plugin, func(), error) {
 	f := webFlagsOf(e.pf)
 	if !f.on {
@@ -115,7 +105,6 @@ func launchWeb(_ context.Context, e *pluginEnv) ([]plugin, func(), error) {
 		filepath.Join(e.c.dataDir, "screenshots"))}, func() { _ = sess.Close() }, nil
 }
 
-// evalWeb: web is available wherever Chrome is installed; it needs no config.
 func evalWeb(pf *pluginFlags, _ *commonFlags, explicit map[string]bool) bool {
 	f := webFlagsOf(pf)
 	if explicit["web"] || f.on {
@@ -125,9 +114,6 @@ func evalWeb(pf *pluginFlags, _ *commonFlags, explicit map[string]bool) bool {
 	return true
 }
 
-// checkChrome — only meaningful when the web plugin is configured/enabled.
-// detectChrome probes the well-known OS install paths; missing Chrome
-// silently breaks web_navigate at first use, hence the upfront warning.
 func checkChrome(_ context.Context, e *doctorEnv) checkResult {
 	if e.lc == nil || e.lc.Skills == nil {
 		return checkResult{Status: statusSkip, Detail: "web plugin not configured"}
@@ -136,7 +122,6 @@ func checkChrome(_ context.Context, e *doctorEnv) checkResult {
 	if wcfg == nil || !wcfg.Enabled {
 		return checkResult{Status: statusSkip, Detail: "web plugin not enabled"}
 	}
-	// Optional override path from the web plugin config.
 	overridePath := ""
 	if wcfg.Settings != nil {
 		overridePath = wcfg.Settings["chrome_path"]

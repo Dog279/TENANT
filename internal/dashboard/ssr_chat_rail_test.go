@@ -1,9 +1,5 @@
 package dashboard
 
-// The activity rail (TEN-520): the events stream appends one line per event
-// the terminal app's feed would show, keeps the last 200, and leaves the
-// chat's own events (tokens, the answer) out.
-
 import (
 	"strconv"
 	"strings"
@@ -45,8 +41,6 @@ func TestChatStream_RailLinesAndCap(t *testing.T) {
 	}
 }
 
-// A fleet call's rail lines name the machine it works on (TEN-531), escaped
-// like the rest of the line: the name is what the model asked for.
 func TestChatStream_RailNamesAFleetCallsMachine(t *testing.T) {
 	cs := newChatStream()
 	for _, c := range []struct {

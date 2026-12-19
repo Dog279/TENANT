@@ -11,9 +11,6 @@ import (
 	"tenant/internal/logs"
 )
 
-// Every subsystem serve starts is listed with its state (TEN-380): serve on
-// the echo backend, with its defaults and the dashboard on, lists them all
-// running, and each one it stops is stopped once serve has shut down.
 func TestServeListsItsComponents(t *testing.T) {
 	if testing.Short() {
 		t.Skip("boots serve")
@@ -32,7 +29,7 @@ func TestServeListsItsComponents(t *testing.T) {
 			"--config", filepath.Join(root, "cfg"), "--dashboard-addr", "127.0.0.1:0"})
 	}()
 
-	want := map[string]lifecycle.State{ // name → its state once serve stopped
+	want := map[string]lifecycle.State{
 		"cron": lifecycle.Stopped, "improve scheduler": lifecycle.Stopped, "dashboard": lifecycle.Stopped,
 		"settings watcher": lifecycle.Stopped, "credentials watcher": lifecycle.Stopped,
 		"peer heartbeat": lifecycle.Stopped, "turn gate": lifecycle.Running,
@@ -76,7 +73,7 @@ func TestServeListsItsComponents(t *testing.T) {
 		t.Fatal("serve did not stop")
 	}
 	for name, st := range want {
-		deadline := time.Now().Add(5 * time.Second) // the watchers stop on their own goroutines
+		deadline := time.Now().Add(5 * time.Second)
 		for states()[name] != st && time.Now().Before(deadline) {
 			time.Sleep(10 * time.Millisecond)
 		}

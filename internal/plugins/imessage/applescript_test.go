@@ -5,9 +5,6 @@ import (
 	"testing"
 )
 
-// The anti-injection property: the message text and recipient must travel
-// in argv, never interpolated into the script source. A malicious body
-// must therefore be impossible to find inside the script string.
 func TestSendToChatScript_AntiInjection(t *testing.T) {
 	evil := `"); tell application "Finder" to delete every item; (`
 	script, argv := sendToChatScript("iMessage;-;+15551234567", evil)

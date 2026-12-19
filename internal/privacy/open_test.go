@@ -11,8 +11,6 @@ import (
 	"tenant/internal/memory/semantic"
 )
 
-// openMem is a store on a database in RAM with one connection, foreign keys
-// and secure delete on: what a fleet machine's shadow is.
 func openMem(t *testing.T) *sql.DB {
 	t.Helper()
 	db, err := sql.Open("sqlite", "file::memory:?_pragma=foreign_keys(ON)&_pragma=secure_delete(ON)")
@@ -24,9 +22,6 @@ func openMem(t *testing.T) *sql.DB {
 	return db
 }
 
-// ForgetOpen works on stores the caller has open: it deletes what the
-// selector picks in them, the facts derived only from it, and leaves the
-// rest; the keyword index forgets the words too.
 func TestForgetOpenOnStoresInRAM(t *testing.T) {
 	ctx := context.Background()
 	edb, fdb := openMem(t), openMem(t)

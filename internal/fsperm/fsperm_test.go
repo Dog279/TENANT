@@ -106,11 +106,6 @@ func assertAtMost(t *testing.T, path string, maximum os.FileMode) {
 	}
 }
 
-// MkdirAll tightens the final directory when it was there already (TEN-328).
-// That takes permission bits away from that one directory and never adds
-// one, and it touches nothing else: not a file in it, not a folder in it,
-// not the folder above. (TEN-535 round three asked the same of Windows,
-// where the first version of the access-list change widened a file.)
 func TestMkdirAllOnADirectoryThatWasThereOnlyTakesBitsFromIt(t *testing.T) {
 	above := filepath.Join(t.TempDir(), "above")
 	dir := filepath.Join(above, "was there")
@@ -145,7 +140,6 @@ func TestMkdirAllOnADirectoryThatWasThereOnlyTakesBitsFromIt(t *testing.T) {
 			t.Errorf("%s: mode %v, was %v; MkdirAll of the directory beside or above it must not touch it", p, got, was)
 		}
 	}
-	// What it makes itself is private from the first instant, parents too.
 	made := filepath.Join(above, "new", "nested")
 	if err := MkdirAll(made); err != nil {
 		t.Fatal(err)

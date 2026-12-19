@@ -17,8 +17,6 @@ import (
 	"tenant/internal/logs/store"
 )
 
-// doctorChecks runs `tenant doctor --json` with args and returns its checks
-// by name.
 func doctorChecks(t *testing.T, args ...string) map[string]checkResult {
 	t.Helper()
 	out, _ := captureTenantStdout(t, func() error { return cmdDoctor(context.Background(), append(args, "--json")) })
@@ -35,10 +33,6 @@ func doctorChecks(t *testing.T, args ...string) map[string]checkResult {
 	return byName
 }
 
-// TEN-375: doctor reports the log book beside a running serve, read-only:
-// its integrity, its size against the budget, who holds the housekeeper
-// lease, a process that ran on its text files alone, and what was dropped
-// and suppressed. --fix clears the marker of a process that exited that way.
 func TestDoctorReportsTheLogbook(t *testing.T) {
 	ctx := context.Background()
 	cfg, data := t.TempDir(), t.TempDir()
@@ -53,7 +47,6 @@ func TestDoctorReportsTheLogbook(t *testing.T) {
 		t.Fatalf("doctor created the log book: %v", err)
 	}
 
-	// A serve that holds the store, its boot lock and the lease.
 	const boot = "0123456789abcdef0123456789abcdef"
 	st, err := store.Open(filepath.Join(root, "logbook.db"), store.Options{BootID: boot})
 	if err != nil {
@@ -77,7 +70,6 @@ func TestDoctorReportsTheLogbook(t *testing.T) {
 	if err := st.AddLost(ctx, map[string]store.Lost{"turns": {Dropped: 3, Suppressed: 5}}); err != nil {
 		t.Fatal(err)
 	}
-	// A process that died while running on its text files alone.
 	const dead = "fedcba9876543210fedcba9876543210"
 	marker := filepath.Join(root, "boots", dead+".mirror-only")
 	if err := os.WriteFile(marker, []byte(`{"pid":77,"host":"box","since":"2026-09-01T10:00:00Z","why":"disk full"}`), 0o600); err != nil {
@@ -118,8 +110,6 @@ func TestDoctorReportsTheLogbook(t *testing.T) {
 	}
 }
 
-// TEN-375: a log book moved by logs.dir is in doctor's permission audit and
-// its --fix, as <data>/logs is; one whose root holds the data dir is not.
 func TestDoctorCoversRelocatedLogsDir(t *testing.T) {
 	if !fsperm.Supported() {
 		t.Skip("POSIX modes only; Windows DACLs are TEN-325")
@@ -160,7 +150,6 @@ func TestDoctorCoversRelocatedLogsDir(t *testing.T) {
 		}
 	}
 
-	// A logs.dir that holds the data dir is left alone, and doctor says so.
 	parent := filepath.Dir(data)
 	targets, err := privatePermissionTargets(data, cfg, parent)
 	if err != nil {

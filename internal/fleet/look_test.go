@@ -14,11 +14,6 @@ import (
 	"tenant/internal/datalock"
 )
 
-// A look at a fleet or a child makes nothing. Before, each look took its lock
-// by opening the lock file with O_CREATE and making its folder: looking at a
-// folder another process was deleting made it again, or left the delete
-// "directory not empty". The watch's read once a second did that to about
-// half of the deletions that met it (TEN-664).
 func TestALookMakesNothing(t *testing.T) {
 	gone := filepath.Join(t.TempDir(), "gone")
 	if AuditHeld(gone) {
@@ -34,8 +29,6 @@ func TestALookMakesNothing(t *testing.T) {
 		t.Fatalf("a look made the folder: %v", err)
 	}
 
-	// A fleet.json with no lock file beside it (a restore, a copy) is read,
-	// and the read makes no lock file; the next save does.
 	m := newMaster(t)
 	box, _ := m.add(t, "box", StateConfirmed)
 	lock := StorePath(m.dir) + ".lock"
@@ -55,10 +48,6 @@ func TestALookMakesNothing(t *testing.T) {
 		t.Errorf("a save made no lock file: %v", err)
 	}
 
-	// The race itself: the watch's forced read beside the deletion of the
-	// folder. Nothing is left once both are done. Not on Windows, where a
-	// file that is open cannot be deleted, so a read can still leave the
-	// deletion unfinished; it no longer makes the folder again there either.
 	if runtime.GOOS == "windows" {
 		return
 	}
@@ -80,10 +69,6 @@ func TestALookMakesNothing(t *testing.T) {
 	}
 }
 
-// Whoever takes the fleet's holder lock removes a holder file left by a
-// process that died holding the fleet. Before, a look in the moment between a
-// new master taking the fleet and recording itself named the dead process
-// (TEN-664).
 func TestADeadHoldersRecordIsRemoved(t *testing.T) {
 	m := newMaster(t)
 	path := filepath.Join(m.dir, holderFileName)
@@ -98,7 +83,6 @@ func TestADeadHoldersRecordIsRemoved(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// The lock file is there, as after any crash.
 	l, err := datalock.ExclusiveFile(path + ".lock")
 	if err != nil {
 		t.Fatal(err)
@@ -115,9 +99,6 @@ func TestADeadHoldersRecordIsRemoved(t *testing.T) {
 		t.Errorf("the dead process's record is still there: %v", err)
 	}
 
-	// A master that takes the fleet removes it too, before it starts to
-	// serve and records itself: a look from then on finds the fleet held and
-	// no record yet, which a caller waits out, and never the dead process.
 	stale()
 	mgr, err := newManager(ManagerConfig{Store: m.store, Identity: m.id, Addr: "127.0.0.1:0", Role: "serve"})
 	if err != nil {

@@ -11,7 +11,6 @@ import (
 	"tenant/internal/model"
 )
 
-// searchSpecs is a small catalog for the tool_search tests (TEN-687).
 func searchSpecs() []model.ToolSpec {
 	return []model.ToolSpec{
 		{Name: "gmail_send", Description: "Send a message from the mailbox.", Parameters: json.RawMessage(`{"type":"object","properties":{"to":{"type":"string"},"subject":{"type":"string"}}}`)},
@@ -32,8 +31,6 @@ func hitNames(specs []model.ToolSpec) []string {
 
 func TestRankTools(t *testing.T) {
 	specs := searchSpecs()
-	// "gmail" is a word of gmail_send's name; "email" only of calendar_list's
-	// description.
 	got := hitNames(rankTools(specs, "gmail email", 5))
 	if len(got) != 2 || got[0] != "gmail_send" || got[1] != "calendar_list" {
 		t.Errorf("a name match should outrank a description-only match; got %q", got)
@@ -50,7 +47,6 @@ func TestRankTools(t *testing.T) {
 	if got := rankTools(specs, "  ", 5); len(got) != 0 {
 		t.Errorf("an empty query should give no result; got %q", hitNames(got))
 	}
-	// Equal scores break by name, the same on every call.
 	twins := []model.ToolSpec{{Name: "b_tool", Description: "x"}, {Name: "a_tool", Description: "x"}, {Name: "c_tool", Description: "x"}}
 	first := strings.Join(hitNames(rankTools(twins, "tool", 5)), ",")
 	if first != "a_tool,b_tool,c_tool" {
@@ -76,7 +72,7 @@ func TestToolSearch(t *testing.T) {
 	}
 	hosted := model.Profile{}
 	loaded := map[string]bool{}
-	offered := []model.ToolSpec{reg.specs[1]} // calendar_list is already in the array
+	offered := []model.ToolSpec{reg.specs[1]}
 
 	a.handleMetaTool(ctx, call("gmail email"), loaded, offered, hosted)
 	got := lastToolMsg(a)
@@ -95,13 +91,11 @@ func TestToolSearch(t *testing.T) {
 		t.Errorf("a hosted profile gets the tool in the array, not its schema in the text:\n%s", got)
 	}
 
-	// Searching again: everything is already available.
 	a.handleMetaTool(ctx, call("gmail"), loaded, offered, hosted)
 	if got := lastToolMsg(a); !strings.Contains(got, "(already available)") || !strings.Contains(got, "All of these are already in your tools") {
 		t.Errorf("a repeat search should report the tool as available; got %q", got)
 	}
 
-	// vLLM: the schema rides in the text.
 	a.handleMetaTool(ctx, call("city"), loaded, offered, model.Profile{Backend: "vllm", SupportsGrammar: true})
 	if got := lastToolMsg(a); !strings.Contains(got, `  arguments: {"properties":{"cityName":{"type":"string"}},"type":"object"}`) ||
 		!strings.Contains(got, "you can call them now") {
@@ -119,9 +113,6 @@ func TestToolSearch(t *testing.T) {
 	}
 }
 
-// The automatic switch (TEN-687): on above the profile's threshold of enabled
-// tools (40 by default on a hosted provider, never by itself on a self-hosted
-// vLLM, Ollama, llama.cpp or openai-compat server), unless config.json says true or false.
 func TestLazyOn_Threshold(t *testing.T) {
 	on, off := true, false
 	hosted := model.Profile{Backend: "vllm", ProviderKind: "openai", EstimateTokensOnly: true}
@@ -170,8 +161,6 @@ func TestLazyOn_Threshold(t *testing.T) {
 	}
 }
 
-// coreReg is a registry whose Search ranks nothing (returns everything) and
-// which can name its core tools.
 type coreReg struct {
 	lazyFakeReg
 	core []model.ToolSpec
@@ -196,8 +185,6 @@ func TestLazyWorkingSet_CoreToolsWhenNothingRanked(t *testing.T) {
 	}
 }
 
-// The per-turn line says when the core tools stood in for a ranking that
-// could not run (TEN-687), and keeps the old wording otherwise.
 func TestRankingOffNote(t *testing.T) {
 	got := rankingOffNote(60, "no embedder installed", true, 9, "")
 	if want := "tool ranking OFF — nothing could be ranked (no embedder installed), so the core tools stand in: 9 of 60 enabled tools surfaced, the rest load on demand"; got != want {

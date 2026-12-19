@@ -5,7 +5,6 @@ import (
 	"tenant/internal/pluginreg"
 )
 
-// Events is the wiki's event catalog (TEN-393), declared by its descriptor.
 var Events = pluginreg.NewEvents("wiki", "Wiki")
 
 var EmbedderProbeFailed = Events.Provider.Event(2101, event.Warning, "Index", "Wiki embedder unreachable at start; using the declared dimension {declared_dim}: {err}", "declared_dim", "err").

@@ -9,7 +9,6 @@ import (
 	"strings"
 )
 
-// completionLoad says how to load each shell's script.
 var completionLoad = map[string]string{
 	"bash":       "source <(tenant completion bash)            # add to ~/.bashrc",
 	"zsh":        "source <(tenant completion zsh)             # add to ~/.zshrc (after compinit)",
@@ -17,8 +16,6 @@ var completionLoad = map[string]string{
 	"powershell": "tenant completion powershell | Out-String | Invoke-Expression   # add to $PROFILE",
 }
 
-// cmdCompletion is `tenant completion <shell>` (TEN-320): a completion script
-// generated from the command registry, so it always matches what dispatches.
 func cmdCompletion(_ context.Context, args []string) error {
 	if len(args) != 1 {
 		var shells []string
@@ -31,14 +28,11 @@ func cmdCompletion(_ context.Context, args []string) error {
 	return writeCompletion(os.Stdout, strings.ToLower(args[0]))
 }
 
-// complEntry is what completion knows about one command word.
 type complEntry struct {
 	name, summary string
 	sub, flags    []string
 }
 
-// completionEntries lists every command word (aliases included, flag-style
-// names left out) with its subcommands and flags.
 func completionEntries() []complEntry {
 	var out []complEntry
 	for _, c := range cliRegistry().Commands() {
@@ -127,10 +121,6 @@ func writeCompletion(w io.Writer, shell string) error {
 	return nil
 }
 
-// asciiDesc makes a description plain ASCII. A completion script is saved to
-// disk and read back by shells that do not all assume UTF-8: Windows
-// PowerShell 5.1 reads a file without a BOM as ANSI, and treats the mangled
-// bytes of an arrow as a quote.
 func asciiDesc(s string) string {
 	r := strings.NewReplacer("→", "->", "—", "-", "–", "-", "…", "...", "‘", "'", "’", "'", "“", `"`, "”", `"`, "·", "-")
 	return strings.Map(func(c rune) rune {
@@ -141,7 +131,6 @@ func asciiDesc(s string) string {
 	}, r.Replace(s))
 }
 
-// shellSafe drops characters that would end a quoted description.
 func shellSafe(s, drop string) string {
 	return strings.Map(func(r rune) rune {
 		if strings.ContainsRune(drop, r) {

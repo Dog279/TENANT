@@ -9,12 +9,6 @@ import (
 	"tenant/internal/logs/event"
 )
 
-// audited reports how a Security record's commit ended (docs/design/logging-v2.md
-// §10.3). A failure files a critical system event, raises the operator's
-// banner (OnAlert) once until records commit again, and, under
-// logs.security.on_failure: deny, is marked event.ErrRefused so the action
-// the record gates is refused (event.Def.Gate). The next commit that works
-// ends the outage.
 func (h *Hub) audited(ctx context.Context, e *event.Event, err error) error {
 	if err == nil {
 		if n := h.auditFails.Swap(0); n > 0 {

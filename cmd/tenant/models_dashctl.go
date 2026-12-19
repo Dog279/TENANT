@@ -1,11 +1,5 @@
 package main
 
-// models_dashctl.go adapts modelControl to dashboard.ModelControl (TEN-204):
-// the web Model page reuses the SAME backend registry + live-swap logic the
-// TUI /model does, mapping tui.ModelInfo to the dashboard's structured view.
-// No business logic forks. Every call is synchronous (no browser), unlike the
-// MCP connect flow; adding a server waits for its check.
-
 import (
 	"context"
 	"errors"
@@ -28,11 +22,9 @@ func (d dashModel) Models() []dashboard.ModelView {
 			Active:   m.Active,
 			Degraded: m.Degraded,
 		}
-		// A self-hosted server shows where it is, and whether its model is
-		// the one it serves (found at each start).
 		if pk := providerKinds[m.Kind]; pk.Local && pk.Backend == "vllm" {
 			v.Address = m.Endpoint
-			if v.Address == safeDisplayEndpoint("") { // saved without one: the kind's own
+			if v.Address == safeDisplayEndpoint("") {
 				v.Address = pk.DefaultEndpoint
 			}
 			v.AutoModel = m.Model == ""
@@ -42,7 +34,6 @@ func (d dashModel) Models() []dashboard.ModelView {
 	return out
 }
 
-// Use switches the active backend (modelOverride "" keeps the saved variant).
 func (d dashModel) Use(name string) (string, error) {
 	status, _, err := d.mc.UseModel(name, "")
 	return status, err
@@ -52,8 +43,6 @@ func (d dashModel) AddCloud(kind, apiKey string) (string, error) {
 	return d.mc.addCloudModel(kind, apiKey, surfaceDashboard)
 }
 
-// AddServer checks a server and adds it; a failure the operator can fix
-// comes back in the page's words.
 func (d dashModel) AddServer(ctx context.Context, req dashboard.ServerRequest) (dashboard.ServerAdded, error) {
 	added, err := d.mc.addServer(ctx, serverRequest{Address: req.Address, Model: req.Model, Name: req.Name, APIKey: req.APIKey}, surfaceDashboard)
 	if err != nil {
@@ -73,8 +62,6 @@ func (d dashModel) AddServer(ctx context.Context, req dashboard.ServerRequest) (
 	}, nil
 }
 
-// serverKindWords and toolFormatWords say a server's kind and a tool-call
-// format the way the Model page does.
 var (
 	serverKindWords = map[string]string{
 		"vllm": "a vLLM server", "llamacpp": "a llama.cpp server", "ollama": "Ollama",
@@ -94,8 +81,6 @@ func (d dashModel) RepeatGuard() int                     { return d.mc.RepeatGua
 func (d dashModel) Vision() string                       { return d.mc.Vision() }
 func (d dashModel) SetRepeatGuard(n int) (string, error) { return d.mc.SetRepeatGuard(n) }
 
-// Judge reports the Judge's settings for the Model page's card (TEN-510,
-// TEN-516): never the key, only whether one is saved.
 func (d dashModel) Judge() dashboard.JudgeView {
 	v := dashboard.JudgeView{Kind: judgeDefaultKind, Kinds: judgeKindOrder, Rounds: judgeDefaultRounds}
 	if d.mc.judge == nil {
@@ -106,11 +91,6 @@ func (d dashModel) Judge() dashboard.JudgeView {
 	return v
 }
 
-// SetJudge sets up or switches the Judge from the card (TEN-510, TEN-516).
-// Switching on, or typing a key, asks the server one question first, with
-// the typed key when there is one, and saves key, server, switch and rounds
-// together only once it answered (a refusal saves nothing; a blank key keeps
-// the saved one). Off with nothing typed saves the switch without asking.
 func (d dashModel) SetJudge(on bool, kind, endpoint, key, model string, rounds int) (string, error) {
 	j := d.mc.judge
 	if j == nil {

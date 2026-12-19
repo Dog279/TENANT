@@ -5,8 +5,6 @@ import (
 	"testing"
 )
 
-// MESSAGE_CREATE attachments decode into Inbound.Attachments with the CDN
-// metadata intact; messages without attachments keep a nil slice.
 func TestDispatchMessage_Attachments(t *testing.T) {
 	var got []Inbound
 	g := &Gateway{Token: "tok", OnMessage: func(in Inbound) { got = append(got, in) }, seen: newSeenSet(8)}

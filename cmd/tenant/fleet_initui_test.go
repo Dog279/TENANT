@@ -1,10 +1,5 @@
 package main
 
-// A fleet set up from a running Tenant: /fleet init in the terminal app and
-// Set up the fleet on the dashboard's Fleet page. Both run the command line's
-// own init (initFleet); the recovery key is made at a terminal and nowhere
-// else, which for the terminal app is the terminal it hands over.
-
 import (
 	"context"
 	"errors"
@@ -21,7 +16,6 @@ import (
 	"tenant/internal/logs/catalog"
 )
 
-// noFleetYet fails the test if the lab was made a master.
 func noFleetYet(t *testing.T, l *fleetLab, after string) {
 	t.Helper()
 	if _, err := os.Lstat(fleet.MasterIdentityPath(l.cfg)); err == nil {
@@ -31,7 +25,7 @@ func noFleetYet(t *testing.T, l *fleetLab, after string) {
 
 func TestFleetInitFromTheTerminalApp(t *testing.T) {
 	l := newFleetLab(t)
-	fleetInitWait = 5 * time.Second // what init says waits for this process's hub
+	fleetInitWait = 5 * time.Second
 	op := operator(nil)
 	withOperator(t, op.open)
 	l.stop = startFleetHub(context.Background(), l.c, "tui", newApprovalBroker(slog.Default()), l.tell, slog.Default())
@@ -40,7 +34,6 @@ func TestFleetInitFromTheTerminalApp(t *testing.T) {
 		t.Fatalf("/fleet with no fleet said: %s", s)
 	}
 
-	// What init refuses makes nothing.
 	if _, err := ctl.Init("nine", nil); err == nil {
 		t.Fatal("a listen address that is not one was taken")
 	}
@@ -53,7 +46,6 @@ func TestFleetInitFromTheTerminalApp(t *testing.T) {
 	if err != nil || in.Recovery == nil {
 		t.Fatalf("init: %v (a recovery step: %v)", err, in.Recovery != nil)
 	}
-	// The fleet is made before the terminal is asked for; nothing is shown yet.
 	if _, err := fleetIdentity(l.cfg); err != nil || op.opened != 0 {
 		t.Fatalf("before the recovery step: identity %v, terminal opened %d times", err, op.opened)
 	}
@@ -66,7 +58,6 @@ func TestFleetInitFromTheTerminalApp(t *testing.T) {
 			t.Errorf("/fleet init does not say %q:\n%s", want, said)
 		}
 	}
-	// The identity went to the terminal once and to nothing the app shows or keeps.
 	shown := identityOnScreen.FindAllString(op.shown(), -1)
 	if len(shown) != 1 || strings.Contains(said, "AGE-SECRET-KEY") {
 		t.Fatalf("the identity was shown %d times on the terminal; the app said:\n%s", len(shown), said)
@@ -79,7 +70,6 @@ func TestFleetInitFromTheTerminalApp(t *testing.T) {
 		t.Fatal("the running app did not take the fleet it made")
 	}
 
-	// Again: nothing is replaced and the terminal is not asked for.
 	id1, _ := fleetIdentity(l.cfg)
 	again, err := ctl.Init("", nil)
 	if err != nil || again.Recovery != nil || !strings.Contains(again.Done(nil), "already; nothing was replaced") || op.opened != 1 {
@@ -90,9 +80,6 @@ func TestFleetInitFromTheTerminalApp(t *testing.T) {
 	}
 }
 
-// The operator cancels at the terminal (Enter alone): the fleet is made, no
-// recovery key is recorded, the app says so in its own words, and the step is
-// offered again the next time.
 func TestFleetInitFromTheTerminalAppCancelled(t *testing.T) {
 	l := newFleetLab(t)
 	notes(t)
@@ -119,12 +106,6 @@ func TestFleetInitFromTheTerminalAppCancelled(t *testing.T) {
 	}
 }
 
-// A fleet started over under a running Tenant: the operator moves the
-// master's identity and fleet.json out of the way, and /fleet init makes a
-// new fleet there and then. The store this Tenant has had open all along
-// takes a fleet.json that went missing for one it cannot read, and writes no
-// new one (TEN-664); init, which has just made a new identity, tells it the
-// file is meant to be gone.
 func TestFleetInitStartsOverInARunningTenant(t *testing.T) {
 	l := newFleetLab(t)
 	notes(t)
@@ -153,12 +134,6 @@ func TestFleetInitStartsOverInARunningTenant(t *testing.T) {
 	}
 }
 
-// Set up the fleet on the real dashboard of a Tenant with no fleet: the API
-// key makes none and a refused address makes none; a signed-in browser's form
-// makes the Tenant a master, its running hub takes the fleet, the Security
-// record says which session asked, and a code can be made at once. The page
-// never opens the recovery terminal: it says the key is missing until init at
-// a terminal makes it.
 func TestFleetInitFromTheDashboard(t *testing.T) {
 	op := operator(nil)
 	withOperator(t, op.open)
@@ -211,7 +186,6 @@ func TestFleetInitFromTheDashboard(t *testing.T) {
 		t.Fatalf("a code on the new fleet: %d\n%s", a.code, a.body)
 	}
 
-	// init at a terminal makes the recovery key, and the page stops asking.
 	l.must("init")
 	if body := d.page("/fleet"); strings.Contains(body, "no recovery key") || op.opened != 1 {
 		t.Fatalf("after init at a terminal (opened %d times):\n%s", op.opened, body)

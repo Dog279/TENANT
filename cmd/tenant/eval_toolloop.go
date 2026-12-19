@@ -17,10 +17,6 @@ import (
 	"tenant/internal/plugins/mcpremote"
 )
 
-// The fixture world of the tool-loop eval subset (TEN-684): a connector, a
-// folder of files and the data behind both. Everything is fixed, so every run
-// asks the same questions of the same answers, and nothing in it writes.
-
 type tlItem struct {
 	SKU, Name, Supplier string
 	Cents, Reorder      int
@@ -53,8 +49,6 @@ var (
 		"O-1001": {{"SKU-ROPE", 3}, {"SKU-HINGE", 10}},
 		"O-1002": {{"SKU-ANVIL", 2}, {"SKU-HINGE", 40}, {"SKU-VALVE", 6}},
 	}
-	// Each chain escalates from one ticket to the next; the last entry is the
-	// resolution code of the ticket before it.
 	tlTickets = [][]string{
 		{"T-100", "T-104", "T-111", "T-123", "T-130", "T-137", "T-142", "T-150", "T-158", "FROSTBYTE-7"},
 		{"T-200", "T-203", "T-207", "T-209", "T-214", "T-216", "T-219", "T-221", "KELP-42"},
@@ -63,23 +57,19 @@ var (
 	tlActions = []string{"sign_in_ok", "sign_in_ok", "sign_in_ok", "file_read", "file_read", "settings_view", "sign_in_failed"}
 	tlRegions = []string{"North", "South", "East", "West", "Central"}
 	tlTrail   = []string{"start", "fern", "quartz", "birch", "tundra", "sable", "opal", "cedar", "harbor"}
-	tlReceipt = []int{2340, 1299, 875, 4410, 650, 3125, 1980, 799, 5200, 1515} // cents
+	tlReceipt = []int{2340, 1299, 875, 4410, 650, 3125, 1980, 799, 5200, 1515}
 )
 
 const tlAuditDay = "2026-11-03"
 
-// tlPick is a fixed pseudo-random choice in [0,k) for entry n: a hash, not
-// math/rand, so the data cannot move with a Go release.
 func tlPick(n, salt, k int) int {
 	x := uint64(n*7919+salt+1) * 0x9E3779B97F4A7C15
 	x ^= x >> 29
 	return int(x % uint64(k))
 }
 
-// tlStock is how many of item i warehouse w (both from 0) holds.
 func tlStock(w, i int) int { return (w*37 + i*53 + 11) % 61 }
 
-// tlAudit is the audit log of tlAuditDay: 2,400 entries, one every 36 seconds.
 func tlAudit() []string {
 	out := make([]string, 0, 2400)
 	for n := range 2400 {
@@ -90,7 +80,6 @@ func tlAudit() []string {
 	return out
 }
 
-// tlSales is sales.csv: 3,000 rows, Central the region with the most sold.
 func tlSales() string {
 	var b strings.Builder
 	b.WriteString("date,region,product,amount_eur\n")
@@ -105,7 +94,6 @@ func tlSales() string {
 	return b.String()
 }
 
-// tlFiles is the fixture folder, by path under it.
 func tlFiles() map[string]string {
 	f := map[string]string{
 		"notes/release.txt": "Release notes, build 4.12\n\nThis build fixes the stock sync and the audit export.\nCodename: Juniper Falcon\nShips: Thursday\n",
@@ -124,8 +112,6 @@ func tlFiles() map[string]string {
 	return f
 }
 
-// openToolLoopFixtures writes the fixture folder and serves the fixture
-// connector in-process, through the same code a local server's tools take.
 func openToolLoopFixtures(ctx context.Context) (*mcpremote.Dispatcher, string, func(), error) {
 	dir, err := os.MkdirTemp("", "tenant-eval-fixtures-*")
 	if err != nil {
@@ -156,8 +142,6 @@ func openToolLoopFixtures(ctx context.Context) (*mcpremote.Dispatcher, string, f
 	return d, dir, func() { closeConn(); _ = os.RemoveAll(dir) }, nil
 }
 
-// tlTool adds one read-only fixture tool whose answer is f's value as JSON,
-// or as it is when f returns a string.
 func tlTool[In any](s *mcp.Server, name, desc string, f func(In) (any, error)) {
 	mcp.AddTool(s, &mcp.Tool{Name: "fixture_" + name, Description: desc, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}},
 		func(_ context.Context, _ *mcp.CallToolRequest, in In) (*mcp.CallToolResult, any, error) {
@@ -174,7 +158,6 @@ func tlTool[In any](s *mcp.Server, name, desc string, f func(In) (any, error)) {
 		})
 }
 
-// tlNone is the input of a fixture tool that takes none.
 type tlNone struct{}
 
 func tlServer() *mcp.Server {
@@ -185,7 +168,6 @@ func tlServer() *mcp.Server {
 	return s
 }
 
-// tlStockTools are the warehouses and what each holds.
 func tlStockTools(s *mcp.Server) {
 	tlTool(s, "warehouse_list", "Lists the warehouses: id and city.", func(tlNone) (any, error) {
 		out := make([]map[string]string, len(tlCities))
@@ -209,7 +191,6 @@ func tlStockTools(s *mcp.Server) {
 	})
 }
 
-// tlCatalogueTools are the items and their suppliers.
 func tlCatalogueTools(s *mcp.Server) {
 	tlTool(s, "item_list", "Lists the catalogue: SKU and name.", func(tlNone) (any, error) {
 		out := make([]map[string]string, len(tlItems))
@@ -248,7 +229,6 @@ func tlCatalogueTools(s *mcp.Server) {
 	})
 }
 
-// tlSupportTools are the orders, the tickets and the audit log.
 func tlSupportTools(s *mcp.Server) {
 	tlTool(s, "order_get", "One order: its customer and lines (SKU and quantity).", func(in struct {
 		OrderID string `json:"order_id" jsonschema:"an order id, e.g. O-1001"`
@@ -292,9 +272,6 @@ func tlSupportTools(s *mcp.Server) {
 	})
 }
 
-// tlSkills hands a task's injected skills to its agent, as the skills store
-// would retrieve them, and serves them to skill_read by name: the eval's
-// skills are all trusted (TEN-688).
 type tlSkills []agent.SkillCard
 
 func (s tlSkills) RetrieveSkills(context.Context, []float32, int) ([]agent.SkillCard, error) {
@@ -316,7 +293,6 @@ func (s tlSkills) Dispatch(_ context.Context, call model.ToolCall) (string, bool
 	return fmt.Sprintf("There is no skill named %q.", name), true, nil
 }
 
-// taskSkills is a task's injected skills, or nil when it has none.
 func taskSkills(t *eval.Task) agent.SkillRetriever {
 	if t == nil || len(t.InjectedSkills) == 0 {
 		return nil
@@ -328,16 +304,11 @@ func taskSkills(t *eval.Task) agent.SkillRetriever {
 	return cards
 }
 
-// toolLoopFixtures is what a tool-loop run adds: the fixture folder, and the
-// fixture connector's tools by name. Zero outside the tool-loop subset.
 type toolLoopFixtures struct {
 	dir   string
 	names map[string]bool
 }
 
-// withToolLoopFixtures puts the fixture connector over the eval surface for
-// the tool-loop subset and closes it with closeTools; other subsets pass
-// through. Both fixtures are read-only, so they sit above the restriction.
 func withToolLoopFixtures(ctx context.Context, sub eval.Subset, surface evalToolSurface, closeTools func()) (evalToolSurface, toolLoopFixtures, func(), error) {
 	if sub != eval.SubsetToolLoop {
 		return surface, toolLoopFixtures{}, closeTools, nil
@@ -353,17 +324,12 @@ func withToolLoopFixtures(ctx context.Context, sub eval.Subset, surface evalTool
 	return newEvalOverlay(surface, fx), toolLoopFixtures{dir, names}, func() { closeFx(); closeTools() }, nil
 }
 
-// egress approves the agent's sensitive-egress question for a call to one of
-// the fixture connector's own tools, and nothing else, as the person a live
-// session would ask (TEN-684): its own results passed back to it are not data
-// leaving. The overlay shadows those exact names, so a match is the fixture.
-// nil outside the tool-loop subset, where the guard refuses as before.
 func (f toolLoopFixtures) egress() func(context.Context, string, string) bool {
 	if f.dir == "" {
 		return nil
 	}
 	return func(_ context.Context, action, detail string) bool {
-		name, _, _ := strings.Cut(detail, " ") // the guard's detail names the called tool first
+		name, _, _ := strings.Cut(detail, " ")
 		return action == "sensitive_egress" && f.names[name]
 	}
 }

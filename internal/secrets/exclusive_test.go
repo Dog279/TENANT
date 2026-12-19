@@ -9,9 +9,6 @@ import (
 	"testing"
 )
 
-// TEN-332: CreateExclusive keeps the first writer's data, so racing processes
-// agree on one value instead of the last rename winning.
-
 func TestCreateExclusiveKeepsFirstWriter(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "private", "token")
 	created, err := CreateExclusive(path, []byte("first"))
@@ -81,8 +78,6 @@ func TestCreateExclusiveWithoutHardLinks(t *testing.T) {
 	assertExclusiveResult(t, path, "first")
 }
 
-// assertExclusiveResult checks path holds want, is protected, and that no
-// temporary file was left beside it.
 func assertExclusiveResult(t *testing.T, path, want string) {
 	t.Helper()
 	got, err := os.ReadFile(path)

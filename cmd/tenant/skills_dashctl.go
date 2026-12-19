@@ -1,10 +1,5 @@
 package main
 
-// skills_dashctl.go adapts skillControl to dashboard.SkillControl (TEN-202):
-// the web Skills page reuses the SAME skill store + auto-accept logic the TUI
-// /skills does, mapping tui.SkillInfo to the dashboard's structured view. No
-// business logic forks.
-
 import "tenant/internal/dashboard"
 
 type dashSkill struct{ c skillControl }
@@ -21,7 +16,6 @@ func (d dashSkill) Skills() []dashboard.SkillView {
 			Untrusted:   !sk.Trusted,
 			Origin:      sk.Origin,
 		}
-		// An untrusted skill waits for review: show what it would add.
 		if v.Untrusted {
 			if det, err := d.c.SkillDetail(sk.Name); err == nil && det != nil {
 				v.Recipe, v.Source, v.RequiresTools, v.Scripts = det.Recipe, det.Source, det.RequiresTools, det.Scripts

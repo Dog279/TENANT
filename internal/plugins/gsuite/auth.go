@@ -1,18 +1,3 @@
-// Package gsuite is Tenant's Google Workspace connector (Gmail +
-// Calendar + Drive). API calls go through the official
-// google.golang.org/api clients (full Workspace coverage); only the
-// auth token-minting is hand-rolled here, with stdlib crypto, so the
-// three auth paths stay dependency-light and fully unit-testable:
-//
-//   - Service account + domain-wide delegation: an RS256 JWT-bearer
-//     assertion (iss=client_email, sub=the impersonated user) is
-//     exchanged for an access token. The Workspace-admin route.
-//   - gcloud ADC: shell out to `gcloud auth application-default
-//     print-access-token`. Zero setup, no service-account key.
-//   - OAuth: a Desktop-App loopback code-grant flow (personal Gmail).
-//
-// Each path yields a tokenSource; Open wires it onto the official
-// clients' transport via a bare oauth2.Transport (see gsuite.go).
 package gsuite
 
 import (
@@ -39,22 +24,16 @@ import (
 	"golang.org/x/oauth2"
 )
 
-// httpDoer is the seam every Google call goes through (so tests inject
-// an httptest server instead of hitting Google).
 type httpDoer interface {
 	Do(*http.Request) (*http.Response, error)
 }
 
-// tokenSource yields a bearer access token, refreshing as needed.
 type tokenSource interface {
 	token(ctx context.Context) (string, error)
 }
 
-// minter produces a fresh token + its absolute expiry.
 type minter func(ctx context.Context) (string, time.Time, error)
 
-// cachedSource memoises a minter until shortly before expiry. clock is
-// injectable so expiry/refresh is unit-testable without sleeping.
 type cachedSource struct {
 	mint  minter
 	clock func() time.Time
@@ -71,7 +50,7 @@ func newCached(m minter, clock func() time.Time) *cachedSource {
 	return &cachedSource{mint: m, clock: clock}
 }
 
-const refreshSkew = 60 * time.Second // refresh a minute early
+const refreshSkew = 60 * time.Second
 
 func (c *cachedSource) token(ctx context.Context) (string, error) {
 	c.mu.Lock()
@@ -91,9 +70,6 @@ func (c *cachedSource) token(ctx context.Context) (string, error) {
 	return t, nil
 }
 
-// --- A. service account + domain-wide delegation ---
-
-// serviceAccount is the slice of the GCP key JSON we need.
 type serviceAccount struct {
 	ClientEmail string `json:"client_email"`
 	PrivateKey  string `json:"private_key"`
@@ -104,7 +80,7 @@ type serviceAccount struct {
 type saSource struct {
 	sa      serviceAccount
 	priv    *rsa.PrivateKey
-	subject string // user to impersonate (domain-wide delegation)
+	subject string
 	scopes  []string
 	http    httpDoer
 	clock   func() time.Time
@@ -144,7 +120,7 @@ func (s *saSource) mint(ctx context.Context) (string, time.Time, error) {
 	hdr := b64(`{"alg":"RS256","typ":"JWT"}`)
 	claims, _ := json.Marshal(map[string]any{
 		"iss":   s.sa.ClientEmail,
-		"sub":   s.subject, // impersonate (DWD)
+		"sub":   s.subject,
 		"scope": strings.Join(s.scopes, " "),
 		"aud":   s.sa.TokenURI,
 		"iat":   iat.Unix(),
@@ -212,14 +188,10 @@ func parseRSAKey(pemStr string) (*rsa.PrivateKey, error) {
 	return rk, nil
 }
 
-// --- B. gcloud Application Default Credentials ---
-
-// runner runs an external command (injectable so tests don't need a
-// real gcloud install).
 type runner func(ctx context.Context, name string, args ...string) ([]byte, error)
 
 func execRunner(ctx context.Context, name string, args ...string) ([]byte, error) {
-	var out bytes.Buffer // the token: never logged
+	var out bytes.Buffer
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Stdout = &out
 	if err := capture.New(ctx, "plugin.gsuite", "child", name).Run(cmd); err != nil {
@@ -229,8 +201,6 @@ func execRunner(ctx context.Context, name string, args ...string) ([]byte, error
 	return out.Bytes(), nil
 }
 
-// gcloudTTL: print-access-token doesn't report expiry; ADC tokens last
-// ~1h, so refresh well inside that.
 const gcloudTTL = 50 * time.Minute
 
 func newGcloudSource(run runner, clock func() time.Time) *cachedSource {
@@ -256,21 +226,6 @@ func newGcloudSource(run runner, clock func() time.Time) *cachedSource {
 
 func b64(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
 
-// --- C. OAuth code-grant flow (TEN-71) ---
-
-// newOAuthSource builds a token source for the OAuth user-auth path.
-// Three behaviors based on inputs:
-//
-//   - saved != nil + saved.Valid()   → use the cached token (refresh
-//     automatic via oauth2.TokenSource); no browser
-//   - saved != nil + expired         → refresh via the cached
-//     RefreshToken; no browser
-//   - saved == nil                   → run the loopback flow on first
-//     mint(), open the browser, persist via save callback
-//
-// The save callback fires whenever oauth2 hands us a new token (initial
-// flow OR refresh-with-rotation). Caller wires it to credentials.json
-// at the skill-config layer.
 func newOAuthSource(
 	creds []byte,
 	saved *oauth2.Token,
@@ -302,11 +257,9 @@ type oauthSource struct {
 	openBrowser func(string) error
 
 	mu sync.Mutex
-	ts oauth2.TokenSource // lazily built on first mint
+	ts oauth2.TokenSource
 }
 
-// mint returns a fresh access token + its expiry, running the browser
-// flow if no cached token exists. Honors ctx cancellation.
 func (o *oauthSource) mint(ctx context.Context) (string, time.Time, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -314,7 +267,6 @@ func (o *oauthSource) mint(ctx context.Context) (string, time.Time, error) {
 	if o.ts == nil {
 		tok := o.saved
 		if tok == nil || (tok.RefreshToken == "" && !tok.Valid()) {
-			// No usable cached token — run the loopback flow.
 			newTok, err := runLoopbackFlow(ctx, OAuthFlowConfig{
 				Config:      o.cfg,
 				OpenBrowser: o.openBrowser,
@@ -336,10 +288,6 @@ func (o *oauthSource) mint(ctx context.Context) (string, time.Time, error) {
 	if err != nil {
 		return "", time.Time{}, fmt.Errorf("gsuite: oauth refresh: %w", err)
 	}
-	// oauth2's TokenSource may have rotated the refresh token. Persist
-	// the rotated copy so disk stays in sync. The refresh itself succeeded, so
-	// a failed save only costs a sign-in after a restart: logged, and retried
-	// on the next mint.
 	if o.save != nil && tok != nil && tok.RefreshToken != "" {
 		if o.saved == nil || tok.RefreshToken != o.saved.RefreshToken {
 			if err := o.save(tok); err != nil {

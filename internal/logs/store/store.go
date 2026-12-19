@@ -1,63 +1,3 @@
-// Package store is the log book's system of record: <data>/logs/logbook.db,
-// one SQLite database that every Tenant process writes through its own
-// writer connection (docs/design/logging-v2.md §5, §6.1).
-//
-// Commit files a batch in one transaction: the events, their full-text rows,
-// the per-minute and per-hour rollups and each log's byte count. Commit order is sequence
-// order, so a reader holding a Cursor (the store's ID plus a seq) never
-// misses a row: Since returns everything after it. A cursor from another
-// store (a rebuilt or restored database) restarts from the beginning.
-//
-// # Data encoding
-//
-// The data column is a JSON object keyed by field name, in field order, so
-// json_extract(data, '$.key') serves data.<key> filters. Its values:
-//
-//	string, int64, float64, bool, nil   the JSON value
-//	json.RawMessage                     embedded as JSON (a filter can reach into it)
-//	time.Time                           an RFC 3339 string, UTC, nanoseconds
-//	time.Duration                       its nanoseconds, a JSON number
-//
-// The dtypes column keeps what JSON can't: one letter per field, in order —
-// s string, i int64, f float64, b bool, n nil, j JSON, t time, d duration —
-// upper case when the field is sensitive. So "sIt" is a string, a sensitive
-// int64 and a time. A value no type fits (a NaN, invalid JSON) is kept as its
-// text. Both columns are NULL when an event has no data.
-//
-// Names (logs, providers, tasks, opcodes, roles, hosts, versions) are
-// interned in the names table. Trace, activity, related and boot IDs in
-// runtrace's form (32 lowercase hex characters) are kept as 16-byte BLOBs;
-// any other ID is kept as its text.
-//
-// # The Security log's chain
-//
-// Every security record is linked, in the transaction that commits it, into
-// a keyed hash chain (docs/design/logging-v2.md §10.2, TEN-396). Its columns:
-//
-//	rec        the record number: the chain head's (meta 'chain_head') plus one; no gaps
-//	salt       16 random bytes
-//	data_hash  SHA-256(salt ‖ str(msg) ‖ str(data) ‖ str(dtypes))
-//	hash       HMAC-SHA256(key, previous hash ‖ header ‖ data_hash)
-//
-// The previous hash of record 1 is 32 zero bytes. str(s) is s's length as
-// a 4-byte big-endian integer, then its bytes; num(n) is n as an 8-byte
-// big-endian two's-complement integer; an absent value is "" or 0. msg, data,
-// dtypes and keywords are the columns' exact text (keywords a JSON array),
-// names are their text, and IDs their text form (lowercase hex for a 16-byte
-// ID). The header is, in this order:
-//
-//	num(rec) num(time_ns) str(log) str(provider) num(event_id) num(version)
-//	num(level) num(channel) str(task) str(opcode) str(keywords)
-//	str(trace_id) str(activity_id) str(related_id)
-//	str(session_id) str(approval_id) str(tool_call_id) str(actor) str(surface)
-//	num(pid) str(role) str(boot_id) str(host) str(proc_version)
-//
-// seq and bytes are left out: the chain survives a restore, and the chain
-// columns themselves are what it produces. The values are read back from
-// the committed row as an archive line holds them (archiveSelect), so the
-// database, the archives and an export bundle all hash alike. A privacy
-// tombstone clears msg, data, dtypes and salt and keeps data_hash, so the
-// chain still verifies.
 package store
 
 import (
@@ -84,15 +24,10 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// SecurityLog is the log whose records are chained (TEN-396).
 const SecurityLog = "security"
 
-// pollEvery is how often live subscribers look for other processes' commits.
 const pollEvery = 500 * time.Millisecond
 
-// migrations are the schema, forward-only: migrations[i] takes the database
-// from version i to i+1, and meta's schema_version records where it stands.
-// Never edit a released one; append.
 var migrations = []string{`
 CREATE TABLE names (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, UNIQUE (kind, name));
 CREATE TABLE events (
@@ -128,12 +63,7 @@ CREATE TABLE boots (boot_id BLOB PRIMARY KEY, pid INTEGER, role INTEGER, version
 CREATE TABLE leases (name TEXT PRIMARY KEY, boot_id BLOB, expires_ns INTEGER);
 CREATE TABLE views (name TEXT PRIMARY KEY, filter TEXT NOT NULL, builtin INTEGER, created_ns INTEGER);
 `,
-	// 2: retention (TEN-371) sums and sheds the diagnostic channel's bytes
-	// without scanning every event.
 	`CREATE INDEX events_diag ON events(time_ns, bytes) WHERE channel = 1;`,
-	// 3: the Summary page (TEN-380) reads per-hour rollups, which Commit
-	// keeps beside the minutes (addRollups): by log and level, and by
-	// event ID for warnings and worse. Filled here from what the store holds.
 	`CREATE TABLE rollup_hour (hour INTEGER, log_id INTEGER, level INTEGER, n INTEGER,
   PRIMARY KEY (hour, log_id, level)) WITHOUT ROWID;
 CREATE TABLE rollup_id (hour INTEGER, provider_id INTEGER, event_id INTEGER, n INTEGER,
@@ -143,52 +73,41 @@ INSERT INTO rollup_id (hour, provider_id, event_id, n)
   SELECT time_ns / 3600000000000, provider_id, event_id, count(*) FROM events WHERE level <= 3 GROUP BY 1, 2, 3;`,
 }
 
-// Options configures a Store.
 type Options struct {
-	// BootID names this process in the leases it takes: runtrace.BootID().
-	BootID string
-	// ChainKey is the Security log's HMAC key. Without it a commit holding a
-	// security record is refused (ErrNoChainKey).
+	BootID   string
 	ChainKey []byte
-	// ReadOnly opens an existing store as it is, for a report (doctor, the
-	// security audit): nothing is created, tightened or migrated, and a write
-	// fails.
 	ReadOnly bool
 }
 
-// Store is an open logbook.db. Safe for concurrent use.
 type Store struct {
-	w    *sql.DB // the process's one writer connection
-	r    *sql.DB // readers
+	w    *sql.DB
+	r    *sql.DB
 	id   [16]byte
 	boot []byte
-	key  []byte         // the chain key; nil refuses security records
-	lock *datalock.Lock // logbook.lock, shared (health.go)
+	key  []byte
+	lock *datalock.Lock
 
-	mu    sync.Mutex       // one Commit at a time; guards names
-	names map[string]int64 // kind "\x00" name → names.id, committed ones only
+	mu    sync.Mutex
+	names map[string]int64
 
 	subMu    sync.Mutex
 	subs     map[chan struct{}]struct{}
 	pollOnce sync.Once
-	head     atomic.Uint64 // the newest seq a subscriber was woken for
+	head     atomic.Uint64
 	stop     chan struct{}
 	stopOnce sync.Once
 	wg       sync.WaitGroup
 }
 
-// Cursor is a position in one store: the rows after Seq.
 type Cursor struct {
-	StoreID [16]byte // a new database, restore or rebuild gets a new ID, so old cursors restart
+	StoreID [16]byte
 	Seq     uint64
 }
 
-// String is the cursor's text form, <store ID hex>.<seq>.
 func (c Cursor) String() string {
 	return hex.EncodeToString(c.StoreID[:]) + "." + strconv.FormatUint(c.Seq, 10)
 }
 
-// ParseCursor reads a cursor's text form.
 func ParseCursor(s string) (Cursor, error) {
 	var c Cursor
 	id, seq, ok := strings.Cut(s, ".")
@@ -200,7 +119,6 @@ func ParseCursor(s string) (Cursor, error) {
 	return c, nil
 }
 
-// parseID reads a store ID's 32 hex characters into id.
 func parseID(id *[16]byte, s string) bool {
 	if len(s) != 32 {
 		return false
@@ -209,34 +127,25 @@ func parseID(id *[16]byte, s string) bool {
 	return err == nil
 }
 
-// newID mints a store ID.
 func newID() string {
 	var b [16]byte
-	_, _ = rand.Read(b[:]) // crypto/rand never fails (Go 1.24+)
+	_, _ = rand.Read(b[:])
 	return hex.EncodeToString(b[:])
 }
 
-// ErrNotFound is Get's error for a seq the store doesn't hold.
 var ErrNotFound = errors.New("store: no such event")
 
-// writerPragmas are the writer connection's settings. auto_vacuum only takes
-// on a new database, before its first table.
 func writerPragmas() []string {
 	p := []string{"busy_timeout(5000)", "journal_mode(WAL)", "synchronous(FULL)", "secure_delete(ON)", "auto_vacuum(INCREMENTAL)"}
-	if runtime.GOOS == "darwin" { // FULL alone doesn't flush the drive's cache there
+	if runtime.GOOS == "darwin" {
 		p = append(p, "fullfsync(ON)", "checkpoint_fullfsync(ON)")
 	}
 	return p
 }
 
-// Open opens the store at path, creating it (owner-only) and bringing its
-// schema up to date. It holds the store's lock file shared until Close, so
-// a quarantine or a restore can't move the files away (health.go), and
-// waits out one in progress. A database SQLite finds damaged fails with
-// ErrCorrupt.
 func Open(path string, opts Options) (*Store, error) {
 	if opts.ReadOnly {
-		if _, err := os.Stat(path); err != nil { // before the lock file: a report creates nothing
+		if _, err := os.Stat(path); err != nil {
 			return nil, fmt.Errorf("store: %w", err)
 		}
 	}
@@ -276,7 +185,7 @@ func openDB(path string, opts Options) (*Store, error) {
 	}
 	s := &Store{w: w, r: r, boot: idBytes(opts.BootID), key: opts.ChainKey, names: map[string]int64{},
 		subs: map[chan struct{}]struct{}{}, stop: make(chan struct{})}
-	if opts.ReadOnly { // read as it is, whatever its schema version
+	if opts.ReadOnly {
 		_, id := meta(context.Background(), s.r)
 		_ = s.setID(id)
 		return s, nil
@@ -288,10 +197,6 @@ func openDB(path string, opts Options) (*Store, error) {
 	return s, nil
 }
 
-// migrate brings the schema up to date and mints the store ID on creation.
-// A store that is up to date is only read, so opening one never waits on
-// the write lock. Otherwise the work runs in one write transaction that
-// reads again, so two processes creating the store at once agree.
 func (s *Store) migrate(ctx context.Context) error {
 	if v, id := meta(ctx, s.r); v == strconv.Itoa(len(migrations)) && s.setID(id) == nil {
 		return nil
@@ -327,7 +232,6 @@ func (s *Store) migrate(ctx context.Context) error {
 	return tx.Commit()
 }
 
-// meta reads the schema version and the store ID ("" when absent).
 func meta(ctx context.Context, q queryer) (version, id string) {
 	_ = q.QueryRowContext(ctx, `SELECT coalesce((SELECT value FROM meta WHERE key = 'schema_version'), ''),
 		coalesce((SELECT value FROM meta WHERE key = 'store_id'), '')`).Scan(&version, &id)
@@ -341,11 +245,8 @@ func (s *Store) setID(id string) error {
 	return nil
 }
 
-// StoreID identifies this database; cursors carry it.
 func (s *Store) StoreID() [16]byte { return s.id }
 
-// Close stops the subscriber poll and closes the connections. Commits after
-// Close return an error.
 func (s *Store) Close() error {
 	s.stopOnce.Do(func() { close(s.stop) })
 	s.wg.Wait()
@@ -354,10 +255,6 @@ func (s *Store) Close() error {
 	return err
 }
 
-// Commit files batch in one transaction: the events, their full-text rows,
-// the rollups and each log's bytes. On success it writes each event's
-// assigned Seq back into batch, then wakes the live subscribers. An event
-// with no Time is stamped now.
 func (s *Store) Commit(ctx context.Context, batch []event.Event) error {
 	if len(batch) == 0 {
 		return nil
@@ -426,15 +323,10 @@ func (s *Store) Commit(ctx context.Context, batch []event.Event) error {
 	return nil
 }
 
-// Since is Query with no filter: up to limit events after from, oldest first
-// (limit <= 0 means 1000), and the cursor to pass next time. A cursor from
-// another store restarts from the beginning, and restarted says so; the zero
-// Cursor is the beginning.
 func (s *Store) Since(ctx context.Context, from Cursor, limit int) (evs []event.Event, next Cursor, restarted bool, err error) {
 	return s.Query(ctx, query.Filter{}, from, limit, false)
 }
 
-// Get returns the event with the given seq, or ErrNotFound.
 func (s *Store) Get(ctx context.Context, seq uint64) (event.Event, error) {
 	e, err := scanEvent(s.r.QueryRowContext(ctx, selectEvents+` WHERE e.seq = ?`, seq))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -446,19 +338,17 @@ func (s *Store) Get(ctx context.Context, seq uint64) (event.Event, error) {
 	return e, nil
 }
 
-// LogInfo is one log the store holds.
 type LogInfo struct {
 	Name       string
-	Events     int64     // how many it holds
-	Bytes      int64     // the summed payload of its events: its share of the budget
-	LastWrite  time.Time // its newest event's time; zero when it has none
-	Dropped    int64     // events not written: a full queue, or low disk (AddLost)
-	Suppressed int64     // events over their rate limit
-	DebugUntil time.Time // its timed debug switch is on until then (SetDebug); zero when never set
-	Cleared    time.Time // when it was last cleared; zero when never
+	Events     int64
+	Bytes      int64
+	LastWrite  time.Time
+	Dropped    int64
+	Suppressed int64
+	DebugUntil time.Time
+	Cleared    time.Time
 }
 
-// Logs lists every log that has events or settings, by name.
 func (s *Store) Logs(ctx context.Context) ([]LogInfo, error) {
 	rows, err := s.r.QueryContext(ctx, `SELECT n.name, (SELECT count(*) FROM events e WHERE e.log_id = l.log_id), coalesce(l.bytes, 0),
 		(SELECT max(e.time_ns) FROM events e WHERE e.log_id = l.log_id),
@@ -481,7 +371,6 @@ func (s *Store) Logs(ctx context.Context) ([]LogInfo, error) {
 	return out, rows.Err()
 }
 
-// nsTime is a nanosecond column as a UTC time; zero when NULL.
 func nsTime(ns sql.NullInt64) time.Time {
 	if !ns.Valid {
 		return time.Time{}
@@ -489,9 +378,6 @@ func nsTime(ns sql.NullInt64) time.Time {
 	return time.Unix(0, ns.Int64).UTC()
 }
 
-// Subscribe returns a channel of its own that is woken after every commit:
-// at once for this process's, and within pollEvery for other processes'.
-// A wake-up means "call Since"; wake-ups coalesce. cancel unsubscribes.
 func (s *Store) Subscribe() (wake <-chan struct{}, cancel func()) {
 	ch := make(chan struct{}, 1)
 	s.subMu.Lock()
@@ -519,8 +405,6 @@ func (s *Store) wake() {
 	}
 }
 
-// poll wakes the subscribers when another process has committed. The seq
-// column is the rowid, so max(seq) is one lookup.
 func (s *Store) poll() {
 	defer s.wg.Done()
 	t := time.NewTicker(pollEvery)
@@ -542,9 +426,6 @@ func (s *Store) poll() {
 	}
 }
 
-// TryLease takes or renews the named lease for ttl and reports whether this
-// process holds it. Exactly one process holds a lease at a time: it is taken
-// under the write lock, and another process can take it only once it expires.
 func (s *Store) TryLease(ctx context.Context, name string, ttl time.Duration) (bool, error) {
 	if len(s.boot) == 0 {
 		return false, errors.New("store: lease: no boot ID in Options")
@@ -575,13 +456,6 @@ func (s *Store) TryLease(ctx context.Context, name string, ttl time.Duration) (b
 	return true, nil
 }
 
-// Reidentify gives the database at path a new store ID. A restore calls it:
-// the restored file's seq counter is back where the backup left it, so a
-// cursor from before the restore could skip the rows committed after it,
-// unless every cursor restarts. The boot rows of the processes that were
-// running when the backup was taken came back with no clean stop; they are
-// retired, since those processes did not die here. It takes the store's lock
-// exclusively, so it fails while a process has the store open.
 func Reidentify(path string) error {
 	lock, err := datalock.ExclusiveFile(lockFile(path))
 	if err != nil {
@@ -599,10 +473,6 @@ func Reidentify(path string) error {
 	return errors.Join(err, s.Close())
 }
 
-// commitWithoutSecurity commits a batch's other events when the store has no
-// chain key: an unchained security record is never written, but it must not
-// cost the rest of the batch their place. It returns ErrNoChainKey, so an
-// Audit caller learns its record was refused; the text mirror has it.
 func (s *Store) commitWithoutSecurity(ctx context.Context, batch []event.Event) error {
 	var keep []event.Event
 	var at []int

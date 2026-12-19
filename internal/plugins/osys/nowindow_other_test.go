@@ -7,5 +7,4 @@ import (
 	"testing"
 )
 
-// checkNoWindow is Windows' (nowindow_windows_test.go).
 func checkNoWindow(*testing.T, *exec.Cmd) {}

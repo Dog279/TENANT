@@ -13,8 +13,6 @@ import (
 	"tenant/internal/memory/working"
 )
 
-// dashMemTestRig opens real stores in a temp dir and returns a wired
-// dashMemory adapter plus the underlying stores for assertions.
 func dashMemTestRig(t *testing.T) (dashMemory, *semantic.Store, *episodic.Store, string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -48,8 +46,6 @@ func mkDashFact(claim string, src []int64) *semantic.Fact {
 	}
 }
 
-// SoulEdit must round-trip through the live holder AND persist to disk so
-// the agent sees it next turn and a restart sees it too.
 func TestDashMemory_SoulEditRoundTrip(t *testing.T) {
 	d, _, _, cfg := dashMemTestRig(t)
 
@@ -59,7 +55,6 @@ func TestDashMemory_SoulEditRoundTrip(t *testing.T) {
 		t.Fatalf("SoulEdit add: %v", err)
 	}
 
-	// Live holder reflects it immediately.
 	view, err := d.Soul()
 	if err != nil {
 		t.Fatalf("Soul: %v", err)
@@ -68,7 +63,6 @@ func TestDashMemory_SoulEditRoundTrip(t *testing.T) {
 		t.Fatalf("soul view after add = %+v", view.UserFacts)
 	}
 
-	// Persisted to disk.
 	loaded, err := soul.Load(cfg, "main")
 	if err != nil {
 		t.Fatalf("Load: %v", err)
@@ -77,7 +71,6 @@ func TestDashMemory_SoulEditRoundTrip(t *testing.T) {
 		t.Fatalf("soul not persisted: %v", loaded.User.Facts)
 	}
 
-	// Edit then remove by derived ID.
 	id := view.UserFacts[0].ID
 	if err := d.SoulEdit(dashboard.SoulEditOp{
 		Section: dashboard.SoulSectionUserFact, Action: dashboard.SoulActionEdit, ID: id, Text: "lives in Boston",
@@ -107,15 +100,12 @@ func TestDashMemory_SoulEditRejectsBadAction(t *testing.T) {
 	}
 }
 
-// Delete tombstones (gone from Facts, present in RemovedFacts); Restore
-// brings it back. Resolve supersedes the discard so it leaves Facts too.
 func TestDashMemory_DeleteRestoreResolve(t *testing.T) {
 	d, ss, _, _ := dashMemTestRig(t)
 	ctx := context.Background()
 	keep, _ := ss.Insert(ctx, mkDashFact("user prefers Go", nil))
 	discard, _ := ss.Insert(ctx, mkDashFact("user prefers Python", nil))
 
-	// Delete the keep fact, then confirm it's removed + restorable.
 	if err := d.DeleteFact(keep); err != nil {
 		t.Fatalf("DeleteFact: %v", err)
 	}
@@ -135,7 +125,6 @@ func TestDashMemory_DeleteRestoreResolve(t *testing.T) {
 		t.Fatal("restored fact not back in Facts")
 	}
 
-	// Resolve: keep supersedes discard → discard leaves the live list.
 	if err := d.ResolveFacts(keep, discard); err != nil {
 		t.Fatalf("ResolveFacts: %v", err)
 	}
@@ -149,8 +138,6 @@ func TestDashMemory_DeleteRestoreResolve(t *testing.T) {
 	}
 }
 
-// Provenance resolves real source episodes and marks missing ones — without
-// failing the whole call when one episode was forgotten.
 func TestDashMemory_ProvenanceTolerantToMissingEpisode(t *testing.T) {
 	d, ss, es, _ := dashMemTestRig(t)
 	ctx := context.Background()
@@ -160,7 +147,6 @@ func TestDashMemory_ProvenanceTolerantToMissingEpisode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("episode insert: %v", err)
 	}
-	// One real episode + one that doesn't exist (999).
 	factID, _ := ss.Insert(ctx, mkDashFact("user prefers Go", []int64{epID, 999}))
 
 	prov, err := d.FactProvenance(factID)
@@ -187,7 +173,6 @@ func TestDashMemory_ProvenanceTolerantToMissingEpisode(t *testing.T) {
 	}
 }
 
-// Facts keyset pagination walks the whole store across pages.
 func TestDashMemory_FactsPaginate(t *testing.T) {
 	d, ss, _, _ := dashMemTestRig(t)
 	ctx := context.Background()
@@ -234,10 +219,6 @@ func TestDashMemory_WorkingCount(t *testing.T) {
 	}
 }
 
-// TemporalFacts enumerates every fact — live, superseded, tombstoned — onto
-// the knowledge-time axis with a matching count summary. Status precedence is
-// tombstoned > superseded > live, and the stats must always agree with the
-// rows (both come from the same enumeration).
 func TestDashMemory_TemporalFacts(t *testing.T) {
 	d, ss, _, _ := dashMemTestRig(t)
 	ctx := context.Background()
@@ -248,8 +229,6 @@ func TestDashMemory_TemporalFacts(t *testing.T) {
 	tombstoned, _ := ss.Insert(ctx, mkDashFact("user uses vim", nil))
 	both, _ := ss.Insert(ctx, mkDashFact("user uses emacs", nil))
 
-	// keep supersedes the Python + emacs claims; vim + emacs get tombstoned —
-	// so "emacs" is both superseded AND tombstoned (exercises precedence).
 	if err := d.ResolveFacts(keep, superseded); err != nil {
 		t.Fatalf("ResolveFacts superseded: %v", err)
 	}
@@ -268,7 +247,6 @@ func TestDashMemory_TemporalFacts(t *testing.T) {
 		t.Fatalf("TemporalFacts: %v", err)
 	}
 
-	// Stats and rows come from one enumeration, so they must never disagree.
 	if len(views) != stats.Total {
 		t.Fatalf("len(views)=%d != stats.Total=%d", len(views), stats.Total)
 	}
@@ -292,13 +270,10 @@ func TestDashMemory_TemporalFacts(t *testing.T) {
 	if v := byID[tombstoned]; v.Status != dashboard.FactStatusTombstoned || !v.Tombstoned {
 		t.Errorf("tombstoned fact = %+v, want status=tombstoned Tombstoned=true", v)
 	}
-	// Precedence: a fact that is BOTH superseded and tombstoned reports tombstoned.
 	if v := byID[both]; v.Status != dashboard.FactStatusTombstoned {
 		t.Errorf("both-superseded-and-tombstoned status = %q, want %q (tombstoned wins)", v.Status, dashboard.FactStatusTombstoned)
 	}
 
-	// Knowledge-time axis populated for every row; effective confidence equals
-	// the base within the 30-day decay grace (facts were just inserted).
 	for _, v := range views {
 		if v.FirstSeen <= 0 || v.LastConfirmed <= 0 {
 			t.Errorf("fact %d missing knowledge-time stamps: FirstSeen=%d LastConfirmed=%d", v.ID, v.FirstSeen, v.LastConfirmed)

@@ -13,12 +13,8 @@ import (
 	"time"
 )
 
-// bridgeCfgDirs maps a test bridge's address to its config dir, where its
-// token file is.
 var bridgeCfgDirs sync.Map
 
-// bridgeToken is the bearer token of the bridge at addr, as a client would
-// read it from gateway-auth-token. The bridge writes it before it listens.
 func bridgeToken(t *testing.T, addr string) string {
 	t.Helper()
 	dir, ok := bridgeCfgDirs.Load(addr)
@@ -32,8 +28,6 @@ func bridgeToken(t *testing.T, addr string) string {
 	return strings.TrimSpace(string(b))
 }
 
-// bridgeDo sends one request to the bridge at addr the way a configured
-// client does: with the bridge's token, and JSON for a body.
 func bridgeDo(t *testing.T, ctx context.Context, method, addr, path, body string) *http.Response {
 	t.Helper()
 	req, _ := http.NewRequestWithContext(ctx, method, "http://"+addr+path, strings.NewReader(body))
@@ -48,9 +42,6 @@ func bridgeDo(t *testing.T, ctx context.Context, method, addr, path, body string
 	return resp
 }
 
-// oneSession opens a client session against the bridge: it starts the GET
-// stream, initializes, lists tools, and then drops the stream — exactly what a
-// `claude -p` spawn does over its lifetime.
 func oneSession(t *testing.T, addr string) []string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -122,11 +113,6 @@ func oneSession(t *testing.T, addr string) []string {
 	}
 }
 
-// The bridge exists to serve many SEQUENTIAL `claude -p` spawns. The SSE
-// transport is single-session by contract, so the naive wiring exited as soon
-// as the first client's stream dropped: the bridge answered exactly one probe
-// and every spawn after that got connection-refused, which read as "the bridge
-// never started" rather than "the bridge already served someone".
 func TestMCPBridge_SurvivesClientDisconnect(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -154,7 +140,6 @@ func TestMCPBridge_SurvivesClientDisconnect(t *testing.T) {
 		t.Fatal("first session listed no tools")
 	}
 
-	// The bug: everything below this line used to fail with connection-refused.
 	second := oneSession(t, addr)
 	if len(second) != len(first) {
 		t.Errorf("second session saw %d tools, first saw %d", len(second), len(first))
@@ -175,12 +160,6 @@ func TestMCPBridge_SurvivesClientDisconnect(t *testing.T) {
 	}
 }
 
-// Sub-agent spawning has to be reachable THROUGH the bridge, not merely
-// registered in some mux: serve and the TUI register the team tools on a
-// per-agent local mux, and mcp-memory built no team runtime at all, so
-// `orchestrator` and `team` were absent over MCP no matter which allow flags
-// were passed. Reading the registration code proves nothing here; only the
-// wire does.
 func TestMCPBridge_ExposesTeamTools(t *testing.T) {
 	addr := startBridge(t)
 
@@ -195,8 +174,6 @@ func TestMCPBridge_ExposesTeamTools(t *testing.T) {
 	}
 }
 
-// A second client while a session is live is refused, and the refusal must
-// not end the live session: its POSTs still reach it.
 func TestMCPBridge_RefusedSecondClientKeepsTheLiveSession(t *testing.T) {
 	addr := startBridge(t)
 	ctx := context.Background()
@@ -228,7 +205,6 @@ func TestMCPBridge_RefusedSecondClientKeepsTheLiveSession(t *testing.T) {
 	}
 }
 
-// startBridge runs the MCP bridge on a free loopback port until the test ends.
 func startBridge(t *testing.T) string {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -242,8 +218,6 @@ func startBridge(t *testing.T) string {
 	bridgeCfgDirs.Store(addr, cfgDir)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	// Registered after the temp dirs, so it runs first: the server must be
-	// down before its dirs are removed, or its shutdown writes race RemoveAll.
 	t.Cleanup(func() { cancel(); <-done })
 	go func() {
 		defer close(done)

@@ -11,7 +11,6 @@ import (
 	"tenant/internal/model"
 )
 
-// What each tool sends on, for a call the model made as its schema says.
 func TestFleetArgs(t *testing.T) {
 	for _, tc := range []struct {
 		tool, args   string
@@ -76,8 +75,6 @@ func TestFleetArgs(t *testing.T) {
 			t.Errorf("%s %s: %v, want an error saying %q", tc.tool, tc.args, err, tc.want)
 		}
 	}
-	// Every tool's schema is JSON, requires what the parser requires, and
-	// names no argument the parser does not read.
 	known := map[string]bool{}
 	raw, _ := json.Marshal(fleetArgs{CreateDirs: new(bool), Arguments: json.RawMessage(`{}`), Host: "h", Command: "c", Workdir: "w", Timeout: 1, Background: true, Action: "a", ID: "i", Offset: 1, Limit: 1, Input: "i", Path: "p", ReplaceAll: true, Direction: "d", LocalPath: "l", RemotePath: "r", Tool: "t", Fact: "f"})
 	var fields map[string]json.RawMessage
@@ -113,9 +110,6 @@ func TestFleetArgs(t *testing.T) {
 	}
 }
 
-// The arguments of every fleet tool: whatever a model sends, the parser
-// answers or refuses, and what is sent on is that tool's own arguments and
-// nothing the master decides by.
 func FuzzFleetArgs(f *testing.F) {
 	specs := fleetToolSpecs()
 	for i, sp := range specs {
@@ -164,7 +158,7 @@ func FuzzFleetArgs(f *testing.F) {
 				t.Fatalf("a result was asked for under the id %q", a.ID)
 			}
 			return
-		case tool == "fleet_note": // nothing goes to the machine: one plain line, bounded
+		case tool == "fleet_note":
 			if a.Fact == "" || len(a.Fact) > fleetNoteMax || !utf8.ValidString(a.Fact) || strings.ContainsAny(a.Fact, "\n\r\t") || strings.ContainsFunc(a.Fact, control.HiddenRune) {
 				t.Fatalf("fleet_note accepted %q", a.Fact)
 			}
@@ -182,7 +176,6 @@ func FuzzFleetArgs(f *testing.F) {
 			t.Fatalf("%s accepted more content than a call carries", tool)
 		}
 		if tool != "fleet_call" {
-			// A tool's own arguments, built here: the host never travels.
 			if _, has := obj["host"]; has || len(sent) > len(raw)*6+64 {
 				t.Fatalf("%s sends %q", tool, sent)
 			}
@@ -191,14 +184,12 @@ func FuzzFleetArgs(f *testing.F) {
 			}
 			return
 		}
-		// fleet_call: only a tool Tenant ships, that neither gates nor sends, is a read.
 		if own, ok := shipped[remote]; read != (ok && !own.Gated && !own.Outbound) {
 			t.Fatalf("fleet_call %s counts as a read: %v", remote, read)
 		}
 	})
 }
 
-// A child's tools/list answer, on its way to the model.
 func FuzzFleetToolListing(f *testing.F) {
 	for _, s := range []struct {
 		name, desc, params string
@@ -217,8 +208,6 @@ func FuzzFleetToolListing(f *testing.F) {
 	}
 	shipped := fleetBuiltins()
 	base, _ := fleetToolListing(nil)
-	// Everything the master itself may say in a listing: its own lines, and
-	// its own description of every tool it ships.
 	masters, _ := fleetToolListing([]model.ToolSpec{{Name: "os_sysinfo"}, {Name: "fleet_x"}, {Name: "z"}})
 	masters += "\n" + base
 	for _, spec := range shipped {
@@ -227,7 +216,7 @@ func FuzzFleetToolListing(f *testing.F) {
 	f.Fuzz(func(t *testing.T, name, desc string, params, more []byte) {
 		served := []model.ToolSpec{{Name: name, Description: desc, Parameters: params}}
 		var rest []model.ToolSpec
-		if json.Unmarshal(more, &rest) == nil { // as the link decodes a list
+		if json.Unmarshal(more, &rest) == nil {
 			served = append(served, rest...)
 		}
 		text, theirs := fleetToolListing(served)
@@ -240,8 +229,6 @@ func FuzzFleetToolListing(f *testing.F) {
 		if theirs != "" && !strings.Contains(text, theirs) {
 			t.Fatal("what is labelled as the machine's is not what is shown")
 		}
-		// A machine's tool is two lines, "- name schema" and its indented
-		// description: nothing it says starts a line of its own.
 		if theirs != "" {
 			for i, line := range strings.Split(theirs, "\n") {
 				if want := [2]string{"- ", "  "}[i%2]; !strings.HasPrefix(line, want) {
@@ -249,7 +236,7 @@ func FuzzFleetToolListing(f *testing.F) {
 				}
 			}
 		}
-		mine := text // the listing without the machine's own part
+		mine := text
 		if theirs != "" {
 			mine = strings.Replace(text, theirs, "", 1)
 		}
@@ -257,9 +244,6 @@ func FuzzFleetToolListing(f *testing.F) {
 			if strings.HasPrefix(sp.Name, "fleet_") && strings.Contains(text, "\n- "+sp.Name+" ") {
 				t.Fatalf("the listing offers %s", sp.Name)
 			}
-			// Outside the machine's part, the listing is the master's words:
-			// nothing a machine said about a tool is there, least of all about
-			// a tool Tenant ships.
 			for _, said := range []string{sp.Description, string(sp.Parameters)} {
 				if len(said) >= 24 && strings.Contains(mine, said) && !strings.Contains(masters, said) {
 					t.Fatalf("the master's part of the listing holds a machine's words for %s: %q", sp.Name, said)
@@ -269,7 +253,6 @@ func FuzzFleetToolListing(f *testing.F) {
 	})
 }
 
-// One os_read_file answer, on its way into a copy.
 func FuzzFleetSplitPage(f *testing.F) {
 	for _, s := range []struct {
 		out    string
@@ -295,8 +278,6 @@ func FuzzFleetSplitPage(f *testing.F) {
 				t.Fatalf("the last page lost text: %q of %q", body, out)
 			}
 		default:
-			// A page that goes on: whole lines, and the next one further on, at
-			// exactly the line after them.
 			if !strings.HasPrefix(out, body) || !strings.HasSuffix(body, "\n") || next <= offset || next != offset+strings.Count(body, "\n") {
 				t.Fatalf("page (%q, from %d) split into (%q, next %d)", out, offset, body, next)
 			}
@@ -304,8 +285,6 @@ func FuzzFleetSplitPage(f *testing.F) {
 	})
 }
 
-// A machine's text, on its way to the model and every screen: escaped, and
-// in a frame it cannot close.
 func FuzzFleetShown(f *testing.F) {
 	for _, s := range []string{
 		"plain\n", "tab\tand CRLF\r\n", "\x1b[31mred\x1b[0m", "lone\rreturn", "\x00\x07\x08\x7f", "bidi \u202e flipped \u2066 x \u2069", "zero\u200bwidth\ufeff", "tag \U000E0041\U000E0042",
@@ -323,7 +302,6 @@ func FuzzFleetShown(f *testing.F) {
 		if again := fleetShown(shown, 1<<30); again != shown {
 			t.Fatalf("showing %q twice changes it: %q", shown, again)
 		}
-		// Nothing a person can read is lost: the visible characters are all there, in order.
 		visible := func(s string) string {
 			return strings.Map(func(r rune) rune {
 				if control.HiddenRune(r) {
@@ -345,9 +323,6 @@ func FuzzFleetShown(f *testing.F) {
 			(len(shown) <= 64 && short != shown) || (len(shown) > 64 && !strings.HasSuffix(short, "…[cut]")) {
 			t.Fatalf("cut to 64 bytes: %d bytes, %q", len(short), short)
 		}
-		// The frame, taken apart by hand (a pattern over megabytes would be
-		// the slow part of this test): the header, the text as it is, and the
-		// end mark the header promised, which the text does not hold.
 		frame := fleetFrame(m, "os_exec", "", shown)
 		body := shown
 		if body == "" {

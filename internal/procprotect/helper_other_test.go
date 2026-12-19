@@ -2,8 +2,6 @@
 
 package procprotect
 
-// No controls on this system, so nothing to attack.
-
 var (
 	controlIDs   []string
 	attempts     []attempt

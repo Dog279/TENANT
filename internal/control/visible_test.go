@@ -2,8 +2,6 @@ package control
 
 import "testing"
 
-// The dashboard's own test (TestVisibleText there) covers the table of
-// cases; this pins the rule both surfaces share where it lives.
 func TestVisibleText(t *testing.T) {
 	for in, want := range map[string]string{
 		"first words\rsecond words": "first words⟨U+000D⟩second words",

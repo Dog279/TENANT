@@ -1,13 +1,5 @@
 package main
 
-// memoryhistory.go (TEN-255 Phase 2): the "as of date X" recall tool. Where
-// memory_search retrieves the CURRENT best-matching facts, memory_history
-// reconstructs the historical state — the facts that were valid at a past
-// moment, INCLUDING ones later superseded — over the bi-temporal validity
-// recorded by supersession-as-transition. Pure local read; registered enabled
-// alongside memory_search (strictly additive — when no facts have temporal
-// bounds it just returns the current set as-of "now").
-
 import (
 	"context"
 	"encoding/json"
@@ -65,8 +57,6 @@ func (d *memoryHistoryDispatcher) Dispatch(ctx context.Context, call model.ToolC
 	if k <= 0 {
 		k = 20
 	}
-	// Overfetch then keyword-filter in Go, so an optional query still returns
-	// up to k matches rather than k pre-filter rows.
 	facts, err := d.semantic.FactsAsOf(ctx, "", asOf, k*4)
 	if err != nil {
 		return "memory_history failed: " + err.Error(), true, nil
@@ -90,10 +80,6 @@ func (d *memoryHistoryDispatcher) Dispatch(ctx context.Context, call model.ToolC
 	return strings.TrimRight(b.String(), "\n"), false, nil
 }
 
-// parseAsOf accepts a few common date/time layouts (interpreted UTC).
-// time.RFC3339 already parses sub-second/nanosecond timestamps on input
-// (Go's parser accepts a fractional-second field even when the layout omits
-// it), so RFC3339Nano is not needed as a separate entry.
 func parseAsOf(s string) (time.Time, bool) {
 	if s == "" {
 		return time.Time{}, false

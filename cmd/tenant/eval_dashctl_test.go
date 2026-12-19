@@ -8,9 +8,6 @@ import (
 	"tenant/internal/dashboard"
 )
 
-// The Quality page's words (TEN-211): queuing a check names neither the
-// feed nor trend.jsonl, and a Tenant without the improve scheduler says so
-// plainly instead of naming a flag.
 func TestDashEval_RunNowIsPlain(t *testing.T) {
 	d := dashEval{ev: evalTUIControl{sched: newEvalSchedule(nil, "off"), cfgDir: t.TempDir(), dataDir: t.TempDir()}}
 	for _, want := range []string{"Quality check queued.", "A quality check is already queued."} {
@@ -42,8 +39,6 @@ func TestDashEval_JudgeStatusIsPlain(t *testing.T) {
 	}
 }
 
-// C-7: the Quality page and the terminal's /eval model read one resolved setting
-// (qualityModelCtl.resolved), so they agree on the kind and on the missing key.
 func TestDashEval_JudgeStatusFollowsTheTerminal(t *testing.T) {
 	d := dashEval{quality: qualityModelCtl{cfgDir: t.TempDir(), planner: "local"}}
 	if _, err := d.SetQualityModel("anthropic", "claude-grader", ""); err != nil {

@@ -2,9 +2,6 @@ package privacy
 
 import "tenant/internal/logs/event"
 
-// Privacy is the privacy provider (docs/EVENTS.md): each retention sweep and
-// each deletion is an activity, and a deletion counts what it removed, kind
-// by kind. The Security log's records of deletions are separate (TEN-398).
 var Privacy = event.NewProvider("privacy", "privacy")
 
 var Sweep = Privacy.Event(1001, event.Info, "Retention", "Retention sweep", "classes").

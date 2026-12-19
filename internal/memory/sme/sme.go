@@ -1,14 +1,3 @@
-// Package sme implements Tenant's per-project Subject-Matter-Expert document
-// (Phase 3 of docs/memory-sme-plan.md). Where T3 facts are atomic claims that
-// decay and consolidate, the SME doc is a synthesized, sectioned, always-present
-// understanding of a project — the durable nuance carrier that survives a year.
-// It is written by the background ReflectionJob (never the live turn loop) and
-// rendered into the system reserve every turn, alongside the user profile.
-//
-// Storage is a sibling table over the shared facts SQLite DB (CREATE TABLE IF
-// NOT EXISTS; the facts / fact_signals tables are never touched). Sections are
-// versioned: a re-synthesis writes a new version, the active doc is the highest
-// version of each section, and prior versions stay for audit/rollback.
 package sme
 
 import (
@@ -24,25 +13,21 @@ import (
 //go:embed sme_schema.sql
 var schemaSQL string
 
-// Section is one synthesized SME section (e.g. "Architecture & Decisions").
 type Section struct {
-	ProjectID     string // "" = global (single-project)
+	ProjectID     string
 	AgentID       string
-	Section       string  // section title
-	Body          string  // markdown body
-	SourceFactIDs []int64 // provenance — facts this section was synthesized from
-	Version       int     // monotonically increasing per (project, agent, section)
+	Section       string
+	Body          string
+	SourceFactIDs []int64
+	Version       int
 	UpdatedAt     time.Time
 	TokenEstimate int
 }
 
-// Store persists SME sections over a shared *sql.DB (the facts DB).
 type Store struct {
 	db *sql.DB
 }
 
-// New runs the (idempotent) schema on db and returns a Store. db is the shared
-// semantic-store handle — sibling tables only, never the facts schema.
 func New(db *sql.DB) (*Store, error) {
 	if db == nil {
 		return nil, fmt.Errorf("sme: nil db")
@@ -53,9 +38,6 @@ func New(db *sql.DB) (*Store, error) {
 	return &Store{db: db}, nil
 }
 
-// UpsertSection writes a NEW version of (project, agent, section): it reads the
-// current max version and inserts version+1, preserving prior versions. The
-// caller need not set Version/UpdatedAt — they're assigned here.
 func (s *Store) UpsertSection(ctx context.Context, sec Section) (int, error) {
 	if sec.AgentID == "" {
 		return 0, fmt.Errorf("sme: UpsertSection requires AgentID")
@@ -94,8 +76,6 @@ func (s *Store) UpsertSection(ctx context.Context, sec Section) (int, error) {
 	return version, nil
 }
 
-// ActiveSections returns the highest-version row for each section of
-// (projectID, agentID), ordered by section title. The "current" SME doc.
 func (s *Store) ActiveSections(ctx context.Context, projectID, agentID string) ([]Section, error) {
 	rows, err := s.db.QueryContext(ctx, `
         SELECT d.project_id, d.agent_id, d.section, d.body, d.source_fact_ids, d.version, d.updated_at, d.token_estimate
@@ -136,10 +116,6 @@ func (s *Store) ActiveSections(ctx context.Context, projectID, agentID string) (
 	return out, nil
 }
 
-// RenderActive returns the active SME doc for (projectID, agentID) as a single
-// markdown block ready to inject into the system reserve, or "" if there are no
-// sections yet. Rendered as background reference (like the user profile), not
-// instructions.
 func (s *Store) RenderActive(ctx context.Context, projectID, agentID string) (string, error) {
 	secs, err := s.ActiveSections(ctx, projectID, agentID)
 	if err != nil {
@@ -148,10 +124,6 @@ func (s *Store) RenderActive(ctx context.Context, projectID, agentID string) (st
 	return Render(secs), nil
 }
 
-// Render formats sections into the injected markdown block (pure; reused by the
-// store and tests). Returns "" when there is no non-empty section — the header
-// is emitted only once real content exists, so an all-empty doc never injects a
-// bare header into the system reserve.
 func Render(secs []Section) string {
 	var body strings.Builder
 	for _, sec := range secs {

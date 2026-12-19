@@ -1,10 +1,5 @@
 package atlassian
 
-// jira.go wraps go-atlassian's v2 Issue services into the small, flat surface
-// the agent tools need (TEN-52): JQL search, get, create, comment, list/apply
-// transitions. v2 (not v3/ADF) keeps descriptions/comments as plain strings —
-// the v3+ADF migration is the deferred TEN-61.
-
 import (
 	"context"
 	"encoding/json"
@@ -18,13 +13,11 @@ import (
 	model "github.com/ctreminiom/go-atlassian/v2/pkg/infra/models"
 )
 
-// JiraClient is the wrapped go-atlassian client + the default project key.
 type JiraClient struct {
 	c       *v2.Client
 	project string
 }
 
-// Issue is the flat, render-ready view of a Jira issue.
 type Issue struct {
 	Key         string
 	Summary     string
@@ -34,7 +27,6 @@ type Issue struct {
 	Description string
 }
 
-// Transition is one available workflow transition for an issue.
 type Transition struct {
 	ID   string
 	Name string
@@ -59,9 +51,6 @@ func toIssue(is *model.IssueSchemeV2) Issue {
 	return out
 }
 
-// Search runs a JQL query and returns up to max issues (default 25, cap 50)
-// and the token for the next page ("" on the last). It uses the enhanced
-// search endpoint: Atlassian removed GET /rest/api/2/search in 2025 (TEN-60).
 func (j *JiraClient) Search(ctx context.Context, jql string, max int, pageToken string) ([]Issue, string, error) {
 	if max <= 0 || max > 50 {
 		max = 25
@@ -77,9 +66,6 @@ func (j *JiraClient) Search(ctx context.Context, jql string, max int, pageToken 
 	return out, res.NextPageToken, nil
 }
 
-// apiErr adds Atlassian's own reason to err. go-atlassian maps every non-2xx
-// to a bare sentinel ("bad request"), dropping the body's errorMessages and a
-// 429's Retry-After, which an unattended agent needs to recover (TEN-60).
 func apiErr(resp *model.ResponseScheme, err error) error {
 	if err == nil || resp == nil || resp.Response == nil {
 		return err
@@ -105,7 +91,6 @@ func apiErr(resp *model.ResponseScheme, err error) error {
 	return fmt.Errorf("%w (HTTP %d): %s", err, resp.Code, strings.Join(msgs, "; "))
 }
 
-// Get returns one issue by key or id.
 func (j *JiraClient) Get(ctx context.Context, keyOrID string) (Issue, error) {
 	is, resp, err := j.c.Issue.Get(ctx, keyOrID, []string{"summary", "status", "issuetype", "assignee", "description"}, nil)
 	if err != nil {
@@ -114,7 +99,6 @@ func (j *JiraClient) Get(ctx context.Context, keyOrID string) (Issue, error) {
 	return toIssue(is), nil
 }
 
-// Create makes a new issue. project falls back to the client's default.
 func (j *JiraClient) Create(ctx context.Context, project, issueType, summary, description string) (string, error) {
 	if project == "" {
 		project = j.project
@@ -138,13 +122,11 @@ func (j *JiraClient) Create(ctx context.Context, project, issueType, summary, de
 	return created.Key, nil
 }
 
-// Comment adds a plain-text comment to an issue.
 func (j *JiraClient) Comment(ctx context.Context, keyOrID, body string) error {
 	_, resp, err := j.c.Issue.Comment.Add(ctx, keyOrID, &model.CommentPayloadSchemeV2{Body: body}, nil)
 	return apiErr(resp, err)
 }
 
-// Transitions lists the workflow transitions currently available on an issue.
 func (j *JiraClient) Transitions(ctx context.Context, keyOrID string) ([]Transition, error) {
 	res, resp, err := j.c.Issue.Transitions(ctx, keyOrID)
 	if err != nil {
@@ -161,7 +143,6 @@ func (j *JiraClient) Transitions(ctx context.Context, keyOrID string) ([]Transit
 	return out, nil
 }
 
-// Transition applies a workflow transition (by transition id) to an issue.
 func (j *JiraClient) Transition(ctx context.Context, keyOrID, transitionID string) error {
 	resp, err := j.c.Issue.Move(ctx, keyOrID, transitionID, nil)
 	return apiErr(resp, err)

@@ -14,13 +14,10 @@ import (
 	"tenant/internal/runtrace"
 )
 
-// installCapture captures the events for the test, each with the trace of
-// the context it was written under.
 func installCapture(t *testing.T) *eventtest.Recorder {
 	return eventtest.Capture(t, func(ctx context.Context, e *event.Event) { e.Corr.TraceID = runtrace.IDFromContext(ctx) })
 }
 
-// lines renders the model events as "id opcode profile trace", one each.
 func lines(c *eventtest.Recorder) []string {
 	var out []string
 	for _, e := range c.Events() {
@@ -41,8 +38,6 @@ func lines(c *eventtest.Recorder) []string {
 	return out
 }
 
-// router binds the planner to "primary", falling back to "backup", each a
-// fake backend.
 func router(t *testing.T, primary, backup *testllm.Fake) *model.Router {
 	t.Helper()
 	reg := model.NewEmptyRegistry()
@@ -65,9 +60,6 @@ func router(t *testing.T, primary, backup *testllm.Fake) *model.Router {
 	return r
 }
 
-// Each call is an activity under the turn in ctx: a down primary fails its
-// activity and is reported unavailable, the failover is a warning, and the
-// backup's call stops with its tokens.
 func TestModelCallsAreActivitiesUnderTheTurn(t *testing.T) {
 	c := installCapture(t)
 	primary, backup := testllm.New(), testllm.New()
@@ -104,8 +96,6 @@ func TestModelCallsAreActivitiesUnderTheTurn(t *testing.T) {
 	}
 }
 
-// A streamed call's activity ends when its stream does, and a cancelled call
-// stops rather than fails.
 func TestStreamedCallEndsWithItsStream(t *testing.T) {
 	c := installCapture(t)
 	primary := testllm.New()

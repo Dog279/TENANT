@@ -10,7 +10,6 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-// chanRelay is a RelayControl for /relay and /telegram (TEN-526).
 type chanRelay struct {
 	running, opset, execOn bool
 	perms                  *fakePerms
@@ -38,7 +37,6 @@ func (f *chanRelay) Perms() PermissionControl {
 	return f.perms
 }
 
-// troubledRelay is a relay that reports what it is waiting out.
 type troubledRelay struct {
 	*chanRelay
 	trouble string
@@ -46,7 +44,6 @@ type troubledRelay struct {
 
 func (t troubledRelay) Trouble() string { return t.trouble }
 
-// lastAfter runs a slash line and returns what it printed.
 func lastAfter(m *model, line string) string {
 	m.handleSlash(line)
 	return m.msgs[len(m.msgs)-1].content
@@ -74,7 +71,6 @@ func TestSlash_Telegram(t *testing.T) {
 		"/telegram off":                        "telegram: stopped",
 		"/telegram frob":                       "usage: /telegram [status|allow <id>|on|off|exec on|off|timeout <duration>|permissions [set <cat> <mode>]]",
 	}
-	// Ordered: on with no operator, then allow while running, then the rest.
 	for _, line := range []string{"/telegram", "/telegram on", "/telegram allow", "/telegram allow 42", "/telegram exec on",
 		"/telegram exec off", "/telegram timeout 5m", "/telegram permissions set exec allow",
 		"/telegram permissions set nope allow", "/telegram off", "/telegram frob"} {
@@ -120,8 +116,6 @@ func TestSlash_TelegramTroubleAndUnavailable(t *testing.T) {
 	}
 }
 
-// /relay says what it said before /telegram shared its code, except that an
-// operator set on a running relay takes effect at once.
 func TestSlash_RelayTextsUnchanged(t *testing.T) {
 	m := relayModel(Config{Relay: &chanRelay{}})
 	for _, c := range [][2]string{
@@ -160,7 +154,6 @@ func TestSlash_RelayTextsUnchanged(t *testing.T) {
 	}
 }
 
-// fakeDeliver is a DeliverControl that refuses discord (TEN-527).
 type fakeDeliver struct{ target string }
 
 func (f *fakeDeliver) Deliver() string          { return f.target }

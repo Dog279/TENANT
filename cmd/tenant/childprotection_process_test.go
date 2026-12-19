@@ -13,24 +13,15 @@ import (
 	"tenant/internal/fleet"
 )
 
-// A fleet child has no log book: `tenant child` resolves its own directory
-// and never passes commonFlags.resolveDirs, where every other command files a
-// process protection that is not in force (logUnprotected). `child run` says
-// it where a child keeps its record: a warning per control in its own log
-// (standard error) and a record per control in its audit log, whose line goes
-// to the system's log too. The operator's short commands say it on stderr at
-// a terminal. With every control in force none of them says anything.
 func TestAChildWithAMissingControlSaysSo(t *testing.T) {
-	first, second := forcedControls(t) // skips where there are no controls
+	first, second := forcedControls(t)
 	bin := protectTestBinary(t)
-	removeTestExclusion(t, bin) // the start with every control in force writes it
+	removeTestExclusion(t, bin)
 	u := newTenantUnderTest(t, bin)
 	dir := filepath.Join(u.home, "child")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	// A child.json that does not load: the child opens its audit log, holds
-	// no link and says so, which is the sign that its start is behind it.
 	if err := os.WriteFile(fleet.ChildPath(dir), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +40,7 @@ func TestAChildWithAMissingControlSaysSo(t *testing.T) {
 		ended := make(chan struct{})
 		go func() { _ = cmd.Wait(); close(ended) }()
 		stop := func() { _ = cmd.Process.Kill(); <-ended }
-		defer stop() // also when the test fails
+		defer stop()
 		for deadline := time.Now().Add(60 * time.Second); !strings.Contains(said.String(), "no link can be held"); time.Sleep(50 * time.Millisecond) {
 			select {
 			case <-ended:
@@ -106,8 +97,6 @@ func TestAChildWithAMissingControlSaysSo(t *testing.T) {
 			t.Errorf("the system log has %d lines for %s, want 1: %q", n, id, u.systemLogLines(t))
 		}
 	}
-	// A control forced off can take another with it (Windows: the console
-	// host's, without the process's access list): each one once, both places.
 	seen := map[string]bool{}
 	for _, r := range recs {
 		if seen[r.Control] || strings.Count(said, "control="+r.Control+" ") != 1 {
@@ -119,7 +108,6 @@ func TestAChildWithAMissingControlSaysSo(t *testing.T) {
 		t.Errorf("%d warnings and %d audit records", n, len(recs))
 	}
 
-	// Every control in force: nothing in the log, no record.
 	if said := run(); strings.Contains(said, "running without") {
 		t.Errorf("child run with every control in force says:\n%s", said)
 	}
@@ -127,8 +115,6 @@ func TestAChildWithAMissingControlSaysSo(t *testing.T) {
 		t.Errorf("after a start with every control in force there are %d records of a missing control, want the %d from before", n, len(recs))
 	}
 
-	// The operator's short commands: the line on stderr at a terminal, once
-	// per control; nothing with every control in force, or with no terminal.
 	line := "process protection: running without " + first + ": forced by the test. `tenant doctor` says what that leaves open"
 	for _, tc := range []struct {
 		env  []string

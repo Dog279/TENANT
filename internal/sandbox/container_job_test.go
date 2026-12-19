@@ -1,10 +1,5 @@
 package sandbox
 
-// container_job_test.go: the supervised container job (TEN-575) without an
-// engine: the run argv, the heartbeat chain, the supervisor's file, and the
-// supervisor itself run as a plain process on Linux (it needs prctl).
-// container_job_live_test.go runs it for real, as process 1.
-
 import (
 	"crypto/rand"
 	"crypto/sha256"
@@ -23,10 +18,6 @@ import (
 	"time"
 )
 
-// A supervisor that sees its input close exits the same way whoever closed
-// it. Only a job nobody asked to end is said to have lost contact with
-// Tenant: `os_process kill` answered "killed ... its container ended because
-// it lost contact with Tenant" for a job it had just ended itself.
 func TestJobEndedWhyKnowsWhoEndedTheJob(t *testing.T) {
 	exited := func(code int) error {
 		argv := ShellArgv("exit " + strconv.Itoa(code))
@@ -57,8 +48,6 @@ func TestJobEndedWhyKnowsWhoEndedTheJob(t *testing.T) {
 	}
 }
 
-// A supervised job's argv is the hardened one with the supervisor as process
-// 1 in place of --init, and nothing else changed.
 func TestBuildRunArgv_SupervisedJob(t *testing.T) {
 	plain, err := buildRunArgv(sampleSpec())
 	if err != nil {
@@ -104,8 +93,6 @@ func TestBuildRunArgv_SupervisedJob(t *testing.T) {
 	}
 }
 
-// The supervisor's file holds exactly the embedded bytes: a file changed on
-// disk is replaced before it could be mounted, and it is not writable.
 func TestWriteSupervisorReplacesAChangedFile(t *testing.T) {
 	dir := t.TempDir()
 	data := []byte("the supervisor")
@@ -132,8 +119,6 @@ func TestWriteSupervisorReplacesAChangedFile(t *testing.T) {
 	}
 }
 
-// Each heartbeat hashes to the one before it, the first to the anchor, across
-// checkpoints, and the chain ends.
 func TestBeatChain(t *testing.T) {
 	const n = 3*beatCheckpoint + 5
 	c, err := newBeatChain(n)
@@ -157,8 +142,6 @@ func TestBeatChain(t *testing.T) {
 	}
 }
 
-// runSupervisor runs the supervisor script with python3, as a plain process
-// (not process 1), heartbeat period every.
 type supervised struct {
 	cmd   *exec.Cmd
 	in    io.WriteCloser
@@ -180,7 +163,7 @@ func startSupervisor(t *testing.T, every string, job ...string) *supervised {
 	c := exec.Command(bin, append([]string{chain.anchor(), every, "3"}, job...)...)
 	var out strings.Builder
 	c.Stdout, c.Stderr = &out, &out
-	c.WaitDelay = 2 * time.Second // a grandchild that kept the output pipe cannot hang Wait
+	c.WaitDelay = 2 * time.Second
 	in, err := c.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -194,8 +177,6 @@ func startSupervisor(t *testing.T, every string, job ...string) *supervised {
 	return s
 }
 
-// supervisorForTest is the supervisor for this machine's architecture: the
-// embedded one when `go generate` built it, else built here with go.
 func supervisorForTest(t *testing.T) string {
 	t.Helper()
 	if data, err := supervisorBinary(runtime.GOARCH); err == nil {
@@ -268,11 +249,9 @@ func TestSupervisorEndsAfterThreeMissedHeartbeats(t *testing.T) {
 	}
 }
 
-// Heartbeats keep it alive; a forged one (any value that is not the chain's
-// next) counts as none.
 func TestSupervisorKeepsTimeOnlyWithRealHeartbeats(t *testing.T) {
 	s := startSupervisor(t, "0.3", "sleep", "300")
-	for i := 0; i < 8; i++ { // 2.4 s, eight periods
+	for i := 0; i < 8; i++ {
 		s.beat(t)
 		time.Sleep(300 * time.Millisecond)
 	}
@@ -288,7 +267,7 @@ func TestSupervisorKeepsTimeOnlyWithRealHeartbeats(t *testing.T) {
 		time.Sleep(300 * time.Millisecond)
 		select {
 		case err := <-s.done:
-			s.done <- err // exit reads it again
+			s.done <- err
 			i = 8
 		default:
 		}
@@ -298,8 +277,6 @@ func TestSupervisorKeepsTimeOnlyWithRealHeartbeats(t *testing.T) {
 	}
 }
 
-// What os_process write sends reaches the job's stdin, "E" closes it, and the
-// job's own exit status is the container's.
 func TestSupervisorPassesInputAndTheJobsExit(t *testing.T) {
 	s := startSupervisor(t, "30", "sh", "-c", "cat; exit 7")
 	s.beat(t)

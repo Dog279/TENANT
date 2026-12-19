@@ -15,9 +15,6 @@ import (
 	"tenant/internal/logs/event"
 )
 
-// Quarantine refuses while any process has the store open, and otherwise
-// moves the database with its -wal and -shm; the store opened in its place
-// is empty and has a new ID.
 func TestQuarantineMovesTheSidecars(t *testing.T) {
 	path := tempDB(t)
 	s, err := Open(path, Options{})
@@ -31,7 +28,7 @@ func TestQuarantineMovesTheSidecars(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	for _, side := range []string{"-wal", "-shm"} { // as a crash leaves them
+	for _, side := range []string{"-wal", "-shm"} {
 		if err := os.WriteFile(path+side, []byte(side), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -54,8 +51,6 @@ func TestQuarantineMovesTheSidecars(t *testing.T) {
 	}
 }
 
-// Salvage copies a moved-aside database's events into the live store,
-// marked recovered; a file that isn't a database salvages nothing.
 func TestSalvage(t *testing.T) {
 	ctx := context.Background()
 	path := tempDB(t)
@@ -63,7 +58,7 @@ func TestSalvage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	batch := make([]event.Event, 1200) // several pages
+	batch := make([]event.Event, 1200)
 	for i := range batch {
 		batch[i] = ev("x", "event "+strconv.Itoa(i), "n", i)
 	}
@@ -91,7 +86,6 @@ func TestSalvage(t *testing.T) {
 	}
 }
 
-// Check passes a sound database and finds a damaged page.
 func TestCheckFindsDamage(t *testing.T) {
 	ctx := context.Background()
 	path := tempDB(t)
@@ -130,7 +124,6 @@ func TestCheckFindsDamage(t *testing.T) {
 	}
 }
 
-// The dropped and suppressed counters add up per log.
 func TestAddLost(t *testing.T) {
 	ctx := context.Background()
 	s := open(t, tempDB(t), "")
@@ -152,8 +145,6 @@ func TestAddLost(t *testing.T) {
 	}
 }
 
-// A boot row is unfinished until it stops cleanly or is reported, and only
-// one of several checkers reports it.
 func TestBoots(t *testing.T) {
 	ctx := context.Background()
 	s := open(t, tempDB(t), "")

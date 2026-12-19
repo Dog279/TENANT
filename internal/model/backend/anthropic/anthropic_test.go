@@ -72,7 +72,6 @@ func TestGenerate_HappyPathAndHeaders(t *testing.T) {
 	if gotKey != "sk-ant-test" || gotVer == "" {
 		t.Errorf("auth headers wrong: key=%q ver=%q", gotKey, gotVer)
 	}
-	// system collected to top-level; max_tokens always present.
 	if !strings.Contains(gotBody, `"system":"be terse"`) {
 		t.Errorf("system not lifted to top-level: %s", gotBody)
 	}
@@ -110,9 +109,6 @@ func TestGenerate_ToolUseParsed(t *testing.T) {
 	}
 }
 
-// The WRITE side: an assistant tool_use + a following tool result must
-// serialize as Anthropic content blocks (tool_use in assistant, tool_result
-// folded into a user message).
 func TestGenerate_ToolResultRoundTrip(t *testing.T) {
 	var gotBody string
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -148,7 +144,6 @@ func TestGenerate_ToolResultRoundTrip(t *testing.T) {
 			t.Errorf("wire body missing %s\nbody: %s", want, gotBody)
 		}
 	}
-	// No OpenAI-style "role":"tool" or "tool_calls" should leak.
 	if strings.Contains(gotBody, `"role":"tool"`) || strings.Contains(gotBody, `"tool_calls"`) {
 		t.Errorf("OpenAI shape leaked into Anthropic body: %s", gotBody)
 	}
@@ -242,7 +237,7 @@ func TestGenerateStream_TextAndToolUse(t *testing.T) {
 
 func TestTokenCount_Estimates(t *testing.T) {
 	a, _ := anthropic.New(context.Background(), model.Profile{Endpoint: "x", Model: "m", APIKey: "k"}, nil)
-	n, err := a.(model.LLM).TokenCount(context.Background(), "12345678") // 8 chars → ~2
+	n, err := a.(model.LLM).TokenCount(context.Background(), "12345678")
 	if err != nil || n != 2 {
 		t.Fatalf("TokenCount = %d, %v; want 2", n, err)
 	}

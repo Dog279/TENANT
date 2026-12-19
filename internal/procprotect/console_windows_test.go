@@ -20,34 +20,21 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// The console host's handle (TEN-535 hardening, the tester's D1). These
-// victims get a console of their own, hidden, the way a shortcut or the
-// logon task gives Tenant one: nobody else is on it, and its host is theirs
-// alone, so the test opens no console host but its own victims'.
-
 const (
-	envConsole     = "PROCPROTECT_CONSOLE"      // the victim's streams are its own console: check them
-	envLinger      = "PROCPROTECT_LINGER"       // the victim starts a console command that stays, and says which
-	envAnchorPause = "PROCPROTECT_ANCHOR_PAUSE" // the victim waits this long with its helper up, and says in <info>.anchor which process it is
-	envAnchorWait  = "PROCPROTECT_ANCHOR_WAIT"  // how long the victim gives its helper to appear
+	envConsole     = "PROCPROTECT_CONSOLE"
+	envLinger      = "PROCPROTECT_LINGER"
+	envAnchorPause = "PROCPROTECT_ANCHOR_PAUSE"
+	envAnchorWait  = "PROCPROTECT_ANCHOR_WAIT"
 
-	envTamperThread = "PROCPROTECT_TAMPER_THREAD" // before Protect, the victim gives the thread it runs on this access list (SDDL)
-	envEndWalked    = "PROCPROTECT_END_WALKED"    // 1: a thread of the victim's is ended as soon as Protect has given it the restricted list
-	envThreads      = "PROCPROTECT_THREADS"       // before Protect, the victim starts this many threads that only sleep
+	envTamperThread = "PROCPROTECT_TAMPER_THREAD"
+	envEndWalked    = "PROCPROTECT_END_WALKED"
+	envThreads      = "PROCPROTECT_THREADS"
 
-	// namedStreams, with a process creation flag: the victim is started as
-	// Windows Terminal starts a program, with STARTF_USESTDHANDLES and no
-	// handles named. It gets the console's streams all the same, and Windows
-	// then never replaces them when the process joins a console again.
 	namedStreams = 1 << 31
 )
 
-// victimBefore is the victim's, before it calls Protect: what a test asked
-// of its helper.
 func victimBefore() {
 	if list := os.Getenv(envTamperThread); list != "" {
-		// What another program can do in the moment before Protect (round
-		// three of the independent test did it from outside).
 		sd, err := windows.SecurityDescriptorFromString(list)
 		if err == nil {
 			err = windows.SetKernelObjectSecurity(windows.CurrentThread(), windows.DACL_SECURITY_INFORMATION, sd)
@@ -56,10 +43,9 @@ func victimBefore() {
 			panic(err)
 		}
 	}
-	// Threads Windows starts and Go knows nothing of: each sleeps for ever.
 	sleeper := func(how uintptr) windows.Handle {
 		h, _, err := kernel32.NewProc("CreateThread").Call(0, 64<<10, kernel32.NewProc("Sleep").Addr(), uintptr(windows.INFINITE),
-			0x10000|how /* STACK_SIZE_PARAM_IS_A_RESERVATION, and how it starts */, 0)
+			0x10000|how, 0)
 		if h == 0 {
 			panic(err)
 		}
@@ -71,11 +57,7 @@ func victimBefore() {
 		}
 	}
 	if os.Getenv(envEndWalked) == "1" {
-		// The independent test's second half (round four, "hidecount"): a
-		// program with a handle from before Protect ends a thread the moment
-		// Protect has handled it, so that a count of the threads handled
-		// agrees with the system's while another thread is hidden.
-		h := sleeper(neverRuns) // full access, from before Protect, as that program's was
+		h := sleeper(neverRuns)
 		go func() {
 			defer windows.CloseHandle(h)
 			for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); {
@@ -98,10 +80,6 @@ func victimBefore() {
 	}
 }
 
-// helperIfAsked: a victim alone on its console starts this test binary as the
-// helper that keeps the console open, and a protected test that starts a
-// Microsoft Store program starts it as the relay, as Tenant starts itself
-// for both.
 func helperIfAsked() {
 	if len(os.Args) == 2 && os.Args[1] == anchorArg {
 		anchor()
@@ -112,16 +90,11 @@ func helperIfAsked() {
 	}
 }
 
-// startConsoleVictim starts a victim of kind in a console of its own, with
-// the console as its standard input, output and error. Its report comes back
-// in a file. It ends with the test.
 func startConsoleVictim(t *testing.T, kind string) victimInfo {
 	t.Helper()
 	return startVictimWith(t, kind, windows.CREATE_NEW_CONSOLE, envConsole+"=1", envLinger+"=1")
 }
 
-// commandThatStays is the console command a victim started with envLinger
-// says it started, after Protect, the way Tenant starts every command.
 func commandThatStays(t *testing.T, v victimInfo) uint32 {
 	t.Helper()
 	pid, err := strconv.Atoi(v.Self["info:a command that stays"])
@@ -131,24 +104,17 @@ func commandThatStays(t *testing.T, v victimInfo) uint32 {
 	return uint32(pid)
 }
 
-// startVictimWith starts a victim of kind the way how says (a process
-// creation flag: a console of its own, one with no window, or none at all).
-// It inherits no handle. Its report comes back in a file. It ends with the
-// test.
 func startVictimWith(t *testing.T, kind string, how uint32, env ...string) victimInfo {
 	t.Helper()
 	return launchVictim(t, kind, how, env...).await(t)
 }
 
-// launchedVictim is a victim that has been started and may not have reported
-// yet.
 type launchedVictim struct {
 	kind, info string
 	process    windows.Handle
 	pid        uint32
 }
 
-// launchVictim starts a victim as startVictimWith does and returns at once.
 func launchVictim(t *testing.T, kind string, how uint32, env ...string) *launchedVictim {
 	t.Helper()
 	info := filepath.Join(t.TempDir(), "victim.json")
@@ -166,7 +132,7 @@ func launchVictim(t *testing.T, kind string, how uint32, env ...string) *launche
 	var pi windows.ProcessInformation
 	flags := how&^namedStreams | windows.CREATE_UNICODE_ENVIRONMENT
 	var err error
-	if ordinaryToken != 0 { // this test process is protected itself by now: start an ordinary one
+	if ordinaryToken != 0 {
 		sa := &windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: ordinarySD}
 		err = windows.CreateProcessAsUser(ordinaryToken, nil, cmdline, sa, sa, false, flags, &block[0], nil, &si, &pi)
 	} else {
@@ -184,8 +150,6 @@ func launchVictim(t *testing.T, kind string, how uint32, env ...string) *launche
 	return &launchedVictim{kind: kind, info: info, process: pi.Process, pid: pi.ProcessId}
 }
 
-// helper waits for the victim to say which process its console helper is
-// (envAnchorPause).
 func (l *launchedVictim) helper(t *testing.T) uint32 {
 	t.Helper()
 	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(5 * time.Millisecond) {
@@ -199,7 +163,6 @@ func (l *launchedVictim) helper(t *testing.T) uint32 {
 	}
 }
 
-// await waits for the victim's report.
 func (l *launchedVictim) await(t *testing.T) victimInfo {
 	t.Helper()
 	kind, info, process := l.kind, l.info, l.process
@@ -209,7 +172,7 @@ func (l *launchedVictim) await(t *testing.T) victimInfo {
 		var v victimInfo
 		if err == nil && json.Unmarshal(b, &v) == nil && v.PID != 0 {
 			if pid, err := strconv.Atoi(v.Self["info:a command that stays"]); err == nil {
-				t.Cleanup(func() { // the command the victim started ends with the test too
+				t.Cleanup(func() {
 					if h, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, uint32(pid)); err == nil {
 						_ = windows.TerminateProcess(h, 1)
 						windows.CloseHandle(h)
@@ -224,9 +187,6 @@ func (l *launchedVictim) await(t *testing.T) victimInfo {
 	}
 }
 
-// consoleState is what a victim whose streams are its own console can see of
-// them, after Protect or without it: every value is "ok" when the console
-// still works.
 func consoleState() map[string]string {
 	s := map[string]string{}
 	say := func(k string, err error) {
@@ -241,7 +201,6 @@ func consoleState() map[string]string {
 	}
 	_, err := fmt.Fprintln(os.Stdout, "a line on the console")
 	say("console: a line written to os.Stdout", err)
-	// The log package made its logger before main ran, around the os.Stderr of then.
 	say("console: a line through the log package's own logger", log.Default().Output(0, "a line from the log package"))
 	var mode uint32
 	in := windows.Handle(os.Stdin.Fd())
@@ -259,13 +218,11 @@ func consoleState() map[string]string {
 	}
 	say("console: its size read through CONOUT$ (how a resize is seen)", err)
 
-	// A command given the console's own streams, as a command that needs a console is.
 	c := exec.Command("cmd", "/c", "echo a command on the console")
 	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
 	say("console: a command started on the console's streams", Run(c))
 
-	// A line typed at the console reaches os.Stdin.
-	type keyRecord struct { // INPUT_RECORD holding a KEY_EVENT_RECORD
+	type keyRecord struct {
 		EventType uint16
 		_         uint16
 		KeyDown   int32
@@ -305,11 +262,10 @@ func consoleState() map[string]string {
 		say("console: a line typed at the console is read from os.Stdin", err)
 	}
 
-	// Ctrl-Break, as the console sends it: the Go runtime turns it into a signal.
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt)
 	defer signal.Stop(sig)
-	err = windows.GenerateConsoleCtrlEvent(windows.CTRL_BREAK_EVENT, 0) // this console only: the victim's own
+	err = windows.GenerateConsoleCtrlEvent(windows.CTRL_BREAK_EVENT, 0)
 	if err == nil {
 		select {
 		case <-sig:
@@ -321,13 +277,6 @@ func consoleState() map[string]string {
 	return s
 }
 
-// TestTheStandardStreamsSurviveTheConsoleBeingRejoined: Protect leaves the
-// console and joins it again. A process whose streams are the console still
-// writes to it, through os.Stdout and through what captured os.Stderr before
-// main ran; reads a typed line; sets its input mode; reads its size; starts
-// a command on it; and still gets Ctrl-Break as a signal. The same checks
-// run in a process that did not call Protect, so that a failure here is the
-// rejoining and not the check.
 func TestTheStandardStreamsSurviveTheConsoleBeingRejoined(t *testing.T) {
 	if Disabled {
 		t.Skip("built with -tags debugattach")
@@ -337,9 +286,6 @@ func TestTheStandardStreamsSurviveTheConsoleBeingRejoined(t *testing.T) {
 		how  uint32
 	}
 	for _, s := range []start{{"plain", windows.CREATE_NEW_CONSOLE}, {"protected", windows.CREATE_NEW_CONSOLE},
-		// As Windows Terminal starts a program. Windows leaves such a process
-		// the old, closed stream handles when it joins a console again, and
-		// round two of the independent test lost its keyboard that way.
 		{"plain", windows.CREATE_NEW_CONSOLE | namedStreams}, {"protected", windows.CREATE_NEW_CONSOLE | namedStreams}} {
 		kind := s.kind
 		if s.how&namedStreams != 0 {
@@ -359,9 +305,6 @@ func TestTheStandardStreamsSurviveTheConsoleBeingRejoined(t *testing.T) {
 		if checked < 10 {
 			t.Errorf("%s victim reported only %d console checks: %v", kind, checked, v.Self)
 		}
-		// A command started after the console was left and joined again runs
-		// on that same console, which is hidden here: it gets no console of
-		// its own, and nothing of the victim's is shown on the desktop.
 		stays := commandThatStays(t, v)
 		tree := processTree(uint32(v.PID))
 		if tree[stays] != "ping.exe" || len(consoleHostsOf(stays)) != 0 {
@@ -387,11 +330,6 @@ func TestTheStandardStreamsSurviveTheConsoleBeingRejoined(t *testing.T) {
 	}
 }
 
-// TestProtectWithNoConsoleAndWithNoWindow: the other ways Tenant is started.
-// A service has no console at all: nothing is left, nothing is joined, and
-// the control says so. A console with no window (CREATE_NO_WINDOW, how a
-// program that hides its commands starts them) is a console all the same,
-// with a host that holds a handle: it is left and joined like any other.
 func TestProtectWithNoConsoleAndWithNoWindow(t *testing.T) {
 	if Disabled {
 		t.Skip("built with -tags debugattach")
@@ -413,12 +351,8 @@ func TestProtectWithNoConsoleAndWithNoWindow(t *testing.T) {
 	if c := console(none); !c.OK || c.Note != "this process has no console" || len(none.Report.Missing()) != 0 {
 		t.Errorf("a victim with no console: the console control = %+v, missing %+v", c, none.Report.Missing())
 	}
-	// A command it starts gets a console, since it is a console program, and
-	// that console has no window: nothing of the victim's is shown on the
-	// desktop. (Windows would otherwise give the command a new console with
-	// a window, which takes the keyboard from whatever the operator does.)
 	stays := commandThatStays(t, none)
-	time.Sleep(500 * time.Millisecond) // a window, if there were one, is up by now
+	time.Sleep(500 * time.Millisecond)
 	tree := processTree(uint32(none.PID))
 	if tree[stays] != "ping.exe" || len(consoleHostsOf(stays)) == 0 {
 		t.Errorf("the command the victim started is not there, or has no console at all: %v", tree)
@@ -452,10 +386,6 @@ func TestProtectWithNoConsoleAndWithNoWindow(t *testing.T) {
 	}
 }
 
-// TestTheConsoleHostsHandleIsNoWayIn: the console host of a process that did
-// not call Protect holds a handle that reads its memory, and any program of
-// the user can copy it. After Protect the host holds the owner's three
-// rights and no more.
 func TestTheConsoleHostsHandleIsNoWayIn(t *testing.T) {
 	if Disabled {
 		t.Skip("built with -tags debugattach")
@@ -479,8 +409,6 @@ func TestTheConsoleHostsHandleIsNoWayIn(t *testing.T) {
 	}
 }
 
-// born is when the process was created. A process that can't be asked (a
-// system process, or one that has gone) has no answer.
 func born(pid uint32) (time.Time, bool) {
 	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
 	if err != nil {
@@ -494,14 +422,6 @@ func born(pid uint32) (time.Time, bool) {
 	return time.Unix(0, created.Nanoseconds()), true
 }
 
-// startedBy reports whether child, whose parent the system lists as parent,
-// can be one that parent started. Windows keeps a process's parent as a
-// number, which outlives the parent and is handed to a new process: a
-// process that was given the number of one long gone would otherwise seem to
-// have started that one's children. So child was also created no earlier
-// than parent. On a CI run a victim seemed to have started the runner's own
-// terminal that way, and its window was held against it (2026-12-05). A
-// parent that can't be asked is taken at the system's word.
 func startedBy(child, parent uint32) bool {
 	from, ok := born(parent)
 	if !ok {
@@ -511,8 +431,6 @@ func startedBy(child, parent uint32) bool {
 	return ok && !at.Before(from)
 }
 
-// processTree is root and every process started by it or by one it started,
-// console hosts among them, as the system lists them now.
 func processTree(root uint32) map[uint32]string {
 	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
@@ -539,8 +457,6 @@ func processTree(root uint32) map[uint32]string {
 	return tree
 }
 
-// visibleWindows lists the top-level windows on the desktop that are shown
-// and belong to a process of tree: "class of program (pid)".
 func visibleWindows(tree map[uint32]string) (shown []string) {
 	user32 := windows.NewLazySystemDLL("user32.dll")
 	each := windows.NewCallback(func(hwnd, _ uintptr) uintptr {
@@ -560,7 +476,6 @@ func visibleWindows(tree map[uint32]string) (shown []string) {
 	return shown
 }
 
-// consoleControl is the console host's control in a victim's report.
 func consoleControl(v victimInfo) (c Control) {
 	for _, x := range v.Report.Controls {
 		if x.ID == "windows.console-host" {
@@ -570,9 +485,6 @@ func consoleControl(v victimInfo) (c Control) {
 	return c
 }
 
-// squat is this test binary as a third program on a victim's console: it
-// leaves its own, joins the victim's, says so, and stays until it is ended.
-// It starts nothing.
 func squat() {
 	pid, _ := strconv.Atoi(os.Getenv(envTarget))
 	_, _, _ = procFreeConsole.Call()
@@ -586,13 +498,6 @@ func squat() {
 	fmt.Println("no console to join")
 }
 
-// TestTheConsoleHelperCannotBeTurnedAgainstTheControl: a victim alone on its
-// console starts a helper to keep the console open while it is away. Round
-// two of the independent test suspended that helper, which made the control
-// fail, and then typed the yes to Tenant's question about it. Here is each
-// thing another program of the user can try on the helper, and what the
-// victim does. None ends with the console host still holding the handle it
-// took when the victim started.
 func TestTheConsoleHelperCannotBeTurnedAgainstTheControl(t *testing.T) {
 	if Disabled {
 		t.Skip("built with -tags debugattach")
@@ -602,8 +507,6 @@ func TestTheConsoleHelperCannotBeTurnedAgainstTheControl(t *testing.T) {
 	}
 	const hostAttempt = "copy the console host's handle to it (conhost.exe)"
 	const forGood = "this process left its console and did not join it again: "
-	// noWayIn: the victim's console host, if it still has one, holds nothing
-	// that reads it. (The attempts end the victim; it is asked last.)
 	noWayIn := func(t *testing.T, v victimInfo, wantHost bool) {
 		t.Helper()
 		if len(v.Report.Missing()) != 0 {
@@ -623,12 +526,12 @@ func TestTheConsoleHelperCannotBeTurnedAgainstTheControl(t *testing.T) {
 	t.Run("suspended, read or redirected: refused; ended: the victim leaves its console for good", func(t *testing.T) {
 		l := launchVictim(t, "protected", windows.CREATE_NEW_CONSOLE, envAnchorPause+"=4s")
 		helper := l.helper(t)
-		got := attack(t, victimInfo{PID: int(helper)}) // every attempt of the table, against the helper
+		got := attack(t, victimInfo{PID: int(helper)})
 		refused := 0
 		for _, a := range attempts {
 			o := got[a.name]
 			switch {
-			case a.name == hostAttempt: // about a victim's host, and the helper has none of its own
+			case a.name == hostAttempt:
 			case o.OK && !stillAllowed[a.name]:
 				t.Errorf("against the helper, %q was NOT refused (got %q)", a.name, o.Got)
 			case !o.OK:
@@ -639,8 +542,6 @@ func TestTheConsoleHelperCannotBeTurnedAgainstTheControl(t *testing.T) {
 			t.Errorf("the helper was suspended, or the attempt was not made: %+v", o)
 		}
 		t.Logf("%d attempts against the helper were refused", refused)
-		// The table ends by ending what it attacks, which is the owner's
-		// right: the helper is gone before the victim leaves its console.
 		v := l.await(t)
 		if c := consoleControl(v); !c.OK || !strings.HasPrefix(c.Note, forGood) {
 			t.Errorf("with its helper ended, the victim's console control = %+v; want it in force, the console left for good", c)
@@ -653,7 +554,7 @@ func TestTheConsoleHelperCannotBeTurnedAgainstTheControl(t *testing.T) {
 		if c := consoleControl(v); !c.OK || !strings.HasPrefix(c.Note, forGood) || !strings.Contains(c.Note, "was not on the console in time") {
 			t.Errorf("with its helper late, the victim's console control = %+v; want it in force, the console left for good", c)
 		}
-		if v.Child["error"] != "" { // it still starts commands, with no window
+		if v.Child["error"] != "" {
 			t.Errorf("a victim that left its console for good could not start a command: %s", v.Child["error"])
 		}
 		noWayIn(t, v, false)
@@ -661,12 +562,12 @@ func TestTheConsoleHelperCannotBeTurnedAgainstTheControl(t *testing.T) {
 
 	t.Run("a third program on the console: the console is left and joined all the same", func(t *testing.T) {
 		l := launchVictim(t, "protected", windows.CREATE_NEW_CONSOLE, envAnchorPause+"=3s")
-		l.helper(t) // the victim is on its console, its helper up, and waits
+		l.helper(t)
 		c := exec.Command(os.Args[0])
 		c.Env = append(os.Environ(), envHelper+"=squat", envTarget+"="+strconv.Itoa(int(l.pid)))
 		var out io.ReadCloser
 		var err error
-		Ordinary(func() { out, err = c.StdoutPipe() }) // the test process may be protected itself by now
+		Ordinary(func() { out, err = c.StdoutPipe() })
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -688,13 +589,6 @@ func TestTheConsoleHelperCannotBeTurnedAgainstTheControl(t *testing.T) {
 	})
 }
 
-// TestATamperedThreadIsNotReportedClosed: a thread whose access list was
-// changed in the moment before Protect. Round three of the independent test
-// gave one a list that refuses its owner WRITE_DAC and lets everyone in;
-// Protect took the refusal for "already restricted" and reported the threads
-// closed. Decision A80: every thread's list is read back and compared, and
-// each thread the system lists is opened by its id, so each of these ends with the
-// control reported not in force, for a reason that names what was found.
 func TestATamperedThreadIsNotReportedClosed(t *testing.T) {
 	if Disabled {
 		t.Skip("built with -tags debugattach")
@@ -706,12 +600,8 @@ func TestATamperedThreadIsNotReportedClosed(t *testing.T) {
 	for _, tc := range []struct{ what, list, cause, more string }{
 		{"its owner refused WRITE_DAC, everyone let in", "D:(D;;WD;;;OW)(A;;GA;;;WD)", threadNotClosed, ""},
 		{"its owner refused everything (a walk passes over it)", "D:(D;;GA;;;OW)", threadHidden, ""},
-		// LOCAL SERVICE stands in for a SID this process does not hold: a
-		// program of the same user in another logon session.
 		{"the owner's three rights, and everything for a SID Tenant lacks", "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x101001;;;OW)(A;;GA;;;LS)", threadUnreadable, ""},
 		{"the restricted list, and one entry more for a SID Tenant lacks", "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x121001;;;OW)(A;;GA;;;LS)", threadNotClosed, ""},
-		// Round four of the independent test: one thread hidden, and one the
-		// walk has handled ended, so that the numbers agree.
 		{"one hidden, and one that was handled ended", "D:P(D;;0x1fffff;;;OW)", threadHidden, envEndWalked + "=1"},
 	} {
 		t.Run(tc.what, func(t *testing.T) {
@@ -732,8 +622,6 @@ func TestATamperedThreadIsNotReportedClosed(t *testing.T) {
 			t.Logf("thread-dacl ok=%v reason=%q detail=%q", c.OK, c.Reason, c.Detail)
 		})
 	}
-	// The independent test's "flood": threads added from outside without
-	// end would make the start endless. Past maxThreads the control is off.
 	t.Run("more threads than a starting Tenant has", func(t *testing.T) {
 		start := time.Now()
 		v := startVictim(t, "protected", envThreads+"="+strconv.Itoa(maxThreads))
@@ -749,8 +637,6 @@ func TestATamperedThreadIsNotReportedClosed(t *testing.T) {
 	})
 }
 
-// consoleHostsOf lists the console hosts started for pid: its children named
-// conhost.exe, or OpenConsole.exe under Windows Terminal.
 func consoleHostsOf(pid uint32) []uint32 {
 	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
@@ -768,7 +654,6 @@ func consoleHostsOf(pid uint32) []uint32 {
 	return out
 }
 
-// handleEntry is SYSTEM_HANDLE_TABLE_ENTRY_INFO_EX: one handle of one process.
 type handleEntry struct {
 	Object     uintptr
 	PID        uintptr
@@ -780,14 +665,12 @@ type handleEntry struct {
 	Reserved   uint32
 }
 
-// systemHandles lists every handle on the system, with the process that
-// holds it and the access it carries. Any user may ask.
 func systemHandles() ([]handleEntry, error) {
 	size := uint32(1 << 22)
 	for {
 		buf := make([]byte, size)
 		var n uint32
-		err := windows.NtQuerySystemInformation(64 /* SystemExtendedHandleInformation */, unsafe.Pointer(&buf[0]), size, &n)
+		err := windows.NtQuerySystemInformation(64, unsafe.Pointer(&buf[0]), size, &n)
 		if err == windows.STATUS_INFO_LENGTH_MISMATCH {
 			size = n + 1<<20
 			continue
@@ -801,9 +684,6 @@ func systemHandles() ([]handleEntry, error) {
 }
 
 func init() {
-	// The attempt: open the victim's console host, copy the handle it holds
-	// on the victim, and read the marker through it. First in the table: the
-	// last attempts end the victim.
 	attempts = append([]attempt{{"copy the console host's handle to it (conhost.exe)", func(v victimInfo) (string, error) {
 		hosts := consoleHostsOf(uint32(v.PID))
 		if len(hosts) == 0 {
@@ -818,7 +698,7 @@ func init() {
 		if err != nil {
 			return "", err
 		}
-		processType := uint16(0) // the type number of a process handle, from the one just opened
+		processType := uint16(0)
 		for _, e := range all {
 			if uint32(e.PID) == windows.GetCurrentProcessId() && windows.Handle(e.Handle) == mine {
 				processType = e.TypeIndex

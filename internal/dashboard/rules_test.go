@@ -49,7 +49,6 @@ func TestTools_RulesCard(t *testing.T) {
 	}
 	fr.setErr = errors.New("pattern must be one word")
 	rec = ssrPost(t, s, "/tools/rules/add", url.Values{"pattern": {"bad"}, "mode": {"deny"}})
-	// A plain message; the control's own words stay in the log (D21).
 	if loc := rec.Header().Get("Location"); !strings.Contains(loc, "err=Couldn%27t+add+that+rule") || strings.Contains(loc, "one+word") {
 		t.Errorf("control error should surface plainly: %s", loc)
 	}
@@ -64,10 +63,6 @@ func TestTools_RulesCard(t *testing.T) {
 	}
 }
 
-// REVSEC-1: whether removing a rule asks first is decided from the rule
-// itself, not from a mode the request claims: a Block rule posted as
-// mode=allow (in the body or the address) still meets the confirm step,
-// and removing an allow rule, which only tightens, doesn't.
 func TestRules_RemoveConfirmFollowsTheRule(t *testing.T) {
 	s, _ := ssrServer()
 	fr := &fakeRules{rows: []ToolRuleRow{{Pattern: "os_exec", Mode: "deny", Kind: "exact"}, {Pattern: "web_read", Mode: "allow", Kind: "exact"}}}
@@ -87,10 +82,6 @@ func TestRules_RemoveConfirmFollowsTheRule(t *testing.T) {
 	}
 }
 
-// The posture and rule forms answer a Datastar post in place, with controls
-// or without; the Tools page shows the change; a failure is an alert that
-// leaves the page alone; a plain post still gets its 303; Don't ask is still
-// a 428 without its step. "Turn on all" is still a plain post.
 func TestTools_InlinePostureAndRules(t *testing.T) {
 	forms := []struct {
 		path string
@@ -140,7 +131,6 @@ func TestTools_InlinePostureAndRules(t *testing.T) {
 	if rec := sendForm(s.Handler(), http.MethodPost, "/tools/rules/add", url.Values{"pattern": {"x"}, "mode": {"allow"}}, datastar); rec.Code != http.StatusPreconditionRequired || len(fr.sets) != sets {
 		t.Errorf("Don't ask without its confirm step over Datastar: %d, sets %v; want 428 and nothing added", rec.Code, fr.sets)
 	}
-	// "Turn on all" posts through Datastar to a fixed route, the plugin a field.
 	if page := get(t, s, "/tools").Body.String(); !strings.Contains(page, `action="/plugins/toggle" class="inline" data-on:submit__prevent`) || !strings.Contains(page, `<input type="hidden" name="plugin" value="web">`) {
 		t.Errorf("Turn on all isn't an in-place post to /plugins/toggle with the plugin in a field:\n%s", page)
 	}

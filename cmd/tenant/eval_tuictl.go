@@ -1,11 +1,5 @@
 package main
 
-// eval_tuictl.go adapts the nightly-eval schedule (TEN-196) to tui.EvalControl,
-// so `/eval` views + re-tunes the cadence in-session and persists it to
-// launchConfig the same way `/skills auto` persists improve.auto_accept.
-// With the self-improve loop off this session (--self-improve=false), the
-// schedule still persists — it arms the NEXT launch — and /eval says so.
-
 import (
 	"fmt"
 	"path/filepath"
@@ -14,13 +8,11 @@ import (
 )
 
 type evalTUIControl struct {
-	sched   *evalSchedule // nil ⇒ no improve scheduler this session (persist-only)
+	sched   *evalSchedule
 	cfgDir  string
 	dataDir string
 }
 
-// liveNote tells the operator whether a change applied to the running
-// scheduler or only to config.
 func (e evalTUIControl) liveNote() string {
 	if e.sched == nil {
 		return " (persisted — applies next launch; the self-improve loop is off this session)"
@@ -28,8 +20,6 @@ func (e evalTUIControl) liveNote() string {
 	return " (live + persisted)"
 }
 
-// Status reports the current schedule, the last recorded run from the trend
-// log, and how to change it.
 func (e evalTUIControl) Status() string {
 	desc, note := "off", ""
 	if e.sched != nil {
@@ -67,9 +57,6 @@ func (e evalTUIControl) Status() string {
 		desc, note, last)
 }
 
-// SetEvery arms interval mode: one run per d, relaunch-proof (the clock is
-// the trend log). Persisting clears eval_at — the anchor would otherwise win
-// again at next launch (resolveEvalDue precedence).
 func (e evalTUIControl) SetEvery(spec string) (string, error) {
 	spec = strings.TrimSpace(spec)
 	d, err := time.ParseDuration(spec)
@@ -85,7 +72,6 @@ func (e evalTUIControl) SetEvery(spec string) (string, error) {
 	return "nightly eval: every " + d.String() + e.liveNote(), nil
 }
 
-// SetAt arms the daily wall-clock anchor ("HH:MM", 24h, local).
 func (e evalTUIControl) SetAt(spec string) (string, error) {
 	hh, mm, ok := parseEvalAt(spec)
 	if !ok {
@@ -101,7 +87,6 @@ func (e evalTUIControl) SetAt(spec string) (string, error) {
 	return "nightly eval: daily at " + canon + e.liveNote(), nil
 }
 
-// Off disarms the schedule (both config keys cleared).
 func (e evalTUIControl) Off() (string, error) {
 	if err := e.persist(func(ic *improveConfig) { ic.EvalEvery, ic.EvalAt = "", "" }); err != nil {
 		return "", err
@@ -112,8 +97,6 @@ func (e evalTUIControl) Off() (string, error) {
 	return "nightly eval: off" + e.liveNote(), nil
 }
 
-// RunNow queues a single immediate run on the improve scheduler. The
-// scheduler's Paused hook still suppresses it while the model is degraded.
 func (e evalTUIControl) RunNow() (string, error) {
 	if e.sched == nil {
 		return "", fmt.Errorf("the improve scheduler is off this session (--self-improve)")
@@ -125,7 +108,6 @@ func (e evalTUIControl) RunNow() (string, error) {
 	return "eval queued — a start line appears in the feed within the next minute; the run takes minutes and the result lands in the feed and trend.jsonl", nil
 }
 
-// Trend renders the last n trend entries (newest first).
 func (e evalTUIControl) Trend(n int) string {
 	entries, err := readEvalTrend(filepath.Join(e.dataDir, "eval-artifacts"))
 	if err != nil {
@@ -134,14 +116,10 @@ func (e evalTUIControl) Trend(n int) string {
 	return renderEvalTrend(entries, n)
 }
 
-// Diff renders the per-task movers analysis between the newest artifact
-// and its baseline (TEN-198).
 func (e evalTUIControl) Diff() (string, error) {
 	return renderBaselineDiff("", filepath.Join(e.dataDir, "eval-artifacts"))
 }
 
-// persist mutates improveConfig in launchConfig and saves it — the same
-// load-mutate-save idiom as skillControl.SetAutoAccept.
 func (e evalTUIControl) persist(mut func(*improveConfig)) error {
 	if e.cfgDir == "" {
 		return fmt.Errorf("eval schedule isn't configurable in this session")

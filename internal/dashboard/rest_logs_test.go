@@ -38,8 +38,6 @@ func do(t *testing.T, s *Server, method, path, ctype, body string) *httptest.Res
 	return rec
 }
 
-// POST /api/logs/{source} creates the source (its folder) on first write and
-// files the line; the sources list sees it at once.
 func TestRESTLogs_WriteCreatesSource(t *testing.T) {
 	root := t.TempDir()
 	s, h := logsServer(t, root)
@@ -67,7 +65,6 @@ func TestRESTLogs_WriteCreatesSource(t *testing.T) {
 		t.Errorf("file line = %q", string(b))
 	}
 
-	// A text/plain body is the message; ?level= sets the level.
 	rec = do(t, s, http.MethodPost, "/api/logs/my-sidecar?level=error", "text/plain", "backup failed\n")
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("text write = %d %s", rec.Code, rec.Body.String())
@@ -77,14 +74,12 @@ func TestRESTLogs_WriteCreatesSource(t *testing.T) {
 		t.Errorf("text entry = %+v", all[1])
 	}
 
-	// Sources.
 	rec = do(t, s, http.MethodGet, "/api/logs", "", "")
 	var srcs restLogSourcesResponse
 	_ = json.Unmarshal(rec.Body.Bytes(), &srcs)
 	if srcs.Root != root || len(srcs.Sources) != 1 || srcs.Sources[0].Name != "my-sidecar" || !srcs.Sources[0].Native || srcs.Sources[0].Count != 2 {
 		t.Errorf("sources = %+v", srcs)
 	}
-	// The live broker saw it too (open TUI feeds).
 }
 
 func TestRESTLogs_WriteValidation(t *testing.T) {
@@ -93,9 +88,9 @@ func TestRESTLogs_WriteValidation(t *testing.T) {
 		path, ctype, body string
 		want              int
 	}{
-		{"/api/logs/---", "application/json", `{"msg":"x"}`, http.StatusBadRequest}, // no usable name
-		{"/api/logs/ok", "application/json", `{"msg":""}`, http.StatusBadRequest},   // empty msg
-		{"/api/logs/ok", "application/json", `not json`, http.StatusBadRequest},     // bad json
+		{"/api/logs/---", "application/json", `{"msg":"x"}`, http.StatusBadRequest},
+		{"/api/logs/ok", "application/json", `{"msg":""}`, http.StatusBadRequest},
+		{"/api/logs/ok", "application/json", `not json`, http.StatusBadRequest},
 		{"/api/logs/ok", "application/json", `{"msg":"x","level":"loud"}`, http.StatusBadRequest},
 		{"/api/logs/ok", "application/json", `{"msg":"x","fields":{"bad key":"v"}}`, http.StatusBadRequest},
 		{"/api/logs/ok", "application/json", `{"msg":"x","fields":{"k=v":"v"}}`, http.StatusBadRequest},
@@ -107,16 +102,12 @@ func TestRESTLogs_WriteValidation(t *testing.T) {
 			t.Errorf("POST %s %q → %d, want %d (%s)", c.path, c.body, rec.Code, c.want, rec.Body.String())
 		}
 	}
-	// No hub → 503, never a panic.
 	bare := New(Config{}, nil, &restFakeTools{}, nil, nil, nil)
 	if rec := do(t, bare, http.MethodPost, "/api/logs/ok", "application/json", `{"msg":"x"}`); rec.Code != http.StatusServiceUnavailable {
 		t.Errorf("no-hub write = %d", rec.Code)
 	}
 }
 
-// Tenant's own sources can't be written from outside, and `ev` and `event`
-// fields are dropped, so a script can't forge an approval, a turn event or a
-// catalogued one such as security/4103 (TEN-367, TEN-372).
 func TestRESTLogs_RefusesBuiltinsAndStripsEv(t *testing.T) {
 	s, h := logsServer(t, t.TempDir())
 	for _, path := range []string{"/api/logs/approvals", "/api/logs/Turns", "/api/logs/system"} {
@@ -146,8 +137,6 @@ func TestRESTLogs_RefusesBuiltinsAndStripsEv(t *testing.T) {
 	}
 }
 
-// The legacy add-on endpoint keeps working and files under the add-on's own
-// name — so every add-on is its own folder/tab now.
 func TestRESTAddon_CompatFilesUnderItsName(t *testing.T) {
 	s, h := logsServer(t, t.TempDir())
 	rec := do(t, s, http.MethodPost, "/api/addon/event", "application/json", `{"source":"Hermes Sentinel","text":"quality loop ok","level":"error"}`)
@@ -158,7 +147,6 @@ func TestRESTAddon_CompatFilesUnderItsName(t *testing.T) {
 	if len(all) != 1 || all[0].Source != "hermes-sentinel" || all[0].Kind() != "addon" || !all[0].IsErr() || all[0].Msg != "quality loop ok" {
 		t.Fatalf("addon entry = %+v", all)
 	}
-	// Projection: kind stays "addon", agent is the add-on, text the line.
 	rec = do(t, s, http.MethodGet, "/api/activity", "", "")
 	var resp restActivityResponse
 	_ = json.Unmarshal(rec.Body.Bytes(), &resp)
@@ -167,7 +155,6 @@ func TestRESTAddon_CompatFilesUnderItsName(t *testing.T) {
 	}
 }
 
-// GET /api/activity honors source/level, and plain records project as kind "log".
 func TestRESTActivity_FiltersAndLogKind(t *testing.T) {
 	s, h := logsServer(t, t.TempDir())
 	logEvent(h, agent.Event{Kind: agent.EventToolCall, Tool: "web_search", Args: `{"q":"x"}`, Iter: 3})
@@ -195,9 +182,6 @@ func TestRESTActivity_FiltersAndLogKind(t *testing.T) {
 	}
 }
 
-// limit pages forward from since; the cursor is the last event returned. The
-// epoch names the numbering: a since from another epoch (a restart) replays
-// the ring, a since with none keeps its old meaning (TEN-367).
 func TestRESTActivity_LimitAndEpoch(t *testing.T) {
 	s, h := logsServer(t, t.TempDir())
 	for _, m := range []string{"one", "two", "three"} {
@@ -232,7 +216,6 @@ func TestRESTActivity_LimitAndEpoch(t *testing.T) {
 	}
 }
 
-// ?trace= keeps one turn's lines: the trace field joins them to the run (TEN-362).
 func TestRESTActivity_TraceFilter(t *testing.T) {
 	s, h := logsServer(t, t.TempDir())
 	logEvent(h, agent.Event{Kind: agent.EventToolCall, Tool: "web_search", TraceID: "t1"})
@@ -246,8 +229,6 @@ func TestRESTActivity_TraceFilter(t *testing.T) {
 	}
 }
 
-// Files: list + raw view through the API; traversal and foreign names are
-// rejected.
 func TestRESTLogs_FilesAndRawView(t *testing.T) {
 	root := t.TempDir()
 	s, h := logsServer(t, root)
@@ -282,8 +263,6 @@ func TestRESTLogs_FilesAndRawView(t *testing.T) {
 	}
 }
 
-// /api/status carries the running build's version (TEN-498): what
-// `tenant service status` prints and what an update's health check compares.
 func TestStatusVersion(t *testing.T) {
 	prev := version.Version
 	version.Version = "9.9.9-test"

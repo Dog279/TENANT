@@ -1,34 +1,3 @@
-// Package logapi is the log book's HTTP API, v2 (docs/design/logging-v2.md
-// §9.5). The dashboard mounts it behind its bearer auth and httplimits, and
-// tenant logs runs the same handlers in its own process when it can open
-// logbook.db itself, so the local and the remote path have the same
-// features by construction.
-//
-//	GET    /api/events?q=&cursor=&limit=&reverse=&count=   a page of events
-//	GET    /api/events/{seq}                               one event, its catalog entry and statistics
-//	GET    /api/events/stream?q=                           SSE live tail; resumes from Last-Event-ID
-//	GET    /api/events/stats?q=&bucket=                    counts by span, log and level
-//	GET    /api/events/top?q=&n=                           the most frequent event IDs
-//	GET    /api/events/timeline/{id}?depth=                a trace's or activity's timeline, and its run
-//	GET    /api/events/export?q=&format=                   every match, after a header record
-//	POST   /api/events                                     one event (JSON) or a batch (NDJSON), from outside
-//	GET    /api/logbook/logs[/{log}]                       the logs, their sizes and policies
-//	PATCH  /api/logbook/logs/{log}                         change a log's policy, or its debug switch
-//	POST   /api/logbook/logs/{log}/clear                   clear a log
-//	GET    /api/logbook/views[/{name}]                     the built-in and saved views
-//	POST   /api/logbook/views                              save a view
-//	DELETE /api/logbook/views/{name}                       delete one
-//	GET    /api/logbook/catalog[/{provider}][?id=N]        the event reference
-//	GET    /api/logbook/components                         what is running
-//	GET    /api/logbook/verify[?log=security]              the integrity check, and the Security log's chain
-//	GET    /api/logbook/audit?since=&until=                the Security log's audit export bundle
-//	POST   /api/logbook/recover                            salvage a quarantined logbook.db into the store
-//	GET    /api/logbook/alerts                             the alert rules (alerts.go); POST, PATCH and DELETE change them
-//
-// Cursors are <store ID>.<seq>; one from another store starts over and says
-// so. A read with sensitive=1 returns sensitive values. A reveal, an export,
-// a clear, a change of a log's settings and a check each file a Security
-// record (catalog.LogCleared … LogVerifyFailed, TEN-398).
 package logapi
 
 import (
@@ -61,43 +30,23 @@ import (
 	"tenant/internal/version"
 )
 
-// API serves one hub's log book.
 type API struct {
-	// Hub is the log book, with its store attached. Read per request, so a
-	// hub installed after Mount is served; nil answers 503.
-	Hub func() *logs.Hub
-	// Runs finds a trace's run record in runs.db; nil when this process
-	// can't read it.
-	Runs RunLookup
-	// Components lists what is running; nil is this process's component
-	// registry (lifecycle.Components), which is serve's in the dashboard.
+	Hub        func() *logs.Hub
+	Runs       RunLookup
 	Components func(ctx context.Context) ([]Component, error)
-	// BootStart is when the process boot:current names started, for the
-	// Since last start view; zero means this process.
-	BootStart time.Time
-	// Security verifies and exports the Security log's chain, which needs
-	// its key, anchor and witness: the composition root holds them.
-	Security SecurityLog
-	// Surface is where requests come from, as the Security records of the
-	// actions taken through the API name it: dashboard (when empty) or cli.
-	Surface string
-	// Alerts manages the alert rules in config.json (alerts.go).
-	Alerts AlertConfig
+	BootStart  time.Time
+	Security   SecurityLog
+	Surface    string
+	Alerts     AlertConfig
 }
 
-// RunLookup finds the run record of a trace.
 type RunLookup func(ctx context.Context, traceID string) (runtrace.Run, error)
 
-// SecurityLog is the Security log's chain tools (TEN-396). A nil func is
-// not available in this process.
 type SecurityLog struct {
 	Verify func(ctx context.Context) (store.Verification, error)
-	// Export writes the audit export bundle of the records from since to
-	// until (zero: unbounded).
 	Export func(ctx context.Context, w io.Writer, since, until time.Time) error
 }
 
-// started is when this process started, near enough.
 var started = time.Now()
 
 const (
@@ -105,12 +54,11 @@ const (
 	pageMax     = 1000
 	streamPage  = 500
 	keepAlive   = 15 * time.Second
-	maxBody     = 1 << 20 // the dashboard's own request limit
+	maxBody     = 1 << 20
 	maxDebug    = 24 * time.Hour
 	maxFields   = 64
 )
 
-// Mount registers the routes on mux.
 func (a *API) Mount(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/events", a.events)
 	mux.HandleFunc("POST /api/events", a.ingest)
@@ -140,15 +88,12 @@ func (a *API) Mount(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/logbook/alerts/{name}", a.removeAlertRule)
 }
 
-// Handler is the routes on a mux of their own.
 func (a *API) Handler() http.Handler {
 	mux := http.NewServeMux()
 	a.Mount(mux)
 	return mux
 }
 
-// Streaming reports whether r is a long response, which the dashboard
-// exempts from its write timeout.
 func Streaming(r *http.Request) bool {
 	switch r.URL.Path {
 	case "/api/events/stream", "/api/events/export", "/api/logbook/audit":
@@ -168,7 +113,6 @@ func (a *API) hub(w http.ResponseWriter) (*logs.Hub, bool) {
 	return h, h != nil
 }
 
-// book is the hub and its store, or a 503.
 func (a *API) book(w http.ResponseWriter) (*logs.Hub, *store.Store, bool) {
 	h, ok := a.hub(w)
 	if !ok {
@@ -243,8 +187,6 @@ func (a *API) event(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, d)
 }
 
-// Detail is e with its catalog entry, its Help and how often its ID has
-// occurred, when it is catalogued.
 func Detail(ctx context.Context, st *store.Store, e event.Event) (EventDetail, error) {
 	d := EventDetail{Event: e}
 	if e.ID == 0 {
@@ -263,11 +205,6 @@ func Detail(ctx context.Context, st *store.Store, e event.Event) (EventDetail, e
 	return d, nil
 }
 
-// stream is the live tail: every event matching q after the cursor in
-// Last-Event-ID (or ?cursor=; neither starts at the newest event), then
-// each new one as it is committed. Each message's id is the event's cursor,
-// so a client that reconnects with it misses no row. A cursor from another
-// store sends a restart message and starts over from the beginning.
 func (a *API) stream(w http.ResponseWriter, r *http.Request) {
 	h, st, ok := a.book(w)
 	if !ok {
@@ -322,15 +259,8 @@ func (a *API) stream(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// Tail is the live tail's loop, which GET /api/events/stream and the
-// dashboard's Logs page share: the events matching f after from, handed to
-// emit a page at a time with the cursor after them (restarted: from was
-// another store's, so they start over), then each new page as it is
-// committed, with a keepalive comment on w every 15 s. It returns when ctx
-// is done or a read or a write fails; the client reconnects from its last
-// id.
 func Tail(ctx context.Context, w http.ResponseWriter, st *store.Store, f query.Filter, from store.Cursor, emit func(evs []event.Event, next store.Cursor, restarted bool) error) {
-	wake, cancel := st.Subscribe() // before the first read, so no commit falls between
+	wake, cancel := st.Subscribe()
 	defer cancel()
 	flush := func() {
 		if fl, ok := w.(http.Flusher); ok {
@@ -353,7 +283,6 @@ func Tail(ctx context.Context, w http.ResponseWriter, st *store.Store, f query.F
 		if len(evs) == streamPage {
 			continue
 		}
-		// Nothing else up to the head matched: don't read it again.
 		if head.StoreID == from.StoreID && head.Seq > from.Seq {
 			from.Seq = head.Seq
 		}
@@ -436,7 +365,6 @@ func (a *API) timeline(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// Run is trace id's run record from runs.db, or why there is none.
 func (a *API) Run(ctx context.Context, id string) (*runtrace.Run, string) {
 	if a.Runs == nil {
 		return nil, "run records (runs.db) can't be read from this process"
@@ -448,9 +376,6 @@ func (a *API) Run(ctx context.Context, id string) (*runtrace.Run, string) {
 	return &run, ""
 }
 
-// export writes every event matching q, oldest first, up to the newest one
-// when it starts, after a header record, as NDJSON (the default), CSV or
-// text, and files the export's Security record.
 func (a *API) export(w http.ResponseWriter, r *http.Request) {
 	h, st, ok := a.book(w)
 	if !ok {
@@ -523,12 +448,6 @@ func (a *API) export(w http.ResponseWriter, r *http.Request) {
 	a.Record(ctx, h, catalog.LogExported, FilterLog(f), details)
 }
 
-// ingest is POST /api/events: an event from outside the binary, as JSON, or
-// a batch, one per line, as NDJSON (Content-Type application/x-ndjson). Each
-// is filed under its log forced into ext. (a log named deploy is ext.deploy),
-// as logs.External keeps it, with keyword external. A batch is taken whole or
-// refused whole: a log or provider that is Tenant's own is 403, a malformed
-// event 400, both naming the line.
 func (a *API) ingest(w http.ResponseWriter, r *http.Request) {
 	h, ok := a.hub(w)
 	if !ok {
@@ -570,14 +489,10 @@ func (a *API) ingest(w http.ResponseWriter, r *http.Request) {
 
 var keyRe = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
 
-// attrKeys are the names the text mirror gives an event's own attributes
-// (logs.EntryFromEvent); a data field under one would pass for the attribute.
 var attrKeys = map[string]bool{"event": true, "severity": true, "ev": true, "task": true, "opcode": true,
 	"trace": true, "activity": true, "related": true, "session": true, "approval": true, "tool_call": true,
 	"actor": true, "surface": true}
 
-// decodeExternal reads one event from outside the binary and keeps what such
-// a writer may set. A non-zero status refuses it, for the reason given.
 func decodeExternal(raw []byte) (event.Event, int, string) {
 	var e event.Event
 	if err := json.Unmarshal(raw, &e); err != nil {
@@ -614,7 +529,6 @@ func decodeExternal(raw []byte) (event.Event, int, string) {
 		return e, http.StatusBadRequest, fmt.Sprintf("data: at most %d fields", maxFields)
 	}
 	e.Data = data
-	// A time from the future would dodge retention and every since: filter.
 	if now := time.Now().UTC(); e.Time.IsZero() || e.Time.After(now.Add(time.Hour)) {
 		e.Time = now
 	}
@@ -622,8 +536,6 @@ func decodeExternal(raw []byte) (event.Event, int, string) {
 	return e, 0, ""
 }
 
-// ExternalLog is the log an outside writer's name is filed under: the name
-// normalized as a log name, under ext. ("deploy" is ext.deploy).
 func ExternalLog(name string) (string, bool) {
 	n := logs.NormalizeSource(name)
 	if n != "" {
@@ -665,7 +577,6 @@ func (a *API) writeLog(w http.ResponseWriter, r *http.Request, h *logs.Hub, st *
 	}
 }
 
-// LogViews lists the store's logs, or only the one named.
 func LogViews(ctx context.Context, h *logs.Hub, st *store.Store, only string) ([]Log, error) {
 	infos, err := st.Logs(ctx)
 	if err != nil {
@@ -704,9 +615,6 @@ func policyView(p store.Policy) Policy {
 	return v
 }
 
-// change is PATCH /api/logbook/logs/{log}. {log} may name a provider too,
-// which stands for its log. It applies at once in this process, and within
-// a housekeeper tick (30 s) in the others.
 func (a *API) change(w http.ResponseWriter, r *http.Request) {
 	h, st, ok := a.book(w)
 	if !ok {
@@ -727,8 +635,6 @@ func (a *API) change(w http.ResponseWriter, r *http.Request) {
 	a.writeLog(w, r, h, st, name)
 }
 
-// Change applies c to the log named (or a provider's log), and files the
-// Security record of the change; it returns the log's name.
 func (a *API) Change(ctx context.Context, h *logs.Hub, st *store.Store, log string, c PolicyChange) (string, error) {
 	name := logOf(log)
 	if !logs.ValidSource(name) {
@@ -794,8 +700,6 @@ func (a *API) Change(ctx context.Context, h *logs.Hub, st *store.Store, log stri
 	return name, nil
 }
 
-// logOf is the log a name stands for: a registered provider's log, else the
-// name itself.
 func logOf(name string) string {
 	for _, p := range event.Providers() {
 		if p.Name == name {
@@ -819,8 +723,6 @@ func (a *API) clear(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, Cleared{Log: name, Cleared: n})
 }
 
-// Clear deletes every event of log, and files the Security record of it. The
-// Security log is never cleared.
 func (a *API) Clear(ctx context.Context, h *logs.Hub, st *store.Store, log string) (int64, error) {
 	n, err := st.Clear(ctx, log)
 	if errors.Is(err, store.ErrProtected) {
@@ -833,7 +735,6 @@ func (a *API) Clear(ctx context.Context, h *logs.Hub, st *store.Store, log strin
 	return n, nil
 }
 
-// builtins are the views every log book has (§9.2).
 func (a *API) builtins() []View {
 	start := a.BootStart
 	if start.IsZero() {
@@ -847,7 +748,6 @@ func (a *API) builtins() []View {
 	}
 }
 
-// Views is the built-in views, then the saved ones.
 func (a *API) Views(ctx context.Context, st *store.Store) ([]View, error) {
 	saved, err := st.Views(ctx)
 	if err != nil {
@@ -914,7 +814,6 @@ func (a *API) saveView(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, v)
 }
 
-// SaveView saves v, a view of the operator's own, under its name.
 func (a *API) SaveView(ctx context.Context, st *store.Store, v View) (View, error) {
 	v = View{Name: strings.TrimSpace(v.Name), Filter: v.Filter}
 	if v.Name == "" || len(v.Name) > 64 || strings.IndexFunc(v.Name, func(r rune) bool { return r < ' ' || r == 0x7f }) >= 0 {
@@ -941,7 +840,6 @@ func (a *API) deleteView(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// DeleteView deletes the operator's view name. A built-in one stays.
 func (a *API) DeleteView(ctx context.Context, st *store.Store, name string) error {
 	if a.builtin(name) {
 		return refuse(http.StatusForbidden, "%q is a built-in view", name)
@@ -984,8 +882,6 @@ func (a *API) catalog(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// CatalogVersion names the catalog as this process has it: a hash of its
-// reference, so it changes whenever any entry does.
 func CatalogVersion() string {
 	sum := sha256.Sum256([]byte(catalog.Markdown(catalog.Specs(""))))
 	return hex.EncodeToString(sum[:6])
@@ -1010,8 +906,6 @@ func (a *API) components(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, Components{Components: append([]Component{}, cs...)})
 }
 
-// ListComponents is what is running: the Components hook's, or this
-// process's registry.
 func (a *API) ListComponents(ctx context.Context) ([]Component, error) {
 	if a.Components != nil {
 		return a.Components(ctx)
@@ -1019,10 +913,6 @@ func (a *API) ListComponents(ctx context.Context) ([]Component, error) {
 	return lifecycle.Components(), nil
 }
 
-// recoverFile copies what can still be read of a logbook.db that was moved
-// aside as corrupt (store.Quarantine: logbook.db.corrupt-<time>) into the
-// store, each event with keyword recovered: the newest such file, or the
-// one {"file"} names.
 func (a *API) recoverFile(w http.ResponseWriter, r *http.Request) {
 	h, st, ok := a.book(w)
 	if !ok {
@@ -1044,7 +934,7 @@ func (a *API) recoverFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "no quarantined logbook.db (logbook.db.corrupt-<time>) to recover from")
 		return
 	}
-	slices.Sort(found) // by the time in the name
+	slices.Sort(found)
 	path := found[len(found)-1]
 	n, err := store.Salvage(r.Context(), path, st)
 	out := Recovered{File: filepath.Base(path), Recovered: n}
@@ -1055,9 +945,6 @@ func (a *API) recoverFile(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// verify checks the database's integrity (SQLite's quick_check), and for
-// log=security walks the Security log's chain against its key, anchor and
-// witness. Each check files its Security record.
 func (a *API) verify(w http.ResponseWriter, r *http.Request) {
 	h, st, ok := a.book(w)
 	if !ok {
@@ -1083,7 +970,7 @@ func (a *API) verify(w http.ResponseWriter, r *http.Request) {
 		out.Note = "the Security log's chain can't be checked from this process"
 	default:
 		v, err := a.Security.Verify(r.Context())
-		if err != nil { // it could not look, which is not a break
+		if err != nil {
 			out.Note = "the Security log's chain was not checked: " + err.Error()
 			break
 		}
@@ -1093,7 +980,6 @@ func (a *API) verify(w http.ResponseWriter, r *http.Request) {
 		}
 		out.Chain = c
 	}
-	// The chain's result is recorded by Security.Verify; this is the database's.
 	if len(problems) == 0 {
 		a.Record(r.Context(), h, catalog.LogVerified, "*", "logbook.db passed SQLite's quick check")
 	} else {
@@ -1102,10 +988,6 @@ func (a *API) verify(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// auditBundle writes the Security log's audit export bundle: its records
-// from since to until (a duration back from now, or a time, as in a
-// filter), with their chain, verifiable offline with the key. The exporter
-// records the export.
 func (a *API) auditBundle(w http.ResponseWriter, r *http.Request) {
 	h, ok := a.hub(w)
 	if !ok {
@@ -1132,15 +1014,13 @@ func (a *API) auditBundle(w http.ResponseWriter, r *http.Request) {
 	kv := []any{"since", v.Get("since"), "until", v.Get("until")}
 	cw := &counter{w: w}
 	if err := a.Security.Export(r.Context(), cw, bounds[0], bounds[1]); err != nil {
-		if cw.n == 0 { // nothing is out yet: say why
+		if cw.n == 0 {
 			writeError(w, http.StatusInternalServerError, err.Error())
 		}
 		h.Logf("logbook", slog.LevelWarn, "logbook: an audit export stopped before its end", append(kv, "err", err)...)
 	}
 }
 
-// reveal masks the sensitive values of evs, unless the request asks for
-// them with sensitive=1: then it files the reveal's Security record.
 func (a *API) reveal(r *http.Request, h *logs.Hub, f query.Filter, evs []event.Event) {
 	if !flag(r.URL.Query(), "sensitive") {
 		Mask(evs)
@@ -1166,10 +1046,6 @@ func (a *API) reveal(r *http.Request, h *logs.Hub, f query.Filter, evs []event.E
 	}
 }
 
-// Record files the Security record of an action taken through the API, or
-// the dashboard's Logs page, on the log book (as catalog.AuditLogAdmin does,
-// through this hub). The action stands if the record fails; the failure is
-// logged.
 func (a *API) Record(ctx context.Context, h *logs.Hub, d *event.Def, log, details string) {
 	surface := a.Surface
 	if surface == "" {
@@ -1181,7 +1057,6 @@ func (a *API) Record(ctx context.Context, h *logs.Hub, d *event.Def, log, detail
 	}
 }
 
-// FilterLog is the one log a filter names, or * for any other filter.
 func FilterLog(f query.Filter) string {
 	var log string
 	for _, t := range f.Terms {
@@ -1198,7 +1073,6 @@ func FilterLog(f query.Filter) string {
 	return log
 }
 
-// Mask replaces the value of every sensitive field of evs with event.Masked.
 func Mask(evs []event.Event) {
 	for i := range evs {
 		for j := range evs[i].Data {
@@ -1230,7 +1104,6 @@ func cursor(w http.ResponseWriter, s string) (store.Cursor, bool) {
 	return c, true
 }
 
-// Duration reads a duration as Go writes one (90s, 15m, 2h) or in days (7d).
 func Duration(s string) (time.Duration, error) {
 	if n, ok := strings.CutSuffix(strings.TrimSpace(s), "d"); ok {
 		days, err := strconv.ParseFloat(n, 64)
@@ -1247,8 +1120,6 @@ func flag(v url.Values, key string) bool {
 	return b
 }
 
-// number is the query parameter key, def when absent or not positive, at
-// most max.
 func number(v url.Values, key string, def, max int) int {
 	n, err := strconv.Atoi(v.Get(key))
 	if err != nil || n <= 0 {
@@ -1271,7 +1142,6 @@ func nonNil(evs []event.Event) []event.Event {
 	return evs
 }
 
-// counter counts what goes through to w.
 type counter struct {
 	w io.Writer
 	n int64
@@ -1283,8 +1153,6 @@ func (c *counter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// Error is a request the API refuses, with the status it answers: what the
-// functions the handlers share with the dashboard's Logs page return.
 type Error struct {
 	Status int
 	Msg    string
@@ -1296,7 +1164,6 @@ func refuse(status int, format string, args ...any) error {
 	return &Error{Status: status, Msg: fmt.Sprintf(format, args...)}
 }
 
-// fail writes err: an *Error with its status, anything else as a 500.
 func fail(w http.ResponseWriter, err error) {
 	var e *Error
 	if errors.As(err, &e) {

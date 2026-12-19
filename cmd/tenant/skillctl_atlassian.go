@@ -1,12 +1,5 @@
 package main
 
-// TEN-160: Atlassian (Jira) catalog entry for the `/configure` skill-config
-// surface — mirrors the gsuite pattern (TEN-65/71). Two auth modes: "oauth"
-// (browser sign-in via the Developer Console app — the Probe runs the
-// localhost-callback flow and caches the token) and "token" (paste a personal
-// API token). The probe reuses the runtime plugin's auth code (atlassian.Open /
-// atlassian.Authorize) so /configure hits the exact same paths the agent does.
-
 import (
 	"context"
 	"errors"
@@ -19,8 +12,6 @@ import (
 	"tenant/internal/plugins/atlassian"
 )
 
-// atlassianMCPURL is Atlassian's official hosted Remote MCP Server. The "mcp"
-// auth mode connects to it directly (zero app setup) — the recommended path.
 const atlassianMCPURL = "https://mcp.atlassian.com/v1/mcp"
 
 func atlassianSkillKind() skillKind {
@@ -56,13 +47,13 @@ func atlassianSkillKind() skillKind {
 			{Key: "api_token", Prompt: "API token (id.atlassian.com → Security → API tokens)", Secret: true, Required: true, ShowIf: showIf("token")},
 		},
 		Probe:        probeAtlassian,
-		ProbeTimeout: 5 * time.Minute, // browser sign-in can take a few minutes
+		ProbeTimeout: 5 * time.Minute,
 	}
 }
 
 func validateAtlassianSite(s string) error {
 	if s == "" {
-		return nil // framework enforces Required; probe re-checks
+		return nil
 	}
 	if !strings.HasPrefix(s, "https://") {
 		return fmt.Errorf("site must start with https:// (e.g. https://you.atlassian.net)")
@@ -85,19 +76,12 @@ func atlassianAuthNote(value string) (string, bool) {
 	return "", false
 }
 
-// atlassianMCPConnector connects to a remote MCP server (browser sign-in),
-// persists it, and brings its tools live — returns a human-readable identity.
-// Injected at runtime (it needs the live tool mux); nil in tests / cold probes.
 type atlassianMCPConnector func(ctx context.Context, url string) (string, error)
 
-// probeAtlassian verifies the configured auth. oauth reuses a cached token (no
-// browser) when possible, falling back to the browser sign-in only when needed.
 func probeAtlassian(ctx context.Context, creds *credentials, settings map[string]string, _ func() error) (string, error) {
 	return probeAtlassianWith(ctx, creds, settings, "", openBrowser, nil)
 }
 
-// probeJQL is the connect check's one-issue search. The enhanced search
-// endpoint refuses a JQL with no restriction ("unbounded"), so it has one.
 const probeJQL = "created >= -3650d ORDER BY created DESC"
 
 func probeAtlassianWith(ctx context.Context, creds *credentials, settings map[string]string, cfgDir string, openBrowser func(string) error, mcpConnect atlassianMCPConnector) (string, error) {
@@ -144,13 +128,11 @@ func probeAtlassianWith(ctx context.Context, creds *credentials, settings map[st
 			TokenPath:        atlassianTokenPath(cfgDir),
 			OAuthOpenBrowser: openBrowser,
 		}
-		// Reuse a cached token if it still works (no browser re-prompt).
 		if svc, err := atlassian.Open(ctx, cfg); err == nil {
 			if _, _, serr := svc.Jira.Search(ctx, probeJQL, 1, ""); serr == nil {
 				return fmt.Sprintf("connected (cached token) @ %s", site), nil
 			}
 		}
-		// Otherwise run the browser sign-in, then verify.
 		resolved, err := atlassian.Authorize(ctx, cfg)
 		if err != nil {
 			return "", err
@@ -169,15 +151,10 @@ func probeAtlassianWith(ctx context.Context, creds *credentials, settings map[st
 	}
 }
 
-// atlassianTokenPath is the shared protected OAuth token cache location — used by the
-// probe, the toolmux activator, and `tenant atlassian login` so they all agree.
 func atlassianTokenPath(cfgDir string) string {
 	return filepath.Join(cfgDir, "atlassian-token.json")
 }
 
-// adaptAtlassianForCfgDir injects cfgDir (native OAuth token cache) + the
-// runtime MCP connector (for the "mcp" auth mode) into the probe. Mirrors
-// adaptGSuiteForCfgDir; leaves a test-installed probe untouched.
 func adaptAtlassianForCfgDir(k skillKind, cfgDir string, mcpConnect atlassianMCPConnector) skillKind {
 	if isProductionAtlassianProbe(k.Probe) {
 		k.Probe = func(ctx context.Context, c *credentials, s map[string]string, _ func() error) (string, error) {

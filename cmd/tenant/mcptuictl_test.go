@@ -18,12 +18,10 @@ func TestRegisterAndForgetMCPRemote(t *testing.T) {
 	if list[0].Enabled || list[0].ToolCount != 0 {
 		t.Errorf("a registered-but-unconnected server should be disabled with 0 tools: %+v", list[0])
 	}
-	// Idempotent: re-registering the same URL doesn't duplicate.
 	m.RegisterMCPRemote("https://mcp.atlassian.com/v1/mcp")
 	if len(m.RemoteMCPList()) != 1 {
 		t.Errorf("re-register duplicated the server")
 	}
-	// Forget removes it entirely.
 	m.ForgetPlugin(label)
 	if len(m.RemoteMCPList()) != 0 {
 		t.Errorf("forgetPlugin left the server registered")
@@ -40,7 +38,7 @@ func TestMCPControl_Persist(t *testing.T) {
 	if len(lc.MCPRemotes) != 1 {
 		t.Fatalf("persist add: %v", lc.MCPRemotes)
 	}
-	a.persist("https://x/mcp", true) // dedupe
+	a.persist("https://x/mcp", true)
 	if len(lc.MCPRemotes) != 1 {
 		t.Errorf("persist should dedupe: %v", lc.MCPRemotes)
 	}
@@ -66,8 +64,6 @@ func TestMCPControl_Resolve(t *testing.T) {
 	}
 }
 
-// A connector change whose config save fails is still applied live, and the
-// surface that asked is told it will not survive a restart.
 func TestMCPControl_RemoveReportsUnsavedChange(t *testing.T) {
 	m := newToolMux()
 	label := m.RegisterMCPRemote("https://x.test/mcp")

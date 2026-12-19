@@ -15,19 +15,19 @@ func TestToolRules_MatchingAndPrecedence(t *testing.T) {
 			t.Fatalf("Set(%q): %v", p, err)
 		}
 	}
-	must("write_note", "allow")                   // bare name: any connector, or the local tool
-	must("mcp:127.0.0.1:9000:write_note", "deny") // exact id beats the bare name
-	must("mcp:127.0.0.1:9001:*", "allow")         // glob: that whole server
-	must("delete_*", "deny")                      // glob on a bare name: any connector
-	must("*:search_*", "allow")                   // glob with a connector prefix
-	must("os_exec", "ask")                        // a local tool, exact
+	must("write_note", "allow")
+	must("mcp:127.0.0.1:9000:write_note", "deny")
+	must("mcp:127.0.0.1:9001:*", "allow")
+	must("delete_*", "deny")
+	must("*:search_*", "allow")
+	must("os_exec", "ask")
 
 	cases := map[string]string{
-		"mcp:127.0.0.1:9000:write_note": "deny",  // exact wins over the bare-name allow
-		"mcp:127.0.0.1:9002:write_note": "allow", // bare name matches on another connector
-		"write_note":                    "allow", // …and the local tool of that name
-		"mcp:127.0.0.1:9001:anything":   "allow", // server glob
-		"mcp:127.0.0.1:9001:delete_all": "allow", // two globs: the server glob has more literal characters than "delete_*", so it wins — deny deletes there with mcp:127.0.0.1:9001:delete_*
+		"mcp:127.0.0.1:9000:write_note": "deny",
+		"mcp:127.0.0.1:9002:write_note": "allow",
+		"write_note":                    "allow",
+		"mcp:127.0.0.1:9001:anything":   "allow",
+		"mcp:127.0.0.1:9001:delete_all": "allow",
 		"mcp:host:delete_user":          "deny",
 		"mcp:host:search_users":         "allow",
 		"os_exec":                       "ask",
@@ -47,7 +47,6 @@ func TestToolRules_MatchingAndPrecedence(t *testing.T) {
 	}
 }
 
-// Two globs matching the same action: the one with more literal characters wins.
 func TestToolRules_GlobSpecificity(t *testing.T) {
 	r := NewRules()
 	_ = r.Set("mcp:127.0.0.1:9001:*", "allow")
@@ -75,13 +74,9 @@ func TestGlobMatch(t *testing.T) {
 	}
 }
 
-// matchesRef is matchesFrom of glob_core.go, the definition the proof holds
-// globMatch to, worked out as a table from the ends of both strings, so a long
-// pair takes no longer than its lengths multiplied. The proof is about the
-// source; these tests hold the compiled function to the same definition.
 func matchesRef(p, s string) bool {
-	row := make([]bool, len(s)+1) // row[j] is matchesFrom(p, s, i, j)
-	row[len(s)] = true            // i == len(p): only the end of s matches
+	row := make([]bool, len(s)+1)
+	row[len(s)] = true
 	for i := len(p) - 1; i >= 0; i-- {
 		next := row
 		row = make([]bool, len(s)+1)
@@ -97,13 +92,12 @@ func matchesRef(p, s string) bool {
 	return row[0]
 }
 
-// allStrings is every string over alphabet of at most max bytes.
 func allStrings(alphabet string, max int) []string {
 	out := []string{""}
 	for start, n := 0, 0; n < max; n++ {
 		end := len(out)
 		for _, w := range out[start:end] {
-			for i := 0; i < len(alphabet); i++ { // bytes, not runes
+			for i := 0; i < len(alphabet); i++ {
 				out = append(out, w+alphabet[i:i+1])
 			}
 		}
@@ -112,10 +106,6 @@ func allStrings(alphabet string, max int) []string {
 	return out
 }
 
-// Every short pattern against every short string, twice: once with long
-// strings of two letters, and once with the bytes a matcher could take for
-// something else in the string as well as the pattern: the wildcards
-// themselves, a '/', a capital, and a byte above 0x7f.
 func TestGlobMatchIsTheDefinition(t *testing.T) {
 	for _, c := range []struct {
 		patterns, strings string
@@ -134,9 +124,6 @@ func TestGlobMatchIsTheDefinition(t *testing.T) {
 	}
 }
 
-// A megabyte of action against rules made to make a matcher go back and try
-// again. The matcher this one replaced took 33 s for 800 bytes of 'a' against
-// *a*a*a*b. This one's time grows with the two lengths multiplied.
 func TestGlobMatchIsNotSlowedByARule(t *testing.T) {
 	long := strings.Repeat("a", 1<<20)
 	for _, c := range []struct {
@@ -157,7 +144,6 @@ func TestGlobMatchIsNotSlowedByARule(t *testing.T) {
 	}
 }
 
-// go test ./internal/approval -run '^$' -fuzz FuzzGlobMatch
 func FuzzGlobMatch(f *testing.F) {
 	for _, seed := range [][2]string{
 		{"", ""}, {"*", ""}, {"?", ""}, {"a?c", "abc"}, {"**?*", "x"}, {"*a*a*a*b", "aaaaaaaaab"},
@@ -193,7 +179,7 @@ func TestToolRules_ValidationPersistLoadAndOrder(t *testing.T) {
 	if len(persisted) != 0 {
 		t.Fatal("rejected rules must not persist")
 	}
-	_ = r.Set(" write_note ", "ALLOW") // trimmed + normalized
+	_ = r.Set(" write_note ", "ALLOW")
 	_ = r.Set("delete_*", "deny")
 	_ = r.Set("mcp:h:1:x", "ask")
 	if len(persisted) != 3 || persisted[2]["write_note"] != "allow" || persisted[2]["mcp:h:1:x"] != "ask" {
@@ -207,7 +193,6 @@ func TestToolRules_ValidationPersistLoadAndOrder(t *testing.T) {
 		t.Errorf("Rules() order = %+v (exact, then names, then globs)", rules)
 	}
 
-	// Load replaces without persisting and skips junk.
 	before := len(persisted)
 	n, skipped := r.Load(map[string]string{"a_*": "deny", "bad one": "allow", "b": "nope", "c": "prompt"})
 	if n != 2 || skipped != 2 || len(persisted) != before {
@@ -222,10 +207,6 @@ func TestToolRules_ValidationPersistLoadAndOrder(t *testing.T) {
 	}
 }
 
-// TEN-491: command rules decide a shell command by its text, per segment:
-// deny > ask > allow, every segment must match for an allow, an exact rule
-// is that command alone, and they never match an action id. "Always" on a
-// command's prompt names its family.
 func TestToolRules_CommandRules(t *testing.T) {
 	r := NewRules()
 	for p, m := range map[string]string{"os_exec(brew install *)": "allow", "os_exec(rm *)": "deny", "os_exec(git push)": "ask", "os_exec(brew *)": "ask"} {
@@ -234,18 +215,15 @@ func TestToolRules_CommandRules(t *testing.T) {
 		}
 	}
 	for cmd, want := range map[string]string{
-		"brew install jq":             "allow", // the longer prefix beats os_exec(brew *)
-		"brew  install   jq":          "allow", // spaces folded
-		"brew upgrade":                "ask",
-		"brew install jq && rm -rf x": "deny", // any deny denies
-		"git push":                    "ask",
-		"git push origin main":        "", // an exact rule is that command alone
-		"brew install jq | tee log":   "", // an unmatched segment: no allow
-		"ls -la":                      "",
-		"echo $(rm x)":                "deny", // a subshell is a segment too
-		// TEN-534: PowerShell ends a statement at a lone carriage return, so
-		// what follows one is a command of its own: an allow for the first does
-		// not cover it, and a deny for it binds.
+		"brew install jq":                "allow",
+		"brew  install   jq":             "allow",
+		"brew upgrade":                   "ask",
+		"brew install jq && rm -rf x":    "deny",
+		"git push":                       "ask",
+		"git push origin main":           "",
+		"brew install jq | tee log":      "",
+		"ls -la":                         "",
+		"echo $(rm x)":                   "deny",
 		"brew install jq\rRemove-Item x": "",
 		"brew install jq\rrm -rf x":      "deny",
 		"brew install jq\r\nrm -rf x":    "deny",
@@ -289,11 +267,8 @@ func TestToolRules_CommandRules(t *testing.T) {
 	}
 }
 
-// A pattern that is not UTF-8 cannot be saved as it is: JSON would write each
-// stray byte as U+FFFD, so the file would hold another, longer pattern than
-// the one that was checked. It is refused where every rule is checked.
 func TestToolRules_PatternMustBeUTF8(t *testing.T) {
-	stray := strings.Repeat("\xb5", 65) + "000000" // 71 bytes here, 201 once saved
+	stray := strings.Repeat("\xb5", 65) + "000000"
 	for _, p := range []string{stray, "os_exec(" + stray + " *)", "delete_\xff*", "\xc3"} {
 		r := NewRules()
 		if err := r.Set(p, "deny"); err == nil {
@@ -306,7 +281,6 @@ func TestToolRules_PatternMustBeUTF8(t *testing.T) {
 			t.Errorf("a file with the pattern %q loads it: %v", p, got)
 		}
 	}
-	// What is accepted survives the trip through the settings file unchanged.
 	r := NewRules()
 	for _, p := range []string{"os_exec(systemctl status *)", "delete_*", "größe_*", "os_exec(echo ✓ *)"} {
 		if err := r.Set(p, "allow"); err != nil {
@@ -326,9 +300,6 @@ func TestToolRules_PatternMustBeUTF8(t *testing.T) {
 	}
 }
 
-// An os_exec deny refuses a skill's script (TEN-590) whatever rule matches
-// the script: a pattern (skill_*, *_script) or its own allow. os_python's own
-// rule still wins over os_exec's.
 func TestExecDenyRefusesSkillScripts(t *testing.T) {
 	for _, own := range []string{"skill_*", "*_script", "skill_script"} {
 		r := NewRules()
@@ -346,10 +317,6 @@ func TestExecDenyRefusesSkillScripts(t *testing.T) {
 	}
 }
 
-// os_python (TEN-584) and skill_script (TEN-590) follow os_exec's rule when
-// they have none of their own: a rule written for commands is not stepped
-// around by running Python or a skill's script. Their own rule wins, and a
-// command rule never judges them.
 func TestPythonFollowsTheExecRule(t *testing.T) {
 	for _, action := range []string{"os_python", "skill_script"} {
 		r := NewRules()
@@ -372,9 +339,6 @@ func TestPythonFollowsTheExecRule(t *testing.T) {
 	}
 }
 
-// Denies (TEN-670) is what an approver with nobody to ask still owes: a deny
-// tool rule, a deny command rule a shell command's text matches, os_exec's
-// deny for a skill's script. An ask or an allow is not a deny.
 func TestRulesDenies(t *testing.T) {
 	r := NewRules()
 	if r.Denies("os_exec", "ls") || (*Rules)(nil).Denies("os_exec", "ls") {

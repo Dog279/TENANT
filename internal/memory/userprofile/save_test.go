@@ -6,10 +6,6 @@ import (
 	"testing"
 )
 
-// Save replaces the profile in one step. It used to remove the old file
-// first on Windows and write through a fixed "<name>.tmp", so a crash
-// between the two left no profile at all, and nothing was flushed before the
-// rename (the power-cut finding of 2026-11-17, fsperm.Replace).
 func TestSaveReplacesAnExistingProfile(t *testing.T) {
 	dir := t.TempDir()
 	for _, body := range []string{"## Identity\n- first", "## Identity\n- second"} {

@@ -17,9 +17,6 @@ func (a *audits) Audit(_ context.Context, e *event.Event) error {
 	return nil
 }
 
-// AuditLogAdmin files one Security record per action on the log book: which
-// log, what was done, by whom and from where. With no log book to take it,
-// it says so rather than pretending.
 func TestAuditLogAdminFilesTheAction(t *testing.T) {
 	ctx := context.Background()
 	if err := AuditLogAdmin(ctx, LogCleared, "turns", "412 events", "operator", "cli"); !errors.Is(err, event.ErrNoEmitter) {
@@ -58,7 +55,6 @@ func TestAuditLogAdminFilesTheAction(t *testing.T) {
 	if strings.Join(lines, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("records:\n%s\nwant:\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
 	}
-	// actor and surface are the record's own attributes, not data.
 	if e := got[0]; len(e.Data) != 2 || e.Actor != "operator" || e.Surface != "dashboard" {
 		t.Errorf("fields %+v, actor %q, surface %q", e.Data, e.Actor, e.Surface)
 	}

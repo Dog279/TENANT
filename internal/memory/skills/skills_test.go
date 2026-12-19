@@ -22,7 +22,6 @@ func TestUpsertGetListCount(t *testing.T) {
 	if err != nil || id == 0 {
 		t.Fatalf("upsert: id=%d err=%v", id, err)
 	}
-	// Upsert same name updates, not duplicates.
 	if _, err := s.Upsert(ctx, &Skill{AgentID: "a", Name: "deploy", Description: "ship it v2", Recipe: "r2", Embedding: []float32{1, 0, 0}}); err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +75,6 @@ func TestProposedAcceptAndTombstone(t *testing.T) {
 	s := mk(t)
 	ctx := context.Background()
 	id, _ := s.Upsert(ctx, &Skill{AgentID: "a", Name: "p", Description: "p", Recipe: "r", Status: StatusProposed, Embedding: []float32{1}})
-	// Proposed (disabled) is not in live Search.
 	if hits, _ := s.Search(ctx, Query{AgentID: "a", Embedding: []float32{1}, K: 5}); len(hits) != 0 {
 		t.Fatal("proposed skill should not be retrievable until accepted")
 	}

@@ -19,10 +19,6 @@ func savedImage(t *testing.T, name string) model.Image {
 	return model.Image{Path: p, MIME: "image/png", Width: 10, Height: 10, Name: name}
 }
 
-// TEN-493 acceptance 10: a request without images encodes exactly as it did
-// before images existed. The golden is main's toWireMessages output (3794a03)
-// for these messages, including an assistant tool-call replay with empty
-// content (omitted, not "content":"").
 func TestWire_TextOnlyIsByteIdentical(t *testing.T) {
 	const golden = `[{"role":"system","content":"be brief"},{"role":"user","content":"hi"},` +
 		`{"role":"assistant","tool_calls":[{"id":"c1","type":"function","function":{"name":"look","arguments":"{\"a\":1}"}}]},` +

@@ -320,7 +320,7 @@ keep it that way.
 
 ## 6. Hard rules learned the hard way
 
-These are non-negotiable. Comments in `internal/toolmux/mux.go` flag each one.
+These are non-negotiable.
 
 ### 6.1 — `Restore()` must not trigger `onChange`
 
@@ -329,8 +329,8 @@ called `onChange`, the just-loaded state would be re-saved
 immediately, creating noise and a race with the file-writer.
 
 Implementation: `Restore()` directly mutates `m.enabled` without
-going through `SetEnabled`, bypassing the hook (internal/toolmux/mux.go
-comment).
+going through `SetEnabled`, bypassing the hook. The hook is installed
+with `SetOnChange` only after `Restore`, for the same reason.
 
 ### 6.2 — Snapshot under the lock, then unlock BEFORE I/O
 
@@ -339,7 +339,7 @@ notifications. Both are I/O. Holding the mux lock during I/O blocks
 every concurrent tool call.
 
 Pattern: take lock → mutate `m.enabled` → make a defensive copy of
-the map → unlock → call hook with the copy (internal/toolmux/mux.go).
+the map → unlock → call hook with the copy.
 
 ### 6.3 — Activator race: cleanup the loser
 
@@ -349,7 +349,7 @@ discard its build with `go cleanup()` (non-blocking) so its Chrome
 process is killed.
 
 Implementation: `maybeActivate` re-checks under the lock after the
-build (internal/toolmux/mux.go).
+build.
 
 ### 6.4 — `Dispatch` `isError` vs. `err` is a real distinction
 

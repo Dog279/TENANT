@@ -17,7 +17,6 @@ import (
 	"tenant/internal/logs/event"
 )
 
-// capture keeps the dashboard events written while it is installed.
 type capture struct {
 	mu     sync.Mutex
 	events []*event.Event
@@ -31,7 +30,6 @@ func (c *capture) Emit(_ context.Context, e *event.Event) {
 
 func (c *capture) Audit(ctx context.Context, e *event.Event) error { c.Emit(ctx, e); return nil }
 
-// lines renders the dashboard events as "id opcode msg k=v…", one each.
 func (c *capture) lines() []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -51,7 +49,6 @@ func (c *capture) lines() []string {
 	return out
 }
 
-// has reports whether some line contains every part.
 func (c *capture) has(parts ...string) bool {
 	for _, l := range c.lines() {
 		all := true
@@ -65,8 +62,6 @@ func (c *capture) has(parts ...string) bool {
 	return false
 }
 
-// installCapture makes a capture the event emitter for the test. Not for
-// parallel tests: the emitter is process-wide.
 func installCapture(t *testing.T) *capture {
 	c := &capture{}
 	event.Install(c)
@@ -74,8 +69,6 @@ func installCapture(t *testing.T) *capture {
 	return c
 }
 
-// The server's lifecycle, each request (method, route, status: never the
-// query), its own error log and a rejection are all catalogued.
 func TestServeRecordsLifecycleRequestsAndErrors(t *testing.T) {
 	if g := strings.Join(catalog.Group(Events.Log), "/"); g != "Subsystems/Dashboard" {
 		t.Errorf("the dashboard log sits in %q of the viewer's tree", g)
@@ -100,7 +93,7 @@ func TestServeRecordsLifecycleRequestsAndErrors(t *testing.T) {
 		}
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
-			return 0 // the panicking handler drops the connection
+			return 0
 		}
 		resp.Body.Close()
 		return resp.StatusCode
@@ -136,8 +129,6 @@ func TestServeRecordsLifecycleRequestsAndErrors(t *testing.T) {
 	}
 }
 
-// Every rejection the secure envelope makes, and a failed sign-in, is
-// catalogued with its reason.
 func TestRejectionsAreCatalogued(t *testing.T) {
 	c := installCapture(t)
 	s := withSession(New(Config{Addr: "127.0.0.1:9770", Auth: "tok"}, nil, nil, nil, nil, nil))
@@ -178,8 +169,6 @@ func TestRejectionsAreCatalogued(t *testing.T) {
 	}
 }
 
-// A live stream is an activity from connect to disconnect (the Logs page's
-// tail), and a page that fell behind the broker is reported once.
 func TestStreamsConnectDisconnectAndLag(t *testing.T) {
 	c := installCapture(t)
 	s, _, _ := logsBook(t)

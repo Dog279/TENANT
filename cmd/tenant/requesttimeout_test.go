@@ -10,8 +10,6 @@ import (
 	"tenant/internal/model"
 )
 
-// providers.<name>.request_timeout reaches every generation profile the
-// provider builds, and a value that isn't a positive duration is refused.
 func TestRequestTimeout_ProviderToProfiles(t *testing.T) {
 	for _, p := range vllmGenProfiles(genProfileOpts{endpoint: "https://x", model: "m", requestTimeout: 90 * time.Second}) {
 		if p.RequestTimeout != 90*time.Second {
@@ -36,9 +34,6 @@ func TestRequestTimeout_ProviderToProfiles(t *testing.T) {
 	}
 }
 
-// providers.<name>.max_tool_result_tokens in config.json reaches every
-// generation profile, both on a live swap (genProfiles) and at launch
-// (applyProviderLimits in finishModelRouter) (TEN-686).
 func TestMaxToolResultTokens_ProviderToProfiles(t *testing.T) {
 	dir := t.TempDir()
 	cfg := `{"provider":"a","providers":{"a":{"kind":"anthropic","model":"claude-test","max_tool_result_tokens":2048,"lazy_tools_above":60,"skills_inline":true}}}`

@@ -1,7 +1,5 @@
 package tui
 
-// Model commands: /model, /route, /ceiling, /reasoning, /eval, /judge.
-
 import (
 	"fmt"
 	"strconv"
@@ -12,9 +10,6 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-// slashJudge runs /judge: the Judge, a decision model in the loop of a turn
-// (TEN-510, TEN-516). Setting it up is a short prompt: the server's address,
-// then its key (hidden; blank for none).
 func slashJudge(m *model, line string) tea.Cmd {
 	_, _, arg := slashParts(line)
 	j := m.cfg.Judge
@@ -35,8 +30,6 @@ func slashJudge(m *model, line string) tea.Cmd {
 		if on {
 			m.sysChat("judge: asking the server first…")
 		}
-		// Off the UI goroutine: switching on asks the server, which can take
-		// a while on a cold start.
 		return func() tea.Msg {
 			status, err := j.Set(on)
 			if err != nil {
@@ -71,11 +64,6 @@ func slashJudge(m *model, line string) tea.Cmd {
 	return nil
 }
 
-// judgeUseFlow asks for the server's address, then its key (hidden; blank =
-// none, as a local Clef is called), saves the key, points the Judge at the
-// server (which asks it one question first) and switches it on. Each step is
-// a /setup-style entry: the next line is the value, /cancel or Esc leaves
-// everything as it was.
 func (m *model) judgeUseFlow(kind, modelID string) tea.Cmd {
 	j := m.cfg.Judge
 	saved, hasKey := j.Saved()
@@ -92,7 +80,6 @@ func (m *model) judgeUseFlow(kind, modelID string) tea.Cmd {
 			key = strings.TrimSpace(key)
 			m.sysChat("judge: asking the server first…")
 			return func() tea.Msg {
-				// The server is asked with this key first; a refusal saves nothing.
 				status, err := j.Setup(kind, addr, key, modelID)
 				if err != nil {
 					return sysChatMsg{text: "judge: " + err.Error() + " — nothing saved"}
@@ -116,7 +103,6 @@ func (m *model) judgeUseFlow(kind, modelID string) tea.Cmd {
 	return nil
 }
 
-// slashModel runs /model, /models.
 func slashModel(m *model, line string) tea.Cmd {
 	_, _, arg := slashParts(line)
 	if cmd := m.handleModel(arg); cmd != nil {
@@ -125,20 +111,17 @@ func slashModel(m *model, line string) tea.Cmd {
 	return nil
 }
 
-// slashEval runs /eval.
 func slashEval(m *model, line string) tea.Cmd {
 	_, _, arg := slashParts(line)
 	m.handleEval(arg)
 	return nil
 }
 
-// slashRoute runs /route.
 func slashRoute(m *model, line string) tea.Cmd {
 	_, _, arg := slashParts(line)
 	return m.handleRoute(arg)
 }
 
-// slashCeiling runs /ceiling, /loops, /loop-ceiling.
 func slashCeiling(m *model, line string) tea.Cmd {
 	_, _, arg := slashParts(line)
 	if m.cfg.Models == nil {
@@ -167,7 +150,6 @@ func slashCeiling(m *model, line string) tea.Cmd {
 	return nil
 }
 
-// slashRepeatGuard runs /ceiling repeat [n|off|default] (TEN-506).
 func slashRepeatGuard(m *model, args []string) tea.Cmd {
 	if len(args) == 0 {
 		m.sysChat(repeatGuardLine(m.cfg.Models.RepeatGuard()))
@@ -175,7 +157,7 @@ func slashRepeatGuard(m *model, args []string) tea.Cmd {
 	}
 	var n int
 	switch a := strings.ToLower(args[0]); a {
-	case "off", "0": // 0 = off, as on the dashboard
+	case "off", "0":
 		n = -1
 	case "default":
 		n = 0
@@ -204,7 +186,6 @@ func repeatGuardLine(n int) string {
 	return fmt.Sprintf("repeat guard = %d (the same tool calls getting the same results this many rounds in a row end the turn) — set with /ceiling repeat <n|off>", n)
 }
 
-// slashReasoning runs /reasoning, /effort.
 func slashReasoning(m *model, line string) tea.Cmd {
 	_, _, arg := slashParts(line)
 	if m.cfg.Models == nil {
@@ -217,10 +198,6 @@ func slashReasoning(m *model, line string) tea.Cmd {
 	return nil
 }
 
-// handleEval powers /eval: view + live-tune the nightly eval schedule
-// (TEN-196). Mutations persist via the control and re-arm the scheduler in
-// place; "now" rides the improve scheduler's own goroutine, so the run lands
-// in the feed and trend log exactly like a scheduled one.
 func (m *model) handleEval(arg string) {
 	if f := strings.Fields(arg); len(f) > 0 && f[0] == "model" {
 		m.handleQualityModel(f[1:])
@@ -264,9 +241,6 @@ func (m *model) handleEval(arg string) {
 	}
 }
 
-// handleQualityModel powers /eval model: the Quality model, the model that
-// grades eval answers (TEN-91, renamed in TEN-516). Default: the main model
-// grades its own; set a separate one for `tenant eval` + the nightly check.
 func (m *model) handleQualityModel(f []string) {
 	q := m.cfg.Quality
 	if q == nil {
@@ -306,8 +280,6 @@ func (m *model) handleQualityModel(f []string) {
 	}
 }
 
-// handleRoute powers /route. Probe/stat reads run off the UI goroutine; config
-// mutations are short atomic writes and apply to the next turn.
 func (m *model) handleRoute(arg string) tea.Cmd {
 	if m.cfg.Route == nil {
 		m.sysChat("prompt routing not available in this session")
@@ -363,14 +335,6 @@ func (m *model) handleRoute(arg string) tea.Cmd {
 	}
 }
 
-// handleModel runs /model subcommands: bare list, `use <name>` (live swap of
-// the primary), and `add <name> <endpoint> [tool-format]` (register a new
-// vLLM backend mid-session).
-// handleModel runs a /model sub-command and returns an optional tea.Cmd
-// (currently only add-cloud uses this — to dispatch the variant picker
-// after the live model-list fetch finishes asynchronously). Named
-// return lets the existing bare `return` statements stay as no-cmd
-// short-circuits without churning every case.
 func (m *model) handleModel(arg string) (cmd tea.Cmd) {
 	if m.cfg.Models == nil {
 		m.sysChat("model switching is not available in this session")
@@ -383,8 +347,6 @@ func (m *model) handleModel(arg string) (cmd tea.Cmd) {
 	}
 	switch strings.ToLower(f[0]) {
 	case "vision":
-		// /model vision [on|off|auto]: whether the active model is sent images
-		// (TEN-493). Live; saved per provider.
 		if len(f) == 1 {
 			m.sysChat(m.cfg.Models.Vision() + "\n(set with /model vision on|off|auto; auto lets Tenant probe the model)")
 			return
@@ -398,8 +360,6 @@ func (m *model) handleModel(arg string) (cmd tea.Cmd) {
 		m.sysChat(status)
 		return
 	case "reload", "refresh":
-		// Re-resolve the active provider's key (env/credentials.json) + hot-swap
-		// it live — for picking up a rotated key without a restart.
 		m.appendFeed(cDim.Render("⟳ reloading active provider key…"))
 		status, err := m.cfg.Models.ReloadKeys()
 		if err != nil {
@@ -411,8 +371,6 @@ func (m *model) handleModel(arg string) (cmd tea.Cmd) {
 		}
 		return
 	case "fallback":
-		// `/model fallback` shows the chain; `/model fallback <name...>` sets it;
-		// `/model fallback off` clears it. (TEN-246)
 		if len(f) == 1 {
 			chain := m.cfg.Models.Fallback()
 			if len(chain) == 0 {
@@ -436,15 +394,9 @@ func (m *model) handleModel(arg string) (cmd tea.Cmd) {
 		return
 	case "use", "switch":
 		if len(f) < 2 {
-			// No provider named → open the arrow-key picker: pick a provider →
-			// fetch its live cloud models → pick → swap. (TEN-173)
 			cmd = m.startModelPicker()
 			return
 		}
-		// Optional third arg: a model variant to pin on this provider.
-		// Useful for multi-variant providers (Z.ai's glm-*, OpenAI's
-		// gpt-*). Empty preserves the saved model. Use `/model models
-		// <name>` to discover what's served.
 		modelOverride := ""
 		if len(f) >= 3 {
 			modelOverride = f[2]
@@ -462,26 +414,18 @@ func (m *model) handleModel(arg string) (cmd tea.Cmd) {
 			return
 		}
 		if active != "" {
-			m.cfg.Model = active // status bar reflects the new primary
+			m.cfg.Model = active
 		}
-		// The status leads with ✓ (connected) or ⚠ (switched but degraded);
-		// color the feed line accordingly.
 		feedStyle := cOK
 		if !strings.HasPrefix(status, "✓") {
 			feedStyle = cErr
 		}
 		m.appendFeed(feedStyle.Render(status))
 		m.sysChat(status)
-		// If the swapped-to endpoint is unreachable, start auto-reconnect now
-		// (don't make the user send a doomed message first).
 		if strings.Contains(status, "UNREACHABLE") && m.cfg.Reconnect != nil {
 			m.cfg.Reconnect.OnGenerationDown()
 		}
 	case "add":
-		// /model add <name> <endpoint> [tool-format]
-		// Keyless catalog kinds need neither an endpoint nor an API key:
-		// `/model add claudecode` registers the Claude Code subscription
-		// backend (claude -p) straight from the provider catalog.
 		if len(f) == 2 {
 			status, err := m.cfg.Models.AddModel(f[1], "", "")
 			if err != nil {
@@ -509,12 +453,9 @@ func (m *model) handleModel(arg string) (cmd tea.Cmd) {
 			m.sysChat(status)
 		}
 		if len(f) >= 4 {
-			doAdd(f[3]) // explicit format
+			doAdd(f[3])
 			return
 		}
-		// No tool format given → arrow-key picker instead of silently defaulting
-		// to gemma (a wrong format makes the model emit tool calls Tenant can't
-		// parse). TEN-138. doAdd runs in the Update goroutine via onSelect.
 		cmd = startPickerCmd(&listPicker{
 			title:    "Tool format for " + name + " — how the model emits tool calls",
 			hint:     "↑/↓ select · enter add · esc cancel  (match your model family; qwen for Qwen, etc.)",
@@ -534,13 +475,6 @@ func (m *model) handleModel(arg string) (cmd tea.Cmd) {
 		})
 		return
 	case "add-cloud", "addcloud":
-		// /model add-cloud <kind> <api-key>
-		// One-shot setup for keyed cloud providers (zai, openai, grok, anthropic)
-		// — pulls endpoint + default model + tool format from the catalog,
-		// stores the key in credentials.json (0600). After the add succeeds,
-		// fetches the live model catalog and shows an arrow-key picker so
-		// the operator can pin a variant (glm-4.6 vs glm-5.1 etc.) without
-		// dropping to the CLI or editing config.json.
 		if len(f) < 3 {
 			m.sysChat("usage: /model add-cloud <kind> <api-key>   e.g. /model add-cloud zai sk-xxxx   (kinds: zai, openai, grok, anthropic)")
 			return
@@ -554,9 +488,6 @@ func (m *model) handleModel(arg string) (cmd tea.Cmd) {
 		}
 		m.appendFeed(cOK.Render("＋ cloud backend added: " + kind))
 		m.sysChat(status)
-		// Fetch live model variants in a tea.Cmd so the UI stays
-		// responsive. On return, dispatch pickerStartMsg with the
-		// onSelect wired to pin the choice.
 		ctl := m.cfg.Models
 		providerName := kind
 		cmd = func() tea.Msg {
@@ -600,9 +531,6 @@ func (m *model) handleModel(arg string) (cmd tea.Cmd) {
 		m.appendFeed(cSys.Render("－ backend removed: " + f[1]))
 		m.sysChat(status)
 	case "models", "model-list", "list-models":
-		// /model models [<name>] — discover available model variants from
-		// the provider's endpoint (live fetch). Without a name, queries
-		// the currently-active provider.
 		target := ""
 		if len(f) >= 2 {
 			target = f[1]
@@ -628,7 +556,6 @@ func (m *model) handleModel(arg string) (cmd tea.Cmd) {
 		b.WriteString("\nswitch + pin a variant with: /model use " + name + " <model>")
 		m.sysChat(strings.TrimRight(b.String(), "\n"))
 	case "pick", "picker", "choose":
-		// Arrow-key picker: pick provider → live cloud models → swap. (TEN-173)
 		cmd = m.startModelPicker()
 		return
 	default:
@@ -637,7 +564,6 @@ func (m *model) handleModel(arg string) (cmd tea.Cmd) {
 	return cmd
 }
 
-// renderModelList builds the /model listing as (plain, styled).
 func (m *model) renderModelList() (string, string) {
 	models := m.cfg.Models.ModelList()
 	if len(models) == 0 {
@@ -675,17 +601,12 @@ func (m *model) renderModelList() (string, string) {
 	return strings.TrimRight(p.String(), "\n"), strings.TrimRight(s.String(), "\n")
 }
 
-// handleReasoning powers /reasoning (alias /effort): tune the active provider's
-// reasoning-effort hint live. Bare → arrow-key picker (off/high/xhigh), mirroring
-// /model pick; `/reasoning <level|off>` sets it directly. Gated to providers that
-// support it (Sakana Fugu) so the operator can't set an effort that would 400.
 func (m *model) handleReasoning(arg string) tea.Cmd {
 	ctl := m.cfg.Models
 	if !ctl.ReasoningSupported() {
 		m.sysChat("the active provider doesn't support reasoning effort — reasoning models (Sakana Fugu) and claudecode do.\nswitch with /model pick, then /reasoning.")
 		return nil
 	}
-	// Direct set: /reasoning <level|off>.
 	if arg != "" {
 		status, err := ctl.SetReasoningEffort(arg)
 		if err != nil {
@@ -696,8 +617,6 @@ func (m *model) handleReasoning(arg string) tea.Cmd {
 		m.sysChat(status)
 		return nil
 	}
-	// Bare /reasoning → arrow-key picker over the ACTIVE kind's level set
-	// (Fugu: high/xhigh; claudecode: the Claude CLI's low→max ladder).
 	items := []string{"off (default)"}
 	items = append(items, ctl.ReasoningLevels()...)
 	valueOf := func(label string) string {
@@ -736,7 +655,6 @@ func (m *model) handleReasoning(arg string) tea.Cmd {
 	})
 }
 
-// reasoningLabel renders a reasoning-effort value for display ("" → "off").
 func reasoningLabel(effort string) string {
 	if strings.TrimSpace(effort) == "" {
 		return "off"
@@ -744,11 +662,6 @@ func reasoningLabel(effort string) string {
 	return effort
 }
 
-// startModelPicker drives the arrow-key model swap (TEN-173): pick a configured
-// provider → fetch its live models from the cloud → pick a model → swap live.
-// Mirrors the /model add-cloud picker chain (provider pick is the extra first
-// stage). Reuses listPicker + the pickerStartMsg async pattern; no backend
-// changes — composes ModelList + ListProviderModels + UseModel.
 func (m *model) startModelPicker() tea.Cmd {
 	infos := m.cfg.Models.ModelList()
 	if len(infos) == 0 {
@@ -757,9 +670,6 @@ func (m *model) startModelPicker() tea.Cmd {
 	}
 	ctl := m.cfg.Models
 
-	// fetchAndPick (STATE 2→3): fetch one provider's live models off the UI
-	// goroutine, then open the model picker. Empty list → switch to the saved
-	// default; fetch error → fail closed with guidance (no swap).
 	fetchAndPick := func(providerName, currentModel string) tea.Cmd {
 		m.appendFeed(cDim.Render("⟳ fetching models from " + providerName + "…"))
 		return func() tea.Msg {
@@ -797,12 +707,10 @@ func (m *model) startModelPicker() tea.Cmd {
 		}
 	}
 
-	// STATE 0: a single provider needs no provider pick.
 	if len(infos) == 1 {
 		return fetchAndPick(infos[0].Name, infos[0].Model)
 	}
 
-	// STATE 1: provider picker.
 	labels := make([]string, 0, len(infos))
 	byLabel := make(map[string]ModelInfo, len(infos))
 	activeLabel := ""
@@ -811,9 +719,6 @@ func (m *model) startModelPicker() tea.Cmd {
 		if info.Model != "" {
 			label += "  ·  " + info.Model
 		}
-		// Guarantee label uniqueness so the label→info round-trip can't mis-route
-		// (mirrors the /configure picker). Provider names are unique config keys,
-		// so this only fires on pathological input — but it's a one-line backstop.
 		base := label
 		for n := 2; ; n++ {
 			if _, dup := byLabel[label]; !dup {
@@ -843,17 +748,10 @@ func (m *model) startModelPicker() tea.Cmd {
 	})
 }
 
-// modelToolFormats are the supported OpenAI-compatible tool-call formats,
-// mirrored from cmd/tenant setup.go's toolFormatOpts. Surfaced by the /model add
-// picker (TEN-138) so a self-hosted backend never silently defaults to gemma.
 var modelToolFormats = []string{"qwen", "gemma", "llama", "mistral", "glm", "openai"}
 
-// defaultToolFormat is the picker's initial highlight — the historical fallback,
-// shown first so the operator sees what they'd have gotten and can change it.
 const defaultToolFormat = "gemma"
 
-// modelCommands are the model, routing, loop-ceiling, reasoning, eval and
-// judge commands.
 func modelCommands() []*slashCommand {
 	return []*slashCommand{
 		{Names: []string{"/model", "/models"}, Section: "model", Run: slashModel,

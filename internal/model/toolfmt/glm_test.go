@@ -9,8 +9,6 @@ import (
 	"tenant/internal/model/toolfmt"
 )
 
-// GLM-4.5+ writes a call as its name on the open tag's line and
-// <arg_key>/<arg_value> pairs: strings bare, anything else JSON.
 func TestGLM_FormatAndParseRoundtrip(t *testing.T) {
 	g := toolfmt.GLM{}
 	prompt, err := g.FormatToolPrompt([]model.ToolSpec{{Name: "get_weather", Description: "weather",
@@ -33,8 +31,6 @@ func TestGLM_FormatAndParseRoundtrip(t *testing.T) {
 	}
 }
 
-// Two calls, the last cut off by max_tokens: its complete pairs still count,
-// and StripToolCalls removes both blocks and keeps the prose.
 func TestGLM_MultipleCallsCutOffAndStrip(t *testing.T) {
 	g := toolfmt.GLM{}
 	text := "<tool_call>a\n<arg_key>x</arg_key>\n<arg_value>1</arg_value>\n</tool_call>\n" +
@@ -54,8 +50,6 @@ func TestGLM_MultipleCallsCutOffAndStrip(t *testing.T) {
 	}
 }
 
-// Prose is no call; the JSON shape is read as Qwen's; a JSON object after
-// the name is the arguments; a <think> block is display-only.
 func TestGLM_OtherShapesAndCleanText(t *testing.T) {
 	g := toolfmt.GLM{}
 	if calls, err := g.ParseToolCalls("write a <tool_call> block with <arg_key> tags to call a tool"); err != nil || calls != nil {

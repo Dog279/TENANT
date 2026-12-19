@@ -18,7 +18,7 @@ type fakeJudge struct {
 	ep     string
 	key    string
 	hasKey bool
-	calls  []string // "set:on", "use:kind|endpoint|model", "key:<len>", "rounds:n"
+	calls  []string
 }
 
 func (f *fakeJudge) Status() string {
@@ -52,9 +52,6 @@ func (f *fakeJudge) Rounds(n int) (string, error) {
 }
 func (f *fakeJudge) Saved() (string, bool) { return f.ep, f.hasKey }
 
-// TEN-510, TEN-516: /judge shows, switches on and off, sets rounds; /model
-// names the judge while it's on; a judge event shows as a ⚖ line; the old
-// /judge loop spelling is usage.
 func TestSlash_Judge(t *testing.T) {
 	fj := &fakeJudge{ep: "http://judge:30000"}
 	fm := &fakeModels{infos: []ModelInfo{{Name: "dgxt", Kind: "vllm", Model: "glm-5.3-flash", Active: true}}}
@@ -71,7 +68,7 @@ func TestSlash_Judge(t *testing.T) {
 	}
 	run := func(line string) {
 		if cmd := m.handleSlash(line); cmd != nil {
-			m.Update(cmd()) // the switch runs off the UI goroutine
+			m.Update(cmd())
 		}
 	}
 	run("/judge on")
@@ -104,9 +101,6 @@ func TestSlash_Judge(t *testing.T) {
 	}
 }
 
-// /judge use clef prompts for the server's address, then its key (hidden),
-// saves the key (blank clears it) and points the Judge at the server. Blank
-// address keeps the saved one; /cancel leaves everything as it was.
 func TestSlash_JudgeUsePrompts(t *testing.T) {
 	fj := &fakeJudge{ep: "http://old:30000", hasKey: true}
 	m := newModel(context.Background(), Config{Judge: fj})
@@ -137,7 +131,6 @@ func TestSlash_JudgeUsePrompts(t *testing.T) {
 		t.Fatalf("after setup: %q entry=%v echo=%v", last(), m.setupEntry != nil, m.input.EchoMode)
 	}
 
-	// Blank address keeps the saved one; blank key clears; a model argument passes through.
 	fj.calls = nil
 	m.handleSlash("/judge use clef clef-mini")
 	m.input.SetValue("")
@@ -150,11 +143,10 @@ func TestSlash_JudgeUsePrompts(t *testing.T) {
 		t.Fatalf("defaults: %v", fj.calls)
 	}
 
-	// /cancel during the prompt changes nothing.
 	fj.calls = nil
 	m.handleSlash("/judge use clef")
 	m.input.SetValue("http://x:1")
-	m.submit() // on the masked key step now
+	m.submit()
 	if m.input.EchoMode != textinput.EchoPassword {
 		t.Fatal("the key step should hide what is typed")
 	}
@@ -164,8 +156,6 @@ func TestSlash_JudgeUsePrompts(t *testing.T) {
 	}
 }
 
-// A judge send-back shows in the chat pane, not only the feed: the answer the
-// operator was reading just stopped, and the pane must say why.
 func TestApplyEvent_JudgeSendBackIsSaidInChat(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})

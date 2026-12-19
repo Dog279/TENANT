@@ -14,9 +14,6 @@ import (
 	"tenant/internal/model"
 )
 
-// A tool call with empty Arguments is valid (no-arg tool) but an empty
-// json.RawMessage marshals to invalid JSON. Append must normalize it to {}
-// rather than failing the whole event (was a recurring warn in the field).
 func TestArchive_AppendNormalizesEmptyToolArgs(t *testing.T) {
 	dir := t.TempDir()
 	w := archive.NewWriter(dir)
@@ -24,9 +21,9 @@ func TestArchive_AppendNormalizesEmptyToolArgs(t *testing.T) {
 	err := w.Append(archive.Event{
 		Timestamp: ts, AgentID: "main", SessionID: "s", Role: "assistant",
 		ToolCalls: []archive.ToolCall{
-			{ID: "1", Name: "now"},                                      // nil Arguments
-			{ID: "2", Name: "x", Arguments: json.RawMessage("  ")},      // blank Arguments
-			{ID: "3", Name: "y", Arguments: json.RawMessage(`{"a":1}`)}, // real args preserved
+			{ID: "1", Name: "now"},
+			{ID: "2", Name: "x", Arguments: json.RawMessage("  ")},
+			{ID: "3", Name: "y", Arguments: json.RawMessage(`{"a":1}`)},
 		},
 	})
 	if err != nil {
@@ -168,13 +165,11 @@ func TestArchive_SanitizesSessionIDPathTraversal(t *testing.T) {
 	dir := t.TempDir()
 	w := archive.NewWriter(dir)
 	ts := time.Date(2026, 5, 16, 0, 0, 0, 0, time.UTC)
-	// Malicious session ID with traversal characters.
 	if err := w.Append(archive.Event{
 		Timestamp: ts, SessionID: "../../etc/passwd", AgentID: "main", Role: "user", Content: "x",
 	}); err != nil {
 		t.Fatalf("Append: %v", err)
 	}
-	// File MUST be under the archive root, not escaped.
 	entries, _ := os.ReadDir(filepath.Join(dir, "archive", "2026-05"))
 	if len(entries) != 1 {
 		t.Fatalf("expected exactly one sanitized file, got %v", entries)
@@ -244,7 +239,7 @@ func TestArchive_StreamFiltersByAgentAndRole(t *testing.T) {
 }
 
 func TestArchive_StreamMissingArchiveDirReturnsNothing(t *testing.T) {
-	dir := t.TempDir() // archive subdir does not exist
+	dir := t.TempDir()
 	r := archive.NewReader(dir)
 	count := 0
 	for _, err := range r.Stream(archive.Filter{}) {
@@ -264,7 +259,6 @@ func TestArchive_StreamSurfacesMalformedLineAsError(t *testing.T) {
 	if err := os.MkdirAll(month, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// Write a valid event then a malformed line.
 	good := `{"ts":"2026-05-16T00:00:00Z","agent_id":"a","session_id":"s","role":"user","content":"good"}`
 	if err := os.WriteFile(filepath.Join(month, "s.jsonl"), []byte(good+"\n{not json}\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -313,7 +307,6 @@ func TestArchive_AppendIsConcurrentSafe(t *testing.T) {
 			t.Errorf("concurrent Append: %v", err)
 		}
 	}
-	// Verify all 10 lines made it.
 	data, err := os.ReadFile(filepath.Join(dir, "archive", "2026-05", "sess1.jsonl"))
 	if err != nil {
 		t.Fatalf("ReadFile: %v", err)
@@ -322,7 +315,6 @@ func TestArchive_AppendIsConcurrentSafe(t *testing.T) {
 	if len(lines) != 10 {
 		t.Fatalf("got %d lines, want 10 (concurrency may have lost writes)", len(lines))
 	}
-	// Each line must be valid JSON (no torn writes).
 	for i, l := range lines {
 		var e archive.Event
 		if err := json.Unmarshal([]byte(l), &e); err != nil {
@@ -382,7 +374,4 @@ func TestArchive_ToolCallAndResultRoundtrip(t *testing.T) {
 	}
 }
 
-// Sanity: ensure ErrNotFound is the right kind of error for callers
-// using errors.Is. (Archive itself doesn't have ErrNotFound, but the
-// pattern is documented at the package level.)
 var _ = errors.Is

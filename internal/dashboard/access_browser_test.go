@@ -14,23 +14,13 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
-// Access forms answer in place (DESIGN.md "Forms that don't reload"), on a
-// phone and on a desktop, signed in through the form. A change far down the
-// page shows its toast where the screen puts it, keeps the scroll and the
-// page (a marker set before it survives), and the row and the status strip
-// show the new setting; the success toast fades. After a confirm step's Yes
-// the step closes. A failure is an alert that stays until closed. A double
-// tap on Remove removes one person, though the second tap lands on the same
-// form holding the next one. A post refused for a stale page shows
-// #toast-fail, and the next post hides it. The page fits throughout.
-// TENANT_UI_SCREENSHOT=<dir> keeps screenshots.
 func TestAccessInlineFormsInChrome(t *testing.T) {
 	for _, size := range [][2]int{{390, 844}, {1280, 800}} {
 		t.Run(fmt.Sprintf("%dx%d", size[0], size[1]), func(t *testing.T) {
 			fa := &permAccess{fakeAccess: fakeAccess{view: AccessView{
 				IMessageAvailable: true, IMessagePerms: harnessPerms(false), Handles: []string{"+15551230001", "+15551230002", "+15551230003"},
 				DiscordAvailable: true, RelayConfigured: true, RelayRunning: true, OperatorSet: true, OperatorID: "4242", ExecOn: true,
-				DiscordPerms: harnessPerms(true), // egress, mcp and sandbox are New and ask
+				DiscordPerms: harnessPerms(true),
 			}}}
 			s := New(Config{Addr: "127.0.0.1:0", Auth: GenerateToken()}, nil, nil, nil, nil, nil)
 			s.SetAccess(fa)
@@ -54,7 +44,6 @@ func TestAccessInlineFormsInChrome(t *testing.T) {
 			}
 			wait := chromedp.WithPollingTimeout(6 * time.Second)
 
-			// One click far down the page: Block on the last Discord row.
 			var at, place []float64
 			var sandbox, strip string
 			err := run(ctx,
@@ -64,9 +53,9 @@ func TestAccessInlineFormsInChrome(t *testing.T) {
 				shot("block"),
 				stayed(t, "Block", row("sandbox"), &at),
 				chromedp.Text(row("sandbox"), &sandbox, chromedp.ByQuery),
-				chromedp.Evaluate(`document.getElementById('ui-status').textContent`, &strip), // behind the bell: read it closed
+				chromedp.Evaluate(`document.getElementById('ui-status').textContent`, &strip),
 				chromedp.Evaluate(`(r => [r.left, innerWidth - r.right, r.top, innerHeight - r.bottom, document.querySelector('.menu-btn').getBoundingClientRect().left - r.right])(document.getElementById('toast').getBoundingClientRect())`, &place),
-				chromedp.Poll(`getComputedStyle(document.getElementById('toast')).visibility === 'hidden'`, nil, wait), // it fades
+				chromedp.Poll(`getComputedStyle(document.getElementById('toast')).visibility === 'hidden'`, nil, wait),
 			)
 			if err != nil {
 				t.Fatalf("Block: %v", err)
@@ -87,7 +76,6 @@ func TestAccessInlineFormsInChrome(t *testing.T) {
 				t.Errorf("on a desktop the toast is top right, under the header; gaps left, right, top, bottom are %v", place)
 			}
 
-			// A confirm step: Allow opens it, Yes closes it and says so.
 			var open bool
 			var mcp string
 			err = run(ctx,
@@ -111,7 +99,6 @@ func TestAccessInlineFormsInChrome(t *testing.T) {
 				t.Errorf("after Yes: a step still open %v, row %q", open, mcp)
 			}
 
-			// A failure: an alert that doesn't fade, and the row as it was.
 			var anim, egress string
 			err = run(ctx, tapsOpen,
 				chromedp.ActionFunc(func(context.Context) error { fa.setFail(true); return nil }),
@@ -132,7 +119,6 @@ func TestAccessInlineFormsInChrome(t *testing.T) {
 				t.Errorf("the alert: animation %q (want none), row %q", anim, egress)
 			}
 
-			// A double tap on the first Remove, 120ms apart at one spot.
 			const remove = `form[action="/access/imessage/deny"] button`
 			var left int
 			err = run(ctx, tapsOpen,
@@ -153,8 +139,6 @@ func TestAccessInlineFormsInChrome(t *testing.T) {
 				t.Errorf("a double tap on Remove sent %v and left %d Remove buttons, want one post and two", denied, left)
 			}
 
-			// A stale page: the list went down to one person elsewhere, so
-			// Remove now needs its confirm step and the server says 428.
 			fa.mu.Lock()
 			fa.view.SingleHandle = true
 			fa.mu.Unlock()
@@ -171,7 +155,7 @@ func TestAccessInlineFormsInChrome(t *testing.T) {
 				stayed(t, "With #toast-fail", third, &at),
 				tapsOpen,
 				markPlace(row("sandbox"), row("sandbox"), &at),
-				chromedp.Click(row("sandbox")+` form:has(input[value="ask"]) button`, chromedp.ByQuery), // a form not used in the last second
+				chromedp.Click(row("sandbox")+` form:has(input[value="ask"]) button`, chromedp.ByQuery),
 				toastSays("ok", "Discord conversations: Leave the sandbox asks you first."),
 				chromedp.Evaluate(failShown, &shown),
 				stayed(t, "After a stale page", row("sandbox"), &at),
@@ -186,20 +170,10 @@ func TestAccessInlineFormsInChrome(t *testing.T) {
 	}
 }
 
-// The tap guard in layout.html on its own: Access has no guard of its own,
-// only each form's throttle, which a tap on another row's form gets past.
-// On a phone, a double tap on an Allow step's Yes, at a spot where another
-// row's control lies once the sheet closes, allows that one setting and
-// does nothing else; a double tap on a step's button low on the screen
-// opens the step and doesn't press the Yes its sheet puts under the finger,
-// and the last step's Cancel can be scrolled clear of its sheet.
-// While the guard is up after an answer, an open step's Cancel and the
-// toast's close button still work; an error doesn't leave it up, and a lost
-// connection, for a form or a button, shows #toast-fail and ends it.
 func TestTapGuardInChrome(t *testing.T) {
 	perms := harnessPerms(false)
 	for i := range perms {
-		perms[i].Mode = "ask" // every row offers Allow (a step) and Block
+		perms[i].Mode = "ask"
 	}
 	fa := &permAccess{fakeAccess: fakeAccess{view: AccessView{
 		IMessageAvailable: true, IMessagePerms: harnessPerms(false), Handles: []string{"+15551230001", "+15551230002"},
@@ -219,8 +193,6 @@ func TestTapGuardInChrome(t *testing.T) {
 		defer fa.mu.Unlock()
 		return slices.Clone(fa.set)
 	}
-	// under is a spot on the open step's Yes with another row's control
-	// beneath it once the step closes, as the answer will close it.
 	const under = `(() => {
 		const step = document.querySelector('.perm details[open]'), yes = step.querySelector('.confirm-box button'), own = step.closest('.perm'), r = yes.getBoundingClientRect();
 		step.open = false;
@@ -233,8 +205,6 @@ func TestTapGuardInChrome(t *testing.T) {
 		return at && document.elementFromPoint(...at)?.closest('button') === yes ? at : null;
 	})()`
 
-	// A double tap on Discord's Run commands Allow step's Yes, the row near
-	// the top of the screen and the rows below it under the phone's sheet.
 	var at []float64
 	var opened int
 	err := run(ctx,
@@ -256,9 +226,6 @@ func TestTapGuardInChrome(t *testing.T) {
 		t.Errorf("a double tap on Yes, allow over another row: %v; set %v and %d steps open, want exec=allow alone", err, got, opened)
 	}
 
-	// A double tap on a step's button at the bottom of the screen, at a spot
-	// the sheet's Yes covers once the step is open: the step opens, and
-	// nothing is sent.
 	const low = `(() => {
 		for (const sum of document.querySelectorAll('.page .confirm-step:not([open]) > summary')) {
 			sum.scrollIntoView({block: 'end'});
@@ -277,16 +244,14 @@ func TestTapGuardInChrome(t *testing.T) {
 	}
 	err = run(ctx,
 		tapTwice(fmt.Sprintf("[%g, %g]", at[0], at[1])),
-		tapsOpen, // the step opened; a post would hold the guard up until answered
+		tapsOpen,
 		chromedp.Evaluate(`document.querySelectorAll('.page details[open]').length`, &opened),
-		chromedp.Evaluate(`document.querySelector('.page details[open] > summary')?.click()`, nil), // Cancel
+		chromedp.Evaluate(`document.querySelector('.page details[open] > summary')?.click()`, nil),
 	)
 	if got := calls(); err != nil || fmt.Sprint(got) != "[exec=allow]" || opened != 1 {
 		t.Errorf("a double tap on a step's button low on the screen: %v; set %v and %d steps open, want nothing sent and the step open", err, got, opened)
 	}
 
-	// The page's last step, open and scrolled to the end: its Cancel sits
-	// above its sheet.
 	var clear bool
 	err = run(ctx, chromedp.Evaluate(`(() => {
 		const sum = [...document.querySelectorAll('.page .confirm-step > summary')].pop(), page = document.querySelector('.page');
@@ -300,8 +265,6 @@ func TestTapGuardInChrome(t *testing.T) {
 		t.Errorf("the last step's Cancel under its sheet at the end of the page: %v", err)
 	}
 
-	// While the guard is up after an error, Cancel and the toast's close
-	// button work: taps records each click and whether the guard was up.
 	fa.setFail(true)
 	var taps string
 	var open, toast bool
@@ -317,18 +280,14 @@ func TestTapGuardInChrome(t *testing.T) {
 		chromedp.Evaluate(`taps.join(' ')`, &taps),
 		chromedp.Evaluate(`document.querySelector(`+strconv.Quote(row("web")+` details`)+`).open`, &open),
 		chromedp.Evaluate(`document.getElementById('toast').hasChildNodes()`, &toast),
-		tapsOpen, // and it ends after an error
+		tapsOpen,
 	)
 	if err != nil || taps != "BUTTON:false SUMMARY:true BUTTON:true" || open || toast {
 		t.Errorf("Cancel and the toast's close while the guard is up: %v; clicks %q (want Yes, then Cancel and close with the guard up), step open %v, toast shown %v", err, taps, open, toast)
 	}
 
-	// A lost connection, for a form and for a button (a tool's on/off,
-	// which posts without one): #toast-fail shows, and the guard ends at
-	// once, as no post is sent again.
 	fa.setFail(false)
 	err = run(ctx, visit(srv.URL+"/tools"),
-		// A group's tools are behind its line: open the one the tap is in.
 		chromedp.Evaluate(`document.getElementById('tool-web_read').closest('details').open = true`, nil))
 	if err != nil {
 		t.Fatalf("opening Tools: %v", err)

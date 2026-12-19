@@ -17,20 +17,8 @@ import (
 	"tenant/internal/datalock"
 )
 
-// The store's health (docs/design/logging-v2.md §12.1): its lock, a damaged
-// database moved aside and salvaged, the integrity check, and the counters
-// of events that were never written.
-//
-// Every process with the store open holds <logs root>/logbook.lock shared
-// (Open). Quarantine and Reidentify (a restore) take it exclusively, so they
-// never move or rewrite a database another process has open: that fails on
-// Windows and corrupts the database on POSIX.
-
-// ErrCorrupt marks an error SQLite gives for a damaged database file.
 var ErrCorrupt = errors.New("store: logbook.db is corrupt")
 
-// corrupt marks err with ErrCorrupt when SQLite says the file is damaged or
-// is not a database.
 func corrupt(err error) error {
 	var se *sqlite.Error
 	if errors.As(err, &se) {
@@ -41,19 +29,10 @@ func corrupt(err error) error {
 	return err
 }
 
-// lockFile is the store's lock: logbook.lock beside logbook.db.
 func lockFile(path string) string { return strings.TrimSuffix(path, ".db") + ".lock" }
 
-// SchemaVersion is the schema this build brings a store to.
 func SchemaVersion() int { return len(migrations) }
 
-// Quarantine moves the database at path aside, together with its -wal and
-// -shm, to <path>.corrupt-<time>, and returns where the database went. A
-// fresh Open then starts an empty store with a new ID. It takes the store's
-// lock exclusively, so it fails with datalock.ErrBusy while any process has
-// the store open, and moves nothing. Should one of the files not move, the
-// others move back: a new store must never start beside a WAL that isn't
-// its own.
 func Quarantine(path string) (string, error) {
 	lock, err := datalock.ExclusiveFile(lockFile(path))
 	if err != nil {
@@ -78,23 +57,11 @@ func Quarantine(path string) (string, error) {
 	return to, nil
 }
 
-// salvageSkip is how many events Salvage reads at a time, as many as it can
-// before an error, and how far it jumps past a stretch it can't read;
-// salvageTries is how many jumps in a row it makes before it gives up.
 const (
 	salvageSkip  = 500
 	salvageTries = 1000
 )
 
-// Salvage copies what it can still read of the events in the database at
-// from (a file Quarantine moved aside) into to, each with the keyword
-// recovered, and returns how many it copied. It reads in pages by seq and
-// jumps past a stretch it can't read; err joins what it skipped over, and
-// ErrNoChainKey when to has no key for the security records.
-// `tenant logs recover` runs it.
-//
-// ponytail: salvaged Security records join to's chain as new records; a
-// re-anchor record (TEN-396) should say where they came from.
 func Salvage(ctx context.Context, from string, to *Store) (n int, err error) {
 	db, err := sql.Open("sqlite", "file:"+from+"?_pragma=busy_timeout(5000)&_pragma=query_only(1)")
 	if err != nil {
@@ -118,7 +85,7 @@ func Salvage(ctx context.Context, from string, to *Store) (n int, err error) {
 			evs[i].Keywords = append(slices.Clip(evs[i].Keywords), "recovered")
 		}
 		switch err := to.Commit(ctx, evs); {
-		case errors.Is(err, ErrNoChainKey): // the rest committed
+		case errors.Is(err, ErrNoChainKey):
 			if len(errs) == 0 || !errors.Is(errs[len(errs)-1], ErrNoChainKey) {
 				errs = append(errs, err)
 			}
@@ -140,8 +107,6 @@ func Salvage(ctx context.Context, from string, to *Store) (n int, err error) {
 	return n, nil
 }
 
-// Check runs SQLite's quick_check: nil when the database is sound, else an
-// ErrCorrupt error naming the first problems found.
 func (s *Store) Check(ctx context.Context) error {
 	rows, err := s.r.QueryContext(ctx, `PRAGMA quick_check(10)`)
 	if err != nil {
@@ -167,12 +132,8 @@ func (s *Store) Check(ctx context.Context) error {
 	return nil
 }
 
-// Lost is what one log did not get: events dropped (a full queue, low disk)
-// and events suppressed by their rate limit.
 type Lost struct{ Dropped, Suppressed int64 }
 
-// AddLost adds to each log's counters of events that were never written,
-// which Logs reports.
 func (s *Store) AddLost(ctx context.Context, lost map[string]Lost) error {
 	if len(lost) == 0 {
 		return nil
@@ -199,9 +160,6 @@ func (s *Store) AddLost(ctx context.Context, lost map[string]Lost) error {
 	return nil
 }
 
-// Fill is how full each log with a size limit is under b: its share of the
-// files, apportioned by its events' payload as retention does, over its
-// MaxBytes (1 is at the limit).
 func (s *Store) Fill(ctx context.Context, b Budget) (map[string]float64, error) {
 	logs, err := s.logPolicies(ctx, b)
 	if err != nil {

@@ -1,4 +1,3 @@
-// Package html implements renderer that outputs HTMLs.
 package html
 
 import (
@@ -14,66 +13,43 @@ import (
 	"tenant/internal/md/goldmark/util"
 )
 
-// Type aliases {{{
-
-// Renderer is a renderer that renders AST nodes as (X)HTML.
 type Renderer = renderer.Renderer[io.Writer]
 
-// NodeRenderer is a renderer that renders AST nodes as (X)HTML.
 type NodeRenderer = renderer.NodeRenderer[io.Writer]
 
-// NodeRendererDecorator is a decorator that decorates NodeRenderer.
 type NodeRendererDecorator = renderer.NodeRendererDecorator[io.Writer]
 
-// NodeRendererFunc adapts f into a NodeRenderer that renders AST nodes as (X)HTML.
 func NodeRendererFunc(f func(w io.Writer, source []byte,
 	n ast.Node, entering bool, rc renderer.Context) (ast.WalkStatus, error)) NodeRenderer {
 	return renderer.NodeRendererFunc(f)
 }
 
-// Extension is an extension that extends HTML based renderers.
 type Extension = renderer.Extension[Config]
 
-// Option is a functional option for HTML based renderers.
 type Option = renderer.Option[Config]
 
-// WithNodeRenderers sets a node renderer for the given node kind.
 func WithNodeRenderers(nodeRenderers map[ast.NodeKind]NodeRenderer) Option {
 	return renderer.WithNodeRenderers[io.Writer, Config](nodeRenderers)
 }
 
-// WithNodeRenderer sets a node renderer for the given node kind.
 func WithNodeRenderer(kind ast.NodeKind, nodeRenderer NodeRenderer) Option {
 	return renderer.WithNodeRenderer[io.Writer, Config](kind, nodeRenderer)
 }
 
-// WithNodeRendererDecorators sets a node renderer decorator for the given node kind.
-//
-// If a decorator is already set for a node kind, the new decorator will be applied to the existing one.
 func WithNodeRendererDecorators(decorators map[ast.NodeKind]NodeRendererDecorator) Option {
 	return renderer.WithNodeRendererDecorators[io.Writer, Config](decorators)
 }
 
-// WithNodeRendererDecorator sets a node renderer decorator for the given node kind.
-//
-// If a decorator is already set for a node kind, the new decorator will be applied to the existing one.
 func WithNodeRendererDecorator(kind ast.NodeKind, decorator NodeRendererDecorator) Option {
 	return renderer.WithNodeRendererDecorator[io.Writer, Config](kind, decorator)
 }
 
-// WithExtensions adds extensions.
 func WithExtensions(extensions ...Extension) Option {
 	return renderer.WithExtensions[io.Writer](extensions...)
 }
 
-// }}} Type aliases
-
-// IsInTightBlockFunc determines whether a paragraph node is inside a tight block
-// and should be rendered without <p> tags.
 type IsInTightBlockFunc func(n ast.Node) bool
 
-// IsInTightBlock returns true if the paragraph is a direct child of a
-// ListItem whose parent List is tight.
 func IsInTightBlock(n ast.Node) bool {
 	parent := n.Parent()
 	if parent == nil {
@@ -89,14 +65,10 @@ func IsInTightBlock(n ast.Node) bool {
 	return false
 }
 
-// A ParagraphConfig struct has configurations for paragraph rendering.
 type ParagraphConfig struct {
-	// IsInTightBlockFunc determines whether a paragraph should be rendered
-	// without <p> tags because it is inside a tight block.
 	IsInTightBlockFunc IsInTightBlockFunc
 }
 
-// A Config struct has configurations for the HTML based renderers.
 type Config struct {
 	renderer.Config[io.Writer, Config]
 	HardWraps         bool
@@ -105,7 +77,6 @@ type Config struct {
 	Paragraph         ParagraphConfig
 }
 
-// Default returns a Config with default values.
 func (c Config) Default() Config {
 	return Config{
 		HardWraps:         false,
@@ -117,22 +88,16 @@ func (c Config) Default() Config {
 	}
 }
 
-// WithHardWraps is a functional option that indicates whether softline breaks
-// should be rendered as '<br>'.
 func WithHardWraps() Option {
 	return renderer.NewOptionFunc(func(c *Config) {
 		c.HardWraps = true
 	})
 }
 
-// LineBreakStrategy is an interface that defines a strategy for determining whether a line break
-// should be rendered as a new line.
 type LineBreakStrategy interface {
-	// SoftLineBreak returns true if a soft line break should be rendered as a new line.
 	SoftLineBreak(thisLastRune rune, siblingFirstRune rune) bool
 }
 
-// WithLineBreakStrategy is a functional option that sets a custom line break strategy.
 func WithLineBreakStrategy(strategy LineBreakStrategy) Option {
 	return renderer.NewOptionFunc(func(c *Config) {
 		c.LineBreakStrategy = strategy
@@ -141,7 +106,6 @@ func WithLineBreakStrategy(strategy LineBreakStrategy) Option {
 
 type simpleEastAsianLineBreakStrategy struct{}
 
-// SimpleEastAsianLineBreakStrategy follows east_asian_line_breaks in Pandoc.
 var SimpleEastAsianLineBreakStrategy LineBreakStrategy = &simpleEastAsianLineBreakStrategy{}
 
 func (s *simpleEastAsianLineBreakStrategy) SoftLineBreak(thisLastRune rune, siblingFirstRune rune) bool {
@@ -150,25 +114,13 @@ func (s *simpleEastAsianLineBreakStrategy) SoftLineBreak(thisLastRune rune, sibl
 
 type cssText3LineBreakStrategy struct{}
 
-// CSSText3LineBreakStrategy follows CSS Text Module Level 3 with some enhancements for CJK.
 var CSSText3LineBreakStrategy LineBreakStrategy = &cssText3LineBreakStrategy{}
 
 func (s *cssText3LineBreakStrategy) SoftLineBreak(thisLastRune rune, siblingFirstRune rune) bool {
-	// Implements CSS text level3 Segment Break Transformation Rules with some enhancements.
-	// References:
-	//   - https://www.w3.org/TR/2020/WD-css-text-3-20200429/#line-break-transform
-	//   - https://github.com/w3c/csswg-drafts/issues/5086
-
-	// Rule1:
-	//   If the character immediately before or immediately after the segment break is
-	//   the zero-width space character (U+200B), then the break is removed, leaving behind the zero-width space.
 	if thisLastRune == '\u200B' || siblingFirstRune == '\u200B' {
 		return false
 	}
 
-	// Rule2:
-	//   Otherwise, if the East Asian Width property of both the character before and after the segment break is
-	//   F, W, or H (not A), and neither side is Hangul, then the segment break is removed.
 	thisLastRuneEastAsianWidth := util.EastAsianWidth(thisLastRune)
 	siblingFirstRuneEastAsianWidth := util.EastAsianWidth(siblingFirstRune)
 	if (thisLastRuneEastAsianWidth == "F" ||
@@ -180,10 +132,6 @@ func (s *cssText3LineBreakStrategy) SoftLineBreak(thisLastRune rune, siblingFirs
 		return unicode.Is(unicode.Hangul, thisLastRune) || unicode.Is(unicode.Hangul, siblingFirstRune)
 	}
 
-	// Rule3:
-	//   Otherwise, if either the character before or after the segment break belongs to
-	//   the space-discarding character set and it is a Unicode Punctuation (P*) or U+3000,
-	//   then the segment break is removed.
 	if util.IsSpaceDiscardingUnicodeRune(thisLastRune) ||
 		unicode.IsPunct(thisLastRune) ||
 		thisLastRune == '\u3000' ||
@@ -193,22 +141,15 @@ func (s *cssText3LineBreakStrategy) SoftLineBreak(thisLastRune rune, siblingFirs
 		return false
 	}
 
-	// Rule4:
-	//   Otherwise, the segment break is converted to a space (U+0020).
 	return true
 }
 
-// WithXHTML is a functional option indicates that nodes should be rendered in
-// xhtml instead of HTML5.
 func WithXHTML() Option {
 	return renderer.NewOptionFunc(func(c *Config) {
 		c.XHTML = true
 	})
 }
 
-// WithIsInTightBlockFunc is a functional option that sets a custom function to
-// determine whether a paragraph node is inside a tight block and should be
-// rendered without <p> tags.
 func WithIsInTightBlockFunc(fn IsInTightBlockFunc) Option {
 	return renderer.NewOptionFunc(func(c *Config) {
 		c.Paragraph.IsInTightBlockFunc = fn
@@ -223,7 +164,6 @@ type htmlRenderer struct {
 	*renderer.Helper[io.Writer, Config]
 }
 
-// New returns a new Renderer with given options.
 func New(opts ...Option) Renderer {
 	cm := NewCommonMark()
 	opts = append([]Option{WithExtensions(cm)}, opts...)
@@ -244,7 +184,6 @@ func New(opts ...Option) Renderer {
 	return r
 }
 
-// Render renders the given AST node to the given writer.
 func (r *htmlRenderer) Render(w io.Writer, source []byte, n ast.Node, opts ...renderer.RenderOption) error {
 	if ew, ok := w.(util.ErrorBufWriter); ok {
 		return r.Helper.Render(ew, source, n, opts...)
@@ -253,12 +192,10 @@ func (r *htmlRenderer) Render(w io.Writer, source []byte, n ast.Node, opts ...re
 	return r.Helper.Render(util.NewErrorBufWriterSize(w, len(source)*3), source, n, opts...)
 }
 
-// RenderStringSource renders the given AST node to the given writer.
 func (r *htmlRenderer) RenderStringSource(w io.Writer, source string, n ast.Node, opts ...renderer.RenderOption) error {
 	return r.Render(w, util.StringToReadOnlyBytes(source), n, opts...)
 }
 
-// ContextHTMLWriter returns a writer that writes HTML content.
 func ContextHTMLWriter(rc renderer.Context) util.BufWriter {
 	v := rc.Get(htmlWriterKey)
 	if v == nil {
@@ -267,7 +204,6 @@ func ContextHTMLWriter(rc renderer.Context) util.BufWriter {
 	return v.(util.BufWriter)
 }
 
-// ContextTextWriter returns a writer that writes text content.
 func ContextTextWriter(rc renderer.Context) util.BufWriter {
 	v := rc.Get(textWriterKey)
 	if v == nil {
@@ -276,7 +212,6 @@ func ContextTextWriter(rc renderer.Context) util.BufWriter {
 	return v.(util.BufWriter)
 }
 
-// ContextLinkURLWriter returns a writer that writes link URL content.
 func ContextLinkURLWriter(rc renderer.Context) util.BufWriter {
 	v := rc.Get(linkURLWriterKey)
 	if v == nil {
@@ -290,7 +225,6 @@ type commonMark struct {
 	config *Config
 }
 
-// NewCommonMark returns a new Extension that renders CommonMark compliant HTML.
 func NewCommonMark(opts ...Option) Extension {
 	return &commonMark{opts: opts}
 }
@@ -332,15 +266,13 @@ func (e *commonMark) RendererOptions(cfg *Config) []Option {
 	}
 }
 
-// GlobalAttributeFilter defines attribute names which any elements can have.
-var GlobalAttributeFilter = util.NewBytesFilterString(`accesskey,autocapitalize,autofocus,class,contenteditable,dir,draggable,enterkeyhint,hidden,id,inert,inputmode,is,itemid,itemprop,itemref,itemscope,itemtype,lang,part,role,slot,spellcheck,style,tabindex,title,translate`) // nolint:lll
+var GlobalAttributeFilter = util.NewBytesFilterString(`accesskey,autocapitalize,autofocus,class,contenteditable,dir,draggable,enterkeyhint,hidden,id,inert,inputmode,is,itemid,itemprop,itemref,itemscope,itemtype,lang,part,role,slot,spellcheck,style,tabindex,title,translate`)
 
 func (e *commonMark) renderDocument(
 	_ io.Writer, _ []byte, _ ast.Node, _ bool, _ renderer.Context) (ast.WalkStatus, error) {
 	return ast.WalkContinue, nil
 }
 
-// HeadingAttributeFilter defines attribute names which heading elements can have.
 var HeadingAttributeFilter = GlobalAttributeFilter
 
 func (e *commonMark) renderHeading(
@@ -362,7 +294,6 @@ func (e *commonMark) renderHeading(
 	return ast.WalkContinue, nil
 }
 
-// BlockquoteAttributeFilter defines attribute names which blockquote elements can have.
 var BlockquoteAttributeFilter = GlobalAttributeFilter.ExtendString(`cite`)
 
 func (e *commonMark) renderBlockquote(
@@ -403,7 +334,6 @@ func (e *commonMark) renderCodeBlock(
 	return ast.WalkContinue, nil
 }
 
-// ListAttributeFilter defines attribute names which list elements can have.
 var ListAttributeFilter = GlobalAttributeFilter.ExtendString(`start,reversed,type`)
 
 func (e *commonMark) renderList(
@@ -435,7 +365,6 @@ func (e *commonMark) renderList(
 	return ast.WalkContinue, nil
 }
 
-// ListItemAttributeFilter defines attribute names which list item elements can have.
 var ListItemAttributeFilter = GlobalAttributeFilter.ExtendString(`value`)
 
 func (e *commonMark) renderListItem(
@@ -461,7 +390,6 @@ func (e *commonMark) renderListItem(
 	return ast.WalkContinue, nil
 }
 
-// ParagraphAttributeFilter defines attribute names which paragraph elements can have.
 var ParagraphAttributeFilter = GlobalAttributeFilter
 
 func (e *commonMark) renderParagraph(
@@ -487,7 +415,6 @@ func (e *commonMark) renderParagraph(
 	return ast.WalkContinue, nil
 }
 
-// ThematicAttributeFilter defines attribute names which hr elements can have.
 var ThematicAttributeFilter = GlobalAttributeFilter.ExtendString(`align,color,noshade,size,width`)
 
 func (e *commonMark) renderThematicBreak(
@@ -508,8 +435,7 @@ func (e *commonMark) renderThematicBreak(
 	return ast.WalkContinue, nil
 }
 
-// LinkAttributeFilter defines attribute names which link elements can have.
-var LinkAttributeFilter = GlobalAttributeFilter.ExtendString(`download,href,lang,media,ping,referrerpolicy,rel,shape,target`) // nolint:lll
+var LinkAttributeFilter = GlobalAttributeFilter.ExtendString(`download,href,lang,media,ping,referrerpolicy,rel,shape,target`)
 
 func (e *commonMark) renderAutoLink(
 	writer io.Writer, source []byte, node ast.Node, entering bool, rc renderer.Context) (ast.WalkStatus, error) {
@@ -535,7 +461,6 @@ func (e *commonMark) renderAutoLink(
 	return ast.WalkContinue, nil
 }
 
-// CodeAttributeFilter defines attribute names which code elements can have.
 var CodeAttributeFilter = GlobalAttributeFilter
 
 func (e *commonMark) renderCodeSpan(
@@ -557,7 +482,6 @@ func (e *commonMark) renderCodeSpan(
 	return ast.WalkContinue, nil
 }
 
-// EmphasisAttributeFilter defines attribute names which emphasis elements can have.
 var EmphasisAttributeFilter = GlobalAttributeFilter
 
 func (e *commonMark) renderEmphasis(
@@ -576,7 +500,6 @@ func (e *commonMark) renderEmphasis(
 	return ast.WalkContinue, nil
 }
 
-// StrongAttributeFilter defines attribute names which strong elements can have.
 var StrongAttributeFilter = GlobalAttributeFilter
 
 func (e *commonMark) renderStrong(
@@ -621,8 +544,7 @@ func (e *commonMark) renderLink(
 	return ast.WalkContinue, nil
 }
 
-// ImageAttributeFilter defines attribute names which image elements can have.
-var ImageAttributeFilter = GlobalAttributeFilter.ExtendString(`align,border,crossorigin,decoding,height,importance,intrinsicsize,ismap,loading,referrerpolicy,sizes,srcset,usemap,width`) // nolint: lll
+var ImageAttributeFilter = GlobalAttributeFilter.ExtendString(`align,border,crossorigin,decoding,height,importance,intrinsicsize,ismap,loading,referrerpolicy,sizes,srcset,usemap,width`)
 
 func (e *commonMark) renderImage(
 	writer io.Writer, source []byte, node ast.Node, entering bool, rc renderer.Context) (ast.WalkStatus, error) {
@@ -676,7 +598,6 @@ func (e *commonMark) renderText(
 			_, _ = tw.WriteString(sv)
 
 			var last rune
-			// fast path: avoid double-decoding
 			b := util.StringToReadOnlyBytes(sv)
 			i := len(b) - 1
 			for i >= 0 && util.IsSpace(b[i]) {
@@ -685,12 +606,10 @@ func (e *commonMark) renderText(
 			if i >= 0 {
 				last = util.ToRune(b, i)
 			}
-			// slow path
 			if last == 0 {
 				last, _ = lastRune(n, source)
 			}
 
-			// firstRune is optimzed to avoid decoding the whole string of the next sibling node.
 			first, _ := firstRune(n.NextSibling(), source)
 			if e.config.LineBreakStrategy.SoftLineBreak(last, first) {
 				_ = w.WriteByte('\n')
@@ -743,7 +662,6 @@ func (e *commonMark) renderTexts(w util.BufWriter, source []byte, n ast.Node, rc
 	}
 }
 
-// RenderAttributes renders the attributes of the given node to the given writer.
 func RenderAttributes(writer io.Writer, source []byte, node ast.Node, filter util.BytesFilter, _ renderer.Context) {
 	w, ok := writer.(util.BufWriter)
 	if !ok {
@@ -983,8 +901,6 @@ func hasPrefix(s, prefix []byte) bool {
 	return len(s) >= len(prefix) && bytes.EqualFold(s[0:len(prefix)], prefix)
 }
 
-// IsDangerousURL returns true if the given url seems a potentially dangerous url,
-// otherwise false.
 func IsDangerousURL(url string) bool {
 	s := util.StringToReadOnlyBytes(url)
 	if hasPrefix(s, bDataImage) && len(s) >= 11 {

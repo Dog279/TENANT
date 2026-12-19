@@ -11,16 +11,10 @@ import (
 	"tenant/internal/model"
 )
 
-// A turn cancelled while Tenant is stopping (TEN-499) does no salvage
-// synthesis: the planner is not called again, the cancel is the result's
-// error, and the archive records the interrupted turn. Any other cancel
-// keeps the salvage.
 func TestStoppingSkipsSalvage(t *testing.T) {
 	for _, stopping := range []bool{true, false} {
 		dir := t.TempDir()
 		ctx, cancel := context.WithCancel(context.Background())
-		// The tool call is what gets cut: the trace has one entry when the
-		// loop sees the cancel, which is what makes a salvage worth trying.
 		cut := agent.DispatcherFunc(func(context.Context, model.ToolCall) (string, bool, error) {
 			cancel()
 			return "ok", false, nil

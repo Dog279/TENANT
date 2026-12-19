@@ -11,14 +11,6 @@ import (
 	"time"
 )
 
-// A serve as a real process. `tenant update --self-restart`, as the
-// dashboard's Update page runs it and as an update runs where no service
-// manager has Tenant, puts a new version in place and asks serve to start
-// again (the helper's stand-in for the service manager would otherwise claim
-// a service is installed). Serve does, by itself, and
-// the process the test started is still the one that runs. A version that
-// does not come up is rolled back, and the old one is running again
-// afterwards.
 func TestServeStartsAgainAfterAnUpdate(t *testing.T) {
 	if testing.Short() {
 		t.Skip("starts serve as a process and updates it")
@@ -72,8 +64,6 @@ func TestServeStartsAgainAfterAnUpdate(t *testing.T) {
 		t.Fatalf("the process that was started has ended: whoever watches it would see serve stop\n%s", m.proc.said())
 	}
 
-	// A version that does not come up: the old binary goes back, and serve
-	// is started again on it.
 	rel.publish("v3.0.0", e2eBuild(t, filepath.Join(h.join("builds"), "3.0.0"), "3.0.0", "exit"))
 	from = m.proc.out.count()
 	out, exit = update("v3.0.0")
@@ -88,14 +78,11 @@ func TestServeStartsAgainAfterAnUpdate(t *testing.T) {
 	if m.proc.exited() {
 		t.Fatalf("the process that was started ended in the rollback\n%s", m.proc.said())
 	}
-	// Rare, and worth a line in a run that passed: the keeper could not read
-	// the update's marker at once (updateMarked).
 	if _, line, ok := m.proc.out.find(0, "update-state.json"); ok {
 		t.Logf("serve said: %s", line)
 	}
 }
 
-// keptAddr is an address a dashboard can keep across its starts.
 func keptAddr(t *testing.T) string {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -106,9 +93,6 @@ func keptAddr(t *testing.T) string {
 	return l.Addr().String()
 }
 
-// page is one request of the operator's browser to a master's dashboard,
-// from the dashboard's own pages, redirects not followed. flash is the
-// message a redirect carries.
 func (m *e2eMaster) page(session *http.Cookie, method, route string, form url.Values) (code int, body, flash string, cookies []*http.Cookie) {
 	m.t.Helper()
 	var rd io.Reader
@@ -139,8 +123,6 @@ func (m *e2eMaster) page(session *http.Cookie, method, route string, form url.Va
 	return resp.StatusCode, string(raw), flash, resp.Cookies()
 }
 
-// signIn signs the operator's browser in with the dashboard's key. A serve
-// that started again knows no browser from before.
 func (m *e2eMaster) signIn() *http.Cookie {
 	m.t.Helper()
 	code, body, _, cookies := m.page(nil, http.MethodPost, "/auth/login", url.Values{"token": {m.token}})
@@ -150,12 +132,6 @@ func (m *e2eMaster) signIn() *http.Cookie {
 	return cookies[0]
 }
 
-// The dashboard's Update page, on a serve that is a real process: check, then
-// press a stage's button. Tenant installs that stage's newest version and
-// starts again by itself, and the page then shows what the update said. The
-// second update is started by a serve that is itself kept by the process of
-// the first version: the update outlives the serve that started it. The third
-// is a downgrade, from the button that says so.
 func TestUpdateFromTheDashboard(t *testing.T) {
 	if testing.Short() {
 		t.Skip("starts serve as a process and updates it from its dashboard")
@@ -187,8 +163,6 @@ func TestUpdateFromTheDashboard(t *testing.T) {
 		t.Helper()
 		rel.publish("v"+v, e2eBuild(t, filepath.Join(h.join("builds"), v), v, ""))
 	}
-	// update is the operator at the page: it checks, finds stage's row with
-	// tag as its newest version and button on its button, and presses it.
 	update := func(stage, tag, button string) {
 		t.Helper()
 		from := running()
@@ -216,8 +190,6 @@ func TestUpdateFromTheDashboard(t *testing.T) {
 		if v := running(); v != to {
 			t.Fatalf("after the update from the page serve runs %q, want %s\n%s", v, to, m.proc.said())
 		}
-		// The update ends once the new version has answered it; the page of
-		// the serve it started then shows what it said.
 		done := "updated " + from + " -&gt; " + to
 		deadline := time.Now().Add(time.Minute)
 		for {
@@ -237,10 +209,7 @@ func TestUpdateFromTheDashboard(t *testing.T) {
 
 	publish("2.0.0")
 	update("stable", "v2.0.0", "Update")
-	// A release candidate comes out, and the RC row offers it. This serve is
-	// kept by the first process.
 	publish("2.1.0-rc.1")
 	update("rc", "v2.1.0-rc.1", "Update")
-	// And back to the release: Stable's newest is now older than what runs.
 	update("stable", "v2.0.0", "Downgrade")
 }

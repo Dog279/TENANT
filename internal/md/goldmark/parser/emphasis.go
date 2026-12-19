@@ -25,12 +25,10 @@ func (p *emphasisDelimiterProcessor) OnMatch(consumes int) ast.Node {
 
 var defaultEmphasisDelimiterProcessor = &emphasisDelimiterProcessor{}
 
-// EmphasisConfig struct is a data structure that holds configuration of the parsers related to emphasis.
 type EmphasisConfig struct {
 	f ParseDelimiterFunc
 }
 
-// A EmphasisOption interface sets options for emphasis parsers.
 type EmphasisOption interface {
 	setEmphasisOption(*EmphasisConfig)
 }
@@ -39,7 +37,6 @@ type emphasisParser struct {
 	f ParseDelimiterFunc
 }
 
-// NewEmphasisParser return a new InlineParser that parses emphasises.
 func NewEmphasisParser(opts ...EmphasisOption) InlineParser {
 	config := EmphasisConfig{
 		f: ParseDelimiter,

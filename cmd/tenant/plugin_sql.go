@@ -12,8 +12,6 @@ import (
 	sqlp "tenant/internal/plugins/sql"
 )
 
-// sqlPlugin declares the SQL plugin: the agent queries a SQLite database.
-// Configured by path (--sql-db, or `tenant setup`).
 func sqlPlugin() *pluginDescriptor {
 	return &pluginDescriptor{
 		ID:     "sql",
@@ -27,7 +25,7 @@ func sqlPlugin() *pluginDescriptor {
 		ApplyConfig:    applySQLConfig,
 		ExpandPaths:    expandSQLPaths,
 		Launch:         launchSQL,
-		Relaunch:       true, // config edits apply on /disable → /enable (TEN-483)
+		Relaunch:       true,
 		Prepare:        prepareSQL,
 		Eval:           evalSQL,
 		Title:          "SQL (SQLite database)",
@@ -50,7 +48,6 @@ func sqlPlugin() *pluginDescriptor {
 	}
 }
 
-// sqlFlags are the SQL plugin's launch flags.
 type sqlFlags struct {
 	db         string
 	allowWrite bool
@@ -73,8 +70,6 @@ func applySQLConfig(pf *pluginFlags, s savedConfig) {
 
 func expandSQLPaths(pf *pluginFlags) { f := sqlFlagsOf(pf); f.db = expandPath(f.db) }
 
-// launchSQL opens the database named by --sql-db. Writes follow the
-// --sql-allow-write flag alone (DDL always asks).
 func launchSQL(_ context.Context, e *pluginEnv) ([]plugin, func(), error) {
 	f := sqlFlagsOf(e.pf)
 	if f.db == "" {
@@ -87,14 +82,6 @@ func launchSQL(_ context.Context, e *pluginEnv) ([]plugin, func(), error) {
 	return []plugin{sqlp.NewDispatcher(db, sqlp.Policy{AllowWrite: f.allowWrite, Confirm: e.confirm})}, func() { _ = db.Close() }, nil
 }
 
-// sqlDatabaseFiles lists the SQL plugin's database and its -wal, -shm and
-// -journal, by flag and by saved setting, for the file tools to refuse: the
-// plugin keeps the database open in this process, and a file-tool read would
-// close a descriptor of it and drop SQLite's lock (TEN-701). The list is
-// worked out when the file tools start, so it covers the database configured
-// then; one set or changed while Tenant runs is covered from the next start
-// (TEN-704). A path that is a folder is skipped: a guard on a folder would
-// make everything in it secret.
 func sqlDatabaseFiles(pf *pluginFlags, settings map[string]string) []string {
 	var out []string
 	for _, db := range []string{sqlFlagsOf(pf).db, expandPath(strings.TrimSpace(settings["db"]))} {
@@ -115,7 +102,6 @@ func prepareSQL(pf *pluginFlags, ensureDir func(label, dir string), _ *[]string)
 	}
 }
 
-// evalSQL auto-detects the operator's real database, if they have one.
 func evalSQL(pf *pluginFlags, c *commonFlags, explicit map[string]bool) bool {
 	f := sqlFlagsOf(pf)
 	if explicit["sql-db"] || f.db != "" || c.dataDir == "" {
@@ -133,8 +119,6 @@ func evalSQL(pf *pluginFlags, c *commonFlags, explicit map[string]bool) bool {
 	return true
 }
 
-// validateSQLiteFile rejects a folder for the SQL database path: SQLite needs
-// a file, and a folder there failed every launch.
 func validateSQLiteFile(v string) error {
 	if st, err := os.Stat(expandPath(strings.TrimSpace(v))); err == nil && st.IsDir() {
 		return fmt.Errorf("%s is a folder; give a database file path inside it, e.g. %s", v, filepath.Join(v, "tenant.db"))

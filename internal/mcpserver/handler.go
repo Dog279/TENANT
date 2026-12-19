@@ -16,15 +16,10 @@ import (
 	"tenant/internal/model"
 )
 
-// handler implements mcp.Handler for the MCP server protocol subset we
-// support: initialize, ping, tools/list, tools/call, resources/list,
-// resources/read.
 type handler struct {
 	cfg Config
 	log *slog.Logger
 }
-
-// --- MCP wire shapes (response bodies the spec defines) ---
 
 type toolDef struct {
 	Name        string          `json:"name"`
@@ -76,8 +71,6 @@ type resourceReadResult struct {
 	Contents []resourceContents `json:"contents"`
 }
 
-// --- dispatch ---
-
 func (h *handler) HandleRequest(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error) {
 	switch method {
 	case mcp.MethodInitialize:
@@ -98,22 +91,15 @@ func (h *handler) HandleRequest(ctx context.Context, method string, params json.
 }
 
 func (h *handler) HandleNotification(_ context.Context, method string, _ json.RawMessage) {
-	// notifications/initialized is the only one we expect; it needs no
-	// reply. Anything else is a peer concern we don't act on.
 	if method != mcp.MethodInitialized {
 		h.log.Debug("mcpserver: ignoring notification", "method", method)
 	}
 }
 
-// --- initialize ---
-
 func (h *handler) initialize() (json.RawMessage, error) {
 	res := mcp.InitializeResult{
 		ProtocolVersion: mcp.ProtocolVersion,
 		Capabilities: mcp.ServerCapabilities{
-			// listChanged advertises that the tool list can change at
-			// runtime (the dynamic toolMux) — clients re-fetch on the
-			// notifications/tools/list_changed we send.
 			Tools:     &mcp.ToolsCapability{ListChanged: h.cfg.Tools != nil},
 			Resources: &mcp.ResourcesCapability{},
 		},
@@ -127,8 +113,6 @@ func (h *handler) initialize() (json.RawMessage, error) {
 	}
 	return json.Marshal(res)
 }
-
-// --- tools ---
 
 const searchSchema = `{
   "type": "object",
@@ -164,8 +148,6 @@ func (h *handler) toolsList() (json.RawMessage, error) {
 			InputSchema: json.RawMessage(factAddSchema),
 		})
 	}
-	// Expose the live tool multiplexer (wiki/sql/web/os/…) so external MCP
-	// clients see the full, dynamic toolset — not just the memory tools.
 	if h.cfg.Tools != nil {
 		seen := map[string]bool{}
 		for _, t := range tools {
@@ -173,7 +155,7 @@ func (h *handler) toolsList() (json.RawMessage, error) {
 		}
 		for _, s := range h.cfg.Tools.All() {
 			if seen[s.Name] {
-				continue // a memory tool already owns this name
+				continue
 			}
 			schema := s.Parameters
 			if len(schema) == 0 {
@@ -196,7 +178,6 @@ func (h *handler) toolsCall(ctx context.Context, params json.RawMessage) (json.R
 	case "memory_fact_add":
 		return h.callFactAdd(ctx, p.Arguments)
 	default:
-		// Route anything else to the live tool multiplexer, if exposed.
 		if h.cfg.Tools != nil {
 			res, isErr, err := h.cfg.Tools.Dispatch(ctx, model.ToolCall{Name: p.Name, Arguments: p.Arguments})
 			if err != nil {
@@ -207,8 +188,6 @@ func (h *handler) toolsCall(ctx context.Context, params json.RawMessage) (json.R
 			}
 			return toolText(res)
 		}
-		// Per MCP convention, an unknown tool is a tool-level error
-		// (isError content), not a protocol error — clients show it.
 		return toolErr("unknown tool: " + p.Name)
 	}
 }
@@ -232,8 +211,6 @@ func (h *handler) callSearch(ctx context.Context, args json.RawMessage) (json.Ra
 		a.Kind = "all"
 	}
 
-	// Embed the query if we have an embedder; always pass keywords too
-	// (hybrid). Embedding failure degrades to keyword-only, not fatal.
 	var embedding []float32
 	if h.cfg.Embedder != nil {
 		if vecs, err := h.cfg.Embedder.Embed(ctx, []string{a.Query}); err == nil && len(vecs) == 1 {
@@ -317,7 +294,7 @@ func (h *handler) callFactAdd(ctx context.Context, args json.RawMessage) (json.R
 	}
 	id, err := h.cfg.Semantic.Insert(ctx, &semantic.Fact{
 		AgentID:    h.cfg.AgentID,
-		Visibility: semantic.VisibilityShared, // externally-contributed → shared
+		Visibility: semantic.VisibilityShared,
 		Fact:       a.Fact,
 		Confidence: a.Confidence,
 		EmbedderID: "mcpserver",
@@ -329,8 +306,6 @@ func (h *handler) callFactAdd(ctx context.Context, args json.RawMessage) (json.R
 	}
 	return toolText(fmt.Sprintf("added fact #%d", id))
 }
-
-// --- resources ---
 
 func (h *handler) resourcesList() (json.RawMessage, error) {
 	agent := h.cfg.AgentID
@@ -388,13 +363,11 @@ func (h *handler) readSoul(uri string) (json.RawMessage, error) {
 func (h *handler) readFacts(ctx context.Context, uri string) (json.RawMessage, error) {
 	facts, err := h.cfg.Semantic.List(ctx, semantic.ListFilter{
 		AgentIDs: []string{h.cfg.AgentID},
-		Limit:    500, // a resource read is a snapshot, not unbounded
+		Limit:    500,
 	})
 	if err != nil {
 		return nil, mcp.NewError(mcp.ErrInternalError, "mcpserver: list facts: "+err.Error())
 	}
-	// Stable, readable: most-recently-confirmed first (List already
-	// orders that way); tie-break by id for determinism in tests.
 	sort.SliceStable(facts, func(i, j int) bool {
 		if facts[i].LastConfirmed.Equal(facts[j].LastConfirmed) {
 			return facts[i].ID < facts[j].ID
@@ -412,8 +385,6 @@ func (h *handler) readFacts(ctx context.Context, uri string) (json.RawMessage, e
 		}},
 	})
 }
-
-// --- helpers ---
 
 func toolText(s string) (json.RawMessage, error) {
 	return json.Marshal(toolCallResult{Content: []contentBlock{{Type: "text", Text: s}}})
@@ -435,7 +406,4 @@ func snippet(s string, n int) string {
 	return s[:n] + "..."
 }
 
-// ftsQuery sanitizes a free-text query for SQLite FTS5 MATCH via the
-// shared ftsutil (punctuation-safe + stop-word filtered so the keyword
-// channel carries real signal, not corpus-wide noise).
 func ftsQuery(q string) string { return ftsutil.Sanitize(q) }

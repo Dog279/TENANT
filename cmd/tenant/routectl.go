@@ -10,16 +10,6 @@ import (
 	"tenant/internal/route"
 )
 
-// cmdRoute is the headless counterpart to the TUI's /route control.
-// Configuration changes are persistent and take effect on the next process
-// launch; status and stats inspect the same classifier and durable decision log
-// used by the live runtime.
-//
-//	tenant route status
-//	tenant route on|off|shadow|assisted|everywhere
-//	tenant route stats
-//	tenant route force <profileID>
-//	tenant route export-dataset [--out FILE] [--since DUR] [--include-relay]
 func cmdRoute(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		args = []string{"status"}
@@ -27,9 +17,6 @@ func cmdRoute(ctx context.Context, args []string) error {
 	sub := strings.ToLower(strings.TrimSpace(args[0]))
 	rest := args[1:]
 
-	// Pull force's positional profile before flag parsing. Go's flag package
-	// stops at the first positional, while the documented shape puts flags after
-	// the profile just as `tenant model use` does.
 	profileID := ""
 	if sub == "force" && len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
 		profileID, rest = rest[0], rest[1:]
@@ -118,8 +105,6 @@ func cmdRoute(ctx context.Context, args []string) error {
 		lc.Route.Enabled = true
 		lc.Route.Mode = route.ModeActive
 		lc.Route.ForceProfile = canonical
-		// save re-runs resolveRouteConfig, deliberately retaining the actionable
-		// active-without-big_role rejection rather than writing an inert force.
 		if err := lc.Save(c.cfgDir); err != nil {
 			return err
 		}
@@ -139,10 +124,6 @@ func routeCLIUsageError(sub string) error {
 	return fmt.Errorf("usage: tenant route <status|on|off|shadow|assisted|everywhere|stats|force|export-dataset> [--config DIR] [--data DIR]")
 }
 
-// canonicalConfiguredRouteProfileID is the headless force check: it resolves
-// profileID without constructing a model backend or touching the network. The
-// accepted set is exactly the generation-profile IDs wiring can register from
-// the configured active, planner-big, and fallback providers.
 func canonicalConfiguredRouteProfileID(lc *launchConfig, profileID string) (string, error) {
 	profileID = strings.TrimSpace(profileID)
 	aliases := configuredRouteProfileAliases(lc)
@@ -199,7 +180,6 @@ func configuredRouteProfileAliases(lc *launchConfig) map[string]string {
 	if lc.Route != nil {
 		big := strings.TrimSpace(lc.Route.BigRole)
 		if big != "" {
-			// installRouteBigRole registers only the provider's planner profile.
 			add(big, big, true, false)
 		}
 	}
@@ -212,9 +192,6 @@ func configuredRouteProfileAliases(lc *launchConfig) map[string]string {
 		seen[name] = true
 		add(name, name, false, false)
 	}
-	// A canonical provider/profile binding remains forceable even after
-	// /model use makes that provider neither active nor a fallback. This is
-	// what makes an explicit force stable across swaps and restarts.
 	for name := range lc.Providers {
 		if name == "" || seen[name] {
 			continue
@@ -225,8 +202,6 @@ func configuredRouteProfileAliases(lc *launchConfig) map[string]string {
 	return ids
 }
 
-// generationProfileIDs mirrors genProfiles' stable IDs without requiring a
-// model, endpoint, credential, backend construction, or live model catalog.
 func generationProfileIDs(pc *providerConfig) []string {
 	if pc == nil {
 		return nil

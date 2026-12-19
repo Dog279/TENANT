@@ -9,25 +9,14 @@ import (
 	"filippo.io/age"
 )
 
-// Keys says how a backup is encrypted or decrypted. A passphrase and public
-// keys cannot be mixed when encrypting: age allows a passphrase only as the
-// sole recipient.
 type Keys struct {
-	// Passphrase encrypts with age's scrypt recipient, or decrypts with it.
-	Passphrase string
-	// Recipients are age X25519 public keys ("age1…") to encrypt to.
-	Recipients []string
-	// RecipientFiles hold public keys, one per line; blank lines and lines
-	// starting with # are ignored.
-	RecipientFiles []string
-	// IdentityFiles hold age private keys ("AGE-SECRET-KEY-1…") to decrypt
-	// with, in the format age-keygen writes.
-	IdentityFiles []string
-	// scryptWorkFactor overrides age's default cost; tests lower it.
+	Passphrase       string
+	Recipients       []string
+	RecipientFiles   []string
+	IdentityFiles    []string
 	scryptWorkFactor int
 }
 
-// Encrypts reports whether Keys asks for an encrypted backup.
 func (k Keys) Encrypts() bool {
 	return k.Passphrase != "" || len(k.Recipients) > 0 || len(k.RecipientFiles) > 0
 }
@@ -98,7 +87,6 @@ func (k Keys) identities() ([]age.Identity, error) {
 	return out, nil
 }
 
-// shorten keeps an error from echoing a long pasted value in full.
 func shorten(s string) string {
 	if len(s) > 24 {
 		return s[:20] + "…"

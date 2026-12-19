@@ -14,19 +14,15 @@ import (
 	"time"
 )
 
-// fakeServer is an OpenAI-compatible server for the model check: owned is
-// each listed model's owned_by (the kind's signature); paths it also answers
-// make it Ollama (/api/version) or an older llama.cpp (/props); chat answers
-// the test call.
 type fakeServer struct {
 	models []string
 	owned  string
-	paths  map[string]string // extra GET path → JSON body
-	key    string            // non-empty: every request must carry Bearer key
+	paths  map[string]string
+	key    string
 	chat   func(w http.ResponseWriter, req map[string]any)
 
 	mu   sync.Mutex
-	seen []string // "METHOD path auth"
+	seen []string
 }
 
 func (f *fakeServer) start(t *testing.T) *httptest.Server {
@@ -66,7 +62,6 @@ func (f *fakeServer) requests() []string {
 	return append([]string(nil), f.seen...)
 }
 
-// chatAnswer answers a chat completion with message.
 func chatAnswer(message map[string]any) func(http.ResponseWriter, map[string]any) {
 	return func(w http.ResponseWriter, _ map[string]any) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": message, "finish_reason": "stop"}}})
@@ -126,9 +121,6 @@ func TestNormalizeServerAddress(t *testing.T) {
 	}
 }
 
-// llama.cpp names itself in owned_by, and a Qwen model's structured
-// tool_calls keep its family's format, which the name gives at each start:
-// saved as auto.
 func TestDiscover_LlamaCppNative(t *testing.T) {
 	fs := &fakeServer{models: []string{"qwen3.8-27b"}, owned: "llamacpp", chat: nativeAdd}
 	srv := fs.start(t)
@@ -139,7 +131,6 @@ func TestDiscover_LlamaCppNative(t *testing.T) {
 	if f.Kind != "llamacpp" || f.Model != "qwen3.8-27b" || !f.Auto || f.Tools != toolsNative || f.ToolFmt != "qwen" {
 		t.Errorf("found %+v", f)
 	}
-	// The test call offered one tool and let the model choose to call it.
 	var sawChat bool
 	for _, r := range fs.requests() {
 		sawChat = sawChat || strings.HasPrefix(r, "POST /v1/chat/completions")
@@ -149,12 +140,10 @@ func TestDiscover_LlamaCppNative(t *testing.T) {
 	}
 }
 
-// vLLM names itself in owned_by; a Hermes call written as text is read by
-// the qwen adapter.
 func TestDiscover_VLLMTextCall(t *testing.T) {
 	fs := &fakeServer{models: []string{"Qwen3-32B"}, owned: "vllm",
 		chat: chatAnswer(map[string]any{"role": "assistant", "content": "<tool_call>\n{\"name\": \"add\", \"arguments\": {\"a\": 2, \"b\": 3}}\n</tool_call>"})}
-	f, err := discoverServer(context.Background(), fs.start(t).URL, "", "qwen3-32b") // typed in another case
+	f, err := discoverServer(context.Background(), fs.start(t).URL, "", "qwen3-32b")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,8 +152,6 @@ func TestDiscover_VLLMTextCall(t *testing.T) {
 	}
 }
 
-// A model whose name says nothing writes Mistral's [TOOL_CALLS]: the check
-// finds the adapter that reads it.
 func TestDiscover_UnknownFamilyTextCall(t *testing.T) {
 	fs := &fakeServer{models: []string{"acme-coder-7b"}, owned: "organization_owner",
 		chat: chatAnswer(map[string]any{"role": "assistant", "content": `[TOOL_CALLS] [{"name": "add", "arguments": {"a": 2, "b": 3}}]`})}
@@ -177,8 +164,6 @@ func TestDiscover_UnknownFamilyTextCall(t *testing.T) {
 	}
 }
 
-// Ollama answers /api/version; one that lists several models needs a name,
-// and a model that refuses tools is refused with the server's reason.
 func TestDiscover_Ollama(t *testing.T) {
 	fs := &fakeServer{models: []string{"llama3.1:8b", "nomic-embed-text:latest"}, owned: "library",
 		paths: map[string]string{"/api/version": `{"version":"0.32.9"}`}, chat: nativeAdd}
@@ -208,7 +193,6 @@ func TestDiscover_Ollama(t *testing.T) {
 	}
 }
 
-// A server that is none of the three, whose model answers without the tool.
 func TestDiscover_GenericNoToolCall(t *testing.T) {
 	fs := &fakeServer{models: []string{"phi-4"}, owned: "organization_owner",
 		chat: chatAnswer(map[string]any{"role": "assistant", "content": "2 + 3 = 5"})}
@@ -221,7 +205,6 @@ func TestDiscover_GenericNoToolCall(t *testing.T) {
 	}
 }
 
-// An older llama.cpp that doesn't say so in owned_by still has /props.
 func TestDiscover_LlamaCppByProps(t *testing.T) {
 	fs := &fakeServer{models: []string{"model.gguf"}, owned: "",
 		paths: map[string]string{"/props": `{"default_generation_settings":{"n_ctx":8192},"total_slots":1}`}, chat: nativeAdd}
@@ -234,8 +217,6 @@ func TestDiscover_LlamaCppByProps(t *testing.T) {
 	}
 }
 
-// A key goes as a Bearer on every request of the check; without it, or with
-// the wrong one, the page says which.
 func TestDiscover_APIKey(t *testing.T) {
 	fs := &fakeServer{models: []string{"m"}, owned: "vllm", key: "sk-right", chat: nativeAdd}
 	srv := fs.start(t)
@@ -258,8 +239,6 @@ func TestDiscover_APIKey(t *testing.T) {
 	}
 }
 
-// A server that echoes the request back in a refusal doesn't get the key
-// into the page or the log.
 func TestDiscover_KeyNeverEchoed(t *testing.T) {
 	fs := &fakeServer{models: []string{"m"}, owned: "vllm", key: "sk-echo-9",
 		chat: func(w http.ResponseWriter, _ map[string]any) {
@@ -272,8 +251,6 @@ func TestDiscover_KeyNeverEchoed(t *testing.T) {
 	}
 }
 
-// The check talks to the address typed and nowhere else: a redirect is an
-// answer, not a place to go.
 func TestDiscover_NoRedirects(t *testing.T) {
 	elsewhere := &fakeServer{models: []string{"m"}, owned: "vllm", chat: nativeAdd}
 	other := elsewhere.start(t)
@@ -309,8 +286,6 @@ func TestDiscover_UnreachableAndNotOpenAI(t *testing.T) {
 	}
 }
 
-// A test call that doesn't finish in the budget, or a server error, leaves
-// the model added with its format from its name.
 func TestDiscover_UncheckedToolCalls(t *testing.T) {
 	old := discoverBudget
 	discoverBudget = 300 * time.Millisecond
@@ -342,9 +317,6 @@ func TestDiscover_UncheckedToolCalls(t *testing.T) {
 	}
 }
 
-// TestDiscover_Live checks a real server when TENANT_LIVE_MODEL_SERVER names
-// one (http://host:port), with TENANT_LIVE_MODEL and TENANT_LIVE_MODEL_KEY
-// when it needs them, and logs what the Model page would find.
 func TestDiscover_Live(t *testing.T) {
 	addr := os.Getenv("TENANT_LIVE_MODEL_SERVER")
 	if addr == "" {
@@ -363,7 +335,6 @@ func TestDiscover_Live(t *testing.T) {
 	t.Logf("after %v: kind=%s model=%s auto=%v tools=%s format=%s why=%q served=%v", took, f.Kind, f.Model, f.Auto, f.Tools, f.ToolFmt, f.Why, f.Served)
 }
 
-// Text a server sends reaches the page as one clean line.
 func TestDisplayText(t *testing.T) {
 	if got := displayText("evil\u202emodel\u200b\nname\x07", 80); got != "evilmodel name" {
 		t.Errorf("displayText = %q", got)

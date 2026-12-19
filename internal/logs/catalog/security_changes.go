@@ -6,14 +6,6 @@ import (
 	"tenant/internal/logs/event"
 )
 
-// security: changes the operator (or the agent, or Tenant itself) made to
-// what Tenant is and holds (docs/design/logging-v2.md §10.1): configuration
-// (4500s), secrets (4600s), scheduled jobs (4700s), data lifecycle (4800s)
-// and the log book itself (4900s). Each is written through Audit by the code
-// that makes the change, before it returns. actor says who made it
-// (operator, agent or tenant) and surface where (tui, dashboard, cli, or the
-// surface of the agent's turn).
-
 var ConfigChanged = Security.Event(4501, event.Info, "Configuration", "{file} changed: {changes} settings", "file", "changes", "diff").
 	Keywords("audit.success", "config").
 	Doc("A configuration file was saved with changes. diff lists each setting that changed, old → new, with every secret value replaced by its name.",
@@ -134,12 +126,6 @@ var LogVerifyFailed = Security.Event(4906, event.Error, "Log book", "Log {log} f
 		"Something edited logbook.db or its archives, or restored an older copy outside tenant backup restore; or the disk corrupted it.",
 		"Keep the database and its archives as they are, and read details: it names the first bad record.")
 
-// AuditLogAdmin files the Security record of an administrative action on the
-// log book: d is LogCleared, LogReconfigured, LogExported, FieldRevealed,
-// LogVerified or LogVerifyFailed, and details says what was done ("412
-// events", "max_age_days 30 → 7", "event 1234, field output"). Call it where
-// the action is handled, after it succeeds, as tenant logs and the Logs page
-// do.
 func AuditLogAdmin(ctx context.Context, d *event.Def, log, details, actor, surface string) error {
 	return d.Audit(ctx, "log", log, "details", details, "actor", actor, "surface", surface)
 }

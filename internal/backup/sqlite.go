@@ -14,11 +14,8 @@ import (
 	"modernc.org/sqlite"
 )
 
-// sqliteMagic starts every SQLite 3 database file.
 const sqliteMagic = "SQLite format 3\x00"
 
-// isSQLite reports whether path starts with the SQLite header, so stores are
-// recognized by content rather than by a list of names that can go stale.
 func isSQLite(path string) (bool, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -35,8 +32,6 @@ func isSQLite(path string) (bool, error) {
 	return bytes.Equal(head, []byte(sqliteMagic)), nil
 }
 
-// openReadOnly opens a database without the ability to change it: no
-// migrations, no journal-mode switch, no permission tightening.
 func openReadOnly(path string) (*sql.DB, error) {
 	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro&_pragma=busy_timeout(10000)")
 	if err != nil {
@@ -46,16 +41,6 @@ func openReadOnly(path string) (*sql.DB, error) {
 	return db, nil
 }
 
-// snapshotSQLite writes a consistent copy of src to dst with VACUUM INTO. It
-// reads one snapshot, so it is safe while another process writes to src (the
-// stores run in WAL mode), and the copy is a single self-contained file with
-// no -wal or -shm companion.
-//
-// The source is opened read-only. A database left mid-transaction by a crash
-// cannot be read that way: its journal or WAL has to be recovered first, which
-// needs write access. Only then is it opened read-write, to run the same
-// recovery Tenant runs when it next opens the store; VACUUM INTO still only
-// reads it.
 func snapshotSQLite(ctx context.Context, src, dst string) error {
 	err := vacuumInto(ctx, src, dst, "ro")
 	if isReadOnly(err) {
@@ -79,15 +64,11 @@ func vacuumInto(ctx context.Context, src, dst, mode string) error {
 	return err
 }
 
-// isReadOnly reports SQLITE_READONLY or one of its extended codes, such as a
-// hot journal that needs rolling back (SQLITE_READONLY_ROLLBACK).
 func isReadOnly(err error) bool {
 	var se *sqlite.Error
 	return errors.As(err, &se) && se.Code()&0xff == 8
 }
 
-// integrityCheck runs PRAGMA integrity_check and returns an error naming the
-// first problems it reports.
 func integrityCheck(ctx context.Context, path string) error {
 	db, err := openReadOnly(path)
 	if err != nil {
@@ -121,11 +102,8 @@ func integrityCheck(ctx context.Context, path string) error {
 	return nil
 }
 
-// Schema is a database's tables and each table's columns, sorted.
 type Schema map[string][]string
 
-// ReadSchema lists the user tables of the database at path and their columns.
-// SQLite's own tables are left out.
 func ReadSchema(ctx context.Context, path string) (Schema, error) {
 	db, err := openReadOnly(path)
 	if err != nil {
@@ -176,10 +154,6 @@ func readSchema(ctx context.Context, db *sql.DB) (Schema, error) {
 	return s, nil
 }
 
-// Newer lists what s has that ref, the schema this build of Tenant creates,
-// does not: whole tables, or columns of shared tables. A backup made by a
-// newer Tenant shows up here; one made by an older Tenant does not, because
-// the stores add missing tables and columns when they open.
 func (s Schema) Newer(ref Schema) []string {
 	var out []string
 	for table, cols := range s {

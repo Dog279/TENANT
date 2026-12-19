@@ -15,8 +15,6 @@ import (
 	"tenant/internal/logs/event"
 )
 
-// A serve or TUI run files its start, its start-up as an activity, and how it
-// stopped (TEN-383).
 func TestARunFilesItsStartAndStop(t *testing.T) {
 	c := captureChannelEvents(t)
 	ctx := context.Background()
@@ -24,7 +22,7 @@ func TestARunFilesItsStartAndStop(t *testing.T) {
 	r := beginRun(ctx, "serve")
 	r.ready()
 	var none error
-	r.failed(&none) // deferred: a ready run's return files nothing
+	r.failed(&none)
 	r.stopped(ctx, nil)
 	if e := c.matching(catalog.Started, ""); len(e) != 1 || e[0].Msg != "Tenant "+eventField(e[0], "version").Text()+" started as serve" {
 		t.Errorf("Started = %v", e)
@@ -39,8 +37,6 @@ func TestARunFilesItsStartAndStop(t *testing.T) {
 		t.Errorf("StoppedOK = %v", e)
 	}
 
-	// A start-up that returns an error fails its activity; a panic (no
-	// error) is left to the boot record.
 	boom := errors.New("no model")
 	r = beginRun(ctx, "tui")
 	r.failed(&none)
@@ -52,7 +48,6 @@ func TestARunFilesItsStartAndStop(t *testing.T) {
 		t.Errorf("start-up failure = %v", e)
 	}
 
-	// A ready run that stops with an error says so instead of stopping cleanly.
 	r = beginRun(ctx, "tui")
 	r.ready()
 	r.stopped(ctx, errors.New("no terminal"))
@@ -64,8 +59,6 @@ func TestARunFilesItsStartAndStop(t *testing.T) {
 	}
 }
 
-// The settings file's reloads, its load failures and failed saves are
-// configuration events in the system log.
 func TestSettingsChangesAreFiled(t *testing.T) {
 	c := captureChannelEvents(t)
 	cfg := t.TempDir()
@@ -92,8 +85,6 @@ func TestSettingsChangesAreFiled(t *testing.T) {
 	}
 }
 
-// Publishing the dashboard to the tailnet is an activity the CLI runs under;
-// a failure fails it.
 func TestTailscaleServeIsAnActivity(t *testing.T) {
 	c := captureChannelEvents(t)
 	f := &fakeTSCLI{resp: map[string]string{"status --json": tsRunningJSON}}
@@ -124,8 +115,6 @@ func TestTailscaleServeIsAnActivity(t *testing.T) {
 	}
 }
 
-// An agent profile's model that its endpoint serves in another case, or not
-// at all, is a configuration warning.
 func TestProfileModelMismatchesAreFiled(t *testing.T) {
 	c := captureChannelEvents(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

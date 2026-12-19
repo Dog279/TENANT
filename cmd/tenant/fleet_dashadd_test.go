@@ -14,9 +14,6 @@ import (
 	"tenant/internal/logs/catalog"
 )
 
-// Add machine on a Tenant with no fleet, on a fleet with no address, and for a
-// name the fleet does not take: no code, and the first two say, in the page's
-// own words, the command that fixes it.
 func TestFleetDashEnrollRefusals(t *testing.T) {
 	l := newFleetLab(t)
 	d := newDashFleet(l.c, l.saved(), &l.stgMu)
@@ -34,17 +31,11 @@ func TestFleetDashEnrollRefusals(t *testing.T) {
 	}
 }
 
-// Add machine on the real dashboard of a real master (TEN-541): the API key
-// makes no code; a signed-in browser gets one in the answer, and only there;
-// the Security record says a code was made, for which name, by which session,
-// and holds no code; the code enrolls a machine, which then waits on the page
-// for its six digits, typed on this computer.
 func TestFleetDashAddMachine(t *testing.T) {
 	t.Setenv("TENANT_UPDATE_REPO", "acme/tenant")
 	d := newFleetDash(t, settings{})
 	form := url.Values{"name": {"web7"}}
 
-	// Refusals first: the API key, alone or with the page's Origin.
 	for _, set := range []func(*http.Request){
 		func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+fleetDashKey) },
 		func(r *http.Request) {
@@ -74,7 +65,7 @@ func TestFleetDashAddMachine(t *testing.T) {
 			t.Errorf("the answer lacks %q", l.Line)
 		}
 	}
-	if !strings.Contains(a.body, "a machine at another site cannot dial these") { // the lab's master listens on loopback
+	if !strings.Contains(a.body, "a machine at another site cannot dial these") {
 		t.Error("the answer has no warning about addresses only this site can dial")
 	}
 	recs := d.records(catalog.FleetMachineChanged)
@@ -96,7 +87,6 @@ func TestFleetDashAddMachine(t *testing.T) {
 		t.Error("the page shows the code again")
 	}
 
-	// The code enrolls a machine, which waits for its digits on the page.
 	dir := t.TempDir()
 	ident, err := fleet.MintIdentity(fleet.ChildIdentityPath(dir))
 	if err != nil {

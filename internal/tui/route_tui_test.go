@@ -22,9 +22,9 @@ type fakeRouteControl struct {
 	cfgInfo     RouteConfigureInfo
 	cfgErr      error
 	cfgCalls    int
-	bigs        [][2]string // {provider, model}
+	bigs        [][2]string
 	bigErr      error
-	policies    [][2]string // {field, value}
+	policies    [][2]string
 }
 
 func (f *fakeRouteControl) Status(context.Context) string {

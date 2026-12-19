@@ -51,8 +51,6 @@ func TestResolve_RefusesUnsafeRouteInsteadOfIgnoringIt(t *testing.T) {
 	}
 }
 
-// resolve() picks the active provider and maps its kind → backend, with
-// explicit flags overriding config.
 func TestResolve_ProviderFromConfig(t *testing.T) {
 	dir := t.TempDir()
 	cfg := &launchConfig{
@@ -76,7 +74,7 @@ func TestResolve_ProviderFromConfig(t *testing.T) {
 	if err := c.resolve(); err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
-	if c.backend != "vllm" { // openai routes through the OpenAI-compatible (vllm) factory
+	if c.backend != "vllm" {
 		t.Errorf("backend = %q, want vllm (openai is OpenAI-compatible)", c.backend)
 	}
 	if c.genKind != "openai" {
@@ -93,9 +91,6 @@ func TestResolve_ProviderFromConfig(t *testing.T) {
 	}
 }
 
-// The anthropic provider builds a real router now (not the old "not wired"
-// error). embedEndpoint is left empty so attachEmbedder uses the echo
-// stand-in without a network probe.
 func TestBuildRouter_Anthropic(t *testing.T) {
 	withKey := &commonFlags{
 		backend: "anthropic", genKind: "anthropic", genAPIKey: "sk-ant-x",
@@ -118,7 +113,6 @@ func TestBuildRouter_Anthropic(t *testing.T) {
 	}
 }
 
-// applyPluginConfig wires saved skills back into pluginFlags at launch.
 func TestApplyPluginConfig(t *testing.T) {
 	dir := t.TempDir()
 	cfg := &launchConfig{

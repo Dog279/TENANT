@@ -14,7 +14,6 @@ import (
 	"tenant/internal/logs/event"
 )
 
-// recordsOf lists the captured records of def as "actor@surface k=v …".
 func recordsOf(ev *channelEvents, def *event.Def) []string {
 	var out []string
 	for _, e := range ev.matching(def, "") {
@@ -37,8 +36,6 @@ func countRecords(records []string, parts ...string) int {
 	return n
 }
 
-// groupLab is a master with five machines: alpha, beta and gamma confirmed,
-// delta pending, eps revoked with its scheme kept.
 type groupLab struct {
 	*fleetLab
 	ev                             *channelEvents
@@ -61,7 +58,6 @@ func newGroupLab(t *testing.T) *groupLab {
 	return g
 }
 
-// spoil makes a machine's entry of fleet_schemes one that can't be read.
 func (g *groupLab) spoil(id string) {
 	g.t.Helper()
 	stg := g.saved()
@@ -69,11 +65,8 @@ func (g *groupLab) spoil(id string) {
 	g.settings(*stg)
 }
 
-// line is one machine's line of a bulk change's answer, up to mark.
 func line(name, mark string) string { return fmt.Sprintf("%-20s %s", name, mark) }
 
-// Refusals first: what a group is not, and what is never changed by a
-// refused command.
 func TestFleetGroupRefusals(t *testing.T) {
 	g := newGroupLab(t)
 	before := g.saved()
@@ -110,9 +103,6 @@ func TestFleetGroupRefusals(t *testing.T) {
 	}
 }
 
-// A group is made, filled and given rules, each change with one record of
-// its own; no change to a group moves a machine; applying it does, one record
-// per machine changed, skipping with reasons those that do not qualify.
 func TestFleetGroupLifecycle(t *testing.T) {
 	g := newGroupLab(t)
 	alphaBefore := g.schemeOf(g.alpha.id)
@@ -154,7 +144,6 @@ func TestFleetGroupLifecycle(t *testing.T) {
 		t.Errorf("list:\n%s", list)
 	}
 
-	// Beta's own entry can't be read; delta is pending, eps revoked.
 	g.spoil(g.beta.id)
 	machineRecsBefore := len(recordsOf(g.ev, catalog.FleetMachineChanged))
 	out, err := g.run("group", "apply", "web")
@@ -180,7 +169,6 @@ func TestFleetGroupLifecycle(t *testing.T) {
 		t.Errorf("apply filed a record for the batch (%d settings records)", n)
 	}
 
-	// Deleted: the members keep what it laid.
 	g.must("group", "delete", "web")
 	if s := g.schemeOf(g.alpha.id); s.ToolRules["x_post"] != "deny" {
 		t.Errorf("a deleted group took its rules back: %v", s.ToolRules)
@@ -195,9 +183,6 @@ func schemeJSONOf(s approval.Scheme) string {
 	return string(b)
 }
 
-// One change made to many machines goes through the one-machine path: each
-// changed machine has its own record, a failure stops nothing, and the
-// command exits 1 when any machine was not changed.
 func TestFleetBulkPermissions(t *testing.T) {
 	g := newGroupLab(t)
 	g.must("group", "create", "ops")
@@ -218,7 +203,6 @@ func TestFleetBulkPermissions(t *testing.T) {
 		t.Errorf("the category change's records: %v", recs)
 	}
 
-	// --all: every confirmed machine (beta's entry can't be read).
 	before := len(recordsOf(g.ev, catalog.FleetMachineChanged))
 	out, err = g.run("permissions", "--all", "add", "os_exec(df *)", "allow")
 	if exitCode(err) != 1 || strings.Contains(out, "delta") || strings.Contains(out, "eps") || !strings.Contains(out, line("gamma", "changed")) {
@@ -228,7 +212,6 @@ func TestFleetBulkPermissions(t *testing.T) {
 	if len(recs) != 2 || countRecords(recs, "change=rule changed", "os_exec(df *)") != 2 || !hasRecord(recs, "name=alpha") || !hasRecord(recs, "name=gamma") {
 		t.Errorf("one record per machine changed: %v", recs)
 	}
-	// All of them changed: exit 0.
 	if _, err := g.run("group", "remove", "ops", "beta", "delta"); err != nil {
 		t.Fatal(err)
 	}
@@ -237,8 +220,6 @@ func TestFleetBulkPermissions(t *testing.T) {
 	}
 }
 
-// The defaults for new machines: set and unset from the command line, shown
-// on the confirm screen as a fleet default, and moving no machine.
 func TestFleetDefaultCategories(t *testing.T) {
 	g := newGroupLab(t)
 	alpha := g.schemeOf(g.alpha.id)
@@ -258,7 +239,7 @@ func TestFleetDefaultCategories(t *testing.T) {
 	}
 	g.must("group", "create", "ops")
 	g.must("group", "rules", "ops", "add", "x_post", "deny")
-	delta := g.delta // pending: the lab has made the five codes a minute the enroll endpoint takes
+	delta := g.delta
 	g.must("group", "add", "ops", "delta")
 	g.answer = ""
 	screen, _ := g.run("confirm", "delta")
@@ -278,7 +259,6 @@ func TestFleetDefaultCategories(t *testing.T) {
 	if got := tight(g.saved().FleetPermissions); got != `{"mcp":"deny"}` {
 		t.Fatalf("after unset: %s", got)
 	}
-	// Copy again takes the defaults and the groups.
 	g.must("group", "add", "ops", "alpha")
 	g.must("permissions", "alpha", "--from", "master")
 	if s := g.schemeOf(g.alpha.id); s.Permissions["mcp"] != "deny" || s.ToolRules["x_post"] != "deny" || s.Permissions["exec"] != "allow" {
@@ -286,8 +266,6 @@ func TestFleetDefaultCategories(t *testing.T) {
 	}
 }
 
-// A revoke that deletes the scheme takes the machine out of every group; one
-// that keeps it keeps the memberships, for a machine that adopts the id.
 func TestFleetRevokeAndGroups(t *testing.T) {
 	g := newGroupLab(t)
 	g.must("group", "create", "a")
@@ -309,8 +287,6 @@ func TestFleetRevokeAndGroups(t *testing.T) {
 	}
 }
 
-// The settings watcher takes a hand edit of either key, never its own save,
-// and tells the operator of a key it can't read, which is kept as written.
 func TestFleetLayersWatcher(t *testing.T) {
 	f := newFleetSettings(t, `{"tools":{},"fleet_schemes":{"m1":{}}}`)
 	f.write(`{"tools":{},"fleet_schemes":{"m1":{}},"fleet_permissions":{"web":"deny"},"fleet_groups":{"ops":{"machines":["m1"],"tool_rules":{"x_post":"deny"}}}}`)
@@ -323,7 +299,6 @@ func TestFleetLayersWatcher(t *testing.T) {
 	if gs, _ := defaultFleet.GroupsOf("m1"); len(gs) != 1 || gs[0].ToolRules["x_post"] != "deny" {
 		t.Fatalf("groups %v", gs)
 	}
-	// Its own save is no edit.
 	if err := defaultFleet.SetDefault("exec", "deny"); err != nil {
 		t.Fatal(err)
 	}
@@ -336,7 +311,6 @@ func TestFleetLayersWatcher(t *testing.T) {
 	if got := tight(f.file().FleetPermissions); got != `{"exec":"deny","web":"deny"}` {
 		t.Fatalf("saved %s", got)
 	}
-	// Unreadable: told, refused for a fresh copy, kept as written by the next save.
 	f.write(`{"tools":{},"fleet_schemes":{"m1":{}},"fleet_permissions":{"web":"deny"},"fleet_groups":{"ops":{},"OPS":{}}}`)
 	if got := f.apply(); !strings.Contains(got, "fleet_groups") {
 		t.Fatalf("an unreadable key: %q", got)
@@ -352,11 +326,9 @@ func TestFleetLayersWatcher(t *testing.T) {
 	}
 }
 
-// /fleet group in the terminal app is `tenant fleet group`, in the app's
-// own words, and the defaults' categories are in /permissions fleet --defaults.
 func TestFleetTUIGroupsAndDefaults(t *testing.T) {
 	g := newGroupLab(t)
-	g.sync() // the running process reads what the command line wrote
+	g.sync()
 	ctl := newFleetTUIControl(g.c, g.stg, &g.stgMu)
 	for _, step := range []struct {
 		args []string
@@ -400,8 +372,6 @@ func TestFleetTUIGroupsAndDefaults(t *testing.T) {
 		t.Error("no record from the terminal app")
 	}
 
-	// Targets the dashboard will name: machines by name or id, once each, by
-	// name; a group's member no machine has is a result with the reason.
 	ms, err := ctl.ops.targets(fleetSelection{Refs: []string{"gamma", g.alpha.id, "alpha"}})
 	if err != nil || len(ms) != 2 || ms[0].Name != "alpha" || ms[1].Name != "gamma" {
 		t.Fatalf("targets: %v %v", ms, err)
@@ -427,8 +397,6 @@ func TestFleetTUIGroupsAndDefaults(t *testing.T) {
 	}
 }
 
-// tight is a key of the settings file as written, without the file's
-// indentation.
 func tight(raw json.RawMessage) string {
 	var b bytes.Buffer
 	if json.Compact(&b, raw) != nil {
@@ -437,10 +405,7 @@ func tight(raw json.RawMessage) string {
 	return b.String()
 }
 
-// A group made with its machines, an enrollment code that names a group, and
-// a removal: each is one command, and a refused one changes nothing.
 func TestFleetGroupWithMachinesEnrollIntoAndRemove(t *testing.T) {
-	// Three machines in all: the enroll endpoint takes a handful a minute.
 	g := &groupLab{ev: captureChannelEvents(t), fleetLab: newFleetLab(t)}
 	g.settings(settings{Permissions: map[string]string{"exec": "allow"}})
 	g.master()
@@ -453,7 +418,6 @@ func TestFleetGroupWithMachinesEnrollIntoAndRemove(t *testing.T) {
 	if out := g.must("group", "show", "web"); !strings.Contains(out, "alpha") || !strings.Contains(out, "beta") {
 		t.Errorf("the group made with two machines:\n%s", out)
 	}
-	// A machine the fleet doesn't have: no group is made at all.
 	if _, err := g.run("group", "create", "db", "alpha", "nobody"); err == nil {
 		t.Error("a group was made with a machine the fleet doesn't have")
 	}
@@ -461,8 +425,6 @@ func TestFleetGroupWithMachinesEnrollIntoAndRemove(t *testing.T) {
 		t.Error("a refused group create made the group")
 	}
 
-	// A code names the groups its machine joins: each has to exist now, by
-	// the name it has, and the code's record keeps them.
 	if out, err := g.run("enroll", "zeta", "--group", "nope"); err == nil || strings.Contains(out, "tntfleet2_") {
 		t.Errorf("a code for a group the fleet doesn't have: %v\n%s", err, out)
 	}
@@ -471,7 +433,7 @@ func TestFleetGroupWithMachinesEnrollIntoAndRemove(t *testing.T) {
 	if !strings.HasPrefix(code, "tntfleet2_") {
 		t.Fatalf("enroll --group printed no code:\n%s", out)
 	}
-	g.sync() // the running master has read the group the command line made
+	g.sync()
 	ident, err := fleet.MintIdentity(fleet.ChildIdentityPath(t.TempDir()))
 	if err != nil {
 		t.Fatal(err)
@@ -480,8 +442,6 @@ func TestFleetGroupWithMachinesEnrollIntoAndRemove(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// It joined as it enrolled, before anyone confirmed it, and the code's
-	// record no longer names the group: it was acted on once.
 	if got := fleet.Open(g.cfg).EnrollmentGroups(zeta.ID); len(got) != 0 {
 		t.Errorf("the code's record still names %v", got)
 	}
@@ -489,8 +449,6 @@ func TestFleetGroupWithMachinesEnrollIntoAndRemove(t *testing.T) {
 		t.Errorf("the machine that enrolled with --group web is not in it:\n%s", out)
 	}
 
-	// Removed: revoked and marked, its scheme gone, out of its groups, and
-	// one record of it with who did it.
 	said := g.must("remove", "alpha", "--yes")
 	if !strings.Contains(said, "removed alpha") || !strings.Contains(said, "it left group(s) web") || !strings.Contains(said, "Its child deletes itself the next time it connects") {
 		t.Errorf("fleet remove said:\n%s", said)
@@ -507,7 +465,6 @@ func TestFleetGroupWithMachinesEnrollIntoAndRemove(t *testing.T) {
 	if n := countRecords(recordsOf(g.ev, catalog.FleetMachineChanged), "name=alpha", "change=removed", "told to wipe itself"); n != 1 {
 		t.Errorf("%d Security records of the removal, want 1:\n%s", n, strings.Join(recordsOf(g.ev, catalog.FleetMachineChanged), "\n"))
 	}
-	// Asked, and not answered yes: nothing is removed.
 	g.answer = "no"
 	if _, err := g.run("remove", "beta"); err == nil || !strings.Contains(err.Error(), "not removed") {
 		t.Errorf("remove answered no = %v", err)
@@ -518,7 +475,6 @@ func TestFleetGroupWithMachinesEnrollIntoAndRemove(t *testing.T) {
 	if m, _ := fleet.Open(g.cfg).Machine(g.beta.id); m.State != fleet.StateConfirmed {
 		t.Errorf("a remove that was not confirmed changed beta: %+v", m)
 	}
-	// A revoked machine cannot be told to wipe itself.
 	g.must("revoke", "beta", "--keep-scheme")
 	if _, err := g.run("remove", g.beta.id, "--yes"); err == nil || !strings.Contains(err.Error(), "revoked already") {
 		t.Errorf("remove of a revoked machine = %v", err)

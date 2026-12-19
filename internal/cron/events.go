@@ -2,21 +2,13 @@ package cron
 
 import "tenant/internal/logs/event"
 
-// Cron is the scheduler's event provider, writing the cron log. IDs follow
-// the blocks in internal/logs/event's package doc.
 var Cron = event.NewProvider("cron", "cron")
-
-// Lifecycle.
 
 var SchedulerStarted = Cron.Event(1, event.Info, "Scheduler", "Scheduler started with {jobs} jobs, {enabled} enabled", "jobs", "enabled", "tz", "catchup").
 	Doc("The cron scheduler loaded its jobs and started checking for due runs.",
 		"Serve or the TUI started with cron available.",
 		"None. A job that can't be scheduled is reported on its own (cron/2001).")
 
-// Job runs.
-
-// JobRun is the activity of one job run, from its start to its stop or
-// failure. A prompt job's run carries its turn's trace, and links to it.
 var JobRun = Cron.Event(1001, event.Info, "Job run", "Run of job {job}", "job", "id", "kind", "exec").
 	Doc("A scheduled job ran: start, then stop with its duration, or fail with its error.",
 		"Its schedule came due, catch-up fired it, or someone ran it now (cron_run, /cron run, the dashboard).",
@@ -32,8 +24,6 @@ var JobOutput = Cron.Event(9001, event.Verbose, "Job run", "Job {job} printed {b
 	Doc("The output of a shell job's command.",
 		"A shell job ran.",
 		"None. The output is masked in viewers; it can hold anything the command printed.")
-
-// Warnings.
 
 var JobUnschedulable = Cron.Event(2001, event.Warning, "Schedule", "Job {job} can't be scheduled and stays disabled: {err}", "job", "id", "err").
 	Doc("A saved job has a schedule or timezone that no longer parses, so it is kept but never runs.",
@@ -54,8 +44,6 @@ var HistoryNotLoaded = Cron.Event(2004, event.Warning, "Run history", "The run h
 	Doc("cron-history.json could not be read at start-up, so no job knows when it last ran.",
 		"The file is unreadable or locked by another process.",
 		"Check the file's permissions in the data directory; the next run writes a new record.")
-
-// Configuration.
 
 var JobAdded = Cron.Event(5001, event.Info, "Job", "Job {job} added: {spec}", "job", "id", "spec", "kind", "exec", "tz", "enabled").
 	Doc("A cron job was created.",

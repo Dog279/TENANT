@@ -2,12 +2,7 @@ package dashboard
 
 import "tenant/internal/logs/event"
 
-// Events is the dashboard's event provider, writing the dashboard log. IDs
-// follow the blocks in internal/logs/event's package doc. Rejections here are
-// the operational side; the Security log keeps the audit records.
 var Events = event.NewProvider("dashboard", "dashboard")
-
-// Lifecycle.
 
 var Serving = Events.Event(1, event.Info, "Server", "Dashboard on {addr}", "addr", "tls").
 	Doc("The dashboard's web server: start, then stop with its uptime, or fail with the error that stopped it.",
@@ -18,8 +13,6 @@ var ServerError = Events.Event(2001, event.Warning, "Server", "HTTP server: {err
 	Doc("Go's HTTP server reported a problem it handled on its own, such as a failed TLS handshake or a handler that panicked.",
 		"A client that doesn't speak TLS (or doesn't trust the certificate), a scanner, a dropped connection, or a bug in a page's handler.",
 		"A handshake error from an unknown address is usually noise. A panic is a bug: report it with its stack.")
-
-// Live streams: an SSE feed or the WebSocket, one per open page.
 
 var Stream = Events.Event(1001, event.Info, "Stream", "Live {stream} stream to {remote}", "stream", "remote").
 	Doc("A browser page subscribed to a live feed (chat and the approval queue, or the log book): start when it connects, stop when it leaves.",
@@ -35,8 +28,6 @@ var StreamRefused = Events.Event(2003, event.Warning, "Stream", "WebSocket hands
 	Doc("A client asked for the chat WebSocket, but its handshake was malformed; it got an HTTP error instead.",
 		"A client or proxy that doesn't speak WebSocket, or a proxy that strips the Upgrade headers.",
 		"Use the dashboard in a browser directly, or make the proxy pass WebSocket upgrades through.")
-
-// Rejected requests. The response tells the client; these tell the operator.
 
 var HostRejected = Events.Event(2101, event.Warning, "Access", "Request for unrecognized host {host} rejected: {method} {route}", "host", "method", "route", "remote").
 	Doc("A request named a Host the dashboard doesn't answer to, and got 403.",
@@ -67,8 +58,6 @@ var SourceRejected = Events.Event(2106, event.Warning, "Access", "Request from {
 	Doc("A request reached the dashboard's LAN listener from an address that is not this computer, a private or link-local address, or a network in dashboard.lan.allow, and got 403.",
 		"The LAN listener is reachable from a wider network than the local one (a public address, a VPN or overlay range), or someone outside is probing it.",
 		"If the network is yours, add it to dashboard.lan.allow. Otherwise nothing: the request was refused. Bind the listener to one address (/dashboard serve lan ADDR) to keep it off the other interfaces.")
-
-// Operator actions on the pages.
 
 var ActionFailed = Events.Event(2201, event.Warning, "Action", "Dashboard action {action} failed: {err}", "action", "target", "err").
 	Doc("A change or command made on a dashboard page didn't apply. The page showed the operator a plain message; this event has the error.",
@@ -102,17 +91,11 @@ var ChatTurnFailed = Events.Event(2206, event.Warning, "Chat", "Chat turn failed
 		"The turn gate refused it, the model is unreachable, or the agent failed before its loop started.",
 		"Read the error. For the model, see the model log; then send the message again.")
 
-// Errors.
-
 var RenderFailed = Events.Event(3001, event.Error, "Page", "Page {page} could not be rendered: {err}", "page", "err").
 	Doc("A dashboard page's template failed, and the browser got a 500.",
 		"A bug: the page's data doesn't fit its template.",
 		"Report it with the error. Other pages keep working.")
 
-// Diagnostics.
-
-// Request is the activity of one HTTP request: its method and route pattern
-// at the start, its status at the end. Never the query, the body or a token.
 var Request = Events.Event(9001, event.Info, "Request", "{method} {route}", "method", "route", "status").
 	Diagnostic().
 	Doc("One request to the dashboard: start, then stop with its status and duration, or fail on a 5xx.",

@@ -15,26 +15,15 @@ import (
 	"unsafe"
 )
 
-// The Linux and Windows test files set these two. They are nil where this
-// process cannot ask the operating system (macOS).
 var (
-	// osLocked reports whether the operating system has the page at addr
-	// locked.
 	osLocked func(addr uintptr) bool
-	// osWatch is given a mapping that is about to be handed back. The function
-	// it returns reports, afterwards, whether the operating system still has
-	// that mapping.
-	osWatch func(mem []byte) (stillMapped func() bool)
+	osWatch  func(mem []byte) (stillMapped func() bool)
 )
 
 func addrOf(p []byte) uintptr { return uintptr(unsafe.Pointer(unsafe.SliceData(p))) }
 
 func allZero(p []byte) bool { return len(bytes.Trim(p, "\x00")) == 0 }
 
-// watchFree checks every mapping a buffer gives back while the test runs: its
-// bytes are all zero at the moment it is unmapped, the unmap succeeds, and the
-// operating system no longer has it afterwards. It returns the count of
-// mappings given back.
 func watchFree(t *testing.T) *atomic.Int64 {
 	t.Helper()
 	var freed atomic.Int64
@@ -61,10 +50,6 @@ func watchFree(t *testing.T) *atomic.Int64 {
 	return &freed
 }
 
-// refusedLock is the part of a refused-lock test that is the same on every
-// system: a buffer made from want while the operating system refuses the lock
-// says so, with the call that failed first in the reason, and holds and takes
-// bytes like any other. The caller releases it.
 func refusedLock(t *testing.T, want []byte, call string) (b *LockedBuffer, reason string) {
 	t.Helper()
 	watchFree(t)
@@ -156,8 +141,6 @@ func TestLockedBufferHoldsBytesInLockedPages(t *testing.T) {
 	}
 }
 
-// A buffer nobody released is released by the garbage collector, zeroed
-// first (watchFree looks).
 func TestLockedBufferDroppedIsReleased(t *testing.T) {
 	freed := watchFree(t)
 	if _, err := NewLockedBuffer([]byte("dropped without Release")); err != nil {
@@ -172,8 +155,6 @@ func TestLockedBufferDroppedIsReleased(t *testing.T) {
 	}
 }
 
-// Release waits for a With in progress: were it to unmap under one, the read
-// below would crash the test binary.
 func TestLockedBufferReleaseWaitsForWith(t *testing.T) {
 	watchFree(t)
 	b, err := NewLockedBuffer(bytes.Repeat([]byte{0x5a}, 3000))
@@ -222,10 +203,6 @@ func TestLockedBufferDoesNotPrintItsBytes(t *testing.T) {
 	}
 }
 
-// A buffer is usually a field of something else: a key, a store that holds
-// the key. fmt prints such a field by reflection and does not call the
-// buffer's own Format, and with a verb a pointer has no form for (%s, %q) it
-// prints what the pointer points at. That must not reach the bytes.
 func TestLockedBufferInsideAStructDoesNotPrintItsBytes(t *testing.T) {
 	secret := []byte("hunter2-swordfish")
 	b, err := NewLockedBuffer(bytes.Clone(secret))
@@ -236,7 +213,6 @@ func TestLockedBufferInsideAStructDoesNotPrintItsBytes(t *testing.T) {
 	type key struct{ buf *LockedBuffer }
 	type store struct{ key *key }
 	k := &key{buf: b}
-	// Each way fmt can write a byte slice, as it would write this secret.
 	var forms []string
 	for _, verb := range []string{"%s", "%x", "%d", "%c", "%U", "%b", "%o", "%#v"} {
 		forms = append(forms, strings.ToLower(strings.Trim(fmt.Sprintf(verb, secret), "[]")))
@@ -254,11 +230,6 @@ func TestLockedBufferInsideAStructDoesNotPrintItsBytes(t *testing.T) {
 	}
 }
 
-// FuzzLockedBuffer runs a script of operations over up to eight buffers and
-// compares every read with a plain copy kept beside them. Each step is an
-// opcode byte followed by its arguments; a script that runs out of bytes reads
-// zeros. Nothing in it may panic or fault, and every mapping made is given
-// back, zeroed (watchFree looks at each one).
 func FuzzLockedBuffer(f *testing.F) {
 	page := uint16(os.Getpagesize())
 	newBuf := func(size uint16, fill byte) []byte {
@@ -284,7 +255,7 @@ func FuzzLockedBuffer(f *testing.F) {
 		next16 := func() int { return int(next()) | int(next())<<8 }
 		type held struct {
 			b      *LockedBuffer
-			want   []byte // what the buffer must hold; nil once released
+			want   []byte
 			locked bool
 			reason string
 		}
@@ -323,7 +294,7 @@ func FuzzLockedBuffer(f *testing.F) {
 			ran := false
 			var err error
 			switch op {
-			case 1: // write a run of one value
+			case 1:
 				off, n, val := next16(), int(next()), next()
 				err = h.b.With(func(p []byte) error {
 					ran = true
@@ -332,7 +303,7 @@ func FuzzLockedBuffer(f *testing.F) {
 					}
 					return nil
 				})
-			case 2: // read it all back
+			case 2:
 				err = h.b.With(func(p []byte) error {
 					ran = true
 					if !bytes.Equal(p, h.want) || cap(p) != len(h.want) {
@@ -343,7 +314,7 @@ func FuzzLockedBuffer(f *testing.F) {
 					}
 					return nil
 				})
-			case 3: // release, in whatever order the script says, again and again
+			case 3:
 				before := freed.Load()
 				if err := h.b.Release(); err != nil {
 					t.Fatalf("Release: %v", err)
@@ -353,7 +324,7 @@ func FuzzLockedBuffer(f *testing.F) {
 				}
 				h.want, h.locked, h.reason = nil, false, "released"
 				continue
-			case 4: // the reported state does not drift
+			case 4:
 				if locked, reason := h.b.Locked(); locked != h.locked || reason != h.reason {
 					t.Fatalf("Locked() = %v, %q; was %v, %q", locked, reason, h.locked, h.reason)
 				}

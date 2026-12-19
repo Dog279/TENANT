@@ -7,8 +7,6 @@ import (
 	"tenant/internal/model"
 )
 
-// TEN-493: two image messages with the same text are different turns; the
-// same picture twice is the same turn.
 func TestTurnDedupeKey_Images(t *testing.T) {
 	a := agent.TurnRequest{UserQuery: "(image)", Images: []model.Image{{Path: "/a/1.png"}}}
 	b := agent.TurnRequest{UserQuery: "(image)", Images: []model.Image{{Path: "/a/2.png"}}}

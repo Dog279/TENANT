@@ -21,29 +21,18 @@ import (
 	"tenant/internal/logs/store"
 )
 
-// The intake (docs/design/logging-v2.md §6.4): the housekeeper files into
-// the store what no Tenant process wrote through its pipeline. Each run it
-// imports v1's history (once), drains the spool (spool.go) and reads the
-// foreign folders. What it files is tagged imported or external and goes
-// straight to the store: it is never mirrored, and never fed to the v1 ring,
-// which tails the folders itself.
-
-// The keywords the intake tags events with.
 const (
-	KeywordImported = "imported" // v1's history
-	KeywordExternal = "external" // a foreign folder's line or a spooled event: written outside Tenant
+	KeywordImported = "imported"
+	KeywordExternal = "external"
 )
 
 const (
-	intakeBatch = 512     // lines per commit
-	maxLine     = 1 << 20 // a longer line is cut to this
+	intakeBatch = 512
+	maxLine     = 1 << 20
 	historyKey  = "intake.v1"
-	foreignKey  = "intake.ext." // + the folder: its files' offsets
+	foreignKey  = "intake.ext."
 )
 
-// intake is the housekeeping task. The history is planned first, once the
-// store holds its first event, so nothing the intake files can move the
-// line between v1's history and what the store has.
 func (h *Hub) intake(ctx context.Context) error {
 	st := h.store()
 	if st == nil || h.root == "" {
@@ -60,10 +49,6 @@ func (h *Hub) intake(ctx context.Context) error {
 	return errors.Join(err, h.drainSpool(ctx, st), h.readForeign(ctx, st, own))
 }
 
-// Reserved reports whether name is Tenant's own, so no outside writer may use
-// it: the Security log, anything under tenant., a v1 built-in source, and
-// every registered provider and its log. name is normalized as a log name
-// first.
 func Reserved(name string) bool {
 	n := NormalizeSource(name)
 	if n == store.SecurityLog || n == "tenant" || strings.HasPrefix(n, "tenant.") || Builtin(n) {
@@ -72,15 +57,10 @@ func Reserved(name string) bool {
 	return slices.ContainsFunc(event.Providers(), func(p *event.Provider) bool { return p.Name == n || p.Log == n })
 }
 
-// sealed logs are never filed from text: the Security log and tenant.*.
 func sealed(name string) bool {
 	return name == store.SecurityLog || strings.HasPrefix(name, "tenant.")
 }
 
-// ownLogs are the logs whose folders are Tenant's mirror: the Security log,
-// the built-in sources, every registered provider's name and log, every log
-// the store holds, and every log this process writes. The rest of the
-// folders are foreign.
 func (h *Hub) ownLogs(ctx context.Context, st *store.Store) (map[string]bool, error) {
 	own := map[string]bool{store.SecurityLog: true}
 	for n := range preferredOrder {
@@ -106,8 +86,6 @@ func (h *Hub) ownLogs(ctx context.Context, st *store.Store) (map[string]bool, er
 	return own, nil
 }
 
-// folders lists the log folders under the root: records and the spool are
-// not logs.
 func (h *Hub) folders() []string {
 	ents, _ := os.ReadDir(h.root)
 	var out []string
@@ -119,7 +97,6 @@ func (h *Hub) folders() []string {
 	return out
 }
 
-// logFiles lists the readable files of a folder, by name.
 func logFiles(dir string) []string {
 	ents, _ := os.ReadDir(dir)
 	var out []string
@@ -131,22 +108,14 @@ func logFiles(dir string) []string {
 	return out
 }
 
-// --- v1's history ---------------------------------------------------------------
-
-// history is the v1 import's plan and progress, kept in meta.
 type history struct {
-	Cutoff time.Time        `json:"cutoff"`          // the store's first event: lines before it are v1's
-	Files  map[string]int64 `json:"files,omitempty"` // <folder>/<file> left to read → bytes read
-	Total  int              `json:"total"`           // files planned
-	Lines  int              `json:"lines"`           // lines filed so far
+	Cutoff time.Time        `json:"cutoff"`
+	Files  map[string]int64 `json:"files,omitempty"`
+	Total  int              `json:"total"`
+	Lines  int              `json:"lines"`
 	Done   bool             `json:"done,omitempty"`
 }
 
-// importHistory imports v1's text files once (§6.4): the lines of every
-// Tenant log's folder written before the store's first event, scrubbed, as
-// events of that log tagged imported. Its plan and progress are in meta, so
-// a run cut short resumes, and skips what it already filed. planned is false
-// until the store holds an event to plan from.
 func (h *Hub) importHistory(ctx context.Context, st *store.Store, own map[string]bool) (planned bool, err error) {
 	var hs history
 	raw, err := st.Meta(ctx, historyKey)
@@ -169,7 +138,7 @@ func (h *Hub) importHistory(ctx context.Context, st *store.Store, own map[string
 		last := hs.Cutoff.Local().Format(time.DateOnly)
 		for _, dir := range h.folders() {
 			if !own[dir] || sealed(dir) {
-				continue // a foreign folder is read whole by readForeign
+				continue
 			}
 			for _, name := range logFiles(filepath.Join(h.root, dir)) {
 				if day, _, ok := splitSegment(name); !ok || day <= last {
@@ -199,12 +168,11 @@ func (h *Hub) importHistory(ctx context.Context, st *store.Store, own map[string
 	return true, nil
 }
 
-// importFile imports one file of the plan from where the last run left it.
 func (h *Hub) importFile(ctx context.Context, st *store.Store, hs *history, key string) error {
 	dir, name, _ := strings.Cut(key, "/")
 	f, err := os.Open(filepath.Join(h.root, dir, name))
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil // retention got there first
+		return nil
 	}
 	if err != nil {
 		return err
@@ -215,7 +183,7 @@ func (h *Hub) importFile(ctx context.Context, st *store.Store, hs *history, key 
 		return err
 	}
 	off := hs.Files[key]
-	at := fi.ModTime() // a line not in the v1 format takes the time of the line before it
+	at := fi.ModTime()
 	return scanLines(io.NewSectionReader(f, off, fi.Size()-off), func(lines []string, used int64) error {
 		var evs []event.Event
 		for _, ln := range lines {
@@ -237,14 +205,6 @@ func (h *Hub) importFile(ctx context.Context, st *store.Store, hs *history, key 
 	})
 }
 
-// --- foreign folders --------------------------------------------------------------
-
-// readForeign files the lines of every foreign folder, one no Tenant log
-// owns (§6.4), as events of ext.<folder> tagged external. Each file's offset
-// is in meta, so a restart files no line twice. Only what a file held at the
-// last run is read: a Tenant process mirrors a line before it commits it, so
-// the folder of a log's first line looks foreign for that moment, and must
-// not be filed as another process's external log.
 func (h *Hub) readForeign(ctx context.Context, st *store.Store, own map[string]bool) error {
 	sizes := map[string]int64{}
 	defer func() { h.foreignSizes = sizes }()
@@ -280,7 +240,7 @@ func (h *Hub) readFolder(ctx context.Context, st *store.Store, dir, log string, 
 		limit, seen := h.foreignSizes[path]
 		off := offs[name]
 		if off > fi.Size() {
-			off = 0 // cut short or rewritten: from the top, as the tail does
+			off = 0
 		}
 		if limit = min(limit, fi.Size()); !seen || limit <= off {
 			continue
@@ -297,10 +257,6 @@ func (h *Hub) readFolder(ctx context.Context, st *store.Store, dir, log string, 
 					evs = append(evs, e)
 				}
 			}
-			// ponytail: the offset is saved after the commit, so a crash
-			// between them files a batch's free-form lines again (lines in
-			// the v1 format are skipped); save it in the commit's transaction
-			// if that ever matters.
 			if _, err := h.commitNew(ctx, st, evs); err != nil {
 				return err
 			}
@@ -318,14 +274,6 @@ func (h *Hub) readFolder(ctx context.Context, st *store.Store, dir, log string, 
 	return nil
 }
 
-// --- after an outage ------------------------------------------------------------
-
-// importMirror files the mirror lines written in [from, to) for every Tenant
-// log into the store, tagged keyword, skipping the lines the store already
-// holds, and returns how many it filed. During an outage the pipeline wrote
-// its batches to the mirror only; this brings them back. A line keeps its
-// event ID. The Security log is never read back: its records are committed,
-// or refused, as they are written.
 func (h *Hub) importMirror(ctx context.Context, from, to time.Time, keyword string) (int, error) {
 	st := h.store()
 	if st == nil || h.root == "" {
@@ -335,7 +283,7 @@ func (h *Hub) importMirror(ctx context.Context, from, to time.Time, keyword stri
 	if err != nil {
 		return 0, err
 	}
-	from = from.Truncate(time.Millisecond) // a line keeps milliseconds
+	from = from.Truncate(time.Millisecond)
 	first, last := from.Local().Format(time.DateOnly), to.Local().Format(time.DateOnly)
 	total := 0
 	for _, dir := range h.folders() {
@@ -379,12 +327,6 @@ func (h *Hub) recoverFile(ctx context.Context, st *store.Store, path, log string
 	return total, err
 }
 
-// --- lines to events --------------------------------------------------------------
-
-// scanLines reads the complete lines of r, a last line with no newline
-// being left for a later read, and calls fn with each batch of up to
-// intakeBatch lines and the bytes of r read up to the batch's end. A line
-// past maxLine is cut to it.
 func scanLines(r io.Reader, fn func(lines []string, used int64) error) error {
 	br := bufio.NewReaderSize(r, maxLine)
 	var lines []string
@@ -415,13 +357,6 @@ func scanLines(r io.Reader, fn func(lines []string, used int64) error) error {
 	}
 }
 
-// lineEvent reads one line of a text file as an event of log, tagged kw. A
-// line in the v1 format keeps its time, level and fields; any other line is
-// its message, at info, stamped at. Its text is scrubbed and cut at max
-// (<= 0: not cut; Tenant cut its own lines as it wrote them). An event= field
-// is an outside line's claim to be a catalogued event and is dropped, unless
-// recovered: then the line is Tenant's own mirror, which must parse, and
-// keeps its event ID unless it names a sealed provider.
 func (h *Hub) lineEvent(line, log, kw string, at time.Time, max int, recovered bool) (event.Event, bool) {
 	line = strings.TrimRight(line, "\r")
 	if strings.TrimSpace(line) == "" {
@@ -448,9 +383,6 @@ func (h *Hub) lineEvent(line, log, kw string, at time.Time, max int, recovered b
 	return e, true
 }
 
-// scrubEvent scrubs e's message, attributes and text data, and cuts each at
-// max (<= 0: no cut): the pipeline's flush, for what Tenant writes, and the
-// intake, for what it files.
 func (h *Hub) scrubEvent(e *event.Event, max int) {
 	sc := &h.scrub
 	e.Msg = sc.ScrubCap(e.Msg, max)
@@ -461,7 +393,7 @@ func (h *Hub) scrubEvent(e *event.Event, max int) {
 		switch v := f.Value.(type) {
 		case string:
 			e.Data[j].Value = sc.Field(f.Key, v, max)
-		case json.RawMessage: // the store keeps it as text if this breaks its JSON
+		case json.RawMessage:
 			if s := sc.Field(f.Key, string(v), max); s != string(v) {
 				e.Data[j].Value = json.RawMessage(s)
 			}
@@ -469,10 +401,6 @@ func (h *Hub) scrubEvent(e *event.Event, max int) {
 	}
 }
 
-// commitNew commits the events of evs the store doesn't hold yet, as their
-// logs' policies admit them, and returns how many it committed. An event is
-// held when one of its log has its millisecond and, flattened as the mirror
-// writes it, its message: what a text line keeps of an event.
 func (h *Hub) commitNew(ctx context.Context, st *store.Store, evs []event.Event) (int, error) {
 	if len(evs) == 0 {
 		return 0, nil

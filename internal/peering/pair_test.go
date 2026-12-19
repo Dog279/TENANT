@@ -8,8 +8,6 @@ import (
 	"time"
 )
 
-// pairListener builds a listener whose /pair approves or denies per `approve`,
-// recording the prompt it was shown.
 func pairListener(t *testing.T, dir string, approve bool, gotPrompt *string) *Listener {
 	t.Helper()
 	store, _ := LoadStore(dir)
@@ -37,18 +35,16 @@ func TestPair_ApproveFlow(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	pr, err := RequestPair(ctx, srv.URL, PairRequest{Name: "laptop", InstanceID: "laptop-id", PIN: "418207"}, true /*overlay/plain http*/)
+	pr, err := RequestPair(ctx, srv.URL, PairRequest{Name: "laptop", InstanceID: "laptop-id", PIN: "418207"}, true)
 	if err != nil {
 		t.Fatalf("approve flow: %v", err)
 	}
 	if pr.Token == "" || pr.Name != "hub" || pr.InstanceID != "hub-id" {
 		t.Fatalf("bad pair response: %+v", pr)
 	}
-	// The prompt shown to the operator carries the PIN (formatted) + the name.
 	if !strings.Contains(prompt, "418 207") || !strings.Contains(prompt, "laptop") {
 		t.Errorf("approval prompt should carry the PIN + name: %q", prompt)
 	}
-	// The accepter now holds the inviter as an accept-side peer that presents pr.Token.
 	store, _ := LoadStore(dir)
 	p, ok := store.Get("laptop")
 	if !ok || p.Dial || p.Token != pr.Token {
@@ -57,7 +53,6 @@ func TestPair_ApproveFlow(t *testing.T) {
 	if _, _, ok := store.VerifyToken(pr.Token); !ok {
 		t.Error("the minted token should authenticate the peer")
 	}
-	// All-deny share by default.
 	if p.Share.Wiki || p.Share.Memory || p.Share.Skills || p.Share.Exec || p.Share.LLM {
 		t.Errorf("new peer must start all-deny: %+v", p.Share)
 	}
@@ -79,11 +74,9 @@ func TestPair_Validation(t *testing.T) {
 	srv := httptest.NewServer(l.Handler())
 	defer srv.Close()
 	ctx := context.Background()
-	// Non-6-digit PIN → rejected before any approval.
 	if _, err := RequestPair(ctx, srv.URL, PairRequest{Name: "x", InstanceID: "x", PIN: "12"}, true); err == nil {
 		t.Error("short PIN must be rejected")
 	}
-	// Missing name → rejected.
 	if _, err := RequestPair(ctx, srv.URL, PairRequest{Name: "", InstanceID: "x", PIN: "123456"}, true); err == nil {
 		t.Error("missing name must be rejected")
 	}
@@ -91,7 +84,7 @@ func TestPair_Validation(t *testing.T) {
 
 func TestPair_NoApprover503(t *testing.T) {
 	store, _ := LoadStore(t.TempDir())
-	l, _ := NewListener(ListenerConfig{Store: store, SelfID: "h", SelfName: "h"}) // no PairApprover
+	l, _ := NewListener(ListenerConfig{Store: store, SelfID: "h", SelfName: "h"})
 	srv := httptest.NewServer(l.Handler())
 	defer srv.Close()
 	if _, err := RequestPair(context.Background(), srv.URL, PairRequest{Name: "x", InstanceID: "x", PIN: "123456"}, true); err == nil {
@@ -101,7 +94,6 @@ func TestPair_NoApprover503(t *testing.T) {
 
 func TestPair_RateLimit(t *testing.T) {
 	l := &pairLimiter{max: 3}
-	// One pending per source key, AND a global cap.
 	if !l.acquire("a") || !l.acquire("b") {
 		t.Fatal("distinct sources should each get a slot")
 	}
@@ -120,15 +112,12 @@ func TestPair_RateLimit(t *testing.T) {
 	}
 }
 
-// TestPair_NameCollisionNoClobber: an approved pairing whose name collides with
-// an EXISTING DIFFERENT peer must not overwrite it — it's filed under a unique name.
 func TestPair_NameCollisionNoClobber(t *testing.T) {
 	dir := t.TempDir()
 	store, _ := LoadStore(dir)
-	// Pre-existing trusted peer "laptop" (a DIFFERENT instance).
 	store.Put(&Peer{Name: "laptop", InstanceID: "trusted-id", Token: "trusted-token", Dial: true})
 
-	l := pairListener(t, dir, true, nil) // shares dir, but its own store; reload picks up the pre-existing peer
+	l := pairListener(t, dir, true, nil)
 	srv := httptest.NewServer(l.Handler())
 	defer srv.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -137,11 +126,9 @@ func TestPair_NameCollisionNoClobber(t *testing.T) {
 		t.Fatal(err)
 	}
 	reloaded, _ := LoadStore(dir)
-	// The original trusted peer is intact.
 	if p, ok := reloaded.Get("laptop"); !ok || p.InstanceID != "trusted-id" || p.Token != "trusted-token" {
 		t.Errorf("the pre-existing trusted peer must NOT be overwritten: %+v ok=%v", p, ok)
 	}
-	// The new peer landed under a uniquified name.
 	if _, ok := reloaded.Get("laptop-2"); !ok {
 		t.Error("the colliding new peer should be filed under laptop-2")
 	}
@@ -164,8 +151,6 @@ func TestGeneratePIN(t *testing.T) {
 	}
 }
 
-// TestPair_TLSFingerprintCrossCheck runs the real TLS path: the inviter captures
-// the served cert and cross-checks it against the fingerprint the peer reports.
 func TestPair_TLSFingerprintCrossCheck(t *testing.T) {
 	dir := t.TempDir()
 	store, _ := LoadStore(dir)
@@ -183,7 +168,7 @@ func TestPair_TLSFingerprintCrossCheck(t *testing.T) {
 	go l.Serve(ctx, ln)
 
 	url := "https://" + ln.Addr().String()
-	pr, err := RequestPair(ctx, url, PairRequest{Name: "laptop", InstanceID: "laptop-id", PIN: "111111"}, false /*TLS*/)
+	pr, err := RequestPair(ctx, url, PairRequest{Name: "laptop", InstanceID: "laptop-id", PIN: "111111"}, false)
 	if err != nil {
 		t.Fatalf("TLS pair: %v", err)
 	}

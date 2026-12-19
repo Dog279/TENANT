@@ -1,33 +1,3 @@
-// Package query is the log book's filter language (docs/design/logging-v2.md,
-// Appendix A). A filter is terms separated by spaces, all of which must hold:
-//
-//	level>=warning log:discord id:2001-2999 -id:2005 since:24h "reset"
-//
-// A term is a field condition, field op value[,value…], or full text: a bare
-// word or a "quoted phrase", searched in the message. A leading '-' negates a
-// term. Values in a list are alternatives. The fields:
-//
-//	log provider task opcode tag     names: exact, or a glob with * and ? (mcp.*)
-//	session approval tool_call actor surface
-//	trace activity related boot      whole IDs; boot:current is the reading process's run
-//	id pid                           numbers, ranges (2001-2999) and comparisons
-//	level                            critical > error > warning > info > verbose,
-//	                                 so level>=warning is warning, error and critical
-//	channel                          operational or diagnostic
-//	since until                      a duration back from now (15m, 2h, 7d, 2w) or a time:
-//	                                 RFC 3339, a date, 14:03, today or yesterday (local);
-//	                                 until is exclusive
-//	data.<key>                       a field of the event's data: text, a glob, or a
-//	                                 number, which also compares (data.iter>=3)
-//
-// The operators are : = != >= <= > <. ':' and '=' mean the same; comparisons
-// take one value, on id, pid, level and data only. Inside quotes, \" is a
-// quote and \\ a backslash. A word shaped like a field term (name:…) must be
-// quoted to be searched.
-//
-// Parse resolves what the text names (numbers, levels, times), so a Filter
-// holds no relative time; String prints it back, and parsing that gives the
-// same Filter. internal/logs/store plans a Filter into SQL.
 package query
 
 import (
@@ -39,23 +9,19 @@ import (
 	"tenant/internal/logs/event"
 )
 
-// Filter is a parsed filter: its terms, all of which must hold.
 type Filter struct {
 	Terms []Term
 }
 
-// Term is one condition.
 type Term struct {
-	Not    bool    // written with a leading '-'
-	Field  string  // log, provider, …, data.<key>; "" for full text
-	Op     Op      // "" for full text
-	Values []Value // alternatives: any may match; full text has one
+	Not    bool
+	Field  string
+	Op     Op
+	Values []Value
 }
 
-// Op is a term's comparison.
 type Op string
 
-// The operators. Match and Eq mean the same.
 const (
 	Match Op = ":"
 	Eq    Op = "="
@@ -66,34 +32,31 @@ const (
 	Lt    Op = "<"
 )
 
-// Value is one alternative of a term, with what Parse resolved it to.
 type Value struct {
-	Text   string    // as written, without its quotes
-	Quoted bool      // written in quotes: never a glob, and for data.<key> text, not a number
-	Glob   bool      // a pattern: unquoted, with * or ?, on a name, text or data field
-	Lo, Hi int64     // id, pid: the number, or the range Lo-Hi; level: its number (1 critical … 5 verbose); channel: 0 operational, 1 diagnostic
-	Time   time.Time // since, until: the instant, UTC
+	Text   string
+	Quoted bool
+	Glob   bool
+	Lo, Hi int64
+	Time   time.Time
 }
 
-// SyntaxError is why a filter doesn't parse, and where.
 type SyntaxError struct {
-	Pos int    // byte offset in the filter
-	Msg string // what was wrong, and what was expected
+	Pos int
+	Msg string
 }
 
 func (e *SyntaxError) Error() string { return fmt.Sprintf("filter: column %d: %s", e.Pos+1, e.Msg) }
 
-// kind is what a field's values are.
 type kind uint8
 
 const (
-	text    kind = iota // exact values and globs
-	ident               // whole IDs
-	number              // numbers, ranges and comparisons
-	level               // level names, compared by severity
-	channel             // operational or diagnostic
-	when                // one duration or time
-	data                // text, globs, numbers and comparisons
+	text kind = iota
+	ident
+	number
+	level
+	channel
+	when
+	data
 )
 
 var fields = map[string]kind{
@@ -106,11 +69,8 @@ var fields = map[string]kind{
 
 const fieldList = "log, provider, id, level, channel, task, opcode, tag, trace, activity, related, session, approval, tool_call, actor, surface, pid, boot, since, until or data.<key>"
 
-// Parse reads a filter, resolving times against now in the local zone.
 func Parse(s string) (Filter, error) { return ParseAt(s, time.Now()) }
 
-// ParseAt reads a filter, resolving durations against now and local times
-// (14:03, today, a date) in now's location.
 func ParseAt(s string, now time.Time) (Filter, error) {
 	p := parser{s: s, now: now}
 	var f Filter
@@ -176,7 +136,6 @@ func (p *parser) term() (Term, error) {
 	return t, nil
 }
 
-// condition reads the rest of a field term, from its name.
 func (p *parser) condition(t Term, name string) (Term, error) {
 	start := p.i
 	k, ok := fields[name]
@@ -233,7 +192,6 @@ func (p *parser) condition(t Term, name string) (Term, error) {
 	}
 }
 
-// item reads one value of a list: quoted, or up to a comma or a space.
 func (p *parser) item() (Value, error) {
 	if p.i < len(p.s) && p.s[p.i] == '"' {
 		return p.quoted()
@@ -251,8 +209,6 @@ func (p *parser) item() (Value, error) {
 	return Value{Text: p.s[start:p.i]}, nil
 }
 
-// quoted reads a quoted string at p.i. \" is a quote and \\ a backslash; any
-// other backslash is itself, so a Windows path needs no doubling.
 func (p *parser) quoted() (Value, error) {
 	start := p.i
 	var b strings.Builder
@@ -271,7 +227,6 @@ func (p *parser) quoted() (Value, error) {
 	return Value{}, p.fail(start, "a quote that is never closed")
 }
 
-// resolve checks v against its field and fills in what it names.
 func (p *parser) resolve(k kind, t Term, v *Value, pos int) error {
 	compare := t.Op == Ge || t.Op == Le || t.Op == Gt || t.Op == Lt
 	glob := !v.Quoted && strings.ContainsAny(v.Text, "*?")
@@ -331,8 +286,6 @@ func (p *parser) resolve(k kind, t Term, v *Value, pos int) error {
 	return nil
 }
 
-// instant is the time s names: a duration back from now, or a time, local
-// ones in now's location.
 func (p *parser) instant(s string) (time.Time, bool) {
 	if d, ok := duration(s); ok {
 		return p.now.Add(-d).UTC(), true
@@ -360,21 +313,17 @@ func (p *parser) instant(s string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// duration reads a non-negative duration: Go's form (90s, 1h30m), or whole
-// days (7d) or weeks (2w).
 func duration(s string) (time.Duration, bool) {
 	for suffix, unit := range map[string]time.Duration{"d": 24 * time.Hour, "w": 7 * 24 * time.Hour} {
 		if n, ok := strings.CutSuffix(s, suffix); ok {
 			v, err := strconv.ParseUint(n, 10, 32)
-			return time.Duration(v) * unit, err == nil && v <= 100_000 // about 270 years
+			return time.Duration(v) * unit, err == nil && v <= 100_000
 		}
 	}
 	d, err := time.ParseDuration(s)
 	return d, err == nil && d >= 0
 }
 
-// fieldPrefix is the length of the field name s starts with when s is a
-// field term (a name that starts with a letter, then an operator), else 0.
 func fieldPrefix(s string) int {
 	n := 0
 	for n < len(s) && (isLetter(s[n]) || s[n] >= '0' && s[n] <= '9' || s[n] == '_' || s[n] == '.' || s[n] == '-') {
@@ -390,7 +339,6 @@ func isLetter(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 
 func isSpace(c byte) bool { return c == ' ' || c >= '\t' && c <= '\r' }
 
-// String prints f in the filter language; Parse reads it back as f.
 func (f Filter) String() string {
 	var b strings.Builder
 	for i, t := range f.Terms {
@@ -436,7 +384,6 @@ func writeValue(b *strings.Builder, v Value, bare bool) {
 	b.WriteByte('"')
 }
 
-// bareWord reports whether s reads back as one full-text word unquoted.
 func bareWord(s string) bool {
 	return s != "" && s[0] != '-' && !strings.ContainsAny(s, " \t\n\v\f\r\"") && fieldPrefix(s) == 0
 }

@@ -10,7 +10,6 @@ import (
 	"testing"
 )
 
-// fakeSimpleFINBridge serves a claimable token + a 2-account book.
 func fakeSimpleFINBridge(t *testing.T) *httptest.Server {
 	t.Helper()
 	var srv *httptest.Server
@@ -31,9 +30,6 @@ func fakeSimpleFINBridge(t *testing.T) *httptest.Server {
 	return srv
 }
 
-// TestSimpleFINProbe_ClaimsTokenAndPersists: the probe must swap a
-// stored setup token for the claimed access URL via the save callback
-// (tokens are one-shot at the bridge), then verify with a live fetch.
 func TestSimpleFINProbe_ClaimsTokenAndPersists(t *testing.T) {
 	srv := fakeSimpleFINBridge(t)
 	tok := base64.StdEncoding.EncodeToString([]byte(srv.URL + "/claim/TOK"))
@@ -56,7 +52,6 @@ func TestSimpleFINProbe_ClaimsTokenAndPersists(t *testing.T) {
 		t.Errorf("identity = %q", identity)
 	}
 
-	// Second probe with the (already-claimed) access URL: no re-claim, no save.
 	saved = 0
 	if _, err := probeSimpleFINWith(context.Background(), creds, func() error { saved++; return nil }, srv.Client()); err != nil {
 		t.Fatalf("second probe: %v", err)
@@ -66,7 +61,6 @@ func TestSimpleFINProbe_ClaimsTokenAndPersists(t *testing.T) {
 	}
 }
 
-// TestSimpleFINRegistered guards the catalog + keys-page entries.
 func TestSimpleFINRegistered(t *testing.T) {
 	k, ok := skillKinds["simplefin"]
 	if !ok {

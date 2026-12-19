@@ -8,17 +8,15 @@ import (
 	"tenant/internal/model"
 )
 
-// TEN-91: attachJudge generalizes beyond Anthropic — it builds a RoleJudge
-// profile for any wired provider kind and registers the right backend.
 func TestAttachJudge_PerKind(t *testing.T) {
 	ctx := context.Background()
 	cases := []struct {
 		kind, model, wantBackend string
 	}{
 		{"anthropic", "claude-opus-4-8", "anthropic"},
-		{"zai", "glm-4.6", "vllm"},     // OpenAI-compatible (keyed)
-		{"openai", "gpt-4o", "vllm"},   // OpenAI-compatible (keyed)
-		{"ollama", "llama3.1", "vllm"}, // KEYLESS local judge (TEN-91 review fix)
+		{"zai", "glm-4.6", "vllm"},
+		{"openai", "gpt-4o", "vllm"},
+		{"ollama", "llama3.1", "vllm"},
 	}
 	for _, tc := range cases {
 		r := model.NewRouter(model.NewEmptyRegistry(), nil)
@@ -48,36 +46,27 @@ func TestAttachJudge_UnknownKind(t *testing.T) {
 	}
 }
 
-// TEN-91 review fix: resolveJudgeKey requires a key only for KEYED kinds; a
-// keyless local judge (ollama/vllm) needs none and must not error.
 func TestResolveJudgeKey(t *testing.T) {
-	// Keyless local kind → no key, no error (the review-found bug: this used to
-	// fail with a bogus ANTHROPIC_API_KEY error).
 	if key, err := resolveJudgeKey("ollama", "ANTHROPIC_API_KEY"); err != nil || key != "" {
 		t.Fatalf("keyless ollama judge should need no key: key=%q err=%v", key, err)
 	}
-	// Keyed kind with the env unset → clear error naming the kind's env var.
 	t.Setenv("ZAI_API_KEY", "")
 	if _, err := resolveJudgeKey("zai", "ANTHROPIC_API_KEY"); err == nil || !strings.Contains(err.Error(), "ZAI_API_KEY") {
 		t.Fatalf("zai judge with no key should error naming ZAI_API_KEY, got %v", err)
 	}
-	// Keyed kind with the env set → returns the key.
 	t.Setenv("ZAI_API_KEY", "sk-zzz")
 	if key, err := resolveJudgeKey("zai", "ANTHROPIC_API_KEY"); err != nil || key != "sk-zzz" {
 		t.Fatalf("zai judge should read $ZAI_API_KEY: key=%q err=%v", key, err)
 	}
-	// Explicit --judge-key-env override wins over the catalog default.
 	t.Setenv("MY_JUDGE_KEY", "sk-custom")
 	if key, err := resolveJudgeKey("anthropic", "MY_JUDGE_KEY"); err != nil || key != "sk-custom" {
 		t.Fatalf("explicit key-env should win: key=%q err=%v", key, err)
 	}
-	// Unknown kind → error.
 	if _, err := resolveJudgeKey("bogus", ""); err == nil {
 		t.Fatal("unknown kind should error")
 	}
 }
 
-// applyQualityConfig: flag wins; empty config is a no-op; config fills when no flag.
 func TestApplyJudgeConfig(t *testing.T) {
 	lc := &launchConfig{}
 	lc.Improve.QualityModel = "claude-opus-4-8"
@@ -85,29 +74,24 @@ func TestApplyJudgeConfig(t *testing.T) {
 	lc.Improve.QualityModelEndpoint = "https://example/api"
 	lc.Improve.QualityModelKeyEnv = "MY_KEY"
 
-	// No flag → filled from config.
 	got := applyQualityConfig(qualityOpts{}, lc)
 	if got.model != "claude-opus-4-8" || got.kind != "anthropic" || got.endpoint != "https://example/api" || got.keyEnv != "MY_KEY" {
 		t.Fatalf("config not applied: %+v", got)
 	}
 
-	// Flag set → untouched (flag wins).
 	got = applyQualityConfig(qualityOpts{model: "flag-model", keyEnv: "FLAG_KEY"}, lc)
 	if got.model != "flag-model" || got.keyEnv != "FLAG_KEY" {
 		t.Fatalf("flag must win over config: %+v", got)
 	}
 
-	// Empty config → unchanged (planner default).
 	if got := applyQualityConfig(qualityOpts{}, &launchConfig{}); got.model != "" {
 		t.Fatalf("empty config must leave planner default: %+v", got)
 	}
-	// nil lc → unchanged.
 	if got := applyQualityConfig(qualityOpts{}, nil); got.model != "" {
 		t.Fatalf("nil lc must be a no-op: %+v", got)
 	}
 }
 
-// qualityModelCtl persists set/clear round-trip + Current reflects state.
 func TestJudgeCtl_Persist(t *testing.T) {
 	dir := t.TempDir()
 	j := qualityModelCtl{cfgDir: dir, planner: "qwen-local"}
@@ -130,7 +114,6 @@ func TestJudgeCtl_Persist(t *testing.T) {
 		t.Errorf("Current should show the set judge: %q", c)
 	}
 
-	// Unknown kind → error, no persist change.
 	if _, err := j.Set("bogus", "x", ""); err == nil {
 		t.Error("Set with unknown kind should error")
 	}

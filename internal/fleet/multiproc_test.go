@@ -17,8 +17,6 @@ import (
 	"tenant/internal/datalock"
 )
 
-// The environment that turns the test binary into a second Tenant process
-// (see TestMain).
 const (
 	helperEnv   = "TENANT_FLEET_HELPER"
 	helperDir   = "TENANT_FLEET_DIR"
@@ -31,10 +29,6 @@ const (
 func helperVersion(w, i int) string { return fmt.Sprintf("w%d.%d", w, i) }
 func helperName(w, i int) string    { return fmt.Sprintf("w%d-n%d", w, i) }
 
-// unlessBusy retries a change while the file's lock is held by the other
-// processes for longer than one wait for it lasts. Giving up on a busy lock
-// is an error the caller is told about, not a lost change, so trying again
-// is what a caller does.
 func unlessBusy(change func() error) error {
 	for start := time.Now(); ; {
 		err := change()
@@ -44,13 +38,7 @@ func unlessBusy(change func() error) error {
 	}
 }
 
-// helperProcess is a Tenant process, like the command line beside a running
-// master, that changes fleet.json as fast as it can: N times it records a
-// new version for the one machine it owns and adds one enrollment code to
-// the list every process shares.
 func helperProcess() error {
-	// The test holds the other end of stdin. When it goes away, however it
-	// goes, so does this process; and it never outlives two minutes.
 	go func() {
 		_, _ = io.Copy(io.Discard, os.Stdin)
 		os.Exit(3)
@@ -68,8 +56,6 @@ func helperProcess() error {
 		}); err != nil {
 			return fmt.Errorf("writer %d, change %d: %w", w, i, err)
 		}
-		// Nobody else writes this machine's version. If it is not what was
-		// just saved, another process saved over it from an older copy.
 		got, err := s.Machine(id)
 		if err != nil {
 			return fmt.Errorf("writer %d, change %d: read back: %w", w, i, err)
@@ -87,10 +73,6 @@ func helperProcess() error {
 	return nil
 }
 
-// Separate processes change fleet.json at once, the way `tenant fleet` and a
-// running master do: three write as fast as they can while this one revokes
-// machines. Every change of every process is in the file at the end, no
-// revoke is ever undone, and no reader ever sees a file it cannot parse.
 func TestProcessesNeverLoseEachOthersChanges(t *testing.T) {
 	const writers = 3
 	n, revokes := 30, 10
@@ -110,8 +92,6 @@ func TestProcessesNeverLoseEachOthersChanges(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 
-	// The writer processes. Each is stopped by this test whatever happens:
-	// by its stdin closing, by the kill in Cleanup, and by ctx.
 	type helper struct {
 		stderr bytes.Buffer
 		exited chan struct{}
@@ -150,9 +130,6 @@ func TestProcessesNeverLoseEachOthersChanges(t *testing.T) {
 	}
 	go func() { running.Wait(); close(allExited) }()
 
-	// A reader that looks all the time, as the running master does. On
-	// POSIX it also reads the file with no lock at all: a save replaces the
-	// file in one step, so even that never sees half of one.
 	path := StorePath(m.dir)
 	stop := make(chan struct{})
 	var (
@@ -186,7 +163,6 @@ func TestProcessesNeverLoseEachOthersChanges(t *testing.T) {
 		}
 	}()
 
-	// Revoke, spread over the writers' run by how far they have got.
 	progress := Open(m.dir)
 	written := func() int {
 		d, _, err := progress.view()
@@ -215,7 +191,6 @@ func TestProcessesNeverLoseEachOthersChanges(t *testing.T) {
 		if err := unlessBusy(func() error { return m.store.Revoke(victim.ID) }); err != nil {
 			t.Fatalf("revoke %d: %v", k, err)
 		}
-		// Seen from a process that starts now, every revoke so far stands.
 		fresh := Open(m.dir)
 		for _, earlier := range doomed[:k+1] {
 			if err := fresh.Check(earlier.ID); !errors.Is(err, ErrRevoked) {
@@ -242,7 +217,6 @@ func TestProcessesNeverLoseEachOthersChanges(t *testing.T) {
 		t.Error("the reader never looked")
 	}
 
-	// Everything every process did is there.
 	final := Open(m.dir)
 	d, _, err := final.view()
 	if err != nil {

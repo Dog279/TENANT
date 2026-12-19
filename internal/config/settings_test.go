@@ -10,9 +10,6 @@ import (
 	"time"
 )
 
-// The acknowledgement of a missing process protection (TEN-535): it matches
-// on the control, the reason and the version together; a file from before the
-// key loads as it did and is written back without it; the list is bounded.
 func TestSettings_ProtectionAcknowledged(t *testing.T) {
 	dir := t.TempDir()
 	old := `{"tools":{"os_exec":false},"permissions":{"exec":"ask"},"tool_rules":{"web_*":"deny"}}`
@@ -32,7 +29,7 @@ func TestSettings_ProtectionAcknowledged(t *testing.T) {
 
 	at := time.Date(2026, 11, 18, 19, 2, 11, 500, time.FixedZone("PST", -8*3600))
 	s.Acknowledge("linux.dumpable", "operation not permitted", "1.4.0", at)
-	s.Acknowledge("linux.dumpable", "operation not permitted", "1.4.0", at.Add(time.Hour)) // already there: keeps its time
+	s.Acknowledge("linux.dumpable", "operation not permitted", "1.4.0", at.Add(time.Hour))
 	if err := s.Save(dir, "main"); err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +71,6 @@ func TestSettings_ProtectionAcknowledged(t *testing.T) {
 func TestSettings_RoundTrip(t *testing.T) {
 	dir := t.TempDir()
 
-	// Missing file => empty, no error (first run).
 	s, err := LoadSettings(dir, "main")
 	if err != nil || len(s.Tools) != 0 {
 		t.Fatalf("first-run load: s=%+v err=%v", s, err)
@@ -92,12 +88,10 @@ func TestSettings_RoundTrip(t *testing.T) {
 		t.Fatalf("round-trip wrong: %+v", got.Tools)
 	}
 
-	// Per-agent isolation: a different agent has its own file.
 	if other, _ := LoadSettings(dir, "other"); len(other.Tools) != 0 {
 		t.Fatalf("agent isolation broken: %+v", other.Tools)
 	}
 
-	// Corrupt file => error surfaced, defaults returned (not a wipe).
 	if err := os.WriteFile(SettingsPath(dir, "main"), []byte("{not json"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -106,9 +100,6 @@ func TestSettings_RoundTrip(t *testing.T) {
 	}
 }
 
-// A settings file from before the fleet loads, and saves again, without the
-// fleet's keys. With them, each machine's entry comes back as it was written,
-// whether or not it is a scheme: reading it is internal/approval's.
 func TestSettings_FleetKeys(t *testing.T) {
 	dir := t.TempDir()
 	old := `{"tools":{"os_exec":true},"permissions":{"exec":"allow"},"tool_rules":{"delete_*":"deny"}}`

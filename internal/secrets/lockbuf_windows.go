@@ -15,8 +15,6 @@ func mapPages(n int) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("VirtualAlloc: %w", err)
 	}
-	// unsafe.Add from nil, not unsafe.Pointer(addr): the address is not Go
-	// memory, and go vet reads the plain conversion as a misuse.
 	return unsafe.Slice((*byte)(unsafe.Add(nil, addr)), n), nil
 }
 
@@ -27,8 +25,6 @@ func lockPages(mem []byte) (locked bool, reason string) {
 	return true, ""
 }
 
-// unmapPages unlocks only what was locked: VirtualUnlock on pages that are
-// not locked fails, and trims them from the working set.
 func unmapPages(mem []byte, locked bool) error {
 	var unlockErr error
 	if locked {

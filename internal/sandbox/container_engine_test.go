@@ -8,8 +8,6 @@ import (
 	"time"
 )
 
-// W1-1: endpoint resolution follows the CLI's precedence and refuses what the
-// plan forbids.
 func TestResolveEndpoint(t *testing.T) {
 	type tc struct {
 		name                   string
@@ -47,8 +45,6 @@ func TestResolveEndpoint(t *testing.T) {
 	}
 }
 
-// W1-1: the CLI's environment carries no DOCKER_* or NVIDIA_*, whatever Tenant
-// inherited; everything else stays (docker reads `-e NAME` values from it).
 func TestCliEnv(t *testing.T) {
 	noZone(t, "")
 	got := cliEnv([]string{"PATH=/bin", "DOCKER_HOST=tcp://evil:2375", "docker_context=other", "NVIDIA_VISIBLE_DEVICES=all",
@@ -65,15 +61,15 @@ func TestLineFloorsCheck(t *testing.T) {
 		refuse bool
 		parsed bool
 	}{
-		{"1.1.12", true, true}, // older than every fixed line
-		{"1.2.7", true, true},  // below its line's floor
-		{"1.2.8", false, true}, // the floor itself
-		{"1.3.2", true, true},  // below its line's floor
-		{"1.3.3", false, true}, // the floor itself
+		{"1.1.12", true, true},
+		{"1.2.7", true, true},
+		{"1.2.8", false, true},
+		{"1.3.2", true, true},
+		{"1.3.3", false, true},
 		{"1.4.0-rc.3", false, true},
-		{"1.5.1", false, true}, // newer than any listed line: carries the fixes
+		{"1.5.1", false, true},
 		{"unknown", false, false},
-		{"1", false, false}, // no minor: cannot name a line
+		{"1", false, false},
 	} {
 		r, parsed := runcFloors.check("runc", c.v)
 		if (r != "") != c.refuse || parsed != c.parsed {
@@ -94,13 +90,11 @@ func versionInfo(engine, runc, containerd string) dockerVersionInfo {
 	return v
 }
 
-// W1-1: the floors REFUSE below the CVE-fixed releases (they only warned
-// before this ticket closed); an unparseable version warns, never refuses.
 func TestCheckFloors(t *testing.T) {
 	cases := []struct {
 		name       string
 		info       dockerVersionInfo
-		wantRefuse []string // substrings, one per refusal
+		wantRefuse []string
 		wantWarn   []string
 	}{
 		{"current stack", versionInfo("29.8.0", "1.5.1", "2.2.0"), nil, nil},
@@ -157,9 +151,6 @@ func TestCheckDesktopFloor(t *testing.T) {
 	}
 }
 
-// A `docker info` document from the probe box (trimmed): seccomp with the
-// builtin profile, cgroupns, the containerd image store, runc and nvidia
-// registered.
 const probeBoxInfo = `{
  "SecurityOptions": ["name=seccomp,profile=builtin", "name=cgroupns"],
  "Runtimes": {"io.containerd.runc.v2": {"path": "runc"}, "nvidia": {"path": "nvidia-container-runtime"}, "runc": {"path": "runc"}},
@@ -210,8 +201,6 @@ func TestEngineFacts(t *testing.T) {
 	}
 }
 
-// W1-1 / TEN-439: only success is cached; a failure is retried with back-off,
-// never held for the life of the process.
 func TestProbeCache(t *testing.T) {
 	now := time.Date(2026, 11, 9, 10, 0, 0, 0, time.UTC)
 	c := &probeCache{now: func() time.Time { return now }}

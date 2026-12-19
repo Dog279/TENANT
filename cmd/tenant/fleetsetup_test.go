@@ -14,21 +14,15 @@ import (
 	"tenant/internal/version"
 )
 
-// pasteCodes are codes of every shape CreateEnrollment can make, and the
-// edges of it: a dash or an underscore first, nothing but them, the longest.
 var pasteCodes = []string{
 	"tntfleet2_eyJuIjoid2ViMSIsImEiOlsiMTAuMC4wLjE6OTc3NyJdfQ",
 	"tntfleet2_-_-_-_",
 	"tntfleet2_" + strings.Repeat("Az09-_", 1300),
 }
 
-// The paste lines, for one code, exactly; each a single line in which the
-// code is a variable's value or standard input, never an argument.
 func TestEnrollPaste(t *testing.T) {
 	t.Setenv("TENANT_UPDATE_REPO", "acme/tenant")
 	const code = "tntfleet2_abc-_Z9"
-	// A child is the machine's own, from boot: every line is for an elevated
-	// terminal, and none installs one that runs as the account that pastes it.
 	boot, note := enrollPaste(code)
 	if note != "" {
 		t.Errorf("a note with a repository: %q", note)
@@ -46,7 +40,6 @@ func TestEnrollPaste(t *testing.T) {
 		if strings.ContainsAny(l.Line, "\r\n") || strings.Count(l.Line, code) != 1 || strings.Contains(l.Line, "user") {
 			t.Errorf("%q is not one line with the code once", l.Line)
 		}
-		// Before the code: a variable being set, or printf/nothing feeding a pipe.
 		if i := strings.Index(l.Line, "'"+code+"'"); !strings.HasSuffix(l.Line[:i], "TENANT_ENROLL_CODE=") && !strings.HasPrefix(l.Line, "'") &&
 			!strings.HasPrefix(l.Line, "printf '%s\\n' ") || !strings.Contains(l.Line[i:], "|") && !strings.HasSuffix(l.Line, " sh") {
 			t.Errorf("the code is not a value or standard input in %q", l.Line)
@@ -54,13 +47,9 @@ func TestEnrollPaste(t *testing.T) {
 	}
 }
 
-// A build that names no repository, or a repository that is not one, prints
-// no line that fetches a script: it says so, and gives the lines for a
-// machine that has Tenant. Something that is not a code gets no line at all.
 func TestEnrollPasteWithoutARepository(t *testing.T) {
 	for _, repo := range []string{"", "acme", "acme/tenant/x", "acme/tenant; rm -rf ~", "acme/te'nant", "../tenant", "acme/..", "-acme/tenant", "acme/ten ant"} {
 		t.Setenv("TENANT_UPDATE_REPO", repo)
-		// "" leaves version.Repo, which a test build leaves empty.
 		lines, note := enrollPaste(pasteCodes[0])
 		if !strings.Contains(note, "names no release repository") || len(lines) != 2 || !strings.Contains(lines[0].Line, "tenant child install") {
 			t.Errorf("repository %q: %q, %q", repo, note, lines)
@@ -74,13 +63,11 @@ func TestEnrollPasteWithoutARepository(t *testing.T) {
 	}
 }
 
-// The warning comes when every IP address a code carries is private,
-// link-local or loopback; a name is not judged; one public address is enough.
 func TestAddressWarning(t *testing.T) {
 	for _, tc := range []struct {
 		addrs []string
 		warn  bool
-		name  bool // the warning names the names it did not judge
+		name  bool
 	}{
 		{[]string{"192.168.1.5:9777"}, true, false},
 		{[]string{"10.0.0.2:9777", "172.16.0.9:9777", "127.0.0.1:9777", "[fe80::1]:9777", "169.254.3.4:9777", "[fd00::5]:9777", "[::1]:9777"}, true, false},
@@ -89,7 +76,7 @@ func TestAddressWarning(t *testing.T) {
 		{[]string{"DESKTOP-1:9777"}, false, false},
 		{[]string{"master.example.net:9777"}, false, false},
 		{[]string{"192.168.1.5:9777", "203.0.113.9:9777"}, false, false},
-		{[]string{"100.101.102.103:9777"}, false, false}, // a tailnet address: an overlay, reachable from another site
+		{[]string{"100.101.102.103:9777"}, false, false},
 		{[]string{"[2001:db8::1]:9777", "10.0.0.1:9777"}, false, false},
 		{nil, false, false},
 	} {
@@ -101,9 +88,6 @@ func TestAddressWarning(t *testing.T) {
 	}
 }
 
-// `tenant fleet address` changes the list one address at a time, through the
-// check `init --address` makes, and says when the list would leave a machine
-// at another site nothing to dial.
 func TestFleetAddressCommand(t *testing.T) {
 	l := newFleetLab(t)
 	if _, err := l.run("address"); err == nil || !strings.Contains(err.Error(), "no fleet yet") {
@@ -149,8 +133,6 @@ func TestFleetAddressCommand(t *testing.T) {
 	}
 }
 
-// enroll prints every line, the addresses with the warning, and the expiry;
-// the terminal app's /fleet enroll says the same through the same code.
 func TestFleetEnrollPrintsEveryLine(t *testing.T) {
 	t.Setenv("TENANT_UPDATE_REPO", "acme/tenant")
 	l := newFleetLab(t)
@@ -168,7 +150,6 @@ func TestFleetEnrollPrintsEveryLine(t *testing.T) {
 			t.Errorf("the command does not say %q:\n%s", want, stderr)
 		}
 	}
-	// A child is the machine's own: nothing offers one that runs as an account.
 	for _, not := range []string{"from logon", "TENANT_CHILD=user", "TENANT_CHILD='user'"} {
 		if strings.Contains(stderr, not) {
 			t.Errorf("the command still says %q:\n%s", not, stderr)
@@ -194,14 +175,9 @@ func TestFleetEnrollPrintsEveryLine(t *testing.T) {
 	}
 }
 
-// Making a code is the operator's act: the store's CreateEnrollment is called
-// by fleetOps.issueCode alone, and that by the command line, the terminal
-// app's control and the dashboard's, each from one place; no tool, relay or
-// other dashboard file names it. (The fleet tools the agent is offered are
-// pinned by TestOnlyTheOperatorConfirmsAMachine: none of them enrolls.)
 func TestOnlyTheOperatorMakesACode(t *testing.T) {
 	type site struct{ file, fn string }
-	calls := map[string][]site{} // selector name -> where it is called
+	calls := map[string][]site{}
 	root := filepath.Join("..", "..")
 	fset := token.NewFileSet()
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
@@ -265,9 +241,6 @@ func TestOnlyTheOperatorMakesACode(t *testing.T) {
 	if want := []site{{"cmd/tenant/fleet_dashctl.go", "dashFleet.Enroll"}, {"cmd/tenant/fleetctl.go", "fleetEnrollCmd"}, {"cmd/tenant/fleettuictl.go", "fleetTUIControl.Enroll"}}; !slices.Equal(sorted(calls["issueCode"]), want) {
 		t.Errorf("a code is made from %v, want only the command line, the terminal and the dashboard's Fleet page: %v", calls["issueCode"], want)
 	}
-	// FleetControl.Enroll (three arguments: the name, who asked, the groups)
-	// in the dashboard, and the terminal's (two: the name, the groups) in
-	// /fleet.
 	var dash, tui []site
 	for _, s := range calls["Enroll"] {
 		if strings.HasPrefix(s.file, "internal/tui/") {
@@ -284,9 +257,6 @@ func TestOnlyTheOperatorMakesACode(t *testing.T) {
 	}
 }
 
-// A release master hands out the scripts of its own release, which install
-// that release: releases/latest skips prereleases, and from a prerelease
-// master it installed an older Tenant that has no `tenant child`.
 func TestInstallScriptsPinTheMastersRelease(t *testing.T) {
 	t.Setenv("TENANT_UPDATE_REPO", "acme/tenant")
 	for _, c := range []struct{ ver, dirty, want string }{

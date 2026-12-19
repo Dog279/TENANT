@@ -7,8 +7,6 @@ import (
 	"testing"
 )
 
-// In every core, an annotation inside a function does nothing a program can
-// see, and nothing is taken on trust.
 func TestCoreAnnotations(t *testing.T) {
 	root, _ := moduleRoot(t)
 	for _, c := range cores {
@@ -26,7 +24,6 @@ func TestCoreAnnotations(t *testing.T) {
 	}
 }
 
-// annotated is a core in small that uses every form an annotation may take.
 const annotated = `package p
 
 /*@
@@ -89,10 +86,6 @@ func TestAnnotationViolationsOnAFixture(t *testing.T) {
 			t.Errorf("%s: got %q, want %q", c.name, msg, c.want)
 		}
 	}
-	// A Windows checkout has CRLF line ends. Go's scanner takes the '\r' out
-	// of a comment's text, so a comment's End() is not where it ends in the
-	// file: the first CI run on Windows read every multi-line annotation as
-	// sharing a line with code.
 	crlf := func(s string) []byte { return []byte(strings.ReplaceAll(s, "\n", "\r\n")) }
 	if v := annotationViolations("p.go", crlf(annotated), "p.gobra", crlf(claims)); len(v) != 0 {
 		t.Errorf("the fixture with CRLF line ends: %v", v)

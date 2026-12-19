@@ -19,8 +19,6 @@ import (
 	"tenant/internal/plugins/mcpremote"
 )
 
-// TEN-333: plain `tenant doctor` (no --fix) is read-only. It has to report
-// loose permissions, not quietly tighten files before its own audit runs.
 func TestDoctorWithoutFixLeavesModesAlone(t *testing.T) {
 	cfg, data := t.TempDir(), t.TempDir()
 	seedLooseTenantTree(t, cfg, data)
@@ -45,7 +43,6 @@ func TestDoctorWithoutFixLeavesModesAlone(t *testing.T) {
 	}
 }
 
-// TEN-333 counterpart: --fix is where the tightening happens.
 func TestDoctorFixTightensLooseModes(t *testing.T) {
 	cfg, data := t.TempDir(), t.TempDir()
 	seedLooseTenantTree(t, cfg, data)
@@ -63,8 +60,6 @@ func TestDoctorFixTightensLooseModes(t *testing.T) {
 	}
 }
 
-// seedLooseTenantTree builds config and data roots the way an older Tenant
-// or a 022 umask leaves them: directories 0755, files 0644.
 func seedLooseTenantTree(t *testing.T, cfg, data string) {
 	t.Helper()
 	for name, open := range map[string]func(string) error{
@@ -78,21 +73,15 @@ func seedLooseTenantTree(t *testing.T, cfg, data string) {
 			}
 			return err
 		},
-		// TEN-375: the log book, which doctor and the audit read in place.
 		filepath.Join("logs", "logbook.db"): func(p string) error { s, err := store.Open(p, store.Options{}); closeIfOpen(s, err); return err },
 	} {
 		if err := open(filepath.Join(data, name)); err != nil {
 			t.Fatalf("seed %s: %v", name, err)
 		}
 	}
-	if _, err := chainKey(cfg); err != nil { // the Security log's key, read as it is
+	if _, err := chainKey(cfg); err != nil {
 		t.Fatal(err)
 	}
-	// The config reaches every credential reader doctor has: a stored
-	// provider key (read while resolving flags), an agent profile on it, X and
-	// Discord (their checks resolve stored tokens), and a remote MCP connector
-	// whose token cache the offline health check reads. Endpoints are closed
-	// local ports, so no check waits on the network.
 	const mcpURL = "https://mcp.example.test/sse"
 	files := map[string]string{
 		filepath.Join(cfg, "config.json"): `{
@@ -143,7 +132,6 @@ func closeIfOpen(c closer, err error) {
 	}
 }
 
-// modeSnapshot records the permission bits of every path under the roots.
 func modeSnapshot(t *testing.T, roots ...string) map[string]fs.FileMode {
 	t.Helper()
 	modes := map[string]fs.FileMode{}
@@ -166,9 +154,6 @@ func modeSnapshot(t *testing.T, roots ...string) map[string]fs.FileMode {
 	return modes
 }
 
-// runDoctorJSON runs `tenant doctor --json` with the given flags and returns
-// its checks by name. A FAILing check is not an error here: these tests are
-// about what doctor changes, not whether the seeded install is healthy.
 func runDoctorJSON(t *testing.T, args ...string) map[string]checkResult {
 	t.Helper()
 	out, err := os.CreateTemp(t.TempDir(), "doctor-*.json")

@@ -8,10 +8,6 @@ import (
 	"tenant/internal/dashboard"
 )
 
-// The R340, 2026-11-27: the Quality model was set to a name its provider did
-// not serve, and five nightly runs graded nothing. A model that does not
-// answer one test call is refused, with the reason on the page, and what was
-// saved before stays.
 func TestQualityModel_SetTriesTheModelBeforeSaving(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "sk-test")
 	d := dashEval{quality: qualityModelCtl{cfgDir: t.TempDir(), planner: "local"}}
@@ -38,7 +34,6 @@ func TestQualityModel_SetTriesTheModelBeforeSaving(t *testing.T) {
 		t.Errorf("after the refusal the Quality model is %q, want the one saved before", got)
 	}
 
-	// With no key yet there is nothing to try with: saved, with the warning.
 	t.Setenv("ANTHROPIC_API_KEY", "")
 	tried = nil
 	if msg, err := d.quality.Set("anthropic", "later-model", ""); err != nil || !strings.Contains(msg, "ANTHROPIC_API_KEY") || len(tried) != 0 {
@@ -46,9 +41,6 @@ func TestQualityModel_SetTriesTheModelBeforeSaving(t *testing.T) {
 	}
 }
 
-// A run that graded 10 tasks and lost 54 to its grader is not a score of 50:
-// the trend table, the terminal's status and the Quality page say not scored,
-// and the chart leaves the run out.
 func TestEvalTrend_AGuttedRunIsNotAScore(t *testing.T) {
 	good := evalTrendEntry{TS: "2026-11-27T07:42:29Z", Subset: "full", Overall: 87.1, Passed: 54, Total: 64, Skipped: 13}
 	also := evalTrendEntry{TS: "2026-11-26T06:06:18Z", Subset: "full", Overall: 84.8, Passed: 51, Total: 64, Skipped: 13}

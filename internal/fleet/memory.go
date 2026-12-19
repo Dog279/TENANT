@@ -1,22 +1,5 @@
 package fleet
 
-// memory.go is the link's part in a machine's memory (TEN-532).
-// The master asks a child which
-// copies of its memory it keeps, sends it one, fetches one back, and tells it
-// to drop the ones older than a copy it keeps. A copy is a snapshot the child
-// cannot read (internal/fleet/shadow): all the child checks is that the bytes
-// are the bytes it was sent.
-//
-// A snapshot can be larger than a frame, so put and get move it in pieces of
-// at most memoryChunk, in order, and the whole is checked against its
-// SHA-256 at the end, as fleet/update does with an archive. Only the master
-// asks; a child asks its master nothing about memory.
-//
-// Everything a child says here is a machine's word: its list is bounded and
-// parsed by shadow.ParseCopies, every piece it sends is bounded and in order,
-// and what it sends is used only when the whole hashes to what was asked for.
-// The caller (the master's memory) still opens nothing it has not verified.
-
 import (
 	"context"
 	"encoding/json"
@@ -35,35 +18,22 @@ const (
 	methodMemoryGet   = "fleet/memory/get"
 	methodMemoryPurge = "fleet/memory/purge"
 
-	codeStale    = -32007 // fleet/memory/put: the child keeps a newer generation under that key
-	codeConflict = -32008 // fleet/memory/put: the child keeps that generation with other content
-	codeNoCopy   = -32009 // fleet/memory/get, purge: the child does not keep that copy intact
+	codeStale    = -32007
+	codeConflict = -32008
+	codeNoCopy   = -32009
 
-	// memoryChunk is the most snapshot bytes one put or get carries: a frame
-	// takes it once it is base64.
-	memoryChunk = MaxUpdateChunk
-	// memoryTransferTime bounds one whole put or get; each piece has
-	// requestTime of its own.
+	memoryChunk        = MaxUpdateChunk
 	memoryTransferTime = 10 * time.Minute
-	// memoryIdle is how long a child keeps a copy half sent or half fetched
-	// with nothing more asked of it.
-	memoryIdle = 2 * time.Minute
+	memoryIdle         = 2 * time.Minute
 )
 
-// maxMemoryBytes bounds a snapshot on the link, both ways: the most the
-// shadow package itself takes.
 const maxMemoryBytes = shadow.MaxSnapshotBytes
 
 var (
-	// ErrNoMemory is a machine whose child does not know the memory methods:
-	// a Tenant older than its master's, or one that keeps no copy. It keeps no
-	// copy of its memory yet. The link is otherwise unharmed.
-	ErrNoMemory = errors.New("fleet: this machine keeps no copy of its memory (its Tenant does not know how yet)")
-	// errNotServed is a request the child answered with "no such method".
+	ErrNoMemory  = errors.New("fleet: this machine keeps no copy of its memory (its Tenant does not know how yet)")
 	errNotServed = errors.New("fleet: the machine does not serve that method")
 )
 
-// memoryCopy names one copy on the wire.
 type memoryCopy struct {
 	Key  string `json:"key"`
 	Gen  uint64 `json:"gen"`
@@ -74,8 +44,6 @@ func wireCopy(c shadow.Copy) memoryCopy { return memoryCopy{Key: c.KeyID, Gen: c
 
 func (w memoryCopy) copy() shadow.Copy { return shadow.Copy{KeyID: w.Key, Gen: w.Gen, Hash: w.Hash} }
 
-// valid accepts a name a master could have given a copy: the key id and hash
-// in lowercase hex, a generation from 1.
 func (w memoryCopy) valid() bool {
 	return len(w.Key) == 32 && lowerHex(w.Key) && len(w.Hash) == 64 && lowerHex(w.Hash) && w.Gen >= 1 && w.Gen <= 1<<63-1
 }
@@ -110,14 +78,10 @@ type memoryPiece struct {
 	Data []byte `json:"data"`
 }
 
-// --- the master's end ---
-
-// memoryLink is the link to a machine for its memory, or why there is none.
 func (m *Manager) memoryLink(id string) (*link, error) {
 	return m.live(id, true)
 }
 
-// memoryErr turns a child's "no such method" into ErrNoMemory.
 func memoryErr(err error) error {
 	if errors.Is(err, errNotServed) {
 		return fmt.Errorf("%w (%v)", ErrNoMemory, err)
@@ -125,9 +89,6 @@ func memoryErr(err error) error {
 	return err
 }
 
-// MemoryList asks a machine which copies of its memory it keeps. What comes
-// back has been through shadow.ParseCopies. A machine whose child does not
-// know the method fails with ErrNoMemory.
 func (m *Manager) MemoryList(ctx context.Context, id string) ([]shadow.Copy, error) {
 	l, err := m.memoryLink(id)
 	if err != nil {
@@ -144,10 +105,6 @@ func (m *Manager) MemoryList(ctx context.Context, id string) ([]shadow.Copy, err
 	return copies, nil
 }
 
-// MemoryPut sends a machine one copy of its memory, in pieces, and returns
-// once the child has it whole and on disk. It fails with an error wrapping
-// shadow.ErrStale or shadow.ErrConflict when the child refuses it for those
-// reasons, and with ErrNoMemory for a child that keeps no copies.
 func (m *Manager) MemoryPut(ctx context.Context, id string, c shadow.Copy, blob []byte) error {
 	w := wireCopy(c)
 	if !w.valid() || len(blob) == 0 || len(blob) > maxMemoryBytes || shadow.Hash(blob) != c.Hash {
@@ -176,11 +133,6 @@ func (m *Manager) MemoryPut(ctx context.Context, id string, c shadow.Copy, blob 
 	}
 }
 
-// MemoryGet fetches one copy of its memory from a machine, in pieces. It
-// returns the bytes only when they are whole, no larger than a snapshot can
-// be, and hash to c.Hash; the caller still decrypts and checks them before
-// anything is made of them. A copy the child does not keep intact fails with
-// an error wrapping shadow.ErrNoCopy.
 func (m *Manager) MemoryGet(ctx context.Context, id string, c shadow.Copy) ([]byte, error) {
 	w := wireCopy(c)
 	if !w.valid() {
@@ -215,10 +167,6 @@ func (m *Manager) MemoryGet(ctx context.Context, id string, c shadow.Copy) ([]by
 	return blob, nil
 }
 
-// parseMemoryPiece reads one piece of a copy a child sent: exactly the
-// fields of memoryPiece, a size that is a snapshot's and the same as the
-// pieces before it (size, or -1 for the first), and at least one byte that
-// fits in a frame and in the copy after the have bytes already taken.
 func parseMemoryPiece(raw []byte, size, have int64) (memoryPiece, error) {
 	var p memoryPiece
 	if len(raw) > 2*memoryChunk {
@@ -238,9 +186,6 @@ func parseMemoryPiece(raw []byte, size, have int64) (memoryPiece, error) {
 	return p, nil
 }
 
-// MemoryPurge tells a machine to drop every copy under keep's key older than
-// keep, which it must hold intact: after a forget. The child refuses, with an
-// error wrapping shadow.ErrNoCopy, when it does not hold keep.
 func (m *Manager) MemoryPurge(ctx context.Context, id string, keep shadow.Copy) error {
 	w := wireCopy(keep)
 	if !w.valid() {
@@ -253,13 +198,8 @@ func (m *Manager) MemoryPurge(ctx context.Context, id string, keep shadow.Copy) 
 	return memoryErr(l.request(ctx, requestTime, methodMemoryPurge, w, nil))
 }
 
-// --- the child's end ---
-
-// memoryEnd is a child's side of the memory methods: one copy coming in and
-// one going out at a time, each dropped when the master leaves it for
-// memoryIdle.
 type memoryEnd struct {
-	mu  sync.Mutex // held across the store's disk work: one memory request at a time
+	mu  sync.Mutex
 	in  *transfer
 	out *transfer
 }
@@ -271,7 +211,6 @@ type transfer struct {
 	timer *time.Timer
 }
 
-// drop forgets a transfer. The caller holds e.mu.
 func (e *memoryEnd) drop(t **transfer) {
 	if *t != nil && (*t).timer != nil {
 		(*t).timer.Stop()
@@ -279,7 +218,6 @@ func (e *memoryEnd) drop(t **transfer) {
 	*t = nil
 }
 
-// keep (re)starts a transfer's idle clock. The caller holds e.mu.
 func (e *memoryEnd) keep(t **transfer) {
 	tr := *t
 	if tr.timer != nil {
@@ -294,7 +232,6 @@ func (e *memoryEnd) keep(t **transfer) {
 	})
 }
 
-// memory answers the memory methods from c.cfg.Memory.
 func (c *Client) memory(method string, params json.RawMessage) (json.RawMessage, error) {
 	e, store := &c.mem, c.cfg.Memory
 	e.mu.Lock()
@@ -324,7 +261,6 @@ func (c *Client) memory(method string, params json.RawMessage) (json.RawMessage,
 	return emptyObject, nil
 }
 
-// memoryRefusal is the child's answer for a refusal of its store.
 func memoryRefusal(err error) error {
 	code := codeUnavailable
 	switch {
@@ -375,7 +311,7 @@ func (e *memoryEnd) get(store *shadow.ChildStore, params json.RawMessage) (json.
 	c := p.copy()
 	if out := e.out; p.Offset == 0 || out == nil || out.c != c {
 		e.drop(&e.out)
-		blob, err := store.Get(c) // read whole and checked against its hash once per fetch
+		blob, err := store.Get(c)
 		if err != nil {
 			return nil, memoryRefusal(err)
 		}

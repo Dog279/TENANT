@@ -34,8 +34,6 @@ func (f *fakeScorer) Score(_ context.Context, _ *soul.Soul) (bool, float64, erro
 	return f.regressed, f.delta, f.err
 }
 
-// seedSoulJob makes a temp soul dir (with a current soul unless skipSoul) and an
-// in-memory episodic store with n acked turns.
 func seedSoulJob(t *testing.T, acks int, skipSoul bool) (string, *episodic.Store) {
 	t.Helper()
 	dir := t.TempDir()
@@ -87,7 +85,7 @@ func newSoulJob(es *episodic.Store, dir string, p improve.SoulNudgeJob) *improve
 }
 
 func TestSoulNudge_InsufficientSignalSkips(t *testing.T) {
-	dir, es := seedSoulJob(t, 1, false) // 1 ack < MinAcks 3
+	dir, es := seedSoulJob(t, 1, false)
 	defer es.Close()
 	fp := &fakeProposer{changed: true, instrs: []string{"x"}}
 	job := newSoulJob(es, dir, improve.SoulNudgeJob{Proposer: fp, Scorer: &fakeScorer{}})
@@ -104,7 +102,7 @@ func TestSoulNudge_InsufficientSignalSkips(t *testing.T) {
 }
 
 func TestSoulNudge_NoSoulSkips(t *testing.T) {
-	dir, es := seedSoulJob(t, 5, true) // enough acks, but no soul file
+	dir, es := seedSoulJob(t, 5, true)
 	defer es.Close()
 	fp := &fakeProposer{changed: true, instrs: []string{"x"}}
 	job := newSoulJob(es, dir, improve.SoulNudgeJob{Proposer: fp, Scorer: &fakeScorer{}})
@@ -134,7 +132,7 @@ func TestSoulNudge_NilScorerFailsClosed(t *testing.T) {
 	dir, es := seedSoulJob(t, 5, false)
 	defer es.Close()
 	fp := &fakeProposer{changed: true, reason: "r", instrs: []string{"a"}}
-	job := newSoulJob(es, dir, improve.SoulNudgeJob{Proposer: fp, Scorer: nil}) // no gate
+	job := newSoulJob(es, dir, improve.SoulNudgeJob{Proposer: fp, Scorer: nil})
 	res, err := job.Run(context.Background())
 	if err != nil {
 		t.Fatal(err)

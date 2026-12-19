@@ -10,10 +10,6 @@ import (
 	"time"
 )
 
-// State is the update-state.json marker an update writes before it swaps the
-// binary and removes once the new version is confirmed running. One left
-// behind means an OS stop interrupted the update at Step; serve reports it at
-// boot, doctor warns, and the next `tenant update` finishes or offers rollback.
 type State struct {
 	From    string    `json:"from"`
 	To      string    `json:"to"`
@@ -21,7 +17,6 @@ type State struct {
 	Started time.Time `json:"started"`
 }
 
-// WriteState writes the marker atomically, owner-only.
 func WriteState(path string, s State) error {
 	b, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
@@ -30,7 +25,6 @@ func WriteState(path string, s State) error {
 	return writeAtomic(path, 0o600, bytes.NewReader(b))
 }
 
-// ReadState reads the marker; ok is false when there is none.
 func ReadState(path string) (s State, ok bool, err error) {
 	b, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -45,7 +39,6 @@ func ReadState(path string) (s State, ok bool, err error) {
 	return s, true, nil
 }
 
-// ClearState removes the marker; none is not an error.
 func ClearState(path string) error {
 	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err

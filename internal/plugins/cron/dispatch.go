@@ -1,15 +1,3 @@
-// Package cron is the LLM-facing tool surface for managing recurring jobs
-// (cron_list / cron_add / cron_remove / cron_set_enabled / cron_run_now). It is
-// deliberately decoupled from the scheduler engine (internal/cron) and the CLI:
-// it talks to a small Manager interface that cmd/tenant satisfies, so there is
-// no import cycle and the plugin can be unit-tested with a fake.
-//
-// The mutating tools are Gated (write/blast-radius: scheduling autonomous future
-// work): each change asks the operator through the turn's approver, and with
-// no approver it is refused. A job that runs commands (a shell job, or a prompt
-// job with exec) is the operator's alone: the agent's tools never make, turn on
-// or run one, from any surface. The cron runner itself never sees these tools
-// (they are cut from its surface), so a scheduled job cannot schedule more.
 package cron
 
 import (
@@ -23,35 +11,30 @@ import (
 	"tenant/internal/model"
 )
 
-// JobView is the plugin's flat, render-ready view of one job.
 type JobView struct {
 	ID         string
 	Name       string
 	Spec       string
 	Prompt     string
 	Enabled    bool
-	Kind       string // "prompt" | "shell"
-	Exec       bool   // prompt jobs: runs with the exec (dangerous) tool surface
-	TZ         string // "" = engine default
-	NextRun    string // human-readable, "" when not scheduled
+	Kind       string
+	Exec       bool
+	TZ         string
+	NextRun    string
 	LastRun    string
 	LastStatus string
 }
 
-// AddSpec is the input to AddJob (a struct so new fields don't churn callers).
 type AddSpec struct {
 	Name    string
 	Spec    string
 	Prompt  string
 	Enabled bool
-	Kind    string // "" / "prompt" | "shell"
+	Kind    string
 	Exec    bool
 	TZ      string
 }
 
-// Manager is the slice of the cron engine the tools drive. cmd/tenant's
-// cronManager implements it over *cron.Engine. ctx is the agent's turn, which
-// the Security record of each change names.
 type Manager interface {
 	ListJobs() []JobView
 	AddJob(ctx context.Context, s AddSpec) (JobView, error)
@@ -60,36 +43,26 @@ type Manager interface {
 	RunJobNow(ctx context.Context, id string) (summary string, err error)
 }
 
-// Dispatcher implements agent.ToolDispatcher for cron management.
 type Dispatcher struct {
 	mgr     Manager
-	confirm func(ctx context.Context, action, detail string) bool // the turn's approver; nil refuses every change
+	confirm func(ctx context.Context, action, detail string) bool
 }
 
-// NewDispatcher wires a dispatcher over a Manager, asking confirm before each
-// change.
 func NewDispatcher(mgr Manager, confirm func(ctx context.Context, action, detail string) bool) *Dispatcher {
 	return &Dispatcher{mgr: mgr, confirm: confirm}
 }
 
-// errCommandJob is the agent's answer for a job that runs commands.
 const errCommandJob = "refused: only the operator schedules, turns on or runs a job that runs commands (a shell job, or a prompt job with exec). " +
 	"Ask them to do it with /cron in the terminal app or on the dashboard's Scheduled jobs page"
 
-// commandJob reports a job that runs commands: any kind but a prompt job, or a
-// prompt job with exec.
 func commandJob(kind string, exec bool) bool {
 	return exec || (kind != "" && kind != "prompt")
 }
 
-// asked is the operator's answer about a change; with no approver it is no.
-// From Discord or iMessage it also follows the relay's exec mode: with that
-// off, a change is refused there without a card.
 func (d *Dispatcher) asked(ctx context.Context, action, detail string) bool {
 	return d.confirm != nil && d.confirm(ctx, action, detail)
 }
 
-// job is the job with id, as the manager lists it.
 func (d *Dispatcher) job(id string) (JobView, bool) {
 	for _, j := range d.mgr.ListJobs() {
 		if j.ID == id {
@@ -99,15 +72,10 @@ func (d *Dispatcher) job(id string) (JobView, bool) {
 	return JobView{}, false
 }
 
-// describe is a job as an approval card names it: what it does first, then
-// its id and name. A relay's card is cut short (300 characters), so the
-// schedule and the prompt come before anything the model could pad, and the
-// name is capped.
 func describe(j JobView) string {
 	return fmt.Sprintf("schedule %q, prompt %q, job %s (%s)", j.Spec, j.Prompt, j.ID, capName(j.Name))
 }
 
-// capName is a job's name as a card shows it: quoted, at most 60 characters.
 func capName(name string) string {
 	if r := []rune(name); len(r) > 60 {
 		name = string(r[:59]) + "…"
@@ -115,7 +83,6 @@ func capName(name string) string {
 	return fmt.Sprintf("%q", cmp.Or(name, "no name"))
 }
 
-// tzNote is a job's timezone as a card names it.
 func tzNote(tz string) string {
 	if tz == "" {
 		return ""
@@ -123,15 +90,11 @@ func tzNote(tz string) string {
 	return " (" + tz + ")"
 }
 
-// notApproved is the answer when the operator said no, or nobody could be asked.
 const notApproved = "not done: the operator did not approve it (denied, timed out, or nobody could be asked here)"
 
 const specHelp = "Schedule: standard 5-field crontab (\"m h dom mon dow\", e.g. \"0 9 * * 1-5\" = 9am Mon-Fri), " +
 	"or @every <dur> (e.g. \"@every 30m\", minimum 1m), or a macro (@hourly/@daily/@weekly/@monthly)."
 
-// Tools returns the cron management tool specs. cron_list is read-only; the
-// mutating tools are Gated (each requires operator approval in an interactive
-// session, and is cut entirely from an unattended cron run).
 func (d *Dispatcher) Tools() []model.ToolSpec {
 	obj := func(props string, req ...string) json.RawMessage {
 		r := ""
@@ -175,8 +138,6 @@ func (d *Dispatcher) Dispatch(ctx context.Context, call model.ToolCall) (string,
 		return "cron management is not available in this session", true, nil
 	}
 	if call.Name != "cron_list" {
-		// The approval a change gets fills this slot, so the change's
-		// Security record names it (TEN-670).
 		ctx = event.WithApproval(ctx, "")
 	}
 	switch call.Name {

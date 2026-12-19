@@ -1,29 +1,3 @@
-// Package cnsa is the one transport profile every Fleet and Peer connection
-// has to meet: the CNSA 2.0 suite, as TLS 1.3 carries it.
-//
-//	TLS 1.3 and nothing older
-//	TLS_AES_256_GCM_SHA384     AES-256 (FIPS 197), SHA-384 (FIPS 180-4)
-//	ML-KEM-1024 key exchange   FIPS 203
-//	ML-DSA-87 certificates     FIPS 204
-//	SHA-384 certificate pins
-//
-// Apply asks for the profile; Check and CheckLeaf refuse a connection that
-// did not get it. Both ends call Check, and each end that is shown a
-// certificate calls CheckLeaf on it, so a connection that negotiated
-// anything else is closed in the handshake, whichever end was at fault.
-//
-// # The cipher suite
-//
-// crypto/tls has no setting for the TLS 1.3 cipher suite: it offers and
-// prefers AES-128. This package narrows the two lists crypto/tls reads to
-// the one suite, through the linkname the standard library keeps for them.
-//
-// ponytail: that is not public API, it holds for every TLS 1.3 connection
-// this process makes (a server that has no AES-256 suite is not reached over
-// TLS 1.3), and Go's FIPS 140-3 mode reads a list of its own, so there the
-// suite is AES-128 and Check refuses the connection. Replace it with a
-// crypto/tls setting when there is one; TestSuite fails the day it stops
-// working.
 package cnsa
 
 import (
@@ -35,7 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/pem"
 	"fmt"
-	_ "unsafe" // for linkname
+	_ "unsafe"
 )
 
 //go:linkname defaultCipherSuitesTLS13 crypto/tls.defaultCipherSuitesTLS13
@@ -49,18 +23,13 @@ func init() {
 	defaultCipherSuitesTLS13, defaultCipherSuitesTLS13NoAES = only, only
 }
 
-// FingerprintLen is the length of a Fingerprint: SHA-384 in lowercase hex.
 const FingerprintLen = 2 * sha512.Size384
 
-// Apply sets cfg to ask for the profile: TLS 1.3 and ML-KEM-1024.
 func Apply(cfg *tls.Config) {
 	cfg.MinVersion = tls.VersionTLS13
 	cfg.CurvePreferences = []tls.CurveID{tls.MLKEM1024}
 }
 
-// Check refuses a connection that did not negotiate the profile: TLS 1.3
-// with AES-256-GCM and SHA-384, and an ML-KEM-1024 key exchange. Call it
-// from tls.Config.VerifyConnection, on both ends.
 func Check(cs tls.ConnectionState) error {
 	if cs.Version != tls.VersionTLS13 {
 		return fmt.Errorf("cnsa: the connection is %s, not TLS 1.3", tls.VersionName(cs.Version))
@@ -74,8 +43,6 @@ func Check(cs tls.ConnectionState) error {
 	return nil
 }
 
-// CheckLeaf refuses a certificate that is not an ML-DSA-87 key signed with
-// ML-DSA-87.
 func CheckLeaf(c *x509.Certificate) error {
 	pub, ok := c.PublicKey.(*mldsa.PublicKey)
 	if !ok || pub.Parameters() != mldsa.MLDSA87() || c.SignatureAlgorithm != x509.MLDSA87 {
@@ -84,15 +51,11 @@ func CheckLeaf(c *x509.Certificate) error {
 	return nil
 }
 
-// Fingerprint is the lowercase hex SHA-384 of a DER certificate: what the
-// other side pins.
 func Fingerprint(der []byte) string {
 	sum := sha512.Sum384(der)
 	return hex.EncodeToString(sum[:])
 }
 
-// SelfSigned makes a new ML-DSA-87 key and signs tmpl with it. Both come
-// back as PEM, the key as PKCS #8.
 func SelfSigned(tmpl *x509.Certificate) (certPEM, keyPEM []byte, err error) {
 	priv, err := mldsa.GenerateKey(mldsa.MLDSA87())
 	if err != nil {

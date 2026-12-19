@@ -1,11 +1,5 @@
 package imessage
 
-// White-box tests. No live BlueBubbles/Mac here and no server password
-// solicited: the BlueBubbles REST API (envelope + endpoints) is an
-// httptest server, which is exactly the wire contract a real server
-// speaks. The blast-radius gate is proven with "nothing was sent"
-// assertions.
-
 import (
 	"context"
 	"encoding/json"
@@ -19,8 +13,6 @@ import (
 	"tenant/internal/model"
 )
 
-// fakeBB mimics a BlueBubbles server. sendBody/newBody capture the
-// last write payloads so request shape can be asserted.
 func fakeBB(t *testing.T, sendBody, newBody *map[string]any) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()
@@ -56,7 +48,7 @@ func fakeBB(t *testing.T, sendBody, newBody *map[string]any) *httptest.Server {
 		}
 		wrap(w, map[string]any{"guid": "newchat-1"})
 	})
-	mux.HandleFunc("/api/v1/chat/", func(w http.ResponseWriter, r *http.Request) { // /chat/{guid}/message
+	mux.HandleFunc("/api/v1/chat/", func(w http.ResponseWriter, r *http.Request) {
 		checkPW(t, r)
 		if !strings.HasSuffix(r.URL.Path, "/message") {
 			http.NotFound(w, r)
@@ -163,7 +155,7 @@ func TestSend_PrivateAPIMethod(t *testing.T) {
 	var sendBody map[string]any
 	srv := fakeBB(t, &sendBody, nil)
 	defer srv.Close()
-	d := openFake(t, srv, Policy{AllowSend: true}, true) // --private-api
+	d := openFake(t, srv, Policy{AllowSend: true}, true)
 	if _, isErr, _ := d.Dispatch(context.Background(), call("imessage_send", map[string]any{
 		"chat_guid": "c", "text": "x"})); isErr {
 		t.Fatal("send failed")
@@ -173,8 +165,6 @@ func TestSend_PrivateAPIMethod(t *testing.T) {
 	}
 }
 
-// Blast-radius boundary: send/new_chat blocked by default; allowed via
-// flag; allowed per-action via Confirm; nothing sent when blocked.
 func TestGate_SendBlockedByDefault(t *testing.T) {
 	var sendBody, newBody map[string]any
 	srv := fakeBB(t, &sendBody, &newBody)
@@ -242,7 +232,6 @@ func TestDispatch_BadArgsAndUnknown(t *testing.T) {
 }
 
 func TestPingAndErrorEnvelope(t *testing.T) {
-	// A server that 401s with a BlueBubbles error envelope.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(401)
 		_ = json.NewEncoder(w).Encode(map[string]any{"status": 401, "message": "Invalid password!"})
@@ -271,9 +260,6 @@ func TestTools(t *testing.T) {
 	}
 }
 
-// TEN-486: the BlueBubbles Service feeds the responder's Watcher. MessagesSince
-// asks for rows past the cursor, oldest first, and maps ROWID, chat and
-// service; LatestRowID reads the newest row.
 func TestService_MessagesSinceAndLatest(t *testing.T) {
 	var bodies []map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

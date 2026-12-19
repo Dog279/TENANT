@@ -16,12 +16,6 @@ import (
 	"tenant/internal/selfupdate"
 )
 
-// macOS signing (TEN-535, section 3 of the plan), tested on every system
-// against a codesign that stands behind runCmd. The real one has not run
-// against any of this: these tests hold the commands, their order and what
-// each failure leaves behind, not what macOS does with a signed binary.
-
-// What codesign prints for `-dvv` (on stderr; runCmd returns both streams).
 const (
 	dvvAdhocRuntime = `Executable=/Users/jane/.local/bin/tenant
 Identifier=tenant
@@ -81,11 +75,9 @@ func TestParseSignature(t *testing.T) {
 		"codesign is missing":              {"", errors.New("fork/exec /usr/bin/codesign: no such file or directory"), codeSignature{false, "its signature could not be read: fork/exec /usr/bin/codesign: no such file or directory"}},
 		"codesign failed after printing":   {dvvAdhocRuntime, exit1, codeSignature{false, "its signature could not be read: Executable=/Users/jane/.local/bin/tenant"}},
 		"no code directory line":           {"Executable=/x\nIdentifier=tenant\n", nil, codeSignature{false, "its signature could not be read: Executable=/x"}},
-		// The flag is read from the code directory's own line, at the start of
-		// a line, and from inside its brackets.
-		"runtime elsewhere in the output": {"Executable=/x/flags=0x1(runtime)\nRuntime Version=14.0.0\nCodeDirectory v=20400 size=1 flags=0x2(adhoc) hashes=1+0\n", nil, codeSignature{false, "ad hoc, signed on this machine"}},
-		"a flag that only contains it":    {"CodeDirectory v=20400 size=1 flags=0x2(adhoc,noruntime) hashes=1+0\n", nil, codeSignature{false, "ad hoc, signed on this machine"}},
-		"a certificate with no name":      {"CodeDirectory v=20500 size=1 flags=0x10000(runtime) hashes=1+0\n", nil, codeSignature{true, "signed with a certificate"}},
+		"runtime elsewhere in the output":  {"Executable=/x/flags=0x1(runtime)\nRuntime Version=14.0.0\nCodeDirectory v=20400 size=1 flags=0x2(adhoc) hashes=1+0\n", nil, codeSignature{false, "ad hoc, signed on this machine"}},
+		"a flag that only contains it":     {"CodeDirectory v=20400 size=1 flags=0x2(adhoc,noruntime) hashes=1+0\n", nil, codeSignature{false, "ad hoc, signed on this machine"}},
+		"a certificate with no name":       {"CodeDirectory v=20500 size=1 flags=0x10000(runtime) hashes=1+0\n", nil, codeSignature{true, "signed with a certificate"}},
 	} {
 		if got := parseSignature(tc.out, tc.err); got != tc.want {
 			t.Errorf("%s: %+v, want %+v", name, got, tc.want)
@@ -93,9 +85,6 @@ func TestParseSignature(t *testing.T) {
 	}
 }
 
-// FuzzParseSignature: whatever codesign prints, reading it never panics, and
-// the flag is believed only from output that names it on a code directory
-// line and with codesign exiting 0.
 func FuzzParseSignature(f *testing.F) {
 	for _, seed := range []string{dvvAdhocRuntime, dvvLinkerSigned, dvvAdhocNoRuntime, dvvDeveloperID, dvvUnsigned, "",
 		"CodeDirectory flags=0x(runtime)", "CodeDirectory v=1 flags=0x1(runtime", "x\nCodeDirectory v=1 flags=0xZ(runtime)\n",
@@ -128,21 +117,16 @@ func FuzzParseSignature(f *testing.F) {
 	})
 }
 
-// fakeCodesign is /usr/bin/codesign behind runCmd. A signature belongs to
-// the file, not to its name: the fake remembers which files it signed (by
-// identity, which a rename keeps), and -dvv answers for the file it is asked
-// about. It leaves the bytes alone, so a signed helper binary still runs.
 type fakeCodesign struct {
 	t        *testing.T
-	missing  bool              // the tool is not there
-	failSign bool              // signing exits non-zero
-	noFlag   bool              // it signs, without the hardened-runtime flag
-	onVerify func(path string) // after a signed file's flags are read
-	calls    [][]string        // codesign's own, in order
-	signed   []os.FileInfo     // the files it signed
+	missing  bool
+	failSign bool
+	noFlag   bool
+	onVerify func(path string)
+	calls    [][]string
+	signed   []os.FileInfo
 }
 
-// has reports whether the file now at path is one this codesign signed.
 func (f *fakeCodesign) has(path string) bool {
 	now, err := os.Stat(path)
 	return err == nil && slices.ContainsFunc(f.signed, func(was os.FileInfo) bool { return os.SameFile(was, now) })
@@ -156,7 +140,7 @@ func (f *fakeCodesign) run(argv []string) (string, error) {
 	}
 	path := argv[len(argv)-1]
 	switch strings.Join(argv[1:len(argv)-1], " ") {
-	case "--force --sign - --options runtime": // ad hoc, the hardened runtime, no entitlements
+	case "--force --sign - --options runtime":
 		if f.failSign {
 			return path + ": the codesign_allocate helper tool cannot be found or used", exit1
 		}
@@ -185,8 +169,6 @@ func (f *fakeCodesign) run(argv []string) (string, error) {
 	return "", exit1
 }
 
-// install puts the fake behind runCmd; every other command gets other, or an
-// error.
 func (f *fakeCodesign) install(t *testing.T, other func(argv []string) (string, error)) *cmdRecorder {
 	t.Helper()
 	f.t = t
@@ -241,7 +223,7 @@ func TestInstallHardened(t *testing.T) {
 		}
 		f := &fakeCodesign{}
 		f.onVerify = func(path string) {
-			if path == tmp && f.has(exe) { // the copy has its flag; the binary in place is still the old file
+			if path == tmp && f.has(exe) {
 				t.Error("the binary in place was replaced before the copy's flag was checked")
 			}
 		}
@@ -269,7 +251,7 @@ func TestInstallHardened(t *testing.T) {
 		f := &fakeCodesign{}
 		f.install(t, nil)
 		was, _ := os.Stat(exe)
-		f.signed = append(f.signed, was) // signed before, by whoever
+		f.signed = append(f.signed, was)
 		if err := installHardened(ctx, exe); err != nil {
 			t.Fatal(err)
 		}
@@ -284,10 +266,10 @@ func TestInstallHardened(t *testing.T) {
 	})
 	for name, tc := range map[string]struct {
 		fake *fakeCodesign
-		want string // in the error
+		want string
 	}{
 		"codesign is missing":                   {&fakeCodesign{missing: true}, "no such file or directory"},
-		"signing fails":                         {&fakeCodesign{failSign: true}, "codesign --sign: " /* and what codesign said */},
+		"signing fails":                         {&fakeCodesign{failSign: true}, "codesign --sign: "},
 		"the flag is not on the signed copy":    {&fakeCodesign{noFlag: true}, "the hardened-runtime flag is not on"},
 		"the move fails (the copy disappeared)": {&fakeCodesign{}, ""},
 	} {
@@ -305,7 +287,7 @@ func TestInstallHardened(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("err = %v, want one that says %q", err, tc.want)
 			}
-			holds(t, exe, original) // what was there is untouched
+			holds(t, exe, original)
 			if tc.fake.has(exe) {
 				t.Error("the binary in place was replaced")
 			}
@@ -330,9 +312,6 @@ func TestInstallHardened(t *testing.T) {
 	})
 }
 
-// On macOS `tenant update` signs the staged binary before it runs for the
-// first time and before the swap; a failure leaves the running version as it
-// was.
 func TestUpdateSignsTheNewBinaryFirst(t *testing.T) {
 	bin := buildFakeBin(t)
 	archive := releaseArchive(t, bin)
@@ -397,15 +376,12 @@ func TestUpdateSignsTheNewBinaryFirst(t *testing.T) {
 	}
 }
 
-// On macOS `tenant service install` signs the binary before the service
-// manager is asked for anything; a failure is said, and the service is
-// installed with the binary as it was.
 func TestServiceInstallSignsTheBinaryFirst(t *testing.T) {
 	home := t.TempDir()
 	for _, k := range []string{"HOME", "USERPROFILE", "XDG_CONFIG_HOME"} {
-		t.Setenv(k, home) // a unit path under here, never the developer's own
+		t.Setenv(k, home)
 	}
-	useRealUnitDir(t) // under that home, and gone with it
+	useRealUnitDir(t)
 	prev := signsBinaries
 	signsBinaries = true
 	t.Cleanup(func() { signsBinaries = prev })
@@ -453,9 +429,6 @@ func TestServiceInstallSignsTheBinaryFirst(t *testing.T) {
 	}
 }
 
-// Doctor reports the binary's flag and the kind of signature; an installed
-// (release) binary without the flag is a warning and an audit finding, and a
-// source build without it is neither.
 func TestDoctorAndAuditReportTheHardenedRuntime(t *testing.T) {
 	mac := procprotect.Report{Controls: []procprotect.Control{
 		{ID: "darwin.deny-attach", Name: "debugger attach refused (PT_DENY_ATTACH)", OK: true, Note: "attach denied, not verified"},
@@ -487,7 +460,7 @@ func TestDoctorAndAuditReportTheHardenedRuntime(t *testing.T) {
 		t.Errorf("signed: %+v, finding %v\n%s", r, found, section(a))
 	}
 
-	a = audit(&codeSignature{false, "ad hoc, by the Go linker"}, false) // a release binary nothing signed
+	a = audit(&codeSignature{false, "ad hoc, by the Go linker"}, false)
 	r = processProtectionCheck(a, "darwin")
 	f, found := finding(a)
 	if !found || !strings.Contains(f.Summary, "ad hoc, by the Go linker") || f.Remedy != signFix || r.Status != statusWarn ||
@@ -502,12 +475,11 @@ func TestDoctorAndAuditReportTheHardenedRuntime(t *testing.T) {
 		t.Errorf("a source build: %+v, finding %v", r, found)
 	}
 
-	a = audit(nil, false) // another system
+	a = audit(nil, false)
 	if r = processProtectionCheck(a, "darwin"); strings.Contains(r.Detail, "hardened runtime") || strings.Contains(section(a), "hardened") {
 		t.Errorf("no signature read: %+v", r)
 	}
 
-	// The audit reads this binary's own signature, where binaries are signed.
 	prev := signsBinaries
 	t.Cleanup(func() { signsBinaries = prev })
 	signsBinaries = true

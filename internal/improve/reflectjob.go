@@ -13,48 +13,29 @@ import (
 	"tenant/internal/model"
 )
 
-// ReflectionJob synthesizes the per-project SME document (Phase 3 of
-// docs/memory-sme-plan.md) — the durable nuance carrier. It is the
-// Generative-Agents "reflection" + Letta sleep-time-compute pattern: a
-// BACKGROUND writer (never the live turn loop) that reads a project's
-// protected / high-importance / recent facts (+ a window of recent episodes)
-// and rewrites a sectioned markdown understanding, PRESERVING every specific
-// (paths, versions, ticket IDs, decisions + rationale, gotchas), citing the
-// source facts for provenance and reaffirming them (so being load-bearing
-// enough to enter the SME resets their decay clock — the longevity backstop).
-//
-// Discipline (mirrors SoulNudgeJob): OFF by default (registered only when a
-// cadence is configured), suppressed while degraded via the scheduler's Paused
-// gate, and run on the pinned proposer model (never the daily turn model). It is
-// consolidation-by-ADDITION: it NEVER supersedes or deletes the source facts.
-// Fails closed — a missing/garbled proposer response writes nothing.
 type ReflectionJob struct {
-	Semantic *semantic.Store
-	Episodic *episodic.Store // optional: recent-episode context
-	SME      *sme.Store
-	Live     *sme.Live // optional: refreshed with the new render after a run
-	Router   *model.Router
-	// SummarizerRouter pins synthesis to the proposer model (TEN-195); nil ⇒ Router.
+	Semantic         *semantic.Store
+	Episodic         *episodic.Store
+	SME              *sme.Store
+	Live             *sme.Live
+	Router           *model.Router
 	SummarizerRouter *model.Router
 	AgentID          string
-	ProjectID        string // "" = global (single-project; multi-project deferred)
+	ProjectID        string
 	SummarizerRole   model.Role
-	// MaxSectionTokens caps each section at synthesis time so the always-present
-	// doc can't balloon the system reserve (design §8). 0 ⇒ default.
 	MaxSectionTokens int
 	Logger           *slog.Logger
 }
 
 const (
-	reflectMaxFacts         = 60  // facts handed to one synthesis prompt
-	reflectImportanceFloor  = 0.7 // pinned/protected OR importance>=this ⇒ "primary"
-	reflectRecentEpisodes   = 10  // recent-episode context lines
-	defaultMaxSectionTokens = 400 // per-section cap
-	approxCharsPerToken     = 4   // crude token estimate (avoids a tokenizer dep)
-	reflectMinFactsToSynth  = 2   // below this, nothing worth synthesizing
+	reflectMaxFacts         = 60
+	reflectImportanceFloor  = 0.7
+	reflectRecentEpisodes   = 10
+	defaultMaxSectionTokens = 400
+	approxCharsPerToken     = 4
+	reflectMinFactsToSynth  = 2
 )
 
-// Name implements Job.
 func (j *ReflectionJob) Name() string { return "reflect" }
 
 func (j *ReflectionJob) summarizerRouter() *model.Router {
@@ -78,8 +59,6 @@ func (j *ReflectionJob) logger() *slog.Logger {
 	return slog.Default()
 }
 
-// Run synthesizes the SME doc for the configured project from its load-bearing
-// facts and recent episodes, writing a new version of each section.
 func (j *ReflectionJob) Run(ctx context.Context) (JobResult, error) {
 	if j.Semantic == nil || j.SME == nil {
 		return JobResult{}, fmt.Errorf("reflect: nil Semantic or SME store")
@@ -111,7 +90,6 @@ func (j *ReflectionJob) Run(ctx context.Context) (JobResult, error) {
 	episodes := j.recentEpisodes(ctx)
 	sections, err := j.synthesize(ctx, summarizer, facts, episodes)
 	if err != nil {
-		// Fail closed: a bad proposer response writes nothing.
 		ReflectFailed.Log(ctx, "err", err)
 		return JobResult{Summary: "reflect: synthesis produced no usable sections"}, nil
 	}
@@ -131,8 +109,6 @@ func (j *ReflectionJob) Run(ctx context.Context) (JobResult, error) {
 		if body == "" {
 			continue
 		}
-		// Per-section hard cap, enforced at synthesis time (the growth ceiling
-		// lives in the writer, NOT the reader — the system block isn't truncated).
 		if est := estimateTokens(body); est > capTok {
 			body = clipToTokens(body, capTok)
 			SectionTruncated.Log(ctx, "section", s.Section, "tokens", est, "cap", capTok)
@@ -157,15 +133,12 @@ func (j *ReflectionJob) Run(ctx context.Context) (JobResult, error) {
 		}
 	}
 
-	// Reaffirm cited source facts: being load-bearing enough to enter the SME
-	// resets their decay clock (design §7 longevity backstop). Best-effort.
 	for id := range cited {
 		if rerr := j.Semantic.Reaffirm(ctx, id); rerr != nil {
 			log.Debug("reflect: reaffirm cited fact failed", "fact", id, "err", rerr)
 		}
 	}
 
-	// Refresh the live render so the next turn sees the new doc (no per-turn DB read).
 	if j.Live != nil {
 		if rendered, rerr := j.SME.RenderActive(ctx, j.ProjectID, j.AgentID); rerr == nil {
 			j.Live.Set(rendered)
@@ -186,9 +159,6 @@ func (j *ReflectionJob) Run(ctx context.Context) (JobResult, error) {
 	}, nil
 }
 
-// selectFacts picks the load-bearing input set: pinned / protected / high-
-// importance facts first (recent-first within that), topped up with the most
-// recent others to reflectMaxFacts.
 func (j *ReflectionJob) selectFacts(ctx context.Context) ([]*semantic.Fact, error) {
 	all, err := j.Semantic.List(ctx, semantic.ListFilter{AgentIDs: []string{j.AgentID}, Limit: reflectMaxFacts * 4})
 	if err != nil {
@@ -240,12 +210,10 @@ func (j *ReflectionJob) recentEpisodes(ctx context.Context) []*episodic.Episode 
 	return eps
 }
 
-// --- synthesis ---
-
 type reflectSection struct {
 	Section string `json:"section"`
 	Body    string `json:"body"`
-	Members []int  `json:"source_fact_ids"` // 1-based indices into the numbered fact list
+	Members []int  `json:"source_fact_ids"`
 }
 
 const reflectSystemPrompt = `You maintain a concise SUBJECT-MATTER-EXPERT brief about a software project, synthesized from the user's long-term memory. You are given a numbered list of FACTS (and optionally recent conversation snippets). Write a small set of sections that capture the project's durable knowledge.
@@ -299,8 +267,6 @@ func (j *ReflectionJob) synthesize(ctx context.Context, llm model.LLM, facts []*
 	return parsed.Sections, nil
 }
 
-// mapCitedFactIDs converts 1-based indices from the proposer into real fact IDs,
-// dropping out-of-range / duplicate references.
 func mapCitedFactIDs(members []int, facts []*semantic.Fact) []int64 {
 	seen := map[int]bool{}
 	var out []int64
@@ -316,11 +282,7 @@ func mapCitedFactIDs(members []int, facts []*semantic.Fact) []int64 {
 
 func estimateTokens(s string) int { return len(s) / approxCharsPerToken }
 
-// clipToTokens trims s to roughly maxTokens (by the char estimate), on a word
-// boundary where possible, and notes the truncation.
 func clipToTokens(s string, maxTokens int) string {
-	// Guard against a nonsensically large cap overflowing maxTokens*4 (a >1M-token
-	// section cap is absurd — just return unclipped).
 	if maxTokens <= 0 || maxTokens > 1<<20 {
 		return s
 	}

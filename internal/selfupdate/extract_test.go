@@ -75,7 +75,7 @@ func TestExtractBinary(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		entries []entry
-		want    []byte // nil: an error is expected
+		want    []byte
 		errWant string
 	}{
 		{"only the member", []entry{{"README.md", []byte("readme")}, {"tenant", []byte("binary")}, {"LICENSE", []byte("mit")}}, []byte("binary"), ""},

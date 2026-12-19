@@ -11,8 +11,6 @@ type blockquoteParser struct {
 
 var defaultBlockquoteParser = &blockquoteParser{}
 
-// NewBlockquoteParser returns a new BlockParser that
-// parses blockquotes.
 func NewBlockquoteParser() BlockParser {
 	return defaultBlockquoteParser
 }
@@ -58,7 +56,6 @@ func (b *blockquoteParser) Continue(_ ast.Node, reader text.Reader, _ Context) S
 }
 
 func (b *blockquoteParser) Close(_ ast.Node, _ text.Reader, _ Context) {
-	// nothing to do
 }
 
 func (b *blockquoteParser) CanInterruptParagraph() bool {

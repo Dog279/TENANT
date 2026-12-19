@@ -16,26 +16,12 @@ import (
 	"unsafe"
 )
 
-// The refusal tests (TEN-535) run this test binary again as three kinds of
-// process, all as the user running the tests:
-//
-//	victim  what Tenant is: it calls Protect (or does not: the control) and
-//	        holds a marker in its memory and its environment.
-//	attack  a second program of the same user: it tries each way into the
-//	        victim and reports, per attempt, whether the system let it.
-//	child   a process the victim starts, as Tenant starts a command: it
-//	        reports what it inherited.
-//
-// An attempt counts as refused only when the same attempt gets into the
-// victim that did not call Protect, so a pass shows the control at work and
-// not an attempt that could never have worked here.
-
 const (
-	envHelper = "PROCPROTECT_HELPER" // victim | attack | child
-	envKind   = "PROCPROTECT_VICTIM" // plain | protected | forced
-	envMarker = "PROCPROTECT_MARKER" // the bytes an attack looks for
-	envTarget = "PROCPROTECT_TARGET" // the victim, as JSON, for an attack
-	envInfo   = "PROCPROTECT_INFO"   // the file a victim writes its report to, when its output is not a pipe to the test
+	envHelper = "PROCPROTECT_HELPER"
+	envKind   = "PROCPROTECT_VICTIM"
+	envMarker = "PROCPROTECT_MARKER"
+	envTarget = "PROCPROTECT_TARGET"
+	envInfo   = "PROCPROTECT_INFO"
 )
 
 func TestMain(m *testing.M) {
@@ -47,13 +33,10 @@ func TestMain(m *testing.M) {
 	case "child":
 		emit(childState())
 	case "squat":
-		squat() // Windows: a third program on a victim's console
+		squat()
 	default:
-		helperIfAsked() // Windows: this binary run as a victim's console anchor, or as the relay
+		helperIfAsked()
 		code := m.Run()
-		// After the tests each step says so first, and neither can wait for
-		// ever: a CI run sat 22 minutes after PASS, and its log could not say
-		// in which (TEN-557).
 		fmt.Fprintln(os.Stderr, "procprotect tests: cleaning up")
 		if !within(time.Minute, cleanupMachine) {
 			fmt.Fprintln(os.Stderr, "procprotect tests: cleaning up did not finish in a minute; what the tests wrote outside their own processes may still be there")
@@ -64,8 +47,6 @@ func TestMain(m *testing.M) {
 	}
 }
 
-// within runs f and says whether it returned in d. An f that did not is left
-// running.
 func within(d time.Duration, f func()) bool {
 	done := make(chan struct{})
 	go func() {
@@ -80,26 +61,23 @@ func within(d time.Duration, f func()) bool {
 	}
 }
 
-// victimInfo is what a victim says about itself once it is ready.
 type victimInfo struct {
 	PID    int               `json:"pid"`
-	Addr   uintptr           `json:"addr"` // where the marker is in its memory
+	Addr   uintptr           `json:"addr"`
 	Len    int               `json:"len"`
 	Marker string            `json:"marker"`
 	Report Report            `json:"report"`
-	Self   map[string]string `json:"self"`  // what it can see of itself
-	Child  map[string]string `json:"child"` // what a process it started inherited
+	Self   map[string]string `json:"self"`
+	Child  map[string]string `json:"child"`
 }
 
-// outcome is one attempt against a victim.
 type outcome struct {
 	Name string `json:"name"`
-	OK   bool   `json:"ok"`  // the system let it through
-	Err  string `json:"err"` // how it was refused
-	Got  string `json:"got"` // what it got
+	OK   bool   `json:"ok"`
+	Err  string `json:"err"`
+	Got  string `json:"got"`
 }
 
-// attempt is one way into another process. do returns what it got.
 type attempt struct {
 	name string
 	do   func(v victimInfo) (string, error)
@@ -127,10 +105,9 @@ func victimMain() {
 		rep = Protect()
 	}
 	victimReady()
-	marker := []byte(os.Getenv(envMarker)) // a copy on the heap, away from the environment block
+	marker := []byte(os.Getenv(envMarker))
 	info := victimInfo{PID: os.Getpid(), Addr: uintptr(unsafe.Pointer(&marker[0])), Len: len(marker),
 		Marker: string(marker), Report: rep, Self: selfState()}
-	// A process the victim starts, the way Tenant starts every command.
 	c := exec.Command(os.Args[0])
 	c.Env = append(os.Environ(), envHelper+"=child")
 	if out, err := Output(c); err != nil {
@@ -138,16 +115,16 @@ func victimMain() {
 	} else if err := json.Unmarshal(out, &info.Child); err != nil {
 		info.Child = map[string]string{"error": err.Error() + ": " + string(out)}
 	}
-	if path := os.Getenv(envInfo); path != "" { // its streams are a console of its own
+	if path := os.Getenv(envInfo); path != "" {
 		b, _ := json.Marshal(info)
 		_ = os.WriteFile(path+".tmp", b, 0o600)
 		_ = os.Rename(path+".tmp", path)
-		for { // until the test ends it; a sleep, so that the runtime does not call a process with nothing else to do deadlocked
+		for {
 			time.Sleep(time.Hour)
 		}
 	}
 	emit(info)
-	_, _ = io.Copy(io.Discard, os.Stdin) // until the test closes it
+	_, _ = io.Copy(io.Discard, os.Stdin)
 	runtime.KeepAlive(marker)
 }
 
@@ -169,16 +146,12 @@ func attackMain() {
 	emit(out)
 }
 
-// startVictim starts a victim of kind and waits until it is ready. It ends
-// with the test.
 func startVictim(t *testing.T, kind string, env ...string) victimInfo {
 	t.Helper()
 	v, _, _ := startVictimCmd(t, kind, env...)
 	return v
 }
 
-// startVictimCmd is startVictim, and gives the victim's command and its
-// input too: a victim whose input closes returns from its main.
 func startVictimCmd(t *testing.T, kind string, env ...string) (victimInfo, *exec.Cmd, io.Closer) {
 	t.Helper()
 	c := exec.Command(os.Args[0])
@@ -188,7 +161,7 @@ func startVictimCmd(t *testing.T, kind string, env ...string) (victimInfo, *exec
 	var stdin io.WriteCloser
 	var stdout io.ReadCloser
 	var err error
-	Ordinary(func() { // the test process may be protected itself by now
+	Ordinary(func() {
 		if stdin, err = c.StdinPipe(); err == nil {
 			stdout, err = c.StdoutPipe()
 		}
@@ -215,13 +188,6 @@ func startVictimCmd(t *testing.T, kind string, env ...string) (victimInfo, *exec
 	return v, c, stdin
 }
 
-// TestAProtectedProcessExitsByItself: Protect changes who may open the
-// process, and nothing about how it ends. A victim whose input closes returns
-// from its main, and the system's own exit must then finish: on Windows that
-// is ExitProcess, which waits for locks every thread shares and runs every
-// library's detach code. The other tests end their victims from outside, and
-// this test binary ends itself without that code (exit), so a protected
-// process that could not exit would show here and nowhere else.
 func TestAProtectedProcessExitsByItself(t *testing.T) {
 	if Disabled {
 		t.Skip("built with -tags debugattach: the controls are compiled out")
@@ -240,11 +206,10 @@ func TestAProtectedProcessExitsByItself(t *testing.T) {
 	}
 }
 
-// attack runs every attempt against v from a second process.
 func attack(t *testing.T, v victimInfo) map[string]outcome {
 	t.Helper()
 	target, _ := json.Marshal(v)
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute) // an attacker that hangs is killed
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	c := exec.CommandContext(ctx, os.Args[0])
 	c.Env = append(os.Environ(), envHelper+"=attack", envTarget+"="+string(target))
@@ -264,8 +229,6 @@ func attack(t *testing.T, v victimInfo) map[string]outcome {
 	return out
 }
 
-// TestRefusals is the table: every attempt gets into a process that did not
-// call Protect, and is refused by one that did.
 func TestRefusals(t *testing.T) {
 	if len(attempts) == 0 {
 		t.Skip("no controls on this system")
@@ -304,8 +267,6 @@ func verdict(o outcome) string {
 	return "refused: " + o.Err
 }
 
-// TestForcedFailureIsReported: a control that could not be applied is in the
-// report with its reason, and is really not in force.
 func TestForcedFailureIsReported(t *testing.T) {
 	if len(controlIDs) == 0 {
 		t.Skip("no controls on this system")
@@ -350,7 +311,6 @@ func TestReportMissingAndStillOpen(t *testing.T) {
 	if len(controlIDs) > 0 && len(System()) == 0 {
 		t.Error("System() says nothing on a system that has controls")
 	}
-	// A control whose system call fails is reported with the system's reason.
 	if c := apply(Control{ID: "x"}, func() error { return errors.New("operation not permitted") }); c.OK || c.Reason != "operation not permitted" {
 		t.Errorf("a failed control = %+v", c)
 	}

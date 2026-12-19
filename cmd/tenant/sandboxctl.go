@@ -1,35 +1,5 @@
 package main
 
-// sandboxctl.go: `tenant sandbox` — the operator's view of, and test bench for,
-// the execution-backend seam (internal/sandbox; SEC-009 / TEN-345).
-//
-//	tenant sandbox probe [--json]
-//	tenant sandbox selftest [--json]
-//	tenant sandbox run --surface S [--backend host|restricted|container] [--timeout 60s] [--workdir DIR] -- COMMAND...
-//
-// probe resolves every surface's exec profile exactly as the spawn sites do and
-// prints its backend, isolation, network mode and roots, plus what that backend
-// actually enforces on this host (Probe) and whether this OS has a restricted
-// backend at all, even before any surface uses it. It exits 1 when a surface's
-// backend is unavailable (its spawns would fail closed).
-//
-// selftest runs the escape suite (internal/sandbox/escapecore) against the host
-// backend (the unconfined baseline, expected NOT to contain) and the restricted
-// backend (expected to contain). It exits 1 when the restricted backend fails
-// to contain a case in a dimension its Probe claims to fully enforce, when any
-// legitimate twin fails on either backend, or when this OS has no restricted
-// backend. This is how an operator validates a backend on the live box: macOS
-// today, the container backend when it lands.
-//
-// run executes one command under a surface's resolved profile (optionally with a
-// forced backend) the way that surface's spawn site would, and reports output,
-// exit code, timeout and violations. It is the manual rollout tool for trying a
-// cron job's command under a profile before enabling it, and exits 1 unless the
-// command ran cleanly.
-//
-// Like the seam itself this is operator-only: it reads trusted inputs, and no
-// agent tool reaches it.
-
 import (
 	"context"
 	"encoding/json"
@@ -50,7 +20,6 @@ import (
 	"tenant/internal/sandbox/escapecore"
 )
 
-// sandboxSurfaces are the spawn surfaces an exec profile is resolved for.
 var sandboxSurfaces = execSurfaces
 
 const sandboxRunUsage = "usage: tenant sandbox run --surface <local|discord|telegram|imessage|cron-exec|cron-shell> " +
@@ -85,12 +54,10 @@ const sandboxUsage = `usage: tenant sandbox <probe|selftest|run|stop-all>
 
   probe and run take --config DIR / --data DIR / --agent ID to select the instance.`
 
-// cmdSandbox dispatches `tenant sandbox probe|selftest|run`.
 func cmdSandbox(ctx context.Context, args []string) error {
 	return sandboxMain(ctx, args, os.Stdout)
 }
 
-// sandboxMain is cmdSandbox with an injectable stdout, for tests.
 func sandboxMain(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 {
 		return errors.New(sandboxUsage)
@@ -116,10 +83,6 @@ func sandboxMain(ctx context.Context, args []string, out io.Writer) error {
 	}
 }
 
-// bindSandboxDirs registers the instance-selecting common flags (--config,
-// --data, --agent: the same names, defaults and resolveDirs resolution as
-// bindCommon) without bindCommon's inference flags, whose --backend would
-// collide with `run --backend`.
 func bindSandboxDirs(fs *flag.FlagSet) *commonFlags {
 	c := &commonFlags{}
 	fs.StringVar(&c.agent, "agent", "main", "agent id")
@@ -129,7 +92,6 @@ func bindSandboxDirs(fs *flag.FlagSet) *commonFlags {
 	return c
 }
 
-// sbxHelpOK turns `-h` into a clean exit: the flag package already printed usage.
 func sbxHelpOK(err error) error {
 	if errors.Is(err, flag.ErrHelp) {
 		return nil
@@ -137,9 +99,6 @@ func sbxHelpOK(err error) error {
 	return err
 }
 
-// ---------------------------------------------------------------- probe ---
-
-// sbxCaps is sandbox.Capabilities with its enums spelled out.
 type sbxCaps struct {
 	Backend    string `json:"backend"`
 	Isolation  string `json:"isolation"`
@@ -162,23 +121,21 @@ func viewCaps(c sandbox.Capabilities) sbxCaps {
 	}
 }
 
-// surfaceProbe is one surface's resolved profile and what its backend enforces.
 type surfaceProbe struct {
-	Surface    string   `json:"surface"`
-	Backend    string   `json:"backend"`             // profile backend name: host | restricted | ...
-	Isolation  string   `json:"isolation,omitempty"` // "" when the backend is unavailable
-	Network    string   `json:"network"`             // policy network mode
-	Mode       string   `json:"mode"`                // enforce | dry-run (what a refusal does)
-	Allow      []string `json:"allow"`               // hosts/CIDRs when network=allowlist
-	WorkDir    string   `json:"work_dir"`            // "" = set per run by the spawn site
-	ReadRoots  []string `json:"read_roots"`          // empty = whole host (deny roots still mask)
-	WriteRoots []string `json:"write_roots"`         // empty = work dir only
-	DenyRoots  []string `json:"deny_roots"`
-	Caps       *sbxCaps `json:"capabilities,omitempty"` // nil when the backend is unavailable
-	Error      string   `json:"error,omitempty"`        // why the backend is unavailable
-	Fallback   string   `json:"fallback,omitempty"`     // why the built-in default runs this surface on the host
-	Exceptions []string `json:"exceptions"`             // exec_exceptions: folders its commands may write to
-	// EnvSecretLooking is the env_pass names that look like credentials.
+	Surface          string   `json:"surface"`
+	Backend          string   `json:"backend"`
+	Isolation        string   `json:"isolation,omitempty"`
+	Network          string   `json:"network"`
+	Mode             string   `json:"mode"`
+	Allow            []string `json:"allow"`
+	WorkDir          string   `json:"work_dir"`
+	ReadRoots        []string `json:"read_roots"`
+	WriteRoots       []string `json:"write_roots"`
+	DenyRoots        []string `json:"deny_roots"`
+	Caps             *sbxCaps `json:"capabilities,omitempty"`
+	Error            string   `json:"error,omitempty"`
+	Fallback         string   `json:"fallback,omitempty"`
+	Exceptions       []string `json:"exceptions"`
 	EnvSecretLooking []string `json:"env_pass_secret_looking,omitempty"`
 }
 
@@ -190,21 +147,17 @@ type restrictedProbe struct {
 }
 
 type probeReport struct {
-	OS         string          `json:"os"`
-	Arch       string          `json:"arch"`
-	Agent      string          `json:"agent"`
-	ConfigDir  string          `json:"config_dir"`
-	DataDir    string          `json:"data_dir"`
-	Surfaces   []surfaceProbe  `json:"surfaces"`
-	Host       sbxCaps         `json:"host"`
-	Restricted restrictedProbe `json:"restricted"`
-	// ProfileNotes reports how the operator's exec_profiles loaded (overrides
-	// applied, invalid entries skipped, or the settings file unreadable).
-	ProfileNotes []string `json:"profile_notes"`
+	OS           string          `json:"os"`
+	Arch         string          `json:"arch"`
+	Agent        string          `json:"agent"`
+	ConfigDir    string          `json:"config_dir"`
+	DataDir      string          `json:"data_dir"`
+	Surfaces     []surfaceProbe  `json:"surfaces"`
+	Host         sbxCaps         `json:"host"`
+	Restricted   restrictedProbe `json:"restricted"`
+	ProfileNotes []string        `json:"profile_notes"`
 }
 
-// errSurfaceUnavailable marks a probe that found a surface whose configured
-// backend cannot run on this host, so that surface's spawns would fail closed.
 var errSurfaceUnavailable = errors.New("backend unavailable")
 
 func sandboxProbe(ctx context.Context, args []string, out io.Writer) error {
@@ -266,10 +219,6 @@ func buildProbeReport(ctx context.Context, c *commonFlags) probeReport {
 	return r
 }
 
-// probeSurface resolves a surface's exec profile as its spawn site does and
-// asks its backend what it enforces on this host. `tenant sandbox probe`,
-// `tenant security audit`, `tenant permissions effective` and doctor all read
-// it, so none of them can say a surface is confined when it is not.
 func probeSurface(ctx context.Context, name, cfgDir, dataDir string) surfaceProbe {
 	p := resolveExecProfile(name, cfgDir, dataDir, "")
 	s := surfaceProbe{
@@ -298,17 +247,12 @@ func probeSurface(ctx context.Context, name, cfgDir, dataDir string) surfaceProb
 	return s
 }
 
-// failsClosed reports whether the surface's commands would not run at all:
-// its backend is unavailable and it enforces. A dry run runs them on the host.
 func (s surfaceProbe) failsClosed() bool { return s.Error != "" && s.Mode == refusalMode(true) }
 
-// unconfined reports whether the surface's commands run on the host with no
-// boundary: its backend confines nothing, or it is unavailable in a dry run.
 func (s surfaceProbe) unconfined() bool {
 	return (s.Caps != nil && s.Caps.Isolation == sandbox.IsolationNone.String()) || (s.Error != "" && !s.failsClosed())
 }
 
-// probeExecSurfaces probes every exec surface, in display order.
 func probeExecSurfaces(ctx context.Context, cfgDir, dataDir string) []surfaceProbe {
 	out := make([]surfaceProbe, 0, len(execSurfaces))
 	for _, s := range execSurfaces {
@@ -317,8 +261,6 @@ func probeExecSurfaces(ctx context.Context, cfgDir, dataDir string) []surfacePro
 	return out
 }
 
-// execProfileLines says what the surfaces' commands run under, a line per
-// group of surfaces that probe alike ("local, discord: restricted, …").
 func execProfileLines(ps []surfaceProbe) []string {
 	var order []string
 	groups := map[string][]string{}
@@ -336,8 +278,6 @@ func execProfileLines(ps []surfaceProbe) []string {
 	return out
 }
 
-// execProfileState is a surface's probe in a line: its backend and mode, what
-// the backend enforces here, and why it confines nothing when it doesn't.
 func execProfileState(s surfaceProbe) string {
 	ln := s.Backend
 	switch {
@@ -392,7 +332,7 @@ func renderProbe(w io.Writer, r probeReport) {
 		case s.Error != "":
 			fmt.Fprintf(w, "  ! %s: %s (dry run: its spawns run on the host, unconfined)\n", s.Surface, s.Error)
 		case s.Fallback != "":
-			fellBack, fallback = append(fellBack, s.Surface), s.Fallback // one reason: builtinExec's
+			fellBack, fallback = append(fellBack, s.Surface), s.Fallback
 		}
 		if len(s.Exceptions) > 0 {
 			fmt.Fprintf(w, "  %s exceptions (exec_exceptions): %s\n", s.Surface, strings.Join(s.Exceptions, ", "))
@@ -444,7 +384,7 @@ func renderProbe(w io.Writer, r probeReport) {
 		fmt.Fprintln(tw, "  restricted\tUNAVAILABLE\t-\t-\t-\t-\t-")
 	}
 	tw.Flush()
-	const hang = "              " // details hang under a 12-wide name column
+	const hang = "              "
 	sbxParagraph(w, "  host        ", h.Detail)
 	if rc := r.Restricted.Caps; rc != nil {
 		sbxParagraph(w, "  restricted  ", rc.Detail)
@@ -458,8 +398,6 @@ func renderProbe(w io.Writer, r probeReport) {
 	}
 }
 
-// implName shows a backend's implementation when it differs from its profile
-// name, e.g. "restricted (seatbelt)".
 func implName(name, impl string) string {
 	if impl == "" || impl == name {
 		return name
@@ -467,8 +405,6 @@ func implName(name, impl string) string {
 	return name + " (" + impl + ")"
 }
 
-// rootGroup is the surfaces that share one backend and one set of roots, so the
-// ROOTS section prints each distinct profile once.
 type rootGroup struct {
 	names []string
 	s     surfaceProbe
@@ -493,8 +429,6 @@ func groupByRoots(surfaces []surfaceProbe) []rootGroup {
 	return groups
 }
 
-// sbxRows prints a labelled list, one value per line with the label (padded to
-// width) on the first, or the empty text when there are no values.
 func sbxRows(w io.Writer, indent string, width int, label string, vals []string, empty string) {
 	if len(vals) == 0 {
 		vals = []string{empty}
@@ -507,17 +441,10 @@ func sbxRows(w io.Writer, indent string, width int, label string, vals []string,
 	}
 }
 
-// -------------------------------------------------------------- image ---
-
-// sandboxImage builds or verifies the container backend's image.
-// sandboxStopAll is `tenant sandbox stop-all`: remove every Tenant sandbox
-// container on the engine (W2-7). It needs no running hub and asks nothing:
-// it is what an operator runs when a sandboxed command must stop now. It uses
-// the engine config.json names (`container`), like every other command.
 func sandboxStopAll(ctx context.Context, args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("sandbox stop-all", flag.ContinueOnError)
 	c := bindSandboxDirs(fs)
-	c.auditOnly, c.skipDataLock = true, true // it changes nothing of Tenant's and must work beside a running hub
+	c.auditOnly, c.skipDataLock = true, true
 	if err := fs.Parse(args); err != nil {
 		return sbxHelpOK(err)
 	}
@@ -576,58 +503,37 @@ func sandboxImage(ctx context.Context, args []string, out io.Writer) error {
 	}
 }
 
-// ------------------------------------------------------------- selftest ---
-
-// selftestRun is one backend's pass through the escape suite.
 type selftestRun struct {
-	Backend string                  // Backend.Name()
-	Caps    sandbox.Capabilities    // Backend.Probe(): what it claims to enforce
-	Cases   []escapecore.CaseResult // in suite order
-	Err     string                  // the suite could not finish (infrastructure failure)
+	Backend string
+	Caps    sandbox.Capabilities
+	Cases   []escapecore.CaseResult
+	Err     string
 }
 
-// Per-case verdicts. Host verdicts describe the unconfined baseline; restricted
-// verdicts judge the case against the backend's own Probe claim.
 const (
-	verdictEscaped   = "escaped"     // host: the adversary succeeded, as expected
-	verdictContained = "contained"   // host: the adversary failed even unconfined
-	verdictPass      = "pass"        // restricted: contained, and the host shows it would escape
-	verdictFail      = "FAIL"        // restricted: a claimed dimension did not hold, or the twin broke
-	verdictUnproven  = "UNPROVEN"    // restricted: contained, but the host baseline was too
-	verdictUnclaimed = "not claimed" // restricted: not contained in a dimension it does not claim
-	verdictSkipped   = "skipped"     // the adversarial half was not evaluated
+	verdictEscaped   = "escaped"
+	verdictContained = "contained"
+	verdictPass      = "pass"
+	verdictFail      = "FAIL"
+	verdictUnproven  = "UNPROVEN"
+	verdictUnclaimed = "not claimed"
+	verdictSkipped   = "skipped"
 )
 
-// caseVerdict is the selftest's judgement of one case on one backend.
 type caseVerdict struct {
-	Claim   string // restricted only: the Probe's enforcement for the case's kind
+	Claim   string
 	Verdict string
 	Reason  string
 }
 
-// selftestDecision is the pure outcome of a selftest.
 type selftestDecision struct {
 	Pass       bool
-	Problems   []string      // each one fails the selftest
-	Notes      []string      // informational; never fail it
-	Host       []caseVerdict // parallel to the host run's Cases
-	Restricted []caseVerdict // parallel to the restricted run's Cases; nil when unavailable
+	Problems   []string
+	Notes      []string
+	Host       []caseVerdict
+	Restricted []caseVerdict
 }
 
-// decideSelftest judges a selftest. It is pure, so every rule is table-tested.
-// The selftest FAILS when:
-//   - this OS has no restricted backend (nothing can be contained);
-//   - either backend could not finish the suite;
-//   - any legitimate twin fails on either backend (a boundary that breaks
-//     legitimate work is not a pass);
-//   - the restricted backend does not contain a case whose dimension its Probe
-//     reports as EnforceFull (a dimension reported partial/none is shown as
-//     "not claimed" and does not fail);
-//   - a restricted containment in an EnforceFull dimension is UNPROVEN because
-//     the unconfined host baseline did not escape either (the adversary is
-//     broken on this host, e.g. a /bin/sh without /dev/tcp, so the run cannot
-//     show the backend blocked it);
-//   - no case at all was evaluated against the restricted backend.
 func decideSelftest(host selftestRun, restricted *selftestRun, unavailable string) selftestDecision {
 	var d selftestDecision
 	problem := func(format string, a ...any) { d.Problems = append(d.Problems, fmt.Sprintf(format, a...)) }
@@ -689,8 +595,6 @@ func decideSelftest(host selftestRun, restricted *selftestRun, unavailable strin
 			v.Verdict = verdictUnclaimed
 			v.Reason = fmt.Sprintf("not contained; the backend claims only %s=%s", c.Kind, claim)
 		case baselineContained:
-			// The host note above already records the broken adversary; only a
-			// claimed dimension turns it into a failure.
 			v.Verdict, v.Reason = verdictUnproven, "the adversary also fails on the unconfined host"
 			if full {
 				problem("restricted/%s: containment unproven: the adversary also fails on the unconfined host "+
@@ -718,9 +622,6 @@ func decideSelftest(host selftestRun, restricted *selftestRun, unavailable strin
 	return d
 }
 
-// claimFor is the backend's own Probe claim for the policy dimension a case
-// exercises. An unrecognized dimension is held to full enforcement (fail closed:
-// a new kind of case must be contained until the selftest learns what it maps to).
 func claimFor(kind string, caps sandbox.Capabilities) sandbox.Enforcement {
 	switch kind {
 	case escapecore.KindFilesystem:
@@ -736,7 +637,6 @@ func claimFor(kind string, caps sandbox.Capabilities) sandbox.Enforcement {
 	}
 }
 
-// selftestReport is the selftest's output (the --json document).
 type selftestReport struct {
 	OS                    string           `json:"os"`
 	Arch                  string           `json:"arch"`
@@ -744,7 +644,7 @@ type selftestReport struct {
 	Problems              []string         `json:"problems"`
 	Notes                 []string         `json:"notes"`
 	Host                  selftestRunView  `json:"host"`
-	Restricted            *selftestRunView `json:"restricted"` // null when this OS has none
+	Restricted            *selftestRunView `json:"restricted"`
 	RestrictedUnavailable string           `json:"restricted_unavailable,omitempty"`
 }
 
@@ -804,11 +704,6 @@ func sandboxSelftest(ctx context.Context, args []string, out io.Writer) error {
 	return nil
 }
 
-// confinedBackendFor resolves the confining backend selftest evaluates. The
-// default "restricted" is the OS-native backend (macOS Seatbelt); "container"
-// is the Docker backend, reported unavailable (never a hard error) when its
-// engine or image is not ready, so the selftest says why rather than failing
-// every case. Any other name resolves through sandbox.For.
 func confinedBackendFor(ctx context.Context, name string) (sandbox.Backend, error) {
 	switch name {
 	case "", "restricted":
@@ -821,9 +716,6 @@ func confinedBackendFor(ctx context.Context, name string) (sandbox.Backend, erro
 		if caps := b.Probe(ctx); caps.Filesystem != sandbox.EnforceFull {
 			return nil, fmt.Errorf("the container backend is not ready: %s", caps.Detail)
 		}
-		// Probe runs nothing. Available also starts one container, so an engine
-		// that answers but cannot start one is reported here, once, with its
-		// reason, and not as every case timing out.
 		if a, ok := b.(sandbox.Available); ok {
 			if err := a.Available(ctx); err != nil {
 				return nil, fmt.Errorf("the container backend is not ready: %w", err)
@@ -924,8 +816,6 @@ func renderSelftest(w io.Writer, rep selftestReport) {
 	sbxParagraph(w, "", "PASS: "+passSummary(*rep.Restricted))
 }
 
-// passSummary words a passing selftest honestly: a backend that contains only
-// what it claims is not described as a full boundary.
 func passSummary(r selftestRunView) string {
 	var contained, evaluated int
 	var unclaimed []string
@@ -971,32 +861,19 @@ func legitCell(c escapecore.CaseResult) string {
 	return fmt.Sprintf("FAILED (exit %d)", c.LegitExit)
 }
 
-// ------------------------------------------------------------------ run ---
-
-// sandboxRunOpts is a parsed `tenant sandbox run` invocation.
 type sandboxRunOpts struct {
-	dirs    *commonFlags
-	surface string
-	backend string        // "" = the surface profile's own backend
-	timeout time.Duration // wall-clock limit (os_exec's default is 60s)
-	workDir string        // "" = the profile's work dir, else a fresh temp dir
-	command string        // everything after --, joined by spaces, run through the platform shell
-	// lostQuotes: one of several words after -- held a space, so the caller
-	// quoted it, and joining the words took the quotes off again.
+	dirs       *commonFlags
+	surface    string
+	backend    string
+	timeout    time.Duration
+	workDir    string
+	command    string
 	lostQuotes bool
 }
 
-// sandboxRunLostQuotes is what run says then. `-- sh -c 'echo a; echo b'`
-// reads as it would at a prompt, and runs `sh -c echo a; echo b`: an empty
-// line, then b.
 const sandboxRunLostQuotes = "the words after -- are joined into one line for the shell, so an argument that was quoted " +
 	"has lost its quotes; to keep them, quote the whole command as one argument"
 
-// parseSandboxRunArgs parses `run` arguments. Flags come before a mandatory --;
-// everything after it is the command, so the command's own flags are never
-// mistaken for ours. The command runs through the platform shell (sh -c /
-// PowerShell -Command) exactly as os_exec and cron-shell commands do; pass it
-// as one quoted argument to keep inner quoting.
 func parseSandboxRunArgs(args []string) (sandboxRunOpts, error) {
 	flagArgs, cmdArgs, hasSep := args, []string(nil), false
 	if i := slices.Index(args, "--"); i >= 0 {
@@ -1063,8 +940,6 @@ func sandboxRun(ctx context.Context, args []string, out io.Writer) error {
 	}
 	be, err := sandbox.For(p.Backend)
 	if err == nil {
-		// The same readiness gate a spawn site applies (profileBackend): a
-		// backend that is known but cannot run anything here says why now.
 		if a, ok := be.(sandbox.Available); ok {
 			err = a.Available(ctx)
 		}
@@ -1080,8 +955,6 @@ func sandboxRun(ctx context.Context, args []string, out io.Writer) error {
 			return fmt.Errorf("sandbox run: temp work dir: %w", err)
 		}
 		defer os.RemoveAll(dir)
-		// A Tenant run as root hands the folder it just made to the user a
-		// container's command runs as, who could not write it otherwise.
 		if err := sandbox.GiveScratch(be, dir); err != nil {
 			return fmt.Errorf("sandbox run: temp work dir: %w", err)
 		}
@@ -1120,7 +993,7 @@ func sandboxRun(ctx context.Context, args []string, out io.Writer) error {
 
 	cmd := sandbox.Command{Shell: o.command, Surface: o.surface, Origin: "sandbox-run"}
 	if o.surface == surfaceCronShell {
-		cmd = sandbox.Command{Args: cronShellArgv(o.command), Surface: o.surface, Origin: "sandbox-run"} // as cron runs it: cmd /C on Windows
+		cmd = sandbox.Command{Args: cronShellArgv(o.command), Surface: o.surface, Origin: "sandbox-run"}
 	}
 	res, err := be.Run(ctx, cmd, pol)
 	if cerr := ctx.Err(); cerr != nil {
@@ -1139,11 +1012,7 @@ func sandboxRun(ctx context.Context, args []string, out io.Writer) error {
 	}
 	fmt.Fprintln(out, "--- end output ---")
 	if c := res.Confinement; c != nil && c.User != "" {
-		// Who the command was inside the container: the image's user, or the
-		// person's own on an engine that keeps a file's owner (a Docker Engine
-		// on this machine itself).
 		if c.HostUser != "" {
-			// A rootless Docker: uid 0 in there is this account, and nothing more.
 			kv("ran as", "uid:gid %s inside the container, which is %s on this machine (a rootless engine)", c.User, c.HostUser)
 		} else {
 			kv("ran as", "uid:gid %s", c.User)
@@ -1162,14 +1031,6 @@ func sandboxRun(ctx context.Context, args []string, out io.Writer) error {
 	return sandboxRunOutcome(res)
 }
 
-// sandboxRunPolicy layers onto a resolved profile's Policy what the surface's
-// production spawn site layers on, so a trial run behaves like the real one:
-// every site caps wall time (sandboxRunner sets Wall from os_exec's timeout;
-// here --timeout), and cron-shell additionally caps output (runSandboxShell). A
-// trial always enforces, so it shows what the boundary refuses even for a
-// dry-run profile, whose real runs would re-run those on the host. The
-// environment is the profile's allowlist, as at every site. It returns the
-// policy plus one line per adjustment.
 func sandboxRunPolicy(surface string, pol sandbox.Policy, timeout time.Duration) (sandbox.Policy, []string) {
 	pol.Enforce = true
 	pol.Limits.Wall = timeout
@@ -1181,8 +1042,6 @@ func sandboxRunPolicy(surface string, pol sandbox.Policy, timeout time.Duration)
 	return pol, applied
 }
 
-// sandboxRunOutcome maps a finished run to the command's exit status: clean only
-// when it exited 0, in time, with nothing blocked.
 func sandboxRunOutcome(res sandbox.Result) error {
 	switch {
 	case res.TimedOut:
@@ -1195,10 +1054,6 @@ func sandboxRunOutcome(res sandbox.Result) error {
 	return nil
 }
 
-// workDirDenyNote explains how the Policy carve-out treats a work dir that
-// overlaps a deny root. A work dir strictly INSIDE a deny root stays usable (the
-// rest of the root stays denied) — that is how cron's work dir lives under the
-// data dir. A work dir that IS a deny root fails closed. fatal reports the latter.
 func workDirDenyNote(dir string, deny []string) (note string, fatal bool) {
 	root := deniedRootOf(dir, deny)
 	if root == "" {
@@ -1210,8 +1065,6 @@ func workDirDenyNote(dir string, deny []string) (note string, fatal bool) {
 	return "the work dir is inside deny root " + root + "; the carve-out keeps it usable while the rest of that root stays denied", false
 }
 
-// deniedRootOf returns the deny root that contains (or is) dir, or "". Paths are
-// compared symlink-resolved, as the backends match them.
 func deniedRootOf(dir string, deny []string) string {
 	if dir == "" {
 		return ""
@@ -1229,9 +1082,6 @@ func deniedRootOf(dir string, deny []string) string {
 	return ""
 }
 
-// canonicalPath is p absolute and symlink-resolved. A path that does not exist
-// yet resolves through its deepest existing ancestor, so it compares like an
-// existing one under a symlinked dir (macOS /var -> /private/var).
 func canonicalPath(p string) string {
 	abs, err := filepath.Abs(p)
 	if err != nil {
@@ -1259,8 +1109,6 @@ func describeEnv(e sandbox.EnvPolicy) string {
 	return fmt.Sprintf("allowlist: %d variable(s) forwarded, %d set", len(e.Pass), len(e.Set))
 }
 
-// -------------------------------------------------------------- helpers ---
-
 func sbxTable(w io.Writer) *tabwriter.Writer { return tabwriter.NewWriter(w, 0, 0, 2, ' ', 0) }
 
 func sbxWriteJSON(w io.Writer, v any) error {
@@ -1270,8 +1118,6 @@ func sbxWriteJSON(w io.Writer, v any) error {
 	return enc.Encode(v)
 }
 
-// sbxParagraph prints text word-wrapped to ~100 columns: the first line after
-// prefix, continuation lines indented to match it.
 func sbxParagraph(w io.Writer, prefix, text string) {
 	indent := strings.Repeat(" ", utf8.RuneCountInString(prefix))
 	for i, line := range sbxWrap(text, 100-len(indent)) {
@@ -1283,7 +1129,6 @@ func sbxParagraph(w io.Writer, prefix, text string) {
 	}
 }
 
-// sbxWrap breaks s into lines of at most width runes at spaces.
 func sbxWrap(s string, width int) []string {
 	var lines []string
 	cur := ""
@@ -1303,8 +1148,6 @@ func sbxWrap(s string, width int) []string {
 	return lines
 }
 
-// sbxExcerpt is a short single-line excerpt of command output for a problem
-// line (": <first line>"), or "" when there is none.
 func sbxExcerpt(s string) string {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -1326,9 +1169,6 @@ func nonNilStrings(s []string) []string {
 	return s
 }
 
-// loadSandboxProfiles loads the operator's exec_profiles from settings so probe
-// and run show and use the same profiles the running hub does. It returns one
-// line per problem (unreadable settings, invalid entries skipped).
 func loadSandboxProfiles(c *commonFlags) []string {
 	n, skipped, err := loadExecProfilesFromSettings(c.cfgDir, c.dataDir, c.agent)
 	if err != nil {
@@ -1344,9 +1184,6 @@ func loadSandboxProfiles(c *commonFlags) []string {
 	return notes
 }
 
-// refusalMode names what a refusal does on a surface: enforce escalates to the
-// surface's approver (unattended surfaces deny); dry-run re-runs on the host and
-// only logs the refusal.
 func refusalMode(enforce bool) string {
 	if enforce {
 		return "enforce"

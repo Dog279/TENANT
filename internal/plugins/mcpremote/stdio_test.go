@@ -14,8 +14,6 @@ import (
 	"tenant/internal/model"
 )
 
-// pipeServer runs an in-process MCP server over a pair of pipes, standing in
-// for a local server process: its stdout and stdin are the client's ends.
 func pipeServer(t *testing.T, calls *atomic.Int32) func(context.Context) (io.ReadCloser, io.WriteCloser, error) {
 	t.Helper()
 	return func(ctx context.Context) (io.ReadCloser, io.WriteCloser, error) {
@@ -41,9 +39,6 @@ func pipeServer(t *testing.T, calls *atomic.Int32) func(context.Context) (io.Rea
 	}
 }
 
-// A stdio server's tools come through gated like a remote connector's: every
-// tool asks unless its annotations are trusted, and a denied call never
-// reaches the server.
 func TestOpenStdioGatesLikeARemoteConnector(t *testing.T) {
 	ctx := context.Background()
 	var calls atomic.Int32

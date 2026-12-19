@@ -43,7 +43,6 @@ func TestPruneDecisionLogDropsOnlyOldRows(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PruneDecisionLog: %v", err)
 	}
-	// Malformed rows are retained by design (audit evidence).
 	if kept != 2 || dropped != 1 {
 		t.Fatalf("kept=%d dropped=%d, want kept=2 dropped=1", kept, dropped)
 	}
@@ -118,8 +117,6 @@ func TestEngineRetentionDisabledPrunesNothing(t *testing.T) {
 	}
 }
 
-// TestRecordTriggersDailyPruneGate exercises the append-path gate: the first
-// record prunes (lastPrune unset), a second immediate record must not.
 func TestRecordTriggersDailyPruneGate(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, DecisionLogName)
@@ -129,7 +126,6 @@ func TestRecordTriggersDailyPruneGate(t *testing.T) {
 	e := NewEngine(nil, dir, 0)
 	e.SetRetention(90)
 	e.record(context.Background(), Decision{ID: "r1", Timestamp: now})
-	// The append-path prune is deliberately asynchronous; poll briefly.
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		raw := readLogRetry(t, path, deadline)
@@ -142,28 +138,18 @@ func TestRecordTriggersDailyPruneGate(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	// Re-seed an old row; within the 24h gate the next record must NOT prune.
 	writeDecisionLines(t, path, []Decision{
 		{ID: "ancient2", Timestamp: now.Add(-200 * 24 * time.Hour)},
 		{ID: "r1", Timestamp: now},
 	})
 	e.record(context.Background(), Decision{ID: "r2", Timestamp: now})
-	time.Sleep(50 * time.Millisecond) // give a (buggy) second prune time to fire
+	time.Sleep(50 * time.Millisecond)
 	raw := readLogRetry(t, path, time.Now().Add(2*time.Second))
 	if !strings.Contains(string(raw), `"ancient2"`) {
 		t.Fatal("prune ran again inside the 24h gate")
 	}
 }
 
-// readLogRetry reads path, tolerating the transient failure a read hits when it
-// lands exactly while a concurrent prune is swapping the log in
-// (replaceDecisionLog writes a temp file then os.Rename's it over path). On
-// Windows that overlap surfaces as a sharing violation ("The process cannot
-// access the file because it is being used by another process"); on any OS a
-// momentary miss is the rewrite in flight, not a real failure. Retry until the
-// deadline so the test measures pruning, not this race. The production readers
-// (decisionsForStats, the dashboard) already fall back on such an error; only
-// the test asserted strictly enough to flake.
 func readLogRetry(t *testing.T, path string, deadline time.Time) []byte {
 	t.Helper()
 	for {
@@ -178,10 +164,6 @@ func readLogRetry(t *testing.T, path string, deadline time.Time) []byte {
 	}
 }
 
-// Two engines on one data dir stand in for serve and the TUI: while one keeps
-// rewriting the log (a confirm replaces the file), every row the other appends
-// must survive. The rewrite holds the log's lock exclusively; appends hold it
-// shared (TEN-368).
 func TestRewritesLoseNoConcurrentAppends(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, DecisionLogName)
@@ -209,7 +191,7 @@ func TestRewritesLoseNoConcurrentAppends(t *testing.T) {
 				return
 			}
 			n++
-			time.Sleep(10 * time.Millisecond) // > datalock.File's 5 ms poll, so a waiting appender gets in
+			time.Sleep(10 * time.Millisecond)
 		}
 	}()
 	var wg sync.WaitGroup

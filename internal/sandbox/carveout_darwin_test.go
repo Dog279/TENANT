@@ -22,8 +22,6 @@ func seatbeltOrSkip(t *testing.T) Backend {
 	return b
 }
 
-// Cron's work dir lives INSIDE the data dir, which is a deny root. The carve-out
-// must keep the work dir usable while its denied siblings stay denied.
 func TestSeatbelt_WorkDirInsideDenyRootIsCarvedOut(t *testing.T) {
 	b := seatbeltOrSkip(t)
 	data := t.TempDir()
@@ -50,8 +48,6 @@ func TestSeatbelt_WorkDirInsideDenyRootIsCarvedOut(t *testing.T) {
 	}
 }
 
-// The carve-out must never reopen a deny root that sits inside the work dir, and
-// a work dir that IS a deny root stays denied (fail closed).
 func TestSeatbelt_CarveOutNeverReopensDenyRoot(t *testing.T) {
 	b := seatbeltOrSkip(t)
 	ctx := context.Background()
@@ -79,8 +75,6 @@ func TestSeatbelt_CarveOutNeverReopensDenyRoot(t *testing.T) {
 	}
 }
 
-// A backgrounded child must not outlive the run, and must not hold the output
-// pipe (and so the whole call) open until the wall deadline.
 func TestSeatbelt_ReapsBackgroundProcesses(t *testing.T) {
 	b := seatbeltOrSkip(t)
 	pol := Policy{WorkDir: t.TempDir(), Network: NetNone, Limits: Limits{Wall: 20 * time.Second}}
@@ -128,8 +122,6 @@ func hasLimitViolation(r Result, substr string) bool {
 	return false
 }
 
-// processGone polls until pid no longer exists (an orphaned zombie is reaped by
-// launchd shortly after it is killed).
 func processGone(pid int, within time.Duration) bool {
 	deadline := time.Now().Add(within)
 	for time.Now().Before(deadline) {

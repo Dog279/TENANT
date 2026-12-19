@@ -13,9 +13,6 @@ import (
 	"tenant/internal/model"
 )
 
-// A turn is an activity: its start names the spawning turn as related, its
-// end stops with a duration, or fails. A tool call's operational record is
-// filed in the agent's own log (its logger's), not turns.
 func TestTurnIsAnActivityAndToolRecordsFollowTheAgentsLog(t *testing.T) {
 	hub := logs.NewMemory(100)
 	prev := logs.Default()
@@ -69,7 +66,6 @@ func TestTurnIsAnActivityAndToolRecordsFollowTheAgentsLog(t *testing.T) {
 		t.Fatalf("the tool's operational record: %+v", es)
 	}
 
-	// A turn that errors ends with a fail at error level.
 	seen = nil
 	fake.GenerateFn = func(context.Context, model.GenerateRequest) (*model.GenerateResponse, error) {
 		return nil, errors.New("backend down")

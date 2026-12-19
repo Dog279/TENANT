@@ -20,11 +20,6 @@ import (
 	"tenant/internal/plugins/desktop"
 )
 
-// Every look and every action files under computer, and under nothing else:
-// allowing the categories they used to share (egress, destructive) approves
-// none of them, and the category asks until the operator sets it. Then it
-// works as any category does: deny refuses unasked, allow answers unasked,
-// "always" on a card opens computer use alone, and a rule can name one tool.
 func TestScreenActionsHaveTheirOwnCategory(t *testing.T) {
 	ctx := context.Background()
 	asked := 0
@@ -49,14 +44,13 @@ func TestScreenActionsHaveTheirOwnCategory(t *testing.T) {
 		if got := categorize(tool); got != catComputer {
 			t.Errorf("%s files under %q, want %q", tool, got, catComputer)
 		}
-		for range 2 { // approved once is asked again
+		for range 2 {
 			before := asked
 			if !b.Confirm(ctx, tool, "x") || asked != before+1 {
 				t.Errorf("%s was answered without asking the operator, by another category's allow", tool)
 			}
 		}
 	}
-	// A rule that names one tool answers for it and for no other.
 	if err := b.SetRule(desktop.ToolLook, "allow"); err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +62,6 @@ func TestScreenActionsHaveTheirOwnCategory(t *testing.T) {
 		t.Error("a rule naming desktop_look answered for a click")
 	}
 
-	// Deny refuses every one unasked; allow answers every one unasked.
 	b.SetPermission(catComputer, "deny")
 	before = asked
 	for _, tool := range desktop.Acts {
@@ -83,7 +76,6 @@ func TestScreenActionsHaveTheirOwnCategory(t *testing.T) {
 		}
 	}
 
-	// "Always" on one card opens computer use, and only computer use.
 	b = fresh(control.ApproveAlways)
 	before = asked
 	if !b.Confirm(ctx, desktop.ToolClick, "x") || !b.Confirm(ctx, desktop.ToolType, "x") || asked != before+1 {
@@ -94,13 +86,6 @@ func TestScreenActionsHaveTheirOwnCategory(t *testing.T) {
 	}
 }
 
-// The screen is worked for a person who can be asked: at the terminal app, or
-// signed in to the dashboard, on this computer or another. A turn from a
-// relay, a scheduled job or a script with the API key has nobody behind it,
-// and the surface that runs with nobody watching does not have the tools at
-// all. Since TEN-634 neither has a turn nobody stamped: an eval, an MCP
-// client driving Tenant. The checks below on a stamped turn hold of the
-// stamp and anything that says a relay, a job or a script is behind it.
 func TestScreenToolsNeedAnOperatorBehindTheTurn(t *testing.T) {
 	if operatorTurn(context.Background()) {
 		t.Error("a turn nobody stamped counts as an operator's")
@@ -128,14 +113,6 @@ func TestScreenToolsNeedAnOperatorBehindTheTurn(t *testing.T) {
 	}
 }
 
-// "Would you refuse this?" reaches the screen tools through what each kind of
-// agent is handed, so a call they refuse outright is refused before the
-// operator is asked about the private data in it (TEN-653). A helper is
-// handed the tools themselves; the main agent of the terminal app and of
-// serve a retry decorator around them, which did not pass the question on
-// until a review found it; the Discord agent and the scheduled runs their
-// own wrappers. The tools here have no screen behind them, which they refuse
-// every call for.
 func TestTheScreenToolsAreAskedWhatTheyRefuse(t *testing.T) {
 	mux := newToolMux()
 	mux.Add("desktop", desktop.NewDispatcher(nil, desktop.Policy{}))
@@ -160,17 +137,11 @@ func TestTheScreenToolsAreAskedWhatTheyRefuse(t *testing.T) {
 			t.Errorf("%s: a tool nobody has was refused here: %q", c.agent, words)
 		}
 	}
-	// A run that only reads has no screen tool that acts: Dispatch refuses it
-	// there in its own words, and the question is not passed on.
 	if words, refused := agent.Refusal(context.Background(), readOnly, typing); refused {
 		t.Errorf("a read-only scheduled run passed the question on for a tool it does not have: %q", words)
 	}
 }
 
-// A helper is started on the team run's context, not on its parent turn's
-// (TeamRuntime.Spawn), and takes from the parent what says who is behind the
-// turn. Whatever keeps a turn off the screen tools keeps its helpers off them:
-// a helper has every tool its parent has.
 func TestAHelperHasNoMoreOfAnOperatorThanItsParent(t *testing.T) {
 	yes := func(context.Context, string, string) bool { return true }
 	parents := map[string]context.Context{
@@ -207,14 +178,10 @@ func TestScreenPluginIsOffUntilAskedFor(t *testing.T) {
 	}
 }
 
-// The launch path registers the plugin switched off, and switching it on puts
-// its tools in front of the model at once, with no restart. Where no driver
-// is built, switching the stub on answers with why.
 func TestScreenPluginTurnsOnLive(t *testing.T) {
 	ctx := context.Background()
 	mux := newToolMux()
 	e := &pluginEnv{pf: &pluginFlags{}}
-	// What launchPlugins does with one descriptor, then the stubs for the rest.
 	d := desktopPlugin()
 	built, _, err := d.Launch(ctx, e)
 	if err != nil {
@@ -254,10 +221,6 @@ func TestScreenPluginTurnsOnLive(t *testing.T) {
 	}
 }
 
-// The switch for computer use is the operator's and it is above everything:
-// turning it offers the tools or withdraws them at once, it is saved for the
-// next start, and with it off no other way of enabling the tools makes one
-// run.
 func TestComputerUseSwitch(t *testing.T) {
 	if !desktop.Built {
 		t.Skip("the screen tools are not built for this operating system")
@@ -300,7 +263,6 @@ func TestComputerUseSwitch(t *testing.T) {
 		t.Fatalf("a fresh install: switch %v, %d tools offered, want off and none", ctl.Enabled(), offered())
 	}
 
-	// Enabled some other way, as the Tools page or /enable would: listed, and refused.
 	mux.SetEnabled("desktop", true)
 	if out := look(); !strings.Contains(out, "switched off") || asked != 0 {
 		t.Errorf("with the switch off and the tools enabled in the registry, a look answered %q and asked %d times", out, asked)
@@ -313,7 +275,6 @@ func TestComputerUseSwitch(t *testing.T) {
 	if !ctl.Enabled() || offered() != len(desktop.Looks)+len(desktop.Acts) || !lc.Desktop || !saved() {
 		t.Fatalf("switched on: enabled %v, %d tools offered, in memory %v, saved %v", ctl.Enabled(), offered(), lc.Desktop, saved())
 	}
-	// On, a look reaches the operator, who here says no: nothing touches the screen.
 	if out := look(); !strings.Contains(out, "wasn't approved") || asked != 1 {
 		t.Errorf("with the switch on, a look answered %q and asked %d times, want one question", out, asked)
 	}
@@ -324,17 +285,12 @@ func TestComputerUseSwitch(t *testing.T) {
 	if ctl.Enabled() || offered() != 0 || lc.Desktop || saved() {
 		t.Fatalf("switched off: enabled %v, %d tools offered, in memory %v, saved %v", ctl.Enabled(), offered(), lc.Desktop, saved())
 	}
-	// A new process reads the saved switch.
 	lc.Desktop = true
 	if _, _, err := d.Launch(ctx, e); err != nil || !d.On(e.pf) {
 		t.Errorf("a launch with the switch saved on leaves the plugin off (%v)", err)
 	}
 }
 
-// A fleet machine's screen is behind that machine's own switch, read for
-// every call: off, nothing runs and the master is not even asked; on, each
-// call is asked of the master. Under a no-exec ceiling the pointer and the
-// keyboard count as running commands.
 func TestAFleetMachinesScreenIsBehindItsOwnSwitch(t *testing.T) {
 	for _, act := range desktop.Acts {
 		if !childRunsCommand(act) {
@@ -365,26 +321,21 @@ func TestAFleetMachinesScreenIsBehindItsOwnSwitch(t *testing.T) {
 		}
 		return n
 	}
-	// Off: the machine does not list the tools, and a call to one is refused unasked.
 	out, isErr, err := mux.Dispatch(ctx, look)
 	if err != nil || !isErr || listed() != 0 || len(asked) != 0 {
 		t.Fatalf("with the machine's switch off: %d screen tools listed, a look answered %q (%v) and asked %v", listed(), out, err, asked)
 	}
-	// Listed some other way while the switch is off, a call still says whose switch it is.
 	mux.SetEnabled("desktop", true)
 	if out, isErr, _ = mux.Dispatch(ctx, look); !isErr || !strings.Contains(out, "switched off") || !strings.Contains(out, "tenant child desktop enable") || len(asked) != 0 {
 		t.Fatalf("listed with the switch off, a look answered %q and asked %v", out, asked)
 	}
-	on = true // as the switch leaves child.json; the running child lists the tools when it sees it (desktopWatch)
+	on = true
 	out, isErr, _ = mux.Dispatch(ctx, look)
 	if !isErr || !strings.Contains(out, "wasn't approved") || len(asked) != 1 || asked[0] != desktop.ToolLook || listed() != len(desktop.Looks)+len(desktop.Acts) {
 		t.Fatalf("with the switch on a look answered %q and asked %v with %d tools listed, want the master asked once", out, asked, listed())
 	}
 }
 
-// `enable` and `disable` reach the switch through the command line. The check
-// for stray arguments once let only `updates` keep its word, so the command
-// the runbook names answered "unexpected argument" (TEN-656).
 func TestChildDesktopWordsReachTheCommand(t *testing.T) {
 	m := newFleetMaster(t)
 	dir, _, _ := enrollChild(t, m, "box", childInstallOpts{})
@@ -406,9 +357,6 @@ func TestChildDesktopWordsReachTheCommand(t *testing.T) {
 	}
 }
 
-// `tenant child desktop` turns a fleet machine's switch on that machine, a
-// running child takes it up at once, and the child writes the change in its
-// audit log.
 func TestChildDesktopCommand(t *testing.T) {
 	m := newFleetMaster(t)
 	dir, digits, _ := enrollChild(t, m, "box", childInstallOpts{})
@@ -436,7 +384,6 @@ func TestChildDesktopCommand(t *testing.T) {
 		t.Helper()
 		var r fleet.AuditRecord
 		for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
-			// The log may be empty still, or mid-write: only a whole last line counts.
 			raw, _ := os.ReadFile(filepath.Join(fleet.AuditDir(dir), "audit.jsonl"))
 			raw = bytes.TrimSpace(raw)
 			if json.Unmarshal(raw[bytes.LastIndexByte(raw, '\n')+1:], &r) == nil && r.Event == fleet.AuditDesktop && r.To == to {
@@ -475,11 +422,6 @@ func TestChildDesktopCommand(t *testing.T) {
 	}
 }
 
-// A fleet machine's screen is worked for an operator of the master. A turn
-// from a relay, a scheduled job or a script with the API key gets no call
-// through to the machine at all; one from the master's terminal app or a
-// signed-in dashboard goes to the machine, whose own switch and the master's
-// approval then decide.
 func TestAFleetMachinesScreenNeedsAnOperatorOfTheMaster(t *testing.T) {
 	r := newFleetToolRig(t)
 	kid := &kidTools{on: func(context.Context, model.ToolCall) (string, bool, error) { return "looked", false, nil }}
@@ -507,8 +449,6 @@ func TestAFleetMachinesScreenNeedsAnOperatorOfTheMaster(t *testing.T) {
 	}
 }
 
-// The screen tools never act on Tenant's own dashboard, which they know by
-// its window's title. The dashboard's layout decides that title.
 func TestTheDashboardsOwnWindowIsKnown(t *testing.T) {
 	layout, err := os.ReadFile("../../internal/dashboard/templates/layout.html")
 	if err != nil {
@@ -529,8 +469,6 @@ func TestTheDashboardsOwnWindowIsKnown(t *testing.T) {
 	}
 }
 
-// While any request is waiting for an answer, on any broker, the count the
-// screen tools read is not zero; when it is answered, it is zero again.
 func TestOpenRequestsAreCounted(t *testing.T) {
 	b := approval.NewBroker(nil, categorize)
 	b.SetRules(approval.NewRules())
@@ -544,11 +482,6 @@ func TestOpenRequestsAreCounted(t *testing.T) {
 	}
 }
 
-// The master turns a machine's switch over the link too: the machine saves
-// it in its own child.json, takes it up at once, and writes in its audit log
-// that the master did it. The command on the machine still turns it back,
-// and the master is told how it stands when it asks. The master writes that
-// one key and nothing else of the machine's settings.
 func TestTheMasterTurnsAMachinesSwitch(t *testing.T) {
 	m := newFleetMaster(t)
 	dir, digits, _ := enrollChild(t, m, "box", childInstallOpts{})
@@ -625,7 +558,6 @@ func TestTheMasterTurnsAMachinesSwitch(t *testing.T) {
 	}
 	serves(true)
 
-	// The machine's own command turns it back, and its record says so.
 	var out bytes.Buffer
 	if err := childDesktop(&out, dir, "disable"); err != nil {
 		t.Fatal(err)
@@ -637,7 +569,6 @@ func TestTheMasterTurnsAMachinesSwitch(t *testing.T) {
 		t.Errorf("the master asking after the machine switched it off: %+v, %v", st, err)
 	}
 	serves(false)
-	// Switching to what it already is changes nothing and writes nothing.
 	last := record("off")
 	if st, err = m.mgr.Desktop(ctx, mach.ID, &off); err != nil || st.On {
 		t.Errorf("switching off what is off: %+v, %v", st, err)
@@ -647,7 +578,6 @@ func TestTheMasterTurnsAMachinesSwitch(t *testing.T) {
 		t.Errorf("switching off what is off wrote a record: %+v", again)
 	}
 
-	// A machine that is not connected is not asked.
 	stop()
 	m.awaitOnline(mach.ID, false)
 	if _, err := m.mgr.Desktop(ctx, mach.ID, &on); err == nil {

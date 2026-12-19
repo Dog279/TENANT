@@ -1,25 +1,10 @@
 package dashboard
 
-// skills.go is the server-rendered Skills page (TEN-202): the web view of the
-// T4 skill library. It mirrors the TUI's /skills + /skills auto for a
-// non-technical operator — make the human-in-the-loop gate obvious (a proposed
-// skill gets a one-click Accept), let them turn lessons on/off, and explain the
-// auto-accept modes in plain words.
-//
-// Same shape as cron.go/eval.go: a SkillControl interface (satisfied in
-// cmd/tenant by dashSkill), unconditional nil-guarded mounting, and form
-// mutations answered by formDone: in place for a Datastar post, a 303
-// otherwise. Skill text renders through html/template auto-escaping — a
-// hostile induced skill name/description cannot inject markup.
-
 import (
 	"net/http"
 	"strings"
 )
 
-// SkillControl is the runtime skill surface the dashboard drives. A nil control
-// renders an "isn't configured" state. Skills() returns structured views;
-// mutations return (changed, error) or error.
 type SkillControl interface {
 	Skills() []SkillView
 	Accept(name string) (bool, error)
@@ -27,38 +12,26 @@ type SkillControl interface {
 	Forget(name string) (bool, error)
 	AutoAcceptMode() string
 	SetAutoAccept(mode string) error
-	// SetTrust trusts or distrusts a skill (TEN-298): only a trusted skill is
-	// offered to the agent.
 	SetTrust(name string, trusted bool) (bool, error)
 }
 
-// SkillView is one skill's render-ready state. Status is
-// "live" | "proposed" | "tombstoned".
 type SkillView struct {
-	Name        string
-	Description string
-	Status      string
-	Enabled     bool
-	// Untrusted skills wait for the operator's review: what the agent saved
-	// itself, and imported packages (TEN-298). The zero value is trusted.
+	Name          string
+	Description   string
+	Status        string
+	Enabled       bool
 	Untrusted     bool
-	Origin        string   // operator, agent, induction, seed, import
-	Source        string   // an imported skill's package
-	RequiresTools []string // tools it expects; offered only where they are enabled
-	Scripts       []string // the scripts it bundles, which skill_script runs once it is trusted (TEN-590)
-	Recipe        string   // the instructions, shown for review
+	Origin        string
+	Source        string
+	RequiresTools []string
+	Scripts       []string
+	Recipe        string
 }
 
-// SetSkills installs the skill control after construction (mirrors SetCron).
 func (s *Server) SetSkills(c SkillControl) { s.skills = c }
 
 func (s *Server) mountSkillsSSR(mux *http.ServeMux) {
 	mux.HandleFunc("GET /skills", s.handleSkillsPage)
-	// Accepting skills without you, forgetting one and trusting one confirm
-	// (TEN-211); off and "stop trusting" don't. Both "on" and "trusted"
-	// accept without asking, so only "off" skips the step. An agent names
-	// the skills it saves, so the name is a form field and every URL here is
-	// fixed: a name can't aim a form at another route (F1).
 	mux.HandleFunc("POST /skills/auto", needConfirm(confirmUnless("mode", "off"), s.handleSkillsAutoForm))
 	mux.HandleFunc("POST /skills/accept", s.handleSkillAcceptForm)
 	mux.HandleFunc("POST /skills/enable", s.handleSkillEnableForm)
@@ -70,7 +43,7 @@ type skillsPageData struct {
 	layoutData
 	Configured bool
 	Proposed   []SkillView
-	Untrusted  []SkillView // live but untrusted: waiting for review (TEN-298)
+	Untrusted  []SkillView
 	Live       []SkillView
 	AutoMode   string
 	Err        string
@@ -99,7 +72,6 @@ func (s *Server) skillsData() skillsPageData {
 		case "proposed":
 			d.Proposed = append(d.Proposed, sk)
 		case "tombstoned":
-			// hidden from the page; forgetting is terminal
 		default:
 			if sk.Untrusted {
 				d.Untrusted = append(d.Untrusted, sk)
@@ -111,15 +83,12 @@ func (s *Server) skillsData() skillsPageData {
 	return d
 }
 
-// skillsDone is every Skills form's answer: in place for a Datastar post,
-// with #skills-body re-rendered; a 303 with the flash otherwise.
 func (s *Server) skillsDone(w http.ResponseWriter, r *http.Request, msg, errMsg string) {
 	s.formDone(w, r, "/skills", msg, errMsg, func() (string, error) {
 		return part(s.tmpl.skills, "skills-body", s.skillsData())
 	})
 }
 
-// autoWords says what each auto-accept mode does, for its flash.
 var autoWords = map[string]string{
 	"off":     "You accept each new skill yourself.",
 	"trusted": "New skills are accepted without you while your recent feedback says your agent is doing well.",

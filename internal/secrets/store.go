@@ -1,5 +1,3 @@
-// Package secrets owns persistence and protection for Tenant's at-rest
-// credentials, OAuth caches, peering tokens, and private keys.
 package secrets
 
 import (
@@ -16,7 +14,6 @@ const (
 	dirMode  = 0o700
 )
 
-// Protection describes the effective on-disk protection for a secret file.
 type Protection struct {
 	Path      string
 	Exists    bool
@@ -25,8 +22,6 @@ type Protection struct {
 	Detail    string
 }
 
-// ReadFile hardens an existing secret file and its parent directory before
-// reading it. Missing files retain os.IsNotExist semantics.
 func ReadFile(path string) ([]byte, error) {
 	if path == "" {
 		return nil, &os.PathError{Op: "read", Path: path, Err: os.ErrInvalid}
@@ -40,9 +35,6 @@ func ReadFile(path string) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
-// Peek reads a secret file as it is, for read-only audits such as plain
-// `tenant doctor` (TEN-333). Like ReadFile it refuses a symlink or a
-// non-regular file, but it never changes the file's or directory's protection.
 func Peek(path string) ([]byte, error) {
 	if path == "" {
 		return nil, &os.PathError{Op: "read", Path: path, Err: os.ErrInvalid}
@@ -60,13 +52,8 @@ func Peek(path string) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
-// onWrite is the hook OnWrite registers.
 var onWrite atomic.Pointer[func(path string)]
 
-// OnWrite registers fn to run after each secret file this process writes or
-// creates here, so a copy of the values kept elsewhere (the log scrubber's)
-// is refreshed the moment a credential or OAuth token changes. It runs on the
-// writer's goroutine; a later call replaces it, and nil removes it.
 func OnWrite(fn func(path string)) {
 	if fn == nil {
 		onWrite.Store(nil)
@@ -81,8 +68,6 @@ func wrote(path string) {
 	}
 }
 
-// WriteFile atomically replaces path and verifies owner-only protection on the
-// file and its direct parent directory before returning.
 func WriteFile(path string, data []byte) error {
 	if path == "" {
 		return &os.PathError{Op: "write", Path: path, Err: os.ErrInvalid}
@@ -120,17 +105,8 @@ func WriteFile(path string, data []byte) error {
 	return nil
 }
 
-// linkFile publishes a finished temporary file under its final name. Tests
-// replace it to exercise the no-hard-link fallback.
 var linkFile = os.Link
 
-// CreateExclusive writes data to path only when path does not exist yet, with
-// the owner-only protection WriteFile verifies. It returns created=false, and
-// leaves the existing file untouched, when another writer got there first, so
-// racing processes converge on the first value instead of the last. The data
-// is written and protected under a temporary name, then published with a hard
-// link, which fails when path exists; a reader never sees a partial file. On a
-// filesystem without hard links it claims path with O_EXCL and then writes.
 func CreateExclusive(path string, data []byte) (created bool, err error) {
 	if path == "" {
 		return false, &os.PathError{Op: "create", Path: path, Err: os.ErrInvalid}
@@ -170,9 +146,6 @@ func CreateExclusive(path string, data []byte) (created bool, err error) {
 	return true, nil
 }
 
-// createExclusiveInPlace is CreateExclusive's fallback for filesystems without
-// hard links. The name is claimed empty and protected before data is written,
-// so a concurrent reader can briefly see an empty file.
 func createExclusiveInPlace(path string, data []byte) (bool, error) {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, fileMode)
 	if err != nil {
@@ -200,8 +173,6 @@ func writeSyncClose(f *os.File, data []byte) error {
 	return f.Close()
 }
 
-// Harden applies and verifies owner-only protection to an existing secret file
-// and its direct parent directory.
 func Harden(path string) error {
 	info, err := os.Lstat(path)
 	if err != nil {
@@ -213,16 +184,9 @@ func Harden(path string) error {
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("secrets: %s is not a regular file", path)
 	}
-	// The folder is there, since the file is; a folder that has gone since the
-	// file was looked at is not made again. Making it let a read of a file
-	// that another process was deleting leave its folder behind (TEN-664).
 	if err := ensurePrivateDir(filepath.Dir(path), false); err != nil {
 		return err
 	}
-	// Like ensurePrivateDir, leave a file that already probes private alone:
-	// on a Windows machine install the service and the operator accept each
-	// other's entries but would each write their own, so protecting on every
-	// read would flip the file between them.
 	if ok, _, _, err := probePath(path, false); err != nil || !ok {
 		if err := protectPath(path, false); err != nil {
 			return err
@@ -238,11 +202,6 @@ func Harden(path string) error {
 	return nil
 }
 
-// ProtectFile applies and verifies owner-only protection on one existing
-// regular file and leaves its parent directory alone. It is for private files
-// Tenant writes outside its own directories, such as a backup archive in a
-// folder the operator chose (TEN-305), where re-protecting the parent would
-// change access to everything else in it.
 func ProtectFile(path string) error {
 	info, err := os.Lstat(path)
 	if err != nil {
@@ -267,8 +226,6 @@ func ProtectFile(path string) error {
 	return nil
 }
 
-// Probe reports the effective protection of path without changing it. A
-// missing file is not an error and is reported with Exists=false.
 func Probe(path string) Protection {
 	report := Protection{Path: path}
 	info, err := os.Lstat(path)
@@ -315,9 +272,6 @@ func Probe(path string) Protection {
 	return report
 }
 
-// ensurePrivateDir applies and verifies owner-only protection on the folder
-// at path, making it first when create is set. Without create a missing
-// folder is an error that is fs.ErrNotExist.
 func ensurePrivateDir(path string, create bool) error {
 	if create {
 		if err := os.MkdirAll(path, dirMode); err != nil {
@@ -331,9 +285,6 @@ func ensurePrivateDir(path string, create bool) error {
 	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 		return fmt.Errorf("secrets: parent %s is not a real directory", path)
 	}
-	// Skip re-protecting a directory that already probes private: on Windows,
-	// setting the DACL re-propagates it to every child, and the data dir can
-	// hold thousands of archive files (TEN-337).
 	if ok, _, _, err := probePath(path, true); err == nil && ok {
 		return nil
 	}

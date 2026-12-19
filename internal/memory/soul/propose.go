@@ -15,25 +15,14 @@ import (
 	"github.com/pelletier/go-toml/v2"
 )
 
-// Proposal is one pending agent-proposed edit to a soul. Lives at
-// {baseDir}/soul/proposed/{agent_id}-{timestamp}-{slug}.toml until
-// the user accepts (moves to live soul) or rejects (deletes).
-//
-// Auto-apply is deliberately not implemented. Soul changes affect
-// every future turn; silent self-modification is how products quietly
-// drift in directions users didn't intend. The propose-edit flow keeps
-// improvement loud and reversible.
 type Proposal struct {
-	ID         string    `toml:"-"` // derived from filename, not stored in TOML
+	ID         string    `toml:"-"`
 	AgentID    string    `toml:"agent_id"`
 	ProposedAt time.Time `toml:"proposed_at"`
-	Reason     string    `toml:"reason"` // why the agent proposed this edit
-	Soul       Soul      `toml:"soul"`   // full replacement soul; we don't do partial diffs in v1
+	Reason     string    `toml:"reason"`
+	Soul       Soul      `toml:"soul"`
 }
 
-// ProposeEdit writes a new candidate Soul to the proposed/ directory.
-// Returns the proposal ID (filename without extension) so the caller
-// can show it to the user.
 func ProposeEdit(baseDir, agentID, reason string, soul *Soul) (string, error) {
 	if agentID == "" {
 		return "", errors.New("soul: ProposeEdit requires agentID")
@@ -46,8 +35,6 @@ func ProposeEdit(baseDir, agentID, reason string, soul *Soul) (string, error) {
 		return "", fmt.Errorf("soul: mkdir %s: %w", dir, err)
 	}
 	ts := time.Now().UTC()
-	// Nanosecond precision so two proposals for the same agent+reason within the
-	// same second don't collide (and silently overwrite) on the filename.
 	id := fmt.Sprintf("%s-%s-%s", agentID, ts.Format("20060102T150405.000000000Z"), slugify(reason))
 	path := filepath.Join(dir, id+".toml")
 
@@ -67,9 +54,6 @@ func ProposeEdit(baseDir, agentID, reason string, soul *Soul) (string, error) {
 	return id, nil
 }
 
-// ListProposals returns all pending proposals for agentID, oldest first.
-// Returns an empty slice (not error) if the proposed/ directory does
-// not exist yet.
 func ListProposals(baseDir, agentID string) ([]Proposal, error) {
 	dir := proposedDir(baseDir)
 	entries, err := os.ReadDir(dir)
@@ -104,9 +88,6 @@ func ListProposals(baseDir, agentID string) ([]Proposal, error) {
 	return out, nil
 }
 
-// Accept applies a proposal by saving its Soul as the live soul for
-// the agent and deleting the proposal file. Atomic from the user's
-// perspective: either both happen or the proposal file stays put.
 func Accept(baseDir, proposalID string) error {
 	path := filepath.Join(proposedDir(baseDir), proposalID+".toml")
 	data, err := os.ReadFile(path)
@@ -124,15 +105,11 @@ func Accept(baseDir, proposalID string) error {
 		return fmt.Errorf("soul: accept save: %w", err)
 	}
 	if err := os.Remove(path); err != nil {
-		// Live soul is saved; failure to remove the proposal is a
-		// disk-state cleanup issue, not a correctness issue. Surface
-		// it so the user can clean up manually.
 		return fmt.Errorf("soul: accept (soul saved) but proposal cleanup failed: %w", err)
 	}
 	return nil
 }
 
-// Reject deletes a proposal without applying it.
 func Reject(baseDir, proposalID string) error {
 	path := filepath.Join(proposedDir(baseDir), proposalID+".toml")
 	if err := os.Remove(path); err != nil {
@@ -141,8 +118,6 @@ func Reject(baseDir, proposalID string) error {
 	return nil
 }
 
-// slugify produces a filename-safe lowercase slug from arbitrary text.
-// Used to make proposal filenames human-readable in directory listings.
 func slugify(s string) string {
 	if s == "" {
 		return "edit"

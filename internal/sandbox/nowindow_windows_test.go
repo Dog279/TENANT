@@ -13,8 +13,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// consoleWindow makes this process look as if it has, or has no, console
-// window for the rest of the test.
 func consoleWindow(t *testing.T, has bool) {
 	t.Helper()
 	prev := hasConsoleWindow
@@ -22,11 +20,6 @@ func consoleWindow(t *testing.T, has bool) {
 	t.Cleanup(func() { hasConsoleWindow = prev })
 }
 
-// A Tenant with no console window of its own (a service, a fleet child
-// under one) must not have Windows open one for each command it runs: every
-// way the sandbox starts a process asks for a console without a window, and
-// never for a new console or for none at all, either of which would open
-// windows further down.
 func TestCommandsGetNoConsoleWindowWhenTenantHasNone(t *testing.T) {
 	consoleWindow(t, false)
 	const opens = windows.CREATE_NEW_CONSOLE | windows.DETACHED_PROCESS
@@ -39,8 +32,6 @@ func TestCommandsGetNoConsoleWindowWhenTenantHasNone(t *testing.T) {
 		t.Fatalf("a job object command is created with %+v", a)
 	}
 
-	// Created that way, a command still runs and its output still arrives:
-	// on the host, in a job object, and started to run on.
 	for _, name := range []string{"host", "jobobject"} {
 		be, err := For(name)
 		if err != nil {
@@ -62,8 +53,6 @@ func TestCommandsGetNoConsoleWindowWhenTenantHasNone(t *testing.T) {
 	}
 }
 
-// A Tenant in a terminal, or with the logon task's hidden console, shares
-// that console with its commands as it always has.
 func TestCommandsShareTenantsConsoleWhenItHasOne(t *testing.T) {
 	consoleWindow(t, true)
 	c := exec.Command("anything")

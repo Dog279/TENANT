@@ -16,25 +16,16 @@ import (
 	sqlite3 "modernc.org/sqlite/lib"
 )
 
-// Store wraps a database/sql handle. v1 ships SQLite (modernc, pure
-// Go — already a Tenant dep). The driver is selected by Config.Driver
-// so Postgres (jackc/pgx) slots in next without touching the
-// Dispatcher; that's deliberately deferred (no live PG to verify
-// against here — same echo-then-vllm staging used elsewhere).
 type Store struct {
 	db     *sql.DB
 	driver string
 }
 
-// Config opens a Store. Driver: "sqlite" (v1). DSN: a file path for
-// SQLite (":memory:" for tests).
 type Config struct {
-	Driver string // "sqlite"
+	Driver string
 	DSN    string
 }
 
-// Open validates + opens the database. SQLite gets a busy timeout so
-// concurrent agent turns don't error on a transient lock.
 func Open(cfg Config) (*Store, error) {
 	if cfg.Driver == "" {
 		cfg.Driver = "sqlite"
@@ -47,9 +38,6 @@ func Open(cfg Config) (*Store, error) {
 	}
 	dsn := cfg.DSN
 	if dsn != ":memory:" {
-		// SQLite creates a missing file on open, but errors ("unable to open
-		// database file") if a parent directory is missing — so create the dir
-		// first. This makes pointing --db at a fresh path just work.
 		if err := fsperm.PrepareFile(cfg.DSN); err != nil {
 			return nil, fmt.Errorf("sql: prepare private database: %w", err)
 		}
@@ -60,7 +48,7 @@ func Open(cfg Config) (*Store, error) {
 		return nil, fmt.Errorf("sql: open: %w", err)
 	}
 	if dsn == ":memory:" || strings.Contains(dsn, ":memory:") {
-		db.SetMaxOpenConns(1) // shared in-memory DB across queries
+		db.SetMaxOpenConns(1)
 	}
 	if err := db.PingContext(context.Background()); err != nil {
 		_ = db.Close()
@@ -69,7 +57,6 @@ func Open(cfg Config) (*Store, error) {
 	return &Store{db: db, driver: cfg.Driver}, nil
 }
 
-// Close closes the DB. Idempotent.
 func (s *Store) Close() error {
 	if s.db == nil {
 		return nil
@@ -79,9 +66,6 @@ func (s *Store) Close() error {
 	return err
 }
 
-// Column + Table describe schema for the model. Without this the
-// model writes blind SQL; sql_schema is the single most important
-// tool for query quality.
 type Column struct {
 	Name string `json:"name"`
 	Type string `json:"type"`
@@ -92,9 +76,6 @@ type Table struct {
 	Columns []Column `json:"columns"`
 }
 
-// Schema introspects tables + columns. Uses parameterized internal
-// queries / PRAGMA on names read from sqlite_master — the model never
-// supplies SQL here, so this path is injection-free by construction.
 func (s *Store) Schema(ctx context.Context) ([]Table, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name`)
@@ -117,8 +98,6 @@ func (s *Store) Schema(ctx context.Context) ([]Table, error) {
 
 	var out []Table
 	for _, name := range names {
-		// PRAGMA table_info can't be parameterized; name comes from
-		// sqlite_master (not the model) and is quoted defensively.
 		q := fmt.Sprintf("PRAGMA table_info(%s)", quoteIdent(name))
 		crows, err := s.db.QueryContext(ctx, q)
 		if err != nil {
@@ -146,9 +125,6 @@ func (s *Store) Schema(ctx context.Context) ([]Table, error) {
 	return out, nil
 }
 
-// QueryResult is a capped result set. Truncated=true means the model
-// must narrow its query (add WHERE/LIMIT) — surfaced in the tool text
-// so it adjusts instead of assuming it saw everything.
 type QueryResult struct {
 	Columns   []string
 	Rows      [][]string
@@ -156,14 +132,6 @@ type QueryResult struct {
 	Elapsed   time.Duration
 }
 
-// conn takes a connection from the pool with the plugin's engine limit on
-// it: no attached databases. The plugin serves the one configured database,
-// and ATTACH would reach any file the process can open (and create one that
-// isn't there). The limit belongs to the connection, and the pool replaces
-// connections, so it is set on every checkout; that is one cheap call.
-//
-// attached is 0 for everything but a plain VACUUM, which SQLite carries out
-// by attaching a scratch database of its own and so needs room for one.
 func (s *Store) conn(ctx context.Context, attached int) (*sql.Conn, error) {
 	c, err := s.db.Conn(ctx)
 	if err != nil {
@@ -176,12 +144,6 @@ func (s *Store) conn(ctx context.Context, attached int) (*sql.Conn, error) {
 	return c, nil
 }
 
-// Query runs a SELECT-class statement. Caller MUST have classified it
-// Read. Classification reads text, so it is not what keeps this path
-// read-only: the statement runs on a connection the engine holds to
-// query_only, where a change to the database fails. (database/sql's Query
-// does not do that by itself: it runs whatever statement it is given.)
-// Bounded by ctx timeout + maxRows.
 func (s *Store) Query(ctx context.Context, statement string, maxRows int) (*QueryResult, error) {
 	if maxRows <= 0 {
 		maxRows = 200
@@ -192,10 +154,6 @@ func (s *Store) Query(ctx context.Context, statement string, maxRows int) (*Quer
 		return nil, fmt.Errorf("sql: query: %w", err)
 	}
 	defer c.Close()
-	// query_only makes the engine refuse a change to the database for as long
-	// as it is on, whatever the statement's text looked like to Classify. It
-	// is switched off again before the connection goes back to the pool, where
-	// Exec may pick it up; a connection that can't be switched back is dropped.
 	if _, err := c.ExecContext(ctx, "PRAGMA query_only=ON"); err != nil {
 		return nil, fmt.Errorf("sql: query: %w", err)
 	}
@@ -240,12 +198,10 @@ func (s *Store) Query(ctx context.Context, statement string, maxRows int) (*Quer
 	return res, nil
 }
 
-// Exec runs a write/DDL statement. Caller MUST have gated it. Returns
-// rows affected.
 func (s *Store) Exec(ctx context.Context, statement string) (int64, error) {
 	attached := 0
 	if _, kw, reason := Classify(statement); reason == "" && kw == "VACUUM" && !LeavesDatabase(kw, statement) {
-		attached = 1 // VACUUM's own scratch database; VACUUM … INTO stays refused
+		attached = 1
 	}
 	c, err := s.conn(ctx, attached)
 	if err != nil {
@@ -275,8 +231,6 @@ func renderCell(v any) string {
 	}
 }
 
-// quoteIdent double-quotes an identifier and escapes embedded quotes —
-// only used for schema names read from sqlite_master, never model input.
 func quoteIdent(id string) string {
 	return `"` + strings.ReplaceAll(id, `"`, `""`) + `"`
 }

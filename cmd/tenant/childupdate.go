@@ -1,66 +1,5 @@
 package main
 
-// childupdate.go (TEN-533): a fleet
-// child replaced by a newer Tenant its master sent over the link, with no way
-// to the internet of its own and no moment at which the machine has no
-// working child.
-//
-// How it goes, and who does what:
-//
-//  0. Whose word it is taken on (decision A71, child.json "updates"). By
-//     default the release's own: the master's first piece of each send, the
-//     one with no data, carries the release's checksums.txt and its project
-//     signature (verifyRelease), and nothing else is taken until they verify
-//     on this machine with the project key built into its binary. With
-//     "updates": "master", the SHA-256 the master names, as before.
-//  1. The master sends the archive in pieces with its SHA-256 (fleet/update).
-//     The child keeps them in <dir>-data/update/<sha256>.part and touches
-//     nothing else until the last piece is in and the whole file hashes to
-//     what the master said. Then it unpacks the binary for this OS beside the
-//     installed one (same filesystem, for the swap), and runs it with
-//     `version`: it must run here and say the version it was sent as. Only
-//     then does the master hear "applying". Any failure up to here deletes
-//     what arrived and changes nothing. One case goes on unproven: a first
-//     run that has not ended after childSmokeWait, which is as long as the
-//     master's wait for a piece's answer allows. Where a virus scanner reads
-//     every program it has not seen before it lets it start, a first run can
-//     take longer, and every update is such a program (TEN-641). That run is
-//     not stopped: the master hears "applying", and step 2 waits for it.
-//  2. The trial. The running child lets the calls it is running finish
-//     (childDrain; its master sends it no new one from "applying" on, and
-//     keeps them back until this machine says how the update went:
-//     fleet.Manager, TEN-552). Then it drops its link, ends its background
-//     commands and its browser, gives up its audit log, waits for a first
-//     run that had not ended (it has childSmokeLimit from its start; one
-//     that fails is the update rolled back), and starts the new
-//     binary from where it was unpacked, as `child run --trial`, reading its
-//     standard input: the trial ends when the old child closes it or dies.
-//     The old child waits, up to childUpdateHealth, for the trial to say hello
-//     to the master (child-update.json goes to StepProven). If the trial
-//     exits, or the time passes, the old child stops it, deletes it, records
-//     why, and takes its link back on the old version: rolled back.
-//  3. The swap. The trial proved the new binary starts and reaches the
-//     master on this machine. The old child stops it, records StepCommit with
-//     a deadline, and swaps the binaries the way `tenant update` does
-//     (selfupdate.Swap), keeping the old one beside it. The swap takes the
-//     verdict of what steps 0 and 1 checked (selfupdate.Decide, TEN-636).
-//  4. The restart, by the child itself, not by the service manager (whose
-//     restart rules differ by OS and by what an operator installed): on
-//     Linux and macOS the process execs the new binary in place, same
-//     process, same unit; on Windows, which has no exec, the process stays as
-//     a keeper of the new one (childKeep), passing a stop on to it and
-//     starting it again when it asks. So does a process on a system whose
-//     exec answers "function not implemented" (VMware ESXi).
-//  5. The new child reads StepCommit. Its first hello to the master marks the
-//     update done. If the deadline passes first, it puts the old binary back
-//     itself and restarts into it: rolled back.
-//
-// A process that starts on the directory and finds an update in progress
-// that is not its own to confirm (the old child was killed during the trial,
-// or between the steps) finishes it as rolled back: the installed binary is
-// the old one until the swap, and the swap is the last thing before the
-// restart.
-
 import (
 	"bytes"
 	"context"
@@ -83,56 +22,26 @@ import (
 	"tenant/internal/version"
 )
 
-// childRestartCode is the exit code with which a child kept by an older
-// process (Windows, childKeep) asks to be started again: after its own
-// update, or after it put the old binary back. EX_TEMPFAIL.
 const childRestartCode = 75
 
-// errNotReplaced: the new version could not be started in this process's
-// place, and this process is still the old one.
 var errNotReplaced = errors.New("the new version could not be started")
 
 var (
-	// childUpdateHealth is how long the new binary has to reach the master,
-	// in its trial and again once it is installed. Tests shorten it.
 	childUpdateHealth = 60 * time.Second
-	// childUpdateDrain is how long a child with an update to apply gives the
-	// calls it is running to finish before it drops its link (childDrain).
-	// With childUpdateHealth it has to fit inside fleet.UpdateHold, the time
-	// the master keeps new calls back for. Tests shorten it.
-	childUpdateDrain = 2 * time.Minute
-	// childSmokeWait is how long the answer to an archive's last piece waits
-	// for the new binary's first run on this machine, `version`. The master
-	// gives a piece's answer 30 seconds (fleetPieceWait), an older master
-	// too, so this stays well inside that. Tests shorten it.
-	childSmokeWait = 20 * time.Second
-	// childSmokeLimit is all the time that first run has. A run that goes on
-	// past childSmokeWait is not stopped (TEN-641): the update goes on, and
-	// waits for the run before the trial (childApply). The wait runs beside
-	// the one for the calls that are running, so it adds nothing to the time
-	// fleet.UpdateHold allows for. Tests shorten it.
-	childSmokeLimit = 90 * time.Second
-	// childCommand starts this binary, or the one an update unpacked, again:
-	// the smoke test, the trial, the restart. With no console window: a child
-	// runs as a service with no console, and Windows would open one for a
-	// console program it starts. Tests replace it with a helper process.
-	childCommand = func(ctx context.Context, exe string, args ...string) *exec.Cmd {
+	childUpdateDrain  = 2 * time.Minute
+	childSmokeWait    = 20 * time.Second
+	childSmokeLimit   = 90 * time.Second
+	childCommand      = func(ctx context.Context, exe string, args ...string) *exec.Cmd {
 		cmd := exec.CommandContext(ctx, exe, args...)
 		childNoWindow(cmd)
 		return cmd
 	}
 )
 
-// childStageDir is where an update's binary is unpacked: beside the
-// installed one, so the swap is a rename on one filesystem.
 func childStageDir(exe string) string {
 	return filepath.Join(filepath.Dir(exe), ".tenant-child-update")
 }
 
-// removeStage removes what an update unpacked beside the installed binary.
-// On Windows a binary that has just run can stay held for a moment after its
-// process ended (the system, or a scanner, still has the file open), and a
-// single try then leaves the copy where it is: so it tries for a few seconds.
 func removeStage(exe string) {
 	dir := childStageDir(exe)
 	for try := 0; os.RemoveAll(dir) != nil && try < 50; try++ {
@@ -140,29 +49,18 @@ func removeStage(exe string) {
 	}
 }
 
-// childStaged is an update whose archive arrived whole and checked, and whose
-// binary is unpacked and ran, or (first) is still on its first run.
 type childStaged struct {
 	to, sha, binary string
-	// first is the binary's first run when it had not ended by the time the
-	// master had to be answered; nil when it had, and well.
-	first *childFirstRun
-	// checked is what held of the archive, for the verdict the swap takes
-	// (selfupdate.Decide): the rule it was taken under and its checks.
-	checked selfupdate.Checked
+	first           *childFirstRun
+	checked         selfupdate.Checked
 }
 
-// childFirstRun is a new binary's first run on this machine, `version`: it
-// must run here, and say it is the version it was sent as.
 type childFirstRun struct {
-	done chan error // how it ended, once
+	done chan error
 	took time.Duration
 	stop context.CancelFunc
 }
 
-// startFirstRun runs bin with `version`, for up to childSmokeLimit. The run
-// is not tied to the call that brought the archive's last piece: that call
-// is answered while the run may still be going.
 func startFirstRun(bin, want string) *childFirstRun {
 	limit, began := childSmokeLimit, time.Now()
 	ctx, stop := context.WithTimeout(context.Background(), limit)
@@ -185,8 +83,6 @@ func startFirstRun(bin, want string) *childFirstRun {
 	return r
 }
 
-// firstRan waits for a first run that had not ended when the master was
-// answered, and says how it ended. With none to wait for it is nil at once.
 func (s childStaged) firstRan(ctx context.Context, log *slog.Logger) error {
 	if s.first == nil {
 		return nil
@@ -203,39 +99,26 @@ func (s childStaged) firstRan(ctx context.Context, log *slog.Logger) error {
 	}
 }
 
-// childUpdater takes the pieces of an update (fleet.ClientConfig.Update).
 type childUpdater struct {
 	dir, exe string
 	log      *slog.Logger
-	ready    chan childStaged // the staged update, for childRun to apply
+	ready    chan childStaged
 
 	mu       sync.Mutex
 	applying *childStaged
-	verified string             // the SHA-256 the release's verified material lists for this machine's archive
-	checked  selfupdate.Checked // what verifyRelease established about that material
+	verified string
+	checked  selfupdate.Checked
 }
 
 var (
-	// childReleaseRepo is the release identity an update's signature is
-	// matched against: the repository this binary was built from, stamped
-	// in at release time (version.Repo). Never the master's word, never the
-	// environment: a child that could be told whose signature to accept
-	// would accept anyone's. Tests replace it.
-	childReleaseRepo = func() string { return version.Repo }
-	// childFetchChecksums fetches the checksums that repo itself publishes
-	// for its release of version, over HTTPS (selfupdate.PublishedChecksums):
-	// what a machine that can check no signature holds its master's archive
-	// against. Tests replace it.
+	childReleaseRepo    = func() string { return version.Repo }
 	childFetchChecksums = func(ctx context.Context, repo, version string) ([]byte, error) {
 		return selfupdate.PublishedChecksums(ctx, nil, "", repo, "v"+version)
 	}
 )
 
-// errNoReleaseIdentity: this build names no release, so the default rule
-// can verify nothing. Said at install, in status, and to the master.
 const errNoReleaseIdentity = "this build of Tenant names no release to verify an update against (a development build), and this machine takes only updates whose release signature it verified: it refuses every update until `tenant child updates master` makes it trust its master's hash"
 
-// childReason keeps what the master is told one bounded sentence.
 func childReason(err error) error {
 	s := err.Error()
 	if len(s) > 1024 {
@@ -244,17 +127,6 @@ func childReason(err error) error {
 	return errors.New(s)
 }
 
-// verifyRelease is the default rule (decisions A71, TEN-542), on this
-// machine: the archive named is this machine's for the version named; the
-// checksums are signed with the project key this binary carries, and that
-// signature is required; and the verified checksums list the archive with the
-// SHA-256 the master sent. The archive itself is then checked against that
-// hash when it is whole. A machine whose binary carries no key (a fork's
-// build that sets none) can check no signature and asks the repository itself
-// instead (verifyPublished), which is the one step here that needs the
-// network. It says which check it was (fleet.VerifiedProjectKey,
-// fleet.VerifiedPublished), and what selfupdate recorded of the checks it ran
-// (selfupdate.Checked), which the verdict at the swap is given.
 func (u *childUpdater) verifyRelease(ctx context.Context, p fleet.Update) (string, selfupdate.Checked, error) {
 	repo := childReleaseRepo()
 	chk, err := selfupdate.ReleaseChecks()
@@ -270,8 +142,6 @@ func (u *childUpdater) verifyRelease(ctx context.Context, p fleet.Update) (strin
 	case p.Asset != want:
 		return "", chk, fmt.Errorf("the archive is %s, not %s, this machine's for version %s", fleetQuote(p.Asset), want, fleetQuote(p.Version))
 	case chk.Keys() == 0:
-		// A build that names no release and carries no key was refused above,
-		// so there is a repository to ask.
 		return verifyPublished(ctx, p, repo, chk)
 	case len(p.Signature) == 0:
 		return "", chk, errors.New("the master sent no project signature with the release (its Tenant may be older, or the release carries none), and this machine takes only a release signed with the project key its Tenant carries " +
@@ -286,20 +156,7 @@ func (u *childUpdater) verifyRelease(ctx context.Context, p fleet.Update) (strin
 	return fleet.VerifiedProjectKey, chk, nil
 }
 
-// verifyPublished is the default rule on a machine that can check no
-// signature: its Tenant carries no project key. It asks the repository its
-// own Tenant was built from, over HTTPS, for the checksums of the release
-// named, and the archive is taken only if they list it with the SHA-256 the
-// master sent. The proof is the repository's own word, fetched by this
-// machine, never the master's: a master cannot have an archive installed
-// here that is not that release's. It is what `tenant update` checks on a
-// build with no key. What it does not withstand, and a signature does:
-// someone who can answer for the repository's host to this machine as well
-// as for its master. A machine whose Tenant carries the key never comes
-// here, so that it cannot be talked down to this.
 func verifyPublished(ctx context.Context, p fleet.Update, repo string, chk selfupdate.Checked) (string, selfupdate.Checked, error) {
-	// Both go into an address. The repository is this binary's own; the
-	// version is the master's word, and is held to a version's form.
 	if !repoShape.MatchString(repo) || strings.Contains(repo, "..") || !releaseShape.MatchString(p.Version) {
 		return "", chk, fmt.Errorf("this machine can check no signature, and cannot ask for a release's checksums either: %s is not a release's version, or %s not a repository", fleetQuote(p.Version), fleetQuote(repo))
 	}
@@ -327,17 +184,12 @@ func newChildUpdater(dir, exe string, log *slog.Logger) *childUpdater {
 	return &childUpdater{dir: dir, exe: exe, log: log, ready: make(chan childStaged, 1)}
 }
 
-// reset forgets an update that was rolled back, so another can be sent.
 func (u *childUpdater) reset() {
 	u.mu.Lock()
 	u.applying = nil
 	u.mu.Unlock()
 }
 
-// piece takes one piece of an archive. The master's pieces come in order; a
-// piece at another offset, or one with no data, is answered with how much is
-// here, and the master goes on from there. What arrives is kept on disk under
-// its SHA-256, so a link that drops mid-transfer goes on where it stopped.
 func (u *childUpdater) piece(ctx context.Context, p fleet.Update) (fleet.UpdateAck, error) {
 	ack, err := u.take(ctx, p)
 	if err != nil {
@@ -349,8 +201,6 @@ func (u *childUpdater) piece(ctx context.Context, p fleet.Update) (fleet.UpdateA
 func (u *childUpdater) take(ctx context.Context, p fleet.Update) (fleet.UpdateAck, error) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	// The rule is child.json's as it is now: the operator's word on this
-	// machine, read at every piece.
 	child, err := fleet.LoadChild(fleet.ChildPath(u.dir))
 	if err != nil {
 		return fleet.UpdateAck{}, err
@@ -366,11 +216,10 @@ func (u *childUpdater) take(ctx context.Context, p fleet.Update) (fleet.UpdateAc
 	if err := fsperm.MkdirAll(dir); err != nil {
 		return fleet.UpdateAck{}, err
 	}
-	// One transfer at a time: anything else in the folder is an older one.
-	part := filepath.Join(dir, p.SHA256+".part") // p.SHA256 is 64 lowercase hex digits (fleet.Update.validate)
+	part := filepath.Join(dir, p.SHA256+".part")
 	how, chk, err := u.checksFor(ctx, p, rule)
 	if err != nil {
-		_ = os.Remove(part) // nothing of an archive this machine will not take stays
+		_ = os.Remove(part)
 		return fleet.UpdateAck{}, fmt.Errorf("%w; nothing was changed", err)
 	}
 	ack, err := u.write(ctx, p, dir, part, chk)
@@ -378,15 +227,6 @@ func (u *childUpdater) take(ctx context.Context, p fleet.Update) (fleet.UpdateAc
 	return ack, err
 }
 
-// write takes one piece of an archive whose rule has been applied: chk is
-// what held of the archive under it.
-// checksFor starts what the swap's verdict will be given, under the rule in
-// force on this machine, read from its own child.json by take: under the
-// master rule the archive is held to the SHA-256 the master named; under the
-// release rule the release's material is verified first (verifyRelease),
-// once per archive. Only this function may start the master rule's checks
-// (internal/archtest): which rule applies is this machine's word, not a
-// caller's. A rule that is neither fails closed.
 func (u *childUpdater) checksFor(ctx context.Context, p fleet.Update, rule fleet.UpdateRule) (string, selfupdate.Checked, error) {
 	switch rule {
 	case fleet.UpdatesMaster:
@@ -436,15 +276,14 @@ func (u *childUpdater) write(ctx context.Context, p fleet.Update, dir, part stri
 		err = cerr
 	}
 	if err != nil {
-		_ = os.Remove(part) // a torn piece: start again
+		_ = os.Remove(part)
 		return fleet.UpdateAck{}, err
 	}
 	if have += int64(len(p.Data)); have < p.Size {
 		return fleet.UpdateAck{Received: have}, nil
 	}
-	// Whole. Untrusted until its hash is the one it was sent with.
 	defer os.Remove(part)
-	chk, err = chk.Hashed(part) // held to the SHA-256 it was sent with: the master's, which a release's checksums list under the release rule
+	chk, err = chk.Hashed(part)
 	if errors.Is(err, selfupdate.ErrMismatch) {
 		u.log.Warn("fleet child: an update arrived damaged and was deleted", "err", err)
 		return fleet.UpdateAck{}, errors.New("the archive that arrived does not hash to the SHA-256 it was sent with: it was deleted and nothing was changed")
@@ -467,16 +306,12 @@ func (u *childUpdater) write(ctx context.Context, p fleet.Update, dir, part stri
 	return fleet.UpdateAck{Received: p.Size, Applying: true}, nil
 }
 
-// stage unpacks this OS's binary from the archive beside the installed one
-// and runs it once: it must run here, and say it is version want. A first
-// run that has not ended after childSmokeWait is returned still going, for
-// childApply to wait for: the master is owed its answer by then.
 func (u *childUpdater) stage(ctx context.Context, archive, want string) (string, *childFirstRun, error) {
 	ext, err := archiveKind(archive)
 	if err != nil {
 		return "", nil, err
 	}
-	named := archive + ext // ExtractBinary goes by the name
+	named := archive + ext
 	if err := os.Rename(archive, named); err != nil {
 		return "", nil, err
 	}
@@ -492,7 +327,6 @@ func (u *childUpdater) stage(ctx context.Context, archive, want string) (string,
 	if err := selfupdate.ExtractBinary(named, bin, exeName()); err != nil {
 		return "", nil, fmt.Errorf("the archive is not a Tenant for this machine (%s/%s): %w", runtime.GOOS, runtime.GOARCH, err)
 	}
-	// macOS: as `tenant update` does (codesign.go), before it first runs.
 	if signsBinaries {
 		if err := signHardened(ctx, bin); err != nil {
 			return "", nil, fmt.Errorf("the new binary could not be signed with the hardened runtime: %w", err)
@@ -518,10 +352,6 @@ func (u *childUpdater) stage(ctx context.Context, archive, want string) (string,
 	}
 }
 
-// firstRunFailure says why the first run of a new binary failed. A run that
-// is stopped at its time limit leaves "exit status 1" on Windows, which
-// reads like a binary that cannot run. So the limit is named, and for a
-// binary that ended by itself, the first line it wrote.
 func firstRunFailure(ctx context.Context, wait time.Duration, err error) error {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return fmt.Errorf("it did not answer within %s and was stopped", wait)
@@ -535,7 +365,6 @@ func firstRunFailure(ctx context.Context, wait time.Duration, err error) error {
 	return err
 }
 
-// archiveKind tells a zip from a gzip'd tar by their first bytes.
 func archiveKind(path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -554,18 +383,8 @@ func archiveKind(path string) (string, error) {
 	return "", errors.New("the archive is neither a zip nor a gzip'd tar")
 }
 
-// --- the update, step by step ---
-
 func childUpdateNow() time.Time { return time.Now().UTC().Truncate(time.Second) }
 
-// childDrain is step 2's first half (TEN-552): before the child drops its
-// link for an update, the calls it is running get to finish, up to
-// childUpdateDrain. A call cut off by the restart is one whose outcome its
-// master cannot know. The master sends no new call meanwhile (it keeps them
-// back from the moment this machine said "applying"), so the count only
-// falls; an older master still sends them, and then the limit is what ends
-// the wait. The calls still running at the limit end with the link, as every
-// running call did before.
 func childDrain(ctx context.Context, running func() int, log *slog.Logger) {
 	n := running()
 	if n == 0 {
@@ -580,7 +399,6 @@ func childDrain(ctx context.Context, running func() int, log *slog.Logger) {
 	}
 }
 
-// rolledBack records an update as rolled back, and why.
 func rolledBack(dir string, st fleet.ChildUpdate, reason string, log *slog.Logger) {
 	st.State, st.Step, st.Reason, st.At, st.Deadline = fleet.UpdateRolledBack, "", reason, childUpdateNow(), time.Time{}
 	if err := fleet.WriteChildUpdate(dir, st); err != nil {
@@ -589,11 +407,6 @@ func rolledBack(dir string, st fleet.ChildUpdate, reason string, log *slog.Logge
 	log.Warn("fleet child: update rolled back; this machine runs the version it had", "from", st.From, "to", st.To, "why", reason)
 }
 
-// childApply is steps 2 and 3: the trial run of the staged binary, and its
-// swap into place once it has reached the master. restart is true when the
-// new binary is in place and this process must give way to it; false when
-// the update was rolled back and this process carries on with the old one.
-// The link, the tools and the audit log are already given up.
 func childApply(ctx context.Context, dir, exe string, s childStaged, log *slog.Logger) (restart bool) {
 	st := fleet.ChildUpdate{UpdateReport: fleet.UpdateReport{From: version.Version, To: s.to, State: fleet.UpdateTrial, At: childUpdateNow()},
 		Step: fleet.StepTrial, SHA256: s.sha}
@@ -607,9 +420,6 @@ func childApply(ctx context.Context, dir, exe string, s childStaged, log *slog.L
 		rolledBack(dir, st, reason, log)
 		return false
 	}
-	// A first run that had not ended when the master had to be answered
-	// (stage): it is what says this binary runs here and is the version
-	// asked for, so the trial waits for it.
 	if err := s.firstRan(ctx, log); err != nil {
 		return fail(err.Error())
 	}
@@ -654,8 +464,6 @@ func childApply(ctx context.Context, dir, exe string, s childStaged, log *slog.L
 	return true
 }
 
-// childProc is a child process of a child: a trial, or (Windows) the child a
-// keeper keeps. It reads its standard input and ends when that closes.
 type childProc struct {
 	cmd   *exec.Cmd
 	in    io.Closer
@@ -664,10 +472,9 @@ type childProc struct {
 	err   error
 	once  sync.Once
 	until time.Duration
-	said  *tailBuffer // the end of what it wrote to standard error
+	said  *tailBuffer
 }
 
-// tailBuffer keeps the last bytes written to it.
 type tailBuffer struct {
 	mu  sync.Mutex
 	buf []byte
@@ -683,7 +490,6 @@ func (t *tailBuffer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// last is the last line written that is not empty, cut short.
 func (t *tailBuffer) last() string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -701,14 +507,12 @@ func startChildProc(exe, dir string, mode string) (*childProc, error) {
 	said := &tailBuffer{}
 	cmd.Stderr = said
 	if mode == "--kept" && runtime.GOOS != "windows" {
-		// A kept child off Windows writes its log where this process does (a
-		// file an operator redirected it to): the log goes on after an update.
 		cmd.Stderr = os.Stderr
 	}
 	var in io.WriteCloser
 	var err error
 	procprotect.Child(cmd)
-	procprotect.Ordinary(func() { // the pipes, its input and its standard error, are made here
+	procprotect.Ordinary(func() {
 		if in, err = cmd.StdinPipe(); err == nil {
 			err = cmd.Start()
 		}
@@ -725,8 +529,6 @@ func startChildProc(exe, dir string, mode string) (*childProc, error) {
 	return p, nil
 }
 
-// stop asks the process to end (its standard input closes), and kills it if
-// it has not within until.
 func (p *childProc) stop() {
 	p.once.Do(func() {
 		_ = p.in.Close()
@@ -740,8 +542,6 @@ func (p *childProc) stop() {
 	})
 }
 
-// result is how the process ended, in words, with the last line it wrote
-// to standard error. Call it after done.
 func (p *childProc) result() string {
 	out := "it exited with code 0"
 	var exit *exec.ExitError
@@ -756,7 +556,6 @@ func (p *childProc) result() string {
 	return out
 }
 
-// code is the process's exit code, -1 when it did not exit by itself.
 func (p *childProc) code() int {
 	var exit *exec.ExitError
 	switch {
@@ -768,15 +567,6 @@ func (p *childProc) code() int {
 	return -1
 }
 
-// childKeep runs the child at exe as `child run --kept` until ctx ends,
-// which it passes on by closing the child's standard input. A child that
-// exits with childRestartCode is started again, from whatever binary is at
-// exe by then: after its own update, or after it put the old one back. Any
-// other end is this process's end, with the same code. The keeper holds
-// nothing of the child's (no link, no audit log, no tools). On Windows it is
-// in this process's job, so the child dies with it however it ends; on a
-// system with no exec (childReplace) the child ends when its standard input
-// closes, which this process's end does.
 func childKeep(ctx context.Context, exe, dir string, log *slog.Logger) error {
 	for first := true; ; first = false {
 		p, err := startChildProc(exe, dir, "--kept")
@@ -794,7 +584,7 @@ func childKeep(ctx context.Context, exe, dir string, log *slog.Logger) error {
 		}
 		p.stop()
 		switch p.code() {
-		case 0: // stopped by itself: revoked
+		case 0:
 			return nil
 		case childRestartCode:
 		default:
@@ -805,12 +595,6 @@ func childKeep(ctx context.Context, exe, dir string, log *slog.Logger) error {
 	}
 }
 
-// childSwap is selfupdate.Swap on the verdict chk adds up to
-// (selfupdate.Decide, TEN-636), with room made for it: on Windows the
-// previous binary may still run (a keeper, childKeep), and a running binary
-// cannot be deleted but can be renamed, so it is renamed aside to be
-// deleted once it has exited. With no verdict nothing is moved, and Swap
-// refuses.
 func childSwap(exe, staged string, chk selfupdate.Checked) (waited time.Duration, err error) {
 	v := selfupdate.Decide(chk)
 	prev := selfupdate.PrevPath(exe)
@@ -824,10 +608,6 @@ func childSwap(exe, staged string, chk selfupdate.Checked) (waited time.Duration
 	return selfupdate.Swap(exe, staged, v)
 }
 
-// sweepOldBinaries deletes the binaries an update or a rollback set aside
-// because their process was still running: those childSwap renamed, and the
-// one a rollback on Windows parked (selfupdate.RemoveParked). Each goes once
-// its process has exited; one that still runs stays for the next sweep.
 func sweepOldBinaries(exe string) {
 	old, _ := filepath.Glob(selfupdate.PrevPath(exe) + ".*.old")
 	for _, p := range old {
@@ -836,24 +616,17 @@ func sweepOldBinaries(exe string) {
 	selfupdate.RemoveParked(exe)
 }
 
-// --- what the next process does ---
-
-// childPending is an update in progress as a starting child finds it.
 type childPending struct {
 	dir string
 	log *slog.Logger
 
 	mu        sync.Mutex
 	st        fleet.ChildUpdate
-	confirm   bool          // this process is the new version, and must reach the master
-	confirmed chan struct{} // closed by the hello that does
-	expired   bool          // the deadline passed first: no hello confirms it any more
+	confirm   bool
+	confirmed chan struct{}
+	expired   bool
 }
 
-// settleChildUpdate finishes what the last process on dir left of an update.
-// It returns the update this process has to confirm, if it is the new
-// version on its first run; otherwise it records an unfinished update as
-// rolled back, since the installed binary is the old one until StepCommit.
 func settleChildUpdate(dir, exe string, log *slog.Logger) *childPending {
 	sweepOldBinaries(exe)
 	st, ok, err := fleet.ReadChildUpdate(dir)
@@ -878,9 +651,6 @@ func settleChildUpdate(dir, exe string, log *slog.Logger) *childPending {
 	return p
 }
 
-// hello is fleet.ClientConfig.Hello: what this child says of the last
-// update, and, for the new version on its first run, the moment the update
-// is done: the master is saying hello.
 func (p *childPending) hello() *fleet.UpdateReport {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -893,8 +663,6 @@ func (p *childPending) hello() *fleet.UpdateReport {
 		p.log.Info("fleet child: updated; the new version reached the master", "from", p.st.From, "to", p.st.To)
 		close(p.confirmed)
 	}
-	// The file as it is now: an update this process applied and rolled back
-	// since it started is told too.
 	st, ok, _ := fleet.ReadChildUpdate(p.dir)
 	if !ok {
 		return nil
@@ -902,8 +670,6 @@ func (p *childPending) hello() *fleet.UpdateReport {
 	return reportOf(st)
 }
 
-// trialHello is the trial's Hello: the hello is the proof the old child is
-// waiting for.
 func trialHello(dir string) func() *fleet.UpdateReport {
 	return func() *fleet.UpdateReport {
 		st, ok, _ := fleet.ReadChildUpdate(dir)
@@ -926,8 +692,6 @@ func reportOf(st fleet.ChildUpdate) *fleet.UpdateReport {
 	return &r
 }
 
-// expire is the deadline of an update this process must confirm: false when
-// the hello came first; true when it did not, and then no hello confirms it.
 func (p *childPending) expire() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -938,8 +702,6 @@ func (p *childPending) expire() bool {
 	return true
 }
 
-// rollBack is the new version giving up its place: the old binary goes back
-// where it was, and the update is recorded as rolled back.
 func (p *childPending) rollBack(exe string) error {
 	if err := selfupdate.Rollback(exe); err != nil {
 		return err

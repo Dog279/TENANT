@@ -17,15 +17,12 @@ import (
 	"tenant/internal/plugins/osys"
 )
 
-// copyRig is a master and one child, each with the real OS file tools: this
-// computer's with a secret file of its own, the child's with the link as its
-// approval gate.
 type copyRig struct {
 	*fleetToolRig
-	here, there string // a folder on each side
-	secret      string // a file this computer's tools refuse
+	here, there string
+	secret      string
 	kid         *fleetKid
-	served      *kidTools // what the child serves: the real tools, behind a hook
+	served      *kidTools
 }
 
 func newCopyRig(t *testing.T) *copyRig {
@@ -53,8 +50,6 @@ func sha(s string) string {
 	return hex.EncodeToString(h[:])
 }
 
-// manyPages is text of several os_read_file pages, with CRLF lines, lines of
-// very different lengths and characters of every width.
 func manyPages() string {
 	var b strings.Builder
 	for i := 0; b.Len() < 350_000; i++ {
@@ -103,7 +98,6 @@ func TestFleetCopy_BothDirections(t *testing.T) {
 			if got, err := os.ReadFile(remote); err != nil || string(got) != content {
 				t.Fatalf("the machine's file differs (%v): %d bytes, want %d", err, len(got), len(content))
 			}
-			// The write asked, once, on a card that names the machine; the reads did not.
 			if n, card := c.prompts(); n != before+1 || card.Host != c.kid.id || card.Action != "os_write" {
 				t.Fatalf("%d prompts for one copy, the last %+v", n-before, card)
 			}
@@ -140,7 +134,7 @@ func TestFleetCopy_Refusals(t *testing.T) {
 			t.Fatalf("%s was written", p)
 		}
 	}
-	big := strings.Repeat(strings.Repeat("y", 99)+"\n", fleetMaxContent/100+1) // just over the cap
+	big := strings.Repeat(strings.Repeat("y", 99)+"\n", fleetMaxContent/100+1)
 	for name, tc := range map[string]struct{ content, want string }{
 		"oversize":    {big, "larger than the 3145728 bytes (3 MiB) one copy moves"},
 		"binary":      {"PK\x03\x04\xff\xfe\x00binary", "not UTF-8 text"},
@@ -150,13 +144,11 @@ func TestFleetCopy_Refusals(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			before, _ := c.prompts()
-			// From this computer: nothing is written on the machine.
 			src, dst := write(c.here, name+".src", tc.content), filepath.Join(c.there, name+".dst")
 			if out, isErr := c.copy("to_host", src, dst); !isErr || !strings.Contains(out, tc.want) || !strings.Contains(out, "on this computer") {
 				t.Fatalf("to the machine: %.300s", out)
 			}
 			absent(dst)
-			// From the machine: nothing is written here.
 			src, dst = write(c.there, name+".src", tc.content), filepath.Join(c.here, name+".dst")
 			if out, isErr := c.copy("from_host", dst, src); !isErr || !strings.Contains(out, tc.want) || !strings.Contains(out, "on box") {
 				t.Fatalf("from the machine: %.300s", out)
@@ -168,7 +160,6 @@ func TestFleetCopy_Refusals(t *testing.T) {
 		})
 	}
 
-	// Each side's own path rules hold, in both directions.
 	sent, _ := c.served.seen()
 	if out, isErr := c.copy("to_host", c.secret, filepath.Join(c.there, "leak.json")); !isErr || !strings.Contains(out, "fleet_copy stopped reading") || !strings.Contains(out, "on this computer") {
 		t.Fatalf("this computer's secret file as the source: %s", out)
@@ -195,12 +186,10 @@ func TestFleetCopy_Refusals(t *testing.T) {
 	if b, _ := os.ReadFile(key); string(b) != "PRIVATE\n" {
 		t.Fatalf("the machine's secret file was overwritten: %s", b)
 	}
-	// A source that is not there.
 	if out, isErr := c.copy("to_host", filepath.Join(c.here, "nope.txt"), filepath.Join(c.there, "nope.txt")); !isErr || !strings.Contains(out, "fleet_copy stopped reading") {
 		t.Fatalf("a missing source: %s", out)
 	}
 
-	// The write is the machine's to gate, and a denial stops the copy.
 	c.answers(control.DenyOnce)
 	dst := filepath.Join(c.there, "denied.txt")
 	out, isErr := c.copy("to_host", src, dst)
@@ -209,14 +198,12 @@ func TestFleetCopy_Refusals(t *testing.T) {
 	}
 	absent(dst)
 
-	// Without this computer's own file tools there is no copy.
 	c.plugin.host = nil
 	if out, isErr := c.copy("to_host", src, dst); !isErr || !strings.Contains(out, "its own file tools are not available here") {
 		t.Fatalf("no file tools here: %s", out)
 	}
 }
 
-// A copy that does not read back as it was sent is an error, whoever changed it.
 func TestFleetCopy_SHAMismatch(t *testing.T) {
 	c := newCopyRig(t)
 	real := c.served.on
@@ -226,7 +213,6 @@ func TestFleetCopy_SHAMismatch(t *testing.T) {
 	}
 	dst := filepath.Join(c.there, "conf.txt")
 
-	// A machine that writes something else than it was given.
 	c.served.mu.Lock()
 	c.served.on = func(ctx context.Context, call model.ToolCall) (string, bool, error) {
 		if call.Name == "os_write_file" {
@@ -243,7 +229,6 @@ func TestFleetCopy_SHAMismatch(t *testing.T) {
 		t.Fatalf("a machine that wrote something else: %s", out)
 	}
 
-	// A machine that reads back something else than it holds.
 	c.served.mu.Lock()
 	c.served.on = func(ctx context.Context, call model.ToolCall) (string, bool, error) {
 		if call.Name == "os_read_file" {
@@ -256,8 +241,6 @@ func TestFleetCopy_SHAMismatch(t *testing.T) {
 		t.Fatalf("a machine that read back something else: %s", out)
 	}
 
-	// A machine that takes the write and then cannot show it: not verified,
-	// and said to be so, in that machine's words.
 	c.served.mu.Lock()
 	c.served.on = func(ctx context.Context, call model.ToolCall) (string, bool, error) {
 		if call.Name == "os_read_file" {
@@ -269,7 +252,6 @@ func TestFleetCopy_SHAMismatch(t *testing.T) {
 	if out, isErr := c.copy("to_host", src, dst); !isErr || !strings.Contains(out, "fleet_copy stopped after the write, reading back "+dst+" on box: read failed: ⟨U+001B⟩[31mdisk on fire") {
 		t.Fatalf("a machine that could not read the copy back: %s", out)
 	}
-	// A page the link had to clip is not a page of the file.
 	c.served.mu.Lock()
 	c.served.on = func(context.Context, model.ToolCall) (string, bool, error) {
 		return strings.Repeat("0123456789abcdef", 100<<10), false, nil
@@ -282,7 +264,6 @@ func TestFleetCopy_SHAMismatch(t *testing.T) {
 		t.Fatal("a clipped page was written here")
 	}
 
-	// A machine whose pages never end is stopped by the cap, not followed.
 	page := strings.Repeat("spam\n", 10_000)
 	var asked int
 	c.served.mu.Lock()
@@ -301,8 +282,6 @@ func TestFleetCopy_SHAMismatch(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(c.here, "endless.txt")); err == nil {
 		t.Fatal("part of an endless file was written here")
 	}
-	// Nor is one that hands out a line a page: three million round trips
-	// would fit under the size cap.
 	asked = 0
 	c.served.mu.Lock()
 	c.served.on = func(_ context.Context, call model.ToolCall) (string, bool, error) {

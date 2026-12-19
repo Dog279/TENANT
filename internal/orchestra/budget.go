@@ -10,17 +10,6 @@ import (
 	"time"
 )
 
-// Budgets is the operator-configurable resource envelope for one agent team
-// run. The run limits (agents, tool calls, tokens, cost, wall time) are OFF
-// unless set: 0 or missing means unlimited, a positive value turns that one
-// limit on (TEN-508). Tokens are free on local hardware, and a limit nobody
-// chose ended real work partway through. The machine guards (concurrent
-// sub-agents, browsers, bus history) keep their defaults when unset.
-//
-// Cost is estimated from backend-reported token usage and the configured
-// per-million-token rates, which are 0 (no estimate) unless set: many
-// deployments use private or local endpoints whose prices aren't public, so
-// a guessed hosted rate would be wrong. A cost limit needs the rates set.
 type Budgets struct {
 	MaxConcurrentSubagents int           `json:"max_concurrent_subagents,omitempty"`
 	MaxAgentsPerRun        int           `json:"max_agents_per_run,omitempty"`
@@ -36,8 +25,6 @@ type Budgets struct {
 	OutputCostPerMillionUSD float64 `json:"output_cost_per_million_usd,omitempty"`
 }
 
-// UnmarshalJSON reads max_wall_time as a duration ("30m", "2h") as well as
-// the integer nanoseconds a time.Duration encodes to, which older files hold.
 func (b *Budgets) UnmarshalJSON(data []byte) error {
 	type plain Budgets
 	aux := struct {
@@ -70,7 +57,6 @@ func (b *Budgets) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// MarshalJSON writes max_wall_time as a duration a person can read and edit.
 func (b Budgets) MarshalJSON() ([]byte, error) {
 	type plain Budgets
 	aux := struct {
@@ -83,8 +69,6 @@ func (b Budgets) MarshalJSON() ([]byte, error) {
 	return json.Marshal(aux)
 }
 
-// DefaultBudgets returns the envelope an unset config gets: the machine guards
-// only. Every run limit is off (0) until the operator sets it (TEN-508).
 func DefaultBudgets() Budgets {
 	return Budgets{
 		MaxConcurrentSubagents: 4,
@@ -93,9 +77,6 @@ func DefaultBudgets() Budgets {
 	}
 }
 
-// WithDefaults fills the unset machine guards from DefaultBudgets. Run limits
-// and cost rates stay as set: 0 is off (no limit, no cost estimate), and a
-// negative value, which older files used for "free", reads as 0.
 func (b Budgets) WithDefaults() Budgets {
 	d := DefaultBudgets()
 	if b.MaxConcurrentSubagents <= 0 {
@@ -118,16 +99,13 @@ func (b Budgets) WithDefaults() Budgets {
 	return b
 }
 
-// LimitRow is one budget, render-ready for the settings surfaces (the
-// dashboard's Helpers page, the TUI's /agents limits).
 type LimitRow struct {
-	Name  string // what it limits
-	Key   string // its key under "budgets" in config.json
-	Value string // the effective value, "off" when unset
-	Note  string // how to turn it on, or what it guards
+	Name  string
+	Key   string
+	Value string
+	Note  string
 }
 
-// LimitRows lists b's limits for display, run limits first.
 func (b Budgets) LimitRows() []LimitRow {
 	b = b.WithDefaults()
 	num := func(n int) string {
@@ -167,8 +145,6 @@ func (b Budgets) LimitRows() []LimitRow {
 	}
 }
 
-// BudgetStatus is a point-in-time, race-free projection for the TUI,
-// dashboard, event log, and tests.
 type BudgetStatus struct {
 	Limits            Budgets        `json:"limits"`
 	RunID             uint64         `json:"run_id"`
@@ -220,7 +196,6 @@ func (s BudgetStatus) String() string {
 		s.Limits.MaxBrowserInstances, s.Elapsed.Round(time.Second), wall)
 }
 
-// LimitError is returned when the runtime structurally refuses work.
 type LimitError struct {
 	Resource string
 	Used     string
@@ -233,9 +208,6 @@ func (e *LimitError) Error() string {
 
 var errRunEnded = errors.New("orchestra: team run ended")
 
-// Governor owns one team run's resource accounting and cancellation root.
-// Every spawned agent context descends from runCtx, so terminating a run
-// propagates cancellation through the whole team tree.
 type Governor struct {
 	beginMu    sync.Mutex
 	mu         sync.Mutex
@@ -267,15 +239,12 @@ func NewGovernor(b Budgets, observe func(BudgetStatus)) *Governor {
 
 func (g *Governor) Limits() Budgets { g.mu.Lock(); defer g.mu.Unlock(); return g.limits }
 
-// Begin starts a fresh run, cancelling any prior open run first.
 func (g *Governor) Begin(parent context.Context) context.Context {
 	g.beginMu.Lock()
 	defer g.beginMu.Unlock()
 	return g.begin(parent)
 }
 
-// Ensure begins a run only when none is open. It serializes simultaneous
-// spawn_agent calls so parallel fan-out cannot reset/cancel its siblings.
 func (g *Governor) Ensure(parent context.Context) context.Context {
 	g.beginMu.Lock()
 	defer g.beginMu.Unlock()
@@ -289,11 +258,6 @@ func (g *Governor) Ensure(parent context.Context) context.Context {
 	return g.begin(parent)
 }
 
-// EnsureAgent is Ensure and AcquireAgent in one step, under the lock
-// EndIfIdle decides under: the run a spawn opens or joins can't be ended
-// between the two, as another turn's team_await did (TEN-326). A run that
-// was terminated and has no agent left is over: the spawn opens a fresh one
-// rather than being refused until somebody awaits.
 func (g *Governor) EnsureAgent(parent context.Context) (context.Context, func(), error) {
 	g.beginMu.Lock()
 	g.mu.Lock()
@@ -327,8 +291,6 @@ func (g *Governor) begin(parent context.Context) context.Context {
 	return ctx
 }
 
-// beginLocked starts a fresh run under g.mu. retire stops the old run's
-// timers and cancels its context; the caller runs it once g.mu is let go.
 func (g *Governor) beginLocked(parent context.Context) (retire func()) {
 	if parent == nil {
 		parent = context.Background()
@@ -373,23 +335,14 @@ func (g *Governor) Active() bool {
 	return g.open
 }
 
-// End closes the accounting window. It is safe after termination and does not
-// overwrite the authoritative termination reason.
 func (g *Governor) End() {
 	g.end("", false)
 }
 
-// EndWithReason closes the window and preserves an operator-facing reason for
-// an early join/timeout cancellation.
 func (g *Governor) EndWithReason(reason string) {
 	g.end(reason, false)
 }
 
-// EndIfIdle closes the window only when no agent holds a slot, deciding under
-// the lock that admits them, so an agent admitted meanwhile keeps the run
-// open. team_await ends a run this way once its children have joined: a
-// Status check, then End, let another turn's spawn join the run in between,
-// and ended it under that spawn (TEN-326). It reports whether it closed it.
 func (g *Governor) EndIfIdle() bool {
 	return g.end("", true)
 }
@@ -431,8 +384,6 @@ func (g *Governor) Status() BudgetStatus {
 	return g.snapshotLocked()
 }
 
-// AcquireAgent reserves both the total-run and concurrent-agent slots and
-// returns a child of the run cancellation context.
 func (g *Governor) AcquireAgent() (context.Context, func(), error) {
 	g.mu.Lock()
 	ctx, release, err := g.acquireLocked()
@@ -444,7 +395,6 @@ func (g *Governor) AcquireAgent() (context.Context, func(), error) {
 	return ctx, release, err
 }
 
-// acquireLocked is AcquireAgent under g.mu.
 func (g *Governor) acquireLocked() (context.Context, func(), error) {
 	if !g.open {
 		return nil, nil, fmt.Errorf("orchestra: no active team run")
@@ -478,12 +428,6 @@ func (g *Governor) acquireLocked() (context.Context, func(), error) {
 	return ctx, release, nil
 }
 
-// AcquireToolCall reserves one call of turn, the turn making it, before
-// dispatch. A refusal happens before the underlying tool is invoked. The
-// run's cap ends the run; a turn past its per-turn cap is refused alone, and
-// the run, every other turn and every sub-agent in it go on (TEN-326). ctx
-// is the call's: when it ends, so does the turn's count, so the counts are
-// the live turns'.
 func (g *Governor) AcquireToolCall(ctx context.Context, turn string) error {
 	g.mu.Lock()
 	if !g.open || g.overLocked() {
@@ -522,8 +466,6 @@ func (g *Governor) AcquireToolCall(ctx context.Context, turn string) error {
 	return nil
 }
 
-// releaseTurn drops a finished turn's count, unless a later run has replaced
-// the counts it was in (begin resets them).
 func (g *Governor) releaseTurn(runID uint64, turn string) {
 	g.mu.Lock()
 	if g.runID != runID {
@@ -536,9 +478,6 @@ func (g *Governor) releaseTurn(runID uint64, turn string) {
 	g.notify(st)
 }
 
-// RecordUsage accounts one completed model call. Token and cost exhaustion,
-// when those limits are set, cancel the run before another model/tool step
-// can begin.
 func (g *Governor) RecordUsage(prompt, completion int) error {
 	if prompt < 0 {
 		prompt = 0
@@ -574,7 +513,6 @@ func (g *Governor) RecordUsage(prompt, completion int) error {
 	return err
 }
 
-// AcquireBrowser reserves a browser process slot before Chrome is launched.
 func (g *Governor) AcquireBrowser() (func(), error) {
 	g.mu.Lock()
 	if g.terminated && !g.overLocked() {
@@ -622,10 +560,6 @@ func (g *Governor) terminateRun(runID uint64, reason string) {
 
 func (g *Governor) markTerminatedLocked(reason string) { g.terminated, g.reason = true, reason }
 
-// overLocked reports a run that was terminated and has no agent left in it:
-// it refuses nothing more (tool calls, browsers), and the next spawn opens a
-// fresh run in its place. A terminated run still winding its agents down
-// refuses (TEN-326).
 func (g *Governor) overLocked() bool { return g.terminated && g.activeAgents == 0 }
 
 func (g *Governor) snapshotLocked() BudgetStatus {

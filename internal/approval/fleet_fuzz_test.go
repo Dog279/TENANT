@@ -14,7 +14,6 @@ import (
 	"tenant/internal/control"
 )
 
-// dice reads small choices off a fuzz input; past its end every choice is 0.
 type dice struct {
 	b []byte
 	i int
@@ -41,7 +40,6 @@ var (
 	fuzzAnswers = []control.ApprovalDecision{control.DenyOnce, control.ApproveOnce, control.ApproveSession, control.ApproveAlways}
 )
 
-// scheme rolls a scheme: a mode for every category and up to five rules.
 func (d *dice) scheme() Scheme {
 	s := Scheme{Permissions: map[string]string{}, ToolRules: map[string]string{}}
 	for _, c := range Categories {
@@ -53,20 +51,6 @@ func (d *dice) scheme() Scheme {
 	return s
 }
 
-// FuzzFleetDecision rolls a master, two machines, an origin and a few
-// requests in a row, and holds every decision to the fleet's invariants:
-//
-//   - deny dominance: an origin that is closed or refuses, or a machine whose
-//     scheme denies, means no, with nobody asked;
-//   - ask beats allow: an origin that asks never lets an action through unasked;
-//   - nobody to ask means nobody is asked, and an ask is a no;
-//   - nothing runs unasked on a machine without a rule or a mode in that
-//     machine's own scheme that allows it (never the master's rules, modes,
-//     flags or read-only judgement, never an earlier "for this session");
-//   - no leakage: whatever is answered on a machine's card, only that
-//     machine's scheme can change: not the other machine's, not the master's
-//     rules or modes, not the origin's own settings; and it changes only on
-//     "always".
 func FuzzFleetDecision(f *testing.F) {
 	f.Add([]byte{})
 	f.Add([]byte{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 3})
@@ -80,9 +64,6 @@ func FuzzFleetDecision(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		d := &dice{b: data}
-		// The master: its own modes, rules, a launch-flag grant, a session grant
-		// and a read-only judgement that calls everything read-only. None of it
-		// may decide for a machine.
 		host := newTestBroker(nil)
 		master := NewRules()
 		host.SetRules(master)
@@ -99,11 +80,10 @@ func FuzzFleetDecision(f *testing.F) {
 				t.Fatal(err)
 			}
 		}
-		for range d.n(4) { // some fleet rules, which must move no machine either
+		for range d.n(4) {
 			_ = fleet.Rules().Set(fuzzRules[d.n(len(fuzzRules))], fuzzModes[d.n(3)])
 		}
 
-		// The surface that asks, with the operator's answers counted.
 		var shown []control.ApprovalRequest
 		answer := control.DenyOnce
 		asker := newTestDiscordBroker(nil)
@@ -121,15 +101,15 @@ func FuzzFleetDecision(f *testing.F) {
 		var o Origin
 		attended := true
 		switch d.n(5) {
-		case 0, 1: // this computer: no check of its own
+		case 0, 1:
 			o = Origin{Name: "local", Open: true, Asker: asker}
-		case 2: // a relay, with its switch
+		case 2:
 			o = RelayOrigin(asker, d.n(5) != 0)
-		case 3: // a relay with nobody behind it
+		case 3:
 			silent := newTestDiscordBroker(nil)
 			silent.LoadModes(rs.Permissions, Categories)
 			o, attended = RelayOrigin(silent, d.n(5) != 0), false
-		default: // a cron job
+		default:
 			var list []string
 			for i, id := range []string{"aaaa", "bbbb", "gone"} {
 				if d.n(3) != 0 || i == 2 {
@@ -149,10 +129,9 @@ func FuzzFleetDecision(f *testing.F) {
 			answer = fuzzAnswers[d.n(len(fuzzAnswers))]
 			cat := testCategorize(action)
 
-			// What must hold, read off the state before the call.
 			a, _ := fleet.Scheme("aaaa")
 			child, _ := fleet.Child("aaaa")
-			mayReach := o.Open && (o.Machines == nil || slices.Contains(o.Machines, "aaaa")) // worked out here, not asked of the code under test
+			mayReach := o.Open && (o.Machines == nil || slices.Contains(o.Machines, "aaaa"))
 			reachErr := fleet.For(o, Machine{ID: "aaaa"}).Reach()
 			origin := ModeAllow
 			if o.Verdict != nil {
@@ -169,9 +148,8 @@ func FuzzFleetDecision(f *testing.F) {
 			targetDenies := (toolHit && toolMode == "deny") || cmdMode == "deny" || (mode == "deny" && !toolHit && !cmdHit)
 			reason := (action == "os_exec" && cmdMode == "allow") ||
 				(toolHit && toolMode == "allow" && (!explicit || toolPat == action)) ||
-				(!explicit && mode == "allow") // no session grant counts: a machine has none
+				(!explicit && mode == "allow")
 
-			// Everything a machine's card must never change.
 			others := func() map[string]string {
 				return map[string]string{
 					"machine bbbb":        schemeJSON(mustScheme(t, fleet, "bbbb")),
@@ -244,12 +222,6 @@ func mustScheme(t *testing.T, f *Fleet, id string) Scheme {
 	return s
 }
 
-// FuzzFleetSchemes feeds Load a settings file's fleet keys as anyone might
-// have written them. Whatever they are: no panic; a machine is reachable only
-// if its entry is, strictly, a scheme (an object with only the two known
-// keys, every category, mode and rule valid); a machine that is not is
-// refused everything and its text survives a save; and what is saved loads
-// again as the same thing.
 func FuzzFleetSchemes(f *testing.F) {
 	for _, seed := range [][3]string{
 		{"aaaa", `{"permissions":{"exec":"allow","send":"off"},"tool_rules":{"os_exec(rm *)":"deny","web_interact":"yes"}}`, `{"os_exec(systemctl status *)":"allow"}`},
@@ -296,7 +268,6 @@ func FuzzFleetSchemes(f *testing.F) {
 			t.Fatalf("reachable %v, but Scheme says %v", reachable, err)
 		}
 		if err != nil {
-			// No scheme: refused, told, and kept as written.
 			if local.Confirm(context.Background(), "os_exec", "uptime") || len(host.Pending()) != 0 {
 				t.Fatal("a machine with no readable scheme was approved or asked about")
 			}
@@ -304,7 +275,6 @@ func FuzzFleetSchemes(f *testing.F) {
 				t.Fatalf("an unreadable entry: problems %v, saved back as %q", problems, schemes[id])
 			}
 		} else {
-			// A scheme: the entry is strictly one, and it is whole and valid.
 			if !machineID.MatchString(id) {
 				t.Fatalf("the key %q is not a machine id", id)
 			}
@@ -312,7 +282,7 @@ func FuzzFleetSchemes(f *testing.F) {
 			if json.Unmarshal(raw, &obj) != nil || obj == nil {
 				t.Fatalf("%q is not a JSON object, yet it loaded as a scheme", raw)
 			}
-			modes, rules := 0, 0 // how many keys the decoder would read as each field
+			modes, rules := 0, 0
 			for k := range obj {
 				switch {
 				case strings.EqualFold(k, "permissions"):
@@ -339,7 +309,6 @@ func FuzzFleetSchemes(f *testing.F) {
 					t.Fatalf("rule %q: %q", p, m)
 				}
 			}
-			// Every mode it holds was written: a category it denies or allows is in the text.
 			var written Scheme
 			_ = json.Unmarshal(raw, &written)
 			for cat, m := range s.Permissions {
@@ -351,7 +320,6 @@ func FuzzFleetSchemes(f *testing.F) {
 				t.Fatalf("%d rule(s) loaded from %d written", len(s.ToolRules), len(written.ToolRules))
 			}
 		}
-		// The fleet's rules: usable or told, and kept as written when not.
 		if _, err := fleet.Inherit(Scheme{}); err != nil && !bytes.Equal(savedRules, rules) {
 			t.Fatalf("unreadable fleet rules saved back as %q", savedRules)
 		}
@@ -360,7 +328,6 @@ func FuzzFleetSchemes(f *testing.F) {
 				t.Fatalf("fleet rule %q: %q", p, m)
 			}
 		}
-		// What is saved loads again as the same thing, with the same refusals.
 		again := NewFleet(testCategorize)
 		_, problems2 := again.Load(schemes, savedRules)
 		if len(problems2) != len(problems) {
@@ -373,13 +340,6 @@ func FuzzFleetSchemes(f *testing.F) {
 	})
 }
 
-// FuzzFleetRequest sends a request for a machine with any id, name, action
-// and detail: the text a child, or a hand that edited fleet.json, controls.
-// Whatever it is: no panic; only the machine that has a scheme is ever
-// approved or asked about; an action id that is not plain text and a detail
-// too long to read are refused; and what the operator is shown starts with
-// that machine's label, in printable ASCII of bounded length, with the
-// request after it exactly as it came.
 func FuzzFleetRequest(f *testing.F) {
 	for _, seed := range [][4]string{
 		{"aaaa", "web-1", "os_exec", "uptime"},
@@ -402,7 +362,7 @@ func FuzzFleetRequest(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, id, name, action, detail string) {
 		fleet := NewFleet(testCategorize)
-		if err := fleet.Put("aaaa", Scheme{}); err != nil { // asks about everything
+		if err := fleet.Put("aaaa", Scheme{}); err != nil {
 			t.Fatal(err)
 		}
 		var shown []control.ApprovalRequest
@@ -421,7 +381,6 @@ func FuzzFleetRequest(f *testing.F) {
 			t.Fatalf("machine %q action %q detail of %d bytes: ok %v, %d prompt(s), want asked %v", id, action, len(detail), ok, len(shown), wantAsked)
 		}
 
-		// The label, for any id and name.
 		safe := m.safe()
 		label := safe.label()
 		if len(label) > len("[host ?")+10*64+3+len(` "`)+10*maxNameRunes+3+len(`"] `) {
@@ -441,8 +400,6 @@ func FuzzFleetRequest(f *testing.F) {
 		if !machineID.MatchString(id) && !strings.HasPrefix(label, "[host ?") {
 			t.Fatalf("an id that is not one is not marked: %q", label)
 		}
-		// The name sits between quotes it cannot close: every quote in it follows
-		// a backslash that is not itself escaped.
 		inner := strings.TrimSuffix(label[strings.Index(label, ` "`)+2:], `"] `)
 		for i, esc := 0, false; i < len(inner); i++ {
 			switch {

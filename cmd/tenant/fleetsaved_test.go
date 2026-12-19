@@ -1,10 +1,5 @@
 package main
 
-// fleetsaved_test.go: what a restart of the master keeps of the fleet's
-// updates and its rollout (TEN-552): fleet-updates.json written as they
-// change, read back by the Tenant that starts next, and a rollout cut in the
-// middle by the master going away.
-
 import (
 	"encoding/json"
 	"fmt"
@@ -19,16 +14,11 @@ import (
 	"tenant/internal/fleet"
 )
 
-// savedDoc is fleet-updates.json in dir, as it is on disk; ok is false when
-// it is not there or does not read.
 func savedDoc(dir string) (doc fleetSaved, raw []byte, ok bool) {
 	raw, err := os.ReadFile(filepath.Join(dir, fleetSavedName))
 	return doc, raw, err == nil && json.Unmarshal(raw, &doc) == nil
 }
 
-// Each machine's update and the rollout are written as they change. The next
-// Tenant reads them back: an update that had ended, as it ended; one that was
-// under way, ended by how far it had got.
 func TestFleetUpdatesSavedAndRestored(t *testing.T) {
 	dir := t.TempDir()
 	u := newFleetUpdates(dir)
@@ -71,8 +61,8 @@ func TestFleetUpdatesSavedAndRestored(t *testing.T) {
 	}
 	for _, c := range []struct {
 		id, stage, last string
-		unheard, cut    bool // cut: this Tenant's stop ended it
-		mayYetSay       bool // Cut: the machine's later word corrects it, and it is not "away"
+		unheard, cut    bool
+		mayYetSay       bool
 	}{
 		{"done", fleetUpdDone, "back on the new version 2.0.0", false, false, false},
 		{"back", fleetUpdRolledBack, `rolled back to "1.0.0": "it broke"`, false, false, false},
@@ -94,9 +84,6 @@ func TestFleetUpdatesSavedAndRestored(t *testing.T) {
 			t.Errorf("%s had ended and reads back otherwise: %+v, was %+v", c.id, st, was)
 		}
 	}
-	// What restore made of them is on disk, and reading it again changes nothing.
-	// The rollout is still in it: the file is written again before the rollout
-	// is handed on, and a Tenant that died there would have lost it.
 	if doc, _, ok := savedDoc(dir); !ok || doc.Machines["applying"].Stage != fleetUpdFailed || !doc.Machines["applying"].Unheard || doc.Rollout == nil || len(doc.Machines) != 6 {
 		t.Errorf("the file after restore: %+v, rollout %v, %d machines", doc.Machines["applying"], doc.Rollout, len(doc.Machines))
 	}
@@ -107,15 +94,9 @@ func TestFleetUpdatesSavedAndRestored(t *testing.T) {
 	if again, _ := next.State("applying"); len(again.Lines) != len(before.Lines) {
 		t.Errorf("a second restore spoke again: %q", again.Lines)
 	}
-	// The time on the word a machine already had about this version is kept
-	// too: without it a restarted master could not tell that word from a new one.
 	if st, _ := next.State("applying"); !st.Earlier.Equal(earlier) {
 		t.Errorf("the earlier word's time read back as %s, want %s", st.Earlier, earlier)
 	}
-	// A process that takes the fleet again reads the file again (another
-	// Tenant may have held the fleet in between). What it has itself stays
-	// while it runs, and when it is the same record or a later one; a saved
-	// record that started later replaces one of its own that has ended.
 	later := newFleetUpdates(dir)
 	later.runs["done"] = &fleetUpdateState{Machine: "done", Stage: fleetUpdSending, Started: began.Add(-time.Hour)}
 	later.runs["back"] = &fleetUpdateState{Machine: "back", Stage: fleetUpdDone, To: "3.0.0", Started: began.Add(time.Hour), Finished: began.Add(2 * time.Hour)}
@@ -134,9 +115,6 @@ func TestFleetUpdatesSavedAndRestored(t *testing.T) {
 	}
 }
 
-// A saved file that does not read, or holds nothing, does not stop the
-// master: restore says so and holds no record, and the next change writes a
-// file that reads.
 func TestFleetUpdatesSavedFileThatDoesNotRead(t *testing.T) {
 	for name, c := range map[string]struct {
 		content string
@@ -174,8 +152,6 @@ func TestFleetUpdatesSavedFileThatDoesNotRead(t *testing.T) {
 			}
 		})
 	}
-	// No file at all, and no data dir yet: no record, no error, and the first
-	// change makes both.
 	dir := filepath.Join(t.TempDir(), "not", "made", "yet")
 	u := newFleetUpdates(dir)
 	if ro, _, err := u.restore(); ro != nil || err != nil {
@@ -187,8 +163,6 @@ func TestFleetUpdatesSavedFileThatDoesNotRead(t *testing.T) {
 	}
 }
 
-// A machine whose update ended with nobody having its word is settled by
-// what it says on a later link, and by nothing else.
 func TestFleetUpdateHeardOnALaterLink(t *testing.T) {
 	r := newUpdateRig(t)
 	k, restart := r.kid("web1", func(p fleet.Update, _ func(func() *fleet.UpdateReport, string)) (fleet.UpdateAck, error) {
@@ -211,8 +185,6 @@ func TestFleetUpdateHeardOnALaterLink(t *testing.T) {
 		}
 	}
 
-	// Linked on what it had, with no word, a word about another update, or in
-	// its trial run: the record waits on.
 	quiet()
 	for name, hello := range map[string]func() *fleet.UpdateReport{
 		"no word": nil, "another update": said(fleet.UpdateRolledBack, "1.5.0", "an older story"), "its trial run": said(fleet.UpdateTrial, "2.0.0", "")} {
@@ -222,7 +194,6 @@ func TestFleetUpdateHeardOnALaterLink(t *testing.T) {
 			t.Errorf("%s settled the update: %+v", name, st)
 		}
 	}
-	// Offline: away since its link ended, and nothing settled.
 	k.stop()
 	r.online(k, false)
 	r.updates.heard(r.mgr, k.id)
@@ -237,7 +208,6 @@ func TestFleetUpdateHeardOnALaterLink(t *testing.T) {
 		t.Errorf("a process without the links says a machine is away: %q", v.Away)
 	}
 
-	// It says it rolled back, in words of its own.
 	restart(said(fleet.UpdateRolledBack, "2.0.0", "it \x1b]0;pwned\x07 broke"), "1.0.0")
 	r.updates.heard(r.mgr, k.id)
 	st := state()
@@ -248,27 +218,23 @@ func TestFleetUpdateHeardOnALaterLink(t *testing.T) {
 	if v := dashUpdate(st, &link); v.Away != "" {
 		t.Errorf("a machine that is back is still away: %q", v.Away)
 	}
-	r.updates.heard(r.mgr, k.id) // settled: a later link adds nothing
+	r.updates.heard(r.mgr, k.id)
 	if again := state(); len(again.Lines) != len(st.Lines) {
 		t.Errorf("a settled update was spoken of again: %q", again.Lines)
 	}
 
-	// It is back on the version it was sent, whatever it says of the update.
 	quiet()
 	restart(nil, "2.0.0")
 	r.updates.heard(r.mgr, k.id)
 	if st := state(); st.Unheard || st.Stage != fleetUpdDone || lastLine(st.Lines) != "the machine linked again: back on the new version 2.0.0" {
 		t.Errorf("done, heard later: %+v", st)
 	}
-	// It says it is done on a version it does not run: not taken as done.
 	quiet()
 	restart(said(fleet.UpdateDone, "2.0.0", ""), "1.0.0")
 	r.updates.heard(r.mgr, k.id)
 	if st := state(); !st.Unheard || st.Stage != fleetUpdFailed {
 		t.Errorf("done on a version it does not run was believed: %+v", st)
 	}
-	// A record that names no version (a saved file that was cut, or edited) is
-	// settled by nothing: a machine that reports no version would match it.
 	nameless := &fleetUpdateState{Machine: k.id, From: "1.0.0", Stage: fleetUpdApplying, Started: time.Now()}
 	r.updates.mu.Lock()
 	r.updates.runs[k.id] = nameless
@@ -282,7 +248,6 @@ func TestFleetUpdateHeardOnALaterLink(t *testing.T) {
 	if st := state(); !st.Unheard || st.Stage != fleetUpdFailed || len(st.Lines) != 1 {
 		t.Errorf("a record that names no version was settled by a machine that reports none: %+v", st)
 	}
-	// An update that is running is its own loop's to end.
 	r.updates.mu.Lock()
 	r.updates.runs[k.id] = &fleetUpdateState{Machine: k.id, To: "1.0.0", Stage: fleetUpdApplying, Started: time.Now()}
 	r.updates.mu.Unlock()
@@ -292,25 +257,14 @@ func TestFleetUpdateHeardOnALaterLink(t *testing.T) {
 	}
 }
 
-// TestRolloutAcrossAMasterRestart is a rollout of three machines, one at a
-// time, whose master goes away while the second is applying its update. The
-// master is real (a manager, its updates, its rollout) and so are the links;
-// "goes away" is what a kill leaves: the manager closed and the saved file as
-// it was at that moment, read by a second set of updates and rollout as the
-// Tenant that starts next reads it (fleetHub.restore).
-//
-// The Tenant that starts next reports exactly where the rollout stopped (the
-// first machine done, the second being updated, the third never started),
-// sends nothing more, and records what the second machine says on its next
-// link. A new rollout over the same machines then sends only to the third.
 func TestRolloutAcrossAMasterRestart(t *testing.T) {
 	if testing.Short() {
 		t.Skip("updates machines over real links, and waits out an update whose master is gone")
 	}
 	r := newUpdateRig(t)
 	var mu sync.Mutex
-	pieces := map[string]int{}              // the pieces each machine was sent
-	comesBack := map[string]bool{"a": true} // these restart into the new version once they hold it
+	pieces := map[string]int{}
+	comesBack := map[string]bool{"a": true}
 	done := func() *fleet.UpdateReport {
 		return &fleet.UpdateReport{From: "1.0.0", To: "2.0.0", State: fleet.UpdateDone}
 	}
@@ -339,11 +293,10 @@ func TestRolloutAcrossAMasterRestart(t *testing.T) {
 
 	first := r.updates
 	ro := newFleetRollout(first)
-	ro.holds = nil // this test's manager is not the process's hub
+	ro.holds = nil
 	if err := ro.Start(r.mgr, machines, fleetUpdateOpts{version: "v2.0.0"}, 1); err != nil {
 		t.Fatal(err)
 	}
-	// The master is killed while b applies: this is what its disk holds.
 	var disk []byte
 	eventually(t, "a is done and b is applying, on disk", func() bool {
 		doc, raw, ok := savedDoc(first.dataDir)
@@ -354,9 +307,6 @@ func TestRolloutAcrossAMasterRestart(t *testing.T) {
 		return statuses(*doc.Rollout) == a.id+"=done "+b.id+"=running "+c.id+"=waiting" && doc.Machines[b.id].Stage == fleetUpdApplying
 	})
 	_ = r.mgr.Close()
-	// The first master's goroutines are still in this process, where a kill
-	// would have ended them: they give up on b after the rig's five seconds,
-	// in their own data dir. The test ends after they do.
 	defer func() {
 		if s := waitRollout(t, ro); statuses(s) != a.id+"=done "+b.id+"=failed "+c.id+"=not_started" {
 			t.Errorf("the first master's own end: %s", statuses(s))
@@ -364,7 +314,6 @@ func TestRolloutAcrossAMasterRestart(t *testing.T) {
 	}()
 	sentB := sent("b")
 
-	// The Tenant that starts next, on what the disk held.
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, fleetSavedName), disk, 0o600); err != nil {
 		t.Fatal(err)
@@ -385,7 +334,7 @@ func TestRolloutAcrossAMasterRestart(t *testing.T) {
 		return err == nil
 	})
 	r.mu.Lock()
-	r.mgr = mgr // the rig closes it
+	r.mgr = mgr
 	r.mu.Unlock()
 	saved, at, err := updates.restore()
 	if err != nil || saved == nil {
@@ -395,7 +344,6 @@ func TestRolloutAcrossAMasterRestart(t *testing.T) {
 	held.Store(mgr)
 	updates.heardAll(mgr)
 
-	// Exactly where it stopped.
 	st, ok := rollout.State()
 	if !ok || !st.Over() || st.Stopped != fleetRolloutCut || !st.Finished.Equal(at) || st.Version != "v2.0.0" ||
 		statuses(st) != a.id+"=done "+b.id+"=interrupted "+c.id+"=not_started" {
@@ -424,8 +372,6 @@ func TestRolloutAcrossAMasterRestart(t *testing.T) {
 		t.Errorf("b took an update and has not been seen since: the page says %q, away %q", v.Status(), v.Away)
 	}
 
-	// b comes back on the new version: its word is recorded, and nothing was
-	// sent to it again.
 	restartB(done, "2.0.0")
 	eventually(t, "b's word on its next link is recorded", func() bool {
 		ub, _ = updates.State(b.id)
@@ -444,7 +390,6 @@ func TestRolloutAcrossAMasterRestart(t *testing.T) {
 		t.Errorf("the restarted master sent something by itself: b had %d pieces and has %d, c has %d", sentB, sent("b"), sent("c"))
 	}
 
-	// A new rollout over the same machines: only c is sent anything.
 	mu.Lock()
 	comesBack["c"] = true
 	mu.Unlock()
@@ -467,14 +412,6 @@ func TestRolloutAcrossAMasterRestart(t *testing.T) {
 	}
 }
 
-// A machine keeps its word about the last update until the next one starts
-// its trial run, which is after it has taken the archive and let its running
-// calls finish. So on a second try at a version that rolled back before, a
-// link the machine makes in between says what became of the FIRST try. That
-// word is not this update's: not for the master that is waiting (the machine
-// redials while its calls finish), and not for one that restarted meanwhile.
-// Found in review; the update rig's machine here says exactly what a real
-// child's file would hold at each moment.
 func TestFleetUpdateAnEarlierTrysWordIsNotThisOnes(t *testing.T) {
 	if testing.Short() {
 		t.Skip("updates a machine over a real link")
@@ -490,14 +427,14 @@ func TestFleetUpdateAnEarlierTrysWordIsNotThisOnes(t *testing.T) {
 		}
 	}
 	var mu sync.Mutex
-	var took time.Time // when the machine had the whole archive
+	var took time.Time
 	k, restart := r.kid("web1", func(p fleet.Update, again func(func() *fleet.UpdateReport, string)) (fleet.UpdateAck, error) {
 		ack := honest(p)
 		if ack.Applying {
 			mu.Lock()
 			took = time.Now()
 			mu.Unlock()
-			again(yesterday, "1.0.0") // it links again while its calls finish, with the only word it has
+			again(yesterday, "1.0.0")
 		}
 		return ack, nil
 	})
@@ -505,32 +442,29 @@ func TestFleetUpdateAnEarlierTrysWordIsNotThisOnes(t *testing.T) {
 		st, _ := r.updates.State(k.id)
 		return st
 	}
-	relinked := func() bool { // on a link made after it took the archive
+	relinked := func() bool {
 		mu.Lock()
 		defer mu.Unlock()
 		link, ok := machineStatus(r.mgr, k.id)
 		return ok && link.Online && !took.IsZero() && link.Since.After(took)
 	}
 
-	// The master is waiting. The machine starts with yesterday's word.
 	restart(yesterday, "1.0.0")
 	if err := r.updates.Start(r.mgr, k.id, fleetUpdateOpts{version: "v2.0.0"}); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "the machine links again after it took the archive", relinked)
-	time.Sleep(10 * fleetUpdatePoll) // the wait loop has looked at that link several times
+	time.Sleep(10 * fleetUpdatePoll)
 	if st := state(); st.Over() || st.Stage != fleetUpdApplying || !st.Earlier.Equal(yesterdayAt) {
 		t.Fatalf("yesterday's word ended today's update, or its time was not kept: %+v", st)
 	}
-	restart(today(fleet.UpdateTrial, ""), "1.0.0") // its trial run, then the new version
+	restart(today(fleet.UpdateTrial, ""), "1.0.0")
 	restart(today(fleet.UpdateDone, ""), "2.0.0")
 	eventually(t, "today's update ends", func() bool { return state().Over() })
 	if st := state(); st.Stage != fleetUpdDone || lastLine(st.Lines) != "back on the new version 2.0.0" {
 		t.Errorf("today's update, with the master waiting: %+v", st)
 	}
 
-	// The master restarted while the machine applied (restore ends the record
-	// so). The record is as Start and aim left it: yesterday's word's time in it.
 	quiet := func(cut bool) {
 		s := &fleetUpdateState{Machine: k.id, From: "1.0.0", To: "2.0.0", Stage: fleetUpdApplying, Started: time.Now()}
 		r.updates.mu.Lock()
@@ -557,7 +491,6 @@ func TestFleetUpdateAnEarlierTrysWordIsNotThisOnes(t *testing.T) {
 	if st := state(); st.Unheard || st.Stage != fleetUpdDone || lastLine(st.Lines) != "the machine linked again: back on the new version 2.0.0" {
 		t.Errorf("the machine runs 2.0.0 and its record says: %+v", st)
 	}
-	// Today's own rollback is today's word.
 	quiet(false)
 	restart(yesterday, "1.0.0")
 	r.updates.heard(r.mgr, k.id)
@@ -566,16 +499,12 @@ func TestFleetUpdateAnEarlierTrysWordIsNotThisOnes(t *testing.T) {
 	if st := state(); st.Unheard || st.Stage != fleetUpdRolledBack || lastLine(st.Lines) != `the machine linked again: rolled back to "1.0.0": "today's reason"` {
 		t.Errorf("today's rollback, heard later: %+v", st)
 	}
-	// A word about another version is no earlier word of this one.
 	other := &fleetUpdateState{Machine: "x"}
 	r.updates.aim(other, fleet.MachineStatus{Update: &fleet.UpdateReport{To: "1.5.0", State: fleet.UpdateDone, At: yesterdayAt}}, "2.0.0")
 	if other.To != "2.0.0" || !other.Earlier.IsZero() || !wordOn("2.0.0", time.Time{}, yesterday()) || wordOn("2.0.0", yesterdayAt, yesterday()) || wordOn("2.0.0", time.Time{}, nil) {
 		t.Errorf("aim took a word about another version for an earlier try, or wordOn is off: %+v", other)
 	}
 
-	// Cut while the archive was on its way: the record says nothing changed,
-	// most likely. It is not "away", yesterday's word does not touch it, and
-	// if the machine had all of it after all, its word corrects the record.
 	quiet(true)
 	restart(yesterday, "1.0.0")
 	r.updates.heard(r.mgr, k.id)
@@ -592,13 +521,6 @@ func TestFleetUpdateAnEarlierTrysWordIsNotThisOnes(t *testing.T) {
 	}
 }
 
-// A machine that is linked on the new version when the master gives up
-// waiting for its word is not left "failed, and waiting for its word". Its
-// link was told of while the update still ran, a link lasts, and nothing
-// would look again: so the wait looks once more as it ends. Found in review,
-// where the link came up between the wait's last look and its end; here the
-// machine comes back on the new version with no word of the update, which the
-// wait reads the same way.
 func TestFleetUpdateTheWaitLooksOnceMoreAsItGivesUp(t *testing.T) {
 	if testing.Short() {
 		t.Skip("waits out the time a machine is given to say how its update went")
@@ -626,20 +548,13 @@ func TestFleetUpdateTheWaitLooksOnceMoreAsItGivesUp(t *testing.T) {
 	}
 }
 
-// What a machine says on a later link settles its record in one step. Were
-// the record let go between "nobody has its word" and how it went, it would
-// read as running there: Start would refuse the machine ("is being updated
-// already"), and a save for another machine would write it down unfinished,
-// for the next Tenant to end as "stopped before anything was sent". Found in
-// review. A reader looks at the record the whole time it is settled, over and
-// over.
 func TestFleetUpdateHeardSettlesInOneStep(t *testing.T) {
 	r := newUpdateRig(t)
 	k, restart := r.kid("web1", func(p fleet.Update, _ func(func() *fleet.UpdateReport, string)) (fleet.UpdateAck, error) {
 		return honest(p), nil
 	})
 	restart(nil, "2.0.0")
-	u := newFleetUpdates("") // nothing is saved: only the record is looked at
+	u := newFleetUpdates("")
 	var running atomic.Int64
 	stop, stopped := make(chan struct{}), make(chan struct{})
 	go func() {
@@ -672,9 +587,6 @@ func TestFleetUpdateHeardSettlesInOneStep(t *testing.T) {
 	}
 }
 
-// The saved file is this Tenant's own, and what is read back from it is still
-// held to the bounds of what is written there: an update keeps no more lines
-// than one is given while it runs, however many the file holds.
 func TestFleetUpdatesSavedFileIsHeldToItsBounds(t *testing.T) {
 	dir := t.TempDir()
 	lines := make([]string, 500)

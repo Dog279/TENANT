@@ -11,32 +11,18 @@ import (
 	"time"
 )
 
-// The four parsers of bytes that come from outside the process. Each target
-// checks more than "does not panic": whatever a parser accepts must be
-// something the rest of the package can act on safely, and whatever it
-// refuses must come back empty.
-
 const (
-	// fuzzPrint is a certificate fingerprint (SHA-384), fuzzSum a SHA-256
-	// (an update's, or what a certificate from before the cnsa profile was
-	// pinned by).
 	fuzzPrint = "abababababababababababababababababababababababababababababababababababababababababababababababab"
 	fuzzSum   = "abababababababababababababababababababababababababababababababab"
-	// fuzzSeed is an enrollment key's seed: 32 bytes in base64url.
 	fuzzSeed  = "c2VlZC1zZWVkLXNlZWQtc2VlZC1zZWVkLXNlZWQtc2U"
-	fuzzLater = 4102444800 // 2100-01-01: a code in the seed corpus that does not expire
+	fuzzLater = 4102444800
 )
 
-// fuzzKey and fuzzProof are an enroll request's key and proof: the right
-// sizes, in standard base64, signing nothing.
 var (
 	fuzzKey   = base64.StdEncoding.EncodeToString(make([]byte, mldsa.MLDSA87PublicKeySize))
 	fuzzProof = base64.StdEncoding.EncodeToString(make([]byte, mldsa.MLDSA87SignatureSize))
 )
 
-// FuzzParseEnrollCode: the code an operator pastes into a new machine. The
-// input is tried as a whole code and as the payload of one, so the fuzzer
-// reaches the fields behind the base64.
 func FuzzParseEnrollCode(f *testing.F) {
 	good := enrollCode{Name: "box", Addresses: []string{"10.0.0.1:7443", "[::1]:7443"}, Fingerprint: fuzzPrint, Seed: fuzzSeed, Expires: fuzzLater}
 	payload, _ := json.Marshal(good)
@@ -89,8 +75,6 @@ func FuzzParseEnrollCode(f *testing.F) {
 	})
 }
 
-// FuzzParseStore: fleet.json as found on disk.
-// fuzzRecipient is the public half of a recovery identity.
 const fuzzRecipient = "age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p"
 
 func FuzzParseStore(f *testing.F) {
@@ -98,9 +82,6 @@ func FuzzParseStore(f *testing.F) {
 	other := strings.Replace(strings.Replace(machine, fuzzPrint, strings.Repeat("cd", 48), 1), `"box"`, `"other"`, 1)
 	good := `{"version":1,"addresses":["10.0.0.1:7443"],"machines":{"m0123456789abcdef":` + machine + `,"m00000000000000ff":` + other +
 		`},"enrollments":[{"name":"next","key_sha384":"` + fuzzPrint + `","expires":4102444800,"adopt":"m0123456789abcdef"}]}`
-	// A machine enrolled before the cnsa profile, half way to a new
-	// certificate, as a Tenant up to 0.4.0-beta.3 could leave it: refused
-	// unless it is revoked.
 	old := strings.Replace(strings.Replace(machine, `"`+fuzzPrint+`"`, `"`+fuzzSum+`","next_fingerprint":"`+strings.Repeat("ef", 48)+`"`, 1), `"box"`, `"old"`, 1)
 	for _, seed := range []string{
 		good,
@@ -124,7 +105,6 @@ func FuzzParseStore(f *testing.F) {
 		`{"version":1,"machines":{},"enrollments":[{"name":"a","secret_sha256":"x","expires":9223372036854775807}]}`,
 		`{"version":1,"addresses":["a:1","a:1","b:99999"],"machines":{}}`,
 		good + good,
-		// The recovery key (TEN-532): its public half and when it was proven.
 		`{"version":1,"machines":{},"recovery":"` + fuzzRecipient + `","recovery_proven":"2026-11-19T10:00:00Z"}`,
 		`{"version":1,"machines":{},"recovery":"` + fuzzRecipient + `"}`,
 		`{"version":1,"machines":{},"recovery_proven":"2026-11-19T10:00:00Z"}`,
@@ -147,10 +127,6 @@ func FuzzParseStore(f *testing.F) {
 			if !validID(id) || m == nil || m.ID != id || !validName(m.Name) || !m.State.valid() || m.Reported.validate() != nil {
 				t.Fatalf("accepted machine %q: %+v", id, m)
 			}
-			// A machine that may connect is pinned by an ML-DSA-87
-			// certificate's fingerprint and by nothing else. Only a revoked
-			// machine's record may keep an older pin, and no record keeps a
-			// certificate its machine was moving to.
 			if _, err := parseFingerprint(m.Fingerprint); err != nil {
 				if _, old := parseDigest(m.Fingerprint, oldPinLen/2); old != nil || m.State != StateRevoked {
 					t.Fatalf("accepted machine %q (%s) with fingerprint %q", id, m.State, m.Fingerprint)
@@ -173,8 +149,6 @@ func FuzzParseStore(f *testing.F) {
 		if validRecovery(d.Recovery, d.RecoveryProven) != nil {
 			t.Fatalf("accepted recovery key %q proven %v", d.Recovery, d.RecoveryProven)
 		}
-		// What was read can be acted on and written back: this is what
-		// every change to the file does with it.
 		d.reserved("box", time.Unix(1_800_000_000, 0))
 		d.enrollment(fuzzPrint)
 		d.named("box", "")
@@ -193,7 +167,6 @@ func FuzzParseStore(f *testing.F) {
 	})
 }
 
-// FuzzParseChild: child.json, which an operator edits by hand.
 func FuzzParseChild(f *testing.F) {
 	good := `{"version":1,"id":"m0123456789abcdef","name":"box","master_addresses":["10.0.0.1:7443"],"master_fingerprint":"` + fuzzPrint + `","sandbox":"host","ceiling":"no-exec","tools":["os_read_file","os_list_dir"]}`
 	for _, seed := range []string{
@@ -207,7 +180,7 @@ func FuzzParseChild(f *testing.F) {
 		strings.Replace(good, `["os_read_file","os_list_dir"]`, `null`, 1),
 		strings.Replace(good, `["os_read_file","os_list_dir"]`, `["a","a"]`, 1),
 		strings.Replace(good, fuzzPrint, ``, 1),
-		strings.Replace(good, fuzzPrint, fuzzSum, 1), // a master pinned as before the cnsa profile
+		strings.Replace(good, fuzzPrint, fuzzSum, 1),
 		strings.Replace(good, `10.0.0.1:7443`, `http://10.0.0.1`, 1),
 		strings.Replace(good, `"version":1`, `"version":1,"version":2`, 1),
 		strings.Replace(good, `"sandbox":"host"`, `"sandbox":"host","ceiling":"full"`, 1),
@@ -229,7 +202,6 @@ func FuzzParseChild(f *testing.F) {
 		if _, err := parseFingerprint(c.MasterFingerprint); err != nil {
 			t.Fatalf("accepted the master fingerprint %q", c.MasterFingerprint)
 		}
-		// A tool list is the whole of what is served.
 		if c.Tools != nil && (len(c.Tools) == 0 || c.Serves("\x00not-a-tool") || !c.Serves(c.Tools[0])) {
 			t.Fatalf("accepted the tool list %q", c.Tools)
 		}
@@ -243,8 +215,6 @@ func FuzzParseChild(f *testing.F) {
 	})
 }
 
-// FuzzParseEnrollRequest: the body a machine nobody knows yet posts to the
-// enroll endpoint.
 func FuzzParseEnrollRequest(f *testing.F) {
 	kp := `{"key":"` + fuzzKey + `","proof":"` + fuzzProof + `"`
 	for _, seed := range []string{
@@ -286,7 +256,6 @@ func FuzzParseEnrollRequest(f *testing.F) {
 				t.Fatalf("accepted the reported value %q", text)
 			}
 		}
-		// What was accepted is what gets stored: it must be storable.
 		d := emptyData()
 		d.Machines["m0123456789abcdef"] = &Machine{Name: "box", Fingerprint: fuzzPrint, State: StatePending, Reported: req.Reported}
 		b, err := json.Marshal(d)

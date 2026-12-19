@@ -26,13 +26,6 @@ import (
 	"tenant/internal/version"
 )
 
-// The acknowledgement flow (TEN-535, section 8 of the plan). A test has no
-// terminal, and Windows has no pseudo-terminal to give it, so these tests
-// inject the two things a terminal is to the gate: whether a person is there
-// (the interactive flag, or ackConsole) and what they type (the reader).
-// protectiongate_process_test.go runs the same cases as real processes.
-
-// offReport is a report with control id off for reason, and one control on.
 func offReport(id, reason string) procprotect.Report {
 	return procprotect.Report{Controls: []procprotect.Control{
 		{ID: id, Name: "the " + id + " control", Reason: reason, Leaves: "what " + id + " leaves open"},
@@ -64,7 +57,6 @@ func TestAcknowledgeProtection(t *testing.T) {
 	off := offReport("test.a", "operation not permitted")
 	const prompt = "Continue without it? [y/N] "
 
-	// Anything but yes is a no: nothing goes ahead, nothing is recorded.
 	cfg := t.TempDir()
 	for _, typed := range []string{"n\n", "\n", "", "y", "yes", "no\n", "maybe\n", "true\n", "1\n", "y y\n", " \n"} {
 		out, err := gate(cfg, off, "1.0.0", typed, true)
@@ -81,8 +73,6 @@ func TestAcknowledgeProtection(t *testing.T) {
 		t.Errorf("a no wrote the settings file: %v", err)
 	}
 
-	// Nobody to ask: refused without a word on the console, and the error is
-	// the whole reason.
 	said, err := gate(cfg, off, "1.0.0", "y\n", false)
 	r := refusal(err)
 	if r == nil || r.declined || said != "" {
@@ -97,7 +87,6 @@ func TestAcknowledgeProtection(t *testing.T) {
 		t.Error("a refusal recorded an acknowledgement")
 	}
 
-	// Yes: what is missing and what that leaves open, the question, and the record.
 	before := time.Now().Add(-time.Second)
 	said, err = gate(cfg, off, "1.0.0", "y\n", true)
 	if err != nil {
@@ -122,14 +111,12 @@ func TestAcknowledgeProtection(t *testing.T) {
 		}
 	}
 
-	// The same control, reason and version: remembered, with or without a terminal.
 	for _, interactive := range []bool{false, true} {
 		if said, err := gate(cfg, off, "1.0.0", "", interactive); err != nil || said != "" {
 			t.Errorf("acknowledged, interactive=%v: err = %v, said %q; want to go ahead unasked", interactive, err, said)
 		}
 	}
 
-	// A different control, a different reason, a new version: each asks again.
 	for name, tc := range map[string]struct {
 		r   procprotect.Report
 		ver string
@@ -155,7 +142,6 @@ func TestAcknowledgeProtection(t *testing.T) {
 		t.Errorf("after a yes for the new version: %+v; want the old one kept, for a rollback", got)
 	}
 
-	// Two controls off, one acknowledged: only the other is asked about.
 	two := offReport("test.a", "operation not permitted")
 	two.Controls = append(two.Controls, procprotect.Control{ID: "test.c", Name: "the test.c control", Reason: "no such device", Leaves: "what test.c leaves open"})
 	said, err = gate(cfg, two, "1.0.0", "y\n", true)
@@ -164,9 +150,6 @@ func TestAcknowledgeProtection(t *testing.T) {
 	}
 }
 
-// With nothing missing, or a debugattach build, the settings file is not
-// even read. With something missing it has to be readable: a file that is
-// not is never taken for an acknowledgement, and never written over.
 func TestAcknowledgeProtection_SettingsFile(t *testing.T) {
 	cfg := t.TempDir()
 	const corrupt = `{"permissions": {"exec": "ask"`
@@ -196,8 +179,6 @@ func TestAcknowledgeProtection_SettingsFile(t *testing.T) {
 		t.Errorf("the unreadable file was written over: %s", b)
 	}
 
-	// The file turns unreadable while the question is open: the yes is not
-	// recorded, and that is an error, not a start.
 	cfg = t.TempDir()
 	breaks := readerFunc(func(p []byte) (int, error) {
 		if err := os.WriteFile(settingsPath(cfg, "main"), []byte(corrupt), 0o600); err != nil {
@@ -216,8 +197,6 @@ type readerFunc func([]byte) (int, error)
 
 func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
 
-// gateFixture is serve or the TUI about to start with test.a off: its dirs,
-// a console of typed, and what reached the system's log.
 type gateFixture struct {
 	c         *commonFlags
 	said      *bytes.Buffer
@@ -244,7 +223,6 @@ func newGateFixture(t *testing.T, r procprotect.Report, typed string, interactiv
 	return f
 }
 
-// workingBook is a log book whose logbook.db opens, as serve's does.
 func workingBook(t *testing.T) *logs.Hub {
 	t.Helper()
 	hub, err := logs.Open(t.TempDir(), logs.Options{})
@@ -258,7 +236,6 @@ func workingBook(t *testing.T) *logs.Hub {
 	return hub
 }
 
-// logBookText is every text line under a log book root.
 func logBookText(t *testing.T, root string) string {
 	t.Helper()
 	var b strings.Builder
@@ -276,10 +253,8 @@ func TestStartGate(t *testing.T) {
 	off := offReport("test.a", "operation not permitted")
 	ctx := context.Background()
 
-	// No terminal, nothing recorded: refused, with the reason in Tenant's
-	// log and the system's, and nothing else read or written.
 	f := newGateFixture(t, off, "y\n", false)
-	if err := os.WriteFile(launchConfigPath(f.c.cfgDir), []byte(`{not json`), 0o600); err != nil { // would fail the start, were it loaded
+	if err := os.WriteFile(launchConfigPath(f.c.cfgDir), []byte(`{not json`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	err := startGate(ctx, f.c, "serve", true)
@@ -308,9 +283,8 @@ func TestStartGate(t *testing.T) {
 	if _, err := os.Stat(credentialsPath(f.c.cfgDir)); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a refusal touched credentials.json: %v", err)
 	}
-	// It is in logbook.db too, where `tenant logs` and the dashboard read.
 	if _, err := os.Stat(filepath.Join(f.c.dataDir, "logs", "logbook.db")); err != nil {
-		t.Fatalf("the refusal is not in logbook.db: %v", err) // and without one, the query below would ask a dashboard
+		t.Fatalf("the refusal is not in logbook.db: %v", err)
 	}
 	var found bytes.Buffer
 	if err := runLogs(ctx, []string{"query", "provider:system id:3030", "--log-dir", filepath.Join(f.c.dataDir, "logs"), "--data", f.c.dataDir, "--config", t.TempDir()}, &found); err != nil ||
@@ -318,7 +292,6 @@ func TestStartGate(t *testing.T) {
 		t.Errorf("tenant logs query: %v\n%s", err, &found)
 	}
 
-	// The log book is where config.json's logs.dir or --log-dir puts it.
 	f = newGateFixture(t, off, "", false)
 	moved := filepath.Join(f.c.dataDir, "elsewhere")
 	cfgJSON, _ := json.Marshal(map[string]any{"logs": map[string]string{"dir": moved}})
@@ -333,21 +306,17 @@ func TestStartGate(t *testing.T) {
 		t.Errorf("--log-dir: err = %v", err)
 	}
 
-	// A console nobody can see (serve --hidden) is no terminal.
 	f = newGateFixture(t, off, "y\n", true)
 	if err := startGate(ctx, f.c, "serve", false); refusal(err) == nil || refusal(err).declined || f.said.Len() != 0 || len(*f.systemLog) != 1 {
 		t.Errorf("hidden: err = %v, said %q, system log %q", err, f.said, *f.systemLog)
 	}
 
-	// A system log that cannot be written does not turn the refusal into a start.
 	f = newGateFixture(t, off, "", false)
 	systemLog = func(string) error { return errors.New("no syslog here") }
 	if err := startGate(ctx, f.c, "serve", true); refusal(err) == nil {
 		t.Errorf("the system's log failed: err = %v, want the refusal still", err)
 	}
 
-	// At a terminal, no: non-zero, nothing recorded, and nothing in the logs
-	// (the person is looking at it).
 	f = newGateFixture(t, off, "n\n", true)
 	if err := startGate(ctx, f.c, "tui", true); refusal(err) == nil || !refusal(err).declined {
 		t.Fatalf("no at the terminal: %v", err)
@@ -356,8 +325,6 @@ func TestStartGate(t *testing.T) {
 		t.Errorf("no at the terminal: system log %q, recorded %+v, said:\n%s", *f.systemLog, savedAcks(t, f.c.cfgDir), f.said)
 	}
 
-	// At a terminal, yes: goes on, recorded, and the settings change is in
-	// the Security log (logbook.db), through a log book that is closed again.
 	f = newGateFixture(t, off, "y\n", true)
 	prevDefault := slog.Default()
 	if err := startGate(ctx, f.c, "serve", true); err != nil {
@@ -373,8 +340,6 @@ func TestStartGate(t *testing.T) {
 		t.Error("the borrowed log book was left open, or logging was left pointing at it")
 	}
 
-	// Recorded: the next start goes ahead unasked, with no terminal, and
-	// files the warning; it does so at every start.
 	typed := f.said.Len()
 	ackConsole = func() (*bufio.Reader, io.Writer, bool) { return bufio.NewReader(strings.NewReader("")), f.said, false }
 	rec := eventtest.Capture(t)
@@ -406,15 +371,12 @@ func TestStartGate(t *testing.T) {
 	if len(*f.systemLog) != 0 {
 		t.Errorf("a warning the log book took went to the system's log too: %q", *f.systemLog)
 	}
-	// serve's log folder could not be opened (it logs to memory only): the
-	// warning goes to the system's log as well.
 	warnUnprotected(ctx, f.c, logs.NewMemory(0), nil)
 	if len(*f.systemLog) != 1 || !strings.Contains((*f.systemLog)[0], "is running without a process protection: the test.a control (test.a) could not be applied: operation not permitted") ||
 		!strings.Contains((*f.systemLog)[0], "could not be written to its log book: the log folder could not be opened") {
 		t.Errorf("a warning the log book could not take: the system's log has %q", *f.systemLog)
 	}
 
-	// Every control on: no question, no warning, and the settings are not read.
 	f = newGateFixture(t, procprotect.Report{Controls: []procprotect.Control{{ID: "test.on", OK: true}}}, "", false)
 	if err := os.WriteFile(settingsPath(f.c.cfgDir, "main"), []byte("{broken"), 0o600); err != nil {
 		t.Fatal(err)
@@ -429,8 +391,6 @@ func TestStartGate(t *testing.T) {
 	}
 }
 
-// What the new binary printed for `version --protection`, as `tenant update`
-// reads it.
 func TestReportedProtection(t *testing.T) {
 	off := offReport("linux.dumpable", "operation not permitted")
 	line, _ := json.Marshal(off)
@@ -438,14 +398,12 @@ func TestReportedProtection(t *testing.T) {
 	if err != nil || len(r.Missing()) != 1 || r.Missing()[0].ID != "linux.dumpable" || r.Missing()[0].Reason != "operation not permitted" {
 		t.Errorf("a report: %+v, %v", r, err)
 	}
-	// A binary from before process protection prints only its version.
 	if r, err := reportedProtection([]byte("tenant 1.0.0 (commit=x)\n")); err != nil || r.Disabled || len(r.Controls) != 0 {
 		t.Errorf("no report line: %+v, %v", r, err)
 	}
 	if r, err := reportedProtection([]byte(protectionLinePrefix + `{"disabled":true,"controls":null}`)); err != nil || !r.Disabled {
 		t.Errorf("a debugattach build: %+v, %v", r, err)
 	}
-	// A later version's new fields are not this version's business.
 	if r, err := reportedProtection([]byte(protectionLinePrefix + `{"controls":[{"id":"x","ok":false,"reason":"r","since":"2.0"}],"schema":2}`)); err != nil || len(r.Missing()) != 1 {
 		t.Errorf("unknown fields: %+v, %v", r, err)
 	}
@@ -469,9 +427,6 @@ func TestReportedProtection(t *testing.T) {
 	}
 }
 
-// FuzzReportedProtection: whatever a binary prints, reading its report never
-// panics, and a report that is accepted is within the bounds and names every
-// control.
 func FuzzReportedProtection(f *testing.F) {
 	ok, _ := json.Marshal(offReport("linux.dumpable", "operation not permitted"))
 	for _, seed := range []string{
@@ -510,7 +465,6 @@ func FuzzReportedProtection(f *testing.F) {
 	})
 }
 
-// `tenant version --protection` prints what reportedProtection reads back.
 func TestVersionPrintsItsProtectionReport(t *testing.T) {
 	prev := protection
 	t.Cleanup(func() { protection = prev })
@@ -525,8 +479,6 @@ func TestVersionPrintsItsProtectionReport(t *testing.T) {
 	}
 }
 
-// install, start and restart ask before they touch the service manager;
-// --print, stop, status and uninstall do not ask.
 func TestServiceVerbsAskFirst(t *testing.T) {
 	starts := func(calls [][]string) bool {
 		for _, c := range calls {
@@ -541,11 +493,9 @@ func TestServiceVerbsAskFirst(t *testing.T) {
 	}
 	home := t.TempDir()
 	for _, k := range []string{"HOME", "USERPROFILE", "XDG_CONFIG_HOME"} {
-		t.Setenv(k, home) // a unit path under here, never the developer's own
+		t.Setenv(k, home)
 	}
-	useRealUnitDir(t) // under that home, and gone with it
-	// No --system service (Windows) and nothing loaded (macOS), so neither
-	// waits for a stop that the recorder never performs.
+	useRealUnitDir(t)
 	noService := func(argv []string) (string, error) {
 		if argv[0] == "sc" || argv[0] == "launchctl" && argv[1] == "print" {
 			return "", errors.New("exit status 1")
@@ -572,13 +522,11 @@ func TestServiceVerbsAskFirst(t *testing.T) {
 		f = newGateFixture(t, offReport("test.a", "operation not permitted"), "y\n", true)
 		rec.calls = nil
 		args[2], args[4] = f.c.cfgDir, f.c.dataDir
-		_ = cmdService(context.Background(), args) // what the manager's commands return is not this test's
+		_ = cmdService(context.Background(), args)
 		if got := savedAcks(t, f.c.cfgDir); len(got) != 1 || got[0].Version != version.Version || !starts(rec.calls) {
 			t.Errorf("%s, yes at the terminal: recorded %+v, commands %v", verb, got, rec.calls)
 		}
 	}
-	// (status does not ask either; it is left out here because it asks the hub
-	// at the dashboard's address for its version.)
 	for _, args := range [][]string{{"install", "--print"}, {"stop"}, {"uninstall"}} {
 		f := newGateFixture(t, offReport("test.a", "operation not permitted"), "", false)
 		rec := &cmdRecorder{reply: noService}
@@ -593,16 +541,13 @@ func TestServiceVerbsAskFirst(t *testing.T) {
 	}
 }
 
-// The settings watcher keeps the live settings tracking the file's
-// acknowledgements, so a save by the running hub does not drop one that
-// `tenant service restart` or `tenant update` recorded from another process.
 func TestSettingsWatcherKeepsAcknowledgements(t *testing.T) {
 	cfg := t.TempDir()
-	live, err := loadSettings(cfg, "main") // the hub's, loaded at its start
+	live, err := loadSettings(cfg, "main")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := gate(cfg, offReport("test.a", "operation not permitted"), "1.0.1", "y\n", true); err != nil { // another process
+	if _, err := gate(cfg, offReport("test.a", "operation not permitted"), "1.0.1", "y\n", true); err != nil {
 		t.Fatal(err)
 	}
 	var mu sync.Mutex
@@ -616,9 +561,6 @@ func TestSettingsWatcherKeepsAcknowledgements(t *testing.T) {
 	}
 }
 
-// Doctor and the security audit show what is missing and when that was
-// acknowledged; an acknowledgement of another reason or another version is
-// not one of this start's.
 func TestDoctorAndAuditShowTheAcknowledgement(t *testing.T) {
 	f := newGateFixture(t, offReport("test.a", "operation not permitted"), "", false)
 	findings := func(a processProtectionAudit) string {

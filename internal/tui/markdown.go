@@ -1,12 +1,5 @@
 package tui
 
-// The chat pane's Markdown renderer (TEN-514): a goldmark document tree (from
-// internal/md, Tenant's copy) laid out as styled terminal text at a width:
-// word wrap, hanging list indents, code panels kept whole, blockquote bars,
-// task boxes and lipgloss tables, coloured by the palette's mdTheme. It lives
-// in this package because only the terminal UI may draw with Charm libraries
-// (internal/archtest).
-
 import (
 	"fmt"
 	"strconv"
@@ -22,26 +15,22 @@ import (
 	"tenant/internal/md/goldmark/renderer/html"
 )
 
-// mdTheme is the set of styles the renderer draws with. The zero value
-// renders plain text; defaultMDTheme is the dark palette's look.
 type mdTheme struct {
-	Heading   lipgloss.Style // headings (all levels; H1 and H2 also get a rule)
+	Heading   lipgloss.Style
 	Strong    lipgloss.Style
 	Emphasis  lipgloss.Style
-	Code      lipgloss.Style // inline code
-	CodeBlock lipgloss.Style // a code panel's lines
-	CodeRule  lipgloss.Style // the panel's left rule and language label
-	Quote     lipgloss.Style // a blockquote's bar and text
-	Bullet    lipgloss.Style // list markers and task boxes
-	Rule      lipgloss.Style // thematic breaks and heading rules
-	Link      lipgloss.Style // link text
-	URL       lipgloss.Style // the destination shown after link text
+	Code      lipgloss.Style
+	CodeBlock lipgloss.Style
+	CodeRule  lipgloss.Style
+	Quote     lipgloss.Style
+	Bullet    lipgloss.Style
+	Rule      lipgloss.Style
+	Link      lipgloss.Style
+	URL       lipgloss.Style
 	TableHead lipgloss.Style
-	TableLine lipgloss.Style // table borders
+	TableLine lipgloss.Style
 }
 
-// defaultMDTheme is a readable dark-terminal palette: cyan for structure and
-// links, dim grey for rules and URLs, bold for headings and strong text.
 func defaultMDTheme() mdTheme {
 	dim := lipgloss.NewStyle().Foreground(lipgloss.Color("244"))
 	return mdTheme{
@@ -61,9 +50,6 @@ func defaultMDTheme() mdTheme {
 	}
 }
 
-// markdownANSI renders src at width columns. Lines never exceed width except
-// for a single word or code token wider than the column, which lipgloss
-// breaks.
 func markdownANSI(src string, width int, th mdTheme) string {
 	if width < 8 {
 		width = 8
@@ -79,8 +65,6 @@ type mdRenderer struct {
 	th  mdTheme
 }
 
-// blocks renders n's block children, a blank line between blocks (none inside
-// a tight list, whose items hand in tight=true).
 func (r *mdRenderer) blocks(n ast.Node, width int) []string {
 	var out []string
 	for c := n.FirstChild(); c != nil; c = c.NextSibling() {
@@ -111,7 +95,7 @@ func (r *mdRenderer) block(n ast.Node, width int) []string {
 		label, _ := n.Language(r.src)
 		return r.codePanel(n.Value.Str(r.src), label, width)
 	case *ast.Blockquote:
-		inner := r.blocks(n, max(8, width-2)) // nested quotes never wrap at nothing
+		inner := r.blocks(n, max(8, width-2))
 		for i, l := range inner {
 			inner[i] = r.th.Quote.Render("│ ") + l
 		}
@@ -125,7 +109,6 @@ func (r *mdRenderer) block(n ast.Node, width int) []string {
 	case *ast.LinkReferenceDefinition:
 		return nil
 	default:
-		// A block kind this renderer doesn't know: its children, or its text.
 		if n.HasChildren() && !isInlineContainer(n) {
 			return r.blocks(n, width)
 		}
@@ -133,7 +116,6 @@ func (r *mdRenderer) block(n ast.Node, width int) []string {
 	}
 }
 
-// isInlineContainer reports a block whose children are inline nodes.
 func isInlineContainer(n ast.Node) bool {
 	_, inline := n.FirstChild().(ast.InlineNode)
 	return inline
@@ -195,8 +177,6 @@ func (r *mdRenderer) list(n *ast.List, width int) []string {
 	return out
 }
 
-// itemBlocks renders a list item's children; a tight list puts no blank line
-// between an item's own paragraph and a nested list.
 func (r *mdRenderer) itemBlocks(item ast.Node, width int, tight bool) []string {
 	if !tight {
 		return r.blocks(item, width)
@@ -223,7 +203,7 @@ func (r *mdRenderer) table(n *east.Table, width int) []string {
 		switch part := part.(type) {
 		case *east.TableHeader:
 			headers = cells(part)
-		case *east.TableBody: // v2 groups the body rows under one node
+		case *east.TableBody:
 			for row := part.FirstChild(); row != nil; row = row.NextSibling() {
 				rows = append(rows, cells(row))
 			}
@@ -242,8 +222,6 @@ func (r *mdRenderer) table(n *east.Table, width int) []string {
 	return strings.Split(t.Render(), "\n")
 }
 
-// inlines renders n's inline children as one styled string. Soft line breaks
-// become spaces (the wrap decides the lines); hard breaks stay.
 func (r *mdRenderer) inlines(n ast.Node) string {
 	var b strings.Builder
 	for c := n.FirstChild(); c != nil; c = c.NextSibling() {
@@ -263,8 +241,6 @@ func (r *mdRenderer) inline(b *strings.Builder, n ast.Node) {
 			b.WriteByte(' ')
 		}
 	case *ast.CodeSpan:
-		// The value is already the spec's: line endings are spaces, one edge
-		// space stripped; inner runs of spaces stay.
 		b.WriteString(r.th.Code.Render(n.Value.Str(r.src)))
 	case *ast.Strong:
 		b.WriteString(r.th.Strong.Render(r.inlines(n)))
@@ -280,7 +256,7 @@ func (r *mdRenderer) inline(b *strings.Builder, n ast.Node) {
 	case *ast.AutoLink:
 		dest := n.Destination.Value(r.src)
 		if html.IsDangerousURL(dest) {
-			b.WriteString(dest) // shown, not styled as a link
+			b.WriteString(dest)
 			break
 		}
 		b.WriteString(r.th.Link.Render(dest))
@@ -297,7 +273,6 @@ func (r *mdRenderer) inline(b *strings.Builder, n ast.Node) {
 	}
 }
 
-// wrapStyled word-wraps a styled string to width, keeping the newlines it has.
 func wrapStyled(s string, width int) []string {
 	if s == "" {
 		return nil
@@ -310,8 +285,6 @@ func wrapStyled(s string, width int) []string {
 	return lines
 }
 
-// hardWrapCode breaks one code line at width cells, with no regard for words.
-// Cells, not runes: a wide character (CJK, fullwidth) takes two.
 func hardWrapCode(line string, width int) []string {
 	if width < 1 || lipgloss.Width(line) <= width {
 		return []string{line}

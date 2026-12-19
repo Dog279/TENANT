@@ -1,11 +1,5 @@
 package main
 
-// fleet_dashbulk_test.go: the Fleet page's defaults, groups and changes to
-// many machines (TEN-546) on the real files, through the real dashboard over
-// HTTP: fleet_dashctl_test.go's lab, with two confirmed machines and one that
-// is still pending. What the page does must be what `tenant fleet` does: the
-// same settings keys, the same schemes, one record per machine changed.
-
 import (
 	"encoding/json"
 	"net/http"
@@ -19,7 +13,6 @@ import (
 	"tenant/internal/logs/catalog"
 )
 
-// savedMap is one of the settings file's JSON objects as a map.
 func savedMap[V any](t *testing.T, raw json.RawMessage) map[string]V {
 	t.Helper()
 	out := map[string]V{}
@@ -35,7 +28,7 @@ func savedMap[V any](t *testing.T, raw json.RawMessage) map[string]V {
 func TestFleetDashDefaultsGroupsAndBulk(t *testing.T) {
 	d := newFleetDash(t, settings{Permissions: map[string]string{"exec": "allow", "web": "allow"}})
 	a, b := d.l.machine("web1", false), d.l.machine("web2", false)
-	p := d.l.enroll("web3", fleet.Reported{}) // waits to be confirmed
+	p := d.l.enroll("web3", fleet.Reported{})
 	state := func(id string) fleet.State {
 		m, err := fleet.Open(d.l.cfg).Machine(id)
 		if err != nil {
@@ -46,7 +39,6 @@ func TestFleetDashDefaultsGroupsAndBulk(t *testing.T) {
 	if state(a.id) != fleet.StateConfirmed || state(b.id) != fleet.StateConfirmed || state(p.id) != fleet.StatePending {
 		t.Fatalf("the lab: %s %s %s", state(a.id), state(b.id), state(p.id))
 	}
-	// send posts a form from the signed-in browser without its confirm step.
 	send := func(path string, kv ...string) fleetAnswer {
 		t.Helper()
 		form := url.Values{}
@@ -58,7 +50,6 @@ func TestFleetDashDefaultsGroupsAndBulk(t *testing.T) {
 	settingsRecords := func() []string { return recordsOf(d.ev, catalog.FleetSettingsChanged) }
 	machineRecords := func() []string { return recordsOf(d.ev, catalog.FleetMachineChanged) }
 
-	// --- refusals first: never the API key, on any of the new routes ---
 	key := func(r *http.Request) {
 		r.Header.Set("Authorization", "Bearer "+fleetDashKey)
 		r.Header.Set("Origin", d.base)
@@ -90,7 +81,6 @@ func TestFleetDashDefaultsGroupsAndBulk(t *testing.T) {
 	}
 	before := d.l.schemeOf(a.id)
 
-	// --- the defaults for new machines ---
 	if ans := send("/fleet/defaults/permission", "category", "exec", "mode", "allow"); ans.code != http.StatusPreconditionRequired {
 		t.Errorf("a default of Allow without its second step: %d", ans.code)
 	}
@@ -115,8 +105,6 @@ func TestFleetDashDefaultsGroupsAndBulk(t *testing.T) {
 	if !hasRecord(settingsRecords(), "operator@dashboard", "change=rule set", "x_post deny") {
 		t.Errorf("no Security record of the fleet rule:\n%s", strings.Join(settingsRecords(), "\n"))
 	}
-	// What the page reads back: every category, what is set, and what this
-	// Tenant's own would give (exec is allowed here).
 	view := newDashFleet(d.l.c, d.l.stg, &d.l.stgMu).View()
 	def := func(cat string) dashboard.FleetDefault {
 		i := slices.IndexFunc(view.Defaults, func(x dashboard.FleetDefault) bool { return x.Category == cat })
@@ -128,7 +116,6 @@ func TestFleetDashDefaultsGroupsAndBulk(t *testing.T) {
 	if w, e := def("web"), def("exec"); w.Mode != "deny" || w.Inherited != "allow" || e.Mode != "" || e.Inherited != "allow" {
 		t.Errorf("the view's defaults: web %+v, exec %+v", w, e)
 	}
-	// Unset gives it back to this Tenant's own; that may loosen, so it asks.
 	if ans := send("/fleet/defaults/permission", "category", "web", "mode", "unset"); ans.code != http.StatusPreconditionRequired {
 		t.Errorf("unsetting a default without its second step: %d", ans.code)
 	}
@@ -138,12 +125,10 @@ func TestFleetDashDefaultsGroupsAndBulk(t *testing.T) {
 	if got := savedMap[string](t, d.l.saved().FleetPermissions); len(got) != 0 {
 		t.Errorf("fleet_permissions after unset: %v", got)
 	}
-	// None of that moved a machine.
 	if after := d.l.schemeOf(a.id); !maps2Equal(after.Permissions, before.Permissions) || !maps2Equal(after.ToolRules, before.ToolRules) {
 		t.Fatalf("a change to the defaults moved a machine: %v -> %v", before, after)
 	}
 
-	// --- groups ---
 	for name, want := range map[string]string{"all": "group's name", "m0123456789abcdef": "group's name", "has space": "group's name", "": "group's name"} {
 		if ans := d.post("/fleet/groups/create", "name", name); !strings.Contains(ans.errMsg, want) {
 			t.Errorf("a group named %q: msg %q err %q", name, ans.msg, ans.errMsg)
@@ -161,10 +146,9 @@ func TestFleetDashDefaultsGroupsAndBulk(t *testing.T) {
 	if ans := d.post("/fleet/groups/members/add", "group", "web", "machine", "m9999999999999999"); !strings.Contains(ans.errMsg, "isn't part of this fleet") {
 		t.Errorf("adding a machine the fleet does not have: msg %q err %q", ans.msg, ans.errMsg)
 	}
-	if ans := d.post("/fleet/groups/members/add", "group", "web", "machine", "web1"); ans.errMsg == "" { // its name is not its id
+	if ans := d.post("/fleet/groups/members/add", "group", "web", "machine", "web1"); ans.errMsg == "" {
 		t.Errorf("adding a machine by its name was taken: %q", ans.msg)
 	}
-	// An allow rule in a group takes no second step: it moves no machine.
 	if ans := send("/fleet/groups/rules/add", "group", "web", "pattern", "os_exec(git status *)", "mode", "allow"); ans.errMsg != "" || !strings.Contains(ans.msg, "No machine's settings changed") {
 		t.Fatalf("a group rule: %d msg %q err %q", ans.code, ans.msg, ans.errMsg)
 	}
@@ -181,7 +165,6 @@ func TestFleetDashDefaultsGroupsAndBulk(t *testing.T) {
 	if !hasRecord(settingsRecords(), "operator@dashboard", "what=group web", "change=machines added") || !hasRecord(settingsRecords(), "what=group web", "change=rule set") {
 		t.Errorf("no Security records of the group's changes:\n%s", strings.Join(settingsRecords(), "\n"))
 	}
-	// The group's page, the filtered list, and what the view says of it.
 	if page := d.page("/fleet/group/web"); !strings.Contains(page, "web1") || !strings.Contains(page, "web3") || !strings.Contains(page, "os_exec(git status *)") {
 		t.Errorf("the group's page:\n%s", page)
 	}
@@ -197,7 +180,6 @@ func TestFleetDashDefaultsGroupsAndBulk(t *testing.T) {
 		t.Errorf("the view does not say web1 is in web")
 	}
 
-	// --- apply: the step names the machines, then one record per machine ---
 	changed := func() int { return countRecords(machineRecords(), "operator@dashboard", "change=scheme changed") }
 	step := send("/fleet/groups/apply", "group", "web")
 	if step.code != http.StatusOK || !strings.Contains(step.body, "Yes, apply to 2 machines") || !strings.Contains(step.body, "is waiting to be confirmed") {
@@ -225,8 +207,6 @@ func TestFleetDashDefaultsGroupsAndBulk(t *testing.T) {
 		t.Error("applying a group moved a machine outside it")
 	}
 
-	// --- one change to many machines ---
-	// Tightening goes through at once, and says which machine it could not change.
 	tight := send("/fleet/bulk", "action", "permission", "category", "web", "cat_mode", "deny", "machine", a.id, "machine", b.id, "machine", p.id, "machine", "m9999999999999999")
 	if tight.code != http.StatusOK || !strings.Contains(tight.body, "Done on 2 of 4.") || !strings.Contains(tight.body, pageText("isn't part of this fleet")) || !strings.Contains(tight.body, "it is pending") {
 		t.Fatalf("a tightening on many machines: %d\n%s", tight.code, tight.body)
@@ -234,7 +214,6 @@ func TestFleetDashDefaultsGroupsAndBulk(t *testing.T) {
 	if d.l.schemeOf(a.id).Permissions["web"] != "deny" || d.l.schemeOf(b.id).Permissions["web"] != "deny" || d.l.schemeOf(other.id).Permissions["web"] == "deny" {
 		t.Error("the tightening did not land on the two machines chosen, or landed elsewhere")
 	}
-	// Loosening shows the step first and changes nothing until it is taken.
 	loose := send("/fleet/bulk", "action", "rule", "pattern", "web_fetch", "rule_mode", "allow", "machine", a.id, "machine", other.id)
 	if loose.code != http.StatusOK || !strings.Contains(loose.body, "Yes, add it to 2 machines") || !strings.Contains(loose.body, `name="machine" value="`+other.id+`"`) {
 		t.Fatalf("the step of a loosening on many machines: %d\n%s", loose.code, loose.body)
@@ -252,14 +231,12 @@ func TestFleetDashDefaultsGroupsAndBulk(t *testing.T) {
 	if got := countRecords(machineRecords(), "operator@dashboard", "change=rule changed"); got != rules+2 {
 		t.Errorf("%d records of the rule on two machines, want one each", got-rules)
 	}
-	// Everyone shown under a filter is worked out here, not taken from the form.
 	if ans := d.post("/fleet/bulk", "action", "unrule", "pattern", "web_fetch", "all", "shown", "group", "web", "machine", other.id); !strings.Contains(ans.body, "Done on 1 of 3.") {
 		t.Fatalf("removing a rule from everyone shown in the group: %d\n%s", ans.code, ans.body)
 	}
 	if d.l.schemeOf(a.id).ToolRules["web_fetch"] != "" || d.l.schemeOf(other.id).ToolRules["web_fetch"] != "allow" {
 		t.Error("everyone shown was taken from the form's own list, not from the group")
 	}
-	// Copy again on many: a fresh copy with the layers, the machine's own gone.
 	if ans := d.post("/fleet/bulk", "action", "copy", "machine", a.id); !strings.Contains(ans.body, "Done on 1 of 1.") {
 		t.Fatalf("copy again: %d\n%s", ans.code, ans.body)
 	}
@@ -267,7 +244,6 @@ func TestFleetDashDefaultsGroupsAndBulk(t *testing.T) {
 		t.Errorf("a fresh copy of a member of web: %+v", s)
 	}
 
-	// --- a group goes; its members keep what it laid ---
 	if ans := send("/fleet/groups/delete", "group", "web"); ans.code != http.StatusPreconditionRequired {
 		t.Errorf("deleting a group without its second step: %d", ans.code)
 	}
@@ -279,8 +255,6 @@ func TestFleetDashDefaultsGroupsAndBulk(t *testing.T) {
 	}
 }
 
-// maps2Equal reports whether two string maps hold the same entries (nil and
-// empty are the same).
 func maps2Equal(a, b map[string]string) bool {
 	if len(a) != len(b) {
 		return false

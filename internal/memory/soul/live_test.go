@@ -9,8 +9,6 @@ import (
 	"tenant/internal/memory/soul"
 )
 
-// Clone must deep-copy the slice fields: mutating the clone (append/edit)
-// must not be visible through the original's backing array.
 func TestSoul_CloneIsolation(t *testing.T) {
 	orig := soul.NewDefault("main")
 	orig.User.Facts = []string{"a", "b"}
@@ -29,12 +27,6 @@ func TestSoul_CloneIsolation(t *testing.T) {
 	}
 }
 
-// THE RACE TEST. Many readers Load + Render the live soul while writers
-// swap in fresh souls via Edit. -race is unavailable here (no cgo), so we
-// use a high iteration count and assert every read is internally consistent
-// — a torn read would surface as a Render whose body doesn't match the
-// snapshot's own fact count, or a panic. With the old `*soulPtr = *sl`
-// in-place struct copy this raced; with the atomic pointer swap it can't.
 func TestLive_ConcurrentReadDuringEdits(t *testing.T) {
 	live := soul.NewLive(soul.NewDefault("main"))
 
@@ -46,9 +38,6 @@ func TestLive_ConcurrentReadDuringEdits(t *testing.T) {
 	)
 	var wg sync.WaitGroup
 
-	// Readers: Load a snapshot, then verify the snapshot is self-consistent.
-	// The snapshot pointer is immutable, so its fact count and its rendered
-	// body must agree no matter how many writers swap concurrently.
 	for r := 0; r < readers; r++ {
 		wg.Add(1)
 		go func() {
@@ -60,8 +49,7 @@ func TestLive_ConcurrentReadDuringEdits(t *testing.T) {
 					return
 				}
 				n := len(s.User.Facts)
-				body := s.Render() // reads the same slices — must not tear
-				// Every fact in the snapshot must appear in its own render.
+				body := s.Render()
 				for _, f := range s.User.Facts {
 					if f != "" && !strings.Contains(body, f) {
 						t.Errorf("torn read: fact %q (of %d) missing from its own render", f, n)
@@ -72,8 +60,6 @@ func TestLive_ConcurrentReadDuringEdits(t *testing.T) {
 		}()
 	}
 
-	// Writers: each appends a unique fact via Edit (clone+mutate+store),
-	// occasionally removing one, so the live soul churns under the readers.
 	for w := 0; w < writers; w++ {
 		wg.Add(1)
 		go func(id int) {
@@ -91,9 +77,6 @@ func TestLive_ConcurrentReadDuringEdits(t *testing.T) {
 
 	wg.Wait()
 
-	// Final state is whatever the last writer stored — just assert it's a
-	// live, readable soul (the point of the test is the absence of a torn
-	// read / data race during the run, asserted in the reader loop).
 	if live.Load() == nil {
 		t.Fatal("live soul nil after stress")
 	}

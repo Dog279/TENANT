@@ -7,9 +7,6 @@ import (
 	"testing"
 )
 
-// `tenant <command> --help` shows the command's help page when the command
-// read the flag as a subcommand or a task and failed; a command's own flag set
-// has already answered it (flag.ErrHelp), and other errors stay errors.
 func TestHelpInsteadOfAUsageError(t *testing.T) {
 	usage := errors.New("unknown subcommand \"--help\"")
 	for _, tc := range []struct {

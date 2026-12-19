@@ -13,7 +13,6 @@ import (
 	"time"
 )
 
-// The unit for paths with spaces, quoted as systemd wants them.
 func TestUnitText(t *testing.T) {
 	spec := serviceSpec{Exe: "/home/jane doe/.local/bin/tenant", CfgDir: "/home/jane doe/.config/tenant",
 		DataDir: "/home/jane doe/.local/share/tenant", StopBudget: 90 * time.Second, Label: "tenant"}
@@ -37,11 +36,10 @@ WantedBy=default.target
 	}
 }
 
-// liveSpec is a spec whose unit lands under a temp XDG config home.
 func liveSpec(t *testing.T) serviceSpec {
 	t.Helper()
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	useRealUnitDir(t) // under the temp XDG config home
+	useRealUnitDir(t)
 	spec, err := specFor("linux", filepath.Join(t.TempDir(), "tenant"), t.TempDir(), t.TempDir(), false)
 	if err != nil {
 		t.Fatal(err)
@@ -103,8 +101,6 @@ func TestRestartArgv(t *testing.T) {
 	rec.want(t, "systemctl --user restart tenant.service")
 }
 
-// TestServiceLive installs a real user unit under a test name that runs
-// this test binary (which exits at once on serve's flags), then removes it.
 func TestServiceLive(t *testing.T) {
 	if os.Getenv("TENANT_LIVE_SERVICE") != "1" {
 		t.Skip("TENANT_LIVE_SERVICE=1 runs this against systemd --user")
@@ -131,8 +127,6 @@ func TestServiceLive(t *testing.T) {
 	}
 }
 
-// From inside the service it runs: nothing stops the unit, which would end
-// the process that asks before the file is gone. A clean exit is not started again.
 func TestRemoveSelfArgv(t *testing.T) {
 	spec := liveSpec(t)
 	os.MkdirAll(filepath.Dir(spec.unitPath()), 0o755)

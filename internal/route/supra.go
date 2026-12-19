@@ -1,4 +1,3 @@
-// Package route classifies prompts and records shadow routing telemetry.
 package route
 
 import (
@@ -16,45 +15,29 @@ import (
 )
 
 const (
-	// DefaultModel is the Q4_K_M Ollama model shipped for the phase-one
-	// classifier. The checkpoint remains a constructor argument so replacing it
-	// does not affect callers or policy code.
 	DefaultModel = "hf.co/SupraLabs/Supra-Router-51M-gguf:Q4_K_M"
 
-	DefaultTimeout = 250 * time.Millisecond
-	// defaultKeepAlive is negative so Ollama keeps the router loaded
-	// indefinitely. "5m" evicted it between quiet spells (and overrode a
-	// server-wide OLLAMA_KEEP_ALIVE); every cold load (~2.7s) then blew the
-	// per-turn classify budget and routed turns fell back to the planner.
+	DefaultTimeout   = 250 * time.Millisecond
 	defaultKeepAlive = "-1s"
 	maxResponseBytes = 1 << 20
 )
 
-// Signal is Supra's parsed assessment. Label is normalized to "small" or
-// "big"; Raw preserves the completion for audit and parser-failure diagnosis.
 type Signal struct {
-	Domain        string
-	Complexity    int
-	Math          bool
-	Code          bool
-	Label         string
-	Justification string
-	Raw           string
-	Latency       time.Duration
-	// Endpoint and Model say where it was classified (TEN-340): the
-	// classifier's host, never its credentials, path or query, and its model.
+	Domain          string
+	Complexity      int
+	Math            bool
+	Code            bool
+	Label           string
+	Justification   string
+	Raw             string
+	Latency         time.Duration
 	Endpoint, Model string
 }
 
-// Classifier is the backend-neutral prompt classifier seam. A future
-// checkpoint or local runtime only needs to implement this method.
 type Classifier interface {
 	Classify(ctx context.Context, query string) (Signal, error)
 }
 
-// Supra calls an Ollama native generation endpoint. It intentionally does not
-// use model.LLM: Supra is a raw completion model with its own training frame,
-// not a Tenant chat model.
 type Supra struct {
 	endpoint  string
 	model     string
@@ -63,13 +46,6 @@ type Supra struct {
 	client    *http.Client
 }
 
-// Warm loads the classifier model into the backend so the FIRST real Classify —
-// which is bounded by the tight per-turn timeout — does not pay the cold
-// model-load cost and time out ("context deadline exceeded"). Unlike Classify,
-// Warm honors the caller's context deadline instead of the per-turn timeout, so
-// callers should pass a generous one (cold GGUF load can take tens of seconds).
-// keep_alive then holds the model resident. Errors are advisory: a failed warmup
-// only means the first real classify may still be slow.
 func (s *Supra) Warm(ctx context.Context) error {
 	if s == nil || s.endpoint == "" {
 		return errors.New("route: supra: endpoint required")
@@ -103,8 +79,6 @@ func (s *Supra) Warm(ctx context.Context) error {
 	return nil
 }
 
-// NewSupra builds a classifier. Empty model and non-positive timeout values
-// select the phase-one defaults.
 func NewSupra(endpoint, model string, timeout time.Duration) *Supra {
 	if model == "" {
 		model = DefaultModel
@@ -134,8 +108,6 @@ type generateResponse struct {
 	Error    string `json:"error"`
 }
 
-// Classify runs one bounded, non-streaming Ollama completion and strictly
-// parses it. Every error still returns Raw and Latency when they are available.
 func (s *Supra) Classify(ctx context.Context, query string) (Signal, error) {
 	start := time.Now()
 	done := func(sig Signal) Signal {
@@ -202,8 +174,6 @@ func (s *Supra) Classify(ctx context.Context, query string) (Signal, error) {
 	return done(sig), nil
 }
 
-// hostOf is an endpoint as the feed and the log show it: its host and port
-// ("" when it isn't a URL).
 func hostOf(endpoint string) string {
 	u, err := url.Parse(endpoint)
 	if err != nil {
@@ -212,9 +182,6 @@ func hostOf(endpoint string) string {
 	return u.Host
 }
 
-// ParseSignal accepts exactly the sequence used to train Supra. Outer
-// whitespace is harmless completion framing; field order, separators, names,
-// values, and bounds are otherwise exact. It never infers a missing value.
 func ParseSignal(raw string) (Signal, error) {
 	sig := Signal{Raw: raw}
 	text := strings.TrimSpace(raw)
@@ -307,8 +274,6 @@ func parseFlag(name, value string) (bool, error) {
 	}
 }
 
-// supraPrompt is deliberately private: this file is the sole owner of the
-// classifier's training-time completion frame.
 func supraPrompt(query string) string {
 	return "Task: " + query + "\nAnalysis: "
 }

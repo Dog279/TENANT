@@ -1,10 +1,3 @@
-// Package uicomp is the components the model can answer with (TEN-517): the
-// ui_render tool's schema, the validation and caps on its arguments, the
-// one-line result the model reads back, and the dashboard's HTML. The
-// terminal app draws the same Component with its own styles (internal/tui).
-// The model never writes markup: it names a kind and hands over data, and
-// Tenant draws it from a fixed template, so nothing here is ever more than
-// escaped text.
 package uicomp
 
 import (
@@ -21,16 +14,13 @@ import (
 	"tenant/internal/model"
 )
 
-// ToolName is the tool the model calls.
 const ToolName = "ui_render"
 
-// The caps. A table's are the ones A2UI uses; the total keeps one call from
-// swallowing the model's context on the way back and every transcript load.
 const (
 	MaxArgs     = 32 << 10
 	MaxColumns  = 12
 	MaxRows     = 200
-	MaxText     = 200 // one cell, caption, source, title or detail
+	MaxText     = 200
 	MaxSteps    = 50
 	MinOptions  = 2
 	MaxOptions  = 6
@@ -41,17 +31,10 @@ const (
 	MaxSubmit   = 40
 )
 
-// Kinds lists the component kinds this build draws, in the order the model
-// sees them.
 var Kinds = []string{"table", "steps", "choices", "form"}
 
-// MetaSource marks a user message a component sent (TEN-518): the message's
-// Meta carries {"source": MetaSource, "component": <call id>, "kind": <kind>},
-// and both surfaces show it as "via choices" or "via form".
 const MetaSource = "ui_render"
 
-// Component is one validated ui_render call. Exactly one of the kind fields
-// is set.
 type Component struct {
 	Kind    string
 	Table   *Table
@@ -60,26 +43,21 @@ type Component struct {
 	Form    *Form
 }
 
-// Choices is a row of likely next messages; a tap sends one as the user.
 type Choices struct {
 	Options []Choice `json:"options"`
 }
 
-// Choice is one option: its label, and the message a tap sends (the label
-// when Send is empty).
 type Choice struct {
 	Label string `json:"label"`
 	Send  string `json:"send,omitempty"`
 }
 
-// Form asks the user for values and sends Template with {name} filled in.
 type Form struct {
 	Fields   []Field `json:"fields"`
 	Submit   string  `json:"submit,omitempty"`
 	Template string  `json:"template"`
 }
 
-// Field is one input: text, number, select (Options) or range (Min, Max).
 type Field struct {
 	Name    string   `json:"name"`
 	Label   string   `json:"label"`
@@ -90,18 +68,12 @@ type Field struct {
 	Default string   `json:"default,omitempty"`
 }
 
-// fieldName is what a field may be called: it becomes a Datastar signal and
-// a {placeholder}, so it is an identifier.
 var fieldName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,30}$`)
 
-// placeholder finds {name} in a template.
 var placeholder = regexp.MustCompile(`\{([a-z][a-z0-9_]{0,30})\}`)
 
-// safeID is what a tool call id may look like to ride in a page attribute.
 var safeID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
-// Table is rows under columns, with an optional caption and a plain-text
-// source line (never a link).
 type Table struct {
 	Columns []string   `json:"columns"`
 	Rows    [][]string `json:"rows"`
@@ -109,27 +81,21 @@ type Table struct {
 	Source  string     `json:"source,omitempty"`
 }
 
-// Steps is a checklist.
 type Steps struct {
 	Items []Step `json:"items"`
 }
 
-// Step is one checklist item; State is todo (the default), doing or done.
 type Step struct {
 	Title  string `json:"title"`
 	Detail string `json:"detail,omitempty"`
 	State  string `json:"state,omitempty"`
 }
 
-// schema is the tool's parameters as the model sees them. The caps are in
-// here too, so a strict model corrects itself before calling.
 var schema = json.RawMessage(fmt.Sprintf(`{"type":"object","required":["kind","data"],"properties":{
 "kind":{"type":"string","enum":["table","steps","choices","form"],"description":"what to draw"},
 "data":{"type":"object","description":"the kind's shape. table: {columns:[string], rows:[[string]], caption?, source?} with at most %d columns, %d rows and %d characters per cell; source is plain text, not a link. steps: {items:[{title, detail?, state: todo|doing|done}]} with at most %d items. choices: {options:[{label, send?}]}, %d to %d options the user can tap to send the next message (send defaults to the label; never a slash command). form: {fields:[{name, label, type: text|number|select|range, options?, min?, max?, default?}], submit?, template} with at most %d fields; the user fills it and template is sent with {name} replaced by each value."}}}`,
 	MaxColumns, MaxRows, MaxText, MaxSteps, MinOptions, MaxOptions, MaxFields))
 
-// Spec is the tool. Its description is the only prompting there is: it says
-// when to reach for a component and when to stay in prose.
 func Spec() model.ToolSpec {
 	return model.ToolSpec{
 		Name:        ToolName,
@@ -138,10 +104,6 @@ func Spec() model.ToolSpec {
 	}
 }
 
-// Parse validates one call's arguments. warnings name the fields that were
-// ignored, so a live call learns about a typo; err is one line the model can
-// act on ("table: 14 columns, the limit is 12"). An unknown kind is an
-// error for a live call; the renderers treat it as "draw the ordinary card".
 func Parse(args []byte) (Component, []string, error) {
 	var warnings []string
 	if len(args) > MaxArgs {
@@ -218,8 +180,6 @@ func Parse(args []byte) (Component, []string, error) {
 	return c, warnings, nil
 }
 
-// sendable is the rule for text a component sends as the user: one line,
-// never a slash command (the terminal would run it).
 func sendable(kind, what, s string, limit int) error {
 	switch {
 	case strings.HasPrefix(strings.TrimSpace(s), "/"):
@@ -316,16 +276,11 @@ func (f *Form) validate() error {
 	return nil
 }
 
-// Inputs is what the user gave back: the option tapped (choices) or the
-// field values (form), as strings, as a page or a terminal collects them.
 type Inputs struct {
 	Choice int
 	Fields map[string]string
 }
 
-// Fill validates the user's inputs against c and returns the message to send
-// as the user. The same function serves the dashboard and the terminal, so
-// the two cannot drift. Errors are one line for the person who typed.
 func Fill(c Component, in Inputs) (string, error) {
 	switch c.Kind {
 	case "choices":
@@ -392,13 +347,10 @@ func num(f *float64) string {
 	return strconv.FormatFloat(*f, 'f', -1, 64)
 }
 
-// Meta is the tag on a message a component sent (MetaSource).
 func Meta(c Component, id string) map[string]any {
 	return map[string]any{"source": MetaSource, "component": id, "kind": c.Kind}
 }
 
-// Via reads the tag back: "choices" or "form" for a message a component
-// sent, "" otherwise.
 func Via(meta map[string]any) string {
 	if meta == nil || meta["source"] != MetaSource {
 		return ""
@@ -407,10 +359,6 @@ func Via(meta map[string]any) string {
 	return kind
 }
 
-// SignalID is the call id as a Datastar signal fragment: the id with every
-// character that is not a letter, digit or underscore replaced, or "" when
-// the id cannot ride in a page attribute at all (then the component is drawn
-// static).
 func SignalID(id string) string {
 	if !safeID.MatchString(id) {
 		return ""
@@ -418,10 +366,8 @@ func SignalID(id string) string {
 	return strings.ReplaceAll(id, "-", "_")
 }
 
-// FieldSignal is the Datastar signal a form field binds to.
 func FieldSignal(id, field string) string { return "f_" + SignalID(id) + "_" + field }
 
-// unknown lists the keys of m that are not among known, as warnings, sorted.
 func unknown(m map[string]json.RawMessage, known ...string) []string {
 	var out []string
 	for k := range m {
@@ -440,7 +386,6 @@ func unknown(m map[string]json.RawMessage, known ...string) []string {
 	return out
 }
 
-// shape turns a JSON type error into words the model can act on.
 func shape(err error) string {
 	if te, ok := err.(*json.UnmarshalTypeError); ok {
 		return fmt.Sprintf("%s should be %s, not %s", te.Field, want(te.Type.String()), te.Value)
@@ -522,9 +467,6 @@ func (s *Steps) validate() error {
 	return nil
 }
 
-// Note is the tool result the model reads: what was shown, under which id,
-// and what was ignored. id is the tool call's own id ("" when the provider
-// gave none).
 func Note(c Component, id string, warnings []string) string {
 	var b strings.Builder
 	b.WriteString("shown: " + c.Kind)
@@ -547,16 +489,8 @@ func Note(c Component, id string, warnings []string) string {
 	return b.String()
 }
 
-// Marks are the step states as glyphs, shared by both surfaces.
 var Marks = map[string]string{"todo": "○", "doing": "◐", "done": "✓"}
 
-// HTML draws c for the dashboard. Every string from the model goes through
-// text (the dashboard's visibleText, or an identity) and then HTML escaping;
-// no attribute is ever built from model data, so there is no link, no
-// image and no script in a component. The only attribute values that are
-// not fixed are the call id (checked against safeID) and field names
-// (checked against fieldName) in the Datastar signals a choices or a form
-// posts; a call whose id cannot ride in an attribute is drawn static.
 func HTML(c Component, id string, text func(string) string) string {
 	if text == nil {
 		text = func(s string) string { return s }
@@ -663,9 +597,6 @@ func HTML(c Component, id string, text func(string) string) string {
 	return b.String()
 }
 
-// jsString makes s safe inside a single-quoted literal in a Datastar
-// expression attribute: quotes, backslashes, angle brackets and ampersands
-// become escapes the attribute carries without ever closing it.
 func jsString(s string) string {
 	var b strings.Builder
 	for _, r := range s {
@@ -679,17 +610,10 @@ func jsString(s string) string {
 	return b.String()
 }
 
-// Dispatcher is the ui plugin: one tool, no state. Drawing happens in the
-// surfaces, from the call's arguments; the handler only validates and
-// answers the model.
 type Dispatcher struct{}
 
-// Tools lists ui_render.
 func (Dispatcher) Tools() []model.ToolSpec { return []model.ToolSpec{Spec()} }
 
-// Dispatch validates the call. A bad shape is a logical error the model can
-// fix (isError true, the message says how); the result of a good one is the
-// Note.
 func (Dispatcher) Dispatch(_ context.Context, call model.ToolCall) (string, bool, error) {
 	if call.Name != ToolName {
 		return fmt.Sprintf("unknown tool %q", call.Name), true, nil

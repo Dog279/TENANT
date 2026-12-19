@@ -27,9 +27,6 @@ import (
 
 var fleetQuiet = slog.New(slog.NewTextHandler(io.Discard, nil))
 
-// fleetToolRig is a master with a real fleet on loopback: a manager, a store
-// in a temp dir, schemes of its own, and an attended origin whose prompts the
-// test answers and counts. fleetDeps points at it until the test ends.
 type fleetToolRig struct {
 	t       *testing.T
 	dir     string
@@ -39,11 +36,11 @@ type fleetToolRig struct {
 	schemes *approval.Fleet
 	asker   *approvalBroker
 	plugin  *fleetToolPlugin
-	addr    string // what children dial: the manager, or a proxy in front of it
+	addr    string
 
 	mu     sync.Mutex
 	origin approval.Origin
-	holds  bool // this process holds the fleet
+	holds  bool
 	answer control.ApprovalDecision
 	shown  []control.ApprovalRequest
 }
@@ -95,7 +92,6 @@ func newFleetToolRig(t *testing.T) *fleetToolRig {
 	return r
 }
 
-// dial makes addr the address children enroll at and dial.
 func (r *fleetToolRig) dial(addr string) {
 	r.t.Helper()
 	r.addr = addr
@@ -116,7 +112,6 @@ func (r *fleetToolRig) answers(d control.ApprovalDecision) {
 	r.mu.Unlock()
 }
 
-// prompts is how many cards the operator has been shown, and the last one.
 func (r *fleetToolRig) prompts() (int, control.ApprovalRequest) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -126,13 +121,11 @@ func (r *fleetToolRig) prompts() (int, control.ApprovalRequest) {
 	return len(r.shown), r.shown[len(r.shown)-1]
 }
 
-// fleetKid is one child machine of a rig.
 type fleetKid struct {
 	id, name, dir string
 	stop          func()
 }
 
-// enroll takes a machine through enrollment as far as pending.
 func (r *fleetToolRig) enroll(name string) *fleetKid {
 	r.t.Helper()
 	k := &fleetKid{name: name, dir: r.t.TempDir(), stop: func() {}}
@@ -158,8 +151,6 @@ func (r *fleetToolRig) enroll(name string) *fleetKid {
 	return k
 }
 
-// confirm confirms an enrolled machine and gives it a scheme that asks for
-// everything.
 func (r *fleetToolRig) confirm(k *fleetKid) {
 	r.t.Helper()
 	m, err := r.store.Machine(k.id)
@@ -174,7 +165,6 @@ func (r *fleetToolRig) confirm(k *fleetKid) {
 	}
 }
 
-// run starts the machine's child, serving tools, and waits for its link.
 func (r *fleetToolRig) run(k *fleetKid, tools fleet.Tools) {
 	r.t.Helper()
 	c, err := fleet.NewClient(fleet.ClientConfig{Dir: k.dir, Tools: tools, Version: "test", User: "svc", Log: fleetQuiet})
@@ -197,7 +187,6 @@ func (r *fleetToolRig) run(k *fleetKid, tools fleet.Tools) {
 	r.online(k, true)
 }
 
-// child is a confirmed machine with a running child that serves tools.
 func (r *fleetToolRig) child(name string, tools fleet.Tools) *fleetKid {
 	r.t.Helper()
 	k := r.enroll(name)
@@ -206,7 +195,6 @@ func (r *fleetToolRig) child(name string, tools fleet.Tools) *fleetKid {
 	return k
 }
 
-// online waits until the master has, or no longer has, a link to k.
 func (r *fleetToolRig) online(k *fleetKid, want bool) {
 	r.t.Helper()
 	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(5 * time.Millisecond) {
@@ -222,13 +210,10 @@ func (r *fleetToolRig) online(k *fleetKid, want bool) {
 	}
 }
 
-// fleetTurnCtx is the context of one turn: it carries a span, as a turn's
-// tool calls do.
 func fleetTurnCtx() context.Context {
 	return runtrace.WithSpan(context.Background(), runtrace.NewSpan(runtrace.NewID()))
 }
 
-// call makes one fleet tool call as the agent's dispatcher would.
 func (r *fleetToolRig) call(ctx context.Context, tool string, args map[string]any) (string, bool) {
 	r.t.Helper()
 	raw, err := json.Marshal(args)
@@ -242,10 +227,6 @@ func (r *fleetToolRig) call(ctx context.Context, tool string, args map[string]an
 	return out, isErr
 }
 
-// --- what a test child serves ---
-
-// kidTools is a child's tool set under test: what it lists and what it does.
-// With no handler it is an honest child (honestKid).
 type kidTools struct {
 	mu    sync.Mutex
 	specs []model.ToolSpec
@@ -272,8 +253,6 @@ func (k *kidTools) Dispatch(ctx context.Context, call model.ToolCall) (string, b
 	return honestKid(ctx, call)
 }
 
-// seen is how many tool calls reached the child, and how often it was asked
-// for its tool list.
 func (k *kidTools) seen() (calls, lists int) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -289,9 +268,6 @@ func (k *kidTools) last() model.ToolCall {
 	return k.calls[len(k.calls)-1]
 }
 
-// honestKid behaves as a child's own tools do where it matters here: a
-// command and a write ask the master over the link before they act, and a
-// read does not ask.
 func honestKid(ctx context.Context, call model.ToolCall) (string, bool, error) {
 	var a struct{ Command, Path, Action, ID, Content string }
 	_ = json.Unmarshal(call.Arguments, &a)
@@ -318,10 +294,6 @@ func honestKid(ctx context.Context, call model.ToolCall) (string, bool, error) {
 	return call.Name + " answered " + string(call.Arguments), false, nil
 }
 
-// --- a proxy a test can cut ---
-
-// cutProxy stands between children and the master, so a test can drop every
-// link at once the way a network does.
 type cutProxy struct {
 	ln     net.Listener
 	target string
@@ -371,22 +343,16 @@ func (p *cutProxy) cut() {
 	}
 }
 
-// --- a real agent on a scripted model ---
-
-// scriptedFleetAgent is a real agent whose model makes the tool calls a test
-// queues, one per step, and then answers "done".
 type scriptedFleetAgent struct {
 	ag      *agent.Agent
 	planner *testllm.Fake
 
 	mu     sync.Mutex
 	script []model.ToolCall
-	egress []string // what the egress check asked about
-	allow  bool     // its answer
+	egress []string
+	allow  bool
 }
 
-// fleetTestRouter is a router whose planner is planner: an agent built on it
-// asks that fake, and the fake keeps every request it was sent.
 func fleetTestRouter(t *testing.T, planner *testllm.Fake) *model.Router {
 	t.Helper()
 	reg := model.NewEmptyRegistry()
@@ -436,7 +402,6 @@ func newScriptedFleetAgent(t *testing.T, tools agent.ToolRegistry, disp agent.To
 	return s
 }
 
-// turn runs one turn in which the model makes calls in order.
 func (s *scriptedFleetAgent) turn(t *testing.T, calls ...model.ToolCall) *agent.TurnResult {
 	t.Helper()
 	s.mu.Lock()
@@ -449,8 +414,6 @@ func (s *scriptedFleetAgent) turn(t *testing.T, calls ...model.ToolCall) *agent.
 	return res
 }
 
-// prompt is the last request the model was sent: its system text and the
-// names of the tools it was offered.
 func (s *scriptedFleetAgent) prompt(t *testing.T) (system string, tools []string) {
 	t.Helper()
 	gen := s.planner.Generated
@@ -484,8 +447,6 @@ func fleetCall(id, name string, args map[string]any) model.ToolCall {
 	return model.ToolCall{ID: id, Name: name, Arguments: raw}
 }
 
-// plant writes n more confirmed machines (node00, node01, ...) straight into
-// fleet.json: the enroll endpoint, rightly, takes only a few attempts a minute.
 func (r *fleetToolRig) plant(n int) {
 	r.t.Helper()
 	path := fleet.StorePath(r.dir)
@@ -503,7 +464,7 @@ func (r *fleetToolRig) plant(n int) {
 		file["machines"] = machines
 	}
 	for i := range n {
-		sum := sha512.Sum384(fmt.Append(nil, "planted ", i)) // the length of a certificate's fingerprint
+		sum := sha512.Sum384(fmt.Append(nil, "planted ", i))
 		machines[fmt.Sprintf("m%016x", 0xabc000+i)] = map[string]any{
 			"name": fmt.Sprintf("node%02d", i), "fingerprint": hex.EncodeToString(sum[:]), "state": "confirmed",
 			"reported": map[string]any{"os": "linux", "ceiling": "full"}, "enrolled_at": time.Now().UTC().Format(time.RFC3339),

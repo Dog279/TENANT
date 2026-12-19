@@ -103,7 +103,6 @@ func TestStore_SupersedeHidesOldFromSearch(t *testing.T) {
 	if err := s.Supersede(ctx, oldID, newID); err != nil {
 		t.Fatalf("Supersede: %v", err)
 	}
-	// Get still returns the old fact (audit).
 	got, err := s.Get(ctx, oldID)
 	if err != nil {
 		t.Fatalf("Get superseded: %v", err)
@@ -111,7 +110,6 @@ func TestStore_SupersedeHidesOldFromSearch(t *testing.T) {
 	if got.SupersededBy != newID {
 		t.Errorf("SupersededBy = %d, want %d", got.SupersededBy, newID)
 	}
-	// Search filters it out.
 	hits, err := s.Search(ctx, semantic.Query{Embedding: vecA(), K: 10})
 	if err != nil {
 		t.Fatalf("Search: %v", err)
@@ -132,9 +130,6 @@ func TestStore_SupersedeRejectsSelf(t *testing.T) {
 	}
 }
 
-// Restore clears a tombstone so the fact returns to the live count, and
-// errors with ErrNotFound on a missing id. Reaffirm alone would NOT do
-// this (it leaves tombstoned=1), which is why Restore exists.
 func TestStore_RestoreUnTombstones(t *testing.T) {
 	s := mkStore(t)
 	ctx := context.Background()
@@ -160,9 +155,6 @@ func TestStore_RestoreUnTombstones(t *testing.T) {
 	}
 }
 
-// ListPage paginates live facts by id DESC keyset, excludes tombstoned +
-// superseded rows, and walks the whole store across pages without gaps or
-// repeats.
 func TestStore_ListPageKeyset(t *testing.T) {
 	s := mkStore(t)
 	ctx := context.Background()
@@ -171,11 +163,9 @@ func TestStore_ListPageKeyset(t *testing.T) {
 		id, _ := s.Insert(ctx, mkFact(fmt.Sprintf("fact %d", i), vecA()))
 		ids = append(ids, id)
 	}
-	// Tombstone one + supersede another so they're excluded from paging.
 	_ = s.Tombstone(ctx, ids[0])
 	_ = s.Supersede(ctx, ids[1], ids[4])
 
-	// Page size 2 over the 3 remaining live facts (ids[2], ids[3], ids[4]).
 	var got []int64
 	var cursor int64
 	for {
@@ -197,7 +187,6 @@ func TestStore_ListPageKeyset(t *testing.T) {
 			break
 		}
 	}
-	// Expect ids[4], ids[3], ids[2] in descending order, no dups.
 	want := []int64{ids[4], ids[3], ids[2]}
 	if len(got) != len(want) {
 		t.Fatalf("paged ids = %v, want %v", got, want)
@@ -225,7 +214,6 @@ func TestStore_ReaffirmBumpsLastConfirmed(t *testing.T) {
 	s := mkStore(t)
 	ctx := context.Background()
 	f := mkFact("x", vecA())
-	// Insert with a stale LastConfirmed (a year ago).
 	f.LastConfirmed = time.Now().UTC().Add(-365 * 24 * time.Hour)
 	id, err := s.Insert(ctx, f)
 	if err != nil {
@@ -361,14 +349,12 @@ func TestSearch_DecayedFactsDropOut(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 5, 16, 0, 0, 0, 0, time.UTC)
 
-	// Fresh fact, embed exactly A.
 	fresh := mkFact("fresh fact", vecA())
 	fresh.LastConfirmed = now.Add(-1 * 24 * time.Hour)
 	freshID, _ := s.Insert(ctx, fresh)
 
-	// Ancient fact, embed exactly A (would match vec equally).
 	old := mkFact("ancient fact", vecA())
-	old.LastConfirmed = now.Add(-400 * 24 * time.Hour) // past full decay
+	old.LastConfirmed = now.Add(-400 * 24 * time.Hour)
 	_, _ = s.Insert(ctx, old)
 
 	hits, err := s.Search(ctx, semantic.Query{
@@ -377,7 +363,6 @@ func TestSearch_DecayedFactsDropOut(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Search: %v", err)
 	}
-	// Only the fresh fact should appear; decayed-to-zero drops out.
 	if len(hits) != 1 || hits[0].Fact.ID != freshID {
 		t.Fatalf("expected only fresh fact, got %+v", hits)
 	}
@@ -387,7 +372,6 @@ func TestSearch_HigherConfidenceWinsAtSameRank(t *testing.T) {
 	s := mkStore(t)
 	ctx := context.Background()
 	now := time.Date(2026, 5, 16, 0, 0, 0, 0, time.UTC)
-	// Same vec, same age; differ only in base confidence.
 	lo := mkFact("low conf", vecA())
 	lo.Confidence = 0.3
 	lo.LastConfirmed = now

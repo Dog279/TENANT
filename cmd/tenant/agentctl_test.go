@@ -10,8 +10,6 @@ import (
 	"tenant/internal/tui"
 )
 
-// userAgentRows filters out the built-in specialists (TEN-132) so CRUD
-// assertions about the operator's OWN profiles stay stable.
 func userAgentRows(rows []tui.AgentInfo) []tui.AgentInfo {
 	var out []tui.AgentInfo
 	for _, r := range rows {
@@ -22,11 +20,8 @@ func userAgentRows(rows []tui.AgentInfo) []tui.AgentInfo {
 	return out
 }
 
-// agentControl wraps launchConfig.Agents — round-trip + validation rules.
-
 func TestAgentControl_AddListShowRemove(t *testing.T) {
 	dir := t.TempDir()
-	// Seed providers so Add can validate against them.
 	lc := &launchConfig{
 		Provider: "gpu",
 		Providers: map[string]*providerConfig{
@@ -39,7 +34,6 @@ func TestAgentControl_AddListShowRemove(t *testing.T) {
 	}
 	ac := &agentControl{cfgDir: dir}
 
-	// Add a researcher pinned to Z.ai.
 	status, err := ac.Add("researcher", "zai", "glm-4.6", "web researcher specialist", "")
 	if err != nil {
 		t.Fatalf("Add: %v", err)
@@ -47,12 +41,10 @@ func TestAgentControl_AddListShowRemove(t *testing.T) {
 	if !strings.Contains(status, "zai/glm-4.6") {
 		t.Errorf("status missing model: %q", status)
 	}
-	// Add a synthesizer pinned to the gpu provider (model omitted → falls back to provider default).
 	if _, err := ac.Add("synthesizer", "gpu", "", "report writer", ""); err != nil {
 		t.Fatalf("Add synth: %v", err)
 	}
 
-	// List — sorted by name, both visible, both valid.
 	rows, err := ac.List()
 	if err != nil {
 		t.Fatalf("List: %v", err)
@@ -61,19 +53,16 @@ func TestAgentControl_AddListShowRemove(t *testing.T) {
 	if len(user) != 2 {
 		t.Fatalf("want 2 user rows, got %d", len(user))
 	}
-	// Sorted order: researcher, synthesizer.
 	if user[0].Name != "researcher" || user[1].Name != "synthesizer" {
 		t.Errorf("sort wrong: %v", user)
 	}
 	if !user[0].Valid || !user[1].Valid {
 		t.Errorf("rows not valid: %+v", user)
 	}
-	// synthesizer's effective model came from the provider (no profile override).
 	if user[1].Model != "aeon-ultimate" {
 		t.Errorf("synth model not resolved from provider: %q", user[1].Model)
 	}
 
-	// Show — full detail incl. soul (empty here).
 	d, err := ac.Show("researcher")
 	if err != nil {
 		t.Fatalf("Show: %v", err)
@@ -82,7 +71,6 @@ func TestAgentControl_AddListShowRemove(t *testing.T) {
 		t.Errorf("show wrong: %+v", d)
 	}
 
-	// Remove — researcher gone, synthesizer still there.
 	if _, err := ac.Remove("researcher"); err != nil {
 		t.Fatalf("Remove: %v", err)
 	}
@@ -91,13 +79,11 @@ func TestAgentControl_AddListShowRemove(t *testing.T) {
 	if len(user) != 1 || user[0].Name != "synthesizer" {
 		t.Errorf("remove wrong: %+v", user)
 	}
-	// Remove-missing errors useful.
 	if _, err := ac.Remove("ghost"); err == nil {
 		t.Error("Remove(ghost) should error")
 	}
 }
 
-// Add rejects bad inputs with useful errors.
 func TestAgentControl_Add_Rejects(t *testing.T) {
 	dir := t.TempDir()
 	lc := &launchConfig{Providers: map[string]*providerConfig{
@@ -128,7 +114,6 @@ func TestAgentControl_Add_Rejects(t *testing.T) {
 	}
 }
 
-// SetSoul updates JUST the identity. Empty arg clears.
 func TestAgentControl_SetSoul(t *testing.T) {
 	dir := t.TempDir()
 	lc := &launchConfig{Providers: map[string]*providerConfig{
@@ -151,7 +136,6 @@ func TestAgentControl_SetSoul(t *testing.T) {
 		t.Error("HasSoul=false after set")
 	}
 
-	// Clear.
 	if _, err := ac.SetSoul("researcher", ""); err != nil {
 		t.Fatalf("SetSoul clear: %v", err)
 	}
@@ -159,14 +143,11 @@ func TestAgentControl_SetSoul(t *testing.T) {
 	if d.Soul != "" {
 		t.Errorf("soul not cleared: %q", d.Soul)
 	}
-	// Unknown agent errors.
 	if _, err := ac.SetSoul("ghost", "x"); err == nil {
 		t.Error("SetSoul(ghost) should error")
 	}
 }
 
-// Re-adding the same name updates the model but preserves any prior soul/desc
-// (operator could be just changing the provider, not re-typing everything).
 func TestAgentControl_Add_PreservesPriorSoulOnPartialUpdate(t *testing.T) {
 	dir := t.TempDir()
 	lc := &launchConfig{Providers: map[string]*providerConfig{
@@ -179,7 +160,6 @@ func TestAgentControl_Add_PreservesPriorSoulOnPartialUpdate(t *testing.T) {
 	_, _ = ac.Add("researcher", "gpu", "", "old desc", "")
 	_, _ = ac.SetSoul("researcher", "thorough researcher")
 
-	// Re-add: change provider, leave description + soul blank to inherit.
 	_, _ = ac.Add("researcher", "zai", "glm-4.6", "", "")
 
 	d, _ := ac.Show("researcher")
@@ -194,8 +174,6 @@ func TestAgentControl_Add_PreservesPriorSoulOnPartialUpdate(t *testing.T) {
 	}
 }
 
-// Rename moves a profile lossless — all fields carry over to the new name,
-// the old name no longer resolves. Refuses to overwrite an existing target.
 func TestAgentControl_Rename(t *testing.T) {
 	dir := t.TempDir()
 	lc := &launchConfig{Providers: map[string]*providerConfig{
@@ -223,13 +201,11 @@ func TestAgentControl_Rename(t *testing.T) {
 	if d.Description != "deep web" || d.Soul != "be thorough" {
 		t.Errorf("rename clobbered fields: %+v", d)
 	}
-	// Old name no longer resolves.
 	if _, err := ac.Show("researcher"); err == nil {
 		t.Error("old name should not resolve after rename")
 	}
 }
 
-// Rename rejects bad inputs cleanly.
 func TestAgentControl_Rename_Rejects(t *testing.T) {
 	dir := t.TempDir()
 	lc := &launchConfig{Providers: map[string]*providerConfig{
@@ -260,7 +236,6 @@ func TestAgentControl_Rename_Rejects(t *testing.T) {
 	}
 }
 
-// SetModel swaps just provider+model, preserves description + soul.
 func TestAgentControl_SetModel(t *testing.T) {
 	dir := t.TempDir()
 	lc := &launchConfig{Providers: map[string]*providerConfig{
@@ -272,7 +247,6 @@ func TestAgentControl_SetModel(t *testing.T) {
 	_, _ = ac.Add("researcher", "gpu", "", "the role", "")
 	_, _ = ac.SetSoul("researcher", "stay focused")
 
-	// Swap to Z.ai (no model override → uses provider default).
 	status, err := ac.SetModel("researcher", "zai", "")
 	if err != nil {
 		t.Fatalf("SetModel: %v", err)
@@ -288,7 +262,6 @@ func TestAgentControl_SetModel(t *testing.T) {
 		t.Errorf("SetModel clobbered preserved fields: %+v", d)
 	}
 
-	// Swap to gpu with an explicit model override.
 	if _, err := ac.SetModel("researcher", "gpu", "aeon-ultimate"); err != nil {
 		t.Fatalf("SetModel override: %v", err)
 	}
@@ -296,17 +269,11 @@ func TestAgentControl_SetModel(t *testing.T) {
 	if d.Provider != "gpu" || d.Model != "aeon-ultimate" {
 		t.Errorf("override not applied: %+v", d)
 	}
-	// Soul + description still intact.
 	if d.Soul != "stay focused" {
 		t.Errorf("soul lost on second swap: %q", d.Soul)
 	}
 }
 
-// A built-in specialist (Programmer, QA, …) can be pinned to a model even
-// though it isn't in the persisted Agents map — SetModel materializes an
-// operator-owned override that PRESERVES the built-in's soul + description.
-// Case-insensitive ("programmer" resolves "Programmer"). This is the headline
-// TEN-139 use case (pin the Programmer to a local/self-hosted model).
 func TestAgentControl_SetModel_MaterializesBuiltin(t *testing.T) {
 	dir := t.TempDir()
 	lc := &launchConfig{Providers: map[string]*providerConfig{
@@ -315,7 +282,6 @@ func TestAgentControl_SetModel_MaterializesBuiltin(t *testing.T) {
 	_ = lc.Save(dir)
 	ac := &agentControl{cfgDir: dir}
 
-	// Lowercase input must resolve the canonically-cased built-in.
 	status, err := ac.SetModel("programmer", "gpu", "")
 	if err != nil {
 		t.Fatalf("SetModel on built-in should succeed, got: %v", err)
@@ -324,8 +290,6 @@ func TestAgentControl_SetModel_MaterializesBuiltin(t *testing.T) {
 		t.Errorf("status missing gpu/qwen-coder: %q", status)
 	}
 
-	// It now exists as a persisted override under the canonical name, with the
-	// built-in soul/description intact.
 	d, err := ac.Show("Programmer")
 	if err != nil {
 		t.Fatalf("Show(Programmer): %v", err)
@@ -349,8 +313,6 @@ func TestAgentControl_SetModel_MaterializesBuiltin(t *testing.T) {
 	}
 }
 
-// SetSoul also materializes a built-in (same path), so identity edits to a
-// shipped specialist work without a prior /agents add.
 func TestAgentControl_SetSoul_MaterializesBuiltin(t *testing.T) {
 	dir := t.TempDir()
 	_ = (&launchConfig{}).Save(dir)
@@ -364,7 +326,6 @@ func TestAgentControl_SetSoul_MaterializesBuiltin(t *testing.T) {
 	}
 }
 
-// SetModel rejects bad inputs.
 func TestAgentControl_SetModel_Rejects(t *testing.T) {
 	dir := t.TempDir()
 	lc := &launchConfig{Providers: map[string]*providerConfig{
@@ -394,7 +355,6 @@ func TestAgentControl_SetModel_Rejects(t *testing.T) {
 	}
 }
 
-// safeAgentName guards the spawn-id slug shape.
 func TestSafeAgentName(t *testing.T) {
 	good := []string{"researcher", "data_analyst", "synth-2", "a", "X"}
 	bad := []string{"", "bad name", "../etc", "rm-rf/", "a:b", "name."}
@@ -410,9 +370,6 @@ func TestSafeAgentName(t *testing.T) {
 	}
 }
 
-// renderAgentsForOrchestrator builds the system-prompt snippet describing
-// available named agents. Empty registry → empty string (orchestrator's
-// prompt unchanged).
 func TestRenderAgentsForOrchestrator(t *testing.T) {
 	if got := renderAgentsForOrchestrator(nil); got != "" {
 		t.Errorf("nil registry should produce empty, got %q", got)
@@ -428,10 +385,7 @@ func TestRenderAgentsForOrchestrator(t *testing.T) {
 		"researcher", "zai/glm-4.6", "web research",
 		"writer", "gpu", "synthesis",
 		"spawn_agent(role=<name>",
-		// TEN-139: coding-delegation steering with the trivial/substantial
-		// threshold present when agents exist.
 		"coding/implementation specialist", "route SUBSTANTIAL coding", "TRIVIAL edits yourself",
-		// TEN-140: delegate-and-keep-working steering + the must-await boundary.
 		"keep doing your own independent work", "team_await only when you need their results",
 		"always before any final answer that depends on",
 	} {
@@ -441,9 +395,6 @@ func TestRenderAgentsForOrchestrator(t *testing.T) {
 	}
 }
 
-// TEN-139/140: the delegation + keep-working steering must NOT leak into the
-// no-team prompt — the len(agents)==0 short-circuit keeps it empty so operators
-// who never define agents see an unchanged orchestrator prompt.
 func TestRenderAgentsForOrchestrator_NoSteeringWithoutAgents(t *testing.T) {
 	for _, agents := range []map[string]*agentProfile{nil, {}} {
 		got := renderAgentsForOrchestrator(agents)
@@ -453,8 +404,6 @@ func TestRenderAgentsForOrchestrator_NoSteeringWithoutAgents(t *testing.T) {
 	}
 }
 
-// profileSystemPrompt appends the profile's soul to the base member prompt.
-// Empty soul → no change (backward compatible).
 func TestProfileSystemPrompt(t *testing.T) {
 	base := profileSystemPrompt("main-r-1", "researcher", "main", "")
 	if !strings.Contains(base, "You are") {
@@ -472,15 +421,11 @@ func TestProfileSystemPrompt(t *testing.T) {
 	if !strings.Contains(withSoul, "thorough web researcher") {
 		t.Error("soul body missing")
 	}
-	// Base prompt content STILL present (not replaced).
 	if !strings.Contains(withSoul, "You are") {
 		t.Error("base member prompt missing when soul added")
 	}
 }
 
-// buildProfileRouter validates inputs upfront (missing provider, missing key
-// on a keyed kind, missing model). Real router build is integration-tested
-// via a live run.
 func TestBuildProfileRouter_RejectsMisconfig(t *testing.T) {
 	dir := t.TempDir()
 	lc := &launchConfig{Providers: map[string]*providerConfig{
@@ -510,7 +455,6 @@ func TestBuildProfileRouter_RejectsMisconfig(t *testing.T) {
 		}
 	}
 
-	// Happy path: vllm with model → router builds.
 	r, err := buildProfileRouter("ok", &agentProfile{Provider: "gpu-good"}, lc, dir, model.Profile{}, nil)
 	if err != nil {
 		t.Fatalf("happy path: %v", err)
@@ -520,7 +464,6 @@ func TestBuildProfileRouter_RejectsMisconfig(t *testing.T) {
 	}
 }
 
-// launchConfig round-trip preserves Agents.
 func TestLaunchConfig_AgentsRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	in := &launchConfig{
@@ -543,16 +486,12 @@ func TestLaunchConfig_AgentsRoundTrip(t *testing.T) {
 	if r == nil || r.Provider != "zai" || r.Model != "glm-4.6" || r.Soul != "be thorough" {
 		t.Errorf("round-trip lost data: %+v", r)
 	}
-	// Verify the file itself is JSON-valid + readable.
 	if _, err := loadLaunchConfig(dir); err != nil {
 		t.Errorf("re-read failed: %v", err)
 	}
-	_ = filepath.Join // keep import live for portability
+	_ = filepath.Join
 }
 
-// A built-in whose instructions were customized has no provider, like the
-// shipped one: it still uses the main model and is still valid, not a
-// helper "missing its provider" with an empty model.
 func TestAgentControl_List_CustomizedBuiltinStaysValid(t *testing.T) {
 	ac := &agentControl{cfgDir: t.TempDir()}
 	if _, err := ac.SetSoul("QA", "Try harder to break it."); err != nil {
@@ -574,10 +513,6 @@ func TestAgentControl_List_CustomizedBuiltinStaysValid(t *testing.T) {
 	t.Fatal("QA missing from the list")
 }
 
-// A helper on another backend still gets the shared embedder: the embed
-// profile's backend (vllm for a live server, echo for the fallback) is
-// registered on the helper's router too. A claudecode QA helper failed every
-// spawn with "no factory registered for backend \"vllm\"" before this.
 func TestBuildProfileRouter_EmbedsOnAnotherBackend(t *testing.T) {
 	dir := t.TempDir()
 	lc := &launchConfig{Providers: map[string]*providerConfig{

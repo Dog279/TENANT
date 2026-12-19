@@ -13,8 +13,6 @@ import (
 	"tenant/internal/plugins/imessage"
 )
 
-// imessagePlugin declares iMessage: native chat.db on macOS, or a BlueBubbles
-// server. Configured by flags (--imessage, --bb-url) or `tenant setup`.
 func imessagePlugin() *pluginDescriptor {
 	return &pluginDescriptor{
 		ID:          "imessage",
@@ -24,8 +22,8 @@ func imessagePlugin() *pluginDescriptor {
 		ApplyConfig: applyIMessageConfig,
 		Grants:      imessageGrants,
 		Launch:      launchIMessage,
-		Activate:    activateIMessage, // /enable needs no flag or saved setup: native by default
-		Relaunch:    true,             // config edits apply on /disable → /enable (TEN-483)
+		Activate:    activateIMessage,
+		Relaunch:    true,
 		Title:       "iMessage",
 		Version:     1,
 		Tools:       func() []model.ToolSpec { return imessage.NewDispatcher(nil, imessage.Policy{}).Tools() },
@@ -37,14 +35,9 @@ func imessagePlugin() *pluginDescriptor {
 		},
 		SetupOnly:  true,
 		SetupOrder: 5,
-		// imessage_send and imessage_new_chat both raise imessage_send.
-		Actions:  map[string]string{"imessage_send": catSend},
-		StubHint: "relaunch with --imessage (native chat.db on macOS; or --bb-url for BlueBubbles)",
+		Actions:    map[string]string{"imessage_send": catSend},
+		StubHint:   "relaunch with --imessage (native chat.db on macOS; or --bb-url for BlueBubbles)",
 		Doctor: []doctorCheck{
-			// TEN-68: iMessage transport readiness. Native (default on macOS)
-			// reads chat.db — probe Full Disk Access by opening it read-only so
-			// the FDA requirement surfaces before a live read/send. A
-			// configured BlueBubbles URL is noted instead (server bridge).
 			{"imessage (if configured)", checkIMessage},
 		},
 		CLI: []*cliCommand{
@@ -55,7 +48,6 @@ func imessagePlugin() *pluginDescriptor {
 	}
 }
 
-// imessageFlags are iMessage's launch flags.
 type imessageFlags struct {
 	on        bool
 	url       string
@@ -98,10 +90,6 @@ func imessageGrants(pf *pluginFlags) map[string]string {
 	return nil
 }
 
-// launchIMessage picks the transport: a BlueBubbles URL (flag or env) is an
-// explicit opt-in to the server bridge; otherwise the default is the native
-// macOS transport (chat.db read + AppleScript send, no server). OpenNative
-// returns a "macOS only" error off darwin.
 func launchIMessage(_ context.Context, e *pluginEnv) ([]plugin, func(), error) {
 	f := imessageFlagsOf(e.pf)
 	if !f.on {
@@ -114,12 +102,8 @@ func launchIMessage(_ context.Context, e *pluginEnv) ([]plugin, func(), error) {
 	return []plugin{p}, cleanup, nil
 }
 
-// activateIMessage builds the tools live on /enable imessage, and when the
-// responder turns on: no --imessage flag, relaunch or `tenant setup` needed.
-// A saved BlueBubbles URL (or $BLUEBUBBLES_URL) picks BlueBubbles; else
-// native chat.db.
 func activateIMessage(_ context.Context, e *pluginEnv) (plugin, func(), error) {
-	f := *imessageFlagsOf(e.pf) // launch flags still win (--bb-url, --imessage-allow-send)
+	f := *imessageFlagsOf(e.pf)
 	if lc, err := loadLaunchConfig(e.c.cfgDir); err == nil && f.url == "" {
 		if sc := lc.Skills["imessage"]; sc != nil && sc.Settings["url"] != "" {
 			f.url = sc.Settings["url"]
@@ -129,7 +113,6 @@ func activateIMessage(_ context.Context, e *pluginEnv) (plugin, func(), error) {
 	return buildIMessage(e, &f)
 }
 
-// buildIMessage opens the transport and wraps it in the gated dispatcher.
 func buildIMessage(e *pluginEnv, f *imessageFlags) (plugin, func(), error) {
 	b, _, err := openIMessage(f)
 	if err != nil {
@@ -139,9 +122,6 @@ func buildIMessage(e *pluginEnv, f *imessageFlags) (plugin, func(), error) {
 	return imessage.NewDispatcher(b, pol), func() { _ = b.Close() }, nil
 }
 
-// openIMessage opens the iMessage transport for the tools, `tenant imessage`
-// and the responder alike (TEN-486): BlueBubbles when a URL is set (flag,
-// saved config, or $BLUEBUBBLES_URL), else native chat.db. desc names it.
 func openIMessage(f *imessageFlags) (b imessage.Backend, desc string, err error) {
 	url, pass := f.url, f.pass
 	if url == "" {
@@ -158,9 +138,6 @@ func openIMessage(f *imessageFlags) (b imessage.Backend, desc string, err error)
 	return b, desc, err
 }
 
-// imessageBBURL is the configured BlueBubbles URL, "" meaning native: saved
-// config, else $BLUEBUBBLES_URL — openIMessage's rule, for callers that have
-// only the config (doctor, the authority surface, the dashboard).
 func imessageBBURL(lc *launchConfig) string {
 	if lc != nil {
 		if ic := lc.Skills["imessage"]; ic != nil {
@@ -172,22 +149,6 @@ func imessageBBURL(lc *launchConfig) string {
 	return os.Getenv("BLUEBUBBLES_URL")
 }
 
-// checkIMessage verifies the iMessage transport is usable (TEN-68). The
-// native macOS transport reads ~/Library/Messages/chat.db (requires Full
-// Disk Access) and sends via osascript (Automation access, prompted on
-// first send). Tiers:
-//
-//	skip — imessage not configured; or native on a non-macOS host; nothing
-//	       to probe locally without a BlueBubbles URL
-//	OK   — BlueBubbles URL configured (server bridge), OR native chat.db is
-//	       readable (FDA granted)
-//	WARN — native selected but chat.db can't be read yet (FDA not granted)
-//	       or osascript is missing — both come with an actionable fix
-//
-// The FDA probe opens chat.db read-only, which forces a real read, so a
-// macOS TCC denial surfaces here rather than at first use. It's a WARN
-// (not FAIL) because a present-but-unconfigured skill shouldn't flip the
-// doctor exit code; the fix text is explicit.
 func checkIMessage(_ context.Context, e *doctorEnv) checkResult {
 	if e.lc == nil || e.lc.Skills == nil {
 		return checkResult{Status: statusSkip, Detail: "imessage not configured"}
@@ -200,7 +161,6 @@ func checkIMessage(_ context.Context, e *doctorEnv) checkResult {
 	if url != "" {
 		return checkResult{Status: statusOK, Detail: "BlueBubbles transport configured (url=" + url + ")"}
 	}
-	// Native transport is macOS-only.
 	if runtime.GOOS != "darwin" {
 		return checkResult{Status: statusSkip,
 			Detail: "native iMessage is macOS-only; set a BlueBubbles --bb-url to use iMessage on this host"}

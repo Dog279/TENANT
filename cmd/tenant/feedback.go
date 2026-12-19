@@ -10,9 +10,6 @@ import (
 	"tenant/internal/memory/episodic"
 )
 
-// feedbackMark renders an episode's user-feedback as a single-glyph marker for
-// list views (TEN-151 visibility): ✓ acked, ✗ undone, space = none (so columns
-// stay aligned).
 func feedbackMark(fb string) string {
 	switch fb {
 	case episodic.FeedbackAck:
@@ -24,8 +21,6 @@ func feedbackMark(fb string) string {
 	}
 }
 
-// feedbackControl adapts the episodic store to tui.FeedbackControl so the TUI's
-// `/ack` and `/undo` mark the operator's last turn (TEN-151).
 type feedbackControl struct {
 	es      *episodic.Store
 	agentID string
@@ -49,10 +44,6 @@ func (f feedbackControl) set(fb string) (string, error) {
 	return fmt.Sprintf("marked last turn (#%d) as %s", id, fb), nil
 }
 
-// cmdFeedback implements `tenant ack` / `tenant undo` (TEN-151): record the
-// operator's satisfaction on the LAST agent turn. This is the real-world
-// success signal that feeds skill induction (and the "trusted" auto-accept
-// gate) + the eval. Operates on the most-recent episode for the agent.
 func cmdFeedback(ctx context.Context, args []string, feedback string) error {
 	fs := flag.NewFlagSet(feedback, flag.ContinueOnError)
 	c := bindCommon(fs)

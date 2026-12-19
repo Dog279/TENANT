@@ -10,10 +10,6 @@ import (
 	"golang.org/x/oauth2"
 )
 
-// A dead refresh grant is recorded ONCE (persisted, announced on the
-// transition only), readable offline, and cleared — with a second announcement
-// — when a valid token is seen again. Before this, the only trace was one
-// serve.log Warn per failing call.
 func TestReauthState_PersistedAndAnnouncedOnce(t *testing.T) {
 	dir := t.TempDir()
 	const srv = "https://x/mcp"
@@ -22,7 +18,7 @@ func TestReauthState_PersistedAndAnnouncedOnce(t *testing.T) {
 	h.onAuthChange = func(needs bool, err string) { events = append(events, fmt.Sprintf("%v:%s", needs, err)) }
 
 	h.markReauth("invalid_grant")
-	h.markReauth("invalid_grant") // every later failing call: no second announcement
+	h.markReauth("invalid_grant")
 	got := h.Health()
 	if !got.NeedsReauth || got.Err != "invalid_grant" || got.Since.IsZero() {
 		t.Fatalf("Health after markReauth = %+v", got)
@@ -32,7 +28,7 @@ func TestReauthState_PersistedAndAnnouncedOnce(t *testing.T) {
 	}
 
 	h.clearReauth()
-	h.clearReauth() // idempotent
+	h.clearReauth()
 	if h.Health().NeedsReauth {
 		t.Fatal("clearReauth must reset the state")
 	}
@@ -44,9 +40,6 @@ func TestReauthState_PersistedAndAnnouncedOnce(t *testing.T) {
 	}
 }
 
-// A valid token in hand (e.g. right after a browser re-auth, before any
-// refresh runs) clears the flag on the hot path — otherwise the status pages
-// would keep saying "needs re-auth" for an hour after the operator fixed it.
 func TestRefreshingSource_ValidTokenClearsReauth(t *testing.T) {
 	dir := t.TempDir()
 	const srv = "https://x/mcp"
@@ -61,7 +54,6 @@ func TestRefreshingSource_ValidTokenClearsReauth(t *testing.T) {
 	}
 }
 
-// The tool error the model sees names the condition and the exact fix.
 func TestDispatcher_ReauthTextNamesTheFix(t *testing.T) {
 	h := newPersistentHandler("https://mcp.atlassian.com/v1/mcp", "", "t", "", false, nil, nil, nil)
 	h.cache = &tokenCache{ReauthNeeded: true, ReauthError: "invalid_grant", ReauthSince: 1_700_000_000}

@@ -9,8 +9,6 @@ import (
 	"tenant/internal/dashboard"
 )
 
-// The Access adapter phrases the failures it can (D21): a bad phone number
-// or email, and a channel this Tenant doesn't have.
 func TestDashAccess_PlainErrors(t *testing.T) {
 	var pe dashboard.PlainError
 	if _, _, err := (dashAccess{}).IMessageAllow("a@b.c"); !errors.As(err, &pe) {
@@ -28,9 +26,6 @@ func TestDashAccess_PlainErrors(t *testing.T) {
 	}
 }
 
-// Telegram and the deliver select (TEN-526/527): with neither wired the page
-// shows them unavailable and each action is a PlainError; a channel that
-// can't take results is refused in the page's words; the rest forwards.
 func TestDashAccess_TelegramAndDeliver(t *testing.T) {
 	var pe dashboard.PlainError
 	none := dashAccess{}
@@ -69,7 +64,7 @@ func TestDashAccess_TelegramAndDeliver(t *testing.T) {
 		t.Errorf("a running channel with its user ID: %v, deliver %q", err, d.Deliver())
 	}
 
-	d, _, _ = deliverRig(t, true, "") // listening for /start: nobody to send to
+	d, _, _ = deliverRig(t, true, "")
 	a = dashAccess{telegram: d.channel(surfaceTelegram), deliver: d}
 	if err := a.SetDeliver("telegram"); !errors.As(err, &pe) || !strings.Contains(err.Error(), "no user ID set") {
 		t.Errorf("a channel with no user ID = %v", err)

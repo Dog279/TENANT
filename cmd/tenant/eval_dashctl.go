@@ -1,11 +1,5 @@
 package main
 
-// eval_dashctl.go adapts the eval surface to dashboard.EvalControl (TEN-201):
-// the web Quality page reuses the SAME machinery the TUI /eval does
-// (evalTUIControl for mutations, readEvalTrend for the series, renderBaselineDiff
-// for the movers), exposing STRUCTURED views instead of the TUI's preformatted
-// strings. No business logic forks here — it's presentation mapping only.
-
 import (
 	"path/filepath"
 	"time"
@@ -15,17 +9,12 @@ import (
 
 type dashEval struct {
 	ev      evalTUIControl
-	prog    *evalProgress   // live done/total while a check runs (nil in TUI mode)
-	quality qualityModelCtl // TEN-91: the Quality model (same machinery as the TUI /eval model command)
+	prog    *evalProgress
+	quality qualityModelCtl
 }
 
 func (d dashEval) artifactDir() string { return filepath.Join(d.ev.dataDir, "eval-artifacts") }
 
-// The Quality model (TEN-91) — delegates to the shared qualityModelCtl so the
-// web Quality page, the TUI /eval model command, `tenant eval`, and the
-// nightly check all read/write one saved setting. QualityModel says who grades
-// the checks in the Quality page's words; the TUI's Current() names its
-// commands instead.
 func (d dashEval) QualityModel() string {
 	js, ok := d.quality.resolved()
 	if !ok {
@@ -39,16 +28,13 @@ func (d dashEval) QualityModel() string {
 }
 func (d dashEval) SetQualityModel(kind, model, endpoint string) (string, error) {
 	msg, err := d.quality.Set(kind, model, endpoint)
-	if err != nil { // Set's refusals are the operator's to read: an unknown provider, a model that did not answer
+	if err != nil {
 		return "", dashboard.PlainError(err.Error())
 	}
 	return msg, nil
 }
 func (d dashEval) ClearQualityModel() error { return d.quality.Clear() }
 
-// Schedule builds the structured schedule + last-run summary the home board
-// and the Quality page render. Mirrors evalTUIControl.Status()'s logic but as
-// data, not a string.
 func (d dashEval) Schedule() dashboard.EvalScheduleView {
 	var v dashboard.EvalScheduleView
 	if running, done, total, task, mins := d.prog.view(); running {
@@ -100,7 +86,7 @@ func (d dashEval) Trend() []dashboard.EvalTrendPoint {
 	}
 	out := make([]dashboard.EvalTrendPoint, 0, len(entries))
 	for _, e := range entries {
-		if e.Unscored() { // not a score: a dip to 50 on the chart was the grader's outage, not the agent
+		if e.Unscored() {
 			continue
 		}
 		when := e.TS
@@ -122,8 +108,6 @@ func (d dashEval) SetEvery(s string) (string, error) { return d.ev.SetEvery(s) }
 func (d dashEval) SetAt(s string) (string, error)    { return d.ev.SetAt(s) }
 func (d dashEval) Off() (string, error)              { return d.ev.Off() }
 
-// RunNow queues a check through the TUI's RunNow and says so in the page's
-// words: that status names the feed and trend.jsonl.
 func (d dashEval) RunNow() (string, error) {
 	queued := d.ev.sched != nil && d.ev.sched.Pending()
 	if _, err := d.ev.RunNow(); err != nil {

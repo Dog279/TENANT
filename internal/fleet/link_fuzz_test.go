@@ -16,13 +16,6 @@ import (
 	"tenant/internal/model"
 )
 
-// The two ends of the link, each fed frames the other could send. A frame
-// goes the way a real one does after the transport: through the guard and
-// the handler on the master, through the handler on the child. Each target
-// checks more than "does not panic": nothing is approved, run or saved that
-// the frame had no right to.
-
-// nowhere is a transport that is not connected to anything.
 type nowhere struct{ closed chan struct{} }
 
 func (nowhere) Send(context.Context, []byte) error { return transport.ErrClosed }
@@ -35,7 +28,6 @@ func (n nowhere) Recv(ctx context.Context) ([]byte, error) {
 }
 func (nowhere) Close() error { return nil }
 
-// rpc builds a JSON-RPC frame for the seed corpus.
 func rpc(id, method, params string) []byte {
 	s := `{"jsonrpc":"2.0"`
 	if id != "" {
@@ -50,9 +42,6 @@ func rpc(id, method, params string) []byte {
 	return []byte(s + "}")
 }
 
-// FuzzMasterTakesAChildsFrame: every frame a child can send, admitted by the
-// guard and dispatched by the master's handler, with one call in flight to
-// that child whose Confirm says yes to whatever reaches it.
 func FuzzMasterTakesAChildsFrame(f *testing.F) {
 	const live = "0123456789abcdef0123456789abcdef"
 	for _, seed := range [][]byte{
@@ -107,7 +96,7 @@ func FuzzMasterTakesAChildsFrame(f *testing.F) {
 			}},
 		}}
 		l.sess = mcp.NewSession(nowhere{}, l)
-		l.credit.Store(1) // one request of the master's is unanswered
+		l.credit.Store(1)
 		g := &guard{l: l, tokens: requestBurst, refilled: time.Now()}
 
 		pass, err := g.admit(frame)
@@ -120,7 +109,7 @@ func FuzzMasterTakesAChildsFrame(f *testing.F) {
 			if g.strikes != 1 {
 				t.Fatalf("a dropped frame counted %d strikes", g.strikes)
 			}
-			forged := parsed && msg.IsResponse() && msg.Error != nil && msg.Error.Code == codeUnread // the guard's own code, from a machine
+			forged := parsed && msg.IsResponse() && msg.Error != nil && msg.Error.Code == codeUnread
 			if parsed && !forged && (msg.IsResponse() || msg.Method == mcp.MethodCancelled || msg.IsRequest()) {
 				t.Fatalf("a frame the link has was dropped: %q", frame)
 			}
@@ -162,8 +151,6 @@ func FuzzMasterTakesAChildsFrame(f *testing.F) {
 				if err != nil {
 					break
 				}
-				// It was decided: then it was exactly this call's to ask, once,
-				// in words of bounded size.
 				var p confirmParams
 				if json.Unmarshal(msg.Params, &p) != nil || p.CallID != live || !validAction(p.Action) {
 					t.Fatalf("a confirm was decided for params %q", msg.Params)
@@ -187,7 +174,6 @@ func FuzzMasterTakesAChildsFrame(f *testing.F) {
 	})
 }
 
-// fuzzTools is a mux that runs anything and counts.
 type fuzzTools struct{ ran atomic.Int64 }
 
 func (*fuzzTools) All() []model.ToolSpec {
@@ -197,13 +183,11 @@ func (*fuzzTools) All() []model.ToolSpec {
 func (f *fuzzTools) Dispatch(ctx context.Context, call model.ToolCall) (string, bool, error) {
 	f.ran.Add(1)
 	if call.Name == "ask" && Confirm(ctx, "os_exec", "x") {
-		return "allowed", false, nil // nobody is there to allow it
+		return "allowed", false, nil
 	}
 	return string(call.Arguments), false, nil
 }
 
-// FuzzChildTakesAMastersFrame: every frame a master can send, dispatched by
-// the child's handler, before and after the hello.
 func FuzzChildTakesAMastersFrame(f *testing.F) {
 	piece := `{"version":"1.5.0","sha256":"` + fuzzSum + `","size":5,"offset":0,"data":"aGVsbG8="}`
 	for _, seed := range [][]byte{
@@ -251,10 +235,10 @@ func FuzzChildTakesAMastersFrame(f *testing.F) {
 	f.Fuzz(func(t *testing.T, frame []byte, hello bool) {
 		var msg mcp.Message
 		if json.Unmarshal(frame, &msg) != nil {
-			return // the session skips it
+			return
 		}
 		l := &childLink{c: c}
-		l.sess = mcp.NewSession(nowhere{}, l) // never started: a confirm goes nowhere
+		l.sess = mcp.NewSession(nowhere{}, l)
 		if hello {
 			l.master.Store(LinkVersion)
 		}
@@ -277,7 +261,6 @@ func FuzzChildTakesAMastersFrame(f *testing.F) {
 		if err == nil && (!json.Valid(res) || len(res) > budget) {
 			t.Fatalf("%s: a result of %d bytes that is not JSON or does not fit a frame", msg.Method, len(res))
 		}
-		// A tool ran only for a well-formed call after a hello, and once.
 		var p callParams
 		wellFormed := msg.Method == methodToolsCall && hello && json.Unmarshal(msg.Params, &p) == nil && validCallID(p.CallID) && validToolName(p.Name)
 		switch delta := tools.ran.Load() - ran; {
@@ -289,15 +272,12 @@ func FuzzChildTakesAMastersFrame(f *testing.F) {
 				t.Fatalf("the call's result: %q, %v", res, err)
 			}
 		}
-		// The updater saw only a valid piece.
 		if len(updates) > updated {
 			if msg.Method != methodUpdate || len(updates) != updated+1 || updates[updated].validate() != nil {
 				t.Fatalf("the updater was given %+v by %q", updates[updated:], frame)
 			}
 			updates = updates[:0]
 		}
-		// child.json is still this machine's, with only its addresses changed,
-		// and to addresses that are addresses.
 		now, lerr := LoadChild(ChildPath(dir))
 		if lerr != nil || validAddresses(now.MasterAddresses) != nil || len(now.MasterAddresses) == 0 {
 			t.Fatalf("child.json after %q: %+v, %v", frame, now, lerr)

@@ -10,7 +10,6 @@ import (
 	"tenant/internal/model"
 )
 
-// fakeLLM is a minimal model.LLM for testing the compressor.
 type fakeLLM struct {
 	summary  string
 	genErr   error
@@ -28,7 +27,7 @@ func (f *fakeLLM) GenerateStream(context.Context, model.GenerateRequest) (<-chan
 	return nil, nil
 }
 func (f *fakeLLM) TokenCount(_ context.Context, text string) (int, error) {
-	return len(text) / 4, nil // ~4 chars/token
+	return len(text) / 4, nil
 }
 
 type fakeSource struct {
@@ -48,7 +47,7 @@ func makeMsgs(n int) []working.Message {
 	for i := range out {
 		out[i] = working.Message{
 			Role:    map[bool]string{true: "user", false: "assistant"}[i%2 == 0],
-			Content: fmt.Sprintf("message %d: %s", i, strings.Repeat("x", 116)), // ~30 tokens
+			Content: fmt.Sprintf("message %d: %s", i, strings.Repeat("x", 116)),
 		}
 	}
 	return out
@@ -69,15 +68,12 @@ func TestCompact_SummarizesHeadKeepsTail(t *testing.T) {
 	if len(out) >= len(msgs) {
 		t.Fatalf("compaction should shrink the set: %d -> %d", len(msgs), len(out))
 	}
-	// First message is the reference-only summary; it carries the prefix
-	// and the model's structured output.
 	if out[0].Role != "user" || !strings.HasPrefix(out[0].Content, SummaryPrefix) {
 		t.Fatalf("first message should be the fenced summary, got role=%q content=%q", out[0].Role, out[0].Content[:40])
 	}
 	if !strings.Contains(out[0].Content, "Active Task") {
 		t.Fatal("summary body missing")
 	}
-	// The most recent original message survives verbatim in the tail.
 	if out[len(out)-1].Content != msgs[len(msgs)-1].Content {
 		t.Fatal("most-recent message must be preserved verbatim")
 	}
@@ -100,7 +96,7 @@ func TestCompact_SkipsShortConversations(t *testing.T) {
 }
 
 func TestCompact_EmptySummaryLeavesSetIntact(t *testing.T) {
-	llm := &fakeLLM{summary: "   "} // whitespace only
+	llm := &fakeLLM{summary: "   "}
 	c := &Compressor{Router: fakeSource{llm: llm}, TailTokens: 40, MinMessages: 4}
 	msgs := makeMsgs(8)
 	out, changed, err := c.Compact(context.Background(), msgs)
@@ -121,11 +117,6 @@ func TestCompact_ResolveErrorIsSafe(t *testing.T) {
 	}
 }
 
-// TestSystemPrompt_HasArtifactsSection — TEN-47.
-// The compaction summarizer must produce an "## Artifacts" section so
-// wiki/research/file URIs survive into the post-compaction working set.
-// Drift guard: if the prompt template is rewritten, this test catches
-// silent removal of the Artifacts hint.
 func TestSystemPrompt_HasArtifactsSection(t *testing.T) {
 	for _, want := range []string{
 		"## Artifacts",

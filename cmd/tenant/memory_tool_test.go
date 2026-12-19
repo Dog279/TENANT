@@ -51,7 +51,6 @@ func TestMemoryTool_RemembersRetrievableFact(t *testing.T) {
 	if isErr || !strings.Contains(out, "remembered") {
 		t.Fatalf("remember failed: out=%q isErr=%v", out, isErr)
 	}
-	// It must be persisted as a high-confidence fact, retrievable by vector.
 	hits, _ := ss.Search(ctx, semantic.Query{AgentIDs: []string{"main"}, Embedding: []float32{1, 0}, K: 5})
 	if len(hits) != 1 || !strings.Contains(hits[0].Fact.Fact, "tabs over spaces") {
 		t.Fatalf("fact not retrievable: %+v", hits)
@@ -64,8 +63,6 @@ func TestMemoryTool_RemembersRetrievableFact(t *testing.T) {
 	}
 }
 
-// A successful remember must also fire the note callback so the always-on
-// profile updates immediately (not on the background cadence).
 func TestMemoryTool_NotesProfileImmediately(t *testing.T) {
 	ss, err := semantic.Open(filepath.Join(t.TempDir(), "f.db"))
 	if err != nil {
@@ -85,7 +82,6 @@ func TestMemoryTool_NotesProfileImmediately(t *testing.T) {
 	}
 }
 
-// A FAILED remember (embedder down) must NOT note the profile.
 func TestMemoryTool_NoNoteOnFailure(t *testing.T) {
 	ss, _ := semantic.Open(filepath.Join(t.TempDir(), "f.db"))
 	defer ss.Close()

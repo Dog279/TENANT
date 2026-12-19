@@ -9,10 +9,8 @@ import (
 	"tenant/internal/model"
 )
 
-// rankedFake is a stand-in for the live composite: Search returns tools in
-// RELEVANCE order (which the fake fixes explicitly), not registration order.
 type rankedFake struct {
-	byRank []model.ToolSpec // most-relevant first
+	byRank []model.ToolSpec
 }
 
 func (f *rankedFake) Get(name string) (model.ToolSpec, bool) {
@@ -37,17 +35,8 @@ func spec(name string, gated bool) model.ToolSpec {
 	return model.ToolSpec{Name: name, Description: name, Gated: gated}
 }
 
-// The daily brief failed for five straight days because the cron surface was a
-// StaticRegistry snapshot: Search ignored the query and returned the first K
-// tools in registration order — always the local set — so the model never SAW
-// discord_send_message/money_*/gmail_* even though the dispatcher would have
-// allowed them. The restricted surface must (a) preserve the inner registry's
-// relevance order, (b) not let disallowed tools consume result slots, and
-// (c) never re-truncate to k after filtering, which would resurrect the
-// original starvation via the composite's local-tools-first ordering.
 func TestRestrictedView_SearchKeepsRankedAllowedTools(t *testing.T) {
 	inner := &rankedFake{byRank: []model.ToolSpec{
-		// Disallowed tools deliberately outrank everything the surface allows.
 		spec("team_await", false),
 		spec("cron_add", false),
 		spec("spawn_agent", false),
@@ -68,11 +57,6 @@ func TestRestrictedView_SearchKeepsRankedAllowedTools(t *testing.T) {
 		names[i] = sp.Name
 	}
 	joined := strings.Join(names, ",")
-	// The top-3 ALLOWED tools by relevance survive even though a disallowed
-	// tool outranked them: without headroom the k=3 window would hold a
-	// denial and the surface would come back short — the starvation that sank
-	// the brief. The exec surface keeps the helper tools (team_await,
-	// spawn_agent): a job that runs unattended may hand work to its helpers.
 	for _, want := range []string{"team_await", "spawn_agent", "discord_send_message"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("exec surface lost %q: %s", want, joined)
@@ -81,13 +65,10 @@ func TestRestrictedView_SearchKeepsRankedAllowedTools(t *testing.T) {
 	if strings.Contains(joined, "cron_add") {
 		t.Errorf("exec surface leaked cron_add: %s", joined)
 	}
-	// Relevance order preserved among survivors.
 	if names[0] != "team_await" {
 		t.Errorf("ranking not preserved, got %s first", names[0])
 	}
 
-	// With k covering the catalog, EVERY allowed tool returns and every
-	// denial is still cut.
 	all, err := execView.Search(context.Background(), nil, len(inner.byRank))
 	if err != nil {
 		t.Fatalf("search all: %v", err)
@@ -96,8 +77,6 @@ func TestRestrictedView_SearchKeepsRankedAllowedTools(t *testing.T) {
 		t.Errorf("full-window search returned %d tools, want the 7 allowed", len(all))
 	}
 
-	// The safe surface cuts every gated tool AND the helper tools: nobody is
-	// there to answer for what a helper does.
 	safeView, _ := restrictReadComms(inner, nil, "test (safe)", notCron)
 	got, err = safeView.Search(context.Background(), nil, len(inner.byRank))
 	if err != nil {
@@ -113,10 +92,6 @@ func TestRestrictedView_SearchKeepsRankedAllowedTools(t *testing.T) {
 	}
 }
 
-// The dispatcher checks the LIVE registry at call time: a tool outside the
-// view is refused with the surface message, an allowed one reaches the inner
-// dispatcher, and the answer changes when the inner registry changes — no
-// frozen allowlist.
 func TestRestrictedDispatcher_ChecksLive(t *testing.T) {
 	inner := &rankedFake{byRank: []model.ToolSpec{
 		spec("gmail_search", false),
@@ -143,8 +118,6 @@ func TestRestrictedDispatcher_ChecksLive(t *testing.T) {
 		t.Fatalf("allowed tool should reach the inner dispatcher, got %q", sink.called)
 	}
 
-	// Simulate the operator /disabling the tool (it vanishes from the live
-	// registry): the next dispatch must refuse without any rebuild.
 	inner.byRank = inner.byRank[1:]
 	sink.called = ""
 	out, _, _ = disp.Dispatch(context.Background(), model.ToolCall{Name: "gmail_search"})

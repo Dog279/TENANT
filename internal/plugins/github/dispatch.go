@@ -1,29 +1,5 @@
 package github
 
-// dispatch.go exposes the GitHub control plane to the agent and enforces the
-// blast-radius boundary (TEN-174/175). Three tiers:
-//
-//	reads   - always allowed (search / get / list / read / CI status / changes)
-//	writes  - deny-by-default; need AllowWrite or a per-action Confirm
-//	merge   - the merge gate (merge.go): every rule must pass for the exact
-//	          commit, then an explicit approval; AllowWrite never approves it
-//
-// Some targets are refused in Go REGARDLESS of policy, Confirm, or model intent
-// (deleting the default branch). A gate that lives only in a prompt is a
-// suggestion; a compromised or merely over-eager model talks its way past it.
-// These are if statements, so prompt injection cannot reach them.
-//
-// Every tool takes an optional repo argument resolved through the configured
-// allowlist (Service.Resolve). Omitted means the primary repo; a repo that is
-// not configured is refused. That matters more than usual here: this plugin
-// reads issue bodies, PR descriptions and commit messages, which are attacker-
-// controlled text, so "the model asked for it" is not a safe basis for scope.
-//
-// Never exposed at all (absent from Tools, so the model cannot even name them):
-// repo deletion, settings/branch-protection, secrets/environments, and
-// workflow-file edits - an agent must not be able to rewrite the CI that judges
-// its own work.
-
 import (
 	"context"
 	"encoding/json"
@@ -36,8 +12,6 @@ import (
 	"tenant/internal/model"
 )
 
-// Policy gates GitHub writes by blast radius. Same shape as the Atlassian
-// plugin so the toolmux wiring and the shared confirm broker are reused as-is.
 type Policy struct {
 	AllowWrite bool
 	Confirm    func(ctx context.Context, action, detail string) bool
@@ -61,7 +35,6 @@ func (p Policy) gate(ctx context.Context, c actionClass, detail string) error {
 		"enable the write flag or confirm. This is a blast-radius boundary, not a bug", detail)
 }
 
-// Dispatcher implements the agent tool-dispatcher for GitHub.
 type Dispatcher struct {
 	svc    *Service
 	policy Policy
@@ -73,10 +46,6 @@ func NewDispatcher(svc *Service, policy Policy) *Dispatcher {
 
 const repoArgDesc = `"repo":{"type":"string","description":"owner/name; omit for the primary repo. Must be one of the configured repositories."}`
 
-// gateWrite applies the per-repo authorization BEFORE the shared Policy gate.
-// Order matters: a repo the operator marked read-only is refused in code, so no
-// amount of AllowWrite or Confirm can reach it. The Policy gate then decides
-// whether THIS action, on a writable repo, is approved.
 func (d *Dispatcher) gateWrite(ctx context.Context, r RepoRef, detail string) error {
 	if !r.Write {
 		return fmt.Errorf("refused: %s is watched read-only - reporting works, writing does not. "+
@@ -97,7 +66,6 @@ func (d *Dispatcher) Tools() []model.ToolSpec {
 		return json.RawMessage(`{"type":"object","properties":{` + props + `},"required":[` + r + `]}`)
 	}
 	return []model.ToolSpec{
-		// --- reads (ungated) ---
 		{Name: "github_changes", Description: "What changed recently across the watched repositories: new commits, and issues/PRs updated in the window. Use this for a daily brief or an overnight catch-up. Omit repo to cover every watched repo.",
 			Parameters: obj(`"since":{"type":"string","description":"window, e.g. 24h, 7d, or an RFC3339 timestamp (default 24h)"},` + repoArgDesc + `,"max":{"type":"integer","description":"max commits per repo (default 20, cap 50)"}`)},
 		{Name: "github_search", Description: "Search issues and pull requests using GitHub search syntax (e.g. `is:pr is:open review:required`, `is:issue label:bug`). Returns number/title/state/author/updated.",
@@ -115,7 +83,6 @@ func (d *Dispatcher) Tools() []model.ToolSpec {
 		{Name: "github_check_logs", Description: "Failure detail for a pull request: the output title, summary and annotations (file:line messages) of every check that did not succeed. Use after github_pr_checks reports a failure.",
 			Parameters: obj(`"number":{"type":"integer"},`+repoArgDesc+`,"max":{"type":"integer","description":"max annotations (default 20, cap 50)"}`, "number")},
 
-		// --- writes (gated) ---
 		{Name: "github_create_branch", Description: "Create a branch from a base ref. GATED. Use this before pushing work; never commit directly to the default branch.",
 			Parameters: obj(`"name":{"type":"string"},"from":{"type":"string","description":"base branch (default: the repo default branch)"},`+repoArgDesc, "name"), Gated: true},
 		{Name: "github_create_issue", Description: "Create an issue. GATED (visible to collaborators).",
@@ -129,7 +96,6 @@ func (d *Dispatcher) Tools() []model.ToolSpec {
 		{Name: "github_delete_branch", Description: "Delete a branch. GATED, and REFUSED for a repo default branch regardless of approval.",
 			Parameters: obj(`"name":{"type":"string"},`+repoArgDesc, "name"), Gated: true},
 
-		// --- the merge gate (merge.go) ---
 		{Name: "github_merge_readiness", Description: "Check whether a pull request may be merged: one line per merge rule (config, ready, ci, security_review, docs) with what failed and how to fix it. Read-only. Run it before github_merge and pass its head commit as expected_sha.",
 			Parameters: obj(`"number":{"type":"integer"},`+repoArgDesc, "number")},
 		{Name: "github_merge", Description: "Merge a pull request. GATED and strict: every merge rule must pass for the exact head commit (see github_merge_readiness), then the merge must be approved. Refused with the failing rule and its fix otherwise. The security review and docs rules are not available yet, so a person merges for now.",
@@ -188,8 +154,6 @@ func unmarshalArgs(args json.RawMessage, v any) (string, bool) {
 	return "", false
 }
 
-// fail scrubs the token out of every error before the agent - and the archive
-// it is written to - can see it. go-github echoes the request URL on failure.
 func fail(what string, err error) (string, bool, error) {
 	return what + ": " + Redact(err.Error()), true, nil
 }
@@ -222,8 +186,6 @@ func clip(s string, n int) string {
 	return s
 }
 
-// parseSince accepts a Go-ish duration (24h, 90m), a day count (7d), or an
-// RFC3339 timestamp. Defaults to 24h, which is the daily-brief window.
 func parseSince(s string, now time.Time) (time.Time, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -243,8 +205,6 @@ func parseSince(s string, now time.Time) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("cannot read %q as a window - use 24h, 7d, or an RFC3339 timestamp", s)
 }
 
-// scope returns the repos a read should cover: one when named, all watched when
-// omitted. Only reads fan out; every write resolves to exactly one repo.
 func (d *Dispatcher) scope(arg string) ([]RepoRef, error) {
 	if strings.TrimSpace(arg) == "" {
 		return d.svc.Watched(), nil
@@ -256,12 +216,6 @@ func (d *Dispatcher) scope(arg string) ([]RepoRef, error) {
 	return []RepoRef{r}, nil
 }
 
-// changes is the watcher: what landed since `since`, across the watched set.
-//
-// Stateless on purpose. A stored cursor would have to be correct across
-// restarts, catch-up runs and manual invocations, and getting it wrong either
-// double-reports or silently swallows a push. The caller says how far back to
-// look, so the 08:00 brief asks for 24h and a manual check asks for 1h.
 func (d *Dispatcher) changes(ctx context.Context, args json.RawMessage) (string, bool, error) {
 	var a struct {
 		Since string `json:"since"`
@@ -293,7 +247,6 @@ func (d *Dispatcher) changes(ctx context.Context, args json.RawMessage) (string,
 			fmt.Fprintf(&b, "\n== %s\n   (could not read commits: %s)\n", r.Slug(), Redact(cerr.Error()))
 			continue
 		}
-		// Issues and PRs touched in the window, via search so one call covers both.
 		q := fmt.Sprintf("repo:%s updated:>=%s", r.Slug(), since.UTC().Format("2006-01-02"))
 		res, _, serr := d.svc.client.Search.Issues(ctx, q, &gh.SearchOptions{
 			ListOptions: gh.ListOptions{PerPage: limit},
@@ -350,8 +303,6 @@ func (d *Dispatcher) search(ctx context.Context, args json.RawMessage) (string, 
 	if err != nil {
 		return err.Error(), true, nil
 	}
-	// Pin the repo qualifier ourselves. The model supplies filter terms, never
-	// the scope - so a query carrying its own repo: cannot widen the search.
 	quals := make([]string, 0, len(repos))
 	for _, r := range repos {
 		quals = append(quals, "repo:"+r.Slug())
@@ -569,15 +520,12 @@ func (d *Dispatcher) checkLogs(ctx context.Context, args json.RawMessage) (strin
 	if err != nil {
 		return fail("github check logs failed", err)
 	}
-	// Annotations rather than raw Actions logs: the log endpoint redirects to a
-	// zip archive, which is megabytes of noise to feed a model. Annotations are
-	// already the file:line failure summary.
 	limit := clampMax(a.Max, 20, 50)
 	var b strings.Builder
 	shown := 0
 	for _, c := range checks {
 		if c.Status {
-			continue // a commit status carries no output or annotations
+			continue
 		}
 		cr := c.run
 		switch cr.GetConclusion() {
@@ -738,8 +686,6 @@ func (d *Dispatcher) createPR(ctx context.Context, args json.RawMessage) (string
 	if a.Head == base {
 		return fmt.Sprintf("refused: head and base are both %q - a PR needs a separate feature branch", base), true, nil
 	}
-	// Draft by default. A ready-for-review PR pings reviewers; that should be a
-	// deliberate choice, not the fallback when the model omits a field.
 	draft := true
 	if a.Draft != nil {
 		draft = *a.Draft
@@ -777,8 +723,6 @@ func (d *Dispatcher) updatePR(ctx context.Context, args json.RawMessage) (string
 	if err := d.gateWrite(ctx, r, fmt.Sprintf("update PR %s #%d", r.Slug(), a.Number)); err != nil {
 		return err.Error(), true, nil
 	}
-	// Only title/body are patchable here. Deliberately no State field: setting
-	// state is how a merge or a close would sneak through this tool.
 	patch := &gh.PullRequest{}
 	if a.Title != "" {
 		patch.Title = gh.Ptr(a.Title)
@@ -809,9 +753,6 @@ func (d *Dispatcher) deleteBranch(ctx context.Context, args json.RawMessage) (st
 	if err != nil {
 		return err.Error(), true, nil
 	}
-	// The default-branch guard runs BEFORE the policy gate on purpose: approval
-	// is granted for the action in the abstract, not for this target, so an
-	// operator saying yes to "delete a branch" must not delete main.
 	db, err := d.svc.DefaultBranch(ctx, r)
 	if err != nil {
 		return fail("github delete branch failed", err)

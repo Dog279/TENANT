@@ -13,8 +13,6 @@ import (
 	"tenant/internal/model"
 )
 
-// TestRecallByCallID covers TEN-170: recall(call_id) fetches the exact archived
-// tool-result body by the id from a compaction elision marker.
 func TestRecallByCallID(t *testing.T) {
 	dir := t.TempDir()
 	w := archive.NewWriter(dir)
@@ -33,7 +31,6 @@ func TestRecallByCallID(t *testing.T) {
 		return rt.Dispatch(agent.WithCaller(context.Background(), "main"), model.ToolCall{Name: "recall", Arguments: json.RawMessage(args)})
 	}
 
-	// Hit: returns the full body, reference-framed.
 	out, isErr, err := call(`{"call_id":"call-77"}`)
 	if err != nil || isErr {
 		t.Fatalf("recall hit errored: isErr=%v err=%v", isErr, err)
@@ -45,21 +42,17 @@ func TestRecallByCallID(t *testing.T) {
 		t.Errorf("output not reference-framed / id missing:\n%s", out)
 	}
 
-	// Miss: unknown id → helpful, non-error message.
 	out2, isErr2, _ := call(`{"call_id":"does-not-exist"}`)
 	if isErr2 || !strings.Contains(out2, "no archived tool result") {
 		t.Fatalf("miss handling: isErr=%v out=%q", isErr2, out2)
 	}
 
-	// Empty id → caller error.
 	_, isErr3, _ := call(`{"call_id":""}`)
 	if !isErr3 {
 		t.Error("empty call_id should be a caller error")
 	}
 }
 
-// TestRecallToolSpecs: both memory_recall (query) and recall (call_id) are
-// exposed and gated.
 func TestRecallToolSpecs(t *testing.T) {
 	specs := (&recallTool{}).Tools()
 	byName := map[string]model.ToolSpec{}
@@ -77,13 +70,10 @@ func TestRecallToolSpecs(t *testing.T) {
 	}
 }
 
-// TestRecallByCallID_RangeReads covers TEN-686: starting from the offset a cut
-// note gives and following each "read on" offset reassembles the archived
-// result exactly, multi-byte text included; an offset past the end says so.
 func TestRecallByCallID_RangeReads(t *testing.T) {
 	dir := t.TempDir()
 	w := archive.NewWriter(dir)
-	full := "  " + strings.Repeat("héllo 世界 🙂 line\n", 3000) + "  " // spaces: offsets count untrimmed bytes
+	full := "  " + strings.Repeat("héllo 世界 🙂 line\n", 3000) + "  "
 	if err := w.Append(archive.Event{
 		Timestamp: time.Now().UTC(), AgentID: "main", SessionID: "s1", Role: "tool",
 		ToolResult: &archive.ToolResult{CallID: "call_3", Content: full},
@@ -99,8 +89,6 @@ func TestRecallByCallID_RangeReads(t *testing.T) {
 		if err != nil || isErr {
 			t.Fatalf("recall %s: isErr=%v err=%v out=%q", args, isErr, err, out)
 		}
-		// Each page is itself archived as a tool result, under its own id, as
-		// the agent does; the next read must still find the original.
 		pages++
 		if err := w.Append(archive.Event{
 			Timestamp: time.Now().UTC(), AgentID: "main", SessionID: "s1", Role: "tool",
@@ -110,8 +98,6 @@ func TestRecallByCallID_RangeReads(t *testing.T) {
 		}
 		return out
 	}
-	// A cut note's offset is the bytes shown: here the cut ends after the last
-	// newline in the 32768-byte limit's last eighth, as contextView cuts.
 	cut := strings.LastIndexByte(full[:32768], '\n') + 1
 	for _, limit := range []string{"", `,"limit":1001`, `,"limit":99999`} {
 		got, offset := full[:cut], cut
@@ -135,7 +121,6 @@ func TestRecallByCallID_RangeReads(t *testing.T) {
 			t.Fatalf("limit %q: reassembled %d bytes, want the original %d", limit, len(got), len(full))
 		}
 	}
-	// A limit smaller than one character still reads that whole character.
 	smile := strings.Index(full, "🙂")
 	if out := read(fmt.Sprintf(`{"call_id":"call_3","offset":%d,"limit":1}`, smile)); !strings.Contains(out, "]\n🙂\n[") ||
 		!strings.Contains(out, fmt.Sprintf("offset=%d)", smile+4)) {
@@ -144,16 +129,11 @@ func TestRecallByCallID_RangeReads(t *testing.T) {
 	if out := read(fmt.Sprintf(`{"call_id":"call_3","offset":%d}`, len(full))); !strings.HasPrefix(out, "Nothing to read: offset") {
 		t.Fatalf("offset at the end: %q", out)
 	}
-	// No offset and no limit: the old capped, trimmed view.
 	if out := read(`{"call_id":"call_3"}`); strings.Contains(out, "To read on") || !strings.HasSuffix(out, "…") {
 		t.Fatalf("default read changed: %q", out[len(out)-80:])
 	}
 }
 
-// TestRecallByCallID_FindsTheCallingSession covers TEN-686: recall(call_id)
-// reads the calling session's archive first and takes its newest match, so a
-// result is found behind more than maxArchiveScan older events of other
-// sessions, and another session's same id does not shadow it.
 func TestRecallByCallID_FindsTheCallingSession(t *testing.T) {
 	w := archive.NewWriterWithOptions(t.TempDir(), archive.WriterOptions{SyncInterval: 1 << 20})
 	add := func(session, id, content string) {
@@ -166,7 +146,7 @@ func TestRecallByCallID_FindsTheCallingSession(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	add("a-old", "call_0", "OLD SESSION RESULT") // files are read in name order: a-old first
+	add("a-old", "call_0", "OLD SESSION RESULT")
 	for i := 0; i < maxArchiveScan; i++ {
 		add("a-old", "", "filler")
 	}
@@ -194,10 +174,6 @@ func TestRecallByCallID_FindsTheCallingSession(t *testing.T) {
 	}
 }
 
-// TestRecallByCallID_BelongsToTheCaller covers TEN-686: the tool is built for
-// the main agent, but a relay agent sharing it reads back its own session's
-// results, never the main agent's archive; the main agent still reaches its
-// own earlier sessions; and two sessions with the same id each get their own.
 func TestRecallByCallID_BelongsToTheCaller(t *testing.T) {
 	w := archive.NewWriter(t.TempDir())
 	add := func(agentID, session, id, content string) {
@@ -220,14 +196,14 @@ func TestRecallByCallID_BelongsToTheCaller(t *testing.T) {
 		return out
 	}
 	for _, c := range []struct{ caller, session, id, want string }{
-		{"tenant-discord", "d-2", "call_cut", "RELAY CUT RESULT"},         // a relay reads its own cut result
-		{"tenant-discord", "d-2", "call_main", "no archived tool result"}, // only in the main agent's archive
-		{"tenant-discord", "d-new", "call_0", "no archived tool result"},  // no fallback to other sessions for a relay
-		{"tenant-discord", "d-1", "call_0", "RELAY SESSION ONE"},          // same id, each session its own
-		{"tenant-discord", "d-2", "call_0", "RELAY SESSION TWO"},          //
-		{"main", "m-new", "call_main", "MAIN EARLIER SESSION"},            // the main agent's earlier session
-		{"main", "m-new", "call_0", "MAIN CALL_0"},                        // never the relay's
-		{"", "d-2", "call_cut", "no archived tool result"},                // no caller, nothing
+		{"tenant-discord", "d-2", "call_cut", "RELAY CUT RESULT"},
+		{"tenant-discord", "d-2", "call_main", "no archived tool result"},
+		{"tenant-discord", "d-new", "call_0", "no archived tool result"},
+		{"tenant-discord", "d-1", "call_0", "RELAY SESSION ONE"},
+		{"tenant-discord", "d-2", "call_0", "RELAY SESSION TWO"},
+		{"main", "m-new", "call_main", "MAIN EARLIER SESSION"},
+		{"main", "m-new", "call_0", "MAIN CALL_0"},
+		{"", "d-2", "call_cut", "no archived tool result"},
 	} {
 		if out := recall(c.caller, c.session, c.id); !strings.Contains(out, c.want) {
 			t.Errorf("%s in %s recalls %s = %q, want %q", c.caller, c.session, c.id, out, c.want)
@@ -235,10 +211,6 @@ func TestRecallByCallID_BelongsToTheCaller(t *testing.T) {
 	}
 }
 
-// TestRecallByCallID_FitsTheResultCap covers TEN-686: under the calling
-// model's per-result cap (4,096 tokens, as a self-hosted vLLM server gets, and
-// an explicit 1,000), recall(limit=32000) comes back whole with its read-on
-// line, and back-to-back reads cover every byte once.
 func TestRecallByCallID_FitsTheResultCap(t *testing.T) {
 	w := archive.NewWriter(t.TempDir())
 	full := strings.Repeat("héllo 世界 🙂 line\n", 6000)
@@ -281,7 +253,6 @@ func TestRecallByCallID_FitsTheResultCap(t *testing.T) {
 		if got.String() != full {
 			t.Fatalf("cap %d: reassembled %d bytes, want %d", capTokens, got.Len(), len(full))
 		}
-		// The plain read (no offset or limit) fits too.
 		out, _, _ := rt.Dispatch(ctx, model.ToolCall{Name: "recall", Arguments: json.RawMessage(`{"call_id":"call_9"}`)})
 		if len(out) > room {
 			t.Fatalf("cap %d: plain read %d bytes, over %d", capTokens, len(out), room)

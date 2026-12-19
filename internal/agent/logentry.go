@@ -12,12 +12,6 @@ import (
 	"tenant/internal/orchestra"
 )
 
-// Retained reports whether a live event belongs in the retained activity
-// record. It is a DENYLIST of per-token / accounting noise — token deltas (the
-// flood), usage counts, per-iteration assistant prose, the memory-budget
-// report and the thinking marks (the model log times every call; the turn's
-// end carries the totals) — so every meaningful or future kind is kept by
-// default.
 func Retained(ev Event) bool {
 	switch ev.Kind {
 	case EventToken, EventUsage, EventAssistant, EventMemory, EventThinking, EventThought:
@@ -26,14 +20,8 @@ func Retained(ev Event) bool {
 	return true
 }
 
-// CronTool is how a scheduled job's tool call is named wherever it shows:
-// cron:<tool>, so automated work reads apart from a turn's.
 func CronTool(tool string) string { return "cron:" + tool }
 
-// RowMsg is e's message as a log view shows it. A scheduled job's tool rows,
-// the turns tool events filed in the cron log, name their tool with CronTool.
-// The stored event keeps the plain name, so a tool: filter still finds them.
-// Every other event shows its own message.
 func RowMsg(e event.Event) string {
 	if e.Log != "cron" || e.Provider != Turns.Name {
 		return e.Msg
@@ -49,20 +37,6 @@ func RowMsg(e event.Event) string {
 	return d.Render(&c)
 }
 
-// EntryFor renders a live turn event as one log-book line: a readable message
-// ("tool call web_search", "final response", "approval denied ap-3"), the kind
-// preserved in the `ev` field so the dashboard can style the row after a
-// restart re-reads it from disk, the event's payload as fields, and its trace
-// ID as `trace`, which joins the line to its runs.db record. ok is
-// false for noise (see Retained). The folder is ev.Source when the emitter
-// set one, else "subagents" for a sub-agent's activity, "approvals" for the
-// approval kinds, the channel for an inbound message, the add-on's own name
-// for an add-on line, and "turns" for the primary agent's own turn.
-//
-// The line names the catalogued event it is (event=turns/<id>, its task, and
-// for a turn's start and end its opcode) so the log book reads it as one; see
-// events.go. Approvals (the Security log's), inbound messages (the
-// channels') and add-on lines carry none.
 func EntryFor(ev Event) (logs.Entry, bool) {
 	if !Retained(ev) {
 		return logs.Entry{}, false
@@ -84,7 +58,7 @@ func EntryFor(ev Event) (logs.Entry, bool) {
 		if ev.Tool != "" {
 			e.Fields = append(e.Fields, logs.Field{Key: "tool", Value: ev.Tool})
 		}
-		if ev.ToolCallID != "" { // read back as the event's tool_call correlation
+		if ev.ToolCallID != "" {
 			e.Fields = append(e.Fields, logs.Field{Key: "tool_call", Value: ev.ToolCallID})
 		}
 	}
@@ -94,7 +68,7 @@ func EntryFor(ev Event) (logs.Entry, bool) {
 		}
 	}
 	duration := func() { field("duration", ev.Duration.String()) }
-	var def *event.Def // the catalogued event the line is
+	var def *event.Def
 	op := ""
 	switch ev.Kind {
 	case EventTurnStart:
@@ -238,8 +212,6 @@ func EntryFor(ev Event) (logs.Entry, bool) {
 			e.Source = "approvals"
 		}
 	case EventTeamBudget:
-		// The team-run budget status travels as JSON so the activity API can
-		// hand clients the structured value back (see dashboard restEntry).
 		def = orchestra.TeamBudget
 		e.Msg = "team budget"
 		if st := ev.TeamBudget; st != nil && st.TerminationReason != "" {

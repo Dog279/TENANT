@@ -10,8 +10,6 @@ import (
 	"time"
 )
 
-// preview fills the plan's items from a selection, reading every store
-// read-only and computing the same cascades Apply will.
 func (p *Plan) preview(ctx context.Context, s *selection) error {
 	var items []Item
 	add := func(it Item) {
@@ -19,7 +17,6 @@ func (p *Plan) preview(ctx context.Context, s *selection) error {
 			items = append(items, it)
 		}
 	}
-	// Episodes.
 	if len(s.episodes) > 0 {
 		it := Item{What: "episodes (conversation turns)", Action: "delete", Count: len(s.episodes)}
 		err := withDB(p.d.path(episodesDB), true, func(db *sql.DB) error {
@@ -47,7 +44,6 @@ func (p *Plan) preview(ctx context.Context, s *selection) error {
 		}
 		add(it)
 	}
-	// Facts and SME sections.
 	err := withDB(p.d.path(factsDB), true, func(db *sql.DB) error {
 		changes, err := factChanges(ctx, db, s)
 		if err != nil {
@@ -102,7 +98,6 @@ func (p *Plan) preview(ctx context.Context, s *selection) error {
 	if err != nil {
 		return err
 	}
-	// Skills.
 	err = withDB(p.d.path(skillsDB), true, func(db *sql.DB) error {
 		changes, err := skillChanges(ctx, db, s)
 		if err != nil {
@@ -132,7 +127,6 @@ func (p *Plan) preview(ctx context.Context, s *selection) error {
 	if err != nil {
 		return err
 	}
-	// Runs, and the episodes that cite them.
 	add(Item{What: "run records", Action: "delete", Count: len(s.runs)})
 	err = withDB(p.d.path(episodesDB), true, func(db *sql.DB) error {
 		ids, err := episodesCitingRuns(ctx, db, s)
@@ -145,7 +139,6 @@ func (p *Plan) preview(ctx context.Context, s *selection) error {
 	if err != nil {
 		return err
 	}
-	// Usage rows.
 	if !s.usageBefore.IsZero() {
 		err = withDB(p.d.path(usageDB), true, func(db *sql.DB) error {
 			q, args := usageWhere(s)
@@ -160,7 +153,6 @@ func (p *Plan) preview(ctx context.Context, s *selection) error {
 			return err
 		}
 	}
-	// Archive.
 	arch, err := archiveChanges(p.d.DataDir, s)
 	if err != nil {
 		return err
@@ -186,7 +178,6 @@ func (p *Plan) preview(ctx context.Context, s *selection) error {
 	add(months)
 	add(files)
 	add(events)
-	// The log book.
 	lb, err := logbookItems(ctx, p.d, s)
 	if err != nil {
 		return err
@@ -194,7 +185,6 @@ func (p *Plan) preview(ctx context.Context, s *selection) error {
 	for _, it := range lb {
 		add(it)
 	}
-	// Files by class.
 	byClass := pathsByClass(p.d, s.paths)
 	for _, c := range []Class{Research, Screenshots, RelayInbox, EvalArtifacts} {
 		it := Item{What: string(c), Action: "delete", Count: len(byClass[c])}
@@ -203,7 +193,6 @@ func (p *Plan) preview(ctx context.Context, s *selection) error {
 		}
 		add(it)
 	}
-	// Profile lines.
 	lines := 0
 	for _, f := range s.profiles {
 		b, err := os.ReadFile(f)
@@ -228,7 +217,6 @@ func appendSample(samples []string, s string) []string {
 	return samples
 }
 
-// usageWhere is the token_usage filter for a selection.
 func usageWhere(s *selection) (string, []any) {
 	q := `ts < ?`
 	args := []any{s.usageBefore.UTC().Format(time.RFC3339)}
@@ -239,7 +227,6 @@ func usageWhere(s *selection) (string, []any) {
 	return q, args
 }
 
-// notes adds what a forget cannot reach on its own.
 func (p *Plan) notes(sel Selector, s *selection) {
 	p.Notes = append(p.Notes, "backups made before now still hold this data; delete or re-make them if that matters")
 	if s.match == "" {
@@ -264,7 +251,6 @@ func (p *Plan) notes(sel Selector, s *selection) {
 	}
 }
 
-// researchMentioning lists research runs with a file containing match.
 func researchMentioning(d Data, match string) []string {
 	root := d.path(researchDir)
 	runs, err := os.ReadDir(root)

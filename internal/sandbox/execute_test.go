@@ -6,8 +6,6 @@ import (
 	"testing"
 )
 
-// fakeBackend returns a canned Result so Execute's refusal policy can be tested
-// on any OS without a real confining backend.
 type fakeBackend struct {
 	res  Result
 	err  error

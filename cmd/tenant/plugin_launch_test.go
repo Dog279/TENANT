@@ -18,7 +18,6 @@ import (
 	"tenant/internal/plugins/wiki"
 )
 
-// saveTestSecrets stores secrets in dir's credentials.json.
 func saveTestSecrets(t *testing.T, dir string, kv map[string]string) {
 	t.Helper()
 	creds, err := loadCredentials(dir)
@@ -33,7 +32,6 @@ func saveTestSecrets(t *testing.T, dir string, kv map[string]string) {
 	}
 }
 
-// saveTestSkill saves plugin id's settings in dir's config.json, enabled.
 func saveTestSkill(t *testing.T, dir, id string, settings map[string]string) {
 	t.Helper()
 	lc, err := loadLaunchConfig(dir)
@@ -49,9 +47,6 @@ func saveTestSkill(t *testing.T, dir, id string, settings map[string]string) {
 	}
 }
 
-// A GitHub enabled at launch runs with the token /configure stored, as its
-// activator does. The launch used to look only at the environment and the
-// token cache, so a GitHub that `tenant setup` enabled failed the launch (D2).
 func TestGitHubLaunchUsesTheStoredToken(t *testing.T) {
 	t.Setenv("GITHUB_TOKEN", "")
 	t.Setenv("GITHUB_PAT", "")
@@ -74,10 +69,6 @@ func TestGitHubLaunchUsesTheStoredToken(t *testing.T) {
 	}
 }
 
-// Eval turns on a Jira that /configure set up with an API token, and the
-// launch opens it with the token /configure stored. Eval used to copy a
-// client_id secret that does not exist and never the token, so without
-// $ATLASSIAN_TOKEN the whole eval failed to build its tools (D14).
 func TestEvalLaunchesAConfiguredJira(t *testing.T) {
 	t.Setenv("ATLASSIAN_TOKEN", "")
 	t.Setenv("ATLASSIAN_CLIENT_SECRET", "")
@@ -104,8 +95,6 @@ const testOAuthClient = `{"installed":{"client_id":"fake.apps.googleusercontent.
 	`"auth_uri":"https://accounts.google.com/o/oauth2/v2/auth","token_uri":"https://oauth2.googleapis.com/token",` +
 	`"redirect_uris":["http://localhost"]}}`
 
-// installTestOAuthClient installs an OAuth client under dir, as
-// `tenant oauth-setup gsuite` does.
 func installTestOAuthClient(t *testing.T, dir string) {
 	t.Helper()
 	src := filepath.Join(t.TempDir(), "client.json")
@@ -117,11 +106,6 @@ func installTestOAuthClient(t *testing.T, dir string) {
 	}
 }
 
-// A Google Workspace signed in with OAuth through /configure or `tenant setup`
-// runs at launch and on /enable with the client it signed in with and the
-// token /configure cached. The launch had no OAuth at all, so a saved OAuth
-// setup failed the launch; the activator read only oauth_creds_json, so the
-// installed client failed /enable and the cached token was ignored (D1).
 func TestGSuiteOAuthRunsWithTheConfiguredSignIn(t *testing.T) {
 	dir := t.TempDir()
 	installTestOAuthClient(t, dir)
@@ -151,8 +135,6 @@ func TestGSuiteOAuthRunsWithTheConfiguredSignIn(t *testing.T) {
 	}
 }
 
-// The running plugin signs in with the token /configure cached, and saves a
-// refreshed one back without losing a secret stored since it started.
 func TestGSuiteRuntimeOAuthKeepsTheToken(t *testing.T) {
 	dir := t.TempDir()
 	installTestOAuthClient(t, dir)
@@ -185,8 +167,6 @@ func TestGSuiteRuntimeOAuthKeepsTheToken(t *testing.T) {
 	}
 }
 
-// TEN-483: a launch-built sql plugin picks up a changed db path on
-// disable → enable, with no restart; a folder is rejected as the path.
 func TestSQLRebuildsFromConfigOnReenable(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -221,8 +201,6 @@ func TestSQLRebuildsFromConfigOnReenable(t *testing.T) {
 	}
 }
 
-// TEN-482: the startup check looks for the claude binary instead of probing
-// claudecode://auto over HTTP.
 func TestHealthCheckClaudeCode(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "claude")
 	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755); err != nil {
@@ -238,8 +216,6 @@ func TestHealthCheckClaudeCode(t *testing.T) {
 	}
 }
 
-// TEN-483 + TEN-478: the wiki rebuilds on a new dir on disable → enable; the
-// tools name the new root, and research/peers read the new dir and index.
 func TestWikiRebuildsOnNewDir(t *testing.T) {
 	ctx := context.Background()
 	cfg := t.TempDir()
@@ -290,8 +266,6 @@ func TestWikiRebuildsOnNewDir(t *testing.T) {
 	mux.Close()
 }
 
-// A rebuild keeps a plugin configured by an explicit launch flag on that
-// flag, and a skill turned off in config.json stays off (TEN-483 review).
 func TestRelaunchHonorsFlagsAndEnabled(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -326,16 +300,11 @@ func TestRelaunchHonorsFlagsAndEnabled(t *testing.T) {
 	}
 }
 
-// TEN-555: an embedder that takes the request and never answers does not
-// hold start-up. The wiki opens on the declared dimension after the probe's
-// short wait, and its first reindex runs beside start-up.
 func TestWikiOpenDoesNotWaitOnAHungEmbedder(t *testing.T) {
 	prev := wikiProbeTimeout
 	wikiProbeTimeout = 200 * time.Millisecond
 	t.Cleanup(func() { wikiProbeTimeout = prev })
 	dir, data := t.TempDir(), t.TempDir()
-	// After the directories, so it runs before they are removed: it also ends
-	// an open that never returned.
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	if err := os.WriteFile(filepath.Join(dir, "a.md"), []byte("# A\nwords\n"), 0o600); err != nil {
@@ -355,16 +324,12 @@ func TestWikiOpenDoesNotWaitOnAHungEmbedder(t *testing.T) {
 		if o.err != nil {
 			t.Fatalf("open with a hung embedder: %v", o.err)
 		}
-		// As the plugin's clean-up does: the reindex left behind is ended, and
-		// has let go of the index's file, before the directories go. Without
-		// it this test's own clean-up raced that reindex on the macOS runner.
 		t.Cleanup(o.ix.Close)
 	case <-time.After(15 * time.Second):
 		t.Fatal("opening the wiki waited on an embedder that does not answer")
 	}
 }
 
-// hungEmbedder answers only when its caller gives up.
 type hungEmbedder struct{}
 
 func (hungEmbedder) Embed(ctx context.Context, _ []string) ([][]float32, error) {

@@ -1,7 +1,5 @@
 package tui
 
-// Safety and approval commands: /approve, /deny, /permissions, and the offsite surfaces /relay, /telegram and /imessage.
-
 import (
 	"fmt"
 	"strings"
@@ -11,20 +9,17 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-// slashApprove runs /approve, /approve!.
 func slashApprove(m *model, line string) tea.Cmd {
 	_, _, arg := slashParts(line)
 	m.resolveApproval(arg)
 	return nil
 }
 
-// slashDeny runs /deny, /reject.
 func slashDeny(m *model, line string) tea.Cmd {
 	m.sendDecision(DenyOnce)
 	return nil
 }
 
-// slashPermissions runs /permissions, /perms.
 func slashPermissions(m *model, line string) tea.Cmd {
 	_, _, arg := slashParts(line)
 	if m.cfg.Perms == nil {
@@ -32,7 +27,7 @@ func slashPermissions(m *model, line string) tea.Cmd {
 		return nil
 	}
 	f := strings.Fields(arg)
-	if len(f) > 0 && strings.EqualFold(f[0], "fleet") { // one fleet machine's scheme, or the fleet's rules (cmd_fleet.go)
+	if len(f) > 0 && strings.EqualFold(f[0], "fleet") {
 		m.fleetPermissions(f[1:])
 		return nil
 	}
@@ -41,9 +36,6 @@ func slashPermissions(m *model, line string) tea.Cmd {
 	return nil
 }
 
-// editPermissions shows a scheme (no arguments) or applies one edit to it:
-// the master's own under /permissions, a fleet machine's under /permissions
-// fleet <name>. cmd is how the scheme is addressed, for the hints.
 func (m *model) editPermissions(pc PermissionControl, header, cmd, usage string, f []string) {
 	switch {
 	case len(f) == 0:
@@ -65,15 +57,13 @@ func (m *model) editPermissions(pc PermissionControl, header, cmd, usage string,
 			m.sysChat("tool rules are not available in this session")
 			return
 		}
-		// A command rule has spaces: /permissions add os_exec(brew install *) allow
-		// (TEN-491); the mode is the last word, the pattern everything before it.
 		pattern, mode := strings.Join(f[1:len(f)-1], " "), strings.ToLower(f[len(f)-1])
 		if err := rc.SetRule(pattern, mode); err != nil {
 			m.sysChat("error: " + err.Error())
 			return
 		}
 		scope := "checked before the category on every surface; most specific pattern wins"
-		if cmd != "/permissions" { // a fleet machine's rules, or the fleet's, are its own
+		if cmd != "/permissions" {
 			scope = "checked before the category; most specific pattern wins"
 		}
 		m.sysChat("rule: " + pattern + " → " + mode + "   (" + scope + ")")
@@ -83,7 +73,7 @@ func (m *model) editPermissions(pc PermissionControl, header, cmd, usage string,
 			m.sysChat("tool rules are not available in this session")
 			return
 		}
-		pattern := strings.Join(f[1:], " ") // a command rule has spaces
+		pattern := strings.Join(f[1:], " ")
 		removed, err := rc.RemoveRule(pattern)
 		switch {
 		case err != nil:
@@ -98,27 +88,22 @@ func (m *model) editPermissions(pc PermissionControl, header, cmd, usage string,
 	}
 }
 
-// relayChannel is what /relay (Discord) and /telegram say differently;
-// slashRelay is the one implementation of both.
 type relayChannel struct {
-	cmd, tag, name string // "/telegram"; "telegram", its replies' prefix; "Telegram"
-	execOff        string // the status line's mode with exec off
-	sendExcept     string // the sends exec off leaves open, as the permissions table notes them
-	execOffTail    string // what "exec off" adds
-	startHint      string // how the operator learns their id while none is set; "" when Enable refuses that
+	cmd, tag, name string
+	execOff        string
+	sendExcept     string
+	execOffTail    string
+	startHint      string
 }
 
 var (
 	discordRelay = relayChannel{cmd: "/relay", tag: "relay", name: "Discord",
 		execOff: "read/research/Discord comms only", sendExcept: " (Discord posts excepted)",
 		execOffTail: " (Discord posts still follow /relay permissions)"}
-	// On Telegram exec mode off refuses every send.
 	telegramRelay = relayChannel{cmd: "/telegram", tag: "telegram", name: "Telegram",
 		execOff: "read/research only", startHint: "the bot answers /start with your id"}
 )
 
-// slashRelay runs /relay (the Discord relay) and /telegram (TEN-526): start
-// and stop the offsite relay live; the choice persists.
 func slashRelay(m *model, line string) tea.Cmd {
 	_, cmd, arg := slashParts(line)
 	ch, ctl := discordRelay, m.cfg.Relay
@@ -146,7 +131,6 @@ func slashRelay(m *model, line string) tea.Cmd {
 			m.sysChat("usage: " + ch.cmd + " allow <your-" + low + "-user-id>")
 			return nil
 		}
-		// SetOperator restarts a running relay bound to the new operator.
 		if err := ctl.SetOperator(rest); err != nil {
 			m.sysChat(ch.tag + ": " + err.Error())
 		} else if running, _, _ := ctl.Status(); running {
@@ -198,8 +182,6 @@ func slashRelay(m *model, line string) tea.Cmd {
 	return nil
 }
 
-// relayStatus is the status line of /relay and /telegram, with what the relay
-// is waiting out when it says.
 func relayStatus(ch relayChannel, ctl RelayControl) string {
 	running, opset, execOn := ctl.Status()
 	state := "stopped"
@@ -225,8 +207,6 @@ func relayStatus(ch relayChannel, ctl RelayControl) string {
 		"  ·  approvals auto-deny after " + ctl.ApprovalTimeout().String() + "  ·  " + ch.cmd + " permissions for per-category gating"
 }
 
-// relayPermissions runs /relay permissions and /telegram permissions: the
-// relay's per-category ask|allow|deny, "ask" a button in the chat (TEN-231).
 func (m *model) relayPermissions(ch relayChannel, ctl RelayControl, rest string) {
 	pc := ctl.Perms()
 	if pc == nil {
@@ -260,11 +240,8 @@ func (m *model) relayPermissions(ch relayChannel, ctl RelayControl, rest string)
 	}
 }
 
-// slashIMessage runs /imessage, /imsg.
 func slashIMessage(m *model, line string) tea.Cmd {
 	_, _, arg := slashParts(line)
-	// Manage the deny-by-default allowlist of handles permitted to drive
-	// the agent over iMessage. Edits persist. Empty list = nobody.
 	if m.cfg.IMessage == nil {
 		m.sysChat("imessage allowlist not available in this session")
 		return nil
@@ -314,8 +291,6 @@ func slashIMessage(m *model, line string) tea.Cmd {
 			m.sysChat(fmt.Sprintf("imessage: cleared %d handle(s) — allowlist is now empty (deny-by-default: nobody can drive the agent)", n))
 		}
 	case "on", "enable", "start":
-		// Start the autonomous responder live (TEN-230): poll chat.db, reply
-		// to allowed handles. Persists so it auto-starts next launch.
 		status, err := m.cfg.IMessage.SetResponder(true)
 		if err != nil {
 			m.sysChat("imessage: " + err.Error())
@@ -330,8 +305,6 @@ func slashIMessage(m *model, line string) tea.Cmd {
 			m.sysChat("📴 " + status)
 		}
 	case "passive", "read", "listen", "respond", "answer":
-		// TEN-485: passive reads every text and answers none; respond answers
-		// allowed handles and the operator in 1:1 iMessage chats.
 		passive := sub == "passive" || sub == "read" || sub == "listen"
 		status, err := m.cfg.IMessage.SetPassive(passive)
 		if err != nil {
@@ -340,9 +313,6 @@ func slashIMessage(m *model, line string) tea.Cmd {
 			m.sysChat("📲 " + status)
 		}
 	case "permissions", "perms", "permission":
-		// Same model + syntax as the global /permissions, scoped to the
-		// iMessage responder's gated tools (TEN-230): per-category ask|allow|
-		// deny. "ask" prompts the operator at this TUI.
 		pc := m.cfg.IMessage.Perms()
 		if pc == nil {
 			m.sysChat("imessage permissions unavailable here (responder is macOS-only)")
@@ -373,9 +343,6 @@ func slashIMessage(m *model, line string) tea.Cmd {
 	return nil
 }
 
-// renderIMessageAllow formats the iMessage drive-allowlist as (plain, styled).
-// An empty list is rendered as an explicit deny-by-default notice so the
-// operator is never misled into thinking "empty == open."
 func (m *model) renderIMessageAllow() (string, string) {
 	handles := m.cfg.IMessage.AllowList()
 	var p, s strings.Builder
@@ -419,29 +386,20 @@ func (m *model) resolveApproval(arg string) {
 		m.sysChat("usage: /approve [session|always]")
 		return
 	}
-	// An action asked about every time has no standing answer: "session" and
-	// "always" cover this one request, and are sent and shown as that.
 	if len(m.pending) > 0 && m.pending[0].Once {
 		d = ApproveOnce
 	}
 	m.sendDecision(d)
 }
 
-// renderPermissionsFor renders any PermissionControl's per-category modes — used
-// by both /permissions (global) and /imessage permissions (offsite), so they
-// look identical (TEN-230).
 func renderPermissionsFor(pc PermissionControl, header, cmd string) (string, string) {
 	return renderPermissionsWith(pc, header, cmd, "/permissions")
 }
 
-// renderPermissionsWith is renderPermissionsFor for a scheme whose tool rules
-// are its own and are edited under rulesCmd: a fleet machine's, the fleet's
-// rules. Every other view lists the one set all surfaces share, which is
-// edited under /permissions.
 func renderPermissionsWith(pc PermissionControl, header, cmd, rulesCmd string) (string, string) {
 	infos := pc.Permissions()
 	var p, s strings.Builder
-	if len(infos) == 0 { // a rule set with no categories of its own
+	if len(infos) == 0 {
 		p.WriteString(header + "\n")
 		s.WriteString(cHeading.Render(header) + "\n")
 	} else {
@@ -451,12 +409,12 @@ func renderPermissionsWith(pc PermissionControl, header, cmd, rulesCmd string) (
 	anyNew := false
 	for _, in := range infos {
 		mode := in.Mode
-		if in.New { // an update added it and it was never chosen (TEN-343)
+		if in.New {
 			mode += " (new)"
 			anyNew = true
 		}
 		p.WriteString(fmt.Sprintf("  %-12s %-11s  %s\n", in.Category, mode, in.Desc))
-		ms := cSys // ask = yellow
+		ms := cSys
 		switch in.Mode {
 		case "allow":
 			ms = cOnMark
@@ -471,8 +429,6 @@ func renderPermissionsWith(pc PermissionControl, header, cmd, rulesCmd string) (
 		p.WriteString("  " + note + "\n")
 		s.WriteString("  " + cDim.Render(note) + "\n")
 	}
-	// Per-tool rules (shared by every surface) — the layer for tools the
-	// categories don't know: a connector's tools, an unusual action id.
 	if rc, ok := pc.(ToolRuleControl); ok {
 		rules := rc.Rules()
 		manage := rulesCmd + " add <tool|pattern> <mode> · " + rulesCmd + " rm <pattern>"
@@ -498,8 +454,6 @@ func renderPermissionsWith(pc PermissionControl, header, cmd, rulesCmd string) (
 	return strings.TrimRight(p.String(), "\n"), strings.TrimRight(s.String(), "\n")
 }
 
-// approvalCommands are the permission modes, approvals and the offsite
-// surfaces' controls.
 func approvalCommands() []*slashCommand {
 	return []*slashCommand{
 		{Names: []string{"/permissions", "/perms"}, Section: "safety", Run: slashPermissions,

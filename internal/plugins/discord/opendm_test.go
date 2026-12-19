@@ -9,9 +9,6 @@ import (
 	"testing"
 )
 
-// OpenDM creates (or fetches) the bot↔user DM channel via POST
-// /users/@me/channels {recipient_id} and returns its id — the primitive that
-// lets Tenant reach the operator when no turn is in flight.
 func TestOpenDM(t *testing.T) {
 	var gotPath, gotBody string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

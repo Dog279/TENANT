@@ -14,7 +14,6 @@ import (
 
 func mkStore(t *testing.T) *sme.Store {
 	t.Helper()
-	// Real facts schema isn't needed — sme tables are independent siblings.
 	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "facts.db"))
 	if err != nil {
 		t.Fatalf("open db: %v", err)
@@ -39,7 +38,6 @@ func TestUpsertSection_VersionsAndActive(t *testing.T) {
 	if err != nil || v2 != 2 {
 		t.Fatalf("second upsert: v=%d err=%v, want 2", v2, err)
 	}
-	// A different section starts back at version 1.
 	if v, _ := s.UpsertSection(ctx, sme.Section{AgentID: "main", Section: "Gotchas", Body: "careful"}); v != 1 {
 		t.Errorf("new section version = %d, want 1", v)
 	}
@@ -78,15 +76,12 @@ func TestRenderActive(t *testing.T) {
 			t.Errorf("render missing %q:\n%s", want, out)
 		}
 	}
-	// Empty store renders nothing.
 	empty, _ := s.RenderActive(ctx, "", "other-agent")
 	if empty != "" {
 		t.Errorf("empty SME should render \"\", got %q", empty)
 	}
 }
 
-// Render must return "" — not a bare header — when every section is empty
-// (review finding 3), so an all-empty doc never injects a header-only block.
 func TestRender_AllEmptyBodiesYieldsEmpty(t *testing.T) {
 	out := sme.Render([]sme.Section{
 		{Section: "Architecture", Body: "   "},
@@ -95,7 +90,6 @@ func TestRender_AllEmptyBodiesYieldsEmpty(t *testing.T) {
 	if out != "" {
 		t.Errorf("all-empty sections should render \"\", got %q", out)
 	}
-	// A single non-empty section emits the header once.
 	out = sme.Render([]sme.Section{
 		{Section: "Architecture", Body: "real content"},
 		{Section: "Gotchas", Body: ""},
@@ -110,7 +104,7 @@ func TestLive_SetStringNilSafe(t *testing.T) {
 	if nilLive.String() != "" {
 		t.Error("nil Live.String() should be empty")
 	}
-	nilLive.Set("ignored") // must not panic
+	nilLive.Set("ignored")
 
 	l := sme.NewLive()
 	if l.String() != "" {

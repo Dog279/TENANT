@@ -4,12 +4,8 @@ package desktop
 
 import "context"
 
-// Built reports whether Native is a real Driver on this operating system.
 const Built = false
 
-// Native returns this machine's Driver. None is built for this operating
-// system yet (the package comment says how each will be): every call
-// answers ErrUnsupported.
 func Native() Driver { return unbuilt{} }
 
 type unbuilt struct{}

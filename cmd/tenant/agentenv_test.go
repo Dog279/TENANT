@@ -8,14 +8,9 @@ import (
 	"time"
 )
 
-// TestAgentCommandsSeeNoneOfTenantsSecretVariables pins the rule process
-// protection rests on (TEN-535): a command the agent runs, on any surface,
-// gets a clean environment. None of the variables Tenant reads as a secret
-// reaches it, nor a secret under a name nothing lists, unless the surface's
-// exec profile passes one by name (resolveExecProfile).
 func TestAgentCommandsSeeNoneOfTenantsSecretVariables(t *testing.T) {
 	resetExecProfiles(t)
-	withBuiltinExec(t, "host", "") // the same on every system: the allowlist is the host backend's too
+	withBuiltinExec(t, "host", "")
 	const value = "ten535-must-not-leak"
 	for _, n := range secretEnvNames(secretEnvConfig()) {
 		t.Setenv(n, value)
@@ -47,7 +42,6 @@ func TestAgentCommandsSeeNoneOfTenantsSecretVariables(t *testing.T) {
 		}
 	}
 
-	// Named in the surface's env_pass, one gets through, and only that one.
 	defaultExecProfiles.Load(map[string]execProfileSetting{surfaceLocal: {EnvPass: []string{"GITHUB_TOKEN"}}})
 	if got := linesWith(environment(surfaceLocal), value); strings.TrimSpace(got) != "GITHUB_TOKEN="+value {
 		t.Errorf("with GITHUB_TOKEN in env_pass, the command saw:\n%s\nwant only GITHUB_TOKEN", got)

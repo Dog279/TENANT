@@ -1,12 +1,5 @@
 package main
 
-// fleet_e2e_rehome_test.go: losing the master (TEN-533),
-// with every piece a process of its own. Master A has a machine
-// with memory; master B is built from nothing; the machine is re-homed to B
-// with `tenant child rehome`, confirmed there, and B works on it while A is
-// refused; B reads the machine's memory only once the old fleet's recovery
-// identity is brought with `tenant fleet recover`.
-
 import (
 	"bytes"
 	"crypto/rand"
@@ -22,14 +15,10 @@ import (
 	"tenant/internal/secrets"
 )
 
-// e2eRecoveryEnv makes a helper's `fleet init` print the recovery identity
-// its operator saved, on a line of its own: the test is the operator, who
-// keeps it away from the master.
 const e2eRecoveryEnv = "TENANT_FLEET_E2E_RECOVERY"
 
 var e2eRecoveryLine = regexp.MustCompile(`E2E-RECOVERY (AGE-SECRET-KEY-1[0-9A-Z]+)`)
 
-// e2eRehomeSeams is what a helper process needs here (TestFleetE2EProcess).
 func e2eRehomeSeams() {
 	if os.Getenv(e2eRecoveryEnv) == "" {
 		return
@@ -54,8 +43,6 @@ func e2eRehomeSeams() {
 	}
 }
 
-// initKeeping makes the running master a fleet master on a loopback port, as
-// init does, and returns the recovery identity its operator saved.
 func (m *e2eMaster) initKeeping() string {
 	m.t.Helper()
 	from := m.proc.out.count()
@@ -71,8 +58,6 @@ func (m *e2eMaster) initKeeping() string {
 	return found[1]
 }
 
-// recover runs `tenant fleet recover` on the master with identity on its
-// standard input.
 func (m *e2eMaster) recover(identity string, args ...string) (string, int) {
 	m.t.Helper()
 	cmd := m.host.command(e2eSpec{Argv: append(append([]string{"fleet", "recover"}, args...), "--hub", m.dash, "--config", m.cfg, "--data", m.data)})
@@ -85,7 +70,6 @@ func (m *e2eMaster) recover(identity string, args ...string) (string, int) {
 	return strings.ReplaceAll(out.String(), "\r\n", "\n"), cmd.ProcessState.ExitCode()
 }
 
-// online is whether the master's dashboard says the machine is online.
 func (m *e2eMaster) online(id string) bool {
 	m.t.Helper()
 	var v apiFleet
@@ -135,12 +119,9 @@ func TestFleetRehomeEndToEnd(t *testing.T) {
 		}
 	})
 
-	// Master B, built from nothing: its own config and data, its own keys.
 	b := &e2eMaster{t: t, host: h, cfg: h.join("b-cfg"), data: h.join("b-data"), scripted: true, client: &http.Client{Timeout: 30 * time.Second}}
 	b.serve()
 	recoveryB := b.initKeeping()
-	// The machine moves the way this test types it through: B asks for the
-	// six digits rehome prints (by default its code alone would confirm it).
 	b.must(nil, "fleet", "digits", "on")
 	b.digits = true
 	if recoveryB == recoveryA {
@@ -182,8 +163,6 @@ func TestFleetRehomeEndToEnd(t *testing.T) {
 	})
 
 	step("the old master is refused", func(t *testing.T) {
-		// Even with the old master's address first in its list: what the
-		// machine trusts is the new master's certificate, not an address.
 		c.proc.stop()
 		if err := fleet.UpdateChild(fleet.ChildPath(c.dir), func(ch *fleet.Child) error {
 			ch.MasterAddresses = []string{a.fleet, b.fleet}
@@ -193,7 +172,7 @@ func TestFleetRehomeEndToEnd(t *testing.T) {
 		}
 		c.run()
 		c.state("connected to the master at " + b.fleet)
-		time.Sleep(3 * time.Second) // time for a link the machine would make
+		time.Sleep(3 * time.Second)
 		if a.online(oldID) {
 			t.Fatal("the old master has the machine online")
 		}

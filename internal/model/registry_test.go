@@ -14,7 +14,6 @@ func TestRegistry_LoadsEmbeddedDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewRegistry: %v", err)
 	}
-	// At minimum, our shipped profiles must load.
 	expectIDs := []string{"qwen3.6-72b", "qwen3.6-35b-a3b", "gemma4-70b", "qwen3-embedding-8b"}
 	for _, id := range expectIDs {
 		if _, ok := reg.ByID(id); !ok {
@@ -40,7 +39,6 @@ func TestRegistry_ByRole(t *testing.T) {
 
 func TestRegistry_DiskOverrideMergesByID(t *testing.T) {
 	dir := t.TempDir()
-	// New profile via disk — should appear in registry alongside embedded ones.
 	custom := []byte(`
 id: my-custom-planner
 role: planner
@@ -63,7 +61,6 @@ context_length: 64000
 
 func TestRegistry_DuplicateIDIsError(t *testing.T) {
 	dir := t.TempDir()
-	// Disk file with same ID as a shipped profile.
 	dup := []byte(`
 id: qwen3.6-72b
 role: planner

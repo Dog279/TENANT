@@ -31,18 +31,14 @@ Implement TEN-102: persistent goal header + trigger hysteresis.
 	if !strings.Contains(got, "wire both Assemble sites") || !strings.Contains(got, "add tests") {
 		t.Errorf("pending items missing: %q", got)
 	}
-	// Sibling sections must NOT leak in.
 	if strings.Contains(got, "shipped P2") || strings.Contains(got, "13184") {
 		t.Errorf("Resolved/Key Facts leaked into the header: %q", got)
 	}
-	// Reference framing present (trust boundary).
 	if !strings.Contains(strings.ToLower(got), "not a new instruction") {
 		t.Errorf("header must be reference-framed: %q", got)
 	}
 }
 
-// The CRITICAL leak case: Artifacts omitted so ## Pending directly abuts the
-// ## Verbatim allowlist. The verbatim values must NOT bleed into the header.
 func TestExtractGoalHeader_VerbatimHardStop(t *testing.T) {
 	summary := `## Active Task
 Fix the parser.
@@ -79,7 +75,7 @@ func TestExtractGoalHeader_NoneReturnsEmpty(t *testing.T) {
 		"",
 		"just prose, no headings at all",
 		"## Resolved\n- only resolved stuff\n## Key Facts\n- nothing actionable",
-		"## Active Task\n\n## Pending\n", // headings present but empty bodies
+		"## Active Task\n\n## Pending\n",
 	} {
 		if got := ExtractGoalHeader(in); got != "" {
 			t.Errorf("ExtractGoalHeader(%q) = %q, want empty", in, got)
@@ -87,8 +83,6 @@ func TestExtractGoalHeader_NoneReturnsEmpty(t *testing.T) {
 	}
 }
 
-// Tolerant of heading-level / case / trailing-punctuation variance from small
-// summarizer models.
 func TestExtractGoalHeader_HeadingVariants(t *testing.T) {
 	summary := "### active task:\nlowercase h3 heading\n\n### PENDING\n- still found"
 	got := ExtractGoalHeader(summary)
@@ -103,7 +97,7 @@ func TestExtractGoalHeader_HeadingVariants(t *testing.T) {
 func TestExtractGoalHeader_RuneCap(t *testing.T) {
 	big := strings.Repeat("x", 5000)
 	got := ExtractGoalHeader("## Active Task\n" + big)
-	if n := len([]rune(got)); n > goalHeaderMaxRunes+1 { // +1 for the ellipsis
+	if n := len([]rune(got)); n > goalHeaderMaxRunes+1 {
 		t.Errorf("header not capped: %d runes", n)
 	}
 	if !strings.HasSuffix(got, "…") {

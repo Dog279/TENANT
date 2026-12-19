@@ -12,9 +12,6 @@ import (
 	"tenant/internal/logs/event"
 )
 
-// The Summary page's figures on a small fixture: counts per window, exact to
-// the minute at each window's start, the sparkline, sizes against limits,
-// the top IDs and the lists; a privacy deletion takes its event out of them.
 func TestSummaryFigures(t *testing.T) {
 	s := open(t, tempDB(t), "")
 	now := time.Date(2026, 9, 27, 12, 30, 30, 0, time.UTC)
@@ -24,12 +21,12 @@ func TestSummaryFigures(t *testing.T) {
 	batch := []event.Event{
 		ev("system", 3, event.Critical, 2*time.Hour),
 		ev("system", 1, event.Info, 5*time.Minute),
-		ev("system", 1, event.Info, 60*time.Minute),                 // the window's first minute: in the hour
-		ev("system", 1, event.Info, 61*time.Minute),                 // the minute before it: out
-		ev("discord", 3001, event.Error, 23*time.Hour),              // in the day
-		ev("discord", 3001, event.Error, 25*time.Hour),              // in the week only
-		ev("discord", 1001, event.Info, 8*24*time.Hour),             // older than the week
-		ev("cron", 3, event.Critical, 167*time.Hour+10*time.Minute), // the week's first hour
+		ev("system", 1, event.Info, 60*time.Minute),
+		ev("system", 1, event.Info, 61*time.Minute),
+		ev("discord", 3001, event.Error, 23*time.Hour),
+		ev("discord", 3001, event.Error, 25*time.Hour),
+		ev("discord", 1001, event.Info, 8*24*time.Hour),
+		ev("cron", 3, event.Critical, 167*time.Hour+10*time.Minute),
 	}
 	for range 3 {
 		batch = append(batch, ev("discord", 2001, event.Warning, 30*time.Minute))
@@ -103,8 +100,6 @@ func TestSummaryFigures(t *testing.T) {
 	}
 }
 
-// A database at schema version 2 gains rollup_hour, filled from the minutes,
-// and rollup_id, filled from its warnings and worse.
 func TestUpgradeFromSchema2(t *testing.T) {
 	path := tempDB(t)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -136,9 +131,6 @@ func TestUpgradeFromSchema2(t *testing.T) {
 	}
 }
 
-// TestSummaryBudget checks §12.3's Summary budget: under 50 ms over 1M events
-// (TENANT_LOGBOOK_PERF_N sets the size) spread over the week, the fixture
-// TestQueryBudgets uses. Opt in with TENANT_LOGBOOK_PERF=1.
 func TestSummaryBudget(t *testing.T) {
 	if os.Getenv("TENANT_LOGBOOK_PERF") == "" {
 		t.Skip("set TENANT_LOGBOOK_PERF=1 to measure the Summary over 1M events")
@@ -175,7 +167,6 @@ func TestSummaryBudget(t *testing.T) {
 	}
 	t.Logf("%d events, %d logs, %d in the week; %d critical, %d errors, %d exits listed; p95 %.1f ms, worst %.1f ms",
 		n, len(sum.Logs), week, len(sum.Critical), len(sum.Errors), len(sum.Exits), ms(p95(ds)), ms(slices.Max(ds)))
-	// The fixture's oldest minutes leave the week while it is built.
 	if week < int64(n)*999/1000 || len(sum.Top) != summaryTop || len(sum.Critical) != summaryLatest || len(sum.Errors) != summaryLatest {
 		t.Errorf("the summary is incomplete")
 	}

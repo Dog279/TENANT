@@ -7,21 +7,19 @@ import (
 	"time"
 )
 
-// Op is what a Step does.
 type Op int
 
 const (
-	Move    Op = iota + 1 // the pointer goes to X,Y
-	Down                  // Button is pressed at X,Y
-	Up                    // Button is released at X,Y
-	Wheel                 // the wheel turns DX lines right and DY lines down
-	KeyDown               // Key is pressed
-	KeyUp                 // Key is released
-	Text                  // Text is typed as characters, whatever the keyboard layout
-	Pause                 // nothing happens for Wait
+	Move Op = iota + 1
+	Down
+	Up
+	Wheel
+	KeyDown
+	KeyUp
+	Text
+	Pause
 )
 
-// Button is a pointer button.
 type Button int
 
 const (
@@ -30,39 +28,32 @@ const (
 	Middle
 )
 
-// Mods is the set of modifier keys held.
 type Mods uint8
 
 const (
-	Ctrl  Mods = 1 << iota
-	Alt        // Option on a Mac
-	Shift      //
-	Super      // Command on a Mac, the Windows key on a PC
+	Ctrl Mods = 1 << iota
+	Alt
+	Shift
+	Super
 )
 
-// Step is one thing a Driver does to the pointer or the keyboard. The
-// vocabulary is the same on every operating system; a Driver only knows how
-// to say each word.
 type Step struct {
 	Op     Op
-	X, Y   float64       // Move, Down, Up: where, in the screen's unit
-	Button Button        // Down, Up: which button. Move: the one held, when Held
-	Held   bool          // Move: a button is down on the way (a drag)
-	Clicks int           // Down, Up: 1 for a click, 2 for the second press of a double click
-	Mods   Mods          // Down, Up, KeyDown, KeyUp: the modifier keys held
-	Key    string        // KeyDown, KeyUp: a name from Keys
-	DX, DY int           // Wheel
-	Text   string        // Text
-	Wait   time.Duration // Pause
+	X, Y   float64
+	Button Button
+	Held   bool
+	Clicks int
+	Mods   Mods
+	Key    string
+	DX, DY int
+	Text   string
+	Wait   time.Duration
 }
 
-// How long a gesture rests. A program that follows the pointer has to see it
-// arrive before a button goes down, and has to see the button down before it
-// comes up; events sent in the same instant are dropped by some.
 const (
 	settle = 30 * time.Millisecond
 	hold   = 20 * time.Millisecond
-	glide  = 10 * time.Millisecond // between the moves of a drag
+	glide  = 10 * time.Millisecond
 )
 
 func click(x, y float64, b Button, times int, m Mods) []Step {
@@ -76,9 +67,6 @@ func click(x, y float64, b Button, times int, m Mods) []Step {
 	return s
 }
 
-// drag moves in several small moves: a program decides a press has become a
-// drag from the pointer travelling, and one jump to the far end is a click
-// somewhere else to many of them.
 func drag(x0, y0, x1, y1 float64, b Button) []Step {
 	const moves = 12
 	s := []Step{{Op: Move, X: x0, Y: y0}, {Op: Pause, Wait: settle},
@@ -98,9 +86,6 @@ func press(m Mods, key string) []Step {
 	return []Step{{Op: KeyDown, Key: key, Mods: m}, {Op: Pause, Wait: hold}, {Op: KeyUp, Key: key, Mods: m}}
 }
 
-// typed turns text into steps: runs of characters, with Enter for a newline
-// and Tab for a tab, which is what a person typing it would press. A
-// carriage return is dropped.
 func typed(text string) []Step {
 	var s []Step
 	run := func(t string) {
@@ -130,8 +115,6 @@ func typed(text string) []Step {
 	return s
 }
 
-// Keys is every key name a Step can carry. Each Driver maps all of them to
-// its operating system's codes, and its test holds it to this list.
 var Keys = func() []string {
 	k := strings.Split("abcdefghijklmnopqrstuvwxyz0123456789-=[]\\;',./`", "")
 	k = append(k, "enter", "tab", "space", "escape", "backspace", "delete",
@@ -152,8 +135,6 @@ var (
 	keyAliases = map[string]string{"return": "enter", "esc": "escape", "del": "delete"}
 )
 
-// ParseChord reads a key chord: any modifiers and then one key, joined by
-// "+", in any case, such as "cmd+shift+s", "Ctrl+C" or "enter".
 func ParseChord(chord string) (Mods, string, error) {
 	parts := strings.Split(strings.ToLower(strings.TrimSpace(chord)), "+")
 	var mods Mods
@@ -174,7 +155,6 @@ func ParseChord(chord string) (Mods, string, error) {
 	return mods, key, nil
 }
 
-// chordName is the one spelling of a chord, modifiers in a fixed order.
 func chordName(m Mods, key string) string {
 	var b strings.Builder
 	for _, n := range []struct {
@@ -188,28 +168,17 @@ func chordName(m Mods, key string) string {
 	return b.String() + key
 }
 
-// neverSent lists, per operating system, the chords Press refuses whoever
-// approved the action. Each ends the session or takes the screen away from
-// the person watching it (lock, log out, force quit, kill the display
-// server), or opens the Run dialog, where what is typed runs as a command
-// (the dialog itself is a terminal to the Desk, however it was opened).
-// Nothing the agent is asked to do needs one: a program is started from the
-// Start menu, a command with os_exec. What a chord does inside a program
-// (quit it, close a window, delete a file) is not this list's business:
-// that is what approval is for.
 var neverSent = map[string][]string{
 	"darwin": {
-		"ctrl+super+q",      // lock the screen
-		"shift+super+q",     // log out
-		"alt+shift+super+q", // log out without asking
-		"alt+super+escape",  // force quit
+		"ctrl+super+q",
+		"shift+super+q",
+		"alt+shift+super+q",
+		"alt+super+escape",
 	},
 	"windows": {"ctrl+alt+delete", "super+l", "super+r"},
 	"linux":   {"ctrl+alt+delete", "ctrl+alt+backspace", "super+l"},
 }
 
-// whyNever is what a chord on the list would do, for the refusal the model
-// reads.
 func whyNever(goos, chord string) string {
 	if goos == "windows" && chord == "super+r" {
 		return "opens the Run dialog, where what is typed runs as a command: start a program from the Start menu, and run a command with os_exec"
@@ -219,7 +188,7 @@ func whyNever(goos, chord string) string {
 
 func never(goos string, m Mods, key string) bool {
 	if goos == "linux" && m&(Ctrl|Alt) == Ctrl|Alt && strings.HasPrefix(key, "f") && len(key) > 1 {
-		return true // ctrl+alt+F1..F12 switches to another console
+		return true
 	}
 	return slices.Contains(neverSent[goos], chordName(m, key))
 }

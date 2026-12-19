@@ -10,8 +10,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// lockFile locks the first byte of the file. LockFileEx locks belong to the
-// handle, so two handles in one process conflict just as two processes do.
 func lockFile(f *os.File, exclusive bool) error {
 	flags := uint32(windows.LOCKFILE_FAIL_IMMEDIATELY)
 	if exclusive {

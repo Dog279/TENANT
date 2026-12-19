@@ -8,8 +8,6 @@ import (
 	"testing"
 )
 
-// `tenant update` with nothing to restart says what still runs the old binary
-// and what starts it (TEN-556), or that nothing it can see does.
 func TestRestartNotice(t *testing.T) {
 	got := restartNotice("0.2.0", "0.3.0", []string{"pid 4312", "pid 5120"}, []string{`\TenantServe  serve --hidden`, `\TenantMCP  mcp-memory`})
 	want := "updated 0.2.0 -> 0.3.0; restart Tenant to finish the update. Still running 0.2.0:\n" +
@@ -25,8 +23,6 @@ func TestRestartNotice(t *testing.T) {
 	}
 }
 
-// processesOf finds another process that runs the same program file, and
-// never this one.
 func TestProcessesOfFindsAnotherProcessOfTheSameBinary(t *testing.T) {
 	exe, err := os.Executable()
 	if err != nil {
@@ -38,8 +34,6 @@ func TestProcessesOfFindsAnotherProcessOfTheSameBinary(t *testing.T) {
 	}
 }
 
-// startLiveHelper starts this test binary a second time and returns its pid
-// once it runs. It ends with the test.
 func startLiveHelper(t *testing.T) int {
 	t.Helper()
 	cmd := bootHelperCmd("live", t.TempDir())
@@ -64,7 +58,6 @@ func startLiveHelper(t *testing.T) int {
 	return cmd.Process.Pid
 }
 
-// wantOtherNotSelf: the listing names the other process and not this one.
 func wantOtherNotSelf(t *testing.T, other int, got []string) {
 	t.Helper()
 	names := func(p string, pid int) bool {

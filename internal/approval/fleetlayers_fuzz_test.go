@@ -7,10 +7,6 @@ import (
 	"testing"
 )
 
-// fuzzLayer checks one key's text as LoadLayers reads it: either the whole
-// key is read (every value valid, within its bounds) and what is saved reads
-// back as the same thing, or it is refused as a whole, the fresh copy and
-// apply are refused, and the text is written back as it was.
 func fuzzLayer(t *testing.T, defaults, groups []byte) {
 	const id = "m0000000000000001"
 	f := NewFleet(testCategorize)
@@ -66,14 +62,13 @@ func fuzzLayer(t *testing.T, defaults, groups []byte) {
 			t.Fatalf("default %q=%q", cat, mode)
 		}
 	}
-	// Save, through whichever key can change, and read it back elsewhere.
 	if groupsErr == nil {
 		_, _ = f.CreateGroup("fuzz-saves")
 	} else {
 		_ = f.SetDefault(CatMCP, "deny")
 	}
 	if !saved {
-		return // the fuzzer named a group fuzz-saves, or made the most groups there may be
+		return
 	}
 	if groupsErr != nil && !bytes.Equal(savedGroups, groups) {
 		t.Fatalf("groups that can't be read written back as %q", savedGroups)

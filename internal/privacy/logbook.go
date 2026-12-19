@@ -18,12 +18,6 @@ import (
 	"tenant/internal/logs/store"
 )
 
-// The log book (docs/design/logging-v2.md §6.5, TEN-374). A forget removes
-// the events of the sessions and runs it removes: from logbook.db, from the
-// text files beside it and from its archives. In the security log a record
-// is tombstoned rather than deleted, so its chain still verifies.
-
-// What the log book's plan items say.
 const (
 	logbookEvents     = "log book events in "
 	logbookTombstones = "log book security records (message and data cleared; the record stays so its chain verifies)"
@@ -34,8 +28,6 @@ const (
 
 func (d Data) logsDir() string { return cmp.Or(d.LogsDir, d.path("logs")) }
 
-// withLogbook opens logbook.db and runs fn; a log book that does not exist is
-// skipped, never created.
 func withLogbook(d Data, fn func(*store.Store) error) error {
 	path := filepath.Join(d.logsDir(), "logbook.db")
 	if !exists(path) {
@@ -49,8 +41,6 @@ func withLogbook(d Data, fn func(*store.Store) error) error {
 	return fn(st)
 }
 
-// logbookMatch selects what a selection removes from the log book: the events
-// of its sessions and of its runs.
 func logbookMatch(s *selection) (store.Match, bool) {
 	m := store.Match{Sessions: s.sessions, Traces: s.runs}
 	return m, len(m.Sessions)+len(m.Traces) > 0
@@ -60,8 +50,6 @@ func lineMatch(m store.Match) func(logs.Entry) bool {
 	return func(e logs.Entry) bool { return m.Selects(e.Field("session"), e.Field("trace")) }
 }
 
-// logbookItems previews what a selection removes from the log book: its
-// events per log, with samples, then the text lines and archived events.
 func logbookItems(ctx context.Context, d Data, s *selection) ([]Item, error) {
 	m, ok := logbookMatch(s)
 	if !ok {
@@ -105,8 +93,6 @@ func logbookItems(ctx context.Context, d Data, s *selection) ([]Item, error) {
 		Item{What: logbookArchTombs, Action: "tombstone", Count: archTombs}), nil
 }
 
-// forgetLogbook removes a selection from the log book: the store by the house
-// recipe (store.Forget), then the text files and the archives.
 func forgetLogbook(ctx context.Context, d Data, s *selection, res *Result, count func(what, action string, n int)) error {
 	m, ok := logbookMatch(s)
 	if !ok {
@@ -145,9 +131,6 @@ func forgetLogbook(ctx context.Context, d Data, s *selection, res *Result, count
 	return nil
 }
 
-// exportLogbook writes the log book's events to dst, one JSON object per
-// line, sensitive fields included: every event, or with agent set, those of
-// the agent's sessions and runs. A missing log book is fs.ErrNotExist.
 func exportLogbook(ctx context.Context, d Data, agent, dst string) (int, error) {
 	n := 0
 	if !exists(filepath.Join(d.logsDir(), "logbook.db")) {
@@ -191,8 +174,6 @@ func exportLogbook(ctx context.Context, d Data, agent, dst string) (int, error) 
 	return n, err
 }
 
-// agentMatch selects an agent's sessions and runs, from its turns and its run
-// records.
 func agentMatch(ctx context.Context, d Data, agent string) (store.Match, error) {
 	m := store.Match{Sessions: map[string]bool{}, Traces: map[string]bool{}}
 	err := withDB(d.path(episodesDB), true, func(db *sql.DB) error {

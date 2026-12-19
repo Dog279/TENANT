@@ -16,8 +16,6 @@ import (
 	"tenant/internal/version"
 )
 
-// TestUpdateRunHelper is not a test: it stands in for the update the Update
-// page starts. It prints what it was asked, waits to be let go, and ends.
 func TestUpdateRunHelper(t *testing.T) {
 	gate := os.Getenv("TENANT_TEST_UPDATE_GATE")
 	if gate == "" {
@@ -34,12 +32,6 @@ func TestUpdateRunHelper(t *testing.T) {
 	os.Exit(0)
 }
 
-// The Update page's control: what runs, what each stage offers against it,
-// the update it starts and what that printed, and the marker of an update
-// that is under way or was interrupted.
-// The page's bar follows the update: what it has printed says where it is
-// until the binary is swapped, and from there its marker does. The steps
-// only go up, and the two that stop this serve say so.
 func TestUpdateProgressFollowsTheUpdate(t *testing.T) {
 	last := 0
 	for _, c := range []struct {
@@ -90,14 +82,11 @@ func TestDashSelfUpdate(t *testing.T) {
 	if got, want := offers(), "stable=v9.9.9/same rc=v9.9.9/same beta=v9.9.9/same alpha=v99.0.0-alpha.1/newer"; got != want || d.View().Checked == "" {
 		t.Errorf("checked on 9.9.9:\n got %s\nwant %s", got, want)
 	}
-	// The same answer, seen from a later version.
 	version.Version = "100.0.0-beta.1"
 	if got, want := offers(), "stable=v9.9.9/older rc=v9.9.9/older beta=v9.9.9/older alpha=v99.0.0-alpha.1/older"; got != want {
 		t.Errorf("seen from 100.0.0-beta.1:\n got %s\nwant %s", got, want)
 	}
 	version.Version = "9.9.9"
-	// A source that does not answer says so in plain words, and what the
-	// page showed stays.
 	updateAPIBase = "http://127.0.0.1:1"
 	var plain dashboard.PlainError
 	if err := d.Check(ctx); !errors.As(err, &plain) || len(d.View().Offers) != 4 {
@@ -105,8 +94,6 @@ func TestDashSelfUpdate(t *testing.T) {
 	}
 	updateAPIBase = f.srv.URL
 
-	// A development build, and a build that names no repository, are not
-	// updated from the page.
 	version.Dirty = "true"
 	if v := d.View(); !strings.Contains(v.Refused, "development build") {
 		t.Errorf("a development build: %+v", v)
@@ -120,8 +107,6 @@ func TestDashSelfUpdate(t *testing.T) {
 	}
 	version.Repo = "o/r"
 
-	// Start runs the update as a process of its own, once at a time, and
-	// the page reads what it printed.
 	gate := filepath.Join(t.TempDir(), "go")
 	letGo := func() { _ = os.WriteFile(gate, nil, 0o600) }
 	t.Cleanup(letGo)
@@ -151,10 +136,6 @@ func TestDashSelfUpdate(t *testing.T) {
 		t.Errorf("the update ended: running %v, lines\n%s\nwant\n%s", run.Running, strings.Join(run.Lines, "\n"), strings.Join(want, "\n"))
 	}
 
-	// The marker: an update that has swapped the binary is under way, also
-	// in the serve that the update started, and also when a terminal started
-	// it. One that has been at it for longer than an update takes was
-	// interrupted, and the page starts none over it.
 	marker := updateMarker(data)
 	mark := func(started time.Time) {
 		t.Helper()
@@ -177,10 +158,6 @@ func TestDashSelfUpdate(t *testing.T) {
 		t.Errorf("an interrupted update: refused %q, run %+v", v.Refused, v.Run)
 	}
 
-	// A downgrade is asked for with --force: the page's button has warned
-	// and asked, and tenant update installs no older version without it. So
-	// is a version that cannot be ordered against what runs, which the page
-	// offers as a downgrade too.
 	for _, tag := range []string{"v9.0.0", "nightly"} {
 		if err := selfupdate.ClearState(marker); err != nil {
 			t.Fatal(err)

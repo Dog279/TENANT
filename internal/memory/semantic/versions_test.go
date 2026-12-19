@@ -84,7 +84,6 @@ func TestEditMakesANewVersionAndKeepsTheOld(t *testing.T) {
 		t.Fatal("an edit that changes nothing was accepted")
 	}
 
-	// Restore v1's text: a third version, history grows.
 	v3, err := s.RestoreVersion(ctx, v1, "t", testVec)
 	if err != nil {
 		t.Fatal(err)
@@ -105,7 +104,6 @@ func TestEditMakesANewVersionAndKeepsTheOld(t *testing.T) {
 	if _, err := s.RestoreVersion(ctx, v3, "t", testVec); err == nil {
 		t.Fatal("restored the version that is already current")
 	}
-	// Versions is the same set from any member.
 	if vs, _ := s.Versions(ctx, v1); len(vs) != 3 {
 		t.Fatalf("versions from the first = %v", ids(vs))
 	}
@@ -132,8 +130,6 @@ func TestVersionsOfAMissingFact(t *testing.T) {
 	}
 }
 
-// With the current version removed, an earlier one can't be made current over
-// it; the error says what to do instead.
 func TestRestoreVersionAfterTheCurrentOneWasRemoved(t *testing.T) {
 	ctx := context.Background()
 	s := openTestStore(t)
@@ -162,8 +158,6 @@ func ids(fs []*Fact) []int64 {
 	return out
 }
 
-// Two edits of the same version at once: exactly one becomes current, and the
-// other leaves nothing behind (no second live fact outside the chain).
 func TestConcurrentEditsCannotFork(t *testing.T) {
 	ctx := context.Background()
 	s, err := Open(filepath.Join(t.TempDir(), "facts.db"))
@@ -176,8 +170,6 @@ func TestConcurrentEditsCannotFork(t *testing.T) {
 		t.Fatal(err)
 	}
 	const n = 8
-	// Open a connection per editor first, so they race instead of queueing
-	// behind connection setup.
 	s.DB().SetMaxIdleConns(n)
 	conns := make([]*sql.Conn, n)
 	for i := range conns {
@@ -224,8 +216,6 @@ func TestConcurrentEditsCannotFork(t *testing.T) {
 	}
 }
 
-// A fact and its origin land together: if the origin cannot be written, the
-// fact is not either.
 func TestInsertIsAtomicWithItsOrigin(t *testing.T) {
 	ctx := context.Background()
 	s := openTestStore(t)

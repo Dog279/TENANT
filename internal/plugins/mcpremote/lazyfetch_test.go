@@ -36,12 +36,8 @@ func portFree(addr string) bool {
 	return true
 }
 
-// The callback port is bound only while a sign-in runs: free before, free
-// after, and the code the browser delivers comes back. A long-running hub can
-// therefore add connectors one after another indefinitely.
 func TestLazyFetcher_HoldsPortOnlyDuringSignIn(t *testing.T) {
 	addr := freePort(t)
-	// "open the browser" = hit the callback ourselves, like the consent page's redirect would.
 	open := func(u string) error {
 		go func() {
 			time.Sleep(50 * time.Millisecond)
@@ -60,14 +56,11 @@ func TestLazyFetcher_HoldsPortOnlyDuringSignIn(t *testing.T) {
 	if !portFree(addr) {
 		t.Fatal("the port must be released after the sign-in completes")
 	}
-	// A second sign-in on the same port works (the old failure mode).
 	if _, err := fetch(context.Background(), &auth.AuthorizationArgs{URL: "https://as.example/authorize?state=st8"}); err != nil {
 		t.Fatalf("second sign-in: %v", err)
 	}
 }
 
-// Two connectors needing a sign-in at once queue on the shared port instead of
-// one of them failing to bind.
 func TestLazyFetcher_SerializesConcurrentSignIns(t *testing.T) {
 	addr := freePort(t)
 	var mu sync.Mutex
@@ -114,7 +107,6 @@ func TestLazyFetcher_SerializesConcurrentSignIns(t *testing.T) {
 	}
 }
 
-// A cancelled context is honored before binding anything.
 func TestLazyFetcher_CancelledBeforeBind(t *testing.T) {
 	addr := freePort(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -127,9 +119,6 @@ func TestLazyFetcher_CancelledBeforeBind(t *testing.T) {
 	}
 }
 
-// The opener shows the operator the consent URL; when it fails the URL goes to
-// the process logger (the log book, a one-shot command's terminal), never
-// straight to stderr over the TUI.
 func TestLazyFetcher_LogsTheURLWhenNoBrowserOpens(t *testing.T) {
 	var buf bytes.Buffer
 	prev, prevW, prevF := slog.Default(), log.Writer(), log.Flags()

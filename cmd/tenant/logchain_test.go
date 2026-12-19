@@ -18,8 +18,6 @@ import (
 	"tenant/internal/logs/store"
 )
 
-// The key is created once, owner-only, and read back the same; a damaged key
-// file is an error, never a new key.
 func TestChainKeyIsCreatedOnce(t *testing.T) {
 	cfg := t.TempDir()
 	k1, err := chainKey(cfg)
@@ -44,7 +42,6 @@ func TestChainKeyIsCreatedOnce(t *testing.T) {
 	}
 }
 
-// Sandboxed commands and MCP servers are denied the key and the anchor.
 func TestSandboxesAreDeniedTheChainFiles(t *testing.T) {
 	cfg, data := t.TempDir(), t.TempDir()
 	plan, err := planMCPServer(config.MCPServer{Name: "files", Command: []string{"server"}}, cfg, data)
@@ -71,9 +68,6 @@ func auditRecords(t *testing.T, st *store.Store, n int) {
 	}
 }
 
-// The anchor task writes the head to <config>/logbook.anchor and the file
-// witness at first, then every 1,000 records or every hour; it never moves
-// the anchor off a head the chain no longer holds, and says so once.
 func TestAnchorTask(t *testing.T) {
 	ctx := context.Background()
 	cfg := t.TempDir()
@@ -132,8 +126,6 @@ func TestAnchorTask(t *testing.T) {
 		t.Fatalf("not anchored after an hour: %+v, %v", anchor(), err)
 	}
 
-	// The database lost the anchored record (an older copy put back): the
-	// anchor stays, and one critical event says why.
 	stale := store.Head{Rec: 5000, Hash: strings.Repeat("ab", 32), Time: time.Now().Add(-2 * time.Hour)}
 	if err := writeChainAnchor(cfg, stale); err != nil {
 		t.Fatal(err)
@@ -174,9 +166,6 @@ func chainHeadIn(t *testing.T, path string) *store.Head {
 	return h
 }
 
-// `tenant backup restore` writes a re-anchor record and moves the anchor to
-// it, so the restored Security log verifies as a restore, naming the head it
-// replaced and the backup, rather than as a rollback.
 func TestBackupRestoreReanchors(t *testing.T) {
 	ctx := context.Background()
 	cfg, data := seedInstall(t)
@@ -210,7 +199,6 @@ func TestBackupRestoreReanchors(t *testing.T) {
 		return cmdBackupCreate(ctx, []string{"--config", cfg, "--data", data, "--out", outDir}, &out)
 	})
 	replaced := commit(4)
-	// 3, the backup's own record (TEN-398), then 4.
 	if v, err := verifySecurityLog(ctx, c); err != nil || v.Break != nil || v.Records != 8 {
 		t.Fatalf("before the restore: %+v, %v", v, err)
 	}
@@ -225,7 +213,6 @@ func TestBackupRestoreReanchors(t *testing.T) {
 	if strings.Contains(out.String(), "Security log") {
 		t.Errorf("restore warned about the Security log:\n%s", out.String())
 	}
-	// 3, the re-anchor, then the restore's own record.
 	v, err := verifySecurityLog(ctx, c)
 	if err != nil || v.Break != nil || v.Records != 5 || len(v.Restores) != 1 {
 		t.Fatalf("after the restore: %+v, %v", v, err)
@@ -239,7 +226,6 @@ func TestBackupRestoreReanchors(t *testing.T) {
 		t.Errorf("anchor after the restore: %+v", a)
 	}
 
-	// The audit export bundle verifies offline with the install's key.
 	var bundle bytes.Buffer
 	if err := exportSecurityLog(ctx, c, &bundle, time.Time{}, time.Time{}); err != nil {
 		t.Fatal(err)

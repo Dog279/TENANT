@@ -19,8 +19,6 @@ import (
 	"tenant/internal/plugins/discord"
 )
 
-// --- filtering ------------------------------------------------------------
-
 func TestAttachmentAcceptable(t *testing.T) {
 	ai := newAttachmentIngestor(t.TempDir())
 	cdn := "https://cdn.discordapp.com/attachments/1/2/"
@@ -47,8 +45,6 @@ func TestAttachmentAcceptable(t *testing.T) {
 		}
 	}
 }
-
-// --- name handling --------------------------------------------------------
 
 func TestSanitizeAttachmentName(t *testing.T) {
 	cases := map[string]string{
@@ -79,8 +75,6 @@ func TestUniquePath(t *testing.T) {
 	}
 }
 
-// --- download + manifest --------------------------------------------------
-
 func TestIngestDownloadsAndManifests(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("date,amount\n2026-08-13,42\n"))
@@ -88,7 +82,7 @@ func TestIngestDownloadsAndManifests(t *testing.T) {
 	defer srv.Close()
 
 	ai := newAttachmentIngestor(t.TempDir())
-	ai.anyHost = true // httptest is not a Discord CDN host
+	ai.anyHost = true
 
 	saved, rejected := ai.Ingest(context.Background(), []discord.Attachment{
 		{Filename: "spend.csv", Size: 26, ContentType: "text/csv", URL: srv.URL + "/spend.csv"},
@@ -114,12 +108,9 @@ func TestIngestDownloadsAndManifests(t *testing.T) {
 }
 
 func TestIngestRejectsLyingContentLength(t *testing.T) {
-	// The server claims a small file in metadata but streams > cap: the local
-	// limit must catch it. Use a tiny synthetic cap via a large body without
-	// actually allocating 100MB — stream zeros.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		chunk := make([]byte, 1<<20)
-		for i := 0; i < (maxAttachmentBytes>>20)+2; i++ { // cap + 2 MB of zeros
+		for i := 0; i < (maxAttachmentBytes>>20)+2; i++ {
 			if _, err := w.Write(chunk); err != nil {
 				return
 			}
@@ -136,8 +127,6 @@ func TestIngestRejectsLyingContentLength(t *testing.T) {
 		t.Fatalf("oversized body must reject: saved=%v rejected=%v", saved, rejected)
 	}
 }
-
-// --- retention ------------------------------------------------------------
 
 func TestInboxSweep(t *testing.T) {
 	dataDir := t.TempDir()
@@ -163,8 +152,6 @@ func TestInboxSweep(t *testing.T) {
 	}
 }
 
-// The configured relay_inbox retention (TEN-309) replaces the 30-day default:
-// a shorter period prunes sooner, and 0 (forever) prunes nothing.
 func TestInboxSweepHonorsConfiguredRetention(t *testing.T) {
 	ai := newAttachmentIngestor(t.TempDir())
 	dir := filepath.Join(ai.dir, "2026-09-20")
@@ -191,10 +178,6 @@ func TestInboxSweepHonorsConfiguredRetention(t *testing.T) {
 	}
 }
 
-// --- relay flow -----------------------------------------------------------
-
-// Operator DM with an attachment: the turn text carries both the operator's
-// words and the saved-file manifest.
 func TestRelay_AttachmentIngestFlow(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("hello file"))
@@ -226,8 +209,6 @@ func TestRelay_AttachmentIngestFlow(t *testing.T) {
 	}
 }
 
-// Attachment-only DM (no text) still drives a turn — previously an empty
-// Content meant the message was dropped entirely.
 func TestRelay_AttachmentOnlyMessage(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("csv,data"))
@@ -257,7 +238,6 @@ func TestRelay_AttachmentOnlyMessage(t *testing.T) {
 	}
 }
 
-// Attachment-only DM where everything is rejected: reply directly, no turn.
 func TestRelay_AttachmentAllRejected(t *testing.T) {
 	fr := &fakeRunner{turns: make(chan string, 1)}
 	fs := &fakeSender{}
@@ -286,7 +266,6 @@ func TestRelay_AttachmentAllRejected(t *testing.T) {
 	}
 }
 
-// Non-operator guild mention: text still routes, attachments are dropped.
 func TestRelay_NonOperatorAttachmentsDropped(t *testing.T) {
 	fr := &fakeRunner{turns: make(chan string, 1)}
 	fs := &fakeSender{}
@@ -313,7 +292,6 @@ func TestRelay_NonOperatorAttachmentsDropped(t *testing.T) {
 	}
 }
 
-// imageRunner records the images each turn carried.
 type imageRunner struct{ got chan []model.Image }
 
 func (r *imageRunner) Turn(_ context.Context, req agent.TurnRequest) (*agent.TurnResult, error) {
@@ -322,9 +300,6 @@ func (r *imageRunner) Turn(_ context.Context, req agent.TurnRequest) (*agent.Tur
 }
 func (r *imageRunner) Interject(string) {}
 
-// TEN-493: an operator's photo on Discord reaches the model as an image (the
-// text manifest still lists it); a webp is accepted and passed through; a PDF
-// stays text.
 func TestRelay_ImageAttachmentReachesTheModel(t *testing.T) {
 	var pic bytes.Buffer
 	_ = png.Encode(&pic, image.NewRGBA(image.Rect(0, 0, 12, 9)))

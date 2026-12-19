@@ -15,8 +15,6 @@ import (
 	"tenant/internal/model"
 )
 
-// The tools. Approvals know each action by its tool's name, so a rule an
-// operator writes names the tool.
 const (
 	ToolLook   = "desktop_look"
 	ToolZoom   = "desktop_zoom"
@@ -28,81 +26,38 @@ const (
 	ToolFront  = "desktop_front"
 )
 
-// Looks are the tools that hand the model a picture of the screen, which
-// leaves the machine with it. Acts are the ones that send input.
 var (
 	Looks = []string{ToolLook, ToolZoom}
 	Acts  = []string{ToolClick, ToolDrag, ToolScroll, ToolType, ToolKey, ToolFront}
 )
 
-// Policy is what the host decides for the screen tools. Its zero value
-// refuses everything.
 type Policy struct {
-	// On is the machine's switch for computer use, read for every call:
-	// with it off, or with no On, no tool runs and nobody is asked. HowOn
-	// tells whoever reads the refusal how the operator turns it on.
-	On    func() bool
-	HowOn string
-	// Confirm decides one look or action: the operator is asked, unless the
-	// computer category or a rule for the tool has answered. With no Confirm
-	// nothing runs.
+	On      func() bool
+	HowOn   string
 	Confirm func(ctx context.Context, action, detail string) bool
-	// Present reports whether the turn comes from a person who can be asked
-	// about it (the terminal app, or the dashboard in a signed-in browser,
-	// wherever that browser is) and not from a chat relay, a scheduled job
-	// or a script holding the API key, where nobody answers for a click on a
-	// screen. With no Present, nobody is.
 	Present func(ctx context.Context) bool
-	// Waiting is how many requests for the operator's answer are open right
-	// now, anywhere in Tenant. An action that was approved is still not sent
-	// while another request waits: its Approve button may be on this screen,
-	// and a click could press it.
 	Waiting func() int
-	// Own reports whether a window with this title is Tenant's own
-	// dashboard, which the tools never act on: it is where their approvals
-	// and Tenant's permissions are.
-	Own func(title string) bool
-	// Asked counts the requests put to an operator so far, anywhere in
-	// Tenant. It is read before and after Confirm: when it has gone up,
-	// somebody answered this action, and when the window they answered in is
-	// Tenant's own (its terminal, or its dashboard), that window is given
-	// the keyboard back once the action and its picture are done. Otherwise
-	// the program the action went to keeps the keyboard, and the operator's
-	// next keys, meant for the next request, would be typed into it: in the
-	// approvals trial on Windows a Backspace took a character out of the
-	// document that way. With no Asked, or when a rule allowed the action,
-	// nothing is handed back: nobody is typing answers.
-	Asked func() int64
+	Own     func(title string) bool
+	Asked   func() int64
 }
 
-// Dispatcher is the screen plugin: the eight tools over one Desk.
 type Dispatcher struct {
 	desk *Desk
 	pol  Policy
 }
 
-// NewDispatcher returns the plugin over desk. A nil desk lists the tools
-// and runs none of them.
 func NewDispatcher(desk *Desk, pol Policy) *Dispatcher { return &Dispatcher{desk: desk, pol: pol} }
 
 const (
-	// maxPicture is the largest picture the image store takes from a tool.
 	maxPicture = 20 << 20
-	// maxText is the most desktop_type takes at once. The operator is shown
-	// all of it, so it is no longer than a card can show.
-	maxText = 2000
+	maxText    = 2000
 
 	pictureDoc = `"picture":{"type":"integer","description":"the number of the picture the position was chosen in; it must be the newest one"}`
 	whyDoc     = `"why":{"type":"string","description":"a few words on what this is for, shown to the person who approves it"}`
 )
 
-// afterAct is the rest between an action and the picture it returns, for the
-// program to draw what the action did.
 var afterAct = 300 * time.Millisecond
 
-// saveChord is "save" as this operating system spells it, for the examples
-// the model reads, and superKey is what cmd presses here: on Windows a
-// model that writes cmd+s out of habit would open Search.
 var saveChord, superKey = func() (string, string) {
 	if runtime.GOOS == "darwin" {
 		return "cmd+s", "Command"
@@ -115,7 +70,6 @@ func schema(props string, required ...string) json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{` + props + `},"required":` + string(req) + `}`)
 }
 
-// Tools lists the eight. All are gated: an unattended surface drops them.
 func (d *Dispatcher) Tools() []model.ToolSpec {
 	seen := []model.InfoFlowLabel{{Sensitivity: model.SensitivitySensitive, Provenance: model.ProvenanceLocalService}}
 	const one = " Returns a new picture of the screen, taken just after the action: choose the next position in that one, with no desktop_look between." +
@@ -146,8 +100,6 @@ func (d *Dispatcher) Tools() []model.ToolSpec {
 			Parameters: schema(pictureDoc+`,"x":{"type":"integer"},"y":{"type":"integer"},`+
 				`"down":{"type":"integer","description":"notches to turn the wheel down; negative turns it up"},`+
 				`"right":{"type":"integer","description":"notches to turn the wheel right; negative turns it left"},`+whyDoc, "picture", "x", "y", "why")},
-		// The text is what leaves, into another program. The reason is the
-		// operator's to read on the card, and is typed nowhere (TEN-653).
 		{Name: ToolType, Gated: true, ResultLabels: seen, ReportsRead: true, Outbound: true, OutboundArgs: []string{"text"},
 			Description: "Type text into the program that has the keyboard: click its field first, with desktop_click. While the keyboard is with the terminal or dashboard the operator answers in, the text goes to the program your last action went to. A newline presses Enter and a tab presses Tab. " +
 				"At most 2000 characters. It is typing, so the program may correct it as it would a person's (a capital at the start of a sentence): the picture shows what the program kept. " +
@@ -163,8 +115,6 @@ func (d *Dispatcher) Tools() []model.ToolSpec {
 	}
 }
 
-// args is every argument the tools take; each tool reads its own. A number
-// is read as models write them, 640 or 640.0, and used as a whole one.
 type args struct {
 	Display, Picture, Count num
 	X, Y, X1, Y1, X2, Y2    num
@@ -185,11 +135,6 @@ func (n *num) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// Dispatch runs one tool. Its order is the plugin's whole policy: is computer
-// use switched on, is a person behind the turn (or, on a fleet machine, has
-// its master asked), is the request one that could be carried out and what
-// would it act on, does the operator approve that, is anything else waiting
-// for an answer, and only then the screen.
 func (d *Dispatcher) Dispatch(ctx context.Context, call model.ToolCall) (string, bool, error) {
 	tool := call.Name
 	p, refusal, ok := d.prepare(ctx, call)
@@ -209,8 +154,6 @@ func (d *Dispatcher) Dispatch(ctx context.Context, call model.ToolCall) (string,
 		return "Approved, and not sent: another request is waiting for the operator's answer, and its button may be on this screen. " +
 			"Ask for one screen action at a time, after every other request has been answered. This is a safety boundary, not a bug.", true, nil
 	}
-	// The window the answer was given in, when it is Tenant's own, asked
-	// for before the action moves the keyboard.
 	var home Target
 	if answered && p.what != "" {
 		if t, err := d.desk.Aim(ctx, nil); err == nil && t.ID != "" && (t.Tenant || (d.pol.Own != nil && d.pol.Own(t.Title))) {
@@ -219,9 +162,6 @@ func (d *Dispatcher) Dispatch(ctx context.Context, call model.ToolCall) (string,
 	}
 	out, err := p.run()
 	if home.ID != "" {
-		// After the picture, so that the picture is of the program the
-		// action went to. A window that will not come forward is left: the
-		// operator clicks it, as before.
 		_ = d.desk.Return(ctx, home)
 	}
 	if err != nil {
@@ -233,9 +173,6 @@ func (d *Dispatcher) Dispatch(ctx context.Context, call model.ToolCall) (string,
 	return out, false, nil
 }
 
-// prepare is Dispatch as far as the operator: everything that can refuse a
-// call before anybody is asked about it. It returns the plan, or the words
-// the model is told for a call that is refused there.
 func (d *Dispatcher) prepare(ctx context.Context, call model.ToolCall) (p planned, refusal string, ok bool) {
 	tool := call.Name
 	if !strings.HasPrefix(tool, "desktop_") {
@@ -267,44 +204,24 @@ func (d *Dispatcher) prepare(ctx context.Context, call model.ToolCall) (p planne
 	return p, "", true
 }
 
-// Refuses reports whether Dispatch would refuse a call before the operator is
-// asked anything, and in what words. It asks nobody and sends nothing; like
-// the start of Dispatch, it may ask the system which program has the
-// keyboard. The agent asks it before it puts its own question about private
-// data for a call: a call that will be refused outright, typing into a
-// terminal for one, is then refused without that question first (TEN-653).
 func (d *Dispatcher) Refuses(ctx context.Context, call model.ToolCall) (string, bool) {
 	_, refusal, ok := d.prepare(ctx, call)
 	return refusal, !ok
 }
 
-// noteRead hands the agent what an answer holds that was read off the
-// screen: a window's title (model.NoteRead). The other words of an answer are
-// the tools' own, the same on every machine. The agent treats what it is
-// handed as what was read (TEN-653). A title is handed over whatever it says,
-// one that is only the program's name too: the Windows driver names a
-// suspended Store app by its window's title, for want of anything else, so
-// there the name is something read. The picture goes to the model apart from
-// this.
 func noteRead(ctx context.Context, t Target) {
 	if t.Title != "" {
 		model.NoteRead(ctx, t.Title)
 	}
 }
 
-// planned is one call that can be carried out: how, what the operator is
-// shown (detail), and what the log records of an action (what, empty for a
-// look; it never holds typed text or a window's title).
 type planned struct {
 	run          func() (string, error)
 	detail, what string
 }
 
-// errOwn is an action aimed at Tenant's own dashboard.
 var errOwn = errors.New("that is Tenant's own dashboard, which the screen tools never act on: its buttons answer Tenant's own requests and change its permissions")
 
-// plan checks one call and asks the operating system what it would act on.
-// Nothing here touches the screen.
 func (d *Dispatcher) plan(ctx context.Context, tool string, in args) (planned, error) {
 	a := struct {
 		Display, Picture, Count, X, Y, X1, Y1, X2, Y2, Down, Right int
@@ -316,22 +233,12 @@ func (d *Dispatcher) plan(ctx context.Context, tool string, in args) (planned, e
 		said = " (the agent says: " + clip(why, 120) + ")"
 	}
 	pic := fmt.Sprintf(" in picture %d", a.Picture)
-	// act is an action on what is at a position, or with a nil at on what
-	// has the keyboard: aimed, held to the rules, and worded for the card
-	// and for the log.
 	act := func(at *At, k kind, did string, run func(Target) error) (planned, error) {
 		t, err := d.desk.Aim(ctx, at)
 		if err != nil {
 			return planned{}, err
 		}
 		own := d.pol.Own != nil && d.pol.Own(t.Title)
-		// The keyboard is with the window Tenant was last answered in, its
-		// own terminal or its dashboard: keys and text go to the program the
-		// last action went to, which the card names and the driver brings
-		// back to the front before it sends anything. Any other terminal or
-		// code editor with the keyboard keeps it, and is refused: in the
-		// third and fifth Windows trials, text meant for VS Code was typed
-		// into Notepad instead.
 		back := ""
 		if w, ok := d.desk.Worked(); ok && at == nil && (t.Tenant || own) {
 			t, own, back = w, false, ", where the last action went"
@@ -347,9 +254,6 @@ func (d *Dispatcher) plan(ctx context.Context, tool string, in args) (planned, e
 		if at == nil {
 			on = ", into "
 		}
-		// The action returns a picture of the screen just after it, so the
-		// model needs no look of its own between actions; the card says so,
-		// since approving the action sends that picture to the model.
 		display := d.desk.Shown()
 		return planned{
 			run: func() (string, error) {
@@ -464,8 +368,6 @@ func (d *Dispatcher) plan(ctx context.Context, tool string, in args) (planned, e
 	return planned{}, fmt.Errorf("unknown tool %s", tool)
 }
 
-// front plans bringing the window that matches program to the front: the
-// front-most of those whose program or title holds it.
 func (d *Dispatcher) front(ctx context.Context, program, said string) (planned, error) {
 	want := strings.ToLower(strings.Join(strings.Fields(program), " "))
 	if want == "" {
@@ -483,9 +385,6 @@ func (d *Dispatcher) front(ctx context.Context, program, said string) (planned, 
 		}
 	}
 	if w == nil {
-		// Only the programs' names: this answer reaches the model before
-		// anyone is asked, and a window's title can hold a name, an address
-		// or a subject that is not on the screen (a minimized window's).
 		var there []string
 		for _, x := range ws {
 			if !slices.Contains(there, x.Name) {
@@ -528,8 +427,6 @@ func (d *Dispatcher) front(ctx context.Context, program, said string) (planned, 
 	}, nil
 }
 
-// quoted is a window's title as the answers give it: ` (window "…")`, or
-// nothing for a window with none.
 func quoted(title string) string {
 	if title == "" {
 		return ""
@@ -537,8 +434,6 @@ func quoted(title string) string {
 	return fmt.Sprintf(" (window %q)", title)
 }
 
-// show takes the picture (a whole display, or the part between from and to),
-// hands it to the model and says how to use it.
 func (d *Dispatcher) show(ctx context.Context, tool string, display int, from, to At) (string, error) {
 	var (
 		fr   Frame
@@ -574,9 +469,6 @@ func (d *Dispatcher) show(ctx context.Context, tool string, display int, from, t
 	return b.String(), nil
 }
 
-// refused turns an error into what the model is told, and files the ones an
-// operator would want to know about. A position in an old picture or a
-// misspelt key is the model's to correct, and is not filed.
 func (d *Dispatcher) refused(ctx context.Context, tool string, err error) string {
 	switch {
 	case errors.Is(err, ErrStale):
@@ -599,7 +491,6 @@ func (d *Dispatcher) refused(ctx context.Context, tool string, err error) string
 	return err.Error()
 }
 
-// clip shortens s to at most n characters, saying how many it left out.
 func clip(s string, n int) string {
 	if utf8.RuneCountInString(s) <= n {
 		return s

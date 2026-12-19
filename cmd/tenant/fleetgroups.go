@@ -1,16 +1,5 @@
 package main
 
-// fleetgroups.go is TEN-546's shared operations: the fleet's machine groups,
-// its default categories for new machines, and changes to many machines at
-// once (bulk). They are fleetOps methods, so the command line, the terminal
-// app and the dashboard run the same code and file the same records, each
-// with its own surface. None of them prints: each returns what happened.
-//
-// A group or a default changes no machine's scheme. It is laid over a scheme
-// on purpose, at a named step: a machine confirmed or copied again (the fresh
-// copy, approval.Fleet.Fresh), or applied (approval.Fleet.Reapply). See
-// docs/fleet-runbook.md, "Groups and default categories".
-
 import (
 	"cmp"
 	"context"
@@ -27,9 +16,6 @@ import (
 	"tenant/internal/tui"
 )
 
-// auditSettings files a change to a group or to the defaults for new
-// machines: its Security record and its line in the fleet log. what is
-// "group <name>" or "defaults for new machines".
 func (o fleetOps) auditSettings(what, change, detail string) {
 	_ = catalog.FleetSettingsChanged.Audit(context.Background(), "what", what, "change", change, "detail", detail,
 		"actor", actorOperator, "surface", o.surface)
@@ -38,10 +24,6 @@ func (o fleetOps) auditSettings(what, change, detail string) {
 
 const defaultsWhat = "defaults for new machines"
 
-// --- the default categories ---
-
-// setDefault makes mode category's mode on every machine confirmed or copied
-// again from now on. It moves no machine.
 func (o fleetOps) setDefault(category, mode string) error {
 	f, err := o.schemes()
 	if err != nil {
@@ -56,8 +38,6 @@ func (o fleetOps) setDefault(category, mode string) error {
 	return nil
 }
 
-// unsetDefault gives category back to the master's copy for new machines;
-// false when it was not set.
 func (o fleetOps) unsetDefault(category string) (bool, error) {
 	f, err := o.schemes()
 	if err != nil {
@@ -71,10 +51,6 @@ func (o fleetOps) unsetDefault(category string) (bool, error) {
 	return had, err
 }
 
-// setDefaultRule sets one of the fleet's rules for new machines (fleet_rules),
-// and removeDefaultRule removes one (false when there was none). Neither moves
-// a machine. Each is recorded, on every surface: a rule that lets a tool run
-// on every machine confirmed from now on is not a quiet change.
 func (o fleetOps) setDefaultRule(pattern, mode string) error {
 	f, err := o.schemes()
 	if err != nil {
@@ -91,8 +67,6 @@ func (o fleetOps) removeDefaultRule(pattern string) (bool, error) {
 	return fleetRuleSet{f.Rules(), &o}.RemoveRule(pattern)
 }
 
-// defaultEdit is `set <category> <mode>` or `unset <category>` for the
-// defaults for new machines, in words.
 func defaultEdit(o fleetOps, args []string) (string, error) {
 	switch verb := strings.ToLower(args[0]); {
 	case verb == "set" && len(args) == 3:
@@ -114,19 +88,14 @@ func defaultEdit(o fleetOps, args []string) (string, error) {
 	return "", errors.New("want: set <category> <mode> | unset <category>")
 }
 
-// --- groups ---
-
-// fleetGroupInfo is a group with its members as the fleet's records hold
-// them.
 type fleetGroupInfo struct {
 	approval.Group
-	Members []fleet.Machine // in name order
-	Unknown []string        // member ids no machine in the fleet has
+	Members []fleet.Machine
+	Unknown []string
 }
 
 func groupWhat(name string) string { return "group " + name }
 
-// groupInfo looks up g's members.
 func (o fleetOps) groupInfo(g approval.Group) fleetGroupInfo {
 	info := fleetGroupInfo{Group: g}
 	for _, id := range g.Machines {
@@ -144,7 +113,6 @@ func byMachineName(a, b fleet.Machine) int {
 	return cmp.Or(cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), cmp.Compare(a.ID, b.ID))
 }
 
-// listGroups is every group, in name order.
 func (o fleetOps) listGroups() ([]fleetGroupInfo, error) {
 	f, err := o.schemes()
 	if err != nil {
@@ -161,7 +129,6 @@ func (o fleetOps) listGroups() ([]fleetGroupInfo, error) {
 	return out, nil
 }
 
-// showGroup is one group, named in any case.
 func (o fleetOps) showGroup(name string) (fleetGroupInfo, error) {
 	f, err := o.schemes()
 	if err != nil {
@@ -186,7 +153,6 @@ func (o fleetOps) createGroup(name string) (approval.Group, error) {
 	return g, err
 }
 
-// deleteGroup removes a group. What it laid on its members stays theirs.
 func (o fleetOps) deleteGroup(name string) (approval.Group, error) {
 	f, err := o.schemes()
 	if err != nil {
@@ -199,8 +165,6 @@ func (o fleetOps) deleteGroup(name string) (approval.Group, error) {
 	return g, err
 }
 
-// addToGroup puts machines (by name or id) into a group; added are those
-// that were not in it. Every machine is found before anything changes.
 func (o fleetOps) addToGroup(name string, refs []string) (added []fleet.Machine, err error) {
 	f, err := o.schemes()
 	if err != nil {
@@ -232,9 +196,6 @@ func (o fleetOps) addToGroup(name string, refs []string) (added []fleet.Machine,
 	return added, nil
 }
 
-// removeFromGroup takes machines out of a group, by name or id; an id no
-// machine has any more is taken as a member's id. removed are the ids that
-// were in it.
 func (o fleetOps) removeFromGroup(name string, refs []string) (removed []string, err error) {
 	f, err := o.schemes()
 	if err != nil {
@@ -262,7 +223,6 @@ func (o fleetOps) removeFromGroup(name string, refs []string) (removed []string,
 	return removed, err
 }
 
-// setGroupRule sets one of a group's rules. It moves no machine.
 func (o fleetOps) setGroupRule(name, pattern, mode string) error {
 	f, err := o.schemes()
 	if err != nil {
@@ -280,7 +240,6 @@ func (o fleetOps) setGroupRule(name, pattern, mode string) error {
 	return nil
 }
 
-// removeGroupRule removes one of a group's rules; false when it had none.
 func (o fleetOps) removeGroupRule(name, pattern string) (bool, error) {
 	f, err := o.schemes()
 	if err != nil {
@@ -297,11 +256,6 @@ func (o fleetOps) removeGroupRule(name, pattern string) (bool, error) {
 	return had, err
 }
 
-// applyGroup lays the fleet's rules and then the rules of all of its groups,
-// in name order, over the scheme of each member that is confirmed and has
-// one: the operator's deliberate step that moves the members. Each machine
-// changed has its own record; one that does not qualify is a result with the
-// reason.
 func (o fleetOps) applyGroup(name string) ([]fleetResult, error) {
 	ms, err := o.targets(fleetSelection{Group: name})
 	if err != nil {
@@ -310,8 +264,6 @@ func (o fleetOps) applyGroup(name string) ([]fleetResult, error) {
 	return o.bulk(ms, func(f *approval.Fleet, m fleet.Machine) (string, error) { return o.recopy(f, m, "defaults") })
 }
 
-// groupRuleSet is a group's rules as an editor takes them (permEdit), each
-// change through fleetOps, so it is recorded.
 type groupRuleSet struct {
 	o    fleetOps
 	name string
@@ -325,20 +277,12 @@ func (s groupRuleSet) RemoveRule(pattern string) (bool, error) {
 	return s.o.removeGroupRule(s.name, pattern)
 }
 
-// --- many machines at once ---
-
-// fleetSelection is what a bulk change is made to: these machines (by name or
-// id), a group's members, or All (every confirmed machine, as `fleet update
-// --all` takes them).
 type fleetSelection struct {
 	Refs  []string
 	Group string
 	All   bool
 }
 
-// targets are the machines t names, by name. A group's member that no
-// machine in the fleet has any more is in the list with its id as its name
-// and no state; bulk says so for it.
 func (o fleetOps) targets(t fleetSelection) ([]fleet.Machine, error) {
 	var out []fleet.Machine
 	switch {
@@ -378,18 +322,12 @@ func (o fleetOps) targets(t fleetSelection) ([]fleet.Machine, error) {
 	return out, nil
 }
 
-// fleetResult is what a bulk change did to one machine: OK, and what was
-// said, or why not.
 type fleetResult struct {
 	Machine fleet.Machine
 	OK      bool
 	Said    string
 }
 
-// bulk runs do, the single-machine operation, on each machine in turn: each
-// changed machine gets do's own record, the batch none. It never stops at a
-// failure. A machine that does not qualify (pending, revoked, not in the
-// fleet) is a result with the reason, and do is not run on it.
 func (o fleetOps) bulk(ms []fleet.Machine, do func(f *approval.Fleet, m fleet.Machine) (string, error)) ([]fleetResult, error) {
 	f, err := o.schemes()
 	if err != nil {
@@ -417,9 +355,6 @@ func (o fleetOps) bulk(ms []fleet.Machine, do func(f *approval.Fleet, m fleet.Ma
 	return out, nil
 }
 
-// editMachine makes one edit (permEdit's words) to machine m's own scheme:
-// the single-machine path every bulk edit runs. A category change has its
-// record from the broker (security/ModeChanged); a rule's is filed here.
 func (o fleetOps) editMachine(f *approval.Fleet, m fleet.Machine, args []string) (string, error) {
 	b, err := f.Child(m.ID)
 	if err != nil {
@@ -432,7 +367,6 @@ func (o fleetOps) editMachine(f *approval.Fleet, m fleet.Machine, args []string)
 	return done, err
 }
 
-// machineList is machines' names, for a record or an answer.
 func machineList(ms []fleet.Machine) string {
 	names := make([]string, len(ms))
 	for i, m := range ms {
@@ -441,8 +375,6 @@ func machineList(ms []fleet.Machine) string {
 	return strings.Join(names, ", ")
 }
 
-// resultLines is a bulk change as a screen shows it: one line per machine,
-// and how many were not changed.
 func resultLines(rs []fleetResult) (string, int) {
 	if len(rs) == 0 {
 		return "  no machine", 0
@@ -459,8 +391,6 @@ func resultLines(rs []fleetResult) (string, int) {
 	return strings.Join(lines, "\n"), failed
 }
 
-// notChanged is a bulk command's error when some machine was not changed:
-// the command line exits 1 with it.
 func notChanged(failed int) error {
 	if failed == 0 {
 		return nil
@@ -468,8 +398,6 @@ func notChanged(failed int) error {
 	return exitError{1, fmt.Sprintf("%d machine(s) were not changed", failed)}
 }
 
-// idNames is machine ids as their names, for an answer; an id no machine
-// has shows as itself.
 func (o fleetOps) idNames(ids []string) string {
 	out := make([]string, len(ids))
 	for i, id := range ids {
@@ -481,12 +409,6 @@ func (o fleetOps) idNames(ids []string) string {
 	return strings.Join(out, ", ")
 }
 
-// --- the words, shared by the command line and the terminal app ---
-
-// groupText runs one `group` command (tenant fleet group …, /fleet group …)
-// and says what it did. cmd is how the operator runs a fleet command there:
-// "tenant fleet" or "/fleet". failed counts the machines an apply did not
-// change.
 func groupText(o fleetOps, cmd string, args []string) (text string, failed int, err error) {
 	usage := fmt.Errorf("usage: %[1]s group [show <group> | create <group> [<machine>...] | delete <group> | add <group> <machine>... | remove <group> <machine>... | rules <group> [add <pattern> <mode> | rm <pattern>] | apply <group>]", cmd)
 	verb := "list"
@@ -517,7 +439,6 @@ func groupText(o fleetOps, cmd string, args []string) (text string, failed int, 
 		}
 		return groupShowText(g, cmd), 0, nil
 	case verb == "create" && len(args) >= 2:
-		// Every machine is found before the group is made.
 		for _, ref := range args[2:] {
 			if _, err := o.machine(ref); err != nil {
 				return "", 0, err
@@ -593,7 +514,6 @@ func groupText(o fleetOps, cmd string, args []string) (text string, failed int, 
 	return "", 0, usage
 }
 
-// memberWords is a group's members for a one-line listing.
 func memberWords(g fleetGroupInfo) string {
 	words := machineList(g.Members)
 	if len(g.Unknown) > 0 {
@@ -606,7 +526,6 @@ func groupRuleLines(rules map[string]string, indent string) []string {
 	return schemeLines(approval.Scheme{ToolRules: rules}, indent, nil, nil)[len(approval.Categories):]
 }
 
-// groupShowText is one group: its members and its rules.
 func groupShowText(g fleetGroupInfo, cmd string) string {
 	lines := []string{"Group " + g.Name}
 	if len(g.Members) == 0 && len(g.Unknown) == 0 {
@@ -624,8 +543,6 @@ func groupShowText(g fleetGroupInfo, cmd string) string {
 	return strings.Join(append(lines, fmt.Sprintf("  Its rules are laid over each member's scheme when it is applied (%s group apply %s), after the fleet's rules and after the groups whose names come before it.", cmd, g.Name)), "\n")
 }
 
-// defaultsText is the defaults for new machines: the categories the operator
-// set, then the rules.
 func defaultsText(f *approval.Fleet, cmd string) (string, error) {
 	cats, err := f.Defaults()
 	if err != nil {
@@ -646,8 +563,6 @@ func defaultsText(f *approval.Fleet, cmd string) (string, error) {
 	return strings.Join(lines, "\n"), nil
 }
 
-// --- the command line ---
-
 func fleetGroupCmd(args []string) error {
 	cli, err := openFleetCLI(flag.NewFlagSet("fleet group", flag.ContinueOnError), args)
 	if err != nil {
@@ -661,8 +576,6 @@ func fleetGroupCmd(args []string) error {
 	return notChanged(failed)
 }
 
-// fleetBulkPermissions is `tenant fleet permissions --group <g> | --all`:
-// one edit, or --from, made to each machine through the single-machine path.
 func fleetBulkPermissions(cli *fleetCLI, t fleetSelection, from string) error {
 	if from == "" && len(cli.pos) == 0 || from != "" && len(cli.pos) > 0 {
 		return errors.New("usage: tenant fleet permissions --group <group> | --all  set <category> <mode> | add <pattern> <mode> | rm <pattern> | --from defaults|master")

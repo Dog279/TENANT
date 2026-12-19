@@ -8,13 +8,12 @@ import (
 	"time"
 )
 
-// fakeSkills is a SkillControl that records the library calls /skills makes.
 type fakeSkills struct {
 	list       []SkillInfo
 	detail     *SkillDetail
-	imports    []string // "path:trust"
-	exports    []string // "name:dir"
-	trustCalls []string // "name:trusted"
+	imports    []string
+	exports    []string
+	trustCalls []string
 	importErr  error
 }
 
@@ -54,7 +53,6 @@ func skillsModel(f *fakeSkills) *model {
 	return newModel(context.Background(), Config{Skills: f})
 }
 
-// The list marks untrusted skills and says who wrote them, and how to act.
 func TestSkillsListMarksUntrusted(t *testing.T) {
 	f := &fakeSkills{list: []SkillInfo{
 		{Name: "deploy", Description: "how we deploy", Enabled: true, Status: "live", Trusted: true, Origin: "operator"},
@@ -109,8 +107,6 @@ func TestSkillsImportExportTrust(t *testing.T) {
 	}
 }
 
-// /skills show gives what the operator needs to decide: trust, origin, the
-// package, the tools it expects (which approve nothing) and the instructions.
 func TestSkillsShow(t *testing.T) {
 	f := &fakeSkills{detail: &SkillDetail{
 		Name: "pdf-forms", Description: "fill PDF forms", Recipe: "1. list fields", Status: "live", Enabled: true,

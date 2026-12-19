@@ -12,10 +12,6 @@ import (
 	"tenant/internal/fsperm"
 )
 
-// copyLog copies an append-only JSONL log up to and including its last
-// newline, as the file stands when the copy starts. A record being appended
-// while the backup runs is left for the next backup instead of arriving torn,
-// which matches how the archive itself treats an unterminated tail.
 func copyLog(src, dst string) error {
 	in, err := os.Open(src)
 	if err != nil {
@@ -41,8 +37,6 @@ func copyLog(src, dst string) error {
 	return out.Close()
 }
 
-// lastNewline returns the offset just past the last '\n' in the first size
-// bytes of f, or 0 when there is none.
 func lastNewline(f *os.File, size int64) (int64, error) {
 	const block = 64 << 10
 	buf := make([]byte, block)
@@ -63,12 +57,8 @@ func lastNewline(f *os.File, size int64) (int64, error) {
 	return 0, nil
 }
 
-// maxLogLine matches the archive reader's largest accepted record.
 const maxLogLine = 4 << 20
 
-// checkLog parses every line of a JSONL log. A backup's copy is cut at a
-// newline, so every line must be a complete JSON value; the first one that is
-// not is reported with its line number.
 func checkLog(path string) error {
 	f, err := os.Open(path)
 	if err != nil {

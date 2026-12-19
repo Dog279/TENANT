@@ -1,7 +1,5 @@
 package tui
 
-// Memory commands: /memory, /compress, /expand, and the /ack and /undo feedback signals.
-
 import (
 	"fmt"
 	"strings"
@@ -10,14 +8,12 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-// slashMemory runs /memory, /mem.
 func slashMemory(m *model, line string) tea.Cmd {
 	_, _, arg := slashParts(line)
 	m.sysChat(m.handleMemory(arg))
 	return nil
 }
 
-// slashCompress runs /compress, /compact.
 func slashCompress(m *model, line string) tea.Cmd {
 	if m.cfg.Agent == nil {
 		m.sysChat("compaction is not available in this session")
@@ -31,10 +27,7 @@ func slashCompress(m *model, line string) tea.Cmd {
 	}
 }
 
-// slashExpand runs /expand.
 func slashExpand(m *model, line string) tea.Cmd {
-	// Rehydrate the latest compaction summary's source span from the archive
-	// (read-only) — "paged out, not lost." (TEN-104)
 	if m.cfg.Agent == nil {
 		m.sysChat("expansion is not available in this session")
 		return nil
@@ -47,9 +40,7 @@ func slashExpand(m *model, line string) tea.Cmd {
 	}
 }
 
-// slashAck runs /ack.
 func slashAck(m *model, line string) tea.Cmd {
-	// TEN-151: mark the last turn as good (the real-world success signal).
 	if m.cfg.Feedback == nil {
 		m.sysChat("feedback isn't available in this session")
 		return nil
@@ -62,9 +53,7 @@ func slashAck(m *model, line string) tea.Cmd {
 	return nil
 }
 
-// slashUndo runs /undo.
 func slashUndo(m *model, line string) tea.Cmd {
-	// TEN-151: mark the last turn as bad (suspends "trusted" auto-accept).
 	if m.cfg.Feedback == nil {
 		m.sysChat("feedback isn't available in this session")
 		return nil
@@ -77,7 +66,6 @@ func slashUndo(m *model, line string) tea.Cmd {
 	return nil
 }
 
-// handleMemory routes /memory subcommands to the MemoryControl.
 func (m *model) handleMemory(arg string) string {
 	if m.cfg.Memory == nil {
 		return "memory controls are not available in this session"
@@ -132,7 +120,7 @@ func (m *model) handleMemory(arg string) string {
 			if p == "" {
 				return "usage: /memory rules import <path.md|folder>"
 			}
-			return m.cfg.Memory.SoulImport(p) // rules ARE the soul's operating instructions
+			return m.cfg.Memory.SoulImport(p)
 		}
 		return "rules are the soul's operating instructions — `/memory rules` to view, `/memory rules import <path>` to set"
 	case "distill":
@@ -147,7 +135,6 @@ func (m *model) handleMemory(arg string) string {
 	}
 }
 
-// memoryCommands are the memory, compaction and feedback commands.
 func memoryCommands() []*slashCommand {
 	return []*slashCommand{
 		{Names: []string{"/memory", "/mem"}, Section: "memory", Run: slashMemory,

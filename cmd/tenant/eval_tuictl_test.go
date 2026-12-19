@@ -1,11 +1,5 @@
 package main
 
-// eval_tuictl_test.go covers the /eval TUI control (TEN-196): live re-arming
-// through the evalSchedule holder, config persistence, and the force-once
-// path. The scenario being protected: an operator flips the schedule from
-// the TUI and it both takes effect on the running scheduler AND survives a
-// relaunch via config.json.
-
 import (
 	"context"
 	"strings"
@@ -13,9 +7,6 @@ import (
 	"time"
 )
 
-// The dynamic predicate honors live schedule swaps: off never fires, an
-// armed interval fires on a stale clock, and ForceOnce fires exactly once
-// even while the schedule is off.
 func TestEvalSchedule_DynamicPredicate(t *testing.T) {
 	s := newEvalSchedule(nil, "off")
 	due := s.DueFunc()
@@ -42,9 +33,6 @@ func TestEvalSchedule_DynamicPredicate(t *testing.T) {
 	}
 }
 
-// Schedule mutations persist to launchConfig (the relaunch half) and re-arm
-// the live holder (the in-session half). SetEvery clears eval_at — the
-// anchor would otherwise win again at next launch.
 func TestEvalTUIControl_PersistAndRearm(t *testing.T) {
 	tmp := t.TempDir()
 	sched := newEvalSchedule(nil, "off")
@@ -91,8 +79,6 @@ func TestEvalTUIControl_PersistAndRearm(t *testing.T) {
 	}
 }
 
-// Without a scheduler this session (--self-improve=false), mutations still
-// persist for the next launch and say so; RunNow is refused.
 func TestEvalTUIControl_PersistOnlySession(t *testing.T) {
 	tmp := t.TempDir()
 	ctl := evalTUIControl{sched: nil, cfgDir: tmp, dataDir: tmp}
@@ -115,9 +101,6 @@ func TestEvalTUIControl_PersistOnlySession(t *testing.T) {
 	}
 }
 
-// RunNow queues exactly one forced fire on the live holder; the queued state
-// is visible in Status, a second RunNow says "already queued", and the
-// one-shot is consumed by exactly one tick.
 func TestEvalTUIControl_RunNow(t *testing.T) {
 	sched := newEvalSchedule(nil, "off")
 	ctl := evalTUIControl{sched: sched, cfgDir: t.TempDir(), dataDir: t.TempDir()}
@@ -143,7 +126,6 @@ func TestEvalTUIControl_RunNow(t *testing.T) {
 	}
 }
 
-// Status surfaces the last recorded run from the trend log.
 func TestEvalTUIControl_StatusShowsLastRun(t *testing.T) {
 	tmp := t.TempDir()
 	appendEvalTrend(context.Background(), tmp+"/eval-artifacts", evalTrendEntry{

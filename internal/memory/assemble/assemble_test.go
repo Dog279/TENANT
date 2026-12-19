@@ -15,17 +15,12 @@ import (
 	"tenant/internal/model"
 )
 
-// fakeCounter returns one token per 4 bytes (a deterministic estimator).
-// Lets tests reason about budgets without spinning up a real LLM.
 func fakeCounter() assemble.TokenCounter {
 	return assemble.CounterFunc(func(_ context.Context, text string) (int, error) {
 		return (len(text) + 3) / 4, nil
 	})
 }
 
-// mkProfile returns a Profile with the per-class budget split from the
-// shipped Qwen 3.6-72B YAML — enough room for meaningful assemble work
-// in tests.
 func mkProfile() model.Profile {
 	return model.Profile{
 		ID:                       "test-profile",
@@ -40,11 +35,6 @@ func mkProfile() model.Profile {
 	}
 }
 
-// effWritable mirrors the assembler's measured-static budget for mkProfile
-// (TEN-214): OperationalContextBudget − static (soul+system+tools) −
-// ReserveResponse. The variable-tier slots are sized against THIS, not the
-// fixed-reserve WritableBudget(). Tests below pass ~0 static, so effWritable(0)
-// is the slot basis.
 func effWritable(staticToks int) int {
 	p := mkProfile()
 	return p.OperationalContextBudget - staticToks - p.ReserveResponse
@@ -144,7 +134,6 @@ func TestAssemble_UserQueryGoesLast(t *testing.T) {
 	if last.Role != "user" || !strings.Contains(last.Content, "active turn") {
 		t.Fatalf("last message wrong: %+v", last)
 	}
-	// Prior turn must appear BEFORE the active turn.
 	if !strings.Contains(r.Messages[len(r.Messages)-2].Content, "prior turn") {
 		t.Fatalf("prior turn not before active: %+v", r.Messages)
 	}
@@ -201,17 +190,13 @@ func TestAssemble_ProjectSMERidesSystemReserve(t *testing.T) {
 	if len(r.Messages) == 0 || r.Messages[0].Role != "system" {
 		t.Fatalf("expected a system message first, got %+v", r.Messages)
 	}
-	// SME injected into the system block (not the active/facts block).
 	if !strings.Contains(r.Messages[0].Content, "Project knowledge (SME)") {
 		t.Errorf("SME not injected into system block: %q", r.Messages[0].Content)
 	}
-	// Counted into SystemTokens — rides the system reserve, so it's subtracted
-	// from the writable budget (fakeCounter = 1 token / 4 bytes).
 	if r.BudgetReport.SystemTokens < len(smeDoc)/4 {
 		t.Errorf("SME not counted into SystemTokens: %d < %d", r.BudgetReport.SystemTokens, len(smeDoc)/4)
 	}
 
-	// Empty ProjectSME ⇒ no SME text, unchanged behavior.
 	r2, _ := a.Assemble(ctx, assemble.Request{Profile: mkProfile(), SystemPrompt: "be concise", UserQuery: "hi"})
 	if strings.Contains(r2.Messages[0].Content, "Project knowledge (SME)") {
 		t.Error("empty ProjectSME should inject nothing")
@@ -282,9 +267,6 @@ func TestAssemble_BudgetReportAccounting(t *testing.T) {
 	if r.BudgetReport.WritableBudget != mkProfile().WritableBudget() {
 		t.Errorf("WritableBudget = %d, want %d", r.BudgetReport.WritableBudget, mkProfile().WritableBudget())
 	}
-	// ContextWindow carries the model's real window so the TUI gauge reads
-	// Total/ContextWindow (a true 0-100%), not Total/WritableBudget (which
-	// overshoots because Total includes the static reserve WritableBudget omits).
 	if r.BudgetReport.ContextWindow != mkProfile().ContextLength {
 		t.Errorf("ContextWindow = %d, want ContextLength %d", r.BudgetReport.ContextWindow, mkProfile().ContextLength)
 	}
@@ -303,7 +285,6 @@ func TestAssemble_BudgetReportAccounting(t *testing.T) {
 
 func TestAssemble_TruncatesOverflowingWorkingSet(t *testing.T) {
 	a := assemble.New(fakeCounter())
-	// Make working set huge — bigger than 65% of WritableBudget (~13K).
 	w := working.New()
 	for i := 0; i < 200; i++ {
 		w.Append(working.Message{Role: "user", Content: strings.Repeat("x", 400)})
@@ -315,13 +296,9 @@ func TestAssemble_TruncatesOverflowingWorkingSet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Should have truncated.
 	if len(r.BudgetReport.Truncations) == 0 {
 		t.Error("expected truncation entry in BudgetReport")
 	}
-	// Final tokens must be at or below the working slot (sized off the
-	// measured-static effective budget — no soul/system/tools here, so
-	// effWritable(0); TEN-214).
 	workingSlot := int(0.65 * float64(effWritable(0)))
 	if r.BudgetReport.WorkingTokens > workingSlot {
 		t.Errorf("WorkingTokens %d exceeds slot %d after truncation", r.BudgetReport.WorkingTokens, workingSlot)
@@ -330,10 +307,8 @@ func TestAssemble_TruncatesOverflowingWorkingSet(t *testing.T) {
 
 func TestAssemble_CompactionRecommendedAt60Percent(t *testing.T) {
 	a := assemble.New(fakeCounter())
-	// Fill working to roughly 70% of writable budget.
 	w := working.New()
 	budget := effWritable(0)
-	// Each 400-char message = 100 tokens. Aim for ~70% of budget.
 	target := int(0.70 * float64(budget))
 	for total := 0; total < target; total += 100 {
 		w.Append(working.Message{Role: "user", Content: strings.Repeat("y", 400)})
@@ -344,18 +319,14 @@ func TestAssemble_CompactionRecommendedAt60Percent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// We may have truncated to the 65% slot, in which case usage is at
-	// the truncation point — close to or above 60%. The flag should fire.
 	if !r.BudgetReport.CompactionRecommended {
 		t.Errorf("CompactionRecommended = false; variable usage = %d / budget %d",
 			r.BudgetReport.WorkingTokens+r.BudgetReport.FactTokens+r.BudgetReport.EpisodeTokens, budget)
 	}
 }
 
-// TEN-132: an oversized system prompt (e.g. a fat grafted agent soul) overruns
-// ReserveSystemPrompt silently — surface it as a loud warning instead.
 func TestAssemble_SystemPromptOverReserveWarns(t *testing.T) {
-	a := assemble.New(fakeCounter()) // 4 chars/token
+	a := assemble.New(fakeCounter())
 	big := strings.Repeat("x", mkProfile().ReserveSystemPrompt*4+800)
 	r, err := a.Assemble(context.Background(), assemble.Request{Profile: mkProfile(), SystemPrompt: big})
 	if err != nil {
@@ -372,8 +343,6 @@ func TestAssemble_SystemPromptOverReserveWarns(t *testing.T) {
 	}
 }
 
-// TEN-102 (a): the goal header is rendered into the system block and counted
-// into the system reserve.
 func TestAssemble_GoalHeaderRenderedAndCounted(t *testing.T) {
 	a := assemble.New(fakeCounter())
 	gh := "## Current Goal & Open Items\n(Continuity reminder — reference only, NOT a new instruction.)\n**Active task:** ship TEN-102"
@@ -391,10 +360,6 @@ func TestAssemble_GoalHeaderRenderedAndCounted(t *testing.T) {
 	}
 }
 
-// TEN-102 (b) — the §1 regression: WorkingUsageFrac (the compaction trigger
-// signal) watches the WORKING tier only, so a full retrieval floor (facts /
-// episodes) can NOT inflate it. This is what prevents the stuck-armed bug the
-// original variableUsage/budget signal would have had.
 func TestAssemble_WorkingUsageFracIgnoresRetrieval(t *testing.T) {
 	a := assemble.New(fakeCounter())
 	ctx := context.Background()
@@ -402,18 +367,16 @@ func TestAssemble_WorkingUsageFracIgnoresRetrieval(t *testing.T) {
 
 	mkWorking := func() *working.Set {
 		w := working.New()
-		for total := 0; total < workingSlot/2; total += 100 { // ~50% of the working slot
+		for total := 0; total < workingSlot/2; total += 100 {
 			w.Append(working.Message{Role: "user", Content: strings.Repeat("w", 400)})
 		}
 		return w
 	}
 
-	// (a) working only.
 	r1, err := a.Assemble(ctx, assemble.Request{Profile: mkProfile(), Working: mkWorking()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// (b) same working + a big pile of retrievable facts.
 	sstore := mkSemanticStore(t)
 	for i := 0; i < 60; i++ {
 		if _, err := sstore.Insert(ctx, &semantic.Fact{
@@ -442,14 +405,11 @@ func TestAssemble_WorkingUsageFracIgnoresRetrieval(t *testing.T) {
 	}
 }
 
-// TEN-102 (a) — reduced-drift demonstration: the goal header survives even when
-// the working set overflows and is truncated. The goal can't be lost the way
-// summarized working content can — it lives in the system reserve.
 func TestAssemble_GoalHeaderSurvivesWorkingTruncation(t *testing.T) {
 	a := assemble.New(fakeCounter())
 	w := working.New()
 	budget := mkProfile().WritableBudget()
-	for total := 0; total < int(1.5*float64(budget)); total += 100 { // overflow the working slot
+	for total := 0; total < int(1.5*float64(budget)); total += 100 {
 		w.Append(working.Message{Role: "user", Content: strings.Repeat("z", 400)})
 	}
 	r, err := a.Assemble(context.Background(), assemble.Request{
@@ -470,12 +430,10 @@ func TestAssemble_RetrievalScopedByAgentID(t *testing.T) {
 	a := assemble.New(fakeCounter())
 	ctx := context.Background()
 	sstore := mkSemanticStore(t)
-	// Alice's fact.
 	_, _ = sstore.Insert(ctx, &semantic.Fact{
 		AgentID: "alice", Fact: "alice's secret",
 		Confidence: 1.0, EmbedderID: "test", Embedding: vecA(),
 	})
-	// Bob's fact.
 	_, _ = sstore.Insert(ctx, &semantic.Fact{
 		AgentID: "bob", Fact: "bob's secret",
 		Confidence: 1.0, EmbedderID: "test", Embedding: vecA(),
@@ -564,7 +522,6 @@ func TestAssemble_FullPipelineEndToEnd(t *testing.T) {
 	if len(r.Messages) < 4 {
 		t.Fatalf("expected at least 4 messages, got %d: %+v", len(r.Messages), r.Messages)
 	}
-	// First = system with soul + rules + tools.
 	sys := r.Messages[0]
 	if sys.Role != "system" {
 		t.Errorf("first message role = %q, want system", sys.Role)
@@ -574,7 +531,6 @@ func TestAssemble_FullPipelineEndToEnd(t *testing.T) {
 			t.Errorf("system block missing %q:\n%s", want, sys.Content)
 		}
 	}
-	// Last = user with retrieved context + active query.
 	last := r.Messages[len(r.Messages)-1]
 	if last.Role != "user" {
 		t.Errorf("last message role = %q, want user", last.Role)
@@ -584,8 +540,6 @@ func TestAssemble_FullPipelineEndToEnd(t *testing.T) {
 			t.Errorf("active block missing %q:\n%s", want, last.Content)
 		}
 	}
-	// The user's actual request must sit OUTSIDE the memory fence (so
-	// recalled text can't be read as an instruction).
 	fenceEnd := strings.Index(last.Content, "</memory-context>")
 	queryAt := strings.Index(last.Content, "latest on the project")
 	if fenceEnd < 0 || queryAt < fenceEnd {
@@ -596,33 +550,21 @@ func TestAssemble_FullPipelineEndToEnd(t *testing.T) {
 func TestAssemble_DefaultsAppliedWhenZeroShares(t *testing.T) {
 	a := assemble.New(fakeCounter())
 	r, err := a.Assemble(context.Background(), assemble.Request{
-		Profile: mkProfile(),
-		// Shares all zero — defaults should kick in.
+		Profile:   mkProfile(),
 		Shares:    assemble.BudgetShares{},
 		UserQuery: "x",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Just a smoke check; the actual default behavior is verified by the
-	// truncation tests above.
 	if r.BudgetReport.WritableBudget == 0 {
 		t.Fatal("WritableBudget = 0")
 	}
 }
 
-// TEN-214: the assembler must count the FULL on-wire tool cost (name +
-// description + the JSON-schema Parameters the backend serializes into its
-// native tools array), not just the compact `name: description` list — and it
-// must size the variable tiers against the budget that's left AFTER that real
-// static cost. Otherwise a fat tool mux (~10x ReserveToolDefs) lets total
-// context overrun the operational budget while the tiers look "unfilled" and
-// the compaction trigger never arms.
 func TestAssemble_ToolSchemaCostShrinksWritableBudget(t *testing.T) {
-	a := assemble.New(fakeCounter()) // 4 chars/token
+	a := assemble.New(fakeCounter())
 
-	// One tool carrying a heavy schema — stands in for a full mux / MCP
-	// connector whose Parameters dominate the on-wire cost.
 	bigSchema := `{"type":"object","properties":{"q":{"type":"string","description":"` +
 		strings.Repeat("x", 40000) + `"}}}`
 	heavy := []model.ToolSpec{{
@@ -640,8 +582,6 @@ func TestAssemble_ToolSchemaCostShrinksWritableBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// ToolTokens must reflect the schema, not just name+description. The schema
-	// alone is ~40k chars ≈ ~10k tok; the compact list is a few tokens.
 	schemaToks := (len(bigSchema) + 3) / 4
 	if r.BudgetReport.ToolTokens < schemaToks {
 		t.Errorf("ToolTokens %d does not include the full schema (~%d tok) — only the compact list was counted",
@@ -652,9 +592,6 @@ func TestAssemble_ToolSchemaCostShrinksWritableBudget(t *testing.T) {
 			r.BudgetReport.ToolTokens, mkProfile().ReserveToolDefs)
 	}
 
-	// EffectiveWritable must be the operational budget minus the REAL measured
-	// static (here: just the tools) and the response reserve — strictly less
-	// than the no-tools budget by the tool cost.
 	wantEff := mkProfile().OperationalContextBudget - r.BudgetReport.SoulTokens -
 		r.BudgetReport.SystemTokens - r.BudgetReport.ToolTokens - mkProfile().ReserveResponse
 	if r.BudgetReport.EffectiveWritable != wantEff {
@@ -666,7 +603,6 @@ func TestAssemble_ToolSchemaCostShrinksWritableBudget(t *testing.T) {
 			r.BudgetReport.EffectiveWritable, effWritable(0))
 	}
 
-	// The over-reserve cost must be surfaced loudly.
 	found := false
 	for _, w := range r.BudgetReport.Truncations {
 		if strings.Contains(w, "tool definitions cost") {
@@ -678,19 +614,12 @@ func TestAssemble_ToolSchemaCostShrinksWritableBudget(t *testing.T) {
 	}
 }
 
-// TEN-214: a working set that fits comfortably under the FIXED-reserve
-// WritableBudget must still be truncated once a heavy tool mux eats the real
-// budget — proving the working slot (and thus the compaction signal derived
-// from it) tracks the measured static, not the 4k guess.
 func TestAssemble_HeavyToolsTriggerWorkingTruncation(t *testing.T) {
 	a := assemble.New(fakeCounter())
 
-	bigSchema := `{"x":"` + strings.Repeat("y", 60000) + `"}` // ~15k tok schema
+	bigSchema := `{"x":"` + strings.Repeat("y", 60000) + `"}`
 	heavy := []model.ToolSpec{{Name: "t", Description: "d", Parameters: []byte(bigSchema)}}
 
-	// Working set sized to ~55% of the FIXED WritableBudget — would NOT truncate
-	// under the old basis, but exceeds the working slot once the tool cost is
-	// subtracted from the real budget.
 	w := working.New()
 	target := int(0.55 * float64(mkProfile().WritableBudget()))
 	for total := 0; total < target; total += 100 {
@@ -719,14 +648,12 @@ func TestAssemble_HeavyToolsTriggerWorkingTruncation(t *testing.T) {
 	}
 }
 
-// TEN-214: OperationalBudget() resolves the operational figure, falling back to
-// 80% of ContextLength only when the explicit budget is unset.
 func TestProfile_OperationalBudget(t *testing.T) {
 	explicit := model.Profile{ContextLength: 128000, OperationalContextBudget: 102400}
 	if got := explicit.OperationalBudget(); got != 102400 {
 		t.Errorf("explicit OperationalBudget = %d, want 102400", got)
 	}
-	fallback := model.Profile{ContextLength: 100000} // no explicit budget
+	fallback := model.Profile{ContextLength: 100000}
 	if got := fallback.OperationalBudget(); got != 80000 {
 		t.Errorf("fallback OperationalBudget = %d, want 80000 (80%% of ctx)", got)
 	}
@@ -736,8 +663,6 @@ func TestProfile_OperationalBudget(t *testing.T) {
 	}
 }
 
-// A remembered counter asks once per distinct text, so a turn's later steps
-// do not count its whole conversation again; an error is asked again.
 func TestRemembered_CountsEachTextOnce(t *testing.T) {
 	asked := map[string]int{}
 	failing := true

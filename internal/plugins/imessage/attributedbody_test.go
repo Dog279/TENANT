@@ -13,8 +13,6 @@ func TestDecodeAttributedBody(t *testing.T) {
 	})
 
 	t.Run("emoji_utf8", func(t *testing.T) {
-		// Multi-byte UTF-8 at the boundary is exactly what the naive
-		// byte-grab heuristic corrupts; the varint-aware parser must not.
 		want := "wave 👋 done"
 		if got := decodeAttributedBody(mkAttrBody([]byte(want))); got != want {
 			t.Errorf("emoji: got %q want %q", got, want)
@@ -22,7 +20,6 @@ func TestDecodeAttributedBody(t *testing.T) {
 	})
 
 	t.Run("long_2byte_length", func(t *testing.T) {
-		// length >= 128 forces the 0x81 two-byte varint path.
 		want := strings.Repeat("a", 200)
 		if got := decodeAttributedBody(mkAttrBody([]byte(want))); got != want {
 			t.Errorf("long: len(got)=%d want %d", len(got), len(want))
@@ -30,7 +27,6 @@ func TestDecodeAttributedBody(t *testing.T) {
 	})
 
 	t.Run("utf16_fallback", func(t *testing.T) {
-		// Bytes invalid as UTF-8 but valid UTF-16LE must decode via fallback.
 		want := "Héllo"
 		if got := decodeAttributedBody(mkAttrBody(utf16leBytes(want))); got != want {
 			t.Errorf("utf16: got %q want %q", got, want)
@@ -61,8 +57,8 @@ func TestReadVarLen(t *testing.T) {
 		{[]byte{0x7f}, 127, 1, true},
 		{[]byte{0x81, 0xc8, 0x00}, 200, 3, true},
 		{[]byte{0x82, 0x01, 0x00, 0x00, 0x00}, 1, 5, true},
-		{[]byte{0x81}, 0, 0, false}, // truncated
-		{[]byte{}, 0, 0, false},     // empty
+		{[]byte{0x81}, 0, 0, false},
+		{[]byte{}, 0, 0, false},
 	}
 	for i, c := range cases {
 		val, next, ok := readVarLen(c.in, 0)

@@ -11,11 +11,6 @@ import (
 	"testing"
 )
 
-// fakeTokenizeServer emulates one platform's /tokenize the way the real
-// servers behave: llama.cpp reads "content" and ignores other fields (a
-// vLLM-shaped request gets {"tokens":[]}); vLLM reads "prompt" and rejects a
-// request without it; Ollama has no such route (0.32). A non-empty key makes
-// it demand that bearer token, like vLLM run with --api-key.
 func fakeTokenizeServer(t *testing.T, platform, key string) (*httptest.Server, *atomic.Int32) {
 	t.Helper()
 	var hits atomic.Int32
@@ -52,9 +47,6 @@ func fakeTokenizeServer(t *testing.T, platform, key string) (*httptest.Server, *
 	return srv, &hits
 }
 
-// The tokenize check knows vLLM, llama.cpp and Ollama: each gets the right
-// verdict, a kind that doesn't match its server is named with the fix, and
-// a hosted API is never probed.
 func TestCheckTokenize_ByPlatform(t *testing.T) {
 	for _, tc := range []struct {
 		name, kind, server, key string
@@ -100,8 +92,6 @@ func TestCheckTokenize_HostedIsNeverProbed(t *testing.T) {
 	}
 }
 
-// An unreachable server is a warning about the configured dialect, not a
-// guess at another platform.
 func TestCheckTokenize_UnreachableServer(t *testing.T) {
 	srv, _ := fakeTokenizeServer(t, "vllm", "")
 	url := srv.URL

@@ -12,13 +12,11 @@ import (
 	"tenant/internal/orchestra"
 )
 
-// fakeAgents records every change as "Method|arg|arg…" and fails reads or
-// changes on demand.
 type fakeAgents struct {
 	rows    []AgentProfileView
 	souls   map[string]string
-	loadErr error // Agents and Soul
-	err     error // every change
+	loadErr error
+	err     error
 	restart string
 	calls   []string
 }
@@ -51,8 +49,6 @@ func (f *fakeAgents) changes() []string {
 	return slices.DeleteFunc(slices.Clone(f.calls), func(c string) bool { return strings.HasPrefix(c, "Soul|") })
 }
 
-// sampleAgents is one helper of each kind: a built-in, a customized
-// built-in, one of the operator's own on a hosted provider, and a broken one.
 func sampleAgents() *fakeAgents {
 	return &fakeAgents{
 		rows: []AgentProfileView{
@@ -78,8 +74,6 @@ func agentsServer(fa AgentControl, models ...ModelView) *Server {
 
 var cloudModels = []ModelView{{Name: "cloud", Kind: "openai", Model: "gpt-4o"}, {Name: "gpu", Kind: "vllm", Model: "aeon"}}
 
-// The harness fakes: the 390px worst case, and every read failing with the
-// raw text agentControl gives (agentctl.go:91), which must never show.
 func init() {
 	harnessFakes = append(harnessFakes, func(s *Server, mode fakeMode) {
 		fa := &fakeAgents{souls: map[string]string{}}
@@ -104,8 +98,6 @@ func init() {
 	harnessPages = append(harnessPages, "/agents?edit="+longName(2))
 }
 
-// The states the page can be in (DESIGN.md §6). It has no loading state: it
-// renders complete. Busy is the status strip every page carries.
 func TestAgents_States(t *testing.T) {
 	failing := sampleAgents()
 	failing.loadErr = errors.New(rawProviderErr)
@@ -176,8 +168,6 @@ func TestAgents_List(t *testing.T) {
 	}
 }
 
-// TEN-508: the Helpers page lists the run limits, "off" when unset, with the
-// config key that turns each on.
 func TestAgents_LimitsCard(t *testing.T) {
 	body := get(t, agentsServer(sampleAgents(), cloudModels...), "/agents").Body.String()
 	for _, want := range []string{
@@ -194,13 +184,8 @@ func TestAgents_LimitsCard(t *testing.T) {
 	}
 }
 
-// ?edit= opens the helper's popup: one form with its name (only for the
-// operator's own helpers), its model and, behind Advanced (D32), its
-// instructions, each box holding what the helper has now; OK, Cancel, and
-// Clear as a confirm step of its own.
 func TestAgents_EditPopup(t *testing.T) {
 	fa := sampleAgents()
-	// A Windows checkout gives the templates CRLF line ends.
 	body := strings.ReplaceAll(get(t, agentsServer(fa, cloudModels...), "/agents?edit=Programmer").Body.String(), "\r\n", "\n")
 	if !slices.Contains(fa.calls, "Soul|Programmer") {
 		t.Errorf("Soul not read for the editor: %q", fa.calls)
@@ -216,7 +201,6 @@ func TestAgents_EditPopup(t *testing.T) {
 		`<button type="submit" form="agent-edit-form" class="btn on">OK</button>`, `href="/agents" data-on:click__prevent=`,
 		`action="/agents/soul"`, `class="confirm-step"`,
 		"Clear this sub-agent&#39;s instructions? Its current instructions are deleted and can&#39;t be brought back here.",
-		// It uses the main model: that is the choice shown, so OK moves it to no other.
 		`<option value="" selected>Your main model</option>`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the popup lacks %q", want)
@@ -228,7 +212,6 @@ func TestAgents_EditPopup(t *testing.T) {
 	if strings.Contains(body, `name="new_name"`) {
 		t.Error("a built-in's popup offers a new name")
 	}
-	// A hosted provider says where the work goes before it's picked (D18).
 	if !strings.Contains(body, `<option value="cloud">cloud · gpt-4o · sends its work to OpenAI</option>`) || !strings.Contains(body, `<option value="gpu">gpu · aeon</option>`) {
 		t.Error("the model choices are missing, or don't say which send work away")
 	}
@@ -243,7 +226,6 @@ func TestAgents_EditPopup(t *testing.T) {
 	if strings.Contains(body, "Your main model</option>") || strings.Contains(body, "Clear instructions") {
 		t.Error("a helper with a listed provider is offered the main model, or Clear with no instructions")
 	}
-	// A provider that is gone from the Model page stays the choice shown.
 	if body = get(t, agentsServer(sampleAgents(), cloudModels...), "/agents?edit=orphan").Body.String(); !strings.Contains(body, `<option value="gone" selected>gone (not on the Model page)</option>`) {
 		t.Error("a missing provider isn't the choice shown: OK would move the helper to another")
 	}
@@ -251,8 +233,6 @@ func TestAgents_EditPopup(t *testing.T) {
 		t.Error("a popup opened for a helper that doesn't exist")
 	}
 
-	// A tap on Edit asks through Datastar: the answer is the popup alone,
-	// so the page behind it is not drawn again.
 	req := httptest.NewRequest("GET", "/agents?edit=researcher", nil)
 	req.Header.Set("Datastar-Request", "true")
 	rec := httptest.NewRecorder()
@@ -262,7 +242,6 @@ func TestAgents_EditPopup(t *testing.T) {
 	}
 }
 
-// Without a model the page points to the Model page instead of the forms.
 func TestAgents_NoModels(t *testing.T) {
 	for _, s := range []*Server{agentsServer(sampleAgents()), agentsServer(sampleAgents(), []ModelView{}...)} {
 		body := get(t, s, "/agents?edit=researcher").Body.String()
@@ -292,8 +271,6 @@ func agentsFlash(t *testing.T, rec *httptest.ResponseRecorder) (page, msg, errMs
 	return u.Path + "?" + u.Query().Get("edit"), u.Query().Get("msg"), u.Query().Get("err")
 }
 
-// Remove, Reset and clearing the instructions need the confirm step (428
-// without it, and the control is never called); saving instructions doesn't.
 func TestAgents_ConfirmGates(t *testing.T) {
 	for _, tc := range []struct {
 		path string
@@ -332,7 +309,6 @@ func TestAgents_Changes(t *testing.T) {
 	}{
 		{"/agents/add", url.Values{"name": {" helper1 "}, "provider": {" cloud "}, "model": {" gpt-4o "}, "description": {" checks things "}},
 			"Add|helper1|cloud|gpt-4o|checks things", "/agents?", "Added helper1. Your main agent learns about new and renamed sub-agents when Tenant restarts; until then, ask for helper1 by name in chat."},
-		// The popup's OK saves the one thing that was changed, and closes.
 		{"/agents/edit", url.Values{"name": {"QA"}, "provider": {"cloud"}, "model": {" gpt-4o "}},
 			"SetModel|QA|cloud|gpt-4o", "/agents?", "QA will use cloud · gpt-4o from its next task."},
 		{"/agents/edit", url.Values{"name": {"QA"}, "provider": {"gpu"}},
@@ -351,8 +327,6 @@ func TestAgents_Changes(t *testing.T) {
 			t.Errorf("%s: calls %q, back to %q, msg %q, err %q\nwant %q, %q, %q", tc.path, fa.changes(), page, msg, errMsg, tc.call, tc.page, tc.msg)
 		}
 	}
-	// Everything changed at once: the model, the instructions, and the name
-	// last, since the other two go by it.
 	fa := sampleAgents()
 	_, msg, _ := agentsFlash(t, post(t, agentsServer(fa, cloudModels...), "/agents/edit",
 		url.Values{"name": {"researcher"}, "provider": {"gpu"}, "new_name": {"reader"}, "soul": {"Read twice."}}))
@@ -360,8 +334,6 @@ func TestAgents_Changes(t *testing.T) {
 		!strings.HasPrefix(msg, "researcher will use gpu from its next task. Saved researcher's instructions. Renamed researcher to reader.") {
 		t.Errorf("OK with everything changed: calls %q, msg %q", fa.changes(), msg)
 	}
-	// OK on a popup nobody typed in changes nothing and closes it: a browser
-	// sends the instructions back with CRLF and a newline at the end.
 	for _, form := range []url.Values{
 		{"name": {"researcher"}, "provider": {"cloud"}, "model": {"gpt-4o"}, "new_name": {"researcher"}, "soul": {""}},
 		{"name": {"Programmer"}, "provider": {""}, "model": {""}, "soul": {"Smallest diff first.\r\n"}},
@@ -372,7 +344,6 @@ func TestAgents_Changes(t *testing.T) {
 			t.Errorf("OK with nothing changed (%v): calls %q, back to %q, msg %q, err %q", form, fa.changes(), page, msg, errMsg)
 		}
 	}
-	// A Windows service says how to restart it.
 	fa = sampleAgents()
 	fa.restart = "Restart the Tenant service (open Services, find Tenant, click Restart)."
 	if _, msg, _ := agentsFlash(t, post(t, agentsServer(fa, cloudModels...), "/agents/add", url.Values{"name": {"h"}, "provider": {"cloud"}})); !strings.HasSuffix(msg, "by name in chat. "+fa.restart) {
@@ -380,7 +351,6 @@ func TestAgents_Changes(t *testing.T) {
 	}
 }
 
-// The page's own checks refuse before the control is called.
 func TestAgents_Validation(t *testing.T) {
 	for _, tc := range []struct {
 		path string
@@ -392,13 +362,10 @@ func TestAgents_Validation(t *testing.T) {
 		{"/agents/add", url.Values{"name": {"h"}, "provider": {"cloud"}, "description": {strings.Repeat("é", 501)}}, "Keep what it's for to 500 characters or fewer."},
 		{"/agents/edit", url.Values{"name": {"QA"}, "model": {"gpt-4o"}}, "Pick a model provider for the sub-agent."},
 		{"/agents/edit", url.Values{"name": {"researcher"}, "provider": {"gpu"}, "new_name": {strings.Repeat("n", 65)}}, "Keep the name to 64 characters or fewer."},
-		// Emptying the box deletes nothing: Clear instructions does, and asks first.
 		{"/agents/edit", url.Values{"name": {"Programmer"}, "provider": {"gpu"}, "soul": {" \r\n "}}, "To delete the instructions, use Clear instructions."},
 		{"/agents/edit", url.Values{"name": {"nobody"}, "provider": {"gpu"}}, "That sub-agent isn't there anymore."},
 		{"/agents/add", url.Values{"name": {"h"}, "provider": {"cloud"}, "model": {strings.Repeat("m", 201)}}, "Keep the model name to 200 characters or fewer."},
 		{"/agents/edit", url.Values{"name": {"QA"}, "provider": {"cloud"}, "model": {strings.Repeat("m", 201)}, "soul": {"Be thorough."}}, "Keep the model name to 200 characters or fewer."},
-		// Reset and Remove both end in the control's Remove: each acts only
-		// on its own kind of helper.
 		{"/agents/reset", url.Values{"name": {"researcher"}, "confirm": {"yes"}}, "Only a changed built-in sub-agent can be reset."},
 		{"/agents/reset", url.Values{"name": {"Programmer"}, "confirm": {"yes"}}, "Only a changed built-in sub-agent can be reset."},
 		{"/agents/remove", url.Values{"name": {"QA"}, "confirm": {"yes"}}, "Built-in sub-agents can't be removed. Reset undoes your changes to one."},
@@ -409,7 +376,6 @@ func TestAgents_Validation(t *testing.T) {
 			t.Errorf("%s %v: err %q, calls %q; want %q and none", tc.path, tc.form, errMsg, fa.changes(), tc.err)
 		}
 	}
-	// No name, or no control: straight back to the page.
 	for _, s := range []*Server{agentsServer(sampleAgents()), agentsServer(nil)} {
 		for _, p := range []string{"/agents/add", "/agents/edit", "/agents/soul", "/agents/remove", "/agents/reset"} {
 			rec := post(t, s, p, url.Values{"name": {""}, "confirm": {"yes"}, "provider": {"cloud"}, "new_name": {"x"}, "soul": {"x"}})
@@ -424,8 +390,6 @@ func TestAgents_Validation(t *testing.T) {
 	}
 }
 
-// A control's PlainError shows as it is; any other error shows the action's
-// own plain message and never its raw text (D21).
 func TestAgents_ControlErrors(t *testing.T) {
 	fa := sampleAgents()
 	fa.err = PlainError("A helper named Programmer already exists.")
@@ -435,7 +399,7 @@ func TestAgents_ControlErrors(t *testing.T) {
 	fa.err = errors.New(rawProviderErr)
 	for path, want := range map[string]string{
 		"/agents/add":    "Couldn't add that sub-agent.",
-		"/agents/edit":   "Couldn't change that sub-agent's model.", // the first of its three saves
+		"/agents/edit":   "Couldn't change that sub-agent's model.",
 		"/agents/soul":   "Couldn't save the instructions.",
 		"/agents/remove": "Couldn't remove that sub-agent.",
 		"/agents/reset":  "Couldn't reset that sub-agent.",
@@ -449,7 +413,6 @@ func TestAgents_ControlErrors(t *testing.T) {
 			t.Errorf("%s: err %q (Location %q), want %q", path, e, rec.Header().Get("Location"), want)
 		}
 	}
-	// The popup's other two saves, each the only thing changed.
 	for want, form := range map[string]url.Values{
 		"Couldn't save the instructions.": {"name": {"researcher"}, "provider": {"cloud"}, "model": {"gpt-4o"}, "soul": {"x"}},
 		"Couldn't rename that sub-agent.": {"name": {"researcher"}, "provider": {"cloud"}, "model": {"gpt-4o"}, "new_name": {"reader"}},
@@ -458,8 +421,6 @@ func TestAgents_ControlErrors(t *testing.T) {
 			t.Errorf("OK that fails: err %q, back to %q; want %q and the popup still open", e, page, want)
 		}
 	}
-	// Remove and Reset check the list first; when it can't be read, neither
-	// goes ahead.
 	fa = sampleAgents()
 	fa.loadErr = errors.New(rawStoreClosed)
 	for path, want := range map[string]string{"/agents/remove": "Couldn't remove that sub-agent.", "/agents/reset": "Couldn't reset that sub-agent."} {
@@ -467,7 +428,6 @@ func TestAgents_ControlErrors(t *testing.T) {
 			t.Errorf("%s with the list unreadable: err %q, calls %q", path, e, fa.changes())
 		}
 	}
-	// A failed instructions read opens no editor that could save over them.
 	fa = sampleAgents()
 	fa.loadErr = errors.New(rawStoreClosed)
 	fa.rows = sampleAgents().rows
@@ -478,14 +438,10 @@ func TestAgents_ControlErrors(t *testing.T) {
 	}
 }
 
-// soulFails lists fine but can't read instructions.
 type soulFails struct{ *fakeAgents }
 
 func (f *soulFails) Agents() ([]AgentProfileView, error) { return f.rows, nil }
 
-// Every change goes through the security envelope: a browser post with the
-// sign-in cookie but no Origin is refused before the control sees it, and the
-// same post from the page itself goes through (so the routes are mounted).
 func TestAgents_RefusesCrossSite(t *testing.T) {
 	fa := sampleAgents()
 	s := withSession(New(Config{Auth: "secret", Addr: "example.com"}, nil, nil, nil, nil, nil))

@@ -1,11 +1,5 @@
 package main
 
-// The fleet log shows the fleet's work, not only that there was some: what a
-// call acted on and why a tool failed, a call turned away before it reached
-// a machine, and a rollout from its start to how each machine ended. The
-// R340's log of 2026-11-24 to 12-01 had 57 calls as "Call os_exec on Desktop:
-// ok", no refusal and no rollout.
-
 import (
 	"path/filepath"
 	"strings"
@@ -57,7 +51,6 @@ func TestFleetLogSaysWhatACallDidAndWhatWasTurnedAway(t *testing.T) {
 	if e := calls["os_exec"]; e == nil || field(e, "what") != "uname -a" {
 		t.Errorf("the command's line: %+v", e)
 	}
-	// Why the tool failed, in the machine's words, and so in quotes.
 	if e := calls["os_read_file"]; e == nil || field(e, "what") != missing || !strings.HasPrefix(field(e, "outcome"), `the tool failed: "`) || len(field(e, "outcome")) < len(`the tool failed: ""`)+5 {
 		t.Errorf("the failed read's line: %+v", e)
 	}
@@ -75,9 +68,6 @@ func TestFleetLogSaysWhatACallDidAndWhatWasTurnedAway(t *testing.T) {
 	}
 }
 
-// A rollout in the fleet log: its start, each machine's end with the reason,
-// and its own end: a stop when it ran through, a failure when a machine
-// stopped it.
 func TestRolloutWritesTheFleetLog(t *testing.T) {
 	ev := captureChannelEvents(t)
 	field := func(e *event.Event, key string) string { return eventField(e, key).Text() }
@@ -108,8 +98,6 @@ func TestRolloutWritesTheFleetLog(t *testing.T) {
 		t.Errorf("a rollout that skipped a machine and ran through was filed as %d failures", n)
 	}
 
-	// A machine that rolls back stops the rollout there: a failure, which
-	// names the machine and counts the one that never started.
 	r, _ = rolloutRig(t, 1, map[string]fakeRun{"c": {end: fleetUpdRolledBack}, "d": {end: fleetUpdDone}})
 	if err := r.Start(nil, rolloutMachines("c", "d"), fleetUpdateOpts{}, 1); err != nil {
 		t.Fatal(err)

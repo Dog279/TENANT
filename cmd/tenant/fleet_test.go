@@ -24,9 +24,6 @@ import (
 	"tenant/internal/model"
 )
 
-// fleetLab is a master in temp dirs: the `tenant fleet` commands run against
-// it in this process, the hub (startFleetHub) holds its fleet on a loopback
-// port, and real children link to it. Nothing here is the installed Tenant's.
 type fleetLab struct {
 	t         *testing.T
 	cfg, data string
@@ -34,7 +31,7 @@ type fleetLab struct {
 	broker    *approvalBroker
 	stg       *settings
 	stgMu     sync.Mutex
-	answer    string // what the operator types when asked
+	answer    string
 	asked     []string
 	feedMu    sync.Mutex
 	feed      []string
@@ -44,16 +41,11 @@ type fleetLab struct {
 func newFleetLab(t *testing.T) *fleetLab {
 	t.Helper()
 	root := t.TempDir()
-	// No default dir of this account is in reach, whatever a command's flags say.
 	for _, env := range []string{"HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME"} {
 		t.Setenv(env, filepath.Join(root, "home"))
 	}
 	l := &fleetLab{t: t, cfg: filepath.Join(root, "cfg"), data: filepath.Join(root, "data")}
 	l.c = &commonFlags{cfgDir: l.cfg, dataDir: l.data, agent: "main"}
-	// The lab's machines wait for their six digits (fleet.confirm: digits),
-	// which confirm() types: the flow these tests were written for, and still
-	// the one an operator can ask for. A test of the default, where the code
-	// alone confirms a machine (TEN-553), calls confirmByCode first.
 	l.confirmMode("digits")
 	prevWait, prevAsk, prevEvery, prevFleet := fleetInitWait, fleetAsk, fleetWatchInterval, defaultFleet
 	fleetInitWait, fleetWatchInterval, defaultFleet = 0, 25*time.Millisecond, approval.NewFleet(categorize)
@@ -72,14 +64,12 @@ func newFleetLab(t *testing.T) *fleetLab {
 	return l
 }
 
-// run is `tenant fleet <args>` on the lab's dirs: its standard output, and
-// its error.
 func (l *fleetLab) run(args ...string) (string, error) {
 	l.t.Helper()
 	out, err := captureTenantStdout(l.t, func() error {
 		return cmdFleet(context.Background(), append(args, "--config", l.cfg, "--data", l.data))
 	})
-	if os.Getenv("TENANT_FLEETCTL_SHOW") != "" { // for a person reading along: go test -v with this set
+	if os.Getenv("TENANT_FLEETCTL_SHOW") != "" {
 		l.t.Logf("$ tenant fleet %s\n%s\n(error: %v)", strings.Join(args, " "), out, err)
 	}
 	return out, err
@@ -94,7 +84,6 @@ func (l *fleetLab) must(args ...string) string {
 	return out
 }
 
-// settings writes the master's settings file.
 func (l *fleetLab) settings(s settings) {
 	l.t.Helper()
 	if err := s.Save(l.cfg, "main"); err != nil {
@@ -102,7 +91,6 @@ func (l *fleetLab) settings(s settings) {
 	}
 }
 
-// saved is the settings file as it is on disk.
 func (l *fleetLab) saved() *settings {
 	l.t.Helper()
 	stg, err := loadSettings(l.cfg, "main")
@@ -112,7 +100,6 @@ func (l *fleetLab) saved() *settings {
 	return stg
 }
 
-// schemeOf is one machine's scheme as the settings file holds it.
 func (l *fleetLab) schemeOf(id string) approval.Scheme {
 	l.t.Helper()
 	var s approval.Scheme
@@ -126,9 +113,6 @@ func (l *fleetLab) schemeOf(id string) approval.Scheme {
 	return s
 }
 
-// master makes the lab a fleet master and starts the hub the way serve does:
-// the fleet's schemes loaded from the settings file, the listener on a
-// loopback port.
 func (l *fleetLab) master() *fleet.Manager {
 	l.t.Helper()
 	l.must("init", "--listen", "127.0.0.1:0")
@@ -144,8 +128,6 @@ func (l *fleetLab) master() *fleet.Manager {
 	return mgr
 }
 
-// confirmMode sets fleet.confirm in the lab's config.json; "" is the default.
-// The running hub reads it at each enrollment.
 func (l *fleetLab) confirmMode(mode string) {
 	l.t.Helper()
 	if err := persistLaunchConfig(l.cfg, nil, func(lc *launchConfig) { lc.Fleet.Confirm = mode }); err != nil {
@@ -153,7 +135,6 @@ func (l *fleetLab) confirmMode(mode string) {
 	}
 }
 
-// sync does what the settings watcher does when the file changed.
 func (l *fleetLab) sync() {
 	applySettingsFile(l.cfg, "main", nil, nil, &l.stgMu, l.stg)
 }
@@ -170,14 +151,11 @@ func (l *fleetLab) told() []string {
 	return append([]string{}, l.feed...)
 }
 
-// labChild is a machine enrolled with the lab's master.
 type labChild struct {
-	dir, id, code string // its config dir, its machine id, the six digits it shows
+	dir, id, code string
 	enrollCode    string
 }
 
-// enroll makes a code with the command line and spends it as a new machine
-// would: the machine is then pending.
 func (l *fleetLab) enroll(name string, rep fleet.Reported) labChild {
 	l.t.Helper()
 	code := strings.SplitN(l.must("enroll", name), "\n", 2)[0]
@@ -199,16 +177,12 @@ func (l *fleetLab) enroll(name string, rep fleet.Reported) labChild {
 	return labChild{dir: dir, id: child.ID, code: six, enrollCode: code}
 }
 
-// confirm confirms a pending machine with the command line, the operator
-// typing the machine's six digits.
 func (l *fleetLab) confirm(name string, ch labChild, flags ...string) string {
 	l.t.Helper()
 	l.answer = ch.code
 	return l.must(append([]string{"confirm", name}, flags...)...)
 }
 
-// labTools is what a lab child serves: one tool that asks its master before
-// it runs.
 type labTools struct{ calls atomic.Int32 }
 
 func (*labTools) All() []model.ToolSpec {
@@ -223,8 +197,6 @@ func (t *labTools) Dispatch(ctx context.Context, call model.ToolCall) (string, b
 	return "Linux", false, nil
 }
 
-// start runs the child's end of the link until the test ends. done gets
-// Run's error.
 func (ch labChild) start(t *testing.T, tools fleet.Tools) (client *fleet.Client, done <-chan error) {
 	t.Helper()
 	client, err := fleet.NewClient(fleet.ClientConfig{Dir: ch.dir, Tools: tools, Version: "1.2.3", User: "root"})
@@ -248,7 +220,6 @@ func (ch labChild) start(t *testing.T, tools fleet.Tools) (client *fleet.Client,
 	return client, ran
 }
 
-// online reports whether the master holds a link to the machine.
 func online(mgr *fleet.Manager, id string) bool {
 	all, _ := mgr.Machines()
 	for _, m := range all {
@@ -268,10 +239,6 @@ func eventually(t *testing.T, what string, ok func() bool) {
 	}
 }
 
-// --- refusals ---
-
-// A machine is confirmed by the six digits it shows and by nothing else, and
-// until then the master sends it nothing.
 func TestFleetConfirmTakesTheMachinesOwnDigits(t *testing.T) {
 	l := newFleetLab(t)
 	mgr := l.master()
@@ -305,12 +272,11 @@ func TestFleetConfirmTakesTheMachinesOwnDigits(t *testing.T) {
 		}
 		pending("after the wrong digits " + typed)
 	}
-	l.answer = "" // Enter alone
+	l.answer = ""
 	if _, err := l.run("confirm", "web1"); err == nil || !strings.Contains(err.Error(), "not confirmed") {
 		t.Fatalf("confirm with nothing typed: %v", err)
 	}
 	pending("after a cancelled confirmation")
-	// There is no way to hand the digits over but to type them.
 	if _, err := l.run("confirm", "web1", "--code", ch.code); err == nil {
 		t.Fatal("confirm took the digits as a flag")
 	}
@@ -330,18 +296,16 @@ func TestFleetConfirmTakesTheMachinesOwnDigits(t *testing.T) {
 		t.Fatalf("the operator was not asked for the digits: %q", l.asked)
 	}
 	eventually(t, "the confirmed machine links", func() bool { return client.Status().State == fleet.LinkConnected })
-	// Confirmed machines are not confirmed twice.
 	if _, err := l.run("confirm", "web1"); err == nil || !strings.Contains(err.Error(), "not waiting for confirmation") {
 		t.Fatalf("a second confirm: %v", err)
 	}
 }
 
-// The digits are a person's to type: with no terminal there is nobody.
 func TestFleetConfirmNeedsATerminal(t *testing.T) {
 	l := newFleetLab(t)
 	l.master()
 	ch := l.enroll("web1", fleet.Reported{})
-	r, w, err := os.Pipe() // what a script, or the agent's shell, hands a command
+	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -358,7 +322,6 @@ func TestFleetConfirmNeedsATerminal(t *testing.T) {
 	if m, _ := fleet.Open(l.cfg).Machine(ch.id); m.State != fleet.StatePending {
 		t.Fatalf("the machine is %s after a confirmation nobody typed", m.State)
 	}
-	// Revoking without a terminal needs the answer as a flag.
 	if _, err := l.run("revoke", "web1"); err == nil || !strings.Contains(err.Error(), "--keep-scheme") {
 		t.Fatalf("revoke with nobody to ask: %v", err)
 	}
@@ -405,26 +368,22 @@ func TestFleetCommandRefusals(t *testing.T) {
 	}
 }
 
-// fleetHostile is what a machine that has been taken over might call itself,
-// its system or its version, and what a link might be said to have ended on.
 var fleetHostile = []string{
-	"\x1b[2J\x1b[H\x1b]0;owned\x07",                                     // clear the screen, retitle the window
-	"root\r  state       confirmed",                                     // overwrite the line
-	"linux\n  ceiling   \"read-only\"\n  id          m0000000000000000", // add lines of its own
-	"web1\x00\x08\x7f",                                                  // another machine's name, and what erases
-	"rооt",                                                              // Cyrillic o, twice
-	"a\u202eb\u200bc\ufeff",                                             // reorder and hide
-	`"quoted" \ and back`,                                               // close the quotes
-	strings.Repeat("A", 4000),                                           // push the rest out of view
+	"\x1b[2J\x1b[H\x1b]0;owned\x07",
+	"root\r  state       confirmed",
+	"linux\n  ceiling   \"read-only\"\n  id          m0000000000000000",
+	"web1\x00\x08\x7f",
+	"rооt",
+	"a\u202eb\u200bc\ufeff",
+	`"quoted" \ and back`,
+	strings.Repeat("A", 4000),
 	"\xff\xfe not UTF-8",
-	"Reported by the machine (its own words; the master has not checked them):",            // the screen's own heading
-	`<script>alert(1)</script>"><img src=x onerror=alert(1)>`,                              // markup, for a screen that is a page
-	`</td></tr></table><form method="POST" action="/fleet/confirm">&amp;&#34;`,             // close the page's table, start a form
-	"Reported by the machine: its own words, in quotes. This Tenant has not checked them.", // what the page's footnote said, while it had one
+	"Reported by the machine (its own words; the master has not checked them):",
+	`<script>alert(1)</script>"><img src=x onerror=alert(1)>`,
+	`</td></tr></table><form method="POST" action="/fleet/confirm">&amp;&#34;`,
+	"Reported by the machine: its own words, in quotes. This Tenant has not checked them.",
 }
 
-// What a machine says about itself is shown as its own words, in quotes it
-// cannot close, and can neither draw on the screen nor pass for a line of it.
 func TestFleetScreensEscapeWhatAMachineSays(t *testing.T) {
 	for _, evil := range fleetHostile {
 		m := fleet.Machine{ID: "m0123456789abcdef", Name: evil, Fingerprint: strings.Repeat("ab", 48), State: fleet.StatePending,
@@ -447,8 +406,6 @@ func TestFleetScreensEscapeWhatAMachineSays(t *testing.T) {
 					break
 				}
 			}
-			// The machine's words add no line: the screen has the lines it has
-			// for a machine that says nothing remarkable.
 			if g, w := strings.Count(got, "\n"), strings.Count(want, "\n"); g != w {
 				t.Errorf("%s screen for %q has %d lines, a plain machine's has %d:\n%s", screen, evil, g, w, got)
 			}
@@ -457,18 +414,14 @@ func TestFleetScreensEscapeWhatAMachineSays(t *testing.T) {
 			t.Errorf("fleetQuote(%q) = %q", evil, q)
 		}
 	}
-	// A plain name stays readable; anything else is quoted.
 	if fleetName("web-1.lan_a") != "web-1.lan_a" || fleetName("web 1") != `"web 1"` || fleetName("") != `""` || fleetName("-x") != `"-x"` {
 		t.Errorf("fleetName: %q %q %q %q", fleetName("web-1.lan_a"), fleetName("web 1"), fleetName(""), fleetName("-x"))
 	}
 }
 
-// alertLine is the replay alert as the operator's feed gets it.
 func alertLine(t *testing.T, text string, digits bool) string {
 	t.Helper()
 	var said []string
-	// A hub over an empty fleet: the machine the code enrolled is not there to
-	// pause, and the alert says so. digits is fleet.confirm in its config dir.
 	cfg := t.TempDir()
 	if digits {
 		if err := persistLaunchConfig(cfg, nil, func(lc *launchConfig) { lc.Fleet.Confirm = "digits" }); err != nil {
@@ -483,14 +436,12 @@ func alertLine(t *testing.T, text string, digits bool) string {
 	return said[0]
 }
 
-// The store lets a machine report printable text only. What it does let
-// through still reaches every screen as the machine's quoted words.
 func TestFleetScreensMarkWhatTheMachineReported(t *testing.T) {
 	l := newFleetLab(t)
 	l.master()
 	rep := fleet.Reported{OS: "linux", User: "root  state confirmed  id m0000000000000000", Version: "1.0 (reported by you)", Sandbox: "host", Ceiling: "read-only"}
 	ch := l.enroll("web1", rep)
-	l.answer = "" // look at the screen, confirm nothing
+	l.answer = ""
 	screen, _ := l.run("confirm", "web1")
 	list := l.must("list")
 	show := l.must("show", "web1")
@@ -515,8 +466,6 @@ func TestFleetScreensMarkWhatTheMachineReported(t *testing.T) {
 	}
 }
 
-// --- inheritance, on the real settings file ---
-
 func TestFleetSchemeAtConfirm(t *testing.T) {
 	l := newFleetLab(t)
 	l.settings(settings{
@@ -524,7 +473,6 @@ func TestFleetSchemeAtConfirm(t *testing.T) {
 		ToolRules:   map[string]string{"os_exec(git status *)": "allow", "os_exec(rm *)": "deny", "os_exec(systemctl status *)": "ask"},
 	})
 	l.master()
-	// The fleet's rules, set before any machine exists.
 	l.must("permissions", "--defaults", "add", "os_exec(systemctl status *)", "allow")
 	if out := l.must("permissions", "--defaults"); !strings.Contains(out, "os_exec(systemctl status *)") {
 		t.Fatalf("the fleet rules do not list the rule:\n%s", out)
@@ -552,14 +500,11 @@ func TestFleetSchemeAtConfirm(t *testing.T) {
 			t.Errorf("web1 %s = %q, want %q", cat, s.Permissions[cat], want)
 		}
 	}
-	// A fleet rule wins over the inherited one; an inherited allow and an
-	// inherited deny are kept.
 	for rule, want := range map[string]string{"os_exec(systemctl status *)": "allow", "os_exec(git status *)": "allow", "os_exec(rm *)": "deny"} {
 		if s.ToolRules[rule] != want {
 			t.Errorf("web1 rule %s = %q, want %q", rule, s.ToolRules[rule], want)
 		}
 	}
-	// Loosening was for web1 alone: not db1, not the master.
 	if got := l.schemeOf(db1.id).Permissions["send"]; got != "ask" {
 		t.Errorf("db1 send = %q: web1's loosening carried over", got)
 	}
@@ -567,14 +512,12 @@ func TestFleetSchemeAtConfirm(t *testing.T) {
 		t.Errorf("the master's own scheme changed: %v", got)
 	}
 
-	// A later change on the master moves no machine.
 	stg := l.saved()
 	stg.Permissions["web"], stg.ToolRules["os_exec(git status *)"] = "deny", "deny"
 	l.settings(*stg)
 	if s := l.schemeOf(web1.id); s.Permissions["web"] != "allow" || s.ToolRules["os_exec(git status *)"] != "allow" {
 		t.Errorf("web1 followed the master: %v %v", s.Permissions, s.ToolRules)
 	}
-	// Nor does a change of the fleet's rules, until it is applied again.
 	l.must("permissions", "--defaults", "add", "os_exec(journalctl *)", "allow")
 	l.must("permissions", "web1", "rm", "os_exec(systemctl status *)")
 	if s := l.schemeOf(web1.id); s.ToolRules["os_exec(journalctl *)"] != "" || s.ToolRules["os_exec(systemctl status *)"] != "" {
@@ -587,7 +530,6 @@ func TestFleetSchemeAtConfirm(t *testing.T) {
 	if s := l.schemeOf(db1.id); s.ToolRules["os_exec(journalctl *)"] != "" {
 		t.Errorf("db1 got a fleet rule it was not given: %v", s.ToolRules)
 	}
-	// One machine's edits are its own.
 	l.must("permissions", "web1", "set", "exec", "deny")
 	l.must("permissions", "web1", "add", "os_exec(uptime *)", "allow")
 	if s := l.schemeOf(web1.id); s.Permissions["exec"] != "deny" || s.ToolRules["os_exec(uptime *)"] != "allow" {
@@ -599,7 +541,6 @@ func TestFleetSchemeAtConfirm(t *testing.T) {
 	if out := l.must("permissions", "web1"); !strings.Contains(out, "exec         deny") || !strings.Contains(out, "os_exec(uptime *)") {
 		t.Errorf("permissions web1 shows:\n%s", out)
 	}
-	// A fresh copy takes the master as it is now.
 	l.must("permissions", "web1", "--from", "master")
 	if s := l.schemeOf(web1.id); s.Permissions["exec"] != "allow" || s.Permissions["web"] != "deny" || s.Permissions["send"] != "ask" || s.ToolRules["os_exec(uptime *)"] != "" {
 		t.Errorf("web1 after --from master: %v %v", s.Permissions, s.ToolRules)
@@ -620,8 +561,6 @@ func TestFleetSchemeAtConfirm(t *testing.T) {
 	}
 }
 
-// Revoking keeps or deletes the scheme, and a machine enrolled under the old
-// name starts clean unless it adopts the old id.
 func TestFleetRevokeAndAdopt(t *testing.T) {
 	l := newFleetLab(t)
 	l.settings(settings{Permissions: map[string]string{"web": "allow"}})
@@ -638,7 +577,7 @@ func TestFleetRevokeAndAdopt(t *testing.T) {
 	}
 	l.must("rename", "edge1", "web1")
 
-	l.answer = "keep" // asked at the terminal
+	l.answer = "keep"
 	if out := l.must("revoke", "web1"); !strings.Contains(out, "kept under its id") {
 		t.Fatalf("revoke said:\n%s", out)
 	}
@@ -649,7 +588,6 @@ func TestFleetRevokeAndAdopt(t *testing.T) {
 		t.Fatal("a kept scheme was not kept")
 	}
 
-	// Under the old name, clean: a new id and a new scheme.
 	fresh := l.enroll("web1", fleet.Reported{})
 	if fresh.id == old.id {
 		t.Fatal("a machine enrolled under an old name took the old id without being asked to")
@@ -666,8 +604,7 @@ func TestFleetRevokeAndAdopt(t *testing.T) {
 		t.Fatalf("a removed machine's record: %v", err)
 	}
 
-	// Adopting the old id: the kept scheme stands, and the screen says so.
-	l.must("enroll", "web1", "--adopt", old.id) // exercised below through labChild
+	l.must("enroll", "web1", "--adopt", old.id)
 	adopted := l.enrollAdopting("web1", old.id)
 	if adopted.id != old.id {
 		t.Fatalf("adopted id %s, want %s", adopted.id, old.id)
@@ -681,7 +618,6 @@ func TestFleetRevokeAndAdopt(t *testing.T) {
 	if l.schemeOf(old.id).ToolRules["os_exec(uptime *)"] != "allow" {
 		t.Fatal("adoption lost the kept scheme")
 	}
-	// A revoked machine is revoked by its id; with the scheme deleted, its record goes.
 	l.must("revoke", "web1", "--keep-scheme")
 	l.must("revoke", old.id, "--delete-scheme")
 	if _, ok := l.saved().FleetSchemes[old.id]; ok {
@@ -707,12 +643,6 @@ func (l *fleetLab) enrollAdopting(name, id string) labChild {
 	return labChild{dir: dir, id: child.ID, code: six}
 }
 
-// --- the link, the origins and the live socket ---
-
-// A confirmed machine's call asks the master, which decides by that
-// machine's scheme and shows the host on the card; a relay that was not
-// opened and a cron job without the machine on its list reach nothing; and a
-// revoke by the command line closes the socket the hub holds.
 func TestFleetCallsOriginsAndRevoke(t *testing.T) {
 	l := newFleetLab(t)
 	mgr := l.master()
@@ -720,7 +650,7 @@ func TestFleetCallsOriginsAndRevoke(t *testing.T) {
 	tools := &labTools{}
 	client, ran := ch.start(t, tools)
 	l.confirm("web1", ch)
-	l.sync() // the settings watcher's tick: the scheme the command line saved
+	l.sync()
 	eventually(t, "the confirmed machine links", func() bool { return client.Status().State == fleet.LinkConnected && online(mgr, ch.id) })
 	mach := approval.Machine{ID: ch.id, Name: "web1"}
 
@@ -740,7 +670,6 @@ func TestFleetCallsOriginsAndRevoke(t *testing.T) {
 		return mgr.Call(ctx, ch.id, fleet.Call{Tool: "os_exec", Confirm: d.Confirm})
 	}
 
-	// Local: the machine's scheme asks, at the host.
 	res, err := call(context.Background())
 	if err != nil || res.IsError || res.Text != "Linux" {
 		t.Fatalf("a local call: %+v %v", res, err)
@@ -749,7 +678,6 @@ func TestFleetCallsOriginsAndRevoke(t *testing.T) {
 		t.Fatalf("the card does not name the host: %+v", cards)
 	}
 
-	// A relay that was not opened reaches nothing, a read included.
 	discord := newDiscordApprovalBroker(slog.Default())
 	fleetRelayBroker(surfaceDiscord, discord)
 	relayCtx := withExecSurface(context.Background(), surfaceDiscord)
@@ -763,13 +691,11 @@ func TestFleetCallsOriginsAndRevoke(t *testing.T) {
 	if tools.calls.Load() != before {
 		t.Fatal("a refused origin's call reached the machine")
 	}
-	// Opened by the command line; the hub sees config.json change.
 	l.must("relay", "discord", "on")
 	eventually(t, "the hub sees the relay opened", func() bool { return fleetOrigin(relayCtx).Open })
 	if o := fleetOrigin(withExecSurface(context.Background(), surfaceIMessage)); o.Open {
 		t.Fatal("opening Discord opened iMessage")
 	}
-	// Open, the relay's own rules still stand: exec mode is off there.
 	discord.SetLock(relayExecLocks)
 	if res, err := call(relayCtx); err != nil || !res.IsError {
 		t.Fatalf("a Discord turn whose relay refuses exec ran the command: %+v %v", res, err)
@@ -777,7 +703,6 @@ func TestFleetCallsOriginsAndRevoke(t *testing.T) {
 	l.must("relay", "discord", "off")
 	eventually(t, "the hub sees the relay closed", func() bool { return !fleetOrigin(relayCtx).Open })
 
-	// Cron: only the machines on the job's list, and nobody is asked.
 	cronCtx := func(ids ...string) context.Context {
 		return withFleetMachines(withExecSurface(context.Background(), surfaceCronExec), ids)
 	}
@@ -794,9 +719,6 @@ func TestFleetCallsOriginsAndRevoke(t *testing.T) {
 	if len(cards) != asked {
 		t.Fatal("an unattended origin asked somebody")
 	}
-	// Both checks must pass. With the machine's scheme allowing exec, a job
-	// that was opted into exec runs the command (the cron-exec approver's own
-	// rules allow it), and a job that was not still does not.
 	l.must("permissions", "web1", "set", "exec", "allow")
 	l.sync()
 	if res, err := call(withOffsiteConfirm(cronCtx(ch.id), cronExecApprover(l.cfg, l.data))); err != nil || res.IsError {
@@ -808,8 +730,6 @@ func TestFleetCallsOriginsAndRevoke(t *testing.T) {
 	if len(cards) != asked {
 		t.Fatal("an unattended origin asked somebody")
 	}
-	// An unattended turn with no surface of its own (an alert's investigation)
-	// is stamped with no machines, and reaches none.
 	if o := fleetOrigin(withFleetMachines(context.Background(), nil)); o.Open || o.Name != "cron" || o.Asker != nil {
 		t.Fatalf("an unattended turn with no machine list: %+v", o)
 	}
@@ -817,7 +737,6 @@ func TestFleetCallsOriginsAndRevoke(t *testing.T) {
 		t.Fatal("an origin nobody knows is open")
 	}
 
-	// Revoked by the command line: the hub closes the socket it holds.
 	l.must("revoke", "web1", "--keep-scheme")
 	select {
 	case err := <-ran:
@@ -827,7 +746,6 @@ func TestFleetCallsOriginsAndRevoke(t *testing.T) {
 	case <-time.After(15 * time.Second):
 		t.Fatal("the revoked machine's link was not closed")
 	}
-	// A cron job that names the revoked machine simply fails.
 	if _, err := call(cronCtx(ch.id)); !errors.Is(err, fleet.ErrRevoked) {
 		t.Fatalf("a cron job naming a revoked machine: %v, want ErrRevoked", err)
 	}
@@ -836,7 +754,6 @@ func TestFleetCallsOriginsAndRevoke(t *testing.T) {
 	}
 }
 
-// A spent code presented again is refused, and the operator is told.
 func TestFleetReplayedCodeRaisesTheAlert(t *testing.T) {
 	l := newFleetLab(t)
 	l.master()
@@ -856,7 +773,6 @@ func TestFleetReplayedCodeRaisesTheAlert(t *testing.T) {
 		}
 		return false
 	})
-	// A code nobody was given is refused without an alert.
 	alerts := func() (n int) {
 		for _, s := range l.told() {
 			if strings.Contains(s, "ALERT") {
@@ -866,7 +782,6 @@ func TestFleetReplayedCodeRaisesTheAlert(t *testing.T) {
 		return n
 	}
 	had := alerts()
-	// The same code with another secret: well formed, and never given out.
 	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(ch.enrollCode, "tntfleet2_"))
 	if err != nil {
 		t.Fatal(err)
@@ -889,15 +804,8 @@ func TestFleetReplayedCodeRaisesTheAlert(t *testing.T) {
 	}
 }
 
-// --- the listener's life ---
-
-// A running Tenant takes the fleet when init makes it a master, with no
-// restart; follows a new bind address; and a second holder is told who holds
-// the fleet.
 func TestFleetHubTakesTheFleetWhenInitRuns(t *testing.T) {
 	l := newFleetLab(t)
-	// A Tenant with nothing in its config dir yet: not even the lab's own
-	// config.json, which is written again once that has been looked at.
 	if err := os.Remove(filepath.Join(l.cfg, "config.json")); err != nil {
 		t.Fatal(err)
 	}
@@ -929,14 +837,10 @@ func TestFleetHubTakesTheFleetWhenInitRuns(t *testing.T) {
 	if !held || h.PID != os.Getpid() || h.Role != "tui" || h.Address != first {
 		t.Fatalf("the holder on record: %+v %v", h, held)
 	}
-	// The terminal app holding the fleet says what that means. The hub tells
-	// the operator after it has published its manager, so the line may not be
-	// there yet when fleetManager answers: wait for it.
 	eventually(t, "the operator is told that the fleet listens, and what a terminal app holding it means", func() bool {
 		said := strings.Join(l.told(), "\n")
 		return strings.Contains(said, "listening on "+first) && strings.Contains(said, "tenant serve")
 	})
-	// init again replaces nothing.
 	id1, _ := fleetIdentity(l.cfg)
 	if out := l.must("init"); !strings.Contains(out, "already") || !strings.Contains(out, "tenant tui (process") {
 		t.Fatalf("a second init said:\n%s", out)
@@ -948,14 +852,12 @@ func TestFleetHubTakesTheFleetWhenInitRuns(t *testing.T) {
 		t.Fatalf("list said:\n%s", out)
 	}
 
-	// A second process that wants the fleet is told who holds it.
 	_, err := fleet.StartManager(fleet.ManagerConfig{Store: fleet.Open(l.cfg), Identity: id1, Addr: "127.0.0.1:0", Role: "serve"})
 	var heldErr *fleet.HeldError
 	if !errors.As(err, &heldErr) || heldErr.Holder.PID != os.Getpid() || heldErr.Holder.Role != "tui" {
 		t.Fatalf("a second holder: %v", err)
 	}
 
-	// A new bind address is followed without a restart.
 	free := freeLoopbackAddr(t)
 	l.must("init", "--listen", free)
 	eventually(t, "the hub moves to the new address", func() bool {
@@ -992,16 +894,11 @@ func freeLoopbackAddr(t *testing.T) string {
 	return addr
 }
 
-// enroll runs init first; what it prints is the code alone on standard
-// output, and a paste that puts the code on the new machine's standard input.
 func TestFleetEnrollRunsInitAndPrintsThePaste(t *testing.T) {
 	l := newFleetLab(t)
-	// A command-line process holds no fleet, and a turn in a process without
-	// one reaches no machine.
 	if fleetManager() != nil || fleetStore() != nil || fleetHeldElsewhere() != "" || fleetOrigin(context.Background()).Open {
 		t.Fatal("a process that never started a hub has a fleet")
 	}
-	// No address can be guessed for a port nobody chose yet.
 	if err := persistLaunchConfig(l.cfg, nil, func(lc *launchConfig) { lc.Fleet.Listen = "127.0.0.1:0" }); err != nil {
 		t.Fatal(err)
 	}
@@ -1029,8 +926,6 @@ func TestFleetEnrollRunsInitAndPrintsThePaste(t *testing.T) {
 	if addrs, _ := fleet.Open(l.cfg).Addresses(); len(addrs) != 2 || addrs[0] != "master.example:9777" {
 		t.Errorf("the addresses machines are told: %v", addrs)
 	}
-	// The default guess names this computer on the listen port, and nothing
-	// fleet.json would refuse.
 	for _, a := range fleetDefaultAddresses("0.0.0.0:9777") {
 		if !strings.HasSuffix(a, ":9777") || strings.HasPrefix(a, "127.") || strings.HasPrefix(a, "0.0.0.0") {
 			t.Errorf("a default address %q", a)
@@ -1054,8 +949,6 @@ func captureStderr(t *testing.T, fn func()) string {
 	return b.String()
 }
 
-// The fleet's files are on the list doctor audits, and the file tools refuse
-// them: reading where they hold something, writing for the locks.
 func TestFleetFilesAreGuarded(t *testing.T) {
 	l := newFleetLab(t)
 	l.master()
@@ -1094,7 +987,6 @@ func TestFleetFilesAreGuarded(t *testing.T) {
 	}
 }
 
-// The terminal's control runs the same operations.
 func TestFleetTUIControl(t *testing.T) {
 	l := newFleetLab(t)
 	l.settings(settings{Permissions: map[string]string{"exec": "allow"}})
@@ -1120,11 +1012,9 @@ func TestFleetTUIControl(t *testing.T) {
 	if _, err := ctl.Confirm("web1", ch.code, []string{"exec=allow", "root=allow"}); err == nil {
 		t.Fatal("a pair that is not category=mode was taken")
 	}
-	// Digits typed with a space in them are the same digits.
 	if out, err := ctl.Confirm("web1", ch.code[:3]+" "+ch.code[3:], []string{"exec=allow"}); err != nil || !strings.Contains(out, "confirmed web1") {
 		t.Fatalf("confirm: %v %s", err, out)
 	}
-	// Saved by this process, for that machine: the scheme is live at once.
 	if s, err := defaultFleet.Scheme(ch.id); err != nil || s.Permissions["exec"] != "allow" || s.Permissions["write"] != "ask" {
 		t.Fatalf("the machine's scheme: %v %v", s, err)
 	}
@@ -1140,7 +1030,6 @@ func TestFleetTUIControl(t *testing.T) {
 		t.Logf("/fleet\n%s\n\n/fleet show web1\n%s", ctl.Status(), show)
 	}
 
-	// The machine's scheme in the permissions editor, and the fleet's rules.
 	pc, err := ctl.Perms("web1")
 	if err != nil {
 		t.Fatal(err)
@@ -1161,7 +1050,6 @@ func TestFleetTUIControl(t *testing.T) {
 		t.Fatal("permissions of a machine that is not there")
 	}
 
-	// The relays' switches.
 	if out, err := ctl.Relay(nil); err != nil || strings.Count(out, "off:") != 2 {
 		t.Fatalf("/fleet relay: %v %s", err, out)
 	}
@@ -1176,7 +1064,6 @@ func TestFleetTUIControl(t *testing.T) {
 		t.Fatalf("config.json: imessage %v relay %v", lc.IMessage.AllowFleet, lc.Relay.AllowFleet)
 	}
 
-	// Revoke asks first, then does.
 	if out, err := ctl.Revoke("web1", ""); err != nil || !strings.Contains(out, "/fleet revoke web1 keep") {
 		t.Fatalf("/fleet revoke: %v %s", err, out)
 	}
@@ -1195,8 +1082,6 @@ func TestFleetTUIControl(t *testing.T) {
 	eventually(t, "the revoked machine's link is closed", func() bool { return client.Status().State == fleet.LinkRevoked })
 }
 
-// A listener that cannot start says why, where the operator looks, and is
-// tried again: nothing has to be restarted once the cause is gone.
 func TestFleetHubSaysWhyItIsNotListening(t *testing.T) {
 	l := newFleetLab(t)
 	l.must("init", "--listen", "127.0.0.1:0")
@@ -1219,11 +1104,10 @@ func TestFleetHubSaysWhyItIsNotListening(t *testing.T) {
 	if st := ctl.Status(); !strings.Contains(st, "the fleet listener is not up") {
 		t.Fatalf("/fleet:\n%s", st)
 	}
-	// A bind address nobody can listen on is the same kind of failure.
 	if err := os.WriteFile(path, good, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	l.must("init", "--listen", "192.0.2.1:1") // TEST-NET-1: not an address of this computer
+	l.must("init", "--listen", "192.0.2.1:1")
 	eventually(t, "the hub reports the address it cannot bind", func() bool {
 		return strings.Contains(strings.Join(l.told(), "\n"), "192.0.2.1:1")
 	})
@@ -1236,8 +1120,6 @@ func TestFleetHubSaysWhyItIsNotListening(t *testing.T) {
 		t.Fatalf("/fleet after the recovery:\n%s", st)
 	}
 
-	// A config.json that stops loading closes the relays, and the listener
-	// stays where it is: it does not fall back to the default address.
 	l.must("relay", "discord", "on")
 	fleetRelayBroker(surfaceDiscord, newDiscordApprovalBroker(slog.Default()))
 	relayCtx := withExecSurface(context.Background(), surfaceDiscord)
@@ -1252,9 +1134,6 @@ func TestFleetHubSaysWhyItIsNotListening(t *testing.T) {
 	}
 }
 
-// /cron fleet opens a job for machines by name and keeps their ids: a rename
-// does not move the job, a machine that is not there or is revoked is not
-// taken, and "none" closes the job again.
 func TestCronJobFleetList(t *testing.T) {
 	l := newFleetLab(t)
 	l.master()
@@ -1295,7 +1174,6 @@ func TestCronJobFleetList(t *testing.T) {
 	if jobs := ctl.Jobs(); len(jobs[0].Fleet) != 1 || jobs[0].Fleet[0] != "edge1" {
 		t.Fatalf("after the rename the job shows %v", jobs[0].Fleet)
 	}
-	// A machine revoked after the job was opened for it shows as that.
 	l.must("revoke", "edge1", "--keep-scheme")
 	if jobs := ctl.Jobs(); !strings.Contains(jobs[0].Fleet[0], "revoked") {
 		t.Fatalf("a revoked machine on a job shows as %v", jobs[0].Fleet)

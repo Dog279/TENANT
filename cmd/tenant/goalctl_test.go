@@ -13,13 +13,9 @@ import (
 	"tenant/internal/model/testllm"
 )
 
-// Set / Show / Clear lifecycle without invoking the judge (we use a fake
-// agent that never fires LLM calls — this test exercises pure state).
-
 func TestGoalControl_Lifecycle(t *testing.T) {
-	gc := &goalControl{maxTurns: 5} // no ag — Judge isn't called in this test
+	gc := &goalControl{maxTurns: 5}
 
-	// Empty: not active, Show shows the empty state, Clear is a no-op msg.
 	if gc.Active() {
 		t.Error("fresh goalControl should not be active")
 	}
@@ -30,12 +26,10 @@ func TestGoalControl_Lifecycle(t *testing.T) {
 		t.Errorf("Clear on empty: %q", msg)
 	}
 
-	// Set with empty condition errors.
 	if _, _, err := gc.Set(context.Background(), "   "); err == nil {
 		t.Error("Set(empty) should error")
 	}
 
-	// Set + Show.
 	first, status, err := gc.Set(context.Background(), "write a unit test for the new feature")
 	if err != nil {
 		t.Fatalf("Set: %v", err)
@@ -54,7 +48,6 @@ func TestGoalControl_Lifecycle(t *testing.T) {
 		t.Errorf("Show snapshot wrong: %+v", st)
 	}
 
-	// Clear.
 	msg := gc.Clear()
 	if !strings.Contains(msg, "goal cleared") {
 		t.Errorf("Clear msg: %q", msg)
@@ -64,7 +57,6 @@ func TestGoalControl_Lifecycle(t *testing.T) {
 	}
 }
 
-// Set REPLACES any prior goal cleanly (turns reset, judge state cleared).
 func TestGoalControl_SetReplaces(t *testing.T) {
 	gc := &goalControl{maxTurns: 5}
 	_, _, _ = gc.Set(context.Background(), "old goal")
@@ -78,10 +70,6 @@ func TestGoalControl_SetReplaces(t *testing.T) {
 	}
 }
 
-// Continue builds a user-message-shaped prompt; folds the judge's reason
-// when non-empty, generic continuation when blank. Both shapes carry the
-// "action not narration" pressure (live trigger: agent burned multiple
-// turns meta-commenting instead of producing artifacts).
 func TestGoalControl_Continue(t *testing.T) {
 	gc := &goalControl{condition: "x"}
 	cases := []struct {
@@ -96,13 +84,9 @@ func TestGoalControl_Continue(t *testing.T) {
 		if !strings.Contains(p, c.mustContain) {
 			t.Errorf("Continue(%q) missing %q: %q", c.reason, c.mustContain, p)
 		}
-		// Always carries the "Goal" framing so the agent knows context.
 		if !strings.Contains(p, "Goal") {
 			t.Errorf("Continue missing 'Goal' framing: %q", p)
 		}
-		// Anti-narration pressure must be present — this is what stops the
-		// agent from looping on meta-commentary instead of producing
-		// artifacts. Drift guard: any future refactor must preserve this.
 		anyPressure := strings.Contains(p, "ACTION") ||
 			strings.Contains(p, "DO ") ||
 			strings.Contains(p, "artifact")
@@ -112,8 +96,6 @@ func TestGoalControl_Continue(t *testing.T) {
 	}
 }
 
-// Set's first prompt MUST push for action + an artifact, not "make a step"
-// (which the model reads as "plan a step"). Drift guard.
 func TestGoalControl_FirstPromptPushesForAction(t *testing.T) {
 	gc := &goalControl{maxTurns: 5}
 	first, _, err := gc.Set(context.Background(), "draft a one-page proposal")
@@ -121,11 +103,11 @@ func TestGoalControl_FirstPromptPushesForAction(t *testing.T) {
 		t.Fatalf("Set: %v", err)
 	}
 	for _, want := range []string{
-		"DO ONE THING",    // explicit action verb
-		"ARTIFACT",        // demands output, not plan
-		"Forbidden",       // names the failure mode explicitly
-		"meta-commentary", // names the anti-pattern
-		"tools",           // tells the agent HOW (use tools)
+		"DO ONE THING",
+		"ARTIFACT",
+		"Forbidden",
+		"meta-commentary",
+		"tools",
 	} {
 		if !strings.Contains(first, want) {
 			t.Errorf("first prompt missing anti-narration cue %q:\n%s", want, first)
@@ -133,8 +115,6 @@ func TestGoalControl_FirstPromptPushesForAction(t *testing.T) {
 	}
 }
 
-// extractNotMetReason handles the canonical shape + variant casing + extra
-// prose before the verdict.
 func TestExtractNotMetReason(t *testing.T) {
 	cases := []struct{ in, want string }{
 		{"NOT_MET: the test file doesn't exist yet", "the test file doesn't exist yet"},
@@ -142,9 +122,9 @@ func TestExtractNotMetReason(t *testing.T) {
 		{"NOT MET: missing assertion", "missing assertion"},
 		{"Notmet: still pending", "still pending"},
 		{"Let me think... NOT_MET: the agent didn't create the file", "the agent didn't create the file"},
-		{"MET", ""}, // not a not-met line
+		{"MET", ""},
 		{"completely unparseable", ""},
-		{"NOT_MET", ""}, // no reason on the line
+		{"NOT_MET", ""},
 	}
 	for _, c := range cases {
 		if got := extractNotMetReason(c.in); got != c.want {
@@ -153,40 +133,26 @@ func TestExtractNotMetReason(t *testing.T) {
 	}
 }
 
-// parseJudgeVerdict is the load-bearing parser the judge uses. Its job is
-// to map ANY judge response shape into (met, reason). Thinking models
-// (aeon-ultimate w/ --reasoning-parser) routinely emit narrative prose
-// instead of the documented "MET" / "NOT_MET: x" tokens — the parser must
-// extract a useful signal anyway so the loop doesn't stall on "unparseable".
-//
-// LIVE TRIGGER: user reported repeated "judge response was unparseable;
-// continuing" with aeon-ultimate. Root cause: MaxTokens=200 burned by
-// reasoning + strict line-anchored verdict regex. This test suite covers
-// every detection branch + the fallback that NEVER returns
-// "unparseable" when the judge said anything at all.
 func TestParseJudgeVerdict(t *testing.T) {
 	cases := []struct {
 		name      string
 		in        string
 		wantMet   bool
-		mustMatch string // substring the reason must contain (only when !wantMet)
+		mustMatch string
 	}{
-		// 1. Clean MET token.
 		{"bare met", "MET", true, ""},
 		{"met colon", "MET: done", true, ""},
 		{"met period", "MET.", true, ""},
 		{"met after thinking", "Let me think.\nThe agent did everything.\nMET", true, ""},
 		{"trailing met no negation", "After analysis: MET", true, ""},
-		// NOT_MET token (preserves existing behavior).
 		{"strict not_met", "NOT_MET: missing tests", false, "missing tests"},
 		{"casing variant", "Not_Met: needs more work", false, "needs more work"},
 		{"spaced variant", "NOT MET: incomplete", false, "incomplete"},
-		// 3. Narrative not-met (the actual live failure shape).
 		{
 			"narrative not met",
 			"Let me evaluate. The agent has not met the goal because it didn't deliver the proposal document.",
 			false,
-			"didn't deliver", // skips opener "Let me evaluate", picks the actionable sentence
+			"didn't deliver",
 		},
 		{
 			"narrative incomplete",
@@ -200,7 +166,6 @@ func TestParseJudgeVerdict(t *testing.T) {
 			false,
 			"missing",
 		},
-		// 4. Narrative met signals (with negation guard).
 		{
 			"narrative met",
 			"After review, the goal has been accomplished — the agent delivered the full proposal.",
@@ -211,16 +176,14 @@ func TestParseJudgeVerdict(t *testing.T) {
 			"negated met stays not-met",
 			"The goal has NOT been accomplished because the document is missing.",
 			false,
-			"", // any reason text is fine
+			"",
 		},
-		// 5. Fallback: judge said SOMETHING — never return "unparseable".
 		{
 			"prose with no verdict words",
 			"This is a partial answer that needs more depth on the second requirement.",
 			false,
 			"needs more depth",
 		},
-		// Empty response → useful placeholder, NOT silent met.
 		{
 			"empty response",
 			"",
@@ -243,8 +206,6 @@ func TestParseJudgeVerdict(t *testing.T) {
 		if !c.wantMet && c.mustMatch != "" && !strings.Contains(reason, c.mustMatch) {
 			t.Errorf("[%s] reason %q should contain %q", c.name, reason, c.mustMatch)
 		}
-		// The CRITICAL guarantee: any non-empty input that's not-met MUST
-		// produce a non-empty reason — never the old "unparseable" trap.
 		if !c.wantMet && strings.TrimSpace(c.in) != "" && reason == "" {
 			t.Errorf("[%s] empty reason on non-empty input — drops signal", c.name)
 		}
@@ -255,9 +216,6 @@ func TestParseJudgeVerdict(t *testing.T) {
 	}
 }
 
-// firstUsefulSentence skips throat-clearing openers and returns the first
-// substantive sentence — so the agent's continuation prompt carries
-// actionable content, not "Let me think...".
 func TestFirstUsefulSentence(t *testing.T) {
 	cases := []struct{ in, want string }{
 		{
@@ -280,7 +238,6 @@ func TestFirstUsefulSentence(t *testing.T) {
 	}
 }
 
-// Judge with no active goal: short-circuits to met=true, no error.
 func TestGoalControl_JudgeNoGoal(t *testing.T) {
 	gc := &goalControl{maxTurns: 5}
 	met, reason, atCap, err := gc.Judge(context.Background(), "anything")
@@ -295,13 +252,10 @@ func TestGoalControl_JudgeNoGoal(t *testing.T) {
 	}
 }
 
-// Judge with turn count already at cap returns atCap=true WITHOUT making the
-// LLM call (we know it's over). Verified by absence of an LLM panic — the
-// gc has nil ag so any actual call would crash.
 func TestGoalControl_JudgeStopsAtCap(t *testing.T) {
 	gc := &goalControl{maxTurns: 3}
 	_, _, _ = gc.Set(context.Background(), "x")
-	gc.turns = 3 // at cap
+	gc.turns = 3
 
 	met, _, atCap, err := gc.Judge(context.Background(), "anything")
 	if err != nil {
@@ -318,11 +272,9 @@ func TestGoalControl_JudgeStopsAtCap(t *testing.T) {
 	}
 }
 
-// Clear is idempotent (calling on already-empty doesn't crash + returns a
-// useful message).
 func TestGoalControl_ClearIdempotent(t *testing.T) {
 	gc := &goalControl{maxTurns: 5}
-	_ = gc.Clear() // no-op
+	_ = gc.Clear()
 	_, _, _ = gc.Set(context.Background(), "x")
 	first := gc.Clear()
 	second := gc.Clear()
@@ -334,25 +286,17 @@ func TestGoalControl_ClearIdempotent(t *testing.T) {
 	}
 }
 
-// errors interaction: ensure errors.Is works as expected on judge errors
-// (defensive — caller uses errors.Is on the wrapped chain).
 func TestGoalControl_JudgeErrorIsWrapped(t *testing.T) {
-	// We can't trigger a real planner error without a real agent; sanity
-	// check that the error path we built returns nil for the no-goal case.
 	gc := &goalControl{maxTurns: 5}
 	_, _, _, err := gc.Judge(context.Background(), "")
 	if err != nil {
 		t.Errorf("no-goal Judge should not error: %v", err)
 	}
-	// errors.Is sanity (not exercising real error here).
 	if errors.Is(err, context.Canceled) {
 		t.Error("err should be nil, not canceled")
 	}
 }
 
-// A Stop (dashboard or /goal clear) that lands while the judge runs must not
-// start one more step: Continue returns "", which the TUI submits as nothing
-// (D17).
 func TestGoalControl_ContinueAfterClearIsEmpty(t *testing.T) {
 	gc := &goalControl{maxTurns: 5}
 	_, _, _ = gc.Set(context.Background(), "x")
@@ -364,9 +308,6 @@ func TestGoalControl_ContinueAfterClearIsEmpty(t *testing.T) {
 	}
 }
 
-// C-5: a /goal clear while the judge runs, then a new goal set before it
-// answers: the old verdict must not mark the new goal met (or
-// count a step of it), and no extra turn is started for it.
 func TestGoalControl_StaleJudgeLeavesTheNextGoalAlone(t *testing.T) {
 	for _, verdict := range []string{"MET", "NOT_MET: still missing the file"} {
 		reg := model.NewEmptyRegistry()
@@ -400,7 +341,7 @@ func TestGoalControl_StaleJudgeLeavesTheNextGoalAlone(t *testing.T) {
 			done <- verdictOut{met, atCap, reason}
 		}()
 		<-entered
-		gc.Clear() // /goal clear, while the judge is still out
+		gc.Clear()
 		if _, _, err := gc.Set(context.Background(), "new goal"); err != nil {
 			t.Fatal(err)
 		}

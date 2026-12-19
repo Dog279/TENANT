@@ -9,7 +9,6 @@ import (
 	"time"
 )
 
-// leftovers lists the temporary files Replace left in dir.
 func leftovers(t *testing.T, dir string) []string {
 	t.Helper()
 	m, err := filepath.Glob(filepath.Join(dir, "*.tmp"))
@@ -19,10 +18,6 @@ func leftovers(t *testing.T, dir string) []string {
 	return m
 }
 
-// The power-cut regression (found on Windows Server 2025, 2026-11-17): a
-// save renamed its temporary file into place without flushing it, the power
-// went within seconds, and config.json came back full of zero bytes. The new
-// bytes must reach the disk while the old file still has its name.
 func TestReplaceFlushesBeforeRename(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -66,8 +61,6 @@ func TestReplaceFlushesBeforeRename(t *testing.T) {
 	}
 }
 
-// A flush that fails means the bytes may not be on the disk, so the old file
-// keeps its name and the caller hears about it.
 func TestReplaceKeepsTheOldFileWhenTheFlushFails(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.json")
@@ -89,8 +82,6 @@ func TestReplaceKeepsTheOldFileWhenTheFlushFails(t *testing.T) {
 	}
 }
 
-// Replace makes a private file and creates one that was not there;
-// ReplaceWithMode gives the file the mode it was asked for.
 func TestReplaceModes(t *testing.T) {
 	dir := t.TempDir()
 	private, shared := filepath.Join(dir, "private"), filepath.Join(dir, "shared")
@@ -101,7 +92,7 @@ func TestReplaceModes(t *testing.T) {
 		t.Fatal(err)
 	}
 	if runtime.GOOS == "windows" {
-		return // no Unix modes to compare
+		return
 	}
 	for path, want := range map[string]os.FileMode{private: PrivateFileMode, shared: 0o644} {
 		info, err := os.Stat(path)
@@ -114,10 +105,6 @@ func TestReplaceModes(t *testing.T) {
 	}
 }
 
-// A power cut between the write and the rename leaves the temporary file
-// behind (seen on Linux, 2026-11-17). The next save of the same path removes
-// it once it is old; a young one may be another writer's and stays, and so
-// does any file that is not this path's.
 func TestReplaceRemovesStaleTemporaryFiles(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.json")

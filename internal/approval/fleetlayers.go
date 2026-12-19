@@ -1,25 +1,5 @@
 package approval
 
-// fleetlayers.go is what the fleet lays over a machine's scheme on purpose
-// (TEN-546): the fleet's default categories for new machines
-// ("fleet_permissions") and its machine groups ("fleet_groups"). Neither is
-// ever read when a call is decided: a call is decided by the machine's own
-// stored scheme (For, Child), and a layer reaches that scheme only when it is
-// laid, at a named moment, by the operator: a machine confirmed, copied again
-// (Fresh), or the fleet's and its groups' rules applied (Reapply).
-//
-// A machine's fresh copy is, each layer winning over the one before it:
-//
-//  1. a copy of the master's local scheme (Inherit);
-//  2. the fleet's default categories, each replacing the copy's mode;
-//  3. the fleet's rules (Scheme.Overlay);
-//  4. the rules of each group it is a member of, in ascending name order
-//     (compared without case), each laid with Overlay: a later group wins
-//     over an earlier one, and any group over a fleet rule.
-//
-// After that the scheme is the machine's: its own later edit stands until a
-// layer is laid over it again.
-
 import (
 	"cmp"
 	"encoding/json"
@@ -31,7 +11,6 @@ import (
 	"strings"
 )
 
-// Bounds on "fleet_groups": over one, the key cannot be read.
 const (
 	maxGroups       = 256
 	maxGroupMembers = 4096
@@ -40,28 +19,20 @@ const (
 
 var (
 	groupName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`)
-	// A group name must not pass for a machine id, which a target may also be.
-	idLike = regexp.MustCompile(`(?i)^m[0-9a-f]{16}$`)
+	idLike    = regexp.MustCompile(`(?i)^m[0-9a-f]{16}$`)
 )
 
-// Group is one of the fleet's machine groups: a name, its member machines
-// (ids, never names) and rules laid over each member's scheme when the group
-// is applied. A group holds no categories.
 type Group struct {
-	Name      string            // as first written; unique without regard to case
-	Machines  []string          // member ids, sorted
-	ToolRules map[string]string // pattern -> mode, as tool_rules
+	Name      string
+	Machines  []string
+	ToolRules map[string]string
 }
 
-// groupEntry is one group as "fleet_groups" holds it, under its name.
 type groupEntry struct {
 	Machines  []string          `json:"machines,omitempty"`
 	ToolRules map[string]string `json:"tool_rules,omitempty"`
 }
 
-// ValidGroupName says why name cannot name a group, or nil: 1 to 63 of
-// A-Z a-z 0-9 . _ -, starting with a letter or a digit; not "all" (a bulk
-// target) and not the shape of a machine id.
 func ValidGroupName(name string) error {
 	switch {
 	case !groupName.MatchString(name):
@@ -78,9 +49,6 @@ func (g Group) clone() Group {
 	return Group{Name: g.Name, Machines: slices.Clone(g.Machines), ToolRules: maps.Clone(g.ToolRules)}
 }
 
-// decodeDefaults reads "fleet_permissions": category -> mode, only the
-// categories the operator set for new machines. A file without the key has
-// none.
 func decodeDefaults(raw json.RawMessage) (map[string]string, error) {
 	out := map[string]string{}
 	if len(raw) == 0 {
@@ -103,15 +71,13 @@ func decodeDefaults(raw json.RawMessage) (map[string]string, error) {
 	return out, nil
 }
 
-// decodeGroups reads "fleet_groups", keyed by each name in lower case. One
-// entry it cannot read spoils the whole: a group rule may have been a deny.
 func decodeGroups(raw json.RawMessage) (map[string]Group, error) {
 	out := map[string]Group{}
 	if len(raw) == 0 {
 		return out, nil
 	}
 	var top map[string]json.RawMessage
-	if err := strictJSON(raw, &top, true); err != nil { // true: two names that differ only in case are one name twice
+	if err := strictJSON(raw, &top, true); err != nil {
 		return nil, err
 	}
 	if len(top) > maxGroups {
@@ -134,7 +100,6 @@ func decodeGroups(raw json.RawMessage) (map[string]Group, error) {
 	return out, nil
 }
 
-// group checks one entry and makes it a group.
 func (e groupEntry) group(name string) (Group, error) {
 	if len(e.Machines) > maxGroupMembers {
 		return Group{}, fmt.Errorf("group %s: %d machines, over the %d a group holds", name, len(e.Machines), maxGroupMembers)
@@ -159,7 +124,6 @@ func (e groupEntry) group(name string) (Group, error) {
 	return g, nil
 }
 
-// encodeGroups is groups as "fleet_groups" holds them.
 func encodeGroups(groups map[string]Group) map[string]groupEntry {
 	out := make(map[string]groupEntry, len(groups))
 	for _, g := range groups {
@@ -168,8 +132,6 @@ func encodeGroups(groups map[string]Group) map[string]groupEntry {
 	return out
 }
 
-// layerKey is a layer in a form two readings can be compared by (syncKey):
-// its value, or its own text when it could not be read.
 func layerKey(v any, err error, raw json.RawMessage) string {
 	if err != nil {
 		return rawKey(raw)
@@ -178,12 +140,6 @@ func layerKey(v any, err error, raw json.RawMessage) string {
 	return string(b)
 }
 
-// SetPersistLayers installs the hook that saves the fleet's default
-// categories and groups ("fleet_permissions", "fleet_groups") whenever one
-// changes, with the same contract as SetPersist: the hook calls snapshot and
-// writes what it returned, in one hold of the lock under which the file is
-// read back into LoadLayers. A key that could not be read goes back as it
-// was written; an empty one is nil (left out of the file).
 func (f *Fleet) SetPersistLayers(persist func(snapshot func() (defaults, groups json.RawMessage))) {
 	f.mu.Lock()
 	f.persistLayers = persist
@@ -199,7 +155,6 @@ func (f *Fleet) saveLayers() {
 	}
 }
 
-// snapshotLayers is snapshot for the two layer keys, for the hook alone.
 func (f *Fleet) snapshotLayers() (defaults, groups json.RawMessage) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -221,12 +176,6 @@ func (f *Fleet) snapshotLayers() (defaults, groups json.RawMessage) {
 	return defaults, groups
 }
 
-// LoadLayers applies the settings file's "fleet_permissions" and
-// "fleet_groups" as Load does the schemes: without saving, taking as an edit
-// only what differs from what was last read or handed out to be written.
-// A key that cannot be read is kept as written and named in problems; while
-// it is, no fresh copy can be worked out and (for the groups) none applied or
-// changed. No machine's scheme moves either way.
 func (f *Fleet) LoadLayers(defaults, groups json.RawMessage) (changed int, problems []string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -253,8 +202,6 @@ func (f *Fleet) LoadLayers(defaults, groups json.RawMessage) (changed int, probl
 	return changed, problems
 }
 
-// Defaults are the fleet's default categories for new machines: only those
-// the operator set.
 func (f *Fleet) Defaults() (map[string]string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -272,8 +219,6 @@ func (f *Fleet) groupsUnreadable() error {
 	return fmt.Errorf("fleet: the groups (fleet_groups) can't be read: %w", f.groupsErr)
 }
 
-// SetDefault makes mode category's mode on every machine confirmed or copied
-// again from now on. It moves no machine.
 func (f *Fleet) SetDefault(category, mode string) error {
 	m, ok := ParseMode(mode)
 	switch {
@@ -293,8 +238,6 @@ func (f *Fleet) SetDefault(category, mode string) error {
 	return nil
 }
 
-// UnsetDefault gives category back to the master's copy for new machines;
-// false when it was not set.
 func (f *Fleet) UnsetDefault(category string) (bool, error) {
 	f.mu.Lock()
 	if f.defaultsErr != nil {
@@ -310,7 +253,6 @@ func (f *Fleet) UnsetDefault(category string) (bool, error) {
 	return had, nil
 }
 
-// Groups are the fleet's groups, in name order.
 func (f *Fleet) Groups() ([]Group, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -330,8 +272,6 @@ func (f *Fleet) sortedGroupsLocked(keep func(Group) bool) []Group {
 	return out
 }
 
-// GroupsOf are the groups machine id is a member of, in name order: the
-// order they are laid in.
 func (f *Fleet) GroupsOf(id string) ([]Group, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -345,7 +285,6 @@ func (f *Fleet) groupsOfLocked(id string) ([]Group, error) {
 	return f.sortedGroupsLocked(func(g Group) bool { _, in := slices.BinarySearch(g.Machines, id); return in }), nil
 }
 
-// Group is the group named name, in any case.
 func (f *Fleet) Group(name string) (Group, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -364,8 +303,6 @@ func (f *Fleet) groupLocked(name string) (Group, error) {
 	return g, nil
 }
 
-// editGroup changes the group named name with edit, under the fleet's lock,
-// and saves when edit reports a change. A group's change moves no machine.
 func (f *Fleet) editGroup(name string, edit func(g *Group) (bool, error)) (Group, error) {
 	f.mu.Lock()
 	g, err := f.groupLocked(name)
@@ -383,7 +320,6 @@ func (f *Fleet) editGroup(name string, edit func(g *Group) (bool, error)) (Group
 	return g, err
 }
 
-// CreateGroup makes an empty group.
 func (f *Fleet) CreateGroup(name string) (Group, error) {
 	if err := ValidGroupName(name); err != nil {
 		return Group{}, err
@@ -407,7 +343,6 @@ func (f *Fleet) CreateGroup(name string) (Group, error) {
 	return g.clone(), nil
 }
 
-// DeleteGroup removes a group. Its members' schemes keep what it laid.
 func (f *Fleet) DeleteGroup(name string) (Group, error) {
 	f.mu.Lock()
 	g, err := f.groupLocked(name)
@@ -421,7 +356,6 @@ func (f *Fleet) DeleteGroup(name string) (Group, error) {
 	return g.clone(), err
 }
 
-// AddMembers puts machines ids into a group; added are those not in it yet.
 func (f *Fleet) AddMembers(name string, ids []string) (added []string, err error) {
 	for _, id := range ids {
 		if !machineID.MatchString(id) {
@@ -446,8 +380,6 @@ func (f *Fleet) AddMembers(name string, ids []string) (added []string, err error
 	return added, err
 }
 
-// RemoveMembers takes machines ids out of a group; removed are those that
-// were in it.
 func (f *Fleet) RemoveMembers(name string, ids []string) (removed []string, err error) {
 	_, err = f.editGroup(name, func(g *Group) (bool, error) {
 		for _, id := range ids {
@@ -461,8 +393,6 @@ func (f *Fleet) RemoveMembers(name string, ids []string) (removed []string, err 
 	return removed, err
 }
 
-// LeaveGroups takes machine id out of every group, as a revoke that deletes
-// its scheme does, and names the groups it left.
 func (f *Fleet) LeaveGroups(id string) ([]string, error) {
 	f.mu.Lock()
 	if f.groupsErr != nil {
@@ -485,7 +415,6 @@ func (f *Fleet) LeaveGroups(id string) ([]string, error) {
 	return left, nil
 }
 
-// SetGroupRule sets one of a group's rules. It moves no machine.
 func (f *Fleet) SetGroupRule(name, pattern, mode string) error {
 	pattern = strings.TrimSpace(pattern)
 	if err := validRulePattern(pattern); err != nil {
@@ -499,13 +428,12 @@ func (f *Fleet) SetGroupRule(name, pattern, mode string) error {
 		if _, have := g.ToolRules[pattern]; !have && len(g.ToolRules) >= maxGroupRules {
 			return false, fmt.Errorf("group %s has %d rules, as many as a group holds", g.Name, maxGroupRules)
 		}
-		g.ToolRules[pattern] = m.String() // never nil: decodeGroups and CreateGroup make the map
+		g.ToolRules[pattern] = m.String()
 		return true, nil
 	})
 	return err
 }
 
-// RemoveGroupRule removes one of a group's rules; false when it had none.
 func (f *Fleet) RemoveGroupRule(name, pattern string) (bool, error) {
 	pattern = strings.TrimSpace(pattern)
 	had := false
@@ -517,11 +445,6 @@ func (f *Fleet) RemoveGroupRule(name, pattern string) (bool, error) {
 	return had && err == nil, err
 }
 
-// Fresh is the scheme machine id would start with if it were confirmed now:
-// Inherit (the master's copy, with the default categories and the fleet's
-// rules), then the rules of each of id's groups in name order. It
-// changes nothing. Where Inherit is refused, or the groups can't be read, so
-// is this: a group rule may have been a deny.
 func (f *Fleet) Fresh(id string, local Scheme) (Scheme, error) {
 	s, err := f.Inherit(local)
 	if err != nil {
@@ -537,11 +460,6 @@ func (f *Fleet) Fresh(id string, local Scheme) (Scheme, error) {
 	return s, nil
 }
 
-// Reapply lays the fleet's rules and then the rules of each of machine id's
-// groups, in name order, over the scheme it has, and saves: Apply fleet
-// rules, and applying a group. Its categories stay, and so does every rule of
-// its own that no laid rule answers for. groups names the groups laid. It is
-// refused while the fleet's rules or its groups can't be read.
 func (f *Fleet) Reapply(id string) (groups []string, err error) {
 	f.mu.Lock()
 	s, groups, err := f.appliedLocked(id)
@@ -555,9 +473,6 @@ func (f *Fleet) Reapply(id string) (groups []string, err error) {
 	return groups, nil
 }
 
-// Applied is what Reapply would make of machine id's scheme now, and changes
-// nothing: for showing how far a machine is from its layers before the
-// operator applies them. It is refused where Reapply is.
 func (f *Fleet) Applied(id string) (Scheme, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -565,9 +480,6 @@ func (f *Fleet) Applied(id string) (Scheme, error) {
 	return s, err
 }
 
-// appliedLocked lays the fleet's rules and then the rules of each of id's
-// groups, in name order, over the scheme id has, and names the groups laid.
-// f.mu is held; nothing is changed.
 func (f *Fleet) appliedLocked(id string) (s Scheme, groups []string, err error) {
 	m := f.machines[id]
 	switch {
@@ -588,14 +500,9 @@ func (f *Fleet) appliedLocked(id string) (s Scheme, groups []string, err error) 
 	return s, groups, nil
 }
 
-// MasterCopy is the category modes a new machine takes from local, the
-// master's local scheme, before any fleet default: the master's own (the
-// first step of Inherit). Computer use is not copied: allowing the agent the
-// master's own screen says nothing about another machine's, so a new machine
-// asks until the fleet's defaults or that machine's scheme say otherwise.
 func MasterCopy(local Scheme) map[string]string {
 	out := make(map[string]string, len(Categories))
-	modes := SavedModes(local.Permissions) // as the master reads them: an entry it skips is not copied
+	modes := SavedModes(local.Permissions)
 	for _, c := range Categories {
 		out[c] = modes[c].String()
 	}

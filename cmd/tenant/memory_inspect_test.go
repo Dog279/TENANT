@@ -15,8 +15,6 @@ import (
 	"tenant/internal/memory/sme"
 )
 
-// inspectRig is the dashboard memory adapter over real stores, able to embed
-// new versions.
 func inspectRig(t *testing.T) (dashMemory, *semantic.Store, *episodic.Store) {
 	t.Helper()
 	d, ss, es, _ := dashMemTestRig(t)
@@ -159,7 +157,7 @@ func TestDashMemory_EditNeedsAnEmbedder(t *testing.T) {
 func TestDashMemory_RestoreFactVersion(t *testing.T) {
 	d, ss, _ := inspectRig(t)
 	ctx := context.Background()
-	d.c.embedderID = "" // falls back to the fact's own embedder
+	d.c.embedderID = ""
 	oldID, err := ss.Insert(ctx, mkDashFact("User lives in Berlin", nil))
 	if err != nil {
 		t.Fatal(err)

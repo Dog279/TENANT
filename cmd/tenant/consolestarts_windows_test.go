@@ -27,25 +27,7 @@ import (
 	"tenant/internal/procprotect"
 )
 
-// Console starts (TEN-535 round three). Process protection makes Tenant
-// leave its console and join it again at every start, and round two of the
-// independent test lost the keyboard in about one start in four of `tenant
-// chat` alone on a pseudo console: the rejoin closed a stream it had just
-// opened. This starts the real binary, `chat` and the terminal UI, in every
-// shape a console start has, types a line at the console, and wants the
-// answer on it and a clean exit:
-//
-//	alone on an ordinary console (created hidden);
-//	alone on a pseudo console (no window; the host Windows Terminal uses),
-//	started the way Windows Terminal starts a program;
-//	from cmd.exe on each, where cmd keeps the console while Tenant is away;
-//	on a console of its own with all three streams redirected to pipes.
-//
-// One start of each in an ordinary test run. TENANT_CONSOLE_STARTS=200 is
-// the soak: that many consecutive starts of each, any failure fails it.
-// Nothing here shows a window.
-
-const envConsoleDriver = "TENANT_CONSOLE_DRIVER" // this test binary, run as the program that types at a victim's console
+const envConsoleDriver = "TENANT_CONSOLE_DRIVER"
 
 func consoleDriverIfAsked() {
 	if pid, err := strconv.Atoi(os.Getenv(envConsoleDriver)); err == nil {
@@ -53,10 +35,9 @@ func consoleDriverIfAsked() {
 	}
 }
 
-// testConsole is the console a start runs on, as the test reaches it.
 type testConsole interface {
-	typeText(s string) error // keys typed at the console
-	text() string            // what is, or has been, on it
+	typeText(s string) error
+	text() string
 	close()
 }
 
@@ -65,17 +46,13 @@ var (
 	ansi        = regexp.MustCompile("\x1b\\][^\x07\x1b]*(\x07|\x1b\\\\)|\x1b\\[[0-9;?]*[ -/]*[@-~]|\x1b[@-Z\\\\^_=>]")
 )
 
-// squeezed is s without escape sequences and without white space: what a
-// console shows, however its host chose to draw the gaps.
 func squeezed(s string) string {
 	return strings.Join(strings.Fields(ansi.ReplaceAllString(s, " ")), "")
 }
 
-// ---- a pseudo console ----
-
 type ptyConsole struct {
 	hpc     windows.Handle
-	in, out windows.Handle // this end
+	in, out windows.Handle
 	mu      sync.Mutex
 	seen    strings.Builder
 	done    chan struct{}
@@ -91,7 +68,7 @@ func newPtyConsole() (*ptyConsole, error) {
 	}
 	p := &ptyConsole{in: inW, out: outR, done: make(chan struct{})}
 	err := windows.CreatePseudoConsole(windows.Coord{X: 120, Y: 40}, inR, outW, 0, &p.hpc)
-	windows.CloseHandle(inR) // the pseudo console has its own
+	windows.CloseHandle(inR)
 	windows.CloseHandle(outW)
 	if err != nil {
 		return nil, err
@@ -108,8 +85,6 @@ func newPtyConsole() (*ptyConsole, error) {
 			p.mu.Lock()
 			p.seen.WriteString(chunk)
 			p.mu.Unlock()
-			// What a terminal answers when its host asks what it is and
-			// where the cursor is.
 			var w uint32
 			if strings.Contains(chunk, "\x1b[c") {
 				_ = windows.WriteFile(p.in, []byte("\x1b[?61;4;6;7;14;21;22;23;24;28;32;42c"), &w, nil)
@@ -134,7 +109,7 @@ func (p *ptyConsole) text() string {
 }
 
 func (p *ptyConsole) close() {
-	windows.ClosePseudoConsole(p.hpc) // ends what is still on it
+	windows.ClosePseudoConsole(p.hpc)
 	windows.CloseHandle(p.in)
 	select {
 	case <-p.done:
@@ -143,11 +118,6 @@ func (p *ptyConsole) close() {
 	windows.CloseHandle(p.out)
 }
 
-// ---- an ordinary console, hidden, reached through a second process ----
-
-// hiddenConsole talks to this test binary run as consoleDriver, which joins
-// the victim's console: a process is on one console at a time, and the test
-// keeps its own.
 type hiddenConsole struct {
 	cmd  *exec.Cmd
 	say  *bufio.Writer
@@ -213,9 +183,6 @@ func (h *hiddenConsole) close() {
 	_ = h.cmd.Wait()
 }
 
-// consoleDriver is this test binary as the program at a victim's console:
-// it leaves its own (which has no window), joins the victim's, and types and
-// reads the screen as it is told on its standard input. It starts nothing.
 func consoleDriver(pid uint32) {
 	_, _, _ = conKernel32.NewProc("FreeConsole").Call()
 	joined := false
@@ -230,7 +197,7 @@ func consoleDriver(pid uint32) {
 		os.Exit(1)
 	}
 	fmt.Println("joined")
-	type keyRecord struct { // INPUT_RECORD holding a KEY_EVENT_RECORD
+	type keyRecord struct {
 		EventType uint16
 		_         uint16
 		KeyDown   int32
@@ -256,7 +223,7 @@ func consoleDriver(pid uint32) {
 				case '\r':
 					vk = 0x0D
 				case 0x1a:
-					vk, ctl = 'Z', 0x0008 // LEFT_CTRL_PRESSED
+					vk, ctl = 'Z', 0x0008
 				}
 				keys = append(keys, keyRecord{EventType: 1, KeyDown: 1, Repeat: 1, VKey: vk, Char: uint16(r), Control: ctl},
 					keyRecord{EventType: 1, KeyDown: 0, Repeat: 1, VKey: vk, Char: uint16(r), Control: ctl})
@@ -290,14 +257,14 @@ func consoleDriver(pid uint32) {
 				windows.CloseHandle(out)
 			}
 			fmt.Println(base64.StdEncoding.EncodeToString([]byte(text.String())))
-		case "break": // Ctrl-Break at the console, for every program on it but this one
+		case "break":
 			_, _, _ = conKernel32.NewProc("SetConsoleCtrlHandler").Call(windows.NewCallback(func(uint32) uintptr { return 1 }), 1)
 			if err := windows.GenerateConsoleCtrlEvent(windows.CTRL_BREAK_EVENT, 0); err != nil {
 				fmt.Println("not sent: " + err.Error())
 			} else {
 				fmt.Println("sent")
 			}
-		case "clients": // the processes on the console, this one among them
+		case "clients":
 			buf := make([]uint32, 64)
 			n, _, _ := conKernel32.NewProc("GetConsoleProcessList").Call(uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
 			fmt.Println(strings.Trim(fmt.Sprint(buf[:min(int(n), len(buf))]), "[]"))
@@ -306,13 +273,11 @@ func consoleDriver(pid uint32) {
 	os.Exit(0)
 }
 
-// ---- one start ----
-
 type consoleShape struct {
 	name  string
-	pty   bool // a pseudo console; otherwise an ordinary console, created hidden
-	cmd   bool // started by cmd.exe on that console; otherwise alone on it
-	pipes bool // alone on a hidden console, with all three streams redirected to pipes
+	pty   bool
+	cmd   bool
+	pipes bool
 }
 
 var consoleShapes = []consoleShape{
@@ -323,7 +288,6 @@ var consoleShapes = []consoleShape{
 	{name: "with its streams redirected to pipes", pipes: true},
 }
 
-// consoleStart is one program started on a console of the test's making.
 type consoleStart struct {
 	process windows.Handle
 	pid     uint32
@@ -339,7 +303,6 @@ func (s *consoleStart) end() {
 	}
 }
 
-// exited waits for the program and returns its exit code.
 func (s *consoleStart) exited(d time.Duration) (uint32, error) {
 	if ev, _ := windows.WaitForSingleObject(s.process, uint32(d/time.Millisecond)); ev != windows.WAIT_OBJECT_0 {
 		return 0, errors.New("it is still running")
@@ -369,7 +332,6 @@ func startOnConsole(sh consoleShape, cmd *exec.Cmd) (*consoleStart, error) {
 		}
 		attrs, err := windows.NewProcThreadAttributeList(1)
 		if err == nil {
-			// The attribute's value is the pseudo console's handle itself, passed where a pointer goes.
 			err = attrs.Update(windows.PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, *(*unsafe.Pointer)(unsafe.Pointer(&p.hpc)), unsafe.Sizeof(p.hpc))
 		}
 		if err != nil {
@@ -380,7 +342,7 @@ func startOnConsole(sh consoleShape, cmd *exec.Cmd) (*consoleStart, error) {
 		var si windows.StartupInfoEx
 		si.Cb = uint32(unsafe.Sizeof(si))
 		si.ProcThreadAttributeList = attrs.List()
-		si.Flags = windows.STARTF_USESTDHANDLES // none named: as Windows Terminal starts a program
+		si.Flags = windows.STARTF_USESTDHANDLES
 		if err := windows.CreateProcess(nil, cmdline, nil, nil, false,
 			windows.EXTENDED_STARTUPINFO_PRESENT|windows.CREATE_UNICODE_ENVIRONMENT, &block[0], nil, &si.StartupInfo, &pi); err != nil {
 			p.close()
@@ -407,7 +369,6 @@ func startOnConsole(sh consoleShape, cmd *exec.Cmd) (*consoleStart, error) {
 	return s, nil
 }
 
-// waitForText waits until the console has shown want.
 func waitForText(c testConsole, want string, d time.Duration) error {
 	want = squeezed(want)
 	for deadline := time.Now().Add(d); ; time.Sleep(25 * time.Millisecond) {
@@ -424,17 +385,12 @@ func waitForText(c testConsole, want string, d time.Duration) error {
 	}
 }
 
-// cleanStart is one start of verb ("chat" or "tui") in shape: a line typed
-// at the console is answered on it, and the program ends cleanly when told.
 func cleanStart(u *tenantUnderTest, sh consoleShape, verb string, n int) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	report := filepath.Join(u.home, "report.json")
 	_ = os.Remove(report)
 	cmd := u.command(ctx, []string{"TENANT_TEST_REPORT=" + report}, verb, "--backend", "echo", "--data", u.data, "--config", u.cfg)
-	// Every start leaves its console and joins it again: the control is
-	// applied in every shape counted here, and a start where it is not is
-	// not a clean one.
 	rejoined := func(err error) error {
 		var r procprotect.Report
 		b, rerr := os.ReadFile(report)
@@ -454,18 +410,14 @@ func cleanStart(u *tenantUnderTest, sh consoleShape, verb string, n int) error {
 		}
 		return err
 	}
-	// The echo backend's answer begins the same way whatever it remembers
-	// of earlier starts, and nothing else on the console says it.
 	line, answer := fmt.Sprintf("start %d of %s", n, verb), "echo[dev backend]"
-	prompt, bye := "you>", "\x1a\r" // Ctrl-Z: the end of the input
+	prompt, bye := "you>", "\x1a\r"
 	if verb == "tui" {
 		prompt, bye = "/help", "/exit\r"
 	}
 	bad := []string{"handle is invalid", "error making raw", "parameter is incorrect", "panic:"}
 
 	if sh.pipes {
-		// A console of its own, hidden, and nothing of it used: the input is
-		// a pipe, and so are the outputs. Only chat runs so (tuiNeedsConsole).
 		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NEW_CONSOLE}
 		cmd.Stdin = strings.NewReader(line + "\n")
 		out, err := cmd.CombinedOutput()
@@ -482,8 +434,6 @@ func cleanStart(u *tenantUnderTest, sh consoleShape, verb string, n int) error {
 	fail := func(err error) error {
 		err = rejoined(err)
 		if h, ok := s.console.(*hiddenConsole); ok && err != nil && !sh.cmd {
-			// Whether the program is on its console at all: one that left it
-			// for good (console_windows.go) shows nothing and reads nothing.
 			if on, _ := h.ask("clients"); !slices.Contains(strings.Fields(on), strconv.Itoa(int(s.pid))) {
 				err = fmt.Errorf("%w (it is not on its console, whose programs are %q)", err, on)
 			}
@@ -514,23 +464,13 @@ func cleanStart(u *tenantUnderTest, sh consoleShape, verb string, n int) error {
 	return fail(nil)
 }
 
-// A Ctrl-Break at serve's console stops serve, cleanly and quietly: the
-// helper that owns serve's window shares the console, takes no notice, and
-// goes when serve has gone, so the stop logs nothing about it (TEN-535
-// round three: it used to end with serve's console, and serve logged it as
-// unavailable during a clean stop).
 func TestCtrlBreakStopsServeQuietly(t *testing.T) {
-	forcedControls(t) // skips where there are no controls
+	forcedControls(t)
 	bin := protectTestBinary(t)
 	removeTestExclusion(t, bin)
 	u := newTenantUnderTest(t, bin)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	// A stop that runs past its budget is serve's error, exit code 1, and the
-	// budget of a serve started by hand is five seconds. That is not what
-	// this test is about, and a loaded runner once took longer (TEN-661): so
-	// this serve has a budget a runner fits in, and a stop that would have
-	// overrun the five seconds is reported with what serve logged of it.
 	const byHand, budget = 5 * time.Second, time.Minute
 	s, err := startOnConsole(consoleShapes[0], u.command(ctx, nil, append(u.startArgs("serve"), "--stop-budget", budget.String())...))
 	if err != nil {
@@ -563,10 +503,6 @@ func TestCtrlBreakStopsServeQuietly(t *testing.T) {
 	})
 }
 
-// stopRecord is what a serve that has stopped left to read: the end of its
-// console, and its system log from the first line of the shutdown on, where
-// each stage and each component says when it stopped. It is what tells a
-// slow step from a stop that went wrong.
 func stopRecord(c testConsole, dataDir string) string {
 	screen := strings.TrimSpace(ansi.ReplaceAllString(c.text(), ""))
 	if len(screen) > 800 {
@@ -584,7 +520,6 @@ func stopRecord(c testConsole, dataDir string) string {
 				break
 			}
 		}
-		// A step back, for the components that stop before the stages begin.
 		logged = append(logged, lines[max(0, min(from, len(lines))-6):]...)
 	}
 	if len(logged) > 80 {
@@ -599,9 +534,9 @@ func stopRecord(c testConsole, dataDir string) string {
 }
 
 func TestConsoleStartsAreClean(t *testing.T) {
-	forcedControls(t) // skips where there are no controls
+	forcedControls(t)
 	bin := protectTestBinary(t)
-	removeTestExclusion(t, bin) // every start below applies every control for real
+	removeTestExclusion(t, bin)
 	starts := 1
 	if v, err := strconv.Atoi(os.Getenv("TENANT_CONSOLE_STARTS")); err == nil && v > 0 {
 		starts = v
@@ -609,10 +544,6 @@ func TestConsoleStartsAreClean(t *testing.T) {
 	for _, verb := range []string{"chat", "tui"} {
 		for _, sh := range consoleShapes {
 			if sh.pipes && verb == "tui" {
-				// tuiNeedsConsole: with all three streams redirected the
-				// terminal UI prints "starting tenant…" and never draws, on a
-				// build with the controls compiled out (-tags debugattach) as
-				// on this one. Not a shape it runs in, so not one to count.
 				continue
 			}
 			t.Run(verb+" "+sh.name, func(t *testing.T) {

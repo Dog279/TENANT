@@ -7,8 +7,6 @@ import (
 	"time"
 )
 
-// An event survives its wire form exactly: typed data, sensitive flags,
-// channel, level and every correlation and process field.
 func TestEventJSONRoundTrip(t *testing.T) {
 	at := time.Date(2026, 9, 27, 14, 3, 11, 123456789, time.UTC)
 	in := Event{Seq: 42, Log: "discord", Provider: "discord", ID: 2001, Version: 1, Time: at,
@@ -33,8 +31,6 @@ func TestEventJSONRoundTrip(t *testing.T) {
 	}
 }
 
-// A writer outside Tenant sends plain JSON: no dtypes, a level by name.
-// Types come from the values, nothing is sensitive, an unknown level is info.
 func TestEventJSONFromAnOutsideWriter(t *testing.T) {
 	var e Event
 	if err := json.Unmarshal([]byte(`{"log":"ext.deploy","msg":"deployed","level":"loud",

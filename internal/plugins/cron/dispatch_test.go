@@ -9,7 +9,6 @@ import (
 	"tenant/internal/model"
 )
 
-// fakeManager records calls and returns canned results.
 type fakeManager struct {
 	jobs      []JobView
 	addErr    error
@@ -47,7 +46,6 @@ func call(name, args string) model.ToolCall {
 	return model.ToolCall{Name: name, Arguments: json.RawMessage(args)}
 }
 
-// approve is an operator who says yes to every change.
 func approve(context.Context, string, string) bool { return true }
 
 func TestToolsGating(t *testing.T) {
@@ -69,18 +67,15 @@ func TestToolsGating(t *testing.T) {
 func TestDispatchAddValidation(t *testing.T) {
 	f := &fakeManager{}
 	d := NewDispatcher(f, approve)
-	// Missing spec.
 	if out, isErr, _ := d.Dispatch(context.Background(), call("cron_add", `{"prompt":"x"}`)); !isErr || !strings.Contains(out, "spec is required") {
 		t.Errorf("missing spec: out=%q isErr=%v", out, isErr)
 	}
-	// Missing prompt.
 	if out, isErr, _ := d.Dispatch(context.Background(), call("cron_add", `{"spec":"@every 5m"}`)); !isErr || !strings.Contains(out, "is required") {
 		t.Errorf("missing prompt: out=%q isErr=%v", out, isErr)
 	}
 	if f.addCalls != 0 {
 		t.Error("validation failures must not reach the manager")
 	}
-	// Valid.
 	out, isErr, _ := d.Dispatch(context.Background(), call("cron_add", `{"spec":"@every 5m","prompt":"do x","name":"n"}`))
 	if isErr || !strings.Contains(out, "abc123") {
 		t.Errorf("valid add: out=%q isErr=%v", out, isErr)
@@ -103,10 +98,6 @@ func TestDispatchAddThreadsTZ(t *testing.T) {
 	}
 }
 
-// TEN-670: every change the agent makes asks the operator first, naming what
-// it would do, and does nothing on a no or with nobody to ask; a job that runs
-// commands the agent never schedules, turns on or runs, whatever the answer
-// would be, and nobody is asked about it.
 func TestCronToolsAskAndRefuseCommandJobs(t *testing.T) {
 	ctx := context.Background()
 	jobs := []JobView{
@@ -193,7 +184,6 @@ func TestDispatchRemoveAndEnableAndRun(t *testing.T) {
 	if out, _, _ := d.Dispatch(context.Background(), call("cron_set_enabled", `{"id":"x","enabled":false}`)); !strings.Contains(out, "disabled") {
 		t.Errorf("set_enabled: %q", out)
 	}
-	// enabled missing -> error, no manager call counted beyond the prior one
 	if out, isErr, _ := d.Dispatch(context.Background(), call("cron_set_enabled", `{"id":"x"}`)); !isErr || !strings.Contains(out, "enabled is required") {
 		t.Errorf("set_enabled missing flag: %q isErr=%v", out, isErr)
 	}
@@ -219,8 +209,6 @@ func TestDispatchUnknownTool(t *testing.T) {
 	}
 }
 
-// A card a relay cuts to 300 characters still shows the schedule and the
-// prompt: they come first, and the name the model chose is capped and last.
 func TestCronCardShowsWhatTheJobDoesFirst(t *testing.T) {
 	var asked string
 	d := NewDispatcher(&fakeManager{}, func(_ context.Context, _, detail string) bool {

@@ -18,8 +18,6 @@ func linuxControls(dumpableOK bool) []procprotect.Control {
 
 const scopeLine = "kernel.yama.ptrace_scope=1 (the system's own setting, not what protects Tenant)"
 
-// Doctor's check: each control as on or off, the flag first with the
-// system's own setting after it, what stays readable, and the limits.
 func TestProcessProtectionCheck(t *testing.T) {
 	audit := func(r procprotect.Report, goos string, secretEnv []string, gotraceback string) processProtectionAudit {
 		return newProcessProtectionAudit(r, goos, []string{scopeLine}, secretEnv, gotraceback)
@@ -65,9 +63,6 @@ func TestProcessProtectionCheck(t *testing.T) {
 		t.Errorf("macOS with a secret in the environment: %+v", r)
 	}
 
-	// GOTRACEBACK=crash: moot on Linux while the flag is off, said so; a
-	// warning where the control that stops the dump is missing, and always on
-	// Windows; wer means something on Windows only.
 	r = processProtectionCheck(audit(ok, "linux", nil, "crash"), "linux")
 	if r.Status != statusOK || !strings.Contains(r.Detail, "GOTRACEBACK=crash asks the Go runtime for a memory dump") || !strings.Contains(r.Detail, "is what stops the dump") {
 		t.Errorf("crash on Linux: %+v", r)
@@ -89,9 +84,6 @@ func TestProcessProtectionCheck(t *testing.T) {
 		t.Errorf("GOTRACEBACK=all asks for no dump: %+v", r)
 	}
 
-	// A running Tenant's answer (procprotect.Now): a control undone since it
-	// started is off, and a restart is the fix, not an acknowledgement; one
-	// that cannot be read again says so.
 	running := procprotect.Report{PID: 7, Controls: []procprotect.Control{
 		{ID: "linux.dumpable", Name: "memory reads refused", OK: true, AsAtStart: true, Note: "a note"},
 		{ID: "linux.core-limit", Name: "no core file", Undone: true, Leaves: "a core file",
@@ -104,9 +96,6 @@ func TestProcessProtectionCheck(t *testing.T) {
 		t.Errorf("a control undone since the start: %+v", r)
 	}
 
-	// What a program of the same user can still do, in plain words: on
-	// Windows, end single threads, and reach in through the starter's handle;
-	// everywhere, get in before the controls are applied.
 	r = processProtectionCheck(audit(win, "windows", nil, ""), "windows")
 	for _, want := range []string{"not stopped: a program of the same user can end Tenant, and can end, wait for and resume each of its threads",
 		"not stopped: whoever started Tenant holds a handle to it from before these controls",
@@ -117,12 +106,10 @@ func TestProcessProtectionCheck(t *testing.T) {
 	}
 }
 
-// Doctor reports the Tenant that is running, as that process says it stands
-// now, and says whose controls it lists either way.
 func TestProcessProtectionAsksTheRunningTenant(t *testing.T) {
 	prev := protection
 	t.Cleanup(func() { protection = prev })
-	protection = procprotect.Report{Controls: linuxControls(true)} // this command's own: all on
+	protection = procprotect.Report{Controls: linuxControls(true)}
 	ask := func(addr string) checkResult {
 		return checkProcessProtection(context.Background(), serveEnv(addr))
 	}
@@ -137,7 +124,6 @@ func TestProcessProtectionAsksTheRunningTenant(t *testing.T) {
 		t.Errorf("a running Tenant's answer: %+v", r)
 	}
 
-	// One from before it said: this binary's own, and doctor says so.
 	old, done2 := serveStatusServer(t, `{"status":"ok","version":"0.1.0"}`)
 	defer done2()
 	r = ask(old)
@@ -146,7 +132,6 @@ func TestProcessProtectionAsksTheRunningTenant(t *testing.T) {
 		t.Errorf("a running Tenant that does not say: %+v", r)
 	}
 
-	// None running: what a start would get.
 	r = ask("127.0.0.1:1")
 	if r.Status != statusOK || !strings.HasPrefix(r.Detail, "No running Tenant answered (no hub reachable at 127.0.0.1:1 (not running)). This is what a start would get:") ||
 		!strings.Contains(r.Detail, "on:  no core file") {
@@ -154,9 +139,6 @@ func TestProcessProtectionAsksTheRunningTenant(t *testing.T) {
 	}
 }
 
-// The audit raises a finding when a control is off, when the build has
-// protection compiled out, and when a secret is in the environment where the
-// system shows it; and none otherwise.
 func TestProcessProtectionFindings(t *testing.T) {
 	find := func(a processProtectionAudit) map[string]securityFinding {
 		report := securityAuditReport{ProcessProtection: a}
@@ -189,7 +171,6 @@ func TestProcessProtectionFindings(t *testing.T) {
 	}
 }
 
-// The check and the audit section read what main recorded for this process.
 func TestProcessProtectionReportsThisProcess(t *testing.T) {
 	prev := protection
 	t.Cleanup(func() { protection = prev })

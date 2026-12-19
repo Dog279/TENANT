@@ -13,13 +13,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// sqliteShared is where SQLite takes its shared lock on a database file:
-// the 510 bytes after the pending and reserved bytes.
 const sqliteShared = 0x40000002
 
-// TestLogbookLockProbe runs in a second process: it reports whether another
-// process holds SQLite's shared lock on the database at
-// TENANT_LOGBOOK_PROBE. POSIX shows a process only the locks of others.
 func TestLogbookLockProbe(t *testing.T) {
 	path := os.Getenv("TENANT_LOGBOOK_PROBE")
 	if path == "" {
@@ -39,11 +34,6 @@ func TestLogbookLockProbe(t *testing.T) {
 	os.Stdout.WriteString("held by " + strconv.Itoa(int(lk.Pid)) + "\n")
 }
 
-// A WAL connection holds a shared lock on its database for as long as it is
-// open; it is how another process's last connection knows not to checkpoint
-// and delete the WAL under it. A backup taken while this process has
-// logbook.db open must leave that lock in place: opening and closing the raw
-// file would drop it.
 func TestBackupKeepsTheLocksOnAnOpenLogbook(t *testing.T) {
 	tr := newTree(t, false)
 	path := filepath.Join(tr.data, "logs", "logbook.db")

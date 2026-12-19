@@ -22,11 +22,6 @@ func (f *fakeDesktop) Set(on bool, surface string) error {
 	return nil
 }
 
-// The Approvals & safety page has the switch for computer use. It is turned
-// on only after the confirmation step and only from a signed-in browser,
-// which may be on another computer (a server's dashboard is opened from
-// elsewhere); the API key does not turn it on. It is turned off from
-// anywhere.
 func TestComputerUseSwitchOnTheSafetyPage(t *testing.T) {
 	f := &fakeDesktop{built: true}
 	s := fleetServer(nil)
@@ -79,7 +74,6 @@ func TestComputerUseSwitchOnTheSafetyPage(t *testing.T) {
 		t.Error("switching it off from elsewhere was not taken")
 	}
 
-	// Where the screen tools are not built, there is no card and no switch.
 	f.built, f.calls = false, nil
 	if body := page(); strings.Contains(body, `id="computer-use"`) {
 		t.Error("the page shows a switch where the screen tools are not built")
@@ -89,11 +83,6 @@ func TestComputerUseSwitchOnTheSafetyPage(t *testing.T) {
 	}
 }
 
-// A confirmed machine's page has that machine's switch for computer use,
-// asked of the machine as the page is drawn. It is turned on only after the
-// confirmation step and from a signed-in browser, wherever it is, not with
-// the API key; it is turned off from anywhere. An offline machine has no
-// switch to turn.
 func TestComputerUseOnAFleetMachinesPage(t *testing.T) {
 	f := fleetFake(3)
 	s := fleetServer(f)
@@ -153,7 +142,6 @@ func TestComputerUseOnAFleetMachinesPage(t *testing.T) {
 		t.Error("switching off from elsewhere was not taken")
 	}
 
-	// What the machine cannot say or do is said in plain words, with no switch.
 	set(func() { f.noDesktop = true })
 	if body := page(fleetConfirmed); !strings.Contains(body, "not built for this machine") || strings.Contains(body, `action="/fleet/desktop"`) {
 		t.Error("a machine with no screen tools has a switch on its page")

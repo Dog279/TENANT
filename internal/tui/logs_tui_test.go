@@ -13,13 +13,12 @@ import (
 	"tenant/internal/logs/event"
 )
 
-// fakeLogs is a stub LogsControl that records calls and serves seeded events.
 type fakeLogs struct {
 	evs       []event.Event
 	err       error
 	queries   []string
 	live      chan event.Event
-	followed  string // filter@cursor
+	followed  string
 	followCtx context.Context
 	details   []uint64
 	timelines []string
@@ -68,8 +67,6 @@ func newLogsModel(c *fakeLogs) *model {
 	return m
 }
 
-// step runs cmd as the program would and feeds its message back, returning
-// the command that follows.
 func step(t *testing.T, m *model, cmd tea.Cmd) tea.Cmd {
 	t.Helper()
 	if cmd == nil {
@@ -97,7 +94,6 @@ func logsKeyMsg(s string) tea.KeyMsg {
 	return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)}
 }
 
-// press sends a key and runs the request it starts, if any.
 func press(t *testing.T, m *model, k string) {
 	t.Helper()
 	if _, cmd := m.Update(logsKeyMsg(k)); cmd != nil {
@@ -214,13 +210,11 @@ func TestLogs_CorrelatedTimeline(t *testing.T) {
 	if out := stripANSI(m.View()); !strings.Contains(out, "correlated · Run 3f2a9c: ok") || !strings.Contains(out, "turn started") {
 		t.Errorf("timeline:\n%s", out)
 	}
-	// From the timeline, an event's detail, and c there pivots again.
 	press(t, m, "enter")
 	press(t, m, "c")
 	if len(fl.timelines) != 2 || len(m.logs.views) != 4 {
 		t.Errorf("c from a detail: timelines=%v views=%d", fl.timelines, len(m.logs.views))
 	}
-	// An event with nothing to correlate says so and stays put.
 	m.logs.views = m.logs.views[:1]
 	press(t, m, "up")
 	press(t, m, "c")
@@ -245,7 +239,6 @@ func TestLogs_FollowTailsLive(t *testing.T) {
 	if out := stripANSI(m.View()); !strings.Contains(out, "live one") || !strings.Contains(out, "· live") {
 		t.Errorf("tail:\n%s", out)
 	}
-	// Moved off the newest, the selection stays put as more arrive.
 	press(t, m, "up")
 	fl.live <- event.Event{Seq: 4, Provider: "cron", Level: event.Info, Msg: "live two"}
 	step(t, m, listen)
@@ -258,7 +251,6 @@ func TestLogs_FollowTailsLive(t *testing.T) {
 	}
 }
 
-// Log text is untrusted: escape sequences never reach the terminal (§11).
 func TestLogs_EscapeSequencesStripped(t *testing.T) {
 	evs := logsEvents(1)
 	evs[0].Msg = "\x1b[31mred\x1b[0m alert\x1b]0;evil title\x07 done\r\nnext\u009b2J"
@@ -289,8 +281,6 @@ func TestLogs_Unavailable(t *testing.T) {
 	}
 }
 
-// The activity feed scrolls from the keyboard, so it still scrolls after
-// /mouse off.
 func TestFeed_KeyboardScroll(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})

@@ -11,8 +11,6 @@ type codeBlockParser struct {
 
 var defaultCodeBlockParser = &codeBlockParser{}
 
-// NewCodeBlockParser returns a new BlockParser that
-// parses code blocks.
 func NewCodeBlockParser() BlockParser {
 	return defaultCodeBlockParser
 }
@@ -29,7 +27,6 @@ func (b *codeBlockParser) Open(_ ast.Node, reader text.Reader, _ Context) (ast.N
 	}
 	node := ast.NewCodeBlock(ast.CodeBlockKindIndented, text.Lines{})
 	segment = text.NewSegmentPadding(segment.Start+pos, segment.Stop, padding)
-	// if code block line starts with a tab, keep a tab as it is.
 	if segment.Padding != 0 {
 		preserveLeadingTabInCodeBlock(&segment, reader, 0)
 	}
@@ -52,7 +49,6 @@ func (b *codeBlockParser) Continue(node ast.Node, reader text.Reader, _ Context)
 	} else {
 		segment = text.NewSegmentPadding(segment.Start+pos, segment.Stop, padding)
 		segment.ForceNewline = true
-		// if code block line starts with a tab, keep a tab as it is.
 		if segment.Padding != 0 {
 			preserveLeadingTabInCodeBlock(&segment, reader, 0)
 		}
@@ -64,7 +60,6 @@ func (b *codeBlockParser) Continue(node ast.Node, reader text.Reader, _ Context)
 }
 
 func (b *codeBlockParser) Close(node ast.Node, reader text.Reader, _ Context) {
-	// trim trailing blank lines
 	cb := node.(*ast.CodeBlock)
 	length := len(cb.Value.Segments()) - 1
 	source := reader.Source()

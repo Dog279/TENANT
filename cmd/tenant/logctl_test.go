@@ -30,8 +30,6 @@ func TestParseInterspersed_FlagsAfterPositionals(t *testing.T) {
 	}
 }
 
-// With a hub reachable, the line is POSTed to /api/logs/{source} with the
-// bearer token, the normalized source and the fields.
 func TestCmdLog_PostsToRunningHub(t *testing.T) {
 	var got struct {
 		path, auth string
@@ -65,8 +63,6 @@ func TestCmdLog_PostsToRunningHub(t *testing.T) {
 	}
 }
 
-// With no hub reachable, the line is left in the spool as one event, for
-// the next Tenant process to file.
 func TestCmdLog_FallsBackToFileWhenHubIsDown(t *testing.T) {
 	data := t.TempDir()
 	err := cmdLog(context.Background(), []string{"--url", "http://127.0.0.1:1", "--data", data, "--config", data,
@@ -83,7 +79,6 @@ func TestCmdLog_FallsBackToFileWhenHubIsDown(t *testing.T) {
 		len(ev.Data) != 1 || ev.Data[0].Key != "k" || ev.Data[0].Value != "v" || ev.Level != event.Info {
 		t.Fatalf("spooled %+v", ev)
 	}
-	// A 4xx from a live hub is an error, not a fallback.
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		_, _ = w.Write([]byte(`{"error":"msg required"}`))
@@ -92,7 +87,6 @@ func TestCmdLog_FallsBackToFileWhenHubIsDown(t *testing.T) {
 	if err := cmdLog(context.Background(), []string{"--url", ts.URL, "--data", data, "--config", data, "x", "y"}); err == nil || !strings.Contains(err.Error(), "msg required") {
 		t.Errorf("a rejected line must surface the hub's error, got %v", err)
 	}
-	// Bad input never reaches anything.
 	if err := cmdLog(context.Background(), []string{"--data", data, "--config", data, "---", "y"}); err == nil {
 		t.Error("an unusable source name must error")
 	}
@@ -101,9 +95,6 @@ func TestCmdLog_FallsBackToFileWhenHubIsDown(t *testing.T) {
 	}
 }
 
-// With no dashboard.auth the CLI presents the generated token file a default
-// install serves with, and it never writes into one of Tenant's own logs, hub
-// up or not (TEN-367).
 func TestCmdLog_TokenFileAndBuiltinSources(t *testing.T) {
 	auth := make(chan string, 1)
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -131,8 +122,6 @@ func TestCmdLog_TokenFileAndBuiltinSources(t *testing.T) {
 	}
 }
 
-// serve and the TUI always attach <logs root>/logbook.db: logs.store: false
-// is ignored since TEN-378, with a warning.
 func TestOpenLogHub_AttachesTheStore(t *testing.T) {
 	defer logs.Install(nil)
 	defer slog.SetDefault(slog.Default())

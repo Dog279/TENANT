@@ -9,9 +9,6 @@ import (
 	"tenant/internal/logs/store"
 )
 
-// The hub's Summary reads its store under the retention settings in force,
-// and counts the events this process's queue dropped, which never reached
-// the store.
 func TestHubSummary(t *testing.T) {
 	budget := func() store.Budget {
 		b := store.DefaultBudget()
@@ -27,7 +24,7 @@ func TestHubSummary(t *testing.T) {
 	waitFor(t, 5*time.Second, func() bool { return len(all(t, r)) == 1 })
 	p := h.pipe.Load()
 	p.dmu.Lock()
-	p.recent[lossKey{log: "x", provider: "x"}] = 3 // dropped since the last report
+	p.recent[lossKey{log: "x", provider: "x"}] = 3
 	p.dmu.Unlock()
 
 	sum, err := h.Summary(context.Background(), base.Add(time.Minute))

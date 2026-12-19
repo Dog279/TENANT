@@ -8,10 +8,6 @@ import (
 	"time"
 )
 
-// What doctor reads of the processes sharing the store (TEN-375).
-
-// Lease is who holds the named lease: the holder's boot ID, "" when no
-// process ever took it, and when it runs out.
 func (s *Store) Lease(ctx context.Context, name string) (holder string, expires time.Time, err error) {
 	var id any
 	var ns int64
@@ -25,7 +21,6 @@ func (s *Store) Lease(ctx context.Context, name string) (holder string, expires 
 	return idText(id), time.Unix(0, ns).UTC(), nil
 }
 
-// Boot returns the boots row of the process id, or ErrNotFound.
 func (s *Store) Boot(ctx context.Context, id string) (Boot, error) {
 	b, err := scanBoot(s.r.QueryRowContext(ctx, bootSelect+` WHERE b.boot_id = ?`, idBytes(id)))
 	b.ID = id

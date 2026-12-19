@@ -10,11 +10,9 @@ import (
 	"tenant/internal/model"
 )
 
-// fake is a Backend in memory: two vaults, one login with a concealed
-// password, and a record of what was asked.
 type fake struct {
 	vaults   []Vault
-	items    map[string][]Item // by vault id
+	items    map[string][]Item
 	reads    []string
 	created  []CreateParams
 	edited   []EditParams

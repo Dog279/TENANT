@@ -1,7 +1,5 @@
 package main
 
-// relayreview_test.go: the fixes from Batch B's two reviews (TEN-525..527).
-
 import (
 	"context"
 	"errors"
@@ -102,9 +100,6 @@ func TestDeliverKeepsAWebhookRunsResultLocal(t *testing.T) {
 	}
 }
 
-// A server member who mentions the bot may chat, but never answers an
-// approval: before, "@bot deny" denied every pending card, and a text
-// fallback's nonce shown in the channel could be typed back by anyone.
 func TestRelayTextApprovalsAreTheOperatorsOnly(t *testing.T) {
 	fs := &fakeSender{}
 	r := newRelay(&fakeRunner{}, fs, "op")

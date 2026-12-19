@@ -1,8 +1,5 @@
 package main
 
-// rules_dashctl.go adapts the process-wide tool rule set to
-// dashboard.RuleControl — the "Tool rules" card on the dashboard's Tools page.
-
 import (
 	"tenant/internal/dashboard"
 )

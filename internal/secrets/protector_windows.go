@@ -9,10 +9,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// dpapiProtector seals to the current user, or to the machine on a machine
-// install (permissions_windows.go): there the service and the operator are
-// two accounts that must open each other's blobs, and the file's DACL, which
-// names both, is what keeps everyone else out.
 type dpapiProtector struct{ machine bool }
 
 func newUserProtector() (Protector, error) {
@@ -38,7 +34,6 @@ func (p dpapiProtector) Protect(plaintext []byte) ([]byte, error) {
 	return cryptData(plaintext, true, flags)
 }
 
-// Unprotect opens a blob of either scope: the blob records its own.
 func (dpapiProtector) Unprotect(ciphertext []byte) ([]byte, error) {
 	return cryptData(ciphertext, false, windows.CRYPTPROTECT_UI_FORBIDDEN)
 }
@@ -66,8 +61,6 @@ func cryptData(data []byte, protect bool, flags uint32) ([]byte, error) {
 	theirs := unsafe.Slice(out.Data, out.Size)
 	result := make([]byte, out.Size)
 	copy(result, theirs)
-	// When unprotecting, theirs is the secret: zero it, or it stays readable
-	// in freed memory after the caller has wiped result.
 	clear(theirs)
 	return result, nil
 }

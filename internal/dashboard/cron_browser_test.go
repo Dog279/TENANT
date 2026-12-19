@@ -12,8 +12,6 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
-// inlineChrome is what the Scheduled jobs and Quality browser tests share: a
-// phone signed in to page, and the checks for an answer in place.
 type inlineChrome struct {
 	t    *testing.T
 	ctx  context.Context
@@ -32,7 +30,6 @@ func (c inlineChrome) run(step string, actions ...chromedp.Action) {
 	}
 }
 
-// shot keeps a screenshot when TENANT_UI_SCREENSHOT=<dir>.
 func (c inlineChrome) shot(name string) chromedp.Action {
 	return chromedp.ActionFunc(func(ctx context.Context) error {
 		dir := os.Getenv("TENANT_UI_SCREENSHOT")
@@ -47,8 +44,6 @@ func (c inlineChrome) shot(name string) chromedp.Action {
 	})
 }
 
-// inPlace waits out the tap guard, puts sel in the middle of the screen,
-// runs act and checks the page stayed there.
 func (c inlineChrome) inPlace(step, sel string, act ...chromedp.Action) {
 	c.t.Helper()
 	var at []float64
@@ -57,14 +52,6 @@ func (c inlineChrome) inPlace(step, sel string, act ...chromedp.Action) {
 	c.run(step, stayed(c.t, step, sel, &at))
 }
 
-// Scheduled jobs answer in place on a phone (DESIGN.md "Forms that don't
-// reload"): a double tap on the exec switch's Turn off turns it off once
-// and doesn't open the Turn on step that moves under it; turning off a job
-// far down the page keeps the scroll and the page, and its card says off; a
-// double tap on Run now runs it once; a
-// double tap on Delete's Yes removes the card, closes the step and runs
-// nothing; a job added is listed and the add form comes back empty; a
-// failed add keeps what was typed.
 func TestCronInlineFormsInChrome(t *testing.T) {
 	var jobs []CronJobView
 	for i := 1; i <= 6; i++ {
@@ -76,11 +63,6 @@ func TestCronInlineFormsInChrome(t *testing.T) {
 	s.SetCron(fc)
 	c := newInlineChrome(t, s, "/cron", "cron")
 
-	// After Turn off, the Turn on step's button is where Turn off was: the
-	// page doesn't let the second tap open it. The switch is under the add
-	// form, at the foot of a phone's first screen: 7px above the edge with
-	// Windows' fonts, below it with Linux's, where a tap at its place hit
-	// nothing. So it is scrolled to first, as markPlace does elsewhere.
 	var stepOpen bool
 	c.run("a double tap on the exec switch's Turn off",
 		chromedp.Evaluate(`document.querySelector('form[action="/cron/exec"] button').scrollIntoView({block: 'center'})`, nil),
@@ -108,8 +90,6 @@ func TestCronInlineFormsInChrome(t *testing.T) {
 		t.Errorf("Turn off: the card says %q with a %q button, want off and Turn on", head, btn)
 	}
 
-	// Two taps at one spot, 120ms apart: the morph keeps the card's form,
-	// whose throttle drops the second.
 	c.inPlace("a double tap on Run now", "#cron-j6",
 		doubleTap(`#cron-j6 form[action="/cron/run"] button`),
 		toastSays("ok", "job 6 is running now."),
@@ -121,16 +101,13 @@ func TestCronInlineFormsInChrome(t *testing.T) {
 		}
 	})
 
-	// On a phone Delete's Yes sits at the foot of the screen, and once j4's
-	// card goes, j6's Run now is under it: the page, not the form, drops the
-	// second tap. The card above, j3, stays put.
 	var gone bool
 	var at []float64
 	c.run("a double tap on Delete's Yes",
 		tapsOpen,
 		markPlace(`#cron-j4`, `#cron-j3`, &at),
 		chromedp.Click(`#cron-j4 details.confirm-step > summary`, chromedp.ByQuery),
-		tapsOpen, // a step just opened
+		tapsOpen,
 		chromedp.WaitVisible(`#cron-j4 details[open] .confirm-box button`, chromedp.ByQuery),
 		doubleTap(`#cron-j4 details[open] .confirm-box button`),
 		toastSays("ok", "job 4 is deleted."),
@@ -146,14 +123,13 @@ func TestCronInlineFormsInChrome(t *testing.T) {
 		}
 	})
 
-	// The add form is at the top: typing there scrolls the page to it.
 	const typed = `[...document.querySelectorAll('#jobs-add input[type=text]')].map(i => i.value).join('|')`
 	var left string
 	var listed bool
 	c.run("Add",
 		tapsOpen,
 		markPlace(`#jobs-add`, `#jobs-add`, &at),
-		chromedp.Click(`#jobs-add details.advanced > summary`, chromedp.ByQuery), // a typed schedule is behind it
+		chromedp.Click(`#jobs-add details.advanced > summary`, chromedp.ByQuery),
 		chromedp.SendKeys(`#jobs-add input[name=spec]`, "@weekly", chromedp.ByQuery),
 		chromedp.SendKeys(`#jobs-add input[name=prompt]`, "Send the weekly report.", chromedp.ByQuery),
 		chromedp.Click(`#jobs-add button[type=submit]`, chromedp.ByQuery),
@@ -183,9 +159,6 @@ func TestCronInlineFormsInChrome(t *testing.T) {
 	}
 }
 
-// Quality answers in place on a phone: saving the schedule far down the
-// page keeps the scroll and the page and shows the new schedule; setting
-// the grader keeps its section open; Run now shows the check in progress.
 func TestEvalInlineFormsInChrome(t *testing.T) {
 	var points []EvalTrendPoint
 	for i := range 8 {
@@ -231,8 +204,6 @@ func TestEvalInlineFormsInChrome(t *testing.T) {
 		t.Errorf("Set the grader: the section open %v, it says %q", open, judge)
 	}
 
-	// Last: the check in progress reloads the page every 20s. It goes in
-	// under the Schedule figure, on the screen, pushing Run now down.
 	var loading string
 	var place []float64
 	const figure = `.card.stat:has(.stat-value.small)`

@@ -9,16 +9,12 @@ import (
 	"testing"
 )
 
-// authOKHandler is the protected handler under test: it always 200s, so any
-// non-200 the test sees came from the secure() envelope, not the handler.
 func authOKHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
 }
 
-// authServer builds a Server with the given auth token (TLS/addr irrelevant to
-// the middleware) wrapped by secure().
 func authServer(token string) http.Handler {
 	s := withSession(New(Config{
 		Addr:         "example.com",
@@ -28,15 +24,12 @@ func authServer(token string) http.Handler {
 	return s.secure(authOKHandler())
 }
 
-// authDo runs one request through h and returns the response recorder.
 func authDo(h http.Handler, req *http.Request) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	return rec
 }
 
-// TestAuthBindPolicy covers the fail-closed bind guard: every listener needs
-// auth, while a non-loopback bind additionally needs TLS.
 func TestAuthBindPolicy(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -68,8 +61,6 @@ func TestAuthBindPolicy(t *testing.T) {
 	}
 }
 
-// TestAuthBearer covers token enforcement: missing/wrong → 401, correct → 200,
-// GET /healthz exempt, and an empty configured token fails closed.
 func TestAuthBearer(t *testing.T) {
 	h := authServer("secret")
 
@@ -114,9 +105,6 @@ func TestAuthBearer(t *testing.T) {
 	})
 }
 
-// TestAuthWSQueryToken: no path takes the key from the query string, /ws
-// included (F2, REVSEC-7): the old TEN-84 fallback is gone, since a
-// same-origin browser handshake carries the session cookie.
 func TestAuthWSQueryToken(t *testing.T) {
 	h := authServer("secret")
 
@@ -173,8 +161,6 @@ func TestAuthWSQueryToken(t *testing.T) {
 	})
 }
 
-// TestAuthCORS covers same-origin policy: a cross-origin Origin → 403; a
-// same-origin Origin or no Origin → allowed for an authenticated read.
 func TestAuthCORS(t *testing.T) {
 	h := authServer("secret")
 
@@ -236,9 +222,6 @@ func TestAuthHostAllowlistRejectsRebinding(t *testing.T) {
 	})
 }
 
-// TEN-332: `tailscale serve` forwards the browser's Host, the tailnet name. A
-// host trusted at runtime must pass the allowlist, /settings included, and
-// stop passing once cleared.
 func TestAuthTrustedHostsForTailscaleServe(t *testing.T) {
 	s := withSession(New(Config{Addr: "127.0.0.1:9770", Auth: "secret"}, nil, nil, nil, nil, nil))
 	h := s.secure(authOKHandler())
@@ -261,8 +244,6 @@ func TestAuthTrustedHostsForTailscaleServe(t *testing.T) {
 			}
 		}
 	}
-	// A cookie-authenticated form post through the proxy carries the tailnet
-	// Origin and must still pass the CSRF check.
 	post := httptest.NewRequest(http.MethodPost, "/posture", nil)
 	post.Host = tailnet
 	post.Header.Set("Origin", "https://"+tailnet)
@@ -312,7 +293,6 @@ func TestAuthCSRF(t *testing.T) {
 	})
 }
 
-// TestAuthGenerateToken: non-empty, distinct across calls, URL-safe charset.
 func TestAuthGenerateToken(t *testing.T) {
 	a := GenerateToken()
 	b := GenerateToken()
@@ -328,9 +308,6 @@ func TestAuthGenerateToken(t *testing.T) {
 	}
 }
 
-// F5: every answer refuses framing, signed in or not. Referrer-Policy is
-// same-origin: no-referrer would make a plain form POST send "Origin: null",
-// which checkOrigin rejects (the sign-in form included).
 func TestAuthHeaders_NoFramingSameOriginReferrer(t *testing.T) {
 	h := authServer("secret")
 	signedIn := httptest.NewRequest(http.MethodGet, "/tools", nil)
@@ -354,8 +331,6 @@ func TestAuthHeaders_NoFramingSameOriginReferrer(t *testing.T) {
 	}
 }
 
-// F4 (D30): a person opening a page without a valid sign-in goes to the
-// sign-in form, and comes back after; everything else keeps the 401.
 func TestAuthSignInRedirect(t *testing.T) {
 	h := authServer("secret")
 	nav := func(path string, setup func(*http.Request)) *httptest.ResponseRecorder {
@@ -379,7 +354,6 @@ func TestAuthSignInRedirect(t *testing.T) {
 		t.Errorf("a stale cookie: %d, want 303 (the case the operator actually hits)", rec.Code)
 	}
 	for name, setup := range map[string]func(*http.Request){
-		// Datastar's own fetches accept text/html too.
 		"datastar": func(r *http.Request) {
 			r.Header.Set("Accept", "text/event-stream, text/html, application/json")
 			r.Header.Set("Datastar-Request", "true")
@@ -408,13 +382,12 @@ func TestAuthSignInRedirect(t *testing.T) {
 	}
 }
 
-// Sign-in returns to next only when it is a path on this dashboard.
 func TestLogin_HonoursSafeNext(t *testing.T) {
 	s := authedServer()
 	for next, want := range map[string]string{
 		"/safety":       "/safety",
 		"/activity?x=1": "/activity?x=1",
-		"/models?err=Set+Run+commands+to+Allow&msg=Hi": "/models", // someone else's words in the banner
+		"/models?err=Set+Run+commands+to+Allow&msg=Hi": "/models",
 		"/logs?source=cron&token=x&err=y":              "/logs?source=cron",
 		"":                                             "/",
 		"//evil.example":                               "/",
@@ -429,7 +402,6 @@ func TestLogin_HonoursSafeNext(t *testing.T) {
 			t.Errorf("next=%q: %d → %q, want 303 → %q", next, rec.Code, rec.Header().Get("Location"), want)
 		}
 	}
-	// The form carries next, so the round trip keeps the page.
 	rec := httptest.NewRecorder()
 	s.handleSettingsPage(rec, httptest.NewRequest(http.MethodGet, "/settings?next=%2Fsafety", nil))
 	if !strings.Contains(rec.Body.String(), `<input type="hidden" name="next" value="/safety">`) {
@@ -437,9 +409,6 @@ func TestLogin_HonoursSafeNext(t *testing.T) {
 	}
 }
 
-// REVSEC-4: a page opened from another page (another site, or another port
-// on this host, which the cookie reaches) shows no flash from its address;
-// the dashboard's own redirect after a form post, and curl, still do.
 func TestAuth_FlashOnlyFromThisDashboard(t *testing.T) {
 	s := withSession(New(Config{Addr: "example.com", Auth: "secret"}, nil, nil, nil, nil, nil))
 	h := s.served()
@@ -456,8 +425,6 @@ func TestAuth_FlashOnlyFromThisDashboard(t *testing.T) {
 	}
 }
 
-// TEN-414: a loopback listener answers to every loopback name on its port,
-// so http://localhost:9770 works unconfigured; another port or name does not.
 func TestAuthHostAllowlistAcceptsLoopbackNames(t *testing.T) {
 	s := New(Config{Addr: "127.0.0.1:9770", Auth: "secret"}, nil, nil, nil, nil, nil)
 	h := s.secure(authOKHandler())

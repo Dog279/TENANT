@@ -30,11 +30,6 @@ func newEchoAgentForAdd(t *testing.T) *agent.Agent {
 	return ag
 }
 
-// TestAddModel_RejectsNonURLEndpoint — the load-bearing fix from the
-// bug where a user typed `/model add zai <api-key>` and the API key
-// got saved as the endpoint URL (then leaked through the model list).
-// Endpoint MUST be http:// or https://; anything else gets rejected
-// BEFORE touching disk.
 func TestAddModel_RejectsNonURLEndpoint(t *testing.T) {
 	dir := t.TempDir()
 	mc := &modelControl{cfgDir: dir, dataDir: filepath.Join(dir, "data"), agentID: "main", ag: newEchoAgentForAdd(t),
@@ -59,11 +54,6 @@ func TestAddModel_RejectsNonURLEndpoint(t *testing.T) {
 	}
 }
 
-// TestAddModel_HintsAddCloudForKnownProviderNames — the operator
-// typed `/model add zai <key>` because it sounded right. The error
-// message MUST point them at `/model add-cloud zai <key>` rather than
-// just saying "bad URL." Names that match known kinds (zai, openai,
-// grok, anthropic) get the smart hint.
 func TestAddModel_HintsAddCloudForKnownProviderNames(t *testing.T) {
 	dir := t.TempDir()
 	mc := &modelControl{cfgDir: dir, dataDir: filepath.Join(dir, "data"), agentID: "main", ag: newEchoAgentForAdd(t),
@@ -81,10 +71,6 @@ func TestAddModel_HintsAddCloudForKnownProviderNames(t *testing.T) {
 	}
 }
 
-// TestAddModel_NeverLeaksFullSecretInError — defense in depth. Even
-// if the operator's mistake echoes a real key into the error message,
-// the error string MUST NOT contain the full token. We render the
-// first 6 chars + an ellipsis + the length, never the whole thing.
 func TestAddModel_NeverLeaksFullSecretInError(t *testing.T) {
 	dir := t.TempDir()
 	mc := &modelControl{cfgDir: dir, dataDir: filepath.Join(dir, "data"), agentID: "main", ag: newEchoAgentForAdd(t),
@@ -102,8 +88,6 @@ func TestAddModel_NeverLeaksFullSecretInError(t *testing.T) {
 	}
 }
 
-// TestAddModel_AcceptsValidHTTPURL — drift guard for the happy path.
-// The validation must not over-restrict — http:// and https:// pass.
 func TestAddModel_AcceptsValidHTTPURL(t *testing.T) {
 	dir := t.TempDir()
 	lc := &launchConfig{Provider: "echo", Providers: map[string]*providerConfig{"echo": {Kind: "echo"}}}
@@ -114,22 +98,19 @@ func TestAddModel_AcceptsValidHTTPURL(t *testing.T) {
 		"http://localhost:8000",
 		"https://api.openai.com",
 		"http://localhost:11434",
-		"HTTPS://api.z.ai/v1", // case-insensitive scheme check
+		"HTTPS://api.z.ai/v1",
 	} {
 		t.Run(url, func(t *testing.T) {
 			_, err := mc.AddModel("test", url, "qwen")
 			if err != nil {
 				t.Errorf("valid URL %q rejected: %v", url, err)
 			}
-			// Cleanup so the next iteration doesn't see leftover state.
 			got, _ := loadLaunchConfig(dir)
 			delete(got.Providers, "test")
 			_ = got.Save(dir)
 		})
 	}
 }
-
-// --- looksLikeURL unit tests ---
 
 func TestLooksLikeURL(t *testing.T) {
 	cases := []struct {
@@ -171,12 +152,6 @@ func TestClipSecret_DoesNotLeak(t *testing.T) {
 	}
 }
 
-// --- Catalog drift guard: zai default = coding plan ---
-
-// TestProviderKinds_ZaiDefaultIsCodingPlan — drift guard for the
-// reshape that made `/model add-cloud zai` default to the coding-plan
-// endpoint. If a future refactor changes this back to the metered URL,
-// this test breaks BEFORE operators see "Insufficient balance" again.
 func TestProviderKinds_ZaiDefaultIsCodingPlan(t *testing.T) {
 	pk := providerKinds["zai"]
 	if !strings.Contains(pk.DefaultEndpoint, "/api/coding/paas/v4") {
@@ -187,9 +162,6 @@ func TestProviderKinds_ZaiDefaultIsCodingPlan(t *testing.T) {
 	}
 }
 
-// TestProviderKinds_ZaiMeteredExists — operators on per-token billing
-// still need a path. Verify `zai-metered` is in the catalog with the
-// old endpoint, registered in providerOrder so the wizard offers it.
 func TestProviderKinds_ZaiMeteredExists(t *testing.T) {
 	pk, ok := providerKinds["zai-metered"]
 	if !ok {

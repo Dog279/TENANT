@@ -13,9 +13,9 @@ type fakeSkillCtl struct {
 	skills      []SkillView
 	autoMode    string
 	acceptCalls []string
-	enableCalls []string // "name:true"/"name:false"
+	enableCalls []string
 	forgetCalls []string
-	trustCalls  []string // "name:true"/"name:false"
+	trustCalls  []string
 	autoSet     string
 }
 
@@ -122,8 +122,6 @@ func TestSkills_MutationsNilSafe(t *testing.T) {
 	}
 }
 
-// Untrusted skills wait for review in their own group, with their origin,
-// required tools and instructions shown, and a Trust button (TEN-298).
 func TestSkills_UntrustedWaitForReview(t *testing.T) {
 	fc := &fakeSkillCtl{skills: []SkillView{
 		{Name: "summarize-pr", Description: "summarize a pull request", Status: "live", Enabled: true},
@@ -161,7 +159,6 @@ func TestSkills_TrustForm(t *testing.T) {
 	if strings.Join(fc.trustCalls, ",") != "exfil:true,summarize-pr:false" {
 		t.Errorf("trust calls = %v", fc.trustCalls)
 	}
-	// Anything but trusted=true distrusts: a mangled form never trusts.
 	submitForm(t, s, "/skills/trust", "name=x&trusted=yes&confirm=yes")
 	if fc.trustCalls[2] != "x:false" {
 		t.Errorf("a mangled form trusted: %v", fc.trustCalls)
@@ -174,9 +171,6 @@ func TestSkills_TrustForm(t *testing.T) {
 	}
 }
 
-// inlineAnswer posts form to path the way Datastar does and checks the
-// in-place answer (formDone): a 200 stream with the toast, the status strip
-// and the page's region, never a 303 the fetch would follow.
 func inlineAnswer(t *testing.T, s *Server, path string, form url.Values, region string) string {
 	t.Helper()
 	rec := sendForm(s.Handler(), http.MethodPost, path, form, datastar)
@@ -192,9 +186,6 @@ func inlineAnswer(t *testing.T, s *Server, path string, form url.Values, region 
 	return body
 }
 
-// inlineError posts form to path the way Datastar does and checks the answer
-// is an alert saying msg, with the region left as it was: an open step
-// keeps what was typed in it.
 func inlineError(t *testing.T, s *Server, path string, form url.Values, region, msg string) {
 	t.Helper()
 	body := sendForm(s.Handler(), http.MethodPost, path, form, datastar).Body.String()
@@ -206,9 +197,6 @@ func inlineError(t *testing.T, s *Server, path string, form url.Values, region, 
 	}
 }
 
-// Every Skills form answers a Datastar post in place, with a control or
-// without one; a failure is an alert that leaves the page alone; a plain
-// post still gets its 303 and flash; a confirm step is still a 428.
 func TestSkills_InlineAnswersEveryForm(t *testing.T) {
 	forms := map[string]url.Values{
 		"/skills/accept": {"name": {"triage-bug"}},

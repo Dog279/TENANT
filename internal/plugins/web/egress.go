@@ -13,8 +13,6 @@ import (
 	"time"
 )
 
-// ipResolver is the narrow DNS surface used by the egress guard. Keeping it
-// injectable makes DNS and rebinding behavior deterministic in tests.
 type ipResolver interface {
 	LookupNetIP(ctx context.Context, network, host string) ([]netip.Addr, error)
 }
@@ -54,9 +52,6 @@ func (g *egressGuard) privateAllowed(host string) bool {
 	return ok
 }
 
-// validateURLSyntax rejects non-network URLs and ambiguous host syntax before
-// either Chrome or net/http sees it. Direct numeric targets are classified here
-// as well, so legacy browser encodings cannot slip through a DNS parser.
 func validateURL(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -83,9 +78,6 @@ func validateURL(raw string) (string, error) {
 	return u.String(), nil
 }
 
-// ValidateURL resolves every address for the URL and rejects the whole host if
-// any answer is non-public. Rejecting mixed public/private answers avoids a
-// client selecting a forbidden address after validation.
 func (g *egressGuard) ValidateURL(ctx context.Context, raw string) (string, error) {
 	clean, err := validateURL(raw)
 	if err != nil {
@@ -130,9 +122,6 @@ func (g *egressGuard) resolve(ctx context.Context, host string) ([]netip.Addr, e
 	return checked, nil
 }
 
-// DialContext resolves once, checks every result, and dials only the checked IP
-// literals. The hostname is never handed to the system dialer, which pins the
-// decision to this resolution and defeats DNS rebinding between check and use.
 func (g *egressGuard) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(address)
 	if err != nil {
@@ -153,9 +142,6 @@ func (g *egressGuard) DialContext(ctx context.Context, network, address string) 
 	return nil, fmt.Errorf("web: dial %s: %w", host, errors.Join(errs...))
 }
 
-// guardedHTTPClient is used by every non-Chrome request. URL checks cover the
-// initial request and redirect destinations; the transport's guarded dialer
-// repeats the DNS check and pins the connection to the approved IP.
 func guardedHTTPClient(g *egressGuard, timeout time.Duration) *http.Client {
 	base := http.DefaultTransport.(*http.Transport).Clone()
 	base.Proxy = nil
@@ -189,14 +175,14 @@ func (t *guardedRoundTripper) RoundTrip(req *http.Request) (*http.Response, erro
 }
 
 var blockedMetadataAddrs = map[netip.Addr]struct{}{
-	netip.MustParseAddr("100.100.100.200"): {}, // Alibaba Cloud
-	netip.MustParseAddr("168.63.129.16"):   {}, // Azure platform virtual IP
-	netip.MustParseAddr("192.0.0.192"):     {}, // Oracle Cloud
+	netip.MustParseAddr("100.100.100.200"): {},
+	netip.MustParseAddr("168.63.129.16"):   {},
+	netip.MustParseAddr("192.0.0.192"):     {},
 }
 
 var blockedSpecialPrefixes = []netip.Prefix{
-	netip.MustParsePrefix("100.64.0.0/10"), // shared carrier-grade NAT space
-	netip.MustParsePrefix("198.18.0.0/15"), // benchmarking networks
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("198.18.0.0/15"),
 }
 
 func isBlockedAddr(addr netip.Addr) bool {
@@ -221,12 +207,9 @@ func isNumericHost(host string) bool {
 	return numeric
 }
 
-// parseNumericHost accepts both canonical IP literals and the historical
-// inet_aton forms browsers support: one to four decimal/octal/hex components.
-// This covers 2130706433, 0x7f000001, 017700000001, 127.1, and mixed forms.
 func parseNumericHost(host string) (netip.Addr, bool, error) {
 	host = strings.TrimSpace(strings.TrimSuffix(host, "."))
-	if i := strings.LastIndexByte(host, '%'); i >= 0 { // IPv6 zone
+	if i := strings.LastIndexByte(host, '%'); i >= 0 {
 		host = host[:i]
 	}
 	if addr, err := netip.ParseAddr(host); err == nil {

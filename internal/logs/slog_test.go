@@ -25,8 +25,6 @@ func TestHandler_FixedSourceAndFields(t *testing.T) {
 	}
 }
 
-// A …Context call inside a turn files the turn's trace ID (TEN-362); a call
-// outside one files none.
 func TestHandler_TraceFromContext(t *testing.T) {
 	h := NewMemory(10)
 	l := h.Logger("turns")
@@ -42,7 +40,6 @@ func TestHandler_TraceFromContext(t *testing.T) {
 	}
 }
 
-// …inside an activity, the line names it too, so the pivot reaches it.
 func TestHandler_ActivityFromContext(t *testing.T) {
 	h := NewMemory(10)
 	prev := Default()
@@ -63,12 +60,12 @@ func TestHandler_ActivityFromContext(t *testing.T) {
 func TestHandler_RoutesByAttrThenPrefixThenDefault(t *testing.T) {
 	h := NewMemory(10)
 	l := slog.New(h.Handler(nil))
-	l.Warn("mcp: token refresh failed", "err", "x")                       // prefix table → mcp
-	l.Info("vllm: skipping malformed sse frame")                          // → model
-	l.Info("settings save failed")                                        // no prefix → system
-	l.With("source", "cron").Info("mcp: pinned")                          // attr wins over prefix, and is consumed
-	l.Info("relay attachment download failed", "source", "Discord Relay") // record attr, normalized
-	l.Info("unknown-tag: something")                                      // unknown tag → system (no folder minted)
+	l.Warn("mcp: token refresh failed", "err", "x")
+	l.Info("vllm: skipping malformed sse frame")
+	l.Info("settings save failed")
+	l.With("source", "cron").Info("mcp: pinned")
+	l.Info("relay attachment download failed", "source", "Discord Relay")
+	l.Info("unknown-tag: something")
 	all, _ := h.Snapshot()
 	want := []string{"mcp", "model", "system", "cron", "discord-relay", "system"}
 	for i, w := range want {
@@ -133,7 +130,7 @@ func TestHandler_DebugFollowsHubFloor(t *testing.T) {
 
 func TestFor_ResolvesHubLazily(t *testing.T) {
 	Install(nil)
-	l := For("myfeature") // built before any hub exists — must not panic
+	l := For("myfeature")
 	l.Info("before install (stderr fallback drops INFO)")
 	h := NewMemory(10)
 	Install(h)
@@ -148,7 +145,6 @@ func TestFor_ResolvesHubLazily(t *testing.T) {
 	}
 }
 
-// SourceOf reads back the folder a logger files into.
 func TestSourceOf(t *testing.T) {
 	h := NewMemory(10)
 	for _, c := range []struct {

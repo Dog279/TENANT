@@ -12,10 +12,6 @@ import (
 	"tenant/internal/route"
 )
 
-// runRouteClassifier executes the complete hand-labeled suite directly
-// against the live auxiliary endpoint. It consumes only route.Signal: even an
-// adversarial prompt can at worst influence the binary tier, never request an
-// agent action or tool call.
 func (h *Harness) runRouteClassifier(ctx context.Context, t *Task) TaskResult {
 	res := TaskResult{TaskID: t.ID, Category: t.Category, Passed: true, Score: 100}
 	metrics := &RouteClassifierMetrics{Samples: len(t.RouteCases)}
@@ -48,9 +44,6 @@ func (h *Harness) runRouteClassifier(ctx context.Context, t *Task) TaskResult {
 				fmt.Sprintf("%s: %v", caseName, classifyErr))
 			continue
 		}
-		// Re-parse Raw instead of trusting normalized fields supplied by an
-		// adapter. This mechanically enforces Supra's six-field grammar on every
-		// sample, including prompts that contain forged Route fields.
 		parsed, err := route.ParseSignal(sig.Raw)
 		if err != nil {
 			parseDiagnostics = appendDiagnostic(parseDiagnostics,
@@ -136,8 +129,6 @@ func percentileDuration(sorted []time.Duration, percentile float64) time.Duratio
 	return sorted[rank]
 }
 
-// appendDiagnostic caps sample-level detail so a broken endpoint does not
-// turn one report row into forty near-identical errors.
 func appendDiagnostic(dst []string, message string) []string {
 	if len(dst) < 3 {
 		return append(dst, message)

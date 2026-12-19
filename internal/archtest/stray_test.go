@@ -6,7 +6,6 @@ import (
 	"testing"
 )
 
-// No new stderr writes or log package calls where serve and the TUI run.
 func TestStrayOutputRatchet(t *testing.T) {
 	root, _ := moduleRoot(t)
 	files, err := parseTree(root)
@@ -18,8 +17,6 @@ func TestStrayOutputRatchet(t *testing.T) {
 	}
 }
 
-// Every http.Server gets the shared limits and an error log that reaches the
-// log book.
 func TestEveryHTTPServerIsConfigured(t *testing.T) {
 	root, mod := moduleRoot(t)
 	files, err := parseTree(root)

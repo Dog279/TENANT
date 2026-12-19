@@ -15,8 +15,6 @@ import (
 	"tenant/internal/secrets"
 )
 
-// TestPersistentHandler_ServesCachedToken proves the "survives restart" core:
-// a persisted token is loaded and served (as the bearer) WITHOUT a browser.
 func TestPersistentHandler_ServesCachedToken(t *testing.T) {
 	dir := t.TempDir()
 	const server = "https://srv.example/v1/mcp"
@@ -39,14 +37,12 @@ func TestPersistentHandler_ServesCachedToken(t *testing.T) {
 	if err != nil || ts == nil {
 		t.Fatalf("expected a token source from cache: ts=%v err=%v", ts, err)
 	}
-	tok, err := ts.Token() // unexpired ⇒ returned as-is, no network
+	tok, err := ts.Token()
 	if err != nil || tok.AccessToken != "cached-abc" {
 		t.Fatalf("cached token not served: tok=%v err=%v", tok, err)
 	}
 }
 
-// TestPersistentHandler_NonInteractiveFailsClosed proves a launch reconnect with
-// no usable cache fails cleanly and NEVER opens a browser.
 func TestPersistentHandler_NonInteractiveFailsClosed(t *testing.T) {
 	dir := t.TempDir()
 	const server = "https://srv.example/v1/mcp"
@@ -64,9 +60,6 @@ func TestPersistentHandler_NonInteractiveFailsClosed(t *testing.T) {
 	}
 }
 
-// TestSilentReconnect_FromCachedToken is the end-to-end proof that a persisted
-// token reconnects an MCP session — connect → tools/list → tools/call — with NO
-// browser. A fake MCP server (go-sdk) requires the cached bearer.
 func TestSilentReconnect_FromCachedToken(t *testing.T) {
 	const bearer = "cached-access-xyz"
 	srv := mcp.NewServer(&mcp.Implementation{Name: "fake", Version: "1"}, nil)
@@ -89,7 +82,6 @@ func TestSilentReconnect_FromCachedToken(t *testing.T) {
 	defer ms.Close()
 	serverURL := ms.URL
 
-	// Pre-seed the cache as if a prior browser auth had persisted the token.
 	dir := t.TempDir()
 	if err := saveTokenCache(tokenCachePath(dir, serverURL), &tokenCache{
 		ServerURL: serverURL,
@@ -101,10 +93,9 @@ func TestSilentReconnect_FromCachedToken(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Silent (non-interactive) reconnect — MUST NOT need a browser.
 	disp, cleanup, err := Open(context.Background(), Config{
 		ServerURL: serverURL, Label: "mcp:test", CacheDir: dir, Interactive: false,
-	}, true /* trustAnnotations ⇒ the read-only tool is ungated */, Policy{})
+	}, true, Policy{})
 	if err != nil {
 		t.Fatalf("silent reconnect from cached token failed: %v", err)
 	}

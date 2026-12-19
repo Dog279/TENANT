@@ -1,10 +1,5 @@
 package main
 
-// skill_script_test.go (TEN-590): the scripts a skill package bundles,
-// installed on import, checked before they run, and run end to end on the
-// host, under Seatbelt and in the container, behind an approval asked every
-// time.
-
 import (
 	"context"
 	"crypto/sha256"
@@ -39,8 +34,6 @@ func writePackageFile(t *testing.T, pkg, rel, body string) {
 	}
 }
 
-// Import installs the text files under scripts/ in the data dir with their
-// sums, and lists the rest, a script it would not take with why.
 func TestSkillScriptsAreInstalled(t *testing.T) {
 	data := t.TempDir()
 	pkg := writeSkillPackage(t, t.TempDir(), "pdf-forms", "", "Run scripts/hello.sh.\n")
@@ -93,7 +86,6 @@ func TestSkillScriptsAreInstalled(t *testing.T) {
 	if d, _ := sc.SkillDetail("pdf-forms"); len(d.Scripts) != 3 || d.ScriptsDir != dir || strings.Contains(strings.Join(d.Files, ","), "hello.sh") {
 		t.Errorf("/skills show: scripts %v in %q, not installed %v", d.Scripts, d.ScriptsDir, d.Files)
 	}
-	// More files under scripts/ than are installed is no import at all.
 	many := writeSkillPackage(t, t.TempDir(), "many", "", "x\n")
 	for i := range skillpkg.MaxScripts {
 		writePackageFile(t, many, fmt.Sprintf("scripts/s%d.sh", i), "true\n")
@@ -103,10 +95,6 @@ func TestSkillScriptsAreInstalled(t *testing.T) {
 	}
 }
 
-// A script runs only for a live, enabled, trusted skill, and only as it was
-// imported. The same package again repairs the installed copy; a changed
-// script is a changed package, untrusted again; forgetting the skill removes
-// its scripts.
 func TestSkillScriptChecks(t *testing.T) {
 	ctx := context.Background()
 	data := t.TempDir()
@@ -134,7 +122,6 @@ func TestSkillScriptChecks(t *testing.T) {
 	}
 	refused("pdf-forms", "scripts/nope.sh", "its scripts: scripts/fill.py, scripts/hello.sh")
 	refused("pdf-forms", "SKILL.md", "has no script")
-	// A relay's card is cut short before the script: none runs from there.
 	for _, surface := range []string{surfaceDiscord, surfaceTelegram, surfaceIMessage} {
 		if _, err := src.SkillScript(withExecSurface(ctx, surface), "pdf-forms", "scripts/hello.sh"); err == nil || !strings.Contains(err.Error(), "does not run from "+surface) {
 			t.Errorf("from %s: %v", surface, err)
@@ -150,7 +137,6 @@ func TestSkillScriptChecks(t *testing.T) {
 		t.Fatal(err)
 	}
 	refused("pdf-forms", "scripts/hello.sh", "changed since it was imported")
-	// Trusting it now would trust the changed copy, which nobody imported.
 	if _, err := sc.SetSkillTrust("pdf-forms", true); err == nil || !strings.Contains(err.Error(), "changed since it was imported") {
 		t.Errorf("trusting a skill with a changed script: %v", err)
 	}
@@ -177,10 +163,6 @@ func TestSkillScriptChecks(t *testing.T) {
 	refused("pdf-forms", "scripts/hello.sh", "no skill named")
 }
 
-// End to end on the host: a trusted skill's script runs through the OS
-// plugin's dispatcher, on a host exec profile, after an approval that names
-// the skill and its trust and shows the command; its arguments arrive as
-// given.
 func TestSkillScriptRunsBehindTheApproval(t *testing.T) {
 	ctx := context.Background()
 	data := t.TempDir()
@@ -213,7 +195,6 @@ func TestSkillScriptRunsBehindTheApproval(t *testing.T) {
 	if len(asked) != 1 {
 		t.Fatalf("asked %d times", len(asked))
 	}
-	// The folder it runs in is on the card: a script's imports can come from it.
 	work := t.TempDir()
 	raw, _ = json.Marshal(map[string]any{"skill": "hello", "script": script, "workdir": work})
 	if _, isErr, _ := d.Dispatch(ctx, model.ToolCall{Name: "skill_script", Arguments: raw}); isErr || !strings.Contains(asked[1], fmt.Sprintf("script %q, in %s: ", script, work)) {
@@ -221,8 +202,6 @@ func TestSkillScriptRunsBehindTheApproval(t *testing.T) {
 	}
 	action, rest, _ := strings.Cut(asked[0], "\n")
 	header, command, _ := strings.Cut(rest, "\n")
-	// With no folder named, the card names the one the host runs it in, the
-	// home folder (TEN-683).
 	home, _ := os.UserHomeDir()
 	wantHeader := fmt.Sprintf("skill hello, script %q, in %s: not vetted (there is no signed skill marketplace yet), trusted by the operator, imported from %s on ", script, home, pkg)
 	if action != "skill_script" || !strings.HasPrefix(header, wantHeader) || !strings.Contains(command, line) {
@@ -230,10 +209,6 @@ func TestSkillScriptRunsBehindTheApproval(t *testing.T) {
 	}
 }
 
-// Nothing meant for shell commands lets a script through: a script that only
-// looks is still asked about where the same command would run unasked, and a
-// command rule that allows it does not answer for the script. A tool rule for
-// os_exec does.
 func TestSkillScriptIsNotJudgedAsACommand(t *testing.T) {
 	ctx := context.Background()
 	b := newApprovalBroker(testLog())
@@ -263,10 +238,6 @@ func TestSkillScriptIsNotJudgedAsACommand(t *testing.T) {
 	}
 }
 
-// A skill's script is asked about every time (TEN-590): the exec category's
-// allow and an os_exec tool rule do not answer it, "for this session" and
-// "always" cover that run and open nothing, and only a rule written for
-// skill_script runs one unasked. A deny for os_exec still refuses it.
 func TestSkillScriptIsAskedEveryTime(t *testing.T) {
 	ctx := context.Background()
 	b := approval.NewBroker(nil, categorize)
@@ -285,9 +256,6 @@ func TestSkillScriptIsAskedEveryTime(t *testing.T) {
 			t.Fatalf("%v was refused", a)
 		}
 	}
-	// Probed with commands that a category allow or a session grant would
-	// answer: one the classifier calls destructive asks whatever is open, so
-	// it could not show that nothing was opened.
 	answer = control.DenyOnce
 	if b.Confirm(ctx, "skill_script", "skill x") || b.Confirm(ctx, "os_exec", "touch x") || b.Confirm(ctx, "os_python", "print(1)") || asked != 5 {
 		t.Fatalf("an answer on a script card opened more (asked %d of 5)", asked)
@@ -311,8 +279,6 @@ func TestSkillScriptIsAskedEveryTime(t *testing.T) {
 	}
 }
 
-// The file tools cannot change what a trusted skill runs (TEN-590): its
-// installed scripts and the skill store are protected.
 func TestFileToolsProtectSkillScripts(t *testing.T) {
 	data := t.TempDir()
 	protect, _ := fileToolGuards(t.TempDir(), data, "", &pluginFlags{}, nil)
@@ -323,8 +289,6 @@ func TestFileToolsProtectSkillScripts(t *testing.T) {
 	}
 }
 
-// The OS plugin offers skill_script, with its own handle on the skills store,
-// where someone can be asked, and files it under exec.
 func TestOSPluginOffersSkillScript(t *testing.T) {
 	offers := func(confirm func(context.Context, string, string) bool) bool {
 		e := &pluginEnv{c: &commonFlags{cfgDir: t.TempDir(), dataDir: t.TempDir(), agent: "main"}, pf: &pluginFlags{}, confirm: confirm}
@@ -338,8 +302,6 @@ func TestOSPluginOffersSkillScript(t *testing.T) {
 	if !offers(func(context.Context, string, string) bool { return false }) {
 		t.Error("the OS plugin does not offer skill_script")
 	}
-	// Where nobody can be asked (tenant run, an eval, research) every call
-	// would be refused, so the tool is not offered there.
 	if offers(nil) {
 		t.Error("skill_script is offered with nobody to ask")
 	}
@@ -351,11 +313,6 @@ func TestOSPluginOffersSkillScript(t *testing.T) {
 	}
 }
 
-// End to end in the container sandbox, gated like the sandbox's live tests
-// (TENANT_SANDBOX_LIVE=1): the script reaches the container inside its
-// command. The data-dir check shows only that it ran in the container, where
-// no host path exists unless mounted; that the data dir is never mounted is
-// the sandbox's own tests' to show.
 func TestLiveSkillScriptInTheContainer(t *testing.T) {
 	if os.Getenv("TENANT_SANDBOX_LIVE") != "1" {
 		t.Skip("set TENANT_SANDBOX_LIVE=1 (needs Docker and the built sandbox image)")
@@ -385,8 +342,6 @@ func TestLiveSkillScriptInTheContainer(t *testing.T) {
 	}
 }
 
-// A skill's script is written for the shell its surface runs commands in: sh
-// in the container sandbox on any host, else the machine's own.
 func TestSurfaceShell(t *testing.T) {
 	t.Cleanup(func() { defaultExecProfiles.Load(nil) })
 	if n, skipped := defaultExecProfiles.Load(map[string]execProfileSetting{surfaceDiscord: {Backend: "container"}}); n != 1 {
@@ -404,10 +359,6 @@ func TestSurfaceShell(t *testing.T) {
 	}
 }
 
-// Under macOS's sandbox, enforcing (TEN-590): the script runs there. A
-// here-document would not: macOS's sh writes one to a temp file the
-// sandbox does not let it write, and a dry run would re-run every script on
-// the host.
 func TestSkillScriptOnSeatbelt(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("Seatbelt is macOS's")
@@ -436,16 +387,11 @@ func TestSkillScriptOnSeatbelt(t *testing.T) {
 		}
 	}
 
-	// With a folder of its own for the run (TEN-683), the script writes there
-	// and nowhere else: the user test's step 3, which before it had no folder
-	// it could write at all.
 	outside := t.TempDir()
 	writePackageFile(t, pkg, "scripts/write.sh", "echo made > made.txt && echo wrote\necho no > '"+filepath.Join(outside, "escape.txt")+"' || echo refused\n")
 	if _, err := sc.ImportSkill(pkg, true); err != nil {
 		t.Fatal(err)
 	}
-	// The run folder is made where Tenant makes it, inside the data dir that
-	// the profile denies: the sandbox opens that one folder in it.
 	var runDir string
 	svc2, err := osys.Open(osys.Config{Runner: profileRunner(p, surfaceCronExec, nil), RunDir: func(context.Context) (string, error) {
 		var err error
@@ -463,7 +409,6 @@ func TestSkillScriptOnSeatbelt(t *testing.T) {
 	if err != nil || !strings.HasPrefix(out, "wrote\n") || string(made) != "made\n" || !strings.Contains(out, "the script wrote in "+runDir) {
 		t.Errorf("a script that writes, in its run folder: %q %v %v; made.txt %q", out, isErr, err, made)
 	}
-	// The write outside is refused, and the refusal is the call's answer.
 	if !isErr || !strings.Contains(out, "refused\n") || !strings.Contains(out, "sandbox refused") {
 		t.Errorf("the write outside its run folder: %q %v", out, isErr)
 	}
@@ -472,10 +417,6 @@ func TestSkillScriptOnSeatbelt(t *testing.T) {
 	}
 }
 
-// A folder Tenant made for the run is the work folder on any backend; a
-// folder the model named is the cwd on the host and refused where it would be
-// a writable root; with neither, the host runs in the home folder and a
-// sandbox in the profile's own work folder (TEN-683).
 func TestCommandWorkDir(t *testing.T) {
 	home, _ := os.UserHomeDir()
 	run, named, profile := t.TempDir(), t.TempDir(), t.TempDir()
@@ -506,17 +447,12 @@ func TestCommandWorkDir(t *testing.T) {
 	}
 }
 
-// A surface that confines commands gets a new, empty folder for a script's
-// run; one that runs them on the host gets none (TEN-683). So does one whose
-// backend is not ready here, such as the container backend with Docker down:
-// the runner fails closed or runs on the host there.
 func TestSurfaceRunDir(t *testing.T) {
 	restrictedOrSkip(t)
 	resetExecProfiles(t)
 	if n, skipped := defaultExecProfiles.Load(map[string]execProfileSetting{surfaceDiscord: {Backend: "restricted"}}); n != 1 {
 		t.Fatalf("the profile did not load: %v", skipped)
 	}
-	// A run older than a week goes when the next one is made.
 	data := t.TempDir()
 	stale := filepath.Join(data, "skill-runs", "run-old")
 	if err := os.MkdirAll(stale, 0o700); err != nil {

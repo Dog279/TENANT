@@ -21,7 +21,6 @@ import (
 
 func plenty(string) (uint64, uint64, error) { return 500 << 30, 1 << 40, nil }
 
-// msgs lists the messages of st's events in log.
 func msgs(t *testing.T, st *store.Store, log string) []string {
 	t.Helper()
 	var out []string
@@ -33,27 +32,16 @@ func msgs(t *testing.T, st *store.Store, log string) []string {
 	return out
 }
 
-// Of two processes sharing a log book, exactly one runs the housekeeping
-// tasks; a failing task is logged and the loop goes on; when the holder dies
-// without letting go, the other takes over once its lease has run out, and
-// not before.
-//
-// Only the tick is shortened. The lease keeps its minute, so while both
-// processes live no stall can hand it on: with a 300ms lease a slow CI runner
-// starved the holder past it, the other rightly took over, and the test read
-// that as two holders. For the takeover the dead holder's lease is rewritten
-// in the store to run out in a moment, and the first task the other runs is
-// timed against that.
 func TestHousekeeperOneHolderAndTakeover(t *testing.T) {
 	every := leaseEvery
 	leaseEvery = 20 * time.Millisecond
-	t.Cleanup(func() { leaseEvery = every }) // runs after the hubs close
+	t.Cleanup(func() { leaseEvery = every })
 	path := filepath.Join(t.TempDir(), "logbook.db")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	boot := func(i int) string { return fmt.Sprintf("%032x", i+1) }
 	var runs [2]atomic.Int32
-	var first [2]atomic.Int64 // when each first ran the task, in Unix nanoseconds
+	var first [2]atomic.Int64
 	hubs, stores := make([]*Hub, 2), make([]*store.Store, 2)
 	for i := range hubs {
 		h, _, _ := openHub(t, Options{})
@@ -80,12 +68,12 @@ func TestHousekeeperOneHolderAndTakeover(t *testing.T) {
 	if runs[other].Load() != 0 {
 		t.Fatalf("both processes ran the tasks: %d and %d times", runs[0].Load(), runs[1].Load())
 	}
-	waitFor(t, 5*time.Second, func() bool { // the ring is fed once the writer commits
+	waitFor(t, 5*time.Second, func() bool {
 		ring, _ := hubs[holder].Snapshot()
 		return slices.ContainsFunc(ring, func(e Entry) bool { return strings.Contains(e.Msg, "task boom failed") && e.Field("err") == "boom" })
 	})
 
-	_ = hubs[holder].Close() // as if it died: the lease is left to run out
+	_ = hubs[holder].Close()
 	if who, until, err := stores[other].Lease(ctx, HousekeeperLease); err != nil || who != boot(holder) || !until.After(time.Now()) {
 		t.Fatalf("the dead holder's lease: held by %q until %v (%v), want it left in place", who, until, err)
 	}
@@ -95,15 +83,12 @@ func TestHousekeeperOneHolderAndTakeover(t *testing.T) {
 	if at := time.Unix(0, first[other].Load()); at.Before(expires) {
 		t.Errorf("took over %v before the lease ran out", expires.Sub(at))
 	}
-	waitFor(t, 5*time.Second, func() bool { // the lease changing hands is an event
+	waitFor(t, 5*time.Second, func() bool {
 		ring, _ := hubs[other].Snapshot()
 		return slices.ContainsFunc(ring, func(e Entry) bool { return e.Field("event") == "logbook/1007" })
 	})
 }
 
-// setLeaseExpiry rewrites when the housekeeper's lease in the log book at
-// path runs out, as time passing would: the store compares the stored time
-// with the clock, whoever wrote it.
 func setLeaseExpiry(t *testing.T, path string, at time.Time) {
 	t.Helper()
 	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)")
@@ -120,20 +105,12 @@ func setLeaseExpiry(t *testing.T, path string, at time.Time) {
 	}
 }
 
-// A holder whose loop is stuck past its lease starts no further task: the
-// lease has run out, so another process may hold it by now and be running its
-// own. What was left runs once the loop is back and holds the lease again.
-//
-// Nothing here is timed but the lease itself: the loop is stopped in its
-// disk-space reading, the first task is held until the store shows the lease
-// run out, and only the check that nothing followed waits a fixed while,
-// which a slow machine can only make more lenient.
 func TestHousekeeperStartsNoTaskAfterItsLeaseRanOut(t *testing.T) {
 	every, ttl := leaseEvery, leaseTTL
 	leaseEvery, leaseTTL = 20*time.Millisecond, 200*time.Millisecond
-	t.Cleanup(func() { leaseEvery, leaseTTL = every, ttl }) // runs after the hub closes
+	t.Cleanup(func() { leaseEvery, leaseTTL = every, ttl })
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel() // also lets go of the loop and the task, should the test fail while it holds them
+	defer cancel()
 
 	h, _, _ := openHub(t, Options{})
 	dir := t.TempDir()
@@ -146,7 +123,7 @@ func TestHousekeeperStartsNoTaskAfterItsLeaseRanOut(t *testing.T) {
 
 	var stick, stuck, entered, returned, after atomic.Bool
 	unstick, release := make(chan struct{}), make(chan struct{})
-	h.hk.diskSpace = func(string) (uint64, uint64, error) { // read by the loop at the top of each tick, before it renews
+	h.hk.diskSpace = func(string) (uint64, uint64, error) {
 		if stick.Load() {
 			stuck.Store(true)
 			select {
@@ -157,7 +134,7 @@ func TestHousekeeperStartsNoTaskAfterItsLeaseRanOut(t *testing.T) {
 		return plenty("")
 	}
 	h.Housekeep("slow", 0, func(context.Context) error {
-		if entered.CompareAndSwap(false, true) { // the first run waits in its first task
+		if entered.CompareAndSwap(false, true) {
 			select {
 			case <-release:
 			case <-ctx.Done():
@@ -169,21 +146,21 @@ func TestHousekeeperStartsNoTaskAfterItsLeaseRanOut(t *testing.T) {
 	h.Housekeep("after", 0, func(context.Context) error { after.Store(true); return nil })
 	h.Start(ctx)
 
-	waitFor(t, 5*time.Second, entered.Load) // it holds the lease, and a run is under way
+	waitFor(t, 5*time.Second, entered.Load)
 	stick.Store(true)
-	waitFor(t, 5*time.Second, stuck.Load) // the loop renews no more
+	waitFor(t, 5*time.Second, stuck.Load)
 	waitFor(t, 5*time.Second, func() bool {
 		who, until, err := reader.Lease(ctx, HousekeeperLease)
 		return err == nil && who != "" && time.Now().After(until)
 	})
 	close(release)
 	waitFor(t, 5*time.Second, returned.Load)
-	time.Sleep(10 * leaseEvery) // a run that went on would have started the next task at once
+	time.Sleep(10 * leaseEvery)
 	if after.Load() {
 		t.Fatal("a task was started after the lease had run out")
 	}
 
-	close(unstick) // the loop renews the lease nobody took, and the tasks left are run
+	close(unstick)
 	stick.Store(false)
 	waitFor(t, 5*time.Second, after.Load)
 }
@@ -197,10 +174,6 @@ func waitFor(t *testing.T, d time.Duration, ok func() bool) {
 	}
 }
 
-// Low disk sheds by free space, injected here: under 1 GB or 5% free the
-// diagnostic events, under 256 MB also operational ones below warning. The
-// Security log always writes; shed events count as dropped, and crossing
-// into low disk leaves a warning.
 func TestLowDiskSheds(t *testing.T) {
 	for _, c := range []struct {
 		name        string
@@ -228,7 +201,7 @@ func TestLowDiskSheds(t *testing.T) {
 				p.enqueue(ctx, &e)
 			}
 			dropped := h.unreportedDrops()["x"]
-			h.report(ctx, h.store(), time.Minute) // the minute's loss report
+			h.report(ctx, h.store(), time.Minute)
 			_ = h.Close()
 			if got := msgs(t, st, "x"); !slices.Equal(got, c.want) {
 				t.Errorf("wrote %v, want %v", got, c.want)
@@ -243,8 +216,6 @@ func TestLowDiskSheds(t *testing.T) {
 			if warned != (len(c.want) < 3) {
 				t.Errorf("low-disk warning written: %v", warned)
 			}
-			// Shedding is what the low-disk event announced: it is counted,
-			// but never repeated as a drop warning every minute.
 			if slices.ContainsFunc(msgs(t, st, "logbook"), func(m string) bool { return strings.HasPrefix(m, "Dropped") }) {
 				t.Errorf("shed events were reported as drops: %v", msgs(t, st, "logbook"))
 			}
@@ -252,9 +223,6 @@ func TestLowDiskSheds(t *testing.T) {
 	}
 }
 
-// Each log's minimum level, enabled switch and max age apply live: from
-// config.json (the Budget func, re-read every tick) and from the logs table,
-// which another process's `tenant logs config` writes.
 func TestPoliciesApplyLive(t *testing.T) {
 	var mu sync.Mutex
 	b := store.DefaultBudget()
@@ -282,7 +250,6 @@ func TestPoliciesApplyLive(t *testing.T) {
 	emit("a", event.Warning, "a warning after")
 	emit("b", event.Critical, "b critical")
 
-	// Mirror files follow their log's max age: a's 7 days, c's default 30.
 	for _, log := range []string{"a", "c"} {
 		_ = os.MkdirAll(filepath.Join(root, log), 0o755)
 		_ = os.WriteFile(filepath.Join(root, log, "2026-09-01.log"), []byte("x\n"), 0o644)
@@ -306,8 +273,6 @@ func TestPoliciesApplyLive(t *testing.T) {
 	}
 }
 
-// A log whose policy keeps every record is warned about once per crossing,
-// not at every pass.
 func TestKeepWarnsOncePerCrossing(t *testing.T) {
 	b := store.DefaultBudget()
 	b.Logs["x"] = store.Policy{MaxBytes: 1, OnFull: store.Keep}

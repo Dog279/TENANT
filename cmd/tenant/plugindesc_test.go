@@ -16,9 +16,6 @@ import (
 	"testing"
 )
 
-// Every descriptor declares what AC1 of TEN-321 asks of a plugin: identity,
-// version, tools and permission classes; and a plugin that gates anything
-// declares the class of every gated tool.
 func TestEveryPluginDeclaresItself(t *testing.T) {
 	for _, d := range plugins().All() {
 		if d.ID == "" || d.Title == "" || d.Version < 1 {
@@ -48,8 +45,6 @@ func TestEveryPluginDeclaresItself(t *testing.T) {
 	}
 }
 
-// The host's own approval actions and the plugins' never overlap, so a
-// category is never decided by which table was read first.
 func TestHostAndPluginActionsAreDisjoint(t *testing.T) {
 	for action := range hostActionCategories {
 		if _, ok := plugins().ActionCategory(action); ok {
@@ -64,9 +59,6 @@ func TestHostAndPluginActionsAreDisjoint(t *testing.T) {
 	}
 }
 
-// The shared mux built with no plugin configured carries a stub for exactly
-// the registry's shared plugins, each under its declared id with its declared
-// tools, disabled; os is registered for real; web is left to each agent.
 func TestTheStubCatalogIsTheRegistry(t *testing.T) {
 	c := &commonFlags{cfgDir: t.TempDir(), dataDir: t.TempDir()}
 	mux, _, cleanup, err := buildToolMux(context.Background(), c, nil, &pluginFlags{}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -77,7 +69,7 @@ func TestTheStubCatalogIsTheRegistry(t *testing.T) {
 	byPlugin := map[string][]string{}
 	for _, ti := range mux.ToolList() {
 		byPlugin[ti.Plugin] = append(byPlugin[ti.Plugin], ti.Name)
-		if ti.Enabled && ti.Plugin != "memory" && ti.Plugin != "ui" { // host tools, on by default
+		if ti.Enabled && ti.Plugin != "memory" && ti.Plugin != "ui" {
 			t.Errorf("%s (%s) is enabled with nothing configured", ti.Name, ti.Plugin)
 		}
 	}
@@ -90,7 +82,7 @@ func TestTheStubCatalogIsTheRegistry(t *testing.T) {
 			continue
 		}
 		want := d.ToolNames()
-		if d.ID == "os" { // skill_script is offered only where someone can be asked: this mux has no confirm (TEN-590)
+		if d.ID == "os" {
 			want = slices.DeleteFunc(want, func(name string) bool { return name == "skill_script" })
 		}
 		slices.Sort(got)
@@ -101,8 +93,6 @@ func TestTheStubCatalogIsTheRegistry(t *testing.T) {
 	}
 }
 
-// /configure lists exactly the plugins whose schema it manages; `tenant setup`
-// offers its plugins in their declared order.
 func TestTheConfigureSurfacesAreTheRegistry(t *testing.T) {
 	for _, d := range plugins().All() {
 		_, inConfigure := skillKinds[d.ID]
@@ -124,7 +114,6 @@ func TestTheConfigureSurfacesAreTheRegistry(t *testing.T) {
 	}
 }
 
-// Each plugin's CLI commands and doctor checks reach the CLI and doctor.
 func TestPluginCommandsAndChecksAreWired(t *testing.T) {
 	for _, d := range plugins().All() {
 		for _, c := range d.CLI {
@@ -144,8 +133,6 @@ func TestPluginCommandsAndChecksAreWired(t *testing.T) {
 	}
 }
 
-// A tool override counts toward its plugin's group by the registry's exact
-// tool index, not by a name prefix (the gsuite_ prefix matched no tool).
 func TestToolGroupsUseTheRegistry(t *testing.T) {
 	c := &commonFlags{lc: &launchConfig{}}
 	groups := configuredToolGroups(c, &pluginFlags{}, map[string]bool{"gmail_send": true, "github_get_pr": true, "money_spend": true, "memory_search": true})
@@ -156,8 +143,6 @@ func TestToolGroupsUseTheRegistry(t *testing.T) {
 	}
 }
 
-// pluginOwnedFiles are the surfaces only one plugin has, beside its
-// plugin_<id>*.go and skillctl_<id>*.go.
 var pluginOwnedFiles = map[string][]string{
 	"github":    {"githubtuictl.go", "githubdashctl.go"},
 	"atlassian": {"atlassianctl.go"},
@@ -175,9 +160,6 @@ func ownsFile(id, file string) bool {
 	return slices.Contains(pluginOwnedFiles[id], file)
 }
 
-// A plugin's saved settings, secrets and config schema are named only in its
-// own files: adding or changing a plugin touches no central switchboard
-// (TEN-321 AC3).
 func TestPluginsAreNamedOnlyInTheirOwnFiles(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil {
@@ -204,15 +186,12 @@ func TestPluginsAreNamedOnlyInTheirOwnFiles(t *testing.T) {
 	}
 }
 
-// The files that used to be per-plugin switchboards import no first-party
-// plugin: they read the registry. The remote-MCP family is the host's own,
-// and the builder hands its callers the wiki index.
 func TestTheSwitchboardsImportNoPlugin(t *testing.T) {
 	allowed := map[string][]string{
 		"doctor.go":        {"mcpremote"},
 		"plugindesc.go":    {"wiki"},
 		"toolmux_build.go": {"wiki"},
-		"eval.go":          {"wiki"}, // eval's own per-task wiki overlay, not a switchboard
+		"eval.go":          {"wiki"},
 	}
 	for _, f := range []string{"toolmux_build.go", "plugindesc.go", "approval.go", "permissionsctl.go", "securityaudit.go",
 		"doctor.go", "backupctl.go", "privacyconn.go", "secretpaths.go", "keyscatalog.go", "skills_setup.go",
@@ -231,8 +210,6 @@ func TestTheSwitchboardsImportNoPlugin(t *testing.T) {
 	}
 }
 
-// Every at-rest plugin secret is on the managed list, from the descriptors:
-// doctor now repairs github-token.json too (it was missing, D9).
 func TestPluginSecretsAreManaged(t *testing.T) {
 	cfg, data := t.TempDir(), t.TempDir()
 	managed, err := managedSecrets(cfg, data)
@@ -258,8 +235,6 @@ func TestPluginSecretsAreManaged(t *testing.T) {
 	}
 }
 
-// The file tools refuse the OAuth client JSON the operator pointed gsuite at:
-// it holds a client secret (it was unguarded, D10).
 func TestPointedSecretsAreGuarded(t *testing.T) {
 	lc := &launchConfig{Skills: map[string]*skillConfig{"gsuite": {Enabled: true, Settings: map[string]string{
 		"sa_json": "/keys/sa.json", "oauth_creds_json": "/keys/client.json",
@@ -274,8 +249,6 @@ func TestPointedSecretsAreGuarded(t *testing.T) {
 	}
 }
 
-// The privacy connectors and the keys page are the registry's, the same
-// services and keys as before they were declared per plugin.
 func TestConnectorsAndKeysComeFromTheRegistry(t *testing.T) {
 	var names []string
 	for _, c := range connectorDefs() {
@@ -299,9 +272,6 @@ func TestConnectorsAndKeysComeFromTheRegistry(t *testing.T) {
 	}
 }
 
-// A plugin with an activator is built from its saved config on its first
-// /enable: with nothing saved, enabling it asks for /configure instead of
-// switching on a stub that can only say "not configured".
 func TestActivatorsBuildTheirPluginOnEnable(t *testing.T) {
 	t.Setenv("X_BEARER_TOKEN", "")
 	c := &commonFlags{cfgDir: t.TempDir(), dataDir: t.TempDir()}
@@ -312,8 +282,6 @@ func TestActivatorsBuildTheirPluginOnEnable(t *testing.T) {
 	defer cleanup()
 	n := 0
 	for _, d := range plugins().All() {
-		// imessage needs no config (native chat.db by default), so enabling it
-		// would open the host's real Messages database.
 		if d.Activate == nil || d.ID == "imessage" {
 			continue
 		}
@@ -327,10 +295,6 @@ func TestActivatorsBuildTheirPluginOnEnable(t *testing.T) {
 	}
 }
 
-// /configure applies a plugin's own configure hooks. atlassian's "mcp" mode
-// probes through this session's remote-MCP connector (AdaptConfigure), and
-// the tools that brought live are not enabled again as the native plugin
-// (SelfEnables).
 func TestConfigureAdaptsToThePlugin(t *testing.T) {
 	var connected []string
 	connect := func(_ context.Context, url string) (string, error) {
@@ -351,8 +315,6 @@ func TestConfigureAdaptsToThePlugin(t *testing.T) {
 	}
 }
 
-// A plugin's post-configure hook runs after a passing probe: /configure
-// discord hands the relay the bot token and the operator, and turns it on.
 func TestConfigureRunsThePluginsFollowUp(t *testing.T) {
 	dir := t.TempDir()
 	kind := skillKind{ID: "discord", Label: "Discord (fixture)", Wired: true,
@@ -385,7 +347,6 @@ func TestConfigureRunsThePluginsFollowUp(t *testing.T) {
 	}
 }
 
-// Each plugin expands the ~ in its own path flags.
 func TestPluginPathsAreExpanded(t *testing.T) {
 	home, err := os.UserHomeDir()
 	if err != nil {

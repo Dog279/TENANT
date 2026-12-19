@@ -9,10 +9,6 @@ import (
 	"tenant/internal/logs/catalog"
 )
 
-// TEN-553: by default a machine's one-time code confirms it. Nothing is
-// typed on the master after `fleet enroll`: the machine is confirmed as it
-// enrolls, with the scheme any confirmation gives it, it links, the operator
-// is told, and the Security record names Tenant and the code, not a person.
 func TestFleetCodeAloneConfirmsAMachine(t *testing.T) {
 	ev := captureChannelEvents(t)
 	l := newFleetLab(t)
@@ -21,9 +17,8 @@ func TestFleetCodeAloneConfirmsAMachine(t *testing.T) {
 		ToolRules:   map[string]string{"os_exec(rm *)": "deny"},
 	})
 	mgr := l.master()
-	l.confirmMode("") // the default
+	l.confirmMode("")
 
-	// What `fleet enroll` tells the operator follows the setting.
 	said := func() string {
 		return enrollText(enrolled{Name: "x", Code: "tntfleet2_x", Addresses: []string{"127.0.0.1:9777"}, Digits: fleetConfirmDigits(l.cfg)})
 	}
@@ -37,7 +32,6 @@ func TestFleetCodeAloneConfirmsAMachine(t *testing.T) {
 	if m, err := fleet.Open(l.cfg).Machine(web1.id); err != nil || m.State != fleet.StateConfirmed {
 		t.Fatalf("after its code: %+v, %v; want it confirmed", m, err)
 	}
-	// The scheme a confirmation gives: a copy of the master's.
 	if s := l.schemeOf(web1.id); s.Permissions["exec"] != "allow" || s.Permissions["web"] != "deny" || s.ToolRules["os_exec(rm *)"] != "deny" {
 		t.Errorf("the scheme it started with: %+v", s)
 	}
@@ -50,18 +44,14 @@ func TestFleetCodeAloneConfirmsAMachine(t *testing.T) {
 			t.Errorf("the operator was not told %q:\n%s", want, told)
 		}
 	}
-	// And it is a machine like any other: it links and is online.
 	web1.start(t, &labTools{})
 	eventually(t, "the machine links without anything typed", func() bool { return online(mgr, web1.id) })
 
-	// The same code a second time: refused, and the machine it enrolled is
-	// paused until the operator has looked, since nobody compared digits.
 	dir := t.TempDir()
 	other, err := fleet.MintIdentity(fleet.ChildIdentityPath(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The master's refusal, not one this side made before it asked.
 	if _, _, err := fleet.Enroll(context.Background(), web1.enrollCode, other, fleet.Reported{OS: "linux", Sandbox: "host", Ceiling: "full"}); err == nil || !strings.Contains(err.Error(), "enrollment refused") {
 		t.Fatalf("a spent code presented again: %v; want the master to refuse it", err)
 	}
@@ -77,8 +67,6 @@ func TestFleetCodeAloneConfirmsAMachine(t *testing.T) {
 	if list, _ := fleet.Open(l.cfg).Machines(); len(list) != 1 {
 		t.Errorf("the second machine got a record: %+v", list)
 	}
-	// The operator says the machine is theirs, by the id the alert gave or by
-	// its name; and can pause one themselves.
 	state := func() fleet.State { m, _ := fleet.Open(l.cfg).Machine(web1.id); return m.State }
 	if out := l.must("resume", web1.id); state() != fleet.StateConfirmed || !strings.Contains(out, "is resumed") {
 		t.Errorf("after resume the machine is %s:\n%s", state(), out)
@@ -94,8 +82,6 @@ func TestFleetCodeAloneConfirmsAMachine(t *testing.T) {
 		t.Errorf("no Security record of the operator's resume:\n%s", strings.Join(recordsOf(ev, catalog.FleetMachineChanged), "\n"))
 	}
 
-	// The six digits are an option: with it on, a machine waits as before.
-	// A value nobody understands asks for them too.
 	for name, mode := range map[string]string{"db1": "digits", "db2": "sometimes"} {
 		l.confirmMode(mode)
 		ch := l.enroll(name, fleet.Reported{})

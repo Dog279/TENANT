@@ -16,31 +16,17 @@ import (
 	"tenant/internal/procprotect"
 )
 
-// CLI is the Backend over the op command-line tool. Every call is one op
-// process and --format json. It signs in one of two ways: with a service
-// account token in the process's environment, never in its arguments
-// (NewCLI), or through the 1Password desktop app, which asks the person at
-// the machine (NewDesktopCLI). A value the agent sets on an item travels on
-// stdin as a JSON template, so it is not in the process list either.
 type CLI struct {
-	path  string
-	token string
-	// desktop: op signs in through the 1Password app, with no token.
+	path    string
+	token   string
 	desktop bool
-	// account, in desktop mode, is the account to use: its sign-in address or
-	// id. Empty leaves the choice to op, which works when the app holds one.
 	account string
 	timeout time.Duration
-	// run starts the process; tests replace it.
-	run func(ctx context.Context, path string, env []string, stdin string, args ...string) (stdout, stderr []byte, err error)
+	run     func(ctx context.Context, path string, env []string, stdin string, args ...string) (stdout, stderr []byte, err error)
 }
 
-// DefaultTimeout bounds one op call. op talks to 1Password's servers on
-// every call; a stall there must not hang the agent's turn.
 const DefaultTimeout = 20 * time.Second
 
-// DesktopTimeout bounds one op call in desktop mode, where op may be waiting
-// for a person to answer the 1Password app's approval prompt.
 const DesktopTimeout = 2 * time.Minute
 
 func findOp(path string) (string, error) {
@@ -54,9 +40,6 @@ func findOp(path string) (string, error) {
 	return resolved, nil
 }
 
-// NewCLI finds the op binary at path (empty: on PATH) and keeps the token.
-// A missing binary is ErrCLINotFound, so a misconfigured install fails at
-// launch, not on the first tool call.
 func NewCLI(path, token string) (*CLI, error) {
 	resolved, err := findOp(path)
 	if err != nil {
@@ -65,11 +48,6 @@ func NewCLI(path, token string) (*CLI, error) {
 	return &CLI{path: resolved, token: token, timeout: DefaultTimeout, run: runProcess}, nil
 }
 
-// NewDesktopCLI is the CLI signed in through the 1Password desktop app. The
-// app shows its own prompt (Touch ID, Windows Hello, the system password) and
-// one approval covers this process until ten idle minutes pass, twelve hours
-// pass, or the app locks. The approval reaches every vault the person can
-// see, so the caller must fence the agent with a vault allowlist.
 func NewDesktopCLI(path, account string) (*CLI, error) {
 	resolved, err := findOp(path)
 	if err != nil {
@@ -78,10 +56,8 @@ func NewDesktopCLI(path, account string) (*CLI, error) {
 	return &CLI{path: resolved, desktop: true, account: strings.TrimSpace(account), timeout: DesktopTimeout, run: runProcess}, nil
 }
 
-// Path is the binary the CLI runs.
 func (c *CLI) Path() string { return c.path }
 
-// Desktop reports whether the CLI signs in through the 1Password app.
 func (c *CLI) Desktop() bool { return c.desktop }
 
 func runProcess(ctx context.Context, path string, env []string, stdin string, args ...string) ([]byte, []byte, error) {
@@ -92,21 +68,10 @@ func runProcess(ctx context.Context, path string, env []string, stdin string, ar
 	}
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
-	// procprotect starts op as an ordinary process of the user, which it must
-	// be to open its own pipes and the 1Password app's, and with no console
-	// window when Tenant has no console of its own (a service, a scheduled
-	// task): op is a console program, and Windows would otherwise open a
-	// window for it on every call.
 	err := procprotect.Run(cmd)
 	return out.Bytes(), errb.Bytes(), err
 }
 
-// env is the child's environment: the parent's without any op session,
-// token or Connect variable, plus this token, or in desktop mode the switch
-// that sends op to the 1Password app. A parent's own token or Connect
-// variables never decide how the plugin signs in; its settings do. OP_FORMAT
-// is not used; --format json is passed per call so a reader of the arguments
-// sees what was asked.
 func (c *CLI) env() []string {
 	var env []string
 	for _, kv := range os.Environ() {
@@ -129,17 +94,8 @@ func (c *CLI) env() []string {
 	return env
 }
 
-// appRetry is how long call waits before asking the 1Password app again when
-// it refused a connection; tests shorten it.
 var appRetry = []time.Duration{500 * time.Millisecond, time.Second, 2 * time.Second}
 
-// call runs op with args and classifies a failure. stdin is sent when set.
-//
-// In desktop mode the app can refuse a new connection for a second or so.
-// Measured on Windows with op 2.42: it does for about a second after a call
-// that needs no session (whoami, account list), and not after a call that
-// used one, whether that call worked or failed. op gives up before it has
-// sent anything, so asking again repeats nothing, a write included.
 func (c *CLI) call(ctx context.Context, stdin string, args ...string) ([]byte, error) {
 	out, err := c.once(ctx, stdin, args...)
 	for _, wait := range appRetry {
@@ -183,9 +139,6 @@ func (c *CLI) once(ctx context.Context, stdin string, args ...string) ([]byte, e
 	return nil, classify(opName(args), string(stderr), err)
 }
 
-// opName is the command the arguments name, for messages and events: the
-// group and verb of a two-word command (vault list, item get), or the one
-// word of read, whoami and the like.
 func opName(args []string) string {
 	if len(args) == 0 {
 		return ""
@@ -199,11 +152,8 @@ func opName(args []string) string {
 	return args[0]
 }
 
-// errPrefix is op's stderr line shape: "[ERROR] 2024/01/02 15:04:05 message".
 var errPrefix = regexp.MustCompile(`^\[ERROR\]\s+\S+\s+\S+\s*`)
 
-// classify turns op's stderr into one of the package errors, or a plain
-// message with the prefix and timestamps gone.
 func classify(op, stderr string, err error) error {
 	msg := firstLine(stderr)
 	msg = errPrefix.ReplaceAllString(msg, "")
@@ -213,12 +163,8 @@ func classify(op, stderr string, err error) error {
 	lower := strings.ToLower(msg)
 	switch {
 	case strings.Contains(lower, "cannot connect to 1password app"):
-		// The app is closed, or it is refusing connections for a moment: call
-		// asks again before giving up.
 		return fmt.Errorf("%w (%s): %s", errAppRefused, op, cut(msg, 160))
 	case strings.Contains(lower, "connecting to desktop app") || strings.Contains(lower, "no accounts configured"):
-		// The app's "Integrate with 1Password CLI" setting is off. op's own
-		// text names the menu path; one line of it is enough.
 		return fmt.Errorf("%w (%s): %s", ErrAppUnavailable, op, cut(msg, 160))
 	case strings.Contains(lower, "authorization prompt dismissed") || strings.Contains(lower, "authorization denied") ||
 		strings.Contains(lower, "authorization timeout") || strings.Contains(lower, "authorization was cancel"):
@@ -236,7 +182,6 @@ func classify(op, stderr string, err error) error {
 	return fmt.Errorf("op %s failed: %s", op, msg)
 }
 
-// cut shortens s to at most n bytes on a rune boundary.
 func cut(s string, n int) string {
 	if len(s) <= n {
 		return s
@@ -255,9 +200,6 @@ func firstLine(s string) string {
 	return strings.TrimSpace(s)
 }
 
-// --- the Backend ---
-
-// Account is one account op can sign in to.
 type Account struct {
 	URL    string `json:"url"`
 	Email  string `json:"email"`
@@ -265,9 +207,6 @@ type Account struct {
 	UserID string `json:"user_uuid"`
 }
 
-// Accounts lists the accounts op can use. In desktop mode they are the
-// accounts the 1Password app holds, and listing them asks for no approval:
-// it is the probe that never puts a prompt on someone's screen.
 func (c *CLI) Accounts(ctx context.Context) ([]Account, error) {
 	out, err := c.call(ctx, "", "account", "list", "--format", "json")
 	if err != nil {
@@ -280,10 +219,6 @@ func (c *CLI) Accounts(ctx context.Context) ([]Account, error) {
 	return accounts, nil
 }
 
-// WhoAmI is who op is signed in as. In desktop mode it asks 1Password for the
-// user, which brings up the app's prompt when this process holds no approval
-// yet, so a passing probe proves the whole chain. It does not run op whoami
-// there: with the app, whoami always answers "account is not signed in".
 func (c *CLI) WhoAmI(ctx context.Context) (Identity, error) {
 	if !c.desktop {
 		return c.whoami(ctx)
@@ -440,7 +375,6 @@ func (c *CLI) Read(ctx context.Context, reference string) (string, error) {
 	return string(out), nil
 }
 
-// categoryName maps the tool's category word to 1Password's.
 func categoryName(c string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(c)) {
 	case "", "login":
@@ -455,8 +389,6 @@ func categoryName(c string) (string, error) {
 	return "", fmt.Errorf("category %q: use login, password, api_credential or secure_note", c)
 }
 
-// template is the JSON `op item create -` reads on stdin: the same shape op
-// item get prints. Values travel here, not in the arguments.
 type template struct {
 	Title    string          `json:"title"`
 	Category string          `json:"category"`
@@ -555,9 +487,6 @@ func (c *CLI) Create(ctx context.Context, p CreateParams) (Item, error) {
 	return raw.item(), nil
 }
 
-// Edit changes an item with op's field assignments. A value set here is an
-// argument of the op process; the tool's description says to prefer
-// generate_password for a secret.
 func (c *CLI) Edit(ctx context.Context, p EditParams) (Item, error) {
 	args := []string{"item", "edit", p.Item, "--vault", p.Vault, "--format", "json"}
 	if p.Title != "" {
@@ -590,26 +519,16 @@ func (c *CLI) Edit(ctx context.Context, p EditParams) (Item, error) {
 	return raw.item(), nil
 }
 
-// assignment escapes a field label for op's [section.]label[type]=value
-// syntax: a period, an equals sign and a backslash in the label are escaped.
 func assignment(label string) string {
 	r := strings.NewReplacer(`\`, `\\`, `.`, `\.`, `=`, `\=`)
 	return r.Replace(label)
 }
 
-// ServiceAccountGrant is one vault a new service account may use, and
-// whether it may also create and change items there.
 type ServiceAccountGrant struct {
 	Vault string
 	Write bool
 }
 
-// CreateServiceAccount asks 1Password, through the desktop app, for a new
-// service account with these grants, and returns its token. It is how one
-// approval in the app becomes a sign-in that needs no person afterwards: the
-// app's own approval lasts ten idle minutes, a service account until it is
-// revoked. 1Password shows the token once; the caller must keep it. The
-// token is never quoted in an error.
 func (c *CLI) CreateServiceAccount(ctx context.Context, name string, grants []ServiceAccountGrant) (string, error) {
 	if !c.desktop {
 		return "", errors.New("a service account is created through the 1Password app: desktop sign-in only")
@@ -623,8 +542,6 @@ func (c *CLI) CreateServiceAccount(ctx context.Context, name string, grants []Se
 	args := []string{"service-account", "create", name, "--raw"}
 	for _, g := range grants {
 		v := strings.TrimSpace(g.Vault)
-		// op's syntax is <vault>:<permission>,<permission>; a colon or comma
-		// in the name would be read as part of the permissions.
 		if v == "" || strings.ContainsAny(v, ":,") {
 			return "", fmt.Errorf("vault %q: name it by its id, a name with a colon or comma cannot be granted", g.Vault)
 		}

@@ -21,16 +21,12 @@ import (
 	"tenant/internal/mcp/transport"
 )
 
-// The link is two mcp.Sessions over this transport, each calling the other.
-// These tests run that, over an in-memory pipe, a loopback TCP socket and TLS.
-
-// eachLink runs fn over every kind of connection, with both ends upgraded.
 func eachLink(t *testing.T, cfg transport.WSConfig, fn func(t *testing.T, dialing, accepting *transport.WS)) {
 	t.Run("pipe", func(t *testing.T) {
 		a, b := net.Pipe()
 		dialing, accepting := transport.NewWSClient(a, cfg), transport.NewWSServer(b, cfg)
 		t.Cleanup(func() {
-			_, _ = a.Close(), b.Close() // first, so that neither goodbye waits on a reader
+			_, _ = a.Close(), b.Close()
 			_, _ = dialing.Close(), accepting.Close()
 		})
 		fn(t, dialing, accepting)
@@ -45,12 +41,10 @@ func eachLink(t *testing.T, cfg transport.WSConfig, fn func(t *testing.T, dialin
 	})
 }
 
-// side is one end's handler. "echo" returns its params with the end's name,
-// "wait" blocks until the caller cancels, "big" returns a result of the size asked for.
 type side struct {
 	name      string
-	waiting   chan struct{} // a "wait" request has arrived
-	cancelled chan struct{} // and has been cancelled
+	waiting   chan struct{}
+	cancelled chan struct{}
 }
 
 func newSide(name string) *side {
@@ -85,7 +79,6 @@ func (s *side) HandleRequest(ctx context.Context, method string, params json.Raw
 
 func (s *side) HandleNotification(context.Context, string, json.RawMessage) {}
 
-// sessions starts a session on each end and closes both when the test ends.
 func sessions(t *testing.T, dialing, accepting transport.Transport) (child, master *mcp.Session, childSide, masterSide *side) {
 	t.Helper()
 	childSide, masterSide = newSide("child"), newSide("master")
@@ -99,7 +92,6 @@ func sessions(t *testing.T, dialing, accepting transport.Transport) (child, mast
 	return child, master, childSide, masterSide
 }
 
-// echo calls "echo" on the far end of from and checks who answered with what.
 func echo(ctx context.Context, from *mcp.Session, farEnd, data string) error {
 	got, err := mcp.CallTyped[echoed](ctx, from, "echo", data)
 	if err != nil {
@@ -117,7 +109,6 @@ func TestWS_Sessions(t *testing.T) {
 		ctx, cancel := context.WithTimeout(bg, 30*time.Second)
 		defer cancel()
 
-		// A request from each end, answered by the other.
 		if err := echo(ctx, master, "child", "to the child"); err != nil {
 			t.Fatalf("master calls child: %v", err)
 		}
@@ -125,7 +116,6 @@ func TestWS_Sessions(t *testing.T) {
 			t.Fatalf("child calls master: %v", err)
 		}
 
-		// A message of a megabyte, each way: many writes, one frame.
 		large := string(bytes.Repeat([]byte("L"), 1<<20))
 		if err := echo(ctx, master, "child", large); err != nil {
 			t.Fatalf("a megabyte to the child and back: %v", err)
@@ -134,7 +124,6 @@ func TestWS_Sessions(t *testing.T) {
 			t.Fatalf("a megabyte to the master and back: %v", err)
 		}
 
-		// Many calls at once from both ends, small and large mixed.
 		var wg sync.WaitGroup
 		for i := 0; i < 48; i++ {
 			from, farEnd := master, "child"
@@ -155,8 +144,6 @@ func TestWS_Sessions(t *testing.T) {
 		}
 		wg.Wait()
 
-		// A call the caller gives up on: the far end's handler is told, and the
-		// link carries on.
 		callCtx, giveUp := context.WithCancel(ctx)
 		done := make(chan error, 1)
 		go func() {
@@ -173,7 +160,6 @@ func TestWS_Sessions(t *testing.T) {
 			t.Fatalf("call after a cancelled call: %v", err)
 		}
 
-		// An ordinary goodbye from one end is a clean end for the other.
 		_ = child.Close()
 		await(t, master.Done(), "the master's session to end")
 		if err := master.Err(); !errors.Is(err, mcp.ErrSessionClosed) {
@@ -182,10 +168,6 @@ func TestWS_Sessions(t *testing.T) {
 	})
 }
 
-// A result too large for the link is refused by Send on the way out and the
-// link stays up for everything else. The session does not report that refusal
-// to anyone (see session.go, handleRequest), so the caller's own deadline is
-// what ends the call: whoever serves a link must keep results under the limit.
 func TestWS_SessionOversizeResultLeavesTheLinkUp(t *testing.T) {
 	const max = 64 << 10
 	eachLink(t, transport.WSConfig{MaxFrameSize: max}, func(t *testing.T, dialing, accepting *transport.WS) {
@@ -203,12 +185,10 @@ func TestWS_SessionOversizeResultLeavesTheLinkUp(t *testing.T) {
 	})
 }
 
-// When the peer dies without a word, the session ends within two intervals
-// and a call in flight returns then, with the reason.
 func TestWS_SessionSeesADeadPeer(t *testing.T) {
 	const interval = 150 * time.Millisecond
 	tr, far := rawPipe(t, false, transport.WSConfig{PingInterval: interval})
-	p := newPeer(t, far, false) // reads what it is sent, answers nothing
+	p := newPeer(t, far, false)
 	sess := mcp.NewSession(tr, nil)
 	start := time.Now()
 	sess.Start(bg)
@@ -223,14 +203,11 @@ func TestWS_SessionSeesADeadPeer(t *testing.T) {
 	if !errors.Is(sess.Err(), os.ErrDeadlineExceeded) {
 		t.Errorf("session ended with %v, want the transport's deadline error", sess.Err())
 	}
-	// The request did go out before the silence was noticed.
 	if f := p.next(); f.Header.OpCode != ws.OpBinary {
 		t.Errorf("first frame to the peer: opcode %v, want the request", f.Header.OpCode)
 	}
 }
 
-// Links opened, used and ended every way they can end leave nothing behind:
-// no goroutine and no open connection.
 func TestWS_NoLeakAfterClose(t *testing.T) {
 	before := runtime.NumGoroutine()
 	var open atomic.Int32
@@ -250,29 +227,25 @@ func TestWS_NoLeakAfterClose(t *testing.T) {
 		return child, master
 	}
 	for i := 0; i < 10; i++ {
-		// Over a pipe, closed from one end and then the other.
 		a, b := net.Pipe()
 		child, master := use(transport.NewWSClient(track(a, &open), transport.WSConfig{}), transport.NewWSServer(track(b, &open), transport.WSConfig{}))
 		_ = []*mcp.Session{child, master}[i%2].Close()
 		<-child.Done()
 		<-master.Done()
 
-		// Over TCP, the same.
 		dialing, accepting := s.link(t, cfg, &open)
 		child, master = use(dialing, accepting)
 		_ = []*mcp.Session{child, master}[i%2].Close()
 		<-child.Done()
 		<-master.Done()
 
-		// A peer that dies silently: the session ends itself.
 		a, b = net.Pipe()
 		dead := mcp.NewSession(transport.NewWSClient(track(a, &open), cfg), nil)
 		dead.Start(bg)
-		go func() { _, _ = io.Copy(io.Discard, b) }() // drain until the transport hangs up
+		go func() { _, _ = io.Copy(io.Discard, b) }()
 		<-dead.Done()
 		_ = b.Close()
 
-		// A peer that sends something forbidden.
 		a, b = net.Pipe()
 		refusing := mcp.NewSession(transport.NewWSServer(track(a, &open), cfg), nil)
 		refusing.Start(bg)

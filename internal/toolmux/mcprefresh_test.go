@@ -10,7 +10,6 @@ import (
 	"tenant/internal/model"
 )
 
-// movingPlugin is a connector whose tool list changes, as a re-list reports.
 type movingPlugin struct {
 	mu       sync.Mutex
 	specs    []model.ToolSpec
@@ -40,10 +39,6 @@ func spec(name, desc string) model.ToolSpec {
 	return model.ToolSpec{Name: name, Description: desc, Parameters: json.RawMessage(`{}`)}
 }
 
-// A connector's re-read list comes into the mux: a changed spec replaces the
-// old, a gone tool leaves, a new one comes in enabled, except one the operator
-// turned off by name, and a name another plugin owns stays that plugin's
-// (TEN-691).
 func TestRefreshMCPTakesAConnectorsNewList(t *testing.T) {
 	var hit string
 	m := New()
@@ -77,9 +72,6 @@ func TestRefreshMCPTakesAConnectorsNewList(t *testing.T) {
 	}
 }
 
-// A re-list from a connection that has since been replaced changes nothing,
-// and a denied connector's new tool stays hidden even when the operator had
-// saved it on (TEN-691).
 func TestRefreshMCPIgnoresAReplacedConnectionAndKeepsDenyHidden(t *testing.T) {
 	m := New()
 	old := &movingPlugin{specs: []model.ToolSpec{spec("a", "old")}}
@@ -102,14 +94,11 @@ func TestRefreshMCPIgnoresAReplacedConnectionAndKeepsDenyHidden(t *testing.T) {
 	}
 }
 
-// The tools-changed listener (the `mcp serve` bridge's) hears a connector's
-// tools come in and change, after the mux's lock is let go, and not a hook
-// from a connection that was replaced (TEN-691).
 func TestToolsChangedListenerHearsAdoptionAndRelist(t *testing.T) {
 	m := New()
 	heard := 0
 	m.SetOnToolsChanged(func() {
-		m.All() // takes the lock: the listener must run without it
+		m.All()
 		heard++
 	})
 	p := &movingPlugin{specs: []model.ToolSpec{spec("a", "v1")}}
@@ -129,7 +118,6 @@ func TestToolsChangedListenerHearsAdoptionAndRelist(t *testing.T) {
 	}
 }
 
-// holdingPlugin is a movingPlugin that holds what the mux asks it to.
 type holdingPlugin struct {
 	*movingPlugin
 	held []string
@@ -140,16 +128,13 @@ func (p *holdingPlugin) HoldNew(name string) (model.ToolSpec, bool) {
 	return spec(name, "placeholder"), true
 }
 
-// A name one connector lets go and another's shadowed copy takes over is new
-// to the model: the mux has its new owner hold it, and serves what that owner
-// then shows (TEN-691).
 func TestRefreshMCPHoldsANameTakenOverFromAnotherConnector(t *testing.T) {
 	m := New()
 	a := &movingPlugin{specs: []model.ToolSpec{spec("x", "A's x")}}
 	b := &holdingPlugin{movingPlugin: &movingPlugin{specs: []model.ToolSpec{spec("x", "B's x"), spec("y", "v1")}}}
 	m.adoptLiveMCP("mcp:a", a, nil)
 	m.adoptLiveMCP("mcp:b", b, nil)
-	a.change() // A drops x
+	a.change()
 	b.change(spec("x", "B's x"), spec("y", "v2"))
 	if s, _ := m.Get("x"); s.Description != "placeholder" || !slices.Equal(b.held, []string{"x"}) {
 		t.Fatalf("x = %q, held %v: a name taken over must be held as new", s.Description, b.held)

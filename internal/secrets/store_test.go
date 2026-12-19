@@ -104,8 +104,6 @@ func TestProtectFileRejectsSymlinkAndDirectory(t *testing.T) {
 	}
 }
 
-// The OnWrite hook sees every secret this process writes or creates, and not
-// a create that lost the race.
 func TestOnWriteSeesWritesAndCreates(t *testing.T) {
 	var got []string
 	OnWrite(func(path string) { got = append(got, filepath.Base(path)) })
@@ -124,8 +122,6 @@ func TestOnWriteSeesWritesAndCreates(t *testing.T) {
 	}
 }
 
-// Hardening a file never makes its folder: a folder gone since the file was
-// looked at stays gone (TEN-664). Writing still makes it.
 func TestEnsurePrivateDirMakesAFolderOnlyToWrite(t *testing.T) {
 	gone := filepath.Join(t.TempDir(), "gone")
 	if err := ensurePrivateDir(gone, false); !errors.Is(err, fs.ErrNotExist) {

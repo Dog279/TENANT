@@ -27,7 +27,6 @@ const userArgs = `serve --config "C:\Users\Jane Doe\AppData\Roaming\tenant" --da
 const userTR = `"C:\Program Files\Tenant\tenant.exe" ` + userArgs
 const systemCmd = `"C:\Program Files\Tenant\tenant.exe" serve --config "C:\Users\Jane Doe\AppData\Roaming\tenant" --data "C:\Users\Jane Doe\AppData\Local\tenant" --stop-budget 120s`
 
-// What --print shows: the task or service, and the command line it runs.
 func TestUnitText(t *testing.T) {
 	if got, want := windowsFixture(false).unitText(), "Scheduled task \\Tenant\\Serve (at logon, as the current user)\n  "+userTR+"\n"; got != want {
 		t.Errorf("user unit:\n%s\nwant:\n%s", got, want)
@@ -46,8 +45,6 @@ func elevated(t *testing.T, yes bool) {
 
 const testSID = "S-1-5-21-1004336348-1177238915-682003330-1001"
 
-// taskFile swaps the account and the temporary file for fixed ones, and
-// returns where the definition handed to schtasks ends up.
 func taskFile(t *testing.T) *string {
 	t.Helper()
 	def := new(string)
@@ -58,7 +55,6 @@ func taskFile(t *testing.T) *string {
 	return def
 }
 
-// taskDef is the part of a task definition the tests read back.
 type taskDef struct {
 	TriggerUser string `xml:"Triggers>LogonTrigger>UserId"`
 	User        string `xml:"Principals>Principal>UserId"`
@@ -74,7 +70,6 @@ type taskDef struct {
 func parseTask(t *testing.T, def string) taskDef {
 	t.Helper()
 	var d taskDef
-	// The declaration names UTF-16, which the file is and this string is not.
 	if err := xml.Unmarshal([]byte(strings.Replace(def, `encoding="UTF-16"`, `encoding="UTF-8"`, 1)), &d); err != nil {
 		t.Fatalf("the task definition is not well-formed: %v\n%s", err, def)
 	}
@@ -88,8 +83,6 @@ func TestInstallArgv(t *testing.T) {
 	if err := windowsFixture(false).install(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	// Never /SC ONLOGON: that is a trigger for any user's logon, which an
-	// account that is not an administrator may not register.
 	rec.want(t, `schtasks /Create /F /TN \Tenant\Serve /XML task.xml`, `schtasks /Run /TN \Tenant\Serve`)
 	want := taskDef{TriggerUser: testSID, User: testSID, LogonType: "InteractiveToken", RunLevel: "LeastPrivilege",
 		TimeLimit: "PT0S", NoBattery: "false", StopBattery: "false",
@@ -106,8 +99,6 @@ func TestInstallArgv(t *testing.T) {
 	rec.want(t, "sc create Tenant binPath= "+systemCmd+" start= auto DisplayName= Tenant",
 		"sc description Tenant Tenant agent (tenant serve)",
 		"sc failure Tenant reset= 86400 actions= restart/10000/restart/60000/restart/300000",
-		// The recovery actions are for a serve that did not start, too: it
-		// stops with an exit code, which is no crash (svc_windows.go).
 		"sc failureflag Tenant 1",
 		"sc start Tenant")
 
@@ -121,12 +112,8 @@ func TestInstallArgv(t *testing.T) {
 	}
 }
 
-// useRealUnitDir is Linux's and macOS's (service_units_test.go): Windows has
-// no unit files, only the Task Scheduler and the SCM behind runCmd.
 func useRealUnitDir(*testing.T) {}
 
-// recordAsk swaps askTaskToStop: the ask is recorded among the commands, in
-// order, and answers whether serve stopped.
 func recordAsk(t *testing.T, rec *cmdRecorder, stopped bool) {
 	t.Helper()
 	prev := askTaskToStop
@@ -171,7 +158,7 @@ func TestRestartArgv(t *testing.T) {
 	rec.calls = nil
 	queries := 0
 	rec.reply = func(argv []string) (string, error) {
-		if argv[1] == "query" { // running once, then stopped
+		if argv[1] == "query" {
 			if queries++; queries == 1 {
 				return "        STATE              : 4  RUNNING\n", nil
 			}
@@ -185,8 +172,6 @@ func TestRestartArgv(t *testing.T) {
 	rec.want(t, "sc stop Tenant", "sc query Tenant", "sc query Tenant", "sc start Tenant")
 }
 
-// A command line longer than the 261 characters `schtasks /TR` allowed is
-// installed, and a path with characters XML reserves comes back as written.
 func TestInstallLongAndReservedPaths(t *testing.T) {
 	rec := &cmdRecorder{}
 	rec.install(t)
@@ -205,8 +190,6 @@ func TestInstallLongAndReservedPaths(t *testing.T) {
 	}
 }
 
-// The definition reaches schtasks as UTF-16 with a byte-order mark, in a
-// file that is removed afterwards.
 func TestWriteTaskXML(t *testing.T) {
 	const def = `<?xml version="1.0" encoding="UTF-16"?><Task>D:\données\tenant</Task>`
 	path, remove, err := writeTaskXML(def)
@@ -230,10 +213,6 @@ func TestWriteTaskXML(t *testing.T) {
 	}
 }
 
-// TestServiceLive registers a real logon task under a test name that runs
-// this test binary (which exits at once on serve's flags), then removes it;
-// from an elevated terminal, the --system service too. The task half must
-// pass from a terminal that is not elevated: that is the default install.
 func TestServiceLive(t *testing.T) {
 	if os.Getenv("TENANT_LIVE_SERVICE") != "1" {
 		t.Skip("TENANT_LIVE_SERVICE=1 runs this against the Task Scheduler and the SCM")
@@ -270,11 +249,6 @@ func TestServiceLive(t *testing.T) {
 	}
 }
 
-// Ending a task is a hard kill: until this was fixed every `tenant update`
-// and `tenant service restart` left "The previous run ended unexpectedly" in
-// the log (seen with 0.2.0-rc.3, 2026-11-17). stop asks serve first, for the
-// stop budget and a margin. A serve that stopped has already ended its task,
-// so schtasks finding nothing to end is then not an error.
 func TestStopAsksTheTaskBeforeItEndsIt(t *testing.T) {
 	nothingToEnd := func(argv []string) (string, error) {
 		return "ERROR: There are no running instances of the task.", errors.New("exit status 1")
@@ -300,19 +274,14 @@ func TestStopAsksTheTaskBeforeItEndsIt(t *testing.T) {
 	}
 }
 
-// Which install a command without --system acts on. A standard user's own
-// task used to lose to a service an administrator had installed: their
-// `status` described the service and their `uninstall` failed on it with
-// "Access is denied" (Windows Server 2025, 2026-11-17). The task wins when
-// it is this account's; a task that names another account is not.
 func TestOwnTaskWinsOverTheSystemService(t *testing.T) {
-	taskFile(t) // this account is testSID
+	taskFile(t)
 	mine := windowsFixture(false).taskXML(testSID)
 	theirs := windowsFixture(false).taskXML("S-1-5-21-1004336348-1177238915-682003330-1002")
 	for _, tc := range []struct {
 		name    string
 		service bool
-		task    string // "" for none
+		task    string
 		want    bool
 		calls   []string
 	}{
@@ -339,9 +308,6 @@ func TestOwnTaskWinsOverTheSystemService(t *testing.T) {
 	}
 }
 
-// From inside the process it runs: a service is marked for deletion and a
-// task's definition deleted, and nothing waits for the process to stop,
-// which is the one asking.
 func TestRemoveSelfArgv(t *testing.T) {
 	rec := &cmdRecorder{reply: func([]string) (string, error) { return "", nil }}
 	rec.install(t)

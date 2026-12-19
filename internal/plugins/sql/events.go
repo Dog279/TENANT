@@ -5,8 +5,6 @@ import (
 	"tenant/internal/pluginreg"
 )
 
-// Events is the SQL plugin's event catalog (TEN-393), declared by its
-// descriptor.
 var Events = pluginreg.NewEvents("sql", "SQL")
 
 var DatabaseFailed = Events.Provider.Event(3101, event.Error, "Database", "SQL database schema unreadable: {err}", "err").

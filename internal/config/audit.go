@@ -14,27 +14,17 @@ import (
 	"tenant/internal/logs/catalog"
 )
 
-// saveAudited writes data to path (AtomicWrite), then files the Security
-// record of the change (docs/design/logging-v2.md §10.1): each setting that
-// changed, old → new, with every secret value replaced by its name. It is
-// the one place config.json and settings.<agent>.json are written, so every
-// caller is covered. A save that changes nothing files nothing.
 func saveAudited(path string, data []byte) error {
-	old, _ := os.ReadFile(path) // missing: every setting is new
+	old, _ := os.ReadFile(path)
 	if err := AtomicWrite(path, data); err != nil {
 		return err
 	}
 	if diff := configDiff(old, data); len(diff) > 0 {
-		// A record that fails to commit is the log book's to report (§10.3);
-		// the change itself is made.
 		_ = catalog.ConfigChanged.Audit(context.Background(), "file", filepath.Base(path), "changes", len(diff), "diff", strings.Join(diff, "\n"))
 	}
 	return nil
 }
 
-// configDiff lists the leaves that differ between two JSON documents, one
-// line each: path: old → new, (none) for a side that lacks it. An
-// unreadable document counts as empty.
 func configDiff(old, cur []byte) []string {
 	var a, b any
 	_ = json.Unmarshal(old, &a)
@@ -44,9 +34,6 @@ func configDiff(old, cur []byte) []string {
 	return out
 }
 
-// diffValue walks a and b together. Objects are compared key by key and
-// arrays index by index (ponytail: an entry removed from the middle of a
-// list shows as every later entry changing; match by id if that gets noisy).
 func diffValue(out *[]string, path, parent, key string, a, b any) {
 	if reflect.DeepEqual(a, b) {
 		return
@@ -89,10 +76,6 @@ func diffValue(out *[]string, path, parent, key string, a, b any) {
 	*out = append(*out, path+": "+showSetting(path, a, secret)+" → "+showSetting(path, b, secret))
 }
 
-// secretSetting reports whether a setting named key holds a secret value:
-// dashboard.auth, and any key ending as the log scrubber's credential keys
-// do. The values of env_set, the variables handed to an MCP server, are
-// secrets too, whatever their names.
 func secretSetting(key string) bool {
 	k := strings.ToLower(key)
 	if k == "auth" {

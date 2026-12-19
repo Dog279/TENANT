@@ -8,7 +8,6 @@ import (
 	"testing"
 )
 
-// TestSemanticMemoryReady: the predicate that gates TUI/serve startup (TEN-254).
 func TestSemanticMemoryReady(t *testing.T) {
 	ctx := context.Background()
 
@@ -19,7 +18,6 @@ func TestSemanticMemoryReady(t *testing.T) {
 		t.Error("empty model must be not-ready")
 	}
 
-	// Reachable /v1/models (status < 500) ⇒ ready.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -28,13 +26,11 @@ func TestSemanticMemoryReady(t *testing.T) {
 	}
 	srv.Close()
 
-	// A now-closed server ⇒ connection refused ⇒ not-ready.
 	if semanticMemoryReady(ctx, &commonFlags{embedEndpoint: srv.URL, embedModel: "m"}) {
 		t.Error("unreachable endpoint must be not-ready")
 	}
 }
 
-// TestMemoryDownError: the refuse-to-start message names the fix + the override.
 func TestMemoryDownError(t *testing.T) {
 	withEndpoint := memoryDownError(&commonFlags{embedEndpoint: "http://h:11434", embedModel: "nomic"}).Error()
 	for _, want := range []string{"EMBEDDINGS DOWN", "http://h:11434", "--allow-no-memory", "--backend echo"} {

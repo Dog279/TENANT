@@ -19,8 +19,6 @@ import (
 	"tenant/internal/memory/sme"
 )
 
-// seedInstall builds a small real install: the stores as Tenant opens them,
-// a config, a soul and stored credentials.
 func seedInstall(t *testing.T) (cfg, data string) {
 	t.Helper()
 	root := t.TempDir()
@@ -100,7 +98,6 @@ func TestBackupCommandsRoundTrip(t *testing.T) {
 	if strings.Contains(out.String(), "not a store this Tenant knows") {
 		t.Fatalf("a real store was not recognized:\n%s", out.String())
 	}
-	// The one-shot commands file their activities in the install's log book.
 	backupLog := func() string {
 		b, _ := os.ReadFile(filepath.Join(data, "logs", "backup", time.Now().Format("2006-01-02")+".log"))
 		return string(b)
@@ -112,7 +109,6 @@ func TestBackupCommandsRoundTrip(t *testing.T) {
 		}
 	}
 
-	// Change the install, then restore over it.
 	if err := os.WriteFile(filepath.Join(cfg, "soul", "main.toml"), []byte("[meta]\nversion = 9\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +130,6 @@ func TestBackupCommandsRoundTrip(t *testing.T) {
 	if !strings.Contains(out.String(), "previous directory is kept") {
 		t.Fatalf("restore output:\n%s", out.String())
 	}
-	// The restored log book records the restore.
 	for _, want := range []string{"event=backup/1005 task=Restore opcode=start", "event=backup/1006", "event=backup/1005 task=Restore opcode=stop"} {
 		if !strings.Contains(backupLog(), want) {
 			t.Fatalf("the backup log lacks %q:\n%s", want, backupLog())

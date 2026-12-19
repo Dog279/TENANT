@@ -5,8 +5,6 @@ import (
 	"testing"
 )
 
-// TEN-517: result_contains asserts what the tool answered, so a component
-// that validated ("shown: table") can be told from one the validator refused.
 func TestEvalGate_ResultContains(t *testing.T) {
 	exp := Expected{MustCall: []ExpectedToolCall{{Tool: "ui_render", ArgsContain: []string{`"table"`}, ResultContains: []string{"shown: table"}}}}
 	refused := []callRecord{{tool: "ui_render", args: `{"kind":"table"}`, result: "table: 14 columns, the limit is 12"}}

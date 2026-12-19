@@ -5,8 +5,6 @@ import (
 	"testing"
 )
 
-// TEN-260: RepairJSON must recover the common weak-model malformations so a
-// nearly-valid tool call isn't dropped wholesale.
 func TestRepairJSON_RecoversMalformed(t *testing.T) {
 	cases := []struct{ name, in string }{
 		{"trailing comma object", `{"q":"foo",}`},
@@ -27,8 +25,6 @@ func TestRepairJSON_RecoversMalformed(t *testing.T) {
 	}
 }
 
-// Valid JSON — including commas/braces INSIDE strings — must be returned byte
-// for byte (the repair must never corrupt a well-formed payload).
 func TestRepairJSON_ValidUnchanged(t *testing.T) {
 	for _, in := range []string{
 		`{"q":"foo"}`,
@@ -43,8 +39,6 @@ func TestRepairJSON_ValidUnchanged(t *testing.T) {
 	}
 }
 
-// The qwen parser must repair + recover a truncated tool call rather than
-// dropping it (the silent-drop this ticket fixes).
 func TestQwenParseToolCalls_RepairsTruncated(t *testing.T) {
 	content := `<tool_call>{"name":"search","arguments":{"q":"foo"</tool_call>`
 	calls, err := Qwen{}.ParseToolCalls(content)

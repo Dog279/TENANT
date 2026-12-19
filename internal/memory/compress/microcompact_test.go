@@ -23,11 +23,11 @@ func TestMicrocompact_ElidesOldLargeKeepsRecentAndSmall(t *testing.T) {
 	msgs := []working.Message{
 		{Role: "user", Content: "do stuff"},
 		asstCall("c1", "web_read"),
-		toolResult("c1", big, base), // old + large -> elide
+		toolResult("c1", big, base),
 		asstCall("c2", "sql_query"),
-		toolResult("c2", small, base.Add(time.Minute)), // old + small -> keep
+		toolResult("c2", small, base.Add(time.Minute)),
 		asstCall("c3", "web_read"),
-		toolResult("c3", big, base.Add(2*time.Minute)), // most-recent + large -> protected
+		toolResult("c3", big, base.Add(2*time.Minute)),
 	}
 	c := &Compressor{MicrocompactProtectRecent: 1, MicrocompactMinBytes: 2000}
 	out, changed, err := c.Microcompact(msgs)
@@ -60,7 +60,7 @@ func TestMicrocompact_ElidesOldLargeKeepsRecentAndSmall(t *testing.T) {
 func TestMicrocompact_NoToolResultsNoChange(t *testing.T) {
 	msgs := []working.Message{
 		{Role: "user", Content: "hi"},
-		{Role: "assistant", Content: strings.Repeat("y", 5000)}, // big, but not a tool result
+		{Role: "assistant", Content: strings.Repeat("y", 5000)},
 	}
 	if _, changed, _ := (&Compressor{}).Microcompact(msgs); changed {
 		t.Fatal("no tool results -> no change")
@@ -68,14 +68,14 @@ func TestMicrocompact_NoToolResultsNoChange(t *testing.T) {
 }
 
 func TestMicrocompact_SupersededDuplicate(t *testing.T) {
-	dup := strings.Repeat("z", 500) // >= redundantElideFloor, < default minBytes
+	dup := strings.Repeat("z", 500)
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	msgs := []working.Message{
 		asstCall("a", "ls"),
-		toolResult("a", dup, base), // earlier identical -> superseded -> elide
+		toolResult("a", dup, base),
 		{Role: "assistant", Content: "thinking"},
 		asstCall("b", "ls"),
-		toolResult("b", dup, base.Add(time.Minute)), // latest identical + recent -> protected
+		toolResult("b", dup, base.Add(time.Minute)),
 	}
 	c := &Compressor{MicrocompactProtectRecent: 1}
 	out, changed, _ := c.Microcompact(msgs)
@@ -100,14 +100,12 @@ func TestMicrocompact_AllProtected(t *testing.T) {
 		asstCall("c1", "web_read"), toolResult("c1", big, base),
 		asstCall("c2", "web_read"), toolResult("c2", big, base.Add(time.Minute)),
 	}
-	c := &Compressor{MicrocompactProtectRecent: 5} // more than present -> all protected
+	c := &Compressor{MicrocompactProtectRecent: 5}
 	if _, changed, _ := c.Microcompact(msgs); changed {
 		t.Fatal("all tool results protected -> no change")
 	}
 }
 
-// TEN-493: a tool result carrying images is never elided (the assembler turns
-// old images into notes), and a compaction summary keeps their paths verbatim.
 func TestMicrocompact_KeepsImageResults(t *testing.T) {
 	big := strings.Repeat("x", 3000)
 	base := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)

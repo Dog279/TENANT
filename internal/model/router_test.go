@@ -180,10 +180,6 @@ func TestRouter_PinRoleUnknownProfile(t *testing.T) {
 	}
 }
 
-// SetProfiles is the live model-swap primitive: it re-points a role at a new
-// profile and invalidates the cached backend so the next call reconstructs
-// against the new endpoint. Because consumers share one Router, this re-routes
-// everyone at once.
 func TestRouter_SetProfilesLiveSwap(t *testing.T) {
 	reg := model.NewEmptyRegistry()
 	if err := reg.Add(model.Profile{ID: "gen-a", Role: model.RolePlanner, Backend: "fake", Endpoint: "http://a", ContextLength: 1000}); err != nil {
@@ -203,7 +199,6 @@ func TestRouter_SetProfilesLiveSwap(t *testing.T) {
 		t.Fatalf("built=%d, want 1", built)
 	}
 
-	// Swap to a new profile for the planner role (different endpoint).
 	if err := r.SetProfiles([]model.Profile{{ID: "gen-b", Role: model.RolePlanner, Backend: "fake", Endpoint: "http://b", ContextLength: 2000}}); err != nil {
 		t.Fatalf("SetProfiles: %v", err)
 	}
@@ -218,7 +213,6 @@ func TestRouter_SetProfilesLiveSwap(t *testing.T) {
 		t.Fatalf("built=%d, want 2 (cache invalidated → reconstructed)", built)
 	}
 
-	// Upsert the SAME id with a new endpoint (the vllm-planner re-point case).
 	if err := r.SetProfiles([]model.Profile{{ID: "gen-b", Role: model.RolePlanner, Backend: "fake", Endpoint: "http://b2", ContextLength: 2000}}); err != nil {
 		t.Fatal(err)
 	}
@@ -230,8 +224,6 @@ func TestRouter_SetProfilesLiveSwap(t *testing.T) {
 	}
 }
 
-// SetPlanLoopCeiling live-tunes the iteration cap on the active gen profiles
-// without disturbing the cached backend instance.
 func TestRouter_SetPlanLoopCeiling(t *testing.T) {
 	reg := model.NewEmptyRegistry()
 	if err := reg.Add(model.Profile{ID: "p", Role: model.RolePlanner, Backend: "fake", Endpoint: "http://a", ContextLength: 1000, PlanLoopCeiling: 8}); err != nil {
@@ -258,7 +250,6 @@ func TestRouter_LLMForRoleUsesFactory(t *testing.T) {
 	}
 	r := model.NewRouter(reg, slog.Default())
 	fake := testllm.New()
-	// Replace vllm factory with one that returns our fake.
 	r.RegisterBackend("vllm", func(_ context.Context, p model.Profile, _ *slog.Logger) (any, error) {
 		return fake, nil
 	})
@@ -274,7 +265,6 @@ func TestRouter_LLMForRoleUsesFactory(t *testing.T) {
 		t.Fatal("LLMForRole returned nil llm")
 	}
 
-	// Second call must return the cached instance, not invoke factory again.
 	llm2, _, err := r.LLMForRole(context.Background(), model.RolePlanner)
 	if err != nil {
 		t.Fatalf("second LLMForRole: %v", err)

@@ -19,20 +19,14 @@ import (
 	"tenant/internal/dashboard"
 )
 
-// safetyDash is a real approval broker behind a real dashboard, wired as
-// serve wires them (TEN-207): the broker is both the ApprovalControl and the
-// SafetyControl, its persist hook saves settings.main.json, its events reach
-// the dashboard's stream, and every request goes through the production
-// handler chain (dashboardManager.Enable → Serve → served()) signed in with
-// the cookie and a same-origin Origin, as a browser's form or Datastar post.
 type safetyDash struct {
 	t      *testing.T
 	broker *approvalBroker
-	rules  *toolRules // the broker's tool rules, also the Tools page's
+	rules  *toolRules
 	base   string
 	cfgDir string
 	ev     *channelEvents
-	cookie *http.Cookie // the session the sign-in form started
+	cookie *http.Cookie
 }
 
 const safetyDashToken = "safety-dash-test-token"
@@ -42,7 +36,6 @@ func newSafetyDash(t *testing.T) *safetyDash {
 	return newSafetyDashIn(t, t.TempDir())
 }
 
-// newSafetyDashIn is newSafetyDash on the settings already in cfgDir.
 func newSafetyDashIn(t *testing.T, cfgDir string) *safetyDash {
 	t.Helper()
 	d := &safetyDash{t: t, ev: captureChannelEvents(t), cfgDir: cfgDir, broker: newApprovalBroker(nil), rules: newToolRules()}
@@ -84,8 +77,6 @@ func newSafetyDashIn(t *testing.T, cfgDir string) *safetyDash {
 	return d
 }
 
-// signIn posts the key to the sign-in form, as the operator does, and
-// returns the session cookie it sets.
 func (d *safetyDash) signIn() *http.Cookie {
 	d.t.Helper()
 	req, _ := http.NewRequest("POST", d.base+"/auth/login", strings.NewReader(url.Values{"token": {safetyDashToken}}.Encode()))
@@ -124,7 +115,6 @@ func (d *safetyDash) do(method, path string, form url.Values) *http.Response {
 	return resp
 }
 
-// post POSTs a form and returns the redirect's flash.
 func (d *safetyDash) post(path string, form url.Values) (msg, errMsg string) {
 	d.t.Helper()
 	resp := d.do("POST", path, form)
@@ -153,8 +143,6 @@ func (d *safetyDash) page() string {
 	return html.UnescapeString(string(b))
 }
 
-// ask runs Confirm(action, detail) as a tool call would, waits for its
-// request to be pending, and returns its ID and Confirm's answer to come.
 func (d *safetyDash) ask(action, detail string) (string, <-chan bool) {
 	d.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -172,7 +160,6 @@ func (d *safetyDash) ask(action, detail string) (string, <-chan bool) {
 	return "", nil
 }
 
-// answered is Confirm's answer, or a failure if it never comes.
 func answered(t *testing.T, res <-chan bool) bool {
 	t.Helper()
 	select {
@@ -184,7 +171,6 @@ func answered(t *testing.T, res <-chan bool) bool {
 	}
 }
 
-// confirmNow is Confirm for an action that must not prompt.
 func (d *safetyDash) confirmNow(action, detail string) (ok, prompted bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -198,15 +184,13 @@ func (d *safetyDash) confirmNow(action, detail string) (ok, prompted bool) {
 			for _, p := range d.broker.Pending() {
 				if p.Detail == detail {
 					prompted = true
-					d.broker.Resolve(p.ID, control.DenyOnce) // let Confirm return
+					d.broker.Resolve(p.ID, control.DenyOnce)
 				}
 			}
 		}
 	}
 }
 
-// A paused action is on the page, and Allow once or Deny from the page is
-// what Confirm returns.
 func TestSafetyDash_AllowAndDeny(t *testing.T) {
 	d := newSafetyDash(t)
 	id, res := d.ask("os_exec", "test -d .")
@@ -230,7 +214,6 @@ func TestSafetyDash_AllowAndDeny(t *testing.T) {
 	if len(d.broker.Pending()) != 0 {
 		t.Errorf("still pending: %+v", d.broker.Pending())
 	}
-	// The outcome is a Security record from the dashboard.
 	var denied bool
 	for _, r := range d.ev.audited() {
 		denied = denied || strings.Contains(r, "test -f x") && strings.Contains(r, "surface=dashboard") && strings.Contains(r, "actor=operator")
@@ -240,11 +223,8 @@ func TestSafetyDash_AllowAndDeny(t *testing.T) {
 	}
 }
 
-// The first answer wins, whichever surface gives it; the other changes
-// nothing and says so.
 func TestSafetyDash_FirstAnswerWins(t *testing.T) {
 	d := newSafetyDash(t)
-	// The terminal first: the page's Allow is too late.
 	id, res := d.ask("os_exec", "test -e y")
 	if !d.broker.Resolve(id, control.DenyOnce) {
 		t.Fatal("the terminal's answer was refused")
@@ -255,7 +235,6 @@ func TestSafetyDash_FirstAnswerWins(t *testing.T) {
 	if answered(t, res) {
 		t.Error("a late Allow on the page overrode the terminal's Deny")
 	}
-	// The page first: the terminal's answer is a no-op.
 	id, res = d.ask("os_exec", "test -e z")
 	if msg, _ := d.decide(id, "deny", false); msg == "" {
 		t.Fatal("the page's Deny failed")
@@ -268,9 +247,6 @@ func TestSafetyDash_FirstAnswerWins(t *testing.T) {
 	}
 }
 
-// "Allow for the rest of this session" is a real grant: the next action in
-// that category goes ahead unasked, the row says so, and "Ask me again"
-// ends it.
 func TestSafetyDash_SessionGrant(t *testing.T) {
 	d := newSafetyDash(t)
 	id, res := d.ask("os_write", "write notes.txt")
@@ -302,8 +278,6 @@ func TestSafetyDash_SessionGrant(t *testing.T) {
 	}
 }
 
-// A mode set on the page applies at once and is saved, with the
-// known_categories marker, and recorded as the dashboard's.
 func TestSafetyDash_ModePersistsAndApplies(t *testing.T) {
 	d := newSafetyDash(t)
 	if resp := d.do("POST", "/safety/mode", url.Values{"category": {"exec"}, "mode": {"allow"}}); resp.StatusCode != http.StatusPreconditionRequired {
@@ -341,9 +315,6 @@ func TestSafetyDash_ModePersistsAndApplies(t *testing.T) {
 	}
 }
 
-// After an update (TEN-343): a save from before it knows five categories, so
-// the other four are New until "Keep them at Ask" saves the marker; a
-// broker loaded from the file afterwards has nothing New.
 func TestSafetyDash_KeepNewSavesMarker(t *testing.T) {
 	cfg := t.TempDir()
 	old := `{"permissions":{"exec":"ask","write":"ask","destructive":"ask","web":"ask","send":"ask"}}`
@@ -376,8 +347,6 @@ func TestSafetyDash_KeepNewSavesMarker(t *testing.T) {
 	}
 }
 
-// execSandboxed follows the profile dashboard-driven commands run under:
-// "local", else "default"; restricted and enforced.
 func TestExecSandboxed(t *testing.T) {
 	resetExecProfiles(t)
 	no := false
@@ -403,8 +372,6 @@ func TestExecSandboxed(t *testing.T) {
 	if f := newSafetyFacts()(); f.Account != runAs() || f.System != runsAsSystem() {
 		t.Errorf("facts %+v on this computer", f)
 	}
-	// The built-in profile follows exec_profiles.default.enforce: a dry run is
-	// not sandboxed, the switch on is, and a host fallback never is.
 	on := true
 	withBuiltinExec(t, "restricted", "")
 	for _, tc := range []struct {

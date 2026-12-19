@@ -183,22 +183,17 @@ func TestBlockPosWithTabs(t *testing.T) {
 }
 
 func TestRawText(t *testing.T) {
-	// The raw-HTML inline parser is not part of this copy (see README.md), so
-	// the upstream case's <code> tags are left out: here HTML is plain text.
 	source := []byte("`inline &amp; value` inline &amp; value <http://www.example.com/&AElig;>[aaa](http://www.example.com/&AElig;)")
 	ctx := parser.NewContext()
 	n := parser.New().Parse(source, parser.WithContext(ctx))
 	code1 := n.FirstChild().FirstChild().(*ast.CodeSpan)
-	// inline code value is a raw text
 	if code1.Value.Value(source) != "inline &amp; value" {
 		t.Error("unexpected value for 1st code span")
 	}
-	// inline text is a normal text
 	text := code1.NextSibling().(*ast.Text)
 	if text.Value.Value(source) != " inline & value " {
 		t.Error("unexpected value for text")
 	}
-	// autolink text, label, destination are raw texts
 	autolink := text.NextSibling().(*ast.AutoLink)
 	if autolink.Destination.Value(source) != "http://www.example.com/&AElig;" {
 		t.Error("unexpected value for autolink")
@@ -209,7 +204,6 @@ func TestRawText(t *testing.T) {
 	if autolink.Text.Value(source) != "<http://www.example.com/&AElig;>" {
 		t.Error("unexpected value for autolink")
 	}
-	// link destination is a text
 	link := autolink.NextSibling().(*ast.Link)
 	if link.Destination.Value(source) != "http://www.example.com/Æ" {
 		t.Error("unexpected value for link destination")

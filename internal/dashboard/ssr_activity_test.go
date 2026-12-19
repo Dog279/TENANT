@@ -12,16 +12,12 @@ import (
 	"tenant/internal/logs"
 )
 
-// logEvent files a turn event into a hub the way the serve/TUI wiring does.
 func logEvent(h *logs.Hub, ev agent.Event) {
 	if e, ok := agent.EntryFor(ev); ok {
 		h.Log(e)
 	}
 }
 
-// An old link to the Activity feed lands on the Logs page with the same
-// filter: a trace, a source and errors only become the filter language,
-// escaped; a bare /activity opens the Summary.
 func TestActivity_RedirectsToLogs(t *testing.T) {
 	s := New(Config{}, nil, nil, nil, nil, nil)
 	const trace = `x'),("a b`
@@ -45,8 +41,6 @@ func TestActivity_RedirectsToLogs(t *testing.T) {
 	}
 }
 
-// GET /api/activity's All leaves out the dashboard's own streams opening and
-// closing (UX-3); the dashboard source still has them.
 func TestRESTActivity_AllWithoutStreamNoise(t *testing.T) {
 	l := logs.NewMemory(100)
 	l.Log(logs.Entry{Source: "system", Level: slog.LevelInfo, Msg: "a line"})

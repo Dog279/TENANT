@@ -17,7 +17,6 @@ func TestFeedbackControl_PersistsAckUndo(t *testing.T) {
 	defer es.Close()
 	fc := feedbackControl{es: es, agentID: "main"}
 
-	// No turns yet → error, no panic.
 	if _, err := fc.Ack(); err == nil {
 		t.Error("ack with no recent turn should error")
 	}
@@ -65,7 +64,6 @@ func TestSkillControl_AutoAcceptPersist(t *testing.T) {
 	if lc.Improve.AutoAccept != "trusted" {
 		t.Errorf("not persisted to config: %q", lc.Improve.AutoAccept)
 	}
-	// off is stored as empty (default) but reads back as "off".
 	if err := sc.SetAutoAccept("off"); err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +73,6 @@ func TestSkillControl_AutoAcceptPersist(t *testing.T) {
 	if err := sc.SetAutoAccept("bogus"); err == nil {
 		t.Error("invalid mode should error")
 	}
-	// No cfgDir → toggle disabled (used by the seed-only construction).
 	if err := (skillControl{}).SetAutoAccept("on"); err == nil {
 		t.Error("empty cfgDir should refuse the toggle")
 	}

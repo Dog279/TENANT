@@ -1,17 +1,5 @@
 package dashboard
 
-// ssr_logs.go is the Logs page (TEN-379; docs/design/logging-v2.md §9.2): the
-// log book in Event Viewer's layout. A tree of views and logs on the left, a
-// grid paged by cursor, an event's detail tabs below it, and the actions on
-// a log on the right; the Summary page at the tree's root and the Components
-// view (TEN-380). Pages render on the server like every other; the grid's
-// older pages, the detail pane, the match count and the live tail arrive as
-// Datastar SSE patches. It calls what the log book's API handlers call
-// (logapi and the store), never the API over HTTP. Log text is untrusted:
-// html/template escapes every value. Its forms answer in place (formDone):
-// the page keeps its scroll, a toast says what happened, and the parts the
-// change touched are rendered again.
-
 import (
 	"bytes"
 	"context"
@@ -36,12 +24,10 @@ import (
 )
 
 const (
-	logsPageSize    = 100 // rows per page of the grid: the first, and each scroll
-	logsTimelineMax = 500 // rows of the Correlated tab; the rest are a filter away
+	logsPageSize    = 100
+	logsTimelineMax = 500
 )
 
-// logsTmpl is parsed here rather than in parseSSR, so the page stays in its
-// own files. It takes the ui.html partials like every other set (TEN-211).
 var logsTmpl = template.Must(template.New("layout.html").Funcs(uiFuncs).Funcs(assetFuncs).ParseFS(ssrFS, "templates/layout.html", "templates/logs.html", "templates/ui.html"))
 
 func (s *Server) mountLogsSSR(mux *http.ServeMux) {
@@ -55,14 +41,10 @@ func (s *Server) mountLogsSSR(mux *http.ServeMux) {
 	mux.HandleFunc("POST /logs/detail/{seq}/reveal", s.handleLogsDetail)
 	mux.HandleFunc("POST /logs/views", s.handleLogsSaveView)
 	mux.HandleFunc("POST /logs/views/delete", s.handleLogsDeleteView)
-	// The log is a form field, not in the path: an in-place form posts to a
-	// static URL (DESIGN.md §8, F1).
 	mux.HandleFunc("POST /logs/properties", s.handleLogsProperties)
-	mux.HandleFunc("POST /logs/clear", needConfirm(nil, s.handleLogsClear)) // the events are gone for good (TEN-211)
+	mux.HandleFunc("POST /logs/clear", needConfirm(nil, s.handleLogsClear))
 }
 
-// logbookStore is the hub and its store; the store is nil when logbook.db
-// isn't open in this process.
 func (s *Server) logbookStore() (*logs.Hub, *store.Store) {
 	if s.logs == nil {
 		return nil, nil
@@ -73,16 +55,15 @@ func (s *Server) logbookStore() (*logs.Hub, *store.Store) {
 type logsData struct {
 	layoutData
 	Open     bool
-	Mode     string // summary, grid or components
+	Mode     string
 	Tree     []*logsNode
-	Sel      uint64 // the event the detail pane shows
+	Sel      uint64
 	Msg, Err string
 
-	// The grid.
 	Heading   string
-	Q         string // the filter in force
-	View      string // the view it came from
-	Saved     bool   // that view is the operator's own
+	Q         string
+	View      string
+	Saved     bool
 	FilterErr string
 	Grid      logsGrid
 	CountURL  string
@@ -90,7 +71,7 @@ type logsData struct {
 	LiveHref  string
 	TailURL   string
 	Exports   []logsLink
-	Props     *logsProps // the one log the filter names: its Properties and Clear
+	Props     *logsProps
 	Detail    *logsDetail
 
 	Summary    *logsSummary
@@ -104,8 +85,6 @@ type logsLink struct {
 
 func logsQS(q string) string { return url.Values{"q": {q}}.Encode() }
 
-// handleLogsPage is GET /logs: the Summary page, or with q= (or view=) the
-// grid of the events the filter matches, newest first.
 func (s *Server) handleLogsPage(w http.ResponseWriter, r *http.Request) {
 	v := r.URL.Query()
 	if !v.Has("q") && !v.Has("view") && !v.Has("find") {
@@ -115,8 +94,6 @@ func (s *Server) handleLogsPage(w http.ResponseWriter, r *http.Request) {
 	s.renderLogs(w, r, "grid", v, 0)
 }
 
-// handleLogsPermalink is GET /logs/event/{seq}: the page with that event
-// selected, in the grid of its log unless q= says otherwise.
 func (s *Server) handleLogsPermalink(w http.ResponseWriter, r *http.Request) {
 	seq, err := strconv.ParseUint(r.PathValue("seq"), 10, 64)
 	if err != nil {
@@ -183,7 +160,6 @@ func (s *Server) renderLogs(w http.ResponseWriter, r *http.Request, mode string,
 	s.render(w, logsTmpl, d)
 }
 
-// gridView fills in the grid, the actions and the detail pane.
 func (s *Server) gridView(ctx context.Context, h *logs.Hub, st *store.Store, d *logsData, v url.Values) {
 	d.Heading = "Events"
 	if d.View != "" {
@@ -202,15 +178,15 @@ func (s *Server) gridView(ctx context.Context, h *logs.Hub, st *store.Store, d *
 			d.Err = "That link to more events is out of date. Showing the newest."
 		}
 	} else if d.Sel != 0 {
-		from = store.Cursor{StoreID: st.StoreID(), Seq: d.Sel + 1} // the selected event heads the page
+		from = store.Cursor{StoreID: st.StoreID(), Seq: d.Sel + 1}
 	}
 	if d.Grid, err = logsGridPage(ctx, st, f, d.Q, from); err != nil {
-		d.FilterErr = err.Error() // the store refuses what it can't plan, such as boot:current without a boot ID
+		d.FilterErr = err.Error()
 		return
 	}
 	d.CountURL = "/logs/count?" + logsQS(d.Q)
 	d.Live = v.Get("live") == "1"
-	live := url.Values{"q": {d.Q}} // the filter, or the view it came from
+	live := url.Values{"q": {d.Q}}
 	if d.View != "" {
 		live = url.Values{"view": {d.View}}
 	}
@@ -246,12 +222,10 @@ func exportLinks(q string) []logsLink {
 	return out
 }
 
-// quoteFilter is s as one full-text term of the filter language.
 func quoteFilter(s string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
 }
 
-// filterTerm is field:value, the value quoted unless it is a plain word.
 func filterTerm(field, value string) string {
 	if value != "" && strings.Trim(value, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-") == "" {
 		return field + ":" + value
@@ -261,18 +235,15 @@ func filterTerm(field, value string) string {
 
 func logsHref(q string) string { return "/logs?" + logsQS(q) }
 
-// The tree.
-
 type logsNode struct {
 	Label, Href, Title string
 	On                 bool
-	Count              int64 // warnings and worse in the last 24 hours
-	Bad                bool  // some of them errors or worse
+	Count              int64
+	Bad                bool
 	Kids               []*logsNode
 	rank               int
 }
 
-// The tree's order (§9.2): groups by rank, then logs by rank, then by name.
 var (
 	groupRank = map[string]int{"Custom Views": 1, "Tenant": 2, "Subsystems": 3, "External": 4,
 		"Channels": 1, "Scheduler": 2, "Integrations": 3, "MCP": 1, "Plugins": 2, "Model": 4, "Memory": 5,
@@ -281,7 +252,6 @@ var (
 	logLabels = map[string]string{"subagents": "Sub-agents", "imessage": "iMessage", "mcp": "MCP"}
 )
 
-// logLabel is how the tree names a log: mcp.github is github under MCP.
 func logLabel(name string) string {
 	if l, ok := logLabels[name]; ok {
 		return l
@@ -297,9 +267,6 @@ func logLabel(name string) string {
 	return strings.ToUpper(name[:1]) + name[1:]
 }
 
-// logsTree is Custom Views, then every log the store holds (it appears the
-// first time it is written) where catalog.Group puts it, with its warnings
-// and worse of the last 24 hours from the rollups.
 func logsTree(views []logapi.View, sum store.Summary, view, q, mode string) []*logsNode {
 	var admin int64
 	for _, l := range sum.Logs {
@@ -336,8 +303,6 @@ func logsTree(views []logapi.View, sum store.Summary, view, q, mode string) []*l
 	return out
 }
 
-// tidy sorts a group, adds up its counts, and folds a group that holds only
-// the log of its own name (Sandbox › Sandbox) into that log.
 func tidy(n *logsNode) *logsNode {
 	if n.Href != "" {
 		return n
@@ -368,21 +333,19 @@ func byRank(a, b *logsNode) int {
 	return strings.Compare(strings.ToLower(a.Label), strings.ToLower(b.Label))
 }
 
-// The grid.
-
 type logsRow struct {
 	Seq                     uint64
-	Level, Lv               string // its level, and the level's short form
-	Time, Stamp             string // local, to the millisecond; in full, local and UTC
+	Level, Lv               string
+	Time, Stamp             string
 	Log, Provider, ID, Task string
 	Msg                     string
-	Href                    string // its permalink, under the grid's filter
-	Detail                  string // the detail pane's patch; "" where there is no pane
+	Href                    string
+	Detail                  string
 }
 
 type logsGrid struct {
 	Rows           []logsRow
-	More, MoreHref string // the next page: its patch, and the page that starts there; "" at the end
+	More, MoreHref string
 }
 
 var levelShort = map[event.Level]string{event.Critical: "CRT", event.Error: "ERR", event.Warning: "WRN", event.Info: "INF", event.Verbose: "VRB"}
@@ -395,7 +358,7 @@ func logsRowOf(e event.Event, q string, pane bool) logsRow {
 	}
 	r := logsRow{Seq: e.Seq, Level: e.Level.String(), Lv: levelShort[e.Level], Time: clock,
 		Stamp: t.Format("2006-01-02 15:04:05.000 MST") + " · " + e.Time.UTC().Format("15:04:05.000") + " UTC",
-		Log:   e.Log, Provider: e.Provider, Task: e.Task, Msg: agent.RowMsg(e)} // a cron job's tool as cron:<tool>
+		Log:   e.Log, Provider: e.Provider, Task: e.Task, Msg: agent.RowMsg(e)}
 	if e.ID != 0 {
 		r.ID = strconv.FormatUint(uint64(e.ID), 10)
 	}
@@ -410,8 +373,6 @@ func logsRowOf(e event.Event, q string, pane bool) logsRow {
 	return r
 }
 
-// logsGridPage is one page of the grid: the events matching f before from
-// (the zero Cursor: the newest), newest first.
 func logsGridPage(ctx context.Context, st *store.Store, f query.Filter, q string, from store.Cursor) (logsGrid, error) {
 	evs, next, _, err := st.Query(ctx, f, from, logsPageSize, true)
 	if err != nil {
@@ -428,8 +389,6 @@ func logsGridPage(ctx context.Context, st *store.Store, f query.Filter, q string
 	return g, nil
 }
 
-// handleLogsRows is the grid's next page, as the sentinel under it asks when
-// it scrolls into view: its rows appended, and the sentinel moved on.
 func (s *Server) handleLogsRows(w http.ResponseWriter, r *http.Request) {
 	_, st := s.logbookStore()
 	if st == nil {
@@ -466,7 +425,6 @@ func (s *Server) handleLogsRows(w http.ResponseWriter, r *http.Request) {
 	flush(w)
 }
 
-// handleLogsCount is the grid's count: "12,345 events; 231 match".
 func (s *Server) handleLogsCount(w http.ResponseWriter, r *http.Request) {
 	_, st := s.logbookStore()
 	if st == nil {
@@ -481,7 +439,6 @@ func (s *Server) handleLogsCount(w http.ResponseWriter, r *http.Request) {
 	_ = writeDatastarPatch(w, logsCount(r.Context(), st, f))
 }
 
-// logsCount is #lg-count for filter f, counted now.
 func logsCount(ctx context.Context, st *store.Store, f query.Filter) string {
 	total, err := st.Count(ctx, query.Filter{})
 	n := total
@@ -495,10 +452,6 @@ func logsCount(ctx context.Context, st *store.Store, f query.Filter) string {
 	return `<span id="lg-count" class="lg-count dim">` + template.HTMLEscapeString(text) + `</span>`
 }
 
-// handleLogsTail is the live tail: each event matching q after the cursor in
-// Last-Event-ID (or ?cursor=; neither starts at the newest), prepended to
-// the grid as it is committed. Each open page subscribes on its own; each
-// patch's id is its cursor, so a reconnect misses no row.
 func (s *Server) handleLogsTail(w http.ResponseWriter, r *http.Request) {
 	_, st := s.logbookStore()
 	if st == nil {
@@ -524,7 +477,7 @@ func (s *Server) handleLogsTail(w http.ResponseWriter, r *http.Request) {
 	}
 	from, err := store.ParseCursor(last)
 	if err != nil || from.StoreID != head.StoreID {
-		from = head // another store's cursor would replay all of it: tail from now
+		from = head
 	}
 	setSSEHeaders(w)
 	logapi.Tail(ctx, w, st, f, from, func(evs []event.Event, next store.Cursor, _ bool) error {
@@ -532,7 +485,7 @@ func (s *Server) handleLogsTail(w http.ResponseWriter, r *http.Request) {
 			return nil
 		}
 		var g logsGrid
-		for i := len(evs) - 1; i >= 0; i-- { // newest on top
+		for i := len(evs) - 1; i >= 0; i-- {
 			g.Rows = append(g.Rows, logsRowOf(evs[i], q, true))
 		}
 		rows, err := logsPart("lgrows", g)
@@ -544,7 +497,6 @@ func (s *Server) handleLogsTail(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// logsPart renders one of logs.html's parts.
 func logsPart(name string, data any) (string, error) {
 	var b bytes.Buffer
 	err := logsTmpl.ExecuteTemplate(&b, name, data)
@@ -559,8 +511,6 @@ func thousands(n int64) string {
 	return s
 }
 
-// The detail pane.
-
 type logsFact struct {
 	Label, Value, Href string
 }
@@ -573,7 +523,7 @@ type logsField struct {
 type logsDetail struct {
 	Tab       string
 	Tabs      []logsLink
-	Missing   string // why there is no event to show
+	Missing   string
 	Row       logsRow
 	Local     string
 	UTC       string
@@ -581,20 +531,17 @@ type logsDetail struct {
 	Pivots    []logsFact
 	Permalink string
 
-	// Details.
 	Fields []logsField
-	Masked bool   // sensitive values are masked; Reveal shows them
-	Reveal string // the reveal's URL
+	Masked bool
+	Reveal string
 	JSON   string
 
-	// Correlated.
-	Of       string // what the timeline follows: trace <id> or activity <id>
-	OfHref   string // it as a filter
+	Of       string
+	OfHref   string
 	Timeline []logsRow
 	More     int
-	Corr     logapi.Timeline // its run record, or why there is none
+	Corr     logapi.Timeline
 
-	// Help.
 	Spec     *logapi.Spec
 	Seen     string
 	Trend    template.HTML
@@ -603,9 +550,6 @@ type logsDetail struct {
 
 var logsTabs = []struct{ key, label string }{{"general", "General"}, {"details", "Details"}, {"correlated", "Correlated"}, {"help", "Help"}}
 
-// logsDetailView is the detail pane of event seq on tab, under the grid's
-// filter q. With reveal, sensitive values are shown, after filing the
-// reveal's Security record (catalog.FieldRevealed, as the API files it).
 func (s *Server) logsDetailView(ctx context.Context, h *logs.Hub, st *store.Store, seq uint64, tab, q string, reveal bool) *logsDetail {
 	if !slices.ContainsFunc(logsTabs, func(t struct{ key, label string }) bool { return t.key == tab }) {
 		tab = "general"
@@ -641,7 +585,7 @@ func (s *Server) logsDetailView(ctx context.Context, h *logs.Hub, st *store.Stor
 	}
 	d.Masked = len(keys) > 0 && !reveal
 	if !reveal {
-		logapi.Mask([]event.Event{e}) // e's Data is its own copy
+		logapi.Mask([]event.Event{e})
 	} else if len(keys) > 0 {
 		s.logbook.Record(ctx, h, catalog.FieldRevealed, e.Log, fmt.Sprintf("event %d, fields %s", seq, strings.Join(keys, ", ")))
 	}
@@ -695,8 +639,6 @@ func localTime(t *time.Time) string {
 	return t.In(time.Local).Format("2006-01-02 15:04:05")
 }
 
-// eventFacts is the General tab's key facts, and the correlation IDs that
-// pivot to every event sharing them.
 func eventFacts(e event.Event) (facts, pivots []logsFact) {
 	add := func(label, value, href string) {
 		if value != "" {
@@ -741,8 +683,6 @@ func eventFacts(e event.Event) (facts, pivots []logsFact) {
 	return facts, pivots
 }
 
-// correlated fills in the Correlated tab: the timeline (§7) of the event's
-// turn, or else its activity, and the turn's run record from runs.db.
 func (s *Server) correlated(ctx context.Context, st *store.Store, e event.Event, q string, d *logsDetail) {
 	id, field := e.Corr.TraceID, "trace"
 	if id == "" {
@@ -773,7 +713,6 @@ func (s *Server) correlated(ctx context.Context, st *store.Store, e event.Event,
 	d.Corr.Run, d.Corr.RunNote = s.logbook.Run(ctx, e.Corr.TraceID)
 }
 
-// trendBars draws seven days of counts as bars, oldest first.
 func trendBars(days [7]int64) template.HTML {
 	var top int64 = 1
 	for _, n := range days {
@@ -786,11 +725,9 @@ func trendBars(days [7]int64) template.HTML {
 		fmt.Fprintf(&b, `<rect x="%d" y="%.1f" width="8" height="%.1f"><title>%d</title></rect>`, i*10, 19-h, h+1, n)
 	}
 	b.WriteString(`</svg>`)
-	return template.HTML(b.String()) // numbers only
+	return template.HTML(b.String())
 }
 
-// handleLogsDetail is the detail pane as a patch, for a click on a row or a
-// tab; POSTed to …/reveal, its Details tab with the sensitive values shown.
 func (s *Server) handleLogsDetail(w http.ResponseWriter, r *http.Request) {
 	h, st := s.logbookStore()
 	seq, err := strconv.ParseUint(r.PathValue("seq"), 10, 64)
@@ -815,8 +752,6 @@ func (s *Server) handleLogsDetail(w http.ResponseWriter, r *http.Request) {
 	_ = writeDatastarPatch(w, part)
 }
 
-// The actions.
-
 type logsOption struct {
 	Value, Label string
 	On           bool
@@ -828,11 +763,11 @@ type logsProps struct {
 	MaxMB, MaxDays      string
 	OnFull, MinLevel    []logsOption
 	Enabled             bool
-	Debug               string // the debug switch is on until then
+	Debug               string
 	Security            bool
 	LastWrite, Cleared  string
-	Exports             []logsLink // the whole log, offered before a clear
-	Q, View             string     // the grid's filter and its view, which a clear redraws
+	Exports             []logsLink
+	Q, View             string
 }
 
 func propsView(l logapi.Log) *logsProps {
@@ -865,12 +800,6 @@ func propsView(l logapi.Log) *logsProps {
 	return p
 }
 
-// logsDone answers a Logs form (formDone): in place for a Datastar post, with
-// region rendered again; otherwise a 303 to the page of back with the flash.
-// The log book's own refusals ("the Security log is never cleared", a bad
-// max_size) answer the operator and show as they are; any other error shows
-// a fixed message and goes to the log (D21). region runs only on success,
-// so an error may pass nil.
 func (s *Server) logsDone(w http.ResponseWriter, r *http.Request, back url.Values, msg string, err error, region func() (string, error)) {
 	errMsg := ""
 	var refusal *logapi.Error
@@ -886,7 +815,6 @@ func (s *Server) logsDone(w http.ResponseWriter, r *http.Request, back url.Value
 	s.formDone(w, r, page, msg, errMsg, region)
 }
 
-// logsTreePart is the tree as it is now, on the grid of view or filter q.
 func (s *Server) logsTreePart(ctx context.Context, h *logs.Hub, st *store.Store, view, q string) (string, error) {
 	sum, err := h.Summary(ctx, time.Now())
 	if err != nil {
@@ -899,10 +827,6 @@ func (s *Server) logsTreePart(ctx context.Context, h *logs.Hub, st *store.Store,
 	return logsPart("lgtree", logsData{Mode: "grid", Tree: logsTree(views, sum, view, q, "grid")})
 }
 
-// logsLogParts is log's Properties and Clear sections as they are now, on
-// the grid of view or filter q. After a clear it is also what the clear
-// changed: the tree's counts, the grid's first page, its count, and the
-// detail pane, whose event may be gone.
 func (s *Server) logsLogParts(ctx context.Context, h *logs.Hub, st *store.Store, log, q, view string, cleared bool) (string, error) {
 	ls, err := logapi.LogViews(ctx, h, st, log)
 	if err != nil || len(ls) != 1 {
@@ -934,8 +858,6 @@ func (s *Server) logsLogParts(ctx context.Context, h *logs.Hub, st *store.Store,
 	return strings.Join(parts, "\n"), errors.Join(err1, err2)
 }
 
-// handleLogsProperties changes a log's policy or its debug switch through
-// what PATCH /api/logbook/logs/{log} calls, which files the Security record.
 func (s *Server) handleLogsProperties(w http.ResponseWriter, r *http.Request) {
 	h, st := s.logbookStore()
 	log := r.FormValue("log")
@@ -944,7 +866,7 @@ func (s *Server) handleLogsProperties(w http.ResponseWriter, r *http.Request) {
 		s.logsDone(w, r, back, "", PlainError("The log book isn't open here."), nil)
 		return
 	}
-	if log == "" { // only a hand-made post names no log
+	if log == "" {
 		s.logsDone(w, r, nil, "", PlainError("Pick a log first."), nil)
 		return
 	}
@@ -975,9 +897,6 @@ func (s *Server) handleLogsProperties(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleLogsClear clears a log through what the API's clear calls; the page
-// offers an export first. The Security log is never cleared. q is the
-// grid's filter, which names only this log, so the grid is drawn again.
 func (s *Server) handleLogsClear(w http.ResponseWriter, r *http.Request) {
 	h, st := s.logbookStore()
 	log, q := r.FormValue("log"), r.FormValue("q")
@@ -986,7 +905,7 @@ func (s *Server) handleLogsClear(w http.ResponseWriter, r *http.Request) {
 		s.logsDone(w, r, back, "", PlainError("The log book isn't open here."), nil)
 		return
 	}
-	if log == "" { // only a hand-made post names no log
+	if log == "" {
 		s.logsDone(w, r, nil, "", PlainError("Pick a log first."), nil)
 		return
 	}
@@ -997,8 +916,6 @@ func (s *Server) handleLogsClear(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleLogsSaveView saves the grid's filter as a view. In place the page
-// stays on its grid and the tree shows the new view; a plain post opens it.
 func (s *Server) handleLogsSaveView(w http.ResponseWriter, r *http.Request) {
 	h, st := s.logbookStore()
 	filter := r.FormValue("filter")
@@ -1017,8 +934,6 @@ func (s *Server) handleLogsSaveView(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleLogsDeleteView is a plain post: the page it's on is the view it
-// deletes, so it goes to the Summary.
 func (s *Server) handleLogsDeleteView(w http.ResponseWriter, r *http.Request) {
 	_, st := s.logbookStore()
 	name := r.FormValue("name")
@@ -1032,8 +947,6 @@ func (s *Server) handleLogsDeleteView(w http.ResponseWriter, r *http.Request) {
 	}
 	http.Redirect(w, r, "/logs?"+url.Values{"msg": {"Deleted the view " + name + "."}}.Encode(), http.StatusSeeOther)
 }
-
-// The Summary page.
 
 type logsLevels struct{ Bad, Warn, All int64 }
 
@@ -1069,8 +982,6 @@ type logsSummary struct {
 	Critical, Errors, Exits []logsRow
 }
 
-// summaryView is the Summary page: what has gone wrong recently, from the
-// rollups (Hub.Summary).
 func summaryView(sum store.Summary) *logsSummary {
 	out := &logsSummary{}
 	var day store.Levels
@@ -1124,7 +1035,6 @@ func summaryView(sum store.Summary) *logsSummary {
 	return out
 }
 
-// sparkline draws a log's hourly counts, oldest first, as a line.
 func sparkline(hourly []int64, bad bool) template.HTML {
 	if len(hourly) == 0 {
 		return ""
@@ -1142,7 +1052,7 @@ func sparkline(hourly []int64, bad bool) template.HTML {
 		class += " bad"
 	}
 	return template.HTML(fmt.Sprintf(`<svg class="%s" viewBox="0 0 %d 22" preserveAspectRatio="none" role="img" aria-label="events per hour, the last 7 days; at most %d"><polyline points="%s"/></svg>`,
-		class, len(hourly)-1, top, strings.TrimSpace(pts.String()))) // numbers only
+		class, len(hourly)-1, top, strings.TrimSpace(pts.String())))
 }
 
 func shortDur(d time.Duration) string {
@@ -1161,8 +1071,6 @@ func shortDur(d time.Duration) string {
 	return fmt.Sprintf("%ds", d/time.Second)
 }
 
-// The Components view.
-
 type logsComp struct {
 	Name, Kind, State, Class string
 	Uptime, Since, SinceFull string
@@ -1176,14 +1084,11 @@ type logsComps struct {
 	Rows   []logsComp
 }
 
-// The components' states (lifecycle.State), in the order the view counts them.
 var (
 	states     = []string{"running", "starting", "degraded", "failed", "stopped"}
 	stateClass = map[string]string{"running": "lg-ok", "starting": "tag", "degraded": "risk", "failed": "act-errtag", "stopped": "dim"}
 )
 
-// componentsView is what is running (§8.7): the Components hook's list, as
-// GET /api/logbook/components serves it.
 func (s *Server) componentsView(ctx context.Context) *logsComps {
 	out := &logsComps{}
 	cs, err := s.logbook.ListComponents(ctx)

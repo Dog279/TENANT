@@ -110,10 +110,10 @@ func TestCmdRouteOnRetainsActionableBigRoleValidation(t *testing.T) {
 
 func TestCmdRouteForceOfflineValidationAndPersistence(t *testing.T) {
 	accepted := []string{
-		"vllm-planner",             // active provider
-		"big/anthropic-planner",    // planner-big binding
-		"fallback/vllm-executor",   // configured fallback
-		"fallback/vllm-summarizer", // configured fallback
+		"vllm-planner",
+		"big/anthropic-planner",
+		"fallback/vllm-executor",
+		"fallback/vllm-summarizer",
 	}
 	for _, profileID := range accepted {
 		t.Run(profileID, func(t *testing.T) {

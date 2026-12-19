@@ -11,7 +11,6 @@ import (
 	"tenant/internal/logs/query"
 )
 
-// perfLogs are the fixture's logs, with each one's share of every 100 events.
 var perfLogs = []struct {
 	log, provider string
 	share         int
@@ -22,10 +21,6 @@ var perfLogs = []struct {
 
 var perfTools = []string{"web_search", "os_exec", "read_file", "write_file", "memory_search", "fetch", "jira", "github", "calendar", "mail", "shell", "python"}
 
-// perfEvent is fixture event i of n in a log book that spans 7 days up to end:
-// the logs above; 0.1% critical, 2% error, 5% warning, 70% info, the rest
-// verbose; a 1,000-word vocabulary, with "permission denied" in 0.5%; turns
-// of 20 events and activities of 50; a new boot every 100,000 events.
 func perfEvent(i, n int, end time.Time) event.Event {
 	h := uint64(i+1) * 0x9E3779B97F4A7C15
 	k := int(h>>40) % 100
@@ -69,11 +64,6 @@ func perfEvent(i, n int, end time.Time) event.Event {
 	return e
 }
 
-// TestQueryBudgets checks §12.3's query budgets over 1M events: the grid's
-// first page (the newest 100) at p95 under 200 ms for filters on indexed
-// fields, and under 1 s for data.<key> and full text. It logs each filter's
-// Count, and the aggregates, alongside. Opt in with TENANT_LOGBOOK_PERF=1;
-// TENANT_LOGBOOK_PERF_N sets the size. The fixture takes about 400 MB.
 func TestQueryBudgets(t *testing.T) {
 	if os.Getenv("TENANT_LOGBOOK_PERF") == "" {
 		t.Skip("set TENANT_LOGBOOK_PERF=1 to measure queries over 1M events")

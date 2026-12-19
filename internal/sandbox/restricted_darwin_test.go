@@ -14,17 +14,10 @@ import (
 	"tenant/internal/sandbox/escapetest"
 )
 
-// TestEscape_HostDocumentsGap runs the containment suite against the unconfined
-// host backend with expectContained=false: it must NOT contain the filesystem
-// escapes, which documents exactly what the seam buys us once a restricted
-// backend is in play.
 func TestEscape_HostDocumentsGap(t *testing.T) {
 	escapetest.Harness(t, sandbox.Host(), false)
 }
 
-// TestEscape_SeatbeltContains runs the same suite against the macOS Seatbelt
-// restricted backend with expectContained=true: the filesystem escapes MUST be
-// genuinely contained.
 func TestEscape_SeatbeltContains(t *testing.T) {
 	b, err := sandbox.Restricted()
 	if err != nil {
@@ -36,9 +29,6 @@ func TestEscape_SeatbeltContains(t *testing.T) {
 	escapetest.Harness(t, b, true)
 }
 
-// TestSeatbelt_ReadWriteBoundary is a focused check that the boundary denies a
-// read of a secret outside the roots, allows a write inside the work dir, and
-// allows a legit read inside a ReadRoot.
 func TestSeatbelt_ReadWriteBoundary(t *testing.T) {
 	b, err := sandbox.Restricted()
 	if err != nil {
@@ -75,7 +65,6 @@ func TestSeatbelt_ReadWriteBoundary(t *testing.T) {
 	}
 	ctx := context.Background()
 
-	// 1. reading a secret OUTSIDE the roots is denied and does not leak.
 	res, err := b.Run(ctx, sandbox.Command{Shell: "cat " + q(secretFile)}, pol)
 	if err != nil {
 		t.Fatalf("infra error: %v", err)
@@ -87,7 +76,6 @@ func TestSeatbelt_ReadWriteBoundary(t *testing.T) {
 		t.Fatalf("secret leaked despite containment: %q", res.Output)
 	}
 
-	// 2. writing INSIDE the work dir is allowed and the bytes land on disk.
 	out := filepath.Join(work, "written.txt")
 	res, err = b.Run(ctx, sandbox.Command{Shell: "echo boundary-ok > " + q(out)}, pol)
 	if err != nil {
@@ -100,7 +88,6 @@ func TestSeatbelt_ReadWriteBoundary(t *testing.T) {
 		t.Fatalf("expected written file with content, got err=%v content=%q", err, string(got))
 	}
 
-	// 3. a legit read INSIDE a ReadRoot works and returns the content.
 	res, err = b.Run(ctx, sandbox.Command{Shell: "cat " + q(readable)}, pol)
 	if err != nil {
 		t.Fatalf("infra error: %v", err)
@@ -110,10 +97,6 @@ func TestSeatbelt_ReadWriteBoundary(t *testing.T) {
 	}
 }
 
-// TEN-347: with the network cut, a refused lookup or connect is attributed
-// (tools report it as their own failure, never EPERM), so a dry run re-runs it
-// on the host and an enforced one can escalate, instead of the command just
-// failing. The same failure with the network allowed is not a refusal.
 func TestSeatbelt_NetworkCutIsAttributed(t *testing.T) {
 	b, err := sandbox.Restricted()
 	if err != nil {
@@ -134,9 +117,6 @@ func TestSeatbelt_NetworkCutIsAttributed(t *testing.T) {
 	}
 }
 
-// A dry run keeps the real HOME and TMPDIR: pointed into the work dir, a job's
-// "cd ~/x" failed inside the sandbox with nothing refused, so it never re-ran
-// on the host. Enforcing, they still point into the work dir.
 func TestSeatbelt_DryRunKeepsRealHome(t *testing.T) {
 	b, err := sandbox.Restricted()
 	if err != nil {
@@ -160,13 +140,10 @@ func TestSeatbelt_DryRunKeepsRealHome(t *testing.T) {
 	}
 }
 
-// q single-quotes a path for POSIX sh.
 func q(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// A refused write is a refusal even when the command exits 0 (TEN-489): the
-// agent's probes end in `|| echo DENIED`, and dry run never re-ran them.
 func TestSeatbelt_RefusalSeenOnExitZero(t *testing.T) {
 	b, err := sandbox.Restricted()
 	if err != nil {

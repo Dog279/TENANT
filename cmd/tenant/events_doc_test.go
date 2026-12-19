@@ -32,9 +32,6 @@ configuration, 9000s diagnostics.
 
 `
 
-// docs/EVENTS.md is rendered from every provider linked into the binary,
-// which is why this test lives in cmd/tenant. It also holds the whole catalog
-// to its conventions, and refuses to drop an ID the committed file lists.
 func TestEventsDoc(t *testing.T) {
 	path := filepath.Join("..", "..", "docs", "EVENTS.md")
 	raw, err := os.ReadFile(path)

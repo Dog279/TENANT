@@ -9,108 +9,71 @@ import (
 	"tenant/internal/orchestra"
 )
 
-// EventKind classifies a live turn event emitted to a Config.Observer.
-// Observability is opt-in: nil Observer ⇒ zero overhead, identical
-// behavior to before. The TUI subscribes to render a live feed.
 type EventKind string
 
 const (
-	EventTurnStart   EventKind = "turn_start"   // a turn began (Text = user query, ParentTraceID = the spawning turn's)
-	EventTurnEnd     EventKind = "turn_end"     // a turn ended (Duration; IsErr + Text = its error when it failed)
-	EventRoute       EventKind = "route"        // shadow route observation ready (Text = prompt-free summary)
-	EventMemory      EventKind = "memory"       // context assembled (Budget set)
-	EventSkills      EventKind = "skills"       // T4 skills retrieved (Text = names)
-	EventToken       EventKind = "token"        // streaming text delta (Text)
-	EventAssistant   EventKind = "assistant"    // assistant produced full text this iter (Text)
-	EventToolCall    EventKind = "tool_call"    // a tool is about to run (Tool, Args)
-	EventToolResult  EventKind = "tool_result"  // a tool returned (Tool, Result, IsErr)
-	EventValidation  EventKind = "validation"   // a tool call failed validation (Tool, Text)
-	EventFinal       EventKind = "final"        // final response ready (Text)
-	EventTruncated   EventKind = "truncated"    // loop ceiling forced synthesis (Text)
-	EventStuck       EventKind = "stuck"        // repeat guard forced synthesis: same calls, same results (Text) (TEN-506)
-	EventError       EventKind = "error"        // turn-level error (Text)
-	EventCompact     EventKind = "compact"      // working set compacted (Text = "N → M messages")
-	EventUsage       EventKind = "usage"        // one LLM call's token usage (PromptTokens/CompletionTokens)
-	EventThinking    EventKind = "thinking"     // a model call began (Iter; 0 = a forced synthesis). Live only: the model log times each call
-	EventThought     EventKind = "thought"      // that model call returned (Iter, Duration; IsErr when it failed). Live only
-	EventInterject   EventKind = "interject"    // a mid-turn user message was folded in (Text = message)
-	EventJudge       EventKind = "judge"        // the judge in the loop triaged or checked (Text = "done ✓ …", "sent back (1/3): …"; IsErr = unavailable) (TEN-510)
-	EventRetry       EventKind = "retry"        // transient tool failure was retried by RetryDecorator (Tool, Text="attempt N/M: <err>", IsErr=true)
-	EventToolCatalog EventKind = "tool_catalog" // ranked tool surface trimmed for this turn (Text="ranked: N of M tools surfaced")
-	EventIngest      EventKind = "ingest"       // an inbound message arrived from an offsite channel and drove a turn; Text = "Discord: <preview>" / "iMessage: <preview>" (TEN-232)
-	EventBus         EventKind = "bus"          // an inter-agent message crossed the orchestra bus; Agent = sender, Text = "→ <to>: <content>" (TEN-234)
-	EventTeamBudget  EventKind = "team_budget"  // active team-run usage or a structural termination; TeamBudget + Text
-	EventApproval    EventKind = "approval"     // a dangerous action is awaiting an operator decision; Text = "<action>: <detail>" — surfaced in serve mode where there is no TUI prompt (TEN-194)
-	// Approval fan-out (TEN-203): every dangerous-action approval enters/leaves an
-	// id-keyed queue the broker owns. Both observers (TUI + dashboard) refresh live
-	// off these — Pending appends a card, Resolved prunes it. Payload in .Approval.
+	EventTurnStart        EventKind = "turn_start"
+	EventTurnEnd          EventKind = "turn_end"
+	EventRoute            EventKind = "route"
+	EventMemory           EventKind = "memory"
+	EventSkills           EventKind = "skills"
+	EventToken            EventKind = "token"
+	EventAssistant        EventKind = "assistant"
+	EventToolCall         EventKind = "tool_call"
+	EventToolResult       EventKind = "tool_result"
+	EventValidation       EventKind = "validation"
+	EventFinal            EventKind = "final"
+	EventTruncated        EventKind = "truncated"
+	EventStuck            EventKind = "stuck"
+	EventError            EventKind = "error"
+	EventCompact          EventKind = "compact"
+	EventUsage            EventKind = "usage"
+	EventThinking         EventKind = "thinking"
+	EventThought          EventKind = "thought"
+	EventInterject        EventKind = "interject"
+	EventJudge            EventKind = "judge"
+	EventRetry            EventKind = "retry"
+	EventToolCatalog      EventKind = "tool_catalog"
+	EventIngest           EventKind = "ingest"
+	EventBus              EventKind = "bus"
+	EventTeamBudget       EventKind = "team_budget"
+	EventApproval         EventKind = "approval"
 	EventApprovalPending  EventKind = "approval_pending"
 	EventApprovalResolved EventKind = "approval_resolved"
-	// EventAddon is an activity line reported by an EXTERNAL add-on (a script or
-	// sidecar automation outside tenant.exe) via the dashboard's
-	// POST /api/addon/event — so custom tooling shows up in the same audited
-	// feed as native activity. Agent = the add-on's source name, Text = the
-	// message, IsErr = the add-on flagged it as an error.
-	EventAddon EventKind = "addon"
+	EventAddon            EventKind = "addon"
 )
 
-// ApprovalEvent is the payload for EventApprovalPending / EventApprovalResolved
-// (TEN-203). Self-documenting so observers read fields instead of parsing Text.
 type ApprovalEvent struct {
-	ID       string // broker-assigned id ("ap-<boot>-<n>") — the key for Resolve
-	Category string // safety category (exec|write|destructive|web|send|pairing)
-	Action   string // the gated action id
-	Detail   string // human-readable detail
-	Origin   string // "local" | "imessage" | "discord" — which surface raised it
-	Outcome  string // "" while pending; approved|approved_session|approved_always|denied|denied_shutdown|expired when resolved
-	Once     bool   // control.ApprovalRequest.Once: no answer covers the next request
+	ID       string
+	Category string
+	Action   string
+	Detail   string
+	Origin   string
+	Outcome  string
+	Once     bool
 }
 
-// Event is one live update during a turn. Only the fields relevant to
-// Kind are set.
 type Event struct {
-	Kind EventKind
-	// TraceID correlates turn-scoped events with the durable run record.
-	TraceID string
-	// ParentTraceID is the trace of the turn that spawned this one
-	// (EventTurnStart of a sub-agent's turn).
+	Kind          EventKind
+	TraceID       string
 	ParentTraceID string
-	// Duration is how long the turn (EventTurnEnd), the tool call
-	// (EventToolResult) or the model call (EventThought) took.
-	Duration time.Duration
-	// Think and Tools split an EventTurnEnd's Duration (TEN-342): its time in
-	// model calls, and in tool calls (a parallel batch counts once).
-	Think, Tools time.Duration
-	// Agent attributes a CROSS-AGENT event to its source sub-agent / bus sender
-	// ("" = the primary agent). Set when a sub-agent's activity or an inter-agent
-	// bus message is mirrored into the shared feed so the dashboard can label it;
-	// the TUI skips Agent != "" on its main channel (it renders sub-agents via the
-	// separate TeamEvents channel). (TEN-234)
-	Agent string
-	// Source names the log-book folder (and dashboard tab) this event is filed
-	// under when it is not the primary agent's own turn: the observer wrappers
-	// set it ("cron", "discord", "imessage", "eval", …). "" ⇒ derived by
-	// EntryFor: "subagents" when Agent is set, else "turns".
-	Source string
-	Iter   int    // planner-loop iteration (1-based), 0 for turn-level events
-	Text   string // user query / token delta / assistant text / final / error
-	Tool   string // tool name (ToolCall/ToolResult/Validation)
-	// Host is the fleet machine a fleet_* call works on, by the name the
-	// model gave (ToolCall/ToolResult; TEN-531). "" for every other tool.
-	Host string
-	// ToolCallID is the model's ID for the call (ToolCall/ToolResult), so its
-	// approval and sandbox run, which carry it too, stay with it.
-	ToolCallID string
-	Args       string // tool arguments JSON (ToolCall)
-	Result     string // tool result text (ToolResult)
-	IsErr      bool   // tool result was an error (ToolResult)
+	Duration      time.Duration
+	Think, Tools  time.Duration
+	Agent         string
+	Source        string
+	Iter          int
+	Text          string
+	Tool          string
+	Host          string
+	ToolCallID    string
+	Args          string
+	Result        string
+	IsErr         bool
 
-	Budget     *assemble.BudgetReport  // EventMemory
-	TeamBudget *orchestra.BudgetStatus // EventTeamBudget
-	Approval   *ApprovalEvent          // EventApprovalPending / EventApprovalResolved (TEN-203)
+	Budget     *assemble.BudgetReport
+	TeamBudget *orchestra.BudgetStatus
+	Approval   *ApprovalEvent
 
-	// EventUsage: actual tokens for one LLM call, as reported by the
-	// backend (input + output). Summed by the UI for session totals.
 	PromptTokens     int
 	CompletionTokens int
 }
@@ -124,25 +87,14 @@ func (a *Agent) emit(e Event) {
 	}
 }
 
-// ev files the turns events written under ctx in this agent's log: its
-// surface's (subagents, cron, …), as its logger names it (logs.SourceOf).
 func (a *Agent) ev(ctx context.Context) context.Context { return event.WithLog(ctx, Turns, a.evlog) }
 
-// Turns is the agent loop's event provider. Its log is turns, but a turn's
-// events are filed in the log of the surface that runs it, as its v1 lines
-// always were: a sub-agent's in subagents, a cron job's in cron. EntryFor
-// tags the live events (the rows the dashboard's Activity tab shows) with
-// these IDs; the agent writes the rest itself.
 var Turns = event.NewProvider("turns", "turns")
-
-// The turn itself (lifecycle), as an activity whose correlation is its trace.
 
 var TurnRun = Turns.Event(1, event.Info, "Turn", "Turn", "agent", "text", "duration", "think", "tools", "error").Sensitive("text").
 	Doc("A turn started (text is the message), or ended: a stop or a fail, with its duration and how much of it went to model calls (think) and tool calls (tools). A sub-agent's turn names the turn that spawned it as related.",
 		"A message reached the agent: typed in the TUI or the dashboard, relayed from a channel, or sent by a job or a peer. A turn fails when its model can't be reached, its context can't be assembled, or its tool calls keep failing validation.",
 		"None when it stops. When it fails, read its error, then the turn's other events (filter trace:<id>).")
-
-// Operations (1000s): what a turn does.
 
 var RouteSeen = Turns.Event(1001, event.Info, "Routing", "route observation", "text").
 	Doc("The route classifier's view of the turn's message: the role it would pick, and whether it applied.",
@@ -178,8 +130,6 @@ var Compacted = Turns.Event(1201, event.Info, "Compaction", "working set compact
 	Doc("The conversation's working set was shortened (text: messages before and after): old tool results elided and older turns summarized.",
 		"The working set passed its budget's high-water mark, the context overflowed mid-turn, or the operator ran /compress.",
 		"None. Compaction that repeats every turn means the context budget is small for the conversation.")
-
-// Warnings (2000s).
 
 var ToolRejected = Turns.Event(2001, event.Warning, "Validation", "tool call rejected {tool}", "agent", "iter", "tool", "text").
 	Doc("A tool call failed validation before it ran: an unknown tool, arguments that aren't JSON, or a missing or mistyped argument (text). The model gets the error and may retry.",
@@ -251,8 +201,6 @@ var TurnRefused = Turns.Event(2201, event.Warning, "Turn gate", "Turn from {sour
 		"The queue is full, or this surface has used its share of it: turns are arriving faster than the agent finishes them.",
 		"Wait for the running turns to finish. A queue that stays full means a stuck turn (see the dashboard's status) or too many jobs at once.")
 
-// Errors (3000s).
-
 var TurnError = Turns.Event(3001, event.Error, "Turn", "turn error", "agent", "iter", "text").
 	Doc("The turn hit an error (text): a planner call failed, the context overflowed, or its forced synthesis failed. Some are recovered from: an overflow is compacted and retried.",
 		"The model's backend failed or refused the request, or the conversation outgrew the model's context.",
@@ -277,8 +225,6 @@ var ToolPanicked = Turns.Event(3103, event.Critical, "Tool call", "Tool {tool} p
 	Doc("A tool's code panicked. Only that call failed: the model got an error result and the turn went on.",
 		"A bug in the tool or its plugin.",
 		"Report it with the stack, and disable the tool (/disable) if it keeps happening.")
-
-// Diagnostics (9000s): the tool payloads.
 
 var ToolCallArgs = Turns.Event(9001, event.Info, "Tool call", "tool call {tool}", "agent", "iter", "tool", "args").Sensitive("args").Diagnostic().
 	Doc("A tool call about to run, with its arguments.",

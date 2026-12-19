@@ -1,13 +1,5 @@
 package main
 
-// `tenant oauth-setup <skill> <path>` installs a maintainer-owned
-// OAuth client JSON at the well-known location so the interactive
-// /configure flow can skip the "paste your JSON" step entirely.
-//
-// Today this is gsuite-only. The pattern generalizes: future skills
-// that use OAuth (Atlassian, GitHub, etc.) will each have their own
-// embedded-creds slot under cfgDir.
-
 import (
 	"bufio"
 	"context"
@@ -59,9 +51,6 @@ func cmdOAuthSetup(ctx context.Context, args []string) error {
 	}
 }
 
-// interactiveGSuiteOAuth walks the maintainer through the Cloud Console
-// dance step by step. Opens the right page in the browser, waits for
-// them to download the JSON, prompts for the path, installs it.
 func interactiveGSuiteOAuth(ctx context.Context, cfgDir string) error {
 	fmt.Fprintln(os.Stderr, "tenant oauth-setup gsuite — interactive walkthrough")
 	fmt.Fprintln(os.Stderr)
@@ -94,7 +83,6 @@ func interactiveGSuiteOAuth(ctx context.Context, cfgDir string) error {
 		return fmt.Errorf("read path: %w", err)
 	}
 	pathLine = strings.TrimSpace(pathLine)
-	// Strip surrounding quotes (Finder/Explorer often wraps paths in quotes).
 	pathLine = strings.Trim(pathLine, `"'`)
 	if pathLine == "" {
 		return errors.New("no path provided — re-run when ready")
@@ -102,9 +90,6 @@ func interactiveGSuiteOAuth(ctx context.Context, cfgDir string) error {
 	return installGSuiteOAuth(cfgDir, pathLine)
 }
 
-// installGSuiteOAuth validates the source JSON looks like a Desktop
-// App OAuth client, copies it to <cfgDir>/oauth_client.json, and
-// prints a confirmation suitable for CLI use. Idempotent.
 func installGSuiteOAuth(cfgDir, srcPath string) error {
 	if err := installGSuiteOAuthSilent(cfgDir, srcPath); err != nil {
 		return err
@@ -120,10 +105,6 @@ func installGSuiteOAuth(cfgDir, srcPath string) error {
 	return nil
 }
 
-// installGSuiteOAuthSilent does the install without any stdout/stderr
-// output. Used by the TUI's auto-install path (where the user sees
-// status via sysChat, not stdout). Single source of truth for the
-// validate + copy logic — installGSuiteOAuth wraps this.
 func installGSuiteOAuthSilent(cfgDir, srcPath string) error {
 	info, err := os.Stat(srcPath)
 	if err != nil {
@@ -139,8 +120,6 @@ func installGSuiteOAuthSilent(cfgDir, srcPath string) error {
 	if _, err := gsuite.ParseOAuthClientFile(b, []string{"placeholder"}); err != nil {
 		return fmt.Errorf("invalid OAuth client JSON: %w", err)
 	}
-	// Atomic, owner-only (POSIX) or current-user-only DACL (Windows), like the
-	// other OAuth files (TEN-337).
 	if err := secrets.WriteFile(gsuite.EmbeddedOAuthPath(cfgDir), b); err != nil {
 		return fmt.Errorf("install OAuth client: %w", err)
 	}

@@ -2,23 +2,6 @@ package catalog
 
 import "tenant/internal/logs/event"
 
-// security: approvals (4100s), execution (4200s) and access (4300s)
-// (docs/design/logging-v2.md §10.1). Each record is written where the action
-// happens, before it returns: with Gate when the action waits on it, else
-// Audit. Who acted and through which surface are passed as "actor" and
-// "surface", which become the event's own attributes; the approval comes from
-// the context (event.WithApproval).
-
-// Approvals. category, action and detail name what was asked; origin is the
-// surface that raised it: local, discord, imessage or cron. via says what
-// decided: operator (a person; the actor names who), mode, session, rule,
-// lock, no_surface or cron (the cron-exec approver). For an action that lands
-// on a fleet machine, host is the id the master gave the machine and
-// host_name its label, escaped to plain ASCII (detail starts with both), and
-// via may also be origin (the origin's own rules refused it), fleet (the
-// origin may not reach that machine, or the request was not fit to show) or
-// rate_limit (the machine asked too often).
-
 var ApprovalAsk = Security.Event(4101, event.Info, "Approval", "Approval requested: {action} ({category})", "category", "action", "detail", "origin", "host", "host_name").
 	Keywords("audit.success").
 	Doc("A gated action is waiting for the operator's decision.",
@@ -55,9 +38,6 @@ var ModeChanged = Security.Event(4106, event.Info, "Approval", "{broker} approva
 		"/permissions, /relay permissions or /imessage permissions in the terminal, tenant fleet permissions, or the dashboard's Access page or, for a fleet machine, its Fleet page. An Always grant sets allow too; its record is the grant (4102).",
 		"None when intended.")
 
-// Execution: every os_exec and cron shell command, on every backend. The
-// surface is where it came from; the approval, the one that let it run.
-
 var ExecRan = Security.Event(4201, event.Info, "Execution", "Command ran on {backend}: exit {exit}", "command", "backend", "exit", "timed_out", "err",
 	"image", "image_id", "user", "host_user", "mounts", "network", "limits", "env", "output_bytes", "output_capped", "elapsed_ms").
 	Keywords("audit.success").
@@ -88,8 +68,6 @@ var TelegramExecMode = Security.Event(4205, event.Info, "Execution", "The Telegr
 	Doc("The operator turned the Telegram relay's exec mode on or off. Off refuses exec, write, destructive, sandbox and send actions from Telegram whatever the relay's category modes say.",
 		"/telegram exec in the terminal, or the dashboard's Access page.",
 		"None when intended.")
-
-// Access: the dashboard's sign-in and the requests it refuses, and peering.
 
 var SignedIn = Security.Event(4301, event.Info, "Access", "Dashboard sign-in from {remote}", "remote").
 	Keywords("audit.success").
@@ -127,9 +105,6 @@ var PeerUnpaired = Security.Event(4312, event.Info, "Peering", "Unpaired peer {p
 		"tenant peer remove or revoke, or /peer remove.",
 		"None when intended. Pair again to restore it.")
 
-// The fleet (TEN-531): a master's child machines. machine is the id the
-// master gave the machine and name its label.
-
 var FleetEnrollRefused = Security.Event(4321, event.Warning, "Fleet", "Fleet enrollment from {remote} refused: {reason}", "reason", "remote", "name", "machine", "certificate").
 	Keywords("audit.failure").
 	Doc("The fleet's enroll endpoint turned an attempt away. reason says why: rate_limited, bad_method, no_certificate, enrollment_off, store_unreadable, body_too_large, bad_request, unknown_code, bad_proof, expired_code, conflict (the name or the certificate is in use). name is the machine name on the code, when the code was recognised; certificate is the fingerprint the attempt presented.",
@@ -159,8 +134,6 @@ var FleetConfirmRefused = Security.Event(4324, event.Warning, "Fleet", "Fleet ma
 	Doc("A confirmation of a pending fleet machine was refused, and the machine stays pending. On the dashboard the actor is the operator when a browser signed in on the computer running Tenant asked, and otherwise the address the request came from. With remote confirmation turned on, a refusal of a signed-in browser elsewhere has the surface dashboard-remote and names its session and address.",
 		"The six digits typed are not the ones that machine shows (a typo, or the pending machine is not the one in front of you), or the machine is not waiting for confirmation. On the dashboard also: the request did not come from a browser signed in on the computer running Tenant (it came with the API key, by a tailnet or proxy name, through a proxy or from another address) while remote confirmation is off; or too many attempts for that machine failed and the next ones have to wait. With remote confirmation on: the sign-in key given again was wrong, was sent in the address, or too many wrong keys came from that address.",
 		"Read the six digits from the machine's own screen and try again. If they never match, the pending machine is not yours: tenant fleet revoke it. A machine is confirmed in the terminal, or in a browser on the computer running Tenant at the dashboard's 127.0.0.1 address, or, after tenant fleet remote-confirm on, in a signed-in browser elsewhere with the sign-in key again; a refusal from an address you don't know means someone who can reach the dashboard tried. Wrong keys from a signed-in session mean someone has a session and not the key: sign out everywhere by restarting Tenant, and turn remote confirmation off (tenant fleet remote-confirm off).")
-
-// system: the Security log's own health (4000s).
 
 var AuditFailed = System.Event(4001, event.Critical, "Audit", "A Security record was not written: {err}", "event", "policy", "err").
 	Doc("An audit record (a security event) could not be committed to logbook.db, so the Security log is missing it. The text mirror still has its line. policy is logs.security.on_failure: with continue the action went ahead; with deny, gated actions are refused until records are written again.",

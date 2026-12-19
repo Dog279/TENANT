@@ -15,26 +15,6 @@ import (
 	"time"
 )
 
-// The acceptance cases of the acknowledgement flow (TEN-535, the plan's
-// Acceptance) as real processes: `tenant` built with -tags procprotecttest
-// (protecttest.go), in which the environment can say that a control cannot
-// be applied. Each run has its own --data and --config, no dashboard, the
-// echo backend, and a file in place of the system's log.
-//
-// Where a case needs a terminal, the build is told that its pipes are one
-// (TENANT_TEST_TERMINAL=1): no test has a real terminal, and Windows has no
-// pseudo-terminal to make one from. The question and the answer then travel
-// over the process's real stdin and stderr.
-//
-// TENANT_PROTECTTEST_BIN names a binary built beforehand, for a machine with
-// no Go toolchain (the tests cross-compiled for Linux and run under WSL):
-//
-//	GOOS=linux go build -tags procprotecttest -o /tmp/tenant-ten535-test ./cmd/tenant
-
-// forcedControls are a control to force off on this system, and a second one
-// for "a different control". On Windows the first is the error-reporting
-// exclusion, in every run: it is the one control that writes outside the
-// process (the user's registry), and forced off it is not applied.
 func forcedControls(t *testing.T) (first, second string) {
 	switch runtime.GOOS {
 	case "windows":
@@ -71,7 +51,6 @@ func protectTestBinary(t *testing.T) string {
 	return out
 }
 
-// tenantUnderTest is one install the tagged binary runs against.
 type tenantUnderTest struct {
 	bin, home, cfg, data, systemLog string
 }
@@ -89,8 +68,6 @@ func newTenantUnderTest(t *testing.T, bin string) *tenantUnderTest {
 	return u
 }
 
-// command is `tenant args...` with env, away from this account's own Tenant:
-// a home of its own, and the dirs given on the command line.
 func (u *tenantUnderTest) command(ctx context.Context, env []string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, u.bin, args...)
 	for _, kv := range os.Environ() {
@@ -113,7 +90,6 @@ func (u *tenantUnderTest) startArgs(verb string) []string {
 	return args
 }
 
-// exits runs a start that must end by itself, and returns how.
 func (u *tenantUnderTest) exits(t *testing.T, env []string, typed string, args ...string) (code int, stdout, stderr string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -134,9 +110,6 @@ func (u *tenantUnderTest) exits(t *testing.T, env []string, typed string, args .
 	return code, out.String(), errb.String()
 }
 
-// serves starts serve, waits until it is up and logged is true (the log book
-// writes behind the process, and the stop here is a kill), stops it, and
-// returns what it wrote until then.
 func (u *tenantUnderTest) serves(t *testing.T, env []string, typed string, logged func() bool) (stdout, stderr string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
@@ -152,7 +125,7 @@ func (u *tenantUnderTest) serves(t *testing.T, env []string, typed string, logge
 		t.Fatal(err)
 	}
 	stop := sync.OnceFunc(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
-	t.Cleanup(stop) // also when the test fails
+	t.Cleanup(stop)
 	up := false
 	var said strings.Builder
 	sc := bufio.NewScanner(pipe)
@@ -195,7 +168,6 @@ func TestProtectionGateAsProcesses(t *testing.T) {
 	terminal := append([]string{"TENANT_TEST_TERMINAL=1"}, forced...)
 	const question = "Continue without it? [y/N]"
 
-	// A one-shot command does not ask, and says what it is.
 	u := newTenantUnderTest(t, bin)
 	code, stdout, stderr := u.exits(t, forced, "", "version", "--protection")
 	rep, err := reportedProtection([]byte(stdout))
@@ -205,9 +177,6 @@ func TestProtectionGateAsProcesses(t *testing.T) {
 	}
 	leaves := rep.Missing()[0].Leaves
 
-	// No terminal and nothing recorded: serve and the TUI exit non-zero with
-	// the reason, in Tenant's log and the system's, before the config (which
-	// would fail the start by itself) is read.
 	if err := os.WriteFile(launchConfigPath(u.cfg), []byte("{not json"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -239,7 +208,6 @@ func TestProtectionGateAsProcesses(t *testing.T) {
 		t.Errorf("a refusal wrote the settings file: %v", err)
 	}
 
-	// At a terminal, no: exits non-zero, records nothing.
 	u = newTenantUnderTest(t, bin)
 	code, _, stderr = u.exits(t, terminal, "n\n", u.startArgs("serve")...)
 	if code == 0 || !strings.Contains(stderr, question) || !strings.Contains(stderr, reason) || !strings.Contains(stderr, leaves) {
@@ -248,13 +216,10 @@ func TestProtectionGateAsProcesses(t *testing.T) {
 	if _, err := os.Stat(settingsPath(u.cfg, "main")); !errors.Is(err, os.ErrNotExist) || len(u.systemLogLines(t)) != 0 {
 		t.Errorf("no at the terminal: settings %v, system log %q", err, u.systemLogLines(t))
 	}
-	// The end of the input is not a yes either.
 	if code, _, _ := u.exits(t, terminal, "", u.startArgs("serve")...); code == 0 {
 		t.Error("the end of the input counted as a yes")
 	}
 
-	// At a terminal, yes: serve comes up, and the yes is recorded with the
-	// control, the reason and the version.
 	warned := func() int {
 		return strings.Count(logBookText(t, filepath.Join(u.data, "logs")), "Running without a process protection")
 	}
@@ -270,7 +235,6 @@ func TestProtectionGateAsProcesses(t *testing.T) {
 		t.Errorf("the warning is in Tenant's log %d times after the first start, want 1", n)
 	}
 
-	// No terminal, acknowledged: it starts, unasked, and warns again.
 	stdout, stderr = u.serves(t, forced, "", func() bool { return warned() == 2 })
 
 	if strings.Contains(stderr, question) || !strings.Contains(stdout, "process protection: running without") || !strings.Contains(stdout, first) || !strings.Contains(stdout, reason) {
@@ -284,8 +248,6 @@ func TestProtectionGateAsProcesses(t *testing.T) {
 		t.Errorf("an acknowledged start wrote to the system's log: %q", u.systemLogLines(t))
 	}
 
-	// A different failure asks again, so with no terminal it exits with the
-	// reason: another reason, another control, a new version.
 	for name, tc := range map[string]struct {
 		env  []string
 		want string
@@ -299,7 +261,7 @@ func TestProtectionGateAsProcesses(t *testing.T) {
 			t.Errorf("%s: exit %d, want a refusal naming %q:\n%s", name, code, tc.want, stderr)
 		}
 	}
-	if name := "another control"; true { // the one already acknowledged is not asked about again
+	if name := "another control"; true {
 		code, _, stderr := u.exits(t, append([]string{"TENANT_TEST_TERMINAL=1"}, force(first+"="+reason, second+"="+reason)...), "n\n", u.startArgs("serve")...)
 		asked, _, _ := strings.Cut(stderr, question)
 		if code == 0 || !strings.Contains(asked, second) || strings.Contains(asked, "("+first+")") {
@@ -311,9 +273,6 @@ func TestProtectionGateAsProcesses(t *testing.T) {
 	}
 }
 
-// The tags that weaken process protection belong to no release build, and
-// nothing outside a test or the test-tagged file can force a control off:
-// that would be the run-time switch the plan forbids.
 func TestReleaseBuildsCarryNoProtectionTags(t *testing.T) {
 	root := filepath.Join("..", "..")
 	for _, top := range []string{"cmd", "internal"} {

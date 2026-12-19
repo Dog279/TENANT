@@ -21,7 +21,6 @@ func TestSetValidTo_RoundtripAndClear(t *testing.T) {
 	if !sig.ValidTo.Equal(at) {
 		t.Errorf("valid_to = %v, want %v", sig.ValidTo, at)
 	}
-	// Clearing (zero) makes it currently-true again.
 	if err := s.SetValidTo(ctx, id, time.Time{}); err != nil {
 		t.Fatalf("SetValidTo clear: %v", err)
 	}
@@ -31,8 +30,6 @@ func TestSetValidTo_RoundtripAndClear(t *testing.T) {
 	}
 }
 
-// FactsAsOf returns the world-state at a timestamp by event-time window,
-// INCLUDING superseded facts (historical recall) and timeless facts.
 func TestFactsAsOf_WindowsAndSuperseded(t *testing.T) {
 	s := mkStore(t)
 	ctx := context.Background()
@@ -42,8 +39,6 @@ func TestFactsAsOf_WindowsAndSuperseded(t *testing.T) {
 	newID, _ := s.Insert(ctx, mkFact("user works at Globex", vecB()))
 	timelessID, _ := s.Insert(ctx, mkFact("user prefers Go", vecC()))
 
-	// Transition at T: Acme valid until T, Globex valid from T. Acme is also
-	// soft-superseded by Globex (as the distiller would do).
 	if err := s.SetValidTo(ctx, oldID, T); err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +57,6 @@ func TestFactsAsOf_WindowsAndSuperseded(t *testing.T) {
 		return m
 	}
 
-	// Before the transition: Acme (superseded but historically true) + timeless.
 	before, err := s.FactsAsOf(ctx, "main", T.Add(-time.Hour), 50)
 	if err != nil {
 		t.Fatalf("FactsAsOf before: %v", err)
@@ -78,7 +72,6 @@ func TestFactsAsOf_WindowsAndSuperseded(t *testing.T) {
 		t.Error("timeless fact should always be included")
 	}
 
-	// After the transition: Globex + timeless, NOT Acme.
 	after, err := s.FactsAsOf(ctx, "main", T.Add(time.Hour), 50)
 	if err != nil {
 		t.Fatalf("FactsAsOf after: %v", err)

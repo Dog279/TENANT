@@ -1,12 +1,5 @@
 package main
 
-// peerctl.go is `tenant peer …` (TEN-183): Tenant-to-Tenant federation pairing.
-// Mutual-consent invite codes — `tenant peer invite` on one side prints a
-// one-time short-lived code, `tenant peer join <code>` on the other stores the
-// dial record. Protected peers.json is the single authoritative store; the
-// TEN-184 listener reads it per-request to authenticate peers. This is the
-// operator surface over internal/peering.
-
 import (
 	"bufio"
 	"context"
@@ -25,10 +18,6 @@ import (
 	"tenant/internal/plugins/mcpremote"
 )
 
-// peerTLS loads/mints this instance's self-signed peer cert (TEN-185) unless
-// overlay mode is declared (Tailscale/WireGuard → plain HTTP, the overlay is the
-// security). Returns (nil, "") in overlay mode. LoadOrMintCert is idempotent, so
-// the fingerprint an invite advertises always matches what the listener serves.
 func peerTLS(cfgDir string, overlay bool) (*tls.Certificate, string, error) {
 	if overlay {
 		return nil, "", nil
@@ -40,7 +29,6 @@ func peerTLS(cfgDir string, overlay bool) (*tls.Certificate, string, error) {
 	return &cert, fp, nil
 }
 
-// peerOverlay reports whether the operator declared overlay transport.
 func peerOverlay(c *commonFlags) bool {
 	return c.lc != nil && c.lc.Peer.Transport == "overlay"
 }
@@ -101,10 +89,6 @@ func peerUsage() error {
                           query a paired peer's shared knowledge with provenance`)
 }
 
-// peerServe runs the federation listener headless until interrupted — a focused
-// subset of `tenant serve` (TEN-194) that exposes only the peer listener (no
-// agent loop / dashboard). Useful for the two-machine trial and for testing the
-// exact path the interactive TUI wires via startPeerListener.
 func peerServe(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("peer serve", flag.ContinueOnError)
 	listen := fs.String("listen", "", "address to bind (default: config peer.listen, else 127.0.0.1:9100)")
@@ -121,9 +105,6 @@ func peerServe(ctx context.Context, args []string) error {
 	if addr == "" {
 		addr = "127.0.0.1:9100"
 	}
-	// Overlay is single-sourced from config (peer.transport: overlay) so the
-	// invite's advertised scheme always matches what the listener serves — a
-	// transient serve-only flag could desync the two surfaces.
 	ov := peerOverlay(c)
 	id, err := ensureInstanceID(c)
 	if err != nil {
@@ -154,9 +135,6 @@ func peerServe(ctx context.Context, args []string) error {
 		TLSCert:      cert,
 		Registrar:    peerKnowledgeRegistrar(deps),
 		PairApprover: approver,
-		// No OnAuth here (TEN-250): the standalone `tenant peer serve` CLI has no
-		// /peer reader in-process, so there's nothing to surface liveness to. The
-		// full hub (`tenant serve`) and the TUI wire it.
 	})
 	if err != nil {
 		return err
@@ -177,20 +155,13 @@ func peerServe(ctx context.Context, args []string) error {
 	return ln.Serve(ctx, netLn)
 }
 
-// peerStore resolves cfgDir and opens peers.json. It also separates positional
-// arguments from flags so the CLI is order-insensitive: Go's flag package stops
-// parsing at the first non-flag token, so `peer invite laptop --url …` would
-// otherwise never see --url. We split at the first token beginning with "-",
-// parse the flags, and recombine the leading positionals with any trailing
-// non-flag args flag.Parse left over — so both `invite NAME --url X` and
-// `invite --config D NAME` work. Returns (commonFlags, store, positionals, err).
 func peerStore(fs *flag.FlagSet, args []string) (*commonFlags, *peering.Store, []string, error) {
 	leading, flags := splitPositional(args)
 	c := bindCommon(fs)
 	if err := fs.Parse(flags); err != nil {
 		return nil, nil, nil, err
 	}
-	positional := append(leading, fs.Args()...) // tolerate flags-before-name order
+	positional := append(leading, fs.Args()...)
 	if err := c.resolve(); err != nil {
 		return nil, nil, nil, err
 	}
@@ -201,9 +172,6 @@ func peerStore(fs *flag.FlagSet, args []string) (*commonFlags, *peering.Store, [
 	return c, store, positional, nil
 }
 
-// splitPositional returns the args before the first flag (token starting with
-// "-") and the rest. A flag's value (e.g. "http://…" after "--url") never
-// starts with "-", so it stays grouped with the flags.
 func splitPositional(args []string) (positional, flags []string) {
 	for i, a := range args {
 		if strings.HasPrefix(a, "-") {
@@ -227,7 +195,6 @@ func peerInvite(ctx context.Context, args []string) error {
 		return fmt.Errorf("usage: tenant peer invite <name> (--url <addr> | --to <peer-url>) [--as <self>]")
 	}
 	peerName := pos[0]
-	// TEN-239 push-invite: POST a pairing request to the peer; they Approve/Deny.
 	if strings.TrimSpace(*to) != "" {
 		return peerPushInvite(ctx, c, store, peerName, strings.TrimSpace(*to))
 	}
@@ -246,9 +213,6 @@ func peerInvite(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	// TEN-185: carry the self-signed cert fingerprint so the joiner pins it
-	// (TOFU-by-invite). Empty under overlay transport (plain HTTP over the
-	// tailnet). LoadOrMintCert is idempotent with what the listener serves.
 	_, fp, err := peerTLS(c.cfgDir, peerOverlay(c))
 	if err != nil {
 		return err
@@ -284,10 +248,6 @@ func peerRename(args []string) error {
 	return nil
 }
 
-// peerPushInvite is the TEN-239 inviter side: mint a PIN, display it, POST a
-// pairing request to the peer at toURL, and on approval store the peer (dial
-// side, cert TOFU-pinned). The PIN must be read to the peer's operator out of
-// band so they can match it before approving.
 func peerPushInvite(ctx context.Context, c *commonFlags, store *peering.Store, label, toURL string) error {
 	pin, err := peering.GeneratePIN()
 	if err != nil {
@@ -325,13 +285,11 @@ func peerPushInvite(ctx context.Context, c *commonFlags, store *peering.Store, l
 	return nil
 }
 
-// stdinPairApprover prompts on stderr and reads a y/n from stdin — the headless
-// `tenant peer serve` approver. Non-interactive stdin (EOF) denies (fail-closed).
 func stdinPairApprover(_ context.Context, prompt string) bool {
 	fmt.Fprintf(os.Stderr, "\n=== PAIRING REQUEST ===\n%s\nApprove? [y/N]: ", prompt)
 	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
 	if err != nil {
-		return false // fail closed on ANY read error (EOF/partial) — a security approver never approves on a faulty read
+		return false
 	}
 	return yes(line)
 }
@@ -498,8 +456,6 @@ func peerShare(args []string) error {
 	return nil
 }
 
-// --- helpers --------------------------------------------------------------
-
 func parseOnOff(s string) (bool, error) {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "on", "allow", "true", "yes", "1":
@@ -526,7 +482,6 @@ func shareSummary(p peering.SharePolicy) string {
 	return strings.Join(on, ",")
 }
 
-// tokenState shows whether a usable token exists, never the token itself.
 func tokenState(p *peering.Peer) string {
 	switch {
 	case p.Token == "" && p.PendingToken == "":
@@ -545,14 +500,6 @@ func dash(s string) string {
 	return s
 }
 
-// startPeerListenerAt stands up the federation peer listener (TEN-184) bound to
-// addr, in the interactive run path (the host process holding the live
-// stores/broker/bus). It binds SYNCHRONOUSLY (so a bind-policy refusal / port
-// conflict surfaces immediately), serves in a goroutine, and returns the bound
-// address + a stop func that shuts it down — so the TUI's `/peer serve` can
-// (re)start it live. PairApprover routes inbound invites to the operator
-// (broker prompt in the TUI; TEN-239). The listener logs its own lifetime
-// (peering.Listening); a start that fails is logged here.
 func startPeerListenerAt(ctx context.Context, c *commonFlags, deps peerToolDeps, pairApprove func(context.Context, string) bool, addr string) (_ string, _ func(), err error) {
 	defer func() {
 		if err != nil {
@@ -582,10 +529,10 @@ func startPeerListenerAt(ctx context.Context, c *commonFlags, deps peerToolDeps,
 		SelfFinger:   fp,
 		Overlay:      overlay,
 		TLSCert:      cert,
-		Registrar:    peerKnowledgeRegistrar(deps), // TEN-186 share-gated knowledge tools
-		PairApprover: pairApprove,                  // TEN-239 push-invite Approve/Deny
-		OnAuth:       deps.onAuth,                  // TEN-250 inbound liveness
-		OnGrant:      deps.onGrant,                 // TEN-253 caller-announced grant
+		Registrar:    peerKnowledgeRegistrar(deps),
+		PairApprover: pairApprove,
+		OnAuth:       deps.onAuth,
+		OnGrant:      deps.onGrant,
 	})
 	if err != nil {
 		return "", nil, err
@@ -596,7 +543,7 @@ func startPeerListenerAt(ctx context.Context, c *commonFlags, deps peerToolDeps,
 	}
 	cctx, cancel := context.WithCancel(ctx)
 	comp := lifecycle.Track(ctx, "peer listener", lifecycle.Server, "peering", lifecycle.Running, nil)
-	go func() { // Serve logs how it stopped
+	go func() {
 		if err := ln.Serve(cctx, netLn); err != nil && cctx.Err() == nil {
 			comp.Set(lifecycle.Failed, err)
 		}
@@ -604,11 +551,6 @@ func startPeerListenerAt(ctx context.Context, c *commonFlags, deps peerToolDeps,
 	return netLn.Addr().String(), func() { cancel(); comp.Set(lifecycle.Stopped, nil) }, nil
 }
 
-// peerQuery dials a paired peer and runs one knowledge query against it
-// (TEN-186 client path): `tenant peer query <name> <wiki|memory> "<query>"`.
-// Uses the static pairing token + the pinned cert fingerprint (TOFU) the peer
-// advertised at invite. This is the scriptable cross-query — the agent gets the
-// same tools live via the launch-time peer reconnect.
 func peerQuery(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("peer query", flag.ContinueOnError)
 	k := fs.Int("k", 8, "max results")
@@ -641,8 +583,8 @@ func peerQuery(ctx context.Context, args []string) error {
 		ServerURL:   p.URL,
 		Token:       p.Token,
 		Label:       "peer:" + name,
-		TLS:         peering.PinnedTLSClientConfig(p.Fingerprint), // nil ⇒ plain HTTP (overlay)
-		UngateTools: peerFederationTools,                          // TEN-252: only the known federation tools ungate
+		TLS:         peering.PinnedTLSClientConfig(p.Fingerprint),
+		UngateTools: peerFederationTools,
 	}, mcpremote.Policy{})
 	if err != nil {
 		return fmt.Errorf("connect peer %q: %w", name, err)
@@ -658,8 +600,6 @@ func peerQuery(ctx context.Context, args []string) error {
 	return nil
 }
 
-// ensureInstanceID returns this installation's stable instance_id, minting and
-// persisting one in config.json on first use.
 func ensureInstanceID(c *commonFlags) (string, error) {
 	lc := c.lc
 	if lc == nil {

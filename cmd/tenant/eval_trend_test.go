@@ -17,7 +17,7 @@ func TestResolveEvalCadence(t *testing.T) {
 		want    time.Duration
 	}{
 		{"flag set wins over config", true, 12 * time.Hour, "24h", 12 * time.Hour},
-		{"flag set to 0 force-disables", true, 0, "24h", 0}, // explicit --eval-every 0
+		{"flag set to 0 force-disables", true, 0, "24h", 0},
 		{"flag absent uses config", false, 0, "24h", 24 * time.Hour},
 		{"flag absent, empty config = off", false, 0, "", 0},
 		{"flag absent, malformed config fails closed", false, 0, "nightly", 0},
@@ -37,7 +37,6 @@ func TestResolveEvalCadence(t *testing.T) {
 func TestEvalTrend_AppendReadRender(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "eval-artifacts")
 
-	// Missing file → nil + a friendly render, no error.
 	got, err := readEvalTrend(dir)
 	if err != nil || got != nil {
 		t.Fatalf("missing trend should be (nil,nil), got (%v,%v)", got, err)
@@ -71,7 +70,6 @@ func TestEvalTrend_AppendReadRender(t *testing.T) {
 	}
 
 	out := renderEvalTrend(entries, 20)
-	// Newest first.
 	iSmoke := strings.Index(out, "smoke")
 	iRegress := strings.Index(out, "REGRESSION")
 	if iSmoke == -1 || iRegress == -1 || iSmoke > iRegress {
@@ -80,7 +78,6 @@ func TestEvalTrend_AppendReadRender(t *testing.T) {
 	if !strings.Contains(out, "-8.0") {
 		t.Errorf("expected the regression delta in the table:\n%s", out)
 	}
-	// No-baseline row shows — for its status (last column), not a false "ok".
 	for _, line := range strings.Split(out, "\n") {
 		if !strings.Contains(line, "smoke") {
 			continue
@@ -91,9 +88,8 @@ func TestEvalTrend_AppendReadRender(t *testing.T) {
 		}
 	}
 
-	// -n caps to the most recent.
 	if n := strings.Count(renderEvalTrend(entries, 1), "20060102"); n != 0 {
-		_ = n // (format sanity placeholder)
+		_ = n
 	}
 	capped := renderEvalTrend(entries, 1)
 	if strings.Contains(capped, "2026-06-09") {

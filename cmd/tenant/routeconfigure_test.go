@@ -32,9 +32,6 @@ func TestRouteLadderWord(t *testing.T) {
 }
 
 func TestResolveRouteConfig_NilRouteStillInheritsClassifierEndpoint(t *testing.T) {
-	// Regression (2026-07-16 dead classifier): a config with no route block
-	// resolved Endpoint="" because the early return skipped inheritance; the
-	// dormant Supra built from that stayed dead across a live enable.
 	got, err := resolveRouteConfig(&launchConfig{
 		Embed: &providerConfig{Kind: "ollama", Endpoint: "http://embed-box.local:11434"},
 	})
@@ -67,9 +64,6 @@ func classifierStub(t *testing.T, hits chan<- struct{}) *httptest.Server {
 }
 
 func TestRouteRuntimeLiveConfigChangeRebuildsClassifier(t *testing.T) {
-	// A session launched with NO route block must (a) already carry the
-	// inherited embed endpoint in its classifier and (b) swap in a fresh
-	// classifier when a persisted change alters the endpoint — no restart.
 	hits1 := make(chan struct{}, 1)
 	srv1 := classifierStub(t, hits1)
 	hits2 := make(chan struct{}, 1)
@@ -90,7 +84,7 @@ func TestRouteRuntimeLiveConfigChangeRebuildsClassifier(t *testing.T) {
 	}
 
 	var probeErr error
-	for try := 0; try < 5; try++ { // a cold Windows runner's first loopback request has outlived the 250 ms per-turn timeout
+	for try := 0; try < 5; try++ {
 		if _, probeErr = rt.engine.Probe(context.Background()); probeErr == nil {
 			break
 		}
@@ -104,8 +98,6 @@ func TestRouteRuntimeLiveConfigChangeRebuildsClassifier(t *testing.T) {
 		t.Fatal("probe never reached the inherited embed endpoint")
 	}
 
-	// Persist an explicit classifier endpoint (loopback), then trigger any
-	// Set* — the runtime must rebuild the classifier from the new config.
 	lc2, err := loadLaunchConfig(cfgDir)
 	if err != nil {
 		t.Fatal(err)
@@ -133,9 +125,9 @@ func TestRouteConfigureInfoInventoriesProviders(t *testing.T) {
 		Provider: "small",
 		Providers: map[string]*providerConfig{
 			"small":  {Kind: "vllm", Model: "qwen"},
-			"cloud1": {Kind: "openai"}, // empty model → kind default
+			"cloud1": {Kind: "openai"},
 			"cloud2": {Kind: "anthropic", Model: "claude-x"},
-			"dev":    {Kind: "echo"}, // offline stub — excluded
+			"dev":    {Kind: "echo"},
 		},
 		Route: &routeConfig{Enabled: true, Mode: route.ModeShadow, BigRole: "cloud2"},
 	}
@@ -225,9 +217,6 @@ func TestRouteRuntimeSetBigPersistsAndBindsLive(t *testing.T) {
 }
 
 func TestRouteRuntimeSetBigRollsBackOnBindFailure(t *testing.T) {
-	// An anthropic provider with no resolvable key fails the planner-big
-	// build with routing enabled; SetBig must roll the already-saved config
-	// back so disk, r.cfg, and the router agree that nothing changed.
 	t.Setenv("ANTHROPIC_API_KEY", "")
 	cfgDir := t.TempDir()
 	lc := &launchConfig{
@@ -294,7 +283,6 @@ func TestRouteRuntimeSetPolicyPersistsExplicitValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Pointer booleans must be written EXPLICITLY (nil means deny-by-default).
 	if persisted.Route.NeverCloud == nil || *persisted.Route.NeverCloud {
 		t.Fatalf("persisted never_cloud = %v, want explicit false", persisted.Route.NeverCloud)
 	}
@@ -313,7 +301,7 @@ func TestRouteRuntimeSetPolicyPersistsExplicitValues(t *testing.T) {
 
 	for _, bad := range [][2]string{
 		{"min_complexity_for_big", "9"},
-		{"min_complexity_for_big", "0"}, // resolveRouteConfig tolerates 0 as "unset"; SetPolicy must not
+		{"min_complexity_for_big", "0"},
 		{"min_complexity_for_big", "nope"},
 		{"never_cloud", "maybe"},
 		{"frobnicate", "x"},
@@ -322,7 +310,6 @@ func TestRouteRuntimeSetPolicyPersistsExplicitValues(t *testing.T) {
 			t.Errorf("SetPolicy(%q, %q) unexpectedly succeeded", bad[0], bad[1])
 		}
 	}
-	// Rejected writes must not have leaked to disk.
 	persisted, err = loadLaunchConfig(cfgDir)
 	if err != nil {
 		t.Fatal(err)

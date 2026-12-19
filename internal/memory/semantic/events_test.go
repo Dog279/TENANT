@@ -10,8 +10,6 @@ import (
 	"tenant/internal/memory/semantic"
 )
 
-// Every change to a fact is a memory event carrying its fact_id; the text is
-// kept only as a sensitive field. An in-memory store writes none.
 func TestFactChangesAreEvents(t *testing.T) {
 	r := eventtest.Capture(t)
 	ctx := context.Background()

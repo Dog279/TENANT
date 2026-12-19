@@ -25,56 +25,27 @@ import (
 	"tenant/internal/version"
 )
 
-// Options says what Create backs up and how.
 type Options struct {
-	// ConfigDir and DataDir are the directories to back up. They may be the
-	// same directory (the macOS default); they must not otherwise nest.
-	ConfigDir string
-	DataDir   string
-	// Secrets are the absolute paths of Tenant's at-rest secret files. An
-	// encrypted backup carries them; an unencrypted one leaves them out and
-	// lists them as skipped.
-	Secrets []string
-	// ConfigFile reports whether a path, relative to a directory that is
-	// both the config and the data dir, is config. Those files are filed
-	// under the config root so a restore onto separate directories puts
-	// them where Tenant looks. Unused when the directories differ.
-	ConfigFile func(rel string) bool
-	// NotIncluded is recorded in the manifest as skipped: things Tenant uses
-	// that live outside both directories, such as a wiki vault.
-	NotIncluded []Skipped
-	// LogsDir is the log book's root (logs.dir); empty means <data>/logs.
-	// IncludeMirror also captures its text mirror, which logbook.db
-	// already holds (logbook.go).
+	ConfigDir     string
+	DataDir       string
+	Secrets       []string
+	ConfigFile    func(rel string) bool
+	NotIncluded   []Skipped
 	LogsDir       string
 	IncludeMirror bool
 	Keys          Keys
-	// Now stamps the backup; tests fix it.
-	Now func() time.Time
+	Now           func() time.Time
 }
 
-// Result describes a written backup.
 type Result struct {
 	Path     string
 	Manifest *Manifest
-	// Bytes is the size of the backup file.
-	Bytes int64
-	// Warnings are problems that did not stop the backup, such as a
-	// destination filesystem that cannot restrict access to the file.
+	Bytes    int64
 	Warnings []string
 }
 
-// stagingPrefix names Create's working directory inside the data dir. The
-// walk skips anything with this prefix, including one a crash left behind.
 const stagingPrefix = ".backup-staging-"
 
-// Create writes a backup of the config and data dirs to out. Every SQLite
-// store is captured with VACUUM INTO and every JSONL log up to its last
-// complete record, so a running Tenant can keep working while a backup is
-// taken. Stores that refer to others are captured before the ones they
-// refer to, and the archive, which everything else points back to, is
-// captured last: a reference in the backup always finds its target. The
-// file is written under a temporary name and renamed into place, owner-only.
 func Create(ctx context.Context, out string, opts Options) (_ *Result, err error) {
 	ctx, act := event.Start(ctx, CreateRun, "path", out)
 	defer act.End(&err)
@@ -132,8 +103,6 @@ func Create(ctx context.Context, out string, opts Options) (_ *Result, err error
 		dst := filepath.Join(staging, fmt.Sprintf("%06d", i))
 		entry, err := capture(ctx, src, dst)
 		if errors.Is(err, fs.ErrNotExist) {
-			// Deleted between the walk and the copy, like a finished
-			// temp file; the backup is of what exists.
 			m.Skipped = append(m.Skipped, Skipped{Path: src.entryPath, Reason: "removed while the backup ran"})
 			continue
 		}
@@ -169,9 +138,6 @@ func Create(ctx context.Context, out string, opts Options) (_ *Result, err error
 		}
 	}()
 	var warnings []string
-	// Owner-only access matters for an unencrypted backup. A destination
-	// that cannot express it (a FAT or exFAT drive) is worth a warning, not
-	// a failed backup.
 	if err := secrets.ProtectFile(tmpPath); err != nil && !encrypted {
 		warnings = append(warnings, fmt.Sprintf("could not restrict access to the backup file (%v); it holds your data unencrypted, so keep it somewhere private or use --encrypt", err))
 	}
@@ -201,13 +167,10 @@ func Create(ctx context.Context, out string, opts Options) (_ *Result, err error
 	return &Result{Path: absOut, Manifest: m, Bytes: info.Size(), Warnings: warnings}, nil
 }
 
-// publish gives the finished temporary file its final name without replacing
-// anything already there: a hard link fails when the name exists. On a
-// filesystem without hard links it checks, then renames.
 func publish(tmp, final string) error {
 	err := os.Link(tmp, final)
 	if err == nil {
-		_ = os.Remove(tmp) // the backup is in place; a stray temp name is harmless
+		_ = os.Remove(tmp)
 		return nil
 	}
 	if errors.Is(err, fs.ErrExist) {
@@ -222,16 +185,14 @@ func publish(tmp, final string) error {
 	return nil
 }
 
-// source is one file the backup will capture.
 type source struct {
 	abs       string
-	entryPath string // the manifest path, "config/…" or "data/…"
+	entryPath string
 	kind      Kind
 	rank      int
 	staged    string
 }
 
-// capture copies one source into dst and describes it.
 func capture(ctx context.Context, src source, dst string) (Entry, error) {
 	switch src.kind {
 	case KindSQLite:
@@ -306,10 +267,6 @@ func hashFile(path string) (int64, string, error) {
 	return n, hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// captureOrder ranks stores so that a store is captured before the stores it
-// refers to: facts cite episodes and runs, skills cite runs, the distill
-// cursor names an episode, episodes cite runs and route decisions, and every
-// store traces back to the archive. Anything unlisted sits in the middle.
 var captureOrder = map[string]int{
 	"data/facts.db":       0,
 	"data/skills.db":      1,
@@ -335,17 +292,13 @@ func rankOf(entryPath string, kind Kind) int {
 	}
 }
 
-// wikiIndex matches the wiki plugin's search-index sidecars in <data>/wiki.
 var wikiIndex = regexp.MustCompile(`^[0-9a-f]{1,16}\.json$`)
 
-// builtinSkip leaves out what a restore must not bring back or can rebuild.
 func builtinSkip(root, rel string, name string) (string, bool) {
 	switch {
 	case root == RootData && rel == datalock.FileName:
 		return "", true
 	case root == RootData && (path.Dir(rel) == "logs/boots" || path.Dir(rel) == "logs/crash"):
-		// Boot records and crash files of the processes running at backup
-		// time: restored, they would read as processes that died (TEN-365).
 		return "", true
 	case strings.HasPrefix(name, stagingPrefix):
 		return "", true
@@ -356,7 +309,7 @@ func builtinSkip(root, rel string, name string) (string, bool) {
 		return "damaged database kept by doctor --fix", true
 	case strings.Contains(name, ".corrupt-"):
 		return "damaged log book moved aside at open", true
-	case name == "logbook.lock": // held by every process with the log book open
+	case name == "logbook.lock":
 		return "", true
 	case root == RootData && path.Dir(rel) == "wiki" && wikiIndex.MatchString(name):
 		return "wiki search index; rebuilt on next use", true
@@ -364,8 +317,6 @@ func builtinSkip(root, rel string, name string) (string, bool) {
 	return "", false
 }
 
-// sqliteSidecar reports a -wal, -shm or -journal file next to its database.
-// VACUUM INTO already reads through them.
 func sqliteSidecar(abs string) bool {
 	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
 		if base, ok := strings.CutSuffix(abs, suffix); ok {
@@ -377,8 +328,6 @@ func sqliteSidecar(abs string) bool {
 	return false
 }
 
-// planSources walks the roots and decides, file by file, what to capture and
-// how, in capture order.
 func planSources(cfg, data string, opts Options, encrypted bool) ([]source, []Skipped, error) {
 	secretSet := make(map[string]bool, len(opts.Secrets))
 	for _, s := range opts.Secrets {
@@ -393,7 +342,7 @@ func planSources(cfg, data string, opts Options, encrypted bool) ([]source, []Sk
 		roots = append([]walkRoot{{RootConfig, cfg}}, roots...)
 	}
 	logsDir := cmp.Or(opts.LogsDir, filepath.Join(data, "logs"))
-	mirrorLeft := "" // the mirror's files, as a pattern, once one is left out
+	mirrorLeft := ""
 	var plan []source
 	var skipped []Skipped
 	for _, r := range roots {
@@ -423,11 +372,6 @@ func planSources(cfg, data string, opts Options, encrypted bool) ([]source, []Sk
 				}
 				return nil
 			}
-			// An empty lock file holds nothing, and one a running Tenant holds
-			// cannot be read on Windows: the fleet's, under serve, failed the
-			// backup every update starts with (TEN-556). Whoever needs one
-			// makes it again. A lock file with something in it (a package
-			// manager's, in a work folder) is a file like any other.
 			if strings.HasSuffix(d.Name(), ".lock") {
 				if info, err := d.Info(); err == nil && info.Size() == 0 {
 					return nil
@@ -457,7 +401,7 @@ func planSources(cfg, data string, opts Options, encrypted bool) ([]source, []Sk
 				mirrorLeft = path.Dir(path.Dir(entryPath)) + "/*/*.log"
 				return nil
 			case db:
-				kind = KindSQLite // never opened raw: see logbook.go
+				kind = KindSQLite
 			case secretSet[canonical(abs)]:
 				if !encrypted {
 					skipped = append(skipped, Skipped{Path: entryPath, Reason: "secret; only encrypted backups carry secrets"})
@@ -497,8 +441,6 @@ func planSources(cfg, data string, opts Options, encrypted bool) ([]source, []Sk
 	return plan, skipped, nil
 }
 
-// cleanRoots makes both directories absolute and refuses a layout a restore
-// could not put back: one directory nested inside the other.
 func cleanRoots(cfg, data string) (string, string, error) {
 	if cfg == "" || data == "" {
 		return "", "", errors.New("backup: both the config and data dirs are required")
@@ -517,7 +459,6 @@ func cleanRoots(cfg, data string) (string, string, error) {
 	return c, d, nil
 }
 
-// canonical folds case where the filesystem usually does.
 func canonical(p string) string {
 	p = filepath.Clean(p)
 	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
@@ -528,7 +469,6 @@ func canonical(p string) string {
 
 func samePath(a, b string) bool { return canonical(a) == canonical(b) }
 
-// within reports whether p is root or inside it.
 func within(p, root string) bool {
 	rel, err := filepath.Rel(canonical(root), canonical(p))
 	return err == nil && (rel == "." || filepath.IsLocal(rel))

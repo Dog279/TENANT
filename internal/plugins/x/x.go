@@ -13,30 +13,24 @@ import (
 
 const apiBase = "https://api.twitter.com/2"
 
-// Config opens a Service. Bearer enables read-only (app-only). A PKCE
-// token store (from `tenant x --login`) enables user-context reads +
-// posting. At least one must be usable.
 type Config struct {
-	Bearer    string // app-only bearer token (reads)
-	TokenPath string // PKCE token store path (user context: reads + posts)
-	AllowPost bool   // selects least-privilege scopes at login time
+	Bearer    string
+	TokenPath string
+	AllowPost bool
 
-	HTTP  httpDoer         // nil ⇒ http.DefaultClient
-	Clock func() time.Time // nil ⇒ time.Now (tests inject)
+	HTTP  httpDoer
+	Clock func() time.Time
 }
 
-// Service is the opened X connector. read serves GET endpoints (bearer
-// if available, else the user token); user serves posting and is nil
-// when only a bearer is configured.
 type Service struct {
 	read *api
-	user *api // nil ⇒ no user context (cannot post)
+	user *api
 }
 
 func Open(cfg Config) (*Service, error) {
 	h := cfg.HTTP
 	if h == nil {
-		h = &http.Client{Transport: Events.Observe(nil)} // API failures reach the plugin's log
+		h = &http.Client{Transport: Events.Observe(nil)}
 	}
 	var userTS tokenSource
 	if cfg.TokenPath != "" {
@@ -53,7 +47,7 @@ func Open(cfg Config) (*Service, error) {
 	case cfg.Bearer != "":
 		readTS = bearerSource{cfg.Bearer}
 	case userTS != nil:
-		readTS = userTS // user token can also read
+		readTS = userTS
 	default:
 		return nil, fmt.Errorf("x: no credentials — set --bearer (read) or run `tenant x --login` (post)")
 	}
@@ -64,7 +58,6 @@ func Open(cfg Config) (*Service, error) {
 	return svc, nil
 }
 
-// api is the authenticated JSON transport every X call shares.
 type api struct {
 	http httpDoer
 	ts   tokenSource
@@ -115,8 +108,6 @@ func (a *api) do(ctx context.Context, method, url string, body, out any) error {
 	return nil
 }
 
-// xErrMsg pulls the human message out of X's error envelope (it uses
-// a few shapes: top-level detail/title, or an errors[] array).
 func xErrMsg(b []byte) string {
 	var e struct {
 		Detail string `json:"detail"`

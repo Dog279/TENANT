@@ -1,11 +1,5 @@
 package main
 
-// setupctl.go adapts the launch config + modelControl to tui.SetupControl, so
-// the in-TUI `/setup` menu (TEN-150) can read + edit the same settings the
-// external `tenant setup` wizard writes — applied live where possible (provider/
-// model/endpoint/tool-format/key via the TEN-147 reload; embeddings/gateway need
-// a restart, surfaced in the status).
-
 import (
 	"fmt"
 	"strings"
@@ -63,7 +57,6 @@ func (s setupControl) ToolFormatOptions() []string {
 	return []string{"qwen", "gemma", "llama", "mistral", "glm", "openai"}
 }
 
-// SetProvider switches the active provider (persist + probe + live swap).
 func (s setupControl) SetProvider(kind string) (string, error) {
 	if s.mc == nil {
 		return "", fmt.Errorf("model control unavailable")
@@ -72,8 +65,6 @@ func (s setupControl) SetProvider(kind string) (string, error) {
 	return status, err
 }
 
-// SetModel sets the active provider's model (blank = auto-detect at launch) and
-// hot-swaps the router.
 func (s setupControl) SetModel(model string) (string, error) {
 	lc, pc, err := s.activeProvider()
 	if err != nil {
@@ -110,8 +101,6 @@ func (s setupControl) SetToolFormat(format string) (string, error) {
 	return "tool format set to " + pc.ToolFmt + " — " + s.reload(), nil
 }
 
-// SetKey stores the active provider's API key with owner-only protection and makes it the active
-// auth source (clears any env reference so the pasted key wins), then reloads.
 func (s setupControl) SetKey(value string) (string, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
@@ -177,7 +166,6 @@ func (s setupControl) SetGateway(mode, addr string) (string, error) {
 	return "mcp gateway set to " + mode + " (applies on mcp-memory restart)", nil
 }
 
-// activeProvider loads the config + the active provider's entry.
 func (s setupControl) activeProvider() (*launchConfig, *providerConfig, error) {
 	lc, err := loadLaunchConfig(s.cfgDir)
 	if err != nil {
@@ -193,8 +181,6 @@ func (s setupControl) activeProvider() (*launchConfig, *providerConfig, error) {
 	return lc, pc, nil
 }
 
-// reload re-resolves the active provider into the live router and returns a short
-// status (empty when no model control is wired).
 func (s setupControl) reload() string {
 	if s.mc == nil {
 		return "saved"

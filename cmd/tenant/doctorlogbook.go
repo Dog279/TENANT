@@ -17,15 +17,6 @@ import (
 	"tenant/internal/logs/store"
 )
 
-// Doctor's log book checks (TEN-375). Doctor opens logbook.db read-only,
-// with or without --fix: it creates, tightens and migrates nothing there,
-// and reads beside a running serve without holding it up (SQLite readers
-// never block its writer). What another process is doing it reads from what
-// that process leaves: the housekeeper lease, the boots table, the boot
-// locks and the mirror-only markers.
-
-// logbookStore is the log book doctor opened, or the result that says why
-// there is none.
 func (e *doctorEnv) logbookStore() (*store.Store, checkResult) {
 	switch {
 	case e.logbook != nil:
@@ -37,8 +28,6 @@ func (e *doctorEnv) logbookStore() (*store.Store, checkResult) {
 		Fix: "check permissions and disk space on " + e.c.logsRoot()}
 }
 
-// checkLogbookIntegrity runs SQLite's quick_check on logbook.db, as the
-// housekeeper does daily.
 func checkLogbookIntegrity(ctx context.Context, e *doctorEnv) checkResult {
 	st, none := e.logbookStore()
 	if st == nil {
@@ -56,8 +45,6 @@ func checkLogbookIntegrity(ctx context.Context, e *doctorEnv) checkResult {
 	return checkResult{Status: statusOK, Detail: "quick_check OK; " + schema}
 }
 
-// checkLogbookSize reports logbook.db and its WAL against logs.budget_mb,
-// and each log against its limit.
 func checkLogbookSize(ctx context.Context, e *doctorEnv) checkResult {
 	st, none := e.logbookStore()
 	if st == nil {
@@ -103,9 +90,6 @@ func checkLogbookSize(ctx context.Context, e *doctorEnv) checkResult {
 	return checkResult{Status: statusOK, Detail: detail}
 }
 
-// checkLogbookHousekeeper reports who holds the housekeeper lease, which
-// runs retention and checkpoints in exactly one process, and whether it is
-// renewed.
 func checkLogbookHousekeeper(ctx context.Context, e *doctorEnv) checkResult {
 	st, none := e.logbookStore()
 	if st == nil {
@@ -127,7 +111,6 @@ func checkLogbookHousekeeper(ctx context.Context, e *doctorEnv) checkResult {
 	case left > 0:
 		return checkResult{Status: statusOK, Detail: fmt.Sprintf("held by %s, which has exited; another process takes it over in %s", who, left)}
 	}
-	// Expired: a fault only while a process that keeps the log book runs.
 	var running []string
 	if boots, err := st.Unfinished(ctx, ""); err == nil {
 		for _, b := range boots {
@@ -144,7 +127,6 @@ func checkLogbookHousekeeper(ctx context.Context, e *doctorEnv) checkResult {
 	return checkResult{Status: statusOK, Detail: fmt.Sprintf("expired %s ago, last held by %s; no Tenant process that keeps the log book is running", -left, who)}
 }
 
-// describeBoot names a process by its boots row: role, pid, host, boot ID.
 func describeBoot(ctx context.Context, st *store.Store, id string) string {
 	short := id[:min(len(id), 8)]
 	b, err := st.Boot(ctx, id)
@@ -154,9 +136,6 @@ func describeBoot(ctx context.Context, st *store.Store, id string) string {
 	return fmt.Sprintf("%s pid %d on %s (boot %s)", firstNonEmpty(b.Role, "a process"), b.PID, b.Host, short)
 }
 
-// checkLogbookMirrorOnly reports the processes running on the text files
-// alone, their logbook.db unwritten. --fix clears the markers of processes
-// that exited that way.
 func checkLogbookMirrorOnly(_ context.Context, e *doctorEnv) checkResult {
 	marks, err := logs.MirrorOnlyProcesses(e.c.logsRoot())
 	if err != nil {
@@ -191,9 +170,6 @@ func checkLogbookMirrorOnly(_ context.Context, e *doctorEnv) checkResult {
 	return checkResult{Status: statusOK, Detail: "no process runs on the text files alone"}
 }
 
-// checkLogbookLosses reports the events never written, per log: dropped (a
-// full queue, low disk) and suppressed (rate limits), counted since
-// logbook.db was created. The logbook log has each minute's report.
 func checkLogbookLosses(ctx context.Context, e *doctorEnv) checkResult {
 	st, none := e.logbookStore()
 	if st == nil {
@@ -223,8 +199,6 @@ func checkLogbookLosses(ctx context.Context, e *doctorEnv) checkResult {
 	return checkResult{Status: statusOK, Detail: detail}
 }
 
-// checkLogbookLocation reports where the log book lives, and whether a
-// relocated one (logs.dir, --log-dir) is in the permission audit.
 func checkLogbookLocation(_ context.Context, e *doctorEnv) checkResult {
 	root := e.c.logsRoot()
 	if filepath.Clean(root) == filepath.Join(e.c.dataDir, "logs") {
@@ -244,8 +218,6 @@ func checkLogbookLocation(_ context.Context, e *doctorEnv) checkResult {
 	return checkResult{Status: statusOK, Detail: detail + "; the private data permissions check covers it"}
 }
 
-// logsRootTooBroad says why a relocated log book root holds more than the
-// log book, "" when it doesn't: doctor --fix tightens everything under it.
 func logsRootTooBroad(root, dataDir, cfgDir string) string {
 	home, _ := os.UserHomeDir()
 	for _, d := range []struct{ path, what string }{{home, "your home directory"}, {dataDir, "the data dir"}, {cfgDir, "the config dir"}} {

@@ -5,8 +5,6 @@ import (
 	"tenant/internal/pluginreg"
 )
 
-// Events is Google Workspace's event catalog (TEN-393), declared by its
-// descriptor. Every API call goes through Events.Observe (Open).
 var Events = pluginreg.NewAPIEvents("gsuite", "Google Workspace")
 
 var TokenRefreshed = Events.Provider.Event(1101, event.Info, "Auth", "Google access token refreshed; valid until {expires}", "expires").

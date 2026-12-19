@@ -11,11 +11,8 @@ import (
 	"tenant/internal/selfupdate"
 )
 
-// A development build's version: the last release's numbers, the time of the
-// build, the commit, and whether the tree was clean. It sorts before the
-// release candidates of the same numbers and after an earlier build.
 func TestDevVersion(t *testing.T) {
-	at := time.Date(2026, 11, 26, 19, 30, 0, 0, time.FixedZone("PST", -8*3600)) // 03:30 UTC the next day
+	at := time.Date(2026, 11, 26, 19, 30, 0, 0, time.FixedZone("PST", -8*3600))
 	for _, tc := range []struct {
 		tag, commit string
 		dirty       bool
@@ -34,7 +31,7 @@ func TestDevVersion(t *testing.T) {
 	dev := devVersion("v0.3.0-rc.2", "e56d774", false, at)
 	for other, want := range map[string]int{
 		"0.3.0-rc.1": -1, "0.3.0-rc.3": -1, "0.3.0": -1, "0.2.0": 1,
-		"0.3.0-alpha.1": -1, "0.3.0-beta.1": -1, // every tagged prerelease of its numbers updates over a build
+		"0.3.0-alpha.1": -1, "0.3.0-beta.1": -1,
 		devVersion("v0.3.0-rc.2", "0a1b2c3", false, at.Add(time.Second)): -1,
 		dev: 0,
 	} {
@@ -44,10 +41,6 @@ func TestDevVersion(t *testing.T) {
 	}
 }
 
-// run builds each target named and packs it as the archive a release would
-// carry: named so that `tenant fleet update --build` reads the version and
-// the system back from it, and holding the binary under the name `tenant
-// child` takes it out by. The build itself is stood in for.
 func TestRunPacksEachTarget(t *testing.T) {
 	prevNow, prevGit, prevBuild := now, gitOut, goBuild
 	t.Cleanup(func() { now, gitOut, goBuild = prevNow, prevGit, prevBuild })
@@ -115,14 +108,11 @@ func TestRunPacksEachTarget(t *testing.T) {
 		t.Errorf("left behind: %v", left)
 	}
 
-	// A tree with changes that were not committed says so in the version.
 	status = " M cmd/tenant/main.go"
 	out.Reset()
 	if err := run([]string{"-o", dest, "linux/arm64"}, &out); err != nil || !strings.Contains(out.String(), "Tenant "+v+".dirty") {
 		t.Errorf("a dirty tree: %v\n%s", err, out.String())
 	}
-	// all is the six targets of a release; a target no release has is refused
-	// before anything is built.
 	status, flags = "", nil
 	if err := run([]string{"-o", dest, "all"}, &out); err != nil || len(flags) != len(releaseTargets) {
 		t.Errorf("all: %v, %d builds", err, len(flags))

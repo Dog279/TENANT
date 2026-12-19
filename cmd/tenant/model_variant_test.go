@@ -32,9 +32,6 @@ func newEchoAg(t *testing.T) *agent.Agent {
 	return ag
 }
 
-// TestUseModel_PinsModelVariant — the operator's exact ask: switch to
-// a provider AND pin a specific model variant in one command. Verifies
-// the model field on the provider is updated on disk.
 func TestUseModel_PinsModelVariant(t *testing.T) {
 	dir := t.TempDir()
 	lc := &launchConfig{
@@ -51,8 +48,6 @@ func TestUseModel_PinsModelVariant(t *testing.T) {
 	mc := &modelControl{cfgDir: dir, dataDir: filepath.Join(dir, "data"), agentID: "main", ag: ag,
 		log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 
-	// Swap to zai + pin glm-5.1. Probe will degrade (no live server)
-	// but the persist + override should land regardless.
 	_, _, _ = mc.UseModel("zai", "glm-5.1")
 	got, _ := loadLaunchConfig(dir)
 	if got.Provider != "zai" {
@@ -63,10 +58,6 @@ func TestUseModel_PinsModelVariant(t *testing.T) {
 	}
 }
 
-// TestUseModel_EmptyModelPreservesSaved — pinning is opt-in; empty
-// model override MUST NOT clobber the operator's saved variant.
-// Drift guard against an over-aggressive trim that would convert "" to
-// something destructive.
 func TestUseModel_EmptyModelPreservesSaved(t *testing.T) {
 	dir := t.TempDir()
 	lc := &launchConfig{
@@ -90,9 +81,6 @@ func TestUseModel_EmptyModelPreservesSaved(t *testing.T) {
 	}
 }
 
-// TestUseModel_WhitespaceOverrideAlsoPreserves — defensive trim. An
-// operator typing "/model use zai " (trailing space) shouldn't blank
-// out the model.
 func TestUseModel_WhitespaceOverrideAlsoPreserves(t *testing.T) {
 	dir := t.TempDir()
 	lc := &launchConfig{
@@ -110,9 +98,6 @@ func TestUseModel_WhitespaceOverrideAlsoPreserves(t *testing.T) {
 	}
 }
 
-// TestListProviderModels_LiveFetch — the discovery path. Stubs an
-// httptest server that returns an OpenAI-shaped /v1/models response;
-// verifies modelControl.ListProviderModels parses + sorts the IDs.
 func TestListProviderModels_LiveFetch(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/models" {
@@ -144,7 +129,6 @@ func TestListProviderModels_LiveFetch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Alphabetical sort: glm-4.6 < glm-5 < glm-5.1
 	want := []string{"glm-4.6", "glm-5", "glm-5.1"}
 	if len(ids) != len(want) {
 		t.Fatalf("got %d ids, want %d: %v", len(ids), len(want), ids)
@@ -156,9 +140,6 @@ func TestListProviderModels_LiveFetch(t *testing.T) {
 	}
 }
 
-// TestListProviderModels_FallbackTo_NoV1 — Z.ai-shape: /v1/models 404,
-// /models succeeds. Validates the fallback chain from fetchModels
-// reaches the discovery path correctly.
 func TestListProviderModels_FallbackTo_NoV1(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/models" {
@@ -193,10 +174,6 @@ func TestListProviderModels_FallbackTo_NoV1(t *testing.T) {
 	}
 }
 
-// TestListProviderModels_EmptyNameUsesActive — convenience: blank name
-// queries the currently-active provider. Avoids operators having to
-// re-type the name when they just want to list what's on the box they
-// already pointed at.
 func TestListProviderModels_EmptyNameUsesActive(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -221,7 +198,6 @@ func TestListProviderModels_EmptyNameUsesActive(t *testing.T) {
 	}
 }
 
-// TestListProviderModels_UnknownProvider — friendly error, not panic.
 func TestListProviderModels_UnknownProvider(t *testing.T) {
 	dir := t.TempDir()
 	lc := &launchConfig{Provider: "echo", Providers: map[string]*providerConfig{"echo": {Kind: "echo"}}}

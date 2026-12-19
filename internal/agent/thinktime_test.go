@@ -14,10 +14,6 @@ import (
 	"tenant/internal/runtrace"
 )
 
-// A turn tells the feed when each model call starts and how long it took, and
-// its end splits its time into thinking and tools, on the event, the log line
-// and the run record (TEN-342). The thinking marks themselves stay out of the
-// log book.
 func TestTurnTimesThinkingAndTools(t *testing.T) {
 	runs, err := runtrace.Open(":memory:", runtrace.Config{})
 	if err != nil {
@@ -74,8 +70,6 @@ func TestTurnTimesThinkingAndTools(t *testing.T) {
 			t.Errorf("thought %d = %+v", i, e)
 		}
 	}
-	// Each total is rounded to the millisecond apart, so their sum may pass the
-	// turn's rounded duration by a hair.
 	if end.Think < 50*time.Millisecond || end.Tools < 35*time.Millisecond || end.Think+end.Tools > end.Duration+2*time.Millisecond {
 		t.Fatalf("turn end: duration %v, think %v, tools %v", end.Duration, end.Think, end.Tools)
 	}
@@ -90,7 +84,6 @@ func TestTurnTimesThinkingAndTools(t *testing.T) {
 		t.Fatalf("run record: latency %d ms, think %d ms, tools %d ms", run.LatencyMS, run.ThinkMS, run.ToolsMS)
 	}
 
-	// A model call that fails still ends its thinking, marked failed.
 	seen = nil
 	fake.GenerateFn = func(context.Context, model.GenerateRequest) (*model.GenerateResponse, error) {
 		return nil, context.DeadlineExceeded
@@ -105,9 +98,6 @@ func TestTurnTimesThinkingAndTools(t *testing.T) {
 	}
 }
 
-// A scheduled job's tool rows name the tool cron:<tool> in a log view, whether
-// the agent wrote the row or it came from the job's mirrored events; the
-// stored tool field keeps the plain name. A turn's rows are shown as written.
 func TestRowMsgNamesACronJobsTools(t *testing.T) {
 	cron := event.WithLog(context.Background(), agent.Turns, "cron")
 	done := *agent.ToolDone.Build(cron, "agent", "tenant-cron", "iter", 1, "tool", "web_search", "duration", 1200*time.Millisecond)

@@ -2,9 +2,6 @@ package skills
 
 import "tenant/internal/logs/event"
 
-// Skills is the skill library's event provider (docs/EVENTS.md): one event per
-// change to a skill, from whichever surface made it. The Security log's audit
-// records for these actions are separate (TEN-398).
 var Skills = event.NewProvider("skills", "skills")
 
 var Saved = Skills.Event(1001, event.Info, "Skill", "Skill {skill} saved ({source})", "skill", "skill_id", "source", "status", "trust", "source_runs").

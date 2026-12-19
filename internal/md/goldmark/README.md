@@ -3,7 +3,10 @@
 This directory is a copy of [yuin/goldmark](https://github.com/yuin/goldmark) v2 at commit
 `cbf81e9` (2026-10-01), MIT licensed (see `LICENSE`). It is kept in the tree rather than in
 `go.mod` so Tenant stays a single in-house module; it imports nothing outside the standard
-library. To port an upstream fix, diff upstream against that commit and apply the hunk here.
+library. To port an upstream fix, diff upstream against that commit and apply the hunk here. The comments were removed from
+this copy, as from the rest of the repository, while upstream has many, so a hunk often
+does not apply as it is: port the fix by hand, or apply the hunk with its comment lines
+dropped.
 
 Import paths are rewritten from `github.com/yuin/goldmark/v2` to `tenant/internal/md/goldmark`,
 and the files are run through `gofmt` (upstream's generated tables were not).

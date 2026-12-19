@@ -17,9 +17,6 @@ import (
 	"tenant/internal/runtrace"
 )
 
-// securityLog installs a log book with a store in a temp dir, as serve runs
-// one (key nil: a store with no chain key, which refuses security records),
-// and returns a reader of the events committed to one of its logs.
 func securityLog(t *testing.T, opts logs.Options, key []byte) func(log string) []event.Event {
 	t.Helper()
 	h, err := logs.Open(t.TempDir(), opts)
@@ -61,8 +58,6 @@ func securityLog(t *testing.T, opts logs.Options, key []byte) func(log string) [
 
 var testChainKey = []byte("approval test chain key")
 
-// rec renders a security record as "id actor@surface k=v…" over the fields
-// asked for, for comparing.
 func rec(e event.Event, keys ...string) string {
 	s := strconv.FormatUint(uint64(e.ID), 10) + " " + e.Actor + "@" + e.Surface
 	for _, k := range keys {
@@ -86,8 +81,6 @@ func wantRecords(t *testing.T, got []event.Event, keys []string, want ...string)
 	}
 }
 
-// Each decision a standing setting makes is a grant or a denial record,
-// attributed to Tenant on the broker's surface, saying what decided it.
 func TestSecurityRecordsPolicyVerdicts(t *testing.T) {
 	read := securityLog(t, logs.Options{}, testChainKey)
 	ctx := context.Background()
@@ -106,7 +99,7 @@ func TestSecurityRecordsPolicyVerdicts(t *testing.T) {
 	b.Confirm(ctx, "os_exec_dangerous", "rm x")
 	b.SetLock(func(action, _ string) bool { return action == "os_exec" })
 	b.Confirm(ctx, "os_exec", "ls")
-	NewDiscordBroker(testLog(), testCategorize).Confirm(ctx, "os_exec", "ls") // ask, with no backend to ask through
+	NewDiscordBroker(testLog(), testCategorize).Confirm(ctx, "os_exec", "ls")
 
 	got := read("security")
 	wantRecords(t, got, []string{"category", "action", "detail", "grant", "via"},
@@ -133,10 +126,6 @@ func hasKeyword(e event.Event, prefix string) bool {
 	return false
 }
 
-// A prompt answered on a host surface: its request, from the agent, then
-// its outcome by the operator on the surface that resolved it, one approval
-// ID and the turn's trace on both. An unanswered one expires; a shutdown
-// denies; a peer's pairing request is the peer's.
 func TestSecurityRecordsHostPrompts(t *testing.T) {
 	read := securityLog(t, logs.Options{}, testChainKey)
 	b := newTestBroker(testLog())
@@ -193,7 +182,6 @@ func TestSecurityRecordsHostPrompts(t *testing.T) {
 	}
 }
 
-// waitPending returns the ID of the one pending approval, once there is one.
 func waitPending(t *testing.T, b *Broker) string {
 	t.Helper()
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
@@ -205,9 +193,6 @@ func waitPending(t *testing.T, b *Broker) string {
 	return ""
 }
 
-// A channel's backend (the Discord card) names who decided and its nonce;
-// one that says nothing leaves Tenant as the actor, and the gated action's
-// approval slot gets the approval that decided it.
 func TestSecurityRecordsChannelBackend(t *testing.T) {
 	read := securityLog(t, logs.Options{}, testChainKey)
 	d := newTestDiscordBroker(testLog())
@@ -229,7 +214,6 @@ func TestSecurityRecordsChannelBackend(t *testing.T) {
 		"4101 agent@discord action=os_exec",
 		"4105 tenant@discord action=os_exec")
 	if len(got) == 4 {
-		// A record written after the gate, under the action's context, carries its approval.
 		c := eventtest.Capture(t)
 		_ = ApprovalProbe.Audit(slot)
 		evs := c.Events()
@@ -241,7 +225,6 @@ func TestSecurityRecordsChannelBackend(t *testing.T) {
 
 var ApprovalProbe = event.NewProvider("approvaltest", "approvaltest").Event(1, event.Info, "Probe", "probe")
 
-// Changing a category's mode is recorded with the surface it was changed on.
 func TestSecurityRecordsModeChange(t *testing.T) {
 	read := securityLog(t, logs.Options{}, testChainKey)
 	b := newTestDiscordBroker(testLog())
@@ -254,17 +237,12 @@ func TestSecurityRecordsModeChange(t *testing.T) {
 		"4106 operator@tui broker=discord category=send mode=deny was=ask")
 }
 
-// logs.security.on_failure: with continue (the default) a gated action goes
-// ahead when its record can't be written; with deny it is refused, until
-// records are written again. Either way the failure is a critical system
-// event and one operator banner.
 func TestAuditFailurePolicy(t *testing.T) {
 	for _, deny := range []bool{false, true} {
 		var mu sync.Mutex
 		var notices []string
-		// No chain key: the store refuses every security record.
 		read := securityLog(t, logs.Options{AuditDeny: func() bool { return deny }}, nil)
-		logs.Default().OnAlert(func(s string) { // the status feed
+		logs.Default().OnAlert(func(s string) {
 			mu.Lock()
 			notices = append(notices, s)
 			mu.Unlock()

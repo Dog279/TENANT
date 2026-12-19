@@ -7,7 +7,7 @@ func TestForModel(t *testing.T) {
 		"qwen3.8-27b":                          "qwen",
 		"Qwen3.8-27B-NVFP4":                    "qwen",
 		"Qwen/QwQ-32B":                         "qwen",
-		"NousResearch/Hermes-3-Llama-3.1-8B":   "qwen", // Hermes-trained: Hermes first
+		"NousResearch/Hermes-3-Llama-3.1-8B":   "qwen",
 		"hf.co/unsloth/gemma-3-27b-it-GGUF:Q4": "gemma",
 		"google/codegemma-7b":                  "gemma",
 		"meta-llama/Llama-3.3-70B-Instruct":    "llama",
@@ -25,7 +25,6 @@ func TestForModel(t *testing.T) {
 			t.Errorf("ForModel(%q) = %q, want %q", id, got, want)
 		}
 	}
-	// Every format ForModel names has an adapter of that name.
 	for _, f := range modelFamilies {
 		if AdapterFor(f.format).Name() != f.format {
 			t.Errorf("family format %q has no adapter", f.format)

@@ -8,8 +8,6 @@ import (
 	"tenant/internal/logs"
 )
 
-// A persist hook's failed config save reaches the operator's feed, and every
-// failed save is in the log book, whoever made it.
 func TestPersistChoice_FailureToldAndLogged(t *testing.T) {
 	hub := logs.NewMemory(0)
 	prev := logs.Default()

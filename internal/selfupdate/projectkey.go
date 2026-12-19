@@ -1,11 +1,5 @@
 package selfupdate
 
-// The project key (TEN-542). The main releases carry, beside cosign's bundle,
-// an Ed25519 signature over checksums.txt made with a key the project holds
-// as a repository secret; the public half is built into the release binary
-// (version.ReleaseKeys). Checking it needs nothing on the machine. A build
-// with no key (a fork, a development build) never looks at it.
-
 import (
 	"crypto/ed25519"
 	"encoding/base64"
@@ -16,26 +10,15 @@ import (
 )
 
 const (
-	// SignatureAsset is the release asset holding the project key's
-	// signature over checksums.txt: standard base64 of the 64 bytes, one
-	// line.
 	SignatureAsset = "checksums.txt.sig"
-	// MaxKeys is how many project keys a build carries: room to replace one
-	// over two releases.
-	MaxKeys = 3
-	// MaxChecksums bounds the checksums.txt a signature is checked over.
-	MaxChecksums = 1 << 20
-	// MaxSignature is the longest signature text taken: the line and one "\n".
-	MaxSignature = sigTextLen + 1
+	MaxKeys        = 3
+	MaxChecksums   = 1 << 20
+	MaxSignature   = sigTextLen + 1
 
-	keyTextLen = 44 // base64 of 32 bytes
-	sigTextLen = 88 // base64 of 64 bytes
+	keyTextLen = 44
+	sigTextLen = 88
 )
 
-// ParseKeys reads the project keys a build carries: standard base64 of each
-// 32-byte Ed25519 public key, comma-separated, at most MaxKeys, nothing else
-// (no spaces, no newline, no empty entry, no key twice). "" is no key: nil,
-// nil. Anything else that does not read is an error, never "no key".
 func ParseKeys(s string) ([]ed25519.PublicKey, error) {
 	if s == "" {
 		return nil, nil
@@ -62,8 +45,6 @@ func ParseKeys(s string) ([]ed25519.PublicKey, error) {
 	return keys, nil
 }
 
-// decodeExact is s as standard base64 of exactly n bytes, in its one
-// canonical spelling.
 func decodeExact(s string, n int) ([]byte, error) {
 	enc := base64.StdEncoding
 	if len(s) != enc.EncodedLen(n) {
@@ -76,8 +57,6 @@ func decodeExact(s string, n int) ([]byte, error) {
 	return b, nil
 }
 
-// parseSignature is a signature asset's text: the 88 characters and at most
-// one "\n" after them.
 func parseSignature(text []byte) ([]byte, error) {
 	if len(text) > MaxSignature {
 		return nil, fmt.Errorf("%d bytes, more than a signature's %d", len(text), MaxSignature)
@@ -86,11 +65,6 @@ func parseSignature(text []byte) ([]byte, error) {
 	return decodeExact(s, ed25519.SignatureSize)
 }
 
-// VerifyProject checks sig, the text of a release's checksums.txt.sig,
-// over the exact bytes of checksums with each of keys, and returns the index
-// of the key that verified. It fails when keys is empty, when checksums is
-// over MaxChecksums, when sig does not read, and when no key verifies it.
-// Both `tenant update` and a fleet child call it.
 func VerifyProject(checksums, sig []byte, keys []ed25519.PublicKey) (int, error) {
 	if len(keys) == 0 {
 		return -1, errors.New("this build carries no project key to verify a project signature with")

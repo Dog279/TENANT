@@ -1,25 +1,5 @@
 package main
 
-// fleet_e2e_test.go: the fleet with every piece a process of its own
-// (TEN-531). A master is a real
-// `tenant serve`; a machine is a real `tenant child install` and `tenant
-// child run`; the operator is `tenant fleet …` in further processes and the
-// dashboard's HTTP API. Every process is this test binary started again as
-// TestFleetE2EProcess, with no window, on temp dirs, on loopback addresses
-// and ports the system picks, with a service manager that only writes down
-// what it is asked.
-//
-// A turn needs a model that calls tools, and the offline echo backend calls
-// none. So a master of these tests runs on the vLLM backend, pointed at a
-// scripted model inside its own process (scriptedModel): the message a test
-// sends through the dashboard names the tool calls, the scripted model makes
-// them one by one, and when the turn is over it prints what the real agent
-// handed it: the tools it was offered, the fleet's lines of its system
-// prompt, and each tool result exactly as a model would read it. Everything
-// between that message and that result is the shipped code: the dashboard,
-// the agent loop, the tool mux, the fleet tools, the approval broker and its
-// cards, the link, the child's gate, the child's tools.
-
 import (
 	"bufio"
 	"bytes"
@@ -49,35 +29,21 @@ import (
 )
 
 const (
-	e2eProcEnv = "TENANT_FLEET_E2E_PROC" // the helper's orders: base64 of an e2eSpec
-	e2eDistro  = "Ubuntu-24.04"          // the WSL distribution a Linux process of a Windows run lives in
-	e2eWait    = 90 * time.Second        // how long a test waits for what must happen
+	e2eProcEnv = "TENANT_FLEET_E2E_PROC"
+	e2eDistro  = "Ubuntu-24.04"
+	e2eWait    = 90 * time.Second
 )
 
-// --- the helper process ---
-
-// e2eSpec is what one helper process does.
 type e2eSpec struct {
-	Argv []string          `json:"argv"`          // the tenant command line
-	Env  map[string]string `json:"env,omitempty"` // set before the command runs
-	// Answer is what the operator types when the command asks at its terminal
-	// (the six digits; keep or delete). nil: nobody is there.
-	Answer *string `json:"answer,omitempty"`
-	// Hold: the process lives until its standard input closes, and answers
-	// "stats" there with what it has cost so far.
-	Hold bool `json:"hold,omitempty"`
-	// Model: the command is serve; run it on the scripted model.
-	Model bool `json:"model,omitempty"`
-	// Shipped: the intervals a shipped Tenant runs with, where the tests
-	// otherwise shorten them. What the idle budget is measured with.
-	Shipped bool `json:"shipped,omitempty"`
-	// Scratch is where the service manager's commands are written down and
-	// where a unit file may go.
-	Scratch string `json:"scratch,omitempty"`
+	Argv    []string          `json:"argv"`
+	Env     map[string]string `json:"env,omitempty"`
+	Answer  *string           `json:"answer,omitempty"`
+	Hold    bool              `json:"hold,omitempty"`
+	Model   bool              `json:"model,omitempty"`
+	Shipped bool              `json:"shipped,omitempty"`
+	Scratch string            `json:"scratch,omitempty"`
 }
 
-// TestFleetE2EProcess is not a test: it is `tenant <argv>` as a process of
-// its own, for the tests in this file.
 func TestFleetE2EProcess(t *testing.T) {
 	enc := os.Getenv(e2eProcEnv)
 	if enc == "" {
@@ -93,17 +59,13 @@ func TestFleetE2EProcess(t *testing.T) {
 		fmt.Fprintln(os.Stderr, "e2e helper: bad orders:", err)
 		os.Exit(9)
 	}
-	time.AfterFunc(45*time.Minute, func() { os.Exit(4) }) // never outlives a test run
-	// Protected as main protects every command (TEN-535). Every control is
-	// applied: one forced off would stop serve at its acknowledgement gate.
-	// On Windows that puts this binary's file name on the user's Windows
-	// Error Reporting exclusion list.
+	time.AfterFunc(45*time.Minute, func() { os.Exit(4) })
 	protection = procprotect.Protect()
 	for k, v := range spec.Env {
 		_ = os.Setenv(k, v)
 	}
-	e2eUpdateSeams(spec) // fleet_update_e2e_test.go: what an update of a machine needs here
-	e2eRehomeSeams()     // fleet_e2e_rehome_test.go: an init that hands the test its recovery identity
+	e2eUpdateSeams(spec)
+	e2eRehomeSeams()
 	if spec.Hold {
 		fmt.Printf("E2E-PID %d\n", os.Getpid())
 		go e2eHold()
@@ -115,7 +77,6 @@ func TestFleetE2EProcess(t *testing.T) {
 	if spec.Shipped {
 		fleetWatchInterval, childPoll = settingsWatchInterval, time.Second
 	}
-	// No helper reaches this computer's service manager, whatever it runs.
 	runCmd = func(_ context.Context, name string, a ...string) (string, error) {
 		if spec.Scratch == "" {
 			return notLoaded(name, a)
@@ -130,17 +91,13 @@ func TestFleetE2EProcess(t *testing.T) {
 		}
 		return notLoaded(name, a)
 	}
-	// That stand-in cannot sign a binary either, so the macOS signing step is
-	// off in a helper: with it on, a machine refuses every update as "codesign
-	// ran, but the hardened-runtime flag is not on" (CI's Mac, the update
-	// test). childsign_test.go is the test of that step.
 	signsBinaries = false
 	if spec.Scratch != "" {
 		_ = os.MkdirAll(spec.Scratch, 0o700)
 		_ = os.Setenv("TENANT_CHILD_HELPER_UNITS", filepath.Join(spec.Scratch, "units"))
 	}
 	childHelperSeams()
-	killChildrenOnExit() // what this process starts dies with it, however it ends
+	killChildrenOnExit()
 
 	argv := spec.Argv
 	if spec.Model {
@@ -149,8 +106,6 @@ func TestFleetE2EProcess(t *testing.T) {
 			"--embed-endpoint", endpoint, "--allow-no-memory")
 	}
 	if argv[0] == "serve" {
-		// The dashboard's token of this temp config dir, for the test that
-		// plays the operator there.
 		if i := slices.Index(argv, "--config"); i >= 0 && i+1 < len(argv) && !slices.Contains(argv, "--dashboard=false") {
 			if tok, err := resolveDashboardAuth(argv[i+1], ""); err == nil {
 				fmt.Println("E2E-TOKEN " + tok)
@@ -162,7 +117,7 @@ func TestFleetE2EProcess(t *testing.T) {
 		fmt.Fprintln(os.Stderr, "e2e helper: unknown command", argv[0])
 		os.Exit(9)
 	}
-	procprotect.Ordinary(func() { err = c.Run(context.Background(), argv[1:]) }) // as main runs a command
+	procprotect.Ordinary(func() { err = c.Run(context.Background(), argv[1:]) })
 	sessionEndFinished()
 	if err != nil && err.Error() != "" {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
@@ -170,9 +125,6 @@ func TestFleetE2EProcess(t *testing.T) {
 	os.Exit(exitCode(err))
 }
 
-// e2eHold ends the process when the test that started it lets go of its
-// standard input, however the test went away. Until then "stats" on a line
-// is answered with the process's goroutines, CPU time and resident memory.
 func e2eHold() {
 	sc := bufio.NewScanner(os.Stdin)
 	for sc.Scan() {
@@ -181,16 +133,12 @@ func e2eHold() {
 			fmt.Printf("E2E-STATS %d %d %d\n", runtime.NumGoroutine(), cpu.Nanoseconds(), rss)
 		}
 		if cmd, ok := strings.CutPrefix(sc.Text(), "memory "); ok {
-			fmt.Println("E2E-MEMORY " + e2eMemory(cmd)) // fleet_e2e_memory_test.go
+			fmt.Println("E2E-MEMORY " + e2eMemory(cmd))
 		}
 	}
 	os.Exit(3)
 }
 
-// --- the scripted model ---
-
-// e2eScriptMark opens a message that is a script: one "CALL <tool> <json>"
-// line per tool call, made in order.
 const e2eScriptMark = "E2E-SCRIPT"
 
 var (
@@ -198,15 +146,12 @@ var (
 	e2eCallSeq  atomic.Int64
 )
 
-// e2eTold is what a turn's model was handed, printed when the turn ends.
 type e2eTold struct {
-	Results []string `json:"results"` // each tool result, as the model reads it
-	Tools   []string `json:"tools"`   // the tools it was offered
-	Fleet   string   `json:"fleet"`   // its system prompt from "Fleet:" on
+	Results []string `json:"results"`
+	Tools   []string `json:"tools"`
+	Fleet   string   `json:"fleet"`
 }
 
-// scriptedModel serves the OpenAI chat API on a loopback port of this
-// process and returns its base URL. It is the model of a master under test.
 func scriptedModel() string {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -223,7 +168,7 @@ func scriptedChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/chat/completions") {
-		http.NotFound(w, r) // the model list, the tokenizer, embeddings: the callers fall back
+		http.NotFound(w, r)
 		return
 	}
 	var req struct {
@@ -257,12 +202,12 @@ func scriptedChat(w http.ResponseWriter, r *http.Request) {
 		case m.Role == "tool":
 			told.Results = append(told.Results, text)
 		case m.Role == "assistant" && len(m.ToolCalls) == 0:
-			finished = true // that script's turn ended earlier
+			finished = true
 		}
 	}
 	switch {
 	case len(req.Tools) == 0 || script == nil || finished:
-		scriptedAnswer(w, req.Stream, "ok", nil) // not a turn with a script: a probe, a title, a judge
+		scriptedAnswer(w, req.Stream, "ok", nil)
 	case len(told.Results) < len(script):
 		scriptedAnswer(w, req.Stream, "", script[len(told.Results)])
 	default:
@@ -278,12 +223,8 @@ func scriptedChat(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// e2eEmbedEnv makes the scripted model an embedder too: a master on it then
-// writes episodes, and its machines' memory (TEN-532).
 const e2eEmbedEnv = "TENANT_FLEET_E2E_EMBED"
 
-// scriptedEmbed answers the OpenAI embeddings API with a small vector per
-// text, made from the text.
 func scriptedEmbed(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Input []string `json:"input"`
@@ -306,7 +247,6 @@ func scriptedEmbed(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(out)
 }
 
-// scriptedText is a message's text: a string, or the text parts of a list.
 func scriptedText(raw json.RawMessage) string {
 	var s string
 	if json.Unmarshal(raw, &s) == nil {
@@ -322,8 +262,6 @@ func scriptedText(raw json.RawMessage) string {
 	return s
 }
 
-// scriptedAnswer writes one model step: a tool call (call is a match of
-// e2eCallLine) or text, streamed or whole as the request asked.
 func scriptedAnswer(w http.ResponseWriter, stream bool, text string, call []string) {
 	var delta, message map[string]any
 	finish := "stop"
@@ -347,12 +285,10 @@ func scriptedAnswer(w http.ResponseWriter, stream bool, text string, call []stri
 	fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", frame)
 }
 
-// e2eScript is the message that makes a master's agent make these calls.
 func e2eScript(calls ...string) string {
 	return e2eScriptMark + "\n" + strings.Join(calls, "\n")
 }
 
-// e2eCall is one line of a script.
 func e2eCall(tool string, args map[string]any) string {
 	if args == nil {
 		args = map[string]any{}
@@ -361,32 +297,20 @@ func e2eCall(tool string, args map[string]any) string {
 	return "CALL " + tool + " " + string(raw)
 }
 
-// --- where a process runs ---
-
-// e2eHost is a machine of a test: this one, or (from Windows) the Linux
-// inside WSL. Each has its own directory for the test's files.
 type e2eHost struct {
-	t    *testing.T
-	wsl  bool
-	bin  string // the test binary as this host runs it
-	root string // this host's directory, as this host names it
-	os   string // windows | linux | darwin
-	// rehome, when not nil, names the only variables of this account's
-	// environment a process here gets pointed at the test's own home folder
-	// (e2eHomeVars lists them all, and nil means all of them). An empty list
-	// leaves the environment the account's own.
+	t      *testing.T
+	wsl    bool
+	bin    string
+	root   string
+	os     string
 	rehome []string
 }
 
-// e2eHomeVars are the variables that say where an account keeps its things.
 var e2eHomeVars = []string{"HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME"}
 
-// thisHost is the computer the test runs on.
 func thisHost(t *testing.T) *e2eHost {
 	t.Helper()
 	h := &e2eHost{t: t, bin: os.Args[0], root: realTemp(t), os: runtime.GOOS}
-	// Registered right after the temp dir, so it runs just before the testing
-	// package removes that, once every process of the test has been stopped.
 	t.Cleanup(func() { e2eRemoveAll(h.root) })
 	if err := os.MkdirAll(h.join("home"), 0o700); err != nil {
 		t.Fatal(err)
@@ -394,14 +318,6 @@ func thisHost(t *testing.T) *e2eHost {
 	return h
 }
 
-// e2eRemoveAll removes a test's folder on Windows, and keeps trying for half
-// a minute. The testing package gives up after two seconds, and fails the
-// test; a virus scanner can keep a program that ran a moment ago open for
-// longer, and these tests write and run several copies of a large one
-// (2026-12-08: `unlinkat ...\bin\tenant.exe: The process cannot access the
-// file because it is being used by another process`, with every process of
-// the test gone). What is still there after that is the testing package's to
-// report.
 func e2eRemoveAll(dir string) {
 	if runtime.GOOS != "windows" {
 		return
@@ -418,7 +334,6 @@ func (h *e2eHost) join(elem ...string) string {
 	return filepath.Join(append([]string{h.root}, elem...)...)
 }
 
-// command is a helper process on this host that will do spec.
 func (h *e2eHost) command(spec e2eSpec) *exec.Cmd {
 	raw, _ := json.Marshal(spec)
 	orders := e2eProcEnv + "=" + base64.RawURLEncoding.EncodeToString(raw)
@@ -430,15 +345,7 @@ func (h *e2eHost) command(spec e2eSpec) *exec.Cmd {
 		cmd.Env = append(os.Environ(), orders, "WSLENV="+e2eProcEnv+"/u")
 	} else {
 		cmd = exec.Command(h.bin, "-test.run=^TestFleetE2EProcess$")
-		// clobberfree: the collector overwrites what it frees, so memory
-		// that was freed while still in use reads as garbage every time and
-		// not only when something else has moved in. That is how a master
-		// reporting the wrong update rule on Apple Silicon was pinned on
-		// go1.26's arm64 compiler (sendUpdate in fleetupdate.go): without
-		// this the update test below failed one run in three, with it
-		// every run. A helper's own children inherit it.
 		cmd.Env = append(os.Environ(), orders, "GODEBUG=clobberfree=1")
-		// No default dir of this account is in reach, whatever a command's flags say.
 		vars := e2eHomeVars
 		if h.rehome != nil {
 			vars = h.rehome
@@ -451,7 +358,6 @@ func (h *e2eHost) command(spec e2eSpec) *exec.Cmd {
 	return cmd
 }
 
-// run runs one command to its end.
 func (h *e2eHost) run(spec e2eSpec) (stdout, stderr string, exit int) {
 	h.t.Helper()
 	cmd := h.command(spec)
@@ -463,9 +369,6 @@ func (h *e2eHost) run(spec e2eSpec) (stdout, stderr string, exit int) {
 	return strings.ReplaceAll(out.String(), "\r\n", "\n"), strings.ReplaceAll(errb.String(), "\r\n", "\n"), cmd.ProcessState.ExitCode()
 }
 
-// Commands in the shell of this host's os_exec: PowerShell or sh.
-
-// say prints word.
 func (h *e2eHost) say(word string) string {
 	if h.os == "windows" {
 		return "Write-Output " + word
@@ -473,7 +376,6 @@ func (h *e2eHost) say(word string) string {
 	return "echo " + word
 }
 
-// sayJoined prints a and b as one word that is nowhere in the command.
 func (h *e2eHost) sayJoined(a, b string) string {
 	if h.os == "windows" {
 		return fmt.Sprintf("Write-Output ('%s'+'%s')", a, b)
@@ -481,10 +383,6 @@ func (h *e2eHost) sayJoined(a, b string) string {
 	return fmt.Sprintf(`printf '%%s%%s\n' '%s' '%s'`, a, b)
 }
 
-// touch makes a file: a command no reader would call read-only. It prints
-// nothing. (A command that prints its own argument back, as New-Item does
-// with the path, makes that argument a machine's untrusted text: the next
-// call that carries the same path then meets the egress check.)
 func (h *e2eHost) touch(file string) string {
 	if h.os == "windows" {
 		return fmt.Sprintf("Set-Content -LiteralPath '%s' -Value made", file)
@@ -492,8 +390,6 @@ func (h *e2eHost) touch(file string) string {
 	return fmt.Sprintf("touch '%s'", file)
 }
 
-// slow writes the file start, waits secs seconds, writes the file end and
-// prints word: a command a test can see start, and see finish or not.
 func (h *e2eHost) slow(start string, secs int, end, word string) string {
 	if h.os == "windows" {
 		return fmt.Sprintf("Set-Content -LiteralPath '%s' -Value started; Start-Sleep -Seconds %d; Set-Content -LiteralPath '%s' -Value ended; Write-Output %s", start, secs, end, word)
@@ -501,9 +397,6 @@ func (h *e2eHost) slow(start string, secs int, end, word string) string {
 	return fmt.Sprintf("echo started > '%s'; sleep %d; echo ended > '%s'; echo %s", start, secs, end, word)
 }
 
-// --- a running process ---
-
-// e2eLines collects what a process prints on one stream, line by line.
 type e2eLines struct {
 	mu   sync.Mutex
 	part []byte
@@ -530,8 +423,6 @@ func (l *e2eLines) count() int {
 	return len(l.all)
 }
 
-// find is the first line at or after from that holds substr: its index, the
-// line, and whether there is one.
 func (l *e2eLines) find(from int, substr string) (int, string, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -543,8 +434,6 @@ func (l *e2eLines) find(from int, substr string) (int, string, bool) {
 	return 0, "", false
 }
 
-// String is what was printed, without the lines that are the tests' own
-// plumbing (a turn's report is tens of kilobytes of base64).
 func (l *e2eLines) String() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -557,7 +446,6 @@ func (l *e2eLines) String() string {
 	return strings.Join(keep, "\n")
 }
 
-// e2eProc is a helper process that runs until the test lets go of it.
 type e2eProc struct {
 	t        *testing.T
 	host     *e2eHost
@@ -566,11 +454,10 @@ type e2eProc struct {
 	in       io.WriteCloser
 	out, err *e2eLines
 	done     chan struct{}
-	pid      string // the process's own id, on its host
-	stats    int    // lines of out already read for stats
+	pid      string
+	stats    int
 }
 
-// start starts a process that lives until the test ends or stop is called.
 func (h *e2eHost) start(what string, spec e2eSpec) *e2eProc {
 	h.t.Helper()
 	spec.Hold = true
@@ -590,7 +477,7 @@ func (h *e2eHost) start(what string, spec e2eSpec) *e2eProc {
 	h.t.Cleanup(p.stop)
 	_, line := p.await(0, "E2E-PID ", "the process starts")
 	p.pid = strings.TrimPrefix(line, "E2E-PID ")
-	if !h.wsl { // the helper prints its pid once Protect has run, as main runs it first
+	if !h.wsl {
 		if err := e2eProtected(p.pid); err != nil {
 			h.t.Errorf("%s is not a protected process (TEN-535): %v", what, err)
 		}
@@ -598,7 +485,6 @@ func (h *e2eHost) start(what string, spec e2eSpec) *e2eProc {
 	return p
 }
 
-// said is everything the process printed, for a failure message.
 func (p *e2eProc) said() string {
 	return fmt.Sprintf("%s printed:\n%s\n%s", p.what, p.out, p.err)
 }
@@ -612,8 +498,6 @@ func (p *e2eProc) exited() bool {
 	}
 }
 
-// await waits for a line of standard output, at or after from, that holds
-// substr.
 func (p *e2eProc) await(from int, substr, what string) (int, string) {
 	p.t.Helper()
 	for deadline := time.Now().Add(e2eWait); ; time.Sleep(20 * time.Millisecond) {
@@ -621,7 +505,7 @@ func (p *e2eProc) await(from int, substr, what string) (int, string) {
 			return i, line
 		}
 		if p.exited() {
-			if i, line, ok := p.out.find(from, substr); ok { // printed as it went
+			if i, line, ok := p.out.find(from, substr); ok {
 				return i, line
 			}
 			p.t.Fatalf("%s ended before %s\n%s", p.what, what, p.said())
@@ -632,7 +516,6 @@ func (p *e2eProc) await(from int, substr, what string) (int, string) {
 	}
 }
 
-// ended waits for the process to end by itself.
 func (p *e2eProc) ended(what string) {
 	p.t.Helper()
 	select {
@@ -642,8 +525,6 @@ func (p *e2eProc) ended(what string) {
 	}
 }
 
-// stop ends the process the way a service manager stops a service: it is
-// told, and given time.
 func (p *e2eProc) stop() {
 	_ = p.in.Close()
 	select {
@@ -654,7 +535,6 @@ func (p *e2eProc) stop() {
 	}
 }
 
-// kill ends the process the way a power cut does: at once, with no goodbye.
 func (p *e2eProc) kill() {
 	if p.host.wsl && p.pid != "" {
 		k := exec.Command("wsl.exe", "-d", e2eDistro, "-e", "kill", "-9", p.pid)
@@ -665,7 +545,6 @@ func (p *e2eProc) kill() {
 	<-p.done
 }
 
-// usage asks the process what it has cost so far.
 func (p *e2eProc) usage() (goroutines int, cpu time.Duration, rss int64) {
 	p.t.Helper()
 	if _, err := io.WriteString(p.in, "stats\n"); err != nil {
@@ -680,36 +559,30 @@ func (p *e2eProc) usage() (goroutines int, cpu time.Duration, rss int64) {
 	return goroutines, time.Duration(ns), rss
 }
 
-// --- a master ---
-
-// e2eMaster is a `tenant serve` on a host, and the operator at it.
 type e2eMaster struct {
 	t         *testing.T
 	host      *e2eHost
 	cfg, data string
-	flags     []string          // serve's own, beside the dirs
-	scripted  bool              // on the scripted model, with a dashboard: it takes turns
-	master    bool              // its dirs hold a fleet: serve listens for it as it starts
-	digits    bool              // `fleet digits on` was run: its machines wait for their six digits
-	shipped   bool              // the intervals a shipped Tenant runs with
-	env       map[string]string // for its serve process
+	flags     []string
+	scripted  bool
+	master    bool
+	digits    bool
+	shipped   bool
+	env       map[string]string
 	proc      *e2eProc
-	dash      string // the dashboard's base URL
-	dashAddr  string // where the dashboard listens when a test needs it to keep its address; "" is a port of the system's choosing
+	dash      string
+	dashAddr  string
 	token     string
-	fleet     string // where the fleet port listens
-	turns     int    // lines of proc.out already read for turns
+	fleet     string
+	turns     int
 	client    *http.Client
 }
 
-// master makes a master's dirs on h. serve starts it.
 func (h *e2eHost) master(scripted bool, flags ...string) *e2eMaster {
 	return &e2eMaster{t: h.t, host: h, cfg: h.join("master-cfg"), data: h.join("master-data"), flags: flags, scripted: scripted,
 		client: &http.Client{Timeout: 30 * time.Second}}
 }
 
-// serve starts the master's process, or starts it again after it ended. A
-// master that is a fleet master already is listening when this returns.
 func (m *e2eMaster) serve() {
 	m.t.Helper()
 	argv := append([]string{"serve", "--config", m.cfg, "--data", m.data, "--self-improve=false"}, m.flags...)
@@ -734,7 +607,6 @@ func (m *e2eMaster) serve() {
 
 var e2eListening = regexp.MustCompile(`fleet: listening on (127\.0\.0\.1:\d+)`)
 
-// listening waits for serve to say where the fleet port listens.
 func (m *e2eMaster) listening(from int) {
 	m.t.Helper()
 	_, line := m.proc.await(from, "fleet: listening on ", "serve listens for its fleet")
@@ -745,13 +617,11 @@ func (m *e2eMaster) listening(from int) {
 	m.fleet = found[1]
 }
 
-// cli runs `tenant <args>` on the master's dirs in a process of its own.
 func (m *e2eMaster) cli(answer *string, args ...string) (stdout, stderr string, exit int) {
 	m.t.Helper()
 	return m.host.run(e2eSpec{Argv: append(args, "--config", m.cfg, "--data", m.data), Answer: answer})
 }
 
-// must is cli for a command that must succeed: what it printed.
 func (m *e2eMaster) must(answer *string, args ...string) string {
 	m.t.Helper()
 	out, errOut, exit := m.cli(answer, args...)
@@ -761,12 +631,9 @@ func (m *e2eMaster) must(answer *string, args ...string) string {
 	return out + errOut
 }
 
-// init makes the running master a fleet master on a loopback port the
-// system picks, and sets what its machines dial: dial, or the port itself.
 func (m *e2eMaster) init(dial string) {
 	m.t.Helper()
 	from := m.proc.out.count()
-	// --listen before anything else: the default is every interface.
 	m.must(nil, "fleet", "init", "--listen", "127.0.0.1:0", "--wait", "60s")
 	m.master = true
 	m.listening(from)
@@ -776,16 +643,11 @@ func (m *e2eMaster) init(dial string) {
 	m.must(nil, "fleet", "init", "--address", dial)
 }
 
-// schemes waits until the running master has read a change the command line
-// made to the machines' approval schemes (its settings watcher looks every
-// few seconds).
 func (m *e2eMaster) schemes(from int) {
 	m.t.Helper()
 	m.proc.await(from, "fleet scheme change", "serve reads the scheme the command line saved")
 }
 
-// api makes one call of the dashboard's API as the operator, and decodes a
-// JSON answer into out when out is not nil.
 func (m *e2eMaster) api(method, route string, body, out any) (int, string) {
 	m.t.Helper()
 	var rd io.Reader
@@ -815,14 +677,11 @@ func (m *e2eMaster) api(method, route string, body, out any) (int, string) {
 	return resp.StatusCode, string(raw)
 }
 
-// e2eTurn is one turn of a master's agent as a test saw it: what the model
-// was handed, and the approval cards the operator was shown meanwhile.
 type e2eTurn struct {
 	e2eTold
 	Cards []control.PendingApproval
 }
 
-// begin sends the master's agent a message through the dashboard's chat.
 func (m *e2eMaster) begin(script string) {
 	m.t.Helper()
 	m.turns = m.proc.out.count()
@@ -831,7 +690,6 @@ func (m *e2eMaster) begin(script string) {
 	}
 }
 
-// cards is the approval queue as the dashboard shows it now.
 func (m *e2eMaster) cards() []control.PendingApproval {
 	m.t.Helper()
 	var pending []control.PendingApproval
@@ -841,7 +699,6 @@ func (m *e2eMaster) cards() []control.PendingApproval {
 	return pending
 }
 
-// decide answers one card as the operator: approve, approve_always or deny.
 func (m *e2eMaster) decide(card control.PendingApproval, decision string) {
 	m.t.Helper()
 	if code, body := m.api(http.MethodPost, "/api/approvals/"+card.ID, map[string]string{"decision": decision}, nil); code != http.StatusOK {
@@ -849,9 +706,6 @@ func (m *e2eMaster) decide(card control.PendingApproval, decision string) {
 	}
 }
 
-// approve answers every card that comes up with approve, each once, until
-// done says to stop. It is for a turn a test does not see to its end (a
-// stop, a kill); it runs beside the test, so it fails nothing itself.
 func (m *e2eMaster) approve(done func() bool) {
 	seen := map[string]bool{}
 	for !done() {
@@ -884,9 +738,6 @@ func (m *e2eMaster) approve(done func() bool) {
 	}
 }
 
-// finish plays the operator until the turn begin started is over: every
-// card that comes up is answered with what decide returns for it (a nil
-// decide, or "", leaves the card waiting).
 func (m *e2eMaster) finish(decide func(control.PendingApproval) string) e2eTurn {
 	m.t.Helper()
 	var turn e2eTurn
@@ -918,11 +769,10 @@ func (m *e2eMaster) finish(decide func(control.PendingApproval) string) e2eTurn 
 			m.t.Fatalf("the turn did not end\n%s", m.proc.said())
 		}
 	}
-	m.idle() // the agent is free for the next message once it has filed this turn
+	m.idle()
 	return turn
 }
 
-// idle waits until the agent is in no turn.
 func (m *e2eMaster) idle() {
 	m.t.Helper()
 	for deadline := time.Now().Add(e2eWait); ; time.Sleep(50 * time.Millisecond) {
@@ -938,8 +788,6 @@ func (m *e2eMaster) idle() {
 	}
 }
 
-// stop is the operator's Stop on the dashboard's chat. It returns once the
-// agent is out of its turn.
 func (m *e2eMaster) stop() {
 	m.t.Helper()
 	if code, body := m.api(http.MethodPost, "/chat/stop", nil, nil); code >= 300 {
@@ -948,24 +796,12 @@ func (m *e2eMaster) stop() {
 	m.idle()
 }
 
-// turn is begin and finish.
 func (m *e2eMaster) turn(script string, decide func(control.PendingApproval) string) e2eTurn {
 	m.t.Helper()
 	m.begin(script)
 	return m.finish(decide)
 }
 
-// one makes one tool call in a turn of its own and returns its result as
-// the model read it, and the cards its permission raised.
-//
-// Not among them: the card that asks whether data may leave
-// (sensitive_egress). fleet_list prints each machine's account, which is that
-// machine's word, and a later call whose arguments hold a word of it of eight
-// letters or more is asked about on a card of its own. The paths these tests
-// use sit under the account's temp folder, so whether that card comes up
-// depends on how long the account's and the computer's names are (on CI's
-// Windows runner it does: TestFleetEndToEnd saw two cards where it counts
-// one). No caller is about that check: it is approved, once, and left out.
 func (m *e2eMaster) one(tool string, args map[string]any, decision string) (string, []control.PendingApproval) {
 	m.t.Helper()
 	turn := m.turn(e2eScript(e2eCall(tool, args)), func(c control.PendingApproval) string {
@@ -986,9 +822,6 @@ func (m *e2eMaster) one(tool string, args map[string]any, decision string) (stri
 	return turn.Results[0], cards
 }
 
-// --- a machine ---
-
-// e2eChild is a machine of a master's fleet: `tenant child` on a host.
 type e2eChild struct {
 	t                     *testing.T
 	host                  *e2eHost
@@ -996,20 +829,14 @@ type e2eChild struct {
 	name, dir, id, digits string
 	scratch               string
 	shipped               bool
-	env                   map[string]string // for its run process
+	env                   map[string]string
 	proc                  *e2eProc
 }
 
 var e2eEnrolled = regexp.MustCompile(`Enrolled as (\S+) \((m[0-9a-f]{16})\)`)
 
-// enroll makes a one-time code on the master and spends it on h with
-// `tenant child install`: the machine is then pending, and has shown its six
-// digits. The service it "installs" is written down, not registered.
 func (m *e2eMaster) enroll(h *e2eHost, name string, flags ...string) *e2eChild {
 	m.t.Helper()
-	// These machines wait for their six digits, the flow this harness types
-	// through (confirm). The default, where the code alone confirms a machine
-	// (TEN-553), is joinByCode's.
 	if !m.digits {
 		m.must(nil, "fleet", "digits", "on")
 		m.digits = true
@@ -1026,8 +853,6 @@ func (m *e2eMaster) enroll(h *e2eHost, name string, flags ...string) *e2eChild {
 	return c
 }
 
-// joinByCode is enroll on a master that asks for no digits (the default): the
-// machine's one paste is all there is, and it is confirmed when it returns.
 func (m *e2eMaster) joinByCode(h *e2eHost, name string, flags ...string) *e2eChild {
 	m.t.Helper()
 	c, out, errOut, exit, code := m.install(h, name, flags...)
@@ -1042,8 +867,6 @@ func (m *e2eMaster) joinByCode(h *e2eHost, name string, flags ...string) *e2eChi
 	return c
 }
 
-// install makes a one-time code on the master and spends it on h with
-// `tenant child install`: what that printed, and the code.
 func (m *e2eMaster) install(h *e2eHost, name string, flags ...string) (c *e2eChild, out, errOut string, exit int, code string) {
 	m.t.Helper()
 	c = &e2eChild{t: m.t, host: h, m: m, name: name, dir: h.join(name, "child"), scratch: h.join(name)}
@@ -1061,8 +884,6 @@ func (m *e2eMaster) install(h *e2eHost, name string, flags ...string) (c *e2eChi
 	return c, out, errOut, exit, code
 }
 
-// confirm confirms the machine on the master: the operator types its six
-// digits. set is category=mode pairs for the confirm screen.
 func (c *e2eChild) confirm(set ...string) string {
 	c.t.Helper()
 	from := c.m.proc.out.count()
@@ -1075,20 +896,17 @@ func (c *e2eChild) confirm(set ...string) string {
 	return out
 }
 
-// run starts the machine's child the way its unit does: `tenant child run`.
 func (c *e2eChild) run() {
 	c.t.Helper()
 	c.proc = c.host.start("child "+c.name, e2eSpec{Argv: []string{"child", "run", "--dir", c.dir}, Env: c.env, Scratch: c.scratch, Shipped: c.shipped})
 }
 
-// tenant runs `tenant child <verb>` on the machine.
 func (c *e2eChild) tenant(verb string) (string, int) {
 	c.t.Helper()
 	out, errOut, exit := c.host.run(e2eSpec{Argv: []string{"child", verb, "--dir", c.dir}, Scratch: c.scratch})
 	return out + errOut, exit
 }
 
-// state waits until `tenant child status` on the machine says want.
 func (c *e2eChild) state(want string) string {
 	c.t.Helper()
 	var out string
@@ -1106,8 +924,6 @@ func (c *e2eChild) state(want string) string {
 	}
 }
 
-// join takes a new machine all the way: enrolled, confirmed, running and
-// connected.
 func (m *e2eMaster) join(h *e2eHost, name string, flags ...string) *e2eChild {
 	m.t.Helper()
 	c := m.enroll(h, name, flags...)
@@ -1117,13 +933,6 @@ func (m *e2eMaster) join(h *e2eHost, name string, flags ...string) *e2eChild {
 	return c
 }
 
-// --- the wire between a machine and its master ---
-
-// e2eWire is a TCP relay of the test's between machines and a master: what
-// a network between them would be. It can record every byte in each
-// direction, count them, go dead without a word (a pulled cable), go away
-// altogether (an unreachable master), and lead somewhere else (a master
-// that came back on another port).
 type e2eWire struct {
 	t    *testing.T
 	addr string
@@ -1134,14 +943,13 @@ type e2eWire struct {
 	dead   bool
 	record bool
 	conns  []*e2eConn
-	up     atomic.Int64 // bytes machines sent
-	down   atomic.Int64 // bytes the master sent
+	up     atomic.Int64
+	down   atomic.Int64
 }
 
-// e2eConn is one connection through the wire, and what went over it.
 type e2eConn struct {
 	in, out  net.Conn
-	up, down bytes.Buffer // machine to master, master to machine
+	up, down bytes.Buffer
 }
 
 func newE2EWire(t *testing.T) *e2eWire {
@@ -1197,7 +1005,7 @@ func (w *e2eWire) pump(dst, src net.Conn, rec *bytes.Buffer, n *atomic.Int64) {
 		w.mu.Unlock()
 		if dead {
 			if err != nil {
-				return // a dead cable carries no goodbye either
+				return
 			}
 			continue
 		}
@@ -1215,23 +1023,18 @@ func (w *e2eWire) pump(dst, src net.Conn, rec *bytes.Buffer, n *atomic.Int64) {
 	}
 }
 
-// to makes the wire lead to target from the next connection on.
 func (w *e2eWire) to(target string) {
 	w.mu.Lock()
 	w.target = target
 	w.mu.Unlock()
 }
 
-// kill makes the wire dead: every byte from now on is lost, and neither end
-// is told.
 func (w *e2eWire) kill() {
 	w.mu.Lock()
 	w.dead = true
 	w.mu.Unlock()
 }
 
-// mend makes a dead wire carry again: the connections that died with it are
-// closed, and new ones pass.
 func (w *e2eWire) mend() {
 	w.mu.Lock()
 	w.dead = false
@@ -1239,7 +1042,6 @@ func (w *e2eWire) mend() {
 	w.cut()
 }
 
-// cut closes every connection through the wire.
 func (w *e2eWire) cut() {
 	w.mu.Lock()
 	conns := slices.Clone(w.conns)
@@ -1250,7 +1052,6 @@ func (w *e2eWire) cut() {
 	}
 }
 
-// away takes the wire away: nothing listens where the machines dial.
 func (w *e2eWire) away() {
 	w.mu.Lock()
 	ln := w.ln
@@ -1259,7 +1060,6 @@ func (w *e2eWire) away() {
 	w.cut()
 }
 
-// back puts the wire where it was.
 func (w *e2eWire) back() {
 	w.t.Helper()
 	w.listen(w.addr)
@@ -1269,8 +1069,6 @@ func (w *e2eWire) close() {
 	w.away()
 }
 
-// recorded is what went over every connection through the wire so far: per
-// connection, the bytes the machine sent and the bytes the master sent.
 func (w *e2eWire) recorded() (conns [][2][]byte) {
 	w.mu.Lock()
 	defer w.mu.Unlock()

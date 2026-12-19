@@ -1,10 +1,5 @@
 package main
 
-// `tenant dashboard` and a running Tenant that follows config.json (TEN-608),
-// on real listeners. Every listener here is on a loopback address: a first
-// listener on another one puts a firewall prompt on the screen of whoever is
-// using the computer the tests run on.
-
 import (
 	"bytes"
 	"context"
@@ -18,7 +13,6 @@ import (
 	"time"
 )
 
-// freeLoopback is a loopback address nothing listens on now.
 func freeLoopback(t *testing.T) string {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -29,9 +23,6 @@ func freeLoopback(t *testing.T) string {
 	return ln.Addr().String()
 }
 
-// runningLab is a lanLab as a Tenant that is already running: its config.json
-// is on disk with both addresses in it, the dashboard is up, and (follow) it
-// looks at the file as serve and the terminal app do.
 func runningLab(t *testing.T, flagged lanFlag, follow bool) *lanLab {
 	t.Helper()
 	l := newLANLab(t, flagged)
@@ -52,7 +43,6 @@ func runningLab(t *testing.T, flagged lanFlag, follow bool) *lanLab {
 	return l
 }
 
-// dash runs `tenant dashboard <args>` against the lab's directories.
 func (l *lanLab) dash(args ...string) (string, error) {
 	var out bytes.Buffer
 	err := runDashboard(context.Background(), append(args, "--config", l.c.cfgDir, "--data", l.c.dataDir), &out)
@@ -66,11 +56,6 @@ func shortApplyWait(t *testing.T, d time.Duration) {
 	t.Cleanup(func() { dashboardApplyWait = was })
 }
 
-// The report in TEN-608: Tenant runs as a service, and its dashboard has to
-// be opened to the local network without stopping it. The one-shot command
-// writes config.json, the running Tenant brings the listener up by itself,
-// and the command says where it is, with which certificate, what the system
-// will ask, and where the sign-in key is. Off works the same way back.
 func TestTenantDashboardServeLANReachesARunningTenant(t *testing.T) {
 	shortApplyWait(t, 5*time.Second)
 	l := runningLab(t, lanFlag{}, true)
@@ -85,7 +70,6 @@ func TestTenantDashboardServeLANReachesARunningTenant(t *testing.T) {
 		t.Fatalf("serve lan: %v\n%s", err, out)
 	}
 	for _, want := range []string{"https://" + lanAddr, "SHA-256 fingerprint", lanFirewallNote(runtime.GOOS, lanAddr), "sign in: the auth token is in " + dashboardAuthTokenPath(l.c.cfgDir),
-		// It answered this computer: what stops another one is a firewall.
 		"This computer connected to it just now, at " + lanAddr + ".", "a firewall is dropping the connection"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("serve lan did not say %q:\n%s", want, out)
@@ -116,14 +100,10 @@ func TestTenantDashboardServeLANReachesARunningTenant(t *testing.T) {
 	}
 }
 
-// What the command says when it cannot show the listener answering: nobody
-// is running (saved for the next start, and no error), a Tenant that does
-// not follow the file (an error that says to restart it), another program on
-// the port (an error that names the port), a bad address, and no config yet.
 func TestTenantDashboardServeLANSaysWhatItCouldNotDo(t *testing.T) {
 	shortApplyWait(t, 300*time.Millisecond)
 
-	l := runningLab(t, lanFlag{}, false) // a Tenant from before this command: it never looks at the file
+	l := runningLab(t, lanFlag{}, false)
 	out, err := l.dash("serve", "lan")
 	if err == nil || !strings.Contains(err.Error(), "has not opened "+l.c.lc.Dashboard.LAN.Addr) || !strings.Contains(err.Error(), "tenant service restart") {
 		t.Fatalf("a Tenant that does not follow the file: %v\n%s", err, out)
@@ -139,8 +119,6 @@ func TestTenantDashboardServeLANSaysWhatItCouldNotDo(t *testing.T) {
 	}
 	_ = squatter.Close()
 
-	// Another program that speaks TLS there, with a certificate of its own,
-	// is not taken for the listener either.
 	certPEM, keyPEM, err := newLANCertificate(time.Now())
 	if err != nil {
 		t.Fatal(err)
@@ -189,12 +167,8 @@ func TestTenantDashboardServeLANSaysWhatItCouldNotDo(t *testing.T) {
 	}
 }
 
-// A running Tenant follows only config.json's dashboard.lan. An edit to
-// anything else leaves a listener that --dashboard-lan turned on for this run
-// alone, a file that cannot be read changes nothing, and an address that
-// cannot be listened on leaves the listener where it was.
 func TestARunningTenantFollowsOnlyTheLANPartOfConfig(t *testing.T) {
-	l := runningLab(t, lanFlag{on: true}, true) // on for this run; config.json says off
+	l := runningLab(t, lanFlag{on: true}, true)
 	lanAddr := l.c.lc.Dashboard.LAN.Addr
 	up := func(addr string) bool {
 		conn, err := net.DialTimeout("tcp", addr, time.Second)
@@ -203,7 +177,7 @@ func TestARunningTenantFollowsOnlyTheLANPartOfConfig(t *testing.T) {
 		}
 		return err == nil
 	}
-	settle := func() { time.Sleep(150 * time.Millisecond) } // many looks at the file
+	settle := func() { time.Sleep(150 * time.Millisecond) }
 	save := func(edit func(*launchConfig)) {
 		t.Helper()
 		if err := persistLaunchConfig(l.c.cfgDir, nil, edit); err != nil {
@@ -228,8 +202,6 @@ func TestARunningTenantFollowsOnlyTheLANPartOfConfig(t *testing.T) {
 		t.Fatal("a config.json that cannot be read took the listener down")
 	}
 
-	// The file is whole again and moves the listener to a port something
-	// else holds: it stays where it was, and says so.
 	squatter, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -259,8 +231,6 @@ func TestARunningTenantFollowsOnlyTheLANPartOfConfig(t *testing.T) {
 	}
 }
 
-// A port that cannot be listened on says who holds it and what to do: the
-// report was "the port was locked", with the background service still on it.
 func TestAListenFailureSaysWhoHoldsThePort(t *testing.T) {
 	l := runningLab(t, lanFlag{}, false)
 	second := &dashboardManager{base: context.Background(), cfg: l.m.cfg}
@@ -282,7 +252,7 @@ func TestAListenFailureSaysWhoHoldsThePort(t *testing.T) {
 		t.Fatalf("another program on the address: %v", err)
 	}
 
-	if runtime.GOOS != "windows" { // Winsock's own code for it is checked where it is built
+	if runtime.GOOS != "windows" {
 		err := listenTrouble("0.0.0.0:80", &net.OpError{Op: "listen", Err: os.NewSyscallError("bind", syscall.EACCES)})
 		if !strings.Contains(err.Error(), "does not let Tenant listen on port 80") {
 			t.Errorf("a port the system refuses: %v", err)

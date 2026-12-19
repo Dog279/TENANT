@@ -2,13 +2,8 @@ package discord
 
 import "tenant/internal/logs/event"
 
-// Discord is the relay's event provider (docs/EVENTS.md): the gateway
-// connection, messages in and out, and the approval cards' delivery. Its log
-// is v1's discord folder. Message text is personal: a sensitive field, never
-// in a template.
 var Discord = event.NewProvider("discord", "discord")
 
-// The gateway connection: lifecycle (1–999) and its warnings (2000s).
 var Connection = Discord.Event(1, event.Info, "Connection", "Discord gateway connection").
 	Doc("The relay's connection to the Discord gateway, from the relay starting to it stopping. Drops in between are resumed or re-identified inside it; it fails only when Discord refuses the bot for good.",
 		"Start: the relay was turned on. Stop: it was turned off, its token was swapped, or Tenant stopped. Fail: Discord closed with a fatal code (4004 bad token, 4013/4014 intents the bot may not use).",
@@ -49,7 +44,6 @@ var Undecodable = Discord.Event(2005, event.Warning, "Connection", "Undecodable 
 		"Discord changed a payload's shape, or the frame was corrupted.",
 		"If it repeats, report it with the error: Tenant's gateway client needs updating.")
 
-// Messages (1000s) and their warnings (2100s).
 var Received = Discord.Event(1001, event.Info, "Message", "Message {message} from {author} in channel {channel}",
 	"message", "channel", "guild", "author", "bytes", "attachments", "text").Sensitive("text").
 	Doc("The relay accepted a message: a DM from the operator, or a server message that mentions the bot.",
@@ -96,8 +90,6 @@ var InboxSweepIncomplete = Discord.Event(2104, event.Warning, "Relay inbox", "Th
 		"The inbox folder or a file in it could not be read or deleted: permissions, a file held open, or a disk error.",
 		"Check the permissions of <data>/relay-inbox and delete the old files by hand if needed. The sweep runs again with the first attachment after the relay restarts.")
 
-// The approval cards' delivery (1200s and 2200s). The decisions themselves
-// are the Security log's.
 var CardPosted = Discord.Event(1201, event.Info, "Approval card", "Approval card {message} posted in channel {channel} ({layout})", "message", "channel", "layout", "action").
 	Doc("An approval card for a gated action reached Discord, in the v2 (Components) or legacy layout.",
 		"A Discord-driven turn reached an action whose category asks for approval.",

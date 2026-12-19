@@ -6,11 +6,6 @@ import (
 	"testing"
 )
 
-// TestSafeDisplayEndpoint_RedactsNonURL — the load-bearing defense.
-// Any string about to be shown to the operator that ISN'T an http(s)
-// URL gets replaced with a redaction marker. This catches anything
-// that slipped past AddModel's entry-point validation (bad migration,
-// hand-edited config, pre-fix data).
 func TestSafeDisplayEndpoint_RedactsNonURL(t *testing.T) {
 	cases := []struct {
 		name string
@@ -35,10 +30,6 @@ func TestSafeDisplayEndpoint_RedactsNonURL(t *testing.T) {
 	}
 }
 
-// TestSafeDisplayEndpoint_NeverLeaksSecret — defense-in-depth drift
-// guard. For any plausibly-secret input, the OUTPUT must not contain
-// the input substring. Even partial leakage is unacceptable here —
-// the goal is "nothing identifying the bad value reaches the screen."
 func TestSafeDisplayEndpoint_NeverLeaksSecret(t *testing.T) {
 	for _, secret := range []string{
 		"sk-AbCdEf1234567890ZzYyXxWwVvUu",
@@ -49,8 +40,6 @@ func TestSafeDisplayEndpoint_NeverLeaksSecret(t *testing.T) {
 		if strings.Contains(got, secret) {
 			t.Errorf("safeDisplayEndpoint LEAKED %q in output %q", secret, got)
 		}
-		// Also: no substring of length ≥6 from the input may appear in
-		// the output. Catches partial leaks too.
 		for i := 0; i+6 <= len(secret); i++ {
 			chunk := secret[i : i+6]
 			if strings.Contains(got, chunk) {
@@ -60,17 +49,12 @@ func TestSafeDisplayEndpoint_NeverLeaksSecret(t *testing.T) {
 	}
 }
 
-// TestSanitizeEndpoints_BlankBadEndpoint — config-load guard. When
-// loading a config whose providers contain a non-URL endpoint (the
-// pre-fix bug shape), sanitizeEndpoints REPLACES the bad value
-// before any code path can render it. Catalog default wins; else
-// blank.
 func TestSanitizeEndpoints_BlankBadEndpoint(t *testing.T) {
 	lc := &launchConfig{
 		Providers: map[string]*providerConfig{
 			"good": {Kind: "vllm", Endpoint: "http://localhost:8000"},
 			"leaked-key": {
-				Kind:     "zai", // known kind → catalog default available
+				Kind:     "zai",
 				Endpoint: "0123456789abcdef0123456789abcdef.FAKEfakeFAKEfake",
 			},
 			"orphaned": {
@@ -95,13 +79,8 @@ func TestSanitizeEndpoints_BlankBadEndpoint(t *testing.T) {
 	}
 }
 
-// TestLoadLaunchConfig_SanitizesOnLoad — integration test. Write a
-// config with a leaked-as-endpoint key to disk, load it, verify the
-// bad value is gone in the loaded result. Operators who somehow
-// inherited a bad config never see the secret.
 func TestLoadLaunchConfig_SanitizesOnLoad(t *testing.T) {
 	dir := t.TempDir()
-	// Construct the broken config shape directly.
 	bad := &launchConfig{
 		Provider: "zai",
 		Providers: map[string]*providerConfig{
@@ -124,9 +103,6 @@ func TestLoadLaunchConfig_SanitizesOnLoad(t *testing.T) {
 	}
 }
 
-// TestModelInfos_UsesSafeEndpoint — what the TUI eventually displays.
-// modelInfos feeds the ModelList that renderModelList iterates over.
-// The endpoint field of the returned info MUST be safe-rendered.
 func TestModelInfos_UsesSafeEndpoint(t *testing.T) {
 	lc := &launchConfig{
 		Provider: "leaked",
@@ -146,12 +122,6 @@ func TestModelInfos_UsesSafeEndpoint(t *testing.T) {
 	}
 }
 
-// --- End-to-end: real config flow doesn't leak the secret anywhere ---
-
-// TestEndToEnd_NoSecretLeaksThroughDisplay — given a config with a
-// leaked-key endpoint, walk EVERY operator-facing render path
-// (loadLaunchConfig → ModelControl.ModelList → renderable Info) and
-// assert the secret never appears in any output string.
 func TestEndToEnd_NoSecretLeaksThroughDisplay(t *testing.T) {
 	dir := t.TempDir()
 	secret := "sk-EndToEndLeakCanaryToken_DoNotEcho_123456"

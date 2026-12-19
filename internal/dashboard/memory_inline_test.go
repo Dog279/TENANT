@@ -11,10 +11,6 @@ import (
 	"time"
 )
 
-// liveMem is fakeMem behind a lock that can also explain facts, and mark
-// them no longer true: what a browser test's server and the test share.
-// changes lists every change it got ("delete 3"); while fail is set each
-// change fails with a store error that must stay off the page.
 type liveMem struct {
 	mu      sync.Mutex
 	m       *fakeMem
@@ -116,8 +112,6 @@ func (l *liveMem) EditFact(int64, string) (int64, error)   { return 0, errors.Ne
 func (l *liveMem) RestoreFactVersion(int64) (int64, error) { return 0, errors.New("not in this fake") }
 func (l *liveMem) FactTurns(int64) ([]TurnView, error)     { return nil, nil }
 
-// memInline is one in-place memory form: where it posts, what it sends, and
-// the region of the page it's on.
 type memInline struct {
 	path   string
 	form   url.Values
@@ -128,16 +122,13 @@ var memInlineForms = []memInline{
 	{"/memory/soul/edit", url.Values{"section": {"user_fact"}, "action": {"edit"}, "item": {"uf-1"}, "text": {"Prefers imperial units."}}, "mem-soul-body"},
 	{"/memory/facts/delete", url.Values{"fact": {"3"}, "back": {"/memory/facts?q=lives"}}, "mem-facts-body"},
 	{"/memory/facts/removal", url.Values{"fact": {"1"}, "removed": {"true"}, "back": {"/memory/facts/1"}}, "mem-fact-body"},
-	{"/memory/facts/restore", url.Values{"fact": {"1"}, "back": {"/memory/facts/removed"}}, "mem-removed-body"}, // not on the list: all of it
+	{"/memory/facts/restore", url.Values{"fact": {"1"}, "back": {"/memory/facts/removed"}}, "mem-removed-body"},
 	{"/memory/facts/restore", url.Values{"fact": {"1"}, "back": {"/memory/facts"}}, "mem-facts-body"},
 	{"/memory/facts/removal", url.Values{"fact": {"1"}, "removed": {"false"}, "back": {"/memory/facts/1"}}, "mem-fact-body"},
 	{"/memory/facts/valid", url.Values{"fact": {"1"}, "valid": {"false"}, "back": {"/memory/facts/1?turns=1"}}, "mem-fact-body"},
 	{"/memory/facts/valid", url.Values{"fact": {"1"}, "valid": {"true"}}, "mem-fact-body"},
 }
 
-// Every memory form that answers in place does so for a Datastar post: the
-// toast, the status strip and its page's region, never a 303 the fetch would
-// follow; with no memory the region says so. A plain post still gets the 303.
 func TestMemory_InlineAnswersEveryForm(t *testing.T) {
 	for _, f := range memInlineForms {
 		for _, mem := range []MemoryControl{newLiveMem(), nil} {
@@ -162,10 +153,6 @@ func TestMemory_InlineAnswersEveryForm(t *testing.T) {
 	}
 }
 
-// What each in-place answer shows: the toast says what changed, and the
-// region shows it in the view the form was on. An error is an alert with the
-// plain message, and leaves the region alone, so an open step keeps what was
-// typed in it.
 func TestMemory_InlineChanges(t *testing.T) {
 	c := installCapture(t)
 	lm := newLiveMem()
@@ -186,15 +173,11 @@ func TestMemory_InlineChanges(t *testing.T) {
 			[]string{toast("Saved."), `<div class="soul-text">Prefers imperial units.</div>`}, []string{`<div class="soul-text">Prefers metric units.</div>`}},
 		{"/memory/soul/edit", url.Values{"section": {"instruction"}, "action": {"add"}, "text": {"Answer in German."}},
 			[]string{toast("Added."), "Answer in German.", `id="soul-add-instruction-2"`}, nil},
-		// From the list, searching: the fact goes, the search stays, and the
-		// Undo banner brings it back to the same view.
 		{"/memory/facts/delete", url.Values{"fact": {"1"}, "back": {"/memory/facts?q=lives"}},
 			[]string{toast("Fact removed."), `<span>Fact removed.</span>`, `<input type="hidden" name="fact" value="1">`, `<input type="hidden" name="back" value="/memory/facts?q=lives">`, "User lives in Munich.", `value="lives"`},
 			[]string{"User lives in Berlin.", "Project deadline"}},
 		{"/memory/facts/restore", url.Values{"fact": {"1"}, "back": {"/memory/facts?q=lives"}},
 			[]string{toast("Fact restored."), "User lives in Berlin."}, []string{"banner undo"}},
-		// On the fact's own page: it shows removed, with Restore, which is
-		// the same form as Remove.
 		{"/memory/facts/removal", url.Values{"fact": {"3"}, "removed": {"true"}, "back": {"/memory/facts/3"}},
 			[]string{toast("Fact removed."), "#3 · removed", `<input type="hidden" name="removed" value="false"><input type="hidden" name="back" value="/memory/facts/3"><button type="submit" class="btn sm">Restore</button>`}, []string{"No longer true", "Edit"}},
 		{"/memory/facts/removal", url.Values{"fact": {"3"}, "removed": {"false"}, "back": {"/memory/facts/3"}},
@@ -202,7 +185,6 @@ func TestMemory_InlineChanges(t *testing.T) {
 		{"/memory/facts/valid", url.Values{"fact": {"3"}, "valid": {"false"}, "back": {"/memory/facts/3"}},
 			[]string{toast("Marked no longer true."), "It's true again", `<input type="hidden" name="valid" value="true">`, "No longer true since"}, nil},
 		{"/memory/facts/delete", url.Values{"fact": {"2"}, "back": {"/memory/facts"}}, []string{toast("Fact removed.")}, nil},
-		// On Recently removed: the row alone, in place, with no Restore.
 		{"/memory/facts/restore", url.Values{"fact": {"2"}, "back": {"/memory/facts/removed"}},
 			[]string{toast("Fact restored."), `data: elements <div id="removed-2" class="fact">`, "User lives in Munich.", `<span class="dim">Restored.</span>`},
 			[]string{"mem-removed-body", "<form"}},
@@ -235,7 +217,6 @@ func TestMemory_InlineChanges(t *testing.T) {
 	}
 	lm.setFail(false)
 
-	// A plain post: the 303 and its flash, on the view it came from.
 	for path, want := range map[string]string{
 		"/memory/facts/delete?fact=1&back=%2Fmemory%2Ffacts%3Fq%3Dlives":        "/memory/facts?q=lives&removed=1&msg=Fact+removed.",
 		"/memory/facts/restore?fact=1&back=%2Fmemory%2Ffacts%2F1":               "/memory/facts/1?msg=Fact+restored.",

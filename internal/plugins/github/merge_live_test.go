@@ -10,18 +10,6 @@ import (
 	"time"
 )
 
-// TestMergeLive runs the gate against real GitHub, which the fake can't
-// stand in for: the sha guard, pagination and filter=latest as GitHub serves
-// them. Opt-in and destructive (it merges a PR), so it runs only on a
-// throwaway repo the operator names:
-//
-//	TENANT_GITHUB_LIVE=1
-//	TENANT_GITHUB_LIVE_REPO=owner/scratch   a repo you don't mind merging into
-//	TENANT_GITHUB_LIVE_TOKEN=...            a PAT scoped to that repo only
-//	TENANT_GITHUB_LIVE_PR=<n>               an open PR on it whose CI is green
-//	TENANT_GITHUB_LIVE_CHECK=<name>         the required check run's name
-//
-// The not-yet-built rules (TEN-433/434) are passed for the run.
 func TestMergeLive(t *testing.T) {
 	if os.Getenv("TENANT_GITHUB_LIVE") != "1" {
 		t.Skip("set TENANT_GITHUB_LIVE=1 and the TENANT_GITHUB_LIVE_* variables to run against real GitHub")

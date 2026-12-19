@@ -1,4 +1,3 @@
-// Package parser contains stuff that are related to parsing a Markdown text.
 package parser
 
 import (
@@ -13,18 +12,13 @@ import (
 	"tenant/internal/md/goldmark/util"
 )
 
-// A LinkDefinition interface represents a link definition in Markdown text.
 type LinkDefinition interface {
-	// String implements Stringer.
 	String() string
 
-	// Label returns a label of the link definition.
 	Label() []byte
 
-	// Destination returns a destination(URL) of the link definition.
 	Destination() []byte
 
-	// Title returns a title of the link definition.
 	Title() []byte
 }
 
@@ -35,7 +29,6 @@ type linkDefinition struct {
 	title       []byte
 }
 
-// NewLinkDefinition returns a new LinkDefinition.
 func NewLinkDefinition(label, destination, title []byte) LinkDefinition {
 	return &linkDefinition{nil, label, destination, title}
 }
@@ -65,14 +58,10 @@ func (r *linkDefinition) String() string {
 	return fmt.Sprintf("LinkDefinition{Label:%s, Destination:%s, Title:%s}", r.label, r.destination, r.title)
 }
 
-// An IDGenerator generates element IDs from a value and node kind.
-// Implementations should return a base ID; uniqueness is handled by IDs.
 type IDGenerator interface {
-	// Generate generates a base element id for the given value and node kind.
 	Generate(value []byte, kind ast.NodeKind) []byte
 }
 
-// IDs is a collection of element ids, tracking uniqueness across a parse.
 type IDs struct {
 	values    map[string]bool
 	generator IDGenerator
@@ -82,14 +71,10 @@ type idsConfig struct {
 	IDGenerator IDGenerator
 }
 
-// An IDsOption is an interface for options that can be passed to NewIDs.
 type IDsOption interface {
 	SetIDsOption(*idsConfig)
 }
 
-// NewIDs returns a new IDs.
-// By default, the default IDGenerator is used.
-// Use WithIDGenerator as an IDsOption to customize ID generation.
 func NewIDs(opts ...IDsOption) *IDs {
 	c := &idsConfig{IDGenerator: &defaultIDGenerator{}}
 	for _, opt := range opts {
@@ -102,8 +87,6 @@ func newIDs(generator IDGenerator) *IDs {
 	return &IDs{generator: generator}
 }
 
-// Generate generates a unique element id for the given value and node kind.
-// If the base id from the generator is already used, a numeric suffix is appended.
 func (s *IDs) Generate(value []byte, kind ast.NodeKind) []byte {
 	result := s.generator.Generate(value, kind)
 	key := util.BytesToReadOnlyString(result)
@@ -123,7 +106,6 @@ func (s *IDs) Generate(value []byte, kind ast.NodeKind) []byte {
 	}
 }
 
-// Put marks the given element id as used.
 func (s *IDs) Put(value []byte) {
 	if s.values == nil {
 		s.values = map[string]bool{}
@@ -162,98 +144,61 @@ func (g *defaultIDGenerator) Generate(value []byte, kind ast.NodeKind) []byte {
 	return result
 }
 
-// ContextKey is a key that is used to set arbitrary values to the context.
 type ContextKey int
 
-// ContextKeyMax is a maximum value of the ContextKey.
 var ContextKeyMax ContextKey
 
-// NewContextKey return a new ContextKey value.
 func NewContextKey() ContextKey {
 	ContextKeyMax++
 	return ContextKeyMax
 }
 
-// A Context interface holds a information that are necessary to parse
-// Markdown text.
 type Context interface {
-	// String implements Stringer.
 	String() string
 
-	// Get returns a value associated with the given key.
 	Get(ContextKey) any
 
-	// ComputeIfAbsent computes a value if a value associated with the given key is absent and returns the value.
 	ComputeIfAbsent(ContextKey, func() any) any
 
-	// Set sets the given value to the context.
 	Set(ContextKey, any)
 
-	// AddLinkDefinition adds the given link definition to this context.
 	AddLinkDefinition(LinkDefinition)
 
-	// LinkDefinition returns (a link definition, true) if a link definition associated with
-	// the given label exists, otherwise (nil, false).
 	LinkDefinition(label string) (LinkDefinition, bool)
 
-	// LinkDefinitions returns a list of link definitions.
 	LinkDefinitions() []LinkDefinition
 
-	// IDs returns a collection of the element ids.
 	IDs() *IDs
 
-	// BlockOffset returns a first non-space character position on current line.
-	// This value is valid only for BlockParser.Open.
-	// BlockOffset returns -1 if there is no current line (EOF).
 	BlockOffset() int
 
-	// SetBlockOffset sets a first non-space character position on current line.
-	// This value is valid only for BlockParser.Open.
 	SetBlockOffset(int)
 
-	// BlockIndent returns an indent width on current line.
-	// This value is valid only for BlockParser.Open.
-	// BlockIndent returns -1 if there is no current line (EOF).
 	BlockIndent() int
 
-	// SetBlockIndent sets an indent width on current line.
-	// This value is valid only for BlockParser.Open.
 	SetBlockIndent(int)
 
-	// FirstDelimiter returns a first delimiter of the current delimiter list.
 	FirstDelimiter() *Delimiter
 
-	// LastDelimiter returns a last delimiter of the current delimiter list.
 	LastDelimiter() *Delimiter
 
-	// PushDelimiter appends the given delimiter to the tail of the current
-	// delimiter list.
 	PushDelimiter(delimiter *Delimiter)
 
-	// RemoveDelimiter removes the given delimiter from the current delimiter list.
 	RemoveDelimiter(d *Delimiter)
 
-	// PendingDelimiters is how many delimiters are in the current delimiter
-	// list, waiting to be paired (Tenant's addition: see MaxPendingDelimiters).
 	PendingDelimiters() int
 
-	// ClearDelimiters clears the current delimiter list.
 	ClearDelimiters(bottom ast.Node)
 
-	// OpenedBlocks returns a list of nodes that are currently in parsing.
 	OpenedBlocks() []Block
 
-	// SetOpenedBlocks sets a list of nodes that are currently in parsing.
 	SetOpenedBlocks([]Block)
 
-	// LastOpenedBlock returns a last node that is currently in parsing.
 	LastOpenedBlock() Block
 
-	// IsInLinkLabel returns true if current position seems to be in link label.
 	IsInLinkLabel() bool
 }
 
-// A ContextOption is an interface for options that can be passed to NewContext.
 type ContextOption interface {
 	SetContextOption(*contextConfig)
 }
@@ -271,15 +216,12 @@ type parseContext struct {
 	blockIndent    int
 	delimiters     *Delimiter
 	lastDelimiter  *Delimiter
-	pending        int // the delimiters in the list
+	pending        int
 	openedBlocks   []Block
 
 	inlineParsers *[256][]InlineParser
 }
 
-// NewContext returns a new Context.
-// By default, a new IDs with the default IDGenerator is used.
-// Use WithIDGenerator as a ContextOption to customize ID generation.
 func NewContext(opts ...ContextOption) Context {
 	cc := &contextConfig{IDGenerator: nil}
 	for _, opt := range opts {
@@ -347,25 +289,11 @@ func (p *parseContext) FirstDelimiter() *Delimiter {
 	return p.delimiters
 }
 
-// Tenant's additions: limits on what a text can make the parser build.
-// Upstream has none, and a model's reply is not written by the operator.
 const (
-	// MaxBlockNesting is how deep quotes and lists may nest. The marker that
-	// would open one deeper stays text. The parser and every renderer walk a
-	// document by calling themselves once for each level, so without this a
-	// line of '>' as long as the text allows decides how deep they go.
 	MaxBlockNesting = 100
 
-	// MaxPendingDelimiters is how many emphasis marks may wait to be paired
-	// in one paragraph. A run met while that many wait stays text. Each new
-	// run is checked against the ones waiting, so without this the time to
-	// parse a paragraph grows with the square of its marks.
 	MaxPendingDelimiters = 1000
 
-	// MaxOpenBrackets is how many '[' of links and images may be open at
-	// once in one paragraph. One met while that many are open stays text. An
-	// image may hold an image, so without this a row of "![" nests as deep
-	// as it is long.
 	MaxOpenBrackets = 1000
 )
 
@@ -485,46 +413,29 @@ func (p *parseContext) IsInLinkLabel() bool {
 	return len(s.states) > 0
 }
 
-// State represents parser's state.
-// State is designed to use as a bit flag.
 type State int
 
 const (
-	// None is the zero value of [State], indicating that no flags are set.
 	None State = 0
 
-	// Continue indicates parser can continue parsing.
 	Continue State = 1 << iota
 
-	// Close indicates parser cannot parse anymore.
 	Close
 
-	// HasChildren indicates parser may have child blocks.
 	HasChildren
 
-	// NoChildren indicates parser does not have child blocks.
 	NoChildren
 
-	// RequireParagraph indicates parser requires that the last node
-	// must be a paragraph and is not converted to other nodes by
-	// ParagraphTransformers.
 	RequireParagraph
 )
 
-// A Config struct is a data structure that holds configuration of the Parser.
 type Config struct {
-	// IDGenerator is a custom IDGenerator for element id generation.
 	IDGenerator IDGenerator
 
-	// EscapedSpace indicates that a '\' escaped half-space(0x20) should not trigger parsers.
-	// This defaults to false unless enabled via [WithEscapedSpace] passed to [New].
 	EscapedSpace bool
 
-	// Attribute indicates that custom attributes are enabled.
-	// This defaults to false unless enabled via [WithAttribute] passed to [New].
 	Attribute bool
 
-	// ParseDelimiterFunc is a custom function for parsing delimiters.
 	ParseDelimiterFunc ParseDelimiterFunc
 
 	withoutDefaultParsers bool
@@ -538,7 +449,6 @@ type Config struct {
 	extensions            []Extension
 }
 
-// An Option interface is a functional option type for the Parser.
 type Option interface {
 	setParserOption(*Config)
 }
@@ -553,8 +463,6 @@ func (o *withAttribute) setHeadingOption(p *HeadingConfig) {
 	p.attribute = true
 }
 
-// WithAttribute is a functional option that enables custom attributes.
-// It can be used as a parser Option and a HeadingOption.
 func WithAttribute() interface {
 	Option
 	HeadingOption
@@ -570,7 +478,6 @@ func (o *withDefaultParsers) setParserOption(c *Config) {
 	c.withoutDefaultParsers = !o.v
 }
 
-// WithDefaultParsers is a functional option that indicates whether default parsers should be used.
 func WithDefaultParsers(v bool) Option {
 	return &withDefaultParsers{v}
 }
@@ -583,7 +490,6 @@ func (o *withExtensions) setParserOption(c *Config) {
 	c.extensions = append(c.extensions, o.value...)
 }
 
-// WithExtensions is a functional option that allows you to add extensions to the parser.
 func WithExtensions(ext ...Extension) Option {
 	return &withExtensions{ext}
 }
@@ -600,7 +506,6 @@ func (o *withParseDelimiterFunc) setEmphasisOption(p *EmphasisConfig) {
 	p.f = o.f
 }
 
-// WithParseDelimiterFunc is a functional option that allows you to set a custom function for parsing delimiters.
 func WithParseDelimiterFunc(f ParseDelimiterFunc) interface {
 	Option
 	EmphasisOption
@@ -608,11 +513,6 @@ func WithParseDelimiterFunc(f ParseDelimiterFunc) interface {
 	return &withParseDelimiterFunc{f}
 }
 
-// consumeText is a special AST node that represents a text length.
-//
-// If an inline parser returns consumeText, the parser is considered as successful.
-// Core parser will merge or append the text. This is used to avoid creating a
-// new text node for performance reasons.
 type consumeText int
 
 func (n consumeText) Kind() ast.NodeKind                       { return ast.KindText }
@@ -648,107 +548,48 @@ func (n consumeText) TextLength() int {
 	return int(n)
 }
 
-// Nil is a special AST node that represents an empty node.
-// If a parser returns Nil, the parser is considered as successful but does not add any node to the AST tree.
 var Nil ast.Node = consumeText(0)
 
-// A Parser interface parses Markdown text into AST nodes.
 type Parser interface {
-	// Parse parses the given Markdown text into AST nodes.
 	Parse(source []byte, opts ...ParseOption) ast.Node
 
-	// ParseStringSource is a helper function that parses a string source into AST nodes using the given parser.
-	//
-	// This function converts the string source into a read-only byte slice without copying the data, and then
-	// calls the Parse method of the provided parser.
 	ParseStringSource(source string, opts ...ParseOption) ast.Node
 }
 
-// A BlockParser interface parses a block level element like Paragraph, List,
-// Blockquote etc.
 type BlockParser interface {
-	// Trigger returns a list of characters that triggers the Open method of
-	// this parser.
-	// If Trigger returns a nil, Open will be called with any lines.
 	Trigger() []byte
 
-	// Open parses the current line and returns a result of parsing.
-	//
-	// Open must not parse beyond the current line.
-	// If Open has been able to parse the current line, Open must advance a reader
-	// position by consumed byte length.
-	//
-	// If Open has not been able to parse the current line, Open should returns
-	// (nil, NoChildren). If Open has been able to parse the current line, Open
-	// should returns a new Block node and returns HasChildren or NoChildren.
 	Open(parent ast.Node, reader text.Reader, pc Context) (ast.Node, State)
 
-	// Continue parses the current line and returns a result of parsing.
-	//
-	// Continue must not parse beyond the current line.
-	// If Continue has been able to parse the current line, Continue must advance
-	// a reader position by consumed byte length.
-	//
-	// If Continue has not been able to parse the current line, Continue should
-	// returns Close. If Continue has been able to parse the current line,
-	// Continue should returns (Continue | NoChildren) or
-	// (Continue | HasChildren)
 	Continue(node ast.Node, reader text.Reader, pc Context) State
 
-	// Close will be called when the parser returns Close.
 	Close(node ast.Node, reader text.Reader, pc Context)
 
-	// CanInterruptParagraph returns true if the parser can interrupt paragraphs,
-	// otherwise false.
 	CanInterruptParagraph() bool
 
-	// CanAcceptIndentedLine returns true if the parser can open new node when
-	// the given line is being indented more than 3 spaces.
 	CanAcceptIndentedLine() bool
 }
 
-// An InlineParser interface parses an inline level element like CodeSpan, Link etc.
 type InlineParser interface {
-	// Trigger returns a list of characters that triggers Parse method of
-	// this parser.
-	// Trigger characters must be a punctuation or a halfspace.
-	// Halfspaces triggers this parser when character is any spaces characters or
-	// a head of line
 	Trigger() []byte
 
-	// Parse parse the given block into an inline node.
-	//
-	// Parse can parse beyond the current line.
-	// If Parse has been able to parse the current line, it must advance a reader
-	// position by consumed byte length.
 	Parse(parent ast.Node, block text.Reader, pc Context) ast.Node
 }
 
-// A CloseBlocker interface is a callback function that will be
-// called when block is closed in the inline parsing.
 type CloseBlocker interface {
-	// CloseBlock will be called when a block is closed.
 	CloseBlock(parent ast.Node, block text.Reader, pc Context)
 }
 
-// A ParagraphTransformer transforms parsed Paragraph nodes.
-// For example, link references are searched in parsed Paragraphs.
 type ParagraphTransformer interface {
-	// Transform transforms the given paragraph.
 	Transform(node *ast.Paragraph, reader text.Reader, pc Context)
 }
 
-// ASTTransformer transforms entire Markdown document AST tree.
 type ASTTransformer interface {
-	// Transform transforms the given AST tree.
 	Transform(node *ast.Document, reader text.Reader, pc Context)
 }
 
-// A Block struct holds a node and correspond parser pair.
 type Block struct {
-	// Node is a BlockNode.
-	Node ast.Node
-	// Parser is a BlockParser.
+	Node   ast.Node
 	Parser BlockParser
 }
 
@@ -775,8 +616,6 @@ func (o *withBlockParsers) setParserOption(c *Config) {
 	c.blockParsers = append(c.blockParsers, o.value...)
 }
 
-// WithBlockParsers is a functional option that allow you to add
-// BlockParsers to the parser.
 func WithBlockParsers(bs ...util.PrioritizedValue[BlockParser]) Option {
 	return &withBlockParsers{bs}
 }
@@ -789,8 +628,6 @@ func (o *withInlineParsers) setParserOption(c *Config) {
 	c.inlineParsers = append(c.inlineParsers, o.value...)
 }
 
-// WithInlineParsers is a functional option that allow you to add
-// InlineParsers to the parser.
 func WithInlineParsers(is ...util.PrioritizedValue[InlineParser]) Option {
 	return &withInlineParsers{is}
 }
@@ -803,8 +640,6 @@ func (o *withParagraphTransformers) setParserOption(c *Config) {
 	c.paragraphTransformers = append(c.paragraphTransformers, o.value...)
 }
 
-// WithParagraphTransformers is a functional option that allow you to add
-// ParagraphTransformers to the parser.
 func WithParagraphTransformers(ps ...util.PrioritizedValue[ParagraphTransformer]) Option {
 	return &withParagraphTransformers{ps}
 }
@@ -817,8 +652,6 @@ func (o *withASTTransformers) setParserOption(c *Config) {
 	c.astTransformers = append(c.astTransformers, o.value...)
 }
 
-// WithASTTransformers is a functional option that allow you to add
-// ASTTransformers to the parser.
 func WithASTTransformers(ps ...util.PrioritizedValue[ASTTransformer]) Option {
 	return &withASTTransformers{ps}
 }
@@ -830,7 +663,6 @@ func (o *withEscapedSpace) setParserOption(c *Config) {
 	c.EscapedSpace = true
 }
 
-// WithEscapedSpace is a functional option indicates that a '\' escaped half-space(0x20) should not trigger parsers.
 func WithEscapedSpace() Option {
 	return &withEscapedSpace{}
 }
@@ -851,8 +683,6 @@ func (o *withIDGenerator) SetIDsOption(c *idsConfig) {
 	c.IDGenerator = o.gen
 }
 
-// WithIDGenerator is a functional option that sets a custom IDGenerator for element id generation.
-// It can be used as a parser Option, a parser ContextOption, and a parser IDsOption.
 func WithIDGenerator(gen IDGenerator) interface {
 	Option
 	ContextOption
@@ -861,7 +691,6 @@ func WithIDGenerator(gen IDGenerator) interface {
 	return &withIDGenerator{gen}
 }
 
-// New returns a new Parser with given options.
 func New(options ...Option) Parser {
 	config := &Config{}
 	for _, opt := range options {
@@ -939,19 +768,14 @@ type parseConfig struct {
 	ppOpts []ast.PrettyPrintOption
 }
 
-// ParseOption is a functional option type for the Parse method.
 type ParseOption func(*parseConfig)
 
-// WithContext is a functional option that sets a custom Context for the Parse method.
 func WithContext(ctx Context) ParseOption {
 	return func(c *parseConfig) {
 		c.context = ctx
 	}
 }
 
-// WithPrettyPrint is a functional option that prints the AST tree to stdout for debugging purposes.
-//
-// If an io.Writer is provided, the AST tree will be printed to that writer instead of stdout.
 func WithPrettyPrint(opts ...ast.PrettyPrintOption) ParseOption {
 	return func(c *parseConfig) {
 		c.doPP = true
@@ -1119,8 +943,6 @@ retry:
 	}
 
 	for _, bp := range bps {
-		// Tenant's addition: tooDeep. The marker then stays text, for the
-		// paragraph parser.
 		if (continuable && result == noBlocksOpened && !bp.CanInterruptParagraph()) || tooDeep(bp, parent) {
 			continue
 		}
@@ -1135,29 +957,12 @@ retry:
 		if node != nil {
 			node.SetPos(blockPos.Start + max(pc.BlockOffset()-seg.Padding, 0))
 
-			// Parser requires last node to be a paragraph.
-			// With table extension:
-			//
-			//     0
-			//     -:
-			//     -
-			//
-			// '-' on 3rd line seems a Setext heading because 1st and 2nd lines
-			// are being paragraph when the Setext heading parser tries to parse the 3rd
-			// line.
-			// But 1st line and 2nd line are a table. Thus this paragraph will be transformed
-			// by a paragraph transformer. So this text should be converted to a table and
-			// an empty list.
 			if state&RequireParagraph != 0 {
 				if last == parent.LastChild() {
-					// Opened paragraph may be transformed by ParagraphTransformers in
-					// closeBlocks().
 					lastBlock.Parser.Close(last, reader, pc)
 					blocks := pc.OpenedBlocks()
 					pc.SetOpenedBlocks(blocks[0 : len(blocks)-1])
 					if p.transformParagraph(last.(*ast.Paragraph), reader, pc) {
-						// Paragraph has been transformed.
-						// So this parser is considered as failing.
 						continuable = false
 						goto retry
 					}
@@ -1174,9 +979,9 @@ retry:
 			pc.SetOpenedBlocks(append(pc.OpenedBlocks(), be))
 			if state&HasChildren != 0 {
 				parent = node
-				goto retry // try child block
+				goto retry
 			}
-			break // no children, can not open more blocks on this line
+			break
 		}
 	}
 
@@ -1200,9 +1005,6 @@ func isBlankLine(level int, prevLineBlank []bool) bool {
 	return prevLineBlank[level]
 }
 
-// tooDeep reports whether bp would open a quote or a list inside parent
-// where MaxBlockNesting does not allow another. (A list's items open inside
-// the list, and are not counted a second time.)
 func tooDeep(bp BlockParser, parent ast.Node) bool {
 	switch bp.(type) {
 	case *blockquoteParser, *listParser:
@@ -1211,8 +1013,6 @@ func tooDeep(bp BlockParser, parent ast.Node) bool {
 	return false
 }
 
-// blockNesting is how many blocks n sits inside, itself counted and the
-// document not. It walks up from n, and MaxBlockNesting keeps that short.
 func blockNesting(n ast.Node) int {
 	depth := 0
 	for ; n != nil && n.Kind() != ast.KindDocument; n = n.Parent() {
@@ -1224,18 +1024,17 @@ func blockNesting(n ast.Node) int {
 func (p *parser) parseBlocks(parent ast.Node, reader text.Reader, pc Context) {
 	pc.SetOpenedBlocks(nil)
 	var prevLineBlank, curLineBlank []bool
-	for { // process blocks separated by blank lines
+	for {
 		_, _, ok := reader.SkipBlankLines()
 		if !ok {
 			return
 		}
-		// first, we try to open blocks
 		if p.openBlocks(parent, true, reader, pc) != newBlocksOpened {
 			return
 		}
 		reader.AdvanceLine()
 		prevLineBlank = prevLineBlank[:0]
-		for { // process opened blocks line by line
+		for {
 			openedBlocks := pc.OpenedBlocks()
 			l := len(openedBlocks)
 			if l == 0 {
@@ -1252,13 +1051,9 @@ func (p *parser) parseBlocks(parent ast.Node, reader text.Reader, pc Context) {
 					return
 				}
 				curLineBlank = append(curLineBlank, util.IsBlank(line))
-				// If node is a paragraph, p.openBlocks determines whether it is continuable.
-				// So we do not process paragraphs here.
 				if !ast.IsParagraph(be.Node) {
 					state := be.Parser.Continue(be.Node, reader, pc)
 					if state&Continue != 0 {
-						// When current node is a container block and has no children,
-						// we try to open new child nodes
 						if state&HasChildren != 0 && i == lastIndex {
 							isBlank := isBlankLine(i+1, prevLineBlank)
 							p.openBlocks(be.Node, isBlank, reader, pc)
@@ -1267,7 +1062,6 @@ func (p *parser) parseBlocks(parent ast.Node, reader text.Reader, pc Context) {
 						continue
 					}
 				}
-				// current node may be closed or lazy continuation
 				isBlank := isBlankLine(i, prevLineBlank)
 				thisParent := parent
 				if i != 0 {
@@ -1276,8 +1070,6 @@ func (p *parser) parseBlocks(parent ast.Node, reader text.Reader, pc Context) {
 				lastNode := openedBlocks[lastIndex].Node
 				result := p.openBlocks(thisParent, isBlank, reader, pc)
 				if result != paragraphContinuation {
-					// lastNode is a paragraph and was transformed by the paragraph
-					// transformers.
 					if openedBlocks[lastIndex].Node != lastNode {
 						lastIndex--
 					}
@@ -1342,23 +1134,18 @@ func (p *parser) parseBlock(block text.BlockReader, parent ast.Node, pc Context)
 		lineLength := len(line)
 		var lineBreakFlags uint8
 		if line[lineLength-1] == '\n' {
-			// end is the length of the line's content, excluding the
-			// trailing newline sequence ("\n" or "\r\n").
 			end := lineLength - 1
 			if end > 0 && line[end-1] == '\r' {
 				end--
 			}
 			switch {
 			case end > 0 && line[end-1] == '\\' && (end < 2 || line[end-2] != '\\'):
-				// ends with an unescaped backslash: a hard, visible line break.
 				lineLength = end - 1
 				lineBreakFlags = lineBreakHard | lineBreakVisible
 			case end > 1 && line[end-1] == ' ' && line[end-2] == ' ':
-				// ends with two or more trailing spaces: a hard line break.
 				lineLength = end - 2
 				lineBreakFlags = lineBreakHard
 			default:
-				// See https://spec.commonmark.org/0.30/#soft-line-breaks
 				lineBreakFlags = lineBreakSoft
 			}
 		}
@@ -1457,9 +1244,7 @@ func (p *parser) parseBlock(block text.BlockReader, parent ast.Node, pc Context)
 
 }
 
-// Extension is an interface that represents an extension for the parser.
 type Extension interface {
-	// ParserOptions returns a list of parser options to be applied to the parser.
 	ParserOptions(*Config) []Option
 }
 
@@ -1467,7 +1252,6 @@ type commonMark struct {
 	opts []Option
 }
 
-// NewCommonMark returns a new CommonMark extension.
 func NewCommonMark(opts ...Option) Extension {
 	return &commonMark{opts}
 }
@@ -1526,29 +1310,4 @@ func mergeOrAppendTextSegment(parent ast.Node, s text.Segment, decoder text.Deco
 	}
 }
 
-// CommonMark is a commonmark compliant extension.
-// This extension adds default block parsers, inline parsers, and paragraph transformers to the parser.
-//
-// Block parsers:
-//
-//   - SetextHeadingParser, 100
-//   - ThematicBreakParser, 200
-//   - ListParser, 300
-//   - ListItemParser, 400
-//   - CodeBlockParser, 500
-//   - ATXHeadingParser, 600
-//   - FencedCodeBlockParser, 700
-//   - BlockquoteParser, 800
-//   - ParagraphParser, 1000
-//
-// Inline parsers:
-//
-//   - CodeSpanParser, 100
-//   - LinkParser, 200
-//   - AutoLinkParser, 300
-//   - EmphasisParser, 500
-//
-// Paragraph transformers:
-//
-//   - LinkReferenceParagraphTransformer, 100
 var CommonMark = &commonMark{}

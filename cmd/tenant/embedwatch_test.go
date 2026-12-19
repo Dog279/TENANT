@@ -10,9 +10,6 @@ import (
 	"tenant/internal/logs/event/eventtest"
 )
 
-// The embedder's watch (TEN-555): the launch line comes from a real
-// embedding, and an embedder that stops answering is an event after five
-// minutes, once, again after half an hour, and an event when it is back.
 func TestEmbedWatch(t *testing.T) {
 	rec := eventtest.Capture(t)
 	clock := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
@@ -27,7 +24,6 @@ func TestEmbedWatch(t *testing.T) {
 		}
 		return ids
 	}
-	// ask runs one question that takes took, and returns what was said for it.
 	ask := func(took time.Duration, err error) string {
 		t.Helper()
 		said = nil
@@ -47,7 +43,6 @@ func TestEmbedWatch(t *testing.T) {
 		t.Errorf("a later answer says nothing, and said %q", got)
 	}
 
-	// It stops answering. One missed question is not five minutes.
 	if got := ask(embedWatchTimeout, down); got != "" || len(ids()) != 0 {
 		t.Errorf("the first question with no answer: said %q, events %v; want neither yet", got, ids())
 	}
@@ -70,7 +65,6 @@ func TestEmbedWatch(t *testing.T) {
 		t.Errorf("half an hour on, still silent: events %v, want it written a second time", got)
 	}
 
-	// And back.
 	if got := ask(time.Second, nil); !strings.HasPrefix(got, "embeddings answering again: nomic @ http://embed (no answer for ") {
 		t.Errorf("back again: said %q", got)
 	}
@@ -82,19 +76,17 @@ func TestEmbedWatch(t *testing.T) {
 	}
 }
 
-// What the launch line says of an embedder that is slow, that is up and does
-// not answer (the R340's, TEN-555), and that fails outright.
 func TestEmbedWatchLaunchLine(t *testing.T) {
 	eventtest.Capture(t)
 	for _, tc := range []struct {
 		name  string
-		embed func(context.Context) (time.Duration, error) // how long it took, and how it ended
+		embed func(context.Context) (time.Duration, error)
 		want  string
 	}{
 		{"slow", func(context.Context) (time.Duration, error) { return 7 * time.Second, nil },
 			"embeddings SLOW: m @ e answered in 7s; memory and wiki search will be slow"},
 		{"up and silent", func(ctx context.Context) (time.Duration, error) {
-			<-ctx.Done() // it never answers: the watch's limit ends the question
+			<-ctx.Done()
 			return 10 * time.Millisecond, ctx.Err()
 		}, "EMBEDDINGS NOT ANSWERING: m @ e: it took the connection and returned no embedding in 10ms. Memory and wiki search will fail"},
 		{"refused", func(context.Context) (time.Duration, error) { return 0, errors.New("connection refused") },
@@ -116,7 +108,6 @@ func TestEmbedWatchLaunchLine(t *testing.T) {
 			}
 		})
 	}
-	// A Tenant that is stopping says nothing of the question it cut short.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	var said []string

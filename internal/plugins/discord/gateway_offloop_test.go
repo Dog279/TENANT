@@ -7,11 +7,6 @@ import (
 	"time"
 )
 
-// A button click's handler must not run on the gateway read loop: its HTTP ACK
-// is bounded by Discord's 3-second window, and a slow one would stall
-// heartbeats. Script an INTERACTION_CREATE whose handler blocks, followed by a
-// MESSAGE_CREATE: the message must be delivered while the handler is still
-// blocked. Fails on synchronous dispatch (the message waits behind the click).
 func TestGateway_InteractionHandlerOffReadLoop(t *testing.T) {
 	block := make(chan struct{})
 	entered := make(chan struct{}, 1)

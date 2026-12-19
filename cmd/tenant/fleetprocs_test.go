@@ -21,18 +21,11 @@ import (
 	"tenant/internal/fleet"
 )
 
-// The fleet is held by one process and changed by others. These tests run
-// `tenant serve` and `tenant fleet …` as real processes: this test binary,
-// started again as TestFleetHelperProcess with the command in its environment,
-// on temp dirs and a loopback port the system picks, with no window.
-
 const (
-	fleetHelperArgs   = "TENANT_FLEETCTL_ARGS"   // the helper's command line, as a JSON array
-	fleetHelperAnswer = "TENANT_FLEETCTL_ANSWER" // what the operator types when the helper asks
+	fleetHelperArgs   = "TENANT_FLEETCTL_ARGS"
+	fleetHelperAnswer = "TENANT_FLEETCTL_ANSWER"
 )
 
-// TestFleetHelperProcess is not a test: it is `tenant <args>` as a process of
-// its own, for TestFleetTwoProcesses.
 func TestFleetHelperProcess(t *testing.T) {
 	raw := os.Getenv(fleetHelperArgs)
 	if raw == "" {
@@ -43,7 +36,7 @@ func TestFleetHelperProcess(t *testing.T) {
 		fmt.Fprintln(os.Stderr, "helper: bad arguments:", err)
 		os.Exit(2)
 	}
-	if answer, ok := os.LookupEnv(fleetHelperAnswer); ok { // the helper has no terminal; this stands in for the person at one
+	if answer, ok := os.LookupEnv(fleetHelperAnswer); ok {
 		fleetAsk = func(string) (string, error) { return answer, nil }
 	}
 	fleetWatchInterval = 100 * time.Millisecond
@@ -59,7 +52,6 @@ func TestFleetHelperProcess(t *testing.T) {
 	os.Exit(0)
 }
 
-// fleetProcs runs tenant commands as processes on one pair of temp dirs.
 type fleetProcs struct {
 	t         *testing.T
 	cfg, data string
@@ -76,8 +68,6 @@ func (p *fleetProcs) command(answer *string, args ...string) *exec.Cmd {
 	return cmd
 }
 
-// tenant runs one command to its end: its standard output, its standard
-// error, and whether it exited zero.
 func (p *fleetProcs) tenant(answer *string, args ...string) (stdout, stderr string, err error) {
 	p.t.Helper()
 	cmd := p.command(answer, args...)
@@ -96,7 +86,6 @@ func (p *fleetProcs) must(answer *string, args ...string) string {
 	return out + errOut
 }
 
-// lines collects what a long-running process prints.
 type lines struct {
 	mu  sync.Mutex
 	all []string
@@ -127,10 +116,6 @@ func (l *lines) String() string {
 	return strings.Join(l.all, "\n")
 }
 
-// A running `tenant serve` takes the fleet when `tenant fleet init` runs in
-// another process, with no restart; enroll, confirm, permissions and revoke
-// from the command line reach it; a second holder is told who holds the
-// fleet, and takes it when that process is gone.
 func TestFleetTwoProcesses(t *testing.T) {
 	if testing.Short() {
 		t.Skip("boots serve as a process")
@@ -141,7 +126,6 @@ func TestFleetTwoProcesses(t *testing.T) {
 	}
 	p := &fleetProcs{t: t, cfg: filepath.Join(root, "cfg"), data: filepath.Join(root, "data")}
 
-	// serve, with no fleet yet.
 	serve := p.command(nil, "serve", "--backend", "echo", "--dashboard=false", "--self-improve=false")
 	stdout, err := serve.StdoutPipe()
 	if err != nil {
@@ -176,7 +160,6 @@ func TestFleetTwoProcesses(t *testing.T) {
 		t.Fatalf("a serve with no fleet talks about one:\n%s", said)
 	}
 
-	// init, in another process: the running serve takes the fleet.
 	out := p.must(nil, "fleet", "init", "--listen", "127.0.0.1:0", "--wait", "30s")
 	held := regexp.MustCompile(`tenant serve \(process (\d+)\) holds the fleet, on (127\.0\.0\.1:\d+)`).FindStringSubmatch(out)
 	if held == nil || held[1] != fmt.Sprint(serve.Process.Pid) {
@@ -186,11 +169,8 @@ func TestFleetTwoProcesses(t *testing.T) {
 	wait("serve says it listens", 10*time.Second, func() bool { return said.has("fleet: listening on " + addr) })
 	p.must(nil, "fleet", "init", "--address", addr)
 
-	// This machine waits for its six digits, typed further down; by default
-	// its code alone would confirm it (TEN-553).
 	p.must(nil, "fleet", "digits", "on")
 
-	// enroll: the code alone on standard output.
 	code, _, err := p.tenant(nil, "fleet", "enroll", "web1")
 	if err != nil {
 		t.Fatal(err)
@@ -215,7 +195,6 @@ func TestFleetTwoProcesses(t *testing.T) {
 		t.Fatalf("list:\n%s", out)
 	}
 
-	// confirm: the wrong digits fail the command and change nothing.
 	wrong := "000000"
 	if wrong == six {
 		wrong = "111111"
@@ -223,7 +202,6 @@ func TestFleetTwoProcesses(t *testing.T) {
 	if out, errOut, err := p.tenant(&wrong, "fleet", "confirm", "web1"); err == nil || !strings.Contains(errOut, "not the code") {
 		t.Fatalf("confirm with the wrong digits: %v\n%s\n%s", err, out, errOut)
 	}
-	// With no person at a terminal, there is no confirming at all.
 	if _, errOut, err := p.tenant(nil, "fleet", "confirm", "web1"); err == nil || !strings.Contains(errOut, "terminal") {
 		t.Fatalf("confirm with nobody at a terminal: %v\n%s", err, errOut)
 	}
@@ -233,12 +211,9 @@ func TestFleetTwoProcesses(t *testing.T) {
 	if out := p.must(&six, "fleet", "confirm", "web1"); !strings.Contains(out, "Reported by the machine") || !strings.Contains(out, "confirmed web1") {
 		t.Fatalf("confirm:\n%s", out)
 	}
-	// serve, which holds the fleet, lets the machine in, and reads the scheme
-	// the command saved.
 	wait("the confirmed machine links to serve", 30*time.Second, func() bool { return client.Status().State == fleet.LinkConnected })
 	wait("serve applies the machine's scheme from the settings file", 20*time.Second, func() bool { return said.has("fleet scheme change") })
 
-	// A second holder, this process, is told who holds the fleet.
 	prevEvery := fleetWatchInterval
 	fleetWatchInterval = 100 * time.Millisecond
 	var feed lines
@@ -256,7 +231,6 @@ func TestFleetTwoProcesses(t *testing.T) {
 		t.Fatal("the second process cannot read the fleet it does not hold")
 	}
 
-	// permissions, from the command line, in the file serve reads.
 	p.must(nil, "fleet", "permissions", "web1", "set", "exec", "allow")
 	stg, err := loadSettings(p.cfg, "main")
 	if err != nil {
@@ -267,7 +241,6 @@ func TestFleetTwoProcesses(t *testing.T) {
 		t.Fatalf("the machine's scheme in the settings file: %s %v", stg.FleetSchemes[ch.id], err)
 	}
 
-	// revoke, from the command line: serve closes the socket it holds.
 	p.must(nil, "fleet", "revoke", "web1", "--keep-scheme")
 	select {
 	case err := <-ran:
@@ -278,8 +251,6 @@ func TestFleetTwoProcesses(t *testing.T) {
 		t.Fatalf("serve did not close the revoked machine's link\n%s", said)
 	}
 
-	// The holder goes; the other process takes the fleet, and the command
-	// line says so.
 	stopServe()
 	wait("the second process takes the fleet", 20*time.Second, func() bool { return fleetManager() != nil })
 	if out := p.must(nil, "fleet", "list"); !strings.Contains(out, fmt.Sprintf("tenant tui (process %d) holds the fleet", os.Getpid())) || !strings.Contains(out, "revoked") {

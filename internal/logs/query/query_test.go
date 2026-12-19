@@ -10,7 +10,6 @@ import (
 	"time"
 )
 
-// now is 2026-09-27 15:30:00 in a zone two hours east of UTC.
 var (
 	zone = time.FixedZone("CEST", 2*3600)
 	now  = time.Date(2026, 9, 27, 15, 30, 0, 0, zone)
@@ -25,7 +24,6 @@ func parse(t *testing.T, s string) Filter {
 	return f
 }
 
-// The ticket's example, term by term.
 func TestParseExample(t *testing.T) {
 	f := parse(t, `level>=warning log:discord id:2001-2999 -id:2005 since:24h "reset"`)
 	want := []Term{
@@ -102,13 +100,11 @@ func TestParseTerms(t *testing.T) {
 	if f := parse(t, " \t "); f.Terms != nil {
 		t.Errorf("blank filter: %+v", f)
 	}
-	// A word that isn't shaped like a field is text, even with a colon.
 	if f := parse(t, "14:03 3:1"); f.Terms[0].Field != "" || f.Terms[1].Field != "" {
 		t.Errorf("clock-like words: %+v", f)
 	}
 }
 
-// Errors say where and what was expected.
 func TestParseErrors(t *testing.T) {
 	for _, c := range []struct {
 		in   string
@@ -117,7 +113,7 @@ func TestParseErrors(t *testing.T) {
 	}{
 		{"levle>=warning", 0, `unknown field "levle"`},
 		{"http://x", 0, "quote text to search"},
-		{"log", -1, ""}, // a word, not an error
+		{"log", -1, ""},
 		{"level=>warning", 6, `not ">warning"`},
 		{"log!discord", 3, "expected an operator after log"},
 		{"log>=a", 3, "log takes : = or !=, not >="},
@@ -171,7 +167,6 @@ func TestParseErrors(t *testing.T) {
 	}
 }
 
-// The appendix's examples, and catalog.Filter's form, parse.
 func TestAppendixExamples(t *testing.T) {
 	for _, s := range appendix {
 		parse(t, s)
@@ -191,8 +186,6 @@ var appendix = []string{
 	`level>=warning log:discord id:2001-2999 -id:2005 since:24h "reset"`,
 }
 
-// roundTrips is the property: a filter that parses prints as text that
-// parses back to the same filter, and prints the same again.
 func roundTrips(t *testing.T, s string) bool {
 	f, err := ParseAt(s, now)
 	if err != nil {
@@ -211,8 +204,6 @@ func roundTrips(t *testing.T, s string) bool {
 	return true
 }
 
-// soup is a random filter: mostly well-formed terms over tricky values, with
-// some stray characters, so many parse and many don't.
 type soup string
 
 func (soup) Generate(r *rand.Rand, size int) reflect.Value {
@@ -222,7 +213,7 @@ func (soup) Generate(r *rand.Rand, size int) reflect.Value {
 			"15m", "2h", "7d", "1h30m", "14:03", "09:05:30", "today", "yesterday", "2026-09-01", "2026-09-27T14:03:00+02:00",
 			"current", "operational", "diagnostic", "3.5", "true", "é", "x:y", "C:\\path", "", "-", "*")
 		switch r.Intn(4) {
-		case 0: // quoted, with escapes
+		case 0:
 			v = `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(v+pick("", " b", `"q"`, `\`, ",")) + `"`
 		case 1:
 			v += "," + pick("cron", "3000-3999", "info", `"a b"`, "")
@@ -249,7 +240,6 @@ func (soup) Generate(r *rand.Rand, size int) reflect.Value {
 	return reflect.ValueOf(soup(b.String()))
 }
 
-// The round-trip property over random filters (§14).
 func TestRoundTrip(t *testing.T) {
 	parsed := 0
 	prop := func(s soup) bool {
@@ -266,8 +256,6 @@ func TestRoundTrip(t *testing.T) {
 	}
 }
 
-// FuzzRoundTrip is the same property over arbitrary text; go test runs its
-// seeds, go test -fuzz explores.
 func FuzzRoundTrip(f *testing.F) {
 	for _, s := range appendix {
 		f.Add(s)
@@ -276,7 +264,6 @@ func FuzzRoundTrip(f *testing.F) {
 	f.Fuzz(func(t *testing.T, s string) { roundTrips(t, s) })
 }
 
-// Filters from caller-built values print quoted where they must.
 func TestStringQuotes(t *testing.T) {
 	f := Filter{Terms: []Term{
 		{Field: "actor", Op: Match, Values: []Value{{Text: "a b"}, {Text: "x,y"}, {Text: ""}}},

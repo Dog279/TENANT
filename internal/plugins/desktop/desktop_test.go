@@ -14,24 +14,23 @@ import (
 	"tenant/internal/model"
 )
 
-// fake is a Driver that records what it was asked and touches nothing.
 type fake struct {
 	st      State
-	pw, ph  int // the size of the picture Capture hands back
+	pw, ph  int
 	asked   []Rect
 	sent    [][]Step
 	sentTo  []Target
-	aim     Target   // what every Aim answers
-	kbd     *Target  // what Aim answers for the keyboard instead, when set
-	calls   []string // "send", "capture" and "raise", in the order they came
-	aimed   []*Point // what was asked
-	sendErr error    // what Send answers instead of sending
-	capErr  error    // what Capture answers instead of a picture
+	aim     Target
+	kbd     *Target
+	calls   []string
+	aimed   []*Point
+	sendErr error
+	capErr  error
 
-	wins     []Window        // what Windows answers, front first
-	raised   []Window        // what was brought to the front
-	raiseErr error           // what Raise answers instead
-	gone     map[string]bool // the IDs of windows that have closed
+	wins     []Window
+	raised   []Window
+	raiseErr error
+	gone     map[string]bool
 }
 
 func (f *fake) Windows(context.Context) ([]Window, error) { return f.wins, nil }
@@ -75,10 +74,8 @@ func (f *fake) Send(_ context.Context, t Target, s []Step) error {
 	return nil
 }
 
-// notes is an ordinary program with a window, the fake's answer to Aim.
 var notes = Target{Name: "Notes", Title: "Shopping", Where: OnWindow, PID: 77, ID: "com.apple.Notes"}
 
-// one is a machine with one display of w by h units whose pictures are pw by ph.
 func one(w, h float64, pw, ph int) *fake {
 	calc := Target{Name: "Calculator", Title: "Calculator", Where: OnWindow, PID: 78, ID: "calc"}
 	return &fake{st: State{Screen: true, Input: true, Front: "Notes", Displays: []Display{{Main: true, Area: Rect{W: w, H: h}}}}, pw: pw, ph: ph, aim: notes,
@@ -87,8 +84,6 @@ func one(w, h float64, pw, ph int) *fake {
 
 var ctx = context.Background()
 
-// Where a program outlives its window (macOS), a window that has closed is
-// said once: the program stays where keys and text go, without the window.
 func TestAClosedWindowIsSaidOnceAndItsProgramKept(t *testing.T) {
 	f := one(100, 100, 100, 100)
 	f.aim.Win = 7
@@ -131,8 +126,6 @@ func TestAPositionInThePictureLandsOnTheScreen(t *testing.T) {
 	}
 }
 
-// A Mac laptop: 1512 by 982 points, 3024 by 1964 pixels, and a picture the
-// model gets smaller than either. The frame must use the model's size.
 func TestAFrameIsMeasuredInThePictureTheModelGets(t *testing.T) {
 	drv := one(1512, 982, 3024, 1964)
 	d := New(drv)
@@ -216,19 +209,17 @@ func TestALookNeedsTheScreenAndTheDisplay(t *testing.T) {
 }
 
 func TestZoomLooksAtPartOfThePicture(t *testing.T) {
-	drv := one(100, 100, 50, 50) // each pixel of the picture is 2 units of screen
+	drv := one(100, 100, 50, 50)
 	d := New(drv)
 	d.Look(ctx, 1)
 	fr, _, err := d.Zoom(ctx, At{Frame: 1, X: 20, Y: 30}, At{Frame: 1, X: 10, Y: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Rect{X: 21, Y: 21, W: 20, H: 40} // pixel centres 21,21 and 41,61, corners in either order
+	want := Rect{X: 21, Y: 21, W: 20, H: 40}
 	if drv.asked[1] != want || fr.Area != want || fr.N != 2 {
 		t.Errorf("zoom captured %+v as frame %+v, want %+v as picture 2", drv.asked[1], fr, want)
 	}
-	// The 50 by 50 picture of that part is enlarged 8 times for the model to
-	// read, and a position in the enlarged picture is still on that part.
 	if fr.W != 400 || fr.H != 400 {
 		t.Errorf("the zoomed picture is %dx%d, want 400x400", fr.W, fr.H)
 	}
@@ -238,8 +229,6 @@ func TestZoomLooksAtPartOfThePicture(t *testing.T) {
 	if _, _, err := d.Zoom(ctx, At{Frame: 2, X: 3, Y: 3}, At{Frame: 2, X: 3, Y: 3}); err == nil {
 		t.Error("a zoom into nothing was not refused")
 	}
-	// A look at a whole display is never enlarged, nor is a picture already
-	// near the size a model reads.
 	d.Look(ctx, 1)
 	if d.last.W != 50 {
 		t.Errorf("a look's picture became %d wide", d.last.W)
@@ -345,7 +334,6 @@ func TestSomeChordsAreNeverSent(t *testing.T) {
 	if why := whyNever("windows", "super+r"); !strings.Contains(why, "Run dialog") || strings.Contains(whyNever("windows", "super+l"), "Run dialog") {
 		t.Errorf("the reasons given for win+r and win+l: %q, %q", why, whyNever("windows", "super+l"))
 	}
-	// Through a Desk, on whatever this test runs on.
 	chords := neverSent[runtime.GOOS]
 	if len(chords) == 0 {
 		t.Skip("no list for " + runtime.GOOS)
@@ -358,8 +346,6 @@ func TestSomeChordsAreNeverSent(t *testing.T) {
 	}
 }
 
-// A kind of action the rule does not know is refused to a terminal, and not
-// passed for want of a case that names it.
 func TestATerminalRefusesAKindItDoesNotKnow(t *testing.T) {
 	term := Target{Name: "Terminal", Where: OnWindow, Shell: true}
 	if err := term.allows(kind(7)); !errors.Is(err, ErrTerminal) {
@@ -370,9 +356,6 @@ func TestATerminalRefusesAKindItDoesNotKnow(t *testing.T) {
 	}
 }
 
-// In a terminal, or a program with one inside it, the pointer does only what
-// cannot paste, and the keyboard does nothing. The same holds for the
-// terminal's menu bar, where Paste lives.
 func TestATerminalTakesOnlyAPlainClickAndTheWheel(t *testing.T) {
 	drv := one(100, 100, 100, 100)
 	d := New(drv)
@@ -406,10 +389,8 @@ func TestATerminalTakesOnlyAPlainClickAndTheWheel(t *testing.T) {
 	}
 }
 
-// Aim asks about the position on the screen, not in the picture, and about
-// the keyboard when there is no position.
 func TestAimAsksAboutTheScreen(t *testing.T) {
-	drv := one(200, 200, 100, 100) // each pixel of the picture is 2 units of screen
+	drv := one(200, 200, 100, 100)
 	d := New(drv)
 	if _, err := d.Aim(ctx, nil); !errors.Is(err, ErrStale) {
 		t.Errorf("Aim before a look: %v, want ErrStale", err)

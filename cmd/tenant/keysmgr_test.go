@@ -12,7 +12,6 @@ func TestKeyCatalogLookup(t *testing.T) {
 	if _, ok := lookupKeySpec("skill:discord:token"); !ok {
 		t.Error("discord token should be in the catalog")
 	}
-	// Excluded / hostile ids must not be mutable.
 	for _, bad := range []string{"bogus", "../etc/passwd", "skill:x:bearer", "skill:imessage:password"} {
 		if _, ok := lookupKeySpec(bad); ok {
 			t.Errorf("%q must NOT be in the mutable catalog", bad)
@@ -67,10 +66,6 @@ func TestDashKeys_UnknownRejected(t *testing.T) {
 	}
 }
 
-// Provider keys round-trip through AddCloudModel (set) and forget+clearStored
-// (remove): the key is stored, the provider registered Stored:true, then on
-// remove the key is gone and Auth.Stored is cleared (so resolveSecret won't
-// keep returning "" for a Stored provider with no secret).
 func TestDashKeys_ProviderRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	k := dashKeys{cfgDir: dir, mc: &modelControl{cfgDir: dir}}
@@ -97,8 +92,6 @@ func TestDashKeys_ProviderRoundTrip(t *testing.T) {
 	}
 }
 
-// ReloadKeys is a no-op (no error) when no provider is active — e.g. a fresh
-// install or a degraded launch where config names no active provider.
 func TestReloadKeysNoActiveProvider(t *testing.T) {
 	mc := &modelControl{cfgDir: t.TempDir()}
 	status, err := mc.ReloadKeys()
@@ -107,11 +100,9 @@ func TestReloadKeysNoActiveProvider(t *testing.T) {
 	}
 }
 
-// maybeReloadProvider must NOT touch the (nil) live agent when the changed key
-// isn't the active provider — no reload, no panic.
 func TestMaybeReloadProvider_NonActiveNoop(t *testing.T) {
 	k := dashKeys{cfgDir: t.TempDir(), mc: &modelControl{cfgDir: t.TempDir()}}
-	k.maybeReloadProvider("zai") // no active provider configured → returns without reloading
+	k.maybeReloadProvider("zai")
 }
 
 func TestCredsModTime(t *testing.T) {
@@ -127,8 +118,6 @@ func TestCredsModTime(t *testing.T) {
 	}
 }
 
-// tuiKeys adapts dashKeys for the /configure picker: List maps fields, Set
-// delegates to the same persisted path.
 func TestTuiKeysAdapter(t *testing.T) {
 	dir := t.TempDir()
 	k := tuiKeys{dk: dashKeys{cfgDir: dir}}

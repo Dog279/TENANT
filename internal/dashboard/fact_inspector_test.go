@@ -14,7 +14,6 @@ import (
 	"tenant/internal/agent"
 )
 
-// inspFake is a MemoryControl that can also explain facts (TEN-297).
 type inspFake struct {
 	memFakeControl
 	detail    *FactDetailView
@@ -122,14 +121,12 @@ func TestFactInspectorJSON(t *testing.T) {
 	if !reflect.DeepEqual(f.restoredVer, []int64{5}) {
 		t.Fatalf("restored %v", f.restoredVer)
 	}
-	// Without a version, the fact in the URL is the one made current again.
 	if rec := memDo(s, http.MethodPost, "/api/memory/facts/7/restore-version", `{}`); rec.Code != http.StatusOK || !reflect.DeepEqual(f.restoredVer, []int64{5, 7}) {
 		t.Fatalf("restore-version without a version = %d, restored %v", rec.Code, f.restoredVer)
 	}
 	if rec := memDo(s, http.MethodGet, "/api/memory/facts/abc", ""); rec.Code != http.StatusBadRequest {
 		t.Fatalf("bad id = %d", rec.Code)
 	}
-	// The literal routes still win over {id}.
 	if rec := memDo(s, http.MethodGet, "/api/memory/facts/removed", ""); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), `"fact"`) {
 		t.Fatalf("removed route shadowed: %d %s", rec.Code, rec.Body)
 	}
@@ -164,8 +161,6 @@ func TestFactPageRendersTheInspector(t *testing.T) {
 			t.Errorf("fact page lacks %q", want)
 		}
 	}
-	// One instant (learned, origin, last use) reads the same everywhere on the
-	// page, in local time, whatever zone the store handed back.
 	now := time.Date(2026, 9, 26, 12, 0, 0, 0, time.UTC)
 	for _, want := range []string{"Learned " + now.Local().Format("2006-01-02 15:04"), "glm-5 · " + now.Local().Format("2006-01-02 15:04"),
 		"4 retrieval(s), last " + now.Local().Format("2006-01-02 15:04")} {
@@ -194,7 +189,6 @@ func TestFactPageRendersTheInspector(t *testing.T) {
 	}
 }
 
-// memDoForm posts an HTML form through the server's handler.
 func memDoForm(s *Server, target string, form url.Values) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodPost, target, strings.NewReader(form.Encode()))
@@ -237,15 +231,12 @@ func TestFactPageForms(t *testing.T) {
 		"true":  "Couldn't mark that fact true again.",
 	} {
 		rec := memDoForm(s, "/memory/facts/valid", url.Values{"fact": {"7"}, "valid": {valid}})
-		// The plain message only: the store's own error stays in the log (D21).
 		if loc, _ := url.QueryUnescape(rec.Header().Get("Location")); !strings.Contains(loc, want) || strings.Contains(loc, "boom") {
 			t.Errorf("failed valid=%s redirect = %s", valid, loc)
 		}
 	}
 }
 
-// Viewing an older version: it can't be edited, the current version isn't
-// offered as something to make current, and comparisons read oldest first.
 func TestFactPageOfAnOlderVersion(t *testing.T) {
 	det := sampleDetail()
 	det.Fact.Status, det.Fact.Text = FactStatusSuperseded, "User lives in Berlin"

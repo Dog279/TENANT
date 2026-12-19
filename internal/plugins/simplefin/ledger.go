@@ -1,13 +1,5 @@
 package simplefin
 
-// ledger.go is the log-only local store: every fact learned from the
-// bridge is one appended JSONL line in <dir>/ledger.jsonl — accounts,
-// balance points, transactions, sync marks. Replay rebuilds the whole
-// in-memory state; for an update the LAST record for a key wins (a
-// pending transaction that posts is simply appended again). Delete the
-// file and the next sync rebuilds it from the bridge's window. cat-able
-// by design, and the exact shape wealthd's brain expects to ingest.
-
 import (
 	"bufio"
 	"encoding/json"
@@ -20,12 +12,6 @@ import (
 	"time"
 )
 
-// record is one ledger line, discriminated by T:
-//
-//	"account" — identity/rename of an account
-//	"balance" — a balance observation (asof from the bridge)
-//	"txn"     — a transaction (re-appended on change, e.g. pending→posted)
-//	"sync"    — a completed bridge sync (drives staleness)
 type record struct {
 	T string `json:"t"`
 
@@ -37,11 +23,11 @@ type record struct {
 	BalanceCents   *int64 `json:"balance_cents,omitempty"`
 	AvailableCents *int64 `json:"available_cents,omitempty"`
 	AsOfUnix       int64  `json:"asof_unix,omitempty"`
-	AsOfDay        string `json:"asof,omitempty"` // LA date
+	AsOfDay        string `json:"asof,omitempty"`
 
 	TxnID       string `json:"txn_id,omitempty"`
 	PostedUnix  int64  `json:"posted_unix,omitempty"`
-	PostedDay   string `json:"posted,omitempty"` // LA date
+	PostedDay   string `json:"posted,omitempty"`
 	AmountCents int64  `json:"amount_cents,omitempty"`
 	AmountRaw   string `json:"amount_raw,omitempty"`
 	Description string `json:"description,omitempty"`
@@ -52,7 +38,6 @@ type record struct {
 	SyncedAt int64 `json:"synced_at,omitempty"`
 }
 
-// AccountState is the replayed latest view of one account.
 type AccountState struct {
 	ID             string
 	Name           string
@@ -63,7 +48,6 @@ type AccountState struct {
 	AsOfUnix       int64
 }
 
-// TxnState is the replayed latest view of one transaction.
 type TxnState struct {
 	AccountID   string
 	ID          string
@@ -77,8 +61,6 @@ type TxnState struct {
 
 type txnKey struct{ account, id string }
 
-// Ledger owns the JSONL file plus the replayed state. One process, one
-// writer; the mutex serializes tool-triggered syncs against reads.
 type Ledger struct {
 	path string
 
@@ -88,7 +70,6 @@ type Ledger struct {
 	lastSync int64
 }
 
-// OpenLedger creates dir if needed and replays an existing log.
 func OpenLedger(dir string) (*Ledger, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("simplefin: ledger dir: %w", err)
@@ -104,8 +85,6 @@ func OpenLedger(dir string) (*Ledger, error) {
 	return l, nil
 }
 
-// replay folds the log into memory. A torn final line (crash mid-append)
-// is skipped — the next sync re-observes anything it carried.
 func (l *Ledger) replay() error {
 	f, err := os.Open(l.path)
 	if os.IsNotExist(err) {
@@ -124,14 +103,13 @@ func (l *Ledger) replay() error {
 		}
 		var r record
 		if json.Unmarshal([]byte(line), &r) != nil {
-			continue // torn/foreign line — skip, never fail the open
+			continue
 		}
 		l.fold(r)
 	}
 	return sc.Err()
 }
 
-// fold applies one record to the in-memory state (last write wins).
 func (l *Ledger) fold(r record) {
 	switch r.T {
 	case "account":
@@ -168,7 +146,6 @@ func (l *Ledger) account(id string) *AccountState {
 	return a
 }
 
-// ApplyResult reports what one sync changed.
 type ApplyResult struct {
 	NewTxns     int
 	UpdatedTxns int
@@ -176,9 +153,6 @@ type ApplyResult struct {
 	ParseErrs   []string
 }
 
-// Apply diffs a fresh bridge snapshot against state, appends only the
-// changed facts, and folds them in. Unparseable amounts are reported,
-// never fatal — one weird transaction must not block the book.
 func (l *Ledger) Apply(set *AccountSet, now time.Time) (ApplyResult, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -223,7 +197,7 @@ func (l *Ledger) Apply(set *AccountSet, now time.Time) (ApplyResult, error) {
 			prev := l.txns[key]
 			if prev != nil && prev.PostedUnix == txn.Posted && prev.AmountCents == amt &&
 				prev.Description == txn.Description && prev.Pending == txn.Pending {
-				continue // already recorded, unchanged
+				continue
 			}
 			if prev == nil {
 				res.NewTxns++
@@ -250,7 +224,6 @@ func (l *Ledger) Apply(set *AccountSet, now time.Time) (ApplyResult, error) {
 	return res, nil
 }
 
-// append writes records as JSONL in one file append.
 func (l *Ledger) append(recs []record) error {
 	var b strings.Builder
 	for _, r := range recs {
@@ -267,7 +240,7 @@ func (l *Ledger) append(recs []record) error {
 	}
 	_, err = f.WriteString(b.String())
 	if cerr := f.Close(); err == nil {
-		err = cerr // a write the system had not finished can fail here
+		err = cerr
 	}
 	if err != nil {
 		return fmt.Errorf("simplefin: append ledger: %w", err)
@@ -275,14 +248,12 @@ func (l *Ledger) append(recs []record) error {
 	return nil
 }
 
-// LastSync returns the unix time of the last completed sync (0 = never).
 func (l *Ledger) LastSync() int64 {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.lastSync
 }
 
-// Balances returns every account's latest state, sorted org then name.
 func (l *Ledger) Balances() []AccountState {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -299,7 +270,6 @@ func (l *Ledger) Balances() []AccountState {
 	return out
 }
 
-// AccountName resolves an account id to "Org · Name" for display.
 func (l *Ledger) AccountName(id string) string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -313,9 +283,6 @@ func (l *Ledger) AccountName(id string) string {
 	return a.Name
 }
 
-// Transactions returns txns posted in [fromUnix, toUnix] whose
-// description/payee/memo contains query (case-insensitive; "" = all),
-// newest first, capped at limit.
 func (l *Ledger) Transactions(fromUnix, toUnix int64, query string, limit int) []TxnState {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -340,9 +307,6 @@ func (l *Ledger) Transactions(fromUnix, toUnix int64, query string, limit int) [
 	return out
 }
 
-// SpendSummary aggregates [fromUnix, toUnix]: money in/out per account
-// (pending excluded — it double-counts against balances) and the top
-// outflow descriptions.
 type SpendSummary struct {
 	PerAccount []AccountFlow
 	TopSpend   []DescTotal

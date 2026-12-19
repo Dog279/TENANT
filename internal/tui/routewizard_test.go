@@ -47,7 +47,6 @@ func TestRouteConfigure_FullFlow(t *testing.T) {
 		t.Fatal("ConfigureInfo ran on the UI goroutine")
 	}
 
-	// Step ① provider picker: two cloud providers, current = BigRole (zai).
 	w, ok := cmd().(routeWizardMsg)
 	if !ok || w.next == nil {
 		t.Fatalf("configure msg = %#v, want routeWizardMsg with picker", w)
@@ -59,15 +58,11 @@ func TestRouteConfigure_FullFlow(t *testing.T) {
 		t.Fatalf("current cloud mark = %q items=%v", w.next.currentMark, w.next.items)
 	}
 
-	// Pick anthro → live model picker for it.
 	w = w.next.onSelect(w.next.items[0])().(routeWizardMsg)
 	if got := w.next.items; !reflect.DeepEqual(got, []string{"claude-a", "claude-b"}) {
 		t.Fatalf("big model rows = %v", got)
 	}
 
-	// Pick claude-b → SetBig applied, small provider picker opens. The apply
-	// must run inside the returned cmd (tea.Cmd goroutine), never inline in
-	// onSelect on the UI goroutine.
 	applyBig := w.next.onSelect("claude-b")
 	if len(f.bigs) != 0 {
 		t.Fatal("SetBig ran on the UI goroutine")
@@ -83,13 +78,11 @@ func TestRouteConfigure_FullFlow(t *testing.T) {
 		t.Fatalf("small provider rows = %v mark=%q", w.next.items, w.next.currentMark)
 	}
 
-	// Pick the active local provider → its live model picker.
 	w = w.next.onSelect(w.next.currentMark)().(routeWizardMsg)
 	if got := w.next.items; !reflect.DeepEqual(got, []string{"qwen-big", "qwen-huge"}) {
 		t.Fatalf("small model rows = %v", got)
 	}
 
-	// Pick qwen-huge → UseModel applied, policy menu opens (fresh info).
 	cfgCallsBefore := f.cfgCalls
 	applySmall := w.next.onSelect("qwen-huge")
 	if len(fm.useCalls) != 0 {
@@ -110,7 +103,6 @@ func TestRouteConfigure_FullFlow(t *testing.T) {
 	}
 	menu := w.next
 
-	// mode row → value picker → pick "on" → SetMode + menu reopens.
 	ps, ok := menu.onSelect(menu.items[0])().(pickerStartMsg)
 	if !ok {
 		t.Fatal("mode row should open a value picker")
@@ -118,7 +110,6 @@ func TestRouteConfigure_FullFlow(t *testing.T) {
 	if ps.picker.currentMark == "" || !strings.HasPrefix(ps.picker.currentMark, "shadow") {
 		t.Fatalf("mode mark = %q", ps.picker.currentMark)
 	}
-	// Esc on a value picker must return to the policy menu, not end the wizard.
 	if back, ok := ps.picker.onCancel()().(pickerStartMsg); !ok || !strings.Contains(back.picker.title, "policy") {
 		t.Fatalf("value-picker esc = %#v, want reopened policy menu", back)
 	}
@@ -135,7 +126,6 @@ func TestRouteConfigure_FullFlow(t *testing.T) {
 	}
 	menu = w.next
 
-	// cloud offload row → pick "allowed" → SetPolicy(never_cloud, false).
 	ps = menu.onSelect(menu.items[1])().(pickerStartMsg)
 	w = ps.picker.onSelect(ps.picker.items[0])().(routeWizardMsg)
 	if want := [][2]string{{"never_cloud", "false"}}; !reflect.DeepEqual(f.policies, want) {
@@ -143,7 +133,6 @@ func TestRouteConfigure_FullFlow(t *testing.T) {
 	}
 	menu = w.next
 
-	// min complexity row → pick "3".
 	ps = menu.onSelect(menu.items[2])().(pickerStartMsg)
 	w = ps.picker.onSelect(ps.picker.items[2])().(routeWizardMsg)
 	if want := [2]string{"min_complexity_for_big", "3"}; f.policies[len(f.policies)-1] != want {
@@ -151,7 +140,6 @@ func TestRouteConfigure_FullFlow(t *testing.T) {
 	}
 	menu = w.next
 
-	// sticky row → pick "off".
 	ps = menu.onSelect(menu.items[3])().(pickerStartMsg)
 	w = ps.picker.onSelect(ps.picker.items[1])().(routeWizardMsg)
 	if want := [2]string{"sticky_session", "false"}; f.policies[len(f.policies)-1] != want {
@@ -159,7 +147,6 @@ func TestRouteConfigure_FullFlow(t *testing.T) {
 	}
 	menu = w.next
 
-	// done → live status + test hints.
 	sc, ok := menu.onSelect(routePolicyDone)().(sysChatMsg)
 	if !ok {
 		t.Fatal("done should post a sysChatMsg")
@@ -173,7 +160,7 @@ func TestRouteConfigure_FullFlow(t *testing.T) {
 
 func TestRouteConfigure_SingleCloudSkipsProviderPick(t *testing.T) {
 	info := wizardInfo()
-	info.Cloud = info.Cloud[:1] // anthro only
+	info.Cloud = info.Cloud[:1]
 	f := &fakeRouteControl{cfgInfo: info}
 	fm := &fakeModels{models: map[string][]string{"anthro": {"claude-a"}}}
 	m := newWizardModel(f, fm)
@@ -201,11 +188,8 @@ func TestRouteConfigure_NoCloudProviders(t *testing.T) {
 }
 
 func TestRouteConfigure_BigFetchFailureFastPathDoesNotWrite(t *testing.T) {
-	// Single cloud provider = no pick has happened yet, so a fetch failure
-	// must not write route.big_role — config changes require an operator
-	// decision, not network weather.
 	info := wizardInfo()
-	info.Cloud = info.Cloud[:1] // anthro only
+	info.Cloud = info.Cloud[:1]
 	f := &fakeRouteControl{cfgInfo: info}
 	fm := &fakeModels{listErr: map[string]error{"anthro": errors.New("boom")}}
 	m := newWizardModel(f, fm)
@@ -223,14 +207,12 @@ func TestRouteConfigure_BigFetchFailureFastPathDoesNotWrite(t *testing.T) {
 }
 
 func TestRouteConfigure_BigFetchFailureAfterPickKeepsSavedModel(t *testing.T) {
-	// After an explicit provider pick, a fetch failure falls back to the
-	// provider's saved model (SetBig with "").
-	f := &fakeRouteControl{cfgInfo: wizardInfo()} // two cloud providers
+	f := &fakeRouteControl{cfgInfo: wizardInfo()}
 	fm := &fakeModels{listErr: map[string]error{"anthro": errors.New("boom")}}
 	m := newWizardModel(f, fm)
 
 	w := m.handleSlash("/route configure")().(routeWizardMsg)
-	w = w.next.onSelect(w.next.items[0])().(routeWizardMsg) // pick anthro
+	w = w.next.onSelect(w.next.items[0])().(routeWizardMsg)
 	if want := [][2]string{{"anthro", ""}}; !reflect.DeepEqual(f.bigs, want) {
 		t.Fatalf("SetBig calls = %v, want saved-model fallback %v", f.bigs, want)
 	}
@@ -245,8 +227,8 @@ func TestRouteConfigure_SetBigErrorContinuesToSmallStep(t *testing.T) {
 	m := newWizardModel(f, fm)
 
 	w := m.handleSlash("/route configure")().(routeWizardMsg)
-	w = w.next.onSelect(w.next.items[0])().(routeWizardMsg) // pick anthro
-	w = w.next.onSelect("claude-a")().(routeWizardMsg)      // apply fails
+	w = w.next.onSelect(w.next.items[0])().(routeWizardMsg)
+	w = w.next.onSelect("claude-a")().(routeWizardMsg)
 	if !strings.Contains(w.text, "no key resolves") || !strings.Contains(w.text, "big leg unchanged") {
 		t.Fatalf("SetBig error text = %q", w.text)
 	}
@@ -256,17 +238,14 @@ func TestRouteConfigure_SetBigErrorContinuesToSmallStep(t *testing.T) {
 }
 
 func TestRouteConfigure_SingleLocalEmptyListDoesNotSwitch(t *testing.T) {
-	// Esc-only walkthrough with one local provider whose endpoint serves no
-	// models: the wizard must NOT auto-switch the active planner (that write
-	// would persist an unbuildable provider for the next launch).
 	info := wizardInfo()
-	info.Local = info.Local[:1] // oll only
+	info.Local = info.Local[:1]
 	f := &fakeRouteControl{cfgInfo: info}
-	fm := &fakeModels{} // every fetch: empty list, nil error
+	fm := &fakeModels{}
 	m := newWizardModel(f, fm)
 
 	w := m.handleSlash("/route configure")().(routeWizardMsg)
-	w = w.next.onCancel()().(routeWizardMsg) // esc at cloud provider picker
+	w = w.next.onCancel()().(routeWizardMsg)
 	if len(fm.useCalls) != 0 {
 		t.Fatalf("no-pick walkthrough switched the planner: %v", fm.useCalls)
 	}
@@ -279,13 +258,13 @@ func TestRouteConfigure_SingleLocalEmptyListDoesNotSwitch(t *testing.T) {
 }
 
 func TestRouteConfigure_PickedLocalEmptyListSwitchesToSavedDefault(t *testing.T) {
-	f := &fakeRouteControl{cfgInfo: wizardInfo()} // two locals
-	fm := &fakeModels{}                           // empty lists everywhere
+	f := &fakeRouteControl{cfgInfo: wizardInfo()}
+	fm := &fakeModels{}
 	m := newWizardModel(f, fm)
 
 	w := m.handleSlash("/route configure")().(routeWizardMsg)
-	w = w.next.onCancel()().(routeWizardMsg)                // esc big step
-	w = w.next.onSelect(w.next.items[0])().(routeWizardMsg) // pick oll explicitly
+	w = w.next.onCancel()().(routeWizardMsg)
+	w = w.next.onSelect(w.next.items[0])().(routeWizardMsg)
 	if want := []string{"oll|"}; !reflect.DeepEqual(fm.useCalls, want) {
 		t.Fatalf("UseModel calls = %v, want explicit-pick default switch %v", fm.useCalls, want)
 	}
@@ -300,12 +279,10 @@ func TestRouteConfigure_EscSkipsWithoutRollback(t *testing.T) {
 	m := newWizardModel(f, fm)
 
 	w := m.handleSlash("/route configure")().(routeWizardMsg)
-	// Esc on the cloud provider picker → straight to the small-leg step.
 	w = w.next.onCancel()().(routeWizardMsg)
 	if !strings.Contains(w.text, "big leg unchanged") || !strings.Contains(w.next.title, "small") {
 		t.Fatalf("esc step = %+v", w)
 	}
-	// Esc again → policy menu; esc there → finish. Nothing was mutated.
 	w = w.next.onCancel()().(routeWizardMsg)
 	if !strings.Contains(w.next.title, "policy") {
 		t.Fatalf("esc → %q, want policy menu", w.next.title)
@@ -334,9 +311,6 @@ func TestUpdate_RouteWizardMsgOpensPickerAndPostsText(t *testing.T) {
 }
 
 func TestUpdate_RouteWizardMsgDoesNotClobberActivePicker(t *testing.T) {
-	// A wizard step lands asynchronously; if the operator opened another
-	// picker during the fetch gap, the step is dropped, not swapped in under
-	// their cursor.
 	m := newWizardModel(&fakeRouteControl{}, &fakeModels{})
 	userPicker := &listPicker{title: "user", items: []string{"x"}}
 	m.picker = userPicker

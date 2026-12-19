@@ -8,19 +8,15 @@ import (
 	"tenant/internal/model"
 )
 
-// A toggle must fire onChange with a full snapshot, and that snapshot,
-// fed to a fresh mux's restore, must reproduce the curation — the core
-// persist-across-restart contract.
 func TestToolMux_PersistAndRestore(t *testing.T) {
 	var hit string
 	build := func() *Mux {
 		m := New()
-		m.Add("wiki", fakePlugin{name: "wiki", lastHit: &hit}) // wiki_do
-		m.Add("os", fakePlugin{name: "os", lastHit: &hit})     // os_do
+		m.Add("wiki", fakePlugin{name: "wiki", lastHit: &hit})
+		m.Add("os", fakePlugin{name: "os", lastHit: &hit})
 		return m
 	}
 
-	// Session 1: capture saves, disable os_do.
 	m1 := build()
 	var saved map[string]bool
 	m1.SetOnChange(func(snap map[string]bool) { saved = snap })
@@ -31,7 +27,6 @@ func TestToolMux_PersistAndRestore(t *testing.T) {
 		t.Fatalf("snapshot wrong: %+v", saved)
 	}
 
-	// Session 2: a fresh mux (defaults all-enabled) restores the snapshot.
 	m2 := build()
 	if _, ok := m2.Get("os_do"); !ok {
 		t.Fatal("os_do should start enabled by default")
@@ -45,9 +40,6 @@ func TestToolMux_PersistAndRestore(t *testing.T) {
 	}
 }
 
-// Restoring an enabled state for an activator-backed stub (web) must
-// activate it for real, so a persisted `/enable web` comes back live —
-// not stuck as a "needs setup" stub.
 func TestToolMux_RestoreActivatesStub(t *testing.T) {
 	m := New()
 	m.Add("web", Stub{Specs: []model.ToolSpec{{Name: "web_do", Parameters: json.RawMessage(`{}`)}}, Hint: "stub"})
@@ -67,7 +59,6 @@ func TestToolMux_RestoreActivatesStub(t *testing.T) {
 	}
 }
 
-// restore must not save during startup, and must ignore stale tool names.
 func TestToolMux_RestoreIsSilentAndIgnoresUnknown(t *testing.T) {
 	var hit string
 	m := New()
@@ -75,35 +66,24 @@ func TestToolMux_RestoreIsSilentAndIgnoresUnknown(t *testing.T) {
 	saveCount := 0
 	m.SetOnChange(func(map[string]bool) { saveCount++ })
 
-	// onChange IS set here (unlike production order) to prove restore's
-	// own SetEnabled calls still notify — production avoids re-saving by
-	// setting the hook AFTER restore. We just assert unknown names are
-	// skipped and known ones apply.
 	notes := m.Restore(map[string]bool{"os_do": false, "ghost_do": true})
 	if _, ok := m.Get("os_do"); ok {
 		t.Fatal("os_do should be disabled")
 	}
-	if saveCount != 1 { // only os_do applied; ghost_do skipped (not registered)
+	if saveCount != 1 {
 		t.Fatalf("only the known tool should toggle: saves=%d notes=%v", saveCount, notes)
 	}
 }
 
-// Remote-MCP plugins publish their tools from an activator that runs AFTER
-// restore, so restore can only skip them. If add() ignored the restored
-// curation, every bounce silently re-enabled tools the operator had turned off
-// — observed in production as 29 Atlassian MCP tools coming back on after a
-// restart while settings.main.json still read false.
 func TestToolMux_RestoreSurvivesLateRegistration(t *testing.T) {
 	var hit string
 	m := New()
 
-	// Operator disabled it last session; this session it isn't registered yet.
 	notes := m.Restore(map[string]bool{"remote_do": false})
 	if _, ok := m.Get("remote_do"); ok {
 		t.Fatalf("remote_do should not be registered yet; notes=%v", notes)
 	}
 
-	// The activator finally registers it, long after restore ran.
 	m.Add("mcp:remote", fakePlugin{name: "remote", lastHit: &hit})
 
 	if _, ok := m.Get("remote_do"); ok {
@@ -111,17 +91,12 @@ func TestToolMux_RestoreSurvivesLateRegistration(t *testing.T) {
 	}
 }
 
-// The path an already-connected remote MCP actually takes at boot: the reconnect
-// goroutine calls adoptLiveMCP, which merges tools ENABLED, and it runs AFTER
-// restore. Without honoring the restored curation there, a disabled remote tool
-// came back on every single bounce even though settings.json still read false.
 func TestToolMux_AdoptLiveMCPHonorsRestoredCuration(t *testing.T) {
 	var hit string
 	m := New()
 
 	m.Restore(map[string]bool{"remote_do": false})
 
-	// Reconnect goroutine adopts the live server well after restore ran.
 	m.adoptLiveMCP("mcp:remote", fakePlugin{name: "remote", lastHit: &hit}, nil)
 
 	if _, ok := m.Get("remote_do"); ok {
@@ -129,9 +104,6 @@ func TestToolMux_AdoptLiveMCPHonorsRestoredCuration(t *testing.T) {
 	}
 }
 
-// A toggle that lands BEFORE a late-registering plugin loads must not drop that
-// plugin's tools from the persisted snapshot — otherwise the operator's choice
-// for them is erased from settings and cannot come back.
 func TestToolMux_SnapshotKeepsUnregisteredCuration(t *testing.T) {
 	var hit string
 	m := New()

@@ -1,15 +1,5 @@
 package main
 
-// fleet_update_e2e_test.go: `tenant fleet update` with every piece a process
-// of its own (TEN-533). The master
-// is a real `tenant serve`, the machine a real `tenant child run` started
-// from a copy of this test binary, and the release a GitHub of the test's own
-// on loopback, whose archives hold further copies of this test binary marked
-// with the version they say they are (and, for the broken builds, how they
-// misbehave). No test replaces a binary of this computer: only the copies in
-// the test's temp dir are swapped. The harness is the service manager: it
-// starts the child again when a test kills it, as a unit would.
-
 import (
 	"archive/tar"
 	"archive/zip"
@@ -39,12 +29,8 @@ import (
 	"tenant/internal/version"
 )
 
-// e2eMark ends a copy of this test binary that stands in for a release:
-// "\nTENANT-E2E-BUILD version=V behave=B\n". Appended data is ignored by the
-// loaders of all three systems, so the copy still runs.
 const e2eMark = "\nTENANT-E2E-BUILD "
 
-// e2eReadMark is the mark at the end of this process's own binary.
 func e2eReadMark() (ver, behave string) {
 	exe, err := os.Executable()
 	if err != nil {
@@ -79,12 +65,6 @@ func e2eReadMark() (ver, behave string) {
 	return ver, behave
 }
 
-// e2eUpdateSeams is what a helper process needs for an update: the version
-// its binary is marked with, the test's release source, shorter waits, and
-// a way to start itself again (the smoke test, the trial, the restart) as a
-// helper process with the same orders. A marked build that misbehaves does
-// it here, as `child run`: exits at once, or runs and never reaches the
-// master until whoever started it lets go.
 func e2eUpdateSeams(spec e2eSpec) {
 	ver, behave := e2eReadMark()
 	if ver != "" {
@@ -96,9 +76,6 @@ func e2eUpdateSeams(spec e2eSpec) {
 	if d, err := time.ParseDuration(os.Getenv("TENANT_E2E_UPDATE_HEALTH")); err == nil {
 		updateHealth, updatePoll = d, 200*time.Millisecond
 	}
-	// helper is the command line of a helper process started from the binary
-	// at exe with other orders: how `tenant update` first runs a new binary,
-	// and how a serve's keeper starts the serve it keeps (serverestart.go).
 	helper := func(ctx context.Context, exe string, sub e2eSpec) *exec.Cmd {
 		raw, _ := json.Marshal(sub)
 		cmd := exec.CommandContext(ctx, exe, "-test.run=^TestFleetE2EProcess$")
@@ -109,13 +86,13 @@ func e2eUpdateSeams(spec e2eSpec) {
 	updateSmoke = func(ctx context.Context, staged string) *exec.Cmd {
 		return helper(ctx, staged, e2eSpec{Argv: []string{"version", "--protection"}})
 	}
-	updateCommand = func(exe string, args []string) *exec.Cmd { // the update the dashboard's Update page starts
+	updateCommand = func(exe string, args []string) *exec.Cmd {
 		return helper(context.Background(), exe, e2eSpec{Env: spec.Env, Argv: append([]string{"update"}, args...)})
 	}
 	serveCommand = func(ctx context.Context, exe string, args []string) *exec.Cmd {
 		sub := spec
 		sub.Argv, sub.Hold = append([]string{"serve"}, args...), false
-		if i := slices.Index(sub.Argv, "--backend"); spec.Model && i > 0 { // the scripted model's own flags are added again
+		if i := slices.Index(sub.Argv, "--backend"); spec.Model && i > 0 {
 			sub.Argv = sub.Argv[:i]
 		}
 		return helper(ctx, exe, sub)
@@ -130,16 +107,9 @@ func e2eUpdateSeams(spec e2eSpec) {
 	if d, err := time.ParseDuration(os.Getenv("TENANT_E2E_UPDATE_WAIT")); err == nil {
 		fleetUpdateWait = d
 	}
-	// A child on the default rule verifies a release (decision A71) as a
-	// release build of test/tenant would: the identity is what its binary
-	// carries, here stood in for.
 	if repo := os.Getenv("TENANT_E2E_CHILD_RELEASE"); repo != "" {
 		childReleaseRepo = func() string { return repo }
 	}
-	// A child whose release build carries no project key (a fork's that sets
-	// none). It asks the repository itself what the release's checksums are
-	// (verifyPublished), which here is the test's release source, at the
-	// address a machine asks.
 	if repo := os.Getenv("TENANT_E2E_CHILD_PLAIN"); repo != "" {
 		childReleaseRepo = func() string { return repo }
 		childFetchChecksums = func(ctx context.Context, _, v string) ([]byte, error) {
@@ -158,16 +128,11 @@ func e2eUpdateSeams(spec e2eSpec) {
 			return io.ReadAll(io.LimitReader(resp.Body, selfupdate.MaxChecksums))
 		}
 	}
-	// A child whose binary carries the project key (TEN-542), stamped as a
-	// release build stamps it.
 	if keys := os.Getenv("TENANT_E2E_CHILD_KEYS"); keys != "" {
 		version.ReleaseKeys = keys
 	}
 	childCommand = func(ctx context.Context, exe string, args ...string) *exec.Cmd {
 		sub := e2eSpec{Argv: args, Env: spec.Env, Scratch: spec.Scratch, Shipped: spec.Shipped}
-		// The child that takes this process's place on Linux and macOS (exec)
-		// inherits the test's hold on standard input; a trial and a kept child
-		// read their own.
 		sub.Hold = len(args) >= 2 && args[0] == "child" && args[1] == "run" && !slices.Contains(args, "--trial") && !slices.Contains(args, "--kept")
 		raw, _ := json.Marshal(sub)
 		cmd := exec.CommandContext(ctx, exe, "-test.run=^TestFleetE2EProcess$")
@@ -188,8 +153,6 @@ func e2eUpdateSeams(spec e2eSpec) {
 	}
 }
 
-// e2eBuild writes a copy of this test binary into dir, marked as version v
-// that behaves as behave ("" for a good build), and returns its path.
 func e2eBuild(t *testing.T, dir, v, behave string) string {
 	t.Helper()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -218,7 +181,6 @@ func e2eBuild(t *testing.T, dir, v, behave string) string {
 	return path
 }
 
-// e2eMarkOf is the version a binary on disk is marked with.
 func e2eMarkOf(t *testing.T, path string) string {
 	t.Helper()
 	b, err := os.ReadFile(path)
@@ -233,10 +195,6 @@ func e2eMarkOf(t *testing.T, path string) string {
 	return v
 }
 
-// e2eAtRest is a file's size once it has held still for a second (0 for a
-// file that is not there). A machine that has lost its link can still be
-// writing the piece it was handed last, so a size read at once may be a size
-// the file is about to leave.
 func e2eAtRest(t *testing.T, path string) int64 {
 	t.Helper()
 	size := func() int64 {
@@ -257,14 +215,10 @@ func e2eAtRest(t *testing.T, path string) int64 {
 	return last
 }
 
-// e2eReleases is a GitHub of the test's own: release documents by tag, and
-// each release's archive for this system and its checksums.
 type e2eReleases struct {
-	t   *testing.T
-	dir string
-	srv *httptest.Server
-	// lists: it also answers what a check for updates asks, the list of its
-	// releases and the latest one. Off, it knows a release by its tag only.
+	t     *testing.T
+	dir   string
+	srv   *httptest.Server
 	lists bool
 
 	mu   sync.Mutex
@@ -293,8 +247,6 @@ func (r *e2eReleases) serve(w http.ResponseWriter, req *http.Request) {
 		}
 		_ = json.NewEncoder(w).Encode(r.doc(tag))
 	case r.lists && (req.URL.Path == "/repos/test/tenant/releases" || req.URL.Path == "/repos/test/tenant/releases/latest"):
-		// Every release, as a check for updates asks; and the one GitHub
-		// calls latest, the highest that is not a prerelease.
 		r.mu.Lock()
 		docs, latest := []map[string]any{}, ""
 		for tag := range r.tags {
@@ -313,9 +265,6 @@ func (r *e2eReleases) serve(w http.ResponseWriter, req *http.Request) {
 			_ = json.NewEncoder(w).Encode(r.doc(latest))
 		}
 	case strings.HasPrefix(req.URL.Path, "/published/"):
-		// What the repository publishes for anyone: a release's checksums, as
-		// a machine that checks a release itself asks for them. They are the
-		// release's own, unless the test says the master was given others.
 		tag, name, ok := strings.Cut(strings.TrimPrefix(req.URL.Path, "/published/"), "/")
 		if !ok || name != "checksums.txt" || strings.Contains(tag, "..") {
 			http.NotFound(w, req)
@@ -338,21 +287,17 @@ func (r *e2eReleases) serve(w http.ResponseWriter, req *http.Request) {
 	}
 }
 
-// doc is release tag's document: its name and what it carries.
 func (r *e2eReleases) doc(tag string) map[string]any {
 	var assets []map[string]string
 	for _, name := range []string{selfupdate.AssetName(selfupdate.VersionOf(tag), runtime.GOOS, runtime.GOARCH), "checksums.txt", selfupdate.SignatureAsset} {
 		if _, err := os.Stat(filepath.Join(r.dir, tag, name)); err != nil {
-			continue // a release with no project signature
+			continue
 		}
 		assets = append(assets, map[string]string{"name": name, "url": r.srv.URL + "/dl/" + tag + "/" + name})
 	}
 	return map[string]any{"tag_name": tag, "assets": assets}
 }
 
-// publish makes release tag out of the binary at bin: its archive, packed
-// as GoReleaser packs this system's (a zip on Windows, else a gzip'd tar;
-// stored and fast, for size), and checksums.txt.
 func (r *e2eReleases) publish(tag, bin string) {
 	r.t.Helper()
 	dir := filepath.Join(r.dir, tag)
@@ -371,9 +316,9 @@ func (r *e2eReleases) publish(tag, bin string) {
 	if err := os.WriteFile(filepath.Join(dir, "checksums.txt"), []byte(sum+"  "+name+"\n"), 0o600); err != nil {
 		r.t.Fatal(err)
 	}
-	if strings.HasPrefix(tag, "v6.") && tag != "v6.0.2" { // signed with the project key e2eProjectKey, but for v6.0.2; v6.0.1's signature has one byte changed
+	if strings.HasPrefix(tag, "v6.") && tag != "v6.0.2" {
 		sig := projectSign(e2eProjectKey, []byte(sum+"  "+name+"\n"))
-		if tag == "v6.0.1" { // another base64 character: the text still reads, the signature is wrong
+		if tag == "v6.0.1" {
 			if sig[20] == 'A' {
 				sig[20] = 'B'
 			} else {
@@ -384,7 +329,7 @@ func (r *e2eReleases) publish(tag, bin string) {
 			r.t.Fatal(err)
 		}
 	}
-	if tag == "v8.0.1" { // what the master is given is not what the repository publishes: another archive's hash
+	if tag == "v8.0.1" {
 		if err := os.WriteFile(filepath.Join(dir, "checksums.published"), []byte(strings.Repeat("ab", 32)+"  "+name+"\n"), 0o600); err != nil {
 			r.t.Fatal(err)
 		}
@@ -394,7 +339,6 @@ func (r *e2eReleases) publish(tag, bin string) {
 	r.mu.Unlock()
 }
 
-// packRelease writes bin as the one member of a release archive at path.
 func packRelease(path, bin string) error {
 	src, err := os.Open(bin)
 	if err != nil {
@@ -435,16 +379,13 @@ func packRelease(path, bin string) error {
 	return gz.Close()
 }
 
-// e2eUpdateFleet is a master and one machine "alpha", the machine run from a
-// copy of this test binary marked 1.0.0, both dialing through a wire so the
-// master can be killed and started again on another port.
 type e2eUpdateFleet struct {
 	h     *e2eHost
 	m     *e2eMaster
 	wire  *e2eWire
 	rel   *e2eReleases
 	alpha *e2eChild
-	bin   string // alpha's binary
+	bin   string
 }
 
 func newE2EUpdateFleet(t *testing.T) *e2eUpdateFleet {
@@ -465,11 +406,6 @@ func newE2EUpdateFleet(t *testing.T) *e2eUpdateFleet {
 	return f
 }
 
-// machine enrolls, confirms and runs a machine from its own copy of this
-// binary, marked 1.0.0. It takes its master's hash (`--updates master`),
-// as a development build must; release is a machine on the default rule
-// whose binary carries the release identity test/tenant, and keys the
-// project key(s) it carries besides (TEN-542; e2ePlain, or "", for none).
 func (f *e2eUpdateFleet) machine(t *testing.T, name string, release bool, keys string) *e2eChild {
 	t.Helper()
 	host := *f.h
@@ -480,7 +416,7 @@ func (f *e2eUpdateFleet) machine(t *testing.T, name string, release bool, keys s
 		flags, env["TENANT_E2E_CHILD_RELEASE"] = nil, "test/tenant"
 	}
 	switch {
-	case keys == e2ePlain, release && keys == "": // no key: it never reaches past the test's own release source
+	case keys == e2ePlain, release && keys == "":
 		delete(env, "TENANT_E2E_CHILD_RELEASE")
 		env["TENANT_E2E_CHILD_PLAIN"], env["TENANT_E2E_RELEASE_API"] = "test/tenant", f.rel.srv.URL
 	case keys != "":
@@ -494,18 +430,14 @@ func (f *e2eUpdateFleet) machine(t *testing.T, name string, release bool, keys s
 	return c
 }
 
-// e2ePlain, given to machine for its keys, makes a machine on the default
-// rule that can check no signature: no project key in its Tenant.
 const e2ePlain = "no key"
 
-// update runs `tenant fleet update` against the running master's dashboard.
 func (f *e2eUpdateFleet) update(args ...string) (string, int) {
 	f.m.t.Helper()
 	out, errOut, exit := f.m.cli(nil, append(append([]string{"fleet", "update"}, args...), "--hub", f.m.dash)...)
 	return out + errOut, exit
 }
 
-// reported is the version the master's API shows alpha reporting.
 func (f *e2eUpdateFleet) reported(t *testing.T, id string) string {
 	t.Helper()
 	var v apiFleet
@@ -520,8 +452,6 @@ func (f *e2eUpdateFleet) reported(t *testing.T, id string) string {
 	return ""
 }
 
-// rolledBackTo checks that an update that went wrong left alpha connected,
-// on the binary and the version it had.
 func (f *e2eUpdateFleet) rolledBackTo(t *testing.T, ver, why string) {
 	t.Helper()
 	f.alpha.state("rolled back")
@@ -600,12 +530,6 @@ func TestFleetUpdateRealProcesses(t *testing.T) {
 
 	var startFile, endFile string
 	var started time.Time
-	// bgRuns is how long the background command runs. It has to outlast the
-	// update that is to end it, or its end says nothing about the restart: an
-	// update takes some ten seconds, and over a minute under the race
-	// detector on CI's Linux runner, where at 45 seconds the command had
-	// ended by itself and the test failed with "the background command
-	// outlived the update".
 	bgRuns := 45 * time.Second
 	if raceEnabled {
 		bgRuns = 2 * time.Minute
@@ -630,7 +554,7 @@ func TestFleetUpdateRealProcesses(t *testing.T) {
 	step("an update comes back on the new version", func(t *testing.T) {
 		f.rel.publish("v2.0.0", e2eBuild(t, filepath.Join(builds, "2.0.0"), "2.0.0", ""))
 		out, exit := f.update("alpha", "--version", "v2.0.0")
-		restarted := time.Since(started) // the machine is back by now, so it restarted before this
+		restarted := time.Since(started)
 		for _, want := range []string{"alpha: fetching v2.0.0 for " + runtime.GOOS + "/" + runtime.GOARCH, "alpha: fetched tenant_2.0.0_", "verified checksum only",
 			"the machine checked its SHA-256 and is applying it. The calls it is running finish first, and new ones wait until it is back. Its background commands end at the restart",
 			"alpha: back on the new version 2.0.0"} {
@@ -641,8 +565,6 @@ func TestFleetUpdateRealProcesses(t *testing.T) {
 		if exit != 0 {
 			t.Fatalf("exit %d\n%s", exit, out)
 		}
-		// "reached the master in its trial run" is said when the master sees the
-		// trial's link, which may come and go between two of its looks.
 		t.Logf("the update said:\n%s", out)
 		if st := alpha.state("connected to the master"); !strings.Contains(st, "updated from 1.0.0 to 2.0.0") {
 			t.Errorf("tenant child status:\n%s", st)
@@ -656,12 +578,10 @@ func TestFleetUpdateRealProcesses(t *testing.T) {
 		if got := f.reported(t, alpha.id); got != `"2.0.0"` {
 			t.Errorf("the master shows alpha on %s", got)
 		}
-		// The new version serves.
 		res, _ := m.one("fleet_exec", map[string]any{"host": "alpha", "command": h.say("on-the-new-version")}, "approve")
 		if !strings.Contains(res, "\non-the-new-version") {
 			t.Errorf("a command on the updated machine:\n%s", res)
 		}
-		// The command that was running ended at the restart.
 		if restarted >= bgRuns {
 			t.Fatalf("the update took %s and the background command runs for %s: it may have ended by itself, which shows nothing about the restart (see bgRuns)", restarted.Round(time.Second), bgRuns)
 		}
@@ -714,11 +634,6 @@ func TestFleetUpdateRealProcesses(t *testing.T) {
 		if alpha.proc.exited() {
 			t.Fatalf("the machine's child ended with its master\n%s", alpha.proc.said())
 		}
-		// What the machine holds is read once it has seen its master gone and
-		// the file has stopped growing. A piece that left the master before it
-		// was killed is still on its way then, and the machine writes it. On
-		// CI's Windows runner that write came after a reading taken at once,
-		// and the comparison below was off by exactly that piece.
 		alpha.state("trying again")
 		arrived := e2eAtRest(t, part)
 		if got := e2eMarkOf(t, f.bin); got != "2.0.0" {
@@ -727,13 +642,9 @@ func TestFleetUpdateRealProcesses(t *testing.T) {
 		if st, _, _ := fleet.ReadChildUpdate(alpha.dir); st.State != fleet.UpdateDone || st.To != "2.0.0" {
 			t.Errorf("child-update.json after a broken transfer: %+v", st)
 		}
-		// The master comes back; the machine finds it, and the update goes on
-		// from what had arrived.
 		m.serve()
 		f.wire.to(m.fleet)
 		alpha.state("connected to the master")
-		// TEN-552: the master that came back has the update it was killed in
-		// the middle of, ended where it stood, and sends nothing by itself.
 		if u := f.lastUpdate(t, alpha.id); u == nil || u.Running || u.Stage != fleetUpdFailed || len(u.Lines) == 0 ||
 			!strings.Contains(u.Lines[len(u.Lines)-1], "this Tenant stopped while the archive was on its way to the machine") {
 			t.Errorf("the restarted master's record of the update it was killed in: %+v", u)
@@ -759,12 +670,9 @@ func TestFleetUpdateRealProcesses(t *testing.T) {
 			}
 		}
 		alpha.proc.kill()
-		alpha.run() // the unit starts it again
+		alpha.run()
 		why := "interrupted during the trial run"
 		if os.Getenv("TENANT_TEST_NO_EXEC") != "" {
-			// Off Windows, with no exec, the process killed is the keeper: the
-			// child it kept is stopped by that (its standard input closes), not
-			// killed, and says so itself.
 			why = "the child was stopped during the trial run"
 		}
 		f.rolledBackTo(t, "3.0.0", why)
@@ -778,19 +686,12 @@ func TestFleetUpdateRealProcesses(t *testing.T) {
 		}
 	})
 
-	// TEN-552: an update costs the calls to the machine nothing. One turn makes
-	// two calls: a command that takes ten seconds, and one after it. The update
-	// starts while the first runs, so the machine says "applying" in the middle
-	// of it: it must finish and be answered, where before it was cut off a
-	// second later with an outcome nobody knew. The second is made while the
-	// machine restarts: it must wait on the master and be answered by the new
-	// version, where before it failed as offline.
 	step("an update costs a running call and the next one nothing", func(t *testing.T) {
 		f.rel.publish("v3.1.0", e2eBuild(t, filepath.Join(builds, "3.1.0"), "3.1.0", ""))
 		slowStart, slowEnd := h.join("call-start"), h.join("call-end")
 		var cli *e2eProc
 		launched := make(chan struct{})
-		go func() { // the operator, updating the machine while the agent works on it
+		go func() {
 			defer close(launched)
 			for deadline := time.Now().Add(e2eWait); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
 				if _, err := os.Stat(slowStart); err == nil {
@@ -836,10 +737,6 @@ func TestFleetUpdateRealProcesses(t *testing.T) {
 		alpha.state("connected to the master")
 	})
 
-	// TEN-552: a build of the operator's own, sent in place of a release
-	// (`tenant fleet update --build`), as scripts/devbuild packs one: the
-	// archive a release would carry, under a development version. alpha takes
-	// its master's hash, so it takes the build; nothing is fetched for it.
 	const devVersion = "3.2.0-dev.20261126193000.e56d774"
 	devArchive := filepath.Join(builds, "dev", selfupdate.AssetName(devVersion, runtime.GOOS, runtime.GOARCH))
 	step("a build of your own goes to a machine that trusts its master", func(t *testing.T) {
@@ -892,11 +789,6 @@ func TestFleetUpdateRealProcesses(t *testing.T) {
 		}
 	})
 
-	// A machine on the default rule (decision A71) whose Tenant carries the
-	// project key (TEN-542) verifies the release itself, with nothing
-	// installed: a release signed with the key comes back on the new version;
-	// one with no project signature, and one whose signature has one byte
-	// changed, are refused before the archive is on the wire.
 	step("a machine that carries the project key verifies a release with it", func(t *testing.T) {
 		delta := f.machine(t, "delta", true, e2eProjectPub)
 		if st, _ := delta.tenant("status"); !strings.Contains(st, "updates:  release") {
@@ -927,15 +819,10 @@ func TestFleetUpdateRealProcesses(t *testing.T) {
 		if got := f.reported(t, delta.id); got != fleetQuote("6.0.0") {
 			t.Errorf("delta reports %s", got)
 		}
-		// And it takes no build of the operator's own (TEN-552): no release
-		// vouches for one. It refuses on the first piece, and the operator
-		// is told what would make it take one.
 		out, exit = f.update("delta", "--build", devArchive)
 		if exit == 0 || !strings.Contains(out, "the machine refused the update") || !strings.Contains(out, "`tenant child updates master`, run on that machine") {
 			t.Errorf("a build to a machine that verifies releases: exit %d\n%s", exit, out)
 		}
-		// The machine's own reason arrives whole, the command at its end
-		// included: it was cut in the middle of that command (TEN-657).
 		if !strings.Contains(out, "or on this machine `tenant child updates master`)") {
 			t.Errorf("the machine's reason for refusing was cut:\n%s", out)
 		}
@@ -947,21 +834,6 @@ func TestFleetUpdateRealProcesses(t *testing.T) {
 		}
 	})
 
-	// TEN-552: the master is killed once the machine holds the whole archive
-	// and is applying it, so nobody waits for the machine's word. The master
-	// that starts next says so, sends nothing, and records what the machine
-	// says on its next link. Which that is depends on how soon the master is
-	// back: within the new version's fifteen seconds its trial run reaches
-	// it and the machine comes back updated; later, the machine puts back
-	// what it had. Either is the machine's own word, and the record has to
-	// agree with the version the machine runs. It is the last step: alpha
-	// ends on one of two versions.
-	// A machine whose Tenant carries no project key (a fork's build that
-	// sets none). It asks the repository itself for the release's
-	// checksums. A release comes back on the new version, though nothing
-	// signs it here at all; and when the repository lists another hash than
-	// the archive the master sends, it is refused before the archive is on
-	// the wire.
 	step("a machine with no key checks the release against the repository itself", func(t *testing.T) {
 		epsilon := f.machine(t, "epsilon", true, e2ePlain)
 		if st, _ := epsilon.tenant("status"); !strings.Contains(st, "updates:  release") {
@@ -1029,7 +901,6 @@ func TestFleetUpdateRealProcesses(t *testing.T) {
 				t.Fatalf("the record says %s and the master shows alpha on %s, want %q", u.Stage, f.reported(t, alpha.id), runs)
 			}
 		}
-		// Asked again, the master sends only what the machine does not have.
 		out, exit := f.update("alpha", "--version", "v7.0.0")
 		if u.Stage == fleetUpdDone && (exit != 0 || !strings.Contains(out, "already runs 7.0.0")) {
 			t.Errorf("the update again, to a machine that has it: exit %d\n%s", exit, out)
@@ -1040,8 +911,6 @@ func TestFleetUpdateRealProcesses(t *testing.T) {
 	})
 }
 
-// lastUpdate is the machine's last update as the master's API shows it; nil
-// when it has none.
 func (f *e2eUpdateFleet) lastUpdate(t *testing.T, id string) *hubUpdate {
 	t.Helper()
 	var v apiFleet
@@ -1056,6 +925,4 @@ func (f *e2eUpdateFleet) lastUpdate(t *testing.T, id string) *hubUpdate {
 	return nil
 }
 
-// e2eProjectKey is the throwaway project key the v6 releases are signed
-// with, and e2eProjectPub its public text, which delta's binary carries.
 var e2eProjectKey, e2eProjectPub = projectKey(6)

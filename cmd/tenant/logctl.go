@@ -1,18 +1,5 @@
 package main
 
-// logctl.go: `tenant log` — the command-line half of the live logging API.
-//
-//	tenant log <source> "<message>" [key=value …] [--level warn|error]
-//	tenant log --list
-//
-// A script, a cron job, a sidecar, or a person at a shell files a line into
-// the log book under <source>; the folder (<data>/logs/<source>/) and the
-// dashboard tab appear on first use. The line goes through the running hub's
-// POST /api/logs/{source} when a hub is reachable (so open dashboards and TUI
-// feeds see it live); otherwise it is left in the spool (<logs root>/spool/),
-// which the next Tenant process to run files into the log book, tagged
-// external. No rebuild, no registration.
-
 import (
 	"bytes"
 	"context"
@@ -65,7 +52,7 @@ func cmdLog(ctx context.Context, args []string) error {
 	if source == "" {
 		return fmt.Errorf("log: %q is not a usable source name (letters, digits, . _ -)", pos[0])
 	}
-	if logs.Builtin(source) { // the hub refuses these too; the file path must not differ
+	if logs.Builtin(source) {
 		return fmt.Errorf("log: %q is one of Tenant's own logs; pick another source name", source)
 	}
 	msg := strings.TrimSpace(pos[1])
@@ -85,7 +72,7 @@ func cmdLog(ctx context.Context, args []string) error {
 		fields[k] = v
 	}
 
-	filed := logs.ExtLog(source) // the log it lands in: outside writers file under ext.
+	filed := logs.ExtLog(source)
 	if !*direct {
 		if err := logPost(ctx, httpc, base, tok, source, lvl, msg, fields); err == nil {
 			fmt.Printf("logged to %s via %s\n", filed, base)
@@ -94,8 +81,6 @@ func cmdLog(ctx context.Context, args []string) error {
 			return fmt.Errorf("log: hub rejected the line: %w", err)
 		}
 	}
-	// No hub running (or --file): leave the line in the spool, which the
-	// next Tenant process to run files, tagged external.
 	ev := event.Event{Time: time.Now().UTC(), Log: source, Level: event.LevelFromSlog(lvl), Msg: msg}
 	for _, k := range slices.Sorted(maps.Keys(fields)) {
 		ev.Data = append(ev.Data, event.Field{Key: k, Value: fields[k]})
@@ -107,9 +92,6 @@ func cmdLog(ctx context.Context, args []string) error {
 	return nil
 }
 
-// parseInterspersed parses flags that may appear before OR after the
-// positional arguments (`tenant log deploy "started" --level warn`), which the
-// stdlib flag package alone does not allow.
 func parseInterspersed(fs *flag.FlagSet, args []string) ([]string, error) {
 	var pos []string
 	for {
@@ -120,7 +102,6 @@ func parseInterspersed(fs *flag.FlagSet, args []string) ([]string, error) {
 		if len(rest) == 0 {
 			return pos, nil
 		}
-		// Take positionals up to the next flag, then parse from that flag on.
 		i := 0
 		for i < len(rest) && !(strings.HasPrefix(rest[i], "-") && len(rest[i]) > 1) {
 			i++
@@ -168,8 +149,6 @@ func isConnErr(err error) bool {
 	return ok
 }
 
-// logList prints the sources: from the running hub when reachable, else from
-// the folders on disk.
 func logList(ctx context.Context, httpc *http.Client, base, token string, c *commonFlags) error {
 	var resp struct {
 		Root    string `json:"root"`

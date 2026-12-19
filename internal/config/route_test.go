@@ -46,8 +46,6 @@ func TestResolveRouteConfigRuleValueValidation(t *testing.T) {
 	}
 }
 
-// TestRoutePredicateVocabularyIsFrozen is the 4-field anti-scope-creep
-// commitment: any unknown predicate key is a decode error, never a no-op.
 func TestRoutePredicateVocabularyIsFrozen(t *testing.T) {
 	blob := `{"route":{"enabled":true,"mode":"shadow","rules":[{"when":{"code":true,"language":"go"},"role":"coder"}]}}`
 	var lc Launch
@@ -58,7 +56,6 @@ func TestRoutePredicateVocabularyIsFrozen(t *testing.T) {
 	if !strings.Contains(err.Error(), "domain, complexity_gte, math, code") {
 		t.Fatalf("rejection does not name the frozen vocabulary: %v", err)
 	}
-	// The four allowed keys still decode.
 	ok := `{"route":{"enabled":true,"mode":"shadow","rules":[{"when":{"domain":"software","complexity_gte":2,"math":false,"code":true},"role":"coder"}]}}`
 	if err := json.Unmarshal([]byte(ok), &lc); err != nil {
 		t.Fatalf("full frozen vocabulary rejected: %v", err)

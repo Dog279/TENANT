@@ -28,12 +28,10 @@ import (
 	"tenant/internal/peering"
 )
 
-// served is a master listening on loopback: both endpoints on one port, the
-// way MasterTLS serves them.
 type served struct {
 	addr    string
 	handler *enrollHandler
-	clock   atomic.Int64 // added to the master's clock, in nanoseconds
+	clock   atomic.Int64
 
 	mu      sync.Mutex
 	refused []Refusal
@@ -55,10 +53,6 @@ func (s *served) reasons() []Reason {
 	return out
 }
 
-// serve starts the master's listener with cfg, or MasterTLS when cfg is nil,
-// and makes its address the one enrollment codes carry. The link endpoint
-// here stands in for the real one: it answers with who connected, or with
-// why that machine gets no calls.
 func (m *master) serve(t *testing.T, cfg *tls.Config) *served {
 	t.Helper()
 	s := &served{}
@@ -86,7 +80,7 @@ func (m *master) serve(t *testing.T, cfg *tls.Config) *served {
 	}
 	srv := httptest.NewUnstartedServer(mux)
 	srv.TLS = cfg
-	srv.Config.ErrorLog = log.New(io.Discard, "", 0) // refused handshakes are the point
+	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
 	s.addr = srv.Listener.Addr().String()
@@ -102,7 +96,6 @@ func ctxFor(t *testing.T) context.Context {
 	return ctx
 }
 
-// link asks the stand-in link endpoint who the master thinks id is.
 func (m *master) link(t *testing.T, s *served, id Identity) (string, error) {
 	t.Helper()
 	client := &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{
@@ -119,9 +112,6 @@ func (m *master) link(t *testing.T, s *served, id Identity) (string, error) {
 	return string(b), err
 }
 
-// post sends a raw request to the enroll endpoint as id. body makes the
-// request's body from the connection it is sent over, so that it can carry
-// a proof for that connection (enrollBody); nil sends no body.
 func (m *master) post(t *testing.T, s *served, id Identity, method string, body func(*tls.ConnectionState) []byte) int {
 	t.Helper()
 	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 20 * time.Second}, "tcp", s.addr, must(childTLS(id, m.id.Fingerprint, enrollServerName))(t))
@@ -137,8 +127,6 @@ func (m *master) post(t *testing.T, s *served, id Identity, method string, body 
 	}
 	req := must(http.NewRequest(method, "https://"+enrollServerName+EnrollPath, bytes.NewReader(b)))(t)
 	req.Close = true
-	// Written while the answer is read: a master that refuses a body too
-	// large answers before it has read all of it.
 	go func() { _ = req.Write(conn) }()
 	resp, err := http.ReadResponse(bufio.NewReader(conn), req)
 	if err != nil {
@@ -149,15 +137,10 @@ func (m *master) post(t *testing.T, s *served, id Identity, method string, body 
 	return resp.StatusCode
 }
 
-// rawBody is a body that is the same on every connection.
 func rawBody(s string) func(*tls.ConnectionState) []byte {
 	return func(*tls.ConnectionState) []byte { return []byte(s) }
 }
 
-// enrollBody is the start of what Enroll posts for code over a connection,
-// as the machine whose certificate is signer's: the code's public key and its
-// proof for that connection and certificate, then rest, which carries on the
-// JSON object and closes it.
 func enrollBody(t *testing.T, code string, signer Identity, rest string) func(*tls.ConnectionState) []byte {
 	return func(cs *tls.ConnectionState) []byte {
 		t.Helper()
@@ -174,8 +157,6 @@ func TestEnrollConfirmAndConnect(t *testing.T) {
 	s := m.serve(t, nil)
 	code := must(m.store.CreateEnrollment(m.id.Fingerprint, "box", 0, ""))(t)
 
-	// The code is one line that a peer invite parser turns away, and that
-	// says nothing in the clear.
 	if !strings.HasPrefix(code, "tntfleet2_") || strings.ContainsAny(code, " \n") {
 		t.Errorf("code = %q", code)
 	}
@@ -200,8 +181,6 @@ func TestEnrollConfirmAndConnect(t *testing.T) {
 		t.Fatalf("what Enroll returned does not save as child.json: %v", err)
 	}
 
-	// On the master: pending, pinned to the certificate of that connection,
-	// with what the machine said about itself.
 	mach := must(m.store.Machine(got.ID))(t)
 	if mach.State != StatePending || mach.Fingerprint != child.Fingerprint || mach.Reported != linuxBox || mach.Name != "box" {
 		t.Errorf("machine = %+v", mach)
@@ -210,12 +189,11 @@ func TestEnrollConfirmAndConnect(t *testing.T) {
 		t.Errorf("a pending machine was told %q, %v; want %q", answer, err, WaitingForConfirmation)
 	}
 
-	// A wrong code confirms nothing.
 	other := newIdentity(t)
 	for _, wrong := range []string{"", "12345", "1234567", "abcdef", digits + "0", ConfirmCode(m.id.Fingerprint, other.Fingerprint),
 		ConfirmCode(child.Fingerprint, m.id.Fingerprint)} {
 		if wrong == digits {
-			continue // one in a million
+			continue
 		}
 		if _, err := m.store.Confirm(m.id.Fingerprint, got.ID, wrong); !errors.Is(err, ErrWrongCode) {
 			t.Errorf("Confirm with %q = %v, want ErrWrongCode", wrong, err)
@@ -234,7 +212,6 @@ func TestEnrollConfirmAndConnect(t *testing.T) {
 		t.Fatalf("wrong codes left the machine %s", now.State)
 	}
 
-	// The right one does, typed the way it is read out.
 	confirmed, err := m.store.Confirm(m.id.Fingerprint, got.ID, " "+digits[:3]+" "+digits[3:]+" ")
 	if err != nil || confirmed.State != StateConfirmed || confirmed.ConfirmedAt.IsZero() {
 		t.Fatalf("Confirm = %+v, %v", confirmed, err)
@@ -267,7 +244,6 @@ func TestEnrollExpiredCode(t *testing.T) {
 	code := must(m.store.CreateEnrollment(m.id.Fingerprint, "box", time.Minute, ""))(t)
 	child := newIdentity(t)
 
-	// The master's clock passes the code's end; the child's has not.
 	s.clock.Store(int64(2 * time.Minute))
 	if _, _, err := Enroll(ctxFor(t), code, child, linuxBox); err == nil || !strings.Contains(err.Error(), "403") {
 		t.Fatalf("Enroll with an expired code: %v", err)
@@ -284,7 +260,6 @@ func TestEnrollExpiredCode(t *testing.T) {
 		t.Errorf("an expired code enrolled %+v", list)
 	}
 
-	// A code past its end on the child's own clock is not even sent.
 	old := enrollCode{Name: "box", Addresses: []string{s.addr}, Fingerprint: m.id.Fingerprint, Seed: fuzzSeed, Expires: time.Now().Add(-time.Minute).Unix()}
 	if _, _, err := Enroll(ctxFor(t), old.encode(), child, linuxBox); err == nil || !strings.Contains(err.Error(), "expired") {
 		t.Errorf("Enroll with a code that expired here: %v", err)
@@ -293,7 +268,6 @@ func TestEnrollExpiredCode(t *testing.T) {
 		t.Error("an expired code was sent to the master")
 	}
 
-	// Long after, the record of the code is dropped.
 	s.clock.Store(int64(enrollKeep + time.Hour))
 	if err := m.store.SetAddresses([]string{"10.0.0.1:1"}); err != nil {
 		t.Fatal(err)
@@ -325,8 +299,6 @@ func TestEnrollReplayedCode(t *testing.T) {
 			t.Errorf("replay record = %+v", r)
 		}
 	}
-	// The machine the code did enroll retrying it is refused the same way:
-	// spent is spent.
 	if _, _, err := Enroll(ctxFor(t), code, first, linuxBox); err == nil {
 		t.Error("a spent code worked again for the same machine")
 	}
@@ -410,7 +382,6 @@ func TestEnrollRateLimit(t *testing.T) {
 		}
 	}
 	good := must(m.store.CreateEnrollment(m.id.Fingerprint, "box", 0, ""))(t)
-	// Over the limit: guesses and a good code alike wait the minute out.
 	for i := range 3 {
 		if err := guess(); err == nil || !strings.Contains(err.Error(), "429") {
 			t.Fatalf("guess %d over the limit: %v", i, err)
@@ -420,30 +391,23 @@ func TestEnrollRateLimit(t *testing.T) {
 		t.Fatalf("a good code over the limit: %v", err)
 	}
 	want := slices.Repeat([]Reason{RefusedUnknownCode}, enrollAttempts)
-	want = append(want, RefusedRateLimit) // once, not once per attempt of the flood
+	want = append(want, RefusedRateLimit)
 	if got := s.reasons(); !slices.Equal(got, want) {
 		t.Errorf("audit = %v, want %v", got, want)
 	}
 	if list := must(m.store.Machines())(t); len(list) != 0 {
 		t.Fatalf("enrolled while limited: %+v", list)
 	}
-	// The limit did not spend the code: a minute later it enrolls.
 	s.clock.Add(int64(enrollWindow))
 	if _, _, err := Enroll(ctxFor(t), good, child, linuxBox); err != nil {
 		t.Errorf("after the window: %v", err)
 	}
 }
 
-// An answer sent while the request body is unread closes the connection with
-// data pending, which resets it: the machine then sees a dropped connection in
-// place of the reason. (TestEnrollRateLimit on CI's Windows runner: a 429 that
-// arrived as "forcibly closed by the remote host".) So the refusals that need
-// nothing from the body read it first all the same: here no certificate, and
-// a source over its limit.
 func TestEnrollReadsTheBodyBeforeItAnswers(t *testing.T) {
 	m := newMaster(t)
 	h := newEnrollHandler(m.store, nil, nil, nil)
-	for i := range enrollAttempts + 2 { // the last two are over the limit
+	for i := range enrollAttempts + 2 {
 		body := &readToEnd{r: strings.NewReader(strings.Repeat("x", 10<<10))}
 		w := &answerSpy{ResponseRecorder: httptest.NewRecorder(), body: body}
 		h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, EnrollPath, body))
@@ -457,7 +421,6 @@ func TestEnrollReadsTheBodyBeforeItAnswers(t *testing.T) {
 	}
 }
 
-// readToEnd notes when its reader has been read to the end.
 type readToEnd struct {
 	r   io.Reader
 	end bool
@@ -469,7 +432,6 @@ func (b *readToEnd) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// answerSpy notes, as the status is written, whether the body had been read.
 type answerSpy struct {
 	*httptest.ResponseRecorder
 	body *readToEnd
@@ -496,8 +458,6 @@ func TestAttemptLimiter(t *testing.T) {
 		t.Error("the window did not start over")
 	}
 
-	// A full table refuses new sources, says so once, and keeps counting
-	// the ones it knows; it empties as windows end.
 	full := attemptLimiter{max: 2, window: time.Minute}
 	for i := range maxEnrollSources {
 		if ok, _ := full.allow(fmt.Sprint("source-", i), t0); !ok {
@@ -524,7 +484,7 @@ func TestAttemptLimiter(t *testing.T) {
 		"192.0.2.7:5000":                "192.0.2.7",
 		"[::ffff:192.0.2.7]:5000":       "192.0.2.7",
 		"[2001:db8:1:2:aaaa::1]:5000":   "2001:db8:1:2::/64",
-		"[2001:db8:1:2:bbbb::2]:6000":   "2001:db8:1:2::/64", // the same host's other address
+		"[2001:db8:1:2:bbbb::2]:6000":   "2001:db8:1:2::/64",
 		"[2001:db8:1:3::1]:5000":        "2001:db8:1:3::/64",
 		"[fe80::1%eth0]:5000":           "fe80::/64",
 		"not an address":                "not an address",
@@ -537,8 +497,6 @@ func TestAttemptLimiter(t *testing.T) {
 	}
 }
 
-// What the endpoint does with bodies that are not an enrollment. None of it
-// spends a code.
 func TestEnrollRequestRefusals(t *testing.T) {
 	m := newMaster(t)
 	s := m.serve(t, nil)
@@ -548,12 +506,9 @@ func TestEnrollRequestRefusals(t *testing.T) {
 	valid := func(rest string) func(*tls.ConnectionState) []byte {
 		return enrollBody(t, code, child, `,"os":"linux","ceiling":"full"`+rest)
 	}
-	// A valid request and a second value. (Two whole requests no longer fit
-	// in maxEnrollBody: a key and proof are about 10 KiB in base64.)
 	twice := func(cs *tls.ConnectionState) []byte {
 		return append(valid(`}`)(cs), `{"os":"linux","ceiling":"full"}`...)
 	}
-	// The code's key, signing for another machine's certificate.
 	forOther := enrollBody(t, code, newIdentity(t), `,"os":"linux","ceiling":"full"}`)
 	short := base64.StdEncoding.EncodeToString(make([]byte, 64))
 
@@ -593,8 +548,6 @@ func TestEnrollRequestRefusals(t *testing.T) {
 			}
 		})
 	}
-	// A proof read off one connection is no proof on another: the first
-	// connection here sends nothing that enrolls, the second its proof.
 	var lifted []byte
 	if got := m.post(t, s, child, "POST", func(cs *tls.ConnectionState) []byte {
 		lifted = valid(`}`)(cs)
@@ -611,7 +564,6 @@ func TestEnrollRequestRefusals(t *testing.T) {
 	if list := must(m.store.Machines())(t); len(list) != 0 {
 		t.Fatalf("a refused request enrolled %+v", list)
 	}
-	// A key this master does not know is skipped, and the code still works.
 	if got := m.post(t, s, child, "POST", valid(`,"user":"svc","hostname":"later"}`)); got != http.StatusOK {
 		t.Fatalf("a valid request with one more key: status %d", got)
 	}
@@ -621,15 +573,11 @@ func TestEnrollRequestRefusals(t *testing.T) {
 	}
 }
 
-// The handler takes a machine's certificate from the connection. A request
-// that did not come over TLS with one has nothing to pin.
 func TestEnrollHandlerRefusesWithoutACertificate(t *testing.T) {
 	m := newMaster(t)
 	code := must(m.store.CreateEnrollment(m.id.Fingerprint, "box", 0, ""))(t)
 	var refused []Refusal
 	h := NewEnrollHandler(m.store, func(r Refusal) { refused = append(refused, r) }, nil)
-	// The code's own key, with a signature of the right size: only the
-	// missing certificate is wrong.
 	key := must(parseEnrollCode(code))(t).key()
 	sig := must(key.Sign(nil, []byte("x"), &mldsa.Options{Context: enrollContext}))(t)
 	body := `{"key":"` + base64.StdEncoding.EncodeToString(key.PublicKey().Bytes()) + `","proof":"` + base64.StdEncoding.EncodeToString(sig) +
@@ -654,7 +602,6 @@ func TestEnrollHandlerRefusesWithoutACertificate(t *testing.T) {
 	if list := must(m.store.Machines())(t); len(list) != 0 {
 		t.Errorf("enrolled without a certificate: %+v", list)
 	}
-	// With no callbacks at all it still refuses.
 	rec = httptest.NewRecorder()
 	NewEnrollHandler(m.store, nil, nil).ServeHTTP(rec, httptest.NewRequest("POST", EnrollPath, strings.NewReader(body)))
 	if rec.Code != http.StatusForbidden {
@@ -674,22 +621,18 @@ func TestEnrollSwitchedOff(t *testing.T) {
 		t.Fatal("EnrollOpen after switching off")
 	}
 	child := newIdentity(t)
-	// On the one port a new machine does not get past the handshake now, so
-	// the handler never runs.
 	if _, _, err := Enroll(ctxFor(t), code, child, linuxBox); err == nil {
 		t.Fatal("enrolled with enrollment switched off")
 	}
 	if refused, _ := s.audit(); len(refused) != 0 {
 		t.Errorf("the handler was reached: %+v", refused)
 	}
-	// A machine already pinned reaches it and is told no.
 	if got := m.post(t, s, pinned, "POST", enrollBody(t, code, pinned, `,"os":"linux","ceiling":"full"}`)); got != http.StatusServiceUnavailable {
 		t.Errorf("status = %d", got)
 	}
 	if got := s.reasons(); !slices.Equal(got, []Reason{RefusedOff}) {
 		t.Errorf("audit = %v", got)
 	}
-	// The link is not part of the switch.
 	if answer, err := m.link(t, s, pinned); err != nil || !validID(answer) {
 		t.Errorf("link with enrollment off: %q, %v", answer, err)
 	}
@@ -705,10 +648,6 @@ func TestEnrollSwitchedOff(t *testing.T) {
 	}
 }
 
-// Whether enrollment is on is read with the code, under fleet.json's lock,
-// in the step that spends it. The handler looks before it checks the proof;
-// switched off between that look and the spending, the code was spent and a
-// pending machine written all the same (TEN-664). The code stays good.
 func TestEnrollSwitchedOffIsReadWithTheCode(t *testing.T) {
 	m := newMaster(t)
 	code := must(m.store.CreateEnrollment(m.id.Fingerprint, "box", 0, ""))(t)
@@ -732,8 +671,6 @@ func TestEnrollSwitchedOffIsReadWithTheCode(t *testing.T) {
 	}
 }
 
-// Served on a port of its own, the enroll endpoint refuses by itself when
-// it is switched off or the fleet cannot be read.
 func TestEnrollOnItsOwnPort(t *testing.T) {
 	m := newMaster(t)
 	s := m.serve(t, must(MasterEnrollTLS(m.id))(t))
@@ -763,7 +700,6 @@ func TestEnrollOnItsOwnPort(t *testing.T) {
 	if _, _, err := Enroll(ctxFor(t), code, child, linuxBox); err != nil {
 		t.Errorf("neither refusal should have spent the code: %v", err)
 	}
-	// No link is served here: a new machine is nobody to Identify.
 	if _, err := m.link(t, s, newIdentity(t)); err == nil {
 		t.Error("a stranger was identified")
 	}
@@ -785,20 +721,16 @@ func TestEnrollConflicts(t *testing.T) {
 		return reasons[len(reasons)-1]
 	}
 
-	// One certificate, one machine.
 	child := newIdentity(t)
 	first := must(enroll(must(m.store.CreateEnrollment(m.id.Fingerprint, "one", 0, ""))(t), child))(t)
 	second := must(m.store.CreateEnrollment(m.id.Fingerprint, "two", 0, ""))(t)
 	if _, err := enroll(second, child); err == nil || last() != RefusedConflict {
 		t.Errorf("one certificate enrolled twice: %v, audit %s", err, last())
 	}
-	// That refusal did not spend the code.
 	if _, err := enroll(second, newIdentity(t)); err != nil {
 		t.Errorf("the code a conflict refused: %v", err)
 	}
 
-	// A revoked machine's name is free, and a machine enrolled under it
-	// starts clean: another id.
 	if err := m.store.Revoke(first.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -807,7 +739,6 @@ func TestEnrollConflicts(t *testing.T) {
 		t.Error("a new machine under an old name got the old id without being asked to")
 	}
 
-	// Adopting: the new machine takes the revoked machine's id.
 	if _, err := m.store.CreateEnrollment(m.id.Fingerprint, "heir", 0, again.ID); err == nil {
 		t.Error("made a code that adopts the id of a machine that is not revoked")
 	}
@@ -823,12 +754,10 @@ func TestEnrollConflicts(t *testing.T) {
 	if heir.ID != first.ID || mach.Name != "heir" || mach.State != StatePending || mach.Fingerprint != heirID.Fingerprint || !mach.RevokedAt.IsZero() {
 		t.Errorf("adopted machine = %+v (child got id %s, want %s)", mach, heir.ID, first.ID)
 	}
-	// The old certificate of that id is gone with the old record.
 	if _, err := m.link(t, s, child); err == nil {
 		t.Error("the revoked machine's certificate works again after its id was adopted")
 	}
 
-	// A code whose id to adopt is no longer a revoked machine enrolls nothing.
 	if err := m.store.Revoke(again.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -843,8 +772,6 @@ func TestEnrollConflicts(t *testing.T) {
 		t.Errorf("alerts = %+v", alerts)
 	}
 
-	// A name that got taken behind a code's back (nothing in this package
-	// lets that happen; a file put there by hand could) enrolls nothing.
 	taken := must(m.store.CreateEnrollment(m.id.Fingerprint, "taken", 0, ""))(t)
 	var d fileData
 	if err := json.Unmarshal(must(os.ReadFile(StorePath(m.dir)))(t), &d); err != nil {
@@ -858,8 +785,6 @@ func TestEnrollConflicts(t *testing.T) {
 	}
 }
 
-// A master that takes the connection and then says nothing does not hold
-// the child for longer than the child is willing to wait.
 func TestEnrollGivesUpOnASilentMaster(t *testing.T) {
 	m := newMaster(t)
 	ln := must(tls.Listen("tcp", "127.0.0.1:0", must(MasterEnrollTLS(m.id))(t)))(t)
@@ -870,7 +795,7 @@ func TestEnrollGivesUpOnASilentMaster(t *testing.T) {
 		if err != nil {
 			return
 		}
-		_, _ = io.Copy(io.Discard, c) // reads the request, never answers
+		_, _ = io.Copy(io.Discard, c)
 		hung <- c
 	}()
 	code := enrollCode{Name: "box", Addresses: []string{ln.Addr().String()}, Fingerprint: m.id.Fingerprint, Seed: fuzzSeed, Expires: time.Now().Add(time.Hour).Unix()}
@@ -921,7 +846,6 @@ func TestCreateEnrollment(t *testing.T) {
 		t.Errorf("the code ends %s, want %s from now", end, DefaultEnrollTTL)
 	}
 
-	// A new code for the name replaces the one not spent: the lost code is dead.
 	newer := must(s.CreateEnrollment(fp, "BOX", time.Hour, ""))(t)
 	child := newIdentity(t)
 	var why *Refusal
@@ -936,7 +860,6 @@ func TestCreateEnrollment(t *testing.T) {
 		t.Error("made a code for a name a machine has")
 	}
 
-	// No address, no code: a child could not dial anything.
 	bare := Open(t.TempDir())
 	if _, err := bare.CreateEnrollment(fp, "box", 0, ""); err == nil {
 		t.Error("made a code with no master address in it")
@@ -950,7 +873,6 @@ func TestParseEnrollCode(t *testing.T) {
 	if got, err := parseEnrollCode("\t" + good.encode() + "\r\n"); err != nil || got.Name != "box" || len(got.Addresses) != 2 {
 		t.Fatalf("the good code: %+v, %v", got, err)
 	}
-	// A real peer invite is named for what it is.
 	invite := must(peering.Invite{Name: "hub", URL: "https://hub:1", Secret: "s", InstanceID: "i", Expiry: later}.Encode())(t)
 	if _, err := parseEnrollCode(invite); err == nil || !strings.Contains(err.Error(), "peer invite") {
 		t.Errorf("a peer invite: %v", err)
@@ -994,20 +916,17 @@ func TestParseEnrollCode(t *testing.T) {
 			t.Errorf("%s: refused, but returned %+v", name, got)
 		}
 	}
-	// A code from a master before ML-DSA-87 is named for what it is.
 	old := oldCodePrefix + strings.TrimPrefix(good.encode(), codePrefix)
 	if got, err := parseEnrollCode(old); err == nil || !strings.Contains(err.Error(), "ML-DSA-87") || got.Seed != "" {
 		t.Errorf("a tntfleet1_ code: %+v, %v", got, err)
 	}
 }
 
-// The child's side of an enrollment that cannot go through.
 func TestEnrollDialing(t *testing.T) {
 	m := newMaster(t)
 	s := m.serve(t, nil)
 	child := newIdentity(t)
 
-	// A dead address first: the next one is tried.
 	dead := must(net.Listen("tcp", "127.0.0.1:0"))(t)
 	deadAddr := dead.Addr().String()
 	dead.Close()
@@ -1019,7 +938,6 @@ func TestEnrollDialing(t *testing.T) {
 		t.Fatalf("Enroll past a dead address: %+v, %v", got, err)
 	}
 
-	// A server that is not the master named in the code: nothing is sent.
 	impostor := newIdentity(t)
 	forged := enrollCode{Name: "trap", Addresses: []string{s.addr}, Fingerprint: impostor.Fingerprint, Seed: fuzzSeed, Expires: time.Now().Add(time.Hour).Unix()}
 	before, _ := s.audit()
@@ -1030,7 +948,6 @@ func TestEnrollDialing(t *testing.T) {
 		t.Error("the proof was sent to a server that is not the master")
 	}
 
-	// What this machine says about itself is checked before anything is dialed.
 	next := must(m.store.CreateEnrollment(m.id.Fingerprint, "next", 0, ""))(t)
 	for name, self := range map[string]Reported{
 		"no sandbox":  {OS: "linux", Ceiling: "full"},
@@ -1055,13 +972,11 @@ func TestEnrollDialing(t *testing.T) {
 	if after, _ := s.audit(); len(after) != len(before) {
 		t.Errorf("a refused local call reached the master: %+v", after[len(before):])
 	}
-	// None of that spent the code.
 	if _, _, err := Enroll(ctxFor(t), next, newIdentity(t), linuxBox); err != nil {
 		t.Errorf("the untouched code: %v", err)
 	}
 }
 
-// A master that answers nonsense is not believed.
 func TestEnrollDistrustsTheAnswer(t *testing.T) {
 	m := newMaster(t)
 	for name, answer := range map[string]string{
@@ -1086,11 +1001,6 @@ func TestEnrollDistrustsTheAnswer(t *testing.T) {
 	}
 }
 
-// A machine's words are bounded, and words that were cut say so: they end
-// in "…", and not in the middle of a word. A machine's reason for refusing an
-// update ends with the command that would make it take one, and cut at 200
-// bytes without a mark it ended "or on this machine `tenan" (TEN-657). What
-// Tenant itself says there fits whole.
 func TestClipMarksWhatItCut(t *testing.T) {
 	own := "fleet: update: the master sent no release checksums or signature with the update, and this machine takes only an update whose release it verified " +
 		"(update the master's Tenant, or on this machine `tenant child updates master`)"
@@ -1106,7 +1016,6 @@ func TestClipMarksWhatItCut(t *testing.T) {
 	if last := words[len(words)-1]; !strings.Contains(" a machine may say great deal about why it refused ", " "+last+" ") {
 		t.Errorf("cut in the middle of a word: it ends %q", last)
 	}
-	// One word longer than everything is cut where it must be, and marked.
 	if got := clip(strings.Repeat("x", 3*clipMost)); len(got) > clipMost || !strings.HasSuffix(got, "x…") {
 		t.Errorf("clip of one long word ends %q (%d bytes)", got[len(got)-8:], len(got))
 	}
@@ -1115,10 +1024,6 @@ func TestClipMarksWhatItCut(t *testing.T) {
 	}
 }
 
-// TEN-553: a master may confirm a machine as it enrolls, on the strength of
-// its code. The hook is told of the pending machine and where it came from
-// before the machine is answered; when it says yes the machine is told, and
-// has no digits to show. When it says no, the digits are there as before.
 func TestEnrollConfirmedByItsCode(t *testing.T) {
 	m := newMaster(t)
 	s := m.serve(t, nil)
@@ -1155,8 +1060,6 @@ func TestEnrollConfirmedByItsCode(t *testing.T) {
 	}
 }
 
-// The proof of an enrollment is for one connection and one certificate, and
-// the code's seed is never sent.
 func TestEnrollProofIsBoundToItsConnection(t *testing.T) {
 	dir := t.TempDir()
 	id := must(MintIdentity(MasterIdentityPath(dir)))(t)
@@ -1185,7 +1088,6 @@ func TestEnrollProofIsBoundToItsConnection(t *testing.T) {
 		t.Helper()
 		return must(tls.Dial("tcp", addr, must(childTLS(as, id.Fingerprint, enrollServerName))(t)))(t)
 	}
-	// prove signs for conn, as the machine with that fingerprint.
 	prove := func(conn *tls.Conn, fingerprint string) []byte {
 		t.Helper()
 		cs := conn.ConnectionState()
@@ -1219,12 +1121,9 @@ func TestEnrollProofIsBoundToItsConnection(t *testing.T) {
 	if bytes.Contains(body, []byte(ec.Seed)) {
 		t.Fatal("the request carries the code's seed")
 	}
-	// The same bytes on another connection are no proof there.
 	if got := post(dial(child), body); got != http.StatusForbidden || last() != RefusedBadProof {
 		t.Fatalf("a proof replayed on another connection: status %d, refused as %q", got, last())
 	}
-	// Nor is a proof for one certificate a proof for another, on its own
-	// connection.
 	thief := dial(other)
 	if got := post(thief, prove(thief, child.Fingerprint)); got != http.StatusForbidden || last() != RefusedBadProof {
 		t.Fatalf("a proof for another machine's certificate: status %d, refused as %q", got, last())
@@ -1232,7 +1131,6 @@ func TestEnrollProofIsBoundToItsConnection(t *testing.T) {
 	if machines := must(store.Machines())(t); len(machines) != 0 {
 		t.Fatalf("a refused proof enrolled %d machines", len(machines))
 	}
-	// On its own connection it enrolls the certificate of that connection.
 	if got := post(first, body); got != http.StatusOK {
 		t.Fatalf("the proof on its own connection: status %d, refused as %q", got, last())
 	}
@@ -1240,12 +1138,10 @@ func TestEnrollProofIsBoundToItsConnection(t *testing.T) {
 	if len(machines) != 1 || machines[0].Fingerprint != child.Fingerprint || machines[0].State != StatePending {
 		t.Fatalf("enrolled: %+v", machines)
 	}
-	// The code is spent: a good proof on a new connection is a replay.
 	again := dial(other)
 	if got := post(again, prove(again, other.Fingerprint)); got != http.StatusForbidden || last() != RefusedReplay {
 		t.Fatalf("a spent code: status %d, refused as %q", got, last())
 	}
-	// fleet.json knows the key by its hash and holds nothing that enrolls.
 	raw := must(os.ReadFile(StorePath(dir)))(t)
 	if bytes.Contains(raw, []byte(ec.Seed)) || !bytes.Contains(raw, []byte(hashKey(key.PublicKey().Bytes()))) {
 		t.Error("fleet.json holds the code's seed, or not the hash of its key")

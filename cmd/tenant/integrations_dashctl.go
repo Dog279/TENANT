@@ -1,12 +1,5 @@
 package main
 
-// integrations_dashctl.go adapts the skill-config control to
-// dashboard.IntegrationsControl (TEN-206): the web Integrations page reuses the
-// SAME /configure machinery as the TUI. The dashboard's control is built
-// WITHOUT the Atlassian-MCP connector — OAuth-server connects go through the
-// MCP page (TEN-205) on the hybrid model — so this surface covers key-based
-// integrations + probe + clear. No business logic forks.
-
 import "tenant/internal/dashboard"
 
 type dashIntegrations struct{ c *skillCfgControl }
@@ -16,7 +9,7 @@ func (d dashIntegrations) Integrations() []dashboard.IntegrationView {
 	out := make([]dashboard.IntegrationView, 0, len(in))
 	for _, s := range in {
 		if s.Legacy {
-			continue // hide wizard-only skills; show the /configure framework catalog
+			continue
 		}
 		out = append(out, dashboard.IntegrationView{
 			ID:         s.ID,
@@ -49,9 +42,6 @@ func (d dashIntegrations) Fields(id string) ([]dashboard.IntegrationField, error
 	return out, nil
 }
 
-// Configure stores credentials only (noEnable=true) so the dashboard request
-// never blocks on an auto-probe that might open a host browser. The operator
-// verifies with Test (async) afterward.
 func (d dashIntegrations) Configure(id string, values map[string]string) (string, error) {
 	args := []string{id}
 	for k, v := range values {
@@ -62,9 +52,6 @@ func (d dashIntegrations) Configure(id string, values map[string]string) (string
 
 func (d dashIntegrations) Probe(id string) (string, error) { return d.c.SkillProbe(id) }
 
-// Disconnect clears the integration's first required field — which the
-// skill-config layer treats as a disable trigger (clearing a required field
-// auto-disables the integration).
 func (d dashIntegrations) Disconnect(id string) (string, error) {
 	fields, err := d.c.SkillFields(id)
 	if err != nil {

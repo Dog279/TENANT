@@ -17,9 +17,6 @@ import (
 	"tenant/internal/logs/store"
 )
 
-// seedLogbook gives the fixture a log book: sess_a's events (by session, and
-// by its runs' traces), one in the security log, sess_b's and sess_c's, and a
-// system event; their text lines; and an archive holding sess_a and sess_b.
 func (fx *fixture) seedLogbook(t *testing.T) {
 	t.Helper()
 	root := fx.d.logsDir()
@@ -86,7 +83,6 @@ func (fx *fixture) logbookMsgs(t *testing.T) []string {
 	return out
 }
 
-// logsText is every byte under the logs root, archives decompressed.
 func (fx *fixture) logsText(t *testing.T) string {
 	t.Helper()
 	var b bytes.Buffer
@@ -113,10 +109,6 @@ func (fx *fixture) logsText(t *testing.T) string {
 	return b.String()
 }
 
-// Forgetting a session previews, then removes, its events and its runs'
-// events from the log book: the store, the text files and the archive. Its
-// security record is tombstoned, other sessions stay, and no copy of its text
-// is left in any file.
 func TestForgetSessionClearsTheLogBook(t *testing.T) {
 	fx := newFixture(t)
 	fx.seedLogbook(t)
@@ -166,8 +158,6 @@ func TestForgetSessionClearsTheLogBook(t *testing.T) {
 	}
 }
 
-// An export carries the log book's events with their sensitive fields; one
-// agent's export carries only its sessions' and runs' events.
 func TestExportIncludesTheLogBook(t *testing.T) {
 	fx := newFixture(t)
 	fx.seedLogbook(t)
@@ -180,8 +170,6 @@ func TestExportIncludesTheLogBook(t *testing.T) {
 	if len(evs) != 6 || res.Rows["logbook.jsonl"] != 6 {
 		t.Fatalf("exported %d log book events (%d counted), want 6", len(evs), res.Rows["logbook.jsonl"])
 	}
-	// The event's wire form: data as an object, dtypes upper case for a
-	// sensitive field (internal/logs/event/json.go).
 	data, _ := evs[0]["data"].(map[string]any)
 	dtypes, _ := evs[0]["dtypes"].(string)
 	var sensitive bool
@@ -200,8 +188,6 @@ func TestExportIncludesTheLogBook(t *testing.T) {
 	}
 }
 
-// Status counts the backups made before the last forget that are still
-// where they were written.
 func TestBackupsBeforeTheLastForget(t *testing.T) {
 	fx := newFixture(t)
 	dir := t.TempDir()

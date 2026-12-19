@@ -9,42 +9,23 @@ import (
 	"tenant/internal/logs/event"
 )
 
-// A privacy request removes a forgotten session from the log book
-// (docs/design/logging-v2.md §6.5): its events leave every log but security,
-// and in security a tombstone empties each record and keeps what the chain
-// needs to verify (§10.2).
-
-// Match selects the events of forgotten sessions and runs.
 type Match struct {
-	Sessions map[string]bool // session_id values
-	Traces   map[string]bool // trace_id values as text: runtrace's 32 hex characters, or any other ID
+	Sessions map[string]bool
+	Traces   map[string]bool
 }
 
-// Selects reports whether m selects an event carrying these IDs.
 func (m Match) Selects(session, trace string) bool {
 	return session != "" && m.Sessions[session] || trace != "" && m.Traces[trace]
 }
 
-// Tombstone is the message of a security record a privacy request emptied.
-// Its data and salt are gone; its record number, data_hash and hash stay, so
-// the chain still verifies, and with the salt gone nobody can confirm a
-// guessed value against the hash.
 const Tombstone = "«deleted by a privacy request»"
 
-// hit is one event a Match selects.
 type hit struct {
 	seq, logID, level, timeNS, bytes int64
 	log                              string
 	security                         bool
 }
 
-// hits finds the events m selects, oldest first, on a reader connection.
-// Security records already tombstoned are left out, so a second Forget finds
-// nothing to do.
-//
-// ponytail: no index covers session_id, so this reads every event that has a
-// session or a trace (about a second at the 2 GB budget); add an index on
-// session_id if forgets ever get frequent.
 func (s *Store) hits(ctx context.Context, m Match) ([]hit, error) {
 	if len(m.Sessions) == 0 && len(m.Traces) == 0 {
 		return nil, nil
@@ -74,13 +55,8 @@ func (s *Store) hits(ctx context.Context, m Match) ([]hit, error) {
 	return out, rows.Err()
 }
 
-// forgetChunk bounds the rows one Forget transaction touches, as retention
-// does, so the writers waiting on the lock are not held up for long.
 const forgetChunk = 500
 
-// Matching calls fn with each event m selects, oldest first, sensitive fields
-// included: a deletion preview and a privacy export read through it.
-// Security records already tombstoned are left out.
 func (s *Store) Matching(ctx context.Context, m Match, fn func(event.Event) error) error {
 	hs, err := s.hits(ctx, m)
 	if err != nil {
@@ -110,24 +86,12 @@ func (s *Store) each(ctx context.Context, seqs []any, fn func(event.Event) error
 	return err
 }
 
-// ForgetResult is what Forget changed.
 type ForgetResult struct {
-	Deleted    map[string]int // events deleted, per log
-	Tombstoned int            // security records emptied
-	// Busy reports that another connection was reading during the final
-	// checkpoint, so older copies of the freed pages may stay in the WAL
-	// until the next one.
-	Busy bool
+	Deleted    map[string]int
+	Tombstoned int
+	Busy       bool
 }
 
-// Forget removes the events m selects by the house recipe (internal/privacy):
-//   - rows are deleted on the writer connection, whose secure_delete zeroes
-//     the space they held, with their full-text rows in the same transaction
-//     and their rollups and log sizes taken down;
-//   - a security record is tombstoned instead: Tombstone replaces its
-//     message, and its data and salt are cleared;
-//   - then the full-text index is optimized, so no deleted words stay in its
-//     segments, and the WAL is checkpointed and truncated.
 func (s *Store) Forget(ctx context.Context, m Match) (ForgetResult, error) {
 	res := ForgetResult{Deleted: map[string]int{}}
 	hs, err := s.hits(ctx, m)

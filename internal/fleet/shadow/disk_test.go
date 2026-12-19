@@ -28,9 +28,6 @@ import (
 	"tenant/internal/memory/semantic"
 )
 
-// helperEnv makes the test binary stand in for another Tenant process that
-// owns the fleet's memory: "crash" writes, snapshots, writes again and waits
-// to be killed; "load" loads one machine's memory and reports what it cost.
 const helperEnv = "TENANT_SHADOW_HELPER"
 
 func TestMain(m *testing.M) {
@@ -51,7 +48,6 @@ func helper(mode string) error {
 		return err
 	}
 	defer key.Close()
-	// No background snapshots: what reaches the disk is what this asks for.
 	s, err := OpenStore(os.Getenv("TENANT_SHADOW_DIR"), key, os.Getenv("TENANT_SHADOW_RECIPIENT"), Options{FlushAfter: time.Hour, IdleAfter: time.Hour})
 	if err != nil {
 		return err
@@ -81,12 +77,11 @@ func helper(mode string) error {
 				return err
 			}
 		}
-		// Work that would use SQLite's temporary space, if it were on disk.
 		if _, err := p.Episodic.DB().Exec(`CREATE TEMP TABLE scratch AS SELECT * FROM episodes ORDER BY response DESC`); err != nil {
 			return err
 		}
 		fmt.Println("written")
-		time.Sleep(time.Hour) // the parent kills this process here
+		time.Sleep(time.Hour)
 		return errors.New("not killed")
 	case "load":
 		before, _, _ := processMemory()
@@ -99,8 +94,6 @@ func helper(mode string) error {
 		episodes, _ := p.Episodic.Count(ctx, true)
 		facts, _ := p.Semantic.Count(ctx, true, true)
 		_, peak, ok := processMemory()
-		// What stays for as long as the machine is loaded: the Go heap gives
-		// back what the load used and no longer needs.
 		runtime.GC()
 		debug.FreeOSMemory()
 		kept, _, _ := processMemory()
@@ -126,21 +119,17 @@ func token() string {
 
 const sqliteMagic = "SQLite format 3\x00"
 
-// readable lists the files under root that hold any of the needles in the
-// clear.
 func readable(t testing.TB, root string, needles ...string) []string {
 	t.Helper()
 	var hits []string
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil // gone between the listing and the look: a temporary file, renamed
+			return nil
 		}
 		if err != nil || !d.Type().IsRegular() {
 			return err
 		}
 		if d.Name() == lockFile {
-			// Windows will not let another handle read a locked file. It
-			// is empty, which its size shows.
 			if info, err := d.Info(); err != nil || info.Size() != 0 {
 				hits = append(hits, fmt.Sprintf("%s is not empty", path))
 			}
@@ -164,11 +153,6 @@ func readable(t testing.TB, root string, needles ...string) []string {
 	return hits
 }
 
-// readUnlessGone reads path, trying again for a second while Windows refuses
-// it (a sharing violation while the store has it open or renames it). A file
-// that is gone meanwhile, a temporary one renamed into place, is forgiven:
-// gone is true, and the walk reads it under its final name. A file that is
-// there and still cannot be read fails the test.
 func readUnlessGone(t testing.TB, path string) (raw []byte, gone bool) {
 	t.Helper()
 	var err error
@@ -186,8 +170,6 @@ func readUnlessGone(t testing.TB, path string) (raw []byte, gone bool) {
 	return nil, false
 }
 
-// watch records the name of everything that appears under the roots until
-// stop is called. It reads no file, so it gets in nobody's way.
 func watch(roots ...string) (stop func() map[string]bool) {
 	seen := map[string]bool{}
 	quit, done := make(chan struct{}), make(chan struct{})
@@ -217,9 +199,6 @@ func watch(roots ...string) (stop func() map[string]bool) {
 	}
 }
 
-// The control for the next test: with SQLite's temporary storage on disk, the
-// same work does make a temporary file, and sqliteTempFiles sees it. Without
-// this, "no temporary file was seen" would prove nothing.
 func sortSpills(t *testing.T, db *sql.DB) (during []string) {
 	t.Helper()
 	rows, err := db.Query(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 30000)
@@ -229,17 +208,12 @@ func sortSpills(t *testing.T, db *sql.DB) (during []string) {
 	if !rows.Next() {
 		t.Fatal("the sort returned nothing")
 	}
-	// Mid-result: the sorter has taken everything in and is holding it.
 	during, _ = sqliteTempFiles()
 	return during
 }
 
 func TestMemDB_SQLiteKeepsItsWorkingFilesInRAM(t *testing.T) {
 	if raceEnabled {
-		// Sorts and temporary tables of 30,000 rows in a SQLite that is itself
-		// Go code: about seventy times slower under the race detector (3 s
-		// becomes 4 minutes on four cores, and on CI's runner the package
-		// ran past its ten), and nothing here runs beside anything else.
 		t.Skip("minutes of single-threaded SQLite under the race detector; run without -race")
 	}
 	ctx := context.Background()
@@ -250,8 +224,6 @@ func TestMemDB_SQLiteKeepsItsWorkingFilesInRAM(t *testing.T) {
 	_, supported := sqliteTempFiles()
 	cwd := files(t, ".")
 
-	// The control: an in-memory database as the driver opens one by default,
-	// told to keep temporary storage in files.
 	control, err := sql.Open("sqlite", ":memory:?_pragma=temp_store(1)")
 	must(t, err)
 	defer control.Close()
@@ -273,7 +245,6 @@ func TestMemDB_SQLiteKeepsItsWorkingFilesInRAM(t *testing.T) {
 		t.Fatalf("the control's temporary files outlived it: %v", left)
 	}
 
-	// A shadow's database, from a serialized image as a loaded shadow is.
 	p := newTestPair(t, nil, nil)
 	fillSynthetic(t, p.es, p.ss, 60, 30)
 	ep, sem := p.images(t)
@@ -307,8 +278,6 @@ func TestMemDB_SQLiteKeepsItsWorkingFilesInRAM(t *testing.T) {
 		_, err = db.Exec(`CREATE TEMP TABLE big AS WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 30000) SELECT i, hex(randomblob(150)) AS r FROM n`)
 		must(t, err)
 		none("with a large temporary table")
-		// A transaction large enough to spill a journal, rolled back; an
-		// index build; a VACUUM, which copies the whole database.
 		tx, err := db.Begin()
 		must(t, err)
 		_, err = tx.Exec(`CREATE TABLE filler AS SELECT * FROM temp.big`)
@@ -324,11 +293,6 @@ func TestMemDB_SQLiteKeepsItsWorkingFilesInRAM(t *testing.T) {
 			t.Fatal(err)
 		}
 		none("after serializing")
-		// The stores never ask for another journal mode on these databases.
-		// If something did: a loaded image is a file in SQLite's in-memory
-		// file system, and so is its journal, whatever the mode; a database
-		// that started empty refuses the change. Either way a transaction
-		// that is committed and one that is rolled back leave no file.
 		for _, mode := range []string{"WAL", "DELETE", "TRUNCATE", "PERSIST", "MEMORY"} {
 			var got string
 			must(t, db.QueryRow("PRAGMA journal_mode = "+mode).Scan(&got))
@@ -348,8 +312,6 @@ func TestMemDB_SQLiteKeepsItsWorkingFilesInRAM(t *testing.T) {
 	}
 }
 
-// The whole life of a shadow, watched: nothing readable is written, by the
-// store or by SQLite, at any point.
 func TestStore_NothingReadableTouchesTheDisk(t *testing.T) {
 	ctx := context.Background()
 	tmp := t.TempDir()
@@ -359,7 +321,6 @@ func TestStore_NothingReadableTouchesTheDisk(t *testing.T) {
 	canary := "canary-" + token()
 	needles := []string{canary, sqliteMagic[:15]}
 
-	// Every byte the store hands to the file system.
 	var mu sync.Mutex
 	written := map[string][][]byte{}
 	real := replaceFile
@@ -383,18 +344,16 @@ func TestStore_NothingReadableTouchesTheDisk(t *testing.T) {
 		}
 	}
 
-	// Writes, and the snapshots that follow them.
 	p := f.acquire(hostA)
 	for i := range 30 {
 		addEpisode(t, p.Episodic, canary+" asked", strings.Repeat(canary+" answered. ", 100))
 		addFact(t, p.Semantic, fmt.Sprintf("%s fact %d", canary, i))
 		if i%10 == 0 {
-			time.Sleep(12 * time.Millisecond) // let a snapshot land between writes
+			time.Sleep(12 * time.Millisecond)
 		}
 	}
 	waitFor(t, "a snapshot", func() bool { return exists(f.path(hostA, shadowFile)) })
 	atRest("after writes")
-	// Recall, with a sort that needs working space, looked at mid-result.
 	rows, err := p.Episodic.DB().Query(`SELECT e.response || f.value FROM episodes e, json_each('[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20]') f ORDER BY 1 DESC`)
 	must(t, err)
 	if !rows.Next() {
@@ -407,17 +366,14 @@ func TestStore_NothingReadableTouchesTheDisk(t *testing.T) {
 	for _, h := range hits {
 		must(t, p.Semantic.BumpAccess(ctx, []int64{h.Fact.ID}))
 	}
-	// A generation for the child, made from a copy without vectors.
 	c := f.mint(hostA)
 	atRest("after a generation was made")
 	p.Release()
-	// Idle: dropped from RAM, then loaded again.
 	waitFor(t, "the idle shadow to be dropped", func() bool { return len(f.Loaded()) == 0 })
 	atRest("after the shadow was dropped")
 	if got := f.facts(hostA); !strings.Contains(got, canary+" fact 29") {
 		t.Fatalf("the reloaded shadow lost its facts: %q", got)
 	}
-	// Replaced by a copy (the child wins), the old one set aside; re-embedded.
 	waitFor(t, "the idle shadow to be dropped again", func() bool { return len(f.Loaded()) == 0 })
 	_, blob, err := f.Newest(hostA)
 	must(t, err)
@@ -428,7 +384,6 @@ func TestStore_NothingReadableTouchesTheDisk(t *testing.T) {
 	}
 	reembed(t, f, hostA)
 	atRest("after a copy was adopted")
-	// A second machine, and a restart.
 	f.note(hostB, canary+" on another machine")
 	f.restart()
 	atRest("after a restart")
@@ -436,7 +391,6 @@ func TestStore_NothingReadableTouchesTheDisk(t *testing.T) {
 	atRest("closed")
 	seen := stop()
 
-	// What was written: only whole snapshots, encrypted, each several times.
 	mu.Lock()
 	defer mu.Unlock()
 	for name, blobs := range written {
@@ -459,9 +413,6 @@ func TestStore_NothingReadableTouchesTheDisk(t *testing.T) {
 	if len(written[shadowFile]) < 6 || len(written[childFile]) < 2 {
 		t.Errorf("the test did not exercise the store: %d snapshots and %d generations written", len(written[shadowFile]), len(written[childFile]))
 	}
-	// What existed, at any moment: the snapshots, Replace's temporary files
-	// for them, the lock, and what was set aside. Nothing in the temporary
-	// directory, ever.
 	allowed := regexp.MustCompile(`^fleet/(\.shadows\.lock|m[0-9a-f]{16}(/(shadow|child)\.snap(\.[0-9]+\.tmp)?|/aside(/[0-9]+-shadow\.snap)?)?)$`)
 	var names []string
 	for name := range seen {
@@ -474,7 +425,6 @@ func TestStore_NothingReadableTouchesTheDisk(t *testing.T) {
 	if len(names) < 8 {
 		t.Errorf("the watcher saw too little to mean anything: %v", names)
 	}
-	// And at rest, everything in a machine's directory is a snapshot.
 	must(t, filepath.WalkDir(f.dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || !d.Type().IsRegular() || d.Name() == lockFile {
 			return err
@@ -486,12 +436,9 @@ func TestStore_NothingReadableTouchesTheDisk(t *testing.T) {
 	}))
 }
 
-// A crash between a write and its snapshot: the master process is killed
-// with writes that exist only in its RAM. They are lost, the snapshot before
-// them is not, and nothing readable is left behind anywhere.
 func TestStore_ACrashLosesOnlyTheWritesSinceTheSnapshot(t *testing.T) {
 	f := newFleet(t, quick)
-	must(t, f.Store.Close()) // the other process owns the fleet's memory
+	must(t, f.Store.Close())
 	tmp := filepath.Join(t.TempDir(), "tmp")
 	must(t, os.Mkdir(tmp, 0o700))
 	saved, lost := "saved-"+token(), "lost-"+token()
@@ -541,8 +488,6 @@ func TestStore_ACrashLosesOnlyTheWritesSinceTheSnapshot(t *testing.T) {
 	}
 	expect("flushed")
 	expect("written")
-	// It is alive, with fifty writes and a temporary table that no snapshot
-	// holds. Only it can open the shadows.
 	nothingReadable("while the writes are only in RAM")
 	if _, err := OpenStore(f.dir, f.key, f.recipient, quick); !errors.Is(err, datalock.ErrBusy) {
 		t.Fatalf("a second process opening the store: %v, want datalock.ErrBusy", err)
@@ -555,7 +500,6 @@ func TestStore_ACrashLosesOnlyTheWritesSinceTheSnapshot(t *testing.T) {
 		t.Errorf("the machine's directory after the crash: %v", got)
 	}
 
-	// The next master to start has the snapshot, and not the writes after it.
 	f.open()
 	if got := f.facts(hostA); got != saved {
 		t.Fatalf("after the crash the shadow holds %q, want only %q", got, saved)
@@ -568,10 +512,6 @@ func TestStore_ACrashLosesOnlyTheWritesSinceTheSnapshot(t *testing.T) {
 	})
 }
 
-// database/sql throws a connection away when the driver calls it unusable,
-// which this driver does while a cancelled query's interrupt is pending. For
-// a database that lives in its one connection that is the loss of
-// everything, so memDB does not pass that judgement on.
 func TestMemDB_ACancelledQueryDoesNotLoseTheDatabase(t *testing.T) {
 	slow := `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000000) SELECT count(*) FROM n`
 	hammer := func(db *sql.DB) (lostAfter int) {
@@ -604,15 +544,12 @@ func TestMemDB_ACancelledQueryDoesNotLoseTheDatabase(t *testing.T) {
 	}
 }
 
-// If the connection is lost all the same, the shadow is not carried on empty:
-// every use fails, it is dropped, and the next use loads the last snapshot.
 func TestStore_ALostDatabaseIsLoadedAgainFromItsSnapshot(t *testing.T) {
 	ctx := context.Background()
 	f := newFleet(t, Options{FlushAfter: 20 * time.Millisecond, IdleAfter: time.Hour})
 	f.note(hostA, "on disk")
 	must(t, f.Flush(ctx, hostA))
 	p := f.acquire(hostA)
-	// The loss: database/sql is told the connection is bad, and closes it.
 	f.mu.Lock()
 	sh := f.hosts[hostA]
 	f.mu.Unlock()
@@ -621,10 +558,6 @@ func TestStore_ALostDatabaseIsLoadedAgainFromItsSnapshot(t *testing.T) {
 	must(t, err)
 	_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 	_ = conn.Close()
-	// The shadow stays locked for the read and the write, which keeps the
-	// background pass off it: once the pass has seen the loss it closes the
-	// database, and the read then answers "database is closed" (on CI's
-	// macOS runner it did).
 	_, readErr := p.Semantic.Count(ctx, true, true)
 	_, writeErr := p.Semantic.Insert(ctx, &semantic.Fact{AgentID: "main", Fact: "into the void", EmbedderID: "e", Embedding: testVec(1)})
 	sh.mu.Unlock()
@@ -636,8 +569,6 @@ func TestStore_ALostDatabaseIsLoadedAgainFromItsSnapshot(t *testing.T) {
 		t.Fatal("a write to the lost database succeeded")
 	}
 	waitFor(t, "the lost shadow to be dropped", func() bool { return len(f.Loaded()) == 0 })
-	// The pass drops the shadow and then says why, so the report can be a
-	// moment behind the drop (on CI's Windows runner it was).
 	var reported []error
 	waitFor(t, "the loss to be reported", func() bool {
 		reported = append(reported, f.errs.take()...)
@@ -650,16 +581,12 @@ func TestStore_ALostDatabaseIsLoadedAgainFromItsSnapshot(t *testing.T) {
 	if got := f.facts(hostA); got != "on disk" {
 		t.Fatalf("after the loss the shadow holds %q", got)
 	}
-	// And the empty database was never written over the snapshot.
 	f.restart()
 	if got := f.facts(hostA); got != "on disk" {
 		t.Fatalf("after a restart the shadow holds %q", got)
 	}
 }
 
-// The budget from the ticket: loading a machine's memory, at the size the
-// measurement was taken on (683 facts and 286 episodes, 8.6 MB), cost about
-// 40 ms and 26 MB.
 func TestBudget_LoadingAMachinesMemory(t *testing.T) {
 	if testing.Short() || raceEnabled {
 		t.Skip("a timing and memory budget: not under -short or the race detector")
@@ -670,8 +597,6 @@ func TestBudget_LoadingAMachinesMemory(t *testing.T) {
 	onDisk := int64(len(readFile(t, f.path(hostA, shadowFile))))
 	forChild := int64(len(readFile(t, f.path(hostA, childFile))))
 
-	// Time: the fastest of several loads, which is the one least disturbed by
-	// whatever else the machine is doing.
 	var times []time.Duration
 	for range 9 {
 		f.open()
@@ -684,8 +609,6 @@ func TestBudget_LoadingAMachinesMemory(t *testing.T) {
 	slices.Sort(times)
 	best, median := times[0], times[len(times)/2]
 
-	// Memory: in a process that does nothing else, what a load adds at its
-	// highest point, and what is still there once it is done.
 	var added, kept int64 = -1, -1
 	out, err := f.helper("load").Output()
 	if err != nil {
@@ -707,11 +630,6 @@ func TestBudget_LoadingAMachinesMemory(t *testing.T) {
 		records, float64(onDisk)/1e6, float64(forChild)/1e6, best, median, time.Duration(nanos), ceiling,
 		float64(added)/1e6, float64(kept)/1e6, runtime.GOOS, runtime.GOARCH)
 
-	// The ceilings. Time: see timeCeiling. RAM while loaded: the budget's own
-	// 26 MB, about twice what it is today. RAM at the peak of the load: twice
-	// the budget, where today it is about the budget (the larger database is
-	// in RAM twice while SQLite takes its copy, and the decryption leaves
-	// garbage behind it). Three times today's cost fails each of them.
 	if best > ceiling {
 		t.Errorf("loading took %v at best, over the %v ceiling", best, ceiling)
 	}
@@ -727,19 +645,7 @@ func TestBudget_LoadingAMachinesMemory(t *testing.T) {
 	}
 }
 
-// timeCeiling is the most a load may take: 55 ms on a machine as fast as the
-// one the load was measured on, where it takes about 20 ms, and more in
-// proportion on a slower one, never less. So three times today's cost fails
-// anywhere, and a slow CI runner does not fail for being slow.
-//
-// The loop measures the CPU only. On Windows the load also pays for the file
-// system (and the virus scanner opening a freshly written file): the GitHub
-// runner loaded in 98 ms against a 50 ms loop, about 2 loops per load where a
-// Mac takes 0.7, so 55 ms there left no room at all. Windows gets three times
-// the allowance, which again fails at about three times today's cost.
 func timeCeiling() time.Duration {
-	// A plain loop over 32 MB, the fastest of three runs: it measures the
-	// machine, not this package. 28 ms where the 20 ms was measured.
 	const here = 28 * time.Millisecond
 	buf := make([]byte, 32<<20)
 	ref := time.Hour

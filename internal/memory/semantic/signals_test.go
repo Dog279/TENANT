@@ -11,11 +11,6 @@ import (
 
 const day = 24 * time.Hour
 
-// --- decay: the additive guarantee + importance-stretched longevity ---
-
-// Default signals (importance=0.5, not pinned) must decay IDENTICALLY to
-// the signal-free EffectiveConfidence at every age — the load-bearing
-// additive invariant (a fact with no signals row is unchanged).
 func TestEffectiveConfidenceWithSignals_DefaultMatchesLegacy(t *testing.T) {
 	now := time.Now().UTC()
 	def := semantic.Signals{Importance: semantic.DefaultImportance}
@@ -29,8 +24,6 @@ func TestEffectiveConfidenceWithSignals_DefaultMatchesLegacy(t *testing.T) {
 	}
 }
 
-// A high-importance fact survives well past the flat 365d horizon, while
-// the same fact at neutral importance has already decayed to zero.
 func TestEffectiveConfidenceWithSignals_HighImportanceStretches(t *testing.T) {
 	now := time.Now().UTC()
 	f := &semantic.Fact{Confidence: 1.0, LastConfirmed: now.Add(-400 * day)}
@@ -45,7 +38,6 @@ func TestEffectiveConfidenceWithSignals_HighImportanceStretches(t *testing.T) {
 	}
 }
 
-// Low-importance facts decay FASTER than neutral (junk fades sooner).
 func TestEffectiveConfidenceWithSignals_LowImportanceShrinks(t *testing.T) {
 	now := time.Now().UTC()
 	f := &semantic.Fact{Confidence: 1.0, LastConfirmed: now.Add(-120 * day)}
@@ -56,7 +48,6 @@ func TestEffectiveConfidenceWithSignals_LowImportanceShrinks(t *testing.T) {
 	}
 }
 
-// Pinned facts never decay, regardless of age.
 func TestEffectiveConfidenceWithSignals_PinnedNeverDecays(t *testing.T) {
 	now := time.Now().UTC()
 	f := &semantic.Fact{Confidence: 0.8, LastConfirmed: now.Add(-1000 * day)}
@@ -65,8 +56,6 @@ func TestEffectiveConfidenceWithSignals_PinnedNeverDecays(t *testing.T) {
 		t.Errorf("pinned fact should keep base confidence 0.8, got %v", got)
 	}
 }
-
-// --- signals store CRUD ---
 
 func TestSignals_GetDefaultsWhenNoRow(t *testing.T) {
 	s := mkStore(t)
@@ -102,7 +91,6 @@ func TestSignals_UpsertRoundtrip(t *testing.T) {
 	if got.Importance != 0.9 || got.ConfirmCount != 3 || got.AccessCount != 7 || !got.Pinned || !got.Protected {
 		t.Errorf("roundtrip mismatch: %+v", got)
 	}
-	// Upsert again (conflict path) to confirm replace semantics.
 	want.Importance = 0.4
 	want.Pinned = false
 	if err := s.UpsertSignals(ctx, want); err != nil {
@@ -114,18 +102,14 @@ func TestSignals_UpsertRoundtrip(t *testing.T) {
 	}
 }
 
-// ReinforceImportance is agreement-averaging (not a one-way max): a later
-// LOWER score pulls the standing importance down (review finding 4).
 func TestReinforceImportance_RunningAverage(t *testing.T) {
 	s := mkStore(t)
 	ctx := context.Background()
 	id, _ := s.Insert(ctx, mkFact("a fact", vecA()))
 
-	// Seed at 0.9, confirm_count 1 (as the distiller does on insert).
 	if err := s.UpsertSignals(ctx, semantic.Signals{FactID: id, Importance: 0.9, ConfirmCount: 1}); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	// A later 0.5 score → running avg (0.9*1+0.5)/2 = 0.7.
 	if err := s.ReinforceImportance(ctx, id, 0.5); err != nil {
 		t.Fatalf("reinforce: %v", err)
 	}
@@ -133,7 +117,6 @@ func TestReinforceImportance_RunningAverage(t *testing.T) {
 	if math.Abs(sig.Importance-0.7) > 1e-9 || sig.ConfirmCount != 2 {
 		t.Errorf("after reinforce(0.5): importance=%v count=%v, want 0.7/2", sig.Importance, sig.ConfirmCount)
 	}
-	// Another 0.6 → (0.7*2+0.6)/3 = 0.6667.
 	_ = s.ReinforceImportance(ctx, id, 0.6)
 	sig, _ = s.GetSignals(ctx, id)
 	if math.Abs(sig.Importance-(2.0/3.0)) > 1e-9 || sig.ConfirmCount != 3 {
@@ -145,7 +128,6 @@ func TestReinforceImportance_FirstScoreOnFreshFact(t *testing.T) {
 	s := mkStore(t)
 	ctx := context.Background()
 	id, _ := s.Insert(ctx, mkFact("a fact", vecA()))
-	// No prior signals row → first reinforce sets the score directly.
 	if err := s.ReinforceImportance(ctx, id, 0.8); err != nil {
 		t.Fatalf("reinforce: %v", err)
 	}
@@ -172,7 +154,6 @@ func TestBumpAccess_IncrementsAndKeepsImportanceNeutral(t *testing.T) {
 	if sig.LastAccessed.IsZero() {
 		t.Error("last_accessed not set")
 	}
-	// A bump must NOT perturb importance (stays neutral default).
 	if sig.Importance != semantic.DefaultImportance {
 		t.Errorf("bump changed importance to %v", sig.Importance)
 	}
@@ -204,7 +185,6 @@ func TestPinnedFacts_OrderLimitAndExclusions(t *testing.T) {
 	if got[0].ID != idHigh || got[1].ID != idLow {
 		t.Errorf("pinned order wrong: got %d,%d want %d,%d", got[0].ID, got[1].ID, idHigh, idLow)
 	}
-	// Limit honored.
 	one, _ := s.PinnedFacts(ctx, "main", 1)
 	if len(one) != 1 || one[0].ID != idHigh {
 		t.Errorf("limit=1 should yield the highest-importance pin")
@@ -251,13 +231,11 @@ func TestMergeProtectedStats(t *testing.T) {
 	if live != 4 {
 		t.Errorf("live = %d, want 4", live)
 	}
-	if prot != 2 { // pinned + high-used; high-unused & neutral are not protected
+	if prot != 2 {
 		t.Errorf("protected = %d, want 2", prot)
 	}
 }
 
-// foreign_keys must be enforced even on the :memory: connection (review
-// finding 2/3), so fact_signals' ON DELETE CASCADE holds everywhere.
 func TestOpen_ForeignKeysEnforcedInMemory(t *testing.T) {
 	s, err := semantic.Open(":memory:")
 	if err != nil {
@@ -296,7 +274,7 @@ func TestDampenHeat_HalvesHottest(t *testing.T) {
 	if warm.AccessCount != 2 {
 		t.Errorf("warm access_count = %d, want 2", warm.AccessCount)
 	}
-	if one.AccessCount != 1 { // access_count<=1 is never dampened (would erase the signal)
+	if one.AccessCount != 1 {
 		t.Errorf("single-hit access_count = %d, want 1 (untouched)", one.AccessCount)
 	}
 }

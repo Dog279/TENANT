@@ -10,7 +10,6 @@ import (
 	"testing"
 )
 
-// No function calls itself without a bound on its depth in recursionBound.
 func TestRecursionRatchet(t *testing.T) {
 	root, _ := moduleRoot(t)
 	files, err := parseTree(root)
@@ -22,7 +21,6 @@ func TestRecursionRatchet(t *testing.T) {
 	}
 }
 
-// No new goto statement.
 func TestGotoRatchet(t *testing.T) {
 	root, _ := moduleRoot(t)
 	files, err := parseTree(root)
@@ -34,7 +32,6 @@ func TestGotoRatchet(t *testing.T) {
 	}
 }
 
-// The bound the "JSON" entries of recursionBound rest on.
 func TestJSONNestingIsCapped(t *testing.T) {
 	var v any
 	deep := strings.Repeat("[", 10_001) + strings.Repeat("]", 10_001)
@@ -48,23 +45,21 @@ func TestRecursiveOnAFixture(t *testing.T) {
 	src := "package p\n\ntype T struct{}\n\n" +
 		"func walk(n int) { if n > 0 { walk(n - 1) } }\n" +
 		"func (t *T) down(n int) { if n > 0 { t.down(n - 1) } }\n" +
-		"func (t *T) other(u *T) { u.other(nil); loop() }\n" + // another value: not seen
+		"func (t *T) other(u *T) { u.other(nil); loop() }\n" +
 		"func loop() { for i := 0; i < 3; i++ {} }\n" +
 		"func ping(n int) { pong(n) }\n" +
 		"func pong(n int) { func() { peng(n) }() }\n" +
 		"func peng(n int) { if n > 0 { ping(n - 1) } }\n" +
 		"func (t *T) a() { t.b() }\n" +
 		"func (t *T) b() { t.a() }\n" +
-		"func (t *T) start() { go t.run() }\n" + // a stack of its own
+		"func (t *T) start() { go t.run() }\n" +
 		"func (t *T) run() { t.start() }\n" +
 		"func spawn() { go func() { spawn() }() }\n" +
-		// What can stand around the name, and what is worked out before a go statement starts.
 		"func par(n int) { if n > 0 { (par)(n - 1) } }\n" +
 		"func gen[K any](n int) { if n > 0 { gen[K](n - 1) } }\n" +
 		"func arg(n int) int { if n > 0 { go loop2(arg(n - 1)) }; return n }\n" +
 		"func loop2(int) {}\n" +
 		"func (t *T) expr(n int) { if n > 0 { (*T).expr(t, n-1) } }\n" +
-		// A name the function declares for itself is not the package's function.
 		"func emit() { run(nil) }\n" +
 		"func run(emit func()) { emit() }\n" +
 		"func jump() {\n\tgoto end\nend:\n}\n"

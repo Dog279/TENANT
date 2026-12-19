@@ -21,11 +21,6 @@ import (
 	"tenant/internal/mcp"
 )
 
-// The corners: what happens when the thing that usually notices is not the
-// one that does.
-
-// With nothing watching fleet.json, the machine's own next message is what
-// finds it paused or revoked: the state is checked on every one.
 func TestLinkStateIsCheckedOnEveryMessage(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -41,7 +36,6 @@ func TestLinkStateIsCheckedOnEveryMessage(t *testing.T) {
 			if err := tc.change(h.store, id); err != nil {
 				t.Fatal(err)
 			}
-			// Nothing has looked: the socket is still held. But no call is made.
 			time.Sleep(4 * testWatch)
 			if m := h.status(t, id); !m.Online {
 				t.Fatal("something closed the link without a watch and without a message")
@@ -49,7 +43,6 @@ func TestLinkStateIsCheckedOnEveryMessage(t *testing.T) {
 			if _, err := h.call(t, id, "echo", `1`); err == nil {
 				t.Fatal("a call was made to a machine that is no longer confirmed")
 			}
-			// Its next message, whatever it is, ends the link instead of being answered.
 			if err := c.send(`{"jsonrpc":"2.0","id":1,"method":"ping"}`); err != nil {
 				t.Fatal(err)
 			}
@@ -73,10 +66,6 @@ func TestLinkStateIsCheckedOnEveryMessage(t *testing.T) {
 	}
 }
 
-// A machine whose record is gone from fleet.json is told it is revoked by its
-// own next message, as one that is revoked is: with nothing watching, the
-// reader is what finds it, and a machine fleet.json does not know is owed the
-// notice like any other that was not removed.
 func TestLinkAMachineWithNoRecordIsToldByItsOwnMessage(t *testing.T) {
 	h := newHostile(t, func(m *Manager) { m.store.watchEvery = time.Hour })
 	c, id := h.raw(t, "gone")
@@ -106,13 +95,6 @@ func TestLinkAMachineWithNoRecordIsToldByItsOwnMessage(t *testing.T) {
 	h.intact(t)
 }
 
-// The "revoked" notice stops a child for good, so it is not sent on a guess.
-// A machine the operator removed is not told it; it dials again and is told
-// "removed". Whether a machine was removed is in its record, and a refusal
-// that cannot read the record at that moment could not know: it sent the
-// notice, and a removed machine stopped with all its files and was never
-// told to wipe them. Such a refusal now closes the link and says nothing; the
-// machine's next dial is answered from a fleet.json that reads.
 func TestLinkARefusalThatCannotReadTheRecordTellsNothing(t *testing.T) {
 	told := make(removals, 1)
 	r := newRig(t, told.hook, func(m *Manager) { m.store.watchEvery = time.Hour })
@@ -120,7 +102,6 @@ func TestLinkARefusalThatCannotReadTheRecordTellsNothing(t *testing.T) {
 	id := k.mach.ID
 	l := r.link(t, id)
 	path := StorePath(r.dir)
-	// fleet.json as it is after the removal, made in a copy of it.
 	side := t.TempDir()
 	if err := os.WriteFile(StorePath(side), must(os.ReadFile(path))(t), 0o600); err != nil {
 		t.Fatal(err)
@@ -130,9 +111,6 @@ func TestLinkARefusalThatCannotReadTheRecordTellsNothing(t *testing.T) {
 	}
 	removed := must(os.ReadFile(StorePath(side)))(t)
 
-	// A refusal for a machine that is revoked, made at a moment when its
-	// record cannot be read: one of the master's checks found it revoked, and
-	// the file broke before refuse asked for the record.
 	writeRaw(t, path, []byte("{"))
 	go l.refuse(ErrRevoked)
 	for deadline := time.Now().Add(waitLong); l.sess.Err() == nil; time.Sleep(5 * time.Millisecond) {
@@ -149,8 +127,6 @@ func TestLinkARefusalThatCannotReadTheRecordTellsNothing(t *testing.T) {
 	}
 }
 
-// A machine paused or revoked between its upgrade and the end of its hello
-// gets no link: the hello's answer is a message like any other.
 func TestLinkStateChangesDuringTheHello(t *testing.T) {
 	h := newHostile(t, func(m *Manager) { m.store.watchEvery = time.Hour })
 	for name, change := range map[string]func(*Store, string) error{"paused": (*Store).Pause, "revoked": (*Store).Revoke} {
@@ -185,8 +161,6 @@ func TestLinkStateChangesDuringTheHello(t *testing.T) {
 	h.intact(t)
 }
 
-// A revoked machine that does not hang up on the notice is given a second
-// and then cut off.
 func TestLinkRevokedMachineThatWillNotHangUp(t *testing.T) {
 	h := newHostile(t)
 	c, id := h.raw(t, "bad")
@@ -211,10 +185,6 @@ func TestLinkRevokedMachineThatWillNotHangUp(t *testing.T) {
 	h.intact(t)
 }
 
-// A machine is told it is revoked once, whoever finds it out next. The watch
-// tells it and gives it a second to hang up; what it sends in that second
-// finds it revoked as well, the state being checked on every message, and
-// ends the link without a second notice.
 func TestLinkARevokedMachineIsToldOnce(t *testing.T) {
 	h := newHostile(t)
 	c, id := h.raw(t, "talks-on")
@@ -237,17 +207,6 @@ func TestLinkARevokedMachineIsToldOnce(t *testing.T) {
 	h.intact(t)
 }
 
-// A machine that is sending when it is found revoked is still told (TEN-663).
-// What finds it here is its own next message, with nothing watching
-// fleet.json. The master used to send the notice from the goroutine that
-// reads and close the connection in the same instant, on whatever the
-// machine had sent after that message. A connection closed on data nobody
-// read can be reset, and a reset discards what the other side has not read
-// yet: the notice. The machine was then never told, dialed again, was refused
-// in the handshake and dialed on for good.
-//
-// The machine here holds its reader still, sends a burst and only then reads:
-// the notice has to be there.
 func TestLinkARevokedMachineThatIsSendingIsStillTold(t *testing.T) {
 	h := newHostile(t, func(m *Manager) { m.store.watchEvery = time.Hour })
 	mach, id := h.add(t, "busy", StateConfirmed)
@@ -259,7 +218,7 @@ func TestLinkARevokedMachineThatIsSendingIsStillTold(t *testing.T) {
 		case methodAddresses:
 			c.reply(msg, `{}`)
 			close(addressed)
-			<-hold // the reader reads nothing more until the test lets it
+			<-hold
 		default:
 			return false
 		}
@@ -284,8 +243,6 @@ func TestLinkARevokedMachineThatIsSendingIsStillTold(t *testing.T) {
 	if err := h.store.Revoke(mach.ID); err != nil {
 		t.Fatal(err)
 	}
-	// The burst: the first frame finds the machine revoked, and the rest is
-	// what the master has not read when it deals with that.
 	frame := `{"jsonrpc":"2.0","id":1,"method":"ping","params":{"pad":"` + strings.Repeat("x", 8<<10) + `"}}`
 	sent := make(chan int, 1)
 	go func() {
@@ -313,13 +270,6 @@ func TestLinkARevokedMachineThatIsSendingIsStillTold(t *testing.T) {
 	h.intact(t)
 }
 
-// A machine revoked or paused while its hello is still out loses the
-// connection it has, there and then, and a revoked one is told first. The
-// watch reports a change once: if it found nothing to close because the
-// connection was not a link yet, the master would give the hello up in its own
-// time without a word, and a machine that was never told it is revoked dials
-// on for good (its next handshake is refused, which it takes for a master
-// that lost its fleet).
 func TestLinkStateChangesWhileTheHelloIsOut(t *testing.T) {
 	remove := func(s *Store, id string) error {
 		if err := s.Revoke(id); err != nil {
@@ -336,14 +286,9 @@ func TestLinkStateChangesWhileTheHelloIsOut(t *testing.T) {
 		{"paused", testWatch, (*Store).Pause, 0},
 		{"revoked", testWatch, (*Store).Revoke, 1},
 		{"revoked and its record removed", testWatch, remove, 1},
-		// A watch slow enough that the record's whole life falls between two
-		// of its reads: it never reads the record, and has no change to tell
-		// of. The connection is what it goes by then (Manager.sockets).
 		{"its record written and removed between two reads", 20 * testWatch, remove, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			// The hello is given far longer than the test waits: what ends the
-			// connection here is the change, not the hello's deadline.
 			h := newHostile(t, func(m *Manager) { m.helloTime, m.store.watchEvery = 10*waitLong, tc.watch })
 			mach, id := h.add(t, "slow", StateConfirmed)
 			asked := make(chan struct{}, 1)
@@ -352,7 +297,7 @@ func TestLinkStateChangesWhileTheHelloIsOut(t *testing.T) {
 					return false
 				}
 				asked <- struct{}{}
-				return true // and it does not answer
+				return true
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -381,7 +326,6 @@ func TestLinkStateChangesWhileTheHelloIsOut(t *testing.T) {
 			if l != nil {
 				t.Error("the machine has a link")
 			}
-			// Its place among the connections that are saying hello comes back.
 			for deadline := time.Now().Add(waitLong); greeting != 0; time.Sleep(5 * time.Millisecond) {
 				if time.Now().After(deadline) {
 					t.Fatalf("%d connections are still saying hello", greeting)
@@ -395,10 +339,6 @@ func TestLinkStateChangesWhileTheHelloIsOut(t *testing.T) {
 	}
 }
 
-// The same for a machine that has its link: the watch never read its record,
-// which was written and removed between two of its reads, and the link is
-// closed all the same, the machine told first. It sends nothing, so nothing
-// else would find it out.
 func TestLinkOfAMachineTheWatchNeverRead(t *testing.T) {
 	h := newHostile(t, func(m *Manager) { m.store.watchEvery = 20 * testWatch })
 	c, id := h.raw(t, "brief")
@@ -418,10 +358,6 @@ func TestLinkOfAMachineTheWatchNeverRead(t *testing.T) {
 	if told != 1 {
 		t.Errorf("told it is revoked %d times, want 1", told)
 	}
-	// Waited for: the machine sees its connection closed a moment before the
-	// master has taken the link out of its table (guard.Close closes the
-	// transport, then records the end), and a removed machine is in no list
-	// awaitOnline could ask.
 	h.mgr.mu.Lock()
 	l := h.mgr.links[id]
 	h.mgr.mu.Unlock()
@@ -436,8 +372,6 @@ func TestLinkOfAMachineTheWatchNeverRead(t *testing.T) {
 	h.intact(t)
 }
 
-// The same, seen from the machine: its child is told, stops, and does not
-// dial again. Its own answer to the hello is what is slow here.
 func TestLinkChildRevokedWhileItsHelloIsOut(t *testing.T) {
 	r := newRig(t, func(m *Manager) { m.helloTime = 10 * waitLong })
 	k := r.kid(t, "box", StateConfirmed)
@@ -473,14 +407,7 @@ func TestLinkChildRevokedWhileItsHelloIsOut(t *testing.T) {
 	k.awaitDisk(LinkRevoked)
 }
 
-// The watch can tell of a change at a moment when the machine's connection is
-// not there to be found yet. So a hello that fails is not the end of it: the
-// master asks fleet.json once more before it hangs up, and a machine that was
-// revoked meanwhile is told. The watch does not look during this test.
 func TestLinkRevokedMachineWhoseHelloFails(t *testing.T) {
-	// The hello's time is what the revoke below has to be saved in: seconds,
-	// not the 300 ms it had, which a save that waits on a busy file, as one on
-	// Windows may for a second, would miss (TEN-664).
 	h := newHostile(t, func(m *Manager) { m.helloTime, m.store.watchEvery = 3*time.Second, time.Hour })
 	mach, id := h.add(t, "slow", StateConfirmed)
 	asked := make(chan struct{}, 1)
@@ -489,7 +416,7 @@ func TestLinkRevokedMachineWhoseHelloFails(t *testing.T) {
 			return false
 		}
 		asked <- struct{}{}
-		return true // and it does not answer
+		return true
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -515,11 +442,8 @@ func TestLinkRevokedMachineWhoseHelloFails(t *testing.T) {
 	h.intact(t)
 }
 
-// What the child makes of each answer a master can give to its dial.
 func TestClientReadsTheMastersAnswer(t *testing.T) {
 	r := newRig(t)
-	// A server with the master's own certificate that answers the link
-	// endpoint with whatever status the test sets, or with nothing.
 	var status atomic.Int32
 	fake := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if s := status.Load(); s != 0 {
@@ -554,7 +478,7 @@ func TestClientReadsTheMastersAnswer(t *testing.T) {
 		{http.StatusServiceUnavailable, LinkOffline, "the master answered 503"},
 		{http.StatusTooManyRequests, LinkOffline, "the master answered 429"},
 		{http.StatusOK, LinkOffline, "the master answered 200"},
-		{0, LinkOffline, "deadline exceeded"}, // it never answers: the dial gives up
+		{0, LinkOffline, "deadline exceeded"},
 	} {
 		status.Store(int32(tc.status))
 		for deadline := time.Now().Add(waitLong); ; time.Sleep(5 * time.Millisecond) {
@@ -567,7 +491,6 @@ func TestClientReadsTheMastersAnswer(t *testing.T) {
 			}
 		}
 	}
-	// "Revoked" from the master itself ends it for good.
 	status.Store(http.StatusGone)
 	select {
 	case err := <-k.done:
@@ -583,12 +506,7 @@ func TestClientReadsTheMastersAnswer(t *testing.T) {
 	}
 }
 
-// Connections that are not links yet have a fixed number of places; one more
-// waits its turn, and gets it when a place comes back.
 func TestHostileConnectionsWaitTheirTurn(t *testing.T) {
-	// The master's patience with a connection that says nothing is long here,
-	// so a place comes back when the test gives it back, and not by a clock
-	// the test would be racing.
 	h := newHostile(t, func(m *Manager) {
 		m.sem = make(chan struct{}, 2)
 		m.headerTime = waitLong
@@ -610,44 +528,36 @@ func TestHostileConnectionsWaitTheirTurn(t *testing.T) {
 	first := hog()
 	hog()
 	taken(2)
-	// A third connection is not served while both places are taken, however
-	// long it waits.
 	late.start()
 	time.Sleep(300 * time.Millisecond)
 	if st := late.c.Status(); st.State == LinkConnected || len(h.mgr.sem) != 2 {
 		t.Fatalf("a third connection was served while both places were taken: the child is %q, %d places taken", st.State, len(h.mgr.sem))
 	}
-	h.intact(t) // the links there are, are not held up by it
-	// One of the two goes away: its place is the third's.
+	h.intact(t)
 	_ = first.Close()
 	late.await(LinkConnected)
 	h.awaitOnline(t, late.mach.ID, true)
 	h.intact(t)
-	// The master closes with a connection waiting for a place: it is let go.
 	hog()
 	hog()
 	taken(2)
-	time.Sleep(50 * time.Millisecond) // the one without a place is in the listener's hands by now
+	time.Sleep(50 * time.Millisecond)
 	_ = h.mgr.Close()
 }
 
-// What a manager cannot be started with, and what it starts in spite of.
 func TestManagerStartRefusalsAndRecoveries(t *testing.T) {
 	watchLeaks(t)
 	old := slog.Default()
-	slog.SetDefault(quiet) // a manager and a client given no log use the process's
+	slog.SetDefault(quiet)
 	defer slog.SetDefault(old)
 
 	m := newMaster(t)
 	if _, err := StartManager(ManagerConfig{Store: m.store, Addr: "127.0.0.1:0"}); err == nil {
 		t.Error("a manager without an identity started")
 	}
-	// A config dir nothing can be created in: the fleet cannot be taken.
 	if _, err := StartManager(ManagerConfig{Store: Open(underAFile(t, "cfg")), Identity: m.id, Addr: "127.0.0.1:0"}); err == nil || !strings.Contains(err.Error(), "take the fleet") {
 		t.Errorf("a manager that cannot take the fleet = %v", err)
 	}
-	// A holder file that cannot be written does not stop the master; a second
-	// process still learns the fleet is held, if not by whom.
 	if err := os.Mkdir(m.dir+"/"+holderFileName, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -662,7 +572,6 @@ func TestManagerStartRefusalsAndRecoveries(t *testing.T) {
 		t.Errorf("a second manager = %v", err)
 	}
 
-	// A child that cannot write its status file links all the same.
 	addr := mgr.Addr().String()
 	if err := m.store.SetAddresses([]string{addr}); err != nil {
 		t.Fatal(err)
@@ -702,7 +611,6 @@ func TestManagerStartRefusalsAndRecoveries(t *testing.T) {
 		t.Errorf("status = %+v", st)
 	}
 
-	// A link that is ending this very moment is offline already.
 	mgr.mu.Lock()
 	live := mgr.links[mach.ID]
 	gone := &link{m: mgr, id: mach.ID, sess: mcp.NewSession(nowhere{}, nil)}
@@ -719,8 +627,6 @@ func TestManagerStartRefusalsAndRecoveries(t *testing.T) {
 	mgr.mu.Unlock()
 }
 
-// An address list that became empty is not pushed: a child keeps the
-// addresses it has.
 func TestLinkEmptyAddressListIsNotPushed(t *testing.T) {
 	r := newRig(t)
 	k := r.up(t, "box")
@@ -734,12 +640,6 @@ func TestLinkEmptyAddressListIsNotPushed(t *testing.T) {
 	r.echo(t, k.mach.ID)
 }
 
-// What the watch reports is as old as its read of fleet.json, and the master
-// asks the file again before it closes a connection on the strength of it. A
-// machine read as pending and confirmed a moment later had its new link
-// closed; one the read was too early to see at all was told it is revoked,
-// and stopped for good with fleet.json saying confirmed (TEN-664). The watch
-// does not look during this test: the reports are made by hand.
 func TestLinkAStaleReportFromTheWatchClosesNothing(t *testing.T) {
 	r := newRig(t, func(m *Manager) { m.store.watchEvery = time.Hour })
 	k := r.up(t, "box")
@@ -748,7 +648,7 @@ func TestLinkAStaleReportFromTheWatchClosesNothing(t *testing.T) {
 	for _, stale := range []State{StatePending, StatePaused, StateRevoked} {
 		r.mgr.onState(id, stale)
 	}
-	time.Sleep(200 * time.Millisecond) // what a report sets off runs on a goroutine of its own
+	time.Sleep(200 * time.Millisecond)
 	r.echo(t, id)
 	if r.link(t, id) != l {
 		t.Error("a stale report closed the link of a confirmed machine")
@@ -757,9 +657,6 @@ func TestLinkAStaleReportFromTheWatchClosesNothing(t *testing.T) {
 		t.Errorf("the machine is %q (%s) after stale reports", st.State, st.Detail)
 	}
 
-	// While fleet.json cannot be asked, a report closes nothing either: the
-	// question waits, and is answered by the file when it reads again. Here
-	// that file says the machine is paused, whatever the report said.
 	side := t.TempDir()
 	if err := os.WriteFile(StorePath(side), must(os.ReadFile(StorePath(r.dir)))(t), 0o600); err != nil {
 		t.Fatal(err)
@@ -785,15 +682,10 @@ func TestLinkAStaleReportFromTheWatchClosesNothing(t *testing.T) {
 	}
 }
 
-// fleet.json out of its place for a moment costs no machine its link. Read
-// as an empty fleet, it had every connected machine told it is revoked, and
-// their children stopped for good (TEN-664).
 func TestLinkStoreFileGoneForAMoment(t *testing.T) {
 	r := newRig(t)
 	kids := []*kid{r.up(t, "a"), r.up(t, "b")}
 	links := []*link{r.link(t, kids[0].mach.ID), r.link(t, kids[1].mach.ID)}
-	// The master reads the file every few milliseconds, and on Windows a file
-	// that is open at that instant is not renamed: tried again, as a hand would.
 	path := StorePath(r.dir)
 	if err := steady(func() error { return os.Rename(path, path+".away") }); err != nil {
 		t.Fatal(err)
@@ -801,7 +693,7 @@ func TestLinkStoreFileGoneForAMoment(t *testing.T) {
 	if _, err := r.call(t, kids[0].mach.ID, "echo", `1`); !errors.Is(err, ErrUnreadable) {
 		t.Errorf("a call with fleet.json gone = %v, want ErrUnreadable", err)
 	}
-	time.Sleep(6 * testWatch) // the watch has looked several times
+	time.Sleep(6 * testWatch)
 	if err := steady(func() error { return os.Rename(path+".away", path) }); err != nil {
 		t.Fatal(err)
 	}
@@ -816,17 +708,8 @@ func TestLinkStoreFileGoneForAMoment(t *testing.T) {
 	}
 }
 
-// A result that arrives while fleet.json cannot be read is not read, like
-// everything a machine sends then; but the call that waits for it is told so
-// at once, and the machine still has the result to give by the call's id.
-// Dropped without a word, it left its caller to wait out its deadline,
-// fifteen minutes for a tool call, for a result that had come (TEN-664).
 func TestLinkResultWhileTheStoreIsUnreadable(t *testing.T) {
 	r := newRig(t)
-	// The master pushes its address list to a new link, and the answer to
-	// that is a result like any other. It is waited for here, so that the
-	// only result on its way below is the tool's: with a list that is not the
-	// machine's own, the push is one that can be seen arriving.
 	pushed := []string{r.addr, "127.0.0.1:9"}
 	if err := r.store.SetAddresses(pushed); err != nil {
 		t.Fatal(err)
@@ -853,7 +736,7 @@ func TestLinkResultWhileTheStoreIsUnreadable(t *testing.T) {
 	}()
 	held := k.started()
 	writeRaw(t, StorePath(r.dir), []byte("{"))
-	k.tools.release() // the tool finishes, and its result is sent
+	k.tools.release()
 	err := soon(t, done, "the call whose result came while fleet.json could not be read")
 	var failed *CallError
 	if !errors.Is(err, ErrAnswerUnread) || !errors.Is(err, ErrOutcomeUnknown) || !errors.As(err, &failed) || failed.CallID != held.ID {
@@ -862,7 +745,6 @@ func TestLinkResultWhileTheStoreIsUnreadable(t *testing.T) {
 	if n := l.credit.Load(); n != 0 {
 		t.Errorf("the master still waits for %d answers", n)
 	}
-	// A frame it is not waiting for is dropped then, as ever.
 	g := &guard{l: l, tokens: requestBurst, refilled: time.Now()}
 	if pass, err := g.admit([]byte(`{"jsonrpc":"2.0","id":99,"result":{}}`)); pass != nil || err != nil || g.strikes != 0 {
 		t.Errorf("a result nobody waits for, while fleet.json cannot be read: %s, %v, %d strikes", pass, err, g.strikes)
@@ -873,10 +755,7 @@ func TestLinkResultWhileTheStoreIsUnreadable(t *testing.T) {
 	if r.link(t, id) != l {
 		t.Error("the link did not survive")
 	}
-	// The code of that answer is the master's alone. A machine that answers
-	// with it, to have the master say of itself that it could not read its
-	// fleet.json, is not heard: its frame is dropped, and counted.
-	l.credit.Add(1) // a request it could be the answer to
+	l.credit.Add(1)
 	defer l.credit.Add(-1)
 	forged := []byte(`{"jsonrpc":"2.0","id":7,"error":{"code":-32099,"message":"the answer came while fleet.json could not be read"}}`)
 	if pass, err := g.admit(forged); pass != nil || err != nil || g.strikes != 1 || l.credit.Load() != 1 {
@@ -884,11 +763,6 @@ func TestLinkResultWhileTheStoreIsUnreadable(t *testing.T) {
 	}
 }
 
-// A machine that asks the master to decide an action (fleet/confirm) while
-// fleet.json cannot be read is told no at once, by the guard, and nothing of
-// its frame reaches the master's handlers. Dropped without a word, the ask
-// left the machine's tool waiting on it for the call's whole time, fifteen
-// minutes by default, and then the action was denied anyway (TEN-664).
 func TestLinkConfirmWhileTheStoreIsUnreadable(t *testing.T) {
 	r := newRig(t)
 	k := r.kid(t, "box", StateConfirmed)
@@ -907,7 +781,7 @@ func TestLinkConfirmWhileTheStoreIsUnreadable(t *testing.T) {
 	l := r.link(t, k.mach.ID)
 	for deadline := time.Now().Add(waitLong); l.credit.Load() != 0; time.Sleep(time.Millisecond) {
 		if time.Now().After(deadline) {
-			t.Fatalf("the master still waits for %d answers", l.credit.Load()) // the address push made when it connected
+			t.Fatalf("the master still waits for %d answers", l.credit.Load())
 		}
 	}
 	good = must(os.ReadFile(path))(t)
@@ -942,12 +816,6 @@ func TestLinkConfirmWhileTheStoreIsUnreadable(t *testing.T) {
 	}
 }
 
-// The master pushes its address list to a machine one push at a time. A
-// machine takes every request on a goroutine of its own, so two pushes on
-// their way at once could be saved in either order, and the older list be the
-// one its child.json kept (TEN-664): the push made when it connected, and the
-// one for a list that changed just then. So the second waits for the answer
-// to the first, and carries the list as it is when it goes.
 func TestLinkAddressPushesDoNotOverlap(t *testing.T) {
 	r := newRig(t)
 	_, id := r.add(t, "box", StateConfirmed)
@@ -957,7 +825,7 @@ func TestLinkAddressPushesDoNotOverlap(t *testing.T) {
 		case methodHello:
 			c.reply(msg, `{"link":1,"os":"linux","ceiling":"full"}`)
 		case methodAddresses:
-			pushes <- msg // answered by the test, when it chooses
+			pushes <- msg
 		default:
 			return false
 		}
@@ -978,7 +846,6 @@ func TestLinkAddressPushesDoNotOverlap(t *testing.T) {
 	if err := r.store.SetAddresses(want); err != nil {
 		t.Fatal(err)
 	}
-	// The master has seen the new list several times over by now.
 	select {
 	case msg := <-pushes:
 		t.Fatalf("%v was pushed while the push of %v was still unanswered", listed(msg), listed(first))
@@ -992,15 +859,7 @@ func TestLinkAddressPushesDoNotOverlap(t *testing.T) {
 	c.reply(second, `{}`)
 }
 
-// A machine counts itself linked as soon as the connection is upgraded, and
-// the master records what its hello said (its version, for one) after that.
-// So a machine can hang up while the master's handler is still writing
-// fleet.json, with no link left to show for it. Close waits for that handler:
-// what it writes is written before the fleet is given up, never into a config
-// dir this process no longer holds.
 func TestCloseWaitsForAHandlerWhoseLinkIsGone(t *testing.T) {
-	// The store's clock is asked once in every save, under fleet.json's lock:
-	// armed, it holds the next save there until the test lets it go.
 	var armed atomic.Bool
 	writing, gate := make(chan struct{}), make(chan struct{})
 	var once sync.Once
@@ -1013,14 +872,10 @@ func TestCloseWaitsForAHandlerWhoseLinkIsGone(t *testing.T) {
 			}
 			return time.Now()
 		}
-		// Nothing else reads the file while that save holds its lock: the
-		// watch's reads take the lock too, and would wait behind it.
 		m.store.watchEvery = time.Hour
 	})
 	defer letGo()
 	k := r.kid(t, "box", StateConfirmed)
-	// What fleet.json says of the machine differs from what its hello will
-	// say, on every system: the master has something to record.
 	before := linuxBox
 	before.Version = "1.2.2"
 	if err := r.store.SetReported(k.mach.ID, before); err != nil {
@@ -1030,7 +885,7 @@ func TestCloseWaitsForAHandlerWhoseLinkIsGone(t *testing.T) {
 	armed.Store(true)
 	k.start()
 	soon(t, writing, "the master to record what the hello said")
-	k.stop() // the machine hangs up: its link is over before it was ever listed
+	k.stop()
 	for deadline := time.Now().Add(waitLong); ; time.Sleep(5 * time.Millisecond) {
 		r.mgr.mu.Lock()
 		_, over := r.mgr.last[k.mach.ID]
@@ -1060,19 +915,13 @@ func TestCloseWaitsForAHandlerWhoseLinkIsGone(t *testing.T) {
 	}
 }
 
-// saveGate holds one save of fleet.json where it is, inside the store and
-// under the file's lock. The store's clock is asked in every save: the n-th
-// time it is asked after left is set to n, it waits for letGo.
 type saveGate struct {
 	left    atomic.Int32
-	writing chan struct{} // closed when the save is held
+	writing chan struct{}
 	gate    chan struct{}
 	once    sync.Once
 }
 
-// gatedRig is a master whose saves g can hold. Nothing else reads the file
-// while a save holds its lock: the watch's reads take the lock too, and
-// would wait behind it.
 func gatedRig(t *testing.T) (*rig, *saveGate) {
 	g := &saveGate{writing: make(chan struct{}), gate: make(chan struct{})}
 	r := newRig(t, func(m *Manager) {
@@ -1091,8 +940,6 @@ func gatedRig(t *testing.T) (*rig, *saveGate) {
 
 func (g *saveGate) letGo() { g.once.Do(func() { close(g.gate) }) }
 
-// closeWaits closes the fleet while g holds a save, and fails the test if
-// Close returns before the save is let go.
 func (g *saveGate) closeWaits(t *testing.T, r *rig, what string) {
 	t.Helper()
 	closed := make(chan struct{})
@@ -1109,18 +956,13 @@ func (g *saveGate) closeWaits(t *testing.T, r *rig, what string) {
 	soon(t, closed, "Close, once the handler had written")
 }
 
-// Every handler of the fleet port is one Close waits for, from its first
-// line: what it writes to fleet.json is written before the fleet is given up.
-// The link's handler counted itself in only once it had a connection to
-// upgrade, after the write that deletes a removed machine's record, and the
-// enroll handler not at all (TEN-664).
 func TestCloseWaitsForARemovedMachinesRecord(t *testing.T) {
 	r, g := gatedRig(t)
 	k := r.kid(t, "box", StateConfirmed)
 	if err := r.store.Wipe(k.mach.ID); err != nil {
 		t.Fatal(err)
 	}
-	g.left.Store(1) // the next save is the one that deletes its record
+	g.left.Store(1)
 	k.start()
 	soon(t, g.writing, "the master to delete the record of the machine it is telling")
 	g.closeWaits(t, r, "the link's handler was still deleting a removed machine's record")
@@ -1133,7 +975,7 @@ func TestCloseWaitsForAnEnrollment(t *testing.T) {
 	r, g := gatedRig(t)
 	code := must(r.store.CreateEnrollment(r.id.Fingerprint, "late", 0, ""))(t)
 	id := must(MintIdentity(ChildIdentityPath(t.TempDir())))(t)
-	g.left.Store(2) // the handler asks the time once for its own record; the save is the second
+	g.left.Store(2)
 	answered := make(chan error, 1)
 	go func() {
 		_, _, err := Enroll(ctxFor(t), code, id, linuxBox)
@@ -1144,5 +986,5 @@ func TestCloseWaitsForAnEnrollment(t *testing.T) {
 	if m, err := Open(r.dir).ByName("late"); err != nil || m.State != StatePending {
 		t.Errorf("after Close the machine that was enrolling: %+v, %v, want it pending", m, err)
 	}
-	soon(t, answered, "Enroll, on the machine") // whatever it was told
+	soon(t, answered, "Enroll, on the machine")
 }

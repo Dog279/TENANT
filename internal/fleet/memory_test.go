@@ -18,13 +18,6 @@ import (
 	"tenant/internal/memory/semantic"
 )
 
-// The memory methods of the link (memory.go), both ends for real over
-// loopback TLS. What the master does with what comes back (who wins) is
-// cmd/tenant's; here it is only what crosses the link and what is refused.
-
-// snapshots makes n real generations of one machine's memory with a fleet
-// key of their own, each with one more fact than the last, and returns their
-// names and bytes, oldest first.
 func snapshots(t *testing.T, host string, n int) ([]shadow.Copy, [][]byte) {
 	t.Helper()
 	ctx := context.Background()
@@ -66,8 +59,6 @@ func must3[A, B any](a A, b B, err error) func(testing.TB) (A, B) {
 	}
 }
 
-// memoryKid is a confirmed machine, connected, that keeps copies of its
-// memory in its own directory.
 func (r *rig) memoryKid(t *testing.T, name string) *kid {
 	t.Helper()
 	k := r.kid(t, name, StateConfirmed)
@@ -85,11 +76,9 @@ func memCtx(t *testing.T, d time.Duration) context.Context {
 	return ctx
 }
 
-// A child from before the memory methods says "no such method": the master
-// hears that its machine keeps no copy yet, and the link is not harmed.
 func TestMemoryAChildThatDoesNotKnowTheMethods(t *testing.T) {
 	r := newRig(t)
-	k := r.up(t, "old") // no memory store: answers as an older child does
+	k := r.up(t, "old")
 	copies, blobs := snapshots(t, k.mach.ID, 1)
 	ctx := memCtx(t, waitLong)
 	if _, err := r.mgr.MemoryList(ctx, k.mach.ID); !errors.Is(err, ErrNoMemory) {
@@ -110,7 +99,6 @@ func TestMemoryAChildThatDoesNotKnowTheMethods(t *testing.T) {
 	}
 }
 
-// What the master refuses to send, before it sends anything.
 func TestMemoryPutRefusals(t *testing.T) {
 	r := newRig(t)
 	k := r.memoryKid(t, "web1")
@@ -131,8 +119,6 @@ func TestMemoryPutRefusals(t *testing.T) {
 			t.Errorf("%s: sent", name)
 		}
 	}
-	// The child checks too: a snapshot that is not the generation it is
-	// stated to be is refused there, and nothing is kept.
 	forged := shadow.Copy{KeyID: c.KeyID, Gen: c.Gen + 1, Hash: c.Hash}
 	if err := r.mgr.MemoryPut(ctx, k.mach.ID, forged, blob); err == nil {
 		t.Error("a copy stated as the wrong generation was kept")
@@ -143,9 +129,6 @@ func TestMemoryPutRefusals(t *testing.T) {
 	r.echo(t, k.mach.ID)
 }
 
-// Copies go to the child and come back byte for byte, larger than a frame
-// included; the child keeps three, refuses an older one as stale and the same
-// generation with other content as a conflict, and purges on order.
 func TestMemoryRoundTrip(t *testing.T) {
 	r := newRig(t)
 	k := r.memoryKid(t, "web1")
@@ -167,8 +150,6 @@ func TestMemoryRoundTrip(t *testing.T) {
 	if err := r.mgr.MemoryPut(ctx, k.mach.ID, copies[0], blobs[0]); !errors.Is(err, shadow.ErrStale) {
 		t.Fatalf("an older generation: %v, want ErrStale", err)
 	}
-	// The same generation under the same key with other content, as a master
-	// restored from an older backup makes: the child's stands.
 	other := append(bytes.Clone(blobs[3][:bytes.IndexByte(blobs[3], '\n')+1]), "other content"...)
 	if err := r.mgr.MemoryPut(ctx, k.mach.ID, shadow.Copy{KeyID: copies[3].KeyID, Gen: 4, Hash: shadow.Hash(other)}, other); !errors.Is(err, shadow.ErrConflict) {
 		t.Fatalf("the same generation with other content: %v, want ErrConflict", err)
@@ -185,7 +166,6 @@ func TestMemoryRoundTrip(t *testing.T) {
 	if err := r.mgr.MemoryPurge(ctx, k.mach.ID, copies[0]); !errors.Is(err, shadow.ErrNoCopy) {
 		t.Fatalf("a purge keeping a copy the child does not have: %v", err)
 	}
-	// What the child keeps is the bytes it was sent, and nothing readable.
 	entries := must(os.ReadDir(filepath.Join(k.dir, "memory")))(t)
 	for _, e := range entries {
 		raw := must(os.ReadFile(filepath.Join(k.dir, "memory", e.Name())))(t)
@@ -194,9 +174,6 @@ func TestMemoryRoundTrip(t *testing.T) {
 		}
 	}
 
-	// A copy larger than one piece: the pieces go in order and the whole is
-	// checked. Generation 5, under the same key, padded with a header that
-	// says so: the child checks the hash and the first line, not the inside.
 	head := blobs[3][:bytes.IndexByte(blobs[3], '\n')]
 	big := append(bytes.Clone(head[:bytes.LastIndexByte(head, ' ')+1]), "5\n"...)
 	big = append(big, bytes.Repeat([]byte{0x5a}, 2*memoryChunk+1234)...)
@@ -213,10 +190,6 @@ func TestMemoryRoundTrip(t *testing.T) {
 	r.echo(t, k.mach.ID)
 }
 
-// --- hostile children ---
-
-// liar is a confirmed machine whose child answers the memory methods with
-// serve, and hello honestly.
 func (r *rig) liar(t *testing.T, name string, serve func(c *rawChild, msg mcp.Message) bool) string {
 	t.Helper()
 	mach, id := r.add(t, name, StateConfirmed)
@@ -237,15 +210,12 @@ func (c *rawChild) refuseWith(to mcp.Message, code int) {
 	_ = c.send(`{"jsonrpc":"2.0","id":` + string(to.ID.Raw()) + `,"error":{"code":` + strconv.Itoa(code) + `,"message":"no"}}`)
 }
 
-// Everything a hostile child can say about its copies, and fetch answers
-// that do not add up: each is refused, nothing it sent is returned, and the
-// link to an honest machine is not touched.
 func TestMemoryHostileChild(t *testing.T) {
 	h := newHostile(t)
 	host := "m00000000000000aa"
 	copies, blobs := snapshots(t, host, 2)
 	c, blob := copies[1], blobs[1]
-	other, otherBlobs := snapshots(t, host, 1) // another fleet key's
+	other, otherBlobs := snapshots(t, host, 1)
 	piece := func(size int64, data []byte) string {
 		return `{"size":` + strconv.FormatInt(size, 10) + `,"data":"` + base64.StdEncoding.EncodeToString(data) + `"}`
 	}
@@ -253,7 +223,7 @@ func TestMemoryHostileChild(t *testing.T) {
 	pieces := func(sizes []int64, datas [][]byte) answer {
 		return func(c *rawChild, msg mcp.Message, n int) bool {
 			if n >= len(datas) {
-				return false // stalls
+				return false
 			}
 			c.reply(msg, piece(sizes[n], datas[n]))
 			return true
@@ -262,7 +232,7 @@ func TestMemoryHostileChild(t *testing.T) {
 	half := len(blob) / 2
 	liars := 0
 	for name, tc := range map[string]struct {
-		list string // the answer to fleet/memory/list; "" fetches c instead
+		list string
 		get  answer
 	}{
 		"the list is not JSON":                  {list: `[{`},
@@ -273,7 +243,7 @@ func TestMemoryHostileChild(t *testing.T) {
 		"a generation past the last one":        {list: `[{"key":"` + c.KeyID + `","gen":18446744073709551615,"hash":"` + c.Hash + `","ok":true}]`},
 		"a generation that is negative":         {list: `[{"key":"` + c.KeyID + `","gen":-1,"hash":"` + c.Hash + `","ok":true}]`},
 		"a list too long":                       {list: "[" + strings.Repeat(`{"key":"`+c.KeyID+`","gen":1,"hash":"`+c.Hash+`","ok":true},`, 200) + `{"key":"` + c.KeyID + `","gen":1,"hash":"` + c.Hash + `","ok":true}]`},
-		"bytes that do not hash to the copy":    {get: pieces([]int64{int64(len(blob))}, [][]byte{append(bytes.Clone(blob[:len(blob)-1]), ^blob[len(blob)-1])})}, // its last byte turned over: a 0 put there is the blob itself one time in 256
+		"bytes that do not hash to the copy":    {get: pieces([]int64{int64(len(blob))}, [][]byte{append(bytes.Clone(blob[:len(blob)-1]), ^blob[len(blob)-1])})},
 		"another key's snapshot under its name": {get: pieces([]int64{int64(len(otherBlobs[0]))}, [][]byte{otherBlobs[0]})},
 		"a size larger than any snapshot":       {get: pieces([]int64{maxMemoryBytes + 1}, [][]byte{blob[:10]})},
 		"a size of zero":                        {get: pieces([]int64{0}, [][]byte{blob[:10]})},
@@ -328,7 +298,6 @@ func TestMemoryHostileChild(t *testing.T) {
 	h.intact(t)
 }
 
-// What a child refuses of a put that is not in order.
 func TestMemoryChildRefusesPiecesOutOfOrder(t *testing.T) {
 	r := newRig(t)
 	k := r.memoryKid(t, "web1")
@@ -356,21 +325,18 @@ func TestMemoryChildRefusesPiecesOutOfOrder(t *testing.T) {
 			t.Errorf("%s: taken", name)
 		}
 	}
-	// The second piece of a copy, then the second piece of another one.
 	if err := call(memoryPut{memoryCopy: wc, Size: size, Offset: 0, Data: blob[:half]}); err != nil {
 		t.Fatal(err)
 	}
 	if err := call(memoryPut{memoryCopy: memoryCopy{Key: c.KeyID, Gen: 9, Hash: c.Hash}, Size: size, Offset: half, Data: blob[half:]}); err == nil {
 		t.Error("a piece of another copy was taken as the rest of this one")
 	}
-	// That dropped the copy being received: its rest is refused too.
 	if err := call(memoryPut{memoryCopy: wc, Size: size, Offset: half, Data: blob[half:]}); err == nil {
 		t.Error("the rest of a dropped copy was taken")
 	}
 	if got := must(k.memory.List())(t); len(got) != 0 {
 		t.Fatalf("the child keeps %+v", got)
 	}
-	// Bytes that do not hash to the name: refused by the store when whole.
 	flipped := bytes.Clone(blob)
 	flipped[len(flipped)-1] ^= 1
 	if err := call(memoryPut{memoryCopy: wc, Size: size, Offset: 0, Data: flipped}); err == nil {

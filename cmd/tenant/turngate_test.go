@@ -13,8 +13,6 @@ import (
 	"tenant/internal/logs"
 )
 
-// gateFakeRunner records admission order and max concurrency. Individual
-// queries can be held open to build a deterministic scheduler backlog.
 type gateFakeRunner struct {
 	mu          sync.Mutex
 	inFlight    int
@@ -110,7 +108,7 @@ func TestTurnGate_PriorityOrdering(t *testing.T) {
 	active := startGateTurn(g, context.Background(), "active", agent.RouteSurfaceCron)
 	awaitStarted(t, r, "active")
 	if src := g.TurnQueueStatus().ActiveSource; src != "cron" {
-		t.Errorf("ActiveSource = %q, want the running turn's source (cron)", src) // the dashboard strip names it
+		t.Errorf("ActiveSource = %q, want the running turn's source (cron)", src)
 	}
 	cron := startGateTurn(g, context.Background(), "cron", agent.RouteSurfaceCron)
 	waitFor(t, func() bool { return g.TurnQueueStatus().Depth == 1 })
@@ -180,7 +178,6 @@ func TestTurnGate_BoundedQueueRejectsClearly(t *testing.T) {
 	if got := err.Error(); got != "turn scheduler queue full (depth 1)" {
 		t.Fatalf("error = %q, want clear bounded-depth message", got)
 	}
-	// The refusal is logged too: the gate used to log nothing.
 	if es, _ := hub.Snapshot(); len(es) != 1 || es[0].Source != "turns" || es[0].Field("event") != "turns/2201" || es[0].Field("source") != "cron" {
 		t.Errorf("refusal not logged: %+v", es)
 	}
@@ -384,7 +381,6 @@ func waitFor(t *testing.T, cond func() bool) {
 	t.Fatal("condition not met within timeout")
 }
 
-// newTurnGate is a gate with the default scheduler config.
 func newTurnGate(inner turnRunner) *turnGate {
 	return newTurnGateConfigured(inner, turnSchedulerConfig{})
 }

@@ -1,19 +1,5 @@
 package dashboard
 
-// access.go is the server-rendered "Access" admin section (TEN-208): manage who
-// can reach the agent over the offsite channels, from the web GUI. It mirrors
-// the TUI's /imessage, /relay and /telegram commands — the iMessage
-// drive-allowlist + responder + per-category permissions, the Discord and
-// Telegram relays (operator / on-off / exec / per-category permissions), and
-// where scheduled job and goal results go (/deliver). Same idiom as cron.go: an
-// AccessControl interface (satisfied in cmd/tenant via dashAccess), unconditional
-// route mounting with nil-guarded handlers, and form mutations answered by
-// formDone: in place when Datastar posts them (the page keeps its scroll and a
-// toast says what happened), else a 303 so a refresh can't double-submit. All
-// values render through html/template auto-escaping (no template.HTML) — a
-// hostile handle/operator-id can't inject markup. Every route rides the
-// dashboard's existing auth (Run wraps the mux in secure()); mutations are POST.
-
 import (
 	"cmp"
 	"fmt"
@@ -21,154 +7,108 @@ import (
 	"strings"
 )
 
-// AccessControl is the runtime Access surface the dashboard drives. cmd/tenant
-// adapts its imessageAllowManager + relayManager to it (see dashAccess).
-// A nil control renders an "isn't configured" state rather than 404ing the nav
-// link; each channel degrades independently via the *Available flags on
-// AccessView (iMessage responder needs a Mac or a BlueBubbles server; Discord needs a bot token).
 type AccessControl interface {
-	// View is the whole render-ready page state in one read (called per GET).
 	View() AccessView
 
-	// iMessage drive-allowlist (deny-by-default).
 	IMessageAllow(handle string) (norm string, added bool, err error)
 	IMessageDeny(handle string) (norm string, removed bool, err error)
 	IMessageClear() (removed int, err error)
-	// iMessage autonomous responder + per-category permissions.
 	SetIMessageResponder(on bool) (msg string, err error)
-	SetIMessagePassive(on bool) (msg string, err error) // TEN-485: read only vs answer
+	SetIMessagePassive(on bool) (msg string, err error)
 	SetIMessagePermission(category, mode string) (changed bool, err error)
 
-	// Discord relay.
 	SetRelayEnabled(on bool) error
 	SetRelayOperator(id string) error
 	SetRelayExec(on bool) error
 	SetRelayPermission(category, mode string) (changed bool, err error)
 
-	// Telegram relay (TEN-526): Discord's controls. Setting the operator
-	// restarts a running relay.
 	SetTelegramEnabled(on bool) error
 	SetTelegramOperator(id string) error
 	SetTelegramExec(on bool) error
 	SetTelegramPermission(category, mode string) (changed bool, err error)
 
-	// SetDeliver points scheduled job and goal results at "feed" or a
-	// channel (TEN-527). A channel that is off or has no operator is refused,
-	// with a PlainError saying why.
 	SetDeliver(target string) error
 }
 
-// PermissionRow is one safety category's current mode, render-ready. It mirrors
-// tui.PermissionInfo but lives in this package so the dashboard never imports
-// internal/tui; the cmd/tenant adapter translates between them.
 type PermissionRow struct {
 	Category string
-	Mode     string // "ask" | "allow" | "deny"
+	Mode     string
 	Desc     string
-	Title    string // plain name: "Run commands"
-	Can      string // what Allow lets the agent do
-	New      bool   // an update added it and nobody chose it, so it asks (TEN-343)
+	Title    string
+	Can      string
+	New      bool
 }
 
-// AccessView is the whole page in one struct. The *Available / *Configured
-// flags drive per-channel graceful degradation; when false the section renders
-// a muted note and its action forms are omitted.
 type AccessView struct {
-	// iMessage
-	IMessageAvailable  bool // the allowlist + permissions surface is wired
-	ResponderAvailable bool // the responder can run here (a Mac, or a BlueBubbles server)
+	IMessageAvailable  bool
+	ResponderAvailable bool
 	ResponderOn        bool
-	Passive            bool     // the responder reads every text and answers none (TEN-485)
-	Handles            []string // sorted, normalized drive-allowlist
-	SingleHandle       bool     // exactly one handle ⇒ deny confirms ("removing the last entry")
+	Passive            bool
+	Handles            []string
+	SingleHandle       bool
 	IMessagePerms      []PermissionRow
 
-	// Discord
-	DiscordAvailable bool // the relay permission surface is wired
-	RelayConfigured  bool // a bot token is set (the relay can actually run)
+	DiscordAvailable bool
+	RelayConfigured  bool
 	RelayRunning     bool
 	OperatorSet      bool
 	OperatorID       string
 	ExecOn           bool
 	DiscordPerms     []PermissionRow
 
-	// Telegram (TEN-526): its relay may run with no operator, answering
-	// /start with the sender's user ID.
 	Telegram RelayView
 
-	// Where scheduled job and goal results go besides the activity feed
-	// (TEN-527): "feed" or a channel's name. No targets: not available here.
 	Deliver        string
-	DeliverTargets []string // "feed" first
+	DeliverTargets []string
 }
 
-// RelayView is a relay channel's state: Telegram's. Discord's is
-// AccessView's own fields, which came first; Relays draws both alike.
 type RelayView struct {
-	Available   bool // the relay permission surface is wired
-	Configured  bool // a bot token is set (the relay can actually run)
+	Available   bool
+	Configured  bool
 	Running     bool
 	OperatorSet bool
 	OperatorID  string
 	ExecOn      bool
 	Perms       []PermissionRow
-	Trouble     string // what the running relay is waiting out, e.g. its token polled elsewhere
+	Trouble     string
 }
 
-// relaySection is one relay's section of the page: its state, and its name
-// in the form paths (/access/<Name>/...) and in a sentence.
 type relaySection struct {
 	RelayView
 	Name, Label string
 }
 
-// Relays are the page's relay sections, Discord's then Telegram's, both
-// drawn by the template access-relay.
 func (v AccessView) Relays() []relaySection {
 	discord := RelayView{Available: v.DiscordAvailable, Configured: v.RelayConfigured, Running: v.RelayRunning,
 		OperatorSet: v.OperatorSet, OperatorID: v.OperatorID, ExecOn: v.ExecOn, Perms: v.DiscordPerms}
 	return []relaySection{{discord, "discord", "Discord"}, {v.Telegram, "telegram", "Telegram"}}
 }
 
-// targetLabels name the deliver targets on the page.
 var targetLabels = map[string]string{"feed": "The activity feed only", "discord": "Discord", "telegram": "Telegram"}
 
-// TargetLabel names a deliver target; one it doesn't know shows as it is.
 func (AccessView) TargetLabel(t string) string { return cmp.Or(targetLabels[t], t) }
 
-// SetAccess installs the access control after construction (mirrors SetCron).
-// Safe to call before serving; handlers nil-guard until it's set.
 func (s *Server) SetAccess(c AccessControl) { s.access = c }
 
-// mountAccessSSR registers the Access page + its form actions. Mounted
-// unconditionally; handlers nil-guard on s.access.
 func (s *Server) mountAccessSSR(mux *http.ServeMux) {
 	mux.HandleFunc("GET /access", s.handleAccessPage)
-	// Letting someone in, cutting everyone off, and loosening what a channel
-	// may do all confirm (TEN-211); turning things off and asking or
-	// blocking don't. Removing one person confirms only when they're the
-	// last, which cuts everyone off.
 	on := confirmUnless("on", "", "false", "off")
 	loosens := confirmUnless("mode", "ask", "deny")
 	lastHandle := func(*http.Request) bool { return s.access != nil && s.access.View().SingleHandle }
-	// iMessage
 	mux.HandleFunc("POST /access/imessage/allow", needConfirm(nil, s.handleIMessageAllowForm))
 	mux.HandleFunc("POST /access/imessage/deny", needConfirm(lastHandle, s.handleIMessageDenyForm))
 	mux.HandleFunc("POST /access/imessage/clear", needConfirm(nil, s.handleIMessageClearForm))
 	mux.HandleFunc("POST /access/imessage/responder", needConfirm(on, s.handleIMessageResponderForm))
 	mux.HandleFunc("POST /access/imessage/passive", needConfirm(confirmUnless("on", "true", "on"), s.handleIMessagePassiveForm))
 	mux.HandleFunc("POST /access/imessage/permission", needConfirm(loosens, s.handleIMessagePermissionForm))
-	// Discord
 	mux.HandleFunc("POST /access/discord/enable", needConfirm(on, s.relayEnableForm("Discord", "relay enable", " It needs your Discord user ID, set below.", AccessControl.SetRelayEnabled)))
 	mux.HandleFunc("POST /access/discord/operator", needConfirm(nil, s.relayOperatorForm("Discord", "relay operator", "Saved. Only that Discord account can approve your agent's risky actions from Discord.", AccessControl.SetRelayOperator)))
 	mux.HandleFunc("POST /access/discord/exec", needConfirm(on, s.relayExecForm("Discord", "relay exec", AccessControl.SetRelayExec)))
 	mux.HandleFunc("POST /access/discord/permission", needConfirm(loosens, s.handleRelayPermissionForm))
-	// Telegram (TEN-526): Discord's forms. It may run with no user ID set.
 	mux.HandleFunc("POST /access/telegram/enable", needConfirm(on, s.relayEnableForm("Telegram", "telegram enable", "", AccessControl.SetTelegramEnabled)))
 	mux.HandleFunc("POST /access/telegram/operator", needConfirm(nil, s.relayOperatorForm("Telegram", "telegram operator", "Saved. Only that Telegram account can message your agent and approve its risky actions from Telegram.", AccessControl.SetTelegramOperator)))
 	mux.HandleFunc("POST /access/telegram/exec", needConfirm(on, s.relayExecForm("Telegram", "telegram exec", AccessControl.SetTelegramExec)))
 	mux.HandleFunc("POST /access/telegram/permission", needConfirm(loosens, s.handleTelegramPermissionForm))
-	// Where results go (TEN-527): picked from a list, undone the same way.
 	mux.HandleFunc("POST /access/deliver", s.handleDeliverForm)
 }
 
@@ -196,15 +136,11 @@ func (s *Server) handleAccessPage(w http.ResponseWriter, r *http.Request) {
 	s.render(w, s.tmpl.access, d)
 }
 
-// accessDone is every Access form's answer: in place for a Datastar post,
-// with #access-body re-rendered; a 303 with the flash otherwise.
 func (s *Server) accessDone(w http.ResponseWriter, r *http.Request, msg, errMsg string) {
 	s.formDone(w, r, "/access", msg, errMsg, func() (string, error) {
 		return part(s.tmpl.access, "access-body", s.accessData())
 	})
 }
-
-// --- iMessage POST handlers ---
 
 func (s *Server) handleIMessageAllowForm(w http.ResponseWriter, r *http.Request) {
 	if s.access == nil {
@@ -280,9 +216,6 @@ func (s *Server) handleIMessageResponderForm(w http.ResponseWriter, r *http.Requ
 	s.accessDone(w, r, "Your agent no longer answers iMessages.", "")
 }
 
-// handleIMessagePassiveForm switches between reading only (on=true) and
-// answering (on=false; that loosens, so it confirms). Either starts the
-// responder if it is off.
 func (s *Server) handleIMessagePassiveForm(w http.ResponseWriter, r *http.Request) {
 	if s.access == nil {
 		s.accessDone(w, r, "", "")
@@ -304,10 +237,6 @@ func (s *Server) handleIMessagePermissionForm(w http.ResponseWriter, r *http.Req
 	s.permissionForm(w, r, "iMessage", "imessage permission", func(v AccessView) []PermissionRow { return v.IMessagePerms }, AccessControl.SetIMessagePermission)
 }
 
-// --- relay POST handlers (Discord's and Telegram's) ---
-
-// relayEnableForm starts or stops a relay. hint ends the flash when the
-// control fails with an error of its own.
 func (s *Server) relayEnableForm(label, action, hint string, set func(AccessControl, bool) error) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if s.access == nil {
@@ -327,8 +256,6 @@ func (s *Server) relayEnableForm(label, action, hint string, set func(AccessCont
 	}
 }
 
-// relayOperatorForm sets the one account that may drive a relay; saved is
-// the flash when it's done.
 func (s *Server) relayOperatorForm(label, action, saved string, set func(AccessControl, string) error) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if s.access == nil {
@@ -348,7 +275,6 @@ func (s *Server) relayOperatorForm(label, action, saved string, set func(AccessC
 	}
 }
 
-// relayExecForm switches whether a relay's messages may make changes.
 func (s *Server) relayExecForm(label, action string, set func(AccessControl, bool) error) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if s.access == nil {
@@ -376,8 +302,6 @@ func (s *Server) handleTelegramPermissionForm(w http.ResponseWriter, r *http.Req
 	s.permissionForm(w, r, "Telegram", "telegram permission", func(v AccessView) []PermissionRow { return v.Telegram.Perms }, AccessControl.SetTelegramPermission)
 }
 
-// handleDeliverForm sets where scheduled job and goal results go besides
-// the activity feed (TEN-527).
 func (s *Server) handleDeliverForm(w http.ResponseWriter, r *http.Request) {
 	if s.access == nil {
 		s.accessDone(w, r, "", "")
@@ -399,12 +323,8 @@ func (s *Server) handleDeliverForm(w http.ResponseWriter, r *http.Request) {
 	s.accessDone(w, r, "Scheduled jobs and goals report to "+s.access.View().TargetLabel(t)+" now, and to the activity feed.", "")
 }
 
-// modeWords says what a safety setting does, for the flash after a change.
 var modeWords = map[string]string{"ask": "asks you first", "allow": "is allowed without asking", "deny": "is blocked"}
 
-// permissionForm sets one channel's safety setting for one category. The
-// mode must be exactly ask, allow or deny after trimming and lowercasing;
-// anything else is refused before the control sees it (D2).
 func (s *Server) permissionForm(w http.ResponseWriter, r *http.Request, channel, action string,
 	rows func(AccessView) []PermissionRow, set func(c AccessControl, category, mode string) (bool, error)) {
 	if s.access == nil {
@@ -430,7 +350,6 @@ func (s *Server) permissionForm(w http.ResponseWriter, r *http.Request, channel,
 	s.accessDone(w, r, channel+" conversations: "+title+" "+modeWords[mode]+".", "")
 }
 
-// formOn parses a boolean toggle field (mirrors the cron exec checkbox parse).
 func formOn(r *http.Request) bool {
 	v := r.FormValue("on")
 	return v == "true" || v == "on"

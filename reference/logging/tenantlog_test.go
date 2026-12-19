@@ -1,11 +1,5 @@
 package tenantlog
 
-// These tests are NOT part of the copy. They pin the reference client to the
-// hub it talks to: its event JSON byte-for-byte against the log book's wire
-// form, the text format byte-for-byte, source and log names, the data-dir
-// rule, the spool protocol, and a round trip through the real API — so a
-// copy taken from this folder is always compatible with the running tenant.
-
 import (
 	"bytes"
 	"context"
@@ -60,8 +54,6 @@ func TestLineMatchesHubByteForByte(t *testing.T) {
 	}
 }
 
-// A time among the fields is written as the hub writes one, RFC 3339, and not
-// in Go's long form: a Time is a fmt.Stringer too, and that case came first.
 func TestATimeFieldIsRFC3339(t *testing.T) {
 	at := time.Date(2026, 9, 22, 14, 3, 11, 0, time.UTC)
 	if got := kvFields([]any{"at", at})["at"]; got != "2026-09-22T14:03:11Z" {
@@ -88,8 +80,6 @@ func TestDefaultDataDirMatchesTenant(t *testing.T) {
 	}
 }
 
-// The client's event JSON is the log book's wire form byte for byte: the hub
-// reads it into an event and writes it back unchanged.
 func TestEventJSONMatchesTheWireForm(t *testing.T) {
 	at := time.Date(2026, 9, 27, 14, 3, 11, 123_456_789, time.FixedZone("x", 3600))
 	for _, e := range []entry{
@@ -114,7 +104,6 @@ func TestEventJSONMatchesTheWireForm(t *testing.T) {
 	}
 }
 
-// The client names its log as the API files it.
 func TestLogNameMatchesTheAPI(t *testing.T) {
 	for _, in := range []string{"deploy", "ext.deploy", "My Sidecar!", strings.Repeat("x", 60), "UPPER_case.1"} {
 		want, _ := logapi.ExternalLog(in)
@@ -124,8 +113,6 @@ func TestLogNameMatchesTheAPI(t *testing.T) {
 	}
 }
 
-// readSpool reads the spool's finished files, in name order, as events; no
-// .tmp file is left behind.
 func readSpool(t *testing.T, data string) []event.Event {
 	t.Helper()
 	if tmp, _ := filepath.Glob(filepath.Join(data, "logs", "spool", "*.tmp")); len(tmp) != 0 {
@@ -147,9 +134,6 @@ func readSpool(t *testing.T, data string) []event.Event {
 	return out
 }
 
-// With no hub, each line is dropped in the spool as a finished file of its
-// own, an event Tenant reads, correlated with the trace and activity Tenant
-// started the program under.
 func TestSpoolFallback(t *testing.T) {
 	data := t.TempDir()
 	t.Setenv("TENANT_TRACE_ID", "0123456789abcdef0123456789abcdef")
@@ -183,8 +167,6 @@ func TestSpoolFallback(t *testing.T) {
 	}
 }
 
-// Through the real API: a line is accepted, filed under ext.<source> with
-// keyword external and its correlation, and nothing reaches the spool.
 func TestPostsThroughTheRealAPI(t *testing.T) {
 	root := t.TempDir()
 	hub, err := logs.Open(root, logs.Options{})
@@ -211,7 +193,7 @@ func TestPostsThroughTheRealAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.Close()
-	if err := hub.Close(); err != nil { // flushes the pipeline
+	if err := hub.Close(); err != nil {
 		t.Fatal(err)
 	}
 	f, _ := query.Parse("log:ext.deploy")
@@ -357,8 +339,6 @@ func TestNewPanicsOnUnusableSource(t *testing.T) {
 	New("..")
 }
 
-// With no TENANT_TOKEN and no dashboard.auth, the token comes from the file a
-// default install keeps it in, in Tenant's own config dir (TEN-367).
 func TestDiscoveryReadsTokenFile(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -366,7 +346,7 @@ func TestDiscoveryReadsTokenFile(t *testing.T) {
 	t.Setenv("AppData", filepath.Join(home, "AppData"))
 	t.Setenv("TENANT_TOKEN", "")
 	t.Setenv("TENANT_URL", "")
-	cfgDir, err := soul.DefaultDir() // Tenant's config dir rule
+	cfgDir, err := soul.DefaultDir()
 	if err != nil {
 		t.Skip(err)
 	}

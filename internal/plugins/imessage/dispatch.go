@@ -9,11 +9,6 @@ import (
 	"tenant/internal/model"
 )
 
-// Policy gates iMessage actions by blast radius — same shape as
-// sql/web/gsuite/x. Read (list/read/search) is always allowed. Send
-// (imessage_send, imessage_new_chat) messages a real person, so it is
-// denied unless AllowSend, or a per-action Confirm explicitly approves
-// it (nil ⇒ deny). The model cannot change the policy.
 type Policy struct {
 	AllowSend bool
 	Confirm   func(ctx context.Context, action, detail string) bool
@@ -40,19 +35,11 @@ func (p Policy) gate(ctx context.Context, c actionClass, detail string) error {
 		"— enable the send flag or confirm. This is a blast-radius boundary, not a bug")
 }
 
-// Dispatcher implements agent.ToolDispatcher for iMessage. It holds a
-// transport (the BlueBubbles *Service or the native macOS transport) —
-// not a concrete type — so the tools and the Policy gate are identical
-// across backends. The field is kept named svc to minimize the diff;
-// widening *Service → transport is additive (both satisfy the interface).
 type Dispatcher struct {
 	svc    transport
 	policy Policy
 }
 
-// NewDispatcher takes any transport. Passing a *Service (BlueBubbles), a
-// native transport, or nil (for Tools()-only use) all compile and behave
-// as before.
 func NewDispatcher(svc transport, policy Policy) *Dispatcher {
 	return &Dispatcher{svc: svc, policy: policy}
 }
@@ -199,14 +186,9 @@ func (d *Dispatcher) send(ctx context.Context, args json.RawMessage) (string, bo
 		return m, true, nil
 	}
 	detail := fmt.Sprintf("message to chat %s: %q (%d chars)", a.ChatGUID, a.Text, len([]rune(a.Text)))
-	// Gate ONCE for the whole message, before any chunking — the operator
-	// approves the full text they see, not per-bubble fragments.
 	if err := d.policy.gate(ctx, classSend, detail); err != nil {
 		return err.Error(), true, nil
 	}
-	// Long replies degrade on iMessage; split on paragraph boundaries and
-	// send each bubble in order. Short messages chunk to a single bubble,
-	// so behavior is unchanged in the common case.
 	chunks := chunkParagraphs(a.Text, maxBubbleSize)
 	var guid string
 	for _, ch := range chunks {
@@ -217,7 +199,6 @@ func (d *Dispatcher) send(ctx context.Context, args json.RawMessage) (string, bo
 		guid = g
 	}
 	if guid == "" {
-		// The native (AppleScript) transport returns no message guid.
 		if len(chunks) > 1 {
 			return fmt.Sprintf("message sent in %d parts", len(chunks)), false, nil
 		}
@@ -238,18 +219,9 @@ func (d *Dispatcher) newChat(ctx context.Context, args json.RawMessage) (string,
 		return m, true, nil
 	}
 	detail := fmt.Sprintf("new chat to %s: %q (%d chars)", a.Address, a.Text, len([]rune(a.Text)))
-	// Gate ONCE for the whole message, before any chunking.
 	if err := d.policy.gate(ctx, classSend, detail); err != nil {
 		return err.Error(), true, nil
 	}
-	// CONSTRAINT: NewChat opens a conversation, but the transport returns
-	// a *message* guid (BlueBubbles) or nothing (native AppleScript) — not
-	// an addressable *chat* guid. SendText needs a chat guid, so follow-up
-	// chunks cannot be routed to the just-created conversation. We
-	// therefore send the FIRST chunk to open the chat and surface that the
-	// remainder was not delivered (rather than misdeliver to a message
-	// guid or silently drop). The model can follow up with imessage_send
-	// once the chat is listable via imessage_list_chats.
 	chunks := chunkParagraphs(a.Text, maxBubbleSize)
 	guid, err := d.svc.NewChat(ctx, a.Address, chunks[0])
 	if err != nil {
@@ -261,7 +233,6 @@ func (d *Dispatcher) newChat(ctx context.Context, args json.RawMessage) (string,
 			"use imessage_send to the new chat for the rest", len(chunks))
 	}
 	if guid == "" {
-		// The native (AppleScript) transport returns no message guid.
 		return fmt.Sprintf("started chat with %s%s", a.Address, extra), false, nil
 	}
 	return fmt.Sprintf("started chat with %s (message %s)%s", a.Address, guid, extra), false, nil

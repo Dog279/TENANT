@@ -12,8 +12,6 @@ import (
 	"tenant/internal/logs/store"
 )
 
-// The Overview's health card says how many alerts fired in the last day,
-// whichever process filed them, and links to them; with none, healthy.
 func TestHomeAlertCard(t *testing.T) {
 	root := t.TempDir()
 	h, err := logs.Open(root, logs.Options{})
@@ -28,10 +26,10 @@ func TestHomeAlertCard(t *testing.T) {
 	t.Cleanup(func() { _ = h.Close() })
 	s := New(Config{}, nil, nil, nil, nil, nil)
 	s.SetLogs(h)
-	if body := get(t, s, "/").Body.String(); !strings.Contains(body, "healthy") || strings.Contains(body, "log:alerts") { // every page has role="alert" (#toast-fail)
+	if body := get(t, s, "/").Body.String(); !strings.Contains(body, "healthy") || strings.Contains(body, "log:alerts") {
 		t.Fatalf("no alerts:\n%s", body)
 	}
-	other, err := store.Open(filepath.Join(root, "logbook.db"), store.Options{}) // another process's
+	other, err := store.Open(filepath.Join(root, "logbook.db"), store.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,9 +50,6 @@ func TestHomeAlertCard(t *testing.T) {
 	}
 }
 
-// UX-8: a model call that failed in the last hour turns the Agent card from
-// "healthy" to "Can't reach its model", linking to the model's log; one
-// older than that doesn't.
 func TestHomeModelTroubleCard(t *testing.T) {
 	root := t.TempDir()
 	h, err := logs.Open(root, logs.Options{})

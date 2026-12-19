@@ -20,8 +20,6 @@ import (
 	"tenant/internal/runtrace"
 )
 
-// Every read command's output in each of the three formats, pinned in
-// testdata/logs.<format>.golden (go test ./cmd/tenant -run TestLogsOutputGolden -update).
 func TestLogsOutputGolden(t *testing.T) {
 	at := time.Date(2026, 9, 27, 14, 3, 11, 123_000_000, time.UTC)
 	day := at.Add(-24 * time.Hour)
@@ -106,8 +104,6 @@ func TestLogsOutputGolden(t *testing.T) {
 	}
 }
 
-// logsBook is a data dir with a log book of a few events, as a serve that
-// has run leaves it, and a config dir whose dashboard answers nowhere.
 func logsBook(t *testing.T) (data, cfg string, st *store.Store) {
 	t.Helper()
 	data, cfg = t.TempDir(), t.TempDir()
@@ -138,7 +134,6 @@ func logsRun(t *testing.T, args ...string) (string, error) {
 	return b.String(), err
 }
 
-// Read here or through a dashboard, the answers are the same: one API.
 func TestLogsLocalAndRemoteAgree(t *testing.T) {
 	data, cfg, _ := logsBook(t)
 	root := filepath.Join(data, "logs")
@@ -188,9 +183,6 @@ func TestLogsLocalAndRemoteAgree(t *testing.T) {
 	}
 }
 
-// The commands that change the log book, read here: config, debug, clear
-// with an export first, export with its header, verify, and the ones that
-// can't answer without serve.
 func TestLogsCommandsLocally(t *testing.T) {
 	data, cfg, st := logsBook(t)
 	run := func(args ...string) string {
@@ -242,8 +234,6 @@ func TestLogsCommandsLocally(t *testing.T) {
 	}
 }
 
-// boot:current, read here, is the running serve's run: its row in the
-// boots table whose lock is held; with no serve, the running TUI's.
 func TestLogsBootCurrentIsTheServingProcess(t *testing.T) {
 	data, cfg, st := logsBook(t)
 	root := filepath.Join(data, "logs")
@@ -279,8 +269,6 @@ func TestLogsBootCurrentIsTheServingProcess(t *testing.T) {
 	}
 }
 
-// query --follow prints the newest events, then each new one as it is
-// committed, through the API's live tail run in this process.
 func TestLogsQueryFollow(t *testing.T) {
 	data, cfg, st := logsBook(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -342,8 +330,6 @@ func TestParseSize(t *testing.T) {
 	}
 }
 
-// attach with no URL reads the log book here when it can (its dashboard
-// answers nowhere in this config, so the URL form would fail).
 func TestAttachWithNoURLReadsTheLogBook(t *testing.T) {
 	data, cfg, _ := logsBook(t)
 	if err := cmdAttach(context.Background(), []string{"--data", data, "--config", cfg, "--source", "cron", "--level", "warn"}); err != nil {

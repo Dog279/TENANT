@@ -12,13 +12,11 @@ import (
 
 func newBareModel() *model { return newModel(context.Background(), Config{}) }
 
-// TestHistory_RecallCycle: ↑ walks back through past entries, ↓ walks forward and
-// restores the in-progress draft past the newest (readline behavior). (TEN-181)
 func TestHistory_RecallCycle(t *testing.T) {
 	m := newBareModel()
 	m.pushHistory("first")
 	m.pushHistory("second")
-	m.ta.SetValue("draft") // a half-typed line before navigating
+	m.ta.SetValue("draft")
 
 	if !m.historyPrev() || m.ta.Value() != "second" {
 		t.Fatalf("first ↑ should recall 'second', got %q", m.ta.Value())
@@ -26,7 +24,7 @@ func TestHistory_RecallCycle(t *testing.T) {
 	if !m.historyPrev() || m.ta.Value() != "first" {
 		t.Fatalf("second ↑ should recall 'first', got %q", m.ta.Value())
 	}
-	if m.historyPrev() { // already at oldest → not consumed
+	if m.historyPrev() {
 		t.Errorf("↑ past oldest should return false")
 	}
 	if m.ta.Value() != "first" {
@@ -38,7 +36,7 @@ func TestHistory_RecallCycle(t *testing.T) {
 	if !m.historyNext() || m.ta.Value() != "draft" {
 		t.Fatalf("↓ past newest should restore the draft, got %q", m.ta.Value())
 	}
-	if m.historyNext() { // already at draft → not consumed
+	if m.historyNext() {
 		t.Errorf("↓ past the draft should return false")
 	}
 }
@@ -46,12 +44,12 @@ func TestHistory_RecallCycle(t *testing.T) {
 func TestHistory_DedupConsecutive(t *testing.T) {
 	m := newBareModel()
 	m.pushHistory("x")
-	m.pushHistory("x") // consecutive dup ignored
+	m.pushHistory("x")
 	m.pushHistory("y")
 	if len(m.history) != 2 || m.history[0] != "x" || m.history[1] != "y" {
 		t.Fatalf("history = %v, want [x y]", m.history)
 	}
-	if m.pushHistory(""); len(m.history) != 2 { // empty ignored
+	if m.pushHistory(""); len(m.history) != 2 {
 		t.Fatalf("empty push changed history: %v", m.history)
 	}
 }
@@ -67,7 +65,7 @@ func TestMouseToggle(t *testing.T) {
 	if cmd := m.handleSlash("/mouse off"); cmd == nil || m.mouseOn {
 		t.Fatalf("/mouse off: mouseOn=%v cmd=%v", m.mouseOn, cmd)
 	}
-	if cmd := m.handleSlash("/mouse"); cmd == nil || !m.mouseOn { // bare = toggle → on
+	if cmd := m.handleSlash("/mouse"); cmd == nil || !m.mouseOn {
 		t.Fatalf("/mouse (toggle): mouseOn=%v cmd=%v", m.mouseOn, cmd)
 	}
 }
@@ -83,8 +81,6 @@ func TestCls_ClearsScreenNotContext(t *testing.T) {
 	}
 }
 
-// TestSelectMode_CtrlS: Ctrl+S enters select mode (capture dropped → plain drag
-// highlights in any terminal), Ctrl+S or Esc exits and restores capture.
 func TestSelectMode_CtrlS(t *testing.T) {
 	m := newBareModel()
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
@@ -95,7 +91,6 @@ func TestSelectMode_CtrlS(t *testing.T) {
 	if _, cmd := m.Update(tea.KeyMsg{Type: tea.KeyCtrlS}); cmd == nil || m.selectMode {
 		t.Fatalf("second Ctrl+S should exit select mode; selectMode=%v", m.selectMode)
 	}
-	// Esc also exits.
 	m.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
 	if !m.selectMode {
 		t.Fatal("re-enter select mode failed")
@@ -104,7 +99,6 @@ func TestSelectMode_CtrlS(t *testing.T) {
 	if m.selectMode {
 		t.Fatal("Esc should exit select mode")
 	}
-	// /mouse commands clear select mode too.
 	m.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
 	m.handleSlash("/mouse on")
 	if m.selectMode {
@@ -113,7 +107,7 @@ func TestSelectMode_CtrlS(t *testing.T) {
 }
 
 func TestClear_NilAgentGraceful(t *testing.T) {
-	m := newBareModel() // Config{} has a nil Agent
+	m := newBareModel()
 	m.handleSlash("/clear")
 	last := m.msgs[len(m.msgs)-1].content
 	if !strings.Contains(last, "not available") {
@@ -121,10 +115,6 @@ func TestClear_NilAgentGraceful(t *testing.T) {
 	}
 }
 
-// Everything the terminal app starts carries its operator's stamp: a turn,
-// and a goal, a research run or a review typed into it, all start on the
-// model's context. A tool that needs a person behind the work, the screen
-// tools first, refuses what nobody stamped (TEN-634).
 func TestTheTerminalAppsWorkIsItsOperators(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	if !agent.FromOperator(m.ctx) {

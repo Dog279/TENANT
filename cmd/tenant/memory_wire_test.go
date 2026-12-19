@@ -77,7 +77,6 @@ func TestMemControl_SoulImportFromMarkdown(t *testing.T) {
 	if !strings.Contains(joined, "terse") || !strings.Contains(joined, "cite your sources") {
 		t.Fatalf("imported instructions wrong: %v", sl.Instructions.Items)
 	}
-	// View renders it.
 	if !strings.Contains(c.SoulView(), "terse") {
 		t.Error("SoulView should show imported instructions")
 	}
@@ -91,7 +90,6 @@ func TestMemControl_SoulImportFolderSkipsOversized(t *testing.T) {
 	}
 	_ = os.WriteFile(filepath.Join(src, "IDENTITY.md"), []byte("You are Tenant, a terse assistant."), 0o644)
 	_ = os.WriteFile(filepath.Join(src, "SOUL.md"), []byte("Always be helpful.\n\nNever fabricate."), 0o644)
-	// Oversized file must be skipped, not blow the soul budget.
 	big := make([]byte, soulImportCap+1)
 	for i := range big {
 		big[i] = 'x'
@@ -115,8 +113,6 @@ func TestMemControl_SoulImportFolderSkipsOversized(t *testing.T) {
 	}
 }
 
-// Import must update the SAME soul object the agent holds, so rules
-// apply next turn without a restart.
 func TestMemControl_SoulImportUpdatesLiveSoul(t *testing.T) {
 	dir := t.TempDir()
 	f := filepath.Join(dir, "RULES.md")
@@ -125,12 +121,10 @@ func TestMemControl_SoulImportUpdatesLiveSoul(t *testing.T) {
 	}
 	cfg := filepath.Join(dir, "cfg")
 	_ = os.MkdirAll(cfg, 0o755)
-	live := soul.NewLive(soul.NewDefault("main")) // stands in for the agent's live soul
+	live := soul.NewLive(soul.NewDefault("main"))
 	c := memControl{cfgDir: cfg, agentID: "main", soulLive: live}
 
 	c.SoulImport(f)
-	// The live soul the agent renders must reflect the import (a fresh
-	// pointer swapped in, not a torn in-place mutation).
 	if !strings.Contains(strings.Join(live.Load().Instructions.Items, " "), "minimal code comments") {
 		t.Fatalf("live soul not updated (would need a restart): %v", live.Load().Instructions.Items)
 	}

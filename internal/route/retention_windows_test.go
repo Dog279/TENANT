@@ -9,9 +9,6 @@ import (
 	"time"
 )
 
-// TestPruneDecisionLogReleasesWindowsHandles repeatedly replaces and deletes
-// the production log. Either operation fails on Windows if pruning retains a
-// read or write handle across the rotation.
 func TestPruneDecisionLogReleasesWindowsHandles(t *testing.T) {
 	path := filepath.Join(t.TempDir(), DecisionLogName)
 	now := time.Now().UTC()

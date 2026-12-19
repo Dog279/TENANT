@@ -7,8 +7,6 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-// TestModelAdd_NoFormatOpensPicker: `/model add <name> <endpoint>` with no tool
-// format must open the arrow picker (TEN-138), not silently default to gemma.
 func TestModelAdd_NoFormatOpensPicker(t *testing.T) {
 	f := &fakeModels{}
 	m := newModelPickerModel(f)
@@ -20,7 +18,6 @@ func TestModelAdd_NoFormatOpensPicker(t *testing.T) {
 	if p.items[p.selected] != "gemma" {
 		t.Errorf("default highlight = %q, want gemma", p.items[p.selected])
 	}
-	// Pick a non-default format and confirm it's what gets stored.
 	selectItem(p, "qwen")
 	runMsg(m.handlePickerKey(tea.KeyMsg{Type: tea.KeyEnter}))
 	if len(f.addCalls) != 1 || f.addCalls[0] != "gpu|http://localhost:8000|qwen" {
@@ -28,7 +25,6 @@ func TestModelAdd_NoFormatOpensPicker(t *testing.T) {
 	}
 }
 
-// TestModelAdd_ExplicitFormatNoPicker: an explicit format still adds directly.
 func TestModelAdd_ExplicitFormatNoPicker(t *testing.T) {
 	f := &fakeModels{}
 	m := newModelPickerModel(f)
@@ -42,7 +38,6 @@ func TestModelAdd_ExplicitFormatNoPicker(t *testing.T) {
 	}
 }
 
-// TestModelAdd_CancelNoAdd: esc at the format picker adds nothing.
 func TestModelAdd_CancelNoAdd(t *testing.T) {
 	f := &fakeModels{}
 	m := newModelPickerModel(f)

@@ -1,10 +1,5 @@
 package main
 
-// childrelease_projectkey_test.go (TEN-542): a child on the default rule
-// whose binary carries the project key takes a release whose project
-// signature verifies, with no tool on the machine, and no other: a signature
-// that is wrong, or none at all, refuses the update.
-
 import (
 	"bytes"
 	"context"
@@ -29,16 +24,14 @@ func TestChildProjectKeyRefusals(t *testing.T) {
 		p    fleet.Update
 		want string
 	}{
-		"tampered checksums":           {pub1, withSig(tamperedSums, good), "project signature does not verify"},
-		"a signature by another key":   {pub1 + "," + pub2, withSig(sums, projectSign(priv3, sums)), "project signature does not verify"},
-		"a signature for another file": {pub1, withSig(sums, projectSign(priv1, []byte("another file"))), "project signature does not verify"},
-		"a malformed signature":        {pub1, withSig(sums, []byte("not a signature")), "malformed"},
-		"an over-long signature":       {pub1, withSig(sums, bytes.Repeat([]byte("A"), fleet.MaxReleaseSignature)), "malformed"},
-		"a key that does not read":     {pub1 + ",", withSig(sums, good), "project key does not read"},
-		"an over-long key list":        {strings.Repeat(pub1, 4), withSig(sums, good), "project key does not read"},
-		// None sent: refused, and it says what the master may be missing.
+		"tampered checksums":                           {pub1, withSig(tamperedSums, good), "project signature does not verify"},
+		"a signature by another key":                   {pub1 + "," + pub2, withSig(sums, projectSign(priv3, sums)), "project signature does not verify"},
+		"a signature for another file":                 {pub1, withSig(sums, projectSign(priv1, []byte("another file"))), "project signature does not verify"},
+		"a malformed signature":                        {pub1, withSig(sums, []byte("not a signature")), "malformed"},
+		"an over-long signature":                       {pub1, withSig(sums, bytes.Repeat([]byte("A"), fleet.MaxReleaseSignature)), "malformed"},
+		"a key that does not read":                     {pub1 + ",", withSig(sums, good), "project key does not read"},
+		"an over-long key list":                        {strings.Repeat(pub1, 4), withSig(sums, good), "project key does not read"},
 		"no signature for a binary that carries a key": {pub1, withSig(sums, nil), "sent no project signature with the release"},
-		// A good signature does not make a wrong archive, or a wrong name, right.
 		"a good signature over checksums that do not list this archive": {pub1, func() fleet.Update {
 			other := bytes.ReplaceAll(sums, []byte(asset), []byte("tenant_3.0.0_plan9_arm.tar.gz"))
 			return withSig(other, projectSign(priv1, other))
@@ -55,7 +48,7 @@ func TestChildProjectKeyRefusals(t *testing.T) {
 		}(), "not " + asset},
 	} {
 		t.Run(name, func(t *testing.T) {
-			u, dir := releaseChild(t) // its repository fails the test when asked
+			u, dir := releaseChild(t)
 			carryKeys(t, tc.keys)
 			ack, err := u.piece(ctx, tc.p)
 			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "nothing was changed") {
@@ -65,7 +58,6 @@ func TestChildProjectKeyRefusals(t *testing.T) {
 		})
 	}
 
-	// A key decides alone: the repository the binary names plays no part.
 	t.Run("a key, no repository, and no signature sent", func(t *testing.T) {
 		u, dir := releaseChild(t)
 		carryKeys(t, pub1)
@@ -100,7 +92,6 @@ func TestChildProjectKeyRefusals(t *testing.T) {
 	}
 }
 
-// Status says what the default rule verifies with on this build.
 func TestUpdatesLineProjectKey(t *testing.T) {
 	_, pub := projectKey(1)
 	prev := childReleaseRepo
@@ -120,14 +111,12 @@ func TestUpdatesLineProjectKey(t *testing.T) {
 	}
 }
 
-// The master says which check a machine passed, and nothing a machine
-// makes up.
 func TestRuleWordsSayWhichCheck(t *testing.T) {
 	for verified, want := range map[string]string{
 		fleet.VerifiedProjectKey: "with the project key its own Tenant carries",
 		fleet.VerifiedPublished:  "fetched the release's checksums itself",
 		"":                       "against the release its own Tenant was built from",
-		"cosign":                 "against the release its own Tenant was built from", // an older child's word
+		"cosign":                 "against the release its own Tenant was built from",
 		"\x1b[2Jpwned":           "against the release its own Tenant was built from",
 	} {
 		if got := ruleWords(string(fleet.UpdatesRelease), verified); !strings.Contains(got, want) || strings.Contains(got, "pwned") {

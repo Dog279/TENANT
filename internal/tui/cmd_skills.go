@@ -1,7 +1,5 @@
 package tui
 
-// Tool and skill commands: /tools, /enable, /disable, /skills (the T4 library) and /skill (integration setup).
-
 import (
 	"fmt"
 	"strconv"
@@ -11,29 +9,19 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-// slashTools runs /tools.
 func slashTools(m *model, line string) tea.Cmd {
 	m.sysChatStyled(m.renderToolList())
 	return nil
 }
 
-// slashSkills runs /skills.
 func slashSkills(m *model, line string) tea.Cmd {
 	_, _, arg := slashParts(line)
-	// TEN-64: /skill (singular) was previously an alias for /skills
-	// (plural, T4 skill memory library). It now routes to the
-	// integration-config surface (configure API keys for gsuite,
-	// discord, etc.). Use the plural `/skills` for the T4 library.
 	m.sysChatStyled(m.handleSkills(arg))
 	return nil
 }
 
-// slashSkill runs /skill.
 func slashSkill(m *model, line string) tea.Cmd {
 	_, _, arg := slashParts(line)
-	// /skill (singular) — integration-config surface. Distinct from
-	// /skills (plural) which manages the T4 skill memory library.
-	// TEN-64 framework; per-platform catalog entries land in TEN-65+.
 	if m.cfg.SkillConfig == nil {
 		m.sysChat("/skill is not available in this session")
 		return nil
@@ -55,8 +43,6 @@ func slashSkill(m *model, line string) tea.Cmd {
 			m.sysChat(out)
 		}
 	case "configure", "config", "set":
-		// Parse optional --no-enable flag; the rest are args to
-		// SkillConfigure (id + positional/kv).
 		fields := strings.Fields(rest)
 		noEnable := false
 		remaining := make([]string, 0, len(fields))
@@ -107,7 +93,6 @@ func slashSkill(m *model, line string) tea.Cmd {
 	return nil
 }
 
-// slashEnable runs /enable, /disable.
 func slashEnable(m *model, line string) tea.Cmd {
 	_, cmd, arg := slashParts(line)
 	on := cmd == "/enable"
@@ -121,10 +106,6 @@ func slashEnable(m *model, line string) tea.Cmd {
 		return nil
 	}
 	verb := map[bool]string{true: "enabled", false: "disabled"}[on]
-	// `/enable skill <name>` — explicit categorical form. Forces a
-	// plugin-label sweep and rejects single-tool names so a typo
-	// surfaces as a clean error instead of silently no-op'ing the
-	// smart-match path.
 	fields := strings.Fields(arg)
 	if len(fields) >= 2 && strings.ToLower(fields[0]) == "skill" {
 		label := fields[1]
@@ -144,9 +125,6 @@ func slashEnable(m *model, line string) tea.Cmd {
 		}
 		return nil
 	}
-	// `/enable <name>` — smart-match: exact tool name first, fall
-	// back to plugin label. Kept for back-compat and the muscle-
-	// memory case (`/enable gsuite` still works).
 	n, scope, err := m.cfg.Tools.SetEnabled(arg, on)
 	switch {
 	case err != nil:
@@ -159,14 +137,12 @@ func slashEnable(m *model, line string) tea.Cmd {
 	return nil
 }
 
-// handleSkills runs /skills subcommands and returns (plain, styled) for
-// the chat. Only the list view is styled; action results are plain.
 func (m *model) handleSkills(arg string) (string, string) {
 	if m.cfg.Skills == nil {
 		return "skills are not available in this session", ""
 	}
 	fields := strings.Fields(arg)
-	if len(fields) == 0 { // bare /skills → list
+	if len(fields) == 0 {
 		list := m.cfg.Skills.SkillList()
 		if len(list) == 0 {
 			return "no skills yet — the agent saves them via skill_save, or `/skills add <name> | <desc> | <recipe>`, or `/skills import <dir>`", ""
@@ -220,7 +196,6 @@ func (m *model) handleSkills(arg string) (string, string) {
 		}
 		return "saved skill " + name, ""
 	case "auto":
-		// TEN-152: graduate induced skills from manual review to auto-accept.
 		mode := strings.ToLower(strings.TrimSpace(rest))
 		if mode == "" {
 			cur := m.cfg.Skills.AutoAcceptMode()
@@ -269,9 +244,6 @@ func (m *model) handleSkills(arg string) (string, string) {
 		}
 		return "accepted skill " + rest, ""
 	case "seed":
-		// /skills seed <bundle> — bulk-install a named bundle of starter
-		// skills. Today only the "gstack" bundle (port of Garry Tan's YC
-		// operating discipline). Idempotent — safe to re-run.
 		bundle := strings.ToLower(rest)
 		if bundle == "" {
 			return "usage: /skills seed gstack   (installs Garry Tan's CEO/founder-mode skill bundle)", ""
@@ -285,10 +257,6 @@ func (m *model) handleSkills(arg string) (string, string) {
 		}
 		return fmt.Sprintf("seeded %d skill(s) from bundle %q", n, bundle), ""
 	case "history", "log":
-		// /skills history <name> — show every prior snapshot of a skill,
-		// newest first. The current live row is NOT in history; entries
-		// are the predecessors. Empty history = the skill has never been
-		// edited (its current row is v1).
 		if rest == "" {
 			return "usage: /skills history <name>", ""
 		}
@@ -309,16 +277,12 @@ func (m *model) handleSkills(arg string) (string, string) {
 		p.WriteString("\n(use /skills diff <name> [vN] · /skills revert <name> vN)")
 		return strings.TrimRight(p.String(), "\n"), ""
 	case "diff":
-		// /skills diff <name> [vN]
-		// Default N = the most recent prior version (1 step back). Shows a
-		// side-by-side description+recipe diff so operators can SEE what
-		// changed without exporting + comparing files manually.
 		if rest == "" {
 			return "usage: /skills diff <name> [vN]   (default: most recent prior version)", ""
 		}
 		dfields := strings.Fields(rest)
 		name := dfields[0]
-		version := 0 // 0 = "most recent prior"
+		version := 0
 		if len(dfields) >= 2 {
 			n, perr := parseSkillVersion(dfields[1])
 			if perr != nil {
@@ -326,7 +290,6 @@ func (m *model) handleSkills(arg string) (string, string) {
 			}
 			version = n
 		}
-		// Resolve "most recent prior" to a concrete version number.
 		if version == 0 {
 			entries, err := m.cfg.Skills.SkillHistory(name)
 			if err != nil {
@@ -360,11 +323,6 @@ func (m *model) handleSkills(arg string) (string, string) {
 		}
 		return renderSkillDiff(prior, cur, version), ""
 	case "revert":
-		// /skills revert <name> vN — restore (description, recipe, status)
-		// from a prior version. Current state gets snapshotted into history
-		// (as a "revert" entry) before being overwritten — so reverts are
-		// themselves reversible. Embedding is refreshed against the
-		// restored description.
 		if rest == "" {
 			return "usage: /skills revert <name> vN", ""
 		}
@@ -382,8 +340,6 @@ func (m *model) handleSkills(arg string) (string, string) {
 		}
 		return fmt.Sprintf("reverted %q to v%d (current state saved as new history entry)", name, version), ""
 	case "import":
-		// /skills import <dir|SKILL.md> [--trust] — an Agent Skills package
-		// (TEN-298). Untrusted unless --trust: not offered until trusted.
 		ifields := strings.Fields(rest)
 		trust := false
 		var path []string
@@ -403,7 +359,6 @@ func (m *model) handleSkills(arg string) (string, string) {
 		}
 		return out, ""
 	case "export":
-		// /skills export <name> <dir> — writes <dir>/<name>/SKILL.md.
 		efields := strings.Fields(rest)
 		if len(efields) < 2 {
 			return "usage: /skills export <name> <dir>   (writes <dir>/<name>/SKILL.md)", ""
@@ -446,7 +401,6 @@ func (m *model) handleSkills(arg string) (string, string) {
 	}
 }
 
-// originNote names who wrote an untrusted skill, for the list.
 func originNote(origin string) string {
 	switch origin {
 	case "agent":
@@ -459,8 +413,6 @@ func originNote(origin string) string {
 	return ", " + origin
 }
 
-// RenderSkillDetail is /skills show (and `tenant skills show`): everything the
-// operator needs to decide whether to trust a skill, instructions last.
 func RenderSkillDetail(d *SkillDetail) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "skill %s — %s\n", d.Name, d.Description)
@@ -503,8 +455,6 @@ func RenderSkillDetail(d *SkillDetail) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
-// renderSkillPackage is an imported skill's package, for RenderSkillDetail:
-// where it came from, and what of it is installed.
 func renderSkillPackage(b *strings.Builder, d *SkillDetail) {
 	fmt.Fprintf(b, "  imported from %s", d.Source)
 	if !d.ImportedAt.IsZero() {
@@ -529,8 +479,6 @@ func renderSkillPackage(b *strings.Builder, d *SkillDetail) {
 	}
 }
 
-// parseSkillVersion accepts "N" or "vN" (case-insensitive) so the operator
-// can type whichever feels natural. Returns the integer N.
 func parseSkillVersion(s string) (int, error) {
 	s = strings.TrimSpace(s)
 	s = strings.TrimPrefix(s, "v")
@@ -542,8 +490,6 @@ func parseSkillVersion(s string) (int, error) {
 	return n, nil
 }
 
-// clipForSkillHistory truncates the description column in the history
-// listing so each row stays one line.
 func clipForSkillHistory(s string, n int) string {
 	s = strings.ReplaceAll(strings.ReplaceAll(s, "\n", " "), "\r", " ")
 	if len(s) > n {
@@ -552,10 +498,6 @@ func clipForSkillHistory(s string, n int) string {
 	return s
 }
 
-// renderSkillDiff produces a readable side-by-side view of one prior
-// version vs. the current live state. Description shown inline; recipe
-// is the bulk so we use a "===" separator instead of a per-line diff
-// (which would require a diff library and isn't worth the dependency).
 func renderSkillDiff(prior *SkillHistoryEntry, cur *SkillSnapshot, version int) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "=== diff %q v%d → current ===\n\n", cur.Name, version)
@@ -567,7 +509,6 @@ func renderSkillDiff(prior *SkillHistoryEntry, cur *SkillSnapshot, version int) 
 	return b.String()
 }
 
-// mark / markStyled render the on/off glyph (plain and colored).
 func mark(on bool) string {
 	if on {
 		return "●"
@@ -594,10 +535,6 @@ func (m *model) renderToolList() (string, string) {
 	p.WriteString("Tools  ● on  ○ off   ·   /enable|/disable <tool>   |   /enable skill <plugin>\n")
 	s.WriteString(cHeading.Render("Tools") + cDim.Render("  ● on  ○ off   ·   /enable|/disable <tool>   |   /enable skill <plugin>") + "\n")
 
-	// Tool-ranking status (TEN-225): the per-turn "tool ranking ON/OFF" line
-	// also scrolls off the activity feed, so surface the last turn's decision
-	// here on demand — this is the persistent place to check whether the full
-	// tool catalog is hitting the prompt and why.
 	if rr, ok := m.cfg.Tools.(toolRankingReporter); ok {
 		var line string
 		if ranked, surfaced, catalog, reason, have := rr.RankingStatus(); !have {
@@ -611,8 +548,6 @@ func (m *model) renderToolList() (string, string) {
 		s.WriteString(cDim.Render(line) + "\n")
 	}
 
-	// Each plugin is a block: its name and count, then its tools. The blocks
-	// go side by side across the pane, as many columns as it takes.
 	var blocks [][]listLine
 	seen := map[string]bool{}
 	for _, t := range list {
@@ -622,7 +557,7 @@ func (m *model) renderToolList() (string, string) {
 		seen[t.Plugin] = true
 		var tools []listLine
 		on := 0
-		for _, u := range list { // this plugin's tools, in order
+		for _, u := range list {
 			if u.Plugin != t.Plugin {
 				continue
 			}
@@ -642,23 +577,14 @@ func (m *model) renderToolList() (string, string) {
 	return p.String() + "\n" + bp, s.String() + "\n" + bs
 }
 
-// colGap is the space between two columns of a list.
 const colGap = 4
 
-// listLine is one line of a list in both forms: as text, and as drawn.
 type listLine struct{ plain, styled string }
 
-// flowColumns lays a list's blocks out across a pane of width cells, in as
-// many columns as it takes side by side. The blocks keep their order and
-// stay whole: they run down the first column, then the next, the columns as
-// even in height as whole blocks allow, with between blank lines parting two
-// blocks in a column. Each column starts at one place all the way down, a
-// gap after the widest line of the column before it. A pane that takes one
-// column (or whose width is not known yet) gets the blocks one after another.
 func flowColumns(blocks [][]listLine, between, width int) (plain, styled string) {
 	var cols [][]listLine
 	var widths []int
-	for n := len(blocks); n >= 1; n-- { // the most columns that fit: the least height
+	for n := len(blocks); n >= 1; n-- {
 		cols, widths = packColumns(blocks, between, n), nil
 		need := colGap * (len(cols) - 1)
 		for _, col := range cols {
@@ -679,7 +605,7 @@ func flowColumns(blocks [][]listLine, between, width int) (plain, styled string)
 	}
 	var p, s strings.Builder
 	for r := 0; r < rows; r++ {
-		pad := 0 // written only before a cell, so no row ends in spaces
+		pad := 0
 		for i, col := range cols {
 			if r < len(col) && col[r].plain != "" {
 				p.WriteString(strings.Repeat(" ", pad) + col[r].plain)
@@ -696,8 +622,6 @@ func flowColumns(blocks [][]listLine, between, width int) (plain, styled string)
 	return p.String(), s.String()
 }
 
-// packColumns puts blocks, whole and in order, into at most n columns of the
-// least height that takes them, between blank lines parting two blocks.
 func packColumns(blocks [][]listLine, between, n int) [][]listLine {
 	h := 0
 	for _, b := range blocks {
@@ -718,8 +642,6 @@ func packColumns(blocks [][]listLine, between, n int) [][]listLine {
 	}
 }
 
-// firstField splits "<word> <rest>" on the first whitespace run. Used
-// by the /skill dispatcher to peel a subcommand off the arg string.
 func firstField(s string) (word, rest string) {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -731,11 +653,6 @@ func firstField(s string) (word, rest string) {
 	return s, ""
 }
 
-// renderSkillList formats the /skill list output. Legacy entries
-// (wizard-only skills — path/flag-driven, not in the /configure framework)
-// get a trailing "[legacy]" marker so operators know to use `tenant setup`.
-// Audit P1: this surface keeps /skill list actionable even when the
-// new catalog is empty.
 func renderSkillList(infos []SkillConfigInfo, width int) string {
 	if len(infos) == 0 {
 		return "no skills available (build is missing the skill catalog)"
@@ -761,8 +678,6 @@ func renderSkillList(infos []SkillConfigInfo, width int) string {
 	return "Skills (✓ configured, ● enabled):\n" + plain
 }
 
-// skillCommands are the tool toggles, the T4 skill library and integration
-// setup.
 func skillCommands() []*slashCommand {
 	return []*slashCommand{
 		{Names: []string{"/tools"}, Section: "tools", Run: slashTools,

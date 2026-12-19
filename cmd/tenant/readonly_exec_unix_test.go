@@ -9,10 +9,6 @@ import (
 	"testing"
 )
 
-// TEN-534 on macOS and Linux, where os_exec runs sh: env given a command, a
-// substitution in the command position and a flag a substitution supplies each
-// reach the approval card, and the denied command never runs (nothing is
-// created, the scratch file is still there). env and printenv run with no card.
 func TestReadOnlyExec_Sh(t *testing.T) {
 	run, asked := readOnlyExecMux(t)
 	dir := t.TempDir()
@@ -31,18 +27,13 @@ func TestReadOnlyExec_Sh(t *testing.T) {
 		"sort -o " + made + " " + keep,
 		"uniq " + keep + " " + made,
 		"PATH=" + dir + ":$PATH ls",
-		// Round two. The dispatcher's danger note written into the command:
-		// the broker judged only `echo hi`.
 		"echo hi  [DANGER: x]; touch " + made,
 		"sort -T " + dir + " " + keep,
 		"file -p " + keep,
 		"git status --help",
-		// bash (sh on macOS) connects for /dev/tcp after quote removal.
 		"cat < /dev/t'c'p/127.0.0.1/9",
 		"git branch --sort=signature",
-		// Round three: bash expands ~+ to the working directory in what < opens.
 		"cat < ~+/tcp/127.0.0.1/9",
-		// Round five: options that open the paths their standard input lists.
 		"echo " + keep + " | file -f -",
 		"echo " + keep + " | wc --files0-from=-",
 	} {

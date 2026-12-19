@@ -11,16 +11,9 @@ import (
 	"testing"
 )
 
-// A folder granted under a name that has a link in it is mounted at that name
-// as well as at the path the links resolve to, from the same resolved source.
-// macOS keeps /tmp and /var as links into /private, and every temp folder is
-// under /var/folders: a folder granted as /tmp/demo was in the container only
-// as /private/tmp/demo, so a command that named it as it was granted did not
-// find it, and for a write no approval was offered (TEN-649). The link here is
-// one the test makes, so this runs the same on Linux.
 func TestSpecMountsAGrantAtTheNameItWasGivenToo(t *testing.T) {
 	b := Container(ContainerOptions{})
-	base, err := filepath.EvalSymlinks(t.TempDir()) // a macOS temp folder is itself behind a link
+	base, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,16 +51,12 @@ func TestSpecMountsAGrantAtTheNameItWasGivenToo(t *testing.T) {
 		slices.Sort(out)
 		return out
 	}
-	// Each folder at its own, resolved path, as before.
 	if got, want := list(spec.mounts), []string{"/real/plain at /real/plain ro", "/real/read at /real/read ro", "/real/write at /real/write rw"}; !slices.Equal(got, want) {
 		t.Errorf("mounts =\n  %s\nwant\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
 	}
-	// And the three whose name has a link in it, at that name, with the mode
-	// of the mount they repeat. The folder with no link in its name has one.
 	if got, want := list(spec.aliases), []string{"/real/read at /link/read ro", "/real/work at /link/work rw", "/real/write at /link/write rw"}; !slices.Equal(got, want) {
 		t.Errorf("aliases =\n  %s\nwant\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
 	}
-	// Every source is the resolved path: a link is never handed to the engine.
 	argv, err := buildRunArgv(spec)
 	if err != nil {
 		t.Fatal(err)
@@ -84,7 +73,6 @@ func TestSpecMountsAGrantAtTheNameItWasGivenToo(t *testing.T) {
 	if at != 3 {
 		t.Errorf("%d mounts at the granted names reach the engine, want 3:\n%s", at, strings.Join(argv, "\n"))
 	}
-	// A path under either name is one the container has.
 	for _, p := range []string{filepath.Join(link, "read", "x"), filepath.Join(real, "read", "x"), filepath.Join(link, "work", "x")} {
 		if !spec.mounted(p) {
 			t.Errorf("%s is not counted as mounted", strings.TrimPrefix(p, base))
@@ -95,11 +83,9 @@ func TestSpecMountsAGrantAtTheNameItWasGivenToo(t *testing.T) {
 	}
 }
 
-// linkedFolders makes base/real/<each of dirs> and a link base/link to
-// base/real, and returns both names. base has no link in it.
 func linkedFolders(t *testing.T, dirs ...string) (real, link string) {
 	t.Helper()
-	base, err := filepath.EvalSymlinks(t.TempDir()) // a macOS temp folder is itself behind a link
+	base, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,28 +101,18 @@ func linkedFolders(t *testing.T, dirs ...string) (real, link string) {
 	return real, link
 }
 
-// The name a folder was granted under gives way wherever it could change
-// what the container has of its own. A Mac's /etc is a link, and a folder
-// granted as /etc was laid over the container's /etc: the engine could not
-// put the hostname there and no run started (found in review, on a real
-// engine). The folder is then reached at its resolved path, as before.
 func TestSpecDoesNotMountAnAliasOverTheContainersOwn(t *testing.T) {
 	for _, c := range []struct {
 		at   string
 		want bool
 	}{
-		// The two the backend mounts a filesystem of its own at, and above them.
 		{"/tmp", false}, {sandboxHome, false}, {"/home", false}, {"/", false},
-		// The image's software and configuration: at, above or inside.
 		{"/etc", false}, {"/etc/ssl", false}, {"/etc/passwd", false}, {"/usr", false}, {"/usr/local/share/x", false},
 		{"/opt/tools", false}, {"/bin", false}, {"/lib64", false}, {"/root", false}, {"/run/x", false},
-		// The kernel's.
 		{"/proc", false}, {"/proc/1", false}, {"/sys/fs", false}, {"/dev/shm", false},
-		// The image's other folders: not replaced, and a grant may sit inside.
 		{"/var", false}, {"/mnt", false}, {"/srv", false}, {"/media", false},
 		{"/tmp/demo", true}, {"/var/folders/ab/T/x", true}, {"/var/log", true}, {"/home/someone/project", true},
 		{"/home/sandbox/x", true}, {"/mnt/disk", true},
-		// Names an image has nothing at.
 		{"/Users/someone/project", true}, {"/data", true}, {"/etcetera", true}, {"/variable/x", true}, {"/tmpfiles", true},
 	} {
 		a, ok := containerAlias(c.at, mount{host: "/somewhere/real"})
@@ -155,8 +131,6 @@ func TestSpecDoesNotMountAnAliasOverTheContainersOwn(t *testing.T) {
 	}
 }
 
-// specFor asks that rule for every second name: one it refuses is left out,
-// and the folder keeps its own place.
 func TestSpecLeavesOutASecondNameTheRuleRefuses(t *testing.T) {
 	real, link := linkedFolders(t, "work", "read", "kept")
 	aliasNotOver = append(aliasNotOver, filepath.Join(link, "read"))
@@ -176,16 +150,10 @@ func TestSpecLeavesOutASecondNameTheRuleRefuses(t *testing.T) {
 	}
 }
 
-// One folder granted under more than one name is one mount and one second
-// name, with the widest access it was granted under any of them: the engine
-// refuses two mounts at one place, and a folder that is writable is not
-// read-only by its other name.
 func TestSpecGivesAFolderGrantedTwiceOneSecondNameAndItsWidestMode(t *testing.T) {
 	real, link := linkedFolders(t, "work", "x", "y")
 	spec, err := Container(ContainerOptions{}).specFor(Command{Shell: "true"}, Policy{
-		WorkDir: filepath.Join(real, "work"),
-		// x: writable by its own name, read-only by the linked one.
-		// y: both ways by the linked name.
+		WorkDir:    filepath.Join(real, "work"),
 		WriteRoots: []string{filepath.Join(real, "x"), filepath.Join(link, "y")},
 		ReadRoots:  []string{filepath.Join(link, "x"), filepath.Join(link, "y")},
 	})
@@ -208,8 +176,6 @@ func TestSpecGivesAFolderGrantedTwiceOneSecondNameAndItsWidestMode(t *testing.T)
 	}
 }
 
-// A second name is part of the run an approval is given for: the same folder
-// asked for by its linked name is another run than by its own.
 func TestGrantedRunHashCountsTheSecondName(t *testing.T) {
 	b, _ := fakeDocker(t)
 	real, link := linkedFolders(t, "x")

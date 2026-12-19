@@ -1,10 +1,5 @@
 package main
 
-// pyrunner_live_test.go: os_python end to end in the container sandbox
-// (TEN-584), the pipeline as the agent uses it: the dispatcher, the gate, the
-// runner started under a container exec profile, its supervisor, the engine.
-// Gated like the sandbox's live tests on TENANT_SANDBOX_LIVE=1.
-
 import (
 	"context"
 	"encoding/json"
@@ -44,13 +39,8 @@ func TestLivePythonRunnerInTheContainer(t *testing.T) {
 		return out, isErr
 	}
 	start := time.Now()
-	// The image's user, or on a Docker Engine running on this machine itself
-	// (where that user cannot write the work folder) the person's own; never
-	// root.
 	out, isErr := call("import os\nx = 41\nos.getuid()")
 	own := runtime.GOOS == "linux" && os.Getuid() > 0 && out == strconv.Itoa(os.Getuid())
-	// On a rootless engine it is uid 0 in the container, which is this account
-	// and nothing more there: the container's own id map has to say so.
 	if runtime.GOOS == "linux" && os.Getuid() > 0 && out == "0" {
 		m, _ := call("open('/proc/self/uid_map').read().split()[:3]")
 		own = m == "['0', '"+strconv.Itoa(os.Getuid())+"', '1']"
@@ -67,9 +57,6 @@ func TestLivePythonRunnerInTheContainer(t *testing.T) {
 	if out, isErr := call("import socket\ns = socket.socket()\ns.settimeout(3)\ns.connect(('1.1.1.1', 53))"); !isErr || !strings.Contains(out, "OSError") && !strings.Contains(out, "unreachable") {
 		t.Fatalf("the runner reached the network from a profile with none: %q", out)
 	}
-	// The host's folders as each system would show them: macOS's, Linux's, and
-	// a Windows drive as Docker Desktop would mount it (/mnt/c itself is there: the
-	// work folder is mounted under it, and only that).
 	if out, _ := call("import os\n[os.path.exists(p) for p in ('/Users', '/home/dylan', '/mnt/c/Windows', '/etc/passwd')]"); out != "[False, False, False, True]" {
 		t.Fatalf("the runner sees the host's folders: %q", out)
 	}
@@ -83,7 +70,7 @@ func TestLivePythonRunnerInTheContainer(t *testing.T) {
 	if ps() == "" {
 		t.Fatal("no sandbox container runs while the runner is alive")
 	}
-	svc.Close() // Tenant shutting down
+	svc.Close()
 	deadline := time.Now().Add(15 * time.Second)
 	for ps() != "" && time.Now().Before(deadline) {
 		time.Sleep(250 * time.Millisecond)

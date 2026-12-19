@@ -44,7 +44,6 @@ func TestChildRoundTrip(t *testing.T) {
 		t.Error("a tool list is not the only tools served")
 	}
 
-	// Without a list the ceiling alone decides, and the key is not written.
 	want.Tools = nil
 	if err := SaveChild(path, want); err != nil {
 		t.Fatal(err)
@@ -56,8 +55,6 @@ func TestChildRoundTrip(t *testing.T) {
 		t.Errorf("without a list: %+v", got)
 	}
 
-	// What is not a child.json does not load, and where none can be written
-	// none is.
 	huge := ChildPath(t.TempDir())
 	if err := os.WriteFile(huge, []byte(strings.Repeat(" ", maxChildBytes+1)), 0o600); err != nil {
 		t.Fatal(err)
@@ -76,7 +73,6 @@ func TestChildRoundTrip(t *testing.T) {
 		t.Error("updated a child.json under a file")
 	}
 
-	// A Child that did not come from a valid file serves nothing.
 	if (Child{}).Serves("os_read_file") {
 		t.Error("the zero Child serves a tool")
 	}
@@ -85,8 +81,6 @@ func TestChildRoundTrip(t *testing.T) {
 	}
 }
 
-// child.json is read strictly: anything unexpected stops the child rather
-// than leave it running wider than the operator wrote.
 func TestParseChildRejects(t *testing.T) {
 	fp := strings.Repeat("ab", 48)
 	good := `{"version":1,"id":"m0123456789abcdef","name":"box","master_addresses":["10.0.0.1:7443"],"master_fingerprint":"` + fp + `","sandbox":"host","ceiling":"read-only"}`
@@ -150,7 +144,6 @@ func TestParseChildRejects(t *testing.T) {
 		}
 	}
 
-	// The same checks stand in front of a save.
 	c := validChild()
 	c.Ceiling = "wide-open"
 	path := ChildPath(t.TempDir())
@@ -162,9 +155,6 @@ func TestParseChildRejects(t *testing.T) {
 	}
 }
 
-// A read that failed is not remembered: a file that could not be opened at
-// one check is read again at the next, though nothing about it changed. (On
-// Windows the file is held open instead: child_windows_test.go.)
 func TestChildFileReadsAgainAfterAFailedRead(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("needs a file its owner can be refused: not Windows, not root")
@@ -182,7 +172,6 @@ func TestChildFileReadsAgainAfterAFailedRead(t *testing.T) {
 	if got, err := f.Current(); !errors.Is(err, fs.ErrPermission) || got.Serves("os_read_file") {
 		t.Fatalf("a file that cannot be read: %+v, %v; want the refusal and a Child that serves nothing", got, err)
 	}
-	// Readable again, with the size and the time it had: only a read can tell.
 	if err := os.Chmod(path, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +180,6 @@ func TestChildFileReadsAgainAfterAFailedRead(t *testing.T) {
 	}
 }
 
-// The ceiling is the file on disk, as it is at each check.
 func TestChildFileFollowsTheDisk(t *testing.T) {
 	path := ChildPath(t.TempDir())
 	f := OpenChild(path)
@@ -208,13 +196,11 @@ func TestChildFileFollowsTheDisk(t *testing.T) {
 	if got.Ceiling != CeilingFull {
 		t.Fatalf("Current = %+v", got)
 	}
-	// What a caller does to its copy is not what the next caller gets.
 	got.MasterAddresses[0] = "changed"
 	if again := must(f.Current())(t); again.MasterAddresses[0] != c.MasterAddresses[0] {
 		t.Error("Current hands out its own slices")
 	}
 
-	// The operator lowers the ceiling with an editor: no restart, no signal.
 	raw := must(os.ReadFile(path))(t)
 	lowered := strings.Replace(string(raw), `"ceiling": "full"`, `"ceiling": "read-only",
   "tools": ["os_read_file"]`, 1)
@@ -224,7 +210,6 @@ func TestChildFileFollowsTheDisk(t *testing.T) {
 		t.Errorf("after the edit: %+v", got)
 	}
 
-	// A slip of the editor closes the machine until it is put right.
 	for name, bad := range map[string]string{
 		"a typo":        strings.Replace(lowered, `"read-only"`, `"read-onyl"`, 1),
 		"half the file": lowered[:len(lowered)/2],
@@ -243,7 +228,6 @@ func TestChildFileFollowsTheDisk(t *testing.T) {
 		t.Errorf("after the repair: %+v", got)
 	}
 
-	// A file that is taken away is not remembered.
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +236,6 @@ func TestChildFileFollowsTheDisk(t *testing.T) {
 	}
 }
 
-// UpdateChild changes the file as it is now, not as the process remembers it.
 func TestUpdateChildKeepsWhatIsOnDisk(t *testing.T) {
 	path := ChildPath(t.TempDir())
 	c := validChild()
@@ -260,7 +243,6 @@ func TestUpdateChildKeepsWhatIsOnDisk(t *testing.T) {
 	if err := SaveChild(path, c); err != nil {
 		t.Fatal(err)
 	}
-	// The operator lowers the ceiling after the running child read the file.
 	raw := must(os.ReadFile(path))(t)
 	writeRaw(t, path, []byte(strings.Replace(string(raw), `"full"`, `"read-only"`, 1)))
 
@@ -273,7 +255,6 @@ func TestUpdateChildKeepsWhatIsOnDisk(t *testing.T) {
 		t.Errorf("after the update: %+v; the ceiling on disk must survive", got)
 	}
 
-	// A change that would make the file invalid, or that gives up, is not saved.
 	before := must(os.ReadFile(path))(t)
 	if err := UpdateChild(path, func(c *Child) error { c.MasterAddresses = nil; return nil }); err == nil {
 		t.Error("saved a child.json without a master address")
@@ -285,7 +266,6 @@ func TestUpdateChildKeepsWhatIsOnDisk(t *testing.T) {
 	if after := must(os.ReadFile(path))(t); string(after) != string(before) {
 		t.Error("a refused update changed the file")
 	}
-	// And a file that cannot be read is not replaced.
 	writeRaw(t, path, []byte("{"))
 	if err := UpdateChild(path, func(c *Child) error { return nil }); err == nil {
 		t.Error("updated a child.json that does not parse")

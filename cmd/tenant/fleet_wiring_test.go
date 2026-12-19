@@ -27,18 +27,6 @@ import (
 	"tenant/internal/runtrace"
 )
 
-// Where the three halves of the fleet meet (TEN-531): the master's hub
-// (fleethub.go), the fleet_* tools (fleettools.go) and the child's run loop
-// (childctl.go). Each test here runs all three in this process: the `tenant
-// fleet` commands and the hub of fleetLab, the tools wired to that hub as
-// serve wires them, and a machine that runs childRun, the loop an installed
-// child runs. fleet_e2e_test.go does the same with every piece a process of
-// its own.
-
-// No process of the test binary, a helper process included, binds the fleet
-// port on anything but a loopback address: the default is every interface
-// (defaultFleetListen), and the first listener there raises a firewall
-// prompt on the screen of whoever is using this computer.
 func init() { fleetListenGuard = loopbackOnly }
 
 func loopbackOnly(addr string) error {
@@ -58,8 +46,6 @@ func TestNoTestBindsTheFleetPortBeyondLoopback(t *testing.T) {
 			t.Errorf("loopbackOnly(%q) = %v, want allowed=%v", addr, err, ok)
 		}
 	}
-	// The mistake the guard is for: a fleet made with no --listen, so the hub
-	// would bind the default. In a test process it does not listen at all.
 	l := newFleetLab(t)
 	l.must("init")
 	l.broker = newApprovalBroker(slog.Default())
@@ -72,8 +58,6 @@ func TestNoTestBindsTheFleetPortBeyondLoopback(t *testing.T) {
 	}
 }
 
-// wiredLab is a fleetLab that is a master, with the fleet tools wired to its
-// hub the way serve and the terminal app wire them.
 func wiredLab(t *testing.T) *fleetLab {
 	t.Helper()
 	l := newFleetLab(t)
@@ -84,17 +68,12 @@ func wiredLab(t *testing.T) *fleetLab {
 	return l
 }
 
-// machine enrolls and confirms a machine with the lab's command line and, if
-// run is set, starts the loop an installed child runs on it (childRun) and
-// waits for its link.
 func (l *fleetLab) machine(name string, run bool) labChild {
 	l.t.Helper()
 	ch := l.enroll(name, fleet.Reported{OS: runtime.GOOS, User: "svc", Version: "test", Sandbox: "host", Ceiling: "full"})
 	l.confirm(name, ch)
-	l.sync() // the settings watcher's tick: the scheme the command line saved
+	l.sync()
 	if run {
-		// The lab points this account's home at a folder nobody made, and a
-		// command with no workdir of its own runs in the home folder.
 		if home, err := os.UserHomeDir(); err != nil {
 			l.t.Fatal(err)
 		} else if err := os.MkdirAll(home, 0o700); err != nil {
@@ -106,8 +85,6 @@ func (l *fleetLab) machine(name string, run bool) labChild {
 	return ch
 }
 
-// cards answers every approval card the lab's operator is shown with d, and
-// returns the cards shown so far.
 func (l *fleetLab) cards(d control.ApprovalDecision) func() []control.ApprovalRequest {
 	var mu sync.Mutex
 	var shown []control.ApprovalRequest
@@ -124,7 +101,6 @@ func (l *fleetLab) cards(d control.ApprovalDecision) func() []control.ApprovalRe
 	}
 }
 
-// fleetTool makes one fleet tool call as a turn of the lab's operator would.
 func fleetTool(t *testing.T, ctx context.Context, tool string, args map[string]any) (string, bool) {
 	t.Helper()
 	out, isErr, err := (&fleetToolPlugin{}).Dispatch(ctx, fleetCall("c1", tool, args))
@@ -134,8 +110,6 @@ func fleetTool(t *testing.T, ctx context.Context, tool string, args map[string]a
 	return out, isErr
 }
 
-// memoryLogs sends the process's log records to a hub in memory until the
-// test ends.
 func memoryLogs(t *testing.T) *logs.Hub {
 	t.Helper()
 	hub, prev := logs.NewMemory(0), logs.Default()
@@ -144,8 +118,6 @@ func memoryLogs(t *testing.T) *logs.Hub {
 	return hub
 }
 
-// The fleet tools reach the fleet this process holds, once serve or the
-// terminal app has wired them, and not before.
 func TestTheFleetToolsWorkOnThisProcessesFleet(t *testing.T) {
 	l := newFleetLab(t)
 	l.master()
@@ -176,8 +148,6 @@ func TestTheFleetToolsWorkOnThisProcessesFleet(t *testing.T) {
 	}
 }
 
-// serve and the terminal app wire the tools where they build the main
-// agent's tool set: before any turn can run.
 func TestServeAndTheTerminalAppWireTheFleetTools(t *testing.T) {
 	for file, fn := range map[string]string{"serve.go": "serveOnce", "commands.go": "cmdTUI"} {
 		fset := token.NewFileSet()
@@ -211,17 +181,14 @@ func TestServeAndTheTerminalAppWireTheFleetTools(t *testing.T) {
 	}
 }
 
-// When another process holds the fleet, a fleet tool says which, where the
-// operator's /fleet does.
 func TestAFleetToolNamesTheProcessThatHoldsTheFleet(t *testing.T) {
 	l := wiredLab(t)
 	l.machine("web1", false)
-	l.stop() // this process lets go of the fleet ...
+	l.stop()
 	id, err := fleetIdentity(l.cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// ... and "another" takes it: a manager of its own on the same files.
 	other, err := fleet.StartManager(fleet.ManagerConfig{Store: fleet.Open(l.cfg), Identity: id, Addr: "127.0.0.1:0", Role: "serve"})
 	if err != nil {
 		t.Fatal(err)
@@ -238,9 +205,6 @@ func TestAFleetToolNamesTheProcessThatHoldsTheFleet(t *testing.T) {
 	}
 }
 
-// The master keeps the hash of the child's audit record with its own record
-// of the call, and that record, the run trace and the activity rail all name
-// the machine.
 func TestTheMastersRecordOfACallKeepsTheChildsAuditHash(t *testing.T) {
 	l := wiredLab(t)
 	ch := l.machine("web1", true)
@@ -252,8 +216,6 @@ func TestTheMastersRecordOfACallKeepsTheChildsAuditHash(t *testing.T) {
 	s := newScriptedFleetAgent(t, tools, tools, fleetRoster)
 	res := s.turn(t, fleetCall("c1", "fleet_exec", map[string]any{"host": "web1", "command": say("audited")}))
 
-	// The run trace and the rail are filled from the call's arguments and its
-	// result (agent.go: span.AddTool, EventToolResult): the machine is in both.
 	if len(res.ToolTrace) != 1 {
 		t.Fatalf("the turn made %d calls", len(res.ToolTrace))
 	}
@@ -285,9 +247,6 @@ func TestTheMastersRecordOfACallKeepsTheChildsAuditHash(t *testing.T) {
 	}
 }
 
-// What a machine refuses by its own ceiling reaches the model in the
-// machine's own words, inside the frame, and the operator is not asked: the
-// "no" is not theirs, and nothing on the master says it was.
 func TestACeilingRefusalReachesTheModelAsTheChildWroteIt(t *testing.T) {
 	l := wiredLab(t)
 	ch := l.machine("web1", true)
@@ -311,9 +270,6 @@ func TestACeilingRefusalReachesTheModelAsTheChildWroteIt(t *testing.T) {
 	for _, e := range entries {
 		switch {
 		case e.Source == "fleet" && e.Field("event") == "fleet/1201":
-			// Why it failed is the machine's own line that it refused by
-			// itself, in quotes: not the tool's "wasn't approved" above it,
-			// which would read as the operator's answer.
 			if e.Field("outcome") != "the tool failed: "+strconv.Quote(theirs) || e.Field("what") != say("under-a-ceiling") {
 				t.Errorf("the master's record of the call: %s", e.Line())
 			}
@@ -323,8 +279,6 @@ func TestACeilingRefusalReachesTheModelAsTheChildWroteIt(t *testing.T) {
 	}
 }
 
-// promptOf is the system text and the last user message of the last request
-// the planner was sent.
 func promptOf(t *testing.T, planner *testllm.Fake) (system, user string) {
 	t.Helper()
 	reqs := append(append([]model.GenerateRequest{}, planner.Generated...), planner.Streamed...)
@@ -342,9 +296,6 @@ func promptOf(t *testing.T, planner *testllm.Fake) (system, user string) {
 	return system, user
 }
 
-// A relay's agent is told which machines exist once the operator has opened
-// that relay for the fleet, and not before: a relay that may make no fleet
-// call learns nothing about the fleet.
 func TestARelaysAgentIsToldTheFleetOnceTheRelayIsOpened(t *testing.T) {
 	l := wiredLab(t)
 	l.machine("web1", false)
@@ -390,8 +341,6 @@ func TestARelaysAgentIsToldTheFleetOnceTheRelayIsOpened(t *testing.T) {
 	}
 }
 
-// A cron job is told the machines on its own list, in its own turn, and a
-// job with no list is told nothing.
 func TestACronJobIsToldItsOwnMachines(t *testing.T) {
 	l := wiredLab(t)
 	web, _ := l.machine("web1", false), l.machine("db1", false)

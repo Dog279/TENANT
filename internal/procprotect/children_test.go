@@ -17,16 +17,8 @@ import (
 	"tenant/internal/secrets"
 )
 
-// What Tenant starts must still start, and still work, from a process that
-// has called Protect: the agent's commands and a local tool server, on the
-// code that runs them (internal/sandbox), and the browser
-// (internal/plugins/web). Each test runs itself again as a process that
-// calls Protect first, as main does.
-
 const envProtected = "PROCPROTECT_PROTECTED"
 
-// protected reports whether this is the second run, after calling Protect in
-// it; the first run starts the second and reports how it went.
 func protected(t *testing.T) bool {
 	t.Helper()
 	if procprotect.Disabled {
@@ -51,14 +43,10 @@ func TestAgentCommandsRunFromAProtectedProcess(t *testing.T) {
 	if !protected(t) {
 		return
 	}
-	// A command that makes a pipe of its own: on Windows that is what a
-	// process started without the user's ordinary token cannot do.
 	pipeline, want := "echo hi | cat", "hi"
 	backends := []string{"host"}
 	if runtime.GOOS == "windows" {
 		pipeline = "cmd /c 'echo hi | findstr hi'"
-		// The Job Object backend opens the process it started, and its first
-		// thread, by id: the restricted access list would refuse both.
 		backends = append(backends, "jobobject")
 	}
 	for _, name := range backends {
@@ -70,7 +58,6 @@ func TestAgentCommandsRunFromAProtectedProcess(t *testing.T) {
 		if err != nil || res.ExitCode != 0 || strings.TrimSpace(res.Output) != want {
 			t.Errorf("%s: Run = %q, exit %d, %v; want %q", name, res.Output, res.ExitCode, err, want)
 		}
-		// A long-lived process with open pipes, as a local MCP server is.
 		p, err := sandbox.Start(context.Background(), be, sandbox.ShellArgv(pipeline), sandbox.Policy{})
 		if err != nil {
 			t.Errorf("%s: Start: %v", name, err)
@@ -84,14 +71,6 @@ func TestAgentCommandsRunFromAProtectedProcess(t *testing.T) {
 	}
 }
 
-// A program installed from the Microsoft Store (an app execution alias: this
-// machine's python3, winget) starts from a process that has called Protect,
-// and its output comes back. Windows refuses to start one for a process that
-// names a token for it once Protect has run, so it goes through the relay
-// (relay_windows.go); before that, os_python had no Python to run on a
-// machine whose Python is the Store's, and a tool server installed from the
-// Store did not start. The test runs whichever such program starts here
-// without Protect, so a machine where none does is skipped, not failed.
 func TestAStoreProgramStartsFromAProtectedProcess(t *testing.T) {
 	const envProgram = "PROCPROTECT_STORE_PROGRAM"
 	if runtime.GOOS != "windows" {
@@ -114,8 +93,6 @@ func TestAStoreProgramStartsFromAProtectedProcess(t *testing.T) {
 	}
 }
 
-// storeProgramThatRuns is a command line for one of this machine's app
-// execution aliases that exits 0 by itself, nil when there is none.
 func storeProgramThatRuns() []string {
 	apps := filepath.Join(os.Getenv("LOCALAPPDATA"), "Microsoft", "WindowsApps")
 	for _, argv := range [][]string{
@@ -134,10 +111,6 @@ func storeProgramThatRuns() []string {
 	return nil
 }
 
-// Tenant's own secret files: written owner-only, verified, and read back, by
-// a process that has called Protect. On Windows the verification asks the
-// system whether the user is an administrator, which the system answers by
-// copying the process's token: the one right on it the owner must keep.
 func TestSecretFilesWorkFromAProtectedProcess(t *testing.T) {
 	if !protected(t) {
 		return
@@ -155,14 +128,11 @@ func TestSecretFilesWorkFromAProtectedProcess(t *testing.T) {
 	if b, err := secrets.ReadFile(path); err != nil || string(b) != `{"token":"x"}` {
 		t.Errorf("ReadFile: %q, %v", b, err)
 	}
-	if err := secrets.WriteFile(path, []byte(`{"token":"y"}`)); err != nil { // a rewrite replaces the file
+	if err := secrets.WriteFile(path, []byte(`{"token":"y"}`)); err != nil {
 		t.Errorf("WriteFile again: %v", err)
 	}
 }
 
-// Needs a local Chrome or Edge, so it is gated like the browser's own test:
-//
-//	TENANT_CHROME=1 go test ./internal/procprotect -run TestBrowserStartsFromAProtectedProcess -v
 func TestBrowserStartsFromAProtectedProcess(t *testing.T) {
 	if os.Getenv("TENANT_CHROME") == "" {
 		t.Skip("set TENANT_CHROME=1 to start a real Chrome")
@@ -170,10 +140,7 @@ func TestBrowserStartsFromAProtectedProcess(t *testing.T) {
 	if !protected(t) {
 		return
 	}
-	// The browser must not outlive this process, however it ends.
 	endTreeWithThisProcess(t)
-	// NewSession reads Chrome's address from its output, through the pipe,
-	// and runs its first commands in it.
 	sess, err := web.NewSession(web.Config{Headless: true})
 	if err != nil {
 		t.Fatalf("start chrome: %v", err)

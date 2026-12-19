@@ -19,7 +19,7 @@ import (
 
 type fakeRunner struct {
 	turns chan string
-	block bool // if set, Turn blocks until ctx is cancelled (for the stop test)
+	block bool
 }
 
 func (f *fakeRunner) Turn(ctx context.Context, req agent.TurnRequest) (*agent.TurnResult, error) {
@@ -36,18 +36,18 @@ func (f *fakeRunner) Interject(string) {}
 
 type fakeSender struct {
 	mu         sync.Mutex
-	sent       []string           // Send + every card post (content), in order
-	acked      []string           // RespondInteraction contents (the ext-approve path)
-	cards      []string           // SendCard (v2) contents
-	updates    []string           // RespondUpdate contents: in-place verdicts (button ACKs)
-	ephemerals []string           // RespondEphemeral texts
-	edits      []string           // EditMessage contents: expiry / text-reply verdicts
-	buttons    [][]discord.Button // the button row of each card post (the nonce lives in custom_id)
+	sent       []string
+	acked      []string
+	cards      []string
+	updates    []string
+	ephemerals []string
+	edits      []string
+	buttons    [][]discord.Button
 	updateBtns [][]discord.Button
 	editBtns   [][]discord.Button
 
-	cardFail       bool // SendCard rejects ⇒ the approver falls back to legacy buttons
-	componentsFail bool // SendComponents rejects ⇒ the approver falls back to a text prompt
+	cardFail       bool
+	componentsFail bool
 }
 
 var errFakeRejected = errors.New("fake: rejected")
@@ -59,9 +59,6 @@ func (s *fakeSender) Send(_ context.Context, channelID, content string) error {
 	return nil
 }
 
-// SendComponents / SendCard record the prompt content like Send (so send
-// counts still line up) plus the button row, and return a message id so the
-// approver can rewrite the card later. A rejecting fake records nothing.
 func (s *fakeSender) SendComponents(_ context.Context, channelID, content string, buttons []discord.Button) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -192,8 +189,6 @@ func recv(ch chan string, d time.Duration) (string, bool) {
 
 const op = "op123"
 
-// channelEvents captures the catalogued events a test causes, from any
-// goroutine.
 type channelEvents struct {
 	mu     sync.Mutex
 	events []*event.Event
@@ -207,7 +202,6 @@ func (c *channelEvents) Emit(_ context.Context, e *event.Event) {
 
 func (c *channelEvents) Audit(ctx context.Context, e *event.Event) error { c.Emit(ctx, e); return nil }
 
-// matching lists the events of d with opcode op ("" for a plain event).
 func (c *channelEvents) matching(d *event.Def, op string) []*event.Event {
 	s := d.Spec()
 	c.mu.Lock()
@@ -221,7 +215,6 @@ func (c *channelEvents) matching(d *event.Def, op string) []*event.Event {
 	return out
 }
 
-// wait returns the first event of d with opcode op, waiting up to 2 s for it.
 func (c *channelEvents) wait(d *event.Def, op string) *event.Event {
 	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
 		if m := c.matching(d, op); len(m) > 0 {
@@ -239,7 +232,6 @@ func captureChannelEvents(t *testing.T) *channelEvents {
 	return c
 }
 
-// eventField is e's field key (a zero Field when absent).
 func eventField(e *event.Event, key string) event.Field {
 	for _, f := range e.Data {
 		if f.Key == key {
@@ -249,7 +241,6 @@ func eventField(e *event.Event, key string) event.Field {
 	return event.Field{}
 }
 
-// failRunner's turns fail with err, or, blocking, end when their ctx does.
 type failRunner struct {
 	err   error
 	block bool
@@ -264,8 +255,6 @@ func (f failRunner) Turn(ctx context.Context, _ agent.TurnRequest) (*agent.TurnR
 }
 func (failRunner) Interject(string) {}
 
-// An accepted message is recorded with its text masked; a failed turn fails
-// its RelayTurn activity; a sender over the rate limit is recorded.
 func TestRelay_RecordsMessagesAndTurns(t *testing.T) {
 	c := captureChannelEvents(t)
 	fs := &fakeSender{}
@@ -292,7 +281,6 @@ func TestRelay_RecordsMessagesAndTurns(t *testing.T) {
 	}
 }
 
-// A turn the operator stops ends its RelayTurn activity as stopped, not failed.
 func TestRelay_StoppedTurnIsNotAFailure(t *testing.T) {
 	c := captureChannelEvents(t)
 	r := newRelay(failRunner{block: true}, &fakeSender{}, op)
@@ -307,8 +295,6 @@ func TestRelay_StoppedTurnIsNotAFailure(t *testing.T) {
 	}
 }
 
-// While the model is degraded to the echo fallback, the relay must REFUSE
-// rather than drive a turn — the remote operator must never get an echo stub.
 func TestRelay_RefusesWhileDegraded(t *testing.T) {
 	fr := &fakeRunner{turns: make(chan string, 1)}
 	fs := &fakeSender{}
@@ -351,8 +337,6 @@ func TestRelay_OperatorDMDrivesTurn(t *testing.T) {
 	}
 }
 
-// TEN-232: an inbound DM that drives a turn is surfaced in the shared activity
-// feed via the ingest hook; gated/non-operator messages are not.
 func TestRelay_IngestSurfacesInbound(t *testing.T) {
 	fr := &fakeRunner{turns: make(chan string, 1)}
 	fs := &fakeSender{}
@@ -361,9 +345,7 @@ func TestRelay_IngestSurfacesInbound(t *testing.T) {
 	var ingested []string
 	r.ingest = func(t string) { ingested = append(ingested, t) }
 
-	// A non-operator message must not surface (gated before ingest).
 	r.handleInbound(discord.Inbound{AuthorID: "intruder", ChannelID: "dm1", Content: "psst"})
-	// The operator's DM surfaces.
 	r.handleInbound(discord.Inbound{AuthorID: op, ChannelID: "dm1", Content: "hello there"})
 
 	if _, ok := recv(fr.turns, 2*time.Second); !ok {
@@ -381,10 +363,10 @@ func TestRelay_GateDrops(t *testing.T) {
 	r.Start(context.Background())
 
 	drops := []discord.Inbound{
-		{AuthorID: op, AuthorBot: true, ChannelID: "dm1", Content: "hi"},  // a bot
-		{AuthorID: "intruder", ChannelID: "dm1", Content: "hi"},           // not the operator
-		{AuthorID: op, GuildID: "guild1", ChannelID: "c1", Content: "hi"}, // a guild message, not a DM
-		{AuthorID: op, ChannelID: "dm1", Content: "   "},                  // empty
+		{AuthorID: op, AuthorBot: true, ChannelID: "dm1", Content: "hi"},
+		{AuthorID: "intruder", ChannelID: "dm1", Content: "hi"},
+		{AuthorID: op, GuildID: "guild1", ChannelID: "c1", Content: "hi"},
+		{AuthorID: op, ChannelID: "dm1", Content: "   "},
 	}
 	for _, in := range drops {
 		r.handleInbound(in)
@@ -407,7 +389,6 @@ func TestRelay_StopKeyword(t *testing.T) {
 	if _, ok := recv(fr.turns, 2*time.Second); !ok {
 		t.Fatal("turn did not start")
 	}
-	// the turn is blocked; "stop" must cancel it and confirm.
 	r.handleInbound(discord.Inbound{AuthorID: op, ChannelID: "dm1", Content: "stop"})
 	if !waitSends(fs, 1, 2*time.Second) {
 		t.Fatal("stop produced no confirmation")
@@ -417,8 +398,6 @@ func TestRelay_StopKeyword(t *testing.T) {
 	}
 }
 
-// ctxCapRunner captures the ctx its Turn is called with, so a test can assert
-// the relay stamped the offsite approver onto it.
 type ctxCapRunner struct{ ch chan context.Context }
 
 func (c ctxCapRunner) Turn(ctx context.Context, _ agent.TurnRequest) (*agent.TurnResult, error) {
@@ -427,9 +406,6 @@ func (c ctxCapRunner) Turn(ctx context.Context, _ agent.TurnRequest) (*agent.Tur
 }
 func (c ctxCapRunner) Interject(string) {}
 
-// With an approver set, the relay must STAMP the turn ctx so that dangerous
-// tools (exec mode) route their approval to the origin-scoped button approver —
-// never the local broker.
 func TestRelay_StampsOffsiteApprover(t *testing.T) {
 	cr := ctxCapRunner{ch: make(chan context.Context, 1)}
 	fs := &fakeSender{}
@@ -448,8 +424,6 @@ func TestRelay_StampsOffsiteApprover(t *testing.T) {
 	}
 }
 
-// With NO approver, the turn ctx is unstamped (a local-broker turn shape) — the
-// stamp is approver-driven, not unconditional.
 func TestRelay_NoApproverNoStamp(t *testing.T) {
 	cr := ctxCapRunner{ch: make(chan context.Context, 1)}
 	r := newRelay(cr, &fakeSender{}, op)
@@ -467,7 +441,7 @@ func TestRelay_NoApproverNoStamp(t *testing.T) {
 }
 
 func TestRateLimiter(t *testing.T) {
-	rl := newRateLimiter(3, time.Hour) // 3 tokens, negligible refill within the test
+	rl := newRateLimiter(3, time.Hour)
 	allowed := 0
 	for i := 0; i < 5; i++ {
 		if rl.allow("u") {
@@ -498,10 +472,6 @@ func TestChunkMessage(t *testing.T) {
 	}
 }
 
-// REVSEC-2: the relay stamps its broker's lock beside the approver, so a
-// connector tool that never asks the broker (trusted service, allow rule)
-// still refuses what Discord's exec mode locks; a sub-agent the turn spawns
-// on the team's run window keeps both stamps.
 func TestRelay_StampsTheLockForSubAgentsToo(t *testing.T) {
 	cr := ctxCapRunner{ch: make(chan context.Context, 1)}
 	fs := &fakeSender{}
@@ -518,7 +488,7 @@ func TestRelay_StampsTheLockForSubAgentsToo(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("turn never ran")
 	}
-	sub := inheritExecSurface(context.Background(), turn) // a run window opened by a local turn
+	sub := inheritExecSurface(context.Background(), turn)
 	for name, ctx := range map[string]context.Context{"turn": turn, "sub-agent": sub} {
 		if !offsiteLocked(ctx, "mcp:x:delete") || offsiteLocked(ctx, "mcp:x:search") {
 			t.Errorf("%s: the Discord lock isn't stamped", name)
@@ -532,18 +502,12 @@ func TestRelay_StampsTheLockForSubAgentsToo(t *testing.T) {
 	}
 }
 
-// fakeReader is the catch-up's ReadChannel: the same messages on every READY,
-// newest first, as Discord returns them.
 type fakeReader struct{ msgs []discord.Message }
 
 func (f *fakeReader) ReadChannel(context.Context, string, int) ([]discord.Message, error) {
 	return f.msgs, nil
 }
 
-// The DM cursor (TEN-499) is saved after each accepted message; a READY
-// routes the messages after it, oldest first, a second READY routes none, a
-// live message at or before the cursor is dropped, and a relay started fresh
-// from the saved cursor catches up the same way.
 func TestDiscordCatchUp(t *testing.T) {
 	dir := t.TempDir()
 	var got []string

@@ -1,11 +1,5 @@
 package atlassian
 
-// dispatch.go exposes the Jira tools to the agent + the blast-radius gate
-// (TEN-54), same shape as the gsuite/sql plugins. Reads (search/get/transitions)
-// are always allowed; writes (create/comment/transition) MODIFY the shared board
-// so they're denied unless AllowWrite is set or a per-action Confirm approves —
-// deny-by-default. The model cannot change the policy.
-
 import (
 	"context"
 	"encoding/json"
@@ -15,7 +9,6 @@ import (
 	"tenant/internal/model"
 )
 
-// Policy gates Jira writes by blast radius.
 type Policy struct {
 	AllowWrite bool
 	Confirm    func(ctx context.Context, action, detail string) bool
@@ -39,7 +32,6 @@ func (p Policy) gate(ctx context.Context, c actionClass, detail string) error {
 		"enable the write flag or confirm. This is a blast-radius boundary, not a bug", detail)
 }
 
-// Dispatcher implements the agent tool-dispatcher for Atlassian/Jira.
 type Dispatcher struct {
 	svc    *Service
 	policy Policy
@@ -83,8 +75,6 @@ func (d *Dispatcher) Tools() []model.ToolSpec {
 
 func (d *Dispatcher) Dispatch(ctx context.Context, call model.ToolCall) (string, bool, error) {
 	out, isErr, err := d.dispatch(ctx, call)
-	// go-atlassian hands a failed token renewal back as the call's error; the
-	// part before it is the request, whose URL may carry the JQL.
 	if i := strings.Index(out, "failed to refresh token"); isErr && i >= 0 {
 		TokenRefreshFailed.Log(ctx, "err", out[i:])
 	}

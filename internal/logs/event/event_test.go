@@ -28,7 +28,6 @@ var (
 	other = badP.Event(2, event.Info, "T", "other")
 )
 
-// capture is an emitter that keeps what it is given.
 type capture struct {
 	events   []*event.Event
 	auditErr error
@@ -78,7 +77,6 @@ func TestLogBuildsTheEventItsDefinitionDescribes(t *testing.T) {
 		t.Errorf("Data =\n%#v\nwant\n%#v", e.Data, want)
 	}
 
-	// A missing field stays visible in the message; Audit reports the emitter's error.
 	c.auditErr = errors.New("disk full")
 	if err := sent.Audit(context.Background(), "n", 1); err != c.auditErr {
 		t.Errorf("Audit = %v, want the emitter's error", err)
@@ -126,8 +124,6 @@ func TestActivitiesNestAndEnd(t *testing.T) {
 	}
 }
 
-// WithLog files one provider's events in another log; the other providers'
-// events, and a bad log name, leave theirs alone. Lookup finds a definition.
 func TestWithLogAndLookup(t *testing.T) {
 	c := install(t)
 	ctx := event.WithLog(context.Background(), testP, "elsewhere")
@@ -241,7 +237,6 @@ func TestBadDefinitionsPanicWhenTheyRegister(t *testing.T) {
 			t.Errorf("%s did not panic", name)
 		}
 	}
-	// A definition that failed its checks is never left registered wrong.
 	if err := event.Validate(); err != nil {
 		t.Fatal(err)
 	}

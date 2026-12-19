@@ -9,8 +9,6 @@ import (
 	"time"
 )
 
-// A server started in a Job Object serves over its pipes, and its memory is
-// capped: a gigabyte allocation under a 128 MB cap does not succeed.
 func TestJobObjectStartServesAndCaps(t *testing.T) {
 	jb, err := For("jobobject")
 	if err != nil {

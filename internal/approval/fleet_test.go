@@ -15,18 +15,12 @@ import (
 	"tenant/internal/logs"
 )
 
-// fleetRig is a master with a fleet: the host's broker, with a read-only
-// command judgement installed and rules of its own (standing in for
-// DefaultRules), and one machine per id, each asking for everything.
 type fleetRig struct {
 	t      *testing.T
 	host   *Broker
 	master *Rules
 	fleet  *Fleet
 
-	// asker is an attended surface that answers every prompt with answer and
-	// keeps what it was shown: a relay's broker with a backend, used wherever a
-	// test must know for certain whether the operator was asked.
 	asker  *Broker
 	answer control.ApprovalDecision
 	shown  []control.ApprovalRequest
@@ -51,12 +45,8 @@ func newFleetRig(t *testing.T, ids ...string) *fleetRig {
 	return r
 }
 
-// attended is an origin that checks nothing of its own and asks through the
-// rig's asker: the local origin, with a backend a test can count.
 func (r *fleetRig) attended() Origin { return Origin{Name: "local", Open: true, Asker: r.asker} }
 
-// confirm asks the decision-maker for (o, id) and reports its answer and how
-// many prompts it took.
 func (r *fleetRig) confirm(o Origin, id, action, detail string) (ok bool, prompts int) {
 	r.t.Helper()
 	before := len(r.shown)
@@ -73,8 +63,6 @@ func (r *fleetRig) scheme(id string) Scheme {
 	return s
 }
 
-// rested gives machine id its whole allowance of prompts back, for a test
-// that asks more often than a machine may.
 func (r *fleetRig) rested(id string) {
 	r.t.Helper()
 	b, err := r.fleet.Child(id)
@@ -86,21 +74,16 @@ func (r *fleetRig) rested(id string) {
 	b.limit.mu.Unlock()
 }
 
-// schemeJSON is a scheme as the settings file would hold it, for comparing.
 func schemeJSON(s Scheme) string {
 	b, _ := json.Marshal(s)
 	return string(b)
 }
 
-// "Always" on a machine's card saves into that machine's scheme and nowhere
-// else: not into another machine's, not into the master's rules or modes. And
-// a rule the master gains later does not reach a machine confirmed before it.
 func TestFleet_AlwaysStaysOnItsMachine(t *testing.T) {
 	r := newFleetRig(t, "aaaa", "bbbb")
 	bBefore := schemeJSON(r.scheme("bbbb"))
-	processWide := DefaultRules.Snapshot() // the rule set every other broker of this process shares
+	processWide := DefaultRules.Snapshot()
 
-	// A command: its family is saved as a command rule for aaaa.
 	r.answer = control.ApproveAlways
 	if ok, n := r.confirm(r.attended(), "aaaa", "os_exec", "systemctl status nginx"); !ok || n != 1 {
 		t.Fatalf("always on aaaa: ok %v after %d prompt(s), want approved after one", ok, n)
@@ -108,11 +91,9 @@ func TestFleet_AlwaysStaysOnItsMachine(t *testing.T) {
 	if got := r.scheme("aaaa").ToolRules["os_exec(systemctl status *)"]; got != "allow" {
 		t.Fatalf("aaaa's rules = %v, want the command's family allowed", r.scheme("aaaa").ToolRules)
 	}
-	// A category: web turns to allow on aaaa.
 	if ok, _ := r.confirm(r.attended(), "aaaa", "web_interact", "click Buy"); !ok {
 		t.Fatal("always must approve")
 	}
-	// A prompt a rule forced: that rule turns to allow on aaaa.
 	if err := r.fleet.Put("aaaa", Scheme{Permissions: r.scheme("aaaa").Permissions, ToolRules: map[string]string{
 		"os_exec(systemctl status *)": "allow", "x_post": "ask"}}); err != nil {
 		t.Fatal(err)
@@ -125,7 +106,6 @@ func TestFleet_AlwaysStaysOnItsMachine(t *testing.T) {
 		t.Fatalf("aaaa after three always answers: %+v", a)
 	}
 
-	// Nothing else moved.
 	if got := schemeJSON(r.scheme("bbbb")); got != bBefore {
 		t.Fatalf("bbbb's scheme moved:\n%s\nwas\n%s", got, bBefore)
 	}
@@ -141,7 +121,6 @@ func TestFleet_AlwaysStaysOnItsMachine(t *testing.T) {
 		}
 	}
 
-	// aaaa no longer asks; bbbb and the master still do.
 	r.answer = control.DenyOnce
 	for _, tc := range [][2]string{{"os_exec", "systemctl status sshd"}, {"web_interact", "click"}, {"x_post", "again"}} {
 		if ok, n := r.confirm(r.attended(), "aaaa", tc[0], tc[1]); !ok || n != 0 {
@@ -150,14 +129,13 @@ func TestFleet_AlwaysStaysOnItsMachine(t *testing.T) {
 		if ok, n := r.confirm(r.attended(), "bbbb", tc[0], tc[1]); ok || n != 1 {
 			t.Errorf("bbbb %s: ok %v, %d prompt(s); aaaa's answer must not carry", tc[0], ok, n)
 		}
-		r.host.SetAsk(r.asker.ask) // the master asks through the same counting surface
+		r.host.SetAsk(r.asker.ask)
 		before := len(r.shown)
 		if ok := r.host.Confirm(context.Background(), tc[0], tc[1]); ok || len(r.shown)-before != 1 {
 			t.Errorf("master %s: ok %v, %d prompt(s); aaaa's answer must not carry", tc[0], ok, len(r.shown)-before)
 		}
 	}
 
-	// A machine confirmed now, then a rule the master gains: the machine asks.
 	if err := r.fleet.Put("cccc", mustInherit(t, r.fleet, Scheme{ToolRules: r.master.Snapshot()})); err != nil {
 		t.Fatal(err)
 	}
@@ -181,10 +159,6 @@ func mustInherit(t *testing.T, f *Fleet, local Scheme) Scheme {
 	return s
 }
 
-// The two checks: for every pair of what the origin says and what the
-// machine's scheme says, deny beats ask beats allow, and from an origin with
-// nobody to ask, ask is deny. No prompt is ever raised for a denial, and
-// never from an unattended origin.
 func TestFleet_TwoChecks(t *testing.T) {
 	modes := []Mode{ModeAllow, ModeAsk, ModeDeny}
 	for _, attended := range []bool{true, false} {
@@ -198,10 +172,9 @@ func TestFleet_TwoChecks(t *testing.T) {
 						if err := r.fleet.Put("aaaa", Scheme{Permissions: map[string]string{cat: target.String()}}); err != nil {
 							t.Fatal(err)
 						}
-						// The origin is a relay whose own mode for the category is origin.
 						relay := r.asker
 						if !attended {
-							relay = newTestDiscordBroker(testLog()) // no backend, no host channel: nobody to ask
+							relay = newTestDiscordBroker(testLog())
 						}
 						if _, err := relay.SetPermission(cat, origin.String()); err != nil {
 							t.Fatal(err)
@@ -209,7 +182,7 @@ func TestFleet_TwoChecks(t *testing.T) {
 						r.answer = control.ApproveOnce
 						ok, prompts := r.confirm(RelayOrigin(relay, true), "aaaa", action[0], action[1])
 
-						want := max(severity(origin), severity(target)) // 0 allow, 1 ask, 2 deny
+						want := max(severity(origin), severity(target))
 						switch {
 						case want == 2 && (ok || prompts != 0):
 							t.Fatalf("a deny on either side: ok %v, %d prompt(s)", ok, prompts)
@@ -220,7 +193,6 @@ func TestFleet_TwoChecks(t *testing.T) {
 						case want == 0 && (!ok || prompts != 0):
 							t.Fatalf("allowed on both sides: ok %v, %d prompt(s)", ok, prompts)
 						}
-						// The operator's no is a no.
 						if want == 1 && attended {
 							r.answer = control.DenyOnce
 							if ok, _ := r.confirm(RelayOrigin(relay, true), "aaaa", action[0], action[1]); ok {
@@ -236,9 +208,6 @@ func TestFleet_TwoChecks(t *testing.T) {
 
 func severity(m Mode) int { return map[Mode]int{ModeAllow: 0, ModeAsk: 1, ModeDeny: 2}[m] }
 
-// Where the origin asks and the machine allows, the prompt's answer covers
-// that one request: "always" and "for this session" save nothing, on the
-// machine or on the origin, since neither is what asked for more.
 func TestFleet_OriginAskSavesNothing(t *testing.T) {
 	r := newFleetRig(t)
 	if err := r.fleet.Put("aaaa", Scheme{Permissions: map[string]string{CatWrite: "allow"}, ToolRules: map[string]string{"os_exec(uptime)": "allow"}}); err != nil {
@@ -263,9 +232,6 @@ func TestFleet_OriginAskSavesNothing(t *testing.T) {
 	}
 }
 
-// "For this session" on a machine's card covers that one request: a machine
-// has no session grants, so the next request asks again, and the card does
-// not offer one. The master's own cards keep theirs.
 func TestFleet_SessionCoversOneRequest(t *testing.T) {
 	r := newFleetRig(t, "aaaa")
 	r.answer = control.ApproveSession
@@ -289,7 +255,6 @@ func TestFleet_SessionCoversOneRequest(t *testing.T) {
 			t.Fatalf("%s shows a session grant on a machine", p.Category)
 		}
 	}
-	// The card says so: SessionOK is what a surface offers the session step by.
 	done := make(chan bool, 1)
 	go func() {
 		done <- r.fleet.For(LocalOrigin(r.host), Machine{ID: "aaaa"}).Confirm(context.Background(), "os_write", "write x")
@@ -311,8 +276,6 @@ func TestFleet_SessionCoversOneRequest(t *testing.T) {
 	<-done
 }
 
-// A relay's lock (the Discord relay's exec mode) refuses on a machine what it
-// refuses on the master, whatever the machine's scheme says.
 func TestFleet_RelayLockBinds(t *testing.T) {
 	r := newFleetRig(t)
 	if err := r.fleet.Put("aaaa", Scheme{ToolRules: map[string]string{"os_exec": "allow"}}); err != nil {
@@ -325,12 +288,8 @@ func TestFleet_RelayLockBinds(t *testing.T) {
 	}
 }
 
-// An origin that was not opened for the fleet gets no fleet call of any kind:
-// a relay with its switch off, a cron job with no machine list, the zero
-// Origin. Reach is the check a read makes; Confirm makes it again.
 func TestFleet_NotOpenedRefusesEverything(t *testing.T) {
 	r := newFleetRig(t)
-	// The machine itself would allow everything: only the origin stands in the way.
 	open := Scheme{Permissions: map[string]string{}}
 	for _, c := range Categories {
 		open.Permissions[c] = "allow"
@@ -369,7 +328,6 @@ func TestFleet_NotOpenedRefusesEverything(t *testing.T) {
 		}
 	}
 
-	// Opened, each passes to the machine's own check.
 	opened := map[string]Origin{
 		"relay, switch on":     RelayOrigin(r.asker, true),
 		"cron job, listed":     CronOrigin([]string{"aaaa"}, yes),
@@ -384,7 +342,6 @@ func TestFleet_NotOpenedRefusesEverything(t *testing.T) {
 			t.Errorf("%s: the machine allows exec, and the origin was opened", name)
 		}
 	}
-	// The machine's check is real: tighten it and the opened origins feel it.
 	if err := r.fleet.Put("aaaa", Scheme{Permissions: map[string]string{CatExec: "deny"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -394,8 +351,6 @@ func TestFleet_NotOpenedRefusesEverything(t *testing.T) {
 		}
 	}
 
-	// A cron job's own approver still binds (it refuses; the machine would allow),
-	// one with no approver allows nothing gated, and a machine that asks is a no.
 	if err := r.fleet.Put("aaaa", open); err != nil {
 		t.Fatal(err)
 	}
@@ -413,7 +368,6 @@ func TestFleet_NotOpenedRefusesEverything(t *testing.T) {
 		t.Errorf("a machine that asks, from cron: ok %v, %d prompt(s), %d pending; ask must be deny", ok, n, len(r.host.Pending()))
 	}
 
-	// Revoked with its scheme deleted: the id fails for everyone, local included.
 	if !r.fleet.Delete("aaaa") || r.fleet.Delete("aaaa") {
 		t.Fatal("Delete must report whether there was a scheme")
 	}
@@ -425,7 +379,6 @@ func TestFleet_NotOpenedRefusesEverything(t *testing.T) {
 			t.Errorf("%s: a machine with no scheme: ok %v, %d prompt(s)", name, ok, n)
 		}
 	}
-	// An id that is not one never reaches a lookup.
 	for _, id := range []string{"", "a b", "../aaaa", "aaaa\n", strings.Repeat("a", 65), "\U0000ff41\U0000ff41\U0000ff41\U0000ff41"} {
 		if err := r.fleet.For(LocalOrigin(r.host), Machine{ID: id}).Reach(); err == nil {
 			t.Errorf("Reach allowed the id %q", id)
@@ -436,27 +389,25 @@ func TestFleet_NotOpenedRefusesEverything(t *testing.T) {
 	}
 }
 
-// A new machine's scheme: a copy of the master's saved local scheme as it
-// is, allows included, and the fleet's rules over it.
 func TestFleet_Inherit(t *testing.T) {
 	r := newFleetRig(t)
 	local := Scheme{
 		Permissions: map[string]string{
 			CatExec: "allow", CatWrite: "allow", CatDestructive: "allow", CatSend: "allow", CatSandbox: "allow",
-			CatWeb: "allow", CatEgress: "deny", "bogus": "allow", // a junk entry the master skips too
-			CatComputer: "allow", // the master's own screen: not another machine's
+			CatWeb: "allow", CatEgress: "deny", "bogus": "allow",
+			CatComputer: "allow",
 		},
 		ToolRules: map[string]string{
-			"os_exec(brew install *)": "allow", // a command: exec
+			"os_exec(brew install *)": "allow",
 			"os_exec(rm *)":           "deny",
 			"os_exec(git push)":       "ask",
-			"os_write":                "allow", // write
-			"x_post":                  "allow", // send
-			"web_interact":            "allow", // web: not one of the five
-			"mcp:h:1:write_note":      "allow", // an id no table knows: destructive
-			"delete_*":                "allow", // a glob could reach anything
+			"os_write":                "allow",
+			"x_post":                  "allow",
+			"web_interact":            "allow",
+			"mcp:h:1:write_note":      "allow",
+			"delete_*":                "allow",
 			"gsuite_send":             "deny",
-			"bad rule":                "allow", // junk
+			"bad rule":                "allow",
 		},
 	}
 	got := mustInherit(t, r.fleet, local)
@@ -475,16 +426,13 @@ func TestFleet_Inherit(t *testing.T) {
 	if !maps.Equal(got.ToolRules, wantRules) {
 		t.Errorf("rules = %v\nwant    %v", got.ToolRules, wantRules)
 	}
-	// A deny stays a deny.
 	if s := mustInherit(t, r.fleet, Scheme{Permissions: map[string]string{CatExec: "deny", CatSend: "deny"}}); s.Permissions[CatExec] != "deny" || s.Permissions[CatSend] != "deny" {
 		t.Errorf("a category the master denies: %v", s.Permissions)
 	}
 
-	// Launch-flag grants and session grants live in the broker, not in the
-	// saved scheme Inherit copies: neither reaches a machine.
-	r.host.Allow(CatWeb, CatMCP)                                            // --web-allow-interact and the like
-	r.host.session[CatEgress] = true                                        // "approve for this session"
-	saved := Scheme{Permissions: map[string]string{CatDestructive: "deny"}} // what the settings file holds
+	r.host.Allow(CatWeb, CatMCP)
+	r.host.session[CatEgress] = true
+	saved := Scheme{Permissions: map[string]string{CatDestructive: "deny"}}
 	if r.host.Modes()[CatWeb] != "allow" {
 		t.Fatal("the flag grant should be live on the master")
 	}
@@ -501,14 +449,10 @@ func TestFleet_Inherit(t *testing.T) {
 	}
 }
 
-// The fleet's rules for new machines are laid over the inherited scheme and
-// win where the two disagree. Changing them later moves no machine already
-// confirmed; they can be applied again to one, and a machine can be given a
-// fresh copy of the master's scheme. Drift says what differs.
 func TestFleet_FleetRulesAndCopyAgain(t *testing.T) {
 	r := newFleetRig(t)
 	for p, m := range map[string]string{
-		"os_exec(systemctl status *)": "allow", // pre-approved everywhere
+		"os_exec(systemctl status *)": "allow",
 		"os_exec(rm *)":               "deny",
 		"x_post":                      "deny",
 		"delete_*":                    "deny",
@@ -521,18 +465,18 @@ func TestFleet_FleetRulesAndCopyAgain(t *testing.T) {
 	local := Scheme{
 		Permissions: map[string]string{CatExec: "deny"},
 		ToolRules: map[string]string{
-			"os_exec(systemctl status *)":     "deny",  // the same pattern: the fleet's wins
-			"os_exec(systemctl status nginx)": "deny",  // narrower than the fleet's: it would have won; it goes
-			"os_exec(rm -i *)":                "allow", // narrower than the fleet's deny: it goes
-			"os_exec(systemctl *)":            "ask",   // wider: it stays, and the fleet's rule is the more specific
+			"os_exec(systemctl status *)":     "deny",
+			"os_exec(systemctl status nginx)": "deny",
+			"os_exec(rm -i *)":                "allow",
+			"os_exec(systemctl *)":            "ask",
 			"x_post":                          "allow",
-			"delete_cache":                    "allow", // a name the fleet's glob covers
-			"mcp:h:1:delete_all":              "ask",   // so is this id
-			"delete_c*":                       "ask",   // and this narrower glob, which would have won
-			"*_cache":                         "deny",  // a glob that only partly overlaps: it stays
-			"pager_*":                         "deny",  // the fleet's "pager_sen?" may not hold all of it: it stays
-			"pager_sent":                      "deny",  // one tool that pattern does hold: it goes
-			"gsuite_send":                     "deny",  // nothing to do with the fleet's rules
+			"delete_cache":                    "allow",
+			"mcp:h:1:delete_all":              "ask",
+			"delete_c*":                       "ask",
+			"*_cache":                         "deny",
+			"pager_*":                         "deny",
+			"pager_sent":                      "deny",
+			"gsuite_send":                     "deny",
 		},
 	}
 	got := mustInherit(t, r.fleet, local)
@@ -547,9 +491,6 @@ func TestFleet_FleetRulesAndCopyAgain(t *testing.T) {
 	if err := r.fleet.Put("aaaa", got); err != nil {
 		t.Fatal(err)
 	}
-	// The fleet's allow runs unasked on the new machine, past the inherited
-	// category deny and the inherited narrower deny; its deny refuses what the
-	// master allowed.
 	for _, c := range []string{"systemctl status nginx", "systemctl status sshd"} {
 		if ok, n := r.confirm(r.attended(), "aaaa", "os_exec", c); !ok || n != 0 {
 			t.Errorf("%q: ok %v, %d prompt(s); the fleet's rule allows it", c, ok, n)
@@ -562,7 +503,6 @@ func TestFleet_FleetRulesAndCopyAgain(t *testing.T) {
 		}
 	}
 
-	// The master and the fleet's rules change; aaaa does not.
 	before := schemeJSON(r.scheme("aaaa"))
 	if err := r.fleet.Rules().Set("os_exec(rm *)", "allow"); err != nil {
 		t.Fatal(err)
@@ -580,7 +520,6 @@ func TestFleet_FleetRulesAndCopyAgain(t *testing.T) {
 		t.Error("aaaa still denies rm: the fleet's rules changed after it was confirmed")
 	}
 
-	// Drift: what a fresh copy would be, against what aaaa has.
 	fresh := mustInherit(t, r.fleet, local)
 	drift := r.scheme("aaaa").Drift(fresh)
 	var lines []string
@@ -601,8 +540,6 @@ func TestFleet_FleetRulesAndCopyAgain(t *testing.T) {
 		t.Fatalf("a scheme drifts from itself: %v", d)
 	}
 
-	// The fleet's rules, applied again to aaaa alone: its own narrower answer
-	// to what they cover goes, the rest of its scheme stays.
 	if ok, _ := r.confirm(r.attended(), "aaaa", "os_exec", "df -h"); ok {
 		t.Fatal("df was never allowed on aaaa")
 	}
@@ -615,7 +552,6 @@ func TestFleet_FleetRulesAndCopyAgain(t *testing.T) {
 	if s := r.scheme("aaaa"); s.ToolRules["x_post"] != "deny" || s.ToolRules["os_exec(rm *)"] != "allow" || s.Permissions[CatWeb] != "ask" {
 		t.Errorf("after applying the fleet's rules again: %+v", s)
 	}
-	// A fresh copy of the master's scheme.
 	if err := r.fleet.Put("aaaa", fresh); err != nil {
 		t.Fatal(err)
 	}
@@ -624,15 +560,11 @@ func TestFleet_FleetRulesAndCopyAgain(t *testing.T) {
 	}
 }
 
-// The read-only command judgement is the master's: a command it calls
-// read-only runs unasked on the master and still asks on a machine, whatever
-// is installed where.
 func TestFleet_NoReadOnlyOnAMachine(t *testing.T) {
 	r := newFleetRig(t, "aaaa")
 	if !r.host.Confirm(context.Background(), "os_exec", "ls -la") {
 		t.Fatal("the master runs a read-only command unasked")
 	}
-	// Even installed on the machine's own broker, and on the surface that asks.
 	child, err := r.fleet.Child("aaaa")
 	if err != nil {
 		t.Fatal(err)
@@ -648,7 +580,6 @@ func TestFleet_NoReadOnlyOnAMachine(t *testing.T) {
 			t.Fatalf("ls on a machine: ok %v, %d prompt(s); every command asks there", ok, n)
 		}
 	}
-	// Until "always" saves its rule for that machine.
 	r.answer = control.ApproveAlways
 	r.confirm(r.attended(), "aaaa", "os_exec", "ls -la")
 	if ok, n := r.confirm(r.attended(), "aaaa", "os_exec", "ls /tmp"); !ok || n != 0 {
@@ -656,8 +587,6 @@ func TestFleet_NoReadOnlyOnAMachine(t *testing.T) {
 	}
 }
 
-// A machine's own broker is its scheme, for the permissions editor. It
-// decides nothing by itself: an action reaches a machine only through For.
 func TestFleet_MachineBrokerDecidesNothingAlone(t *testing.T) {
 	r := newFleetRig(t)
 	if err := r.fleet.Put("aaaa", Scheme{Permissions: map[string]string{CatExec: "allow"}, ToolRules: map[string]string{"os_write": "allow"}}); err != nil {
@@ -672,7 +601,6 @@ func TestFleet_MachineBrokerDecidesNothingAlone(t *testing.T) {
 			t.Errorf("the machine's broker approved %s outside a fleet call", a)
 		}
 	}
-	// It edits the scheme, and the edit is the machine's alone.
 	if ok, err := child.SetPermissionFrom("tui", CatWeb, "deny"); !ok || err != nil {
 		t.Fatal(ok, err)
 	}
@@ -690,9 +618,6 @@ func TestFleet_MachineBrokerDecidesNothingAlone(t *testing.T) {
 	}
 }
 
-// "Always" on an action whose approval narrows to what it asked for (a
-// sandbox escalation saves a folder on the master) saves nothing on the
-// master when the action is a machine's: it approves the one request.
 func TestFleet_ScopedAlwaysSavesNothingOnTheMaster(t *testing.T) {
 	scopedSaved = nil
 	r := newFleetRig(t, "aaaa")
@@ -711,8 +636,6 @@ func TestFleet_ScopedAlwaysSavesNothingOnTheMaster(t *testing.T) {
 	}
 }
 
-// A request names its machine: in the fields a surface reads, at the start
-// of the text every surface already shows, and in the host's pending list.
 func TestFleet_RequestNamesTheMachine(t *testing.T) {
 	r := newFleetRig(t, "aaaa")
 	r.confirm(r.attended(), "aaaa", "os_exec", "uptime")
@@ -724,8 +647,6 @@ func TestFleet_RequestNamesTheMachine(t *testing.T) {
 		t.Fatalf("request = host %q name %q detail %q", req.Host, req.HostName, req.Detail)
 	}
 
-	// On the host's surfaces: the pending list (the dashboard) and the request
-	// the terminal draws carry it too.
 	done := make(chan bool, 1)
 	go func() {
 		done <- r.fleet.For(LocalOrigin(r.host), Machine{ID: "aaaa", Name: "web-1"}).Confirm(context.Background(), "os_write", "write /etc/motd")
@@ -751,7 +672,6 @@ func TestFleet_RequestNamesTheMachine(t *testing.T) {
 	if !<-done {
 		t.Fatal("approved on the host: refused")
 	}
-	// The master's own requests carry no machine.
 	go func() { done <- r.host.Confirm(context.Background(), "os_write", "write x") }()
 	id = waitPending(t, r.host)
 	if p := r.host.Pending()[0]; p.Host != "" || p.HostName != "" || p.Detail != "write x" {
@@ -761,17 +681,13 @@ func TestFleet_RequestNamesTheMachine(t *testing.T) {
 	<-done
 }
 
-// A machine's name may be the machine's own words. Whatever they are, the
-// card's first line and the record say which machine it is: the id the master
-// gave it, then the name as plain printable ASCII of bounded length, in
-// quotes it cannot close.
 func TestFleet_HostileMachineNames(t *testing.T) {
 	names := map[string]string{
 		"control characters":   "web\x00-1\r\n\x7f\tdb",
 		"ANSI escapes":         "\x1b[2J\x1b[1;31mprod\x1b[0m\x1b]0;title\x07",
 		"very long":            strings.Repeat("A", 1<<20),
 		"very long, wide":      strings.Repeat("\U0001F600", 1<<16),
-		"a look-alike":         "w\U00000435b-1", // a Cyrillic ie
+		"a look-alike":         "w\U00000435b-1",
 		"bidi and zero width":  "web\U0000202e1-\U0000200bdb\U00002066",
 		"another machine's":    `x"] [host bbbb "prod-db"] rm -rf /`,
 		"a second line":        "x\n[host bbbb \"prod-db\"] approve me",
@@ -811,22 +727,17 @@ func TestFleet_HostileMachineNames(t *testing.T) {
 				break
 			}
 		}
-		// What every surface draws (control.VisibleText) is the same text.
 		if v := control.VisibleText(req.Detail); v != req.Detail {
 			t.Errorf("%s: the card would draw %q for %q", what, clip(v), clip(req.Detail))
 		}
-		// Nothing in it reads as the other machine's label.
 		if strings.Contains(req.Detail, "[host bbbb") {
 			t.Errorf("%s: the card shows another machine's label: %q", what, clip(req.Detail))
 		}
 	}
-	// A look-alike is visibly not the name it imitates.
 	if got := (Machine{ID: "aaaa", Name: "w\U00000435b-1"}).safe().Name; got != "w\\"+"u0435b-1" {
 		t.Errorf("a Cyrillic look-alike shows as %q", got)
 	}
 
-	// The records: each names the machine by id and by the same escaped name,
-	// and its detail starts with the label.
 	recs := read("security")
 	if len(recs) != 2*n {
 		t.Fatalf("%d security records for %d prompts, want an ask and an outcome each", len(recs), n)
@@ -856,9 +767,6 @@ func clip(s string) string {
 	return s
 }
 
-// Every decision about a machine's action is a Security record that names
-// the machine, whoever made it: the machine's scheme, the origin's own
-// rules, a closed origin, or the operator.
 func TestFleet_RecordsNameTheMachine(t *testing.T) {
 	read := securityLog(t, logs.Options{}, testChainKey)
 	r := newFleetRig(t)
@@ -867,30 +775,27 @@ func TestFleet_RecordsNameTheMachine(t *testing.T) {
 	}
 	m := Machine{ID: "aaaa", Name: "web-1"}
 	ctx := context.Background()
-	r.fleet.For(r.attended(), m).Confirm(ctx, "os_write", "write a")                                                          // the scheme allows
-	r.fleet.For(r.attended(), m).Confirm(ctx, "gsuite_send", "mail bob")                                                      // the scheme denies
-	r.fleet.For(RelayOrigin(r.asker, false), m).Confirm(ctx, "os_write", "write b")                                           // a relay not opened
-	r.asker.SetPermission(CatWrite, "deny")                                                                                   //
-	r.fleet.For(RelayOrigin(r.asker, true), m).Confirm(ctx, "os_write", "write c")                                            // the origin's own rules
-	r.fleet.For(CronOrigin([]string{"aaaa"}, func(string, string) bool { return true }), m).Confirm(ctx, "os_exec", "uptime") // nobody to ask
+	r.fleet.For(r.attended(), m).Confirm(ctx, "os_write", "write a")
+	r.fleet.For(r.attended(), m).Confirm(ctx, "gsuite_send", "mail bob")
+	r.fleet.For(RelayOrigin(r.asker, false), m).Confirm(ctx, "os_write", "write b")
+	r.asker.SetPermission(CatWrite, "deny")
+	r.fleet.For(RelayOrigin(r.asker, true), m).Confirm(ctx, "os_write", "write c")
+	r.fleet.For(CronOrigin([]string{"aaaa"}, func(string, string) bool { return true }), m).Confirm(ctx, "os_exec", "uptime")
 	r.answer = control.ApproveOnce
-	r.fleet.For(r.attended(), m).Confirm(ctx, "os_exec", "uptime") // the operator
+	r.fleet.For(r.attended(), m).Confirm(ctx, "os_exec", "uptime")
 
 	const tag = `[host aaaa "web-1"] `
 	wantRecords(t, read("security"), []string{"host", "host_name", "category", "action", "detail", "origin", "grant", "via"},
 		"4102 tenant@local host=aaaa host_name=web-1 category=write action=os_write detail="+tag+"write a origin=local grant=always via=mode",
 		"4103 tenant@local host=aaaa host_name=web-1 category=send action=gsuite_send detail="+tag+"mail bob origin=local via=mode",
 		"4103 tenant@discord host=aaaa host_name=web-1 category=write action=os_write detail="+tag+"write b origin=discord via=fleet",
-		"4106 operator@tui category=write", // the relay's own mode, set to deny for the next line
+		"4106 operator@tui category=write",
 		"4103 tenant@discord host=aaaa host_name=web-1 category=write action=os_write detail="+tag+"write c origin=discord via=origin",
 		"4103 tenant@cron host=aaaa host_name=web-1 category=exec action=os_exec detail="+tag+"uptime origin=cron via=no_surface",
 		"4101 agent@local host=aaaa host_name=web-1 category=exec action=os_exec detail="+tag+"uptime origin=local",
 		"4102 tenant@local host=aaaa host_name=web-1 category=exec action=os_exec detail="+tag+"uptime origin=local grant=once via=no_surface")
 }
 
-// A pending approval for a machine can be ended from outside: the link
-// cancels the call's context when the call ends or the link drops. That is a
-// denial, and the card goes.
 func TestFleet_CancelDeniesAndRemovesTheCard(t *testing.T) {
 	r := newFleetRig(t, "aaaa")
 	ctx, cancel := context.WithCancel(context.Background())
@@ -917,11 +822,9 @@ func TestFleet_CancelDeniesAndRemovesTheCard(t *testing.T) {
 	if rules := r.scheme("aaaa").ToolRules; len(rules) != 0 {
 		t.Fatalf("a late always saved a rule: %v", rules)
 	}
-	// A context already cancelled never shows a card that grants.
 	if r.fleet.For(LocalOrigin(r.host), Machine{ID: "aaaa"}).Confirm(ctx, "os_exec", "uptime") || len(r.host.Pending()) != 0 {
 		t.Fatal("a cancelled context must deny and leave no card")
 	}
-	// A relay's backend is handed the call's context, so it can stop waiting too.
 	var got context.Context
 	r.asker.SetAsk(func(c context.Context, _ control.ApprovalRequest) control.ApprovalDecision {
 		got = c
@@ -931,7 +834,6 @@ func TestFleet_CancelDeniesAndRemovesTheCard(t *testing.T) {
 	if r.fleet.For(r.attended(), Machine{ID: "aaaa"}).Confirm(ctx, "os_exec", "uptime") || got == nil || got.Err() == nil {
 		t.Fatal("the backend must see the cancelled context, and its expiry is a denial")
 	}
-	// Shutdown denies a machine's pending card like any other.
 	go func() {
 		done <- r.fleet.For(LocalOrigin(r.host), Machine{ID: "aaaa"}).Confirm(context.Background(), "os_exec", "uptime")
 	}()
@@ -942,13 +844,8 @@ func TestFleet_CancelDeniesAndRemovesTheCard(t *testing.T) {
 	}
 }
 
-// One machine's calls put only so many prompts in front of the operator:
-// past the burst, a prompt is a denial until time has passed. What the scheme
-// decides by itself is not counted, and another machine is not held back.
 func TestFleet_PromptsAreRateLimited(t *testing.T) {
 	r := newFleetRig(t, "aaaa", "bbbb")
-	// No prompt is given back while this runs, however slow the machine: the
-	// allowance's clock is put ahead of the test's.
 	for _, id := range []string{"aaaa", "bbbb"} {
 		b, err := r.fleet.Child(id)
 		if err != nil {
@@ -976,7 +873,6 @@ func TestFleet_PromptsAreRateLimited(t *testing.T) {
 	if ok, _ := r.confirm(r.attended(), "aaaa", "os_exec", "uptime"); !ok {
 		t.Fatal("a standing allow is not a prompt: the limit must not refuse it")
 	}
-	// Time gives the prompts back, one every askEvery, never more than the burst.
 	l := &askLimit{}
 	now := time.Now()
 	for range askBurst {
@@ -999,7 +895,6 @@ func TestFleet_PromptsAreRateLimited(t *testing.T) {
 	if l.take(later) {
 		t.Fatal("never more than the burst")
 	}
-	// Nobody to ask is not a prompt either: cron's refusals use none up.
 	r = newFleetRig(t, "aaaa")
 	cron := CronOrigin([]string{"aaaa"}, func(string, string) bool { return true })
 	for range 3 * askBurst {
@@ -1011,9 +906,6 @@ func TestFleet_PromptsAreRateLimited(t *testing.T) {
 	}
 }
 
-// What a machine sends as its action and detail is another machine's text:
-// an action id that is not plain text, or a detail too long to read, is
-// refused before any rule sees it.
 func TestFleet_MalformedRequestsAreRefused(t *testing.T) {
 	r := newFleetRig(t)
 	open := Scheme{Permissions: map[string]string{}}
@@ -1042,7 +934,6 @@ func TestFleet_MalformedRequestsAreRefused(t *testing.T) {
 	}
 }
 
-// raws is a settings file's fleet_schemes value, from JSON text per machine.
 func raws(kv ...string) map[string]json.RawMessage {
 	out := map[string]json.RawMessage{}
 	for i := 0; i+1 < len(kv); i += 2 {
@@ -1051,8 +942,6 @@ func raws(kv ...string) map[string]json.RawMessage {
 	return out
 }
 
-// The schemes as the settings file holds them: loaded, saved on every
-// change, and loaded again as they were.
 func TestFleet_LoadAndSave(t *testing.T) {
 	r := newFleetRig(t)
 	var schemes map[string]json.RawMessage
@@ -1063,12 +952,10 @@ func TestFleet_LoadAndSave(t *testing.T) {
 		saves++
 	})
 
-	// A file from before the fleet: nothing to load, nothing wrong, nothing saved.
 	if n, problems := r.fleet.Load(nil, nil); n != 0 || len(problems) != 0 || saves != 0 {
 		t.Fatalf("an old file: %d change(s), problems %v, %d save(s)", n, problems, saves)
 	}
 
-	// A hand-written file: synonyms, a category left out, a rule to trim.
 	n, problems := r.fleet.Load(raws(
 		"aaaa", `{"permissions":{"exec":"Allow","send":"off"},"tool_rules":{" os_exec(rm *) ":"block","web_interact":"yes"}}`,
 		"bbbb", `{}`,
@@ -1091,7 +978,6 @@ func TestFleet_LoadAndSave(t *testing.T) {
 		t.Fatalf("the fleet's rules = %v", got)
 	}
 
-	// "Always" on bbbb saves every machine and the fleet's rules, bbbb changed.
 	r.answer = control.ApproveAlways
 	if ok, _ := r.confirm(r.attended(), "bbbb", "os_exec", "df -h"); !ok || saves != 1 {
 		t.Fatalf("always: %d save(s)", saves)
@@ -1103,7 +989,6 @@ func TestFleet_LoadAndSave(t *testing.T) {
 	if string(rules) != `{"os_exec(systemctl status *)":"allow"}` {
 		t.Fatalf("saved fleet rules = %s", rules)
 	}
-	// So does an edit of the fleet's rules, a Put and a Delete.
 	if err := r.fleet.Rules().Set("x_post", "deny"); err != nil || saves != 2 || !strings.Contains(string(rules), `"x_post":"deny"`) {
 		t.Fatalf("a fleet rule: err %v, %d save(s), %s", err, saves, rules)
 	}
@@ -1114,7 +999,6 @@ func TestFleet_LoadAndSave(t *testing.T) {
 		t.Fatalf("Delete: %d save(s), %d machine(s)", saves, len(schemes))
 	}
 
-	// What was saved loads into a new fleet as the same schemes.
 	again := NewFleet(testCategorize)
 	if n, problems := again.Load(schemes, rules); n != 3 || len(problems) != 0 {
 		t.Fatalf("reload: %d change(s), problems %v", n, problems)
@@ -1128,22 +1012,16 @@ func TestFleet_LoadAndSave(t *testing.T) {
 	if !maps.Equal(again.Rules().Snapshot(), r.fleet.Rules().Snapshot()) {
 		t.Fatal("the fleet's rules did not reload")
 	}
-	// Loading the same file again is no change.
 	if n, _ := again.Load(schemes, rules); n != 0 {
 		t.Fatalf("an unchanged file: %d change(s)", n)
 	}
 }
 
-// A hand edit is applied to the running fleet: a machine's scheme changed,
-// added or taken out. A file that only lags behind a change this process has
-// not saved yet is not an edit, and must not undo the change.
 func TestFleet_ReloadAppliesEditsOnly(t *testing.T) {
 	r := newFleetRig(t)
 	file := raws("aaaa", `{"permissions":{"exec":"allow"}}`, "bbbb", `{"tool_rules":{"x_post":"deny"}}`)
 	r.fleet.Load(file, nil)
 
-	// In flight: "always" on aaaa is live, and nothing has written it to the
-	// file yet (no persist hook has taken a snapshot).
 	r.answer = control.ApproveAlways
 	r.confirm(r.attended(), "aaaa", "web_interact", "click")
 	if n, _ := r.fleet.Load(file, nil); n != 0 {
@@ -1153,8 +1031,6 @@ func TestFleet_ReloadAppliesEditsOnly(t *testing.T) {
 		t.Fatal("the live change was undone")
 	}
 
-	// A real edit: aaaa tightened (a category removed means ask again), bbbb
-	// taken out, cccc added. The same file in another key order is no edit.
 	edited := raws("aaaa", `{"permissions":{"exec":"deny"}}`, "cccc", `{"permissions":{"web":"allow"}}`)
 	if n, problems := r.fleet.Load(edited, json.RawMessage(`{"os_exec(df *)":"allow"}`)); n != 4 || len(problems) != 0 {
 		t.Fatalf("an edit: %d change(s), problems %v", n, problems)
@@ -1177,10 +1053,6 @@ func TestFleet_ReloadAppliesEditsOnly(t *testing.T) {
 	}
 }
 
-// A machine's entry that is not a scheme fails closed for that machine: it
-// has no scheme, so nothing reaches it, reads included, until the file is
-// fixed. The other machines are untouched, the entry is told to the operator,
-// and a save writes it back as it was rather than erasing it.
 func TestFleet_MalformedEntriesFailClosed(t *testing.T) {
 	bad := map[string]string{
 		"not an object":          `"allow"`,
@@ -1210,7 +1082,6 @@ func TestFleet_MalformedEntriesFailClosed(t *testing.T) {
 			r := newFleetRig(t)
 			saved := map[string]json.RawMessage{}
 			r.fleet.SetPersist(func(snapshot func() (map[string]json.RawMessage, json.RawMessage)) { saved, _ = snapshot() })
-			// aaaa was fine and allowed everything; then its entry was edited badly.
 			r.fleet.Load(raws("aaaa", `{"permissions":{"exec":"allow","write":"allow"}}`, "good", `{"permissions":{"exec":"allow"}}`), nil)
 			n, problems := r.fleet.Load(raws("aaaa", raw, "good", `{"permissions":{"exec":"allow"}}`), nil)
 			if n != 1 || len(problems) != 1 || !strings.Contains(problems[0], `"aaaa"`) {
@@ -1233,14 +1104,12 @@ func TestFleet_MalformedEntriesFailClosed(t *testing.T) {
 			if ok, n := r.confirm(r.attended(), "good", "os_exec", "uptime"); !ok || n != 0 {
 				t.Errorf("the other machine: ok %v, %d prompt(s)", ok, n)
 			}
-			// A save keeps the operator's text for them to fix.
 			if err := r.fleet.Put("cccc", Scheme{}); err != nil {
 				t.Fatal(err)
 			}
 			if string(saved["aaaa"]) != raw || len(saved) != 3 {
 				t.Errorf("saved aaaa as %q among %d machine(s); want it as written", saved["aaaa"], len(saved))
 			}
-			// The same bad file again is not news; the fixed one loads.
 			if n, problems := r.fleet.Load(raws("aaaa", raw, "good", `{"permissions":{"exec":"allow"}}`, "cccc", `{}`), nil); n != 0 || len(problems) != 0 {
 				t.Errorf("the same file again: %d change(s), problems %v", n, problems)
 			}
@@ -1253,15 +1122,11 @@ func TestFleet_MalformedEntriesFailClosed(t *testing.T) {
 		})
 	}
 
-	// A key that is not a machine id is refused the same way.
 	r := newFleetRig(t)
 	if n, problems := r.fleet.Load(raws("not an id", `{}`, "../x", `{}`), nil); n != 2 || len(problems) != 2 {
 		t.Fatalf("keys that are not ids: %d change(s), problems %v", n, problems)
 	}
 
-	// Malformed fleet rules: no new machine can be given a scheme (so it stays
-	// closed) until they are fixed; confirmed machines are untouched; a save
-	// keeps the text.
 	for what, raw := range map[string]string{
 		"not an object":    `["os_exec"]`,
 		"null":             `null`,
@@ -1297,7 +1162,6 @@ func TestFleet_MalformedEntriesFailClosed(t *testing.T) {
 			if string(saved) != raw {
 				t.Errorf("saved the fleet's rules as %q; want them as written", saved)
 			}
-			// Setting one through the editor replaces the malformed text.
 			if err := r.fleet.Rules().Set("os_exec(df *)", "allow"); err != nil {
 				t.Fatal(err)
 			}
@@ -1307,13 +1171,11 @@ func TestFleet_MalformedEntriesFailClosed(t *testing.T) {
 		})
 	}
 
-	// Two patterns that differ only in case are two rules, as everywhere else.
 	r = newFleetRig(t)
 	if n, problems := r.fleet.Load(raws("aaaa", `{"tool_rules":{"Delete_*":"deny","delete_*":"allow"}}`), json.RawMessage(`{"X_post":"deny","x_post":"ask"}`)); n != 2 || len(problems) != 0 {
 		t.Fatalf("patterns that differ in case: %d change(s), problems %v", n, problems)
 	}
 
-	// Put is as strict as the file.
 	r = newFleetRig(t)
 	for _, s := range []Scheme{
 		{Permissions: map[string]string{"exce": "deny"}},
@@ -1330,8 +1192,6 @@ func TestFleet_MalformedEntriesFailClosed(t *testing.T) {
 	}
 }
 
-// A hand-written key or value of any length makes a problem of bounded
-// length: it is told to the operator on one line.
 func TestFleet_ProblemsAreShort(t *testing.T) {
 	long := strings.Repeat("k", 5000)
 	r := newFleetRig(t)
@@ -1350,8 +1210,6 @@ func TestFleet_ProblemsAreShort(t *testing.T) {
 	}
 }
 
-// twice finds a key written twice in one object, at any depth, and nothing
-// else: the same key in two objects, or in two elements of a list, is fine.
 func TestFleet_KeysWrittenTwice(t *testing.T) {
 	for raw, want := range map[string]bool{
 		`{}`:                                  false,
@@ -1363,7 +1221,7 @@ func TestFleet_KeysWrittenTwice(t *testing.T) {
 		`{"a":[{"x":1,"x":2}]}`:               true,
 		`{"a":[[],{}],"a":0}`:                 true,
 		`{"a":"a","b":"a"}`:                   false,
-		`{"a":1,"A":2}`:                       false, // unless the keys are a struct's
+		`{"a":1,"A":2}`:                       false,
 		`[{"a":1},{"a":2}]`:                   false,
 		`7`:                                   false,
 	} {
@@ -1379,7 +1237,6 @@ func TestFleet_KeysWrittenTwice(t *testing.T) {
 	}
 }
 
-// The zero Decider belongs to no fleet: it reaches nothing and approves nothing.
 func TestFleet_ZeroDecider(t *testing.T) {
 	var d Decider
 	if d.Reach() == nil || d.Confirm(context.Background(), "os_exec", "uptime") {
@@ -1387,9 +1244,6 @@ func TestFleet_ZeroDecider(t *testing.T) {
 	}
 }
 
-// A rule that says ask, on a machine: it prompts past the machine's own
-// category allow, a no is a no, "once" leaves it asking, and "always" turns
-// that one rule to allow on that machine and nowhere else.
 func TestFleet_AskRulesOnAMachine(t *testing.T) {
 	r := newFleetRig(t, "bbbb")
 	rules := map[string]string{"os_exec(git push)": "ask", "os_write": "ask"}
@@ -1408,7 +1262,7 @@ func TestFleet_AskRulesOnAMachine(t *testing.T) {
 			{control.ApproveOnce, true, 1, "ask"},
 			{control.ApproveSession, true, 1, "ask"},
 			{control.ApproveAlways, true, 1, "allow"},
-			{control.DenyOnce, true, 0, "allow"}, // nobody is asked any more
+			{control.DenyOnce, true, 0, "allow"},
 		} {
 			r.answer = step.answer
 			ok, n := r.confirm(r.attended(), "aaaa", a[0], a[1])
@@ -1425,10 +1279,6 @@ func TestFleet_AskRulesOnAMachine(t *testing.T) {
 	}
 }
 
-// An origin that asks where the machine's scheme would allow says why, and
-// the card carries the reason after the machine's name. It is said only on a
-// prompt the origin caused: an origin whose own check allows adds nothing to
-// a card the machine's scheme raised.
 func TestFleet_TheOriginsReasonIsOnTheCard(t *testing.T) {
 	r := newFleetRig(t)
 	if err := r.fleet.Put("aaaa", Scheme{Permissions: map[string]string{CatExec: "allow"}}); err != nil {
@@ -1445,7 +1295,7 @@ func TestFleet_TheOriginsReasonIsOnTheCard(t *testing.T) {
 		t.Fatalf("the card reads %q, want %q", got, want)
 	}
 
-	if err := r.fleet.Put("bbbb", Scheme{}); err != nil { // asks by its own scheme
+	if err := r.fleet.Put("bbbb", Scheme{}); err != nil {
 		t.Fatal(err)
 	}
 	allows := r.attended()

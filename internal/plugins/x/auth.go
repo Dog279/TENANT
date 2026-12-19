@@ -1,14 +1,3 @@
-// Package x is Tenant's X (Twitter) connector — a native-Go port of
-// the auth + thin-request layer that the `xurl` CLI provides (the
-// piece Hermes wraps for X access). No shelling out to a Rust binary,
-// no SDK: the X API v2 is plain REST and the OAuth2 PKCE flow is
-// ~100 lines of stdlib, same minimal-deps single-binary discipline as
-// the gsuite plugin.
-//
-//   - App-only Bearer token: read-only public data, zero flow.
-//   - OAuth2 Authorization-Code + PKCE: user context (post/reply/
-//     delete as the user). Refresh token cached in the data dir;
-//     X rotates refresh tokens so every refresh is re-persisted.
 package x
 
 import (
@@ -39,18 +28,13 @@ const (
 	scopeReadWrite = "tweet.read tweet.write users.read offline.access"
 )
 
-// httpDoer is the seam every X call + token exchange goes through
-// (tests inject an httptest server instead of hitting api.twitter.com).
 type httpDoer interface {
 	Do(*http.Request) (*http.Response, error)
 }
 
-// tokenSource yields a bearer/access token for the Authorization header.
 type tokenSource interface {
 	token(ctx context.Context) (string, error)
 }
-
-// --- App-only bearer ---
 
 type bearerSource struct{ tok string }
 
@@ -61,20 +45,12 @@ func (b bearerSource) token(context.Context) (string, error) {
 	return b.tok, nil
 }
 
-// --- OAuth2 PKCE user context ---
-
 const refreshSkew = 60 * time.Second
 
-// TokenFileName is the user-context token cache inside the data dir.
 const TokenFileName = "x-token.json"
 
-// TokenPath is the token cache location for a given data dir.
 func TokenPath(dataDir string) string { return filepath.Join(dataDir, TokenFileName) }
 
-// tokenStore is the on-disk credential (data dir), stored through the secrets
-// package: owner-only mode on POSIX, a current-user-only DACL on Windows
-// (TEN-337). Plain JSON — you can read it, same transparency ethos as the wiki
-// sidecar.
 type tokenStore struct {
 	ClientID string    `json:"client_id"`
 	Access   string    `json:"access_token"`
@@ -83,8 +59,6 @@ type tokenStore struct {
 	Scopes   string    `json:"scopes"`
 }
 
-// loadStore reads the cache through secrets.ReadFile, which also tightens a
-// cache an older build left loose.
 func loadStore(path string) (*tokenStore, error) {
 	b, err := secrets.ReadFile(path)
 	if err != nil {
@@ -106,7 +80,7 @@ type pkceSource struct {
 	path  string
 	http  httpDoer
 	clock func() time.Time
-	tok   string // token endpoint (overridable in tests)
+	tok   string
 
 	mu sync.Mutex
 	st *tokenStore
@@ -146,7 +120,7 @@ func (p *pkceSource) token(ctx context.Context) (string, error) {
 	}
 	p.st.Access = tr.AccessToken
 	if tr.RefreshToken != "" {
-		p.st.Refresh = tr.RefreshToken // X rotates refresh tokens
+		p.st.Refresh = tr.RefreshToken
 	}
 	p.st.Expiry = p.clock().Add(time.Duration(tr.ttl()) * time.Second)
 	if err := p.st.save(p.path); err != nil {
@@ -158,7 +132,6 @@ func (p *pkceSource) token(ctx context.Context) (string, error) {
 	return p.st.Access, nil
 }
 
-// tokenResp is the X OAuth2 token endpoint response.
 type tokenResp struct {
 	AccessToken  string `json:"access_token"`
 	RefreshToken string `json:"refresh_token"`
@@ -170,7 +143,7 @@ type tokenResp struct {
 
 func (t tokenResp) ttl() int {
 	if t.ExpiresIn <= 0 {
-		return 7200 // X access tokens are ~2h
+		return 7200
 	}
 	return t.ExpiresIn
 }
@@ -194,12 +167,10 @@ func exchange(ctx context.Context, h httpDoer, tokenURL string, form url.Values)
 	return &tr, nil
 }
 
-// --- PKCE primitives (S256) ---
-
 func newVerifier() string {
 	b := make([]byte, 48)
 	_, _ = rand.Read(b)
-	return base64.RawURLEncoding.EncodeToString(b) // 64 chars, in [43,128]
+	return base64.RawURLEncoding.EncodeToString(b)
 }
 
 func challenge(verifier string) string {
@@ -226,11 +197,8 @@ func authCodeURL(clientID, redirectURI, scopes, state, codeChallenge string) str
 	return authorizeURL + "?" + q.Encode()
 }
 
-// DefaultRedirectURI is the localhost callback the PKCE flow listens
-// on; it must be registered as a redirect URL in the X app settings.
 const DefaultRedirectURI = "http://localhost:8723/callback"
 
-// LoginConfig configures the one-time PKCE consent (`tenant x --login`).
 type LoginConfig struct {
 	ClientID, RedirectURI, TokenPath string
 	AllowPost                        bool
@@ -238,9 +206,6 @@ type LoginConfig struct {
 	Emit                             func(authURL string)
 }
 
-// Login runs the interactive PKCE flow and persists the token store.
-// Scopes downgrade to read-only when posting isn't enabled (least
-// privilege: the resulting token literally cannot tweet).
 func Login(ctx context.Context, cfg LoginConfig) error {
 	h := cfg.HTTP
 	if h == nil {
@@ -264,10 +229,6 @@ func Login(ctx context.Context, cfg LoginConfig) error {
 	return st.save(cfg.TokenPath)
 }
 
-// loginPKCE runs the one-time browser consent: print the auth URL,
-// catch the redirect on a localhost listener, exchange the code. The
-// interactive listener is operator glue; the security-critical
-// exchange/refresh paths are unit-tested.
 func loginPKCE(ctx context.Context, h httpDoer, clientID, redirectURI, scopes string,
 	emit func(authURL string)) (*tokenStore, error) {
 	if clientID == "" {
@@ -279,8 +240,6 @@ func loginPKCE(ctx context.Context, h httpDoer, clientID, redirectURI, scopes st
 	}
 	verifier := newVerifier()
 	state := randState()
-	// Listen before sending the operator to X: a busy port is an error here,
-	// not a sign-in that never comes back.
 	ln, err := net.Listen("tcp", u.Host)
 	if err != nil {
 		return nil, fmt.Errorf("x: listen for the sign-in callback on %s: %w", u.Host, err)
@@ -293,13 +252,10 @@ func loginPKCE(ctx context.Context, h httpDoer, clientID, redirectURI, scopes st
 	}
 	resultCh := make(chan result, 1)
 	var once sync.Once
-	send := func(r result) { once.Do(func() { resultCh <- r }) } // a second callback never blocks
+	send := func(r result) { once.Do(func() { resultCh <- r }) }
 	mux := http.NewServeMux()
 	mux.HandleFunc(u.Path, func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		// The state is checked first, and a callback without ours is ignored:
-		// any web page can make the browser open this address, and must not
-		// end the operator's sign-in (REVSEC-6).
 		if subtle.ConstantTimeCompare([]byte(q.Get("state")), []byte(state)) != 1 {
 			http.Error(w, "this isn't the sign-in Tenant is waiting for", http.StatusBadRequest)
 			return
@@ -316,7 +272,6 @@ func loginPKCE(ctx context.Context, h httpDoer, clientID, redirectURI, scopes st
 	httplimits.Configure(srv)
 	go func() { _ = srv.Serve(ln) }()
 	defer func() {
-		// Shutdown, not Close, so the page the browser waits for is sent first.
 		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(sctx)

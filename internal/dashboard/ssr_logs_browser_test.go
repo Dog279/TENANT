@@ -17,10 +17,6 @@ import (
 	"tenant/internal/logs/event"
 )
 
-// The Logs page in a real browser, where Datastar runs: the page loads and
-// counts, the grid fetches its next page as it scrolls, and a click on a row
-// opens its detail without leaving the page. Skipped without Chrome.
-// TENANT_LOGS_SCREENSHOT=<dir> keeps a screenshot of the page.
 func TestLogsPageInChrome(t *testing.T) {
 	chrome := testChrome(t)
 	s, _, st := logsBook(t)
@@ -32,7 +28,7 @@ func TestLogsPageInChrome(t *testing.T) {
 	srv := httptest.NewServer(s.Handler())
 	defer srv.Close()
 
-	opts := append(chromedp.DefaultExecAllocatorOptions[:], chromedp.ExecPath(chrome), chromedp.WindowSize(1440, 900), chromedp.WSURLReadTimeout(time.Minute)) // a cold runner's Chrome: see chromeSignedIn
+	opts := append(chromedp.DefaultExecAllocatorOptions[:], chromedp.ExecPath(chrome), chromedp.WindowSize(1440, 900), chromedp.WSURLReadTimeout(time.Minute))
 	actx, cancel := chromedp.NewExecAllocator(context.Background(), opts...)
 	defer cancel()
 	ctx, cancel := chromedp.NewContext(actx)
@@ -41,7 +37,7 @@ func TestLogsPageInChrome(t *testing.T) {
 	defer cancel()
 
 	const rows = `document.querySelectorAll('#lg-rows .lg-row').length`
-	first, paged := -1, -1 // -1: not counted, the step before failed
+	first, paged := -1, -1
 	var count, msg, loc string
 	var shot []byte
 	err := run(ctx,
@@ -50,11 +46,6 @@ func TestLogsPageInChrome(t *testing.T) {
 		chromedp.Evaluate(rows, &first),
 		chromedp.Poll(`document.getElementById('lg-count').textContent.includes('match')`, nil, chromedp.WithPollingTimeout(10*time.Second)),
 		chromedp.Text("#lg-count", &count, chromedp.ByID),
-		// Scroll the sentinel under the grid into view, as the operator
-		// does: the grid, and the page too when the grid's bottom is below
-		// the window. Scrolling the grid alone fetched nothing when the page
-		// laid out narrower than 1100px (the panes stack; windows-latest):
-		// the sentinel stayed off the screen.
 		chromedp.Evaluate(`document.getElementById('lg-more').scrollIntoView()`, nil),
 		chromedp.Poll(rows+` > 100`, nil, chromedp.WithPollingTimeout(10*time.Second)),
 		chromedp.Evaluate(rows, &paged),
@@ -82,9 +73,6 @@ func TestLogsPageInChrome(t *testing.T) {
 	}
 }
 
-// UX-1: at phone width the Logs panes stack instead of overlapping, and the
-// tree's links (Summary, Components) keep their height, with a row's detail
-// open.
 func TestLogsPagePhoneInChrome(t *testing.T) {
 	s, _, st := logsBook(t)
 	s.cfg.Addr, s.cfg.Auth = "127.0.0.1:0", GenerateToken()
@@ -104,9 +92,6 @@ func TestLogsPagePhoneInChrome(t *testing.T) {
 	}
 }
 
-// On a laptop screen with a row's detail open, the tree's links keep their
-// height: the flex column used to shrink them, squashing Summary and the
-// feeds to a few pixels (TEN-213 UX-1).
 func TestLogsPageDesktopTreeInChrome(t *testing.T) {
 	s, _, st := logsBook(t)
 	s.cfg.Addr, s.cfg.Auth = "127.0.0.1:0", GenerateToken()
@@ -128,16 +113,6 @@ func TestLogsPageDesktopTreeInChrome(t *testing.T) {
 	}
 }
 
-// The Logs forms answer in place on a phone (DESIGN.md "Forms that don't
-// reload"), signed in through the form. A new maximum size saved at the
-// bottom of the page shows its toast, keeps the scroll, the page (a marker
-// set before it survives) and the open Properties section, which now shows
-// the new limit. A double tap on Save sends one post, though the redrawn
-// section puts Save back under the finger: one change, one Security record.
-// Debug tapped just after Save still posts (its own form, its own throttle).
-// Clearing the log through its confirm step empties the grid and its count
-// in place, and a tree group the operator closed stays closed.
-// TENANT_UI_SCREENSHOT=<dir> keeps screenshots.
 func TestLogsInlineFormsInChrome(t *testing.T) {
 	s, _, st := logsBook(t)
 	s.cfg.Addr, s.cfg.Auth = "127.0.0.1:0", GenerateToken()
@@ -167,7 +142,7 @@ func TestLogsInlineFormsInChrome(t *testing.T) {
 	var props string
 	var open bool
 	err := run(ctx,
-		chromedp.Poll(`document.getElementById('lg-count').textContent.includes('match')`, nil, wait), // Datastar is up
+		chromedp.Poll(`document.getElementById('lg-count').textContent.includes('match')`, nil, wait),
 		chromedp.Click(`//summary[contains(., "Properties")]`, chromedp.BySearch),
 		chromedp.WaitVisible(saveBtn, chromedp.ByQuery),
 		chromedp.SetValue(`#lg-props input[name=max_mb]`, "5", chromedp.ByQuery),
@@ -190,10 +165,8 @@ func TestLogsInlineFormsInChrome(t *testing.T) {
 		t.Errorf("a double tap on Save filed %d changes, want one post", n)
 	}
 
-	// Debug as soon as the tap guard lets it through after Save, well inside
-	// Save's 1s throttle: a throttle shared with Save would drop it.
 	err = run(ctx,
-		chromedp.Sleep(1100*time.Millisecond), // the double tap's throttle is over
+		chromedp.Sleep(1100*time.Millisecond),
 		chromedp.Click(saveBtn, chromedp.ByQuery),
 		tapsOpen,
 		chromedp.Click(`#lg-props button[value="debug"]`, chromedp.ByQuery),
@@ -203,7 +176,6 @@ func TestLogsInlineFormsInChrome(t *testing.T) {
 		t.Fatalf("Debug just after Save: %v", err)
 	}
 
-	// Clear, through its confirm step: the grid and its count empty in place.
 	var rows int
 	var count string
 	var closed bool
@@ -212,7 +184,7 @@ func TestLogsInlineFormsInChrome(t *testing.T) {
 		chromedp.Click(`//summary[contains(., "Clear log")]`, chromedp.BySearch),
 		markPlace(`#lg-clear`, `#lg-clear`, &at),
 		chromedp.Click(`#lg-clear details.confirm-step > summary`, chromedp.ByQuery),
-		tapsOpen, // a step just opened
+		tapsOpen,
 		chromedp.WaitVisible(`#lg-clear details[open] .confirm-box button`, chromedp.ByQuery),
 		chromedp.Click(`#lg-clear details[open] .confirm-box button`, chromedp.ByQuery),
 		toastSays("ok", "Cleared 40 events from cron."),
@@ -233,13 +205,6 @@ func TestLogsInlineFormsInChrome(t *testing.T) {
 	}
 }
 
-// F1 in a real browser, on the Logs page's live tail: a trace filter built to
-// close the tail's URL string stays a filter value, never script, and the
-// tail still shows a line with that trace. A bare CR ends an SSE line, so a
-// message carrying CRs could close its row's patch and open a
-// datastar-patch-signals event, which Datastar evaluates; the marker after
-// it shows the stream got past it as text. (The Activity feed's test, moved
-// here with the page.)
 func TestLogsTailNotScriptInChrome(t *testing.T) {
 	const payload = "x'),(window.__xss='fired'),('"
 	s, _, st := logsBook(t)
@@ -254,9 +219,6 @@ func TestLogsTailNotScriptInChrome(t *testing.T) {
 	var marker bool
 	err := run(ctx,
 		chromedp.WaitReady("#lg-tail", chromedp.ByID),
-		// Datastar has run the tail's data-init once either shows. The tail
-		// starts at the newest line when it subscribes, so a marker line
-		// goes in each half second until one shows.
 		chromedp.ActionFunc(func(ctx context.Context) error {
 			for try := 1; ; try++ {
 				commit(t, st, traced("after-load-marker"))

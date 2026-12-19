@@ -13,11 +13,6 @@ import (
 	"tenant/internal/secrets"
 )
 
-// SharePolicy is the per-peer capability ACL. ALL fields default false
-// (all-deny): a paired peer can reach the listener but is granted nothing by
-// capability until the operator opts a flag in. Reads (wiki/memory) are gated
-// here; exec/llm only make the capability ELIGIBLE for the approval queue —
-// they never bypass the confirm broker (Premise 1: reachability ≠ capability).
 type SharePolicy struct {
 	Wiki   bool `json:"wiki"`
 	Memory bool `json:"memory"`
@@ -26,48 +21,29 @@ type SharePolicy struct {
 	LLM    bool `json:"llm"`
 }
 
-// Peer is one paired peer's record. The same pairing secret is the bearer the
-// dialing side presents and the serving side accepts; only the dialing side
-// records a URL (joiner-dials-inviter topology — a reverse token would be dead
-// surface, eng review 8A).
 type Peer struct {
-	Name       string `json:"name"`
-	InstanceID string `json:"instance_id"`     // the peer's stable identity
-	URL        string `json:"url,omitempty"`   // set on the dialing side: where we reach them
-	Dial       bool   `json:"dial"`            // true ⇒ we dial them (we present Token)
-	Token      string `json:"token,omitempty"` // active bearer (present / accept)
-	// PendingToken is a freshly-rotated secret staged on the serving side. Both
-	// Token and PendingToken are accepted during the rotation window; when the
-	// dialing peer presents PendingToken, ConfirmRotation promotes it and clears
-	// the old one — so rotation never leaves a zero-valid-token gap (staged-pull;
-	// the hub has no push channel to the spoke).
-	PendingToken string `json:"pending_token,omitempty"`
-	// Fingerprint pins the peer's self-signed TLS cert (TOFU-by-invite, TEN-185).
-	// Empty under overlay transport (Tailscale/WireGuard).
-	Fingerprint string      `json:"fingerprint,omitempty"`
-	Share       SharePolicy `json:"share"`
-	// InviteExpiry (unix seconds) bounds an as-yet-unused inbound pairing on the
-	// serving side; 0 once the peer has authenticated at least once.
-	InviteExpiry int64  `json:"invite_expiry,omitempty"`
-	CreatedAt    string `json:"created_at,omitempty"`
+	Name         string      `json:"name"`
+	InstanceID   string      `json:"instance_id"`
+	URL          string      `json:"url,omitempty"`
+	Dial         bool        `json:"dial"`
+	Token        string      `json:"token,omitempty"`
+	PendingToken string      `json:"pending_token,omitempty"`
+	Fingerprint  string      `json:"fingerprint,omitempty"`
+	Share        SharePolicy `json:"share"`
+	InviteExpiry int64       `json:"invite_expiry,omitempty"`
+	CreatedAt    string      `json:"created_at,omitempty"`
 }
 
-// Store is the single authoritative per-peer state, persisted to
-// <cfgDir>/peers.json with platform-specific owner-only protection.
-// All mutators are mutex-guarded; Save writes atomically (temp + rename).
 type Store struct {
 	mu      sync.Mutex
 	path    string
 	peers   map[string]*Peer
-	modTime time.Time // peers.json mtime at last load/save; drives ReloadIfChanged
-	modSize int64     // peers.json size at last load/save; paired with mtime so a
-	// same-mtime-tick rewrite (coarse-granularity filesystems) is still detected
+	modTime time.Time
+	modSize int64
 }
 
-// PeersPath returns the canonical peers.json location under cfgDir.
 func PeersPath(cfgDir string) string { return filepath.Join(cfgDir, "peers.json") }
 
-// LoadStore reads peers.json (creating an empty in-memory store if absent).
 func LoadStore(cfgDir string) (*Store, error) {
 	s := &Store{path: PeersPath(cfgDir), peers: map[string]*Peer{}}
 	b, err := secrets.ReadFile(s.path)
@@ -86,8 +62,6 @@ func LoadStore(cfgDir string) (*Store, error) {
 	return s, nil
 }
 
-// unmarshal replaces the in-memory peer map from raw JSON. Caller holds s.mu
-// (or is the single-threaded loader).
 func (s *Store) unmarshal(b []byte) error {
 	var list []*Peer
 	if err := json.Unmarshal(b, &list); err != nil {
@@ -103,11 +77,6 @@ func (s *Store) unmarshal(b []byte) error {
 	return nil
 }
 
-// ReloadIfChanged re-reads peers.json IFF its mtime advanced since the last
-// load/save — so a peers.json mutated by another process (e.g. the `tenant peer
-// revoke` CLI) lands on the listener's NEXT request rather than the next
-// restart. Cheap (a stat) on the common no-change path. A missing file is
-// treated as "no peers" (a full revoke-by-delete still lands).
 func (s *Store) ReloadIfChanged() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -123,7 +92,7 @@ func (s *Store) ReloadIfChanged() error {
 		return err
 	}
 	if fi.ModTime().Equal(s.modTime) && fi.Size() == s.modSize {
-		return nil // unchanged (mtime AND size — catches same-tick rewrites)
+		return nil
 	}
 	b, err := secrets.ReadFile(s.path)
 	if err != nil {
@@ -136,7 +105,6 @@ func (s *Store) ReloadIfChanged() error {
 	return nil
 }
 
-// save persists the store atomically with owner-only protection. Caller holds s.mu.
 func (s *Store) save() error {
 	list := make([]*Peer, 0, len(s.peers))
 	for _, p := range s.peers {
@@ -151,13 +119,11 @@ func (s *Store) save() error {
 		return err
 	}
 	if fi, err := os.Stat(s.path); err == nil {
-		s.modTime, s.modSize = fi.ModTime(), fi.Size() // keep our own writes from looking "changed"
+		s.modTime, s.modSize = fi.ModTime(), fi.Size()
 	}
 	return nil
 }
 
-// Get returns a COPY of the peer by name (callers must not mutate the store
-// through the returned pointer; use Put to persist changes).
 func (s *Store) Get(name string) (*Peer, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -169,7 +135,6 @@ func (s *Store) Get(name string) (*Peer, bool) {
 	return &cp, true
 }
 
-// List returns copies of all peers, name-sorted.
 func (s *Store) List() []*Peer {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -182,8 +147,6 @@ func (s *Store) List() []*Peer {
 	return out
 }
 
-// Put inserts/updates a peer and persists. Every caller is a pairing, so a
-// saved one is the pairing's Security record.
 func (s *Store) Put(p *Peer) error {
 	s.mu.Lock()
 	cp := *p
@@ -196,7 +159,6 @@ func (s *Store) Put(p *Peer) error {
 	return err
 }
 
-// Remove deletes a peer and persists. Removing an unknown name is a no-op.
 func (s *Store) Remove(name string) error {
 	s.mu.Lock()
 	if _, ok := s.peers[name]; !ok {
@@ -212,14 +174,6 @@ func (s *Store) Remove(name string) error {
 	return err
 }
 
-// VerifyToken looks up the peer that presents this bearer, in constant time
-// per candidate (crypto/subtle), accepting both the active Token and a staged
-// PendingToken (rotation window). An expired, still-unused invite (InviteExpiry
-// in the past) is rejected. Empty tokens never match. This is the TokenVerifier
-// the TEN-184 listener wraps in auth.RequireBearerToken.
-//
-// matchedPending reports whether the presented bearer was the staged
-// PendingToken — the listener uses that to ConfirmRotation on a successful call.
 func (s *Store) VerifyToken(token string) (peer *Peer, matchedPending bool, ok bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -229,7 +183,7 @@ func (s *Store) VerifyToken(token string) (peer *Peer, matchedPending bool, ok b
 	now := time.Now().Unix()
 	for _, p := range s.peers {
 		if p.InviteExpiry != 0 && p.InviteExpiry < now {
-			continue // unused invite expired
+			continue
 		}
 		if p.Token != "" && subtle.ConstantTimeCompare([]byte(token), []byte(p.Token)) == 1 {
 			cp := *p

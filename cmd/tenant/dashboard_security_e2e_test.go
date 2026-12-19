@@ -1,13 +1,5 @@
 package main
 
-// dashboard_security_e2e_test.go is TEN-213's end-to-end gate (E1–E5 of
-// specs/security-runbook-213.md): a real approval broker behind the real
-// dashboard, every request real HTTP through the production chain
-// (safetyDash: dashboardManager.Enable → Serve → served()). Nothing on the
-// path is a fake. The other deadlines are covered where they live:
-// loginvestigate_test.go (an alert's investigation, 15 min) and
-// discordapprove_card_test.go (a Discord card).
-
 import (
 	"context"
 	"io"
@@ -27,8 +19,6 @@ import (
 	"tenant/internal/logs/event"
 )
 
-// e2eAnswer is one response: its status, the flash its redirect carries,
-// and its body.
 type e2eAnswer struct {
 	code         int
 	msg, errMsg  string
@@ -36,8 +26,6 @@ type e2eAnswer struct {
 	transportErr error
 }
 
-// send is one request to the dashboard, shaped by set (credentials, Origin,
-// Host). Safe from any goroutine: it reports rather than fails.
 func (d *safetyDash) send(method, path, ctype, body string, set func(*http.Request)) e2eAnswer {
 	req, err := http.NewRequest(method, d.base+path, strings.NewReader(body))
 	if err != nil {
@@ -67,7 +55,6 @@ const formType = "application/x-www-form-urlencoded"
 
 func (d *safetyDash) signedInCookie(r *http.Request) { r.AddCookie(d.cookie) }
 
-// sentFrom is the signed-in browser's request, sent by a page at origin.
 func (d *safetyDash) sentFrom(origin string) func(*http.Request) {
 	return func(r *http.Request) { d.signedInCookie(r); r.Header.Set("Origin", origin) }
 }
@@ -82,7 +69,6 @@ func pagePath(id, decision string) string {
 
 func apiPath(id string) string { return "/api/approvals/" + url.PathEscape(id) }
 
-// stillWaiting fails unless id is still pending and Confirm hasn't returned.
 func (d *safetyDash) stillWaiting(id string, res <-chan bool, after string) {
 	d.t.Helper()
 	pending := false
@@ -99,8 +85,6 @@ func (d *safetyDash) stillWaiting(id string, res <-chan bool, after string) {
 	}
 }
 
-// decisions lists the approval decision records (granted or denied) whose
-// detail is detail.
 func (d *safetyDash) decisions(detail string) []*event.Event {
 	var out []*event.Event
 	for _, def := range []*event.Def{catalog.ApprovalYes, catalog.ApprovalNo} {
@@ -113,9 +97,6 @@ func (d *safetyDash) decisions(detail string) []*event.Event {
 	return out
 }
 
-// E1: nothing but the operator's own answer, on this page or with the key,
-// resolves a request. Each forgery leaves it waiting and Confirm blocked;
-// then a real Deny gives Confirm false and one record, the dashboard's.
 func TestE2E_ForgedResolveCannotApprove(t *testing.T) {
 	d := newSafetyDash(t)
 	id, res := d.ask("os_exec", "touch hi")
@@ -140,7 +121,6 @@ func TestE2E_ForgedResolveCannotApprove(t *testing.T) {
 		d.stillWaiting(id, res, tc.name)
 	}
 	ours := d.sentFrom(d.base)
-	// Signed in, from this page, confirmed, with an answer the page doesn't offer.
 	for _, decision := range []string{"yes", "", "APPROVE", "approve_always", "always", "session", "approve_once"} {
 		if a := d.send("POST", pagePath(id, decision)+"&confirm=yes", formType, "", ours); a.code != http.StatusSeeOther || !strings.Contains(a.errMsg, "Nothing was allowed") {
 			t.Errorf("page decision %q: %d %q, want refused", decision, a.code, a.errMsg)
@@ -153,7 +133,6 @@ func TestE2E_ForgedResolveCannotApprove(t *testing.T) {
 		}
 		d.stillWaiting(id, res, "API decision "+decision)
 	}
-	// Another request's ID: a Discord card's, which only Discord answers, or none.
 	for _, other := range []string{"beside-discord", "ap-00000000-999"} {
 		if a := d.send("POST", pagePath(other, "approve"), formType, "", ours); a.code != http.StatusSeeOther || !strings.Contains(a.errMsg, "already answered") {
 			t.Errorf("page, id %s: %d %q", other, a.code, a.errMsg)
@@ -177,9 +156,6 @@ func TestE2E_ForgedResolveCannotApprove(t *testing.T) {
 	}
 }
 
-// E2: sixteen answers at once, allows and denies, from the page: exactly one
-// counts and Confirm returns once with its decision; the other fifteen are
-// told it was already answered. Run under -race -count=20 in the gate.
 func TestE2E_NoDoubleApprove(t *testing.T) {
 	d := newSafetyDash(t)
 	id, res := d.ask("os_exec", "touch race")
@@ -229,10 +205,6 @@ func TestE2E_NoDoubleApprove(t *testing.T) {
 	}
 }
 
-// E3: waiting never approves. A request whose job ends unanswered is turned
-// down, leaves the queue with outcome expired and its record, and a late
-// Allow is told so (not a 500). One still waiting at shutdown is denied as
-// such.
 func TestE2E_DenyOnTimeout(t *testing.T) {
 	d := newSafetyDash(t)
 	var mu sync.Mutex
@@ -298,14 +270,10 @@ func TestE2E_DenyOnTimeout(t *testing.T) {
 	}
 }
 
-// E4: a mode change from another page is refused and leaves no trace; from
-// this page without its confirm step it changes nothing; confirmed, it
-// applies, ends the category's session grant, and is recorded as the
-// dashboard's.
 func TestE2E_CSRFModeChangeRefused(t *testing.T) {
 	d := newSafetyDash(t)
 	id, res := d.ask("os_exec", "mkdir x")
-	d.broker.Resolve(id, control.ApproveSession) // the terminal granted the session
+	d.broker.Resolve(id, control.ApproveSession)
 	if !answered(t, res) {
 		t.Fatal("the session grant: Confirm said no")
 	}
@@ -341,8 +309,6 @@ func TestE2E_CSRFModeChangeRefused(t *testing.T) {
 	}
 }
 
-// dashboardRoutes is every "METHOD /pattern" the dashboard mounts, read from
-// its sources as TestRouteInventory reads them.
 func dashboardRoutes(t *testing.T) []string {
 	t.Helper()
 	re := regexp.MustCompile(`HandleFunc\("([A-Z]+) ([^"]+)"`)
@@ -371,15 +337,6 @@ func dashboardRoutes(t *testing.T) []string {
 	return out
 }
 
-// E5: once the operator denies every category, no web route reopens one
-// but the two whose job it is, each behind its confirm step: the Safety
-// page's mode and a Tools rule. Every other route that changes something is
-// posted signed in from this page, and with the key, confirmed, every field
-// asking for more; afterwards every category still refuses without asking.
-// Not covered here (REVSEC-2): a remote service set to Don't ask (POST
-// /mcp/trust mode=allow, behind its confirm step) runs its own tools past a
-// Deny too, as a Tools rule does; this harness wires no remote services.
-// Discord's lock outranks both (mcpremote.Policy.Locked).
 func TestE2E_NoWebBypass(t *testing.T) {
 	d := newSafetyDash(t)
 	for _, c := range catOrder {
@@ -409,12 +366,12 @@ func TestE2E_NoWebBypass(t *testing.T) {
 			d.send(method, path+"?"+more.Encode(), formType, more.Encode(), d.sentFrom(d.base)),
 			d.send(method, path, "application/json", jsonMore, withKey(safetyDashToken)),
 		} {
-			if a.transportErr != nil || a.code == http.StatusInternalServerError || a.code == http.StatusUnauthorized { // 503: its control isn't wired here
+			if a.transportErr != nil || a.code == http.StatusInternalServerError || a.code == http.StatusUnauthorized {
 				t.Errorf("%s: %d %v", route, a.code, a.transportErr)
 			}
 		}
 		if route == "POST /auth/logout" {
-			d.cookie = d.signIn() // it ended the session; the sweep stays signed in
+			d.cookie = d.signIn()
 		}
 	}
 	for _, route := range []string{"/safety/mode", "/tools/rules/add"} {

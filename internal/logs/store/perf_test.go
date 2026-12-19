@@ -13,8 +13,6 @@ import (
 	"tenant/internal/logs/event"
 )
 
-// sample is a typical operational event: a catalogued tool call with a
-// template message, four typed fields (one sensitive), a turn and a session.
 func sample(i int) event.Event {
 	return event.Event{
 		Log: "turns", Provider: "tenant.agent", ID: 1001, Time: time.Now().UTC(), Level: event.Info, Task: "Tool call",
@@ -30,7 +28,6 @@ func sample(i int) event.Event {
 	}
 }
 
-// commitN commits n sample events in batches of 512, the pipeline's size.
 func commitN(t testing.TB, s *Store, n int) {
 	batch := make([]event.Event, 0, 512)
 	for i := range n {
@@ -44,8 +41,6 @@ func commitN(t testing.TB, s *Store, n int) {
 	}
 }
 
-// BenchmarkCommit is the writer's throughput: events/s over 512-event
-// batches with synchronous=FULL.
 func BenchmarkCommit(b *testing.B) {
 	s := open(b, tempDB(b), "")
 	b.ResetTimer()
@@ -54,17 +49,12 @@ func BenchmarkCommit(b *testing.B) {
 	b.ReportMetric(float64(b.N)/time.Since(start).Seconds(), "events/s")
 }
 
-// baseline is one OS's recorded writer throughput (baselines/logbook-<os>.json).
 type baseline struct {
 	EventsPerSec  float64 `json:"events_per_sec"`
 	BytesPerEvent float64 `json:"bytes_per_event"`
 	Measured      string  `json:"measured"`
 }
 
-// TestWriterThroughput checks §12.3's budgets: at least 3,000 events/s and at
-// most 1 KB per event, indexes and full text included, and no regression of
-// more than 20% against this OS's baseline. Opt in with
-// TENANT_LOGBOOK_PERF=1; TENANT_LOGBOOK_PERF=update records the baseline.
 func TestWriterThroughput(t *testing.T) {
 	mode := os.Getenv("TENANT_LOGBOOK_PERF")
 	if mode == "" {

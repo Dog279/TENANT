@@ -7,10 +7,6 @@ import (
 	"testing"
 )
 
-// TestApplianceTerminology keeps the product description in line with ADR
-// 0001 (TEN-324): Tenant is an appliance extended through MCP servers and
-// Agent Skills, not an importable framework. The historical design doc is
-// exempt; it carries a pointer to the ADR instead.
 func TestApplianceTerminology(t *testing.T) {
 	root := filepath.Join("..", "..")
 	adr := filepath.Join(root, "docs", "adr", "0001-appliance-not-framework.md")

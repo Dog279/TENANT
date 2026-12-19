@@ -14,54 +14,36 @@ import (
 	"tenant/internal/procprotect"
 )
 
-// DefaultMaxFrameSize caps a single inbound frame. Override per
-// instance via WithMaxFrameSize.
 const DefaultMaxFrameSize = 4 * 1024 * 1024
 
-// Stdio is the newline-delimited JSON transport. Three constructors
-// cover the deployment shapes we care about:
-//
-//   - NewStdioSelf:    Tenant running AS an MCP server (talks via os.Stdin/Stdout)
-//   - NewStdioStreams: bring-your-own io.ReadCloser/WriteCloser (tests, pipes)
-//   - NewStdioProcess: spawn a child process and pipe to its stdio
 type Stdio struct {
 	in  io.ReadCloser
 	out io.WriteCloser
-	cmd *exec.Cmd // nil unless spawned via NewStdioProcess
+	cmd *exec.Cmd
 
 	br      *bufio.Reader
-	wmu     sync.Mutex // serializes Send
+	wmu     sync.Mutex
 	maxSize int
 	closed  atomic.Bool
 }
 
-// StdioOption configures a Stdio transport at construction.
 type StdioOption func(*Stdio)
 
-// WithMaxFrameSize overrides DefaultMaxFrameSize.
 func WithMaxFrameSize(n int) StdioOption {
 	return func(s *Stdio) { s.maxSize = n }
 }
 
-// NewStdioSelf wires the transport to the current process's stdio.
-// Use this when Tenant is invoked as an MCP server by a parent agent.
 func NewStdioSelf(opts ...StdioOption) *Stdio {
 	return newStdio(os.Stdin, os.Stdout, nil, opts...)
 }
 
-// NewStdioStreams wires the transport to caller-supplied streams.
-// Useful for in-memory testing via io.Pipe.
 func NewStdioStreams(r io.ReadCloser, w io.WriteCloser, opts ...StdioOption) *Stdio {
 	return newStdio(r, w, nil, opts...)
 }
 
-// NewStdioProcess spawns cmd and connects its stdio to the transport.
-// The caller MUST eventually call Close to reap the child. cmd.Stderr
-// is wired to os.Stderr by default for observability — override before
-// calling if you need to capture it.
 func NewStdioProcess(cmd *exec.Cmd, opts ...StdioOption) (s *Stdio, err error) {
 	procprotect.Child(cmd)
-	procprotect.Ordinary(func() { s, err = newStdioProcess(cmd, opts...) }) // its pipes are made here
+	procprotect.Ordinary(func() { s, err = newStdioProcess(cmd, opts...) })
 	return s, err
 }
 
@@ -100,8 +82,6 @@ func newStdio(r io.ReadCloser, w io.WriteCloser, cmd *exec.Cmd, opts ...StdioOpt
 	return s
 }
 
-// Send writes frame plus a trailing newline if absent. Frames are
-// serialized through wmu so concurrent callers compose safely.
 func (s *Stdio) Send(_ context.Context, frame []byte) error {
 	if s.closed.Load() {
 		return ErrClosed
@@ -119,9 +99,6 @@ func (s *Stdio) Send(_ context.Context, frame []byte) error {
 	return nil
 }
 
-// Recv reads one newline-terminated frame. ctx cancellation is
-// advisory: stdio reads cannot be interrupted, so cancellation
-// only takes effect on the next Recv unless Close is called.
 func (s *Stdio) Recv(_ context.Context) ([]byte, error) {
 	if s.closed.Load() {
 		return nil, ErrClosed
@@ -136,13 +113,9 @@ func (s *Stdio) Recv(_ context.Context) ([]byte, error) {
 	if len(line) > s.maxSize {
 		return nil, ErrFrameTooLarge
 	}
-	// Trim trailing newline before returning — the session works
-	// with bare JSON, framing is the transport's secret.
 	return bytes.TrimRight(line, "\r\n"), nil
 }
 
-// Close terminates the transport. Idempotent. If the transport was
-// constructed via NewStdioProcess, the child process is reaped.
 func (s *Stdio) Close() error {
 	if !s.closed.CompareAndSwap(false, true) {
 		return nil

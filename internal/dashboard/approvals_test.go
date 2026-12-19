@@ -14,11 +14,10 @@ import (
 	"tenant/internal/logs"
 )
 
-// fakeApprovals is a static ApprovalControl for the REST tests.
 type fakeApprovals struct {
 	pending   []PendingApproval
 	decideErr error
-	decided   []string // "id|decision"
+	decided   []string
 }
 
 func (f *fakeApprovals) Pending() []PendingApproval { return f.pending }
@@ -27,8 +26,6 @@ func (f *fakeApprovals) Decide(id, decision string) error {
 	return f.decideErr
 }
 
-// fakeLivenessRunner is an AgentRunner that also reports turn liveness (the
-// duck-typed dashboard.liveness the status handler reads).
 type fakeLivenessRunner struct {
 	active bool
 	age    time.Duration
@@ -44,7 +41,6 @@ func (r *fakeLivenessRunner) TurnQueueStatus() agent.TurnQueueStatus {
 	return r.queue
 }
 
-// TestRESTApprovals_ListAndDecide: GET lists pending; POST routes the decision.
 func TestRESTApprovals_ListAndDecide(t *testing.T) {
 	fa := &fakeApprovals{pending: []PendingApproval{
 		{ID: "ap-1", Category: "exec", Action: "os_exec", Detail: "rm x", AgeSecs: 3},
@@ -52,7 +48,6 @@ func TestRESTApprovals_ListAndDecide(t *testing.T) {
 	s := New(Config{}, nil, &restFakeTools{}, nil, agent.NewBroker(0), nil)
 	s.SetApprovals(fa)
 
-	// GET /api/approvals
 	rec := httptest.NewRecorder()
 	s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/approvals", nil))
 	if rec.Code != http.StatusOK {
@@ -66,7 +61,6 @@ func TestRESTApprovals_ListAndDecide(t *testing.T) {
 		t.Fatalf("list = %+v", list)
 	}
 
-	// POST /api/approvals/ap-1
 	rec = httptest.NewRecorder()
 	body := strings.NewReader(`{"decision":"approve"}`)
 	s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/approvals/ap-1", body))
@@ -78,8 +72,6 @@ func TestRESTApprovals_ListAndDecide(t *testing.T) {
 	}
 }
 
-// TestRESTApprovals_NotConfigured: with no control, GET is an empty list and
-// POST is 503 (never a panic, never a silent approve).
 func TestRESTApprovals_NotConfigured(t *testing.T) {
 	s := New(Config{}, nil, &restFakeTools{}, nil, agent.NewBroker(0), nil)
 
@@ -95,8 +87,6 @@ func TestRESTApprovals_NotConfigured(t *testing.T) {
 	}
 }
 
-// TestRESTActivity_SinceCursor: GET /api/activity?since= returns events after
-// the cursor plus the new head cursor.
 func TestRESTActivity_SinceCursor(t *testing.T) {
 	l := logs.NewMemory(100)
 	logEvent(l, agent.Event{Kind: agent.EventToolCall, Tool: "os_read"})
@@ -120,7 +110,6 @@ func TestRESTActivity_SinceCursor(t *testing.T) {
 		t.Fatalf("event[0] = %+v", resp.Events[0])
 	}
 
-	// since the head cursor → no new events.
 	rec = httptest.NewRecorder()
 	s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/activity?since=2", nil))
 	_ = json.Unmarshal(rec.Body.Bytes(), &resp)
@@ -129,8 +118,6 @@ func TestRESTActivity_SinceCursor(t *testing.T) {
 	}
 }
 
-// TestRESTStatus_Liveness: a liveness-reporting runner + approvals control
-// populate the serve fields.
 func TestRESTStatus_Liveness(t *testing.T) {
 	fa := &fakeApprovals{pending: []PendingApproval{{ID: "ap-1"}, {ID: "ap-2"}}}
 	runner := &fakeLivenessRunner{
@@ -159,7 +146,6 @@ func TestRESTStatus_Liveness(t *testing.T) {
 	if st.PendingApprovals != 2 {
 		t.Errorf("pending_approvals = %d, want 2", st.PendingApprovals)
 	}
-	// TEN-535: the process says what protects it now, for doctor.
 	if st.Protection.PID != os.Getpid() || !strings.Contains(rec.Body.String(), `"process_protection":{`) {
 		t.Errorf("process_protection = %+v, want this process's report", st.Protection)
 	}

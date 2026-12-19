@@ -12,12 +12,6 @@ import (
 	"testing"
 )
 
-// The fake's side of TEN-546: the fleet's defaults, its groups, Bulk and the
-// rollout, kept in its view as the real control keeps them in the settings
-// file and in memory. Bulk fails, per machine, where the fleet would: a
-// pending or revoked machine, one with no readable settings, a rule it does
-// not have; the others change.
-
 func (f *fakeFleet) SetDefault(category, mode string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -61,7 +55,6 @@ func setRule(rules []ToolRuleRow, pattern, mode string) []ToolRuleRow {
 	return append(rules, ToolRuleRow{Pattern: pattern, Mode: mode})
 }
 
-// group finds a group as the control does, case-insensitively.
 func (f *fakeFleet) group(op, name string, args ...string) (*FleetGroup, error) {
 	f.calls = append(f.calls, strings.Join(append([]string{op, name}, args...), "|"))
 	if f.err != nil {
@@ -223,9 +216,6 @@ func (f *fakeFleet) StopRollout() bool {
 	return true
 }
 
-// fleetDefaults is the fleet's defaults as the fake keeps them: Run commands
-// set to Deny, Act on websites set to Allow, the rest unset (from this
-// Tenant, which gives Ask).
 func fleetDefaults() []FleetDefault {
 	var out []FleetDefault
 	for _, p := range fleetPerms("") {
@@ -241,10 +231,6 @@ func fleetDefaults() []FleetDefault {
 	return out
 }
 
-// --- refusals first ---
-
-// fleetChanges are the TEN-546 routes that change something, each with a
-// form that would go through from the browser on this computer.
 var fleetChanges = []struct {
 	path string
 	form url.Values
@@ -260,15 +246,10 @@ var fleetChanges = []struct {
 	{"/fleet/groups/rules/remove", url.Values{"group": {"web"}, "pattern": {"os_run(nginx -t)"}}},
 	{"/fleet/groups/apply", url.Values{"group": {"web"}}},
 	{"/fleet/bulk", url.Values{"action": {"permission"}, "category": {"web"}, "cat_mode": {"allow"}, "machine": {fleetConfirmed}}},
-	// Updating machines is the Update page's, behind the same gate.
 	{"/update/fleet", url.Values{"machine": {fleetConfirmed}}},
 	{"/update/fleet/stop", url.Values{}},
 }
 
-// Every change here takes the page's own form in a signed-in browser: not
-// the API key (with or without the page's Origin), not signed out, not with
-// no Origin or another one. The API key gets a plain 403 and a Security
-// record; secure() refuses the others first. None reaches the control.
 func TestFleetBulkRoutesTakeASignedInBrowserOnly(t *testing.T) {
 	c := installCapture(t)
 	for _, tc := range fleetChanges {
@@ -307,21 +288,17 @@ func TestFleetBulkRoutesTakeASignedInBrowserOnly(t *testing.T) {
 		if n := c.countSecurity("reason=fleet change without a signed-in browser", "route=POST "+tc.path); n != 3 {
 			t.Errorf("%s: %d Security records of the API key's refusals, want 3", tc.path, n)
 		}
-		// From the page itself it goes through.
 		if rec := sendForm(h, http.MethodPost, tc.path, form, here); rec.Code == http.StatusForbidden || len(f.called()) == 0 {
 			t.Errorf("%s from the page: %d, calls %q\n%s", tc.path, rec.Code, f.called(), rec.Body.String())
 		}
 	}
 }
 
-// Each loosening asks first, and without its second click changes nothing:
-// 428 where the step is the page's <details>, the server's confirm page for
-// a change to many machines.
 func TestFleetBulkLooseningAsksFirst(t *testing.T) {
 	for _, tc := range []struct {
 		name, path string
 		form       url.Values
-		page       bool // the confirm page, not a 428
+		page       bool
 	}{
 		{"a default to Allow", "/fleet/defaults/permission", url.Values{"category": {"exec"}, "mode": {"allow"}}, false},
 		{"a default to Allow, shouted", "/fleet/defaults/permission", url.Values{"category": {"exec"}, "mode": {" ALLOW"}}, false},
@@ -352,8 +329,6 @@ func TestFleetBulkLooseningAsksFirst(t *testing.T) {
 			t.Errorf("%s without its second click reached the control: %q", tc.name, got)
 		}
 	}
-	// Tightening needs no second click: Ask, Deny, a Block rule, removing a
-	// Don't ask rule, Stop.
 	for _, tc := range []struct {
 		path string
 		form url.Values
@@ -376,15 +351,11 @@ func TestFleetBulkLooseningAsksFirst(t *testing.T) {
 	}
 }
 
-// The confirm page names the action, how many machines and which (twenty,
-// then how many more), those it already knows will be left out and why, and
-// carries exactly the machines it names; Datastar gets it in place.
 func TestFleetBulkConfirmStepNamesTheMachines(t *testing.T) {
 	f := fleetFake(30)
 	s := fleetServer(f)
 	rec := sendForm(s.Handler(), http.MethodPost, "/fleet/bulk", url.Values{"action": {"copy"}, "all": {"shown"}}, here)
 	body := rec.Body.String()
-	// 30 machines: m0 pending, every m%5==4 revoked (6 of them): 23 named.
 	for _, want := range []string{
 		"The approval settings of 23 machines are replaced by a fresh copy",
 		"and 3 more.",
@@ -406,7 +377,6 @@ func TestFleetBulkConfirmStepNamesTheMachines(t *testing.T) {
 	if strings.Contains(body, `name="all"`) {
 		t.Error("the step carries all=shown: its second post must name the machines it showed")
 	}
-	// In place for Datastar: #fleet-body, no toast text.
 	rec = sendForm(s.Handler(), http.MethodPost, "/fleet/bulk", url.Values{"action": {"apply"}, "machine": {fleetConfirmed, "m0000000000000002"}}, and(here, datastar))
 	if body := rec.Body.String(); !strings.Contains(body, `data: elements <div id="fleet-body">`) || !strings.Contains(body, "Yes, apply to 2 machines") {
 		t.Errorf("the step in place:\n%.3000s", body)
@@ -414,17 +384,12 @@ func TestFleetBulkConfirmStepNamesTheMachines(t *testing.T) {
 	if len(f.called()) != 0 {
 		t.Fatalf("a step reached the control: %q", f.called())
 	}
-	// Nothing in the selection can take it: no step, and why for each.
 	rec = sendForm(s.Handler(), http.MethodPost, "/fleet/bulk", url.Values{"action": {"apply"}, "machine": {fleetPending, "m0000000000000004"}}, here)
 	if body := rec.Body.String(); !strings.Contains(body, "None of these machines can take that. Nothing changed.") || strings.Contains(body, "Before this goes ahead") || len(f.called()) != 0 {
 		t.Errorf("a selection nothing can take: calls %q\n%.2000s", f.called(), body)
 	}
 }
 
-// The second post looks every machine up again and takes nothing else the
-// form says about one: an id the fleet doesn't have is said, not sent; one
-// that is pending or revoked now is the control's to refuse, in the answer;
-// an id twice is sent once; ids that aren't ids, or too many, change nothing.
 func TestFleetBulkForgedSecondPost(t *testing.T) {
 	f := fleetFake(6)
 	s := fleetServer(f)
@@ -456,7 +421,7 @@ func TestFleetBulkForgedSecondPost(t *testing.T) {
 		"a mode not one":     {"action": {"permission"}, "category": {"web"}, "cat_mode": {"always"}, "machine": {fleetConfirmed}},
 		"a category not one": {"action": {"permission"}, "category": {"root"}, "cat_mode": {"deny"}, "machine": {fleetConfirmed}},
 		"a rule with none":   {"action": {"rule"}, "pattern": {" "}, "rule_mode": {"deny"}, "machine": {fleetConfirmed}},
-		"updating, here":     {"action": {"update"}, "machine": {fleetConfirmed}}, // the Update page's now
+		"updating, here":     {"action": {"update"}, "machine": {fleetConfirmed}},
 		"a group not one":    {"action": {"apply"}, "all": {"shown"}, "group": {"nope"}},
 	} {
 		before := len(f.called())
@@ -465,7 +430,6 @@ func TestFleetBulkForgedSecondPost(t *testing.T) {
 			t.Errorf("%s: %d msg %q err %q, calls %q", name, rec.Code, msg, errMsg, f.called()[before:])
 		}
 	}
-	// "Every machine shown" is the server's: ids sent beside it are not read.
 	before := len(f.called())
 	post(url.Values{"action": {"permission"}, "category": {"web"}, "cat_mode": {"deny"}, "all": {"shown"}, "group": {"WEB"}, "machine": {"m0000000000000005"}})
 	if got := f.called()[before:]; !slices.Equal(got, []string{"bulk|permission|" + fleetConfirmed + ",m0000000000000002|web||deny"}) {
@@ -473,13 +437,9 @@ func TestFleetBulkForgedSecondPost(t *testing.T) {
 	}
 }
 
-// A change to many machines that some can't take changes the others, and
-// the answer says which were not changed and why: never one flash that
-// hides it.
 func TestFleetBulkPartialFailure(t *testing.T) {
 	f := fleetFake(6)
 	s := fleetServer(f)
-	// m3 has no readable settings, m0 is pending; m1 and m2 change.
 	ids := []string{fleetPending, fleetConfirmed, "m0000000000000002", "m0000000000000003"}
 	rec := sendForm(s.Handler(), http.MethodPost, "/fleet/bulk", url.Values{"action": {"permission"}, "category": {"exec"}, "cat_mode": {"deny"}, "machine": ids}, and(here, datastar))
 	body := rec.Body.String()
@@ -499,16 +459,12 @@ func TestFleetBulkPartialFailure(t *testing.T) {
 			t.Errorf("%s: %+v", id, m.Perms[0])
 		}
 	}
-	// All of them: a plain toast.
 	rec = sendForm(s.Handler(), http.MethodPost, "/fleet/bulk", url.Values{"action": {"rule"}, "pattern": {"x"}, "rule_mode": {"ask"}, "machine": {fleetConfirmed, "m0000000000000002"}}, and(here, datastar))
 	if !strings.Contains(rec.Body.String(), `class="toast ok"><span class="toast-text">Done on 2 of 2.`) {
 		t.Errorf("all done:\n%.1000s", rec.Body.String())
 	}
 }
 
-// The group filter shows a group's members only, with the groups as links
-// above the table; a group the fleet doesn't have shows no machine and
-// says so.
 func TestFleetGroupFilter(t *testing.T) {
 	s := fleetServer(fleetFake(6))
 	all := get(t, s, "/fleet").Body.String()
@@ -533,9 +489,6 @@ func TestFleetGroupFilter(t *testing.T) {
 	}
 }
 
-// The fleet's defaults: each category with /safety's control and a fourth
-// state, From this Tenant, that says what it gives now; the rules with the
-// machine page's editor; and each change, unset too.
 func TestFleetDefaultsEditor(t *testing.T) {
 	f := fleetFake(3)
 	s := fleetServer(f)
@@ -577,7 +530,6 @@ func TestFleetDefaultsEditor(t *testing.T) {
 	if d := f.View().Defaults; d[0].Mode != "" || d[3].Mode != "ask" || d[6].Mode != "allow" {
 		t.Errorf("the defaults now: %+v", d)
 	}
-	// What isn't one changes nothing.
 	for name, form := range map[string]url.Values{
 		"a mode not one":     {"category": {"web"}, "mode": {"sometimes"}, "confirm": {"yes"}},
 		"a category not one": {"category": {"root"}, "mode": {"deny"}},
@@ -592,7 +544,6 @@ func TestFleetDefaultsEditor(t *testing.T) {
 			t.Errorf("%s: err %q, calls %q", name, errMsg, f.called()[before:])
 		}
 	}
-	// Unreadable: said plainly, the reason in the log, never on the page.
 	c := installCapture(t)
 	f.mu.Lock()
 	f.view.Defaults, f.view.DefaultsErr = nil, errors.New("fleet_permissions: invalid character 'x' at offset 3")
@@ -609,7 +560,6 @@ func TestFleetDefaultsEditor(t *testing.T) {
 	}
 }
 
-// A group's page, its changes, and the states: none, some, unreadable.
 func TestFleetGroups(t *testing.T) {
 	f := fleetFake(6)
 	s := fleetServer(f)
@@ -620,7 +570,7 @@ func TestFleetGroups(t *testing.T) {
 		`Apply to its 2 members`, "1 member's settings differ from what Apply would give it now.",
 		`<option value="` + fleetPending + `">` + longName(0) + ` (waiting for you)</option>`,
 		`action="/fleet/groups/rules/add"`, `<span class="nm">os_run(nginx -t)</span> <span class="risk">asks you first</span>`,
-		`<button type="submit" name="mode" value="allow" class="btn sm">Don't ask</button>`, // no step: it moves no machine
+		`<button type="submit" name="mode" value="allow" class="btn sm">Don't ask</button>`,
 		`<summary class="btn sm danger"><span class="c-open">Delete this group</span>`,
 	} {
 		if !strings.Contains(page, want) {
@@ -630,7 +580,6 @@ func TestFleetGroups(t *testing.T) {
 	if strings.Contains(page, `<option value="`+fleetConfirmed+`"`) {
 		t.Error("the add form offers a machine that is in the group already")
 	}
-	// Named in any case; a name that can't be one, or no such group, is the list.
 	if rec := get(t, s, "/fleet/group/WEB"); rec.Code != http.StatusOK {
 		t.Errorf("the group in capitals: %d", rec.Code)
 	}
@@ -645,7 +594,6 @@ func TestFleetGroups(t *testing.T) {
 		t.Errorf("a member the fleet no longer has:\n%s", db)
 	}
 
-	// Its changes move no machine, and say so.
 	for _, tc := range []struct {
 		path, call, msg string
 		form            url.Values
@@ -685,10 +633,6 @@ func TestFleetGroups(t *testing.T) {
 		t.Errorf("a name another group has in another case: %q", errMsg)
 	}
 
-	// Apply: the step names the members that can take it and carries them by
-	// id, with the name of the layers it showed. The second post is held to
-	// both: it applies to those machines only, while they are still members,
-	// and not at all once a rule or a group was edited since.
 	f.mu.Lock()
 	f.view.LayersKey = "layers-1"
 	f.mu.Unlock()
@@ -706,11 +650,9 @@ func TestFleetGroups(t *testing.T) {
 		_, _, errMsg := fleetFlash(rec)
 		return rec.Body.String() + errMsg, f.called()[before:]
 	}
-	// A machine the step did not name: not a member, so nothing is applied.
 	if said, calls := apply(url.Values{"machine": {"m0000000000000005"}, "layers": {"layers-1"}}); len(calls) != 0 || !strings.Contains(said, "None of the machines this step named is in the group any more.") {
 		t.Errorf("apply to a machine outside the group: %q, calls %q", said, calls)
 	}
-	// Something the step showed was edited since: the step is drawn again.
 	f.mu.Lock()
 	f.view.LayersKey = "layers-2"
 	f.mu.Unlock()
@@ -718,22 +660,17 @@ func TestFleetGroups(t *testing.T) {
 		!strings.Contains(said, `<input type="hidden" name="layers" value="layers-2">`) {
 		t.Errorf("apply after the layers changed: calls %q\n%.2000s", calls, said)
 	}
-	// The step's own second post: the one machine it named.
 	if said, calls := apply(url.Values{"machine": {"m0000000000000002"}, "layers": {"layers-2"}}); !slices.Equal(calls, []string{"bulk|apply|m0000000000000002|||"}) ||
 		!strings.Contains(said, "Done on 1 of 1.") || !strings.Contains(said, `<strong class="nm">web</strong>`) {
 		t.Errorf("apply's own second post took %q:\n%.2000s", calls, said)
 	}
-	// A post that names no machine (not the page's) takes the members the group
-	// has then, and says how each went.
 	if said, calls := apply(url.Values{}); !slices.Equal(calls, []string{"bulk|apply|" + fleetPending + ",m0000000000000002,m0000000000000003|||"}) || !strings.Contains(said, "Done on 1 of 3.") {
 		t.Errorf("apply with no machine named took %q:\n%.2000s", calls, said)
 	}
-	// Delete: always its step; a plain post, answered with the list.
 	if rec := sendForm(s.Handler(), http.MethodPost, "/fleet/groups/delete", url.Values{"group": {"web"}, "confirm": {"yes"}}, here); fleetMsg(rec) != "The group web is deleted. Its members' settings stay as they are." {
 		t.Errorf("delete: %d %q", rec.Code, rec.Header().Get("Location"))
 	}
 
-	// None, and unreadable.
 	f.mu.Lock()
 	f.view.Groups = nil
 	f.mu.Unlock()
@@ -759,8 +696,6 @@ func TestFleetGroups(t *testing.T) {
 	}
 }
 
-// A machine's page has /safety's control and labels, /tools' rule editor,
-// its groups and which layers Apply fleet rules lays.
 func TestFleetMachineParity(t *testing.T) {
 	s := fleetServer(fleetFake(3))
 	one := get(t, s, "/fleet/"+fleetConfirmed).Body.String()
@@ -784,19 +719,12 @@ func TestFleetMachineParity(t *testing.T) {
 	}
 }
 
-// F1 over TEN-546's pages and the Update page's Fleet card: a machine's
-// name, a group's name and rules, why an update of machines stopped, and a
-// rule typed into the bar reach the list, a group's page, the Update page, a
-// confirm step and an answer as element text only, escaped as html/template
-// escapes it, never in a Datastar expression; each page has no more markup
-// for them than for plain words.
 func TestFleetBulkPagesShowWordsAsText(t *testing.T) {
 	render := func(evil string) map[string]string {
 		f := fleetFake(4)
 		f.view.Machines[1].Name, f.view.Machines[3].Name = evil, evil
 		f.view.Groups[1].Rules = []ToolRuleRow{{Pattern: evil, Mode: "ask"}}
 		f.view.Groups = append(f.view.Groups, FleetGroup{Name: evil, Members: []string{fleetConfirmed}})
-		// Why an update of machines stopped names a machine: the operator's word for it.
 		f.view.Rollout = &FleetRollout{Version: "v2.0.0", Limit: 1, Stopped: "stopped at " + evil, Machines: []FleetRolloutMachine{
 			{ID: fleetConfirmed, Status: "failed"}}}
 		s := fleetServer(f)
@@ -843,8 +771,6 @@ func TestFleetBulkPagesShowWordsAsText(t *testing.T) {
 	}
 }
 
-// A change the control refuses says so in the page's fixed words; the raw
-// reason goes to the log, never to the page.
 func TestFleetBulkControlErrorsStayOffThePage(t *testing.T) {
 	c := installCapture(t)
 	for _, tc := range fleetChanges {
@@ -861,11 +787,6 @@ func TestFleetBulkControlErrorsStayOffThePage(t *testing.T) {
 	}
 }
 
-// What is confirmed is what the page showed: the confirm form carries the
-// name of the settings it listed (FleetStart.Key), and when the machine would
-// no longer start with those (a group's rule was added meanwhile, which takes
-// no step), nothing is confirmed, no attempt is counted, and the page is drawn
-// again with what it would start with now.
 func TestFleetConfirmHoldsToWhatThePageShowed(t *testing.T) {
 	f := fleetFake(3)
 	f.view.Machines[0].Start.Key = "start-2"
@@ -879,7 +800,6 @@ func TestFleetConfirmHoldsToWhatThePageShowed(t *testing.T) {
 	if page, msg, errMsg := fleetFlash(rec); page != "/fleet/"+fleetPending || msg != "" || errMsg != fleetStartChanged {
 		t.Errorf("a form that showed other settings: to %q, msg %q, err %q", page, msg, errMsg)
 	}
-	// In place, the form is drawn again: it now carries what the machine would start with.
 	rec = sendForm(s.Handler(), http.MethodPost, "/fleet/confirm", stale, and(here, datastar))
 	if body := rec.Body.String(); !strings.Contains(body, `id="fleet-body"`) || !strings.Contains(body, `name="start" value="start-2"`) || !strings.Contains(body, "was edited since this page was drawn") {
 		t.Errorf("in place, want the alert and the form drawn again:\n%.3000s", body)
@@ -893,10 +813,6 @@ func TestFleetConfirmHoldsToWhatThePageShowed(t *testing.T) {
 	}
 }
 
-// A step that lays the fleet's layers (Apply, Copy again) carries their name;
-// when a rule, a default or a group was edited before its button is pressed,
-// its second post changes nothing and the step is drawn again. A change that
-// lays no layer is not held to them.
 func TestFleetBulkStepHoldsToTheLayersItShowed(t *testing.T) {
 	for _, action := range []string{"apply", "copy"} {
 		f := fleetFake(6)
@@ -909,7 +825,7 @@ func TestFleetBulkStepHoldsToTheLayersItShowed(t *testing.T) {
 		form.Set("confirm", "yes")
 		form.Set("layers", "layers-1")
 		f.mu.Lock()
-		f.view.LayersKey = "layers-2" // a group's rule was added meanwhile
+		f.view.LayersKey = "layers-2"
 		f.mu.Unlock()
 		rec := sendForm(s.Handler(), http.MethodPost, "/fleet/bulk", form, here)
 		if body := rec.Body.String(); len(f.called()) != 0 || !strings.Contains(body, "were edited since this step was drawn") || !strings.Contains(body, "Before this goes ahead") ||
@@ -922,7 +838,6 @@ func TestFleetBulkStepHoldsToTheLayersItShowed(t *testing.T) {
 			t.Errorf("%s with the layers it showed: calls %q", action, got)
 		}
 	}
-	// Setting a category lays no layer: a stale name beside it is not looked at.
 	f := fleetFake(6)
 	f.view.LayersKey = "layers-2"
 	form := url.Values{"action": {"permission"}, "category": {"web"}, "cat_mode": {"allow"}, "machine": {fleetConfirmed}, "confirm": {"yes"}, "layers": {"layers-1"}}
@@ -932,14 +847,9 @@ func TestFleetBulkStepHoldsToTheLayersItShowed(t *testing.T) {
 	}
 }
 
-// Removing a rule from many machines asks first as soon as ONE of them has it
-// as a rule that asks or blocks, whatever the others have: mixing machines
-// that have it as "don't ask" in the selection does not skip the step.
 func TestFleetBulkUnruleAsksWhenAnyMachineBlocks(t *testing.T) {
 	f := fleetFake(6)
 	allowed, blocked := "os_run("+longURL(1)+" *)", "os_run("+longURL(2)+" *)"
-	// The second machine (fleetConfirmed) has allowed as "don't ask" and blocked
-	// as a block; give the third both as "don't ask".
 	f.view.Machines[2].Rules = []ToolRuleRow{{Pattern: allowed, Mode: "allow"}, {Pattern: blocked, Mode: "allow"}}
 	s := fleetServer(f)
 	sel := []string{fleetConfirmed, "m0000000000000002"}
@@ -947,18 +857,12 @@ func TestFleetBulkUnruleAsksWhenAnyMachineBlocks(t *testing.T) {
 	if body := rec.Body.String(); len(f.called()) != 0 || !strings.Contains(body, "Before this goes ahead") || !strings.Contains(body, "is removed from 2 machines") {
 		t.Errorf("removing a rule one machine blocks with and another allows with: calls %q\n%.2000s", f.called(), body)
 	}
-	// Where every chosen machine that has it lets the tool go ahead, removing it only tightens.
 	sendForm(s.Handler(), http.MethodPost, "/fleet/bulk", url.Values{"action": {"unrule"}, "pattern": {allowed}, "machine": sel}, here)
 	if got := f.called(); len(got) != 1 || !strings.HasPrefix(got[0], "bulk|unrule|") {
 		t.Errorf("removing a rule every chosen machine allows with: calls %q", got)
 	}
 }
 
-// Removing a machine asks first, wipes it and leaves it listed as removed
-// until its child was told; from then its page offers only to delete the
-// record. A machine's own page puts it in a group and takes it out, and is
-// the answer to both. A new machine can join a group as it is added, and a
-// new group can be made with its machines.
 func TestFleetRemoveAndGroupsFromAMachine(t *testing.T) {
 	f := fleetFake(6)
 	s := fleetServer(f)
@@ -967,7 +871,6 @@ func TestFleetRemoveAndGroupsFromAMachine(t *testing.T) {
 	for _, want := range []string{
 		`<span class="c-open">Remove and wipe</span>`, `Only the Tenant binary stays, as after a fresh install.`,
 		`<form method="POST" action="/fleet/remove"><input type="hidden" name="machine" value="` + fleetConfirmed + `"><input type="hidden" name="confirm" value="yes">`,
-		// In web already: taken out from here. Not in db: added from here.
 		`<input type="hidden" name="group" value="web"><input type="hidden" name="machine" value="` + fleetConfirmed + `"><input type="hidden" name="back" value="` + fleetConfirmed + `"><button type="submit" class="btn sm">Take out</button>`,
 		`<select name="group" aria-label="A group to add this machine to"><option value="db">db</option></select>`,
 	} {
@@ -988,18 +891,15 @@ func TestFleetRemoveAndGroupsFromAMachine(t *testing.T) {
 		if got := f.called()[before:]; !slices.Equal(got, []string{tc.call}) || !strings.Contains(body, htmlText(tc.msg)) {
 			t.Errorf("%s: calls %q, want %q\n%.600s", tc.path, got, tc.call, body)
 		}
-		// The answer is the machine's page, not the group's.
 		if !strings.Contains(body, "Name and removal") || strings.Contains(body, "Its machines") {
 			t.Errorf("%s from a machine's page was answered with another page", tc.path)
 		}
 	}
-	// A plain post goes back to the machine's page.
 	rec := sendForm(s.Handler(), http.MethodPost, "/fleet/groups/members/add", url.Values{"group": {"web"}, "machine": {fleetConfirmed}, "back": {fleetConfirmed}}, here)
 	if p, msg, _ := fleetFlash(rec); p != "/fleet/"+fleetConfirmed || msg == "" {
 		t.Errorf("a plain post from a machine's page: to %q saying %q", p, msg)
 	}
 
-	// A group made with its machines, by the field the list's boxes don't use.
 	before := len(f.called())
 	rec = sendForm(s.Handler(), http.MethodPost, "/fleet/groups/create", url.Values{"name": {"edge"}, "member": {fleetConfirmed, fleetPending}}, and(here, datastar))
 	if got := f.called()[before:]; !slices.Equal(got, []string{"group-create|edge", "group-add|edge|" + fleetPending + "|" + fleetConfirmed}) ||
@@ -1016,8 +916,6 @@ func TestFleetRemoveAndGroupsFromAMachine(t *testing.T) {
 		t.Errorf("the list offers no machines for a new group, or no group for a new machine:\n%.3000s", list)
 	}
 
-	// Removed: asked first, then listed as removed, with no way to act on it
-	// but deleting its record.
 	before = len(f.called())
 	rec = sendForm(s.Handler(), http.MethodPost, "/fleet/remove", url.Values{"machine": {fleetConfirmed}, "confirm": {"yes"}}, here)
 	if p, msg, errMsg := fleetFlash(rec); p != "/fleet/"+fleetConfirmed || errMsg != "" || !strings.Contains(msg, "is removed") || !strings.Contains(msg, "deletes itself when it next connects") ||
@@ -1038,8 +936,6 @@ func TestFleetRemoveAndGroupsFromAMachine(t *testing.T) {
 	}
 }
 
-// A new machine joins the group chosen with its name: one the fleet has, by
-// the name it has there.
 func TestFleetAddIntoAGroup(t *testing.T) {
 	f := fleetFake(6)
 	s := fleetServer(f)
@@ -1055,7 +951,6 @@ func TestFleetAddIntoAGroup(t *testing.T) {
 	if len(f.called()) != before || !strings.Contains(rec.Body.String(), "there is no group by that name") {
 		t.Errorf("add into a group the fleet doesn't have: calls %q\n%.400s", f.called()[before:], rec.Body.String())
 	}
-	// No group chosen sends the empty choice, and names none.
 	before = len(f.called())
 	sendForm(s.Handler(), http.MethodPost, "/fleet/add", url.Values{"name": {"web7"}, "join": {""}}, signedIn)
 	if got := f.called()[before:]; len(got) != 1 || strings.Count(got[0], "|") != 2 {

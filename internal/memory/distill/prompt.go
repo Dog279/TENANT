@@ -7,8 +7,6 @@ import (
 	"tenant/internal/memory/episodic"
 )
 
-// systemPrompt is the instruction the summarizer gets every batch.
-// Kept tight: small local models do worse with long instructions.
 const systemPrompt = `You extract durable facts from conversation snippets.
 
 Rules:
@@ -26,8 +24,6 @@ Respond with JSON only matching this schema:
 
 If nothing fact-worthy is present, respond with {"facts":[]}.`
 
-// factsJSONSchema constrains the summarizer's output when the
-// active model supports grammar-constrained generation.
 const factsJSONSchema = `{
   "type": "object",
   "properties": {
@@ -48,9 +44,6 @@ const factsJSONSchema = `{
   "required": ["facts"]
 }`
 
-// buildPrompt renders a batch of episodes into the user message the
-// summarizer reads. Format: numbered list with [id] markers so the
-// model can cite source episodes by their actual IDs.
 func buildPrompt(batch []*episodic.Episode) string {
 	var b strings.Builder
 	b.WriteString("Recent conversations:\n\n")
@@ -62,8 +55,6 @@ func buildPrompt(batch []*episodic.Episode) string {
 	return b.String()
 }
 
-// truncate caps a single message to n chars to keep prompts bounded.
-// Distillation works on summaries; precise text isn't load-bearing.
 func truncate(s string, n int) string {
 	s = strings.ReplaceAll(s, "\n", " ")
 	s = strings.TrimSpace(s)

@@ -17,17 +17,14 @@ import (
 func TestOpen_PathSelection(t *testing.T) {
 	ctx := context.Background()
 
-	// No auth configured → loud error.
 	if _, err := Open(ctx, Config{SiteURL: "https://x.atlassian.net"}); err == nil {
 		t.Error("no auth path → want error")
 	}
 
-	// Path A requires Email.
 	if _, err := Open(ctx, Config{SiteURL: "https://x.atlassian.net", APIToken: "t"}); err == nil {
 		t.Error("Path A without Email → want error")
 	}
 
-	// Path A via explicit token.
 	svc, err := Open(ctx, Config{SiteURL: "https://x.atlassian.net", Email: "e@x.com", APIToken: "t"})
 	if err != nil {
 		t.Fatal(err)
@@ -36,7 +33,6 @@ func TestOpen_PathSelection(t *testing.T) {
 		t.Errorf("auth = %q, want Path A", svc.Auth)
 	}
 
-	// Path A via ATLASSIAN_TOKEN env fallback.
 	t.Setenv("ATLASSIAN_TOKEN", "envtok")
 	svc2, err := Open(ctx, Config{SiteURL: "https://x.atlassian.net", Email: "e@x.com"})
 	if err != nil {
@@ -54,7 +50,6 @@ func TestJira_WireContract_PathA(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case strings.Contains(r.URL.Path, "/search"):
-			// The enhanced endpoint: GET /rest/api/2/search was removed in 2025.
 			if r.Method != http.MethodPost || r.URL.Path != "/rest/api/2/search/jql" {
 				http.Error(w, `{"errorMessages":["removed endpoint"]}`, http.StatusGone)
 				return
@@ -129,7 +124,7 @@ func TestGate_WriteBlockedByDefault(t *testing.T) {
 
 	ctx := context.Background()
 	svc, _ := Open(ctx, Config{SiteURL: srv.URL, Email: "e@x.com", APIToken: "t", Project: "TEN"})
-	d := NewDispatcher(svc, Policy{}) // AllowWrite=false, no Confirm
+	d := NewDispatcher(svc, Policy{})
 
 	out, isErr, _ := d.Dispatch(ctx, model.ToolCall{Name: "jira_create", Arguments: json.RawMessage(`{"summary":"new"}`)})
 	if !isErr || !strings.Contains(out, "blocked") {
@@ -195,8 +190,6 @@ func TestFileTokenStore_RoundTripAndProtection(t *testing.T) {
 	}
 }
 
-// A failed call carries Atlassian's reason: the body's errorMessages and
-// errors, or a 429's Retry-After, not go-atlassian's bare "bad request".
 func TestJira_ErrorsCarryAtlassianReason(t *testing.T) {
 	status := http.StatusBadRequest
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

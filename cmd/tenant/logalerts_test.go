@@ -10,8 +10,6 @@ import (
 	"tenant/internal/logs/event"
 )
 
-// The actions reach the operator's DM and the cron scheduler with the alert
-// and a link to the event; a cron prompt never carries the log's text.
 func TestSendAlert(t *testing.T) {
 	cfg := t.TempDir()
 	var dm, prompt string

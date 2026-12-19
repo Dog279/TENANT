@@ -17,20 +17,10 @@ import (
 	"tenant/internal/runtrace"
 )
 
-// The log book watching itself (docs/design/logging-v2.md §12.1, §12.4): it
-// opens logbook.db, moving a corrupt one aside; rides out a store that
-// fails by running on the text mirror alone and importing the outage's
-// lines once commits succeed again; reports what it dropped and suppressed,
-// a clock jump and the store's integrity; and tells the operator, through
-// OnAlert, while logbook.db isn't being written.
-
-// Seams for the fault-injection tests.
 var (
 	commitBatch   = (*store.Store).Commit
 	recoverMirror = (*Hub).importMirror
-	// clockNow reads the wall clock (without its monotonic reading) and the
-	// monotonic time elapsed since the process started.
-	clockNow = func() (time.Time, time.Duration) {
+	clockNow      = func() (time.Time, time.Duration) {
 		now := time.Now()
 		return now.Round(0), now.Sub(procStart)
 	}
@@ -38,67 +28,49 @@ var (
 )
 
 const (
-	failLimit  = 3               // commits failed in a row before the mirror carries on alone
-	clockSlack = 2 * time.Second // a larger gap between the wall and monotonic clocks is a jump
+	failLimit  = 3
+	clockSlack = 2 * time.Second
 )
 
 var (
-	retryFirst  = 100 * time.Millisecond // the wait before a failed commit's second attempt; it doubles
-	retryMax    = 30 * time.Second       // on the mirror alone: the longest wait between attempts
-	reportEvery = time.Minute            // the dropped and suppressed report
+	retryFirst  = 100 * time.Millisecond
+	retryMax    = 30 * time.Second
+	reportEvery = time.Minute
 )
 
 var errMirrorOnly = errors.New("logs: logbook.db is unavailable; the log book runs on its text files alone")
 
-// logbook is a hub's watch on itself.
 type logbook struct {
 	mu       sync.Mutex
-	degraded string       // why logbook.db isn't being written; "" while it is
-	alert    func(string) // the operator's status feed (OnAlert)
+	degraded string
+	alert    func(string)
 
-	lim  limiter                 // ratelimit.go
-	boot atomic.Pointer[bootRec] // this process's boot record, while it keeps one (boots.go)
+	lim  limiter
+	boot atomic.Pointer[bootRec]
 
-	// The boot lock a process with no boot record holds while it runs on
-	// its text files alone (inspect.go).
 	mark atomic.Pointer[datalock.Lock]
 
-	// The housekeeper loop's (watch).
 	wall       time.Time
 	mono       time.Duration
 	reportedAt time.Duration
 }
 
-// outage is the writer goroutine's view of a failing store.
 type outage struct {
-	fails     int           // commits failed in a row
-	down      bool          // running on the mirror alone
-	since     time.Time     // the first event the store missed
-	wait      time.Duration // before the next attempt, while down
+	fails     int
+	down      bool
+	since     time.Time
+	wait      time.Duration
 	retryAt   time.Time
-	mirrorErr bool // the last mirror write failed
+	mirrorErr bool
 }
 
-// lossKey names what dropped events are counted by.
 type lossKey struct{ log, provider string }
 
-// emit files one of the log book's own events through this hub, whichever
-// hub is installed.
 func (h *Hub) emit(d *event.Def, kv ...any) {
 	ctx := context.Background()
 	h.Emit(ctx, d.Build(ctx, kv...))
 }
 
-// OpenStore opens <root>/logbook.db, the system of record, with the Security
-// log's chain key, attaches it and returns it. A database SQLite finds
-// corrupt is moved aside with its -wal and -shm (store.Quarantine) and an
-// empty one started, unless another process has it open: then this process
-// runs on its text files alone, as it does when the store won't open at all,
-// and says so (Degraded). Call it before Start.
-//
-// ponytail: an open that failed is not retried; the process runs on the text
-// files until it restarts. Retry from the housekeeper if a transient failure
-// at start ever shows up.
 func (h *Hub) OpenStore(chainKey []byte) (*store.Store, error) {
 	if h.root == "" {
 		return nil, errors.New("logs: a memory-only hub has no store")
@@ -114,7 +86,6 @@ func (h *Hub) OpenStore(chainKey []byte) (*store.Store, error) {
 		moved, qerr = store.Quarantine(path)
 		switch {
 		case qerr == nil || errors.Is(qerr, datalock.ErrBusy):
-			// A fresh store, or the one another process moved in meanwhile.
 			st, err = store.Open(path, opts)
 		default:
 			err = errors.Join(err, qerr)
@@ -140,9 +111,6 @@ func (h *Hub) OpenStore(chainKey []byte) (*store.Store, error) {
 	return st, nil
 }
 
-// Flush commits what is queued now, and waits for it at most 2 seconds.
-// Serve and the TUI flush as the last step of their shutdown; the store
-// stays open for the shutdown's own last events until Close.
 func (h *Hub) Flush() error {
 	p := h.pipe.Load()
 	if p == nil {
@@ -156,18 +124,12 @@ func (h *Hub) Flush() error {
 	return nil
 }
 
-// Degraded says why logbook.db isn't being written, "" while it is.
 func (h *Hub) Degraded() string {
 	h.lb.mu.Lock()
 	defer h.lb.mu.Unlock()
 	return h.lb.degraded
 }
 
-// OnAlert gives fn a line for the operator's status feed each time the log
-// book stops writing logbook.db and when it writes it again, and one at once
-// if it isn't writing it now; Notify's lines (alert rules' banners) go
-// there too. Serve and the TUI pass their feed, which the terminal, the TUI
-// and the system log show.
 func (h *Hub) OnAlert(fn func(string)) {
 	h.lb.mu.Lock()
 	h.lb.alert = fn
@@ -178,8 +140,6 @@ func (h *Hub) OnAlert(fn func(string)) {
 	}
 }
 
-// degrade records why logbook.db isn't being written ("" once it is again)
-// and tells the operator when that changes.
 func (h *Hub) degrade(why string) {
 	h.lb.mu.Lock()
 	was, fn := h.lb.degraded, h.lb.alert
@@ -197,14 +157,6 @@ func (h *Hub) degrade(why string) {
 	}
 }
 
-// commit files batch in the store, retrying with backoff (§12.1). After
-// failLimit failures in a row the process runs on the mirror alone, which
-// already has every batch: a commit is tried again at most every retryMax,
-// and the first that succeeds imports the mirror's lines from the outage.
-//
-// ponytail: an outage still open when the process exits is never imported;
-// its lines stay in the text files. Keep the window in a file beside the
-// store for the next start if that ever matters.
 func (p *pipeline) commit(batch []event.Event) error {
 	o := &p.out
 	if o.down && time.Now().Before(o.retryAt) {
@@ -212,8 +164,6 @@ func (p *pipeline) commit(batch []event.Event) error {
 	}
 	for {
 		err := commitBatch(p.st, p.ctx, batch)
-		// ErrNoChainKey: only the batch's security records were refused, and
-		// their callers hear it; the store itself is working.
 		if err == nil || errors.Is(err, store.ErrNoChainKey) {
 			if o.down {
 				p.recovered(batch)
@@ -240,16 +190,12 @@ func (p *pipeline) commit(batch []event.Event) error {
 		}
 		select {
 		case <-time.After(retryFirst << (o.fails - 1)):
-		case <-p.stop: // closing: the final flush tries again
+		case <-p.stop:
 			return err
 		}
 	}
 }
 
-// recovered ends an outage: batch, the first committed since, marks its end,
-// and the mirror's lines from before it are imported in the background
-// (importMirror skips the lines the store already holds, such as another
-// process's).
 func (p *pipeline) recovered(batch []event.Event) {
 	from, to := p.out.since, first(batch)
 	p.out.down = false
@@ -267,7 +213,6 @@ func (p *pipeline) recovered(batch []event.Event) {
 	}()
 }
 
-// first is the time of batch's earliest event.
 func first(batch []event.Event) time.Time {
 	t := time.Now().UTC()
 	for _, e := range batch {
@@ -278,8 +223,6 @@ func first(batch []event.Event) time.Time {
 	return t
 }
 
-// mirrored notes the mirror write's result: a failure is reported once, until
-// a write succeeds again.
 func (p *pipeline) mirrored(err string) {
 	if failed := err != ""; failed != p.out.mirrorErr {
 		p.out.mirrorErr = failed
@@ -289,9 +232,6 @@ func (p *pipeline) mirrored(err string) {
 	}
 }
 
-// shedOne counts e as kept out by low disk: in its log's dropped total, but
-// not in the minute's drop warnings, since the low-disk event already says
-// what is shed and why.
 func (p *pipeline) shedOne(e *event.Event) {
 	log := cleanSource(e.Log)
 	p.dmu.Lock()
@@ -299,7 +239,6 @@ func (p *pipeline) shedOne(e *event.Event) {
 	p.dmu.Unlock()
 }
 
-// drop counts e as dropped: the queue was full.
 func (p *pipeline) drop(e *event.Event) {
 	log := cleanSource(e.Log)
 	p.dmu.Lock()
@@ -307,16 +246,12 @@ func (p *pipeline) drop(e *event.Event) {
 	p.dmu.Unlock()
 }
 
-// high notes the queue's depth, for the high-water mark.
 func (p *pipeline) high() {
 	if n := int64(len(p.q)); n > p.hwm.Load() {
 		p.hwm.Store(n)
 	}
 }
 
-// watch is the housekeeper loop's look at the log book itself, every tick in
-// every process: the clock, this process's heartbeat, and once a minute the
-// report of what was dropped and suppressed.
 func (h *Hub) watch(ctx context.Context, st *store.Store) {
 	wall, mono := clockNow()
 	lb := &h.lb
@@ -337,9 +272,6 @@ func (h *Hub) watch(ctx context.Context, st *store.Store) {
 	}
 }
 
-// report files what was dropped and suppressed in the last window, per
-// provider, adds it to each log's counters in the store, and the queue's
-// high-water mark when it reached half the queue.
 func (h *Hub) report(ctx context.Context, st *store.Store, window time.Duration) {
 	p := h.pipe.Load()
 	if p == nil {
@@ -375,16 +307,11 @@ func (h *Hub) report(ctx context.Context, st *store.Store, window time.Duration)
 	if depth := p.hwm.Swap(0); depth >= queueCap/2 {
 		h.emit(catalog.QueueHigh, "depth", depth, "cap", queueCap, "window", window)
 	}
-	_ = st.AddLost(ctx, lost) // the events above carry the counts should this fail
+	_ = st.AddLost(ctx, lost)
 }
 
-// integrityEvery is how often the housekeeper runs the store's quick_check.
 const integrityEvery = 24 * time.Hour
 
-// checkIntegrity is the integrity task: a pass or a failure is an event.
-// ponytail: a damaged database found here is only reported; it is moved
-// aside when a process opens it with none other running, or by tenant logs
-// recover.
 func (h *Hub) checkIntegrity(ctx context.Context) error {
 	st := h.store()
 	if st == nil {

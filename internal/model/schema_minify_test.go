@@ -67,8 +67,6 @@ func TestMinifySchema_PreservesValiditySemantics(t *testing.T) {
 }
 
 func TestMinifySchema_PropertyNamedLikeKeywordSurvives(t *testing.T) {
-	// CRITICAL: drop-keys apply only in KEYWORD position. A property literally
-	// named "title"/"examples"/"description" is a user field and must survive.
 	in := json.RawMessage(`{"type":"object","properties":{
 		"title":{"type":"string"},
 		"examples":{"type":"array"},
@@ -83,8 +81,6 @@ func TestMinifySchema_PropertyNamedLikeKeywordSurvives(t *testing.T) {
 }
 
 func TestMinifySchema_DataInEnumNotMangled(t *testing.T) {
-	// enum/const/default values are DATA, never schemas — their object keys
-	// (even ones named "title"/"examples") must be preserved verbatim.
 	in := json.RawMessage(`{"type":"object","properties":{
 		"choice":{"enum":[{"title":"A","examples":1},{"title":"B"}]},
 		"d":{"type":"object","default":{"title":"keepme"}}
@@ -165,8 +161,6 @@ func TestMinifyToolSchemas_DoesNotMutateInput(t *testing.T) {
 	}
 }
 
-// TestMinifySchema_RealisticReduction measures the cut on a fat MCP-style schema
-// (verbose descriptions + examples + metadata + pretty whitespace).
 func TestMinifySchema_RealisticReduction(t *testing.T) {
 	in := json.RawMessage(`{
 		"$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -184,7 +178,6 @@ func TestMinifySchema_RealisticReduction(t *testing.T) {
 	}`)
 	out := MinifySchema(in)
 	m := parseObj(t, out)
-	// semantics intact
 	if _, ok := m["properties"].(map[string]any)["cloudId"]; !ok {
 		t.Fatal("cloudId property lost")
 	}

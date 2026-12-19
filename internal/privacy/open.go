@@ -8,19 +8,6 @@ import (
 	"time"
 )
 
-// ForgetOpen is a forget on an episodes store and a facts store the caller
-// has open, such as a fleet machine's memory, which lives in RAM in the
-// process that holds the fleet (TEN-532). It selects in the two databases as
-// Forget does in the files (sessions, episode ids of this store, runs, text,
-// a date, an agent), and removes what was selected and the facts derived
-// only from it: rows deleted (the caller turns secure_delete on), provenance
-// recorded for the facts that keep other sources, and both full-text indexes
-// optimized so no deleted word stays in them. Facts, skills and archive
-// months of sel are not this store's and are ignored; so is the file side
-// of a forget (archive, attachments, profiles, the log book).
-//
-// Either database may be nil. Each store is one transaction; the caller must
-// not hold another statement open on them.
 func ForgetOpen(ctx context.Context, episodes, facts *sql.DB, sel Selector, now time.Time) (*Result, error) {
 	sel.Facts, sel.Skills, sel.ArchiveMonths = nil, nil, nil
 	if sel.Empty() {

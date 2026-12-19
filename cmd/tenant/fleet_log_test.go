@@ -1,8 +1,5 @@
 package main
 
-// The fleet log: a master's catalogued record of its fleet (internal/fleet's
-// events.go). The audit records of the same changes are the Security log's.
-
 import (
 	"context"
 	"log/slog"
@@ -13,8 +10,6 @@ import (
 	"tenant/internal/logs/event"
 )
 
-// fleetLog is every fleet event written so far, each as its id, opcode and
-// fields: where a secret must never be.
 func fleetLog(c *channelEvents) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -32,11 +27,6 @@ func fleetLog(c *channelEvents) string {
 	return b.String()
 }
 
-// The fleet log covers a fleet from the day it is made: this Tenant becoming
-// a master, its port opening, the machines' memory, a code made, a machine
-// enrolling, a confirmation refused and then given, the machine's link, its
-// revocation, the link ending, and the port closing. A Tenant with no fleet
-// writes nothing there. No line holds an enrollment code.
 func TestFleetLogCoversAMachinesLife(t *testing.T) {
 	ev := captureChannelEvents(t)
 	l := newFleetLab(t)
@@ -45,7 +35,6 @@ func TestFleetLogCoversAMachinesLife(t *testing.T) {
 		t.Fatalf("a Tenant with no fleet wrote to the fleet log:\n%s", said)
 	}
 	field := func(e *event.Event, key string) string { return eventField(e, key).Text() }
-	// one is the event of d (and op) whose field key holds want, awaited.
 	one := func(d *event.Def, op, key, want string) *event.Event {
 		t.Helper()
 		var found *event.Event
@@ -81,7 +70,6 @@ func TestFleetLogCoversAMachinesLife(t *testing.T) {
 	if e := one(fleet.Enrolled, "", "name", "web1"); field(e, "machine") != ch.id || !strings.HasPrefix(field(e, "remote"), "127.0.0.1:") {
 		t.Fatalf("the machine enrolling: %+v", e.Data)
 	}
-	// The code again, from elsewhere: refused, and an error in the fleet log.
 	other, err := fleet.MintIdentity(fleet.ChildIdentityPath(t.TempDir()))
 	if err != nil {
 		t.Fatal(err)
@@ -119,8 +107,6 @@ func TestFleetLogCoversAMachinesLife(t *testing.T) {
 	}
 }
 
-// A fleet that cannot open its port says why in the fleet log, once per
-// cause, and one held by another process says who holds it.
 func TestFleetLogWhenThePortDoesNotOpen(t *testing.T) {
 	ev := captureChannelEvents(t)
 	l := newFleetLab(t)

@@ -1,13 +1,5 @@
 package main
 
-// fleet_dashctl_test.go drives the dashboard's Fleet page (TEN-533) as the
-// operator's browser does: a real fleet (fleetLab: fleet.json and the settings
-// file in temp dirs, the hub's manager on a loopback port, real children
-// linked to it) behind a real dashboard, every request real HTTP through the
-// production chain (dashboardManager.Enable → Serve → served()). The page's
-// own states and its forms' refusals with a fake fleet are in
-// internal/dashboard/fleet_test.go.
-
 import (
 	"context"
 	"encoding/json"
@@ -29,8 +21,6 @@ import (
 
 const fleetDashKey = "fleet-dash-test-key"
 
-// fleetDash is a fleetLab's master with its dashboard up on a loopback port
-// and a browser signed in to it on this computer.
 type fleetDash struct {
 	t      *testing.T
 	l      *fleetLab
@@ -40,7 +30,6 @@ type fleetDash struct {
 	cookie *http.Cookie
 }
 
-// newFleetDash starts a master whose settings file is stg, and its dashboard.
 func newFleetDash(t *testing.T, stg settings) *fleetDash {
 	t.Helper()
 	d := &fleetDash{t: t, ev: captureChannelEvents(t), l: newFleetLab(t)}
@@ -49,14 +38,11 @@ func newFleetDash(t *testing.T, stg settings) *fleetDash {
 	return d.up()
 }
 
-// up starts the lab's dashboard and signs a browser in to it.
 func (d *fleetDash) up() *fleetDash {
 	t := d.t
 	t.Helper()
 	dm := &dashboardManager{
-		base: context.Background(),
-		// The dashboard also answers to a name a proxy publishes it under, as it
-		// does to a tailnet name: a request by that name is not a local one.
+		base:   context.Background(),
 		cfg:    dashboard.Config{Addr: "127.0.0.1:0", Auth: fleetDashKey, AllowedHosts: []string{"dash.tailnet.example"}},
 		fleet:  newDashFleet(d.l.c, d.l.stg, &d.l.stgMu),
 		notify: func(string) {},
@@ -82,8 +68,6 @@ func (d *fleetDash) up() *fleetDash {
 	return d
 }
 
-// fleetAnswer is one response: its status, where it redirects and the flash
-// that carries, and its body.
 type fleetAnswer struct {
 	code        int
 	page        string
@@ -92,7 +76,6 @@ type fleetAnswer struct {
 	cookies     []*http.Cookie
 }
 
-// send is one request to the dashboard, shaped by set.
 func (d *fleetDash) send(method, path string, form url.Values, set func(*http.Request)) fleetAnswer {
 	d.t.Helper()
 	req, err := http.NewRequest(method, d.base+path, strings.NewReader(form.Encode()))
@@ -119,15 +102,11 @@ func (d *fleetDash) send(method, path string, form url.Values, set func(*http.Re
 	return a
 }
 
-// browser is the signed-in browser on this computer, sending the page's own
-// form: the session cookie and the dashboard's own Origin.
 func (d *fleetDash) browser(r *http.Request) {
 	r.AddCookie(d.cookie)
 	r.Header.Set("Origin", d.base)
 }
 
-// post sends one of the page's forms from that browser, with its confirm step
-// taken.
 func (d *fleetDash) post(path string, kv ...string) fleetAnswer {
 	d.t.Helper()
 	form := url.Values{"confirm": {"yes"}}
@@ -146,7 +125,6 @@ func (d *fleetDash) page(path string) string {
 	return a.body
 }
 
-// records lists the Security records of def as "actor@surface k=v …".
 func (d *fleetDash) records(def *event.Def) []string { return recordsOf(d.ev, def) }
 
 func hasRecord(records []string, parts ...string) bool {
@@ -162,16 +140,8 @@ func hasRecord(records []string, parts ...string) bool {
 	return false
 }
 
-// pageText is s as html/template writes it into element content.
 var pageText = strings.NewReplacer("&", "&amp;", "'", "&#39;", "+", "&#43;", "<", "&lt;", ">", "&gt;", `"`, "&#34;").Replace
 
-// --- refusals first ---
-
-// A pending machine is confirmed on the dashboard by the six digits it shows,
-// typed in a browser signed in on this computer, and by nothing else: not
-// signed out, not with the API key, not by a name a proxy or a tailnet gives
-// the dashboard, not through a proxy on this computer, not from another page,
-// not with other digits. Until then the master sends it nothing.
 func TestFleetDashConfirmRefusals(t *testing.T) {
 	d := newFleetDash(t, settings{Permissions: map[string]string{"exec": "allow", "web": "allow"}})
 	ch := d.l.enroll("web1", fleet.Reported{})
@@ -197,7 +167,7 @@ func TestFleetDashConfirmRefusals(t *testing.T) {
 
 	form := url.Values{"machine": {ch.id}, "code": {ch.code}}
 	key := func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+fleetDashKey) }
-	byName := func(r *http.Request) { // what `tailscale serve` or a proxy on this computer sends on
+	byName := func(r *http.Request) {
 		r.AddCookie(d.cookie)
 		r.Host = "dash.tailnet.example"
 		r.Header.Set("Origin", "http://dash.tailnet.example")
@@ -232,13 +202,9 @@ func TestFleetDashConfirmRefusals(t *testing.T) {
 		}
 		pending(tc.why)
 	}
-	// Each of the Fleet page's own refusals is a Security record that names
-	// the machine and where the request came from, not the operator.
 	if got := d.records(catalog.FleetConfirmRefused); len(got) != 6 || !hasRecord(got, "127.0.0.1:", "@dashboard", "name=web1", "machine="+ch.id, "reason=not asked from a browser signed in on the computer running Tenant") || hasRecord(got, "operator@") {
 		t.Errorf("the Security records of the refused confirmations:\n%s", strings.Join(got, "\n"))
 	}
-	// A browser that is not on this computer is not offered the form; the one
-	// that is, is.
 	if away := d.send(http.MethodGet, "/fleet/"+ch.id, nil, byName).body; strings.Contains(away, `action="/fleet/confirm"`) || !strings.Contains(away, "A machine is confirmed on the computer running Tenant") {
 		t.Errorf("the pending machine's page, by the tailnet name, offers the form:\n%s", away)
 	}
@@ -246,7 +212,6 @@ func TestFleetDashConfirmRefusals(t *testing.T) {
 		t.Fatalf("the pending machine's page on this computer has no form:\n%s", page)
 	}
 
-	// The browser on this computer, with digits that are not the machine's.
 	wrong := "000000"
 	if wrong == ch.code {
 		wrong = "111111"
@@ -261,7 +226,6 @@ func TestFleetDashConfirmRefusals(t *testing.T) {
 	if got := d.records(catalog.FleetConfirmRefused); !hasRecord(got, "operator@dashboard", "machine="+ch.id, "that is not the code the machine shows") {
 		t.Errorf("no Security record of the wrong digits:\n%s", strings.Join(got, "\n"))
 	}
-	// Six wrong codes: the seventh attempt waits, the right digits included.
 	if a := d.post("/fleet/confirm", "machine", ch.id, "code", ch.code); !strings.Contains(a.errMsg, "Too many wrong codes for this machine. Try again in a second.") {
 		t.Errorf("the seventh attempt: %d, msg %q, err %q, want the wait", a.code, a.msg, a.errMsg)
 	}
@@ -269,14 +233,13 @@ func TestFleetDashConfirmRefusals(t *testing.T) {
 	if got := d.records(catalog.FleetConfirmRefused); !hasRecord(got, "operator@dashboard", "machine="+ch.id, "reason=too many failed attempts") {
 		t.Errorf("no Security record of the wait:\n%s", strings.Join(got, "\n"))
 	}
-	// A choice that is not one, a machine that is not there.
-	time.Sleep(1100 * time.Millisecond) // the wait is one second
+	time.Sleep(1100 * time.Millisecond)
 	if a := d.post("/fleet/confirm", "machine", ch.id, "code", ch.code, "set", "root=allow"); a.msg != "" || a.errMsg != "Couldn't confirm that machine. Nothing changed." {
 		t.Errorf("confirm with a category that is not one: msg %q, err %q", a.msg, a.errMsg)
 	}
 	pending("after a category that is not one")
-	time.Sleep(2100 * time.Millisecond)                                                                                             // and that failure made it two
-	if a := d.post("/fleet/confirm", "machine", "web1", "code", ch.code); !strings.Contains(a.errMsg, "isn't part of this fleet") { // its name is not its id
+	time.Sleep(2100 * time.Millisecond)
+	if a := d.post("/fleet/confirm", "machine", "web1", "code", ch.code); !strings.Contains(a.errMsg, "isn't part of this fleet") {
 		t.Errorf("confirm by name: msg %q, err %q", a.msg, a.errMsg)
 	}
 	if a := d.post("/fleet/confirm", "machine", "m0000000000000000", "code", ch.code); !strings.Contains(a.errMsg, "isn't part of this fleet") {
@@ -284,8 +247,6 @@ func TestFleetDashConfirmRefusals(t *testing.T) {
 	}
 	pending("after confirmations of other machines")
 
-	// Then the machine's own digits, with one category set for it: confirmed,
-	// its scheme saved as the confirm screen showed it, and the link comes up.
 	a := d.post("/fleet/confirm", "machine", ch.id, "code", " "+ch.code[:3]+" "+ch.code[3:], "set", "", "set", "web=deny")
 	if a.code != http.StatusSeeOther || a.page != "/fleet/"+ch.id || a.errMsg != "" || !strings.HasPrefix(a.msg, "web1 is confirmed.") {
 		t.Fatalf("confirm with the machine's digits: %d to %s, msg %q, err %q", a.code, a.page, a.msg, a.errMsg)
@@ -304,11 +265,9 @@ func TestFleetDashConfirmRefusals(t *testing.T) {
 	if page := d.page("/fleet"); !strings.Contains(page, `<span class="on-tag">online</span>`) || !strings.Contains(page, `<td class="fl-said">&#34;root&#34;</td>`) {
 		t.Errorf("the list after the confirmation:\n%s", page)
 	}
-	// A confirmed machine is not confirmed twice.
 	if a := d.post("/fleet/confirm", "machine", ch.id, "code", ch.code); !strings.Contains(a.errMsg, "isn't waiting to be confirmed") {
 		t.Errorf("a second confirmation: msg %q, err %q", a.msg, a.errMsg)
 	}
-	// No row of the API confirms, with the key or from the browser.
 	other := d.l.enroll("web2", fleet.Reported{})
 	for _, path := range []string{"/api/fleet", "/api/fleet/confirm", "/api/fleet/" + other.id, "/api/fleet/" + other.id + "/confirm"} {
 		for _, set := range []func(*http.Request){key, d.browser} {
@@ -322,8 +281,6 @@ func TestFleetDashConfirmRefusals(t *testing.T) {
 	}
 }
 
-// --- the page, the settings and the drift, on the real files ---
-
 func TestFleetDashSettingsAndDrift(t *testing.T) {
 	d := newFleetDash(t, settings{
 		Permissions: map[string]string{"exec": "ask", "web": "allow", "mcp": "deny"},
@@ -334,7 +291,6 @@ func TestFleetDashSettingsAndDrift(t *testing.T) {
 	ch := d.l.enroll("web1", fleet.Reported{OS: "linux", User: "svc tenant", Version: "1.2.3 (reported by you)", Sandbox: "host", Ceiling: "no-exec"})
 	client, done := ch.start(t, &labTools{})
 
-	// Pending: what it reports, as its own words, and what it would start with.
 	page := d.page("/fleet/" + ch.id)
 	for _, want := range []string{
 		`<strong>web1</strong> <span class="tag-new">waiting for you</span>`,
@@ -345,7 +301,7 @@ func TestFleetDashSettingsAndDrift(t *testing.T) {
 		`<tr><th>Version</th><td class="fl-said">&#34;1.2.3 (reported by you)&#34;</td></tr>`,
 		`<tr><th>Sandbox</th><td class="fl-said">&#34;host&#34;</td></tr>`,
 		`<tr><th>Its own limit</th><td class="fl-said">&#34;no-exec&#34;</td></tr>`,
-		`<tr><th>Memory</th><td>unknown <span class="dim">`, // its reason follows
+		`<tr><th>Memory</th><td>unknown <span class="dim">`,
 		`<strong>Run commands</strong>: Ask first`,
 		`<strong>Act on websites</strong>: Allow`,
 		`<strong>Connect remote services</strong>: Block`,
@@ -360,7 +316,6 @@ func TestFleetDashSettingsAndDrift(t *testing.T) {
 	if strings.Contains(page, `action="/fleet/permission"`) || strings.Contains(page, "Compared with a fresh copy") {
 		t.Errorf("a pending machine has settings to change:\n%s", page)
 	}
-	// A machine with no scheme yet has none to edit.
 	if a := d.post("/fleet/permission", "machine", ch.id, "category", "web", "mode", "deny"); !strings.Contains(a.errMsg, "doesn't exist for this machine") {
 		t.Errorf("a setting of a pending machine: msg %q, err %q", a.msg, a.errMsg)
 	}
@@ -380,7 +335,7 @@ func TestFleetDashSettingsAndDrift(t *testing.T) {
 		"this process holds the fleet, on " + d.mgr.Addr().String(),
 		`<a class="linkbtn" href="/fleet/` + ch.id + `">web1</a><div class="dim nm">` + ch.id + `</div>`,
 		`<span class="on-tag">online</span>`, `<td>online since `,
-		`<td class="fl-said">&#34;root&#34;</td>`, // what it says now that it is linked
+		`<td class="fl-said">&#34;root&#34;</td>`,
 		`<td>unknown</td>`,
 		`<td>7 ask first, 1 allowed, 1 blocked, 3 rules</td>`,
 		`<span class="nm">os_exec(systemctl status *)</span> <span class="tag">runs without asking</span>`,
@@ -397,8 +352,6 @@ func TestFleetDashSettingsAndDrift(t *testing.T) {
 		t.Errorf("the machine's settings are not worded for the machine:\n%s", page)
 	}
 
-	// Loosening asks first; then the settings file holds the change, for this
-	// machine alone, and the drift view says what differs and from what.
 	if a := d.send(http.MethodPost, "/fleet/permission", url.Values{"machine": {ch.id}, "category": {"exec"}, "mode": {"allow"}}, d.browser); a.code != http.StatusPreconditionRequired {
 		t.Errorf("Allow without its second click = %d, want 428", a.code)
 	}
@@ -421,7 +374,7 @@ func TestFleetDashSettingsAndDrift(t *testing.T) {
 		t.Errorf("removing a rule that allows, in one click: %d, msg %q, err %q", a.code, a.msg, a.errMsg)
 	}
 	d.l.stgMu.Lock()
-	d.l.stg.Permissions["web"] = "deny" // the master's own setting moves; the machine's does not
+	d.l.stg.Permissions["web"] = "deny"
 	d.l.stgMu.Unlock()
 	scheme := d.l.schemeOf(ch.id)
 	if scheme.Permissions["exec"] != "allow" || scheme.Permissions["web"] != "allow" || scheme.ToolRules["os_exec(uptime *)"] != "allow" || scheme.ToolRules["os_exec(systemctl status *)"] != "" {
@@ -446,7 +399,6 @@ func TestFleetDashSettingsAndDrift(t *testing.T) {
 		t.Errorf("the drift view lists %d differences, want 4:\n%s", n, page)
 	}
 
-	// The API row says the same, to the key; it has nothing to post to.
 	var api struct {
 		Master   bool `json:"master"`
 		HeldHere bool `json:"held_here"`
@@ -473,7 +425,6 @@ func TestFleetDashSettingsAndDrift(t *testing.T) {
 		t.Errorf("GET /api/fleet signed out = %d", a.code)
 	}
 
-	// Apply fleet rules: the fleet's rule is back, nothing else moves.
 	if a := d.send(http.MethodPost, "/fleet/scheme", url.Values{"machine": {ch.id}, "from": {"defaults"}}, d.browser); a.code != http.StatusPreconditionRequired {
 		t.Errorf("Apply fleet rules without its second click = %d, want 428", a.code)
 	}
@@ -483,7 +434,6 @@ func TestFleetDashSettingsAndDrift(t *testing.T) {
 	if scheme = d.l.schemeOf(ch.id); scheme.ToolRules["os_exec(systemctl status *)"] != "allow" || scheme.Permissions["exec"] != "allow" || scheme.ToolRules["os_exec(uptime *)"] != "allow" {
 		t.Fatalf("after Apply fleet rules: %+v", scheme)
 	}
-	// Copy again: a fresh copy of the master's scheme as it is now.
 	if a := d.post("/fleet/scheme", "machine", ch.id, "from", "master"); a.msg != "web1 has a fresh copy of this Tenant's approval settings." {
 		t.Errorf("Copy again: msg %q, err %q", a.msg, a.errMsg)
 	}
@@ -503,7 +453,6 @@ func TestFleetDashSettingsAndDrift(t *testing.T) {
 		t.Errorf("no Security record of the loosened setting:\n%s", strings.Join(got, "\n"))
 	}
 
-	// Rename: the label moves, the id and what is kept under it stay.
 	for _, bad := range []string{"a b", ch.id, "<b>", strings.Repeat("x", 64)} {
 		if a := d.post("/fleet/rename", "machine", ch.id, "name", bad); a.msg != "" || !strings.HasPrefix(a.errMsg, "Couldn't rename that machine. A name is up to 63 letters") || strings.Contains(a.errMsg, "<b>") {
 			t.Errorf("rename to %q: msg %q, err %q", bad, a.msg, a.errMsg)
@@ -516,8 +465,6 @@ func TestFleetDashSettingsAndDrift(t *testing.T) {
 		t.Fatalf("after the rename: %q, scheme %+v", m.Name, d.l.schemeOf(ch.id))
 	}
 
-	// Revoke asks first. Keeping the settings: the link closes for good and the
-	// scheme stays under the id. Then its record is deleted with them.
 	if a := d.send(http.MethodPost, "/fleet/revoke", url.Values{"machine": {ch.id}, "settings": {"keep"}}, d.browser); a.code != http.StatusPreconditionRequired || !online(d.mgr, ch.id) {
 		t.Fatalf("revoke without its second click = %d, online %v", a.code, online(d.mgr, ch.id))
 	}
@@ -558,9 +505,6 @@ func TestFleetDashSettingsAndDrift(t *testing.T) {
 	}
 }
 
-// --- what a machine says about itself ---
-
-// fleetViewOnly is a dashboard.FleetControl that only shows a view.
 type fleetViewOnly struct {
 	dashboard.FleetControl
 	v dashboard.FleetView
@@ -568,17 +512,14 @@ type fleetViewOnly struct {
 
 func (f *fleetViewOnly) View() dashboard.FleetView { return f.v }
 
-// Desktop is asked as a connected machine's page is drawn; this control has
-// no machine to ask.
 func (f *fleetViewOnly) Desktop(string) (dashboard.FleetDesktop, error) {
 	return dashboard.FleetDesktop{}, dashboard.PlainError("Its switch can't be read: no process holds the fleet.")
 }
 
-// fleetPager is a dashboard that shows one machine at a time.
 type fleetPager struct {
 	srv  *dashboard.Server
 	ctl  *fleetViewOnly
-	data string // the data dir whose memory record the page reads ("" for none)
+	data string
 }
 
 func newFleetPager() *fleetPager {
@@ -587,8 +528,6 @@ func newFleetPager() *fleetPager {
 	return p
 }
 
-// pages renders the list and the machine's own page for one machine, as the
-// adapter hands it to the dashboard (dashMachine).
 func (p *fleetPager) pages(t testing.TB, m fleet.Machine, link *fleet.MachineStatus) (list, one string) {
 	t.Helper()
 	mv := dashMachine(m, link)
@@ -597,8 +536,6 @@ func (p *fleetPager) pages(t testing.TB, m fleet.Machine, link *fleet.MachineSta
 	return p.get(t, "/fleet"), p.get(t, "/fleet/"+m.ID)
 }
 
-// get renders one page over the machine pages last showed. The Update page
-// (/update) lists it too, with a box, its version and its last update.
 func (p *fleetPager) get(t testing.TB, path string) string {
 	t.Helper()
 	rec := httptest.NewRecorder()
@@ -614,16 +551,12 @@ func fleetPages(t *testing.T, m fleet.Machine, link *fleet.MachineStatus) (list,
 	return newFleetPager().pages(t, m, link)
 }
 
-// saidEverywhere is a confirmed, linked machine that says said wherever a
-// machine has a say: its name, what it reports, where it connected from and
-// why its link ended.
 func saidEverywhere(said string) (fleet.Machine, *fleet.MachineStatus) {
 	m := fleet.Machine{ID: "m0123456789abcdef", Name: said, Fingerprint: strings.Repeat("ab", 48), State: fleet.StateConfirmed,
 		Reported: fleet.Reported{OS: said, User: said, Version: said, Sandbox: said, Ceiling: said}, EnrolledAt: time.Unix(1_700_000_000, 0), ConfirmedAt: time.Unix(1_700_000_300, 0)}
 	return m, &fleet.MachineStatus{Machine: m, Online: true, Since: time.Unix(1_700_000_400, 0), Link: 1, Remote: said, InFlight: 1, LastError: said}
 }
 
-// oddRunes is every character of page that is not printable ASCII or a line end.
 func oddRunes(page string) map[rune]bool {
 	out := map[rune]bool{}
 	for _, r := range page {
@@ -634,11 +567,6 @@ func oddRunes(page string) map[rune]bool {
 	return out
 }
 
-// Whatever a machine says about itself reaches the page as the terminal's
-// screens show it: escaped to printable ASCII, cut short, in quotes it cannot
-// close, under words that say whose it is. Byte for byte, in every place: it
-// adds no markup, no line and no character the page does not have for a
-// machine that says "linux", and it cannot pass for the page's own words.
 func TestFleetDashShowsWhatAMachineSaysAsItsWords(t *testing.T) {
 	const id = "m0123456789abcdef"
 	machine, odd := saidEverywhere, oddRunes
@@ -648,9 +576,9 @@ func TestFleetDashShowsWhatAMachineSaysAsItsWords(t *testing.T) {
 	for _, evil := range fleetHostile {
 		m, link := machine(evil)
 		list, one := fleetPages(t, m, link)
-		q := pageText(fleetQuote(evil)) // its words, in quotes, as the page's bytes
+		q := pageText(fleetQuote(evil))
 		name := pageText(fleetName(evil))
-		if cell := `<td class="fl-said">` + q + `</td>`; strings.Count(list, cell) != 3 { // its system, its user, its version
+		if cell := `<td class="fl-said">` + q + `</td>`; strings.Count(list, cell) != 3 {
 			t.Errorf("the list for %q has exactly %q %d times, want 3:\n%s", evil, cell, strings.Count(list, cell), list)
 		}
 		if want := `<a class="linkbtn" href="/fleet/` + id + `">` + name + `</a><div class="dim nm">` + id + `</div>`; !strings.Contains(list, want) {
@@ -682,11 +610,9 @@ func TestFleetDashShowsWhatAMachineSaysAsItsWords(t *testing.T) {
 					t.Errorf("the %s for %q has %q %d times, a plain machine's %d", where, evil, part, g, w)
 				}
 			}
-			// Seven values and a name, each at most 64 characters as escapes.
 			if len(got) > len(clean)+9*(12*64+16) {
 				t.Errorf("the %s for %q is %d bytes, a plain machine's %d: its words are not cut", where, evil, len(got), len(clean))
 			}
-			// Where its words read like the page's own, they stand inside its quotes.
 			if head := evil[:min(len(evil), 24)]; strings.HasPrefix(evil, "Reported by the machine") {
 				if g, w := strings.Count(got, head), strings.Count(clean, head); g-w != strings.Count(got, "&#34;"+head) || g == w {
 					t.Errorf("the %s shows %q %d times outside the machine's quotes (a plain machine's page has it %d times)", where, head, g-strings.Count(got, "&#34;"+head), w)
@@ -695,8 +621,6 @@ func TestFleetDashShowsWhatAMachineSaysAsItsWords(t *testing.T) {
 		}
 	}
 
-	// The page marks them: every value in quotes, in its own class, and the
-	// heading on the machine's page.
 	if !strings.Contains(cleanList, "<th>System</th><th>Runs as</th><th>Version</th>") || !strings.Contains(cleanList, `<td class="fl-said">&#34;`) {
 		t.Errorf("the list does not mark what the machines reported:\n%s", cleanList)
 	}
@@ -705,12 +629,6 @@ func TestFleetDashShowsWhatAMachineSaysAsItsWords(t *testing.T) {
 	}
 }
 
-// --- memory, and a fleet another process holds ---
-
-// The memory column shows what the fleet's memory says of each machine: in a
-// process that does not hold the fleet, the holder's record of it
-// (<data>/fleet/states.json), and "unknown" with the reason when there is
-// none. The states are the dashboard's own strings.
 func TestFleetDashMemoryColumn(t *testing.T) {
 	prev := theFleet.Swap(nil)
 	t.Cleanup(func() { theFleet.Store(prev) })
@@ -735,9 +653,6 @@ func TestFleetDashMemoryColumn(t *testing.T) {
 	}
 }
 
-// When another process holds the fleet, the page says which, shows no
-// machine as online or offline, and its changes still work: they go through
-// the files, which the holder watches.
 func TestFleetDashWhenAnotherProcessHoldsTheFleet(t *testing.T) {
 	l := newFleetLab(t)
 	ctl := newDashFleet(l.c, &settings{}, &l.stgMu)
@@ -748,7 +663,7 @@ func TestFleetDashWhenAnotherProcessHoldsTheFleet(t *testing.T) {
 	ch := l.enroll("web1", fleet.Reported{})
 	l.confirm("web1", ch)
 	l.sync()
-	l.stop() // this process gives the fleet up
+	l.stop()
 	l.stop = nil
 	since := time.Now()
 	theFleet.Store(&fleetHub{cfgDir: l.cfg, store: fleet.Open(l.cfg), held: true, holder: fleet.Holder{PID: 4242, Role: "serve", Address: "0.0.0.0:9777", Since: since}})
@@ -783,7 +698,6 @@ func TestFleetDashWhenAnotherProcessHoldsTheFleet(t *testing.T) {
 	if m, _ := fleet.Open(l.cfg).Machine(ch.id); m.Name != "edge1" || l.schemeOf(ch.id).Permissions["web"] != "deny" {
 		t.Errorf("a change made by a process that does not hold the fleet did not reach the files: %q %v", m.Name, l.schemeOf(ch.id).Permissions)
 	}
-	// The control names a machine by its id alone, and says so plainly.
 	var plain dashboard.PlainError
 	for name, err := range map[string]error{
 		"rename by name":   ctl.Rename("edge1", "x"),
@@ -803,9 +717,6 @@ func TestFleetDashWhenAnotherProcessHoldsTheFleet(t *testing.T) {
 	}
 }
 
-// When the fleet's rules or fleet.json cannot be read, the page says so and
-// nothing is done on a guess: no pending machine is confirmed, no scheme is
-// copied, and the raw error stays off the page.
 func TestFleetDashWhenTheFilesCannotBeRead(t *testing.T) {
 	l := newFleetLab(t)
 	l.master()
@@ -827,8 +738,6 @@ func TestFleetDashWhenTheFilesCannotBeRead(t *testing.T) {
 		}
 	}
 
-	// The fleet's rules are not a rule set: there is no fresh copy to show,
-	// to compare with, or to start a machine on.
 	if _, problems := defaultFleet.Load(l.saved().FleetSchemes, json.RawMessage(`{"os_exec(*)": "sometimes"}`)); len(problems) != 1 {
 		t.Fatalf("the broken rules loaded with %v", problems)
 	}
@@ -850,9 +759,7 @@ func TestFleetDashWhenTheFilesCannotBeRead(t *testing.T) {
 		t.Fatal("a scheme was saved for the machine that was not confirmed")
 	}
 
-	// fleet.json is not a fleet file: no machine is listed, and the page says
-	// so in its own words.
-	l.stop() // nothing holds the file while it is replaced
+	l.stop()
 	l.stop = nil
 	if err := os.WriteFile(fleet.StorePath(l.cfg), []byte(`{"version": 99, "<b>machines</b>": `), 0o600); err != nil {
 		t.Fatal(err)

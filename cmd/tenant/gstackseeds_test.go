@@ -6,12 +6,9 @@ import (
 	"testing"
 )
 
-// fakeSkillAdder satisfies the skillAdder interface installSkillSeeds takes.
-// Captures AddSkill calls so we can verify the bundle installs each seed
-// by-name without spinning up a real skills.Store.
 type fakeSkillAdder struct {
 	calls   []string
-	failOn  string // name → fail on this one (test partial-failure path)
+	failOn  string
 	failErr error
 }
 
@@ -23,9 +20,6 @@ func (f *fakeSkillAdder) AddSkill(name, desc, recipe string) error {
 	return nil
 }
 
-// installSkillSeeds installs every seed in the bundle. Each seed routes
-// through AddSkill so the embedding + persistence path is identical to a
-// manually-added skill.
 func TestInstallSkillSeeds_GStack(t *testing.T) {
 	f := &fakeSkillAdder{}
 	n, err := installSkillSeeds("gstack", f)
@@ -53,7 +47,6 @@ func TestInstallSkillSeeds_GStack(t *testing.T) {
 	}
 }
 
-// Unknown bundle → error, zero installed, zero AddSkill calls.
 func TestInstallSkillSeeds_UnknownBundle(t *testing.T) {
 	f := &fakeSkillAdder{}
 	n, err := installSkillSeeds("madeup", f)
@@ -71,11 +64,9 @@ func TestInstallSkillSeeds_UnknownBundle(t *testing.T) {
 	}
 }
 
-// Per-skill failure must NOT abort the bundle — operator gets a partial
-// install + a clear error naming the failure. Idempotent retry will heal.
 func TestInstallSkillSeeds_PartialFailureKeepsGoing(t *testing.T) {
 	f := &fakeSkillAdder{
-		failOn:  "founder-voice", // mid-catalog
+		failOn:  "founder-voice",
 		failErr: fmt.Errorf("embedder unavailable"),
 	}
 	n, err := installSkillSeeds("gstack", f)
@@ -93,9 +84,6 @@ func TestInstallSkillSeeds_PartialFailureKeepsGoing(t *testing.T) {
 	}
 }
 
-// Each catalog entry is well-formed: non-empty name + description + recipe,
-// unique name, one-line description (drives retrieval embedding), recipe
-// has substance (>100 chars).
 func TestGStackSeeds_CatalogShape(t *testing.T) {
 	if len(gstackSeeds) < 5 {
 		t.Errorf("expected at least 5 gstack skills (design doc), got %d", len(gstackSeeds))
@@ -122,7 +110,6 @@ func TestGStackSeeds_CatalogShape(t *testing.T) {
 			t.Errorf("%q: recipe is suspiciously short (%d chars)", s.Name, len(s.Recipe))
 		}
 	}
-	// Spot-check the 5 design-doc skills are present.
 	for _, want := range []string{
 		"investigate-systematically",
 		"boil-the-lake-completeness",
@@ -136,8 +123,6 @@ func TestGStackSeeds_CatalogShape(t *testing.T) {
 	}
 }
 
-// founder-voice skill recipe MUST enforce the banned-word list — if someone
-// refactors the recipe, this guards the discipline.
 func TestGStackSeeds_FounderVoiceCarriesBannedWords(t *testing.T) {
 	var voice *gstackSeedSkill
 	for i := range gstackSeeds {
@@ -158,8 +143,6 @@ func TestGStackSeeds_FounderVoiceCarriesBannedWords(t *testing.T) {
 	}
 }
 
-// investigate-systematically MUST embed the Iron Law + 3-strike rule — same
-// drift guard.
 func TestGStackSeeds_InvestigateCarriesIronLaw(t *testing.T) {
 	var inv *gstackSeedSkill
 	for i := range gstackSeeds {

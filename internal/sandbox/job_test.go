@@ -1,12 +1,5 @@
 package sandbox
 
-// job_test.go: a job ends whole (TEN-575). Close kills what the job started,
-// not only its first process, and a Tenant that dies takes its jobs with it.
-// "Tenant" here is this test binary run as a helper (TestMain), so the test
-// can kill it outright, the way a crash or an OOM kill ends it. What a host
-// job is on each system, and how to tell a process is gone, is in
-// job_unix_test.go and job_windows_test.go.
-
 import (
 	"bufio"
 	"context"
@@ -20,13 +13,8 @@ import (
 	"time"
 )
 
-// jobScript leaves a child running and prints its pid: what a dev server or a
-// watcher started from a shell looks like. It is the host job on Unix and, on
-// every system, the container job, which the container's own sh runs.
 const jobScript = "sleep 300 & echo $!; wait"
 
-// jobHelperMain is the helper "Tenant": it starts one job, prints
-// "leader=<pid> child=<pid> name=<container>" and waits to be killed.
 func jobHelperMain(mode string) int {
 	var p *Process
 	var err error
@@ -56,8 +44,6 @@ func jobHelperMain(mode string) int {
 	return 0
 }
 
-// startJobHelper runs the helper "Tenant" in mode and returns it with the
-// numbers it printed.
 func startJobHelper(t *testing.T, mode string, env ...string) (helper *exec.Cmd, leader, child int, name string) {
 	t.Helper()
 	helper = exec.Command(os.Args[0], "-test.run=^$")
@@ -116,8 +102,6 @@ func readChildPid(t *testing.T, p *Process) int {
 	return pid
 }
 
-// closeKillsTheJobsChildren starts the host job on b and closes it: the child
-// the job left running ends too.
 func closeKillsTheJobsChildren(t *testing.T, b Backend) {
 	t.Helper()
 	p, err := Start(context.Background(), b, hostJobArgv(), Policy{})
@@ -135,13 +119,8 @@ func closeKillsTheJobsChildren(t *testing.T, b Backend) {
 	t.Logf("the child ended %s after Close returned", took)
 }
 
-// Close ends the job's children too. It used to kill the first process only,
-// and a dev server a shell had started kept running.
 func TestHostJobCloseKillsItsChildren(t *testing.T) { closeKillsTheJobsChildren(t, Host()) }
 
-// A Tenant that dies, killed outright here, takes its host jobs with it. On
-// Unix the watcher sees its pipe close and kills the job's group; on Windows
-// the system ends the Job Object when its only handle, Tenant's, is gone.
 func TestHostJobDiesWithTenant(t *testing.T) {
 	helper, leader, child, _ := startJobHelper(t, "tenant-hostjob")
 	if !alive(leader) || !alive(child) {
@@ -157,7 +136,6 @@ func TestHostJobDiesWithTenant(t *testing.T) {
 	t.Logf("Tenant killed; its job and the job's child were gone %s later", time.Since(killed).Round(time.Millisecond))
 }
 
-// The context a job was started with ending is a kill too, of the whole job.
 func TestHostJobEndsWholeWhenItsContextEnds(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -172,9 +150,6 @@ func TestHostJobEndsWholeWhenItsContextEnds(t *testing.T) {
 	waitGone(t, "the job's child", child, 5*time.Second)
 }
 
-// A command that ends because Close asked it to, by itself when its input
-// closed and well inside the grace, still ends whole: what it started
-// detached is not let go then. An os_python runner ends this way.
 func TestHostJobCloseEndsWhatAPoliteCommandStartedDetached(t *testing.T) {
 	p, err := Start(context.Background(), Host(), politeJobArgv(), Policy{})
 	if err != nil {
@@ -194,11 +169,6 @@ func TestHostJobCloseEndsWhatAPoliteCommandStartedDetached(t *testing.T) {
 	waitGone(t, "what the command started detached", child, 5*time.Second)
 }
 
-// A command that ends on its own lets go of what it started detached: a
-// program opened for the person, a server started to stay. It is not ended
-// with the command, and from then on it is no job of Tenant's. (A child that
-// still holds the command's output keeps the command from ending instead, and
-// Close ends it: TestHostJobCloseKillsItsChildren.)
 func TestHostJobThatEndsLetsGoOfWhatItStartedDetached(t *testing.T) {
 	p, err := Start(context.Background(), Host(), detachedJobArgv(), Policy{})
 	if err != nil {
@@ -214,7 +184,7 @@ func TestHostJobThatEndsLetsGoOfWhatItStartedDetached(t *testing.T) {
 	if err := p.Wait(); err != nil {
 		t.Fatalf("the command: %v (stderr %q)", err, p.Stderr())
 	}
-	time.Sleep(500 * time.Millisecond) // a kill at the command's end would have landed by now
+	time.Sleep(500 * time.Millisecond)
 	if !alive(child) {
 		t.Fatal("what the command started detached was ended when the command ended")
 	}

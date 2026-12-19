@@ -20,39 +20,23 @@ import (
 	"tenant/internal/logs/event"
 )
 
-// TEN-239: push-invite pairing. Instead of exchanging an out-of-band secret
-// code, the inviter POSTs a pairing request to the peer's UNAUTHENTICATED /pair
-// endpoint; the peer's operator sees an Approve/Deny prompt carrying a 6-digit
-// PIN that must match the inviter's screen (the second factor — it defeats a
-// stranger spoofing a trusted name on an open port, since only the real inviter
-// can tell the approver the PIN out of band). On approve the peer mints a token
-// and TOFU-pins the inviter; the resulting peer record is identical to the
-// code-exchange flow (TEN-183), so the listener/client are unchanged.
-
-// pairPath is the listener path the inviter POSTs to. Separate from the
-// bearer-gated MCP root so it can be unauthenticated yet only ever create a
-// pending approval — it reads nothing.
 const pairPath = "/pair"
 
-// maxPairBody caps the pairing request body (anti-abuse).
 const maxPairBody = 4 << 10
 
-// PairRequest is what the inviter POSTs to /pair.
 type PairRequest struct {
-	Name       string `json:"name"`        // inviter's self-name (the peer labels them this)
-	InstanceID string `json:"instance_id"` // inviter's stable id
-	PIN        string `json:"pin"`         // 6 digits, shown on the inviter's screen
+	Name       string `json:"name"`
+	InstanceID string `json:"instance_id"`
+	PIN        string `json:"pin"`
 }
 
-// PairResponse is what the accepter returns on approval.
 type PairResponse struct {
-	Name        string `json:"name"`        // accepter's self-name
-	InstanceID  string `json:"instance_id"` // accepter's stable id
-	Fingerprint string `json:"fingerprint"` // accepter's cert fp (the dialer pins this)
-	Token       string `json:"token"`       // bearer the dialer presents
+	Name        string `json:"name"`
+	InstanceID  string `json:"instance_id"`
+	Fingerprint string `json:"fingerprint"`
+	Token       string `json:"token"`
 }
 
-// GeneratePIN returns a uniformly-random 6-digit PIN (as a zero-padded string).
 func GeneratePIN() (string, error) {
 	n, err := rand.Int(rand.Reader, big.NewInt(1000000))
 	if err != nil {
@@ -61,7 +45,6 @@ func GeneratePIN() (string, error) {
 	return fmt.Sprintf("%06d", n.Int64()), nil
 }
 
-// FormatPIN renders a PIN as "123 456" for readability.
 func FormatPIN(pin string) string {
 	if len(pin) == 6 {
 		return pin[:3] + " " + pin[3:]
@@ -69,11 +52,6 @@ func FormatPIN(pin string) string {
 	return pin
 }
 
-// pairLimiter bounds concurrent pending pairing approvals so a flood can't spam
-// the operator with prompts. A global cap (max) bounds the total, AND each
-// source key (the remote host) may hold at most ONE pending slot — so a single
-// unauthenticated client can't monopolize every slot and 429 legitimate
-// pairings. Excess requests get 429 immediately.
 type pairLimiter struct {
 	mu     sync.Mutex
 	max    int
@@ -104,10 +82,6 @@ func (p *pairLimiter) release(key string) {
 	p.mu.Unlock()
 }
 
-// handlePair is the unauthenticated /pair handler. It validates the request,
-// raises the operator Approve/Deny prompt (with the PIN), and on approval mints
-// a token, stores the inviter as an accept-side peer (all-deny share), and
-// returns this instance's identity + token. Rate-limited; fails closed.
 func (l *Listener) handlePair(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "POST only", http.StatusMethodNotAllowed)
@@ -119,7 +93,7 @@ func (l *Listener) handlePair(w http.ResponseWriter, r *http.Request) {
 	}
 	srcKey := r.RemoteAddr
 	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
-		srcKey = host // one pending pairing per source host
+		srcKey = host
 	}
 	if !l.pairLimiter.acquire(srcKey) {
 		PairThrottled.Log(r.Context(), "remote", r.RemoteAddr)
@@ -147,7 +121,6 @@ func (l *Listener) handlePair(w http.ResponseWriter, r *http.Request) {
 	prompt := fmt.Sprintf("peer %q (%s) wants to pair — PIN %s.\nApprove ONLY if that PIN matches what their screen shows.",
 		req.Name, r.RemoteAddr, FormatPIN(req.PIN))
 
-	// Bound the wait so a never-answered prompt doesn't pin a slot for long.
 	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 	defer cancel()
 	if !l.pairApprover(ctx, prompt) {
@@ -162,11 +135,6 @@ func (l *Listener) handlePair(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	// Store the inviter as an accept-side peer (they dial us). All-deny share.
-	// The remote chose req.Name; if that collides with an EXISTING peer that is a
-	// DIFFERENT instance, file under a uniquified name so an approved pairing can
-	// never silently overwrite (de-authenticate) a trusted peer. A same-instance
-	// collision is a legitimate re-pair and refreshes in place.
 	name := uniqueAcceptName(l.store, req.Name, req.InstanceID)
 	if err := l.store.Put(&Peer{
 		Name:       name,
@@ -190,9 +158,6 @@ func (l *Listener) handlePair(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// uniqueAcceptName returns name unchanged when it's free or already belongs to
-// the same instance (a re-pair); otherwise it appends -2, -3, … so a new peer
-// never clobbers an existing DIFFERENT peer's record.
 func uniqueAcceptName(s *Store, name, instanceID string) string {
 	existing, ok := s.Get(name)
 	if !ok || existing.InstanceID == instanceID {
@@ -219,13 +184,6 @@ func isSixDigits(s string) bool {
 	return true
 }
 
-// RequestPair is the INVITER side: POST a pairing request to the peer at
-// baseURL and return the peer's response. Over https the peer's cert is NOT
-// pre-pinned (no fingerprint yet) — we capture it via a TOFU verifier and
-// cross-check it against the fingerprint the peer reports, so a response-body
-// lie can't substitute a different cert. The operator-confirmed PIN is the
-// trust anchor. overlay ⇒ plain HTTP (no TLS). The supplied ctx should carry a
-// generous timeout (approval is interactive).
 func RequestPair(ctx context.Context, baseURL string, req PairRequest, overlay bool) (_ *PairResponse, err error) {
 	ctx, act := event.Start(ctx, PairInvite, "url", baseURL)
 	defer act.End(&err)
@@ -233,7 +191,7 @@ func RequestPair(ctx context.Context, baseURL string, req PairRequest, overlay b
 	tr := &http.Transport{}
 	if !overlay && strings.HasPrefix(strings.ToLower(baseURL), "https://") {
 		tr.TLSClientConfig = &tls.Config{
-			InsecureSkipVerify: true, // TOFU: no fingerprint yet; the PIN+approval is the trust
+			InsecureSkipVerify: true,
 			VerifyConnection: func(cs tls.ConnectionState) (err error) {
 				capturedFP, err = checkServer(cs)
 				return err
@@ -271,8 +229,6 @@ func RequestPair(ctx context.Context, baseURL string, req PairRequest, overlay b
 	if pr.Token == "" {
 		return nil, fmt.Errorf("peer approved but returned no token")
 	}
-	// Cross-check: the cert the peer actually served must match the fingerprint
-	// it claims (defeats a man-in-the-middle returning someone else's fp).
 	if !overlay && capturedFP != "" {
 		if pr.Fingerprint == "" {
 			return nil, fmt.Errorf("peer served TLS but reported no cert fingerprint to pin")

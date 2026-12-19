@@ -1,10 +1,5 @@
 package x
 
-// White-box tests. No live X here and no API keys solicited: every X
-// endpoint is an httptest server returning the exact API v2 wire JSON,
-// and the OAuth2/PKCE token paths (the security boundary) are decoded
-// and asserted against real crypto.
-
 import (
 	"encoding/json"
 	"net/http"
@@ -17,8 +12,6 @@ import (
 	"tenant/internal/model"
 )
 
-// rewriteDoer sends every request to the test server regardless of the
-// hard-coded api.twitter.com host the client builds.
 type rewriteDoer struct {
 	base *url.URL
 	c    *http.Client
@@ -40,7 +33,6 @@ func doerTo(t *testing.T, srv *httptest.Server) rewriteDoer {
 	return rewriteDoer{base: u, c: srv.Client()}
 }
 
-// writeStore drops a PKCE token store on disk and returns its path.
 func writeStore(t *testing.T, s tokenStore) string {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), "x-token.json")

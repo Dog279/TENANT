@@ -9,31 +9,17 @@ import (
 	"tenant/internal/cmdreg"
 )
 
-// DesktopControl is this machine's switch for computer use (/computer): the
-// desktop_* tools, which show the model the screen and work the pointer and the
-// keyboard. cmd/tenant's desktopCtl implements it.
 type DesktopControl interface {
-	// Built reports whether the screen tools are built for this operating
-	// system at all.
 	Built() bool
 	Enabled() bool
-	// Set turns the switch and saves it. It takes effect at once. surface
-	// names where it was turned, for the log.
 	Set(on bool, surface string) error
 }
 
 const computerUsage = "usage: /computer [status] | enable | disable   (add --fleet <name> for one fleet machine)"
 
-// slashComputer is /computer (and /desktop, the name it had first): the
-// operator's switch for computer use, on this machine, or with --fleet on
-// one of the fleet's. The switch sits above the approvals: off, the screen
-// tools are not offered and nothing else turns them on; on, each look and
-// each action is asked about until /permissions set computer says otherwise.
 func slashComputer(m *model, line string) tea.Cmd {
 	_, _, arg := slashParts(line)
 	words := strings.Fields(strings.ToLower(arg))
-	// --fleet <name>: the same switch on a fleet machine, which /fleet keeps
-	// (a machine's name is matched as /fleet matches it).
 	if i := slices.Index(words, "--fleet"); i >= 0 {
 		rest := slices.Concat(words[:i], words[min(i+2, len(words)):])
 		if i+1 >= len(words) || len(rest) > 1 {
@@ -76,7 +62,6 @@ func slashComputer(m *model, line string) tea.Cmd {
 	return nil
 }
 
-// desktopCommands is the switch for computer use.
 func desktopCommands() []*slashCommand {
 	return []*slashCommand{
 		{Names: []string{"/computer", "/desktop"}, Section: "safety", Run: slashComputer,

@@ -20,46 +20,26 @@ import (
 	"tenant/internal/model"
 )
 
-// memControl implements tui.MemoryControl: inspect the memory tiers,
-// search, and the limited editing surface (forget; soul view + .md
-// import). The soul is view-only here — updated by importing a file or
-// editing the TOML in the OS — per the chosen design.
 type memControl struct {
-	episodic *episodic.Store
-	semantic *semantic.Store
-	skills   *skills.Store
-	embedder model.Embedder
-	distill  *improve.DistillJob
-	cfgDir   string
-	agentID  string
-	// dataDir finds the archive, for the inspector's source turns, and
-	// embedderID tags a fact version saved from the dashboard (TEN-297).
+	episodic   *episodic.Store
+	semantic   *semantic.Store
+	skills     *skills.Store
+	embedder   model.Embedder
+	distill    *improve.DistillJob
+	cfgDir     string
+	agentID    string
 	dataDir    string
 	embedderID string
-	// soulLive is the SAME live-soul holder the agent reads each turn.
-	// Soul edits swap in a fresh *soul.Soul (pointer swap, not in-place
-	// mutation) so they take effect next turn without a restart and
-	// without racing the assembler's mid-turn Render.
-	soulLive *soul.Live
+	soulLive   *soul.Live
 
-	// profile is the SAME *userprofile.Profile the agent renders each turn;
-	// profileRefresh re-synthesizes it (shared with the background job, so
-	// it serializes internally). Both optional.
 	profile        *userprofile.Profile
 	profileRefresh func(context.Context) (bool, error)
 
-	// working is the SAME *working.Set the agent's turn loop appends to —
-	// read (Len) for the T1 count on the dashboard status page. Optional.
 	working *working.Set
 
-	// expand rehydrates the latest compaction summary's source span from the
-	// archive for the dashboard's Compaction provenance page (TEN-104). Set
-	// AFTER the agent is constructed (memControl is built before the agent);
-	// nil = the page renders "nothing compacted yet."
 	expand func(context.Context) (*agent.CompactionExpansion, error)
 }
 
-// ProfileView shows the synthesized always-on user model (T0-adjacent).
 func (c memControl) ProfileView() string {
 	if c.profile == nil || !c.profile.HasContent() {
 		return "no user profile yet — it's synthesized from learned facts in the background. " +
@@ -68,7 +48,6 @@ func (c memControl) ProfileView() string {
 	return "user profile (learned, injected every turn):\n\n" + c.profile.Body()
 }
 
-// ProfileRefresh re-synthesizes the user profile from current facts now.
 func (c memControl) ProfileRefresh() string {
 	if c.profileRefresh == nil {
 		return "user-profile synthesis is not available in this session"
@@ -83,8 +62,6 @@ func (c memControl) ProfileRefresh() string {
 	return "user profile refreshed:\n\n" + c.profile.Body()
 }
 
-// profileJob adapts the shared profile-refresh closure to improve.Job so
-// the scheduler re-synthesizes the user model on a cadence.
 type profileJob struct {
 	refresh func(context.Context) (bool, error)
 }
@@ -173,7 +150,7 @@ func (c memControl) Recent(n int) string {
 		n = 10
 	}
 	eps, _ := c.episodic.List(context.Background(), episodic.ListFilter{AgentIDs: []string{c.agentID}, Limit: 300})
-	if len(eps) > n { // List is chronological; take the most recent tail
+	if len(eps) > n {
 		eps = eps[len(eps)-n:]
 	}
 	if len(eps) == 0 {
@@ -181,7 +158,7 @@ func (c memControl) Recent(n int) string {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "recent episodes (%d)  [✓ acked · ✗ undone]:\n", len(eps))
-	for i := len(eps) - 1; i >= 0; i-- { // newest first
+	for i := len(eps) - 1; i >= 0; i-- {
 		e := eps[i]
 		fmt.Fprintf(&b, "  %s [ep:%d %s] %s -> %s\n", feedbackMark(e.UserFeedback), e.ID, e.Timestamp.Format("01-02 15:04"), clip(e.Prompt, 50), clip(e.Response, 60))
 	}
@@ -223,15 +200,8 @@ func (c memControl) SoulView() string {
 	return "soul file (edit here or import): " + p + "\n\n" + sl.Render()
 }
 
-// soulImportCap caps per-file size when importing a folder — the soul
-// rides ReserveSoul (~2K tokens), so a huge file (e.g. a 17KB CLAUDE.md)
-// is skipped rather than blowing the budget.
 const soulImportCap = 12000
 
-// SoulImport replaces the soul's operating Instructions with markdown
-// content. The path may be a single .md file OR a directory (imports
-// every .md/.txt in it, skipping oversized ones). View-only otherwise —
-// this is the edit path.
 func (c memControl) SoulImport(path string) string {
 	path = expandPath(path)
 	info, err := os.Stat(path)
@@ -283,9 +253,6 @@ func (c memControl) SoulImport(path string) string {
 	if err := sl.Save(c.cfgDir); err != nil {
 		return "import save failed: " + err.Error()
 	}
-	// Swap the agent's live soul so it applies next turn (no restart).
-	// Pointer swap, not in-place mutation — a turn mid-Render keeps its
-	// snapshot, the next turn sees this one.
 	c.soulLive.Store(sl)
 	msg := fmt.Sprintf("imported %d block(s) from %s — live next turn", len(items), strings.Join(imported, ", "))
 	if len(skipped) > 0 {
@@ -294,8 +261,6 @@ func (c memControl) SoulImport(path string) string {
 	return msg
 }
 
-// RulesView shows the agent's operating rules — the soul's Instructions
-// block, which is what import populates and what's injected every turn.
 func (c memControl) RulesView() string {
 	sl, err := soul.Load(c.cfgDir, c.agentID)
 	if err != nil || len(sl.Instructions.Items) == 0 {
@@ -320,9 +285,6 @@ func (c memControl) Distill() string {
 	return "distilled: " + res.Summary
 }
 
-// mdParagraphs splits markdown into blank-line-separated paragraphs,
-// collapsing internal whitespace and stripping leading bullet/heading
-// markers — each becomes one operating instruction.
 func mdParagraphs(s string) []string {
 	var out []string
 	for _, para := range strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n\n") {

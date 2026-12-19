@@ -12,9 +12,6 @@ import (
 	"tenant/internal/procprotect"
 )
 
-// The system's log can be reached by this account: the event source
-// registers on Windows, the syslog socket connects elsewhere. Nothing is
-// written.
 func TestSystemLogOpens(t *testing.T) {
 	l, err := openSystemLog()
 	if err != nil {
@@ -28,15 +25,6 @@ func TestSystemLogOpens(t *testing.T) {
 	}
 }
 
-// TestSystemLogLive writes one line to this machine's real system log, under
-// a name of its own. Nothing can take a line back out of that log, so it
-// runs only when asked: TENANT_LIVE_SYSTEM_LOG=1. On a Mac it reads its own
-// line back and fails without it: a write that returned no error went
-// nowhere there once (TEN-651). Elsewhere, read it back by hand:
-//
-//	Windows  Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='TenantTest'} -MaxEvents 1 | Format-List
-//	Linux    journalctl -t tenant-test -n 1
-//	macOS    /usr/bin/log show --last 5m --predicate 'eventMessage CONTAINS "TEN-535"'
 func TestSystemLogLive(t *testing.T) {
 	if os.Getenv("TENANT_LIVE_SYSTEM_LOG") != "1" {
 		t.Skip("TENANT_LIVE_SYSTEM_LOG=1 writes one line to this machine's system log")
@@ -54,8 +42,6 @@ func TestSystemLogLive(t *testing.T) {
 	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(500 * time.Millisecond) {
 		out, err := procprotect.CombinedOutput(exec.Command("/usr/bin/log", "show", "--last", "2m", "--style", "compact",
 			"--predicate", `eventMessage CONTAINS "`+mark+`"`))
-		// The reader's own start is logged with its arguments, the mark among
-		// them: the line that counts is the one that says what was written.
 		for _, line := range strings.Split(string(out), "\n") {
 			if strings.Contains(line, mark) && strings.Contains(line, "written by go test") && !strings.Contains(line, "log run noninteractively") {
 				return

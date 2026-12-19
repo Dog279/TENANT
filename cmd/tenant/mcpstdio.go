@@ -1,13 +1,5 @@
 package main
 
-// mcpstdio.go runs the local MCP servers config.json lists under mcp_servers
-// (TEN-318). A server is third-party code, so it never runs in Tenant's
-// process: it runs out of process under the execution sandbox — the
-// restricted backend unless the operator names another — and speaks MCP over
-// its stdin and stdout. Its tools are gated like a remote connector's (trust,
-// tool rules, the approval gate), and `tenant permissions effective` shows
-// where it runs and what bounds it.
-
 import (
 	"context"
 	"fmt"
@@ -26,14 +18,10 @@ import (
 	"tenant/internal/toolmux"
 )
 
-// mcpServerNames are the names a local server may have: its connector label
-// is mcp:<name>.
 var mcpServerNames = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
 
-// mcpServerBackends are the sandbox backends a local server may run under.
 var mcpServerBackends = []string{"restricted", "jobobject", "host"}
 
-// mcpServerPlan is a validated local server: its backend and its boundary.
 type mcpServerPlan struct {
 	Server  config.MCPServer
 	Label   string
@@ -41,14 +29,6 @@ type mcpServerPlan struct {
 	Policy  sandbox.Policy
 }
 
-// planMCPServer validates a server and builds its sandbox policy. The
-// defaults are those of a confined process:
-//   - the restricted backend;
-//   - no network;
-//   - a work dir of its own, <data>/mcp/<name>;
-//   - Tenant's config and data dirs, its binary and (confined) the local
-//     credential stores denied;
-//   - a scrubbed environment plus what env_pass and env_set add.
 func planMCPServer(s config.MCPServer, cfgDir, dataDir string) (mcpServerPlan, error) {
 	if !mcpServerNames.MatchString(s.Name) {
 		return mcpServerPlan{}, fmt.Errorf("mcp_servers: name %q must be letters, digits, '-' or '_' (at most 64)", s.Name)
@@ -109,13 +89,6 @@ func planMCPServer(s config.MCPServer, cfgDir, dataDir string) (mcpServerPlan, e
 	return mcpServerPlan{Server: s, Label: "mcp:" + s.Name, Backend: backend, Policy: pol}, nil
 }
 
-// mcpStdioOpener starts plan's server under its sandbox and connects to it.
-// The process lives as long as the context the mux passes (the command's).
-// Its lifetime is a Server activity in its log, mcp.<name> (logging v2
-// §8.4): the process's own lines (its start with the pid, its stderr, line
-// by line, its exit) and the Connection over its stdio belong to it, and its
-// environment carries it. The stderr tail it keeps still explains a server
-// that fails to start.
 func mcpStdioOpener(plan mcpServerPlan) toolmux.StdioOpener {
 	return func(ctx context.Context, trustAnnotations bool, policy mcpremote.Policy) (_ plugin, _ func(), err error) {
 		ctx, act := event.Start(mcpremote.WithServerLog(ctx, plan.Label), mcpremote.Server, "server", plan.Label,
@@ -123,13 +96,11 @@ func mcpStdioOpener(plan mcpServerPlan) toolmux.StdioOpener {
 		var proc *sandbox.Process
 		defer func() {
 			if proc == nil {
-				act.End(&err) // it never ran; once it has, its exit ends the activity
+				act.End(&err)
 			}
 		}()
 		b, err := sandbox.For(plan.Backend)
 		if err != nil {
-			// Fail closed: a server that asked to be confined never runs unconfined
-			// unless the operator says so for it.
 			return nil, nil, fmt.Errorf("%s: its %s sandbox is not available here (%v); to run it unconfined, set \"sandbox\": \"host\" for this server in mcp_servers", plan.Label, plan.Backend, err)
 		}
 		if err := os.MkdirAll(plan.Policy.WorkDir, 0o700); err != nil {
@@ -158,9 +129,9 @@ func mcpStdioOpener(plan mcpServerPlan) toolmux.StdioOpener {
 					switch {
 					case p.Killed():
 						mcpremote.ServerKilled.Log(ctx, "server", plan.Label, "pid", p.Pid(), "grace", serverGrace)
-						err = nil // Tenant stopped it
+						err = nil
 					case ctx.Err() != nil:
-						err = nil // Tenant stopped it: a shutdown
+						err = nil
 					}
 					act.End(&err)
 				}()
@@ -180,19 +151,13 @@ func mcpStdioOpener(plan mcpServerPlan) toolmux.StdioOpener {
 	}
 }
 
-// serverGrace is how long a local server has to exit once its stdin closes.
 const serverGrace = 5 * time.Second
 
-// processStdin is a server's stdin whose Close ends it the way the stdio
-// transport says to: close its input, wait, then kill it.
 type processStdin struct{ p *sandbox.Process }
 
 func (s processStdin) Write(b []byte) (int, error) { return s.p.Stdin().Write(b) }
 func (s processStdin) Close() error                { return s.p.Close(serverGrace) }
 
-// registerMCPServers registers every configured local server as a connector
-// and starts it in the background, as remote connectors reconnect at launch.
-// A server whose config is invalid is skipped with a warning in its log.
 func registerMCPServers(mux *toolMux, lc *launchConfig, cfgDir, dataDir string) {
 	if lc == nil {
 		return
@@ -215,25 +180,20 @@ func registerMCPServers(mux *toolMux, lc *launchConfig, cfgDir, dataDir string) 
 	}
 }
 
-// effectiveIntegration is one integration and where its code runs (TEN-318):
-// a first-party plugin in Tenant's process; an MCP server out of it, remote
-// over HTTP or local under the sandbox, with what that sandbox enforces here.
 type effectiveIntegration struct {
 	Name       string   `json:"name"`
-	Kind       string   `json:"kind"` // first-party | remote-mcp | local-mcp
-	Runs       string   `json:"runs"` // in-process | remote | sandboxed | unconfined
+	Kind       string   `json:"kind"`
+	Runs       string   `json:"runs"`
 	Backend    string   `json:"backend,omitempty"`
 	Isolation  string   `json:"isolation,omitempty"`
-	Filesystem string   `json:"filesystem,omitempty"` // enforced | partial | none
+	Filesystem string   `json:"filesystem,omitempty"`
 	Network    string   `json:"network,omitempty"`
 	NetPolicy  string   `json:"network_policy,omitempty"`
 	Env        string   `json:"env,omitempty"`
-	Limits     []string `json:"limits,omitempty"` // the requested caps this backend applies
+	Limits     []string `json:"limits,omitempty"`
 	Problem    string   `json:"problem,omitempty"`
 }
 
-// effectiveIntegrations lists the configured integrations: the first-party
-// plugins among tools, then remote and local MCP servers.
 func effectiveIntegrations(tools []string, lc *launchConfig, remotes []string, cfgDir, dataDir string) []effectiveIntegration {
 	var out []effectiveIntegration
 	for _, d := range plugins().All() {
@@ -278,7 +238,6 @@ func effectiveIntegrations(tools []string, lc *launchConfig, remotes []string, c
 	return out
 }
 
-// integrationLine is one integration in `tenant permissions effective`.
 func integrationLine(in effectiveIntegration) string {
 	switch in.Kind {
 	case "first-party":

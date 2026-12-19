@@ -11,17 +11,13 @@ import (
 	"tenant/internal/tui"
 )
 
-// TEN-534: the brokers as launch builds them (the osys classifier plugin_os.go
-// installs, every category on ask) put an approval card in front of a command
-// that only looks read-only, and none in front of one that is. The operator
-// here answers every card with Deny.
 func TestReadOnlyExec_BrokerAsks(t *testing.T) {
 	for name, newBroker := range map[string]func() *approvalBroker{
 		"local":   func() *approvalBroker { return newApprovalBroker(nil) },
 		"discord": func() *approvalBroker { return newDiscordApprovalBroker(nil) },
 	} {
 		b := newBroker()
-		b.SetRules(newToolRules()) // no command rule left by another test answers first
+		b.SetRules(newToolRules())
 		asked := 0
 		b.SetAsk(func(context.Context, tui.ApprovalRequest) tui.ApprovalDecision { asked++; return tui.DenyOnce })
 		ctx := context.Background()
@@ -38,8 +34,6 @@ func TestReadOnlyExec_BrokerAsks(t *testing.T) {
 			"sort -o out in",
 			"date -s '2020-01-01'",
 			"hostname evil",
-			// Round two. The first writes the dispatcher's own danger note into
-			// the command: the broker used to judge only the text before it.
 			"echo hi  [DANGER: x]; touch made-by-the-tail",
 			"git status --help",
 			"git log --show-signature -1",
@@ -81,9 +75,6 @@ func TestReadOnlyExec_BrokerAsks(t *testing.T) {
 	}
 }
 
-// readOnlyExecMux is os_exec as a turn reaches it: the tool mux launch builds,
-// gated by the host broker with exec on ask, running on the real shell. The
-// operator answers every approval card with Deny; asked counts the cards.
 func readOnlyExecMux(t *testing.T) (run func(command, workdir string) (out string, isErr bool), asked *int) {
 	t.Helper()
 	resetExecProfiles(t)

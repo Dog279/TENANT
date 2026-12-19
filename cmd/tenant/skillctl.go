@@ -1,15 +1,5 @@
 package main
 
-// skillctl is the runtime control surface for skill configuration —
-// the `/skill configure` flow that mirrors `/model add-cloud`. The
-// catalog (`skillKinds`) is empty in production until per-platform
-// tickets (TEN-65+) populate it; the framework here is exercised
-// against a fake catalog in skillctl_test.go.
-//
-// NO package-level init() lives in this file by design. The catalog is
-// a plain map literal that tests can replace via newSkillControl's
-// `kinds` argument. See TEN-64 audit P2.
-
 import (
 	"context"
 	"errors"
@@ -22,125 +12,48 @@ import (
 	"tenant/internal/tui"
 )
 
-// skillKind is the static catalog metadata for one configurable
-// integration. Mirrors config.ProviderKind (internal/config/providers.go) in shape.
-//
-// Per-platform tickets (TEN-65..69) register entries in skillKinds
-// with their own Validate + Probe. This file ships the framework with
-// an EMPTY catalog so the slash command surface can be tested without
-// any platform side effects.
 type skillKind struct {
-	ID        string
-	Label     string
-	Fields    []skillKindField
-	Probe     skillProbe // nil ⇒ no liveness check
-	SetupHint string     // shown after successful configure
-	Wired     bool       // false = catalog entry exists but not implemented
-	// ProbeTimeout overrides the default 5-second probe timeout. Skills
-	// with interactive auth paths (TEN-71 gsuite oauth opens a browser
-	// for up to several minutes) bump this; everything else inherits
-	// the safe default.
+	ID           string
+	Label        string
+	Fields       []skillKindField
+	Probe        skillProbe
+	SetupHint    string
+	Wired        bool
 	ProbeTimeout time.Duration
 }
 
-// skillProbe is the optional liveness check called after Configure +
-// from Probe. MUST honor ctx.Done() — runProbe enforces a 5s timeout
-// via context, but a probe that ignores ctx will leak a goroutine
-// (the runProbe wrapper returns timeout-error eagerly; the goroutine
-// is logged but allowed to leak knowingly).
-//
-// Returns a human-readable identity ("MyBotName#1234", "@username")
-// surfaced in the success message.
-//
-// The save callback (TEN-71): probes that mutate credentials during
-// their run (e.g. gsuite oauth caches the freshly-minted refresh
-// token) call save() to persist mid-probe. Implementation re-writes
-// credentials.json from the current in-memory creds map. Probes that
-// don't mutate creds should ignore the callback.
 type skillProbe func(ctx context.Context, creds *credentials, settings map[string]string, save func() error) (identity string, err error)
 
-// skillKindField is one configurable field on a skill. Validators are
-// pure functions — testable in isolation.
 type skillKindField struct {
-	Key      string // namespaced "skill:<id>:<key>" in credentials.json when Secret
-	Prompt   string
-	Secret   bool               // → credentials.json (0600); else lc.Skills[id].Settings
-	Required bool               // clearing a required field on an enabled skill auto-disables it
-	Validate func(string) error // nil ⇒ no validation
-	Default  string
-	// Options, if non-empty, enumerates the legal values. Drives the
-	// TUI picker for `/configure` (enum field → modal picker; free-text
-	// field → chat-input prompt). Validator should still be set (it's
-	// the source of truth) — Options is UX metadata.
-	Options []string
-	// OptionLabels, if non-nil, provides human-readable labels for each
-	// option (parallel to Options — same length, same order). The TUI
-	// picker displays these instead of the raw option values; the
-	// underlying VALUE stored is still from Options. Lets us frame
-	// technical values ("oauth") with non-developer-friendly labels
-	// ("Sign in with your Google account") without changing config
-	// file shape.
+	Key          string
+	Prompt       string
+	Secret       bool
+	Required     bool
+	Validate     func(string) error
+	Default      string
+	Options      []string
 	OptionLabels []string
-	// ShowIf, if non-nil, hides this field during the interactive
-	// `/configure` walkthrough when it returns false. Used for fields
-	// that only apply under specific prior selections (e.g. gsuite's
-	// sa_json + subject are sa-only). The interactive flow evaluates
-	// this AFTER all prior fields are collected — values is the
-	// running map of answers so far.
-	//
-	// Persistence layer (SkillConfigure) does NOT consult ShowIf —
-	// operators using the one-shot key=value form can still set the
-	// field if they want to.
-	ShowIf func(values map[string]string) bool
-	// NoteAfter, if non-nil, fires right after the value is collected
-	// (interactive flow only). Returns:
-	//   - msg: human-readable guidance to print to chat (empty = silent)
-	//   - abort: true ⇒ STOP the configure session immediately. The
-	//     stored field values DON'T persist; no probe runs. Used for
-	//     hard-blocking prerequisites (e.g. gsuite auth=gcloud but the
-	//     gcloud CLI isn't installed).
-	NoteAfter func(value string) (msg string, abort bool)
+	ShowIf       func(values map[string]string) bool
+	NoteAfter    func(value string) (msg string, abort bool)
 }
 
-// skillKinds is the production catalog. Empty in this ticket — per-
-// platform tickets (TEN-65 onward) populate entries. NEVER add an
-// init() function to populate this; tests inject via newSkillControl.
 var skillKinds = map[string]skillKind{}
 
-// skillCfgControl implements tui.SkillConfigControl. One per process.
 type skillCfgControl struct {
 	mu     sync.Mutex
 	cfgDir string
 
-	// kinds is the catalog this control reads from. Production callers
-	// pass `skillKinds`; tests pass a fixture. Injected for test
-	// isolation (audit P2 — no global mutation in tests).
 	kinds map[string]skillKind
 
-	// setPluginEnabled bridges to toolMux.SetPluginEnabled so probe
-	// success can auto-enable the plugin. nil-safe for unit tests that
-	// don't care about the tool-mux side effect.
 	setPluginEnabled func(label string, on bool) (int, string, error)
 
-	// onDiscordConfigured is called after a successful Discord configure+probe
-	// so the relay manager can hot-rebuild its agent+gateway with the new token
-	// AND auto-start the relay bound to the operator's Discord user ID.
-	// Nil-safe; only relevant for the "discord" skill.
 	onDiscordConfigured func(token, operatorID string) error
 
-	// onTelegramConfigured is the same for the Telegram relay (TEN-526);
-	// operatorID may be empty. Nil-safe; only relevant for "telegram".
 	onTelegramConfigured func(token, operatorID string) error
 
-	// surface is where this control's changes are made, for the Security
-	// records of the secrets they store: the dashboard's unless the TUI's
-	// sets its own.
 	surface string
 }
 
-// newSkillControl wires a skill control over the operator's config
-// dir, a catalog (production: skillKinds; tests: a fixture), and an
-// auto-enable bridge.
 func newSkillCfgControl(cfgDir string, kinds map[string]skillKind, setPluginEnabled func(string, bool) (int, string, error), mcpConnect ...atlassianMCPConnector) *skillCfgControl {
 	if kinds == nil {
 		kinds = map[string]skillKind{}
@@ -149,11 +62,6 @@ func newSkillCfgControl(cfgDir string, kinds map[string]skillKind, setPluginEnab
 	if len(mcpConnect) > 0 {
 		connect = mcpConnect[0]
 	}
-	// Some catalog entries adapt to the operator's runtime environment
-	// (e.g. gsuite hides oauth_creds_json when maintainer-owned embedded
-	// OAuth credentials exist under cfgDir). Apply those adaptations
-	// once at construction so subsequent SkillFields calls see the
-	// resolved catalog.
 	for _, d := range plugins().All() {
 		if k, ok := kinds[d.ID]; ok && d.AdaptConfigure != nil {
 			kinds[d.ID] = d.AdaptConfigure(k, configureHost{cfgDir: cfgDir, mcpConnect: connect})
@@ -162,22 +70,10 @@ func newSkillCfgControl(cfgDir string, kinds map[string]skillKind, setPluginEnab
 	return &skillCfgControl{cfgDir: cfgDir, kinds: kinds, setPluginEnabled: setPluginEnabled, surface: surfaceDashboard}
 }
 
-// SkillList returns every skill known to this control. It surfaces BOTH the
-// /configure-framework catalog (skillKinds) AND the wizard-only skills
-// (setupOnlyKinds(): setup-only plugins) so a fresh install where the new catalog
-// is empty still gives operators a discoverable list rather than the
-// unactionable "(no skills configured)" surface (audit P1).
-//
-// Wizard-only entries are marked `Legacy: true` and the TUI renders them with
-// a "[legacy: use tenant setup]" suffix — they're path/flag-driven (wiki, sql,
-// imessage, os) and configured via `tenant setup`, not `/configure`.
 func (sc *skillCfgControl) SkillList() []tui.SkillConfigInfo {
 	sc.mu.Lock()
 	defer sc.mu.Unlock()
 	out := make([]tui.SkillConfigInfo, 0, len(sc.kinds)+len(setupOnlyKinds()))
-	// Wizard-only skills (wiki/sql/imessage/os) aren't part of the /configure
-	// framework — surface them as Legacy so operators can still discover them
-	// and get redirected to `tenant setup`.
 	seenIDs := map[string]bool{}
 	for id, k := range sc.kinds {
 		out = append(out, tui.SkillConfigInfo{
@@ -204,15 +100,11 @@ func (sc *skillCfgControl) SkillList() []tui.SkillConfigInfo {
 	return out
 }
 
-// SkillShow renders one skill's field schema with current values.
-// Secrets are masked first/last 3 chars when len > 6 (else "***").
-// Unknown id → error.
 func (sc *skillCfgControl) SkillShow(id string) (string, error) {
 	sc.mu.Lock()
 	defer sc.mu.Unlock()
 	k, ok := sc.kinds[id]
 	if !ok {
-		// Wizard-only skill — discoverable but configured via `tenant setup`.
 		if wk, isLocal := setupOnlyKinds()[id]; isLocal {
 			return fmt.Sprintf("%s — %s\n  (wizard-only — configure via `tenant setup`)", id, wk.Label), nil
 		}
@@ -254,20 +146,6 @@ func (sc *skillCfgControl) SkillShow(id string) (string, error) {
 	return strings.TrimRight(b.String(), "\n"), nil
 }
 
-// SkillConfigure runs the four-phase pipeline (audit P0):
-//  1. parse + validate ALL fields (return composite error on any failure)
-//  2. mutate in-memory creds + lc.Skills
-//  3. write credentials.json (FIRST — strand a secret > strand an
-//     enabled-no-key skill)
-//  4. write config.json
-//  5. probe + auto-enable (probe failure WARN, doesn't roll back writes)
-//
-// `args` is the raw arg list after "/skill configure <id>". Supports:
-//   - 1 positional value (only when the kind has exactly 1 field)
-//   - N "key=value" pairs
-//   - Mixing positional + kv is rejected with a pointed error.
-//
-// `noEnable=true` suppresses the auto-enable step on probe success.
 func (sc *skillCfgControl) SkillConfigure(args []string, noEnable bool) (string, error) {
 	if len(args) == 0 {
 		return "", errors.New("usage: /skill configure <id> <value>   |   /skill configure <id> key=value [key=value …]")
@@ -289,23 +167,13 @@ func (sc *skillCfgControl) SkillConfigure(args []string, noEnable bool) (string,
 		return "", fmt.Errorf("%s is in the catalog but its backend is not yet implemented", k.Label)
 	}
 
-	// --- Phase 1: parse args into a field-name → value map.
 	values, err := parseConfigureArgs(k, rest)
 	if err != nil {
 		return "", err
 	}
 
-	// --- Phase 1b: validate every field (atomic — all-or-nothing).
-	// Apply Default when the operator omitted a field AND no pre-existing
-	// value is on disk. Skip ShowIf-hidden fields entirely (added in the
-	// TEN-65 follow-up: gsuite's sa_json/subject are Required ONLY when
-	// auth=sa; under auth=gcloud they shouldn't trigger missing-required
-	// errors). ShowIf is evaluated against the values map built so far,
-	// so field ordering matters — declare conditional fields AFTER the
-	// field they branch on.
 	var validationErrs []string
 	for _, f := range k.Fields {
-		// Hidden ⇒ skip validation AND persistence for this field.
 		if f.ShowIf != nil && !f.ShowIf(values) {
 			continue
 		}
@@ -316,8 +184,6 @@ func (sc *skillCfgControl) SkillConfigure(args []string, noEnable bool) (string,
 				continue
 			}
 			if f.Default != "" {
-				// Treat the Default as if the operator supplied it —
-				// validates AND persists below.
 				v = f.Default
 				given = true
 				values[f.Key] = v
@@ -338,7 +204,6 @@ func (sc *skillCfgControl) SkillConfigure(args []string, noEnable bool) (string,
 		return "", fmt.Errorf("validation failed:\n  - %s", strings.Join(validationErrs, "\n  - "))
 	}
 
-	// --- Phase 2: mutate in-memory state.
 	lc, err := loadLaunchConfig(sc.cfgDir)
 	if err != nil {
 		return "", err
@@ -367,21 +232,17 @@ func (sc *skillCfgControl) SkillConfigure(args []string, noEnable bool) (string,
 	}
 	lc.Skills[id] = sk
 
-	// --- Phase 3: write credentials.json FIRST (audit P0).
 	if err := saveCredentials(sc.cfgDir, creds, sc.surface); err != nil {
 		return "", fmt.Errorf("save credentials.json: %w", err)
 	}
 
-	// --- Phase 4: write config.json.
 	if err := lc.Save(sc.cfgDir); err != nil {
 		return "", fmt.Errorf("save config.json (credentials were written, retry the configure to align): %w", err)
 	}
 
-	// --- Phase 5: probe + auto-enable.
 	var out strings.Builder
 	fmt.Fprintf(&out, "✓ configured %s\n", id)
 	if k.Probe == nil {
-		// No probe defined; mark configured + optionally enable.
 		if !noEnable {
 			if msg, err := sc.tryAutoEnable(id); err != nil {
 				fmt.Fprintf(&out, "  ! %s\n", err.Error())
@@ -396,14 +257,10 @@ func (sc *skillCfgControl) SkillConfigure(args []string, noEnable bool) (string,
 	if probeErr != nil {
 		fmt.Fprintf(&out, "  ! probe FAILED — credentials stored but unverified: %v\n", probeErr)
 		fmt.Fprintf(&out, "  → run `/skill probe %s` to retry, or `/skill clear %s <field>` to undo\n", id, id)
-		// Do NOT auto-enable on probe failure (audit P0 / TEN-64 contract).
 		return strings.TrimRight(out.String(), "\n"), nil
 	}
 	fmt.Fprintf(&out, "  ✓ probe OK — %s\n", identity)
 
-	// A plugin whose configure already brought its tools live another way
-	// (atlassian's "mcp" mode, via the remote MCP connector) must not be
-	// auto-enabled as the native plugin, which would report "not configured".
 	d, declared := plugins().Get(id)
 	selfEnabled := declared && d.SelfEnables != nil && d.SelfEnables(sk.Settings)
 	if !noEnable && !selfEnabled {
@@ -419,9 +276,6 @@ func (sc *skillCfgControl) SkillConfigure(args []string, noEnable bool) (string,
 	return strings.TrimRight(out.String(), "\n"), nil
 }
 
-// SkillFields returns the catalog's field schema for one id. Drives
-// the interactive `/configure` walkthrough — the TUI iterates the
-// returned list and prompts for each in turn.
 func (sc *skillCfgControl) SkillFields(id string) ([]tui.SkillField, error) {
 	sc.mu.Lock()
 	defer sc.mu.Unlock()
@@ -441,8 +295,6 @@ func (sc *skillCfgControl) SkillFields(id string) ([]tui.SkillField, error) {
 	return out, nil
 }
 
-// SkillProbe runs the probe without changing config. WARN on failure;
-// success returns the identity string.
 func (sc *skillCfgControl) SkillProbe(id string) (string, error) {
 	sc.mu.Lock()
 	defer sc.mu.Unlock()
@@ -469,8 +321,6 @@ func (sc *skillCfgControl) SkillProbe(id string) (string, error) {
 	return fmt.Sprintf("✓ %s probe OK — %s", id, identity), nil
 }
 
-// SkillClear removes one field's value. If a Required field is cleared
-// on an enabled skill, the skill is auto-disabled (audit footnote).
 func (sc *skillCfgControl) SkillClear(id, fieldKey string) (string, error) {
 	sc.mu.Lock()
 	defer sc.mu.Unlock()
@@ -500,14 +350,12 @@ func (sc *skillCfgControl) SkillClear(id, fieldKey string) (string, error) {
 		delete(lc.Skills[id].Settings, fieldKey)
 	}
 
-	// Auto-disable if a Required field was cleared and skill is enabled.
 	disabled := false
 	if field.Required && lc.Skills != nil && lc.Skills[id] != nil && lc.Skills[id].Enabled {
 		lc.Skills[id].Enabled = false
 		disabled = true
 	}
 
-	// Write order matches Configure: creds first, then config.
 	if err := saveCredentials(sc.cfgDir, creds, sc.surface); err != nil {
 		return "", fmt.Errorf("save credentials.json: %w", err)
 	}
@@ -515,7 +363,6 @@ func (sc *skillCfgControl) SkillClear(id, fieldKey string) (string, error) {
 		return "", fmt.Errorf("save config.json (credentials were updated, retry the clear to align): %w", err)
 	}
 
-	// Disable on the tool mux too (so the slash agent state matches disk).
 	if disabled && sc.setPluginEnabled != nil {
 		_, _, _ = sc.setPluginEnabled(id, false)
 	}
@@ -527,17 +374,6 @@ func (sc *skillCfgControl) SkillClear(id, fieldKey string) (string, error) {
 	return msg, nil
 }
 
-// --- helpers --------------------------------------------------------
-
-// runProbe wraps the platform's Probe with a context timeout and a
-// goroutine-based escape hatch (audit P1): a probe that ignores
-// ctx.Done() leaks a goroutine but cannot block the caller past the
-// timeout. Timeout is k.ProbeTimeout (default 5s); gsuite's oauth
-// path bumps this to 5 min because the operator has to interact with
-// a browser (TEN-71). The save callback persists in-flight credential
-// updates from the probe (TEN-71: oauth caches the new refresh
-// token mid-probe so a crash between mint and save doesn't strand
-// the operator).
 func (sc *skillCfgControl) runProbeWithSave(k skillKind, creds *credentials, settings map[string]string) (string, error) {
 	if k.Probe == nil {
 		return "", errors.New("no probe defined")
@@ -568,10 +404,6 @@ func (sc *skillCfgControl) runProbeWithSave(k skillKind, creds *credentials, set
 	}
 }
 
-// runProbe is the old free-function entry point, preserved for tests
-// that constructed an ad-hoc probe without a full skillCfgControl.
-// Forwards to runProbeWithSave with a no-op save (audit P0: tests
-// shouldn't have to thread a fake credentials store).
 func runProbe(k skillKind, creds *credentials, settings map[string]string) (string, error) {
 	if k.Probe == nil {
 		return "", errors.New("no probe defined")
@@ -601,31 +433,20 @@ func runProbe(k skillKind, creds *credentials, settings map[string]string) (stri
 	}
 }
 
-// tryAutoEnable bridges to the tool mux. Returns a status string on
-// success, or an error to surface as a warning. n==0 means the plugin
-// isn't wired into this build — distinct surface from real errors
-// (audit P0).
 func (sc *skillCfgControl) tryAutoEnable(id string) (string, error) {
 	if sc.setPluginEnabled == nil {
-		return "", nil // unit-test path; no mux to enable against
+		return "", nil
 	}
 	n, _, err := sc.setPluginEnabled(id, true)
 	if err != nil {
 		return "", fmt.Errorf("auto-enable failed: %v", err)
 	}
 	if n == 0 {
-		// Audit P0: skill configured + probed OK but no plugin tools
-		// shipped in this build. Common cause: imessage on a non-mac
-		// build, or a platform behind a build tag.
 		return "", fmt.Errorf("no %q plugin wired into this build — config saved, but no tools are available to enable", id)
 	}
 	return fmt.Sprintf("enabled %d tool(s) in skill %q", n, id), nil
 }
 
-// parseConfigureArgs handles three shapes:
-//   - 1 arg, no '=' : positional (only valid for single-field kinds)
-//   - N args, all 'k=v' : key=value
-//   - mixed : rejected with a pointed error
 func parseConfigureArgs(k skillKind, args []string) (map[string]string, error) {
 	if len(args) == 0 {
 		return map[string]string{}, nil
@@ -676,9 +497,6 @@ func parseConfigureArgs(k skillKind, args []string) (map[string]string, error) {
 	return out, nil
 }
 
-// maskSecret renders a secret as the first 3 and last 3 chars joined
-// by ellipsis. Strings under 7 chars become "***" (any prefix/suffix
-// would leak too much of a short token).
 func maskSecret(s string) string {
 	if len(s) < 7 {
 		return "***"
@@ -692,8 +510,6 @@ func (sc *skillCfgControl) isConfigured(id string, k skillKind) bool {
 		return false
 	}
 	creds, _ := loadCredentials(sc.cfgDir)
-	// A required field hidden by the saved answers (another sign-in mode's
-	// token) is not missing: SkillConfigure skips it the same way.
 	var saved map[string]string
 	if lc.Skills != nil && lc.Skills[id] != nil {
 		saved = lc.Skills[id].Settings
@@ -747,8 +563,6 @@ func (sc *skillCfgControl) fieldValue(id string, f skillKindField, lc *launchCon
 	return lc.Skills[id].Settings[f.Key]
 }
 
-// fieldValueByKey reads from disk for one field — used in Configure's
-// validation phase to see if a Required field is already satisfied.
 func (sc *skillCfgControl) fieldValueByKey(id string, f skillKindField) string {
 	lc, err := loadLaunchConfig(sc.cfgDir)
 	if err != nil {
@@ -758,10 +572,6 @@ func (sc *skillCfgControl) fieldValueByKey(id string, f skillKindField) string {
 	return sc.fieldValue(id, f, lc, creds)
 }
 
-// --- generic validators (reusable by per-platform tickets) ----------
-
-// validateNonEmpty returns a validator that rejects whitespace-only or
-// empty strings, naming the field in the error message.
 func validateNonEmpty(name string) func(string) error {
 	return func(s string) error {
 		if strings.TrimSpace(s) == "" {
@@ -771,9 +581,6 @@ func validateNonEmpty(name string) func(string) error {
 	}
 }
 
-// validateOneOf returns a validator that rejects any value not in the
-// allowed set. Case-sensitive — platforms are responsible for
-// canonicalizing (e.g., lowercase auth modes).
 func validateOneOf(allowed ...string) func(string) error {
 	return func(s string) error {
 		s = strings.TrimSpace(s)

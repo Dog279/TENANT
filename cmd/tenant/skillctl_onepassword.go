@@ -13,9 +13,6 @@ import (
 	"tenant/internal/plugins/onepassword"
 )
 
-// onepasswordSkillKind is the plugin's config schema for /configure, the
-// Integrations page and `tenant setup`: how it signs in, that mode's own
-// fields, the vaults the agent may touch, where op is, and whether writes ask.
 func onepasswordSkillKind() skillKind {
 	mode := func(want string) func(map[string]string) bool {
 		return func(v map[string]string) bool { return onepasswordAuth(v) == want }
@@ -40,8 +37,6 @@ func onepasswordSkillKind() skillKind {
 			"reference, never its value.",
 		Fields: []skillKindField{
 			{
-				// Not Required: a config saved before this setting has none,
-				// and blank means a service account.
 				Key: "auth", Default: opAuthService,
 				Prompt:  "How does the agent sign in to 1Password?",
 				Options: []string{opAuthSetup, opAuthService, opAuthConnect, opAuthDesktop},
@@ -75,9 +70,6 @@ func onepasswordSkillKind() skillKind {
 				Prompt: "Vaults the agent may use - comma-separated names or ids (blank: every vault the sign-in can see; REQUIRED with the desktop app and for set up once)",
 			},
 			{
-				// What the created service account may do. 1Password fixes a
-				// service account's vault access when it is created, so a
-				// change here creates a new one on the next configure.
 				Key: "access", Default: "read",
 				Prompt:       "What may the service account do in those vaults?",
 				Options:      []string{"read", "read_write"},
@@ -98,15 +90,11 @@ func onepasswordSkillKind() skillKind {
 				Validate:     validateOneOf("false", "true"),
 			},
 		},
-		Probe: probeOnePassword,
-		// Long enough for a person to answer the desktop app's prompt, and
-		// for a new service account's first sign-in after it.
+		Probe:        probeOnePassword,
 		ProbeTimeout: onepassword.DesktopTimeout + 45*time.Second,
 	}
 }
 
-// validateOnePasswordToken catches the two common pastes that are not a
-// service account token: a Connect token (a JWT) and a Secret Key.
 func validateOnePasswordToken(v string) error {
 	v = strings.TrimSpace(v)
 	if v == "" {
@@ -124,9 +112,6 @@ func validateOnePasswordToken(v string) error {
 	return nil
 }
 
-// validateConnectToken catches a service account token or a Secret Key
-// pasted where a Connect token belongs. Blank passes: ShowIf hides the field
-// in the other modes.
 func validateConnectToken(v string) error {
 	v = strings.TrimSpace(v)
 	switch {
@@ -140,8 +125,6 @@ func validateConnectToken(v string) error {
 	return nil
 }
 
-// validateConnectHost wants an http or https address with a host. Blank
-// passes: ShowIf hides the field in the other modes.
 func validateConnectHost(v string) error {
 	v = strings.TrimSpace(v)
 	if v == "" {
@@ -154,9 +137,6 @@ func validateConnectHost(v string) error {
 	return nil
 }
 
-// probeOnePassword signs in the way the settings say and reports who that
-// is. With the desktop app this is the one place a prompt is wanted: the
-// person configuring the plugin is at the machine and approves it once.
 func probeOnePassword(ctx context.Context, creds *credentials, settings map[string]string, save func() error) (string, error) {
 	if onepasswordAuth(settings) == opAuthSetup {
 		return setupOnePassword(ctx, creds, settings, save)
@@ -172,10 +152,7 @@ func probeOnePassword(ctx context.Context, creds *credentials, settings map[stri
 	return onepasswordIdentity(be, id), nil
 }
 
-// The seams setupOnePassword goes through; tests replace them.
 var (
-	// onepasswordCreateServiceAccount asks the 1Password app for a service
-	// account, which puts the app's approval prompt on this machine's screen.
 	onepasswordCreateServiceAccount = func(ctx context.Context, opPath, account, name string, grants []onepassword.ServiceAccountGrant) (string, error) {
 		cli, err := onepassword.NewDesktopCLI(opPath, account)
 		if err != nil {
@@ -183,7 +160,6 @@ var (
 		}
 		return cli.CreateServiceAccount(ctx, name, grants)
 	}
-	// onepasswordWhoAmI signs in the way the settings and credentials say.
 	onepasswordWhoAmI = func(ctx context.Context, creds *credentials, settings map[string]string) (string, error) {
 		be, err := onepasswordBackendFrom(creds, settings)
 		if err != nil {
@@ -195,28 +171,16 @@ var (
 		}
 		return onepasswordIdentity(be, id), nil
 	}
-	// onepasswordFirstSignInWait is how long setup waits between sign-in tries
-	// with a token 1Password has only just issued.
 	onepasswordFirstSignInWait = 3 * time.Second
 	onepasswordNow             = time.Now
 )
 
-// onepasswordSetupScope names what a created service account was made for:
-// the account, the access and the vaults. A configure that asks for the same
-// keeps the account it has; one that asks for anything else needs a new one,
-// because 1Password fixes a service account's vaults when it is created.
 func onepasswordSetupScope(settings map[string]string) string {
 	vaults := splitVaults(strings.ToLower(settings["vaults"]))
 	sort.Strings(vaults)
 	return strings.ToLower(strings.TrimSpace(settings["account"])) + "|" + settings["access"] + "|" + strings.Join(vaults, ",")
 }
 
-// setupOnePassword is the probe of the set-up-once sign-in. The person
-// configuring is at the machine: one approval in the 1Password app creates a
-// service account for the named vaults, its token is stored, and from then on
-// the plugin signs in with that token and the app is not asked again. A token
-// it created before for the same vaults and access is kept while it works, so
-// configuring again does not pile up service accounts.
 func setupOnePassword(ctx context.Context, creds *credentials, settings map[string]string, save func() error) (string, error) {
 	vaults := splitVaults(settings["vaults"])
 	if len(vaults) == 0 {
@@ -232,7 +196,6 @@ func setupOnePassword(ctx context.Context, creds *credentials, settings map[stri
 		if !errors.Is(err, onepassword.ErrAuth) {
 			return "", err
 		}
-		// Revoked or expired: make a new one below.
 	}
 	write := settings["access"] == "read_write"
 	grants := make([]onepassword.ServiceAccountGrant, 0, len(vaults))
@@ -258,7 +221,6 @@ func setupOnePassword(ctx context.Context, creds *credentials, settings map[stri
 	if err := save(); err != nil {
 		return "", fmt.Errorf("the service account %q was created but its token could not be saved (%v); revoke it in 1Password (Developer, Directory) and configure again", name, err)
 	}
-	// A token 1Password has just issued can be refused for a moment.
 	var identity string
 	for try := 0; ; try++ {
 		identity, err = onepasswordWhoAmI(ctx, creds, settings)

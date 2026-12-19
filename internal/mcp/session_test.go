@@ -13,9 +13,6 @@ import (
 	"tenant/internal/mcp/transport"
 )
 
-// pipePair wires two Stdio transports back-to-back via in-memory
-// pipes. What one sends, the other receives. Round-trip tests
-// without spawning subprocesses.
 func pipePair(t *testing.T) (a, b transport.Transport) {
 	t.Helper()
 	aRead, bWrite := io.Pipe()
@@ -29,7 +26,6 @@ func pipePair(t *testing.T) (a, b transport.Transport) {
 	return a, b
 }
 
-// echoHandler returns params unchanged.
 type echoHandler struct{}
 
 func (echoHandler) HandleRequest(_ context.Context, _ string, params json.RawMessage) (json.RawMessage, error) {
@@ -69,7 +65,6 @@ func TestSession_MethodNotFound(t *testing.T) {
 
 	clientT, serverT := pipePair(t)
 
-	// nil handler => nopHandler => method-not-found for any request.
 	server := mcp.NewSession(serverT, nil)
 	server.Start(ctx)
 	defer server.Close()
@@ -125,9 +120,6 @@ func (h *notifyHandler) HandleNotification(_ context.Context, _ string, _ json.R
 	}
 }
 
-// cancelHandler blocks until its per-request ctx is cancelled, then
-// signals — proving the full bidirectional cancel path (client sends
-// notifications/cancelled → server cancels the in-flight handler).
 type cancelHandler struct {
 	started   chan struct{}
 	cancelled chan struct{}
@@ -166,10 +158,10 @@ func TestSession_CancelPropagatesToHandler(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("handler never started")
 	}
-	callCancel() // client ctx done → should emit notifications/cancelled
+	callCancel()
 
 	select {
-	case <-h.cancelled: // server cancelled the in-flight handler ctx
+	case <-h.cancelled:
 	case <-ctx.Done():
 		t.Fatal("server handler was not cancelled by notifications/cancelled")
 	}
@@ -178,8 +170,6 @@ func TestSession_CancelPropagatesToHandler(t *testing.T) {
 	}
 }
 
-// progressHandler reports two progress updates against the request's
-// token, then returns a result.
 type progressHandler struct{ sess *mcp.Session }
 
 func (h *progressHandler) HandleRequest(ctx context.Context, _ string, params json.RawMessage) (json.RawMessage, error) {
@@ -198,7 +188,7 @@ func TestSession_ProgressStreaming(t *testing.T) {
 
 	h := &progressHandler{}
 	server := mcp.NewSession(serverT, h)
-	h.sess = server // handler reports progress via the server session
+	h.sess = server
 	server.Start(ctx)
 	defer server.Close()
 	client := mcp.NewSession(clientT, nil)

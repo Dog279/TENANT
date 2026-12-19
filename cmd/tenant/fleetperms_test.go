@@ -13,9 +13,6 @@ import (
 	"tenant/internal/tui"
 )
 
-// fleetSettings is a fresh fleet over a settings file in a temp dir, loaded
-// and saving the way serve and the TUI wire it. The process-wide fleet is put
-// back when the test ends.
 type fleetSettings struct {
 	t      *testing.T
 	cfg    string
@@ -53,7 +50,6 @@ func (f *fleetSettings) write(body string) {
 	}
 }
 
-// file is the settings file as it stands, parsed.
 func (f *fleetSettings) file() *settings {
 	f.t.Helper()
 	s, err := loadSettings(f.cfg, "main")
@@ -67,8 +63,6 @@ func (f *fleetSettings) apply() string {
 	return applySettingsFile(f.cfg, "main", f.broker, nil, &f.mu, f.stg)
 }
 
-// confirm asks about an action on machine id from this computer and answers
-// the card with d.
 func (f *fleetSettings) confirm(id, action, detail string, d tui.ApprovalDecision) bool {
 	f.t.Helper()
 	go func() {
@@ -87,15 +81,11 @@ func schemeOf(t *testing.T, raw json.RawMessage) approval.Scheme {
 	return s
 }
 
-// A machine's scheme goes through the settings file and back: made at
-// confirm from the master's saved scheme, changed by "always" on its card
-// under its own id and nowhere else, and read again by the next process.
 func TestFleetSettings_RoundTrip(t *testing.T) {
 	f := newFleetSettings(t, `{"tools":{"os_exec":true},"permissions":{"exec":"ask","write":"allow","web":"allow"},"tool_rules":{"os_exec(rm *)":"deny"}}`)
 	if len(f.told) != 0 {
 		t.Fatalf("a file without the fleet's keys: told %q", f.told)
 	}
-	// Confirm: the master's saved scheme as it is, an allow included.
 	local := approval.Scheme{Permissions: f.stg.Permissions, ToolRules: f.stg.ToolRules}
 	for _, id := range []string{"m1", "m2"} {
 		s, err := defaultFleet.Inherit(local)
@@ -111,7 +101,6 @@ func TestFleetSettings_RoundTrip(t *testing.T) {
 		t.Fatalf("m1 as saved at confirm: %+v", m1)
 	}
 
-	// "Always" on m1's card.
 	if !f.confirm("m1", "os_exec", "systemctl status nginx", tui.ApproveAlways) {
 		t.Fatal("always must approve")
 	}
@@ -125,12 +114,10 @@ func TestFleetSettings_RoundTrip(t *testing.T) {
 	if len(file.ToolRules) != 1 || file.Permissions["exec"] != "ask" || !file.Tools["os_exec"] {
 		t.Fatalf("the master's own keys moved: rules %v, permissions %v, tools %v", file.ToolRules, file.Permissions, file.Tools)
 	}
-	// The process's own save is not an edit.
 	if got := f.apply(); got != "" {
 		t.Fatalf("the fleet's own save read as an edit: %q", got)
 	}
 
-	// The next process reads the same schemes.
 	next := approval.NewFleet(categorize)
 	if n, problems := next.Load(file.FleetSchemes, file.FleetRules); n != 2 || len(problems) != 0 {
 		t.Fatalf("the next start: %d change(s), problems %v", n, problems)
@@ -143,7 +130,6 @@ func TestFleetSettings_RoundTrip(t *testing.T) {
 		}
 	}
 
-	// Revoked, its scheme deleted: the key goes; with no machine left, both keys go.
 	defaultFleet.Delete("m1")
 	if _, ok := f.file().FleetSchemes["m1"]; ok {
 		t.Fatal("a deleted scheme is still in the file")
@@ -163,8 +149,6 @@ func mustJSON(t *testing.T, v any) []byte {
 	return b
 }
 
-// A file from before the fleet: nothing is loaded, nothing is said, and a
-// save of something else adds none of the fleet's keys.
 func TestFleetSettings_OldFile(t *testing.T) {
 	f := newFleetSettings(t, `{"tools":{},"permissions":{"exec":"ask"},"tool_rules":{"delete_*":"deny"}}`)
 	if got := f.apply(); got != "" || len(f.told) != 0 {
@@ -182,10 +166,6 @@ func TestFleetSettings_OldFile(t *testing.T) {
 	}
 }
 
-// Hand edits to the fleet's keys reach the running process as edits to
-// tool_rules do: a scheme tightened, a machine added, a machine taken out.
-// An entry that can't be read fails closed for that machine alone, is told
-// to the operator, and survives the process's later saves as written.
 func TestFleetSettings_HandEdits(t *testing.T) {
 	f := newFleetSettings(t, `{"tools":{},"fleet_schemes":{"m1":{"permissions":{"exec":"allow"}},"m2":{"permissions":{"exec":"allow"}}},"fleet_rules":{"os_exec(df *)":"allow"}}`)
 	local := approval.LocalOrigin(f.broker)
@@ -224,7 +204,6 @@ func TestFleetSettings_HandEdits(t *testing.T) {
 		t.Errorf("the same file again: %q", got)
 	}
 
-	// A later save of anything keeps m2's text for the operator to fix.
 	if !f.confirm("m3", "os_exec", "df -h", tui.ApproveAlways) {
 		t.Fatal("always must approve")
 	}
@@ -239,16 +218,14 @@ func TestFleetSettings_HandEdits(t *testing.T) {
 		t.Errorf("the process's own save read as an edit: %q", got)
 	}
 
-	// Fixed, and m1 taken out.
 	f.write(`{"tools":{},"fleet_schemes":{"m2":{"permissions":{"exec":"allow"}},"m3":{"tool_rules":{"os_exec(uptime)":"allow"}}}}`)
-	if got := f.apply(); got != "4 fleet scheme change(s)" { // m2 fixed, m3's saved rule gone, m1 out, the fleet's rules gone
+	if got := f.apply(); got != "4 fleet scheme change(s)" {
 		t.Fatalf("summary = %q", got)
 	}
 	if !run("m2") || run("m1") {
 		t.Error("m2 was fixed and m1 taken out")
 	}
 
-	// A file that is not JSON at all is not applied: the fleet stays as it was.
 	f.write(`{"fleet_schemes":`)
 	if got := f.apply(); !strings.HasPrefix(got, "not applied") || !run("m2") || run("m1") {
 		t.Errorf("a corrupt file: %q", got)
@@ -264,8 +241,6 @@ func compactJSON(t *testing.T, raw json.RawMessage) []byte {
 	return mustJSON(t, v)
 }
 
-// Entries that can't be read at start are told to the operator, and those
-// machines are refused; a malformed fleet_rules stops new machines only.
 func TestFleetSettings_MalformedAtStart(t *testing.T) {
 	f := newFleetSettings(t, `{"tools":{},"permissions":{"exec":"allow"},
 		"fleet_schemes":{"good":{"permissions":{"exec":"allow"}},"bad":{"tool_rule":{"os_exec(rm *)":"deny"}},"worse":7},
@@ -273,7 +248,6 @@ func TestFleetSettings_MalformedAtStart(t *testing.T) {
 	if len(f.told) != 3 || !strings.Contains(strings.Join(f.told, "\n"), `machine "bad"`) || !strings.Contains(strings.Join(f.told, "\n"), "fleet_rules") {
 		t.Fatalf("told %q", f.told)
 	}
-	// The master's own settings loaded: the fleet's keys spoil nothing else.
 	if f.stg.Permissions["exec"] != "allow" {
 		t.Fatalf("the master's own keys did not load: %+v", f.stg)
 	}
@@ -288,12 +262,8 @@ func TestFleetSettings_MalformedAtStart(t *testing.T) {
 	}
 }
 
-// A change the fleet has made and not yet written is not undone by a watcher
-// tick that reads the older file (TEN-428, for the fleet's keys).
 func TestFleetSettings_InFlightChangeSurvives(t *testing.T) {
 	f := newFleetSettings(t, `{"tools":{},"fleet_schemes":{"m1":{}}}`)
-	// Live, but not saved: the hook is the last step of a change, and the tick
-	// lands before it.
 	defaultFleet.SetPersist(nil)
 	child, err := defaultFleet.Child("m1")
 	if err != nil {
@@ -308,7 +278,6 @@ func TestFleetSettings_InFlightChangeSurvives(t *testing.T) {
 	if s, _ := defaultFleet.Scheme("m1"); s.Permissions["exec"] != "deny" {
 		t.Fatal("the in-flight change was undone")
 	}
-	// A real edit after it still applies.
 	f.write(`{"tools":{},"fleet_schemes":{"m1":{"permissions":{"web":"deny"}}}}`)
 	if got := f.apply(); got != "1 fleet scheme change(s)" {
 		t.Fatalf("hand edit summary = %q", got)
@@ -318,8 +287,6 @@ func TestFleetSettings_InFlightChangeSurvives(t *testing.T) {
 	}
 }
 
-// Saves and watcher ticks race: every "always" ends up in the file and in
-// the running fleet, whichever order they land in.
 func TestFleetSettings_SavesAndTicksRace(t *testing.T) {
 	f := newFleetSettings(t, `{"tools":{},"fleet_schemes":{"m1":{},"m2":{}}}`)
 	stop, watched := make(chan struct{}), make(chan struct{})

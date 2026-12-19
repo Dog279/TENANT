@@ -14,14 +14,6 @@ import (
 	"testing"
 )
 
-// scripts/install.sh on macOS (TEN-535): the copy is signed and its flag
-// checked before it is moved into place, and a failure leaves what was
-// installed before untouched. The script itself runs here, under sh, against
-// a release served from a directory, with a uname that says Darwin and a
-// codesign that stands in for /usr/bin/codesign: the one line that names
-// that path is pointed at the stand-in. The real codesign is not involved;
-// the Packaging workflow's macOS job runs the script against it.
-
 const fakeUname = `#!/bin/sh
 case "$1" in
 -s) echo "$FAKE_OS" ;;
@@ -29,8 +21,6 @@ case "$1" in
 esac
 `
 
-// The stand-in signs by adding a line to the file, so the signature goes
-// where the file goes, and notes what was installed at that moment.
 const fakeCodesignScript = `#!/bin/sh
 echo "$*" >> "$FAKE_LOG"
 case "$1" in
@@ -60,7 +50,7 @@ func TestInstallScriptSignsTheCopyBeforeItMoves(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	script := strings.ReplaceAll(string(raw), "\r\n", "\n") // a Windows checkout
+	script := strings.ReplaceAll(string(raw), "\r\n", "\n")
 	const codesignLine = "CODESIGN=/usr/bin/codesign\n"
 	if strings.Count(script, codesignLine) != 1 || strings.Count(script, "/usr/bin/codesign") != 1 {
 		t.Fatalf("install.sh must name codesign once, by its full path, as %q", strings.TrimSpace(codesignLine))
@@ -71,10 +61,10 @@ func TestInstallScriptSignsTheCopyBeforeItMoves(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
 		os, cpu, arch string
-		mode          string // the stand-in codesign's behaviour
+		mode          string
 		noCodesign    bool
 		mvFails       bool
-		wantErr       string // in stderr; "" installs
+		wantErr       string
 		signs         bool
 	}{
 		{name: "macOS: signed, checked, moved", os: "Darwin", cpu: "arm64", arch: "aarch64", signs: true},
@@ -153,8 +143,6 @@ func TestInstallScriptSignsTheCopyBeforeItMoves(t *testing.T) {
 			if string(got) != installed+"# fake-signed adhoc,runtime\n" {
 				t.Errorf("the installed binary is not the signed copy: %q", got)
 			}
-			// The copy was signed, with exactly these arguments, then asked
-			// for its flags; the binary in place was still the old one.
 			lines := strings.Split(strings.TrimSpace(string(calls)), "\n")
 			const sign = "--force --sign - --options runtime "
 			if len(lines) != 2 || !strings.HasPrefix(lines[0], sign+filepath.Join(dest, ".tenant.")) || lines[1] != "-dv "+strings.TrimPrefix(lines[0], sign) {

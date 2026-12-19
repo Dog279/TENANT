@@ -33,8 +33,6 @@ func TestSecretEnvNames(t *testing.T) {
 	}
 }
 
-// Only macOS shows a process's environment to the user's other programs, so
-// only there is a secret in it reported; and only names are, never values.
 func TestExposedSecretEnv(t *testing.T) {
 	env := map[string]string{"GITHUB_TOKEN": "ghp_value", "MY_PROVIDER_KEY": "sk-value", "PATH": "/bin", "OPENAI_API_KEY": ""}
 	get := func(n string) string { return env[n] }
@@ -60,5 +58,5 @@ func TestExposedSecretEnv(t *testing.T) {
 	if len(evs) != 1 || evs[0].ID != 5020 || !strings.Contains(evs[0].Msg, "GITHUB_TOKEN, MY_PROVIDER_KEY") {
 		t.Fatalf("the warning: %+v", evs)
 	}
-	warnSecretEnvironment(context.Background(), secretEnvConfig()) // on the system the tests run on; it must not panic
+	warnSecretEnvironment(context.Background(), secretEnvConfig())
 }

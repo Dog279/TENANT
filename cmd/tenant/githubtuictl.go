@@ -1,16 +1,5 @@
 package main
 
-// githubtuictl.go adapts the GitHub watch list to the TUI's /github command
-// (mirrors peertuictl.go for /peer). It owns exactly one setting -
-// skills.github.settings.repo - which is the comma-separated watch list where
-// each entry may carry a :write suffix.
-//
-// Why a dedicated command rather than re-running /configure github: the write
-// flag is a SAFETY decision made per repo, and the operator changes it far more
-// often than the token or the repo set. Making them re-enter the whole list to
-// flip one repo invites pasting a shorter list by mistake and silently dropping
-// a repo from the watch set.
-
 import (
 	"fmt"
 	"strings"
@@ -19,16 +8,11 @@ import (
 	"tenant/internal/tui"
 )
 
-// lc is the LIVE in-memory config. persistLaunchConfig updates it alongside
-// disk, so other components reading c.lc see the change without a reload -
-// skipping it is how the lost-update class of bug reappears.
 type githubTUIControl struct {
 	cfgDir string
 	lc     *launchConfig
 }
 
-// load reads the persisted watch list. A missing skill entry is not an error:
-// it just means nothing is configured yet, which the caller reports as a hint.
 func (g githubTUIControl) load() ([]githubp.RepoRef, error) {
 	lc, err := loadLaunchConfig(g.cfgDir)
 	if err != nil {
@@ -53,7 +37,6 @@ func (g githubTUIControl) load() ([]githubp.RepoRef, error) {
 	return refs, nil
 }
 
-// save writes the list back, preserving order (the first entry stays primary).
 func (g githubTUIControl) save(refs []githubp.RepoRef) error {
 	entries := make([]string, 0, len(refs))
 	for _, r := range refs {
@@ -95,7 +78,6 @@ func (g githubTUIControl) Repos() ([]tui.GitHubRepoInfo, error) {
 	return g.view(refs), nil
 }
 
-// find locates a repo case-insensitively; operators type dog279/tenant.
 func find(refs []githubp.RepoRef, slug string) int {
 	want := strings.ToLower(strings.TrimSpace(slug))
 	for i, r := range refs {
@@ -131,8 +113,6 @@ func (g githubTUIControl) Add(repo string, write bool) (tui.GitHubRepoInfo, erro
 	if err != nil {
 		return tui.GitHubRepoInfo{}, err
 	}
-	// An explicit :write in the argument wins over the flag, so
-	// `/github add owner/name:write` does what it reads like.
 	if ref.Write {
 		write = true
 	}

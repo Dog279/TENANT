@@ -8,47 +8,21 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-// --- /route configure: three-step arrow-key wizard ---
-//
-//	① big leg — pick a configured CLOUD provider, then one of its live models
-//	   (persists route.big_role + the provider's model, binds planner-big)
-//	② small leg — pick a configured LOCAL provider, then one of its live models
-//	   (switches the active planner through the same UseModel path as /model pick)
-//	③ policy — a menu of knobs (mode, cloud offload, min complexity, sticky
-//	   session); each knob opens a value picker and returns to the refreshed
-//	   menu; done prints live status + test hints.
-//
-// Every selection applies immediately, so Esc at any point keeps the steps
-// already taken (it skips forward, never rolls back). Control calls that touch
-// disk or network run on tea.Cmd goroutines; steps chain through
-// routeWizardMsg so a step's status and the next picker land in one Update.
-
-// RouteConfigureInfo is the provider inventory + current route settings the
-// /route configure wizard walks through. Cloud and Local reuse ModelInfo;
-// Model carries the effective model (config value, or the kind's default for
-// cloud providers).
 type RouteConfigureInfo struct {
-	Cloud   []ModelInfo // configured cloud providers — big-leg candidates
-	Local   []ModelInfo // configured local providers — small-leg candidates
-	BigRole string      // current route.big_role provider name ("" = unset)
-	// Mode is the operator-facing rollout-ladder word:
-	// off | shadow | assisted | on | everywhere.
+	Cloud               []ModelInfo
+	Local               []ModelInfo
+	BigRole             string
 	Mode                string
 	NeverCloud          bool
 	MinComplexityForBig int
 	StickySession       bool
 }
 
-// routeWizardMsg chains wizard steps: append text to the chat pane (when
-// non-empty) and open the next picker (when non-nil) in the same Update pass.
 type routeWizardMsg struct {
 	text string
 	next *listPicker
 }
 
-// startRouteConfigure powers /route configure. Runs on the UI goroutine; the
-// returned cmd loads the inventory (and, with a single cloud provider, its
-// live model list) off it.
 func (m *model) startRouteConfigure() tea.Cmd {
 	ctl := m.cfg.Route
 	if m.cfg.Models == nil {
@@ -77,9 +51,6 @@ func (m *model) startRouteConfigure() tea.Cmd {
 	}
 }
 
-// routeProviderLabels renders "name  ·  kind  ·  model" picker rows with the
-// same uniqueness backstop as startModelPicker; markName selects the row that
-// gets the "(current)" marker.
 func routeProviderLabels(infos []ModelInfo, markName string) (labels []string, byLabel map[string]ModelInfo, mark string) {
 	byLabel = make(map[string]ModelInfo, len(infos))
 	for _, info := range infos {
@@ -103,8 +74,6 @@ func routeProviderLabels(infos []ModelInfo, markName string) (labels []string, b
 	return labels, byLabel, mark
 }
 
-// routeBigProviderPicker builds step ①'s provider picker. Pure builder — no
-// I/O, no mutable model state.
 func (m *model) routeBigProviderPicker(info RouteConfigureInfo) *listPicker {
 	labels, byLabel, mark := routeProviderLabels(info.Cloud, info.BigRole)
 	return &listPicker{
@@ -123,14 +92,6 @@ func (m *model) routeBigProviderPicker(info RouteConfigureInfo) *listPicker {
 	}
 }
 
-// routeBigModelStep fetches the chosen cloud provider's live models and
-// returns step ①'s model picker. picked reports whether the operator
-// explicitly chose this provider (multi-provider picker) rather than the
-// wizard fast-pathing the only candidate: config is only ever written on an
-// operator decision, so an unreachable catalog keeps the saved model when
-// picked and changes nothing at all when not. A SetBig failure skips forward
-// to step ② — an unbuildable provider must not strand the wizard.
-// Blocking — tea.Cmd goroutine only.
 func (m *model) routeBigModelStep(info RouteConfigureInfo, p ModelInfo, picked bool) tea.Msg {
 	ctl := m.cfg.Route
 	list, err := m.cfg.Models.ListProviderModels(p.Name)
@@ -169,8 +130,6 @@ func (m *model) routeBigModelStep(info RouteConfigureInfo, p ModelInfo, picked b
 	}}
 }
 
-// routeSmallStep opens step ② (or skips to ③ when no local provider exists).
-// May fetch models on the single-provider fast path — tea.Cmd goroutine only.
 func (m *model) routeSmallStep(info RouteConfigureInfo, status string) tea.Msg {
 	if len(info.Local) == 0 {
 		return m.routePolicyStep(strings.TrimSpace(status + "\nno local providers configured — skipping the small-model step"))
@@ -202,13 +161,6 @@ func (m *model) routeSmallStep(info RouteConfigureInfo, status string) tea.Msg {
 	}}
 }
 
-// routeSmallModelStep fetches the local provider's served models and applies
-// the choice through UseModel — the same switch-probe-rebind path as /model
-// pick, which also re-asserts the planner-big binding from step ①. picked
-// mirrors routeBigModelStep: the empty-list auto-switch to the provider's
-// saved default only happens after an explicit provider pick, never on the
-// single-provider fast path (an esc-only walkthrough must not rewrite the
-// active provider). Blocking — tea.Cmd goroutine only.
 func (m *model) routeSmallModelStep(p ModelInfo, status string, picked bool) tea.Msg {
 	models := m.cfg.Models
 	list, err := models.ListProviderModels(p.Name)
@@ -248,9 +200,6 @@ func (m *model) routeSmallModelStep(p ModelInfo, status string, picked bool) tea
 	}}
 }
 
-// routePolicyStep re-reads the live config (steps ① / ② and earlier knob
-// picks have changed it) and opens the policy menu. Blocking — tea.Cmd
-// goroutine only.
 func (m *model) routePolicyStep(status string) tea.Msg {
 	info, err := m.cfg.Route.ConfigureInfo()
 	if err != nil {
@@ -259,13 +208,8 @@ func (m *model) routePolicyStep(status string) tea.Msg {
 	return routeWizardMsg{text: status, next: m.routePolicyMenu(info)}
 }
 
-// routePolicyDone is the menu row that closes the wizard. A stable sentinel
-// (the other rows embed current values, so prefix matching identifies them).
 const routePolicyDone = "✓ done — show status + test hints"
 
-// routePolicyMenu builds step ③: one row per knob showing its current value;
-// picking a row opens a value picker that applies and reopens the refreshed
-// menu. Pure builder — no I/O.
 func (m *model) routePolicyMenu(info RouteConfigureInfo) *listPicker {
 	offload := "local only (never_cloud)"
 	if !info.NeverCloud {
@@ -305,10 +249,6 @@ func (m *model) routePolicyMenu(info RouteConfigureInfo) *listPicker {
 	}
 }
 
-// routeApplyPolicyCmd applies one knob off the UI goroutine, then reopens the
-// refreshed menu. Mode rides SetMode (rollout ladder, graduation gate);
-// everything else goes through SetPolicy. Errors reopen the menu too, so a
-// gated pick (e.g. everywhere before graduation) never strands the wizard.
 func (m *model) routeApplyPolicyCmd(field, value string) tea.Cmd {
 	ctl := m.cfg.Route
 	return func() tea.Msg {
@@ -326,7 +266,6 @@ func (m *model) routeApplyPolicyCmd(field, value string) tea.Cmd {
 	}
 }
 
-// routeValueMark returns the item whose first word equals word ("" = none).
 func routeValueMark(items []string, word string) string {
 	for _, it := range items {
 		if f := strings.Fields(it); len(f) > 0 && f[0] == word {
@@ -423,9 +362,6 @@ func (m *model) routeStickyPicker(info RouteConfigureInfo) *listPicker {
 	}
 }
 
-// routeFinishCmd closes the wizard: live status, policy footnotes for the two
-// configurations that silently do nothing (routing off; big configured but
-// clamped local), and how to test.
 func (m *model) routeFinishCmd() tea.Cmd {
 	ctl, ctx := m.cfg.Route, m.ctx
 	return func() tea.Msg {

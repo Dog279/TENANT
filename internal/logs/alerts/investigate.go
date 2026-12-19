@@ -1,11 +1,5 @@
 package alerts
 
-// investigate.go is what an alert's investigation (the Investigate action,
-// TEN-400) is given, and its Security records. The composition root runs it
-// (cmd/tenant/loginvestigate.go): the operator approves each one, the turn is
-// read-only and within a budget, and this text reaches it labelled untrusted,
-// since anything can write a log (docs/design/logging-v2.md §11).
-
 import (
 	"cmp"
 	"context"
@@ -20,21 +14,12 @@ import (
 )
 
 const (
-	// attachMax is how many events an investigation is given: the alert's
-	// and the nearest of its turn's or activity's.
-	attachMax = 40
-	// attachBytes cuts the rendered events, whatever their number.
-	attachBytes = 16 << 10
-	// idMax and keyMax cut a correlation ID and a field name, which an
-	// outside writer may have set.
+	attachMax     = 40
+	attachBytes   = 16 << 10
 	idMax, keyMax = 64, 40
-	// resultMax cuts an investigation's result where it leaves the log book.
-	resultMax = 1500
+	resultMax     = 1500
 )
 
-// Investigations is the Security log's record of the investigations alert
-// rules start: one that did not start, and one that ran, with its turn's
-// trace, so trace:<id> finds the turn and runs.db its record.
 var Investigations = event.NewProvider("investigate", "security")
 
 var InvestigationStarted = Investigations.Event(4001, event.Info, "Investigation", "Investigation of alert {rule} started as turn {trace}, approved by the operator", "rule", "seq", "trace").
@@ -54,9 +39,6 @@ var InvestigationDone = Investigations.Event(4003, event.Info, "Investigation", 
 		"An approved investigation finished, reached its budget or step limit, or failed.",
 		"Read the result, and check what it claims against the events (trace:<trace>, and the alert's event, seq): it can be wrong, or steered by a crafted log line.")
 
-// Attachment is what an investigation of a is given: a's event and the
-// events of its turn or activity nearest it (store.Timeline), at most
-// attachMax, rendered by Lines.
 func Attachment(ctx context.Context, st *store.Store, a Alert) (string, error) {
 	e, err := st.Get(ctx, a.Seq)
 	if err != nil {
@@ -76,12 +58,6 @@ func Attachment(ctx context.Context, st *store.Store, a Alert) (string, error) {
 	return Lines(evs), nil
 }
 
-// Lines renders events for an investigation, one line each: the time, level,
-// number, provider/ID, log and correlation IDs, the message, and the
-// non-sensitive fields. A sensitive field is left out, name and all (§11).
-// Every part is scrubbed again, put on one line and cut, and the whole line
-// scrubbed once more, for a secret split across a key and its value; the
-// whole is cut at attachBytes.
 func Lines(evs []event.Event) string {
 	var b strings.Builder
 	for i, e := range evs {
@@ -109,9 +85,6 @@ func Lines(evs []event.Event) string {
 	return b.String()
 }
 
-// Investigated is a as its investigation's result is sent to its channel
-// (Target): the facts, and in place of the message, the outcome and text,
-// scrubbed again, on one line and cut, which Text puts in a code span.
 func (a Alert) Investigated(outcome, text string) Alert {
 	a.Action, a.Target = a.Target, ""
 	a.Msg = clip(logs.Scrub("investigation "+outcome+": "+text), resultMax)

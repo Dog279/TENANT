@@ -8,13 +8,9 @@ import (
 	"tenant/internal/memory/soul"
 )
 
-// The most operationally likely failure: the operator arms SoulNudge before
-// capturing a fitness baseline. evalSoulScorer must fail closed (error, no
-// regression verdict) — and it reads the baseline FIRST, so it never triggers
-// the expensive live run when the baseline is absent.
 func TestEvalSoulScorer_MissingBaselineFailsClosed(t *testing.T) {
 	s := evalSoulScorer{
-		baselinePath: filepath.Join(t.TempDir(), "fitness.json"), // does not exist
+		baselinePath: filepath.Join(t.TempDir(), "fitness.json"),
 	}
 	regressed, delta, err := s.Score(context.Background(), &soul.Soul{Agent: soul.Agent{ID: "main"}})
 	if err == nil {

@@ -35,8 +35,6 @@ type runOut struct {
 	err        error
 }
 
-// stubbedDash is the adapter with its run stubbed: each run reports its
-// arguments on calls and waits for an answer on outs (or its context).
 func stubbedDash(t *testing.T, withStore bool) (d *dashResearch, rc *researchControl, calls <-chan runCall, outs chan<- runOut) {
 	t.Helper()
 	rc = &researchControl{}
@@ -61,7 +59,6 @@ func stubbedDash(t *testing.T, withStore bool) (d *dashResearch, rc *researchCon
 	return d, rc, c, o
 }
 
-// awaitPhase waits for the live view to reach phase.
 func awaitPhase(t *testing.T, d *dashResearch, phase string) dashboard.ResearchLiveView {
 	t.Helper()
 	deadline := time.After(5 * time.Second)
@@ -89,8 +86,6 @@ func nextCall(t *testing.T, calls <-chan runCall) runCall {
 	return runCall{}
 }
 
-// The pipeline's timeline updates become the page's phase, round and
-// questions, and each one wakes the page (a helper's row doesn't).
 func TestDashResearch_Timeline(t *testing.T) {
 	d, _, _, _ := stubbedDash(t, false)
 	steps := []struct {
@@ -111,7 +106,7 @@ func TestDashResearch_Timeline(t *testing.T) {
 	}
 	for i, s := range steps {
 		_, changed := d.Watch()
-		d.rc.emitTimeline(s.u) // what the pipeline calls
+		d.rc.emitTimeline(s.u)
 		v, _ := d.Watch()
 		woke := false
 		select {
@@ -125,8 +120,6 @@ func TestDashResearch_Timeline(t *testing.T) {
 	}
 }
 
-// The terminal app's control keeps its own progress sinks: a dashboard run
-// never opens the terminal's timeline pane. Its feed gets the lines.
 func TestDashResearch_KeepsTheTerminalTimeline(t *testing.T) {
 	var timeline, said, fed int
 	rc := &researchControl{say: func(string, ...any) { said++ }, emitTimeline: func(tui.ResearchTimelineUpdate) { timeline++ }}
@@ -146,10 +139,6 @@ func TestDashResearch_KeepsTheTerminalTimeline(t *testing.T) {
 	}
 }
 
-// C-1: in the terminal app the page's research has its own runtime, as
-// serve's does. On the orchestrator's, a run's new window cancelled the
-// helpers a chat turn had spawned; a run from the page is in the background,
-// so the two overlap.
 func TestDashResearch_TerminalRunLeavesChatHelpersAlone(t *testing.T) {
 	reg := model.NewEmptyRegistry()
 	if err := reg.Add(model.Profile{ID: "orch", Role: model.RolePlanner, Backend: "orch", ProviderKind: "vllm", Endpoint: "http://orch", ContextLength: 32000}); err != nil {
@@ -166,9 +155,9 @@ func TestDashResearch_TerminalRunLeavesChatHelpersAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := TeamConfig{Bus: orchestra.NewBus(), OrchID: "main"}
-	rt := newTeamRuntime(cfg) // cmdTUI's: the orchestrator's and /research's
+	rt := newTeamRuntime(cfg)
 	rt.budget.Ensure(context.Background())
-	helperCtx, release, err := rt.budget.AcquireAgent() // a chat turn's spawn_agent
+	helperCtx, release, err := rt.budget.AcquireAgent()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +180,6 @@ func TestDashResearch_TerminalRunLeavesChatHelpersAlone(t *testing.T) {
 	}
 }
 
-// One run at a time, shared with the terminal app.
 func TestDashResearch_StartAndBusy(t *testing.T) {
 	d, rc, calls, outs := stubbedDash(t, false)
 	if err := d.Start("What is fakeness?", false); err != nil {
@@ -213,8 +201,6 @@ func TestDashResearch_StartAndBusy(t *testing.T) {
 		t.Errorf("done without a store: %+v %+v", v, v.Report)
 	}
 
-	// The terminal app's run holds the shared flag: the page says so and
-	// won't start another.
 	if rc.busy == nil || rc.busy != d.rc.busy {
 		t.Fatal("the terminal app's control doesn't share the adapter's one-run flag")
 	}
@@ -225,7 +211,6 @@ func TestDashResearch_StartAndBusy(t *testing.T) {
 	if err := d.Start("mine", false); !errors.As(err, &pe) || !strings.Contains(string(pe), "from the terminal") {
 		t.Errorf("Start during a terminal run = %v", err)
 	}
-	// runOne itself refuses before it touches the agent (ag is nil here).
 	if _, _, err := rc.runOne(context.Background(), "q", "", true); !errors.Is(err, errResearchBusy) {
 		t.Errorf("runOne while busy = %v", err)
 	}
@@ -258,7 +243,6 @@ func TestDashResearch_Clarify(t *testing.T) {
 	}
 }
 
-// Stop cancels the run's context, which the helpers run under.
 func TestDashResearch_Stop(t *testing.T) {
 	d, _, calls, _ := stubbedDash(t, false)
 	if d.Stop() {
@@ -276,7 +260,6 @@ func TestDashResearch_Stop(t *testing.T) {
 	}
 }
 
-// How a run ends, in words the page can show: never the raw error.
 func TestDashResearch_FinishMapping(t *testing.T) {
 	for raw, want := range map[string]string{
 		"resolve planner: " + `provider "cloud" is not configured`: "Your agent's model didn't answer. Check the Model page, then try again.",
@@ -296,8 +279,6 @@ func TestDashResearch_FinishMapping(t *testing.T) {
 		}
 	}
 
-	// A stored run: the report comes back from the store, without its
-	// reference block, with its sources parsed.
 	d, rc, calls, outs := stubbedDash(t, true)
 	report := "# Fake report\nAnswer [1].\n\n## References\n[1] https://example.com/a\n[2] wiki:notes/x.md"
 	run, err := rc.store.Create(research.Manifest{Question: "What is fakeness?", Model: "fake"})
@@ -323,9 +304,6 @@ func TestDashResearch_FinishMapping(t *testing.T) {
 	}
 }
 
-// The run id comes from its progress line; the live run can't be deleted;
-// the page keeps only the lines worth showing, in plain words, and the
-// terminal feed gets every line as it was.
 func TestDashResearch_RunIDLinesAndDelete(t *testing.T) {
 	var fed []string
 	rc := &researchControl{}
@@ -424,9 +402,6 @@ func TestDashResearch_HistoryLabels(t *testing.T) {
 		t.Errorf("a stopped run's page: %+v, %v (no error banner)", v, err)
 	}
 
-	// A run the terminal app is doing: live, never "interrupted", and it
-	// can't be deleted from under it. The older "running" row stays
-	// interrupted.
 	term, _ := rc.store.Create(research.Manifest{Question: "terminal"})
 	rc.busy.Store(true)
 	rows, _ = d.History(10)
@@ -446,7 +421,6 @@ func TestDashResearch_HistoryLabels(t *testing.T) {
 	if rows, _ := d.History(10); rows[0].Question != "terminal" || rows[0].Live || rows[0].StateText != want["interrupted"] {
 		t.Errorf("after the terminal run: %+v", rows[0])
 	}
-	// No store: plain errors, never the raw ones.
 	d2, _, _, _ := stubbedDash(t, false)
 	for name, err := range map[string]error{"History": second(d2.History(1)), "Report": second(d2.Report("x")), "Replay": d2.Replay("x"), "Delete": d2.Delete("x")} {
 		if !errors.Is(err, errNoResearchHistory) {
@@ -460,8 +434,6 @@ func TestDashResearch_HistoryLabels(t *testing.T) {
 
 func second[T any](_ T, err error) error { return err }
 
-// A report lists each helper's question and finding; an error finding's
-// text (an error message) stays off the page.
 func TestDashResearch_ReportFindings(t *testing.T) {
 	d, rc, _, _ := stubbedDash(t, true)
 	r, _ := rc.store.Create(research.Manifest{Question: "q"})
@@ -500,7 +472,7 @@ func TestDashResearch_Replay(t *testing.T) {
 	if c := nextCall(t, calls); c != (runCall{"graphiti", orig.ID(), true}) {
 		t.Errorf("Replay ran %+v", c)
 	}
-	if v, _ := d.Watch(); v.ReplayOf != orig.ID() || v.Phase != "planning" { // a re-run skips the clarifier
+	if v, _ := d.Watch(); v.ReplayOf != orig.ID() || v.Phase != "planning" {
 		t.Errorf("ReplayOf = %q, phase = %q", v.ReplayOf, v.Phase)
 	}
 	outs <- runOut{err: errors.New("x")}
@@ -511,8 +483,6 @@ func TestDashResearch_Replay(t *testing.T) {
 	}
 }
 
-// Replay goes the real way: runOne resolves the current planner, and the new
-// run is stored as a re-run of the old one.
 func TestDashResearch_ReplayRunsThePipeline(t *testing.T) {
 	reg := model.NewEmptyRegistry()
 	if err := reg.Add(model.Profile{ID: "orch", Role: model.RolePlanner, Backend: "orch", ProviderKind: "vllm", Endpoint: "http://orch", ContextLength: 32000}); err != nil {
@@ -546,10 +516,6 @@ func TestDashResearch_ReplayRunsThePipeline(t *testing.T) {
 	}
 }
 
-// Serve's research runtime is its own (bus, runtime, no tool-switch saving)
-// but keeps serve's tools, approval gate and web policy: a helper's gated
-// call waits for the operator like any other. Web browsing goes off only
-// for a service account with Chrome's sandbox off (D19).
 func TestServeDashResearch_KeepsGates(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	c := &commonFlags{backend: "echo", agent: "main", dataDir: t.TempDir(), cfgDir: t.TempDir()}
@@ -558,13 +524,12 @@ func TestServeDashResearch_KeepsGates(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(closeStores)
-	broker := newApprovalBroker(log) // everything asks
+	broker := newApprovalBroker(log)
 	t.Cleanup(broker.DenyAll)
 	egress := originConfirm(broker.Confirm)
 	shared := newToolMux()
-	shared.Add("os", osys.NewDispatcher(nil, osys.Policy{Confirm: egress})) // serve's gated shell
+	shared.Add("os", osys.NewDispatcher(nil, osys.Policy{Confirm: egress}))
 
-	// Helpers run on a scripted model: run a command, then answer.
 	reg := model.NewEmptyRegistry()
 	for _, p := range []model.Profile{
 		{ID: "orch", Role: model.RolePlanner, Backend: "orch", ProviderKind: "vllm", Endpoint: "http://orch", ContextLength: 32000},
@@ -610,7 +575,7 @@ func TestServeDashResearch_KeepsGates(t *testing.T) {
 		why                            string
 	}{
 		{service: true, web: true, noSandbox: true, webOn: false, why: "the browser would have full control of the computer"},
-		{service: true, web: true, noSandbox: false, webOn: true}, // Chrome's sandbox holds
+		{service: true, web: true, noSandbox: false, webOn: true},
 		{service: false, web: true, noSandbox: true, webOn: true},
 		{service: false, web: false, noSandbox: true, webOn: false},
 	} {
@@ -636,7 +601,6 @@ func TestServeDashResearch_KeepsGates(t *testing.T) {
 		t.Error("research has no store or no one-run flag")
 	}
 
-	// A helper added on the Helpers page reaches research at its next start.
 	serveRT.SetAgentProfiles(map[string]*agentProfile{"checker": {Soul: "Check facts."}})
 	d.run = func(context.Context, string, string, bool) (string, string, error) { return "", "", errors.New("x") }
 	if err := d.Start("q", true); err != nil {
@@ -646,7 +610,6 @@ func TestServeDashResearch_KeepsGates(t *testing.T) {
 		t.Error("the research runtime didn't pick up the helper profiles at start")
 	}
 
-	// A helper's command waits for the operator's OK.
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if _, err := rt.Spawn(ctx, "researcher", "list the files"); err != nil {

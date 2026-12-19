@@ -86,7 +86,7 @@ func TestRunRouteClassifierNumericGates(t *testing.T) {
 			name: "boundary pass",
 			outputs: []string{
 				validRouteRaw("small"), validRouteRaw("big"), validRouteRaw("small"),
-				validRouteRaw("big"), validRouteRaw("big"), // one label mismatch = 80%
+				validRouteRaw("big"), validRouteRaw("big"),
 			},
 			latencies: []time.Duration{10 * time.Millisecond, 20 * time.Millisecond, 30 * time.Millisecond, 40 * time.Millisecond, 99 * time.Millisecond},
 			wantPass:  true, wantParse: 5, wantAgree: 4,
@@ -94,7 +94,7 @@ func TestRunRouteClassifierNumericGates(t *testing.T) {
 		{
 			name: "all three gates fail",
 			outputs: []string{
-				"Route: small model", // nil backend error, but not the strict grammar
+				"Route: small model",
 				validRouteRaw("big"), validRouteRaw("big"),
 				validRouteRaw("small"), validRouteRaw("small"),
 			},

@@ -18,11 +18,6 @@ import (
 	"tenant/internal/secrets"
 )
 
-// The rest of "who wins" (fleetmemory_test.go has the harness), revoke,
-// doctor and backup.
-
-// A master with another fleet key: the machine is marked "needs recovery
-// key" and nothing is overwritten or deleted on either side.
 func TestFleetMemoryAMasterWithTheWrongKeyOverwritesNothing(t *testing.T) {
 	for name, rebuilt := range map[string]bool{"its key file replaced": false, "rebuilt from nothing": true} {
 		t.Run(name, func(t *testing.T) {
@@ -51,8 +46,6 @@ func TestFleetMemoryAMasterWithTheWrongKeyOverwritesNothing(t *testing.T) {
 			})
 			l.await(memoryNeedsKey, "another fleet key")
 			if rebuilt {
-				// The new master writes and makes a generation of its own:
-				// still nothing goes to the machine.
 				l.note("noted by the new master")
 				l.mint()
 				onMaster = nil
@@ -71,8 +64,6 @@ func TestFleetMemoryAMasterWithTheWrongKeyOverwritesNothing(t *testing.T) {
 	}
 }
 
-// treeBytes is every snapshot file under dir, by path: what the shadow store
-// keeps, without the states record and the lock.
 func treeBytes(t *testing.T, dir string) map[string][]byte {
 	t.Helper()
 	out := map[string][]byte{}
@@ -97,10 +88,6 @@ func sameFiles(a, b map[string][]byte) bool {
 	return true
 }
 
-// The machine's newest copy is damaged: its next older one is used. A copy
-// planted with a right-looking name and first line is passed over by the
-// master. None verifies: the master pushes, its generation numbered past
-// the planted one.
 func TestFleetMemoryTheChildsNewestIsDamaged(t *testing.T) {
 	l := newMemLab(t)
 	dir := fleetShadowDir(l.data)
@@ -118,8 +105,6 @@ func TestFleetMemoryTheChildsNewestIsDamaged(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// The master lost this machine's memory altogether, and the machine's
-	// newest copy rotted.
 	l.reopen(func() {
 		if err := os.RemoveAll(filepath.Join(dir, l.ch.id)); err != nil {
 			t.Fatal(err)
@@ -130,13 +115,11 @@ func TestFleetMemoryTheChildsNewestIsDamaged(t *testing.T) {
 	if got, bare := l.facts(); got != "one" || bare != 0 {
 		t.Fatalf("the next older copy was not the one used: %q (%d without a vector)", got, bare)
 	}
-	// A forged newest copy: the child cannot tell it from a real one.
 	head := readRaw(t, filepath.Join(l.ch.dir, "memory", childCopyName(t, l.copies, c1.Gen)))
 	forged := append(bytes.Clone(head[:bytes.IndexByte(head, '\n')-1]), "9\nnot something this master encrypted"...)
 	if err := l.copies.Put(shadow.Copy{KeyID: c1.KeyID, Gen: 9, Hash: shadow.Hash(forged)}, forged); err != nil {
 		t.Fatal(err)
 	}
-	// And none of the real ones verifies.
 	damage(c1)
 	l.note("three")
 	l.mint()
@@ -149,8 +132,6 @@ func TestFleetMemoryTheChildsNewestIsDamaged(t *testing.T) {
 	}
 }
 
-// A shadow a call holds is not waited for: the comparison says so at once,
-// and the next one takes the machine's copy.
 func TestFleetMemoryNeverWaitsForAShadowInUse(t *testing.T) {
 	l := newMemLab(t)
 	l.note("one")
@@ -181,9 +162,6 @@ func TestFleetMemoryNeverWaitsForAShadowInUse(t *testing.T) {
 	}
 }
 
-// Revoking a machine with delete deletes its memory: at once in the process
-// that holds the fleet, and asked from another process, at the holder's
-// next look. Keep keeps it.
 func TestFleetRevokeDeletesTheMachinesMemory(t *testing.T) {
 	l := newMemLab(t)
 	l.note("one")
@@ -197,7 +175,6 @@ func TestFleetRevokeDeletesTheMachinesMemory(t *testing.T) {
 	if !hasFiles(dir) {
 		t.Fatal("revoke keep deleted the machine's memory")
 	}
-	// Another process asks; this one holds the memory and deletes it.
 	h := theFleet.Swap(nil)
 	said, err := removeFleetMemory(l.cfg, l.data, l.ch.id, "")
 	theFleet.Store(h)
@@ -220,16 +197,12 @@ func TestFleetRevokeDeleteInTheHoldersProcess(t *testing.T) {
 	if !strings.Contains(out, "its memory is deleted") {
 		t.Fatalf("revoke delete:\n%s", out)
 	}
-	// At once, or at the holder's next tick when a background call held the
-	// memory at that instant (the removal is then left for the sweep).
 	eventually(t, "the holder deletes the machine's memory", func() bool {
 		_, err := os.Lstat(filepath.Join(fleetShadowDir(l.data), l.ch.id))
 		return errors.Is(err, fs.ErrNotExist)
 	})
 }
 
-// Doctor reports the fleet key's locked memory and whether the recovery key
-// was proven, and changes nothing.
 func TestDoctorChecksTheFleetKeys(t *testing.T) {
 	l := newFleetLab(t)
 	env := &doctorEnv{c: l.c}
@@ -260,8 +233,6 @@ func TestDoctorChecksTheFleetKeys(t *testing.T) {
 	}
 }
 
-// A fleet master's plain backup warns; the fleet key is a managed secret,
-// which the log scrubber never reads into a string.
 func TestFleetBackupWarningAndTheKeyIsNeverText(t *testing.T) {
 	l := newFleetLab(t)
 	l.must("init", "--listen", "127.0.0.1:0")
@@ -283,10 +254,6 @@ func TestFleetBackupWarningAndTheKeyIsNeverText(t *testing.T) {
 	}
 }
 
-// A machine that holds a copy it calls a generation far past the master's,
-// and that is not the master's, cannot make the master use up its
-// generation numbers: the master does not number past it, says why, and
-// changes nothing.
 func TestFleetMemoryAMachineCannotUseUpTheNumbers(t *testing.T) {
 	l := newMemLab(t)
 	l.note("one")
@@ -309,9 +276,6 @@ func TestFleetMemoryAMachineCannotUseUpTheNumbers(t *testing.T) {
 	}
 }
 
-// A machine whose child does not know the memory methods (an older Tenant)
-// keeps its link and its calls; its memory is "not known", saying why, and
-// nothing is sent to it. Offline, a machine behind the master says so.
 func TestFleetMemoryAnOlderChild(t *testing.T) {
 	l := newMemLab(t)
 	l.note("one")
@@ -320,9 +284,9 @@ func TestFleetMemoryAnOlderChild(t *testing.T) {
 	l.disconnect()
 	l.note("two")
 	l.mint()
-	l.mem().kick(l.ch.id) // the machine is offline
+	l.mem().kick(l.ch.id)
 	l.await(memoryBehind, "offline")
-	l.copies = nil // the same machine, now running a child that keeps no copies
+	l.copies = nil
 	l.connect()
 	l.await(memoryUnknown, "keeps no copy of its memory")
 	if state, detail := fleetMemoryState(l.ch.id); state != memoryUnknown || !strings.Contains(detail, "update it") {
@@ -337,11 +301,6 @@ func TestFleetMemoryAnOlderChild(t *testing.T) {
 	}
 }
 
-// The operator brings the recovery identity (tenant fleet recover): a
-// machine marked "needs recovery key" has its memory read from its copy
-// under the old key, which becomes its memory here and goes to the machine
-// as a generation under the new key; the old copies stay. Before that,
-// another identity, or none, reads nothing and changes nothing.
 func TestFleetRecoverWithTheRecoveryIdentity(t *testing.T) {
 	for name, rebuilt := range map[string]bool{"its key file replaced": false, "rebuilt from nothing": true} {
 		t.Run(name, func(t *testing.T) {
@@ -416,7 +375,6 @@ func TestFleetRecoverWithTheRecoveryIdentity(t *testing.T) {
 			if len(now) != len(onChild)+1 {
 				t.Fatalf("the machine keeps %d copies, had %d", len(now), len(onChild))
 			}
-			// Once is enough: the machine's newest copy is this master's now.
 			if _, err := bring(kept, ""); !errors.Is(err, errNothingToRecover) {
 				t.Fatalf("a second recover: %v", err)
 			}
@@ -424,9 +382,6 @@ func TestFleetRecoverWithTheRecoveryIdentity(t *testing.T) {
 	}
 }
 
-// Removing a machine moves the master's copy of its memory to the archive,
-// as it was written: nothing of it stays among the fleet's memory, and the
-// folder says whose it is.
 func TestFleetRemoveArchivesTheMachinesMemory(t *testing.T) {
 	l := newMemLab(t)
 	l.note("one")
@@ -438,10 +393,6 @@ func TestFleetRemoveArchivesTheMachinesMemory(t *testing.T) {
 	if !strings.Contains(out, "its memory is moved to "+fleetArchiveDir(l.data)) {
 		t.Fatalf("remove does not say where the memory went:\n%s", out)
 	}
-	// At once when nothing holds the memory, and within seconds when a call
-	// still does: a machine is offline a moment before its link's handler has
-	// let go, and remove then says "within seconds, once no call holds it"
-	// (on Linux CI it did). Either way it ends up out of the fleet's memory.
 	eventually(t, "the removed machine's memory leaves the fleet's", func() bool {
 		_, err := os.Lstat(dir)
 		return errors.Is(err, fs.ErrNotExist)
@@ -457,15 +408,12 @@ func TestFleetRemoveArchivesTheMachinesMemory(t *testing.T) {
 	if entries, _ := os.ReadDir(archived[0]); len(entries) < 2 {
 		t.Errorf("the archived folder holds the note and nothing of the memory: %v", entries)
 	}
-	// The record is marked, not gone: its child has not been told yet.
 	if m, err := fleet.Open(l.cfg).Machine(l.ch.id); err != nil || !m.Wipe || m.State != fleet.StateRevoked {
 		t.Errorf("the removed machine's record = %+v, %v", m, err)
 	}
 	if list := l.must("list"); !regexp.MustCompile(`web1\s+removed`).MatchString(list) {
 		t.Errorf("fleet list:\n%s", list)
 	}
-	// Its name is free, as a revoked machine's is; by its id it cannot be
-	// removed twice, and its record can be deleted before it was told.
 	if _, err := l.run("remove", "web1", "--yes"); err == nil || !strings.Contains(err.Error(), "no machine") {
 		t.Errorf("a second remove by name = %v", err)
 	}
@@ -481,8 +429,6 @@ func TestFleetRemoveArchivesTheMachinesMemory(t *testing.T) {
 	}
 }
 
-// A call that still holds the machine's memory keeps it where it is: remove
-// says so, and the memory is archived once the call lets go.
 func TestFleetRemoveArchivesAHeldMemoryOnceItIsLetGo(t *testing.T) {
 	l := newMemLab(t)
 	l.note("one")
@@ -506,8 +452,6 @@ func TestFleetRemoveArchivesAHeldMemoryOnceItIsLetGo(t *testing.T) {
 	})
 }
 
-// Asked from a process that does not hold the memory, the holder archives it
-// at its next look.
 func TestFleetRemoveArchiveAskedFromAnotherProcess(t *testing.T) {
 	l := newMemLab(t)
 	l.note("one")

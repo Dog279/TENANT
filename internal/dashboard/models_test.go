@@ -18,8 +18,8 @@ type fakeModelCtl struct {
 	models      []ModelView
 	ceiling     int
 	useCalls    []string
-	addCalls    []string // "kind|key"
-	serverCalls []string // "address|model|name|key"
+	addCalls    []string
+	serverCalls []string
 	server      ServerAdded
 	serverErr   error
 	removeCalls []string
@@ -38,8 +38,6 @@ func (f *fakeModelCtl) AddCloud(kind, key string) (string, error) {
 	return "added " + kind, nil
 }
 
-// AddServer answers f.server, by default a llama.cpp server whose model was
-// found and whose tool calls came back the standard way.
 func (f *fakeModelCtl) AddServer(_ context.Context, req ServerRequest) (ServerAdded, error) {
 	f.serverCalls = append(f.serverCalls, req.Address+"|"+req.Model+"|"+req.Name+"|"+req.APIKey)
 	if f.serverErr != nil {
@@ -104,8 +102,7 @@ func TestModels_ListsBackendsAndMarksActive(t *testing.T) {
 			t.Errorf("models page missing %q:\n%s", want, body)
 		}
 	}
-	// the active model must NOT offer a "Use this model" button or a Remove
-	const use = `<span class="c-open">Use this model</span>` // its confirm step's first button
+	const use = `<span class="c-open">Use this model</span>`
 	if strings.Count(body, use) != 1 {
 		t.Errorf("exactly the one inactive model should offer Use; got %d", strings.Count(body, use))
 	}
@@ -114,12 +111,10 @@ func TestModels_ListsBackendsAndMarksActive(t *testing.T) {
 func TestModels_SwitchRequiresConfirm(t *testing.T) {
 	fc := &fakeModelCtl{}
 	s := modelServer(fc)
-	// Without confirm=yes, the swap must NOT happen.
 	submitForm(t, s, "/models/use", "name=local")
 	if len(fc.useCalls) != 0 {
 		t.Errorf("switch without confirm should not call Use; got %v", fc.useCalls)
 	}
-	// With confirm=yes it goes through.
 	submitForm(t, s, "/models/use", "name=local&confirm=yes")
 	if len(fc.useCalls) != 1 || fc.useCalls[0] != "local" {
 		t.Errorf("confirmed switch calls = %v", fc.useCalls)
@@ -165,8 +160,6 @@ func TestModels_CeilingRejectsNonPositive(t *testing.T) {
 	}
 }
 
-// TEN-506: the repeat guard is settable live; 0 in the form means off (-1),
-// and 1 or junk is refused.
 func TestModels_RepeatGuard(t *testing.T) {
 	fc := &fakeModelCtl{}
 	s := modelServer(fc)
@@ -178,10 +171,6 @@ func TestModels_RepeatGuard(t *testing.T) {
 	}
 }
 
-// TEN-510, TEN-516: the Judge card shows the saved kind, server, model and
-// rounds, says whether a key is saved without showing it, and the form
-// switches the judge on and off, passing the kind, key and rounds through.
-// The key never comes back in the page or a message.
 func TestModels_Judge(t *testing.T) {
 	fc := &fakeModelCtl{}
 	s := modelServer(fc)
@@ -215,8 +204,6 @@ func TestModels_MutationsNilSafe(t *testing.T) {
 	}
 }
 
-// The server form: an address (required), a model, and behind More options a
-// name and a write-only key; it says it's checking while its answer is out.
 func TestModels_ServerFormRenders(t *testing.T) {
 	body := get(t, modelServer(&fakeModelCtl{}), "/models").Body.String()
 	for _, want := range []string{
@@ -234,7 +221,6 @@ func TestModels_ServerFormRenders(t *testing.T) {
 	}
 }
 
-// A server's row says where it is, and that its model is found from it.
 func TestModels_ServerRows(t *testing.T) {
 	fc := &fakeModelCtl{models: []ModelView{
 		{Name: "gpu", Kind: "llamacpp", Address: "http://my-server:8081", AutoModel: true},
@@ -266,10 +252,6 @@ func TestModels_AddServerPassesTheForm(t *testing.T) {
 	}
 }
 
-// What the add found decides the answer: a server whose tool calls came back
-// is a success; one that didn't use the tool, or wasn't checked in time, is
-// an alert. Either way the model was added, so the page's part comes back
-// whole with the form emptied.
 func TestModels_AddServerAnswers(t *testing.T) {
 	for _, c := range []struct {
 		added ServerAdded
@@ -300,8 +282,6 @@ func TestModels_AddServerAnswers(t *testing.T) {
 	}
 }
 
-// A failure the control phrases is shown as it is; any other is a fixed
-// message. Neither re-renders the page, so what was typed stays.
 func TestModels_AddServerFailures(t *testing.T) {
 	for _, c := range []struct {
 		err  error

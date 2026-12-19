@@ -21,7 +21,7 @@ func TestTurnReturnsOneTurnOfItsSession(t *testing.T) {
 	add("s1", "user", "what is my address", time.Minute)
 	add("s1", "tool", "looked it up", time.Minute+time.Second)
 	add("s1", "assistant", "221B Baker Street", time.Minute+2*time.Second)
-	add("s2", "user", "what is my address", time.Minute) // same words, other session
+	add("s2", "user", "what is my address", time.Minute)
 	add("s1", "user", "thanks", 2*time.Minute)
 	if err := w.Flush(); err != nil {
 		t.Fatal(err)
@@ -34,7 +34,6 @@ func TestTurnReturnsOneTurnOfItsSession(t *testing.T) {
 	if len(got) != 3 || got[0].Content != "what is my address" || got[2].Content != "221B Baker Street" {
 		t.Fatalf("turn = %+v", got)
 	}
-	// An episode recorded long before the message cannot be that turn.
 	if got, _ := r.Turn("s1", "what is my address", at.Add(-time.Hour)); len(got) != 0 {
 		t.Fatalf("matched a message sent after the episode: %+v", got)
 	}
@@ -46,7 +45,6 @@ func TestTurnReturnsOneTurnOfItsSession(t *testing.T) {
 	}
 }
 
-// The same words sent twice: an episode is the latest sending before it.
 func TestTurnPicksTheLatestSendingOfRepeatedWords(t *testing.T) {
 	dir := t.TempDir()
 	w := NewWriter(dir)
@@ -64,7 +62,6 @@ func TestTurnPicksTheLatestSendingOfRepeatedWords(t *testing.T) {
 	if err := w.Flush(); err != nil {
 		t.Fatal(err)
 	}
-	// A malformed line in the file doesn't hide the turns around it.
 	f, err := os.OpenFile(PathFor(dir, at, "s"), os.O_APPEND|os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatal(err)

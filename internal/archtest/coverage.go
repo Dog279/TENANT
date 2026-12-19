@@ -13,15 +13,6 @@ import (
 	"strings"
 )
 
-// Catalog coverage (docs/design/logging-v2.md §13, phase 4): the share of
-// each provider's static warning-and-above logging call sites that carry a
-// catalogued event ID, and a ratchet that keeps a catalogued package from
-// adding call sites without one.
-
-// providers maps each provider to the code whose call sites count toward
-// it: rules' package patterns, or a file glob for files of the composition
-// root. The first entry that matches a file governs it, so the specific ones
-// come first; system takes the rest of cmd/tenant.
 var providers = []struct {
 	Name  string
 	Paths []string
@@ -53,11 +44,6 @@ var providers = []struct {
 		"internal/datalock", "internal/version", "internal/cmdreg", "internal/control", "internal/httplimits", "internal/runtrace"}},
 }
 
-// catalogued is the ratchet. A package listed here is catalogued: it may
-// have at most this many warning-or-error call sites without an event ID.
-// A coverage ticket adds its packages with their counts. A count only goes
-// down: give a new call site a catalogued event, and lower the number when
-// the test says so.
 var catalogued = map[string]int{
 	"internal/plugins/discord":  0,
 	"internal/plugins/imessage": 0,
@@ -65,13 +51,11 @@ var catalogued = map[string]int{
 	"internal/model/backend/echo": 0, "internal/model/backend/vllm": 0, "internal/model/toolfmt": 0,
 	"internal/route": 0,
 	"internal/cron":  0, "internal/plugins/cron": 0,
-	"internal/peering": 0,
-	// plugin.* (TEN-393)
+	"internal/peering":   0,
 	"internal/pluginreg": 0, "internal/toolmux": 0,
 	"internal/plugins/atlassian": 0, "internal/plugins/github": 0,
 	"internal/plugins/gsuite": 0, "internal/plugins/osys": 0, "internal/plugins/simplefin": 0,
 	"internal/plugins/sql": 0, "internal/plugins/web": 0, "internal/plugins/wiki": 0, "internal/plugins/x": 0,
-	// memory and improve (TEN-390)
 	"internal/improve":            0,
 	"internal/memory":             0,
 	"internal/memory/archive":     0,
@@ -88,30 +72,21 @@ var catalogued = map[string]int{
 	"internal/memory/usage":       0,
 	"internal/memory/userprofile": 0,
 	"internal/memory/working":     0,
-	// backup, privacy and skills (TEN-394)
-	"internal/backup":        0,
-	"internal/privacy":       0,
-	"internal/memory/skills": 0,
-	"internal/skillpkg":      0,
-	"internal/agent":         0, "internal/orchestra": 0, "internal/research": 0,
-	// system (TEN-383); cmd/tenant is shared with the providers still to come
+	"internal/backup":             0,
+	"internal/privacy":            0,
+	"internal/memory/skills":      0,
+	"internal/skillpkg":           0,
+	"internal/agent":              0, "internal/orchestra": 0, "internal/research": 0,
 	"internal/lifecycle": 0, "internal/tui": 0, "internal/config": 0, "internal/secrets": 0,
 	"internal/fsperm": 0, "internal/datalock": 0, "internal/version": 0, "internal/cmdreg": 0,
 	"internal/control": 0, "internal/httplimits": 0, "internal/runtrace": 0,
-	// dashboard (TEN-391) and eval (TEN-395)
 	"internal/dashboard": 0,
 	"internal/eval":      0, "internal/eval/compaction": 0,
-	// mcp.* (TEN-387) and sandbox (TEN-388)
 	"internal/plugins/mcpremote": 0, "internal/mcpserver": 0, "internal/mcp": 0, "internal/mcp/transport": 0,
 	"internal/sandbox": 0, "internal/sandbox/escapecore": 0, "internal/sandbox/escapetest": 0, "internal/sandbox/redteamllm": 0,
-	// fleet: the master's side is catalogued (internal/fleet/events.go). The
-	// two left in internal/fleet are the child's (client.go): a child
-	// process has no log book, and writes to its own log and the system's.
 	"internal/fleet": 2, "internal/fleet/shadow": 0,
 }
 
-// providerOf names the provider file (module-relative) counts toward, or ""
-// for code outside Tenant's runtime (reference, scripts, these tests).
 func providerOf(file string) string {
 	for _, p := range providers {
 		for _, pat := range p.Paths {
@@ -127,33 +102,14 @@ func providerOf(file string) string {
 	return ""
 }
 
-// tally counts one file's static warning-and-above logging call sites.
 type tally struct{ ID, NoID int }
 
-// countSites parses the non-test Go files under root, which holds module mod,
-// and tallies each file's (module-relative) warning-and-above call sites:
-//   - with an ID: a Def's Log or Audit, when the Def is a package-level
-//     variable declared at warning or worse (P.Event(id, event.Warning, …)
-//     and the methods chained on it), or a struct field one is assigned to
-//     (pluginreg.Events' shared plugin events); and event.Start, whose
-//     activity fails at error;
-//   - without: a Warn or Error (of a logger, logs.For's or package slog's), a
-//     Log or LogAttrs at a constant level of warning or worse, and the hub's
-//     Logf at one.
-//
-// ponytail: syntax only, no type checking. Any method called Warn or Error
-// with arguments counts as a logger's, a Def held in a field is known by the
-// field's name alone, and one held anywhere but a package-level variable or
-// a field is not recognised. Load go/types if the figures drift from a
-// reader's count.
 func countSites(root, mod string) (map[string]tally, error) {
 	files, err := parseTree(root)
 	if err != nil {
 		return nil, err
 	}
 
-	// Every Def declared at package level: "<package dir>.<name>" → whether
-	// it is a warning or worse.
 	defs := map[string]bool{}
 	for _, f := range files {
 		for _, decl := range f.ast.Decls {
@@ -170,8 +126,6 @@ func countSites(root, mod string) (map[string]tally, error) {
 		}
 	}
 
-	// Every Def assigned to a struct field, Events{Failed: P.Event(…)} or
-	// e.Failed = P.Event(…): the field's name → whether a warning or worse.
 	fields := map[string]bool{}
 	for _, f := range files {
 		ast.Inspect(f.ast, func(n ast.Node) bool {
@@ -198,8 +152,6 @@ func countSites(root, mod string) (map[string]tally, error) {
 	out := make(map[string]tally, len(files))
 	for _, f := range files {
 		imports := importNames(f.ast)
-		// def resolves x, a Def, pkg.Def or v.Field, to whether it is a
-		// warning or worse.
 		def := func(x ast.Expr) (warn, ok bool) {
 			switch x := x.(type) {
 			case *ast.Ident:
@@ -230,7 +182,7 @@ func countSites(root, mod string) (map[string]tally, error) {
 			}
 			args := call.Args
 			switch name := sel.Sel.Name; {
-			case pkg != "" && pkg != "log/slog": // a package's function, like http.Error
+			case pkg != "" && pkg != "log/slog":
 				if pkg == mod+"/internal/logs/event" && name == "Start" {
 					t.ID++
 				}
@@ -247,7 +199,7 @@ func countSites(root, mod string) (map[string]tally, error) {
 					t.NoID++
 				}
 			case name == "Warn" || name == "Error" || name == "WarnContext" || name == "ErrorContext":
-				if len(args) > 0 { // err.Error() takes none
+				if len(args) > 0 {
 					t.NoID++
 				}
 			}
@@ -258,15 +210,12 @@ func countSites(root, mod string) (map[string]tally, error) {
 	return out, nil
 }
 
-// srcFile is a parsed Go file and its path relative to the tree's root.
 type srcFile struct {
 	rel  string
 	ast  *ast.File
 	fset *token.FileSet
 }
 
-// parseTree parses the non-test Go files under root, skipping testdata,
-// vendor and hidden directories.
 func parseTree(root string) ([]srcFile, error) {
 	var files []srcFile
 	fset := token.NewFileSet()
@@ -295,7 +244,6 @@ func parseTree(root string) ([]srcFile, error) {
 	return files, err
 }
 
-// importNames maps the name each import is used by in f to its path.
 func importNames(f *ast.File) map[string]string {
 	imports := map[string]string{}
 	for _, im := range f.Imports {
@@ -309,9 +257,6 @@ func importNames(f *ast.File) map[string]string {
 	return imports
 }
 
-// defLevel reports whether e declares a Def (P.Event(id, level, task,
-// template, …) and the methods chained on it), and whether at warning or
-// worse.
 func defLevel(e ast.Expr) (warn, ok bool) {
 	for {
 		call, isCall := e.(*ast.CallExpr)
@@ -331,9 +276,6 @@ func defLevel(e ast.Expr) (warn, ok bool) {
 
 var warnNames = map[string]bool{"LevelWarn": true, "LevelError": true, "LevelCritical": true, "Warning": true, "Error": true, "Critical": true}
 
-// warnLevel reports whether e is a constant level of warning or worse:
-// slog.LevelWarn or LevelError, logs.LevelCritical, event.Warning, Error or
-// Critical, or one of those plus an offset.
 func warnLevel(e ast.Expr) bool {
 	switch e := e.(type) {
 	case *ast.SelectorExpr:
@@ -348,8 +290,6 @@ func warnLevel(e ast.Expr) bool {
 	return false
 }
 
-// byPackage sums tallies by package directory. Every package appears, even
-// one with no call sites.
 func byPackage(files map[string]tally) map[string]tally {
 	out := map[string]tally{}
 	for f, t := range files {
@@ -361,8 +301,6 @@ func byPackage(files map[string]tally) map[string]tally {
 	return out
 }
 
-// ratchet holds each catalogued package (limits) to its count of call sites
-// without an ID, from pkgs.
 func ratchet(limits map[string]int, pkgs map[string]tally) []string {
 	names := make([]string, 0, len(limits))
 	for p := range limits {

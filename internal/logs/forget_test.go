@@ -10,9 +10,6 @@ import (
 	"time"
 )
 
-// A forgotten session's lines are blanked in place: every other line, and a
-// line another process appends while the file is open, survive; a dry run
-// changes nothing.
 func TestForgetLinesBlanksInPlace(t *testing.T) {
 	root := t.TempDir()
 	at := time.Date(2026, 9, 27, 10, 0, 0, 0, time.Local)
@@ -35,7 +32,6 @@ func TestForgetLinesBlanksInPlace(t *testing.T) {
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// Another process holds the file open for appending, as a running hub does.
 	app, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -75,7 +71,7 @@ func TestForgetLinesBlanksInPlace(t *testing.T) {
 	for _, e := range got {
 		msgs = append(msgs, e.Msg)
 	}
-	slices.Sort(msgs) // a free-form line is stamped when it is read
+	slices.Sort(msgs)
 	if strings.Join(msgs, "|") != "another session|appended after the forget|"+strings.TrimSuffix(plain, "\n") {
 		t.Errorf("a reader of the file sees %q", msgs)
 	}

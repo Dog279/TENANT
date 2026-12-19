@@ -6,21 +6,15 @@ import (
 	"fmt"
 )
 
-// User-feedback values for Episode.UserFeedback (the real-world success signal,
-// TEN-151). Empty string = no feedback given (the default).
 const (
-	FeedbackAck  = "ack"  // the operator was happy with the turn
-	FeedbackUndo = "undo" // the operator was NOT happy / wants it reverted
+	FeedbackAck  = "ack"
+	FeedbackUndo = "undo"
 )
 
-// validFeedback reports whether f is an accepted feedback value ("" clears it).
 func validFeedback(f string) bool {
 	return f == "" || f == FeedbackAck || f == FeedbackUndo
 }
 
-// SetUserFeedback records the operator's ack/undo on a previously-stored episode
-// (the column existed but was never written until TEN-151). Passing "" clears any
-// prior feedback. Returns ErrNotFound if no live episode has that id.
 func (s *Store) SetUserFeedback(ctx context.Context, id int64, feedback string) error {
 	if !validFeedback(feedback) {
 		return fmt.Errorf("episodic: invalid feedback %q (want %q, %q, or \"\")", feedback, FeedbackAck, FeedbackUndo)
@@ -37,9 +31,6 @@ func (s *Store) SetUserFeedback(ctx context.Context, id int64, feedback string) 
 	return nil
 }
 
-// LatestID returns the id of the most-recent live episode for EXACTLY agentID
-// (no sub-agent glob — mirrors Recent's scoping). Used by `tenant ack`/`/ack` to
-// target "my last turn". Returns ErrNotFound when the agent has no episodes.
 func (s *Store) LatestID(ctx context.Context, agentID string) (int64, error) {
 	if agentID == "" {
 		return 0, fmt.Errorf("episodic: empty agentID")
@@ -57,9 +48,6 @@ func (s *Store) LatestID(ctx context.Context, agentID string) (int64, error) {
 	return id, nil
 }
 
-// AckedEpisodeIDs returns the ids of live episodes the operator ACKed. Used by
-// the feedback-driven protection job (TEN-255 Phase 4) to promote facts
-// distilled from turns the operator validated. agentID "" = all agents.
 func (s *Store) AckedEpisodeIDs(ctx context.Context, agentID string) ([]int64, error) {
 	q := `SELECT id FROM episodes WHERE tombstoned=0 AND user_feedback=?`
 	args := []any{FeedbackAck}
@@ -86,10 +74,6 @@ func (s *Store) AckedEpisodeIDs(ctx context.Context, agentID string) ([]int64, e
 	return out, nil
 }
 
-// FeedbackStats tallies ack/undo over the most-recent n episodes that carry
-// feedback for EXACTLY agentID. It powers the "trusted" auto-accept gate
-// (TEN-152): auto-accept proceeds only while the operator's recent feedback is
-// healthy (enough acks, no undos). n<=0 returns zeroes.
 func (s *Store) FeedbackStats(ctx context.Context, agentID string, n int) (acks, undos int, err error) {
 	if agentID == "" || n <= 0 {
 		return 0, 0, nil

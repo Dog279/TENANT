@@ -1,9 +1,5 @@
 package main
 
-// A machine's copies and the record of forgets (decisions A25 and A72): a
-// forget is dropped once it has nothing left to do, what that costs, and a
-// copy this master did not make, read with the recovery identity.
-
 import (
 	"context"
 	"os"
@@ -20,9 +16,6 @@ import (
 	"tenant/internal/secrets"
 )
 
-// foreignCopy makes a copy of the lab machine's memory under another fleet
-// key, encrypted to recipient (a fresh recovery key when ""), holding fill's
-// writes: what another master, or anyone who knows recipient, can make.
 func (l *memLab) foreignCopy(recipient string, fill func(p *shadow.Pair)) (shadow.Copy, []byte) {
 	l.t.Helper()
 	ctx := context.Background()
@@ -64,17 +57,13 @@ func anEpisode(p *shadow.Pair) {
 	_, _ = p.Episodic.Insert(context.Background(), &episodic.Episode{AgentID: "main", Prompt: "p", Response: "r", EmbedderID: "e", Embedding: []float32{1}})
 }
 
-// A forget is kept until every machine it reached has dropped its older
-// copies, then removed, and the record with it (decision A72). A machine
-// that has not been told yet holds it back; one enrolled after it does not;
-// one revoked since no longer does.
 func TestAForgetIsDroppedOnceEveryMachineHasDroppedItsCopies(t *testing.T) {
 	l := newMemLab(t)
 	gone := mark("forget-me")
 	l.remember(gone)
 	l.mint()
 	l.compare(memoryInStep, "generation 1 on both sides")
-	db := l.enroll("db1", fleet.Reported{}) // confirmed, never connected
+	db := l.enroll("db1", fleet.Reported{})
 	l.confirm("db1", db)
 	said := l.forget(privacy.Selector{Match: gone})
 	if !strings.Contains(said, "kept, sealed, until every machine has dropped its older copies, then deleted") {
@@ -88,13 +77,13 @@ func TestAForgetIsDroppedOnceEveryMachineHasDroppedItsCopies(t *testing.T) {
 	if !l.recordExists() || len(l.forgetOf()) != 1 {
 		t.Fatal("the forget was dropped while db1 has not had it")
 	}
-	late := l.enroll("late1", fleet.Reported{}) // after the forget
+	late := l.enroll("late1", fleet.Reported{})
 	l.confirm("late1", late)
 	l.mem().sweep()
 	if !l.recordExists() {
 		t.Fatal("the forget was dropped while db1 has not had it")
 	}
-	l.must("revoke", "db1", "--keep-scheme") // revoked; its record stays in fleet.json
+	l.must("revoke", "db1", "--keep-scheme")
 	l.mem().sweep()
 	if l.recordExists() || len(l.forgetOf()) != 0 {
 		t.Fatal("a forget no machine of the fleet holds back is still recorded")
@@ -102,12 +91,6 @@ func TestAForgetIsDroppedOnceEveryMachineHasDroppedItsCopies(t *testing.T) {
 	assertNowhere(t, gone, l.data, l.cfg, l.ch.dir)
 }
 
-// The price of dropping a forget (decision A72): a copy older than it that
-// comes back afterwards, from a backup of the machine's own disk, is not
-// purged and not looked into; it leaves as newer copies come. If the
-// master's own memory of the machine is lost while that copy is the
-// machine's newest, the memory is rebuilt from it and what was forgotten is
-// back.
 func TestADroppedForgetIsNotAppliedToACopyThatComesBack(t *testing.T) {
 	l := newMemLab(t)
 	gone := mark("forget-me")
@@ -121,7 +104,6 @@ func TestADroppedForgetIsNotAppliedToACopyThatComesBack(t *testing.T) {
 	if l.recordExists() {
 		t.Fatal("the forget is still recorded")
 	}
-	// The machine restored from a backup of its disk: generation 1 is back.
 	dir := filepath.Join(l.ch.dir, "memory")
 	for name, b := range before {
 		if err := os.WriteFile(filepath.Join(dir, name), b, 0o600); err != nil {
@@ -132,8 +114,6 @@ func TestADroppedForgetIsNotAppliedToACopyThatComesBack(t *testing.T) {
 	if got := l.gens(); got != "2 1" || l.holds(gone) || l.recordExists() {
 		t.Fatalf("the machine keeps %q; the shadow holds it: %v", got, l.holds(gone))
 	}
-	// The master loses its memory of the machine while generation 1 is the
-	// machine's newest.
 	for name := range l.childFiles() {
 		if _, old := before[name]; !old {
 			_ = os.Remove(filepath.Join(dir, name))
@@ -148,9 +128,6 @@ func TestADroppedForgetIsNotAppliedToACopyThatComesBack(t *testing.T) {
 	}
 }
 
-// A copy under another key holds a forget back while it is there, and lets
-// it go once it is gone. One that turns up after the forget was dropped
-// brings no forget back: there is none to apply.
 func TestAForgetAndACopyUnderAnotherKey(t *testing.T) {
 	l := newMemLab(t)
 	gone := mark("forget-me")
@@ -170,7 +147,6 @@ func TestAForgetAndACopyUnderAnotherKey(t *testing.T) {
 	if on := l.forgetOf(); len(on) != 1 || !on[0].Foreign || !l.recordExists() {
 		t.Fatalf("the record while the machine keeps a copy under another key: %+v", on)
 	}
-	// The operator deletes it on the machine.
 	foreign := filepath.Join(l.ch.dir, "memory", c.KeyID+".1."+c.Hash+".snap")
 	if err := os.Remove(foreign); err != nil {
 		t.Fatal(err)
@@ -179,8 +155,6 @@ func TestAForgetAndACopyUnderAnotherKey(t *testing.T) {
 	if l.recordExists() || len(l.forgetOf()) != 0 {
 		t.Fatalf("the forget is kept after the copy under the other key is gone: %+v", l.forgetOf())
 	}
-	// Another one turns up later: nothing is recorded again, nothing is
-	// purged, nobody is told; it is not read without the recovery identity.
 	if err := l.copies.Put(c, blob); err != nil {
 		t.Fatal(err)
 	}
@@ -191,10 +165,6 @@ func TestAForgetAndACopyUnderAnotherKey(t *testing.T) {
 	}
 }
 
-// A copy forged by whoever knows the recovery key's public half, with a
-// "note" of the master's in it: read with the recovery identity, it becomes
-// the machine's memory, and the note is the machine's words, recalled
-// inside its frame. Before the recovery nothing of it is recalled at all.
 func TestARecoveredCopysNoteIsTheMachines(t *testing.T) {
 	op := operator(nil)
 	withOperator(t, op.open)

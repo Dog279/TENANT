@@ -6,12 +6,6 @@ import (
 	"unicode"
 )
 
-// VisibleText shows what a request really says: invisible characters
-// (HiddenRune) render as "⟨U+XXXX⟩" so text can't hide or reorder itself,
-// and a run of 3 or more blank lines collapses to one "⟨N blank lines⟩" line
-// so it can't push the rest out of view. Every surface that asks a person to
-// decide on text it did not write (an approval's detail, a command) shows it
-// through this, so the dashboard and the terminal agree on what is hidden.
 func VisibleText(s string) string {
 	s = strings.ReplaceAll(s, "\r\n", "\n")
 	var b strings.Builder
@@ -44,11 +38,6 @@ func VisibleText(s string) string {
 	return strings.Join(out, "\n")
 }
 
-// HiddenRune reports whether r draws nothing, or moves other text, where a
-// person reads it: controls, format characters (bidi, zero-width, the tag
-// characters that spell text a model reads and a person can't), the other
-// default-ignorables (Hangul fillers, U+034F) and variation selectors (which
-// can carry bytes too), plus the line and paragraph separators.
 func HiddenRune(r rune) bool {
 	switch {
 	case r == '\n' || r == '\t':

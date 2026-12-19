@@ -16,8 +16,6 @@ import (
 	"tenant/internal/model/testllm"
 )
 
-// --- wire shapes (mirror the unexported server-side structs) ---
-
 type toolDef struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description"`
@@ -52,8 +50,6 @@ type toolCallArgs struct {
 	Name      string          `json:"name"`
 	Arguments json.RawMessage `json:"arguments"`
 }
-
-// --- scaffolding ---
 
 func pipePair(t *testing.T) (clientT, serverT transport.Transport) {
 	t.Helper()
@@ -95,7 +91,7 @@ func newFixture(t *testing.T, allowWrites bool, withEmbedder bool) *fixture {
 		AllowWrites: allowWrites,
 	}
 	if withEmbedder {
-		cfg.Embedder = testllm.New() // default Embed: 8-dim by text length
+		cfg.Embedder = testllm.New()
 	}
 	srv, err := mcpserver.New(cfg)
 	if err != nil {
@@ -155,8 +151,6 @@ func mustJSON(t *testing.T, v any) json.RawMessage {
 }
 
 func vec() []float32 { return []float32{1, 0, 0, 0} }
-
-// --- tests ---
 
 func TestNew_Validation(t *testing.T) {
 	if _, err := mcpserver.New(mcpserver.Config{}); err == nil {
@@ -292,7 +286,6 @@ func TestToolsCall_FactAddSucceedsWritable(t *testing.T) {
 	if !strings.Contains(res.Content[0].Text, "added fact #") {
 		t.Errorf("unexpected fact_add result: %q", res.Content[0].Text)
 	}
-	// Verify it actually landed, recorded as made over MCP (TEN-297).
 	n, _ := f.sstore.Count(context.Background(), false, false)
 	if n != 1 {
 		t.Errorf("semantic store has %d facts, want 1", n)
@@ -309,8 +302,6 @@ func TestToolsCall_FactAddSucceedsWritable(t *testing.T) {
 func TestToolsCall_UnknownToolIsToolError(t *testing.T) {
 	f := newFixture(t, false, false)
 	var res toolCallResult
-	// Must NOT be a protocol error — MCP convention: unknown tool is
-	// isError content so the client can show it.
 	f.call("tools/call", toolCallArgs{Name: "nope", Arguments: mustJSON(t, map[string]any{})}, &res)
 	if !res.IsError {
 		t.Fatal("unknown tool should be a tool-level error")
@@ -337,7 +328,6 @@ func TestResourcesRead_Soul(t *testing.T) {
 	if len(res.Contents) != 1 {
 		t.Fatalf("contents len = %d, want 1", len(res.Contents))
 	}
-	// Default scaffold soul renders "About You" with the default name.
 	if !strings.Contains(res.Contents[0].Text, "# About You") {
 		t.Errorf("soul render missing expected header:\n%s", res.Contents[0].Text)
 	}
@@ -373,7 +363,6 @@ func TestResourcesRead_UnknownURIIsProtocolError(t *testing.T) {
 func TestSearch_ScopedByAgentID(t *testing.T) {
 	f := newFixture(t, false, true)
 	ctx := context.Background()
-	// "main" is the server's agent. Insert a fact for a different agent.
 	_, _ = f.sstore.Insert(ctx, &semantic.Fact{
 		AgentID: "other", Fact: "other-agent secret", Confidence: 0.9,
 		EmbedderID: "t", Embedding: vec(),
@@ -395,8 +384,6 @@ func TestSearch_ScopedByAgentID(t *testing.T) {
 		t.Errorf("own agent fact missing: %s", text)
 	}
 }
-
-// --- helpers ---
 
 func toolNames(r toolsListResult) map[string]bool {
 	m := map[string]bool{}

@@ -9,10 +9,6 @@ import (
 	"strings"
 )
 
-// ParseChecksums reads GoReleaser's checksums.txt (sha256sum's
-// `<hex>  <name>` lines) into name → lowercase hex. It tolerates the binary
-// marker (`*name`), blank lines and names containing spaces; a line it cannot
-// read is skipped and then simply matches nothing.
 func ParseChecksums(r io.Reader) map[string]string {
 	sums := map[string]string{}
 	sc := bufio.NewScanner(r)
@@ -27,7 +23,6 @@ func ParseChecksums(r io.Reader) map[string]string {
 	return sums
 }
 
-// SHA256 is the lowercase hex digest of the file at path.
 func SHA256(path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {

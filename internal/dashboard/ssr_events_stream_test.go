@@ -1,12 +1,5 @@
 package dashboard
 
-// Regression guard for the live dashboard update path. The TEN-110 QA fix noted
-// the original Datastar break was "invisible to the (server-only) tests" because
-// nothing asserted an actual agent event streams out of GET /events as a patch.
-// TestSSR_Events_ReturnsOnCancel only covers shutdown. This closes that gap:
-// publish a real Event to the broker the dashboard subscribes to, and assert the
-// handler emits a datastar-patch-elements append to #chat-log.
-
 import (
 	"bufio"
 	"bytes"
@@ -21,9 +14,6 @@ import (
 	"tenant/internal/agent"
 )
 
-// syncResponse is a concurrency-safe ResponseWriter+Flusher so the test can read
-// the streamed bytes while the handler goroutine is still writing them (a plain
-// httptest.ResponseRecorder would race).
 type syncResponse struct {
 	mu  sync.Mutex
 	buf bytes.Buffer
@@ -62,8 +52,6 @@ func TestSSR_Events_StreamsPublishedEvent(t *testing.T) {
 		close(done)
 	}()
 
-	// The handler subscribes on entry; publish in a short loop so we don't race
-	// the subscription, and so a single buffered delivery is enough to pass.
 	deadline := time.After(2 * time.Second)
 	for streamed := false; !streamed; {
 		broker.Publish(agent.Event{Kind: agent.EventToolCall, Tool: "web_search", Args: "{}"})
@@ -89,8 +77,6 @@ func TestSSR_Events_StreamsPublishedEvent(t *testing.T) {
 	}
 }
 
-// openEvents runs GET path on s's /events handler until the test ends, and
-// returns what it has streamed so far.
 func openEvents(t *testing.T, s *Server, path string) *syncResponse {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -104,8 +90,6 @@ func openEvents(t *testing.T, s *Server, path string) *syncResponse {
 	return rec
 }
 
-// streamed waits until the stream has sent something ok accepts, calling
-// poke (nil = nothing) while it waits, and returns the stream so far.
 func streamed(t *testing.T, rec *syncResponse, what string, ok func(string) bool, poke func()) string {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
@@ -123,9 +107,6 @@ func streamed(t *testing.T, rec *syncResponse, what string, ok func(string) bool
 	}
 }
 
-// The approval queue rides /events (TEN-207): a snapshot as soon as the
-// stream opens, then the whole queue again from Pending() on each approval
-// event, so a new request appears and an answered one goes.
 func TestEvents_ApprovalQueueLive(t *testing.T) {
 	broker := agent.NewBroker(0)
 	fq := &fakeQueue{}
@@ -137,8 +118,6 @@ func TestEvents_ApprovalQueueLive(t *testing.T) {
 			strings.Contains(out, "Nothing is waiting for you.")
 	}, nil)
 
-	// One event each: the snapshot came after Subscribe, so none is missed,
-	// and no Pending left queued can stand in for the Resolved one.
 	fq.add(PendingApproval{ID: "ap-7", Category: "exec", Action: "os_exec", Detail: "uname -a", Origin: "local"})
 	broker.Publish(agent.Event{Kind: agent.EventApprovalPending})
 	streamed(t, rec, "the new request", func(out string) bool { return strings.Contains(out, `id="q-ap-7"`) }, nil)
@@ -151,8 +130,6 @@ func TestEvents_ApprovalQueueLive(t *testing.T) {
 	streamed(t, rec, "the empty queue", func(out string) bool { return strings.Contains(out[at:], "Nothing is waiting for you.") }, nil)
 }
 
-// With no event at all, the queue still catches up every queueResync: the
-// event broker drops events for a slow subscriber.
 func TestEvents_ApprovalQueueResyncs(t *testing.T) {
 	old := queueResync
 	queueResync = 30 * time.Millisecond
@@ -166,7 +143,6 @@ func TestEvents_ApprovalQueueResyncs(t *testing.T) {
 	streamed(t, rec, "the request, unannounced", func(out string) bool { return strings.Contains(out, `id="q-ap-9"`) }, nil)
 }
 
-// ?only=approvals: the Safety page takes the queue and nothing else.
 func TestEvents_OnlyApprovals(t *testing.T) {
 	broker := agent.NewBroker(0)
 	fq := &fakeQueue{}
@@ -188,10 +164,6 @@ func TestEvents_OnlyApprovals(t *testing.T) {
 	}
 }
 
-// The snapshot is now the stream's first write, which the write-timeout
-// guard in server_limits_test.go reads as its first line: this one reads
-// past it, so an event written after the finite-response deadline must
-// still arrive.
 func TestEvents_OutlivesWriteTimeoutPastSnapshot(t *testing.T) {
 	broker := agent.NewBroker(0)
 	s := New(Config{}, nil, nil, nil, broker, nil)
@@ -229,9 +201,6 @@ func TestEvents_OutlivesWriteTimeoutPastSnapshot(t *testing.T) {
 	}
 }
 
-// A model call in flight shows as a thinking row the stream keeps counting
-// up; its end removes the row and says how long it took, and the turn's end
-// splits its time (TEN-342). Another agent's calls don't show.
 func TestEvents_ThinkingRowThenHowLong(t *testing.T) {
 	old := thinkingEvery
 	thinkingEvery = 20 * time.Millisecond
@@ -253,7 +222,6 @@ func TestEvents_ThinkingRowThenHowLong(t *testing.T) {
 	if end := out[at:]; !strings.Contains(end, "mode remove\ndata: selector #chat-thinking\n") {
 		t.Fatalf("the thinking row was not removed:\n%s", end)
 	}
-	// A tick may land before the call's end is read; none may after.
 	after := len(out)
 	time.Sleep(3 * thinkingEvery)
 	if n := strings.Count(rec.String()[after:], row); n != 0 {

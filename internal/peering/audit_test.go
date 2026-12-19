@@ -9,8 +9,6 @@ import (
 	"tenant/internal/logs/event/eventtest"
 )
 
-// security renders the Security records captured, "msg | actor@surface
-// k=v…" each.
 func security(c *eventtest.Recorder) []string {
 	var out []string
 	for _, e := range c.Events() {
@@ -28,10 +26,8 @@ func security(c *eventtest.Recorder) []string {
 	return out
 }
 
-// Pairing, an invite code, revoking, removing and a refused token are
-// Security records; removing a peer that doesn't exist is not.
 func TestPeeringSecurityRecords(t *testing.T) {
-	srv, _, _ := pairedListener(t, nil) // mints an invite for "spoke"
+	srv, _, _ := pairedListener(t, nil)
 	defer srv.Close()
 	c := eventtest.Capture(t)
 	s, _ := LoadStore(t.TempDir())

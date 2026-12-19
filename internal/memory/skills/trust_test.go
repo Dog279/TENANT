@@ -18,7 +18,6 @@ func names(hits []Hit) []string {
 	return out
 }
 
-// A new skill is trusted, and its provenance and requirements round-trip.
 func TestTrustAndProvenanceRoundTrip(t *testing.T) {
 	s := mk(t)
 	ctx := context.Background()
@@ -51,7 +50,6 @@ func TestTrustAndProvenanceRoundTrip(t *testing.T) {
 		!reflect.DeepEqual(got.Package.Scripts, []Script{{Path: "scripts/fill.py", SHA256: "f00d"}}) || !reflect.DeepEqual(got.Package.NotInstalled(), []string{"references/a.md"}) {
 		t.Errorf("package = %+v", got.Package)
 	}
-	// A write that leaves the new fields empty keeps them.
 	if _, err := s.Upsert(ctx, &Skill{AgentID: "main", Name: "pdf-forms", Description: "d2", Recipe: "r2"}); err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +62,6 @@ func TestTrustAndProvenanceRoundTrip(t *testing.T) {
 	}
 }
 
-// Only trusted skills reach the agent; trusting one makes it retrievable.
 func TestUntrustedSkillsAreNeverRetrieved(t *testing.T) {
 	s := mk(t)
 	ctx := context.Background()
@@ -99,7 +96,6 @@ func TestUntrustedSkillsAreNeverRetrieved(t *testing.T) {
 	}
 }
 
-// A skill needing a tool that is not available here is not retrieved.
 func TestSearchHonoursRequiredTools(t *testing.T) {
 	s := mk(t)
 	ctx := context.Background()
@@ -122,9 +118,6 @@ func TestSearchHonoursRequiredTools(t *testing.T) {
 	}
 }
 
-// Widening what a skill requires, without an explicit trust decision, makes it
-// untrusted; narrowing it, or leaving it alone, keeps its trust; an explicit
-// decision wins.
 func TestWideningRequirementsDropsTrust(t *testing.T) {
 	s := mk(t)
 	ctx := context.Background()
@@ -161,8 +154,6 @@ func TestWideningRequirementsDropsTrust(t *testing.T) {
 	}
 }
 
-// Trust decisions are recorded in the history, and a revert restores the trust
-// and requirements the version had.
 func TestTrustHistoryAndRevert(t *testing.T) {
 	s := mk(t)
 	ctx := context.Background()
@@ -172,7 +163,6 @@ func TestTrustHistoryAndRevert(t *testing.T) {
 	if _, err := s.SetTrust(ctx, "main", "x", TrustTrusted); err != nil {
 		t.Fatal(err)
 	}
-	// A re-import brings new content and wider requirements, untrusted.
 	if _, err := s.UpsertWithSource(ctx, &Skill{AgentID: "main", Name: "x", Description: "v2", Recipe: "r2", Trust: TrustUntrusted, RequiresTools: []string{"Read", "Bash(curl:*)"}}, "import"); err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +180,6 @@ func TestTrustHistoryAndRevert(t *testing.T) {
 	if hs[0].PriorTrust != TrustTrusted || !reflect.DeepEqual(hs[0].PriorRequiresTools, []string{"Read"}) {
 		t.Errorf("the import snapshot = %+v", hs[0])
 	}
-	// Reverting to the trusted v1 brings back its trust and requirements.
 	cur, err := s.RevertTo(ctx, "main", "x", hs[0].Version)
 	if err != nil {
 		t.Fatal(err)
@@ -230,7 +219,6 @@ func TestEligibleReasons(t *testing.T) {
 	}
 }
 
-// A skills.db from before TEN-298 opens with its skills trusted, as they were.
 func TestOldDatabasesMigrateTrusted(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "skills.db")
 	db, err := sql.Open("sqlite", path)
@@ -268,7 +256,6 @@ func TestOldDatabasesMigrateTrusted(t *testing.T) {
 	if old.Trust != TrustTrusted || old.Origin != "" || old.RequiresTools != nil || old.Package != nil {
 		t.Errorf("migrated = %+v", old)
 	}
-	// Its pre-TEN-298 history still reverts, keeping the current trust.
 	cur, err := s.RevertTo(ctx, "main", "old", 1)
 	if err != nil {
 		t.Fatal(err)
@@ -278,10 +265,6 @@ func TestOldDatabasesMigrateTrusted(t *testing.T) {
 	}
 }
 
-// TestRevertWithScriptsIsUntrusted (TEN-590): a revert restores a version's
-// instructions and trust, but the installed scripts stay as the last import
-// left them. A skill with scripts therefore comes back untrusted, whatever the
-// version it returns to was.
 func TestRevertWithScriptsIsUntrusted(t *testing.T) {
 	ctx := context.Background()
 	s := mk(t)

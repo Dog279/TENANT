@@ -11,7 +11,6 @@ import (
 	"tenant/internal/logs/event/eventtest"
 )
 
-// A descriptor's catalog must be its own plugin's.
 func TestNewChecksTheEventCatalog(t *testing.T) {
 	own := NewEvents("regtest-a", "A")
 	if _, err := New(rules, desc{id: "regtest-a", events: own}, desc{id: "sql"}); err != nil {
@@ -28,8 +27,6 @@ func (failRT) RoundTrip(*http.Request) (*http.Response, error) {
 	return nil, errors.New("dial tcp: no such host")
 }
 
-// Observe logs a spent quota, refused credentials and a server failure, and
-// leaves the call's own 4xx and a success to the tool result.
 func TestObserveLogsWhatTheOperatorMustActOn(t *testing.T) {
 	ev := NewAPIEvents("regtest-api", "Svc")
 

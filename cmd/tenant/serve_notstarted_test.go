@@ -14,7 +14,6 @@ import (
 	"tenant/internal/procprotect"
 )
 
-// closedAddr is a loopback address nothing listens on.
 func closedAddr(t *testing.T) string {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -26,13 +25,11 @@ func closedAddr(t *testing.T) string {
 	return addr
 }
 
-// notStartedIn is what `tenant logs query` finds of event id in f's log
-// book: "" when it has none, or no logbook.db at all.
 func notStartedIn(t *testing.T, f gateFixture, id string) string {
 	t.Helper()
 	root := filepath.Join(f.c.dataDir, "logs")
 	if _, err := os.Stat(filepath.Join(root, "logbook.db")); err != nil {
-		return "" // without one the query would ask a dashboard
+		return ""
 	}
 	var found bytes.Buffer
 	if err := runLogs(context.Background(), []string{"query", "provider:system id:" + id, "--log-dir", root, "--data", f.c.dataDir, "--config", t.TempDir()}, &found); err != nil {
@@ -44,11 +41,6 @@ func notStartedIn(t *testing.T, f gateFixture, id string) string {
 	return found.String()
 }
 
-// A serve that fails before its log book is open, with nobody at a terminal,
-// says why in the log book (system 3011) and in the system's log. As a
-// Windows service it used to end with no word anywhere: the reason went to a
-// stderr no one reads (Windows Server 2025, 2026-12-07). At a terminal the
-// error is printed there and nothing is written.
 func TestServeSaysWhyItDidNotStart(t *testing.T) {
 	ctx := context.Background()
 	prev := slog.Default()
@@ -90,7 +82,6 @@ func TestServeSaysWhyItDidNotStart(t *testing.T) {
 		if !strings.Contains(err.Error(), "EMBEDDINGS DOWN") {
 			t.Fatalf("serve failed on something else: %v", err)
 		}
-		// The record is the one line, not the banner a terminal gets.
 		line := "the embedding server at http://" + embed + " did not answer"
 		book := notStartedIn(t, f, "3011")
 		if len(*f.systemLog) != 1 {
@@ -111,7 +102,6 @@ func TestServeSaysWhyItDidNotStart(t *testing.T) {
 		}
 	})
 
-	// A process protection's refusal is startGate's record (3030): one, not two.
 	t.Run("a process protection", func(t *testing.T) {
 		f := newGateFixture(t, offReport("test.a", "operation not permitted"), "", false)
 		if err := run(t, f, ""); refusal(err) == nil {
@@ -123,8 +113,6 @@ func TestServeSaysWhyItDidNotStart(t *testing.T) {
 	})
 }
 
-// A console that --hidden takes off the screen is no terminal to read an
-// error at, whatever it is attached to.
 func TestStartUnseen(t *testing.T) {
 	for _, tc := range []struct{ interactive, hidden, want bool }{
 		{true, false, false}, {true, true, true}, {false, false, true}, {false, true, true},
@@ -136,8 +124,6 @@ func TestStartUnseen(t *testing.T) {
 	}
 }
 
-// The record of a refusal over the embedding server is one line that names
-// the server, the model and the way to start without it.
 func TestMemoryDownBrief(t *testing.T) {
 	type brief interface{ Brief() string }
 	got := memoryDownError(&commonFlags{embedEndpoint: "http://h:11434", embedModel: "nomic"}).(brief).Brief()

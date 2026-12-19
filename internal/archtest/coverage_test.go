@@ -7,8 +7,6 @@ import (
 	"testing"
 )
 
-// The coverage figure per provider: go test ./internal/archtest -run Coverage -v
-// prints it. It fails only when an entry of providers matches no code.
 func TestCatalogCoverage(t *testing.T) {
 	root, mod := moduleRoot(t)
 	files, err := countSites(root, mod)
@@ -45,7 +43,6 @@ func TestCatalogCoverage(t *testing.T) {
 	t.Log(b.String())
 }
 
-// A catalogued package may not add warnings or errors without an event ID.
 func TestCatalogRatchet(t *testing.T) {
 	root, mod := moduleRoot(t)
 	files, err := countSites(root, mod)
@@ -86,8 +83,6 @@ func TestCountSitesOnAFixture(t *testing.T) {
 	}
 }
 
-// The first matching entry governs a file: a composition-root file glob or
-// a specific package before the wider pattern below it.
 func TestProviderOf(t *testing.T) {
 	for file, want := range map[string]string{
 		"cmd/tenant/discordrelay.go":          "discord",

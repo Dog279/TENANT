@@ -9,9 +9,6 @@ import (
 	"time"
 )
 
-// Before a child drops its link for an update, the calls it is running get to
-// finish (TEN-552): childDrain returns when none is left, and no later than
-// its limit or the end of the link.
 func TestChildDrainWaitsForRunningCalls(t *testing.T) {
 	defer func(d time.Duration) { childUpdateDrain = d }(childUpdateDrain)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -35,7 +32,7 @@ func TestChildDrainWaitsForRunningCalls(t *testing.T) {
 		t.Errorf("with calls that ended after 0.6 s it waited %s", d)
 	}
 
-	n.Store(1) // a call that does not end
+	n.Store(1)
 	childUpdateDrain = 300 * time.Millisecond
 	if d := took(context.Background()); d < 300*time.Millisecond || d > 5*time.Second {
 		t.Errorf("with a limit of 0.3 s it waited %s", d)

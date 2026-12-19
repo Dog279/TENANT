@@ -26,8 +26,6 @@ func (f *chatRunner) Turn(_ context.Context, req agent.TurnRequest) (*agent.Turn
 }
 func (f *chatRunner) Interject(string) {}
 
-// failRunner fails every turn the way the serve turn gate rejects one: no
-// event, only the returned error.
 type failRunner struct{}
 
 func (failRunner) Turn(ctx context.Context, _ agent.TurnRequest) (*agent.TurnResult, error) {
@@ -38,8 +36,6 @@ func (failRunner) Turn(ctx context.Context, _ agent.TurnRequest) (*agent.TurnRes
 }
 func (failRunner) Interject(string) {}
 
-// A turn that fails before it emits anything is logged and shown in the chat
-// the operator sent it from, instead of vanishing.
 func TestSSR_ChatSend_TurnFailureReachesChatAndLog(t *testing.T) {
 	c := installCapture(t)
 	broker := agent.NewBroker(0)
@@ -51,7 +47,6 @@ func TestSSR_ChatSend_TurnFailureReachesChatAndLog(t *testing.T) {
 	s.Handler().ServeHTTP(httptest.NewRecorder(), r)
 	select {
 	case ev := <-ch:
-		// The chat says it plainly (D21); the log keeps the reason.
 		if ev.Kind != agent.EventError || ev.Text != "Your agent couldn't answer that message. The Logs page has the reason." {
 			t.Fatalf("event = %+v, want a plain error event", ev)
 		}
@@ -61,13 +56,11 @@ func TestSSR_ChatSend_TurnFailureReachesChatAndLog(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("a failed turn posted nothing to the chat")
 	}
-	// The event is written before the chat's is published.
 	if !c.has("2206 ", "Chat turn failed", "queue full") {
 		t.Errorf("not logged: %q", c.lines())
 	}
 }
 
-// A turn the operator stopped did not fail: nothing is posted.
 func TestChatTurnStoppedIsNotReported(t *testing.T) {
 	broker := agent.NewBroker(0)
 	ch, unsub := broker.Subscribe()
@@ -142,7 +135,7 @@ func TestSSR_ChatStop(t *testing.T) {
 func TestSSR_Events_ReturnsOnCancel(t *testing.T) {
 	s := New(Config{}, nil, &fakeTools{}, nil, nil, nil)
 	ctx, cancel := context.WithCancel(context.Background())
-	cancel() // already cancelled → handler should return promptly
+	cancel()
 	r := httptest.NewRequest("GET", "/events", nil).WithContext(ctx)
 	rec := httptest.NewRecorder()
 	done := make(chan struct{})
@@ -167,14 +160,11 @@ func TestEventFragments(t *testing.T) {
 	if tc := chatBubble(agent.Event{Kind: agent.EventToolCall, Tool: "web_read", Args: "{}"}); !strings.Contains(tc, "web_read") {
 		t.Errorf("tool_call bubble missing tool name: %q", tc)
 	}
-	// TEN-232: an offsite ingest event renders no chat bubble.
 	if chatBubble(agent.Event{Kind: agent.EventIngest, Text: "Discord: hey"}) != "" {
 		t.Error("ingest events should not render a chat bubble")
 	}
 }
 
-// TEN-234: cross-agent and bus events never enter the operator's chat
-// transcript.
 func TestChatBubble_LeavesOutOtherAgents(t *testing.T) {
 	if chatBubble(agent.Event{Kind: agent.EventToolCall, Agent: "writer", Tool: "os_write"}) != "" {
 		t.Error("sub-agent events must not render a chat bubble")
@@ -184,8 +174,6 @@ func TestChatBubble_LeavesOutOtherAgents(t *testing.T) {
 	}
 }
 
-// REVSEC-8: hidden characters show as markers in the chat transcript, as on
-// the approval card, and a cut never splits a character.
 func TestFeedRows_ShowHiddenCharacters(t *testing.T) {
 	cmd := "run echo safe \u202e evil \u2066 done"
 	rows := []string{
@@ -197,16 +185,12 @@ func TestFeedRows_ShowHiddenCharacters(t *testing.T) {
 			t.Errorf("a row shows the raw characters: %q", row)
 		}
 	}
-	long := strings.Repeat("é", 150) // 2 bytes each: an odd cut lands mid-character
+	long := strings.Repeat("é", 150)
 	if got := snippetStr(long, 201); !utf8.ValidString(got) {
 		t.Errorf("snippetStr cut a character: %q", got)
 	}
 }
 
-// whereRunner records, for each turn, who the dashboard said is behind it:
-// "script" for one sent with the API key and no sign-in, "person" for a
-// signed-in browser's (agent.ByOperator). A turn is one or the other; "both"
-// or "neither" is a fault (TEN-634).
 type whereRunner struct{ who chan string }
 
 func (w *whereRunner) Turn(ctx context.Context, _ agent.TurnRequest) (*agent.TurnResult, error) {
@@ -224,10 +208,6 @@ func (w *whereRunner) Turn(ctx context.Context, _ agent.TurnRequest) (*agent.Tur
 }
 func (w *whereRunner) Interject(string) {}
 
-// A chat message from a signed-in browser starts a turn marked as a person's,
-// whether the browser is on this computer, on another, or behind a proxy: a
-// person is there to be asked. One sent with the API key instead of a sign-in
-// starts a turn marked as a script's, which the screen tools refuse.
 func TestChatSaysWhereAMessageCameFrom(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -269,9 +249,6 @@ func TestChatSaysWhereAMessageCameFrom(t *testing.T) {
 	}
 }
 
-// A socket opened in a signed-in browser outlives a sign-out. Its turns are
-// the operator's only while the session holds: after the sign-out the next
-// one is a script's, as a turn sent with the API key is (TEN-634).
 func TestASocketsTurnsAreNoLongerTheOperatorsAfterSignOut(t *testing.T) {
 	run := &whereRunner{who: make(chan string, 4)}
 	ts := httptest.NewUnstartedServer(nil)
@@ -287,8 +264,6 @@ func TestASocketsTurnsAreNoLongerTheOperatorsAfterSignOut(t *testing.T) {
 		t.Fatalf("ws dial: %v", err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	// One turn at a time: a message sent while the last turn is finishing is
-	// turned away, so it is sent again until a turn starts.
 	turn := func() string {
 		t.Helper()
 		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {
@@ -305,8 +280,6 @@ func TestASocketsTurnsAreNoLongerTheOperatorsAfterSignOut(t *testing.T) {
 	if got := turn(); got != "person" {
 		t.Fatalf("a signed-in socket's turn is marked %q, want person", got)
 	}
-	// A message sent again while the first turn was ending may have started
-	// a second one: its mark is before the sign-out, so it is let go.
 	time.Sleep(200 * time.Millisecond)
 	for len(run.who) > 0 {
 		<-run.who
@@ -319,10 +292,6 @@ func TestASocketsTurnsAreNoLongerTheOperatorsAfterSignOut(t *testing.T) {
 	}
 }
 
-// Into the signed-in operator's turn only the operator's words go: an
-// interjection from a script with the API key, over a socket or a POST, or
-// from a page whose browser signed out, is dropped. The operator's own
-// reaches the turn (TEN-634).
 func TestOnlyTheOperatorInterjectsIntoTheOperatorsTurn(t *testing.T) {
 	run := newWSFakeRunner()
 	ts := httptest.NewUnstartedServer(nil)
@@ -361,7 +330,7 @@ func TestOnlyTheOperatorInterjectsIntoTheOperatorsTurn(t *testing.T) {
 	out.AddCookie(&http.Cookie{Name: dashCookieName, Value: testSession})
 	s.handleLogout(httptest.NewRecorder(), out)
 	writeClientMsg(t, operator, wsClientMsg{Type: "interject", Text: "after the sign-out"})
-	time.Sleep(200 * time.Millisecond) // a dropped message leaves nothing to wait for
+	time.Sleep(200 * time.Millisecond)
 	waitInterjections(t, run, "from the operator")
 	close(run.release)
 }

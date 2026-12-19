@@ -16,9 +16,6 @@ import (
 	"tenant/internal/fleet"
 )
 
-// macOS keeps its accounts in the directory service, and directoryHomes asks
-// it. On a Mac the answer names root's home; where there is no dscl it is
-// empty, and nothing waits or fails.
 func TestDirectoryHomes(t *testing.T) {
 	got := databaseHomes("darwin", directoryHomes())
 	if runtime.GOOS == "darwin" && !slices.Contains(got, "/var/root") {
@@ -29,14 +26,10 @@ func TestDirectoryHomes(t *testing.T) {
 	}
 }
 
-// No test sees or writes the machine's own unit directory: like unitDir
-// (service_units_test.go), systemUnitDir names a folder that does not exist
-// unless a test points it at a temporary one.
 func init() {
 	systemUnitDir = func() string { return filepath.Join(os.TempDir(), "tenant-test-no-system-units") }
 }
 
-// childServiceSeams gives an install under test unit directories of its own.
 func childServiceSeams(t *testing.T) {
 	t.Helper()
 	prevUser, prevSystem := unitDir, systemUnitDir
@@ -45,8 +38,6 @@ func childServiceSeams(t *testing.T) {
 	t.Cleanup(func() { unitDir, systemUnitDir = prevUser, prevSystem })
 }
 
-// childHelperSeams is childServiceSeams for a helper process, which has no
-// test to clean up after: it ends when it is done.
 func childHelperSeams() {
 	if units := os.Getenv("TENANT_CHILD_HELPER_UNITS"); units != "" {
 		unitDir = func() string { return filepath.Join(units, "user") }
@@ -61,12 +52,8 @@ func fakeElevated(t *testing.T, yes bool) {
 	t.Cleanup(func() { childElevated = prev })
 }
 
-// hideWindow is Windows' (child_windows_test.go): nothing opens a window here.
 func hideWindow(*exec.Cmd) {}
 
-// With --system the key, the certificate and child.json are in the machine's
-// own location, their account's alone, before the service is first started;
-// the unit is the machine's, not an account's.
 func TestChildInstallSystemUnix(t *testing.T) {
 	m := newFleetMaster(t)
 	root := realTemp(t)
@@ -84,7 +71,6 @@ func TestChildInstallSystemUnix(t *testing.T) {
 	sealedAtStart := false
 	rec := &cmdRecorder{reply: func(argv []string) (string, error) {
 		if strings.Join(argv, " ") == start {
-			// The moment the service would first run.
 			sealedAtStart = true
 			for p, want := range map[string]os.FileMode{sysDir: 0o700, fleet.ChildPath(sysDir): 0o600, fleet.ChildIdentityPath(sysDir): 0o600, childDataDir(sysDir): 0o700} {
 				if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != want {
@@ -94,7 +80,7 @@ func TestChildInstallSystemUnix(t *testing.T) {
 			}
 		}
 		if argv[0] == "launchctl" && argv[1] == "print" {
-			return "", os.ErrNotExist // not loaded yet
+			return "", os.ErrNotExist
 		}
 		return "", nil
 	}}
@@ -120,7 +106,6 @@ func TestChildInstallSystemUnix(t *testing.T) {
 	if mach, err := m.store.ByName("server"); err != nil || mach.Reported.User != "root" || mach.Reported.Ceiling != "no-exec" {
 		t.Errorf("the master was told %+v, %v", mach.Reported, err)
 	}
-	// Files that are open to another account are not a system child's.
 	if err := os.Chmod(fleet.ChildPath(sysDir), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -129,8 +114,6 @@ func TestChildInstallSystemUnix(t *testing.T) {
 	}
 }
 
-// A binary an account other than root can replace is not one to run as
-// root. The test binary is exactly that.
 func TestChildExeSafeUnix(t *testing.T) {
 	if err := childExeSafe("/bin/sh"); err != nil {
 		t.Errorf("a binary only root can replace: %v", err)
@@ -142,7 +125,6 @@ func TestChildExeSafeUnix(t *testing.T) {
 	if err := childExeSafe(exe); err == nil || !strings.Contains(err.Error(), "runs this binary as root") {
 		t.Errorf("a binary this account owns: %v", err)
 	}
-	// And the real command refuses before the code is spent.
 	m := newFleetMaster(t)
 	sysDir := filepath.Join(t.TempDir(), "child")
 	prev := childSystemDir
@@ -160,8 +142,6 @@ func TestChildExeSafeUnix(t *testing.T) {
 	}
 }
 
-// From a root shell a child is the machine's own: one in a directory someone
-// names would run as root with neither its binary nor its directory checked.
 func TestChildInstallDirAsRootIsRefused(t *testing.T) {
 	fakeElevated(t, true)
 	dir := filepath.Join(t.TempDir(), "c")

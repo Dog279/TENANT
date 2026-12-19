@@ -1,18 +1,5 @@
 package main
 
-// fleet_e2e_memory_test.go: a machine's memory with every piece a process of
-// its own (TEN-532).
-// The master is a real `tenant serve`, the machine a real
-// `tenant child run`; the master is stopped, killed and restarted, and the
-// files are changed between, as an operator or a disk would.
-//
-// Two things stand in: the operator at init's terminal saves the recovery
-// identity and gives it back (fleetmemory_test.go), and, where a test is
-// about the memory's life rather than what fills it, a fact is written
-// straight into a shadow through a line on the master process's standard
-// input (e2eMemory). TestFleetMemoryTwoMachinesEndToEnd fills it the way the
-// agent does: a turn of a real master on its scripted model.
-
 import (
 	"bytes"
 	"context"
@@ -35,13 +22,6 @@ import (
 	"tenant/internal/memory/semantic"
 )
 
-// e2eMemory runs one memory command in a master process:
-//
-//	note <machine> <text>   write a fact into the machine's memory
-//	facts <machine>         {"facts": "a | b", "bare": facts without a vector}
-//	memory <machine>        {"text": every episode and fact, as text}
-//	pass                    the five-minute pass, now
-//	state <machine>         {"state", "detail"}
 func e2eMemory(cmd string) string {
 	verb, rest, _ := strings.Cut(cmd, " ")
 	id, text, _ := strings.Cut(rest, " ")
@@ -65,7 +45,7 @@ func e2eMemory(cmd string) string {
 				bare := 0
 				for _, f := range all {
 					if o, _, _ := p.Semantic.Origin(ctx, f.ID); strings.TrimPrefix(o.Job, shadow.RecoveredOrigin) == originInventory {
-						continue // taken at confirmation, when there is an embedder (TEN-532)
+						continue
 					}
 					facts = append(facts, f.Fact)
 					if len(f.Embedding) == 0 {
@@ -80,7 +60,7 @@ func e2eMemory(cmd string) string {
 		if err != nil {
 			out["error"] = err.Error()
 		}
-	case "memory": // everything in the machine's memory, as text
+	case "memory":
 		p, err := fleetShadow(ctx, id)
 		if err != nil {
 			out["error"] = err.Error()
@@ -120,7 +100,6 @@ func e2eMemory(cmd string) string {
 	return string(b)
 }
 
-// memory sends a memory command to a master process and returns its answer.
 func (p *e2eProc) memory(cmd string) map[string]any {
 	p.t.Helper()
 	from := p.out.count()
@@ -138,8 +117,6 @@ func (p *e2eProc) memory(cmd string) map[string]any {
 	return out
 }
 
-// memoryState waits until the master says the machine's memory is want,
-// with a detail that holds detail.
 func (m *e2eMaster) memoryState(id, want, detail string) {
 	m.t.Helper()
 	var got map[string]any
@@ -160,7 +137,6 @@ func (m *e2eMaster) facts(id string) (string, int) {
 	return got["facts"].(string), int(got["bare"].(float64))
 }
 
-// filesWith lists every file under the dirs whose bytes hold text.
 func filesWith(text string, dirs ...string) []string {
 	var found []string
 	for _, dir := range dirs {
@@ -190,8 +166,6 @@ func dirBytes(t *testing.T, dir string) map[string][]byte {
 	return out
 }
 
-// The acceptance list of the memory pull request for this half (TEN-532),
-// with a real master and a real machine.
 func TestFleetMemoryEndToEnd(t *testing.T) {
 	if testing.Short() {
 		t.Skip("starts a master and a machine as processes")
@@ -199,8 +173,6 @@ func TestFleetMemoryEndToEnd(t *testing.T) {
 	h := thisHost(t)
 	m := h.master(false)
 	m.serve()
-	// A fixed loopback port, so that the machine finds its master again after
-	// each restart.
 	from := m.proc.out.count()
 	m.must(nil, "fleet", "init", "--listen", freeLoopbackAddr(t), "--wait", "60s")
 	m.master = true
@@ -272,7 +244,7 @@ func TestFleetMemoryEndToEnd(t *testing.T) {
 			return err == nil && now.ModTime().After(before.ModTime())
 		})
 		m.proc.memory("note " + c.id + " " + marker + " written after the last snapshot")
-		m.proc.kill() // between a write and its snapshot
+		m.proc.kill()
 		readable("after the master was killed between a write and its snapshot")
 		m.serve()
 		c.state("connected to the master")
@@ -330,7 +302,6 @@ func TestFleetMemoryEndToEnd(t *testing.T) {
 			onMaster = treeBytes(t, fleetShadowDir(m.data))
 		})
 		m.memoryState(c.id, memoryNeedsKey, "another fleet key")
-		// And again on the next reconnect, with time for anything to be written.
 		c.proc.stop()
 		c.run()
 		c.state("connected to the master")
@@ -351,18 +322,11 @@ func TestFleetMemoryEndToEnd(t *testing.T) {
 	})
 }
 
-// copiesOn counts the copies of its memory a machine keeps.
 func copiesOn(c *e2eChild) int {
 	entries, _ := os.ReadDir(filepath.Join(c.dir, "memory"))
 	return len(entries)
 }
 
-// The second half of TEN-532 with every piece a process of its own: a real
-// `tenant serve` on the scripted model, which embeds, and two real `tenant
-// child run`. A turn reads a file on each machine: neither machine's output
-// goes into the other's memory or into the master's own. `tenant privacy
-// forget`, in a process of its own, reaches the machine that is online at
-// once, and the one that is offline when it is back.
 func TestFleetMemoryTwoMachinesEndToEnd(t *testing.T) {
 	if testing.Short() {
 		t.Skip("starts a master and two machines as processes")
@@ -429,7 +393,6 @@ func TestFleetMemoryTwoMachinesEndToEnd(t *testing.T) {
 	})
 
 	step("a forget reaches the machine that is online, and its copies", func(t *testing.T) {
-		// A second generation on web1, so that a purge has something to drop.
 		m.proc.memory("note " + web.id + " a second generation for web1")
 		m.proc.memory("pass")
 		m.memoryState(web.id, memoryInStep, "generation 2 on both sides")

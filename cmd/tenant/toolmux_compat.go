@@ -2,8 +2,6 @@ package main
 
 import "tenant/internal/toolmux"
 
-// The tool mux lives in internal/toolmux (TEN-314). These names keep package
-// main's call sites as they were; new code may use toolmux directly.
 type (
 	toolMux         = toolmux.Mux
 	plugin          = toolmux.Plugin
@@ -18,7 +16,6 @@ var (
 	peerFederationTools = toolmux.PeerFederationTools
 )
 
-// newToolMux builds a mux that logs the operator's plugin toggles.
 func newToolMux() *toolMux {
 	m := toolmux.New()
 	m.SetOnToggle(logPluginToggle)

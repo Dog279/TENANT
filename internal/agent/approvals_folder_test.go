@@ -7,11 +7,6 @@ import (
 	"tenant/internal/logs"
 )
 
-// Approvals move into the Security log (docs/design/logging-v2.md §6.3),
-// but the v1 approvals folder keeps being written for one more release, so
-// tail -f and scripts reading it keep working while they move over (§13,
-// Rollout; TEN-398). In the release after, drop this test and route these
-// lines to security.
 func TestApprovalLinesKeepTheApprovalsFolderForOneRelease(t *testing.T) {
 	root := t.TempDir()
 	h, err := logs.Open(root, logs.Options{})

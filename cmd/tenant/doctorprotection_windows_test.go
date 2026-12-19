@@ -11,9 +11,6 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
-// removeTestExclusion takes the test binary's name off the user's Windows
-// Error Reporting exclusion list when the test ends: a test whose Tenant
-// applies every control for real writes it there.
 func removeTestExclusion(t *testing.T, bin string) {
 	t.Cleanup(func() {
 		p, _ := windows.UTF16PtrFromString(filepath.Base(bin))
@@ -21,19 +18,8 @@ func removeTestExclusion(t *testing.T, bin string) {
 	})
 }
 
-// doneByDoctorItself is what `tenant doctor` says when its own start put back
-// a control it then asks a running Tenant about (putBackBeforeAsking): on
-// Windows the exclusion from Windows Error Reporting, kept by file name.
 const doneByDoctorItself = "OFF until this doctor started"
 
-// undoFromOutside is how another program of the user undoes one control of a
-// running Tenant on Windows, as the tester did: the exclusion from Windows
-// Error Reporting is a value in the user's own registry, under the program's
-// file name, and anyone running as the user can delete it.
-//
-// The serve of this test therefore applies every control for real. The value
-// it writes is the test binary's name, and it is gone again when the test
-// ends.
 func undoFromOutside(t *testing.T, bin string) (env []string, undo func(t *testing.T, pid int), found string) {
 	const list = `Software\Microsoft\Windows\Windows Error Reporting\ExcludedApplications`
 	name := filepath.Base(bin)

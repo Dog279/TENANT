@@ -20,9 +20,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// storeAlias is one of this machine's app execution aliases, for the tests
-// that only need to look at one. winget is App Installer's and on nearly
-// every Windows 11.
 func storeAlias(t *testing.T) string {
 	t.Helper()
 	p := filepath.Join(os.Getenv("LOCALAPPDATA"), "Microsoft", "WindowsApps", "winget.exe")
@@ -47,9 +44,6 @@ func TestIsAppExecAlias(t *testing.T) {
 	}
 }
 
-// A Microsoft Store program is started through this program as the relay,
-// its own arguments following it untouched; every other program is started
-// as it was asked for.
 func TestRelayAliasWrapsOnlyAStoreProgram(t *testing.T) {
 	self, err := os.Executable()
 	if err != nil {
@@ -73,15 +67,10 @@ func TestRelayAliasWrapsOnlyAStoreProgram(t *testing.T) {
 	}
 }
 
-// asRelay is this test binary run as the relay for program (TestMain). The
-// tests start it as Tenant starts everything (Run, Start, Ordinary): another
-// test of this package may have called Protect in this process by now.
 func asRelay(program string, args ...string) *exec.Cmd {
 	return exec.Command(os.Args[0], append([]string{relayArg, program}, args...)...)
 }
 
-// To whoever started it, the relay is the program: the same input, output,
-// standard error and exit code.
 func TestRelayIsTheProgramToItsParent(t *testing.T) {
 	c := asRelay("cmd.exe", "/d", "/c", "findstr /b in & echo to-stderr 1>&2 & exit 7")
 	c.Stdin = strings.NewReader("in: one\r\nnot this\r\nin: two\r\n")
@@ -115,8 +104,6 @@ func TestRelaySaysWhyAProgramDidNotStart(t *testing.T) {
 	}
 }
 
-// Tenant ends the process it started. That is the relay, and the program
-// must end with it: nothing else would.
 func TestEndingTheRelayEndsTheProgram(t *testing.T) {
 	c := asRelay("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "$PID; Start-Sleep 300")
 	var out io.ReadCloser
@@ -148,8 +135,6 @@ func TestEndingTheRelayEndsTheProgram(t *testing.T) {
 	}
 }
 
-// storePython is the Microsoft Store's Python, when this machine has it: the
-// one Store program that can be told to start a process of its own.
 func storePython(t *testing.T) string {
 	t.Helper()
 	p := filepath.Join(os.Getenv("LOCALAPPDATA"), "Microsoft", "WindowsApps", "python3.exe")
@@ -162,8 +147,6 @@ func storePython(t *testing.T) string {
 	return p
 }
 
-// ended waits for the process behind h to end, and ends it itself, failing
-// the test, when it does not.
 func ended(t *testing.T, what string, pid int, h windows.Handle) {
 	t.Helper()
 	if ev, err := windows.WaitForSingleObject(h, uint32((20 * time.Second).Milliseconds())); err != nil || ev != windows.WAIT_OBJECT_0 {
@@ -172,11 +155,6 @@ func ended(t *testing.T, what string, pid int, h windows.Handle) {
 	}
 }
 
-// Windows starts a Store program outside every job its starter is in, so
-// none of the jobs Tenant ends a command with holds it. The relay's own job
-// does, and holds what the program starts: a Python runner's child processes
-// went on running after the runner was reset, and after Tenant was killed,
-// until the relay took the program into a job itself.
 func TestEndingTheRelayEndsAStoreProgramAndWhatItStarted(t *testing.T) {
 	code := strings.Join([]string{
 		"import os, subprocess, sys, time",
@@ -216,8 +194,6 @@ func TestEndingTheRelayEndsAStoreProgramAndWhatItStarted(t *testing.T) {
 	ended(t, "what the Store program started", pids[1], running[1])
 }
 
-// capsArg makes this test binary print the limits of the job it is in and
-// exit: the program of the test below.
 const capsArg = "__own-job-caps"
 
 func capsIfAsked() {
@@ -234,9 +210,6 @@ func capsIfAsked() {
 	os.Exit(0)
 }
 
-// The program runs in the relay's job, not in the one Tenant put the relay
-// in, when it is a Store program. What Tenant's job caps, the relay's job
-// caps too, and it lets nothing leave.
 func TestTheProgramIsHeldToTheCapsOfTheRelaysJob(t *testing.T) {
 	const processes, memory = 37, 3 << 30
 	job, err := windows.CreateJobObject(nil, nil)
@@ -280,9 +253,6 @@ func TestTheProgramIsHeldToTheCapsOfTheRelaysJob(t *testing.T) {
 	}
 }
 
-// What a program left running when it ended by itself ends with it too: the
-// relay cannot tell a program that was done from one that ended because
-// Tenant closed its input, and after the second nothing may be left.
 func TestAProgramThatEndsTakesWhatItLeftRunning(t *testing.T) {
 	c := asRelay("powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
 		"$p = Start-Process -FilePath ping.exe -ArgumentList '-n','120','127.0.0.1' -WindowStyle Hidden -PassThru; $p.Id")
@@ -297,7 +267,7 @@ func TestAProgramThatEndsTakesWhatItLeftRunning(t *testing.T) {
 	}
 	left, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid))
 	if err != nil {
-		return // gone already
+		return
 	}
 	defer windows.CloseHandle(left)
 	ended(t, "what the program left running", pid, left)

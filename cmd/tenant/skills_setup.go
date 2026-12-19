@@ -7,17 +7,6 @@ import (
 	"strings"
 )
 
-// wizardCatalog returns the skills `tenant setup` offers, in its order: every
-// plugin whose descriptor (plugin_<id>.go) has a Setup position (TEN-70,
-// TEN-321). A plugin /configure manages is read from skillKinds, the catalog
-// /configure itself uses, so the wizard and /configure cannot drift; a
-// setup-only plugin (wiki, sql, imessage, os) brings its own schema.
-//
-// Each schema is adapted to this install exactly as newSkillCfgControl adapts
-// /configure's copy (the descriptor's AdaptConfigure): the global skillKinds
-// entries are the raw, cfgDir-less ones, so without this gsuite's oauth branch
-// would always take the slow-path abort and its opt-in probe would lack the
-// embedded-creds reader.
 func wizardCatalog(cfgDir string) []skillKind {
 	var out []skillKind
 	for _, d := range setupPlugins() {
@@ -33,20 +22,12 @@ func wizardCatalog(cfgDir string) []skillKind {
 	return out
 }
 
-// maxWizardFieldAttempts caps validation re-asks so a non-interactive /
-// EOF-terminated input stream can't spin forever (ask returns the default on
-// EOF, which would otherwise loop on a Required+invalid field).
 const maxWizardFieldAttempts = 3
 
-// configureSkills runs the interactive skills step: for each integration, ask
-// whether to enable it and capture its settings/secrets. It iterates the shared
-// catalog (wizardCatalog) so validators, ShowIf gating, NoteAfter hooks, and
-// SetupHints all come from the same definitions the TUI uses.
 func configureSkills(in *bufio.Reader, cur map[string]*skillConfig, creds *credentials, cfgDir string) map[string]*skillConfig {
 	return configureSkillCatalog(in, cur, creds, wizardCatalog(cfgDir))
 }
 
-// configureSkillCatalog is configureSkills over a given catalog.
 func configureSkillCatalog(in *bufio.Reader, cur map[string]*skillConfig, creds *credentials, catalog []skillKind) map[string]*skillConfig {
 	if cur == nil {
 		cur = map[string]*skillConfig{}
@@ -72,13 +53,6 @@ func configureSkillCatalog(in *bufio.Reader, cur map[string]*skillConfig, creds 
 			sc.Settings = map[string]string{}
 		}
 
-		// Collect field values into a running map so ShowIf can branch on
-		// earlier answers (e.g. gsuite's sa_json/subject are asked only when
-		// auth=sa). Seed it with the already-saved non-secret settings.
-		// Newly-entered secrets are buffered in pendingSecrets and flushed to
-		// creds ONLY after the whole skill collects without aborting — so a
-		// hard-blocking NoteAfter can never strand a secret in credentials.json
-		// (secret-safe by construction, not by field ordering).
 		values := map[string]string{}
 		for key, v := range sc.Settings {
 			values[key] = v
@@ -105,21 +79,12 @@ func configureSkillCatalog(in *bufio.Reader, cur map[string]*skillConfig, creds 
 			}
 		}
 		if aborted {
-			// Matches the TUI: a hard-blocking NoteAfter stops this skill;
-			// don't enable it and discard everything collected (pendingSecrets
-			// are never written; non-secret Settings aren't persisted).
 			if existing != nil {
 				existing.Enabled = false
 			}
 			continue
 		}
 
-		// No abort — commit. Secrets first (audit P0 ordering), then non-secret
-		// Settings. Skip ShowIf-hidden fields. ShowIf-hidden settings from a
-		// previously-configured branch are intentionally RETAINED (not deleted),
-		// matching SkillConfigure (skillctl.go) so the wizard and /configure
-		// stay aligned; the plugins read only the fields valid for the active
-		// auth mode, so a stale sibling-branch path is inert.
 		sc.Enabled = true
 		for secretID, v := range pendingSecrets {
 			creds.Set(secretID, v)
@@ -138,8 +103,6 @@ func configureSkillCatalog(in *bufio.Reader, cur map[string]*skillConfig, creds 
 		if k.SetupHint != "" {
 			fmt.Fprintf(os.Stderr, "    → %s\n", k.SetupHint)
 		}
-		// Optional liveness check — opt-in (default no) so `tenant setup` works
-		// offline and never opens an OAuth browser unprompted. WARN, never block.
 		if k.Probe != nil && yes(ask(in, fmt.Sprintf("  Verify %s now? [y/N]", k.ID), "n")) {
 			if identity, err := runProbe(k, creds, sc.Settings); err != nil {
 				fmt.Fprintf(os.Stderr, "    ! probe FAILED — config stored but unverified: %v\n", err)
@@ -152,13 +115,6 @@ func configureSkillCatalog(in *bufio.Reader, cur map[string]*skillConfig, creds 
 	return cur
 }
 
-// askSkillField prompts for one catalog field, honoring secrets (with a
-// "(keep saved)" affordance), defaults, an Options hint, and re-asking on a
-// Validate failure with the SAME wording the TUI surfaces. It returns the
-// resolved value: for a kept secret, the existing stored value; for a skipped
-// optional field, "". A newly-entered secret is buffered in pendingSecrets
-// (NOT written to creds here) so the caller can discard it if the skill later
-// aborts — kept secrets are already on disk and untouched.
 func askSkillField(in *bufio.Reader, id string, f skillKindField, creds *credentials, settings, pendingSecrets map[string]string) string {
 	prompt := "  " + f.Prompt
 	if len(f.Options) > 0 {
@@ -173,7 +129,7 @@ func askSkillField(in *bufio.Reader, id string, f skillKindField, creds *credent
 			}
 			raw := ask(in, prompt, curDef)
 			if raw == "" || raw == "(keep saved)" {
-				return existing // keep what's on disk
+				return existing
 			}
 			if f.Validate != nil {
 				if err := f.Validate(raw); err != nil {
@@ -181,10 +137,9 @@ func askSkillField(in *bufio.Reader, id string, f skillKindField, creds *credent
 					continue
 				}
 			}
-			pendingSecrets[skillSecretID(id, f.Key)] = raw // flushed by caller iff no abort
+			pendingSecrets[skillSecretID(id, f.Key)] = raw
 			return raw
 		}
-		// Non-secret: default to the saved value, else the catalog Default.
 		def := settings[f.Key]
 		if def == "" {
 			def = f.Default
@@ -219,11 +174,6 @@ func yes(s string) bool {
 	return false
 }
 
-// applyPluginConfig fills pluginFlags from the saved skills config for any
-// flag the operator did NOT pass explicitly — so `tenant tui` honors what
-// `tenant setup` configured, without re-typing plugin flags. Explicit flags
-// always win (checked via the shared FlagSet's Visit set). Each plugin folds
-// in its own config (its descriptor's ApplyConfig).
 func applyPluginConfig(c *commonFlags, pf *pluginFlags) {
 	if c == nil || c.lc == nil || len(c.lc.Skills) == 0 {
 		return

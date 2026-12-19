@@ -2,16 +2,14 @@ package main
 
 import "testing"
 
-// ctxFilterAgent must mirror the assembler's filterAgent so the trace reflects
-// the agent's real retrieval scope (TEN-49).
 func TestCtxFilterAgent(t *testing.T) {
 	cases := []struct {
 		in   string
 		want []string
 	}{
 		{"", nil},
-		{"main", []string{"main", "main-*"}}, // orchestrator: self + own sub-agents
-		{"main-Programmer", []string{"main-Programmer"}}, // sub-agent: self only
+		{"main", []string{"main", "main-*"}},
+		{"main-Programmer", []string{"main-Programmer"}},
 	}
 	for _, c := range cases {
 		got := ctxFilterAgent(c.in)

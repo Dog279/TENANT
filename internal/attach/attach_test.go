@@ -72,7 +72,6 @@ func TestSniff(t *testing.T) {
 	}
 }
 
-// ftyp builds an ISO-BMFF ftyp box with a major brand and compatible brands.
 func ftyp(major string, compat ...string) []byte {
 	box := []byte("\x00\x00\x00\x00ftyp" + major + "\x00\x00\x00\x00")
 	for _, c := range compat {
@@ -82,11 +81,8 @@ func ftyp(major string, compat ...string) []byte {
 	return append(box, make([]byte, 16)...)
 }
 
-// A PNG that declares 100 000 × 100 000 pixels is refused from its header,
-// before anything is decoded (a decompression bomb would need ~40 GB).
 func TestAdd_RefusesPixelBomb(t *testing.T) {
 	header := pngOf(t, 1, 1, solid(color.White))
-	// Rewrite IHDR's width and height (bytes 16..24) and its CRC.
 	binary.BigEndian.PutUint32(header[16:], 100_000)
 	binary.BigEndian.PutUint32(header[20:], 100_000)
 	binary.BigEndian.PutUint32(header[29:], crc32.ChecksumIEEE(header[12:29]))
@@ -133,7 +129,6 @@ func mustRead(t *testing.T, p string) *bytes.Reader {
 	return bytes.NewReader(b)
 }
 
-// Small images are kept byte for byte (a small animated GIF stays animated).
 func TestAdd_KeepsSmallImagesAsIs(t *testing.T) {
 	var gf bytes.Buffer
 	pal := color.Palette{color.Black, color.White}
@@ -151,13 +146,11 @@ func TestAdd_KeepsSmallImagesAsIs(t *testing.T) {
 	}
 }
 
-// A large noisy PNG that's still big after scaling becomes a JPEG, with any
-// transparency flattened onto white rather than black.
 func TestAdd_BigPNGBecomesJPEGOnWhite(t *testing.T) {
 	r := rand.New(rand.NewSource(1))
 	src := pngOf(t, 2000, 1500, func(x, y int) color.Color {
 		if x < 200 {
-			return color.RGBA{} // fully transparent strip on the left
+			return color.RGBA{}
 		}
 		return color.RGBA{uint8(r.Intn(256)), uint8(r.Intn(256)), uint8(r.Intn(256)), 255}
 	})
@@ -203,8 +196,6 @@ func TestAdd_DedupAndNotImage(t *testing.T) {
 	}
 }
 
-// HEIC converts through sips on macOS only; elsewhere it's unsupported.
-// webp passes through untouched off macOS.
 func TestAdd_HEICAndWebp(t *testing.T) {
 	heic := ftyp("heic", "mif1", "heic")
 	webp := append([]byte("RIFF\x00\x00\x00\x00WEBPVP8 "), make([]byte, 40)...)
@@ -236,7 +227,6 @@ func TestAdd_HEICAndWebp(t *testing.T) {
 	if len(ran) != 1 || ran[0] != "sips -s format jpeg" {
 		t.Errorf("ran %q, want sips -s format jpeg", ran)
 	}
-	// A webp sips can't read still passes through.
 	runCmd = func(context.Context, string, ...string) ([]byte, error) {
 		return []byte("unsupported"), errors.New("exit 13")
 	}

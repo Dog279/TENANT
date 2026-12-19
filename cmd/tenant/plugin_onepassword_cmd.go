@@ -11,10 +11,6 @@ import (
 	"tenant/internal/plugins/onepassword"
 )
 
-// cmdOnePassword is the read-only one-shot: who the sign-in is, the vaults it
-// sees, the items in one. It never prints a secret value; that is what
-// op_read under the agent's approvals is for. With desktop sign-in the
-// 1Password app asks the person running it to approve.
 func cmdOnePassword(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("onepassword", flag.ContinueOnError)
 	c := bindCommon(fs)
@@ -71,9 +67,6 @@ func cmdOnePassword(ctx context.Context, args []string) error {
 		if len(rest) < 2 {
 			return fmt.Errorf("usage: tenant onepassword items <vault>")
 		}
-		// A vault name may hold spaces: the words after `items` are the name,
-		// up to anything that looks like a flag (flags go before the
-		// subcommand; one left after it is a mistake, not part of the name).
 		var words []string
 		for _, w := range rest[1:] {
 			if strings.HasPrefix(w, "-") {

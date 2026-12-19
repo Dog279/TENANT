@@ -12,17 +12,11 @@ import (
 	"tenant/internal/memory"
 )
 
-// dbtx is what the store's statements run on: the database, or a
-// transaction when several must land together.
 type dbtx interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-// Insert writes a new Fact and returns its assigned ID. Required:
-// AgentID, Fact (the claim text), EmbedderID, Embedding. Defaults:
-// Visibility = private, Confidence = 1.0 if 0, FirstSeen / LastConfirmed
-// = now if zero. The fact and its origin record land together.
 func (s *Store) Insert(ctx context.Context, f *Fact) (int64, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -41,7 +35,6 @@ func (s *Store) Insert(ctx context.Context, f *Fact) (int64, error) {
 	return id, nil
 }
 
-// log writes one of the memory provider's fact events, unless s is quiet.
 func (s *Store) log(ctx context.Context, d *event.Def, kv ...any) {
 	if !s.quiet {
 		d.Log(ctx, kv...)
@@ -128,9 +121,6 @@ func insertFact(ctx context.Context, q dbtx, f *Fact) (int64, error) {
 	return id, nil
 }
 
-// Get fetches a fact by ID. Returns ErrNotFound if no row matches.
-// Tombstoned and superseded facts are returned (audit path); Search
-// filters them out.
 func (s *Store) Get(ctx context.Context, id int64) (*Fact, error) {
 	return getFact(ctx, s.db, id)
 }
@@ -144,16 +134,10 @@ func getFact(ctx context.Context, q dbtx, id int64) (*Fact, error) {
 	return scanFact(row)
 }
 
-// Supersede marks oldID as superseded by newID. Both must exist. The
-// old fact stays in the DB for audit; Search treats it as gone.
-// Use this when the distill job decides a new fact contradicts an
-// older one.
 func (s *Store) Supersede(ctx context.Context, oldID, newID int64) error {
 	if oldID == newID {
 		return errors.New("semantic: cannot supersede with self")
 	}
-	// Verify both rows exist before mutating; gives clearer errors than
-	// a silent UPDATE that affects zero rows.
 	if _, err := s.Get(ctx, oldID); err != nil {
 		return fmt.Errorf("semantic: supersede old=%d: %w", oldID, err)
 	}
@@ -168,9 +152,6 @@ func (s *Store) Supersede(ctx context.Context, oldID, newID int64) error {
 	return nil
 }
 
-// Reaffirm bumps last_confirmed on a fact to now. The distill job
-// calls this when an episode re-validates an existing fact instead
-// of inserting a duplicate. Resets the confidence-decay clock.
 func (s *Store) Reaffirm(ctx context.Context, id int64) error {
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE facts SET last_confirmed = ? WHERE id = ?`,
@@ -185,9 +166,6 @@ func (s *Store) Reaffirm(ctx context.Context, id int64) error {
 	return nil
 }
 
-// Tombstone marks a fact as user-forgotten. Search filters it out;
-// Get still returns it. Separate from supersede: tombstone is a user
-// privacy act, supersede is a knowledge-update act.
 func (s *Store) Tombstone(ctx context.Context, id int64) error {
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE facts SET tombstoned = 1 WHERE id = ?`, id)
@@ -202,11 +180,6 @@ func (s *Store) Tombstone(ctx context.Context, id int64) error {
 	return nil
 }
 
-// Restore clears a fact's tombstone — the inverse of Tombstone, so an
-// accidental delete in the curator is recoverable. Resets last_confirmed
-// to now as well so the restored fact isn't immediately decayed away.
-// Reaffirm alone would NOT bring a fact back: it only touches the decay
-// clock, not the tombstone flag Search filters on.
 func (s *Store) Restore(ctx context.Context, id int64) error {
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE facts SET tombstoned = 0, last_confirmed = ? WHERE id = ?`,
@@ -222,9 +195,6 @@ func (s *Store) Restore(ctx context.Context, id int64) error {
 	return nil
 }
 
-// Count returns the number of facts. By default excludes tombstoned
-// and superseded rows (the "live" count). Pass true/true for full
-// audit count.
 func (s *Store) Count(ctx context.Context, includeTombstoned, includeSuperseded bool) (int, error) {
 	q := `SELECT COUNT(*) FROM facts`
 	clauses := []string{}
@@ -249,8 +219,6 @@ func (s *Store) Count(ctx context.Context, includeTombstoned, includeSuperseded 
 	}
 	return n, nil
 }
-
-// --- helpers ---
 
 type rowScanner interface {
 	Scan(dest ...any) error

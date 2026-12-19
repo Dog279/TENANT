@@ -8,10 +8,6 @@ import (
 	"testing"
 )
 
-// shutdownSteps parses fn in file and returns the stops it registers with the
-// lifecycle group (step name → stage), plus any deferred call that is not a
-// mutex unlock, the log hub's close, the signal context's stop, the boot
-// record's onPanic, the group's own Shutdown or the run's failed start-up.
 func shutdownSteps(t *testing.T, file, fn string) (steps map[string]string, strayDefers []string) {
 	t.Helper()
 	f, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
@@ -32,7 +28,7 @@ func shutdownSteps(t *testing.T, file, fn string) (steps map[string]string, stra
 					return true
 				}
 				switch sel.Sel.Name {
-				case "Add", "AddFunc", "StartFunc": // StartFunc: a component, tracked while it runs
+				case "Add", "AddFunc", "StartFunc":
 				default:
 					return true
 				}
@@ -50,9 +46,6 @@ func shutdownSteps(t *testing.T, file, fn string) (steps map[string]string, stra
 			case *ast.DeferStmt:
 				switch fun := n.Call.Fun.(type) {
 				case *ast.Ident:
-					// stop: the signal context's, released with the process.
-					// onPanic: sees a panic before the group's Shutdown runs,
-					// which no lifecycle stop can (TEN-365).
 					if fun.Name == "stop" || fun.Name == "onPanic" {
 						return true
 					}
@@ -61,8 +54,6 @@ func shutdownSteps(t *testing.T, file, fn string) (steps map[string]string, stra
 				case *ast.SelectorExpr:
 					if x, ok := fun.X.(*ast.Ident); ok {
 						call := x.Name + "." + fun.Sel.Name
-						// run.failed files a failed start-up ahead of the
-						// shutdown it causes, and stops nothing (TEN-383).
 						if fun.Sel.Name == "Unlock" || call == "hub.Close" || call == "life.Shutdown" || call == "run.failed" {
 							return true
 						}
@@ -80,11 +71,6 @@ func shutdownSteps(t *testing.T, file, fn string) (steps map[string]string, stra
 	return nil, nil
 }
 
-// serve and the TUI stop the hub they share in the same stages: pending
-// approvals are denied, then the listeners stop taking work, then in-flight
-// work drains, then what it used is closed (TEN-194, TEN-314). The TUI used to
-// skip the first two, so a background turn could arrive, or sit blocked on an
-// approval, while its stores closed.
 func TestServeAndTUITearDownAlike(t *testing.T) {
 	shared := map[string]string{
 		"pending approvals": "Unblock",

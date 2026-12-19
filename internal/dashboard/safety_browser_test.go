@@ -14,12 +14,6 @@ import (
 	"tenant/internal/agent"
 )
 
-// The live approval queue on a phone (390x844), signed in through the form
-// (TEN-207): a request appears within a second of its event, fits the screen
-// however long its detail, keeps an open step open across a re-render, is
-// answered once however fast the taps, shows above the Chat composer, and
-// the page says when live updates stop. TENANT_UI_SCREENSHOT=<dir> keeps
-// screenshots.
 func TestSafetyQueueInChrome(t *testing.T) {
 	c := installCapture(t)
 	s := New(Config{Addr: "127.0.0.1:0", Auth: GenerateToken()}, nil, nil, nil, agent.NewBroker(0), nil)
@@ -40,10 +34,6 @@ func TestSafetyQueueInChrome(t *testing.T) {
 			return os.WriteFile(filepath.Join(dir, "safety-"+name+".jpg"), png, 0o644)
 		})
 	}
-	// awaitStream waits for the n-th /events stream to have opened: it
-	// subscribes right after its start record, then sends its snapshot. The
-	// stop records don't count: one before the new page's stream opens let a
-	// close meet no stream, and Chrome resent the request without an error.
 	awaitStream := func(n int) {
 		t.Helper()
 		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
@@ -66,7 +56,6 @@ func TestSafetyQueueInChrome(t *testing.T) {
 	}
 	awaitStream(1)
 
-	// A published request shows within a second, and fits the phone.
 	fq.add(PendingApproval{ID: "ap-1", Category: "exec", Action: "os_exec", Detail: longDetail(), AgeSecs: 5, Origin: "local", SessionOK: true})
 	start := time.Now()
 	var bad []string
@@ -84,8 +73,6 @@ func TestSafetyQueueInChrome(t *testing.T) {
 		t.Errorf("/safety with a long request at 390px: %s", b)
 	}
 
-	// An open session step stays open while the queue is re-rendered around
-	// it (a second request arriving).
 	var open bool
 	fq.add(PendingApproval{ID: "ap-2", Category: "web", Action: "web_click", Detail: "click Buy", AgeSecs: 1, Origin: "local", SessionOK: true})
 	err = run(ctx,
@@ -95,7 +82,7 @@ func TestSafetyQueueInChrome(t *testing.T) {
 		publish(agent.EventApprovalPending),
 		chromedp.WaitVisible(`#q-ap-2`, chromedp.ByQuery),
 		chromedp.Evaluate(`document.querySelector('#q-ap-1 .q-session').open`, &open),
-		chromedp.Click(`#q-ap-1 .q-session > summary`, chromedp.ByQuery), // Cancel
+		chromedp.Click(`#q-ap-1 .q-session > summary`, chromedp.ByQuery),
 	)
 	if err != nil {
 		t.Fatalf("the session step: %v", err)
@@ -104,14 +91,13 @@ func TestSafetyQueueInChrome(t *testing.T) {
 		t.Error("the open session step closed when the queue re-rendered")
 	}
 
-	// A double tap on Allow once answers once; the item goes and the note says so.
 	var note string
 	err = run(ctx, tapsOpen,
 		chromedp.Evaluate(`(() => { const b = document.querySelector('#q-ap-1 .q-actions .btn.on'); b.click(); b.click(); return true })()`, nil),
 		chromedp.WaitNotPresent(`#q-ap-1`, chromedp.ByQuery),
 		chromedp.Text(`#approval-note`, &note, chromedp.ByQuery),
 		publish(agent.EventApprovalResolved),
-		tapsOpen, // and any second post is answered
+		tapsOpen,
 	)
 	if err != nil {
 		t.Fatalf("Allow once: %v", err)
@@ -119,8 +105,6 @@ func TestSafetyQueueInChrome(t *testing.T) {
 	if got := fq.calls(); !slices.Equal(got, []string{"ap-1|approve"}) {
 		t.Errorf("Decide calls %q, want one approve", got)
 	}
-	// The handler skips Decide for an item already gone, so count what
-	// reached the server: one post, the second tap met a disabled button.
 	posts := 0
 	for _, l := range c.lines() {
 		if strings.HasPrefix(l, "9001 start POST /safety/approvals/{id} ") {
@@ -134,7 +118,6 @@ func TestSafetyQueueInChrome(t *testing.T) {
 		t.Errorf("the note says %q", note)
 	}
 
-	// Chat shows the same queue above its composer.
 	var above bool
 	err = run(ctx,
 		chromedp.Navigate(srv.URL+"/chat"),
@@ -153,8 +136,6 @@ func TestSafetyQueueInChrome(t *testing.T) {
 		t.Errorf("/chat with a request at 390px: %s", b)
 	}
 
-	// The stream drops: the page says live updates paused, and the stream's
-	// snapshot on reconnect clears it.
 	const paused = `getComputedStyle(document.querySelector('.live-off')).display !== 'none'`
 	err = run(ctx,
 		chromedp.Navigate(srv.URL+"/safety"),
@@ -171,7 +152,6 @@ func TestSafetyQueueInChrome(t *testing.T) {
 		t.Fatalf("the paused banner across a reconnect: %v", err)
 	}
 
-	// The server stops: the banner stays.
 	err = run(ctx,
 		chromedp.ActionFunc(func(context.Context) error {
 			awaitStream(4)

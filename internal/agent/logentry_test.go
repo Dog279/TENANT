@@ -64,14 +64,11 @@ func TestEntryFor_SourcesAndLevels(t *testing.T) {
 			}
 		}
 	}
-	// The add-on's agent name is the source, not a field (it would be redundant).
 	if e, _ := EntryFor(Event{Kind: EventAddon, Agent: "w", Text: "x"}); e.Field("agent") != "" {
 		t.Error("add-on entries must not carry an agent field")
 	}
 }
 
-// The trace ID is written as `trace`, joining the line to its runs.db record;
-// an event from outside a turn has none.
 func TestEntryFor_WritesTrace(t *testing.T) {
 	e, _ := EntryFor(Event{Kind: EventToolResult, Tool: "web_read", Result: "ok", TraceID: "4f2a"})
 	if got := e.Field("trace"); got != "4f2a" {
@@ -82,10 +79,6 @@ func TestEntryFor_WritesTrace(t *testing.T) {
 	}
 }
 
-// Each line EntryFor tags names a registered definition and its task. A
-// plain event's line has the definition's level, and its message is the
-// template rendered from the line's fields; a turn's start and end carry
-// their opcode, the fail at error level. Lines of other owners carry none.
 func TestEntryFor_NamesItsCatalogueEntry(t *testing.T) {
 	hole := regexp.MustCompile(`\{([A-Za-z0-9_.]+)\}`)
 	stopped := &orchestra.BudgetStatus{TerminationReason: "token budget"}

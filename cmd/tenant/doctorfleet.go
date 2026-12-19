@@ -1,11 +1,5 @@
 package main
 
-// doctorfleet.go (TEN-533): on a
-// fleet master, one doctor check per machine. Doctor is a process of its own
-// and cannot see which machines are online: only the process that holds the
-// fleet can. It asks the running Tenant's dashboard (GET /api/fleet), as
-// `tenant fleet update` does, and says so when there is none to ask.
-
 import (
 	"context"
 	"encoding/json"
@@ -23,7 +17,6 @@ import (
 	"tenant/internal/version"
 )
 
-// apiFleetMachine is one machine of GET /api/fleet, as doctor reads it.
 type apiFleetMachine struct {
 	ID          string `json:"id"`
 	Name        string `json:"name"`
@@ -32,7 +25,7 @@ type apiFleetMachine struct {
 	Link        string `json:"link"`
 	LinkVersion int    `json:"link_version"`
 	Reported    struct {
-		Version string `json:"version"` // the machine's words, in the quotes the page shows them in
+		Version string `json:"version"`
 	} `json:"reported_by_the_machine"`
 	Memory       string     `json:"memory"`
 	MemoryDetail string     `json:"memory_detail"`
@@ -45,11 +38,10 @@ type apiFleet struct {
 	Machines []apiFleetMachine `json:"machines"`
 }
 
-// doctorFleetView is GET /api/fleet, fetched once for all the machines' checks.
 type doctorFleetView struct {
 	once sync.Once
 	view *apiFleet
-	why  string // why there is none
+	why  string
 }
 
 func (d *doctorFleetView) get(ctx context.Context, e *doctorEnv) (*apiFleet, string) {
@@ -88,8 +80,6 @@ func (d *doctorFleetView) get(ctx context.Context, e *doctorEnv) (*apiFleet, str
 	return d.view, d.why
 }
 
-// fleetDoctorChecks is one check per machine of this master's fleet that is
-// not revoked; none on a Tenant that is not a fleet master.
 func fleetDoctorChecks(cfgDir string) []doctorCheck {
 	if _, err := os.Lstat(fleet.MasterIdentityPath(cfgDir)); err != nil {
 		return nil
@@ -113,9 +103,6 @@ func fleetDoctorChecks(cfgDir string) []doctorCheck {
 	return out
 }
 
-// checkFleetMachine is one machine: reachable; its version, against this
-// master's; its link version, against the ones this master serves; how its
-// last update went; and its memory.
 func checkFleetMachine(ctx context.Context, e *doctorEnv, m fleet.Machine, view *doctorFleetView) checkResult {
 	switch m.State {
 	case fleet.StatePending:
@@ -175,10 +162,6 @@ func checkFleetMachine(ctx context.Context, e *doctorEnv, m fleet.Machine, view 
 		notes = append(notes, "its last update did not go through: "+u.Lines[len(u.Lines)-1])
 		worse(statusWarn, "")
 	}
-	// Memory in step: the API's memory field is the holder's last comparison
-	// with the machine (memoryStateIn). "Recovery key proven" is the fleet's,
-	// not a machine's: one recovery key seals every machine's copies, and
-	// checkFleetKeys reports the proof `tenant fleet init` recorded.
 	detail := strings.TrimSpace(am.MemoryDetail)
 	switch am.Memory {
 	case memoryInStep:

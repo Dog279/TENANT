@@ -7,9 +7,6 @@ import (
 	"testing"
 )
 
-// Contacts names reach handles in either form: a chat.db E.164 phone meets
-// the address book's local format, emails match case-insensitively, and a
-// record without a first/last name falls back to its organization.
 func TestContacts_NamesHandles(t *testing.T) {
 	db, err := sql.Open("sqlite", "file:"+filepath.Join(t.TempDir(), "ab.abcddb"))
 	if err != nil {
