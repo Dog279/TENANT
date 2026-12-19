@@ -46,11 +46,7 @@ func TestTurn_StickyToolSet(t *testing.T) {
 			})
 			var sent [][]string
 			fake.GenerateFn = func(_ context.Context, req model.GenerateRequest) (*model.GenerateResponse, error) {
-				names := make([]string, len(req.Tools))
-				for i, s := range req.Tools {
-					names[i] = s.Name
-				}
-				sent = append(sent, names)
+				sent = append(sent, rankedNames(req.Tools))
 				return &model.GenerateResponse{Text: "ok"}, nil
 			}
 			turn := func() {
@@ -104,11 +100,7 @@ func TestTurn_StickyToolSetIgnoresRankerFallback(t *testing.T) {
 	}), nil, nil, func(c *agent.Config) { c.Tools = reg })
 	var sent [][]string
 	fake.GenerateFn = func(_ context.Context, req model.GenerateRequest) (*model.GenerateResponse, error) {
-		names := make([]string, len(req.Tools))
-		for i, s := range req.Tools {
-			names[i] = s.Name
-		}
-		sent = append(sent, names)
+		sent = append(sent, rankedNames(req.Tools))
 		return &model.GenerateResponse{Text: "ok"}, nil
 	}
 	for range 3 {
@@ -122,4 +114,14 @@ func TestTurn_StickyToolSetIgnoresRankerFallback(t *testing.T) {
 			t.Errorf("turn %d tools = %v, want %v", i+1, sent[i], want[i])
 		}
 	}
+}
+
+func rankedNames(tools []model.ToolSpec) []string {
+	names := make([]string, 0, len(tools))
+	for _, s := range tools {
+		if s.Name != "load_tool" && s.Name != "tool_search" {
+			names = append(names, s.Name)
+		}
+	}
+	return names
 }

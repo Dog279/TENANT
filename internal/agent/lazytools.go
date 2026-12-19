@@ -63,6 +63,14 @@ func (a *Agent) lazyOn(profile model.Profile) bool {
 	return above >= 0 && len(a.cfg.Tools.All()) > above
 }
 
+func (a *Agent) reachOn(lazy bool, offered []model.ToolSpec, profile model.Profile) bool {
+	if lazy || a.cfg.LazyTools != nil {
+		return lazy
+	}
+	all, _ := filterGatedTools(a.cfg.Tools.All(), profile)
+	return len(offered) < len(all)
+}
+
 func (a *Agent) lazyWorkingSet(lazy bool, tools []model.ToolSpec, whole bool) ([]model.ToolSpec, bool) {
 	cl, ok := a.cfg.Tools.(CoreToolLister)
 	if !lazy || !whole || !ok {
