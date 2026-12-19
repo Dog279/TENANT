@@ -79,4 +79,11 @@ Tools page has the same list. A tool with no rule follows its server's trust
 - Log through `tenantlog` ([`reference/logging`](../logging/)) so the server
   has its own folder and tab; its tool calls are already recorded by Tenant.
 - Copying out of the repo: this file + `reference/logging/tenantlog.go`,
-  `go mod init`, `go get github.com/modelcontextprotocol/go-sdk`.
+  `go mod init`, `go get github.com/modelcontextprotocol/go-sdk`, and change the
+  `tenantlog` import in `main.go` to your module path.
+- The server takes `-addr` (default `127.0.0.1:9000`), `-name` (default `example-tools`:
+  the MCP server name and the log source, so the log is `ext.example-tools`) and `-notes`
+  (default `notes.txt`: the file `write_note` appends to). `/healthz` answers `ok` for a
+  liveness check; Tenant itself connects at `/mcp`.
+- `echo` carries `ReadOnlyHint`. `write_note` carries none, so Tenant gates it under trust
+  `ask` and runs it freely under trust `allow`.
