@@ -270,7 +270,7 @@ func tenantDatabases(dataDir, logsRoot string) []string {
 	}
 	var out []string
 	for _, d := range dirs {
-		for _, pattern := range []string{"*.db", "*.db-wal", "*.db-shm", "*.db-journal"} {
+		for _, pattern := range []string{"*.db", "*.db-wal", "*.db-shm", "*.db-journal", "*.db.corrupt-*"} {
 			out = append(out, filepath.Join(d, pattern))
 		}
 	}

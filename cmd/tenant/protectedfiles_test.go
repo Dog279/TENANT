@@ -511,3 +511,27 @@ func TestOwnerReadsRefuseTheDataAndLogsFolders(t *testing.T) {
 		t.Errorf("a file elsewhere must stay readable: %v", err)
 	}
 }
+
+func TestFileToolsRefuseAQuarantinedLogBook(t *testing.T) {
+	fakeHome(t)
+	cfgDir, dataDir, logs := t.TempDir(), t.TempDir(), t.TempDir()
+	moved := filepath.Join(logs, "logbook.db.corrupt-20261219-120000")
+	ordinary := filepath.Join(logs, "logbook.txt")
+	for _, p := range []string{moved, moved + "-wal", moved + "-shm", moved + "-journal", ordinary} {
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := &commonFlags{cfgDir: cfgDir, dataDir: dataDir, logDir: logs}
+	r := resolveOSRoots(testPluginFlags(func(pf *pluginFlags) { osFlagsOf(pf).writeRoots = logs }), cfgDir, dataDir, c.logsRoot(), nil)
+	for _, p := range []string{moved, moved + "-wal", moved + "-shm", moved + "-journal"} {
+		for _, write := range []bool{false, true} {
+			if err := r.Check(p, write); err == nil || !strings.Contains(err.Error(), "holds secrets") {
+				t.Errorf("%s (write=%v) must be refused as secret, got %v", filepath.Base(p), write, err)
+			}
+		}
+	}
+	if err := r.Check(ordinary, true); err != nil {
+		t.Errorf("%s must stay writable: %v", ordinary, err)
+	}
+}
