@@ -37,7 +37,7 @@ func (d *Dispatcher) relist() {
 	}
 	ctx, cancel := context.WithTimeout(d.bg, relistTimeout)
 	defer cancel()
-	specs, ttl, err := d.list(ctx)
+	specs, marks, ttl, err := d.list(ctx)
 	d.listed = time.Now()
 	if err != nil {
 		if d.isClosed() {
@@ -52,7 +52,7 @@ func (d *Dispatcher) relist() {
 		d.mu.Unlock()
 		return
 	}
-	added, changed, dropped := d.take(specs)
+	added, changed, dropped := d.take(specs, marks)
 	d.ttl = ttl
 	onChange := d.onChange
 	d.mu.Unlock()

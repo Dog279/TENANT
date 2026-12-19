@@ -1,6 +1,7 @@
 package mcpremote
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -21,7 +22,7 @@ type recordedTool struct {
 	Description  string          `json:"description"`
 	InputSchema  json.RawMessage `json:"input_schema"`
 	OutputSchema json.RawMessage `json:"output_schema,omitempty"`
-	Gated        bool            `json:"gated"`
+	ReadOnly     bool            `json:"read_only"`
 }
 
 type toolRecord struct {
@@ -48,7 +49,7 @@ func RemoveToolRecord(dir, server string) error {
 	return nil
 }
 
-func loadToolRecord(path string) (map[string]model.ToolSpec, error) {
+func loadToolRecord(path string) (map[string]recordedTool, error) {
 	if path == "" {
 		return nil, nil
 	}
@@ -57,7 +58,7 @@ func loadToolRecord(path string) (map[string]model.ToolSpec, error) {
 		return nil, nil
 	}
 	if err != nil {
-		return map[string]model.ToolSpec{}, err
+		return map[string]recordedTool{}, err
 	}
 	defer f.Close()
 	b, err := io.ReadAll(io.LimitReader(f, maxRecordBytes+1))
@@ -69,22 +70,21 @@ func loadToolRecord(path string) (map[string]model.ToolSpec, error) {
 		err = json.Unmarshal(b, &rec)
 	}
 	if err != nil {
-		return map[string]model.ToolSpec{}, err
+		return map[string]recordedTool{}, err
 	}
-	out := make(map[string]model.ToolSpec, len(rec.Tools))
-	for name, t := range rec.Tools {
-		out[name] = remoteSpec(name, t.Description, t.InputSchema, t.OutputSchema, t.Gated)
+	if rec.Tools == nil {
+		rec.Tools = map[string]recordedTool{}
 	}
-	return out, nil
+	return rec.Tools, nil
 }
 
-func saveToolRecord(path, server string, accepted map[string]model.ToolSpec) error {
+func saveToolRecord(path, server string, accepted map[string]model.ToolSpec, marks map[string]bool) error {
 	if path == "" {
 		return nil
 	}
 	rec := toolRecord{Server: server, Tools: make(map[string]recordedTool, len(accepted))}
 	for name, s := range accepted {
-		rec.Tools[name] = recordedTool{Description: s.Description, InputSchema: s.Parameters, OutputSchema: s.Returns, Gated: s.Gated}
+		rec.Tools[name] = recordedTool{Description: s.Description, InputSchema: s.Parameters, OutputSchema: s.Returns, ReadOnly: marks[name]}
 	}
 	b, err := json.Marshal(rec)
 	if err != nil {
@@ -97,24 +97,25 @@ func saveToolRecord(path, server string, accepted map[string]model.ToolSpec) err
 }
 
 func (d *Dispatcher) saveRecordLocked() {
-	if err := saveToolRecord(d.record, d.label, d.accepted); err != nil {
+	if err := saveToolRecord(d.record, d.label, d.accepted, d.marks); err != nil {
 		RecordNotSaved.Log(WithServerLog(d.bg, d.label), "server", d.label, "err", err)
 	}
 }
 
-func (d *Dispatcher) compareRecord(rec map[string]model.ToolSpec, specs []model.ToolSpec) (added, changed, dropped []string) {
+func (d *Dispatcher) compareRecord(rec map[string]recordedTool, specs []model.ToolSpec, marks map[string]bool) (added, changed, dropped []string) {
 	for _, s := range specs {
-		a, known := rec[s.Name]
+		t, known := rec[s.Name]
 		delete(rec, s.Name)
+		a := remoteSpec(s.Name, t.Description, t.InputSchema, t.OutputSchema, d.gatedFor(s.Name, t.ReadOnly))
 		switch {
 		case !known:
-			d.pending[s.Name] = s
+			d.pending[s.Name], d.heldMark[s.Name] = s, marks[s.Name]
 			added = append(added, s.Name)
-		case sameDef(a, s):
-			d.accepted[s.Name] = s
+		case t.ReadOnly == marks[s.Name] && a.Description == s.Description && bytes.Equal(a.Parameters, s.Parameters):
+			d.accepted[s.Name], d.marks[s.Name] = s, marks[s.Name]
 		default:
-			d.accepted[s.Name] = a
-			d.pending[s.Name] = s
+			d.accepted[s.Name], d.marks[s.Name] = a, t.ReadOnly
+			d.pending[s.Name], d.heldMark[s.Name] = s, marks[s.Name]
 			changed = append(changed, s.Name)
 		}
 	}
@@ -123,6 +124,12 @@ func (d *Dispatcher) compareRecord(rec map[string]model.ToolSpec, specs []model.
 	}
 	slices.Sort(dropped)
 	return added, changed, dropped
+}
+
+func (d *Dispatcher) acceptLocked(name string, s model.ToolSpec) {
+	d.accepted[name], d.marks[name] = s, d.heldMark[name]
+	delete(d.pending, name)
+	delete(d.heldMark, name)
 }
 
 func (d *Dispatcher) Held() []string {
@@ -143,8 +150,7 @@ func (d *Dispatcher) Confirm(names ...string) []string {
 		if len(names) > 0 && !slices.Contains(names, name) {
 			continue
 		}
-		d.accepted[name] = s
-		delete(d.pending, name)
+		d.acceptLocked(name, s)
 		done = append(done, name)
 	}
 	if len(names) == 0 || len(done) > 0 {

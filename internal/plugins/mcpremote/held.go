@@ -19,7 +19,7 @@ func sameDef(a, b model.ToolSpec) bool {
 	return a.Description == b.Description && bytes.Equal(a.Parameters, b.Parameters) && a.Gated == b.Gated
 }
 
-func (d *Dispatcher) take(list []model.ToolSpec) (added, changed, dropped []string) {
+func (d *Dispatcher) take(list []model.ToolSpec, marks map[string]bool) (added, changed, dropped []string) {
 	prev := make(map[string]model.ToolSpec, len(d.specs))
 	for _, s := range d.specs {
 		prev[s.Name] = d.serverSpecLocked(s.Name)
@@ -39,12 +39,14 @@ func (d *Dispatcher) take(list []model.ToolSpec) (added, changed, dropped []stri
 			d.accepted[s.Name] = s
 		} else {
 			pending[s.Name] = s
+			d.heldMark[s.Name] = marks[s.Name]
 		}
 		names = append(names, s.Name)
 	}
 	for name := range prev {
 		dropped = append(dropped, name)
 		delete(d.accepted, name)
+		delete(d.marks, name)
 	}
 	if len(dropped) > 0 {
 		d.saveRecordLocked()
@@ -104,9 +106,10 @@ func (d *Dispatcher) HoldNew(name string) (model.ToolSpec, bool) {
 	defer d.mu.Unlock()
 	if a, ok := d.accepted[name]; ok {
 		if _, held := d.pending[name]; !held {
-			d.pending[name] = a
+			d.pending[name], d.heldMark[name] = a, d.marks[name]
 		}
 		delete(d.accepted, name)
+		delete(d.marks, name)
 		d.serveLocked(d.names())
 	}
 	for _, s := range d.specs {
@@ -163,8 +166,7 @@ func (d *Dispatcher) accept(name string, shown model.ToolSpec) bool {
 		d.mu.Unlock()
 		return false
 	}
-	d.accepted[name] = p
-	delete(d.pending, name)
+	d.acceptLocked(name, p)
 	d.serveLocked(d.names())
 	d.saveRecordLocked()
 	onChange := d.onChange

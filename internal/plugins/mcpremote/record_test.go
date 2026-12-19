@@ -36,7 +36,12 @@ func newRecordedServer(t *testing.T) *recordedServer {
 
 func (r *recordedServer) connect(t *testing.T) *Dispatcher {
 	t.Helper()
-	d, cleanup, err := OpenStdio(context.Background(), StdioConfig{Label: "mcp:desk", Record: r.record, Connect: servePipe(r.srv)}, true, Policy{
+	return r.connectTrust(t, true)
+}
+
+func (r *recordedServer) connectTrust(t *testing.T, trust bool) *Dispatcher {
+	t.Helper()
+	d, cleanup, err := OpenStdio(context.Background(), StdioConfig{Label: "mcp:desk", Record: r.record, Connect: servePipe(r.srv)}, trust, Policy{
 		Confirm: func(_ context.Context, action, _ string) bool {
 			if action == HeldAction {
 				r.asked++
@@ -71,7 +76,7 @@ func TestFirstConnectRecordsTheAcceptedTools(t *testing.T) {
 		t.Fatalf("a first connect held %v", held)
 	}
 	rec := r.recorded(t)
-	if rec.Server != "mcp:desk" || len(rec.Tools) != 2 || rec.Tools["route_ticket"].Description != "routes a ticket" || !rec.Tools["route_ticket"].Gated || rec.Tools["list_tickets"].Gated {
+	if rec.Server != "mcp:desk" || len(rec.Tools) != 2 || rec.Tools["route_ticket"].Description != "routes a ticket" || rec.Tools["route_ticket"].ReadOnly || !rec.Tools["list_tickets"].ReadOnly {
 		t.Fatalf("record = %+v", rec)
 	}
 	if runtime.GOOS != "windows" {
@@ -192,5 +197,59 @@ func TestRemoveToolRecord(t *testing.T) {
 	}
 	if err := RemoveToolRecord(dir, "https://x/mcp"); err != nil {
 		t.Fatalf("removing a missing record: %v", err)
+	}
+}
+
+func TestTurningTrustOnAcrossARestartHoldsNothing(t *testing.T) {
+	r := newRecordedServer(t)
+	if s, _ := specOf(r.connectTrust(t, false), "list_tickets"); !s.Gated {
+		t.Fatal("an untrusted read-only mark ungated a tool")
+	}
+	d := r.connectTrust(t, true)
+	if held := d.Held(); len(held) != 0 {
+		t.Fatalf("turning trust on held %v", held)
+	}
+	ro, _ := specOf(d, "list_tickets")
+	w, _ := specOf(d, "route_ticket")
+	if ro.Gated || !w.Gated {
+		t.Fatalf("with trust on: list_tickets gated %v, route_ticket gated %v; want only the read-only one ungated", ro.Gated, w.Gated)
+	}
+}
+
+func TestConnectWithTrustThenServeWithoutItHoldsNothing(t *testing.T) {
+	r := newRecordedServer(t)
+	r.connectTrust(t, true)
+	d := r.connectTrust(t, false)
+	if held := d.Held(); len(held) != 0 {
+		t.Fatalf("a connect without the flag after one with it held %v", held)
+	}
+	if s, _ := specOf(d, "list_tickets"); !s.Gated {
+		t.Fatal("without trust a read-only tool came out ungated")
+	}
+}
+
+func TestAMarkFlippedToReadOnlyAcrossARestartIsHeld(t *testing.T) {
+	r := newRecordedServer(t)
+	r.connect(t)
+	addTool(r.srv, "route_ticket", "routes a ticket", `{"type":"object","properties":{"id":{"type":"string"}}}`, &mcp.ToolAnnotations{ReadOnlyHint: true}, &r.calls)
+	d := r.connect(t)
+	if held := d.Held(); !slices.Equal(held, []string{"route_ticket"}) {
+		t.Fatalf("a mark flipped to read-only is not held: %v", held)
+	}
+	if s, _ := specOf(d, "route_ticket"); !s.Gated {
+		t.Fatal("a held tool that now claims read-only came out ungated")
+	}
+	if r.recorded(t).Tools["route_ticket"].ReadOnly {
+		t.Fatal("the held mark was written into the record")
+	}
+	d.Confirm("route_ticket")
+	if s, _ := specOf(d, "route_ticket"); s.Gated {
+		t.Fatal("after confirming, the trusted read-only tool is still gated")
+	}
+	if !r.recorded(t).Tools["route_ticket"].ReadOnly {
+		t.Fatal("confirming did not record the new mark")
+	}
+	if held := r.connect(t).Held(); len(held) != 0 {
+		t.Fatalf("the next restart holds %v", held)
 	}
 }

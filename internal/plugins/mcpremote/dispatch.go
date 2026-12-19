@@ -58,6 +58,8 @@ type Dispatcher struct {
 	gated    map[string]bool
 	accepted map[string]model.ToolSpec
 	pending  map[string]model.ToolSpec
+	marks    map[string]bool
+	heldMark map[string]bool
 	ttl      time.Duration
 	onChange func()
 	timer    *time.Timer
@@ -142,18 +144,19 @@ func (d *Dispatcher) reauthText() string {
 func newDispatcher(ctx context.Context, label string, session *mcp.ClientSession, trustAnnotations bool, ungate map[string]bool, policy Policy, record string) (*Dispatcher, error) {
 	d := &Dispatcher{label: label, session: session, policy: policy, trustAnnotations: trustAnnotations,
 		ungate: ungate, record: record, accepted: map[string]model.ToolSpec{}, pending: map[string]model.ToolSpec{},
+		marks: map[string]bool{}, heldMark: map[string]bool{},
 		gap: minRelistGap, bg: context.WithoutCancel(ctx)}
-	specs, ttl, err := d.list(ctx)
+	specs, marks, ttl, err := d.list(ctx)
 	if err != nil {
 		return nil, err
 	}
-	d.takeFirst(ctx, specs)
+	d.takeFirst(ctx, specs, marks)
 	d.ttl, d.listed = ttl, time.Now()
 	d.relistAfter(ttl)
 	return d, nil
 }
 
-func (d *Dispatcher) takeFirst(ctx context.Context, specs []model.ToolSpec) {
+func (d *Dispatcher) takeFirst(ctx context.Context, specs []model.ToolSpec, marks map[string]bool) {
 	names := make([]string, 0, len(specs))
 	for _, s := range specs {
 		names = append(names, s.Name)
@@ -164,13 +167,13 @@ func (d *Dispatcher) takeFirst(ctx context.Context, specs []model.ToolSpec) {
 	}
 	if rec == nil {
 		for _, s := range specs {
-			d.accepted[s.Name] = s
+			d.accepted[s.Name], d.marks[s.Name] = s, marks[s.Name]
 		}
 		d.serveLocked(names)
 		d.saveRecordLocked()
 		return
 	}
-	added, changed, dropped := d.compareRecord(rec, specs)
+	added, changed, dropped := d.compareRecord(rec, specs, marks)
 	d.serveLocked(names)
 	if len(dropped) > 0 {
 		d.saveRecordLocked()
@@ -183,29 +186,34 @@ func (d *Dispatcher) takeFirst(ctx context.Context, specs []model.ToolSpec) {
 
 const maxToolPages = 1000
 
-func (d *Dispatcher) list(ctx context.Context) ([]model.ToolSpec, time.Duration, error) {
+func (d *Dispatcher) list(ctx context.Context) ([]model.ToolSpec, map[string]bool, time.Duration, error) {
 	var specs []model.ToolSpec
+	marks := map[string]bool{}
 	var ttl time.Duration
 	params := &mcp.ListToolsParams{}
 	for page := 0; page < maxToolPages; page++ {
 		res, err := d.session.ListTools(ctx, params)
 		if err != nil {
-			return nil, 0, err
+			return nil, nil, 0, err
 		}
 		if page == 0 && res.TTLMs > 0 {
 			ttl = time.Duration(res.TTLMs) * time.Millisecond
 		}
 		for _, t := range res.Tools {
 			readOnly := t.Annotations != nil && t.Annotations.ReadOnlyHint
-			g := gatedTool(readOnly, d.trustAnnotations) && !d.ungate[t.Name]
-			specs = append(specs, toolSpec(t, g))
+			marks[t.Name] = readOnly
+			specs = append(specs, toolSpec(t, d.gatedFor(t.Name, readOnly)))
 		}
 		if res.NextCursor == "" {
-			return specs, ttl, nil
+			return specs, marks, ttl, nil
 		}
 		params = &mcp.ListToolsParams{Cursor: res.NextCursor}
 	}
-	return nil, 0, fmt.Errorf("tools/list ran past %d pages", maxToolPages)
+	return nil, nil, 0, fmt.Errorf("tools/list ran past %d pages", maxToolPages)
+}
+
+func (d *Dispatcher) gatedFor(name string, readOnly bool) bool {
+	return gatedTool(readOnly, d.trustAnnotations) && !d.ungate[name]
 }
 
 func toolSpec(t *mcp.Tool, gated bool) model.ToolSpec {
