@@ -86,7 +86,7 @@ func Open(ctx context.Context, cfg Config, trustAnnotations bool, policy Policy)
 		}
 		return nil, nil, err
 	}
-	d, err := newDispatcher(ctx, cfg.Label, session, trustAnnotations, nil, policy, ToolRecordPath(cfg.CacheDir, cfg.ServerURL))
+	d, err := newDispatcher(ctx, cfg.Label, session, trustAnnotations, nil, policy, remoteRecord(cfg.CacheDir, cfg.ServerURL))
 	if err != nil {
 		cleanup()
 		err = fmt.Errorf("mcpremote: list tools: %w", err)

@@ -293,3 +293,60 @@ func TestAMarkChangeIsHeldTheSameByTheRecordAndTheRelist(t *testing.T) {
 		t.Fatalf("the next restart holds %v", held)
 	}
 }
+
+func TestNormalAddress(t *testing.T) {
+	for in, want := range map[string]string{
+		"HTTPS://Mcp.Example.com:443/v1/mcp/#x": "https://mcp.example.com/v1/mcp",
+		"http://example.com:80":                 "http://example.com",
+		"http://example.com:8080/a/":            "http://example.com:8080/a",
+		"https://[::1]:443/mcp":                 "https://[::1]/mcp",
+		"https://example.com/mcp?site=a":        "https://example.com/mcp?site=a",
+		"stdio:desk":                            "stdio:desk",
+		"::not a url":                           "::not a url",
+	} {
+		if got := NormalAddress(in); got != want {
+			t.Errorf("NormalAddress(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestSeedHostRecord(t *testing.T) {
+	dir := t.TempDir()
+	write := func(addr string, tools map[string]recordedTool) {
+		b, _ := json.Marshal(toolRecord{Server: addr, Tools: tools})
+		if err := os.WriteFile(ToolRecordPath(dir, addr), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("https://a.example.com/v1", map[string]recordedTool{"x": {Description: "x"}})
+	if err := SeedHostRecord(dir, "https://A.example.com/v2"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := loadToolRecord(ToolRecordPath(dir, "https://a.example.com/v2")); got["x"].Description != "x" {
+		t.Fatalf("one record on the host was not carried over: %v", got)
+	}
+	if err := SeedHostRecord(dir, "https://a.example.com/v3"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := loadToolRecord(ToolRecordPath(dir, "https://a.example.com/v3")); got == nil || len(got) != 0 {
+		t.Fatalf("with two records on the host every tool must be held (an empty record): %v", got)
+	}
+	if err := SeedHostRecord(dir, "https://b.example.com/v1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(ToolRecordPath(dir, "https://b.example.com/v1")); !os.IsNotExist(err) {
+		t.Fatal("a host with no record got one: its connect must be a first connect")
+	}
+}
+
+func TestARecordUnderTheRawAddressIsFound(t *testing.T) {
+	dir := t.TempDir()
+	raw := "HTTPS://Mcp.Example.com/v1/"
+	if err := os.WriteFile(ToolRecordPath(dir, raw), []byte(`{"server":"x","tools":{"t":{"description":"d"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ref := remoteRecord(dir, raw)
+	if got, _ := loadToolRecord(ref.path); got["t"].Description != "d" {
+		t.Fatalf("the raw-address record was not moved to the normal form: %v", got)
+	}
+}

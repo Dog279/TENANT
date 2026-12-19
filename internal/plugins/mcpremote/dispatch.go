@@ -51,7 +51,7 @@ type Dispatcher struct {
 
 	trustAnnotations bool
 	ungate           map[string]bool
-	record           string
+	record           recordRef
 
 	mu       sync.RWMutex
 	specs    []model.ToolSpec
@@ -141,7 +141,7 @@ func (d *Dispatcher) reauthText() string {
 	return d.label + " is NOT AUTHORIZED" + since + ": its sign-in expired and could not be refreshed, so its tools are unavailable until the operator reconnects it at the host (`" + d.auth.fixCommand() + "`, or the dashboard's Remote services page). Report this plainly in your summary; do not retry."
 }
 
-func newDispatcher(ctx context.Context, label string, session *mcp.ClientSession, trustAnnotations bool, ungate map[string]bool, policy Policy, record string) (*Dispatcher, error) {
+func newDispatcher(ctx context.Context, label string, session *mcp.ClientSession, trustAnnotations bool, ungate map[string]bool, policy Policy, record recordRef) (*Dispatcher, error) {
 	d := &Dispatcher{label: label, session: session, policy: policy, trustAnnotations: trustAnnotations,
 		ungate: ungate, record: record, accepted: map[string]model.ToolSpec{}, pending: map[string]model.ToolSpec{},
 		marks: map[string]bool{}, heldMark: map[string]bool{},
@@ -161,7 +161,7 @@ func (d *Dispatcher) takeFirst(ctx context.Context, specs []model.ToolSpec, mark
 	for _, s := range specs {
 		names = append(names, s.Name)
 	}
-	rec, err := loadToolRecord(d.record)
+	rec, err := loadToolRecord(d.record.path)
 	if err != nil {
 		RecordUnreadable.Log(ctx, "server", d.label, "err", err)
 	}

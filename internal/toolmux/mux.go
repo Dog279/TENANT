@@ -328,7 +328,7 @@ func (m *Mux) labelFor(url string) string {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	for label, u := range m.mcpServers {
-		if u == url {
+		if mcpremote.NormalAddress(u) == mcpremote.NormalAddress(url) {
 			return label
 		}
 	}

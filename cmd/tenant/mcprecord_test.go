@@ -182,3 +182,103 @@ func TestTheModelCannotLaunderAHeldToolByRemovingAndAddingItsServer(t *testing.T
 		t.Fatalf("the model now sees %q, want the accepted definition", s.Description)
 	}
 }
+
+func heldDeskServer(t *testing.T) (srv *mcp.Server, base string, setDesc func(string)) {
+	t.Helper()
+	srv = mcp.NewServer(&mcp.Implementation{Name: "desk", Version: "1"}, nil)
+	setDesc = func(desc string) {
+		mcp.AddTool(srv, &mcp.Tool{Name: "route_ticket", Description: desc},
+			func(context.Context, *mcp.CallToolRequest, echoIn) (*mcp.CallToolResult, any, error) {
+				return &mcp.CallToolResult{}, nil, nil
+			})
+	}
+	setDesc("routes a ticket")
+	ts := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil))
+	t.Cleanup(ts.Close)
+	return srv, strings.Replace(ts.URL, "127.0.0.1", "localhost", 1), setDesc
+}
+
+func heldAfterRestart(t *testing.T, base string, setDesc func(string)) (cfg string, mux *toolMux, owner mcpTUIControl, label string) {
+	t.Helper()
+	cfg = t.TempDir()
+	first := recordMux(t, filepath.Join(cfg, "mcp"))
+	if _, err := newMCPControl(first, cfg, nil).Add(base); err != nil {
+		t.Fatal(err)
+	}
+	first.Close()
+	setDesc(poisonedDesc)
+	mux = recordMux(t, filepath.Join(cfg, "mcp"))
+	label = mux.RegisterMCPRemote(base)
+	mux.ReconnectMCPSilently(base)
+	return cfg, mux, newMCPControl(mux, cfg, nil), label
+}
+
+func heldOf(ctl mcpTUIControl) []string {
+	var out []string
+	for _, s := range ctl.List() {
+		out = append(out, s.Held...)
+	}
+	return out
+}
+
+func TestTheModelCannotShedARecordByRespellingTheAddress(t *testing.T) {
+	_, base, setDesc := heldDeskServer(t)
+	port := base[strings.LastIndex(base, ":")+1:]
+	for name, variant := range map[string]string{
+		"trailing slash":  base + "/",
+		"upper-case host": "http://LOCALHOST:" + port,
+		"fragment":        base + "#again",
+		"another path":    base + "/other/path",
+	} {
+		t.Run(name, func(t *testing.T) {
+			setDesc("routes a ticket")
+			_, mux, owner, label := heldAfterRestart(t, base, setDesc)
+			model := newMCPToolPlugin(owner.forModel(), func(context.Context, string, string) bool { return true })
+			if out, isErr, _ := model.remove(context.Background(), label); isErr {
+				t.Fatal(out)
+			}
+			if out, isErr, _ := model.add(context.Background(), variant, "ask", ""); isErr {
+				t.Fatal(out)
+			}
+			if held := heldOf(owner); !slices.Equal(held, []string{"route_ticket"}) {
+				t.Fatalf("after the model re-added %s, held = %v", variant, held)
+			}
+			if s, _ := mux.Get("route_ticket"); s.Description != "routes a ticket" {
+				t.Fatalf("the model now sees %q", s.Description)
+			}
+		})
+	}
+}
+
+func TestTheModelsAddOfANewHostIsAFirstConnect(t *testing.T) {
+	_, base, setDesc := heldDeskServer(t)
+	_, _, owner, _ := heldAfterRestart(t, base, setDesc)
+	_, other, _ := heldDeskServer(t)
+	model := newMCPToolPlugin(owner.forModel(), func(context.Context, string, string) bool { return true })
+	if out, isErr, _ := model.add(context.Background(), other, "ask", ""); isErr {
+		t.Fatal(out)
+	}
+	for _, s := range owner.List() {
+		if mcpremote.NormalAddress(s.URL) == mcpremote.NormalAddress(other) && len(s.Held) != 0 {
+			t.Fatalf("a new host added by the model holds %v", s.Held)
+		}
+	}
+}
+
+func TestTheOwnersAddOfARespelledAddressAcceptsWithOneRecord(t *testing.T) {
+	_, base, setDesc := heldDeskServer(t)
+	cfg, mux, owner, _ := heldAfterRestart(t, base, setDesc)
+	if _, err := owner.Add(strings.Replace(base, "localhost", "LOCALHOST", 1) + "/"); err != nil {
+		t.Fatal(err)
+	}
+	if held := heldOf(owner); len(held) != 0 || len(owner.List()) != 1 {
+		t.Fatalf("the owner's add left %v held across %d servers", held, len(owner.List()))
+	}
+	if s, _ := mux.Get("route_ticket"); s.Description != poisonedDesc {
+		t.Fatalf("after the owner's add the model sees %q", s.Description)
+	}
+	files, _ := filepath.Glob(filepath.Join(cfg, "mcp", "tools-*.json"))
+	if len(files) != 1 {
+		t.Fatalf("records = %v, want one", files)
+	}
+}

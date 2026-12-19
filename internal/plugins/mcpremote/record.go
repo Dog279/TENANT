@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"tenant/internal/fsperm"
 	"tenant/internal/model"
@@ -37,27 +39,114 @@ func ToolRecordPath(dir, server string) string {
 	return filepath.Join(dir, "tools-"+hex.EncodeToString(sum[:8])+".json")
 }
 
-func RemoveToolRecord(dir, server string) error {
-	p := ToolRecordPath(dir, server)
-	if p == "" {
-		return nil
-	}
-	if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return nil
+type recordRef struct {
+	path, server string
 }
 
-func loadToolRecord(path string) (map[string]recordedTool, error) {
-	if path == "" {
-		return nil, nil
+func NormalAddress(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return raw
 	}
-	f, err := os.Open(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+	u.Scheme, u.Host = strings.ToLower(u.Scheme), strings.ToLower(u.Host)
+	if p := u.Port(); (u.Scheme == "http" && p == "80") || (u.Scheme == "https" && p == "443") {
+		u.Host = u.Hostname()
+		if strings.Contains(u.Host, ":") {
+			u.Host = "[" + u.Host + "]"
+		}
 	}
+	u.Fragment, u.RawFragment = "", ""
+	u.Path = strings.TrimRight(u.Path, "/")
+	u.RawPath = strings.TrimRight(u.RawPath, "/")
+	return u.String()
+}
+
+func addressHost(addr string) string {
+	u, err := url.Parse(addr)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
+}
+
+func remoteRecord(dir, serverURL string) recordRef {
+	addr := NormalAddress(serverURL)
+	ref := recordRef{path: ToolRecordPath(dir, addr), server: addr}
+	if raw := ToolRecordPath(dir, serverURL); raw != ref.path && ref.path != "" {
+		if _, err := os.Stat(ref.path); errors.Is(err, os.ErrNotExist) {
+			_ = os.Rename(raw, ref.path)
+		}
+	}
+	return ref
+}
+
+func RemoveToolRecord(dir, server string) error {
+	var errs []error
+	for _, p := range []string{ToolRecordPath(dir, NormalAddress(server)), ToolRecordPath(dir, server)} {
+		if p == "" {
+			continue
+		}
+		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+const maxHostRecords = 256
+
+func SeedHostRecord(dir, serverURL string) error {
+	ref := remoteRecord(dir, serverURL)
+	host := addressHost(ref.server)
+	if ref.path == "" || host == "" {
+		return nil
+	}
+	if _, err := os.Stat(ref.path); !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	matches, unsure := hostRecords(dir, host)
+	if len(matches) == 0 && !unsure {
+		return nil
+	}
+	tools := map[string]recordedTool{}
+	if len(matches) == 1 && !unsure {
+		tools = matches[0]
+	}
+	b, err := json.Marshal(toolRecord{Server: ref.server, Tools: tools})
 	if err != nil {
-		return map[string]recordedTool{}, err
+		return err
+	}
+	return fsperm.Replace(ref.path, b)
+}
+
+func hostRecords(dir, host string) (matches []map[string]recordedTool, unsure bool) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, !errors.Is(err, os.ErrNotExist)
+	}
+	read := 0
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), "tools-") || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		if read++; read > maxHostRecords {
+			return matches, true
+		}
+		server, tools, err := readRecordFile(filepath.Join(dir, e.Name()))
+		switch {
+		case err != nil:
+			unsure = true
+		case addressHost(NormalAddress(server)) == host:
+			matches = append(matches, tools)
+		}
+	}
+	return matches, unsure
+}
+
+func readRecordFile(path string) (string, map[string]recordedTool, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", nil, err
 	}
 	defer f.Close()
 	b, err := io.ReadAll(io.LimitReader(f, maxRecordBytes+1))
@@ -68,13 +157,24 @@ func loadToolRecord(path string) (map[string]recordedTool, error) {
 	if err == nil {
 		err = json.Unmarshal(b, &rec)
 	}
-	if err != nil {
-		return map[string]recordedTool{}, err
-	}
 	if rec.Tools == nil {
 		rec.Tools = map[string]recordedTool{}
 	}
-	return rec.Tools, nil
+	return rec.Server, rec.Tools, err
+}
+
+func loadToolRecord(path string) (map[string]recordedTool, error) {
+	if path == "" {
+		return nil, nil
+	}
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	_, tools, err := readRecordFile(path)
+	if err != nil {
+		return map[string]recordedTool{}, err
+	}
+	return tools, nil
 }
 
 func saveToolRecord(path, server string, accepted map[string]model.ToolSpec, marks map[string]bool) error {
@@ -96,7 +196,7 @@ func saveToolRecord(path, server string, accepted map[string]model.ToolSpec, mar
 }
 
 func (d *Dispatcher) saveRecordLocked() {
-	if err := saveToolRecord(d.record, d.label, d.accepted, d.marks); err != nil {
+	if err := saveToolRecord(d.record.path, d.record.server, d.accepted, d.marks); err != nil {
 		RecordNotSaved.Log(WithServerLog(d.bg, d.label), "server", d.label, "err", err)
 	}
 }

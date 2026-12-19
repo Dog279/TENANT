@@ -79,6 +79,11 @@ func (a mcpTUIControl) List() []tui.MCPServerInfo {
 }
 
 func (a mcpTUIControl) Add(url string) (tui.MCPServerInfo, error) {
+	if a.model {
+		if err := mcpremote.SeedHostRecord(filepath.Join(a.cfgDir, "mcp"), url); err != nil {
+			return tui.MCPServerInfo{}, fmt.Errorf("not connected: the tools accepted from this server's host could not be read: %w", err)
+		}
+	}
 	label, n, err := a.mux.AddRemoteMCP(url)
 	if err != nil {
 		return tui.MCPServerInfo{}, err

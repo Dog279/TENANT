@@ -41,7 +41,7 @@ func OpenStdio(ctx context.Context, cfg StdioConfig, trustAnnotations bool, poli
 		return nil, nil, err
 	}
 	cleanup := func() { _ = session.Close() }
-	d, err := newDispatcher(hctx, cfg.Label, session, trustAnnotations, nil, policy, cfg.Record)
+	d, err := newDispatcher(hctx, cfg.Label, session, trustAnnotations, nil, policy, recordRef{path: cfg.Record, server: cfg.Label})
 	if err != nil {
 		cleanup()
 		err = fmt.Errorf("mcpremote: list tools of %s: %w", cfg.Label, err)
