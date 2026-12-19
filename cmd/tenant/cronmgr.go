@@ -97,29 +97,33 @@ func mirrorObserver(events func(agent.Event), id, source string) func(agent.Even
 	}
 }
 
-type cronAgents struct{ safe, hook, exec *agent.Agent }
+type cronAgents struct {
+	safe, hook, exec          *agent.Agent
+	safeReg, hookReg, execReg agent.ToolRegistry
+}
 
-func (ags cronAgents) forRun(ctx context.Context, job croneng.Job) *agent.Agent {
+func (ags cronAgents) forRun(ctx context.Context, job croneng.Job) (*agent.Agent, agent.ToolRegistry) {
 	switch {
 	case job.Exec:
-		return ags.exec
+		return ags.exec, ags.execReg
 	case croneng.PayloadOf(ctx) != "":
 		ags.hook.ClearContext()
-		return ags.hook
+		return ags.hook, ags.hookReg
 	}
-	return ags.safe
+	return ags.safe, ags.safeReg
 }
 
 func (d cronAgentDeps) newCronAgents() (ags cronAgents, err error) {
 	safeReg, safeDisp := restrictReadComms(d.fullReg, d.fullDisp, "scheduled cron jobs", notCron)
+	hookReg, hookDisp := restrictSurface(d.fullReg, d.fullDisp, "a scheduled job given a webhook's payload", payloadSafe, notForPayload)
+	execReg, execDisp := restrictExec(d.fullReg, d.fullDisp, "scheduled cron jobs (exec)", notCron)
+	ags.safeReg, ags.hookReg, ags.execReg = safeReg, hookReg, execReg
 	if ags.safe, err = agent.New(d.agentConfig("tenant-cron", safeReg, safeDisp, cronSysSuffix)); err != nil {
 		return ags, err
 	}
-	hookReg, hookDisp := restrictSurface(d.fullReg, d.fullDisp, "a scheduled job given a webhook's payload", payloadSafe, notForPayload)
 	if ags.hook, err = agent.New(d.agentConfig("tenant-cron", hookReg, hookDisp, cronSysSuffix)); err != nil {
 		return ags, err
 	}
-	execReg, execDisp := restrictExec(d.fullReg, d.fullDisp, "scheduled cron jobs (exec)", notCron)
 	execCfg := d.agentConfig("tenant-cron-exec", execReg, execDisp, cronExecSysSuffix)
 	execCfg.ConfirmSensitiveEgress = originConfirm(nil)
 	ags.exec, err = agent.New(execCfg)
@@ -158,7 +162,9 @@ func buildCronRunner(d cronAgentDeps) (croneng.Runner, error) {
 			}
 			return summary, "", err
 		}
-		ag, runCtx := ags.forRun(ctx, job), ctx
+		ag, offered := ags.forRun(ctx, job)
+		runCtx := ctx
+		notOffered := notOfferedLine(ctx, job, d.fullReg, offered)
 		if job.Exec {
 			if !switchAllows(true, execOn()) {
 				return "", "", fmt.Errorf("cron-exec is disabled — enable it (/cron exec on) to run exec jobs")
@@ -173,13 +179,57 @@ func buildCronRunner(d cronAgentDeps) (croneng.Runner, error) {
 			TraceID: trace, ParentTraceID: parent,
 		})
 		if err != nil {
-			return "", trace, err
+			return strings.TrimSpace(notOffered), trace, err
 		}
 		if res == nil {
-			return "", trace, nil
+			return strings.TrimSpace(notOffered), trace, nil
 		}
-		return d.withBanners(job, res.Response), trace, res.Error
+		return notOffered + d.withBanners(job, res.Response), trace, res.Error
 	}, nil
+}
+
+var toolWord = regexp.MustCompile(`[A-Za-z0-9_-]+`)
+
+func onlyAToolName(w string) bool {
+	for i, r := range w {
+		if r == '_' || r == '-' || (r >= '0' && r <= '9') || (i > 0 && r >= 'A' && r <= 'Z') {
+			return true
+		}
+	}
+	return false
+}
+
+func toolsNotOffered(prompt string, full, offered agent.ToolRegistry) []string {
+	var out []string
+	for _, w := range toolWord.FindAllString(prompt, maxNamedTools) {
+		w = strings.Trim(w, "-")
+		if !onlyAToolName(w) || slices.Contains(out, w) {
+			continue
+		}
+		if _, exists := full.Get(w); !exists {
+			continue
+		}
+		if _, ok := offered.Get(w); !ok {
+			out = append(out, w)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+const maxNamedTools = 4096
+
+func notOfferedLine(ctx context.Context, job croneng.Job, full, offered agent.ToolRegistry) string {
+	if full == nil || offered == nil {
+		return ""
+	}
+	names := toolsNotOffered(job.Prompt, full, offered)
+	if len(names) == 0 {
+		return ""
+	}
+	tools := strings.Join(names, ", ")
+	croneng.ToolsNotOffered.Log(ctx, "job", job.Label(), "id", job.ID, "tools", tools)
+	return fmt.Sprintf("⚠️ Job %s names tools it is not offered: %s\n\n", job.Label(), tools)
 }
 
 func (d cronAgentDeps) agentConfig(id string, reg agent.ToolRegistry, disp agent.ToolDispatcher, suffix string) agent.Config {

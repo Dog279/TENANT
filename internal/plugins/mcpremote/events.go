@@ -42,10 +42,10 @@ var Server = Events.Event(2, event.Info, "Server", "Local server {server} under 
 		"The server is configured in mcp_servers, and Tenant started or /enable started it.",
 		"On a fail, read the error and the server's stderr lines before it: a missing command, a sandbox that refused what it needs, or a crash. Fix it in config.json (mcp_servers); /enable retries a server that never started, and a restart of Tenant one that exited.")
 
-var Connected = Events.Event(1001, event.Info, "Connection", "Connected to {server}: {tools} tools", "server", "tools", "names").
-	Doc("A session is up and the server's tools are listed (names). They come live gated by the connector's trust.",
+var Connected = Events.Event(1001, event.Info, "Connection", "Connected to {server}: {tools} tools, {gated} need approval", "server", "tools", "gated", "names").
+	Doc("A session is up and the server's tools are listed (names). They come live gated by the connector's trust. gated counts the tools that need approval: every tool the server does not mark read-only, and every tool when its marks are not trusted (--mcp-trust-annotations, or trust_annotations on a local server). A scheduled job without exec is offered none of them.",
 		"A connection succeeded.",
-		"None. A tool missing from names is missing on the server's side.")
+		"None. A tool missing from names is missing on the server's side. If a scheduled job needs a tool that is counted in gated, give the job exec, or trust the server's read-only marks if the tool is marked read-only.")
 
 var ToolsChanged = Events.Event(1002, event.Info, "Connection", "{server} changed its tools: new {added}; changed {changed}; gone {dropped}", "server", "added", "changed", "dropped").
 	Doc("Tenant read the server's tool list again, because the server said it changed or the list's freshness hint ran out, and the agent has the new list from its next turn. A new or changed tool (its description, its arguments, or its gating) is held: the agent keeps seeing the definition the owner accepted (a new tool only a placeholder), and each call asks the owner, whatever its annotations, its trust or a rule for it say, until the owner approves the new definition; a gone tool is removed.",

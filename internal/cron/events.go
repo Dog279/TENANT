@@ -45,6 +45,11 @@ var HistoryNotLoaded = Cron.Event(2004, event.Warning, "Run history", "The run h
 		"The file is unreadable or locked by another process.",
 		"Check the file's permissions in the data directory; the next run writes a new record.")
 
+var ToolsNotOffered = Cron.Event(2005, event.Warning, "Job run", "Job {job} names tools it is not offered: {tools}", "job", "id", "tools").
+	Doc("A prompt job's prompt names tools that exist but that this job is not offered, so its run cannot use them. The run goes on, and the same line opens its summary in the run history.",
+		"A job without exec is offered only tools that need no approval: an MCP tool needs approval unless its server marks it read-only and Tenant trusts that server's marks (--mcp-trust-annotations, or trust_annotations on a local server in mcp_servers). A held tool, cron and connector tools are never offered to a job.",
+		"Give the job exec if it must use them, or trust the server's read-only marks if the tools are marked read-only (mcp/1001 says how many of a server's tools need approval). A held tool waits for the owner to confirm it.")
+
 var JobAdded = Cron.Event(5001, event.Info, "Job", "Job {job} added: {spec}", "job", "id", "spec", "kind", "exec", "tz", "enabled").
 	Doc("A cron job was created.",
 		"The agent (cron_add), /cron add or the dashboard added it.",

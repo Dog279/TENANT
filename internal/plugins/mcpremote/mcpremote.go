@@ -133,11 +133,14 @@ func (h *relistHook) set(d *Dispatcher) {
 
 func (d *Dispatcher) live(ctx context.Context, act *event.Activity, closeSession func()) func() {
 	specs := d.Tools()
-	names := make([]string, 0, len(specs))
+	names, gated := make([]string, 0, len(specs)), 0
 	for _, s := range specs {
 		names = append(names, s.Name)
+		if s.Gated {
+			gated++
+		}
 	}
-	Connected.Log(ctx, "server", d.label, "tools", len(names), "names", strings.Join(names, ","))
+	Connected.Log(ctx, "server", d.label, "tools", len(names), "gated", gated, "names", strings.Join(names, ","))
 	d.ownLog = true
 	return sync.OnceFunc(func() {
 		d.stop()

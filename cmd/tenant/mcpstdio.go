@@ -138,7 +138,7 @@ func mcpStdioOpener(plan mcpServerPlan) toolmux.StdioOpener {
 				proc = p
 				return p.Stdout(), processStdin{p}, nil
 			},
-		}, trustAnnotations, policy)
+		}, trustAnnotations || plan.Server.TrustAnnotations, policy)
 		if err != nil {
 			if proc != nil {
 				if tail := strings.TrimSpace(proc.Stderr()); tail != "" {
@@ -192,6 +192,8 @@ type effectiveIntegration struct {
 	Env        string   `json:"env,omitempty"`
 	Limits     []string `json:"limits,omitempty"`
 	Problem    string   `json:"problem,omitempty"`
+
+	TrustAnnotations bool `json:"trust_annotations,omitempty"`
 }
 
 func effectiveIntegrations(tools []string, lc *launchConfig, remotes []string, cfgDir, dataDir string) []effectiveIntegration {
@@ -208,7 +210,7 @@ func effectiveIntegrations(tools []string, lc *launchConfig, remotes []string, c
 		return out
 	}
 	for _, s := range lc.MCPServers {
-		in := effectiveIntegration{Name: "mcp:" + s.Name, Kind: "local-mcp", Runs: "sandboxed"}
+		in := effectiveIntegration{Name: "mcp:" + s.Name, Kind: "local-mcp", Runs: "sandboxed", TrustAnnotations: s.TrustAnnotations}
 		plan, err := planMCPServer(s, cfgDir, dataDir)
 		if err != nil {
 			in.Problem = err.Error()
@@ -245,13 +247,17 @@ func integrationLine(in effectiveIntegration) string {
 	case "remote-mcp":
 		return fmt.Sprintf("%s — remote MCP server, out of process on another host", in.Name)
 	}
+	trusts := ""
+	if in.TrustAnnotations {
+		trusts = "; trusts its read-only marks (trust_annotations)"
+	}
 	if in.Problem != "" {
-		return fmt.Sprintf("%s — local MCP server: %s", in.Name, in.Problem)
+		return fmt.Sprintf("%s — local MCP server: %s%s", in.Name, in.Problem, trusts)
 	}
 	limits := "none"
 	if len(in.Limits) > 0 {
 		limits = strings.Join(in.Limits, ", ")
 	}
-	return fmt.Sprintf("%s — local MCP server, out of process under %s (isolation %s): filesystem confinement %s; network %s, enforcement %s; env allowlist %s; caps: %s",
-		in.Name, in.Backend, in.Isolation, in.Filesystem, in.NetPolicy, in.Network, in.Env, limits)
+	return fmt.Sprintf("%s — local MCP server, out of process under %s (isolation %s): filesystem confinement %s; network %s, enforcement %s; env allowlist %s; caps: %s%s",
+		in.Name, in.Backend, in.Isolation, in.Filesystem, in.NetPolicy, in.Network, in.Env, limits, trusts)
 }

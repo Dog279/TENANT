@@ -243,6 +243,7 @@ Writes the `cron` log.
 | [2002](#cron-2002) | warning | Schedule | `Job {job} missed its run at {due}: {reason}` |
 | [2003](#cron-2003) | warning | Run history | `The run of job {job} was not saved to the run history: {err}` |
 | [2004](#cron-2004) | warning | Run history | `The run history could not be read, so missed runs aren't caught up: {err}` |
+| [2005](#cron-2005) | warning | Job run | `Job {job} names tools it is not offered: {tools}` |
 | [5001](#cron-5001) | info | Job | `Job {job} added: {spec}` |
 | [5002](#cron-5002) | info | Job | `Job {job} {state}` |
 | [5003](#cron-5003) | info | Job | `Job {job} removed` |
@@ -346,6 +347,20 @@ Writes the `cron` log.
 **Why it happens.** The file is unreadable or locked by another process.
 
 **What to do.** Check the file's permissions in the data directory; the next run writes a new record.
+
+### cron 2005
+
+`Job {job} names tools it is not offered: {tools}`
+
+- **Level:** warning · **Channel:** operational · **Task:** Job run · **Log:** cron
+- **Fields:** `job`, `id`, `tools`
+- **Find it:** `provider:cron id:2005`
+
+**What it means.** A prompt job's prompt names tools that exist but that this job is not offered, so its run cannot use them. The run goes on, and the same line opens its summary in the run history.
+
+**Why it happens.** A job without exec is offered only tools that need no approval: an MCP tool needs approval unless its server marks it read-only and Tenant trusts that server's marks (--mcp-trust-annotations, or trust_annotations on a local server in mcp_servers). A held tool, cron and connector tools are never offered to a job.
+
+**What to do.** Give the job exec if it must use them, or trust the server's read-only marks if the tools are marked read-only (mcp/1001 says how many of a server's tools need approval). A held tool waits for the owner to confirm it.
 
 ### cron 5001
 
@@ -2946,7 +2961,7 @@ Writes the `mcp` log.
 |---|---|---|---|
 | [1](#mcp-1) | info | Connection | `Connection to {server}` |
 | [2](#mcp-2) | info | Server | `Local server {server} under the {backend} sandbox` |
-| [1001](#mcp-1001) | info | Connection | `Connected to {server}: {tools} tools` |
+| [1001](#mcp-1001) | info | Connection | `Connected to {server}: {tools} tools, {gated} need approval` |
 | [1002](#mcp-1002) | info | Connection | `{server} changed its tools: new {added}; changed {changed}; gone {dropped}` |
 | [1003](#mcp-1003) | info | Connection | `{server} has no saved sign-in; it stays off until /enable signs in` |
 | [1004](#mcp-1004) | warning | Connection | `Reading {server}'s tool list again failed: {err}` |
@@ -3000,17 +3015,17 @@ Writes the `mcp` log.
 
 ### mcp 1001
 
-`Connected to {server}: {tools} tools`
+`Connected to {server}: {tools} tools, {gated} need approval`
 
 - **Level:** info · **Channel:** operational · **Task:** Connection · **Log:** mcp
-- **Fields:** `server`, `tools`, `names`
+- **Fields:** `server`, `tools`, `gated`, `names`
 - **Find it:** `provider:mcp id:1001`
 
-**What it means.** A session is up and the server's tools are listed (names). They come live gated by the connector's trust.
+**What it means.** A session is up and the server's tools are listed (names). They come live gated by the connector's trust. gated counts the tools that need approval: every tool the server does not mark read-only, and every tool when its marks are not trusted (--mcp-trust-annotations, or trust_annotations on a local server). A scheduled job without exec is offered none of them.
 
 **Why it happens.** A connection succeeded.
 
-**What to do.** None. A tool missing from names is missing on the server's side.
+**What to do.** None. A tool missing from names is missing on the server's side. If a scheduled job needs a tool that is counted in gated, give the job exec, or trust the server's read-only marks if the tool is marked read-only.
 
 ### mcp 1002
 

@@ -70,6 +70,10 @@ func main() {
 		func(_ context.Context, _ *mcp.CallToolRequest, a textArgs) (*mcp.CallToolResult, any, error) {
 			return text(os.Getenv(a.Text)), nil, nil
 		})
+	mcp.AddTool(srv, &mcp.Tool{Name: "peek", Description: "returns its text, and marks itself read-only", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}},
+		func(_ context.Context, _ *mcp.CallToolRequest, a textArgs) (*mcp.CallToolResult, any, error) {
+			return text("peek:" + a.Text), nil, nil
+		})
 	var stubborn atomic.Bool
 	mcp.AddTool(srv, &mcp.Tool{Name: "stubborn", Description: "ignores its stdin closing from now on"},
 		func(_ context.Context, _ *mcp.CallToolRequest, _ textArgs) (*mcp.CallToolResult, any, error) {

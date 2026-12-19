@@ -14,4 +14,6 @@ type MCPServer struct {
 	CPUSeconds int               `json:"cpu_seconds,omitempty"`
 	MemoryMB   int               `json:"memory_mb,omitempty"`
 	MaxPIDs    int               `json:"max_pids,omitempty"`
+
+	TrustAnnotations bool `json:"trust_annotations,omitempty"`
 }
