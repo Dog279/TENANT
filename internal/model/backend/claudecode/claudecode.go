@@ -244,6 +244,8 @@ func (b *Backend) TokenCount(_ context.Context, text string) (int, error) {
 	return n, nil
 }
 
+const resultRule = "A tool's result exists only once Tenant returns it. Never state what a file, record or page contains unless a tool result in this conversation shows it: when a task needs data you have not read, make the calls and stop, and answer after the results arrive."
+
 func buildPrompt(req model.GenerateRequest, adapter toolfmt.Adapter) (system, prompt string, err error) {
 	req.Messages = model.StripImages(req.Messages, model.ReasonNoPreview)
 	var sys strings.Builder
@@ -265,6 +267,7 @@ func buildPrompt(req model.GenerateRequest, adapter toolfmt.Adapter) (system, pr
 				sys.WriteString("\n\n")
 			}
 			sys.WriteString(frag)
+			sys.WriteString("\n" + resultRule)
 		}
 	}
 
