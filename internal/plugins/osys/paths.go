@@ -170,7 +170,7 @@ func (r Roots) checkOpened(info fs.FileInfo) error {
 	return nil
 }
 
-func (r Roots) checkOpenedRead(info fs.FileInfo) error {
+func (r Roots) CheckOpenedRead(info fs.FileInfo) error {
 	if p, entry, ok := holding(r.Secret, info); ok {
 		return secretErr(p, entry)
 	}

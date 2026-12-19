@@ -183,7 +183,7 @@ internal/plugins/onepassword/connect.go:Connect.Edit 77
 internal/plugins/osys/classify.go:readOnlyArgs 88
 internal/plugins/web/egress.go:parseNumericHost 65
 internal/plugins/wiki/wiki.go:Index.Search 89
-internal/plugins/wiki/wiki.go:Index.reindexLocked 108
+internal/plugins/wiki/wiki.go:Index.reindexLocked 102
 internal/plugins/x/auth.go:loginPKCE 65
 internal/privacy/apply.go:Plan.Apply 161
 internal/privacy/archive.go:applyArchiveChange 71

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path"
@@ -112,7 +113,7 @@ func buildChildMux(ctx context.Context, dir string, confirm confirmFunc, current
 	}
 
 	e := &pluginEnv{c: c, pf: &pluginFlags{}, confirm: confirm, log: log, wiki: &wikiLive{},
-		readCheck: func(p string) error { return roots().Check(p, false) }}
+		readCheck: func(p string, opened fs.FileInfo) error { return fileToolReadCheck(roots())(p, opened) }}
 	for _, id := range []string{"sql", "wiki", "imessage"} {
 		sc := c.lc.Skills[id]
 		if sc == nil || !sc.Enabled {

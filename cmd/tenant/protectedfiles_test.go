@@ -21,6 +21,7 @@ import (
 	"tenant/internal/plugins/imessage"
 	"tenant/internal/plugins/osys"
 	xp "tenant/internal/plugins/x"
+	"tenant/internal/tui"
 )
 
 func controlFilesFixture(t *testing.T) (cfgDir, dataDir string, orig map[string]string) {
@@ -525,5 +526,29 @@ func TestOwnerReadsRefuseSecretsAndOpenDatabases(t *testing.T) {
 	out := mc.SoulImport(outside)
 	if !strings.Contains(out, "imported 1 block(s) from rules.md ") || (runtime.GOOS != "windows" && !strings.Contains(out, "refused (a secret, or a database Tenant keeps open): link.md")) {
 		t.Errorf("a folder import must take rules.md and refuse the link: %q", out)
+	}
+}
+
+func TestTerminalAppAttachRefusesADatabase(t *testing.T) {
+	fakeHome(t)
+	cfgDir, dataDir := t.TempDir(), t.TempDir()
+	db, shot := filepath.Join(dataDir, "episodes.db"), filepath.Join(dataDir, "screenshots", "shot.png")
+	for _, p := range []string{db, shot} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := tuiConfig(&commonFlags{cfgDir: cfgDir, dataDir: dataDir}, &pluginFlags{}, tui.Config{})
+	if cfg.RefuseAttach == nil {
+		t.Fatal("the terminal app's config has no attach guard")
+	}
+	if err := cfg.RefuseAttach(db); err == nil || !strings.Contains(err.Error(), "database Tenant keeps open") {
+		t.Errorf("attaching %s must be refused, got %v", db, err)
+	}
+	if err := cfg.RefuseAttach(shot); err != nil {
+		t.Errorf("a screenshot Tenant saved must attach: %v", err)
 	}
 }

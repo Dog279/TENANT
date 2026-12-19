@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"path/filepath"
 	"sort"
@@ -87,7 +88,7 @@ type pluginEnv struct {
 	router  *model.Router
 
 	wiki      *wikiLive
-	readCheck func(path string) error
+	readCheck func(path string, opened fs.FileInfo) error
 }
 
 type savedConfig struct {

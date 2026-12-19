@@ -3,7 +3,9 @@ package wiki
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -46,7 +48,7 @@ type Index struct {
 	embedder model.Embedder
 	embedID  string
 
-	readCheck func(path string) error
+	readCheck func(path string, opened fs.FileInfo) error
 
 	mu sync.Mutex
 
@@ -300,14 +302,8 @@ func (ix *Index) reindexLocked(ctx context.Context) (int, int, error) {
 		if !isNote(d.Name()) {
 			return nil
 		}
-		if d.Type()&fs.ModeSymlink != 0 {
-			real, rerr := filepath.EvalSymlinks(path)
-			if rerr != nil {
-				return nil
-			}
-			if r, rerr := filepath.Rel(rootEval, real); rerr != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
-				return nil
-			}
+		if ix.skipNote(path, rootEval, d) {
+			return nil
 		}
 		rel, _ := filepath.Rel(ix.root, path)
 		rel = filepath.ToSlash(rel)
@@ -341,7 +337,7 @@ func (ix *Index) reindexLocked(ctx context.Context) (int, int, error) {
 
 	embedded := 0
 	for _, rel := range changed {
-		raw, err := os.ReadFile(filepath.Join(ix.root, filepath.FromSlash(rel)))
+		raw, err := ix.readChecked(filepath.Join(ix.root, filepath.FromSlash(rel)))
 		if err != nil {
 			continue
 		}
@@ -549,28 +545,68 @@ func (ix *Index) ReadFile(rel string) (string, error) {
 	}
 	rootEval, err := filepath.EvalSymlinks(ix.root)
 	if err != nil {
-		return "", fmt.Errorf("wiki: resolve the wiki root: %w", err)
+		return "", fmt.Errorf("wiki: the wiki folder cannot be resolved")
 	}
 	full, err := filepath.EvalSymlinks(filepath.Join(ix.root, clean))
 	if err != nil {
-		return "", fmt.Errorf("wiki: read %s: %w", rel, err)
+		return "", fmt.Errorf("wiki: %q cannot be read", rel)
 	}
 	if r, rerr := filepath.Rel(rootEval, full); rerr != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
 		return "", fmt.Errorf("wiki: %q leads out of the wiki folder", rel)
 	}
-	if ix.readCheck != nil {
-		if err := ix.readCheck(full); err != nil {
-			return "", fmt.Errorf("wiki: %s: %w", rel, err)
-		}
+	b, err := ix.readChecked(full)
+	if errors.Is(err, errRefused) {
+		return "", fmt.Errorf("wiki: %q is refused: it is on the file tools' deny list, or holds secrets or is a database Tenant keeps open", rel)
 	}
-	b, err := os.ReadFile(full)
 	if err != nil {
-		return "", fmt.Errorf("wiki: read %s: %w", rel, err)
+		return "", fmt.Errorf("wiki: %q cannot be read", rel)
 	}
 	return string(b), nil
 }
 
-func (ix *Index) SetReadCheck(check func(path string) error) { ix.readCheck = check }
+var errRefused = errors.New("wiki: refused by the read check")
+
+func (ix *Index) skipNote(path, rootEval string, d fs.DirEntry) bool {
+	if d.Type()&fs.ModeSymlink != 0 {
+		real, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return true
+		}
+		if r, err := filepath.Rel(rootEval, real); err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return ix.refused(path)
+}
+
+func (ix *Index) refused(path string) bool {
+	return ix.readCheck != nil && ix.readCheck(path, nil) != nil
+}
+
+func (ix *Index) readChecked(path string) ([]byte, error) {
+	if ix.refused(path) {
+		return nil, errRefused
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if ix.readCheck != nil {
+		info, err := f.Stat()
+		if err != nil {
+			return nil, err
+		}
+		if ix.readCheck(path, info) != nil {
+			return nil, errRefused
+		}
+	}
+	return io.ReadAll(f)
+}
+
+func (ix *Index) SetReadCheck(check func(path string, opened fs.FileInfo) error) {
+	ix.readCheck = check
+}
 
 func (ix *Index) ReadSharedNote(rel string) (string, error) {
 	clean := filepath.Clean(filepath.FromSlash(rel))
@@ -595,7 +631,7 @@ func (ix *Index) ReadSharedNote(rel string) (string, error) {
 	if r, rerr := filepath.Rel(rootEval, fullEval); rerr != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
 		return "", fmt.Errorf("wiki: escapes the wiki root")
 	}
-	b, err := os.ReadFile(fullEval)
+	b, err := ix.readChecked(fullEval)
 	if err != nil {
 		return "", fmt.Errorf("wiki: unreadable")
 	}

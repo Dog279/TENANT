@@ -342,11 +342,11 @@ func TestRoots_CheckOpenedRecognisesByIdentity(t *testing.T) {
 	if err := r.checkOpened(stat(settings)); err == nil || !strings.Contains(err.Error(), "protected file") {
 		t.Errorf("an open Protect file must be refused to writes: %v", err)
 	}
-	if err := r.checkOpenedRead(stat(settings)); err != nil {
+	if err := r.CheckOpenedRead(stat(settings)); err != nil {
 		t.Errorf("an open Protect file may be read: %v", err)
 	}
 	for _, p := range []string{creds, key} {
-		for name, check := range map[string]func(fs.FileInfo) error{"write": r.checkOpened, "read": r.checkOpenedRead} {
+		for name, check := range map[string]func(fs.FileInfo) error{"write": r.checkOpened, "read": r.CheckOpenedRead} {
 			if err := check(stat(p)); err == nil || !strings.Contains(err.Error(), "holds secrets") {
 				t.Errorf("an open secret (%s) must be refused to a %s: %v", filepath.Base(p), name, err)
 			}

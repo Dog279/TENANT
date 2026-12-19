@@ -1563,6 +1563,11 @@ func cmdOrchestrate(ctx context.Context, args []string) error {
 
 func oneLineStr(s string) string { return strings.Join(strings.Fields(s), " ") }
 
+func tuiConfig(c *commonFlags, pf *pluginFlags, cfg tui.Config) tui.Config {
+	cfg.RefuseAttach = ownerReadGuard(c, pf)
+	return cfg
+}
+
 func cmdTUI(ctx context.Context, args []string) (err error) {
 	fs := flag.NewFlagSet("tui", flag.ContinueOnError)
 	c := bindCommon(fs)
@@ -2532,10 +2537,9 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 		return fmt.Sprintf("connected to %s — %d tools live (gated)", info.Label, info.ToolCount), nil
 	}
 	run.ready()
-	err = tui.Run(ctx, tui.Config{
+	err = tui.Run(ctx, tuiConfig(c, pf, tui.Config{
 		Agent: ag, Events: evCh, AgentID: c.agent, Backend: c.backend, Model: modelName, System: sysCh,
-		RefuseAttach: ownerReadGuard(c, pf),
-		SavePath:     filepath.Join(c.dataDir, "transcript.txt"), Tools: mainTools,
+		SavePath: filepath.Join(c.dataDir, "transcript.txt"), Tools: mainTools,
 		FeedOff: c.lc != nil && c.lc.TUI.Feed == "off",
 		SaveFeed: func(on bool) error {
 			if c.lc == nil {
@@ -2593,7 +2597,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 		RecordUsage: func(in, out int, traceID string) {
 			recordUsage(ctx, usageStore, c, in, out, traceID)
 		},
-	})
+	}))
 	life.Shutdown()
 	run.stopped(ctx, err)
 	return err

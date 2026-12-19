@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"hash/fnv"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -308,6 +309,11 @@ func wikiSidecar(dataDir, dir string) string {
 	return filepath.Join(dataDir, "wiki", fmt.Sprintf("%x.json", h.Sum64()))
 }
 
-func fileToolReadCheck(r osys.Roots) func(path string) error {
-	return func(p string) error { return r.Check(p, false) }
+func fileToolReadCheck(r osys.Roots) func(path string, opened fs.FileInfo) error {
+	return func(p string, opened fs.FileInfo) error {
+		if opened != nil {
+			return r.CheckOpenedRead(opened)
+		}
+		return r.Check(p, false)
+	}
 }
