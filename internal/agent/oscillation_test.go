@@ -126,3 +126,63 @@ func TestTurn_NoOscillationOnNormalFlow(t *testing.T) {
 		t.Fatalf("expected normal final answer, got %q (err=%v)", res.Response, res.Error)
 	}
 }
+
+func TestTurn_OneReplyFlood(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		calls      int
+		identical  bool
+		wantRun    int
+		wantNoteOf string
+	}{
+		{"identical calls run once", 300, true, 1, "repeats search"},
+		{"distinct calls past the ceiling", 40, false, 32, "more than 32 tool calls"},
+		{"distinct calls under the ceiling", 14, false, 14, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			search := model.ToolSpec{Name: "search", Parameters: json.RawMessage(`{"type":"object"}`)}
+			var ran int32
+			disp := agent.DispatcherFunc(func(context.Context, model.ToolCall) (string, bool, error) {
+				atomic.AddInt32(&ran, 1)
+				return "found", false, nil
+			})
+			a, fake, ws, _ := buildAgent(t, model.Profile{PlanLoopCeiling: 5}, []model.ToolSpec{search}, disp)
+			var reply []model.ToolCall
+			for i := range tc.calls {
+				args := fmt.Sprintf(`{"q":"foo %d"}`, i)
+				if tc.identical {
+					args = `{"q":"foo"}`
+				}
+				reply = append(reply, model.ToolCall{ID: fmt.Sprintf("c%d", i), Name: "search", Arguments: json.RawMessage(args)})
+			}
+			fake.GenerateFn = func(context.Context, model.GenerateRequest) (*model.GenerateResponse, error) {
+				if len(fake.Generated) == 1 {
+					return &model.GenerateResponse{ToolCalls: reply, FinishReason: "tool_calls"}, nil
+				}
+				return &model.GenerateResponse{Text: "done", FinishReason: "stop"}, nil
+			}
+			if _, err := a.Turn(context.Background(), agent.TurnRequest{UserQuery: "find foo"}); err != nil {
+				t.Fatal(err)
+			}
+			if got := int(atomic.LoadInt32(&ran)); got != tc.wantRun {
+				t.Fatalf("ran %d calls, want %d", got, tc.wantRun)
+			}
+			answered, noted := map[string]bool{}, 0
+			for _, m := range ws.Messages() {
+				if m.Role != "tool" {
+					continue
+				}
+				answered[m.ToolCallID] = true
+				if strings.HasPrefix(m.Content, "not run:") {
+					noted++
+					if !strings.Contains(m.Content, tc.wantNoteOf) {
+						t.Fatalf("note = %q, want it to say %q", m.Content, tc.wantNoteOf)
+					}
+				}
+			}
+			if len(answered) != tc.calls || noted != tc.calls-tc.wantRun {
+				t.Fatalf("%d of %d calls answered, %d notes; want every call answered and %d notes", len(answered), tc.calls, noted, tc.calls-tc.wantRun)
+			}
+		})
+	}
+}

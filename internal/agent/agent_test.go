@@ -947,7 +947,7 @@ func TestAgent_Turn_ParallelToolDispatch(t *testing.T) {
 		case 1:
 			calls := make([]model.ToolCall, 5)
 			for i := range calls {
-				calls[i] = model.ToolCall{ID: "x", Name: "search", Arguments: json.RawMessage(`{}`)}
+				calls[i] = model.ToolCall{ID: "x", Name: "search", Arguments: json.RawMessage(fmt.Sprintf(`{"q":%d}`, i))}
 			}
 			return &model.GenerateResponse{ToolCalls: calls, FinishReason: "tool_calls"}, nil
 		case 2:

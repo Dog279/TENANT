@@ -865,6 +865,7 @@ func (a *Agent) Turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 			return result, nil
 		}
 
+		resp.ToolCalls = a.trimReplyCalls(ctx, iter, resp.ToolCalls, profile)
 		if lazy {
 			if loads, rest := splitLoadToolCalls(resp.ToolCalls); len(loads) > 0 {
 				for _, call := range loads {
@@ -1153,6 +1154,39 @@ func (a *Agent) noteToolSurface(lazy bool, offered []model.ToolSpec, wholeCatalo
 		names[i] = s.Name
 	}
 	a.emit(Event{Kind: EventToolCatalog, Text: text + "; offered: " + strings.Join(names, ", ")})
+}
+
+const replyCallCeiling = 32
+
+func (a *Agent) trimReplyCalls(ctx context.Context, iter int, calls []model.ToolCall, profile model.Profile) []model.ToolCall {
+	limit := max(replyCallCeiling, profile.MaxParallelTools)
+	kept := make([]model.ToolCall, 0, min(len(calls), limit))
+	first := make(map[string]string, len(calls))
+	repeats, over := 0, 0
+	for _, c := range calls {
+		key := c.Name + "\x00" + string(c.Arguments)
+		var note string
+		switch id, dup := first[key]; {
+		case dup:
+			repeats++
+			note = fmt.Sprintf("not run: this call repeats %s (call %s) in the same reply; read that call's result.", c.Name, id)
+		case len(kept) >= limit:
+			over++
+			note = fmt.Sprintf("not run: the reply asked for more than %d tool calls; make this call again in your next reply if you still need it.", limit)
+		default:
+			first[key] = c.ID
+			kept = append(kept, c)
+			continue
+		}
+		if span := runtrace.SpanFromContext(ctx); span != nil {
+			span.AddTool(runtrace.ToolCall{ID: c.ID, Name: c.Name, Host: callHost(c), Arguments: string(c.Arguments), Result: note, Outcome: "not_run"})
+		}
+		a.feedToolResult(ctx, ToolCallResult{Call: c, Result: note, IsError: true}, 0, false)
+	}
+	if repeats+over > 0 {
+		ReplyCallsTrimmed.Log(a.ev(ctx), "agent", a.cfg.AgentID, "iter", iter, "calls", len(calls), "repeats", repeats, "over", over, "limit", limit)
+	}
+	return kept
 }
 
 func filterGatedTools(specs []model.ToolSpec, profile model.Profile) (kept, dropped []model.ToolSpec) {

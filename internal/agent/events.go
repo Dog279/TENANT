@@ -251,6 +251,11 @@ var JudgeNotConfirmed = Turns.Event(2005, event.Warning, "Judge", "judge could n
 		"The planner couldn't finish part of the ask, the operator or a safety setting refused an action, or the judge misread a finished answer.",
 		"Read the answer and its tool events. If the judge is wrong for a kind of prompt, say so in the prompt, or turn the loop off with /judge off.")
 
+var ReplyCallsTrimmed = Turns.Event(2112, event.Warning, "Tool call", "One reply asked for {calls} tool calls; {repeats} repeats and {over} past the ceiling of {limit} were answered without running", "agent", "iter", "calls", "repeats", "over", "limit").
+	Doc("A single model reply held calls identical to an earlier one in that reply (same tool, same arguments), or more calls than the ceiling (32, or max_parallel_tools if higher). Each repeat ran once; every call not run got a one-line note as its result (TEN-695).",
+		"The model looped inside one reply, emitting the same call over and over, or fanned out far wider than a task needs.",
+		"None when the turn goes on. If it repeats, look at the reply in the turn's tool events; a stronger planner usually avoids it.")
+
 var JudgeUnavailable = Turns.Event(2111, event.Warning, "Judge", "judge unavailable; answers go out unchecked", "agent", "text").
 	Doc("A judge call failed, so the turn's answer went out without a check (TEN-510); judging pauses for a minute. Logged once per outage, not every turn.",
 		"The judge server is down, unreachable, erroring, or answered in a shape it shouldn't.",

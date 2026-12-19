@@ -8111,6 +8111,7 @@ Writes the `turns` log.
 | [2109](#turns-2109) | warning | Memory | `The turn's {record} was not saved: {err}` |
 | [2110](#turns-2110) | warning | Images | `An image from {tool} was not attached: {err}` |
 | [2111](#turns-2111) | warning | Judge | `judge unavailable; answers go out unchecked` |
+| [2112](#turns-2112) | warning | Tool call | `One reply asked for {calls} tool calls; {repeats} repeats and {over} past the ceiling of {limit} were answered without running` |
 | [2201](#turns-2201) | warning | Turn gate | `Turn from {source} refused: {err}` |
 | [3001](#turns-3001) | error | Turn | `turn error` |
 | [3101](#turns-3101) | error | Tool call | `Tool {tool} failed after {duration}` |
@@ -8469,6 +8470,20 @@ Writes the `turns` log.
 **Why it happens.** The judge server is down, unreachable, erroring, or answered in a shape it shouldn't.
 
 **What to do.** Check the judge server (/judge shows it). Answers keep flowing unchecked until it is back.
+
+### turns 2112
+
+`One reply asked for {calls} tool calls; {repeats} repeats and {over} past the ceiling of {limit} were answered without running`
+
+- **Level:** warning · **Channel:** operational · **Task:** Tool call · **Log:** turns
+- **Fields:** `agent`, `iter`, `calls`, `repeats`, `over`, `limit`
+- **Find it:** `provider:turns id:2112`
+
+**What it means.** A single model reply held calls identical to an earlier one in that reply (same tool, same arguments), or more calls than the ceiling (32, or max_parallel_tools if higher). Each repeat ran once; every call not run got a one-line note as its result (TEN-695).
+
+**Why it happens.** The model looped inside one reply, emitting the same call over and over, or fanned out far wider than a task needs.
+
+**What to do.** None when the turn goes on. If it repeats, look at the reply in the turn's tool events; a stronger planner usually avoids it.
 
 ### turns 2201
 
