@@ -465,6 +465,11 @@ func (b *Broker) askDecision(ctx context.Context, by, cat, action, detail string
 			"outcome", outcome, "via", via, "latency", time.Since(start).Round(time.Millisecond))
 	}
 
+	if agent.FromScript(ctx) {
+		logOutcome("denied", "a script's call cannot ask")
+		verdict(ctx, cat, action, detail, b.origin, "script", "denied_policy", control.DenyOnce)
+		return control.DenyOnce
+	}
 	b.mu.Lock()
 	ask := b.ask
 	b.mu.Unlock()
@@ -478,29 +483,7 @@ func (b *Broker) askDecision(ctx context.Context, by, cat, action, detail string
 	asked.Add(1)
 
 	if ask != nil {
-		origin := b.origin
-		if origin == "" {
-			origin = "discord"
-		}
-		id := policyID(cat, action)
-		rec := approvalRec{id, cat, action, detail, origin}
-		if rec.asked(ctx, by) != nil {
-			logOutcome("denied", "security log unwritable")
-			return control.DenyOnce
-		}
-		b.reg.emitBeside(ctx, agent.EventApprovalPending, req, origin, "")
-		recordPolicyApproval(ctx, id, cat, action, detail, origin, "pending")
-		who := &decider{actor: actorTenant}
-		d := ask(context.WithValue(event.WithApproval(ctx, id), deciderKey{}, who), req)
-		via := "operator"
-		if who.actor == actorTenant {
-			via = "no_surface"
-		}
-		d = rec.decided(ctx, d, who.actor, origin, via, who.kv...)
-		b.reg.emitBeside(ctx, agent.EventApprovalResolved, req, origin, outcomeOf(d))
-		recordPolicyApproval(ctx, id, cat, action, detail, origin, outcomeOf(d))
-		logOutcome(outcomeOf(d), "custom backend")
-		return d
+		return b.askBackend(ctx, ask, by, cat, action, detail, req, logOutcome)
 	}
 
 	if b.requests == nil {
@@ -542,6 +525,32 @@ func (b *Broker) askDecision(ctx context.Context, by, cat, action, detail string
 		logOutcome("expired", "turn ended")
 		return control.DenyOnce
 	}
+}
+
+func (b *Broker) askBackend(ctx context.Context, ask func(context.Context, control.ApprovalRequest) control.ApprovalDecision, by, cat, action, detail string, req control.ApprovalRequest, logOutcome func(outcome, via string)) control.ApprovalDecision {
+	origin := b.origin
+	if origin == "" {
+		origin = "discord"
+	}
+	id := policyID(cat, action)
+	rec := approvalRec{id, cat, action, detail, origin}
+	if rec.asked(ctx, by) != nil {
+		logOutcome("denied", "security log unwritable")
+		return control.DenyOnce
+	}
+	b.reg.emitBeside(ctx, agent.EventApprovalPending, req, origin, "")
+	recordPolicyApproval(ctx, id, cat, action, detail, origin, "pending")
+	who := &decider{actor: actorTenant}
+	d := ask(context.WithValue(event.WithApproval(ctx, id), deciderKey{}, who), req)
+	via := "operator"
+	if who.actor == actorTenant {
+		via = "no_surface"
+	}
+	d = rec.decided(ctx, d, who.actor, origin, via, who.kv...)
+	b.reg.emitBeside(ctx, agent.EventApprovalResolved, req, origin, outcomeOf(d))
+	recordPolicyApproval(ctx, id, cat, action, detail, origin, outcomeOf(d))
+	logOutcome(outcomeOf(d), "custom backend")
+	return d
 }
 
 func policyID(category, action string) string {

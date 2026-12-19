@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"tenant/internal/model"
 )
 
 //go:embed pydriver.py
@@ -178,23 +180,42 @@ func (s *Service) RunPython(ctx context.Context, code string, timeout time.Durat
 	r.idle.Stop()
 	defer r.idle.Reset(pyIdle)
 	r.n++
-	req, _ := json.Marshal(map[string]any{"id": r.n, "code": code})
+	call := model.OpenScriptCalls(ctx)
+	req, _ := json.Marshal(map[string]any{"id": r.n, "code": code, "calls": call != nil})
 	if _, err := r.p.Stdin().Write(append(req, '\n')); err != nil {
 		s.dropPython(r.key, r)
 		return "", fmt.Errorf("the Python runner has ended, and its variables with it%s", r.why())
 	}
+	return s.pyWait(ctx, r, timeout, call)
+}
+
+type pyLine struct {
+	ID                           int
+	Stdout, Stderr, Value, Error *string
+	Call                         *struct {
+		N    int             `json:"n"`
+		Name string          `json:"name"`
+		Args json.RawMessage `json:"args"`
+	} `json:"call"`
+}
+
+func (s *Service) pyWait(ctx context.Context, r *pyRunner, timeout time.Duration, call model.ScriptCaller) (string, error) {
+	end := time.Now().Add(timeout)
 	deadline := time.After(timeout)
 	for {
 		select {
 		case line := <-r.lines:
-			var a struct {
-				ID                           int
-				Stdout, Stderr, Value, Error *string
-			}
+			var a pyLine
 			if json.Unmarshal([]byte(line), &a) != nil || a.ID != r.n {
 				continue
 			}
-			return pyAnswer(a.Stdout, a.Stderr, a.Value, a.Error)
+			if a.Call == nil {
+				return pyAnswer(a.Stdout, a.Stderr, a.Value, a.Error)
+			}
+			if err := r.reply(ctx, end, call, a.Call.N, a.Call.Name, a.Call.Args); err != nil {
+				s.dropPython(r.key, r)
+				return "", fmt.Errorf("the Python runner has ended, and its variables with it%s", r.why())
+			}
 		case <-r.gone:
 			s.dropPython(r.key, r)
 			return "", fmt.Errorf("the Python runner ended during the call, and its variables with it%s", r.why())
@@ -206,6 +227,21 @@ func (s *Service) RunPython(ctx context.Context, code string, timeout time.Durat
 			return "", ctx.Err()
 		}
 	}
+}
+
+func (r *pyRunner) reply(ctx context.Context, end time.Time, call model.ScriptCaller, n int, name string, args json.RawMessage) error {
+	result, failed := "tenant.call is off in this Tenant", true
+	if call != nil {
+		if len(args) == 0 || string(args) == "null" {
+			args = json.RawMessage(`{}`)
+		}
+		callCtx, cancel := context.WithDeadline(ctx, end)
+		result, failed = call(callCtx, name, args)
+		cancel()
+	}
+	out, _ := json.Marshal(map[string]any{"reply": n, "result": result, "failed": failed})
+	_, err := r.p.Stdin().Write(append(out, '\n'))
+	return err
 }
 
 func pyAnswer(stdout, stderr, value, raised *string) (string, error) {

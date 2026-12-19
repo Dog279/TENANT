@@ -50,6 +50,7 @@ func providerGenProfiles(cfgDir string, lc *launchConfig, name string, planCeili
 		maxToolResult: pc.MaxToolResultTokens,
 		lazyAbove:     pc.LazyToolsAbove,
 		skillsInline:  pc.SkillsInline,
+		scriptTools:   scriptToolsOn(lc, pc),
 	}
 	if d, err := requestTimeoutOf(pc); err != nil {
 		return nil, nil, err

@@ -30,6 +30,11 @@ func WithToolCall(ctx context.Context, id string) context.Context {
 	return context.WithValue(ctx, toolCallKey{}, id)
 }
 
+func ToolCallOf(ctx context.Context) string {
+	id, _ := ctx.Value(toolCallKey{}).(string)
+	return id
+}
+
 func attribute(ctx context.Context, e *Event) {
 	e.Data = slices.DeleteFunc(e.Data, func(f Field) bool {
 		switch f.Key {

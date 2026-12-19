@@ -53,6 +53,7 @@ type commonFlags struct {
 	maxToolResult  int
 	lazyAbove      int
 	skillsInline   bool
+	scriptTools    bool
 	genAPIKey      string
 	embedAPIKey    string
 	contextLen     int
@@ -612,7 +613,7 @@ func degradeBanner(genKind string, class degradeClass, cause string) string {
 }
 
 func finishModelRouter(reg *model.Registry, c *commonFlags, log *slog.Logger, genFactories map[string]model.BackendFactory) (*model.Router, error) {
-	if err := applyProviderLimits(reg, c.maxToolResult, c.lazyAbove, c.skillsInline); err != nil {
+	if err := applyProviderLimits(reg, c.maxToolResult, c.lazyAbove, c.skillsInline, c.scriptToolsOn()); err != nil {
 		return nil, err
 	}
 	usesEcho, err := attachEmbedder(reg, c)
@@ -637,8 +638,22 @@ func launchLazyTools(lc *launchConfig) *bool {
 	return lc.LazyTools
 }
 
-func applyProviderLimits(reg *model.Registry, tokens, lazyAbove int, skillsInline bool) error {
-	if tokens == 0 && lazyAbove == 0 && !skillsInline {
+func scriptToolsOn(lc *launchConfig, p *providerConfig) bool {
+	if p != nil && p.ScriptTools != nil {
+		return *p.ScriptTools
+	}
+	return lc != nil && lc.ScriptTools
+}
+
+func (c *commonFlags) scriptToolsOn() bool {
+	if c.lc != nil {
+		return scriptToolsOn(c.lc, c.lc.Active())
+	}
+	return c.scriptTools
+}
+
+func applyProviderLimits(reg *model.Registry, tokens, lazyAbove int, skillsInline, scriptTools bool) error {
+	if tokens == 0 && lazyAbove == 0 && !skillsInline && !scriptTools {
 		return nil
 	}
 	for _, id := range reg.IDs() {
@@ -650,6 +665,7 @@ func applyProviderLimits(reg *model.Registry, tokens, lazyAbove int, skillsInlin
 			p.LazyToolsAbove = lazyAbove
 		}
 		p.SkillsInline = p.SkillsInline || skillsInline
+		p.ScriptTools = p.ScriptTools || scriptTools
 		if err := reg.Upsert(p); err != nil {
 			return fmt.Errorf("set max_tool_result_tokens / lazy_tools_above / skills_inline on %s: %w", id, err)
 		}
@@ -821,6 +837,7 @@ func genProfiles(c *commonFlags) ([]model.Profile, map[string]model.BackendFacto
 		gen[i].MaxToolResultTokens = c.maxToolResult
 		gen[i].LazyToolsAbove = c.lazyAbove
 		gen[i].SkillsInline = c.skillsInline
+		gen[i].ScriptTools = c.scriptToolsOn()
 	}
 	return gen, factories, err
 }

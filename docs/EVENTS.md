@@ -8269,12 +8269,12 @@ Writes the `turns` log.
 `Tool {tool} finished in {duration}`
 
 - **Level:** info · **Channel:** operational · **Task:** Tool call · **Log:** turns
-- **Fields:** `agent`, `iter`, `tool`, `duration`, `host`
+- **Fields:** `agent`, `iter`, `tool`, `duration`, `host`, `via`
 - **Find it:** `provider:turns id:1101`
 
-**What it means.** A tool call returned. Its arguments and result are in the diagnostic channel (turns 9001 and 9002). host names the fleet machine a fleet_* call worked on.
+**What it means.** A tool call returned. Its arguments and result are in the diagnostic channel (turns 9001 and 9002). host names the fleet machine a fleet_* call worked on; via is script for a call a script run by os_python made (TEN-689).
 
-**Why it happens.** The model called a tool.
+**Why it happens.** The model called a tool, or a script run by os_python did.
 
 **What to do.** None. A tool that is often slow shows here first.
 
@@ -8563,7 +8563,7 @@ Writes the `turns` log.
 `Tool {tool} failed after {duration}`
 
 - **Level:** error · **Channel:** operational · **Task:** Tool call · **Log:** turns
-- **Fields:** `agent`, `iter`, `tool`, `duration`, `error`, `host`
+- **Fields:** `agent`, `iter`, `tool`, `duration`, `error`, `host`, `via`
 - **Find it:** `provider:turns id:3101`
 
 **What it means.** A tool call returned an error. The model gets the error and usually tries something else; the result is in the diagnostic channel (turns 9003), and error holds a failure outside the tool itself. host names the fleet machine a fleet_* call worked on.

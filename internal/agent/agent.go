@@ -757,9 +757,9 @@ func (a *Agent) Turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 
 		result.Iterations = iter
 
-		iterTools := availableTools
+		iterTools := a.scriptStubs(availableTools, profile)
 		if lazy {
-			iterTools = a.buildLazyTools(availableTools, loaded, profile)
+			iterTools = a.scriptStubs(a.buildLazyTools(availableTools, loaded, profile), profile)
 		}
 
 		assembled, err := asm.Assemble(ctx, assemble.Request{
@@ -889,50 +889,20 @@ func (a *Agent) Turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 		var refusedCalls map[int]ToolCallResult
 		for _, call := range resp.ToolCalls {
 			call = unstringifyArgs(call, a.cfg.Tools)
-			if err := validateToolCall(call, a.cfg.Tools); err != nil {
-				span.AddTool(runtrace.ToolCall{ID: call.ID, Name: call.Name, Host: callHost(call), Arguments: string(call.Arguments), Result: err.Error(), Outcome: "validation_error"})
-				a.feedValidationError(ctx, call, err)
+			ad := a.admit(ctx, span, profile, call, "", Flow{}, len(validCalls) == 0)
+			switch {
+			case ad.invalid != nil:
+				a.feedValidationError(ctx, call, ad.invalid)
 				continue
-			}
-			if spec, ok := a.cfg.Tools.Get(call.Name); ok && spec.Gate != "" && !profile.AllowsTool(spec.Gate) {
-				span.AddTool(runtrace.ToolCall{ID: call.ID, Name: call.Name, Host: callHost(call), Arguments: string(call.Arguments), Outcome: "denied"})
-				a.feedToolResult(ctx, ToolCallResult{
-					Call:    call,
-					Result:  fmt.Sprintf("%q is not available for the current model.", call.Name),
-					IsError: true,
-				}, profile.ToolResultCap(), a.canReadOn(profile))
+			case ad.blocked != nil:
+				a.feedToolResult(ctx, *ad.blocked, profile.ToolResultCap(), a.canReadOn(profile))
 				continue
-			}
-			var flow Flow
-			if spec, ok := a.cfg.Tools.Get(call.Name); ok && spec.Outbound {
-				leaving := outboundPart(call.Arguments, spec.OutboundArgs)
-				if label, matched := a.infoFlow.match(leaving); matched {
-					if len(validCalls) == 0 {
-						if res, refused := askRefusal(a.ev(ctx), a.cfg.Dispatcher, call); refused {
-							refusedCalls = map[int]ToolCallResult{0: res}
-							allInvalid = false
-							validCalls = append(validCalls, call)
-							callFlows = append(callFlows, Flow{})
-							continue
-						}
-					}
-					detail := fmt.Sprintf("%s arguments contain %s data from %s. This check is separate from %s's own permission: it asks whether that data may leave, not whether the tool may run.",
-						call.Name, label.Sensitivity, label.Provenance, call.Name)
-					approved := a.cfg.ConfirmSensitiveEgress != nil &&
-						a.cfg.ConfirmSensitiveEgress(ctx, "sensitive_egress", detail)
-					if !approved {
-						a.feedToolResult(ctx, ToolCallResult{
-							Call: call, IsError: true,
-							Result: fmt.Sprintf("blocked: %s arguments contain %s data from %s and outbound egress was not approved", call.Name, label.Sensitivity, label.Provenance),
-						}, profile.ToolResultCap(), a.canReadOn(profile))
-						continue
-					}
-					flow = Flow{results: a.infoFlow.quotedByArgs(leaving)}
-				}
+			case ad.settled != nil:
+				refusedCalls = map[int]ToolCallResult{0: *ad.settled}
 			}
 			allInvalid = false
 			validCalls = append(validCalls, call)
-			callFlows = append(callFlows, flow)
+			callFlows = append(callFlows, ad.flow)
 		}
 		if allInvalid {
 			consecutiveValidationFailures++
@@ -953,58 +923,14 @@ func (a *Agent) Turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 			a.emit(Event{Kind: EventToolCall, Iter: iter, Tool: call.Name, Host: callHost(call), ToolCallID: call.ID, Args: string(call.Arguments)})
 		}
 		toolStart := time.Now()
-		batchResults := dispatchBatch(WithResultCap(a.ev(ctx), profile.ToolResultCap()), validCalls, callFlows, refusedCalls, parallel, a.cfg.Dispatcher)
+		batchCtx, scripts := a.withScriptCalls(WithResultCap(a.ev(ctx), profile.ToolResultCap()), iter, span, profile)
+		batchResults := dispatchBatch(batchCtx, validCalls, callFlows, refusedCalls, parallel, a.cfg.Dispatcher)
+		result.ToolTrace = append(result.ToolTrace, scripts.taken()...)
 		seen := make([]string, 0, len(batchResults))
 		span.AddToolTime(time.Since(toolStart))
 		for _, br := range batchResults {
-			if spec, ok := a.cfg.Tools.Get(br.Call.Name); ok && br.Err == nil && !br.IsError {
-				br.Labels = append([]model.InfoFlowLabel(nil), spec.ResultLabels...)
-				if spec.ReportsRead {
-					a.infoFlow.record(br.Labels, strings.Join(br.read, "\n"))
-				} else {
-					a.infoFlow.record(br.Labels, br.Result)
-				}
-				a.infoFlow.adopt(br.reported.results)
-				for _, label := range br.reported.Labels() {
-					br.Labels = appendLabel(br.Labels, label)
-				}
-				br.Images = a.saveToolImages(ctx, br)
-			} else {
-				a.infoFlow.adopt(br.reported.results)
-				if ok && spec.ReportsRead {
-					a.infoFlow.record(spec.ResultLabels, strings.Join(br.read, "\n"))
-				}
-				for _, label := range br.reported.Labels() {
-					br.Labels = appendLabel(br.Labels, label)
-				}
-				if len(br.rawImages) > 0 {
-					ImageDropped.Log(a.ev(ctx), "agent", a.cfg.AgentID, "tool", br.Call.Name, "err", "the tool call failed")
-				}
-			}
+			br, _ = a.settle(ctx, iter, span, br, "")
 			result.ToolTrace = append(result.ToolTrace, br)
-			toolOutcome := "success"
-			if br.IsError || br.Err != nil {
-				toolOutcome = "error"
-			}
-			toolResult := br.Result
-			if br.Err != nil && toolResult == "" {
-				toolResult = br.Err.Error()
-			}
-			host := callHost(br.Call)
-			span.AddTool(runtrace.ToolCall{ID: br.Call.ID, Name: br.Call.Name, Host: host, Arguments: string(br.Call.Arguments), Result: toolResult, Outcome: toolOutcome})
-			a.emit(Event{Kind: EventToolResult, Iter: iter, Tool: br.Call.Name, Host: host, ToolCallID: br.Call.ID, Result: toolResult, IsErr: toolOutcome == "error", Duration: br.Duration})
-			kv := []any{"agent", a.cfg.AgentID, "iter", iter, "tool", br.Call.Name, "duration", br.Duration}
-			if host != "" {
-				kv = append(kv, "host", host)
-			}
-			if toolOutcome == "error" {
-				if br.Err != nil {
-					kv = append(kv, "error", br.Err)
-				}
-				ToolFailed.Log(a.ev(ctx), kv...)
-			} else {
-				ToolDone.Log(a.ev(ctx), kv...)
-			}
 			seen = append(seen, fmt.Sprintf("%q %q %q %q", br.Call.Name, br.Call.Arguments, a.feedToolResult(ctx, br, profile.ToolResultCap(), a.canReadOn(profile)), imagePaths(br.Images)))
 		}
 
