@@ -86,7 +86,8 @@ type pluginEnv struct {
 	log     *slog.Logger
 	router  *model.Router
 
-	wiki *wikiLive
+	wiki      *wikiLive
+	readCheck func(path string) error
 }
 
 type savedConfig struct {

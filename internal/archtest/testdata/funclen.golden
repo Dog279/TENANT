@@ -11,7 +11,7 @@ cmd/tenant/childctl.go:childRehome 86
 cmd/tenant/childctl.go:childRun 94
 cmd/tenant/childctl.go:childServe 119
 cmd/tenant/childctl.go:cmdChild 78
-cmd/tenant/childmux.go:buildChildMux 66
+cmd/tenant/childmux.go:buildChildMux 62
 cmd/tenant/commands.go:cmdChat 82
 cmd/tenant/commands.go:cmdGSuite 73
 cmd/tenant/commands.go:cmdIMessage 65
@@ -24,7 +24,7 @@ cmd/tenant/commands.go:cmdSQL 66
 cmd/tenant/commands.go:cmdTUI 785
 cmd/tenant/commands.go:cmdToolTest 70
 cmd/tenant/commands.go:cmdWeb 74
-cmd/tenant/commands.go:cmdWiki 97
+cmd/tenant/commands.go:cmdWiki 95
 cmd/tenant/commands.go:cmdX 77
 cmd/tenant/completion.go:writeCompletion 73
 cmd/tenant/dashboardmgr.go:dashboardManager.enable 126

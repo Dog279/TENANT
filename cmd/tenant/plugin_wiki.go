@@ -12,6 +12,7 @@ import (
 	"sync"
 	"tenant/internal/cmdreg"
 	"tenant/internal/model"
+	"tenant/internal/plugins/osys"
 	"tenant/internal/plugins/wiki"
 	"time"
 )
@@ -86,6 +87,11 @@ func launchWiki(ctx context.Context, e *pluginEnv) ([]plugin, func(), error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	check := e.readCheck
+	if check == nil {
+		check = fileToolReadCheck(resolveOSRoots(e.pf, e.c.cfgDir, e.c.dataDir, e.c.logsRoot(), e.c.lc))
+	}
+	ix.SetReadCheck(check)
 	e.wiki.set(f.dir, ix)
 	return []plugin{wikiTools{wiki.NewDispatcher(ix), newWikiSaveDispatcher(f.dir, ix, e.confirm)}}, ix.Close, nil
 }
@@ -283,11 +289,7 @@ func openWikiIndex(ctx context.Context, dataDir, dir, embModel string, dim int, 
 		wiki.EmbedderProbeFailed.Log(ctx, "declared_dim", dim, "err", perr)
 	}
 	embedID := embModel + "/" + strconv.Itoa(dim)
-	absVault, _ := filepath.Abs(dir)
-	h := fnv.New64a()
-	_, _ = h.Write([]byte(absVault))
-	sidecar := filepath.Join(dataDir, "wiki", fmt.Sprintf("%x.json", h.Sum64()))
-	ix, err := wiki.New(dir, sidecar, embedID, emb)
+	ix, err := wiki.New(dir, wikiSidecar(dataDir, dir), embedID, emb)
 	if err != nil {
 		return nil, fmt.Errorf("wiki plugin: %w", err)
 	}
@@ -297,4 +299,15 @@ func openWikiIndex(ctx context.Context, dataDir, dir, embModel string, dim int, 
 		}
 	})
 	return ix, nil
+}
+
+func wikiSidecar(dataDir, dir string) string {
+	absVault, _ := filepath.Abs(dir)
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(absVault))
+	return filepath.Join(dataDir, "wiki", fmt.Sprintf("%x.json", h.Sum64()))
+}
+
+func fileToolReadCheck(r osys.Roots) func(path string) error {
+	return func(p string) error { return r.Check(p, false) }
 }

@@ -46,6 +46,8 @@ type Index struct {
 	embedder model.Embedder
 	embedID  string
 
+	readCheck func(path string) error
+
 	mu sync.Mutex
 
 	behindMu sync.Mutex
@@ -545,9 +547,21 @@ func (ix *Index) ReadFile(rel string) (string, error) {
 	if clean == "." || strings.HasPrefix(clean, "..") || filepath.IsAbs(clean) {
 		return "", fmt.Errorf("wiki: %q is outside the wiki", rel)
 	}
-	full := filepath.Join(ix.root, clean)
-	if r, err := filepath.Rel(ix.root, full); err != nil || strings.HasPrefix(r, "..") {
-		return "", fmt.Errorf("wiki: %q escapes the wiki root", rel)
+	rootEval, err := filepath.EvalSymlinks(ix.root)
+	if err != nil {
+		return "", fmt.Errorf("wiki: resolve the wiki root: %w", err)
+	}
+	full, err := filepath.EvalSymlinks(filepath.Join(ix.root, clean))
+	if err != nil {
+		return "", fmt.Errorf("wiki: read %s: %w", rel, err)
+	}
+	if r, rerr := filepath.Rel(rootEval, full); rerr != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("wiki: %q leads out of the wiki folder", rel)
+	}
+	if ix.readCheck != nil {
+		if err := ix.readCheck(full); err != nil {
+			return "", fmt.Errorf("wiki: %s: %w", rel, err)
+		}
 	}
 	b, err := os.ReadFile(full)
 	if err != nil {
@@ -555,6 +569,8 @@ func (ix *Index) ReadFile(rel string) (string, error) {
 	}
 	return string(b), nil
 }
+
+func (ix *Index) SetReadCheck(check func(path string) error) { ix.readCheck = check }
 
 func (ix *Index) ReadSharedNote(rel string) (string, error) {
 	clean := filepath.Clean(filepath.FromSlash(rel))

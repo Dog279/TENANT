@@ -386,3 +386,51 @@ func TestFileToolsRefuseTheSQLDatabase(t *testing.T) {
 		t.Errorf("with the setting on a folder: %s must stay readable: %v", ordinary, err)
 	}
 }
+
+func TestWikiReadObeysTheSecretList(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symbolic links need a privilege on Windows")
+	}
+	fakeHome(t)
+	ctx := context.Background()
+	cfgDir, dataDir, _ := controlFilesFixture(t)
+	vault := filepath.Dir(cfgDir)
+	facts := filepath.Join(dataDir, "facts.db")
+	if err := os.WriteFile(facts, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(credentialsPath(cfgDir), filepath.Join(vault, "creds.md")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(vault, "note.md"), []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	router, err := buildRouter(&commonFlags{backend: "echo"}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pf := &pluginFlags{}
+	wikiFlagsOf(pf).dir = vault
+	e := &pluginEnv{c: &commonFlags{cfgDir: cfgDir, dataDir: dataDir}, pf: pf, router: router, wiki: &wikiLive{}}
+	built, cleanup, err := launchWiki(ctx, e)
+	if err != nil || len(built) != 1 {
+		t.Fatalf("launch: %v (%d built)", err, len(built))
+	}
+	defer cleanup()
+	read := func(file string) (string, bool) {
+		b, _ := json.Marshal(map[string]string{"file": file})
+		out, isErr, err := built[0].Dispatch(ctx, model.ToolCall{Name: "wiki_read", Arguments: b})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out, isErr
+	}
+	for _, f := range []string{"creds.md", "config/credentials.json", "config/config.json", "data/facts.db"} {
+		if out, isErr := read(f); !isErr || !strings.Contains(out, "holds secrets") {
+			t.Errorf("wiki_read of %s must be refused as secret: isErr=%v %q", f, isErr, out)
+		}
+	}
+	if out, isErr := read("note.md"); isErr || out != "hello" {
+		t.Errorf("an ordinary note must still read: isErr=%v %q", isErr, out)
+	}
+}

@@ -80,13 +80,8 @@ func buildChildMux(ctx context.Context, dir string, confirm confirmFunc, current
 	mux = newToolMux()
 
 	svc, _ := osys.Open(childExecConfig(dir, data, confirm, current))
-	mux.Add("os", childOS{svc: svc, policy: func() osys.Policy {
-		var more []string
-		if cur, err := current(); err == nil {
-			more = cur.SecretPaths
-		}
-		return osys.Policy{Confirm: confirm, Roots: childRoots(dir, more)}
-	}})
+	roots := childRootsNow(dir, current)
+	mux.Add("os", childOS{svc: svc, policy: func() osys.Policy { return osys.Policy{Confirm: confirm, Roots: roots()} }})
 
 	browser := newLazyWeb(webConfig(dir, &pluginFlags{}, c.lc), web.Policy{Confirm: confirm}, filepath.Join(data, "screenshots"), nil, nil, log)
 	mux.Add("web", browser)
@@ -116,7 +111,8 @@ func buildChildMux(ctx context.Context, dir string, confirm confirmFunc, current
 		return mux, stop
 	}
 
-	e := &pluginEnv{c: c, pf: &pluginFlags{}, confirm: confirm, log: log, wiki: &wikiLive{}}
+	e := &pluginEnv{c: c, pf: &pluginFlags{}, confirm: confirm, log: log, wiki: &wikiLive{},
+		readCheck: func(p string) error { return roots().Check(p, false) }}
 	for _, id := range []string{"sql", "wiki", "imessage"} {
 		sc := c.lc.Skills[id]
 		if sc == nil || !sc.Enabled {
@@ -145,6 +141,16 @@ func buildChildMux(ctx context.Context, dir string, confirm confirmFunc, current
 	mux.SetMCPDeps(mcpRuntimeDeps{Ctx: ctx, Confirm: confirm, Log: log})
 	registerMCPServers(mux, c.lc, dir, data)
 	return mux, stop
+}
+
+func childRootsNow(dir string, current func() (fleet.Child, error)) func() osys.Roots {
+	return func() osys.Roots {
+		var more []string
+		if cur, err := current(); err == nil {
+			more = cur.SecretPaths
+		}
+		return childRoots(dir, more)
+	}
 }
 
 func childRunsCommand(action string) bool {

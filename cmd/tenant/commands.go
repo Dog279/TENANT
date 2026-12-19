@@ -7,7 +7,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"hash/fnv"
 	"net"
 	"net/http"
 	"os"
@@ -1034,15 +1033,12 @@ func cmdWiki(ctx context.Context, args []string) error {
 	}
 	embedID := embProfile.Model + "/" + strconv.Itoa(len(probe[0]))
 
-	absVault, _ := filepath.Abs(*dir)
-	h := fnv.New64a()
-	_, _ = h.Write([]byte(absVault))
-	sidecar := filepath.Join(c.dataDir, "wiki", fmt.Sprintf("%x.json", h.Sum64()))
-
+	sidecar := wikiSidecar(c.dataDir, *dir)
 	ix, err := wiki.New(*dir, sidecar, embedID, emb)
 	if err != nil {
 		return fmt.Errorf("open wiki: %w", err)
 	}
+	ix.SetReadCheck(fileToolReadCheck(resolveOSRoots(&pluginFlags{}, c.cfgDir, c.dataDir, c.logsRoot(), c.lc)))
 	files, chunks, err := ix.Reindex(ctx)
 	if err != nil {
 		return fmt.Errorf("reindex: %w", err)
@@ -1094,7 +1090,7 @@ func cmdWiki(ctx context.Context, args []string) error {
 		return err
 	}
 
-	fmt.Printf("tenant wiki — dir=%s embed=%s\n", absVault, embedID)
+	fmt.Printf("tenant wiki — dir=%s embed=%s\n", ix.Root(), embedID)
 	fmt.Printf("indexed %d file(s), %d chunk(s) embedded; sidecar=%s\n", files, chunks, sidecar)
 	fmt.Printf("task: %q  (%d note(s) pre-retrieved)\n\n", task, len(hits))
 	res, err := ag.Turn(ctx, agent.TurnRequest{UserQuery: grounded.String()})
