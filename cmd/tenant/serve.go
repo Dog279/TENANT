@@ -303,6 +303,7 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 		episodic: st.episodic, semantic: st.semantic, skills: skillStore,
 		embedder: skEmb, distill: distillJob, cfgDir: c.cfgDir, agentID: c.agent,
 		dataDir: c.dataDir, embedderID: embedderID,
+		refuse:         ownerReadGuard(c),
 		soulLive:       soulLive,
 		profile:        prof,
 		profileRefresh: refreshProfile,

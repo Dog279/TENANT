@@ -15,18 +15,19 @@ import (
 
 func imessagePlugin() *pluginDescriptor {
 	return &pluginDescriptor{
-		ID:          "imessage",
-		Connector:   true,
-		Flags:       bindIMessageFlags,
-		On:          func(pf *pluginFlags) bool { return imessageFlagsOf(pf).on },
-		ApplyConfig: applyIMessageConfig,
-		Grants:      imessageGrants,
-		Launch:      launchIMessage,
-		Activate:    activateIMessage,
-		Relaunch:    true,
-		Title:       "iMessage",
-		Version:     1,
-		Tools:       func() []model.ToolSpec { return imessage.NewDispatcher(nil, imessage.Policy{}).Tools() },
+		ID:             "imessage",
+		Connector:      true,
+		PointedSecrets: imessageDatabaseFiles,
+		Flags:          bindIMessageFlags,
+		On:             func(pf *pluginFlags) bool { return imessageFlagsOf(pf).on },
+		ApplyConfig:    applyIMessageConfig,
+		Grants:         imessageGrants,
+		Launch:         launchIMessage,
+		Activate:       activateIMessage,
+		Relaunch:       true,
+		Title:          "iMessage",
+		Version:        1,
+		Tools:          func() []model.ToolSpec { return imessage.NewDispatcher(nil, imessage.Policy{}).Tools() },
 		Configure: func() skillKind {
 			return skillKind{ID: "imessage", Label: "iMessage", Wired: true, Fields: []skillKindField{
 				{Key: "url", Prompt: "BlueBubbles server URL (leave blank on a Mac to read Messages directly)"},
@@ -81,6 +82,17 @@ func applyIMessageConfig(pf *pluginFlags, s savedConfig) {
 	if !s.set["bb-password"] {
 		f.pass = firstNonEmpty(f.pass, s.secret("password"))
 	}
+}
+
+func imessageDatabaseFiles(pf *pluginFlags, settings map[string]string) []string {
+	f := imessageFlagsOf(pf)
+	if (!f.on && settings == nil) || firstNonEmpty(f.url, settings["url"], os.Getenv("BLUEBUBBLES_URL")) != "" {
+		return nil
+	}
+	if db := imessage.ChatDBPath(); db != "" {
+		return []string{db, db + "-wal", db + "-shm", db + "-journal"}
+	}
+	return nil
 }
 
 func imessageGrants(pf *pluginFlags) map[string]string {

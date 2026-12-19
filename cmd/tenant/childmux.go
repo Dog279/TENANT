@@ -80,7 +80,7 @@ func buildChildMux(ctx context.Context, dir string, confirm confirmFunc, current
 	mux = newToolMux()
 
 	svc, _ := osys.Open(childExecConfig(dir, data, confirm, current))
-	roots := childRootsNow(dir, current)
+	roots := childRootsNow(dir, c.lc, current)
 	mux.Add("os", childOS{svc: svc, policy: func() osys.Policy { return osys.Policy{Confirm: confirm, Roots: roots()} }})
 
 	browser := newLazyWeb(webConfig(dir, &pluginFlags{}, c.lc), web.Policy{Confirm: confirm}, filepath.Join(data, "screenshots"), nil, nil, log)
@@ -143,13 +143,13 @@ func buildChildMux(ctx context.Context, dir string, confirm confirmFunc, current
 	return mux, stop
 }
 
-func childRootsNow(dir string, current func() (fleet.Child, error)) func() osys.Roots {
+func childRootsNow(dir string, lc *launchConfig, current func() (fleet.Child, error)) func() osys.Roots {
 	return func() osys.Roots {
 		var more []string
 		if cur, err := current(); err == nil {
 			more = cur.SecretPaths
 		}
-		return childRoots(dir, more)
+		return childRoots(dir, lc, more)
 	}
 }
 
@@ -224,8 +224,13 @@ func notAFilePath(goos, given, resolved string) bool {
 	return false
 }
 
-func childRoots(dir string, more []string) osys.Roots {
+func childRoots(dir string, lc *launchConfig, more []string) osys.Roots {
 	secret := append([]string{dir}, machineSecrets(runtime.GOOS, os.Getenv)...)
+	for _, p := range pointedSecrets(&pluginFlags{}, lc) {
+		if p = strings.TrimSpace(p); p != "" {
+			secret = append(secret, expandHome(p))
+		}
+	}
 	for _, home := range accountHomes(runtime.GOOS, os.Getenv, accountDatabase()) {
 		roaming, local := "", ""
 		if runtime.GOOS == "windows" {

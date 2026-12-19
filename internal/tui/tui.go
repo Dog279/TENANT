@@ -36,6 +36,7 @@ type Config struct {
 	SaveFeed        func(on bool) error
 	System          <-chan string
 	SavePath        string
+	RefuseAttach    func(path string) error
 	Tools           ToolControl
 	Skills          SkillControl
 	SkillConfig     SkillConfigControl

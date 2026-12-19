@@ -220,16 +220,7 @@ func fileToolGuards(cfgDir, dataDir, logsRoot string, pf *pluginFlags, lc *launc
 	if homeErr == nil && runtime.GOOS == "windows" {
 		add(&protect, filepath.Join(home, "Documents", "WindowsPowerShell"), filepath.Join(home, "Documents", "PowerShell"))
 	}
-	for _, d := range plugins().All() {
-		if d.PointedSecrets == nil {
-			continue
-		}
-		var settings map[string]string
-		if lc != nil && lc.Skills[d.ID] != nil {
-			settings = lc.Skills[d.ID].Settings
-		}
-		add(&secret, d.PointedSecrets(pf, settings)...)
-	}
+	add(&secret, pointedSecrets(pf, lc)...)
 	if lc != nil {
 		add(&secret, lc.Dashboard.TLSKey)
 	}
@@ -241,6 +232,30 @@ func fileToolGuards(cfgDir, dataDir, logsRoot string, pf *pluginFlags, lc *launc
 	add(&secret, credentialStoreRoots()...)
 	add(&secret, tenantDatabases(dataDir, logsRoot)...)
 	return protect, secret
+}
+
+func ownerReadGuard(c *commonFlags) func(path string) error {
+	if strings.TrimSpace(c.dataDir) == "" {
+		return nil
+	}
+	return fileToolReadCheck(osys.Roots{Deny: []string{c.dataDir, c.logsRoot()}})
+}
+
+func pointedSecrets(pf *pluginFlags, lc *launchConfig) []string {
+	var out []string
+	for _, d := range plugins().All() {
+		if d.PointedSecrets == nil {
+			continue
+		}
+		var settings map[string]string
+		if lc != nil && lc.Skills[d.ID] != nil {
+			if settings = lc.Skills[d.ID].Settings; settings == nil {
+				settings = map[string]string{}
+			}
+		}
+		out = append(out, d.PointedSecrets(pf, settings)...)
+	}
+	return out
 }
 
 func tenantDatabases(dataDir, logsRoot string) []string {

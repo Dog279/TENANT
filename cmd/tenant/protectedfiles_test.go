@@ -18,6 +18,7 @@ import (
 	"tenant/internal/peering"
 	githubp "tenant/internal/plugins/github"
 	"tenant/internal/plugins/gsuite"
+	"tenant/internal/plugins/imessage"
 	"tenant/internal/plugins/osys"
 	xp "tenant/internal/plugins/x"
 )
@@ -432,5 +433,81 @@ func TestWikiReadObeysTheSecretList(t *testing.T) {
 	}
 	if out, isErr := read("note.md"); isErr || out != "hello" {
 		t.Errorf("an ordinary note must still read: isErr=%v %q", isErr, out)
+	}
+}
+
+func TestFileToolsRefusePluginDatabases(t *testing.T) {
+	fakeHome(t)
+	cfgDir, dataDir, dbDir := t.TempDir(), t.TempDir(), t.TempDir()
+	chat, db := imessage.ChatDBPath(), filepath.Join(dbDir, "shop.db")
+	ordinary := filepath.Join(dbDir, "notes.txt")
+	for _, p := range []string{chat, chat + "-wal", chat + "-shm", db, db + "-journal", ordinary} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lc := &launchConfig{Skills: map[string]*skillConfig{
+		"sql":      {Enabled: true, Settings: map[string]string{"db": db}},
+		"imessage": {Enabled: true},
+	}}
+	byFlag := testPluginFlags(func(pf *pluginFlags) { imessageFlagsOf(pf).on = true })
+	all := []string{chat, chat + "-wal", chat + "-shm", db, db + "-journal"}
+	for _, tc := range []struct {
+		name   string
+		roots  osys.Roots
+		secret []string
+	}{
+		{"main, by config", resolveOSRoots(&pluginFlags{}, cfgDir, dataDir, "", lc), all},
+		{"main, by flag", resolveOSRoots(byFlag, cfgDir, dataDir, "", nil), []string{chat, chat + "-wal"}},
+		{"fleet child", childRoots(filepath.Join(t.TempDir(), "child"), lc, nil), all},
+	} {
+		for _, p := range tc.secret {
+			if err := tc.roots.Check(p, false); err == nil || !strings.Contains(err.Error(), "holds secrets") {
+				t.Errorf("%s: a read of %s must be refused as secret, got %v", tc.name, p, err)
+			}
+		}
+		if err := tc.roots.Check(ordinary, false); err != nil {
+			t.Errorf("%s: %s must stay readable: %v", tc.name, ordinary, err)
+		}
+	}
+	bb := &launchConfig{Skills: map[string]*skillConfig{"imessage": {Enabled: true, Settings: map[string]string{"url": "http://bb.invalid"}}}}
+	if err := resolveOSRoots(&pluginFlags{}, cfgDir, dataDir, "", bb).Check(chat, false); err != nil {
+		t.Errorf("with BlueBubbles Tenant does not open chat.db, so it is not refused: %v", err)
+	}
+}
+
+func TestOwnerReadsRefuseTheDataAndLogsFolders(t *testing.T) {
+	cfgDir, dataDir, logs := t.TempDir(), t.TempDir(), t.TempDir()
+	c := &commonFlags{cfgDir: cfgDir, dataDir: dataDir, logDir: logs}
+	guard := ownerReadGuard(c)
+	soulDir := t.TempDir()
+	for _, p := range []string{filepath.Join(dataDir, "facts.db"), filepath.Join(logs, "logbook.db"), filepath.Join(soulDir, "rules.md")} {
+		if err := os.WriteFile(p, []byte("Be brief."), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, p := range []string{filepath.Join(dataDir, "facts.db"), filepath.Join(logs, "logbook.db")} {
+		if err := guard(p); err == nil {
+			t.Errorf("%s must be refused", p)
+		}
+	}
+	if runtime.GOOS != "windows" {
+		if err := os.Symlink(filepath.Join(dataDir, "facts.db"), filepath.Join(soulDir, "link.md")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mc := memControl{cfgDir: cfgDir, agentID: "main", refuse: guard}
+	if out := mc.SoulImport(filepath.Join(dataDir, "facts.db")); !strings.Contains(out, "import failed") {
+		t.Errorf("a soul import from the data folder must fail: %q", out)
+	}
+	out := mc.SoulImport(soulDir)
+	if !strings.Contains(out, "imported 1 block(s) from rules.md ") || (runtime.GOOS != "windows" && !strings.Contains(out, "refused (inside Tenant's data or logs folder): link.md")) {
+		t.Errorf("a folder import must take rules.md only: %q", out)
+	}
+	if err := guard(filepath.Join(soulDir, "rules.md")); err != nil {
+		t.Errorf("a file elsewhere must stay readable: %v", err)
 	}
 }

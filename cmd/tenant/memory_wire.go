@@ -31,6 +31,7 @@ type memControl struct {
 	dataDir    string
 	embedderID string
 	soulLive   *soul.Live
+	refuse     func(path string) error
 
 	profile        *userprofile.Profile
 	profileRefresh func(context.Context) (bool, error)
@@ -204,28 +205,16 @@ const soulImportCap = 12000
 
 func (c memControl) SoulImport(path string) string {
 	path = expandPath(path)
+	if err := c.refused(path); err != nil {
+		return "import failed: " + err.Error()
+	}
 	info, err := os.Stat(path)
 	if err != nil {
 		return "import failed: " + err.Error()
 	}
-	var files []string
-	if info.IsDir() {
-		entries, _ := os.ReadDir(path)
-		for _, e := range entries {
-			if e.IsDir() {
-				continue
-			}
-			n := strings.ToLower(e.Name())
-			if strings.HasSuffix(n, ".md") || strings.HasSuffix(n, ".markdown") || strings.HasSuffix(n, ".txt") {
-				files = append(files, filepath.Join(path, e.Name()))
-			}
-		}
-		sort.Strings(files)
-	} else {
-		files = []string{path}
-	}
+	files := soulImportFiles(path, info.IsDir())
 
-	var items, imported, skipped []string
+	var items, imported, skipped, refused []string
 	for _, f := range files {
 		fi, err := os.Stat(f)
 		if err != nil {
@@ -233,6 +222,10 @@ func (c memControl) SoulImport(path string) string {
 		}
 		if info.IsDir() && fi.Size() > soulImportCap {
 			skipped = append(skipped, fmt.Sprintf("%s (%dB)", filepath.Base(f), fi.Size()))
+			continue
+		}
+		if c.refused(f) != nil {
+			refused = append(refused, filepath.Base(f))
 			continue
 		}
 		raw, err := os.ReadFile(f)
@@ -258,7 +251,36 @@ func (c memControl) SoulImport(path string) string {
 	if len(skipped) > 0 {
 		msg += "\n  skipped (too big for the small soul budget): " + strings.Join(skipped, ", ")
 	}
+	if len(refused) > 0 {
+		msg += "\n  refused (inside Tenant's data or logs folder): " + strings.Join(refused, ", ")
+	}
 	return msg
+}
+
+func soulImportFiles(path string, dir bool) []string {
+	if !dir {
+		return []string{path}
+	}
+	var files []string
+	entries, _ := os.ReadDir(path)
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		n := strings.ToLower(e.Name())
+		if strings.HasSuffix(n, ".md") || strings.HasSuffix(n, ".markdown") || strings.HasSuffix(n, ".txt") {
+			files = append(files, filepath.Join(path, e.Name()))
+		}
+	}
+	sort.Strings(files)
+	return files
+}
+
+func (c memControl) refused(path string) error {
+	if c.refuse == nil {
+		return nil
+	}
+	return c.refuse(path)
 }
 
 func (c memControl) RulesView() string {

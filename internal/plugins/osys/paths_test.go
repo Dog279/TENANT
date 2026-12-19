@@ -419,3 +419,15 @@ func TestDefaultDeny_CoversTheDangerousPlaces(t *testing.T) {
 		t.Errorf("default deny should cover %q, got %v", want, d)
 	}
 }
+
+func TestDefaultDenyRefusesDevOnMacOS(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS only")
+	}
+	r := Roots{Deny: DefaultDeny()}
+	for _, p := range []string{"/dev/fd/3", "/dev/null"} {
+		if err := r.Check(p, false); err == nil || !strings.Contains(err.Error(), "hard boundary") {
+			t.Errorf("%s must be refused, got %v", p, err)
+		}
+	}
+}
