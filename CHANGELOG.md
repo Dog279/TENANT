@@ -77,7 +77,7 @@ Releases page.
   model does accepts a list: its `mcp_add` takes none, and its `mcp_remove` keeps the
   record, so adding the same server again compares against it (your own remove deletes
   it). A server's address has one normal form (scheme and host in lower case, the default
-  port, a fragment and a trailing slash dropped), so a respelled address is the same server
+  port, a fragment, a trailing dot on the host and a trailing slash dropped), so a respelled address is the same server
   and the same record. When the model adds an address with no record but a record exists
   for that scheme, host and port, the list is compared against that record and what differs
   is held; with several such records, or one that cannot be read, every tool is held. Only
