@@ -206,7 +206,11 @@ func (r *scriptRun) call(ctx context.Context, name string, args json.RawMessage)
 	n := h.next()
 	call := unstringifyArgs(model.ToolCall{ID: fmt.Sprintf("%s.script-%d", r.parent, n), Name: name, Arguments: args}, a.cfg.Tools)
 	if n > scriptCallLimit {
-		return r.refuse(ctx, call, "not_run", fmt.Sprintf("not run: the scripts of one model step may make at most %d tool calls, and this was call %d", scriptCallLimit, n))
+		why := fmt.Sprintf("not run: the scripts of one model step may make at most %d tool calls, and this was call %d", scriptCallLimit, n)
+		if n > scriptCallLimit+1 {
+			return why, true
+		}
+		return r.refuse(ctx, call, "not_run", why)
 	}
 	if spec, ok := a.cfg.Tools.Get(name); ok && !scriptMay(spec, h.profile) {
 		return r.refuse(ctx, call, "denied", fmt.Sprintf("not run: %s cannot be called from a script; call this tool directly", name))
@@ -215,11 +219,9 @@ func (r *scriptRun) call(ctx context.Context, name string, args json.RawMessage)
 	ad := a.admit(sub, h.span, h.profile, call, viaScript, true)
 	switch {
 	case ad.invalid != nil:
-		r.keep(ctx, ToolCallResult{Call: call, Result: "tool call validation failed: " + ad.invalid.Error(), IsError: true})
-		return "tool call validation failed: " + ad.invalid.Error(), true
+		return r.noted(ctx, ToolCallResult{Call: call, Result: "tool call validation failed: " + ad.invalid.Error(), IsError: true})
 	case ad.blocked != nil:
-		r.keep(ctx, *ad.blocked)
-		return ad.blocked.Result, true
+		return r.noted(ctx, *ad.blocked)
 	}
 	a.emit(Event{Kind: EventToolCall, Iter: h.iter, Tool: name, Host: callHost(call), ToolCallID: call.ID, Args: string(call.Arguments)})
 	br := ToolCallResult{}
@@ -236,8 +238,20 @@ func (r *scriptRun) call(ctx context.Context, name string, args json.RawMessage)
 
 func (r *scriptRun) refuse(ctx context.Context, call model.ToolCall, outcome, why string) (string, bool) {
 	r.host.span.AddTool(runtrace.ToolCall{ID: call.ID, Name: call.Name, Host: callHost(call), Arguments: string(call.Arguments), Result: why, Outcome: outcome, Via: viaScript})
-	r.keep(ctx, ToolCallResult{Call: call, Result: why, IsError: true})
-	return why, true
+	return r.noted(ctx, ToolCallResult{Call: call, Result: why, IsError: true})
+}
+
+func (r *scriptRun) noted(ctx context.Context, br ToolCallResult) (string, bool) {
+	h, a := r.host, r.host.a
+	host := callHost(br.Call)
+	a.emit(Event{Kind: EventToolResult, Iter: h.iter, Tool: br.Call.Name, Host: host, ToolCallID: br.Call.ID, Result: br.Result, IsErr: true})
+	kv := []any{"agent", a.cfg.AgentID, "iter", h.iter, "tool", br.Call.Name, "duration", time.Duration(0), "via", viaScript}
+	if host != "" {
+		kv = append(kv, "host", host)
+	}
+	ToolFailed.Log(a.ev(ctx), kv...)
+	r.keep(ctx, br)
+	return br.Result, true
 }
 
 func (r *scriptRun) keep(ctx context.Context, br ToolCallResult) {

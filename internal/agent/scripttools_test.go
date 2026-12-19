@@ -60,10 +60,15 @@ type scriptTurn struct {
 
 func runScriptTurn(t *testing.T, on bool, tools []model.ToolSpec, d *scriptDisp) scriptTurn {
 	t.Helper()
-	return runScripts(t, on, tools, d, 1)
+	return runScripts(t, on, tools, d, 1, nil)
 }
 
-func runScripts(t *testing.T, on bool, tools []model.ToolSpec, d *scriptDisp, scripts int) scriptTurn {
+func runScriptTurnObserved(t *testing.T, tools []model.ToolSpec, d *scriptDisp, observe func(agent.Event)) scriptTurn {
+	t.Helper()
+	return runScripts(t, true, tools, d, 1, observe)
+}
+
+func runScripts(t *testing.T, on bool, tools []model.ToolSpec, d *scriptDisp, scripts int, observe func(agent.Event)) scriptTurn {
 	t.Helper()
 	runs, err := runtrace.Open(":memory:", runtrace.Config{})
 	if err != nil {
@@ -76,6 +81,7 @@ func runScripts(t *testing.T, on bool, tools []model.ToolSpec, d *scriptDisp, sc
 			t.Fatal(err)
 		}
 		p.ScriptTools = on
+		c.Observer = observe
 		if err := c.Router.SetProfiles([]model.Profile{p}); err != nil {
 			t.Fatal(err)
 		}
@@ -241,7 +247,7 @@ func TestScriptBudgetIsPerModelStep(t *testing.T) {
 		}
 		return "done"
 	}}
-	st := runScripts(t, true, []model.ToolSpec{readSpec("os_read_file")}, d, 2)
+	st := runScripts(t, true, []model.ToolSpec{readSpec("os_read_file")}, d, 2, nil)
 	if ok != 50 || len(refusals) != 10 || !strings.Contains(refusals[0], "at most 50 tool calls") {
 		t.Fatalf("%d calls ran, %d refused (%q)", ok, len(refusals), refusals)
 	}
@@ -258,8 +264,8 @@ func TestScriptBudgetIsPerModelStep(t *testing.T) {
 			notRun++
 		}
 	}
-	if notRun != 10 {
-		t.Fatalf("the run record has %d not_run script calls, want 10", notRun)
+	if notRun != 1 {
+		t.Fatalf("the run record has %d not_run script calls, want 1: only the first over the budget is recorded", notRun)
 	}
 }
 
@@ -348,5 +354,61 @@ func TestScriptCallCannotAskForApproval(t *testing.T) {
 	runScriptTurn(t, true, []model.ToolSpec{readSpec("os_sysinfo")}, d)
 	if asked || out != "not approved" {
 		t.Fatalf("asked %v, answered %q", asked, out)
+	}
+}
+
+func TestScriptRefusalsStayWithinTheStepsBudget(t *testing.T) {
+	rec := eventtest.Capture(t)
+	var events []agent.Event
+	var mu sync.Mutex
+	last := ""
+	d := &scriptDisp{script: func(ctx context.Context, call model.ScriptCaller) string {
+		for range 3000 {
+			last, _ = call(ctx, "spawn_agent", json.RawMessage(`{}`))
+		}
+		return "done"
+	}}
+	st := runScriptTurnObserved(t, []model.ToolSpec{{Name: "spawn_agent", Parameters: json.RawMessage(`{}`)}}, d, func(e agent.Event) {
+		mu.Lock()
+		events = append(events, e)
+		mu.Unlock()
+	})
+	if !strings.Contains(last, "this was call 3000") {
+		t.Fatalf("the last call answered %q", last)
+	}
+	run, err := st.runs.Get(context.Background(), st.res.TraceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outcomes := map[string]int{}
+	for _, c := range run.ToolCalls {
+		if c.Via == "script" {
+			outcomes[c.Outcome]++
+		}
+	}
+	if outcomes["denied"] != 50 || outcomes["not_run"] != 1 || len(st.res.ToolTrace) != 52 {
+		t.Fatalf("run record %v, trace %d; want 50 denied, 1 not_run, 52 in the trace", outcomes, len(st.res.ToolTrace))
+	}
+	failed := 0
+	for _, e := range rec.Events() {
+		if e.ID != agent.ToolFailed.Spec().ID || e.Provider != agent.ToolFailed.Spec().Provider {
+			continue
+		}
+		for _, f := range e.Data {
+			if f.Key == "via" && fmt.Sprint(f.Value) == "script" {
+				failed++
+			}
+		}
+	}
+	results := 0
+	mu.Lock()
+	for _, e := range events {
+		if e.Kind == agent.EventToolResult && e.Tool == "spawn_agent" && e.IsErr {
+			results++
+		}
+	}
+	mu.Unlock()
+	if failed != 51 || results != 51 {
+		t.Fatalf("%d ToolFailed lines and %d result events for refusals, want 51 of each", failed, results)
 	}
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"testing"
+	"time"
 
 	"tenant/internal/agent"
 	"tenant/internal/model"
@@ -78,10 +79,18 @@ func TestScriptContextPostsNoRelayCard(t *testing.T) {
 	if !originConfirm(broker)(withOffsiteConfirm(context.Background(), relay), "wiki_read", "a look") || !posted {
 		t.Fatal("a model's context no longer reaches the relay")
 	}
-	if (&cardApprover{}).Confirm(agent.MarkFromScript(context.Background()), "wiki_read", "a look") {
-		t.Fatal("the card approver allowed a script's context")
+	fs := &fakeSender{}
+	card := newDiscordApprover(fs, nil)
+	card.timeout = 200 * time.Millisecond
+	card.setChannel("dm1")
+	if card.Confirm(agent.MarkFromScript(context.Background()), "wiki_read", "a look") || len(fs.all()) != 0 || len(fs.cardsAll()) != 0 {
+		t.Fatalf("the card approver posted for a script's context: %v %v", fs.all(), fs.cardsAll())
 	}
-	if (&imessageApprover{}).Confirm(agent.MarkFromScript(context.Background()), "wiki_read", "a look") {
-		t.Fatal("the iMessage approver allowed a script's context")
+	im := &fakeApproveSender{}
+	imsg := newIMessageApprover(im, opHandle, nil)
+	imsg.timeout = 200 * time.Millisecond
+	imsg.setChat("chat1")
+	if imsg.Confirm(agent.MarkFromScript(context.Background()), "wiki_read", "a look") || len(im.texts()) != 0 {
+		t.Fatalf("the iMessage approver posted for a script's context: %v", im.texts())
 	}
 }
