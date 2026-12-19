@@ -10,7 +10,8 @@ the Go toolchain alone.
 - A security problem is never an issue or a pull request: report it as [SECURITY.md](SECURITY.md)
   says.
 - [CLAUDE.md](CLAUDE.md) opens with the rules the code follows (short functions, no recursion,
-  every error checked, every loop bounded). Tests in `internal/archtest` hold several of them.
+  every error checked, every loop bounded, no comments in Go files). Tests in `internal/archtest`
+  hold several of them.
 
 ## Making the change
 

@@ -39,11 +39,24 @@ The lists, and how each gets shorter:
   line under the new name; nothing else is added.
 - `recursionBound` in `internal/archtest/recursion.go`: the functions that can call
   themselves, each with its bound. A new entry needs a bound a reader can check. The check
-  reads syntax, one package at a time; its comment says what that misses and the command
-  that shows it. `gotoAllowed`, in the same file, is the `goto` statements there were.
+  reads syntax, one package at a time. It does not see a method called on any value but its
+  receiver, a cycle through an interface, a function value or another package, and it
+  counts a cycle between files that are never built together (one for Linux, one for
+  Windows) though it cannot happen. The real call graph shows what it misses:
+  `go install golang.org/x/tools/cmd/callgraph@latest`, then
+  `CGO_ENABLED=0 GOOS=linux callgraph -algo static ./...` (and `darwin`, `windows`); a
+  cycle in what it prints is a recursion. `gotoAllowed`, in the same file, is the `goto`
+  statements there were.
 - `scripts/errcheck-baseline.txt`: the errors nobody checked when the rule came in.
   `sh scripts/lint.sh -update` drops the ones since handled. Nothing is added: handle the
   error, or discard it with `_ =`.
+
+Go files carry no comments. The only comment-shaped lines are the ones a tool reads:
+`//go:` directives (build tags, embeds), `//lint:ignore` for staticcheck, the `// +gobra`
+header and the `// @` and `/*@ ... @*/` annotations of a verified core, and a generated
+file's `// Code generated ... DO NOT EDIT.` line. Files under `testdata/` are fixtures and
+are left as they are. What the code cannot say for itself (why a thing is done, what a
+check misses) goes in `docs/` or in the commit message.
 
 `sh scripts/lint.sh` installs its two tools with `go install`, at pinned versions, and adds
 nothing to `go.mod`.

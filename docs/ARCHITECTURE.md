@@ -24,14 +24,14 @@ includes comments and blank lines. “Plugin capability packages” counts immed
 with `go run ./scripts/docfacts -write docs/ARCHITECTURE.md`; CI checks this
 block for drift.
 
-<!-- docfacts:generated:start; date=2026-12-17; command=go run ./scripts/docfacts -write docs/ARCHITECTURE.md -->
+<!-- docfacts:generated:start; date=2026-12-19; command=go run ./scripts/docfacts -write docs/ARCHITECTURE.md -->
 | Measure | Result |
 |---|---:|
 | Go packages | 111 |
 | Go files | 1,789 |
 | Test files | 913 |
-| Production Go LOC | 239,986 |
-| Test Go LOC | 215,386 |
+| Production Go LOC | 196,968 |
+| Test Go LOC | 196,973 |
 | Go modules | 1 |
 | Plugin capability packages | 16 |
 | Version | `0.0.1` |
@@ -278,8 +278,9 @@ NewStdioSelf / NewStdioStreams / NewStdioProcess), `transport/sse.go`
 (HTTP with Server-Sent Events), `transport/ws.go` (WebSocket over a
 connection the caller supplies, for the fleet link: NewWSClient /
 NewWSServer / UpgradeWSClient / UpgradeWSServer; a frame limit both ways,
-a write deadline, and a dead peer noticed within two ping intervals, see
-the package comment).
+a write deadline, and a dead peer noticed within two ping intervals: the
+transport pings after one quiet interval, any byte from the peer counts as
+alive, and a link silent for two intervals is closed, one minute by default).
 
 **Public API:**
 - `mcp.NewSession(t transport.Transport, h Handler) *Session`
