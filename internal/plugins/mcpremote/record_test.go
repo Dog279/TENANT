@@ -301,6 +301,9 @@ func TestNormalAddress(t *testing.T) {
 		"http://example.com:8080/a/":            "http://example.com:8080/a",
 		"https://[::1]:443/mcp":                 "https://[::1]/mcp",
 		"https://example.com/mcp?site=a":        "https://example.com/mcp?site=a",
+		"https://Mcp.Example.com.:8443/v1":      "https://mcp.example.com:8443/v1",
+		"https://mcp.example.com./v1":           "https://mcp.example.com/v1",
+		"http://.:8080/x":                       "http://.:8080/x",
 		"stdio:desk":                            "stdio:desk",
 		"::not a url":                           "::not a url",
 	} {
@@ -330,6 +333,18 @@ func TestSeedHostRecord(t *testing.T) {
 	}
 	if got, _ := loadToolRecord(ToolRecordPath(dir, "https://a.example.com/v3")); got == nil || len(got) != 0 {
 		t.Fatalf("with two records on the host every tool must be held (an empty record): %v", got)
+	}
+	if err := SeedHostRecord(dir, "https://a.example.com./v2"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := loadToolRecord(ToolRecordPath(dir, "https://a.example.com/v2")); got["x"].Description != "x" {
+		t.Fatalf("a dotted host does not reach the undotted host's record: %v", got)
+	}
+	if err := SeedHostRecord(dir, "https://a.example.com./v4"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := loadToolRecord(ToolRecordPath(dir, "https://a.example.com/v4")); got == nil || len(got) != 0 {
+		t.Fatalf("a dotted address was not matched to the host's records: %v", got)
 	}
 	if err := SeedHostRecord(dir, "https://b.example.com/v1"); err != nil {
 		t.Fatal(err)
