@@ -189,3 +189,12 @@ func TestMCPTools_CategoryAndCronCut(t *testing.T) {
 		}
 	}
 }
+
+func TestMCPTools_AddRefusesAServerAlreadyAdded(t *testing.T) {
+	p, fa, rc := newTestMCPTools(map[string]bool{"mcp_add": true})
+	fa.servers = []tui.MCPServerInfo{{Label: "mcp:127.0.0.1:9000", URL: "http://127.0.0.1:9000/mcp", Enabled: true, Held: []string{"echo"}}}
+	out, isErr, _ := p.Dispatch(context.Background(), model.ToolCall{Name: "mcp_add", Arguments: mcpArgs(t, map[string]any{"url": "http://127.0.0.1:9000/mcp"})})
+	if !isErr || len(fa.adds) != 0 || len(rc.asked) != 0 || !strings.Contains(out, "only the operator") {
+		t.Fatalf("the model re-added a server (and so accepted its held tools): %q adds=%v asked=%v", out, fa.adds, rc.asked)
+	}
+}

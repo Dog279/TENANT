@@ -27,6 +27,7 @@ type mcpServerPlan struct {
 	Label   string
 	Backend string
 	Policy  sandbox.Policy
+	Record  string
 }
 
 func planMCPServer(s config.MCPServer, cfgDir, dataDir string) (mcpServerPlan, error) {
@@ -86,7 +87,14 @@ func planMCPServer(s config.MCPServer, cfgDir, dataDir string) (mcpServerPlan, e
 	if backend != "host" {
 		pol.DenyRoots = dedupeNonEmpty(append(pol.DenyRoots, credentialStoreRoots()...)...)
 	}
-	return mcpServerPlan{Server: s, Label: "mcp:" + s.Name, Backend: backend, Policy: pol}, nil
+	return mcpServerPlan{Server: s, Label: "mcp:" + s.Name, Backend: backend, Policy: pol, Record: mcpToolRecord(cfgDir, "stdio:"+s.Name)}, nil
+}
+
+func mcpToolRecord(cfgDir, server string) string {
+	if cfgDir == "" {
+		return ""
+	}
+	return mcpremote.ToolRecordPath(filepath.Join(cfgDir, "mcp"), server)
 }
 
 func mcpStdioOpener(plan mcpServerPlan) toolmux.StdioOpener {
@@ -107,7 +115,8 @@ func mcpStdioOpener(plan mcpServerPlan) toolmux.StdioOpener {
 			return nil, nil, fmt.Errorf("%s: work dir: %w", plan.Label, err)
 		}
 		d, cleanup, err := mcpremote.OpenStdio(ctx, mcpremote.StdioConfig{
-			Label: plan.Label,
+			Label:  plan.Label,
+			Record: plan.Record,
 			Connect: func(ctx context.Context) (io.ReadCloser, io.WriteCloser, error) {
 				ch := capture.New(ctx, mcpremote.ServerLog(plan.Label), "server", plan.Label)
 				pol := plan.Policy

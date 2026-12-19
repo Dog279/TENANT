@@ -2974,6 +2974,8 @@ Writes the `mcp` log.
 | [2103](#mcp-2103) | warning | Sign-in | `The operator was not told about {server}'s sign-in: {err}` |
 | [2104](#mcp-2104) | warning | Sign-in | `Token refresh for {server} failed and is tried again on the next call: {err}` |
 | [2105](#mcp-2105) | warning | Sign-in | `Could not lock the saved sign-in for {server}; refreshing without the lock: {err}` |
+| [2106](#mcp-2106) | warning | Connection | `The tools accepted from {server} were not saved: {err}` |
+| [2107](#mcp-2107) | warning | Connection | `The tools accepted from {server} could not be read, so all its tools are held: {err}` |
 | [2201](#mcp-2201) | warning | Server | `Local server {server} did not exit when asked, and was killed after {grace}` |
 | [2202](#mcp-2202) | warning | Server | `Local server {server} skipped: {err}` |
 | [2301](#mcp-2301) | warning | Connector | `Connector {server} stays at trust ask; setting {trust} failed: {err}` |
@@ -3035,11 +3037,11 @@ Writes the `mcp` log.
 - **Fields:** `server`, `added`, `changed`, `dropped`
 - **Find it:** `provider:mcp id:1002`
 
-**What it means.** Tenant read the server's tool list again, because the server said it changed or the list's freshness hint ran out, and the agent has the new list from its next turn. A new or changed tool (its description, its arguments, or its gating) is held: the agent keeps seeing the definition the owner accepted (a new tool only a placeholder), and each call asks the owner, whatever its annotations, its trust or a rule for it say, until the owner approves the new definition; a gone tool is removed.
+**What it means.** Tenant read the server's tool list again, because the server said it changed or the list's freshness hint ran out, or it connected (a restart of Tenant, the reconnect at launch, /enable) and compared the list with the definitions the owner accepted before. The agent has the new list from its next turn. A new or changed tool (its description, its arguments, or its gating) is held: the agent keeps seeing the definition the owner accepted (a new tool only a placeholder), and each call asks the owner, whatever its annotations, its trust or a rule for it say, until the owner approves the new definition; a gone tool is removed.
 
-**Why it happens.** The server was updated, or it enables tools at run time.
+**Why it happens.** The server was updated, it enables tools at run time, or the owner changed how Tenant trusts its read-only marks.
 
-**What to do.** None if the change is expected: approve the tool when it asks, or connect again (a restart, /disable then /enable, or Reconnect on the dashboard), which takes the list as it is. If it is not expected, deny the prompt and set the connector to deny (/mcp trust <label> deny) or remove it.
+**What to do.** None if the change is expected: approve the tool when it asks, or accept the held tools (/mcp confirm <label> [tool…], Accept on the dashboard's Remote services page, or /mcp add <url> again for a remote connector). If it is not expected, deny the prompt and set the connector to deny (/mcp trust <label> deny) or remove it.
 
 ### mcp 1003
 
@@ -3194,6 +3196,34 @@ Writes the `mcp` log.
 **Why it happens.** Another account created the lock file beside the sign-in and this one can't open it (serve running as SYSTEM beside an administrator's session).
 
 **What to do.** Run every Tenant that uses the connector as the same account and with the same --config. Two renewals at the same moment without the lock can lose the sign-in (mcp 3101).
+
+### mcp 2106
+
+`The tools accepted from {server} were not saved: {err}`
+
+- **Level:** warning · **Channel:** operational · **Task:** Connection · **Log:** mcp
+- **Fields:** `server`, `err`
+- **Find it:** `provider:mcp id:2106`
+
+**What it means.** Tenant keeps, per connector, the tool definitions the owner accepted, so a restart can tell a changed or new tool from one the owner took. This record could not be written. The hold works for this connection, but the next connect compares against the record as it was.
+
+**Why it happens.** The config directory's mcp folder can't be written: permissions or a full disk.
+
+**What to do.** Fix what the error names; the next change to the accepted tools saves again.
+
+### mcp 2107
+
+`The tools accepted from {server} could not be read, so all its tools are held: {err}`
+
+- **Level:** warning · **Channel:** operational · **Task:** Connection · **Log:** mcp
+- **Fields:** `server`, `err`
+- **Find it:** `provider:mcp id:2107`
+
+**What it means.** The record of the tool definitions the owner accepted from this connector is there but could not be read, so Tenant takes none of the server's tools as accepted: each is held, the model sees only a placeholder for it, and its first call asks the owner.
+
+**Why it happens.** The file in the config directory's mcp folder is damaged, was edited by hand, or can't be opened.
+
+**What to do.** Accept the server's tools: /mcp confirm <label>, Accept on the dashboard's Remote services page, or /mcp add <url> again for a remote connector. That writes the record again.
 
 ### mcp 2201
 

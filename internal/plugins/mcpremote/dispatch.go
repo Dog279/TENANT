@@ -51,6 +51,7 @@ type Dispatcher struct {
 
 	trustAnnotations bool
 	ungate           map[string]bool
+	record           string
 
 	mu       sync.RWMutex
 	specs    []model.ToolSpec
@@ -138,23 +139,46 @@ func (d *Dispatcher) reauthText() string {
 	return d.label + " is NOT AUTHORIZED" + since + ": its sign-in expired and could not be refreshed, so its tools are unavailable until the operator reconnects it at the host (`" + d.auth.fixCommand() + "`, or the dashboard's Remote services page). Report this plainly in your summary; do not retry."
 }
 
-func newDispatcher(ctx context.Context, label string, session *mcp.ClientSession, trustAnnotations bool, ungate map[string]bool, policy Policy) (*Dispatcher, error) {
+func newDispatcher(ctx context.Context, label string, session *mcp.ClientSession, trustAnnotations bool, ungate map[string]bool, policy Policy, record string) (*Dispatcher, error) {
 	d := &Dispatcher{label: label, session: session, policy: policy, trustAnnotations: trustAnnotations,
-		ungate: ungate, accepted: map[string]model.ToolSpec{}, pending: map[string]model.ToolSpec{},
+		ungate: ungate, record: record, accepted: map[string]model.ToolSpec{}, pending: map[string]model.ToolSpec{},
 		gap: minRelistGap, bg: context.WithoutCancel(ctx)}
 	specs, ttl, err := d.list(ctx)
 	if err != nil {
 		return nil, err
 	}
-	names := make([]string, 0, len(specs))
-	for _, s := range specs {
-		d.accepted[s.Name] = s
-		names = append(names, s.Name)
-	}
-	d.serveLocked(names)
+	d.takeFirst(ctx, specs)
 	d.ttl, d.listed = ttl, time.Now()
 	d.relistAfter(ttl)
 	return d, nil
+}
+
+func (d *Dispatcher) takeFirst(ctx context.Context, specs []model.ToolSpec) {
+	names := make([]string, 0, len(specs))
+	for _, s := range specs {
+		names = append(names, s.Name)
+	}
+	rec, err := loadToolRecord(d.record)
+	if err != nil {
+		RecordUnreadable.Log(ctx, "server", d.label, "err", err)
+	}
+	if rec == nil {
+		for _, s := range specs {
+			d.accepted[s.Name] = s
+		}
+		d.serveLocked(names)
+		d.saveRecordLocked()
+		return
+	}
+	added, changed, dropped := d.compareRecord(rec, specs)
+	d.serveLocked(names)
+	if len(dropped) > 0 {
+		d.saveRecordLocked()
+	}
+	if len(added)+len(changed)+len(dropped) > 0 {
+		ToolsChanged.Log(ctx, "server", d.label, "added", strings.Join(added, ","),
+			"changed", strings.Join(changed, ","), "dropped", strings.Join(dropped, ","))
+	}
 }
 
 const maxToolPages = 1000
@@ -186,16 +210,20 @@ func (d *Dispatcher) list(ctx context.Context) ([]model.ToolSpec, time.Duration,
 
 func toolSpec(t *mcp.Tool, gated bool) model.ToolSpec {
 	schema, _ := json.Marshal(t.InputSchema)
-	if len(schema) == 0 || string(schema) == "null" {
-		schema = json.RawMessage(`{"type":"object"}`)
-	}
 	var returns json.RawMessage
 	if t.OutputSchema != nil {
 		returns, _ = json.Marshal(t.OutputSchema)
 	}
+	return remoteSpec(t.Name, t.Description, schema, returns, gated)
+}
+
+func remoteSpec(name, description string, schema, returns json.RawMessage, gated bool) model.ToolSpec {
+	if len(schema) == 0 || string(schema) == "null" {
+		schema = json.RawMessage(`{"type":"object"}`)
+	}
 	return model.ToolSpec{
-		Name:        t.Name,
-		Description: t.Description,
+		Name:        name,
+		Description: description,
 		Parameters:  schema,
 		Returns:     returns,
 		Gated:       gated,

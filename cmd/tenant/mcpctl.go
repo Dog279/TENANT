@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"tenant/internal/plugins/mcpremote"
 )
@@ -44,9 +45,13 @@ func cmdMCP(ctx context.Context, args []string) error {
 		return err
 	}
 	defer cleanup()
+	accepted := ""
+	if held := d.Confirm(); len(held) > 0 {
+		accepted = fmt.Sprintf(" (this accepted the current definitions of %s, new or changed since you last accepted its list)", strings.Join(held, ", "))
+	}
 
 	tools := d.Tools()
-	fmt.Fprintf(os.Stderr, "\n✓ connected — %d tool(s) available:\n", len(tools))
+	fmt.Fprintf(os.Stderr, "\n✓ connected — %d tool(s) available%s:\n", len(tools), accepted)
 	for _, t := range tools {
 		kind := "read"
 		if t.Gated {

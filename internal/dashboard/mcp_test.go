@@ -16,6 +16,7 @@ type fakeMCPCtl struct {
 	connectGate  chan struct{}
 	removeCalls  []string
 	trustCalls   []string
+	confirmCalls []string
 	connectCalls int
 }
 
@@ -42,6 +43,19 @@ func (f *fakeMCPCtl) SetTrust(target, mode string) error {
 	f.trustCalls = append(f.trustCalls, target+"="+mode)
 	f.mu.Unlock()
 	return nil
+}
+func (f *fakeMCPCtl) Confirm(target string) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.confirmCalls = append(f.confirmCalls, target)
+	for i := range f.servers {
+		if f.servers[i].Label == target {
+			done := f.servers[i].Held
+			f.servers[i].Held = nil
+			return done, nil
+		}
+	}
+	return nil, nil
 }
 func (f *fakeMCPCtl) calls() int      { f.mu.Lock(); defer f.mu.Unlock(); return f.connectCalls }
 func (f *fakeMCPCtl) lastURL() string { f.mu.Lock(); defer f.mu.Unlock(); return f.connectURL }
@@ -217,5 +231,24 @@ func TestMCP_InlineTrustAndDisconnect(t *testing.T) {
 	page := get(t, s, "/mcp").Body.String()
 	if n := strings.Count(page, `<form method="POST" action="/mcp/connect" class="inline">`); n != 2 {
 		t.Errorf("Connect and Reconnect: %d plain forms, want 2:\n%s", n, page)
+	}
+}
+
+func TestMCP_HeldToolsShowAndAreAccepted(t *testing.T) {
+	fc := &fakeMCPCtl{servers: []MCPServerView{{Label: "mcp:desk", URL: "stdio:desk", Enabled: true, ToolCount: 2, Trust: "ask", Held: []string{"route_ticket", "new_tool"}}}}
+	s := mcpServer(fc)
+	body := get(t, s, "/mcp").Body.String()
+	if !strings.Contains(body, "Held until you accept them: <strong>route_ticket, new_tool</strong>") || !strings.Contains(body, `action="/mcp/confirm"`) {
+		t.Fatalf("the page does not show the held tools with a way to accept them:\n%s", body)
+	}
+	if rec := submitForm(t, s, "/mcp/confirm", "target=mcp:desk"); rec.Code != http.StatusPreconditionRequired || len(fc.confirmCalls) != 0 {
+		t.Fatalf("accepting without the second click = %d, calls %v", rec.Code, fc.confirmCalls)
+	}
+	rec := submitForm(t, s, "/mcp/confirm", "target=mcp:desk&confirm=yes")
+	if len(fc.confirmCalls) != 1 || fc.confirmCalls[0] != "mcp:desk" {
+		t.Fatalf("confirm calls = %v (status %d)", fc.confirmCalls, rec.Code)
+	}
+	if body := get(t, s, "/mcp").Body.String(); strings.Contains(body, "Held until you accept them") {
+		t.Fatal("the held line stays after accepting")
 	}
 }

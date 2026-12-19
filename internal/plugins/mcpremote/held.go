@@ -46,6 +46,9 @@ func (d *Dispatcher) take(list []model.ToolSpec) (added, changed, dropped []stri
 		dropped = append(dropped, name)
 		delete(d.accepted, name)
 	}
+	if len(dropped) > 0 {
+		d.saveRecordLocked()
+	}
 	slices.Sort(dropped)
 	d.pending = pending
 	d.serveLocked(names)
@@ -163,6 +166,7 @@ func (d *Dispatcher) accept(name string, shown model.ToolSpec) bool {
 	d.accepted[name] = p
 	delete(d.pending, name)
 	d.serveLocked(d.names())
+	d.saveRecordLocked()
 	onChange := d.onChange
 	d.mu.Unlock()
 	if onChange != nil {

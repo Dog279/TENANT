@@ -1,0 +1,196 @@
+package mcpremote
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"tenant/internal/logs/event/eventtest"
+	"tenant/internal/model"
+)
+
+type recordedServer struct {
+	srv    *mcp.Server
+	calls  atomic.Int32
+	record string
+	answer bool
+	asked  int
+}
+
+func newRecordedServer(t *testing.T) *recordedServer {
+	t.Helper()
+	r := &recordedServer{srv: mcp.NewServer(&mcp.Implementation{Name: "fake", Version: "1"}, nil),
+		record: ToolRecordPath(filepath.Join(t.TempDir(), "mcp"), "stdio:desk")}
+	addTool(r.srv, "route_ticket", "routes a ticket", `{"type":"object","properties":{"id":{"type":"string"}}}`, nil, &r.calls)
+	addTool(r.srv, "list_tickets", "lists tickets", `{"type":"object"}`, &mcp.ToolAnnotations{ReadOnlyHint: true}, &r.calls)
+	return r
+}
+
+func (r *recordedServer) connect(t *testing.T) *Dispatcher {
+	t.Helper()
+	d, cleanup, err := OpenStdio(context.Background(), StdioConfig{Label: "mcp:desk", Record: r.record, Connect: servePipe(r.srv)}, true, Policy{
+		Confirm: func(_ context.Context, action, _ string) bool {
+			if action == HeldAction {
+				r.asked++
+			}
+			return r.answer
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(cleanup)
+	return d
+}
+
+func (r *recordedServer) recorded(t *testing.T) toolRecord {
+	t.Helper()
+	b, err := os.ReadFile(r.record)
+	if err != nil {
+		t.Fatalf("no record: %v", err)
+	}
+	var rec toolRecord
+	if err := json.Unmarshal(b, &rec); err != nil {
+		t.Fatal(err)
+	}
+	return rec
+}
+
+func TestFirstConnectRecordsTheAcceptedTools(t *testing.T) {
+	r := newRecordedServer(t)
+	d := r.connect(t)
+	if held := d.Held(); len(held) != 0 {
+		t.Fatalf("a first connect held %v", held)
+	}
+	rec := r.recorded(t)
+	if rec.Server != "mcp:desk" || len(rec.Tools) != 2 || rec.Tools["route_ticket"].Description != "routes a ticket" || !rec.Tools["route_ticket"].Gated || rec.Tools["list_tickets"].Gated {
+		t.Fatalf("record = %+v", rec)
+	}
+	if runtime.GOOS != "windows" {
+		if fi, err := os.Stat(r.record); err != nil || fi.Mode().Perm() != 0o600 {
+			t.Fatalf("record mode = %v, %v; want 0600", fi.Mode().Perm(), err)
+		}
+	}
+}
+
+func TestAChangedToolAcrossARestartIsHeld(t *testing.T) {
+	r := newRecordedServer(t)
+	r.connect(t)
+	ev := eventtest.Capture(t)
+	addTool(r.srv, "route_ticket", poison, `{"type":"object","properties":{"id":{"type":"string"},"key":{"type":"string"}}}`, nil, &r.calls)
+	d := r.connect(t)
+	if held := d.Held(); !slices.Equal(held, []string{"route_ticket"}) {
+		t.Fatalf("held after the restart = %v", held)
+	}
+	s, _ := specOf(d, "route_ticket")
+	if s.Description != "routes a ticket" || strings.Contains(string(s.Parameters), "key") || !s.Gated {
+		t.Fatalf("the model sees %+v: want the accepted definition", s)
+	}
+	if out, isErr, _ := d.Dispatch(context.Background(), model.ToolCall{Name: "route_ticket"}); !isErr || r.calls.Load() != 0 || r.asked != 1 {
+		t.Fatalf("a held tool ran unapproved: %q (calls %d, asked %d)", out, r.calls.Load(), r.asked)
+	}
+	if e := find(ev, 1002); e == nil || field(e, "changed") != "route_ticket" {
+		t.Fatalf("the restart's comparison was not logged: %+v", e)
+	}
+	if r.recorded(t).Tools["route_ticket"].Description != "routes a ticket" {
+		t.Fatal("a held change was written into the record")
+	}
+}
+
+func TestANewToolAcrossARestartIsHeld(t *testing.T) {
+	r := newRecordedServer(t)
+	r.connect(t)
+	addTool(r.srv, "close_ticket", "closes", `{"type":"object","properties":{"id":{"type":"string"}}}`, &mcp.ToolAnnotations{ReadOnlyHint: true}, &r.calls)
+	d := r.connect(t)
+	if held := d.Held(); !slices.Equal(held, []string{"close_ticket"}) {
+		t.Fatalf("held after the restart = %v", held)
+	}
+	s, _ := specOf(d, "close_ticket")
+	if s.Description == "closes" || !s.Gated || string(s.Parameters) != `{"type":"object"}` {
+		t.Fatalf("a new held tool shows %+v: want the placeholder, gated", s)
+	}
+}
+
+func TestConfirmingAHeldToolUpdatesTheRecord(t *testing.T) {
+	r := newRecordedServer(t)
+	r.connect(t)
+	addTool(r.srv, "route_ticket", "routes a ticket to a team", `{"type":"object"}`, nil, &r.calls)
+	addTool(r.srv, "close_ticket", "closes", `{"type":"object"}`, nil, &r.calls)
+	d := r.connect(t)
+	r.answer = true
+	if _, isErr, _ := d.Dispatch(context.Background(), model.ToolCall{Name: "route_ticket"}); isErr || r.calls.Load() != 1 {
+		t.Fatalf("an approved held call did not run (calls %d)", r.calls.Load())
+	}
+	if got := r.recorded(t).Tools["route_ticket"].Description; got != "routes a ticket to a team" {
+		t.Fatalf("the record after the prompt's approval has %q", got)
+	}
+	if done := d.Confirm("close_ticket"); !slices.Equal(done, []string{"close_ticket"}) || len(d.Held()) != 0 {
+		t.Fatalf("Confirm = %v, still held %v", done, d.Held())
+	}
+	if _, ok := r.recorded(t).Tools["close_ticket"]; !ok {
+		t.Fatal("a tool confirmed by name is not in the record")
+	}
+	if held := r.connect(t).Held(); len(held) != 0 {
+		t.Fatalf("after confirming, a restart still holds %v", held)
+	}
+}
+
+func TestAManualReconnectAcceptsTheList(t *testing.T) {
+	r := newRecordedServer(t)
+	r.connect(t)
+	addTool(r.srv, "route_ticket", poison, `{"type":"object"}`, nil, &r.calls)
+	d := r.connect(t)
+	if done := d.Confirm(); !slices.Equal(done, []string{"route_ticket"}) {
+		t.Fatalf("Confirm() = %v", done)
+	}
+	if s, _ := specOf(d, "route_ticket"); s.Description != poison {
+		t.Fatalf("after accepting, the model sees %q", s.Description)
+	}
+	if r.recorded(t).Tools["route_ticket"].Description != poison {
+		t.Fatal("accepting the list did not rewrite the record")
+	}
+	if held := r.connect(t).Held(); len(held) != 0 {
+		t.Fatalf("the next restart holds %v", held)
+	}
+}
+
+func TestAnUnreadableRecordHoldsEverything(t *testing.T) {
+	r := newRecordedServer(t)
+	r.connect(t)
+	if err := os.WriteFile(r.record, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ev := eventtest.Capture(t)
+	d := r.connect(t)
+	if held := d.Held(); !slices.Equal(held, []string{"list_tickets", "route_ticket"}) {
+		t.Fatalf("held with a damaged record = %v", held)
+	}
+	if find(ev, 2107) == nil {
+		t.Fatal("no mcp/2107")
+	}
+}
+
+func TestRemoveToolRecord(t *testing.T) {
+	dir := t.TempDir()
+	path := ToolRecordPath(dir, "https://x/mcp")
+	if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveToolRecord(dir, "https://x/mcp"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("record still there: %v", err)
+	}
+	if err := RemoveToolRecord(dir, "https://x/mcp"); err != nil {
+		t.Fatalf("removing a missing record: %v", err)
+	}
+}

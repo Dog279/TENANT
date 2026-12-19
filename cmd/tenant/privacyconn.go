@@ -35,7 +35,7 @@ func connectorDefs() []connectorDef {
 			var out []string
 			entries, _ := os.ReadDir(mcpCacheDir(cfg))
 			for _, e := range entries {
-				if strings.HasPrefix(e.Name(), "mcp-") && strings.HasSuffix(e.Name(), ".json") {
+				if (strings.HasPrefix(e.Name(), "mcp-") || strings.HasPrefix(e.Name(), "tools-")) && strings.HasSuffix(e.Name(), ".json") {
 					out = append(out, filepath.Join(mcpCacheDir(cfg), e.Name()))
 				}
 			}

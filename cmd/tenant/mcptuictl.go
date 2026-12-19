@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"tenant/internal/plugins/mcpremote"
@@ -65,7 +66,7 @@ func (a mcpTUIControl) List() []tui.MCPServerInfo {
 	for _, s := range servers {
 		out = append(out, tui.MCPServerInfo{
 			Label: s.Label, URL: s.URL, Enabled: s.Enabled, ToolCount: s.ToolCount, Trust: s.Trust,
-			NeedsReauth: s.NeedsReauth, AuthErr: s.AuthErr, AuthSince: s.AuthSince,
+			NeedsReauth: s.NeedsReauth, AuthErr: s.AuthErr, AuthSince: s.AuthSince, Held: s.Held,
 		})
 	}
 	return out
@@ -132,11 +133,20 @@ func (a mcpTUIControl) Remove(target string) (bool, error) {
 	}
 	a.mux.SetEnabled(label, false)
 	a.mux.ForgetPlugin(label)
-	if err := errors.Join(a.persist(url, false), a.persistTrust(url, "")); err != nil {
+	if err := errors.Join(a.persist(url, false), a.persistTrust(url, ""), mcpremote.RemoveToolRecord(filepath.Join(a.cfgDir, "mcp"), url)); err != nil {
 		return true, errNotSaved("mcp: removing "+label, err)
 	}
 	mcpremote.ConnectorRemoved.Log(connectorLog(label), "server", label, "url", url)
 	return true, nil
+}
+
+func (a mcpTUIControl) Confirm(target string, tools []string) (string, []string, error) {
+	label, _ := a.resolve(target)
+	if label == "" {
+		return "", nil, fmt.Errorf("no MCP server matched %q", target)
+	}
+	done, err := a.mux.ConfirmMCPTools(label, tools...)
+	return label, done, err
 }
 
 func (a mcpTUIControl) persistTrust(url, mode string) error {

@@ -41,33 +41,10 @@ func (m *model) handleMCP(arg string) tea.Cmd {
 			m.sysChat("no remote MCP servers connected. Add one:  /mcp add https://mcp.atlassian.com/v1/mcp")
 			return nil
 		}
-		var b strings.Builder
-		b.WriteString("Remote MCP connectors:\n")
-		for _, s := range servers {
-			var state string
-			switch {
-			case s.NeedsReauth:
-				state = "⚠ NEEDS RE-AUTH"
-				if !s.AuthSince.IsZero() {
-					state += " since " + s.AuthSince.Local().Format("Jan 2 15:04")
-				}
-				state += " — its tools fail until you reconnect:  /mcp add " + s.URL
-			case s.Enabled:
-				state = fmt.Sprintf("on, %d tools", s.ToolCount)
-			case s.ToolCount > 0:
-				state = fmt.Sprintf("connected, %d tools (disabled)", s.ToolCount)
-			default:
-				state = "registered — /enable " + s.Label + " to connect"
-			}
-			trust := s.Trust
-			if trust == "" {
-				trust = "ask"
-			}
-			b.WriteString(fmt.Sprintf("  • %-26s %s  [%s]  trust: %s\n", s.Label, s.URL, state, trust))
-		}
-		b.WriteString("  (trust: ask = each gated call prompts · allow = runs without prompts · deny = refused.  /mcp trust <label> <mode>)")
-		m.sysChat(strings.TrimRight(b.String(), "\n"))
+		m.sysChat(mcpListText(servers))
 		return nil
+	case "confirm", "accept":
+		return m.mcpConfirm(rest)
 	case "add":
 		url := strings.TrimSpace(rest)
 		if !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") {
@@ -121,9 +98,59 @@ func (m *model) handleMCP(arg string) tea.Cmd {
 		}
 		return nil
 	default:
-		m.sysChat("usage: /mcp [list] | /mcp add <url> | /mcp trust <url|label> <ask|allow|deny> | /mcp remove <url|label>")
+		m.sysChat("usage: /mcp [list] | /mcp add <url> | /mcp trust <url|label> <ask|allow|deny> | /mcp confirm <url|label> [tool…] | /mcp remove <url|label>")
 		return nil
 	}
+}
+
+func mcpListText(servers []MCPServerInfo) string {
+	var b strings.Builder
+	b.WriteString("Remote MCP connectors:\n")
+	for _, s := range servers {
+		var state string
+		switch {
+		case s.NeedsReauth:
+			state = "⚠ NEEDS RE-AUTH"
+			if !s.AuthSince.IsZero() {
+				state += " since " + s.AuthSince.Local().Format("Jan 2 15:04")
+			}
+			state += " — its tools fail until you reconnect:  /mcp add " + s.URL
+		case s.Enabled:
+			state = fmt.Sprintf("on, %d tools", s.ToolCount)
+		case s.ToolCount > 0:
+			state = fmt.Sprintf("connected, %d tools (disabled)", s.ToolCount)
+		default:
+			state = "registered — /enable " + s.Label + " to connect"
+		}
+		trust := s.Trust
+		if trust == "" {
+			trust = "ask"
+		}
+		b.WriteString(fmt.Sprintf("  • %-26s %s  [%s]  trust: %s\n", s.Label, s.URL, state, trust))
+		if len(s.Held) > 0 {
+			b.WriteString(fmt.Sprintf("      held until you accept them (new or changed since you accepted its list): %s  —  /mcp confirm %s [tool…]\n", strings.Join(s.Held, ", "), s.Label))
+		}
+	}
+	b.WriteString("  (trust: ask = each gated call prompts · allow = runs without prompts · deny = refused.  /mcp trust <label> <mode>)")
+	return strings.TrimRight(b.String(), "\n")
+}
+
+func (m *model) mcpConfirm(rest string) tea.Cmd {
+	parts := strings.Fields(rest)
+	if len(parts) == 0 {
+		m.sysChat("usage: /mcp confirm <url|label> [tool…]   (accepts the held tools' current definitions; with no tool named, all of them)")
+		return nil
+	}
+	label, done, err := m.cfg.MCP.Confirm(parts[0], parts[1:])
+	switch {
+	case err != nil:
+		m.sysChat("✗ " + err.Error())
+	case len(done) == 0:
+		m.sysChat("nothing held on " + label + " to accept")
+	default:
+		m.sysChat(fmt.Sprintf("✓ %s: accepted %s — the model sees their current definitions from its next turn", label, strings.Join(done, ", ")))
+	}
+	return nil
 }
 
 func (m *model) handleGitHub(arg string) tea.Cmd {
@@ -574,6 +601,7 @@ func peerCommands() []*slashCommand {
 				{Syntax: "/mcp", Desc: "list connected remote MCP servers + state"},
 				{Syntax: "/mcp add <url>", Desc: "connect an MCP tool server (a browser opens only if it asks for sign-in) — its tools arrive with trust: ask"},
 				{Syntax: "/mcp trust <label> <ask|allow|deny>", Desc: "live trust for a server's tools: allow = no per-call prompts, deny = refuse + hide"},
+				{Syntax: "/mcp confirm <label> [tool…]", Desc: "accept the tools a server holds (new or changed since you accepted its list): the model sees their current definitions; with no tool named, all of them"},
 				{Syntax: "/mcp remove <url>", Desc: "disconnect a remote MCP server and forget it"},
 			}},
 		{Names: []string{"/peer"}, Section: "mcp", Run: slashPeer,

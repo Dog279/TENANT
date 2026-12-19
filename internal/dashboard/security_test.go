@@ -230,6 +230,7 @@ var reviewedMutations = map[string]confirmGate{
 	"POST /eval/quality-model/clear":              noStep,
 	"POST /mcp/connect":                           noStep,
 	"POST /mcp/remove":                            always,
+	"POST /mcp/confirm":                           always,
 	"POST /mcp/trust":                             unless("mode", "ask", "deny"),
 	"POST /integrations/save":                     noStep,
 	"POST /integrations/test":                     noStep,
