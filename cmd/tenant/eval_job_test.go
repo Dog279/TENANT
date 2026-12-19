@@ -177,3 +177,21 @@ func TestEvalTurnsStayOutOfRunsDB(t *testing.T) {
 		t.Fatalf("eval turns in the operator's runs.db: %d (err = %v), want none", len(runs), err)
 	}
 }
+
+func TestCmdEval_OutWritesTheReport(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "run.json")
+	if err := cmdEval(context.Background(), []string{"--subset", "smoke", "--backend", "echo", "--quiet", "--out", p}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rep eval.Report
+	if err := json.Unmarshal(data, &rep); err != nil {
+		t.Fatalf("--out file is not a report: %v\n%s", err, data)
+	}
+	if rep.Subset != eval.SubsetSmoke || len(rep.Results) == 0 || rep.Aggregates.PassCount != len(rep.Results) {
+		t.Fatalf("--out report = subset %q, %d results, %d passed", rep.Subset, len(rep.Results), rep.Aggregates.PassCount)
+	}
+}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -53,6 +54,7 @@ func cmdEval(ctx context.Context, args []string) error {
 	)
 	fs.StringVar(&subset, "subset", "smoke", "task subset to run: smoke | fitness | ui | full | vision | tool-loop")
 	fs.IntVar(&jOpts.concurrency, "concurrency", 1, "live mode: run up to N tasks at once (>1 parallelizes; web/Chrome tasks auto-serialize). 1 = sequential (TEN-221)")
+	fs.StringVar(&jOpts.out, "out", "", "also write the JSON report to this file, rewritten as each task finishes, so a stopped run keeps the tasks that finished and how long each took")
 	fs.DurationVar(&jOpts.taskTimeout, "task-timeout", 10*time.Minute, "live mode: max wall-time per task before it's failed (0 = unlimited). Bounds a runaway on a flaky endpoint (TEN-222)")
 	fs.BoolVar(&jsonOut, "json", false, "emit JSON report to stdout instead of the terminal table")
 	fs.BoolVar(&quiet, "quiet", false, "print only the one-line summary")
@@ -136,11 +138,8 @@ func cmdEval(ctx context.Context, args []string) error {
 	case jsonOut:
 		return eval.WriteJSON(os.Stdout, rep)
 	case quiet:
-		fmt.Fprintf(os.Stdout, "eval %s · overall %.1f · passed %d/%d · %dms\n",
-			rep.Subset, rep.Aggregates.Overall,
-			rep.Aggregates.PassCount,
-			rep.Aggregates.PassCount+rep.Aggregates.FailCount,
-			rep.Aggregates.TotalElapsed)
+		ag := rep.Aggregates
+		fmt.Fprintf(os.Stdout, "eval %s · overall %.1f · passed %d/%d · %dms\n", rep.Subset, ag.Overall, ag.PassCount, ag.PassCount+ag.FailCount, ag.TotalElapsed)
 	default:
 		eval.WriteTerminal(os.Stdout, rep)
 	}
@@ -253,6 +252,7 @@ func runEvalToReportWithSoul(ctx context.Context, c *commonFlags, pf *pluginFlag
 	}
 	h.Concurrency = jOpts.concurrency
 	h.TaskTimeout = jOpts.taskTimeout
+	h.Partial = partialReportWriter(ctx, jOpts.out)
 	if sub != eval.SubsetSmoke {
 		if lc, lerr := loadLaunchConfig(c.cfgDir); lerr == nil {
 			jOpts = applyQualityConfig(jOpts, lc)
@@ -279,6 +279,23 @@ type qualityOpts struct {
 	keyEnv      string
 	concurrency int
 	taskTimeout time.Duration
+	out         string
+}
+
+func partialReportWriter(ctx context.Context, path string) func(*eval.Report) {
+	if path == "" {
+		return nil
+	}
+	return func(rep *eval.Report) {
+		var b bytes.Buffer
+		err := eval.WriteJSON(&b, rep)
+		if err == nil {
+			err = fsperm.Replace(path, b.Bytes())
+		}
+		if err != nil {
+			eval.NotSaved.Log(ctx, "record", "report", "path", path, "err", err)
+		}
+	}
 }
 
 func applyQualityConfig(jOpts qualityOpts, lc *launchConfig) qualityOpts {

@@ -48,3 +48,35 @@ func TestHarness_ProgressHook(t *testing.T) {
 		mu.Unlock()
 	}
 }
+
+func TestHarness_PartialReports(t *testing.T) {
+	for _, conc := range []int{1, 3} {
+		h, err := LoadHarness(EmbeddedTasks, nil)
+		if err != nil {
+			t.Fatalf("load: %v", err)
+		}
+		h.Concurrency = conc
+		var mu sync.Mutex
+		var snaps []*Report
+		h.Partial = func(r *Report) {
+			mu.Lock()
+			snaps = append(snaps, r)
+			mu.Unlock()
+		}
+		rep, err := h.Run(context.Background(), SubsetSmoke)
+		if err != nil {
+			t.Fatalf("conc=%d run: %v", conc, err)
+		}
+		if len(snaps) != len(rep.Results) || len(rep.Results) == 0 {
+			t.Fatalf("conc=%d: %d partial reports for %d results", conc, len(snaps), len(rep.Results))
+		}
+		for i, s := range snaps {
+			if len(s.Results) != i+1 || s.Subset != SubsetSmoke || s.Aggregates.PassCount+s.Aggregates.FailCount+s.Aggregates.SkippedCount+s.Aggregates.UngradedCount == 0 {
+				t.Fatalf("conc=%d: partial %d has %d results, subset %q, aggregates %+v", conc, i, len(s.Results), s.Subset, s.Aggregates)
+			}
+		}
+		if last := snaps[len(snaps)-1]; last.Aggregates.PassCount != rep.Aggregates.PassCount {
+			t.Fatalf("conc=%d: last partial passed %d, final %d", conc, last.Aggregates.PassCount, rep.Aggregates.PassCount)
+		}
+	}
+}
