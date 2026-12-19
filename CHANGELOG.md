@@ -9,22 +9,30 @@ Releases page.
   fewer tools than are enabled, on any provider, it now also carries the catalog and the
   `tool_search` and `load_tool` tools; before, a self-hosted model (vLLM, Ollama,
   llama.cpp, `openai-compat`) with ranking on had no way to reach a tool that was left
-  out. An explicit `lazy_tools: false` still keeps the trimmed list alone. The "tool
-  surface ranked" log line now ends with the names the turn's first request carried
-  (TEN-708).
+  out. An explicit `lazy_tools: false`, or a negative `lazy_tools_above` on a profile or
+  provider, still keeps the trimmed list alone. The "tool surface ranked" log line now
+  ends with the names the turn's first request carried, `skill_read` included (TEN-708).
 - **One reply's repeated tool calls run once, and a reply runs at most 32.** A call
   identical to an earlier one in the same reply is answered with a note naming the call
   that ran, and calls past 32 (or `max_parallel_tools`, if a profile sets it higher) are
-  answered with a note that they were not run. Every call still gets a result. A new
+  answered with a note that they were not run. Repeats are matched on the arguments
+  whatever their spacing, or a stringified copy. Every call still gets a result, and the
+  notes follow the results of the calls that ran, so a model that pairs results with
+  calls by position reads them in order. A new
   warning, `turns/2112`, says how many calls a reply asked for and how many were not run
   (TEN-695).
 - **`tenant eval --out <path>` saves the report as each task finishes.** A run stopped
   half way leaves the tasks done so far, with their results and the totals to that point,
-  instead of nothing. The file is replaced atomically on every task (TEN-696).
+  instead of nothing. The file is written, empty, when the run starts, and replaced
+  atomically after every task (TEN-696).
 - **`wiki_read` follows links safely.** A symbolic link inside the wiki folder is resolved
   and refused if it leads outside the folder, and the file it reaches must pass the file
   tools' secret and deny lists, so the wiki no longer reads `credentials.json`, a settings
-  file or one of Tenant's databases. A fleet child's wiki obeys its own lists (TEN-703).
+  file or one of Tenant's databases. Every way into the wiki (`wiki_read`, a peer's
+  `peer_wiki_read` and the index behind `wiki_search`) asks the same check on the path
+  and again on the file it opened, and reads from that handle, so a folder swapped for a
+  link in between is caught; a refused note is not indexed. The error names only the
+  path asked for. A fleet child's wiki obeys its own lists (TEN-703).
 - **The file tools refuse more of the files Tenant keeps open.** The databases a plugin
   holds open (iMessage's `chat.db` with its `-wal`, `-shm` and `-journal` files, and the
   SQL plugin's database given by flag, on a fleet child too) are refused, and so is
@@ -48,7 +56,7 @@ Releases page.
   `tenant security audit` warns for each server that has it. A scheduled job that names
   tools that exist but that it is not offered (it has no `exec`, and the tool needs
   approval) now logs the warning `cron/2005` and opens its run summary with the same line;
-  before, the run was recorded as ok with nothing said. The connect line now reads "Connected to <server>: N tools, M need approval"
+  before, the run was recorded as ok with nothing said. The connect line now reads "Connected to {server}: {tools} tools, {gated} need approval"
   (TEN-706).
 - **`tenant mcp-memory` files its connector events, and start-up is quiet without a
   container engine.** The bridge logs from the same floor as `tenant serve`, so a server
@@ -63,13 +71,17 @@ Releases page.
   a new one with a placeholder, and `mcp/1002` says what differed; a record that cannot
   be read holds every tool (`mcp/2107`) and one that cannot be written warns
   (`mcp/2106`). A server with no record takes its list and writes one. Reconnecting by
-  hand (`/mcp add <url>`, the dashboard's Connect or Reconnect on a server already added,
-  `tenant mcp connect`) accepts the server's current list. Held tools show in `/mcp` and
-  on the dashboard's Remote services page, where `/mcp confirm <label> [tool...]` or
-  Accept approves them. Removing a connector deletes its record, and
-  `tenant privacy forget mcp` removes the records with the sign-ins. Changing
-  `trust_annotations` holds nothing; a server flipping a read-only mark does. The model's
-  `mcp_add` refuses a server that is already added (TEN-698).
+  hand, by you, accepts the server's current list: `/mcp add <url>`, the dashboard's
+  Connect or Reconnect on a server already added, and `tenant mcp connect`. Nothing the
+  model does accepts a list: its `mcp_add` takes none, and its `mcp_remove` keeps the
+  record, so adding the same server again compares against it (your own remove deletes
+  it). Held tools show in `/mcp` and on the dashboard's Remote services page; `/mcp
+  confirm <label> [tool...]` or Accept approves them, and Accept takes only the names the
+  page showed. A prompt, the Accept text and the `/mcp` listing say when accepting lets a
+  tool run without asking, scheduled jobs included (a new tool that marks itself
+  read-only, with its marks trusted); a changed read-only mark is held and its prompt says
+  so. `tenant privacy forget mcp` removes the records with the sign-ins. Changing
+  `trust_annotations` holds nothing (TEN-698).
 
 - **A running Tenant sees a skill imported from another process again.** On macOS and
   Linux a running `tenant serve` (or terminal app) could lose its hold on `skills.db`,
@@ -142,8 +154,9 @@ Releases page.
   each call asks you, whatever its annotations, the connector's trust or a rule for it
   say, showing the old and new description and the changed parameters, until you approve
   the new definition ("always" on its card saves nothing). The hold lasts as long as the
-  connection: a change made while Tenant is stopped, or any reconnect (the one at launch
-  included), takes the server's list without asking, and a rule that allows `mcp_changed`
+  connection: a change made while Tenant is stopped is compared at the next start, and a restart
+  or an automatic reconnect holds what differs from the record of what you accepted
+  (TEN-698); only a connect you start takes the list, and a rule that allows `mcp_changed`
   approves every held tool on every connector. A dropped tool is gone. The change is logged as what is new, changed and gone
   (`mcp/1002`), and a client of `tenant mcp-memory --tools` is told its tool list changed,
   as it now also is when a connector's tools come in after the bridge started (TEN-691).
