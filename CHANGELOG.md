@@ -29,9 +29,10 @@ Releases page.
   and refused if it leads outside the folder, and the file it reaches must pass the file
   tools' secret and deny lists, so the wiki no longer reads `credentials.json`, a settings
   file or one of Tenant's databases. Every way into the wiki (`wiki_read`, a peer's
-  `peer_wiki_read` and the index behind `wiki_search`) asks the same check on the path
-  and again on the file it opened, and reads from that handle, so a folder swapped for a
-  link in between is caught; a refused note is not indexed. The error names only the
+  `peer_wiki_read` and the index behind `wiki_search`) asks the same check on the path,
+  opens the file through a traversal-safe root of the wiki folder, checks the opened file
+  and reads from that handle, so a folder swapped for a link in between cannot be read
+  through; a refused note is not indexed. The error names only the
   path asked for. A fleet child's wiki obeys its own lists (TEN-703).
 - **The file tools refuse more of the files Tenant keeps open.** The databases a plugin
   holds open (iMessage's `chat.db` with its `-wal`, `-shm` and `-journal` files, and the
@@ -75,7 +76,12 @@ Releases page.
   Connect or Reconnect on a server already added, and `tenant mcp connect`. Nothing the
   model does accepts a list: its `mcp_add` takes none, and its `mcp_remove` keeps the
   record, so adding the same server again compares against it (your own remove deletes
-  it). Held tools show in `/mcp` and on the dashboard's Remote services page; `/mcp
+  it). A server's address has one normal form (scheme and host in lower case, the default
+  port, a fragment and a trailing slash dropped), so a respelled address is the same server
+  and the same record. When the model adds an address with no record but a record exists
+  for that scheme, host and port, the list is compared against that record and what differs
+  is held; with several such records, or one that cannot be read, every tool is held. Only
+  a host with no record at all is a first connect. Held tools show in `/mcp` and on the dashboard's Remote services page; `/mcp
   confirm <label> [tool...]` or Accept approves them, and Accept takes only the names the
   page showed. A prompt, the Accept text and the `/mcp` listing say when accepting lets a
   tool run without asking, scheduled jobs included (a new tool that marks itself
