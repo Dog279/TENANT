@@ -11,14 +11,10 @@ import (
 	"tenant/internal/model"
 )
 
-// A borderline-similar NEW fact judged "supersedes" must: insert the new fact
-// (with an event-time start), close the old fact's validity (valid_to=now),
-// and soft-supersede it — a recorded transition, not an orphan (Phase 2).
 func TestRun_SupersedesRecordsTransition(t *testing.T) {
 	s := newScaffold(t)
 	ctx := context.Background()
 
-	// Pre-seed the old fact with an OLD last_confirmed + an importance signal.
 	old := time.Now().UTC().Add(-48 * time.Hour)
 	oldID, err := s.sstore.Insert(ctx, &semantic.Fact{
 		AgentID: "test-agent", Visibility: semantic.VisibilityPrivate,
@@ -33,14 +29,12 @@ func TestRun_SupersedesRecordsTransition(t *testing.T) {
 	}
 
 	ep := s.insertEpisode("I just switched jobs to Globex", "noted", vecA())
-	// extractBatch → facts JSON; classifyBorderline → "supersedes". Route by prompt.
 	s.fakeLLM.GenerateFn = func(_ context.Context, req model.GenerateRequest) (*model.GenerateResponse, error) {
 		if len(req.Messages) > 0 && strings.Contains(req.Messages[0].Content, "verdict") {
 			return &model.GenerateResponse{Text: `{"verdict":"supersedes"}`, FinishReason: "stop"}, nil
 		}
 		return &model.GenerateResponse{Text: `{"facts":[{"fact":"User works at Globex.","confidence":0.9,"importance":8,"source_episode_ids":[` + strconv.FormatInt(ep, 10) + `]}]}`, FinishReason: "stop"}, nil
 	}
-	// New fact embedding ~0.82 cosine to old [1,0,0,0] → borderline band [0.80,0.85).
 	scriptEmbeddings(s.fakeEmb, [][]float32{{0.82, 0.5724, 0, 0}})
 
 	res, err := s.distiller().Run(ctx, 0)
@@ -51,7 +45,6 @@ func TestRun_SupersedesRecordsTransition(t *testing.T) {
 		t.Fatalf("want 1 superseded + 1 inserted, got %+v", res)
 	}
 
-	// Old fact: soft-superseded + event-time closed.
 	oldFact, err := s.sstore.Get(ctx, oldID)
 	if err != nil {
 		t.Fatal(err)
@@ -64,7 +57,6 @@ func TestRun_SupersedesRecordsTransition(t *testing.T) {
 		t.Error("old fact's valid_to should be set (event-time closed)")
 	}
 
-	// New fact: live, with an event-time start.
 	live, _ := s.sstore.List(ctx, semantic.ListFilter{AgentIDs: []string{"test-agent"}})
 	if len(live) != 1 || live[0].Fact != "User works at Globex." {
 		t.Fatalf("expected exactly the new fact live, got %d: %+v", len(live), live)

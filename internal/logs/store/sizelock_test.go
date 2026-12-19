@@ -11,12 +11,6 @@ import (
 	"testing"
 )
 
-// TestSizeKeepsTheDatabaseLocked: Size runs at every open of the log book and
-// on every housekeeping pass, in the process that has logbook.db open. It
-// must not open the file itself: closing any descriptor of a file drops
-// every POSIX lock the process holds on it, SQLite's included (TEN-701).
-// The lock is looked for from another process: F_GETLK never reports the
-// caller's own.
 func TestSizeKeepsTheDatabaseLocked(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "logbook.db")
 	s := open(t, path, "boot-1")
@@ -32,8 +26,6 @@ func TestSizeKeepsTheDatabaseLocked(t *testing.T) {
 	}
 }
 
-// probeSQLiteLock asks a child process whether a lock is held on SQLite's
-// SHARED range of path (PENDING_BYTE + 2, 510 bytes): "held" or "free".
 func probeSQLiteLock(t *testing.T, path string) string {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperLockProbe$")
@@ -51,7 +43,6 @@ func probeSQLiteLock(t *testing.T, path string) string {
 	return ""
 }
 
-// TestHelperLockProbe is the child probeSQLiteLock runs; on its own it does nothing.
 func TestHelperLockProbe(t *testing.T) {
 	path := os.Getenv("TENANT_LOCK_PROBE")
 	if path == "" {

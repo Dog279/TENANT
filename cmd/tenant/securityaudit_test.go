@@ -15,9 +15,6 @@ var (
 	dryRunProbe = surfaceProbe{Surface: surfaceLocal, Backend: "restricted", Mode: "dry-run", Isolation: "process", Caps: &sbxCaps{Isolation: "process"}}
 )
 
-// The audit's execution block is the live resolved profiles (TEN-345): the
-// built-in backend per surface, with the reason when it fell back to the host,
-// and host exec allow critical only where commands really run on the host.
 func TestSecurityAuditExecutionFromLiveProfiles(t *testing.T) {
 	resetExecProfiles(t)
 	cfgDir, dataDir := t.TempDir(), t.TempDir()
@@ -27,7 +24,7 @@ func TestSecurityAuditExecutionFromLiveProfiles(t *testing.T) {
 		t.Fatalf("host fallback + exec allow must be critical: err=%v findings=%+v", err, report.Findings)
 	}
 	if len(report.Execution.Surfaces) != len(execSurfaces) || report.Execution.Isolation != "none" ||
-		report.Execution.Surfaces[len(report.Execution.Surfaces)-1].Fallback != "no restricted backend on linux: restricted is macOS-only" { // cron; interactive surfaces are host by choice (TEN-489)
+		report.Execution.Surfaces[len(report.Execution.Surfaces)-1].Fallback != "no restricted backend on linux: restricted is macOS-only" {
 		t.Fatalf("execution = %+v", report.Execution)
 	}
 	var host securityFinding
@@ -40,8 +37,6 @@ func TestSecurityAuditExecutionFromLiveProfiles(t *testing.T) {
 		t.Errorf("execution.host must name the surfaces and why: %+v", host)
 	}
 
-	// The operator names restricted for local: not host exec any more, whatever
-	// this OS has (enforcing and missing, it runs nothing: a warning).
 	stg := &settings{ExecProfiles: map[string]execProfileSetting{"local": {Backend: "restricted"}}}
 	if err := stg.Save(cfgDir, "main"); err != nil {
 		t.Fatal(err)
@@ -52,8 +47,6 @@ func TestSecurityAuditExecutionFromLiveProfiles(t *testing.T) {
 	}
 }
 
-// `tenant permissions effective` reports the surface's resolved exec profile
-// and its exceptions, not a hard-coded host.
 func TestPermissionsEffectiveExecutionProfile(t *testing.T) {
 	resetExecProfiles(t)
 	t.Cleanup(func() { defaultExecProfiles.LoadExceptions(nil) })
@@ -72,7 +65,7 @@ func TestPermissionsEffectiveExecutionProfile(t *testing.T) {
 	if report.Execution.Backend != "host" || p.Surface != "discord" || p.Fallback != "" || !slices.Equal(p.Exceptions, []string{work}) {
 		t.Fatalf("discord execution = %+v", report.Execution)
 	}
-	if local := runPermissionsEffectiveJSON(t, "--config", cfgDir, "--data", dataDir).Execution.Profile; local.Backend != "host" || local.Fallback != "" { // host by choice (TEN-489)
+	if local := runPermissionsEffectiveJSON(t, "--config", cfgDir, "--data", dataDir).Execution.Profile; local.Backend != "host" || local.Fallback != "" {
 		t.Fatalf("local execution = %+v", local)
 	}
 }
@@ -111,9 +104,6 @@ func TestEvaluateSecurityAudit(t *testing.T) {
 			wantCritical: 0,
 		},
 		{
-			// Merged reality: browser_no_sandbox opt-in is the one critical here;
-			// the remote reader is an opt-in warning; egress is guarded (TEN-307)
-			// so there is no unrestricted-egress finding.
 			name: "web exposes sandbox reader and egress state",
 			report: securityAuditReport{
 				Browser: browserAudit{Enabled: true, NoSandbox: true},
@@ -155,8 +145,6 @@ func TestEvaluateSecurityAudit(t *testing.T) {
 			wantFindingID: "permissions.destructive-allow",
 		},
 		{
-			// TEN-345: exec allowed on the restricted sandbox, even in dry run,
-			// is not host exec; the dry run is a warning of its own.
 			name: "exec allow on a restricted profile is not host exec",
 			report: securityAuditReport{
 				Permissions: effectivePermissions{Categories: map[string]effectiveCategory{catExec: {Mode: "allow"}}},
@@ -247,8 +235,6 @@ func TestConfiguredListeners(t *testing.T) {
 	if len(got) != 4 {
 		t.Fatalf("listeners = %d, want 4: %+v", len(got), got)
 	}
-	// The dashboard's LAN listener is off unless asked for. On, it is HTTPS
-	// behind the dashboard's sign-in, so on every interface it is no finding.
 	if got[3].Name != "dashboard-lan" || got[3].Enabled {
 		t.Errorf("the LAN listener nobody asked for = %+v", got[3])
 	}
@@ -261,7 +247,7 @@ func TestConfiguredListeners(t *testing.T) {
 	if got[0].Name != "dashboard" || got[0].Loopback || !got[0].TLS || !got[0].Auth {
 		t.Errorf("dashboard listener = %+v", got[0])
 	}
-	if got[1].Name != "mcp-sse" || !got[1].Loopback || got[1].TLS || !got[1].Auth { // a bearer token, plain HTTP
+	if got[1].Name != "mcp-sse" || !got[1].Loopback || got[1].TLS || !got[1].Auth {
 		t.Errorf("mcp listener = %+v", got[1])
 	}
 	if got[2].Name != "peer" || got[2].Loopback || !got[2].TLS || !got[2].Auth {
@@ -287,10 +273,6 @@ func TestSecurityAuditJSON(t *testing.T) {
 }
 
 func TestSecurityAuditCriticalExit(t *testing.T) {
-	// Post-audit-merge the default web config is SAFE (sandbox on, reader off,
-	// egress guarded), so a critical finding now requires an explicitly unsafe
-	// setting. browser_no_sandbox=true plus the opt-in reader gives one critical
-	// (browser.no-sandbox) and one warning (web.remote-reader).
 	t.Setenv("TENANT_WEB_READER", "true")
 	cfgDir, dataDir := t.TempDir(), t.TempDir()
 	lc := &launchConfig{
@@ -327,10 +309,6 @@ func hasSecurityFinding(findings []securityFinding, id string) bool {
 	return false
 }
 
-// captureTenantStdout runs fn with stdout redirected to a pipe. The pipe is
-// drained while fn writes: output larger than the pipe buffer (a few KiB on
-// Windows, which the multi-surface audit report exceeds) would otherwise block
-// fn forever.
 func captureTenantStdout(t *testing.T, fn func() error) (string, error) {
 	t.Helper()
 	r, w, err := os.Pipe()

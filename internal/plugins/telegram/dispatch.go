@@ -1,11 +1,5 @@
 package telegram
 
-// Dispatcher is the Telegram plugin's one tool (TEN-526): a message to the
-// operator's own chat with the bot. There is no chat id parameter: a bot can
-// only write to someone who wrote to it first, and the operator is the one
-// it is for. Gated like discord's send: denied unless AllowSend or Confirm
-// approves.
-
 import (
 	"context"
 	"encoding/json"
@@ -18,21 +12,12 @@ import (
 	"tenant/internal/model"
 )
 
-// ActionSendMessage is the action id handed to Policy.Confirm. Exported so
-// the host files it under the send category by identity.
 const ActionSendMessage = "sends a Telegram message"
 
-// chunkRunes is one message's share of text. Telegram's MessageLimit counts
-// UTF-16 units and a rune is at most two, so half the limit in runes always
-// fits.
 const chunkRunes = MessageLimit / 2
 
-// maxChunks caps the messages one call sends: a longer text is refused, not
-// sent as a flood.
 const maxChunks = 8
 
-// Policy gates the send by blast radius, as discord.Policy does. Nil Confirm
-// with !AllowSend is a hard deny.
 type Policy struct {
 	AllowSend bool
 	Confirm   func(ctx context.Context, action, detail string) bool
@@ -50,20 +35,16 @@ func (p Policy) gate(ctx context.Context, action, detail string) error {
 		"This is a blast-radius boundary, not a bug", action)
 }
 
-// Dispatcher implements the host's tool dispatcher for Telegram.
 type Dispatcher struct {
 	c        *Client
-	operator func() (string, error) // the operator's user id, read at each send: it may be set after launch
+	operator func() (string, error)
 	policy   Policy
 }
 
-// NewDispatcher wires a client, the operator's id and a Policy. c may be nil:
-// the dispatcher then only lists its tool, for the stub catalog.
 func NewDispatcher(c *Client, operator func() (string, error), policy Policy) *Dispatcher {
 	return &Dispatcher{c: c, operator: operator, policy: policy}
 }
 
-// Tools lists telegram_send_message.
 func (d *Dispatcher) Tools() []model.ToolSpec {
 	return []model.ToolSpec{{
 		Name: "telegram_send_message",
@@ -75,7 +56,6 @@ func (d *Dispatcher) Tools() []model.ToolSpec {
 	}}
 }
 
-// Dispatch runs a call. Failures are tool results (isErr), never Go errors.
 func (d *Dispatcher) Dispatch(ctx context.Context, call model.ToolCall) (string, bool, error) {
 	if d.c == nil {
 		return "telegram is not configured — run /configure telegram, or relaunch with --telegram --telegram-bot-token=<token>", true, nil
@@ -96,8 +76,6 @@ func (d *Dispatcher) Dispatch(ctx context.Context, call model.ToolCall) (string,
 	return msg, false, nil
 }
 
-// send checks the text and the operator, asks the policy, then posts the
-// text in chunks.
 func (d *Dispatcher) send(ctx context.Context, text string) (string, error) {
 	text = strings.TrimSpace(text)
 	runes := utf8.RuneCountInString(text)
@@ -124,7 +102,6 @@ func (d *Dispatcher) send(ctx context.Context, text string) (string, error) {
 	return fmt.Sprintf("sent %d message(s) to the operator on Telegram", len(chunks)), nil
 }
 
-// chat is the operator's private chat: its id is the operator's user id.
 func (d *Dispatcher) chat() (int64, error) {
 	var op string
 	if d.operator != nil {
@@ -145,7 +122,6 @@ func (d *Dispatcher) chat() (int64, error) {
 	return id, nil
 }
 
-// chunk splits s into pieces of at most chunkRunes runes. Empty s: none.
 func chunk(s string) []string {
 	var out []string
 	for r := []rune(s); len(r) > 0; {
@@ -156,7 +132,6 @@ func chunk(s string) []string {
 	return out
 }
 
-// clip shortens s to n runes for an approval prompt.
 func clip(s string, n int) string {
 	r := []rune(s)
 	if len(r) <= n {

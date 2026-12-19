@@ -13,9 +13,6 @@ import (
 	"time"
 )
 
-// TestMain lets the test binary stand in for a second Tenant process that
-// changes the same fleet.json (see multiproc_test.go), or for the machines of
-// a fleet (see link_scale_test.go).
 func TestMain(m *testing.M) {
 	if mode := os.Getenv(helperEnv); mode != "" {
 		run := helperProcess
@@ -33,7 +30,6 @@ func TestMain(m *testing.M) {
 
 var linuxBox = Reported{OS: "linux", User: "root", Version: "1.2.3", Sandbox: "host", Ceiling: "full"}
 
-// master is a master's config dir: its identity and its fleet.json.
 type master struct {
 	dir   string
 	id    Identity
@@ -63,16 +59,11 @@ func newIdentity(t *testing.T) Identity {
 	return id
 }
 
-// sum256 is the lowercase hex SHA-256 of b: how the audit log hashes its
-// records and a call's arguments and result. (Certificates are pinned by
-// SHA-384, fingerprintOf; the audit log is not.)
 func sum256(b []byte) string {
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
 }
 
-// keyHashOf is the hash of an enrollment code's key, which the master knows
-// the code by (Store.enroll).
 func keyHashOf(t testing.TB, code string) string {
 	t.Helper()
 	ec, err := parseEnrollCode(code)
@@ -82,7 +73,6 @@ func keyHashOf(t testing.TB, code string) string {
 	return hashKey(ec.key().PublicKey().Bytes())
 }
 
-// add enrolls a machine without the network and brings it to state.
 func (m *master) add(t *testing.T, name string, state State) (Machine, Identity) {
 	t.Helper()
 	child := newIdentity(t)
@@ -121,8 +111,6 @@ func (m *master) addIdentity(t *testing.T, name string, state State, child Ident
 	return mach
 }
 
-// must wraps a call that returns a value and an error: must(f())(t) is the
-// value, and a failed test if there was an error.
 func must[T any](v T, err error) func(testing.TB) T {
 	return func(t testing.TB) T {
 		t.Helper()
@@ -133,13 +121,6 @@ func must[T any](v T, err error) func(testing.TB) T {
 	}
 }
 
-// handshake makes one real TLS connection over loopback between a server
-// using server and a client using client. It returns the server's view of
-// the connection when its handshake succeeded, the server's handshake error,
-// and what the client got: nil only if it read the server's greeting, which
-// the server sends after its own handshake. (In TLS 1.3 a client finishes its
-// handshake before the server has judged its certificate, so only the read
-// tells.)
 func handshake(t *testing.T, server, client *tls.Config) (state *tls.ConnectionState, serverErr, clientErr error) {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -179,11 +160,6 @@ func handshake(t *testing.T, server, client *tls.Config) (state *tls.ConnectionS
 	return r.state, r.err, clientErr
 }
 
-// fleetFiles makes a master's and a child's files the way the package does,
-// each saved more than once, and returns the ones that hold a key or decide
-// who is trusted. The master's directory is made by the package; the child's
-// is there already and open to everyone, as a directory an installer made
-// might be.
 func fleetFiles(t *testing.T) []string {
 	t.Helper()
 	masterDir := filepath.Join(t.TempDir(), "master")
@@ -215,7 +191,6 @@ func fleetFiles(t *testing.T) []string {
 	return []string{StorePath(masterDir), MasterIdentityPath(masterDir), ChildPath(childDir), ChildIdentityPath(childDir)}
 }
 
-// underAFile is a path nothing can be created at: its parent is a file.
 func underAFile(t *testing.T, name string) string {
 	t.Helper()
 	file := filepath.Join(t.TempDir(), "a-file")

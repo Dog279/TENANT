@@ -1,11 +1,5 @@
 package main
 
-// peertuictl.go adapts the federation peer store to tui.PeerControl — the
-// `/peer` (list/show/remove) and `/configure peer` (share editor) surfaces
-// (TEN-188). It loads peers.json fresh per operation so changes made by the
-// `tenant peer` CLI or confirmed mid-session by the listener are reflected; a
-// SetShare write lands on the in-process listener via its mtime-cached reload.
-
 import (
 	"context"
 	"fmt"
@@ -18,24 +12,13 @@ import (
 )
 
 type peerTUIControl struct {
-	cfgDir string
-	// serve (re)starts the in-process peer listener bound to an address and
-	// returns the bound address. Injected by cmdTUI (it captures the live
-	// stores/broker). nil ⇒ /peer serve is unavailable in this session.
-	serve func(addr string) (string, error)
-	// reconnect (re)dials every paired peer and brings their shared tools live
-	// for the running agent (the same path used at launch). Injected by cmdTUI
-	// (it captures the live tool mux). nil ⇒ unavailable.
+	cfgDir    string
+	serve     func(addr string) (string, error)
 	reconnect func()
-	// stats returns the live per-peer federated-search counters (drift tracking).
-	// Injected by cmdTUI (captures the tool mux). nil ⇒ no stats.
-	stats func() []tui.PeerFedStat
-	// health returns live per-peer liveness from the heartbeat (TEN-250).
-	// Injected by cmdTUI/serve (captures the health registry). nil ⇒ no status.
-	health func() []tui.PeerHealth
+	stats     func() []tui.PeerFedStat
+	health    func() []tui.PeerHealth
 }
 
-// Stats exposes the federation fan-out tally for `/peer stats`.
 func (p peerTUIControl) Stats() []tui.PeerFedStat {
 	if p.stats == nil {
 		return nil
@@ -43,7 +26,6 @@ func (p peerTUIControl) Stats() []tui.PeerFedStat {
 	return p.stats()
 }
 
-// Health exposes the live peer-liveness snapshot for `/peer` (TEN-250).
 func (p peerTUIControl) Health() []tui.PeerHealth {
 	if p.health == nil {
 		return nil
@@ -51,7 +33,6 @@ func (p peerTUIControl) Health() []tui.PeerHealth {
 	return p.health()
 }
 
-// peerFedStatsView adapts the mux's federation counters to the TUI view type.
 func peerFedStatsView(mux *toolMux) func() []tui.PeerFedStat {
 	return func() []tui.PeerFedStat {
 		src := mux.FederationStats()
@@ -66,8 +47,6 @@ func peerFedStatsView(mux *toolMux) func() []tui.PeerFedStat {
 	}
 }
 
-// Serve (re)starts the peer listener bound to addr (TEN-239 follow-up: in-TUI
-// `/peer serve`). Empty addr ⇒ a reachable default. Returns the bound address.
 func (p peerTUIControl) Serve(addr string) (string, error) {
 	if p.serve == nil {
 		return "", fmt.Errorf("peer serve isn't available in this session")
@@ -75,8 +54,6 @@ func (p peerTUIControl) Serve(addr string) (string, error) {
 	return p.serve(addr)
 }
 
-// Reconnect re-dials paired peers so their shared tools come live in the running
-// agent (without a relaunch). Returns how many dialable peers it's connecting.
 func (p peerTUIControl) Reconnect() (int, error) {
 	if p.reconnect == nil {
 		return 0, fmt.Errorf("peer reconnect isn't available in this session")
@@ -150,9 +127,6 @@ func (p peerTUIControl) SetShare(name, capability string, allow bool) (tui.PeerI
 	return peerInfoView(pr), nil
 }
 
-// Invite implements TEN-239 push-pairing for the TUI: mint a PIN + return a
-// run() that POSTs the pairing request (blocking on the peer's Approve/Deny) and
-// stores the peer on success. run is meant to run off the UI goroutine.
 func (p peerTUIControl) Invite(label, url string) (string, func(context.Context) (string, error), error) {
 	pin, err := peering.GeneratePIN()
 	if err != nil {
@@ -168,7 +142,6 @@ func (p peerTUIControl) Invite(label, url string) (string, func(context.Context)
 			return "", nil, err
 		}
 		lc.InstanceID = id
-		// Unsaved, the next invite would mint a different identity.
 		if err := lc.Save(p.cfgDir); err != nil {
 			return "", nil, fmt.Errorf("save instance id: %w", err)
 		}
@@ -200,9 +173,6 @@ func (p peerTUIControl) Invite(label, url string) (string, func(context.Context)
 		}); err != nil {
 			return "", err
 		}
-		// Fold the new peer's shared knowledge into the running agent immediately
-		// (no relaunch needed) — dials it + adopts its dispatcher so wiki_search
-		// fans out to it. (TEN-243)
 		if p.reconnect != nil {
 			p.reconnect()
 		}
@@ -211,8 +181,6 @@ func (p peerTUIControl) Invite(label, url string) (string, func(context.Context)
 	return peering.FormatPIN(pin), run, nil
 }
 
-// peerInfoView projects a stored peer to the TUI view (never exposes the token
-// value — only its state).
 func peerInfoView(pr *peering.Peer) tui.PeerInfo {
 	ts := "set"
 	switch {

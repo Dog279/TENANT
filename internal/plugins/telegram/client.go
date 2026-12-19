@@ -1,11 +1,3 @@
-// Package telegram is the Telegram Bot API client behind Tenant's Telegram
-// relay (docs/plans/gap2-channels-plan.md §3): long-poll getUpdates, plain-text
-// messages, inline-keyboard approval cards and file downloads, over net/http.
-// No webhook, so nothing listens.
-//
-// The bot token is in every URL (/bot<token>/<method>, /file/bot<token>/...).
-// It never appears in an error or an event: transport errors are stripped of
-// their URL, and Telegram's own descriptions of the token.
 package telegram
 
 import (
@@ -24,46 +16,37 @@ import (
 )
 
 const (
-	// MaxDownload is the Bot API's getFile ceiling.
-	MaxDownload = 20 << 20
-	// MessageLimit is sendMessage's per-message character cap.
+	MaxDownload  = 20 << 20
 	MessageLimit = 4096
 
 	defaultBase   = "https://api.telegram.org"
 	defaultPoll   = 50 * time.Second
-	pollGrace     = 10 * time.Second // a poll's deadline past its timeout
-	callTimeout   = 30 * time.Second // any other method
-	fileTimeout   = 2 * time.Minute  // one download of up to MaxDownload
-	maxRetryAfter = 30 * time.Second // a longer 429 wait fails the call
-	maxBody       = 8 << 20          // an API answer read past this is cut, and fails to decode
-	maxCallback   = 64               // callback_data's limit, in bytes
+	pollGrace     = 10 * time.Second
+	callTimeout   = 30 * time.Second
+	fileTimeout   = 2 * time.Minute
+	maxRetryAfter = 30 * time.Second
+	maxBody       = 8 << 20
+	maxCallback   = 64
 )
 
 var (
-	// ErrConflict is HTTP 409 from getUpdates: another client polls this
-	// token, or a webhook is set for the bot.
-	ErrConflict = errors.New("bot token in use elsewhere")
-	// ErrUnauthorized is HTTP 401: the token is wrong or revoked.
+	ErrConflict     = errors.New("bot token in use elsewhere")
 	ErrUnauthorized = errors.New("bot token wrong or revoked")
 )
 
-// Config configures a Client.
 type Config struct {
-	Token       string        // the bot token from BotFather
-	BaseURL     string        // "" = "https://api.telegram.org"; tests use an httptest URL
-	PollTimeout time.Duration // getUpdates long-poll timeout; 0 = 50s
-	HTTPClient  *http.Client  // nil = &http.Client{} with no Timeout (a client timeout would cut every long poll)
+	Token       string
+	BaseURL     string
+	PollTimeout time.Duration
+	HTTPClient  *http.Client
 }
 
-// Client calls the Bot API for one bot. It is safe for concurrent use.
 type Client struct {
 	token, base string
 	poll        time.Duration
 	http        *http.Client
 }
 
-// New checks cfg and returns its client. The token must be non-empty and made
-// of the characters a BotFather token has, so it cannot change the URL's shape.
 func New(cfg Config) (*Client, error) {
 	if cfg.Token == "" || !only(cfg.Token, ":_-") {
 		return nil, errors.New("telegram: the bot token is empty or malformed")
@@ -85,7 +68,6 @@ func New(cfg Config) (*Client, error) {
 	return c, nil
 }
 
-// User is a Telegram user or bot.
 type User struct {
 	ID        int64  `json:"id"`
 	IsBot     bool   `json:"is_bot"`
@@ -93,13 +75,11 @@ type User struct {
 	Username  string `json:"username"`
 }
 
-// Chat is the chat a message belongs to.
 type Chat struct {
 	ID   int64  `json:"id"`
-	Type string `json:"type"` // "private" | "group" | "supergroup" | "channel"
+	Type string `json:"type"`
 }
 
-// PhotoSize is one size of a photo; a message carries several.
 type PhotoSize struct {
 	FileID   string `json:"file_id"`
 	Width    int    `json:"width"`
@@ -107,7 +87,6 @@ type PhotoSize struct {
 	FileSize int64  `json:"file_size"`
 }
 
-// Document is a file sent as a file.
 type Document struct {
 	FileID   string `json:"file_id"`
 	FileName string `json:"file_name"`
@@ -115,22 +94,18 @@ type Document struct {
 	FileSize int64  `json:"file_size"`
 }
 
-// Message is the part of a Telegram message the relay reads.
 type Message struct {
-	MessageID int64       `json:"message_id"`
-	From      *User       `json:"from"`
-	Chat      Chat        `json:"chat"`
-	Date      int64       `json:"date"`
-	Text      string      `json:"text"`
-	Caption   string      `json:"caption"`
-	Photo     []PhotoSize `json:"photo"`
-	Document  *Document   `json:"document"`
-	// ForwardOrigin is set on a forwarded message: who first wrote it. Only
-	// its presence is read.
+	MessageID     int64           `json:"message_id"`
+	From          *User           `json:"from"`
+	Chat          Chat            `json:"chat"`
+	Date          int64           `json:"date"`
+	Text          string          `json:"text"`
+	Caption       string          `json:"caption"`
+	Photo         []PhotoSize     `json:"photo"`
+	Document      *Document       `json:"document"`
 	ForwardOrigin json.RawMessage `json:"forward_origin,omitempty"`
 }
 
-// CallbackQuery is a click on an inline-keyboard button.
 type CallbackQuery struct {
 	ID      string   `json:"id"`
 	From    User     `json:"from"`
@@ -138,33 +113,26 @@ type CallbackQuery struct {
 	Data    string   `json:"data"`
 }
 
-// Update is one item of getUpdates.
 type Update struct {
 	UpdateID      int64          `json:"update_id"`
 	Message       *Message       `json:"message"`
 	CallbackQuery *CallbackQuery `json:"callback_query"`
 }
 
-// Button is one inline-keyboard button: its text and its callback_data.
 type Button struct{ Text, Data string }
 
-// File is getFile's answer: FilePath is what Download takes.
 type File struct {
 	FileID   string `json:"file_id"`
 	FilePath string `json:"file_path"`
 	FileSize int64  `json:"file_size"`
 }
 
-// GetMe returns the bot's own user: the cheapest check of the token.
 func (c *Client) GetMe(ctx context.Context) (User, error) {
 	var u User
 	err := c.call(ctx, "getMe", struct{}{}, callTimeout, &u)
 	return u, err
 }
 
-// GetUpdates long-polls for the updates from offset on, waiting up to the
-// poll timeout for one to arrive. The request's deadline is the poll timeout
-// plus a grace, inside ctx's.
 func (c *Client) GetUpdates(ctx context.Context, offset int64) ([]Update, error) {
 	params := map[string]any{
 		"offset":          offset,
@@ -176,7 +144,6 @@ func (c *Client) GetUpdates(ctx context.Context, offset int64) ([]Update, error)
 	return ups, err
 }
 
-// inlineButton and markup are reply_markup's wire shape.
 type inlineButton struct {
 	Text         string `json:"text"`
 	CallbackData string `json:"callback_data"`
@@ -186,8 +153,6 @@ type markup struct {
 	InlineKeyboard [][]inlineButton `json:"inline_keyboard"`
 }
 
-// textParams is sendMessage's and editMessageText's body. No parse_mode: the
-// agent's answers hold code and underscores that Telegram's Markdown rejects.
 type textParams struct {
 	ChatID      int64   `json:"chat_id"`
 	MessageID   int64   `json:"message_id,omitempty"`
@@ -195,8 +160,6 @@ type textParams struct {
 	ReplyMarkup *markup `json:"reply_markup,omitempty"`
 }
 
-// keyboard builds reply_markup from rows: nil for nil rows (no field), an
-// explicit empty keyboard for empty ones.
 func keyboard(rows [][]Button) (*markup, error) {
 	if rows == nil {
 		return nil, nil
@@ -215,9 +178,6 @@ func keyboard(rows [][]Button) (*markup, error) {
 	return m, nil
 }
 
-// SendMessage posts text, as plain text, to a chat. rows == nil sends no
-// keyboard; otherwise each row is a line of callback buttons. Every send is a
-// Delivery activity, so a message that never arrived is recorded with its error.
 func (c *Client) SendMessage(ctx context.Context, chatID int64, text string, rows [][]Button) (_ Message, err error) {
 	ctx, act := event.Start(ctx, Delivery, "channel", chatID, "bytes", len(text))
 	defer act.End(&err)
@@ -233,9 +193,6 @@ func (c *Client) SendMessage(ctx context.Context, chatID int64, text string, row
 	return m, err
 }
 
-// EditMessageText rewrites a message in place. rows == nil leaves reply_markup
-// out; empty non-nil rows send an explicit empty keyboard, which removes the
-// buttons.
 func (c *Client) EditMessageText(ctx context.Context, chatID, messageID int64, text string, rows [][]Button) error {
 	if text == "" {
 		return errors.New("telegram editMessageText: empty text")
@@ -247,8 +204,6 @@ func (c *Client) EditMessageText(ctx context.Context, chatID, messageID int64, t
 	return c.call(ctx, "editMessageText", textParams{ChatID: chatID, MessageID: messageID, Text: text, ReplyMarkup: kb}, callTimeout, nil)
 }
 
-// AnswerCallbackQuery acknowledges a button click, with text shown to the
-// clicker ("" for none).
 func (c *Client) AnswerCallbackQuery(ctx context.Context, callbackID, text string) error {
 	if callbackID == "" {
 		return errors.New("telegram answerCallbackQuery: empty callback id")
@@ -260,7 +215,6 @@ func (c *Client) AnswerCallbackQuery(ctx context.Context, callbackID, text strin
 	return c.call(ctx, "answerCallbackQuery", params, callTimeout, nil)
 }
 
-// GetFile resolves a file id to the path Download takes.
 func (c *Client) GetFile(ctx context.Context, fileID string) (File, error) {
 	if fileID == "" {
 		return File{}, errors.New("telegram getFile: empty file id")
@@ -270,9 +224,6 @@ func (c *Client) GetFile(ctx context.Context, fileID string) (File, error) {
 	return f, err
 }
 
-// Download copies the file at filePath (from GetFile) into w, at most max
-// bytes. A longer file is an error, not a silent truncation; w then holds the
-// first max bytes, for the caller to discard.
 func (c *Client) Download(ctx context.Context, filePath string, w io.Writer, max int64) (int64, error) {
 	if max <= 0 {
 		return 0, errors.New("telegram download: the size cap must be positive")
@@ -304,7 +255,6 @@ func (c *Client) Download(ctx context.Context, filePath string, w io.Writer, max
 	return n, nil
 }
 
-// response is every Bot API answer's envelope.
 type response struct {
 	status      int
 	OK          bool            `json:"ok"`
@@ -315,8 +265,6 @@ type response struct {
 	} `json:"parameters"`
 }
 
-// call posts params to method and decodes its result into out (nil: ignore
-// it). A 429 asking for at most maxRetryAfter is waited out and sent once more.
 func (c *Client) call(ctx context.Context, method string, params any, timeout time.Duration, out any) error {
 	body, err := json.Marshal(params)
 	if err != nil {
@@ -342,7 +290,6 @@ func (c *Client) call(ctx context.Context, method string, params any, timeout ti
 	return c.decode(method, r, out)
 }
 
-// post sends one request and reads its envelope, at most maxBody of it.
 func (c *Client) post(ctx context.Context, method string, body []byte, timeout time.Duration) (*response, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -361,14 +308,12 @@ func (c *Client) post(ctx context.Context, method string, body []byte, timeout t
 		return nil, stripURL(method, err)
 	}
 	r := &response{status: resp.StatusCode}
-	// A non-2xx answer need not be JSON (a proxy's page): decode maps its status.
 	if err := json.Unmarshal(raw, r); err != nil && resp.StatusCode/100 == 2 {
 		return nil, fmt.Errorf("telegram %s: undecodable answer: %w", method, err)
 	}
 	return r, nil
 }
 
-// decode turns an envelope into out, or into the error it reports.
 func (c *Client) decode(method string, r *response, out any) error {
 	desc := strings.ReplaceAll(r.Description, c.token, "<token>")
 	if desc == "" {
@@ -390,8 +335,6 @@ func (c *Client) decode(method string, r *response, out any) error {
 	return nil
 }
 
-// stripURL drops the URL from a transport error: *url.Error prints it, and
-// the URL carries the bot token.
 func stripURL(method string, err error) error {
 	var ue *url.Error
 	if errors.As(err, &ue) {
@@ -400,7 +343,6 @@ func stripURL(method string, err error) error {
 	return fmt.Errorf("telegram %s: %w", method, err)
 }
 
-// sleep waits d, or until ctx ends.
 func sleep(ctx context.Context, d time.Duration) error {
 	t := time.NewTimer(d)
 	defer t.Stop()
@@ -412,7 +354,6 @@ func sleep(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// only reports whether s is all ASCII letters, digits and characters of extra.
 func only(s, extra string) bool {
 	return strings.IndexFunc(s, func(r rune) bool {
 		alnum := ('a' <= r && r <= 'z') || ('A' <= r && r <= 'Z') || ('0' <= r && r <= '9')

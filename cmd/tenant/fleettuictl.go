@@ -1,11 +1,5 @@
 package main
 
-// fleettuictl.go adapts the fleet to tui.FleetControl: /fleet and
-// /permissions fleet in the terminal app (TEN-531). It runs the same
-// operations as `tenant fleet` (fleetctl.go), over this process's own state:
-// defaultFleet and the live settings. It works whether this process holds the
-// fleet or another does; only the holder knows which machines are online.
-
 import (
 	"context"
 	"errors"
@@ -28,9 +22,6 @@ type fleetTUIControl struct {
 	lc  *launchConfig
 }
 
-// newFleetTUIControl builds the terminal's fleet control. stg is the live
-// settings, read under mu: the master's local scheme as its settings file
-// holds it, which a new machine's scheme is copied from.
 func newFleetTUIControl(c *commonFlags, stg *settings, mu *sync.Mutex) fleetTUIControl {
 	lc := c.lc
 	if lc == nil {
@@ -39,9 +30,6 @@ func newFleetTUIControl(c *commonFlags, stg *settings, mu *sync.Mutex) fleetTUIC
 	return fleetTUIControl{lc: lc, ops: liveFleetOps(c, stg, mu, surfaceTUI)}
 }
 
-// liveFleetOps are the fleet's operations over a running process's own state:
-// defaultFleet, and the live settings stg read under mu. surface names where
-// the operator is (the terminal app, the dashboard) in the Security records.
 func liveFleetOps(c *commonFlags, stg *settings, mu *sync.Mutex, surface string) fleetOps {
 	return fleetOps{
 		cfgDir: c.cfgDir, dataDir: c.dataDir, store: fleet.Open(c.cfgDir), surface: surface,
@@ -54,9 +42,6 @@ func liveFleetOps(c *commonFlags, stg *settings, mu *sync.Mutex, surface string)
 	}
 }
 
-// fleetHolding says which process holds the fleet of this process's config
-// dir, in words; here is true when it is this one, which then knows which
-// machines are online.
 func fleetHolding() (head string, here bool) {
 	if mgr := fleetManager(); mgr != nil {
 		return "this process holds the fleet, on " + mgr.Addr().String(), true
@@ -75,7 +60,6 @@ func fleetHolding() (head string, here bool) {
 	return head, false
 }
 
-// links is each machine's link, when this process holds the fleet.
 func fleetLinks() map[string]fleet.MachineStatus {
 	mgr := fleetManager()
 	if mgr == nil {
@@ -92,9 +76,6 @@ func fleetLinks() map[string]fleet.MachineStatus {
 	return out
 }
 
-// liveHolderLine says which process holds the fleet, for a process that may
-// take it itself: its hub sees a new fleet at its next look, so the line waits
-// up to wait for this process or another to hold it.
 func liveHolderLine(wait time.Duration) string {
 	deadline := time.Now().Add(wait)
 	for {
@@ -106,10 +87,6 @@ func liveHolderLine(wait time.Duration) string {
 	}
 }
 
-// Init is /fleet init: what `tenant fleet init` does, in this process, whose
-// hub then starts the fleet port by itself. The recovery key is the step the
-// app hands the terminal to (ensureRecovery, unchanged): made, shown once and
-// proven there, or proven if it was recorded and never proven.
 func (f fleetTUIControl) Init(listen string, addresses []string) (tui.FleetInit, error) {
 	id, created, err := initFleet(f.ops, f.lc, listen, addresses, "")
 	if err != nil {
@@ -138,8 +115,6 @@ func (f fleetTUIControl) Init(listen string, addresses []string) (tui.FleetInit,
 }
 
 func (f fleetTUIControl) Status() string {
-	// Never made a master. (An identity that is there and does not load is a
-	// listener that is not up, told below.)
 	if _, err := os.Lstat(fleet.MasterIdentityPath(f.ops.cfgDir)); err != nil {
 		return "Fleet: this Tenant has no fleet yet: /fleet init"
 	}
@@ -159,7 +134,6 @@ func (f fleetTUIControl) Status() string {
 	return "Fleet: " + head + "\n" + listText(machines, links) + "\n" + memoryLines(f.ops.dataDir, machines) + foot
 }
 
-// memoryLines is each machine's memory (TEN-532), one line each, for /fleet.
 func memoryLines(dataDir string, machines []fleet.Machine) string {
 	var out strings.Builder
 	for _, m := range machines {
@@ -216,12 +190,9 @@ func (f fleetTUIControl) Confirm(name, code string, pairs []string) (string, err
 	return fmt.Sprintf("confirmed %s (%s). The master may call it from now on; its scheme: /permissions fleet %s", fleetName(m.Name), m.ID, fleetName(m.Name)), nil
 }
 
-// Enroll makes a code for a new machine and says what `tenant fleet enroll`
-// says: the code, then the lines to paste and the next step.
 func (f fleetTUIControl) Enroll(name string, groups []string) (string, error) {
 	e, err := f.ops.issueCode(name, 0, "", "", groups...)
 	if err != nil {
-		// The same words as the command line's, with this app's command.
 		return "", errors.New(strings.ReplaceAll(err.Error(), "run `tenant fleet init`", "/fleet init"))
 	}
 	text := strings.ReplaceAll(enrollText(e), "tenant fleet confirm ", "/fleet confirm ")
@@ -251,8 +222,6 @@ func (f fleetTUIControl) Revoke(name, scheme string) (string, error) {
 	return "", errors.New("say keep or delete: what becomes of its approval scheme")
 }
 
-// Remove takes a machine out of the fleet and has its child wipe itself
-// (fleetOps.remove). Without sure it only says what that does.
 func (f fleetTUIControl) Remove(name string, sure bool) (string, error) {
 	m, err := f.ops.machine(name)
 	if err != nil {
@@ -281,16 +250,11 @@ func (f fleetTUIControl) Defaults() tui.FleetDefaults {
 	return fleetDefaultsEditor{fleetRuleSet{defaultFleet.Rules(), &f.ops}, f.ops}
 }
 
-// Group is /fleet group: `tenant fleet group`'s words, with this app's
-// commands in them.
 func (f fleetTUIControl) Group(args []string) (string, error) {
 	text, _, err := groupText(f.ops, "/fleet", args)
 	return text, err
 }
 
-// fleetDefaultsEditor is the defaults for new machines as the permissions
-// editor takes them: the categories the operator set (fleetOps, so each
-// change is recorded) and the fleet's rules.
 type fleetDefaultsEditor struct {
 	fleetRuleSet
 	ops fleetOps
@@ -327,7 +291,7 @@ func (f fleetTUIControl) Relay(args []string) (string, error) {
 	out, err := fleetRelaySwitch(f.ops.cfgDir, f.lc, args)
 	if h := theFleet.Load(); err == nil && h != nil {
 		h.mu.Lock()
-		h.cfgSeen = [2]int64{} // read config.json again at the next look, whatever its timestamp says
+		h.cfgSeen = [2]int64{}
 		h.relays = map[string]bool{surfaceDiscord: f.lc.Relay.AllowFleet, surfaceIMessage: f.lc.IMessage.AllowFleet}
 		h.mu.Unlock()
 	}
@@ -338,8 +302,6 @@ func (f fleetTUIControl) RemoteConfirm(args []string) (string, error) {
 	return fleetRemoteConfirmSwitch(f.ops, f.lc, args)
 }
 
-// fleetNames is a list of machine ids as their names, for display; an id no
-// machine has any more shows as itself.
 func fleetNames(ids []string) []string {
 	st := fleetStore()
 	out := make([]string, len(ids))
@@ -357,9 +319,6 @@ func fleetNames(ids []string) []string {
 	return out
 }
 
-// SetFleet is /cron fleet: the fleet machines job id may reach, by name or
-// id. The job keeps their ids, so a rename does not move it and a revoked
-// machine's name, given to another, does not either.
 func (a tuiCron) SetFleet(id string, machines []string) (tui.CronJobView, error) {
 	st := fleetStore()
 	if st == nil && len(machines) > 0 {

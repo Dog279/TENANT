@@ -1,7 +1,5 @@
 package tui
 
-// Fleet commands: /fleet, and each machine's scheme under /permissions fleet.
-
 import (
 	"io"
 	"strings"
@@ -11,91 +9,39 @@ import (
 	"tenant/internal/cmdreg"
 )
 
-// FleetControl is the operator's side of a master's fleet (TEN-531), over
-// the same operations as `tenant fleet`. What it returns is ready to show:
-// whatever a machine said about itself is already escaped and marked as the
-// machine's own words.
 type FleetControl interface {
-	// Init makes this Tenant a fleet master if it is not one, as `tenant fleet
-	// init` does: listen is where the fleet port binds ("" keeps what is set),
-	// addresses what its machines dial (none keeps the list, or guesses a first
-	// one). It does everything but the recovery key, which is FleetInit's.
 	Init(listen string, addresses []string) (FleetInit, error)
-	// Status lists the machines, each online or offline when this process
-	// holds the fleet, and says which process holds it.
 	Status() string
-	// Show is everything known about one machine.
 	Show(name string) (string, error)
-	// Confirm with no code is the confirm screen for a pending machine: what it
-	// reported and the approval scheme it would start with. With the six digits
-	// the machine shows it confirms the machine; set is category=mode pairs for
-	// that machine alone.
 	Confirm(name, code string, set []string) (string, error)
-	// Enroll makes the one-time code that adds a machine as name, and says
-	// what `tenant fleet enroll` says: the code, the lines to paste on the new
-	// machine, the addresses the code carries and the next step. groups are
-	// the groups the machine joins as it enrolls.
 	Enroll(name string, groups []string) (string, error)
-	// Revoke ends a machine. scheme is "keep" or "delete" (its approval
-	// scheme); "" only asks which.
 	Revoke(name, scheme string) (string, error)
-	// Remove takes a machine out of the fleet and has its child wipe itself.
-	// Without sure it only says what that does and how to go on.
 	Remove(name string, sure bool) (string, error)
-	// Perms is one machine's own approval scheme, for /permissions fleet <name>.
 	Perms(name string) (PermissionControl, error)
-	// Defaults are what every newly confirmed machine starts with: the
-	// categories the operator set for new machines, and the fleet's rules.
 	Defaults() FleetDefaults
-	// Group runs /fleet group's verbs (list, show, create, delete, add,
-	// remove, rules, apply) as `tenant fleet group` does, and says what it did.
 	Group(args []string) (string, error)
-	// Relay shows or sets whether a relay's turns may reach the fleet: args is
-	// nothing, a relay, or a relay and on|off.
 	Relay(args []string) (string, error)
-	// Desktop shows or turns one machine's switch for computer use, over its
-	// link: word is nothing, enable or disable. The machine has to be
-	// connected, and it is the machine that keeps the switch.
 	Desktop(name, word string) (string, error)
-	// RemoteConfirm shows or sets whether a signed-in dashboard browser on
-	// another computer may confirm a machine, with the sign-in key again:
-	// args is nothing, or on|off.
 	RemoteConfirm(args []string) (string, error)
 }
 
-// FleetDefaults are the fleet's defaults for new machines, in the
-// permissions editor: Permissions lists only the categories the operator set
-// (one not listed comes from the master's copy), SetPermission sets one, and
-// the rules are the fleet's rules.
 type FleetDefaults interface {
 	PermissionControl
 	ToolRuleControl
-	// UnsetPermission gives a category back to the master's copy; false when
-	// it was not set.
 	UnsetPermission(category string) (bool, error)
 }
 
-// FleetInit is an init that has done everything but the recovery key.
 type FleetInit struct {
-	// Recovery makes or proves the fleet's recovery key; nil when it is proven
-	// already. It runs on the terminal itself, with the app out of the way
-	// (tea.Exec): the recovery identity is shown there once and typed back, and
-	// never passes through the app, its transcript or a log.
 	Recovery func() error
-	// Done says what init did, once Recovery has run; recoveryErr is its error.
-	Done func(recoveryErr error) string
+	Done     func(recoveryErr error) string
 }
 
-// fleetInitMsg carries /fleet init from one step to the next: ran says the
-// recovery step has run, with err.
 type fleetInitMsg struct {
 	FleetInit
 	ran bool
 	err error
 }
 
-// next is the rest of /fleet init: the recovery step with the terminal handed
-// to it, then what init says.
 func (in fleetInitMsg) next() tea.Cmd {
 	if in.Recovery != nil && !in.ran {
 		return tea.Exec(terminalStep(in.Recovery), func(err error) tea.Msg { return fleetInitMsg{in.FleetInit, true, err} })
@@ -103,8 +49,6 @@ func (in fleetInitMsg) next() tea.Cmd {
 	return func() tea.Msg { return sysChatMsg{text: in.Done(in.err)} }
 }
 
-// terminalStep is a function as a tea.ExecCommand: it runs while the app has
-// released the terminal, on the process's own standard input and output.
 type terminalStep func() error
 
 func (s terminalStep) Run() error        { return s() }
@@ -112,8 +56,6 @@ func (terminalStep) SetStdin(io.Reader)  {}
 func (terminalStep) SetStdout(io.Writer) {}
 func (terminalStep) SetStderr(io.Writer) {}
 
-// fleetInitArgs reads /fleet init's flags, as `tenant fleet init` takes them:
-// --listen ADDR once, --address HOST:PORT any number of times.
 func fleetInitArgs(f []string) (listen string, addresses []string, ok bool) {
 	for i := 0; i < len(f); i++ {
 		name, val, eq := strings.Cut(f[i], "=")
@@ -135,15 +77,12 @@ func fleetInitArgs(f []string) (listen string, addresses []string, ok bool) {
 	return listen, addresses, true
 }
 
-// CronFleetControl is the part of a CronControl that opens a job for fleet
-// machines (/cron fleet). A job reaches none until the operator names them.
 type CronFleetControl interface {
 	SetFleet(id string, machines []string) (CronJobView, error)
 }
 
 const fleetUsage = "usage: /fleet   |   /fleet init [--listen ADDR] [--address HOST:PORT]...   |   /fleet show <name>   |   /fleet enroll <name> [--group <group>]...   |   /fleet confirm <name> [<six digits> [category=mode ...]]   |   /fleet revoke <name> [keep|delete]   |   /fleet remove <name> [yes]   |   /fleet desktop <name> [enable|disable]   |   /fleet relay [discord|imessage [on|off]]   |   /fleet remote-confirm [on|off]   |   /fleet group [show|create|delete|add|remove|rules|apply ...]   (a machine's permissions: /permissions fleet <name>)"
 
-// slashFleet runs /fleet.
 func slashFleet(m *model, line string) tea.Cmd {
 	_, _, arg := slashParts(line)
 	fc := m.cfg.Fleet
@@ -156,8 +95,6 @@ func slashFleet(m *model, line string) tea.Cmd {
 	if len(f) > 0 {
 		sub = strings.ToLower(f[0])
 	}
-	// Each runs off the UI goroutine: it reads and writes fleet.json under a
-	// lock other processes take.
 	answer := func(run func() (string, error)) tea.Cmd {
 		return func() tea.Msg {
 			text, err := run()
@@ -167,8 +104,6 @@ func slashFleet(m *model, line string) tea.Cmd {
 			return sysChatMsg{text: text}
 		}
 	}
-	// Changing the fleet is the operator's act at this keyboard. A line the app
-	// submitted by itself (a goal's next prompt) only gets to look.
 	typed := func() bool {
 		if !m.typed {
 			m.sysChat("fleet: type this command here yourself; a line the app submits does not change the fleet")
@@ -205,7 +140,6 @@ func slashFleet(m *model, line string) tea.Cmd {
 		}
 		return answer(func() (string, error) { return fc.Enroll(f[1], groups) })
 	case sub == "confirm" && len(f) >= 2:
-		// The six digits may be typed with a space in them; a pair has an "=".
 		var code string
 		var set []string
 		for _, tok := range f[2:] {
@@ -247,7 +181,6 @@ func slashFleet(m *model, line string) tea.Cmd {
 		}
 		return answer(func() (string, error) { return fc.Desktop(f[1], word) })
 	case sub == "group":
-		// The list, a group and its rules alone only look.
 		verb := ""
 		if len(f) > 1 {
 			verb = strings.ToLower(f[1])
@@ -267,8 +200,6 @@ func slashFleet(m *model, line string) tea.Cmd {
 	return nil
 }
 
-// enrollGroups reads /fleet enroll's --group flags: the groups the new
-// machine joins.
 func enrollGroups(f []string) (groups []string, ok bool) {
 	for i := 0; i < len(f); i += 2 {
 		if f[i] != "--group" || i+1 == len(f) {
@@ -279,9 +210,6 @@ func enrollGroups(f []string) (groups []string, ok bool) {
 	return groups, true
 }
 
-// fleetPermissions is /permissions fleet …: one machine's scheme, or with
-// --defaults the fleet's categories and rules for new machines, in the same
-// editor and the same words as the master's own.
 func (m *model) fleetPermissions(f []string) {
 	const usage = "usage: /permissions fleet <name> [set <category> <mode> | add <pattern> <mode> | rm <pattern>]   |   /permissions fleet --defaults [set <category> <mode> | unset <category> | add <pattern> <mode> | rm <pattern>]"
 	if m.cfg.Fleet == nil {
@@ -323,7 +251,6 @@ func (m *model) fleetPermissions(f []string) {
 	m.editPermissions(pc, header, cmd, usage, f[1:])
 }
 
-// fleetCommands are the fleet's commands.
 func fleetCommands() []*slashCommand {
 	return []*slashCommand{
 		{Names: []string{"/fleet"}, Section: "fleet", Run: slashFleet,

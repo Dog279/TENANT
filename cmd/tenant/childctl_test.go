@@ -28,10 +28,6 @@ import (
 	"tenant/internal/selfupdate"
 )
 
-// No test reaches this machine's own system directory or writes a line to
-// its system log, which could not be taken out again: the seams of
-// childctl.go point at a folder that does not exist and at a recorder for
-// the whole test binary, the helper processes included.
 var childOSLog = &lineRecorder{}
 
 func init() {
@@ -62,13 +58,8 @@ func (r *lineRecorder) all() []string {
 
 var quietLog = slog.New(slog.NewTextHandler(io.Discard, nil))
 
-const childWait = 45 * time.Second // how long a test waits for what must happen
+const childWait = 45 * time.Second
 
-// --- a master ---
-
-// fleetMaster is a real master on a loopback port: its fleet.json, its
-// identity and the manager that holds the links. It answers every approval
-// a child asks for with allow, and remembers what it was asked.
 type fleetMaster struct {
 	t     *testing.T
 	store *fleet.Store
@@ -77,7 +68,7 @@ type fleetMaster struct {
 
 	allow atomic.Bool
 	mu    sync.Mutex
-	asked []string // "action|detail" of every approval that reached the master
+	asked []string
 }
 
 func newFleetMaster(t *testing.T) *fleetMaster {
@@ -99,7 +90,6 @@ func newFleetMaster(t *testing.T) *fleetMaster {
 	return m
 }
 
-// code makes a one-time enrollment code for a machine called name.
 func (m *fleetMaster) code(name string) string {
 	m.t.Helper()
 	code, err := m.store.CreateEnrollment(m.id.Fingerprint, name, 0, "")
@@ -109,7 +99,6 @@ func (m *fleetMaster) code(name string) string {
 	return code
 }
 
-// confirm types the six digits on the master.
 func (m *fleetMaster) confirm(name, digits string) fleet.Machine {
 	m.t.Helper()
 	mach, err := m.store.ByName(name)
@@ -137,7 +126,6 @@ func (m *fleetMaster) awaitOnline(id string, online bool) {
 	}
 }
 
-// call runs a tool on a machine. args is marshalled as the tool's arguments.
 func (m *fleetMaster) call(id, tool string, args map[string]any) (fleet.Result, error) {
 	m.t.Helper()
 	raw, err := json.Marshal(args)
@@ -154,7 +142,6 @@ func (m *fleetMaster) call(id, tool string, args map[string]any) (fleet.Result, 
 	}})
 }
 
-// ok is call for a call that must come back with a result that is no error.
 func (m *fleetMaster) ok(id, tool string, args map[string]any) fleet.Result {
 	m.t.Helper()
 	res, err := m.call(id, tool, args)
@@ -164,7 +151,6 @@ func (m *fleetMaster) ok(id, tool string, args map[string]any) fleet.Result {
 	return res
 }
 
-// refused is call for a call the machine must turn down.
 func (m *fleetMaster) refused(id, tool string, args map[string]any, because string) fleet.Result {
 	m.t.Helper()
 	res, err := m.call(id, tool, args)
@@ -204,12 +190,8 @@ func (m *fleetMaster) tools(id string) []string {
 	return names
 }
 
-// --- a child ---
-
 var confirmationCode = regexp.MustCompile(`confirmation code: (\d{6})`)
 
-// realTemp is a temp dir by its real path: the file tools resolve every
-// path, and a refusal names the resolved one.
 func realTemp(t *testing.T) string {
 	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
@@ -219,9 +201,6 @@ func realTemp(t *testing.T) string {
 	return dir
 }
 
-// enrollChild runs `tenant child install` for a new machine against m, with
-// the service manager recorded instead of asked. It returns the child's
-// directory, the six digits it printed and what it said.
 func enrollChild(t *testing.T, m *fleetMaster, name string, o childInstallOpts) (dir, digits, said string) {
 	t.Helper()
 	childServiceSeams(t)
@@ -244,8 +223,6 @@ func enrollChild(t *testing.T, m *fleetMaster, name string, o childInstallOpts) 
 	return dir, found[1], out.String()
 }
 
-// startChild runs the child's run loop, as the installed service would,
-// until the test ends or stop is called.
 func startChild(t *testing.T, dir string) (stop func()) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -269,7 +246,6 @@ func startChild(t *testing.T, dir string) (stop func()) {
 	return stop
 }
 
-// upChild is a machine enrolled, confirmed and connected.
 func upChild(t *testing.T, o childInstallOpts) (m *fleetMaster, dir string, mach fleet.Machine) {
 	t.Helper()
 	m = newFleetMaster(t)
@@ -280,7 +256,6 @@ func upChild(t *testing.T, o childInstallOpts) (m *fleetMaster, dir string, mach
 	return m, dir, mach
 }
 
-// status is what `tenant child status` prints, and its error.
 func status(dir string) (string, error) {
 	var out bytes.Buffer
 	err := childStatus(context.Background(), &out, dir)
@@ -298,8 +273,6 @@ func exitCode(err error) int {
 	return 1
 }
 
-// say is a command osys.ReadOnly judges read-only on this OS, and what it
-// prints.
 func say(word string) string {
 	if runtime.GOOS == "windows" {
 		return "Write-Output " + word
@@ -307,13 +280,8 @@ func say(word string) string {
 	return "echo " + word
 }
 
-// destructive is a command the classifier flags as destructive, for the word
-// in it, that would do nothing but print that word if a test's gate ever
-// failed to hold it back.
 func destructive() string { return say("diskpart") }
 
-// beat is a command that adds a line to file ten times a second until it is
-// killed: a command whose death a test can see.
 func beat(file string) string {
 	if runtime.GOOS == "windows" {
 		return fmt.Sprintf(`while ($true) { Add-Content -LiteralPath '%s' -Value x; Start-Sleep -Milliseconds 100 }`, file)
@@ -329,7 +297,6 @@ func size(file string) int64 {
 	return fi.Size()
 }
 
-// awaitBeating waits until the command writing file is running.
 func awaitBeating(t *testing.T, file string) {
 	t.Helper()
 	for deadline := time.Now().Add(childWait); size(file) == 0; time.Sleep(20 * time.Millisecond) {
@@ -339,8 +306,6 @@ func awaitBeating(t *testing.T, file string) {
 	}
 }
 
-// awaitStill waits until the command writing file has stopped: nothing is
-// added for a second.
 func awaitStill(t *testing.T, file string) {
 	t.Helper()
 	deadline := time.Now().Add(childWait)
@@ -354,10 +319,6 @@ func awaitStill(t *testing.T, file string) {
 	}
 }
 
-// --- what is refused before anything is touched ---
-
-// The one-time code never travels as an argument: it would be in the process
-// list while the command runs and in the shell's history afterwards.
 func TestChildInstallRefusesTheCodeAsAnArgument(t *testing.T) {
 	m := newFleetMaster(t)
 	code := m.code("box")
@@ -375,13 +336,11 @@ func TestChildInstallRefusesTheCodeAsAnArgument(t *testing.T) {
 	if exists(dir) {
 		t.Errorf("a refused install left %s behind", dir)
 	}
-	// The code was not spent by being refused.
 	if _, digits, _ := enrollWith(t, code, childInstallOpts{}); digits == "" {
 		t.Error("the code no longer enrolls")
 	}
 }
 
-// enrollWith is enrollChild for a code the test already holds.
 func enrollWith(t *testing.T, code string, o childInstallOpts) (dir, digits string, err error) {
 	t.Helper()
 	childServiceSeams(t)
@@ -407,11 +366,9 @@ func TestChildInstallRefusals(t *testing.T) {
 		args []string
 		want string
 	}{
-		"a ceiling that is none":     {[]string{"install", "--dir", filepath.Join(t.TempDir(), "c"), "--ceiling", "root"}, "full, no-exec or read-only"},
-		"--system with a directory":  {[]string{"install", "--system", "--dir", filepath.Join(t.TempDir(), "c")}, "does not take --dir"},
-		"--system without elevation": {[]string{"install", "--system"}, "needs an elevated terminal"},
-		// A child is the machine's own: the bare command is the same install,
-		// and says how a machine nobody may administer gets one all the same.
+		"a ceiling that is none":       {[]string{"install", "--dir", filepath.Join(t.TempDir(), "c"), "--ceiling", "root"}, "full, no-exec or read-only"},
+		"--system with a directory":    {[]string{"install", "--system", "--dir", filepath.Join(t.TempDir(), "c")}, "does not take --dir"},
+		"--system without elevation":   {[]string{"install", "--system"}, "needs an elevated terminal"},
 		"without elevation":            {[]string{"install"}, "tenant child install needs an elevated terminal"},
 		"without elevation, the way":   {[]string{"install"}, "tenant child install --dir <directory>"},
 		"a sandbox this build has not": {[]string{"install", "--dir", filepath.Join(t.TempDir(), "c"), "--sandbox", "chroot"}, `--sandbox "chroot"`},
@@ -429,12 +386,9 @@ func TestChildInstallRefusals(t *testing.T) {
 		t.Errorf("a refused --system install made %s", childSystemDir())
 	}
 
-	// No code at all: nothing is minted.
 	if dir, _, err := enrollWith(t, "  \n\n", childInstallOpts{}); exitCode(err) != 2 || !strings.Contains(err.Error(), "no enrollment code") || exists(dir) {
 		t.Errorf("an empty standard input: %v; directory made: %v", err, exists(dir))
 	}
-	// A code that is none, and one the master does not take: the key that was
-	// minted for it is gone again, so the next attempt starts clean.
 	for name, code := range map[string]string{"not a code": "hunter2", "a peer invite": "tntpeer1_abc", "a code the master never made": forgedCode(t, m)} {
 		dir, _, err := enrollWith(t, code, childInstallOpts{})
 		if err == nil {
@@ -445,8 +399,6 @@ func TestChildInstallRefusals(t *testing.T) {
 		}
 	}
 
-	// A code works once. The second machine that presents it is refused, and
-	// the first is untouched.
 	code := m.code("box")
 	first, digits, err := enrollWith(t, code, childInstallOpts{})
 	if err != nil || digits == "" {
@@ -455,7 +407,6 @@ func TestChildInstallRefusals(t *testing.T) {
 	if dir, _, err := enrollWith(t, code, childInstallOpts{}); err == nil || exists(fleet.ChildPath(dir)) {
 		t.Errorf("the second use of a code: %v", err)
 	}
-	// An enrolled machine is not enrolled over: its key is its identity.
 	key := mustRead(t, fleet.ChildIdentityPath(first))
 	var out bytes.Buffer
 	err = childInstall(context.Background(), strings.NewReader(m.code("other")), &out, first, childInstallOpts{ceiling: "full", sandbox: "host"})
@@ -464,7 +415,6 @@ func TestChildInstallRefusals(t *testing.T) {
 	}
 }
 
-// forgedCode is a well-formed code for m whose secret m never issued.
 func forgedCode(t *testing.T, m *fleetMaster) string {
 	t.Helper()
 	other := fleet.Open(t.TempDir())
@@ -487,8 +437,6 @@ func mustRead(t *testing.T, path string) []byte {
 	return b
 }
 
-// The code may come in the environment instead, and does not stay there for
-// what the command starts.
 func TestChildInstallReadsTheCodeFromTheEnvironment(t *testing.T) {
 	m := newFleetMaster(t)
 	t.Setenv(childCodeEnv, m.code("box"))
@@ -508,18 +456,12 @@ func TestChildInstallReadsTheCodeFromTheEnvironment(t *testing.T) {
 			t.Errorf("%s is not owner-only: %+v", p, pr)
 		}
 	}
-	// What the machine said of itself reached the master, pending.
 	mach, err := m.store.ByName("box")
 	if err != nil || mach.State != fleet.StatePending || mach.Reported.Ceiling != "no-exec" || mach.Reported.OS != runtime.GOOS {
 		t.Errorf("on the master: %+v, %v", mach, err)
 	}
 }
 
-// --- the mux ---
-
-// A child serves the tools that act on its machine and none that need an
-// agent or its master's state; and every shell command asks, the ones a
-// master's own broker would wave through as read-only included.
 func TestChildMuxAsksForEveryCommand(t *testing.T) {
 	dir := filepath.Join(realTemp(t), "child")
 	var asked []string
@@ -561,7 +503,6 @@ func TestChildMuxAsksForEveryCommand(t *testing.T) {
 			t.Errorf("%q: asked %q, want one approval for the command", command, asked)
 		}
 	}
-	// Approved, it runs.
 	allow, asked = true, nil
 	args, _ := json.Marshal(map[string]string{"command": say("hello-from-the-mux")})
 	if out, failed, err := mux.Dispatch(context.Background(), model.ToolCall{Name: "os_exec", Arguments: args}); err != nil || failed || !strings.Contains(out, "hello-from-the-mux") {
@@ -570,12 +511,7 @@ func TestChildMuxAsksForEveryCommand(t *testing.T) {
 	if len(asked) != 1 {
 		t.Errorf("approved: asked %q", asked)
 	}
-	// A destructive one asks as destructive, a write as a write: the plugins'
-	// own allow switches are off. Both are denied here: no test lets a command
-	// that changes this machine's own Tenant through.
 	allow, asked = false, nil
-	// The first names a directory with no child in it: were the gate ever to
-	// fail, the command would find nothing to act on.
 	for _, command := range []string{"tenant child uninstall --dir " + filepath.Join(t.TempDir(), "no-child-here"), destructive()} {
 		if d, _ := osys.Classify(command); !d {
 			t.Fatalf("%q is not flagged destructive", command)
@@ -595,8 +531,6 @@ func TestChildMuxAsksForEveryCommand(t *testing.T) {
 	}
 }
 
-// The no-exec ceiling's question, answered for the actions a child's tools
-// raise: only what is known not to run a command passes.
 func TestChildRunsCommand(t *testing.T) {
 	for action, runs := range map[string]bool{
 		"os_exec": true, "os_exec_dangerous": true, actionExecUnsandboxed: true,
@@ -610,8 +544,6 @@ func TestChildRunsCommand(t *testing.T) {
 	}
 }
 
-// SQL and the wiki are served once the child's own config.json configures
-// them, and not before.
 func TestChildServesWhatItsConfigConfigures(t *testing.T) {
 	dir := filepath.Join(realTemp(t), "child")
 	notes := filepath.Join(realTemp(t), "notes")
@@ -657,8 +589,6 @@ func TestChildServesWhatItsConfigConfigures(t *testing.T) {
 			}
 		}
 	}
-	// A write through SQL is not something a child does: the plugin's own
-	// switch is off and it has no way to ask.
 	args, _ := json.Marshal(map[string]string{"sql": "CREATE TABLE t (x)"})
 	if out, failed, _ := mux.Dispatch(context.Background(), model.ToolCall{Name: "sql_exec", Arguments: args}); !failed {
 		t.Errorf("DDL that was not approved ran: %q", out)
@@ -667,8 +597,6 @@ func TestChildServesWhatItsConfigConfigures(t *testing.T) {
 		t.Errorf("wiki_list = %q, failed %v, %v", out, failed, err)
 	}
 }
-
-// --- the file tools' boundary ---
 
 func TestChildFileBoundaryLists(t *testing.T) {
 	none := func(string) string { return "" }
@@ -697,7 +625,6 @@ func TestChildFileBoundaryLists(t *testing.T) {
 	if got := accountHomes(runtime.GOOS, os.Getenv, ""); !slices.Contains(got, home) {
 		t.Errorf("this account's home %s is not among %v", home, got)
 	}
-	// Docker's record of every container's environment, and a swarm's keys.
 	if got := machineSecrets("linux", none); !slices.Contains(got, "/var/lib/docker/containers") || !slices.Contains(got, "/var/lib/docker/swarm") {
 		t.Errorf("linux, docker: %v", got)
 	}
@@ -721,8 +648,6 @@ func TestChildFileBoundaryLists(t *testing.T) {
 		t.Error("a link that resolves into a volume's object name passed")
 	}
 
-	// The roots a child gets: its own directory and the operator's additions
-	// secret, the binary protected, and no write roots.
 	dir := filepath.Join(realTemp(t), "child")
 	roots := childRoots(dir, []string{"/operator/vault"})
 	if len(roots.Write) != 0 || !slices.Contains(roots.Secret, dir) || !slices.Contains(roots.Secret, "/operator/vault") ||
@@ -731,11 +656,6 @@ func TestChildFileBoundaryLists(t *testing.T) {
 	}
 }
 
-// A service account's home is rarely beside the people's: /var/lib/jenkins,
-// /srv/git, /opt/app. Its keys are as secret as theirs, so a read of one is
-// refused although no listed parent folder holds that home: the machine's
-// account database names it. So is a read of what the account typed at its
-// shell, and a file beside them is read as before.
 func TestChildSecretsCoverAHomeOutsideTheUsualParents(t *testing.T) {
 	home := filepath.Join(realTemp(t), "var", "lib", "jenkins")
 	key, history, plain := filepath.Join(home, ".ssh", "id_rsa"), filepath.Join(home, ".bash_history"), filepath.Join(home, "notes.txt")
@@ -747,7 +667,6 @@ func TestChildSecretsCoverAHomeOutsideTheUsualParents(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// The account, as this system's database would list it.
 	account := map[string]string{"windows": home, "darwin": "jenkins                 " + home}[runtime.GOOS]
 	if account == "" {
 		account = "jenkins:x:112:118:Jenkins,,,:" + home + ":/bin/bash"
@@ -767,9 +686,6 @@ func TestChildSecretsCoverAHomeOutsideTheUsualParents(t *testing.T) {
 	}
 }
 
-// The homes an account database names, for each system's own form of it.
-// The functions take the system as an argument, so every form is read here
-// whatever runs the test.
 func TestAccountDatabaseHomes(t *testing.T) {
 	for _, c := range []struct {
 		name, goos, db string
@@ -778,7 +694,7 @@ func TestAccountDatabaseHomes(t *testing.T) {
 		{"passwd", "linux", strings.Join([]string{
 			"root:x:0:0:root:/root:/bin/bash",
 			"daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin",
-			"systemd-network:x:998:998:systemd Network Management:/:/usr/sbin/nologin", // the whole disk is nobody's home
+			"systemd-network:x:998:998:systemd Network Management:/:/usr/sbin/nologin",
 			"_apt:x:42:65534::/nonexistent:/usr/sbin/nologin",
 			"nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin",
 			"void:x:500:500::/dev/null:/bin/false",
@@ -830,7 +746,6 @@ func TestAccountDatabaseHomes(t *testing.T) {
 		}
 	}
 
-	// They join the homes found by listing, once each.
 	none := func(string) string { return "" }
 	got := accountHomes("linux", none, "root:x:0:0::/root:/bin/sh\njenkins:x:112:118::/var/lib/jenkins:/bin/bash\nsys:x:3:3::/:/bin/false\n")
 	if !slices.Contains(got, "/var/lib/jenkins") || slices.Contains(got, "/") || len(got) != len(slices.Compact(slices.Clone(got))) ||
@@ -845,13 +760,10 @@ func TestAccountDatabaseHomes(t *testing.T) {
 	}
 }
 
-// One reading of the account database is used for a few seconds, and a
-// reading that comes back empty never takes a home off the list: the last
-// one that held accounts stays in use until a later one holds some again.
 func TestAccountDatabaseIsKeptBetweenReadings(t *testing.T) {
 	readings := []string{
 		"jenkins:x:112:118::/var/lib/jenkins:/bin/bash\ngit:x:114:121::/srv/git:/bin/sh\n",
-		" \n", // the directory service did not answer, the file could not be read
+		" \n",
 		"app:x:1001:1001::/opt/app:/bin/sh\n",
 	}
 	now, reads := time.Unix(1_000_000, 0), 0
@@ -882,12 +794,10 @@ func TestAccountDatabaseIsKeptBetweenReadings(t *testing.T) {
 	now = now.Add(time.Second)
 	check("an empty reading", 2, both)
 	now = now.Add(4 * time.Second)
-	check("soon after the empty reading", 2, both) // nor is a reading that fails tried again on every call
+	check("soon after the empty reading", 2, both)
 	now = now.Add(time.Second)
 	check("the next reading that holds accounts", 3, []string{"/opt/app"}, both...)
 
-	// A database that has never been read with anything in it gives no home,
-	// and is asked again once the time is up.
 	empty := &accountDB{keep: 5 * time.Second, now: func() time.Time { return now }, read: func() string { reads++; return "" }}
 	if got := empty.get() + empty.get(); got != "" || reads != 4 {
 		t.Errorf("an empty database: %q after %d readings, want none after 4", got, reads)
@@ -898,8 +808,6 @@ func TestAccountDatabaseIsKeptBetweenReadings(t *testing.T) {
 	}
 }
 
-// This machine's own account database is read, and names an account every
-// machine of its kind has.
 func TestAccountDatabaseOfThisMachine(t *testing.T) {
 	want := map[string]string{"linux": "/root", "darwin": "/var/root",
 		"windows": os.Getenv("SystemRoot") + `\system32\config\systemprofile`}[runtime.GOOS]
@@ -913,10 +821,6 @@ func TestAccountDatabaseOfThisMachine(t *testing.T) {
 	}
 }
 
-// --- end to end, in one process ---
-
-// A machine is enrolled, waits, is confirmed and connects; `tenant child
-// status` says each state in words, with the six digits while it waits.
 func TestChildWaitsForConfirmation(t *testing.T) {
 	m := newFleetMaster(t)
 	dir, digits, said := enrollChild(t, m, "box", childInstallOpts{})
@@ -940,13 +844,11 @@ func TestChildWaitsForConfirmation(t *testing.T) {
 	if !strings.Contains(out, "machine:  box ("+mach.ID+")") {
 		t.Errorf("status:\n%s", out)
 	}
-	// Revoked on the master: the child is told, stops, and says so.
 	if err := m.store.Revoke(mach.ID); err != nil {
 		t.Fatal(err)
 	}
 	awaitStatus(t, dir, "the master rejected this machine: it is revoked", 3)
-	stop() // the run loop has returned by itself; this collects it
-	// And it does not dial again with that key.
+	stop()
 	stop2 := startChild(t, dir)
 	time.Sleep(300 * time.Millisecond)
 	stop2()
@@ -971,8 +873,6 @@ func wrongDigits(digits string) string {
 	return "9" + digits[1:]
 }
 
-// awaitStatus waits until `tenant child status` says want, with that exit
-// code, and returns what it printed.
 func awaitStatus(t *testing.T, dir, want string, code int) string {
 	t.Helper()
 	for deadline := time.Now().Add(childWait); ; time.Sleep(20 * time.Millisecond) {
@@ -986,7 +886,6 @@ func awaitStatus(t *testing.T, dir, want string, code int) string {
 	}
 }
 
-// The states a child can be in, as status words them.
 func TestChildStatusWords(t *testing.T) {
 	if _, err := status(filepath.Join(t.TempDir(), "nothing")); err == nil || !strings.Contains(err.Error(), "no child is enrolled here") {
 		t.Errorf("status with no child: %v", err)
@@ -997,7 +896,6 @@ func TestChildStatusWords(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A child process holds the directory, so what it last wrote is current.
 	held, err := fleet.OpenAudit(dir, nil)
 	if err != nil || held.Ready() != nil {
 		t.Fatal(err)
@@ -1023,12 +921,10 @@ func TestChildStatusWords(t *testing.T) {
 			t.Errorf("%s (exit %d):\n%s\nwant %q", tc.st.State, exitCode(err), out, tc.want)
 		}
 	}
-	// With no child process, the last state is history, except "revoked".
 	_ = held.Close()
 	if out, _ := status(dir); !strings.Contains(out, "not running: no child process holds this directory (it last recorded \"offline\"") {
 		t.Errorf("not running:\n%s", out)
 	}
-	// Paused here comes before anything the link says.
 	var said bytes.Buffer
 	if err := childPause(&said, dir, true); err != nil || !fleet.Paused(dir) || !strings.Contains(said.String(), "Paused") {
 		t.Fatalf("pause: %v, %q", err, said.String())
@@ -1039,7 +935,6 @@ func TestChildStatusWords(t *testing.T) {
 	if err := childPause(&said, dir, false); err != nil || fleet.Paused(dir) {
 		t.Fatalf("resume: %v", err)
 	}
-	// A child.json this machine cannot make sense of.
 	if err := os.WriteFile(fleet.ChildPath(dir), bytes.Replace(mustRead(t, fleet.ChildPath(dir)), []byte(`"read-only"`), []byte(`"anything"`), 1), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -1051,15 +946,11 @@ func TestChildStatusWords(t *testing.T) {
 	}
 }
 
-// The whole of it, through a real link: reads that do not ask, commands and
-// writes that do, a background command, a pause that kills what runs, a
-// resume, and the audit log of it all.
 func TestChildEndToEnd(t *testing.T) {
 	m, dir, mach := upChild(t, childInstallOpts{})
 	work := realTemp(t)
 	id := mach.ID
 
-	// What it serves: this machine's tools, and no way on to another machine.
 	names := m.tools(id)
 	for _, want := range []string{"os_read_file", "os_exec", "os_process", "os_write_file", "web_navigate"} {
 		if !slices.Contains(names, want) {
@@ -1074,7 +965,6 @@ func TestChildEndToEnd(t *testing.T) {
 		}
 	}
 
-	// A read does not ask, and its result names its audit record.
 	note := filepath.Join(work, "note.txt")
 	if err := os.WriteFile(note, []byte("the note's own words\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -1087,7 +977,6 @@ func TestChildEndToEnd(t *testing.T) {
 		t.Errorf("audit after one call: %+v, %v; the result carries %q", sum, err, res.Audit)
 	}
 
-	// A command asks, whatever it is; denied it does not run.
 	marker := filepath.Join(work, "ran.txt")
 	m.allow.Store(false)
 	m.refused(id, "os_exec", map[string]any{"command": beat(marker)}, "wasn't approved")
@@ -1107,7 +996,6 @@ func TestChildEndToEnd(t *testing.T) {
 		t.Errorf("exec = %q", res.Text)
 	}
 
-	// A write asks too, anywhere: a child has no writable roots of its own.
 	target := filepath.Join(work, "made", "by-the-master.txt")
 	before := m.askedCount()
 	m.ok(id, "os_write_file", map[string]any{"path": target, "content": "written"})
@@ -1115,7 +1003,6 @@ func TestChildEndToEnd(t *testing.T) {
 		t.Errorf("write: file %q, asked %q", got, m.lastAsked())
 	}
 
-	// A background command, and a foreground one that is still running.
 	back, front := filepath.Join(work, "back.txt"), filepath.Join(work, "front.txt")
 	if res := m.ok(id, "os_exec", map[string]any{"command": beat(back), "background": true}); !strings.Contains(res.Text, "in the background") {
 		t.Errorf("background = %q", res.Text)
@@ -1131,7 +1018,6 @@ func TestChildEndToEnd(t *testing.T) {
 	}()
 	awaitBeating(t, front)
 
-	// Pause: the link drops, the call ends, both commands die.
 	var said bytes.Buffer
 	if err := cmdChild(context.Background(), []string{"pause", "--dir", dir}); err != nil {
 		t.Fatal(err)
@@ -1154,7 +1040,6 @@ func TestChildEndToEnd(t *testing.T) {
 		t.Errorf("a call to a paused machine: %v, want offline", err)
 	}
 
-	// Resume: it connects again, and what was running is gone.
 	if err := childPause(&said, dir, false); err != nil {
 		t.Fatal(err)
 	}
@@ -1164,7 +1049,6 @@ func TestChildEndToEnd(t *testing.T) {
 	}
 	awaitStatus(t, dir, "connected to the master", 0)
 
-	// The audit log has every call, chained, and the system log a line each.
 	last := m.ok(id, "os_sysinfo", nil)
 	sum, err := fleet.VerifyAudit(dir)
 	if err != nil || sum.Records < 16 || sum.Records%2 != 0 || sum.LastHash != last.Audit {
@@ -1183,7 +1067,6 @@ func TestChildEndToEnd(t *testing.T) {
 			t.Errorf("the system log line carries what a tool was given: %q", l)
 		}
 	}
-	// Everything the child wrote is in its two directories, under these names.
 	for where, known := range map[string][]string{
 		dir:                 {"child.json", "child.json.lock", "child-identity.pem", "child-link.json", "child-paused", "audit", "memory"},
 		fleet.AuditDir(dir): {"audit.jsonl", "audit.lock"},
@@ -1200,7 +1083,6 @@ func TestChildEndToEnd(t *testing.T) {
 		}
 	}
 
-	// Tampering with it is found.
 	logFile := filepath.Join(fleet.AuditDir(dir), "audit.jsonl")
 	if err := os.WriteFile(logFile, bytes.Replace(mustRead(t, logFile), []byte("hello-from-the-child"), []byte("nothing-to-see-here!"), 1), 0o600); err == nil {
 		if err := childAudit(&out, dir); err == nil {
@@ -1209,9 +1091,6 @@ func TestChildEndToEnd(t *testing.T) {
 	}
 }
 
-// The ceiling is this machine's word, read from its disk at every check: a
-// change takes effect with no restart, and the master is not asked about
-// what the machine rules out.
 func TestChildCeilingOnDisk(t *testing.T) {
 	m, dir, mach := upChild(t, childInstallOpts{})
 	id := mach.ID
@@ -1229,7 +1108,6 @@ func TestChildCeilingOnDisk(t *testing.T) {
 	m.ok(id, "os_exec", map[string]any{"command": say("full")})
 	asked := m.askedCount()
 
-	// read-only: every gated action is refused here; reads go on.
 	set(func(c *fleet.Child) { c.Ceiling = fleet.CeilingReadOnly })
 	m.refused(id, "os_exec", map[string]any{"command": say("ro")}, "os_exec (ceiling read-only)")
 	m.refused(id, "os_exec", map[string]any{"command": destructive()}, "os_exec_dangerous (ceiling read-only)")
@@ -1242,7 +1120,6 @@ func TestChildCeilingOnDisk(t *testing.T) {
 		t.Errorf("under read-only the master was asked %d times, or something was written", m.askedCount()-asked)
 	}
 
-	// no-exec: commands are refused here, a write is the master's to decide.
 	set(func(c *fleet.Child) { c.Ceiling = fleet.CeilingNoExec })
 	m.refused(id, "os_exec", map[string]any{"command": say("ne")}, "os_exec (ceiling no-exec)")
 	if m.askedCount() != asked {
@@ -1253,7 +1130,6 @@ func TestChildCeilingOnDisk(t *testing.T) {
 		t.Error("under no-exec a write did not ask the master")
 	}
 
-	// The tools list: only those.
 	set(func(c *fleet.Child) { c.Ceiling, c.Tools = fleet.CeilingFull, []string{"os_read_file", "os_sysinfo"} })
 	if got := m.tools(id); !slices.Equal(got, []string{"os_sysinfo", "os_read_file"}) && !slices.Equal(got, []string{"os_read_file", "os_sysinfo"}) {
 		t.Errorf("served with a tools list: %v", got)
@@ -1262,8 +1138,6 @@ func TestChildCeilingOnDisk(t *testing.T) {
 	m.refused(id, "os_exec", map[string]any{"command": say("x")}, "does not serve os_exec")
 	m.ok(id, "os_read_file", map[string]any{"path": note})
 
-	// Widened by hand to something that is no ceiling: everything is refused,
-	// the read that worked a moment ago included.
 	raw := mustRead(t, fleet.ChildPath(dir))
 	for name, bad := range map[string][]byte{
 		"a ceiling that is none": bytes.Replace(raw, []byte(`"ceiling": "full"`), []byte(`"ceiling": "unlimited"`), 1),
@@ -1279,15 +1153,12 @@ func TestChildCeilingOnDisk(t *testing.T) {
 			t.Errorf("%s: the child lists %v", name, got)
 		}
 	}
-	// Put right, it serves again, with no restart.
 	if err := os.WriteFile(fleet.ChildPath(dir), bytes.Replace(raw, []byte(`"os_sysinfo"`), []byte(`"os_list_dir"`), 1), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	m.ok(id, "os_list_dir", map[string]any{"path": work})
 }
 
-// Reads do not ask, so the file tools refuse what must not be read: the
-// child's own files, and what the operator added, by any name the file has.
 func TestChildSecretList(t *testing.T) {
 	m, dir, mach := upChild(t, childInstallOpts{})
 	id := mach.ID
@@ -1302,7 +1173,6 @@ func TestChildSecretList(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Before the operator lists it, it is a file like any other.
 	m.ok(id, "os_read_file", map[string]any{"path": secret})
 	if err := fleet.UpdateChild(fleet.ChildPath(dir), func(c *fleet.Child) error { c.SecretPaths = []string{vault}; return nil }); err != nil {
 		t.Fatal(err)
@@ -1334,7 +1204,6 @@ func TestChildSecretList(t *testing.T) {
 	m.refused(id, "os_write_file", map[string]any{"path": filepath.Join(vault, "new.txt"), "content": "x"}, "holds secrets")
 	m.refused(id, "os_list_dir", map[string]any{"path": vault}, "holds secrets")
 
-	// The child's own files, whoever asks and whatever the operator listed.
 	for _, own := range []string{fleet.ChildPath(dir), fleet.ChildIdentityPath(dir), fleet.ChildStatusPath(dir),
 		filepath.Join(fleet.AuditDir(dir), "audit.jsonl"), launchConfigPath(dir)} {
 		m.refused(id, "os_read_file", map[string]any{"path": own}, "holds secrets")
@@ -1348,8 +1217,6 @@ func TestChildSecretList(t *testing.T) {
 		m.refused(id, "os_read_file", map[string]any{"path": `\\.\PhysicalDrive0`}, "names a device")
 		m.refused(id, "os_read_file", map[string]any{"path": `\\localhost\C$\Windows\win.ini`}, "names a device")
 	} else {
-		// Where the kernel shows devices and other processes as files, and the
-		// machine's own password database.
 		device, passwords := "/proc/self/environ", "/etc/shadow"
 		if runtime.GOOS == "darwin" {
 			device, passwords = "/dev/disk0", "/etc/master.passwd"
@@ -1360,8 +1227,6 @@ func TestChildSecretList(t *testing.T) {
 	if m.askedCount() != asked {
 		t.Errorf("the master was asked %d times about what the machine refuses outright", m.askedCount()-asked)
 	}
-	// Beside the secrets, the working files are ordinary: a screenshot the
-	// browser saved can be fetched.
 	shot := filepath.Join(childDataDir(dir), "screenshots", "s.txt")
 	if err := os.MkdirAll(filepath.Dir(shot), 0o700); err != nil {
 		t.Fatal(err)
@@ -1372,7 +1237,6 @@ func TestChildSecretList(t *testing.T) {
 	m.ok(id, "os_read_file", map[string]any{"path": shot})
 }
 
-// A child that cannot write its audit record refuses the call.
 func TestChildRefusesCallsItCannotRecord(t *testing.T) {
 	m := newFleetMaster(t)
 	dir, digits, _ := enrollChild(t, m, "box", childInstallOpts{})
@@ -1390,7 +1254,6 @@ func TestChildRefusesCallsItCannotRecord(t *testing.T) {
 	if res.Audit != "" || strings.Contains(res.Text, "unread") {
 		t.Errorf("a call with no audit record: %+v", res)
 	}
-	// With the way cleared the next call is recorded and runs: no restart.
 	if err := os.Remove(fleet.AuditDir(dir)); err != nil {
 		t.Fatal(err)
 	}
@@ -1399,7 +1262,6 @@ func TestChildRefusesCallsItCannotRecord(t *testing.T) {
 	}
 }
 
-// Two children on one directory would share a key and a chain.
 func TestChildRunsOncePerDirectory(t *testing.T) {
 	m := newFleetMaster(t)
 	dir, _, _ := enrollChild(t, m, "box", childInstallOpts{})
@@ -1417,7 +1279,6 @@ func TestChildRunsOncePerDirectory(t *testing.T) {
 	}
 }
 
-// Uninstall removes the service and the key, and keeps the audit log.
 func TestChildUninstall(t *testing.T) {
 	m := newFleetMaster(t)
 	dir, digits, _ := enrollChild(t, m, "box", childInstallOpts{})
@@ -1425,7 +1286,7 @@ func TestChildUninstall(t *testing.T) {
 	stop := startChild(t, dir)
 	m.awaitOnline(mach.ID, true)
 	m.ok(mach.ID, "os_sysinfo", nil)
-	stop() // as the service manager stops the service before its unit is removed
+	stop()
 	rec := &cmdRecorder{}
 	rec.install(t)
 	var out bytes.Buffer
@@ -1449,10 +1310,6 @@ func TestChildUninstall(t *testing.T) {
 	}
 }
 
-// --- as real processes ---
-
-// TestChildHelperProcess is not a test: it is `tenant child …` as a process
-// of its own, for the tests below. The arguments come in the environment.
 func TestChildHelperProcess(t *testing.T) {
 	raw := os.Getenv("TENANT_CHILD_HELPER")
 	if raw == "" {
@@ -1463,16 +1320,13 @@ func TestChildHelperProcess(t *testing.T) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(9)
 	}
-	time.AfterFunc(10*time.Minute, func() { os.Exit(4) }) // never outlives a test run
+	time.AfterFunc(10*time.Minute, func() { os.Exit(4) })
 	if os.Getenv("TENANT_CHILD_HELPER_HOLD") != "" {
-		// The test holds the other end of standard input. When it goes away,
-		// however it goes, so does this process.
 		go func() {
 			_, _ = io.Copy(io.Discard, os.Stdin)
 			os.Exit(3)
 		}()
 	}
-	// A service manager that writes down what it is asked, and no more.
 	if log := os.Getenv("TENANT_CHILD_HELPER_CMDS"); log != "" {
 		runCmd = func(_ context.Context, name string, a ...string) (string, error) {
 			f, err := os.OpenFile(log, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
@@ -1495,8 +1349,6 @@ func TestChildHelperProcess(t *testing.T) {
 	os.Exit(exitCode(err))
 }
 
-// tenantChild starts `tenant child <args>` as a real process, with no
-// window, and a recorded service manager.
 func tenantChild(t *testing.T, stdin io.Reader, hold bool, args ...string) *exec.Cmd {
 	t.Helper()
 	raw, _ := json.Marshal(args)
@@ -1511,7 +1363,7 @@ func tenantChild(t *testing.T, stdin io.Reader, hold bool, args ...string) *exec
 	return cmd
 }
 
-var helperDirs sync.Map // test name -> dir
+var helperDirs sync.Map
 
 func helperDir(t *testing.T) string {
 	if d, ok := helperDirs.Load(t.Name()); ok {
@@ -1521,8 +1373,6 @@ func helperDir(t *testing.T) string {
 	return d.(string)
 }
 
-// runChildCmd runs `tenant child <args>` to its end and returns what it
-// printed and its exit code.
 func runChildCmd(t *testing.T, stdin string, args ...string) (string, int) {
 	t.Helper()
 	cmd := tenantChild(t, strings.NewReader(stdin), false, args...)
@@ -1534,9 +1384,6 @@ func runChildCmd(t *testing.T, stdin string, args ...string) (string, int) {
 	return string(out), cmd.ProcessState.ExitCode()
 }
 
-// The same, with every piece a process of its own: the master in this one,
-// `tenant child install`, the run loop the service would start, and the
-// commands an operator types on the machine.
 func TestChildAsRealProcesses(t *testing.T) {
 	if testing.Short() {
 		t.Skip("starts several processes")
@@ -1545,7 +1392,6 @@ func TestChildAsRealProcesses(t *testing.T) {
 	dir := filepath.Join(realTemp(t), "child")
 	code := m.code("box")
 
-	// The code as an argument is refused by the real command line too.
 	if out, exit := runChildCmd(t, "", "install", "--dir", dir, code); exit != 2 || !strings.Contains(out, "never from an argument") || exists(dir) {
 		t.Fatalf("install with the code as an argument: exit %d\n%s", exit, out)
 	}
@@ -1563,7 +1409,6 @@ func TestChildAsRealProcesses(t *testing.T) {
 	}
 	mach := m.confirm("box", found[1])
 
-	// The run loop, as the service starts it.
 	hold, holdW := io.Pipe()
 	var logs bytes.Buffer
 	run := tenantChild(t, hold, true, "run", "--dir", dir)
@@ -1602,9 +1447,6 @@ func TestChildAsRealProcesses(t *testing.T) {
 		t.Errorf("status: exit %d\n%s", exit, out)
 	}
 
-	// A write asks and lands; then the operator edits child.json on the
-	// machine, and the running process holds to it without a restart: a path
-	// closed to the file tools, by any way to it, and a ceiling.
 	vault := filepath.Join(realTemp(t), "vault")
 	secret := filepath.Join(vault, "key.pem")
 	m.ok(mach.ID, "os_write_file", map[string]any{"path": secret, "content": "the key"})
@@ -1630,7 +1472,6 @@ func TestChildAsRealProcesses(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Pause and resume, typed on the machine.
 	beatFile := filepath.Join(realTemp(t), "beat.txt")
 	m.ok(mach.ID, "os_exec", map[string]any{"command": beat(beatFile), "background": true})
 	awaitBeating(t, beatFile)
@@ -1651,7 +1492,6 @@ func TestChildAsRealProcesses(t *testing.T) {
 		t.Errorf("audit: exit %d\n%s", exit, out)
 	}
 
-	// The service stopped: status says so, and uninstall cleans up.
 	_ = holdW.Close()
 	select {
 	case <-ended:
@@ -1671,9 +1511,6 @@ func TestChildAsRealProcesses(t *testing.T) {
 	}
 }
 
-// The sandbox backend is the machine's own choice, read from child.json for
-// every command. One it does not have runs nothing, approved or not: a
-// machine that asked for confinement is never given the host instead.
 func TestChildSandboxFailsClosed(t *testing.T) {
 	if runtime.GOOS == "darwin" {
 		t.Skip("macOS has the restricted backend this test counts on being absent")
@@ -1699,8 +1536,6 @@ func TestChildSandboxFailsClosed(t *testing.T) {
 	if out, failed := run(beat(marker)); !failed || !strings.Contains(out, "fail closed") || asked != 1 {
 		t.Errorf("on a backend this machine has not: %q, failed %v, asked %d times", out, failed, asked)
 	}
-	// A child.json that stops loading while the child runs: the command the
-	// master already approved is not run on a guess.
 	broken = errors.New("child.json: not valid")
 	if out, failed := run(beat(marker)); !failed || !strings.Contains(out, "child.json: not valid") {
 		t.Errorf("with no child.json to read the backend from: %q, failed %v", out, failed)
@@ -1709,15 +1544,12 @@ func TestChildSandboxFailsClosed(t *testing.T) {
 	if exists(marker) {
 		t.Fatal("a command ran outside the sandbox the machine asked for")
 	}
-	// On the host, as the file says again, it runs.
 	child.Sandbox, broken = "host", nil
 	if out, failed := run(say("on-the-host")); failed || !strings.Contains(out, "on-the-host") {
 		t.Errorf("on the host: %q, failed %v", out, failed)
 	}
 }
 
-// A child whose child.json does not load when it starts stays up, holds no
-// link and serves nothing; put right, the file is taken up with no restart.
 func TestChildStartsOnAChildFileItCannotRead(t *testing.T) {
 	m := newFleetMaster(t)
 	dir, digits, _ := enrollChild(t, m, "box", childInstallOpts{})
@@ -1741,8 +1573,6 @@ func TestChildStartsOnAChildFileItCannotRead(t *testing.T) {
 	m.ok(mach.ID, "os_sysinfo", nil)
 }
 
-// A config.json that does not load takes away what it would have added and
-// nothing else; and an audit log nobody has written to says so.
 func TestChildWithoutAConfigItCanRead(t *testing.T) {
 	dir := filepath.Join(realTemp(t), "child")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -1773,8 +1603,6 @@ func TestChildWithoutAConfigItCanRead(t *testing.T) {
 	}
 }
 
-// ownChildAt points this account's own child directory at dir for a test. No
-// test reads the one this machine's account may really have (TestMain).
 func ownChildAt(t *testing.T, dir string) {
 	t.Helper()
 	prev := childOwnDir
@@ -1782,10 +1610,6 @@ func ownChildAt(t *testing.T, dir string) {
 	t.Cleanup(func() { childOwnDir = prev })
 }
 
-// An install is refused while this account still has a child that an earlier
-// Tenant installed for it: beside it the machine would be two machines to its
-// master, and the commands without a flag would go on acting on the old one.
-// The refusal comes before the code is read.
 func TestChildInstallBesideAnOwnChild(t *testing.T) {
 	m := newFleetMaster(t)
 	own := filepath.Join(t.TempDir(), "own")
@@ -1812,22 +1636,18 @@ func TestChildInstallBesideAnOwnChild(t *testing.T) {
 	if exists(sysDir) || code.Len() != unread {
 		t.Errorf("the refusal made %s (%v) or read the code (%d of %d bytes left)", sysDir, exists(sysDir), code.Len(), unread)
 	}
-	// A child in a directory someone names is not held back by it.
 	if dir, _, err := enrollWith(t, m.code("other"), childInstallOpts{ceiling: "full", sandbox: "host"}); err != nil || !exists(fleet.ChildPath(dir)) {
 		t.Errorf("a --dir install with an own child present: %v", err)
 	}
 }
 
-// A child its master removed deletes what is its own, and nothing else: in a
-// directory the operator named their other files stay, and the directory
-// with them. The Tenant binary stays; the one kept from before an update goes.
 func TestChildWipe(t *testing.T) {
 	m := newFleetMaster(t)
 	dir, digits, _ := enrollChild(t, m, "box", childInstallOpts{})
 	mach := m.confirm("box", digits)
 	stop := startChild(t, dir)
 	m.awaitOnline(mach.ID, true)
-	m.ok(mach.ID, "os_sysinfo", nil) // an audit record, and a working directory
+	m.ok(mach.ID, "os_sysinfo", nil)
 	stop()
 
 	exe := filepath.Join(t.TempDir(), "tenant")
@@ -1854,8 +1674,6 @@ func TestChildWipe(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "not the child's") {
 		t.Errorf("a wipe that left the operator's file said: %v", err)
 	}
-	// On Windows it steps out of the directory it deletes. Left there, every
-	// later test in this process would read its files from the wrong place.
 	if now, _ := os.Getwd(); now != wd {
 		t.Errorf("the wipe left this process in %s, not %s", now, wd)
 	}
@@ -1869,18 +1687,15 @@ func TestChildWipe(t *testing.T) {
 		t.Errorf("the wipe deleted what is not the child's: notes %v, the binary %v", exists(notes), exists(exe))
 	}
 	if asked := fmt.Sprint(rec.calls); runtime.GOOS == "windows" {
-		// No unit file there: the stand-in manager performs nothing and still
-		// answers "installed", so what it was asked is the check.
 		if !strings.Contains(asked, "schtasks /Delete /F /TN ") {
 			t.Errorf("the wipe did not delete the child's task: %s", asked)
 		}
 	} else if now, _ := spec.installed(context.Background()); unit && now {
 		t.Error("the wipe left the child's unit")
 	}
-	if unit && len(rec.calls) == 0 && runtime.GOOS != "darwin" { // launchd is asked only about a job that is loaded
+	if unit && len(rec.calls) == 0 && runtime.GOOS != "darwin" {
 		t.Error("the wipe did not ask the service manager about its own service")
 	}
-	// With nothing else in it, the directory goes too, and nothing is left to say.
 	if err := os.Remove(notes); err != nil {
 		t.Fatal(err)
 	}

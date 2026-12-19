@@ -11,18 +11,8 @@ import (
 	"time"
 )
 
-// Doctor's "process protection" is about the Tenant that is running (TEN-535
-// hardening). The tester's finding: with a serve up, doctor described its own
-// short-lived process, and went on calling a control in force after another
-// program of the user had undone it under the serve.
-//
-// This runs the real binary as serve, with its dashboard on a port of its
-// own, and asks with doctor's check from this process, which is not
-// protected at all: whatever the answer says of a control is the serve's.
-// Then a second program (this test) undoes one control of the serve from
-// outside, the way undoFromOutside says for this system, and asks again.
 func TestDoctorDescribesTheRunningServe(t *testing.T) {
-	forcedControls(t) // skips where there are no controls
+	forcedControls(t)
 	bin := protectTestBinary(t)
 	u := newTenantUnderTest(t, bin)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -54,7 +44,7 @@ func TestDoctorDescribesTheRunningServe(t *testing.T) {
 		t.Fatal(err)
 	}
 	ended := make(chan struct{})
-	t.Cleanup(func() { // also when the test fails
+	t.Cleanup(func() {
 		_ = cmd.Process.Kill()
 		<-ended
 	})
@@ -79,7 +69,7 @@ func TestDoctorDescribesTheRunningServe(t *testing.T) {
 	whose := fmt.Sprintf("The Tenant running at %s (process %d,", addr, cmd.Process.Pid)
 
 	var r checkResult
-	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(100 * time.Millisecond) { // the dashboard listens a moment after the line
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(100 * time.Millisecond) {
 		if r = ask(); strings.Contains(r.Detail, whose) || time.Now().After(deadline) {
 			break
 		}
@@ -102,16 +92,12 @@ func TestDoctorDescribesTheRunningServe(t *testing.T) {
 	}
 	t.Logf("doctor, after the control was undone from outside:\n%s", r.Detail)
 
-	// The real `tenant doctor`, which applies the controls to itself at its
-	// start like every command, and may so redo what was undone before it
-	// asks. It must say so rather than report the control on.
 	if doneByDoctorItself == "" {
 		return
 	}
 	if err := os.WriteFile(launchConfigPath(u.cfg), []byte(`{"dashboard":{"addr":"`+addr+`"}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// The control is still undone from above.
 	out, err := u.command(ctx, nil, "doctor", "--data", u.data, "--config", u.cfg).CombinedOutput()
 	if !strings.Contains(string(out), whose) || !strings.Contains(string(out), doneByDoctorItself) {
 		t.Errorf("tenant doctor, with a control of the serve undone from outside (%v):\n%s", err, out)

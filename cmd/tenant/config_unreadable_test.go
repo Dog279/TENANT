@@ -8,9 +8,6 @@ import (
 	"testing"
 )
 
-// A config.json this account can't read stops the command: starting on the
-// flag defaults instead would bring serve up on the echo backend with no relay
-// and no cron, looking healthy while ignoring the operator's config.
 func TestResolve_RefusesUnreadableConfig(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.json")

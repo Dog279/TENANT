@@ -16,19 +16,17 @@ import (
 	"tenant/internal/plugins/telegram"
 )
 
-// fakeBot is a Bot API over httptest: it queues updates for getUpdates,
-// confirms them by offset as Telegram does, and records every other call.
 type fakeBot struct {
 	srv *httptest.Server
 
 	mu         sync.Mutex
-	queue      []map[string]any // updates not yet confirmed
+	queue      []map[string]any
 	nextUpdate int64
 	nextMsg    int64
 	calls      []botCall
-	conflicts  int               // getUpdates answers 409 this many times
-	failCards  bool              // sendMessage with a keyboard fails
-	files      map[string][]byte // file_id → content
+	conflicts  int
+	failCards  bool
+	files      map[string][]byte
 }
 
 type botCall struct {
@@ -82,7 +80,6 @@ func (fb *fakeBot) serve(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"ok": status == 200, "result": result, "description": "refused by the fake"})
 }
 
-// answer is a recorded call's result; fb.mu is held.
 func (fb *fakeBot) answer(method string, params map[string]any) (any, int) {
 	switch method {
 	case "sendMessage":
@@ -118,12 +115,11 @@ func (fb *fakeBot) getUpdates(w http.ResponseWriter, params map[string]any) {
 	out := append([]map[string]any(nil), kept...)
 	fb.mu.Unlock()
 	if len(out) == 0 {
-		time.Sleep(5 * time.Millisecond) // a long poll that came back empty
+		time.Sleep(5 * time.Millisecond)
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "result": out})
 }
 
-// push queues an update (a "message" or "callback_query" body).
 func (fb *fakeBot) push(kind string, body map[string]any) {
 	fb.mu.Lock()
 	defer fb.mu.Unlock()
@@ -131,7 +127,6 @@ func (fb *fakeBot) push(kind string, body map[string]any) {
 	fb.queue = append(fb.queue, map[string]any{"update_id": fb.nextUpdate, kind: body})
 }
 
-// dm is a private message from user to the bot.
 func dm(user, msgID int64, text string) map[string]any {
 	return map[string]any{"message_id": msgID, "from": map[string]any{"id": user}, "chat": map[string]any{"id": user, "type": "private"}, "text": text}
 }
@@ -148,7 +143,6 @@ func (fb *fakeBot) callsOf(method string) []botCall {
 	return out
 }
 
-// texts are the texts sent with method, in order.
 func (fb *fakeBot) texts(method string) []string {
 	var out []string
 	for _, c := range fb.callsOf(method) {
@@ -180,7 +174,6 @@ func anyContains(ss []string, sub string) bool {
 
 const tgOperator = 42
 
-// tgHarness is a Telegram relay on the seam, polling fb, with a fake agent.
 type tgHarness struct {
 	fb       *fakeBot
 	rl       *relay
@@ -237,7 +230,6 @@ func TestTelegram_OperatorDMDrivesATurn(t *testing.T) {
 }
 
 func TestTelegram_StrangersAndTheStartWindow(t *testing.T) {
-	// With an operator set, a stranger gets nothing, /start included.
 	h := newTelegramHarness(t, "42", nil)
 	h.fb.push("message", dm(7, 1, "/start"))
 	h.fb.push("message", dm(7, 2, "run something"))
@@ -250,8 +242,6 @@ func TestTelegram_StrangersAndTheStartWindow(t *testing.T) {
 		t.Errorf("a stranger was answered while an operator is set: %q", got)
 	}
 
-	// With none set (D7), /start is answered with the sender's id, once an
-	// hour; anything else is not, and drives nothing.
 	h = newTelegramHarness(t, "", nil)
 	h.fb.push("message", dm(7, 1, "/start"))
 	h.fb.push("message", dm(7, 2, "/start"))
@@ -278,7 +268,6 @@ func TestTelegram_StopKeyword(t *testing.T) {
 	eventuallyTrue(t, "the stop", func() bool { return anyContains(h.fb.texts("sendMessage"), "stopped the running turn") })
 }
 
-// cardNonce is the nonce on the n-th card's Approve button.
 func (fb *fakeBot) cardNonce(t *testing.T) (nonce string, msgID float64) {
 	t.Helper()
 	var calls []botCall
@@ -343,8 +332,8 @@ func TestTelegram_OnlyTheOperatorsClickCounts(t *testing.T) {
 	h.approver.timeout = 300 * time.Millisecond
 	res := h.confirm()
 	nonce, msg := h.fb.cardNonce(t)
-	h.fb.push("callback_query", click(7, "approve:"+nonce, msg)) // a stranger, the right nonce
-	h.fb.push("callback_query", click(7, "approve:WRONG1", msg)) // a stranger, a wrong one
+	h.fb.push("callback_query", click(7, "approve:"+nonce, msg))
+	h.fb.push("callback_query", click(7, "approve:WRONG1", msg))
 	if v, ok := waitBool(res, 3*time.Second); !ok || v {
 		t.Fatalf("a stranger's click approved: %v %v", v, ok)
 	}
@@ -352,10 +341,8 @@ func TestTelegram_OnlyTheOperatorsClickCounts(t *testing.T) {
 	if len(answers) != 2 || answers[0].params["text"] != answers[1].params["text"] || answers[0].params["text"] == "" {
 		t.Errorf("a stranger's clicks must get one generic answer whatever the nonce, got %+v", answers)
 	}
-	// The card expired: frozen in place, its buttons gone.
 	eventuallyTrue(t, "the expired card", func() bool { return anyContains(h.fb.texts("editMessageText"), "Expired") })
 
-	// A click on it now, from the operator, is a stale button.
 	h.fb.push("callback_query", click(tgOperator, "approve:"+nonce, msg))
 	eventuallyTrue(t, "the stale answer", func() bool { return len(h.fb.callsOf("answerCallbackQuery")) == 3 })
 	if txt := h.fb.callsOf("answerCallbackQuery")[2].params["text"]; !strings.Contains(txt.(string), "already resolved or expired") {
@@ -398,7 +385,6 @@ func TestTelegram_Attachments(t *testing.T) {
 		t.Errorf("the saved file holds %q", b)
 	}
 
-	// Over the Bot API's 20 MB: refused before any download.
 	h.fb.push("message", map[string]any{"message_id": 2, "from": map[string]any{"id": tgOperator}, "chat": map[string]any{"id": tgOperator, "type": "private"},
 		"document": map[string]any{"file_id": "big", "file_name": "big.pdf", "file_size": 21 << 20}})
 	eventuallyTrue(t, "the refusal", func() bool { return anyContains(h.fb.texts("sendMessage"), "too large (max 20 MB)") })
@@ -411,8 +397,6 @@ func TestTelegram_Attachments(t *testing.T) {
 
 func TestTelegram_ReplayedUpdateRoutedOnce(t *testing.T) {
 	h := newTelegramHarness(t, "42", func(fb *fakeBot) {
-		// Sent while Tenant was down, then redelivered after a crash: the
-		// same message under a new update id.
 		fb.push("message", dm(tgOperator, 5, "first"))
 		fb.push("message", dm(tgOperator, 5, "first"))
 	})

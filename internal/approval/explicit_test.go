@@ -9,11 +9,10 @@ import (
 	"tenant/internal/control"
 )
 
-const explicitAction = "test_explicit_merge" // files under destructive (unknown action)
+const explicitAction = "test_explicit_merge"
 
 func init() { RequireExplicit(explicitAction) }
 
-// explicitBroker answers every prompt with d and counts the prompts.
 func explicitBroker(t *testing.T, d control.ApprovalDecision) (*Broker, *int) {
 	t.Helper()
 	b := newTestBroker(testLog())
@@ -26,8 +25,6 @@ func explicitBroker(t *testing.T, d control.ApprovalDecision) (*Broker, *int) {
 	return b, &asked
 }
 
-// A category allow was given for other actions: it must not approve an
-// explicit-only one. The operator is asked instead.
 func TestExplicitOnly_CategoryAllowStillAsks(t *testing.T) {
 	b, asked := explicitBroker(t, control.DenyOnce)
 	b.SetPermission(CatDestructive, "allow")
@@ -52,7 +49,6 @@ func TestExplicitOnly_SessionGrantStillAsks(t *testing.T) {
 	}
 }
 
-// A category deny is still the operator's word: denied without a prompt.
 func TestExplicitOnly_CategoryDenyHolds(t *testing.T) {
 	b, asked := explicitBroker(t, control.ApproveOnce)
 	b.SetPermission(CatDestructive, "deny")
@@ -64,8 +60,6 @@ func TestExplicitOnly_CategoryDenyHolds(t *testing.T) {
 	}
 }
 
-// An exact tool rule is the explicit answer: allow approves, deny refuses,
-// neither asks.
 func TestExplicitOnly_ExactRuleAnswers(t *testing.T) {
 	for mode, want := range map[string]bool{"allow": true, "deny": false} {
 		b, asked := explicitBroker(t, control.ApproveOnce)
@@ -81,8 +75,6 @@ func TestExplicitOnly_ExactRuleAnswers(t *testing.T) {
 	}
 }
 
-// "Always" on the prompt approves this time only: it neither opens the
-// category nor writes an allow rule, so the next one asks again.
 func TestExplicitOnly_AlwaysCoversThisTimeOnly(t *testing.T) {
 	b, asked := explicitBroker(t, control.ApproveAlways)
 	for i := 0; i < 2; i++ {
@@ -101,7 +93,6 @@ func TestExplicitOnly_AlwaysCoversThisTimeOnly(t *testing.T) {
 	}
 }
 
-// Other actions in the category keep the normal behavior.
 func TestExplicitOnly_OtherActionsUnchanged(t *testing.T) {
 	b, asked := explicitBroker(t, control.DenyOnce)
 	b.SetPermission(CatDestructive, "allow")
@@ -113,8 +104,6 @@ func TestExplicitOnly_OtherActionsUnchanged(t *testing.T) {
 	}
 }
 
-// A glob allow was written for other tools: it doesn't answer an
-// explicit-only action, which asks instead. A glob deny still refuses.
 func TestExplicitOnly_GlobRules(t *testing.T) {
 	b, asked := explicitBroker(t, control.DenyOnce)
 	if err := b.rules.Set("test_explicit_*", "allow"); err != nil {
@@ -132,7 +121,7 @@ func TestExplicitOnly_GlobRules(t *testing.T) {
 	}
 }
 
-const scopedAction = "test_scoped_escalation" // files under destructive (unknown action)
+const scopedAction = "test_scoped_escalation"
 
 type scopedKey struct{}
 
@@ -145,9 +134,6 @@ func init() {
 	})
 }
 
-// "Always" on an OnAlways action approves it and saves what its context
-// carries, on a category prompt and on a rule-forced one, and never opens the
-// category or turns the rule to allow: the next one asks again.
 func TestOnAlways_SavesScopeNeverTheCategory(t *testing.T) {
 	scopedSaved = nil
 	b, asked := explicitBroker(t, control.ApproveAlways)
@@ -170,7 +156,6 @@ func TestOnAlways_SavesScopeNeverTheCategory(t *testing.T) {
 	if len(scopedSaved) != 3 || scopedSaved[0] != "/work" {
 		t.Fatalf("saved %q, want /work three times", scopedSaved)
 	}
-	// Once and session save nothing.
 	b2, _ := explicitBroker(t, control.ApproveOnce)
 	b2.Confirm(ctx, scopedAction, "re-run")
 	if len(scopedSaved) != 3 {
@@ -178,7 +163,6 @@ func TestOnAlways_SavesScopeNeverTheCategory(t *testing.T) {
 	}
 }
 
-// "Always" on a prompt an exact ask rule forced doesn't flip it to allow.
 func TestExplicitOnly_AskRuleAlwaysDoesNotSave(t *testing.T) {
 	b, asked := explicitBroker(t, control.ApproveAlways)
 	if err := b.rules.Set(explicitAction, "ask"); err != nil {
@@ -197,9 +181,6 @@ func TestExplicitOnly_AskRuleAlwaysDoesNotSave(t *testing.T) {
 	}
 }
 
-// A surface is told which requests are asked about every time, so it can offer
-// only the answers that mean something: an explicit-only action's request
-// says Once, any other action's does not.
 func TestARequestSaysWhenItIsAskedEveryTime(t *testing.T) {
 	b := newTestBroker(testLog())
 	got := map[string]bool{}
@@ -212,7 +193,6 @@ func TestARequestSaysWhenItIsAskedEveryTime(t *testing.T) {
 	if !got[explicitAction] || got["test_ordinary_delete"] || len(got) != 2 {
 		t.Fatalf("Once by action = %v, want it true for the explicit-only action alone", got)
 	}
-	// The event that backs the request up says the same.
 	b = newTestBroker(testLog())
 	var mu sync.Mutex
 	var events []bool
@@ -235,8 +215,6 @@ func TestARequestSaysWhenItIsAskedEveryTime(t *testing.T) {
 	}
 }
 
-// Asked goes up for a request an operator answers and not for one a rule
-// answers: the screen tools read it to learn whether somebody typed an answer.
 func TestAskedCountsOnlyWhatAnOperatorWasAsked(t *testing.T) {
 	b, asked := explicitBroker(t, control.ApproveOnce)
 	was := Asked()

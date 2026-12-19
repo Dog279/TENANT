@@ -64,7 +64,6 @@ func TestSwapDirsRollsBackEarlierSwaps(t *testing.T) {
 	mkdirWith(t, cfg, "f", "old-cfg")
 	mkdirWith(t, cfgStage, "f", "new-cfg")
 	mkdirWith(t, data, "f", "old-data")
-	// The data swap fails: its staged copy does not exist.
 	swaps := []*dirSwap{
 		{target: cfg, staged: cfgStage, aside: filepath.Join(root, "cfg.aside")},
 		{target: data, staged: filepath.Join(root, "missing"), aside: filepath.Join(root, "data.aside")},
@@ -86,7 +85,6 @@ func TestSwapDirsRollsBackEarlierSwaps(t *testing.T) {
 func TestSwapDirsRemovesAnEmptyTargetInsteadOfKeepingIt(t *testing.T) {
 	root := t.TempDir()
 	live, staged := filepath.Join(root, "data"), filepath.Join(root, "stage")
-	// Only the lock file, as a restore's own lock leaves in a fresh dir.
 	mkdirWith(t, live, ".tenant.lock", "")
 	mkdirWith(t, staged, "f", "new")
 	s := &dirSwap{target: live, staged: staged, aside: filepath.Join(root, "aside")}

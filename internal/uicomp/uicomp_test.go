@@ -11,10 +11,8 @@ import (
 )
 
 var (
-	tagRe  = regexp.MustCompile(`<[^>]+>`)
-	ourTag = regexp.MustCompile(`^</?(div|table|caption|thead|tbody|tr|th|td|ol|li|span)( class="[a-z -]+"| aria-label="[a-z]+")*>$`)
-	// Interactive kinds add our own Datastar attributes and bound inputs; the
-	// id and field names in them are checked against safeID / fieldName.
+	tagRe          = regexp.MustCompile(`<[^>]+>`)
+	ourTag         = regexp.MustCompile(`^</?(div|table|caption|thead|tbody|tr|th|td|ol|li|span)( class="[a-z -]+"| aria-label="[a-z]+")*>$`)
 	ourInteractive = regexp.MustCompile(`^</?(div|form|button|label|span|select|option|input|output)( (class|type|min|max|autocomplete)="[A-Za-z0-9 .-]*"| data-signals__ifmissing="\{[^"]*\}"| data-on:(click|submit__prevent)="[^"]*@post\('/chat/send',\{requestCancellation:'disabled'\}\)"| data-bind:f_[A-Za-z0-9_]+| data-text="\$f_[A-Za-z0-9_]+")*>$`)
 	attrRe         = regexp.MustCompile(`(?i)(href|src|on[a-z]+)=`)
 )
@@ -35,8 +33,6 @@ func table(cols int, rows int) string {
 	return string(b)
 }
 
-// TEN-517: the caps give the model one line it can act on; a typo'd field
-// is a warning on a live call, never a silent drop; unknown kinds are named.
 func TestParse_CapsAndWarnings(t *testing.T) {
 	c, warn, err := Parse([]byte(table(3, 2)))
 	if err != nil || c.Kind != "table" || len(c.Table.Rows) != 2 || len(warn) != 0 {
@@ -82,17 +78,12 @@ func TestParse_CapsAndWarnings(t *testing.T) {
 	}
 }
 
-// Every string from the model is text: the HTML has no attribute built from
-// it, so a cell that is a link or a script stays a cell.
 func TestHTML_EscapesEverything(t *testing.T) {
 	c, _, err := Parse([]byte(`{"kind":"table","data":{"columns":["<b>name</b>","href=\"x\""],"rows":[["javascript:alert(1)","<img src=x onerror=alert(1)>"]],"caption":"<script>1</script>","source":"https://example.com/\"onclick=\"x"}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	h := HTML(c, "call_1", nil)
-	// The invariant: every tag is one of ours, and no tag carries an attribute
-	// built from the model's text (no link, no image, no handler). The model's
-	// strings may say "href" or "onerror" all they like, as escaped text.
 	for _, tag := range tagRe.FindAllString(h, -1) {
 		if !ourTag.MatchString(tag) || attrRe.MatchString(tag) {
 			t.Errorf("tag %q is not one of ours or carries model data", tag)
@@ -122,8 +113,6 @@ func TestHTML_EscapesEverything(t *testing.T) {
 	}
 }
 
-// The dispatcher answers the model: a bad shape is a logical error with the
-// fix in it, a good call is the note with the call's id.
 func TestDispatcher(t *testing.T) {
 	var d Dispatcher
 	if specs := d.Tools(); len(specs) != 1 || specs[0].Name != ToolName || !json.Valid(specs[0].Parameters) || specs[0].Gated {
@@ -142,9 +131,6 @@ func TestDispatcher(t *testing.T) {
 	}
 }
 
-// TEN-518: choices and form validate the shapes, refuse text a component may
-// never send (a slash command, a second line), and Fill is the one place the
-// user's answer becomes the message, for the dashboard and the terminal alike.
 func TestChoicesAndForm_ValidateAndFill(t *testing.T) {
 	cases := map[string]string{
 		`{"kind":"choices","data":{"options":[{"label":"a"}]}}`:                                            "choices: 1 options, at least 2 are needed",
@@ -211,9 +197,6 @@ func TestChoicesAndForm_ValidateAndFill(t *testing.T) {
 	}
 }
 
-// The interactive kinds post through Datastar with the call id and field
-// names as the only variable attribute values, both checked; an id that
-// cannot ride in an attribute draws the component static.
 func TestHTML_InteractiveKindsAreSafe(t *testing.T) {
 	ch, _, _ := Parse([]byte(`{"kind":"choices","data":{"options":[{"label":"<b>a</b>"},{"label":"b"}]}}`))
 	h := HTML(ch, "call-1", nil)

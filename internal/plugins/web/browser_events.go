@@ -2,8 +2,6 @@ package web
 
 import "tenant/internal/logs/event"
 
-// Browser is the headless Chrome's own log: what the browser itself reports,
-// apart from the plugin's API calls (Events).
 var Browser = event.NewProvider("browser", "browser")
 
 var NoSandbox = Browser.Event(2001, event.Warning, "Sandbox", "Chrome's process sandbox is disabled ({outer})", "outer").

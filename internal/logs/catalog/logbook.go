@@ -2,9 +2,6 @@ package catalog
 
 import "tenant/internal/logs/event"
 
-// logbook: the log book's own events (docs/design/logging-v2.md §12.4).
-// 1101–1199 are the v1 history import's (TEN-372).
-
 var LogbookOpened = Logbook.Event(1, event.Info, "Lifecycle", "The log book opened: logbook.db holds {bytes} bytes, schema version {schema}, store {store}", "bytes", "schema", "store").
 	Doc("This process opened logbook.db, the system of record.",
 		"Serve or the TUI started.",
@@ -140,8 +137,6 @@ var RecoveryFailed = Logbook.Event(3006, event.Error, "Recovery", "The text file
 	Doc("After an outage, the lines written only to the text files could not be imported into logbook.db.",
 		"The import failed; the text files still have them.",
 		"Read the error; the lines stay in the text files.")
-
-// system: the process as the log book sees it.
 
 var Crashed = System.Event(4, event.Critical, "Lifecycle", "The previous run crashed: {panic}", "panic", "last", "boot", "pid", "role", "file", "stack").
 	Doc("The previous run of Tenant crashed, and the runtime's dump of every goroutine was read in.",

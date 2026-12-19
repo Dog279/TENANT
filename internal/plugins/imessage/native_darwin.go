@@ -15,27 +15,14 @@ import (
 
 	"tenant/internal/logs/capture"
 
-	_ "modernc.org/sqlite" // pure-Go, CGO-free SQLite driver
+	_ "modernc.org/sqlite"
 )
 
-// nativeService is the macOS-native iMessage transport: it reads
-// ~/Library/Messages/chat.db (via the tag-free chatReader) and sends via
-// osascript→Messages.app. It satisfies the transport interface and the
-// Native interface (transport + Close).
 type nativeService struct {
 	db *sql.DB
 	r  *chatReader
 }
 
-// OpenNative opens the local Messages chat.db read-only and returns a
-// native transport. It maps the macOS TCC "can't open" failure to an
-// actionable Full Disk Access error.
-//
-// CRITICAL: we open with mode=ro ONLY (plus query_only) — NOT
-// immutable=1. chat.db runs in WAL mode; immutable=1 makes SQLite ignore
-// the -wal sidecar and read a stale snapshot, so a watcher would never
-// see new messages until a checkpoint. A plain read-only WAL reader does
-// not block the live Messages writer.
 func OpenNative(cfg NativeConfig) (Backend, error) {
 	path := strings.TrimSpace(cfg.DBPath)
 	if path == "" {
@@ -59,9 +46,6 @@ func OpenNative(cfg NativeConfig) (Backend, error) {
 		return nil, fmt.Errorf("imessage: open chat.db: %w", err)
 	}
 
-	// Force a real read so a TCC/FDA denial surfaces here (sql.Open is
-	// lazy and won't touch the file). A bounded context avoids hanging if
-	// the FS is wedged.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if _, err := db.ExecContext(ctx, "SELECT 1 FROM sqlite_master LIMIT 1"); err != nil {
@@ -72,8 +56,6 @@ func OpenNative(cfg NativeConfig) (Backend, error) {
 	return &nativeService{db: db, r: &chatReader{db: db, contacts: &contacts{load: loadAddressBooks}}}, nil
 }
 
-// loadAddressBooks reads every Contacts store: the local one and one per
-// account under Sources/. A store that won't open is skipped.
 func loadAddressBooks() map[string]string {
 	out := map[string]string{}
 	home, err := os.UserHomeDir()
@@ -95,8 +77,6 @@ func loadAddressBooks() map[string]string {
 	return out
 }
 
-// mapOpenError turns a permission/TCC failure into a friendly,
-// actionable Full Disk Access message; otherwise wraps the raw error.
 func mapOpenError(path string, err error) error {
 	if isPermissionErr(err) {
 		return fmt.Errorf("imessage: cannot read %s — grant Full Disk Access to your terminal "+
@@ -106,9 +86,6 @@ func mapOpenError(path string, err error) error {
 	return fmt.Errorf("imessage: open chat.db: %w", err)
 }
 
-// isPermissionErr recognizes the several ways macOS surfaces a TCC denial
-// on chat.db: os.ErrPermission, SQLite's "unable to open database file",
-// and the literal "authorization denied".
 func isPermissionErr(err error) bool {
 	if err == nil {
 		return false
@@ -122,8 +99,6 @@ func isPermissionErr(err error) bool {
 		strings.Contains(s, "unable to open database")
 }
 
-// --- reads delegate to the tag-free chatReader ---
-
 func (n *nativeService) ListChats(ctx context.Context, limit int) ([]Chat, error) {
 	return n.r.ListChats(ctx, limit)
 }
@@ -136,13 +111,10 @@ func (n *nativeService) SearchMessages(ctx context.Context, text string, limit i
 	return n.r.SearchMessages(ctx, text, limit)
 }
 
-// MessagesSince exposes the watcher's read primitive.
 func (n *nativeService) MessagesSince(ctx context.Context, afterRowID int64, limit int) ([]InboundMessage, error) {
 	return n.r.MessagesSince(ctx, afterRowID, limit)
 }
 
-// LatestRowID exposes the current max ROWID for the watcher's seed-to-now.
-// AttachmentBytes reads a chat.db attachment's file (TEN-493).
 func (n *nativeService) AttachmentBytes(ctx context.Context, a Attachment) ([]byte, error) {
 	return n.r.AttachmentBytes(ctx, a)
 }
@@ -151,7 +123,6 @@ func (n *nativeService) LatestRowID(ctx context.Context) (int64, error) {
 	return n.r.LatestRowID(ctx)
 }
 
-// Close releases the chat.db handle.
 func (n *nativeService) Close() error {
 	if n.db == nil {
 		return nil
@@ -161,11 +132,6 @@ func (n *nativeService) Close() error {
 	return err
 }
 
-// --- sends via osascript (gated upstream by Policy) ---
-
-// SendText sends to an existing conversation by chat guid. AppleScript
-// gives no message guid back, so it returns "" on success — the
-// dispatcher reports "message sent" for an empty id.
 func (n *nativeService) SendText(ctx context.Context, chatGUID, text string) (string, error) {
 	if strings.TrimSpace(chatGUID) == "" {
 		return "", fmt.Errorf("imessage: chat guid required")
@@ -173,7 +139,7 @@ func (n *nativeService) SendText(ctx context.Context, chatGUID, text string) (st
 	if strings.TrimSpace(text) == "" {
 		return "", fmt.Errorf("imessage: message text is empty")
 	}
-	text = sanitizeOutbound(text) // dedup layer 3: strip edge BOM/zero-width
+	text = sanitizeOutbound(text)
 	if text == "" {
 		return "", fmt.Errorf("imessage: message text is empty")
 	}
@@ -181,8 +147,6 @@ func (n *nativeService) SendText(ctx context.Context, chatGUID, text string) (st
 	return "", runOsascript(ctx, script, argv)
 }
 
-// NewChat starts/uses a direct conversation with an address and sends the
-// first message.
 func (n *nativeService) NewChat(ctx context.Context, address, text string) (string, error) {
 	if strings.TrimSpace(address) == "" {
 		return "", fmt.Errorf("imessage: recipient address (phone/email) required")
@@ -190,7 +154,7 @@ func (n *nativeService) NewChat(ctx context.Context, address, text string) (stri
 	if strings.TrimSpace(text) == "" {
 		return "", fmt.Errorf("imessage: message text is empty")
 	}
-	text = sanitizeOutbound(text) // dedup layer 3: strip edge BOM/zero-width
+	text = sanitizeOutbound(text)
 	if text == "" {
 		return "", fmt.Errorf("imessage: message text is empty")
 	}
@@ -198,16 +162,10 @@ func (n *nativeService) NewChat(ctx context.Context, address, text string) (stri
 	return "", runOsascript(ctx, script, argv)
 }
 
-// runOsascript executes an AppleScript with positional argv. The text is
-// passed as argv (never interpolated) — see applescript.go. The first
-// send triggers an Automation TCC prompt that can hang, so we bound it
-// with a timeout and translate that into an actionable message.
 func runOsascript(ctx context.Context, script string, argv []string) error {
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
-	// `osascript -e <script> arg1 arg2 …` passes the trailing args to the
-	// script's `on run argv` handler.
 	args := append([]string{"-e", script}, argv...)
 	cmd := exec.CommandContext(cctx, "osascript", args...)
 	var stderr strings.Builder

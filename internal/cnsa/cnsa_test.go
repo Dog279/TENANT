@@ -28,8 +28,6 @@ func mint(t *testing.T) tls.Certificate {
 	return cert
 }
 
-// dial makes one connection between srv and cli and returns what the client
-// saw, or the client's handshake error.
 func dial(t *testing.T, srv, cli *tls.Config) (tls.ConnectionState, error) {
 	t.Helper()
 	ln, err := tls.Listen("tcp", "127.0.0.1:0", srv)
@@ -85,9 +83,6 @@ func TestProfile(t *testing.T) {
 	}
 }
 
-// TestSuite is the alarm on the linkname in cnsa.go: two ends that set
-// nothing but TLS 1.3 still get AES-256, because the process offers nothing
-// else.
 func TestSuite(t *testing.T) {
 	srv := &tls.Config{Certificates: []tls.Certificate{mint(t)}, MinVersion: tls.VersionTLS13}
 	cs, err := dial(t, srv, &tls.Config{InsecureSkipVerify: true})
@@ -100,21 +95,17 @@ func TestSuite(t *testing.T) {
 }
 
 func TestRefused(t *testing.T) {
-	// A server that takes any key exchange: the client's Check refuses what
-	// it was given.
 	srv, cli := pair(t)
 	srv.CurvePreferences, srv.VerifyConnection = []tls.CurveID{tls.SecP384r1MLKEM1024}, nil
 	cli.CurvePreferences = nil
 	if _, err := dial(t, srv, cli); err == nil || !strings.Contains(err.Error(), "ML-KEM-1024") {
 		t.Fatalf("a hybrid key exchange: %v", err)
 	}
-	// TLS 1.2 is not offered at all.
 	srv, cli = pair(t)
 	cli.MinVersion, cli.MaxVersion = tls.VersionTLS12, tls.VersionTLS12
 	if _, err := dial(t, srv, cli); err == nil {
 		t.Fatal("a TLS 1.2 client was served")
 	}
-	// A certificate of another kind.
 	if err := CheckLeaf(&x509.Certificate{PublicKeyAlgorithm: x509.ECDSA, SignatureAlgorithm: x509.ECDSAWithSHA384}); err == nil {
 		t.Fatal("an ECDSA certificate passed")
 	}

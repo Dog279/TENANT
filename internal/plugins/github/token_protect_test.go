@@ -8,10 +8,6 @@ import (
 	"tenant/internal/secrets"
 )
 
-// TEN-337: the GitHub PAT cache goes through the secrets package. A plain
-// os.WriteFile(0600) left an existing loose cache loose and gave Windows no
-// DACL at all.
-
 func TestSaveTokenIsProtected(t *testing.T) {
 	dir := t.TempDir()
 	if err := SaveToken(dir, "ghp_protected"); err != nil {

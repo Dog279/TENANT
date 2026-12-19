@@ -6,10 +6,6 @@ import (
 	"testing"
 )
 
-// A casing typo in a stored agent profile ("...-nvfp4" vs the served
-// "...-NVFP4") must self-heal to the endpoint's served name — vLLM's model
-// lookup is case-sensitive and otherwise 404s every generate of every spawn
-// (the bug behind TEN-341's masked sub-agent failure).
 func TestReconcileServedModel(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/models" {

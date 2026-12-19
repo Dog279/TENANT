@@ -10,7 +10,6 @@ import (
 	"tenant/internal/logs/event/eventtest"
 )
 
-// logged lists the messages of the cron events written, in order.
 func logged(c *eventtest.Recorder) []string {
 	var out []string
 	for _, e := range c.Events() {
@@ -21,9 +20,6 @@ func logged(c *eventtest.Recorder) []string {
 	return out
 }
 
-// A run missed while Tenant was down is logged: caught up for a safe job,
-// skipped with the reason for an exec job or with catch-up off. A saved job
-// whose schedule no longer parses is logged when it loads.
 func TestEngineLogsMissedRunsAndBadSchedules(t *testing.T) {
 	now := time.Date(2026, 6, 7, 10, 0, 0, 0, time.Local)
 	due := now.Add(-time.Hour).UTC().Format(time.RFC3339Nano)
@@ -53,8 +49,6 @@ func TestEngineLogsMissedRunsAndBadSchedules(t *testing.T) {
 	}
 }
 
-// Adding, switching and removing a job are logged, and so is a run whose
-// history could not be saved.
 func TestEngineLogsJobChanges(t *testing.T) {
 	c := eventtest.Capture(t)
 	e, _ := newTestEngine(func(context.Context, Job) (string, string, error) { return "ok", "", nil }, nil)

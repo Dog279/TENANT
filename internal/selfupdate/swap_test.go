@@ -26,8 +26,6 @@ func TestPrevPath(t *testing.T) {
 	}
 }
 
-// TestSwapNoGap runs real shell scripts as the binaries, so "runnable" is
-// proven by running them, not by reading bytes.
 func TestSwapNoGap(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the Unix swap path")
@@ -61,8 +59,6 @@ func TestSwapNoGap(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A failure between the link and the rename: exe untouched, still old,
-	// still runnable, and no .prev left to mislead a rollback.
 	renameFn = func(string, string) error { return errors.New("injected") }
 	if _, err := Swap(exe, stage("new"), vouched()); err == nil || !strings.Contains(err.Error(), "injected") {
 		t.Fatalf("Swap with a failing rename = %v", err)
@@ -73,7 +69,6 @@ func TestSwapNoGap(t *testing.T) {
 	}
 	absent(prev, "a failed swap must not leave a prev")
 
-	// The hard link holds the old binary under both names before the rename.
 	linked := false
 	linkFn = func(oldname, newname string) error {
 		if err := os.Link(oldname, newname); err != nil {
@@ -101,7 +96,6 @@ func TestSwapNoGap(t *testing.T) {
 		t.Fatalf("exe mode = %o, want the old binary's 0750", info.Mode().Perm())
 	}
 
-	// Rollback restores the old binary and consumes prev.
 	if err := Rollback(exe); err != nil {
 		t.Fatal(err)
 	}
@@ -113,8 +107,6 @@ func TestSwapNoGap(t *testing.T) {
 		t.Fatal("a second Rollback has nothing to restore and must say so")
 	}
 
-	// No hard links (the fallback): two renames, and a failed second rename
-	// puts the old binary back.
 	linkFn = func(string, string) error { return errors.New("operation not permitted") }
 	renameFn = func(string, string) error { return errors.New("injected") }
 	if _, err := Swap(exe, stage("new"), vouched()); err == nil || !strings.Contains(err.Error(), "injected") {
@@ -133,7 +125,6 @@ func TestSwapNoGap(t *testing.T) {
 	}
 }
 
-// TestSwapWindows is compile-checked everywhere and runs on Windows CI only.
 func TestSwapWindows(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("the Windows swap path")
@@ -162,8 +153,6 @@ func TestSwapWindows(t *testing.T) {
 	write(exe, "old")
 	write(staged, "new")
 
-	// An old .prev held open (as the still-running previous version holds its
-	// image) cannot be removed: the distinct error, and nothing touched.
 	write(prev, "older")
 	h, err := os.Open(prev)
 	if err != nil {
@@ -178,7 +167,6 @@ func TestSwapWindows(t *testing.T) {
 	}
 	_ = h.Close()
 
-	// The two-rename path.
 	if _, err := Swap(exe, staged, vouched()); err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +177,6 @@ func TestSwapWindows(t *testing.T) {
 		t.Fatal("the staged file must be renamed in, not copied")
 	}
 
-	// Rollback parks the new binary and puts the old one back.
 	if err := Rollback(exe); err != nil {
 		t.Fatal(err)
 	}
@@ -200,9 +187,6 @@ func TestSwapWindows(t *testing.T) {
 		t.Fatal("rollback must consume prev")
 	}
 
-	// The binary a rollback demotes is still running, so it stays parked
-	// (TEN-658). RemoveParked leaves it while it is held, and deletes it once
-	// the process has gone.
 	parked := newPath(exe)
 	if filepath.Base(parked) != "tenant.new.exe" {
 		t.Fatalf("parked = %s, want tenant.new.exe", parked)
@@ -226,8 +210,6 @@ func TestSwapWindows(t *testing.T) {
 	}
 }
 
-// Off Windows a rollback parks nothing, so a file named like the parked
-// binary is somebody else's, and stays.
 func TestRemoveParkedIsWindowsOnly(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("on Windows the parked binary is Tenant's own")
@@ -242,12 +224,6 @@ func TestRemoveParkedIsWindowsOnly(t *testing.T) {
 	}
 }
 
-// TestSwapWaitsForAHeldBinary: on Windows a binary that has just run can
-// still be open in another handle for an instant (its own process on the way
-// out, a virus scanner), and a rename of it is refused meanwhile. Seen on
-// windows-latest, 2026-11-27: a fleet machine's update rolled back at this
-// rename, right after the trial run of the new binary. Swap and Rollback
-// wait for the handle to go.
 func TestSwapWaitsForAHeldBinary(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("only Windows refuses to rename a file another handle has open")
@@ -268,7 +244,7 @@ func TestSwapWaitsForAHeldBinary(t *testing.T) {
 		time.AfterFunc(300*time.Millisecond, func() { _ = h.Close() })
 	}
 	hold(staged)
-	hold(exe) // the binary that runs, at the moment a scanner looks at it (TEN-620)
+	hold(exe)
 	waited, err := Swap(exe, staged, vouched())
 	if err != nil {
 		t.Fatalf("Swap of two binaries held for an instant = %v", err)
@@ -276,7 +252,7 @@ func TestSwapWaitsForAHeldBinary(t *testing.T) {
 	if waited < 200*time.Millisecond || waited > 5*time.Second {
 		t.Fatalf("Swap says it waited %s for files held 300ms", waited)
 	}
-	hold(exe) // the new binary, as it is just after its process ended
+	hold(exe)
 	if err := Rollback(exe); err != nil {
 		t.Fatalf("Rollback of a binary held for an instant = %v", err)
 	}
@@ -285,10 +261,6 @@ func TestSwapWaitsForAHeldBinary(t *testing.T) {
 	}
 }
 
-// TestSwapNamesABinaryThatStaysHeld: a file that another program keeps open
-// past the wait is not waited for without end. Swap gives up, says which
-// file it was, and leaves the old binary as tenant.exe: untouched when the
-// running binary was the one held, put back when the staged one was (TEN-620).
 func TestSwapNamesABinaryThatStaysHeld(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("only Windows refuses to rename a file another handle has open")

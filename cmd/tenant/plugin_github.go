@@ -10,47 +10,35 @@ import (
 	githubp "tenant/internal/plugins/github"
 )
 
-// githubPlugin declares GitHub: the repo control plane (branches, PRs,
-// issues, CI) over a fine-grained PAT.
 func githubPlugin() *pluginDescriptor {
 	return &pluginDescriptor{
-		ID:        "github",
-		Events:    githubp.Events,
-		Connector: true,
-		// The merge rules go with the connector: they name the repos and what the
-		// agent may merge there.
+		ID:            "github",
+		Events:        githubp.Events,
+		Connector:     true,
 		Forget:        func(cfg, _ string) []string { return []string{githubp.TokenPath(cfg), githubp.MergeConfigPath(cfg)} },
 		ConfigSecrets: func(cfg string) []string { return []string{githubp.TokenPath(cfg)} },
 		ConfigFiles:   func(cfg string) []string { return []string{githubp.MergeConfigPath(cfg)} },
-		// GitHub is a paste-a-token service like Discord. The repo it is scoped
-		// to lives in config (skills.github.settings.repo); only the PAT is a
-		// secret.
-		Keys:        []keySpec{{CredID: "skill:github:token", Name: "GitHub fine-grained PAT", Category: "Integration", Kind: keyDirect}},
-		Flags:       bindGitHubFlags,
-		On:          func(pf *pluginFlags) bool { return githubFlagsOf(pf).on },
-		ApplyConfig: applyGitHubConfig,
-		Launch:      launchGitHub,
-		Title:       "GitHub",
-		Version:     1,
-		Tools:       func() []model.ToolSpec { return githubp.NewDispatcher(nil, githubp.Policy{}).Tools() },
-		Configure:   githubSkillKind,
-		SetupOrder:  8,
+		Keys:          []keySpec{{CredID: "skill:github:token", Name: "GitHub fine-grained PAT", Category: "Integration", Kind: keyDirect}},
+		Flags:         bindGitHubFlags,
+		On:            func(pf *pluginFlags) bool { return githubFlagsOf(pf).on },
+		ApplyConfig:   applyGitHubConfig,
+		Launch:        launchGitHub,
+		Title:         "GitHub",
+		Version:       1,
+		Tools:         func() []model.ToolSpec { return githubp.NewDispatcher(nil, githubp.Policy{}).Tools() },
+		Configure:     githubSkillKind,
+		SetupOrder:    8,
 		Actions: map[string]string{
-			"github_write":      catDestructive, // branch, issue, comment, PR writes
-			githubp.ActionMerge: catDestructive, // explicit-only (init below): a rule or a live yes
+			"github_write":      catDestructive,
+			githubp.ActionMerge: catDestructive,
 		},
 		StubHint: "run `/configure github` (fine-grained PAT), then `/enable github`",
 		Activate: activateGitHub,
 	}
 }
 
-// A merge is approved only by an exact github_merge tool rule or a live
-// decision, never by a destructive-category allow or a session grant given
-// for something else (TEN-432).
 func init() { approval.RequireExplicit(githubp.ActionMerge) }
 
-// activateGitHub builds the real GitHub plugin from /configure-saved settings
-// (TEN-176), so enabling it mid-session needs no relaunch.
 func activateGitHub(_ context.Context, e *pluginEnv) (plugin, func(), error) {
 	lc, err := loadLaunchConfig(e.c.cfgDir)
 	if err != nil {
@@ -64,10 +52,6 @@ func activateGitHub(_ context.Context, e *pluginEnv) (plugin, func(), error) {
 	if tok == "" {
 		return nil, nil, fmt.Errorf("github plugin: %w yet - no token; run `/configure github`", errNotConfigured)
 	}
-	// "repo" holds the watch list: comma-separated owner/name, each
-	// optionally suffixed :write. Repos without the suffix are reported on
-	// but never written to (the operator's per-repo choice, enforced in the
-	// plugin, not by prompt).
 	repos, rerr := githubp.ParseRepos(sk.Settings["repo"])
 	if rerr != nil {
 		return nil, nil, fmt.Errorf("github plugin: %w", rerr)
@@ -81,26 +65,15 @@ func activateGitHub(_ context.Context, e *pluginEnv) (plugin, func(), error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("github plugin: %w", err)
 	}
-	// Write permission comes from the SAVED setting as well as the launch
-	// flag: an operator who opted into writes via /configure should not have
-	// to relaunch with a flag to keep them.
 	allowWrite := githubFlagsOf(e.pf).allowWrite || sk.Settings["allow_write"] == "true"
 	return githubp.NewDispatcher(svc, githubp.Policy{AllowWrite: e.gateAllow(allowWrite), Confirm: e.confirm}), func() {}, nil
 }
 
-// githubToken is the PAT the plugin runs with, whether the launch or the
-// activator builds it: the one /configure and the keys page store, else
-// $GITHUB_TOKEN, $GITHUB_PAT or the token cache. The launch used to skip the
-// stored one, so a GitHub that `tenant setup` enabled failed the launch (D2).
 func githubToken(cfgDir string) string {
 	creds, _ := loadCredentials(cfgDir)
 	return githubp.ResolveToken(creds.Get(skillSecretID("github", "token")), cfgDir)
 }
 
-// githubFlags are GitHub's launch flags. Deliberately there is NO
-// --github-token flag: a token passed as a flag lands in shell history, ps
-// output, and the scheduled-task XML. The token comes from $GITHUB_TOKEN,
-// /configure github, or the dashboard keys page.
 type githubFlags struct {
 	on         bool
 	repo       string
@@ -135,7 +108,6 @@ func applyGitHubConfig(pf *pluginFlags, s savedConfig) {
 	}
 }
 
-// launchGitHub builds the GitHub plugin from the launch flags.
 func launchGitHub(_ context.Context, e *pluginEnv) ([]plugin, func(), error) {
 	f := githubFlagsOf(e.pf)
 	if !f.on {

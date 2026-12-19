@@ -22,14 +22,12 @@ func TestCategorize(t *testing.T) {
 		"imessage_send":     catSend,
 		"x_post":            catSend,
 		"sensitive_egress":  catEgress,
-		"something_unknown": catDestructive, // safest default
-		// Every class is declared by its plugin (TEN-321): a tool name is not an
-		// action id, and no prefix guesses a category.
-		"web_click":    catDestructive,
-		"jira_write":   catDestructive,
-		"github_write": catDestructive,
-		"wiki_save":    catWrite, // TEN-489: not irreversible
-		"mcp_add":      catMCP,
+		"something_unknown": catDestructive,
+		"web_click":         catDestructive,
+		"jira_write":        catDestructive,
+		"github_write":      catDestructive,
+		"wiki_save":         catWrite,
+		"mcp_add":           catMCP,
 	}
 	for action, want := range cases {
 		if got := categorize(action); got != want {
@@ -38,8 +36,6 @@ func TestCategorize(t *testing.T) {
 	}
 }
 
-// The launch allow-flags pre-approve their categories through the plugin
-// registry; persisted modes then override them.
 func TestBroker_SeedAndLoadModes(t *testing.T) {
 	b := newApprovalBroker(testLog())
 	seedFromFlags(b, testPluginFlags(func(pf *pluginFlags) { osFlagsOf(pf).allowExec = true; gsuiteFlagsOf(pf).allowSend = true }))
@@ -50,7 +46,6 @@ func TestBroker_SeedAndLoadModes(t *testing.T) {
 	if modes[catDestructive] != "ask" {
 		t.Fatal("destructive must never be flag-seeded to allow")
 	}
-	// Persisted modes override flags.
 	b.LoadModes(map[string]string{"exec": "deny", "web": "allow", "bogus": "allow"}, nil)
 	modes = b.Modes()
 	if modes[catExec] != "deny" || modes[catWeb] != "allow" {
@@ -61,10 +56,6 @@ func TestBroker_SeedAndLoadModes(t *testing.T) {
 	}
 }
 
-// approval.go imports no plugin, so it keeps its own copy of the action a
-// connector's new or changed tool asks under (TEN-691). The copy must be the
-// connector's, filed as destructive, and explicit-only: a "destructive: allow"
-// or an "mcp_*" rule written for other tools does not answer it.
 func TestHeldToolActionIsTheConnectors(t *testing.T) {
 	if actionMCPChanged != mcpremote.HeldAction {
 		t.Fatalf("actionMCPChanged = %q, the connector asks under %q", actionMCPChanged, mcpremote.HeldAction)

@@ -98,7 +98,6 @@ func TestLoadProfileYAML_MalformedYAML(t *testing.T) {
 }
 
 func TestLoadProfileYAML_UnknownFieldsIgnored(t *testing.T) {
-	// Forward compatibility: future Profile fields should not break older configs.
 	y := []byte(`
 id: p
 role: planner
@@ -114,7 +113,6 @@ future_field_we_havent_invented: 42
 }
 
 func TestProfile_WritableBudgetFallback(t *testing.T) {
-	// When OperationalContextBudget is unset, fall back to 80% of ContextLength.
 	p := model.Profile{ContextLength: 128000}
 	got := p.WritableBudget()
 	want := (128000 * 8) / 10
@@ -124,7 +122,6 @@ func TestProfile_WritableBudgetFallback(t *testing.T) {
 }
 
 func TestProfile_WritableBudgetSubtractsSoul(t *testing.T) {
-	// Adding ReserveSoul must reduce WritableBudget by the same amount.
 	p1 := model.Profile{
 		OperationalContextBudget: 100000,
 		ReserveSystemPrompt:      2000,
@@ -141,8 +138,6 @@ func TestProfile_WritableBudgetSubtractsSoul(t *testing.T) {
 }
 
 func TestProfile_WritableBudgetMissingSoulFieldIsZero(t *testing.T) {
-	// Forward compat: user YAMLs without reserve_soul should load with 0,
-	// not regress writable budget unexpectedly.
 	y := []byte(`
 id: legacy
 role: planner
@@ -168,7 +163,6 @@ reserve_response: 80000
 }
 
 func TestProfile_WritableBudgetNegative(t *testing.T) {
-	// Reserves exceeding budget → 0, not negative.
 	p := model.Profile{
 		OperationalContextBudget: 1000,
 		ReserveSystemPrompt:      500,

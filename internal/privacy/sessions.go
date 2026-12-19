@@ -6,17 +6,14 @@ import (
 	"time"
 )
 
-// Session summarizes one conversation session, to find the id to forget.
 type Session struct {
 	ID          string
 	Agent       string
 	First, Last time.Time
 	Turns       int
-	// Opening is the session's first prompt, clipped.
-	Opening string
+	Opening     string
 }
 
-// Sessions lists the most recent sessions, newest first.
 func Sessions(ctx context.Context, d Data, limit int) ([]Session, error) {
 	if limit <= 0 {
 		limit = 20
@@ -49,8 +46,6 @@ func Sessions(ctx context.Context, d Data, limit int) ([]Session, error) {
 	return out, err
 }
 
-// Counts reports how many rows each store table holds, for a status view.
-// Missing stores and tables are left out.
 func Counts(ctx context.Context, d Data) map[string]int {
 	out := map[string]int{}
 	for _, t := range []struct{ db, table, key string }{

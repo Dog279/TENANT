@@ -7,14 +7,12 @@ import (
 	"time"
 )
 
-// A reader that has the file open for a moment (ours, a scanner) does not
-// fail a save: the rename waits for it.
 func TestReplace_WaitsForAReader(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "f.json")
 	if err := Replace(path, []byte("old")); err != nil {
 		t.Fatal(err)
 	}
-	r, err := os.Open(path) // no FILE_SHARE_DELETE: a rename over it is refused
+	r, err := os.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}

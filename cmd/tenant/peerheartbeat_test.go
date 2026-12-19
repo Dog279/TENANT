@@ -76,31 +76,27 @@ func TestPeerHealthRegistry_RecordAndDerive(t *testing.T) {
 	for _, h := range r.tuiHealth() {
 		byName[h.Name] = h
 	}
-	if byName["work"].State != "alive" { // fresh inbound
+	if byName["work"].State != "alive" {
 		t.Errorf("work = %q, want alive", byName["work"].State)
 	}
-	if byName["desktop"].State != "alive" { // successful probe
+	if byName["desktop"].State != "alive" {
 		t.Errorf("desktop = %q, want alive", byName["desktop"].State)
 	}
-	if byName["offsite"].State != "dead" { // failed probe, no inbound
+	if byName["offsite"].State != "dead" {
 		t.Errorf("offsite = %q, want dead", byName["offsite"].State)
 	}
-	// "their share to us" captured from the probe (TEN-251).
 	if d := byName["desktop"]; !d.TheirShareKnown || strings.Join(d.TheirShare, ",") != "wiki,memory" {
 		t.Errorf("desktop their-share = %v (known=%v), want wiki,memory", d.TheirShare, d.TheirShareKnown)
 	}
-	// Inbound-only peer: their grant to us is unknown (we never dialed it).
 	if byName["work"].TheirShareKnown {
 		t.Errorf("work their-share should be unknown (inbound-only)")
 	}
 }
 
-// TestRecordProbe_KeepsLastCapsOnFailure: a transient probe failure must not
-// blank the last-known grant.
 func TestRecordProbe_KeepsLastCapsOnFailure(t *testing.T) {
 	r := newPeerHealthRegistry()
 	r.recordProbe("p", true, time.Millisecond, []string{"wiki"}, nil)
-	r.recordProbe("p", false, 0, nil, errors.New("timeout")) // transient
+	r.recordProbe("p", false, 0, nil, errors.New("timeout"))
 	var h tui.PeerHealth
 	for _, x := range r.tuiHealth() {
 		if x.Name == "p" {
@@ -115,8 +111,6 @@ func TestRecordProbe_KeepsLastCapsOnFailure(t *testing.T) {
 	}
 }
 
-// A probe reports a change of state only: the first probe, or alive ↔ dead,
-// so a peer that stays down is logged once, not every round.
 func TestRecordProbe_ReportsUpAndDown(t *testing.T) {
 	r := newPeerHealthRegistry()
 	down := errors.New("connection refused")
@@ -133,8 +127,6 @@ func TestRecordProbe_ReportsUpAndDown(t *testing.T) {
 	}
 }
 
-// TestMarkInboundGrant: an announced grant (TEN-253) populates the acceptor-side
-// "them → we" even with no outbound probe; oversized announces are refused.
 func TestMarkInboundGrant(t *testing.T) {
 	r := newPeerHealthRegistry()
 	r.markInboundGrant("desktop", []string{"wiki", "memory", "skills"})
@@ -147,10 +139,9 @@ func TestMarkInboundGrant(t *testing.T) {
 	if !h.TheirShareKnown || strings.Join(h.TheirShare, ",") != "wiki,memory,skills" {
 		t.Fatalf("their-share = %v (known=%v), want wiki,memory,skills", h.TheirShare, h.TheirShareKnown)
 	}
-	if h.State != "alive" { // an announce is also an inbound liveness signal
+	if h.State != "alive" {
 		t.Errorf("state = %q, want alive (announce implies inbound)", h.State)
 	}
-	// Oversized announce is refused (no update / no panic).
 	big := make([]string, 40)
 	r.markInboundGrant("evil", big)
 	for _, x := range r.tuiHealth() {
@@ -168,7 +159,6 @@ func TestParseHelloCaps(t *testing.T) {
 	if parseHelloCaps("not json") != nil {
 		t.Fatal("garbage should parse to nil (unknown), not panic")
 	}
-	// DoS guards: oversized raw blob and oversized array are refused (→ nil).
 	huge := `{"capabilities":["` + strings.Repeat("x", 9000) + `"]}`
 	if parseHelloCaps(huge) != nil {
 		t.Fatal("oversized raw stamp should be refused")
@@ -182,8 +172,6 @@ func TestParseHelloCaps(t *testing.T) {
 	}
 }
 
-// TestPeerHealthRegistry_Concurrent: writers (inbound hook + prober) and the
-// reader (/peer) don't race.
 func TestPeerHealthRegistry_Concurrent(t *testing.T) {
 	r := newPeerHealthRegistry()
 	done := make(chan struct{})
@@ -200,8 +188,6 @@ func TestPeerHealthRegistry_Concurrent(t *testing.T) {
 	<-done
 }
 
-// An unreadable peers.json stops every health probe: that is logged once, not
-// every 30-second round.
 func TestPeerHealthMonitor_LogsUnreadablePeersOnce(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "peers.json"), []byte("{not json"), 0o600); err != nil {
@@ -218,7 +204,7 @@ func TestPeerHealthMonitor_LogsUnreadablePeersOnce(t *testing.T) {
 	var es, sys []logs.Entry
 	for _, e := range all {
 		if e.Source == "system" {
-			sys = append(sys, e) // the heartbeat's component, degraded
+			sys = append(sys, e)
 		} else {
 			es = append(es, e)
 		}

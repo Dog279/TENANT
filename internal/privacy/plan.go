@@ -11,14 +11,11 @@ import (
 	"time"
 )
 
-// Data is one Tenant install.
 type Data struct {
 	DataDir   string
 	ConfigDir string
-	// LogsDir is the log book's root (logs.dir); empty means <data>/logs.
-	LogsDir string
-	// Now is the clock; tests fix it.
-	Now func() time.Time
+	LogsDir   string
+	Now       func() time.Time
 }
 
 func (d Data) now() time.Time {
@@ -32,7 +29,6 @@ func (d Data) path(parts ...string) string {
 	return filepath.Join(append([]string{d.DataDir}, parts...)...)
 }
 
-// Store files inside the data dir.
 const (
 	episodesDB = "episodes.db"
 	factsDB    = "facts.db"
@@ -41,43 +37,28 @@ const (
 	usageDB    = "usage.db"
 )
 
-// Plan is what a forget or a prune will remove and repair. Build one with
-// Forget or Prune, show it, then Apply it.
 type Plan struct {
 	Reason Reason
-	// Items summarize the change, one per kind of data, in a stable order.
-	Items []Item
-	// Notes are things the plan does not change but the operator should
-	// know, such as a soul file that mentions forgotten text.
-	Notes []string
+	Items  []Item
+	Notes  []string
 
-	d Data
-	// build selects the data afresh. Apply calls it again, so rows written
-	// between the preview and the apply (a turn in the session being
-	// forgotten, a fact distilled from it) are covered too.
+	d     Data
 	build func(context.Context) (selection, error)
 }
 
-// Item is one line of a plan's preview.
 type Item struct {
-	// What is the kind of data: "episodes", "facts", "archive events", …
-	What string
-	// Action is what happens to it: "delete", "rewrite", "unlink".
+	What    string
 	Action  string
 	Count   int
 	Samples []string
 }
 
-// Empty reports whether applying the plan would change nothing.
 func (p *Plan) Empty() bool { return len(p.Items) == 0 }
 
-// selection is everything a plan targets directly. Apply recomputes what
-// follows from it (derived facts, repaired links) inside its transactions, so
-// data written between the preview and the apply is handled too.
 type selection struct {
-	derive bool   // forget: also remove facts, runs and turns derived only from the selection
-	agent  string // "" = every agent
-	match  string // lower-case text; "" = none
+	derive bool
+	agent  string
+	match  string
 
 	episodes map[int64]episodeRef
 	facts    map[int64]bool
@@ -85,18 +66,16 @@ type selection struct {
 	runs     map[string]bool
 	sme      map[int64]bool
 
-	// Direct cutoffs, zero when unset.
 	usageBefore   time.Time
 	archiveBefore time.Time
-	factsBefore   time.Time // retention: facts not confirmed since
+	factsBefore   time.Time
 
-	sessions      map[string]bool // archive session files
+	sessions      map[string]bool
 	archiveMonths map[string]bool
-	paths         map[string]bool // files and directories to remove
-	profiles      []string        // profile files to scrub of match
+	paths         map[string]bool
+	profiles      []string
 }
 
-// episodeRef is what the archive needs to find a forgotten turn.
 type episodeRef struct {
 	session string
 	ts      int64
@@ -111,8 +90,6 @@ func newSelection() selection {
 	}
 }
 
-// Forget plans the removal of what sel selects and of whatever was derived
-// only from it. Nothing changes until Apply.
 func Forget(ctx context.Context, d Data, sel Selector) (*Plan, error) {
 	if sel.Empty() {
 		return nil, fmt.Errorf("privacy: nothing selected to forget")
@@ -174,9 +151,6 @@ func Forget(ctx context.Context, d Data, sel Selector) (*Plan, error) {
 	return p, nil
 }
 
-// Prune plans the removal of everything older than its class's retention.
-// Facts distilled from pruned episodes are kept; their provenance records
-// the removed sources.
 func Prune(ctx context.Context, d Data, r Retention) (*Plan, error) {
 	build := func(ctx context.Context) (selection, error) {
 		s := newSelection()
@@ -229,8 +203,6 @@ func Prune(ctx context.Context, d Data, r Retention) (*Plan, error) {
 	return p, nil
 }
 
-// withDB opens a store (read-only for planning) and runs fn; a store that
-// does not exist yet is skipped.
 func withDB(path string, readOnly bool, fn func(*sql.DB) error) error {
 	open := openStore
 	if readOnly {
@@ -247,8 +219,6 @@ func withDB(path string, readOnly bool, fn func(*sql.DB) error) error {
 	return fn(db)
 }
 
-// selectRows adds the rows sel picks directly to s: episodes, facts, SME
-// sections, skills and runs, and the run of every selected episode.
 func selectRows(ctx context.Context, d Data, sel Selector, s *selection) error {
 	with := agentScope(sel.Agent)
 	err := withDB(d.path(episodesDB), true, func(db *sql.DB) error { return selectEpisodeRows(ctx, db, sel, s) })
@@ -301,13 +271,11 @@ func selectRows(ctx context.Context, d Data, sel Selector, s *selection) error {
 	if err != nil {
 		return err
 	}
-	// Runs recorded for forgotten turns go with them.
 	return withDB(d.path(episodesDB), true, func(db *sql.DB) error {
 		return episodeRuns(ctx, db, s.episodes, s.runs)
 	})
 }
 
-// agentScope adds "this agent's rows only" to a condition, when agent is set.
 func agentScope(agent string) func(cond string, args ...any) (string, []any) {
 	return func(cond string, args ...any) (string, []any) {
 		if agent == "" {
@@ -317,7 +285,6 @@ func agentScope(agent string) func(cond string, args ...any) (string, []any) {
 	}
 }
 
-// selectEpisodeRows adds the episodes sel picks in db to s.
 func selectEpisodeRows(ctx context.Context, db queryer, sel Selector, s *selection) error {
 	with := agentScope(sel.Agent)
 	if len(sel.Sessions) > 0 {
@@ -355,8 +322,6 @@ func selectEpisodeRows(ctx context.Context, db queryer, sel Selector, s *selecti
 	return nil
 }
 
-// selectFactRows adds the facts and SME sections that hold sel's text in db
-// to s.
 func selectFactRows(ctx context.Context, db queryer, sel Selector, s *selection) error {
 	if s.match == "" {
 		return nil
@@ -394,7 +359,6 @@ func selectEpisodesWhere(ctx context.Context, db queryer, into map[int64]episode
 	return rows.Err()
 }
 
-// episodeRuns adds the run of every selected episode.
 func episodeRuns(ctx context.Context, db queryer, eps map[int64]episodeRef, into map[string]bool) error {
 	if !hasColumn(ctx, db, "episodes", "source_run_id") {
 		return nil
@@ -452,8 +416,6 @@ func selectStrings(ctx context.Context, db queryer, query string, args []any, in
 	return rows.Err()
 }
 
-// selectStaleFacts picks facts not confirmed since cutoff, sparing pinned and
-// protected ones.
 func selectStaleFacts(ctx context.Context, db queryer, into map[int64]bool, cutoff time.Time) error {
 	q := `SELECT id FROM facts WHERE last_confirmed < ?`
 	if ok, err := hasTable(ctx, db, "fact_signals"); err != nil {
@@ -482,8 +444,6 @@ func sortedKeys(m map[string]bool) []string {
 	return out
 }
 
-// profilesMentioning lists synthesized user-profile files with a line that
-// contains match.
 func profilesMentioning(d Data, agent, match string) []string {
 	pattern := "profile.*.md"
 	if agent != "" {

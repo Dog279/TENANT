@@ -14,8 +14,6 @@ import (
 	"tenant/internal/privacy"
 )
 
-// connectorDef says where a connected service keeps what Tenant stored for
-// it: credentials.json entries under "skill:<name>:" and files of its own.
 type connectorDef struct {
 	name  string
 	files func(cfgDir, dataDir string) []string
@@ -26,8 +24,6 @@ var (
 	connectorList  []connectorDef
 )
 
-// connectorDefs lists every connected service: each plugin that is one (its
-// descriptor's Connector), then the remote-MCP family.
 func connectorDefs() []connectorDef {
 	connectorsOnce.Do(func() {
 		for _, d := range plugins().All() {
@@ -57,11 +53,10 @@ func connectorNames() string {
 	return strings.Join(names, ", ")
 }
 
-// connectorPlan is what forgetting one connected service removes.
 type connectorPlan struct {
 	name  string
-	files []string // existing files and directories
-	keys  []string // credentials.json entries
+	files []string
+	keys  []string
 }
 
 func connectorsEmpty(plans []connectorPlan) bool {
@@ -73,7 +68,6 @@ func connectorsEmpty(plans []connectorPlan) bool {
 	return true
 }
 
-// planConnector lists what name has stored, without changing anything.
 func planConnector(cfgDir, dataDir, name string) (connectorPlan, error) {
 	for _, d := range connectorDefs() {
 		if d.name != name {
@@ -118,7 +112,6 @@ func (p connectorPlan) print(out io.Writer) {
 	fmt.Fprintf(out, "  delete  %6d  %s: %s\n", len(what), p.name, strings.Join(what, ", "))
 }
 
-// apply removes the service's files, then its credentials.json entries.
 func (p connectorPlan) apply(cfgDir string) error {
 	for _, f := range p.files {
 		if err := os.RemoveAll(f); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -135,11 +128,9 @@ func (p connectorPlan) apply(cfgDir string) error {
 	for _, k := range p.keys {
 		delete(creds.Secrets, k)
 	}
-	return saveCredentials(cfgDir, creds, surfaceCLI) // tenant privacy forget --connector
+	return saveCredentials(cfgDir, creds, surfaceCLI)
 }
 
-// storedConnectors names each connected service with something stored, and
-// what (entry names and file names, never values).
 func storedConnectors(cfgDir, dataDir string) []privacy.Connector {
 	var out []privacy.Connector
 	for _, d := range connectorDefs() {

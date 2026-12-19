@@ -17,9 +17,6 @@ import (
 	"time"
 )
 
-// A key is either one that sits in the same place on every layout, with a
-// code here, or one named by the character it makes, which darwin.js finds
-// on the layout in use.
 func TestEveryKeyCanBePressed(t *testing.T) {
 	seen := map[int]string{}
 	for _, k := range Keys {
@@ -39,8 +36,6 @@ func TestEveryKeyCanBePressed(t *testing.T) {
 			t.Errorf("macKeys has %q, which is not a key a Step can carry", k)
 		}
 	}
-	// The letters are on every layout this is likely to run on; a digit or a
-	// mark may need Shift on some, and then it is refused by name.
 	var letters []Step
 	for _, r := range "abcdefghijklmnopqrstuvwxyz" {
 		letters = append(letters, press(Super, string(r))...)
@@ -53,8 +48,6 @@ func TestEveryKeyCanBePressed(t *testing.T) {
 	}
 }
 
-// Text goes one character to an event, an emoji (two UTF-16 units) whole,
-// with a rest after each.
 func TestTextGoesOneCharacterAtATime(t *testing.T) {
 	text := "a😀é"
 	wire, err := macSteps(typed(text))
@@ -91,9 +84,6 @@ func TestTheWheelTurnsTheWayTheStepSays(t *testing.T) {
 	}
 }
 
-// Runs darwin.js for real with every kind of step, and posts nothing: the
-// pointer does not move and no permission is needed. It fails when a call
-// the script makes does not resolve on this macOS.
 func TestTheScriptBuildsEveryStep(t *testing.T) {
 	steps := click(10, 10, Left, 2, Super)
 	steps = append(steps, drag(10, 10, 40, 40, Right)...)
@@ -106,18 +96,8 @@ func TestTheScriptBuildsEveryStep(t *testing.T) {
 	}
 }
 
-// errScreenMoved is what a check answers when it saw the screen change under
-// it: what it asked about is no longer what it read.
 var errScreenMoved = errors.New("the screen changed under the check")
 
-// whileStill runs check with the program that has the keyboard, read just
-// before it and again just after. The tests that use it read the screen of
-// a Mac somebody may be using. When the two readings differ, or the check
-// says the screen moved (errScreenMoved), the screen changed under the check
-// and its answer says nothing either way: it is tried again, and after three
-// tries it is left unjudged, and says so. A wrong answer on a screen that
-// held still fails as it always did. What a step does on a given screen is
-// held, without a screen, by TestAStepGoesByWhatIsThereWhenItIsSent.
 func whileStill(t *testing.T, drv Driver, what string, check func(front Target) error) {
 	t.Helper()
 	for range 3 {
@@ -141,11 +121,6 @@ func whileStill(t *testing.T, drv Driver, what string, check func(front Target) 
 	t.Logf("%s: not judged, the screen changed every time it was asked", what)
 }
 
-// Steps go to the program they were aimed at or nowhere. Whatever has the
-// keyboard while this runs is the target; nothing is posted. Each step is
-// judged by the screen as it is when the step is tried (whileStill): the
-// program in front read once at the start is not what a later step meets
-// when somebody is working at this Mac, and two runs failed on that.
 func TestStepsGoToTheirTargetOrNowhere(t *testing.T) {
 	drv := Native()
 	front, err := drv.Aim(ctx, nil)
@@ -171,7 +146,6 @@ func TestStepsGoToTheirTargetOrNowhere(t *testing.T) {
 		return nil
 	})
 
-	// A position on the main display: whatever is there is the target.
 	st, err := drv.State(ctx)
 	if err != nil || len(st.Displays) == 0 {
 		t.Skip("this machine has no display")
@@ -185,11 +159,7 @@ func TestStepsGoToTheirTargetOrNowhere(t *testing.T) {
 		return u
 	}
 	mid := Point{st.Displays[0].Area.W / 2, st.Displays[0].Area.H / 2}
-	top := st.Displays[0].Area.Y // of the display mid is on
-	// A press waits for its program to be in front, where Send can bring it
-	// there: the first press on a window behind only wakes the program up.
-	// The wheel never waits. A window of a program behind is looked for,
-	// so that both cases are tried when the screen has one.
+	top := st.Displays[0].Area.Y
 	behind := func(u, front Target) bool { return macNeedsFront(u) && u.PID != front.PID }
 	found := behind(at(mid), front)
 	for i := 0; i < 6*len(st.Displays) && !found; i++ {
@@ -199,8 +169,6 @@ func TestStepsGoToTheirTargetOrNowhere(t *testing.T) {
 			mid, top, found = p, a.Y, true
 		}
 	}
-	// under reads what is at mid and runs send on it. held is false when
-	// something else is at mid afterwards: the screen moved.
 	under := func(send func(u Target) error) (u Target, held bool, err error) {
 		u = at(mid)
 		err = send(u)
@@ -241,11 +209,6 @@ func TestStepsGoToTheirTargetOrNowhere(t *testing.T) {
 		}
 		return nil
 	})
-	// A drag may not end in another program: the menu bar is never the
-	// window's. The menu bar is looked for at the top of the display the
-	// window is on. Another display's top is not at the main one's, and a
-	// full-screen window has no menu bar over it: there the top row is the
-	// window's own, and a drag to it stays inside the window.
 	whileStill(t, drv, "a drag from a window to the menu bar", func(Target) error {
 		bar := Point{mid.X, top + 2}
 		if at(mid).Where != OnWindow || at(bar).Where != OnMenuBar {
@@ -263,17 +226,11 @@ func TestStepsGoToTheirTargetOrNowhere(t *testing.T) {
 	})
 }
 
-// macScreen is a screen for darwin.js to answer about in place of this
-// Mac's: the program that has the keyboard, and what is at each point.
 type macScreen struct {
 	front Target
 	at    map[Point]Target
 }
 
-// pretend makes darwin.js see screen until the test ends or pretends
-// another. Only the two readings are replaced, which program has the
-// keyboard (front) and what is at a point (aim); the rest of the script runs
-// as it is, the decision whether a step is on its target included.
 func pretend(t *testing.T, screen macScreen) {
 	t.Helper()
 	type place struct {
@@ -300,7 +257,6 @@ func pretend(t *testing.T, screen macScreen) {
 		realDarwinJS = darwinJS
 	}
 	t.Cleanup(func() { darwinJS = realDarwinJS })
-	// A function declared again later in a script replaces the earlier one.
 	darwinJS = realDarwinJS + `
 var PRETEND_FRONT = ` + string(front) + `, PRETEND_AT = ` + string(at) + `;
 function front() { return PRETEND_FRONT; }
@@ -312,23 +268,8 @@ function aim(at) {
 `
 }
 
-// realDarwinJS is the script as it is built in, once a test has pretended a
-// screen.
 var realDarwinJS string
 
-// A step goes by what is on the screen at the moment it is sent, and to the
-// program it was aimed at or nowhere. The screen here is one the test
-// describes (pretend), so every case is tried on every run, whatever this
-// Mac's screen holds and whoever is using it: the test above tries the case
-// of a press on a program behind only when a window of one happens to be
-// under one of the points it looks at, which on a Mac with one program
-// filling the display is never.
-//
-// The second and third cases are the two answers of one call. A press on
-// Notes is refused while Numbers is in front, and sent once Notes is: that
-// the answer follows the screen, and not what a caller read earlier, is what
-// two runs of the test above failed on while somebody brought the program
-// forward in the middle of them.
 func TestAStepGoesByWhatIsThereWhenItIsSent(t *testing.T) {
 	numbers := Target{Name: "Numbers", ID: "com.apple.iWork.Numbers", PID: 100, Where: OnWindow}
 	notes := Target{Name: "Notes", ID: "com.apple.Notes", PID: 200, Where: OnWindow}
@@ -341,7 +282,7 @@ func TestAStepGoesByWhatIsThereWhenItIsSent(t *testing.T) {
 		screen macScreen
 		to     Target
 		steps  []Step
-		names  string // "": the steps are sent; else nothing is, and this program is named
+		names  string
 	}{
 		{"keys to the program that has the keyboard", macScreen{front: numbers}, keys(numbers), typed("ls\n"), ""},
 		{"keys to a program that does not have it", macScreen{front: numbers}, keys(notes), typed("ls\n"), "Numbers"},
@@ -373,7 +314,7 @@ func TestAPressWaitsOnlyForAProgramSendCanBringForward(t *testing.T) {
 		want bool
 	}{
 		{Target{Where: OnWindow, ID: "com.apple.TextEdit"}, true},
-		{Target{Where: OnWindow}, false}, // no bundle: nothing to open it by
+		{Target{Where: OnWindow}, false},
 		{Target{Where: OnMenuBar, ID: "com.apple.TextEdit"}, false},
 		{Target{Where: OnDock}, false},
 	} {
@@ -383,8 +324,6 @@ func TestAPressWaitsOnlyForAProgramSendCanBringForward(t *testing.T) {
 	}
 }
 
-// The terminal Tenant runs in counts as one, whatever it is: its process is
-// one this process was started from.
 func TestTheProgramTenantRunsInIsATerminal(t *testing.T) {
 	up := macAncestors()
 	if len(up) == 0 || up[0] != os.Getppid() {
@@ -415,7 +354,6 @@ func TestStateSeesTheDisplays(t *testing.T) {
 	if d := st.Displays[0]; !d.Main || d.Area.W < 1 || d.Area.H < 1 {
 		t.Errorf("the first display is %+v, want the main one", d)
 	}
-	// The list once named the main display once per display attached.
 	for i, d := range st.Displays[1:] {
 		if d.Main || d.Area == st.Displays[0].Area {
 			t.Errorf("display %d is %+v, the main display again", i+2, d)
@@ -426,8 +364,6 @@ func TestStateSeesTheDisplays(t *testing.T) {
 	}
 }
 
-// The windows a person could switch to, asked of this machine for real. It
-// moves nothing: the only window "raised" is the one already in front.
 func TestTheWindowsAPersonCouldSwitchTo(t *testing.T) {
 	drv := Native()
 	sw := drv.(Switcher)
@@ -460,9 +396,6 @@ func TestTheWindowsAPersonCouldSwitchTo(t *testing.T) {
 		}
 	}
 	t.Logf("%d windows on screen, %d programs with none here; in front: %s", len(ws)-away, away, ws[0].Target)
-	// What follows compares with the program that has the keyboard, which
-	// somebody working at this Mac changes: each is judged by a reading
-	// taken with it (whileStill), not by the one at the start.
 	whileStill(t, drv, "the first window listed", func(front Target) error {
 		ws, err := sw.Windows(ctx)
 		if err != nil || len(ws) == 0 {
@@ -474,7 +407,6 @@ func TestTheWindowsAPersonCouldSwitchTo(t *testing.T) {
 		return nil
 	})
 
-	// A window that is there is not gone; a number no window has is.
 	if ws[0].Win != 0 && sw.Gone(ctx, ws[0].Target) {
 		t.Errorf("%s is on screen and reported closed", ws[0].Target)
 	}
@@ -482,8 +414,6 @@ func TestTheWindowsAPersonCouldSwitchTo(t *testing.T) {
 		t.Error("a window that does not exist must be gone, and a target with no window must not be")
 	}
 
-	// The window already in front has arrived; a program that is not in
-	// front has not, and the answer names what is there.
 	whileStill(t, drv, "the window in front", func(front Target) error {
 		if front.Win == 0 {
 			return nil
@@ -498,8 +428,6 @@ func TestTheWindowsAPersonCouldSwitchTo(t *testing.T) {
 		return nil
 	})
 
-	// Raise asks open for nothing it cannot name, and never starts a program
-	// that has quit.
 	if err := sw.Raise(ctx, Window{Target: Target{Name: "Odd", ID: "not a bundle", PID: os.Getpid()}}); !errors.Is(err, ErrMoved) {
 		t.Errorf("a program with no bundle id: %v, want ErrMoved", err)
 	}
@@ -513,9 +441,6 @@ func TestTheWindowsAPersonCouldSwitchTo(t *testing.T) {
 	}
 }
 
-// A person's Tenant starts the system's programs plainly. A root one, which
-// is in nobody's session, starts them in the session of whoever is logged in
-// at the screen, as that user; with nobody logged in there is no screen.
 func TestARootChildReachesTheLoggedInUsersScreen(t *testing.T) {
 	if prefix, uid, err := macSession(501, 501); prefix != nil || uid != -1 || err != nil {
 		t.Errorf("a person's Tenant: %v, %d, %v, want no change", prefix, uid, err)
@@ -528,7 +453,6 @@ func TestARootChildReachesTheLoggedInUsersScreen(t *testing.T) {
 	if _, _, err := macSession(0, 0); !errors.Is(err, ErrNoAccess) || !strings.Contains(err.Error(), "nobody is logged in") {
 		t.Errorf("a root child with nobody logged in: %v, want ErrNoAccess saying so", err)
 	}
-	// This test's own process is a person's: its commands are not wrapped.
 	if os.Geteuid() != 0 {
 		cmd, uid, err := macCommand(ctx, osascript, "-e", "1")
 		if err != nil || uid != -1 || cmd.Path != osascript {
@@ -537,18 +461,6 @@ func TestARootChildReachesTheLoggedInUsersScreen(t *testing.T) {
 	}
 }
 
-// The real thing, on request: TENANT_LIVE_DESKTOP=1 go test -run Live ./internal/plugins/desktop
-// macOS must have allowed the program this runs in to record the screen and
-// to control the computer. It does four things to the real desktop:
-//
-//   - takes a picture of every display, and keeps none of them;
-//   - moves the pointer to the middle of the main display;
-//   - brings Finder to the front and this terminal back, twice;
-//   - presses Escape in Finder, once, which does nothing there.
-//
-// The last two are what happens after an operator answers a request in the
-// terminal: the keyboard is here, the action was approved for another
-// program, and that program has to be brought back before a key is sent.
 func TestLiveDesk(t *testing.T) {
 	if os.Getenv("TENANT_LIVE_DESKTOP") != "1" {
 		t.Skip("set TENANT_LIVE_DESKTOP=1 to take real pictures, move the real pointer, switch to Finder and back, and press Escape in Finder")
@@ -600,7 +512,6 @@ func TestLiveDesk(t *testing.T) {
 	}
 	t.Logf("pointer moved to %.0f,%.0f", x, y)
 
-	// A key approved for another program, with the keyboard here.
 	front := func(id string) Target {
 		t.Helper()
 		if out, err := exec.Command(opener, "-b", id).CombinedOutput(); err != nil {
@@ -628,7 +539,6 @@ func TestLiveDesk(t *testing.T) {
 	if now.PID != finder.PID {
 		t.Errorf("after a key for Finder the keyboard is with %s", now)
 	}
-	// The same key for a program that is not there is not sent anywhere.
 	gone := finder
 	gone.PID, gone.ID = 1, ""
 	if err := drv.Send(ctx, gone, press(0, "escape")); !errors.Is(err, ErrMoved) {
@@ -636,9 +546,6 @@ func TestLiveDesk(t *testing.T) {
 	}
 }
 
-// liveTextEdit opens TextEdit on new plain-text files in a temporary folder
-// and waits for each one's window. Each file starts with a line that is not
-// ASCII, so that TextEdit reads it, and saves it, as UTF-8.
 func liveTextEdit(t *testing.T, names ...string) (files []string, wins []Window) {
 	t.Helper()
 	sw := Native().(Switcher)
@@ -654,7 +561,6 @@ func liveTextEdit(t *testing.T, names ...string) (files []string, wins []Window)
 		var w Window
 		for range 100 {
 			ws, _ := sw.Windows(ctx)
-			// The title is the file's name, without ".txt" where Finder hides it.
 			if i := slices.IndexFunc(ws, func(w Window) bool { return strings.HasPrefix(w.Title, strings.TrimSuffix(name, ".txt")) }); i >= 0 {
 				w = ws[i]
 				break
@@ -666,22 +572,16 @@ func liveTextEdit(t *testing.T, names ...string) (files []string, wins []Window)
 		}
 		files, wins = append(files, f), append(wins, w)
 	}
-	time.Sleep(500 * time.Millisecond) // a window is listed before its text view takes keys
+	time.Sleep(500 * time.Millisecond)
 	return files, wins
 }
 
 const liveSeed = "Tenant live test ✓\n"
 
-// kbd is a window as the target of keys.
 func kbd(w Window) Target {
 	return Target{Name: w.Name, ID: w.ID, PID: w.PID, Win: w.Win, Where: OnKeyboard}
 }
 
-// Typing into a real program, on request: TENANT_LIVE_DESKTOP=1 go test -run LiveTyping ./internal/plugins/desktop
-// It opens TextEdit on a new temporary file, goes to the end of it, types,
-// saves with cmd+s, closes the window with cmd+w, and checks the file holds
-// exactly what was typed. On Windows, text sent faster than Notepad read it
-// came out as its last character over and over; this is the same check here.
 func TestLiveTyping(t *testing.T) {
 	if os.Getenv("TENANT_LIVE_DESKTOP") != "1" {
 		t.Skip("set TENANT_LIVE_DESKTOP=1 to open TextEdit, type into it and save")
@@ -695,9 +595,6 @@ func TestLiveTyping(t *testing.T) {
 	if err := drv.Send(ctx, te, press(Super, "down")); err != nil {
 		t.Fatal(err)
 	}
-	// Nothing here is what macOS corrects as it is typed: no sentence starts
-	// in lower case (in the two-app trial "checked" came out "Checked") and
-	// no two spaces follow a word.
 	line := " - Hello from TENANT, café ✓ 😀 AbCdEf (x) [y] {z} mmm eeee 1234×5678\t"
 	want := strings.Repeat(line, 4) + "\nDONE"
 	start := time.Now()
@@ -721,11 +618,6 @@ func TestLiveTyping(t *testing.T) {
 	t.Logf("%d characters typed in %v", len([]rune(want)), typedIn.Round(time.Millisecond))
 }
 
-// The sentence that tells an operator what to switch on also names the
-// dialog macOS puts up after the screen switch is on, which nothing else
-// tells them about (TEN-655). It is about reading the screen, so a sentence
-// about Accessibility alone leaves it out, and with nothing missing there is
-// no sentence.
 func TestMacGrantNamesTheDialogThatComesAfterTheSwitches(t *testing.T) {
 	const dialog = "bypass the system private window picker"
 	for _, c := range []struct {
@@ -748,20 +640,6 @@ func TestMacGrantNamesTheDialogThatComesAfterTheSwitches(t *testing.T) {
 	}
 }
 
-// Switching windows on request: TENANT_LIVE_DESKTOP=1 go test -run LiveFront ./internal/plugins/desktop
-// It opens TextEdit on two new temporary files and then, as desktop_front
-// and the keyboard's return to Tenant's terminal do:
-//
-//   - brings the terminal this runs in back over them, as after an answer;
-//   - brings each TextEdit window forward by its entry, the second time from
-//     under the other one, which only the accessibility API can do;
-//   - closes one with cmd+w and sees it gone;
-//   - minimizes the other with cmd+m, finds TextEdit listed with no window
-//     here, and brings it back;
-//   - closes that one and gives the terminal the keyboard again.
-//
-// Quit TextEdit the ordinary way between runs. Ended with a signal, it comes
-// back with the windows it had, and the minimizing steps are then left out.
 func TestLiveFront(t *testing.T) {
 	if os.Getenv("TENANT_LIVE_DESKTOP") != "1" {
 		t.Skip("set TENANT_LIVE_DESKTOP=1 to open TextEdit and switch windows")
@@ -774,10 +652,6 @@ func TestLiveFront(t *testing.T) {
 	}
 	_, wins := liveTextEdit(t, "switching-a.txt", "switching-b.txt")
 	a, b := wins[0], wins[1]
-	// TextEdit's other windows change what this can try. They are looked for
-	// once TextEdit runs, not before: macOS reopens the windows of a TextEdit
-	// that was ended with a signal, and those are nowhere until it starts
-	// again (TEN-654).
 	open, _ := sw.Windows(ctx)
 	busy := slices.ContainsFunc(open, func(w Window) bool {
 		return w.ID == "com.apple.TextEdit" && !w.Minimized && w.Win != a.Win && w.Win != b.Win
@@ -797,9 +671,9 @@ func TestLiveFront(t *testing.T) {
 		}
 		t.Logf("%s came to the front in %v", w.Target, time.Since(start).Round(time.Millisecond))
 	}
-	raise(Window{Target: home}) // the keyboard's return after an answered action
-	raise(a)                    // another program's window
-	raise(b)                    // the other window of the program in front
+	raise(Window{Target: home})
+	raise(a)
+	raise(b)
 	raise(a)
 	if sw.Gone(ctx, a.Target) {
 		t.Fatal("an open window is reported gone")
@@ -827,8 +701,6 @@ func TestLiveFront(t *testing.T) {
 		}
 		return
 	}
-	// b is in front now. Minimized, it is not gone, and TextEdit is listed
-	// once, with no window here.
 	if err := drv.Send(ctx, kbd(b), press(Super, "m")); err != nil {
 		t.Fatal(err)
 	}
@@ -850,7 +722,7 @@ func TestLiveFront(t *testing.T) {
 	raise(Window{Target: home})
 	raise(away)
 	var back Target
-	for range 40 { // the window comes out of the Dock after its program arrives
+	for range 40 {
 		if back, _ = drv.Aim(ctx, nil); back.Win == b.Win {
 			break
 		}
@@ -864,14 +736,6 @@ func TestLiveFront(t *testing.T) {
 	}
 }
 
-// A panel that takes the keyboard without its program coming to the front, on
-// request: TENANT_LIVE_DESKTOP=1 go test -run LiveSpotlight ./internal/plugins/desktop
-// It opens Spotlight with cmd+space over the program this runs in, and checks
-// that the driver names Spotlight as the program with the keyboard: the card
-// an operator approves is worded from that name, and it said "into TextEdit"
-// for text that went into Spotlight (TEN-652). Keys aimed at the program
-// behind are not sent while Spotlight has the keyboard, and Escape, sent to
-// Spotlight, gives the keyboard back.
 func TestLiveSpotlight(t *testing.T) {
 	if os.Getenv("TENANT_LIVE_DESKTOP") != "1" {
 		t.Skip("set TENANT_LIVE_DESKTOP=1 to open Spotlight and close it again")
@@ -884,7 +748,6 @@ func TestLiveSpotlight(t *testing.T) {
 	if err := drv.Send(ctx, behind, press(Super, "space")); err != nil {
 		t.Fatal(err)
 	}
-	// Whatever the checks below find, Spotlight is not left open.
 	defer macSend(ctx, nil, press(0, "escape"), true, false)
 	has := func(want func(Target) bool) (now Target) {
 		for range 40 {
@@ -914,13 +777,6 @@ func TestLiveSpotlight(t *testing.T) {
 	}
 }
 
-// Text and keys into a program that is not a text view, on request:
-// TENANT_LIVE_DESKTOP=1 go test -run LiveCalculator ./internal/plugins/desktop
-// It opens Calculator, works out 12 × 3 twice (typed as text, then pressed
-// as keys), copies each answer with cmd+c and reads it from the clipboard,
-// which it puts back as it was. Typed text is sent as characters on no real
-// key: a program that reads which key was pressed, not what it made, would
-// not see them, and on Windows that is why text now goes key by key.
 func TestLiveCalculator(t *testing.T) {
 	if os.Getenv("TENANT_LIVE_DESKTOP") != "1" {
 		t.Skip("set TENANT_LIVE_DESKTOP=1 to open Calculator, work out 12 × 3 in it and copy the answer")
@@ -972,7 +828,5 @@ func TestLiveCalculator(t *testing.T) {
 		keyed = append(append(keyed, press(k.m, k.key)...), Step{Op: Pause, Wait: 50 * time.Millisecond})
 	}
 	answer("pressed as keys", keyed)
-	// Nothing is left on the display: a 36 left there was the start of a
-	// model's sum in the two-app trial.
 	drv.Send(ctx, calc, press(0, "escape"))
 }

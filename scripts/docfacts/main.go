@@ -1,10 +1,3 @@
-// Command docfacts measures repository facts used by the public documentation.
-//
-// Run it from the repository root:
-//
-//	go run ./scripts/docfacts
-//	go run ./scripts/docfacts -write docs/ARCHITECTURE.md
-//	go run ./scripts/docfacts -check docs/ARCHITECTURE.md
 package main
 
 import (

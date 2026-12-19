@@ -1,23 +1,5 @@
 package main
 
-// /goal — Claude-Code-style autonomous loop on a stop condition.
-//
-// Lifecycle:
-//   /goal <condition>            → set + return the first prompt to submit
-//   <agent runs one turn>        → assistant response captured
-//   judge(condition, response)   → MET / NOT_MET:<reason>
-//   if NOT_MET + under cap       → Continue(reason) builds the next prompt
-//   if MET                       → finalized, state cleared on Clear()
-//   /goal show                   → snapshot (condition, turns, last judge)
-//   /goal clear                  → stop the loop
-//
-// The judge is a small tools-off LLM call against the orchestrator's planner
-// (same provider as the main agent). Cheap (~200 tokens) so we can run it
-// after every turn without blowing the budget.
-//
-// Safety: hard turn cap (defaultGoalMaxTurns) so a misbehaving condition or
-// stuck agent can't burn an infinite loop. User can /goal clear or Esc.
-
 import (
 	"context"
 	"flag"
@@ -33,39 +15,23 @@ import (
 	"tenant/internal/tui"
 )
 
-// defaultGoalMaxTurns caps an autonomous goal loop. 20 is the same ballpark
-// as Claude Code — enough for multi-step tasks, low enough that a stuck
-// loop self-terminates before chewing through credits.
 const defaultGoalMaxTurns = 20
 
-// goalControl holds the active goal's state + drives the judge calls.
-// Single-threaded under the TUI's Update goroutine (no mutex needed for the
-// goal-state mutations), but Judge can be invoked from a tea.Cmd goroutine —
-// hence the mu for state reads/writes.
 type goalControl struct {
 	mu sync.Mutex
-	ag *agent.Agent // for resolving the planner LLM (router can swap mid-run)
+	ag *agent.Agent
 
-	condition string
-	startedAt time.Time
-	turns     int
-	maxTurns  int
-	lastJudge string
-	lastEval  time.Time
-	met       bool
-	// gen counts goals: Set and clearLocked bump it. Judge notes the one it
-	// judges (judgedGen) and drops its verdict if another goal replaced it
-	// while the model answered, and Continue then starts no turn (C-5).
+	condition      string
+	startedAt      time.Time
+	turns          int
+	maxTurns       int
+	lastJudge      string
+	lastEval       time.Time
+	met            bool
 	gen, judgedGen uint64
-	judgedCond     string // the condition the last judge read, with judgedGen
-	// deliver, when set, sends a finished goal to the configured channel
-	// (deliverRouter.toChannel); the terminal shows it itself.
-	deliver func(string)
+	judgedCond     string
+	deliver        func(string)
 
-	// loopCeiling is the per-turn planner↔tool iteration budget applied WHILE
-	// this goal loop is active, decoupled from the global PlanLoopCeiling
-	// (TEN-216). Set once from config at construction; read-only thereafter.
-	// >0 override, <0 unlimited, 0 inherit the global ceiling.
 	loopCeiling int
 }
 
@@ -73,14 +39,8 @@ func newGoalControl(ag *agent.Agent, loopCeiling int, deliver func(string)) *goa
 	return &goalControl{ag: ag, maxTurns: defaultGoalMaxTurns, loopCeiling: loopCeiling, deliver: deliver}
 }
 
-// LoopCeiling reports the per-turn loop ceiling the TUI should apply to turns
-// run WHILE this goal is active (TEN-216): >0 overrides the global
-// PlanLoopCeiling for goal turns, <0 = unlimited, 0 = inherit. Read-only after
-// construction, so no lock is needed.
 func (gc *goalControl) LoopCeiling() int { return gc.loopCeiling }
 
-// goalLoopCeilingFromConfig nil-safely reads the persisted goal.loop_ceiling so
-// callers can wire newGoalControl without guarding a possibly-nil launchConfig.
 func goalLoopCeilingFromConfig(lc *launchConfig) int {
 	if lc == nil {
 		return 0
@@ -88,8 +48,6 @@ func goalLoopCeilingFromConfig(lc *launchConfig) int {
 	return lc.Goal.LoopCeiling
 }
 
-// Set replaces the active goal and returns the prompt the TUI should submit
-// as the first agent turn. status is a one-liner for the system chat.
 func (gc *goalControl) Set(_ context.Context, condition string) (firstPrompt, status string, err error) {
 	condition = strings.TrimSpace(condition)
 	if condition == "" {
@@ -121,16 +79,12 @@ func (gc *goalControl) Set(_ context.Context, condition string) (firstPrompt, st
 	return firstPrompt, status, nil
 }
 
-// Active reports whether a goal is currently set + not yet met. The TUI
-// reads this to know whether to fire the judge after a turnDoneMsg.
 func (gc *goalControl) Active() bool {
 	gc.mu.Lock()
 	defer gc.mu.Unlock()
 	return gc.condition != "" && !gc.met
 }
 
-// Show returns a snapshot of the current goal state — drives /goal show
-// and any future status-bar overlay.
 func (gc *goalControl) Show() tui.GoalStatus {
 	gc.mu.Lock()
 	defer gc.mu.Unlock()
@@ -151,8 +105,6 @@ func (gc *goalControl) Show() tui.GoalStatus {
 	return st
 }
 
-// Clear stops the loop and returns a status line for the system chat.
-// Idempotent — clearing when nothing's active is a no-op message.
 func (gc *goalControl) Clear() string {
 	gc.mu.Lock()
 	defer gc.mu.Unlock()
@@ -162,7 +114,6 @@ func (gc *goalControl) Clear() string {
 	return gc.clearLocked()
 }
 
-// clearLocked clears the set goal; gc.mu is held.
 func (gc *goalControl) clearLocked() string {
 	had := gc.condition
 	gc.gen++
@@ -172,25 +123,10 @@ func (gc *goalControl) clearLocked() string {
 	return fmt.Sprintf("🎯 goal cleared: %s", clip(oneLineStr(had), 80))
 }
 
-// Judge runs one judge call against the active condition and the agent's
-// last response. Returns:
-//
-//	met=true   → goal achieved; the TUI posts "✦ goal met" + clears.
-//	met=false  → keep going; reason is the judge's one-line "still needed"
-//	             explanation; caller increments turns and decides whether
-//	             to continue based on atCap.
-//	atCap=true → turn budget exhausted; the TUI posts "⚠ hit cap" + clears.
-//
-// Always returns met=true with no error when no goal is active — so the TUI
-// can call Judge unconditionally after turnDoneMsg and only act when it
-// matters.
-// Judge is judge, and a goal that ends (met, or at its turn cap) is also
-// handed to deliver: its condition, the verdict and the last answer, for the
-// channel the operator set results to go to (TEN-527).
 func (gc *goalControl) Judge(ctx context.Context, lastResponse string) (met bool, reason string, atCap bool, err error) {
 	met, reason, atCap, err = gc.judge(ctx, lastResponse)
 	gc.mu.Lock()
-	condition := gc.judgedCond // the goal judge read, under its lock
+	condition := gc.judgedCond
 	gc.mu.Unlock()
 	if err == nil && condition != "" && (met || atCap) && gc.deliver != nil {
 		gc.deliver(goalOutcome(condition, met, reason, lastResponse))
@@ -198,7 +134,6 @@ func (gc *goalControl) Judge(ctx context.Context, lastResponse string) (met bool
 	return met, reason, atCap, err
 }
 
-// goalOutcome is a finished goal as one message.
 func goalOutcome(condition string, met bool, reason, last string) string {
 	head := "🎯 goal met: " + condition
 	if !met {
@@ -219,11 +154,9 @@ func (gc *goalControl) judge(ctx context.Context, lastResponse string) (met bool
 	gc.judgedGen, gc.judgedCond = gen, condition
 	gc.mu.Unlock()
 	if condition == "" {
-		return true, "", false, nil // no goal → nothing to judge
+		return true, "", false, nil
 	}
 
-	// Cap check FIRST. If we're already at the cap, don't waste a judge
-	// call — surface the cap and stop.
 	if turns >= max {
 		gc.mu.Lock()
 		gc.lastJudge = fmt.Sprintf("turn cap reached (%d) — stopping", max)
@@ -258,23 +191,13 @@ Decision rules:
 Output ONLY the decision line. No preamble. No surrounding text.`, condition, clip(lastResponse, 4000))
 
 	resp, gerr := planner.Generate(ctx, model.GenerateRequest{
-		Messages: []model.Message{{Role: "user", Content: prompt}},
-		// Generous budget because thinking-model variants (aeon-ultimate
-		// w/ --reasoning-parser) burn hundreds of tokens deciding before
-		// they emit any visible verdict. 200 left us with empty content
-		// while the model was still mid-think (same root cause as the C2
-		// clarifier bug — see tasks/lessons.md "vLLM reasoning-parser
-		// silent failures"). 2000 covers the thinking + the verdict.
-		MaxTokens: 2000,
-		// Stop on tool-call markup so a thinking model that drifts into
-		// tool-call mode doesn't pollute the judgment.
+		Messages:      []model.Message{{Role: "user", Content: prompt}},
+		MaxTokens:     2000,
 		StopSequences: []string{"<tool_call", "<function="},
 	})
 	gc.mu.Lock()
 	defer gc.mu.Unlock()
 	if gc.gen != gen {
-		// Stopped, or replaced by a new goal, while the model answered: the
-		// verdict (or the failure) was about a goal that is gone.
 		return false, "", false, nil
 	}
 	if gerr != nil {
@@ -289,41 +212,18 @@ Output ONLY the decision line. No preamble. No surrounding text.`, condition, cl
 		return true, "", false, nil
 	}
 	gc.lastJudge = reason
-	// Did this turn put us AT the cap? (turns was incremented above.)
 	if turns+1 >= max {
 		return false, reason, true, nil
 	}
 	return false, reason, false, nil
 }
 
-// parseJudgeVerdict is the single entry point for interpreting the judge's
-// response. Returns (met, reason). The detection is intentionally lenient
-// because thinking models (aeon-ultimate w/ reasoning-parser) don't emit
-// the strict "MET" / "NOT_MET:" shape — they narrate the decision in prose
-// ("the agent did X but didn't do Z, so the goal is not yet met because…").
-//
-// Order of detection:
-//  1. Clean MET token on its own line → met.
-//  2. NOT_MET / NOT MET line with reason → not met with that reason.
-//  3. Narrative containing "not met" / "incomplete" / "missing" /
-//     "still needs" / "didn't" / "hasn't" → not met, reason = first
-//     useful sentence of the response.
-//  4. Narrative containing "goal met" / "complete" / "accomplished" /
-//     "achieved" without negation nearby → met.
-//  5. Total fallback: not met, reason = clipped raw response (still
-//     useful continuation signal — better than "unparseable").
-//
-// Default bias is toward NOT MET: a false-positive "met" stops the loop
-// prematurely; a false-negative just costs one more turn (capped by
-// maxTurns anyway). Asymmetric cost → conservative detection.
 func parseJudgeVerdict(text string) (met bool, reason string) {
 	if strings.TrimSpace(text) == "" {
 		return false, "judge returned empty response"
 	}
 	upper := strings.ToUpper(text)
 
-	// 1. Clean MET token: line is exactly "MET", or starts/ends with MET
-	// boundary. Excludes "NOT MET" / "UNMET" / "MET WITH CONCERNS".
 	for _, line := range strings.Split(upper, "\n") {
 		l := strings.TrimSpace(line)
 		if l == "MET" {
@@ -337,13 +237,10 @@ func parseJudgeVerdict(text string) (met bool, reason string) {
 		}
 	}
 
-	// 2. NOT_MET: <reason> shape.
 	if r := extractNotMetReason(text); r != "" {
 		return false, r
 	}
 
-	// 3. Narrative not-met signals — phrases that almost always mean
-	// "still working." Pick the first useful sentence as the reason.
 	for _, marker := range []string{
 		"not met", "not yet met", "not yet accomplished", "not complete",
 		"incomplete", "still missing", "still needs", "still pending",
@@ -355,10 +252,6 @@ func parseJudgeVerdict(text string) (met bool, reason string) {
 		}
 	}
 
-	// 4. Narrative met signals (with negation guard). The model said
-	// something like "the goal has been achieved" without "not" / "isn't"
-	// nearby — accept as met. List covers the natural-language ways a
-	// thinking model phrases completion.
 	for _, marker := range []string{
 		"goal met", "goal is met", "goal has been met",
 		"goal accomplished", "goal has been accomplished", "goal is accomplished",
@@ -372,7 +265,6 @@ func parseJudgeVerdict(text string) (met bool, reason string) {
 		if i < 0 {
 			continue
 		}
-		// Negation check: 30 chars before the marker.
 		start := i - 30
 		if start < 0 {
 			start = 0
@@ -385,8 +277,6 @@ func parseJudgeVerdict(text string) (met bool, reason string) {
 		return true, ""
 	}
 
-	// 5. Fallback: surface the response itself as the reason — gives the
-	// agent actual signal to act on, instead of a useless placeholder.
 	preview := firstUsefulSentence(text)
 	if preview == "" {
 		preview = clip(oneLineStr(text), 200)
@@ -397,11 +287,7 @@ func parseJudgeVerdict(text string) (met bool, reason string) {
 	return false, preview
 }
 
-// firstUsefulSentence picks the first non-throat-clearing sentence from
-// the judge's narrative. Skips boilerplate openers ("Let me think...",
-// "Looking at this...") so the reason the agent receives is actionable.
 func firstUsefulSentence(text string) string {
-	// Split on common sentence boundaries.
 	sentences := splitSentencesGoal(text)
 	for _, s := range sentences {
 		s = strings.TrimSpace(s)
@@ -409,7 +295,6 @@ func firstUsefulSentence(text string) string {
 			continue
 		}
 		lc := strings.ToLower(s)
-		// Skip throat-clearing openers.
 		skip := false
 		for _, opener := range []string{
 			"let me ", "looking at", "i need to", "first,", "let's ",
@@ -425,15 +310,10 @@ func firstUsefulSentence(text string) string {
 		}
 		return clip(s, 280)
 	}
-	// Nothing useful — fall back to a clip of the whole thing.
 	return clip(oneLineStr(text), 200)
 }
 
-// splitSentencesGoal is a cheap sentence splitter. Doesn't handle every
-// edge case (abbreviations, decimals) — that's fine; we just want
-// reasonable-shaped fragments.
 func splitSentencesGoal(text string) []string {
-	// Replace newlines with spaces, then split on period/!/?.
 	flat := strings.ReplaceAll(text, "\n", " ")
 	var out []string
 	start := 0
@@ -449,17 +329,10 @@ func splitSentencesGoal(text string) []string {
 	return out
 }
 
-// extractNotMetReason pulls the one-line reason from a `NOT_MET: <reason>`
-// shape, tolerating casing + extra preamble on the same line. Searches any
-// line for a NOT_MET / NOT MET / NOTMET marker — thinking models routinely
-// prepend "Let me think... NOT_MET: ..." which would miss a strict prefix
-// match. Returns the first matching reason; "" when none.
 func extractNotMetReason(text string) string {
 	for _, line := range strings.Split(text, "\n") {
 		l := strings.TrimSpace(line)
 		uc := strings.ToUpper(l)
-		// Search anywhere in the line for the marker. Try the spaced variant
-		// FIRST so "NOT MET" doesn't fall to "NOT" + "MET" hits.
 		for _, marker := range []string{"NOT_MET", "NOTMET", "NOT MET"} {
 			idx := strings.Index(uc, marker)
 			if idx < 0 {
@@ -471,29 +344,15 @@ func extractNotMetReason(text string) string {
 			if rest != "" {
 				return rest
 			}
-			break // matched but no reason on this line — try the next
+			break
 		}
 	}
 	return ""
 }
 
-// Continue builds the user prompt for the next auto-loop turn, folding the
-// judge's reason in so the agent knows what's still missing. Kept as a
-// separate method (not coupled to Judge) so the TUI can decide WHEN to
-// auto-submit — e.g. skipping when a /research or clarify pause is active.
-//
-// Prompt phrasing matters a lot here: a soft "make a step" reads as PLAN a
-// step, and the agent fills the turn with meta-commentary ("I should...
-// let me..."). A hard "DO it now, don't explain it" gets actual tool calls
-// + artifacts. Live trigger: user reported the agent narrating instead of
-// doing across multiple turns on a /goal research-and-propose task.
-//
-// Once the goal is cleared (a dashboard Stop or /goal clear landing while the
-// judge ran) it returns "", and the TUI's submit of an empty box starts
-// nothing: no extra step after a Stop (D17).
 func (gc *goalControl) Continue(reason string) string {
 	gc.mu.Lock()
-	cleared := gc.condition == "" || gc.gen != gc.judgedGen // stopped, or a new goal started while judging
+	cleared := gc.condition == "" || gc.gen != gc.judgedGen
 	gc.mu.Unlock()
 	if cleared {
 		return ""
@@ -505,16 +364,6 @@ func (gc *goalControl) Continue(reason string) string {
 		strings.TrimSpace(reason))
 }
 
-// --- CLI: `tenant goal <condition>` ------------------------------------
-
-// cmdGoal is the headless equivalent of /goal in the TUI: spins up an
-// agent, kicks off the first turn with the condition, runs the judge after
-// each response, and auto-continues until the judge says MET (or the cap
-// is hit). Prints each turn to stdout; the final result is the agent's
-// last response. Useful for scripting: `tenant goal "write README"`.
-//
-// `--max-turns N` overrides the default cap. `--verbose` shows the judge's
-// reason between turns.
 func cmdGoal(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("goal", flag.ContinueOnError)
 	c := bindCommon(fs)
@@ -530,7 +379,7 @@ func cmdGoal(ctx context.Context, args []string) error {
 	if err := c.resolve(); err != nil {
 		return err
 	}
-	log := newLogger() // stderr; stdout is the agent's response
+	log := newLogger()
 	router, err := buildRouter(c, log)
 	if err != nil {
 		return err
@@ -542,7 +391,7 @@ func cmdGoal(ctx context.Context, args []string) error {
 	defer closeStores()
 
 	ag, err := agent.New(agent.Config{
-		LazyTools:  launchLazyTools(c.lc), // config.json lazy_tools reaches every agent (TEN-687)
+		LazyTools:  launchLazyTools(c.lc),
 		AgentID:    c.agent,
 		Router:     router,
 		Soul:       st.soul,
@@ -558,7 +407,7 @@ func cmdGoal(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	gc := newGoalControl(ag, goalLoopCeilingFromConfig(c.lc), nil) // honor goal.loop_ceiling (TEN-216); the CLI prints the outcome itself
+	gc := newGoalControl(ag, goalLoopCeilingFromConfig(c.lc), nil)
 	gc.maxTurns = *maxTurns
 
 	firstPrompt, status, err := gc.Set(ctx, condition)
@@ -577,9 +426,8 @@ func cmdGoal(ctx context.Context, args []string) error {
 		if res != nil {
 			response = res.Response
 		}
-		fmt.Println(response) // stdout — the agent's text answer
+		fmt.Println(response)
 
-		// Judge → met / not-met / cap.
 		met, reason, atCap, jerr := gc.Judge(ctx, response)
 		if jerr != nil {
 			return fmt.Errorf("judge failed: %w — stopping (last response above)", jerr)

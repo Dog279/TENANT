@@ -12,11 +12,10 @@ import (
 	"testing"
 )
 
-// fakeAccess records calls and returns a canned view (TEN-208).
 type fakeAccess struct {
 	view      AccessView
-	calls     []string // ordered, e.g. "allow=+1555", "relay-enable=true"
-	denyAllow bool     // when true, IMessageAllow errors (flash-error path)
+	calls     []string
+	denyAllow bool
 }
 
 func (f *fakeAccess) View() AccessView { return f.view }
@@ -78,7 +77,7 @@ func (f *fakeAccess) SetTelegramPermission(c, m string) (bool, error) {
 }
 func (f *fakeAccess) SetDeliver(t string) error {
 	f.calls = append(f.calls, "deliver="+t)
-	if t == "discord" { // as the router refuses a stopped channel
+	if t == "discord" {
 		return PlainError("Discord is stopped: start its relay below first.")
 	}
 	return nil
@@ -142,8 +141,6 @@ func TestAccess_RenderShowsState(t *testing.T) {
 		DiscordPerms:       []PermissionRow{{Category: "exec", Mode: "deny", Desc: "run code"}},
 	}}
 	body := accessGet(t, accessServer(fa), "/access").Body.String()
-	// "15551230000" (not "+...") — html/template entity-escapes '+' to "&#43;",
-	// which is correct auto-escaping (a hostile handle can't inject markup).
 	for _, want := range []string{"15551230000", "alice@example.com", "4242", "write", "exec", "running"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("rendered page missing %q; got:\n%s", want, body)
@@ -151,11 +148,7 @@ func TestAccess_RenderShowsState(t *testing.T) {
 	}
 }
 
-// TEN-208 acceptance, now through the confirm step (TEN-211): removing the
-// last person and removing everyone confirm, and so does letting Discord
-// messages make changes; none of it needs JS.
 func TestAccess_DestructiveConfirms(t *testing.T) {
-	// One person, exec off: the Remove, Remove everyone and Turn on steps.
 	fa := &fakeAccess{view: AccessView{
 		IMessageAvailable: true, Handles: []string{"+15551230000"}, SingleHandle: true,
 		DiscordAvailable: true, RelayConfigured: true, ExecOn: false,
@@ -175,7 +168,6 @@ func TestAccess_DestructiveConfirms(t *testing.T) {
 		t.Error("the confirm steps need no hand-written JS")
 	}
 
-	// Two people: removing one is one click; exec on: turning it off is too.
 	fa2 := &fakeAccess{view: AccessView{
 		IMessageAvailable: true, Handles: []string{"a@x.com", "b@x.com"}, SingleHandle: false,
 		DiscordAvailable: true, RelayConfigured: true, ExecOn: true,
@@ -189,9 +181,6 @@ func TestAccess_DestructiveConfirms(t *testing.T) {
 	}
 }
 
-// Access renders each safety check by its title, tags the ones an update
-// added (D27), and loosening one is a confirm step while asking or blocking
-// is one click.
 func TestAccess_PermissionRowsShowTitlesAndNew(t *testing.T) {
 	fa := &fakeAccess{view: AccessView{
 		DiscordAvailable: true, RelayConfigured: true,
@@ -218,7 +207,6 @@ func TestAccess_PermissionRowsShowTitlesAndNew(t *testing.T) {
 }
 
 func TestAccess_PerChannelDegradation(t *testing.T) {
-	// iMessage available but responder off-platform; Discord present but no token.
 	fa := &fakeAccess{view: AccessView{IMessageAvailable: true, ResponderAvailable: false, DiscordAvailable: true, RelayConfigured: false}}
 	body := accessGet(t, accessServer(fa), "/access").Body.String()
 	if !strings.Contains(body, "Answering iMessages needs a Mac or a BlueBubbles server.") {
@@ -302,8 +290,6 @@ func TestAccess_OperatorAndPermissions(t *testing.T) {
 	accessPost(t, s, "/access/discord/operator", url.Values{"operator": {"4242"}, "confirm": {"yes"}})
 	accessPost(t, s, "/access/imessage/permission", url.Values{"category": {"write"}, "mode": {"deny"}})
 	accessPost(t, s, "/access/discord/permission", url.Values{"category": {"exec"}, "mode": {"allow"}, "confirm": {"yes"}})
-	// Anything but exactly ask, allow or deny is refused before the control,
-	// even with its confirm step (D2).
 	accessPost(t, s, "/access/discord/permission", url.Values{"category": {"exec"}, "mode": {"always"}, "confirm": {"yes"}})
 	if fa.has("dcperm=exec:always") {
 		t.Errorf("an unknown mode reached the control: %v", fa.calls)
@@ -315,7 +301,6 @@ func TestAccess_OperatorAndPermissions(t *testing.T) {
 	}
 }
 
-// Every POST handler must nil-guard the control: 303 to /access, no panic/500.
 func TestAccess_NilGuardPostRedirects(t *testing.T) {
 	s := accessServer(nil)
 	for _, path := range []string{
@@ -333,15 +318,10 @@ func TestAccess_NilGuardPostRedirects(t *testing.T) {
 	}
 }
 
-// inlineForm is the opening tag of a form that posts in place (formDone).
 func inlineForm(action string) string {
 	return `<form method="POST" action="` + action + `" data-on:submit__prevent__throttle.1s="@post('` + strings.ReplaceAll(action, "/", `\/`) + `', {contentType:'form', retryMaxCount:0})">`
 }
 
-// permAccess is fakeAccess whose Discord safety settings and iMessage list
-// change when set, as the real control's do, and whose settings fail while
-// fail is set. denied lists every Remove it got, set every safety setting
-// ("category=mode"). A browser test's server and the test share it.
 type permAccess struct {
 	fakeAccess
 	mu     sync.Mutex
@@ -394,9 +374,6 @@ func (f *permAccess) setFail(on bool) {
 
 func datastar(r *http.Request) { r.Header.Set("Datastar-Request", "true") }
 
-// Every Access form answers a Datastar post in place: the toast, the status
-// strip and #access-body, never a 303 the fetch would follow. With no control
-// the region says so.
 func TestAccess_InlineAnswersEveryForm(t *testing.T) {
 	forms := map[string]url.Values{
 		"/access/imessage/allow":      {"handle": {"a@b.c"}},
@@ -434,9 +411,6 @@ func TestAccess_InlineAnswersEveryForm(t *testing.T) {
 	}
 }
 
-// A setting changed in place: the toast says what changed and the row shows
-// it; an error is an alert with the plain message; a plain post still gets
-// the 303 and its flash; a loosening without its confirm step is still 428.
 func TestAccess_InlinePermission(t *testing.T) {
 	c := installCapture(t)
 	fa := &permAccess{fakeAccess: fakeAccess{view: AccessView{DiscordAvailable: true, RelayConfigured: true, DiscordPerms: harnessPerms(false)}}}
@@ -473,8 +447,6 @@ func TestAccess_InlinePermission(t *testing.T) {
 		t.Errorf("a plain post: %d to %q, want 303 to /access with its flash", rec.Code, loc)
 	}
 
-	// The toast is read out: it's replaced inside a live region that was
-	// there first. A post that gets no toast has #toast-fail.
 	page := accessGet(t, s, "/access").Body.String()
 	for _, want := range []string{`<div class="toast-wrap" aria-live="polite"`, `<div id="toast-fail" class="toast err" role="alert" style="display:none" data-show="$_formfail">`} {
 		if !strings.Contains(page, want) {
@@ -489,8 +461,6 @@ func TestAccess_InlinePermission(t *testing.T) {
 	}
 }
 
-// The harness's Access page (render_all_test.go) also has a running
-// Telegram relay waiting out trouble, and the deliver select (TEN-526/527).
 func init() {
 	harnessFakes = append(harnessFakes, func(s *Server, _ fakeMode) {
 		if fa, ok := s.access.(*fakeAccess); ok {
@@ -502,9 +472,6 @@ func init() {
 	})
 }
 
-// Telegram's section is Discord's, posting to its own routes, with its own
-// words: it runs with no user ID (and says how to learn yours), a user ID
-// set while it runs restarts it, and its trouble shows.
 func TestAccess_TelegramSection(t *testing.T) {
 	fa := &fakeAccess{view: AccessView{
 		DiscordAvailable: true, RelayConfigured: true,
@@ -532,8 +499,6 @@ func TestAccess_TelegramSection(t *testing.T) {
 	}
 }
 
-// With no Telegram relay or deliver router wired, both say they aren't
-// available here, and the page offers none of their forms.
 func TestAccess_TelegramAndDeliverUnavailable(t *testing.T) {
 	body := accessGet(t, accessServer(&fakeAccess{}), "/access").Body.String()
 	for _, want := range []string{"Telegram isn&#39;t available on this Tenant.", "Choosing where results go isn&#39;t available on this Tenant."} {
@@ -550,7 +515,6 @@ func TestAccess_TelegramAndDeliverUnavailable(t *testing.T) {
 	}
 }
 
-// The deliver select lists the targets by name with the current one chosen.
 func TestAccess_DeliverSelect(t *testing.T) {
 	fa := &fakeAccess{view: AccessView{Deliver: "telegram", DeliverTargets: []string{"feed", "discord", "telegram"}}}
 	body := accessGet(t, accessServer(fa), "/access").Body.String()
@@ -562,8 +526,6 @@ func TestAccess_DeliverSelect(t *testing.T) {
 	}
 }
 
-// Each Telegram form reaches its control method, and the deliver form
-// SetDeliver; a refused channel shows the control's reason.
 func TestAccess_TelegramAndDeliverForms(t *testing.T) {
 	fa := &fakeAccess{}
 	s := accessServer(fa)

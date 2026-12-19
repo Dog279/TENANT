@@ -14,11 +14,6 @@ import (
 	"tenant/internal/route"
 )
 
-// Dataset export (TEN-292): `tenant route export-dataset` joins the durable
-// decision JSONL against episodic outcomes and writes Supra-format training
-// rows. This file owns the I/O and the join; label derivation and row
-// formatting live in internal/route (pure, tested there).
-
 const exportDatasetName = "route-dataset.jsonl"
 
 type exportOptions struct {
@@ -30,15 +25,13 @@ type exportOptions struct {
 type exportCounts struct {
 	Exported      int
 	Gold          int
-	SkippedUnjoin int // decision has no episode carrying its id
-	SkippedNoRow  int // joined but yields no training row (no signal / big+fail)
+	SkippedUnjoin int
+	SkippedNoRow  int
 	ExcludedRelay int
 	ExcludedOld   int
 	MalformedRows int
 }
 
-// exportRouteDataset performs the full export. It reads (never rewrites) the
-// decision log, so it is safe to run against a live tenant.
 func exportRouteDataset(ctx context.Context, dataDir string, opts exportOptions) (string, error) {
 	if dataDir == "" {
 		return "", errors.New("route: export: data dir unavailable")
@@ -55,9 +48,6 @@ func exportRouteDataset(ctx context.Context, dataDir string, opts exportOptions)
 	if err != nil {
 		return "", err
 	}
-	// Join key: the route:decision=<id> episode tag (the TEN-289 telemetry
-	// contract). Prompt text comes from the episode; the decision row only
-	// ever has the hash.
 	byDecision := make(map[string]*episodic.Episode, len(episodes))
 	for _, ep := range episodes {
 		if ep == nil {
@@ -82,10 +72,6 @@ func exportRouteDataset(ctx context.Context, dataDir string, opts exportOptions)
 			counts.ExcludedOld++
 			continue
 		}
-		// TEN-256 posture: relay-ingested content stays out of training data
-		// unless the operator explicitly opts it in. Federated knowledge never
-		// becomes an episode with route tags, so the relay surface is the one
-		// ingestion channel to fence here.
 		if !opts.IncludeRelay && d.Surface == "relay" {
 			counts.ExcludedRelay++
 			continue

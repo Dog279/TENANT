@@ -7,18 +7,15 @@ import (
 	"testing"
 )
 
-// vouched is a verdict for the tests of what Swap does with one.
 func vouched() *verdict {
 	return Decide(Checked{rule: RuleRelease, keys: 1, signed: true, listed: true, hashed: true})
 }
 
-// The decision table of the verified core (verdict_claims.gobra proves it for
-// every input; this runs the compiled function on each kind of input).
 func TestDecide(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		c    Checked
-		want int // 0: no verdict
+		want int
 	}{
 		{"a signed release, checked with the key this build carries", Checked{rule: RuleRelease, keys: 1, signed: true, listed: true, hashed: true}, bySignature},
 		{"the same with the most keys a build carries", Checked{rule: RuleRelease, keys: MaxKeys, signed: true, listed: true, hashed: true}, bySignature},
@@ -51,8 +48,6 @@ func TestDecide(t *testing.T) {
 	}
 }
 
-// Swap installs nothing without a verdict: the binary, the staged file and
-// the rollback point stay as they were.
 func TestSwapRefusesWithoutAVerdict(t *testing.T) {
 	dir := t.TempDir()
 	exe, staged := filepath.Join(dir, "tenant"), filepath.Join(dir, "staged")
@@ -62,7 +57,7 @@ func TestSwapRefusesWithoutAVerdict(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	unverified := Decide(Checked{rule: RuleRelease, keys: 1, listed: true}) // a key, and no signature
+	unverified := Decide(Checked{rule: RuleRelease, keys: 1, listed: true})
 	if _, err := Swap(exe, staged, unverified); !errors.Is(err, ErrUnverified) {
 		t.Fatalf("Swap with no verdict = %v, want ErrUnverified", err)
 	}
@@ -71,8 +66,6 @@ func TestSwapRefusesWithoutAVerdict(t *testing.T) {
 			t.Errorf("%s holds %q (%v) after a refused swap, want %q", filepath.Base(path), b, err, want)
 		}
 	}
-	// A zero verdict, as Go's type inference can make one in another package
-	// (new(T) with T taken from Swap's signature), names no case.
 	if _, err := Swap(exe, staged, new(verdict)); !errors.Is(err, ErrUnverified) {
 		t.Fatalf("Swap with a zero verdict made without Decide = %v, want ErrUnverified", err)
 	}

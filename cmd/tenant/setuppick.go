@@ -1,13 +1,5 @@
 package main
 
-// setuppick.go is the openclaw-style arrow-key selector for the `tenant setup`
-// wizard (TEN-148). The wizard runs BEFORE the main TUI, on stdin/stderr, so
-// each enumerable choice runs as a transient inline bubbletea program: ↑/↓ to
-// move, Enter to pick, Esc to keep the current value. Non-interactive / non-TTY
-// callers never reach here (setup gates choice steps on `interactive`), but
-// selectOne still degrades safely to the current value if a terminal isn't
-// available. Free-text steps (endpoint, model, pasted key) keep using ask().
-
 import (
 	"os"
 	"strings"
@@ -17,8 +9,6 @@ import (
 	"github.com/mattn/go-isatty"
 )
 
-// pickOption is one selectable row: Label is shown, Value is returned, Desc is
-// an optional dim hint after the label.
 type pickOption struct {
 	Label string
 	Value string
@@ -27,15 +17,11 @@ type pickOption struct {
 
 var (
 	setupTitleStyle = lipgloss.NewStyle().Bold(true)
-	setupSelStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("42")).Bold(true) // green
+	setupSelStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("42")).Bold(true)
 	setupDimStyle   = lipgloss.NewStyle().Faint(true)
 )
 
-// selectOneTerm shows an arrow-key single-select menu (rendered on stderr, to match
-// the wizard's other prompts) and returns the chosen Value. `cur` is the
-// current/default value: the menu opens with it highlighted, and Esc (or any
-// terminal/program error, or a non-TTY) returns `cur` unchanged.
-var selectOne = selectOneTerm // a var so tests can script the picks
+var selectOne = selectOneTerm
 
 func selectOneTerm(title string, opts []pickOption, cur string) string {
 	if len(opts) == 0 {
@@ -48,7 +34,6 @@ func selectOneTerm(title string, opts []pickOption, cur string) string {
 			break
 		}
 	}
-	// bubbletea needs a real terminal on both ends; otherwise keep the default.
 	if !isatty.IsTerminal(os.Stdin.Fd()) || !isatty.IsTerminal(os.Stderr.Fd()) {
 		return cur
 	}
@@ -70,7 +55,7 @@ type pickModel struct {
 	title  string
 	opts   []pickOption
 	cursor int
-	chosen int // -1 until Enter
+	chosen int
 }
 
 func (m pickModel) Init() tea.Cmd { return nil }

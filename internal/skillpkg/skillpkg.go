@@ -1,24 +1,3 @@
-// Package skillpkg reads and writes Agent Skills packages (TEN-298): the
-// open SKILL.md format. A package is a directory named after its skill,
-// holding a SKILL.md whose YAML frontmatter describes the skill and whose
-// Markdown body is its instructions:
-//
-//	---
-//	name: pdf-forms                # required: 1-64 of a-z, 0-9 and single hyphens; the directory's name
-//	description: Fill PDF forms…   # required: 1-1024 characters; what it does and when to use it
-//	license: Apache-2.0            # optional
-//	compatibility: needs poppler   # optional: at most 500 characters
-//	metadata:                      # optional: string keys to string values
-//	  author: example-org
-//	  version: "1.0"
-//	allowed-tools: Bash(pdftk:*) Read  # optional, experimental: tools the skill expects to use
-//	---
-//	# Filling a form
-//	1. …
-//
-// A package may also bundle scripts/, references/ and assets/. This package
-// reads them as a list, and the text files under scripts/ for a caller that
-// installs them (ReadScripts); the caller decides what to install.
 package skillpkg
 
 import (
@@ -39,58 +18,41 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// FileName is the one file a package must hold.
 const FileName = "SKILL.md"
 
-// Limits from the specification.
 const (
 	MaxNameLen          = 64
 	MaxDescriptionLen   = 1024
 	MaxCompatibilityLen = 500
-	// MaxFileSize bounds what Read accepts for SKILL.md: far above the
-	// specification's advice (under 500 lines), far below anything that is
-	// not instructions.
-	MaxFileSize = 1 << 20
+	MaxFileSize         = 1 << 20
 )
 
-// Limits on the scripts a package bundles (TEN-590).
 const (
-	ScriptsDir = "scripts/" // the folder of Files that holds them
-	// MaxScriptSize keeps a script inside what one command can carry, since
-	// skill_script sends it as part of the command: Linux takes 128 KiB in
-	// one argument (in the container sandbox too). Windows takes less, and
-	// skill_script refuses there what will not fit.
+	ScriptsDir    = "scripts/"
 	MaxScriptSize = 120 << 10
 	MaxScripts    = 32
 )
 
-// Script is one file under scripts/, as ReadScripts read it.
 type Script struct {
-	Path string // slash-separated, relative to the package: scripts/fill.py
+	Path string
 	Body []byte
 }
 
-// Package is one Agent Skills package.
 type Package struct {
 	Name          string
 	Description   string
 	License       string
 	Compatibility string
 	Metadata      map[string]string
-	// AllowedTools is the experimental allowed-tools field: the tools the skill
-	// expects to use, one entry per space-separated item (Bash(git:*), Read, …).
-	AllowedTools []string
-	// Body is the Markdown after the frontmatter: the skill's instructions.
-	Body string
+	AllowedTools  []string
+	Body          string
 
-	// Read fills these; Render ignores them.
-	Dir         string   // the package directory, when read from disk
-	Files       []string // the package's other files, slash-separated, relative to Dir, sorted
-	Digest      string   // sha256 of SKILL.md as read, hex
-	UnknownKeys []string // frontmatter keys the specification does not define, sorted
+	Dir         string
+	Files       []string
+	Digest      string
+	UnknownKeys []string
 }
 
-// frontmatter is SKILL.md's YAML header as the specification defines it.
 type frontmatter struct {
 	Name          string            `yaml:"name"`
 	Description   string            `yaml:"description"`
@@ -102,7 +64,6 @@ type frontmatter struct {
 
 var knownKeys = map[string]bool{"name": true, "description": true, "license": true, "compatibility": true, "metadata": true, "allowed-tools": true}
 
-// Parse reads SKILL.md's content. It does not validate; see Validate.
 func Parse(data []byte) (*Package, error) {
 	sum := sha256.Sum256(data)
 	text := string(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")))
@@ -190,8 +151,6 @@ func scalar(node *yaml.Node, key string, out *string) error {
 	return nil
 }
 
-// toolList reads allowed-tools: the specification's space-separated string, or
-// the YAML list some tools write.
 func toolList(node *yaml.Node) ([]string, error) {
 	switch node.Kind {
 	case yaml.ScalarNode:
@@ -209,7 +168,6 @@ func toolList(node *yaml.Node) ([]string, error) {
 	return nil, errors.New("SKILL.md frontmatter: allowed-tools must be a string")
 }
 
-// splitTools splits on spaces outside parentheses, so Bash(git log:*) is one tool.
 func splitTools(s string) []string {
 	var out []string
 	var cur strings.Builder
@@ -236,7 +194,6 @@ func splitTools(s string) []string {
 	return out
 }
 
-// Validate checks the package against the specification's constraints.
 func (p *Package) Validate() error {
 	var problems []string
 	if err := ValidName(p.Name); err != nil {
@@ -260,8 +217,6 @@ func (p *Package) Validate() error {
 	return nil
 }
 
-// ValidName checks a skill name: 1-64 lowercase letters, digits and hyphens,
-// not starting or ending with a hyphen, and no two hyphens in a row.
 func ValidName(name string) error {
 	switch {
 	case name == "":
@@ -281,8 +236,6 @@ func ValidName(name string) error {
 	return nil
 }
 
-// Slug turns any name into a valid one, or "" when nothing is left: lowercase,
-// every run of other characters becomes one hyphen, trimmed to the limit.
 func Slug(name string) string {
 	var b strings.Builder
 	dash := false
@@ -304,7 +257,6 @@ func Slug(name string) string {
 	return s
 }
 
-// Render writes the package as SKILL.md.
 func (p *Package) Render() ([]byte, error) {
 	fm := frontmatter{
 		Name: p.Name, Description: p.Description, License: p.License,
@@ -331,7 +283,6 @@ func (p *Package) Render() ([]byte, error) {
 	return b.Bytes(), nil
 }
 
-// Read reads a package from its directory, or from its SKILL.md.
 func Read(path string) (*Package, error) {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -391,10 +342,6 @@ func Read(path string) (*Package, error) {
 	return p, nil
 }
 
-// ReadScripts reads the files under the package's scripts/ folder, for a
-// caller that installs them. A file ReadScript will not take (a link, a large
-// file, one that is not text) is not read: it is in skipped, with why. More
-// than MaxScripts files there is an error, before any is read.
 func (p *Package) ReadScripts() (scripts []Script, skipped []string, err error) {
 	var paths []string
 	for _, f := range p.Files {
@@ -416,9 +363,6 @@ func (p *Package) ReadScripts() (scripts []Script, skipped []string, err error) 
 	return scripts, skipped, nil
 }
 
-// ReadScript reads the script rel (slash-separated) under dir: a regular
-// file, not a link, of at most MaxScriptSize bytes of UTF-8 text with no NUL
-// byte. It is opened through dir (os.Root), so nothing resolves outside it.
 func ReadScript(dir, rel string) ([]byte, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -446,8 +390,6 @@ func ReadScript(dir, rel string) ([]byte, error) {
 	case len(data) > MaxScriptSize:
 		return nil, fmt.Errorf("larger than %d KiB", MaxScriptSize>>10)
 	case len(data)+3*bytes.Count(data, []byte("'")) > MaxScriptSize:
-		// skill_script carries the script in single quotes, where each ' takes
-		// four bytes: what will not fit then is never run.
 		return nil, fmt.Errorf("larger than %d KiB as quoted in a command (each ' takes four bytes)", MaxScriptSize>>10)
 	case !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0:
 		return nil, errors.New("not UTF-8 text")
@@ -455,8 +397,6 @@ func ReadScript(dir, rel string) ([]byte, error) {
 	return data, nil
 }
 
-// Write writes the package as parent/<name>/SKILL.md and returns the
-// directory. It refuses an invalid package and an existing SKILL.md.
 func (p *Package) Write(parent string) (string, error) {
 	q := *p
 	q.Dir = ""

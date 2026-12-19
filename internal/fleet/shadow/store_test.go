@@ -21,11 +21,9 @@ import (
 
 const hostA, hostB = "m00000000000000aa", "m00000000000000bb"
 
-// fleet is a master's side for a test: its key, its recovery identity and
-// its store of shadows.
 type fleet struct {
 	t         testing.TB
-	dir       string // <data>/fleet
+	dir       string
 	keyPath   string
 	key       *Key
 	recovery  *secrets.LockedBuffer
@@ -35,7 +33,6 @@ type fleet struct {
 	errs *problems
 }
 
-// problems collects what the background pass reports.
 type problems struct {
 	mu  sync.Mutex
 	all []error
@@ -55,8 +52,6 @@ func (p *problems) take() []error {
 	return all
 }
 
-// quick is a store that looks at its shadows every few milliseconds and
-// drops none.
 var quick = Options{FlushAfter: 10 * time.Millisecond, IdleAfter: time.Hour}
 
 func newFleet(t testing.TB, opt Options) *fleet {
@@ -90,7 +85,6 @@ func (f *fleet) open() {
 	f.Store = s
 }
 
-// restart is the master going down in good order and coming back.
 func (f *fleet) restart() {
 	f.t.Helper()
 	if err := f.Store.Close(); err != nil {
@@ -110,7 +104,6 @@ func (f *fleet) acquire(host string) *Pair {
 	return p
 }
 
-// with runs fn on host's stores and releases them.
 func (f *fleet) with(host string, fn func(p *Pair)) {
 	f.t.Helper()
 	p := f.acquire(host)
@@ -127,7 +120,6 @@ func (f *fleet) mint(host string) Copy {
 	return c
 }
 
-// texts is every fact in host's shadow, in order.
 func (f *fleet) facts(host string) string {
 	f.t.Helper()
 	var out []string
@@ -153,8 +145,6 @@ func waitFor(t testing.TB, what string, cond func() bool) {
 	}
 }
 
-// readFile reads a file the store may be replacing at this moment, which on
-// Windows fails for an instant; it tries again.
 func readFile(t testing.TB, path string) []byte {
 	t.Helper()
 	var b []byte
@@ -174,7 +164,6 @@ func exists(path string) bool {
 	return err == nil
 }
 
-// A machine with no memory: empty stores, and nothing is written for it.
 func TestStore_AMachineWithNoMemory(t *testing.T) {
 	f := newFleet(t, quick)
 	f.with(hostA, func(p *Pair) {
@@ -205,14 +194,11 @@ func TestStore_AMachineWithNoMemory(t *testing.T) {
 	}
 }
 
-// A write is on disk within FlushAfter, encrypted, and a restarted master
-// reads it back with its vectors.
 func TestStore_AWriteReachesTheDisk(t *testing.T) {
 	f := newFleet(t, quick)
 	p := f.acquire(hostA)
 	addEpisode(t, p.Episodic, "is nginx up on web1", "active (running)")
 	id := addFact(t, p.Semantic, "web1 runs nginx behind haproxy")
-	// Not released: a shadow in use is written out all the same.
 	waitFor(t, "the snapshot", func() bool { return exists(f.path(hostA, shadowFile)) })
 	first := readFile(t, f.path(hostA, shadowFile))
 	if bytes.Contains(first, []byte("nginx")) || bytes.Contains(first, []byte("SQLite format 3")) {
@@ -221,11 +207,10 @@ func TestStore_AWriteReachesTheDisk(t *testing.T) {
 	if keyID, gen, err := Peek(first); err != nil || keyID != f.key.ID() || gen != 0 {
 		t.Fatalf("the snapshot's first line: %q %d %v", keyID, gen, err)
 	}
-	// A second write replaces it.
 	addFact(t, p.Semantic, "web1's /var fills up")
 	waitFor(t, "the second snapshot", func() bool { return !bytes.Equal(readFile(t, f.path(hostA, shadowFile)), first) })
 	p.Release()
-	p.Release() // twice is once
+	p.Release()
 
 	f.restart()
 	if got := f.facts(hostA); got != "web1 runs nginx behind haproxy | web1's /var fills up" {
@@ -236,7 +221,6 @@ func TestStore_AWriteReachesTheDisk(t *testing.T) {
 		if err != nil || len(fact.Embedding) != 32 || fact.Embedding[1] != testVec(2000)[1] {
 			t.Fatalf("the vector did not come back: %v, %v", fact, err)
 		}
-		// The stores are the ordinary ones, on a database that lives in RAM.
 		for pragma, want := range map[string]string{"journal_mode": "memory", "temp_store": "2", "foreign_keys": "1", "secure_delete": "1", "trusted_schema": "0", "cache_size": "-512"} {
 			for _, db := range []*sql.DB{p.Episodic.DB(), p.Semantic.DB()} {
 				var got string
@@ -253,8 +237,6 @@ func TestStore_AWriteReachesTheDisk(t *testing.T) {
 	})
 }
 
-// Recall counts accesses, which is a write. It does not rewrite the snapshot
-// on its own; the counts go to disk with the next write, Mint, Flush or drop.
 func TestStore_RecallAloneWritesNoSnapshot(t *testing.T) {
 	ctx := context.Background()
 	f := newFleet(t, quick)
@@ -262,8 +244,6 @@ func TestStore_RecallAloneWritesNoSnapshot(t *testing.T) {
 	defer p.Release()
 	id := addFact(t, p.Semantic, "web1 runs nginx behind haproxy")
 	waitFor(t, "the snapshot", func() bool { return exists(f.path(hostA, shadowFile)) })
-	// The first look after a load does not know what is on disk and writes
-	// once more; from then on it knows.
 	must(t, f.Flush(ctx, hostA))
 	before := readFile(t, f.path(hostA, shadowFile))
 	for range 3 {
@@ -273,7 +253,6 @@ func TestStore_RecallAloneWritesNoSnapshot(t *testing.T) {
 	if !bytes.Equal(readFile(t, f.path(hostA, shadowFile)), before) {
 		t.Fatal("recall alone rewrote the snapshot")
 	}
-	// Re-embedding is the same: no content changed.
 	must(t, p.Semantic.UpdateEmbedding(ctx, id, testVec(7), "another-embedder"))
 	time.Sleep(5 * quick.FlushAfter)
 	if !bytes.Equal(readFile(t, f.path(hostA, shadowFile)), before) {
@@ -283,7 +262,7 @@ func TestStore_RecallAloneWritesNoSnapshot(t *testing.T) {
 	if bytes.Equal(readFile(t, f.path(hostA, shadowFile)), before) {
 		t.Fatal("Flush did not write the counts and the vector out")
 	}
-	must(t, f.Flush(ctx, hostA)) // nothing changed since: nothing to do
+	must(t, f.Flush(ctx, hostA))
 	p.Release()
 	f.restart()
 	f.with(hostA, func(p *Pair) {
@@ -298,16 +277,12 @@ func TestStore_RecallAloneWritesNoSnapshot(t *testing.T) {
 	}
 }
 
-// An idle shadow leaves RAM, with everything written and a generation made;
-// the next use loads it again. One that is held is never dropped.
 func TestStore_AnIdleShadowIsDropped(t *testing.T) {
 	f := newFleet(t, Options{FlushAfter: 5 * time.Millisecond, IdleAfter: 40 * time.Millisecond})
 	held := f.acquire(hostB)
 	defer held.Release()
 	addFact(t, held.Semantic, "db1 is the postgres primary")
 
-	// Both are loaded while both are held. Looked at after hostA's release,
-	// the idle pass (40ms) could drop it first: a macOS runner saw only hostB.
 	f.with(hostA, func(p *Pair) {
 		addFact(t, p.Semantic, "web1 runs nginx")
 		if got := f.Loaded(); !slices.Equal(got, []string{hostA, hostB}) {
@@ -315,8 +290,6 @@ func TestStore_AnIdleShadowIsDropped(t *testing.T) {
 		}
 	})
 	waitFor(t, "the idle shadow to be dropped", func() bool { return slices.Equal(f.Loaded(), []string{hostB}) })
-	// Nothing is left that was only in RAM: the snapshot is there, and so is
-	// a generation for the child.
 	c, blob, err := f.Newest(hostA)
 	if err != nil || c.Gen != 1 || c.Hash != Hash(blob) {
 		t.Fatalf("after the drop, the newest generation: %+v, %v", c, err)
@@ -324,17 +297,14 @@ func TestStore_AnIdleShadowIsDropped(t *testing.T) {
 	if !exists(f.path(hostA, shadowFile)) {
 		t.Fatal("after the drop there is no snapshot")
 	}
-	// The held one outlived several idle periods and still works.
 	time.Sleep(3 * f.opt.IdleAfter)
 	addFact(t, held.Semantic, "db1 has a replica, db2")
 	if got := f.Loaded(); !slices.Equal(got, []string{hostB}) {
 		t.Fatalf("Loaded while one is held: %v", got)
 	}
-	// Used again, the dropped one comes back from its snapshot.
 	if got := f.facts(hostA); got != "web1 runs nginx" {
 		t.Fatalf("reloaded shadow holds %q", got)
 	}
-	// Nothing new: dropping it again makes no second generation.
 	waitFor(t, "the second drop", func() bool { return slices.Equal(f.Loaded(), []string{hostB}) })
 	if c2, _, _ := f.Newest(hostA); c2 != c {
 		t.Fatalf("an unchanged shadow got a new generation: %+v, was %+v", c2, c)
@@ -347,8 +317,8 @@ func TestStore_OneProcessHoldsTheShadows(t *testing.T) {
 		t.Fatalf("a second OpenStore: %v, want datalock.ErrBusy", err)
 	}
 	must(t, f.Store.Close())
-	must(t, f.Store.Close()) // twice is once
-	f.open()                 // and now it can be opened again
+	must(t, f.Store.Close())
+	f.open()
 	if _, err := OpenStore(filepath.Join(f.dir, "other"), f.key, "age1nope", quick); err == nil {
 		t.Fatal("a recovery recipient that is not one was accepted")
 	}
@@ -358,7 +328,6 @@ func TestStore_OneProcessHoldsTheShadows(t *testing.T) {
 	if _, err := OpenStore(filepath.Join(f.keyPath, "under-a-file"), f.key, f.recipient, quick); err == nil {
 		t.Fatal("a directory under a file was accepted")
 	}
-	// With no options it runs as Tenant runs it.
 	plain, err := OpenStore(filepath.Join(t.TempDir(), "fleet"), f.key, f.recipient, Options{})
 	must(t, err)
 	if plain.opt.FlushAfter != 3*time.Second || plain.opt.IdleAfter != 10*time.Minute {
@@ -397,8 +366,6 @@ func TestStore_ClosedAndBadMachineIDs(t *testing.T) {
 			t.Errorf("call %d after Close: %v, want ErrClosed", i, err)
 		}
 	}
-	// A pair still held at Close stops working; it does not write to a store
-	// that has been saved and freed.
 	if _, err := held.Semantic.Count(ctx, false, false); err == nil {
 		t.Error("a pair held across Close still works")
 	}
@@ -409,9 +376,6 @@ func TestStore_ClosedAndBadMachineIDs(t *testing.T) {
 	}
 }
 
-// Many holders, the background pass, idle drops and reloads, generations and
-// statements, all at once: every write that was acknowledged is there at the
-// end. (Under the race detector, this is also the test of the locking.)
 func TestStore_ConcurrentUse(t *testing.T) {
 	ctx := context.Background()
 	f := newFleet(t, Options{FlushAfter: 2 * time.Millisecond, IdleAfter: 6 * time.Millisecond})
@@ -441,7 +405,7 @@ func TestStore_ConcurrentUse(t *testing.T) {
 					_ = p.Semantic.BumpAccess(ctx, []int64{id})
 				}
 				if i%3 == 0 {
-					time.Sleep(time.Duration(w) * time.Millisecond) // long enough, sometimes, to be dropped in between
+					time.Sleep(time.Duration(w) * time.Millisecond)
 				}
 				p.Release()
 			}
@@ -478,7 +442,6 @@ func TestStore_ConcurrentUse(t *testing.T) {
 		if n != wrote[h] {
 			t.Errorf("%s: %d facts after a restart, %d were written", host, n, wrote[h])
 		}
-		// And each machine's last generation is its memory as it ended.
 		c, blob, err := f.Newest(host)
 		must(t, err)
 		snap, err := openSnapshot(ctx, bytes.NewReader(blob), f.key, host)

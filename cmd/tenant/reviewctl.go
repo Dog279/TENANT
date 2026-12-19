@@ -1,19 +1,5 @@
 package main
 
-// /review <plan.md> — GStack Layer 3 cascading review.
-//
-// Runs three role-specific reviewers (CEO, Engineer, Designer) against a
-// plan file and appends a "## GSTACK REVIEW REPORT" section to the file.
-// Each reviewer is a tools-OFF LLM call with a role-specific system
-// prompt. If the operator has registered a named agent profile called
-// `reviewer-ceo` / `reviewer-eng` / `reviewer-design`, /review uses that
-// profile's router (their custom model + their custom soul, if set) —
-// otherwise it falls back to the planner LLM + the built-in soul.
-//
-// Independent reviewers (no chained context). Run in parallel so the
-// three calls are amortized to ~the slowest one. Errors per-reviewer
-// don't abort the others; the failing section carries an "ERROR:" note.
-
 import (
 	"context"
 	_ "embed"
@@ -39,53 +25,31 @@ var reviewerEngSoul string
 //go:embed builtinsouls/reviewer-design.md
 var reviewerDesignSoul string
 
-// reviewMaxPlanBytes — truncate the plan text fed to each reviewer at
-// this size. ~25KB ≈ 6K tokens, leaving room for the system soul + the
-// reviewer's own output budget without blowing past a 16K context.
-// Truncation is surfaced to the reviewer (and the report header) so the
-// reader knows the review didn't see the full file.
 const reviewMaxPlanBytes = 25 * 1024
 
-// reviewMaxOutputTokens — generous so thinking-model variants
-// (aeon-ultimate w/ --reasoning-parser) can think AND emit a full
-// structured review. Same root-cause guard as the goal judge and
-// research clarifier (see tasks/lessons.md).
 const reviewMaxOutputTokens = 3000
 
-// reviewerSpec describes one reviewer in the cascade. Role is the
-// canonical short id used in the agent-profile lookup (`reviewer-<role>`)
-// and the --reviewers CSV.
 type reviewerSpec struct {
-	Role  string // "ceo" / "eng" / "design"
-	Title string // section header in the output
-	Soul  string // built-in fallback system prompt
+	Role  string
+	Title string
+	Soul  string
 }
 
-// reviewerCatalog — canonical order. The output section preserves this
-// order regardless of which reviewers ran or in what real-time order
-// the parallel goroutines finished.
 var reviewerCatalog = []reviewerSpec{
 	{Role: "ceo", Title: "CEO Review", Soul: reviewerCEOSoul},
 	{Role: "eng", Title: "Engineering Review", Soul: reviewerEngSoul},
 	{Role: "design", Title: "Design Review", Soul: reviewerDesignSoul},
 }
 
-// reviewControl is the cmd-side impl wired into tui.Config.Review.
-// rt is optional — when set, named agent profiles override the planner
-// for any reviewer that has a matching `reviewer-<role>` profile.
 type reviewControl struct {
 	ag *agent.Agent
-	rt *TeamRuntime // optional: enables per-reviewer profile routers
+	rt *TeamRuntime
 }
 
 func newReviewControl(ag *agent.Agent, rt *TeamRuntime) *reviewControl {
 	return &reviewControl{ag: ag, rt: rt}
 }
 
-// Review reads the plan at planPath, runs the requested reviewers (or
-// all of reviewerCatalog when roles is nil/empty), and appends the
-// formatted report to the file. Returns the rendered report so the TUI
-// can echo it. Truncates the plan input at reviewMaxPlanBytes.
 func (rc *reviewControl) Review(ctx context.Context, planPath string, roles []string) (string, error) {
 	if rc.ag == nil {
 		return "", fmt.Errorf("review: no agent wired")
@@ -137,9 +101,6 @@ func (rc *reviewControl) Review(ctx context.Context, planPath string, roles []st
 	return report, nil
 }
 
-// runOne resolves the LLM for this reviewer (profile router if a matching
-// `reviewer-<role>` profile exists, else the shared planner) and runs a
-// single tools-off Generate. Returns the trimmed response body.
 func (rc *reviewControl) runOne(ctx context.Context, spec reviewerSpec, plan string, truncated bool) (string, error) {
 	llm, soul, err := rc.resolveReviewer(ctx, spec)
 	if err != nil {
@@ -160,9 +121,7 @@ Now output your review using the exact format from your role instructions.`, pla
 			{Role: "system", Content: soul},
 			{Role: "user", Content: user},
 		},
-		MaxTokens: reviewMaxOutputTokens,
-		// Stop on tool-call markup so a thinking model that drifts into
-		// tool-call mode doesn't pollute the review body.
+		MaxTokens:     reviewMaxOutputTokens,
 		StopSequences: []string{"<tool_call", "<function="},
 	})
 	if gerr != nil {
@@ -175,9 +134,6 @@ Now output your review using the exact format from your role instructions.`, pla
 	return body, nil
 }
 
-// resolveReviewer returns (llm, soul). When a named agent profile
-// `reviewer-<role>` exists, uses its router + (if set) its soul. Else
-// falls back to the shared planner + the built-in soul.
 func (rc *reviewControl) resolveReviewer(ctx context.Context, spec reviewerSpec) (model.LLM, string, error) {
 	profileName := "reviewer-" + spec.Role
 	if rc.rt != nil {
@@ -201,16 +157,12 @@ func (rc *reviewControl) resolveReviewer(ctx context.Context, spec reviewerSpec)
 	return llm, spec.Soul, nil
 }
 
-// reviewSection — one reviewer's contribution to the report.
 type reviewSection struct {
 	Title string
 	Body  string
 	Err   error
 }
 
-// renderReviewReport formats the aggregated report. Stable section order
-// (CEO → Eng → Design). Failed reviewers get an "ERROR:" body so the
-// reader sees which dimension didn't render.
 func renderReviewReport(sections []reviewSection, truncated bool, at time.Time) string {
 	var b strings.Builder
 	b.WriteString("## GSTACK REVIEW REPORT\n")
@@ -230,10 +182,6 @@ func renderReviewReport(sections []reviewSection, truncated bool, at time.Time) 
 	return strings.TrimRight(b.String(), "\n")
 }
 
-// selectReviewers maps a CSV/slice of role short-ids to specs in
-// reviewerCatalog order. Empty input → all reviewers. Unknown role →
-// error so the operator notices the typo instead of getting a silently
-// short report.
 func selectReviewers(roles []string) ([]reviewerSpec, error) {
 	if len(roles) == 0 {
 		return reviewerCatalog, nil
@@ -266,9 +214,6 @@ func selectReviewers(roles []string) ([]reviewerSpec, error) {
 	return out, nil
 }
 
-// appendToFile appends text to path, creating the file if missing. The
-// caller is expected to have validated the path; we don't create
-// parent directories.
 func appendToFile(path, text string) error {
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0644)
 	if err != nil {
@@ -276,20 +221,15 @@ func appendToFile(path, text string) error {
 	}
 	_, err = f.WriteString(text)
 	if cerr := f.Close(); err == nil {
-		err = cerr // a write the system had not finished can fail here
+		err = cerr
 	}
 	return err
 }
-
-// --- CLI: `tenant review <path> [--reviewers csv]` ---
 
 func cmdReview(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("review", flag.ContinueOnError)
 	c := bindCommon(fs)
 	reviewers := fs.String("reviewers", "", "comma-separated subset (ceo,eng,design); empty = all")
-	// Allow positional plan path BEFORE flags, mirroring `tenant skills
-	// seed gstack --...` so the flag parser doesn't choke on a path that
-	// happens to come first.
 	leading := []string{}
 	rest := args
 	for len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
@@ -321,7 +261,7 @@ func cmdReview(ctx context.Context, args []string) error {
 	defer closeStores()
 
 	ag, err := agent.New(agent.Config{
-		LazyTools:  launchLazyTools(c.lc), // config.json lazy_tools reaches every agent (TEN-687)
+		LazyTools:  launchLazyTools(c.lc),
 		AgentID:    c.agent,
 		Router:     router,
 		Soul:       st.soul,
@@ -337,9 +277,6 @@ func cmdReview(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	// CLI path doesn't construct a TeamRuntime — review falls back to the
-	// shared planner LLM + built-in souls for every reviewer. Named-profile
-	// overrides are a TUI-only feature (where rt is already wired).
 	rc := newReviewControl(ag, nil)
 	var roles []string
 	if strings.TrimSpace(*reviewers) != "" {

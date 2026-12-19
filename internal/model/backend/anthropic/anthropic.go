@@ -1,12 +1,3 @@
-// Package anthropic implements Tenant's model.LLM interface against the
-// Anthropic Messages API (POST /v1/messages). It is NOT OpenAI-compatible —
-// the wire shape differs enough (top-level `system`, content-block messages,
-// tool_use / tool_result blocks, x-api-key auth, required max_tokens) that it
-// gets its own backend rather than bending the vllm one.
-//
-// Embeddings are out of scope: Anthropic has no embeddings endpoint, so the
-// embedder role stays on the local OpenAI-compatible server (Ollama). This
-// backend implements LLM only.
 package anthropic
 
 import (
@@ -24,22 +15,16 @@ import (
 	"tenant/internal/model"
 )
 
-// anthropicVersion is the required API version header. Pinned; bump
-// deliberately when adopting newer message features.
 const anthropicVersion = "2023-06-01"
 
-// defaultMaxTokens is used when the caller leaves MaxTokens unset. Anthropic
-// REQUIRES max_tokens (unlike OpenAI), so we must always send a value.
 const defaultMaxTokens = 8192
 
-// Backend implements model.LLM against the Messages API.
 type Backend struct {
 	profile model.Profile
 	client  *http.Client
 	log     *slog.Logger
 }
 
-// New constructs a Backend. Signature matches model.BackendFactory.
 func New(_ context.Context, p model.Profile, log *slog.Logger) (any, error) {
 	if log == nil {
 		log = slog.Default()
@@ -51,7 +36,7 @@ func New(_ context.Context, p model.Profile, log *slog.Logger) (any, error) {
 		profile: p,
 		log:     log,
 		client: &http.Client{
-			Timeout: 0, // per-call via context
+			Timeout: 0,
 			Transport: &http.Transport{
 				MaxIdleConnsPerHost: 4,
 				IdleConnTimeout:     90 * time.Second,
@@ -59,8 +44,6 @@ func New(_ context.Context, p model.Profile, log *slog.Logger) (any, error) {
 		},
 	}, nil
 }
-
-// ----- wire types -----
 
 type messagesRequest struct {
 	Model         string     `json:"model"`
@@ -74,46 +57,33 @@ type messagesRequest struct {
 	Stream        bool       `json:"stream,omitempty"`
 }
 
-// wireMsg carries an array of content blocks (text / tool_use / tool_result).
 type wireMsg struct {
-	Role    string  `json:"role"` // user | assistant
+	Role    string  `json:"role"`
 	Content []block `json:"content"`
 }
 
-// block is one content block. Fields are populated per Type.
 type block struct {
-	Type string `json:"type"` // text | tool_use | tool_result
+	Type string `json:"type"`
 
-	// text
 	Text string `json:"text,omitempty"`
 
-	// tool_use
 	ID    string          `json:"id,omitempty"`
 	Name  string          `json:"name,omitempty"`
 	Input json.RawMessage `json:"input,omitempty"`
 
-	// tool_result
-	ToolUseID string `json:"tool_use_id,omitempty"`
-	// Content for tool_result is a string, or, when the result carries
-	// images, ResultBlocks: a block array of the text and the pictures
-	// (TEN-493). See MarshalJSON.
+	ToolUseID     string  `json:"tool_use_id,omitempty"`
 	ResultContent string  `json:"content,omitempty"`
 	ResultBlocks  []block `json:"-"`
 
-	// image
 	Source *imageSource `json:"source,omitempty"`
 }
 
-// imageSource is an image block's inline data.
 type imageSource struct {
-	Type      string `json:"type"` // base64
+	Type      string `json:"type"`
 	MediaType string `json:"media_type"`
 	Data      string `json:"data"`
 }
 
-// MarshalJSON writes a tool_result's content as a block array when it carries
-// images, and otherwise exactly what the plain struct writes, so requests
-// without images are unchanged.
 func (b block) MarshalJSON() ([]byte, error) {
 	type plain block
 	if len(b.ResultBlocks) == 0 {
@@ -125,8 +95,6 @@ func (b block) MarshalJSON() ([]byte, error) {
 	}{plain(b), b.ResultBlocks})
 }
 
-// imageBlocks turns images into image blocks; an image whose file is gone
-// comes back in gone, to be noted in the text instead.
 func imageBlocks(imgs []model.Image) (blocks []block, gone []model.Image) {
 	for _, img := range imgs {
 		data, err := model.ImageData(img)
@@ -156,8 +124,6 @@ type messagesResponse struct {
 		OutputTokens int `json:"output_tokens"`
 	} `json:"usage"`
 }
-
-// ----- LLM.Generate -----
 
 func (b *Backend) Generate(ctx context.Context, req model.GenerateRequest) (*model.GenerateResponse, error) {
 	body := b.buildRequest(req, false)
@@ -190,14 +156,10 @@ func (b *Backend) Generate(ctx context.Context, req model.GenerateRequest) (*mod
 	return out, nil
 }
 
-// GenerateStream is implemented in stream.go.
 func (b *Backend) GenerateStream(ctx context.Context, req model.GenerateRequest) (<-chan model.StreamChunk, error) {
 	return b.generateStream(ctx, req)
 }
 
-// TokenCount estimates via chars/4. Anthropic's count_tokens endpoint needs
-// the full message payload (not bare text) and costs a round-trip; the
-// budgeting layer only needs a stable estimate here.
 func (b *Backend) TokenCount(_ context.Context, text string) (int, error) {
 	n := len(text) / 4
 	if n == 0 && len(text) > 0 {
@@ -205,8 +167,6 @@ func (b *Backend) TokenCount(_ context.Context, text string) (int, error) {
 	}
 	return n, nil
 }
-
-// ----- request construction -----
 
 func (b *Backend) buildRequest(req model.GenerateRequest, stream bool) messagesRequest {
 	maxTok := req.MaxTokens
@@ -236,8 +196,6 @@ func (b *Backend) buildRequest(req model.GenerateRequest, stream bool) messagesR
 	return out
 }
 
-// collectSystem joins all system-role messages into the top-level system
-// prompt (Anthropic has no "system" message role).
 func collectSystem(msgs []model.Message) string {
 	var sb strings.Builder
 	for _, m := range msgs {
@@ -251,10 +209,6 @@ func collectSystem(msgs []model.Message) string {
 	return sb.String()
 }
 
-// toWireMessages converts internal messages to Anthropic's content-block
-// shape, folding tool results into user messages and merging adjacent
-// same-role messages (Anthropic requires user/assistant to alternate, and
-// tool_result blocks live in a user turn following the assistant's tool_use).
 func toWireMessages(msgs []model.Message) []wireMsg {
 	var out []wireMsg
 	appendBlocks := func(role string, blocks []block) {
@@ -271,7 +225,7 @@ func toWireMessages(msgs []model.Message) []wireMsg {
 	for _, m := range msgs {
 		switch m.Role {
 		case "system":
-			continue // handled by collectSystem
+			continue
 		case "tool":
 			tr := block{Type: "tool_result", ToolUseID: m.ToolCallID, ResultContent: m.Content}
 			if len(m.Images) > 0 {
@@ -298,9 +252,7 @@ func toWireMessages(msgs []model.Message) []wireMsg {
 				})
 			}
 			appendBlocks("assistant", blocks)
-		default: // user (and anything unexpected)
-			// Images first, then the text that refers to them: the order
-			// Anthropic recommends.
+		default:
 			imgs, gone := imageBlocks(m.Images)
 			blocks := imgs
 			if text := model.WithNotes(m.Content, gone, model.ReasonFileGone); text != "" {
@@ -312,8 +264,6 @@ func toWireMessages(msgs []model.Message) []wireMsg {
 	return out
 }
 
-// normalizeInput guarantees a JSON object for a tool_use input field. Empty /
-// null / non-object payloads become {} so the wire stays valid.
 func normalizeInput(raw json.RawMessage) json.RawMessage {
 	t := bytes.TrimSpace(raw)
 	if len(t) == 0 || string(t) == "null" {
@@ -322,7 +272,6 @@ func normalizeInput(raw json.RawMessage) json.RawMessage {
 	if t[0] == '{' || t[0] == '[' {
 		return t
 	}
-	// A stringified object (e.g. "{\"a\":1}") → unwrap.
 	if t[0] == '"' {
 		var s string
 		if err := json.Unmarshal(t, &s); err == nil && json.Valid([]byte(s)) {
@@ -332,7 +281,6 @@ func normalizeInput(raw json.RawMessage) json.RawMessage {
 	return json.RawMessage(`{}`)
 }
 
-// toolChoiceWire maps our ToolChoice to Anthropic's tool_choice object.
 func toolChoiceWire(tc model.ToolChoice) any {
 	switch tc.Mode {
 	case "required":
@@ -341,13 +289,11 @@ func toolChoiceWire(tc model.ToolChoice) any {
 		return map[string]string{"type": "none"}
 	case "specific":
 		return map[string]string{"type": "tool", "name": tc.Name}
-	default: // "", "auto"
+	default:
 		return map[string]string{"type": "auto"}
 	}
 }
 
-// mapStopReason translates Anthropic stop reasons to Tenant's convention so
-// the agent loop's existing checks (tool_calls / stop / length) keep working.
 func mapStopReason(r string) string {
 	switch r {
 	case "tool_use":
@@ -360,8 +306,6 @@ func mapStopReason(r string) string {
 		return r
 	}
 }
-
-// ----- HTTP -----
 
 func (b *Backend) postJSON(ctx context.Context, path string, body, out any) error {
 	buf, err := json.Marshal(body)
@@ -405,10 +349,6 @@ func classifyHTTPError(resp *http.Response) error {
 	lower := strings.ToLower(snippet)
 	switch {
 	case resp.StatusCode == 429 && isBillingError(lower):
-		// Same billing-vs-rate-limit distinction as the vllm backend.
-		// Anthropic itself uses 429 only for actual rate limits in
-		// practice, but operators sometimes proxy through gateways that
-		// return upstream billing errors under 429.
 		return fmt.Errorf("%w: %s", model.ErrInsufficientBalance, snippet)
 	case resp.StatusCode == 429:
 		return fmt.Errorf("%w: %s", model.ErrRateLimited, snippet)
@@ -423,10 +363,6 @@ func classifyHTTPError(resp *http.Response) error {
 	}
 }
 
-// isBillingError mirrors the vllm backend's helper — same patterns,
-// same conservatism: only steal a 429 from ErrRateLimited when the
-// body clearly names a balance/quota concept. Duplicated here to keep
-// the anthropic package self-contained (no cross-backend imports).
 func isBillingError(lowerBody string) bool {
 	for _, marker := range []string{
 		"insufficient balance",
@@ -448,9 +384,6 @@ func isBillingError(lowerBody string) bool {
 	return false
 }
 
-// visibleMessages strips images to notes when this model can't see (an
-// operator's vision "off", or a gateway to a model without vision), so a
-// fallback chain never sends pictures to a link that would refuse them.
 func (b *Backend) visibleMessages(msgs []model.Message) []model.Message {
 	if model.HasImages(msgs) && !model.CanSee(b.profile) {
 		return model.StripImages(msgs, model.ReasonNoVision)

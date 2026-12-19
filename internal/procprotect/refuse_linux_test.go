@@ -18,14 +18,11 @@ import (
 
 var controlIDs = []string{"linux.dumpable", "linux.core-limit"}
 
-// What the user's other programs may still do to a protected Tenant: recorded
-// by the table, and required to keep working.
 var stillAllowed = map[string]bool{
 	"read /proc/<pid>/cmdline (what ps shows)": true,
 	"read /proc/<pid>/status":                  true,
 }
 
-// attackerTooStrong: root reads any process, by design of the system.
 func attackerTooStrong() string {
 	if os.Geteuid() == 0 {
 		return "running as root: root (CAP_SYS_PTRACE) reads any process, which no control here stops"
@@ -35,21 +32,11 @@ func attackerTooStrong() string {
 
 func cleanupMachine() {}
 
-// envLiftCore is set for the victims of TestNoDumpAfterCrash, and no others:
-// its control must be able to dump. A victim of another test keeps the limit
-// it was started with, so that it compares with one that changed nothing.
 const envLiftCore = "PROCPROTECT_LIFT_CORE"
 
-// victimReady: where kernel.yama.ptrace_scope is 1, only an ancestor may
-// attach to a process, protected or not, so the control would be refused for
-// a reason that has nothing to do with Protect. The victim lifts that for
-// itself. The kernel checks the dumpable flag first, so a protected victim
-// stays closed. With no Yama this fails, and nothing needed lifting.
 func victimReady() {
-	_ = unix.Prctl(unix.PR_SET_PTRACER, ^uintptr(0) /* PR_SET_PTRACER_ANY */, 0, 0, 0)
+	_ = unix.Prctl(unix.PR_SET_PTRACER, ^uintptr(0), 0, 0, 0)
 	if os.Getenv(envLiftCore) != "" && os.Getenv(envKind) == "plain" {
-		// The control of the crash test must be able to dump where the
-		// pattern is a file: lift its soft limit to the hard one.
 		var lim unix.Rlimit
 		if unix.Getrlimit(unix.RLIMIT_CORE, &lim) == nil {
 			lim.Cur = lim.Max
@@ -79,7 +66,6 @@ func childState() map[string]string {
 
 func procFile(v victimInfo, name string) string { return fmt.Sprintf("/proc/%d/%s", v.PID, name) }
 
-// found is a read's result: nil only when the marker came back.
 func found(v victimInfo, b []byte) (string, error) {
 	if !bytes.Contains(b, []byte(v.Marker)) {
 		return "", errors.New("read succeeded but the marker is not in it")
@@ -89,7 +75,7 @@ func found(v victimInfo, b []byte) (string, error) {
 
 var attempts = []attempt{
 	{"ptrace attach (PTRACE_ATTACH; stands in for gdb -p)", func(v victimInfo) (string, error) {
-		runtime.LockOSThread() // a tracer is one thread
+		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
 		if err := unix.PtraceAttach(v.PID); err != nil {
 			return "", err
@@ -161,10 +147,6 @@ var attempts = []attempt{
 	}},
 }
 
-// TestWhatAProcessSeesOfItself: after Protect the dumpable flag is off, the
-// soft core limit is 0 and the process's /proc entries are root's; a process
-// it starts is ordinary again (the kernel resets the flag at exec) and
-// inherits the soft limit, which it may raise.
 func TestWhatAProcessSeesOfItself(t *testing.T) {
 	if Disabled {
 		t.Skip("built with -tags debugattach: the controls are compiled out")
@@ -185,8 +167,6 @@ func TestWhatAProcessSeesOfItself(t *testing.T) {
 	t.Logf("the system's own setting: %s", v.Self["info:kernel.yama.ptrace_scope"])
 }
 
-// TestProtectThisProcess runs Protect in the test process itself: first with
-// every control forced to fail (nothing changes), then for real.
 func TestProtectThisProcess(t *testing.T) {
 	for _, id := range controlIDs {
 		ForceFail(id, "forced")
@@ -210,7 +190,6 @@ func TestProtectThisProcess(t *testing.T) {
 	if s := selfState(); s["dumpable"] != "0 <nil>" || s["core soft limit is 0"] != "true <nil>" {
 		t.Fatalf("after Protect: %v", s)
 	}
-	// The process still starts commands and reads their output.
 	if out, err := Output(exec.Command("sh", "-c", "echo ok")); err != nil || strings.TrimSpace(string(out)) != "ok" {
 		t.Fatalf("a command after Protect: %q, %v", out, err)
 	}
@@ -218,9 +197,6 @@ func TestProtectThisProcess(t *testing.T) {
 		t.Fatalf("Run after Protect: %v", err)
 	}
 
-	// Now reads the state again (TEN-535 hardening): the tester raised the
-	// soft core limit of a running serve from another program (prlimit), and
-	// the report went on saying it was 0.
 	now := Now()
 	if len(now.Missing()) != 0 || now.PID != os.Getpid() || len(now.System) != 0 {
 		t.Fatalf("Now() = %+v", now)
@@ -238,7 +214,7 @@ func TestProtectThisProcess(t *testing.T) {
 		"linux.core-limit: the soft core limit is not 0": func() func() {
 			var lim unix.Rlimit
 			if err := unix.Getrlimit(unix.RLIMIT_CORE, &lim); err != nil || lim.Max == 0 {
-				return nil // a hard limit of 0: nobody can raise the soft one
+				return nil
 			}
 			lim.Cur = lim.Max
 			_ = unix.Setrlimit(unix.RLIMIT_CORE, &lim)
@@ -264,11 +240,6 @@ func TestProtectThisProcess(t *testing.T) {
 	}
 }
 
-// TestNoDumpAfterCrash sends SIGSEGV to a victim that asked the Go runtime
-// for a core dump (GOTRACEBACK=crash) and reads from its exit status whether
-// the kernel wrote one. It makes a real crash dump of the control, wherever
-// kernel.core_pattern sends it, so it runs only when asked:
-// PROCPROTECT_CORE=1.
 func TestNoDumpAfterCrash(t *testing.T) {
 	if os.Getenv("PROCPROTECT_CORE") == "" {
 		t.Skip("set PROCPROTECT_CORE=1: the control leaves a real core dump where kernel.core_pattern points")
@@ -280,7 +251,7 @@ func TestNoDumpAfterCrash(t *testing.T) {
 	t.Logf("kernel.core_pattern = %q", strings.TrimSpace(string(pattern)))
 	dumped := func(kind string) bool {
 		c := exec.Command(os.Args[0])
-		c.Dir = t.TempDir() // where a file pattern would put it
+		c.Dir = t.TempDir()
 		c.Env = append(os.Environ(), envHelper+"=victim", envKind+"="+kind, envMarker+"=x", "GOTRACEBACK=crash", envLiftCore+"=1")
 		stdin, _ := c.StdinPipe()
 		stdout, _ := c.StdoutPipe()
@@ -288,9 +259,9 @@ func TestNoDumpAfterCrash(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer stdin.Close()
-		t.Cleanup(func() { _ = c.Process.Kill() }) // on every path, the crash that did not happen included
+		t.Cleanup(func() { _ = c.Process.Kill() })
 		buf := make([]byte, 1)
-		if _, err := stdout.Read(buf); err != nil { // it is ready: Protect has run
+		if _, err := stdout.Read(buf); err != nil {
 			t.Fatal(err)
 		}
 		if err := c.Process.Signal(syscall.SIGSEGV); err != nil {

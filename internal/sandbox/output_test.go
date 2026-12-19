@@ -6,10 +6,6 @@ import (
 	"testing"
 )
 
-// headTailBuffer must render exactly what clip(whole, max) renders, for every
-// cap and every way the bytes were chunked, while never holding more than the
-// cap: the host, Seatbelt and Job Object backends keep their output format
-// (TEN-438 / W1-4).
 func TestHeadTailBuffer_MatchesClip(t *testing.T) {
 	r := rand.New(rand.NewSource(1))
 	alphabet := []byte("abcdefghijklmnopqrstuvwxyz0123456789\n")
@@ -53,8 +49,6 @@ func TestHeadTailBuffer_OneHugeWrite(t *testing.T) {
 	}
 }
 
-// The first byte over the cap fires onCap exactly once, so the container
-// backend kills the producer at the moment the cap is hit, not after the run.
 func TestCappedBuffer_OnCapFiresOnce(t *testing.T) {
 	fired := 0
 	b := &cappedBuffer{max: 5, onCap: func() { fired++ }}

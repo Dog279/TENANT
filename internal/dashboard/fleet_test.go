@@ -17,22 +17,18 @@ import (
 	"tenant/internal/control"
 )
 
-// fakeFleet is a FleetControl: it records each change as
-// "op|machine|args…" and applies it to its view as the fleet does.
 type fakeFleet struct {
-	desktop    map[string]bool // each machine's switch for computer use
-	noDesktop  bool            // the machine's operating system has no screen tools
+	desktop    map[string]bool
+	noDesktop  bool
 	desktopErr error
 	mu         sync.Mutex
 	view       FleetView
-	code       string // the six digits its pending machines show
-	err        error  // what every change fails with
+	code       string
+	err        error
 	calls      []string
-	// identity is the last recovery identity Recover was handed.
-	identity string
+	identity   string
 }
 
-// Init makes the fake a master, as the real control does.
 func (f *fakeFleet) Init(listen string, addresses []string, by string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -52,7 +48,6 @@ func (f *fakeFleet) View() FleetView {
 	return v
 }
 
-// change records a call and finds its machine.
 func (f *fakeFleet) change(op, id string, args ...string) (*FleetMachine, error) {
 	f.calls = append(f.calls, strings.Join(append([]string{op, id}, args...), "|"))
 	if f.err != nil {
@@ -69,14 +64,14 @@ func (f *fakeFleet) Confirm(id, code string, set []string, by string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	args := append([]string{code}, set...)
-	if by != "" { // a browser that is not on this computer
+	if by != "" {
 		args = append(args, "by "+by)
 	}
 	m, err := f.change("confirm", id, args...)
 	switch {
 	case err != nil:
 		return err
-	case by != "" && !f.view.RemoteConfirm: // as the real control reads the setting again
+	case by != "" && !f.view.RemoteConfirm:
 		return PlainError("Nothing changed: confirming a machine from a browser that is not on the computer running Tenant is turned off.")
 	case m.State != "pending":
 		return PlainError("That machine isn't waiting to be confirmed. Nothing changed.")
@@ -209,7 +204,6 @@ func (f *fakeFleet) Update(id, version, _ string, allowOlder bool) error {
 	return nil
 }
 
-// fakeEnrollCode is the code the fake makes: the shape of a real one.
 const fakeEnrollCode = "tntfleet2_eyJuIjoid2ViMSJ9-_Zz09"
 
 func (f *fakeFleet) Remove(id string) error {
@@ -258,8 +252,6 @@ func (f *fakeFleet) machine(id string) FleetMachine {
 	return FleetMachine{}
 }
 
-// fleetPerms is a machine's eight safety settings, all in mode, worded as the
-// control words them for a machine.
 func fleetPerms(mode string) []PermissionRow {
 	rows := harnessPerms(false)
 	for i := range rows {
@@ -270,20 +262,16 @@ func fleetPerms(mode string) []PermissionRow {
 }
 
 const (
-	fleetPending   = "m0000000000000000" // waits for its six digits
-	fleetConfirmed = "m0000000000000001" // online, with settings, rules and drift
+	fleetPending   = "m0000000000000000"
+	fleetConfirmed = "m0000000000000001"
 	fleetCode      = "042917"
 )
 
-// said is s as the control hands over a machine's own words: in quotes.
 func said(s string) string { return `"` + s + `"` }
 
-// fleetFake is a fleet of n machines for the page: the first pending, the
-// second online with rules and drift, then offline, unreadable and revoked
-// ones, with the longest names and reported values the control can send.
 func fleetFake(n int) *fakeFleet {
 	f := &fakeFleet{code: fleetCode, view: FleetView{Master: true, Here: true, Holder: "this process holds the fleet, on 127.0.0.1:9777"}}
-	long := said(strings.Repeat(`\u202e`, 64)) + "..." // 64 characters, each its escape: the longest a value gets
+	long := said(strings.Repeat(`\u202e`, 64)) + "..."
 	for i := range n {
 		m := FleetMachine{
 			ID: fmt.Sprintf("m%016x", i), Name: longName(i), State: "confirmed", Link: "offline, last seen 2026-11-18 09:12",
@@ -320,8 +308,6 @@ func fleetFake(n int) *fakeFleet {
 		f.view.Machines = append(f.view.Machines, m)
 	}
 	f.view.Rules = []ToolRuleRow{{Pattern: "os_run(systemctl status *)", Mode: "allow"}, {Pattern: longURL(3), Mode: "deny"}}
-	// TEN-546: the fleet's defaults and two groups, web (machines 1 and 2,
-	// one rule) and db (machine 3, and an id the fleet no longer has).
 	f.view.Defaults = fleetDefaults()
 	f.view.Groups = []FleetGroup{
 		{Name: "db", Members: []string{"m0000000000000003", "m00000000000000ff"}, Differ: -1},
@@ -341,17 +327,15 @@ func fleetFake(n int) *fakeFleet {
 func init() {
 	harnessFakes = append(harnessFakes, func(s *Server, mode fakeMode) {
 		f := fleetFake(13)
-		// A rollout under way, so its card is swept with the page.
 		f.view.Rollout = &FleetRollout{Version: "v2.0.0", Limit: 2, Running: true, Machines: []FleetRolloutMachine{
 			{ID: fleetConfirmed, Status: "running"},
 			{ID: "m0000000000000002", Status: "skipped"},
 			{ID: "m0000000000000006", Status: "waiting"},
 		}}
-		// And an update in each state the Updates card draws: under way, done, not done.
 		f.view.Machines[1].Update = &FleetUpdate{To: "2.0.0", Stage: "sending", Running: true, Step: "Sending", Percent: 45}
 		f.view.Machines[3].Update = &FleetUpdate{To: "2.0.0", Stage: "done"}
 		f.view.Machines[4].Update = &FleetUpdate{To: "2.0.0", Stage: "failed", Code: 21}
-		if mode == failing { // fleet.json can't be read, nor the defaults or the groups
+		if mode == failing {
 			f.view.Machines, f.view.Err = nil, errors.New(rawStoreClosed)
 			f.view.Defaults, f.view.DefaultsErr = nil, errors.New(rawStoreClosed)
 			f.view.Groups, f.view.GroupsErr = nil, errors.New(rawStoreClosed)
@@ -361,8 +345,6 @@ func init() {
 	harnessPages = append(harnessPages, "/fleet", "/fleet/"+fleetPending, "/fleet/"+fleetConfirmed, "/fleet/group/web")
 }
 
-// fleetServer is a dashboard at 127.0.0.1:9770 with f as its fleet and a
-// signed-in browser's session.
 func fleetServer(f FleetControl) *Server {
 	s := withSession(New(Config{Addr: "127.0.0.1:9770", Auth: "s3cret"}, nil, nil, nil, nil, nil))
 	if f != nil {
@@ -371,8 +353,6 @@ func fleetServer(f FleetControl) *Server {
 	return s
 }
 
-// here is the signed-in browser on the computer running Tenant, sending the
-// page's own form.
 func here(r *http.Request) {
 	r.RemoteAddr, r.Host = "127.0.0.1:50000", "127.0.0.1:9770"
 	r.Header.Set("Origin", "http://127.0.0.1:9770")
@@ -389,7 +369,6 @@ func and(sets ...func(*http.Request)) func(*http.Request) {
 
 func header(k, v string) func(*http.Request) { return func(r *http.Request) { r.Header.Set(k, v) } }
 
-// fleetFlash is the message a plain post's redirect carries.
 func fleetFlash(rec *httptest.ResponseRecorder) (page, msg, errMsg string) {
 	u, err := url.Parse(rec.Header().Get("Location"))
 	if err != nil {
@@ -398,13 +377,6 @@ func fleetFlash(rec *httptest.ResponseRecorder) (page, msg, errMsg string) {
 	return u.Path, u.Query().Get("msg"), u.Query().Get("err")
 }
 
-// --- refusals ---
-
-// A machine is confirmed from a browser signed in on the computer running
-// Tenant, and from nowhere else: not signed out, not with the API key, not
-// from another address, not through `tailscale serve` or a proxy, not from
-// another page. Every refusal leaves the machine pending, never reaches the
-// control, and is in the Security log.
 func TestFleetConfirmOnlyAtThisComputer(t *testing.T) {
 	c := installCapture(t)
 	f := fleetFake(3)
@@ -421,7 +393,7 @@ func TestFleetConfirmOnlyAtThisComputer(t *testing.T) {
 		name   string
 		set    func(*http.Request)
 		code   int
-		reason string // secure()'s reason, or "" for the Fleet page's own refusal
+		reason string
 	}{
 		{"signed out", func(r *http.Request) { here(r); r.Header.Del("Cookie") }, http.StatusUnauthorized, "token"},
 		{"a stale sign-in", func(r *http.Request) {
@@ -476,7 +448,6 @@ func TestFleetConfirmOnlyAtThisComputer(t *testing.T) {
 		}
 	}
 
-	// The same form from the browser on this computer, by each loopback name.
 	for i, set := range []func(*http.Request){
 		here,
 		func(r *http.Request) {
@@ -503,13 +474,6 @@ func TestFleetConfirmOnlyAtThisComputer(t *testing.T) {
 	}
 }
 
-// With remote confirmation turned on at the master's terminal (TEN-545), a
-// signed-in browser that is not on this computer confirms a machine by giving
-// the sign-in key again. A request that carries only the API key still confirms
-// nothing, a session without the key confirms nothing, the key is never taken from the address, wrong keys
-// are slowed per address as sign-in's are, and every refusal and the
-// confirmation itself say they were asked from elsewhere. Turned off, the same
-// requests are refused as before, key or no key.
 func TestFleetConfirmFromElsewhere(t *testing.T) {
 	c := installCapture(t)
 	now := time.Now()
@@ -520,14 +484,12 @@ func TestFleetConfirmFromElsewhere(t *testing.T) {
 	s := fleetServer(f)
 	s.SetTrustedHosts([]string{"box.tailnet.ts.net"})
 	h := s.served()
-	// `tailscale serve`: a loopback peer, the tailnet's name, the proxy's headers.
 	tailnet := func(r *http.Request) {
 		r.RemoteAddr, r.Host = "127.0.0.1:50000", "box.tailnet.ts.net"
 		r.Header.Set("Origin", "https://box.tailnet.ts.net")
 		r.Header.Set("X-Forwarded-For", "100.64.0.7")
 		signedIn(r)
 	}
-	// Another computer that reaches the dashboard by a name it answers to.
 	lan := func(r *http.Request) {
 		tailnet(r)
 		r.Header.Del("X-Forwarded-For")
@@ -548,7 +510,6 @@ func TestFleetConfirmFromElsewhere(t *testing.T) {
 		}
 	}
 
-	// Never the API key, with or without the page's Origin, key field or not.
 	for name, set := range map[string]func(*http.Request){
 		"the API key": func(r *http.Request) { tailnet(r); r.Header.Del("Cookie"); bearer("s3cret")(r) },
 		"the API key with no Origin": func(r *http.Request) {
@@ -568,7 +529,6 @@ func TestFleetConfirmFromElsewhere(t *testing.T) {
 		pending(name, 0)
 	}
 
-	// A session alone is not enough: no key, a wrong key, the key in the address.
 	for _, tc := range []struct {
 		name, target string
 		form         url.Values
@@ -580,7 +540,7 @@ func TestFleetConfirmFromElsewhere(t *testing.T) {
 		{"the key in the address", "/fleet/confirm?key=s3cret", form(fleetCode, ""), fleetKeyInURL, "the sign-in key was sent in the address"},
 		{"the key in the address and in the form", "/fleet/confirm?key=s3cret", form(fleetCode, "s3cret"), fleetKeyInURL, "the sign-in key was sent in the address"},
 	} {
-		s.loginOK("127.0.0.1:1") // each case starts with no wrong key counted
+		s.loginOK("127.0.0.1:1")
 		before := c.notConfirmed()
 		rec := sendForm(h, http.MethodPost, tc.target, tc.form, tailnet)
 		page, _, errMsg := fleetFlash(rec)
@@ -596,8 +556,6 @@ func TestFleetConfirmFromElsewhere(t *testing.T) {
 		pending(tc.name, 0)
 	}
 
-	// Wrong keys are slowed per address, as sign-in's are, and the wait refuses
-	// the right key too, before the digits are looked at.
 	s.loginOK("127.0.0.1:1")
 	for range loginFreeTries + 1 {
 		sendForm(h, http.MethodPost, "/fleet/confirm", form(fleetCode, "guess"), tailnet)
@@ -610,9 +568,6 @@ func TestFleetConfirmFromElsewhere(t *testing.T) {
 		t.Errorf("no Security record of the wait:\n%s", strings.Join(c.security(), "\n"))
 	}
 	pending("during the wait", 0)
-	// The wait is the address's: another computer is not held up by it. With
-	// the right key its digits are looked at: wrong ones reach the control and
-	// count against the machine, as at this computer.
 	rec = sendForm(h, http.MethodPost, "/fleet/confirm", form("000000", "s3cret"), lan)
 	if _, _, errMsg := fleetFlash(rec); !strings.Contains(errMsg, "aren't the six digits") {
 		t.Errorf("wrong digits with the right key: %q", errMsg)
@@ -625,8 +580,6 @@ func TestFleetConfirmFromElsewhere(t *testing.T) {
 		t.Errorf("wrong digits from elsewhere were not counted against the machine: %v", s.fails)
 	}
 
-	// The right key and the right digits, through `tailscale serve` once its
-	// address's wait is over, with a setting chosen for the machine.
 	now = now.Add(2 * time.Second)
 	v := form(fleetCode, "s3cret")
 	v["set"] = []string{"", "web=deny"}
@@ -635,8 +588,6 @@ func TestFleetConfirmFromElsewhere(t *testing.T) {
 	if rec.Code != http.StatusSeeOther || page != "/fleet/"+fleetPending || errMsg != "" || !strings.Contains(msg, "is confirmed") {
 		t.Errorf("from elsewhere with the key: %d to %q, msg %q, err %q", rec.Code, page, msg, errMsg)
 	}
-	// Every request `tailscale serve` passes on comes from 127.0.0.1: the record
-	// also holds what the proxy said of who it was, in quotes, as not checked.
 	want = append(want, "confirm|"+fleetPending+"|"+fleetCode+"|web=deny|"+by("127.0.0.1:50000")+`; its proxy says "100.64.0.7" (not checked)`)
 	if got := f.called(); !slices.Equal(got, want) || f.machine(fleetPending).State != "confirmed" {
 		t.Errorf("from elsewhere with the key: calls %q, want %q; machine %s", got, want, f.machine(fleetPending).State)
@@ -645,7 +596,6 @@ func TestFleetConfirmFromElsewhere(t *testing.T) {
 		t.Errorf("the key is in the answer's address: %s", rec.Header().Get("Location"))
 	}
 
-	// The browser on this computer needs no key, on or off, and is not "by" anyone.
 	f = fleetFake(3)
 	f.view.RemoteConfirm = true
 	s.SetFleet(f)
@@ -653,7 +603,6 @@ func TestFleetConfirmFromElsewhere(t *testing.T) {
 		t.Errorf("the browser on this computer, remote confirmation on: %d, calls %q", rec.Code, f.called())
 	}
 
-	// Turned off (the default), the key opens nothing.
 	f = fleetFake(3)
 	s.SetFleet(f)
 	for name, set := range map[string]func(*http.Request){"tailscale serve": tailnet, "another computer": lan} {
@@ -665,11 +614,6 @@ func TestFleetConfirmFromElsewhere(t *testing.T) {
 	}
 }
 
-// What a proxy on this computer says of who it passed on goes into the record
-// of a confirmation from elsewhere as another party's words: the tailnet login
-// before the forwarded address, cut short, in quotes it cannot close, and only
-// from a peer on this computer (a request from another computer has no proxy
-// here to speak for it, and could say anything).
 func TestProxySaid(t *testing.T) {
 	for _, tc := range []struct {
 		name, remote string
@@ -695,12 +639,6 @@ func TestProxySaid(t *testing.T) {
 	}
 }
 
-// Refusing a request that carries only the API key keeps a script from
-// confirming by accident. It is not a boundary against whoever holds the key
-// (DESIGN.md §5): the API key is the sign-in key, so a script that signs in
-// with it and sends the form with the dashboard's Origin is a signed-in
-// browser as far as the dashboard can tell. This test states that limit, so
-// that nobody reads more into "never the API key" than is there.
 func TestFleetConfirmFromElsewhereTheKeysHolder(t *testing.T) {
 	f := fleetFake(3)
 	f.view.RemoteConfirm = true
@@ -727,7 +665,6 @@ func TestFleetConfirmFromElsewhereTheKeysHolder(t *testing.T) {
 	if _, msg, _ := fleetFlash(rec); !strings.Contains(msg, "is confirmed") || f.machine(fleetPending).State != "confirmed" {
 		t.Errorf("the key's holder, signed in from a script: %d %q, machine %s", rec.Code, msg, f.machine(fleetPending).State)
 	}
-	// Turned off, the same script is refused: off is what holds against the key.
 	f = fleetFake(3)
 	s.SetFleet(f)
 	rec = sendForm(h, http.MethodPost, "/fleet/confirm", form, signed)
@@ -736,10 +673,6 @@ func TestFleetConfirmFromElsewhereTheKeysHolder(t *testing.T) {
 	}
 }
 
-// The machine's page offers the form with a key field to a signed-in browser
-// elsewhere only while remote confirmation is on; otherwise it says where a
-// machine is confirmed and how the operator turns this on. The browser on
-// this computer never gets a key field.
 func TestFleetConfirmFormFromElsewhere(t *testing.T) {
 	f := fleetFake(3)
 	s := fleetServer(f)
@@ -776,12 +709,10 @@ func TestFleetConfirmFormFromElsewhere(t *testing.T) {
 	}
 }
 
-// notConfirmed counts the Security records of a refused confirmation.
 func (c *capture) notConfirmed() int {
 	return strings.Count(strings.Join(c.security(), "\n"), " was not confirmed: ")
 }
 
-// hasSecurity reports a Security record holding every part.
 func (c *capture) hasSecurity(parts ...string) bool {
 	for _, l := range c.security() {
 		if !slices.ContainsFunc(parts, func(p string) bool { return !strings.Contains(l, p) }) {
@@ -791,7 +722,6 @@ func (c *capture) hasSecurity(parts ...string) bool {
 	return false
 }
 
-// atThisComputer on its own: what counts as the browser on this computer.
 func TestAtThisComputer(t *testing.T) {
 	s := fleetServer(nil)
 	for _, tc := range []struct {
@@ -824,9 +754,6 @@ func TestAtThisComputer(t *testing.T) {
 	}
 }
 
-// Wrong digits, a machine that is not pending and a machine that is not
-// there change nothing and say so plainly; too many wrong codes for one
-// machine make the next attempts wait, without the control being asked.
 func TestFleetConfirmRefusalsAndTheLimit(t *testing.T) {
 	c := installCapture(t)
 	now := time.Now()
@@ -847,7 +774,7 @@ func TestFleetConfirmRefusalsAndTheLimit(t *testing.T) {
 	if _, said := confirm("", fleetCode, none); said != fleetGone {
 		t.Errorf("no machine named: %q", said)
 	}
-	if _, said := confirm(longName(0), fleetCode, none); said != fleetGone { // its name is not its id
+	if _, said := confirm(longName(0), fleetCode, none); said != fleetGone {
 		t.Errorf("a machine named by its name: %q", said)
 	}
 	if got := f.called(); len(got) != 0 {
@@ -857,7 +784,6 @@ func TestFleetConfirmRefusalsAndTheLimit(t *testing.T) {
 		t.Errorf("a machine that is not pending: %q", said)
 	}
 
-	// Wrong digits, in a plain post and in place.
 	rec, said := confirm(fleetPending, "000000", none)
 	if page, _, _ := fleetFlash(rec); rec.Code != http.StatusSeeOther || page != "/fleet/"+fleetPending || !strings.Contains(said, "aren't the six digits") {
 		t.Errorf("wrong digits: %d to %q saying %q", rec.Code, page, said)
@@ -867,12 +793,10 @@ func TestFleetConfirmRefusalsAndTheLimit(t *testing.T) {
 		t.Errorf("wrong digits in place: want the alert and the form left as it is:\n%s", body)
 	}
 
-	// Five wrong codes are free. From the sixth, each makes the next wait:
-	// one second, then two, up to a minute. A wait refuses the right code too.
 	for range loginFreeTries - 2 {
 		confirm(fleetPending, "111111", none)
 	}
-	if _, said := confirm(fleetPending, "111111", none); !strings.Contains(said, "aren't the six digits") { // the sixth
+	if _, said := confirm(fleetPending, "111111", none); !strings.Contains(said, "aren't the six digits") {
 		t.Fatalf("the sixth wrong code: %q", said)
 	}
 	asked := len(f.called())
@@ -888,7 +812,6 @@ func TestFleetConfirmRefusalsAndTheLimit(t *testing.T) {
 	if !c.hasSecurity("was not confirmed: too many failed attempts", "machine="+fleetPending, "operator@dashboard") {
 		t.Errorf("no Security record of the limit:\n%s", strings.Join(c.security(), "\n"))
 	}
-	// The wait is the machine's: another machine is not held up by it.
 	other := fleetFake(1).view.Machines[0]
 	other.ID = "m00000000000000aa"
 	f.mu.Lock()
@@ -897,14 +820,12 @@ func TestFleetConfirmRefusalsAndTheLimit(t *testing.T) {
 	if _, said := confirm(other.ID, fleetCode, none); !strings.Contains(said, "is confirmed") {
 		t.Errorf("another machine during the first one's wait: %q", said)
 	}
-	// It grows: the seventh wrong code costs two seconds.
 	now = now.Add(1100 * time.Millisecond)
 	confirm(fleetPending, "333333", none)
 	now = now.Add(1100 * time.Millisecond)
 	if _, said := confirm(fleetPending, fleetCode, none); !strings.Contains(said, "Too many wrong codes") {
 		t.Errorf("one second into a two-second wait: %q", said)
 	}
-	// Once it is over the right code confirms, and the count starts again.
 	now = now.Add(time.Second)
 	if _, said := confirm(fleetPending, fleetCode, none); !strings.Contains(said, "is confirmed") || f.machine(fleetPending).State != "confirmed" {
 		t.Fatalf("the right code after the wait: %q", said)
@@ -914,11 +835,9 @@ func TestFleetConfirmRefusalsAndTheLimit(t *testing.T) {
 	}
 }
 
-// Many confirmations at once are taken one at a time: the wait after wrong
-// codes can't be outrun by sending them together.
 func TestFleetConfirmAttemptsDoNotRace(t *testing.T) {
 	now := time.Now()
-	loginNow = func() time.Time { return now } // the first wait never ends
+	loginNow = func() time.Time { return now }
 	defer func() { loginNow = time.Now }()
 	f := fleetFake(1)
 	s := fleetServer(f)
@@ -936,8 +855,6 @@ func TestFleetConfirmAttemptsDoNotRace(t *testing.T) {
 	}
 }
 
-// Every other change refuses a machine the fleet doesn't have, a value that
-// is not one, and a loosening without its confirm step, before the control.
 func TestFleetFormRefusals(t *testing.T) {
 	f := fleetFake(3)
 	s := fleetServer(f)
@@ -945,7 +862,7 @@ func TestFleetFormRefusals(t *testing.T) {
 		name, path string
 		form       url.Values
 		code       int
-		want       string // in the flash, or the 428
+		want       string
 	}{
 		{"rename nobody", "/fleet/rename", url.Values{"machine": {"m9999999999999999"}, "name": {"web9"}}, 303, fleetGone},
 		{"rename to nothing", "/fleet/rename", url.Values{"machine": {fleetConfirmed}, "name": {"  "}}, 303, "Type the machine's new name."},
@@ -974,7 +891,7 @@ func TestFleetFormRefusals(t *testing.T) {
 	} {
 		calls := f.called()
 		if tc.name == "removing a rule nobody has" {
-			calls = append(calls, "unrule|"+fleetConfirmed+"|nothing") // asked, and there was none
+			calls = append(calls, "unrule|"+fleetConfirmed+"|nothing")
 		}
 		rec := sendForm(s.Handler(), http.MethodPost, tc.path, tc.form, nil)
 		_, msg, errMsg := fleetFlash(rec)
@@ -985,13 +902,11 @@ func TestFleetFormRefusals(t *testing.T) {
 			t.Errorf("%s reached the control: %q", tc.name, got[len(calls):])
 		}
 	}
-	// A rule that lets a tool run is removed in one tap: that tightens.
 	allowed := "os_run(" + longURL(1) + " *)"
 	if rec := sendForm(s.Handler(), http.MethodPost, "/fleet/rules/remove", url.Values{"machine": {fleetConfirmed}, "pattern": {allowed}}, nil); rec.Code != http.StatusSeeOther {
 		t.Errorf("removing a rule that allows = %d, want it through without a second click", rec.Code)
 	}
 
-	// A change the fleet refuses says so in fixed words; the reason is logged.
 	c := installCapture(t)
 	f.mu.Lock()
 	f.err = errors.New(`fleet: "a b" is not a machine name: use up to 63 letters`)
@@ -1019,13 +934,8 @@ func TestFleetFormRefusals(t *testing.T) {
 	}
 }
 
-// --- the page ---
-
-// htmlText is s as html/template writes it into element content.
 var htmlText = strings.NewReplacer("&", "&amp;", "'", "&#39;", "+", "&#43;", "<", "&lt;", ">", "&gt;", `"`, "&#34;", "\x00", "\uFFFD").Replace
 
-// The page's states: no control, no fleet, an unreadable fleet, the list and
-// each kind of machine.
 func TestFleetStates(t *testing.T) {
 	c := installCapture(t)
 	page := func(s *Server, path string) string {
@@ -1059,7 +969,7 @@ func TestFleetStates(t *testing.T) {
 
 	f := fleetFake(13)
 	f.view.Here, f.view.Holder = false, "tenant serve (process 4242) holds the fleet, on 0.0.0.0:9777 since 2026-11-18 09:00:00"
-	f.view.Machines[2].Link = "" // nobody here knows
+	f.view.Machines[2].Link = ""
 	s := fleetServer(f)
 	list := page(s, "/fleet")
 	for _, want := range []string{
@@ -1081,16 +991,12 @@ func TestFleetStates(t *testing.T) {
 	if strings.Count(list, `<td>unknown</td>`) != 13 {
 		t.Errorf("the memory column: %d of 13 machines say it is unknown", strings.Count(list, `<td>unknown</td>`))
 	}
-	// One machine is changed on its own page; the list changes the machines
-	// checked in it, together (TEN-546), and the fleet's defaults and groups.
 	for _, action := range []string{"/fleet/permission", "/fleet/rules/add", "/fleet/scheme", "/fleet/update", "/fleet/revoke", "/fleet/rename", "/fleet/confirm"} {
 		if strings.Contains(list, `action="`+action+`"`) {
 			t.Errorf("the list carries %s: a change to one machine is on its own page", action)
 		}
 	}
 
-	// A pending machine, seen from another computer: everything it would start
-	// with, and where to confirm it; no form takes the digits.
 	away := page(s, "/fleet/"+fleetPending)
 	for _, want := range []string{
 		`<div class="card-head">Reported by the machine</div>`,
@@ -1106,7 +1012,6 @@ func TestFleetStates(t *testing.T) {
 	if strings.Contains(away, `action="/fleet/confirm"`) || strings.Contains(away, `name="code"`) || strings.Contains(away, "<select") {
 		t.Errorf("a browser that can't confirm is offered the form:\n%s", away)
 	}
-	// On the computer running Tenant: the form, a choice per category.
 	rec := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodGet, "/fleet/"+fleetPending, nil)
 	here(r)
@@ -1128,7 +1033,6 @@ func TestFleetStates(t *testing.T) {
 		t.Errorf("the confirm form: %d choices, want one per category and no note about another computer", strings.Count(local, `<select name="set"`))
 	}
 
-	// A confirmed machine: its settings, its rules, its drift and both actions.
 	one := page(s, "/fleet/"+fleetConfirmed)
 	for _, want := range []string{
 		`<strong>` + longName(1) + `</strong> <span class="on-tag">online</span>`,
@@ -1151,13 +1055,10 @@ func TestFleetStates(t *testing.T) {
 	if strings.Contains(one, "on this computer") {
 		t.Errorf("a machine's settings are worded for this computer:\n%s", one)
 	}
-	// One whose settings can't be read: refused, and how to mend it.
 	if body := page(s, "/fleet/m0000000000000003"); !strings.Contains(body, "no approval settings that can be read, so every request to it is refused") ||
 		!strings.Contains(body, "Yes, copy again") || strings.Contains(body, "Yes, apply fleet rules") || strings.Contains(body, `action="/fleet/permission"`) {
 		t.Errorf("a machine with no readable settings:\n%s", body)
 	}
-	// With the fleet's rules unreadable there is no fresh copy to compare with
-	// or to give: the page says so, and offers neither action.
 	f.mu.Lock()
 	f.view.NoFresh = true
 	f.mu.Unlock()
@@ -1167,21 +1068,16 @@ func TestFleetStates(t *testing.T) {
 	f.mu.Lock()
 	f.view.NoFresh = false
 	f.mu.Unlock()
-	// A revoked one: only its record is left to delete.
 	if body := page(s, "/fleet/m0000000000000004"); !strings.Contains(body, "This machine is revoked.") || !strings.Contains(body, "Yes, delete its record") ||
 		strings.Contains(body, `action="/fleet/rename"`) || strings.Contains(body, `action="/fleet/permission"`) || strings.Contains(body, `value="keep"`) {
 		t.Errorf("a revoked machine:\n%s", body)
 	}
-	// One the fleet doesn't have goes back to the list, saying so.
 	rec = get(t, s, "/fleet/m9999999999999999")
 	if p, _, errMsg := fleetFlash(rec); rec.Code != http.StatusSeeOther || p != "/fleet" || errMsg != fleetGone {
 		t.Errorf("a machine that is not there: %d to %q saying %q", rec.Code, p, errMsg)
 	}
 }
 
-// hostileSaid is what a machine might call itself, its system or its
-// version. Shown raw, as if the control had not quoted it, none of it may
-// reach the page as anything but text.
 var hostileSaid = []string{
 	`<script>alert(1)</script>`,
 	`"><img src=x onerror=alert(1)>`,
@@ -1197,10 +1093,6 @@ var hostileSaid = []string{
 	"\xff\xfe not UTF-8",
 }
 
-// Whatever a machine says about itself is element text, exactly as
-// html/template escapes it, in every place a page shows it (the list, the
-// machine's own page, the Update page); a page has no more markup for it
-// than for a machine that says "linux".
 func TestFleetReportedTextIsOnlyText(t *testing.T) {
 	render := func(evil string) (list, one, upd string) {
 		f := fleetFake(2)
@@ -1216,9 +1108,9 @@ func TestFleetReportedTextIsOnlyText(t *testing.T) {
 	for _, evil := range hostileSaid {
 		list, one, upd := render(evil)
 		esc := htmlText(evil)
-		shown := htmlText(control.VisibleText(evil)) // a rule's pattern and the memory line go through visibleText
+		shown := htmlText(control.VisibleText(evil))
 		for _, want := range []string{
-			`<div>` + esc + `</div>`, // who holds the fleet
+			`<div>` + esc + `</div>`,
 			`">` + esc + `</a><div class="dim nm">` + fleetConfirmed + `</div>`,
 			`<span class="nm">` + shown + `</span> <span class="act-errtag">blocked</span>`,
 		} {
@@ -1227,10 +1119,10 @@ func TestFleetReportedTextIsOnlyText(t *testing.T) {
 			}
 		}
 		cell := `<td class="fl-said">` + esc + `</td>`
-		if strings.Count(list, cell) != 3 { // its system, its user, its version
+		if strings.Count(list, cell) != 3 {
 			t.Errorf("the list for %q has exactly %q %d times, want 3", evil, cell, strings.Count(list, cell))
 		}
-		if strings.Count(upd, cell) != 1 || !strings.Contains(upd, `">`+esc+`</a></td>`) { // its version, beside its name
+		if strings.Count(upd, cell) != 1 || !strings.Contains(upd, `">`+esc+`</a></td>`) {
 			t.Errorf("the Update page for %q has exactly %q %d times, want 1 beside its name", evil, cell, strings.Count(upd, cell))
 		}
 		for _, want := range []string{
@@ -1242,7 +1134,7 @@ func TestFleetReportedTextIsOnlyText(t *testing.T) {
 			`<tr><th>Version</th><td class="fl-said">` + esc + `</td></tr>`,
 			`<tr><th>Sandbox</th><td class="fl-said">` + esc + `</td></tr>`,
 			`<tr><th>Its own limit</th><td class="fl-said">` + esc + `</td></tr>`,
-			`<span class="dim">` + shown + `</span></td></tr>`, // the memory line
+			`<span class="dim">` + shown + `</span></td></tr>`,
 			`<span class="nm">` + shown + `</span>`,
 			`<strong>Rule <span class="nm">` + shown + `</span></strong>: only this machine has this rule`,
 			`<input type="hidden" name="pattern" value="`,
@@ -1265,11 +1157,6 @@ func TestFleetReportedTextIsOnlyText(t *testing.T) {
 	}
 }
 
-// --- changes ---
-
-// Every Fleet form answers a Datastar post in place: the toast, the status
-// strip and #fleet-body, never a 303 the fetch would follow; a plain post
-// gets the 303 and its flash. With no control the region says so.
 func TestFleet_InlineAnswersEveryForm(t *testing.T) {
 	forms := []struct {
 		path string
@@ -1308,12 +1195,10 @@ func TestFleet_InlineAnswersEveryForm(t *testing.T) {
 			t.Errorf("%s: the control got %q, want %q last", tc.path, got, tc.call)
 		}
 	}
-	// The last one deleted the machine its page was about: the region is the list.
 	if last := sendForm(s.Handler(), http.MethodPost, "/fleet/rename", url.Values{"machine": {fleetConfirmed}, "name": {"x"}}, and(here, datastar)).Body.String(); !strings.Contains(last, htmlText(fleetGone)) {
 		t.Errorf("a change to a machine that was just deleted:\n%.400s", last)
 	}
 
-	// A plain post: the 303, to the machine's page while the fleet has it.
 	f = fleetFake(3)
 	s = fleetServer(f)
 	for _, tc := range forms {
@@ -1326,7 +1211,6 @@ func TestFleet_InlineAnswersEveryForm(t *testing.T) {
 			t.Errorf("%s, a plain post: %d to %q, msg %q, err %q; want 303 to %s saying %q", tc.path, rec.Code, page, msg, errMsg, want, tc.msg)
 		}
 	}
-	// No control: the region says so.
 	for _, tc := range forms {
 		body := sendForm(fleetServer(nil).Handler(), http.MethodPost, tc.path, withField(tc.form, "confirm", "yes"), and(here, datastar)).Body.String()
 		if !strings.Contains(body, `data: elements <div id="fleet-body">`) || !strings.Contains(body, "The fleet isn&#39;t available on this Tenant.") {
@@ -1335,11 +1219,6 @@ func TestFleet_InlineAnswersEveryForm(t *testing.T) {
 	}
 }
 
-// --- the approval card of a machine's action ---
-
-// A request for an action on a fleet machine names the machine, says it is
-// not this computer, and offers no grant for the rest of the session: that
-// grant is this computer's.
 func TestApprovalCardNamesTheMachine(t *testing.T) {
 	q := &fakeQueue{}
 	q.add(
@@ -1377,17 +1256,14 @@ func TestApprovalCardNamesTheMachine(t *testing.T) {
 			t.Errorf("the queue is missing exactly %q", want)
 		}
 	}
-	if n := strings.Count(body, "Allow for the rest of this session"); n != 2 { // the summary and the step's label, for ap-here alone
+	if n := strings.Count(body, "Allow for the rest of this session"); n != 2 {
 		t.Errorf("the session grant is offered %d times, want it for this computer's request only", n/2)
 	}
-	// And the session grant for a machine's request is refused if asked for.
 	rec := sendForm(s.Handler(), http.MethodPost, "/safety/approvals/ap-web1?decision=approve_session&confirm=yes", nil, nil)
 	if _, _, errMsg := fleetFlash(rec); errMsg != notAvailable || len(q.calls()) != 0 {
 		t.Errorf("a session grant for a machine's request: %q, decided %q", errMsg, q.calls())
 	}
 }
-
-// --- GET /api/fleet ---
 
 func TestFleetAPI(t *testing.T) {
 	var none restFleet
@@ -1420,13 +1296,11 @@ func TestFleetAPI(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), `"reported_by_the_machine":{"os":"\"linux\""`) {
 		t.Errorf("what the machine reports is not under a key that says whose words they are:\n%s", rec.Body.String())
 	}
-	// An unreadable fleet says so plainly.
 	var bad restFleet
 	rec = get(t, fleetServer(&fakeFleet{view: FleetView{Master: true, Err: errors.New(rawStoreClosed)}}), "/api/fleet")
 	if _ = json.Unmarshal(rec.Body.Bytes(), &bad); bad.Error != fleetUnreadable || strings.Contains(rec.Body.String(), rawStoreClosed) {
 		t.Errorf("an unreadable fleet: %s", rec.Body.String())
 	}
-	// It is read-only: there is no row that changes the fleet, whatever is sent.
 	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
 		for _, path := range []string{"/api/fleet", "/api/fleet/" + fleetPending, "/api/fleet/confirm", "/api/fleet/" + fleetPending + "/confirm"} {
 			f := fleetFake(2)
@@ -1438,7 +1312,6 @@ func TestFleetAPI(t *testing.T) {
 	}
 }
 
-// The words of a drift line, each kind.
 func TestFleetDriftWords(t *testing.T) {
 	for d, want := range map[FleetDrift]string{
 		{Key: "exec", Title: "Run commands", Have: "allow", Want: "ask"}:    "this machine is set to Allow; a fresh copy would be Ask first.",
@@ -1453,7 +1326,6 @@ func TestFleetDriftWords(t *testing.T) {
 	}
 }
 
-// What the list says of a machine's memory and of its approval settings.
 func TestFleetMachineWords(t *testing.T) {
 	for state, want := range map[string]string{FleetMemoryUnknown: "unknown", FleetMemoryInStep: "in step", FleetMemoryBehind: "behind",
 		FleetMemoryNeedsKey: "needs recovery key", "something a later version says": "unknown"} {
@@ -1462,7 +1334,7 @@ func TestFleetMachineWords(t *testing.T) {
 		}
 	}
 	for want, m := range map[string]FleetMachine{
-		"none until you confirm it": {State: "pending", HasScheme: true, Perms: fleetPerms("allow")}, // one it adopted is not its own yet
+		"none until you confirm it": {State: "pending", HasScheme: true, Perms: fleetPerms("allow")},
 		"none":                      {State: "revoked"},
 		"none that can be read: every request to it is refused": {State: "confirmed"},
 		"8 ask first, 0 allowed, 0 blocked":                     {State: "confirmed", HasScheme: true, Perms: fleetPerms("ask")},
@@ -1474,7 +1346,6 @@ func TestFleetMachineWords(t *testing.T) {
 	}
 }
 
-// A long wait is said in whole seconds, rounded up.
 func TestFleetConfirmWaitWords(t *testing.T) {
 	now := time.Now()
 	loginNow = func() time.Time { return now }
@@ -1488,11 +1359,6 @@ func TestFleetConfirmWaitWords(t *testing.T) {
 	}
 }
 
-// --- updating a machine ---
-
-// The Update action refuses before the control: a request that is not signed
-// in, one without its second click, and a machine the fleet does not have.
-// A machine the control will not update (offline) is refused in its words.
 func TestFleetUpdateRefusals(t *testing.T) {
 	f := fleetFake(3)
 	s := fleetServer(f)
@@ -1525,7 +1391,6 @@ func TestFleetUpdateRefusals(t *testing.T) {
 			t.Fatalf("%s started an update", tc.name)
 		}
 	}
-	// An offline machine: the control's own refusal, in its plain words.
 	offline := "m0000000000000002"
 	rec := sendForm(h, http.MethodPost, "/fleet/update", withField(form, "machine", offline), here)
 	if _, msg, errMsg := fleetFlash(rec); rec.Code != http.StatusSeeOther || msg != "" || !strings.Contains(errMsg, "is offline. Nothing is queued.") {
@@ -1533,9 +1398,6 @@ func TestFleetUpdateRefusals(t *testing.T) {
 	}
 }
 
-// The Update action starts the control's update, with what the form asked
-// for, from a signed-in browser or with the API key (the command line), and
-// the machine's page and the API then show how far it has got.
 func TestFleetUpdateStartsAndShows(t *testing.T) {
 	f := fleetFake(3)
 	s := fleetServer(f)
@@ -1548,7 +1410,6 @@ func TestFleetUpdateStartsAndShows(t *testing.T) {
 	if got := f.called(); !slices.Equal(got, []string{"update|" + fleetConfirmed + "|v2.0.0|true"}) {
 		t.Errorf("the control was asked %q", got)
 	}
-	// The command line's way in: the API key, no browser.
 	f.mu.Lock()
 	f.view.Machines[1].Update = nil
 	f.mu.Unlock()
@@ -1578,7 +1439,6 @@ func TestFleetUpdateStartsAndShows(t *testing.T) {
 	if u := api.Machines[1].Update; u == nil || u.Stage != "rolled_back" || u.Running || len(u.Lines) != 2 || u.To != "2.0.0" {
 		t.Errorf("the API's update: %+v", u)
 	}
-	// An offline machine's page offers no Update; a pending one has no card.
 	if page := get(t, s, "/fleet/m0000000000000002").Body.String(); strings.Contains(page, `action="/fleet/update"`) || !strings.Contains(page, "This machine is offline.") {
 		t.Error("the offline machine's page offers an update, or does not say why it does not")
 	}
@@ -1587,8 +1447,6 @@ func TestFleetUpdateStartsAndShows(t *testing.T) {
 	}
 }
 
-// postIdentity is the command line's POST /fleet/recover: the machine in
-// the URL, the recovery identity the whole body.
 func postIdentity(h http.Handler, query, body string, set func(*http.Request)) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(http.MethodPost, "/fleet/recover?"+query, strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/octet-stream")
@@ -1600,10 +1458,6 @@ func postIdentity(h http.Handler, query, body string, set func(*http.Request)) *
 	return rec
 }
 
-// The recovery identity reaches the control as the request's body, from a
-// signed-in browser or the API key, after the second click; never from a
-// form field, another site, or for a machine that is not the fleet's. What
-// the control says comes back as the flash.
 func TestFleetRecover(t *testing.T) {
 	f := fleetFake(3)
 	s := fleetServer(f)
@@ -1633,7 +1487,6 @@ func TestFleetRecover(t *testing.T) {
 			t.Errorf("%s reached the control: %q", tc.name, got[len(before):])
 		}
 	}
-	// As a form field it is not read: the body is the form, not an identity.
 	rec := sendForm(h, http.MethodPost, "/fleet/recover", url.Values{"machine": {fleetConfirmed}, "confirm": {"yes"}, "identity": {"AGE-SECRET-KEY-1TEST"}}, here)
 	if _, _, errMsg := fleetFlash(rec); !strings.Contains(errMsg, "the recovery identity is the body") || f.identity != "" {
 		t.Errorf("a form field: %d, err %q, the control got %q", rec.Code, errMsg, f.identity)
@@ -1645,8 +1498,6 @@ func TestFleetRecover(t *testing.T) {
 	if got := f.called(); got[len(got)-1] != "recover|"+fleetConfirmed+"|m00000000000000aa" {
 		t.Errorf("the control was asked %q", got)
 	}
-	// The command line's way in, with the API key; a wrong identity is the
-	// control's refusal.
 	rec = postIdentity(h, ok, "AGE-SECRET-KEY-1WRONG", func(r *http.Request) {
 		r.RemoteAddr, r.Host = "127.0.0.1:50000", "127.0.0.1:9770"
 		bearer("s3cret")(r)
@@ -1656,13 +1507,6 @@ func TestFleetRecover(t *testing.T) {
 	}
 }
 
-// The recovery identity is taken only over a connection that cannot be read
-// on the way: from this computer (a loopback peer) or over TLS. From anywhere
-// else it is refused before the handler touches the body (which the server's
-// body cap, httplimits.Protect, has buffered like every POST's: on plain HTTP
-// the bytes have crossed the network by then, which is why the command line
-// refuses to send them), the control never sees it, and the refusal says
-// nothing of what it carried; signed in or with the API key alike.
 func TestFleetRecoverOnlyOverLoopbackOrTLS(t *testing.T) {
 	f := fleetFake(3)
 	s := fleetServer(f)

@@ -6,20 +6,14 @@ import (
 	"strings"
 )
 
-// ListFilter narrows a List call. Zero-value lists all live (non-
-// tombstoned, non-superseded) facts. All fields combine with AND.
 type ListFilter struct {
-	AgentIDs          []string // empty = all
-	Visibility        []string // empty = all
-	Limit             int      // 0 = unlimited (use with care)
-	IncludeTombstoned bool     // default false
-	IncludeSuperseded bool     // default false
+	AgentIDs          []string
+	Visibility        []string
+	Limit             int
+	IncludeTombstoned bool
+	IncludeSuperseded bool
 }
 
-// List returns facts matching filter ordered by last_confirmed DESC
-// (most recently relevant first). Used by the MCP memory server's
-// `memory://facts` resource — "what does the agent currently know".
-// Search is for relevance retrieval; List is for enumeration.
 func (s *Store) List(ctx context.Context, f ListFilter) ([]*Fact, error) {
 	clauses := []string{"1=1"}
 	var args []any
@@ -70,12 +64,6 @@ func (s *Store) List(ctx context.Context, f ListFilter) ([]*Fact, error) {
 	return out, nil
 }
 
-// ListPage returns one keyset page of live facts for agentID ordered by
-// id DESC (newest first, stable for pagination — id is monotonic and
-// never reshuffles under Reaffirm the way last_confirmed would). afterID
-// of 0 starts at the first page; otherwise rows with id < afterID are
-// returned. limit caps the page (<=0 defaults to 50). The caller paginates
-// with the last returned fact's ID as the next afterID.
 func (s *Store) ListPage(ctx context.Context, agentID string, afterID int64, limit int) ([]*Fact, error) {
 	if limit <= 0 {
 		limit = 50

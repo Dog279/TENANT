@@ -9,8 +9,6 @@ import (
 	"tenant/internal/logs/event"
 )
 
-// fakeAlerts is an AlertConfig over a list, as the composition root's is
-// over config.json.
 func fakeAlerts(rules *[]AlertRule) AlertConfig {
 	find := func(name string) int {
 		return slices.IndexFunc(*rules, func(r AlertRule) bool { return r.Name == name })
@@ -47,9 +45,6 @@ func fakeAlerts(rules *[]AlertRule) AlertConfig {
 	}
 }
 
-// The alert rules are listed, added, disabled and removed through the API;
-// a bad rule is a 400 and an unknown one a 404; each change is a Security
-// record.
 func TestAlertRules(t *testing.T) {
 	b := newBook(t)
 	if rec := b.do(t, "GET", "/api/logbook/alerts", "", ""); rec.Code != 503 {
@@ -100,6 +95,6 @@ func TestAlertRules(t *testing.T) {
 			`Log alerts reconfigured: alert rule cron-errors saved: filter "log:cron level>=error", action discord`,
 			"Log alerts reconfigured: alert rule critical disabled",
 			"Log alerts reconfigured: alert rule cron-errors removed",
-		}) && evs[len(evs)-1].Surface == "dashboard" // an attribute since TEN-397, not data
+		}) && evs[len(evs)-1].Surface == "dashboard"
 	})
 }

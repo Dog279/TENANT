@@ -12,7 +12,6 @@ import (
 	"time"
 )
 
-// The request is the System One shape and each answer type decodes.
 func TestDecide(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/systemone" || r.Method != http.MethodPost {
@@ -42,7 +41,6 @@ func TestDecide(t *testing.T) {
 	}
 }
 
-// Server errors keep their message; a missing answer and a timeout are errors.
 func TestDecide_Errors(t *testing.T) {
 	serve := func(h http.HandlerFunc) *Client {
 		srv := httptest.NewServer(h)
@@ -67,8 +65,6 @@ func TestDecide_Errors(t *testing.T) {
 	}
 }
 
-// A key goes out as a bearer token; without one the request has no
-// Authorization header, which is how a local Clef is called.
 func TestDecide_BearerKey(t *testing.T) {
 	var auth []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

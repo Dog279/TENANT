@@ -19,8 +19,6 @@ import (
 	"tenant/internal/model"
 )
 
-// seeingServer answers the probe by actually reading the picture: it names
-// the colours of the left and right halves (swapped when liar is set).
 func seeingServer(t *testing.T, path string, liar bool, hits *int32) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -108,7 +106,6 @@ func TestProbeVision(t *testing.T) {
 	}
 }
 
-// One probe at a time per model; the answer lands in the registry.
 func TestProbeInBackground_OncePerModel(t *testing.T) {
 	var hits int32
 	srv := seeingServer(t, "/v1/chat/completions", false, &hits)
@@ -127,7 +124,7 @@ func TestProbeInBackground_OncePerModel(t *testing.T) {
 	if model.VisionOf(key) != model.VisionYes {
 		t.Fatalf("registry = %v, want yes", model.VisionOf(key))
 	}
-	if b.ProbeAtStart(false) != nil { // known now: no new request
+	if b.ProbeAtStart(false) != nil {
 		t.Fatal("a known answer started another probe")
 	}
 	if n := atomic.LoadInt32(&hits); n != 1 {
@@ -151,8 +148,6 @@ func TestJudgeProbe(t *testing.T) {
 	}
 }
 
-// A keyed (billed) provider isn't probed at launch unless its vision is set
-// to auto explicitly, or the caller asks for every model (the eval).
 func TestProbeAtStart_KeyedProviders(t *testing.T) {
 	for _, c := range []struct {
 		vision string
@@ -180,7 +175,6 @@ func TestProbeAtStart_KeyedProviders(t *testing.T) {
 	}
 }
 
-// An inconclusive probe (a 429) tries again by itself after the retry gap.
 func TestProbeInBackground_RetriesAfterInconclusive(t *testing.T) {
 	old := probeRetryGap
 	probeRetryGap = 50 * time.Millisecond

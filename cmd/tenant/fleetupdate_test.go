@@ -33,7 +33,6 @@ func shaOf(b []byte) string {
 	return hex.EncodeToString(s[:])
 }
 
-// archiveOf packs members (name -> bytes) as a zip or a gzip'd tar.
 func archiveOf(t *testing.T, zipped bool, members map[string][]byte) []byte {
 	t.Helper()
 	var buf bytes.Buffer
@@ -64,8 +63,6 @@ func archiveOf(t *testing.T, zipped bool, members map[string][]byte) []byte {
 	return buf.Bytes()
 }
 
-// childUpdaterRig is a child's updater on temp dirs: the child's directory,
-// and the folder of a binary that is never run.
 func childUpdaterRig(t *testing.T) (*childUpdater, string) {
 	t.Helper()
 	root := realTemp(t)
@@ -77,13 +74,10 @@ func childUpdaterRig(t *testing.T) (*childUpdater, string) {
 	if err := os.MkdirAll(filepath.Dir(exe), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	// These tests are about taking and staging an archive on the hash the
-	// master names; childrelease_test.go has the default rule.
 	rigChild(t, dir, fleet.UpdatesMaster)
 	return newChildUpdater(dir, exe, quietLog), dir
 }
 
-// rigChild writes a child.json in dir with the update rule rule.
 func rigChild(t *testing.T, dir string, rule fleet.UpdateRule) {
 	t.Helper()
 	if err := fleet.SaveChild(fleet.ChildPath(dir), fleet.Child{ID: "m0123456789abcdef", Name: "box", MasterAddresses: []string{"127.0.0.1:9"},
@@ -92,8 +86,6 @@ func rigChild(t *testing.T, dir string, rule fleet.UpdateRule) {
 	}
 }
 
-// helperCommands makes childCommand start this test binary as a helper
-// process, as a release binary would be started, until the test ends.
 func helperCommands(t *testing.T) {
 	t.Helper()
 	prev := childCommand
@@ -101,8 +93,6 @@ func helperCommands(t *testing.T) {
 	t.Cleanup(func() { childCommand = prev })
 }
 
-// send gives the updater the archive in pieces of n bytes and returns the
-// last answer.
 func send(t *testing.T, u *childUpdater, ver string, archive []byte, n int) (fleet.UpdateAck, error) {
 	t.Helper()
 	p := fleet.Update{Version: ver, SHA256: shaOf(archive), Size: int64(len(archive))}
@@ -132,11 +122,8 @@ func noStage(t *testing.T, u *childUpdater, what string) {
 	}
 }
 
-// What a child is sent is untrusted until its hash checks, and nothing is
-// touched before then; an archive that is whole and checked is still refused
-// when it is not a Tenant that runs here and says the version it was sent as.
 func TestChildUpdateRefusals(t *testing.T) {
-	noSigning(t) // not about the macOS signing step (see noSigning)
+	noSigning(t)
 	ctx := context.Background()
 	member, other := exeName(), "tenant"
 	if runtime.GOOS != "windows" {
@@ -165,18 +152,14 @@ func TestChildUpdateRefusals(t *testing.T) {
 			t.Errorf("the first piece: %+v, %v", ack, err)
 		}
 		noStage(t, u, "a truncated transfer")
-		// A piece out of order writes nothing; the answer says where to go on.
 		p.Offset, p.Data = 70, archive[70:]
 		if ack, err := u.piece(ctx, p); err != nil || ack.Received != 40 {
 			t.Errorf("a piece out of order: %+v, %v", ack, err)
 		}
-		// The link dropped and came back (or the child restarted): asked, it
-		// says what it holds.
 		p.Offset, p.Data = 0, nil
 		if ack, err := (newChildUpdater(dir, u.exe, quietLog)).piece(ctx, p); err != nil || ack.Received != 40 {
 			t.Errorf("asked after a restart: %+v, %v", ack, err)
 		}
-		// Another transfer starts: the old pieces go.
 		q := fleet.Update{Version: "3.0.0", SHA256: shaOf([]byte("y")), Size: 1}
 		if _, err := u.piece(ctx, q); err != nil {
 			t.Fatal(err)
@@ -210,9 +193,6 @@ func TestChildUpdateRefusals(t *testing.T) {
 		return
 	}
 	helperCommands(t)
-	// These two are about what a first run says, not how long it takes, so
-	// the answer waits for all of it: a scanner can hold a build it has not
-	// seen past childSmokeWait, and the update then goes on (TEN-641).
 	prevWait := childSmokeWait
 	childSmokeWait = childSmokeLimit
 	t.Cleanup(func() { childSmokeWait = prevWait })
@@ -241,13 +221,9 @@ func TestChildUpdateRefusals(t *testing.T) {
 		if s.to != "3.0.0" || s.sha != shaOf(archive) || filepath.Dir(s.binary) != childStageDir(u.exe) || e2eMarkOf(t, s.binary) != "3.0.0" {
 			t.Errorf("staged %+v", s)
 		}
-		// Under `updates master` the master's hash is what goes to the
-		// swap's verdict, and nothing else (TEN-636).
 		if got, want := s.checked.String(), `rule "master", 0 keys, signed false, listed false, hashed true`; got != want || selfupdate.Decide(s.checked) == nil {
 			t.Errorf("checked %s, want %s: the master rule and its hash, a verdict", got, want)
 		}
-		// The master asks again: the same archive is being applied; another
-		// one is not taken.
 		p := fleet.Update{Version: "3.0.0", SHA256: shaOf(archive), Size: int64(len(archive))}
 		if ack, err := u.piece(ctx, p); err != nil || !ack.Applying {
 			t.Errorf("asked again: %+v, %v", ack, err)
@@ -259,14 +235,12 @@ func TestChildUpdateRefusals(t *testing.T) {
 	})
 }
 
-// TestChildSmokeHelper is not a test: it stands in for a new binary on its
-// first run, which goes the way TENANT_TEST_SMOKE says.
 func TestChildSmokeHelper(t *testing.T) {
 	switch os.Getenv("TENANT_TEST_SMOKE") {
 	case "never":
 		time.Sleep(time.Minute)
 		os.Exit(0)
-	case "late": // as when a scanner reads a new program before it lets it start
+	case "late":
 		time.Sleep(1500 * time.Millisecond)
 		fmt.Println("tenant 2.0.0")
 		os.Exit(0)
@@ -276,19 +250,11 @@ func TestChildSmokeHelper(t *testing.T) {
 	}
 }
 
-// A new binary's first run, `version`, when it does not go well at once
-// (TEN-641). A run that ends by itself with an error refuses the update, and
-// the refusal has what the binary wrote. A run that is still going when the
-// master is owed its answer is not stopped: a scanner that reads a new
-// program before it lets it start can take that long, and a stopped run
-// made a good update a refused one, as "exit status 1", which is all that a
-// stopped process leaves on Windows. The update goes on, and what the run
-// says in the end decides it, before the trial.
 func TestChildUpdateAndASlowFirstRun(t *testing.T) {
 	if testing.Short() {
 		t.Skip("starts helper processes")
 	}
-	noSigning(t) // not about the macOS signing step (see noSigning)
+	noSigning(t)
 	prevCmd, prevWait, prevLimit := childCommand, childSmokeWait, childSmokeLimit
 	t.Cleanup(func() { childCommand, childSmokeWait, childSmokeLimit = prevCmd, prevWait, prevLimit })
 	here := "the new binary does not run on this machine (" + runtime.GOOS + "/" + runtime.GOARCH + "): "
@@ -303,7 +269,6 @@ func TestChildUpdateAndASlowFirstRun(t *testing.T) {
 		u, dir := childUpdaterRig(t)
 		return u, dir, archiveOf(t, runtime.GOOS == "windows", map[string][]byte{exeName(): []byte("stands in for a binary")})
 	}
-	// staged is the update as it is handed on, its first run still going.
 	staged := func(t *testing.T, u *childUpdater, ver string, archive []byte) childStaged {
 		t.Helper()
 		ack, err := send(t, u, ver, archive, 1<<20)
@@ -358,10 +323,6 @@ func TestChildUpdateAndASlowFirstRun(t *testing.T) {
 	})
 }
 
-// What the next process does with an update the last one left: only the new
-// version on its first run confirms one, by its first hello, before the
-// deadline; anything else interrupted is recorded as rolled back, and the
-// installed binary is the old one.
 func TestChildUpdateSettles(t *testing.T) {
 	prevV := version.Version
 	t.Cleanup(func() { version.Version = prevV })
@@ -485,7 +446,6 @@ func TestChildUpdateSettles(t *testing.T) {
 		if st := read(t, dir); st.Step != fleet.StepProven {
 			t.Errorf("after the trial's hello: %+v", st)
 		}
-		// A trial of another version proves nothing.
 		write(t, dir, in(fleet.StepTrial, "1.0.0", "9.9.9"))
 		trialHello(dir)()
 		if st := read(t, dir); st.Step != fleet.StepTrial {
@@ -501,10 +461,6 @@ func TestChildUpdateSettles(t *testing.T) {
 	})
 }
 
-// --- the master's side, against children that are not what they say ---
-
-// updateRig is a master with a fleet and a release source of the test's own,
-// whose one release is a small archive for this system.
 type updateRig struct {
 	*fleetToolRig
 	updates *fleetUpdates
@@ -533,13 +489,8 @@ func newUpdateRig(t *testing.T) *updateRig {
 	return r
 }
 
-// kidUpdate is how a test's child answers a piece of an update; reconnect,
-// when it calls it, makes the child connect again, saying hello.
 type kidUpdate func(p fleet.Update, reconnect func(hello func() *fleet.UpdateReport, ver string)) (fleet.UpdateAck, error)
 
-// kid runs a machine whose child reports version 1.0.0 and answers pieces of
-// an update with upd. restart starts its child again, as the given version
-// saying hello.
 func (r *updateRig) kid(name string, upd kidUpdate) (k *fleetKid, restart func(hello func() *fleet.UpdateReport, ver string)) {
 	r.t.Helper()
 	k = r.enroll(name)
@@ -593,7 +544,6 @@ func (r *updateRig) kid(name string, upd kidUpdate) (k *fleetKid, restart func(h
 	}
 }
 
-// result starts an update of k and waits for its end.
 func (r *updateRig) result(k *fleetKid, o fleetUpdateOpts) fleetUpdateState {
 	r.t.Helper()
 	if err := r.updates.Start(r.mgr, k.id, o); err != nil {
@@ -610,15 +560,11 @@ func (r *updateRig) result(k *fleetKid, o fleetUpdateOpts) fleetUpdateState {
 	}
 }
 
-// honest takes the pieces as a child does, in order.
 func honest(p fleet.Update) fleet.UpdateAck {
 	got := p.Offset + int64(len(p.Data))
 	return fleet.UpdateAck{Received: got, Applying: got == p.Size}
 }
 
-// An update with no version aims at the release the master runs, so machines
-// follow their master; where the master runs no release it is the latest
-// release, as before.
 func TestFleetUpdateWithNoVersionFollowsTheMaster(t *testing.T) {
 	releaseBuild(t, "2.0.0")
 	for v, want := range map[string]string{"2.0.0": "v2.0.0", "0.3.0-rc.3": "v0.3.0-rc.3", "0.0.1": "", "0.3.0-dev.20261126.abc1234": "", "0.3.0-rc.3+own": ""} {
@@ -638,7 +584,6 @@ func TestFleetUpdateWithNoVersionFollowsTheMaster(t *testing.T) {
 		t.Errorf("a build was given the version %q: a build is sent as it is", o.version)
 	}
 
-	// Against a release source that has v2.0.0 by its tag and no "latest".
 	r := newUpdateRig(t)
 	k, restart := r.kid("alpha", func(p fleet.Update, _ func(func() *fleet.UpdateReport, string)) (fleet.UpdateAck, error) {
 		return honest(p), nil
@@ -647,11 +592,10 @@ func TestFleetUpdateWithNoVersionFollowsTheMaster(t *testing.T) {
 	if st := r.result(k, fleetUpdateOpts{}); st.Stage != fleetUpdDone || st.To != "2.0.0" || !strings.Contains(strings.Join(st.Lines, "\n"), "already runs 2.0.0") {
 		t.Errorf("a master on 2.0.0, a machine on 2.0.0, no version asked: %+v; want done, nothing sent", st)
 	}
-	version.Version = "0.0.1" // a development build: the latest release, which this source does not have
+	version.Version = "0.0.1"
 	if st := r.result(k, fleetUpdateOpts{}); st.Stage != fleetUpdFailed || st.Code != updErrLookup || !strings.Contains(strings.Join(st.Lines, "\n"), "releases/latest") {
 		t.Errorf("a development build as master, no version asked: %+v; want the latest release looked up", st)
 	}
-	// An older version, not allowed: refused with its own code.
 	version.Version = "2.0.0"
 	restart(nil, "3.0.0")
 	if st := r.result(k, fleetUpdateOpts{}); st.Stage != fleetUpdRefused || st.Code != updErrOlder {
@@ -659,8 +603,6 @@ func TestFleetUpdateWithNoVersionFollowsTheMaster(t *testing.T) {
 	}
 }
 
-// Where a running update is, as the page's bar and its word say it. Only the
-// sending step measures anything; the bar never goes backwards on the way.
 func TestFleetUpdateProgress(t *testing.T) {
 	last := 0
 	for _, tc := range []struct {
@@ -672,7 +614,7 @@ func TestFleetUpdateProgress(t *testing.T) {
 		{fleetUpdateState{Stage: fleetUpdSending}, "Sending"},
 		{fleetUpdateState{Stage: fleetUpdSending, sent: 10, size: 40}, "Sending"},
 		{fleetUpdateState{Stage: fleetUpdSending, sent: 40, size: 40}, "Sending"},
-		{fleetUpdateState{Stage: fleetUpdApplying, step: updStepDownloading}, "Updating"}, // a step of an earlier stage says nothing here
+		{fleetUpdateState{Stage: fleetUpdApplying, step: updStepDownloading}, "Updating"},
 		{fleetUpdateState{Stage: fleetUpdApplying, step: updStepConnecting}, "Establishing connection"},
 		{fleetUpdateState{Stage: fleetUpdApplying, step: updStepFinalizing}, "Finalizing"},
 		{fleetUpdateState{Stage: fleetUpdDone, Finished: time.Now()}, ""},
@@ -697,8 +639,6 @@ func TestFleetUpdateHostileChildren(t *testing.T) {
 	}
 	r := newUpdateRig(t)
 	last := func(st fleetUpdateState) string { return st.Lines[len(st.Lines)-1] }
-	// One machine, its child answering as each case says: enrollment is
-	// limited to a few a minute from one address.
 	var mu sync.Mutex
 	var behave kidUpdate
 	k, restart := r.kid("hostile", func(p fleet.Update, again func(func() *fleet.UpdateReport, string)) (fleet.UpdateAck, error) {
@@ -712,7 +652,7 @@ func TestFleetUpdateHostileChildren(t *testing.T) {
 		upd   func(fleet.Update, func(func() *fleet.UpdateReport, string)) (fleet.UpdateAck, error)
 		stage string
 		want  string
-		code  int // what the Fleet page's list shows for it, in place of the sentence
+		code  int
 	}{
 		{"never takes a piece", func(p fleet.Update, _ func(func() *fleet.UpdateReport, string)) (fleet.UpdateAck, error) {
 			return fleet.UpdateAck{}, nil
@@ -786,7 +726,6 @@ func TestFleetUpdateHostileChildren(t *testing.T) {
 	}
 }
 
-// What is refused before a byte is fetched.
 func TestFleetUpdateStartRefusals(t *testing.T) {
 	r := newUpdateRig(t)
 	k, _ := r.kid("web1", func(p fleet.Update, _ func(func() *fleet.UpdateReport, string)) (fleet.UpdateAck, error) {
@@ -816,8 +755,6 @@ func TestFleetUpdateStartRefusals(t *testing.T) {
 		t.Error("a refused update left a state behind")
 	}
 
-	// A machine too old to say its processor, a release with no source, and
-	// one older than the machine runs: refused before anything is fetched.
 	for _, tc := range []struct {
 		name string
 		st   fleet.MachineStatus
@@ -848,17 +785,11 @@ func TestFleetUpdateStartRefusals(t *testing.T) {
 	}
 }
 
-// A build of the operator's own goes to a machine in place of a release
-// (--build, TEN-552). Nothing is fetched and nothing is verified here: the
-// archive's name says its version, system and processor. One for another
-// system or processor is refused before anything is sent; a machine set to
-// trust its master's hash comes back on the build; and a machine that
-// verifies releases refuses it, and the operator is told what to set.
 func TestFleetUpdateFromABuild(t *testing.T) {
 	r := newUpdateRig(t)
 	var mu sync.Mutex
 	var behave kidUpdate
-	var openings []fleet.Update // the first piece of each send: the one with no data
+	var openings []fleet.Update
 	k, _ := r.kid("dev1", func(p fleet.Update, again func(func() *fleet.UpdateReport, string)) (fleet.UpdateAck, error) {
 		mu.Lock()
 		b := behave
@@ -890,7 +821,6 @@ func TestFleetUpdateFromABuild(t *testing.T) {
 	}
 	build := write(selfupdate.AssetName(v, runtime.GOOS, runtime.GOARCH))
 
-	// What is refused at once.
 	for _, tc := range []struct {
 		name string
 		o    fleetUpdateOpts
@@ -906,8 +836,6 @@ func TestFleetUpdateFromABuild(t *testing.T) {
 		}
 	}
 
-	// Another system's build, another processor's, and the version the
-	// machine runs: over before anything is sent.
 	otherOS, otherArch := "linux", "arm64"
 	if runtime.GOOS == "linux" {
 		otherOS = "darwin"
@@ -933,7 +861,6 @@ func TestFleetUpdateFromABuild(t *testing.T) {
 		t.Fatalf("a build that was refused was sent: %d sends", n)
 	}
 
-	// A machine that takes its master's hash comes back on the build.
 	set(func(p fleet.Update, again func(func() *fleet.UpdateReport, string)) (fleet.UpdateAck, error) {
 		ack := honest(p)
 		ack.Rule = string(fleet.UpdatesMaster)
@@ -960,13 +887,10 @@ func TestFleetUpdateFromABuild(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(r.updates.dataDir, "fleet-updates")); err == nil {
 		t.Error("a build made the master fetch a release")
 	}
-	// The same build again: it runs it already.
 	if again := r.result(k, fleetUpdateOpts{build: build}); again.Stage != fleetUpdDone || !strings.Contains(strings.Join(again.Lines, "\n"), "already runs "+v) || len(sent()) != 1 {
 		t.Errorf("the same build again: %s %q, %d sends", again.Stage, again.Lines, len(sent()))
 	}
 
-	// A machine that verifies releases refuses a build on its first piece, in
-	// its own words, and the operator is told what makes it take one.
 	set(func(fleet.Update, func(func() *fleet.UpdateReport, string)) (fleet.UpdateAck, error) {
 		return fleet.UpdateAck{}, errors.New("the master sent no release checksums or signature with the update")
 	})
@@ -978,9 +902,6 @@ func TestFleetUpdateFromABuild(t *testing.T) {
 	}
 }
 
-// The command line asks the running Tenant, goes on past a machine that is
-// refused, and says which were not updated; with no Tenant to ask it sends
-// nothing and says why.
 func TestFleetUpdateCommandLine(t *testing.T) {
 	var mu sync.Mutex
 	polls := map[string]int{}
@@ -1025,21 +946,17 @@ func TestFleetUpdateCommandLine(t *testing.T) {
 	if out.String() != want || exitCode(err) != 1 || !strings.Contains(err.Error(), "2 of 2 machines were not updated") {
 		t.Errorf("printed:\n%s\nwant:\n%s\nerr %v", out.String(), want, err)
 	}
-	// No Tenant answers.
 	h.base = "http://127.0.0.1:1"
 	out.Reset()
 	if err := h.update(context.Background(), &out, []fleet.Machine{{ID: "m1", Name: "alpha"}}, fleetUpdateOpts{}); err == nil || !strings.Contains(err.Error(), "nothing was sent") {
 		t.Errorf("with nobody to ask: %v", err)
 	}
-	// The wrong token.
 	h.base, h.token = hub.URL, "nope"
 	if err := h.update(context.Background(), &out, []fleet.Machine{{ID: "m1", Name: "alpha"}}, fleetUpdateOpts{}); err == nil || !strings.Contains(err.Error(), "401") {
 		t.Errorf("with the wrong token: %v", err)
 	}
 }
 
-// Doctor on a master: one check per machine that is not revoked, from what the
-// running Tenant that holds the fleet says.
 func TestFleetDoctorChecks(t *testing.T) {
 	prevV := version.Version
 	version.Version = "2.0.0"
@@ -1083,7 +1000,7 @@ func TestFleetDoctorChecks(t *testing.T) {
 	}{
 		"behind":   {statusWarn, []string{"runs 1.0.0, behind this master's 2.0.0", "its last update did not go through", "memory not known: known to the process that holds the fleet"}},
 		"gone":     {statusWarn, []string{"not reachable: offline, last seen"}},
-		"unserved": {statusFail, []string{"speaks link version 0"}}, // the one this master does not serve today
+		"unserved": {statusFail, []string{"speaks link version 0"}},
 		"keyless":  {statusFail, []string{"memory needs the recovery key: key b0b"}},
 		"same":     {statusOK, []string{"runs 2.0.0, as this master does", "memory in step"}},
 		"waits":    {statusWarn, []string{"waiting for confirmation"}},
@@ -1102,19 +1019,15 @@ func TestFleetDoctorChecks(t *testing.T) {
 		!strings.HasPrefix(got["keyless"].Fix, "tenant fleet recover keyless ") {
 		t.Errorf("the fixes: %q, %q, %q", got["behind"].Fix, got["unserved"].Fix, got["keyless"].Fix)
 	}
-	// A Tenant that does not hold the fleet cannot say who is online.
 	held.set(false)
 	if r := run()["same"]; r.Status != statusSkip || !strings.Contains(r.Detail, "does not hold the fleet") {
 		t.Errorf("held elsewhere: %s %q", r.Status.tag(), r.Detail)
 	}
-	// Nobody to ask.
 	api.Close()
 	if r := run()["same"]; r.Status != statusSkip || !strings.Contains(r.Detail, "no running Tenant answers") {
 		t.Errorf("no Tenant: %s %q", r.Status.tag(), r.Detail)
 	}
 
-	// The checks themselves: one per machine of the fleet that is not
-	// revoked, and none on a Tenant with no fleet.
 	if n := len(fleetDoctorChecks(t.TempDir())); n != 0 {
 		t.Errorf("%d fleet checks on a Tenant with no fleet", n)
 	}
@@ -1141,11 +1054,6 @@ type atomicBool struct {
 func (b *atomicBool) set(v bool) { b.mu.Lock(); b.v = v; b.mu.Unlock() }
 func (b *atomicBool) get() bool  { b.mu.Lock(); defer b.mu.Unlock(); return b.v }
 
-// FuzzChildUpdatePieces sends a child's updater an archive in pieces of any
-// size, at any offset, with the right hash or a wrong one. Whatever arrives,
-// nothing is unpacked unless the whole archive hashes to what it was sent
-// with, a whole archive with the wrong hash is not kept, and the updater
-// never says it holds more than the archive's size.
 func FuzzChildUpdatePieces(f *testing.F) {
 	f.Add([]byte("PK\x03\x04 not really"), uint16(3), int8(0), true)
 	f.Add([]byte{0x1f, 0x8b, 8, 0, 0, 0}, uint16(1), int8(-2), true)
@@ -1191,9 +1099,6 @@ func FuzzChildUpdatePieces(f *testing.F) {
 	})
 }
 
-// A fleet machine's swap takes the verdict of what its checks found
-// (TEN-636): checks that add up to no case install nothing and move nothing,
-// the rollback point included; the master's hash under `updates master` does.
 func TestChildSwapTakesOnlyAVerdict(t *testing.T) {
 	dir := t.TempDir()
 	exe, staged := filepath.Join(dir, exeName()), filepath.Join(dir, "staged")
@@ -1203,9 +1108,6 @@ func TestChildSwapTakesOnlyAVerdict(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// What a driver can have of the checks comes from selfupdate alone, which
-	// records only a check it ran: nothing checked, and a hash not yet found
-	// to hold, are no case.
 	sha, err := selfupdate.SHA256(staged)
 	if err != nil {
 		t.Fatal(err)
@@ -1238,11 +1140,6 @@ func TestChildSwapTakesOnlyAVerdict(t *testing.T) {
 	}
 }
 
-// What an update unpacked is removed even when the file is still held for a
-// moment, as a binary that has just run is on Windows (first seen on CI's
-// Windows runner: the copy of a refused binary was still beside the installed
-// one when the refusal came back). On other systems an open file is no
-// obstacle, and this passes at the first try.
 func TestRemoveStageWaitsForAFileStillHeld(t *testing.T) {
 	exe := filepath.Join(t.TempDir(), "tenant")
 	stage := childStageDir(exe)
@@ -1263,8 +1160,6 @@ func TestRemoveStageWaitsForAFileStillHeld(t *testing.T) {
 	}
 }
 
-// An update whose answer was lost is worded by how: the link dropped, or,
-// with the link up, this Tenant could not read fleet.json (TEN-664).
 func TestALostUpdateAnswerIsWordedByHowItWasLost(t *testing.T) {
 	unread := fmt.Errorf("piece: %w", fleet.ErrAnswerUnread)
 	dropped := fmt.Errorf("piece: %w (the link went)", fleet.ErrOutcomeUnknown)

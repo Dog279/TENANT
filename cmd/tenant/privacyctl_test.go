@@ -71,8 +71,6 @@ func TestPrivacyRetentionSet(t *testing.T) {
 	}
 }
 
-// `tenant privacy retention set logs` reaches a running Tenant: its daily
-// sweep hands the hub the new retention, and the hub prunes with it (TEN-367).
 func TestPrivacyRetentionSetLogsAppliesLive(t *testing.T) {
 	cfg, data := t.TempDir(), t.TempDir()
 	h, err := logs.Open(filepath.Join(data, "logs"), logs.Options{})
@@ -100,7 +98,6 @@ func TestPrivacyRetentionSetLogsAppliesLive(t *testing.T) {
 	}
 }
 
-// logs.level raises the floor as well as lowering it (TEN-367).
 func TestLogsOptionsLevel(t *testing.T) {
 	t.Setenv("TENANT_LOG", "")
 	for in, want := range map[string]slog.Level{"": slog.LevelInfo, "debug": slog.LevelDebug, "warn": slog.LevelWarn, "warning": slog.LevelWarn, "ERROR": slog.LevelError, "loud": slog.LevelInfo} {
@@ -115,9 +112,6 @@ func TestLogsOptionsLevel(t *testing.T) {
 	}
 }
 
-// config.json's logs block becomes the store's budget: §6.2's defaults where
-// a key is unset, -1 lifting a limit, per_log over its class; the hub re-reads
-// it every housekeeper tick, so an edit applies with no restart (TEN-371).
 func TestLogsBudgetFromConfig(t *testing.T) {
 	cfg := t.TempDir()
 	write := func(logs string) {
@@ -199,7 +193,6 @@ func TestPrivacyForgetAsksThenForgets(t *testing.T) {
 	if countEps() != 0 {
 		t.Fatalf("forget --yes left the episode:\n%s", out.String())
 	}
-	// The deletion is filed in the install's privacy log, with its counts.
 	plog, _ := os.ReadFile(filepath.Join(data, "logs", "privacy", time.Now().Format("2006-01-02")+".log"))
 	if !strings.Contains(string(plog), "Privacy deletion (forget)") || !strings.Contains(string(plog), "delete 1 episodes (conversation turns)") {
 		t.Fatalf("privacy log:\n%s", plog)
@@ -266,7 +259,6 @@ func TestPrivacySessionsAndExport(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), "No sessions yet") {
-		// The seeded episode has no session; the listing only shows sessions.
 		t.Fatalf("sessions:\n%s", out.String())
 	}
 	dir := filepath.Join(t.TempDir(), "export")
@@ -299,7 +291,7 @@ func TestRunRetentionAppliesConfiguredPeriods(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := &commonFlags{cfgDir: cfg, dataDir: data}
-	if err := runRetention(context.Background(), c); err != nil { // nothing configured: nothing pruned
+	if err := runRetention(context.Background(), c); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(old); err != nil {
@@ -322,8 +314,6 @@ func TestRunRetentionAppliesConfiguredPeriods(t *testing.T) {
 		t.Fatal("a recent screenshot was pruned")
 	}
 
-	// The sweep is an activity in the privacy log; the deletion it runs is
-	// one too, under it, and counts what it removed.
 	entries, _ := h.Snapshot()
 	var got []string
 	for _, e := range entries {
@@ -332,7 +322,7 @@ func TestRunRetentionAppliesConfiguredPeriods(t *testing.T) {
 	want := []string{
 		"privacy/1001 start Retention sweep", "privacy/1002 start Privacy deletion (retention)",
 		"privacy/1003  delete 1 screenshots", "privacy/1002 stop Privacy deletion (retention)",
-		"security/4801  Privacy deletion (retention) by the tenant: delete 1 screenshots", // TEN-398
+		"security/4801  Privacy deletion (retention) by the tenant: delete 1 screenshots",
 		"privacy/1001 stop Retention sweep",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
@@ -342,7 +332,6 @@ func TestRunRetentionAppliesConfiguredPeriods(t *testing.T) {
 		t.Errorf("the deletion is not under the sweep: %v", entries)
 	}
 
-	// A config.json that cannot be read fails the sweep, where it was skipped silently.
 	if err := os.WriteFile(launchConfigPath(cfg), []byte(`{`), 0o600); err != nil {
 		t.Fatal(err)
 	}

@@ -26,61 +26,46 @@ const (
 	defaultRetention    = 30 * 24 * time.Hour
 	defaultMaxField     = 4096
 	defaultMaxFileBytes = 64 << 20
-	backfillLines       = 300       // lines re-read per source from its newest file at start / discovery
-	backfillMaxBytes    = 512 << 10 // and at most this much of that file
-	tailReadMax         = 1 << 20   // per tick, per foreign file
+	backfillLines       = 300
+	backfillMaxBytes    = 512 << 10
+	tailReadMax         = 1 << 20
 	scanEvery           = 5 * time.Second
 	tailEvery           = time.Second
 	pruneEvery          = time.Hour
 	sourcesScanMinGap   = 2 * time.Second
 )
 
-// Options tunes a Hub. Zero values pick the defaults noted per field.
 type Options struct {
-	RingCap       int           // retained entries for the feed (0 ⇒ 10000)
-	Retention     time.Duration // files older than this are deleted (0 ⇒ 30 days; <0 ⇒ never)
-	MaxFieldBytes int           // per-value cap in files + ring (0 ⇒ 4096; <0 ⇒ unlimited)
-	MaxFileBytes  int64         // a day's file rolls to <day>.N.log past this (0 ⇒ 64 MiB)
-	MinLevel      slog.Level    // records below this are dropped (zero ⇒ INFO; use slog.LevelDebug for everything)
+	RingCap       int
+	Retention     time.Duration
+	MaxFieldBytes int
+	MaxFileBytes  int64
+	MinLevel      slog.Level
 	Now           func() time.Time
-	// Budget returns the log book's retention settings. The housekeeper
-	// reads it every tick, so a changed config.json applies without a
-	// restart (nil ⇒ store.DefaultBudget).
-	Budget func() store.Budget
-	// RateLimit returns each provider and event ID's rate limit, read the
-	// same way (nil or 0 ⇒ 100 a second in bursts of 500; <0 ⇒ none).
-	RateLimit func() (perSecond float64, burst int)
-	// AuditDeny reports whether logs.security.on_failure is deny. It is read
-	// each time a Security record fails to commit, so an edit applies at
-	// once (nil ⇒ continue). audit.go.
-	AuditDeny func() bool
+	Budget        func() store.Budget
+	RateLimit     func() (perSecond float64, burst int)
+	AuditDeny     func() bool
 }
 
-// SourceInfo describes one source (= one folder = one dashboard tab).
 type SourceInfo struct {
 	Name   string
-	Native bool      // written by this process; false = a folder discovered on disk and tailed
-	Count  int       // entries currently retained in the ring
-	LastAt time.Time // newest retained entry
-	Err    string    // last file write / tail error ("" when healthy)
+	Native bool
+	Count  int
+	LastAt time.Time
+	Err    string
 }
 
-// FileInfo describes one file inside a source folder.
 type FileInfo struct {
 	Name    string
 	Size    int64
 	ModTime time.Time
 }
 
-// Hub is the single log sink. Safe for concurrent use. Open one per process
-// (Install it for package-level For loggers), Start it in daemons so folders
-// dropped by other processes get discovered and tailed, Close it on exit.
 type Hub struct {
-	root  string // "" ⇒ memory-only (ring, no files, no discovery)
+	root  string
 	opts  Options
-	epoch string // names this hub's Seq numbering, which starts at 1 on every Open
+	epoch string
 
-	// scrub runs on every entry before the value cap, the ring and the files.
 	scrub Scrubber
 
 	mu       sync.Mutex
@@ -89,18 +74,18 @@ type Hub struct {
 	sources  map[string]*source
 	lastScan time.Time
 	closed   bool
-	subs     map[chan struct{}]struct{} // one wake-up channel per Subscribe
+	subs     map[chan struct{}]struct{}
 	stop     chan struct{}
 	stopOnce sync.Once
 	wg       sync.WaitGroup
 
-	pipe atomic.Pointer[pipeline] // set once a store is attached (pipeline.go)
-	hk   housekeeper              // housekeeper.go
-	lb   logbook                  // logbook.go
+	pipe atomic.Pointer[pipeline]
+	hk   housekeeper
+	lb   logbook
 
-	foreignSizes map[string]int64 // each foreign file's size at the intake's last run (intake.go)
+	foreignSizes map[string]int64
 
-	auditFails atomic.Int64 // Security records not written since the last one that was (audit.go)
+	auditFails atomic.Int64
 }
 
 type source struct {
@@ -111,21 +96,16 @@ type source struct {
 	lastAt time.Time
 	err    string
 
-	// native writer
 	f     *os.File
 	fday  string
 	fidx  int
 	fsize int64
 
-	// foreign tail (a folder some other process writes)
 	tailPath string
 	tailOff  int64
 	partial  []byte
 }
 
-// Open creates (or reopens) the hub rooted at root. root == "" gives a
-// memory-only hub (tests, or a process with no data dir): the ring works, files
-// and discovery are off. The root directory is created if missing.
 func Open(root string, opts Options) (*Hub, error) {
 	if opts.RingCap <= 0 {
 		opts.RingCap = defaultRingCap
@@ -151,7 +131,7 @@ func Open(root string, opts Options) (*Hub, error) {
 	return &Hub{
 		root:    root,
 		opts:    opts,
-		epoch:   runtrace.BootID(), // one hub per process
+		epoch:   runtrace.BootID(),
 		next:    1,
 		sources: map[string]*source{},
 		subs:    map[chan struct{}]struct{}{},
@@ -159,21 +139,13 @@ func Open(root string, opts Options) (*Hub, error) {
 	}, nil
 }
 
-// NewMemory is Open("", …) for tests and file-less callers: a ring of the given
-// capacity, no disk.
 func NewMemory(capacity int) *Hub {
 	h, _ := Open("", Options{RingCap: capacity})
 	return h
 }
 
-// Root is the on-disk log directory ("" for a memory-only hub).
 func (h *Hub) Root() string { return h.root }
 
-// Start backfills the ring from the newest file of every existing source
-// folder (so the feed shows history from before this process started), then
-// runs the background loops — folder discovery, foreign-file tailing and
-// retention pruning — until ctx is done or Close is called. No-op for a
-// memory-only hub.
 func (h *Hub) Start(ctx context.Context) {
 	if h.root == "" {
 		return
@@ -235,15 +207,14 @@ func (h *Hub) run(ctx context.Context) {
 	}
 }
 
-// Close stops the loops and closes every open file. Idempotent.
 func (h *Hub) Close() error {
 	h.stopOnce.Do(func() { close(h.stop) })
-	h.wg.Wait() // the housekeeper first: its tasks use the store
+	h.wg.Wait()
 	if p := h.pipe.Swap(nil); p != nil {
-		p.close() // flushes into the files and the store while they are open
+		p.close()
 	}
 	if h.Degraded() != "" {
-		h.markMirrorOnly("") // this process no longer runs at all
+		h.markMirrorOnly("")
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -259,17 +230,12 @@ func (h *Hub) Close() error {
 
 func (h *Hub) now() time.Time { return h.opts.Now() }
 
-// Log records one entry: it is written to <root>/<source>/<day>.log, appended
-// to the ring with the next sequence number, and open feeds are woken. An
-// unknown source is created on the spot (folder + tab). Never blocks on a
-// reader and never panics: a file that cannot be written is noted on the
-// source (SourceInfo.Err) and the entry still reaches the ring.
 func (h *Hub) Log(e Entry) {
 	if e.Level < h.opts.MinLevel && !h.debugging(e.Source) {
 		return
 	}
 	if p := h.pipe.Load(); p != nil && p.logEntry(e) {
-		return // the pipeline scrubs, caps, mirrors and commits it
+		return
 	}
 	e.Source = cleanSource(e.Source)
 	if e.At.IsZero() {
@@ -290,8 +256,6 @@ func (h *Hub) Log(e Entry) {
 	h.wake()
 }
 
-// Logf is Log for a plain message: Logf("discord", slog.LevelInfo, "relay up", "guild", id).
-// kv are alternating key, value pairs (values are fmt.Sprint-ed).
 func (h *Hub) Logf(source string, level slog.Level, msg string, kv ...any) {
 	e := Entry{Source: source, Level: level, Msg: msg}
 	for i := 0; i+1 < len(kv); i += 2 {
@@ -300,11 +264,6 @@ func (h *Hub) Logf(source string, level slog.Level, msg string, kv ...any) {
 	h.Log(e)
 }
 
-// sourceLocked returns the source record for name, creating it on first use.
-// native=true marks it as written by this process; a folder previously tailed
-// as foreign is drained to EOF first so nothing it already holds is lost, then
-// tailing stops (we are the writer now, and would otherwise re-read our own
-// lines).
 func (h *Hub) sourceLocked(name string, native bool) *source {
 	s := h.sources[name]
 	if s == nil {
@@ -338,7 +297,7 @@ func (h *Hub) appendLocked(e Entry) {
 				os.count--
 			}
 		}
-		h.ring = h.ring[over:] // Seq stays monotonic; a cursor never goes stale
+		h.ring = h.ring[over:]
 	}
 }
 
@@ -353,10 +312,6 @@ func (h *Hub) wake() {
 	}
 }
 
-// Subscribe returns a wake-up channel of the caller's own and a cancel func
-// that drops it. Every write wakes every subscriber; wake-ups coalesce, so a
-// receive means "new entries exist — call Since". Subscribe before the first
-// Since for a gap-free live tail.
 func (h *Hub) Subscribe() (<-chan struct{}, func()) {
 	ch := make(chan struct{}, 1)
 	h.mu.Lock()
@@ -369,14 +324,8 @@ func (h *Hub) Subscribe() (<-chan struct{}, func()) {
 	}
 }
 
-// Epoch names this hub's sequence numbering. Seq starts again at 1 each time
-// a hub opens, so a cursor is only meaningful with the epoch it came from: a
-// client holding another epoch's cursor re-syncs from the start of the ring.
 func (h *Hub) Epoch() string { return h.epoch }
 
-// Since returns every retained entry with Seq > cursor (oldest first) plus the
-// new head cursor to pass next time. A cursor older than the ring returns the
-// whole ring (the caller backfills what survived). Lossless within retention.
 func (h *Hub) Since(cursor uint64) ([]Entry, uint64) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -384,28 +333,20 @@ func (h *Hub) Since(cursor uint64) ([]Entry, uint64) {
 	if len(h.ring) == 0 || cursor >= head {
 		return nil, head
 	}
-	// Binary search: the ring is Seq-sorted.
 	i := sort.Search(len(h.ring), func(i int) bool { return h.ring[i].Seq > cursor })
 	out := make([]Entry, len(h.ring)-i)
 	copy(out, h.ring[i:])
 	return out, head
 }
 
-// Snapshot returns the full retained backlog (oldest first) + the head cursor.
 func (h *Hub) Snapshot() ([]Entry, uint64) { return h.Since(0) }
 
-// Head is the current head cursor.
 func (h *Hub) Head() uint64 {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.next - 1
 }
 
-// Sources lists every known source — natively written this run, seeded from
-// disk at start, or discovered since — in display order: the built-in
-// subsystems first (turns, sub-agents, approvals, the channels…), then any
-// custom source alphabetically. A folder created by another process shows up
-// here within a couple of seconds.
 func (h *Hub) Sources() []SourceInfo {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -424,9 +365,6 @@ func (h *Hub) Sources() []SourceInfo {
 	return out
 }
 
-// preferredOrder pins the built-in subsystems to a stable, meaningful order in
-// the dashboard's tab row; everything else follows alphabetically. Its keys
-// are Tenant's own sources (Builtin).
 var preferredOrder = map[string]int{
 	"turns": 0, "subagents": 1, "approvals": 2, "discord": 3, "imessage": 4, "cron": 5,
 	"eval": 6, "improve": 7, "model": 8, "route": 9, "memory": 10, "mcp": 11,
@@ -434,16 +372,11 @@ var preferredOrder = map[string]int{
 	"system": 99,
 }
 
-// Builtin reports whether name is one of Tenant's own sources. The logging
-// API refuses to write into them, so an outside script can't forge an
-// approval or a turn.
 func Builtin(name string) bool {
 	_, ok := preferredOrder[name]
 	return ok
 }
 
-// SourceLess is the tab/display ordering: built-ins in preferredOrder, then
-// custom sources alphabetically, "system" last.
 func SourceLess(a, b string) bool {
 	ra, oka := preferredOrder[a]
 	rb, okb := preferredOrder[b]
@@ -457,8 +390,6 @@ func SourceLess(a, b string) bool {
 	}
 	return a < b
 }
-
-// --- files ------------------------------------------------------------------
 
 func (h *Hub) writeLocked(s *source, at time.Time, line string) {
 	day := at.Format("2006-01-02")
@@ -486,9 +417,6 @@ func (h *Hub) writeLocked(s *source, at time.Time, line string) {
 	s.err = ""
 }
 
-// rollLocked switches the writer to the given day's file, resuming on the
-// newest size-rolled segment that already exists for that day (so a restart
-// keeps appending where the last run stopped rather than reopening segment 0).
 func (h *Hub) rollLocked(s *source, day string) {
 	if s.f != nil {
 		_ = s.f.Close()
@@ -511,10 +439,8 @@ func (h *Hub) rollLocked(s *source, day string) {
 	}
 }
 
-// segmentRe matches our own file names: <day>.log or <day>.<n>.log.
 var segmentRe = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2})(?:\.(\d+))?\.log$`)
 
-// splitSegment parses a daily file name into its day and segment index.
 func splitSegment(name string) (day string, idx int, ok bool) {
 	m := segmentRe.FindStringSubmatch(name)
 	if m == nil {
@@ -530,8 +456,6 @@ func splitSegment(name string) (day string, idx int, ok bool) {
 	return m[1], idx, true
 }
 
-// fileLess orders a folder listing newest first: daily files by day then
-// segment index (descending), then any other names descending.
 func fileLess(a, b string) bool {
 	da, ia, oka := splitSegment(a)
 	db, ib, okb := splitSegment(b)
@@ -570,12 +494,8 @@ func (h *Hub) openFileLocked(s *source, day string) {
 	s.f, s.fday, s.fsize = f, day, size
 }
 
-// fileRe is the shape of a readable file name inside a source folder: no
-// separators, no leading dot, a log/txt suffix.
 var fileRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.(log|txt)$`)
 
-// Files lists the files in a source folder, newest name first (daily files
-// sort chronologically by name).
 func (h *Hub) Files(source string) ([]FileInfo, error) {
 	if h.root == "" {
 		return nil, nil
@@ -605,9 +525,6 @@ func (h *Hub) Files(source string) ([]FileInfo, error) {
 	return out, nil
 }
 
-// statOpen stats a file through a handle. On Windows the directory listing
-// reports a stale size for a file another handle still has open, which is
-// exactly today's file while the hub appends to it.
 func statOpen(path string) (os.FileInfo, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -617,9 +534,6 @@ func statOpen(path string) (os.FileInfo, error) {
 	return f.Stat()
 }
 
-// OpenFile opens one file of a source for reading (raw view / download). Both
-// names are validated to their strict shapes, so a request can never reach
-// outside the source folder.
 func (h *Hub) OpenFile(source, name string) (io.ReadCloser, FileInfo, error) {
 	if h.root == "" {
 		return nil, FileInfo{}, os.ErrNotExist
@@ -639,16 +553,8 @@ func (h *Hub) OpenFile(source, name string) (io.ReadCloser, FileInfo, error) {
 	return f, FileInfo{Name: name, Size: st.Size(), ModTime: st.ModTime()}, nil
 }
 
-// --- discovery + tailing ------------------------------------------------------
-
-// recordDirs hold records, not logs: serve's and the TUI's boot records,
-// crash dumps waiting to be filed (TEN-365), the store's archives (TEN-371)
-// and the spool (spool.go). Tailed as sources, a dump would flood the feed
-// one stack line at a time.
 var recordDirs = map[string]bool{"boots": true, "crash": true, "archive": true, spoolDir: true}
 
-// scanLocked registers every valid folder under root not yet known as a
-// FOREIGN source (some other process writes it) and returns the new ones.
 func (h *Hub) scanLocked() []*source {
 	h.lastScan = h.now()
 	ents, err := os.ReadDir(h.root)
@@ -679,8 +585,6 @@ func (h *Hub) scanTick() {
 	for _, s := range h.scanLocked() {
 		seed = append(seed, h.tailInitLocked(s)...)
 	}
-	// A foreign source's newest file may have changed (a new day, a rotation):
-	// finish the old one, then follow the new one from its start.
 	for _, s := range h.sources {
 		if s.native {
 			continue
@@ -722,9 +626,6 @@ func (h *Hub) tailTick() {
 	}
 }
 
-// tailInitLocked seeds a source from the tail of its newest file (the last
-// backfillLines lines) and positions the foreign tail at EOF. Returns the
-// seed entries (not yet appended — the caller orders them).
 func (h *Hub) tailInitLocked(s *source) []Entry {
 	newest := newestFile(s.dir)
 	if newest == "" {
@@ -741,8 +642,6 @@ func (h *Hub) tailInitLocked(s *source) []Entry {
 	return out
 }
 
-// tailReadLocked ingests whatever a foreign file gained since the last read.
-// Returns the number of entries appended.
 func (h *Hub) tailReadLocked(s *source) int {
 	if s.tailPath == "" {
 		return 0
@@ -752,7 +651,7 @@ func (h *Hub) tailReadLocked(s *source) int {
 		s.err = "tail: " + err.Error()
 		return 0
 	}
-	if st.Size() < s.tailOff { // truncated / rewritten: start over
+	if st.Size() < s.tailOff {
 		s.tailOff, s.partial = 0, nil
 	}
 	if st.Size() == s.tailOff {
@@ -793,10 +692,6 @@ func (h *Hub) tailReadLocked(s *source) int {
 	return n
 }
 
-// lineEntry turns one line read from disk into a ring entry. A line in our
-// format parses fully; anything else (a script's free-form output) is kept
-// verbatim as an INFO message stamped now — never dropped. The folder, not the
-// line, decides the source.
 func (h *Hub) lineEntry(s *source, line string) (Entry, bool) {
 	line = strings.TrimRight(line, "\r")
 	if strings.TrimSpace(line) == "" {
@@ -810,14 +705,9 @@ func (h *Hub) lineEntry(s *source, line string) (Entry, bool) {
 	if e.Level < h.opts.MinLevel {
 		return Entry{}, false
 	}
-	// Older files and other writers may hold secrets. ponytail: the line is
-	// scrubbed whole under h.mu (at most tailReadMax a tick); window it as Log
-	// does if a flooding foreign writer ever shows up.
 	return h.scrub.Entry(e, 0), true
 }
 
-// newestFile picks the file to follow in a folder: the most recently modified
-// readable log file ("" when none).
 func newestFile(dir string) string {
 	ents, err := os.ReadDir(dir)
 	if err != nil {
@@ -840,8 +730,6 @@ func newestFile(dir string) string {
 	return best
 }
 
-// tailLines returns the last n complete lines of path (reading at most
-// maxBytes from its end) and the file's size.
 func tailLines(path string, n int, maxBytes int64) ([]string, int64) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -865,7 +753,7 @@ func tailLines(path string, n int, maxBytes int64) ([]string, int64) {
 		return nil, size
 	}
 	text := string(buf)
-	if start > 0 { // drop the partial first line
+	if start > 0 {
 		if nl := strings.IndexByte(text, '\n'); nl >= 0 {
 			text = text[nl+1:]
 		} else {
@@ -882,11 +770,6 @@ func tailLines(path string, n int, maxBytes int64) ([]string, int64) {
 	return lines, size
 }
 
-// --- retention ----------------------------------------------------------------
-
-// SetRetention changes a running hub's retention (as Options.Retention: 0 ⇒
-// 30 days, <0 ⇒ never) and prunes with it at once, so a new setting needs no
-// restart.
 func (h *Hub) SetRetention(d time.Duration) {
 	if d == 0 {
 		d = defaultRetention
@@ -899,12 +782,6 @@ func (h *Hub) SetRetention(d time.Duration) {
 
 var dayPrefixRe = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2})`)
 
-// pruneLocked deletes files older than the retention window in every source
-// folder (by the date in the file name when it has one, else by mtime): with
-// a store attached, its log's MaxAge (§6.3). The file currently being written
-// or tailed is never removed. It returns how many old files it could not
-// delete because another process has them open (Windows); the next prune
-// tries again.
 func (h *Hub) pruneLocked() (busy int) {
 	if h.root == "" {
 		return 0
@@ -936,7 +813,7 @@ func (h *Hub) pruneLocked() (busy int) {
 			var stamp time.Time
 			if m := dayPrefixRe.FindStringSubmatch(e.Name()); m != nil {
 				if d, derr := time.ParseInLocation("2006-01-02", m[1], time.Local); derr == nil {
-					stamp = d.Add(24 * time.Hour) // the day's file is "written" until the day ends
+					stamp = d.Add(24 * time.Hour)
 				}
 			}
 			if stamp.IsZero() {

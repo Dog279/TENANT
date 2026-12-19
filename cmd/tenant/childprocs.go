@@ -7,12 +7,6 @@ import (
 	"time"
 )
 
-// sweepChromeProfiles removes the web bridge's leftover Chrome profile
-// folders (chromedp-runner*) under tmp that no running Chrome holds (TEN-401).
-// A hard-killed Tenant never ran the session's cleanup, so each kill left one
-// behind. inUse reports whether a running Chrome still holds dir. A folder
-// touched in the last two minutes is skipped: another Tenant's Chrome may be
-// starting in it and not hold its lock yet.
 func sweepChromeProfiles(tmp string, inUse func(dir string) bool) int {
 	dirs, _ := filepath.Glob(filepath.Join(tmp, "chromedp-runner*"))
 	n := 0

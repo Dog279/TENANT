@@ -14,13 +14,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Windows doesn't tie a child to its parent: a hard kill of tenant.exe (a
-// service stop, Task Manager, taskkill /F) left its headless Chrome tree, and
-// any other child, running (TEN-401). Tenant joins a job that kills everything
-// in it when its last handle closes. The handle is held for the process's
-// life, so the OS reaps the tree however tenant.exe ends. A child that must
-// outlive Tenant (the user's browser for a sign-in) breaks away.
-//
 //lint:ignore U1000 never read: it names the handle that is left open
 var childJob windows.Handle
 
@@ -46,14 +39,11 @@ func killChildrenOnExit() {
 	sweepChromeProfiles(os.TempDir(), chromeHoldsProfile)
 }
 
-// chromeHoldsProfile: a running Chrome keeps dir\lockfile open without
-// delete sharing, so removing it fails while that Chrome lives.
 func chromeHoldsProfile(dir string) bool {
 	err := os.Remove(filepath.Join(dir, "lockfile"))
 	return err != nil && !errors.Is(err, os.ErrNotExist)
 }
 
-// breakAway lets cmd outlive Tenant instead of dying with its job.
 func breakAway(cmd *exec.Cmd) {
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}

@@ -21,7 +21,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// The structs SendInput reads are laid out as Windows lays out INPUT.
 func TestInputIsLaidOutAsWindowsReadsIt(t *testing.T) {
 	if n := unsafe.Sizeof(winInput{}); n != 40 {
 		t.Errorf("INPUT is %d bytes, want 40", n)
@@ -38,8 +37,6 @@ func TestInputIsLaidOutAsWindowsReadsIt(t *testing.T) {
 	}
 }
 
-// Every key a Step can carry is a key on Windows: a code of its own, a
-// letter or digit, or a mark found on the layout in use.
 func TestEveryKeyCanBePressed(t *testing.T) {
 	layout := winLayout()
 	seen := map[uint16]string{}
@@ -71,8 +68,6 @@ func TestEveryKeyCanBePressed(t *testing.T) {
 	}
 }
 
-// An absolute move names a pixel in units of 1/65536 of the screen; the unit
-// chosen must land on that pixel exactly, on any display arrangement.
 func TestAnAbsoluteMoveLandsOnItsPixel(t *testing.T) {
 	for _, c := range []struct{ origin, size int32 }{{0, 1920}, {0, 3840}, {-1920, 3840}, {-1080, 4000}, {0, 1366}, {0, 7}} {
 		for px := c.origin; px < c.origin+c.size; px++ {
@@ -84,8 +79,6 @@ func TestAnAbsoluteMoveLandsOnItsPixel(t *testing.T) {
 	}
 }
 
-// rec is a winIO that sends nothing: it records what would go and where the
-// pointer would move, with the keyboard always the target's.
 type rec struct {
 	in    []winInput
 	moves []Point
@@ -128,8 +121,6 @@ func runPlan(t *testing.T, steps []Step, r *rec) error {
 	return p.run(Target{PID: 1}, r.io())
 }
 
-// A chord holds its modifiers around its key and lets them go after; the
-// arrows are sent as the arrow keys, not the number pad's.
 func TestAChordHoldsItsModifiersAndLetsGo(t *testing.T) {
 	var r rec
 	if err := runPlan(t, press(Ctrl|Shift, "s"), &r); err != nil {
@@ -151,9 +142,6 @@ func TestAChordHoldsItsModifiersAndLetsGo(t *testing.T) {
 	}
 }
 
-// Text is typed with the keys that make it on the layout, Shift held for a
-// capital, and what the layout has no key for goes as Unicode characters: an
-// emoji as its two UTF-16 halves. A newline is the Enter key.
 func TestTextIsTypedAsCharacters(t *testing.T) {
 	layout := winLayout()
 	if _, ok := winKeyFor('a', layout, false); !ok {
@@ -173,8 +161,6 @@ func TestTextIsTypedAsCharacters(t *testing.T) {
 	if got := r.keys(); !slices.Equal(got, want) {
 		t.Errorf("Te✓😀, Enter, z sends %q, want %q", got, want)
 	}
-	// One character per call: Notepad reads a batch of characters slower than
-	// they arrive, and then shows some of them as others.
 	calls := 0
 	io := r.io()
 	io.post = func(in []winInput) error {
@@ -200,8 +186,6 @@ func TestTextIsTypedAsCharacters(t *testing.T) {
 	}
 }
 
-// A click is a move, then the press and the release where the move went.
-// The wheel turns the way the Step says: Windows counts up as positive.
 func TestPointerStepsAndTheWheel(t *testing.T) {
 	var r rec
 	if err := runPlan(t, click(10, 20, Right, 1, 0), &r); err != nil {
@@ -229,8 +213,6 @@ func TestPointerStepsAndTheWheel(t *testing.T) {
 	}
 }
 
-// A key that finds another program has taken the keyboard stops the rest,
-// and nothing is left held down.
 func TestWhatIsHeldIsLetGoWhenItStops(t *testing.T) {
 	r := rec{}
 	p, _ := winEvents(append(press(Ctrl, "a"), press(Ctrl, "c")...))
@@ -251,8 +233,6 @@ func TestWhatIsHeldIsLetGoWhenItStops(t *testing.T) {
 	}
 }
 
-// Keys aimed at a program that does not have the keyboard go nowhere. This
-// test's own process has no window, so it never has it.
 func TestKeysGoToTheirTargetOrNowhere(t *testing.T) {
 	if wall := winWall(); wall != "" {
 		t.Skip(wall)
@@ -268,8 +248,6 @@ func TestKeysGoToTheirTargetOrNowhere(t *testing.T) {
 	}
 }
 
-// The terminal Tenant runs in counts as one, whatever it is: its process is
-// one this process was started from.
 func TestTheProgramTenantRunsInIsATerminal(t *testing.T) {
 	up := winAncestors()
 	if len(up) == 0 || up[0] != os.Getppid() {
@@ -284,7 +262,7 @@ func TestTheProgramTenantRunsInIsATerminal(t *testing.T) {
 	for _, c := range [][2]string{
 		{`C:\Program Files\PowerShell\7\pwsh.exe`, ""}, {`C:\Users\x\AppData\Local\Programs\Microsoft VS Code\Code.exe`, ""},
 		{`C:\anything.exe`, "ConsoleWindowClass"}, {`C:\anything.exe`, "CASCADIA_HOSTING_WINDOW_CLASS"},
-		{`C:\Windows\System32\mmc.exe`, "MMCMainFrame"}, // Task Scheduler and the other management consoles
+		{`C:\Windows\System32\mmc.exe`, "MMCMainFrame"},
 	} {
 		if !winShell(c[0], c[1], 0) {
 			t.Errorf("%s (%s) is not treated as a terminal", c[0], c[1])
@@ -292,12 +270,8 @@ func TestTheProgramTenantRunsInIsATerminal(t *testing.T) {
 	}
 }
 
-// The Run dialog is a terminal: what is typed there runs as a command. The
-// driver knows it by the text box inside it, whose number is the same in
-// every language, so this builds a dialog with that box and ones that only
-// look like it. Nothing is shown on the screen.
 func TestTheRunDialogIsATerminal(t *testing.T) {
-	runtime.LockOSThread() // a window belongs to the thread that made it
+	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	create, destroy := user32.NewProc("CreateWindowExW"), user32.NewProc("DestroyWindow")
 	const wsPopup, wsChild = 0x80000000, 0x40000000
@@ -320,7 +294,7 @@ func TestTheRunDialogIsATerminal(t *testing.T) {
 		{"a window that is not a dialog", "Static", "ComboBox", winRunBox, false},
 	} {
 		top := window(c.top, wsPopup, 0, 0)
-		defer destroy.Call(top) // takes the box inside it along
+		defer destroy.Call(top)
 		window(c.box, wsChild, top, c.id)
 		if got := winRunDialog(top, winClass(top)); got != c.want {
 			t.Errorf("%s: taken for the Run dialog: %v, want %v", c.name, got, c.want)
@@ -335,10 +309,6 @@ func TestTheRunDialogIsATerminal(t *testing.T) {
 	}
 }
 
-// TestLiveRunDialog opens the real Run dialog, checks that the driver takes
-// it for a terminal, and closes it. Nothing is typed into it. The dialog is
-// the shell's own (shell32's RunFileDlg, the one Win+R, the Start button's
-// menu and Task Manager open), started from this process.
 func TestLiveRunDialog(t *testing.T) {
 	if os.Getenv("TENANT_LIVE_DESKTOP") != "1" {
 		t.Skip("set TENANT_LIVE_DESKTOP=1 to open the Run dialog for a moment and close it")
@@ -366,7 +336,7 @@ func TestLiveRunDialog(t *testing.T) {
 		t.Fatal(err)
 	}
 	closed := make(chan struct{})
-	go func() { // the call returns when the dialog closes
+	go func() {
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
 		_, _, _ = syscall.SyscallN(runFileDlg, 0, 0, 0, 0, 0, 0)
@@ -387,7 +357,7 @@ func TestLiveRunDialog(t *testing.T) {
 	if !tg.Shell || !errors.Is(tg.allows(keys), ErrTerminal) {
 		t.Errorf("the Run dialog is not a terminal to the Desk: %+v, typing: %v", tg, tg.allows(keys))
 	}
-	_, _, _ = user32.NewProc("PostMessageW").Call(h, 0x0010 /* WM_CLOSE */, 0, 0)
+	_, _, _ = user32.NewProc("PostMessageW").Call(h, 0x0010, 0, 0)
 	select {
 	case <-closed:
 	case <-time.After(5 * time.Second):
@@ -424,18 +394,6 @@ func TestStateSeesTheDisplays(t *testing.T) {
 	t.Logf("displays %+v; the keyboard is with %s (%+v, %v)", st.Displays, k, k, err)
 }
 
-// The real thing, on request: TENANT_LIVE_DESKTOP=1 go test -run Live ./internal/plugins/desktop
-// Run it from a terminal on an unlocked desktop. It does four things to it:
-//
-//   - takes a picture of every display, and keeps none of them;
-//   - moves the pointer to the middle of the main display;
-//   - starts Character Map, brings this terminal back to the front, and
-//     closes Character Map at the end;
-//   - presses Home in Character Map, once, which selects its first character.
-//
-// The last two are what happens after an operator answers a request in the
-// terminal: the keyboard is here, the action was approved for another
-// program, and that program has to be brought back before a key is sent.
 func TestLiveDesk(t *testing.T) {
 	if os.Getenv("TENANT_LIVE_DESKTOP") != "1" {
 		t.Skip("set TENANT_LIVE_DESKTOP=1 to take real pictures, move the real pointer, open Character Map and press Home in it")
@@ -496,7 +454,6 @@ func TestLiveDesk(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A key approved for Character Map, with the keyboard back here.
 	charmap := exec.Command("charmap.exe")
 	if err := charmap.Start(); err != nil {
 		t.Fatal(err)
@@ -532,11 +489,6 @@ func TestLiveDesk(t *testing.T) {
 	}
 }
 
-// Typing into a real program, on request: TENANT_LIVE_DESKTOP=1 go test -run LiveTyping ./internal/plugins/desktop
-// It opens Notepad on a new temporary file, types into it, saves it with
-// ctrl+s, closes that tab with ctrl+w, and checks the file holds exactly what
-// was typed. Text sent faster than Notepad reads it once came out as its last
-// character over and over.
 func TestLiveTyping(t *testing.T) {
 	if os.Getenv("TENANT_LIVE_DESKTOP") != "1" {
 		t.Skip("set TENANT_LIVE_DESKTOP=1 to open Notepad, type into it and save")
@@ -559,7 +511,7 @@ func TestLiveTyping(t *testing.T) {
 	if !strings.Contains(np.Title, "typing") {
 		t.Fatalf("Notepad did not come to the front with the file: %s has the keyboard", np)
 	}
-	time.Sleep(500 * time.Millisecond) // Notepad shows its title before its editor takes keys
+	time.Sleep(500 * time.Millisecond)
 	line := " - Hello from TENANT, café ✓ 😀 AbCdEf (x) [y] {z} mmm eeee 1234×5678\t"
 	want := strings.Repeat(line, 4)
 	start := time.Now()
@@ -584,10 +536,6 @@ func TestLiveTyping(t *testing.T) {
 	t.Logf("%d characters typed in %v", len([]rune(want))+5, typedIn.Round(time.Millisecond))
 }
 
-// Switching windows on request: TENANT_LIVE_DESKTOP=1 go test -run LiveFront ./internal/plugins/desktop
-// It opens Notepad on a new temporary file, finds it in the windows list,
-// brings the window that was in front before back over it, brings Notepad
-// forward again by its entry, closes it with ctrl+w, and checks it is gone.
 func TestLiveFront(t *testing.T) {
 	if os.Getenv("TENANT_LIVE_DESKTOP") != "1" {
 		t.Skip("set TENANT_LIVE_DESKTOP=1 to open Notepad and switch windows")

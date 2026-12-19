@@ -10,9 +10,6 @@ import (
 	"tenant/internal/model"
 )
 
-// fakeDisp is a minimal plugin that answers exactly one tool name with a canned
-// result; everything else is "unknown tool". Used to stand in for both the local
-// wiki dispatcher and a connected peer's dispatcher in federation tests.
 type fakeDisp struct {
 	tool   string
 	result string
@@ -33,7 +30,6 @@ func (f *fakeDisp) Dispatch(_ context.Context, call model.ToolCall) (string, boo
 	return f.result, f.isErr, f.err
 }
 
-// fakeMultiDisp answers several tool names from a result map.
 type fakeMultiDisp struct {
 	tools   []string
 	results map[string]string
@@ -87,7 +83,6 @@ func TestFederate_WikiSearchFansOut(t *testing.T) {
 	if !strings.Contains(out, "bar") {
 		t.Errorf("peer content missing: %q", out)
 	}
-	// Local-first: local content precedes the peer block.
 	if strings.Index(out, "Local notes") > strings.Index(out, "From peer") {
 		t.Errorf("local should precede peer block: %q", out)
 	}
@@ -138,7 +133,6 @@ func TestFederate_NoPeersPassthrough(t *testing.T) {
 
 func TestFederate_LocalErrorNotFederated(t *testing.T) {
 	m := New()
-	// Local search itself errors → we must NOT staple peer data onto an error.
 	m.Add("wiki", &fakeDisp{tool: "wiki_search", result: "wiki index unavailable", isErr: true})
 	peer := &fakeDisp{tool: "peer_wiki_search", result: "## Wiki results from mac (2)\n- bar"}
 	m.adoptPeer("mac", peer, nil)
@@ -184,7 +178,6 @@ func TestFederate_AwarenessDescription(t *testing.T) {
 		t.Errorf("baseDesc should remember the original description; got %q", m.baseDesc["wiki_search"])
 	}
 
-	// A second peer is named too, sorted.
 	m.adoptPeer("box", &fakeDisp{tool: "peer_wiki_search"}, nil)
 	desc = m.byName["wiki_search"].spec.Description
 	if !strings.Contains(desc, "box, mac") {
@@ -196,7 +189,7 @@ func TestAdoptPeer_ExposesNonFederatedHidesFederated(t *testing.T) {
 	m := New()
 	m.Add("wiki", &fakeDisp{tool: "wiki_search", result: "local notes"})
 	m.Add("memory", &fakeDisp{tool: "memory_search", result: "## Memory from me\n### Facts (1)\n- local mem"})
-	m.SetEnabled("memory_search", false) // ships disabled until a peer appears
+	m.SetEnabled("memory_search", false)
 	peer := &fakeMultiDisp{
 		tools: []string{"peer_wiki_search", "peer_memory_search", "peer_hello"},
 		results: map[string]string{
@@ -207,22 +200,18 @@ func TestAdoptPeer_ExposesNonFederatedHidesFederated(t *testing.T) {
 	}
 	m.adoptPeer("mac", peer, nil)
 
-	// Both federated counterparts are folded → not directly callable.
 	if _, ok := m.byName["peer_wiki_search"]; ok {
 		t.Error("peer_wiki_search should be hidden (folded into wiki_search)")
 	}
 	if _, ok := m.byName["peer_memory_search"]; ok {
 		t.Error("peer_memory_search should be hidden (folded into memory_search)")
 	}
-	// A genuinely non-federated peer tool stays reachable (no capability loss).
 	if _, ok := m.byName["peer_hello"]; !ok {
 		t.Fatal("non-federated peer_hello should be exposed")
 	}
-	// Adopting a memory-sharing peer brings the local memory_search live.
 	if !m.byName["memory_search"].enabled {
 		t.Error("memory_search should be enabled once a memory-capable peer is adopted")
 	}
-	// Both searches now fold the hidden peer counterparts in.
 	out, _, _ := dispatchTool(t, m, "wiki_search")
 	if !strings.Contains(out, "local notes") || !strings.Contains(out, `From peer "mac"`) {
 		t.Errorf("wiki_search should fold the peer in: %q", out)
@@ -234,12 +223,10 @@ func TestAdoptPeer_ExposesNonFederatedHidesFederated(t *testing.T) {
 }
 
 func TestFederate_MemorySearchTwoCountFormat(t *testing.T) {
-	// The memory format has TWO counts ("### Facts (2)\n### Episodes (0)"); a
-	// naive "(0)" check would wrongly drop a peer that has facts but no episodes.
 	m := New()
 	local := &fakeDisp{tool: "memory_search", result: "## Memory from me\n### Facts (1)\n- local fact"}
 	m.Add("memory", local)
-	m.SetEnabled("memory_search", false) // ships disabled
+	m.SetEnabled("memory_search", false)
 	peer := &fakeMultiDisp{
 		tools: []string{"peer_wiki_search", "peer_memory_search"},
 		results: map[string]string{
@@ -248,7 +235,6 @@ func TestFederate_MemorySearchTwoCountFormat(t *testing.T) {
 	}
 	m.adoptPeer("mac", peer, nil)
 
-	// Adopting a memory-sharing peer enables memory_search.
 	if !m.byName["memory_search"].enabled {
 		t.Fatal("memory_search should be enabled once a peer is adopted")
 	}
@@ -284,7 +270,6 @@ func TestPeerResultHasContent(t *testing.T) {
 func TestFederationStats_RecordsOutcomes(t *testing.T) {
 	m := New()
 	m.Add("wiki", &fakeDisp{tool: "wiki_search", result: "local"})
-	// hitter returns content; denier errors; quiet returns empty.
 	m.adoptPeer("hitter", &fakeDisp{tool: "peer_wiki_search", result: "## Wiki results from hitter (1)\n1. [a]\n   x"}, nil)
 	m.adoptPeer("denier", &fakeDisp{tool: "peer_wiki_search", result: "denied", isErr: true}, nil)
 	m.adoptPeer("quiet", &fakeDisp{tool: "peer_wiki_search", result: "## Wiki results from quiet (0)\n"}, nil)
@@ -319,14 +304,13 @@ func dispatchRead(t *testing.T, m *Mux, file string) (string, bool, error) {
 
 func TestWikiRead_PeerFallbackOnLocalMiss(t *testing.T) {
 	m := New()
-	m.Add("wiki", &fakeDisp{tool: "wiki_read", result: `wiki: "milk.md" not found`, isErr: true}) // local MISS
+	m.Add("wiki", &fakeDisp{tool: "wiki_read", result: `wiki: "milk.md" not found`, isErr: true})
 	peer := &fakeMultiDisp{
 		tools:   []string{"peer_wiki_search", "peer_wiki_read", "peer_memory_search"},
 		results: map[string]string{"peer_wiki_read": "# Milk\nFull article body about milk types."},
 	}
 	m.adoptPeer("mac", peer, nil)
 
-	// peer_wiki_read is folded → hidden from the agent.
 	if _, ok := m.byName["peer_wiki_read"]; ok {
 		t.Error("peer_wiki_read should be hidden (folded into wiki_read)")
 	}
@@ -347,7 +331,7 @@ func TestWikiRead_PeerFallbackOnLocalMiss(t *testing.T) {
 
 func TestWikiRead_LocalHitSkipsPeers(t *testing.T) {
 	m := New()
-	m.Add("wiki", &fakeDisp{tool: "wiki_read", result: "local note body"}) // local HIT (no isErr)
+	m.Add("wiki", &fakeDisp{tool: "wiki_read", result: "local note body"})
 	peer := &fakeMultiDisp{
 		tools:   []string{"peer_wiki_read"},
 		results: map[string]string{"peer_wiki_read": "peer body"},
@@ -369,7 +353,6 @@ func TestWikiRead_LocalHitSkipsPeers(t *testing.T) {
 func TestWikiRead_MissWithNoPeerHavingItKeepsLocalError(t *testing.T) {
 	m := New()
 	m.Add("wiki", &fakeDisp{tool: "wiki_read", result: `wiki: "ghost.md" not found`, isErr: true})
-	// Peer is connected but doesn't have the note (empty result → skipped).
 	peer := &fakeMultiDisp{
 		tools:   []string{"peer_wiki_read"},
 		results: map[string]string{"peer_wiki_read": "(no results)"},
@@ -403,7 +386,6 @@ func TestWikiRead_AwarenessDescription(t *testing.T) {
 	if !strings.Contains(desc, "mac") || !strings.Contains(desc, "automatically") {
 		t.Errorf("wiki_read desc should note peer auto-fetch: %q", desc)
 	}
-	// Idempotent base capture.
 	if m.baseDesc["wiki_read"] != base {
 		t.Errorf("baseDesc should remember the original wiki_read description")
 	}
@@ -417,9 +399,9 @@ func TestPeerReadHasContent(t *testing.T) {
 		{"", false},
 		{"(no results)", false},
 		{"(note not available in the shared wiki)", false},
-		{"# Outline\n## Section A\n## Section B", true}, // all-headers note is REAL content
+		{"# Outline\n## Section A\n## Section B", true},
 		{"# Milk\nfull body", true},
-		{"(draft)", false}, // single parenthetical line = diagnostic
+		{"(draft)", false},
 	}
 	for _, tc := range cases {
 		if got := peerReadHasContent(tc.res); got != tc.want {
@@ -429,8 +411,6 @@ func TestPeerReadHasContent(t *testing.T) {
 }
 
 func TestWikiRead_AllHeadersNoteIsReturned(t *testing.T) {
-	// Regression for the read-emptiness fix: a peer note whose body is entirely
-	// markdown headings must NOT be classified empty (the search heuristic would).
 	m := New()
 	m.Add("wiki", &fakeDisp{tool: "wiki_read", result: `wiki: "outline.md" not found`, isErr: true})
 	peer := &fakeMultiDisp{

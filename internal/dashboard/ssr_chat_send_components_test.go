@@ -1,11 +1,5 @@
 package dashboard
 
-// A tap on a choices button or a filled form sends the next message as the
-// operator (TEN-518): the server fills it from the saved call, checks every
-// value, tags it "via choices" / "via form", and refuses what it cannot
-// trust: an option that does not exist, a value outside its field, a call
-// it no longer holds, a second send while a turn runs, another origin.
-
 import (
 	"context"
 	"encoding/json"
@@ -22,7 +16,7 @@ import (
 
 type metaRunner struct {
 	reqs  chan agent.TurnRequest
-	block chan struct{} // when set, Turn waits on it
+	block chan struct{}
 }
 
 func (r *metaRunner) Turn(_ context.Context, req agent.TurnRequest) (*agent.TurnResult, error) {
@@ -106,7 +100,6 @@ func TestChatSend_FormSubmitFillsAndTags(t *testing.T) {
 	}
 }
 
-// Every refusal is a row in the chat and no turn.
 func TestChatSend_RefusalsStartNothing(t *testing.T) {
 	cases := map[string]string{
 		`{"component":"c1","choice":99}`:                                          "option 100 does not exist (there are 2)",
@@ -158,7 +151,7 @@ func TestChatSend_OtherOriginIsRejected(t *testing.T) {
 		req.Header.Set("Authorization", "Bearer secret")
 		req.Header.Set("Origin", origin)
 		rec := httptest.NewRecorder()
-		s.secure(s.Handler()).ServeHTTP(rec, req) // secure wraps the whole mux at serve time (Run, served)
+		s.secure(s.Handler()).ServeHTTP(rec, req)
 		return rec
 	}
 	if rec := send("http://evil.example:9770"); rec.Code != http.StatusForbidden {
@@ -172,7 +165,6 @@ func TestChatSend_OtherOriginIsRejected(t *testing.T) {
 	}
 }
 
-// The transcript keeps the tag and draws the interactive kinds.
 func TestTranscript_ViaTagAndInteractiveKinds(t *testing.T) {
 	s := componentServer(t, &metaRunner{})
 	var all strings.Builder

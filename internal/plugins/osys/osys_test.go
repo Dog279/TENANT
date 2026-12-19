@@ -26,7 +26,7 @@ import (
 func TestService_FileWriteEditAppend(t *testing.T) {
 	dir := realDir(t)
 	svc, _ := Open(Config{})
-	p := filepath.Join(dir, "notes", "wiki.md") // nested → create_dirs
+	p := filepath.Join(dir, "notes", "wiki.md")
 
 	if _, err := svc.WriteFile(p, "# Title\nhello\n", true, nil); err != nil {
 		t.Fatalf("WriteFile: %v", err)
@@ -34,11 +34,9 @@ func TestService_FileWriteEditAppend(t *testing.T) {
 	if b, _ := os.ReadFile(p); string(b) != "# Title\nhello\n" {
 		t.Fatalf("written content wrong: %q", b)
 	}
-	// Overwrite is reported distinctly.
 	if msg, _ := svc.WriteFile(p, "x", true, nil); !strings.Contains(msg, "overwrote") {
 		t.Fatalf("overwrite not reported: %q", msg)
 	}
-	// Append.
 	_, _ = svc.WriteFile(p, "line1\n", true, nil)
 	if _, err := svc.AppendFile(p, "line2\n", nil); err != nil {
 		t.Fatalf("AppendFile: %v", err)
@@ -46,14 +44,12 @@ func TestService_FileWriteEditAppend(t *testing.T) {
 	if b, _ := os.ReadFile(p); string(b) != "line1\nline2\n" {
 		t.Fatalf("append wrong: %q", b)
 	}
-	// Edit: unique replacement.
 	if _, err := svc.EditFile(p, "line2", "LINE2", false, nil); err != nil {
 		t.Fatalf("EditFile: %v", err)
 	}
 	if b, _ := os.ReadFile(p); !strings.Contains(string(b), "LINE2") {
 		t.Fatalf("edit not applied: %q", b)
 	}
-	// Edit: non-unique without replace_all errors.
 	_, _ = svc.WriteFile(p, "dup dup", true, nil)
 	if _, err := svc.EditFile(p, "dup", "x", false, nil); err == nil {
 		t.Fatal("non-unique edit without replace_all should error")
@@ -61,11 +57,9 @@ func TestService_FileWriteEditAppend(t *testing.T) {
 	if _, err := svc.EditFile(p, "dup", "x", true, nil); err != nil {
 		t.Fatalf("replace_all edit: %v", err)
 	}
-	// Edit: not found errors.
 	if _, err := svc.EditFile(p, "nope", "y", false, nil); err == nil {
 		t.Fatal("edit of missing string should error")
 	}
-	// MakeDir.
 	nd := filepath.Join(dir, "a", "b", "c")
 	if _, err := svc.MakeDir(nd); err != nil {
 		t.Fatalf("MakeDir: %v", err)
@@ -92,7 +86,6 @@ func TestService_ReadImage(t *testing.T) {
 	if !strings.Contains(out, "format=png") || !strings.Contains(out, "width=7") || !strings.Contains(out, "height=3") {
 		t.Fatalf("ReadImage metadata wrong: %q", out)
 	}
-	// A non-image errors clearly.
 	txt := filepath.Join(dir, "x.txt")
 	_ = os.WriteFile(txt, []byte("not an image"), 0o644)
 	if _, err := svc.ReadImage(txt, nil); err == nil {
@@ -100,8 +93,6 @@ func TestService_ReadImage(t *testing.T) {
 	}
 }
 
-// File writes are gated: blocked with no permission, allowed by the flag, and
-// allowed via an approving Confirm.
 func TestDispatch_WriteGating(t *testing.T) {
 	dir := t.TempDir()
 	svc, _ := Open(Config{})
@@ -115,7 +106,6 @@ func TestDispatch_WriteGating(t *testing.T) {
 		return out, isErr
 	}
 
-	// Blocked: no AllowWrite, no Confirm.
 	blocked := NewDispatcher(svc, Policy{})
 	if out, isErr := call(blocked, filepath.Join(dir, "a.md")); !isErr || !strings.Contains(out, "disabled") {
 		t.Fatalf("write should be blocked when disabled: %q (isErr=%v)", out, isErr)
@@ -124,7 +114,6 @@ func TestDispatch_WriteGating(t *testing.T) {
 		t.Fatal("blocked write must not create the file")
 	}
 
-	// Allowed by flag.
 	allowed := NewDispatcher(svc, Policy{AllowWrite: true})
 	if out, isErr := call(allowed, filepath.Join(dir, "b.md")); isErr {
 		t.Fatalf("write with AllowWrite should succeed: %q", out)
@@ -133,8 +122,6 @@ func TestDispatch_WriteGating(t *testing.T) {
 		t.Fatal("AllowWrite did not create the file")
 	}
 
-	// Allowed via an approving Confirm; verify the action id is the write
-	// category (so the broker routes it correctly).
 	var gotAction string
 	confirmed := NewDispatcher(svc, Policy{Confirm: func(_ context.Context, action, _ string) bool {
 		gotAction = action
@@ -148,9 +135,6 @@ func TestDispatch_WriteGating(t *testing.T) {
 	}
 }
 
-// A protected file is a hard boundary for every writing tool: refused even with
-// writes blanket-allowed and an approver that says yes to anything, and refused
-// before the approver is asked, so there is no prompt to talk anyone into.
 func TestDispatch_ProtectedFileIsAHardBoundary(t *testing.T) {
 	r, base, _, settings := protectRoots(t)
 	const orig = `{"permissions":{"write":"ask"}}`
@@ -182,7 +166,6 @@ func TestDispatch_ProtectedFileIsAHardBoundary(t *testing.T) {
 		t.Errorf("the approver was asked %d time(s); a hard boundary refuses first", asked)
 	}
 
-	// Ordinary writes in the write roots still go through (and are approved).
 	note := filepath.Join(base, "notes", "todo.md")
 	if out, isErr, _ := d.Dispatch(ctx, call("os_write_file", map[string]any{"path": note, "content": "hi"})); isErr {
 		t.Fatalf("an ordinary write must still succeed: %q", out)
@@ -195,11 +178,6 @@ func TestDispatch_ProtectedFileIsAHardBoundary(t *testing.T) {
 	}
 }
 
-// The tools open the path that was checked, not the path as given. So when the
-// symlink the model named is re-pointed at a protected file after the check
-// (here the approver, which runs between the two, does it), the write still
-// lands on the file the link pointed to when it was checked, and the protected
-// file keeps its contents.
 func TestDispatch_WritesTheCheckedPathNotTheLink(t *testing.T) {
 	r, base, _, settings := protectRoots(t)
 	const orig = `{"permissions":{"write":"ask"}}`
@@ -230,8 +208,6 @@ func TestDispatch_WritesTheCheckedPathNotTheLink(t *testing.T) {
 	}
 }
 
-// swapDirForLink replaces dir with a symlink to target, the way a process
-// running alongside the turn could between the check and the open.
 func swapDirForLink(t *testing.T, dir, target string) {
 	t.Helper()
 	if err := os.Rename(dir, dir+".real"); err != nil {
@@ -242,11 +218,6 @@ func swapDirForLink(t *testing.T, dir, target string) {
 	}
 }
 
-// The race that remains once the checked path is what gets opened: a
-// directory ON that path is swapped for a symlink after the check. On macOS
-// and Linux the open refuses a symlink anywhere on the path; elsewhere the
-// open file's identity gives the protected file away. Either way the write is
-// refused and the protected file keeps its contents; it is not even truncated.
 func TestDispatch_RefusesADirSwappedForASymlink(t *testing.T) {
 	for _, c := range []struct{ tool, content string }{
 		{"os_write_file", "{}"}, {"os_append_file", ","}, {"os_edit_file", ""},
@@ -279,9 +250,6 @@ func TestDispatch_RefusesADirSwappedForASymlink(t *testing.T) {
 	}
 }
 
-// Reads race the same way: a read is not gated, but a process running alongside
-// the turn can still swap a directory on the checked path for a symlink into a
-// secret directory. The read is refused and no byte of the secret comes back.
 func TestService_ReadRefusesADirSwappedIntoASecret(t *testing.T) {
 	r, base, _, key := secretRoots(t)
 	work := filepath.Join(base, "work")
@@ -306,7 +274,6 @@ func TestService_ReadRefusesADirSwappedIntoASecret(t *testing.T) {
 	}
 }
 
-// The dispatcher refuses a secret to every reading tool.
 func TestDispatch_SecretIsRefusedToReads(t *testing.T) {
 	r, _, creds, key := secretRoots(t)
 	d := NewDispatcher(&Service{}, Policy{Roots: r})
@@ -323,9 +290,6 @@ func TestDispatch_SecretIsRefusedToReads(t *testing.T) {
 	}
 }
 
-// On macOS and Linux the same swap cannot carry an ordinary write outside the
-// write roots either: the open refuses the symlink, so nothing lands in the
-// directory the link points to.
 func TestDispatch_DirSwapCannotLeaveTheWriteRoots(t *testing.T) {
 	if !refusesLinksOnPath(t) {
 		t.Skip("this host cannot refuse a symlink on the whole path at open (Windows, or no openat2)")
@@ -362,7 +326,7 @@ func TestClassify(t *testing.T) {
 		"rm -rf /usr",
 		"rm -rf .",
 		"rm -rf *",
-		"ls && rm -rf ~/", // chained — must still flag
+		"ls && rm -rf ~/",
 		"cd x; /bin/rm -rf ~/Desktop",
 		"chmod -R 777 /",
 		"sudo chown -R me /usr",
@@ -391,13 +355,13 @@ func TestClassify(t *testing.T) {
 		"git status",
 		"echo hello",
 		"cat file.txt",
-		"rm file.txt", // no -r → ordinary
+		"rm file.txt",
 		"rm -f /tmp/x.log",
 		"rm -rf node_modules",
 		"rm -rf ./build",
 		"rm -rf ~/code/app/dist",
 		"rm -rf /Users/pat/code/app/dist",
-		"ls && rm -rf important", // relative: ordinary (it still asks under exec)
+		"ls && rm -rf important",
 		"grep -r foo .",
 		"go build ./...",
 		"git log --format=%H -n1",
@@ -444,7 +408,6 @@ func newDisp(t *testing.T, p Policy, out string) (*Dispatcher, *recRunner) {
 func TestExecGate(t *testing.T) {
 	ctx := context.Background()
 
-	// 1. Exec disabled, no confirm → blocked, nothing ran.
 	d, rr := newDisp(t, Policy{}, "ok")
 	out, isErr, _ := d.Dispatch(ctx, call("os_exec", map[string]any{"command": "echo hi"}))
 	if !isErr || !strings.Contains(out, "disabled") {
@@ -454,14 +417,12 @@ func TestExecGate(t *testing.T) {
 		t.Fatalf("blocked command still ran: %v", rr.calls)
 	}
 
-	// 2. Exec enabled, benign → runs.
 	d, rr = newDisp(t, Policy{AllowExec: true}, "hi\n")
 	out, isErr, _ = d.Dispatch(ctx, call("os_exec", map[string]any{"command": "echo hi"}))
 	if isErr || !strings.Contains(out, "hi") || len(rr.calls) != 1 {
 		t.Fatalf("benign exec should run: isErr=%v out=%q calls=%v", isErr, out, rr.calls)
 	}
 
-	// 3. Exec enabled, DANGEROUS, no confirm → blocked, nothing ran.
 	d, rr = newDisp(t, Policy{AllowExec: true}, "")
 	out, isErr, _ = d.Dispatch(ctx, call("os_exec", map[string]any{"command": "rm -rf /"}))
 	if !isErr || !strings.Contains(out, "destructive") {
@@ -471,13 +432,12 @@ func TestExecGate(t *testing.T) {
 		t.Fatalf("dangerous command still ran: %v", rr.calls)
 	}
 
-	// 4. Dangerous + Confirm approves → runs; detail names the danger.
 	var sawDetail string
 	d, rr = newDisp(t, Policy{AllowExec: true, Confirm: func(_ context.Context, _, det string) bool {
 		sawDetail = det
 		return true
 	}}, "done")
-	out, isErr, _ = d.Dispatch(ctx, call("os_exec", map[string]any{"command": "rm -rf ~/x"})) // recorded, never run
+	out, isErr, _ = d.Dispatch(ctx, call("os_exec", map[string]any{"command": "rm -rf ~/x"}))
 	if isErr || len(rr.calls) != 1 {
 		t.Fatalf("confirmed dangerous exec should run: isErr=%v out=%q", isErr, out)
 	}
@@ -485,14 +445,11 @@ func TestExecGate(t *testing.T) {
 		t.Errorf("confirm detail should flag the danger: %q", sawDetail)
 	}
 
-	// 5. Disabled flag but Confirm approves → per-command run allowed.
 	d, rr = newDisp(t, Policy{Confirm: func(context.Context, string, string) bool { return true }}, "y")
 	if _, isErr, _ := d.Dispatch(ctx, call("os_exec", map[string]any{"command": "echo hi"})); isErr || len(rr.calls) != 1 {
 		t.Fatalf("per-command confirm should allow the run: isErr=%v", isErr)
 	}
 
-	// 6. UX-6: the operator pressed Deny. The agent is told it wasn't
-	// approved, not that exec is "disabled" behind a flag serve lacks.
 	no := Policy{Confirm: func(context.Context, string, string) bool { return false }}
 	d, _ = newDisp(t, no, "")
 	out, _, _ = d.Dispatch(ctx, call("os_exec", map[string]any{"command": "whoami"}))
@@ -556,8 +513,6 @@ func TestTools(t *testing.T) {
 	if !exec.Outbound {
 		t.Fatal("os_exec must be marked outbound-capable")
 	}
-	// The description carries the guidance the model needs (TEN-489): the gate,
-	// the file tools over cat/sed, and that nothing can answer a prompt.
 	for _, want := range []string{"GATED", "os_edit_file", "non-interactive", "sudo"} {
 		if !strings.Contains(exec.Description, want) {
 			t.Errorf("os_exec description lacks %q: %q", want, exec.Description)
@@ -565,7 +520,6 @@ func TestTools(t *testing.T) {
 	}
 }
 
-// needSymlinks skips the test where this host/user cannot create symlinks.
 func needSymlinks(t *testing.T) {
 	t.Helper()
 	dir := t.TempDir()
@@ -574,9 +528,6 @@ func needSymlinks(t *testing.T) {
 	}
 }
 
-// refusesLinksOnPath probes whether openFile refuses a symlink in the middle of
-// a path on this host: macOS 11+, or Linux 5.6+ where no seccomp filter blocks
-// openat2.
 func refusesLinksOnPath(t *testing.T) bool {
 	t.Helper()
 	dir := realDir(t)
@@ -594,9 +545,6 @@ func refusesLinksOnPath(t *testing.T) bool {
 	return false
 }
 
-// realDir is t.TempDir() with its symlinks resolved (macOS keeps temp dirs
-// under the /var symlink): the Service opens paths as Roots.Resolve returns
-// them, with no symlink left on the way.
 func realDir(t *testing.T) string {
 	t.Helper()
 	d, err := filepath.EvalSymlinks(t.TempDir())
@@ -606,8 +554,6 @@ func realDir(t *testing.T) string {
 	return d
 }
 
-// TEN-498: an agent-run `tenant service …` or `tenant update …` needs
-// approval; an ordinary mention of the word does not.
 func TestClassifyTenantService(t *testing.T) {
 	for _, tc := range []struct {
 		cmd       string
@@ -627,8 +573,6 @@ func TestClassifyTenantService(t *testing.T) {
 	}
 }
 
-// The word that runs is tenant, with a verb of selfVerbs, in any command of
-// the line, under sh's and PowerShell 5.1's reading, or behind a launcher.
 var tenantSelfCommands = []string{
 	"true && tenant service uninstall", "cd /tmp; tenant update", " tenant update", "\ttenant service stop",
 	"echo x | tenant update", "ls\ntenant update", "ls\rtenant update", "false || tenant update", "ls & tenant update",
@@ -637,14 +581,12 @@ var tenantSelfCommands = []string{
 	"& tenant service stop", `& 'C:\x\tenant.exe' update`, `& "C:\Program Files\Tenant\tenant.exe" service stop`,
 	`.\tenant.exe update`, `"tenant" service stop`, "'tenant' update", "X=1 tenant update", "if tenant update; then ls; fi",
 	"Get-Process; & { tenant update }", `echo \"; tenant update`,
-	// Launchers.
 	"sudo tenant service uninstall", "sudo -u root tenant service stop", "doas tenant update", "env tenant update",
 	"env -i FOO=1 tenant update", "env -S 'tenant update'", "nohup tenant update", "exec tenant update",
 	"command tenant update", "time tenant update", "nice -n 10 tenant update", `start "" tenant update`,
 	"start tenant update", "cmd /c tenant update", `cmd /C "tenant service stop"`, "sh -c 'tenant update'",
 	"bash -lc 'cd /tmp && tenant update'", `powershell -NoProfile -Command "tenant update"`, "pwsh -c 'tenant update'",
 	"sudo sh -c 'tenant update'", "sudo env X=1 nohup tenant update",
-	// The coordinator's replay of the first version.
 	"timeout 5 tenant update", "timeout 30s tenant service stop", "timeout -k 5 60 tenant update",
 	"timeout -s KILL 5 tenant update", "eval tenant update", `eval "tenant service stop"`, `iex "tenant update"`,
 	"Invoke-Expression 'tenant service stop'", "powershell tenant update", "powershell.exe -NoProfile tenant update",
@@ -653,7 +595,6 @@ var tenantSelfCommands = []string{
 	"xargs tenant update", "xargs -n1 tenant update",
 }
 
-// tenant and a verb as data: no card for these (TEN-498's reason to anchor).
 var tenantSelfData = []string{
 	"grep tenant service.log", `grep "tenant service" x.log`, "cat docs/tenant update.md", "echo tenant update",
 	`git log --grep "tenant service"`, "ls tenant", "rg 'tenant fleet' docs", "rg 'tenant update' docs",
@@ -677,7 +618,6 @@ func TestClassifyTenantSelfCommandAnywhere(t *testing.T) {
 	}
 }
 
-// FuzzClassify: Classify never panics and gives the same answer twice.
 func FuzzClassify(f *testing.F) {
 	for _, c := range append(slices.Clone(tenantSelfCommands), tenantSelfData...) {
 		f.Add(c)
@@ -690,11 +630,6 @@ func FuzzClassify(f *testing.F) {
 	})
 }
 
-// TEN-499: os_write_file and os_edit_file replace a file by rename, so a kill
-// at any instant leaves the old file or the new one. A failure between the
-// temp write and the rename leaves the original intact and no temp behind;
-// success replaces the content and keeps the mode; a vet that refuses leaves
-// the file untouched.
 func TestWriteFileAtomic(t *testing.T) {
 	dir := realDir(t)
 	svc, _ := Open(Config{})
@@ -743,9 +678,6 @@ func TestWriteFileAtomic(t *testing.T) {
 	}
 }
 
-// TEN-489: os_exec's timeout defaults to 120s and is clamped at 600s, its
-// workdir reaches the runner (~ expanded, relative refused), and long output
-// keeps its head and tail.
 func TestExecTimeoutWorkdirAndClip(t *testing.T) {
 	var gotTO time.Duration
 	var gotDir string
@@ -756,7 +688,7 @@ func TestExecTimeoutWorkdirAndClip(t *testing.T) {
 	d := NewDispatcher(svc, Policy{AllowExec: true})
 	ctx := context.Background()
 	home, _ := os.UserHomeDir()
-	tmp := os.TempDir() // absolute on every OS (/tmp isn't, on Windows)
+	tmp := os.TempDir()
 	for _, tc := range []struct {
 		args  map[string]any
 		to    time.Duration
@@ -767,7 +699,7 @@ func TestExecTimeoutWorkdirAndClip(t *testing.T) {
 		{map[string]any{"command": "make", "timeout": 300, "workdir": "~/code"}, 300 * time.Second, filepath.Join(home, "code"), false},
 		{map[string]any{"command": "make", "timeout": 99999, "workdir": filepath.Join(tmp, "x") + "/../y"}, 600 * time.Second, filepath.Join(tmp, "y"), false},
 		{map[string]any{"command": "make", "workdir": "code"}, 0, "", true},
-		{map[string]any{"command": "make", "workdir": "~bob/x"}, 0, "", true}, // ~user isn't expanded
+		{map[string]any{"command": "make", "workdir": "~bob/x"}, 0, "", true},
 	} {
 		gotTO, gotDir = 0, ""
 		out, isErr, _ := d.Dispatch(ctx, call("os_exec", tc.args))
@@ -781,8 +713,6 @@ func TestExecTimeoutWorkdirAndClip(t *testing.T) {
 	}
 }
 
-// A write outside the writable roots asks instead of refusing (TEN-489); a
-// no or no approver keeps the refusal, and Protect stays a hard refusal.
 func TestWriteOutsideRootsAsks(t *testing.T) {
 	root, outside := t.TempDir(), t.TempDir()
 	protected := filepath.Join(root, "settings.json")
@@ -815,9 +745,6 @@ func TestWriteOutsideRootsAsks(t *testing.T) {
 	}
 }
 
-// TEN-492: os_read_file pages. A whole file comes back as it is; offset/limit
-// take a window and say where the next one starts; the byte budget cuts a long
-// read the same way; an offset past the end says how long the file is.
 func TestReadFileRanged(t *testing.T) {
 	dir := realDir(t)
 	var lines []string
@@ -841,7 +768,7 @@ func TestReadFileRanged(t *testing.T) {
 		t.Fatalf("past the end: %q", past)
 	}
 	big := filepath.Join(dir, "big.txt")
-	if err := os.WriteFile(big, []byte(strings.Repeat(strings.Repeat("x", 99)+"\n", 2000)), 0o600); err != nil { // 200K
+	if err := os.WriteFile(big, []byte(strings.Repeat(strings.Repeat("x", 99)+"\n", 2000)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	page, err := svc.ReadFile(big, 0, 0, nil)
@@ -857,16 +784,12 @@ func TestReadFileRanged(t *testing.T) {
 	}
 }
 
-// TEN-534: the broker reads the command back out of the approval's detail, so
-// the detail must hold the whole command however the command is written: an
-// os_exec detail is the command itself, and in an os_exec_dangerous one the
-// dispatcher's note starts at the LAST "  [DANGER: ", right after the command.
 func TestExecGate_DetailHoldsTheWholeCommand(t *testing.T) {
 	for _, cmd := range []string{
-		"echo hi  [DANGER: x]; touch y",                 // not destructive, with a note of its own making
-		"echo hi  [DANGER: x]; rm -rf /",                // destructive, the same
-		"rm -rf /  [DANGER: ",                           // destructive, ending with the marker
-		"rm -rf ~/a  [DANGER: recursive delete of ~/a]", // destructive, ending with a whole forged note
+		"echo hi  [DANGER: x]; touch y",
+		"echo hi  [DANGER: x]; rm -rf /",
+		"rm -rf /  [DANGER: ",
+		"rm -rf ~/a  [DANGER: recursive delete of ~/a]",
 	} {
 		var action, detail string
 		d, _ := newDisp(t, Policy{Confirm: func(_ context.Context, a, det string) bool { action, detail = a, det; return false }}, "")
@@ -883,18 +806,9 @@ func TestExecGate_DetailHoldsTheWholeCommand(t *testing.T) {
 	}
 }
 
-// TEN-534: the working directory is not in the text the broker judges, so a
-// read-only command could be sent to run on a network share (`Get-ChildItem`
-// with workdir \\host\share), where even a look opens a session with that host
-// and offers it the user's credentials. Such a workdir is refused before
-// anything is asked or run; the model can `cd` there in the command, which
-// then goes through approval.
 func TestExec_NetworkWorkdirIsRefused(t *testing.T) {
 	for _, dir := range []string{`\\attacker.example\share`, `//attacker.example/share/repo`, `\\?\UNC\attacker.example\share`,
-		// Round three: the NT namespace form, and an automount that picks the
-		// host from the path (/net on macOS and with Linux autofs).
 		`\??\UNC\attacker.example\share`, `/??/UNC/attacker.example/share`, "/net/attacker.example/x", "/./net/attacker.example",
-		// Round five: /net itself, where a relative path then names the host.
 		"/net", "/net/", "/NET", "/Users/x/../../net"} {
 		asked := 0
 		d, rr := newDisp(t, Policy{AllowExec: true, Confirm: func(context.Context, string, string) bool { asked++; return true }}, "ok")
@@ -905,9 +819,6 @@ func TestExec_NetworkWorkdirIsRefused(t *testing.T) {
 	}
 }
 
-// TEN-491: a command that only looks runs without a prompt; anything that
-// writes, acts, redirects or escalates does not, in any segment. TEN-534: nor
-// does a read-only word behind an assignment or a path (readonly_test.go).
 func TestReadOnly(t *testing.T) {
 	for cmd, want := range map[string]bool{
 		"ls -la":                               true,
@@ -938,8 +849,6 @@ func TestReadOnly(t *testing.T) {
 	}
 }
 
-// fakeProc stands in for a started command: the test feeds its stdout and
-// decides when it exits; stdin and kills are recorded.
 type fakeProc struct {
 	pid    int
 	outR   *io.PipeReader
@@ -985,11 +894,6 @@ func (f *fakeProc) Close(time.Duration) error {
 	return nil
 }
 
-// TEN-490: with a starter, os_exec waits for a command and returns its output
-// and exit; one still running at the timeout moves to the background and
-// os_process lists, reads, feeds, waits for and kills it; background: true
-// starts it there; a surface whose starter refuses keeps the old runner, and
-// Close kills what is left.
 func TestExecBackgroundAndProcess(t *testing.T) {
 	var procs []*fakeProc
 	var mu sync.Mutex
@@ -998,7 +902,7 @@ func TestExecBackgroundAndProcess(t *testing.T) {
 		defer mu.Unlock()
 		f := newFakeProc(1000 + len(procs))
 		procs = append(procs, f)
-		fmt.Fprintf(log, "stderr of %s\n", command) // the starter's stderr goes to the log too
+		fmt.Fprintf(log, "stderr of %s\n", command)
 		return f, nil
 	}
 	last := func() *fakeProc { mu.Lock(); defer mu.Unlock(); return procs[len(procs)-1] }
@@ -1007,7 +911,6 @@ func TestExecBackgroundAndProcess(t *testing.T) {
 	d := NewDispatcher(svc, Policy{Confirm: func(context.Context, string, string) bool { asked++; return true }})
 	ctx := context.Background()
 
-	// A command that finishes: its output and exit, nothing left behind.
 	go func() { time.Sleep(50 * time.Millisecond); f := last(); f.say("built\n"); f.exit(nil) }()
 	out, isErr, _ := d.Dispatch(ctx, call("os_exec", map[string]any{"command": "make"}))
 	if isErr || !strings.Contains(out, "built") || !strings.Contains(out, "stderr of make") {
@@ -1021,7 +924,6 @@ func TestExecBackgroundAndProcess(t *testing.T) {
 		t.Fatalf("a non-zero exit must come back as the error: isErr=%v %q", isErr, out)
 	}
 
-	// Still running at the timeout: moved to the background, then followed.
 	out, isErr, _ = d.Dispatch(ctx, call("os_exec", map[string]any{"command": "npm run dev", "timeout": 1}))
 	if isErr || !strings.Contains(out, "moved to the background as ") {
 		t.Fatalf("timeout must move the command to the background: isErr=%v %q", isErr, out)
@@ -1032,14 +934,14 @@ func TestExecBackgroundAndProcess(t *testing.T) {
 	if list, _, _ := d.Dispatch(ctx, call("os_process", map[string]any{"action": "list"})); !strings.Contains(list, id) || !strings.Contains(list, "running") {
 		t.Fatalf("list: %q", list)
 	}
-	time.Sleep(20 * time.Millisecond) // the pump
+	time.Sleep(20 * time.Millisecond)
 	if log, _, _ := d.Dispatch(ctx, call("os_process", map[string]any{"action": "log", "id": id})); !strings.Contains(log, "listening on :3000") || !strings.Contains(log, "[still running]") {
 		t.Fatalf("log: %q", log)
 	}
 	if w, _, _ := d.Dispatch(ctx, call("os_process", map[string]any{"action": "wait", "id": id, "timeout": 1})); !strings.Contains(w, "still running after 1s") {
 		t.Fatalf("wait on a running process: %q", w)
 	}
-	if _, isErr, _ := d.Dispatch(ctx, call("os_process", map[string]any{"action": "write", "id": id, "input": "y"})); isErr || dev.stdin.String() != "y\n" || asked != 4 { // the three os_exec calls prompted too
+	if _, isErr, _ := d.Dispatch(ctx, call("os_process", map[string]any{"action": "write", "id": id, "input": "y"})); isErr || dev.stdin.String() != "y\n" || asked != 4 {
 		t.Fatalf("write: isErr=%v stdin=%q asked=%d", isErr, dev.stdin.String(), asked)
 	}
 	if k, isErr, _ := d.Dispatch(ctx, call("os_process", map[string]any{"action": "kill", "id": id})); isErr || !strings.Contains(k, "killed") || !dev.killed || asked != 5 {
@@ -1049,7 +951,6 @@ func TestExecBackgroundAndProcess(t *testing.T) {
 		t.Fatalf("a killed process is listed as such for an hour: %q", list)
 	}
 
-	// background: true returns at once; wait sees the exit.
 	out, isErr, _ = d.Dispatch(ctx, call("os_exec", map[string]any{"command": "sleep 100", "background": true}))
 	if isErr || !strings.Contains(out, "in the background (pid ") {
 		t.Fatalf("background: isErr=%v %q", isErr, out)
@@ -1063,7 +964,6 @@ func TestExecBackgroundAndProcess(t *testing.T) {
 		t.Fatal("an unknown id is an error")
 	}
 
-	// Close kills what still runs.
 	_, _, _ = d.Dispatch(ctx, call("os_exec", map[string]any{"command": "tail -f x", "background": true}))
 	tailer := last()
 	svc.Close()
@@ -1071,7 +971,6 @@ func TestExecBackgroundAndProcess(t *testing.T) {
 		t.Fatal("Close must kill a running background process")
 	}
 
-	// No starter (a confined surface): the runner, which kills at the timeout.
 	var ranTO time.Duration
 	old := &Service{run: func(_ context.Context, _ string, to time.Duration) (string, error) { ranTO = to; return "ran", nil },
 		start: func(context.Context, string, io.Writer) (Proc, error) { return nil, ErrNoBackground }, procDir: svc.procDir, timeout: time.Second, procs: map[string]*proc{}}
@@ -1084,9 +983,6 @@ func TestExecBackgroundAndProcess(t *testing.T) {
 	}
 }
 
-// TEN-575: background: true reaches the starter marked as such, so a
-// sandboxed surface runs it as a job while its foreground commands keep the
-// runner; no more than maxJobs run at once; and a log keeps maxLogBytes.
 func TestBackgroundJobsAreMarkedCappedAndBounded(t *testing.T) {
 	var procs []*fakeProc
 	var logs []io.Writer
@@ -1126,7 +1022,6 @@ func TestBackgroundJobsAreMarkedCappedAndBounded(t *testing.T) {
 		t.Fatalf("a job ended, yet another may not start: %v", err)
 	}
 
-	// The log: the first maxLogBytes kept, the rest counted in a last line.
 	lw := logs[1].(*cappedLog)
 	big := bytes.Repeat([]byte("x"), 1<<20)
 	for i := 0; i < maxLogBytes>>20; i++ {
@@ -1155,8 +1050,6 @@ func TestBackgroundJobsAreMarkedCappedAndBounded(t *testing.T) {
 	}
 }
 
-// TEN-493: os_read_image hands the model the exact bytes it read through the
-// vetted handle, labelled sensitive like os_read_file; webp is reported.
 func TestReadImage_AttachesBytes(t *testing.T) {
 	dir := realDir(t)
 	svc, _ := Open(Config{})
@@ -1186,9 +1079,6 @@ func TestReadImage_AttachesBytes(t *testing.T) {
 	}
 }
 
-// A script wrapped in one more powershell -Command "..." loses its
-// $variables to the outer shell: the plain wrapper is taken off, and
-// anything it cannot safely unwrap runs as given with a note.
 func TestUnnestPowerShell(t *testing.T) {
 	for _, c := range []struct {
 		in, run string
@@ -1197,12 +1087,12 @@ func TestUnnestPowerShell(t *testing.T) {
 		{`$os = 'x'; "$os=1"`, `$os = 'x'; "$os=1"`, false},
 		{`powershell -Command "$os='win'; $os"`, `$os='win'; $os`, true},
 		{`powershell.exe -NoProfile -ExecutionPolicy Bypass -c "Get-Date | % { $_.Year }"`, `Get-Date | % { $_.Year }`, true},
-		{`powershell -Command "Get-Date"`, `powershell -Command "Get-Date"`, false},                                // no $: harmless
-		{`powershell -Command '$os=1; $os'`, `powershell -Command '$os=1; $os'`, false},                            // single quotes: correct as written
-		{`pwsh -Command "$os=1; $os"`, `pwsh -Command "$os=1; $os"`, true},                                         // another PowerShell: note only
-		{"powershell -Command \"`$os=1; `$os\"", "powershell -Command \"`$os=1; `$os\"", false},                    // escaped on purpose
-		{`powershell -Command "$a=1; Write-Host \"$a\""`, `powershell -Command "$a=1; Write-Host \"$a\""`, true},   // own quotes: note only
-		{`cd C:\x; powershell -Command "$a=1; $a"; del y`, `cd C:\x; powershell -Command "$a=1; $a"; del y`, true}, // not only a wrapper
+		{`powershell -Command "Get-Date"`, `powershell -Command "Get-Date"`, false},
+		{`powershell -Command '$os=1; $os'`, `powershell -Command '$os=1; $os'`, false},
+		{`pwsh -Command "$os=1; $os"`, `pwsh -Command "$os=1; $os"`, true},
+		{"powershell -Command \"`$os=1; `$os\"", "powershell -Command \"`$os=1; `$os\"", false},
+		{`powershell -Command "$a=1; Write-Host \"$a\""`, `powershell -Command "$a=1; Write-Host \"$a\""`, true},
+		{`cd C:\x; powershell -Command "$a=1; $a"; del y`, `cd C:\x; powershell -Command "$a=1; $a"; del y`, true},
 	} {
 		run, note := unnestPowerShell(c.in)
 		if run != c.run || (note != "") != c.note {

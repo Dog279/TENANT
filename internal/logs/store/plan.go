@@ -12,23 +12,13 @@ import (
 	"tenant/internal/logs/query"
 )
 
-// The planner turns a query.Filter into a condition over events e (or, for
-// statistics, over rollup r) and its arguments. User text only ever reaches
-// SQL as an argument; full text is escaped into FTS5 strings, so its query
-// syntax can't be injected either. Level conditions are written as literal
-// numbers, so a warning-and-above filter carries `level <= 3` itself: the
-// events_admin partial index applies only to a query that says so.
-
-// Columns of the fields, by kind.
 var (
-	nameCols = map[string]string{"log": "log_id", "provider": "provider_id", "task": "task_id", "opcode": "opcode"} // names.id, by names.kind = the field
+	nameCols = map[string]string{"log": "log_id", "provider": "provider_id", "task": "task_id", "opcode": "opcode"}
 	textCols = map[string]string{"session": "session_id", "approval": "approval_id", "tool_call": "tool_call_id", "actor": "actor", "surface": "surface"}
 	idCols   = map[string]string{"trace": "trace_id", "activity": "activity_id", "related": "related_id", "boot": "boot_id"}
 	numCols  = map[string]string{"id": "event_id", "pid": "pid"}
 )
 
-// rollupable reports whether the rollups can answer f: they hold counts by
-// minute, log and level only.
 func rollupable(f query.Filter) bool {
 	for _, t := range f.Terms {
 		if t.Field != "log" && t.Field != "level" && t.Field != "since" && t.Field != "until" {
@@ -38,12 +28,10 @@ func rollupable(f query.Filter) bool {
 	return true
 }
 
-// where plans f over events e, or over rollup r when rollup is set (f must
-// be rollupable; its times then round out to whole minutes).
 func (s *Store) where(f query.Filter, rollup bool) (string, []any, error) {
 	var conds []string
 	var args []any
-	var text []string // the positive full-text terms, matched together
+	var text []string
 	for _, t := range f.Terms {
 		if len(t.Values) == 0 {
 			return "", nil, errors.New("store: filter term " + strconv.Quote(t.Field) + " has no value")
@@ -68,7 +56,6 @@ func (s *Store) where(f query.Filter, rollup bool) (string, []any, error) {
 	return strings.Join(conds, " AND "), args, nil
 }
 
-// cond plans one term.
 func (s *Store) cond(t query.Term, rollup bool) (string, []any, error) {
 	p, timeCol := "e.", "e.time_ns"
 	if rollup {
@@ -87,7 +74,7 @@ func (s *Store) cond(t query.Term, rollup bool) (string, []any, error) {
 		if f == "until" {
 			c = timeCol + " < ?"
 		}
-		if rollup { // the minute a bound falls in counts whole
+		if rollup {
 			m := ns / int64(time.Minute)
 			if f == "until" && ns%int64(time.Minute) != 0 {
 				m++
@@ -124,12 +111,11 @@ func (s *Store) cond(t query.Term, rollup bool) (string, []any, error) {
 		return "", nil, errors.New("store: unknown filter field " + strconv.Quote(f))
 	}
 	if t.Not != (t.Op == query.Ne) {
-		c = "NOT coalesce((" + c + "), 0)" // a NULL column doesn't match, so its negation does
+		c = "NOT coalesce((" + c + "), 0)"
 	}
 	return c, args, nil
 }
 
-// oneOf is expr equal to one of vals, or matching one of their globs.
 func oneOf(expr string, vals []query.Value) (string, []any) {
 	var parts []string
 	var args, exact []any
@@ -146,7 +132,6 @@ func oneOf(expr string, vals []query.Value) (string, []any) {
 	return anyOf(parts), args
 }
 
-// anyOf joins alternatives, parenthesized so the terms' AND can't split them.
 func anyOf(parts []string) string {
 	if len(parts) == 1 {
 		return parts[0]
@@ -154,7 +139,6 @@ func anyOf(parts []string) string {
 	return "(" + strings.Join(parts, " OR ") + ")"
 }
 
-// numbers plans a numeric field: its numbers and ranges, or a comparison.
 func numbers(col string, t query.Term) (string, []any) {
 	switch t.Op {
 	case query.Ge, query.Le, query.Gt, query.Lt:
@@ -172,10 +156,6 @@ func numbers(col string, t query.Term) (string, []any) {
 	return anyOf(parts), args
 }
 
-// levels plans a level term as the set of levels it matches, written as
-// literal numbers (they come from event.Level, never from the user). A set
-// within warning-and-above carries `level <= 3`, the events_admin index's
-// own condition.
 func levels(t query.Term, col string) string {
 	var in []string
 	admin := true
@@ -183,7 +163,7 @@ func levels(t query.Term, col string) string {
 		hit := false
 		for _, v := range t.Values {
 			switch t.Op {
-			case query.Ge: // at least as severe: a lower number
+			case query.Ge:
 				hit = hit || l <= v.Lo
 			case query.Gt:
 				hit = hit || l < v.Lo
@@ -213,14 +193,6 @@ func levels(t query.Term, col string) string {
 	return col + " IN (" + strings.Join(in, ", ") + ")"
 }
 
-// dataCond plans data.<key>. A dotted key names a flat field first (slog
-// groups are flattened to dotted keys), then a path into an embedded JSON
-// value. A number matches as a number and as text, and compares as a number;
-// true and false match JSON's booleans too.
-//
-// A sensitive field never matches (nor, for a path, the field it is in):
-// a filter would read what the viewers mask, without the audited reveal
-// (§11). Its dtypes letter, at its place in data, is upper case.
 func dataCond(key string, t query.Term) (string, []any) {
 	expr, exprArgs := "json_extract(e.data, ?)", []any{`$."` + key + `"`}
 	if strings.Contains(key, ".") {
@@ -245,8 +217,6 @@ func dataCond(key string, t query.Term) (string, []any) {
 		alts := dataValues(v)
 		c := expr + " IN (?" + strings.Repeat(", ?", len(alts)-1) + ")"
 		if len(alts) == 1 && !strings.Contains(key, ".") {
-			// Text is in data as the writer's JSON of it: finding that first
-			// is a cheap test that skips parsing most rows' JSON.
 			j, _ := json.Marshal(v.Text)
 			c = "(instr(e.data, ?) > 0 AND " + c + ")"
 			args = append(args, string(j[1:len(j)-1]))
@@ -257,8 +227,6 @@ func dataCond(key string, t query.Term) (string, []any) {
 	return "(" + anyOf(parts) + masked, append(args, key, top)
 }
 
-// dataValues are what a data value may be stored as: its number first when
-// it reads as one, and its text.
 func dataValues(v query.Value) []any {
 	if !v.Quoted {
 		if n, err := strconv.ParseInt(v.Text, 10, 64); err == nil {
@@ -277,8 +245,6 @@ func dataValues(v query.Value) []any {
 	return []any{v.Text}
 }
 
-// ftsString is text as one FTS5 string: a phrase of its words, with none of
-// FTS5's query syntax.
 func ftsString(text string) string {
 	return `"` + strings.ReplaceAll(text, `"`, `""`) + `"`
 }

@@ -13,16 +13,13 @@ import (
 )
 
 const (
-	bootA = "b0000000000000000000000000000000" // the store's own process
+	bootA = "b0000000000000000000000000000000"
 	bootB = "b1000000000000000000000000000000"
 	trace = "7000000000000000000000000000000a"
-	actA  = "a1000000000000000000000000000000" // a job started in the turn
-	actB  = "a2000000000000000000000000000000" // a sandbox run started by the job
+	actA  = "a1000000000000000000000000000000"
+	actB  = "a2000000000000000000000000000000"
 )
 
-// fixture commits one event of each shape, named by index in Msg's first
-// word (e0 …), and returns the store, the events and the time they were
-// written against.
 func fixture(t *testing.T) (*Store, []event.Event, time.Time) {
 	t.Helper()
 	now := time.Now()
@@ -60,7 +57,6 @@ func fixture(t *testing.T) (*Store, []event.Event, time.Time) {
 	return s, evs, now
 }
 
-// indexes names the fixture events in evs by their Msg's first word.
 func indexes(evs []event.Event) []string {
 	out := make([]string, 0, len(evs))
 	for _, e := range evs {
@@ -77,8 +73,6 @@ func names(s string) []string {
 	return out
 }
 
-// Every field, operator and value form finds exactly its events, through
-// Query and Count.
 func TestQueryFilters(t *testing.T) {
 	s, _, now := fixture(t)
 	all := "e0 e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 e12"
@@ -95,13 +89,12 @@ func TestQueryFilters(t *testing.T) {
 		{"id>=4000", "e6 e7"},
 		{"id<3", "e12"},
 		{"id!=1000,1001", "e0 e1 e2 e3 e6 e7 e8 e12"},
-		{"id:1,1000 level>=warning", ""}, // a list stays one term
+		{"id:1,1000 level>=warning", ""},
 		{"id:3,5-1000 level:critical,info log:system,cron", "e8 e9"},
 		{"actor:dylan,x* log:turns", "e5"},
 		{"data.tool:os_exec,web_* log:security", ""},
 		{`data.html:"<a&b> \"q\""`, "e5"},
 		{`data.html:"<a&b> \"q"`, ""},
-		// A sensitive field is masked: no filter reads it.
 		{"data.secret:hunter2", ""},
 		{"data.secret:hunter*", ""},
 		{"data.pin>=1000", ""},
@@ -159,13 +152,11 @@ func TestQueryFilters(t *testing.T) {
 		{`-permission log:mcp.github,turns`, "e6"},
 		{"DENIED", "e3 e5 e7"},
 		{`"eval \"quoted\" run"`, "e12"},
-		// FTS5's syntax in user text is only text.
 		{`"denied OR payload"`, ""},
 		{`"denied" "NEAR(denied payload)"`, ""},
 		{`"perm*"`, ""},
 		{`"^tool"`, "e4 e5"},
 		{`"..."`, ""},
-		// SQL in user text is only text.
 		{`log:"x') OR 1=1 --"`, ""},
 		{`data.tool:"x' OR '1'='1"`, ""},
 	} {
@@ -186,15 +177,12 @@ func TestQueryFilters(t *testing.T) {
 			t.Errorf("Count(%q) = %d, %v; Query found %d", c.filter, n, err, len(evs))
 		}
 	}
-	// boot:current needs the store's boot ID.
 	other := open(t, tempDB(t), "")
 	if _, err := other.Count(ctx, query.Filter{Terms: []query.Term{{Field: "boot", Op: query.Match, Values: []query.Value{{Text: "current"}}}}}); err == nil {
 		t.Error("boot:current on a store without a boot ID")
 	}
 }
 
-// The planner writes level <= 3 literally for warning-and-above, and SQLite
-// then reads the administrative partial index. User text is never in the SQL.
 func TestPlanAdminIndex(t *testing.T) {
 	s, _, now := fixture(t)
 	for filter, want := range map[string]string{
@@ -237,8 +225,6 @@ func TestPlanAdminIndex(t *testing.T) {
 	}
 }
 
-// Paging through every page gives the same events, in order, whether a page
-// is found by scanning windows, through the indexes, or both.
 func TestPageWindows(t *testing.T) {
 	s, _, now := fixture(t)
 	defer func(w int64) { pageWindow = w }(pageWindow)
@@ -277,7 +263,6 @@ func TestPageWindows(t *testing.T) {
 	}
 }
 
-// Cursor paging over seq, both ways, and a foreign cursor restarting.
 func TestQueryPaging(t *testing.T) {
 	s, evs, now := fixture(t)
 	f, _ := query.ParseAt("-log:eval", now)
@@ -317,8 +302,6 @@ func TestQueryPaging(t *testing.T) {
 	}
 }
 
-// Stats come from the rollups for log, level and time filters, and agree
-// with counting the events; any other field counts the events.
 func TestStats(t *testing.T) {
 	s, evs, now := fixture(t)
 	for _, filter := range []string{"", "log:discord level>=warning", "-log:discord since:1h", "since:30h until:15m level:info,critical"} {
@@ -335,8 +318,6 @@ func TestStats(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			// Times inside a minute round out in the rollups; the fixture's
-			// bounds don't split a minute that holds an event.
 			if !reflect.DeepEqual(fromRollup, fromEvents) {
 				t.Errorf("%q by %v: rollups %+v, events %+v", filter, bucket, fromRollup, fromEvents)
 			}
@@ -354,7 +335,6 @@ func TestStats(t *testing.T) {
 	if err != nil || len(got) != 1 || !got[0].Start.Equal(start) || got[0].N != 1 {
 		t.Errorf("Stats(provider:discord id:2001, 1h) = %+v, %v; want one at %v", got, err, start)
 	}
-	// Rolled up rows are really read: a count the events don't have shows.
 	if _, err := s.w.Exec(`UPDATE rollup SET n = n + 100`); err != nil {
 		t.Fatal(err)
 	}
@@ -382,15 +362,14 @@ func TestTopIDs(t *testing.T) {
 	}
 }
 
-// The pivot follows related_id down as far as it is asked to.
 func TestTimeline(t *testing.T) {
 	s, _, _ := fixture(t)
 	for depth, want := range map[int]string{
 		-1: "e5 e6 e7 e9",
-		0:  "e5 e6 e7 e9",         // the turn, and what it started
-		1:  "e5 e6 e7 e9 e10",     // the job's own events, and what it started
-		2:  "e5 e6 e7 e9 e10 e11", // the sandbox run's output
-		99: "e5 e6 e7 e9 e10 e11", // capped, and cycles end
+		0:  "e5 e6 e7 e9",
+		1:  "e5 e6 e7 e9 e10",
+		2:  "e5 e6 e7 e9 e10 e11",
+		99: "e5 e6 e7 e9 e10 e11",
 	} {
 		got, err := s.Timeline(ctx, trace, depth)
 		if err != nil {
@@ -411,7 +390,6 @@ func TestTimeline(t *testing.T) {
 	}
 }
 
-// "Has this happened before?": count, first and last seen, and the trend.
 func TestEventStats(t *testing.T) {
 	s := open(t, tempDB(t), "")
 	now := time.Now()

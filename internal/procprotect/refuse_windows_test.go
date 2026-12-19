@@ -24,25 +24,19 @@ import (
 
 var controlIDs = []string{"windows.thread-dacl", "windows.process-dacl", "windows.console-host", "windows.wer-exclusion"}
 
-// What the user's other programs may still do to a protected Tenant: Task
-// Manager lists it and ends it, and a program can wait for it to exit.
 var stillAllowed = map[string]bool{
-	"list it and read its path (PROCESS_QUERY_LIMITED_INFORMATION)":                 true,
-	"wait for it to exit (SYNCHRONIZE)":                                             true,
-	"read its account (its token, TOKEN_QUERY; Task Manager's User name)":           true,
-	"copy its token (TOKEN_DUPLICATE; the copy is no more than the attacker's own)": true,
-	"read its token as the console host does (TOKEN_READ)":                          true,
-	"end it (TerminateProcess, Task Manager's End task)":                            true,
-	// Decision A3 (kill tools) and A80 (threads read back): what those rights
-	// give, said in "what this does not do".
+	"list it and read its path (PROCESS_QUERY_LIMITED_INFORMATION)":                                          true,
+	"wait for it to exit (SYNCHRONIZE)":                                                                      true,
+	"read its account (its token, TOKEN_QUERY; Task Manager's User name)":                                    true,
+	"copy its token (TOKEN_DUPLICATE; the copy is no more than the attacker's own)":                          true,
+	"read its token as the console host does (TOKEN_READ)":                                                   true,
+	"end it (TerminateProcess, Task Manager's End task)":                                                     true,
 	"query its information (PROCESS_QUERY_INFORMATION: exit code, times, priority)":                          true,
 	"map its address space (VirtualQueryEx: where its memory is and how it is protected, not what is in it)": true,
 	"list its handles (ProcessHandleSnapshotInformation: their numbers, kinds and rights, not the objects)":  true,
 	"read a thread's access list (READ_CONTROL on its threads)":                                              true,
 }
 
-// attackerTooStrong: an elevated administrator and SYSTEM are let in by the
-// access list itself, by design.
 func attackerTooStrong() string {
 	if windows.GetCurrentProcessToken().IsElevated() {
 		return "running elevated: the access list gives Administrators and SYSTEM full access, which no control here stops"
@@ -50,8 +44,6 @@ func attackerTooStrong() string {
 	return ""
 }
 
-// werExclusion reports whether this test binary's name is in the user's list
-// of programs Windows Error Reporting leaves alone.
 func werExclusion() bool {
 	k, err := registry.OpenKey(registry.CURRENT_USER, werExcluded, registry.QUERY_VALUE)
 	if err != nil {
@@ -62,38 +54,18 @@ func werExclusion() bool {
 	return err == nil && v != 0
 }
 
-// cleanupMachine takes this test binary's name back out of that list: a
-// protected victim put it there, and it is the one thing these tests write
-// outside their own processes.
 func cleanupMachine() {
 	name, _ := windows.UTF16PtrFromString(filepath.Base(os.Args[0]))
 	_, _, _ = windows.NewLazySystemDLL("wer.dll").NewProc("WerRemoveExcludedApplication").Call(uintptr(unsafe.Pointer(name)), 0)
 }
 
-// exit ends the test process the way Task Manager would, not through
-// ExitProcess: that first waits for locks every thread of the process shares
-// (the loader's, the heap's) and then runs every library's detach code, and
-// these tests do things to their own process that a program does not. A CI
-// run sat 22 minutes there after PASS (TEN-557). Nothing is lost: a Go
-// program's output is written by now, and the profiles are (testing's
-// m.Run). That a protected process exits the ordinary way is a test of its
-// own, TestAProtectedProcessExitsByItself.
 func exit(code int) {
 	_ = windows.TerminateProcess(windows.CurrentProcess(), uint32(code))
-	os.Exit(code) // only if that was refused
+	os.Exit(code)
 }
 
-// neverRuns is how the tests start a thread they mean to end with
-// TerminateThread: suspended, and never resumed. A thread that runs starts
-// inside ntdll, holding the loader's lock and taking memory from the process
-// heap, and one ended in that moment leaves both locked for good: the process
-// can then start no thread, load no library, and not exit (TEN-557; about
-// 10 ms after CreateThread that moment is over on an idle machine, and not
-// always on a busy one). A thread that never ran holds nothing.
 const neverRuns = windows.CREATE_SUSPENDED
 
-// victimReady makes the Go runtime create more threads, after Protect: each
-// goroutine below keeps an operating-system thread to itself for good.
 func victimReady() {
 	var wg sync.WaitGroup
 	for range 16 {
@@ -110,9 +82,6 @@ func victimReady() {
 	}
 }
 
-// busy is a Tenant at work: several goroutines start commands at once, and
-// while each is inside Ordinary, making pipes, it asks the runtime for new
-// threads. The threads stay (80 of them), for the attacker to try.
 func busy() {
 	var wg sync.WaitGroup
 	for range 4 {
@@ -141,7 +110,7 @@ func sddl(h windows.Handle) string {
 	if err != nil {
 		return "unreadable: " + err.Error()
 	}
-	return strings.Replace(sd.String(), "D:P", "D:", 1) // the entries, protected from inheritance or not
+	return strings.Replace(sd.String(), "D:P", "D:", 1)
 }
 
 func defaultDACL() string {
@@ -154,7 +123,6 @@ func defaultDACL() string {
 	return sd.String()
 }
 
-// pipeWorks makes a pipe the way os/exec does and says how that went.
 func pipeWorks() string {
 	r, w, err := os.Pipe()
 	if err != nil {
@@ -181,9 +149,6 @@ func threadIDs(pid uint32) []uint32 {
 	return out
 }
 
-// selfState is what the process can see of itself: its own access list, the
-// one new objects get, and the access list of every thread a goroutine can
-// be made to run on.
 func selfState() map[string]string {
 	seen := map[string]bool{}
 	var mu sync.Mutex
@@ -192,7 +157,7 @@ func selfState() map[string]string {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			runtime.LockOSThread() // a thread of its own; it ends with the goroutine
+			runtime.LockOSThread()
 			h := windows.CurrentThread()
 			s := sddl(h)
 			mu.Lock()
@@ -230,9 +195,7 @@ func selfState() map[string]string {
 		}
 	}
 	if os.Getenv(envLinger) != "" && os.Getenv(envHelper) == "victim" {
-		// A console command that stays a while, started the way Tenant
-		// starts every command. The test ends it.
-		c := exec.Command("ping", "-n", "20", "127.0.0.1") // one process: ending it leaves nothing
+		c := exec.Command("ping", "-n", "20", "127.0.0.1")
 		if err := Start(c); err != nil {
 			state["info:a command that stays"] = err.Error()
 		} else {
@@ -242,8 +205,6 @@ func selfState() map[string]string {
 	return state
 }
 
-// childState is selfState for a process the victim started, plus whether it
-// can still run a command of its own through a pipe.
 func childState() map[string]string {
 	s := selfState()
 	out, err := exec.Command("cmd", "/c", "echo hi | findstr hi").CombinedOutput()
@@ -251,11 +212,8 @@ func childState() map[string]string {
 	return s
 }
 
-// A function every process has at the same address, that takes anything and
-// does nothing: what a queued call or a new thread is pointed at.
 var harmless = kernel32.NewProc("GetCurrentProcessId").Addr()
 
-// call calls a kernel32 function that returns a BOOL.
 func call(name string, args ...uintptr) error {
 	if r, _, err := kernel32.NewProc(name).Call(args...); uint32(r) == 0 {
 		return fmt.Errorf("%s: %w", name, err)
@@ -263,7 +221,6 @@ func call(name string, args ...uintptr) error {
 	return nil
 }
 
-// suspend is SuspendThread, which returns the thread's suspend count, or -1.
 func suspend(h windows.Handle) error {
 	if r, _, err := kernel32.NewProc("SuspendThread").Call(uintptr(h)); uint32(r) == ^uint32(0) {
 		return fmt.Errorf("SuspendThread: %w", err)
@@ -271,7 +228,6 @@ func suspend(h windows.Handle) error {
 	return nil
 }
 
-// openProcess opens the victim with access and runs do on the handle.
 func openProcess(v victimInfo, access uint32, do func(windows.Handle) (string, error)) (string, error) {
 	h, err := windows.OpenProcess(access, false, uint32(v.PID))
 	if err != nil {
@@ -284,8 +240,6 @@ func openProcess(v victimInfo, access uint32, do func(windows.Handle) (string, e
 	return do(h)
 }
 
-// openToken opens the victim's token with access, through the one right on
-// the process its owner keeps for that, and runs do on it.
 func openToken(v victimInfo, access uint32, do func(windows.Token) (string, error)) (string, error) {
 	return openProcess(v, windows.PROCESS_QUERY_LIMITED_INFORMATION, func(h windows.Handle) (string, error) {
 		var t windows.Token
@@ -300,8 +254,6 @@ func openToken(v victimInfo, access uint32, do func(windows.Token) (string, erro
 	})
 }
 
-// everyThread tries to open each of the victim's threads with access, and
-// runs do on the first that opens. It is refused only when no thread opens.
 func everyThread(v victimInfo, access uint32, do func(windows.Handle) error) (string, error) {
 	ids := threadIDs(uint32(v.PID))
 	opened := 0
@@ -322,15 +274,13 @@ func everyThread(v victimInfo, access uint32, do func(windows.Handle) error) (st
 	return fmt.Sprintf("opened %d of %d threads", opened, len(ids)), doErr
 }
 
-// threadContext is CONTEXT on amd64 (1232 bytes, 16-byte aligned), with
-// ContextFlags at 0x30. Elsewhere the attempt stops at the open.
 func getSetContext(h windows.Handle, set bool) error {
 	if runtime.GOARCH != "amd64" {
 		return nil
 	}
 	buf := make([]byte, 1232+16)
 	ctx := buf[(16-uintptr(unsafe.Pointer(&buf[0]))%16)%16:]
-	binary.LittleEndian.PutUint32(ctx[0x30:], 0x100003) // CONTEXT_CONTROL | CONTEXT_INTEGER
+	binary.LittleEndian.PutUint32(ctx[0x30:], 0x100003)
 	p := uintptr(unsafe.Pointer(&ctx[0]))
 	if err := suspend(h); err != nil {
 		return err
@@ -339,7 +289,7 @@ func getSetContext(h windows.Handle, set bool) error {
 	if err := call("GetThreadContext", uintptr(h), p); err != nil {
 		return err
 	}
-	if set { // the context it already has: a real call that changes nothing
+	if set {
 		return call("SetThreadContext", uintptr(h), p)
 	}
 	return nil
@@ -350,7 +300,7 @@ const threadGetSetSuspend = windows.THREAD_GET_CONTEXT | windows.THREAD_SET_CONT
 var attempts = []attempt{
 	{"ReadProcessMemory (PROCESS_VM_READ)", func(v victimInfo) (string, error) {
 		return openProcess(v, windows.PROCESS_VM_READ, func(h windows.Handle) (string, error) {
-			if v.Len == 0 { // a process with no marker (a victim's helper): the open itself is the way in
+			if v.Len == 0 {
 				return "opened for reading", nil
 			}
 			b := make([]byte, v.Len)
@@ -372,7 +322,6 @@ var attempts = []attempt{
 			}
 			defer os.Remove(f.Name())
 			defer f.Close()
-			// MiniDumpNormal: the smallest dump, which needs the same access as a full one.
 			if r, _, err := windows.NewLazySystemDLL("dbghelp.dll").NewProc("MiniDumpWriteDump").Call(
 				uintptr(h), uintptr(v.PID), f.Fd(), 0, 0, 0, 0); r == 0 {
 				return "", fmt.Errorf("MiniDumpWriteDump: %w", err)
@@ -438,7 +387,7 @@ var attempts = []attempt{
 			if v.Len == 0 {
 				return "opened for writing", nil
 			}
-			b := []byte(v.Marker) // what is there already: a real write that changes nothing
+			b := []byte(v.Marker)
 			var n uintptr
 			return "wrote into it", windows.WriteProcessMemory(h, v.Addr, &b[0], uintptr(len(b)), &n)
 		})
@@ -446,9 +395,6 @@ var attempts = []attempt{
 	{"change its information (PROCESS_SET_INFORMATION)", func(v victimInfo) (string, error) {
 		return openProcess(v, windows.PROCESS_SET_INFORMATION, nil)
 	}},
-	// Decision A3: the owner keeps PROCESS_QUERY_INFORMATION, which taskkill
-	// /F, Stop-Process and Node's process.kill ask for before they end a
-	// process. What it gives another program of the same user, each tried:
 	{"query its information (PROCESS_QUERY_INFORMATION: exit code, times, priority)", func(v victimInfo) (string, error) {
 		return openProcess(v, windows.PROCESS_QUERY_INFORMATION, func(h windows.Handle) (string, error) {
 			var code uint32
@@ -476,7 +422,7 @@ var attempts = []attempt{
 		return openProcess(v, windows.PROCESS_QUERY_INFORMATION, func(h windows.Handle) (string, error) {
 			buf := make([]byte, 1<<20)
 			var n uint32
-			if err := windows.NtQueryInformationProcess(h, 51 /* ProcessHandleSnapshotInformation */, unsafe.Pointer(&buf[0]), uint32(len(buf)), &n); err != nil {
+			if err := windows.NtQueryInformationProcess(h, 51, unsafe.Pointer(&buf[0]), uint32(len(buf)), &n); err != nil {
 				return "", err
 			}
 			return fmt.Sprintf("%d handles listed", *(*uintptr)(unsafe.Pointer(&buf[0]))), nil
@@ -498,16 +444,13 @@ var attempts = []attempt{
 	{"open its threads for anything beyond the owner's rights (THREAD_QUERY_INFORMATION)", func(v victimInfo) (string, error) {
 		return everyThread(v, windows.THREAD_QUERY_INFORMATION, nil)
 	}},
-	// The process's token is an object of its own, reached through the right
-	// to read the process's basic details. It holds the default access list
-	// the Go runtime's new threads get: whoever can write it can undo that.
 	{"reset the access list its new threads get (its token, TOKEN_ADJUST_DEFAULT)", func(v victimInfo) (string, error) {
 		return openToken(v, windows.TOKEN_QUERY|windows.TOKEN_ADJUST_DEFAULT, func(t windows.Token) (string, error) {
 			acl, err := tokenDefaultDACLOf(t)
 			if err != nil {
 				return "", err
 			}
-			def := tokenDefaultDACL{DefaultDacl: acl} // the list it already has: a real call that changes nothing
+			def := tokenDefaultDACL{DefaultDacl: acl}
 			if err := windows.SetTokenInformation(t, windows.TokenDefaultDacl, (*byte)(unsafe.Pointer(&def)), uint32(unsafe.Sizeof(def))); err != nil {
 				return "", err
 			}
@@ -546,7 +489,7 @@ var attempts = []attempt{
 		})
 	}},
 	{"suspend the whole process (NtSuspendProcess)", func(v victimInfo) (string, error) {
-		return openProcess(v, 0x0800 /* PROCESS_SUSPEND_RESUME */, func(h windows.Handle) (string, error) {
+		return openProcess(v, 0x0800, func(h windows.Handle) (string, error) {
 			ntdll := windows.NewLazySystemDLL("ntdll.dll")
 			if st, _, _ := ntdll.NewProc("NtSuspendProcess").Call(uintptr(h)); st != 0 {
 				return "", windows.NTStatus(st)
@@ -558,10 +501,8 @@ var attempts = []attempt{
 	{"wait for it to exit (SYNCHRONIZE)", func(v victimInfo) (string, error) {
 		return openProcess(v, windows.SYNCHRONIZE, nil)
 	}},
-	// The last two end the victim or may: a debugger that detaches leaves a
-	// break-in thread behind.
 	{"DebugActiveProcess (attach a debugger)", func(v victimInfo) (string, error) {
-		runtime.LockOSThread() // a debugger is one thread
+		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
 		if err := call("DebugActiveProcess", uintptr(v.PID)); err != nil {
 			return "", err
@@ -576,18 +517,11 @@ var attempts = []attempt{
 	}},
 }
 
-// The lists a protected process and its threads carry, as read back.
 const (
 	restrictedProcess = "D:(A;;0x1fffff;;;SY)(A;;0x1fffff;;;BA)(A;;0x101401;;;OW)"
 	restrictedThread  = "D:(A;;0x1fffff;;;SY)(A;;0x1fffff;;;BA)(A;;0x121001;;;OW)"
 )
 
-// TestKillToolsEndAProtectedProcess (decision A3): taskkill /F and
-// PowerShell's Stop-Process -Force open the process with
-// PROCESS_QUERY_INFORMATION before they end it, and the owner keeps that
-// right. (Node's process.kill needs the same; Python's os.kill asks for
-// every right and stays refused. Neither is on every machine, so they are
-// not run here.)
 func TestKillToolsEndAProtectedProcess(t *testing.T) {
 	if Disabled {
 		t.Skip("built with -tags debugattach")
@@ -619,10 +553,6 @@ func TestKillToolsEndAProtectedProcess(t *testing.T) {
 	}
 }
 
-// TestWhatAProcessSeesOfItself: after Protect the process and every thread
-// the Go runtime made, before and after, carry the restricted access list;
-// a process it starts the way Tenant starts a command is the same as one an
-// unprotected process starts, and can run commands of its own.
 func TestWhatAProcessSeesOfItself(t *testing.T) {
 	if Disabled {
 		t.Skip("built with -tags debugattach: the controls are compiled out")
@@ -654,9 +584,6 @@ func TestWhatAProcessSeesOfItself(t *testing.T) {
 	t.Logf("a command the victim started: %v", v.Child)
 }
 
-// TestThreadsStayClosedWhileCommandsStart: Ordinary lends one thread the
-// user's ordinary default for as long as a command takes to start. No thread
-// that starts meanwhile, on any goroutine, may get that default.
 func TestThreadsStayClosedWhileCommandsStart(t *testing.T) {
 	if Disabled {
 		t.Skip("built with -tags debugattach")
@@ -679,9 +606,6 @@ func TestThreadsStayClosedWhileCommandsStart(t *testing.T) {
 	}
 }
 
-// TestExcludedFromWindowsErrorReporting: Protect puts the program's name in
-// the user's exclusion list. This test binary's own name is what goes in,
-// and it comes out again here and when the tests end.
 func TestExcludedFromWindowsErrorReporting(t *testing.T) {
 	if Disabled {
 		t.Skip("built with -tags debugattach")
@@ -704,8 +628,6 @@ func TestExcludedFromWindowsErrorReporting(t *testing.T) {
 	}
 }
 
-// TestProtectThisProcess runs Protect in the test process itself: first with
-// every control forced to fail (nothing changes), then for real.
 func TestProtectThisProcess(t *testing.T) {
 	before := selfState()
 	for _, id := range controlIDs {
@@ -727,16 +649,13 @@ func TestProtectThisProcess(t *testing.T) {
 	if len(r.Missing()) != 0 || len(r.Controls) != len(controlIDs) {
 		t.Fatalf("Protect() = %+v", r)
 	}
-	if r2 := Protect(); len(r2.Missing()) != 0 { // a second call changes nothing
+	if r2 := Protect(); len(r2.Missing()) != 0 {
 		t.Fatalf("a second Protect() = %+v", r2)
 	}
 	s := selfState()
 	if s["process access list"] != restrictedProcess || s["access lists of its threads"] != restrictedThread {
 		t.Fatalf("after Protect: %v", s)
 	}
-	// The side effect every command Tenant starts has to allow for: a pipe
-	// made with the default access list cannot be opened by a user who is
-	// not an administrator. Ordinary is where one can be.
 	if !windows.GetCurrentProcessToken().IsElevated() && !errors.Is(pipeErr(), windows.ERROR_ACCESS_DENIED) {
 		t.Errorf("os.Pipe outside Ordinary: %v, want access denied", pipeErr())
 	}
@@ -744,7 +663,7 @@ func TestProtectThisProcess(t *testing.T) {
 		if err := pipeErr(); err != nil {
 			t.Errorf("os.Pipe inside Ordinary: %v", err)
 		}
-		Ordinary(func() { // nested: the inner one must not end the outer one's
+		Ordinary(func() {
 			if err := pipeErr(); err != nil {
 				t.Errorf("os.Pipe inside a nested Ordinary: %v", err)
 			}
@@ -753,11 +672,6 @@ func TestProtectThisProcess(t *testing.T) {
 			t.Errorf("os.Pipe after a nested Ordinary returned: %v", err)
 		}
 	})
-	// What Tenant does in its own process still works: Windows copies the
-	// process's token to answer a group question, the data-protection
-	// service is asked to seal a secret, and names resolve. And all of it
-	// works inside Ordinary, which is where every command and every tool
-	// runs (cmd/tenant's main, toolmux's Dispatch).
 	everyday := func(where string) {
 		users, _ := windows.CreateWellKnownSid(windows.WinBuiltinUsersSid)
 		if _, err := windows.Token(0).IsMember(users); err != nil {
@@ -798,10 +712,6 @@ func TestProtectThisProcess(t *testing.T) {
 	}
 	everyday("")
 	Ordinary(func() { everyday("inside Ordinary: ") })
-	// A thread Windows itself starts from inside Ordinary (CreateThread, as
-	// a system library does) still gets the restricted list: a new thread's
-	// list comes from the process's token, not from the one its creator's
-	// thread carries. Running whole commands inside Ordinary rests on this.
 	startedInside := "CreateThread failed"
 	Ordinary(func() {
 		if h, _, _ := kernel32.NewProc("CreateThread").Call(0, 0, kernel32.NewProc("Sleep").Addr(), 200, 0, 0); h != 0 {
@@ -822,7 +732,6 @@ func TestProtectThisProcess(t *testing.T) {
 	} else {
 		g.Close()
 	}
-	// Every way a command is started still works, and its child is ordinary.
 	echo := func() *exec.Cmd { return exec.Command("cmd", "/c", "echo ok") }
 	if out, err := Output(echo()); err != nil || strings.TrimSpace(string(out)) != "ok" {
 		t.Errorf("Output: %q, %v", out, err)
@@ -834,7 +743,7 @@ func TestProtectThisProcess(t *testing.T) {
 		t.Errorf("Run: %v", err)
 	}
 	c := echo()
-	c.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_PROCESS_GROUP} // a caller's own attributes are kept
+	c.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_PROCESS_GROUP}
 	if err := Start(c); err != nil {
 		t.Errorf("Start: %v", err)
 	} else if err := c.Wait(); err != nil || c.SysProcAttr.CreationFlags != windows.CREATE_NEW_PROCESS_GROUP {
@@ -851,11 +760,6 @@ func pipeErr() error {
 	return err
 }
 
-// TestNowReadsTheStateAgain: a control another program of the user undoes
-// while Tenant runs is not reported as in force any more (TEN-535 hardening:
-// the tester deleted the error-reporting exclusion under a running serve, and
-// the report did not change). Now reads again what can be read, and says
-// which controls it could not.
 func TestNowReadsTheStateAgain(t *testing.T) {
 	if Disabled {
 		if r := Now(); !r.Disabled || len(r.Controls) != 0 {
@@ -875,16 +779,11 @@ func TestNowReadsTheStateAgain(t *testing.T) {
 	for _, c := range now.Controls {
 		asAtStart[c.ID] = c.AsAtStart
 	}
-	// Read again in full: the process's list, every thread's list and the
-	// exclusion. Not: the console host's handle.
 	want := map[string]bool{"windows.thread-dacl": false, "windows.process-dacl": false, "windows.console-host": true, "windows.wer-exclusion": false}
 	if fmt.Sprint(asAtStart) != fmt.Sprint(want) {
 		t.Errorf("as at start: %v, want %v", asAtStart, want)
 	}
 
-	// Round four of the independent test ("threadlate"): a thread's list
-	// changed after the start, through a handle from before Protect. A thread
-	// started now with that list stands in for it.
 	sd, err := windows.SecurityDescriptorFromString("D:(A;;GA;;;WD)")
 	if err != nil {
 		t.Fatal(err)
@@ -906,7 +805,6 @@ func TestNowReadsTheStateAgain(t *testing.T) {
 		t.Errorf("with that thread ended, Now() still reports: %+v", m)
 	}
 
-	// What the tester did: the value is the user's own to delete.
 	k, err := registry.OpenKey(registry.CURRENT_USER, werExcluded, registry.SET_VALUE)
 	if err != nil {
 		t.Fatal(err)
@@ -921,21 +819,20 @@ func TestNowReadsTheStateAgain(t *testing.T) {
 	if len(m) != 1 || m[0].ID != "windows.wer-exclusion" || !m[0].Undone || m[0].Reason != reason || m[0].Leaves == "" {
 		t.Fatalf("with the exclusion deleted, Now() reports as not in force: %+v", m)
 	}
-	if again := Protect(); len(again.Missing()) != 0 { // what a restart does
+	if again := Protect(); len(again.Missing()) != 0 {
 		t.Fatalf("Protect, again: %+v", again.Missing())
 	}
 	if m := Now().Missing(); len(m) != 0 {
 		t.Errorf("with the exclusion back, Now() still reports: %+v", m)
 	}
 
-	// An access list that lets the user in is not the restricted one.
 	for sddl, closed := range map[string]bool{
 		processSDDL:                  true,
 		"D:(A;;GA;;;SY)(A;;GA;;;BA)": true,
 		"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x101401;;;OW)(A;;GA;;;WD)": false,
 		"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x1fffff;;;OW)":             false,
-		"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x121001;;;OW)":             false, // the threads' list: READ_CONTROL is not the process's
-		"D:(A;;GA;;;SY)(D;;GA;;;WD)":                               false, // not a list Protect writes
+		"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x121001;;;OW)":             false,
+		"D:(A;;GA;;;SY)(D;;GA;;;WD)":                               false,
 	} {
 		sd, err := windows.SecurityDescriptorFromString(sddl)
 		if err != nil {

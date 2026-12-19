@@ -23,18 +23,15 @@ func TestAtlassianSkillKind_Shape(t *testing.T) {
 			t.Errorf("missing field %q", want)
 		}
 	}
-	// Secrets must route to credentials.json.
 	if !byKey["client_secret"].Secret || !byKey["api_token"].Secret {
 		t.Error("client_secret and api_token must be Secret fields")
 	}
-	// OAuth fields shown only in oauth mode; token fields only in token mode.
 	if byKey["client_id"].ShowIf == nil || byKey["client_id"].ShowIf(map[string]string{"auth": "token"}) {
 		t.Error("client_id should be hidden in token mode")
 	}
 	if byKey["api_token"].ShowIf == nil || byKey["api_token"].ShowIf(map[string]string{"auth": "oauth"}) {
 		t.Error("api_token should be hidden in oauth mode")
 	}
-	// Registered in the production catalog.
 	if _, ok := skillKinds["atlassian"]; !ok {
 		t.Error("atlassian not registered in skillKinds")
 	}
@@ -78,8 +75,7 @@ func TestProbeAtlassian_TokenMode(t *testing.T) {
 func TestProbeAtlassian_OAuthRequiresClientCreds(t *testing.T) {
 	dir := t.TempDir()
 	creds, _ := loadCredentials(dir)
-	settings := map[string]string{"auth": "oauth", "site": "https://x.atlassian.net"} // no client_id/secret
-	// nil openBrowser → must error on missing creds BEFORE any browser attempt.
+	settings := map[string]string{"auth": "oauth", "site": "https://x.atlassian.net"}
 	_, err := probeAtlassianWith(context.Background(), creds, settings, dir, nil, nil)
 	if err == nil {
 		t.Fatal("oauth mode without client_id/secret must error (no browser)")
@@ -96,7 +92,6 @@ func TestProbeAtlassian_MCPMode(t *testing.T) {
 		gotURL = url
 		return "connected — 9 tools", nil
 	}
-	// auth=mcp routes to the connector with the OFFICIAL endpoint, no site needed.
 	id, err := probeAtlassianWith(context.Background(), creds, map[string]string{"auth": "mcp"}, "", nil, connect)
 	if err != nil {
 		t.Fatalf("mcp probe: %v", err)
@@ -111,7 +106,6 @@ func TestProbeAtlassian_MCPMode(t *testing.T) {
 
 func TestProbeAtlassian_MCPModeNoConnector(t *testing.T) {
 	creds, _ := loadCredentials(t.TempDir())
-	// auth=mcp with no connector wired must error (not silently no-op).
 	if _, err := probeAtlassianWith(context.Background(), creds, map[string]string{"auth": "mcp"}, "", nil, nil); err == nil {
 		t.Error("mcp mode without a connector must error")
 	}

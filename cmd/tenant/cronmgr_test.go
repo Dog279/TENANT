@@ -27,8 +27,6 @@ import (
 	"tenant/internal/runtrace"
 )
 
-// The exec auto-approver must hard-deny irreversible actions and writes into the
-// config/data dirs (anti self-replication), while allowing benign ones.
 func TestCronExecApprover(t *testing.T) {
 	ap := cronExecApprover("/cfgdir", "/datadir")
 	ctx := context.Background()
@@ -91,8 +89,6 @@ func TestRunCronShellBenign(t *testing.T) {
 }
 
 func TestRunCronShellRefusesCatastrophic(t *testing.T) {
-	// Echo-prefixed so it is INERT even if the classifier (or refusal) fails —
-	// the test never risks running a destructive command.
 	probe := "echo rm -rf /tmp/cron-probe-not-a-real-path"
 	if dangerous, _ := osys.Classify(probe); !dangerous {
 		t.Skip("classifier did not flag the probe; refusal path is covered by osys tests")
@@ -103,19 +99,12 @@ func TestRunCronShellRefusesCatastrophic(t *testing.T) {
 	}
 }
 
-// The exec approver's deny-by-default swallowed two delivery-critical families
-// because categorize maps unknown action ids to destructive: remote-MCP READS
-// ("label:tool" ids the table has never heard of) and Discord delivery (prose
-// ids). The 2026-08-22 trial brief lost its Jira section and had to deliver
-// over the webhook fallback. The override approves exactly those; everything
-// genuinely destructive stays denied.
 func TestCronExecApprover_DestructiveOverrides(t *testing.T) {
 	approve := cronExecApprover(t.TempDir(), t.TempDir())
 	ctx := context.Background()
 
 	allowed := []string{
 		"atlassian:searchJiraIssuesUsingJql",
-		// the REAL id: the label itself contains a colon
 		"mcp:mcp.atlassian.com:searchJiraIssuesUsingJql",
 		"mcp:mcp.atlassian.com:getJiraIssue",
 		"atlassian:getConfluencePage",
@@ -141,7 +130,7 @@ func TestCronExecApprover_DestructiveOverrides(t *testing.T) {
 		"sql_ddl",
 		"web_transact",
 		"totally-unknown-action",
-		":getNoLabel", // malformed id must not sneak through as a read
+		":getNoLabel",
 	}
 	for _, a := range denied {
 		if approve(ctx, a, "detail") {
@@ -149,7 +138,6 @@ func TestCronExecApprover_DestructiveOverrides(t *testing.T) {
 		}
 	}
 
-	// The write protection is untouched: config/data writes still refused.
 	cfg := t.TempDir()
 	approve2 := cronExecApprover(cfg, t.TempDir())
 	if approve2(ctx, "os_write", "writing "+cfg+"/config.json") {
@@ -157,11 +145,6 @@ func TestCronExecApprover_DestructiveOverrides(t *testing.T) {
 	}
 }
 
-// A scheduled run must be visible in the activity feed - tool calls, results,
-// and the final - attributed to the cron agent. Cron runs were previously
-// silent between the start line and the result summary: the operator could
-// not see WHICH tools a job called without grepping, which is how "ok: true
-// briefs that never delivered" stayed invisible for a week.
 func TestCronRunner_EmitsActivityEvents(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	c := &commonFlags{backend: "echo", agent: "main", dataDir: t.TempDir(), cfgDir: t.TempDir()}
@@ -208,11 +191,9 @@ func TestCronRunner_EmitsActivityEvents(t *testing.T) {
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
-	// The trace the history entry carries is the turn's runs.db record (TEN-368).
 	if _, err := runs.Get(context.Background(), trace); err != nil {
 		t.Fatalf("run trace %q has no runs.db record: %v", trace, err)
 	}
-	// The run is an activity in the cron log, linked to the turn it drove.
 	var ops []string
 	es, _ := hub.Snapshot()
 	for _, e := range es {
@@ -253,9 +234,6 @@ func TestCronRunner_EmitsActivityEvents(t *testing.T) {
 	}
 }
 
-// The old history file was one JSON array that each process rewrote whole. It
-// becomes one record per line on the first load, keeping every entry — even
-// one appended to it before the migration got to run (TEN-368).
 func TestCronHistoryMigratesTheOldRingOnce(t *testing.T) {
 	dir := t.TempDir()
 	legacy := `[{"job_id":"a","started_at":"2026-09-01T09:00:00Z","duration_ms":1,"ok":true},` +
@@ -264,7 +242,7 @@ func TestCronHistoryMigratesTheOldRingOnce(t *testing.T) {
 	if err := os.WriteFile(cronHistoryPath(dir), []byte(legacy), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for range 2 { // the second load reads the migrated file: same records, no repeats
+	for range 2 {
 		h := loadCronHistory(dir)
 		if len(h) != 3 || h[0].JobID != "a" || h[1].JobID != "b" || h[2].JobID != "c" {
 			t.Fatalf("history = %+v, want a, b, c", h)
@@ -279,8 +257,6 @@ func TestCronHistoryMigratesTheOldRingOnce(t *testing.T) {
 	}
 }
 
-// serve and the TUI append to one history while compactions rewrite it: no
-// run is lost (TEN-368).
 func TestCronHistoryAppendsSurviveCompaction(t *testing.T) {
 	dir := t.TempDir()
 	stop := make(chan struct{})
@@ -305,7 +281,7 @@ func TestCronHistoryAppendsSurviveCompaction(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for i := range cronHistoryKeep / 2 { // together, no more than a compaction keeps
+			for i := range cronHistoryKeep / 2 {
 				if err := appendCronHistory(dir, croneng.RunRecord{JobID: fmt.Sprintf("%s-%d", who, i)}); err != nil {
 					t.Error(err)
 				}
@@ -327,9 +303,6 @@ func TestCronHistoryAppendsSurviveCompaction(t *testing.T) {
 	}
 }
 
-// With nobody to ask, a vault secret leaves a run only into a web form or a
-// command line; a sensitive read from anywhere else may be quoted where the
-// run reports; a detail that names no vault secret passes.
 func TestUnattendedEgress(t *testing.T) {
 	detail := func(tool, sensitivity, provenance string) string {
 		return tool + " arguments contain " + sensitivity + " data from " + provenance + ". This check is separate from " + tool + "'s own permission: it asks whether that data may leave, not whether the tool may run."
@@ -338,8 +311,8 @@ func TestUnattendedEgress(t *testing.T) {
 		tool, sensitivity, provenance string
 		want                          bool
 	}{
-		{"web_fill", "sensitive", "vault", true}, // a login or a checkout
-		{"os_exec", "sensitive", "vault", true},  // an API call with its key
+		{"web_fill", "sensitive", "vault", true},
+		{"os_exec", "sensitive", "vault", true},
 		{"discord_send_message", "sensitive", "vault", false},
 		{"gmail_send", "sensitive", "vault", false},
 		{"x_post", "sensitive", "vault", false},
@@ -348,7 +321,7 @@ func TestUnattendedEgress(t *testing.T) {
 		{"spawn_agent", "sensitive", "vault", false},
 		{"fleet_exec", "sensitive", "vault", false},
 		{"twenty:create_person", "sensitive", "vault", false},
-		{"discord_send_message", "sensitive", "service", true}, // a mail quoted in a report
+		{"discord_send_message", "sensitive", "service", true},
 		{"discord_send_message", "sensitive", "wiki", true},
 		{"gmail_send", "untrusted", "log", true},
 	}
@@ -360,7 +333,6 @@ func TestUnattendedEgress(t *testing.T) {
 	if !unattendedEgress("discord_send_message quotes wiki") {
 		t.Error("a detail that names no vault secret passes")
 	}
-	// The real approver refuses the same flows.
 	approve := cronExecApprover(t.TempDir(), t.TempDir())
 	if approve(context.Background(), "sensitive_egress", detail("discord_send_message", "sensitive", "vault")) {
 		t.Error("the unattended approver let a vault secret into a Discord message")
@@ -370,9 +342,6 @@ func TestUnattendedEgress(t *testing.T) {
 	}
 }
 
-// An exec job may write its notes and its work folder although they sit under
-// Tenant's install folder; config, data and the rest of the install folder
-// stay protected, and a note saved through the wiki tool passes.
 func TestCronExecApproverWriteRoots(t *testing.T) {
 	wiki, work, cfg, data := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
 	ap := cronExecApproverWith(cfg, data, func() []string { return []string{wiki, work} })
@@ -394,17 +363,11 @@ func TestCronExecApproverWriteRoots(t *testing.T) {
 			t.Errorf("%s %q = %v, want %v", c.action, c.detail, got, c.want)
 		}
 	}
-	// Without roots, the install folder is protected whole, as before.
 	if cronExecApprover(cfg, data)(ctx, "os_write", "write "+filepath.Join(exeDir(), "work", "x.py")) {
 		t.Error("no roots: a write under the install folder must still be refused")
 	}
 }
 
-// An exec job's sensitive-egress gate reaches the cron approver through the
-// run context (originConfirm(nil) on the exec agent), so a report built from a
-// wiki read can be posted; with no approver on the context it fails closed. A
-// vault secret still may not go into a message, and the cron_* tools a helper
-// would see on the full plugin set stay refused.
 func TestCronExecEgressAndHelpers(t *testing.T) {
 	ap := cronExecApprover("/cfgdir", "/datadir")
 	ctx := context.Background()
@@ -430,7 +393,6 @@ func TestCronExecEgressAndHelpers(t *testing.T) {
 	}
 }
 
-// The exec agent is built with the egress confirm.
 func TestCronExecAgentConfirmsEgress(t *testing.T) {
 	src, err := os.ReadFile("cronmgr.go")
 	if err != nil {
@@ -450,10 +412,6 @@ func TestCronExecAgentConfirmsEgress(t *testing.T) {
 	}
 }
 
-// TestCronWebhookPayload (TEN-593): a webhook's payload reaches the run it
-// starts and no other, after the job's prompt between two copies of a mark
-// drawn for that run; a shell job and an exec job refuse one before anything
-// runs, an empty payload is a plain run, and a job turned off is not started.
 func TestCronWebhookPayload(t *testing.T) {
 	got := make(chan string, 4)
 	runner := func(ctx context.Context, job croneng.Job) (string, string, error) {
@@ -515,10 +473,6 @@ func TestCronWebhookPayload(t *testing.T) {
 	}
 }
 
-// A run carrying a webhook's payload (TEN-593) cannot keep anything for later
-// turns, nor send what it reads anywhere: memory, skills, a mail draft, any
-// outbound tool and any that reaches a peer or a fleet machine are refused on
-// its surface, as the cron tools and gated tools are, while a plain read runs.
 func TestCronPayloadRunKeepsNothing(t *testing.T) {
 	navigate := spec("web_navigate", false)
 	navigate.Outbound = true
@@ -539,9 +493,6 @@ func TestCronPayloadRunKeepsNothing(t *testing.T) {
 	}
 }
 
-// One webhook run of a job at a time (TEN-593): while one waits or runs,
-// another call is told so instead of queueing a second turn; once it ends the
-// next is taken.
 func TestCronWebhookOneRunAtATime(t *testing.T) {
 	release, ran := make(chan struct{}), make(chan string, 4)
 	runner := func(ctx context.Context, job croneng.Job) (string, string, error) {
@@ -575,10 +526,6 @@ func TestCronWebhookOneRunAtATime(t *testing.T) {
 	}
 }
 
-// A run given a webhook's payload (TEN-593) uses the agent without the tools
-// that keep anything, with nothing in it from an earlier payload run: caller
-// A's payload, and what the model made of it, are gone by caller B's run. An
-// exec job uses the exec agent and any other run the safe one.
 func TestCronPayloadRunUsesTheHookAgentAfresh(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	c := &commonFlags{backend: "echo", agent: "main", dataDir: t.TempDir(), cfgDir: t.TempDir()}
@@ -626,9 +573,6 @@ func TestCronPayloadRunUsesTheHookAgentAfresh(t *testing.T) {
 	}
 }
 
-// A webhook's run waits for the run lock like any other; a job turned off
-// while it waited is not run (TEN-593: off means off). A plain Run now of a
-// job turned off still runs, as before.
 func TestCronWebhookRunSkipsAJobTurnedOffWhileItWaited(t *testing.T) {
 	started, release, ran := make(chan struct{}), make(chan struct{}), make(chan string, 4)
 	runner := func(ctx context.Context, job croneng.Job) (string, string, error) {
@@ -645,7 +589,7 @@ func TestCronWebhookRunSkipsAJobTurnedOffWhileItWaited(t *testing.T) {
 	}, runner, func([]croneng.JobDef) error { return nil })
 	m := newCronManager(context.Background(), eng, &execGate{}, nil)
 	go func() { _, _ = eng.RunNow(context.Background(), "long") }()
-	<-started // long holds the run lock
+	<-started
 	if err := m.runAsyncWith("read", "payload"); err != nil {
 		t.Fatal(err)
 	}
@@ -670,9 +614,6 @@ func TestCronWebhookRunSkipsAJobTurnedOffWhileItWaited(t *testing.T) {
 	}
 }
 
-// A cron job with exec obeys the operator's deny rules (TEN-670): its
-// approver allows the exec category with nobody to ask, but never what a rule
-// refuses, a command rule's text match included, nor any cron_* change.
 func TestCronExecApproverObeysDenyRules(t *testing.T) {
 	allows := cronExecAllows(t.TempDir(), t.TempDir(), nil)
 	if !allows("os_exec", "curl https://example.com") || !allows("skill_script", "skill x") || !allows("wiki_save", "notes/report.md") {
@@ -700,10 +641,6 @@ func TestCronExecApproverObeysDenyRules(t *testing.T) {
 
 }
 
-// The agent's cron changes are filed under write and destructive and asked
-// about every time (TEN-670): a write grant does not answer them, an answer on
-// a cron card opens nothing else, and only a rule written for the action, made
-// on purpose, runs one unasked.
 func TestCronChangesAreAskedEveryTime(t *testing.T) {
 	for action, want := range map[string]string{"cron_add": catWrite, "cron_set_enabled": catWrite, "cron_run_now": catWrite, "cron_remove": catDestructive} {
 		if got := categorize(action); got != want {

@@ -12,14 +12,14 @@ import (
 func TestAdapterFor(t *testing.T) {
 	cases := map[string]string{
 		"qwen":     "qwen",
-		"hermes":   "qwen", // alias
+		"hermes":   "qwen",
 		"gemma":    "gemma",
 		"llama":    "llama",
 		"mistral":  "mistral",
 		"glm":      "glm",
 		"openai":   "openai",
-		"":         "openai", // empty falls back to openai
-		"nonsense": "openai", // unknown falls back to openai
+		"":         "openai",
+		"nonsense": "openai",
 	}
 	for input, wantName := range cases {
 		t.Run(input, func(t *testing.T) {
@@ -42,8 +42,6 @@ func TestOpenAI_PassThrough(t *testing.T) {
 		t.Fatalf("ParseToolCalls = %v, %v; OpenAI adapter should be a no-op", calls, err)
 	}
 }
-
-// ---- Qwen ----
 
 func TestQwen_FormatAndParseRoundtrip(t *testing.T) {
 	q := toolfmt.Qwen{}
@@ -118,8 +116,6 @@ func TestQwen_MissingNameIsError(t *testing.T) {
 	}
 }
 
-// ---- Gemma ----
-
 func TestGemma_FormatAndParse(t *testing.T) {
 	g := toolfmt.Gemma{}
 	tools := []model.ToolSpec{
@@ -186,9 +182,6 @@ func TestGemma_NoCallsReturnsNil(t *testing.T) {
 	}
 }
 
-// Gemma 4 in the wild: drops the ```tool_code fence, uses `key: value`
-// (colon) args, writes long unquoted values with commas + parens, and a
-// bare zero-arg call. The hardened parser must catch all of it.
 func TestGemma_HardenedUnfencedColonAndLongArgs(t *testing.T) {
 	g := toolfmt.Gemma{}
 	out := "I will deploy the team now.\n" +
@@ -202,7 +195,6 @@ func TestGemma_HardenedUnfencedColonAndLongArgs(t *testing.T) {
 	if len(calls) != 3 {
 		t.Fatalf("got %d calls, want 3: %+v", len(calls), calls)
 	}
-	// First spawn: long task with commas + parens stays intact as one arg.
 	var a map[string]any
 	if err := json.Unmarshal(calls[0].Arguments, &a); err != nil {
 		t.Fatalf("args invalid: %v", err)
@@ -214,7 +206,6 @@ func TestGemma_HardenedUnfencedColonAndLongArgs(t *testing.T) {
 	if !strings.Contains(task, "DX, integration, etc.") || !strings.Contains(task, "(the protocol)") {
 		t.Errorf("long task arg not preserved whole: %q", task)
 	}
-	// Bare zero-arg call recognized.
 	if calls[2].Name != "team_await" {
 		t.Errorf("third call = %q, want team_await", calls[2].Name)
 	}
@@ -224,9 +215,6 @@ func TestGemma_HardenedUnfencedColonAndLongArgs(t *testing.T) {
 	}
 }
 
-// Gemma 4 also emits PAREN-LESS calls: `tool_name key=value` (e.g.
-// `os_list_dir path=C:\Users\Ada`). Must parse, with the Windows path
-// (backslashes, drive colon) preserved as the arg value.
 func TestGemma_HardenedSpaceSeparatedNoParens(t *testing.T) {
 	g := toolfmt.Gemma{}
 	out := "I am proceeding now.\nos_list_dir path=C:\\Users\\Ada"
@@ -246,10 +234,6 @@ func TestGemma_HardenedSpaceSeparatedNoParens(t *testing.T) {
 	}
 }
 
-// Correct syntax with a Windows path: os_list_dir(path="C:\Users\Ada").
-// The backslashes make the literal INVALID JSON (\U, \D), which used to
-// make the whole call silently fail to parse. It must now parse, with the
-// path preserved verbatim.
 func TestGemma_WindowsPathInQuotedArg(t *testing.T) {
 	g := toolfmt.Gemma{}
 	out := `I'll look there now.` + "\n" + `os_list_dir(path="C:\Users\Ada")`
@@ -260,7 +244,6 @@ func TestGemma_WindowsPathInQuotedArg(t *testing.T) {
 	if len(calls) != 1 || calls[0].Name != "os_list_dir" {
 		t.Fatalf("got %+v, want one os_list_dir call", calls)
 	}
-	// Arguments must be valid JSON and round-trip the path.
 	var a map[string]any
 	if err := json.Unmarshal(calls[0].Arguments, &a); err != nil {
 		t.Fatalf("args not valid JSON: %v (%s)", err, calls[0].Arguments)
@@ -270,9 +253,6 @@ func TestGemma_WindowsPathInQuotedArg(t *testing.T) {
 	}
 }
 
-// Gemma 4 also wraps calls in chat-template markers with a `call:` prefix
-// and single-quoted args: <|tool_call>call:os_list_dir(path='C:\x')<tool_call|>.
-// The wrappers + prefix must be stripped and the single-quoted path parsed.
 func TestGemma_WrappedToolCallMarkers(t *testing.T) {
 	g := toolfmt.Gemma{}
 	out := `<|tool_call>call:os_list_dir(path='C:\Users\Ada\Desktop')<tool_call|>`
@@ -292,8 +272,6 @@ func TestGemma_WrappedToolCallMarkers(t *testing.T) {
 	}
 }
 
-// Prose with no actual calls (and capitalized words on their own lines)
-// must NOT false-positive in the unfenced fallback.
 func TestGemma_UnfencedProseNoFalsePositives(t *testing.T) {
 	g := toolfmt.Gemma{}
 	for _, s := range []string{
@@ -306,8 +284,6 @@ func TestGemma_UnfencedProseNoFalsePositives(t *testing.T) {
 	}
 }
 
-// A "gemma" deployment that actually emits OpenAI-harmony channels: the tool
-// call lives inside a commentary channel as `to=functions.NAME <|message|>{json}`.
 func TestGemma_HarmonyChannelToolCall(t *testing.T) {
 	g := toolfmt.Gemma{}
 	out := `<|start|>assistant<|channel|>analysis<|message|>I should spawn a researcher.<|end|>` +
@@ -329,7 +305,6 @@ func TestGemma_HarmonyChannelToolCall(t *testing.T) {
 	}
 }
 
-// Multiple harmony calls in one completion, each with its own JSON.
 func TestGemma_HarmonyMultipleCalls(t *testing.T) {
 	g := toolfmt.Gemma{}
 	out := `<|channel|>commentary to=functions.team_send <|message|>{"to":"a","content":"hi"}<|call|>` +
@@ -340,9 +315,6 @@ func TestGemma_HarmonyMultipleCalls(t *testing.T) {
 	}
 }
 
-// Gemma.CleanText removes harmony tokens (well-formed and the malformed
-// <|channel>thought<channel|> form the field model emits) so they don't leak
-// into the displayed answer.
 func TestGemma_CleanText(t *testing.T) {
 	g := toolfmt.Gemma{}
 	cases := []struct{ in, wantContains, wantAbsent string }{
@@ -361,8 +333,6 @@ func TestGemma_CleanText(t *testing.T) {
 	}
 }
 
-// Qwen.CleanText strips Qwen3/DeepSeek <think> reasoning blocks from the
-// displayed answer (paired blocks and a lone close tag).
 func TestQwen_CleanText(t *testing.T) {
 	q := toolfmt.Qwen{}
 	cases := []struct{ in, want string }{
@@ -376,17 +346,11 @@ func TestQwen_CleanText(t *testing.T) {
 			t.Errorf("CleanText(%q) = %q, want %q", c.in, got, c.want)
 		}
 	}
-	// And gemma's harmony cleaner must NOT touch <think> (separation of concerns).
 	if got := (toolfmt.Gemma{}).CleanText("<think>x</think>ans"); got != "<think>x</think>ans" {
 		t.Errorf("Gemma.CleanText should leave <think> alone, got %q", got)
 	}
 }
 
-// Merged thinking models (aeon-ultimate et al.) sometimes emit ONLY a
-// reasoning block when forced into a tools-off synthesis. Stripping it to
-// "" cascaded into "(no result)" research reports because the agent loop
-// treats empty text as "the model said nothing." CleanText must salvage
-// the reasoning content instead of erasing it.
 func TestQwen_CleanText_SalvagesAllThinkResponse(t *testing.T) {
 	q := toolfmt.Qwen{}
 	cases := []struct{ in, mustContain string }{
@@ -402,12 +366,10 @@ func TestQwen_CleanText_SalvagesAllThinkResponse(t *testing.T) {
 		if !strings.Contains(got, c.mustContain) {
 			t.Errorf("CleanText(%q) = %q, want it to contain %q", c.in, got, c.mustContain)
 		}
-		// Salvage must not leak the tags themselves into the report.
 		if strings.Contains(got, "<think>") || strings.Contains(got, "</think>") {
 			t.Errorf("CleanText(%q) leaked tags: %q", c.in, got)
 		}
 	}
-	// Truly-empty input still returns empty (not a salvage).
 	if got := q.CleanText(""); got != "" {
 		t.Errorf("empty input should stay empty, got %q", got)
 	}
@@ -416,11 +378,6 @@ func TestQwen_CleanText_SalvagesAllThinkResponse(t *testing.T) {
 	}
 }
 
-// Qwen.ParseToolCalls must accept the Hermes XML shape that NousResearch
-// models — and merged Qwen variants like aeon-ultimate — emit when vLLM's
-// hermes parser doesn't recognize the variant. This was a LIVE failure:
-// research subagents emitted these XML blobs as their "final reports"
-// because the agent loop saw no structured tool_calls and no parser fallback.
 func TestQwen_ParseHermesXMLToolCall_Basic(t *testing.T) {
 	const raw = `<tool_call>
 <function=web_search>
@@ -439,7 +396,6 @@ func TestQwen_ParseHermesXMLToolCall_Basic(t *testing.T) {
 	if calls[0].Name != "web_search" {
 		t.Errorf("name = %q, want %q", calls[0].Name, "web_search")
 	}
-	// Args must be valid JSON with the query string.
 	var args map[string]any
 	if err := json.Unmarshal(calls[0].Arguments, &args); err != nil {
 		t.Fatalf("args not valid JSON: %v (%s)", err, calls[0].Arguments)
@@ -449,7 +405,6 @@ func TestQwen_ParseHermesXMLToolCall_Basic(t *testing.T) {
 	}
 }
 
-// Multiple parameters in one call — typed values (numbers) survive as numbers.
 func TestQwen_ParseHermesXMLToolCall_MultipleParamsTypedNumber(t *testing.T) {
 	const raw = `<tool_call>
 <function=web_search>
@@ -470,8 +425,6 @@ func TestQwen_ParseHermesXMLToolCall_MultipleParamsTypedNumber(t *testing.T) {
 	}
 	var args map[string]any
 	_ = json.Unmarshal(calls[0].Arguments, &args)
-	// k must be a number (so schema validation accepts integer-type slots),
-	// not the string "5".
 	switch v := args["k"].(type) {
 	case float64:
 		if v != 5 {
@@ -482,8 +435,6 @@ func TestQwen_ParseHermesXMLToolCall_MultipleParamsTypedNumber(t *testing.T) {
 	}
 }
 
-// Multiple <function=> blocks inside a single <tool_call> wrapper — extract
-// each as its own call (aeon-ultimate occasionally batches them).
 func TestQwen_ParseHermesXMLToolCall_MultipleCalls(t *testing.T) {
 	const raw = `<tool_call>
 <function=web_navigate>
@@ -507,9 +458,6 @@ func TestQwen_ParseHermesXMLToolCall_MultipleCalls(t *testing.T) {
 	}
 }
 
-// Tolerance: a malformed parameter (live observed: `<parameter=k=5\n</parameter>`
-// where the name carries a stray `=`) must NOT discard the whole call — the
-// rest of the parameters should still arrive.
 func TestQwen_ParseHermesXMLToolCall_TolerantToBrokenParam(t *testing.T) {
 	const raw = `<tool_call>
 <function=web_search>
@@ -534,8 +482,6 @@ Hermes 4 NVFP4 DGX
 	}
 }
 
-// Tolerance: a missing </tool_call> closing tag (truncation) — still parse
-// the inner <function=> match. Live observed in researcher-7's finding.
 func TestQwen_ParseHermesXMLToolCall_MissingOuterClose(t *testing.T) {
 	const raw = `<tool_call>
 <function=web_navigate>
@@ -555,8 +501,6 @@ https://example.com/x
 	}
 }
 
-// JSON shape still works after the XML fallback was added — guard against
-// the dispatch deciding "XML" on a JSON-shape call.
 func TestQwen_ParseHermesXML_DoesNotBreakJSONShape(t *testing.T) {
 	const raw = `<tool_call>{"name":"web_search","arguments":{"query":"go"}}</tool_call>`
 	calls, err := toolfmt.Qwen{}.ParseToolCalls(raw)
@@ -568,10 +512,6 @@ func TestQwen_ParseHermesXML_DoesNotBreakJSONShape(t *testing.T) {
 	}
 }
 
-// StripToolCalls must remove BOTH JSON-shape and Hermes XML blocks. Used by
-// the vLLM safety net after it extracts calls from raw content — without
-// this, the XML survived into resp.Text and ended up as the agent's "final
-// answer" / a research finding (the original live bug).
 func TestQwen_StripToolCalls(t *testing.T) {
 	q := toolfmt.Qwen{}
 	cases := []struct{ in, mustNotContain, mustContain string }{
@@ -583,7 +523,7 @@ func TestQwen_StripToolCalls(t *testing.T) {
 		{
 			in:             "<tool_call>\n<function=web_search>\n<parameter=q>\nx\n</parameter>\n</function>\n</tool_call>",
 			mustNotContain: "<function=",
-			mustContain:    "", // empty after strip is fine
+			mustContain:    "",
 		},
 		{
 			in:             "Pre-text <function=web_navigate><parameter=url>https://x</parameter></function> post-text",
@@ -602,19 +542,15 @@ func TestQwen_StripToolCalls(t *testing.T) {
 	}
 }
 
-// Adapter interface contract: every concrete adapter implements StripToolCalls
-// (no nil-pointer compile-time gap).
 func TestStripToolCalls_AllAdaptersImplement(t *testing.T) {
 	for _, fmt := range []string{"openai", "qwen", "hermes", "llama", "mistral", "gemma", "glm"} {
 		a := toolfmt.AdapterFor(fmt)
-		// Identity behavior on plain prose is fine for all.
 		if got := a.StripToolCalls("plain prose"); got != "plain prose" {
 			t.Errorf("%s: should be no-op on plain prose, got %q", fmt, got)
 		}
 	}
 }
 
-// Plain prose with neither shape → no calls, no error.
 func TestQwen_ParseHermesXML_NoCallsReturnsNil(t *testing.T) {
 	calls, err := toolfmt.Qwen{}.ParseToolCalls("just some prose, no tool calls here")
 	if err != nil {
@@ -625,7 +561,6 @@ func TestQwen_ParseHermesXML_NoCallsReturnsNil(t *testing.T) {
 	}
 }
 
-// A normal gemma fenced call must still parse after the harmony additions.
 func TestGemma_StillParsesPlainFencedAfterHarmony(t *testing.T) {
 	g := toolfmt.Gemma{}
 	out := "Let me search.\n```tool_code\nweb_navigate(url=\"https://x.com\")\n```"
@@ -634,8 +569,6 @@ func TestGemma_StillParsesPlainFencedAfterHarmony(t *testing.T) {
 		t.Fatalf("plain fenced call regressed: %+v", calls)
 	}
 }
-
-// ---- Llama ----
 
 func TestLlama_FormatAndParse(t *testing.T) {
 	l := toolfmt.Llama{}
@@ -669,7 +602,6 @@ func TestLlama_FormatAndParse(t *testing.T) {
 
 func TestLlama_AcceptsBothParametersAndArguments(t *testing.T) {
 	l := toolfmt.Llama{}
-	// Some Llama variants emit "arguments" (OpenAI convention) instead of "parameters".
 	output := `<|python_tag|>{"name":"f","arguments":{"a":1}}<|eom_id|>`
 	calls, err := l.ParseToolCalls(output)
 	if err != nil {
@@ -692,8 +624,6 @@ func TestLlama_MissingNameIsError(t *testing.T) {
 		t.Fatal("expected error on missing name")
 	}
 }
-
-// ---- Mistral ----
 
 func TestMistral_FormatAndParse(t *testing.T) {
 	m := toolfmt.Mistral{}
@@ -737,8 +667,6 @@ func TestMistral_NoMarkerReturnsNil(t *testing.T) {
 		t.Fatalf("ParseToolCalls = %v, %v; want nil, nil", calls, err)
 	}
 }
-
-// ---- Empty tools ----
 
 func TestAllAdapters_EmptyToolsReturnsEmptyPrompt(t *testing.T) {
 	for _, a := range []toolfmt.Adapter{toolfmt.Qwen{}, toolfmt.Gemma{}, toolfmt.Llama{}, toolfmt.Mistral{}, toolfmt.GLM{}, toolfmt.OpenAI{}} {

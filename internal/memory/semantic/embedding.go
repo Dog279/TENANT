@@ -8,11 +8,6 @@ import (
 	"tenant/internal/memory/cosine"
 )
 
-// Same little-endian float32 BLOB scheme as the episodic tier. Kept
-// in-package rather than imported to avoid coupling — both tiers share
-// a convention, not a code dependency. If we ever swap encoders we
-// can do it per tier rather than ripple a shared helper.
-
 func encodeEmbedding(v []float32) []byte {
 	out := make([]byte, len(v)*4)
 	for i, f := range v {
@@ -32,8 +27,6 @@ func decodeEmbedding(b []byte) ([]float32, error) {
 	return out, nil
 }
 
-// cosineSimilarity is a thin alias over the shared internal/memory/cosine
-// package (the single source of truth); kept named so search.go reads unchanged.
 func cosineSimilarity(a, b []float32) float64 {
 	return cosine.Similarity(a, b)
 }

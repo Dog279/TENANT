@@ -10,18 +10,6 @@ import (
 	"time"
 )
 
-// An event's data travels as two strings: a JSON object keyed by field name,
-// in field order, and dtypes, one letter per field that JSON can't say:
-//
-//	s string, i int64, f float64, b bool, n nil, j JSON, t time, d duration
-//
-// upper case when the field is sensitive, so "sIt" is a string, a sensitive
-// int64 and a time. A time is an RFC 3339 string (UTC, nanoseconds); a
-// duration its nanoseconds. A value no type fits (a NaN, invalid JSON) is
-// kept as its text. The store keeps these as its data and dtypes columns,
-// and an event's JSON (MarshalJSON) carries them as they are.
-
-// EncodeData renders fields as data and dtypes. Both are "" for no fields.
 func EncodeData(fields []Field) (data, dtypes string) {
 	if len(fields) == 0 {
 		return "", ""
@@ -46,11 +34,10 @@ func EncodeData(fields []Field) (data, dtypes string) {
 }
 
 func appendString(b []byte, s string) []byte {
-	j, _ := json.Marshal(s) // a string always marshals
+	j, _ := json.Marshal(s)
 	return append(b, j...)
 }
 
-// appendValue appends v as JSON and returns its type letter.
 func appendValue(b []byte, v any) ([]byte, byte) {
 	switch x := v.(type) {
 	case string:
@@ -77,11 +64,6 @@ func appendValue(b []byte, v any) ([]byte, byte) {
 	return appendString(b, Field{Value: v}.Text()), 's'
 }
 
-// DecodeData reads data and dtypes back into fields. With dtypes "", each
-// value's type is read from its JSON (a writer outside Tenant rarely sends
-// dtypes): a string, an integral number as int64, any other number as
-// float64, a bool, null, and an object or array as JSON. No field is
-// sensitive then.
 func DecodeData(data, dtypes string) ([]Field, error) {
 	if data == "" {
 		return nil, nil
@@ -172,7 +154,6 @@ func decodeValue(raw json.RawMessage, code byte) (any, error) {
 	return nil, fmt.Errorf("unknown type %q", code)
 }
 
-// wire is an event's JSON: the form the API, exports and the spool carry.
 type wire struct {
 	Seq        uint64          `json:"seq,omitempty"`
 	Time       time.Time       `json:"time"`
@@ -181,7 +162,7 @@ type wire struct {
 	ID         uint32          `json:"id,omitempty"`
 	Version    uint8           `json:"version,omitempty"`
 	Level      string          `json:"level"`
-	Channel    string          `json:"channel,omitempty"` // "diagnostic"; empty is operational
+	Channel    string          `json:"channel,omitempty"`
 	Task       string          `json:"task,omitempty"`
 	Opcode     string          `json:"opcode,omitempty"`
 	Keywords   []string        `json:"keywords,omitempty"`
@@ -203,9 +184,6 @@ type wire struct {
 	AppVersion string          `json:"app_version,omitempty"`
 }
 
-// MarshalJSON writes e in its wire form: named fields, the level and channel
-// by name, and the data as the data/dtypes pair, so a round trip returns
-// the same typed fields, sensitive flags included.
 func (e Event) MarshalJSON() ([]byte, error) {
 	data, dtypes := EncodeData(e.Data)
 	w := wire{Seq: e.Seq, Time: e.Time, Log: e.Log, Provider: e.Provider, ID: e.ID, Version: e.Version,
@@ -222,8 +200,6 @@ func (e Event) MarshalJSON() ([]byte, error) {
 	return json.Marshal(w)
 }
 
-// UnmarshalJSON reads an event's wire form. A level it doesn't know (or
-// none) is info; data without dtypes has its types read from its JSON.
 func (e *Event) UnmarshalJSON(b []byte) error {
 	var w wire
 	if err := json.Unmarshal(b, &w); err != nil {

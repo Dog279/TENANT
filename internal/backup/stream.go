@@ -18,22 +18,12 @@ import (
 	"filippo.io/age/armor"
 )
 
-// ageMagic starts every binary age file.
 const ageMagic = "age-encryption.org/v1"
 
-// ErrEncrypted is returned when a backup is encrypted and no passphrase or
-// identity was supplied to open it.
 var ErrEncrypted = errors.New("backup: the backup is encrypted; supply its passphrase or identity file")
 
-// ErrDecrypt is returned when the supplied passphrase or identities do not
-// open an encrypted backup.
 var ErrDecrypt = errors.New("backup: cannot decrypt the backup (wrong passphrase or identity?)")
 
-// writeStream writes the manifest and then every entry, in manifest order, as
-// one gzip-compressed tar stream, age-encrypted to recipients when there are
-// any. open returns the staged content of an entry; its bytes are hashed again
-// on the way out, so a staged file that changed after it was hashed fails the
-// write instead of producing a backup that cannot verify.
 func writeStream(w io.Writer, m *Manifest, open func(Entry) (*os.File, error), recipients []age.Recipient) error {
 	out := w
 	var enc io.WriteCloser
@@ -95,8 +85,6 @@ func writeEntry(tw *tar.Writer, e Entry, m *Manifest, open func(Entry) (*os.File
 	return nil
 }
 
-// entryHeader is a plain owner-only regular file stamped with the backup's
-// creation time, so the archive carries no per-file timestamps or modes.
 func entryHeader(name string, size int64, m *Manifest) *tar.Header {
 	return &tar.Header{
 		Typeflag: tar.TypeReg,
@@ -107,19 +95,15 @@ func entryHeader(name string, size int64, m *Manifest) *tar.Header {
 	}
 }
 
-// Reader reads a backup stream and checks every entry against its manifest.
 type Reader struct {
 	manifest  Manifest
 	encrypted bool
-	tail      *bufio.Reader // the gzip input, checked for trailing bytes
+	tail      *bufio.Reader
 	gz        *gzip.Reader
 	tr        *tar.Reader
 	next      int
 }
 
-// NewReader opens a backup. An age-encrypted backup, binary or armored, needs
-// at least one identity; ErrEncrypted is returned when none is given. The
-// manifest is read and validated before NewReader returns.
 func NewReader(r io.Reader, identities []age.Identity) (*Reader, error) {
 	br := bufio.NewReader(r)
 	head, _ := br.Peek(len(armor.Header))
@@ -143,8 +127,6 @@ func NewReader(r io.Reader, identities []age.Identity) (*Reader, error) {
 	default:
 		return nil, errors.New("backup: not a Tenant backup (neither gzip nor age-encrypted)")
 	}
-	// gzip reads byte-exactly from a bufio.Reader, so whatever follows the
-	// compressed stream stays in tail and can be checked.
 	tail := bufio.NewReader(src)
 	gz, err := gzip.NewReader(tail)
 	if err != nil {
@@ -185,18 +167,10 @@ func (r *Reader) readManifest() error {
 	return nil
 }
 
-// Manifest returns the backup's validated manifest.
 func (r *Reader) Manifest() *Manifest { return &r.manifest }
 
-// Encrypted reports whether the backup was age-encrypted.
 func (r *Reader) Encrypted() bool { return r.encrypted }
 
-// Each calls fn for every entry in manifest order with a reader over its
-// content. Whatever fn leaves unread is drained, and the entry's size and
-// SHA-256 are checked before the next one starts. After the last entry Each
-// checks that the stream ends there: no extra tar entries, an intact gzip
-// trailer, no trailing bytes, and for an encrypted backup a complete final
-// age chunk. fn's own error stops the walk and is returned as is.
 func (r *Reader) Each(fn func(Entry, io.Reader) error) error {
 	for ; r.next < len(r.manifest.Entries); r.next++ {
 		e := r.manifest.Entries[r.next]

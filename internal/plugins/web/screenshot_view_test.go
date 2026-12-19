@@ -11,8 +11,6 @@ import (
 	"testing"
 )
 
-// TEN-493: a JPEG capture saved as .png is renamed .jpg; a tall page is
-// cropped to its top (at most 2:1) for the model; a short one is shown as is.
 func TestScreenshotView(t *testing.T) {
 	dir := t.TempDir()
 	var jpg bytes.Buffer

@@ -9,10 +9,6 @@ import (
 	"tenant/internal/runtrace"
 )
 
-// A process running on its text files alone leaves a marker that another
-// process (doctor) reads, and holds its boot lock while it runs, having no
-// boot record. The marker goes once logbook.db is written again, or when the
-// hub closes. A marker whose process died reads as gone.
 func TestMirrorOnlyMarker(t *testing.T) {
 	root := t.TempDir()
 	h, err := Open(root, Options{})
@@ -29,7 +25,6 @@ func TestMirrorOnlyMarker(t *testing.T) {
 		return ms
 	}
 
-	// A directory where logbook.db belongs: the store can't open.
 	if err := os.Mkdir(filepath.Join(root, "logbook.db"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +37,7 @@ func TestMirrorOnlyMarker(t *testing.T) {
 		t.Fatalf("marks = %+v", ms)
 	}
 
-	h.degrade("") // written again
+	h.degrade("")
 	if ms := marks(); len(ms) != 0 || BootAlive(root, runtrace.BootID()) {
 		t.Fatalf("after recovery: marks %+v, lock held %t", ms, BootAlive(root, runtrace.BootID()))
 	}
@@ -57,7 +52,6 @@ func TestMirrorOnlyMarker(t *testing.T) {
 		t.Fatalf("after Close: %+v", ms)
 	}
 
-	// A process that died marked: its lock file is left, and free.
 	const dead = "0123456789abcdef0123456789abcdef"
 	for name, body := range map[string]string{dead + ".mirror-only": `{"pid":7,"host":"box","why":"disk full"}`, dead + ".lock": ""} {
 		if err := os.WriteFile(filepath.Join(root, "boots", name), []byte(body), 0o600); err != nil {

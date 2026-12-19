@@ -1,12 +1,5 @@
 package github
 
-// Merge gate tests (TEN-432). A fake GitHub serves one PR, its repo, its check
-// runs and statuses, and the merge endpoint; each test sets the state it needs
-// and asserts what reached GitHub and whether approval was asked.
-//
-//	fake GitHub ──► Service (MergeConfigPath = temp github-merge.json)
-//	                  └─► Dispatcher{Confirm: records calls, may mutate the fake}
-
 import (
 	"context"
 	"encoding/json"
@@ -45,7 +38,7 @@ type fakeGH struct {
 	state, mergeable, title, headRepo, baseRef string
 	draft, merged                              bool
 	head, base                                 string
-	unknownReads                               int // PR reads that report mergeable_state unknown first
+	unknownReads                               int
 
 	defaultBranch                        string
 	allowMerge, allowSquash, allowRebase bool
@@ -57,9 +50,9 @@ type fakeGH struct {
 	mergeBody  map[string]any
 	mergeCode  int
 	mergeResp  string
-	mergeDrop  bool // hang up without answering
-	mergeDone  bool // with mergeCode: the merge happened despite the error answer
-	statusCode int  // non-zero: the statuses endpoint answers this
+	mergeDrop  bool
+	mergeDone  bool
+	statusCode int
 	anyHit     bool
 	runsFilter string
 }
@@ -148,7 +141,7 @@ func (f *fakeGH) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.mergeCalls++
 		_ = json.NewDecoder(r.Body).Decode(&f.mergeBody)
 		if f.mergeDrop {
-			f.merged = true // it went through, but the answer never arrives
+			f.merged = true
 			hj, _ := w.(http.Hijacker)
 			conn, _, _ := hj.Hijack()
 			_ = conn.Close()
@@ -172,13 +165,11 @@ func (f *fakeGH) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 const goodMergeConfig = `{"Dog279/TENANT": {"required_checks": [{"name": "build", "app_id": 15368}]}}`
 
-// setup builds a dispatcher over the fake, with github-merge.json holding cfg
-// ("" = no file) and a Confirm that records its calls and runs onConfirm.
 type mergeSetup struct {
 	fake      *fakeGH
 	d         *Dispatcher
 	cfgPath   string
-	confirms  []string // details
+	confirms  []string
 	actions   []string
 	approve   bool
 	onConfirm func()
@@ -219,7 +210,6 @@ func setup(t *testing.T, cfg string, repo string) *mergeSetup {
 	return s
 }
 
-// passUnbuilt makes the not-yet-built rules pass, to reach approval and merge.
 func passUnbuilt(t *testing.T) {
 	old := unbuiltRules
 	unbuiltRules = func() []mergeRule {
@@ -252,8 +242,6 @@ func (s *mergeSetup) readiness(t *testing.T) string {
 	return out
 }
 
-// TEN-432 ships before the security review and docs rules: with everything
-// else green and a yes waiting, every merge is still refused, before approval.
 func TestMerge_RefusesEveryMergeUntilReviewAndDocsExist(t *testing.T) {
 	s := setup(t, goodMergeConfig, "")
 	out, isErr := s.merge(t, map[string]any{})
@@ -290,8 +278,6 @@ func TestMerge_HappyPath(t *testing.T) {
 	}
 }
 
-// Nothing reaches GitHub, and nobody is asked, when the repo is read-only or
-// there is no approval system - even with AllowWrite.
 func TestMerge_RefusedBeforeAnyHTTP(t *testing.T) {
 	passUnbuilt(t)
 	s := setup(t, goodMergeConfig, "Dog279/TENANT")
@@ -323,7 +309,6 @@ func TestMerge_ExpectedSHA(t *testing.T) {
 	}
 }
 
-// A failing rule refuses before approval and logs MergeRefused.
 func TestMerge_FailingRuleRefusesBeforeApproval(t *testing.T) {
 	passUnbuilt(t)
 	s := setup(t, goodMergeConfig, "")
@@ -357,8 +342,6 @@ func TestMerge_NotApproved(t *testing.T) {
 	}
 }
 
-// What was approved must still be what merges: a new push, a moved base, an
-// edited config or a check turning red while the prompt waited all refuse.
 func TestMerge_ReevaluatesAfterApproval(t *testing.T) {
 	passUnbuilt(t)
 	cases := map[string]func(s *mergeSetup){
@@ -401,7 +384,6 @@ func TestMerge_GitHubRefusesOrDeclines(t *testing.T) {
 	}
 }
 
-// A lost answer is resolved by reading the PR, never by retrying the merge.
 func TestMerge_LostAnswerReadsTheTruth(t *testing.T) {
 	passUnbuilt(t)
 	s := setup(t, goodMergeConfig, "")
@@ -427,8 +409,6 @@ func TestMerge_MethodMustBeAllowed(t *testing.T) {
 	}
 }
 
-// The approval card shows a hostile title as one quoted, clipped line: it
-// can't add a fake rule line or a second field.
 func TestMerge_ApprovalDetailSanitizesTheTitle(t *testing.T) {
 	passUnbuilt(t)
 	s := setup(t, goodMergeConfig, "")
@@ -442,7 +422,7 @@ func TestMerge_ApprovalDetailSanitizesTheTitle(t *testing.T) {
 	if !strings.Contains(first, "security_review: pass") || strings.Contains(first, "\x1b") || !strings.Contains(first, "...") {
 		t.Fatalf("title line = %q", first)
 	}
-	if strings.Count(s.confirms[0], "security_review: pass") != 2 { // the fake in the title + the real rule line
+	if strings.Count(s.confirms[0], "security_review: pass") != 2 {
 		t.Fatalf("detail = %q", s.confirms[0])
 	}
 	for _, line := range strings.Split(s.confirms[0], "\n")[2:] {
@@ -476,7 +456,6 @@ func TestReadiness_ConfigProblems(t *testing.T) {
 	}
 }
 
-// The config is read on every evaluation: adding it needs no restart.
 func TestReadiness_ConfigReadEachTime(t *testing.T) {
 	s := setup(t, "", "")
 	if !strings.Contains(s.readiness(t), "config: FAIL") {
@@ -490,7 +469,6 @@ func TestReadiness_ConfigReadEachTime(t *testing.T) {
 	}
 }
 
-// On github.com a required check defaults to the GitHub Actions app.
 func TestLoadMergeConfig_DefaultAppID(t *testing.T) {
 	path := filepath.Join(t.TempDir(), MergeConfigFile)
 	_ = os.WriteFile(path, []byte(`{"dog279/tenant": {"required_checks": [{"name": "build"}]}}`), 0o600)
@@ -517,7 +495,7 @@ func TestReadyRule(t *testing.T) {
 	cases := map[string]struct {
 		mutate func(f *fakeGH)
 		cfg    MergeRepoConfig
-		want   string // "" = pass
+		want   string
 	}{
 		"clean":          {func(*fakeGH) {}, MergeRepoConfig{}, ""},
 		"has_hooks":      {func(f *fakeGH) { f.mergeable = "has_hooks" }, MergeRepoConfig{}, ""},
@@ -565,7 +543,7 @@ func TestCIRule(t *testing.T) {
 	cases := map[string]struct {
 		cfg    MergeRepoConfig
 		checks []ciCheck
-		want   string // "" = pass
+		want   string
 	}{
 		"required green":            {req, []ciCheck{run("build", "success", 15368)}, ""},
 		"nothing configured":        {MergeRepoConfig{}, []ciCheck{run("build", "success", 15368)}, "no required checks"},
@@ -599,8 +577,6 @@ func TestCIRule(t *testing.T) {
 	}
 }
 
-// Every page of check runs is read, and only the latest run of each counts:
-// a failure on page 2 is seen.
 func TestChecksAt_PaginatesAndAsksForLatest(t *testing.T) {
 	s := setup(t, goodMergeConfig, "")
 	for i := 0; i < 149; i++ {
@@ -616,8 +592,6 @@ func TestChecksAt_PaginatesAndAsksForLatest(t *testing.T) {
 	}
 }
 
-// Regression: github_pr_checks keeps its output for plain check runs after
-// moving onto checksAt, and now also lists commit statuses.
 func TestPRChecks_OutputShape(t *testing.T) {
 	s := setup(t, "", "")
 	s.fake.runs = []fakeRun{
@@ -655,8 +629,6 @@ func TestSafeText(t *testing.T) {
 	}
 }
 
-// A token that can read check runs but not statuses: the tools still show the
-// runs, and the gate refuses, naming the permission.
 func TestChecks_StatusesUnreadable(t *testing.T) {
 	s := setup(t, goodMergeConfig, "")
 	s.fake.statusCode = http.StatusForbidden
@@ -669,8 +641,6 @@ func TestChecks_StatusesUnreadable(t *testing.T) {
 	}
 }
 
-// A server error on the merge call may hide a merge that happened: the gate
-// reads the PR instead of calling it refused.
 func TestMerge_ServerErrorReadsTheTruth(t *testing.T) {
 	passUnbuilt(t)
 	s := setup(t, goodMergeConfig, "")

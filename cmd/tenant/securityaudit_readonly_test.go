@@ -7,10 +7,6 @@ import (
 	"testing"
 )
 
-// TEN-338: `tenant security audit` and `tenant permissions effective` are
-// reports. Reading the config hardened credentials.json before the audit's own
-// file checks ran, so the audit could not see the loose file it existed to
-// report. Both now resolve read-only, as plain `tenant doctor` does (TEN-333).
 func TestSecurityAuditLeavesModesAlone(t *testing.T) {
 	cfg, data := t.TempDir(), t.TempDir()
 	seedLooseTenantTree(t, cfg, data)

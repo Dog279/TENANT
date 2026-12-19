@@ -1,16 +1,5 @@
 package main
 
-// SimpleFIN catalog entry for the `/configure` skill-config surface —
-// the read-only personal-finance connector (internal/plugins/simplefin).
-//
-// ONE secret, two accepted shapes: the operator pastes either the
-// one-time SETUP TOKEN from bridge.simplefin.org (base64 — the normal
-// path) or an already-claimed ACCESS URL. A setup token is claimed at
-// probe time and the stored secret is REPLACED with the returned access
-// URL via the mid-probe save callback (the gsuite-oauth persistence
-// pattern) — setup tokens are one-shot at the bridge, so the claim
-// result must land on disk immediately.
-
 import (
 	"context"
 	"errors"
@@ -37,8 +26,7 @@ func simplefinSkillKind() skillKind {
 			Required: true,
 			Validate: validateNonEmpty("setup token / access URL"),
 		}},
-		Probe: probeSimpleFIN,
-		// The bridge aggregates from banks on demand; first fetch can be slow.
+		Probe:        probeSimpleFIN,
 		ProbeTimeout: 90 * time.Second,
 	}
 }
@@ -47,9 +35,6 @@ func probeSimpleFIN(ctx context.Context, creds *credentials, _ map[string]string
 	return probeSimpleFINWith(ctx, creds, save, nil)
 }
 
-// probeSimpleFINWith is the seamed implementation (hc nil ⇒ real
-// network). Claims a stored setup token in place, then verifies with a
-// 7-day accounts fetch.
 func probeSimpleFINWith(ctx context.Context, creds *credentials, save func() error, hc *http.Client) (string, error) {
 	raw := strings.TrimSpace(creds.Get(skillSecretID("simplefin", "access_url")))
 	if raw == "" {
@@ -98,11 +83,6 @@ func probeSimpleFINWith(ctx context.Context, creds *credentials, save func() err
 	return identity, nil
 }
 
-// resolveSimpleFINAccessURL is the shared credential read used by the
-// toolmux activator and the one-shot CLI. If the stored secret is still
-// a setup token (e.g. pasted via the dashboard keys page, which has no
-// probe), it is claimed here and the credential rewritten — claim-on-
-// first-use keeps every entry path equivalent.
 func resolveSimpleFINAccessURL(ctx context.Context, cfgDir string) (string, error) {
 	creds, err := loadCredentials(cfgDir)
 	if err != nil {

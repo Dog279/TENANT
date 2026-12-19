@@ -19,7 +19,7 @@ import (
 type fakeIMsgPoller struct {
 	msgs   []imessage.InboundMessage
 	polled bool
-	recsT  []string // RecordSent calls as "chat|text"
+	recsT  []string
 }
 
 func (f *fakeIMsgPoller) Poll(context.Context, int) ([]imessage.InboundMessage, error) {
@@ -34,7 +34,7 @@ func (f *fakeIMsgPoller) RecordSent(chatGUID, text string) {
 }
 
 type fakeIMsgSender struct {
-	sent []string // "chat|text"
+	sent []string
 	err  error
 }
 
@@ -51,14 +51,14 @@ type fakeIMsgRunner struct {
 	err         error
 	turns       int
 	lastQuery   string
-	gatedDenied bool // the stamped offsite-confirm refused (Phase-1 deny-all)
+	gatedDenied bool
 }
 
 func (f *fakeIMsgRunner) Turn(ctx context.Context, req agent.TurnRequest) (*agent.TurnResult, error) {
 	f.turns++
 	f.lastQuery = req.UserQuery
 	if c := offsiteConfirmFrom(ctx); c != nil {
-		f.gatedDenied = !c(ctx, "run", "rm -rf /") // deny-all ⇒ false ⇒ denied
+		f.gatedDenied = !c(ctx, "run", "rm -rf /")
 	}
 	if f.err != nil {
 		return nil, f.err
@@ -66,7 +66,6 @@ func (f *fakeIMsgRunner) Turn(ctx context.Context, req agent.TurnRequest) (*agen
 	return &agent.TurnResult{Response: f.reply}, nil
 }
 
-// inbound is a drivable 1:1 iMessage text; tests pair it with allowAll.
 func inbound(chat, text string) imessage.InboundMessage {
 	return imessage.InboundMessage{Message: imessage.Message{Text: text}, ChatGUID: chat, Service: "iMessage"}
 }
@@ -80,7 +79,7 @@ func TestIMessageResponder_DrivesTurnAndReplies(t *testing.T) {
 	resp := &imessageResponder{allowed: allowAll, poller: p, sender: s, runner: r, confirm: denyAllConfirm}
 
 	resp.drain(context.Background())
-	resp.waitIdle() // turns now run off the poll loop (TEN-230 Phase 2)
+	resp.waitIdle()
 
 	if r.turns != 1 || r.lastQuery != "what's the weather?" {
 		t.Fatalf("turn not driven with the inbound text: turns=%d q=%q", r.turns, r.lastQuery)
@@ -88,18 +87,14 @@ func TestIMessageResponder_DrivesTurnAndReplies(t *testing.T) {
 	if len(s.sent) != 1 || s.sent[0] != "guid1|It's sunny." {
 		t.Fatalf("reply not sent to the chat: %v", s.sent)
 	}
-	// Anti-loop: the reply is recorded so it doesn't loop back.
 	if len(p.recsT) != 1 || p.recsT[0] != "guid1|It's sunny." {
 		t.Fatalf("RecordSent not called with the reply: %v", p.recsT)
 	}
-	// Phase-1 gating: the turn ran with a deny-all offsite-confirm.
 	if !r.gatedDenied {
 		t.Error("turn ctx must carry a deny-all offsite-confirm (gated tools refused)")
 	}
 }
 
-// A text is recorded with its handle, chat and text masked; a failed turn fails
-// its Turn activity, and the apology is a Delivery.
 func TestIMessageResponder_RecordsTurnAndDelivery(t *testing.T) {
 	c := captureChannelEvents(t)
 	p := &fakeIMsgPoller{msgs: []imessage.InboundMessage{inbound("guid1", "call mom")}}
@@ -122,14 +117,11 @@ func TestIMessageResponder_RecordsTurnAndDelivery(t *testing.T) {
 	}
 }
 
-// errPoller fails every poll with err.
 type errPoller struct{ err error }
 
 func (p *errPoller) Poll(context.Context, int) ([]imessage.InboundMessage, error) { return nil, p.err }
 func (p *errPoller) RecordSent(string, string)                                    {}
 
-// Every failed poll fails its (diagnostic) Poll activity, but the warning is
-// written once per error: again only when the error changes.
 func TestIMessageResponder_PollFailureRecordedOncePerError(t *testing.T) {
 	c := captureChannelEvents(t)
 	p := &errPoller{err: errors.New("unable to open chat.db")}
@@ -146,8 +138,6 @@ func TestIMessageResponder_PollFailureRecordedOncePerError(t *testing.T) {
 	}
 }
 
-// TEN-232: an inbound that drives a turn is surfaced in the shared activity feed
-// via the ingest hook, BEFORE the turn runs.
 func TestIMessageResponder_IngestSurfacesInbound(t *testing.T) {
 	p := &fakeIMsgPoller{msgs: []imessage.InboundMessage{inbound("guid1", "what's the weather?")}}
 	s := &fakeIMsgSender{}
@@ -157,14 +147,13 @@ func TestIMessageResponder_IngestSurfacesInbound(t *testing.T) {
 		ingest: func(t string) { ingested = append(ingested, t) }}
 
 	resp.drain(context.Background())
-	resp.waitIdle() // turns now run off the poll loop (TEN-230 Phase 2)
+	resp.waitIdle()
 
 	if len(ingested) != 1 || ingested[0] != "what's the weather?" {
 		t.Fatalf("ingest hook should fire once with the inbound text: %v", ingested)
 	}
 }
 
-// A message refused while degraded must NOT be surfaced as ingest (no turn ran).
 func TestIMessageResponder_NoIngestWhenDegraded(t *testing.T) {
 	p := &fakeIMsgPoller{msgs: []imessage.InboundMessage{inbound("guid1", "do a thing")}}
 	s := &fakeIMsgSender{}
@@ -175,7 +164,7 @@ func TestIMessageResponder_NoIngestWhenDegraded(t *testing.T) {
 		ingest:   func(t string) { ingested = append(ingested, t) }}
 
 	resp.drain(context.Background())
-	resp.waitIdle() // turns now run off the poll loop (TEN-230 Phase 2)
+	resp.waitIdle()
 
 	if len(ingested) != 0 {
 		t.Fatalf("degraded refusal must not surface ingest: %v", ingested)
@@ -184,15 +173,15 @@ func TestIMessageResponder_NoIngestWhenDegraded(t *testing.T) {
 
 func TestIMessageResponder_SkipsEmptyOrChatless(t *testing.T) {
 	p := &fakeIMsgPoller{msgs: []imessage.InboundMessage{
-		inbound("guid1", "   "), // whitespace only
-		inbound("", "hello"),    // no chat guid
+		inbound("guid1", "   "),
+		inbound("", "hello"),
 	}}
 	s := &fakeIMsgSender{}
 	r := &fakeIMsgRunner{reply: "hi"}
 	resp := &imessageResponder{allowed: allowAll, poller: p, sender: s, runner: r, confirm: denyAllConfirm}
 
 	resp.drain(context.Background())
-	resp.waitIdle() // turns now run off the poll loop (TEN-230 Phase 2)
+	resp.waitIdle()
 
 	if r.turns != 0 {
 		t.Errorf("no turn should run for empty/chatless messages, got %d", r.turns)
@@ -210,7 +199,7 @@ func TestIMessageResponder_DegradedRefuses(t *testing.T) {
 		degraded: func() bool { return true }}
 
 	resp.drain(context.Background())
-	resp.waitIdle() // turns now run off the poll loop (TEN-230 Phase 2)
+	resp.waitIdle()
 
 	if r.turns != 0 {
 		t.Errorf("degraded model must not drive a turn, got %d turns", r.turns)
@@ -226,11 +215,9 @@ func (f *fakeRunnable) Run(ctx context.Context) {
 	if f.started != nil {
 		close(f.started)
 	}
-	<-ctx.Done() // run until the manager cancels
+	<-ctx.Done()
 }
 
-// TEN-230 Phase 1c: the responder manager starts/stops live, counts the allowlist
-// fresh at each Start, persists the enabled intent, and cleans up on Stop.
 func TestIMessageResponderManager_StartStopLifecycle(t *testing.T) {
 	var persisted []bool
 	builds, cleanups, toolsOn := 0, 0, 0
@@ -256,7 +243,7 @@ func TestIMessageResponderManager_StartStopLifecycle(t *testing.T) {
 	if !mgr.On() || !strings.Contains(status, "ON") {
 		t.Fatalf("should be ON after Start (status=%q)", status)
 	}
-	<-started // the runnable goroutine actually launched
+	<-started
 	if builds != 1 || !strings.Contains(status, "2 allowed") {
 		t.Fatalf("buildFn should run once and the status count the fresh allowlist: builds=%d status=%q", builds, status)
 	}
@@ -264,7 +251,6 @@ func TestIMessageResponderManager_StartStopLifecycle(t *testing.T) {
 	if toolsOn != 1 {
 		t.Fatalf("Start should turn the agent's imessage tools on once, got %d", toolsOn)
 	}
-	// Idempotent: a second Start doesn't rebuild.
 	if s, _ := mgr.Start(); !strings.Contains(s, "already on") || builds != 1 {
 		t.Fatalf("second Start should be a no-op: status=%q builds=%d", s, builds)
 	}
@@ -278,7 +264,6 @@ func TestIMessageResponderManager_StartStopLifecycle(t *testing.T) {
 	if cleanups != 1 {
 		t.Errorf("cleanup should run exactly once on Stop, got %d", cleanups)
 	}
-	// Idempotent Stop.
 	if s, _ := mgr.Stop(); !strings.Contains(s, "already off") {
 		t.Errorf("second Stop should be a no-op: %q", s)
 	}
@@ -311,26 +296,20 @@ func TestIMessageResponder_TurnErrorReplies(t *testing.T) {
 	resp := &imessageResponder{allowed: allowAll, poller: p, sender: s, runner: r, confirm: denyAllConfirm}
 
 	resp.drain(context.Background())
-	resp.waitIdle() // turns now run off the poll loop (TEN-230 Phase 2)
+	resp.waitIdle()
 
 	if len(s.sent) != 1 || !strings.Contains(s.sent[0], "error") {
 		t.Errorf("a turn error should send an apology, got %v", s.sent)
 	}
-	// The apology IS sent, so RecordSent fires for it (anti-loop on our own text).
 	if len(p.recsT) != 1 {
 		t.Errorf("the apology send should be recorded for anti-loop, got %v", p.recsT)
 	}
 }
 
-// denyAllConfirm refuses every gated tool.
 func denyAllConfirm(context.Context, string, string) bool { return false }
 
-// waitIdle blocks until no turn is in flight. Stop needs no such wait:
-// cancelling the run ctx unwinds the turn.
 func (r *imessageResponder) waitIdle() { r.wg.Wait() }
 
-// TEN-485: only an allowed sender, 1:1 over iMessage, in respond mode drives a
-// turn. Everything else is observed: logged, shown in the feed, never answered.
 func TestIMessageResponder_DriveGate(t *testing.T) {
 	msg := func(chat, from, service string) imessage.InboundMessage {
 		return imessage.InboundMessage{Message: imessage.Message{Text: "hi", From: from}, ChatGUID: chat, Service: service}
@@ -342,7 +321,7 @@ func TestIMessageResponder_DriveGate(t *testing.T) {
 		m       imessage.InboundMessage
 		passive bool
 		allowed func(string) bool
-		want    string // "" ⇒ drives
+		want    string
 	}{
 		{"allowed 1:1 iMessage drives", msg("iMessage;-;+15550001111", "+1 (555) 000-1111", "iMessage"), false, allowed, ""},
 		{"any;-; GUID form drives", msg("any;-;+15550001111", "+15550001111", "iMessage"), false, allowed, ""},
@@ -384,8 +363,6 @@ func TestIMessageResponder_DriveGate(t *testing.T) {
 	}
 }
 
-// imagePoller serves attachment bytes by GUID; imageIMsgRunner exposes an
-// attachment store and keeps the request (TEN-493).
 type imagePoller struct {
 	fakeIMsgPoller
 	files map[string][]byte
@@ -410,8 +387,6 @@ func (r *imageIMsgRunner) Turn(ctx context.Context, req agent.TurnRequest) (*age
 	return r.fakeIMsgRunner.Turn(ctx, req)
 }
 
-// A photo-only text (Apple's U+FFFC placeholder for text) drives a turn with
-// the photo; one not downloaded yet becomes a note; a PDF is left out.
 func TestIMessageResponder_PhotoDrivesTurnWithImage(t *testing.T) {
 	var pic bytes.Buffer
 	_ = png.Encode(&pic, image.NewRGBA(image.Rect(0, 0, 12, 9)))

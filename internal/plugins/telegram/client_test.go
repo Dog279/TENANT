@@ -17,8 +17,6 @@ import (
 
 const testToken = "123456:SECRET-tok_en"
 
-// fake serves one handler per Bot API method and records each request body.
-// Set answers with answer; mu guards both maps against the server goroutine.
 type fake struct {
 	t       *testing.T
 	mu      sync.Mutex
@@ -62,7 +60,6 @@ func (f *fake) answer(method string, h func(http.ResponseWriter)) {
 	f.answers[method] = h
 }
 
-// sent is the raw body a method was last sent.
 func (f *fake) sent(method string) string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -77,7 +74,6 @@ func reply(status int, body string) func(http.ResponseWriter) {
 	}
 }
 
-// body decodes the JSON a method was sent.
 func (f *fake) body(method string) map[string]any {
 	f.t.Helper()
 	var m map[string]any
@@ -274,8 +270,6 @@ func TestRateLimitRetriedOnce(t *testing.T) {
 	}
 }
 
-// The token is in every URL: no error may carry it, whether the transport
-// failed (url.Error prints the URL) or the server echoed it.
 func TestTokenNeverInErrors(t *testing.T) {
 	f, c := newFake(t)
 	f.answer("getMe", reply(400, `{"ok":false,"error_code":400,"description":"Bad Request: bot`+testToken+` is odd"}`))

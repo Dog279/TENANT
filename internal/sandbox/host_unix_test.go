@@ -9,9 +9,6 @@ import (
 	"time"
 )
 
-// TEN-490 groundwork (TEN-489): on the host a backgrounded child can't hang
-// the call, a /dev/tty reader fails at once (no controlling terminal, so sudo
-// can't grab the operator's), and the timeout takes the whole group down.
 func TestHostRunDetached(t *testing.T) {
 	be := Host()
 	for _, tc := range []struct {

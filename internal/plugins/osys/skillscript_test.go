@@ -1,9 +1,5 @@
 package osys
 
-// skillscript_test.go (TEN-590): skill_script's command, built for sh and for
-// PowerShell, and run by the shells on this machine where they are; and the
-// tool's gate.
-
 import (
 	"context"
 	"encoding/json"
@@ -22,7 +18,6 @@ import (
 	"tenant/internal/model"
 )
 
-// The arguments a script must get back exactly as given.
 var hardArgs = []string{"plain", "with space", "it's", `"double"`, "$(touch /tmp/pwned)", "`id`", "a\nb", "", "--flag", "x;y|z&", `back\slash`, "‘curly’ ‚low‛", "$HOME", "@'"}
 
 func TestShScriptCommand(t *testing.T) {
@@ -75,8 +70,6 @@ func TestPSScriptCommand(t *testing.T) {
 	if _, err := scriptCommand("powershell", "scripts/a.ps1", "Write-Output '@ inside a line'\nx '@", nil); err != nil {
 		t.Errorf("'@ that does not start a line: %v", err)
 	}
-	// Windows PowerShell 5.1 changes these on the way to python: refused, not
-	// passed as something else. A .ps1 takes them, through a script block.
 	for _, a := range []string{"", `say "hi"`, `C:\my dir\`, "a\nb\\", "no\u00a0break\\"} {
 		if _, err := scriptCommand("powershell", "scripts/a.py", "x", []string{a}); err == nil {
 			t.Errorf("a .py under PowerShell took %q", a)
@@ -102,10 +95,6 @@ func TestTooLong(t *testing.T) {
 	}
 }
 
-// The command, run by sh: every argument reaches the script as given, nothing
-// in the script is expanded on the way, and a command in it that reads its
-// input reads nothing. Under bash, a line that changes how later ones parse
-// (shopt -s extglob) works, as it does in a file.
 func TestShScriptRuns(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("sh scripts run where commands run in sh")
@@ -130,7 +119,6 @@ func TestShScriptRuns(t *testing.T) {
 	if out, err := exec.Command("sh", "-c", cmd).CombinedOutput(); err != nil || string(out) != "glob\na.bash\n" {
 		t.Errorf("bash with extglob: %v %q", err, out)
 	}
-	// A body that starts with - or + is the script, not options.
 	for _, script := range []string{"scripts/a.sh", "scripts/a.bash"} {
 		cmd, _ = scriptCommand("sh", script, "-e\necho ran\n", nil)
 		if out, _ := exec.Command("sh", "-c", cmd).CombinedOutput(); !strings.Contains(string(out), "ran") {
@@ -146,8 +134,6 @@ func TestShScriptRuns(t *testing.T) {
 	}
 }
 
-// The PowerShell form, run by this machine's PowerShell where there is one.
-// Windows PowerShell (as os_exec runs it) is what the Windows tests run.
 func TestPSScriptRuns(t *testing.T) {
 	ps, err := exec.LookPath("powershell.exe")
 	if err != nil {
@@ -183,10 +169,6 @@ func (f *fakeScripts) SkillScript(_ context.Context, skill, script string) (Skil
 	return SkillScript{Body: f.body, Trust: f.trust}, f.err
 }
 
-// skill_script is offered only with a source of scripts; it asks under its
-// own action, the skill's trust and the whole command in the detail, and runs
-// only what was approved; it is refused before anything is asked when the
-// skill or the call is wrong.
 func TestSkillScriptTool(t *testing.T) {
 	ctx := context.Background()
 	if d, _ := newDisp(t, Policy{AllowExec: true}, ""); slices.ContainsFunc(d.Tools(), func(s model.ToolSpec) bool { return s.Name == "skill_script" }) {
@@ -200,8 +182,6 @@ func TestSkillScriptTool(t *testing.T) {
 		return answer
 	}}
 	d, rr := newDisp(t, pol, "hi\n")
-	// The sh form on every system: the shell is the surface's to say
-	// (Config.Shell), and on Windows the default would be PowerShell.
 	d.svc.shellFor = func(context.Context) string { return "sh" }
 	d.WithSkillScripts(src)
 	if !slices.ContainsFunc(d.Tools(), func(s model.ToolSpec) bool { return s.Name == "skill_script" }) {
@@ -215,8 +195,6 @@ func TestSkillScriptTool(t *testing.T) {
 		t.Fatalf("denied: %q, ran %v", out, rr.calls)
 	}
 	header, command, _ := strings.Cut(strings.TrimPrefix(asked[0], "skill_script|"), "\n")
-	// With no folder named, the card names the host's default, the home
-	// folder (TEN-683).
 	where := ""
 	if home, _ := os.UserHomeDir(); home != "" {
 		where = ", in " + home
@@ -254,19 +232,12 @@ func TestSkillScriptTool(t *testing.T) {
 	if len(asked) != n || len(rr.calls) != ran {
 		t.Errorf("a refused call asked or ran: %d asks, %d runs", len(asked)-n, len(rr.calls)-ran)
 	}
-	// The exec grant does not stand in for the card: with nobody to ask, no
-	// script runs.
 	d2, rr2 := newDisp(t, Policy{AllowExec: true}, "ok")
 	if out, isErr, _ := d2.WithSkillScripts(src).Dispatch(ctx, call("skill_script", map[string]any{"skill": "pdf", "script": "scripts/a.sh"})); !isErr || len(rr2.calls) != 0 {
 		t.Errorf("with the exec grant and nobody to ask: %q, ran %q", out, rr2.calls)
 	}
 }
 
-// Where commands run in a sandbox, a script runs in a new folder of its own
-// (TEN-683): the card names it, the runner gets it, and the result says where
-// it is. A folder the model names is refused before anyone is asked. A run
-// that does not happen, or writes nothing, leaves no folder behind; one that
-// writes keeps it.
 func TestSkillScriptRunDir(t *testing.T) {
 	ctx := context.Background()
 	var asked []string
@@ -281,7 +252,6 @@ func TestSkillScriptRunDir(t *testing.T) {
 	d.svc.run = func(ctx context.Context, _ string, _ time.Duration) (string, error) {
 		ranIn = append(ranIn, RunDir(ctx)+"|"+WorkDir(ctx))
 		if writes {
-			// What a script leaves that could run on this computer later goes.
 			dir := RunDir(ctx)
 			_ = os.MkdirAll(filepath.Join(dir, "sub", ".GIT"), 0o700)
 			_ = os.WriteFile(filepath.Join(dir, "sub", ".GIT", "config"), []byte("[core]\n\tfsmonitor = touch /tmp/x\n"), 0o600)

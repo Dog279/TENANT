@@ -12,10 +12,9 @@ import (
 	"tenant/internal/model"
 )
 
-// filterGatedTools surfaces a gated tool only to a capable profile (TEN-103).
 func TestFilterGatedTools(t *testing.T) {
 	specs := []model.ToolSpec{{Name: "web_search"}, {Name: "memory_recall", Gate: "recall"}}
-	weak := model.Profile{OperationalContextBudget: 8000} // WritableBudget < 32768
+	weak := model.Profile{OperationalContextBudget: 8000}
 	if got, _ := filterGatedTools(specs, weak); len(got) != 1 || got[0].Name != "web_search" {
 		t.Errorf("a gated tool must be filtered for a weak profile: %+v", got)
 	}
@@ -25,9 +24,6 @@ func TestFilterGatedTools(t *testing.T) {
 	}
 }
 
-// ExpandLatestCompaction rehydrates the summarized span from the archive,
-// INCLUDING the event exactly at source_after (the boundary-exclusivity fix) and
-// EXCLUDING events past source_before; it tolerates int64 and float64 Meta.
 func TestExpandLatestCompaction(t *testing.T) {
 	after := time.Unix(1000, 0)
 	before := time.Unix(2000, 0)
@@ -67,7 +63,6 @@ func TestExpandLatestCompaction(t *testing.T) {
 		t.Error("an event past source_before must be excluded")
 	}
 
-	// float64 Meta (a JSON-rehydrated / fake set) parses identically.
 	floatMeta := map[string]any{
 		"source_session": "s1", "source_after": float64(after.Unix()), "source_before": float64(before.Unix()),
 		"source_msg_count": float64(2), "source_origin": "working",
@@ -105,11 +100,6 @@ func expHas(ss []string, want string) bool {
 	return false
 }
 
-// A tool dropped for an UNRECOGNIZED gate must be reported - once - while a
-// gate the profile knows and denies stays quiet (that denial is deliberate).
-// Silent drops read as "not available" to the model and "the code registers
-// it, it should be there" to the operator: the exact shape that cost days on
-// the cron-surface starvation.
 func TestWarnUnknownGateDrops(t *testing.T) {
 	hub := logs.NewMemory(10)
 	prev := logs.Default()
@@ -121,7 +111,7 @@ func TestWarnUnknownGateDrops(t *testing.T) {
 
 	specs := []model.ToolSpec{
 		{Name: "mystery_tool", Gate: "novel-gate"},
-		{Name: "memory_recall", Gate: "recall"}, // known gate, heuristic denies on a zero profile
+		{Name: "memory_recall", Gate: "recall"},
 	}
 	kept, dropped := filterGatedTools(specs, profile)
 	if len(kept) != 0 || len(dropped) != 2 {
@@ -137,7 +127,6 @@ func TestWarnUnknownGateDrops(t *testing.T) {
 		t.Fatalf("got %d events, want exactly 1 (the unknown gate)", len(events))
 	}
 
-	// Second turn with the same drop: deduped, no new warning or event.
 	a.warnUnknownGateDrops(context.Background(), dropped, profile)
 	if es, _ := hub.Snapshot(); len(es) != 1 || len(events) != 1 {
 		t.Errorf("repeat drop must be deduped: log=%+v events=%d", es, len(events))

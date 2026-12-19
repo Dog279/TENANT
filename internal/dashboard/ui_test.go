@@ -1,10 +1,5 @@
 package dashboard
 
-// ui_test.go covers TEN-211's shared page kit: the confirm step and its
-// server gate, the status strip, the chat send answers, the page shell, and
-// the sweeps every template and rendered page must pass. Frozen after the
-// foundation; the sweeps' allowlists live in ui_adopt_test.go.
-
 import (
 	"context"
 	"html"
@@ -59,7 +54,6 @@ func TestUIConfirm_NoJS(t *testing.T) {
 	if regexp.MustCompile(`(?i)<script|\son[a-z]+=`).MatchString(out) {
 		t.Errorf("ui-confirm must work without JS:\n%s", out)
 	}
-	// A "go" step is the same step, not red: red means it can't be undone.
 	g, _ := confirmGo("/models/use", "Use this model", "Every answer changes.", "name", "a")
 	if out, _ = s.uiPart("ui-confirm", g); strings.Contains(out, "danger") ||
 		!strings.Contains(out, `<details class="confirm-step go"><summary class="btn sm">`) || !strings.Contains(out, ">Yes, use this model</button>") {
@@ -88,8 +82,6 @@ func TestNeedConfirm(t *testing.T) {
 		t.Errorf("confirm=yes: %d, handler reached %d times; want it to run once", code, reached.Load())
 	}
 
-	// Fail-closed: only the listed safe values skip the step, after trimming
-	// and lowercasing; any spelling of more access confirms.
 	mode := needConfirm(confirmUnless("mode", "ask", "deny", ""), ok)
 	for _, v := range []string{"allow", "ALLOW", " allow", "on", "always", "yes", "1", "t", "TRUE"} {
 		reached.Store(0)
@@ -103,14 +95,12 @@ func TestNeedConfirm(t *testing.T) {
 			t.Errorf("mode=%q: %d (handler reached %d), want it to pass", v, code, reached.Load())
 		}
 	}
-	// A missing field is "" and confirms unless "" is listed as safe.
 	strict := needConfirm(confirmUnless("mode", "ask", "deny"), ok)
 	if code := post(strict, "name=a"); code != http.StatusPreconditionRequired {
 		t.Errorf("a missing field without \"\" listed: %d, want 428", code)
 	}
 }
 
-// uiStatus GETs /ui/status and returns the patched #ui-status element.
 func uiStatus(t *testing.T, s *Server) string {
 	t.Helper()
 	rec := get(t, s, "/ui/status")
@@ -133,8 +123,6 @@ func TestUIStatus_IdleIsEmpty(t *testing.T) {
 	}
 }
 
-// blockRunner is a chat runner whose turns run until released, like a real
-// one answering. It can also play the serve turn gate (liveness).
 type blockRunner struct {
 	started chan string
 	release chan struct{}
@@ -201,8 +189,6 @@ func TestUIStatus_BusyDuringChat(t *testing.T) {
 			t.Errorf("busy strip missing %q:\n%s", want, got)
 		}
 	}
-	// Waiting on the operator: the strip says so and links to the answer,
-	// once (the busy line's link stands in for the count's).
 	s.SetApprovals(&fakeApprovals{pending: []PendingApproval{{ID: "ap-1", Category: "exec"}}})
 	got = uiStatus(t, s)
 	if !strings.Contains(got, "paused until you answer a request") || strings.Count(got, `href="/safety">Answer it`) != 1 {
@@ -213,22 +199,19 @@ func TestUIStatus_BusyDuringChat(t *testing.T) {
 	awaitIdle(t, s)
 }
 
-// Future work (C-2): only a fake gate reaches these lines today; serve's
-// other surfaces don't enter the turn gate yet.
 func TestUIStatus_QueuedBehindGate(t *testing.T) {
 	b := newBlockRunner()
 	b.gate, b.age = true, 90*time.Second
 	b.queue = agent.TurnQueueStatus{Depth: 1, ActiveSource: "cron", Entries: []agent.TurnQueueEntry{{Position: 1, Source: agent.RouteSurfaceDashboard, ETA: 40 * time.Second}}}
 	s := New(Config{}, b, nil, nil, nil, nil)
 
-	// The gate is busy and this dashboard asked nothing: no Stop, the source named.
 	got := uiStatus(t, s)
 	if !strings.Contains(got, "Your agent is busy with a scheduled job or an alert") || strings.Contains(got, "/chat/stop") {
 		t.Errorf("someone else's turn: %s", got)
 	}
 
 	chatSend(t, s, "hello")
-	awaitStart(t, b) // the gate holds it: Turn blocks
+	awaitStart(t, b)
 	got = uiStatus(t, s)
 	for _, want := range []string{"busy with a scheduled job or an alert", "Your message is #1 in line, about 40s.", `action="/chat/stop"`, ">Cancel</button>"} {
 		if !strings.Contains(got, want) {
@@ -250,8 +233,6 @@ func TestUIStatus_QueuedBehindGate(t *testing.T) {
 	awaitIdle(t, s)
 }
 
-// stripSafety is the main broker's category modes, as the status strip reads
-// them. It records nothing; WP-safety's page tests bring their own fake.
 type stripSafety struct{ perms []control.PermissionInfo }
 
 func (f *stripSafety) Permissions() []control.PermissionInfo { return f.perms }
@@ -283,9 +264,6 @@ func TestUIStatus_ApprovalsAndNotices(t *testing.T) {
 	}
 }
 
-// C-3/UX-4: a channel's notice shows only where Access offers its New rows:
-// Discord once a bot token is set, iMessage once it is in use. Without them
-// the notice would sit on every page with nothing to choose on Access.
 func TestUIStatus_ChannelNoticesOnlyWhereAccessCanClearThem(t *testing.T) {
 	newRow := []PermissionRow{{Category: "sandbox", Mode: "ask", New: true}}
 	for _, tc := range []struct {
@@ -306,8 +284,6 @@ func TestUIStatus_ChannelNoticesOnlyWhereAccessCanClearThem(t *testing.T) {
 	}
 }
 
-// The count comes from Pending() on every request, not from events: a
-// request the stream never announced still shows on the next poll.
 func TestUIStatus_CountsPendingWithoutEvent(t *testing.T) {
 	fa := &fakeApprovals{}
 	s := New(Config{}, nil, nil, nil, nil, nil)
@@ -321,8 +297,6 @@ func TestUIStatus_CountsPendingWithoutEvent(t *testing.T) {
 	}
 }
 
-// Every open page polls the strip every 20s: request records would bury the
-// requests that matter, so the poll leaves none.
 func TestUIStatus_NotRequestLogged(t *testing.T) {
 	c := installCapture(t)
 	h := New(Config{Addr: "example.com", Auth: "tok"}, nil, nil, nil, nil, nil).served()
@@ -338,10 +312,6 @@ func TestUIStatus_NotRequestLogged(t *testing.T) {
 
 func TestLayout_StatusWrapPolls(t *testing.T) {
 	body := get(t, New(Config{}, nil, nil, nil, nil, nil), "/tools").Body.String()
-	// The poll sits on the wrapper, which is never patched; #ui-status itself
-	// carries neither, so a patch can't stack a second poll (§2.7). A 401 on
-	// any Datastar request sends the page to the sign-in form: one refusal in
-	// the Security log, not one every 20s from a tab with a stale sign-in.
 	const want = `<div class="status-wrap" data-init="@get('/ui/status')" data-on-interval__duration.20s="@get('/ui/status')" data-on:datastar-fetch="evt.detail.type === 'error' && evt.detail.argsRaw.status === '401' && location.assign('/settings?next=' + encodeURIComponent(location.pathname + location.search))"><div id="ui-status" class="status-strip"></div></div>`
 	if !strings.Contains(body, want) {
 		t.Errorf("layout lacks the polled status wrapper %q", want)
@@ -391,7 +361,7 @@ func TestVisibleText(t *testing.T) {
 		"a\u200Bb\uFEFFc\u2066":     "a⟨U+200B⟩b⟨U+FEFF⟩c⟨U+2066⟩",
 		"bell\x07\x1b[2J":           "bell⟨U+0007⟩⟨U+001B⟩[2J",
 		"a\r\nb\rc":                 "a\nb⟨U+000D⟩c",
-		"ok\U000E0041\U000E0042":    "ok⟨U+E0041⟩⟨U+E0042⟩", // tag characters: text a model reads
+		"ok\U000E0041\U000E0042":    "ok⟨U+E0041⟩⟨U+E0042⟩",
 		"x\u3164y\u034Fz\u00ADw":    "x⟨U+3164⟩y⟨U+034F⟩z⟨U+00AD⟩w",
 		"f\u2061g\uFE0Fh\U000E0100": "f⟨U+2061⟩g⟨U+FE0F⟩h⟨U+E0100⟩",
 		"line\u2028sep":             "line⟨U+2028⟩sep",
@@ -415,7 +385,7 @@ func TestWaited(t *testing.T) {
 }
 
 func TestPages_ShellAndStates(t *testing.T) {
-	s := New(Config{}, nil, nil, nil, nil, nil) // every control nil
+	s := New(Config{}, nil, nil, nil, nil, nil)
 	for _, p := range harnessPages {
 		rec := get(t, s, p)
 		if rec.Code != http.StatusOK {
@@ -429,7 +399,6 @@ func TestPages_ShellAndStates(t *testing.T) {
 			}
 		}
 	}
-	// The new pages: off with a nil control, flash in both kinds.
 	for _, p := range []string{"/safety", "/agents", "/research", "/research/r-1"} {
 		body := get(t, s, p+"?msg=Saved.&err=Nope.").Body.String()
 		for _, want := range []string{`class="card state-off"`, `<div class="banner ok" role="status">Saved.</div>`, `<div class="banner err" role="alert">Nope.</div>`} {
@@ -443,14 +412,12 @@ func TestPages_ShellAndStates(t *testing.T) {
 	}
 }
 
-// The nav: every page in its group, labelled as D15 says, in order; and
-// each page's title is its nav label.
 func TestNav_GroupsAndLabels(t *testing.T) {
 	s := New(Config{}, nil, nil, nil, nil, nil)
 	body := get(t, s, "/").Body.String()
 	nav := body[strings.Index(body, `<nav class="nav"`):strings.Index(body, "</nav>")]
 	var got []string
-	labels := map[string]string{} // route → nav label
+	labels := map[string]string{}
 	for _, m := range regexp.MustCompile(`<div class="nav-group">([^<]+)</div>|<a href="([^"]+)"[^>]*>([^<]+)</a>`).FindAllStringSubmatch(nav, -1) {
 		if m[1] != "" {
 			got = append(got, "["+m[1]+"]")
@@ -469,8 +436,6 @@ func TestNav_GroupsAndLabels(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("nav =\n%q\nwant\n%q", got, want)
 	}
-	// titleAllow (ui_adopt_test.go) holds today's exceptions, as each page
-	// titles itself now; it fails on an entry that no longer matches.
 	h1 := regexp.MustCompile(`<h1>([^<]*)</h1>`)
 	used := map[string]bool{}
 	for route, label := range labels {
@@ -498,8 +463,8 @@ func TestTemplates_NoInlineJS(t *testing.T) {
 	js := regexp.MustCompile(`(?i)<script|\son[a-z]+=`)
 	used := map[string]bool{}
 	walkTemplates(t, func(name, body string) {
-		body = strings.Replace(body, `<script type="module" src="{{datastarURL}}"></script>`, "", 1) // Datastar
-		body = strings.Replace(body, `<script src="{{themeURL}}"></script>`, "", 1)                  // light or dark (TEN-547)
+		body = strings.Replace(body, `<script type="module" src="{{datastarURL}}"></script>`, "", 1)
+		body = strings.Replace(body, `<script src="{{themeURL}}"></script>`, "", 1)
 		if !js.MatchString(body) {
 			return
 		}
@@ -531,7 +496,6 @@ func walkTemplates(t *testing.T, fn func(name, body string)) {
 	}
 }
 
-// bannedWords is §2.9's list: words the operator shouldn't have to know.
 var bannedWords = []struct {
 	word string
 	re   *regexp.Regexp
@@ -551,10 +515,10 @@ var bannedWords = []struct {
 	{"exec mode", regexp.MustCompile(`(?i)\bexec mode\b`)},
 	{"planner", regexp.MustCompile(`(?i)\bplanners?\b`)},
 	{"wiki", regexp.MustCompile(`(?i)\bwiki\b`)},
-	{"helper", regexp.MustCompile(`(?i)\bhelpers?\b`)}, // TEN-547: the page is Sub-agents
+	{"helper", regexp.MustCompile(`(?i)\bhelpers?\b`)},
 	{"cycle", regexp.MustCompile(`(?i)\bcycles?\b`)},
 	{"wave", regexp.MustCompile(`(?i)\bwaves?\b`)},
-	{"turn", regexp.MustCompile(`(?i)\bturns?\b`)}, // the agent's, not "turn on"/"turn off" (turnOnOff)
+	{"turn", regexp.MustCompile(`(?i)\bturns?\b`)},
 	{"SSE", regexp.MustCompile(`(?i)\bsse\b`)},
 	{"CSRF", regexp.MustCompile(`(?i)\bcsrf\b`)},
 	{"bearer", regexp.MustCompile(`(?i)\bbearer\b`)},
@@ -573,8 +537,6 @@ var (
 	turnOnOff   = regexp.MustCompile(`(?i)\bturn(s|ed|ing)?\s+(it\s+|them\s+)?(on|off)\b`)
 )
 
-// visibleWords is what a page shows: its text and the placeholder, title
-// and aria-label values, without markup (or template actions).
 func visibleWords(h string, isTemplate bool) string {
 	if isTemplate {
 		h = tmplAction.ReplaceAllString(h, " ")
@@ -588,8 +550,6 @@ func visibleWords(h string, isTemplate bool) string {
 	return turnOnOff.ReplaceAllString(html.UnescapeString(h), " ")
 }
 
-// checkPlain reports each banned word on one page or template (key) that
-// its allowlist entry doesn't list, and records the entries it used.
 func checkPlain(t *testing.T, key, text string, used map[string]bool) {
 	t.Helper()
 	for _, b := range bannedWords {
@@ -605,7 +565,6 @@ func checkPlain(t *testing.T, key, text string, used map[string]bool) {
 	}
 }
 
-// checkStale fails on allowlist entries of keys that no longer need them.
 func checkStale(t *testing.T, keys func(string) bool, used map[string]bool) {
 	t.Helper()
 	for key, words := range plainLanguageAllow {
@@ -623,7 +582,7 @@ func checkStale(t *testing.T, keys func(string) bool, used map[string]bool) {
 func TestTemplates_PlainLanguage(t *testing.T) {
 	used := map[string]bool{}
 	walkTemplates(t, func(name, body string) {
-		if name == "logs.html" { // the log book's filter language is for experts
+		if name == "logs.html" {
 			return
 		}
 		checkPlain(t, name, visibleWords(body, true), used)
@@ -642,9 +601,6 @@ func TestRendered_PlainLanguage(t *testing.T) {
 	checkStale(t, func(k string) bool { return strings.HasPrefix(k, "/") }, used)
 }
 
-// No form field is named id (DESIGN.md "Forms that don't reload"): an input
-// named id hides the form's own id from Datastar's morph, which then
-// replaces the form and so resets its double-tap throttle.
 func TestRendered_NoFieldNamedID(t *testing.T) {
 	for route, page := range renderAllPages(t, populated) {
 		if strings.Contains(page, ` name="id"`) {
@@ -653,8 +609,6 @@ func TestRendered_NoFieldNamedID(t *testing.T) {
 	}
 }
 
-// The alerts bell counts the approvals waiting and the notices, says nothing
-// for none, and stops at 99+ (TEN-547).
 func TestStatusView_AlertCount(t *testing.T) {
 	for _, c := range []struct {
 		v    StatusView

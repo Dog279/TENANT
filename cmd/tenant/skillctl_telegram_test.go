@@ -40,8 +40,6 @@ func TestValidateTelegramUserID(t *testing.T) {
 	}
 }
 
-// The probe names the bot on success, and a refused token is an error that
-// does not carry it.
 func TestProbeTelegram(t *testing.T) {
 	status, body := http.StatusOK, `{"ok":true,"result":{"id":1,"is_bot":true,"username":"tenant_bot"}}`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -67,8 +65,6 @@ func TestProbeTelegram(t *testing.T) {
 	}
 }
 
-// /configure telegram hands the relay the token and the operator and saves
-// the relay on; with no operator the relay is still turned on.
 func TestConfigureTelegramTurnsTheRelayOn(t *testing.T) {
 	for _, op := range []string{"42", ""} {
 		dir := t.TempDir()
@@ -100,8 +96,6 @@ func TestConfigureTelegramTurnsTheRelayOn(t *testing.T) {
 	}
 }
 
-// checkTelegram: off → SKIP; on (as a skill or as the relay) without a
-// token, or with a malformed one → FAIL.
 func TestDoctor_CheckTelegram(t *testing.T) {
 	t.Setenv("TELEGRAM_BOT_TOKEN", "")
 	e := &doctorEnv{c: &commonFlags{cfgDir: t.TempDir()}, lc: &launchConfig{}}

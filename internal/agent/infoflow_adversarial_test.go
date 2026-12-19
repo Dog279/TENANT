@@ -123,15 +123,12 @@ func TestSensitiveEgress_OSReadToWebNavigate_DeniedAndApproved(t *testing.T) {
 		if action != "sensitive_egress" || !strings.Contains(detail, model.ProvenanceLocalFile) {
 			t.Fatalf("approval = action %q detail %q", action, detail)
 		}
-		// The detail opens with the called tool's name and a space: the
-		// tool-loop eval reads it there to approve only its fixture tools.
 		if !strings.HasPrefix(detail, "web_navigate ") {
 			t.Fatalf("approval detail does not open with the tool's name: %q", detail)
 		}
 		if strings.Contains(detail, osSentinel) {
 			t.Fatal("approval detail must identify provenance without echoing the secret")
 		}
-		// The card says this is a second gate, not the tool's own (TEN-343).
 		if !strings.Contains(detail, "separate from web_navigate's own permission") || !strings.Contains(detail, "not whether the tool may run") {
 			t.Fatalf("approval detail lacks the two-gate sentence: %q", detail)
 		}
@@ -161,13 +158,6 @@ func TestSensitiveEgress_MemorySearchToWebSearch_DeniedAndApproved(t *testing.T)
 	}
 }
 
-// A tool that says which of its arguments leave is checked on those alone.
-// desktop_type sends its text to a program; its "why" is the agent's reason,
-// shown to the operator on the card and typed nowhere. Compared with what was
-// read all the same, it raised the private-data question on most typing: the
-// reason nearly always names the program, and the program's name is in every
-// answer of the screen tools (TEN-653). The text is still checked, under any
-// spelling of its key the tool would take.
 func TestSensitiveEgress_OnlyTheArgumentsThatLeaveAreCompared(t *testing.T) {
 	osRead := toolSpec(t, osys.NewDispatcher(nil, osys.Policy{}).Tools(), "os_read_file")
 	typeText := toolSpec(t, desktop.NewDispatcher(nil, desktop.Policy{}).Tools(), desktop.ToolType)
@@ -191,24 +181,17 @@ func TestSensitiveEgress_OnlyTheArgumentsThatLeaveAreCompared(t *testing.T) {
 			t.Errorf("%s repeats what was read: dispatched %q, asked %d times; want the question, and nothing typed", name, got, asked)
 		}
 	}
-	// A key spelled in another case is refused before it gets this far (the
-	// schema wants "text"); either way nothing is typed.
 	_, names = runSensitiveEgressScenario(t, osRead, typeText, map[string]any{"Text": osSentinel, "why": "as asked"}, deny)
 	if got := strings.Join(names, ","); got != "os_read_file" {
 		t.Errorf("the text under a key in another case: dispatched %q, want nothing typed", got)
 	}
 }
 
-// screenDispatcher stands in for the screen tools: a look answers in the
-// tools' own fixed words and reports the one thing it read, a window's
-// title; typing is recorded. With refuse set it says it would refuse typing.
 type screenDispatcher struct {
 	recordingDispatcher
-	refuse string
-	asked  int // how often Refuses was asked
-	// refuses, when set, answers Refuses in place of refuse.
-	refuses func(context.Context, model.ToolCall) (string, bool)
-	// lookFails makes a look fail after it has read the title.
+	refuse    string
+	asked     int
+	refuses   func(context.Context, model.ToolCall) (string, bool)
 	lookFails bool
 }
 
@@ -242,11 +225,6 @@ func typing(text string) model.ToolCall {
 	return call("type", desktop.ToolType, map[string]any{"text": text, "why": "as asked"})
 }
 
-// screenTurn runs a turn over the two screen tools' real specs: the model
-// answers with rounds[i] at its i-th call and with "done" after the last.
-// handed is the dispatcher the agent is given, d itself or something around
-// it. It returns the tools dispatched, everything the model was shown, and
-// the turn's result.
 func screenTurn(t *testing.T, d *screenDispatcher, handed agent.ToolDispatcher, confirm func(context.Context, string, string) bool, rounds ...[]model.ToolCall) (names string, fed string, res *agent.TurnResult) {
 	t.Helper()
 	specs := desktop.NewDispatcher(nil, desktop.Policy{}).Tools()
@@ -269,17 +247,12 @@ func screenTurn(t *testing.T, d *screenDispatcher, handed agent.ToolDispatcher, 
 	return strings.Join(d.names(), ","), fed, res
 }
 
-// lookThenType runs a turn that looks at the screen and then types text.
 func lookThenType(t *testing.T, d *screenDispatcher, text string, confirm func(context.Context, string, string) bool) (names string, fed string) {
 	t.Helper()
 	names, fed, _ = screenTurn(t, d, d, confirm, []model.ToolCall{look()}, []model.ToolCall{typing(text)})
 	return names, fed
 }
 
-// What a screen tool read is what it says it read: a window's title. Its own
-// sentences, the same on every machine, are not private data, and typing a
-// word of theirs ("document", "information") raised the question about
-// sending private data all the same (TEN-653). The title still does.
 func TestSensitiveEgress_AScreenToolsOwnWordsAreNotWhatItRead(t *testing.T) {
 	asked := 0
 	deny := func(context.Context, string, string) bool { asked++; return false }
@@ -292,9 +265,6 @@ func TestSensitiveEgress_AScreenToolsOwnWordsAreNotWhatItRead(t *testing.T) {
 	}
 }
 
-// A call its tool would refuse outright is refused, in the tool's words,
-// without the question about private data being put first (TEN-653). The
-// tool is asked only when there is a question to put.
 func TestSensitiveEgress_ACallItsToolRefusesIsNotAskedAbout(t *testing.T) {
 	asked := 0
 	deny := func(context.Context, string, string) bool { asked++; return false }
@@ -304,20 +274,12 @@ func TestSensitiveEgress_ACallItsToolRefusesIsNotAskedAbout(t *testing.T) {
 	if names != "desktop_look" || asked != 0 || d.asked != 1 || !strings.Contains(fed, refusal) {
 		t.Errorf("a call the tool refuses: dispatched %q, the operator asked %d times, the tool asked %d times, the refusal fed back: %v", names, asked, d.asked, strings.Contains(fed, refusal))
 	}
-	// Nothing private in the text: no question to put, so nobody is asked
-	// anything before the call, the tool included.
 	d = &screenDispatcher{refuse: refusal}
 	if names, _ := lookThenType(t, d, "hello", deny); names != "desktop_look,desktop_type" || d.asked != 0 {
 		t.Errorf("a text with nothing private in it: dispatched %q, the tool asked %d times beforehand", names, d.asked)
 	}
 }
 
-// The tool is asked through whatever the agent is handed. The main agents of
-// the terminal app and of serve are handed the tools inside a retry
-// decorator, which did not pass the question on: there the operator was
-// asked first all the same, and only helpers got the tool's answer
-// (TEN-653, found in review). The architecture tests hold every wrapper to
-// passing it on.
 func TestSensitiveEgress_TheToolIsAskedThroughTheRetryDecorator(t *testing.T) {
 	asked := 0
 	deny := func(context.Context, string, string) bool { asked++; return false }
@@ -330,10 +292,6 @@ func TestSensitiveEgress_TheToolIsAskedThroughTheRetryDecorator(t *testing.T) {
 	}
 }
 
-// A refusal the tool gave beforehand is the call's result like any other: it
-// is in the turn's trace, and a model that tries the same thing again gets
-// the same answer again. It is not a call the agent could not make sense of,
-// two rounds of which end the turn with an error and no answer.
 func TestSensitiveEgress_ARefusalBeforehandIsAnOrdinaryResult(t *testing.T) {
 	deny := func(context.Context, string, string) bool { t.Error("the operator was asked"); return false }
 	const refusal = "Terminal is a terminal: keys and text are never sent to one. Nothing was sent."
@@ -355,10 +313,6 @@ func TestSensitiveEgress_ARefusalBeforehandIsAnOrdinaryResult(t *testing.T) {
 	}
 }
 
-// The tool is asked beforehand only about a call nothing in the same
-// response runs before. An earlier call can change what a later one meets (a
-// window brought forward, then typing), so for the later one the answer now
-// is not the answer at its turn: it gets the question, as before.
 func TestSensitiveEgress_OnlyTheFirstCallOfAResponseIsAskedAboutBeforehand(t *testing.T) {
 	asked := 0
 	deny := func(context.Context, string, string) bool { asked++; return false }
@@ -367,7 +321,6 @@ func TestSensitiveEgress_OnlyTheFirstCallOfAResponseIsAskedAboutBeforehand(t *te
 	if names != "desktop_look,desktop_look" || d.asked != 0 || asked != 1 || !strings.Contains(fed, "blocked") {
 		t.Errorf("typing after a look in one response: dispatched %q, the tool asked %d times, the operator %d times; want the tool not asked and the operator asked", names, d.asked, asked)
 	}
-	// First in its response, it is asked about, and what follows it still runs.
 	asked = 0
 	d = &screenDispatcher{refuse: "Terminal is a terminal. Nothing was sent."}
 	names, _, _ = screenTurn(t, d, d, deny, []model.ToolCall{look()}, []model.ToolCall{typing("open " + screenTitle), look()})
@@ -376,19 +329,13 @@ func TestSensitiveEgress_OnlyTheFirstCallOfAResponseIsAskedAboutBeforehand(t *te
 	}
 }
 
-// What a screen tool had read when its call failed or was refused is tracked
-// like what a call that worked read: the refusal names the window, so the
-// model has the title either way.
 func TestSensitiveEgress_WhatARefusedCallReadIsTracked(t *testing.T) {
 	asked := 0
 	deny := func(context.Context, string, string) bool { asked++; return false }
-	// A look that fails after reading the title.
 	d := &screenDispatcher{lookFails: true}
 	if names, _ := lookThenType(t, d, "open "+screenTitle, deny); names != "desktop_look" || asked != 1 {
 		t.Errorf("after a look that failed: dispatched %q, asked %d times; want the question about the title it read", names, asked)
 	}
-	// A refusal beforehand that names another window: its title is tracked
-	// from then on, and typing it is asked about.
 	const other = "severance-letter-draft.docx"
 	asked = 0
 	d = &screenDispatcher{}
@@ -405,9 +352,6 @@ func TestSensitiveEgress_WhatARefusedCallReadIsTracked(t *testing.T) {
 	}
 }
 
-// The provenance an approved call carries on is that of the arguments that
-// leave, like the question: what only the stated reason repeats is not
-// handed on with the call.
 func TestSensitiveEgress_AnApprovedCallCarriesTheProvenanceOfWhatLeaves(t *testing.T) {
 	file := model.InfoFlowLabel{Sensitivity: model.SensitivitySensitive, Provenance: model.ProvenanceLocalFile}
 	wiki := model.InfoFlowLabel{Sensitivity: model.SensitivitySensitive, Provenance: model.ProvenanceWiki}

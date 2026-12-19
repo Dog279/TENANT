@@ -1,20 +1,5 @@
 package shadow
 
-// X25519 (RFC 7748) with the secret scalar read where it lies.
-//
-// crypto/ecdh, and golang.org/x/crypto/curve25519 on top of it, copy the
-// scalar into a private key object on the Go heap, which cannot be wiped and
-// can be swapped out. A key that lives in a locked buffer would leave a copy
-// behind at every decryption. This ladder reads the scalar one bit at a time
-// from the caller's slice and keeps no copy of it: what it holds on the stack
-// are field elements, which are multiples of the peer's point.
-//
-// The arithmetic is TweetNaCl's (public domain): sixteen 16-bit limbs in
-// int64, no branch and no table lookup on secret data. It is about ten times
-// slower than the standard library's, which is a millisecond per decryption.
-// The tests compare it with crypto/ecdh on the RFC's vectors and on random
-// and fuzzed inputs.
-
 type fe [16]int64
 
 var fe121665 = fe{0xDB41, 1}
@@ -32,7 +17,6 @@ func feCarry(o *fe) {
 	}
 }
 
-// feSwap exchanges p and q when b is 1 and leaves them when b is 0.
 func feSwap(p, q *fe, b int64) {
 	c := ^(b - 1)
 	for i := range p {
@@ -110,9 +94,6 @@ func feInvert(o, in *fe) {
 	*o = c
 }
 
-// x25519 writes scalar times point to out. scalar is 32 bytes, read in place
-// and clamped as it is read. It reports false when the result is all zero,
-// which a point of low order produces and no honest peer sends.
 func x25519(out *[32]byte, scalar []byte, point *[32]byte) bool {
 	var x, a, b, c, d, e, f fe
 	feUnpack(&x, point[:])
@@ -120,8 +101,6 @@ func x25519(out *[32]byte, scalar []byte, point *[32]byte) bool {
 	a[0], d[0] = 1, 1
 	for i := 254; i >= 0; i-- {
 		r := int64(scalar[i>>3]>>(uint(i)&7)) & 1
-		// The clamp: the three low bits are clear and bit 254 is set. i is
-		// the loop counter, not secret.
 		if i < 3 {
 			r = 0
 		} else if i == 254 {
@@ -160,7 +139,6 @@ func x25519(out *[32]byte, scalar []byte, point *[32]byte) bool {
 	return nonzero != 0
 }
 
-// x25519Base is the public key of a scalar.
 func x25519Base(out *[32]byte, scalar []byte) {
 	x25519(out, scalar, &[32]byte{9})
 }

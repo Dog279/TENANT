@@ -1,10 +1,5 @@
 package main
 
-// childrelease_test.go: whose word an update is taken on (decision A71). By
-// default a child verifies the release itself, offline, with the project key
-// built into its own binary; with "updates": "master" it takes the master's
-// hash, as before. Refusals first.
-
 import (
 	"bytes"
 	"context"
@@ -22,17 +17,10 @@ import (
 	"tenant/internal/selfupdate"
 )
 
-// testReleaseRepo is the release identity the test child's binary carries.
 const testReleaseRepo = "acme/tenant"
 
-// releaseSigner seeds the project key the test child's binary carries
-// (releaseChild), which a genuine release is signed with (release).
 const releaseSigner = 9
 
-// releaseChild is a child's updater on the default rule, with a binary built
-// from testReleaseRepo that carries the project key. A machine that carries a
-// key never asks the repository for a release's checksums: here that fails
-// the test.
 func releaseChild(t *testing.T) (*childUpdater, string) {
 	t.Helper()
 	u, dir := childUpdaterRig(t)
@@ -49,9 +37,6 @@ func releaseChild(t *testing.T) (*childUpdater, string) {
 	return u, dir
 }
 
-// release is a release of version v for this machine: its archive's name,
-// a checksums.txt listing archive's hash (and another target's), and the
-// project signature the key seeded by signer made over it.
 func release(v string, archive []byte, signer byte) (asset string, checksums, signature []byte) {
 	asset = selfupdate.AssetName(v, runtime.GOOS, runtime.GOARCH)
 	checksums = []byte(shaOf(archive) + "  " + asset + "\n" + strings.Repeat("0", 64) + "  tenant_" + v + "_plan9_x86_64.tar.gz\n")
@@ -59,12 +44,10 @@ func release(v string, archive []byte, signer byte) (asset string, checksums, si
 	return asset, checksums, projectSign(priv, checksums)
 }
 
-// opening is the piece with no data that opens a send, with the material.
 func opening(v string, archive []byte, asset string, checksums, signature []byte) fleet.Update {
 	return fleet.Update{Version: v, SHA256: shaOf(archive), Size: int64(len(archive)), Asset: asset, Checksums: checksums, Signature: signature}
 }
 
-// nothingArrived checks a refused update left nothing on the child.
 func nothingArrived(t *testing.T, u *childUpdater, dir, what string) {
 	t.Helper()
 	noStage(t, u, what)
@@ -91,8 +74,6 @@ func TestChildReleaseRuleRefusals(t *testing.T) {
 		p    fleet.Update
 		want string
 	}{
-		// The case the decision exists for: a master (or its disk) changed the
-		// archive and names the changed archive's hash.
 		"a tampered archive with the master's hash matching": {opening("3.0.0", tampered, asset, sums, sig), "list another SHA-256 for " + asset},
 		"checksums changed to list the tampered archive":     {opening("3.0.0", tampered, asset, forgedSums, sig), "project signature does not verify"},
 		"a valid release signed with another key":            {opening("3.0.0", genuine, asset, sums, otherSig), "project signature does not verify"},
@@ -110,7 +91,6 @@ func TestChildReleaseRuleRefusals(t *testing.T) {
 				t.Fatalf("%+v, %v; want a refusal with %q", ack, err, tc.want)
 			}
 			nothingArrived(t, u, dir, name)
-			// And the archive's pieces after a refused opening are refused too.
 			if tc.p.Data == nil {
 				p := tc.p
 				p.Asset, p.Checksums, p.Signature, p.Data = "", nil, nil, genuine[:10]
@@ -137,8 +117,6 @@ func TestChildReleaseRuleRefusals(t *testing.T) {
 		}
 	})
 
-	// What a default child refuses, a child set to trust its master takes:
-	// the tampered archive with the master's hash.
 	t.Run("a master child takes the master's word", func(t *testing.T) {
 		u, dir := childUpdaterRig(t)
 		ack, err := u.piece(ctx, opening("3.0.0", tampered, asset, sums, sig))
@@ -152,8 +130,6 @@ func TestChildReleaseRuleRefusals(t *testing.T) {
 		_ = dir
 	})
 
-	// The default child takes a genuine release's pieces once its opening
-	// verified, and says which rule it applied.
 	t.Run("a genuine release's pieces are taken after the opening verifies", func(t *testing.T) {
 		u, _ := releaseChild(t)
 		ack, err := u.piece(ctx, opening("3.0.0", genuine, asset, sums, sig))
@@ -164,7 +140,6 @@ func TestChildReleaseRuleRefusals(t *testing.T) {
 		if ack, err := u.piece(ctx, p); err != nil || ack.Received != 100 {
 			t.Fatalf("a piece: %+v, %v", ack, err)
 		}
-		// Another archive's piece, which no opening verified, is refused.
 		q := fleet.Update{Version: "3.0.0", SHA256: shaOf(tampered), Size: int64(len(tampered)), Data: tampered[:100]}
 		if _, err := u.piece(ctx, q); err == nil {
 			t.Fatal("a piece of an archive no opening verified was taken")
@@ -172,10 +147,8 @@ func TestChildReleaseRuleRefusals(t *testing.T) {
 	})
 }
 
-// A default child, end to end in this process: a genuine release of a
-// Tenant that runs here is verified, taken, and staged.
 func TestChildReleaseRuleStagesAGenuineRelease(t *testing.T) {
-	noSigning(t) // not about the macOS signing step (see noSigning)
+	noSigning(t)
 	if testing.Short() {
 		t.Skip("runs a build of this test binary")
 	}
@@ -200,19 +173,14 @@ func TestChildReleaseRuleStagesAGenuineRelease(t *testing.T) {
 	if s.to != "3.0.0" || e2eMarkOf(t, s.binary) != "3.0.0" {
 		t.Fatalf("staged %+v", s)
 	}
-	// What goes to the swap's verdict (TEN-636): the release's signature,
-	// with the key this build carries, and checksums that list the archive.
 	if c := s.checked; !strings.HasPrefix(c.String(), `rule "release", `) || c.Keys() < 1 || !strings.HasSuffix(c.String(), "signed true, listed true, hashed true") || selfupdate.Decide(c) == nil {
 		t.Errorf("checked %s, want the release rule, signed, listed and hashed: a verdict", c)
 	}
 }
 
-// The rule is chosen on the machine: at install, or with `tenant child
-// updates`, which needs the child stopped, records the change in the audit
-// log, and is what status shows. Rehome keeps it.
 func TestChildUpdatesSetting(t *testing.T) {
 	prevRepo := childReleaseRepo
-	childReleaseRepo = func() string { return testReleaseRepo } // for the words of its status
+	childReleaseRepo = func() string { return testReleaseRepo }
 	t.Cleanup(func() { childReleaseRepo = prevRepo })
 	m := newFleetMaster(t)
 	dir, digits, said := enrollChild(t, m, "box", childInstallOpts{updates: "master"})
@@ -254,7 +222,6 @@ func TestChildUpdatesSetting(t *testing.T) {
 	if err := childUpdates(&out, dir, "master"); err != nil {
 		t.Fatal(err)
 	}
-	// Rehome keeps it.
 	b := newFleetMaster(t)
 	if _, err := rehome(t, dir, b.code("box")); err != nil {
 		t.Fatal(err)
@@ -264,10 +231,6 @@ func TestChildUpdatesSetting(t *testing.T) {
 	}
 }
 
-// The update rule is never set over the link: the one link method that
-// writes child.json (fleet/addresses, client.addresses) changes nothing but
-// the master's addresses, and the only other writers are the commands on the
-// machine (TestChildRehomeIsStartedOnlyOnTheMachine pins those).
 func TestChildUpdateRuleIsNotSetOverTheLink(t *testing.T) {
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, filepath.Join("..", "..", "internal", "fleet", "client.go"), nil, parser.SkipObjectResolution)

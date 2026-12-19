@@ -1,15 +1,5 @@
 package main
 
-// interrupted.go (TEN-499): the record of the turns a stop cut short, so the
-// next start can tell the operator what was lost. A relay whose turn ends
-// with its context cancelled while Tenant is stopping appends one entry to
-// <data>/interrupted.json (temp + rename, 0600) and tells the operator at
-// once, best effort; serve reads the file after its relays are up, posts one
-// notice per entry to the channel the turn came from, and removes what it
-// could post. The turn is never re-run: the tools that ran before the cut may
-// have had side effects (an email sent, a file edited), and the archive holds
-// the partial trace, so "continue" has the context.
-
 import (
 	"context"
 	"encoding/json"
@@ -24,28 +14,23 @@ import (
 	"tenant/internal/agent"
 )
 
-// stopNotice is what the operator sees when a stop cuts their turn.
 const stopNotice = "I was stopped mid-task by a system shutdown or restart. Say `continue` when I'm back."
 
-// interruptedTurn is one cut turn.
 type interruptedTurn struct {
-	Surface   string    `json:"surface"`    // discord | imessage
-	Channel   string    `json:"channel"`    // the Discord channel or the iMessage chat
-	InboundID string    `json:"inbound_id"` // the message that started the turn
-	Excerpt   string    `json:"excerpt"`    // the first 120 characters of what the user asked
+	Surface   string    `json:"surface"`
+	Channel   string    `json:"channel"`
+	InboundID string    `json:"inbound_id"`
+	Excerpt   string    `json:"excerpt"`
 	ToolsRun  int       `json:"tools_run"`
 	At        time.Time `json:"at"`
 }
 
-// sendFunc posts text to a channel of one surface.
 type sendFunc = func(ctx context.Context, channel, text string) error
 
-var interruptedMu sync.Mutex // the read-modify-write of the file: both relays may be cut at once
+var interruptedMu sync.Mutex
 
 func interruptedPath(dataDir string) string { return filepath.Join(dataDir, "interrupted.json") }
 
-// newInterrupted describes a cut turn: res is nil when the runner returned
-// no result.
 func newInterrupted(surface, channel, inboundID, text string, res *agent.TurnResult) interruptedTurn {
 	if r := []rune(text); len(r) > 120 {
 		text = string(r[:120])
@@ -57,7 +42,6 @@ func newInterrupted(surface, channel, inboundID, text string, res *agent.TurnRes
 	return e
 }
 
-// recordInterrupted appends e to the file. No data dir (tests) records nothing.
 func recordInterrupted(dataDir string, e interruptedTurn) error {
 	if dataDir == "" {
 		return nil
@@ -66,12 +50,11 @@ func recordInterrupted(dataDir string, e interruptedTurn) error {
 	defer interruptedMu.Unlock()
 	entries, err := readInterrupted(dataDir)
 	if err != nil {
-		entries = nil // a corrupt file is replaced; the archive still has the trace
+		entries = nil
 	}
 	return writeInterrupted(dataDir, append(entries, e))
 }
 
-// readInterrupted reads the file; none is no entries.
 func readInterrupted(dataDir string) ([]interruptedTurn, error) {
 	b, err := os.ReadFile(interruptedPath(dataDir))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -87,7 +70,6 @@ func readInterrupted(dataDir string) ([]interruptedTurn, error) {
 	return entries, nil
 }
 
-// writeInterrupted replaces the file atomically; no entries removes it.
 func writeInterrupted(dataDir string, entries []interruptedTurn) error {
 	if len(entries) == 0 {
 		err := os.Remove(interruptedPath(dataDir))
@@ -103,10 +85,6 @@ func writeInterrupted(dataDir string, entries []interruptedTurn) error {
 	return atomicWrite(interruptedPath(dataDir), b)
 }
 
-// resumeInterrupted posts one notice per recorded cut turn through the
-// surface's send path and drops what it could post. An entry whose surface
-// has no running relay, or whose notice did not go out, is reported and kept
-// for the next start. Call it once the relays are up.
 func resumeInterrupted(dataDir string, send map[string]sendFunc, notify func(string)) {
 	interruptedMu.Lock()
 	defer interruptedMu.Unlock()

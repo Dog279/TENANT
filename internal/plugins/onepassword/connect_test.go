@@ -13,11 +13,9 @@ import (
 
 const connectToken = "eyJconnect_test_token_1234567890"
 
-// fakeConnect stands in for a Connect server: it records every request and
-// answers from its vaults and items, or with status when that is set.
 type fakeConnect struct {
 	vaults  []cVault
-	items   map[string][]cItem // vault id -> full items
+	items   map[string][]cItem
 	status  int
 	message string
 	reqs    []fakeReq
@@ -236,7 +234,7 @@ func TestConnectItemMapsSectionsAndBuildsReferences(t *testing.T) {
 	if it.ID != "itstripe" || it.Vault != (Vault{ID: "vops", Name: "Ops"}) || len(it.Fields) != 6 || len(it.URLs) != 2 || !it.URLs[0].Primary {
 		t.Fatalf("item: %+v", it)
 	}
-	want := map[string][2]string{ // field id -> section, reference
+	want := map[string][2]string{
 		"username": {"", "op://Ops/Stripe/username"},
 		"password": {"", "op://Ops/Stripe/password"},
 		"fsecret":  {"Keys", "op://Ops/Stripe/Keys/Secret Key"},
@@ -251,7 +249,6 @@ func TestConnectItemMapsSectionsAndBuildsReferences(t *testing.T) {
 	if !Concealed(it.Fields[2]) {
 		t.Errorf("a concealed field: %+v", it.Fields[2])
 	}
-	// A vault name and a title outside the plain set fall back to their ids.
 	it, err = c.Item(ctx, "Team/Shared", "itcfg")
 	if err != nil || it.Fields[0].Reference != "op://vshared/itcfg/password" {
 		t.Errorf("fallback: %+v %v", it, err)
@@ -279,7 +276,7 @@ func TestConnectRead(t *testing.T) {
 		"op://Ops/Stripe/fsecret":           "sk_test_1",
 		"op://Ops/Stripe/Keys/pin":          "1111",
 		"op://Ops/Stripe/s2/pin":            "2222",
-		"op://Ops/Stripe/odd/section/pin":   "", // a label with a slash cannot be named; this is a miss
+		"op://Ops/Stripe/odd/section/pin":   "",
 		"op://vops/itstripe/s3/fslash":      "slashed",
 		"op://Team/Shared/cfg (prod)/pw":    "",
 		"op://vshared/itcfg/password":       "p",
@@ -321,7 +318,6 @@ func TestConnectRead(t *testing.T) {
 	}
 }
 
-// postedItem is the body of the last POST.
 func postedItem(t *testing.T, f *fakeConnect) (cItem, map[string]map[string]any) {
 	t.Helper()
 	last := f.reqs[len(f.reqs)-1]
@@ -414,7 +410,6 @@ func TestConnectCreateBodies(t *testing.T) {
 	}
 }
 
-// patchOps is the body of the last PATCH.
 func patchOps(t *testing.T, f *fakeConnect) []map[string]any {
 	t.Helper()
 	last := f.reqs[len(f.reqs)-1]
@@ -460,7 +455,6 @@ func TestConnectEditSendsOnePatch(t *testing.T) {
 		t.Errorf("ops:\n got %s\nwant %s", got, want)
 	}
 
-	// An item with no URL gets a primary one, added since it has none.
 	if _, err := c.Edit(ctx, EditParams{Vault: "Ops", Item: "AWS", URL: "https://aws.amazon.com", Tags: []string{"a"}}); err != nil {
 		t.Fatal(err)
 	}

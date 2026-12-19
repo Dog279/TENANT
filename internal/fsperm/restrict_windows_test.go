@@ -19,7 +19,6 @@ func daclOf(t *testing.T, path string) string {
 	return sd.String()
 }
 
-// folderWith makes a folder with exactly the access list sddl says.
 func folderWith(t *testing.T, path, sddl string) {
 	t.Helper()
 	sd, err := windows.SecurityDescriptorFromString(sddl)
@@ -41,10 +40,6 @@ func userSID(t *testing.T) string {
 	return user.User.Sid.String()
 }
 
-// makerSID is who Windows gives full access to a new object in a folder that
-// passes nothing on, as an access list prints it: the user, or the
-// Administrators group ("BA") when the process is elevated. CI's Windows
-// runner is elevated, and what it makes there carries no entry for the user.
 func makerSID(t *testing.T) string {
 	t.Helper()
 	if windows.GetCurrentProcessToken().IsElevated() {
@@ -53,13 +48,6 @@ func makerSID(t *testing.T) string {
 	return userSID(t)
 }
 
-// A folder that was there before is not Tenant's to change, whatever is
-// wrong with it. Round three of TEN-535: a user's folder with "owner: full"
-// and "Everyone: read", both for this folder only, was handed to Tenant as
-// its data dir; MkdirAll marked both entries as inherited, and a file in it
-// that Everyone could not read became one Everyone could. Nothing that was
-// there may gain or lose anything: not the folder, not a file in it, not a
-// folder in it, not the folder above.
 func TestMkdirAllLeavesAFolderThatWasThereAlone(t *testing.T) {
 	sid := userSID(t)
 	above := filepath.Join(t.TempDir(), "above")
@@ -87,7 +75,6 @@ func TestMkdirAllLeavesAFolderThatWasThereAlone(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// What Tenant then makes in it, through this package: its owner's.
 	mine := filepath.Join(dir, "tenant.db")
 	if err := WriteFile(mine, []byte("x")); err != nil {
 		t.Fatal(err)
@@ -105,10 +92,6 @@ func TestMkdirAllLeavesAFolderThatWasThereAlone(t *testing.T) {
 	}
 }
 
-// A directory MkdirAll makes itself, where nothing is inherited from the
-// folder above, passes its own permissions on to what is made in it, by any
-// part of the program and in any way. The folder above, and what was in it,
-// stay as they were.
 func TestMkdirAllMakesItsOwnDirectoryPassPermissionsOn(t *testing.T) {
 	sid := userSID(t)
 	above := filepath.Join(t.TempDir(), "above")
@@ -134,7 +117,7 @@ func TestMkdirAllMakesItsOwnDirectoryPassPermissionsOn(t *testing.T) {
 		}
 	}
 	fresh := filepath.Join(dir, "sub", "new.txt")
-	if err := os.MkdirAll(filepath.Dir(fresh), 0o700); err != nil { // the plain os calls, as most of Tenant uses
+	if err := os.MkdirAll(filepath.Dir(fresh), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(fresh, []byte("x"), 0o600); err != nil {
@@ -143,7 +126,6 @@ func TestMkdirAllMakesItsOwnDirectoryPassPermissionsOn(t *testing.T) {
 	if f := daclOf(t, fresh); !strings.Contains(f, "(A;ID;FA;;;"+maker+")") || strings.Contains(f, ";WD)") {
 		t.Errorf("a file made below it: %s; want what the directory passes on, and nothing of the folder above", f)
 	}
-	// A second call, and a directory that inherits like any other: unchanged.
 	if err := MkdirAll(dir); err != nil || daclOf(t, dir) != got {
 		t.Errorf("a second MkdirAll: %v, %s; want %s", err, daclOf(t, dir), got)
 	}

@@ -19,8 +19,6 @@ func img(n int) model.Image {
 
 func seeing() model.Profile { p := mkProfile(); p.Vision = "on"; return p }
 
-// TEN-493: images stay for the last 3 exchanges; older ones become a stable
-// note with the saved path.
 func TestAssemble_ImagesAgeOutAfterThreeExchanges(t *testing.T) {
 	w := working.New()
 	for i := 1; i <= 4; i++ {
@@ -40,13 +38,11 @@ func TestAssemble_ImagesAgeOutAfterThreeExchanges(t *testing.T) {
 			t.Fatalf("exchanges 2-4 keep their image: %+v", m)
 		}
 	}
-	// The working set itself is untouched (notes are made per request).
 	if got := w.Messages()[0]; len(got.Images) != 1 || got.Content != "q1" {
 		t.Fatalf("assembling mutated the working set: %+v", got)
 	}
 }
 
-// At most 8 images per request, newest first.
 func TestAssemble_ImageCap(t *testing.T) {
 	w := working.New()
 	var imgs []model.Image
@@ -67,9 +63,6 @@ func TestAssemble_ImageCap(t *testing.T) {
 	}
 }
 
-// A model that can't see gets notes. One the probe hasn't answered keeps the
-// images: its backend notes them and starts the probe, so a billed provider
-// is asked by its first image.
 func TestAssemble_NoVisionNotes(t *testing.T) {
 	w := working.New()
 	w.Append(working.Message{Role: "user", Content: "look", Images: []model.Image{img(1)}})
@@ -82,7 +75,7 @@ func TestAssemble_NoVisionNotes(t *testing.T) {
 	if m := r.Messages[0]; len(m.Images) != 0 || !strings.HasSuffix(m.Content, model.ReasonNoVision+"]") {
 		t.Fatalf("blind model got %+v", m)
 	}
-	undecided := mkProfile() // vllm, vision auto, no probe answer yet
+	undecided := mkProfile()
 	r, err = assemble.New(fakeCounter()).Assemble(context.Background(), assemble.Request{Profile: undecided, Working: w})
 	if err != nil {
 		t.Fatal(err)
@@ -92,9 +85,6 @@ func TestAssemble_NoVisionNotes(t *testing.T) {
 	}
 }
 
-// The retrieved-context block is a user message of its own, but not an
-// exchange: with facts retrieved, the last three exchanges still keep their
-// images.
 func TestAssemble_RetrievedFactsDontShrinkTheWindow(t *testing.T) {
 	ctx := context.Background()
 	sstore := mkSemanticStore(t)
@@ -124,8 +114,6 @@ func TestAssemble_RetrievedFactsDontShrinkTheWindow(t *testing.T) {
 	}
 }
 
-// Images count toward the working tier: in-window at their size, aged-out
-// ones at a note's size.
 func TestAssemble_ImageTokensCount(t *testing.T) {
 	plain, withImg := working.New(), working.New()
 	plain.Append(working.Message{Role: "user", Content: "look"})
@@ -144,9 +132,6 @@ func TestAssemble_ImageTokensCount(t *testing.T) {
 	}
 }
 
-// Acceptance 7: once an image has aged out, the next exchange's request
-// starts with the previous request byte for byte (one prefix-cache miss per
-// image aging out, no more).
 func TestAssemble_AgedNotesKeepThePrefixStable(t *testing.T) {
 	w := working.New()
 	w.Append(working.Message{Role: "user", Content: "q1", Images: []model.Image{img(1)}})

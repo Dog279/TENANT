@@ -12,10 +12,6 @@ import (
 	"tenant/internal/eval"
 )
 
-// TEN-333: eval artifacts live in the private data dir. Each writer creates
-// its files owner-only and tightens a loose existing destination, so a run
-// after `doctor --fix` does not widen the tree again under a 022 umask.
-
 func TestEvalReportWriterIsPrivate(t *testing.T) {
 	dir := looseArtifactDir(t)
 	artifact := writeEvalArtifact(context.Background(), dir, smokeReport())
@@ -58,8 +54,6 @@ func smokeReport() *eval.Report {
 	return &eval.Report{Subset: eval.SubsetSmoke, Aggregates: eval.Aggregates{Overall: 100, PassCount: 1}}
 }
 
-// looseArtifactDir is an existing eval-artifacts dir left 0755 by an older
-// build or a 022 umask.
 func looseArtifactDir(t *testing.T) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "eval-artifacts")

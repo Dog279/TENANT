@@ -12,8 +12,6 @@ import (
 	"tenant/internal/model"
 )
 
-// fakeJudge triages every prompt as task (or not) and rules with verdicts
-// in order, repeating the last one.
 type fakeJudge struct {
 	mu       sync.Mutex
 	task     bool
@@ -48,8 +46,6 @@ func (j *fakeJudge) MaxRounds() int { return j.max }
 var notDone = agent.Verdict{Done: false, Summary: "every_part 0.09", Nudge: "finish the second part"}
 var done = agent.Verdict{Done: true, Summary: "done 0.90"}
 
-// judgedAgent builds an agent with j as its judge, a planner that answers
-// with answers in order (repeating the last), and an event recorder.
 func judgedAgent(t *testing.T, j *fakeJudge, answers ...string) (*agent.Agent, *[]agent.Event, *int) {
 	t.Helper()
 	var mu sync.Mutex
@@ -67,7 +63,6 @@ func judgedAgent(t *testing.T, j *fakeJudge, answers ...string) (*agent.Agent, *
 	return a, &events, &calls
 }
 
-// judgedAgentStore is judgedAgent returning the agent's episodic store.
 func judgedAgentStore(t *testing.T, j *fakeJudge, answers ...string) (*agent.Agent, *episodic.Store, *int) {
 	t.Helper()
 	a, fake, _, store := buildAgentFull(t, model.Profile{}, nil, agent.DispatcherFunc(func(context.Context, model.ToolCall) (string, bool, error) { return "", false, nil }), nil, nil,
@@ -90,7 +85,6 @@ func judgeTexts(events []agent.Event) []string {
 	return out
 }
 
-// Chat isn't checked: triage says no task, the answer goes out as is.
 func TestJudge_ChatIsNotChecked(t *testing.T) {
 	j := &fakeJudge{task: false, verdicts: []agent.Verdict{notDone}, max: 3}
 	a, _, calls := judgedAgent(t, j, "hi there")
@@ -100,8 +94,6 @@ func TestJudge_ChatIsNotChecked(t *testing.T) {
 	}
 }
 
-// A task the judge finds unfinished goes back once with the nudge, and the
-// second answer, judged done, goes out. The judge sees the ask and the answer.
 func TestJudge_SendsBackThenPasses(t *testing.T) {
 	j := &fakeJudge{task: true, verdicts: []agent.Verdict{notDone, done}, max: 3}
 	a, events, calls := judgedAgent(t, j, "2+2 is 4.", "2+2 is 4. Paris is the capital of France.")
@@ -113,12 +105,11 @@ func TestJudge_SendsBackThenPasses(t *testing.T) {
 		t.Fatalf("checks %+v", j.checked)
 	}
 	got := strings.Join(judgeTexts(*events), " | ")
-	if !strings.Contains(got, "sent back (1/3): every_part 0.09 · ") || !strings.Contains(got, "done ✓ done 0.90 · ") || !strings.Contains(got, " tokens, ") { // each check says what it cost
+	if !strings.Contains(got, "sent back (1/3): every_part 0.09 · ") || !strings.Contains(got, "done ✓ done 0.90 · ") || !strings.Contains(got, " tokens, ") {
 		t.Fatalf("judge events: %s", got)
 	}
 }
 
-// Out of rounds: the last answer goes out with the note.
 func TestJudge_NotConfirmedAfterMaxRounds(t *testing.T) {
 	j := &fakeJudge{task: true, verdicts: []agent.Verdict{notDone}, max: 3}
 	a, _, calls := judgedAgent(t, j, "half done")
@@ -128,9 +119,6 @@ func TestJudge_NotConfirmedAfterMaxRounds(t *testing.T) {
 	}
 }
 
-// A send-back doesn't use up the loop: with a ceiling of 1, the turn still
-// gets its three rounds, then goes out with the note, which is for the
-// reader only (memory keeps the model's own answer).
 func TestJudge_SendBackIsAFreeIteration(t *testing.T) {
 	j := &fakeJudge{task: true, verdicts: []agent.Verdict{notDone}, max: 3}
 	a, store, calls := judgedAgentStore(t, j, "half done")
@@ -144,8 +132,6 @@ func TestJudge_SendBackIsAFreeIteration(t *testing.T) {
 	}
 }
 
-// An answer the loop forced (here the ceiling, after tool calls that kept
-// going) is checked too, and gets the note when it isn't done.
 func TestJudge_ForcedAnswerGetsTheNote(t *testing.T) {
 	j := &fakeJudge{task: true, verdicts: []agent.Verdict{notDone}, max: 3}
 	look := model.ToolSpec{Name: "look", Description: "look", Parameters: []byte(`{"type":"object","properties":{}}`)}
@@ -154,7 +140,7 @@ func TestJudge_ForcedAnswerGetsTheNote(t *testing.T) {
 		func(c *agent.Config) { c.Judge = j })
 	n := 0
 	fake.GenerateFn = func(_ context.Context, req model.GenerateRequest) (*model.GenerateResponse, error) {
-		if len(req.Tools) == 0 { // the forced synthesis
+		if len(req.Tools) == 0 {
 			return &model.GenerateResponse{Text: "partial findings"}, nil
 		}
 		n++
@@ -166,9 +152,6 @@ func TestJudge_ForcedAnswerGetsTheNote(t *testing.T) {
 	}
 }
 
-// A judge that fails lets the answer out unchecked, and says so once per
-// outage, not every turn: with no cooldown, the second turn is judged again,
-// fails again, and isn't reported again.
 func TestJudge_FailsOpenAndLogsOnce(t *testing.T) {
 	t.Cleanup(agent.SetJudgeCooldownForTest(0))
 	j := &fakeJudge{task: true, checkErr: errors.New("connection refused"), max: 3}
@@ -190,8 +173,6 @@ func TestJudge_FailsOpenAndLogsOnce(t *testing.T) {
 	}
 }
 
-// NoJudge (a /goal run) and the judge's usage: no triage at all; a judged
-// turn counts the judge's tokens as usage events.
 func TestJudge_NoJudgeAndUsage(t *testing.T) {
 	j := &fakeJudge{task: true, verdicts: []agent.Verdict{done}, max: 3}
 	a, events, _ := judgedAgent(t, j, "the answer")
@@ -212,9 +193,6 @@ func TestJudge_NoJudgeAndUsage(t *testing.T) {
 	}
 }
 
-// When the operator denied an action (the tool says "blocked: …"), the judge
-// doesn't send the work back to ask them again: the answer goes out with the
-// note. (Live, before this rule: four approval prompts for one refused rm.)
 func TestJudge_NoSendBackAfterADenial(t *testing.T) {
 	j := &fakeJudge{task: true, verdicts: []agent.Verdict{notDone}, max: 3}
 	rm := model.ToolSpec{Name: "rm", Description: "rm", Parameters: []byte(`{"type":"object","properties":{}}`)}

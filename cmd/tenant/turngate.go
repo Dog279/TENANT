@@ -13,20 +13,13 @@ import (
 	"tenant/internal/model"
 )
 
-// turnRunner is the slice of *agent.Agent that drives a conversation turn.
-// *agent.Agent and *turnGate both satisfy the dashboard and relay consumers.
 type turnRunner interface {
 	Turn(ctx context.Context, req agent.TurnRequest) (*agent.TurnResult, error)
 	Interject(msg string)
 }
 
 var (
-	// ErrTurnQueueFull reports that the bounded shared-turn ingress queue has
-	// no room for another unique request. Duplicate requests can still join an
-	// existing entry because they consume no additional queue slot.
-	ErrTurnQueueFull = errors.New("turn scheduler queue full")
-	// ErrTurnSourceQuota reports that one source has consumed its configured
-	// share of the queue even though another source may still have capacity.
+	ErrTurnQueueFull   = errors.New("turn scheduler queue full")
 	ErrTurnSourceQuota = errors.New("turn scheduler source quota exceeded")
 )
 
@@ -98,15 +91,6 @@ type scheduledTurn struct {
 	completed bool
 }
 
-// turnGate is a bounded ingress scheduler in front of one shared agent. It
-// chooses WHO gets the agent next but never changes the capacity of the inner
-// turn runner: exactly one call to inner.Turn may run at a time.
-//
-// Priority is strict across three source classes (interactive TUI/dashboard,
-// relay/peer, then cron/research/background) and FIFO within a class. Per-
-// source queued-entry quotas stop one surface consuming the entire bounded
-// queue. Identical requests from the same source coalesce while queued or
-// active and fan one result out to every live waiter.
 type turnGate struct {
 	inner turnRunner
 	cfg   resolvedTurnSchedulerConfig
@@ -130,10 +114,6 @@ func newTurnGateConfigured(inner turnRunner, cfg turnSchedulerConfig) *turnGate 
 	}
 }
 
-// Turn joins a duplicate request or admits a unique request to the bounded
-// queue, then waits for its result. A canceled waiter is removed immediately;
-// the shared queued/running request is canceled only after its last waiter
-// leaves.
 func (g *turnGate) Turn(ctx context.Context, req agent.TurnRequest) (*agent.TurnResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -179,7 +159,6 @@ func (g *turnGate) Turn(ctx context.Context, req agent.TurnRequest) (*agent.Turn
 	}
 }
 
-// refuseTurn logs a turn the queue has no room for, and returns why.
 func refuseTurn(ctx context.Context, source agent.RouteSurface, err error) error {
 	agent.TurnRefused.Log(ctx, "source", string(source), "err", err)
 	return err
@@ -275,24 +254,16 @@ func (g *turnGate) removeQueuedLocked(target *scheduledTurn) {
 	}
 }
 
-// Interject forwards a mid-turn message straight to the agent. The agent's
-// inject mutex makes this safe and interjection must not wait behind ingress.
 func (g *turnGate) Interject(msg string) { g.inner.Interject(msg) }
 
-// imageInterjecter is a runner that takes pictures with a mid-turn message
-// (TEN-493). *agent.Agent has it; test fakes and older runners don't.
 type imageInterjecter interface {
 	InterjectWithImages(msg string, images []model.Image)
 }
 
-// InterjectWithImages forwards a mid-turn message and its images, or just the
-// text when the runner can't take images.
 func (g *turnGate) InterjectWithImages(msg string, images []model.Image) {
 	interjectWithImages(g.inner, msg, images)
 }
 
-// interjectWithImages sends msg and images to r, falling back to text-only
-// Interject for a runner without image support.
 func interjectWithImages(r interface{ Interject(string) }, msg string, images []model.Image) {
 	if ii, ok := r.(imageInterjecter); ok && len(images) > 0 {
 		ii.InterjectWithImages(msg, images)
@@ -301,7 +272,6 @@ func interjectWithImages(r interface{ Interject(string) }, msg string, images []
 	r.Interject(msg)
 }
 
-// ActiveTurn is the serve-liveness reporter consumed by dashboard status.
 func (g *turnGate) ActiveTurn() (bool, time.Duration) { return g.status() }
 
 func (g *turnGate) status() (active bool, age time.Duration) {
@@ -313,15 +283,11 @@ func (g *turnGate) status() (active bool, age time.Duration) {
 	return true, time.Since(g.activeSince)
 }
 
-// TurnQueueStatus returns queue depth, age, dispatch position, and estimated
-// wait without exposing request content. It is consumed by /api/status.
 func (g *turnGate) TurnQueueStatus() agent.TurnQueueStatus {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	now := time.Now()
 	ordered := make([]*scheduledTurn, 0, len(g.queue))
-	// Build the same stable order dispatchLocked produces: strict class
-	// priority and original append order within each class.
 	for priority := turnPriorityInteractive; priority <= turnPriorityBackground; priority++ {
 		for _, entry := range g.queue {
 			if entry.priority == priority {
@@ -377,13 +343,10 @@ func priorityForTurnSource(source agent.RouteSurface) turnPriority {
 }
 
 func turnDedupeKey(source agent.RouteSurface, req agent.TurnRequest) string {
-	// Length prefixes avoid collisions between adjacent variable-width fields.
 	parts := []string{
 		string(source), req.UserQuery, string(req.RouteSurface),
 		string(req.RouteOverride), strconv.Itoa(req.LoopCeiling),
 	}
-	// Two image messages with the same text are different requests (TEN-493);
-	// attachment paths are content hashes, so the same picture is the same key.
 	for _, img := range req.Images {
 		parts = append(parts, img.Path)
 	}

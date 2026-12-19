@@ -9,8 +9,6 @@ import (
 	"time"
 )
 
-// testSession is the sign-in cookie a signed-in browser sends in these
-// tests; withSession starts it on s.
 const testSession = "a-signed-in-browser"
 
 func withSession(s *Server) *Server {
@@ -57,7 +55,7 @@ func TestCheckAuth_CookieAndExemptions(t *testing.T) {
 }
 
 func TestCheckAuth_ClosedWhenNoToken(t *testing.T) {
-	s := New(Config{}, nil, nil, nil, nil, nil) // Auth=""
+	s := New(Config{}, nil, nil, nil, nil, nil)
 	if r := httptest.NewRequest("GET", "/tools", nil); s.checkAuth(r) {
 		t.Error("no configured token must fail closed")
 	}
@@ -139,8 +137,6 @@ func TestLogout_ClearsCookie(t *testing.T) {
 	}
 }
 
-// REVSEC-3: the cookie other services on this host receive is a session id,
-// not the key: it isn't a Bearer credential, it expires, and Log out ends it.
 func TestSession_CookieIsNotTheKey(t *testing.T) {
 	s := New(Config{Addr: "example.com", Auth: "s3cret"}, nil, nil, nil, nil, nil)
 	rec := httptest.NewRecorder()
@@ -176,8 +172,6 @@ func TestSession_CookieIsNotTheKey(t *testing.T) {
 	}
 }
 
-// TEN-403: after five wrong keys an address waits, doubling each time; a
-// right key clears it.
 func TestLogin_ThrottlesFailures(t *testing.T) {
 	s := authedServer()
 	now := time.Now()
@@ -203,7 +197,7 @@ func TestLogin_ThrottlesFailures(t *testing.T) {
 	if code := try("nope"); code != http.StatusForbidden {
 		t.Fatalf("after the wait a wrong key is compared again, got %d", code)
 	}
-	now = now.Add(time.Second) // the second wait is 2s: still waiting
+	now = now.Add(time.Second)
 	if code := try("nope"); code != http.StatusTooManyRequests {
 		t.Fatalf("the wait doubled, want 429, got %d", code)
 	}
@@ -216,8 +210,6 @@ func TestLogin_ThrottlesFailures(t *testing.T) {
 	}
 }
 
-// TEN-415: the cookie signs page navigations and the page's own requests,
-// not a fetch another site (or another port here) made the browser send.
 func TestCheckAuth_CrossSiteCookieRefused(t *testing.T) {
 	s := authedServer()
 	check := func(site, mode string, bearer bool) bool {

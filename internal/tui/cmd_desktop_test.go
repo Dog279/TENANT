@@ -22,9 +22,6 @@ func (f *fakeDesktop) Set(on bool, surface string) error {
 	return nil
 }
 
-// /computer is the operator's switch for computer use: it says how it
-// stands, turns it both ways, and says so when it could not. /desktop, the
-// name it had first, is the same command.
 func TestComputerSwitchCommand(t *testing.T) {
 	f := &fakeDesktop{built: true}
 	m := newBareModel()
@@ -36,7 +33,6 @@ func TestComputerSwitchCommand(t *testing.T) {
 	if got := said("/computer"); !strings.Contains(got, "OFF") || !strings.Contains(got, "/computer enable") {
 		t.Errorf("/computer with it off said %q", got)
 	}
-	// On, it says what decides the asking: the computer category.
 	if got := said("/computer enable"); !f.on || !strings.Contains(got, "ON") || !strings.Contains(got, "asks you before each look") || !strings.Contains(got, "/permissions set computer allow") {
 		t.Errorf("/computer enable left it %v and said %q", f.on, got)
 	}
@@ -49,13 +45,11 @@ func TestComputerSwitchCommand(t *testing.T) {
 	if len(f.from) != 2 || f.from[0] != "the terminal app" {
 		t.Errorf("the switch was turned from %v", f.from)
 	}
-	// A flag with no machine, or more than one word beside it, turns nothing.
 	for _, line := range []string{"/computer sideways", "/computer enable now", "/computer enable --fleet", "/computer enable disable --fleet web1"} {
 		if got := said(line); !strings.Contains(got, "usage") || len(f.from) != 2 {
 			t.Errorf("%s said %q", line, got)
 		}
 	}
-	// --fleet is another machine's switch: this one's is left alone.
 	if got := said("/computer enable --fleet web1"); f.on || len(f.from) != 2 || !strings.Contains(got, "fleet") {
 		t.Errorf("/computer enable --fleet web1 with no fleet turned this machine's switch (%v) or said %q", f.on, got)
 	}
@@ -63,7 +57,6 @@ func TestComputerSwitchCommand(t *testing.T) {
 	if got := said("/computer on"); f.on || !strings.Contains(got, "could not be written") {
 		t.Errorf("a failed switch said %q", got)
 	}
-	// Where the screen tools are not built there is no switch to turn.
 	m.cfg.Desktop = &fakeDesktop{}
 	if got := said("/computer enable"); !strings.Contains(got, "not built") {
 		t.Errorf("/computer enable where nothing is built said %q", got)

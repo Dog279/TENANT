@@ -1,10 +1,5 @@
 package dashboard
 
-// The Chat page's answer streams and settles (TEN-515): tokens gather into
-// one bubble that is sent at most every streamEvery, the final answer replaces
-// it rendered from Markdown, a tool call is a card that settles in place, and
-// an opened page starts with the conversation so far.
-
 import (
 	"encoding/json"
 	"net/http"
@@ -45,15 +40,11 @@ func TestChatStream_TokensThenMarkdownFinal(t *testing.T) {
 	if strings.Contains(got, `id="chat-cur"`) {
 		t.Error("the settled answer must not keep the streaming id")
 	}
-	// The next answer starts a fresh bubble.
 	if p := cs.patches(agent.Event{Kind: agent.EventToken, Text: "again"}); len(p) != 1 || !strings.Contains(string(p[0]), "mode append") {
 		t.Fatalf("a new answer should append a new bubble: %q", p)
 	}
 }
 
-// An answer with no tokens (a non-streaming backend) appends the final bubble;
-// text written before a tool call settles as its own bubble so the card sits
-// where the call happened.
 func TestChatStream_FinalWithoutTokensAndTextBeforeTool(t *testing.T) {
 	cs := newChatStream()
 	if p := cs.patches(agent.Event{Kind: agent.EventFinal, Text: "done"}); len(p) != 1 || !strings.Contains(string(p[0]), "mode append") || !strings.Contains(string(p[0]), "done") {
@@ -66,8 +57,6 @@ func TestChatStream_FinalWithoutTokensAndTextBeforeTool(t *testing.T) {
 	}
 }
 
-// A tool card appears running and settles in place by the call's id; a failed
-// call settles open with its error; a call with no id is matched by name.
 func TestChatStream_ToolCardsSettleInPlace(t *testing.T) {
 	cs := newChatStream()
 	cs.patches(agent.Event{Kind: agent.EventTurnStart})
@@ -95,7 +84,6 @@ func TestChatStream_ToolCardsSettleInPlace(t *testing.T) {
 	if !strings.Contains(errCard, `id="tool-`+cs.cardID("c2")+`" open>`) || !strings.Contains(errCard, "pill err") || !strings.Contains(errCard, "blocked: needs your OK") {
 		t.Errorf("failed call not open with its error:\n%s", errCard)
 	}
-	// No id from the model: the card gets one, and the result finds it by name.
 	noID := string(cs.patches(agent.Event{Kind: agent.EventToolCall, Tool: "os_read"})[0])
 	if !strings.Contains(noID, `id="tool-`+cs.cardID("n1")+`"`) {
 		t.Fatalf("a call without an id should get one: %s", noID)
@@ -103,13 +91,10 @@ func TestChatStream_ToolCardsSettleInPlace(t *testing.T) {
 	if got := string(cs.patches(agent.Event{Kind: agent.EventToolResult, Tool: "os_read", Result: "x"})[0]); !strings.Contains(got, `id="tool-`+cs.cardID("n1")+`"`) || strings.Contains(got, "mode append") {
 		t.Errorf("the result should settle the card it matches by name: %s", got)
 	}
-	// A result whose call this stream never saw (dropped, or the page opened
-	// mid-turn) is appended on its own.
 	lost := cs.patches(agent.Event{Kind: agent.EventToolResult, Tool: "web_read", ToolCallID: "c7", Result: "page text"})
 	if len(lost) != 1 || !strings.Contains(string(lost[0]), "mode append") || !strings.Contains(string(lost[0]), "page text") {
 		t.Errorf("a result without its call should still show: %q", lost)
 	}
-	// The same call id in the next turn is a different card.
 	cs.patches(agent.Event{Kind: agent.EventTurnStart})
 	again := string(cs.patches(agent.Event{Kind: agent.EventToolCall, Tool: "web_search", ToolCallID: "c1"})[0])
 	if strings.Contains(again, `id="tool-`+c1+`"`) || !strings.Contains(again, `id="tool-`+cs.cardID("c1")+`"`) {
@@ -120,13 +105,6 @@ func TestChatStream_ToolCardsSettleInPlace(t *testing.T) {
 	}
 }
 
-// Tool calls in a row fold into one line. The first shows its card bare (its
-// line is marked .one, which the page hides); the second draws the line,
-// closed; later ones are added to the body and change only the line's text,
-// so a run the operator opened stays open. The line counts the calls, names
-// the one running and says how many failed. A "thought" row between two calls
-// goes into the run; the agent's own words end it, and the next call starts
-// a new one. Nothing in a selector comes from a model's call id.
 func TestChatStream_ToolCallsInARowFold(t *testing.T) {
 	cs := newChatStream()
 	cs.patches(agent.Event{Kind: agent.EventTurnStart})
@@ -149,7 +127,7 @@ func TestChatStream_ToolCallsInARowFold(t *testing.T) {
 		t.Fatalf("the run's id %q does not start with a letter: it is used in a selector", run)
 	}
 
-	first := call("os_read", "functions.os_read:0") // an id no selector could hold
+	first := call("os_read", "functions.os_read:0")
 	if len(first) != 1 || !strings.Contains(first[0], "selector #chat-log") || !strings.Contains(first[0], `<div class="toolrun" id="`+run+`">`) ||
 		!strings.Contains(first[0], `<details class="toolrun-fold one" id="`+run+`-fold">`) || !strings.Contains(first[0], `<div class="toolrun-body" id="`+run+`-body"><details class="tool running"`) {
 		t.Fatalf("the first call of a run:\n%v", first)
@@ -182,7 +160,6 @@ func TestChatStream_ToolCallsInARowFold(t *testing.T) {
 		}
 	}
 
-	// The agent speaks: the run is over, and the next call starts another.
 	cs.patches(agent.Event{Kind: agent.EventToken, Text: "Done."})
 	cs.patches(agent.Event{Kind: agent.EventFinal, Text: "Done."})
 	if next := call("os_read", "c4"); len(next) != 1 || !strings.Contains(next[0], `id="run-`+cs.tag+`-2"`) || !strings.Contains(next[0], "selector #chat-log") {
@@ -190,9 +167,6 @@ func TestChatStream_ToolCallsInARowFold(t *testing.T) {
 	}
 }
 
-// A reloaded page folds the same way: calls in a row are one closed run with
-// its count, a call on its own is a bare card, and a message between two
-// calls keeps them apart.
 func TestTranscriptFoldsToolCallsInARow(t *testing.T) {
 	tc := func(id string) model.ToolCall {
 		return model.ToolCall{ID: id, Name: "os_read", Arguments: json.RawMessage(`{}`)}
@@ -226,9 +200,6 @@ func TestTranscriptFoldsToolCallsInARow(t *testing.T) {
 	}
 }
 
-// A reloaded page shows how each call ended (TEN-644). It used to mark every
-// finished call "ok": a screen action the operator had denied came back with
-// a green label over the words "blocked: this wasn't approved".
 func TestTranscriptMarksACallThatFailed(t *testing.T) {
 	tc := func(id, name string) model.ToolCall {
 		return model.ToolCall{ID: id, Name: name, Arguments: json.RawMessage(`{}`)}
@@ -244,7 +215,6 @@ func TestTranscriptMarksACallThatFailed(t *testing.T) {
 			{Role: "tool", ToolCallID: "b", Content: "no such file", ToolError: true},
 			{Role: "tool", ToolCallID: "c", Content: "rc"},
 			{Role: "assistant", Content: "Done."},
-			// a result whose call was compacted away
 			{Role: "tool", ToolCallID: "gone", Content: "timed out", ToolError: true},
 		}
 	})
@@ -273,7 +243,6 @@ func TestTranscriptMarksACallThatFailed(t *testing.T) {
 			t.Errorf("call %s is marked %q after a reload, want %q", id, l, want)
 		}
 	}
-	// A failed call's card is open, as on the live page, and its run counts it.
 	if !strings.Contains(got, `<details class="tool" id="tool-denied" open>`) {
 		t.Errorf("the denied call's card is not open:\n%s", got)
 	}
@@ -282,9 +251,6 @@ func TestTranscriptMarksACallThatFailed(t *testing.T) {
 	}
 }
 
-// A stream opens by clearing what an earlier connection may have left on the
-// page: the answer it was writing, its thinking row, its running cards. The
-// /events handler sends that sweep before anything else.
 func TestChatStream_StartSweepsStaleLiveElements(t *testing.T) {
 	sweep := newChatStream().start()
 	if len(sweep) != 4 {
@@ -306,7 +272,6 @@ func TestChatStream_StartSweepsStaleLiveElements(t *testing.T) {
 	}
 }
 
-// Raw HTML in an answer is text on the page; a script link is dropped.
 func TestAnswerBubble_RawHTMLIsText(t *testing.T) {
 	got := answerBubble("hi <script>alert(1)</script> [x](javascript:alert(1)) <b>bold</b>", "")
 	for _, bad := range []string{"<script", "javascript:", "<b>"} {
@@ -319,9 +284,6 @@ func TestAnswerBubble_RawHTMLIsText(t *testing.T) {
 	}
 }
 
-// Opening Chat shows the last exchanges: each message sent, answers as
-// Markdown, tool calls as settled cards, a compaction summary as a dim row;
-// only the last n exchanges when the conversation is longer.
 func TestChatPage_ShowsTranscript(t *testing.T) {
 	s := mustServer()
 	s.SetTranscript(func() []working.Message {
@@ -344,7 +306,6 @@ func TestChatPage_ShowsTranscript(t *testing.T) {
 		t.Fatalf("status %d", rec.Code)
 	}
 	body := rec.Body.String()
-	// 25 pairs (A..Y) plus the backup exchange: the last 20 start at G.
 	for _, want := range []string{"back it up &lt;i&gt;now&lt;/i&gt;", `class="bubble md"`, "<h2>Steps</h2>", "<code>tenant backup create</code>", `id="tool-c9"`, "Usage: tenant backup", "pill ok", "question Y", "question G", "a result whose call was compacted away"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("chat page missing %q", want)
@@ -353,7 +314,6 @@ func TestChatPage_ShowsTranscript(t *testing.T) {
 	if strings.Contains(body, "question F") || strings.Contains(body, "summarized") {
 		t.Errorf("the page should show the last 20 exchanges only (F and the summary rows are older)")
 	}
-	// Inside the window, two summaries are one row.
 	s2 := mustServer()
 	s2.SetTranscript(func() []working.Message {
 		return []working.Message{{Role: "user", Content: "q"}, {Role: "system", Kind: "summary"}, {Role: "system", Kind: "summary"}, {Role: "assistant", Content: "a"}}

@@ -9,9 +9,6 @@ import (
 	"tenant/internal/model"
 )
 
-// TEN-358: config.json `health_gating` reaches the router, and doctor and
-// /model fallback report what it will do.
-
 func TestHealthGatingConfigModelConfig(t *testing.T) {
 	tests := []struct {
 		name string
@@ -75,8 +72,6 @@ func TestInstallFallbackChainAppliesHealthGating(t *testing.T) {
 		t.Fatalf("router gate = %+v, want %+v", got, want)
 	}
 
-	// A /model swap re-installs the chain, so removing the setting turns the
-	// gate off without a restart.
 	lc.HealthGating = nil
 	installFallbackChain(r, t.TempDir(), lc, 0, testRouteBindingLogger())
 	if got := r.HealthGating(); got != (model.HealthConfig{}) {

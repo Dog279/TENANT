@@ -12,7 +12,6 @@ import (
 
 func TestProfile_LoadSaveRoundTrip(t *testing.T) {
 	dir := t.TempDir()
-	// Missing file => empty, no error.
 	p, err := Load(dir, "main")
 	if err != nil || p.HasContent() {
 		t.Fatalf("first load should be empty: %+v err=%v", p, err)
@@ -50,7 +49,7 @@ func TestProfile_AppendRemembered(t *testing.T) {
 	p := &Profile{AgentID: "main", Markdown: "## Identity\n- builds Tenant"}
 	p.AppendRemembered("prefers tabs")
 	p.AppendRemembered("lives in Greenland")
-	p.AppendRemembered("prefers tabs") // dup — must be ignored
+	p.AppendRemembered("prefers tabs")
 	body := p.Body()
 	if !strings.Contains(body, rememberedHeader) {
 		t.Fatalf("missing remembered section:\n%s", body)
@@ -61,7 +60,6 @@ func TestProfile_AppendRemembered(t *testing.T) {
 	if !strings.Contains(body, "- lives in Greenland") || !strings.Contains(body, "## Identity") {
 		t.Fatalf("append clobbered or missed content:\n%s", body)
 	}
-	// Render exposes it (always-on context) right away.
 	if !strings.Contains(p.Render(), "lives in Greenland") {
 		t.Fatal("appended fact must be in the rendered profile immediately")
 	}
@@ -83,8 +81,6 @@ func TestProfile_UpdateBumpsVersion(t *testing.T) {
 		t.Fatalf("update wrong: ver=%d body=%q", p.Version, p.Body())
 	}
 }
-
-// --- synthesizer ---
 
 type fakeLLM struct {
 	out      string

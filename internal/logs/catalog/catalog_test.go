@@ -7,8 +7,6 @@ import (
 	"tenant/internal/logs/event"
 )
 
-// Every built-in definition passes the registration checks again and keeps
-// the conventions, documentation included.
 func TestTheCatalogIsValidAndDocumented(t *testing.T) {
 	if err := event.Validate(); err != nil {
 		t.Fatal(err)
@@ -30,7 +28,7 @@ func spec(provider string, id uint32, lvl event.Level) event.Spec {
 func TestCheckHoldsTheIDConventions(t *testing.T) {
 	diag := spec("p", 9001, event.Verbose)
 	diag.Channel = event.Diagnostic
-	retired := spec("p", 2002, event.Info) // wrong for its block, but retired
+	retired := spec("p", 2002, event.Info)
 	retired.Retired = true
 	ok := []event.Spec{spec("p", 3, event.Critical), spec("p", 1001, event.Info), spec("p", 2001, event.Warning),
 		spec("p", 3001, event.Critical), spec("p", 4103, event.Warning), spec("p", 5001, event.Info), diag, retired}
@@ -51,7 +49,7 @@ func TestCheckHoldsTheIDConventions(t *testing.T) {
 		{spec("p", 10001, event.Info), "in no block"},
 		{spec("p", 2001, event.Error), "the 2000s are warnings"},
 		{spec("p", 3001, event.Warning), "the 3000s are errors"},
-		{spec("p", 9001, event.Verbose), "the diagnostic channel"}, // operational
+		{spec("p", 9001, event.Verbose), "the diagnostic channel"},
 		{opDiag, "the diagnostic channel"},
 	} {
 		if err := Check([]event.Spec{c.s}, ""); err == nil || !strings.Contains(err.Error(), c.want) {
@@ -60,7 +58,6 @@ func TestCheckHoldsTheIDConventions(t *testing.T) {
 	}
 }
 
-// An ID the committed reference lists can't disappear: retiring it keeps it.
 func TestCheckRefusesADroppedID(t *testing.T) {
 	specs := []event.Spec{spec("mcp.web", 1001, event.Info), spec("mcp.web", 3001, event.Error)}
 	prev := Markdown(specs)
@@ -79,10 +76,6 @@ func TestCheckRefusesADroppedID(t *testing.T) {
 	}
 }
 
-// Discovery question 5: "What does this event mean, and what should I do?"
-// The catalog answers it for any (provider, ID) an event carries. It also
-// gives question 7 ("Has this happened before?") the filter the store's
-// statistics are read with.
 func TestHelpSaysWhatAnEventMeansAndWhatToDo(t *testing.T) {
 	d, ok := event.Lookup("system", 3101)
 	if !ok {

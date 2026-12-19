@@ -13,8 +13,6 @@ import (
 	"tenant/internal/model"
 )
 
-// TEN-261: a weak model that locks onto the same tool call must break out of the
-// plan loop early and synthesize from gathered results — not burn the ceiling.
 func TestTurn_OscillationBreaksEarly(t *testing.T) {
 	search := model.ToolSpec{Name: "search", Parameters: json.RawMessage(`{"type":"object"}`)}
 	disp := agent.DispatcherFunc(func(context.Context, model.ToolCall) (string, bool, error) {
@@ -24,7 +22,7 @@ func TestTurn_OscillationBreaksEarly(t *testing.T) {
 
 	var planCalls int32
 	fake.GenerateFn = func(_ context.Context, req model.GenerateRequest) (*model.GenerateResponse, error) {
-		if len(req.Tools) == 0 { // forced synthesis runs with tools off
+		if len(req.Tools) == 0 {
 			return &model.GenerateResponse{Text: "synthesized from gathered results"}, nil
 		}
 		atomic.AddInt32(&planCalls, 1)
@@ -48,15 +46,12 @@ func TestTurn_OscillationBreaksEarly(t *testing.T) {
 	}
 }
 
-// TEN-506: polling the same command is progress while its output changes (a
-// job's CPU time ticking up), so the guard must leave it to the loop ceiling;
-// and an operator can turn the guard off for identical polls too.
 func TestTurn_RepeatGuardOnlyTripsOnIdenticalResults(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		guard    int
 		changing bool
-		capped   bool // the change is past the context cap: the model can't see it
+		capped   bool
 		stuck    bool
 	}{
 		{"changing results", 0, true, false, false},
@@ -73,8 +68,6 @@ func TestTurn_RepeatGuardOnlyTripsOnIdenticalResults(t *testing.T) {
 			disp := agent.DispatcherFunc(func(context.Context, model.ToolCall) (string, bool, error) {
 				n := atomic.AddInt32(&polls, 1)
 				if tc.capped {
-					// The hidden tail grows every poll, so the full length (which
-					// the truncation note reports) changes too: still a repeat.
 					return "still running" + strings.Repeat(".", 200_000) + strings.Repeat("#", int(n)), false, nil
 				}
 				if tc.changing {
@@ -105,8 +98,6 @@ func TestTurn_RepeatGuardOnlyTripsOnIdenticalResults(t *testing.T) {
 	}
 }
 
-// Control: a model that calls a tool once then answers must complete normally —
-// the oscillation guard must not fire on a healthy turn (frontier path).
 func TestTurn_NoOscillationOnNormalFlow(t *testing.T) {
 	search := model.ToolSpec{Name: "search", Parameters: json.RawMessage(`{"type":"object"}`)}
 	disp := agent.DispatcherFunc(func(context.Context, model.ToolCall) (string, bool, error) {

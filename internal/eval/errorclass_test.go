@@ -18,9 +18,6 @@ func (r errRunner) Run(ctx context.Context, prompt string) (string, []FixtureToo
 	return "", nil, r.err
 }
 
-// The 2026-08-24 night: 12 of 28 failures were quota exhaustion scored as 12
-// zeros, moving Overall 64.8 -> 41.4 with no agent change. Infra failures must
-// be ungraded and classed, never averaged.
 func TestRunError_InfraClassesAreUngraded(t *testing.T) {
 	cases := []struct {
 		err  error
@@ -47,8 +44,6 @@ func TestRunError_InfraClassesAreUngraded(t *testing.T) {
 	}
 }
 
-// A genuine agent failure keeps scoring zero - the carve-out must not become
-// a blanket amnesty.
 func TestRunError_AgentFailuresStillScoreZero(t *testing.T) {
 	h := &Harness{AgentFactory: func(ctx context.Context, id string) (AgentRunner, func() error, error) {
 		return errRunner{err: errors.New("agent: too many consecutive tool-call validation failures")}, func() error { return nil }, nil
@@ -65,15 +60,13 @@ func TestRunError_AgentFailuresStillScoreZero(t *testing.T) {
 	}
 }
 
-// The aggregate: ungraded-infra tasks vanish from the mean and appear in the
-// per-class split; TEN-197 judge failures land under "judge".
 func TestAggregate_UngradedByClass(t *testing.T) {
 	results := []TaskResult{
 		{TaskID: "a", Passed: true, Score: 100},
 		{TaskID: "b", Passed: false, Score: 0},
 		{TaskID: "c", Ungraded: true, ErrorClass: "quota"},
 		{TaskID: "d", Ungraded: true, ErrorClass: "quota"},
-		{TaskID: "e", Ungraded: true}, // judge-unusable, no class
+		{TaskID: "e", Ungraded: true},
 	}
 	ag := aggregate(results, 0)
 	if ag.Overall != 50 {
@@ -87,8 +80,6 @@ func TestAggregate_UngradedByClass(t *testing.T) {
 	}
 }
 
-// A harness error (the task's agent could not be built) is catalogued with
-// its class, and its task still ends as an activity with its result.
 func TestHarnessErrorIsCatalogued(t *testing.T) {
 	if g := strings.Join(catalog.Group(Events.Log), "/"); g != "Subsystems/Eval" {
 		t.Errorf("the eval log sits in %q of the viewer's tree", g)

@@ -1,9 +1,5 @@
 package dashboard
 
-// memory_rest_test.go (TEN-89) unit-tests the Memory Curator REST surface.
-// Helpers use the `mem` prefix so they don't collide with the rest_/ws_/auth_/
-// wire_ fakes in this same package.
-
 import (
 	"encoding/json"
 	"net/http"
@@ -15,9 +11,6 @@ import (
 	"tenant/internal/agent"
 )
 
-// memFakeControl is a MemoryControl stand-in that records mutating calls and
-// returns canned views for the read paths. Errors are injectable per-method to
-// exercise the 4xx error paths (e.g. a stale id on delete/restore/resolve).
 type memFakeControl struct {
 	soul         SoulView
 	facts        []FactView
@@ -34,9 +27,8 @@ type memFakeControl struct {
 	factsErr     error
 	provErr      error
 	temporalErr  error
-	mutateErr    error // shared by SoulEdit/Resolve/Delete/Restore/Resync
+	mutateErr    error
 
-	// recorded calls.
 	soulEdits    []SoulEditOp
 	factsQ       string
 	factsLimit   int
@@ -104,13 +96,10 @@ func (f *memFakeControl) CompactionProvenance() (*CompactionProvenanceView, erro
 	return f.compProv, f.compProvErr
 }
 
-// newMemServer builds a Server with the given fake memory control. New() wires
-// the memory routes via routes() (s.mem != nil), so no explicit mount is needed.
 func newMemServer(f *memFakeControl) *Server {
 	return New(Config{}, nil, nil, f, agent.NewBroker(0), nil)
 }
 
-// memDo drives one request through the server's Handler and returns the recorder.
 func memDo(s *Server, method, target, body string) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
 	var r *http.Request
@@ -123,7 +112,6 @@ func memDo(s *Server, method, target, body string) *httptest.ResponseRecorder {
 	return rec
 }
 
-// TestMemSoul: GET /api/memory/soul returns the canned SoulView shape.
 func TestMemSoul(t *testing.T) {
 	f := &memFakeControl{soul: SoulView{
 		Persona:      "helpful",
@@ -147,7 +135,6 @@ func TestMemSoul(t *testing.T) {
 	}
 }
 
-// TestMemSoulEdit: POST /api/memory/soul forwards the SoulEditOp verbatim.
 func TestMemSoulEdit(t *testing.T) {
 	f := &memFakeControl{}
 	rec := memDo(newMemServer(f), http.MethodPost, "/api/memory/soul",
@@ -165,7 +152,6 @@ func TestMemSoulEdit(t *testing.T) {
 	}
 }
 
-// TestMemSoulEditBadJSON: a malformed body is a 400 and never reaches the control.
 func TestMemSoulEditBadJSON(t *testing.T) {
 	f := &memFakeControl{}
 	rec := memDo(newMemServer(f), http.MethodPost, "/api/memory/soul", `{"section":`)
@@ -178,8 +164,6 @@ func TestMemSoulEditBadJSON(t *testing.T) {
 	}
 }
 
-// TestMemFacts: GET /api/memory/facts forwards q/limit/cursor and returns
-// {facts, next_cursor}.
 func TestMemFacts(t *testing.T) {
 	f := &memFakeControl{
 		facts:   []FactView{{ID: 7, Text: "fact", Confidence: 0.9, SourceEpisodes: []int64{1, 2}}},
@@ -202,8 +186,6 @@ func TestMemFacts(t *testing.T) {
 	}
 }
 
-// TestMemRemovedFacts: GET /api/memory/facts/removed forwards limit and returns
-// {facts}. The LITERAL "removed" segment must route here, NOT to the {id} paths.
 func TestMemRemovedFacts(t *testing.T) {
 	f := &memFakeControl{removed: []FactView{{ID: 3, Text: "gone"}}}
 	rec := memDo(newMemServer(f), http.MethodGet, "/api/memory/facts/removed?limit=10", "")
@@ -214,7 +196,6 @@ func TestMemRemovedFacts(t *testing.T) {
 	if f.removedLimit != 10 {
 		t.Fatalf("RemovedFacts limit = %d, want 10", f.removedLimit)
 	}
-	// The {id}/restore|delete paths must NOT have been hit by the literal route.
 	if len(f.deleted) != 0 || len(f.restored) != 0 {
 		t.Fatalf("literal 'removed' leaked into {id} handlers: deleted=%v restored=%v", f.deleted, f.restored)
 	}
@@ -227,8 +208,6 @@ func TestMemRemovedFacts(t *testing.T) {
 	}
 }
 
-// TestMemTemporal: GET /api/memory/facts/temporal returns {facts, stats}. The
-// LITERAL "temporal" segment must route here, NOT to the {id}/provenance path.
 func TestMemTemporal(t *testing.T) {
 	f := &memFakeControl{
 		temporal: []TemporalFactView{
@@ -244,7 +223,6 @@ func TestMemTemporal(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
 	}
-	// The literal route must NOT have leaked into the {id} provenance handler.
 	if f.provID != 0 || len(f.deleted) != 0 || len(f.restored) != 0 {
 		t.Fatalf("literal 'temporal' leaked into {id} handlers: prov=%d deleted=%v restored=%v", f.provID, f.deleted, f.restored)
 	}
@@ -260,8 +238,6 @@ func TestMemTemporal(t *testing.T) {
 	}
 }
 
-// TestMemTemporalError: a store error on the temporal enumeration is a 500 JSON
-// envelope (it is a read of the whole store, not a per-id lookup).
 func TestMemTemporalError(t *testing.T) {
 	f := &memFakeControl{temporalErr: memErr("scan failed")}
 	rec := memDo(newMemServer(f), http.MethodGet, "/api/memory/facts/temporal", "")
@@ -278,8 +254,6 @@ func TestMemTemporalError(t *testing.T) {
 	}
 }
 
-// TestMemProvenance: GET /api/memory/facts/{id}/provenance parses the id and
-// returns {episodes}.
 func TestMemProvenance(t *testing.T) {
 	ts := time.Date(2026, 5, 29, 12, 0, 0, 0, time.UTC)
 	f := &memFakeControl{episodes: []EpisodeView{
@@ -303,8 +277,6 @@ func TestMemProvenance(t *testing.T) {
 	}
 }
 
-// TestMemResolve: POST /api/memory/facts/resolve forwards {keep_id,discard_id}.
-// The LITERAL "resolve" segment must route here, NOT to the {id} paths.
 func TestMemResolve(t *testing.T) {
 	f := &memFakeControl{}
 	rec := memDo(newMemServer(f), http.MethodPost, "/api/memory/facts/resolve",
@@ -318,7 +290,6 @@ func TestMemResolve(t *testing.T) {
 	}
 }
 
-// TestMemDelete: DELETE /api/memory/facts/{id} forwards the parsed id.
 func TestMemDelete(t *testing.T) {
 	f := &memFakeControl{}
 	rec := memDo(newMemServer(f), http.MethodDelete, "/api/memory/facts/77", "")
@@ -331,7 +302,6 @@ func TestMemDelete(t *testing.T) {
 	}
 }
 
-// TestMemRestore: POST /api/memory/facts/{id}/restore forwards the parsed id.
 func TestMemRestore(t *testing.T) {
 	f := &memFakeControl{}
 	rec := memDo(newMemServer(f), http.MethodPost, "/api/memory/facts/88/restore", "")
@@ -344,7 +314,6 @@ func TestMemRestore(t *testing.T) {
 	}
 }
 
-// TestMemWorkingCount: GET /api/memory/working/count returns {count}.
 func TestMemWorkingCount(t *testing.T) {
 	f := &memFakeControl{working: 13}
 	rec := memDo(newMemServer(f), http.MethodGet, "/api/memory/working/count", "")
@@ -361,7 +330,6 @@ func TestMemWorkingCount(t *testing.T) {
 	}
 }
 
-// TestMemUserProfile: GET /api/memory/userprofile returns {markdown}.
 func TestMemUserProfile(t *testing.T) {
 	f := &memFakeControl{profile: "# user\nlikes go"}
 	rec := memDo(newMemServer(f), http.MethodGet, "/api/memory/userprofile", "")
@@ -378,7 +346,6 @@ func TestMemUserProfile(t *testing.T) {
 	}
 }
 
-// TestMemResyncUserProfile: POST /api/memory/userprofile/resync calls the control.
 func TestMemResyncUserProfile(t *testing.T) {
 	f := &memFakeControl{}
 	rec := memDo(newMemServer(f), http.MethodPost, "/api/memory/userprofile/resync", "")
@@ -391,8 +358,6 @@ func TestMemResyncUserProfile(t *testing.T) {
 	}
 }
 
-// TestMemBadID: a non-numeric {id} is a 400 on every {id} route, and never
-// reaches the control.
 func TestMemBadID(t *testing.T) {
 	cases := []struct {
 		name, method, target string
@@ -415,7 +380,6 @@ func TestMemBadID(t *testing.T) {
 	}
 }
 
-// TestMemResolveBadJSON: a malformed resolve body is a 400 and never resolves.
 func TestMemResolveBadJSON(t *testing.T) {
 	f := &memFakeControl{}
 	rec := memDo(newMemServer(f), http.MethodPost, "/api/memory/facts/resolve", `{"keep_id":`)
@@ -428,8 +392,6 @@ func TestMemResolveBadJSON(t *testing.T) {
 	}
 }
 
-// TestMemStaleMutation: a store error on a stale/missing id is a 4xx JSON
-// envelope (NOT 500) for delete/restore/resolve.
 func TestMemStaleMutation(t *testing.T) {
 	cases := []struct {
 		name, method, target, body string
@@ -456,22 +418,14 @@ func TestMemStaleMutation(t *testing.T) {
 	}
 }
 
-// TestMemNilNotMounted: a Server built with mem=nil must NOT mount the memory
-// routes (the existing dashboard tests construct servers that way) — the SPA
-// catch-all answers /api/memory/* instead of a memory handler.
 func TestMemNilNotMounted(t *testing.T) {
 	s := New(Config{}, nil, nil, nil, agent.NewBroker(0), nil)
 	rec := memDo(s, http.MethodGet, "/api/memory/soul", "")
-	// The GET / SPA FileServer handles the path; it is NOT 200 application/json
-	// from a memory handler. A 404/redirect from the file server is fine; the
-	// point is the route was not registered (and New didn't panic).
 	if rec.Code == http.StatusOK && rec.Header().Get("Content-Type") == "application/json" {
 		t.Fatalf("mem=nil server answered /api/memory/soul as JSON (route mounted): %q", rec.Body.String())
 	}
 }
 
-// TestMemAuth: the memory REST surface sits behind the same bearer envelope as
-// the rest of /api — 401 without a token, 200 with (mirrors wire_test.go).
 func TestMemAuth(t *testing.T) {
 	f := &memFakeControl{facts: []FactView{{ID: 1, Text: "fact"}}}
 	s := New(Config{Addr: "example.com", Auth: "secret"}, nil, nil, f, agent.NewBroker(0), nil)
@@ -496,7 +450,6 @@ func TestMemAuth(t *testing.T) {
 	})
 }
 
-// memErr is a sentinel error type for the stale-mutation tests.
 type memErr string
 
 func (e memErr) Error() string { return string(e) }

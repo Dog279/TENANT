@@ -1,10 +1,5 @@
 package main
 
-// agentctl — TUI + CLI control for the named-sub-agent registry
-// (launchConfig.Agents). Manages the config file AND keeps a live runtime's
-// per-profile router cache in sync, so a `/agents add researcher zai`
-// applied mid-session takes effect on the very next spawn.
-
 import (
 	"context"
 	"fmt"
@@ -15,20 +10,12 @@ import (
 	"tenant/internal/tui"
 )
 
-// agentControl implements tui.AgentControl + the CLI handlers. Holds a
-// reference to the live TeamRuntime so mutations invalidate its router
-// cache; rt may be nil at CLI time (no live runtime, config-only edits).
 type agentControl struct {
 	mu     sync.Mutex
 	cfgDir string
-	rt     *TeamRuntime // may be nil for CLI; required for TUI live-apply
+	rt     *TeamRuntime
 }
 
-// List returns the named agent profiles, sorted, mapped to the TUI-facing
-// summary type. Empty list when none are configured (returns nil, not an
-// error — the TUI shows "no agents configured" hint).
-// limitRows lists the team-run limits config.json sets, "off" for unset run
-// limits (TEN-508): the dashboard's Run limits card.
 func (ac *agentControl) limitRows() ([]orchestra.LimitRow, error) {
 	lc, err := loadLaunchConfig(ac.cfgDir)
 	if err != nil {
@@ -37,7 +24,6 @@ func (ac *agentControl) limitRows() ([]orchestra.LimitRow, error) {
 	return configuredBudgets(lc).LimitRows(), nil
 }
 
-// Limits is limitRows for the TUI's /agents limits.
 func (ac *agentControl) Limits() ([]tui.LimitRow, error) {
 	rows, err := ac.limitRows()
 	out := make([]tui.LimitRow, len(rows))
@@ -54,14 +40,13 @@ func (ac *agentControl) List() ([]tui.AgentInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Built-in specialists (TEN-132) listed alongside the operator's profiles.
 	agents := effectiveAgents(lc)
 	out := make([]tui.AgentInfo, 0, len(agents))
 	for _, name := range sortedAgentNames(agents) {
 		ap := agents[name]
 		pc := lc.Providers[ap.Provider]
 		modelLabel := ap.Model
-		switch { // nil-safe: a built-in has an empty provider, so pc is nil
+		switch {
 		case modelLabel != "":
 		case pc != nil && pc.Model != "":
 			modelLabel = pc.Model
@@ -70,8 +55,6 @@ func (ac *agentControl) List() ([]tui.AgentInfo, error) {
 				modelLabel = pk.DefaultModel
 			}
 		}
-		// No pinned provider = the primary model (team.go routerForProfile):
-		// a built-in, or a built-in whose instructions were customized.
 		if ap.Provider == "" {
 			modelLabel = "(your model)"
 		}
@@ -82,18 +65,12 @@ func (ac *agentControl) List() ([]tui.AgentInfo, error) {
 			Description: ap.Description,
 			HasSoul:     strings.TrimSpace(ap.Soul) != "",
 			Builtin:     ap.Builtin,
-			// A profile without a provider inherits the primary, so it's
-			// always valid; else the provider must exist and a model resolve.
-			Valid: ap.Provider == "" || (pc != nil && modelLabel != ""),
+			Valid:       ap.Provider == "" || (pc != nil && modelLabel != ""),
 		})
 	}
 	return out, nil
 }
 
-// Add registers (or replaces) a named agent profile. Validates the provider
-// exists in launchConfig.Providers and that the resolved model isn't empty
-// — a misconfigured profile would silently use the orchestrator's router
-// when first spawned, which is the WRONG kind of forgiving.
 func (ac *agentControl) Add(name, provider, modelID, description, soul string) (string, error) {
 	ac.mu.Lock()
 	defer ac.mu.Unlock()
@@ -113,7 +90,6 @@ func (ac *agentControl) Add(name, provider, modelID, description, soul string) (
 	if pc == nil {
 		return "", fmt.Errorf("provider %q is not configured (see /model or `tenant model list`)", provider)
 	}
-	// Resolve effective model: profile override > provider default > catalog default.
 	mdl := strings.TrimSpace(modelID)
 	if mdl == "" {
 		mdl = pc.Model
@@ -129,8 +105,6 @@ func (ac *agentControl) Add(name, provider, modelID, description, soul string) (
 	if lc.Agents == nil {
 		lc.Agents = map[string]*agentProfile{}
 	}
-	// Preserve a previously-set soul/description on partial updates
-	// (someone may run `Add` again just to swap the model).
 	prior := lc.Agents[name]
 	if prior != nil {
 		if description == "" {
@@ -153,11 +127,6 @@ func (ac *agentControl) Add(name, provider, modelID, description, soul string) (
 	return fmt.Sprintf("agent %q → %s/%s (effective)", name, provider, mdl), nil
 }
 
-// Rename moves a profile from one name to another. The orchestrator's
-// spawn_agent(role=<oldname>) stops resolving; spawn_agent(role=<newname>)
-// resolves instead. Lossless: all of provider/model/soul/description carry
-// over. Refuses if the target name already exists (operator's intent must
-// be explicit — call Remove first if they really want to overwrite).
 func (ac *agentControl) Rename(oldName, newName string) (string, error) {
 	ac.mu.Lock()
 	defer ac.mu.Unlock()
@@ -192,34 +161,23 @@ func (ac *agentControl) Rename(oldName, newName string) (string, error) {
 	return fmt.Sprintf("renamed %q → %q (identity + model + soul preserved)", oldName, newName), nil
 }
 
-// resolveAgentForEdit returns a MUTABLE persisted profile for an edit (model or
-// soul), plus its canonical name. Lookup is case-insensitive against both the
-// persisted agents and the built-in specialists (Programmer, QA, Researcher, …).
-//
-// A built-in isn't in lc.Agents until it's overridden, so editing one used to
-// fail with "no agent named" — which blocked the headline use case of pinning
-// the Programmer to a local/self-hosted model (TEN-139). Here we MATERIALIZE the built-in
-// into lc.Agents on first edit, copying its soul + description so the persona is
-// preserved, and clearing Builtin since it's now operator-owned. The caller is
-// responsible for saving lc. The returned name is the built-in's canonical
-// casing so the saved key matches what the orchestrator spawns.
 func resolveAgentForEdit(lc *launchConfig, name string) (*agentProfile, string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return nil, "", fmt.Errorf("agent name is required")
 	}
-	if ap := lc.Agents[name]; ap != nil { // exact persisted hit (hot path)
+	if ap := lc.Agents[name]; ap != nil {
 		return ap, name, nil
 	}
-	for n, ap := range lc.Agents { // case-insensitive persisted hit
+	for n, ap := range lc.Agents {
 		if strings.EqualFold(n, name) {
 			return ap, n, nil
 		}
 	}
-	for n, bi := range builtinAgentProfiles() { // materialize a built-in override
+	for n, bi := range builtinAgentProfiles() {
 		if strings.EqualFold(n, name) {
 			cp := *bi
-			cp.Builtin = false // now operator-owned
+			cp.Builtin = false
 			if lc.Agents == nil {
 				lc.Agents = map[string]*agentProfile{}
 			}
@@ -230,12 +188,6 @@ func resolveAgentForEdit(lc *launchConfig, name string) (*agentProfile, string, 
 	return nil, "", fmt.Errorf("no agent named %q (see /agents)", name)
 }
 
-// SetModel updates just the provider+model pinning for an existing profile,
-// preserving soul and description. The orchestrator's NEXT spawn of this
-// name picks up the new model (the runtime's per-profile router cache is
-// invalidated). Pass an empty modelID to fall through to the provider's
-// configured/catalog default. A built-in specialist is materialized into an
-// operator-owned override on first pin (resolveAgentForEdit).
 func (ac *agentControl) SetModel(name, provider, modelID string) (string, error) {
 	ac.mu.Lock()
 	defer ac.mu.Unlock()
@@ -256,7 +208,6 @@ func (ac *agentControl) SetModel(name, provider, modelID string) (string, error)
 	if pc == nil {
 		return "", fmt.Errorf("provider %q is not configured (see /model or `tenant model list`)", provider)
 	}
-	// Resolve effective model for the success message + error if unresolvable.
 	effective := strings.TrimSpace(modelID)
 	if effective == "" {
 		effective = pc.Model
@@ -274,13 +225,10 @@ func (ac *agentControl) SetModel(name, provider, modelID string) (string, error)
 	if err := lc.Save(ac.cfgDir); err != nil {
 		return "", err
 	}
-	ac.publishRuntime(lc.Agents) // invalidates the per-profile router cache
+	ac.publishRuntime(lc.Agents)
 	return fmt.Sprintf("agent %q → %s/%s (next spawn uses the new model)", name, provider, effective), nil
 }
 
-// SetSoul updates ONLY the identity markdown for an existing profile —
-// faster than re-typing the whole Add line. Empty soul clears it (agent
-// falls back to the role-stamped base soul, same as an unprofiled spawn).
 func (ac *agentControl) SetSoul(name, soulText string) (string, error) {
 	ac.mu.Lock()
 	defer ac.mu.Unlock()
@@ -307,8 +255,6 @@ func (ac *agentControl) SetSoul(name, soulText string) (string, error) {
 	return fmt.Sprintf("agent %q: soul updated (%d chars)", name, len(ap.Soul)), nil
 }
 
-// Remove deletes a named profile. Spawns using that role-name after removal
-// fall back to the orchestrator's default (existing behavior).
 func (ac *agentControl) Remove(name string) (string, error) {
 	ac.mu.Lock()
 	defer ac.mu.Unlock()
@@ -334,9 +280,6 @@ func (ac *agentControl) Remove(name string) (string, error) {
 	return fmt.Sprintf("removed agent %q", name), nil
 }
 
-// Show returns the full profile (incl. soul markdown) for one agent, for
-// /agents show in the TUI. Useful for confirming the identity text without
-// dropping to the config file.
 func (ac *agentControl) Show(name string) (tui.AgentDetail, error) {
 	ac.mu.Lock()
 	defer ac.mu.Unlock()
@@ -347,7 +290,7 @@ func (ac *agentControl) Show(name string) (tui.AgentDetail, error) {
 	}
 	ap := lc.Agents[name]
 	if ap == nil {
-		ap = effectiveAgents(lc)[name] // built-in specialists are shown read-only
+		ap = effectiveAgents(lc)[name]
 	}
 	if ap == nil {
 		return tui.AgentDetail{}, fmt.Errorf("no agent named %q", name)
@@ -362,7 +305,7 @@ func (ac *agentControl) Show(name string) (tui.AgentDetail, error) {
 			mdl = pk.DefaultModel
 		}
 	}
-	if ap.Provider == "" { // built-in inherits the primary
+	if ap.Provider == "" {
 		mdl = "(your model)"
 	}
 	return tui.AgentDetail{
@@ -371,20 +314,13 @@ func (ac *agentControl) Show(name string) (tui.AgentDetail, error) {
 	}, nil
 }
 
-// publishRuntime sends the updated registry to the live TeamRuntime so the
-// router cache invalidates and the NEXT spawn picks up the new settings.
-// No-op when rt is nil (CLI mode).
 func (ac *agentControl) publishRuntime(agents map[string]*agentProfile) {
 	if ac.rt == nil {
 		return
 	}
-	// Re-merge the built-in specialists so a live /agents edit can't drop them
-	// from the running registry (TEN-132).
 	ac.rt.SetAgentProfiles(effectiveAgents(&launchConfig{Agents: agents}))
 }
 
-// safeAgentName rejects names that would break filename / id semantics
-// (spawn ids are formed as `<orchID>-<slug(name)>-<seq>`).
 func safeAgentName(s string) bool {
 	if s == "" {
 		return false
@@ -399,11 +335,6 @@ func safeAgentName(s string) bool {
 	return true
 }
 
-// --- CLI: `tenant agents` subcommands ---------------------------------
-
-// cmdAgents dispatches `tenant agents list|add|remove|show|soul`. All edits
-// write straight to launchConfig (no live runtime to publish to from the
-// CLI — config-only).
 func cmdAgents(_ context.Context, args []string) error {
 	c, args, err := agentDirs(args)
 	if err != nil {
@@ -434,9 +365,6 @@ func cmdAgents(_ context.Context, args []string) error {
 	}
 }
 
-// agentDirs takes the dir flags every command accepts (--config, --data, and
-// their = forms) out of args, so they choose the config the subcommand edits
-// instead of being read as a name, a provider or a model.
 func agentDirs(args []string) (*commonFlags, []string, error) {
 	c := &commonFlags{}
 	var rest []string
@@ -496,8 +424,6 @@ func cmdAgentsAdd(c *commonFlags, args []string) error {
 	name := args[0]
 	rest := args[1:]
 	provider, model, desc, soul := "", "", "", ""
-	// Two-pass: first collect named flags, then absorb leftover positionals
-	// as <provider> + optional <model> (most-natural shell form).
 	var positionals []string
 	for i := 0; i < len(rest); i++ {
 		switch rest[i] {
@@ -525,7 +451,6 @@ func cmdAgentsAdd(c *commonFlags, args []string) error {
 			positionals = append(positionals, rest[i])
 		}
 	}
-	// Positionals: first = provider (if not set), second = model (if not set).
 	if provider == "" && len(positionals) >= 1 {
 		provider = positionals[0]
 		positionals = positionals[1:]

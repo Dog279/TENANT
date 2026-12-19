@@ -1,18 +1,5 @@
 package main
 
-// dashboardlan.go is serving the dashboard to the local network (TEN-544): a
-// second listener beside the loopback one, HTTPS always, off until the
-// operator turns it on with /dashboard serve lan, --dashboard-lan or
-// dashboard.lan in config.json, which `tenant dashboard serve lan` and
-// `tenant setup` write (dashboardctl.go, TEN-608). The listener and its checks
-// are internal/dashboard/lan.go; here are the certificate it answers with and
-// the dashboard manager's side of turning it on and off.
-//
-// It is never turned on from the dashboard itself, by the API key or by a
-// tool: only at the keyboard, by a flag, or by the config file. A running
-// Tenant follows the config file (followLAN), so the one-shot command and
-// setup reach a service that is already up, with no restart.
-
 import (
 	"cmp"
 	"context"
@@ -43,24 +30,15 @@ import (
 )
 
 const (
-	// defaultDashboardLANAddr is where the LAN listener binds when no address
-	// is given: every interface, on its own port. Its own port, because the
-	// dashboard's is taken by the loopback listener, which speaks plain HTTP.
 	defaultDashboardLANAddr = "0.0.0.0:9771"
 
 	dashboardLANCertFile = "dashboard-lan-cert.pem"
 	dashboardLANKeyFile  = "dashboard-lan-key.pem"
 
-	// lanCertLife is how long a certificate Tenant makes is good for (browsers
-	// refuse a server certificate good for more than 825 days), and
-	// lanCertRenew how long before its end a new one is made.
 	lanCertLife  = 2 * 365 * 24 * time.Hour
 	lanCertRenew = 30 * 24 * time.Hour
 )
 
-// lanFlag is --dashboard-lan[=ADDR]: bare, it serves the dashboard to the
-// local network for this run at the configured address; with a value, at
-// that address.
 type lanFlag struct {
 	on   bool
 	addr string
@@ -85,23 +63,18 @@ func (f *lanFlag) Set(v string) error {
 	return nil
 }
 
-// dashLAN is the dashboard manager's LAN listener: the operator's choice, and
-// the listener while it is up. Its fields are read and written under the
-// manager's lock.
 type dashLAN struct {
 	cfgDir string
-	lc     *launchConfig // nil in a process with no config.json to write
-	want   bool          // serve the local network while the dashboard runs
-	addr   string        // where to listen
+	lc     *launchConfig
+	want   bool
+	addr   string
 
 	cancel context.CancelFunc
 	done   chan struct{}
-	bound  string // the listener's address while it is up, "" otherwise
-	about  string // its certificate, in words
+	bound  string
+	about  string
 }
 
-// newDashLAN is the LAN listener as config.json and the launch flag ask for
-// it. Nothing listens until the dashboard starts.
 func newDashLAN(c *commonFlags, flag lanFlag) *dashLAN {
 	l := &dashLAN{cfgDir: c.cfgDir, lc: c.lc, addr: defaultDashboardLANAddr}
 	if c.lc != nil {
@@ -119,8 +92,6 @@ func newDashLAN(c *commonFlags, flag lanFlag) *dashLAN {
 	return l
 }
 
-// lanNames is this computer's name as others on the network may type it: as
-// the system gives it, its first label, and that label under .local.
 func lanNames() []string {
 	name, err := os.Hostname()
 	name = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(name)), ".")
@@ -137,7 +108,6 @@ func lanNames() []string {
 	return out
 }
 
-// lanAddresses is every address of this computer's interfaces.
 func lanAddresses() []net.IP {
 	out := []net.IP{net.IPv4(127, 0, 0, 1), net.IPv6loopback}
 	addrs, _ := net.InterfaceAddrs()
@@ -149,8 +119,6 @@ func lanAddresses() []net.IP {
 	return out
 }
 
-// certFingerprint is a certificate's SHA-256 fingerprint as a browser shows
-// it.
 func certFingerprint(cert tls.Certificate) string {
 	if len(cert.Certificate) == 0 {
 		return ""
@@ -163,10 +131,6 @@ func certFingerprint(cert tls.Certificate) string {
 	return strings.Join(parts, ":")
 }
 
-// newLANCertificate makes a self-signed certificate for the LAN listener,
-// good from now for lanCertLife, naming this computer's names and addresses
-// as they are now. A browser warns about it all the same: what the operator
-// checks is its fingerprint.
 func newLANCertificate(now time.Time) (certPEM, keyPEM []byte, err error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -200,11 +164,6 @@ func newLANCertificate(now time.Time) (certPEM, keyPEM []byte, err error) {
 		pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), nil
 }
 
-// lanCertificate is the certificate the LAN listener answers with, and what
-// to tell the operator about it: the one named by dashboard.tls_cert and
-// tls_key when both are set, otherwise one Tenant makes and keeps, owner-only,
-// in the config dir. A kept one is used until it nears its end or no longer
-// loads; then a new one is made, with a new fingerprint.
 func lanCertificate(cfgDir string, lc *launchConfig) (cert tls.Certificate, about string, err error) {
 	if lc != nil && lc.Dashboard.TLSCert != "" && lc.Dashboard.TLSKey != "" {
 		if cert, err = tls.LoadX509KeyPair(lc.Dashboard.TLSCert, lc.Dashboard.TLSKey); err != nil {
@@ -222,8 +181,6 @@ func lanCertificate(cfgDir string, lc *launchConfig) (cert tls.Certificate, abou
 	if err != nil {
 		return cert, "", fmt.Errorf("making the certificate: %w", err)
 	}
-	// The key first: a certificate without its key is the one case that
-	// cannot be loaded, and the next start then makes both again.
 	if err := secrets.WriteFile(keyPath, keyPEM); err != nil {
 		return cert, "", fmt.Errorf("saving the certificate's key: %w", err)
 	}
@@ -236,9 +193,6 @@ func lanCertificate(cfgDir string, lc *launchConfig) (cert tls.Certificate, abou
 	return cert, "self-signed, made now, SHA-256 fingerprint " + certFingerprint(cert), nil
 }
 
-// lanCertPaths is where the LAN listener's certificate and its key are: the
-// operator's own when dashboard.tls_cert and tls_key name one, otherwise the
-// pair Tenant keeps in the config dir.
 func lanCertPaths(cfgDir string, lc *launchConfig) (certPath, keyPath string) {
 	if lc != nil && lc.Dashboard.TLSCert != "" && lc.Dashboard.TLSKey != "" {
 		return lc.Dashboard.TLSCert, lc.Dashboard.TLSKey
@@ -246,8 +200,6 @@ func lanCertPaths(cfgDir string, lc *launchConfig) (certPath, keyPath string) {
 	return filepath.Join(cfgDir, dashboardLANCertFile), filepath.Join(cfgDir, dashboardLANKeyFile)
 }
 
-// lanNote is the LAN listener as config.json asks for it, for doctor: "" while
-// it is off. It reads the certificate's fingerprint and makes nothing.
 func lanNote(cfgDir string, lc *launchConfig) string {
 	if lc == nil || !lc.Dashboard.LAN.Enabled {
 		return ""
@@ -260,9 +212,6 @@ func lanNote(cfgDir string, lc *launchConfig) string {
 	return "; also served to the local network on " + cmp.Or(lc.Dashboard.LAN.Addr, defaultDashboardLANAddr) + " over HTTPS (certificate " + fingerprint + ")"
 }
 
-// lanURLs is where a browser on the network finds a listener bound to addr:
-// the address itself, or, for one bound to every interface, each private
-// IPv4 address this computer has.
 func lanURLs(addr string) []string {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -283,7 +232,6 @@ func lanURLs(addr string) []string {
 	return out
 }
 
-// lanSaidLocked is the LAN listener in words. Caller holds m.mu.
 func (m *dashboardManager) lanSaidLocked() string {
 	l := m.lan
 	if l == nil || l.bound == "" {
@@ -292,8 +240,6 @@ func (m *dashboardManager) lanSaidLocked() string {
 	return lanSaid(l.bound, l.about)
 }
 
-// lanSaid is a LAN listener on bound, in words: where a browser finds it, its
-// certificate, and what the operating system asks the first time.
 func lanSaid(bound, about string) string {
 	return "dashboard: also serving the local network at " + strings.Join(lanURLs(bound), ", ") + " (listening on " + bound + ")\n" +
 		"  certificate: " + about + "\n" +
@@ -302,13 +248,6 @@ func lanSaid(bound, about string) string {
 		"  " + lanFirewallNote(runtime.GOOS, bound)
 }
 
-// lanFirewallNote is what the operating system does the first time a program
-// listens to the network, and what to do where it does nothing, for the
-// listener at bound. Tenant adds no firewall rule of its own: the system's
-// own question is the one people know, and its answer is theirs. A Tenant
-// that runs as a service is asked nothing, and a firewall that drops the
-// connection looks, from the other computer, like a page that never loads:
-// so the note names the one command that lets the port in.
 func lanFirewallNote(goos, bound string) string {
 	_, port, err := net.SplitHostPort(bound)
 	if err != nil {
@@ -327,8 +266,6 @@ func lanFirewallNote(goos, bound string) string {
 		"sudo ufw allow " + port + "/tcp, or sudo firewall-cmd --permanent --add-port=" + port + "/tcp and then sudo firewall-cmd --reload."
 }
 
-// startLANLocked brings the LAN listener up beside a running dashboard.
-// Caller holds m.mu.
 func (m *dashboardManager) startLANLocked() error {
 	l := m.lan
 	if l == nil || !m.running || m.srv == nil {
@@ -378,7 +315,6 @@ func (m *dashboardManager) startLANLocked() error {
 	return nil
 }
 
-// stopLANLocked takes the LAN listener down. Caller holds m.mu.
 func (m *dashboardManager) stopLANLocked() {
 	l := m.lan
 	if l == nil || l.bound == "" {
@@ -387,16 +323,13 @@ func (m *dashboardManager) stopLANLocked() {
 	cancel, done := l.cancel, l.done
 	l.cancel, l.done, l.bound = nil, nil, ""
 	cancel()
-	// The serving goroutine takes m.mu only on an error, which a cancel is not.
 	<-done
 }
 
-// lanRecord files the Security record of the LAN listener turned on or off.
 func lanRecord(state, address, surface string) {
 	_ = catalog.DashboardLAN.Audit(context.Background(), "state", state, "address", address, "actor", actorOperator, "surface", surface)
 }
 
-// persistLAN saves the operator's choice in config.json.
 func (l *dashLAN) persist() error {
 	if l.lc == nil {
 		return nil
@@ -406,9 +339,6 @@ func (l *dashLAN) persist() error {
 	})
 }
 
-// ServeLAN is /dashboard serve lan [ADDR]: it serves the running dashboard to
-// the local network at addr ("" keeps the address in use, the default the
-// first time), saves the choice, and says where and with which certificate.
 func (m *dashboardManager) ServeLAN(addr string) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -426,13 +356,13 @@ func (m *dashboardManager) ServeLAN(addr string) (string, error) {
 	}
 	was := l.addr
 	if addr != "" && addr != l.addr {
-		m.stopLANLocked() // it moves
+		m.stopLANLocked()
 		l.addr = addr
 	}
 	fresh := l.bound == ""
 	if err := m.startLANLocked(); err != nil {
 		l.addr = was
-		if l.want { // what it was serving before a move that failed
+		if l.want {
 			_ = m.startLANLocked()
 		}
 		return "", err
@@ -444,8 +374,6 @@ func (m *dashboardManager) ServeLAN(addr string) (string, error) {
 	return m.lanSaidLocked(), l.persist()
 }
 
-// StopLAN is /dashboard serve off: the LAN listener comes down, its open
-// connections with it, and the choice is saved.
 func (m *dashboardManager) StopLAN() (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -460,21 +388,12 @@ func (m *dashboardManager) StopLAN() (string, error) {
 	return "dashboard: no longer served to the local network; this computer and the tailnet reach it as before", l.persist()
 }
 
-// followLAN keeps the LAN listener in line with config.json for as long as
-// this process runs (TEN-608). `tenant dashboard serve lan` and `tenant setup`
-// write the file from another process, and the Tenant that is already
-// running, most often a service nobody is sitting at, takes the change up
-// here instead of at its next start. The file is looked at every interval,
-// like settings.<agent>.json (settingswatch.go), and only a change to its
-// dashboard.lan part does anything: a listener that --dashboard-lan turned
-// on for this run is not taken down by an edit to something else. A file
-// that cannot be read changes nothing.
 func (m *dashboardManager) followLAN(every time.Duration) {
 	l := m.lan
 	if l == nil || l.lc == nil {
 		return
 	}
-	stamp := func() (s [2]int64) { // time and size: two saves inside one tick of the clock still differ
+	stamp := func() (s [2]int64) {
 		if fi, err := os.Stat(launchConfigPath(l.cfgDir)); err == nil {
 			s = [2]int64{fi.ModTime().UnixNano(), fi.Size()}
 		}
@@ -511,9 +430,6 @@ func (m *dashboardManager) followLAN(every time.Duration) {
 	}
 }
 
-// applyLAN makes the LAN listener what config.json now says, and returns what
-// to tell the operator, "" when nothing changed. A new address that cannot be
-// listened on leaves the listener where it was.
 func (m *dashboardManager) applyLAN(next config.DashboardLAN) string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -535,14 +451,14 @@ func (m *dashboardManager) applyLAN(next config.DashboardLAN) string {
 		return ""
 	}
 	was, served := l.addr, l.bound != ""
-	m.stopLANLocked() // it moves, or the networks it lets in changed
+	m.stopLANLocked()
 	l.addr, l.want = addr, true
 	if !m.running {
-		return "" // it starts with the dashboard (enable)
+		return ""
 	}
 	if err := m.startLANLocked(); err != nil {
 		said := "dashboard: not served to the local network at " + addr + ": " + err.Error()
-		if served { // what it was serving before a move that failed
+		if served {
 			l.addr = was
 			if m.startLANLocked() == nil {
 				said += "; still serving " + l.bound
@@ -554,7 +470,6 @@ func (m *dashboardManager) applyLAN(next config.DashboardLAN) string {
 	return m.lanSaidLocked()
 }
 
-// LANStatus is the LAN listener in words, "" while it is off.
 func (m *dashboardManager) LANStatus() string {
 	m.mu.Lock()
 	defer m.mu.Unlock()

@@ -41,14 +41,12 @@ const (
 	defaultHistoryLimit = 100
 )
 
-// Decision is the flattened JSONL and in-memory audit record. PromptHash is
-// the only prompt identity retained; the typed prompt is never stored here.
 type Decision struct {
 	ID            string    `json:"id,omitempty"`
 	Timestamp     time.Time `json:"ts"`
 	AgentID       string    `json:"agent_id"`
 	SessionID     string    `json:"session_id"`
-	TraceID       string    `json:"trace_id,omitempty"` // the turn that asked (runs.db)
+	TraceID       string    `json:"trace_id,omitempty"`
 	PromptHash    string    `json:"prompt_hash"`
 	EstTokens     int       `json:"est_tokens"`
 	Domain        string    `json:"domain"`
@@ -59,15 +57,13 @@ type Decision struct {
 	Justification string    `json:"justification"`
 	Raw           string    `json:"raw"`
 	LatencyMS     int64     `json:"latency_ms"`
-	Endpoint      string    `json:"endpoint,omitempty"` // the classifier asked: its host (TEN-340)
-	Model         string    `json:"model,omitempty"`    // and its model
+	Endpoint      string    `json:"endpoint,omitempty"`
+	Model         string    `json:"model,omitempty"`
 	Mode          string    `json:"mode"`
 	Status        string    `json:"status"`
 	Error         string    `json:"error"`
 	OutcomeHint   string    `json:"outcome_hint"`
 
-	// Phase-two policy outcome. Label remains Supra's raw binary verdict;
-	// SelectedTier is the code-owned result after clamps.
 	SelectedTier        Tier         `json:"selected_tier,omitempty"`
 	SelectedRole        string       `json:"selected_role,omitempty"`
 	SelectedProfileID   string       `json:"selected_profile_id,omitempty"`
@@ -81,16 +77,11 @@ type Decision struct {
 	AssistedSuggestion  bool         `json:"assisted_suggestion,omitempty"`
 	OperatorConfirmed   bool         `json:"operator_confirmed,omitempty"`
 
-	// Phase-four fields (TEN-292). Surface records which caller class drove
-	// the turn so the dataset export can honor the TEN-256 relay exclusion.
-	// RuleRole is set when an N-way rule overrode the tier's role; EffortHint
-	// is the per-request reasoning override emitted for complexity-5 prompts.
 	Surface    string `json:"surface,omitempty"`
 	RuleRole   string `json:"rule_role,omitempty"`
 	EffortHint string `json:"effort_hint,omitempty"`
 }
 
-// Signal reconstructs the classifier result carried by a successful Decision.
 func (d Decision) Signal() Signal {
 	return Signal{
 		Domain: d.Domain, Complexity: d.Complexity, Math: d.Math, Code: d.Code,
@@ -100,9 +91,6 @@ func (d Decision) Signal() Signal {
 	}
 }
 
-// Tags returns the stable episodic tags for this observation. Failed and
-// skipped decisions still carry their shadow mode and status without inventing
-// absent classifier fields.
 func (d Decision) Tags() []string {
 	tags := []string{"route:mode=" + d.Mode}
 	if d.ID != "" {
@@ -123,8 +111,6 @@ func (d Decision) Tags() []string {
 	return tags
 }
 
-// Summary is a compact activity-feed line. Full details remain available from
-// Recent or NthRecent for `/route why`.
 func (d Decision) Summary() string {
 	if d.Status == StatusOK {
 		if d.SelectedTier != "" {
@@ -143,8 +129,6 @@ func (d Decision) Summary() string {
 	return fmt.Sprintf("%s · classifier unavailable · %dms%s", d.Mode, d.LatencyMS, d.via())
 }
 
-// via names the classifier the decision asked, for its summary: " via
-// <host> (<model>)", the model without its registry path; "" when none was.
 func (d Decision) via() string {
 	if d.Endpoint == "" {
 		return ""
@@ -152,8 +136,6 @@ func (d Decision) via() string {
 	return " via " + d.Endpoint + " (" + path.Base(d.Model) + ")"
 }
 
-// Engine turns classifier outcomes into best-effort durable decisions and a
-// bounded newest-first diagnostic history. It is safe for concurrent turns.
 type Engine struct {
 	classifier Classifier
 	path       string
@@ -162,16 +144,13 @@ type Engine struct {
 	now        func() time.Time
 
 	mu      sync.Mutex
-	history []Decision // chronological internally; Recent reverses a copy
-	logMu   sync.Mutex // serialize whole JSONL appends without blocking history reads
+	history []Decision
+	logMu   sync.Mutex
 
-	// Retention state (TEN-292), guarded by logMu with the file itself.
 	retentionDays int
 	lastPrune     time.Time
 }
 
-// NewEngine creates a shadow decision engine. It performs no filesystem I/O;
-// a broken log path never fails or changes a decision (route 3001 reports it).
 func NewEngine(classifier Classifier, dataDir string, historyLimit int) *Engine {
 	if historyLimit <= 0 {
 		historyLimit = defaultHistoryLimit
@@ -186,9 +165,6 @@ func NewEngine(classifier Classifier, dataDir string, historyLimit int) *Engine 
 	}
 }
 
-// Decide classifies and records one prompt. It deliberately has no error
-// return: endpoint, timeout, parse, and log failures are telemetry outcomes,
-// never dependencies of the agent turn.
 func (e *Engine) Decide(ctx context.Context, agentID, sessionID, prompt, mode string) Decision {
 	if mode == "" {
 		mode = ModeShadow
@@ -244,40 +220,19 @@ func (e *Engine) Decide(ctx context.Context, agentID, sessionID, prompt, mode st
 	return e.record(ctx, d)
 }
 
-// PolicyDecisionRequest is the phase-two input to DecideWithPolicy. The
-// caller supplies live role/profile/locality bindings; the engine supplies the
-// prompt estimate and classifier signal before applying Policy.
 type PolicyDecisionRequest struct {
-	AgentID   string
-	SessionID string
-	Prompt    string
-	Mode      string
-	// Surface is the caller class ("tui", "dashboard", "relay", "cron"). It is
-	// audit metadata only; rollout policy already resolved it into Mode.
-	Surface string
-	// Assist enables operator suggestions without changing ordinary shadow
-	// turns. WillRun is the tier the caller will use absent this decision; the
-	// pair lets the engine audit a genuine shadow disagreement without knowing
-	// about UI or model roles.
-	Assist  bool
-	WillRun Tier
-	Input   PolicyInput
-	// RefreshInput is invoked immediately before policy evaluation so callers
-	// can replace role/profile/locality targets from live router state after a
-	// classifier call. A panic is converted to a policy error and planner
-	// fallback; routing metadata can never fail the turn.
-	RefreshInput func(*PolicyInput)
-	// AnnotateDecision runs on the successful path immediately before the
-	// decision is recorded (TEN-292): the caller stamps N-way rule and effort
-	// metadata so the durable row carries them. Panic-guarded and advisory —
-	// annotation can neither change the selected target nor fail the turn.
+	AgentID          string
+	SessionID        string
+	Prompt           string
+	Mode             string
+	Surface          string
+	Assist           bool
+	WillRun          Tier
+	Input            PolicyInput
+	RefreshInput     func(*PolicyInput)
 	AnnotateDecision func(*Decision)
 }
 
-// DecideWithPolicy classifies, applies the ordered policy clamps, updates the
-// circuit breaker, and records the complete decision. Its error is advisory to
-// the caller: on every error the returned Decision already selects Small, so
-// the turn can take today's planner path.
 func (e *Engine) DecideWithPolicy(ctx context.Context, req PolicyDecisionRequest) (Decision, error) {
 	if req.Mode == "" {
 		req.Mode = ModeActive
@@ -314,10 +269,6 @@ func (e *Engine) DecideWithPolicy(ctx context.Context, req PolicyDecisionRequest
 	}
 
 	policy := Policy{}
-	// Code-owned choices do not need the auxiliary runtime and therefore
-	// neither consume nor heal breaker state. In particular, operator
-	// overrides and a sticky tool-bearing session must still work while the
-	// classifier is down or the breaker is open.
 	sticky := in.StickySession && (in.StickyTier == TierSmall || in.StickyTier == TierBig)
 	if in.Override != OverrideNone || in.Force != nil || sticky || in.EstTokens > LongPromptTokens {
 		result, err := policy.Apply(in)
@@ -399,7 +350,7 @@ func (e *Engine) DecideWithPolicy(ctx context.Context, req PolicyDecisionRequest
 	if err := refreshPolicyInput(ctx, req.RefreshInput, &in); err != nil {
 		d.Status = StatusError
 		d.Error = err.Error()
-		e.breaker.RecordSuccess(permit) // classifier succeeded; caller metadata failed
+		e.breaker.RecordSuccess(permit)
 		d.BreakerState = e.breaker.State(e.now())
 		applyPolicyResult(&d, fallbackPolicyResult(in, ReasonClassifierFailure))
 		d = e.record(ctx, d)
@@ -411,11 +362,8 @@ func (e *Engine) DecideWithPolicy(ctx context.Context, req PolicyDecisionRequest
 		d.Status = StatusError
 		d.Error = policyErr.Error()
 		if errors.Is(policyErr, ErrInvalidClassifierLabel) {
-			// A malformed short-prompt label is a classifier failure even if a
-			// permissive fake returned nil error.
 			d.BreakerTripped = e.breaker.RecordFailure(permit, e.now())
 		} else {
-			// Caller-owned metadata was bad, not the auxiliary runtime.
 			e.breaker.RecordSuccess(permit)
 		}
 		d.BreakerState = e.breaker.State(e.now())
@@ -431,10 +379,6 @@ func (e *Engine) DecideWithPolicy(ctx context.Context, req PolicyDecisionRequest
 	return e.record(ctx, d), nil
 }
 
-// annotateSafely lets the caller stamp advisory metadata (rule role, effort
-// hint) onto the row about to be recorded. The selected target is restored
-// afterwards so a buggy annotator cannot re-route the turn through the back
-// door, and a panic degrades to "no annotation".
 func annotateSafely(ctx context.Context, annotate func(*Decision), d *Decision) {
 	if annotate == nil || d == nil {
 		return
@@ -511,8 +455,6 @@ func routeDash[T ~string](s T) string {
 	return string(s)
 }
 
-// Probe exercises the classifier with a known prompt and its real parser. It
-// intentionally bypasses both the JSONL sink and in-memory decision history.
 func (e *Engine) Probe(ctx context.Context) (Signal, error) {
 	if e == nil || e.classifier == nil {
 		return Signal{}, errors.New("route: classifier unavailable")
@@ -520,8 +462,6 @@ func (e *Engine) Probe(ctx context.Context) (Signal, error) {
 	return e.classifier.Classify(ctx, "Write a Go function that adds two integers.")
 }
 
-// Recent returns up to n decisions, newest first. n <= 0 returns the engine's
-// complete bounded history.
 func (e *Engine) Recent(n int) []Decision {
 	if e == nil {
 		return nil
@@ -538,7 +478,6 @@ func (e *Engine) Recent(n int) []Decision {
 	return out
 }
 
-// NthRecent returns a one-based decision for `/route why [n]` style callers.
 func (e *Engine) NthRecent(n int) (Decision, bool) {
 	if n < 1 {
 		return Decision{}, false
@@ -550,7 +489,6 @@ func (e *Engine) NthRecent(n int) (Decision, bool) {
 	return recent[n-1], true
 }
 
-// Path is the configured JSONL location.
 func (e *Engine) Path() string {
 	if e == nil {
 		return ""
@@ -558,7 +496,6 @@ func (e *Engine) Path() string {
 	return e.path
 }
 
-// BreakerState reports classifier availability without running a health probe.
 func (e *Engine) BreakerState() BreakerState {
 	if e == nil || e.breaker == nil {
 		return BreakerClosed
@@ -570,7 +507,6 @@ func (e *Engine) BreakerState() BreakerState {
 	return e.breaker.State(now)
 }
 
-// Stats is the aggregate used by /route stats. Rates are fractions in [0,1].
 type Stats struct {
 	TotalDecisions int
 
@@ -590,15 +526,9 @@ type Stats struct {
 
 	BreakerTrips int
 
-	// Graduation is populated by StatsWithOutcomes. Stats leaves it at its
-	// zero value so existing diagnostics retain their historical behavior.
 	Graduation Graduation
 }
 
-// Stats computes aggregates from the complete durable JSONL log. If the log
-// is unavailable it falls back to the engine's bounded in-memory history. A
-// partial/corrupt tail retains the valid durable prefix; telemetry failure
-// never reaches a turn.
 func (e *Engine) Stats() Stats {
 	decisions := e.decisionsForStats()
 	return statsFromDecisions(decisions)
@@ -648,9 +578,6 @@ func statsFromDecisions(decisions []Decision) Stats {
 	return stats
 }
 
-// Confirm marks one previously recorded assisted suggestion as operator gold.
-// The durable row is replaced in place rather than appended, so confirmation
-// cannot inflate decision counts. Repeating a confirmation is idempotent.
 func (e *Engine) Confirm(id string) error {
 	if e == nil {
 		return errors.New("route: confirm: engine unavailable")
@@ -665,8 +592,6 @@ func (e *Engine) Confirm(id string) error {
 
 	e.logMu.Lock()
 	defer e.logMu.Unlock()
-	// Exclusive across processes: a row another process appends while this
-	// rewrite runs would land in the copy the rename replaces.
 	lock, err := datalock.File(e.path, true)
 	if err != nil {
 		return fmt.Errorf("route: confirm: lock decision log: %w", err)
@@ -770,9 +695,6 @@ func classifierWasAttempted(d Decision) bool {
 	if d.ClassifierAttempted {
 		return true
 	}
-	// Phase-one records predate the explicit field. They attempted unless the
-	// overlength guard marked them skipped. A phase-two policy reason with the
-	// field unset is a deliberate no-classifier path (force/long/breaker).
 	return d.PolicyReason == "" && d.Status != StatusSkipped
 }
 
@@ -790,7 +712,6 @@ func nearestRank(sorted []int64, percentile float64) int64 {
 	return sorted[rank]
 }
 
-// record keeps d in the history and the durable log, and writes its event.
 func (e *Engine) record(ctx context.Context, d Decision) Decision {
 	logDecision(ctx, d)
 	e.mu.Lock()
@@ -801,16 +722,13 @@ func (e *Engine) record(ctx context.Context, d Decision) Decision {
 	}
 	e.mu.Unlock()
 	e.logMu.Lock()
-	err := appendDecision(e.path, d) // telemetry must never fail or alter a decision
+	err := appendDecision(e.path, d)
 	pruneDue := e.pruneDueLocked()
 	e.logMu.Unlock()
 	if err != nil {
 		RecordFailed.Log(ctx, "decision_id", d.ID, "err", err)
 	}
 	if pruneDue {
-		// The whole-file retention rewrite runs OFF the record path: a caller
-		// tripping the daily gate must not pay the rewrite inside its turn or
-		// spawn. Prune re-takes logMu itself; errors are logged, never returned.
 		go func() {
 			if _, _, err := e.Prune(); err != nil {
 				PruneFailed.Log(context.Background(), "err", err)
@@ -820,8 +738,6 @@ func (e *Engine) record(ctx context.Context, d Decision) Decision {
 	return d
 }
 
-// logDecision writes d's event: the decision, or its fallback to the planner,
-// and a tripped breaker.
 func logDecision(ctx context.Context, d Decision) {
 	if d.Status == StatusError {
 		DecideFailed.Log(ctx, "decision_id", d.ID, "summary", d.Summary(), "mode", d.Mode,
@@ -838,11 +754,9 @@ func logDecision(ctx context.Context, d Decision) {
 	}
 }
 
-// appendDecision adds one line under the log's shared lock, so a compaction in
-// any process (which holds it exclusively) never loses the row.
 func appendDecision(path string, d Decision) error {
 	if path == "" {
-		return nil // no data dir: the history stays in memory only
+		return nil
 	}
 	if err := fsperm.MkdirAll(filepath.Dir(path)); err != nil {
 		return fmt.Errorf("route: create decision log dir: %w", err)
@@ -871,13 +785,11 @@ func appendDecision(path string, d Decision) error {
 	return nil
 }
 
-// HashPrompt returns the lowercase SHA-256 identity used by decision logs.
 func HashPrompt(prompt string) string {
 	sum := sha256.Sum256([]byte(prompt))
 	return hex.EncodeToString(sum[:])
 }
 
-// EstimateTokens is Tenant's dependency-free four-bytes-per-token estimate.
 func EstimateTokens(prompt string) int {
 	if prompt == "" {
 		return 0
@@ -890,8 +802,6 @@ func newDecisionID() string {
 	if _, err := rand.Read(id[:]); err == nil {
 		return hex.EncodeToString(id[:])
 	}
-	// crypto/rand failure must not make routing a turn dependency. The fallback
-	// remains unique enough for a local append-only observation log.
 	seed := fmt.Sprintf("%d:%p", time.Now().UnixNano(), &id)
 	sum := sha256.Sum256([]byte(seed))
 	return hex.EncodeToString(sum[:16])

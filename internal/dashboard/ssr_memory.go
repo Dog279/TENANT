@@ -1,18 +1,5 @@
 package dashboard
 
-// ssr_memory.go is TEN-111: the server-rendered Memory Curator — the SSR
-// counterpart to the memory_rest.go JSON surface, built on the SAME TEN-88
-// MemoryControl interface. Five read views (overview / soul / facts / removed /
-// temporal) render through html/template; every mutation goes through a form
-// handler in ssr_memory_forms.go, which answers in place (DESIGN.md "Forms
-// that don't reload") with the page's region built by the view functions
-// here. No hand-written JS: the other inline state (expand provenance, the
-// resolve picker) is threaded through query params so each view is a plain
-// GET that httptest can assert on.
-//
-// Operator language only (per TEN-90): "conflicting facts", "keep this one",
-// "recently removed" — never supersede/winner/loser jargon.
-
 import (
 	"context"
 	"html/template"
@@ -24,9 +11,6 @@ import (
 	"time"
 )
 
-// Memory page/route bases (root-mounted after the TEN-110 cutover). The page
-// handlers and the form/303 redirects build every memory URL from these, so
-// these constants and the routes in mountSSR are the single source of truth.
 const (
 	memBase     = "/memory"
 	memSoulURL  = "/memory/soul"
@@ -35,11 +19,6 @@ const (
 	memRemovedURL = memFactsURL + "/removed"
 )
 
-// --- shared helpers --------------------------------------------------------
-
-// urlWith builds base?…&k=v from key/value pairs, skipping empty values and
-// sorting keys (url.Values.Encode) so generated hrefs are deterministic in
-// tests. With no non-empty params it returns base unadorned.
 func urlWith(base string, kv ...string) string {
 	v := url.Values{}
 	for i := 0; i+1 < len(kv); i += 2 {
@@ -53,8 +32,6 @@ func urlWith(base string, kv ...string) string {
 	return base + "?" + v.Encode()
 }
 
-// fmtConf renders a confidence as "conf 0.82" (or "conf —" for NaN). Zero is a
-// real value and renders "conf 0.00".
 func fmtConf(c float64) string {
 	if math.IsNaN(c) {
 		return "conf —"
@@ -62,14 +39,11 @@ func fmtConf(c float64) string {
 	return "conf " + strconv.FormatFloat(c, 'f', 2, 64)
 }
 
-// atoi64 parses an int64, returning 0 on any error (the sentinel "absent").
 func atoi64(s string) int64 {
 	n, _ := strconv.ParseInt(s, 10, 64)
 	return n
 }
 
-// findFact returns the fact with id from facts, or a zero-text placeholder
-// carrying the id when it isn't on the current page.
 func findFact(facts []FactView, id int64) FactView {
 	for _, f := range facts {
 		if f.ID == id {
@@ -78,8 +52,6 @@ func findFact(facts []FactView, id int64) FactView {
 	}
 	return FactView{ID: id}
 }
-
-// --- overview --------------------------------------------------------------
 
 type memOverviewData struct {
 	layoutData
@@ -93,8 +65,6 @@ type memOverviewData struct {
 	Err          string
 }
 
-// handleMemoryPage renders the Memory overview: working-set size, the soul
-// persona snippet + list counts, and the live/superseded/removed fact tally.
 func (s *Server) handleMemoryPage(w http.ResponseWriter, r *http.Request) {
 	d := memOverviewData{layoutData: layoutData{Title: "Memory", Page: "memory", Sub: "overview"}}
 	if s.mem == nil {
@@ -121,16 +91,10 @@ func (s *Server) handleMemoryPage(w http.ResponseWriter, r *http.Request) {
 	s.render(w, s.tmpl.memory, d)
 }
 
-// memReadFailed is what a memory page shows when its store can't be read
-// (D21): the store's own error goes to the log.
 const memReadFailed = "Couldn't read your agent's memory just now. Refresh to try again; the Logs page has the reason."
 
-// --- soul ------------------------------------------------------------------
-
-// soulSection is one list the operator edits: each item's Edit and Remove,
-// and Add, open on the page and post in place (mem-soul-body).
 type soulSection struct {
-	Section        string // SoulSectionUserFact | SoulSectionInstruction
+	Section        string
 	Title          string
 	Items          []SoulItem
 	EmptyMsg       string
@@ -147,8 +111,6 @@ type soulData struct {
 	Msg, Err     string
 }
 
-// handleMemorySoulPage renders the soul: read-only persona prose plus the
-// editable user-facts and standing-instructions lists.
 func (s *Server) handleMemorySoulPage(w http.ResponseWriter, r *http.Request) {
 	s.render(w, s.tmpl.memSoul, s.memSoulView(r.Context(), r.URL.Query()))
 }
@@ -175,8 +137,6 @@ func (s *Server) memSoulView(ctx context.Context, q url.Values) soulData {
 	return d
 }
 
-// --- facts -----------------------------------------------------------------
-
 type episodeRow struct {
 	When     string
 	Prompt   string
@@ -190,18 +150,14 @@ type factRow struct {
 	Text string
 	Conf string
 
-	// provenance (inline)
-	Expanded bool
-	Episodes []episodeRow
-	ProvErr  string
-	ProvHref string // expand, or collapse back to the list
-	// DetailHref opens the provenance inspector (TEN-297); empty when the
-	// memory control cannot explain facts.
+	Expanded   bool
+	Episodes   []episodeRow
+	ProvErr    string
+	ProvHref   string
 	DetailHref string
 
-	// resolve-a-conflict picker
-	Pinned     bool // this is the first-picked fact ("A")
-	ShowSelect bool // offer "this conflicts with A"
+	Pinned     bool
+	ShowSelect bool
 	SelectHref string
 }
 
@@ -215,32 +171,24 @@ type factsData struct {
 	EmptyMsg   string
 	MoreHref   string
 	Msg, Err   string
-	// Self is this view (search, page of results, the open sources) that an
-	// in-place form sends as back, so its answer re-renders the same view.
-	Self string
+	Self       string
 
-	// undo banner after a delete
 	ShowUndo    bool
 	UndoID      int64
-	RemovedHref string // link to the Recently removed page
+	RemovedHref string
 
-	// resolve flow
 	Resolving         bool
 	CancelResolveHref string
 	ResolveHint       string
 	ResolveCard       bool
 	KeepA             factRow
 	KeepB             factRow
-	ResolveAction     string // POST target; keep/discard set via hidden inputs
+	ResolveAction     string
 
 	RemovedNavHref  string
 	TemporalNavHref string
 }
 
-// handleMemoryFactsPage renders the searchable live-fact list with inline
-// provenance, a Remove that answers in place with an undo, and the two-step
-// "resolve a conflict" picker, whose state is in the query. limit is fixed at
-// 25 with an opaque-cursor "Load more".
 func (s *Server) handleMemoryFactsPage(w http.ResponseWriter, r *http.Request) {
 	s.render(w, s.tmpl.memFacts, s.memFactsView(r.Context(), r.URL.Query()))
 }
@@ -287,7 +235,6 @@ func (s *Server) memFactsView(ctx context.Context, q url.Values) factsData {
 		d.CancelResolveHref = urlWith(memFactsURL, "q", query)
 		d.ResolveHint = "Resolving a conflict — pick the fact that contradicts the one above, then choose which to keep."
 	}
-	// Both picked → show the keep-which card (explicit choice, never automatic).
 	if resolveA > 0 && resolveB > 0 {
 		a := findFact(facts, resolveA)
 		b := findFact(facts, resolveB)
@@ -301,7 +248,7 @@ func (s *Server) memFactsView(ctx context.Context, q url.Values) factsData {
 
 		if expand == f.ID {
 			row.Expanded = true
-			row.ProvHref = urlWith(memFactsURL, "q", query) // collapse
+			row.ProvHref = urlWith(memFactsURL, "q", query)
 			if eps, perr := s.mem.FactProvenance(f.ID); perr != nil {
 				row.ProvErr = s.flashFor(ctx, "memory fact sources read", perr, "Couldn't load where this came from. Refresh to try again.")
 			} else {
@@ -343,8 +290,6 @@ func (s *Server) memFactsView(ctx context.Context, q url.Values) factsData {
 	return d
 }
 
-// episodeRows projects provenance episodes for display; a forgotten source
-// (Missing) renders an "unavailable" note rather than breaking the list.
 func episodeRows(eps []EpisodeView) []episodeRow {
 	out := make([]episodeRow, 0, len(eps))
 	for _, e := range eps {
@@ -361,13 +306,11 @@ func episodeRows(eps []EpisodeView) []episodeRow {
 	return out
 }
 
-// --- recently removed ------------------------------------------------------
-
 type removedRow struct {
 	ID       int64
 	Text     string
 	Conf     string
-	Restored bool // the answer to its Restore (restoredRow)
+	Restored bool
 }
 
 type removedData struct {
@@ -379,8 +322,6 @@ type removedData struct {
 	BackHref   string
 }
 
-// handleMemoryRemovedPage lists tombstoned facts so an operator can restore
-// one. Restore is a POST (never a GET link) so a prefetch can't undelete.
 func (s *Server) handleMemoryRemovedPage(w http.ResponseWriter, r *http.Request) {
 	s.render(w, s.tmpl.memRemoved, s.memRemovedView(r.Context(), r.URL.Query()))
 }
@@ -408,12 +349,10 @@ func (s *Server) memRemovedView(ctx context.Context, q url.Values) removedData {
 	return d
 }
 
-// --- temporal overview -----------------------------------------------------
-
 type temporalRowVM struct {
 	Text          string
-	Status        string // "Live" | "Replaced" | "Removed"
-	StatusClass   string // ov class: live | sup | tomb
+	Status        string
+	StatusClass   string
 	Confidence    string
 	Effective     string
 	FirstSeen     string
@@ -428,17 +367,10 @@ type temporalData struct {
 	SVG        template.HTML
 	Empty      bool
 	Err        string
-	BackHref   string // All shows replaced and removed facts too (?all=1); the default is the
-	// live working set.
-	All bool
+	BackHref   string
+	All        bool
 }
 
-// handleMemoryTemporalPage renders the read-only knowledge-time overview: a
-// server-generated SVG timeline (lifelines from first-seen to last-confirmed,
-// status-shaped end markers) plus a table. HONESTY: the store records only
-// transaction time, so a lifeline ends at last-confirmed — it does NOT claim to
-// know when a fact stopped being true. Confidence is the store's server-side
-// effective (decayed) value as of the request.
 func (s *Server) handleMemoryTemporalPage(w http.ResponseWriter, r *http.Request) {
 	d := temporalData{
 		layoutData: layoutData{Title: "Memory · Knowledge time", Page: "memory", Sub: "temporal"},
@@ -456,9 +388,6 @@ func (s *Server) handleMemoryTemporalPage(w http.ResponseWriter, r *http.Request
 		return
 	}
 	d.Stats = stats
-	// Live facts only, unless asked for the history (TEN-402 follow-up): the
-	// working set is what the operator reads; replaced and removed facts are a
-	// click away and never crowd the timeline or the table.
 	d.All = r.URL.Query().Get("all") == "1"
 	if !d.All {
 		live := facts[:0:0]
@@ -504,9 +433,6 @@ type provenanceRowVM struct {
 	Content string
 }
 
-// handleMemoryProvenancePage renders the audit view of the latest compaction
-// summary (TEN-104): its source range + the original archived turns it replaced,
-// rehydrated read-only from the archive. "Paged out, not lost."
 func (s *Server) handleMemoryProvenancePage(w http.ResponseWriter, r *http.Request) {
 	d := provenanceData{layoutData: layoutData{Title: "Memory · Summaries", Page: "memory", Sub: "provenance"}}
 	if s.mem == nil {
@@ -521,7 +447,7 @@ func (s *Server) handleMemoryProvenancePage(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if prov == nil || !prov.HasSummary {
-		s.render(w, s.tmpl.memProvenance, d) // HasSummary stays false → "nothing compacted yet"
+		s.render(w, s.tmpl.memProvenance, d)
 		return
 	}
 	d.HasSummary = true
@@ -557,9 +483,6 @@ func clipProv(s string) string {
 	return s
 }
 
-// temporalStatusLabel maps a fact lifecycle status to operator-facing copy +
-// the SVG/legend CSS class. "Removed" (not "tombstoned") per TEN-90, and
-// "Replaced" (not "superseded") per TEN-211.
 func temporalStatusLabel(status string) (label, class string) {
 	switch status {
 	case FactStatusTombstoned:

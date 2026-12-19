@@ -1,35 +1,24 @@
 package dashboard
 
-// rules.go: the "Tool rules" card on the Tools page — per-tool permission rules
-// (pattern → ask | allow | deny) checked before the safety category on every
-// surface. This is where an operator answers "what about THIS tool?" for tools
-// the categories cannot know in advance: a newly adopted connector's tools, an
-// unusual action id. Same nil-safe pattern as the other controls.
-
 import (
 	"net/http"
 	"strings"
 )
 
-// ToolRuleRow is one rule, render-ready.
 type ToolRuleRow struct {
 	Pattern string
-	Mode    string // ask | allow | deny
-	Kind    string // exact | name | glob
+	Mode    string
+	Kind    string
 }
 
-// RuleControl is the per-tool rule surface cmd/tenant wires (dashRules).
 type RuleControl interface {
 	Rules() []ToolRuleRow
 	SetRule(pattern, mode string) error
 	RemoveRule(pattern string) (bool, error)
 }
 
-// SetRules installs the rule control after construction (mirrors SetCron).
 func (s *Server) SetRules(c RuleControl) { s.rules = c }
 
-// Plain is the rule's pattern as the page shows it: a remote service's tool
-// id ("mcp:<service>:<tool>", "*" for all of them) is named in words.
 func (r ToolRuleRow) Plain() string {
 	rest, ok := strings.CutPrefix(r.Pattern, "mcp:")
 	i := strings.LastIndexByte(rest, ':')
@@ -42,7 +31,6 @@ func (r ToolRuleRow) Plain() string {
 	return "every tool on " + rest[:i]
 }
 
-// ruleWords says what a rule's mode does to the tools it matches.
 var ruleWords = map[string]string{
 	"ask":   "asks you first",
 	"allow": "runs without asking",
@@ -67,9 +55,6 @@ func (s *Server) handleRuleAddForm(w http.ResponseWriter, r *http.Request) {
 	s.toolsDone(w, r, "Rule added: "+ToolRuleRow{Pattern: pattern}.Plain()+" "+ruleWords[mode]+".", "")
 }
 
-// ruleMode is the mode of the rule for pattern, "" with none. Removing a rule
-// asks first unless it let the tool go ahead, and that is decided from the
-// rules themselves, never from what the form says the rule was (REVSEC-1).
 func (s *Server) ruleMode(pattern string) string {
 	if s.rules != nil {
 		for _, rule := range s.rules.Rules() {

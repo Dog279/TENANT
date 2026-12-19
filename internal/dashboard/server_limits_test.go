@@ -33,7 +33,7 @@ func TestDashboardHTTPServerLimitsConfigured(t *testing.T) {
 func TestDashboardOversizedBodyRejected(t *testing.T) {
 	s := New(Config{}, nil, nil, nil, nil, nil)
 	req := httptest.NewRequest(http.MethodPost, "/auth/login", strings.NewReader(strings.Repeat("x", maxDashboardRequestBodyBytes+1)))
-	req.ContentLength = -1 // exercise the MaxBytesReader path used for chunked bodies
+	req.ContentLength = -1
 	rec := httptest.NewRecorder()
 	s.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusRequestEntityTooLarge {
@@ -96,10 +96,6 @@ func TestDashboardSlowHeaderConnectionDropped(t *testing.T) {
 	default:
 	}
 }
-
-// /events outliving the finite-response deadline is
-// TestEvents_OutlivesWriteTimeoutPastSnapshot: its first line is now the
-// queue snapshot, written before any deadline.
 
 func serveHTTPServer(t *testing.T, srv *http.Server) string {
 	t.Helper()

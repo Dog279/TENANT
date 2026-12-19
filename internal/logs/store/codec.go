@@ -32,14 +32,13 @@ LEFT JOIN names r ON r.id = e.role
 LEFT JOIN names h ON h.id = e.host
 LEFT JOIN names v ON v.id = e.proc_version`
 
-// row is an event as its columns hold it.
 type row struct {
 	logID, providerID                  int64
 	eventID, version                   int64
 	timeNS                             int64
 	level, channel                     int64
-	task, opcode                       any // names.id or NULL
-	keywords, data, dtypes             any // text or NULL
+	task, opcode                       any
+	keywords, data, dtypes             any
 	msg                                string
 	trace, activity, related           any
 	session, approval, toolCall        any
@@ -54,8 +53,6 @@ func (r *row) args() []any {
 		r.session, r.approval, r.toolCall, r.actor, r.surface, r.pid, r.role, r.boot, r.host, r.procVersion, r.bytes}
 }
 
-// interner resolves names to ids inside one commit. Names it adds join the
-// store's cache only once the commit succeeds.
 type interner struct {
 	s     *Store
 	tx    *sql.Tx
@@ -82,7 +79,6 @@ func (in *interner) id(kind, name string) (int64, error) {
 	return id, nil
 }
 
-// optID is id for a name that may be absent: NULL when it is.
 func (in *interner) optID(kind, name string) (any, error) {
 	if name == "" {
 		return nil, nil
@@ -90,7 +86,6 @@ func (in *interner) optID(kind, name string) (any, error) {
 	return in.id(kind, name)
 }
 
-// row encodes e.
 func (in *interner) row(e *event.Event) (*row, error) {
 	r := &row{eventID: int64(e.ID), version: int64(e.Version), timeNS: e.Time.UnixNano(),
 		level: int64(e.Level), channel: int64(e.Channel), msg: e.Msg,
@@ -135,8 +130,6 @@ func text(s string) any {
 	return s
 }
 
-// idValue is an ID's column value: 16 bytes for runtrace's 32 lowercase hex
-// characters, the text itself otherwise.
 func idValue(s string) any {
 	if s == "" {
 		return nil
@@ -147,8 +140,6 @@ func idValue(s string) any {
 	return s
 }
 
-// idBytes is s as 16 bytes when it is 32 lowercase hex characters, else its
-// bytes.
 func idBytes(s string) []byte {
 	if len(s) == 32 {
 		if b, err := hex.DecodeString(s); err == nil && hex.EncodeToString(b) == s {
@@ -158,7 +149,6 @@ func idBytes(s string) []byte {
 	return []byte(s)
 }
 
-// idText reads an ID column back.
 func idText(v any) string {
 	switch x := v.(type) {
 	case []byte:
@@ -172,8 +162,6 @@ func idText(v any) string {
 	return ""
 }
 
-// decodeData reads the data and dtypes columns: the event package's encoding
-// (event.EncodeData), so an event's JSON carries them as stored.
 func decodeData(data, types string) ([]event.Field, error) {
 	if data != "" && types == "" {
 		return nil, errors.New("data without dtypes")
@@ -209,8 +197,6 @@ func scanEvent(sc scanner) (event.Event, error) {
 	return e, nil
 }
 
-// queryEvents runs q, a selectEvents query, and returns its events: with an
-// error, the ones read before it.
 func queryEvents(ctx context.Context, db *sql.DB, q string, args ...any) ([]event.Event, error) {
 	rows, err := db.QueryContext(ctx, q, args...)
 	if err != nil {

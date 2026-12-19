@@ -1,21 +1,5 @@
 package gsuite
 
-// TEN-71: OAuth code-grant flow for the gsuite plugin.
-//
-// Mirrors Google's `oauth2l` reference implementation: spin up a
-// loopback server on 127.0.0.1:0 (OS picks a free port), open the
-// system browser to Google's AuthCodeURL with PKCE + a state nonce,
-// the user authorizes in their browser, Google redirects to our
-// loopback with `?code=...`, we exchange the code for a token, the
-// callback page tells the user they can close the tab, and the main
-// goroutine returns the token to the plugin.
-//
-// We DEPEND on golang.org/x/oauth2 for the OAuth heavy lifting (PKCE
-// since v0.18.0, TokenSource refresh, Exchange). NOT on the full
-// google.golang.org/api SDK — that pulls in ~30 modules (gRPC, otel,
-// protobuf) for no functional gain since we already hand-roll the
-// Gmail/Calendar REST callers in this package.
-
 import (
 	"context"
 	"crypto/rand"
@@ -37,11 +21,6 @@ import (
 	"tenant/internal/procprotect"
 )
 
-// OAuthClientFile is the shape of the OAuth Client credentials JSON
-// the operator downloads from Google Cloud Console (APIs & Services
-// → Credentials → OAuth client ID → Desktop App). Google nests the
-// values under an "installed" or "web" key; we accept either but
-// expect "installed" for the Desktop App type.
 type OAuthClientFile struct {
 	Installed *oauthClientShape `json:"installed,omitempty"`
 	Web       *oauthClientShape `json:"web,omitempty"`
@@ -55,10 +34,6 @@ type oauthClientShape struct {
 	RedirectURIs []string `json:"redirect_uris"`
 }
 
-// ParseOAuthClientFile pulls the client_id + endpoint info out of the
-// downloaded credentials JSON. Returns the constructed oauth2.Config
-// (still missing RedirectURL — runLoopbackFlow fills that in once it
-// knows the loopback port).
 func ParseOAuthClientFile(b []byte, scopes []string) (*oauth2.Config, error) {
 	var f OAuthClientFile
 	if err := json.Unmarshal(b, &f); err != nil {
@@ -90,26 +65,14 @@ func ParseOAuthClientFile(b []byte, scopes []string) (*oauth2.Config, error) {
 	}, nil
 }
 
-// OAuthFlowConfig is the per-invocation configuration of runLoopbackFlow.
-// Test seams (openBrowser, listenAddr) default to the real things.
 type OAuthFlowConfig struct {
 	Config      *oauth2.Config
-	OpenBrowser func(url string) error // nil ⇒ openBrowserDefault
-	ListenAddr  string                 // nil/"" ⇒ "127.0.0.1:0"
-	WaitTimeout time.Duration          // 0 ⇒ 5 min
-	SuccessHTML string                 // override the "close this tab" page (nil ⇒ default)
+	OpenBrowser func(url string) error
+	ListenAddr  string
+	WaitTimeout time.Duration
+	SuccessHTML string
 }
 
-// runLoopbackFlow runs the full OAuth code-grant dance:
-//
-//  1. listen on a loopback port (random by default)
-//  2. derive RedirectURL from the bound port
-//  3. generate PKCE verifier + crypto-random state
-//  4. open browser to AuthCodeURL
-//  5. wait for callback on the loopback server
-//  6. validate state, exchange code for token, return
-//
-// Honors ctx cancellation throughout. Closes the server on return.
 func runLoopbackFlow(ctx context.Context, c OAuthFlowConfig) (*oauth2.Token, error) {
 	if c.Config == nil {
 		return nil, errors.New("oauth flow: nil oauth2.Config")
@@ -137,7 +100,6 @@ func runLoopbackFlow(ctx context.Context, c OAuthFlowConfig) (*oauth2.Token, err
 	if !ok {
 		return nil, fmt.Errorf("oauth flow: listener addr is not TCP: %T", ln.Addr())
 	}
-	// Mutate a copy of the config so we don't poison the caller's.
 	cfg := *c.Config
 	cfg.RedirectURL = fmt.Sprintf("http://127.0.0.1:%d/callback", addr.Port)
 
@@ -150,8 +112,8 @@ func runLoopbackFlow(ctx context.Context, c OAuthFlowConfig) (*oauth2.Token, err
 	state := base64.RawURLEncoding.EncodeToString(stateBytes)
 
 	authURL := cfg.AuthCodeURL(state,
-		oauth2.AccessTypeOffline, // ⇒ we get a refresh_token
-		oauth2.ApprovalForce,     // ⇒ Google re-prompts (don't silently use prior consent — needed if scope set changed)
+		oauth2.AccessTypeOffline,
+		oauth2.ApprovalForce,
 		oauth2.S256ChallengeOption(verifier),
 	)
 
@@ -169,9 +131,6 @@ func runLoopbackFlow(ctx context.Context, c OAuthFlowConfig) (*oauth2.Token, err
 	handler := http.NewServeMux()
 	handler.HandleFunc("/callback", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		// The state is checked first, and a callback without ours is ignored,
-		// error or code: any web page can make the browser open this address,
-		// and must not end the operator's sign-in (REVSEC-6).
 		if subtle.ConstantTimeCompare([]byte(q.Get("state")), []byte(state)) != 1 {
 			http.Error(w, "this isn't the sign-in Tenant is waiting for", http.StatusBadRequest)
 			return
@@ -209,9 +168,6 @@ func runLoopbackFlow(ctx context.Context, c OAuthFlowConfig) (*oauth2.Token, err
 	}()
 
 	if err := c.OpenBrowser(authURL); err != nil {
-		// Don't fail — log the URL for manual paste (the process logger
-		// reaches the terminal of a one-shot command, and the log book). The
-		// token wait loop below still runs.
 		SignInURL.Log(ctx, "url", authURL, "err", err)
 	}
 
@@ -225,9 +181,6 @@ func runLoopbackFlow(ctx context.Context, c OAuthFlowConfig) (*oauth2.Token, err
 	}
 }
 
-// openBrowserDefault opens a URL in the OS-default browser. Detached;
-// failure is reported but non-fatal (the caller falls back to printing
-// the URL for manual paste).
 func openBrowserDefault(rawURL string) error {
 	var cmd *exec.Cmd
 	switch runtime.GOOS {

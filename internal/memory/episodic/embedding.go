@@ -8,12 +8,6 @@ import (
 	"tenant/internal/memory/cosine"
 )
 
-// Embeddings are stored as little-endian float32 BLOBs. Length is
-// implicit from BLOB byte length / 4. Native endianness is endian-
-// dependent across architectures; pinning to little-endian keeps DBs
-// portable between, say, an x86_64 dev box and an ARM Mac Studio.
-
-// encodeEmbedding serializes a vector to BLOB bytes.
 func encodeEmbedding(v []float32) []byte {
 	out := make([]byte, len(v)*4)
 	for i, f := range v {
@@ -22,8 +16,6 @@ func encodeEmbedding(v []float32) []byte {
 	return out
 }
 
-// decodeEmbedding parses a BLOB into a vector. Returns an error if
-// the byte length is not a multiple of 4.
 func decodeEmbedding(b []byte) ([]float32, error) {
 	if len(b)%4 != 0 {
 		return nil, errors.New("episodic: embedding BLOB length not multiple of 4")
@@ -35,12 +27,6 @@ func decodeEmbedding(b []byte) ([]float32, error) {
 	return out, nil
 }
 
-// cosineSimilarity returns the cosine of the angle between a and b.
-// Range: [-1, 1]; identical direction → 1, orthogonal → 0, opposite → -1.
-// Returns 0 if either vector is zero-magnitude or lengths differ
-// (treating mismatched dims as "no signal" rather than crashing the
-// search path). Thin alias over the shared internal/memory/cosine package
-// (the single source of truth); kept named so search.go reads unchanged.
 func cosineSimilarity(a, b []float32) float64 {
 	return cosine.Similarity(a, b)
 }

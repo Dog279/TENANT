@@ -1,9 +1,5 @@
 package tui
 
-// Components in the terminal (TEN-517): a ui_render call is drawn as the
-// table or steps it names, always open, in place of the tool row; a call the
-// validator refuses stays an ordinary row with the error.
-
 import (
 	"strings"
 	"testing"
@@ -34,7 +30,6 @@ func TestRenderChat_ComponentsAreDrawnOpen(t *testing.T) {
 			t.Errorf("steps missing %q in:\n%s", want, out)
 		}
 	}
-	// Ctrl+O folds tool rows, never a component.
 	m.toolsOpen = !m.toolsOpen
 	if again := stripANSI(m.renderChat()); !strings.Contains(again, "✓ Back up") || !strings.Contains(again, "glm") {
 		t.Fatalf("components stay open either way:\n%s", again)

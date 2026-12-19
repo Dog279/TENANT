@@ -2,19 +2,6 @@
 
 package sandbox
 
-// container_idmap_core.go: the decision that a command may be uid 0 inside its
-// container, as a verified core (docs/VERIFIED-CORES.md). The reasons for
-// the rule are in container_idmap.go.
-//
-// The file has no imports. The lines that start with "// @", and the text
-// between "/*@" and "@*/", are specifications: Go reads them as comments, and
-// the Gobra verifier checks them against the code beside them for every input.
-// The claims built on these functions are in container_idmap_claims.gobra.
-
-// idMapRow is one row of /proc/<pid>/uid_map or gid_map: count ids starting at
-// inside are the ids starting at outside in the parent user namespace. The
-// kernel writes 32-bit numbers and the fields hold no other, so every sum below
-// fits in 64 bits (TEN-645).
 type idMapRow struct{ inside, outside, count uint32 }
 
 /*@
@@ -67,14 +54,6 @@ pure func onlyRoot(rows []idMapRow, own uint64) bool {
 }
 @*/
 
-// outsideID is the id in the parent namespace that id inside a container is,
-// by the first row that covers it (the kernel refuses overlapping rows, so
-// there is one at most).
-//
-// claim: ok implies there is a row r with r.inside <= id < r.inside+r.count
-// and out == r.outside + (id - r.inside). Checked by Gobra, with more: r is
-// the first such row, the sum does not wrap, and without ok no row covers id.
-//
 // @ preserves acc(rows, 1/4)
 // @ requires forall k int :: 0 <= k && k < len(rows) ==> rowOK(rows[k])
 // @ requires isUint64(id)
@@ -95,15 +74,6 @@ func outsideID(rows []idMapRow, id uint64) (out uint64, ok bool) {
 	return 0, false
 }
 
-// rootIsOnly reports whether id 0 inside is own outside, by a row that maps
-// that one id and no other, and whether no other row reaches id 0 inside or
-// own outside. The last part is what "and nothing more" means: no second id in
-// the container is the account, and id 0 is not also something else.
-//
-// claim: rootIsOnly(rows, own) implies own != 0, and outsideID(rows, 0) ==
-// (own, true), and for every id != 0, outsideID(rows, id) != (own, true).
-// Checked by Gobra: onlyRoot here, and claimRootIsOnly in the claims file.
-//
 // @ preserves acc(rows, 1/4)
 // @ requires forall k int :: 0 <= k && k < len(rows) ==> rowOK(rows[k])
 // @ requires isUint64(own)
@@ -126,7 +96,7 @@ func rootIsOnly(rows []idMapRow, own uint64) (res bool) {
 		switch {
 		case r.inside == 0 && uint64(r.outside) == own && r.count == 1:
 			if found {
-				return false // the same row twice is not a map the kernel writes
+				return false
 			}
 			found = true
 			// @ at = i0
@@ -137,24 +107,10 @@ func rootIsOnly(rows []idMapRow, own uint64) (res bool) {
 	return found
 }
 
-// mappedRoot is the evidence that uid 0 and gid 0 inside a container of this
-// engine are the account Tenant runs as: uid and gid are that account's, on
-// the machine, and neither is 0. Only proveMappedRoot makes one.
 type mappedRoot struct{ uid, gid uint32 }
 
-// maxOwnID is the largest uid or gid an account can have for a mapped root. It
-// is a named constant because Gobra works out a shift only in one.
 const maxOwnID = 1<<31 - 1
 
-// proveMappedRoot is the only maker of a mappedRoot. uidMap and gidMap are the
-// maps a container of the engine printed; ownUID and ownGID are Tenant's own
-// (os.Geteuid, os.Getegid), which are -1 on Windows and 0 for root: neither
-// has a mapped root.
-//
-// claim: a non-nil result m has m.uid == ownUID != 0, m.gid == ownGID != 0,
-// rootIsOnly(uidMap, m.uid) and rootIsOnly(gidMap, m.gid). Checked by Gobra,
-// with onlyRoot for what rootIsOnly promises.
-//
 // @ preserves acc(uidMap, 1/4) && acc(gidMap, 1/4)
 // @ requires forall k int :: 0 <= k && k < len(uidMap) ==> rowOK(uidMap[k])
 // @ requires forall k int :: 0 <= k && k < len(gidMap) ==> rowOK(gidMap[k])

@@ -1,18 +1,5 @@
 package main
 
-// fleetsetup.go is adding a machine to a fleet in one paste (TEN-541): the
-// code made by fleetOps.issueCode, the lines to paste on the new machine
-// (enrollPaste, the one place they are written, for `tenant fleet enroll`,
-// /fleet enroll and the dashboard's Add machine), and the addresses a code
-// carries (`tenant fleet address`), with a warning when none of them can be
-// dialled from another site.
-//
-// A machine joins by the code and nothing else: no discovery, no request to
-// join. The code pins the master before the machine sends anything, and the
-// six digits it then shows are typed on the master, at this computer (or,
-// where the operator turned remote confirmation on, in a signed-in dashboard
-// browser elsewhere: TEN-545).
-
 import (
 	"context"
 	"errors"
@@ -29,29 +16,16 @@ import (
 	"tenant/internal/version"
 )
 
-// enrolled is a code just made: what the operator is shown, once.
 type enrolled struct {
 	Name      string
-	Code      string // a secret while it lives: shown, never logged or kept
+	Code      string
 	TTL       time.Duration
 	Expires   time.Time
-	Addresses []string // what the code tells the machine to dial
-	// Digits: the machine will wait for its six digits (fleet.confirm:
-	// digits). False: the code confirms it (TEN-553).
-	Digits bool
-	// Groups are the groups the machine joins as it enrolls.
-	Groups []string
+	Addresses []string
+	Digits    bool
+	Groups    []string
 }
 
-// issueCode makes the one-time code that enrolls one machine as name. by
-// says who asked, for the Security record ("" at a terminal); the record
-// names the machine and never holds the code. The fleet must exist already:
-// the command line makes it first (initFleet), the terminal app and the
-// dashboard tell the operator to.
-//
-// groups are the groups the machine joins as it enrolls, before it is
-// confirmed, so that it starts with their rules: each has to exist now, and
-// the names are kept with the code (fleetOps.joinEnrollGroups).
 func (o fleetOps) issueCode(name string, ttl time.Duration, adopt, by string, groups ...string) (enrolled, error) {
 	id, err := fleetIdentity(o.cfgDir)
 	if err != nil {
@@ -67,7 +41,7 @@ func (o fleetOps) issueCode(name string, ttl time.Duration, adopt, by string, gr
 			if err != nil {
 				return enrolled{}, err
 			}
-			groups[i] = found.Name // as the group spells it
+			groups[i] = found.Name
 		}
 		slices.Sort(groups)
 		groups = slices.Compact(groups)
@@ -82,8 +56,6 @@ func (o fleetOps) issueCode(name string, ttl time.Duration, adopt, by string, gr
 	if ttl == 0 {
 		ttl = fleet.DefaultEnrollTTL
 	}
-	// Read before the code is made, so the expiry shown is never later than
-	// the one the code carries.
 	expires := time.Now().Add(ttl)
 	code, err := o.store.CreateEnrollment(id.Fingerprint, name, ttl, adopt)
 	if err != nil {
@@ -103,13 +75,10 @@ func (o fleetOps) issueCode(name string, ttl time.Duration, adopt, by string, gr
 	return enrolled{Name: name, Code: code, TTL: ttl, Expires: expires, Addresses: addrs, Digits: fleetConfirmDigits(o.cfgDir), Groups: groups}, nil
 }
 
-// joinEnrollGroups puts a machine that has just enrolled into the groups its
-// code named, before anything works out what it starts with. A group deleted
-// since the code was made is skipped, and said.
 func (o fleetOps) joinEnrollGroups(m fleet.Machine) (joined, gone []string) {
 	groups, err := o.store.TakeEnrollmentGroups(m.ID)
 	if err != nil || len(groups) == 0 {
-		return nil, nil // a record that could not be changed keeps them: nothing was joined, and nothing is said twice
+		return nil, nil
 	}
 	f, err := o.schemes()
 	if err != nil {
@@ -128,29 +97,14 @@ func (o fleetOps) joinEnrollGroups(m fleet.Machine) (joined, gone []string) {
 	return joined, gone
 }
 
-// pasteLine is one line to paste on the new machine, and where it runs.
 type pasteLine struct{ For, Line string }
 
 var (
-	// codeShape is every character an enrollment code can hold: none of them
-	// ends a quote, starts a variable or ends a line in a POSIX shell or in
-	// PowerShell, so a code stands in single quotes in both, unchanged.
-	codeShape = regexp.MustCompile(`^tntfleet2_[A-Za-z0-9_-]+$`)
-	// repoShape is a GitHub owner/name, the only thing put into the scripts'
-	// address.
-	repoShape = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$`)
-	// releaseShape is a release's version as GoReleaser stamps it (the tag
-	// without its v), the only other thing put into the scripts' address.
+	codeShape    = regexp.MustCompile(`^tntfleet2_[A-Za-z0-9_-]+$`)
+	repoShape    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$`)
 	releaseShape = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$`)
 )
 
-// installScripts is where the install scripts are fetched from, in the
-// repository `tenant update` takes releases from (updateRepo): this master's
-// own release, whose scripts install that same release, so the new machine
-// runs the version the master does and knows every command the paste goes on
-// to. Not releases/latest, which skips prereleases: from a prerelease master
-// it installed an older Tenant with no `tenant child`. A dev build is nobody's
-// release and gets the latest one. "" for a build that names no repository.
 func installScripts() string {
 	r := updateRepo()
 	if !repoShape.MatchString(r) || strings.Contains(r, "..") {
@@ -162,18 +116,6 @@ func installScripts() string {
 	return "https://github.com/" + r + "/releases/latest/download/"
 }
 
-// enrollPaste is the lines a new machine is given to join with code, as the
-// machine's own child: a service that runs as root or SYSTEM from boot, so
-// every line is for an elevated terminal. Each is one line, and the code is
-// in it as a variable's value or as standard input, never as an argument: the
-// process list and the child's command line never show it. A machine with
-// nothing on it gets install.sh or install.ps1, which go on to `tenant child
-// install`; a machine that has Tenant gets that command alone. note says, in
-// one sentence, why the first two are missing, "" when they are not.
-//
-// The lines still say TENANT_CHILD=system and --system, which this version's
-// scripts and command no longer need: a master on a development build prints
-// them for the latest release's scripts, which may be older than it.
 func enrollPaste(code string) (lines []pasteLine, note string) {
 	if len(code) > 8<<10 || !codeShape.MatchString(code) {
 		return nil, "This is not an enrollment code, so there is nothing to paste."
@@ -193,10 +135,6 @@ func enrollPaste(code string) (lines []pasteLine, note string) {
 		pasteLine{"Windows, Tenant under Program Files (PowerShell run as administrator)", q + " | tenant child install --system"}), note
 }
 
-// addressWarning is the plain warning for a code whose every IP address is
-// private, link-local or loopback, "" otherwise. A host name is not judged
-// (where it leads depends on who asks), and a list of names alone gets no
-// warning.
 func addressWarning(addrs []string) string {
 	var names []string
 	ips := 0
@@ -222,9 +160,6 @@ func addressWarning(addrs []string) string {
 	return w + " Add one it can reach (an overlay network's address, or a public one): tenant fleet address add HOST:PORT"
 }
 
-// enrollText is what the operator reads under a new code, at the command line
-// and in the terminal app: when it expires, the addresses it carries, every
-// line to paste on the new machine, and the next step here.
 func enrollText(e enrolled) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "The code above enrolls one machine as %s. It works once and expires in %s (at %s).\n", fleetName(e.Name), e.TTL, fleetTime(e.Expires))
@@ -253,11 +188,6 @@ func enrollText(e enrolled) string {
 	return b.String()
 }
 
-// fleetAddressCmd is `tenant fleet address [list | add HOST:PORT | remove
-// HOST:PORT]`: the addresses a code tells a new machine to dial, changed one
-// at a time. Each change goes through the check `init --address` does
-// (Store.SetAddresses), and a connected machine is told the new list over its
-// link.
 func fleetAddressCmd(args []string) error {
 	cli, err := openFleetCLI(flag.NewFlagSet("fleet address", flag.ContinueOnError), args)
 	if err != nil {

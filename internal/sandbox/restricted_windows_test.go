@@ -2,17 +2,6 @@
 
 package sandbox
 
-// Live tests for the Windows Job Object limits primitive (newJobObjectBackend),
-// which enforces resource limits (job memory, per-process CPU time,
-// active-process count, kill-on-close), so it is validated directly here. The
-// sh-based host tests in sandbox_test.go skip on Windows and point at this file.
-//
-// Every test asserts a POSITIVE property the primitive's Probe claims. The
-// filesystem and network dimensions are deliberately NOT asserted for
-// containment: Probe reports them as EnforceNone (the Job Object does not confine
-// them), and TestJobObject_ProbeHonest pins exactly that so a change cannot
-// silently over-claim.
-
 import (
 	"context"
 	"os"
@@ -71,10 +60,6 @@ func TestJobObject_BasicAndExit(t *testing.T) {
 
 func TestJobObject_WorkDir(t *testing.T) {
 	dir := t.TempDir()
-	// Prove the process ran with cwd == dir by a RELATIVE write landing there,
-	// rather than string-comparing paths: on some hosts t.TempDir() is an 8.3
-	// short name (C:\Users\RUNNER~1\…) while Get-Location resolves the long form
-	// (…\runneradmin\…), so a substring match spuriously fails.
 	res := jobRun(t, "Set-Content -LiteralPath wd_marker.txt -Value ok; Write-Output done", Policy{WorkDir: dir})
 	if res.ExitCode != 0 {
 		t.Fatalf("command failed: exit=%d out=%q", res.ExitCode, res.Output)
@@ -103,7 +88,7 @@ func TestJobObject_EnvAllowlist(t *testing.T) {
 	t.Setenv("TENANT_SBX_KEEP", "keep-me")
 	pol := Policy{Env: EnvPolicy{
 		Isolate: true,
-		Pass:    []string{"TENANT_SBX_KEEP", "SystemRoot", "PATH"}, // SystemRoot/PATH so PowerShell starts
+		Pass:    []string{"TENANT_SBX_KEEP", "SystemRoot", "PATH"},
 		Set:     map[string]string{"TENANT_SBX_ADDED": "added-value"},
 	}}
 	res := jobRun(t, "Write-Output \"keep=[$env:TENANT_SBX_KEEP] added=[$env:TENANT_SBX_ADDED] secret=[$env:TENANT_SBX_SECRET_KEY]\"", pol)
@@ -198,6 +183,6 @@ func processAlive(pid int) bool {
 	if err := windows.GetExitCodeProcess(h, &code); err != nil {
 		return false
 	}
-	const stillActive = 259 // STILL_ACTIVE
+	const stillActive = 259
 	return code == stillActive
 }

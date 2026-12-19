@@ -13,10 +13,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// processesOf lists the other processes whose program is the file at exe. A
-// process of another account that this one may not open is not seen. Windows
-// shows another process's command line only to who may read its memory, which
-// a protected Tenant refuses (TEN-535), so a process is its number alone.
 func processesOf(exe string) (out []string) {
 	want, err := os.Stat(exe)
 	if err != nil {
@@ -50,8 +46,6 @@ func processesOf(exe string) (out []string) {
 	return out
 }
 
-// tasksOf lists the scheduled tasks this account can see whose action names
-// the file at exe, as the task's name and its arguments.
 func tasksOf(ctx context.Context, exe string) []string {
 	out, err := runCmd(ctx, "schtasks", "/Query", "/XML", "ONE")
 	if err != nil {
@@ -60,10 +54,6 @@ func tasksOf(ctx context.Context, exe string) []string {
 	return tasksNaming(out, exe)
 }
 
-// tasksNaming reads `schtasks /Query /XML ONE`: each task is a comment with
-// its name, then its definition. A task counts when its command or its
-// arguments name exe, so one that starts Tenant through a script's
-// interpreter is found as well.
 func tasksNaming(listing, exe string) (tasks []string) {
 	exe = strings.ToLower(exe)
 	name, command, counted := "", "", false
@@ -92,7 +82,7 @@ func tasksNaming(listing, exe string) (tasks []string) {
 		if a, ok := text(line, "Arguments"); ok {
 			switch {
 			case counted && strings.Contains(strings.ToLower(command), exe):
-				tasks[len(tasks)-1] = name + "  " + a // the task's own arguments: serve, mcp-memory, ...
+				tasks[len(tasks)-1] = name + "  " + a
 			case !counted && strings.Contains(strings.ToLower(a), exe):
 				tasks, counted = append(tasks, name+"  "+strings.Trim(command, `"`)+" "+a), true
 			}

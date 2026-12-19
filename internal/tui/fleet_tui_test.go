@@ -11,12 +11,10 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-// fakeFleet records what /fleet asked for.
 type fakeFleet struct {
-	calls    []string
-	perms    map[string]*fakeFleetPerms
-	defaults *fakeFleetPerms
-	// init is what Init answers with; recovered counts its recovery step's runs.
+	calls     []string
+	perms     map[string]*fakeFleetPerms
+	defaults  *fakeFleetPerms
 	init      FleetInit
 	recovered int
 }
@@ -104,7 +102,6 @@ func (f *fakeFleet) Group(args []string) (string, error) {
 	return f.note(append([]string{"group"}, args...)...), nil
 }
 
-// fakeDefaults are the defaults for new machines: only the categories set.
 type fakeDefaults struct{ *fakeFleetPerms }
 
 func (d fakeDefaults) Permissions() []PermissionInfo {
@@ -138,8 +135,6 @@ func newFleetModel(f FleetControl) *model {
 	return m
 }
 
-// slash runs a line as the app would submit it itself, and delivers what
-// the command answers.
 func slash(m *model, line string) {
 	if cmd := m.handleSlash(line); cmd != nil {
 		if msg := cmd(); msg != nil {
@@ -148,7 +143,6 @@ func slash(m *model, line string) {
 	}
 }
 
-// typeLine enters a line at the keyboard: the text, then Enter.
 func typeLine(m *model, line string) {
 	m.ta.SetValue(line)
 	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
@@ -159,9 +153,6 @@ func typeLine(m *model, line string) {
 	}
 }
 
-// drain runs a command and whatever it batches, and returns the messages
-// that come at once. A command that waits (the cursor's timer, a listener)
-// is left waiting: it is not the answer to a typed line.
 func drain(cmd tea.Cmd) []tea.Msg {
 	if cmd == nil {
 		return nil
@@ -188,9 +179,6 @@ func drain(cmd tea.Cmd) []tea.Msg {
 	}
 }
 
-// Looking is open to any line; changing the fleet takes a line typed at this
-// keyboard. A line the app submits itself (a goal's next prompt is the one
-// kind there is) confirms nothing, revokes nothing and opens no relay.
 func TestSlashFleetChangesNeedTheKeyboard(t *testing.T) {
 	f := newFakeFleet()
 	m := newFleetModel(f)
@@ -206,7 +194,6 @@ func TestSlashFleetChangesNeedTheKeyboard(t *testing.T) {
 			t.Fatalf("%q, not typed, was answered with %q", line, lastMsg(m))
 		}
 	}
-	// What only looks is answered either way.
 	for line, want := range map[string]string{
 		"/fleet": "status", "/fleet show web1": "show web1", "/fleet confirm web1": "confirm web1 code=",
 		"/fleet revoke web1": "revoke web1 scheme=", "/fleet remove web1": "remove web1 sure=false", "/fleet relay": "relay", "/fleet relay discord": "relay discord", "/fleet remote-confirm": "remote-confirm", "/fleet desktop web1": "desktop web1",
@@ -219,7 +206,6 @@ func TestSlashFleetChangesNeedTheKeyboard(t *testing.T) {
 		}
 	}
 
-	// Typed, the same lines act, and the digits may carry a space.
 	for line, want := range map[string]string{
 		"/fleet confirm web1 123 456 exec=allow send=ask": "confirm web1 code=123456 exec=allow send=ask",
 		"/fleet revoke web1 DELETE":                       "revoke web1 scheme=delete",
@@ -230,10 +216,9 @@ func TestSlashFleetChangesNeedTheKeyboard(t *testing.T) {
 		"/fleet remote-confirm off":                       "remote-confirm off",
 		"/fleet desktop web1 enable":                      "desktop web1 enable",
 		"/fleet desktop web1 disable":                     "desktop web1 disable",
-		// /computer with --fleet is the same switch, the flag wherever it is.
-		"/computer enable --fleet web1":  "desktop web1 enable",
-		"/computer --fleet Web1 disable": "desktop Web1 disable",
-		"/desktop off --fleet web1":      "desktop web1 off",
+		"/computer enable --fleet web1":                   "desktop web1 enable",
+		"/computer --fleet Web1 disable":                  "desktop Web1 disable",
+		"/desktop off --fleet web1":                       "desktop web1 off",
 	} {
 		f.calls = nil
 		typeLine(m, line)
@@ -263,8 +248,6 @@ func TestSlashFleetChangesNeedTheKeyboard(t *testing.T) {
 	}
 }
 
-// /fleet group: looking is open to any line; a change to a group, and
-// applying one, takes a line typed at this keyboard.
 func TestSlashFleetGroup(t *testing.T) {
 	f := newFakeFleet()
 	m := newFleetModel(f)
@@ -298,8 +281,6 @@ func TestSlashFleetGroup(t *testing.T) {
 	}
 }
 
-// A machine's scheme is edited in the permissions editor, in its words, and
-// is not the master's.
 func TestSlashPermissionsFleet(t *testing.T) {
 	f := newFakeFleet()
 	m := newFleetModel(f)
@@ -327,8 +308,6 @@ func TestSlashPermissionsFleet(t *testing.T) {
 		t.Errorf("a missing rule: %q", lastMsg(m))
 	}
 
-	// The fleet's defaults for new machines: the rules, and only the
-	// categories set (TEN-546), each of which can be given back.
 	m.handleSlash("/permissions fleet --defaults add os_exec(uptime *) allow")
 	if f.defaults.rules["os_exec(uptime *)"] != "allow" || len(f.perms["web1"].rules) != 0 {
 		t.Fatalf("fleet rules %v, web1 %v", f.defaults.rules, f.perms["web1"].rules)
@@ -366,7 +345,6 @@ func TestSlashPermissionsFleet(t *testing.T) {
 	if !strings.Contains(lastMsg(m), "usage: /permissions fleet") {
 		t.Errorf("/permissions fleet alone: %q", lastMsg(m))
 	}
-	// The master's own editor is as it was.
 	m.handleSlash("/permissions add delete_* deny")
 	if master.rules["delete_*"] != "deny" || !strings.Contains(lastMsg(m), "on every surface") {
 		t.Errorf("/permissions add: %v %q", master.rules, lastMsg(m))
@@ -377,7 +355,6 @@ func TestSlashPermissionsFleet(t *testing.T) {
 	}
 }
 
-// fleetCron is a cron control that can open a job for fleet machines.
 type fleetCron struct {
 	fakeCron
 	fleet map[string][]string
@@ -410,7 +387,6 @@ func TestSlashCronFleet(t *testing.T) {
 	if !strings.Contains(lastMsg(m), "usage: /cron fleet") {
 		t.Errorf("no machines named: %q", lastMsg(m))
 	}
-	// A cron control that cannot do it says how the command is used.
 	plain := newCronModel(&fakeCron{})
 	plain.handleSlash("/cron fleet j1 web1")
 	if !strings.Contains(lastMsg(plain), "usage: /cron fleet") {
@@ -418,11 +394,6 @@ func TestSlashCronFleet(t *testing.T) {
 	}
 }
 
-// /fleet init is the operator's act at this keyboard, takes the command
-// line's flags, and says what the fleet's init says. A fleet whose recovery
-// key is still to be made gets that step on the terminal itself, with the app
-// out of the way, before anything is said: the identity never reaches the
-// chat.
 func TestSlashFleetInit(t *testing.T) {
 	f := newFakeFleet()
 	f.init = FleetInit{Done: func(err error) string {
@@ -444,8 +415,6 @@ func TestSlashFleetInit(t *testing.T) {
 		}
 	}
 
-	// run types a line and follows /fleet init to its end, but for the step
-	// that takes the terminal: handed says the app was about to give it away.
 	run := func(line string) (handed bool) {
 		t.Helper()
 		m.ta.SetValue(line)
@@ -467,7 +436,6 @@ func TestSlashFleetInit(t *testing.T) {
 		return false
 	}
 
-	// The recovery key is proven already: nothing takes the terminal.
 	if run("/fleet init --listen 127.0.0.1:9777 --address a.example:9777 --address=10.0.0.1:9777") {
 		t.Fatal("an init with nothing to prove took the terminal")
 	}
@@ -482,18 +450,14 @@ func TestSlashFleetInit(t *testing.T) {
 		t.Fatalf("a refused init said %q", lastMsg(m))
 	}
 
-	// A recovery key to make: the terminal is handed over first, and what init
-	// says waits for it.
 	f.init.Recovery = func() error { f.recovered++; return errors.New("cancelled") }
 	said := lastMsg(m)
 	if !run("/fleet init") || lastMsg(m) != said || f.recovered != 0 {
 		t.Fatalf("an init with a recovery key to make did not wait for the terminal step: said %q, ran %d", lastMsg(m), f.recovered)
 	}
-	// The step itself is the control's function, run as it stands.
 	if err := terminalStep(f.init.Recovery).Run(); err == nil || f.recovered != 1 {
 		t.Fatalf("the terminal step: %v, ran %d", err, f.recovered)
 	}
-	// Back in the app: what init says, the step's outcome with it.
 	_, next := m.Update(fleetInitMsg{FleetInit: f.init, ran: true, err: errors.New("cancelled")})
 	for _, msg := range drain(next) {
 		m.Update(msg)

@@ -9,8 +9,6 @@ import (
 	"tenant/internal/logs/event/eventtest"
 )
 
-// Open sends every API call through the plugin's catalog, the injected client
-// too: a refused token reaches the plugin.github log (TEN-393).
 func TestOpenLogsARefusedToken(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)

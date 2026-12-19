@@ -7,7 +7,6 @@ import (
 	"testing"
 )
 
-// fakePeerControl is an in-memory PeerControl for handler tests.
 type fakePeerControl struct {
 	peers       map[string]*PeerInfo
 	removed     []string
@@ -115,7 +114,6 @@ func TestHandleConfigurePeer_PermissionsStyle(t *testing.T) {
 	f := newFakePeerControl("laptop")
 	m := newModel(context.Background(), Config{Peer: f})
 
-	// Show: all five items, all deny by default, permissions-style (lowercase).
 	m.handleConfigurePeer([]string{"laptop"})
 	out := lastSys(m)
 	for _, cap := range PeerShareCaps {
@@ -130,31 +128,26 @@ func TestHandleConfigurePeer_PermissionsStyle(t *testing.T) {
 		t.Errorf("should show the /permissions-style set hint: %q", out)
 	}
 
-	// `set <item> <allow|deny>` — the global-permissions syntax.
 	m.handleConfigurePeer([]string{"laptop", "set", "memory", "allow"})
 	if !strings.Contains(lastSys(m), "allow") || !f.peers["laptop"].Share["memory"] {
 		t.Errorf("set memory allow should apply + show: %q", lastSys(m))
 	}
 
-	// Shorthand `<item> <mode>`.
 	m.handleConfigurePeer([]string{"laptop", "wiki", "allow"})
 	if !f.peers["laptop"].Share["wiki"] {
 		t.Error("`wiki allow` shorthand not applied")
 	}
 
-	// Legacy `item=mode` still tolerated.
 	m.handleConfigurePeer([]string{"laptop", "memory=off"})
 	if f.peers["laptop"].Share["memory"] {
 		t.Error("legacy `memory=off` should still work")
 	}
 
-	// Bad mode → clear error.
 	m.handleConfigurePeer([]string{"laptop", "set", "memory", "maybe"})
 	if !strings.Contains(lastSys(m), "allow|deny") {
 		t.Errorf("bad mode should explain allow|deny: %q", lastSys(m))
 	}
 
-	// Unknown peer.
 	m.handleConfigurePeer([]string{"ghost"})
 	if !strings.Contains(lastSys(m), "no peer named") {
 		t.Errorf("unknown peer should error: %q", lastSys(m))
@@ -175,15 +168,12 @@ func TestHandlePeer_Rename(t *testing.T) {
 	if _, ok := f.peers["build-box.local"]; ok {
 		t.Error("old name should be gone")
 	}
-	// alias is the same command.
 	m.handlePeer("alias onlyone")
 	if !strings.Contains(lastSys(m), "usage") {
 		t.Errorf("underspecified rename should show usage: %q", lastSys(m))
 	}
 }
 
-// TestHandlePeer_ListStatusDots: /peer renders a colored liveness dot + detail
-// per peer (TEN-250) — green ● for alive, red ● for dead.
 func TestHandlePeer_ListStatusDots(t *testing.T) {
 	f := newFakePeerControl("hub", "edge")
 	f.health = []PeerHealth{
@@ -201,7 +191,6 @@ func TestHandlePeer_ListStatusDots(t *testing.T) {
 	}
 }
 
-// TestHandlePeer_Status: /peer status shows liveness + BOTH share directions.
 func TestHandlePeer_Status(t *testing.T) {
 	f := newFakePeerControl("work", "edge")
 	f.peers["work"].Share = map[string]bool{"wiki": true, "memory": true}
@@ -245,7 +234,6 @@ func TestHandlePeer_ListShowRemove(t *testing.T) {
 		t.Errorf("Remove(edge) not called: %+v", f.removed)
 	}
 
-	// invite: shows the PIN synchronously, returns an async cmd that pairs.
 	cmd := m.handlePeer("invite box https://1.2.3.4:9100")
 	if !strings.Contains(lastSys(m), "123 456") {
 		t.Errorf("invite should display the PIN: %q", lastSys(m))
@@ -260,7 +248,6 @@ func TestHandlePeer_ListShowRemove(t *testing.T) {
 		t.Error("invite cmd should have stored the new peer")
 	}
 
-	// invite usage when underspecified.
 	m.handlePeer("invite onlyname")
 	if !strings.Contains(lastSys(m), "usage") {
 		t.Errorf("invite without url should show usage: %q", lastSys(m))
@@ -271,7 +258,6 @@ func TestHandlePeer_Serve(t *testing.T) {
 	f := newFakePeerControl()
 	m := newModel(context.Background(), Config{Peer: f})
 
-	// Default address.
 	m.handlePeer("serve")
 	if f.served != "0.0.0.0:9100" {
 		t.Errorf("serve with no addr should use the reachable default, got %q", f.served)
@@ -279,7 +265,6 @@ func TestHandlePeer_Serve(t *testing.T) {
 	if !strings.Contains(lastSys(m), "peer listener on") || !strings.Contains(lastSys(m), "prompt here") {
 		t.Errorf("serve should confirm the listener + that invites prompt here: %q", lastSys(m))
 	}
-	// Explicit address.
 	m.handlePeer("serve 100.64.0.10:9100")
 	if f.served != "100.64.0.10:9100" {
 		t.Errorf("serve should bind the given addr, got %q", f.served)
@@ -287,7 +272,7 @@ func TestHandlePeer_Serve(t *testing.T) {
 }
 
 func TestHandlePeer_Reconnect(t *testing.T) {
-	f := newFakePeerControl("mac") // mac is Dial:true (newFakePeerControl sets Dial)
+	f := newFakePeerControl("mac")
 	m := newModel(context.Background(), Config{Peer: f})
 	m.handlePeer("reconnect")
 	if f.reconnected != 1 {
@@ -296,7 +281,6 @@ func TestHandlePeer_Reconnect(t *testing.T) {
 	if !strings.Contains(lastSys(m), "reconnecting") || !strings.Contains(lastSys(m), "wiki_search") {
 		t.Errorf("reconnect should report + point at the federated search: %q", lastSys(m))
 	}
-	// No dialable peers → guidance.
 	empty := newFakePeerControl()
 	m2 := newModel(context.Background(), Config{Peer: empty})
 	m2.handlePeer("reconnect")

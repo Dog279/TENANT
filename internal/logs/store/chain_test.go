@@ -16,9 +16,6 @@ import (
 	"tenant/internal/logs/event"
 )
 
-// secRecords commits n security records, two to a batch beside a turns
-// event (a hundred when there are many); every seventh belongs to session
-// sess_z.
 func secRecords(t testing.TB, s *Store, n int) {
 	t.Helper()
 	per := 2
@@ -74,9 +71,6 @@ func wantBreak(t testing.TB, v Verification, rec int64, where, why string) {
 	}
 }
 
-// Every security record is linked as it commits: record numbers without
-// gaps, the head in meta, and a chain that verifies with the key that wrote
-// it and with no other. Every field of the record is covered.
 func TestEveryLinkIsKeyed(t *testing.T) {
 	path := tempDB(t)
 	s := open(t, path, "")
@@ -127,8 +121,6 @@ func TestEveryLinkIsKeyed(t *testing.T) {
 	wantBreak(t, v, 1, "logbook.db", "hash does not match")
 }
 
-// Without the key no security record is written, and the Audit caller gets
-// ErrNoChainKey; the batch's other events still commit.
 func TestNoKeyNoSecurityRecord(t *testing.T) {
 	s, err := Open(tempDB(t), Options{})
 	if err != nil {
@@ -149,8 +141,6 @@ func TestNoKeyNoSecurityRecord(t *testing.T) {
 	}
 }
 
-// forge inserts a copy of record 3 as record rec with a message of its own,
-// salted and linked to record rec-1 as the chain would, but with key.
 func forge(t *testing.T, s *Store, rec int64, key []byte) {
 	t.Helper()
 	var raw, prev []byte
@@ -173,8 +163,6 @@ func forge(t *testing.T, s *Store, rec int64, key []byte) {
 	}
 }
 
-// Without the key, an edit, a deletion, a reordering or a forged record is
-// found, at its record number.
 func TestTamperingIsDetected(t *testing.T) {
 	notKey := []byte("not the key")
 	for _, tc := range []struct {
@@ -211,8 +199,6 @@ func TestTamperingIsDetected(t *testing.T) {
 			wantBreak(t, verify(t, s, VerifyOptions{}), tc.rec, "logbook.db", tc.why)
 		})
 	}
-	// The control: the same forgery with the key verifies, so it is the key
-	// the tests above lack, not an encoding the forger got wrong.
 	s := open(t, tempDB(t), "")
 	secRecords(t, s, 10)
 	forge(t, s, 11, testKey)
@@ -221,8 +207,6 @@ func TestTamperingIsDetected(t *testing.T) {
 	}
 }
 
-// replaceDB puts the database file at from in place of s's, as an operator
-// restoring an older copy by hand would, and reopens it.
 func replaceDB(t *testing.T, s *Store, path, from string) *Store {
 	t.Helper()
 	if err := s.Close(); err != nil {
@@ -243,10 +227,6 @@ func replaceDB(t *testing.T, s *Store, path, from string) *Store {
 	return open(t, path, "")
 }
 
-// A truncated database, or an older copy put back, is a valid prefix of the
-// chain: the anchor finds it, and so does the anchor task's Contains, which
-// then refuses to move the anchor on. An older copy written on afterwards
-// forks the chain, and the anchor finds that too.
 func TestAnchorFindsTruncationAndRollback(t *testing.T) {
 	path := tempDB(t)
 	s := open(t, path, "")
@@ -277,9 +257,6 @@ func TestAnchorFindsTruncationAndRollback(t *testing.T) {
 	}
 }
 
-// A legitimate restore writes a re-anchor record, so the restored chain
-// verifies, reports the restore, and accepts a witness still naming the
-// head the restore replaced.
 func TestReanchorReadsAsARestore(t *testing.T) {
 	path := tempDB(t)
 	s := open(t, path, "")
@@ -299,8 +276,6 @@ func TestReanchorReadsAsARestore(t *testing.T) {
 	if v.Break != nil || !slices.Equal(v.Restores, want) || len(v.Notes) != 1 || !strings.Contains(v.Notes[0], "restore at record 6 replaced") {
 		t.Errorf("verify after a restore = %+v", v)
 	}
-	// The anchor itself moves with the restore: one left behind is a break,
-	// so a re-anchor record can't excuse a rollback the anchor caught.
 	wantBreak(t, verify(t, s, VerifyOptions{Anchor: &anchor}), 7, "anchor", "truncated or rolled back")
 	secRecords(t, s, 2)
 	if v := verify(t, s, VerifyOptions{Anchor: &h}); v.Break != nil || v.Records != 8 {
@@ -308,8 +283,6 @@ func TestReanchorReadsAsARestore(t *testing.T) {
 	}
 }
 
-// A privacy tombstone keeps data_hash, so the chain still verifies; it can't
-// be used to rewrite a record, since a tombstone's message is fixed.
 func TestTombstoneStillVerifies(t *testing.T) {
 	s := open(t, tempDB(t), "")
 	secRecords(t, s, 10)
@@ -324,7 +297,6 @@ func TestTombstoneStillVerifies(t *testing.T) {
 	wantBreak(t, verify(t, s, VerifyOptions{}), 8, "logbook.db", "not a privacy tombstone")
 }
 
-// rewriteArchive rewrites an archive's lines through fn.
 func rewriteArchive(t *testing.T, path string, fn func([][]byte) [][]byte) {
 	t.Helper()
 	if err := writeArchive(path, fn(readArchive(t, path))); err != nil {
@@ -332,11 +304,6 @@ func rewriteArchive(t *testing.T, path string, fn func([][]byte) [][]byte) {
 	}
 }
 
-// The Security log's archives carry the chain on: verification walks them,
-// then the database. An archive written again over rows still in the
-// database is read as the same records twice, and a changed copy is caught
-// wherever it is. A privacy rewrite of the archives verifies; an edited or
-// cut archive doesn't.
 func TestArchivesCarryTheChain(t *testing.T) {
 	path := tempDB(t)
 	s := open(t, path, "")
@@ -357,7 +324,6 @@ func TestArchivesCarryTheChain(t *testing.T) {
 		t.Errorf("Contains misses an archived record: %v %v", ok, err)
 	}
 
-	// A pass that archived the oldest rows still in the database, then stopped.
 	low := count(t, s, `SELECT min(rec) FROM events`)
 	rows, err := s.r.Query(archiveSelect+` WHERE e.rec BETWEEN ? AND ? ORDER BY e.rec`, low, low+99)
 	if err != nil {
@@ -386,7 +352,6 @@ func TestArchivesCarryTheChain(t *testing.T) {
 	wantBreak(t, verify(t, s, VerifyOptions{}), low+10, "logbook.db", "changed")
 	run(t, s, `UPDATE events SET msg = 'audit ' || (rec - 1) WHERE rec = `+at)
 
-	// A privacy request tombstones the records in the archives too.
 	m := Match{Sessions: map[string]bool{"sess_z": true}}
 	if _, _, err := ForgetArchived(dir, m, true); err != nil {
 		t.Fatal(err)
@@ -409,7 +374,6 @@ func TestArchivesCarryTheChain(t *testing.T) {
 	wantBreak(t, verify(t, s, VerifyOptions{}), int64(len(saved)), "archive "+rep.Archived[0], "cut short")
 }
 
-// first is the hash of record 1, from its archive.
 func first(t *testing.T, dir string) string {
 	t.Helper()
 	files, err := securityArchives(dir)
@@ -423,9 +387,6 @@ func first(t *testing.T, dir string) string {
 	return l.Hash
 }
 
-// Records past their age leave the Security log as a prefix of the chain,
-// up to the first still young, so the archives and the database stay
-// contiguous whatever order the records' times are in.
 func TestSecurityAgesOutAsAPrefix(t *testing.T) {
 	s := open(t, tempDB(t), "")
 	now := time.Now()
@@ -445,9 +406,6 @@ func TestSecurityAgesOutAsAPrefix(t *testing.T) {
 	}
 }
 
-// An audit export bundle is self-describing and verifies offline with the
-// key, whole or as a stretch from the middle; a wrong key, an edit or a cut
-// is found.
 func TestExportBundleVerifiesOffline(t *testing.T) {
 	s := open(t, tempDB(t), "")
 	base := time.Now().Add(-time.Hour).UTC()
@@ -486,8 +444,6 @@ func TestExportBundleVerifiesOffline(t *testing.T) {
 	}
 }
 
-// §12.3's budget for a security write: p99 at most 25 ms idle, each record
-// its own commit. Opt in with TENANT_LOGBOOK_PERF=1.
 func TestSecurityWriteLatency(t *testing.T) {
 	if os.Getenv("TENANT_LOGBOOK_PERF") == "" {
 		t.Skip("set TENANT_LOGBOOK_PERF=1 to measure security writes")
@@ -509,10 +465,6 @@ func TestSecurityWriteLatency(t *testing.T) {
 	}
 }
 
-// chainStep's decision table (chainwalk_core.go, where Gobra proves it): a
-// record is taken as new only with the next number and a link computed from
-// the head's that is the hash it states; again only as the copy kept, chained
-// from the link kept before it; a closing line only naming what the chain has.
 func TestChainStepDecisions(t *testing.T) {
 	if genesisLink != hex.EncodeToString(genesis) {
 		t.Fatalf("genesisLink = %q, want the hex of genesis", genesisLink)
@@ -582,9 +534,6 @@ func TestChainStepDecisions(t *testing.T) {
 	}
 }
 
-// A record taken out of an archive or a bundle, or put in another place, or
-// read twice in a bundle, breaks the walk: the database's own cases are in
-// TestTamperingIsDetected.
 func TestRemovedOrMovedRecordsBreakArchivesAndBundles(t *testing.T) {
 	s := open(t, tempDB(t), "")
 	now := time.Now()
@@ -604,7 +553,7 @@ func TestRemovedOrMovedRecordsBreakArchivesAndBundles(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, rep.Archived[0])
-	saved := readArchive(t, path) // records 1 to 4, the closing line
+	saved := readArchive(t, path)
 	for name, change := range map[string]func([][]byte) [][]byte{
 		"removed": func(ls [][]byte) [][]byte { return slices.Delete(ls, 1, 2) },
 		"swapped": func(ls [][]byte) [][]byte { ls[1], ls[2] = ls[2], ls[1]; return ls },
@@ -623,7 +572,7 @@ func TestRemovedOrMovedRecordsBreakArchivesAndBundles(t *testing.T) {
 	if err := s.ExportSecurity(ctx, &buf, ExportOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	lines := bytes.SplitAfter(buf.Bytes(), []byte("\n")) // the header, records 1 to 5, the closing line, ""
+	lines := bytes.SplitAfter(buf.Bytes(), []byte("\n"))
 	for _, c := range []struct {
 		name   string
 		change func([][]byte) [][]byte

@@ -85,9 +85,6 @@ func TestLazyWeb_AdvertisesSpecsWithoutSession(t *testing.T) {
 	}
 }
 
-// With Chrome forced to a bad path, the first browse fails CLEANLY (tool
-// error, not a crash), the failure is cached (no repeated spawn attempts),
-// and no cleanup is registered for a session that never opened.
 func TestLazyWeb_FailsCleanlyAndCachesNoLeak(t *testing.T) {
 	var cleanups int
 	lw := newLazyWeb(
@@ -108,13 +105,11 @@ func TestLazyWeb_FailsCleanlyAndCachesNoLeak(t *testing.T) {
 		t.Fatalf("expected a clean browser-unavailable tool error, got: %q isErr=%v", out, isErr)
 	}
 
-	// Second call must NOT re-attempt to spawn (failure cached).
 	if lw.disp != nil {
 		t.Fatal("no dispatcher should have been created on failure")
 	}
 	lw.Dispatch(context.Background(), model.ToolCall{Name: "web_navigate", Arguments: args})
 
-	// A session that never opened registers no cleanup.
 	if cleanups != 0 {
 		t.Fatalf("no cleanup should be registered when no session opened, got %d", cleanups)
 	}

@@ -12,33 +12,19 @@ import (
 	"tenant/internal/model"
 )
 
-// ActionClass is the blast-radius tier of a web action. The Policy
-// gate keys off this — never off the tool name (a new tool must pick a
-// class explicitly, so adding a tool can't silently bypass the gate).
 type ActionClass int
 
 const (
-	ClassRead     ActionClass = iota // navigate, read, find, links, screenshot
-	ClassInteract                    // click, fill, select (next turn)
-	ClassTransact                    // submit, purchase, auth (gated, deny by default)
+	ClassRead ActionClass = iota
+	ClassInteract
+	ClassTransact
 )
 
-// Policy decides whether an action of a given class may proceed.
-// Defaults are SAFE: read always; interact allowed; transact DENIED
-// unless an explicit Confirm hook approves it. The model cannot change
-// the policy — it's set by the operator at construction.
 type Policy struct {
 	AllowInteract bool
-	// Confirm is consulted for every ClassTransact action. nil ⇒ deny
-	// all transactions (the safe default). A CLI flag / human prompt /
-	// allow-list wires a real implementation. Receives a human-readable
-	// description of exactly what is about to happen.
-	Confirm func(ctx context.Context, action, detail string) bool
+	Confirm       func(ctx context.Context, action, detail string) bool
 }
 
-// gate returns nil if the action may proceed, else an error explaining
-// why it was blocked (fed back to the model as a tool error, so it
-// learns the boundary instead of looping).
 func (p Policy) gate(ctx context.Context, class ActionClass, action, detail string) error {
 	switch class {
 	case ClassRead:
@@ -47,14 +33,11 @@ func (p Policy) gate(ctx context.Context, class ActionClass, action, detail stri
 		if p.AllowInteract {
 			return nil
 		}
-		// "web_interact" maps to the web safety category at the broker.
 		if p.Confirm != nil && p.Confirm(ctx, "web_interact", action+": "+detail) {
 			return nil
 		}
 		return fmt.Errorf("blocked: interaction (%s) is disabled by policy", action)
 	case ClassTransact:
-		// "web_transact" maps to destructive — never blanket-allowed by an
-		// interact grant.
 		if p.Confirm != nil && p.Confirm(ctx, "web_transact", action+": "+detail) {
 			return nil
 		}
@@ -65,40 +48,29 @@ func (p Policy) gate(ctx context.Context, class ActionClass, action, detail stri
 	}
 }
 
-// Dispatcher implements agent.ToolDispatcher for the web plugin. It
-// holds the browser session; tools operate on the current page.
 type Dispatcher struct {
 	br      browser
 	guard   *egressGuard
 	policy  Policy
-	shotDir string // where web_screenshot writes PNGs
-	cfg     Config // carries search keys + reader-fallback config
+	shotDir string
+	cfg     Config
 
-	// reader-fallback state (TEN-113): lastURL is the page the agent is
-	// "on" (set by navigate/click); lastText caches reader-sourced markdown
-	// when the browser couldn't load that page itself. One Dispatcher per
-	// agent and tool calls are serialized, so plain fields are safe.
 	lastURL  string
 	lastText string
 }
 
-// NewDispatcher wires a dispatcher over a session with a policy.
-// shotDir is created lazily on first screenshot.
 func NewDispatcher(s *Session, policy Policy, shotDir string) *Dispatcher {
 	var (
 		br  browser
 		cfg Config
 	)
-	if s != nil { // nil session ⇒ spec-listing only (e.g. unconfigured stub)
+	if s != nil {
 		br = s.browser()
 		cfg = s.Config()
 	}
 	return &Dispatcher{br: br, guard: cfg.guard, policy: policy, shotDir: shotDir, cfg: cfg}
 }
 
-// Tools returns the tool specs to register with agent.ToolRegistry.
-// Only the read/explore layer ships this turn; interact/transact specs
-// land alongside their implementations behind the same gate.
 func (d *Dispatcher) Tools() []model.ToolSpec {
 	obj := func(props string, req ...string) json.RawMessage {
 		r := ""
@@ -139,11 +111,6 @@ func (d *Dispatcher) Tools() []model.ToolSpec {
 	return tools
 }
 
-// dangerWords flag a click whose target text implies an irreversible /
-// financial / auth action. Such a click is classified ClassTransact
-// (denied unless Policy.Confirm approves) even though it arrived via
-// web_click in the "interact" layer — the safety boundary is about
-// what the button DOES, not which tool invoked it.
 var dangerWords = []string{
 	"buy", "purchase", "checkout", "check out", "pay", "payment",
 	"place order", "order now", "confirm order", "complete purchase",
@@ -163,11 +130,6 @@ func classifyClick(elemText string) (ActionClass, string) {
 	return ClassInteract, ""
 }
 
-// Dispatch implements agent.ToolDispatcher: (result, isError, err).
-// isError = a tool-level failure fed back to the model (bad args,
-// policy block, page error). err = nil unless something truly
-// unexpected; we prefer isError so the loop continues and the model
-// can adjust.
 func (d *Dispatcher) Dispatch(ctx context.Context, call model.ToolCall) (string, bool, error) {
 	switch call.Name {
 	case "web_search":
@@ -203,8 +165,6 @@ func (d *Dispatcher) click(ctx context.Context, args json.RawMessage) (string, b
 	if strings.TrimSpace(a.Locator) == "" {
 		return "locator is required", true, nil
 	}
-	// Resolve FIRST (no side effect) so the gate decision is based on
-	// the actual element the user would click.
 	loc, err := d.br.Locate(ctx, a.Locator)
 	if err != nil {
 		return "locate failed: " + err.Error(), true, nil
@@ -227,7 +187,7 @@ func (d *Dispatcher) click(ctx context.Context, args json.RawMessage) (string, b
 	if newURL == "" {
 		return fmt.Sprintf("clicked %q (page did not navigate)", loc.Text), false, nil
 	}
-	d.lastURL, d.lastText = newURL, "" // followed a link; reader cache is stale
+	d.lastURL, d.lastText = newURL, ""
 	return fmt.Sprintf("clicked %q — now at %s", loc.Text, newURL), false, nil
 }
 
@@ -242,9 +202,6 @@ func (d *Dispatcher) fill(ctx context.Context, args json.RawMessage) (string, bo
 	if strings.TrimSpace(a.Locator) == "" {
 		return "locator is required", true, nil
 	}
-	// Fill is interact-class. Gate detail NEVER includes the value —
-	// it may be a password/PII; it must not leak into tool results,
-	// the archive, or episodes ("User privacy" soul value).
 	if err := d.policy.gate(ctx, ClassInteract, "web_fill", "fill "+a.Locator); err != nil {
 		return err.Error(), true, nil
 	}
@@ -294,14 +251,11 @@ func (d *Dispatcher) navigate(ctx context.Context, args json.RawMessage) (string
 	if err := d.policy.gate(ctx, ClassRead, "navigate", u); err != nil {
 		return err.Error(), true, nil
 	}
-	d.lastURL, d.lastText = u, "" // remember target; drop any stale reader cache
+	d.lastURL, d.lastText = u, ""
 	title, err := d.br.Navigate(ctx, u)
 	if err == nil {
 		return fmt.Sprintf("loaded %q\ntitle: %s", u, title), false, nil
 	}
-	// Browser failed (timeout / blocked / network): fall back to the reader,
-	// which renders server-side and returns markdown. web_read then serves the
-	// cached reader text for this page.
 	if d.cfg.ReaderEnabled {
 		if txt, rerr := fetchViaReader(ctx, d.cfg, u); rerr == nil && strings.TrimSpace(txt) != "" {
 			d.lastText = txt
@@ -315,8 +269,6 @@ func (d *Dispatcher) read(ctx context.Context) (string, bool, error) {
 	if err := d.policy.gate(ctx, ClassRead, "read", ""); err != nil {
 		return err.Error(), true, nil
 	}
-	// Reader-sourced text from a fallback navigate wins — the browser never
-	// actually loaded this page.
 	if strings.TrimSpace(d.lastText) != "" {
 		return capText(d.lastText), false, nil
 	}
@@ -324,8 +276,6 @@ func (d *Dispatcher) read(ctx context.Context) (string, bool, error) {
 	if err == nil && !looksBlocked(txt) {
 		return capText(txt), false, nil
 	}
-	// Empty text, a bot-wall interstitial, or a browser error: try the reader
-	// fallback on the current page.
 	if d.cfg.ReaderEnabled {
 		target := d.lastURL
 		if target == "" {
@@ -344,12 +294,9 @@ func (d *Dispatcher) read(ctx context.Context) (string, bool, error) {
 	if strings.TrimSpace(txt) == "" {
 		return "(page has no visible text — try web_screenshot, or the page may not have loaded)", false, nil
 	}
-	return capText(txt), false, nil // non-empty but looked blocked; reader didn't help — return what we have
+	return capText(txt), false, nil
 }
 
-// capText bounds a page's text so one huge page can't blow the agent's context
-// budget (~8k chars ≈ ~2k tokens). The assembler also budgets, but bounding here
-// keeps the tool result itself sane.
 func capText(s string) string {
 	const limit = 8000
 	s = strings.TrimSpace(s)
@@ -423,8 +370,6 @@ func (d *Dispatcher) screenshot(ctx context.Context) (string, bool, error) {
 		return "screenshot failed: " + err.Error(), true, nil
 	}
 	path = nameByContent(path)
-	// Show the model the page (TEN-493): the top of it, so the text stays
-	// readable once scaled; the full capture stays at path.
 	if view, ok := screenshotView(path); ok {
 		model.AttachImage(ctx, view, "screenshot of "+hostOf(cur)+" (top of page)")
 	}

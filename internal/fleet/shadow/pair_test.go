@@ -9,14 +9,12 @@ import (
 	"tenant/internal/memory/semantic"
 )
 
-// testPair is two in-memory stores, as a shadow has them.
 type testPair struct {
 	ep, sem *memDB
 	es      *episodic.Store
 	ss      *semantic.Store
 }
 
-// newTestPair opens stores on two serialized databases, or empty ones.
 func newTestPair(t testing.TB, epImage, semImage []byte) *testPair {
 	t.Helper()
 	ctx := context.Background()
@@ -62,7 +60,6 @@ func (p *testPair) content(t testing.TB) string {
 	return h
 }
 
-// testVec is a small vector whose bytes are easy to find in an image.
 func testVec(seed float32) []float32 {
 	v := make([]float32, 32)
 	for i := range v {
@@ -98,7 +95,6 @@ func addFact(t testing.TB, ss *semantic.Store, text string) int64 {
 	return id
 }
 
-// someMemory is a pair with a little of everything in it.
 func someMemory(t testing.TB) *testPair {
 	t.Helper()
 	p := newTestPair(t, nil, nil)

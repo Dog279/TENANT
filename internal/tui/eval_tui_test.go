@@ -1,9 +1,5 @@
 package tui
 
-// eval_tui_test.go covers the /eval slash command's dispatch (TEN-196):
-// argument parsing routes to the right EvalControl method, errors surface in
-// chat, and a session without the control degrades to a clear notice.
-
 import (
 	"context"
 	"errors"
@@ -95,7 +91,7 @@ func TestSlash_EvalErrorsAndUsage(t *testing.T) {
 }
 
 func TestSlash_EvalUnavailable(t *testing.T) {
-	m := newModel(context.Background(), Config{}) // no Eval control
+	m := newModel(context.Background(), Config{})
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
 	m.handleSlash("/eval")
 	if got := m.msgs[len(m.msgs)-1].content; !strings.Contains(got, "not available") {

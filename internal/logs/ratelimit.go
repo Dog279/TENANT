@@ -9,22 +9,16 @@ import (
 	"tenant/internal/logs/event"
 )
 
-// Rate limits (docs/design/logging-v2.md §12.1): a token bucket per provider
-// and event ID, refilled at the rate up to the burst. An uncatalogued event
-// (ID 0) is bucketed by its provider and its message's template, so one
-// chatty line can't silence the rest of its provider. The Security log is
-// never limited: enqueue commits it before it gets here. What a bucket
-// refuses is counted, and the housekeeper reports it once a minute.
 const (
 	defaultRate  = 100
 	defaultBurst = 500
-	templateMax  = 256 // the bytes of a message its template is made from
+	templateMax  = 256
 )
 
 type limitKey struct {
 	provider string
 	id       uint32
-	tmpl     string // an uncatalogued event's template
+	tmpl     string
 }
 
 type bucket struct {
@@ -32,29 +26,25 @@ type bucket struct {
 	last   time.Time
 }
 
-// suppression counts one key's refused events, and the log they were for.
 type suppression struct {
 	log string
 	n   uint64
 }
 
-// limiter is safe for concurrent use; its zero value has the default limit.
 type limiter struct {
 	mu      sync.Mutex
-	rate    float64 // tokens a second: 0 ⇒ the default, <0 ⇒ no limit
+	rate    float64
 	burst   float64
 	buckets map[limitKey]*bucket
-	counts  map[limitKey]*suppression // since the last take
+	counts  map[limitKey]*suppression
 }
 
-// set changes the limit, live: 0 keeps the default, <0 lifts it.
 func (l *limiter) set(perSecond float64, burst int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.rate, l.burst = perSecond, float64(burst)
 }
 
-// limits is the rate and burst in force (l.mu held).
 func (l *limiter) limits() (rate, burst float64) {
 	rate, burst = l.rate, l.burst
 	if rate == 0 {
@@ -66,7 +56,6 @@ func (l *limiter) limits() (rate, burst float64) {
 	return rate, burst
 }
 
-// allow takes a token from e's bucket, or counts e suppressed and says no.
 func (l *limiter) allow(e *event.Event) bool {
 	now := time.Now()
 	k := limitKey{provider: e.Provider, id: e.ID}
@@ -105,9 +94,6 @@ func (l *limiter) allow(e *event.Event) bool {
 	return false
 }
 
-// take returns what was suppressed since the last take, and forgets the
-// buckets that have filled up again, which are as good as new, so the map
-// holds only the keys busy lately.
 func (l *limiter) take() map[limitKey]*suppression {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -123,12 +109,8 @@ func (l *limiter) take() map[limitKey]*suppression {
 	return out
 }
 
-// quoted matches a quoted value: "…" or `…`, or '…' where the quote opens a
-// word, so an apostrophe (don't) is left alone.
 var quoted = regexp.MustCompile("\"(?:[^\"\\\\]|\\\\.)*\"|`[^`]*`|(^|[\\s=:(\\[])'[^']*'")
 
-// template is msg with its quoted values and every word holding a digit
-// taken out: the lines one call site writes share it.
 func template(msg string) string {
 	msg = quoted.ReplaceAllString(msg[:min(len(msg), templateMax)], "$1")
 	words := strings.Fields(msg)

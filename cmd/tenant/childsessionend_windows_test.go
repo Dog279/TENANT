@@ -17,14 +17,8 @@ import (
 	"tenant/internal/fleet"
 )
 
-// A fleet child's logon task (`tenant child run --hidden`) is told about a
-// logoff or a shutdown as serve is: through the window of a helper process
-// (sessionend_windows.go), which TEN-535 moved out of the process. This runs
-// the real binary as a child with a child.json that does not load (it holds
-// no link and retries), ends the session at the helper's window, and wants a
-// clean exit, with Windows answered only after it.
 func TestFleetChildStopsAtSessionEndThroughItsHelpersWindow(t *testing.T) {
-	first, _ := forcedControls(t) // the error-reporting exclusion, forced off: nothing is written to the registry
+	first, _ := forcedControls(t)
 	bin := protectTestBinary(t)
 	u := newTenantUnderTest(t, bin)
 	dir := filepath.Join(u.home, "child")
@@ -45,7 +39,7 @@ func TestFleetChildStopsAtSessionEndThroughItsHelpersWindow(t *testing.T) {
 	ended := make(chan struct{})
 	var exit error
 	go func() { exit = cmd.Wait(); close(ended) }()
-	t.Cleanup(func() { // also when the test fails: the child, and with it its helper
+	t.Cleanup(func() {
 		_ = cmd.Process.Kill()
 		<-ended
 	})
@@ -64,8 +58,6 @@ func TestFleetChildStopsAtSessionEndThroughItsHelpersWindow(t *testing.T) {
 			t.Fatalf("no window for the child's directory\n%s", errb.String())
 		}
 	}
-	// Its own title: a serve whose data dir is the child's directory does
-	// not find it (and `tenant service stop` cannot stop the child).
 	if h := findWindow(t, dir); h != 0 {
 		t.Errorf("the child's window answers to serve's title for the same folder")
 	}
@@ -78,7 +70,7 @@ func TestFleetChildStopsAtSessionEndThroughItsHelpersWindow(t *testing.T) {
 	if r := sendWindow(hwnd, wmQueryEndSession, 0); r != 1 {
 		t.Errorf("WM_QUERYENDSESSION answered %d, want 1", r)
 	}
-	sendWindow(hwnd, wmEndSession, 1) // answered once the child has returned, or after the wait
+	sendWindow(hwnd, wmEndSession, 1)
 	select {
 	case <-ended:
 		if exit != nil {

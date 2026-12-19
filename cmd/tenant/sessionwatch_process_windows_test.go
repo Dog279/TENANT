@@ -20,17 +20,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// serve's window is in a helper process (TEN-535 hardening): serve itself
-// has no window and no thread that reads window messages, so a window hook
-// another program sets on one of its threads never runs. These run the real
-// binary, as two processes; stop serve the two ways the window exists for,
-// a stop a command asks for and the end of the user's session; and set a
-// hook on every thread of serve.
-//
-// serve runs without --hidden here: hiding the console is the helper's too,
-// and the console of a test is the one the test was started from.
-
-// childrenOf lists the processes parent started.
 func childrenOf(t *testing.T, parent uint32) (pids []uint32) {
 	t.Helper()
 	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
@@ -47,12 +36,6 @@ func childrenOf(t *testing.T, parent uint32) (pids []uint32) {
 	return pids
 }
 
-// loadedModules lists the libraries loaded in the process, lower case. A
-// process whose access list is the restricted one refuses to be asked.
-//
-// While the process is loading or dropping a library Windows answers
-// ERROR_BAD_LENGTH, and its documentation says to ask again until it does
-// not. serve has only just come up when the test asks, so that happens.
 func loadedModules(pid uint32) ([]string, error) {
 	var snap windows.Handle
 	for asked := time.Now(); ; time.Sleep(20 * time.Millisecond) {
@@ -74,7 +57,6 @@ func loadedModules(pid uint32) ([]string, error) {
 	return out, nil
 }
 
-// threadsOf lists the thread ids of the process.
 func threadsOf(t *testing.T, pid uint32) (ids []uint32) {
 	t.Helper()
 	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPTHREAD, 0)
@@ -92,13 +74,13 @@ func threadsOf(t *testing.T, pid uint32) (ids []uint32) {
 }
 
 func TestServeStopsThroughItsHelpersWindow(t *testing.T) {
-	first, second := forcedControls(t) // the error-reporting exclusion, forced off: nothing is written to the registry
+	first, second := forcedControls(t)
 	bin := protectTestBinary(t)
 	const loaded = "a window hook on every thread of serve"
 	for _, how := range []string{"a stop asked for by a command (WM_CLOSE)", "the end of the session (WM_ENDSESSION)", loaded} {
 		t.Run(how, func(t *testing.T) {
 			force := first + "=forced by the test"
-			if how == loaded { // its libraries can be listed only with its access list left open
+			if how == loaded {
 				force += ";" + second + "=forced by the test"
 			}
 			u := newTenantUnderTest(t, bin)
@@ -132,7 +114,7 @@ func TestServeStopsThroughItsHelpersWindow(t *testing.T) {
 				exit = cmd.Wait()
 				close(ended)
 			}()
-			t.Cleanup(func() { // also when the test fails: serve, and with it its helper
+			t.Cleanup(func() {
 				_ = cmd.Process.Kill()
 				<-ended
 			})
@@ -141,7 +123,6 @@ func TestServeStopsThroughItsHelpersWindow(t *testing.T) {
 			}
 			serve := uint32(cmd.Process.Pid)
 
-			// The window is the helper's, a child of serve; serve has none.
 			hwnd := findWindow(t, u.data)
 			if hwnd == 0 {
 				t.Fatal("no window for serve's data dir")
@@ -154,13 +135,6 @@ func TestServeStopsThroughItsHelpersWindow(t *testing.T) {
 
 			switch {
 			case how == loaded:
-				// A hook's library is mapped into the process that owns the
-				// hooked thread when that thread next reads a window
-				// message. The hook here is a function of a system library
-				// serve does not have (it takes nothing and changes
-				// nothing); it is set on every thread of serve that takes
-				// one, a message is posted to each, and the library must
-				// not turn up in serve.
 				const lib = "dbghelp.dll"
 				before, err := loadedModules(serve)
 				if err != nil || len(before) < 5 {
@@ -177,17 +151,17 @@ func TestServeStopsThroughItsHelpersWindow(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				runtime.LockOSThread() // a hook belongs to the thread that set it
+				runtime.LockOSThread()
 				defer runtime.UnlockOSThread()
 				threads, set := threadsOf(t, serve), 0
 				for _, tid := range threads {
-					hh, _, _ := user32.NewProc("SetWindowsHookExW").Call(3 /* WH_GETMESSAGE */, hook, uintptr(mod), uintptr(tid))
+					hh, _, _ := user32.NewProc("SetWindowsHookExW").Call(3, hook, uintptr(mod), uintptr(tid))
 					if hh == 0 {
-						continue // not a thread Windows keeps a message queue for
+						continue
 					}
 					set++
 					defer user32.NewProc("UnhookWindowsHookEx").Call(hh)
-					_, _, _ = user32.NewProc("PostThreadMessageW").Call(uintptr(tid), 0 /* WM_NULL */, 0, 0)
+					_, _, _ = user32.NewProc("PostThreadMessageW").Call(uintptr(tid), 0, 0, 0)
 				}
 				time.Sleep(1500 * time.Millisecond)
 				after, err := loadedModules(serve)
@@ -210,7 +184,7 @@ func TestServeStopsThroughItsHelpersWindow(t *testing.T) {
 				if r := sendWindow(hwnd, wmQueryEndSession, 0); r != 1 {
 					t.Errorf("WM_QUERYENDSESSION answered %d, want 1", r)
 				}
-				sendWindow(hwnd, wmEndSession, 1) // answered once serve has returned, or after the wait
+				sendWindow(hwnd, wmEndSession, 1)
 			}
 			select {
 			case <-ended:
@@ -223,7 +197,6 @@ func TestServeStopsThroughItsHelpersWindow(t *testing.T) {
 			if book := logBookText(t, filepath.Join(u.data, "logs")); strings.Contains(book, "ended unexpectedly") {
 				t.Errorf("the log says a run ended unexpectedly:\n%s", book)
 			}
-			// The helper ends with serve.
 			for deadline := time.Now().Add(10 * time.Second); findWindow(t, u.data) != 0; time.Sleep(50 * time.Millisecond) {
 				if time.Now().After(deadline) {
 					t.Fatal("the helper's window is still there after serve ended")
@@ -233,8 +206,6 @@ func TestServeStopsThroughItsHelpersWindow(t *testing.T) {
 	}
 }
 
-// bornSince reports whether the process was created at t or later. A process
-// that can't be asked (a system process, or one that has gone) was not.
 func bornSince(pid uint32, t time.Time) bool {
 	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
 	if err != nil {
@@ -248,14 +219,6 @@ func bornSince(pid uint32, t time.Time) bool {
 	return !time.Unix(0, created.Nanoseconds()).Before(t)
 }
 
-// processTree is root and every process started by it or by one it started,
-// console hosts among them, as the system lists them now. since is a moment
-// before root was started: Windows keeps a process's parent as a number, which
-// outlives the parent and is handed to a new process, so a process is one of
-// root's only if it was also created after that moment. Without it, a serve
-// that was given the number of a process long gone, the one that started the
-// session's own system processes, appears to have started the whole desktop,
-// the terminal the tests run in included.
 func processTree(t *testing.T, root uint32, since time.Time) map[uint32]string {
 	t.Helper()
 	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
@@ -283,8 +246,6 @@ func processTree(t *testing.T, root uint32, since time.Time) map[uint32]string {
 	return tree
 }
 
-// visibleWindows lists the top-level windows on the desktop that are shown
-// and belong to a process of tree: "class of program (pid)".
 func visibleWindows(tree map[uint32]string) (shown []string) {
 	each := windows.NewCallback(func(hwnd, _ uintptr) uintptr {
 		if v, _, _ := user32.NewProc("IsWindowVisible").Call(hwnd); v == 0 {
@@ -303,14 +264,6 @@ func visibleWindows(tree map[uint32]string) (shown []string) {
 	return shown
 }
 
-// A serve with no console at all (the shape of the service, and of a serve
-// another program starts detached) must not put a window on the operator's
-// desktop: not for its helper, not for the commands it runs as it starts and
-// later. Windows gives a console program whose parent has no console a new
-// one, window and all, and a window that opens takes the keyboard from
-// whatever the operator is doing. This watches every process serve starts,
-// from its first instant until it has stopped, and fails on any window that
-// is shown.
 func TestAServeWithNoConsoleShowsNoWindow(t *testing.T) {
 	first, _ := forcedControls(t)
 	bin := protectTestBinary(t)
@@ -325,19 +278,16 @@ func TestAServeWithNoConsoleShowsNoWindow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A moment before serve exists, with room for the clocks' steps: what it
-	// starts is created after this (processTree).
 	before := time.Now().Add(-time.Second)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
 	serve := uint32(cmd.Process.Pid)
 	ended := make(chan struct{})
-	t.Cleanup(func() { // also when the test fails: serve, and with it its helper
+	t.Cleanup(func() {
 		_ = cmd.Process.Kill()
 		<-ended
 	})
-	// Watch from now on: a command serve runs at its start is gone in a moment.
 	var mu sync.Mutex
 	shown, started := map[string]bool{}, map[string]bool{}
 	watching := make(chan struct{})
@@ -392,7 +342,7 @@ func TestAServeWithNoConsoleShowsNoWindow(t *testing.T) {
 	if !slices.Contains(childrenOf(t, serve), helper) {
 		t.Fatalf("the window belongs to process %d, which is not a child of serve (%d)", helper, serve)
 	}
-	time.Sleep(time.Second) // what serve starts once it is up
+	time.Sleep(time.Second)
 	if !askServeToStop(u.data, 60*time.Second) {
 		t.Fatal("serve did not stop when asked through the window")
 	}

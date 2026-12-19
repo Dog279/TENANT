@@ -9,8 +9,6 @@ import (
 	"time"
 )
 
-// TEN-508: an unset config has no run limits and no cost rates, only the
-// machine guards; 0 stays off through WithDefaults and a negative reads as 0.
 func TestDefaultBudgetsRunLimitsOff(t *testing.T) {
 	b := DefaultBudgets()
 	if b.MaxConcurrentSubagents <= 0 || b.MaxBrowserInstances <= 0 || b.BusHistoryCap <= 0 {
@@ -28,9 +26,6 @@ func TestDefaultBudgetsRunLimitsOff(t *testing.T) {
 	}
 }
 
-// TEN-508: with every run limit off a run is bounded by nothing but the
-// machine guards: many agents, tool calls and tokens, no wall timer; one
-// limit set enforces just that limit.
 func TestGovernorRunLimitsOffByDefault(t *testing.T) {
 	g := NewGovernor(Budgets{}, nil)
 	ctx := g.Begin(context.Background())
@@ -104,9 +99,6 @@ func TestGovernorEnsureIsAtomicAcrossParallelSpawns(t *testing.T) {
 	}
 }
 
-// team_await ends a run with EndIfIdle, never under a held slot; a spawn's
-// EnsureAgent opens a run when none is, and takes its slot in the same step
-// (TEN-326).
 func TestGovernorEndIfIdleAndEnsureAgent(t *testing.T) {
 	g := NewGovernor(Budgets{}, nil)
 	_, release, err := g.EnsureAgent(context.Background())
@@ -130,9 +122,6 @@ func TestGovernorEndIfIdleAndEnsureAgent(t *testing.T) {
 	}
 }
 
-// A terminated run refuses while its agents wind down, then blocks nothing:
-// the orchestrator's tool calls and browser go ahead, and the next spawn
-// opens a fresh run (TEN-326).
 func TestGovernorTerminatedRunBlocksOnlyWhileAgentsRemain(t *testing.T) {
 	g := NewGovernor(Budgets{}, nil)
 	_, release, err := g.EnsureAgent(context.Background())
@@ -162,9 +151,6 @@ func TestGovernorTerminatedRunBlocksOnlyWhileAgentsRemain(t *testing.T) {
 	release()
 }
 
-// The per-turn cap is a turn's: a turn past it is refused alone, the run and
-// every other turn go on, and a turn's count goes when the turn ends, so the
-// counts are the live turns' (TEN-326).
 func TestGovernorPerTurnToolCapIsTheTurns(t *testing.T) {
 	var ended atomic.Bool
 	released := make(chan struct{})

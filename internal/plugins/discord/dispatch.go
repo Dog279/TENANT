@@ -1,11 +1,5 @@
 package discord
 
-// Dispatcher implements agent.ToolDispatcher for Discord. Matches the
-// imessage plugin shape: Policy gates mutating actions (send, react)
-// behind AllowSend or a Confirm callback; reads pass through. The
-// shape was chosen so an operator running tenant with --discord-bot-token
-// but without --discord-allow-send gets a safe read-only bot by default.
-
 import (
 	"context"
 	"encoding/json"
@@ -15,20 +9,11 @@ import (
 	"tenant/internal/model"
 )
 
-// Policy gates Discord actions by blast radius. Mirrors imessage.Policy
-// (internal/plugins/imessage/dispatch.go:17). Read (read_channel,
-// list_channels, list_guilds) is always allowed. Mutating (send,
-// react) is denied unless AllowSend OR per-action Confirm approves.
-// Nil Confirm with !AllowSend ⇒ hard deny — the model cannot post on
-// the operator's behalf without explicit opt-in.
 type Policy struct {
 	AllowSend bool
 	Confirm   func(ctx context.Context, action, detail string) bool
 }
 
-// Action ids handed to Policy.Confirm. Exported so approval policies
-// elsewhere (the cron exec approver) can reference them by identity
-// instead of retyping prose that would silently drift.
 const (
 	ActionSendMessage = "posts a Discord message"
 	ActionReact       = "adds a Discord reaction"
@@ -56,17 +41,11 @@ func (p Policy) gate(ctx context.Context, c actionClass, action, detail string) 
 		"This is a blast-radius boundary, not a bug", action)
 }
 
-// Dispatcher implements agent.ToolDispatcher.
 type Dispatcher struct {
 	svc    *Service
 	policy Policy
 }
 
-// NewDispatcher wires a Discord Service + Policy. svc may be nil — in
-// that case the dispatcher serves Tools() for the stub catalog at
-// toolmux.go but Dispatch() always returns "not configured." This
-// matches the wiki.NewDispatcher(nil) pattern documented in
-// docs/PLUGINS.md §5.
 func NewDispatcher(svc *Service, policy Policy) *Dispatcher {
 	return &Dispatcher{svc: svc, policy: policy}
 }
@@ -239,9 +218,6 @@ func (d *Dispatcher) react(ctx context.Context, args json.RawMessage) (string, b
 	return fmt.Sprintf("reacted %s to message %s", a.Emoji, a.MessageID), false, nil
 }
 
-// clip is the local string-truncation helper used in this package's
-// human-readable result formatting. Avoids importing a shared util just
-// for one function.
 func clip(s string, n int) string {
 	if len(s) <= n {
 		return s

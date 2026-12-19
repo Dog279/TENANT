@@ -8,8 +8,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// sqliteTempFiles lists the temporary files SQLite has open. On Windows they
-// are in the temporary directory under the name etilqs_*, and go when closed.
 func sqliteTempFiles() (names []string, supported bool) {
 	entries, _ := os.ReadDir(os.TempDir())
 	for _, e := range entries {
@@ -20,8 +18,6 @@ func sqliteTempFiles() (names []string, supported bool) {
 	return names, true
 }
 
-// processMemory is the memory this process has in RAM (its working set), now and at its
-// highest, in bytes.
 func processMemory() (now, peak uint64, ok bool) {
 	var c struct {
 		cb                         uint32

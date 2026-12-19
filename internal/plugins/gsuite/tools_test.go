@@ -1,13 +1,5 @@
 package gsuite
 
-// Dispatch-level tests for the 12 read/write tools wired in when the
-// official google.golang.org/api clients replaced the hand-rolled REST
-// (gmail_draft/labels/modify/trash, calendar_update/delete/calendars/
-// freebusy, drive_create/folder/update/trash). Each test drives the full
-// stack: Dispatcher → handler → blast-radius gate → plugin → official
-// client → wire. fakeWorkspace serves the exact endpoint shapes the
-// official clients speak and records what crossed the wire.
-
 import (
 	"context"
 	"encoding/base64"
@@ -19,30 +11,27 @@ import (
 	"testing"
 )
 
-// fakeWorkspace stands up the Gmail/Calendar/Drive endpoints the new
-// tools hit and captures request payloads for assertions.
 type fakeWorkspace struct {
 	mux *http.ServeMux
 
-	draftRaw       string         // decoded RFC822 of the saved draft
-	modifyAdd      []string       // addLabelIds seen by messages.modify
-	modifyRemove   []string       // removeLabelIds seen by messages.modify
-	trashedMsg     string         // message id sent to messages.trash
-	patchedEvent   map[string]any // body of events.patch
-	patchedEventID string         // event id patched
-	deletedEvent   string         // event id deleted
-	freeBusyReq    map[string]any // body of freeBusy.query
-	createdFolder  map[string]any // metadata body of files.create (folder)
-	patchedFile    map[string]any // metadata body of files.update (trash/rename)
-	patchedFileID  string         // file id patched (metadata-only)
-	uploadBody     string         // raw multipart body of a media upload
-	uploadUpdateID string         // file id of a media update
+	draftRaw       string
+	modifyAdd      []string
+	modifyRemove   []string
+	trashedMsg     string
+	patchedEvent   map[string]any
+	patchedEventID string
+	deletedEvent   string
+	freeBusyReq    map[string]any
+	createdFolder  map[string]any
+	patchedFile    map[string]any
+	patchedFileID  string
+	uploadBody     string
+	uploadUpdateID string
 }
 
 func newFakeWorkspace() *fakeWorkspace {
 	fw := &fakeWorkspace{mux: http.NewServeMux()}
 
-	// --- Gmail ---
 	fw.mux.HandleFunc("/gmail/v1/users/me/drafts", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Message struct {
@@ -80,7 +69,6 @@ func newFakeWorkspace() *fakeWorkspace {
 		}
 	})
 
-	// --- Calendar ---
 	fw.mux.HandleFunc("/calendar/v3/calendars/primary/events/", func(w http.ResponseWriter, r *http.Request) {
 		id := strings.TrimPrefix(r.URL.Path, "/calendar/v3/calendars/primary/events/")
 		switch r.Method {
@@ -116,8 +104,6 @@ func newFakeWorkspace() *fakeWorkspace {
 		}})
 	})
 
-	// --- Drive ---
-	// files.create without media (folder) POSTs to the metadata endpoint.
 	fw.mux.HandleFunc("/drive/v3/files", func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		_ = json.Unmarshal(b, &fw.createdFolder)
@@ -126,7 +112,6 @@ func newFakeWorkspace() *fakeWorkspace {
 			"webViewLink": "https://drive/fold1",
 		})
 	})
-	// files.update metadata-only (trash / rename) PATCHes here.
 	fw.mux.HandleFunc("/drive/v3/files/", func(w http.ResponseWriter, r *http.Request) {
 		id := strings.TrimPrefix(r.URL.Path, "/drive/v3/files/")
 		b, _ := io.ReadAll(r.Body)
@@ -137,7 +122,6 @@ func newFakeWorkspace() *fakeWorkspace {
 			"webViewLink": "https://drive/" + id,
 		})
 	})
-	// Media uploads (create with content) go to the /upload/ path prefix.
 	fw.mux.HandleFunc("/upload/drive/v3/files", func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		fw.uploadBody = string(b)
@@ -146,7 +130,6 @@ func newFakeWorkspace() *fakeWorkspace {
 			"webViewLink": "https://drive/f1",
 		})
 	})
-	// Media updates (update with content) PATCH the /upload/ path with an id.
 	fw.mux.HandleFunc("/upload/drive/v3/files/", func(w http.ResponseWriter, r *http.Request) {
 		fw.uploadUpdateID = strings.TrimPrefix(r.URL.Path, "/upload/drive/v3/files/")
 		b, _ := io.ReadAll(r.Body)
@@ -160,8 +143,6 @@ func newFakeWorkspace() *fakeWorkspace {
 	return fw
 }
 
-// openWorkspace wires a Dispatcher over a fresh fakeWorkspace; the server
-// is torn down via t.Cleanup.
 func openWorkspace(t *testing.T, p Policy) (*Dispatcher, *fakeWorkspace) {
 	t.Helper()
 	fw := newFakeWorkspace()
@@ -174,7 +155,6 @@ func TestGmail_DraftLabelsModifyTrash(t *testing.T) {
 	d, fw := openWorkspace(t, Policy{AllowSend: true})
 	ctx := context.Background()
 
-	// gmail_draft is ungated — it stays in the mailbox.
 	out, isErr, _ := d.Dispatch(ctx, call("gmail_draft", map[string]any{
 		"to": "bob@x.com", "subject": "Weekly update", "body": "draft body here"}))
 	if isErr || !strings.Contains(out, "draft saved: id=draft1") {
@@ -186,13 +166,11 @@ func TestGmail_DraftLabelsModifyTrash(t *testing.T) {
 		}
 	}
 
-	// gmail_labels resolves names → ids.
 	out, isErr, _ = d.Dispatch(ctx, call("gmail_labels", nil))
 	if isErr || !strings.Contains(out, "Work") || !strings.Contains(out, "id=Label_1") {
 		t.Fatalf("labels: isErr=%v %q", isErr, out)
 	}
 
-	// gmail_modify adds/removes labels and reports the resulting set.
 	out, isErr, _ = d.Dispatch(ctx, call("gmail_modify", map[string]any{
 		"id": "m1", "add": []string{"STARRED"}, "remove": []string{"UNREAD"}}))
 	if isErr || !strings.Contains(out, "labels now: INBOX, STARRED") {
@@ -202,7 +180,6 @@ func TestGmail_DraftLabelsModifyTrash(t *testing.T) {
 		t.Errorf("modify payload wrong: add=%v remove=%v", fw.modifyAdd, fw.modifyRemove)
 	}
 
-	// gmail_trash moves to Trash (reversible).
 	out, isErr, _ = d.Dispatch(ctx, call("gmail_trash", map[string]any{"id": "m1"}))
 	if isErr || !strings.Contains(out, "trashed message m1") {
 		t.Fatalf("trash: isErr=%v %q", isErr, out)
@@ -216,8 +193,6 @@ func TestCalendar_UpdateDeleteCalendarsFreeBusy(t *testing.T) {
 	d, fw := openWorkspace(t, Policy{AllowSend: true})
 	ctx := context.Background()
 
-	// calendar_update with only a summary must PATCH summary and leave
-	// start/end untouched (partial-update semantics).
 	out, isErr, _ := d.Dispatch(ctx, call("calendar_update", map[string]any{
 		"id": "ev1", "summary": "Renamed Standup"}))
 	if isErr || !strings.Contains(out, "updated:") || !strings.Contains(out, "ev1") {
@@ -233,7 +208,6 @@ func TestCalendar_UpdateDeleteCalendarsFreeBusy(t *testing.T) {
 		t.Errorf("partial update must not send start: %v", fw.patchedEvent)
 	}
 
-	// calendar_delete cancels the event.
 	out, isErr, _ = d.Dispatch(ctx, call("calendar_delete", map[string]any{"id": "ev1"}))
 	if isErr || !strings.Contains(out, "deleted event ev1") {
 		t.Fatalf("delete: isErr=%v %q", isErr, out)
@@ -242,13 +216,11 @@ func TestCalendar_UpdateDeleteCalendarsFreeBusy(t *testing.T) {
 		t.Errorf("delete did not hit the wire: %q", fw.deletedEvent)
 	}
 
-	// calendar_calendars is ungated metadata.
 	out, isErr, _ = d.Dispatch(ctx, call("calendar_calendars", nil))
 	if isErr || !strings.Contains(out, "Team Cal") || !strings.Contains(out, "id=cal2") || !strings.Contains(out, "(primary)") {
 		t.Fatalf("calendars: isErr=%v %q", isErr, out)
 	}
 
-	// calendar_freebusy returns busy blocks.
 	out, isErr, _ = d.Dispatch(ctx, call("calendar_freebusy", map[string]any{"days": 7}))
 	if isErr || !strings.Contains(out, "busy block") {
 		t.Fatalf("freebusy: isErr=%v %q", isErr, out)
@@ -262,7 +234,6 @@ func TestDrive_CreateFolderUpdateTrash(t *testing.T) {
 	d, fw := openWorkspace(t, Policy{AllowSend: true})
 	ctx := context.Background()
 
-	// drive_create uploads content via the media path.
 	out, isErr, _ := d.Dispatch(ctx, call("drive_create", map[string]any{
 		"name": "notes.txt", "content": "hello from drive"}))
 	if isErr || !strings.Contains(out, "created:") || !strings.Contains(out, "id=f1") {
@@ -274,7 +245,6 @@ func TestDrive_CreateFolderUpdateTrash(t *testing.T) {
 		}
 	}
 
-	// drive_folder creates a folder (no media, folder mimeType).
 	out, isErr, _ = d.Dispatch(ctx, call("drive_folder", map[string]any{"name": "Reports"}))
 	if isErr || !strings.Contains(out, "folder created:") || !strings.Contains(out, "id=fold1") {
 		t.Fatalf("folder: isErr=%v %q", isErr, out)
@@ -283,7 +253,6 @@ func TestDrive_CreateFolderUpdateTrash(t *testing.T) {
 		t.Errorf("folder mimeType wrong: %v", fw.createdFolder)
 	}
 
-	// drive_update with new content takes the media-update path.
 	out, isErr, _ = d.Dispatch(ctx, call("drive_update", map[string]any{
 		"id": "f9", "content": "replacement body"}))
 	if isErr || !strings.Contains(out, "updated:") {
@@ -293,7 +262,6 @@ func TestDrive_CreateFolderUpdateTrash(t *testing.T) {
 		t.Errorf("update did not upload to f9: id=%q body=%q", fw.uploadUpdateID, fw.uploadBody)
 	}
 
-	// drive_trash flips Trashed via a metadata-only PATCH.
 	out, isErr, _ = d.Dispatch(ctx, call("drive_trash", map[string]any{"id": "f1"}))
 	if isErr || !strings.Contains(out, "trashed file f1") {
 		t.Fatalf("trash: isErr=%v %q", isErr, out)
@@ -303,12 +271,9 @@ func TestDrive_CreateFolderUpdateTrash(t *testing.T) {
 	}
 }
 
-// The new write tools must be blocked by default (read-only policy), and
-// nothing destructive may cross the wire when blocked. A per-action
-// Confirm approves a single call without the blanket flag.
 func TestGate_NewWriteToolsBlockedByDefault(t *testing.T) {
 	ctx := context.Background()
-	d, fw := openWorkspace(t, Policy{}) // read-only
+	d, fw := openWorkspace(t, Policy{})
 
 	gated := []struct {
 		name string
@@ -329,14 +294,11 @@ func TestGate_NewWriteToolsBlockedByDefault(t *testing.T) {
 			t.Errorf("%s must be blocked read-only: isErr=%v %q", g.name, isErr, out)
 		}
 	}
-	// Destructive calls must not have reached the wire.
 	if fw.trashedMsg != "" || fw.deletedEvent != "" || fw.patchedFileID != "" || fw.uploadBody != "" {
 		t.Errorf("a blocked write still crossed the wire: msg=%q ev=%q file=%q upload=%q",
 			fw.trashedMsg, fw.deletedEvent, fw.patchedFileID, fw.uploadBody)
 	}
 
-	// Ungated write-adjacent tools stay allowed read-only (draft stays in
-	// the mailbox; labels/calendars/freebusy are reads).
 	for _, ok := range []struct {
 		name string
 		args map[string]any
@@ -351,7 +313,6 @@ func TestGate_NewWriteToolsBlockedByDefault(t *testing.T) {
 		}
 	}
 
-	// Per-action Confirm approves a single trash without the blanket flag.
 	var sawDetail string
 	cf, fw2 := openWorkspace(t, Policy{Confirm: func(_ context.Context, _, det string) bool {
 		sawDetail = det

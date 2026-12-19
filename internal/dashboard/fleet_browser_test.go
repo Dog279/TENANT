@@ -9,11 +9,6 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
-// The Fleet page in a real browser on a phone (390x844), on the computer
-// running Tenant: the list and every kind of machine page fit the screen
-// with the longest names and reported values; the confirm form takes a choice
-// and the six digits and answers in place, wrong digits first; a setting
-// changes in place, and Copy again goes through its confirm step.
 func TestFleetPageInChrome(t *testing.T) {
 	s := harnessServer(t, Config{Addr: "127.0.0.1:0", Auth: GenerateToken()}, populated, nil)
 	f := s.fleet.(*fakeFleet)
@@ -30,8 +25,6 @@ func TestFleetPageInChrome(t *testing.T) {
 		}
 	}
 
-	// Confirm: this browser is on the computer running Tenant, so it has the
-	// form. Wrong digits leave the page, the choice and the box as they are.
 	form := `form[action="/fleet/confirm"]`
 	var at []float64
 	err := run(ctx,
@@ -44,11 +37,11 @@ func TestFleetPageInChrome(t *testing.T) {
 		toastSays("err", "aren't the six digits"),
 		stayed(t, "wrong digits", form+` input[name=code]`, &at),
 		tapsOpen,
-		chromedp.Sleep(1100*time.Millisecond), // the form's own throttle: one post a second
+		chromedp.Sleep(1100*time.Millisecond),
 		chromedp.SetValue(form+` input[name=code]`, fleetCode, chromedp.ByQuery),
 		chromedp.Click(form+` button[type=submit]`, chromedp.ByQuery),
 		toastSays("ok", "is confirmed"),
-		chromedp.WaitNotPresent(form, chromedp.ByQuery), // the region is the confirmed machine's page now
+		chromedp.WaitNotPresent(form, chromedp.ByQuery),
 		chromedp.WaitVisible(`form[action="/fleet/permission"]`, chromedp.ByQuery),
 	)
 	if err != nil {
@@ -60,7 +53,6 @@ func TestFleetPageInChrome(t *testing.T) {
 		t.Fatalf("the control got %q, want %q", f.called(), want)
 	}
 
-	// A setting in place, then Copy again through its step.
 	block := `form[action="/fleet/permission"] button[name=mode][value=deny]`
 	again := `details.confirm-step:has(input[name=from][value=master])`
 	var bad []string
@@ -74,7 +66,7 @@ func TestFleetPageInChrome(t *testing.T) {
 		tapsOpen,
 		chromedp.ScrollIntoView(again, chromedp.ByQuery),
 		chromedp.Click(again+` > summary`, chromedp.ByQuery),
-		tapsOpen, // a step just opened
+		tapsOpen,
 		chromedp.WaitVisible(again+`[open] .confirm-box`, chromedp.ByQuery),
 		chromedp.Evaluate(fitsJS, &bad),
 		chromedp.Click(again+`[open] .confirm-box button`, chromedp.ByQuery),
@@ -90,8 +82,6 @@ func TestFleetPageInChrome(t *testing.T) {
 		t.Errorf("the control got %q", got)
 	}
 
-	// Add machine (TEN-541): the form answers in place with the lines, which
-	// fit the phone, and the code is in no address the browser keeps.
 	add := `form[action="/fleet/add"]`
 	var paste, href string
 	bad = nil

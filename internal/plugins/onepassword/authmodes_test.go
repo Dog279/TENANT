@@ -10,8 +10,6 @@ import (
 	"time"
 )
 
-// --- desktop sign-in through op ---
-
 func testDesktopCLI(r *recorder) *CLI {
 	return &CLI{path: "op", desktop: true, account: "team.1password.com", timeout: time.Second, run: r.run}
 }
@@ -45,8 +43,6 @@ func TestDesktopSignInCarriesNoTokenAndNamesTheAccount(t *testing.T) {
 	if unlock != 1 {
 		t.Errorf("the child is sent to the app %d times, want once", unlock)
 	}
-	// Listing the app's accounts is the probe that never prompts, and it is
-	// not narrowed to one account.
 	accounts, err := c.Accounts(context.Background())
 	if err != nil || len(accounts) != 1 || accounts[0].URL != "team.1password.com" || accounts[0].ID != "A1" || accounts[0].UserID != "U1" {
 		t.Fatalf("accounts: %+v %v", accounts, err)
@@ -56,9 +52,6 @@ func TestDesktopSignInCarriesNoTokenAndNamesTheAccount(t *testing.T) {
 	}
 }
 
-// With the app, op whoami always answers "not signed in" and the app then
-// refuses the next connection for a moment, so desktop WhoAmI asks for the
-// user and never runs whoami.
 func TestDesktopWhoAmIAsksForTheUserAndNeverRunsWhoami(t *testing.T) {
 	r := &recorder{answers: map[string]string{
 		"user get": `{"id":"U1","name":"Wendy","email":"wendy@example.test","type":"MEMBER","state":"ACTIVE"}`,
@@ -72,9 +65,6 @@ func TestDesktopWhoAmIAsksForTheUserAndNeverRunsWhoami(t *testing.T) {
 	}
 }
 
-// The app refuses a connection for a moment now and then. op gave up before
-// sending anything, so the call is made again; a refusal that lasts is
-// reported, and nothing else is ever repeated.
 func TestDesktopAsksAgainWhenTheAppRefusesTheConnection(t *testing.T) {
 	old := appRetry
 	appRetry = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
@@ -113,8 +103,6 @@ func TestDesktopAsksAgainWhenTheAppRefusesTheConnection(t *testing.T) {
 }
 
 func TestDesktopFailuresAreNamed(t *testing.T) {
-	// The first line is what op 2.42.0 printed on Windows with the app's CLI
-	// integration switched off.
 	const appOff = "[ERROR] 2026/11/22 15:13:13 connecting to desktop app: connection reset, make sure 1Password CLI is installed correctly, " +
 		"then open the 1Password app, select 1Password > Settings > Developer and make sure the 'Integrate with 1Password CLI' setting is turned on."
 	for stderr, want := range map[string]error{
@@ -130,7 +118,6 @@ func TestDesktopFailuresAreNamed(t *testing.T) {
 			t.Errorf("the error carries op's whole paragraph: %d bytes", len(err.Error()))
 		}
 	}
-	// A prompt nobody answers is "not approved", not a stall.
 	c := &CLI{path: "op", desktop: true, timeout: 10 * time.Millisecond, run: func(ctx context.Context, _ string, _ []string, _ string, _ ...string) ([]byte, []byte, error) {
 		<-ctx.Done()
 		return nil, nil, ctx.Err()
@@ -140,10 +127,6 @@ func TestDesktopFailuresAreNamed(t *testing.T) {
 	}
 }
 
-// --- the dispatcher's rules for the new modes ---
-
-// Desktop sign-in asks the person at the machine. A turn with nobody there
-// is refused before the backend is touched, so no prompt goes up.
 func TestATurnWithNobodyPresentNeverReachesTheBackend(t *testing.T) {
 	f := newFake()
 	present := false
@@ -172,8 +155,6 @@ func TestATurnWithNobodyPresentNeverReachesTheBackend(t *testing.T) {
 	}
 }
 
-// A Connect server cannot archive: the tool says so without asking anyone to
-// approve, and without a request to the server.
 func TestArchiveOverConnectIsRefusedBeforeAnyoneIsAsked(t *testing.T) {
 	f, c := newFakeConnect(t)
 	asked := false
@@ -184,10 +165,6 @@ func TestArchiveOverConnectIsRefusedBeforeAnyoneIsAsked(t *testing.T) {
 	}
 }
 
-// --- Connect hardening ---
-
-// The token is for the Connect server alone: a redirect is reported, never
-// followed, so the token cannot be walked to another host.
 func TestConnectNeverFollowsARedirectWithTheToken(t *testing.T) {
 	var elsewhere int
 	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -233,8 +210,6 @@ func TestConnectRefusesAVaultNameTwoVaultsShare(t *testing.T) {
 	}
 }
 
-// --- a service account made through the desktop app ---
-
 func TestCreateServiceAccountGrantsTheVaultsAndReturnsTheToken(t *testing.T) {
 	r := &recorder{answers: map[string]string{"service-account create": "ops_minted_token_abc\n"}}
 	c := testDesktopCLI(r)
@@ -264,13 +239,11 @@ func TestCreateServiceAccountRefusesWhatItCannotDo(t *testing.T) {
 	if len(r.calls) != 0 {
 		t.Errorf("op ran: %v", r.calls)
 	}
-	// An answer that is not a token is refused without quoting it.
 	r.answers["service-account create"] = "something else entirely"
 	_, err := d.CreateServiceAccount(context.Background(), "n", []ServiceAccountGrant{{Vault: "IT"}})
 	if err == nil || strings.Contains(err.Error(), "something else") {
 		t.Errorf("non-token answer: %v", err)
 	}
-	// A dismissed prompt is named.
 	r.fail, r.stderr = true, "[ERROR] 2026/12/04 10:00:00 authorization prompt dismissed, please try again"
 	if _, err := d.CreateServiceAccount(context.Background(), "n", []ServiceAccountGrant{{Vault: "IT"}}); !errors.Is(err, ErrNotApproved) {
 		t.Errorf("dismissed: %v", err)

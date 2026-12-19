@@ -8,10 +8,6 @@ import (
 	"testing"
 )
 
-// Keyless catalog add (claudecode): `/model add claudecode` and
-// `/model add-cloud claudecode <stray-key>` must both register the provider
-// from the catalog with no credential stored, while keyed kinds keep
-// demanding a key and non-catalog names keep demanding an endpoint.
 func TestAddClaudecodeKeyless(t *testing.T) {
 	dir := t.TempDir()
 	(&launchConfig{}).Save(dir)
@@ -19,7 +15,6 @@ func TestAddClaudecodeKeyless(t *testing.T) {
 	ag := newEchoAgent(t, log)
 	mc := &modelControl{cfgDir: dir, dataDir: filepath.Join(dir, "data"), agentID: "main", ag: ag, log: log}
 
-	// TUI path: /model add claudecode (empty endpoint → keyless catalog add).
 	status, err := mc.AddModel("claudecode", "", "")
 	if err != nil {
 		t.Fatalf("AddModel keyless: %v", err)
@@ -39,7 +34,6 @@ func TestAddClaudecodeKeyless(t *testing.T) {
 		t.Fatalf("keyless provider must not claim a stored credential: %+v", pc)
 	}
 
-	// add-cloud with a mistakenly-supplied key: succeeds, key NOT stored.
 	status2, err := mc.AddCloudModel("claudecode", "sk-oops")
 	if err != nil {
 		t.Fatalf("AddCloudModel keyless: %v", err)
@@ -55,19 +49,15 @@ func TestAddClaudecodeKeyless(t *testing.T) {
 		t.Fatal("stray key must not be stored")
 	}
 
-	// Keyed kinds unchanged: anthropic without a key still errors.
 	if _, err := mc.AddCloudModel("anthropic", ""); err == nil {
 		t.Fatal("anthropic without key must error")
 	}
 
-	// Non-catalog names still require an endpoint.
 	if _, err := mc.AddModel("mybox", "", ""); err == nil {
 		t.Fatal("empty endpoint for a non-catalog name must error")
 	}
 }
 
-// The claudecode kind exposes the Claude CLI's full effort ladder (max is a
-// real level there), while Fugu keeps its high/xhigh pair with max aliased.
 func TestReasoningLevelsPerKind(t *testing.T) {
 	got := reasoningLevelsForKind("claudecode")
 	want := []string{"low", "medium", "high", "xhigh", "max"}
@@ -84,8 +74,6 @@ func TestReasoningLevelsPerKind(t *testing.T) {
 	}
 }
 
-// SetReasoningEffort on an active claudecode provider: max passes through
-// un-aliased, low is legal, and the value persists per-provider.
 func TestSetReasoningEffortClaudecode(t *testing.T) {
 	dir := t.TempDir()
 	lc := &launchConfig{
@@ -123,8 +111,6 @@ func TestSetReasoningEffortClaudecode(t *testing.T) {
 	}
 }
 
-// ListProviderModels for claudecode returns the static CLI aliases instead
-// of attempting an HTTP catalog fetch against the discovery sentinel.
 func TestListProviderModelsClaudecode(t *testing.T) {
 	dir := t.TempDir()
 	lc := &launchConfig{

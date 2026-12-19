@@ -17,14 +17,6 @@ import (
 	"tenant/internal/plugins/onepassword"
 )
 
-// onepasswordPlugin declares 1Password: the agent lists vaults and items,
-// reads one secret at a time through an op:// reference, and keeps new
-// credentials. It signs in one of four ways (the auth setting): a service
-// account token through the op command-line tool, pasted or created once
-// through the 1Password app (desktop_setup), a self-hosted Connect server's
-// REST API, or the 1Password desktop app on this machine, which asks the
-// person there each time. A token is a stored secret or an environment variable;
-// there is deliberately no token flag (shell history, the task XML).
 func onepasswordPlugin() *pluginDescriptor {
 	return &pluginDescriptor{
 		ID:        "onepassword",
@@ -48,9 +40,9 @@ func onepasswordPlugin() *pluginDescriptor {
 		Configure:   onepasswordSkillKind,
 		SetupOrder:  11,
 		Actions: map[string]string{
-			onepassword.ActionReveal:  catEgress,      // a secret enters the model's context
-			onepassword.ActionWrite:   catWrite,       // op_create, op_edit
-			onepassword.ActionArchive: catDestructive, // op_delete; a nil confirm denies it
+			onepassword.ActionReveal:  catEgress,
+			onepassword.ActionWrite:   catWrite,
+			onepassword.ActionArchive: catDestructive,
 		},
 		StubHint: "run `/configure onepassword` (pick how it signs in), then `/enable onepassword`",
 		Doctor: []doctorCheck{
@@ -64,19 +56,13 @@ func onepasswordPlugin() *pluginDescriptor {
 	}
 }
 
-// The ways the plugin signs in: the auth setting.
 const (
-	opAuthService = "service_account" // a service account token through op (the default)
-	opAuthConnect = "connect"         // a self-hosted Connect server's REST API
-	opAuthDesktop = "desktop"         // the 1Password app on this machine asks the person there
-	// opAuthSetup: the person approves the 1Password app's prompt once, while
-	// configuring, and Tenant creates a service account with it; from then on
-	// the plugin signs in with that account's token and asks nobody.
-	opAuthSetup = "desktop_setup"
+	opAuthService = "service_account"
+	opAuthConnect = "connect"
+	opAuthDesktop = "desktop"
+	opAuthSetup   = "desktop_setup"
 )
 
-// onepasswordAuth is the sign-in mode a settings map names. Blank is a
-// service account: what every install from before the setting has.
 func onepasswordAuth(settings map[string]string) string {
 	switch a := strings.ToLower(strings.TrimSpace(settings["auth"])); a {
 	case opAuthConnect, opAuthDesktop, opAuthSetup:
@@ -85,8 +71,6 @@ func onepasswordAuth(settings map[string]string) string {
 	return opAuthService
 }
 
-// onepasswordFlags are the plugin's launch flags. Everything but the two
-// switches is a setting folded in by ApplyConfig.
 type onepasswordFlags struct {
 	on          bool
 	allowWrite  bool
@@ -97,7 +81,6 @@ type onepasswordFlags struct {
 	vaults      string
 }
 
-// settings is the flags as the settings map the builders read.
 func (f *onepasswordFlags) settings() map[string]string {
 	return map[string]string{"auth": f.auth, "account": f.account, "connect_host": f.connectHost, "op_path": f.opPath, "vaults": f.vaults}
 }
@@ -128,7 +111,6 @@ func applyOnePasswordConfig(pf *pluginFlags, s savedConfig) {
 	f.vaults = firstNonEmpty(f.vaults, s.get("vaults"))
 }
 
-// splitVaults parses the comma-separated vaults setting.
 func splitVaults(s string) []string {
 	var out []string
 	for _, v := range strings.Split(s, ",") {
@@ -139,28 +121,18 @@ func splitVaults(s string) []string {
 	return out
 }
 
-// onepasswordRevealed hands a value op_read returned to the log book's
-// scrubber, under the reference's name, so no log line ever carries it.
 func onepasswordRevealed(reference, value string) {
 	logs.AddSecrets(map[string]string{"onepassword:" + reference: value})
 }
 
-// onepasswordBackend builds the backend the saved settings name.
 func onepasswordBackend(cfgDir string, settings map[string]string) (onepassword.Backend, error) {
 	creds, _ := loadCredentials(cfgDir)
 	return onepasswordBackendFrom(creds, settings)
 }
 
-// onepasswordBackendFrom builds the backend for the sign-in mode in settings.
-// The mode comes from the settings alone: an environment variable supplies
-// the credential for the mode chosen (and wins over the stored one, as the
-// integrations page says for every plugin), it never chooses the mode.
 func onepasswordBackendFrom(creds *credentials, settings map[string]string) (onepassword.Backend, error) {
 	switch onepasswordAuth(settings) {
 	case opAuthConnect:
-		// The address and the token are one pair: both from the environment,
-		// or both as stored, so a stored token is never sent to an address
-		// that only an environment variable named.
 		host, token := strings.TrimSpace(os.Getenv("OP_CONNECT_HOST")), strings.TrimSpace(os.Getenv("OP_CONNECT_TOKEN"))
 		if host == "" || token == "" {
 			host, token = strings.TrimSpace(settings["connect_host"]), strings.TrimSpace(creds.Get(skillSecretID("onepassword", "connect_token")))
@@ -174,9 +146,6 @@ func onepasswordBackendFrom(creds *credentials, settings map[string]string) (one
 		}
 		return c, nil
 	case opAuthDesktop:
-		// The app's approval covers every vault the person can see, their
-		// private one included. The allowlist is the only fence, so it is
-		// not optional here.
 		if len(splitVaults(settings["vaults"])) == 0 {
 			return nil, fmt.Errorf("%w yet - desktop sign-in reaches every vault of the account, so the vaults the agent may use must be named; run `/configure onepassword`", errNotConfigured)
 		}
@@ -186,8 +155,6 @@ func onepasswordBackendFrom(creds *credentials, settings map[string]string) (one
 		}
 		return cli, nil
 	}
-	// A service account, whether its token was pasted or created through the
-	// desktop app (opAuthSetup): the same token, the same sign-in.
 	token := strings.TrimSpace(os.Getenv("OP_SERVICE_ACCOUNT_TOKEN"))
 	if token == "" {
 		token = strings.TrimSpace(creds.Get(skillSecretID("onepassword", "token")))
@@ -205,7 +172,6 @@ func onepasswordBackendFrom(creds *credentials, settings map[string]string) (one
 	return cli, nil
 }
 
-// buildOnePassword makes the plugin from its settings.
 func buildOnePassword(e *pluginEnv, settings map[string]string, allowWrite bool) (plugin, error) {
 	be, err := onepasswordBackend(e.c.cfgDir, settings)
 	if err != nil {
@@ -223,21 +189,10 @@ func buildOnePassword(e *pluginEnv, settings map[string]string, allowWrite bool)
 	return onepassword.NewDispatcher(be, policy), nil
 }
 
-// onepasswordPresent reports whether a turn has a person who can be asked,
-// which desktop sign-in needs: the 1Password app asks whoever is at this
-// machine (an operator signed in to its dashboard from elsewhere counts, as
-// for the screen tools, though the prompt still comes up on this machine). A
-// cron job, a Discord or iMessage turn, a script with the dashboard's API key
-// and a turn nobody marked (an alert's investigation, an eval, an MCP client)
-// have nobody, and must not raise a prompt on an empty desk. It is the screen
-// tools' rule (operatorTurn): a turn the terminal app or a signed-in
-// dashboard started, or one of theirs started (TEN-634).
 func onepasswordPresent(ctx context.Context) bool {
 	return operatorTurn(ctx)
 }
 
-// launchOnePassword builds the plugin from the launch flags (and the saved
-// settings ApplyConfig folded in).
 func launchOnePassword(_ context.Context, e *pluginEnv) ([]plugin, func(), error) {
 	f := onepasswordFlagsOf(e.pf)
 	if !f.on {
@@ -250,7 +205,6 @@ func launchOnePassword(_ context.Context, e *pluginEnv) ([]plugin, func(), error
 	return []plugin{p}, nil, nil
 }
 
-// onepasswordSettings is the plugin's saved settings; nil when it has none.
 func onepasswordSettings(lc *launchConfig) map[string]string {
 	if lc == nil {
 		return nil
@@ -261,8 +215,6 @@ func onepasswordSettings(lc *launchConfig) map[string]string {
 	return nil
 }
 
-// activateOnePassword builds the plugin from /configure-saved settings on
-// its first /enable, so enabling it mid-session needs no relaunch.
 func activateOnePassword(_ context.Context, e *pluginEnv) (plugin, func(), error) {
 	lc, err := loadLaunchConfig(e.c.cfgDir)
 	if err != nil {
@@ -277,8 +229,6 @@ func activateOnePassword(_ context.Context, e *pluginEnv) (plugin, func(), error
 	return p, func() {}, nil
 }
 
-// onepasswordIdentity words who a sign-in is, for doctor, the configure
-// probe and `tenant onepassword whoami`.
 func onepasswordIdentity(be onepassword.Backend, id onepassword.Identity) string {
 	switch b := be.(type) {
 	case *onepassword.Connect:
@@ -296,8 +246,6 @@ func onepasswordIdentity(be onepassword.Backend, id onepassword.Identity) string
 	return firstNonEmpty(id.URL, "1Password")
 }
 
-// plainHTTPOffHost reports whether a Connect address is plain http to
-// another machine: the token would cross the network unencrypted.
 func plainHTTPOffHost(host string) bool {
 	u, err := url.Parse(host)
 	if err != nil || u.Scheme != "http" {
@@ -311,8 +259,6 @@ func plainHTTPOffHost(host string) bool {
 	return ip == nil || !ip.IsLoopback()
 }
 
-// accountOffered reports whether the 1Password app holds the account the
-// settings name (a sign-in address or an id); no name means any one account.
 func accountOffered(accounts []onepassword.Account, want string) bool {
 	want = strings.TrimSpace(want)
 	if want == "" {
@@ -330,10 +276,6 @@ func accountOffered(accounts []onepassword.Account, want string) bool {
 	return false
 }
 
-// checkOnePassword is the doctor check: the sign-in the settings name works.
-// Offline is a WARN, so an offline diagnostic still passes the checks that
-// matter. With desktop sign-in it asks only which accounts the app offers:
-// doctor must never put an approval prompt on someone's screen.
 func checkOnePassword(ctx context.Context, e *doctorEnv) checkResult {
 	if e.lc == nil || e.lc.Skills == nil {
 		return checkResult{Status: statusSkip, Detail: "onepassword plugin not configured"}

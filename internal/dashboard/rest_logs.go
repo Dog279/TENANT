@@ -1,21 +1,5 @@
 package dashboard
 
-// rest_logs.go is the LIVE LOGGING API over the unified log book: the JSON
-// surface external add-ons, sidecar scripts and the `tenant log` CLI use to
-// read the folders and to write lines into them. A source is created on first
-// write — folder on disk, log on the Logs page — so a new subsystem or a
-// custom automation joins the audited record with a single POST and no rebuild.
-// Auth is the same Bearer token as every other /api route.
-//
-//	GET  /api/logs                      → {"root": "...", "sources": [{name, native, count, last_at, err}]}
-//	GET  /api/logs/{source}             → {"source": "x", "files": [{name, size, mod_time}]}
-//	GET  /api/logs/{source}/{name}      → the raw file (text/plain)
-//	POST /api/logs/{source}             ← {"level": "info", "msg": "...", "fields": {"k": "v"}}  (or a text/plain body = the message)
-//
-// Tenant's own sources (turns, approvals, system, …: logs.Builtin) are
-// refused, and an `ev` field is dropped: only Tenant files turn events, so an
-// outside line can never pass for an approval or a tool call.
-
 import (
 	"encoding/json"
 	"fmt"
@@ -55,8 +39,6 @@ type restLogFilesResponse struct {
 	Files  []restLogFile `json:"files"`
 }
 
-// restLogWrite is the POST body. Level defaults to info; msg is required
-// (or the whole body when it is text/plain); fields are free-form strings.
 type restLogWrite struct {
 	Level  string            `json:"level,omitempty"`
 	Msg    string            `json:"msg"`
@@ -108,8 +90,6 @@ func (s *Server) handleLogFiles(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// handleLogFile serves one on-disk log file as plain text (inline for a
-// browser tab; ?download=1 for an attachment). Names are validated by the hub.
 func (s *Server) handleLogFile(w http.ResponseWriter, r *http.Request) {
 	if s.logs == nil {
 		http.Error(w, "log files unavailable", http.StatusNotFound)
@@ -133,13 +113,10 @@ func (s *Server) handleLogFile(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.Copy(w, rc)
 }
 
-// builtinSourceErr is the refusal for a write into one of Tenant's own sources.
 func builtinSourceErr(name string) string {
 	return fmt.Sprintf("source %q is one of Tenant's own logs; pick another name", name)
 }
 
-// handleLogWrite files one line into the named source, creating it on first
-// use. Accepts JSON (restLogWrite) or a text/plain body (the message).
 func (s *Server) handleLogWrite(w http.ResponseWriter, r *http.Request) {
 	src := logs.NormalizeSource(r.PathValue("source"))
 	if src == "" {
@@ -199,14 +176,12 @@ func (s *Server) handleLogWrite(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "fields: keys are 1-64 chars with no spaces, quotes or '='")
 			return
 		}
-		if k == "ev" || k == "event" { // only Tenant files turn and catalogued events
+		if k == "ev" || k == "event" {
 			continue
 		}
 		e.Fields = append(e.Fields, logs.Field{Key: k, Value: req.Fields[k]})
 	}
 	s.logs.LogExternal(e)
-	// Mirror onto the live broker so an open TUI feed sees the line too, as
-	// add-on events always have.
 	if s.broker != nil {
 		s.broker.Publish(agent.Event{Kind: agent.EventAddon, Agent: src, Source: src, Text: req.Msg, IsErr: lvl >= slog.LevelError})
 	}

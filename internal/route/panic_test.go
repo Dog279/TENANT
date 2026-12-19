@@ -14,9 +14,6 @@ type panicClassifier struct{}
 
 func (panicClassifier) Classify(context.Context, string) (Signal, error) { panic("classifier bug") }
 
-// Each guard logs the panic it contains, with the stack, through slog's
-// default logger (TEN-365); the annotator's guard used to swallow it. Not
-// parallel: it swaps the process-wide default logger.
 func TestPanicGuardsLogTheStack(t *testing.T) {
 	var buf bytes.Buffer
 	prev, prevOut, prevFlags := slog.Default(), log.Writer(), log.Flags()

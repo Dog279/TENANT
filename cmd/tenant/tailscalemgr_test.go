@@ -6,8 +6,6 @@ import (
 	"testing"
 )
 
-// fakeTSCLI scripts the tailscale CLI: it records every invocation and returns
-// canned combined-output / error keyed by the space-joined args.
 type fakeTSCLI struct {
 	calls [][]string
 	resp  map[string]string
@@ -49,7 +47,7 @@ func TestTailscale_StatusConnectedNotServing(t *testing.T) {
 	if !st.Installed || !st.LoggedIn {
 		t.Fatalf("want installed+loggedIn, got %+v", st)
 	}
-	if st.DNSName != "host.tailnet-name.ts.net" { // trailing dot trimmed
+	if st.DNSName != "host.tailnet-name.ts.net" {
 		t.Errorf("DNSName not trimmed: %q", st.DNSName)
 	}
 	if st.URL != "https://host.tailnet-name.ts.net/" {
@@ -72,7 +70,7 @@ func TestTailscale_StatusServing(t *testing.T) {
 }
 
 func TestTailscale_StatusNotInstalled(t *testing.T) {
-	st, _ := newTSMgr(&fakeTSCLI{}, "").Status() // empty bin = not found
+	st, _ := newTSMgr(&fakeTSCLI{}, "").Status()
 	if st.Installed || st.LoggedIn {
 		t.Fatalf("empty bin must report not-installed: %+v", st)
 	}
@@ -126,9 +124,6 @@ func TestTailscale_Unserve(t *testing.T) {
 	}
 }
 
-// TEN-233 persistence: a successful serve records the choice; a FAILED serve
-// (e.g. tailscale not connected) must NOT flip the persisted intent; unserve
-// records off.
 func TestTailscale_PersistsChoice(t *testing.T) {
 	f := &fakeTSCLI{resp: map[string]string{
 		"status --json":   tsRunningJSON,
@@ -153,7 +148,6 @@ func TestTailscale_PersistsChoice(t *testing.T) {
 		t.Fatalf("unserve must persist false: %v", saved)
 	}
 
-	// A serve that fails preconditions must NOT persist (intent unchanged).
 	fDown := &fakeTSCLI{resp: map[string]string{"status --json": `{"BackendState":"Stopped","Self":{}}`}}
 	mDown := newTSMgr(fDown, "tailscale")
 	var savedDown []bool
@@ -166,8 +160,6 @@ func TestTailscale_PersistsChoice(t *testing.T) {
 	}
 }
 
-// TEN-332: a successful serve trusts the tailnet name on the dashboard, unserve
-// clears it, and a serve that fails trusts nothing.
 func TestTailscale_ServeTrustsTailnetHost(t *testing.T) {
 	f := &fakeTSCLI{resp: map[string]string{
 		"status --json":   tsRunningJSON,

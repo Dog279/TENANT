@@ -16,11 +16,6 @@ import (
 	"tenant/internal/toolmux"
 )
 
-// Every agent this package builds, and every deps struct or TeamConfig that
-// builds agents later, takes config.json's lazy_tools (TEN-687):
-// one left out would load tools on demand above 40 tools even when the
-// operator set "lazy_tools": false. A source scan, so a new constructor
-// that forgets the field fails here.
 func TestLazyTools_EveryAgentConfigSetsIt(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil {
@@ -66,9 +61,6 @@ func TestLazyTools_EveryAgentConfigSetsIt(t *testing.T) {
 	}
 }
 
-// lazyCarrier names the field that carries lazy_tools in a literal of type
-// expr: agent.Config itself, and the deps structs and TeamConfig that hand it
-// to the agents they build.
 func lazyCarrier(expr ast.Expr) (string, bool) {
 	switch t := expr.(type) {
 	case *ast.SelectorExpr:
@@ -86,12 +78,6 @@ func lazyCarrier(expr ast.Expr) (string, bool) {
 	return "", false
 }
 
-// Every tool registry type in this package forwards the core tools (TEN-687).
-// One that does not hides them from the agent, which then keeps the whole
-// catalog with on-demand loading on: the eval measured the tools array GROW
-// by the two meta-tools and the catalog, because the composite, the
-// restricted view, the Discord registry and the eval overlay did not
-// forward CoreTools. A type with the registry's Search method must have one.
 func TestLazyTools_EveryRegistryForwardsCoreTools(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil {
@@ -138,8 +124,6 @@ func TestLazyTools_EveryRegistryForwardsCoreTools(t *testing.T) {
 	}
 }
 
-// isRegistrySearch reports whether ft is Search(context.Context, []float32,
-// int) ([]model.ToolSpec, error), agent.ToolRegistry's method.
 func isRegistrySearch(ft *ast.FuncType) bool {
 	var params []string
 	for _, f := range ft.Params.List {
@@ -152,8 +136,6 @@ func isRegistrySearch(ft *ast.FuncType) bool {
 		ft.Results != nil && len(ft.Results.List) == 2 && types.ExprString(ft.Results.List[0].Type) == "[]model.ToolSpec"
 }
 
-// The main agent's composite offers the core tools of both muxes, local first
-// and without a duplicate, and nothing else (TEN-687).
 func TestCompositeCoreTools(t *testing.T) {
 	spec := func(n string) model.ToolSpec {
 		return model.ToolSpec{Name: n, Description: n, Parameters: json.RawMessage(`{}`)}

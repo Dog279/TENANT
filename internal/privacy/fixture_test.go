@@ -16,17 +16,8 @@ import (
 	"tenant/internal/runtrace"
 )
 
-// now is the fixture's present.
 var now = time.Date(2026, 9, 26, 12, 0, 0, 0, time.UTC)
 
-// fixture is a small install with one of everything a forget touches:
-//
-//	sess_a (May):  e1 "my address is 221B Baker Street" (run-1), e2 weather (run-2)
-//	sess_b (June): e3 "I like Go" (run-3)
-//	sess_c (Sep):  e4 by agent "researcher"
-//	facts: f1 address [e1], f2 likes Go [e3] (pinned), f3 weather+London [e1 e2], f4 imported, no sources
-//	sme: one section citing f1 and f2
-//	skills: weather-check (run-2), address-lookup (mentions Baker)
 type fixture struct {
 	d  Data
 	ep map[string]int64
@@ -69,11 +60,9 @@ func newFixture(t *testing.T) *fixture {
 	runs, err := runtrace.Open(fx.d.path(runsDB), runtrace.Config{MaxAge: -1, MaxCount: -1})
 	must(err)
 	for _, tr := range turns {
-		// The archive gets the turn's events, a tool call in the middle.
 		must(aw.Append(archive.Event{Timestamp: tr.at, AgentID: tr.agent, SessionID: tr.session, Role: "user", Content: tr.prompt}))
 		output := "tool output for " + tr.prompt
 		if tr.name == "e2" {
-			// A tool result elsewhere in the session repeats the address.
 			output = "weather near 221B Baker Street: sunny"
 		}
 		must(aw.Append(archive.Event{Timestamp: tr.at.Add(time.Second), AgentID: tr.agent, SessionID: tr.session, Role: "tool",
@@ -86,7 +75,6 @@ func newFixture(t *testing.T) *fixture {
 		run := runtrace.Run{TraceID: tr.run, AgentID: tr.agent, SessionID: tr.session, Source: "test", StartedAt: tr.at, Outcome: "ok"}
 		must(runs.Start(ctx, run))
 		if tr.name == "e4" {
-			// Only the run record knows this; the episode never says it.
 			run.ToolCalls = []runtrace.ToolCall{{Name: "web_search", Arguments: `{"q":"secret-project roadmap"}`, Outcome: "ok"}}
 			must(runs.Finish(ctx, run))
 		}
@@ -117,7 +105,6 @@ func newFixture(t *testing.T) *fixture {
 
 	sk, err := skills.Open(fx.d.path(skillsDB))
 	must(err)
-	// weather-check's first version mentioned the address; its history keeps it.
 	_, err = sk.Upsert(ctx, &skills.Skill{AgentID: "main", Name: "weather-check", Description: "check the weather", Recipe: "look out of 221B Baker Street",
 		Status: "live", Enabled: true, EmbedderID: "t/3", Embedding: vec(), SourceRunIDs: []string{"run-2"}})
 	must(err)

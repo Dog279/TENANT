@@ -9,10 +9,6 @@ import (
 	"testing"
 )
 
-// loopbackPart reports whether s, a Host or a peer address, names this
-// computer once any port and brackets are taken off: a loopback address, or
-// (name) localhost. It is read here with net/netip, where the dashboard reads
-// it with net: the two must agree on every request that is let through.
 func loopbackPart(s string, name bool) bool {
 	h := s
 	if i := strings.LastIndexByte(s, ':'); i >= 0 && (strings.HasSuffix(s[:i], "]") || strings.Count(s, ":") == 1) {
@@ -20,8 +16,6 @@ func loopbackPart(s string, name bool) bool {
 	}
 	h = strings.TrimSuffix(strings.TrimPrefix(h, "["), "]")
 	if name {
-		// A Host may end in the root's dot: "localhost." and "127.0.0.1." are
-		// the same names to a browser as without it.
 		if h = strings.TrimSuffix(h, "."); strings.ToLower(h) == "localhost" {
 			return true
 		}
@@ -32,22 +26,14 @@ func loopbackPart(s string, name bool) bool {
 
 var proxyHeader = regexp.MustCompile(`(?i)^(forwarded|via|x-forwarded-.*|x-real-.*|tailscale-.*|cf-.*)$`)
 
-// Where a fleet machine may be confirmed is decided from what a request says
-// of itself: its Host, the address it came from, its headers and its cookie.
-// However those are spelled, a request counts as the browser on the computer
-// running Tenant only if it came from a loopback address, names the dashboard
-// by a loopback name with nothing of a URL in it, carries no proxy's header,
-// and holds the live session. (What follows the name's colon is not read
-// here: net/http refuses a Host that is not one before any handler, and a
-// form's Origin has to match it to the letter.)
 func FuzzAtThisComputer(f *testing.F) {
 	for _, seed := range [][5]string{
 		{"127.0.0.1:9770", "127.0.0.1:50000", "", "", testSession},
 		{"localhost:9770", "[::1]:50000", "Accept", "text/html", testSession},
 		{"[::1]:9770", "[::ffff:127.0.0.1]:1", "", "", testSession},
 		{"LOCALHOST.:9770", "127.0.0.1:50000", "", "", testSession},
-		{"127.0.0.0.", "127.0.0.0", "0", "0", testSession}, // found by this fuzz: a dotted address, all of 127/8
-		{"loCAlhost: 0", "127.0.0.1", "", "", testSession}, // found by this fuzz: the port is not read, the name is
+		{"127.0.0.0.", "127.0.0.0", "0", "0", testSession},
+		{"loCAlhost: 0", "127.0.0.1", "", "", testSession},
 		{"box.tailnet.ts.net", "127.0.0.1:50000", "X-Forwarded-For", "100.64.0.7", testSession},
 		{"127.0.0.1:9770", "127.0.0.1:50000", "x-forwarded-for", "203.0.113.9", testSession},
 		{"127.0.0.1:9770", "127.0.0.1:50000", "X-Forwarded-For ", "203.0.113.9", testSession},
@@ -76,7 +62,7 @@ func FuzzAtThisComputer(f *testing.F) {
 		r := httptest.NewRequest(http.MethodPost, "/fleet/confirm", nil)
 		r.Host, r.RemoteAddr, r.Header = host, remote, http.Header{}
 		if name != "" {
-			r.Header[name] = []string{value} // as it is spelled, canonical or not
+			r.Header[name] = []string{value}
 		}
 		r.Header.Add("Cookie", dashCookieName+"="+cookie)
 		if !s.atThisComputer(r) {

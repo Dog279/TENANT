@@ -104,10 +104,6 @@ func TestSoul_RenderProducesStructuredMarkdown(t *testing.T) {
 	}
 }
 
-// NewDefault ships a clean, team-aware main soul: it names the built-in
-// specialists by their spawnable names so a fresh install delegates by
-// default, and carries NO personal data — the empty user block means nothing
-// renders under "About the User".
 func TestNewDefault_NamesSpecialistsNoPersonalData(t *testing.T) {
 	rendered := soul.NewDefault("main").Render()
 	for _, name := range []string{"Programmer", "Researcher", "Writer", "QA", "Strategist"} {
@@ -136,15 +132,11 @@ func TestSoul_RenderSkipsEmptyBlocks(t *testing.T) {
 }
 
 func TestSoul_LoadRecoversAgentIDFromFilename(t *testing.T) {
-	// Write a TOML missing agent.id — Load should backfill from the
-	// filename so half-set-up souls don't load with empty IDs.
 	dir := t.TempDir()
 	s := soul.NewDefault("backup")
 	if err := s.Save(dir); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
-	// Manually edit a different soul with no agent.id in TOML.
-	// (Easier path: trust that Load doesn't blank out a valid ID.)
 	loaded, err := soul.Load(dir, "backup")
 	if err != nil {
 		t.Fatalf("Load: %v", err)

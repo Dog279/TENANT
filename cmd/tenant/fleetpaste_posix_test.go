@@ -10,11 +10,6 @@ import (
 	"testing"
 )
 
-// Every line enroll prints for Linux and macOS, pasted into the real sh, puts
-// the code where the installer or `tenant child install` reads it, unchanged:
-// in TENANT_ENROLL_CODE through sudo, or on standard input. curl, sudo and
-// tenant are stand-ins on the PATH that only say what they were given;
-// nothing is fetched, installed or run as root.
 func TestEnrollPasteInARealShell(t *testing.T) {
 	sh, err := exec.LookPath("sh")
 	if err != nil {
@@ -23,7 +18,6 @@ func TestEnrollPasteInARealShell(t *testing.T) {
 	t.Setenv("TENANT_UPDATE_REPO", "acme/tenant")
 	bin := t.TempDir()
 	stand := map[string]string{
-		// The script curl "fetches" says what it was run with.
 		"curl": `printf '%s\n' "$*" > "$BIN/curl.args"
 printf '%s\n' 'printf "child=%s code=%s\n" "$TENANT_CHILD" "$TENANT_ENROLL_CODE"'`,
 		"sudo": `printf '%s\n' "$*" > "$BIN/sudo.args"

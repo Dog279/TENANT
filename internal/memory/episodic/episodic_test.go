@@ -41,7 +41,6 @@ func TestOpenCreatesPrivateDatabase(t *testing.T) {
 
 func mkStore(t *testing.T) *episodic.Store {
 	t.Helper()
-	// Use an on-disk DB under TempDir so file-rotation behavior matches prod.
 	path := filepath.Join(t.TempDir(), "test.db")
 	s, err := episodic.Open(path)
 	if err != nil {
@@ -66,8 +65,6 @@ func mkEpisode(content string, embedding []float32) *episodic.Episode {
 	}
 }
 
-// orthogonal vectors of arbitrary "topic" — used to make cosine
-// scores deterministic in tests.
 func vecGo() []float32     { return []float32{1, 0, 0, 0, 0, 0, 0, 0} }
 func vecPython() []float32 { return []float32{0, 1, 0, 0, 0, 0, 0, 0} }
 func vecRust() []float32   { return []float32{0, 0, 1, 0, 0, 0, 0, 0} }
@@ -141,12 +138,6 @@ func TestStore_InsertWithToolCalls(t *testing.T) {
 	}
 }
 
-// Get must tolerate a corrupt tool_calls / tags JSON blob in a stored row —
-// the episode's prompt/response are independently useful and a single bad
-// row should not block hydrate (which would block retrieval, which would
-// block /research and every agent turn). A live trigger: an earlier
-// model-output bug wrote literal "garbage" into tool_calls and surfaced
-// months later as `assemble … invalid character 'g'`.
 func TestStore_GetTolerantToCorruptToolCallsJSON(t *testing.T) {
 	s := mkStore(t)
 	ctx := context.Background()
@@ -155,7 +146,6 @@ func TestStore_GetTolerantToCorruptToolCallsJSON(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Insert: %v", err)
 	}
-	// Poison the row directly — simulate what the live corrupt rows look like.
 	if _, err := s.DB().ExecContext(ctx,
 		"UPDATE episodes SET tool_calls = ?, tags = ? WHERE id = ?",
 		"garbage not json", "{also bad", id); err != nil {
@@ -194,7 +184,6 @@ func TestStore_TombstoneHidesFromSearch(t *testing.T) {
 	if err := s.Tombstone(ctx, id); err != nil {
 		t.Fatalf("Tombstone: %v", err)
 	}
-	// Get still returns the episode (audit path).
 	ep, err := s.Get(ctx, id)
 	if err != nil {
 		t.Fatalf("Get after Tombstone: %v", err)
@@ -202,7 +191,6 @@ func TestStore_TombstoneHidesFromSearch(t *testing.T) {
 	if !ep.Tombstoned {
 		t.Fatal("Tombstoned flag not set")
 	}
-	// Search must NOT find it.
 	hits, err := s.Search(ctx, episodic.Query{Embedding: vecGo(), K: 10})
 	if err != nil {
 		t.Fatalf("Search: %v", err)
@@ -254,7 +242,6 @@ func TestStore_CountExcludeTombstoned(t *testing.T) {
 func TestSearch_VectorOnly(t *testing.T) {
 	s := mkStore(t)
 	ctx := context.Background()
-	// Insert orthogonal episodes: query for vecGo should rank "go" first.
 	_, _ = s.Insert(ctx, mkEpisode("about python", vecPython()))
 	_, _ = s.Insert(ctx, mkEpisode("about rust", vecRust()))
 	goID, _ := s.Insert(ctx, mkEpisode("about golang", vecGo()))
@@ -292,7 +279,6 @@ func TestSearch_FTSOnly(t *testing.T) {
 func TestSearch_HybridFusion(t *testing.T) {
 	s := mkStore(t)
 	ctx := context.Background()
-	// "golang concurrency" wins both signals — should fuse to top.
 	_, _ = s.Insert(ctx, mkEpisode("python decorators", vecPython()))
 	hybridID, _ := s.Insert(ctx, mkEpisode("golang concurrency model", vecGo()))
 	_, _ = s.Insert(ctx, mkEpisode("rust ownership", vecRust()))
@@ -311,9 +297,6 @@ func TestSearch_HybridFusion(t *testing.T) {
 	if hits[0].VecRank != 1 || hits[0].FTSRank != 1 {
 		t.Errorf("hybrid top should rank 1 in both: vec=%d fts=%d", hits[0].VecRank, hits[0].FTSRank)
 	}
-	// Fusion = 0.7*cosine + 0.3*(1/ftsRank). The hybrid winner shares
-	// vecGo exactly (cosine ~1) and is FTS rank 1, so its score must be
-	// the max and clearly above the vec-only / fts-only candidates.
 	if hits[0].Score <= 0 {
 		t.Errorf("top hit score = %v, want > 0", hits[0].Score)
 	}
@@ -437,11 +420,8 @@ func TestSearch_EmptyDBReturnsNoHitsNoError(t *testing.T) {
 func TestSearch_FTSAndVecDifferentHits(t *testing.T) {
 	s := mkStore(t)
 	ctx := context.Background()
-	// Episode A: keyword match, no vec match (orthogonal).
 	a, _ := s.Insert(ctx, mkEpisode("matching keyword golang", vecRust()))
-	// Episode B: vec match, no keyword match.
 	b, _ := s.Insert(ctx, mkEpisode("unrelated topic", vecGo()))
-	// Both should appear in hybrid search.
 	hits, err := s.Search(ctx, episodic.Query{
 		Embedding: vecGo(),
 		Keywords:  "golang",
@@ -495,10 +475,6 @@ func TestEmbedding_RoundtripPreservesValues(t *testing.T) {
 	}
 }
 
-// TestSearch_AgentGlob — TEN-45.
-// An agent-id ending in `*` matches all episodes whose agent_id starts
-// with the prefix. This is how the assembler's filterAgent expands
-// "main" → ["main", "main-*"] so an orchestrator sees its sub-agents.
 func TestSearch_AgentGlob(t *testing.T) {
 	s := mkStore(t)
 	ctx := context.Background()
@@ -510,7 +486,7 @@ func TestSearch_AgentGlob(t *testing.T) {
 		{"main-researcher-1", episodic.VisibilityShared},
 		{"main-researcher-2", episodic.VisibilityShared},
 		{"other", episodic.VisibilityShared},
-		{"otherthing", episodic.VisibilityShared}, // ensure "main-" prefix doesn't false-match "other"
+		{"otherthing", episodic.VisibilityShared},
 	}
 	for _, c := range cases {
 		ep := mkEpisode("about golang", vecGo())
@@ -520,8 +496,6 @@ func TestSearch_AgentGlob(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Query as orchestrator: ["main", "main-*"] should return self + sub-agents,
-	// NOT "other" or "otherthing".
 	hits, err := s.Search(ctx, episodic.Query{
 		AgentIDs:   []string{"main", "main-*"},
 		Visibility: []string{episodic.VisibilityShared},
@@ -542,19 +516,14 @@ func TestSearch_AgentGlob(t *testing.T) {
 	}
 }
 
-// TestSearch_GlobRespectsVisibility — TEN-45.
-// A sub-agent's PRIVATE episode does NOT cross to the orchestrator's
-// query — only shared episodes traverse the namespace boundary.
 func TestSearch_GlobRespectsVisibility(t *testing.T) {
 	s := mkStore(t)
 	ctx := context.Background()
-	// Orchestrator's own episode: shared.
 	ep1 := mkEpisode("about golang", vecGo())
 	ep1.AgentID, ep1.Visibility = "main", episodic.VisibilityShared
 	if _, err := s.Insert(ctx, ep1); err != nil {
 		t.Fatal(err)
 	}
-	// Sub-agent's PRIVATE episode: must not surface to orchestrator.
 	ep2 := mkEpisode("about golang", vecGo())
 	ep2.AgentID, ep2.Visibility = "main-researcher-1", episodic.VisibilityPrivate
 	if _, err := s.Insert(ctx, ep2); err != nil {

@@ -18,8 +18,6 @@ func TestAttributeAndAutoHeadingID(t *testing.T) {
 	testutil.DoTestCaseFile(markdown, "testdata/options-auto-heading-id.txt", t, testutil.ParseCliCaseArg()...)
 }
 
-// rawHTMLDelimiterCases are the emphasis cases whose Markdown is an HTML tag;
-// text in this copy (see README.md), so not run.
 var rawHTMLDelimiterCases = []int{126, 127, 128}
 
 func TestParseDelimiterSimple(t *testing.T) {

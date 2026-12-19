@@ -27,8 +27,6 @@ const (
 	TagRoutingError   = "route:routing_error=true"
 )
 
-// TurnOutcome is the prompt-free join between one decision and its completed
-// episode. Applied and RoutingError are deliberately post-decision facts.
 type TurnOutcome struct {
 	DecisionID   string
 	Mode         string
@@ -38,9 +36,6 @@ type TurnOutcome struct {
 	RoutingError bool
 }
 
-// Tags returns the post-turn route tags that are meaningful for an episode.
-// It is intentionally separate from Decision.Tags because application and
-// routing-error attribution are not known when the decision row is recorded.
 func (o TurnOutcome) Tags() []string {
 	tags := make([]string, 0, 5)
 	if strings.TrimSpace(o.DecisionID) != "" {
@@ -61,8 +56,6 @@ func (o TurnOutcome) Tags() []string {
 	return tags
 }
 
-// TurnOutcomeFromTags converts the route:* tags stored on an episode into the
-// graduation input. The bool is false when the episode has no route identity.
 func TurnOutcomeFromTags(tags []string, outcome string) (TurnOutcome, bool) {
 	got := TurnOutcome{Outcome: strings.TrimSpace(outcome)}
 	seen := false
@@ -92,13 +85,11 @@ func TurnOutcomeFromTags(tags []string, outcome string) (TurnOutcome, bool) {
 	return got, seen
 }
 
-// Graduation is the numeric go/no-go gate rendered by /route stats.
 type Graduation struct {
 	Pass     bool
 	Criteria []GraduationCriterion
 }
 
-// GraduationCriterion carries both machine-stable identity and operator text.
 type GraduationCriterion struct {
 	Key       string
 	Name      string
@@ -108,8 +99,6 @@ type GraduationCriterion struct {
 	Detail    string
 }
 
-// StatsWithOutcomes preserves all legacy aggregates and additionally evaluates
-// graduation from shadow classifier observations plus joined episode outcomes.
 func (e *Engine) StatsWithOutcomes(outcomes []TurnOutcome) Stats {
 	decisions := e.decisionsForStats()
 	stats := statsFromDecisions(decisions)

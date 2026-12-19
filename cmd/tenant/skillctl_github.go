@@ -1,14 +1,5 @@
 package main
 
-// skillctl_github.go is the /configure github surface (TEN-177): collect the
-// repo + a fine-grained PAT, validate the token against the live API, and
-// persist to launchConfig.Skills["github"] so the toolmux activator can build
-// the real plugin mid-session without a relaunch.
-//
-// The PAT is a Secret field, so it is masked on entry and stored in
-// credentials.json under skill:github:token - never in config.json, never in a
-// flag, never echoed back.
-
 import (
 	"context"
 	"fmt"
@@ -39,9 +30,6 @@ func githubSkillKind() skillKind {
 				Validate: validateGitHubToken,
 			},
 			{
-				// This is NOT "which repos are writable" - that is the per-repo
-				// :write flag. This only decides whether a write on an already
-				// writable repo still stops for a per-action approval.
 				Key: "allow_write", Default: "false",
 				Prompt: "On :write repos, perform writes WITHOUT a per-action approval prompt? " +
 					"(no = each write still asks; repos without :write are never writable either way)",
@@ -56,16 +44,11 @@ func githubSkillKind() skillKind {
 	}
 }
 
-// validateGitHubRepo rejects anything that is not owner/name, so a typo fails
-// at configure time rather than as a confusing 404 on the first tool call.
 func validateGitHubRepos(v string) error {
 	_, err := githubp.ParseRepos(v)
 	return err
 }
 
-// validateGitHubToken does a shape check only. The real check is the probe,
-// which asks GitHub. This just catches an obviously-wrong paste (a URL, a
-// username) before we spend a round trip on it.
 func validateGitHubToken(v string) error {
 	v = strings.TrimSpace(v)
 	if len(v) < 20 {
@@ -77,8 +60,6 @@ func validateGitHubToken(v string) error {
 	return nil
 }
 
-// probeGitHub validates the PAT against the live API and reports the repo it
-// resolved, so the operator sees exactly what the agent will be scoped to.
 func probeGitHub(ctx context.Context, creds *credentials, settings map[string]string, _ func() error) (string, error) {
 	repo := strings.TrimSpace(settings["repo"])
 	if repo == "" {
@@ -104,9 +85,6 @@ func probeGitHub(ctx context.Context, creds *credentials, settings map[string]st
 	if err != nil {
 		return "", err
 	}
-	// Resolve each repo's default branch: it proves the token can actually SEE
-	// every watched repo, which a bare /user check does not. A PAT scoped to
-	// only some of them fails here instead of at 08:00 in an unattended brief.
 	var lines []string
 	for _, r := range svc.Watched() {
 		branch, berr := svc.DefaultBranch(ctx, r)

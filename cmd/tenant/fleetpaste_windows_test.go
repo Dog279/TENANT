@@ -8,12 +8,6 @@ import (
 	"testing"
 )
 
-// Every line enroll prints for Windows, run by the real Windows PowerShell
-// (5.1, the one every Windows has), puts the code where install.ps1 or
-// `tenant child install` reads it, unchanged: in $env:TENANT_ENROLL_CODE, or
-// on the pipeline. irm and tenant are stand-ins that only say what they were
-// given (irm's alias is taken away first, and the script stops if it is
-// still there); nothing is fetched or installed.
 func TestEnrollPasteInWindowsPowerShell(t *testing.T) {
 	ps, err := exec.LookPath("powershell.exe")
 	if err != nil {

@@ -10,18 +10,11 @@ import (
 	"tenant/internal/model"
 )
 
-// A team_await TIMEOUT with sub-agents still active must report state and keep
-// the run open — it must NOT end the budget run (which cancels the run context
-// and executes every still-working sub-agent mid-task: the "terminated: team
-// await ended with N subagent(s) still active" kill observed live 2026-07-17).
-// The accounting window closes only once all children have joined.
 func TestTeamAwait_TimeoutKeepsRunAndWorkersAlive(t *testing.T) {
 	rt := newTeamRuntime(TeamConfig{OrchID: "main"})
 	ctx := context.Background()
 	rt.BeginRun(ctx)
 
-	// Simulate one ACTIVE sub-agent exactly as Spawn does: an acquired budget
-	// slot plus a running member whose done channel is still open.
 	agCtx, release, err := rt.budget.AcquireAgent()
 	if err != nil {
 		t.Fatalf("acquire agent: %v", err)
@@ -51,7 +44,6 @@ func TestTeamAwait_TimeoutKeepsRunAndWorkersAlive(t *testing.T) {
 	default:
 	}
 
-	// Worker finishes: the NEXT await joins it and closes the accounting window.
 	rt.mu.Lock()
 	m.status = "done"
 	m.result = "finished"

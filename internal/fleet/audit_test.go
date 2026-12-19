@@ -12,9 +12,6 @@ import (
 	"time"
 )
 
-// openAudit opens the audit log of the child in dir and closes it when the
-// test ends. Its lines for the system log go to the returned slice: no test
-// writes to this machine's own.
 func openAudit(t *testing.T, dir string) (*AuditLog, *[]string) {
 	t.Helper()
 	lines := new([]string)
@@ -26,7 +23,6 @@ func openAudit(t *testing.T, dir string) (*AuditLog, *[]string) {
 	return l, lines
 }
 
-// fill writes n call records and returns the hash of each.
 func fill(t *testing.T, l *AuditLog, n int) []string {
 	t.Helper()
 	var hashes []string
@@ -42,7 +38,6 @@ func fill(t *testing.T, l *AuditLog, n int) []string {
 
 func auditFile(dir string) string { return filepath.Join(AuditDir(dir), auditFileName) }
 
-// readLines is the current audit file's lines, without the newlines.
 func readLines(t *testing.T, dir string) [][]byte {
 	t.Helper()
 	b, err := os.ReadFile(auditFile(dir))
@@ -59,9 +54,6 @@ func writeLines(t *testing.T, dir string, lines [][]byte) {
 	}
 }
 
-// --- what must be found ---
-
-// Every way of changing a log in the middle breaks its chain at that place.
 func TestAuditTamperingIsFound(t *testing.T) {
 	for name, tamper := range map[string]func(lines [][]byte) [][]byte{
 		"a record changed": func(l [][]byte) [][]byte {
@@ -78,8 +70,6 @@ func TestAuditTamperingIsFound(t *testing.T) {
 			return append(l[:2], append([][]byte{forged}, l[2:]...)...)
 		},
 		"a record put in with the right prev": func(l [][]byte) [][]byte {
-			// It chains to the line before it, and so the record after it no
-			// longer does.
 			forged := must(encode(AuditRecord{Seq: 3, Time: time.Now().UTC(), Event: AuditCall, Call: "x", Tool: "os_exec", Prev: sum256(l[1])}))(t)
 			return append(l[:2], append([][]byte{forged}, l[2:]...)...)
 		},
@@ -107,8 +97,6 @@ func TestAuditTamperingIsFound(t *testing.T) {
 	}
 }
 
-// What the chain cannot show, written down: records cut off the end. The
-// hash of the last record, which the master holds, is what gives it away.
 func TestAuditTailCutIsNotFoundByTheChainAlone(t *testing.T) {
 	dir := t.TempDir()
 	l, _ := openAudit(t, dir)
@@ -124,7 +112,6 @@ func TestAuditTailCutIsNotFoundByTheChainAlone(t *testing.T) {
 	}
 }
 
-// A second child on the same directory would write into the same chain.
 func TestAuditHasOneWriter(t *testing.T) {
 	dir := t.TempDir()
 	l, _ := openAudit(t, dir)
@@ -144,8 +131,6 @@ func TestAuditHasOneWriter(t *testing.T) {
 	_ = again.Close()
 }
 
-// A log that cannot be opened is not a reason to stay down, and it is not a
-// log either: every record is refused, with the reason, until it opens.
 func TestAuditThatCannotBeOpenedRefusesEveryRecord(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(AuditDir(dir), []byte("in the way"), 0o600); err != nil {
@@ -173,13 +158,11 @@ func TestAuditThatCannotBeOpenedRefusesEveryRecord(t *testing.T) {
 	}
 }
 
-// A write that fails takes nothing into the chain, and the log goes on from
-// what is on the disk.
 func TestAuditGoesOnAfterAFailedWrite(t *testing.T) {
 	dir := t.TempDir()
 	l, _ := openAudit(t, dir)
 	fill(t, l, 2)
-	_ = l.f.Close() // the disk goes away under the log
+	_ = l.f.Close()
 	if _, err := l.append(AuditRecord{Event: AuditCall, Call: "lost", Tool: "t"}); err == nil {
 		t.Fatal("a record was taken with nowhere to write it")
 	}
@@ -192,8 +175,6 @@ func TestAuditGoesOnAfterAFailedWrite(t *testing.T) {
 		t.Error("the record that was refused is in the log")
 	}
 }
-
-// --- the chain ---
 
 func TestAuditChain(t *testing.T) {
 	dir := t.TempDir()
@@ -222,11 +203,9 @@ func TestAuditChain(t *testing.T) {
 	if err != nil || sum != (AuditSummary{Files: 1, Records: 3, First: 1, Last: 3, LastHash: hashes[2]}) {
 		t.Fatalf("verify = %+v, %v", sum, err)
 	}
-	// Each record went to the system log as one line that names its hash.
 	if len(*oslog) != 3 || !strings.HasSuffix((*oslog)[2], "sha256="+hashes[2]) {
 		t.Errorf("system log lines: %q", *oslog)
 	}
-	// A new process goes on where this one stopped.
 	_ = l.Close()
 	l2, _ := openAudit(t, dir)
 	fill(t, l2, 1)
@@ -235,8 +214,6 @@ func TestAuditChain(t *testing.T) {
 	}
 }
 
-// A crash in the middle of a write leaves half a line. The log keeps it,
-// chains over it and counts on.
 func TestAuditSurvivesATornWrite(t *testing.T) {
 	for name, torn := range map[string]string{
 		"half a record":                `{"seq":4,"time":"2026-11-18T12:00:00Z","event":"ca`,
@@ -249,7 +226,7 @@ func TestAuditSurvivesATornWrite(t *testing.T) {
 			_ = l.Close()
 			f := must(os.OpenFile(auditFile(dir), os.O_WRONLY|os.O_APPEND, 0o600))(t)
 			wantTorn := 1
-			if torn == "" { // cut exactly before the newline: the last record, whole
+			if torn == "" {
 				b := must(os.ReadFile(auditFile(dir)))(t)
 				_ = f.Close()
 				if err := os.WriteFile(auditFile(dir), bytes.TrimSuffix(b, []byte("\n")), 0o600); err != nil {
@@ -270,9 +247,6 @@ func TestAuditSurvivesATornWrite(t *testing.T) {
 	}
 }
 
-// A full file is closed under the number of its last record and the chain
-// runs on through the files, also when a crash tore the first line of the
-// new one.
 func TestAuditRotates(t *testing.T) {
 	dir := t.TempDir()
 	l, _ := openAudit(t, dir)
@@ -292,14 +266,12 @@ func TestAuditRotates(t *testing.T) {
 	if err != nil || sum.Records != 12 || sum.Files != len(files) || sum.LastHash != hashes[11] {
 		t.Fatalf("verify over %d files = %+v, %v", len(files), sum, err)
 	}
-	// Removing the oldest file leaves a log that verifies from where it starts.
 	if err := os.Remove(files[0]); err != nil {
 		t.Fatal(err)
 	}
 	if sum, err := VerifyAudit(dir); err != nil || sum.First == 1 || sum.Last != 12 {
 		t.Fatalf("without the oldest file: %+v, %v", sum, err)
 	}
-	// Removing one from the middle does not.
 	if len(files) > 3 {
 		if err := os.Remove(files[2]); err != nil {
 			t.Fatal(err)
@@ -310,13 +282,6 @@ func TestAuditRotates(t *testing.T) {
 	}
 }
 
-// VerifyAudit may run beside the child that is writing, and that child may
-// close a full file and start the next at any moment. A verification that
-// listed the files before such a moment and opened audit.jsonl after it read
-// the new file in place of the one just closed, and reported a broken chain
-// on a log nobody had touched (TEN-664). Here the files are a few records
-// long, so the writer closes one every few records while the log is verified
-// over and over.
 func TestAuditVerifiesBesideARotation(t *testing.T) {
 	dir := t.TempDir()
 	l, _ := openAudit(t, dir)
@@ -357,9 +322,8 @@ func TestAuditCountsOnFromAClosedFileAfterATornStart(t *testing.T) {
 	dir := t.TempDir()
 	l, _ := openAudit(t, dir)
 	l.max = 1
-	fill(t, l, 2) // the second record closed the first one's file
+	fill(t, l, 2)
 	_ = l.Close()
-	// The current file holds record 2. Close it by hand and tear the new one.
 	cur := auditFile(dir)
 	if err := os.Rename(cur, filepath.Join(AuditDir(dir), fmt.Sprintf("%s%020d%s", auditOldPre, 2, auditOldSuf))); err != nil {
 		t.Fatal(err)
@@ -376,8 +340,6 @@ func TestAuditCountsOnFromAClosedFileAfterATornStart(t *testing.T) {
 	}
 }
 
-// What goes to the system log is one line of plain words: a tool's name
-// cannot split it, and nothing a tool was given is in it.
 func TestAuditOSLine(t *testing.T) {
 	hash := strings.Repeat("ab", 32)
 	got := auditOSLine(AuditRecord{Seq: 7, Event: AuditDone, Call: "c1", Tool: "os_exec", Outcome: AuditOK,
@@ -390,7 +352,6 @@ func TestAuditOSLine(t *testing.T) {
 		!strings.Contains(got, " call=- ") {
 		t.Errorf("a hostile tool name made the line %q", got)
 	}
-	// A missing process protection: the control's id, not the system's reason.
 	got = auditOSLine(AuditRecord{Seq: 9, Event: AuditUnprotected, Control: "linux.dumpable", Note: "operation not permitted"}, hash)
 	if want := "fleet audit seq=9 event=unprotected control=linux.dumpable sha256=" + hash; got != want {
 		t.Errorf("line:\n%s\nwant:\n%s", got, want)
@@ -421,10 +382,6 @@ func TestParseAuditRecordIsStrict(t *testing.T) {
 	}
 }
 
-// auditStep's decision table (auditchain_core.go, where Gobra proves it): a
-// record keeps the chain only by naming the line before it and the next
-// number, record 1 as the first line only by naming auditStart, and a line
-// that is not a record is chained through.
 func TestAuditStepDecisions(t *testing.T) {
 	if auditStart != strings.Repeat("0", 2*sha256.Size) {
 		t.Fatalf("auditStart = %q, want the hex of a zero SHA-256", auditStart)

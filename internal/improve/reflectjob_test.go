@@ -55,16 +55,13 @@ func TestReflectionJob_SynthesizesAndReaffirms(t *testing.T) {
 		t.Fatalf("expected 2 sections written + Changed; got %+v", res)
 	}
 
-	// Active doc has both sections.
 	secs, _ := smeStore.ActiveSections(ctx, "", "main")
 	if len(secs) != 2 {
 		t.Fatalf("active sections = %d, want 2", len(secs))
 	}
-	// Live cache refreshed with the rendered doc.
 	if live.String() == "" || !containsAll(live.String(), "Architecture & Decisions", "Windows build green") {
 		t.Errorf("live render missing content:\n%s", live.String())
 	}
-	// Cited source facts were reaffirmed (decay clock reset past the 90d-old seed).
 	for _, id := range []int64{f1, f2} {
 		got, _ := ss.Get(ctx, id)
 		if !got.LastConfirmed.After(old) {

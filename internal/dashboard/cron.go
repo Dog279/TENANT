@@ -1,18 +1,5 @@
 package dashboard
 
-// cron.go is the server-rendered Cron admin section: list / add / enable /
-// disable / run / delete recurring jobs. It mirrors the Memory curator's
-// shape — a CronControl interface (satisfied in cmd/tenant), unconditional
-// route mounting with nil-guarded handlers, and form mutations answered by
-// cronDone: in place when Datastar posts them (the page keeps its scroll and
-// a toast says what happened), else a 303 so a refresh can't double-submit.
-// All job fields render through html/template's auto-escaping (no
-// template.HTML), so a hostile job name/prompt cannot inject markup.
-//
-// Every route here is registered on the server mux, which Run() wraps in
-// secure() (auth + same-origin + fail-closed bind policy) — so the whole Cron
-// surface rides the dashboard's existing auth. Mutations are POST only.
-
 import (
 	"bytes"
 	"cmp"
@@ -31,28 +18,17 @@ import (
 	"tenant/internal/logs/catalog"
 )
 
-// CronControl is the runtime cron surface the dashboard drives. cmd/tenant
-// adapts its cron manager to it (see dashCron there). A nil control renders an
-// "isn't configured" state rather than 404ing the nav link.
 type CronControl interface {
 	Jobs() []CronJobView
 	Add(spec CronAddSpec) error
 	Remove(id string) error
 	SetEnabled(id string, on bool) error
 	RunNow(id string) error
-	// Trigger is RunNow for a webhook (TEN-593): payload, when not empty, goes
-	// to the run as data, and a job that runs commands refuses one.
 	Trigger(id, payload string) error
-	// ExecEnabled reports the GLOBAL cron-exec kill-switch. Distinct from a job's
-	// own Exec opt-in: a job marked exec still runs read/comms-safe while this is
-	// off, which silently strips gated tools (e.g. discord_send_message) from it.
 	ExecEnabled() bool
-	// SetExec flips that kill-switch and persists it. Takes effect live.
 	SetExec(on bool) error
 }
 
-// CronAddSpec is the input to Add. Kind is "" (prompt) / "prompt" / "shell";
-// Exec opts a prompt job into the dangerous tool surface; TZ is optional.
 type CronAddSpec struct {
 	Name   string
 	Spec   string
@@ -62,8 +38,6 @@ type CronAddSpec struct {
 	TZ     string
 }
 
-// CronJobView is one job's render-ready state. Time fields are pre-formatted
-// strings ("" when unset).
 type CronJobView struct {
 	ID         string
 	Name       string
@@ -76,45 +50,25 @@ type CronJobView struct {
 	NextRun    string
 	LastRun    string
 	LastStatus string
-	LastError  string // the last run's error, plain, when it failed (TEN-427)
+	LastError  string
 }
 
-// SetCron installs the cron control after construction (mirrors the optional
-// MemoryControl). Safe to call before the server starts serving; handlers
-// nil-guard until it's set.
 func (s *Server) SetCron(c CronControl) { s.cron = c }
 
-// mountCronSSR registers the Cron page + its form actions. Mounted
-// unconditionally; handlers nil-guard on s.cron. A job's own actions take its
-// id in a form field, job, so each form posts to one fixed URL (F1). Not
-// "id": an input named id hides the form's own id from Datastar's morph,
-// which then replaces the form and resets its throttle.
 func (s *Server) mountCronSSR(mux *http.ServeMux) {
 	mux.HandleFunc("GET /cron", s.handleCronPage)
 	mux.HandleFunc("POST /cron/add", s.handleCronAddForm)
 	mux.HandleFunc("POST /cron/enable", s.handleCronEnableForm)
-	// Deleting a job and letting jobs make changes confirm (TEN-211);
-	// turning that off doesn't.
 	mux.HandleFunc("POST /cron/delete", needConfirm(nil, s.handleCronDeleteForm))
 	mux.HandleFunc("POST /cron/run", s.handleCronRunForm)
 	mux.HandleFunc("POST /cron/exec", needConfirm(confirmUnless("enabled", "", "false"), s.handleCronExecForm))
 	mux.HandleFunc("POST /api/cron/{id}/run", s.handleCronTrigger)
 }
 
-// maxWebhookPayload bounds what a webhook may send with a run (TEN-593).
 const maxWebhookPayload = 64 << 10
 
-// ErrWebhookBusy is a webhook's call while a run it started of the same job
-// is still waiting or running (429).
 var ErrWebhookBusy = errors.New("a run this job's webhook started is still waiting or running: call again when it has ended")
 
-// handleCronTrigger is POST /api/cron/{id}/run, a webhook for one job
-// (TEN-593). It is behind the dashboard's key like every /api route, and it
-// starts the job as Run on the page does, if the job is turned on. A body,
-// when there is one, is a
-// payload: text that goes to that run as data after the job's prompt, and
-// only to a prompt job without exec. It answers once the run is queued, behind
-// any job running; the result is on the Logs page and in the feed.
 func (s *Server) handleCronTrigger(w http.ResponseWriter, r *http.Request) {
 	if s.cron == nil {
 		writeError(w, http.StatusNotFound, "scheduled jobs are not running here")
@@ -158,8 +112,8 @@ type cronPageData struct {
 	Configured bool
 	ExecOn     bool
 	Jobs       []CronJobView
-	AddKey     string   // ends the add form's id; a new one empties its boxes (cronDone)
-	Days       []string // the week grid's columns, Monday first (customSpec)
+	AddKey     string
+	Days       []string
 	Err        string
 	Msg        string
 }
@@ -181,12 +135,6 @@ func (s *Server) handleCronPage(w http.ResponseWriter, r *http.Request) {
 	s.render(w, s.tmpl.cron, d)
 }
 
-// cronDone is every Scheduled jobs form's answer: in place for a Datastar
-// post, a 303 with the flash otherwise. In place it empties #jobs-flash and
-// re-renders #jobs-body. After a job is added it also sends #jobs-add with
-// its form under a new id, which the morph can't match to the old form, so
-// the boxes come back empty rather than ready to add the same job again.
-// Other answers leave #jobs-add, and what is typed in it, alone.
 func (s *Server) cronDone(w http.ResponseWriter, r *http.Request, msg, errMsg string, added bool) {
 	s.formDone(w, r, "/cron", msg, errMsg, func() (string, error) {
 		d := s.cronData()
@@ -212,10 +160,10 @@ func (s *Server) handleCronAddForm(w http.ResponseWriter, r *http.Request) {
 	}
 	name := strings.TrimSpace(r.FormValue("name"))
 	spec := strings.TrimSpace(r.FormValue("spec"))
-	if spec == "" { // a preset from the list, when nothing was typed (TEN-420)
+	if spec == "" {
 		spec = strings.TrimSpace(r.FormValue("preset"))
 	}
-	if spec == "custom" { // the Custom card's boxes (TEN-547)
+	if spec == "custom" {
 		var problem string
 		if spec, problem = customSpec(r.Form); problem != "" {
 			s.cronDone(w, r, "", problem, false)
@@ -238,9 +186,6 @@ func (s *Server) handleCronAddForm(w http.ResponseWriter, r *http.Request) {
 	s.cronDone(w, r, "Job scheduled.", "", true)
 }
 
-// handleCronExecForm flips the GLOBAL cron-exec kill-switch. Previously this was
-// reachable only from the TUI (/cron exec on|off), which forced an operator onto
-// the console for a setting that gates every unattended job.
 func (s *Server) handleCronExecForm(w http.ResponseWriter, r *http.Request) {
 	if s.cron == nil {
 		s.cronDone(w, r, "", "", false)
@@ -258,9 +203,6 @@ func (s *Server) handleCronExecForm(w http.ResponseWriter, r *http.Request) {
 	s.cronDone(w, r, "Scheduled jobs can't make changes now.", "", false)
 }
 
-// cronJob is how a job's toast names it, as its card does, so a tap that
-// went to another job, or was dropped, shows. ok is false when the page was
-// stale and the job has gone (the engine would quietly do nothing).
 func (s *Server) cronJob(id string) (name string, ok bool) {
 	for _, j := range s.cron.Jobs() {
 		if j.ID == id {
@@ -334,21 +276,14 @@ func (s *Server) handleCronRunForm(w http.ResponseWriter, r *http.Request) {
 	s.cronDone(w, r, name+" is running now. The result appears on the Logs page.", "", false)
 }
 
-// weekDays are the week grid's columns. A box's value is "<column>-<hour>".
 var weekDays = []string{"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"}
 
-// customSpec turns the Custom card's boxes into a schedule (TEN-547): the
-// hours ticked in the week grid, at minute past the hour, on the days they
-// are ticked under (weekly), every day (daily), or on the date's day of the
-// month (monthly) or its day and month (yearly). A schedule is one crontab
-// line, so in a weekly job every ticked day runs at the same hours. problem
-// is what to tell the operator when the boxes don't make a schedule.
 func customSpec(f url.Values) (spec, problem string) {
 	minute, err := strconv.Atoi(cmp.Or(f.Get("minute"), "0"))
 	if err != nil || minute < 0 || minute > 59 {
 		return "", "Pick the minutes past the hour, from 0 to 59."
 	}
-	byDay := map[int][]int{} // column (0 is Monday) to its hours
+	byDay := map[int][]int{}
 	var hours []int
 	for _, slot := range f["slot"] {
 		d, h, _ := strings.Cut(slot, "-")
@@ -377,14 +312,14 @@ func customSpec(f url.Values) (spec, problem string) {
 		if repeat == "yearly" {
 			mon = strconv.Itoa(int(on.Month()))
 		}
-	default: // weekly
+	default:
 		var days []int
 		for day, hs := range byDay {
 			slices.Sort(hs)
 			if !slices.Equal(slices.Compact(hs), hours) {
 				return "", "In one job every day runs at the same hours. Make the days match, or add a second job for the other hours."
 			}
-			days = append(days, (day+1)%7) // crontab's 0 is Sunday
+			days = append(days, (day+1)%7)
 		}
 		if len(days) < 7 {
 			slices.Sort(days)
@@ -394,8 +329,6 @@ func customSpec(f url.Values) (spec, problem string) {
 	return fmt.Sprintf("%d %s %s %s %s", minute, cronList(hours), dom, mon, dow), ""
 }
 
-// cronList writes sorted numbers as a crontab list, a run of three or more
-// as a range: 9-11,14.
 func cronList(n []int) string {
 	var b strings.Builder
 	for i := 0; i < len(n); {

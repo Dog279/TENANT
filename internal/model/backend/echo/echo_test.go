@@ -84,7 +84,7 @@ func TestGenerateStream_EmitsThenCloses(t *testing.T) {
 
 func TestTokenCount(t *testing.T) {
 	llm, _ := mk(t)
-	n, _ := llm.TokenCount(context.Background(), "abcdefgh") // 8 chars
+	n, _ := llm.TokenCount(context.Background(), "abcdefgh")
 	if n != 2 {
 		t.Errorf("TokenCount = %d, want 2", n)
 	}
@@ -102,7 +102,6 @@ func TestEmbed_DeterministicAndNormalized(t *testing.T) {
 			t.Fatalf("non-deterministic embedding at %d", i)
 		}
 	}
-	// L2 norm ~= 1.
 	var n float64
 	for _, x := range v1[0] {
 		n += float64(x) * float64(x)
@@ -119,8 +118,8 @@ func TestEmbed_SharedWordsHaveNonzeroCosine(t *testing.T) {
 		"what language do I prefer",
 		"completely unrelated sentence about cats",
 	})
-	cosShared := cosine(out[0], out[1])    // share "prefer", "i"
-	cosUnrelated := cosine(out[0], out[2]) // share nothing meaningful
+	cosShared := cosine(out[0], out[1])
+	cosUnrelated := cosine(out[0], out[2])
 	if cosShared <= cosUnrelated {
 		t.Errorf("word-overlap not reflected: shared=%v unrelated=%v", cosShared, cosUnrelated)
 	}

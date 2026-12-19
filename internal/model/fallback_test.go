@@ -7,8 +7,6 @@ import (
 	"time"
 )
 
-// scriptLLM is a fake LLM: Generate returns genErr (or a success), GenerateStream
-// returns streamErr at call time (or emits chunks). Counts calls.
 type scriptLLM struct {
 	name      string
 	genErr    error
@@ -129,12 +127,10 @@ func TestFallback_Cooldown_SkipsThenRecovers(t *testing.T) {
 	now := time.Unix(1000, 0)
 	fb.now = func() time.Time { return now }
 
-	// Call 1: primary rate-limited → fail over, primary cooled down.
 	fb.Generate(context.Background(), GenerateRequest{})
 	if primary.calls != 1 {
 		t.Fatalf("primary should be tried once on call 1; got %d", primary.calls)
 	}
-	// Call 2 (still within cooldown): primary is skipped → backup tried first.
 	fb.Generate(context.Background(), GenerateRequest{})
 	if primary.calls != 1 {
 		t.Errorf("cooled primary should be skipped on call 2; primary.calls=%d (want 1)", primary.calls)
@@ -142,7 +138,6 @@ func TestFallback_Cooldown_SkipsThenRecovers(t *testing.T) {
 	if backup.calls != 2 {
 		t.Errorf("backup should serve both calls; backup.calls=%d (want 2)", backup.calls)
 	}
-	// Heal the primary + advance past the cooldown → primary retried first.
 	primary.genErr = nil
 	primary.genText = "zai back"
 	now = now.Add(31 * time.Second)
@@ -153,7 +148,6 @@ func TestFallback_Cooldown_SkipsThenRecovers(t *testing.T) {
 }
 
 func TestFallback_Stream_FailsOverBeforeFirstToken(t *testing.T) {
-	// (a) call-time error on primary → fail over.
 	primary := &scriptLLM{name: "zai", streamErr: ErrRateLimited}
 	backup := &scriptLLM{name: "qwen", chunks: []StreamChunk{{Delta: "hello"}, {Delta: " world"}}}
 	fb, events := newFB(t, primary, backup)
@@ -165,7 +159,6 @@ func TestFallback_Stream_FailsOverBeforeFirstToken(t *testing.T) {
 		t.Errorf("expected one failover event; got %+v", *events)
 	}
 
-	// (b) pre-token error chunk on primary → fail over.
 	primary2 := &scriptLLM{name: "zai", chunks: []StreamChunk{{Error: ErrEndpointDown}}}
 	backup2 := &scriptLLM{name: "qwen", chunks: []StreamChunk{{Delta: "recovered"}}}
 	fb2, _ := newFB(t, primary2, backup2)
@@ -175,9 +168,6 @@ func TestFallback_Stream_FailsOverBeforeFirstToken(t *testing.T) {
 }
 
 func TestFallback_Stream_NoFailoverAfterFirstToken(t *testing.T) {
-	// THE streaming invariant: a mid-stream error AFTER tokens are emitted must
-	// propagate, NOT fail over (failing over would splice a 2nd model's tokens
-	// onto a half-streamed answer).
 	primary := &scriptLLM{name: "zai", chunks: []StreamChunk{{Delta: "partial "}, {Error: ErrInternal}}}
 	backup := &scriptLLM{name: "qwen", chunks: []StreamChunk{{Delta: "SHOULD NOT APPEAR"}}}
 	fb, events := newFB(t, primary, backup)

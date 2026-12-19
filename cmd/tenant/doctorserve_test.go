@@ -9,7 +9,6 @@ import (
 	"testing"
 )
 
-// serveStatusServer spins an httptest server whose /api/status returns body.
 func serveStatusServer(t *testing.T, body string) (addr string, close func()) {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -70,8 +69,7 @@ func TestCheckServe_ActiveButNotStuckOK(t *testing.T) {
 }
 
 func TestCheckServe_UnreachableSkips(t *testing.T) {
-	// A port nothing listens on → SKIP (not a fault: daemon simply not running).
-	r := checkServe(context.Background(), serveEnv("127.0.0.1:1")) // port 1: refused
+	r := checkServe(context.Background(), serveEnv("127.0.0.1:1"))
 	if r.Status != statusSkip {
 		t.Fatalf("status = %v, want SKIP when no hub is up (detail=%q)", r.Status, r.Detail)
 	}
@@ -86,8 +84,6 @@ func TestCheckServe_DisabledSkips(t *testing.T) {
 	}
 }
 
-// A default install keeps the dashboard token in its file, not in
-// dashboard.auth: the probe presents it instead of drawing a 401 (TEN-367).
 func TestCheckServe_UsesTokenFile(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer filetok" {

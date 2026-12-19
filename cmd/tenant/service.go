@@ -1,15 +1,5 @@
 package main
 
-// service.go (TEN-498): `tenant service` runs serve under the OS's own
-// supervisor, so a newcomer gets a background Tenant that survives logout
-// and reboot without hand-editing a unit: a LaunchAgent on macOS, a systemd
-// user unit on Linux, a logon scheduled task on Windows (or, with --system,
-// a real SCM service for a headless box). Each OS file (service_<os>.go)
-// owns its unit text and the calls to its manager; this file is the
-// dispatch, the spec they share, the one seam every external command goes
-// through, and the drain before a restart. docs/plans/install-upgrade-plan.md
-// (PR A) is the design; PR E adds what serve does with the stop budget.
-
 import (
 	"cmp"
 	"context"
@@ -29,19 +19,14 @@ import (
 	"tenant/internal/version"
 )
 
-// serviceSpec is everything a unit needs. Paths are absolute: a supervisor
-// has no shell and no working directory of ours to resolve them against.
 type serviceSpec struct {
 	Exe, CfgDir, DataDir, LogDir string
-	System                       bool          // serve: Windows only, an SCM service as SYSTEM. A child: every OS, as root or SYSTEM
-	StopBudget                   time.Duration // passed as --stop-budget: the grace the OS grants a stop (the plan's PR E table)
-	Label                        string        // the unit's name under its manager
-	// Child, when set, is a fleet child's directory: the unit runs `tenant
-	// child run --dir <Child>` instead of serve (TEN-531, childctl.go).
-	Child string
+	System                       bool
+	StopBudget                   time.Duration
+	Label                        string
+	Child                        string
 }
 
-// what says what the unit runs, where a manager shows a description.
 func (s serviceSpec) what() string {
 	if s.Child != "" {
 		return "Tenant fleet child (tenant child run)"
@@ -49,9 +34,6 @@ func (s serviceSpec) what() string {
 	return "Tenant agent (tenant serve)"
 }
 
-// childSpecFor is the unit of the fleet child in dir: its own label, so it
-// stands beside a `tenant service` install, and with system a unit that the
-// machine starts at boot as root or SYSTEM, on every OS.
 func childSpecFor(goos, exe, dir string, system bool) (serviceSpec, error) {
 	dir, err := filepath.Abs(expandPath(dir))
 	if err != nil {
@@ -60,8 +42,6 @@ func childSpecFor(goos, exe, dir string, system bool) (serviceSpec, error) {
 	s := serviceSpec{Exe: exe, Child: dir, CfgDir: dir, DataDir: childDataDir(dir), System: system, StopBudget: 30 * time.Second, Label: "tenant-child"}
 	switch goos {
 	case "darwin":
-		// launchd writes the child's output where the unit says. Beside the
-		// child's other working files, whoever it runs as.
 		s.Label, s.LogDir = "com.tenant.child", filepath.Join(s.DataDir, "logs")
 	case "windows":
 		if s.Label = `\Tenant\Child`; system {
@@ -71,16 +51,11 @@ func childSpecFor(goos, exe, dir string, system bool) (serviceSpec, error) {
 	return s, nil
 }
 
-// runCmd runs one service-manager command and returns its combined output.
-// The only way out to launchctl, systemctl, loginctl, schtasks and sc; tests
-// swap in a recorder, the way holdDataDir and promptPassphrase are swapped.
 var runCmd = func(ctx context.Context, name string, args ...string) (string, error) {
 	out, err := procprotect.CombinedOutput(exec.CommandContext(ctx, name, args...))
 	return string(out), err
 }
 
-// drainPoll is how often restart re-reads /api/status while a turn runs;
-// drainTimeout is a cron run's ceiling, after which restart gives up.
 var drainPoll = 5 * time.Second
 
 const drainTimeout = 15 * time.Minute
@@ -103,25 +78,16 @@ func cmdService(ctx context.Context, args []string) error {
 	if err := c.resolveDirs(); err != nil {
 		return err
 	}
-	// The config gives the dashboard address and token, which restart and
-	// status ask for. Stopping and removing the unit need neither, and a
-	// config.json that no longer loads is when the operator most needs them:
-	// serve will not start on it, and the unit keeps trying.
 	if err := c.resolveConfig(); err != nil {
 		if !serviceWorksWithoutConfig(verb) {
 			return err
 		}
 		fmt.Printf("warning: %v\n(%s does not need the config; carrying on)\n", err, verb)
 	}
-	// Without --system, the verbs that act on what is there act on a
-	// --system install when that is what this account has (actsOnSystem).
 	spec, err := newServiceSpec(c, *system || verb != "install" && actsOnSystem(ctx))
 	if err != nil {
 		return err
 	}
-	// A process protection this system cannot apply is asked about here, at
-	// the terminal the command was typed in: the service has nobody to ask,
-	// and does not start until someone has said yes (TEN-535).
 	if verb == "start" || verb == "restart" || verb == "install" && !*print {
 		in, out, interactive := ackConsole()
 		if err := acknowledgeProtection(c.cfgDir, c.agent, protection, version.Version, in, out, interactive); err != nil {
@@ -129,7 +95,7 @@ func cmdService(ctx context.Context, args []string) error {
 		}
 	}
 	base := attachBaseURL("", c.lc)
-	token, _ := dashboardClientToken(c.cfgDir, c.lc, true) // "" when none yet; the hub then just isn't reachable
+	token, _ := dashboardClientToken(c.cfgDir, c.lc, true)
 	switch verb {
 	case "install":
 		if *print {
@@ -162,10 +128,8 @@ func cmdService(ctx context.Context, args []string) error {
 	return fmt.Errorf("unknown service command %q\n%s", verb, serviceUsage)
 }
 
-// serviceWorksWithoutConfig names the verbs that act on the unit alone.
 func serviceWorksWithoutConfig(verb string) bool { return verb == "uninstall" || verb == "stop" }
 
-// newServiceSpec is the unit for this binary and this command's dirs.
 func newServiceSpec(c *commonFlags, system bool) (serviceSpec, error) {
 	exe, err := selfExe()
 	if err != nil {
@@ -177,11 +141,6 @@ func newServiceSpec(c *commonFlags, system bool) (serviceSpec, error) {
 	return specFor(runtime.GOOS, exe, c.cfgDir, c.dataDir, system)
 }
 
-// selfExe is os.Executable, with a fallback for a system that cannot answer
-// it: on Linux the answer is read from /proc/self/exe, and VMware ESXi (which
-// runs static Linux binaries) has no /proc. There the path this process was
-// started with is used: as given when it names a file, else found on PATH.
-// selfExeVia is its testable half.
 func selfExe() (string, error) { return selfExeVia(os.Executable, os.Args[0]) }
 
 func selfExeVia(osExe func() (string, error), arg0 string) (string, error) {
@@ -203,8 +162,6 @@ func selfExeVia(osExe func() (string, error), arg0 string) (string, error) {
 	return "", err
 }
 
-// resolveExe is the binary the unit will run: symlinks resolved, so the
-// file an upgrade replaces (PR B) is the file the supervisor starts.
 func resolveExe(p string) (string, error) {
 	p, err := filepath.EvalSymlinks(p)
 	if err != nil {
@@ -213,8 +170,6 @@ func resolveExe(p string) (string, error) {
 	return filepath.Abs(p)
 }
 
-// specFor is newServiceSpec's pure half: the label, stop budget and log
-// location each OS and mode gets, so one test covers every row.
 func specFor(goos, exe, cfgDir, dataDir string, system bool) (serviceSpec, error) {
 	cfg, err := filepath.Abs(expandPath(cfgDir))
 	if err != nil {
@@ -236,7 +191,6 @@ func specFor(goos, exe, cfgDir, dataDir string, system bool) (serviceSpec, error
 		}
 		s.Label, s.LogDir = "com.tenant.serve", filepath.Join(home, "Library", "Logs", "tenant")
 	case "windows":
-		// 4 s: a logoff gives a window about five (sessionend_windows.go).
 		s.Label, s.StopBudget = `\Tenant\Serve`, 4*time.Second
 		if system {
 			s.Label, s.StopBudget = "Tenant", 120*time.Second
@@ -249,39 +203,22 @@ func specFor(goos, exe, cfgDir, dataDir string, system bool) (serviceSpec, error
 	return s, nil
 }
 
-// systemServiceInstalled reports a Windows `--system` install. False
-// elsewhere.
 func systemServiceInstalled(ctx context.Context) bool {
 	if runtime.GOOS != "windows" {
 		return false
 	}
-	_, err := runCmd(ctx, "sc", "query", "Tenant") // the --system label (specFor)
+	_, err := runCmd(ctx, "sc", "query", "Tenant")
 	return err == nil
 }
 
-// actsOnSystem reports whether a command given without --system acts on the
-// Windows `--system` service: status, stop, restart, uninstall, doctor and
-// update do when that service is what this account has. An account with a
-// logon task of its own acts on its task, and --system names the service.
-//
-// The task used to lose: on a machine where an administrator had installed
-// the service, a standard user's `tenant service status` described the
-// service and their `uninstall` tried to stop it ("OpenService FAILED 5:
-// Access is denied") and left their task in place (Windows Server 2025,
-// 2026-11-17).
 func actsOnSystem(ctx context.Context) bool {
 	return systemServiceInstalled(ctx) && !ownTaskInstalled(ctx)
 }
 
-// installService installs and starts the unit and says where it went; setup
-// calls it after a successful interactive run.
 func installService(ctx context.Context, spec serviceSpec) error {
-	// macOS: the binary the service runs gets the hardened-runtime flag
-	// first (codesign.go). A failure is said, and the binary stays as it
-	// was: what it can apply at its start decides whether it runs.
 	if signsBinaries {
 		if err := installHardened(ctx, spec.Exe); err != nil {
-			fmt.Println(unsignedNote(spec.Exe, err)) // stdout, as this command's other notes
+			fmt.Println(unsignedNote(spec.Exe, err))
 		}
 	}
 	if err := spec.install(ctx); err != nil {
@@ -292,21 +229,13 @@ func installService(ctx context.Context, spec serviceSpec) error {
 	return nil
 }
 
-// serviceStartWait is how long an install gives the unit it has just started
-// to answer on its dashboard or to record why it did not start. Tests
-// shorten it.
 var serviceStartWait = 20 * time.Second
 
-// sayStarted says whether the Tenant an install started at began came up. A
-// unit that is installed and a Tenant that runs are two things, and
-// "installed" was all a service that refused to start got (Windows Server
-// 2025, 2026-12-07). It answers on its dashboard, or its log book has the
-// reason it did not start, or, after serviceStartWait, neither yet.
 func sayStarted(ctx context.Context, w io.Writer, c *commonFlags, began time.Time) {
 	addr := defaultDashboardAddr
 	if c.lc != nil {
 		if on := c.lc.Dashboard.Enabled; on != nil && !*on {
-			return // no dashboard to ask
+			return
 		}
 		addr = cmp.Or(c.lc.Dashboard.Addr, addr)
 	}
@@ -317,7 +246,6 @@ func sayStarted(ctx context.Context, w io.Writer, c *commonFlags, began time.Tim
 			return
 		}
 		last := !time.Now().Before(deadline)
-		// The log book is opened to be asked, so it is asked once a second.
 		if try%5 == 4 || last {
 			if _, why, ok := lastNotStarted(ctx, c, began); ok {
 				fmt.Fprintf(w, "not running: %s\nonce that is fixed: tenant service start\n", why)
@@ -337,10 +265,6 @@ func sayStarted(ctx context.Context, w io.Writer, c *commonFlags, began time.Tim
 	}
 }
 
-// lastNotStarted is the newest record of a serve that did not start (system
-// 3011, or 3030 for a process protection) in the log book this account can
-// read: when, and the line. Only one written at or after since counts, and
-// only when no start is recorded after it. Tests swap it.
 var lastNotStarted = func(ctx context.Context, c *commonFlags, since time.Time) (time.Time, string, bool) {
 	lb, err := openLocalLogbook(c)
 	if err != nil {
@@ -357,8 +281,6 @@ var lastNotStarted = func(ctx context.Context, c *commonFlags, since time.Time) 
 	return failed[0].Time, failed[0].Msg, true
 }
 
-// serviceRestart drains first: a restart mid-turn throws the turn away, and
-// a cron run can take minutes. --now skips the wait.
 func serviceRestart(ctx context.Context, spec serviceSpec, base, token string, now bool) error {
 	if !now {
 		if err := waitDrained(ctx, base, token, drainTimeout); err != nil {
@@ -368,21 +290,14 @@ func serviceRestart(ctx context.Context, spec serviceSpec, base, token string, n
 	return spec.restart(ctx)
 }
 
-// errStillBusy is waitDrained's answer when a turn ran past the wait.
 var errStillBusy = errors.New("still busy; use --now")
 
-// errNotStopped marks a restart that stopped nothing, because its wait for
-// the running turn ended first: the turn ran past it, or the wait was
-// interrupted. The version that runs still runs.
 var errNotStopped = errors.New("nothing was stopped")
 
-// notStopped is err, as a restart that stopped nothing; its text is err's.
 type notStopped struct{ error }
 
 func (e notStopped) Unwrap() []error { return []error{e.error, errNotStopped} }
 
-// waitDrained polls /api/status until no turn is active. A hub that does
-// not answer has nothing to drain, so that returns at once.
 func waitDrained(ctx context.Context, base, token string, timeout time.Duration) error {
 	httpc := &http.Client{Timeout: 10 * time.Second}
 	deadline := time.Now().Add(timeout)
@@ -416,7 +331,6 @@ func serviceStatus(ctx context.Context, w io.Writer, c *commonFlags, spec servic
 	st, err := attachFetchStatus(ctx, &http.Client{Timeout: 5 * time.Second}, base, token)
 	if err != nil {
 		fmt.Fprintf(w, "running:   not reachable at %s (%v)\n", base, err)
-		// Why, when the last thing it did was not start (reportNotStarted).
 		if at, why, ok := lastNotStarted(ctx, c, time.Time{}); ok {
 			fmt.Fprintf(w, "last start: %s, %s\n", at.Local().Format("2006-01-02 15:04:05"), why)
 		}
@@ -427,10 +341,6 @@ func serviceStatus(ctx context.Context, w io.Writer, c *commonFlags, spec servic
 	return nil
 }
 
-// tccRefused is the macOS rule: a launchd-spawned process is silently
-// denied files under Desktop, Documents and Downloads (TCC), so a unit must
-// not point into them. Pure, with home injected, so the rule is tested on
-// every OS.
 func tccRefused(home string, paths ...string) error {
 	for _, p := range paths {
 		for _, d := range []string{"Desktop", "Documents", "Downloads"} {
@@ -444,10 +354,8 @@ func tccRefused(home string, paths ...string) error {
 	return nil
 }
 
-// secs renders a budget the way the units pass it: "90s", not "1m30s".
 func secs(d time.Duration) string { return fmt.Sprintf("%ds", int(d/time.Second)) }
 
-// cmdErr is a failed manager command with what it said.
 func cmdErr(what, out string, err error) error {
 	if s := strings.TrimSpace(out); s != "" {
 		return fmt.Errorf("%s: %s", what, s)

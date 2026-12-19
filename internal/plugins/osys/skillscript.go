@@ -1,14 +1,5 @@
 package osys
 
-// skillscript.go (TEN-590): skill_script, which runs a script an imported
-// skill bundles. The script travels inside one command, as a quoted argument
-// (sh) or a here-string (PowerShell), and that command runs as os_exec's do:
-// on the surface's exec profile, so on the host, under Seatbelt or in the
-// container sandbox alike, none of which needs to read Tenant's data dir,
-// where the script is kept. It is gated under its own action, with the
-// skill's trust in the approval, so nothing meant for shell commands (the
-// read-only auto-allow, the command rules) ever lets a script through.
-
 import (
 	"context"
 	"encoding/json"
@@ -28,20 +19,15 @@ import (
 	"tenant/internal/model"
 )
 
-// SkillScripts finds a script a skill bundles: the skill must be one the
-// operator trusted, and the script the file it imported, unchanged.
 type SkillScripts interface {
 	SkillScript(ctx context.Context, skill, script string) (SkillScript, error)
 }
 
-// SkillScript is a script ready to run.
 type SkillScript struct {
-	Body  string // its text, as imported
-	Trust string // the skill's trust and where it came from, for the approval
+	Body  string
+	Trust string
 }
 
-// SkillScriptTool is skill_script's spec. The OS plugin's descriptor lists it;
-// a dispatcher offers it only with a SkillScripts.
 func SkillScriptTool() model.ToolSpec {
 	return model.ToolSpec{
 		Name: "skill_script",
@@ -65,7 +51,7 @@ func (d *Dispatcher) skillScript(ctx context.Context, args json.RawMessage) (str
 		Script  string   `json:"script"`
 		Args    []string `json:"args"`
 		Workdir string   `json:"workdir"`
-		Timeout int      `json:"timeout"` // seconds
+		Timeout int      `json:"timeout"`
 	}
 	if err := json.Unmarshal(args, &a); err != nil {
 		return "invalid arguments: " + err.Error(), true, nil
@@ -96,12 +82,10 @@ func (d *Dispatcher) skillScript(ctx context.Context, args json.RawMessage) (str
 	if err != nil {
 		return err.Error(), true, nil
 	}
-	// The approval gateSkillScript gets fills this slot, so the command's
-	// Security record names the approval that let it run.
 	ctx = event.WithApproval(ctx, "")
 	where := ""
 	if dir != "" {
-		where = ", in " + noControls(dir) // a line break in it cannot fake another line
+		where = ", in " + noControls(dir)
 	}
 	if runDir != "" {
 		where += " (a new folder for this run, kept after it)"
@@ -119,12 +103,6 @@ func (d *Dispatcher) skillScript(ctx context.Context, args json.RawMessage) (str
 	return out, isErr, err
 }
 
-// runDirNote settles a run folder once its script has run, and says so. What
-// could run on this computer later goes: a .git, whose config git obeys in
-// any command run there (core.fsmonitor, TEN-607), and symbolic links, which
-// point past the folder the sandbox let the script write. A folder left empty
-// (the script wrote nothing, or never started) goes too; one with what the
-// script wrote stays, and the answer says where.
 func runDirNote(dir string) string {
 	var gone []string
 	_ = filepath.WalkDir(dir, func(p string, e fs.DirEntry, err error) error {
@@ -150,13 +128,6 @@ func runDirNote(dir string) string {
 	return note
 }
 
-// scriptFolder decides where a skill's script runs (TEN-683): ctx carrying
-// that, the folder the card names, and the folder made for the run, if any.
-// Where commands run in a sandbox, the script runs in a new folder of its own
-// (Config.RunDir), the one place it may write that it could not before. A
-// folder the model names there would open the sandbox wherever the model
-// likes, so it is refused, before anyone is asked. On the host the script
-// runs in the folder the model named, else in the home folder.
 func (s *Service) scriptFolder(ctx context.Context) (context.Context, string, string, error) {
 	runDir := ""
 	if s.runDir != nil {
@@ -174,16 +145,10 @@ func (s *Service) scriptFolder(ctx context.Context) (context.Context, string, st
 	case WorkDir(ctx) != "":
 		return ctx, WorkDir(ctx), "", nil
 	}
-	home, _ := os.UserHomeDir() // where the host runs a command that names no folder
+	home, _ := os.UserHomeDir()
 	return ctx, home, "", nil
 }
 
-// gateSkillScript asks about a script every time: the approval's detail is a
-// line naming the skill, the folder it runs in and its trust, then the command
-// exactly as it will run. Unlike gatePython it has no exec-grant shortcut:
-// the card is the only place the operator sees the arguments the model chose,
-// and the broker answers skill_script only from a live decision or a rule
-// written for it (cmd/tenant registers it as explicit-only).
 func (p Policy) gateSkillScript(ctx context.Context, header, command string) error {
 	if p.Confirm == nil {
 		return errors.New("blocked: a skill's script runs only behind an approval, and nobody can be asked here")
@@ -194,10 +159,6 @@ func (p Policy) gateSkillScript(ctx context.Context, header, command string) err
 	return errNotApproved("script")
 }
 
-// scriptCommand is the command that runs body, the script at script (its
-// extension picks the interpreter), with args, under shell ("sh" or
-// "powershell"). Every argument is quoted for that shell, so it reaches the
-// script as given.
 func scriptCommand(shell, script, body string, args []string) (string, error) {
 	for _, a := range args {
 		if strings.IndexByte(a, 0) >= 0 {
@@ -212,16 +173,6 @@ func scriptCommand(shell, script, body string, args []string) (string, error) {
 
 const supportedScripts = ".sh and .bash (in sh), .py, and .ps1 (in PowerShell)"
 
-// shScript is `sh -c -- '<body>' <name> <args> </dev/null` (bash for .bash;
-// `python3 -I -c '<body>' <args>` for .py, where -I keeps the folder it runs
-// in, the PYTHON* variables and the user's own site-packages out of where its
-// imports are looked for). The body is one single-quoted argument: nothing in
-// it is expanded, nothing in it can end it early, and after -- a body that
-// starts with - or + is not read as options.
-// sh and bash read a -c script a command at a time, as they read a file, so
-// a line that changes how later ones parse (shopt -s extglob) works; and
-// nothing is written to a temp file first, as a here-document is, which
-// macOS's sandbox refuses. The script runs with no input.
 func shScript(script, body string, args []string) (string, error) {
 	var b strings.Builder
 	switch strings.ToLower(path.Ext(script)) {
@@ -243,20 +194,12 @@ func shScript(script, body string, args []string) (string, error) {
 	return b.String(), nil
 }
 
-// shQuote is s as one sh word: in single quotes, with each quote in s
-// closing them, escaped, and opening them again.
 func shQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// psQuotes are the characters PowerShell reads as a single quote: ' and the
-// typographic ones.
 const psQuotes = "'‘’‚‛"
 
-// psScript carries body in a single-quoted here-string, in which nothing is
-// expanded: a .ps1 runs as a script block with the arguments, a .py is piped
-// to python as UTF-8. A line that would end the here-string ('@, after any
-// blanks) is refused.
 func psScript(script, body string, args []string) (string, error) {
 	var head, tail string
 	switch strings.ToLower(path.Ext(script)) {
@@ -287,10 +230,6 @@ func psScript(script, body string, args []string) (string, error) {
 	return b.String(), nil
 }
 
-// nativeArgsOK refuses the arguments Windows PowerShell 5.1 would change on
-// the way to a program such as python: it drops an empty one, strips double
-// quotes, and lets a trailing backslash escape the quote it adds around one
-// with blanks. They would reach the script as something other than given.
 func nativeArgsOK(args []string) error {
 	for _, a := range args {
 		if a == "" || strings.ContainsRune(a, '"') || (strings.IndexFunc(a, unicode.IsSpace) >= 0 && strings.HasSuffix(a, `\`)) {
@@ -300,7 +239,6 @@ func nativeArgsOK(args []string) error {
 	return nil
 }
 
-// noControls is s with each control character shown as ?.
 func noControls(s string) string {
 	return strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
@@ -310,8 +248,6 @@ func noControls(s string) string {
 	}, s)
 }
 
-// psQuote is s as a PowerShell single-quoted string: each quote character
-// doubled, nothing else special.
 func psQuote(s string) string {
 	var b strings.Builder
 	b.WriteByte('\'')
@@ -325,12 +261,6 @@ func psQuote(s string) string {
 	return b.String()
 }
 
-// tooLong reports a command no process could be started with on goos.
-// Windows takes at most 32,767 characters in a command line, and each quote
-// and backslash in the command may be escaped on the way; under the container
-// sandbox (shell "sh" on Windows) the engine's own arguments come first, about
-// 1,300 characters. Linux takes at most 128 KiB in one argument, which is
-// what a command is to its shell, in the container sandbox too.
 func tooLong(goos, shell, command string) bool {
 	if goos == "windows" {
 		limit := 32000

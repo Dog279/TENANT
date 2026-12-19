@@ -1,4 +1,3 @@
-// Package testutil provides utilities for unit tests.
 package testutil
 
 import (
@@ -20,7 +19,6 @@ import (
 	"tenant/internal/md/goldmark/util"
 )
 
-// TestingT is a subset of the functionality provided by testing.T.
 type TestingT interface {
 	Logf(string, ...any)
 	Skipf(string, ...any)
@@ -33,13 +31,10 @@ type markdownToStringFuncConfig struct {
 	renderOptions []renderer.RenderOption
 }
 
-// MarkdownToStringFuncOption is a function type that modifies the configuration of a [MarkdownToStringFunc].
 type MarkdownToStringFuncOption func(*markdownToStringFuncConfig)
 
-// MarkdownToStringFunc is a function type that converts markdown to HTML.
 type MarkdownToStringFunc func(source string, opts ...MarkdownToStringFuncOption) (string, error)
 
-// NewMarkdownToStringFunc returns a MarkdownToStringFunc that uses the given parser and renderer.
 func NewMarkdownToStringFunc(p parser.Parser, r renderer.Renderer[io.Writer]) MarkdownToStringFunc {
 	return func(source string, opts ...MarkdownToStringFuncOption) (string, error) {
 		var cfg markdownToStringFuncConfig
@@ -57,7 +52,6 @@ func NewMarkdownToStringFunc(p parser.Parser, r renderer.Renderer[io.Writer]) Ma
 	}
 }
 
-// MarkdownTestCase represents a test case.
 type MarkdownTestCase struct {
 	No          int
 	Description string
@@ -88,7 +82,6 @@ func expected(t *MarkdownTestCase) string {
 	return ret
 }
 
-// MarkdownTestCaseOptions represents options for each test case.
 type MarkdownTestCaseOptions struct {
 	EnableEscape bool
 	Trim         bool
@@ -99,7 +92,6 @@ const caseSeparator = "//= = = = = = = = = = = = = = = = = = = = = = = =//"
 
 var optionsRegexp = regexp.MustCompile(`(?i)\s*options:(.*)`)
 
-// ParseCliCaseArg parses -case command line args.
 func ParseCliCaseArg() []int {
 	ret := []int{}
 	for _, a := range os.Args {
@@ -116,7 +108,6 @@ func ParseCliCaseArg() []int {
 	return ret
 }
 
-// DoTestCaseFile runs test cases in a given file.
 func DoTestCaseFile(m MarkdownToStringFunc, filename string, t TestingT, no ...int) {
 	fp, err := os.Open(filename)
 	if err != nil {
@@ -206,14 +197,12 @@ func DoTestCaseFile(m MarkdownToStringFunc, filename string, t TestingT, no ...i
 	DoTestCases(m, cases, t)
 }
 
-// DoTestCases runs a set of test cases.
 func DoTestCases(m MarkdownToStringFunc, cases []MarkdownTestCase, t TestingT) {
 	for _, testCase := range cases {
 		DoTestCase(m, testCase, t)
 	}
 }
 
-// DoTestCase runs a test case.
 func DoTestCase(m MarkdownToStringFunc, testCase MarkdownTestCase, t TestingT) {
 	var ok bool
 	var out bytes.Buffer
@@ -340,7 +329,6 @@ func simpleDiffAux(v1lines, v2lines [][]byte) []diff {
 	return diffs
 }
 
-// DiffPretty returns pretty formatted diff between given bytes.
 func DiffPretty[T1 []byte | string, T2 []byte | string](v1 T1, v2 T2) []byte {
 	var b bytes.Buffer
 	diffs := simpleDiff([]byte(v1), []byte(v2))

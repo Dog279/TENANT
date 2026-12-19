@@ -1,11 +1,5 @@
 package tui
 
-// The log book: /logs (TEN-381, docs/design/logging-v2.md §9.3). A light
-// view over control.LogsControl in the chat pane's place: the events a
-// filter matches, newest at the bottom, or tailed live; enter opens one's
-// detail, c its correlated timeline, esc or q goes back. The full viewer is
-// the dashboard's Logs page (decision D12).
-
 import (
 	"context"
 	"fmt"
@@ -24,49 +18,43 @@ import (
 )
 
 const (
-	logsLimit = 200  // the newest events /logs shows
-	logsKeep  = 2000 // the newest a live tail keeps
+	logsLimit = 200
+	logsKeep  = 2000
 )
 
-// logsPane is the open /logs: a stack of views, the first its list; esc pops
-// one, and popping the last closes the pane.
 type logsPane struct {
 	ctx    context.Context
-	cancel context.CancelFunc // ends its requests and its live tail
+	cancel context.CancelFunc
 	views  []*logsView
-	live   bool   // the first view is tailed
-	note   string // the last key's error or hint, until the next key
+	live   bool
+	note   string
 }
 
-// logsView is one screen: a list of events, or an event's detail as text.
 type logsView struct {
 	title  string
-	events []event.Event // a list
-	text   []string      // a detail, by line; nil in a list
-	ev     event.Event   // the event a detail shows
-	sel    int           // the selected event, in a list
-	top    int           // the first line shown
+	events []event.Event
+	text   []string
+	ev     event.Event
+	sel    int
+	top    int
 }
 
 func (p *logsPane) view() *logsView {
 	if len(p.views) == 0 {
-		return nil // the first answer is still coming
+		return nil
 	}
 	return p.views[len(p.views)-1]
 }
 
-// logsMsg is a /logs answer, applied on the UI goroutine.
 type logsMsg interface{ apply(m *model) tea.Cmd }
 
-// logsLoaded is a request's answer: a view to push, or why there is none.
 type logsLoaded struct {
 	pane *logsPane
 	view *logsView
 	err  error
-	live <-chan event.Event // a live tail to listen to
+	live <-chan event.Event
 }
 
-// logsLive is one event from the live tail.
 type logsLive struct {
 	pane *logsPane
 	live <-chan event.Event
@@ -75,11 +63,11 @@ type logsLive struct {
 
 func (l logsLoaded) apply(m *model) tea.Cmd {
 	p := l.pane
-	if m.logs != p { // closed or replaced meanwhile
+	if m.logs != p {
 		return nil
 	}
 	if l.err != nil {
-		if len(p.views) == 0 { // a filter that doesn't parse, or no log book here
+		if len(p.views) == 0 {
 			m.closeLogs()
 			m.sysChat(l.err.Error())
 			return nil
@@ -96,11 +84,11 @@ func (l logsLoaded) apply(m *model) tea.Cmd {
 
 func (l logsLive) apply(m *model) tea.Cmd {
 	p := m.logs
-	if p != l.pane { // its context is done, so the channel closes
+	if p != l.pane {
 		return nil
 	}
 	v := p.views[0]
-	tail := v.sel == len(v.events)-1 // on the newest: keep following it
+	tail := v.sel == len(v.events)-1
 	v.events = append(v.events, l.ev)
 	if n := len(v.events) - logsKeep; n > 0 {
 		v.events = slices.Delete(v.events, 0, n)
@@ -122,7 +110,6 @@ func (p *logsPane) listen(ch <-chan event.Event) tea.Cmd {
 	}
 }
 
-// load asks the control for a view off the UI goroutine.
 func (p *logsPane) load(fn func(ctx context.Context) (*logsView, error)) tea.Cmd {
 	return func() tea.Msg {
 		v, err := fn(p.ctx)
@@ -130,7 +117,6 @@ func (p *logsPane) load(fn func(ctx context.Context) (*logsView, error)) tea.Cmd
 	}
 }
 
-// slashLogs runs /logs [follow] [filter].
 func slashLogs(m *model, line string) tea.Cmd {
 	_, _, arg := slashParts(line)
 	lc := m.cfg.Logs
@@ -167,7 +153,6 @@ func (m *model) closeLogs() {
 	}
 }
 
-// logsKey handles a key while the pane is open: it takes them all.
 func (m *model) logsKey(k tea.KeyMsg) tea.Cmd {
 	p := m.logs
 	p.note = ""
@@ -243,10 +228,8 @@ func (m *model) logsWheel(up bool) {
 	}
 }
 
-// logsRows is how many lines of a view show: the pane less its title.
 func (m *model) logsRows() int { return max(m.chat.Height-1, 1) }
 
-// logsMove moves a list's selection, or scrolls a detail, by n lines.
 func (m *model) logsMove(v *logsView, n int) {
 	if v.text != nil {
 		v.top += n
@@ -256,8 +239,6 @@ func (m *model) logsMove(v *logsView, n int) {
 	v.fit(m.logsRows(), len(m.logsLines(v)))
 }
 
-// fit keeps the selection on an event and in sight, and the view within its
-// n lines, h at a time.
 func (v *logsView) fit(h, n int) {
 	if v.text == nil {
 		v.sel = min(max(v.sel, 0), max(n-1, 0))
@@ -266,8 +247,6 @@ func (v *logsView) fit(h, n int) {
 	v.top = min(max(v.top, 0), max(n-h, 0))
 }
 
-// logsLines is a view's lines, made safe to show: a list's one per event, a
-// detail's wrapped to the pane.
 func (m *model) logsLines(v *logsView) []string {
 	if v.text == nil {
 		out := make([]string, len(v.events))
@@ -291,14 +270,8 @@ func logsRow(e event.Event) string {
 	return logsText(fmt.Sprintf("%s %-8s %-14s %s", e.Time.Local().Format("01-02 15:04:05"), e.Level, name, agent.RowMsg(e)))
 }
 
-// escSeq is a terminal escape sequence: a CSI, a string (OSC, DCS, SOS, PM,
-// APC) up to its terminator, or a two-character escape.
 var escSeq = regexp.MustCompile(`\x1b(?:\[[0-?]*[ -/]*[@-~]|[\]PX^_][^\x07\x1b]*(?:\x07|\x1b\\)?|[ -~])`)
 
-// logsText is log text made safe for the terminal (docs/design/logging-v2.md
-// §11): escape sequences stripped, any other control character a space. Log
-// text is untrusted; a crafted line must not recolor, retitle or clear the
-// screen.
 func logsText(s string) string {
 	return strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
@@ -308,7 +281,6 @@ func logsText(s string) string {
 	}, escSeq.ReplaceAllString(s, ""))
 }
 
-// renderLogs draws the pane in the chat pane's place, its size exactly.
 func (m *model) renderLogs() string {
 	w, h := m.chat.Width, m.chat.Height
 	p := m.logs
@@ -357,7 +329,6 @@ func logsLevelStyle(l event.Level) lipgloss.Style {
 	return cName
 }
 
-// logsHint replaces the input area while the pane is open.
 func (m *model) logsHint() string {
 	hint := "↑/↓ select · enter detail · c correlated · PgUp/PgDn · g/G first/last · esc/q back"
 	if v := m.logs.view(); v != nil && v.text != nil {
@@ -370,7 +341,6 @@ func (m *model) logsHint() string {
 	return out
 }
 
-// logsCommands is the log book's command.
 func logsCommands() []*slashCommand {
 	return []*slashCommand{
 		{Names: []string{"/logs"}, Section: "logs", Run: slashLogs,

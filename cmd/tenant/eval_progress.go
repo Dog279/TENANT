@@ -1,11 +1,5 @@
 package main
 
-// eval_progress.go — live progress state for a running quality check, shared
-// between the nightly/manual eval job (writer) and the dashboard Quality page
-// (reader). Before this, a 3-hour run was invisible between "started" and the
-// score line; the operator asked, reasonably, "where's the quality check at?"
-// and the honest answer was an elapsed-time guess.
-
 import (
 	"sync"
 	"time"
@@ -16,7 +10,7 @@ type evalProgress struct {
 	running   bool
 	done      int
 	total     int
-	task      string // last task to finish — "what is it chewing on"
+	task      string
 	startedAt time.Time
 }
 
@@ -50,8 +44,6 @@ func (p *evalProgress) finish() {
 	p.running = false
 }
 
-// view returns render-ready state: running, done, total, last task, minutes
-// elapsed.
 func (p *evalProgress) view() (bool, int, int, string, int) {
 	if p == nil {
 		return false, 0, 0, "", 0

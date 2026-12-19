@@ -1,11 +1,5 @@
 package main
 
-// Tests for the approval CARD overhaul: v2 layout with fallbacks, in-place
-// verdicts, expiry freezing the original message, ACK-before-release, and the
-// operator's timeout knob. Each is a fail-before/pass-after test against the
-// pre-overhaul approver (message id discarded, bare "Approved." rewrite, silent
-// text fallback, synchronous ACK-after-signal).
-
 import (
 	"context"
 	"strings"
@@ -15,9 +9,6 @@ import (
 	"tenant/internal/plugins/discord"
 )
 
-// approveNonce reads the nonce off the i-th posted button row — it lives only
-// in the Approve button's custom_id now; the card text carries no reply
-// instructions.
 func approveNonce(fs *fakeSender, i int) string {
 	for _, b := range fs.buttonsAt(i) {
 		if n, ok := strings.CutPrefix(b.CustomID, "approve:"); ok {
@@ -27,8 +18,6 @@ func approveNonce(fs *fakeSender, i int) string {
 	return ""
 }
 
-// The prompt posts as a v2 card by default: the action, no nonce clutter, and a
-// live green Approve / red Deny pair with emoji on the button (not the label).
 func TestApprover_CardIsV2AndClean(t *testing.T) {
 	fs := &fakeSender{}
 	a := newDiscordApprover(fs, nil)
@@ -53,8 +42,6 @@ func TestApprover_CardIsV2AndClean(t *testing.T) {
 	}
 }
 
-// Expiry rewrites the ORIGINAL card — buttons disabled, "Expired", action kept
-// — instead of posting a second message and leaving live buttons behind.
 func TestApprover_ExpiryFreezesOriginalCard(t *testing.T) {
 	fs := &fakeSender{}
 	a := newDiscordApprover(fs, nil)
@@ -77,9 +64,6 @@ func TestApprover_ExpiryFreezesOriginalCard(t *testing.T) {
 	}
 }
 
-// v2 rejected ⇒ legacy buttons. Both rejected ⇒ a text prompt that carries the
-// nonce reply instructions AND surfaces on the operator feed — a degraded
-// prompt is never silent.
 func TestApprover_CardFallbackChain(t *testing.T) {
 	t.Run("v2 to legacy", func(t *testing.T) {
 		c := captureChannelEvents(t)
@@ -132,8 +116,6 @@ func TestApprover_CardFallbackChain(t *testing.T) {
 	})
 }
 
-// A click is ACKed FIRST: by the time Confirm returns, the in-place verdict is
-// already recorded, and it names the clicker.
 func TestApprover_ClickAcksBeforeRelease(t *testing.T) {
 	fs := &fakeSender{}
 	a := newDiscordApprover(fs, nil)
@@ -157,8 +139,6 @@ func TestApprover_ClickAcksBeforeRelease(t *testing.T) {
 	}
 }
 
-// A text reply also freezes the card (an out-of-band edit — there is no
-// interaction token) and still confirms in-thread.
 func TestApprover_TextReplyFreezesCard(t *testing.T) {
 	fs := &fakeSender{}
 	a := newDiscordApprover(fs, nil)
@@ -178,8 +158,6 @@ func TestApprover_TextReplyFreezesCard(t *testing.T) {
 	}
 }
 
-// The manager bounds the operator's timeout, pushes it to the live approver,
-// and persists it.
 func TestRelayManager_ApprovalTimeout(t *testing.T) {
 	a := newDiscordApprover(&fakeSender{}, nil)
 	m := &relayManager{approver: a}

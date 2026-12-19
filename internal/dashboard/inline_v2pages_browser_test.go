@@ -15,8 +15,6 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
-// shrinkingAgents is fakeAgents whose Remove takes the helper off the list,
-// as the real control does. The browser's server and the test share it.
 type shrinkingAgents struct {
 	mu sync.Mutex
 	*fakeAgents
@@ -47,16 +45,6 @@ func (f *shrinkingAgents) changes() []string {
 	return f.fakeAgents.changes()
 }
 
-// Approvals & safety, Helpers, Research and Autopilot answer their forms in
-// place on a phone (390x844), signed in through the form, with the harness's
-// long pages. Far down each page a change keeps the scroll and the page (a
-// marker set before it survives), its toast says what happened, and the row
-// shows it. A double tap at one spot posts once where a second post would
-// do something: Deny, Add sub-agent, Run again, Stop, and a Delete step's Yes,
-// whose sheet closes under the finger (layout.html's tap guard keeps the
-// second tap off the Run again below it). On Research the live
-// panel still streams afterward, and a started question leaves the box
-// empty. TENANT_UI_SCREENSHOT=<dir> keeps screenshots.
 func TestV2PagesInlineInChrome(t *testing.T) {
 	s := harnessServer(t, Config{Addr: "127.0.0.1:0", Auth: GenerateToken()}, populated, nil)
 	fs, fr := s.safety.(*fakeSafety), s.research.(*fakeResearch)
@@ -78,13 +66,10 @@ func TestV2PagesInlineInChrome(t *testing.T) {
 			return os.WriteFile(filepath.Join(dir, "v2pages-390-"+name+".png"), png, 0o644)
 		})
 	}
-	// doubleTap taps sel's element twice at one spot 10px in from its right
-	// end, once the tap guard is down.
 	doubleTap := func(sel string) chromedp.Action {
 		return chromedp.Tasks{tapsOpen, tapTwice(`(r => [r.right - 10, r.top + r.height / 2])(document.querySelector(` + strconv.Quote(sel) + `).getBoundingClientRect())`)}
 	}
 
-	// Approvals & safety: Deny on the last mode, double-tapped.
 	var before []float64
 	var row string
 	err := run(ctx,
@@ -107,15 +92,13 @@ func TestV2PagesInlineInChrome(t *testing.T) {
 		t.Errorf("a double tap on Deny sent %q, want one deny", c)
 	}
 
-	// Helpers: Remove, far down the list, through its confirm step; then
-	// Add sub-agent, double-tapped, adds once and leaves the form empty.
-	name, above := longName(11), `#agent-`+longName(10) // the operator's own, and the row above it
+	name, above := longName(11), `#agent-`+longName(10)
 	var typed string
 	err = run(ctx,
 		visit(srv.URL+"/agents"),
 		markPlace(`#agent-`+name, above, &before),
 		chromedp.Click(`#agent-`+name+` details.confirm-step > summary`, chromedp.ByQuery),
-		tapsOpen, // a step just opened
+		tapsOpen,
 		chromedp.Click(`#agent-`+name+` details[open] .confirm-box button`, chromedp.ByQuery),
 		toastSays("ok", "Removed "+name+"."),
 		chromedp.WaitNotPresent(`#agent-`+name, chromedp.ByQuery),
@@ -136,11 +119,6 @@ func TestV2PagesInlineInChrome(t *testing.T) {
 		t.Errorf("calls %q and %q left in the name box; want one Remove, one Add and an empty box", c, typed)
 	}
 
-	// Research: Delete in the middle of the list, its confirm step's Yes
-	// double-tapped, deletes once and runs nothing; Run again, double-tapped,
-	// runs once; the live panel still streams; a started question leaves the
-	// box empty. The steps wait for the live stream's first frame: it redraws
-	// the list, closing a Delete step opened before it lands.
 	var question string
 	var afterDelete []string
 	err = run(ctx,
@@ -153,7 +131,7 @@ func TestV2PagesInlineInChrome(t *testing.T) {
 		chromedp.WaitVisible(`#research-live .research-run`, chromedp.ByQuery),
 		markPlace(`.research-row:has(input[value="r-6"])`, `.research-row:has(input[value="r-5"])`, &before),
 		chromedp.Click(`.research-row:has(input[value="r-6"]) details.confirm-step > summary`, chromedp.ByQuery),
-		tapsOpen, // a step just opened
+		tapsOpen,
 		doubleTap(`.research-row:has(input[value="r-6"]) details[open] .confirm-box button`),
 		toastSays("ok", "Deleted from the list."),
 		tapsOpen,

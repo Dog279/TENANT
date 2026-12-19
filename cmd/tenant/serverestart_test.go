@@ -13,7 +13,6 @@ import (
 	"tenant/internal/selfupdate"
 )
 
-// fastRestart shortens the waits of serverestart.go for a test.
 func fastRestart(t *testing.T) {
 	t.Helper()
 	poll, linger, take, retry := serveRestartPoll, serveKeepLinger, serveRestartTake, serveMarkerRetry
@@ -23,9 +22,6 @@ func fastRestart(t *testing.T) {
 	})
 }
 
-// markerRefused makes the first n readings of an update's marker fail, as a
-// reading does on Windows in the instant the update replaces the file. Call
-// it before the keeper starts: its cleanup then runs after the keeper's.
 func markerRefused(t *testing.T, n int32) *atomic.Int32 {
 	t.Helper()
 	prev := readUpdateState
@@ -49,10 +45,6 @@ func closedSoon(ch <-chan struct{}, d time.Duration) bool {
 	}
 }
 
-// The request to start again is a file: a serve takes one written after it
-// began, and removes one from before, which was meant for a process that is
-// gone. Whoever asks is told whether a serve took it, and takes it back when
-// none did.
 func TestServeRestartRequest(t *testing.T) {
 	fastRestart(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -103,15 +95,12 @@ func TestServeRestartRequest(t *testing.T) {
 		if _, err := os.Stat(serveRestartPath(dir)); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("a request nobody took was left for the next serve: %v", err)
 		}
-		// So a serve that starts afterwards finds nothing to act on.
 		if closedSoon(watchServeRestart(ctx, dir, time.Now()), 60*time.Millisecond) {
 			t.Error("a serve started later acted on a withdrawn request")
 		}
 	})
 }
 
-// fakeKept is a kept serve of a test: it ends with code when the test says,
-// or when it is stopped.
 type fakeKept struct {
 	done    chan struct{}
 	once    sync.Once
@@ -126,8 +115,6 @@ func (f *fakeKept) code() int              { return f.exit }
 func (f *fakeKept) how() string            { return "it exited" }
 func (f *fakeKept) end(code int)           { f.once.Do(func() { f.exit = code; close(f.done) }) }
 
-// keeperRig runs serveKeep on a data folder of its own, with kept serves the
-// test hands out one by one.
 type keeperRig struct {
 	t      *testing.T
 	dir    string
@@ -181,7 +168,7 @@ func (r *keeperRig) ends(want string) error {
 	r.t.Helper()
 	select {
 	case err := <-r.done:
-		r.done <- err // for the cleanup
+		r.done <- err
 		return err
 	case <-time.After(5 * time.Second):
 		r.t.Fatalf("the keeper did not end (%s)", want)
@@ -195,10 +182,6 @@ func (r *keeperRig) started() int {
 	return len(r.kept)
 }
 
-// A keeper runs the new serve in the old one's place: it passes a stop on,
-// starts the serve again when asked to, and ends as the serve ends. One that
-// ends badly in the middle of an update is waited on, for the update to put
-// the old version back.
 func TestServeKeep(t *testing.T) {
 	t.Run("a serve that ends by itself is the keeper's end", func(t *testing.T) {
 		r := newKeeperRig(t)
@@ -252,7 +235,7 @@ func TestServeKeep(t *testing.T) {
 	t.Run("a new version that dies in an update is replaced when the update asks", func(t *testing.T) {
 		r := newKeeperRig(t)
 		updating(t, r.dir)
-		r.next().end(1) // the new version does not come up
+		r.next().end(1)
 		time.Sleep(40 * time.Millisecond)
 		if r.started() != 1 {
 			t.Fatal("the keeper started the dead version again by itself")
@@ -266,8 +249,6 @@ func TestServeKeep(t *testing.T) {
 		}
 	})
 
-	// The keeper reads the marker in the moment the new version died, which is
-	// a moment in which the update may be writing it.
 	t.Run("a marker that does not read at once is read again", func(t *testing.T) {
 		read := markerRefused(t, 2)
 		r := newKeeperRig(t)
@@ -276,7 +257,7 @@ func TestServeKeep(t *testing.T) {
 		if took, err := askServeRestart(context.Background(), r.dir, "a rollback", 5*time.Second); err != nil || !took {
 			t.Fatalf("the keeper left on a marker it could not read at once: took %v, %v", took, err)
 		}
-		old := r.next() // started only once the marker has been read
+		old := r.next()
 		if n := read.Load(); n != 3 {
 			t.Errorf("the marker was read %d times, want 3: twice refused, then read", n)
 		}
@@ -290,7 +271,7 @@ func TestServeKeep(t *testing.T) {
 		markerRefused(t, 1<<30)
 		r := newKeeperRig(t)
 		r.next().end(1)
-		time.Sleep(200 * time.Millisecond) // past the readings, into the wait
+		time.Sleep(200 * time.Millisecond)
 		if took, err := askServeRestart(context.Background(), r.dir, "a rollback", 5*time.Second); err != nil || !took {
 			t.Fatalf("the keeper left on a marker it could not read: took %v, %v", took, err)
 		}

@@ -11,7 +11,6 @@ import (
 	"testing"
 )
 
-// Every name the old switch in main dispatched still does (TEN-320).
 var legacyCLINames = strings.Fields(`version -v --version setup oauth-setup model models route runs agents agent
 chat distill consolidate memory mcp-memory mcp-selftest tool-test web sql wiki gsuite simplefin x imessage os
 serve attach log sandbox tui orchestrate team research goal review skills atlassian mcp peer ack undo doctor
@@ -25,8 +24,6 @@ func TestEveryLegacyCLICommandDispatches(t *testing.T) {
 	}
 }
 
-// The old usage() left dispatched commands out (oauth-setup, consolidate,
-// goal, skills, atlassian, ack, undo). Now every one is in `tenant help all`.
 func TestEveryCLICommandIsInTheFullHelp(t *testing.T) {
 	var b bytes.Buffer
 	writeFullHelp(&b)
@@ -101,8 +98,6 @@ func TestCompletionCoversEveryCommand(t *testing.T) {
 	}
 }
 
-// The bash script at least parses, when a bash that can read this machine's
-// files is here to ask.
 func TestBashCompletionParses(t *testing.T) {
 	bash, err := exec.LookPath("bash")
 	if err != nil {
@@ -124,12 +119,6 @@ func TestBashCompletionParses(t *testing.T) {
 	}
 }
 
-// wslLauncher reports whether bash is Windows' own bash.exe. That one is no
-// shell: it starts the default Linux distribution, where a path such as
-// C:\Users\...\tenant.bash does not exist, so `bash -n` fails on a script
-// that is fine. It is what "bash" finds when the tests are started from
-// PowerShell with Git's tools off the PATH (TEN-605). Windows keeps it in
-// its own folder, and a copy among the Store's app aliases.
 func wslLauncher(bash string) bool {
 	if runtime.GOOS != "windows" {
 		return false

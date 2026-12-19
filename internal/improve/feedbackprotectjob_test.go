@@ -18,16 +18,13 @@ func TestFeedbackProtectionJob_PromotesAckedSources(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = es.Close() })
 
-	// Two episodes; ack only the first.
 	ep1, _ := es.Insert(ctx, &episodic.Episode{AgentID: "main", Prompt: "p1", Response: "r1", EmbedderID: "e", Embedding: []float32{1, 0}})
 	ep2, _ := es.Insert(ctx, &episodic.Episode{AgentID: "main", Prompt: "p2", Response: "r2", EmbedderID: "e", Embedding: []float32{1, 0}})
 	if err := es.SetUserFeedback(ctx, ep1, episodic.FeedbackAck); err != nil {
 		t.Fatal(err)
 	}
 
-	// Fact A sourced from the acked ep1 → should be protected.
 	fA, _ := ss.Insert(ctx, &semantic.Fact{AgentID: "main", Fact: "from acked turn", SourceEpisodes: []int64{ep1}, EmbedderID: "e", Embedding: []float32{1, 0}, Confidence: 0.9})
-	// Fact B sourced from the un-acked ep2 → should NOT be protected.
 	fB, _ := ss.Insert(ctx, &semantic.Fact{AgentID: "main", Fact: "from neutral turn", SourceEpisodes: []int64{ep2}, EmbedderID: "e", Embedding: []float32{1, 0}, Confidence: 0.9})
 
 	job := &FeedbackProtectionJob{Semantic: ss, Episodic: es, AgentID: "main"}
@@ -45,7 +42,6 @@ func TestFeedbackProtectionJob_PromotesAckedSources(t *testing.T) {
 		t.Error("fact from un-acked turn must NOT be protected")
 	}
 
-	// Idempotent: a second run promotes nothing new.
 	res2, _ := job.Run(ctx)
 	if res2.Changed || res2.Details["promoted"] != 0 {
 		t.Errorf("second run should be a no-op, got %+v", res2)

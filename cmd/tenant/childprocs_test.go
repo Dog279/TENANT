@@ -7,8 +7,6 @@ import (
 	"time"
 )
 
-// TEN-401: the sweep removes a leftover Chrome profile folder, and keeps one a
-// running Chrome holds, one that is brand new, and anything not chromedp's.
 func TestSweepChromeProfiles(t *testing.T) {
 	tmp := t.TempDir()
 	old := time.Now().Add(-time.Hour)

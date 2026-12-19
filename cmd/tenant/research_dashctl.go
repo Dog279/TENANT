@@ -1,12 +1,5 @@
 package main
 
-// research_dashctl.go: the dashboard's Research page (TEN-210). Serve and
-// the terminal app each give it a research-only runtime copied from their
-// team config; the terminal app's copy shares its researchControl's store and
-// one-run flag. Either way a run goes through researchControl.runOne, the
-// same path /research takes, under the process lifetime (not a request), so
-// closing the tab never stops it.
-
 import (
 	"context"
 	"errors"
@@ -25,19 +18,13 @@ import (
 	"tenant/internal/tui"
 )
 
-// newDashResearch adapts the terminal app's rc; next streams progress lines
-// to its feed. It gives rc the one-run flag the two sides share, and the page
-// its own runtime from cfg, as serve's and the terminal's: a research
-// window on the orchestrator's runtime would cancel a chat's or a relay's
-// helpers (C-1). nil (an untyped nil interface) leaves the page showing
-// "isn't available".
 func newDashResearch(base context.Context, life *lifecycle.Group, cfg TeamConfig, shared *TeamRuntime,
 	rc *researchControl, web bool, next func(string, ...any)) dashboard.ResearchControl {
 	if rc == nil {
 		return nil
 	}
 	if rc.busy == nil {
-		rc.busy = new(atomic.Bool) // rc is the terminal app's own: its runs share the flag
+		rc.busy = new(atomic.Bool)
 	}
 	own := *rc
 	cfg.Web = web
@@ -47,26 +34,18 @@ func newDashResearch(base context.Context, life *lifecycle.Group, cfg TeamConfig
 	return d
 }
 
-// ownResearchRuntime is a runtime for research alone: a research Begin or
-// EndRun on the shared runtime would cancel the helpers of chat, the Discord
-// relay and scheduled jobs, so research gets its own bus and runtime. The
-// tools, the approval gate and the web policy are the shared ones.
 func ownResearchRuntime(life *lifecycle.Group, cfg TeamConfig) *TeamRuntime {
 	cfg.Bus = orchestra.NewBusWithHistoryCap(cfg.Budgets.BusHistoryCap)
 	cfg.Bus.Register(cfg.OrchID)
 	life.AddFunc(lifecycle.Release, "research bus", cfg.Bus.Close)
-	cfg.LocalRestore, cfg.LocalOnChange = nil, nil // the orchestrator's tool switches are its own to save
+	cfg.LocalRestore, cfg.LocalOnChange = nil, nil
 	rt := newTeamRuntime(cfg)
 	life.AddFunc(lifecycle.Release, "research team", rt.Close)
 	return rt
 }
 
-// runsAsService is runAsService; a test swaps it to try both accounts.
 var runsAsService = runAsService
 
-// newServeDashResearch builds serve's research: its own runtime from cfg,
-// sharing shared's tools. Web browsing goes off when cfg.WebConfig.NoSandbox
-// && runAsService(): a Windows service account, or one the OS won't name (D19).
 func newServeDashResearch(base context.Context, life *lifecycle.Group, cfg TeamConfig, shared *TeamRuntime,
 	rc researchControl, dataDir string, web bool) dashboard.ResearchControl {
 	why := ""
@@ -83,30 +62,24 @@ func newServeDashResearch(base context.Context, life *lifecycle.Group, cfg TeamC
 	rc.store = store
 	d := dashResearchOf(base, &rc, web, nil)
 	d.live.WebOffWhy = why
-	// Helpers edited on the Helpers page change the shared runtime's
-	// profiles; the research runtime picks them up at each start.
 	d.before = func() { rc.rt.SetAgentProfiles(shared.AgentProfiles()) }
 	return d
 }
 
-// dashResearch is dashboard.ResearchControl over a researchControl copy
-// whose progress sinks (say, emitTimeline) feed a live snapshot the page
-// streams. The copy never feeds the terminal app's timeline pane, which
-// would open for a run it didn't start and never close.
 type dashResearch struct {
 	rc     researchControl
-	base   context.Context      // the process lifetime, never a request
-	next   func(string, ...any) // the terminal app's feed; nil under serve
-	before func()               // serve: sync helper profiles before a run
+	base   context.Context
+	next   func(string, ...any)
+	before func()
 	run    func(ctx context.Context, q, replayOf string, skip bool) (id, report string, err error)
 
-	since time.Time // when this process's runs began: an older "running" row is one a restart cut short
+	since time.Time
 
 	mu      sync.Mutex
 	live    dashboard.ResearchLiveView
 	started time.Time
 	cancel  context.CancelFunc
-	changed chan struct{} // closed and replaced by bump, under mu
+	changed chan struct{}
 }
 
 func dashResearchOf(base context.Context, rc *researchControl, web bool, next func(string, ...any)) *dashResearch {
@@ -120,7 +93,6 @@ func dashResearchOf(base context.Context, rc *researchControl, web bool, next fu
 	return d
 }
 
-// bump wakes every Watch; mu is held.
 func (d *dashResearch) bump() {
 	close(d.changed)
 	d.changed = make(chan struct{})
@@ -138,8 +110,6 @@ func (d *dashResearch) Watch() (dashboard.ResearchLiveView, <-chan struct{}) {
 	return v, d.changed
 }
 
-// say is the pipeline's progress line: kept for the page in plain words,
-// and passed on to the terminal feed as it is.
 func (d *dashResearch) say(format string, a ...any) {
 	d.mu.Lock()
 	if format == sayRunID && len(a) == 1 {
@@ -155,12 +125,9 @@ func (d *dashResearch) say(format string, a ...any) {
 	}
 }
 
-// plainLine is the page's wording of the few progress lines worth showing,
-// or "" for the rest: the phase, round and questions already say those, and
-// the terminal feed keeps them all. Error text stays off the page (D21).
 func plainLine(format string, a []any) string {
 	switch format {
-	case "  · [%s] %s — %d chars: %s": // id, status, length, preview
+	case "  · [%s] %s — %d chars: %s":
 		if a[1] == "done" {
 			return fmt.Sprintf("A helper finished: %v", a[3])
 		}
@@ -179,7 +146,6 @@ func plainLine(format string, a []any) string {
 	return ""
 }
 
-// timeline turns the pipeline's structured updates into the page's phase.
 func (d *dashResearch) timeline(u tui.ResearchTimelineUpdate) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -203,9 +169,9 @@ func (d *dashResearch) timeline(u tui.ResearchTimelineUpdate) {
 		d.live.Phase = "writing"
 	case "done":
 		if u.Done != nil && u.Done.Status == "done" {
-			d.live.Phase = "saving" // the notes copy is written after this
+			d.live.Phase = "saving"
 		}
-	default: // agent_status: a helper's row, which the page doesn't list
+	default:
 		return
 	}
 	d.bump()
@@ -215,9 +181,6 @@ func (d *dashResearch) Start(question string, skipQuestions bool) error {
 	return d.launch(question, "", skipQuestions)
 }
 
-// launch starts a run in the background. One at a time: the terminal app's
-// runs hold the same flag (runOne takes it; a lost race ends "failed" with
-// the busy text).
 func (d *dashResearch) launch(q, replayOf string, skip bool) error {
 	d.mu.Lock()
 	if d.live.Running {
@@ -230,9 +193,9 @@ func (d *dashResearch) launch(q, replayOf string, skip bool) error {
 	}
 	ctx, cancel := context.WithCancel(d.base)
 	d.started, d.cancel = time.Now(), cancel
-	phase := "checking" // the clarifier runs first
+	phase := "checking"
 	if skip {
-		phase = "planning" // a re-run, a clarified question, or "exactly what I typed"
+		phase = "planning"
 	}
 	d.live = dashboard.ResearchLiveView{
 		WebOff: d.live.WebOff, HistoryOn: d.live.HistoryOn, WebOffWhy: d.live.WebOffWhy,
@@ -251,11 +214,10 @@ func (d *dashResearch) launch(q, replayOf string, skip bool) error {
 	return nil
 }
 
-// finish records how a run ended.
 func (d *dashResearch) finish(ctx context.Context, q, id, report string, err error) {
 	var done *dashboard.ResearchReportView
 	if err == nil {
-		done = d.doneReport(id, q, report) // reads the store: outside mu
+		done = d.doneReport(id, q, report)
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -277,8 +239,6 @@ func (d *dashResearch) finish(ctx context.Context, q, id, report string, err err
 	d.bump()
 }
 
-// doneReport is a finished run's report: the stored one, or, without a
-// store, the one in hand.
 func (d *dashResearch) doneReport(id, q, report string) *dashboard.ResearchReportView {
 	if d.rc.store != nil && id != "" {
 		if v, err := d.Report(id); err == nil {
@@ -289,8 +249,6 @@ func (d *dashResearch) doneReport(id, q, report string) *dashboard.ResearchRepor
 		Body: reportBody(report), Refs: researchRefs(parseReferencesURIs(report))}
 }
 
-// plainResearchErr says why a run failed, in plain words; the raw error is
-// in the log (research.RunActivity records it).
 func plainResearchErr(msg string) string {
 	switch {
 	case msg == errResearchBusy.Error():
@@ -313,8 +271,6 @@ func (d *dashResearch) Clarify(answer string) error {
 	return d.launch(EnrichClarified(q, answer), "", true)
 }
 
-// Replay is ResearchReplay run in the background: the same question on the
-// current model, marked as a re-run of id.
 func (d *dashResearch) Replay(id string) error {
 	if d.rc.store == nil {
 		return errNoResearchHistory
@@ -332,13 +288,12 @@ func (d *dashResearch) Stop() bool {
 	if !d.live.Running || d.cancel == nil {
 		return false
 	}
-	d.cancel() // the helpers stop with it: the run context drives Await and the team's budget
+	d.cancel()
 	return true
 }
 
 var errNoResearchHistory = dashboard.PlainError("Research history isn't available on this Tenant.")
 
-// notInList phrases a store read that failed.
 func notInList(err error) error {
 	if errors.Is(err, fs.ErrNotExist) {
 		return dashboard.PlainError("That research isn't in the list any more.")
@@ -366,10 +321,6 @@ func (d *dashResearch) History(limit int) ([]dashboard.ResearchRunRow, error) {
 	return rows, nil
 }
 
-// stateOf is a stored run's state in plain words, and whether it is going
-// now. A stored "running" is the page's live run, the terminal app's (it
-// holds the shared flag, and this process made the row), or one a restart
-// cut short.
 func (d *dashResearch) stateOf(m research.Manifest) (text string, live bool) {
 	switch {
 	case m.Status == research.StatusRunning:
@@ -417,12 +368,12 @@ func (d *dashResearch) Report(id string) (dashboard.ResearchReportView, error) {
 		Body: reportBody(body), Refs: researchRefs(m.References),
 	}
 	v.StateText, v.Live = d.stateOf(m)
-	if v.StateText == "Didn't finish" || v.StateText == "Partly finished" { // not a question back, and not a stop
+	if v.StateText == "Didn't finish" || v.StateText == "Partly finished" {
 		v.Err = plainResearchErr(m.ErrorMessage)
 	}
 	for _, f := range m.Findings {
 		rf := dashboard.ResearchFinding{Question: subQuestionOf(f.Task), State: "Didn't finish"}
-		if f.Status == "done" { // anything else holds an error, which stays off the page
+		if f.Status == "done" {
 			rf.State = "Finished"
 			rf.Body, _ = d.rc.store.GetFinding(id, f.AgentID)
 		}
@@ -431,21 +382,18 @@ func (d *dashResearch) Report(id string) (dashboard.ResearchReportView, error) {
 	return v, nil
 }
 
-// Delete removes a run from the list. The copy in the agent's notes stays.
 func (d *dashResearch) Delete(id string) error {
 	if d.rc.store == nil {
 		return errNoResearchHistory
 	}
 	if m, _, err := d.rc.store.Get(id); err == nil {
-		if _, live := d.stateOf(m); live { // its folder is still being written
+		if _, live := d.stateOf(m); live {
 			return dashboard.PlainError("That research is still running. Stop it first, then delete it.")
 		}
 	}
 	return d.rc.ResearchDelete(id)
 }
 
-// reportBody is a report without its reference block (the page lists the
-// references itself).
 func reportBody(report string) string {
 	if i := strings.LastIndex(report, "## References"); i >= 0 {
 		report = report[:i]
@@ -461,10 +409,8 @@ func researchRefs(uris []string) []dashboard.ResearchRef {
 	return refs
 }
 
-// subQuestionLead is the line researcherTask puts a helper's question on.
 const subQuestionLead = "YOUR sub-question to investigate (focus only on this): "
 
-// subQuestionOf is the question a helper was given, read back from its task.
 func subQuestionOf(task string) string {
 	if _, q, ok := strings.Cut(task, subQuestionLead); ok {
 		task = q
@@ -473,8 +419,6 @@ func subQuestionOf(task string) string {
 	return strings.TrimSpace(q)
 }
 
-// researchDur is a duration in words: "less than a minute", "4 min",
-// "1 h 5 min".
 func researchDur(d time.Duration) string {
 	switch {
 	case d < time.Minute:

@@ -9,8 +9,6 @@ import (
 	"testing"
 )
 
-// NewSearcher precedence: Tavily > Brave > DuckDuckGo, with whitespace-only keys
-// treated as "no key" so a stray space can't silently route to an unauthed API.
 func TestNewSearcher_Precedence(t *testing.T) {
 	if s := NewSearcher(Config{}); s.Name() != "duckduckgo" {
 		t.Errorf("no key → %s, want duckduckgo", s.Name())
@@ -29,8 +27,6 @@ func TestNewSearcher_Precedence(t *testing.T) {
 	}
 }
 
-// tavilySearcher.search POSTs JSON with a Bearer token and parses
-// results[].{title,url,content}; httptest stands in for api.tavily.com.
 func TestTavilySearch_EndToEnd(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -65,8 +61,6 @@ func TestTavilySearch_EndToEnd(t *testing.T) {
 	}
 }
 
-// A 401/403 surfaces a message pointing at the key env var (so a misconfigured
-// key is diagnosable from the tool error).
 func TestTavilySearch_AuthError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)

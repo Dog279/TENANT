@@ -8,8 +8,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// noCoreFile sets the soft core-file limit to 0. The hard limit stays, so a
-// command Tenant starts can raise its own again.
 func noCoreFile() error {
 	var lim unix.Rlimit
 	if err := unix.Getrlimit(unix.RLIMIT_CORE, &lim); err != nil {
@@ -25,8 +23,6 @@ func noCoreFile() error {
 	return nil
 }
 
-// coreLimitNow reads the soft core limit again, for reread. Another program
-// of the same user can raise it from outside (prlimit).
 func coreLimitNow() (found string, whole bool) {
 	var lim unix.Rlimit
 	if err := unix.Getrlimit(unix.RLIMIT_CORE, &lim); err != nil {

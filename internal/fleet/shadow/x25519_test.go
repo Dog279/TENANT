@@ -20,7 +20,6 @@ func unhex(t testing.TB, s string) []byte {
 	return b
 }
 
-// stdX25519 is the standard library's answer, and whether it gave one.
 func stdX25519(scalar, point []byte) ([]byte, bool) {
 	priv, err := ecdh.X25519().NewPrivateKey(scalar)
 	if err != nil {
@@ -42,7 +41,6 @@ func TestX25519_RFC7748Vectors(t *testing.T) {
 		{"4b66e9d4d1b4673c5ad22691957d6af5c11b6421e0ea01d42ca4169e7918ba0d",
 			"e5210f12786811d3f4b7959d0538ae2c31dbe7106fc03c3efc4cd549c715a493",
 			"95cbde9476e8907d7aade45cb4b873f88b595a68799fa152e6f8f7647aac7957"},
-		// Alice's and Bob's keys from section 6.1.
 		{"77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a",
 			"de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f",
 			"4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742"},
@@ -58,7 +56,6 @@ func TestX25519_RFC7748Vectors(t *testing.T) {
 	}
 }
 
-// The RFC's iterated test: the result of each round is the next scalar.
 func TestX25519_RFC7748Iterated(t *testing.T) {
 	k, u := [32]byte{9}, [32]byte{9}
 	for i := 1; i <= 1000; i++ {
@@ -84,9 +81,9 @@ func TestX25519_MatchesStandardLibrary(t *testing.T) {
 		_, _ = rand.Read(scalar)
 		_, _ = rand.Read(point)
 		switch i % 4 {
-		case 1: // a point with the top bit set, which X25519 ignores
+		case 1:
 			point[31] |= 0x80
-		case 2: // a coordinate at or above the field's prime
+		case 2:
 			for j := range point {
 				point[j] = 0xff
 			}
@@ -102,7 +99,6 @@ func TestX25519_MatchesStandardLibrary(t *testing.T) {
 	}
 }
 
-// Points of low order give the all-zero result, which is refused.
 func TestX25519_RefusesLowOrderPoints(t *testing.T) {
 	scalar := make([]byte, 32)
 	_, _ = rand.Read(scalar)
@@ -150,7 +146,7 @@ func TestBech32_MatchesAge(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		secret := id.String() // AGE-SECRET-KEY-1…, uppercase
+		secret := id.String()
 		scalar := make([]byte, 32)
 		if !bech32Decode(scalar, identityHRP, []byte(secret)) {
 			t.Fatalf("did not read age's own identity %q", secret)
@@ -179,7 +175,7 @@ func TestBech32_Refusals(t *testing.T) {
 	if !bech32Decode(make([]byte, 32), identityHRP, []byte(good)) {
 		t.Fatal("the unchanged identity was refused")
 	}
-	flip := func(i int) string { // another character of the alphabet at i
+	flip := func(i int) string {
 		b := []byte(good)
 		if b[i] == 'Q' {
 			b[i] = 'P'
@@ -205,7 +201,7 @@ func TestBech32_Refusals(t *testing.T) {
 		"swapped characters": good[:30] + string(good[31]) + string(good[30]) + good[32:],
 	} {
 		if text == good {
-			continue // the two swapped characters were the same one
+			continue
 		}
 		if bech32Decode(make([]byte, 32), identityHRP, []byte(text)) {
 			t.Errorf("%s: %q was accepted", name, text)
@@ -213,13 +209,11 @@ func TestBech32_Refusals(t *testing.T) {
 	}
 }
 
-// The last data character of a 32-byte key carries four bits of padding,
-// which must be zero. A checksum made over non-zero padding is still refused.
 func TestBech32_RefusesNonZeroPadding(t *testing.T) {
 	scalar := bytes.Repeat([]byte{0x5a}, 32)
 	text := make([]byte, bech32Len(identityHRP, 32))
 	bech32Encode(text, identityHRP, scalar)
-	last := len(text) - 7 // the last data character
+	last := len(text) - 7
 	v := bech32Value[text[last]]
 	body := text[len(identityHRP)+1 : last]
 	for pad := byte(1); pad < 16; pad++ {
@@ -255,7 +249,6 @@ func FuzzBech32Decode(f *testing.F) {
 		if !bech32Decode(scalar, identityHRP, text) {
 			return
 		}
-		// What is accepted is one spelling of one key, and age reads it the same.
 		back := make([]byte, bech32Len(identityHRP, 32))
 		bech32Encode(back, identityHRP, scalar)
 		if !strings.EqualFold(string(back), string(text)) {

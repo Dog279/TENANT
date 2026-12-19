@@ -1,7 +1,5 @@
 package tui
 
-// Sub-agent commands: /agents.
-
 import (
 	"fmt"
 	"strings"
@@ -10,13 +8,8 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-// slashAgents runs /agents, /agent.
 func slashAgents(m *model, line string) tea.Cmd {
 	_, _, arg := slashParts(line)
-	// `/agents model` and `/agents model <name>` (no provider) open the
-	// arrow-key provider→model picker (TEN-139 follow-up). Everything else —
-	// including the direct `/agents model <name> <provider> [model]` form —
-	// falls through to the text handler.
 	if cmd := m.handleAgentsModelPicker(arg); cmd != nil {
 		return cmd
 	}
@@ -24,9 +17,6 @@ func slashAgents(m *model, line string) tea.Cmd {
 	return nil
 }
 
-// handleAgents routes /agents [sub] [args...] — manages the named sub-agent
-// profile registry. Bare `/agents` lists; sub-commands `add / remove / show
-// / soul` mutate. Mutations apply LIVE via the AgentControl implementation.
 func (m *model) handleAgents(arg string) {
 	if m.cfg.Agents == nil {
 		m.sysChat("agents control is not available in this session")
@@ -34,7 +24,6 @@ func (m *model) handleAgents(arg string) {
 	}
 	f := strings.Fields(arg)
 	if len(f) == 0 {
-		// List.
 		rows, err := m.cfg.Agents.List()
 		if err != nil {
 			m.sysChat("agents list: " + err.Error())
@@ -76,9 +65,6 @@ func (m *model) handleAgents(arg string) {
 		m.sysChat(renderLimitRows(rows))
 		return
 	case "add", "set":
-		// /agents add <name> <provider> [<model>] [-- <description>]
-		// The optional `-- <description>` lets the operator write a free-form
-		// description that the orchestrator sees ("when to use this agent").
 		if len(f) < 3 {
 			m.sysChat("usage: /agents add <name> <provider> [<model>] [-- <description>]   e.g. /agents add researcher zai glm-4.6 -- deep-web researcher")
 			return
@@ -87,7 +73,6 @@ func (m *model) handleAgents(arg string) {
 		provider := f[2]
 		mdl := ""
 		desc := ""
-		// Find the optional `--` separator for description.
 		descAt := -1
 		for i, w := range f {
 			if w == "--" && i >= 3 {
@@ -123,7 +108,6 @@ func (m *model) handleAgents(arg string) {
 		}
 		m.sysChat("🗑  " + status)
 	case "rename", "mv":
-		// /agents rename <old> <new> — move a profile to a new name lossless.
 		if len(f) < 3 {
 			m.sysChat("usage: /agents rename <old> <new>")
 			return
@@ -137,10 +121,6 @@ func (m *model) handleAgents(arg string) {
 		m.appendFeed(cOK.Render("✎ renamed: " + f[1] + " → " + f[2]))
 		m.sysChat(status)
 	case "model":
-		// /agents model <name> <provider> [model]
-		// Swap just the provider+model pinning. Preserves soul + description.
-		// (The picker forms `/agents model` and `/agents model <name>` are
-		// intercepted before this handler — see handleAgentsModelPicker.)
 		if len(f) < 3 {
 			m.sysChat("usage: /agents model <name> <provider> [model]   — or just `/agents model <name>` for an arrow-key picker over your configured providers/models")
 			return
@@ -180,9 +160,6 @@ func (m *model) handleAgents(arg string) {
 		}
 		m.msgs = append(m.msgs, chatMsg{role: "assistant", content: b.String()})
 	case "soul":
-		// /agents soul <name> <markdown...>
-		// Multi-word soul body is joined back into one string (operators can
-		// paste multi-line markdown by escaping newlines as \n — see docs).
 		if len(f) < 3 {
 			m.sysChat("usage: /agents soul <name> <markdown>   (empty markdown clears)")
 			return
@@ -200,34 +177,24 @@ func (m *model) handleAgents(arg string) {
 	}
 }
 
-// handleAgentsModelPicker intercepts the picker forms of `/agents model`
-// (TEN-139 follow-up): point an agent at an ALREADY-CONFIGURED provider with an
-// arrow-key picker instead of typing `<provider> <model>` from memory. Returns
-// nil for every other `/agents …` input (incl. the direct
-// `/agents model <name> <provider> [model]` form) so the text handler runs.
-//
-//	/agents model            → pick an agent, then its provider, then its model
-//	/agents model <name>      → pick a provider, then a model, for <name>
 func (m *model) handleAgentsModelPicker(arg string) tea.Cmd {
 	if m.cfg.Agents == nil || m.cfg.Models == nil {
-		return nil // no picker without both controls; text handler reports it
+		return nil
 	}
 	f := strings.Fields(arg)
 	if len(f) == 0 || strings.ToLower(f[0]) != "model" {
 		return nil
 	}
 	switch len(f) {
-	case 1: // bare: pick the agent first
+	case 1:
 		return m.startAgentPickerForModel()
-	case 2: // /agents model <name>: provider→model picker for <name>
+	case 2:
 		return m.startAgentModelPicker(f[1])
-	default: // <name> <provider> [model]: direct path in handleAgents
+	default:
 		return nil
 	}
 }
 
-// startAgentPickerForModel opens an agent picker (built-ins included), then
-// chains into startAgentModelPicker for the chosen one.
 func (m *model) startAgentPickerForModel() tea.Cmd {
 	rows, err := m.cfg.Agents.List()
 	if err != nil {
@@ -269,11 +236,6 @@ func (m *model) startAgentPickerForModel() tea.Cmd {
 	})
 }
 
-// startAgentModelPicker drives provider→model selection for one agent and pins
-// it via Agents.SetModel — the arrow-key sibling of startModelPicker, but the
-// terminal action targets a named sub-agent instead of the primary router.
-// Reuses listPicker + the pickerStartMsg async pattern; composes ModelList +
-// ListProviderModels + Agents.SetModel (no backend changes).
 func (m *model) startAgentModelPicker(agentName string) tea.Cmd {
 	agentName = strings.TrimSpace(agentName)
 	if agentName == "" {
@@ -288,9 +250,6 @@ func (m *model) startAgentModelPicker(agentName string) tea.Cmd {
 	ctl := m.cfg.Models
 	ag := m.cfg.Agents
 
-	// fetchAndPick: fetch a provider's live models off the UI goroutine, then
-	// open the model picker. Empty list → pin the provider's saved default;
-	// fetch error → fail closed with guidance (no change).
 	fetchAndPick := func(providerName string) tea.Cmd {
 		m.appendFeed(cDim.Render("⟳ fetching models from " + providerName + "…"))
 		return func() tea.Msg {
@@ -327,7 +286,6 @@ func (m *model) startAgentModelPicker(agentName string) tea.Cmd {
 		}
 	}
 
-	// Single provider → skip the provider pick.
 	if len(infos) == 1 {
 		return fetchAndPick(infos[0].Name)
 	}
@@ -363,8 +321,6 @@ func (m *model) startAgentModelPicker(agentName string) tea.Cmd {
 	})
 }
 
-// renderLimitRows is /agents limits: each team-run limit, its config key and
-// how to turn it on (TEN-508).
 func renderLimitRows(rows []LimitRow) string {
 	var b strings.Builder
 	b.WriteString("team-run limits (config.json → \"budgets\"; run limits are off unless set):\n")
@@ -374,7 +330,6 @@ func renderLimitRows(rows []LimitRow) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
-// agentCommands are the named sub-agent commands.
 func agentCommands() []*slashCommand {
 	return []*slashCommand{
 		{Names: []string{"/agents", "/agent"}, Section: "agents", Run: slashAgents,

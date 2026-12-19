@@ -11,18 +11,12 @@ import (
 	"tenant/internal/model"
 )
 
-// fakeSkills hands the same skills to every turn.
 type fakeSkills []agent.SkillCard
 
 func (s fakeSkills) RetrieveSkills(context.Context, []float32, int) ([]agent.SkillCard, error) {
 	return s, nil
 }
 
-// A short skill stays inline; a long one is listed by name with the
-// skill_read call that returns it, and skill_read joins the model's tools even
-// when the ranker left it out, with on-demand loading off or on. skills_inline,
-// no skill_read tool, or one the profile may not use keep both inline. The
-// section's size is in the turn result, 0 without skills (TEN-688).
 func TestAgent_Turn_SkillsIndexLongBodies(t *testing.T) {
 	short := agent.SkillCard{Name: "short-one", Description: "A short skill.", Recipe: "Do the short thing."}
 	long := agent.SkillCard{Name: "long-one", Description: "A long skill.", Recipe: "LONG-BODY " + strings.Repeat("step. ", 100)}
@@ -43,7 +37,7 @@ func TestAgent_Turn_SkillsIndexLongBodies(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var tools []model.ToolSpec
-			for i := range 7 { // the shipped planner surfaces the first 5, so not skill_read
+			for i := range 7 {
 				tools = append(tools, model.ToolSpec{Name: fmt.Sprintf("filler_%d", i), Description: "Does a filler thing.", Parameters: json.RawMessage(`{}`)})
 			}
 			if c.readTool != nil {
@@ -104,8 +98,6 @@ func TestAgent_Turn_SkillsIndexLongBodies(t *testing.T) {
 			if res.SkillsTokens <= 0 || res.SkillsTokens > len(system)/4 {
 				t.Errorf("SkillsTokens = %d", res.SkillsTokens)
 			}
-			// skill_read stays in the sticky set where it joined: the next
-			// turn's tools array is the same (TEN-505).
 			if _, err := a.Turn(context.Background(), agent.TurnRequest{UserQuery: "do the thing"}); err != nil {
 				t.Fatal(err)
 			}
@@ -124,7 +116,6 @@ func toolNames(specs []model.ToolSpec) string {
 	return strings.Join(names, ",")
 }
 
-// turnSkills hands a different skill to each turn.
 type turnSkills struct{ n int }
 
 func (s *turnSkills) RetrieveSkills(context.Context, []float32, int) ([]agent.SkillCard, error) {
@@ -132,9 +123,6 @@ func (s *turnSkills) RetrieveSkills(context.Context, []float32, int) ([]agent.Sk
 	return []agent.SkillCard{{Name: fmt.Sprintf("skill-%d", s.n), Description: "A skill.", Recipe: "Do it."}}, nil
 }
 
-// The tool catalog comes before the skills and the helper roster, which vary
-// from turn to turn, so the system prompt up to and including the catalog is
-// the same on two turns that pick different skills (TEN-687).
 func TestAgent_Turn_CatalogBeforeSkills(t *testing.T) {
 	var tools []model.ToolSpec
 	for i := range 7 {

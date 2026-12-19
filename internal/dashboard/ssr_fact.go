@@ -1,14 +1,5 @@
 package dashboard
 
-// ssr_fact.go is the provenance inspector's page and form actions (PRD-001 /
-// TEN-297): GET /memory/facts/{id} explains one fact, and the POST actions
-// edit it and restore an earlier version, each going to the new version's
-// page, and mark it no longer true (or true again), answered in place. Inline
-// state follows the rest of the memory pages: ?turns=1 rebuilds the source
-// conversations from the archive, ?compare=a,b shows a word diff of two
-// versions, ?edit=1 opens the editor. Operator language: "no longer true",
-// "earlier versions", "replaced".
-
 import (
 	"context"
 	"net/http"
@@ -18,15 +9,12 @@ import (
 	"time"
 )
 
-// factPageData is the view model for memory_fact.html.
 type factPageData struct {
 	layoutData
 	Configured bool
 	Supported  bool
 	Msg, Err   string
-	// Self is this view (the fact, and its open conversations or
-	// comparison) that an in-place form sends as back.
-	Self string
+	Self       string
 
 	ID         int64
 	Text       string
@@ -36,7 +24,7 @@ type factPageData struct {
 	EffConf    string
 	Learned    string
 	Checked    string
-	ValidTo    string // "" = still true
+	ValidTo    string
 	Origin     string
 	Signals    []factKV
 	Sources    []factSourceVM
@@ -52,7 +40,7 @@ type factPageData struct {
 	CancelHref   string
 	EditAction   string
 	TurnsHref    string
-	ConflictHref string // starts the facts list's conflict picker with this fact
+	ConflictHref string
 	ShowTurns    bool
 	Turns        []factTurnVM
 	Compare      *factCompareVM
@@ -93,7 +81,6 @@ type factCompareVM struct {
 	Parts []diffPart
 }
 
-// handleMemoryFactPage renders one fact through the inspector.
 func (s *Server) handleMemoryFactPage(w http.ResponseWriter, r *http.Request) {
 	s.render(w, s.tmpl.memFact, s.memFactView(r.Context(), r.PathValue("id"), r.URL.Query()))
 }
@@ -218,7 +205,6 @@ func versionVM(v VersionView, current int64) factVersionVM {
 	}
 }
 
-// statusWord is a fact status in operator language (TEN-90).
 func statusWord(status string) string {
 	switch status {
 	case FactStatusLive:
@@ -231,7 +217,6 @@ func statusWord(status string) string {
 	return status
 }
 
-// jobWords name what made a fact, in operator language.
 var jobWords = map[string]string{
 	"distill":     "learned from a conversation",
 	"consolidate": "merged during memory upkeep",
@@ -250,8 +235,6 @@ func jobWord(job string) string {
 	return job
 }
 
-// removedSourceText names a source a forget or retention deleted, in operator
-// language.
 func removedSourceText(rs RemovedSourceView) string {
 	what := rs.Kind + " " + rs.ID
 	switch rs.Kind {
@@ -293,8 +276,6 @@ func fmtUnix(sec int64) string {
 	return fmtWhen(time.Unix(sec, 0))
 }
 
-// fmtWhen shows a time on the fact page, always in local time: the stores
-// hand back some times in UTC and some in local.
 func fmtWhen(t time.Time) string {
 	return t.Local().Format("2006-01-02 15:04")
 }
@@ -306,11 +287,6 @@ func yesNo(b bool) string {
 	return "no"
 }
 
-// --- form actions -----------------------------------------------------------
-
-// inspector is the fact a form acts on and the control to act with. With
-// none, a plain post goes to the facts list and an in-place one re-renders
-// the fact's page, which says why.
 func (s *Server) inspector(w http.ResponseWriter, r *http.Request) (FactInspector, int64, bool) {
 	id, ok := memFormID(w, r)
 	if !ok {
@@ -324,7 +300,6 @@ func (s *Server) inspector(w http.ResponseWriter, r *http.Request) (FactInspecto
 	return ins, id, true
 }
 
-// handleMemoryFactEditForm saves a new version: POST /memory/facts/{id}/edit.
 func (s *Server) handleMemoryFactEditForm(w http.ResponseWriter, r *http.Request) {
 	ins, id, ok := s.inspector(w, r)
 	if !ok {
@@ -345,12 +320,6 @@ func (s *Server) handleMemoryFactEditForm(w http.ResponseWriter, r *http.Request
 	redirectFlash(w, r, memFactsURL+"/"+i64(newID), "Saved as a new version; the earlier one is kept below.", "")
 }
 
-// handleMemoryFactValidForm marks a fact no longer true (valid=false) or true
-// again (valid=true): POST /memory/facts/valid {fact, valid, back}, answered in
-// place on the fact's page (back, the view it was on). One route for both,
-// so after the morph the button that takes the other's place is the same
-// form, and its throttle drops a double tap's second post, which would undo
-// the first.
 func (s *Server) handleMemoryFactValidForm(w http.ResponseWriter, r *http.Request) {
 	valid := r.FormValue("valid")
 	if valid != "true" && valid != "false" {
@@ -375,8 +344,6 @@ func (s *Server) handleMemoryFactValidForm(w http.ResponseWriter, r *http.Reques
 	s.formDone(w, r, back, msg, "", region)
 }
 
-// handleMemoryFactRestoreVersionForm makes an earlier version current again:
-// POST /memory/facts/{id}/restore-version with version=<id>.
 func (s *Server) handleMemoryFactRestoreVersionForm(w http.ResponseWriter, r *http.Request) {
 	ins, id, ok := s.inspector(w, r)
 	if !ok {
@@ -397,8 +364,6 @@ func (s *Server) handleMemoryFactRestoreVersionForm(w http.ResponseWriter, r *ht
 	redirectFlash(w, r, memFactsURL+"/"+i64(newID), "Restored as a new version.", "")
 }
 
-// --- JSON ---------------------------------------------------------------------
-
 type factEditRequest struct {
 	Text string `json:"text"`
 }
@@ -415,8 +380,6 @@ type factTurnsResponse struct {
 	Turns []TurnView `json:"turns"`
 }
 
-// mountFactInspectorREST registers the inspector's JSON routes, which answer
-// 501 when the memory control cannot explain facts.
 func (s *Server) mountFactInspectorREST(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/memory/facts/{id}", s.restFact(func(ins FactInspector, w http.ResponseWriter, _ *http.Request, id int64) {
 		det, err := ins.FactDetail(id)

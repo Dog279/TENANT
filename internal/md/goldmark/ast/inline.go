@@ -8,7 +8,6 @@ import (
 	"tenant/internal/md/goldmark/util"
 )
 
-// A BaseInline struct implements the Node interface partially.
 type BaseInline struct {
 	BaseNode
 }
@@ -33,7 +32,6 @@ func (w *fourByteWriter) Write(p []byte) (n int, err error) {
 	return written, nil
 }
 
-// FirstRune implements [InlineNode].FirstRune.
 func (b *BaseInline) FirstRune(source []byte) (rune, bool) {
 	for cur := b.self; cur != nil; cur = cur.FirstChild() {
 		if t, ok := cur.(*Text); ok {
@@ -49,7 +47,6 @@ func (b *BaseInline) FirstRune(source []byte) (rune, bool) {
 	return 0, false
 }
 
-// LastRune implements [InlineNode].LastRune.
 func (b *BaseInline) LastRune(source []byte) (rune, bool) {
 	for cur := b.self; cur != nil; cur = cur.LastChild() {
 		if t, ok := cur.(*Text); ok {
@@ -66,11 +63,9 @@ func (b *BaseInline) LastRune(source []byte) (rune, bool) {
 
 var _ InlineNode = (*Text)(nil)
 
-// A Text struct represents a textual content of the Markdown text.
 type Text struct {
 	node
 
-	// Value is the text value. It is either a source position or an owned string.
 	Value text.SingleLineValue
 
 	flags uint8
@@ -94,7 +89,6 @@ func textFlagsString(flags uint8) string {
 
 func (n *Text) inlineNode() {}
 
-// Pos implements Node.Pos.
 func (n *Text) Pos() int {
 	if n.Value.IsOwned() {
 		return -1
@@ -102,10 +96,8 @@ func (n *Text) Pos() int {
 	return n.Value.Index().Start
 }
 
-// SetPos implements Node.SetPos.
 func (n *Text) SetPos(_ int) {}
 
-// FirstRune implements [InlineNode].FirstRune.
 func (n *Text) FirstRune(source []byte) (rune, bool) {
 	var fbw fourByteWriter
 	_, _ = n.Value.WriteTo(&fbw, source)
@@ -115,7 +107,6 @@ func (n *Text) FirstRune(source []byte) (rune, bool) {
 	return util.ToRune(fbw.buf[:], 0), true
 }
 
-// LastRune implements [InlineNode].LastRune.
 func (n *Text) LastRune(source []byte) (rune, bool) {
 	v := n.Value.Value(source)
 	if len(v) == 0 {
@@ -124,13 +115,10 @@ func (n *Text) LastRune(source []byte) (rune, bool) {
 	return util.ToRune(util.StringToReadOnlyBytes(v), len(v)-1), true
 }
 
-// SoftLineBreak returns true if this node ends with a new line,
-// otherwise false.
 func (n *Text) SoftLineBreak() bool {
 	return n.flags&textSoftLineBreak != 0
 }
 
-// SetSoftLineBreak sets whether this node ends with a new line.
 func (n *Text) SetSoftLineBreak(v bool) {
 	if v {
 		n.flags |= textSoftLineBreak
@@ -139,13 +127,10 @@ func (n *Text) SetSoftLineBreak(v bool) {
 	}
 }
 
-// HardLineBreak returns true if this node ends with a hard line break.
-// See https://spec.commonmark.org/0.30/#hard-line-breaks for details.
 func (n *Text) HardLineBreak() bool {
 	return n.flags&textHardLineBreak != 0
 }
 
-// SetHardLineBreak sets whether this node ends with a hard line break.
 func (n *Text) SetHardLineBreak(v bool) {
 	if v {
 		n.flags |= textHardLineBreak
@@ -154,7 +139,6 @@ func (n *Text) SetHardLineBreak(v bool) {
 	}
 }
 
-// Dump implements Node.Dump.
 func (n *Text) Dump(_ []byte) *NodeDump {
 	m := map[string]any{
 		"Value": n.Value,
@@ -166,15 +150,12 @@ func (n *Text) Dump(_ []byte) *NodeDump {
 	return NewNodeDump(n, m)
 }
 
-// KindText is a NodeKind of the Text node.
 var KindText = NewNodeKind("Text")
 
-// Kind implements Node.Kind.
 func (n *Text) Kind() NodeKind {
 	return KindText
 }
 
-// NewText returns a new Text node.
 func NewText(value text.SingleLineValue) *Text {
 	n := &Text{
 		Value: value,
@@ -184,30 +165,18 @@ func NewText(value text.SingleLineValue) *Text {
 
 var _ InlineNode = (*CodeSpan)(nil)
 
-// A CodeSpan struct represents a code span of Markdown text.
 type CodeSpan struct {
 	node
 
-	// Value holds the content of this code span.
-	// The content is sourced from the raw Markdown text and may span multiple
-	// source lines.
-	//
-	// This value is expected to be a single line; CommonMark requires that code span content is
-	// normalized to a single line by replacing newlines with spaces.
-	//
-	// Code spans that span multiple lines and return multiple indices from [text.Value].Indices()
-	// should return normalized single-line data from the Bytes, Str, and Value methods of [text.Value].
 	Value text.Value
 }
 
 func (n *CodeSpan) inlineNode() {}
 
-// IsBlank returns true if this node consists of spaces, otherwise false.
 func (n *CodeSpan) IsBlank(source []byte) bool {
 	return util.IsBlank(n.Value.Bytes(source))
 }
 
-// Pos implements Node.Pos.
 func (n *CodeSpan) Pos() int {
 	if n.Value.IsOwned() {
 		return -1
@@ -215,17 +184,14 @@ func (n *CodeSpan) Pos() int {
 	return n.Value.Index().Start
 }
 
-// SetPos implements Node.SetPos.
 func (n *CodeSpan) SetPos(_ int) {}
 
-// Dump implements Node.Dump.
 func (n *CodeSpan) Dump(_ []byte) *NodeDump {
 	return NewNodeDump(n, map[string]any{
 		"Value": n.Value,
 	})
 }
 
-// FirstRune implements [InlineNode].FirstRune.
 func (n *CodeSpan) FirstRune(source []byte) (rune, bool) {
 	var fbw fourByteWriter
 	_, _ = n.Value.WriteTo(&fbw, source)
@@ -235,7 +201,6 @@ func (n *CodeSpan) FirstRune(source []byte) (rune, bool) {
 	return util.ToRune(fbw.buf[:], 0), true
 }
 
-// LastRune implements [InlineNode].LastRune.
 func (n *CodeSpan) LastRune(source []byte) (rune, bool) {
 	v := n.Value.Value(source)
 	if len(v) == 0 {
@@ -244,23 +209,12 @@ func (n *CodeSpan) LastRune(source []byte) (rune, bool) {
 	return util.ToRune(util.StringToReadOnlyBytes(v), len(v)-1), true
 }
 
-// KindCodeSpan is a NodeKind of the CodeSpan node.
 var KindCodeSpan = NewNodeKind("CodeSpan")
 
-// Kind implements Node.Kind.
 func (n *CodeSpan) Kind() NodeKind {
 	return KindCodeSpan
 }
 
-// NewCodeSpan returns a new CodeSpan node with the given value.
-//
-// Given value is expected to be a single line; CommonMark requires that code span content is
-// normalized to a single line by replacing newlines with spaces.
-//
-// You should use CodeBlock for code that you really want to treat as multiple lines.
-//
-// Code spans that span multiple lines and return multiple indices from [text.Value].Indices()
-// should return normalized single-line data from the Bytes, Str, and Value methods of [text.Value].
 func NewCodeSpan(value text.Value) *CodeSpan {
 	n := &CodeSpan{Value: value}
 	return n
@@ -268,25 +222,20 @@ func NewCodeSpan(value text.Value) *CodeSpan {
 
 var _ InlineNode = (*Emphasis)(nil)
 
-// An Emphasis struct represents an emphasis of Markdown text (e.g. *text* or _text_).
 type Emphasis struct {
 	BaseInline
 }
 
-// Dump implements Node.Dump.
 func (n *Emphasis) Dump(_ []byte) *NodeDump {
 	return NewNodeDump(n, nil)
 }
 
-// KindEmphasis is a NodeKind of the Emphasis node.
 var KindEmphasis = NewNodeKind("Emphasis")
 
-// Kind implements Node.Kind.
 func (n *Emphasis) Kind() NodeKind {
 	return KindEmphasis
 }
 
-// NewEmphasis returns a new Emphasis node.
 func NewEmphasis() *Emphasis {
 	n := &Emphasis{}
 	n.Init(n)
@@ -295,37 +244,30 @@ func NewEmphasis() *Emphasis {
 
 var _ InlineNode = (*Strong)(nil)
 
-// A Strong struct represents strong importance of Markdown text (e.g. **text** or __text__).
 type Strong struct {
 	BaseInline
 }
 
-// Dump implements Node.Dump.
 func (n *Strong) Dump(_ []byte) *NodeDump {
 	return NewNodeDump(n, nil)
 }
 
-// KindStrong is a NodeKind of the Strong node.
 var KindStrong = NewNodeKind("Strong")
 
-// Kind implements Node.Kind.
 func (n *Strong) Kind() NodeKind {
 	return KindStrong
 }
 
-// NewStrong returns a new Strong node.
 func NewStrong() *Strong {
 	n := &Strong{}
 	n.Init(n)
 	return n
 }
 
-// LinkOption is an option for Link and Image nodes.
 type LinkOption interface {
 	setLinkOption(*Link)
 }
 
-// ImageOption is an option for Image nodes.
 type ImageOption interface {
 	setImageOption(*Image)
 }
@@ -342,7 +284,6 @@ func (o *linkTitle) setImageOption(n *Image) {
 	n.Title = o.value
 }
 
-// WithLinkTitle returns a LinkOption that sets the title of a link or image.
 func WithLinkTitle(title text.MultiLineValue) interface {
 	LinkOption
 	ImageOption
@@ -364,7 +305,6 @@ func (o *linkReference) setImageOption(n *Image) {
 	n.Reference = &ReferenceLink{ReferenceLinkKind: o.kind, Value: o.value}
 }
 
-// WithLinkReference returns a LinkOption that sets the reference of a link or image.
 func WithLinkReference(kind ReferenceLinkKind, value text.MultiLineValue) interface {
 	LinkOption
 	ImageOption
@@ -380,24 +320,18 @@ func (o *autoLinkText) setAutoLinkOption(n *AutoLink) {
 	n.Text = o.value
 }
 
-// WithAutoLinkText returns an AutoLinkOption that sets the original source text of an autolink.
 func WithAutoLinkText(text text.SingleLineValue) AutoLinkOption {
 	return &autoLinkText{value: text}
 }
 
-// ReferenceLinkKind represents the kind of a reference link.
 type ReferenceLinkKind int
 
 const (
-	// ReferenceLinkKindFull indicates that a reference link has a full reference like [foo][bar].
 	ReferenceLinkKindFull ReferenceLinkKind = iota + 1
-	// ReferenceLinkKindCollapsed indicates that a reference link has a collapsed reference like [foo][].
 	ReferenceLinkKindCollapsed
-	// ReferenceLinkKindShortcut indicates that a reference link has a shortcut reference like [foo].
 	ReferenceLinkKindShortcut
 )
 
-// String returns a string representation of this reference link kind.
 func (t ReferenceLinkKind) String() string {
 	switch t {
 	case ReferenceLinkKindFull:
@@ -411,16 +345,12 @@ func (t ReferenceLinkKind) String() string {
 	}
 }
 
-// ReferenceLink struct represents a reference link of the Markdown text.
 type ReferenceLink struct {
-	// ReferenceLinkKind is the kind of this reference link.
 	ReferenceLinkKind ReferenceLinkKind
 
-	// Value is a value of this reference link.
 	Value text.MultiLineValue
 }
 
-// NewReferenceLink returns a new ReferenceLink with the given kind and value.
 func NewReferenceLink(kind ReferenceLinkKind, value text.MultiLineValue) *ReferenceLink {
 	return &ReferenceLink{
 		ReferenceLinkKind: kind,
@@ -430,22 +360,16 @@ func NewReferenceLink(kind ReferenceLinkKind, value text.MultiLineValue) *Refere
 
 var _ InlineNode = (*Link)(nil)
 
-// A Link struct represents a link of the Markdown text.
 type Link struct {
 	BaseInline
 
-	// Destination is a destination(URL) of this link.
 	Destination text.SingleLineValue
 
-	// Title is a title of this link.
 	Title text.MultiLineValue
 
-	// Reference is a reference of this link. This field is used for reference links.
-	// If this link is not a reference link, this field is nil.
 	Reference *ReferenceLink
 }
 
-// Dump implements Node.Dump.
 func (n *Link) Dump(_ []byte) *NodeDump {
 	m := map[string]any{
 		"Destination": n.Destination,
@@ -462,15 +386,12 @@ func (n *Link) Dump(_ []byte) *NodeDump {
 	return NewNodeDump(n, m)
 }
 
-// KindLink is a NodeKind of the Link node.
 var KindLink = NewNodeKind("Link")
 
-// Kind implements Node.Kind.
 func (n *Link) Kind() NodeKind {
 	return KindLink
 }
 
-// NewLink returns a new Link node with the given destination and options.
 func NewLink(destination text.SingleLineValue, opts ...LinkOption) *Link {
 	n := &Link{}
 	n.Init(n)
@@ -483,22 +404,16 @@ func NewLink(destination text.SingleLineValue, opts ...LinkOption) *Link {
 
 var _ InlineNode = (*Image)(nil)
 
-// An Image struct represents an image of the Markdown text.
 type Image struct {
 	BaseInline
 
-	// Destination is a destination(URL) of this link.
 	Destination text.SingleLineValue
 
-	// Title is a title of this link.
 	Title text.MultiLineValue
 
-	// Reference is a reference of this link. This field is used for reference links.
-	// If this link is not a reference link, this field is nil.
 	Reference *ReferenceLink
 }
 
-// Dump implements Node.Dump.
 func (n *Image) Dump(_ []byte) *NodeDump {
 	m := map[string]any{
 		"Destination": n.Destination,
@@ -515,15 +430,12 @@ func (n *Image) Dump(_ []byte) *NodeDump {
 	return NewNodeDump(n, m)
 }
 
-// KindImage is a NodeKind of the Image node.
 var KindImage = NewNodeKind("Image")
 
-// Kind implements Node.Kind.
 func (n *Image) Kind() NodeKind {
 	return KindImage
 }
 
-// NewImage returns a new Image node with the given destination and options.
 func NewImage(destination text.SingleLineValue, opts ...ImageOption) *Image {
 	n := &Image{}
 	n.Init(n)
@@ -536,28 +448,20 @@ func NewImage(destination text.SingleLineValue, opts ...ImageOption) *Image {
 
 var _ InlineNode = (*AutoLink)(nil)
 
-// An AutoLink struct represents an autolink of the Markdown text.
 type AutoLink struct {
 	BaseInline
 
-	// Destination is the URL used for the href attribute.
-	// For email autolinks, it includes the "mailto:" prefix.
 	Destination text.SingleLineValue
 
-	// Label is the display text shown inside the link element.
 	Label text.SingleLineValue
 
-	// Text is the original text as parsed from source, including any
-	// surrounding syntax characters (e.g. "<" and ">" for CommonMark autolinks).
 	Text text.SingleLineValue
 }
 
-// AutoLinkOption is an option for AutoLink nodes.
 type AutoLinkOption interface {
 	setAutoLinkOption(*AutoLink)
 }
 
-// Dump implements Node.Dump.
 func (n *AutoLink) Dump(_ []byte) *NodeDump {
 	return NewNodeDump(n, map[string]any{
 		"Destination": n.Destination,
@@ -566,15 +470,12 @@ func (n *AutoLink) Dump(_ []byte) *NodeDump {
 	})
 }
 
-// KindAutoLink is a NodeKind of the AutoLink node.
 var KindAutoLink = NewNodeKind("AutoLink")
 
-// Kind implements Node.Kind.
 func (n *AutoLink) Kind() NodeKind {
 	return KindAutoLink
 }
 
-// NewAutoLink returns a new AutoLink node with the given destination, label, and options.
 func NewAutoLink(destination, label text.SingleLineValue, opts ...AutoLinkOption) *AutoLink {
 	n := &AutoLink{}
 	n.Init(n)

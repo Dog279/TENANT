@@ -1,31 +1,5 @@
 package main
 
-// discordapprove.go is TEN-117 (T3): the safety keystone — a nonce-bound,
-// approve-ONCE, origin-scoped approval path for Discord-driven turns.
-//
-// Why a SEPARATE type (not a new param on approvalBroker.Confirm): the dedicated
-// Discord agent (verdict 1B) gets its OWN approver wired to its tool policies, so
-// this approver is STRUCTURALLY unable to read or mutate the shared
-// approvalBroker's modes/session — an offsite decision can never flip a category
-// to "allow" or persist/leak a grant into the local TUI. It also has no
-// session/always concept at all: every grant is one action only.
-//
-// Spoof/race fixes (the debate's must-fix #2): each gated prompt carries a short
-// random nonce; the operator must reply that exact token, which satisfies the
-// SPECIFIC pending Confirm (so two stacked approvals can't be mis-bound by a bare
-// "y"). No reply (or a gateway drop, or ctx cancel) → DENY (fail closed).
-//
-// The card (the v2 overhaul): a prompt is a Components-v2 card (legacy layout
-// as the fallback, plain text as the last resort) with a green Approve / red
-// Deny button pair. Every resolution — click, text reply, or expiry — rewrites
-// THAT card in place: verdict line appended, action/detail kept, buttons
-// disabled. So no live buttons ever linger, the message stays an audit record,
-// and a click is ACKed first (within Discord's 3-second window) before anything
-// else happens. Every post and outcome is logged (the card's delivery as
-// catalogued discord events), because a prompt that quietly failed to post is
-// exactly the failure that left the operator staring at a TUI mirror while the
-// approval expired.
-
 import (
 	"context"
 	"crypto/rand"
@@ -41,31 +15,15 @@ import (
 	"tenant/internal/plugins/discord"
 )
 
-// approvalTimeout bounds how long a gated action waits for the operator before
-// auto-denying — long enough for a human on a phone, short enough that a turn
-// can't wedge forever on one that never answers. Operator-tunable via
-// relay.approval_timeout / `/relay timeout`.
 const approvalTimeout = 10 * time.Minute
 
-// ackTimeout bounds an interaction ACK. Discord invalidates the token 3 s after
-// the click, so an ACK that waits longer is worse than none — it holds the
-// handler and still shows "interaction failed".
 const ackTimeout = 2500 * time.Millisecond
 
-// Card layouts. v2 is the Components-v2 container card; legacy is plain content
-// plus a button row. v2 falls back to legacy automatically when Discord rejects
-// the post (an older API surface, a permission gap), and legacy falls back to a
-// plain-text nonce prompt.
 const (
 	cardStyleV2     = "v2"
 	cardStyleLegacy = "legacy"
 )
 
-// cardIO is the approver's channel surface, in Discord's terms: a plain
-// message, the two card layouts (returning the message id so the card can be
-// rewritten later), the click ACKs, and an out-of-band edit for resolutions
-// that happen without a click (expiry, text replies). Telegram implements it
-// too (telegramrelay.go): one layout, a click answered then edited.
 type cardIO interface {
 	Send(ctx context.Context, channelID, content string) error
 	SendComponents(ctx context.Context, channelID, content string, buttons []discord.Button) (messageID string, err error)
@@ -76,38 +34,33 @@ type cardIO interface {
 	EditMessage(ctx context.Context, channelID, messageID, content string, buttons []discord.Button, v2 bool) error
 }
 
-// pendingApproval is one outstanding prompt: the waiting Confirm's reply
-// channel plus everything needed to rewrite its card later.
 type pendingApproval struct {
 	reply    chan cardVerdict
 	channel  string
-	msgID    string // "" when no card posted (plain-text fallback) — nothing to edit; guarded by the approver's mu
-	v2       bool   // layout the card was posted with; edits must match it; guarded by the approver's mu
+	msgID    string
+	v2       bool
 	action   string
 	detail   string
 	postedAt time.Time
 }
 
-// cardVerdict is a resolution handed to the waiting decide: the answer, and
-// the channel's user who gave it, for the approval's Security record.
 type cardVerdict struct {
 	ok bool
 	by string
 }
 
-// cardApprover satisfies a plugin Policy.Confirm: func(ctx, action, detail) bool.
 type cardApprover struct {
 	io        cardIO
-	ch        *relayChannel // which channel's cards; nil is Discord (relaychannel.go)
+	ch        *relayChannel
 	log       *slog.Logger
 	timeout   time.Duration
-	cardStyle string           // cardStyleV2 (default) | cardStyleLegacy
-	notify    func(string)     // optional: an operator feed line when a prompt degrades
-	now       func() time.Time // injectable clock (tests)
+	cardStyle string
+	notify    func(string)
+	now       func() time.Time
 
 	mu      sync.Mutex
-	channel string                      // operator channel for the active turn (set by the relay)
-	pending map[string]*pendingApproval // nonce → outstanding prompt
+	channel string
+	pending map[string]*pendingApproval
 }
 
 func newDiscordApprover(io cardIO, log *slog.Logger) *cardApprover {
@@ -117,9 +70,6 @@ func newDiscordApprover(io cardIO, log *slog.Logger) *cardApprover {
 	}
 }
 
-// configure sets the operator's card knobs on a live approver, under its
-// lock, since a turn may be reading them in decide or postCard. A zero
-// timeout, an empty style or a nil notify leaves that knob as it is.
 func (a *cardApprover) configure(timeout time.Duration, style string, notify func(string)) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -134,14 +84,12 @@ func (a *cardApprover) configure(timeout time.Duration, style string, notify fun
 	}
 }
 
-// knobs reads what configure sets.
 func (a *cardApprover) knobs() (time.Duration, string, func(string)) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.timeout, a.cardStyle, a.notify
 }
 
-// setChannel records where approval prompts for the active turn should post.
 func (a *cardApprover) setChannel(ch string) {
 	a.mu.Lock()
 	a.channel = ch
@@ -154,8 +102,6 @@ func (a *cardApprover) curChannel() string {
 	return a.channel
 }
 
-// approvalButtons is the Approve/Deny pair. disabled freezes them on a resolved
-// card — greyed out, still visible, so the verdict reads in place.
 func approvalButtons(nonce string, disabled bool) []discord.Button {
 	return []discord.Button{
 		{Label: "Approve", Emoji: "✅", CustomID: "approve:" + nonce, Style: 3, Disabled: disabled},
@@ -163,11 +109,8 @@ func approvalButtons(nonce string, disabled bool) []discord.Button {
 	}
 }
 
-// kind is the channel the approver's cards go to.
 func (a *cardApprover) kind() *relayChannel { return orDiscord(a.ch) }
 
-// cardText is the prompt body: what is being asked, nothing else. The nonce
-// reply instructions only appear on the plain-text fallback.
 func (a *cardApprover) cardText(action, detail string) string {
 	s := "**Approval needed:** " + action
 	if a.kind().plain {
@@ -179,8 +122,6 @@ func (a *cardApprover) cardText(action, detail string) string {
 	return s
 }
 
-// verdictText rewrites a card to its outcome while KEEPING the action/detail,
-// so the message remains a record of what was decided, by whom, and when.
 func (a *cardApprover) verdictText(p *pendingApproval, verdict, by string, at time.Time) string {
 	var line string
 	switch verdict {
@@ -201,16 +142,10 @@ func (a *cardApprover) verdictText(p *pendingApproval, verdict, by string, at ti
 	return a.cardText(p.action, p.detail) + "\n\n" + line
 }
 
-// Confirm posts a card and blocks for the operator's verdict. It is
-// approve-ONCE (the bool is "proceed with THIS action"); ctx/timeout/no-channel
-// all DENY (fail closed). Holds no mode/session state.
 func (a *cardApprover) Confirm(ctx context.Context, action, detail string) bool {
 	return a.decide(ctx, action, detail) == control.ApproveOnce
 }
 
-// decide is Confirm with the cause of a no kept, for the approval record:
-// DenyOnce when the operator denied (or there is no channel to ask in),
-// Expired when nobody answered before the timeout or the turn ended.
 func (a *cardApprover) decide(ctx context.Context, action, detail string) control.ApprovalDecision {
 	channel := a.curChannel()
 	if channel == "" || a.io == nil {
@@ -234,7 +169,7 @@ func (a *cardApprover) decide(ctx context.Context, action, detail string) contro
 	tctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	select {
-	case v := <-p.reply: // the resolver already rewrote the card
+	case v := <-p.reply:
 		approval.DecidedBy(ctx, a.kind().name+":"+v.by, "nonce", nonce)
 		if v.ok {
 			return control.ApproveOnce
@@ -247,10 +182,6 @@ func (a *cardApprover) decide(ctx context.Context, action, detail string) contro
 	}
 }
 
-// postCard posts the prompt: v2 card → legacy card → plain text carrying the
-// nonce reply instructions. Each degradation is logged, and the last one also
-// surfaces on the operator feed, so a prompt can never fail to reach Discord
-// silently again.
 func (a *cardApprover) postCard(ctx context.Context, nonce string, p *pendingApproval) {
 	content := a.cardText(p.action, p.detail)
 	buttons := approvalButtons(nonce, false)
@@ -277,9 +208,6 @@ func (a *cardApprover) postCard(ctx context.Context, nonce string, p *pendingApp
 	a.post(p.channel, fmt.Sprintf("%s\nReply %s to approve or %s (auto-denies in %s).", content, a.code("APPROVE-"+nonce), a.code("deny"), timeout))
 }
 
-// setCard and card guard the posted card's id and layout: postCard sets them
-// after the entry is already pending (so an early reply still finds it), while
-// the click and text resolvers read them from other goroutines.
 func (a *cardApprover) setCard(p *pendingApproval, msgID string, v2 bool) {
 	a.mu.Lock()
 	p.msgID, p.v2 = msgID, v2
@@ -292,9 +220,6 @@ func (a *cardApprover) card(p *pendingApproval) (msgID string, v2 bool) {
 	return p.msgID, p.v2
 }
 
-// expire freezes the ORIGINAL card as expired (buttons disabled) so no live
-// buttons linger after the auto-deny, then logs the outcome. When no card ever
-// posted, it falls back to a line.
 func (a *cardApprover) expire(nonce string, p *pendingApproval) {
 	a.logInfo(a.kind().name+" approval expired — denied", "channel", p.channel, "action", p.action,
 		"waited", a.now().Sub(p.postedAt).Round(time.Second))
@@ -310,8 +235,6 @@ func (a *cardApprover) expire(nonce string, p *pendingApproval) {
 	a.post(p.channel, fmt.Sprintf("⌛ approval %s expired — denied.", a.code(nonce)))
 }
 
-// freeze rewrites a card to its verdict after a TEXT resolution (there is no
-// interaction token to ACK with), via an out-of-band edit. Best-effort.
 func (a *cardApprover) freeze(nonce string, p *pendingApproval, verdict, by string) {
 	msgID, v2 := a.card(p)
 	if msgID == "" {
@@ -324,10 +247,6 @@ func (a *cardApprover) freeze(nonce string, p *pendingApproval, verdict, by stri
 	}
 }
 
-// tryConsume routes an operator reply to a pending approval. Returns true when
-// the message WAS an approval reply (exact nonce → approve that one; deny/no →
-// deny all pending), so the relay must not treat it as a new turn or rate-limit
-// it. A non-matching message returns false (it's a normal turn).
 func (a *cardApprover) tryConsume(in discord.Inbound) bool {
 	text := strings.ToLower(strings.TrimSpace(in.Content))
 	a.mu.Lock()
@@ -371,11 +290,6 @@ func (a *cardApprover) tryConsume(in discord.Inbound) bool {
 	return false
 }
 
-// tryInteraction resolves a pending approval from a button click. It ACKs
-// FIRST — rewriting the card in place to its verdict with the buttons disabled,
-// under a bounded ctx — and only then releases the waiting Confirm. Discord
-// invalidates the interaction 3 s after the click, so nothing may run ahead of
-// the ACK. Returns true when the click was an approval button.
 func (a *cardApprover) tryInteraction(in discord.Interaction) bool {
 	approve, nonce, ok := parseButtonID(in.CustomID)
 	if !ok {
@@ -387,8 +301,6 @@ func (a *cardApprover) tryInteraction(in discord.Interaction) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), ackTimeout)
 	defer cancel()
 	if p == nil {
-		// Stale click (already resolved / expired): tell only the clicker and
-		// leave the card exactly as its resolution left it.
 		if err := a.io.RespondEphemeral(ctx, in, "⌛ This approval already resolved or expired."); err != nil {
 			a.kind().ev.AckFailed.Log(ctx, "click", "stale", "err", err)
 		}
@@ -408,8 +320,6 @@ func (a *cardApprover) tryInteraction(in discord.Interaction) bool {
 	return true
 }
 
-// ackEphemeral answers a click the approver will not act on (not the operator,
-// or a button that isn't wired) so it never shows "interaction failed".
 func (a *cardApprover) ackEphemeral(in discord.Interaction, text string) {
 	if a.io == nil {
 		return
@@ -421,7 +331,6 @@ func (a *cardApprover) ackEphemeral(in discord.Interaction, text string) {
 	}
 }
 
-// parseButtonID splits "approve:<nonce>" / "deny:<nonce>".
 func parseButtonID(custom string) (approve bool, nonce string, ok bool) {
 	if n, found := strings.CutPrefix(custom, "approve:"); found {
 		return true, n, true
@@ -432,8 +341,6 @@ func parseButtonID(custom string) (approve bool, nonce string, ok bool) {
 	return false, "", false
 }
 
-// post sends a line best-effort; discord.Service.SendMessage's Delivery
-// activity records a failure.
 func (a *cardApprover) post(channel, content string) {
 	if a.io == nil {
 		return
@@ -443,7 +350,6 @@ func (a *cardApprover) post(channel, content string) {
 	_ = a.io.Send(ctx, channel, content)
 }
 
-// code marks s as typed text: backticks where the channel renders them.
 func (a *cardApprover) code(s string) string {
 	if a.kind().plain {
 		return s
@@ -464,8 +370,6 @@ func trySignal[T any](ch chan T, v T) {
 	}
 }
 
-// genNonce returns a short, unguessable token (4 bytes of crypto/rand →
-// 6 base32 chars, e.g. "7Q2XK4").
 func genNonce() string {
 	b := make([]byte, 4)
 	if _, err := rand.Read(b); err != nil {

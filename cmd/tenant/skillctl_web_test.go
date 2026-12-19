@@ -52,8 +52,6 @@ func TestWebSkillKind_JinaReaderOptInIsPrivacyVisible(t *testing.T) {
 func TestProbeWebBrave(t *testing.T) {
 	ctx := context.Background()
 
-	// No key → non-error "fallback active" identity (the only skill where
-	// probe-success-with-no-config is valid).
 	noKey, _ := loadCredentials(t.TempDir())
 	id, err := probeWebBraveWith(ctx, noKey, webProbeDeps{})
 	if err != nil || !strings.Contains(id, "DuckDuckGo") {
@@ -94,8 +92,6 @@ func TestProbeWebBrave(t *testing.T) {
 	}
 }
 
-// TEN-69: braveKey() bridges the /skill configure web path — a key stored under
-// the skill namespace upgrades web_search even though the cred id differs.
 func TestBraveKey_HonorsSkillSecret(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("BRAVE_SEARCH_API_KEY", "")

@@ -1,19 +1,5 @@
 package sandbox
 
-// container_idmap_test.go holds the rule "a sandboxed command is never root on
-// the machine" to what container_idmap_core.go claims, three ways:
-//
-//   - the claims on outsideID, rootIsOnly and proveMappedRoot are checked for
-//     every id map of up to three rows over a small set of numbers, the edges
-//     included (TestMappedRoot_ClaimsHoldForEveryMap);
-//   - the source of this package is read, and the evidence can be made in one
-//     function only, uid 0 spelled in one place only (TestMappedRoot_IsSealed);
-//   - whatever a spec holds, an argv with uid 0 or gid 0 in --user carries the
-//     evidence and starts in the guard (TestBuildRunArgv_MappedRoot).
-//
-// What the engine and the kernel then do is not provable here: the guard is
-// run for real in container_live_test.go.
-
 import (
 	"go/ast"
 	"go/parser"
@@ -26,7 +12,6 @@ import (
 	"testing"
 )
 
-// The maps real engines print, and what each means for uid 0.
 func TestMappedRoot_KnownEngines(t *testing.T) {
 	const whole = 4294967295
 	for name, tc := range map[string]struct {
@@ -85,10 +70,6 @@ func TestParseIDMap(t *testing.T) {
 	}
 }
 
-// Every map of up to three rows over these numbers, against every account:
-// the claims written on outsideID, rootIsOnly and proveMappedRoot hold for
-// all of them. The numbers are the edges (0, 1, the whole 32-bit range) and
-// enough ordinary ones for rows to overlap, touch and miss.
 func TestMappedRoot_ClaimsHoldForEveryMap(t *testing.T) {
 	insides := []uint32{0, 1, 2}
 	outsides := []uint32{0, 1, 2, 5}
@@ -108,7 +89,6 @@ func TestMappedRoot_ClaimsHoldForEveryMap(t *testing.T) {
 	check := func(rows []idMapRow) {
 		maps++
 		for _, own := range owns {
-			// outsideID: an answer comes from a row that covers the id.
 			for _, id := range ids {
 				out, ok := outsideID(rows, id)
 				if !ok {
@@ -135,15 +115,12 @@ func TestMappedRoot_ClaimsHoldForEveryMap(t *testing.T) {
 						t.Fatalf("rootIsOnly(%v, %d), but id %d inside is the account too", rows, own, id)
 					}
 				}
-				// And uid 0 inside is nobody else: no second row gives it another id.
 				for _, r := range rows {
 					if r.inside == 0 && r.count > 0 && uint64(r.outside) != uint64(own) {
 						t.Fatalf("rootIsOnly(%v, %d), but a row maps uid 0 to %d as well", rows, own, r.outside)
 					}
 				}
 			}
-			// proveMappedRoot: evidence only for an account that is not root,
-			// named as it is, with both maps saying so.
 			for _, gidRows := range [][]idMapRow{rows, {{0, 5, 1}}, nil} {
 				m := proveMappedRoot(rows, gidRows, own, own)
 				if m == nil {
@@ -174,7 +151,6 @@ func TestMappedRoot_ClaimsHoldForEveryMap(t *testing.T) {
 	}
 	t.Logf("%d maps, %d of them with a mapped root for some account", maps, proved)
 
-	// Without evidence there is no uid 0, whatever is asked.
 	if user, ok := mappedRootUser(nil); ok || user != "" {
 		t.Errorf("no evidence gives the run user %q", user)
 	}
@@ -185,8 +161,6 @@ func TestMappedRoot_ClaimsHoldForEveryMap(t *testing.T) {
 	}
 }
 
-// uid 0 reaches --user only with the evidence, and then the container starts
-// in the guard, with the account's ids, before anything of the command's.
 func TestBuildRunArgv_MappedRoot(t *testing.T) {
 	root := proveMappedRoot([]idMapRow{{0, 1001, 1}, {1, 165536, 65536}}, []idMapRow{{0, 1002, 1}, {1, 165536, 65536}}, 1001, 1002)
 	if root == nil {
@@ -228,15 +202,12 @@ func TestBuildRunArgv_MappedRoot(t *testing.T) {
 		if userOf(got) != "0:0" {
 			t.Errorf("%s: --user %q, want 0:0", name, userOf(got))
 		}
-		// The same hardening as any other run: nothing is traded for uid 0.
 		joined := strings.Join(got, "\x00")
 		for _, keep := range []string{"--user\x000:0\x00--cap-drop\x00ALL\x00--security-opt\x00no-new-privileges", "--read-only", ",mode=0700,uid=0,gid=0"} {
 			if !strings.Contains(joined, keep) {
 				t.Errorf("%s: argv lacks %q: %q", name, keep, got)
 			}
 		}
-		// After the image: the guard, the account's ids, then exactly the
-		// command an ordinary run would have had.
 		img := slices.Index(got, s.image)
 		guard := []string{"sh", "-c", mappedRootGuard, "tenant-mapped-root", "1001", "1002"}
 		if img < 0 || len(got) < img+1+len(guard) || !slices.Equal(got[img+1:img+1+len(guard)], guard) {
@@ -245,14 +216,11 @@ func TestBuildRunArgv_MappedRoot(t *testing.T) {
 		if tail, plainTail := got[img+1+len(guard):], want[slices.Index(want, plain.image)+1:]; !slices.Equal(tail, plainTail) {
 			t.Errorf("%s: the guard runs %q, want the command as it was: %q", name, tail, plainTail)
 		}
-		// An ordinary run has no guard, and no uid 0.
 		if strings.Contains(strings.Join(want, "\x00"), "tenant-mapped-root") || strings.HasPrefix(userOf(want), "0:") || strings.HasSuffix(userOf(want), ":0") {
 			t.Errorf("%s: an ordinary run has a guard or uid 0: %q", name, want)
 		}
 	}
 
-	// No spelling of root gets there without the evidence, and the evidence
-	// does not ride beside another run user or name root itself.
 	for name, s := range map[string]func(*containerSpec){
 		"uid 0 as a run user":            func(s *containerSpec) { s.user = "0:0" },
 		"evidence beside a run user":     func(s *containerSpec) { s.user, s.root = "1001:1002", root },
@@ -270,9 +238,6 @@ func TestBuildRunArgv_MappedRoot(t *testing.T) {
 		}
 	}
 
-	// The guard refuses by default: the command is its last word, after `exec`,
-	// and every test before it is joined by `&&`, so one that fails, or a map
-	// that cannot be read, reaches the refusal.
 	tests, tail, ok := strings.Cut(mappedRootGuard, " || ")
 	if !ok || !strings.HasSuffix(tail, `exit 126; }; shift 2; exec "$@"`) || strings.Count(mappedRootGuard, "exec") != 1 {
 		t.Fatalf("the guard does not end in its refusal and then the command: %q", mappedRootGuard)
@@ -290,15 +255,9 @@ func TestBuildRunArgv_MappedRoot(t *testing.T) {
 	}
 }
 
-// The largest number a row can hold does not make a second id the account
-// (TEN-645). The fields hold 32 bits and outsideID adds in 64, so the sum has
-// room. With 64-bit fields this map passed rootIsOnly while the sum for id 1006
-// wrapped round to the account: the claim on rootIsOnly was false for it, and
-// the bounded test above never tried a number that large. The Gobra proof
-// (docs/VERIFIED-CORES.md) covers every value; this is the one that failed.
 func TestMappedRoot_TheLargestRowDoesNotWrap(t *testing.T) {
 	var r idMapRow
-	top := ^r.outside // the largest value the field's type holds
+	top := ^r.outside
 	const own = 1000
 	rows := []idMapRow{{0, own, 1}, {5, top, 2000}}
 	if !rootIsOnly(rows, own) {
@@ -324,17 +283,12 @@ func TestMappedRoot_TheLargestRowDoesNotWrap(t *testing.T) {
 	}
 }
 
-// The evidence is made in one function, and uid 0 is spelled in one place.
-// This reads the package's own source (tests aside), so a later change that
-// makes a mappedRoot somewhere else, writes its fields, or types "0:0" into an
-// argv fails here, whatever its tests say.
 func TestMappedRoot_IsSealed(t *testing.T) {
 	fset := token.NewFileSet()
 	files, err := filepath.Glob("*.go")
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no source to read: %v", err)
 	}
-	// Who may name what. Everything else in the package may not.
 	allowed := map[string][]string{
 		"a mappedRoot value":      {"proveMappedRoot"},
 		"rootUser":                {"mappedRootUser", "summary", "grantedRun", "confinement"},
@@ -383,21 +337,19 @@ func TestMappedRoot_IsSealed(t *testing.T) {
 					if id, ok := n.Fun.(*ast.Ident); ok {
 						switch {
 						case id.Name == "new" && len(n.Args) == 1 && isIdent(n.Args[0], "mappedRoot"),
-							id.Name == "mappedRoot": // new(mappedRoot), or a conversion to it
+							id.Name == "mappedRoot":
 							report("a mappedRoot value", fn, n.Pos())
 						case id.Name == "mappedRootUser", id.Name == "proveMappedRoot", id.Name == "mappedRootArgv":
 							report(id.Name, fn, n.Pos())
 						}
 					}
 				case *ast.ValueSpec:
-					// A variable of the struct type itself is a zero value nobody
-					// proved. Only pointers from the maker are passed around.
 					if isIdent(n.Type, "mappedRoot") {
 						report("a mappedRoot value", fn, n.Pos())
 					}
 				case *ast.Field:
 					if isIdent(n.Type, "mappedRoot") {
-						report("a mappedRoot value", fn, n.Pos()) // a field or parameter that holds one by value
+						report("a mappedRoot value", fn, n.Pos())
 					}
 				case *ast.AssignStmt:
 					for _, lhs := range n.Lhs {
@@ -430,7 +382,6 @@ func TestMappedRoot_IsSealed(t *testing.T) {
 	if literals != 1 {
 		t.Errorf("uid 0 is spelled as a run user %d times in the package, want once (rootUser)", literals)
 	}
-	// The scan found what it guards: a rule that matches nothing proves nothing.
 	for _, what := range []string{"a mappedRoot value", "rootUser", "mappedRootUser", "proveMappedRoot", "mappedRootArgv"} {
 		if seen[what] == 0 {
 			t.Errorf("the scan found no %s at all", what)

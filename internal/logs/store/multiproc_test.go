@@ -11,9 +11,6 @@ import (
 	"tenant/internal/logs/event"
 )
 
-// TestMain lets the test binary stand in for another Tenant process writing
-// the same log book: with TENANT_LOGBOOK_HELPER=writer it commits
-// TENANT_LOGBOOK_N events as writer TENANT_LOGBOOK_W, then exits.
 func TestMain(m *testing.M) {
 	if os.Getenv("TENANT_LOGBOOK_HELPER") == "writer" {
 		if err := helperWriter(); err != nil {
@@ -34,15 +31,11 @@ func helperWriter() error {
 	}
 	defer s.Close()
 	for i := 0; i < n; {
-		size := min(1+(i*37+w*101)%512, n-i) // uneven batches, up to the pipeline's 512
+		size := min(1+(i*37+w*101)%512, n-i)
 		batch := make([]event.Event, size)
 		for j := range batch {
 			batch[j] = ev("multi", fmt.Sprintf("writer %d event %d", w, i+j), "w", int64(w), "i", int64(i+j))
 		}
-		// A commit is all or nothing, so a batch that failed (a writer
-		// starved past busy_timeout, as under -race on a 2-core CI runner) is
-		// simply retried, as the pipeline's writer will (TEN-373), for up to a
-		// minute: starvation, not a count of tries, is the failure.
 		for start := time.Now(); ; {
 			err := s.Commit(ctx, batch)
 			if err == nil {
@@ -57,9 +50,6 @@ func helperWriter() error {
 	return nil
 }
 
-// No missed rows: three writer processes commit at once while a reader tails
-// from a cursor, woken by its subscription; it sees every row exactly once,
-// in seq order. TENANT_LOGBOOK_SOAK=1 runs the plan's 1M events.
 func TestNoMissedRowsAcrossProcesses(t *testing.T) {
 	const writers = 3
 	perWriter, timeout := 20_000, 2*time.Minute

@@ -11,8 +11,6 @@ type paragraphParser struct {
 
 var defaultParagraphParser = &paragraphParser{}
 
-// NewParagraphParser returns a new BlockParser that
-// parses paragraphs.
 func NewParagraphParser() BlockParser {
 	return defaultParagraphParser
 }
@@ -46,7 +44,6 @@ func (b *paragraphParser) Close(node ast.Node, reader text.Reader, _ Context) {
 	para := node.(*ast.Paragraph)
 	lines := para.Source()
 	if len(lines) != 0 {
-		// trim trailing spaces
 		length := len(lines)
 		para.Source()[length-1] = para.Source()[length-1].TrimRightSpace(reader.Source())
 	}

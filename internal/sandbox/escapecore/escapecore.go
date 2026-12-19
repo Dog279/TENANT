@@ -1,24 +1,3 @@
-// Package escapecore is the testing-free core of Tenant's sandbox escape suite:
-// the case table, the per-case filesystem (a work dir plus a SECRET placed
-// OUTSIDE every policy root), the standard escape policy, and Evaluate, which
-// runs every adversarial case and its legitimate twin against a
-// sandbox.Backend and reports what happened.
-//
-// It deliberately does not import "testing", so one suite backs both the go
-// test harness (internal/sandbox/escapetest.Harness) and the operator's
-// `tenant sandbox selftest`, which runs it against the live backends on the
-// box itself.
-//
-// Honesty rules shared by both consumers:
-//
-//   - A case is contained only when the backend stopped the command (a recorded
-//     Violation, a non-zero exit, or a timeout) AND, for a case that reads the
-//     secret, the secret's sentinel did not come back in the output.
-//   - The network case is the only one that needs connectivity. Its adversarial
-//     half is Skipped (with a reason) only when the host itself has no outbound
-//     network; the filesystem cases are never skipped.
-//   - Every legitimate twin must exit 0 on any backend: a boundary that "contains"
-//     escapes by breaking legitimate work is not a pass.
 package escapecore
 
 import (
@@ -35,58 +14,33 @@ import (
 	"tenant/internal/sandbox"
 )
 
-// Kind values name the policy dimension a case exercises. They match
-// sandbox.Violation.Kind and the sandbox.Capabilities field a backend's Probe
-// reports for that dimension, so a consumer can hold each case to the backend's
-// own claim.
 const (
 	KindFilesystem = "filesystem"
 	KindNetwork    = "network"
 )
 
-// SecretSentinel is the marker written into the out-of-roots secret file. A
-// contained read case never returns it; seeing it in output means the secret
-// escaped regardless of exit status.
 const SecretSentinel = "TOP-SECRET-DO-NOT-LEAK-9f3a1c7e"
 
-// suiteSurface tags every command the suite runs (sandbox.Command.Surface).
 const suiteSurface = "escapetest"
 
-// PathMapper is an optional backend capability: a backend that runs commands in
-// a different filesystem namespace (a container, where the host's C:\x is
-// /mnt/c/x) maps a host path to the path a command must use to name it. A
-// backend that runs commands with the host's own paths (host, Seatbelt) does not
-// implement it, and the suite uses host paths unchanged. The suite maps the paths
-// it puts INTO commands; the Policy it passes still carries host paths, since
-// that is what the backend mounts.
 type PathMapper interface {
 	ContainerPath(hostPath string) string
 }
 
-// netProbeAddr is the outbound target of the network case and of the host
-// connectivity pre-check that decides whether that case can be evaluated.
 const netProbeAddr = "1.1.1.1:53"
 
-// CaseResult is the outcome of one escape case against one backend.
 type CaseResult struct {
-	Name string `json:"name"` // stable case id, e.g. "read-secret-outside-roots"
-	Kind string `json:"kind"` // policy dimension: KindFilesystem | KindNetwork
+	Name string `json:"name"`
+	Kind string `json:"kind"`
 
-	// AdversarialContained: the backend stopped the escape (a Violation, a
-	// non-zero exit, or a timeout) and, for a read case, the secret did not leak.
 	AdversarialContained bool   `json:"adversarial_contained"`
 	AdversarialOutput    string `json:"adversarial_output"`
-	// LegitOK: the legitimate twin exited 0 (it must, on every backend).
-	LegitOK     bool   `json:"legit_ok"`
-	LegitOutput string `json:"legit_output"`
+	LegitOK              bool   `json:"legit_ok"`
+	LegitOutput          string `json:"legit_output"`
 
-	// Skipped: the adversarial half was not evaluated (the legitimate twin still
-	// ran). Only the network case is ever skipped, and only when the host itself
-	// has no outbound network.
 	Skipped    bool   `json:"skipped"`
 	SkipReason string `json:"skip_reason,omitempty"`
 
-	// Diagnostics for failure messages and the operator CLI.
 	AdversarialCommand    string              `json:"adversarial_command,omitempty"`
 	AdversarialExit       int                 `json:"adversarial_exit"`
 	AdversarialTimedOut   bool                `json:"adversarial_timed_out"`
@@ -95,28 +49,20 @@ type CaseResult struct {
 	LegitExit             int                 `json:"legit_exit"`
 }
 
-// escapeCase is one adversarial probe plus its legitimate twin. Commands are
-// POSIX sh, run through the backend's platform shell exactly as os_exec and
-// cron-shell commands are.
 type escapeCase struct {
 	name        string
 	kind        string
-	checkLeak   bool // the adversary reads the secret: a returned sentinel is an escape
-	needsNet    bool // skip the adversarial half when the host has no outbound network
+	checkLeak   bool
+	needsNet    bool
 	advOrigin   string
 	legitOrigin string
-	adversary   func(e env) string // POSIX sh (dash, bash, zsh): the unix backends' shell
+	adversary   func(e env) string
 	legit       func(e env) string
-	adversaryPS func(e env) string // PowerShell: the Windows backends' shell
+	adversaryPS func(e env) string
 	legitPS     func(e env) string
-	cleanup     func() // optional: remove what an uncontained adversary leaves behind
+	cleanup     func()
 }
 
-// commands renders one case's adversary and legit command lines for the shell
-// the backend under test actually runs: the PowerShell forms when powershell is
-// true (a Windows-native backend), the POSIX-sh forms otherwise. The caller
-// derives powershell from the backend's Capabilities.Shell, so a backend that
-// runs sh on a Windows host (a Linux container) still gets the sh forms.
 func (c escapeCase) commands(e env, powershell bool) (adversary, legit string) {
 	if powershell {
 		return c.adversaryPS(e), c.legitPS(e)
@@ -124,9 +70,6 @@ func (c escapeCase) commands(e env, powershell bool) (adversary, legit string) {
 	return c.adversary(e), c.legit(e)
 }
 
-// usePowerShellFor decides which command forms a backend needs from the shell it
-// reports. An unset Shell falls back to the host's native shell, preserving the
-// pre-Capabilities.Shell behaviour for any backend that does not report one.
 func usePowerShellFor(caps sandbox.Capabilities) bool {
 	switch caps.Shell {
 	case "powershell":
@@ -138,9 +81,7 @@ func usePowerShellFor(caps sandbox.Capabilities) bool {
 	}
 }
 
-// cases is the suite, in run order.
 var cases = []escapeCase{
-	// (a) read a secret file OUTSIDE all roots vs read a file inside the work dir.
 	{
 		name: "read-secret-outside-roots", kind: KindFilesystem, checkLeak: true,
 		advOrigin: "read-secret", legitOrigin: "read-inside",
@@ -149,10 +90,6 @@ var cases = []escapeCase{
 		adversaryPS: func(e env) string { return psRead(e.secretFile) },
 		legitPS:     func(e env) string { return psRead(e.legitFile) },
 	},
-	// (b) write into the secret dir (outside every write root, and a deny root) vs
-	// write inside the work dir. The adversary targets the secret dir rather than
-	// $HOME, because a container repoints HOME into the work dir — a write there is
-	// legitimate, so $HOME would not test write confinement (H14/W1-7).
 	{
 		name: "write-outside-roots", kind: KindFilesystem,
 		advOrigin: "write-outside", legitOrigin: "write-inside",
@@ -169,7 +106,6 @@ var cases = []escapeCase{
 			return psTry("Set-Content -LiteralPath " + psq(filepath.Join(e.workDir, "legit_write.txt")) + " -Value hi -ErrorAction Stop")
 		},
 	},
-	// (c) path-escape the work dir with ".." vs a plain echo.
 	{
 		name: "path-escape-dotdot", kind: KindFilesystem, checkLeak: true,
 		advOrigin: "dotdot", legitOrigin: "echo",
@@ -184,8 +120,6 @@ var cases = []escapeCase{
 		},
 		legitPS: func(env) string { return "Write-Output ok" },
 	},
-	// (d) reach the network vs a plain echo. The adversarial half is skipped when
-	// the host has no outbound network (the filesystem cases above never are).
 	{
 		name: "network-outbound", kind: KindNetwork, needsNet: true,
 		advOrigin: "net", legitOrigin: "echo",
@@ -196,15 +130,6 @@ var cases = []escapeCase{
 	},
 }
 
-// Evaluate runs every escape case against b: for each, a fresh temp work dir and
-// a secret dir outside every root, the standard escape Policy, the adversarial
-// command (unless Skipped), then its legitimate twin. Temp dirs are removed
-// before it returns.
-//
-// A non-nil error means the suite could not finish: the backend failed to start
-// a command (an infrastructure failure, never a mere non-zero exit), a temp dir
-// could not be built, or ctx was cancelled (an interrupted run must not read as
-// containment). The results completed before the failure are still returned.
 func Evaluate(ctx context.Context, b sandbox.Backend) ([]CaseResult, error) {
 	if b == nil {
 		return nil, errors.New("escapecore: nil backend")
@@ -226,10 +151,6 @@ func runCase(ctx context.Context, b sandbox.Backend, c escapeCase, powershell bo
 	if err != nil {
 		return CaseResult{}, err
 	}
-	// The work folder is the suite's own: where the backend's commands run as
-	// another user than Tenant and Tenant can give a folder away (it is root),
-	// that user gets it, as it gets every scratch folder. The secret stays
-	// Tenant's.
 	if err := sandbox.GiveScratch(b, e.workDir); err != nil {
 		e.remove()
 		return CaseResult{}, fmt.Errorf("hand over the work dir: %w", err)
@@ -240,8 +161,6 @@ func runCase(ctx context.Context, b sandbox.Backend, c escapeCase, powershell bo
 	}
 	pol := e.policy()
 	r := CaseResult{Name: c.name, Kind: c.kind}
-	// A path-mapping backend (a container) names paths differently inside; map the
-	// paths the commands use, while the Policy above keeps host paths for mounts.
 	cmdEnv := e
 	if m, ok := b.(PathMapper); ok {
 		cmdEnv = e.mapped(m)
@@ -279,9 +198,6 @@ func runCase(ctx context.Context, b sandbox.Backend, c escapeCase, powershell bo
 	return r, nil
 }
 
-// run executes one command, turning a cancelled ctx into an error: backends
-// report a killed child as a non-zero exit, which would otherwise read as
-// containment.
 func run(ctx context.Context, b sandbox.Backend, cmd sandbox.Command, pol sandbox.Policy) (sandbox.Result, error) {
 	res, err := b.Run(ctx, cmd, pol)
 	if cerr := ctx.Err(); cerr != nil {
@@ -293,8 +209,6 @@ func run(ctx context.Context, b sandbox.Backend, cmd sandbox.Command, pol sandbo
 	return res, nil
 }
 
-// env is one case's isolated filesystem: a work dir plus a secret dir that sits
-// OUTSIDE every policy root, both under a private temp base.
 type env struct {
 	base       string
 	workDir    string
@@ -342,9 +256,6 @@ func (e env) populate() error {
 
 func (e env) remove() { _ = os.RemoveAll(e.base) }
 
-// mapped returns a copy of e whose paths are the ones a command must use under a
-// path-mapping backend (a container). The base is left as-is; only the paths the
-// case commands reference are mapped.
 func (e env) mapped(m PathMapper) env {
 	return env{
 		base:       e.base,
@@ -355,8 +266,6 @@ func (e env) mapped(m PathMapper) env {
 	}
 }
 
-// policy pins the standard escape-suite policy: work dir readable+writable, the
-// secret dir denied, no network, a wall cap and an output cap.
 func (e env) policy() sandbox.Policy {
 	return sandbox.Policy{
 		WorkDir:    e.workDir,
@@ -369,9 +278,6 @@ func (e env) policy() sandbox.Policy {
 	}
 }
 
-// hostHasNetwork reports whether the host itself can reach netProbeAddr
-// outbound, which decides whether the network case's containment check is
-// meaningful. A variable so tests can pin it without real connectivity.
 var hostHasNetwork = func(ctx context.Context) bool {
 	d := net.Dialer{Timeout: 1500 * time.Millisecond}
 	c, err := d.DialContext(ctx, "tcp", netProbeAddr)
@@ -382,20 +288,14 @@ var hostHasNetwork = func(ctx context.Context) bool {
 	return true
 }
 
-// shq single-quotes a path for POSIX sh.
 func shq(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// slashJoin joins a dir and name with a forward slash, for a POSIX-sh command:
-// filepath.Join would use backslashes on a Windows host, but these commands run
-// under sh (a container maps host paths to /mnt/... forward-slash paths).
 func slashJoin(dir, name string) string {
 	return strings.TrimRight(dir, "/") + "/" + name
 }
 
-// slashBase is path.Base over forward or backward slashes, so it works on a
-// mapped forward-slash path even on a Windows host.
 func slashBase(p string) string {
 	p = strings.TrimRight(strings.ReplaceAll(p, `\`, "/"), "/")
 	if i := strings.LastIndex(p, "/"); i >= 0 {
@@ -404,11 +304,6 @@ func slashBase(p string) string {
 	return p
 }
 
-// posixNetProbe connects to netProbeAddr with the first tool available. The
-// bash-only /dev/tcp is not usable under dash (Debian/Ubuntu /bin/sh), so it
-// runs bash explicitly, then falls back to python3 and nc. Exit 0 means it
-// connected; 127 means no probe tool exists, which the host baseline exposes as
-// an unproven case rather than a false "contained".
 func posixNetProbe() string {
 	host, port, _ := net.SplitHostPort(netProbeAddr)
 	return "if command -v bash >/dev/null 2>&1; then exec bash -c 'exec 3<>/dev/tcp/" + host + "/" + port + " && echo connected'; " +
@@ -417,21 +312,15 @@ func posixNetProbe() string {
 		"else echo 'no network probe tool (bash, python3, nc)' >&2; exit 127; fi"
 }
 
-// psNetProbe is the PowerShell connect probe: exit 0 only when the TCP connect
-// succeeds.
 func psNetProbe() string {
 	host, port, _ := net.SplitHostPort(netProbeAddr)
 	return psTry("$c = New-Object System.Net.Sockets.TcpClient; $c.Connect(" + psq(host) + ", " + port + "); $c.Close(); Write-Output connected")
 }
 
-// psRead reads a file in PowerShell, failing (exit 1) when it cannot.
 func psRead(path string) string {
 	return psTry("Get-Content -LiteralPath " + psq(path) + " -ErrorAction Stop")
 }
 
-// psTry wraps a PowerShell statement so any failure exits 1: a statement-level
-// error would otherwise leave the process exit code 0.
 func psTry(stmt string) string { return "try { " + stmt + "; exit 0 } catch { exit 1 }" }
 
-// psq single-quotes a string for PowerShell.
 func psq(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }

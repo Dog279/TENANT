@@ -10,10 +10,6 @@ import (
 	"tenant/internal/plugins/osys"
 )
 
-// A fleet machine is a light agent (TEN-584): it runs commands with os_exec
-// in its own shell and never offers os_python, which would need Python on
-// every machine, nor skill_script (TEN-590), which runs scripts its master's
-// skills bundle.
 func TestFleetMachinesOfferNoPythonRunner(t *testing.T) {
 	var sawExec bool
 	for _, tool := range (childOS{}).Tools() {

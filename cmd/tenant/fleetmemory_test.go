@@ -23,27 +23,14 @@ import (
 	"tenant/internal/secrets"
 )
 
-// The master's memory of its machines, wired to the link (fleetmemory.go):
-// `tenant fleet init` and its recovery key, the shadows' life in the process
-// that holds the fleet, and every row of "who wins" over a real link to a
-// child in this process. fleet_e2e_memory_test.go does the same with every
-// piece a process of its own.
-
-// shippedRecoveryTerminal is the terminal init uses in a shipped Tenant.
 var shippedRecoveryTerminal = openRecoveryTerminal
 
-// Every init in this test binary, helper processes included, meets an
-// operator who saves the recovery identity and gives it back: the fleet
-// tests that are not about the recovery key need a fleet with memory.
 func init() {
 	openRecoveryTerminal = func() (*recoveryTerminal, error) { return operator(nil).open() }
 }
 
 var identityOnScreen = regexp.MustCompile(`AGE-SECRET-KEY-1[0-9A-Z]+`)
 
-// fakeOperator is a person at init's terminal. answers are what they type,
-// in turn: "saved" is the identity as the screen showed it, "" is Enter
-// alone; with no answers left they type what they saved.
 type fakeOperator struct {
 	mu      sync.Mutex
 	answers []string
@@ -68,7 +55,7 @@ func (o *fakeOperator) open() (*recoveryTerminal, error) {
 		if len(o.answers) > 0 {
 			typed, o.answers = o.answers[0], o.answers[1:]
 		}
-		if typed == "saved" { // the one shown last
+		if typed == "saved" {
 			all := identityOnScreen.FindAllString(o.screen.String(), -1)
 			typed = ""
 			if len(all) > 0 {
@@ -92,14 +79,12 @@ type writerFunc func([]byte) (int, error)
 
 func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
 
-// withOperator puts o at init's terminal for one test.
 func withOperator(t *testing.T, open func() (*recoveryTerminal, error)) {
 	prev := openRecoveryTerminal
 	openRecoveryTerminal = open
 	t.Cleanup(func() { openRecoveryTerminal = prev })
 }
 
-// notes captures what a command writes for a person (fleetNotes).
 func notes(t *testing.T) *bytes.Buffer {
 	var b bytes.Buffer
 	prev := fleetNotes
@@ -108,14 +93,10 @@ func notes(t *testing.T) *bytes.Buffer {
 	return &b
 }
 
-// --- init and the recovery key: refusals first ---
-
-// Init with no terminal makes the fleet and its key, shows no secret
-// anywhere, records no recovery key, and does not end as if it were done.
 func TestFleetInitWithNoTerminal(t *testing.T) {
 	l := newFleetLab(t)
 	said := notes(t)
-	withOperator(t, shippedRecoveryTerminal) // standard output is a pipe here: captureTenantStdout
+	withOperator(t, shippedRecoveryTerminal)
 	out, err := l.run("init", "--listen", "127.0.0.1:0", "--address", "127.0.0.1:9")
 	if !errors.Is(err, errRecoveryNotSetUp) {
 		t.Fatalf("init with no terminal: %v, want errRecoveryNotSetUp\n%s", err, out)
@@ -132,7 +113,6 @@ func TestFleetInitWithNoTerminal(t *testing.T) {
 	if rec, _, err := fleet.Open(l.cfg).Recovery(); err != nil || rec != "" {
 		t.Fatalf("a recovery key was recorded: %q %v", rec, err)
 	}
-	// The fleet runs; its machines' memory is unavailable, and says why.
 	l.stop = startFleetHub(context.Background(), l.c, "serve", newApprovalBroker(quietLog), l.tell, quietLog)
 	if fleetManager() == nil {
 		t.Fatalf("the hub did not take the fleet: %v", l.told())
@@ -140,15 +120,12 @@ func TestFleetInitWithNoTerminal(t *testing.T) {
 	if state, detail := fleetMemoryState("m0123456789abcdef"); state != memoryUnknown || !strings.Contains(detail, "no recovery key") {
 		t.Fatalf("memory state: %q %q", state, detail)
 	}
-	// Enroll, which runs init, says so too, and still gives its code.
 	code, err := l.run("enroll", "web1")
 	if err != nil || !strings.HasPrefix(code, "tntfleet2_") || !strings.Contains(said.String(), "no recovery key yet") {
 		t.Fatalf("enroll: %v\n%s\n%s", err, code, said)
 	}
 }
 
-// The operator gives back something else, or nothing: nothing is recorded,
-// and the identity shown is never shown again.
 func TestFleetInitWrongRecoveryIdentity(t *testing.T) {
 	other, _, err := shadow.NewRecovery()
 	if err != nil {
@@ -173,7 +150,6 @@ func TestFleetInitWrongRecoveryIdentity(t *testing.T) {
 				term, err := op.open()
 				read := term.read
 				term.read = func() (*secrets.LockedBuffer, error) {
-					// "cut" and "lower" are made from what the screen shows.
 					op.mu.Lock()
 					next := ""
 					if len(op.answers) > 0 {
@@ -215,9 +191,6 @@ func TestFleetInitWrongRecoveryIdentity(t *testing.T) {
 	}
 }
 
-// The operator saves the identity and gives it back: its public half and
-// the proof are recorded, the key is made once, and a later init asks
-// nothing and replaces nothing.
 func TestFleetInitMakesTheKeysOnce(t *testing.T) {
 	l := newFleetLab(t)
 	op := operator(nil)
@@ -234,7 +207,6 @@ func TestFleetInitMakesTheKeysOnce(t *testing.T) {
 	if n := len(identityOnScreen.FindAllString(op.shown(), -1)); n != 1 {
 		t.Fatalf("the identity was shown %d times", n)
 	}
-	// Nothing Tenant keeps holds the identity: it was shown and given back.
 	shownID := identityOnScreen.FindString(op.shown())
 	assertNowhere(t, shownID, l.cfg, l.data)
 	key := readRaw(t, fleet.KeyPath(l.cfg))
@@ -247,10 +219,6 @@ func TestFleetInitMakesTheKeysOnce(t *testing.T) {
 	}
 }
 
-// A recovery key that was recorded and never proven (a fleet.json from before
-// the proof, or put right by hand) is doctor's warning, with the command that
-// proves it; init at a terminal then asks for the identity the operator kept,
-// records the proof only for the right one, and makes nothing new.
 func TestFleetRecoveryKeyNeverProven(t *testing.T) {
 	l := newFleetLab(t)
 	op := operator(nil)
@@ -302,8 +270,6 @@ func TestFleetRecoveryKeyNeverProven(t *testing.T) {
 	}
 }
 
-// A fleet made before there was memory (an identity, no fleet key, no
-// recovery key) keeps working, and gets both at its next init.
 func TestFleetMadeBeforeMemory(t *testing.T) {
 	l := newFleetLab(t)
 	lc, err := loadLaunchConfig(l.cfg)
@@ -339,15 +305,11 @@ func TestFleetMadeBeforeMemory(t *testing.T) {
 	})
 }
 
-// --- who wins, over a real link to a child in this process ---
-
-// memLab is a lab master whose hub keeps its machines' memory, and one
-// confirmed machine that keeps its copies in its own directory.
 type memLab struct {
 	*fleetLab
 	ch     labChild
 	copies *shadow.ChildStore
-	stop   func() // the child
+	stop   func()
 }
 
 type countingEmbedder struct{}
@@ -378,8 +340,6 @@ func newMemLab(t *testing.T) *memLab {
 		t.Fatal(err)
 	}
 	l.connect()
-	// The inventory confirmation asked for (TEN-532) is written before the
-	// test counts generations.
 	eventually(t, "the inventory taken at confirmation is recorded", func() bool {
 		_, err := os.Lstat(filepath.Join(fleetShadowDir(l.data), l.ch.id, inventoryMark))
 		return errors.Is(err, fs.ErrNotExist)
@@ -387,7 +347,6 @@ func newMemLab(t *testing.T) *memLab {
 	return l
 }
 
-// connect runs the machine's child until disconnect or the end of the test.
 func (l *memLab) connect() {
 	l.t.Helper()
 	client, err := fleet.NewClient(fleet.ClientConfig{Dir: l.ch.dir, Tools: &labTools{}, Version: "1.2.3", User: "root", Memory: l.copies, Log: quietLog})
@@ -416,7 +375,6 @@ func (l *memLab) disconnect() {
 	}
 }
 
-// mem is the hub's memory, which must be open.
 func (l *memLab) mem() *fleetMemory {
 	l.t.Helper()
 	h := theFleet.Load()
@@ -428,7 +386,6 @@ func (l *memLab) mem() *fleetMemory {
 	return h.mem
 }
 
-// note writes a fact into the machine's memory, as fleet_note will.
 func (l *memLab) note(text string) {
 	l.t.Helper()
 	ctx := context.Background()
@@ -444,7 +401,6 @@ func (l *memLab) note(text string) {
 	}
 }
 
-// facts is the machine's memory, and how many of its facts have no vector.
 func (l *memLab) facts() (string, int) {
 	l.t.Helper()
 	p, err := l.mem().shadows.Acquire(context.Background(), l.ch.id)
@@ -459,8 +415,6 @@ func (l *memLab) facts() (string, int) {
 	var out []string
 	bare := 0
 	for _, f := range all {
-		// The inventory taken at confirmation (TEN-532, fleetrecall.go) is in
-		// every confirmed machine's memory; these tests are about the rest.
 		if o, _, _ := p.Semantic.Origin(context.Background(), f.ID); strings.TrimPrefix(o.Job, shadow.RecoveredOrigin) == originInventory {
 			continue
 		}
@@ -473,7 +427,6 @@ func (l *memLab) facts() (string, int) {
 	return strings.Join(out, " | "), bare
 }
 
-// mint makes the next generation now, as the five-minute pass does.
 func (l *memLab) mint() shadow.Copy {
 	l.t.Helper()
 	c, _, err := l.mem().shadows.Mint(context.Background(), l.ch.id)
@@ -483,8 +436,6 @@ func (l *memLab) mint() shadow.Copy {
 	return c
 }
 
-// compare runs who wins now and waits until the machine's memory state is
-// want with a detail that holds detail.
 func (l *memLab) compare(want, detail string) {
 	l.t.Helper()
 	l.mem().kick(l.ch.id)
@@ -496,7 +447,6 @@ func (l *memLab) await(want, detail string) {
 	var state, got string
 	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		if state, got = fleetMemoryState(l.ch.id); state == want && strings.Contains(got, detail) {
-			// and the comparison that said so is over
 			m := l.mem()
 			m.mu.Lock()
 			busy := m.syncing[l.ch.id]
@@ -511,13 +461,9 @@ func (l *memLab) await(want, detail string) {
 	}
 }
 
-// reopen closes the hub's memory, lets mutate change the files, and opens
-// it again the way a restarted master would; the machine stays linked.
 func (l *memLab) reopen(mutate func()) {
 	l.t.Helper()
 	h := theFleet.Load()
-	// The hub's lock is held until the files are changed: its tick, which
-	// opens the memory again, waits for it.
 	h.mu.Lock()
 	mem := h.mem
 	h.mem, h.memInputs, h.memProblem = nil, "", ""
@@ -535,7 +481,6 @@ func (l *memLab) reopen(mutate func()) {
 	})
 }
 
-// childFiles is every file the machine keeps of its memory, name and bytes.
 func (l *memLab) childFiles() map[string][]byte {
 	l.t.Helper()
 	out := map[string][]byte{}
@@ -576,7 +521,6 @@ func readRaw(t *testing.T, path string) []byte {
 	return b
 }
 
-// assertNowhere fails if text is in any file under the dirs.
 func assertNowhere(t *testing.T, text string, dirs ...string) {
 	t.Helper()
 	for _, dir := range dirs {
@@ -592,8 +536,6 @@ func assertNowhere(t *testing.T, text string, dirs ...string) {
 	}
 }
 
-// Equal, and master newer: the newest generation goes to the machine, and
-// then nothing is done.
 func TestFleetMemoryEqualAndMasterNewer(t *testing.T) {
 	l := newMemLab(t)
 	l.compare(memoryInStep, "no memory of this machine is kept yet")
@@ -611,11 +553,9 @@ func TestFleetMemoryEqualAndMasterNewer(t *testing.T) {
 	if after := l.childFiles(); len(after) != len(before) {
 		t.Fatal("an equal comparison changed the machine's copies")
 	}
-	// A generation made while the machine is offline: behind, then pushed
-	// when it is back.
 	l.disconnect()
 	l.note("web1's /var fills up")
-	l.mem().pass() // the five-minute pass: a generation is made without the machine
+	l.mem().pass()
 	l.await(memoryBehind, "generation 2")
 	l.connect()
 	l.await(memoryInStep, "generation 2 on both sides")
@@ -625,7 +565,6 @@ func TestFleetMemoryEqualAndMasterNewer(t *testing.T) {
 	assertNowhere(t, "nginx", l.ch.dir, l.data)
 }
 
-// Delete the machine's copies and they return.
 func TestFleetMemoryTheChildsCopiesReturn(t *testing.T) {
 	l := newMemLab(t)
 	l.note("web1 runs nginx")
@@ -637,15 +576,13 @@ func TestFleetMemoryTheChildsCopiesReturn(t *testing.T) {
 		}
 	}
 	l.disconnect()
-	l.connect() // a reconnect compares
+	l.connect()
 	l.await(memoryInStep, "generation 1 on both sides")
 	if got := l.gens(); got != "1" {
 		t.Fatalf("after its copies were deleted the machine keeps %q", got)
 	}
 }
 
-// The master's snapshot is gone or damaged: it is rebuilt from the
-// machine's newest copy that verifies, and re-embedded.
 func TestFleetMemoryTheShadowIsRebuilt(t *testing.T) {
 	for name, lose := range map[string]func(dir string){
 		"deleted": func(dir string) { _ = os.Remove(filepath.Join(dir, "shadow.snap")) },
@@ -663,8 +600,6 @@ func TestFleetMemoryTheShadowIsRebuilt(t *testing.T) {
 			l.mint()
 			l.compare(memoryInStep, "generation 1 on both sides")
 			l.reopen(func() { lose(filepath.Join(fleetShadowDir(l.data), l.ch.id)) })
-			// A snapshot damaged further in than its first line is found when
-			// the shadow is first used: that use fails, and asks for a rebuild.
 			if _, err := fleetShadow(context.Background(), l.ch.id); name == "damaged" && !errors.Is(err, shadow.ErrDamaged) {
 				t.Fatalf("the damaged shadow: %v", err)
 			}
@@ -682,7 +617,6 @@ func TestFleetMemoryTheShadowIsRebuilt(t *testing.T) {
 			if name == "damaged" && !hasFiles(filepath.Join(fleetShadowDir(l.data), l.ch.id, "aside")) {
 				t.Fatal("the damaged snapshot was not kept aside")
 			}
-			// The vectors reached the disk: they survive another reopen.
 			l.reopen(nil)
 			if _, bare := l.facts(); bare != 0 {
 				t.Fatalf("after a reopen %d facts have no vector", bare)
@@ -691,11 +625,6 @@ func TestFleetMemoryTheShadowIsRebuilt(t *testing.T) {
 	}
 }
 
-// The master was restored from an older backup: the machine's newer memory
-// comes back, and the shadow it replaces is kept aside. Then the restored
-// master writes before the machine is back: the same generation, other
-// content; the machine's stands, the master's is kept aside, and the
-// operator is told.
 func TestFleetMemoryRestoreFromAnOlderBackup(t *testing.T) {
 	l := newMemLab(t)
 	dir := fleetShadowDir(l.data)
@@ -718,8 +647,6 @@ func TestFleetMemoryRestoreFromAnOlderBackup(t *testing.T) {
 		t.Fatalf("the shadow the restore had was not kept aside: %v", tree)
 	}
 
-	// Restored again, and this time the master writes before the machine is
-	// back: the same generation number with other content.
 	l.disconnect()
 	l.reopen(func() { restoreTree(t, backup, dir) })
 	l.note("written after the restore")
@@ -737,7 +664,6 @@ func TestFleetMemoryRestoreFromAnOlderBackup(t *testing.T) {
 	}
 }
 
-// copyTree copies the files of from into to.
 func copyTree(t *testing.T, from, to string) {
 	t.Helper()
 	if err := os.CopyFS(to, os.DirFS(from)); err != nil {
@@ -745,14 +671,13 @@ func copyTree(t *testing.T, from, to string) {
 	}
 }
 
-// restoreTree replaces dir with the copy in from.
 func restoreTree(t *testing.T, from, dir string) {
 	t.Helper()
 	if err := os.RemoveAll(dir); err != nil {
 		t.Fatal(err)
 	}
 	copyTree(t, from, dir)
-	_ = os.Remove(filepath.Join(dir, ".shadows.lock")) // the backup's copy of a lock file is no lock
+	_ = os.Remove(filepath.Join(dir, ".shadows.lock"))
 }
 
 func hasFiles(dir string) bool {
@@ -775,9 +700,6 @@ func childCopyName(t *testing.T, s *shadow.ChildStore, gen uint64) string {
 	return ""
 }
 
-// FuzzRecordedMemoryState: the record of every machine's memory state the
-// holder keeps for other processes, as `tenant fleet show` reads it: what it
-// shows is a known state and one line of printable text, whatever the file.
 func FuzzRecordedMemoryState(f *testing.F) {
 	for _, seed := range []string{
 		`{"m0123456789abcdef":{"state":"in_step","detail":"generation 2 on both sides","at":"2026-11-19T10:00:00Z"}}`,

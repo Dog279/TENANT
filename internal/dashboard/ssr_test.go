@@ -15,7 +15,6 @@ import (
 	"testing"
 )
 
-// fakeTools is a minimal ToolControl for the SSR page tests.
 type fakeTools struct {
 	tools    []ToolInfo
 	plugins  []string
@@ -63,7 +62,6 @@ func TestSSR_DashboardPage(t *testing.T) {
 		t.Fatalf("want 200, got %d", rec.Code)
 	}
 	body := rec.Body.String()
-	// Home was renamed Dashboard→Overview and turned into a status board (TEN-200).
 	for _, want := range []string{"Overview", "Needs you", `<span class="dim">Nothing needs you right now.</span>`, "Look only", `href="/?range=7d"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("dashboard page missing %q", want)
@@ -71,9 +69,6 @@ func TestSSR_DashboardPage(t *testing.T) {
 	}
 }
 
-// UX-2: with one tool that changes things on and another off, the agent can
-// change things: Overview must not say "Look only", and the Tools page must
-// not show "All off" as the current state.
 func TestSSR_WhatItMayDoFollowsTheToolsOn(t *testing.T) {
 	s, ft := ssrServer()
 	ft.tools = append(ft.tools, ToolInfo{Name: "os_exec", Plugin: "os", Enabled: true, Gated: true})
@@ -101,7 +96,6 @@ func TestSSR_ToolsPage(t *testing.T) {
 		t.Fatalf("want 200, got %d", rec.Code)
 	}
 	body := rec.Body.String()
-	// The toggle URL is JS-escaped inside data-on:click ("/" → "\/").
 	for _, want := range []string{"web_read", "sql_exec", "can change things", `\/tools\/web_read\/toggle`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("tools page missing %q", want)
@@ -119,9 +113,6 @@ func TestSSR_CSS(t *testing.T) {
 	}
 }
 
-// The stylesheet and Datastar: the hashed URL is kept a year (immutable),
-// any other URL is revalidated by its ETag (304), and gzip goes only to a
-// client that takes it, the same bytes inside.
 func TestSSR_AssetCaching(t *testing.T) {
 	h := mustServer().Handler()
 	with := func(kv ...string) func(*http.Request) {
@@ -157,7 +148,7 @@ func TestSSR_AssetCaching(t *testing.T) {
 			t.Errorf("%s: identity and gzip share the ETag %s", a.url, gz.Header().Get("ETag"))
 		}
 		path, _, _ := strings.Cut(a.url, "?")
-		for _, u := range []string{path, path + "?v=0000000000000000"} { // no hash, and an old one
+		for _, u := range []string{path, path + "?v=0000000000000000"} {
 			rec := sendForm(h, http.MethodGet, u, nil, with("Accept-Encoding", "gzip"))
 			etag := rec.Header().Get("ETag")
 			if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "private, no-cache" || etag == "" {
@@ -173,8 +164,6 @@ func TestSSR_AssetCaching(t *testing.T) {
 	}
 }
 
-// Every page links the assets by their hash; the sign-in page, open signed
-// out, links neither (they need the sign-in) and carries its own style.
 func TestSSR_PagesLinkHashedAssets(t *testing.T) {
 	for p, body := range renderAllPages(t, populated) {
 		for _, want := range []string{`<link rel="stylesheet" href="` + ssrCSS.url + `">`, `<script type="module" src="` + datastarJS.url + `">`} {
@@ -195,8 +184,6 @@ func TestSSR_PagesLinkHashedAssets(t *testing.T) {
 	}
 }
 
-// New bytes get a new hash, so a browser never keeps an old asset for a new
-// build; the same bytes keep it.
 func TestSSR_AssetHash(t *testing.T) {
 	a, b, a2 := newAsset("/x.css", "text/css", []byte("a{}")), newAsset("/x.css", "text/css", []byte("b{}")), newAsset("/x.css", "text/css", []byte("a{}"))
 	if a.url == b.url || a.url != a2.url || !strings.HasPrefix(a.url, "/x.css?v=") || len(a.hash) != 16 {
@@ -226,9 +213,6 @@ func TestSSR_ToolToggleForm(t *testing.T) {
 	}
 }
 
-// A remote tool server names its own tools. A name with "../" must stay one
-// path segment, so its rendered toggle button still reaches the toggle route
-// and can't aim at another one, such as a key's remove (F1).
 func TestSSR_ToolToggleURLEscapesName(t *testing.T) {
 	s, ft := ssrServer()
 	name := "../../settings/keys/openai/remove?confirm=yes&x="
@@ -240,7 +224,7 @@ func TestSSR_ToolToggleURLEscapesName(t *testing.T) {
 	if m == nil {
 		t.Fatalf("no @post toggle on the row:\n%s", row)
 	}
-	var u string // the browser's view: HTML-decoded, then the JS string decoded
+	var u string
 	if err := json.Unmarshal([]byte(`"`+html.UnescapeString(m[1])+`"`), &u); err != nil {
 		t.Fatalf("decode %q: %v", m[1], err)
 	}
@@ -253,8 +237,6 @@ func TestSSR_ToolToggleURLEscapesName(t *testing.T) {
 	}
 }
 
-// A bare CR ends an SSE line, so agent text carrying one could close a patch
-// and start a datastar-patch-signals event, which Datastar evaluates.
 func TestPatchElements_NoBareCR(t *testing.T) {
 	got := string(patchElements("#x", "append", "a\rb\r\nc"))
 	if strings.Contains(got, "\r") {
@@ -307,17 +289,11 @@ func TestSSR_PostureForm(t *testing.T) {
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("posture should 303, got %d", rec.Code)
 	}
-	// Only the gated tool (sql_exec) should be flipped.
 	if len(ft.setCalls) != 1 || ft.setCalls[0] != "sql_exec=true" {
 		t.Errorf("posture should flip only gated tools, got %v", ft.setCalls)
 	}
 }
 
-// A toggle over Datastar is answered with what changed and not the page: the
-// rows, the group's head with its count, and the posture bar. The group's own
-// <details> is never sent, so an open group stays open and the page stays
-// where it was scrolled. A group is closed on the page until its head is
-// tapped.
 func TestToolTogglesAnswerInPlace(t *testing.T) {
 	s, ft := ssrServer()
 	page := get(t, s, "/tools").Body.String()
@@ -368,22 +344,15 @@ func TestSSR_PluginToggleForm(t *testing.T) {
 	}
 }
 
-// TestSSR_DatastarColonSyntax guards the Datastar v1.0.1 attribute syntax. The
-// runtime binds COLON-form attributes (data-on:click, data-init, data-bind:foo)
-// and SILENTLY IGNORES the hyphen forms (data-on-click, data-on-load,
-// data-bind-text). That hyphen bug shipped in TEN-108/109 and made every
-// interactive control inert in the browser while every server-side httptest
-// still passed — so this test asserts the rendered markup, the one thing those
-// tests can check, uses the colon syntax and none of the dead hyphen forms.
 func TestSSR_DatastarColonSyntax(t *testing.T) {
 	s := mustServer()
 	cases := []struct {
 		path, want, reject string
 	}{
-		{"/chat", `data-on:submit__prevent="@post('/chat/send', {requestCancellation:'disabled'})"`, "data-on-submit"}, // a double tap keeps the first answer
+		{"/chat", `data-on:submit__prevent="@post('/chat/send', {requestCancellation:'disabled'})"`, "data-on-submit"},
 		{"/chat", `data-bind:text`, "data-bind-text"},
 		{"/chat", `data-on:click="@post('/chat/stop', {retryMaxCount:0})"`, "data-on-click"},
-		{"/tools", `data-on:click="@post('\/tools\/`, "data-on-click"}, // JS-escaped ToggleURL
+		{"/tools", `data-on:click="@post('\/tools\/`, "data-on-click"},
 	}
 	for _, c := range cases {
 		body := get(t, s, c.path).Body.String()

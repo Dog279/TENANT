@@ -1,33 +1,5 @@
 package github
 
-// merge.go is the merge gate (TEN-432). The agent may merge a pull request only
-// when every rule passes for the exact commit being merged, and then only with
-// an approval that is either a live yes or an explicit github_merge tool rule
-// (the broker's explicit-only mode, not a category allow or a session grant).
-//
-//	github_merge(repo, n, method, expected_sha)
-//	  │ repo :write? ── no ──► refuse
-//	  │ Confirm wired? ── no ──► refuse (AllowWrite never approves a merge)
-//	  ▼
-//	 evaluate#1: config │ ready │ ci │ security_review │ docs   (reads only)
-//	  │ head == expected_sha and every rule passes? ── no ──► MergeRefused, refuse
-//	  ▼                                                       (no approval, no merge)
-//	 Confirm(WithApproval(ctx), "github_merge", detail)  ── denied ──► refuse
-//	  ▼
-//	 evaluate#2: same base ref, base SHA, head SHA, config digest, rules pass? ── no ──► refuse
-//	  ▼
-//	 PullRequests.Merge(sha = evaluated head) ── lost answer ──► re-read the PR, report the truth
-//	  ▼
-//	 Merged (carries the approval id)
-//
-// The security review (TEN-433) and the docs rule (TEN-434) are not built yet,
-// so both fail closed and this gate refuses every merge until they land.
-//
-// What evaluation cannot close: GitHub pins only the head (the sha parameter),
-// so the base branch or a check can still change between the second
-// evaluation and GitHub processing the merge. Branch protection on the base
-// branch is what enforces the checks at that instant.
-
 import (
 	"bytes"
 	"context"
@@ -47,40 +19,24 @@ import (
 	"tenant/internal/logs/event"
 )
 
-// MergeConfigFile holds the per-repo merge rules, beside the token in the
-// config dir. A trust root: the file tools protect it, backup routes it with
-// config, and forgetting GitHub removes it.
 const MergeConfigFile = "github-merge.json"
 
-// MergeConfigPath is where the merge rules live.
 func MergeConfigPath(cfgDir string) string { return filepath.Join(cfgDir, MergeConfigFile) }
 
-// ActionMerge is the approval action a merge raises. The host registers it as
-// explicit-only: only a live decision or an exact tool rule answers it.
 const ActionMerge = "github_merge"
 
-// githubActionsAppID is the GitHub Actions app on github.com. A required check
-// must be a check run from the pinned app; on GitHub Enterprise the id differs,
-// so there every required check names its app.
 const githubActionsAppID = 15368
 
-// RequiredCheck names a check that must pass, and the app that must report it.
 type RequiredCheck struct {
 	Name  string `json:"name"`
 	AppID int64  `json:"app_id,omitempty"`
 }
 
-// MergeRepoConfig is one repo's merge rules in github-merge.json.
 type MergeRepoConfig struct {
-	// AllowedBases are the branches a PR may merge into. Empty: the repo's
-	// default branch only.
 	AllowedBases   []string        `json:"allowed_bases,omitempty"`
 	RequiredChecks []RequiredCheck `json:"required_checks"`
 }
 
-// loadMergeConfig reads r's rules and the digest of the whole file. Strict: an
-// unknown field or a malformed entry is an error, so a typo can never quietly
-// switch a rule off. Read on every evaluation, so an edit needs no restart.
 func (s *Service) loadMergeConfig(r RepoRef) (MergeRepoConfig, string, error) {
 	var cfg MergeRepoConfig
 	if s.mergeConfigPath == "" {
@@ -134,7 +90,6 @@ func (s *Service) loadMergeConfig(r RepoRef) (MergeRepoConfig, string, error) {
 	return cfg, digest, nil
 }
 
-// mergeRule is one rule's verdict, with the fix when it failed.
 type mergeRule struct {
 	Name   string
 	Pass   bool
@@ -142,7 +97,6 @@ type mergeRule struct {
 	Fix    string
 }
 
-// mergeReport is one evaluation of a PR against the rules.
 type mergeReport struct {
 	Repo    RepoRef
 	Number  int
@@ -153,7 +107,7 @@ type mergeReport struct {
 	BaseRef string
 	BaseSHA string
 	Digest  string
-	Methods []string // merge methods the repo allows
+	Methods []string
 	Rules   []mergeRule
 }
 
@@ -167,7 +121,6 @@ func (m mergeReport) failed() []mergeRule {
 	return out
 }
 
-// String is the readiness report the agent sees: one line per rule.
 func (m mergeReport) String() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s #%d at %s:\n", m.Repo.Slug(), m.Number, shortSHA(m.HeadSHA))
@@ -190,12 +143,8 @@ func (m mergeReport) String() string {
 	return b.String()
 }
 
-// mergeableWait is how long evaluation waits for GitHub to compute a PR's
-// mergeability, which it does lazily. A var so tests don't sleep.
 var mergeableWait = []time.Duration{time.Second, 2 * time.Second, 4 * time.Second}
 
-// getPRSettled reads the PR, re-reading while GitHub hasn't worked out whether
-// it can merge.
 func (d *Dispatcher) getPRSettled(ctx context.Context, r RepoRef, number int) (*gh.PullRequest, error) {
 	pr, _, err := d.svc.client.PullRequests.Get(ctx, r.Owner, r.Name, number)
 	for _, wait := range mergeableWait {
@@ -217,9 +166,6 @@ func mergeableUnknown(pr *gh.PullRequest) bool {
 	return s == "" || s == "unknown"
 }
 
-// evaluate checks a PR against every rule. Reads only: it never merges, never
-// asks for approval and never posts anything. A config problem is itself a
-// failing rule, so readiness and merge report it the same way.
 func (d *Dispatcher) evaluate(ctx context.Context, r RepoRef, number int) (mergeReport, error) {
 	rep := mergeReport{Repo: r, Number: number}
 	cfg, digest, cerr := d.svc.loadMergeConfig(r)
@@ -272,9 +218,6 @@ func (d *Dispatcher) evaluate(ctx context.Context, r RepoRef, number int) (merge
 	return rep, nil
 }
 
-// unbuiltRules are the rules whose checks aren't built yet: the security
-// review (TEN-433) and the docs rule (TEN-434). They fail closed, so nothing
-// merges until both land. A var so tests can reach the approval and merge path.
 var unbuiltRules = func() []mergeRule {
 	return []mergeRule{
 		{Name: "security_review", Reason: "the independent security review isn't available yet (TEN-433).",
@@ -284,8 +227,6 @@ var unbuiltRules = func() []mergeRule {
 	}
 }
 
-// readyRule: open, not a draft, from this repo, into an allowed base, and
-// mergeable as GitHub sees it.
 func readyRule(pr *gh.PullRequest, cfg MergeRepoConfig, defaultBranch string) mergeRule {
 	rule := mergeRule{Name: "ready"}
 	bases := cfg.AllowedBases
@@ -338,20 +279,14 @@ func prState(pr *gh.PullRequest) string {
 	return pr.GetState()
 }
 
-// ciCheck is one check run or commit status on a commit.
 type ciCheck struct {
 	Name   string
-	AppID  int64  // check runs only
-	Status bool   // true: a commit status, not a check run
-	State  string // pending, success, failure, neutral, skipped, cancelled, ...
+	AppID  int64
+	Status bool
+	State  string
 	run    *gh.CheckRun
 }
 
-// checksAt reads every check run (the latest run of each) and every commit
-// status on sha, all pages. The CI tool, the check-logs tool and the merge
-// gate all read CI through here, so they can't disagree. statusesRead is false
-// when the token may read check runs but not commit statuses (a 403 or 404):
-// the tools still show the runs, and the merge gate refuses.
 func (d *Dispatcher) checksAt(ctx context.Context, r RepoRef, sha string) (checks []ciCheck, statusesRead bool, err error) {
 	opts := &gh.ListCheckRunsOptions{Filter: gh.Ptr("latest"), ListOptions: gh.ListOptions{PerPage: 100}}
 	for {
@@ -393,9 +328,6 @@ func (d *Dispatcher) checksAt(ctx context.Context, r RepoRef, sha string) (check
 	return checks, true, nil
 }
 
-// ciRule: every required check is a successful check run from its pinned app,
-// and nothing else on the commit is pending or failing. A commit status never
-// satisfies a required check: anyone who can post statuses can post any name.
 func ciRule(cfg MergeRepoConfig, checks []ciCheck) mergeRule {
 	rule := mergeRule{Name: "ci"}
 	if len(cfg.RequiredChecks) == 0 {
@@ -404,7 +336,7 @@ func ciRule(cfg MergeRepoConfig, checks []ciCheck) mergeRule {
 		return rule
 	}
 	var problems []string
-	counted := map[int]bool{} // the pinned-app runs a required check was judged on
+	counted := map[int]bool{}
 	for _, want := range cfg.RequiredChecks {
 		var pinned []int
 		other, status := int64(0), false
@@ -419,8 +351,6 @@ func ciRule(cfg MergeRepoConfig, checks []ciCheck) mergeRule {
 				other = c.AppID
 			}
 		}
-		// Every pinned run of the name must pass: a workflow on both push and
-		// pull_request reports two runs of one name, and the failing one counts.
 		for _, i := range pinned {
 			counted[i] = true
 			if checks[i].State != "success" {
@@ -437,8 +367,6 @@ func ciRule(cfg MergeRepoConfig, checks []ciCheck) mergeRule {
 			problems = append(problems, fmt.Sprintf("required check %q hasn't reported", want.Name))
 		}
 	}
-	// Everything else on the commit, including a run or a status that only
-	// shares a required check's name, must not be pending or failing.
 	for i, c := range checks {
 		if counted[i] || strings.HasPrefix(c.Name, "tenant/") {
 			continue
@@ -462,14 +390,8 @@ func ciRule(cfg MergeRepoConfig, checks []ciCheck) mergeRule {
 	return rule
 }
 
-// safeText makes attacker-controlled text (a PR title, a branch name) fit to
-// show on an approval card: control characters and line breaks become spaces,
-// runs of spaces collapse, and it is clipped, so it can't fake a rule line or
-// a second field.
 func safeText(s string, n int) string {
 	s = strings.Map(func(r rune) rune {
-		// Format characters (a right-to-left override) could reorder the
-		// card visually; line and paragraph separators could break it.
 		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029' {
 			return ' '
 		}
@@ -482,7 +404,6 @@ func safeText(s string, n int) string {
 	return s
 }
 
-// approvalDetail is what the approver sees: what lands where, and the rules.
 func approvalDetail(rep mergeReport, method string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "merge %s #%d %q (%s)\n", rep.Repo.Slug(), rep.Number, safeText(rep.Title, 80), method)
@@ -494,13 +415,11 @@ func approvalDetail(rep mergeReport, method string) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
-// Merged is a merge the agent made through the gate.
 var Merged = Events.Provider.Event(1101, event.Info, "Merge", "Merged {repo} #{number} at {sha}", "repo", "number", "sha", "method").
 	Doc("The agent merged a pull request after every merge rule passed and the merge was approved.",
 		"The agent called github_merge on a PR that was ready, and a person or an explicit github_merge tool rule approved it.",
 		"None. The approval that let it run is on this record.")
 
-// MergeRefused is a merge the gate stopped.
 var MergeRefused = Events.Provider.Event(2101, event.Warning, "Merge", "Refused to merge {repo} #{number}: {rule}", "repo", "number", "sha", "rule", "reason").
 	Doc("The agent asked to merge a pull request and the merge gate refused it.",
 		"A merge rule failed (config, ready, ci, security_review, docs), the PR changed while approval was pending, or the merge wasn't approved.",
@@ -545,7 +464,6 @@ func (d *Dispatcher) merge(ctx context.Context, args json.RawMessage) (string, b
 	if !r.Write {
 		return fmt.Sprintf("refused: %s is watched read-only - the agent can't merge there", r.Slug()), true, nil
 	}
-	// Never through policy.gate: its AllowWrite shortcut must not approve a merge.
 	if d.policy.Confirm == nil {
 		return "refused: merging needs an approval system, and none is wired on this surface", true, nil
 	}
@@ -573,14 +491,11 @@ func (d *Dispatcher) merge(ctx context.Context, args json.RawMessage) (string, b
 		return refuse(rep.HeadSHA, "method", fmt.Sprintf("%s allows merging only by %s.", r.Slug(), strings.Join(rep.Methods, ", ")))
 	}
 
-	// The approval that decides fills this slot, so Merged names it.
 	ctx = event.WithApproval(ctx, "")
 	if !d.policy.Confirm(ctx, ActionMerge, approvalDetail(rep, method)) {
 		return refuse(rep.HeadSHA, "approval", "the merge was not approved.")
 	}
 
-	// An approval can wait a long time: check again that what was approved is
-	// still what would merge.
 	again, err := d.evaluate(ctx, r, a.Number)
 	if err != nil {
 		return fail("github merge failed", err)
@@ -599,8 +514,6 @@ func (d *Dispatcher) merge(ctx context.Context, args json.RawMessage) (string, b
 		if errors.As(err, &ge) && ge.Response != nil && ge.Response.StatusCode < 500 {
 			return refuse(rep.HeadSHA, "github", "GitHub refused the merge: "+Redact(err.Error()))
 		}
-		// No answer, or a server error: the merge may or may not have
-		// happened. Read the truth rather than retry.
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
 		pr, _, rerr := d.svc.client.PullRequests.Get(rctx, r.Owner, r.Name, a.Number)

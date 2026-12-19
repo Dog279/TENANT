@@ -36,7 +36,6 @@ func matchesSetextHeadingBar(line []byte) (byte, bool) {
 	return c, true
 }
 
-// NewSetextHeadingParser return a new BlockParser that can parse Setext headings.
 func NewSetextHeadingParser(opts ...HeadingOption) BlockParser {
 	p := &setextHeadingParser{}
 	for _, o := range opts {

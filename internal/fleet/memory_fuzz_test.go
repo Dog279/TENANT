@@ -11,8 +11,6 @@ import (
 	"tenant/internal/fleet/shadow"
 )
 
-// FuzzMemoryPiece: every answer a child can give to fleet/memory/get, read
-// as the master reads it, after nothing, or after part of a copy.
 func FuzzMemoryPiece(f *testing.F) {
 	data := base64.StdEncoding.EncodeToString([]byte("0123456789"))
 	for _, seed := range []string{
@@ -34,7 +32,7 @@ func FuzzMemoryPiece(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, raw []byte, size, have int64) {
 		if size < -1 || have < 0 || (size >= 0 && have > size) {
-			return // states the master is never in
+			return
 		}
 		p, err := parseMemoryPiece(raw, size, have)
 		if err != nil {
@@ -50,10 +48,6 @@ func FuzzMemoryPiece(f *testing.F) {
 	})
 }
 
-// FuzzChildMemoryRequest: every memory request a master's frame can carry,
-// answered by a child with a real store that holds one copy. Nothing is kept
-// that does not hash to its name and say so in its first line, and the copy
-// it holds is never harmed but by a purge that keeps a newer one.
 func FuzzChildMemoryRequest(f *testing.F) {
 	c, blob := fuzzCopy()
 	w := wireCopy(c)
@@ -94,7 +88,7 @@ func FuzzChildMemoryRequest(f *testing.F) {
 		}
 		cl := &Client{cfg: ClientConfig{Memory: store}}
 		_, _ = cl.memory(methods[method], params)
-		_, _ = cl.memory(methods[method], params) // a second time: the continuation of a transfer
+		_, _ = cl.memory(methods[method], params)
 		copies, err := store.List()
 		if err != nil {
 			t.Fatal(err)
@@ -106,8 +100,6 @@ func FuzzChildMemoryRequest(f *testing.F) {
 			}
 		}
 		if _, err := store.Get(c); err != nil {
-			// Only a purge keeping a newer copy may drop it, and nothing newer
-			// is held after a single request but one that came whole.
 			kept := false
 			for _, have := range copies {
 				kept = kept || (have.KeyID == c.KeyID && have.Gen > c.Gen)
@@ -123,9 +115,6 @@ func FuzzChildMemoryRequest(f *testing.F) {
 	})
 }
 
-// fuzzCopy is a copy a child can keep: a first line naming generation 1 of
-// a key, and bytes after it. The child cannot read inside a copy, so this is
-// all it ever checks.
 func fuzzCopy() (shadow.Copy, []byte) {
 	key := "0123456789abcdef0123456789abcdef"
 	blob := []byte("tenant-fleet-snapshot/2 " + key + " " + strconv.Itoa(1) + "\nsealed bytes")

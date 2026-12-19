@@ -15,37 +15,19 @@ import (
 	"time"
 )
 
-// embeddingColumn is each table's vector column. The child's copy carries
-// them empty: they are most of the bytes, they do not compress, and a
-// rebuilt shadow is re-embedded.
 var embeddingColumn = map[string]string{"episodes": "embedding", "facts": "embedding"}
 
-// unhashed is what the content hash leaves out of each table.
-//
-// The vectors and the name of the model that made them: re-embedding changes
-// both and changes nothing a child's copy holds. And the two access columns
-// of fact_signals, which recall writes on every read. The rest of that table
-// (importance, pins, protection, the validity window) is content and is
-// hashed.
 var unhashed = map[string][]string{
 	"episodes":     {"embedding", "embedder_id"},
 	"facts":        {"embedding", "embedder_id"},
 	"fact_signals": {"access_count", "last_accessed"},
 }
 
-// unhashedRows leaves out whole rows. Recall makes a fact_signals row for a
-// fact that had none, holding the two access columns and defaults; the store
-// reads such a row exactly as it reads no row.
 var unhashedRows = map[string]string{
 	"fact_signals": `importance = 0.5 AND confirm_count = 0 AND pinned = 0 AND protected = 0
 		AND valid_from IS NULL AND valid_to IS NULL AND project_id IS NULL`,
 }
 
-// contentHash is the SHA-256 of what a machine's memory says: every row of
-// every table of both stores, except what unhashed and unhashedRows name. A
-// recall leaves it as it was and every write of content changes it. It does
-// not depend on where SQLite keeps a row, so a copy that went through VACUUM
-// hashes the same.
 func contentHash(ctx context.Context, episodic, semantic *sql.DB) (string, error) {
 	h := sha256.New()
 	for _, db := range []*sql.DB{episodic, semantic} {
@@ -57,15 +39,11 @@ func contentHash(ctx context.Context, episodic, semantic *sql.DB) (string, error
 }
 
 func hashDB(ctx context.Context, h hash.Hash, db *sql.DB) error {
-	// One read transaction: it holds the database's one connection, so the
-	// tables are hashed as of one moment.
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	// Ordinary tables only: an FTS index is a virtual table over shadow
-	// tables, all derived from the rows hashed here.
 	tables, err := queryStrings(ctx, tx, `SELECT name FROM pragma_table_list
 		WHERE schema = 'main' AND type = 'table' AND name NOT LIKE 'sqlite\_%' ESCAPE '\' ORDER BY name`)
 	if err != nil {
@@ -76,7 +54,7 @@ func hashDB(ctx context.Context, h hash.Hash, db *sql.DB) error {
 			return fmt.Errorf("table %s: %w", table, err)
 		}
 	}
-	hashValue(h, nil) // end of this database
+	hashValue(h, nil)
 	return nil
 }
 
@@ -130,8 +108,6 @@ func hashTable(ctx context.Context, h hash.Hash, tx *sql.Tx, table string) error
 	return rows.Err()
 }
 
-// hashValue writes one value with its type and length, so that no two
-// different sequences of values write the same bytes.
 func hashValue(h hash.Hash, v any) {
 	var head [9]byte
 	switch v := v.(type) {
@@ -156,7 +132,6 @@ func hashValue(h hash.Hash, v any) {
 		h.Write(head[:])
 		h.Write(v)
 	case time.Time:
-		// The driver turns text in a column declared as a date into a time.
 		head[0] = 5
 		binary.BigEndian.PutUint64(head[1:], uint64(v.UnixNano()))
 		h.Write(head[:])

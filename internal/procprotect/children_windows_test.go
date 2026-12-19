@@ -7,11 +7,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// endTreeWithThisProcess puts this process in a job that Windows kills when
-// its last handle closes, as Tenant itself is (TEN-401). Windows does not end
-// a process's children with it: without the job a browser this test started
-// would outlive a test that crashed or was killed. The handle is never
-// closed, so the job ends when this process does, however that happens.
 func endTreeWithThisProcess(t *testing.T) {
 	t.Helper()
 	job, err := windows.CreateJobObject(nil, nil)

@@ -15,8 +15,6 @@ import (
 	"tenant/internal/model/toolfmt"
 )
 
-// --- result parsing -------------------------------------------------------
-
 const successEnvelope = `{
   "type": "result", "subtype": "success", "is_error": false,
   "result": "Escalation answer.",
@@ -55,8 +53,6 @@ func TestParseResultGarbage(t *testing.T) {
 	}
 }
 
-// --- response mapping (tool-call extraction) ------------------------------
-
 func TestBuildResponsePlainText(t *testing.T) {
 	res, _ := parseResult(successEnvelope)
 	out, err := buildResponse(res, toolfmt.AdapterFor("qwen"), nil)
@@ -66,7 +62,6 @@ func TestBuildResponsePlainText(t *testing.T) {
 	if out.FinishReason != "stop" || out.Text != "Escalation answer." {
 		t.Fatalf("unexpected response: %+v", out)
 	}
-	// PromptTokens folds fresh + cache-read + cache-write input.
 	if out.Usage.PromptTokens != 12+25000+3000 || out.Usage.CompletionTokens != 40 {
 		t.Fatalf("usage mapping wrong: %+v", out.Usage)
 	}
@@ -90,8 +85,6 @@ func TestBuildResponseExtractsQwenToolCalls(t *testing.T) {
 		t.Fatalf("markup leaked into text: %q", out.Text)
 	}
 }
-
-// --- prompt construction --------------------------------------------------
 
 func TestBuildPromptSplitsSystemAndTranscript(t *testing.T) {
 	req := model.GenerateRequest{
@@ -120,15 +113,11 @@ func TestBuildPromptSplitsSystemAndTranscript(t *testing.T) {
 	if strings.Contains(prompt, "planner") {
 		t.Fatalf("system leaked into transcript:\n%s", prompt)
 	}
-	// An earlier call is written in the form the next one is asked for (TEN-693).
 	if want := "<tool_call>\n{\"name\": \"list_tasks\", \"arguments\": {}}\n</tool_call>"; !strings.Contains(prompt, want) {
 		t.Fatalf("the earlier call is not in the qwen form:\n%s", prompt)
 	}
 }
 
-// Claude's own call form is read when the asked-for format found nothing
-// (TEN-693): a parameter the schema declares a string stays as written, any
-// other is typed, and the call's markup leaves the text.
 func TestBuildResponseReadsClaudesOwnCallForm(t *testing.T) {
 	tools := []model.ToolSpec{{Name: "os_read_file", Parameters: json.RawMessage(
 		`{"type":"object","properties":{"path":{"type":"string"},"note":{"type":["string","null"]},"limit":{"type":"integer"},"tags":{"type":"array"}}}`)}}
@@ -155,8 +144,6 @@ func TestBuildResponseReadsClaudesOwnCallForm(t *testing.T) {
 	}
 }
 
-// Several calls, a wrapper and namespaced tags are read; a block naming a tool
-// that was not offered is prose and stays in the answer.
 func TestBuildResponseClaudesFormEdges(t *testing.T) {
 	tools := []model.ToolSpec{{Name: "fixture_ticket_get", Parameters: json.RawMessage(`{"type":"object","properties":{"ticket_id":{"type":"string"}}}`)}}
 	res := &cliResult{Result: "<function_calls>\n<invoke name=\"fixture_ticket_get\">\n<parameter name=\"ticket_id\">T-203</parameter>\n</invoke>\n" +
@@ -173,8 +160,6 @@ func TestBuildResponseClaudesFormEdges(t *testing.T) {
 		t.Fatalf("a call to a tool that was not offered was read: %+v", out)
 	}
 }
-
-// --- failure classification -----------------------------------------------
 
 func TestClassifyCLIFailure(t *testing.T) {
 	cases := []struct {
@@ -195,9 +180,6 @@ func TestClassifyCLIFailure(t *testing.T) {
 	}
 }
 
-// A failed stream-json run says why in its last line, after an init line
-// longer than the snippet (the R340's judge, 2026-11-27: five days of
-// "claude -p failed: {init…" for a model name the CLI did not know).
 func TestClassifyCLIFailureReadsTheResultLine(t *testing.T) {
 	stdout := `{"type":"system","subtype":"init","tools":["` + strings.Repeat("Tool\",\"", 200) + `Write"],"model":"mythos-5-2"}` + "\n" +
 		`{"type":"result","subtype":"success","is_error":true,"api_error_status":404,"result":"There's an issue with the selected model (mythos-5-2). It may not exist or you may not have access to it."}` + "\n"
@@ -208,14 +190,11 @@ func TestClassifyCLIFailureReadsTheResultLine(t *testing.T) {
 	if strings.Contains(got.Error(), `"subtype":"init"`) {
 		t.Fatalf("the init line is still what is reported: %v", got)
 	}
-	// A limit named only in the result line is still a limit.
 	limit := `{"type":"system","subtype":"init"}` + "\n" + `{"type":"result","is_error":true,"result":"Claude usage limit reached"}`
 	if got := classifyCLIFailure("", limit); !errors.Is(got, model.ErrRateLimited) {
 		t.Fatalf("classify(limit in the result line) = %v, want rate limited", got)
 	}
 }
-
-// --- env scrubbing --------------------------------------------------------
 
 func TestScrubbedEnv(t *testing.T) {
 	in := []string{
@@ -238,8 +217,6 @@ func TestScrubbedEnv(t *testing.T) {
 		}
 	}
 }
-
-// --- binary discovery -----------------------------------------------------
 
 func TestDiscoverBinaryExplicitPathMissing(t *testing.T) {
 	_, err := discoverBinary(filepath.Join(t.TempDir(), "nope", "claude.exe"))
@@ -276,8 +253,6 @@ func TestVersionLess(t *testing.T) {
 	}
 }
 
-// --- ledger ---------------------------------------------------------------
-
 func testLedger(t *testing.T, budget int64) *ledger {
 	t.Helper()
 	return &ledger{
@@ -313,7 +288,7 @@ func TestLedgerPrunesOldEntries(t *testing.T) {
 	if got := l.spent(); got != 10 {
 		t.Fatalf("spent() = %d, want 10 (stale entry must not count)", got)
 	}
-	l.add(5) // triggers prune-on-write
+	l.add(5)
 	lf := l.load()
 	if len(lf.Entries) != 2 {
 		t.Fatalf("prune failed, entries = %+v", lf.Entries)
@@ -328,9 +303,6 @@ func TestLedgerZeroBudgetNeverGuards(t *testing.T) {
 	}
 }
 
-// Claude Code's built-in tool calls (stream-json tool_use / tool_result)
-// reach the InnerTools reporter, split across writes, and the final result
-// line still parses as the envelope.
 func TestStreamJSON_ReportsInnerTools(t *testing.T) {
 	stream := `{"type":"system","subtype":"init"}
 {"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Grep","input":{"pattern":"x"}}]}}
@@ -343,7 +315,7 @@ func TestStreamJSON_ReportsInnerTools(t *testing.T) {
 			got = append(got, fmt.Sprintf("%s|%s|%s|%v|%s|%v", id, name, args, done, result, isErr))
 		})
 	}}
-	w.Write([]byte(stream[:50])) // a line split across writes
+	w.Write([]byte(stream[:50]))
 	w.Write([]byte(stream[50:]))
 	want := []string{`t1|Grep|{"pattern":"x"}|false||false`, `t1|||true|3 matches|false`}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
@@ -355,9 +327,6 @@ func TestStreamJSON_ReportsInnerTools(t *testing.T) {
 	}
 }
 
-// A value runs to the </parameter> that the next parameter or the </invoke>
-// follows, so a value holding the closing tags, or a whole <invoke>, is read
-// whole; names may be in single quotes; several calls in one reply are all read.
 func TestParseInvokeCallsValuesHoldingTags(t *testing.T) {
 	tools := []model.ToolSpec{
 		{Name: "write", Parameters: json.RawMessage(`{"type":"object","properties":{"body":{"type":"string"},"n":{"type":"integer"}}}`)},
@@ -384,15 +353,12 @@ func TestParseInvokeCallsValuesHoldingTags(t *testing.T) {
 	if rest != "first\n\n last" {
 		t.Errorf("rest = %q", rest)
 	}
-	// A call that never closes is text.
 	open := `<invoke name="w"><parameter name="x">1</parameter>`
 	if calls, rest := parseInvokeCalls(open, tools); len(calls) != 0 || rest != open {
 		t.Errorf("an unclosed call was read: %+v, %q", calls, rest)
 	}
 }
 
-// A parameter is a string whenever its schema allows one, anyOf and oneOf
-// included.
 func TestStringParamsAnyOf(t *testing.T) {
 	tools := []model.ToolSpec{{Name: "t", Parameters: json.RawMessage(
 		`{"type":"object","properties":{"a":{"anyOf":[{"type":"string"},{"type":"null"}]},"o":{"oneOf":[{"type":"integer"},{"type":["string","null"]}]},"i":{"anyOf":[{"type":"integer"},{"type":"null"}]}}}`)}}
@@ -402,8 +368,6 @@ func TestStringParamsAnyOf(t *testing.T) {
 	}
 }
 
-// Claude's own form is read only when tools were offered and the asked-for
-// format found no call and no broken one.
 func TestBuildResponseInvokeFallbackIsNarrow(t *testing.T) {
 	tools := []model.ToolSpec{{Name: "w", Parameters: json.RawMessage(`{"type":"object"}`)}}
 	invoke := `<invoke name="w"></invoke>`
@@ -422,7 +386,6 @@ func TestBuildResponseInvokeFallbackIsNarrow(t *testing.T) {
 	}
 }
 
-// An earlier call whose arguments are not JSON is shown with {} in their place.
 func TestPastCallBadArguments(t *testing.T) {
 	got := pastCall(toolfmt.AdapterFor("qwen"), model.ToolCall{Name: "w", Arguments: json.RawMessage(`{"a":`)})
 	if want := "<tool_call>\n{\"name\": \"w\", \"arguments\": {}}\n</tool_call>"; got != want {

@@ -1,12 +1,3 @@
-// Package cron is a self-contained, pure-Go recurring-job engine: a crontab/
-// interval schedule parser plus a small scheduler that runs an injected Runner
-// when jobs come due. It has NO external dependencies and NO build tags — it
-// runs and is tested on every OS.
-//
-// It is deliberately separate from internal/improve's interval-only Scheduler:
-// cron jobs here are operator config (persisted in config.json alongside the
-// Relay/IMessage blocks), and they support real crontab expressions, not just
-// fixed durations.
 package cron
 
 import (
@@ -16,32 +7,18 @@ import (
 	"time"
 )
 
-// minEvery is the floor for @every interval schedules. Sub-minute intervals
-// would fire on every scheduler tick and burn an agent turn each time, so they
-// are rejected at parse time (blast-radius / token-burn guard).
 const minEvery = time.Minute
 
-// yearSearchCap bounds Next()'s forward search so an impossible spec (e.g.
-// "0 0 31 2 *" — Feb 31) terminates and reports "never" instead of looping.
 const yearSearchCap = 5
 
-// Schedule is a parsed recurring schedule: either a fixed interval (@every) or
-// a 5-field crontab expression. The zero value is not usable — build one with
-// Parse. Schedules are immutable after parsing and safe for concurrent reads.
 type Schedule struct {
 	raw      string
-	interval time.Duration // >0 for @every schedules; 0 for cron schedules
+	interval time.Duration
 
-	// cron bitsets (bit n set => value n matches). Unused for interval schedules.
-	min, hour, dom, month, dow uint64
-	// domRestricted/dowRestricted record whether the source field was something
-	// other than "*". They drive the classic Vixie-cron OR-rule: when BOTH the
-	// day-of-month and day-of-week fields are restricted, a day matches if
-	// EITHER matches; otherwise both must match.
+	min, hour, dom, month, dow   uint64
 	domRestricted, dowRestricted bool
 }
 
-// String returns the canonical spec text the schedule was parsed from.
 func (s *Schedule) String() string {
 	if s == nil {
 		return ""
@@ -49,23 +26,8 @@ func (s *Schedule) String() string {
 	return s.raw
 }
 
-// IsInterval reports whether this is an @every (fixed-duration) schedule.
 func (s *Schedule) IsInterval() bool { return s != nil && s.interval > 0 }
 
-// Parse parses a schedule spec. Accepted forms:
-//
-//	@every <dur>   fixed interval, e.g. "@every 30m" (minimum 1m)
-//	@hourly        => 0 * * * *
-//	@daily/@midnight => 0 0 * * *
-//	@weekly        => 0 0 * * 0
-//	@monthly       => 0 0 1 * *
-//	@yearly/@annually => 0 0 1 1 *
-//	m h dom mon dow standard 5-field crontab (numeric fields, *, ranges,
-//	                lists, and steps). dow 0 or 7 = Sunday.
-//
-// Out-of-range values, inverted ranges, zero/negative steps, the wrong field
-// count, and sub-minute / non-positive intervals are rejected with an error
-// (never silently clamped).
 func Parse(spec string) (*Schedule, error) {
 	raw := strings.TrimSpace(spec)
 	if raw == "" {
@@ -146,7 +108,6 @@ func parseCronFields(raw string, f []string) (*Schedule, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cron: day-of-week field: %w", err)
 	}
-	// Normalize dow: 7 == Sunday == 0.
 	if dow&(1<<7) != 0 {
 		dow |= 1 << 0
 		dow &^= 1 << 7
@@ -157,10 +118,6 @@ func parseCronFields(raw string, f []string) (*Schedule, error) {
 	}, nil
 }
 
-// parseField parses one crontab field into a bitset over [lo,hi]. restricted is
-// true when the field text is anything other than "*" (used for the dom/dow
-// OR-rule). Supports "*", single values, "a-b" ranges, comma lists, and "*/n"
-// / "a-b/n" / "a/n" steps.
 func parseField(expr string, lo, hi int) (set uint64, restricted bool, err error) {
 	expr = strings.TrimSpace(expr)
 	if expr == "" {
@@ -223,7 +180,6 @@ func parsePart(part string, lo, hi int) (uint64, error) {
 			return 0, fmt.Errorf("bad value %q", rangePart)
 		}
 		start = v
-		// "a/n" (single value with a step) is an open-ended range a..hi.
 		if step > 1 {
 			end = hi
 		} else {
@@ -242,11 +198,6 @@ func parsePart(part string, lo, hi int) (uint64, error) {
 	return bits, nil
 }
 
-// Next returns the first instant strictly after `after` at which the schedule
-// fires, in `after`'s location. For interval schedules that is after+interval.
-// For cron schedules the search works at whole-minute granularity and is capped
-// at yearSearchCap years ahead; an impossible spec returns the zero Time, which
-// callers must treat as "never due".
 func (s *Schedule) Next(after time.Time) time.Time {
 	if s == nil {
 		return time.Time{}
@@ -256,7 +207,6 @@ func (s *Schedule) Next(after time.Time) time.Time {
 	}
 
 	loc := after.Location()
-	// Start at the next whole minute strictly after `after`.
 	t := after.Truncate(time.Minute).Add(time.Minute)
 	capYear := after.Year() + yearSearchCap
 
@@ -267,15 +217,10 @@ func (s *Schedule) Next(after time.Time) time.Time {
 		var next time.Time
 		switch {
 		case !bitSet(s.month, int(t.Month())):
-			// Jump to the first day of the next month at 00:00.
 			next = time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, loc).AddDate(0, 1, 0)
 		case !s.dayMatches(t):
 			next = time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, loc).AddDate(0, 0, 1)
 		case !bitSet(s.hour, t.Hour()):
-			// The next local :00, stepped in absolute time. Rebuilding the hour
-			// with time.Date spun forever on a fall-back day: 01:00 happens
-			// twice, Date picks the first one, plus an hour is the second one,
-			// whose hour is still 1, and Date picks the first one again.
 			next = t.Add(time.Duration(60-t.Minute()) * time.Minute)
 		case !bitSet(s.min, t.Minute()):
 			next = t.Add(time.Minute)
@@ -283,18 +228,15 @@ func (s *Schedule) Next(after time.Time) time.Time {
 			return t
 		}
 		if !next.After(t) {
-			// A zone where midnight repeats could hand back the same instant;
-			// every step moves forward, whatever the zone does.
 			next = t.Add(time.Minute)
 		}
 		t = next
 	}
 }
 
-// dayMatches applies the Vixie-cron OR-rule for day-of-month vs day-of-week.
 func (s *Schedule) dayMatches(t time.Time) bool {
 	domMatch := bitSet(s.dom, t.Day())
-	dowMatch := bitSet(s.dow, int(t.Weekday())) // time.Sunday == 0
+	dowMatch := bitSet(s.dow, int(t.Weekday()))
 	if s.domRestricted && s.dowRestricted {
 		return domMatch || dowMatch
 	}

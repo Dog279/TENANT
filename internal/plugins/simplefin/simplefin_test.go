@@ -30,8 +30,8 @@ func TestParseCents(t *testing.T) {
 		{"1234.56", 123456, false},
 		{".99", 99, false},
 		{"5.", 500, false},
-		{"1.500", 150, false}, // padded zeros OK
-		{"1.505", 0, true},    // sub-cent precision
+		{"1.500", 150, false},
+		{"1.505", 0, true},
 		{"", 0, true},
 		{"abc", 0, true},
 		{"1.2.3", 0, true},
@@ -73,8 +73,6 @@ func TestLooksLikeSetupToken(t *testing.T) {
 	}
 }
 
-// fakeBridge is an httptest SimpleFIN bridge: one claimable token, one
-// /accounts payload, records the last basic-auth pair it saw.
 func fakeBridge(t *testing.T, accountsJSON func() string) (*httptest.Server, *string, *string) {
 	t.Helper()
 	var lastUser, lastPass string
@@ -191,7 +189,6 @@ func TestLedgerApplyDedupeReplay(t *testing.T) {
 		t.Fatalf("first apply: %+v", res)
 	}
 
-	// Same snapshot again → nothing new.
 	res, err = led.Apply(set, now.Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
@@ -200,7 +197,6 @@ func TestLedgerApplyDedupeReplay(t *testing.T) {
 		t.Fatalf("re-apply must be a no-op: %+v", res)
 	}
 
-	// Pending gas txn posts (flips pending, same id) → one update.
 	set2 := decodeFixture(t, fixtureAccounts)
 	set2.Accounts[0].Transactions[2].Pending = false
 	res, err = led.Apply(set2, now.Add(2*time.Hour))
@@ -211,7 +207,6 @@ func TestLedgerApplyDedupeReplay(t *testing.T) {
 		t.Fatalf("pending flip: %+v", res)
 	}
 
-	// Replay from disk → identical state.
 	led2, err := OpenLedger(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -237,12 +232,10 @@ func TestLedgerApplyDedupeReplay(t *testing.T) {
 		}
 	}
 
-	// Query filter.
 	if got := led2.Transactions(0, 1<<62, "coffee", 0); len(got) != 1 || got[0].ID != "t1" {
 		t.Fatalf("query filter: %+v", got)
 	}
 
-	// Summary: in 2000.00, out 4.50+60.00 (gas now posted).
 	sum := led2.Summary(0, 1<<62)
 	if sum.InCents != 200000 || sum.OutCents != 6450 {
 		t.Fatalf("summary in/out = %d/%d", sum.InCents, sum.OutCents)
@@ -275,7 +268,6 @@ func TestDispatcherEndToEnd(t *testing.T) {
 		return out
 	}
 
-	// First read auto-syncs (ledger empty → stale).
 	out := call("money_balances", `{}`)
 	if !strings.Contains(out, "First Bank · Checking: $1500.25") || !strings.Contains(out, "net total: $11500.25") {
 		t.Errorf("balances output:\n%s", out)

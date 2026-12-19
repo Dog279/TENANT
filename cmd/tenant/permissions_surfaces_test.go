@@ -15,13 +15,6 @@ import (
 	"tenant/internal/tui"
 )
 
-// TEN-338: `tenant permissions effective` and `tenant security audit` report
-// the authority the runtime grants: launch flags included, every surface
-// composed, tool rules and the Discord exec mode applied.
-
-// The ticket's regression: `tui --os --os-allow-exec` seeds exec=allow, so
-// `permissions effective --os --os-allow-exec` reported ask while the broker
-// allowed host exec.
 func TestPermissionsEffectiveHonorsLaunchFlags(t *testing.T) {
 	cfgDir, dataDir := t.TempDir(), t.TempDir()
 	report := runPermissionsEffectiveJSON(t, "--config", cfgDir, "--data", dataDir, "--os", "--os-allow-exec")
@@ -32,7 +25,6 @@ func TestPermissionsEffectiveHonorsLaunchFlags(t *testing.T) {
 		t.Error("execution should be enabled with --os and exec allowed")
 	}
 
-	// Saved modes load after the flags, as they do at launch.
 	stg := &settings{Permissions: map[string]string{catExec: "ask"}}
 	if err := stg.Save(cfgDir, "main"); err != nil {
 		t.Fatal(err)
@@ -43,7 +35,6 @@ func TestPermissionsEffectiveHonorsLaunchFlags(t *testing.T) {
 	}
 }
 
-// ...and `security audit --os --os-allow-exec` exited zero.
 func TestSecurityAuditFailsOnLaunchFlagHostExec(t *testing.T) {
 	cfgDir, dataDir := t.TempDir(), t.TempDir()
 	report, err := runSecurityAuditJSON(t, "--config", cfgDir, "--data", dataDir, "--os", "--os-allow-exec")
@@ -55,9 +46,6 @@ func TestSecurityAuditFailsOnLaunchFlagHostExec(t *testing.T) {
 	}
 }
 
-// An enabled relay in exec mode with exec=allow gives a Discord message a
-// shell on this host with no one approving; the audit used to look at the
-// local surface only and exit zero.
 func TestSecurityAuditEvaluatesDiscordSurface(t *testing.T) {
 	cfgDir, dataDir := t.TempDir(), t.TempDir()
 	lc := &launchConfig{Relay: relayConfig{Channel: channelConfig{
@@ -84,8 +72,6 @@ func TestSecurityAuditEvaluatesDiscordSurface(t *testing.T) {
 		t.Error("the local surface is still ask by default")
 	}
 
-	// Exec mode off: the broker refuses exec whatever relay.permissions says,
-	// and the report says so instead of the allow.
 	lc.Relay.AllowExec = false
 	saveConfig()
 	report, err = runSecurityAuditJSON(t, "--config", cfgDir, "--data", dataDir)
@@ -96,7 +82,6 @@ func TestSecurityAuditEvaluatesDiscordSurface(t *testing.T) {
 	if exec := relay.Categories[catExec]; exec.Mode != "deny" || exec.Source != "relay.allow_exec=false" {
 		t.Errorf("exec with exec mode off = %+v", exec)
 	}
-	// Discord's own posts still follow the send mode, so that warning stays.
 	if send := relay.Categories[catSend]; send.Mode != "allow" || !strings.Contains(send.Source, "refused by relay.allow_exec=false") {
 		t.Errorf("send with exec mode off = %+v", send)
 	}
@@ -104,7 +89,6 @@ func TestSecurityAuditEvaluatesDiscordSurface(t *testing.T) {
 		t.Errorf("Discord posts without approval should still warn: %+v", report.Findings)
 	}
 
-	// A relay that is off is listed, with what it would grant, but raises nothing.
 	lc.Relay.Enabled, lc.Relay.AllowExec = false, true
 	saveConfig()
 	report, err = runSecurityAuditJSON(t, "--config", cfgDir, "--data", dataDir)
@@ -145,7 +129,6 @@ func TestSecurityAuditEvaluatesIMessageSurface(t *testing.T) {
 		t.Fatalf("findings = %+v, want one critical permissions.imessage.write-allow", report.Findings)
 	}
 
-	// Off macOS the responder cannot run, so the same config raises nothing.
 	surfaces, err = composeSurfaceAudits(c, &pluginFlags{}, "linux")
 	if err != nil {
 		t.Fatal(err)
@@ -182,7 +165,6 @@ func TestAuthoritySurfaces(t *testing.T) {
 	if s := get(on, "windows", permissionSurfaceIMessage); s.Active || !strings.Contains(s.Reason, "needs macOS or a BlueBubbles server") {
 		t.Errorf("imessage off macOS = %+v", s)
 	}
-	// TEN-486: a BlueBubbles server lets the responder run off a Mac.
 	bb := &launchConfig{IMessage: imessageConfig{Enabled: true}, Skills: map[string]*skillConfig{"imessage": {Settings: map[string]string{"url": "http://mac:1234"}}}}
 	if s := get(bb, "linux", permissionSurfaceIMessage); strings.Contains(s.Reason, "needs macOS") {
 		t.Errorf("imessage via BlueBubbles off macOS = %+v", s)
@@ -196,9 +178,6 @@ func TestAuthoritySurfaces(t *testing.T) {
 	}
 }
 
-// Tool rules are checked before the category on every surface, so an allow
-// rule for os_exec is host exec without approval wherever a turn comes from,
-// except through a Discord exec mode that is off: the lock outranks rules.
 func TestComposeFoldsToolRules(t *testing.T) {
 	cfgDir := t.TempDir()
 	stg := &settings{ToolRules: map[string]string{"os_exec": "allow", "os_write": "deny"}}
@@ -219,7 +198,6 @@ func TestComposeFoldsToolRules(t *testing.T) {
 	if e := local.Categories[catExec]; e.Mode != "allow" || e.Source != "tool rule os_exec" {
 		t.Errorf("local exec = %+v", e)
 	}
-	// One write action denied by a rule leaves the other three on the category.
 	if w := local.Categories[catWrite]; w.Mode != "ask" || w.Source != "local default" {
 		t.Errorf("local write = %+v", w)
 	}
@@ -237,7 +215,6 @@ func TestComposeFoldsToolRules(t *testing.T) {
 		t.Errorf("discord exec with exec mode on = %+v", e)
 	}
 
-	// An ask rule forces a prompt past a category allow.
 	stg.ToolRules = map[string]string{"os_exec": "ask"}
 	if err := stg.Save(cfgDir, "main"); err != nil {
 		t.Fatal(err)
@@ -247,11 +224,6 @@ func TestComposeFoldsToolRules(t *testing.T) {
 	}
 }
 
-// The composition and the broker must agree call for call. For each surface,
-// with flags, saved modes, rules and the Discord lock in play, build the broker
-// the way the runtime does and ask it about every action the category table
-// knows (plus an unlisted id for the open categories). The most permissive
-// answer in each category must be what the composition reports.
 func TestComposeMatchesConfirm(t *testing.T) {
 	ruleSet := map[string]string{"os_exec": "ask", "os_append": "allow", "x_post": "deny", "mcp_*": "allow"}
 	pf := testPluginFlags(func(pf *pluginFlags) { osFlagsOf(pf).allowExec = true; gsuiteFlagsOf(pf).allowSend = true })
@@ -313,7 +285,6 @@ func TestComposeMatchesConfirm(t *testing.T) {
 	}
 }
 
-// runtimeBroker builds a surface's broker as cmdTUI and serve do.
 func runtimeBroker(surface string, pf *pluginFlags, stg *settings, lc *launchConfig) *approvalBroker {
 	switch surface {
 	case permissionSurfaceDiscord:
@@ -331,9 +302,6 @@ func runtimeBroker(surface string, pf *pluginFlags, stg *settings, lc *launchCon
 	return b
 }
 
-// With exec mode off the Discord broker refuses what the mode keeps closed
-// before a tool rule or a category allow is consulted, and keeps Discord's own
-// posts on the send mode.
 func TestDiscordExecLockOutranksRulesAndModes(t *testing.T) {
 	b := newDiscordApprovalBroker(testLog())
 	rules := newToolRules()
@@ -362,10 +330,6 @@ func TestDiscordExecLockOutranksRulesAndModes(t *testing.T) {
 	}
 }
 
-// The serve wiring gives the Discord broker its exec-mode lock, and restores
-// the persisted mode with or without a bot token: the old restore needed one,
-// so a token added later started with exec mode off and the next persist wrote
-// that back over the operator's choice.
 func TestServeRelayWiresExecLock(t *testing.T) {
 	for _, allowExec := range []bool{false, true} {
 		c := &commonFlags{agent: "main", cfgDir: t.TempDir(), lc: &launchConfig{Relay: relayConfig{Channel: channelConfig{AllowExec: allowExec}}}}
@@ -385,9 +349,6 @@ func TestServeRelayWiresExecLock(t *testing.T) {
 	}
 }
 
-// The file checks cover every managed secret (the peer key and the X token
-// cache were missing) and verify protection the way doctor does: a protected
-// Windows file is no longer "unverified", and a loose one is a finding.
 func TestProtectedFileSpotChecksCoverManagedSecrets(t *testing.T) {
 	cfgDir, dataDir := t.TempDir(), t.TempDir()
 	cred := credentialsPath(cfgDir)
@@ -450,8 +411,6 @@ func runPermissionsEffectiveJSON(t *testing.T, args ...string) effectivePermissi
 	return report
 }
 
-// runSecurityAuditJSON returns the decoded report and the command's error (a
-// critical finding is an error).
 func runSecurityAuditJSON(t *testing.T, args ...string) (securityAuditReport, error) {
 	t.Helper()
 	out, err := captureTenantStdout(t, func() error {

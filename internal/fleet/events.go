@@ -2,27 +2,8 @@ package fleet
 
 import "tenant/internal/logs/event"
 
-// Events is the fleet's event provider, writing the fleet log: what a master
-// does with its machines, from the day it becomes one. IDs follow the blocks
-// in internal/logs/event's package doc. The audit records of the same changes
-// (who made them, from where) belong to the Security log (security/4321 to
-// 4324); these are the operational side, where an operator looks to see what
-// the fleet is doing.
-//
-// machine is the id the master gave a machine and name its label. An
-// operator's change carries the surface it was made from (cli, tui,
-// dashboard) as the event's own attribute. Whatever a
-// machine says about itself is another computer's text: a call site hands it
-// over already escaped and in quotes.
-//
-// A child machine's own process has no log book. It keeps its audit log and
-// writes to its own log and the system's; these events are the master's.
 var Events = event.NewProvider("fleet", "fleet")
 
-// Lifecycle.
-
-// Listening is the activity of the fleet port's lifetime in this process:
-// start when it holds the fleet and listens, stop when it lets go.
 var Listening = Events.Event(1, event.Info, "Listener", "Fleet port on {addr}", "addr", "role").
 	Doc("This process holds the fleet and its port is open for the fleet's machines: start, then stop with its uptime when the process stops, the fleet's identity goes, or the port moves.",
 		"This Tenant is a fleet master (tenant fleet init, /fleet init or the Fleet page's Set up the fleet) and no other Tenant process on the same config holds the fleet. role is serve or tui.",
@@ -57,9 +38,6 @@ var HolderNotRecorded = Events.Event(2002, event.Warning, "Listener", "Could not
 	Doc("This process holds the fleet, but could not write down that it does. Other processes then cannot say which process holds it.",
 		"The config directory is not writable, or its disk is full.",
 		"Check the config directory's permissions and free space.")
-
-// Setting up: the operator's changes. Each has its audit record in the
-// Security log; these say what the fleet looks like after them.
 
 var Initialised = Events.Event(1001, event.Info, "Setup", "This Tenant became a fleet master", "certificate", "listen", "addresses").
 	Doc("This Tenant now has a fleet: its certificate and fleet key were made. Its port opens within a few seconds in the running Tenant.",
@@ -106,9 +84,6 @@ var DesktopSwitched = Events.Event(5004, event.Info, "Setup", "Computer use on {
 		"/fleet desktop in the terminal app, or Computer use on the machine's page of the dashboard. The same switch is turned on the machine itself with tenant child desktop.",
 		"None when intended. If it was not you, switch it off, and find out who has the master's terminal or dashboard.")
 
-// Enrollment and confirmation turned away (the operational side of
-// security/4321, 4322 and 4324).
-
 var EnrollRefused = Events.Event(2101, event.Warning, "Setup", "Enrollment from {remote} refused: {reason}", "reason", "remote", "name", "machine").
 	Doc("The fleet's enroll endpoint turned an attempt away, and nothing was added. The audit record is security/4321.",
 		"A code that was mistyped or has expired, a machine enrolled twice, or something on the network probing the fleet port.",
@@ -123,8 +98,6 @@ var CodeReplayed = Events.Event(3101, event.Error, "Setup", "A spent enrollment 
 	Doc("A one-time code that already enrolled a machine was used a second time, and refused. Someone other than that machine has the code, or had it first. The audit record is security/4322.",
 		"The paste line was run on two machines, or the code leaked.",
 		"Check the pending machine before you confirm it: compare the six digits on its own screen. If in doubt, revoke it and enroll it again.")
-
-// Links.
 
 var Connected = Events.Event(1101, event.Info, "Link", "Machine {name} connected from {remote}", "name", "machine", "remote", "link").
 	Doc("A machine's link to the master is up. A confirmed machine can be called from now on; a pending one only waits. link is the link version it speaks.",
@@ -174,8 +147,6 @@ var AddressesNotTaken = Events.Event(2113, event.Warning, "Link", "Machine {name
 		"The link dropped as the list was sent, or the machine runs a Tenant too old to take it.",
 		"None for a dropped link: the list is sent again when the machine connects. For an old Tenant, update the machine.")
 
-// Calls: the agent's work on a machine.
-
 var Called = Events.Event(1201, event.Info, "Call", "Call {tool} on {name}: {outcome}", "host", "name", "tool", "what", "call", "origin", "outcome", "took", "audit").
 	Doc("The agent made one tool call on a fleet machine. what is the command, the path or the process the call acts on, cut to 300 bytes (never a file's content; the turn's own record has the whole arguments). host is the machine's id, origin where the turn came from, and audit the hash of the record the machine wrote of the same call in its own audit log, so the two logs can be laid side by side.",
 		"A turn used one of the fleet tools on this machine, and the machine's approval settings let it.",
@@ -216,8 +187,6 @@ var WorkNotRemembered = Events.Event(2201, event.Warning, "Call", "This turn's w
 		"The machine's memory is unavailable (no recovery key, or held by another process), or its store could not be written.",
 		"Check the Fleet page's memory column for the machine, and tenant doctor.")
 
-// Updates sent over a machine's link.
-
 var UpdateStep = Events.Event(1301, event.Info, "Update", "Update of {name}: {line}", "name", "machine", "stage", "line", "from", "to").
 	Doc("A step of sending a machine a newer Tenant over its link: fetching the release, sending it, the machine applying it, done. stage is fetching, sending, applying or done.",
 		"tenant fleet update, or Update this machine on the Fleet page.",
@@ -228,11 +197,6 @@ var UpdateNotDone = Events.Event(2301, event.Warning, "Update", "Update of {name
 		"The release could not be fetched or verified, the machine is offline or refuses the update under its own rule, the link dropped, or the new version did not start.",
 		"Read line. The machine runs what it ran before; tenant fleet update <name> tries again.")
 
-// Rollouts: many machines updated a few at a time. Each machine's own update
-// writes its steps above (fleet/1301 and 2301).
-
-// Rollout is the activity of one rollout: start when it is asked for, stop
-// when no machine of it is left to update, fail when a machine stopped it.
 var Rollout = Events.Event(1302, event.Info, "Update", "Rollout of {version} to {machines} machines", "version", "machines", "limit", "names", "done", "skipped", "failed", "not_started", "stopped").
 	Doc("A rollout: start with the version it aims at, its machines and how many are updated at once; stop with how many ended done, skipped, failed and never started, and in stopped why it ended early when it did. It fails when a machine's update failed or was rolled back, which stops the rollout there.",
 		"Update selected or Update all on the dashboard's Update page. (tenant fleet update --all and --group update one machine after the other and are not rollouts.)",
@@ -247,9 +211,6 @@ var RolloutCut = Events.Event(2302, event.Warning, "Update", "The rollout starte
 	Doc("The Tenant that ran a rollout stopped in the middle of it, and the rollout is not taken up again: it is closed where it stood. interrupted names the machines whose update was under way; how each went is its own update's record once it links again.",
 		"Tenant was restarted or updated itself while a rollout ran.",
 		"Give the interrupted machines a few minutes to link again, then start a new rollout: it sends nothing to a machine that already runs the version.")
-
-// The machines' memory: the master's copy of each machine's memory, and the
-// encrypted copies the machine holds of it.
 
 var MemoryCopy = Events.Event(1401, event.Info, "Memory", "Memory of machine {machine} was {what} a copy (generation {generation})", "machine", "what", "generation", "aside").
 	Doc("The master's copy of a machine's memory was rebuilt from, or replaced by, the copy the machine holds. The other way, a new generation reaching the machine, is the state changing to in_step (fleet/1409).",

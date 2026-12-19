@@ -11,13 +11,6 @@ import (
 	"tenant/internal/fleet"
 )
 
-// fleetDesktop asks a fleet machine how its switch for computer use stands
-// and, with set, turns it first: over the link, in this process, which must
-// be the one that holds the fleet. The machine saves the switch in its own
-// child.json and writes the change in its audit log; here it goes in the
-// fleet log, with the surface it was turned from. Nothing is kept on the
-// master: the machine is asked each time, since the switch is also turned on
-// the machine itself.
 func fleetDesktop(m fleet.Machine, set *bool, surface string) (fleet.DesktopState, error) {
 	mgr := fleetManager()
 	if mgr == nil {
@@ -37,8 +30,6 @@ func fleetDesktop(m fleet.Machine, set *bool, surface string) (fleet.DesktopStat
 	}
 	return st, nil
 }
-
-// --- the dashboard (dashboard.FleetControl) ---
 
 func (d dashFleet) Desktop(id string) (dashboard.FleetDesktop, error) {
 	m, err := d.machine(id)
@@ -63,10 +54,6 @@ func (d dashFleet) SetDesktop(id string, on bool) error {
 	return nil
 }
 
-// --- the terminal app (tui.FleetControl) ---
-
-// Desktop is /fleet desktop <name> [enable|disable]: with no word, how the
-// machine's switch stands.
 func (f fleetTUIControl) Desktop(name, word string) (string, error) {
 	m, err := f.ops.machine(name)
 	if err != nil {

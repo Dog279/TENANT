@@ -19,9 +19,6 @@ import (
 	"tenant/internal/model"
 )
 
-// TestMain doubles as a fake claude CLI: with CLAUDECODE_FAKE set it answers
-// one call, and chats on stderr as the real one can. Set to "echo", its answer
-// is how it was started (fakeStart).
 func TestMain(m *testing.M) {
 	if os.Getenv("CLAUDECODE_FAKE") == "echo" {
 		prompt, _ := io.ReadAll(os.Stdin)
@@ -52,8 +49,6 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// A successful call's stderr and exit are filed in the model log, not thrown
-// away (TEN-364).
 func TestGenerateFilesStderrAndExit(t *testing.T) {
 	t.Setenv("CLAUDECODE_FAKE", "1")
 	em := eventtest.Capture(t)
@@ -66,7 +61,6 @@ func TestGenerateFilesStderrAndExit(t *testing.T) {
 	if err != nil || resp.Text != "ok" {
 		t.Fatalf("Generate = %+v, %v", resp, err)
 	}
-	// Not the child's component events (internal/lifecycle).
 	got := slices.DeleteFunc(em.Events(), func(e *event.Event) bool { return e.Log == "system" })
 	var msgs []string
 	for _, e := range got {
@@ -92,17 +86,15 @@ func fieldOf(e *event.Event, key string) string {
 	return ""
 }
 
-// fakeStart is what the fake CLI reports of its own start.
 type fakeStart struct {
-	Args    []string          // its arguments
-	Dir     string            // the folder it ran in
-	Entries int               // how many entries that folder had
-	System  string            // what the --system-prompt-file held
-	Prompt  string            // what it read on stdin
-	Files   map[string]string // what that folder held, by name
+	Args    []string
+	Dir     string
+	Entries int
+	System  string
+	Prompt  string
+	Files   map[string]string
 }
 
-// startOf runs one call against the fake CLI and returns how it was started.
 func startOf(t *testing.T, req model.GenerateRequest) fakeStart {
 	t.Helper()
 	t.Setenv("CLAUDECODE_FAKE", "echo")
@@ -122,16 +114,11 @@ func startOf(t *testing.T, req model.GenerateRequest) fakeStart {
 	return st
 }
 
-// follows reports whether args holds flag directly followed by value.
 func follows(args []string, flag, value string) bool {
 	i := slices.Index(args, flag)
 	return i >= 0 && i+1 < len(args) && args[i+1] == value
 }
 
-// The CLI is only the way to the model (TEN-692): it starts with no tools of
-// its own, none of the operator's connectors, settings or skills, no saved
-// session, in an empty folder of the call's own that is gone afterwards, with
-// Tenant's system prompt in place of its own.
 func TestGenerateStartsTheCLIBare(t *testing.T) {
 	t.Setenv(extraArgsEnv, "")
 	st := startOf(t, model.GenerateRequest{
@@ -163,9 +150,6 @@ func TestGenerateStartsTheCLIBare(t *testing.T) {
 	}
 }
 
-// A request with images is the one that gets a CLI tool: Read, with no folder
-// but its working one, which holds this call's copies of the images and
-// nothing else of the attachments folder (TEN-493).
 func TestGenerateGivesReadForImagesOnly(t *testing.T) {
 	t.Setenv(extraArgsEnv, "")
 	att := filepath.Join(t.TempDir(), "attachments")
@@ -177,7 +161,6 @@ func TestGenerateGivesReadForImagesOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// A relative path resolves from Tenant's working folder, not the CLI's.
 	t.Chdir(att)
 	st := startOf(t, model.GenerateRequest{Messages: []model.Message{
 		{Role: "user", Content: "what is this?", Images: []model.Image{{Path: filepath.Join(att, "a.png")}}},
@@ -199,7 +182,6 @@ func TestGenerateGivesReadForImagesOnly(t *testing.T) {
 	}
 }
 
-// With every image gone the call gets no tool at all.
 func TestGenerateNoReadWhenNoImageCopies(t *testing.T) {
 	t.Setenv(extraArgsEnv, "")
 	st := startOf(t, model.GenerateRequest{Messages: []model.Message{
@@ -210,7 +192,6 @@ func TestGenerateNoReadWhenNoImageCopies(t *testing.T) {
 	}
 }
 
-// What the operator adds with TENANT_CLAUDECODE_ARGS comes last.
 func TestGenerateAppendsTheOperatorsFlags(t *testing.T) {
 	t.Setenv(extraArgsEnv, "--fallback-model sonnet")
 	st := startOf(t, model.GenerateRequest{Messages: []model.Message{{Role: "user", Content: "hi"}}})
@@ -219,7 +200,6 @@ func TestGenerateAppendsTheOperatorsFlags(t *testing.T) {
 	}
 }
 
-// Extra arguments are said once, by their flags and never their values.
 func TestExtraArgsLogsFlagsOnly(t *testing.T) {
 	t.Setenv(extraArgsEnv, "--tools default --settings=/home/x/secret.json --model s3cr3t-model")
 	extraArgsLogged = sync.Once{}

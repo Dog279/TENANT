@@ -8,9 +8,6 @@ import (
 	"time"
 )
 
-// CitingFact returns the active SME sections that cite factID as a source:
-// one of the ways a fact is used downstream (TEN-297). Superseded section
-// versions are left out.
 func (s *Store) CitingFact(ctx context.Context, factID int64) ([]Section, error) {
 	rows, err := s.db.QueryContext(ctx, `
         SELECT d.project_id, d.agent_id, d.section, d.body, d.source_fact_ids, d.version, d.updated_at, d.token_estimate

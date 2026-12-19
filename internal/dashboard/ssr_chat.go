@@ -1,12 +1,5 @@
 package dashboard
 
-// ssr_chat.go is TEN-109: real-time chat over Server-Sent Events, replacing
-// the old WebSocket-driven inline JS. `GET /events` is a long-lived SSE
-// stream that subscribes to the agent event broker and APPENDS HTML
-// fragments to #chat-log via Datastar patches — the browser updates in real
-// time with zero hand-written JS. Chat input (send / interject / stop) is stateless POSTs
-// driving the Server-wide turn coordinator (session.go).
-
 import (
 	"context"
 	"crypto/rand"
@@ -28,7 +21,6 @@ import (
 	"tenant/internal/uicomp"
 )
 
-// chatPageData is the Chat page: the shell data and the conversation so far.
 type chatPageData struct {
 	layoutData
 	Transcript []template.HTML
@@ -38,15 +30,8 @@ func (s *Server) handleChatPage(w http.ResponseWriter, _ *http.Request) {
 	s.render(w, s.tmpl.chat, chatPageData{layoutData: layoutData{Title: "Chat", Page: "chat"}, Transcript: s.transcriptHTML(20)})
 }
 
-// SetTranscript wires the conversation so far, shown when Chat opens (TEN-515).
 func (s *Server) SetTranscript(fn func() []working.Message) { s.transcript = fn }
 
-// transcriptHTML renders the last n exchanges of the conversation (TEN-515):
-// each message you sent, the agent's answers as Markdown, and its tool calls
-// as settled cards, so an opened or reloaded page starts where things are.
-// A call that failed or was refused is drawn as the live page drew it, as an
-// error, from what the agent stored with its result (TEN-644).
-// A summary left by compaction is a dim row. nil when no source is wired.
 func (s *Server) transcriptHTML(n int) []template.HTML {
 	if s.transcript == nil {
 		return nil
@@ -60,7 +45,7 @@ func (s *Server) transcriptHTML(n int) []template.HTML {
 		}
 	}
 	results := map[string]working.Message{}
-	called := map[string]bool{} // results whose call is in the window
+	called := map[string]bool{}
 	for _, m := range msgs[start:] {
 		switch m.Role {
 		case "tool":
@@ -74,11 +59,9 @@ func (s *Server) transcriptHTML(n int) []template.HTML {
 		}
 	}
 	var out []template.HTML
-	// Tool calls in a row are one folded run (toolRun); anything else between
-	// two calls ends it.
 	var run []toolCardData
 	runs := 0
-	put := func(h string) { out = append(out, template.HTML(h)) } //nolint:gosec // built by the escaping renderers below
+	put := func(h string) { out = append(out, template.HTML(h)) }
 	flush := func() {
 		if len(run) > 0 {
 			runs++
@@ -88,7 +71,7 @@ func (s *Server) transcriptHTML(n int) []template.HTML {
 	}
 	add := func(h string) { flush(); put(h) }
 	card := func(d toolCardData) {
-		if h, ok := componentCard(d); ok { // a component is an answer, not a step
+		if h, ok := componentCard(d); ok {
 			add(h)
 			return
 		}
@@ -98,7 +81,7 @@ func (s *Server) transcriptHTML(n int) []template.HTML {
 	for _, m := range msgs[start:] {
 		switch {
 		case m.Kind != "":
-			if !summarized { // one row however many summaries the window holds
+			if !summarized {
 				summarized = true
 				add(sysRow("Earlier messages were summarized to save room."))
 			}
@@ -113,7 +96,6 @@ func (s *Server) transcriptHTML(n int) []template.HTML {
 				card(toolCardData{id: tc.ID, name: tc.Name, args: string(tc.Arguments), done: ok, result: r.Content, isErr: r.ToolError})
 			}
 		case m.Role == "tool" && !called[m.ToolCallID]:
-			// Its call was compacted away: the result still shows, on its own.
 			card(toolCardData{id: m.ToolCallID, name: "tool", result: m.Content, done: true, isErr: m.ToolError})
 		}
 	}
@@ -121,18 +103,9 @@ func (s *Server) transcriptHTML(n int) []template.HTML {
 	return out
 }
 
-// handleEventsSSE streams agent events to the browser until the request context
-// is canceled (tab closed / navigation away). Conversation-relevant kinds
-// append to the chat transcript.
-//
-// It also keeps #approval-queue current (TEN-207): a snapshot as soon as it
-// has subscribed (so nothing falls between the two, a reconnect resyncs, and
-// the paused banner clears), then a re-render from Pending() on every approval
-// event and every queueResync. ?only=approvals sends nothing else: the Safety
-// page doesn't take the chat.
 func (s *Server) handleEventsSSE(w http.ResponseWriter, r *http.Request) {
 	setSSEHeaders(w)
-	flush(w) // open the stream immediately
+	flush(w)
 	ctx, act := event.Start(r.Context(), Stream, "stream", "events", "remote", r.RemoteAddr)
 	defer act.End(nil)
 	ch, unsub := s.broker.Subscribe()
@@ -144,21 +117,13 @@ func (s *Server) handleEventsSSE(w http.ResponseWriter, r *http.Request) {
 	resync := time.NewTicker(queueResync)
 	defer resync.Stop()
 	lagged := false
-	// The model call in flight shows as a "thinking…" row that counts up each
-	// tick, so a slow model reads apart from a hung one (TEN-342). think is
-	// its start; zero when none is.
 	var think time.Time
 	tick := time.NewTicker(thinkingEvery)
 	defer tick.Stop()
-	// The answer streams into one bubble (TEN-515): tokens gather here and
-	// go out at most every streamEvery, so a fast model can't flood the page
-	// or fill the broker's buffer behind a slow browser.
 	cs := newChatStream()
 	stream := time.NewTicker(streamEvery)
 	defer stream.Stop()
 	if !onlyApprovals {
-		// A reconnect opens a fresh stream over a page that may still hold the
-		// previous connection's live elements; clear them before anything new.
 		for _, p := range cs.start() {
 			if _, err := w.Write(p); err != nil {
 				return
@@ -203,7 +168,7 @@ func (s *Server) handleEventsSSE(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			switch {
-			case ev.Agent != "": // another agent's call, not the chat's
+			case ev.Agent != "":
 			case ev.Kind == agent.EventThinking:
 				if think.IsZero() {
 					if _, err := w.Write(patchElements("#chat-log", "append", thinkingRow(0))); err != nil {
@@ -227,70 +192,43 @@ func (s *Server) handleEventsSSE(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// streamEvery is how often the answer being written is sent to the page.
 var streamEvery = 100 * time.Millisecond
 
-// chatStream is one connection's view of the answer being written and the
-// tool calls in flight (TEN-515).
-// railCap is how many activity lines the rail keeps in the page (TEN-520):
-// older ones are removed as new ones arrive, so a long session never grows
-// the DOM without bound.
 const railCap = 200
 
 type chatStream struct {
-	cur     strings.Builder     // the answer so far
-	open    bool                // #chat-cur is on the page
-	dirty   bool                // tokens arrived since the last send
-	n       int                 // ids for calls the model gave none
-	pending map[string][]string // tool name → ids of its open cards, oldest first
-	// Card ids are tag-turn-id: tag is this connection's, turn counts the
-	// turns it has seen, so a model that reuses call ids across turns, or a
-	// reconnect that opens a fresh stream over a page that still holds the
-	// old cards, never has two cards with one id. sent is the cards this
-	// stream put on the page, so a result whose call it never saw (the broker
-	// dropped it, or the page opened mid-turn) is appended, not lost.
-	tag  string
-	turn int
-	sent map[string]bool
-	rail int // activity lines sent so far (TEN-520)
-	// run is the run of tool calls the next call joins (toolRun), nil once
-	// anything else has been said; runs counts the runs this stream started.
-	run  *toolRun
-	runs int
+	cur     strings.Builder
+	open    bool
+	dirty   bool
+	n       int
+	pending map[string][]string
+	tag     string
+	turn    int
+	sent    map[string]bool
+	rail    int
+	run     *toolRun
+	runs    int
 }
 
-// newChatStream starts a stream's state with its own tag.
 func newChatStream() *chatStream {
 	return &chatStream{tag: strings.ToLower(rand.Text()[:8]), sent: map[string]bool{}}
 }
 
-// start is the sweep a stream sends as it opens: the answer an earlier
-// connection was writing, its thinking row and its cards still marked running
-// (each a no-op when absent), so a reconnect never leaves a frozen bubble, a
-// second thinking row or a spinner that nothing will settle. The results that
-// follow still show: a result whose card this stream never sent is appended
-// on its own.
 func (cs *chatStream) start() [][]byte {
 	return [][]byte{
 		patchElements("#chat-cur", "remove", ""),
 		patchElements("#chat-thinking", "remove", ""),
 		patchElements("details.tool.running", "remove", ""),
-		patchElements(".toolrun-fold .pill.run", "remove", ""), // a run that no stream will settle
+		patchElements(".toolrun-fold .pill.run", "remove", ""),
 	}
 }
 
-// cardID is the page id of the call id's card in this stream.
 func (cs *chatStream) cardID(id string) string {
 	return cs.tag + "-" + strconv.Itoa(cs.turn) + "-" + id
 }
 
-// patches turns one event into the SSE patches it means for the chat.
 func (cs *chatStream) patches(ev agent.Event) [][]byte { return cs.chatPatches(ev) }
 
-// railPatches is the activity rail's side of an event (TEN-520): one line per
-// event the terminal app's feed would show, appended to #activity-rail, and a
-// removal of the line that fell off the cap. Nothing for the events the chat
-// itself draws (tokens, the final answer) or that would only be noise.
 func (cs *chatStream) railPatches(ev agent.Event) [][]byte {
 	text, kind := railLine(ev)
 	if text == "" {
@@ -305,8 +243,6 @@ func (cs *chatStream) railPatches(ev agent.Event) [][]byte {
 	return out
 }
 
-// railTool is a tool call's name on the rail, with the fleet machine it
-// works on (TEN-531): fleet_exec@web1.
 func railTool(ev agent.Event) string {
 	if ev.Host == "" {
 		return ev.Tool
@@ -314,8 +250,6 @@ func railTool(ev agent.Event) string {
 	return ev.Tool + "@" + ev.Host
 }
 
-// railLine is the activity rail's text for an event, with its class: turn,
-// tool, ok, err or sys; "" for an event the rail does not show.
 func railLine(ev agent.Event) (string, string) {
 	switch ev.Kind {
 	case agent.EventTurnStart:
@@ -357,7 +291,6 @@ func railLine(ev agent.Event) (string, string) {
 	return "", ""
 }
 
-// chatPatches is the chat's side of an event: the bubbles and the cards.
 func (cs *chatStream) chatPatches(ev agent.Event) [][]byte {
 	if ev.Agent != "" || ev.Kind == agent.EventBus {
 		return nil
@@ -365,14 +298,14 @@ func (cs *chatStream) chatPatches(ev agent.Event) [][]byte {
 	switch ev.Kind {
 	case agent.EventTurnStart:
 		cs.turn++
-		cs.sent = map[string]bool{} // a result answers a call of its own turn
+		cs.sent = map[string]bool{}
 		cs.run = nil
 		return nil
 	case agent.EventToken:
 		cs.cur.WriteString(ev.Text)
 		if !cs.open {
 			cs.open = true
-			cs.run = nil // the agent is talking: the next call starts a run of its own
+			cs.run = nil
 			return [][]byte{patchElements("#chat-log", "append", streamingBubble(cs.cur.String()))}
 		}
 		cs.dirty = true
@@ -407,8 +340,6 @@ func (cs *chatStream) chatPatches(ev agent.Event) [][]byte {
 			}
 			cs.pending[ev.Tool] = append(cs.pending[ev.Tool], id)
 		}
-		// Text written before the call stays as its own settled bubble, so the
-		// card sits where the call happened.
 		var out [][]byte
 		if cs.open {
 			cs.open, cs.dirty = false, false
@@ -418,7 +349,7 @@ func (cs *chatStream) chatPatches(ev agent.Event) [][]byte {
 		cid := cs.cardID(id)
 		cs.sent[cid] = true
 		d := toolCardData{id: cid, name: ev.Tool, args: ev.Args, trace: ev.TraceID}
-		if h, ok := componentCard(d); ok { // a component is an answer, not a step of a run
+		if h, ok := componentCard(d); ok {
 			cs.run = nil
 			return append(out, patchElements("#chat-log", "append", h))
 		}
@@ -430,7 +361,7 @@ func (cs *chatStream) chatPatches(ev agent.Event) [][]byte {
 				id, cs.pending[ev.Tool] = ids[0], ids[1:]
 			}
 		}
-		if id == "" { // no card to settle: the result stands alone
+		if id == "" {
 			return [][]byte{patchElements("#chat-log", "append", toolCard(toolCardData{name: ev.Tool, args: ev.Args, result: ev.Result, dur: ev.Duration, done: true, isErr: ev.IsErr, trace: ev.TraceID}))}
 		}
 		cid := cs.cardID(id)
@@ -438,15 +369,9 @@ func (cs *chatStream) chatPatches(ev agent.Event) [][]byte {
 		if cs.sent[cid] {
 			return append([][]byte{patchElements("", "", card)}, cs.runResult(cid, ev.IsErr)...)
 		}
-		// This stream never put the call's card on the page (the broker
-		// dropped the call, or the page opened mid-turn): the settled card
-		// stands alone. start() cleared any running card a previous
-		// connection left.
 		return [][]byte{patchElements("#chat-log", "append", card)}
 	}
 	if b := chatBubble(ev); b != "" {
-		// "thought for 3s" between two calls belongs to the run they make;
-		// any other row ends it.
 		if ev.Kind == agent.EventThought && cs.run != nil {
 			return [][]byte{patchElements("#"+cs.run.id+"-body", "append", b)}
 		}
@@ -456,32 +381,16 @@ func (cs *chatStream) chatPatches(ev agent.Event) [][]byte {
 	return nil
 }
 
-// toolRun is a row of tool calls in the chat, folded into one line once it
-// is more than one call ("Ran 4 tools"), which opens to show every card. A
-// long turn is then a few lines and not a wall of cards.
-//
-// On the page it is a container with two children: the fold, a <details>
-// that holds only the summary line, and the body, which holds the cards and
-// is hidden while the fold is closed (styles.css). A run of one shows its
-// card bare: the fold is marked .one and not shown. The fold is drawn once
-// more, when the second call arrives, and after that only its summary is:
-// so a run the operator opened stays open while calls are added. Its ids are
-// the stream's own and start with a letter, never a model's call id, so they
-// are safe in a selector.
 type toolRun struct {
 	id              string
-	n, open, failed int             // calls, calls still running, calls that failed
-	now             string          // the call that last started
-	cards           map[string]bool // its cards' ids
+	n, open, failed int
+	now             string
+	cards           map[string]bool
 }
 
-// runCall puts a call's card on the page: as the first of a new run, or
-// added to the run that is open.
 func (cs *chatStream) runCall(d toolCardData) [][]byte {
 	if cs.run == nil {
 		cs.runs++
-		// "run-" first: the tag may start with a digit, and an id that does is
-		// no selector (the first live run lost every card after its first).
 		cs.run = &toolRun{id: "run-" + cs.tag + "-" + strconv.Itoa(cs.runs), n: 1, open: 1, now: d.name, cards: map[string]bool{d.id: true}}
 		return [][]byte{patchElements("#chat-log", "append", cs.run.html(toolCard(d)))}
 	}
@@ -494,15 +403,12 @@ func (cs *chatStream) runCall(d toolCardData) [][]byte {
 	return append(out, patchElements("", "", r.summary()))
 }
 
-// runResult counts a settled call in the open run and draws its line again;
-// nothing for a call of an earlier run, whose line said so already, or for a
-// run of one, which shows no line.
 func (cs *chatStream) runResult(cid string, failed bool) [][]byte {
 	r := cs.run
 	if r == nil || !r.cards[cid] {
 		return nil
 	}
-	delete(r.cards, cid) // a result counts once
+	delete(r.cards, cid)
 	r.open--
 	if failed {
 		r.failed++
@@ -513,8 +419,6 @@ func (cs *chatStream) runResult(cid string, failed bool) [][]byte {
 	return [][]byte{patchElements("", "", r.summary())}
 }
 
-// summary is the run's line: how many tools ran, the one running now, and
-// how many failed.
 func (r *toolRun) summary() string {
 	label, pills := "Ran "+strconv.Itoa(r.n)+" tools", ""
 	if r.open > 0 {
@@ -527,7 +431,6 @@ func (r *toolRun) summary() string {
 	return `<summary id="` + r.id + `-sum">` + label + pills + `</summary>`
 }
 
-// fold is the run's <details>: hidden for a run of one call.
 func (r *toolRun) fold() string {
 	class := "toolrun-fold"
 	if r.n < 2 {
@@ -536,12 +439,10 @@ func (r *toolRun) fold() string {
 	return `<details class="` + class + `" id="` + r.id + `-fold">` + r.summary() + `</details>`
 }
 
-// html is the whole run, with cards as its body.
 func (r *toolRun) html(cards string) string {
 	return `<div class="toolrun" id="` + r.id + `">` + r.fold() + `<div class="toolrun-body" id="` + r.id + `-body">` + cards + `</div></div>`
 }
 
-// toolRunOf is a settled run as the transcript draws it.
 func toolRunOf(id string, cards []toolCardData) string {
 	r := &toolRun{id: id, n: len(cards)}
 	var b strings.Builder
@@ -554,8 +455,6 @@ func toolRunOf(id string, cards []toolCardData) string {
 	return r.html(b.String())
 }
 
-// flush is the streaming bubble with the tokens that arrived since the last
-// send; nil when nothing did.
 func (cs *chatStream) flush() []byte {
 	if !cs.open || !cs.dirty {
 		return nil
@@ -564,11 +463,6 @@ func (cs *chatStream) flush() []byte {
 	return patchElements("", "", streamingBubble(cs.cur.String()))
 }
 
-// behind reports, once per stream, a broker subscriber that fell behind: its
-// buffer filled, and the broker drops events for a full subscriber rather
-// than stall the turn.
-// ponytail: a full buffer, not a count of what was dropped; count drops in
-// agent.Broker if the figure matters.
 func behind(ctx context.Context, ch <-chan agent.Event, stream, remote string, reported *bool) {
 	if !*reported && len(ch) >= cap(ch)-1 {
 		*reported = true
@@ -576,8 +470,6 @@ func behind(ctx context.Context, ch <-chan agent.Event, stream, remote string, r
 	}
 }
 
-// chatText reads the message from either a Datastar JSON signals body or a plain
-// form POST, so the handler is robust to how the request was encoded.
 func chatText(r *http.Request) string {
 	if strings.Contains(r.Header.Get("Content-Type"), "json") {
 		var sig struct {
@@ -590,9 +482,6 @@ func chatText(r *http.Request) string {
 	return strings.TrimSpace(r.FormValue("text"))
 }
 
-// chatInput is what one send carries (TEN-518): the typed text, or a
-// component's answer: the ui_render call it answers, the option tapped and
-// the form's fields, as Datastar signals (or form fields).
 type chatInput struct {
 	text      string
 	component string
@@ -600,9 +489,6 @@ type chatInput struct {
 	fields    map[string]string
 }
 
-// readChatInput reads a send from a Datastar JSON signals body or a plain
-// form POST. When a component is named, the typed text is ignored: the
-// server fills the message from the saved call (componentAnswer).
 func readChatInput(r *http.Request) chatInput {
 	in := chatInput{choice: -1, fields: map[string]string{}}
 	if strings.Contains(r.Header.Get("Content-Type"), "json") {
@@ -640,12 +526,6 @@ func readChatInput(r *http.Request) chatInput {
 	return in
 }
 
-// componentAnswer turns a tap or a filled form into the message to send
-// (TEN-518). The call is looked up by id in the conversation the dashboard
-// holds (the running process's working set: a restart or a compaction loses
-// it, and then the honest answer is "gone"); the page never supplies the
-// template, so it cannot forge one. uicomp.Fill checks every value. Errors
-// are one line for the person at the page.
 func (s *Server) componentAnswer(in chatInput) (string, map[string]any, error) {
 	gone := errors.New("That form is gone: your agent no longer has it (a restart, or an older conversation was tidied away). Ask again.")
 	if s.transcript == nil {
@@ -681,20 +561,13 @@ func (s *Server) componentAnswer(in chatInput) (string, map[string]any, error) {
 	return "", nil, gone
 }
 
-// clearChatBox empties the composer (its data-bind:text signal) once a message
-// is sent. A fixed event: no request text rides in a signals patch.
 const clearChatBox = "event: datastar-patch-signals\ndata: signals {\"text\":\"\"}\n\n"
 
-// handleChatSend appends the operator's message to the transcript and starts a
-// background turn; the turn's events stream back over /events. The dashboard
-// runs one chat at a time (TEN-211): a second send is refused with a reason
-// and no bubble, and its text stays in the box. Both answers refresh the
-// status strip.
 func (s *Server) handleChatSend(w http.ResponseWriter, r *http.Request) {
 	in := readChatInput(r)
 	text, via := in.text, ""
 	var meta map[string]any
-	if in.component != "" { // TEN-518: a tap or a filled form, not typed text
+	if in.component != "" {
 		t, m, err := s.componentAnswer(in)
 		if err != nil {
 			setSSEHeaders(w)
@@ -727,8 +600,6 @@ func (s *Server) handleChatSend(w http.ResponseWriter, r *http.Request) {
 	flush(w)
 }
 
-// writeStatusPatch adds a #ui-status patch to an SSE answer (none on a render
-// error: the strip's own poll catches up).
 func (s *Server) writeStatusPatch(w http.ResponseWriter) {
 	if part, err := s.uiPart("ui-status", s.statusView()); err == nil {
 		_, _ = w.Write(patchElements("", "", part))
@@ -747,16 +618,7 @@ func (s *Server) handleChatStop(w http.ResponseWriter, _ *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// --- fragment renderers (every dynamic value is html-escaped) ---
-
-// chatBubble renders one event as a chat row on its own, without stream
-// state: the answer as Markdown, a tool call as a card, the thinking and
-// timing rows; "" for kinds that don't belong in the transcript. The live
-// stream goes through chatStream, which adds the streaming bubble and settles
-// cards in place; this is what a transcript or a one-off patch uses.
 func chatBubble(ev agent.Event) string {
-	// Cross-agent activity + bus traffic stay out of the operator's
-	// conversation transcript (TEN-234).
 	if ev.Agent != "" || ev.Kind == agent.EventBus {
 		return ""
 	}
@@ -789,24 +651,18 @@ func chatBubble(ev agent.Event) string {
 	return ""
 }
 
-// sysRow is a dim centred line between messages.
 func sysRow(text string) string {
 	return `<div class="msg sys"><div class="dim">` + html.EscapeString(text) + `</div></div>`
 }
 
-// userBubble is a message the operator sent.
 func userBubble(text, via string) string {
 	b := `<div class="msg user"><div class="bubble">` + html.EscapeString(visibleText(text)) + `</div>`
-	if via != "" { // TEN-518: a component sent it, the operator tapped
+	if via != "" {
 		b += `<div class="via dim">via ` + html.EscapeString(via) + `</div>`
 	}
 	return b + `</div>`
 }
 
-// answerBubble is the agent's answer rendered from Markdown (TEN-515):
-// headings, lists, code, tables and task boxes; HTML inside the text is text
-// (internal/md has no raw-HTML parser) and script links are dropped. id is
-// the element's id while it is the answer being written, "" once settled.
 func answerBubble(text, id string) string {
 	idAttr := ""
 	if id != "" {
@@ -815,23 +671,16 @@ func answerBubble(text, id string) string {
 	return `<div class="msg a"` + idAttr + `><div class="av">t</div><div class="bubble md">` + string(md.HTML(visibleText(text))) + `</div></div>`
 }
 
-// streamingBubble is the answer so far, as plain text: Markdown renders once
-// the answer is complete, so a half-written list or fence never flickers.
 func streamingBubble(text string) string {
 	return `<div class="msg a" id="chat-cur"><div class="av">t</div><div class="bubble">` + html.EscapeString(visibleText(text)) + `</div></div>`
 }
 
-// toolCardData is one tool call as the chat shows it.
 type toolCardData struct {
 	id, name, args, result, trace string
 	dur                           time.Duration
 	done, isErr                   bool
 }
 
-// toolCard is a tool call as a native <details> card (TEN-515): the summary
-// line is the name, a short argument and a status pill; the body is what was
-// asked and what came back, capped, with a link to the Logs page filtered by
-// the message's trace. A failed call is open; the rest open on a tap.
 func toolCard(d toolCardData) string {
 	if h, ok := componentCard(d); ok {
 		return h
@@ -839,7 +688,7 @@ func toolCard(d toolCardData) string {
 	var b strings.Builder
 	b.WriteString(`<details class="tool`)
 	if !d.done {
-		b.WriteString(` running`) // what a fresh stream's sweep removes
+		b.WriteString(` running`)
 	}
 	b.WriteString(`"`)
 	if d.id != "" {
@@ -882,12 +731,6 @@ func toolCard(d toolCardData) string {
 	return b.String()
 }
 
-// componentCard draws a ui_render call as the component it names (TEN-517)
-// in place of the tool card: the arguments are the component, so it is drawn
-// once, at the call, and the same way from the transcript. It keeps the
-// card's id, so the settling patch morphs it in place. A call whose
-// arguments do not validate (or that failed) falls back to the ordinary
-// card, which shows the error the model got.
 func componentCard(d toolCardData) (string, bool) {
 	if d.name != uicomp.ToolName || d.isErr {
 		return "", false
@@ -905,7 +748,6 @@ func componentCard(d toolCardData) (string, bool) {
 	return b.String(), true
 }
 
-// capText is s cut to at most n bytes on a character boundary, lines kept.
 func capText(s string, n int) string {
 	if len(s) <= n {
 		return s
@@ -917,14 +759,10 @@ func capText(s string, n int) string {
 	return s[:cut] + "…"
 }
 
-// thinkingEvery is how often the chat's thinking row counts up.
 var thinkingEvery = time.Second
 
-// tenth is how finely the chat's timing lines round ("8.2s", "4m12s").
 const tenth = 100 * time.Millisecond
 
-// thinkingRow is the chat's live row for the model call in flight, d into it.
-// Its id keys each tick's patch to it, and the call's end removes it.
 func thinkingRow(d time.Duration) string {
 	t := "thinking…"
 	if d >= time.Second {
@@ -933,10 +771,6 @@ func thinkingRow(d time.Duration) string {
 	return `<div class="msg sys" id="chat-thinking"><div class="dim">` + t + `</div></div>`
 }
 
-// snippetStr is s on one line, cut to at most n bytes on a character
-// boundary, with its hidden characters shown (visibleText, F10): every row
-// of the chat transcript goes through it, so a command can't display
-// reversed there beside its approval card (REVSEC-8).
 func snippetStr(s string, n int) string {
 	s = strings.Join(strings.Fields(visibleText(s)), " ")
 	if len(s) <= n {

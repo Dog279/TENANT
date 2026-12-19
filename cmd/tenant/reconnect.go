@@ -9,18 +9,11 @@ import (
 	"time"
 )
 
-// reconnectMonitor implements tui.ReconnectControl: when generation goes
-// unreachable, it probes the active backend on a cascading schedule —
-// 5 attempts at 1-minute intervals, then every 5 minutes — until the endpoint
-// answers, reporting each step to the activity feed. Idempotent: a second
-// OnGenerationDown while already retrying is a no-op.
 type reconnectMonitor struct {
-	cfgDir string
-	feed   chan<- string   // the System feed channel (TUI renders it)
-	ctx    context.Context // app context; cancels the loop on exit
-	log    *slog.Logger
-	// fastEvery/slowEvery override the default cadence (0 = default). Tests
-	// set these to milliseconds; production leaves them zero.
+	cfgDir               string
+	feed                 chan<- string
+	ctx                  context.Context
+	log                  *slog.Logger
 	fastEvery, slowEvery time.Duration
 	running              atomic.Bool
 }
@@ -31,16 +24,15 @@ const (
 	reconnectSlowEvery = 5 * time.Minute
 )
 
-// OnGenerationDown starts the reconnect loop if one isn't already running.
 func (rm *reconnectMonitor) OnGenerationDown() {
 	if rm == nil || rm.feed == nil {
 		return
 	}
 	if ep, ok := rm.activeEndpoint(); ok && !strings.HasPrefix(ep, "http") {
-		return // claudecode://auto etc.: a local CLI, no endpoint to poll
+		return
 	}
 	if !rm.running.CompareAndSwap(false, true) {
-		return // already retrying
+		return
 	}
 	go rm.loop()
 }
@@ -86,8 +78,6 @@ func (rm *reconnectMonitor) loop() {
 	}
 }
 
-// activeEndpoint reads the current active provider's endpoint from config, so
-// the monitor follows a /model swap (the active provider may have changed).
 func (rm *reconnectMonitor) activeEndpoint() (string, bool) {
 	lc, err := loadLaunchConfig(rm.cfgDir)
 	if err != nil {
@@ -104,9 +94,6 @@ func (rm *reconnectMonitor) activeEndpoint() (string, bool) {
 	return ep, true
 }
 
-// emit files a feed line in the log book, then sends it to the feed,
-// dropping nothing under normal load (the System channel is buffered) but
-// never blocking past app shutdown.
 func (rm *reconnectMonitor) emit(s string) {
 	if rm.log != nil {
 		rm.log.Info("reconnect: " + s)

@@ -1,18 +1,5 @@
 package dashboard
 
-// overview.go is the Overview page: what needs the operator, how the agent
-// is, and what it did over a day, a week or a month. The figures (tokens,
-// turns, time) are read from the run records (runs.db), one row a turn; the
-// cost is an estimate, those tokens at the rates config.json's budgets name,
-// and is left out while no rate is set. The newest of what happened is those
-// turns again, with the alerts, the approvals a person answered and the
-// fleet's links from the log book, each in this page's own words. What was
-// said in a turn is not shown: the log book keeps it masked, and this page
-// reveals nothing. On the page a turn is a "task" (DESIGN.md, Voice).
-//
-// The chart is drawn here, as bars with sizes worked out on the server: no
-// script and no chart library.
-
 import (
 	"context"
 	"fmt"
@@ -29,67 +16,58 @@ import (
 	"tenant/internal/logs/store"
 )
 
-// UsageRun is one run record as the Overview reads it: a turn, or a
-// sub-agent's run inside one (ParentTraceID), without what was said or
-// called in it. cmd/tenant fills it from runs.db.
 type UsageRun struct {
 	TraceID, ParentTraceID, AgentID string
-	Source                          string // where the turn came from: tui, dashboard, relay, cron, peer, research, headless
+	Source                          string
 	StartedAt                       time.Time
 	LatencyMS                       int64
 	PromptTokens, CompletionTokens  int
-	ToolCalls                       int    // how many
-	Outcome, ErrorClass             string // running, success, partial or error
+	ToolCalls                       int
+	Outcome, ErrorClass             string
 }
 
-// SetUsage gives the Overview its figures: runs lists the run records from a
-// time on, oldest first, and rates is what a million input and output tokens
-// cost, in dollars, as config.json has it now (0, 0: no estimate).
 func (s *Server) SetUsage(runs func(ctx context.Context, since time.Time) ([]UsageRun, error), rates func() (in, out float64)) {
 	s.usageRuns, s.usageRates = runs, rates
 }
 
-// The chart: its bars' room in px, and the box it stands in.
 const (
 	ovPlot   = 176
 	ovHeight = 200
-	ovFeedN  = 8 // rows of "what happened"
+	ovFeedN  = 8
 )
 
 type overviewData struct {
 	layoutData
-	Days   int // the range: 1 (today), 7 or 30
+	Days   int
 	Ranges []ovRange
 	Needs  []ovNeed
 
-	// The agent's state: alerts in the last day and the newest one's message,
-	// a model call that failed in the last hour, the model in use.
 	Alerts       int
 	AlertLatest  string
-	ModelTrouble string // how long ago a model call last failed, within the hour
+	ModelTrouble string
 	ActiveModel  string
 	ModelOffline bool
 
-	HasUsage bool   // run records are wired
-	LoadErr  string // they could not be read
+	HasUsage bool
+	LoadErr  string
 	HasRates bool
 	Tokens   ovTile
 	Cost     ovTile
 	Turns    ovTile
 	Chart    ovChart
-	In, Out  int // the range's tokens, for the in and out bar
+	In, Out  int
 	InText   string
 	OutText  string
 	FeedHead string
 	Feed     []ovEvent
 
 	Fleet    *ovFleet
-	ActTools int // the tools that change things that are on (actTools)
+	ActTools int
 
 	HasQuality      bool
 	QualityScore    float64
 	QualityUnscored bool
-	QualityTrend    string // "up" | "steady" | "down"
+	QualityTrend    string
 }
 
 type ovRange struct {
@@ -97,16 +75,15 @@ type ovRange struct {
 	On         bool
 }
 
-// ovNeed is one line of "Needs you": Tone is warn, err or "" (a notice).
 type ovNeed struct{ Tone, Text, Href, Link string }
 
 type ovTile struct {
 	Label, Value, Sub string
-	Spark             []ovSpark // the last 7 days, today last
+	Spark             []ovSpark
 }
 
 type ovSpark struct {
-	H     int // px
+	H     int
 	Today bool
 }
 
@@ -117,20 +94,18 @@ type ovChart struct {
 	Ticks       []ovTick
 }
 
-// ovCol is one bar: an hour or a day.
 type ovCol struct {
-	Tip     string // what a pointer on it reads
-	In, Out int    // px
-	Label   string // the tallest bar's figure
-	Side    string // l or r: where that figure hangs when the bar is at an edge
-	X       string // under the bar; "" on the ones in between
-	Future  bool
-	// The same figures as text, for the table under the chart.
+	Tip                                string
+	In, Out                            int
+	Label                              string
+	Side                               string
+	X                                  string
+	Future                             bool
 	Name, Turns, InText, OutText, Cost string
 }
 
 type ovTick struct {
-	Top   int // px from the top of the box
+	Top   int
 	Label string
 }
 
@@ -141,18 +116,17 @@ type ovEvent struct {
 }
 
 type ovFleet struct {
-	Dots   []bool // a machine each, online first
+	Dots   []bool
 	Online int
-	Off    string // the ones that are not, by name
+	Off    string
 }
 
-// ovUsage is the run records summed for the page.
 type ovUsage struct {
-	Buckets       []ovBucket // 24 hours of today, or the range's days, today last
-	Week          []ovBucket // the last 7 days
-	In, Out       int        // tokens in the range
-	Turns, Failed int        // a sub-agent's run is its turn's work, not a turn
-	AvgMS         int64      // a finished turn's time, on average
+	Buckets       []ovBucket
+	Week          []ovBucket
+	In, Out       int
+	Turns, Failed int
+	AvgMS         int64
 }
 
 type ovBucket struct {
@@ -166,14 +140,10 @@ func dayStart(t time.Time) time.Time {
 	return time.Date(y, m, d, 0, 0, 0, 0, t.Location())
 }
 
-// ovSince is how far back the page reads for a range: the range, and never
-// less than the week the tiles' small bars show.
 func ovSince(days int, now time.Time) time.Time {
 	return dayStart(now).AddDate(0, 0, 1-max(days, 7))
 }
 
-// ovSummarize sums runs for a range of days ending now. A day is the
-// operator's: now carries the time zone.
 func ovSummarize(runs []UsageRun, days int, now time.Time) ovUsage {
 	today := dayStart(now)
 	daily := func(n int) []ovBucket {
@@ -210,7 +180,6 @@ func ovSummarize(runs []UsageRun, days int, now time.Time) ovUsage {
 				b[i].Turns++
 			}
 		}
-		// Rounded, so a day of 23 or 25 hours is still one day back.
 		back := int(math.Round(today.Sub(dayStart(at)).Hours() / 24))
 		add(u.Week, 6-back)
 		if at.Before(from) {
@@ -248,7 +217,6 @@ func ovCost(in, out int, rateIn, rateOut float64) float64 {
 
 func ovDollars(v float64) string { return fmt.Sprintf("$%.2f", v) }
 
-// ovTokens writes a token count short: 812, 8.4K, 612K, 4.08M.
 func ovTokens(n int) string {
 	trim := func(s string) string { return strings.TrimSuffix(strings.TrimRight(s, "0"), ".") }
 	switch {
@@ -262,7 +230,6 @@ func ovTokens(n int) string {
 	return strconv.Itoa(n)
 }
 
-// ovCount writes a count with its thousands apart: 1,180.
 func ovCount(n int) string {
 	s := strconv.Itoa(n)
 	for i := len(s) - 3; i > 0; i -= 3 {
@@ -284,8 +251,6 @@ func ovDur(ms int64) string {
 	return fmt.Sprintf("%d h %d min", int(d.Hours()), int(d.Minutes())%60)
 }
 
-// ovScale is the top of the chart's scale for a tallest bar of v: the next
-// of 1, 2, 4 and 8 times a power of ten, so its quarters are round numbers.
 func ovScale(v int) int {
 	if v <= 4 {
 		return 4
@@ -299,12 +264,11 @@ func ovScale(v int) int {
 	return int(10 * p)
 }
 
-// ovBars is values as small bars of at most h px, the last one today's.
 func ovBars(vals []float64, h int) []ovSpark {
 	top := slices.Max(vals)
 	out := make([]ovSpark, len(vals))
 	for i, v := range vals {
-		px := 2 // a day with nothing still has its place
+		px := 2
 		if top > 0 && v > 0 {
 			px = max(3, int(math.Round(v/top*float64(h))))
 		}
@@ -313,8 +277,6 @@ func ovBars(vals []float64, h int) []ovSpark {
 	return out
 }
 
-// ovChartOf draws the range's buckets: a bar an hour or a day, input under
-// output, with the tallest one's figure on it and each one's in its tip.
 func ovChartOf(u ovUsage, days int, rateIn, rateOut float64) ovChart {
 	c := ovChart{Title: "Today, hour by hour"}
 	if days > 1 {
@@ -390,14 +352,11 @@ func ovChartOf(u ovUsage, days int, rateIn, rateOut float64) ovChart {
 	return c
 }
 
-// ovSources is where a turn came from, in the page's words.
 var ovSources = map[string]string{
 	"tui": "Terminal chat", "dashboard": "Dashboard chat", "relay": "Message", "cron": "Scheduled job",
 	"peer": "Peer", "research": "Research", "headless": "Command line",
 }
 
-// ovRunEvent is a run as a line of "what happened": where it came from, how
-// it ended, and what it used. Never what was said in it.
 func ovRunEvent(r UsageRun, loc *time.Location, rateIn, rateOut float64) ovEvent {
 	e := ovEvent{at: r.StartedAt, Tag: ovSources[r.Source], Href: "/logs?q=" + url.QueryEscape("trace:"+r.TraceID)}
 	if e.Tag == "" {
@@ -437,18 +396,12 @@ func ovRunEvent(r UsageRun, loc *time.Location, rateIn, rateOut float64) ovEvent
 	return e
 }
 
-// ovLogKinds are the log book's events that belong beside the turns: an
-// alert that fired, an approval a person gave or refused (not one a standing
-// setting allowed: those are every call), a fleet machine's link made or
-// lost. Each is said in the page's words from the event's own fields, never
-// as the record's message, which is written for the log book.
 var ovLogKinds = []struct{ filter, tag string }{
 	{"provider:alerts id:1001", "Alert"},
 	{"provider:security id:4102-4103 data.via:operator", "Approval"},
 	{"provider:fleet id:1101-1102", "Fleet"},
 }
 
-// ovField is an event's field as text; a masked one stays masked.
 func ovField(e event.Event, key string) string {
 	for _, f := range e.Data {
 		if f.Key == key {
@@ -458,8 +411,6 @@ func ovField(e event.Event, key string) string {
 	return ""
 }
 
-// ovLogEvent is one of ovLogKinds as a line of "what happened". areas names
-// the safety areas by their id.
 func ovLogEvent(e event.Event, tag string, areas map[string]string) ovEvent {
 	ev := ovEvent{at: e.Time, Tag: tag, Href: "/logs/event/" + strconv.FormatUint(e.Seq, 10)}
 	switch tag {
@@ -492,8 +443,6 @@ func ovLogEvent(e event.Event, tag string, areas map[string]string) ovEvent {
 	return ev
 }
 
-// ovFeed is the newest of what happened since from: the turns, and the log
-// book's events of ovLogKinds, newest first.
 func (s *Server) ovFeed(ctx context.Context, runs []UsageRun, from, now time.Time, days int, rateIn, rateOut float64) []ovEvent {
 	var evs []ovEvent
 	for i := len(runs) - 1; i >= 0 && len(evs) < ovFeedN; i-- {
@@ -515,7 +464,7 @@ func (s *Server) ovFeed(ctx context.Context, runs []UsageRun, from, now time.Tim
 			}
 			found, _, _, err := st.Query(ctx, f, store.Cursor{}, ovFeedN, true)
 			if err != nil {
-				continue // the page still has its turns
+				continue
 			}
 			for _, e := range found {
 				evs = append(evs, ovLogEvent(e, k.tag, areas))
@@ -536,7 +485,6 @@ func (s *Server) ovFeed(ctx context.Context, runs []UsageRun, from, now time.Tim
 	return evs
 }
 
-// ovNeeds is what waits for the operator, the most pressing first.
 func (s *Server) ovNeeds(d *overviewData, skillsWaiting int) []ovNeed {
 	var out []ovNeed
 	st := s.statusView()
@@ -573,8 +521,6 @@ func (s *Server) ovNeeds(d *overviewData, skillsWaiting int) []ovNeed {
 	return out
 }
 
-// ovFleetOf is the fleet's machines as dots, for a master that holds the
-// fleet itself (only it knows which are online); nil otherwise.
 func (s *Server) ovFleetOf() *ovFleet {
 	if s.fleet == nil {
 		return nil
@@ -610,7 +556,6 @@ func (s *Server) ovFleetOf() *ovFleet {
 	return f
 }
 
-// ovDays reads ?range=: 1d (the default), 7d or 30d.
 func ovDays(r *http.Request) int {
 	switch r.URL.Query().Get("range") {
 	case "7d":
@@ -671,8 +616,6 @@ func (s *Server) handleDashboardPage(w http.ResponseWriter, r *http.Request) {
 	s.render(w, s.tmpl.dashboard, d)
 }
 
-// ovFigures fills the page's figures from the run records: the tiles, the
-// chart, the in and out bar and what happened.
 func (s *Server) ovFigures(ctx context.Context, d *overviewData, now time.Time) {
 	runs, err := s.usageRuns(ctx, ovSince(d.Days, now))
 	if err != nil {
@@ -696,8 +639,6 @@ func (s *Server) ovFigures(ctx context.Context, d *overviewData, now time.Time) 
 		wIn, wOut = wIn+b.In, wOut+b.Out
 		tok[i], cost[i], turns[i] = float64(b.In+b.Out), ovCost(b.In, b.Out, rateIn, rateOut), float64(b.Turns)
 	}
-	// Beside the range's figure, the other one: the week's for a day, the
-	// day's for a week or a month.
 	other := func(day, week string) string {
 		if d.Days == 1 {
 			return week + " in the last 7 days."

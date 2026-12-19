@@ -10,34 +10,27 @@ import (
 	"tenant/internal/logs/event"
 )
 
-// What a log does once it passes its MaxBytes (docs/design/logging-v2.md §6.2).
 const (
-	Overwrite = "overwrite" // its oldest records are deleted
-	Archive   = "archive"   // its oldest records move to <logs root>/archive/ first
-	Keep      = "keep"      // nothing is deleted; the housekeeper warns once
+	Overwrite = "overwrite"
+	Archive   = "archive"
+	Keep      = "keep"
 )
 
-// Policy is how one log is kept and written.
 type Policy struct {
-	MaxBytes int64         // its share of the database and WAL (0 ⇒ no limit)
-	MaxAge   time.Duration // older records are removed (0 ⇒ kept forever)
-	OnFull   string        // Overwrite, Archive or Keep
-	MinLevel event.Level   // less severe events are not written (0 ⇒ every level)
-	Disabled bool          // nothing is written to it
+	MaxBytes int64
+	MaxAge   time.Duration
+	OnFull   string
+	MinLevel event.Level
+	Disabled bool
 }
 
-// Budget is the retention configuration, config.json's logs block: the
-// policy of each log that has none of its own in the logs table (SetPolicy),
-// the limits on every log's diagnostic records together, and the size of the
-// whole book.
 type Budget struct {
-	Logs        map[string]Policy // by log: security, system and logs.per_log
-	Operational Policy            // every other log
-	Diagnostic  Policy            // all diagnostic records together: MaxBytes and MaxAge
-	TotalBytes  int64             // the database plus its WAL (0 ⇒ no limit)
+	Logs        map[string]Policy
+	Operational Policy
+	Diagnostic  Policy
+	TotalBytes  int64
 }
 
-// DefaultBudget is §6.2's table.
 func DefaultBudget() Budget {
 	const day = 24 * time.Hour
 	return Budget{
@@ -51,7 +44,6 @@ func DefaultBudget() Budget {
 	}
 }
 
-// For is log's policy under b.
 func (b Budget) For(log string) Policy {
 	p, ok := b.Logs[log]
 	if !ok {
@@ -60,8 +52,6 @@ func (b Budget) For(log string) Policy {
 	return secure(log, p)
 }
 
-// secure keeps the Security log whole, whatever a setting says: it is always
-// written, at every level, and never overwritten.
 func secure(log string, p Policy) Policy {
 	if log == SecurityLog {
 		p.MinLevel, p.Disabled = 0, false
@@ -72,16 +62,13 @@ func secure(log string, p Policy) Policy {
 	return p
 }
 
-// logPolicy is a log the store holds, with the policy in force for it.
 type logPolicy struct {
 	Policy
 	id    int64
 	name  string
-	bytes int64 // its events' summed payload
+	bytes int64
 }
 
-// logPolicies lists every log in the logs table with its policy: its own
-// where it has one (a row's on_full is set only by SetPolicy), else b's.
 func (s *Store) logPolicies(ctx context.Context, b Budget) ([]logPolicy, error) {
 	rows, err := s.r.QueryContext(ctx, `SELECT l.log_id, n.name, coalesce(l.bytes, 0), l.on_full,
 		coalesce(l.max_bytes, 0), coalesce(l.max_age_s, 0), coalesce(l.min_level, 0), coalesce(l.enabled, 1)
@@ -109,8 +96,6 @@ func (s *Store) logPolicies(ctx context.Context, b Budget) ([]logPolicy, error) 
 	return out, rows.Err()
 }
 
-// Policies returns the policy in force for every log the store holds: the
-// log's own where SetPolicy gave it one, else b's.
 func (s *Store) Policies(ctx context.Context, b Budget) (map[string]Policy, error) {
 	logs, err := s.logPolicies(ctx, b)
 	if err != nil {
@@ -123,7 +108,6 @@ func (s *Store) Policies(ctx context.Context, b Budget) (map[string]Policy, erro
 	return out, nil
 }
 
-// Policy returns the policy in force for log under b.
 func (s *Store) Policy(ctx context.Context, b Budget, log string) (Policy, error) {
 	ps, err := s.Policies(ctx, b)
 	if err != nil {
@@ -135,9 +119,6 @@ func (s *Store) Policy(ctx context.Context, b Budget, log string) (Policy, error
 	return b.For(log), nil
 }
 
-// SetPolicy gives log a policy of its own, which wins over config.json's
-// (tenant logs config, the Properties dialog) and reaches every process at
-// its next housekeeper tick. The zero Policy returns the log to config's.
 func (s *Store) SetPolicy(ctx context.Context, log string, p Policy) error {
 	own := p != Policy{}
 	switch {
@@ -153,7 +134,7 @@ func (s *Store) SetPolicy(ctx context.Context, log string, p Policy) error {
 	case log == SecurityLog && (p.Disabled || p.OnFull == Overwrite || p.MinLevel != 0 && p.MinLevel != event.Verbose):
 		return errors.New("store: set policy: the Security log is always written in full and never overwritten")
 	}
-	var args [5]any // NULL: follow config
+	var args [5]any
 	if own {
 		args = [5]any{p.MaxBytes, int64(p.MaxAge / time.Second), p.OnFull, int64(p.MinLevel), 1}
 		if p.Disabled {

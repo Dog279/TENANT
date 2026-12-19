@@ -13,9 +13,6 @@ import (
 	"tenant/internal/runtrace"
 )
 
-// A fleet_* call names its machine in the run trace, in the events the
-// activity rail is drawn from, and in the turns log's record of the call
-// (TEN-531). Any other call names none, even with a host argument.
 func TestAgent_AFleetCallNamesItsMachine(t *testing.T) {
 	runs, err := runtrace.Open(":memory:", runtrace.Config{})
 	if err != nil {

@@ -2,11 +2,6 @@ package alerts
 
 import "tenant/internal/logs/event"
 
-// Events is the alerts provider, writing the alerts log: every firing of a
-// rule, so alerts can be found (log:alerts) and audited, and what kept a
-// rule or an action from working. It has a log of its own, not logbook's,
-// because the built-in rules read logbook's events: the evaluator skips
-// log:alerts, so an alert never sets off another.
 var Events = event.NewProvider("alerts", "alerts")
 
 var Fired = Events.Event(1001, event.Warning, "Alert", "Alert {rule}: {source} {source_level}: {message}", "rule", "action", "seq", "source", "source_level", "message", "count").

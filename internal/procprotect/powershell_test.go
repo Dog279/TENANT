@@ -5,9 +5,6 @@ import (
 	"testing"
 )
 
-// The script an operator approved is run whole and unchanged, after the one
-// statement. The statement holds no double quote: powershell.exe's own reading
-// of its command line would take it out and change the script.
 func TestPowerShellKeepsTheScriptWhole(t *testing.T) {
 	const script = `Get-ChildItem "C:\Program Files" | Select-Object -First 1`
 	got := PowerShell(script)

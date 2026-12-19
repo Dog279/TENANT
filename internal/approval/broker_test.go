@@ -17,7 +17,6 @@ import (
 
 func testLog() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
-// testCategories stands in for the command's action tables.
 var testCategories = map[string]string{
 	"os_exec":      CatExec,
 	"os_write":     CatWrite,
@@ -37,7 +36,6 @@ func newTestBroker(log *slog.Logger) *Broker { return NewBroker(log, testCategor
 
 func newTestDiscordBroker(log *slog.Logger) *Broker { return NewDiscordBroker(log, testCategorize) }
 
-// allow/deny modes resolve without prompting; ask prompts.
 func TestBroker_AllowDenyShortCircuit(t *testing.T) {
 	b := newTestBroker(testLog())
 	b.SetPermission(CatExec, "allow")
@@ -51,7 +49,6 @@ func TestBroker_AllowDenyShortCircuit(t *testing.T) {
 	}
 }
 
-// drainOnce answers the next approval request with the given decision.
 func drainOnce(b *Broker, d control.ApprovalDecision) {
 	go func() {
 		req := <-b.Requests()
@@ -65,7 +62,6 @@ func TestBroker_ApproveOnceDoesNotPersist(t *testing.T) {
 	if !b.Confirm(context.Background(), "os_exec_dangerous", "rm -rf x") {
 		t.Fatal("approve once should allow this call")
 	}
-	// Still ask next time (no session/always grant).
 	if b.modes[CatDestructive] != ModeAsk {
 		t.Fatalf("approve once must not change the mode: %v", b.modes[CatDestructive])
 	}
@@ -77,8 +73,6 @@ func TestBroker_ApproveSessionSkipsLaterPrompts(t *testing.T) {
 	if !b.Confirm(context.Background(), "os_exec", "python a.py") {
 		t.Fatal("approve session should allow")
 	}
-	// Second call in the same category must NOT prompt (would block here
-	// since nothing drains Requests) — a short timeout proves it returned.
 	done := make(chan bool, 1)
 	go func() { done <- b.Confirm(context.Background(), "os_exec", "python b.py") }()
 	select {
@@ -89,7 +83,6 @@ func TestBroker_ApproveSessionSkipsLaterPrompts(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("session grant did not skip the prompt (it blocked)")
 	}
-	// Session grant is not persisted as a mode change.
 	if b.modes[CatExec] != ModeAsk {
 		t.Fatal("session grant must not flip the persisted mode")
 	}
@@ -110,7 +103,6 @@ func TestBroker_ApproveAlwaysPersists(t *testing.T) {
 	if saved[CatWeb] != "allow" {
 		t.Fatalf("approve always must persist: %v", saved)
 	}
-	// Subsequent calls are silent (allow mode).
 	if !b.Confirm(context.Background(), "web_interact", "click Y") {
 		t.Fatal("after always, web is allowed silently")
 	}
@@ -124,14 +116,8 @@ func TestBroker_DenyDecisionBlocks(t *testing.T) {
 	}
 }
 
-// TestDiscordBroker_AskBackend covers the TEN-231 pluggable "ask" backend: the
-// Discord broker defaults every category to ASK and routes an ask-mode action to
-// a custom backend (the button approver) instead of the TUI request channel —
-// allow/deny still short-circuit; the backend's verdict drives the ask path.
-// Computer use is the exception: no relay reaches the screen, so it denies.
 func TestDiscordBroker_AskBackend(t *testing.T) {
 	b := newTestDiscordBroker(testLog())
-	// Default is ASK for every category (faithful to the pre-TEN-231 behavior).
 	for _, c := range Categories {
 		want := ModeAsk
 		if c == CatComputer {
@@ -152,11 +138,9 @@ func TestDiscordBroker_AskBackend(t *testing.T) {
 		return control.DenyOnce
 	})
 
-	// ask-mode + backend approves → action runs, backend was consulted.
 	if !b.Confirm(context.Background(), "os_exec", "ls") {
 		t.Fatal("ask backend approved but Confirm denied")
 	}
-	// ask-mode + backend denies → blocked.
 	verdict = false
 	if b.Confirm(context.Background(), "os_exec", "rm") {
 		t.Fatal("ask backend denied but Confirm approved")
@@ -165,7 +149,6 @@ func TestDiscordBroker_AskBackend(t *testing.T) {
 		t.Fatalf("backend consulted %d times, want 2: %v", len(asked), asked)
 	}
 
-	// allow/deny modes must NOT consult the backend (short-circuit).
 	before := len(asked)
 	b.SetPermission(CatWrite, "allow")
 	b.SetPermission(CatSend, "deny")
@@ -180,10 +163,8 @@ func TestDiscordBroker_AskBackend(t *testing.T) {
 	}
 }
 
-// TestDiscordBroker_FailsClosed: an ask-mode action with NO backend and NO
-// request channel must deny (never silently allow when the operator is unreachable).
 func TestDiscordBroker_FailsClosed(t *testing.T) {
-	b := newTestDiscordBroker(testLog()) // ask=nil, requests=nil
+	b := newTestDiscordBroker(testLog())
 	if b.Confirm(context.Background(), "os_exec", "ls") {
 		t.Fatal("ask mode with no backend must fail closed (deny)")
 	}
@@ -192,7 +173,7 @@ func TestDiscordBroker_FailsClosed(t *testing.T) {
 func TestBroker_ContextCancelDenies(t *testing.T) {
 	b := newTestBroker(testLog())
 	ctx, cancel := context.WithCancel(context.Background())
-	cancel() // already cancelled: Confirm must not block forever
+	cancel()
 	if b.Confirm(ctx, "os_exec", "ls") {
 		t.Fatal("cancelled context must deny (fail safe)")
 	}
@@ -217,8 +198,6 @@ func TestBroker_PermissionsControl(t *testing.T) {
 	}
 }
 
-// confirmAsync runs Confirm on a goroutine and waits for it to register a
-// pending request, returning the assigned id + a channel carrying the decision.
 func confirmAsync(t *testing.T, b *Broker, ctx context.Context, action string) (string, <-chan bool) {
 	t.Helper()
 	done := make(chan bool, 1)
@@ -256,8 +235,6 @@ func TestBroker_ResolveUnblocksOnce(t *testing.T) {
 	}
 }
 
-// Approval events raised inside a turn carry its trace ID, so the approvals
-// lines join the run record (TEN-362).
 func TestBroker_ApprovalEventsCarryTrace(t *testing.T) {
 	b := newTestBroker(testLog())
 	var mu sync.Mutex
@@ -272,7 +249,6 @@ func TestBroker_ApprovalEventsCarryTrace(t *testing.T) {
 	if s := strings.Join(got, ","); s != "approval_pending/4f2a,approval_resolved/4f2a" {
 		t.Fatalf("events = %s", s)
 	}
-	// A Discord-button approval's mirror lines too.
 	d := newTestDiscordBroker(testLog())
 	var beside []string
 	d.SetEvents(func(e agent.Event) { beside = append(beside, e.TraceID) })
@@ -361,12 +337,10 @@ func TestBroker_DenyAllDenies(t *testing.T) {
 	}
 }
 
-// The iMessage offsite broker SHARES the host registry: an offsite-raised
-// approval is visible in + resolvable through the host (TEN-203 critical fix).
 func TestBroker_OffsiteSharesRegistry(t *testing.T) {
 	host := newTestBroker(testLog())
 	off := NewOffsiteBroker(testLog(), host)
-	if ok, err := off.SetPermission("exec", "ask"); !ok || err != nil { // offsite defaults to deny
+	if ok, err := off.SetPermission("exec", "ask"); !ok || err != nil {
 		t.Fatalf("set offsite exec ask: ok=%v err=%v", ok, err)
 	}
 	id, done := confirmAsync(t, off, context.Background(), "os_exec")
@@ -381,9 +355,6 @@ func TestBroker_OffsiteSharesRegistry(t *testing.T) {
 	}
 }
 
-// Per-tool rules are the operator's explicit word for one tool and beat the
-// category on every broker: allow/deny decide silently, ask always prompts, and
-// "approve always" on a rule-forced prompt flips the RULE, never the category.
 func TestBroker_ToolRulesBeatCategories(t *testing.T) {
 	ctx := context.Background()
 	b := newTestBroker(testLog())
@@ -391,8 +362,6 @@ func TestBroker_ToolRulesBeatCategories(t *testing.T) {
 	var persisted map[string]string
 	b.rules.persist = func(m map[string]string) { persisted = m }
 
-	// allow: silent even though exec is "ask", and even for a connector tool
-	// whose category is destructive (ask-only) — no prompt, no channel read.
 	_ = b.rules.Set("os_exec", "allow")
 	_ = b.rules.Set("mcp:127.0.0.1:9000:write_note", "allow")
 	if !b.Confirm(ctx, "os_exec", "ls") {
@@ -402,22 +371,18 @@ func TestBroker_ToolRulesBeatCategories(t *testing.T) {
 		t.Fatal("allow rule must approve a destructive-class connector tool silently")
 	}
 
-	// deny: blocks even when the category is allow.
 	_, _ = b.SetPermission(CatSend, "allow")
 	_ = b.rules.Set("gsuite_send", "deny")
 	if b.Confirm(ctx, "gsuite_send", "email") {
 		t.Fatal("deny rule must block despite category allow")
 	}
 
-	// ask: forces a prompt even though the category is allow.
 	_ = b.rules.Set("x_post", "ask")
 	drainOnce(b, control.DenyOnce)
 	if b.Confirm(ctx, "x_post", "tweet") {
 		t.Fatal("ask rule must prompt; the operator denied")
 	}
 
-	// approve-always on a rule-forced prompt: the rule becomes allow, the
-	// category is untouched (here exec is deny, and the rule still wins).
 	_ = b.rules.Set("os_exec", "ask")
 	_, _ = b.SetPermission(CatExec, "deny")
 	drainOnce(b, control.ApproveAlways)
@@ -434,8 +399,6 @@ func TestBroker_ToolRulesBeatCategories(t *testing.T) {
 		t.Fatal("after always, the tool is allowed silently by its rule")
 	}
 
-	// A bare name matches the connector-qualified action id, and the set is
-	// shared: the relay broker (its own categories) sees the same rules.
 	_ = b.rules.Set("delete_thing", "deny")
 	if b.Confirm(ctx, "mcp:h:1:delete_thing", "x") {
 		t.Fatal("bare-name deny must match a connector's tool")
@@ -445,7 +408,6 @@ func TestBroker_ToolRulesBeatCategories(t *testing.T) {
 	if rb.Confirm(ctx, "mcp:h:1:delete_thing", "x") {
 		t.Fatal("the relay broker shares the rule set")
 	}
-	// The TUI's rule surface is the broker.
 	if rules := b.Rules(); len(rules) == 0 {
 		t.Fatal("Rules() should list the set")
 	}
@@ -457,8 +419,6 @@ func TestBroker_ToolRulesBeatCategories(t *testing.T) {
 	}
 }
 
-// The host mirror of an iMessage-origin approval is labeled "imessage", not
-// "discord" (the origin literal was hardcoded).
 func TestOffsiteBroker_MirrorCarriesOwnOrigin(t *testing.T) {
 	host := newTestBroker(nil)
 	b := NewOffsiteBroker(nil, host)
@@ -477,8 +437,6 @@ func TestOffsiteBroker_MirrorCarriesOwnOrigin(t *testing.T) {
 	}
 }
 
-// The offsite broker denies every category until the operator opens one; the
-// host and Discord brokers ask.
 func TestBrokerDefaults(t *testing.T) {
 	host := newTestBroker(testLog())
 	for _, tc := range []struct {
@@ -496,7 +454,7 @@ func TestBrokerDefaults(t *testing.T) {
 		for cat, mode := range modes {
 			want := tc.want
 			if cat == CatComputer && tc.name == "discord" {
-				want = "deny" // no relay reaches the screen
+				want = "deny"
 			}
 			if mode != want {
 				t.Errorf("%s broker: %s = %s, want %s", tc.name, cat, mode, want)
@@ -505,7 +463,6 @@ func TestBrokerDefaults(t *testing.T) {
 	}
 }
 
-// runApprovals runs fn on a turn span and returns the approvals it recorded.
 func runApprovals(fn func(ctx context.Context)) []runtrace.Approval {
 	span := runtrace.NewSpan("turn")
 	fn(runtrace.WithSpan(context.Background(), span))
@@ -514,9 +471,6 @@ func runApprovals(fn func(ctx context.Context)) []runtrace.Approval {
 	return r.Approvals
 }
 
-// Approval IDs carry this process's boot ID, so serve and the TUI never mint
-// the same one, and two policy verdicts for one action in one turn stay two
-// records (TEN-368).
 func TestApprovalIDsAreUniqueAcrossProcessesAndPrompts(t *testing.T) {
 	b := newTestBroker(testLog())
 	prefix := "ap-" + runtrace.BootID()[:8] + "-"
@@ -540,8 +494,6 @@ func TestApprovalIDsAreUniqueAcrossProcessesAndPrompts(t *testing.T) {
 	}
 }
 
-// An outcome says why a gated action was refused: a shutdown's DenyAll and an
-// expired channel prompt are not the operator's deny (TEN-368).
 func TestApprovalOutcomesRecordTheirCause(t *testing.T) {
 	b := newTestBroker(testLog())
 	var outcomes []string
@@ -571,10 +523,8 @@ func TestApprovalOutcomesRecordTheirCause(t *testing.T) {
 	}
 }
 
-// newCats is b's New categories joined, for comparing.
 func newCats(b *Broker) string { return strings.Join(b.NewCategories(), ",") }
 
-// oldFive is a permissions map saved before egress, mcp and sandbox existed.
 func oldFive(mode string) map[string]string {
 	out := map[string]string{}
 	for _, c := range OriginalCategories {
@@ -583,8 +533,6 @@ func oldFive(mode string) map[string]string {
 	return out
 }
 
-// A save from before the marker knows only the original five: the four
-// categories updates added since are New while they ask (TEN-343).
 func TestLoadModes_FlagsNewCategories(t *testing.T) {
 	b := newTestBroker(testLog())
 	b.LoadModes(oldFive("allow"), nil)
@@ -602,12 +550,9 @@ func TestLoadModes_FlagsNewCategories(t *testing.T) {
 	}
 }
 
-// Every save since egress, mcp and sandbox arrived wrote all eight keys, so
-// a key's presence proves nothing for those: without the marker, only the
-// mode decides. Computer use came later and is in no such save.
 func TestLoadModes_AllKeysNoMarker(t *testing.T) {
 	for _, tc := range []struct{ egress, want string }{
-		{"ask", "egress,computer"}, // computer came after all eight: it has no key at all
+		{"ask", "egress,computer"},
 		{"allow", "computer"},
 	} {
 		saved := oldFive("allow")
@@ -620,7 +565,6 @@ func TestLoadModes_AllKeysNoMarker(t *testing.T) {
 	}
 }
 
-// A fresh install has nothing an update could have added behind its back.
 func TestLoadModes_FreshInstallNothingNew(t *testing.T) {
 	for _, saved := range []map[string]string{nil, {}, {"bogus": "allow"}} {
 		b := newTestBroker(testLog())
@@ -634,8 +578,6 @@ func TestLoadModes_FreshInstallNothingNew(t *testing.T) {
 	}
 }
 
-// With the marker, a category is New only when the marker leaves it out: a
-// future category is caught even though every key was saved.
 func TestLoadModes_MarkerDecides(t *testing.T) {
 	saved := oldFive("ask")
 	saved[CatEgress], saved[CatMCP], saved[CatSandbox] = "ask", "ask", "ask"
@@ -646,8 +588,6 @@ func TestLoadModes_MarkerDecides(t *testing.T) {
 	}
 }
 
-// A choice marks the category known, and the persist hook saves the marker
-// beside the modes.
 func TestSetMode_MarksKnownAndPersistsMarker(t *testing.T) {
 	b := newTestBroker(testLog())
 	b.LoadModes(oldFive("allow"), nil)
@@ -667,7 +607,6 @@ func TestSetMode_MarksKnownAndPersistsMarker(t *testing.T) {
 	if got := strings.Join(known, ","); got != "exec,write,destructive,web,send,egress" {
 		t.Fatalf("persisted marker = %q", got)
 	}
-	// Reloading what was saved keeps the choice.
 	r := newTestBroker(testLog())
 	r.LoadModes(modes, known)
 	if got := newCats(r); got != "mcp,sandbox,computer" {
@@ -675,7 +614,6 @@ func TestSetMode_MarksKnownAndPersistsMarker(t *testing.T) {
 	}
 }
 
-// "Approve always" is a choice too.
 func TestApproveAlways_MarksKnown(t *testing.T) {
 	b := NewBroker(testLog(), func(string) string { return CatEgress })
 	b.rules = nil
@@ -694,8 +632,6 @@ func TestApproveAlways_MarksKnown(t *testing.T) {
 	}
 }
 
-// pendingAsync runs ask on a goroutine, waits for its one pending item, then
-// denies it and waits for ask to return.
 func pendingAsync(t *testing.T, b *Broker, ask func()) control.PendingApproval {
 	t.Helper()
 	done := make(chan struct{})
@@ -713,8 +649,6 @@ func pendingAsync(t *testing.T, b *Broker, ask func()) control.PendingApproval {
 	return control.PendingApproval{}
 }
 
-// A pending item says which broker asked and whether "for this session" would
-// stick: only a category-mode prompt grants the category.
 func TestPending_CarriesOriginAndSessionOK(t *testing.T) {
 	ctx := context.Background()
 	b := newTestBroker(testLog())
@@ -745,7 +679,6 @@ func TestPending_CarriesOriginAndSessionOK(t *testing.T) {
 	}
 }
 
-// A session grant shows on its category until the operator sets the mode.
 func TestPermissions_ReportsSession(t *testing.T) {
 	b := newTestBroker(testLog())
 	b.rules = nil
@@ -786,17 +719,12 @@ func TestCategoryPlain_Complete(t *testing.T) {
 	}
 }
 
-// TEN-491: a command is judged by its text before its category. Command rules
-// decide per segment with a tool-level deny still binding, a destructive
-// command keeps its prompt whatever an allow says, a read-only command skips
-// the prompt (never past a category deny), and "always" on a command's prompt
-// saves its family as a rule instead of opening all of exec.
 func TestBroker_CommandRulesAndReadOnly(t *testing.T) {
 	ctx := context.Background()
 	b := newTestBroker(testLog())
 	b.rules = NewRules()
 	b.SetReadOnly(func(c string) bool { return strings.HasPrefix(c, "ls") })
-	silent := func(action, detail string) (ok bool) { // a prompt would block: a short wait proves it returned
+	silent := func(action, detail string) (ok bool) {
 		t.Helper()
 		done := make(chan bool, 1)
 		go func() { done <- b.Confirm(ctx, action, detail) }()
@@ -856,17 +784,9 @@ func TestBroker_CommandRulesAndReadOnly(t *testing.T) {
 	}
 }
 
-// TEN-534: the broker judges the whole command the dispatcher will run. The
-// dispatcher appends "  [DANGER: reason]" to a destructive command's detail,
-// and the broker used to cut the detail at the FIRST such marker for both
-// actions, so a command that wrote the marker itself was judged by the text
-// before it: `echo hi  [DANGER: x]; touch y` passed as the read-only `echo hi`,
-// walked past a deny rule on its tail and was allowed by a rule for its head.
 func TestBroker_DangerNoteCannotBeForged(t *testing.T) {
 	ctx := context.Background()
 	const forged = "echo hi  [DANGER: x]; touch made-by-the-tail"
-	// A broker with no rules, exec and destructive on ask, and an operator who
-	// answers every card with answer; asked counts the cards.
 	newBroker := func(answer control.ApprovalDecision) (*Broker, *int) {
 		b := newTestBroker(testLog())
 		b.rules = NewRules()
@@ -905,7 +825,6 @@ func TestBroker_DangerNoteCannotBeForged(t *testing.T) {
 		}
 	})
 
-	// A destructive command: the dispatcher's own note follows the command's text.
 	const dangerous = "echo hi  [DANGER: x]; rm -rf /"
 	const detail = dangerous + "  [DANGER: recursive delete of /]"
 	t.Run("os_exec_dangerous: a deny rule for the tail binds", func(t *testing.T) {
@@ -919,7 +838,7 @@ func TestBroker_DangerNoteCannotBeForged(t *testing.T) {
 	})
 	t.Run("os_exec_dangerous: an ask rule for the tail forces the card", func(t *testing.T) {
 		b, asked := newBroker(control.DenyOnce)
-		b.SetPermission(CatDestructive, "allow") // without the rule, nothing would ask
+		b.SetPermission(CatDestructive, "allow")
 		if err := b.rules.Set("os_exec(rm *)", "ask"); err != nil {
 			t.Fatal(err)
 		}
@@ -944,9 +863,8 @@ func TestBroker_DangerNoteCannotBeForged(t *testing.T) {
 			{"os_exec", "ls  [DANGER: ", "ls  [DANGER: "},
 			{"os_exec_dangerous", detail, dangerous},
 			{"os_exec_dangerous", "rm -rf /  [DANGER: recursive delete of /]", "rm -rf /"},
-			// A command that ends with the marker, then the dispatcher's note.
 			{"os_exec_dangerous", "rm -rf /  [DANGER:   [DANGER: recursive delete of /]", "rm -rf /  [DANGER: "},
-			{"os_exec_dangerous", "rm -rf x", "rm -rf x"}, // no note: the detail is the command
+			{"os_exec_dangerous", "rm -rf x", "rm -rf x"},
 		} {
 			if got, ok := execCommand(tc.action, tc.detail); !ok || got != tc.want {
 				t.Errorf("execCommand(%q, %q) = %q, %v; want %q", tc.action, tc.detail, got, ok, tc.want)

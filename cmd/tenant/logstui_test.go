@@ -13,9 +13,6 @@ import (
 	"tenant/internal/logs/store"
 )
 
-// The TUI's /logs reads the hub's store through the log book's API: the
-// newest events oldest first, a parse error, a masked detail with its Help,
-// a timeline and a live tail that ends with its context.
 func TestTUILogsControl(t *testing.T) {
 	data, _, st := logsBook(t)
 	root := filepath.Join(data, "logs")
@@ -68,6 +65,6 @@ func TestTUILogsControl(t *testing.T) {
 		t.Fatal("follow sent nothing")
 	}
 	cancel()
-	for range live { // closes once the context is done
+	for range live {
 	}
 }

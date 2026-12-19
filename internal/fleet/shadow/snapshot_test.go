@@ -20,7 +20,6 @@ const (
 	otherKeyID = "ffffffffffffffffffffffffffffffff"
 )
 
-// sealed is a snapshot of someMemory under a fresh key, and what made it.
 type sealedFixture struct {
 	key       *Key
 	recovery  *Key
@@ -57,7 +56,6 @@ func (f *sealedFixture) open(blob []byte, k *Key, host string) (*snapshot, error
 	return openSnapshot(context.Background(), bytes.NewReader(blob), k, host)
 }
 
-// craft builds a snapshot by hand: any first line, any content.
 func craft(t testing.TB, by *Key, header string, to []age.Recipient, level int, parts ...[]byte) []byte {
 	t.Helper()
 	var out bytes.Buffer
@@ -80,13 +78,12 @@ func craft(t testing.TB, by *Key, header string, to []age.Recipient, level int, 
 	if err := enc.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if by == nil { // made by someone who could encrypt and could not authenticate
+	if by == nil {
 		return out.Bytes()
 	}
 	return authenticate(t, by, out.Bytes())
 }
 
-// authenticate appends by's authenticator to body, as seal does.
 func authenticate(t testing.TB, by *Key, body []byte) []byte {
 	t.Helper()
 	h, done, err := by.mac()
@@ -118,7 +115,6 @@ func TestSnapshot_RoundTrip(t *testing.T) {
 		if !validHash(Hash(f.blob)) || Hash(f.blob) != Hash(bytes.Clone(f.blob)) {
 			t.Fatal("Hash is not a stable SHA-256")
 		}
-		// Encryption is randomized: the same memory sealed twice is two snapshots.
 		if again, _ := seal(f.meta, f.ep, f.sem, f.to, f.key); Hash(again) == Hash(f.blob) {
 			t.Fatal("two seals of the same memory are byte-identical")
 		}
@@ -141,7 +137,6 @@ func TestSnapshot_RoundTrip(t *testing.T) {
 			}
 			s.close()
 		}
-		// Nothing of the memory is readable in the snapshot.
 		for _, plain := range []string{"nginx", "haproxy", "SQLite format 3", "web1", `"host"`, f.content, testHost} {
 			if bytes.Contains(f.blob, []byte(plain)) {
 				t.Errorf("the snapshot shows %q in the clear", plain)
@@ -150,8 +145,6 @@ func TestSnapshot_RoundTrip(t *testing.T) {
 	}
 }
 
-// Whatever is done to a snapshot's bytes, it is refused or it is the same
-// memory. It is never something else.
 func TestSnapshot_RefusesAlteredBytes(t *testing.T) {
 	f := newSealed(t, false)
 	header := bytes.IndexByte(f.blob, '\n') + 1
@@ -167,8 +160,6 @@ func TestSnapshot_RefusesAlteredBytes(t *testing.T) {
 			t.Errorf("%s: %v, want ErrDamaged or ErrForeignKey", what, err)
 		}
 	}
-	// One bit flipped, at every byte of the first line and of age's header,
-	// and at steps through the payload to its last byte.
 	positions := []int{len(f.blob) - 1, len(f.blob) - 2, len(f.blob) - 17, len(f.blob) / 2}
 	for i := 0; i < min(header+400, len(f.blob)); i++ {
 		positions = append(positions, i)
@@ -181,7 +172,6 @@ func TestSnapshot_RefusesAlteredBytes(t *testing.T) {
 		blob[i] ^= 0x04
 		check(fmt.Sprintf("bit flipped at byte %d of %d", i, len(blob)), blob)
 	}
-	// Cut short anywhere.
 	for _, n := range []int{0, 1, header - 1, header, header + 1, header + 50, header + 250, len(f.blob) / 2, len(f.blob) - 17, len(f.blob) - 16, len(f.blob) - 1} {
 		check(fmt.Sprintf("cut to %d of %d bytes", n, len(f.blob)), f.blob[:n])
 	}
@@ -202,14 +192,11 @@ func TestSnapshot_Refusals(t *testing.T) {
 	inner := metaLine(t, f.meta, f.ep, f.sem)
 	other := testKey(t)
 
-	// A database that decrypts, that SQLite will open, and that is not sound.
 	corrupt := bytes.Clone(f.sem)
 	pageSize := int(binary.BigEndian.Uint16(corrupt[16:18]))
-	for i := pageSize; i < 2*pageSize; i++ { // the second page: the root of a table
+	for i := pageSize; i < 2*pageSize; i++ {
 		corrupt[i] = 0x5a
 	}
-	// And one whose pages are all in order and whose content breaks its own
-	// rules, which only the integrity check's report says.
 	unsound, err := openMem(context.Background(), f.sem, false)
 	must(t, err)
 	_, err = unsound.Exec(`PRAGMA ignore_check_constraints = ON; CREATE TABLE ruled (x CHECK (x > 0)); INSERT INTO ruled VALUES (-1)`)
@@ -225,8 +212,6 @@ func TestSnapshot_Refusals(t *testing.T) {
 		key  *Key
 		want error
 	}{
-		// The key id says it is not ours. It is not tried, even though this
-		// one was in fact encrypted to our key and would have opened.
 		"another key's id on a snapshot that would open": {
 			craft(t, nil, line(otherKeyID, 7), f.to, gzip.DefaultCompression, metaLine(t, meta{Host: testHost, KeyID: otherKeyID, Gen: 7}, f.ep, f.sem), f.ep, f.sem),
 			f.key, ErrForeignKey},
@@ -284,8 +269,6 @@ func TestSnapshot_Refusals(t *testing.T) {
 			s.close()
 		}
 		if name == "the two databases swapped" {
-			// Each database is whole, so this opens: what a database holds is
-			// the stores' business. It is here to show it does no harm.
 			if err != nil {
 				t.Errorf("%s: %v", name, err)
 			}
@@ -299,7 +282,6 @@ func TestSnapshot_Refusals(t *testing.T) {
 	if _, err := f.open(f.blob, f.key, "m00000000000000ff"); !errors.Is(err, ErrDamaged) {
 		t.Errorf("opened as another machine's: %v", err)
 	}
-	// seal refuses to write what open would refuse to read.
 	for name, m := range map[string]meta{
 		"no machine":        {KeyID: f.key.ID(), Gen: 1},
 		"a path as machine": {Host: "../x", KeyID: f.key.ID(), Gen: 1},
@@ -343,12 +325,12 @@ func TestPeek(t *testing.T) {
 		}
 	}
 	for _, line := range []string{
-		"", "\n", good + "1", // no line end
+		"", "\n", good + "1",
 		good + "\n", good + "01\n", good + "+1\n", good + "-1\n", good + " 1\n", good + "1 \n", good + "1\r\n",
 		good + "0x10\n", good + "1e3\n", good + "１\n",
-		good + "9223372036854775808\n",  // one past the largest
-		good + "18446744073709551615\n", // the largest uint64
-		good + "18446744073709551616\n", // overflows it
+		good + "9223372036854775808\n",
+		good + "18446744073709551615\n",
+		good + "18446744073709551616\n",
 		good + "99999999999999999999999999\n",
 		snapMagic + " " + strings.ToUpper(id) + " 1\n",
 		snapMagic + " " + id[:30] + " 1\n",
@@ -356,7 +338,7 @@ func TestPeek(t *testing.T) {
 		snapMagic + " " + id[:30] + "zz 1\n",
 		snapMagic + "  " + id + " 1\n",
 		snapMagic + "\t" + id + " 1\n",
-		"tenant-fleet-snapshot/1 " + id + " 1\n", // the format before the authenticator
+		"tenant-fleet-snapshot/1 " + id + " 1\n",
 		"tenant-fleet-snapshot/3 " + id + " 1\n",
 		" " + good + "1\n",
 		good + "1" + strings.Repeat(" ", 200) + "\n",
@@ -381,13 +363,11 @@ func TestValidHost(t *testing.T) {
 	}
 }
 
-// The child's copy: the vectors are gone from the bytes, the rest is there.
 func TestWithoutEmbeddings(t *testing.T) {
 	ctx := context.Background()
 	p := newTestPair(t, nil, nil)
 	fillSynthetic(t, p.es, p.ss, 40, 20)
 	ep, sem := p.images(t)
-	// What the first episode's vector looks like on disk.
 	var vector []byte
 	must(t, p.ep.QueryRow(`SELECT embedding FROM episodes WHERE id = 1`).Scan(&vector))
 	if len(vector) != synthDim*4 || !bytes.Contains(ep, vector[:64]) {
@@ -412,15 +392,12 @@ func TestWithoutEmbeddings(t *testing.T) {
 	if n != 40 || withVec != 0 {
 		t.Errorf("%d facts, %d with a vector; want 40 and 0", n, withVec)
 	}
-	// The copy is a working store: keyword search finds what was there, and a
-	// re-embed fills the vectors in again.
 	hits, err := c.es.Search(ctx, episodicQuery("nginx"))
 	must(t, err)
 	if len(hits) == 0 {
 		t.Error("keyword search finds nothing in the copy")
 	}
 	must(t, c.es.UpdateEmbedding(ctx, 1, testVec(1), "embedder"))
-	// The original is untouched.
 	var still int
 	must(t, p.ep.QueryRow(`SELECT count(*) FROM episodes WHERE length(embedding) > 0`).Scan(&still))
 	if still != 20 {
@@ -447,7 +424,6 @@ func FuzzPeek(f *testing.F) {
 			}
 			return
 		}
-		// Accepted means: exactly the one spelling that is written.
 		if want := appendHeader(nil, keyID, gen); !bytes.HasPrefix(blob, want) {
 			t.Fatalf("%q was read as %q", blob[:min(len(blob), 100)], want)
 		}
@@ -488,8 +464,6 @@ func FuzzParseMeta(f *testing.F) {
 	})
 }
 
-// FuzzOpenSnapshot feeds openSnapshot arbitrary bytes under one fixed key.
-// Whatever opens must be exactly the memory that was sealed.
 func FuzzOpenSnapshot(f *testing.F) {
 	fx := newSealed(f, false)
 	header := bytes.IndexByte(fx.blob, '\n') + 1
@@ -500,8 +474,6 @@ func FuzzOpenSnapshot(f *testing.F) {
 	f.Add(craft(f, nil, string(appendHeader(nil, otherKeyID, 7)), fx.to, gzip.DefaultCompression, metaLine(f, fx.meta, fx.ep, fx.sem), fx.ep, fx.sem))
 	f.Add(craft(f, fx.key, string(fx.blob[:header]), fx.to, gzip.DefaultCompression, []byte("{}\n")))
 	f.Add([]byte{})
-	// Cut short, the authenticator moved to the front, a wrong authenticator,
-	// the first version's spelling, and a body signed by another key.
 	f.Add(fx.blob[:len(fx.blob)-macSize])
 	f.Add(append(bytes.Clone(fx.blob[len(fx.blob)-macSize:]), fx.blob[:len(fx.blob)-macSize]...))
 	f.Add(append(bytes.Clone(fx.blob[:len(fx.blob)-macSize]), make([]byte, macSize)...))

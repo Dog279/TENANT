@@ -11,8 +11,6 @@ type thematicBreakParser struct {
 
 var defaultThematicBreakParser = &thematicBreakParser{}
 
-// NewThematicBreakParser returns a new BlockParser that
-// parses thematic breaks.
 func NewThematicBreakParser() BlockParser {
 	return defaultThematicBreakParser
 }
@@ -63,7 +61,6 @@ func (b *thematicBreakParser) Continue(_ ast.Node, _ text.Reader, _ Context) Sta
 }
 
 func (b *thematicBreakParser) Close(_ ast.Node, _ text.Reader, _ Context) {
-	// nothing to do
 }
 
 func (b *thematicBreakParser) CanInterruptParagraph() bool {

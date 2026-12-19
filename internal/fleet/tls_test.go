@@ -37,7 +37,6 @@ func TestMintIdentity(t *testing.T) {
 	if again.Fingerprint != id.Fingerprint {
 		t.Error("loading the identity gave another certificate")
 	}
-	// Minting again replaces the identity: a new key, a new machine.
 	if other := must(MintIdentity(path))(t); other.Fingerprint == id.Fingerprint {
 		t.Error("a second mint kept the old certificate")
 	} else if now := must(LoadIdentity(path))(t); now.Fingerprint != other.Fingerprint {
@@ -47,7 +46,6 @@ func TestMintIdentity(t *testing.T) {
 
 func TestLoadIdentityRefusals(t *testing.T) {
 	dir := t.TempDir()
-	// A missing identity is reported, never replaced by a fresh one.
 	if _, err := LoadIdentity(ChildIdentityPath(dir)); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("missing identity: err = %v, want fs.ErrNotExist", err)
 	}
@@ -87,8 +85,6 @@ func TestParseFingerprint(t *testing.T) {
 	if _, err := parseFingerprint(good); err != nil {
 		t.Fatal(err)
 	}
-	// A SHA-256, what a certificate was pinned by before the cnsa profile,
-	// is no fingerprint either.
 	for _, bad := range []string{
 		"", "0a", good[:95], good + "0", strings.ToUpper(good), "zz" + good[2:], " " + good[1:],
 		strings.Repeat("0a:", 32) + "0", good[:64],
@@ -99,8 +95,6 @@ func TestParseFingerprint(t *testing.T) {
 	}
 }
 
-// No fleet TLS configuration can be built without an identity, a pin and a
-// store: there is nothing to fall back to.
 func TestTLSConfigsCannotBeBuiltOpen(t *testing.T) {
 	m := newMaster(t)
 	child := newIdentity(t)
@@ -129,7 +123,6 @@ func TestTLSConfigsCannotBeBuiltOpen(t *testing.T) {
 		t.Error("MasterTLS without a store must fail")
 	}
 
-	// What can be built demands TLS 1.3 and a certificate from the other side.
 	link := must(MasterLinkTLS(m.id, m.store))(t)
 	enroll := must(MasterEnrollTLS(m.id))(t)
 	both := must(MasterTLS(m.id, m.store))(t)
@@ -144,7 +137,6 @@ func TestTLSConfigsCannotBeBuiltOpen(t *testing.T) {
 	}
 }
 
-// The handshake matrix, over real loopback TLS.
 func TestLinkHandshake(t *testing.T) {
 	m := newMaster(t)
 	confirmed, confirmedID := m.add(t, "confirmed", StateConfirmed)
@@ -156,8 +148,6 @@ func TestLinkHandshake(t *testing.T) {
 	link := must(MasterLinkTLS(m.id, m.store))(t)
 	dial := func(id Identity) *tls.Config { return must(ChildTLS(id, m.id.Fingerprint))(t) }
 
-	// A pinned machine gets through, and the master knows which one it is
-	// from the connection alone. Knowing is not permission: Check decides.
 	for _, tc := range []struct {
 		name  string
 		id    Identity
@@ -189,7 +179,6 @@ func TestLinkHandshake(t *testing.T) {
 		t.Errorf("a pending machine's answer is %q, want it to say %q", ErrPending, WaitingForConfirmation)
 	}
 
-	// Everything else is dropped by the master during the handshake.
 	old := tls.Config{MinVersion: tls.VersionTLS12, MaxVersion: tls.VersionTLS12}
 	tls12 := dial(confirmedID)
 	tls12.MinVersion, tls12.MaxVersion = old.MinVersion, old.MaxVersion
@@ -198,7 +187,7 @@ func TestLinkHandshake(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		client *tls.Config
-		want   string // in the server's error
+		want   string
 	}{
 		{"a certificate that is not pinned", dial(stranger), ErrUnknown.Error()},
 		{"a revoked machine", dial(revokedID), ErrRevoked.Error()},
@@ -216,8 +205,6 @@ func TestLinkHandshake(t *testing.T) {
 		})
 	}
 
-	// A machine revoked or paused after it connected once is judged again at
-	// its next handshake.
 	if err := m.store.Revoke(confirmed.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +218,6 @@ func TestChildRefusesTheWrongMaster(t *testing.T) {
 	_, childID := m.add(t, "box", StateConfirmed)
 	link := must(MasterLinkTLS(m.id, m.store))(t)
 
-	// Pinned to another master's certificate.
 	other := newIdentity(t)
 	state, serverErr, clientErr := handshake(t, link, must(ChildTLS(childID, other.Fingerprint))(t))
 	if clientErr == nil || !strings.Contains(clientErr.Error(), "not the master") {
@@ -241,14 +227,12 @@ func TestChildRefusesTheWrongMaster(t *testing.T) {
 		t.Error("the master saw a finished handshake")
 	}
 
-	// A master that only speaks TLS 1.2.
 	weak := link.Clone()
 	weak.MinVersion, weak.MaxVersion = tls.VersionTLS12, tls.VersionTLS12
 	if _, _, clientErr := handshake(t, weak, must(ChildTLS(childID, m.id.Fingerprint))(t)); clientErr == nil {
 		t.Error("the child accepted a TLS 1.2 master")
 	}
 
-	// The right master, with a certificate past its ten years.
 	dir := t.TempDir()
 	if err := secrets.WriteFile(MasterIdentityPath(dir), expiredPEM(t)); err != nil {
 		t.Fatal(err)
@@ -271,9 +255,6 @@ func TestMasterRefusesAnExpiredChildCertificate(t *testing.T) {
 	}
 }
 
-// The enroll configuration is the only one that lets a certificate through
-// that is not pinned; the link's never does, whatever name the client asks
-// for.
 func TestOnlyTheEnrollEndpointTakesAnUnpinnedCertificate(t *testing.T) {
 	m := newMaster(t)
 	_, pinnedID := m.add(t, "box", StateConfirmed)
@@ -301,7 +282,6 @@ func TestOnlyTheEnrollEndpointTakesAnUnpinnedCertificate(t *testing.T) {
 		t.Error("the link let a certificate through that is not pinned")
 	}
 
-	// One port for both: the server name picks the rule.
 	if connects(both, asLink(stranger)) != nil {
 		t.Error("one port: a certificate that is not pinned got in by the link's name")
 	}
@@ -309,7 +289,6 @@ func TestOnlyTheEnrollEndpointTakesAnUnpinnedCertificate(t *testing.T) {
 	if state == nil {
 		t.Fatal("one port: the enroll name did not reach the enroll rule")
 	}
-	// It is through the handshake and is still nobody to the link.
 	if _, err := m.store.Identify(state); !errors.Is(err, ErrUnknown) {
 		t.Errorf("Identify of a new machine = %v, want ErrUnknown", err)
 	}
@@ -317,7 +296,6 @@ func TestOnlyTheEnrollEndpointTakesAnUnpinnedCertificate(t *testing.T) {
 		t.Error("one port: a pinned machine was refused")
 	}
 
-	// Enrollment switched off: the one port has no way in for a stranger.
 	if err := m.store.SetEnrollOpen(false); err != nil {
 		t.Fatal(err)
 	}
@@ -327,7 +305,6 @@ func TestOnlyTheEnrollEndpointTakesAnUnpinnedCertificate(t *testing.T) {
 	if connects(both, asLink(pinnedID)) == nil {
 		t.Error("switching enrollment off closed the link")
 	}
-	// The enroll rule still refuses TLS 1.2, no certificate and an expired one.
 	weak := asEnroll(stranger)
 	weak.MinVersion, weak.MaxVersion = tls.VersionTLS12, tls.VersionTLS12
 	bare := asEnroll(stranger)

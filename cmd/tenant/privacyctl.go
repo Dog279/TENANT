@@ -36,8 +36,6 @@ Retention classes: episodes, facts, archive, usage, research, screenshots,
 relay_inbox, eval_artifacts, and runs, route_log and logs, whose settings live
 under runs.max_age_days, route.log_retention_days and logs.retention_days.`
 
-// cmdPrivacy is `tenant privacy` (TEN-309): retention by data class, export,
-// and selective deletion with a preview.
 func cmdPrivacy(ctx context.Context, args []string) error {
 	verb := "status"
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
@@ -63,8 +61,6 @@ func cmdPrivacy(ctx context.Context, args []string) error {
 	return fmt.Errorf("unknown privacy command %q\n%s", verb, privacyUsage)
 }
 
-// privacyDirs parses the common flags and resolves the directories without
-// merging the model config, which privacy commands never need.
 func privacyDirs(fs *flag.FlagSet, c *commonFlags, args []string) (privacy.Data, *launchConfig, error) {
 	if err := fs.Parse(args); err != nil {
 		return privacy.Data{}, nil, err
@@ -79,25 +75,22 @@ func privacyDirs(fs *flag.FlagSet, c *commonFlags, args []string) (privacy.Data,
 	if err != nil {
 		lc = &launchConfig{}
 	}
-	c.lc = lc // logs.dir moves the log book
+	c.lc = lc
 	return privacy.Data{DataDir: c.dataDir, ConfigDir: c.cfgDir, LogsDir: c.logsRoot()}, lc, nil
 }
 
-// retentionRow is one class in the status view and the retention setter.
 type retentionRow struct {
 	class   string
-	days    int // effective; 0 = forever
+	days    int
 	setting string
 }
 
-// Existing settings that already bound some classes.
 const (
 	classRuns     = "runs"
 	classRouteLog = "route_log"
 	classLogs     = "logs"
 )
 
-// retentionRows lists every class with its effective retention.
 func retentionRows(lc *launchConfig) []retentionRow {
 	var rows []retentionRow
 	for _, c := range privacy.Classes {
@@ -131,7 +124,6 @@ func retentionRows(lc *launchConfig) []retentionRow {
 	return rows
 }
 
-// privacyDays is a privacy class's effective retention in days, 0 = forever.
 func privacyDays(lc *launchConfig, c privacy.Class) int {
 	d := 0
 	if lc != nil {
@@ -151,7 +143,6 @@ func privacyDays(lc *launchConfig, c privacy.Class) int {
 	return d
 }
 
-// retentionFromConfig is the retention the pruner applies.
 func retentionFromConfig(lc *launchConfig) privacy.Retention {
 	r := privacy.Retention{}
 	for _, c := range privacy.Classes {
@@ -162,7 +153,6 @@ func retentionFromConfig(lc *launchConfig) privacy.Retention {
 	return r
 }
 
-// relayInboxKeep is how long relay attachments are kept; 0 keeps them.
 func relayInboxKeep(cfgDir string) time.Duration {
 	lc, err := loadLaunchConfig(cfgDir)
 	if err != nil {
@@ -244,7 +234,6 @@ func countOf(counts map[string]int, key, unit string) string {
 	return fmt.Sprintf("%d %s", n, unit)
 }
 
-// dirSize counts the regular files under dir and their total size.
 func dirSize(dir string) (int, int64) {
 	n, total := 0, int64(0)
 	_ = filepath.WalkDir(dir, func(p string, e fs.DirEntry, err error) error {
@@ -283,7 +272,6 @@ func cmdPrivacyRetention(ctx context.Context, args []string, out io.Writer) erro
 	case classRuns:
 		set = func(lc *launchConfig) { lc.Runs.MaxAgeDays = days }
 	case classRouteLog:
-		// Saving validates the bound (3650 days) with the route config.
 		set = func(lc *launchConfig) {
 			if lc.Route == nil {
 				lc.Route = &routeConfig{}
@@ -310,25 +298,24 @@ func cmdPrivacyRetention(ctx context.Context, args []string, out io.Writer) erro
 			case days > 0:
 				lc.Privacy.RetentionDays[class] = days
 			case class == string(privacy.RelayInbox):
-				lc.Privacy.RetentionDays[class] = -1 // its default is 30 days
+				lc.Privacy.RetentionDays[class] = -1
 			default:
 				delete(lc.Privacy.RetentionDays, class)
 			}
 		}
 	}
-	defer fileEvents(c)() // config.json's change record
+	defer fileEvents(c)()
 	if err := persistLaunchConfig(c.cfgDir, nil, set); err != nil {
 		return err
 	}
 	also := "; `tenant privacy prune` applies it now."
-	if class == classLogs { // the log book prunes itself; that command doesn't reach it
+	if class == classLogs {
 		also = "."
 	}
 	fmt.Fprintf(out, "%s: kept %s. A running Tenant applies it at its next daily prune%s\n", class, keptFor(max(days, 0)), also)
 	return nil
 }
 
-// confirm asks on in unless yes is set; a non-interactive run needs --yes.
 func confirm(in io.Reader, out io.Writer, yes bool, question string) error {
 	if yes {
 		return nil
@@ -383,9 +370,6 @@ func cmdPrivacyPrune(ctx context.Context, args []string, in io.Reader, out io.Wr
 	return nil
 }
 
-// auditDeletion files the Security record of a privacy deletion: what it
-// removed, kind by kind, even when it stopped part way. One that removed
-// nothing files nothing.
 func auditDeletion(ctx context.Context, reason privacy.Reason, res *privacy.Result, err error, actor, surface string) {
 	if res == nil || len(res.Items) == 0 {
 		return
@@ -413,7 +397,6 @@ func printResult(out io.Writer, res *privacy.Result) {
 	}
 }
 
-// int64List is a repeatable integer flag.
 type int64List []int64
 
 func (l *int64List) String() string { return fmt.Sprint(*l) }
@@ -428,7 +411,6 @@ func (l *int64List) Set(v string) error {
 	return nil
 }
 
-// parseDay accepts YYYY-MM-DD (local midnight) or RFC 3339.
 func parseDay(s string) (time.Time, error) {
 	if t, err := time.ParseInLocation("2006-01-02", s, time.Local); err == nil {
 		return t, nil
@@ -484,9 +466,6 @@ func cmdPrivacyForget(ctx context.Context, args []string, in io.Reader, out io.W
 	}
 	nothing := (plan == nil || plan.Empty()) && connectorsEmpty(connPlan)
 	if nothing {
-		// A machine's memory can hold what the master's own does not (what a
-		// machine returned is in its memory and not in the master's
-		// episodes); it is searched by the process that holds the fleet.
 		fleetSel, err := fleetForgetSelector(d, sel)
 		if _, kerr := os.Lstat(fleet.KeyPath(c.cfgDir)); err != nil || kerr != nil || fleetSel.Empty() {
 			fmt.Fprintln(out, "Nothing matches; nothing to forget.")
@@ -519,8 +498,6 @@ func cmdPrivacyForget(ctx context.Context, args []string, in io.Reader, out io.W
 		return err
 	}
 	if plan != nil {
-		// What the fleet's machines' memory has of it (TEN-532), found while
-		// the master's episodes that name it are still there.
 		fleetSel, ferr := fleetForgetSelector(d, sel)
 		res, err := plan.Apply(ctx)
 		auditDeletion(ctx, plan.Reason, res, err, actorOperator, surfaceCLI)
@@ -600,9 +577,6 @@ func cmdPrivacyExport(ctx context.Context, args []string, out io.Writer) error {
 	return nil
 }
 
-// startRetention prunes by the configured retention in a live process: once
-// a few minutes after start, then daily. Classes without a retention period
-// are never touched.
 func startRetention(ctx context.Context, c *commonFlags) {
 	go func() {
 		t := time.NewTimer(3 * time.Minute)
@@ -613,14 +587,12 @@ func startRetention(ctx context.Context, c *commonFlags) {
 				return
 			case <-t.C:
 			}
-			_ = runRetention(ctx, c) // the sweep's activity records a failure
+			_ = runRetention(ctx, c)
 			t.Reset(24 * time.Hour)
 		}
 	}()
 }
 
-// runRetention is one sweep, an activity in the privacy log; the deletion it
-// runs counts what it removed.
 func runRetention(ctx context.Context, c *commonFlags) (err error) {
 	lc, err := loadLaunchConfig(c.cfgDir)
 	r := retentionFromConfig(lc)
@@ -629,8 +601,6 @@ func runRetention(ctx context.Context, c *commonFlags) (err error) {
 	if err != nil {
 		return fmt.Errorf("skipped: config.json is unreadable: %w", err)
 	}
-	// The log book prunes itself; hand it the retention in force now, so
-	// `tenant privacy retention set logs` reaches a running Tenant.
 	if h := logs.Default(); h != nil {
 		h.SetRetention(logsRetention(lc.Logs))
 	}

@@ -14,13 +14,6 @@ import (
 	"tenant/internal/uicomp"
 )
 
-// componentLines draws a ui_render call as the component it names (TEN-517):
-// a table through lipgloss's table with the Markdown renderer's styles, steps
-// as marked lines. The component is the answer, not a tool detail, so it is
-// always open and Ctrl+O does not fold it; it is drawn at the call, from the
-// arguments (they arrive complete). A call whose arguments do not validate,
-// or that failed, is not a component: the caller draws the ordinary row,
-// which shows the error the model got.
 func (m *model) componentLines(t toolRow, w int) (string, bool) {
 	if t.name != uicomp.ToolName || t.isErr {
 		return "", false
@@ -95,20 +88,13 @@ func (m *model) componentLines(t toolRow, w int) (string, bool) {
 	return strings.Join(lines, "\n"), true
 }
 
-// componentPrompt is the latest turn's choices or form while it waits for the
-// operator (TEN-518): a number answers choices; a form asks for one field at
-// a time and sends the filled template. Only the latest turn's component is
-// interactive; older ones render static.
 type componentPrompt struct {
 	c    uicomp.Component
 	id   string
 	vals map[string]string
-	i    int // the next form field
+	i    int
 }
 
-// armComponent runs when a turn ends: the newest ui_render call that
-// validated and is a choices or a form becomes the one waiting for an
-// answer. Tables and steps wait for nothing.
 func (m *model) armComponent() {
 	m.comp = nil
 	n := len(m.msgs)
@@ -133,9 +119,6 @@ func (m *model) armComponent() {
 	}
 }
 
-// formNext asks for the next field, or sends the filled form. A select is an
-// arrow-key picker; the rest are typed. /cancel (slashCancel) and the
-// picker's Esc leave with nothing sent.
 func (m *model) formNext() tea.Cmd {
 	cp := m.comp
 	if cp == nil {
@@ -155,7 +138,7 @@ func (m *model) formNext() tea.Cmd {
 	fl := f.Fields[cp.i]
 	record := func(v string) tea.Cmd {
 		if m.comp != cp {
-			return nil // cancelled or replaced meanwhile
+			return nil
 		}
 		cp.vals[fl.Name] = strings.TrimSpace(v)
 		cp.i++

@@ -30,8 +30,6 @@ import (
 	"tenant/internal/version"
 )
 
-// buildFakeBin builds testdata/fakebin for this OS: the `tenant` a release
-// archive carries, answering `version` from TENANT_FAKE_VERSION.
 func buildFakeBin(t *testing.T) []byte {
 	t.Helper()
 	if testing.Short() {
@@ -50,8 +48,6 @@ func buildFakeBin(t *testing.T) []byte {
 	return b
 }
 
-// releaseArchive packs bin the way GoReleaser does for this OS: a flat
-// tar.gz, or a zip on Windows.
 func releaseArchive(t *testing.T, bin []byte) []byte {
 	t.Helper()
 	var buf bytes.Buffer
@@ -83,19 +79,17 @@ func releaseArchive(t *testing.T, bin []byte) []byte {
 	return buf.Bytes()
 }
 
-// fakeRelease is one httptest server playing GitHub (the release API and
-// asset downloads for repo o/r) and the hub (/api/status).
 type fakeRelease struct {
 	srv     *httptest.Server
 	archive []byte
 	sums    string
-	assets  map[string][]byte // more assets of the release, by name (set before the run)
+	assets  map[string][]byte
 
 	mu         sync.Mutex
-	hubVersion string   // what /api/status reports
-	badSums    bool     // serve a checksums.txt that does not match
-	auth       []string // Authorization headers the release API saw
-	paths      []string // every request's path, in order
+	hubVersion string
+	badSums    bool
+	auth       []string
+	paths      []string
 }
 
 func newFakeRelease(t *testing.T, tag string, archive []byte) *fakeRelease {
@@ -121,8 +115,6 @@ func newFakeRelease(t *testing.T, tag string, archive []byte) *fakeRelease {
 		case r.URL.Path == "/repos/o/r/releases/latest" || r.URL.Path == "/repos/o/r/releases/tags/"+tag:
 			_ = json.NewEncoder(w).Encode(map[string]any{"tag_name": tag, "assets": list})
 		case r.URL.Path == "/repos/o/r/releases":
-			// Every release, as a computer on a prerelease asks: an older one
-			// first, this one, and an alpha of a later version.
 			_ = json.NewEncoder(w).Encode([]map[string]any{{"tag_name": "v0.1.0", "assets": []string{}}, {"tag_name": tag, "assets": list},
 				{"tag_name": "v99.0.0-alpha.1", "assets": []string{}}})
 		case f.assets[strings.TrimPrefix(r.URL.Path, "/assets/")] != nil:
@@ -151,8 +143,6 @@ func newFakeRelease(t *testing.T, tag string, archive []byte) *fakeRelease {
 	return f
 }
 
-// releaseBuild makes this test binary look like release v of o/r until the
-// test ends, with no dogfooding environment leaking in.
 func releaseBuild(t *testing.T, v string) {
 	t.Helper()
 	pv, pd, pr := version.Version, version.Dirty, version.Repo
@@ -162,11 +152,9 @@ func releaseBuild(t *testing.T, v string) {
 	t.Setenv("GITHUB_TOKEN", "")
 }
 
-// install is a fake install: an old binary, a config dir, a data dir with
-// something in it, and a recorder in place of the service restart.
 type install struct {
 	exe, cfg, data string
-	restarts       []bool // the now flag of each restart
+	restarts       []bool
 	out            bytes.Buffer
 }
 
@@ -205,11 +193,6 @@ func exitCodeOf(err error) int {
 	return 0
 }
 
-// noSigning turns the macOS signing step off for a test that is not about
-// it. On a Mac the update would otherwise run codesign through the tests'
-// stand-in for the service manager, which refuses every command ("codesign
-// --sign: no service manager under test", first seen on CI's macOS runner).
-// TestUpdateSignsTheNewBinaryFirst is the test of that step.
 func noSigning(t *testing.T) {
 	t.Helper()
 	prev := signsBinaries
@@ -217,11 +200,6 @@ func noSigning(t *testing.T) {
 	t.Cleanup(func() { signsBinaries = prev })
 }
 
-// The flow against a fake release and hub: what each outcome leaves on
-// disk, prints, and asks of the service.
-// slowFirstRun makes the fake binary take d to answer, and sets when the
-// update says it is waiting for a first run and when it gives up on one,
-// until the test ends.
 func slowFirstRun(t *testing.T, d string, slow, limit time.Duration) {
 	t.Helper()
 	t.Setenv("TENANT_FAKE_SLOW", d)
@@ -240,29 +218,26 @@ func TestUpdateFlow(t *testing.T) {
 	t.Cleanup(func() { updatePoll, updateHealth = prevPoll, prevHealth })
 
 	for _, tc := range []struct {
-		name      string
-		running   string // version.Version
-		hub       string // what /api/status reports
-		opts      updateOpts
-		stdin     string
-		noService bool
-		prep      func(t *testing.T, f *fakeRelease)
-		code      int
-		out       string // in stdout
-		errText   string // in the error
-		swapped   bool   // the exe is the new binary
-		prev      bool   // tenant.prev holds the old one
-		backup    bool   // the pre-update backup was written
-		restarts  []bool
-		untouched bool   // nothing was fetched and no staging folder was made
-		path      string // a request path the release API must have seen
-		auth      string // an Authorization header it must have seen
-		// restartErr fails the service's restart, after it removes the
-		// previous binary when noPrev (only the first when failOnce); marker
-		// says the update's marker is left.
+		name                     string
+		running                  string
+		hub                      string
+		opts                     updateOpts
+		stdin                    string
+		noService                bool
+		prep                     func(t *testing.T, f *fakeRelease)
+		code                     int
+		out                      string
+		errText                  string
+		swapped                  bool
+		prev                     bool
+		backup                   bool
+		restarts                 []bool
+		untouched                bool
+		path                     string
+		auth                     string
 		restartErr               error
 		noPrev, marker, failOnce bool
-		noHub                    bool // no running Tenant answers before the swap
+		noHub                    bool
 	}{
 		{name: "happy path", running: "1.0.0", hub: "9.9.9", opts: updateOpts{yes: true},
 			out: "updated 1.0.0 -> 9.9.9", swapped: true, prev: true, backup: true, restarts: []bool{false}},
@@ -276,27 +251,18 @@ func TestUpdateFlow(t *testing.T) {
 			prep: func(_ *testing.T, f *fakeRelease) { f.badSums = true }, code: 1, errText: "sha256 mismatch"},
 		{name: "smoke failure", running: "1.0.0", hub: "9.9.9", opts: updateOpts{yes: true},
 			prep: func(t *testing.T, _ *fakeRelease) { t.Setenv("TENANT_FAKE_FAIL", "1") }, code: 1, errText: "smoke test"},
-		// The new binary's first run may take long (TEN-641): the update says
-		// that it is waiting and goes on. One that never answers is stopped,
-		// and the error says that it was, not "exit status 1".
 		{name: "a first run that takes long is waited for", running: "1.0.0", hub: "9.9.9", opts: updateOpts{yes: true},
 			prep: func(t *testing.T, _ *fakeRelease) { slowFirstRun(t, "1500ms", 100*time.Millisecond, time.Minute) },
 			out:  "the new binary has not answered in 100ms, on its first run here: waiting for it, for up to 1m0s in all", swapped: true, prev: true, backup: true, restarts: []bool{false}},
 		{name: "a first run that never answers is stopped", running: "1.0.0", hub: "9.9.9", opts: updateOpts{yes: true},
 			prep: func(t *testing.T, _ *fakeRelease) { slowFirstRun(t, "1m", 100*time.Millisecond, time.Second) },
 			code: 1, errText: "version: it did not answer within 1s and was stopped"},
-		// A restart that fails puts the previous binary back (TEN-636), and
-		// says so; if that fails too, it says that, and the marker stays.
-		// A failed service restart may have stopped Tenant: the old binary,
-		// put back, is started again, and the error says how that went.
 		{name: "a failed restart rolls back", running: "1.0.0", hub: "9.9.9", opts: updateOpts{yes: true}, restartErr: errors.New("the service manager said no"), failOnce: true,
 			code: 1, errText: "the service manager said no; Tenant was not restarted on 9.9.9, so the previous binary was put back, and 1.0.0 was started again; if the new version migrated data, restore with:",
 			backup: true, restarts: []bool{false, true}},
 		{name: "a failed restart rolls back, and the old binary does not start either", running: "1.0.0", hub: "9.9.9", opts: updateOpts{yes: true}, restartErr: errors.New("the service manager said no"),
 			code: 1, errText: "so the previous binary was put back, and starting it failed too (the service manager said no): `tenant service start` starts 1.0.0; if the new version migrated data, restore with:",
 			backup: true, restarts: []bool{false, true}},
-		// A turn that ran past the wait stopped nothing: the old version
-		// still runs, and the new one never ran, so no restore is said.
 		{name: "a turn that runs past the wait", running: "1.0.0", hub: "9.9.9", opts: updateOpts{yes: true}, restartErr: notStopped{errStillBusy},
 			code: 1, errText: "still busy; use --now; Tenant was not restarted on 9.9.9, so the previous binary was put back: 1.0.0 still runs, and the update can be run again",
 			backup: true, restarts: []bool{false}},
@@ -306,8 +272,6 @@ func TestUpdateFlow(t *testing.T) {
 		{name: "a failed restart whose rollback fails", running: "1.0.0", hub: "9.9.9", opts: updateOpts{yes: true}, restartErr: errors.New("the service manager said no"), noPrev: true,
 			code: 1, errText: "the service manager said no; Tenant was not restarted on 9.9.9, and the previous binary could not be put back (nothing to roll back to",
 			swapped: true, backup: true, restarts: []bool{false}, marker: true},
-		// With no running Tenant to ask, the update ends at the restart and
-		// says that nothing confirmed it.
 		{name: "no running Tenant to confirm with", running: "1.0.0", opts: updateOpts{yes: true}, noHub: true,
 			out: "updated 1.0.0 -> 9.9.9\nnot confirmed: no running Tenant answered at ", swapped: true, prev: true, backup: true, restarts: []bool{false}},
 		{name: "health mismatch rolls back", running: "1.0.0", hub: "1.0.0", opts: updateOpts{yes: true},
@@ -321,13 +285,9 @@ func TestUpdateFlow(t *testing.T) {
 		{name: "--version pins a tag", running: "1.0.0", opts: updateOpts{check: true, version: "v9.9.9"}, code: 10, path: "/repos/o/r/releases/tags/v9.9.9"},
 		{name: "GITHUB_TOKEN is the bearer", running: "1.0.0", opts: updateOpts{check: true},
 			prep: func(t *testing.T, _ *fakeRelease) { t.Setenv("GITHUB_TOKEN", "tok") }, code: 10, auth: "Bearer tok"},
-		// What an update with no version aims at follows what runs.
 		{name: "a release asks for the latest release", running: "1.0.0", opts: updateOpts{check: true}, code: 10, path: "/repos/o/r/releases/latest"},
 		{name: "a release candidate takes the newest version of all", running: "9.9.9-rc.1", hub: "9.9.9", opts: updateOpts{yes: true},
 			out: "updated 9.9.9-rc.1 -> 9.9.9", swapped: true, prev: true, backup: true, restarts: []bool{false}, path: "/repos/o/r/releases"},
-		// A computer is offered nothing less finished than what it runs: the
-		// alpha of a later version goes to a computer on an alpha, and to none
-		// on a beta or a candidate (the case above took 9.9.9 past it).
 		{name: "a computer on an alpha is offered a later alpha", running: "9.9.9-alpha.1", opts: updateOpts{check: true},
 			code: 10, out: "update available: 9.9.9-alpha.1 -> 99.0.0-alpha.1", path: "/repos/o/r/releases"},
 		{name: "a computer on a beta is not offered a later alpha", running: "9.9.9-beta.1", opts: updateOpts{check: true},
@@ -336,15 +296,12 @@ func TestUpdateFlow(t *testing.T) {
 			code: 10, out: "update available: 9.9.9-rc.2 -> 9.9.9", path: "/repos/o/r/releases"},
 		{name: "a computer on a release is offered releases only", running: "9.9.9", opts: updateOpts{check: true},
 			out: "up to date (9.9.9)", path: "/repos/o/r/releases/latest"},
-		// --stage takes the newest version of another stage than the one that
-		// runs, and still installs nothing older by itself.
 		{name: "--stage alpha on a candidate", running: "9.9.9-rc.2", opts: updateOpts{check: true, stage: "alpha"},
 			code: 10, out: "update available: 9.9.9-rc.2 -> 99.0.0-alpha.1", path: "/repos/o/r/releases"},
 		{name: "--stage stable on an alpha that is ahead of it", running: "10.0.0-alpha.1", opts: updateOpts{yes: true, stage: "stable"},
 			out: "not updated: the newest stable version is v9.9.9, which is not later than the 10.0.0-alpha.1 that runs. To go to it all the same: tenant update --force --version v9.9.9", path: "/repos/o/r/releases/latest"},
 		{name: "--stage with a word that is no stage", running: "1.0.0", opts: updateOpts{check: true, stage: "nightly"}, code: 2, errText: "it is stable, rc, beta or alpha"},
 		{name: "--stage with --version", running: "1.0.0", opts: updateOpts{check: true, stage: "beta", version: "v9.9.9"}, code: 2, errText: "give one of them"},
-		// And it never goes backwards unless that is asked for.
 		{name: "a newer release than the latest stays", running: "10.0.0", hub: "9.9.9", opts: updateOpts{yes: true},
 			out: "up to date (10.0.0; the newest release for it is v9.9.9, which is not a later version)"},
 		{name: "a newer candidate than every release stays", running: "10.0.0-rc.1", hub: "9.9.9", opts: updateOpts{yes: true},
@@ -352,7 +309,6 @@ func TestUpdateFlow(t *testing.T) {
 		{name: "--check: nothing older is available", running: "10.0.0", opts: updateOpts{check: true}, out: "up to date (10.0.0; the newest release for it is v9.9.9"},
 		{name: "a build of one's own of the newest version stays", running: "9.9.9+own", hub: "9.9.9", opts: updateOpts{yes: true},
 			out: "up to date (9.9.9+own; the newest release for it is v9.9.9"},
-		// Not by name either: an older version takes --force (TEN-616).
 		{name: "an older version by name is refused", running: "10.0.0", hub: "9.9.9", opts: updateOpts{yes: true, version: "v9.9.9"}, code: 2, untouched: true,
 			errText: "v9.9.9 is older than the 10.0.0 that runs: nothing was changed. An older version may not read what a newer one wrote. To install it all the same: tenant update --force --version v9.9.9",
 			path:    "/repos/o/r/releases/tags/v9.9.9"},
@@ -410,9 +366,6 @@ func TestUpdateFlow(t *testing.T) {
 			if exitCodeOf(err) != tc.code {
 				t.Fatalf("exit %d (%v), want %d\n%s", exitCodeOf(err), err, tc.code, in.out.String())
 			}
-			// The log book's record of it: nothing until the update is under
-			// way (the backup is its first step), then who started it and how
-			// it ended, once each.
 			n := func(d *event.Def) int { return len(ev.matching(d, "")) }
 			started, done, failed := 0, 0, 0
 			if tc.backup {
@@ -473,9 +426,6 @@ func TestUpdateFlow(t *testing.T) {
 	}
 }
 
-// A marker left by an interrupted update: finished when the new version is
-// what runs, offered a rollback otherwise; serve files it at boot; doctor
-// warns; --rollback puts the previous binary back.
 func TestUpdateInterruptedMarker(t *testing.T) {
 	releaseBuild(t, "9.9.9")
 	f := newFakeRelease(t, "v9.9.9", nil)
@@ -508,9 +458,7 @@ func TestUpdateInterruptedMarker(t *testing.T) {
 
 	rec := eventtest.Capture(t)
 	reportInterruptedUpdate(ctx, in.data)
-	reportInterruptedUpdate(ctx, filepath.Join(in.data, "none")) // no marker: nothing
-	// Nor is the update that is watching this very start an interrupted one,
-	// until it has been at it for longer than an update takes.
+	reportInterruptedUpdate(ctx, filepath.Join(in.data, "none"))
 	watching := filepath.Join(in.data, "watching")
 	if err := os.MkdirAll(watching, 0o700); err != nil {
 		t.Fatal(err)
@@ -543,8 +491,6 @@ func TestUpdateInterruptedMarker(t *testing.T) {
 	}
 }
 
-// serve's daily check: one UpdateAvailable per new tag, none for the running
-// version, no request when opted out, nothing on a network error.
 func TestServeUpdateCheck(t *testing.T) {
 	releaseBuild(t, "1.0.0")
 	f := newFakeRelease(t, "v9.9.9", nil)
@@ -562,7 +508,7 @@ func TestServeUpdateCheck(t *testing.T) {
 
 	announced := ""
 	updateCheck(ctx, nil, f.srv.Client(), f.srv.URL, &announced)
-	updateCheck(ctx, nil, f.srv.Client(), f.srv.URL, &announced) // the same tag the next day
+	updateCheck(ctx, nil, f.srv.Client(), f.srv.URL, &announced)
 	if n := available(); n != 1 || announced != "v9.9.9" {
 		t.Errorf("a newer tag, twice: %d events, announced %q", n, announced)
 	}
@@ -588,13 +534,11 @@ func TestServeUpdateCheck(t *testing.T) {
 		t.Errorf("a connection error: %d events, want still 1", n)
 	}
 
-	// An older release is not news: this computer is ahead of the latest.
 	version.Version, announced = "10.0.0", ""
 	updateCheck(ctx, nil, f.srv.Client(), f.srv.URL, &announced)
 	if n := available(); n != 1 || announced != "" {
 		t.Errorf("ahead of the latest release: %d events, announced %q; want still 1 and nothing", n, announced)
 	}
-	// A release candidate looks at every release, and hears of its release.
 	version.Version = "9.9.9-rc.1"
 	updateCheck(ctx, nil, f.srv.Client(), f.srv.URL, &announced)
 	if n := available(); n != 2 || announced != "v9.9.9" || f.paths[len(f.paths)-1] != "/repos/o/r/releases" {
@@ -602,7 +546,6 @@ func TestServeUpdateCheck(t *testing.T) {
 	}
 }
 
-// newerThanRunning is the order every update with no version goes by.
 func TestNewerThanRunning(t *testing.T) {
 	releaseBuild(t, "0.3.0-rc.3")
 	for tag, want := range map[string]bool{"v0.2.0": false, "v0.3.0-rc.2": false, "v0.3.0-rc.3": false, "v0.3.0-rc.4": true, "v0.3.0-rc.10": true,
@@ -617,8 +560,6 @@ func TestNewerThanRunning(t *testing.T) {
 	}
 }
 
-// TestUpdateLive resolves, downloads, verifies, extracts and runs the real
-// latest release for this host. No swap.
 func TestUpdateLive(t *testing.T) {
 	repo, token := os.Getenv("TENANT_UPDATE_REPO"), os.Getenv("GITHUB_TOKEN")
 	if os.Getenv("TENANT_LIVE_UPDATE") != "1" || repo == "" || token == "" {
@@ -654,11 +595,6 @@ func TestUpdateLive(t *testing.T) {
 	}
 }
 
-// `tenant update` asks about the new binary's process protection (TEN-535):
-// the smoke test's run of the new binary carries its report, a control it
-// could not apply is put to the operator before anything changes, and the
-// yes is recorded for the new version. With no terminal the update stops and
-// the running version stays. --yes answers the update's own question only.
 func TestUpdateAsksAboutTheNewBinarysProtection(t *testing.T) {
 	noSigning(t)
 	bin := buildFakeBin(t)
@@ -672,17 +608,17 @@ func TestUpdateAsksAboutTheNewBinarysProtection(t *testing.T) {
 	const question = "Continue without it? [y/N]"
 	for _, tc := range []struct {
 		name       string
-		report     string // what the new binary prints as its report; "" prints none
+		report     string
 		opts       updateOpts
 		stdin      string
 		noTerminal bool
-		acked      string // a version the control was acknowledged for beforehand
+		acked      string
 		code       int
 		errText    []string
 		out        []string
-		quiet      bool // the question must not be asked
+		quiet      bool
 		swapped    bool
-		recorded   []string // the versions acknowledged afterwards
+		recorded   []string
 	}{
 		{name: "asked, and --yes is not the answer", report: off, opts: updateOpts{yes: true}, stdin: "y\n",
 			out:     []string{"Tenant 9.9.9 could not apply", "memory reads refused (linux.dumpable)", "operation not permitted", "another program can read Tenant's memory", question, "updated 1.0.0 -> 9.9.9"},

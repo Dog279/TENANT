@@ -7,9 +7,6 @@ import (
 	"tenant/internal/memory/working"
 )
 
-// looksLikeToolCallMarkup must catch the live failure modes — aeon-ultimate
-// emitting <tool_call>... blocks in tools-off synthesis. False positives on
-// prose mentioning these markers are acceptable IF the markers are dominant.
 func TestLooksLikeToolCallMarkup(t *testing.T) {
 	cases := []struct {
 		name string
@@ -38,17 +35,13 @@ func TestLooksLikeToolCallMarkup(t *testing.T) {
 	}
 }
 
-// summarizeToolMemory must extract `tool` role messages as a bulleted dump
-// — used as the last-resort answer when the model refuses to write one.
-// Caps per-message length so a 20K web_read doesn't dominate. Caps total
-// count.
 func TestSummarizeToolMemory(t *testing.T) {
 	w := []working.Message{
-		{Role: "user", Content: "research question"},                                 // skipped
-		{Role: "tool", Content: "web_search results: 5 hits about NVDA Q4 earnings"}, // kept
-		{Role: "assistant", Content: "I will navigate..."},                           // skipped
-		{Role: "tool", Content: "page text: NVDA closed at $219.51..."},              // kept
-		{Role: "tool", Content: ""},                                                  // skipped (empty)
+		{Role: "user", Content: "research question"},
+		{Role: "tool", Content: "web_search results: 5 hits about NVDA Q4 earnings"},
+		{Role: "assistant", Content: "I will navigate..."},
+		{Role: "tool", Content: "page text: NVDA closed at $219.51..."},
+		{Role: "tool", Content: ""},
 	}
 	got := summarizeToolMemory(w)
 	if !strings.Contains(got, "Tool results gathered") {
@@ -61,7 +54,6 @@ func TestSummarizeToolMemory(t *testing.T) {
 		t.Errorf("non-tool roles leaked: %q", got)
 	}
 
-	// Per-message length cap: an oversized tool result is truncated.
 	big := strings.Repeat("x", 5000)
 	w = []working.Message{{Role: "tool", Content: big}}
 	got = summarizeToolMemory(w)
@@ -72,7 +64,6 @@ func TestSummarizeToolMemory(t *testing.T) {
 		t.Errorf("truncation marker missing: %q", got)
 	}
 
-	// Empty tool memory → empty string (caller falls through to original empty path).
 	if got := summarizeToolMemory(nil); got != "" {
 		t.Errorf("nil msgs should return empty, got %q", got)
 	}

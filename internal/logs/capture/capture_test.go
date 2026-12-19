@@ -15,7 +15,6 @@ import (
 	"tenant/internal/runtrace"
 )
 
-// TestMain doubles as the child: CAPTURE_HELPER says what to do.
 func TestMain(m *testing.M) {
 	switch os.Getenv("CAPTURE_HELPER") {
 	case "":
@@ -41,7 +40,7 @@ func helper(ctx context.Context, what string) *exec.Cmd {
 type sink struct {
 	mu     sync.Mutex
 	events []*event.Event
-	system []*event.Event // the child's component events (internal/lifecycle)
+	system []*event.Event
 }
 
 func (s *sink) Emit(_ context.Context, e *event.Event) {
@@ -78,9 +77,6 @@ func field(e *event.Event, key string) string {
 	return ""
 }
 
-// A child's lines are data in its own log: a line shaped like another log's
-// line is the message of an event in the child's log, tagged as the child's
-// stderr, and the last line is filed at exit even with no newline.
 func TestLinesAreFiledAsDataInTheChildsLog(t *testing.T) {
 	s := install(t)
 	c := New(context.Background(), "mcp", "server", "files")
@@ -106,7 +102,6 @@ func TestLinesAreFiledAsDataInTheChildsLog(t *testing.T) {
 	}
 }
 
-// A flood is cut to the burst, and what was dropped is filed as a count.
 func TestANoisyChildIsRateLimited(t *testing.T) {
 	s := install(t)
 	c := New(context.Background(), "mcp", "server", "noisy")
@@ -131,8 +126,6 @@ func TestANoisyChildIsRateLimited(t *testing.T) {
 	}
 }
 
-// A line with no end is cut once, and the rest of it is dropped, not filed as
-// another line.
 func TestAnOverlongLineIsCutNotSplit(t *testing.T) {
 	s := install(t)
 	c := New(context.Background(), "model", "child", "claude")
@@ -145,9 +138,6 @@ func TestAnOverlongLineIsCutNotSplit(t *testing.T) {
 	}
 }
 
-// Run files the start with the pid and the exit with the code and duration;
-// a failure is a warning, a child Tenant cancelled is not, and a program
-// that never started says so.
 func TestRunFilesStartAndExit(t *testing.T) {
 	s := install(t)
 	c := New(context.Background(), "model", "child", "helper")
@@ -187,8 +177,6 @@ func TestRunFilesStartAndExit(t *testing.T) {
 var testP = event.NewProvider("capturetest", "capturetest")
 var job = testP.Event(1001, event.Info, "Job", "job")
 
-// The child's environment carries the trace and the activity it was started
-// under, and its lines are filed under that activity.
 func TestTheChildGetsTheTraceAndActivity(t *testing.T) {
 	s := install(t)
 	trace := runtrace.NewID()
@@ -214,10 +202,6 @@ func TestTheChildGetsTheTraceAndActivity(t *testing.T) {
 	}
 }
 
-// A running child is a component while it runs (internal/lifecycle): it is
-// listed, and its start and end are system events under an activity of its
-// own, related to the work that started it. It goes when it exits; a failed
-// one is a warning.
 func TestAChildIsAComponentWhileItRuns(t *testing.T) {
 	s := install(t)
 	ctx, _ := event.Start(context.Background(), job)

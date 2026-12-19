@@ -21,13 +21,6 @@ import (
 	"tenant/internal/secrets"
 )
 
-// The log book's part of `tenant security audit` (TEN-375): its files'
-// protection, the scrubber, a scan for known secrets in what it holds, the
-// Security log's chain and its witness. Like the rest of the audit it changes
-// nothing: logbook.db is opened read-only and the key is read as it is.
-
-// logbookAudit is the report's logbook section. Its files are in
-// file_protection with the others.
 type logbookAudit struct {
 	Root     string          `json:"root"`
 	Scrubber scrubberAudit   `json:"scrubber"`
@@ -36,16 +29,12 @@ type logbookAudit struct {
 	Witness  witnessAudit    `json:"witness"`
 }
 
-// scrubberAudit is the scrubber every Tenant process runs on its log lines
-// (TEN-361): the shapes of credentials always, and the values Tenant holds.
 type scrubberAudit struct {
 	On          bool `json:"on"`
-	KnownValues int  `json:"known_values"`        // the credentials it replaces wherever they appear
-	TooShort    int  `json:"too_short,omitempty"` // credentials under its 8-character floor, left alone
+	KnownValues int  `json:"known_values"`
+	TooShort    int  `json:"too_short,omitempty"`
 }
 
-// secretScanAudit is where the known values turned up in the log book: the
-// text files and the newest events of logbook.db.
 type secretScanAudit struct {
 	MirrorFiles int         `json:"mirror_files"`
 	StoreEvents int         `json:"store_events"`
@@ -53,17 +42,15 @@ type secretScanAudit struct {
 	Errors      []string    `json:"errors,omitempty"`
 }
 
-// secretHit is one known secret in one place, by name: never its value.
 type secretHit struct {
 	Secret string  `json:"secret"`
-	Where  string  `json:"where"` // a text file, relative to the logs root, or logbook.db
+	Where  string  `json:"where"`
 	Count  int     `json:"count"`
-	At     []int64 `json:"at"` // line numbers, or seqs in logbook.db; the first few
+	At     []int64 `json:"at"`
 }
 
-// verifyAudit is the Security log's chain as the audit found it.
 type verifyAudit struct {
-	Result    string    `json:"result"` // ok, broken, unverified, no_key or no_store
+	Result    string    `json:"result"`
 	CheckedAt time.Time `json:"checked_at,omitzero"`
 	Records   int64     `json:"records"`
 	Break     string    `json:"break,omitempty"`
@@ -71,20 +58,18 @@ type verifyAudit struct {
 	Error     string    `json:"error,omitempty"`
 }
 
-// witnessAudit is logs.security.witness.
 type witnessAudit struct {
 	Configured bool   `json:"configured"`
-	Kind       string `json:"kind,omitempty"` // discord, file or peer
+	Kind       string `json:"kind,omitempty"`
 	Target     string `json:"target,omitempty"`
 	Problem    string `json:"problem,omitempty"`
 }
 
 const (
-	scanSample = 10_000 // logbook.db's newest events the scan reads
-	scanAt     = 10     // places kept per hit
+	scanSample = 10_000
+	scanAt     = 10
 )
 
-// auditLogbook builds the logbook section and the log book's file checks.
 func auditLogbook(ctx context.Context, c *commonFlags) (logbookAudit, []fileProtectionAudit) {
 	root := c.logsRoot()
 	a := logbookAudit{Root: root, Scrubber: scrubberAudit{On: true}, Witness: witnessOf(c.lc)}
@@ -110,11 +95,6 @@ func auditLogbook(ctx context.Context, c *commonFlags) (logbookAudit, []fileProt
 	return a, logbookFileProtection(root, c.cfgDir)
 }
 
-// logbookFileProtection checks logbook.db and its -wal and -shm, every
-// folder of the root (the text files, archive, spool, crash, boots) and the
-// chain's anchor; the key is a managed secret, checked with the others. On
-// Windows fsperm is a no-op until TEN-325, so the log book's files inherit
-// the data directory's ACL, and the report says so.
 func logbookFileProtection(root, cfgDir string) []fileProtectionAudit {
 	var out []fileProtectionAudit
 	for _, name := range []string{"logbook.db", "logbook.db-wal", "logbook.db-shm"} {
@@ -157,12 +137,6 @@ func logbookPathProtection(path string, tree bool) fileProtectionAudit {
 	return check
 }
 
-// scanLogSecrets looks for the known values in the text files and in the
-// newest events of logbook.db, as the scrubber would find them (raw and in
-// every encoding it knows). It reports each by name and place.
-//
-// ponytail: reads every text file whole, a few seconds per GB; sample the
-// newest days if a mirror ever grows past that.
 func scanLogSecrets(ctx context.Context, root string, st *store.Store, named map[string]string) secretScanAudit {
 	var sc logs.Scrubber
 	sc.SetSecrets(named)
@@ -231,7 +205,6 @@ func scanLogSecrets(ctx context.Context, root string, st *store.Store, named map
 	return scan
 }
 
-// scanLines calls fn with each line of the file at path and its number.
 func scanLines(path string, fn func(n int64, line string)) error {
 	f, err := os.Open(path)
 	if err != nil {
@@ -248,8 +221,6 @@ func scanLines(path string, fn func(n int64, line string)) error {
 	return sc.Err()
 }
 
-// verifyLogbook verifies the Security log read-only, against the anchor and
-// a file witness, as `tenant logs verify security` does. It files no event.
 func verifyLogbook(ctx context.Context, cfgDir string, st *store.Store, stErr, keyErr error, w witnessAudit) verifyAudit {
 	switch {
 	case errors.Is(stErr, fs.ErrNotExist):
@@ -279,7 +250,6 @@ func verifyLogbook(ctx context.Context, cfgDir string, st *store.Store, stErr, k
 	return a
 }
 
-// witnessOf reads logs.security.witness, for witnessChain and the audit.
 func witnessOf(lc *launchConfig) witnessAudit {
 	w := ""
 	if lc != nil {
@@ -299,8 +269,6 @@ func witnessOf(lc *launchConfig) witnessAudit {
 	return witnessAudit{Configured: true, Kind: "file", Target: w, Problem: "the witness file must be an absolute path, so the head reaches no witness"}
 }
 
-// logbookFindings adds the log book's findings; its files' warnings come
-// from the file_protection checks.
 func logbookFindings(r *securityAuditReport, add func(id, area string, severity auditSeverity, summary, remedy string)) {
 	lb := r.Logbook
 	switch lb.Verify.Result {
@@ -333,7 +301,6 @@ func logbookFindings(r *securityAuditReport, add func(id, area string, severity 
 	}
 }
 
-// printLogbookAudit prints the logbook section.
 func printLogbookAudit(lb logbookAudit) {
 	fmt.Printf("\nlog book: %s\n", lb.Root)
 	fmt.Printf("  scrubber: on=%t known_values=%d too_short=%d\n", lb.Scrubber.On, lb.Scrubber.KnownValues, lb.Scrubber.TooShort)

@@ -14,24 +14,15 @@ import (
 	"tenant/internal/memory/skills"
 )
 
-// Result is what Apply changed.
 type Result struct {
-	// Items count what was actually removed or repaired, which can differ
-	// from the preview when data changed in between.
-	Items []Item
-	// Warnings are parts that did not fully finish, such as a WAL a live
-	// Tenant was still reading.
+	Items    []Item
 	Warnings []string
 }
 
-// Apply carries the plan out. It selects afresh, then works store by store,
-// each in one transaction: facts first (so no fact is left pointing at a
-// source that is already gone), then SME sections, skills, episodes, runs and
-// usage, then the archive, files and the user profile.
 func (p *Plan) Apply(ctx context.Context) (res *Result, err error) {
 	ctx, act := event.Start(ctx, Deletion, "reason", p.Reason)
 	defer func() {
-		if res != nil { // what was done is done, even when a later store failed
+		if res != nil {
 			for _, it := range res.Items {
 				Removed.Log(ctx, "data", it.What, "action", it.Action, "count", it.Count, "reason", p.Reason)
 			}
@@ -51,7 +42,6 @@ func (p *Plan) Apply(ctx context.Context) (res *Result, err error) {
 			res.Items = append(res.Items, Item{What: what, Action: action, Count: n})
 		}
 	}
-	// Backups made before now keep what a forget removes; status counts them.
 	defer func() {
 		if p.Reason == ReasonForget && len(res.Items) > 0 {
 			if err := appendLedger(p.d, ledgerLine{At: p.d.now().UTC(), Forget: true}); err != nil {
@@ -61,13 +51,10 @@ func (p *Plan) Apply(ctx context.Context) (res *Result, err error) {
 	}()
 	removedAt := p.d.now().Unix()
 
-	// Stores opened through their own packages first, so their newest
-	// tables (the removed-source records) exist before anything is written.
 	if err := ensureSchemas(p.d); err != nil {
 		return nil, err
 	}
 
-	// Facts, their removed-source records, and SME sections.
 	err = p.inTx(ctx, factsDB, res, func(tx *sql.Tx) error {
 		return forgetFacts(ctx, tx, &s, removedAt, p.Reason, count)
 	}, "facts_fts")
@@ -75,7 +62,6 @@ func (p *Plan) Apply(ctx context.Context) (res *Result, err error) {
 		return res, err
 	}
 
-	// Skills and their history.
 	err = p.inTx(ctx, skillsDB, res, func(tx *sql.Tx) error {
 		changes, err := skillChanges(ctx, tx, &s)
 		if err != nil {
@@ -116,7 +102,6 @@ func (p *Plan) Apply(ctx context.Context) (res *Result, err error) {
 		return res, err
 	}
 
-	// Episodes.
 	err = p.inTx(ctx, episodesDB, res, func(tx *sql.Tx) error {
 		return forgetEpisodes(ctx, tx, &s, count)
 	}, "episodes_fts")
@@ -124,13 +109,10 @@ func (p *Plan) Apply(ctx context.Context) (res *Result, err error) {
 		return res, err
 	}
 
-	// The log book, before the runs: their trace IDs pick its events, so a
-	// forget that stops here finds them again when it is run again.
 	if err := forgetLogbook(ctx, p.d, &s, res, count); err != nil {
 		return res, err
 	}
 
-	// Runs.
 	err = p.inTx(ctx, runsDB, res, func(tx *sql.Tx) error {
 		n := 0
 		for _, chunk := range chunks(sortedKeys(s.runs), 500) {
@@ -148,7 +130,6 @@ func (p *Plan) Apply(ctx context.Context) (res *Result, err error) {
 		return res, err
 	}
 
-	// Usage.
 	if !s.usageBefore.IsZero() {
 		err = p.inTx(ctx, usageDB, res, func(tx *sql.Tx) error {
 			q, args := usageWhere(&s)
@@ -165,7 +146,6 @@ func (p *Plan) Apply(ctx context.Context) (res *Result, err error) {
 		}
 	}
 
-	// Archive.
 	arch, err := archiveChanges(p.d.DataDir, &s)
 	if err != nil {
 		return res, err
@@ -191,7 +171,6 @@ func (p *Plan) Apply(ctx context.Context) (res *Result, err error) {
 	count("archive session files", "delete", files)
 	count("archive events, from session files that are rewritten", "delete", events)
 
-	// Files.
 	byClass := pathsByClass(p.d, s.paths)
 	if _, err := removePaths(p.d, s.paths); err != nil {
 		return res, err
@@ -200,7 +179,6 @@ func (p *Plan) Apply(ctx context.Context) (res *Result, err error) {
 		count(string(c), "delete", len(byClass[c]))
 	}
 
-	// Profile lines.
 	lines := 0
 	for _, f := range s.profiles {
 		n, err := scrubLines(f, s.match)
@@ -213,10 +191,6 @@ func (p *Plan) Apply(ctx context.Context) (res *Result, err error) {
 	return res, nil
 }
 
-// inTx runs fn in one transaction on a store, then optimizes its full-text
-// index (so deleted words leave the index, not just the table) and truncates
-// its WAL so the old pages do not linger there. A store that does not exist
-// is skipped.
 func (p *Plan) inTx(ctx context.Context, name string, res *Result, fn func(*sql.Tx) error, fts string) error {
 	return withDB(p.d.path(name), false, func(db *sql.DB) error {
 		tx, err := db.BeginTx(ctx, nil)
@@ -243,8 +217,6 @@ func (p *Plan) inTx(ctx context.Context, name string, res *Result, fn func(*sql.
 	})
 }
 
-// forgetFacts is a deletion's part in the facts store, inside tx: the facts
-// that go, the ones that keep their other sources, and SME sections.
 func forgetFacts(ctx context.Context, tx *sql.Tx, s *selection, removedAt int64, reason Reason, count func(what, action string, n int)) error {
 	changes, err := factChanges(ctx, tx, s)
 	if err != nil {
@@ -302,7 +274,6 @@ func forgetFacts(ctx context.Context, tx *sql.Tx, s *selection, removedAt int64,
 	return nil
 }
 
-// forgetEpisodes is a deletion's part in the episodes store, inside tx.
 func forgetEpisodes(ctx context.Context, tx *sql.Tx, s *selection, count func(what, action string, n int)) error {
 	unlink, err := episodesCitingRuns(ctx, tx, s)
 	if err != nil {
@@ -336,8 +307,6 @@ func tombstone(ctx context.Context, tx *sql.Tx, factID int64, kind, id string, a
 	return nil
 }
 
-// ensureSchemas opens the existing stores through their own packages, which
-// bring an older database up to the current schema, before any row changes.
 func ensureSchemas(d Data) error {
 	if path := d.path(factsDB); exists(path) {
 		st, err := semantic.Open(path)
@@ -368,8 +337,6 @@ func exists(path string) bool {
 	return err == nil
 }
 
-// scrubLines removes the lines of a text file that contain match and returns
-// how many went.
 func scrubLines(path, match string) (int, error) {
 	b, err := os.ReadFile(path)
 	if missing(err) {

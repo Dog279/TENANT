@@ -8,7 +8,6 @@ import (
 	"testing"
 )
 
-// testKey is a throwaway project key made from a fixed seed.
 func testKey(seed byte) (ed25519.PrivateKey, string) {
 	priv := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{seed}, ed25519.SeedSize))
 	return priv, base64.StdEncoding.EncodeToString(priv.Public().(ed25519.PublicKey))
@@ -101,15 +100,11 @@ func TestVerifyProjectRefusals(t *testing.T) {
 	if i, err := VerifyProject(sums, bytes.TrimSuffix(good, []byte("\n")), one); err != nil || i != 0 {
 		t.Errorf("without its newline: key %d, %v", i, err)
 	}
-	// A key being replaced: release N carries both, signed with the new one.
 	if i, err := VerifyProject(sums, sign(priv2, sums), two); err != nil || i != 1 {
 		t.Errorf("signed by the second key of two: key %d, %v", i, err)
 	}
 }
 
-// FuzzProjectKeyText: the key list a build carries and the signature text a
-// release (or a master) supplies. Whatever parses is exactly what canonical
-// encoding would print: no junk, no alternative spellings.
 func FuzzProjectKeyText(f *testing.F) {
 	priv, pub := testKey(1)
 	_, pub2 := testKey(2)

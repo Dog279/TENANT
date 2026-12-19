@@ -20,8 +20,6 @@ import (
 	"tenant/internal/sandbox"
 )
 
-// secSink keeps the Security log's records, one "id actor@surface [approval]
-// k=v…" line each. err is what Audit returns: a failing Security log.
 type secSink struct {
 	mu  sync.Mutex
 	got []string
@@ -46,7 +44,6 @@ func (s *secSink) Audit(_ context.Context, e *event.Event) error {
 	return s.err
 }
 
-// policyIDs hides the counter in a policy approval's ID.
 var policyIDs = regexp.MustCompile(`\[policy:([^\]]*):[0-9a-f]{0,8}-\d+\]`)
 
 func (s *secSink) lines() []string {
@@ -73,9 +70,6 @@ func wantLines(t *testing.T, got []string, want ...string) {
 	}
 }
 
-// Every os_exec and cron shell command is a Security record with its
-// scrubbed command, backend, exit code and approval; a sandbox refusal and
-// an escalation (approved, or a dry run) have their own.
 func TestExecSecurityRecords(t *testing.T) {
 	s := installSecSink(t)
 	token := "ghp_" + strings.Repeat("a", 36)
@@ -92,8 +86,6 @@ func TestExecSecurityRecords(t *testing.T) {
 	auditExec(ctx, "restricted", cmd, true, sandbox.Result{ExitCode: 1, Violations: fs}, nil)
 	auditExec(ctx, "restricted", cmd, true, sandbox.Result{Violations: fs, Escalated: true}, nil)
 	auditExec(ctx, "restricted", cmd, false, sandbox.Result{Violations: fs, Escalated: true}, nil)
-	// The container backend says what boundary the run had, and an approved
-	// re-run there stays in a container: the record must not say "the host".
 	box := &sandbox.Confinement{
 		Image: "tenant-sandbox:latest", ImageID: "sha256:1111", User: "65532:65532",
 		Mounts:  []string{"/w -> /mnt/w (rw)", "/src -> /mnt/src (ro)"},
@@ -125,8 +117,6 @@ func TestExecSecurityRecords(t *testing.T) {
 		"4203 agent@discord [ap-test-1] command=cat ~/.ssh/id backend=container violations=filesystem: read denied: ~/.ssh why=approved where=in a container with one more grant")
 }
 
-// The cron-exec auto-approver no longer bypasses the record: each verdict is
-// one, and the command it let run names it as its approval.
 func TestCronExecApproverRecords(t *testing.T) {
 	s := installSecSink(t)
 	svc, _ := osys.Open(osys.Config{Runner: sandboxRunner("", "", nil)})
@@ -137,7 +127,7 @@ func TestCronExecApproverRecords(t *testing.T) {
 		_, _, _ = d.Dispatch(ctx, model.ToolCall{Name: "os_exec", Arguments: args})
 	}
 	call("echo hi")
-	call("rm -rf ~/no-such-dir") // dangerous to the classifier, harmless if it ever ran
+	call("rm -rf ~/no-such-dir")
 	_, danger := osys.Classify("rm -rf ~/no-such-dir")
 	wantLines(t, s.lines(),
 		"4102 tenant@cron [policy:exec:os_exec:N] category=exec action=os_exec detail=echo hi origin=cron grant=once via=cron",
@@ -145,8 +135,6 @@ func TestCronExecApproverRecords(t *testing.T) {
 		"4103 tenant@cron [policy:destructive:os_exec_dangerous:N] category=destructive action=os_exec_dangerous detail=rm -rf ~/no-such-dir  [DANGER: "+danger+"] origin=cron via=cron")
 }
 
-// A Discord card's verdict names the user who clicked and the card's nonce;
-// an iMessage reply names the operator and its nonce.
 func TestChannelApprovalSecurityRecords(t *testing.T) {
 	s := installSecSink(t)
 	fs := &fakeSender{}
@@ -196,9 +184,6 @@ func TestChannelApprovalSecurityRecords(t *testing.T) {
 		"4103 operator@imessage [id] category=exec action=os_exec detail=uptime origin=imessage via=operator nonce="+inonce)
 }
 
-// A click on an external approval link names the clicker, in the Security
-// log and in the marker; with the Security log failing under the deny
-// policy, the approval is not given.
 func TestExternalApprovalSecurityRecords(t *testing.T) {
 	s := installSecSink(t)
 	fs := &fakeSender{}
@@ -227,9 +212,6 @@ func TestExternalApprovalSecurityRecords(t *testing.T) {
 	}
 }
 
-// Changing a category's mode or the relay's exec mode is recorded with the
-// surface the operator changed it on, as every Security record's actor and
-// surface are.
 func TestModeChangeSecurityRecords(t *testing.T) {
 	s := installSecSink(t)
 	br := newDiscordApprovalBroker(testLog())
@@ -255,12 +237,10 @@ func TestModeChangeSecurityRecords(t *testing.T) {
 		"4106 operator@dashboard broker=discord category=exec mode=allow was=ask",
 		"4204 operator@dashboard mode=on",
 		"4204 operator@tui mode=off",
-		"4704 operator@dashboard state=on", // TEN-398's cron-exec switch, attributed the same way
+		"4704 operator@dashboard state=on",
 		"4704 operator@tui state=off")
 }
 
-// logs.security.on_failure is read from config.json each time a record
-// fails, so an edit applies with no restart.
 func TestAuditDeniesReadsConfigLive(t *testing.T) {
 	dir := t.TempDir()
 	deny := auditDenies(dir, logsConfig{})

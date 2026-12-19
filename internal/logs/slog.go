@@ -13,21 +13,12 @@ import (
 	"tenant/internal/runtrace"
 )
 
-// defaultHub is the process-wide hub For() loggers resolve at write time, so a
-// package can build its logger at init and have it start filing the moment
-// the hub is installed.
 var defaultHub atomic.Pointer[Hub]
 
-// fallback catches records from For() loggers while no hub is installed
-// (one-shot commands, tests): stderr at WARN, like the historical CLI logger,
-// unless SetFallback swapped in another handler.
 var fallback atomic.Pointer[slog.Handler]
 
 var stderrWarn slog.Handler = slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn})
 
-// SetFallback routes For loggers through h while no hub is installed; nil
-// restores stderr at WARN. A one-shot command hands it a handler that files
-// its warnings in the log book as well as printing them.
 func SetFallback(h slog.Handler) {
 	if h == nil {
 		fallback.Store(nil)
@@ -43,34 +34,19 @@ func fallbackHandler() slog.Handler {
 	return stderrWarn
 }
 
-// Install makes h the hub that For loggers (and anything else asking for
-// Default) write to, and the emitter of catalogued events (emit.go). Call
-// once at startup, right after Open.
 func Install(h *Hub) {
 	defaultHub.Store(h)
 	if h == nil {
-		event.Install(nil) // not a nil *Hub, which would pass for an emitter
+		event.Install(nil)
 		return
 	}
 	event.Install(h)
 }
 
-// Default returns the installed hub, or nil before Install.
 func Default() *Hub { return defaultHub.Load() }
 
-// For returns a logger whose every record is filed under the named source —
-// the copy-paste hook for a new subsystem:
-//
-//	var log = logs.For("myfeature")
-//	log.Info("started", "port", 8080)   // → <data>/logs/myfeature/<day>.log + a "myfeature" tab
-//
-// It is safe before Install (records go to stderr at WARN until a hub exists)
-// and needs no plumbing: no handle to pass around, nothing to register.
 func For(source string) *slog.Logger { return slog.New(&Handler{source: source}) }
 
-// SourceOf names the folder l files its records in: its fixed source, or the
-// source it was built With. "" when l doesn't write to the log book, or
-// leaves each record to name its own.
 func SourceOf(l *slog.Logger) string {
 	h, ok := l.Handler().(*Handler)
 	if !ok {
@@ -87,25 +63,16 @@ func SourceOf(l *slog.Logger) string {
 	return ""
 }
 
-// Handler is a slog.Handler that files records into a Hub. The source is the
-// handler's fixed source (Hub.Logger / For), else a `source` attribute on the
-// record or logger, else derived from the message's "subsystem: …" prefix
-// (see prefixTable), else DefaultSource. An optional tee handler (stderr, a
-// file) receives every record too, filtered by its own level — so a daemon
-// keeps its supervisor-captured stderr exactly as before while the folders
-// gain the full record.
 type Handler struct {
-	hub    *Hub         // nil ⇒ Default() at handle time
-	tee    slog.Handler // optional second sink
-	source string       // fixed source ("" ⇒ derive per record)
-	attrs  []slog.Attr  // accumulated With attrs (keys already group-prefixed)
-	prefix string       // current WithGroup key prefix ("" or "a.b.")
+	hub    *Hub
+	tee    slog.Handler
+	source string
+	attrs  []slog.Attr
+	prefix string
 }
 
-// Handler returns a slog.Handler writing into h, teeing to tee when non-nil.
 func (h *Hub) Handler(tee slog.Handler) *Handler { return &Handler{hub: h, tee: tee} }
 
-// Logger returns a logger pinned to one source of h.
 func (h *Hub) Logger(source string) *slog.Logger { return slog.New(&Handler{hub: h, source: source}) }
 
 func (h *Handler) resolve() *Hub {
@@ -115,8 +82,6 @@ func (h *Handler) resolve() *Hub {
 	return Default()
 }
 
-// Enabled: a record is worth building when the hub would keep it or the tee
-// would print it.
 func (h *Handler) Enabled(ctx context.Context, l slog.Level) bool {
 	if h.tee != nil && h.tee.Enabled(ctx, l) {
 		return true
@@ -138,7 +103,7 @@ func (h *Handler) Handle(ctx context.Context, r slog.Record) error {
 		if !fb.Enabled(ctx, r.Level) {
 			return nil
 		}
-		if h.source != "" { // the fallback may file it too: keep the folder
+		if h.source != "" {
 			fb = fb.WithAttrs([]slog.Attr{slog.String("source", h.source)})
 		}
 		if len(h.attrs) > 0 {
@@ -146,7 +111,7 @@ func (h *Handler) Handle(ctx context.Context, r slog.Record) error {
 		}
 		return fb.Handle(ctx, r)
 	}
-	if r.Level < hub.opts.MinLevel && !hub.debugAny() { // hub.Log checks the record's own log
+	if r.Level < hub.opts.MinLevel && !hub.debugAny() {
 		return nil
 	}
 	src := h.source
@@ -158,8 +123,6 @@ func (h *Handler) Handle(ctx context.Context, r slog.Record) error {
 		addAttr(&fields, &src, h.source == "", a, h.prefix)
 		return true
 	})
-	// A …Context call inside a turn joins the line to its run record, and
-	// inside an activity (a job run, a connection) to that operation.
 	if id := runtrace.IDFromContext(ctx); id != "" {
 		fields = append(fields, Field{Key: "trace", Value: id})
 	}
@@ -173,9 +136,6 @@ func (h *Handler) Handle(ctx context.Context, r slog.Record) error {
 	return nil
 }
 
-// addAttr flattens one attribute into fields (groups become dotted keys). A
-// top-level `source` attribute names the folder when the handler has no fixed
-// source (allowSource) and is consumed rather than filed.
 func addAttr(fields *[]Field, src *string, allowSource bool, a slog.Attr, prefix string) {
 	a.Value = a.Value.Resolve()
 	if a.Equal(slog.Attr{}) {
@@ -255,10 +215,6 @@ func (h *Handler) WithGroup(name string) slog.Handler {
 	return &n
 }
 
-// prefixTable maps the "<tag>: …" message conventions already used across the
-// code base to their folders, so every existing log line lands in a sensible
-// place without touching the call sites. Unknown tags fall to DefaultSource
-// rather than minting folders from arbitrary message text.
 var prefixTable = map[string]string{
 	"mcp": "mcp", "mcp-memory": "mcp", "mcpserver": "mcp", "mcpremote": "mcp", "gateway": "mcp",
 	"route": "route", "router": "model", "vllm": "model", "anthropic": "model", "claudecode": "model",
@@ -281,8 +237,6 @@ var prefixTable = map[string]string{
 	"usage": "system", "tools": "system", "toolmux": "system",
 }
 
-// prefixSource derives a source from a "tag: message" prefix ("" when the
-// message has none, or the tag is not a known subsystem).
 func prefixSource(msg string) string {
 	i := strings.IndexByte(msg, ':')
 	if i <= 0 || i > 24 {

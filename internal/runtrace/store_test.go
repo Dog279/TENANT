@@ -58,8 +58,6 @@ func TestRecordLifecycle(t *testing.T) {
 	}
 }
 
-// A turn's span sums its model calls and its tool batches (TEN-342), and Apply
-// hands the totals to the run record.
 func TestSpanPhases(t *testing.T) {
 	s := NewSpan("t")
 	s.AddThink(2 * time.Second)
@@ -74,7 +72,7 @@ func TestSpanPhases(t *testing.T) {
 		t.Fatalf("applied = %d/%d ms", r.ThinkMS, r.ToolsMS)
 	}
 	var nilSpan *Span
-	nilSpan.AddThink(time.Second) // a turn without a span records nothing
+	nilSpan.AddThink(time.Second)
 	if think, tools := nilSpan.Phases(); think != 0 || tools != 0 {
 		t.Fatal("nil span has phases")
 	}
@@ -174,8 +172,6 @@ func TestRedactionDropsToolBodies(t *testing.T) {
 	}
 }
 
-// A sub-agent's run names the turn that spawned it, and a runs.db from before
-// the column existed gains it on open (TEN-368).
 func TestParentTraceSurvivesAndMigrates(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "runs.db")
@@ -208,8 +204,6 @@ func TestParentTraceSurvivesAndMigrates(t *testing.T) {
 	}
 }
 
-// An open store prunes on its timer, not only when it opens, and the timer
-// stops with the store.
 func TestOpenStorePrunesOnATimer(t *testing.T) {
 	saved := pruneEvery
 	pruneEvery = 10 * time.Millisecond
@@ -241,8 +235,6 @@ func TestOpenStorePrunesOnATimer(t *testing.T) {
 	}
 }
 
-// _txlock=immediate: a transaction holds the write lock from BEGIN, so another
-// connection's write is refused (busy) rather than interleaved.
 func TestTransactionsTakeTheWriteLockAtBegin(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "runs.db")
 	s, err := Open(path, Config{})
@@ -265,9 +257,6 @@ func TestTransactionsTakeTheWriteLockAtBegin(t *testing.T) {
 	}
 }
 
-// Since gives the runs from a time on, oldest first, without their bodies:
-// the count of a run's tool calls, not the calls. A run that started inside
-// the bound's own second is in, whatever fraction of it its time carries.
 func TestSinceListsBriefsFromATime(t *testing.T) {
 	s, err := Open(":memory:", Config{})
 	if err != nil {

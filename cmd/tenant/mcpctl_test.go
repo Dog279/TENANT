@@ -2,9 +2,6 @@ package main
 
 import "testing"
 
-// The port is part of the label: several tool servers on one host (the agent's
-// own local ones, 127.0.0.1:9000 and :9001) must get distinct labels. Hosted
-// services have no port, so their labels are unchanged.
 func TestMcpLabel(t *testing.T) {
 	cases := map[string]string{
 		"https://mcp.atlassian.com/v1/mcp": "mcp:mcp.atlassian.com",

@@ -12,8 +12,6 @@ import (
 	"tenant/internal/orchestra"
 )
 
-// eventTeam is a runtime with a bus the orchestrator and n running members are
-// registered on, as Spawn would leave them, without any model behind them.
 func eventTeam(t *testing.T, n int) (*TeamRuntime, *orchestra.Bus, []*member) {
 	t.Helper()
 	bus := orchestra.NewBus()
@@ -47,9 +45,6 @@ func awaitWithin(t *testing.T, rt *TeamRuntime, ceiling, within time.Duration) (
 	return out, took
 }
 
-// One of two helpers finishing is news: the await returns with that result and
-// says the other is still running, long before the ceiling. The next await
-// returns the other, and the first is not repeated.
 func TestTeamAwait_ReturnsWhenOneHelperFinishes(t *testing.T) {
 	rt, _, ms := eventTeam(t, 2)
 	go func() {
@@ -73,10 +68,6 @@ func TestTeamAwait_ReturnsWhenOneHelperFinishes(t *testing.T) {
 	}
 }
 
-// A helper writing to the orchestrator mid-task is news too: the await returns
-// with the message while the helper keeps running, and the message is drained
-// so team_check does not repeat it. The helper's DONE broadcast is not shown
-// beside its result section.
 func TestTeamAwait_ReturnsOnAMessageAndDrainsIt(t *testing.T) {
 	rt, bus, ms := eventTeam(t, 1)
 	go func() {
@@ -90,7 +81,6 @@ func TestTeamAwait_ReturnsOnAMessageAndDrainsIt(t *testing.T) {
 	if n := bus.Pending("main"); n != 0 {
 		t.Fatalf("the message was not drained: %d pending", n)
 	}
-	// It finishes the way a real helper does: DONE on the bus, then finish.
 	go func() {
 		time.Sleep(50 * time.Millisecond)
 		_ = bus.Send(orchestra.Message{From: "main-worker-1", Content: "DONE — chose A"})
@@ -102,8 +92,6 @@ func TestTeamAwait_ReturnsOnAMessageAndDrainsIt(t *testing.T) {
 	}
 }
 
-// Nothing happening returns at the ceiling with the timed-out wording and the
-// helper still listed; the run stays alive for the next await.
 func TestTeamAwait_CeilingReportsStateAndKeepsWaiting(t *testing.T) {
 	rt, _, _ := eventTeam(t, 1)
 	out, took := awaitWithin(t, rt, 300*time.Millisecond, 3*time.Second)

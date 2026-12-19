@@ -1,10 +1,5 @@
 //go:build ignore
 
-// gen_supervisor.go builds the container job supervisor (./supervisor) for
-// the two Linux architectures a sandbox engine runs, into supbin/, where
-// supervisor_bin.go embeds them (TEN-575). `go generate ./internal/sandbox`
-// runs it, and release builds run that first. The build is reproducible: the
-// same Go and source give the same bytes, and so the same hash.
 package main
 
 import (

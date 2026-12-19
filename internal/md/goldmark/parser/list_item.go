@@ -11,8 +11,6 @@ type listItemParser struct {
 
 var defaultListItemParser = &listItemParser{}
 
-// NewListItemParser returns a new BlockParser that
-// parses list items.
 func NewListItemParser() BlockParser {
 	return defaultListItemParser
 }
@@ -23,7 +21,7 @@ func (b *listItemParser) Trigger() []byte {
 
 func (b *listItemParser) Open(parent ast.Node, reader text.Reader, pc Context) (ast.Node, State) {
 	list, lok := parent.(*ast.List)
-	if !lok { // list item must be a child of a list
+	if !lok {
 		return nil, NoChildren
 	}
 	offset := lastOffset(list)
@@ -63,7 +61,6 @@ func (b *listItemParser) Continue(node ast.Node, reader text.Reader, pc Context)
 	indent, _ := util.IndentWidth(line, reader.LineOffset())
 	if (isEmpty || indent < offset) && indent < 4 {
 		_, typ := parseListItem(line)
-		// new list item found
 		if typ != notList {
 			pc.Set(skipListParserKey, listItemFlagValue)
 			return Close
@@ -79,7 +76,6 @@ func (b *listItemParser) Continue(node ast.Node, reader text.Reader, pc Context)
 }
 
 func (b *listItemParser) Close(_ ast.Node, _ text.Reader, _ Context) {
-	// nothing to do
 }
 
 func (b *listItemParser) CanInterruptParagraph() bool {

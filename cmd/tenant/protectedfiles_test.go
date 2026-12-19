@@ -22,8 +22,6 @@ import (
 	xp "tenant/internal/plugins/x"
 )
 
-// controlFilesFixture lays out a config dir holding every protected control file
-// and returns the dirs plus each file's original contents.
 func controlFilesFixture(t *testing.T) (cfgDir, dataDir string, orig map[string]string) {
 	t.Helper()
 	base := t.TempDir()
@@ -57,12 +55,6 @@ func controlFilesFixture(t *testing.T) (cfgDir, dataDir string, orig map[string]
 	return cfgDir, dataDir, orig
 }
 
-// A model turn cannot rewrite Tenant's own control files through the live file
-// tools, even with the write category on allow: every path to the settings file
-// is refused by os_write / os_append / os_edit / os_mkdir on every surface, as a
-// hard boundary the approval broker is never asked about, and the other control
-// files likewise. Ordinary writes still go through, and Tenant's own save of the
-// settings file is untouched.
 func TestFileToolsCannotRewriteControlFiles(t *testing.T) {
 	cfgDir, dataDir, orig := controlFilesFixture(t)
 	settingsFile := settingsPath(cfgDir, "main")
@@ -136,8 +128,6 @@ func TestFileToolsCannotRewriteControlFiles(t *testing.T) {
 		t.Errorf("the approval broker was asked %d time(s); a hard boundary refuses before asking", asked)
 	}
 
-	// Ordinary writes, in the data dir and beside the control files, still go
-	// through, approved by the write category.
 	for _, p := range []string{filepath.Join(dataDir, "notes.md"), filepath.Join(cfgDir, "scratch.md")} {
 		if out, isErr := dispatch(ctx, "os_write_file", map[string]any{"path": p, "content": "hi"}); isErr {
 			t.Errorf("an ordinary write to %s must still succeed: %q", p, out)
@@ -147,7 +137,6 @@ func TestFileToolsCannotRewriteControlFiles(t *testing.T) {
 		t.Errorf("ordinary writes should each go through the broker once, asked=%d", asked)
 	}
 
-	// Tenant's own save does not go through the file tools and still works.
 	stg, err := loadSettings(cfgDir, "main")
 	if err != nil {
 		t.Fatal(err)
@@ -161,9 +150,6 @@ func TestFileToolsCannotRewriteControlFiles(t *testing.T) {
 	}
 }
 
-// The guards do not depend on the write roots: operator-supplied
-// --os-write-roots keep them, and `tenant os`, which has no roots at all, has
-// them too.
 func TestControlFilesProtectedWhateverTheRoots(t *testing.T) {
 	cfgDir, dataDir, _ := controlFilesFixture(t)
 	settingsFile := settingsPath(cfgDir, "main")
@@ -202,8 +188,6 @@ func TestControlFilesProtectedWhateverTheRoots(t *testing.T) {
 	}
 }
 
-// fakeHome points the home dir (and the claude CLI's config dir) at a temp dir
-// holding a credential store, so the guards built from them are testable.
 func fakeHome(t *testing.T) (home, sshKey, claudeCreds string) {
 	t.Helper()
 	home = t.TempDir()
@@ -223,11 +207,6 @@ func fakeHome(t *testing.T) (home, sshKey, claudeCreds string) {
 	return home, sshKey, claudeCreds
 }
 
-// A model turn cannot READ Tenant's secrets through the live file tools either:
-// config.json (the dashboard token), credentials.json, peers.json, the peer
-// key, the OAuth token files, a configured service-account and TLS key, the
-// claude CLI's login, and the credential stores the exec sandbox also denies.
-// None of it comes back, and ordinary files still read.
 func TestFileToolsCannotReadSecrets(t *testing.T) {
 	_, sshKey, claudeCreds := fakeHome(t)
 	cfgDir, dataDir, _ := controlFilesFixture(t)
@@ -238,8 +217,6 @@ func TestFileToolsCannotReadSecrets(t *testing.T) {
 		launchConfigPath(cfgDir), credentialsPath(cfgDir), peering.PeersPath(cfgDir), peerKey,
 		filepath.Join(cfgDir, "mcp", "mcp-0123.json"), atlassianTokenPath(cfgDir),
 		githubp.TokenPath(cfgDir), gsuite.EmbeddedOAuthPath(cfgDir),
-		// TEN-337: the data-dir X cache and the dashboard token come from
-		// the same managedSecrets list doctor audits.
 		xp.TokenPath(dataDir), dashboardAuthTokenPath(cfgDir),
 		saKey, tlsKey, sshKey, claudeCreds,
 	}
@@ -284,20 +261,14 @@ func TestFileToolsCannotReadSecrets(t *testing.T) {
 	}
 }
 
-// The default write roots are Tenant's own dirs and the operator's working
-// folders, never a parent of the config or data dir. On a server laid out as
-// C:\Tenant\{config,data}, that parent holds the binary and the claude CLI's
-// config (whose hooks the claudecode backend would run): neither is writable,
-// while the config and data dirs (the wiki lives in data) still are.
 func TestDefaultWriteRootsSkipTheParents(t *testing.T) {
-	install := t.TempDir() // the C:\Tenant stand-in
+	install := t.TempDir()
 	cfgDir, dataDir := filepath.Join(install, "config"), filepath.Join(install, "data")
 	for _, d := range []string{cfgDir, dataDir} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	// Keep the temp-dir root and the home folders away from the install.
 	tmp := t.TempDir()
 	for _, env := range []string{"TMPDIR", "TMP", "TEMP"} {
 		t.Setenv(env, tmp)
@@ -325,9 +296,6 @@ func TestDefaultWriteRootsSkipTheParents(t *testing.T) {
 	}
 }
 
-// On Windows, a PowerShell profile or module under Documents runs in the
-// operator's next PowerShell session, so the file tools may not write one even
-// though Documents is a write root.
 func TestPowerShellProfilesAreProtected(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("windows-only: PowerShell profiles live under Documents there")
@@ -348,11 +316,6 @@ func TestPowerShellProfilesAreProtected(t *testing.T) {
 	}
 }
 
-// The file tools refuse Tenant's own SQLite files, reads included: closing a
-// database a tool opened drops the lock SQLite holds on it in this process
-// (TEN-701). The log book's folder is covered wherever it is: <data>/logs by
-// default, config logs.dir, or a --log-dir given only on the command line.
-// An ordinary file in the data dir stays readable.
 func TestFileToolsRefuseTenantDatabases(t *testing.T) {
 	fakeHome(t)
 	cfgDir, dataDir := t.TempDir(), t.TempDir()
@@ -392,10 +355,6 @@ func TestFileToolsRefuseTenantDatabases(t *testing.T) {
 	}
 }
 
-// The SQL plugin keeps its database open in this process, wherever the
-// operator put it, so the file tools refuse it and its journal like Tenant's
-// own databases (TEN-701), whether --sql-db or the saved db setting named it.
-// Another file in the same folder stays readable.
 func TestFileToolsRefuseTheSQLDatabase(t *testing.T) {
 	fakeHome(t)
 	cfgDir, dataDir, dbDir := t.TempDir(), t.TempDir(), t.TempDir()
@@ -421,7 +380,6 @@ func TestFileToolsRefuseTheSQLDatabase(t *testing.T) {
 			t.Errorf("by %s: %s must stay readable: %v", name, ordinary, err)
 		}
 	}
-	// A stale setting that names a folder must not close the whole folder.
 	byFolder := &launchConfig{Skills: map[string]*skillConfig{"sql": {Enabled: true, Settings: map[string]string{"db": dbDir}}}}
 	r := resolveOSRoots(&pluginFlags{}, cfgDir, dataDir, "", byFolder)
 	if err := r.Check(ordinary, false); err != nil {

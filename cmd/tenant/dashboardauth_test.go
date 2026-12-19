@@ -44,9 +44,6 @@ func TestResolveDashboardAuthGeneratesAndPersistsDefault(t *testing.T) {
 	}
 }
 
-// TEN-332: `tenant serve` and `tenant attach` racing on a fresh install must
-// converge on one token. Before, each minted its own and the later rename won,
-// so the running server kept a token that no longer matched the file.
 func TestResolveDashboardAuthConcurrentCallersAgree(t *testing.T) {
 	dir := t.TempDir()
 	const callers = 8
@@ -106,10 +103,6 @@ func TestResolveDashboardConfigCopiesAllowedHosts(t *testing.T) {
 	}
 }
 
-// TEN-360: the dashboard token must never reach the log book. The dashboard
-// runs on a hub the way serve and the TUI wire it, takes authenticated
-// requests, and its start-up line goes through pushSys; no retained entry and
-// no file under the log root may contain the token.
 func TestDashboardTokenStaysOutOfTheLogBook(t *testing.T) {
 	cfgDir, root := t.TempDir(), t.TempDir()
 	token, err := resolveDashboardAuth(cfgDir, "")

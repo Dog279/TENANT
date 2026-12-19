@@ -7,11 +7,6 @@ import (
 	"tenant/internal/agent"
 )
 
-// An action that is asked about every time (ApprovalRequest.Once) gets a
-// prompt with no answer that would cover the next one, and "session" typed
-// anyway is sent as the one-time yes it is. Any other action keeps the three
-// answers. Both ways a request arrives are held to it: the channel, and the
-// event that backs it up.
 func TestAnActionAskedEveryTimeOffersNoStandingAnswer(t *testing.T) {
 	for _, once := range []bool{true, false} {
 		for name, deliver := range map[string]func(*model, chan ApprovalDecision){
@@ -38,7 +33,7 @@ func TestAnActionAskedEveryTimeOffersNoStandingAnswer(t *testing.T) {
 			if got := !strings.Contains(prompt, "/approve session") && strings.Contains(prompt, "asked every time"); got != once {
 				t.Errorf("%s, once=%v: prompt %q; offers no standing answer = %v", name, once, prompt, got)
 			}
-			m.pending[0].Reply = reply // the event carries no reply channel
+			m.pending[0].Reply = reply
 			m.resolveApproval("session")
 			want := ApproveSession
 			if once {

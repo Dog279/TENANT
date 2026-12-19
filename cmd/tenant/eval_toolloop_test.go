@@ -21,11 +21,6 @@ import (
 	"tenant/internal/toolmux"
 )
 
-// Every tool-loop task passes its own gate on what its fixtures say, reached
-// the way a correct agent would reach it: each task's calls (with their
-// arguments) and answer go through the eval's real scoring (TEN-684). A change
-// to the data or a task that one correct run could no longer pass fails here,
-// not in a model run.
 func TestToolLoopFixturesAnswerTheTasks(t *testing.T) {
 	ctx := context.Background()
 	fx, dir, closeFx, err := openToolLoopFixtures(ctx)
@@ -203,17 +198,12 @@ func TestToolLoopFixturesAnswerTheTasks(t *testing.T) {
 		if res := eval.ScoreFixture(&scored); !res.Passed {
 			t.Errorf("%s fails on a correct run of its fixtures: %v", task.ID, res.Failures)
 		}
-		// tl-14's skill must be long enough to be indexed, not inlined (TEN-688).
 		if task.ID == "tl-14-skill-long-hold" && (len(task.InjectedSkills) != 1 || len([]rune(task.InjectedSkills[0].Recipe)) < 900) {
 			t.Errorf("tl-14 injects %d skills, or its body is not well over 600 characters", len(task.InjectedSkills))
 		}
 	}
 }
 
-// The tool-loop eval answers the guard's sensitive-egress question yes only
-// for a call to one of the fixture connector's own tools: a lookalike name, any
-// other tool and any other question are refused, and outside the subset there
-// is no approver at all (TEN-684).
 func TestToolLoopEgressIsTheFixtureConnectorsOnly(t *testing.T) {
 	ctx := context.Background()
 	base := &stubSurface{}
@@ -248,7 +238,6 @@ func TestToolLoopEgressIsTheFixtureConnectorsOnly(t *testing.T) {
 	}
 }
 
-// stubSurface is an empty eval tool surface.
 type stubSurface struct{}
 
 func (*stubSurface) Get(string) (model.ToolSpec, bool) { return model.ToolSpec{}, false }
@@ -260,8 +249,6 @@ func (*stubSurface) Dispatch(context.Context, model.ToolCall) (string, bool, err
 	return "", true, nil
 }
 
-// A task that injects skills is given skill_read, which serves them by name;
-// one that injects none is not (TEN-688).
 func TestEvalSkillReadOnlyForTasksWithSkills(t *testing.T) {
 	ctx := context.Background()
 	withSkills := &eval.Task{InjectedSkills: []eval.InjectedSkill{{Name: "hold", Description: "d", Recipe: "the steps"}}}
@@ -287,8 +274,6 @@ func TestEvalSkillReadOnlyForTasksWithSkills(t *testing.T) {
 	}
 }
 
-// bigSurface is an eval tool surface with one tool whose result is 1,000
-// numbered lines, longer than a 64-token cap.
 type bigSurface struct{ stubSurface }
 
 var bigSpec = model.ToolSpec{Name: "big_read", Description: "read a long file", Parameters: json.RawMessage(`{}`)}
@@ -303,9 +288,6 @@ func (*bigSurface) Dispatch(context.Context, model.ToolCall) (string, bool, erro
 	return b.String(), false, nil
 }
 
-// An eval task is given the recall tools a live session has, over the run's
-// archive, so a cut result's note names recall and recall reads on from it,
-// as a person's session would (TEN-686). Without an archive it gets neither.
 func TestEvalTaskOffersRecallAndTheCutNoteNamesIt(t *testing.T) {
 	ctx := context.Background()
 	arc := archive.NewWriter(t.TempDir())
@@ -374,12 +356,6 @@ func TestEvalTaskOffersRecallAndTheCutNoteNamesIt(t *testing.T) {
 	}
 }
 
-// With on-demand loading forced on and nothing to rank with, a tool-loop
-// task's first model call carries the meta-tools and the core tools the eval
-// surface exposes, not the fixture connector's tools, and a tool_search for a
-// fixture tool's words finds and loads it (TEN-687). This goes through the
-// eval's own wiring: the read/comms restriction of a mux, the fixture overlay
-// and openEvalTask's recall overlay.
 func TestEvalLazyToolsFirstCallIsCoreTools(t *testing.T) {
 	ctx := context.Background()
 	mux := newToolMux()
@@ -452,11 +428,6 @@ func TestEvalLazyToolsFirstCallIsCoreTools(t *testing.T) {
 	}
 }
 
-// A live tool-loop task with injected skills and an archive gets every
-// overlay together: skill_read stacks on the recall overlay, which stacks on
-// the fixture overlay (TEN-688, TEN-686). CoreTools is the base surface's
-// core tools, and a core name an overlay shadows (memory_recall here) comes
-// back as the overlay's spec, which Get also returns (TEN-687).
 func TestEvalTaskStacksSkillsOnRecallAndFixtures(t *testing.T) {
 	ctx := context.Background()
 	mux := newToolMux()

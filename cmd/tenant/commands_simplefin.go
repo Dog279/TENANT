@@ -1,11 +1,5 @@
 package main
 
-// `tenant simplefin` — one-shot verification print for the SimpleFIN
-// connector: sync from the bridge, then balances + recent transactions +
-// spend summary. Deliberately NOT agent-driven (no LLM in the loop) so
-// it verifies the credential, the bridge, and the ledger in isolation —
-// the same role `tenant gsuite` played for Workspace bring-up.
-
 import (
 	"context"
 	"encoding/json"

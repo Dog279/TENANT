@@ -19,18 +19,9 @@ import (
 	"tenant/internal/runtrace"
 )
 
-// routeRuntime is the cmd-layer adapter shared by the agent hook and TUI
-// control. It owns the local classifier and decision history; agent only sees
-// generic tags and a prompt-free event summary.
 type routeRuntime struct {
-	mu  sync.RWMutex
-	cfg resolvedRouteConfig
-	// cfgMu serializes route-config read-modify-write cycles (SetMode, Force,
-	// SetBig, SetPolicy) so two route mutations can't interleave their
-	// load→mutate→save windows and silently drop each other's writes. It does
-	// not cover non-route config writers (/model, credentials watcher) — those
-	// serialize on modelControl.mu and can still race any route save, a
-	// pre-existing property of the whole-file load→save pattern.
+	mu                 sync.RWMutex
+	cfg                resolvedRouteConfig
 	cfgMu              sync.Mutex
 	pendingSuggestions map[string]string
 	engine             *route.Engine
@@ -42,16 +33,9 @@ type routeRuntime struct {
 	configuredSmall    route.Target
 	configuredBig      route.Target
 	classifier         *swappableClassifier
-	// feed is the live event stream spawn-time decisions go to (TEN-340); a
-	// turn's own decision reaches it as the agent's route observation.
-	feed atomic.Pointer[func(agent.Event)]
+	feed               atomic.Pointer[func(agent.Event)]
 }
 
-// swappableClassifier is the Engine's classifier indirection. Engine and
-// Supra are deliberately immutable after construction, so a live route-config
-// change (enabling routing mid-session, a provider edit picked up on the next
-// reload) swaps a freshly built Supra in here instead — atomically, without
-// blocking an in-flight classify or touching the Engine's locking.
 type swappableClassifier struct {
 	p atomic.Pointer[route.Supra]
 }
@@ -60,19 +44,7 @@ func (s *swappableClassifier) store(cfg resolvedRouteConfig) {
 	budget := time.Duration(cfg.TimeoutMS) * time.Millisecond
 	sup := route.NewSupra(cfg.Endpoint, cfg.Model, budget)
 	s.p.Store(sup)
-	// Keep the agent's active-routing join budget equal to the classifier's own
-	// timeout. Before this, the join was hardcoded at 250ms while timeout_ms fed
-	// only the Supra HTTP client — so raising timeout_ms looked like it granted
-	// more time and granted none, and any classifier slower than 250ms produced
-	// "routed role unavailable; using planner" with zero time left to resolve.
 	agent.SetActiveRouteBudget(budget)
-	// Pre-load the model off the hot path so the FIRST real classify — and the
-	// /route status health probe — do not pay the cold GGUF load cost under the
-	// tight per-turn timeout and report "unhealthy (context deadline exceeded)".
-	// Best-effort; keep_alive then holds the model resident. Fires on the initial
-	// build and whenever a config change rebuilds the classifier. A failure
-	// matters only while routing is on (a dormant runtime warms for a later
-	// enable), and then it names why the classifier is cold or down.
 	if cfg.Endpoint != "" {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
@@ -85,13 +57,9 @@ func (s *swappableClassifier) store(cfg resolvedRouteConfig) {
 }
 
 func (s *swappableClassifier) Classify(ctx context.Context, query string) (route.Signal, error) {
-	// A nil load is handled by Supra.Classify's own nil-receiver guard.
 	return s.p.Load().Classify(ctx, query)
 }
 
-// warm synchronously pre-loads the current model using the caller's context
-// deadline (not the tight per-turn timeout). The health probe uses it to recover
-// from a cold model instead of reporting it unhealthy.
 func (s *swappableClassifier) warm(ctx context.Context) error {
 	sup := s.p.Load()
 	if sup == nil {
@@ -100,9 +68,6 @@ func (s *swappableClassifier) warm(ctx context.Context) error {
 	return sup.Warm(ctx)
 }
 
-// refreshClassifier rebuilds the classifier after a persisted config change
-// altered its connection parameters. Called by every Set* after the cfg swap;
-// a no-op when endpoint/model/timeout are unchanged.
 func (r *routeRuntime) refreshClassifier(prev, cur resolvedRouteConfig) {
 	if r.classifier == nil {
 		return
@@ -138,11 +103,6 @@ func newRouteRuntime(lc *launchConfig, cfgDir, dataDir string, router *model.Rou
 			rt.plannerCloudNotice = !known || !pk.Local
 		}
 	}
-	// Retention (TEN-292): arm daily pruning, and apply it once at wiring
-	// time — but only in the LIVE process (router != nil). Headless CLI
-	// invocations (status/stats) construct a runtime against the same JSONL a
-	// live tenant is appending to; maintaining it is the live process's job
-	// (the file lock keeps either from losing the other's rows).
 	rt.engine.SetRetention(cfg.LogRetentionDays)
 	if router != nil {
 		if _, dropped, err := rt.engine.Prune(); err != nil {
@@ -154,12 +114,6 @@ func newRouteRuntime(lc *launchConfig, cfgDir, dataDir string, router *model.Rou
 	return rt, nil
 }
 
-// warnRuleCapabilities validates N-way rules against their roles' live
-// bindings (TEN-292). Called from BindConfiguredForce — i.e. AFTER
-// installRouteBigRole has registered planner-big — so a rule targeting
-// planner-big doesn't produce a spurious unbound-role warning on every start.
-// Warnings, not errors: capability tags are advisory metadata, and an unbound
-// rule role degrades per-turn to the tier decision anyway.
 func (r *routeRuntime) warnRuleCapabilities() {
 	if r == nil || len(r.cfg.Rules) == 0 {
 		return
@@ -186,8 +140,6 @@ func (r *routeRuntime) warnRuleCapabilities() {
 	}
 }
 
-// capabilityAtLeastMedium interprets the shipped capability-tag vocabulary:
-// missing means "unknown, do not warn"; an explicit "low" (or false) warns.
 func capabilityAtLeastMedium(caps map[string]any, key string) bool {
 	v, ok := caps[key]
 	if !ok {
@@ -228,9 +180,6 @@ func configuredRouteTargets(lc *launchConfig, cfg resolvedRouteConfig) (route.Ta
 	return small, big
 }
 
-// Hook is stable even while routing is disabled so stage changes take effect
-// live. Shadow calls remain asynchronous; assisted !big and active stages use
-// the bounded join selected by Active.
 func (r *routeRuntime) Hook() agent.RouteHook {
 	if r == nil {
 		return nil
@@ -247,9 +196,6 @@ func (r *routeRuntime) Hook() agent.RouteHook {
 		} else if cfg.Assist && mode == route.ModeShadow {
 			r.clearPendingSuggestion(req.AgentID, req.SessionID)
 		}
-		// Active eligibility is snapshotted before the goroutine starts. If an
-		// operator flips shadow to active concurrently, this already-started turn
-		// remains shadow and its log reflects the role it actually used.
 		if mode == route.ModeActive && !req.Active {
 			mode = route.ModeShadow
 		}
@@ -270,27 +216,17 @@ func (r *routeRuntime) Hook() agent.RouteHook {
 			Mode: mode, Surface: string(req.Surface),
 			Assist: cfg.Assist && !assistedAcceptance, WillRun: willRun, Input: input,
 			RefreshInput: func(in *route.PolicyInput) {
-				// Re-resolve the bound profiles after classification. Locality is
-				// intentionally decision-time state so a concurrent /model swap
-				// cannot open a stale never_cloud hole.
 				small, big, force := r.targets(cfg, req.PlannerRole)
 				in.Small = small
 				in.Big = big
 				in.Force = force
 			},
 			AnnotateDecision: func(d *route.Decision) {
-				// TEN-292 metadata, stamped before the row is recorded. Rules
-				// only annotate when the classifier label was trusted outright —
-				// a clamped decision already told the operator why it won.
 				if len(cfg.Rules) > 0 && d.ClassifierAttempted && d.PolicyReason == string(route.ReasonClassifierLabel) {
 					if rule, ok := cfg.Rules.Match(d.Signal()); ok {
 						d.RuleRole = string(rule.Role)
 					}
 				}
-				// The effort hint must describe the role that will actually run:
-				// the rule role when one matched (the applied path resolves it
-				// first), otherwise the tier selection. The observation path
-				// re-derives the hint from the FINAL role after rule fallback.
 				effortRole := model.Role(d.SelectedRole)
 				if d.RuleRole != "" {
 					effortRole = model.Role(d.RuleRole)
@@ -319,10 +255,6 @@ func (r *routeRuntime) Hook() agent.RouteHook {
 				obs.ExpectedProviderKind = primary.ProviderKind
 			}
 		}
-		// N-way rule application (TEN-292): only on top of an applied, trusted
-		// tier decision, and only when the rule role resolves under the same
-		// never_cloud constraints. Any failure keeps the tier decision — a rule
-		// is a refinement, never a new way to fail or to reach the cloud.
 		if obs.Applied && d.RuleRole != "" && d.RuleRole != string(obs.Role) {
 			ruleRole := model.Role(d.RuleRole)
 			if allowed, primary, ruleErr := r.ruleConstraints(ruleRole, cfg, d); ruleErr != nil {
@@ -335,9 +267,6 @@ func (r *routeRuntime) Hook() agent.RouteHook {
 				obs.Tags = append(obs.Tags, "route:rule="+d.RuleRole)
 			}
 		}
-		// Re-derive the effort hint from the role that actually won: if the
-		// rule role failed its constraints above, the durable row's estimate
-		// (computed for the rule role) must not leak onto the tier profile.
 		if obs.Applied && d.EffortHint != "" {
 			if p, err := r.roleProfile(obs.Role); err == nil {
 				kind := providerKinds[p.ProviderKind]
@@ -400,8 +329,6 @@ func (r *routeRuntime) clearPendingSuggestion(agentID, sessionID string) {
 	r.mu.Unlock()
 }
 
-// roleProfile is a nil-safe primary-profile lookup used by decision
-// annotation, where "no binding" is ordinary (rule roles may be unbound).
 func (r *routeRuntime) roleProfile(role model.Role) (model.Profile, error) {
 	if r == nil || r.router == nil {
 		return model.Profile{}, fmt.Errorf("model router unavailable")
@@ -409,10 +336,6 @@ func (r *routeRuntime) roleProfile(role model.Role) (model.Profile, error) {
 	return r.router.ForRole(role)
 }
 
-// ruleConstraints mirrors profileConstraints for an N-way rule role (TEN-292).
-// The changed-profile identity check is intentionally absent — a rule role's
-// profile legitimately differs from the tier decision's — but never_cloud
-// still filters the allowlist, so a rule cannot smuggle a cloud profile in.
 func (r *routeRuntime) ruleConstraints(role model.Role, cfg resolvedRouteConfig, d route.Decision) (map[string]string, model.Profile, error) {
 	if r == nil || r.router == nil {
 		return nil, model.Profile{}, fmt.Errorf("model router unavailable")
@@ -466,12 +389,6 @@ func (r *routeRuntime) profileConstraints(role model.Role, cfg resolvedRouteConf
 	return allowed, primary, nil
 }
 
-// SpawnRole classifies one sub-agent task at spawn time (TEN-292) and
-// suggests an N-way rule role. Spawn is not a turn, so the classifier's own
-// bounded timeout is the only latency added, and every failure returns
-// (_, false) — the spawn then behaves exactly as before this feature.
-// The decision is recorded shadow-mode with surface "spawn" for telemetry,
-// under the spawning turn's trace (ctx's values, not its cancellation).
 func (r *routeRuntime) SpawnRole(ctx context.Context, task string) (model.Role, bool) {
 	if r == nil || r.engine == nil {
 		return "", false
@@ -482,15 +399,9 @@ func (r *routeRuntime) SpawnRole(ctx context.Context, task string) (model.Role, 
 	if !cfg.Enabled || len(cfg.Rules) == 0 {
 		return "", false
 	}
-	// Spawn routing rides the active stages only; shadow observation gathers
-	// rule telemetry through ordinary turns first.
 	if cfg.Mode != route.ModeActive && cfg.Mode != route.ModeEverywhere {
 		return "", false
 	}
-	// Spawns classify without the parent turn's surface/agent context, so the
-	// privacy posture is the conservative one: never_cloud is FORCED for spawn
-	// rule resolution regardless of the global setting. A relay-fenced parent
-	// can therefore never gain cloud access through a rule-routed sub-agent.
 	cfg.NeverCloud = true
 	small, big, force := r.targets(cfg, model.RolePlanner)
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Duration(cfg.TimeoutMS)*time.Millisecond)
@@ -507,9 +418,6 @@ func (r *routeRuntime) SpawnRole(ctx context.Context, task string) (model.Role, 
 	if feed := r.feed.Load(); feed != nil {
 		(*feed)(agent.Event{Kind: agent.EventRoute, TraceID: runtrace.IDFromContext(ctx), Text: "spawn · " + d.Summary()})
 	}
-	// Rules need a real parsed signal: deterministic no-classifier paths
-	// (overlong task text, breaker open) must not match rules against a
-	// zero-value Signal, where a math=false/code=false predicate would hit.
 	if err != nil || d.Status != route.StatusOK || !d.ClassifierAttempted || d.Label == "" {
 		return "", false
 	}
@@ -523,9 +431,6 @@ func (r *routeRuntime) SpawnRole(ctx context.Context, task string) (model.Role, 
 	return rule.Role, true
 }
 
-// Active is the cheap live gate supplied separately to agent.Config. Keeping
-// it separate means a slow shadow classifier never enters the bounded join;
-// the everywhere stage can explicitly opt unattended surfaces into it.
 func (r *routeRuntime) Active(req agent.RouteRequest) bool {
 	if r == nil {
 		return false
@@ -540,8 +445,6 @@ func (r *routeRuntime) Active(req agent.RouteRequest) bool {
 	return cfg.Assist && mode == route.ModeShadow && req.Surface.Interactive() && req.Override == agent.RouteOverrideBig
 }
 
-// Sticky snapshots sticky_session before classification so degraded active
-// turns can still pin the planner tier after tool-call syntax appears.
 func (r *routeRuntime) Sticky(req agent.RouteRequest) bool {
 	if r == nil {
 		return false
@@ -570,8 +473,6 @@ func (r *routeRuntime) effective(req agent.RouteRequest) (resolvedRouteConfig, s
 			cfg.NeverCloud = *override.NeverCloud
 		}
 	}
-	// Active remains the interactive stage. Unattended surfaces need either an
-	// explicit per-agent opt-in or the distinct everywhere config stage.
 	if !req.Surface.Interactive() && cfg.Mode != route.ModeEverywhere && !explicitMode {
 		mode = route.ModeShadow
 	}
@@ -647,8 +548,6 @@ func (r *routeRuntime) bindForce(profileID string) error {
 	if p.Role == model.RoleEmbedder || p.Role == model.RoleJudge {
 		return fmt.Errorf("profile %q is not a generation profile", profileID)
 	}
-	// Clone under a stable ID so forcing the current unnamespaced planner does
-	// not silently follow a later `/model use` SetProfiles upsert.
 	p.ID = "route-force-binding"
 	if err := r.router.AddFallbackProfiles(p); err != nil {
 		return fmt.Errorf("register forced profile: %w", err)
@@ -694,13 +593,10 @@ func (r *routeRuntime) ensureForceProfile(lc *launchConfig, profileID string) er
 	return nil
 }
 
-// BindConfiguredForce retries startup binding after planner-big/fallback
-// profiles have been registered. It is wiring-time only, never a turn action.
 func (r *routeRuntime) BindConfiguredForce() error {
 	if r == nil {
 		return nil
 	}
-	// Rule sanity warnings belong here, after planner-big registration.
 	r.warnRuleCapabilities()
 	r.mu.RLock()
 	profileID := r.cfg.ForceProfile
@@ -717,7 +613,7 @@ func (r *routeRuntime) BindConfiguredForce() error {
 		if _, ok := r.router.ProfileByID(profileID); !ok {
 			return canonicalErr
 		}
-		canonical = profileID // compatibility for an already-registered custom profile
+		canonical = profileID
 	}
 	if err := r.ensureForceProfile(lc, canonical); err != nil {
 		return err
@@ -741,8 +637,6 @@ func (r *routeRuntime) BindConfiguredForce() error {
 	return nil
 }
 
-// Status implements tui.RouteControl. Health means a known prompt completed
-// and passed the strict parser; a listening socket by itself is insufficient.
 func (r *routeRuntime) Status(ctx context.Context) string {
 	if r == nil {
 		return "Prompt router\n  enabled: false\n  mode: shadow\n  classifier: unavailable"
@@ -823,9 +717,6 @@ func (r *routeRuntime) Status(ctx context.Context) string {
 	fmt.Fprintf(&b, "  provider: %s @ %s\n", cfg.Model, safeDisplayEndpoint(cfg.Endpoint))
 	sig, err := r.engine.Probe(ctx)
 	if err != nil && r.classifier != nil {
-		// A cold model blows the tight per-turn probe timeout with "context
-		// deadline exceeded". Give it one generous warm-load and re-probe before
-		// declaring it unhealthy — the model is small (~110ms once resident).
 		warmCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		if werr := r.classifier.warm(warmCtx); werr == nil {
 			sig, err = r.engine.Probe(ctx)
@@ -841,7 +732,6 @@ func (r *routeRuntime) Status(ctx context.Context) string {
 	return b.String()
 }
 
-// Stats implements tui.RouteControl from the durable decision JSONL.
 func (r *routeRuntime) Stats() string {
 	if r == nil || r.engine == nil {
 		return "Route stats\n  decisions: 0\nGraduation gate: FAIL\n  [FAIL] data: missing (router unavailable)"
@@ -897,7 +787,6 @@ func (r *routeRuntime) turnOutcomes() []route.TurnOutcome {
 	return out
 }
 
-// SetMode persists and applies the explicit rollout ladder.
 func (r *routeRuntime) SetMode(mode string) (string, error) {
 	if r == nil || r.cfgDir == "" {
 		return "", fmt.Errorf("config persistence unavailable")
@@ -976,7 +865,6 @@ func (r *routeRuntime) SetMode(mode string) (string, error) {
 	return "prompt routing active for TUI/dashboard (persisted; relays/cron remain shadow)", nil
 }
 
-// Force binds, persists, and loudly reports the sole never_cloud escape hatch.
 func (r *routeRuntime) Force(profileID string) (string, error) {
 	profileID = strings.TrimSpace(profileID)
 	if profileID == "" {
@@ -1028,8 +916,6 @@ func (r *routeRuntime) Force(profileID string) (string, error) {
 	return fmt.Sprintf("WARNING: route forced to profile %q; this explicitly pierces never_cloud and is audit-logged", canonical), nil
 }
 
-// Why implements tui.RouteControl. It never renders the prompt, only its
-// SHA-256 identity. Failed parses include the exact classifier completion.
 func (r *routeRuntime) Why(n int) string {
 	if n < 1 {
 		n = 1

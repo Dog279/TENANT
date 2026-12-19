@@ -18,8 +18,6 @@ import (
 	"tenant/internal/model/testllm"
 )
 
-// --- test scaffolding ---
-
 type scaffold struct {
 	t       *testing.T
 	estore  *episodic.Store
@@ -51,9 +49,6 @@ func newScaffold(t *testing.T) *scaffold {
 
 	fakeLLM := testllm.New()
 	fakeEmb := testllm.New()
-	// Route by role: summarizer → fakeLLM, embedder → fakeEmb. We
-	// register one factory that inspects the Profile's role and
-	// returns the matching fake.
 	router.RegisterBackend("vllm", func(_ context.Context, p model.Profile, _ *slog.Logger) (any, error) {
 		switch p.Role {
 		case model.RoleEmbedder:
@@ -98,17 +93,12 @@ func (s *scaffold) distiller() *distill.Distiller {
 func vecA() []float32 { return []float32{1, 0, 0, 0} }
 func vecB() []float32 { return []float32{0, 1, 0, 0} }
 
-// scriptFacts makes the fake LLM return the given facts JSON for the
-// next call.
 func scriptFacts(fake *testllm.Fake, facts string) {
 	fake.GenerateFn = func(_ context.Context, _ model.GenerateRequest) (*model.GenerateResponse, error) {
 		return &model.GenerateResponse{Text: facts, FinishReason: "stop"}, nil
 	}
 }
 
-// scriptEmbeddings makes the fake embedder return the given vectors in
-// input order. If more inputs are passed than vectors provided, the
-// extras get the last vector.
 func scriptEmbeddings(fake *testllm.Fake, vectors [][]float32) {
 	fake.EmbedFn = func(_ context.Context, texts []string) ([][]float32, error) {
 		out := make([][]float32, len(texts))
@@ -122,8 +112,6 @@ func scriptEmbeddings(fake *testllm.Fake, vectors [][]float32) {
 		return out, nil
 	}
 }
-
-// --- tests ---
 
 func TestRun_NoEpisodesIsNoop(t *testing.T) {
 	s := newScaffold(t)
@@ -173,7 +161,6 @@ func TestRun_ExtractsFactsFromEpisodes(t *testing.T) {
 	if got := fmt.Sprint(res.SourceRunIDs); got != "[run:I prefer Go for backend services run:I'm working on Tenant]" {
 		t.Errorf("SourceRunIDs = %s, want the processed episodes' runs", got)
 	}
-	// Verify facts actually landed in the semantic store.
 	n, _ := s.sstore.Count(context.Background(), false, false)
 	if n != 2 {
 		t.Errorf("semantic store has %d facts, want 2", n)
@@ -185,8 +172,6 @@ func TestRun_ExtractsFactsFromEpisodes(t *testing.T) {
 	if len(facts) != 2 || len(facts[0].SourceRunIDs) != 1 || len(facts[1].SourceRunIDs) != 1 {
 		t.Fatalf("fact source-run lineage missing: %+v", facts)
 	}
-	// TEN-297: each fact records that distillation made it, and with which
-	// summarizer model.
 	_, sumProf, err := s.router.LLMForRole(context.Background(), distill.DefaultSummarizerRole)
 	if err != nil {
 		t.Fatal(err)
@@ -201,9 +186,6 @@ func TestRun_ExtractsFactsFromEpisodes(t *testing.T) {
 
 func TestRun_ReaffirmsExistingFactOnHighSimilarity(t *testing.T) {
 	s := newScaffold(t)
-	// Pre-seed a fact with an OLD last_confirmed so the bump is observable.
-	// (last_confirmed has 1-second resolution; if Insert and Reaffirm fire
-	// within the same second the test can't tell — pre-aging avoids this.)
 	old := time.Now().UTC().Add(-24 * time.Hour)
 	originalFactID, err := s.sstore.Insert(context.Background(), &semantic.Fact{
 		AgentID:       "test-agent",
@@ -218,16 +200,14 @@ func TestRun_ReaffirmsExistingFactOnHighSimilarity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Stash the original last_confirmed for comparison.
 	original, _ := s.sstore.Get(context.Background(), originalFactID)
 	originalLastConf := original.LastConfirmed
 
-	// Now insert an episode that produces a near-identical fact.
 	id := s.insertEpisode("Go is my preferred language", "noted", vecA())
 	scriptFacts(s.fakeLLM, `{"facts":[
 		{"fact":"User prefers Go programming.","confidence":0.85,"source_episode_ids":[`+itoa(id)+`]}
 	]}`)
-	scriptEmbeddings(s.fakeEmb, [][]float32{vecA()}) // identical embedding → cosine = 1.0
+	scriptEmbeddings(s.fakeEmb, [][]float32{vecA()})
 
 	res, err := s.distiller().Run(context.Background(), 0)
 	if err != nil {
@@ -239,7 +219,6 @@ func TestRun_ReaffirmsExistingFactOnHighSimilarity(t *testing.T) {
 	if res.FactsInserted != 0 {
 		t.Errorf("FactsInserted = %d, want 0 (should have reaffirmed)", res.FactsInserted)
 	}
-	// Verify last_confirmed advanced on the original.
 	updated, _ := s.sstore.Get(context.Background(), originalFactID)
 	if !updated.LastConfirmed.After(originalLastConf) {
 		t.Errorf("LastConfirmed didn't advance: %v → %v", originalLastConf, updated.LastConfirmed)
@@ -248,7 +227,6 @@ func TestRun_ReaffirmsExistingFactOnHighSimilarity(t *testing.T) {
 
 func TestRun_InsertsNewFactOnLowSimilarity(t *testing.T) {
 	s := newScaffold(t)
-	// Pre-seed with vecA (orthogonal to vecB).
 	_, _ = s.sstore.Insert(context.Background(), &semantic.Fact{
 		AgentID: "test-agent", Fact: "User uses A",
 		Confidence: 0.9, EmbedderID: "x", Embedding: vecA(),
@@ -258,7 +236,7 @@ func TestRun_InsertsNewFactOnLowSimilarity(t *testing.T) {
 	scriptFacts(s.fakeLLM, `{"facts":[
 		{"fact":"User uses B.","confidence":0.8,"source_episode_ids":[`+itoa(id)+`]}
 	]}`)
-	scriptEmbeddings(s.fakeEmb, [][]float32{vecB()}) // orthogonal → low cosine
+	scriptEmbeddings(s.fakeEmb, [][]float32{vecB()})
 
 	res, err := s.distiller().Run(context.Background(), 0)
 	if err != nil {
@@ -277,7 +255,6 @@ func TestRun_RespectsSinceCursor(t *testing.T) {
 	id1 := s.insertEpisode("old episode", "old", vecA())
 	id2 := s.insertEpisode("new episode", "new", vecB())
 
-	// Only process episodes after id1.
 	scriptFacts(s.fakeLLM, `{"facts":[
 		{"fact":"Newer fact.","confidence":0.9,"source_episode_ids":[`+itoa(id2)+`]}
 	]}`)
@@ -297,7 +274,6 @@ func TestRun_RespectsSinceCursor(t *testing.T) {
 
 func TestRun_ScopesByAgentID(t *testing.T) {
 	s := newScaffold(t)
-	// Episode for a DIFFERENT agent.
 	_, err := s.estore.Insert(context.Background(), &episodic.Episode{
 		AgentID: "other-agent", Prompt: "x", Response: "y",
 		EmbedderID: "e", Embedding: vecA(),
@@ -322,7 +298,6 @@ func TestRun_MalformedLLMResponseRecordedAsBatchError(t *testing.T) {
 	s := newScaffold(t)
 	s.insertEpisode("question", "answer", vecA())
 
-	// Return garbage that doesn't parse.
 	s.fakeLLM.GenerateFn = func(_ context.Context, _ model.GenerateRequest) (*model.GenerateResponse, error) {
 		return &model.GenerateResponse{Text: "not valid json {", FinishReason: "stop"}, nil
 	}
@@ -335,8 +310,6 @@ func TestRun_MalformedLLMResponseRecordedAsBatchError(t *testing.T) {
 	if len(res.BatchErrors) != 1 {
 		t.Errorf("BatchErrors len = %d, want 1", len(res.BatchErrors))
 	}
-	// Cursor should still advance past the failed batch — we don't
-	// want to re-process the same bad episodes forever.
 	if res.LastEpisodeID == 0 {
 		t.Errorf("LastEpisodeID should advance even when batch failed; got 0")
 	}
@@ -360,11 +333,10 @@ func TestRun_EmptyLLMResponseIsBatchError(t *testing.T) {
 
 func TestRun_BatchesLargeEpisodeRuns(t *testing.T) {
 	s := newScaffold(t)
-	// Insert 12 episodes, batch size 5 → 3 batches (5+5+2).
 	for i := 0; i < 12; i++ {
 		s.insertEpisode("p"+itoa(int64(i)), "r", vecA())
 	}
-	scriptFacts(s.fakeLLM, `{"facts":[]}`) // empty extraction each batch
+	scriptFacts(s.fakeLLM, `{"facts":[]}`)
 	scriptEmbeddings(s.fakeEmb, nil)
 
 	res, err := s.distiller().Run(context.Background(), 0)
@@ -386,7 +358,6 @@ func TestRun_FiltersFactsWithOutOfBatchSourceIDs(t *testing.T) {
 	s := newScaffold(t)
 	id := s.insertEpisode("real", "yes", vecA())
 
-	// Summarizer hallucinates an episode ID that wasn't in the batch.
 	scriptFacts(s.fakeLLM, `{"facts":[
 		{"fact":"Real fact.","confidence":0.8,"source_episode_ids":[`+itoa(id)+`, 99999]}
 	]}`)
@@ -396,7 +367,6 @@ func TestRun_FiltersFactsWithOutOfBatchSourceIDs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Fact was still inserted; the bogus source ID was filtered.
 	all, _ := s.sstore.Count(context.Background(), false, false)
 	if all != 1 {
 		t.Errorf("expected 1 fact persisted, got %d", all)
@@ -425,10 +395,9 @@ func TestRun_RespectsContextCancellation(t *testing.T) {
 		s.insertEpisode("x", "y", vecA())
 	}
 	d := s.distiller()
-	d.BatchSize = 1 // many batches so cancellation has time to bite
+	d.BatchSize = 1
 
 	ctx, cancel := context.WithCancel(context.Background())
-	// Cancel after first batch.
 	s.fakeLLM.GenerateFn = func(_ context.Context, _ model.GenerateRequest) (*model.GenerateResponse, error) {
 		cancel()
 		return &model.GenerateResponse{Text: `{"facts":[]}`, FinishReason: "stop"}, nil
@@ -442,8 +411,6 @@ func TestRun_RespectsContextCancellation(t *testing.T) {
 		t.Errorf("EpisodesProcessed = %d, want <20 (should have stopped)", res.EpisodesProcessed)
 	}
 }
-
-// --- helpers ---
 
 func itoa(n int64) string {
 	if n == 0 {
@@ -467,8 +434,6 @@ func itoa(n int64) string {
 	return string(buf[i:])
 }
 
-// Belt-and-suspenders: confirm json.Marshal of our extracted fact
-// shape produces what we expect. Documents the contract.
 func TestExtractedFactJSONShape(t *testing.T) {
 	type fact struct {
 		Fact             string  `json:"fact"`
@@ -485,7 +450,6 @@ func TestExtractedFactJSONShape(t *testing.T) {
 }
 
 func TestExtractJSONObject_HandlesRealModelOutput(t *testing.T) {
-	// Cases observed from real Gemma 4 / Llama / Qwen output.
 	cases := map[string]string{
 		"bare":              `{"facts":[]}`,
 		"json fence":        "```json\n{\"facts\":[{\"fact\":\"x\",\"confidence\":1.0,\"source_episode_ids\":[1]}]}\n```",

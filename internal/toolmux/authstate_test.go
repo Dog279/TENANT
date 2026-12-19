@@ -10,7 +10,6 @@ import (
 	"tenant/internal/plugins/mcpremote"
 )
 
-// fakeAuthPlugin is a remote connector whose auth health is scripted.
 type fakeAuthPlugin struct{ h mcpremote.Health }
 
 func (f *fakeAuthPlugin) Tools() []model.ToolSpec {
@@ -43,7 +42,6 @@ func TestRemoteMCPList_ReportsDeadAuth(t *testing.T) {
 		t.Fatalf("RemoteMCPAuthProblems = %+v", probs)
 	}
 
-	// A healthy connector reports nothing.
 	m.mcpServers["mcp:ok"] = "https://ok/mcp"
 	m.Add("mcp:ok", &fakeAuthPlugin{})
 	if probs := m.RemoteMCPAuthProblems(); len(probs) != 1 {
@@ -51,9 +49,6 @@ func TestRemoteMCPList_ReportsDeadAuth(t *testing.T) {
 	}
 }
 
-// The notifier installed AFTER connectors are registered is still what a
-// connector's OnAuthChange reaches (read at fire time, not captured at
-// registration).
 func TestMCPAuthNotifier_InstalledLate(t *testing.T) {
 	m := New()
 	var got []string

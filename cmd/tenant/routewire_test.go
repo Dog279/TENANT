@@ -26,9 +26,6 @@ func (f routeClassifierFunc) Classify(ctx context.Context, prompt string) (route
 	return f(ctx, prompt)
 }
 
-// TestRouteDefaultSafe is the route_default_safe integration eval: the same
-// full turn with routing disabled and with an unreachable aux port must be
-// byte-identical at the planner boundary and user-visible result.
 func TestRouteDefaultSafe(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -149,9 +146,6 @@ func TestRouteRuntimeClassifierDeadlineSelectsFastAndFallsBackSlow(t *testing.T)
 					Enabled: true, Mode: route.ModeActive, NeverCloud: true,
 					MinComplexityForBig: 4, StickySession: true,
 				},
-				// No decision log: the route hook records after Turn has stopped
-				// waiting on it, so a log in t.TempDir() races the dir's removal.
-				// This test checks selection only.
 				engine: route.NewEngine(classifier, "", 10), router: router, log: slog.Default(),
 			}
 			ag, err := agent.New(agent.Config{
@@ -170,10 +164,6 @@ func TestRouteRuntimeClassifierDeadlineSelectsFastAndFallsBackSlow(t *testing.T)
 			if res.Response != tc.want {
 				t.Fatalf("response = %q, want %q", res.Response, tc.want)
 			}
-			// The turn must not wait for the slow classifier: it falls back at
-			// the 250ms join deadline. Half the classifier's delay leaves a slow
-			// Windows runner room (a fixed 500ms failed there at 502ms) while a
-			// turn that waited would still take the whole delay.
 			if tc.want == "small" && time.Since(start) >= tc.delay/2 {
 				t.Fatalf("slow classifier delayed turn for %s", time.Since(start))
 			}
@@ -514,8 +504,6 @@ func TestRouteRuntimeNeverCloudUsesLiveProfileProvenance(t *testing.T) {
 		t.Fatalf("local big decision = %+v", first)
 	}
 
-	// Upsert the same bound ID as cloud, mirroring a live provider mutation.
-	// The next decision must read ProviderKind again, not trust startup state.
 	if err := router.AddFallbackProfiles(model.Profile{
 		ID: "big", Role: plannerBigRole, Backend: "fake", ProviderKind: "openai",
 		Endpoint: "https://api.openai.com", ContextLength: 2000,
@@ -572,7 +560,6 @@ func TestRouteRuntimeNamedForcePiercesPrivacyAndLogs(t *testing.T) {
 	if !ok || !d.PrivacyPierced || d.PolicyReason != string(route.ReasonForceProfile) {
 		t.Fatalf("forced decision = %+v", d)
 	}
-	// Arming and each use are audit-tagged route warnings (route 4001, 4002).
 	entries, _ := hub.Snapshot()
 	var got []string
 	for _, e := range entries {
@@ -614,9 +601,6 @@ func TestRouteRuntimeForcePersistsStableProviderBindingAcrossSwap(t *testing.T) 
 		t.Fatalf("stable force id = %q", got)
 	}
 
-	// Swap the normal planner, then simulate a restart with an empty registry.
-	// Startup reconstructs the explicitly named provider/profile, not whatever
-	// the generic vllm-planner ID happens to mean after the swap.
 	persisted.Provider = "big"
 	if err := persisted.Save(cfgDir); err != nil {
 		t.Fatal(err)

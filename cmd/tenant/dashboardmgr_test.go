@@ -12,9 +12,6 @@ import (
 	"tenant/internal/dashboard"
 )
 
-// fakeDashTools is a no-op dashboard.ToolControl for the manager lifecycle
-// test — the manager only needs SOMETHING that satisfies the interface; the
-// REST surface isn't exercised here.
 type fakeDashTools struct{}
 
 func (fakeDashTools) ToolList() []dashboard.ToolInfo                     { return nil }
@@ -22,7 +19,6 @@ func (fakeDashTools) SetEnabled(string, bool) (int, string, error)       { retur
 func (fakeDashTools) SetPluginEnabled(string, bool) (int, string, error) { return 0, "", nil }
 func (fakeDashTools) Plugins() []string                                  { return nil }
 
-// recordingPersist captures the on/off sequence the manager persists.
 type recordingPersist struct {
 	mu    sync.Mutex
 	calls []bool
@@ -41,8 +37,6 @@ func (r *recordingPersist) snapshot() []bool {
 	return append([]bool(nil), r.calls...)
 }
 
-// healthzUp polls GET /healthz on addr until it answers 200 or the deadline
-// passes. Returns true once the server is serving.
 func healthzUp(addr string, within time.Duration) bool {
 	deadline := time.Now().Add(within)
 	for time.Now().Before(deadline) {
@@ -58,10 +52,6 @@ func healthzUp(addr string, within time.Duration) bool {
 	return false
 }
 
-// TEN-332 integration: the URL `/tailscale serve` prints must load through the
-// real dashboard listener, keep loading across a dashboard stop/start, and stop
-// loading after unserve. The manager comes from newTailscaleManager unchanged,
-// so this also proves the constructor wires the dashboard's Host trust.
 func TestDashboardManager_TailscaleServeHostReachesDashboard(t *testing.T) {
 	mgr := &dashboardManager{
 		base:   context.Background(),
@@ -99,7 +89,6 @@ func TestDashboardManager_TailscaleServeHostReachesDashboard(t *testing.T) {
 		t.Fatalf("after serve: /settings via %s = %d, want 200", tailnet, code)
 	}
 
-	// A stop/start builds a fresh server; the trust must carry over.
 	if err := mgr.Disable(); err != nil {
 		t.Fatal(err)
 	}
@@ -121,8 +110,6 @@ func TestDashboardManager_TailscaleServeHostReachesDashboard(t *testing.T) {
 	}
 }
 
-// settingsViaHost GETs /settings from the listener at addr carrying the given
-// Host header, as Tailscale's proxy forwards it, without following redirects.
 func settingsViaHost(t *testing.T, addr, host string) int {
 	t.Helper()
 	req, err := http.NewRequest(http.MethodGet, "http://"+addr+"/settings", nil)
@@ -141,16 +128,10 @@ func settingsViaHost(t *testing.T, addr, host string) int {
 	return resp.StatusCode
 }
 
-// TestDashboardManager_ShutdownDoesNotPersist: process teardown (serve SIGTERM
-// / exit) must NOT persist an "off" choice, while Disable (operator /dashboard
-// off) must. Regression for the bug where every serve shutdown wrote
-// dashboard.enabled=false, so the panel came back off on the next launch (and
-// corrupted the choice the TUI reads).
 func TestDashboardManager_ShutdownDoesNotPersist(t *testing.T) {
 	rp := &recordingPersist{}
 	mgr := &dashboardManager{base: context.Background(), persist: rp.persist}
 
-	// Operator turning it off persists exactly one false.
 	if err := mgr.Disable(); err != nil {
 		t.Fatalf("Disable: %v", err)
 	}
@@ -158,7 +139,6 @@ func TestDashboardManager_ShutdownDoesNotPersist(t *testing.T) {
 		t.Fatalf("Disable should persist one false, got %v", got)
 	}
 
-	// Process teardown persists nothing.
 	if err := mgr.Shutdown(); err != nil {
 		t.Fatalf("Shutdown: %v", err)
 	}
@@ -167,16 +147,12 @@ func TestDashboardManager_ShutdownDoesNotPersist(t *testing.T) {
 	}
 }
 
-// TestDashboardManager_Lifecycle drives the full Enable → Disable → re-Enable
-// cycle on an OS-assigned loopback port, asserting the server actually serves, that
-// Disable stops it, that a fresh server starts on re-Enable, and that the
-// on/off choice is persisted and Status tracks state. (TEN-86)
 func TestDashboardManager_Lifecycle(t *testing.T) {
 	rp := &recordingPersist{}
 	mgr := &dashboardManager{
 		base:    context.Background(),
 		cfg:     dashboard.Config{Addr: "127.0.0.1:0", Auth: "test-token"},
-		runner:  nil, // health-only server; no agent needed
+		runner:  nil,
 		tools:   fakeDashTools{},
 		broker:  agent.NewBroker(0),
 		notify:  func(string) {},
@@ -184,12 +160,10 @@ func TestDashboardManager_Lifecycle(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = mgr.Shutdown() })
 
-	// Starts stopped.
 	if running, _ := mgr.Status(); running {
 		t.Fatal("manager should start stopped")
 	}
 
-	// Enable → serving.
 	gotAddr, err := mgr.Enable()
 	if err != nil {
 		t.Fatalf("Enable: %v", err)
@@ -205,12 +179,10 @@ func TestDashboardManager_Lifecycle(t *testing.T) {
 		t.Errorf("Status after Enable = (%v, %q), want (true, %q)", running, ra, addr)
 	}
 
-	// Enable again while running is a no-op (same addr, no extra persist).
 	if _, err := mgr.Enable(); err != nil {
 		t.Fatalf("second Enable: %v", err)
 	}
 
-	// Disable → port stops serving.
 	if err := mgr.Disable(); err != nil {
 		t.Fatalf("Disable: %v", err)
 	}
@@ -222,8 +194,6 @@ func TestDashboardManager_Lifecycle(t *testing.T) {
 		t.Error("Status after Disable should be not-running")
 	}
 
-	// Re-Enable builds a fresh server on another reserved ephemeral port
-	// (http.Server can't be reused after Shutdown).
 	restartedAddr, err := mgr.Enable()
 	if err != nil {
 		t.Fatalf("re-Enable: %v", err)
@@ -232,14 +202,10 @@ func TestDashboardManager_Lifecycle(t *testing.T) {
 		t.Fatal("dashboard did not come back up after re-Enable")
 	}
 
-	// Clean up the last server.
 	if err := mgr.Disable(); err != nil {
 		t.Fatalf("final Disable: %v", err)
 	}
 
-	// Persistence: the first Enable wrote true, the first Disable wrote
-	// false. (The no-op second Enable wrote nothing.) We assert the leading
-	// true,false then accept the trailing re-Enable/Disable pair.
 	calls := rp.snapshot()
 	want := []bool{true, false, true, false}
 	if len(calls) != len(want) {
@@ -252,12 +218,9 @@ func TestDashboardManager_Lifecycle(t *testing.T) {
 	}
 }
 
-// A serve that starts while the process it replaces still holds the
-// dashboard's address waits for it and then serves; Enable, which the
-// operator's /dashboard uses, still fails at once.
 func TestDashboardManager_EnableAtBootWaitsOutAnAddressInUse(t *testing.T) {
 	prev := dashBootWait
-	dashBootWait = time.Minute // the address is freed long before
+	dashBootWait = time.Minute
 	t.Cleanup(func() { dashBootWait = prev })
 	old, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -278,7 +241,7 @@ func TestDashboardManager_EnableAtBootWaitsOutAnAddressInUse(t *testing.T) {
 	if _, err := mgr.Enable(); err == nil || !addrInUse(err) {
 		t.Fatalf("Enable on a taken address: err = %v, want address in use", err)
 	}
-	go func() { // the old process goes away a moment after the new one starts
+	go func() {
 		time.Sleep(300 * time.Millisecond)
 		_ = old.Close()
 	}()
@@ -291,7 +254,6 @@ func TestDashboardManager_EnableAtBootWaitsOutAnAddressInUse(t *testing.T) {
 	}
 }
 
-// Only an address in use is waited for, and only while the context lives.
 func TestListenWaitGivesUp(t *testing.T) {
 	start := time.Now()
 	if ln, err := listenWait(context.Background(), "127.0.0.1:not-a-port", time.Minute); err == nil || addrInUse(err) {

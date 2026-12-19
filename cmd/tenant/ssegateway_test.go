@@ -8,8 +8,6 @@ import (
 	"testing"
 )
 
-// A loopback gateway answers to loopback names on its own port and to
-// nothing else: any other name is one a web page could have pointed here.
 func TestLoopbackGatewayHost(t *testing.T) {
 	cases := []struct {
 		host, bindPort string
@@ -17,12 +15,12 @@ func TestLoopbackGatewayHost(t *testing.T) {
 	}{
 		{"127.0.0.1:8765", "8765", true},
 		{"localhost:8765", "8765", true},
-		{"LOCALHOST:8765", "8765", true}, // a host name has no case
+		{"LOCALHOST:8765", "8765", true},
 		{"[::1]:8765", "8765", true},
-		{"127.0.0.2:8765", "8765", true}, // all of 127/8 is this machine
+		{"127.0.0.2:8765", "8765", true},
 		{"127.0.0.1:9999", "8765", false},
 		{"127.0.0.1", "8765", false},
-		{"127.0.0.1:55001", "0", true}, // an OS-assigned port
+		{"127.0.0.1:55001", "0", true},
 		{"other.example:8765", "8765", false},
 		{"127.0.0.1.other.example:8765", "8765", false},
 		{"192.168.1.10:8765", "8765", false},
@@ -41,8 +39,8 @@ func TestGatewayOriginAllowed(t *testing.T) {
 		want         bool
 	}{
 		{"http://127.0.0.1:8765", "127.0.0.1:8765", true},
-		{"http://localhost:8765", "127.0.0.1:8765", false}, // another name is another origin
-		{"http://127.0.0.1:9000", "127.0.0.1:8765", false}, // another port is another site's page
+		{"http://localhost:8765", "127.0.0.1:8765", false},
+		{"http://127.0.0.1:9000", "127.0.0.1:8765", false},
 		{"https://127.0.0.1:8765", "127.0.0.1:8765", false},
 		{"http://other.example", "127.0.0.1:8765", false},
 		{"null", "127.0.0.1:8765", false},
@@ -56,8 +54,6 @@ func TestGatewayOriginAllowed(t *testing.T) {
 	}
 }
 
-// The guard in front of a handler: what a non-browser client sends passes;
-// what a page can make a browser send does not reach the handler.
 func TestGuardSSEGateway(t *testing.T) {
 	reached := 0
 	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { reached++; w.WriteHeader(http.StatusNoContent) })
@@ -65,7 +61,7 @@ func TestGuardSSEGateway(t *testing.T) {
 	serve := func(bind, host, origin string) int {
 		r := httptest.NewRequest(http.MethodGet, "/sse", nil)
 		r.Host = host
-		r.Header.Set("Authorization", "Bearer "+token) // the page cases fail whatever they hold
+		r.Header.Set("Authorization", "Bearer "+token)
 		if origin != "" {
 			r.Header.Set("Origin", origin)
 		}
@@ -98,9 +94,6 @@ func TestGuardSSEGateway(t *testing.T) {
 	}
 }
 
-// The token: only `Authorization: Bearer <the token>` passes. Nothing else
-// reaches the handler, and a gateway built with no token refuses everything
-// rather than accepting an empty one.
 func TestGuardSSEGateway_Token(t *testing.T) {
 	const token = "the-gateway-token"
 	reached := 0
@@ -144,8 +137,6 @@ func TestGuardSSEGateway_Token(t *testing.T) {
 	}
 }
 
-// The token file: made on first use, owner-only content of one random token,
-// the same token on every later read, and never an empty one.
 func TestResolveGatewayAuth(t *testing.T) {
 	cfg := t.TempDir()
 	first, err := resolveGatewayAuth(cfg)
@@ -168,7 +159,6 @@ func TestResolveGatewayAuth(t *testing.T) {
 	if got, err := resolveGatewayAuth(cfg); err == nil {
 		t.Fatalf("an empty token file gave token %q and no error", got)
 	}
-	// The file tools must never read it, and doctor must audit it.
 	managed, _ := managedSecrets(cfg, "")
 	found := false
 	for _, m := range managed {
@@ -179,11 +169,6 @@ func TestResolveGatewayAuth(t *testing.T) {
 	}
 }
 
-// On the wire, against a running bridge: a request without the token, or
-// with a wrong one, gets 401 on the stream and on the message route alike; a
-// request that names the bridge by another host, or carries another site's
-// Origin, is refused even with the token; and an ordinary client still gets a
-// session after all of them.
 func TestMCPBridge_RefusesWhatItShould(t *testing.T) {
 	addr := startBridge(t)
 	token := bridgeToken(t, addr)

@@ -14,13 +14,10 @@ import (
 	"testing"
 )
 
-// fake assembles a credential-shaped fixture at run time, so no line of this
-// file looks like a live credential to a secret scanner (gitleaks runs in CI).
 func fake(parts ...string) string { return strings.Join(parts, "") }
 
-// Every shape §11 lists, and near misses that must come through untouched.
 func TestScrub_Corpus(t *testing.T) {
-	body := "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789" // 36 characters
+	body := "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"
 	jwt := fake("eyJhbGciOiJIUzI1NiJ9", ".", "eyJzdWIiOiIxMjM0NTY3ODkwIn0", ".", body)
 	begin, end := fake("-----BEGIN RSA ", "PRIVATE KEY-----"), fake("-----END RSA ", "PRIVATE KEY-----")
 	cases := []struct{ name, in, want string }{
@@ -54,7 +51,6 @@ func TestScrub_Corpus(t *testing.T) {
 		{"json token", `{"access_token":"ya29.abc","token_type":"Bearer"}`, `{"access_token":"«secret:json»","token_type":"Bearer"}`},
 		{"json in a string", `{"text":"{\"secret\":\"shh-it-is\",\"n\":1}"}`, `{"text":"{\"secret\":\"«secret:json»\",\"n\":1}"}`},
 
-		// Near misses: ordinary text stays as it is.
 		{"plain", "tool call web_search", ""},
 		{"token counts", "team budget tokens=1234/50000 max_tokens=4096 est_tokens=12", ""},
 		{"token type", `{"token_type":"Bearer","expires_in":3600,"max_tokens":100}`, ""},
@@ -85,8 +81,6 @@ func TestScrub_Corpus(t *testing.T) {
 	}
 }
 
-// A known value is found raw, JSON-escaped, URL-encoded and base64-encoded,
-// also inside a longer encoded value at every byte offset.
 func TestScrub_KnownValueForms(t *testing.T) {
 	value := fake(`Tr0ub4dor&3 `, `"horse"/staple`)
 	var s Scrubber
@@ -96,7 +90,7 @@ func TestScrub_KnownValueForms(t *testing.T) {
 	forms = append(forms, value, url.QueryEscape(value), url.PathEscape(value), string(jsonText))
 	for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.URLEncoding, base64.RawStdEncoding, base64.RawURLEncoding} {
 		forms = append(forms, enc.EncodeToString([]byte(value)))
-		for _, prefix := range []string{"", "u", "us", "user:"} { // Basic credentials: user:password
+		for _, prefix := range []string{"", "u", "us", "user:"} {
 			forms = append(forms, enc.EncodeToString([]byte(prefix+value+"!tail")))
 		}
 	}
@@ -120,8 +114,6 @@ func TestScrub_KnownValueForms(t *testing.T) {
 	}
 }
 
-// Scrubbing runs before the value cap: a secret straddling the cut would
-// otherwise leave its first part in the ring and the file.
 func TestHub_ScrubsBeforeTheCap(t *testing.T) {
 	known := fake("KNOWNvalue", "-0123456789xyz")
 	github := fake("gh", "p_", strings.Repeat("A1", 18))
@@ -129,10 +121,8 @@ func TestHub_ScrubsBeforeTheCap(t *testing.T) {
 	h.SetSecrets(map[string]string{"known": known})
 	pad := strings.Repeat("a", 60)
 	h.Log(Entry{Source: "turns", Msg: pad + known, Fields: []Field{{Key: "result", Value: pad + github}}})
-	// The long-value path: scrubbed through a window past the cut.
 	long := strings.Repeat("b", 60) + known + strings.Repeat("c", 3*scrubWindow)
 	h.Log(Entry{Source: "turns", Msg: "long", Fields: []Field{{Key: "result", Value: long}}})
-	// Replacements that shrink the window a lot fall back to a full scrub.
 	dense := strings.Repeat(known, 3*scrubWindow/len(known))
 	h.Log(Entry{Source: "turns", Msg: "dense", Fields: []Field{{Key: "result", Value: dense}}})
 
@@ -153,8 +143,6 @@ func TestHub_ScrubsBeforeTheCap(t *testing.T) {
 	}
 }
 
-// A field whose key names a credential loses its value, whatever it is; the
-// caller's fields are left alone.
 func TestHub_SecretNamedFieldsAndCallerFields(t *testing.T) {
 	h := NewMemory(10)
 	fields := []Field{{Key: "user", Value: "bob"}, {Key: "password", Value: "pw"}, {Key: "access_token", Value: "x"}, {Key: "tokens", Value: "12"}}
@@ -168,9 +156,6 @@ func TestHub_SecretNamedFieldsAndCallerFields(t *testing.T) {
 	}
 }
 
-// Lines read back from disk (the backfill at start, another writer's folder)
-// are scrubbed on their way into the ring: files written before the scrubber
-// existed hold secrets.
 func TestHub_ScrubsLinesReadFromDisk(t *testing.T) {
 	root := t.TempDir()
 	secret := strings.Repeat("dT0k-", 5)
@@ -199,7 +184,6 @@ func TestHub_ScrubsLinesReadFromDisk(t *testing.T) {
 	}
 }
 
-// The known set swaps while other goroutines log (run with -race).
 func TestHub_SetSecretsWhileLogging(t *testing.T) {
 	h := NewMemory(1000)
 	var wg sync.WaitGroup
@@ -224,8 +208,6 @@ func TestHub_SetSecretsWhileLogging(t *testing.T) {
 	}
 }
 
-// Scrub and ScrubWriter use the installed hub's known values, and the shapes
-// before a hub is installed.
 func TestScrub_InstalledHubAndWriter(t *testing.T) {
 	prev := Default()
 	t.Cleanup(func() { Install(prev) })
@@ -247,8 +229,6 @@ func TestScrub_InstalledHubAndWriter(t *testing.T) {
 	}
 }
 
-// ns/op for the common case: a turn's tool call with a handful of fields,
-// nothing secret in it, twenty known values loaded.
 func BenchmarkScrubEntry_TypicalLine(b *testing.B) {
 	var s Scrubber
 	known := map[string]string{}
@@ -266,8 +246,6 @@ func BenchmarkScrubEntry_TypicalLine(b *testing.B) {
 	}
 }
 
-// A value added while running (a secret a plugin resolved) is scrubbed, and
-// it survives the credential watcher replacing the stored set.
 func TestScrubber_AddSecretsSurvivesSetSecrets(t *testing.T) {
 	var s Scrubber
 	s.SetSecrets(map[string]string{"stored": "alpha-secret-1"})

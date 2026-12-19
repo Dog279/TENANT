@@ -8,9 +8,6 @@ import (
 	"testing"
 )
 
-// logbook.db is captured as a database while its writer keeps committing;
-// the archives and a script's own files come along, the text mirror does not
-// unless asked for; a restore brings back what was committed.
 func TestLogbookIsBackedUpWithoutItsMirror(t *testing.T) {
 	ctx := context.Background()
 	tr := newTree(t, false)
@@ -75,7 +72,7 @@ func TestLogbookIsBackedUpWithoutItsMirror(t *testing.T) {
 }
 
 func TestLogbookFile(t *testing.T) {
-	root := filepath.Join(t.TempDir(), "journal") // logs.dir, moved
+	root := filepath.Join(t.TempDir(), "journal")
 	for _, c := range []struct {
 		rel            string
 		sqlite, mirror bool

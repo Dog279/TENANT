@@ -21,17 +21,12 @@ var ansiRe = regexp.MustCompile("\x1b\\[[0-9;]*[A-Za-z]")
 
 func stripANSI(s string) string { return ansiRe.ReplaceAllString(s, "") }
 
-// wrap must wrap by VISIBLE width and never split an ANSI escape sequence
-// (a split would corrupt the color codes in styled lists/help). Uses
-// literal escapes so it's independent of lipgloss's TTY color profile.
 func TestWrap_ANSIAwareNeverSplitsEscapes(t *testing.T) {
 	const red, reset = "\x1b[31m", "\x1b[0m"
 	styled := red + "/command" + reset + "  " + red + "a fairly long description that needs to wrap" + reset
 	const w = 12
 	got := wrap(styled, w)
 
-	// 1. No escape sequence is broken: an ESC must never be immediately
-	//    followed by a newline we inserted, and the SGR codes are intact.
 	if strings.Contains(got, "\x1b\n") {
 		t.Fatal("wrap split an escape sequence (ESC followed by newline)")
 	}
@@ -39,14 +34,12 @@ func TestWrap_ANSIAwareNeverSplitsEscapes(t *testing.T) {
 		t.Fatalf("escape count changed: in=%d out=%d", c1, c2)
 	}
 
-	// 2. Every output line fits the visible width.
 	for _, line := range strings.Split(got, "\n") {
 		if vw := lipgloss.Width(line); vw > w {
 			t.Fatalf("line exceeds width %d: visible=%d %q", w, vw, line)
 		}
 	}
 
-	// 3. Visible content is preserved (only newlines inserted).
 	in := stripANSI(styled)
 	out := strings.ReplaceAll(stripANSI(got), "\n", "")
 	if out != in {
@@ -62,9 +55,6 @@ func TestWrap_PlainWrapsByWidth(t *testing.T) {
 	}
 }
 
-// renderHelp: the transcript (plain) form must carry NO escape codes, and
-// the styled form must render the same visible content (color emission
-// itself is TTY-dependent, so we compare stripped visible text).
 func TestRenderHelp_PlainCleanStyledSameVisible(t *testing.T) {
 	plain, styled := renderHelp()
 	if strings.Contains(plain, "\x1b") {
@@ -80,9 +70,6 @@ func TestRenderHelp_PlainCleanStyledSameVisible(t *testing.T) {
 	}
 }
 
-// renderHelpIndex: the cascading default. Lists every visible section as
-// `/help <id>` with title + tagline. No command rows — that's the WHOLE
-// POINT: keeps the index short enough to fit without scrolling.
 func TestRenderHelpIndex(t *testing.T) {
 	plain, styled := renderHelpIndex()
 	if strings.Contains(plain, "\x1b") {
@@ -91,7 +78,6 @@ func TestRenderHelpIndex(t *testing.T) {
 	if stripANSI(styled) != plain {
 		t.Fatalf("styled visible text != plain:\nplain=%q\nvis=%q", plain, stripANSI(styled))
 	}
-	// Every non-hidden section's id + title appears.
 	for _, sec := range slashRegistry().Sections() {
 		if !strings.Contains(plain, "/help "+sec.ID) {
 			t.Errorf("index missing /help %s", sec.ID)
@@ -103,13 +89,9 @@ func TestRenderHelpIndex(t *testing.T) {
 			t.Errorf("index missing tagline for %s", sec.ID)
 		}
 	}
-	// `/help all` hint shown.
 	if !strings.Contains(plain, "/help all") {
 		t.Errorf("index should mention /help all: %q", plain)
 	}
-	// Index must NOT include any actual sub-commands (e.g. /memory soul) —
-	// that's the WHOLE POINT of the cascade. The user reads the index, picks
-	// a category, expands that one. Guard against accidental drift.
 	for _, sub := range []string{"/memory soul import", "/permissions set", "/skills enable"} {
 		if strings.Contains(plain, sub) {
 			t.Errorf("index leaked sub-command %q — index should ONLY show categories", sub)
@@ -117,8 +99,6 @@ func TestRenderHelpIndex(t *testing.T) {
 	}
 }
 
-// renderHelpSection renders just one section's commands, with the category's
-// tagline as the header line.
 func TestRenderHelpSection(t *testing.T) {
 	sec := helpSectionByID("agents")
 	if sec == nil {
@@ -131,13 +111,11 @@ func TestRenderHelpSection(t *testing.T) {
 	if stripANSI(styled) != plain {
 		t.Fatalf("styled visible text != plain:\nplain=%q\nvis=%q", plain, stripANSI(styled))
 	}
-	// Every command row appears.
 	for _, r := range slashRegistry().Rows(sec.ID) {
 		if !strings.Contains(plain, r.Syntax) {
 			t.Errorf("section missing %q", r.Syntax)
 		}
 	}
-	// Title + tagline appear in the header.
 	if !strings.Contains(plain, sec.Title) {
 		t.Errorf("section missing title")
 	}
@@ -146,8 +124,6 @@ func TestRenderHelpSection(t *testing.T) {
 	}
 }
 
-// helpSectionByID handles aliases (plural/singular and shorthand) so the
-// operator's natural typing finds the right section.
 func TestHelpSectionByID_Aliases(t *testing.T) {
 	for _, alias := range []string{"agents", "agent", "Agents", "  AGENTS "} {
 		if helpSectionByID(alias) == nil {
@@ -178,23 +154,19 @@ func TestHelpSectionByID_Aliases(t *testing.T) {
 	}
 }
 
-// Dispatcher routing: bare /help → index; /help <id> → section; /help all → full dump.
 func TestHelp_DispatcherCascades(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
 
-	// Bare /help → index.
 	m.handleSlash("/help")
 	last := m.msgs[len(m.msgs)-1].content
 	if !strings.Contains(last, "/help agents") {
 		t.Errorf("bare /help didn't show the index (missing /help agents):\n%s", last)
 	}
-	// Index MUST be short — no command rows leaked.
 	if strings.Contains(last, "/memory soul import") {
 		t.Error("bare /help leaked sub-commands")
 	}
 
-	// /help agents → section.
 	m.handleSlash("/help agents")
 	last = m.msgs[len(m.msgs)-1].content
 	for _, want := range []string{"Sub-agents", "/agents add", "/agents model", "/agents rename"} {
@@ -203,14 +175,12 @@ func TestHelp_DispatcherCascades(t *testing.T) {
 		}
 	}
 
-	// /help all → full dump (every section's rows).
 	m.handleSlash("/help all")
 	last = m.msgs[len(m.msgs)-1].content
 	if !strings.Contains(last, "/memory soul import") {
 		t.Errorf("/help all should dump every command:\n%s", last)
 	}
 
-	// Unknown category → useful error.
 	m.handleSlash("/help nonsense")
 	last = m.msgs[len(m.msgs)-1].content
 	if !strings.Contains(last, "no help category") || !strings.Contains(last, "/help to see") {
@@ -218,12 +188,10 @@ func TestHelp_DispatcherCascades(t *testing.T) {
 	}
 }
 
-// Scrolling up must stop follow (so a long /tools list stays put), and
-// sending re-engages it (so you snap back to the reply).
 func TestScroll_PgUpStopsFollow_SubmitReengages(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
-	for i := 0; i < 200; i++ { // overflow the chat pane
+	for i := 0; i < 200; i++ {
 		m.sysChat(fmt.Sprintf("line %d", i))
 	}
 	m.refresh()
@@ -239,14 +207,12 @@ func TestScroll_PgUpStopsFollow_SubmitReengages(t *testing.T) {
 		t.Fatal("should be scrolled up, not at bottom")
 	}
 
-	// New content arriving must NOT yank the view back down.
 	m.sysChat("a new line appears")
 	m.refresh()
 	if m.chat.AtBottom() {
 		t.Fatal("new content yanked the scrolled-up view to the bottom")
 	}
 
-	// Typing a message and sending re-engages follow.
 	m.ta.SetValue("hello")
 	m.submit()
 	m.refresh()
@@ -255,18 +221,14 @@ func TestScroll_PgUpStopsFollow_SubmitReengages(t *testing.T) {
 	}
 }
 
-// Esc while a turn is in flight cancels the turn's context (the interrupter)
-// and marks the turn interrupted — without quitting. Esc while idle quits.
 func TestInterrupt_EscCancelsTurnNeverQuits(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 
-	// Simulate a turn in flight with a per-turn cancel context.
 	turnCtx, cancel := context.WithCancel(context.Background())
 	m.busy = true
 	m.turnCancel = cancel
 
-	// Esc must interrupt (cancel the ctx), not quit.
 	_, quitCmd := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
 	if isQuit(quitCmd) {
 		t.Fatal("Esc during a turn should interrupt, not quit")
@@ -276,13 +238,10 @@ func TestInterrupt_EscCancelsTurnNeverQuits(t *testing.T) {
 	}
 	select {
 	case <-turnCtx.Done():
-		// good — the in-flight turn was cancelled
 	default:
 		t.Fatal("Esc did not cancel the turn context")
 	}
 
-	// The turn completes (with whatever error cancellation produced); the UI
-	// must report "interrupted" and return to idle.
 	before := len(m.msgs)
 	m.Update(turnDoneMsg{err: context.Canceled})
 	if m.busy {
@@ -295,8 +254,6 @@ func TestInterrupt_EscCancelsTurnNeverQuits(t *testing.T) {
 		t.Fatalf("expected an 'interrupted' system message, got: %+v", m.msgs)
 	}
 
-	// Esc while idle must NOT quit — only /exit closes the app. It just
-	// reminds the user how to leave.
 	before = len(m.msgs)
 	_, idleCmd := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
 	if isQuit(idleCmd) {
@@ -306,19 +263,16 @@ func TestInterrupt_EscCancelsTurnNeverQuits(t *testing.T) {
 		t.Fatalf("idle Esc should hint to use /exit, got: %+v", m.msgs)
 	}
 
-	// Ctrl-C while idle must also not quit.
 	_, ctrlcCmd := m.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
 	if isQuit(ctrlcCmd) {
 		t.Fatal("Ctrl-C while idle must not quit — only /exit closes the app")
 	}
 
-	// /exit IS the way out.
 	if !isQuit(m.handleSlash("/exit")) {
 		t.Fatal("/exit should quit")
 	}
 }
 
-// isQuit reports whether a tea.Cmd resolves to tea.Quit.
 func isQuit(cmd tea.Cmd) bool {
 	if cmd == nil {
 		return false
@@ -327,8 +281,6 @@ func isQuit(cmd tea.Cmd) bool {
 	return ok
 }
 
-// An incoming approval request must queue as pending, and /approve must
-// send the right decision back on the request's reply channel + clear it.
 func TestApproval_PromptThenApproveAlways(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	reply := make(chan ApprovalDecision, 1)
@@ -352,14 +304,13 @@ func TestApproval_PromptThenApproveAlways(t *testing.T) {
 		t.Fatal("pending should clear after a decision")
 	}
 
-	// Deny path + nothing-pending guard.
 	r2 := make(chan ApprovalDecision, 1)
 	m.Update(approvalMsg(ApprovalRequest{Category: "web", Action: "web_interact", Reply: r2}))
 	m.handleSlash("/deny")
 	if d := <-r2; d != DenyOnce {
 		t.Fatalf("deny decision = %v", d)
 	}
-	m.handleSlash("/approve") // nothing pending now — must not panic/block
+	m.handleSlash("/approve")
 	if len(m.pending) != 0 {
 		t.Fatal("still no pending")
 	}
@@ -374,14 +325,10 @@ func TestHumanTokens(t *testing.T) {
 	}
 }
 
-// The context gauge colors by utilization (green<60, yellow 60–84, red≥85)
-// and never overfills.
 func TestCtxBar_ColorThresholdsAndClamp(t *testing.T) {
 	green := cOK.Render("█")
 	yellow := cSys.Render("█")
 	red := cErr.Render("█")
-	// With no TTY lipgloss strips color, so assert via fill structure +
-	// (when colored) the style bytes. Always-true checks: fill count + clamp.
 	if got := stripANSI(ctxBar(50, 10)); strings.Count(got, "█") != 5 {
 		t.Fatalf("50%% should fill 5/10: %q", got)
 	}
@@ -391,7 +338,6 @@ func TestCtxBar_ColorThresholdsAndClamp(t *testing.T) {
 	if got := stripANSI(ctxBar(0, 10)); strings.Count(got, "█") != 0 {
 		t.Fatalf("0%% should be empty: %q", got)
 	}
-	// When color IS emitted, the right style is used per threshold.
 	if strings.Contains(green, "\x1b") {
 		if !strings.Contains(ctxBar(30, 10), green) {
 			t.Error("low utilization should be green")
@@ -409,7 +355,7 @@ type fakeTools struct {
 	list             []ToolInfo
 	setEnabledCalls  []fakeSetEnabledCall
 	setPluginCalls   []fakeSetEnabledCall
-	pluginEnabledRet func(string, bool) (int, string, error) // optional override
+	pluginEnabledRet func(string, bool) (int, string, error)
 	pluginsRet       []string
 }
 
@@ -446,25 +392,17 @@ func TestRenderToolList_GroupedReadable(t *testing.T) {
 	if strings.Contains(plain, "\x1b") {
 		t.Fatal("plain tool list must be ANSI-free")
 	}
-	// One tool per line, with the on/off glyphs.
 	if !strings.Contains(plain, "● sql_query") || !strings.Contains(plain, "○ sql_exec") {
 		t.Fatalf("tools not one-per-line with marks:\n%s", plain)
 	}
-	// Per-plugin enabled count.
 	if !strings.Contains(plain, "sql (1/2 on)") || !strings.Contains(plain, "os (1/1 on)") {
 		t.Fatalf("missing per-plugin counts:\n%s", plain)
 	}
-	// Styled form renders the same visible content.
 	if stripANSI(styled) != plain {
 		t.Fatalf("styled visible text != plain:\nplain=%q\nvis=%q", plain, stripANSI(styled))
 	}
 }
 
-// A long list fills the pane: the plugins go side by side, each whole, in as
-// many columns as the pane takes, every column starting at one place all the
-// way down. A narrower pane takes fewer columns, and one too narrow for two
-// gets the list one plugin after another, as before. No row is wider than the
-// pane, so nothing wraps, and the styled form shows what the plain one does.
 func TestRenderToolList_Columns(t *testing.T) {
 	var list []ToolInfo
 	for i, name := range []string{"fleet_list", "fleet_exec", "fleet_read_file", "fleet_write", "fleet_bg"} {
@@ -473,7 +411,6 @@ func TestRenderToolList_Columns(t *testing.T) {
 	list = append(list, ToolInfo{Name: "os_sysinfo", Plugin: "os", Enabled: true},
 		ToolInfo{Name: "x_post", Plugin: "x"}, ToolInfo{Name: "x_get", Plugin: "x"}, ToolInfo{Name: "x_search", Plugin: "x"})
 	m := &model{cfg: Config{Tools: &fakeTools{list: list}}}
-	// body is the list under its heading, at a pane width.
 	body := func(width int) string {
 		t.Helper()
 		m.chat.Width = width
@@ -491,7 +428,6 @@ func TestRenderToolList_Columns(t *testing.T) {
 		}
 		return plain
 	}
-	// rows joins a layout's rows, each column at its place.
 	rows := func(format string, cells ...[]any) string {
 		var out []string
 		for _, c := range cells {
@@ -500,7 +436,6 @@ func TestRenderToolList_Columns(t *testing.T) {
 		return strings.Join(out, "\n")
 	}
 
-	// 21 + 4 + 16 + 4 + 14 = 59 cells: the three plugins side by side.
 	want := rows("%-25s%-20s%s",
 		[]any{"fleet (3/5 on)", "os (1/1 on)", "x (0/3 on)"},
 		[]any{"    ● fleet_list", "    ● os_sysinfo", "    ○ x_post"},
@@ -513,7 +448,6 @@ func TestRenderToolList_Columns(t *testing.T) {
 			t.Fatalf("width %d:\n%s\nwant:\n%s", width, got, want)
 		}
 	}
-	// One cell short: two columns, the short plugins sharing the second.
 	want = rows("%-25s%s",
 		[]any{"fleet (3/5 on)", "os (1/1 on)"},
 		[]any{"    ● fleet_list", "    ● os_sysinfo"},
@@ -527,7 +461,6 @@ func TestRenderToolList_Columns(t *testing.T) {
 			t.Fatalf("width %d:\n%s\nwant:\n%s", width, got, want)
 		}
 	}
-	// Too narrow for two columns, or a width not known yet: one after another.
 	want = "fleet (3/5 on)\n    ● fleet_list\n    ○ fleet_exec\n    ● fleet_read_file\n    ○ fleet_write\n    ● fleet_bg\n\n" +
 		"os (1/1 on)\n    ● os_sysinfo\n\nx (0/3 on)\n    ○ x_post\n    ○ x_get\n    ○ x_search"
 	for _, width := range []int{40, 0} {
@@ -536,7 +469,6 @@ func TestRenderToolList_Columns(t *testing.T) {
 		}
 	}
 
-	// The plugin list (/skill list) takes the same layout, a line a block.
 	skills := []SkillConfigInfo{{ID: "gsuite", Label: "Google", Configured: true, Enabled: true}, {ID: "x", Label: "X"}, {ID: "discord", Label: "Discord", Configured: true}}
 	const head = "Skills (✓ configured, ● enabled):\n"
 	for width, want := range map[int]string{
@@ -550,8 +482,6 @@ func TestRenderToolList_Columns(t *testing.T) {
 		}
 	}
 }
-
-// --- /skill (singular) integration-config surface — TEN-64 ---
 
 type fakeSkillCfg struct {
 	listRet     []SkillConfigInfo
@@ -601,8 +531,6 @@ func (f *fakeSkillCfg) SkillFields(id string) ([]SkillField, error) {
 	return nil, nil
 }
 
-// `/skill` (bare) and `/skill list` both route to SkillList and render
-// the list. Empty list shows actionable message.
 func TestSlash_SkillList(t *testing.T) {
 	ft := &fakeSkillCfg{listRet: []SkillConfigInfo{
 		{ID: "fake", Label: "Fake (test)", Configured: true, Enabled: true},
@@ -624,8 +552,6 @@ func TestSlash_SkillList(t *testing.T) {
 	}
 }
 
-// `/skill configure <id> <value>` routes to SkillConfigure with the
-// positional value preserved. Default: noEnable=false.
 func TestSlash_SkillConfigurePositional(t *testing.T) {
 	ft := &fakeSkillCfg{}
 	m := newModel(context.Background(), Config{SkillConfig: ft})
@@ -644,8 +570,6 @@ func TestSlash_SkillConfigurePositional(t *testing.T) {
 	}
 }
 
-// `/skill configure <id> --no-enable <value>` parses the flag out of
-// the arg list before passing to SkillConfigure.
 func TestSlash_SkillConfigureNoEnableFlag(t *testing.T) {
 	ft := &fakeSkillCfg{}
 	m := newModel(context.Background(), Config{SkillConfig: ft})
@@ -664,7 +588,6 @@ func TestSlash_SkillConfigureNoEnableFlag(t *testing.T) {
 	}
 }
 
-// `/skill probe <id>` routes to SkillProbe.
 func TestSlash_SkillProbe(t *testing.T) {
 	called := ""
 	ft := &fakeSkillCfg{probeFn: func(id string) (string, error) {
@@ -679,7 +602,6 @@ func TestSlash_SkillProbe(t *testing.T) {
 	}
 }
 
-// `/skill clear <id> <field>` requires exactly two args; show usage otherwise.
 func TestSlash_SkillClearRequiresBothArgs(t *testing.T) {
 	cleared := []string{}
 	ft := &fakeSkillCfg{clearFn: func(id, field string) (string, error) {
@@ -704,7 +626,6 @@ func TestSlash_SkillClearRequiresBothArgs(t *testing.T) {
 	}
 }
 
-// Unknown subcommand → discoverable error.
 func TestSlash_SkillUnknownSubcommand(t *testing.T) {
 	ft := &fakeSkillCfg{}
 	m := newModel(context.Background(), Config{SkillConfig: ft})
@@ -716,9 +637,8 @@ func TestSlash_SkillUnknownSubcommand(t *testing.T) {
 	}
 }
 
-// /skill without SkillConfig wired → clean error, not panic.
 func TestSlash_SkillUnconfigured(t *testing.T) {
-	m := newModel(context.Background(), Config{}) // no SkillConfig
+	m := newModel(context.Background(), Config{})
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
 	m.handleSlash("/skill list")
 	last := m.msgs[len(m.msgs)-1].content
@@ -727,11 +647,6 @@ func TestSlash_SkillUnconfigured(t *testing.T) {
 	}
 }
 
-// --- /configure interactive flow — TEN-65 follow-up ---
-
-// `/configure <id>` with no args starts an interactive session and
-// prints the first field's prompt. The picker is launched for the
-// first field (auth) because it has Options.
 func TestSlash_ConfigureLaunchesPicker(t *testing.T) {
 	ft := &fakeSkillCfg{
 		fieldsFn: func(id string) ([]SkillField, error) {
@@ -765,7 +680,6 @@ func TestSlash_ConfigureLaunchesPicker(t *testing.T) {
 	if m.configureSession.idx != 0 {
 		t.Errorf("session should start at idx 0; got %d", m.configureSession.idx)
 	}
-	// The cmd dispatches a pickerStartMsg — exercise it.
 	msg := cmd()
 	psm, ok := msg.(pickerStartMsg)
 	if !ok {
@@ -779,8 +693,6 @@ func TestSlash_ConfigureLaunchesPicker(t *testing.T) {
 	}
 }
 
-// `/configure <id>` with positional/kv args bypasses the interactive
-// session and delegates to SkillConfigure directly (one-shot).
 func TestSlash_ConfigureOneShotSkipsSession(t *testing.T) {
 	ft := &fakeSkillCfg{}
 	m := newModel(context.Background(), Config{SkillConfig: ft})
@@ -798,9 +710,6 @@ func TestSlash_ConfigureOneShotSkipsSession(t *testing.T) {
 	}
 }
 
-// Required field + empty Enter → warns and DOESN'T advance.
-// Operator catches the missing field at the prompt, not at the final
-// validation pass.
 func TestConfigure_RequiredFieldEmptyEnterWarns(t *testing.T) {
 	configureCalled := false
 	ft := &fakeSkillCfg{
@@ -818,10 +727,8 @@ func TestConfigure_RequiredFieldEmptyEnterWarns(t *testing.T) {
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
 	m.handleSlash("/configure fake")
 
-	// Submit an empty answer to the required field.
 	m.input.SetValue("")
 	_ = m.submit()
-	// Should still be in the session (idx unchanged), not finalized.
 	if m.configureSession == nil {
 		t.Fatal("required empty should NOT finalize — session is gone")
 	}
@@ -831,7 +738,6 @@ func TestConfigure_RequiredFieldEmptyEnterWarns(t *testing.T) {
 	if configureCalled {
 		t.Error("SkillConfigure shouldn't fire when required field missing")
 	}
-	// The warning should be in chat.
 	hasWarning := false
 	for _, msg := range m.msgs {
 		if strings.Contains(msg.content, "REQUIRED") {
@@ -843,7 +749,6 @@ func TestConfigure_RequiredFieldEmptyEnterWarns(t *testing.T) {
 	}
 }
 
-// Step counter shows the operator how far through the wizard they are.
 func TestConfigure_PromptShowsStepCounter(t *testing.T) {
 	ft := &fakeSkillCfg{
 		fieldsFn: func(id string) ([]SkillField, error) {
@@ -866,7 +771,6 @@ func TestConfigure_PromptShowsStepCounter(t *testing.T) {
 	}
 }
 
-// Optional field renders 'OPTIONAL — press Enter to skip'.
 func TestConfigure_OptionalFieldShowsSkipHint(t *testing.T) {
 	ft := &fakeSkillCfg{
 		fieldsFn: func(id string) ([]SkillField, error) {
@@ -887,9 +791,6 @@ func TestConfigure_OptionalFieldShowsSkipHint(t *testing.T) {
 	}
 }
 
-// OptionLabels: picker displays labels but onSelect passes the
-// underlying value. Critical for TEN-72: gsuite's "oauth" value gets
-// shown as "Sign in with your Google account" but stored as "oauth".
 func TestConfigure_PickerShowsLabelsStoresValues(t *testing.T) {
 	storedValue := ""
 	ft := &fakeSkillCfg{
@@ -908,7 +809,6 @@ func TestConfigure_PickerShowsLabelsStoresValues(t *testing.T) {
 			}, nil
 		},
 		configureFn: func(args []string, noEnable bool) (string, error) {
-			// args[0] = id, args[1+] = key=value
 			for _, a := range args[1:] {
 				if strings.HasPrefix(a, "mode=") {
 					storedValue = strings.TrimPrefix(a, "mode=")
@@ -929,15 +829,12 @@ func TestConfigure_PickerShowsLabelsStoresValues(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected pickerStartMsg; got %T", msg)
 	}
-	// items should be the LABELS, not the values.
 	if psm.picker.items[0] != "Friendly label one" {
 		t.Errorf("picker should show labels; got items[0]=%q", psm.picker.items[0])
 	}
-	// Default "tech-id-2" should highlight index 1.
 	if psm.picker.selected != 1 {
 		t.Errorf("Default 'tech-id-2' should select index 1; got %d", psm.picker.selected)
 	}
-	// Selecting the label should store the underlying value.
 	m.picker = psm.picker
 	next := m.picker.onSelect("Friendly label two (recommended)")
 	if next != nil {
@@ -948,8 +845,6 @@ func TestConfigure_PickerShowsLabelsStoresValues(t *testing.T) {
 	}
 }
 
-// Backwards compat: when OptionLabels is nil, picker shows raw values
-// (existing behavior pre-TEN-72).
 func TestConfigure_PickerFallbackWithoutLabels(t *testing.T) {
 	ft := &fakeSkillCfg{
 		fieldsFn: func(id string) ([]SkillField, error) {
@@ -958,7 +853,6 @@ func TestConfigure_PickerFallbackWithoutLabels(t *testing.T) {
 					Key: "mode", Prompt: "pick", Required: true,
 					Default: "b",
 					Options: []string{"a", "b"},
-					// No OptionLabels — should show "a"/"b" directly.
 				},
 			}, nil
 		},
@@ -972,10 +866,6 @@ func TestConfigure_PickerFallbackWithoutLabels(t *testing.T) {
 	}
 }
 
-// NoteAfter returning abort=true halts the configure session — no
-// further fields prompted, no probe runs, no config persists. Used by
-// gsuite to short-circuit when gcloud CLI isn't installed instead of
-// pretending to configure a broken setup.
 func TestConfigure_NoteAfterAbort(t *testing.T) {
 	configureCalled := false
 	ft := &fakeSkillCfg{
@@ -1006,7 +896,6 @@ func TestConfigure_NoteAfterAbort(t *testing.T) {
 	if cmd == nil || m.configureSession == nil {
 		t.Fatal("session should start")
 	}
-	// Trigger the picker callback with the BAD value (NoteAfter aborts).
 	msg := cmd()
 	psm, ok := msg.(pickerStartMsg)
 	if !ok {
@@ -1020,8 +909,6 @@ func TestConfigure_NoteAfterAbort(t *testing.T) {
 	if configureCalled {
 		t.Error("SkillConfigure should NOT run after abort")
 	}
-	// The chat should contain BOTH the NoteAfter message AND the
-	// generic cancel message.
 	hasAbortMsg := false
 	hasCancelMsg := false
 	for _, msg := range m.msgs {
@@ -1040,7 +927,6 @@ func TestConfigure_NoteAfterAbort(t *testing.T) {
 	}
 }
 
-// `/cancel` during a session clears state and prints a message.
 func TestSlash_ConfigureCancel(t *testing.T) {
 	ft := &fakeSkillCfg{
 		fieldsFn: func(id string) ([]SkillField, error) {
@@ -1064,7 +950,6 @@ func TestSlash_ConfigureCancel(t *testing.T) {
 	}
 }
 
-// `/configure` (no id) prints the skill list + a hint.
 func TestSlash_ConfigureNoArgsListsAndHints(t *testing.T) {
 	ft := &fakeSkillCfg{listRet: []SkillConfigInfo{
 		{ID: "gsuite", Label: "Google Workspace"},
@@ -1076,7 +961,6 @@ func TestSlash_ConfigureNoArgsListsAndHints(t *testing.T) {
 	if m.configureSession != nil {
 		t.Error("/configure with no args should NOT start a session")
 	}
-	// Last two messages should be: list + hint
 	if len(m.msgs) < 2 {
 		t.Fatalf("expected ≥2 messages (list + hint); got %d", len(m.msgs))
 	}
@@ -1086,14 +970,11 @@ func TestSlash_ConfigureNoArgsListsAndHints(t *testing.T) {
 	}
 }
 
-// During an active session, plain chat input is consumed as the field
-// answer rather than sent to the agent.
 func TestSubmit_ConfigureSessionEatsPlainInput(t *testing.T) {
 	configureCalled := false
 	ft := &fakeSkillCfg{
 		fieldsFn: func(id string) ([]SkillField, error) {
 			return []SkillField{
-				// One free-text field — no Options means no picker, chat-input intercept fires.
 				{Key: "token", Prompt: "the token", Required: true},
 			}, nil
 		},
@@ -1112,7 +993,6 @@ func TestSubmit_ConfigureSessionEatsPlainInput(t *testing.T) {
 	if m.configureSession == nil {
 		t.Fatal("session should have started")
 	}
-	// Simulate the user typing the answer in chat input.
 	m.input.SetValue("mytoken")
 	cmd := m.submit()
 	if m.configureSession != nil {
@@ -1121,7 +1001,6 @@ func TestSubmit_ConfigureSessionEatsPlainInput(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("submit should return a tea.Cmd to run probe asynchronously")
 	}
-	// Execute the deferred SkillConfigure.
 	msg := cmd()
 	if !configureCalled {
 		t.Error("SkillConfigure was not called")
@@ -1131,10 +1010,6 @@ func TestSubmit_ConfigureSessionEatsPlainInput(t *testing.T) {
 	}
 }
 
-// `/configure` empty-input fix: pressing Enter on an empty field in
-// configure-session mode MUST advance the session (apply Default or
-// skip optional), NOT early-return. Before the fix the user was
-// locked out because submit() returned nil on empty input.
 func TestSubmit_ConfigureSessionEmptyInputAdvances(t *testing.T) {
 	configureCalled := false
 	ft := &fakeSkillCfg{
@@ -1145,7 +1020,6 @@ func TestSubmit_ConfigureSessionEmptyInputAdvances(t *testing.T) {
 		},
 		configureFn: func(args []string, noEnable bool) (string, error) {
 			configureCalled = true
-			// Default should have been applied — args should carry thing=default-value
 			if len(args) < 2 || !strings.Contains(args[1], "default-value") {
 				return "", fmt.Errorf("default not applied: %v", args)
 			}
@@ -1156,7 +1030,6 @@ func TestSubmit_ConfigureSessionEmptyInputAdvances(t *testing.T) {
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
 	m.handleSlash("/configure fake")
 
-	// Simulate empty Enter — input value is empty.
 	m.input.SetValue("")
 	cmd := m.submit()
 	if m.configureSession != nil {
@@ -1171,9 +1044,6 @@ func TestSubmit_ConfigureSessionEmptyInputAdvances(t *testing.T) {
 	}
 }
 
-// ShowIf hides conditional fields during the interactive walkthrough.
-// gsuite-shape: pick auth=other, sa_json + subject (which have ShowIf:
-// auth=="sa") must be skipped, flow proceeds straight to finalize.
 func TestConfigure_ShowIfHidesConditionalFields(t *testing.T) {
 	configureArgs := []string{}
 	ft := &fakeSkillCfg{
@@ -1196,18 +1066,15 @@ func TestConfigure_ShowIfHidesConditionalFields(t *testing.T) {
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
 
 	cmd := m.handleSlash("/configure fake")
-	// Cmd should start the picker for auth.
 	if cmd == nil || m.configureSession == nil {
 		t.Fatal("session should start")
 	}
-	// Simulate picking gcloud via the picker callback.
 	msg := cmd()
 	psm, ok := msg.(pickerStartMsg)
 	if !ok {
 		t.Fatalf("expected pickerStartMsg; got %T", msg)
 	}
 	m.picker = psm.picker
-	// Trigger onSelect with "gcloud".
 	next := m.picker.onSelect("gcloud")
 	if m.configureSession != nil {
 		t.Errorf("after gcloud pick + skipped sa_json/subject, session should finalize; still active: %+v", m.configureSession)
@@ -1226,11 +1093,6 @@ func TestConfigure_ShowIfHidesConditionalFields(t *testing.T) {
 	}
 }
 
-// --- /enable skill <plugin>: categorical toggle ---
-
-// `/enable skill gsuite` must route through SetPluginEnabled (forced
-// plugin scope) and report "enabled N tool(s) in skill \"gsuite\"".
-// Validates the explicit categorical form added per the goal.
 func TestSlash_EnableSkillCategorical(t *testing.T) {
 	ft := &fakeTools{
 		pluginEnabledRet: func(label string, on bool) (int, string, error) {
@@ -1246,7 +1108,6 @@ func TestSlash_EnableSkillCategorical(t *testing.T) {
 
 	m.handleSlash("/enable skill gsuite")
 
-	// Must have routed to SetPluginEnabled, NOT SetEnabled.
 	if len(ft.setPluginCalls) != 1 || ft.setPluginCalls[0].target != "gsuite" || !ft.setPluginCalls[0].on {
 		t.Errorf("expected SetPluginEnabled(\"gsuite\", true); got setPluginCalls=%v", ft.setPluginCalls)
 	}
@@ -1259,9 +1120,6 @@ func TestSlash_EnableSkillCategorical(t *testing.T) {
 	}
 }
 
-// `/enable skill <typo>` must emit a "no skill named X — try: a, b, c"
-// hint. Without the typo guidance, the user has no way to discover
-// available skill labels from the error.
 func TestSlash_EnableSkillUnknownGivesHint(t *testing.T) {
 	ft := &fakeTools{pluginsRet: []string{"gsuite", "os", "sql"}}
 	m := newModel(context.Background(), Config{Tools: ft})
@@ -1280,7 +1138,6 @@ func TestSlash_EnableSkillUnknownGivesHint(t *testing.T) {
 	}
 }
 
-// `/disable skill gsuite` mirrors the enable path with on=false.
 func TestSlash_DisableSkillMirrorsEnable(t *testing.T) {
 	ft := &fakeTools{
 		pluginEnabledRet: func(string, bool) (int, string, error) { return 4, "plugin", nil },
@@ -1299,9 +1156,6 @@ func TestSlash_DisableSkillMirrorsEnable(t *testing.T) {
 	}
 }
 
-// `/enable gmail_send` (no `skill` keyword) must keep the existing
-// smart-match path — calls SetEnabled, NOT SetPluginEnabled. Validates
-// back-compat with the muscle-memory case.
 func TestSlash_EnableBareNameUsesSmartMatch(t *testing.T) {
 	ft := &fakeTools{}
 	m := newModel(context.Background(), Config{Tools: ft})
@@ -1318,11 +1172,6 @@ func TestSlash_EnableBareNameUsesSmartMatch(t *testing.T) {
 	}
 }
 
-// --- /dashboard (TEN-86) ---
-
-// fakeDash records Enable/Disable/Status calls and reports a canned state,
-// mirroring the fakeTools pattern. running is toggled by Enable/Disable so a
-// status query after a toggle reflects the change.
 type fakeDash struct {
 	addr        string
 	authToken   string
@@ -1355,14 +1204,11 @@ func (f *fakeDash) Status() (bool, string) {
 	return f.running, f.addr
 }
 
-// `/dashboard on` enables + reports the URL; `/dashboard off` disables +
-// reports stopped; bare/`status` reflect the running state.
 func TestSlash_Dashboard(t *testing.T) {
 	fd := &fakeDash{addr: "127.0.0.1:9770", authToken: "local-test-token"}
 	m := newModel(context.Background(), Config{Dash: fd})
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
 
-	// on → Enable + URL.
 	m.handleSlash("/dashboard on")
 	if fd.enableCalls != 1 {
 		t.Fatalf("`/dashboard on` should call Enable once; got %d", fd.enableCalls)
@@ -1374,13 +1220,11 @@ func TestSlash_Dashboard(t *testing.T) {
 		t.Errorf("`/dashboard on` should report the auth token: %q", last)
 	}
 
-	// status → running.
 	m.handleSlash("/dashboard status")
 	if last := m.msgs[len(m.msgs)-1].content; !strings.Contains(last, "running") {
 		t.Errorf("`/dashboard status` should report running: %q", last)
 	}
 
-	// off → Disable + stopped.
 	m.handleSlash("/dashboard off")
 	if fd.disableC != 1 {
 		t.Fatalf("`/dashboard off` should call Disable once; got %d", fd.disableC)
@@ -1389,15 +1233,12 @@ func TestSlash_Dashboard(t *testing.T) {
 		t.Errorf("`/dashboard off` should report stopped: %q", last)
 	}
 
-	// bare → now stopped.
 	m.handleSlash("/dashboard")
 	if last := m.msgs[len(m.msgs)-1].content; !strings.Contains(last, "stopped") {
 		t.Errorf("bare `/dashboard` should reflect stopped state: %q", last)
 	}
 }
 
-// An Enable error surfaces to the feed instead of a bogus URL.
-// fakeDashLAN is a dashboard that can also be served to the local network.
 type fakeDashLAN struct {
 	*fakeDash
 	calls []string
@@ -1420,10 +1261,6 @@ func (f *fakeDashLAN) StopLAN() (string, error) {
 
 func (f *fakeDashLAN) LANStatus() string { return f.on }
 
-// /dashboard serve lan opens the dashboard to the local network, so it is the
-// operator's act at this keyboard: a line the app submits itself opens and
-// closes nothing. Typed, it takes an optional address, and /dashboard says
-// whether the network is served. A dashboard that cannot do it says so.
 func TestSlash_DashboardServeLAN(t *testing.T) {
 	d := &fakeDashLAN{fakeDash: &fakeDash{addr: "127.0.0.1:9770", running: true}}
 	m := newModel(context.Background(), Config{Dash: d})
@@ -1468,7 +1305,6 @@ func TestSlash_DashboardServeLAN(t *testing.T) {
 		t.Fatalf("/dashboard serve off: calls %v, answered %q", d.calls, lastMsg(m))
 	}
 
-	// A dashboard without the second listener (another implementation).
 	plain := newModel(context.Background(), Config{Dash: &fakeDash{addr: "127.0.0.1:9770", running: true}})
 	plain.Update(tea.WindowSizeMsg{Width: 160, Height: 40})
 	typeLine(plain, "/dashboard serve lan")
@@ -1493,8 +1329,6 @@ func TestSlash_DashboardEnableError(t *testing.T) {
 	}
 }
 
-// With no DashboardControl wired, /dashboard degrades gracefully (and never
-// touches a nil control).
 func TestSlash_DashboardNil(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
@@ -1506,17 +1340,12 @@ func TestSlash_DashboardNil(t *testing.T) {
 	}
 }
 
-// --- C3: /research history / show / replay / delete ---
-
-// fakeResearchCtl is a deterministic stand-in for the real researchControl —
-// records calls + returns canned data so we can exercise the TUI dispatcher
-// without spinning up agents, stores, or models.
 type fakeResearchCtl struct {
 	rows           []ResearchHistoryRow
 	showFn         func(id string) (string, error)
 	replayFn       func(id string) (string, error)
 	deleteFn       func(id string) error
-	calls          []string // appended on every method invocation, for assertions
+	calls          []string
 	researchFn     func(question string) (string, error)
 	afterClarifyFn func(question string) (string, error)
 }
@@ -1564,8 +1393,6 @@ func (f *fakeResearchCtl) ResearchDelete(id string) error {
 	return nil
 }
 
-// /research with no args prints a multi-form usage hint (not just the legacy
-// "needs a question") so users can discover the new sub-commands.
 func TestResearch_BareUsageMentionsSubcommands(t *testing.T) {
 	rc := &fakeResearchCtl{}
 	m := newModel(context.Background(), Config{Research: rc})
@@ -1579,7 +1406,6 @@ func TestResearch_BareUsageMentionsSubcommands(t *testing.T) {
 	}
 }
 
-// /research history → calls History, renders the table to the chat pane.
 func TestResearch_History_RendersTable(t *testing.T) {
 	rc := &fakeResearchCtl{rows: []ResearchHistoryRow{
 		{ID: "20260523-110000-x", Question: "what is x?", Status: "done", NumFinds: 3, NumRefs: 2,
@@ -1601,7 +1427,6 @@ func TestResearch_History_RendersTable(t *testing.T) {
 	}
 }
 
-// /research history N — bare numeric limit override.
 func TestResearch_History_NumericLimit(t *testing.T) {
 	rc := &fakeResearchCtl{rows: make([]ResearchHistoryRow, 5)}
 	for i := range rc.rows {
@@ -1615,7 +1440,6 @@ func TestResearch_History_NumericLimit(t *testing.T) {
 	}
 }
 
-// /research show <id> — invokes Show and posts the result as an assistant message.
 func TestResearch_Show(t *testing.T) {
 	rc := &fakeResearchCtl{showFn: func(id string) (string, error) {
 		return "── " + id + " ──\nQuestion: x\n\nfull report body", nil
@@ -1635,7 +1459,6 @@ func TestResearch_Show(t *testing.T) {
 	}
 }
 
-// /research show with no id → usage hint, no call.
 func TestResearch_Show_RequiresID(t *testing.T) {
 	rc := &fakeResearchCtl{}
 	m := newModel(context.Background(), Config{Research: rc})
@@ -1650,7 +1473,6 @@ func TestResearch_Show_RequiresID(t *testing.T) {
 	}
 }
 
-// /research delete <id> — invokes Delete and acknowledges in chat.
 func TestResearch_Delete(t *testing.T) {
 	rc := &fakeResearchCtl{}
 	m := newModel(context.Background(), Config{Research: rc})
@@ -1664,9 +1486,6 @@ func TestResearch_Delete(t *testing.T) {
 	}
 }
 
-// /research <question> still routes to the question path even when the first
-// word LOOKS like it could be ambiguous. Guard against the sub-command sniff
-// being too greedy.
 func TestResearch_QuestionStillWorks(t *testing.T) {
 	rc := &fakeResearchCtl{}
 	m := newModel(context.Background(), Config{Research: rc})
@@ -1675,7 +1494,6 @@ func TestResearch_QuestionStillWorks(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("/research <q> should return a tea.Cmd (the async runner)")
 	}
-	// Run the cmd to trigger Research call.
 	cmd()
 	found := false
 	for _, c := range rc.calls {
@@ -1688,8 +1506,6 @@ func TestResearch_QuestionStillWorks(t *testing.T) {
 	}
 }
 
-// /research replay <id> — guarded by busy state same as /research <q>; when
-// idle, schedules a tea.Cmd that invokes ResearchReplay.
 func TestResearch_Replay_Schedules(t *testing.T) {
 	rc := &fakeResearchCtl{}
 	m := newModel(context.Background(), Config{Research: rc})
@@ -1701,13 +1517,12 @@ func TestResearch_Replay_Schedules(t *testing.T) {
 	if !m.busy {
 		t.Error("replay should set busy=true")
 	}
-	cmd() // run the async function
+	cmd()
 	if len(rc.calls) != 1 || rc.calls[0] != "Replay:20260523-x" {
 		t.Errorf("Replay not invoked: %v", rc.calls)
 	}
 }
 
-// Replay refuses while busy (same guard as the question path).
 func TestResearch_Replay_RefusesWhenBusy(t *testing.T) {
 	rc := &fakeResearchCtl{}
 	m := newModel(context.Background(), Config{Research: rc})
@@ -1721,22 +1536,16 @@ func TestResearch_Replay_RefusesWhenBusy(t *testing.T) {
 	}
 }
 
-// Unknown /research sub-command — useful error rather than silent ignore.
 func TestResearch_UnknownSubcommand(t *testing.T) {
 	rc := &fakeResearchCtl{}
 	m := newModel(context.Background(), Config{Research: rc})
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
-	// `nuke` isn't a real sub, but it ALSO doesn't look like a question
-	// (single word) — so per the dispatcher rules, it's treated as a question
-	// (the original behavior). Verify the EXPLICIT sub names get the special
-	// branch and an unknown word treated as a question doesn't crash.
 	cmd := m.handleSlash("/research nuke")
 	if cmd == nil {
 		t.Error("single-word question should still kick off /research <q>")
 	}
 }
 
-// splitFirstWord pure helper — handles common shapes the dispatcher relies on.
 func TestSplitFirstWord(t *testing.T) {
 	cases := []struct {
 		in, first, rest string
@@ -1758,15 +1567,12 @@ func TestSplitFirstWord(t *testing.T) {
 	}
 }
 
-// fakeModelCtl is a deterministic stand-in for the real modelControl —
-// records calls + returns canned data so we can exercise the TUI dispatcher
-// without spinning up an agent + config files.
 type fakeModelCtl struct {
 	addCloudFn func(kind, key string) (string, error)
 	addFn      func(name, endpoint, fmt string) (string, error)
-	infos      []ModelInfo // canned ModelList() result (nil = none configured)
-	fallback   []string    // canned Fallback() chain
-	health     string      // canned HealthGating() description
+	infos      []ModelInfo
+	fallback   []string
+	health     string
 	calls      []string
 }
 
@@ -1815,7 +1621,6 @@ func (f *fakeModelCtl) AddCloudModel(kind, apiKey string) (string, error) {
 	return "added cloud " + kind, nil
 }
 
-// /model reload re-resolves the active provider's key live (no restart).
 func TestModel_Reload_Dispatches(t *testing.T) {
 	mc := &fakeModelCtl{}
 	m := newModel(context.Background(), Config{Models: mc})
@@ -1836,8 +1641,6 @@ func TestModel_Reload_Dispatches(t *testing.T) {
 	}
 }
 
-// /ceiling repeat: 0 and off both turn the guard off (as on the dashboard),
-// default restores it, a number sets it, junk is refused (TEN-506).
 func TestCeilingRepeat_Dispatches(t *testing.T) {
 	mc := &fakeModelCtl{}
 	m := newModel(context.Background(), Config{Models: mc})
@@ -1851,7 +1654,6 @@ func TestCeilingRepeat_Dispatches(t *testing.T) {
 	}
 }
 
-// /model fallback shows the chain's health gating under the chain (TEN-358).
 func TestModel_Fallback_ShowsHealthGating(t *testing.T) {
 	mc := &fakeModelCtl{
 		fallback: []string{"backup"},
@@ -1870,7 +1672,6 @@ func TestModel_Fallback_ShowsHealthGating(t *testing.T) {
 	}
 }
 
-// /model add-cloud <kind> <key> routes to AddCloudModel and shows confirmation.
 func TestModel_AddCloud_Dispatches(t *testing.T) {
 	mc := &fakeModelCtl{}
 	m := newModel(context.Background(), Config{Models: mc})
@@ -1880,20 +1681,18 @@ func TestModel_AddCloud_Dispatches(t *testing.T) {
 	if len(mc.calls) != 1 || mc.calls[0] != "AddCloud:zai,sk-test-key" {
 		t.Fatalf("AddCloudModel not invoked correctly: %v", mc.calls)
 	}
-	// Success message lands in the system chat.
 	last := m.msgs[len(m.msgs)-1].content
 	if !strings.Contains(last, "zai") {
 		t.Errorf("status message missing kind: %q", last)
 	}
 }
 
-// /model add-cloud with missing args shows usage.
 func TestModel_AddCloud_Usage(t *testing.T) {
 	mc := &fakeModelCtl{}
 	m := newModel(context.Background(), Config{Models: mc})
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
 
-	m.handleSlash("/model add-cloud zai") // missing key
+	m.handleSlash("/model add-cloud zai")
 	if len(mc.calls) != 0 {
 		t.Errorf("should not dispatch with missing arg: %v", mc.calls)
 	}
@@ -1905,7 +1704,6 @@ func TestModel_AddCloud_Usage(t *testing.T) {
 	}
 }
 
-// /model add-cloud errors are surfaced (not silently swallowed).
 func TestModel_AddCloud_ErrorSurfaced(t *testing.T) {
 	mc := &fakeModelCtl{
 		addCloudFn: func(kind, key string) (string, error) {
@@ -1922,21 +1720,14 @@ func TestModel_AddCloud_ErrorSurfaced(t *testing.T) {
 	}
 }
 
-// --- C4: research timeline (live status pane) ---
-
-// applyResearchTimeline must initialize state on `started`, replace plan +
-// seed pending rows on `plan`, then transition phases through reflect/synth/
-// done. Each step exercised in order to match a real /research lifecycle.
 func TestResearchTimeline_LifecycleStateMachine(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
 
-	// Idle → no pane.
 	if m.researchTimeline != nil {
 		t.Fatal("timeline should be nil before any update")
 	}
 
-	// started → snapshot created, phase=planning.
 	m.applyResearchTimeline(ResearchTimelineUpdate{
 		Kind: "started", Total: 2,
 		Started: &ResearchStartedData{Question: "nvidia stock"},
@@ -1954,7 +1745,6 @@ func TestResearchTimeline_LifecycleStateMachine(t *testing.T) {
 		t.Errorf("total = %d, want 2", m.researchTimeline.Total)
 	}
 
-	// plan → cycle stamped, sub-questions seeded as pending rows.
 	m.applyResearchTimeline(ResearchTimelineUpdate{
 		Kind: "plan", Cycle: 1, Total: 2,
 		Plan: &ResearchPlanData{SubQuestions: []string{"What is NVDA's current price?", "Q3 2026 earnings?"}},
@@ -1977,7 +1767,6 @@ func TestResearchTimeline_LifecycleStateMachine(t *testing.T) {
 		t.Errorf("phase after plan should be dispatch, got %q", m.researchTimeline.Phase)
 	}
 
-	// agent_status (spawn): pairs an id to the first pending row.
 	m.applyResearchTimeline(ResearchTimelineUpdate{
 		Kind:  "agent_status",
 		Agent: &ResearchAgentRow{ID: "main-r-1", SubQ: "What is NVDA's current price?", Status: "running"},
@@ -1989,7 +1778,6 @@ func TestResearchTimeline_LifecycleStateMachine(t *testing.T) {
 		t.Error("agentByID not indexed")
 	}
 
-	// Tool calls accumulate via tallyTimelineToolEvent.
 	m.tallyTimelineToolEvent(TeamEvent{AgentID: "main-r-1", Event: agent.Event{Kind: agent.EventToolCall, Tool: "web_search"}})
 	m.tallyTimelineToolEvent(TeamEvent{AgentID: "main-r-1", Event: agent.Event{Kind: agent.EventToolResult, Tool: "web_search"}})
 	m.tallyTimelineToolEvent(TeamEvent{AgentID: "main-r-1", Event: agent.Event{Kind: agent.EventToolResult, IsErr: true}})
@@ -1998,7 +1786,6 @@ func TestResearchTimeline_LifecycleStateMachine(t *testing.T) {
 		t.Errorf("tool tally wrong: %+v", row)
 	}
 
-	// agent_status (done): merges status + result length without clobbering tools.
 	m.applyResearchTimeline(ResearchTimelineUpdate{
 		Kind:  "agent_status",
 		Agent: &ResearchAgentRow{ID: "main-r-1", Status: "done", ResultLen: 2048},
@@ -2011,7 +1798,6 @@ func TestResearchTimeline_LifecycleStateMachine(t *testing.T) {
 		t.Errorf("tool count clobbered on status merge: %d", row.NumTools)
 	}
 
-	// reflect_done → phase + gaps recorded.
 	m.applyResearchTimeline(ResearchTimelineUpdate{
 		Kind: "reflect_done", Cycle: 1, Total: 2,
 		Reflect: &ResearchReflectData{Gaps: []string{"What about competitors?"}},
@@ -2023,7 +1809,6 @@ func TestResearchTimeline_LifecycleStateMachine(t *testing.T) {
 		t.Errorf("gaps lost: %+v", m.researchTimeline.LastReflectGaps)
 	}
 
-	// synth → phase = synth.
 	m.applyResearchTimeline(ResearchTimelineUpdate{
 		Kind: "synth", Synth: &ResearchSynthData{Starting: true},
 	})
@@ -2031,7 +1816,6 @@ func TestResearchTimeline_LifecycleStateMachine(t *testing.T) {
 		t.Errorf("phase after synth = %q", m.researchTimeline.Phase)
 	}
 
-	// done → phase = done + numbers stamped (snapshot remains until cleared).
 	m.applyResearchTimeline(ResearchTimelineUpdate{
 		Kind: "done",
 		Done: &ResearchDoneData{Status: "done", NumRefs: 3, NumFinds: 2, Duration: 90 * time.Second},
@@ -2045,8 +1829,6 @@ func TestResearchTimeline_LifecycleStateMachine(t *testing.T) {
 	}
 }
 
-// `plan` arriving for cycle 2 drops the prior cycle's agent rows (each cycle
-// spawns fresh ids, so we shouldn't pile them up forever).
 func TestResearchTimeline_PlanResetsAgentsPerCycle(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	m.applyResearchTimeline(ResearchTimelineUpdate{Kind: "started", Total: 2, Started: &ResearchStartedData{Question: "q"}})
@@ -2072,8 +1854,6 @@ func TestResearchTimeline_PlanResetsAgentsPerCycle(t *testing.T) {
 	}
 }
 
-// tallyTimelineToolEvent for an unknown agent id creates a placeholder row
-// (don't drop events arriving before the orchestrator's agent_status update).
 func TestResearchTimeline_TallyPlaceholderRow(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	m.applyResearchTimeline(ResearchTimelineUpdate{Kind: "started", Total: 1, Started: &ResearchStartedData{Question: "q"}})
@@ -2087,24 +1867,17 @@ func TestResearchTimeline_TallyPlaceholderRow(t *testing.T) {
 	}
 }
 
-// applyResearchTimeline must be a no-op when researchTimeline is nil (the
-// pane is torn down between runs; stray late updates shouldn't panic).
 func TestResearchTimeline_NoOpAfterClear(t *testing.T) {
 	m := newModel(context.Background(), Config{})
-	// No `started` first — timeline is nil.
 	for _, kind := range []string{"plan", "agent_status", "wave", "reflect_done", "synth", "done"} {
 		m.applyResearchTimeline(ResearchTimelineUpdate{Kind: kind})
 	}
 	if m.researchTimeline != nil {
 		t.Error("no-op path should leave timeline nil")
 	}
-	// tallyTimelineToolEvent also no-ops cleanly.
 	m.tallyTimelineToolEvent(TeamEvent{AgentID: "x", Event: agent.Event{Kind: agent.EventToolCall}})
 }
 
-// renderResearchTimeline produces a multi-line block: header + per-row glyphs.
-// Strip ANSI to check the visible characters, since lipgloss styles are
-// terminal-conditional.
 func TestResearchTimeline_Render(t *testing.T) {
 	rt := &researchTimelineState{
 		Question:  "nvidia stock",
@@ -2121,15 +1894,15 @@ func TestResearchTimeline_Render(t *testing.T) {
 	}
 	out := stripANSI(renderResearchTimeline(rt))
 	for _, want := range []string{
-		"research",                            // section header
-		"dispatched",                          // phase label
-		"cycle 1/2",                           // cycle counter
-		"nvidia stock",                        // question
-		"dispatched 1–2 of 2",                 // wave status
-		"What is NVDA price?", "Q3 earnings?", // sub-questions
-		"4 tools",      // first row tally
-		"2 tools, 1 ✗", // second row tally (with error count)
-		"1800ch",       // result length on the done row
+		"research",
+		"dispatched",
+		"cycle 1/2",
+		"nvidia stock",
+		"dispatched 1–2 of 2",
+		"What is NVDA price?", "Q3 earnings?",
+		"4 tools",
+		"2 tools, 1 ✗",
+		"1800ch",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("rendered timeline missing %q:\n%s", want, out)
@@ -2137,7 +1910,6 @@ func TestResearchTimeline_Render(t *testing.T) {
 	}
 }
 
-// done phase renders the final summary in the header area (not the wave line).
 func TestResearchTimeline_RenderDone(t *testing.T) {
 	rt := &researchTimelineState{
 		Question:  "x",
@@ -2155,7 +1927,6 @@ func TestResearchTimeline_RenderDone(t *testing.T) {
 	}
 }
 
-// error phase shows the error message in the header.
 func TestResearchTimeline_RenderError(t *testing.T) {
 	rt := &researchTimelineState{
 		Question:  "x",
@@ -2169,16 +1940,13 @@ func TestResearchTimeline_RenderError(t *testing.T) {
 	}
 }
 
-// renderFeed includes the timeline block when one is active, omits it when nil.
 func TestRenderFeed_IncludesTimelineWhenActive(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	m.appendFeed("some line")
-	// No active timeline → just the activity title + the feed line.
 	out := stripANSI(m.renderFeed())
 	if strings.Contains(out, "research") && strings.Contains(out, "cycle") {
 		t.Error("nil timeline shouldn't render the research block")
 	}
-	// Active timeline → "research" header appears.
 	m.applyResearchTimeline(ResearchTimelineUpdate{
 		Kind: "started", Total: 1,
 		Started: &ResearchStartedData{Question: "test"},
@@ -2191,8 +1959,6 @@ func TestRenderFeed_IncludesTimelineWhenActive(t *testing.T) {
 		t.Errorf("feed line gone after timeline insert:\n%s", out)
 	}
 }
-
-// --- /agents (named sub-agent profiles) ---
 
 type fakeAgentCtl struct {
 	rows     []AgentInfo
@@ -2258,7 +2024,6 @@ func (f *fakeAgentCtl) SetModel(name, provider, model string) (string, error) {
 	return "set model for " + name, nil
 }
 
-// /agents (bare) → calls List, renders the table or empty-state hint.
 func TestAgents_BareListsEmpty(t *testing.T) {
 	ac := &fakeAgentCtl{rows: nil}
 	m := newModel(context.Background(), Config{Agents: ac})
@@ -2271,13 +2036,11 @@ func TestAgents_BareListsEmpty(t *testing.T) {
 	if !strings.Contains(last, "no named agents") {
 		t.Errorf("empty-state hint missing: %q", last)
 	}
-	// Hint should also show how to add.
 	if !strings.Contains(last, "/agents add") {
 		t.Errorf("add hint missing: %q", last)
 	}
 }
 
-// /agents with rows → renders each one with model + soul indicator.
 func TestAgents_ListRenders(t *testing.T) {
 	ac := &fakeAgentCtl{rows: []AgentInfo{
 		{Name: "researcher", Provider: "zai", Model: "glm-4.6", Description: "web", HasSoul: true, Valid: true},
@@ -2292,7 +2055,7 @@ func TestAgents_ListRenders(t *testing.T) {
 		"3 named agent(s)",
 		"researcher", "zai/glm-4.6", "has soul", "web",
 		"writer", "gpu/aeon-ultimate",
-		"broken", // appears with ⚠ marker
+		"broken",
 	} {
 		if !strings.Contains(last, want) {
 			t.Errorf("listing missing %q:\n%s", want, last)
@@ -2300,26 +2063,22 @@ func TestAgents_ListRenders(t *testing.T) {
 	}
 }
 
-// /agents add <name> <provider> [<model>] [-- <description>] routes correctly.
 func TestAgents_Add_BasicAndWithDescription(t *testing.T) {
 	ac := &fakeAgentCtl{}
 	m := newModel(context.Background(), Config{Agents: ac})
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
 
-	// Minimal: name + provider.
 	m.handleSlash("/agents add researcher zai")
 	if len(ac.calls) != 1 || !strings.HasPrefix(ac.calls[0], "Add:researcher/zai//") {
 		t.Errorf("Add minimal not routed: %v", ac.calls)
 	}
 
-	// With explicit model.
 	ac.calls = nil
 	m.handleSlash("/agents add writer gpu aeon-ultimate")
 	if len(ac.calls) != 1 || !strings.Contains(ac.calls[0], "Add:writer/gpu/aeon-ultimate/") {
 		t.Errorf("Add with model not routed: %v", ac.calls)
 	}
 
-	// With description after `--`.
 	ac.calls = nil
 	m.handleSlash("/agents add critic anthropic claude-sonnet-4 -- adversarial reviewer")
 	if len(ac.calls) != 1 {
@@ -2330,12 +2089,11 @@ func TestAgents_Add_BasicAndWithDescription(t *testing.T) {
 	}
 }
 
-// /agents add with missing args → usage hint, no call.
 func TestAgents_Add_Usage(t *testing.T) {
 	ac := &fakeAgentCtl{}
 	m := newModel(context.Background(), Config{Agents: ac})
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
-	m.handleSlash("/agents add researcher") // missing provider
+	m.handleSlash("/agents add researcher")
 	if len(ac.calls) != 0 {
 		t.Errorf("Add should not call with missing args: %v", ac.calls)
 	}
@@ -2345,7 +2103,6 @@ func TestAgents_Add_Usage(t *testing.T) {
 	}
 }
 
-// /agents soul <name> <markdown> joins multi-word body, routes to SetSoul.
 func TestAgents_SetSoul(t *testing.T) {
 	ac := &fakeAgentCtl{}
 	m := newModel(context.Background(), Config{Agents: ac})
@@ -2358,7 +2115,6 @@ func TestAgents_SetSoul(t *testing.T) {
 	if !strings.Contains(ac.calls[0], "thorough web researcher") {
 		t.Errorf("soul body not joined: %q", ac.calls[0])
 	}
-	// Usage hint on missing args.
 	ac.calls = nil
 	m.handleSlash("/agents soul")
 	if len(ac.calls) != 0 {
@@ -2366,7 +2122,6 @@ func TestAgents_SetSoul(t *testing.T) {
 	}
 }
 
-// /agents show <name> posts an assistant message with the formatted detail.
 func TestAgents_Show(t *testing.T) {
 	ac := &fakeAgentCtl{
 		showFn: func(name string) (AgentDetail, error) {
@@ -2390,8 +2145,6 @@ func TestAgents_Show(t *testing.T) {
 	}
 }
 
-// /agents limits lists every team-run limit with its key; unset run limits
-// read "off" (TEN-508).
 func TestAgents_Limits(t *testing.T) {
 	m := newModel(context.Background(), Config{Agents: &fakeAgentCtl{}})
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
@@ -2404,7 +2157,6 @@ func TestAgents_Limits(t *testing.T) {
 	}
 }
 
-// /agents remove <name> routes + acknowledges.
 func TestAgents_Remove(t *testing.T) {
 	ac := &fakeAgentCtl{}
 	m := newModel(context.Background(), Config{Agents: ac})
@@ -2415,7 +2167,6 @@ func TestAgents_Remove(t *testing.T) {
 	}
 }
 
-// /agents rename <old> <new> routes correctly + ack message.
 func TestAgents_Rename(t *testing.T) {
 	ac := &fakeAgentCtl{}
 	m := newModel(context.Background(), Config{Agents: ac})
@@ -2430,12 +2181,11 @@ func TestAgents_Rename(t *testing.T) {
 	}
 }
 
-// /agents rename with missing args → usage hint, no call.
 func TestAgents_Rename_Usage(t *testing.T) {
 	ac := &fakeAgentCtl{}
 	m := newModel(context.Background(), Config{Agents: ac})
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
-	m.handleSlash("/agents rename researcher") // missing new name
+	m.handleSlash("/agents rename researcher")
 	if len(ac.calls) != 0 {
 		t.Errorf("Rename should not call with missing arg: %v", ac.calls)
 	}
@@ -2445,28 +2195,24 @@ func TestAgents_Rename_Usage(t *testing.T) {
 	}
 }
 
-// /agents model <name> <provider> [model] routes correctly.
 func TestAgents_SetModel_BasicAndOverride(t *testing.T) {
 	ac := &fakeAgentCtl{}
 	m := newModel(context.Background(), Config{Agents: ac})
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
 
-	// 2-arg form: provider only.
 	m.handleSlash("/agents model researcher zai")
 	if len(ac.calls) != 1 || ac.calls[0] != "SetModel:researcher/zai/" {
 		t.Errorf("2-arg SetModel not routed: %v", ac.calls)
 	}
 
-	// 3-arg form with model override.
 	ac.calls = nil
 	m.handleSlash("/agents model researcher zai glm-4.5-air")
 	if len(ac.calls) != 1 || ac.calls[0] != "SetModel:researcher/zai/glm-4.5-air" {
 		t.Errorf("3-arg SetModel not routed: %v", ac.calls)
 	}
 
-	// Missing args → usage hint.
 	ac.calls = nil
-	m.handleSlash("/agents model researcher") // missing provider
+	m.handleSlash("/agents model researcher")
 	if len(ac.calls) != 0 {
 		t.Errorf("should not call with missing args: %v", ac.calls)
 	}
@@ -2476,16 +2222,12 @@ func TestAgents_SetModel_BasicAndOverride(t *testing.T) {
 	}
 }
 
-// `/agents model` (bare) and `/agents model <name>` open the provider→model
-// picker; `/agents model <name> <provider>` stays the direct path (TEN-139
-// follow-up). The picker only engages when BOTH controls exist.
 func TestAgents_ModelPicker_Routing(t *testing.T) {
 	ac := &fakeAgentCtl{rows: []AgentInfo{{Name: "Programmer", Provider: "", Model: ""}}}
 	mc := &fakeModelCtl{infos: []ModelInfo{{Name: "zai", Model: "glm-4.6"}, {Name: "gpu", Model: "qwen"}}}
 	m := newModel(context.Background(), Config{Agents: ac, Models: mc})
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
 
-	// `/agents model <name>` → picker (non-nil cmd), NOT a direct SetModel.
 	cmd := m.handleSlash("/agents model Programmer")
 	if cmd == nil {
 		t.Fatal("`/agents model <name>` should launch a picker (non-nil cmd)")
@@ -2494,21 +2236,17 @@ func TestAgents_ModelPicker_Routing(t *testing.T) {
 		t.Errorf("picker form must not call SetModel directly: %v", ac.calls)
 	}
 
-	// bare `/agents model` → agent picker (non-nil cmd).
 	ac.calls = nil
 	if cmd := m.handleSlash("/agents model"); cmd == nil {
 		t.Fatal("bare `/agents model` should launch an agent picker (non-nil cmd)")
 	}
 
-	// `/agents model <name> <provider>` → direct path, real SetModel call.
 	ac.calls = nil
 	m.handleSlash("/agents model Programmer zai")
 	if len(ac.calls) != 1 || ac.calls[0] != "SetModel:Programmer/zai/" {
 		t.Errorf("direct form should call SetModel once: %v", ac.calls)
 	}
 
-	// With no Models control, the picker is unavailable → falls through to the
-	// text handler's usage hint (no panic, no picker).
 	ac2 := &fakeAgentCtl{}
 	m2 := newModel(context.Background(), Config{Agents: ac2})
 	m2.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
@@ -2517,7 +2255,6 @@ func TestAgents_ModelPicker_Routing(t *testing.T) {
 	}
 }
 
-// SetModel backend errors surface (not silently swallowed).
 func TestAgents_SetModel_ErrorSurfaced(t *testing.T) {
 	ac := &fakeAgentCtl{
 		modelFn: func(name, prov, model string) (string, error) {
@@ -2533,7 +2270,6 @@ func TestAgents_SetModel_ErrorSurfaced(t *testing.T) {
 	}
 }
 
-// Backend errors surface (not silently swallowed).
 func TestAgents_Add_ErrorSurfaced(t *testing.T) {
 	ac := &fakeAgentCtl{
 		addFn: func(name, p, m, d, s string) (string, error) {
@@ -2549,7 +2285,6 @@ func TestAgents_Add_ErrorSurfaced(t *testing.T) {
 	}
 }
 
-// Without Agents control → useful message.
 func TestAgents_NoControl(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
@@ -2559,8 +2294,6 @@ func TestAgents_NoControl(t *testing.T) {
 		t.Errorf("missing 'not available' msg: %q", last)
 	}
 }
-
-// --- /goal — autonomous loop ---
 
 type fakeGoalCtl struct {
 	active      bool
@@ -2617,7 +2350,6 @@ func (f *fakeGoalCtl) Clear() string {
 	return "goal cleared"
 }
 
-// /goal with no args + no active goal → usage hint.
 func TestGoal_BareUsage(t *testing.T) {
 	gc := &fakeGoalCtl{}
 	m := newModel(context.Background(), Config{Goals: gc})
@@ -2631,7 +2363,6 @@ func TestGoal_BareUsage(t *testing.T) {
 	}
 }
 
-// /goal show with active goal → status block.
 func TestGoal_Show(t *testing.T) {
 	gc := &fakeGoalCtl{
 		showFn: func() GoalStatus {
@@ -2652,7 +2383,6 @@ func TestGoal_Show(t *testing.T) {
 	}
 }
 
-// /goal clear → forwards to Clear, posts the returned message.
 func TestGoal_Clear(t *testing.T) {
 	gc := &fakeGoalCtl{
 		clearFn: func() string { return "goal cleared: write a test" },
@@ -2664,7 +2394,6 @@ func TestGoal_Clear(t *testing.T) {
 	if !strings.Contains(last, "goal cleared") {
 		t.Errorf("Clear ack missing: %q", last)
 	}
-	// Aliases also work.
 	for _, alias := range []string{"stop", "off", "reset", "cancel"} {
 		gc.calls = nil
 		m.handleSlash("/goal " + alias)
@@ -2680,25 +2409,19 @@ func TestGoal_Clear(t *testing.T) {
 	}
 }
 
-// /goal <condition> → Set + submits the firstPrompt as the next turn.
 func TestGoal_Set_KicksOffFirstTurn(t *testing.T) {
 	gc := &fakeGoalCtl{
 		setFn: func(c string) (string, string, error) {
 			return "[Goal — autonomous] " + c, "🎯 goal set: " + c, nil
 		},
 	}
-	m := newModel(context.Background(), Config{Goals: gc, Agent: nil}) // Agent nil = cmd nil from submit; OK for state check
+	m := newModel(context.Background(), Config{Goals: gc, Agent: nil})
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
 	cmd := m.handleSlash("/goal write a unit test for the new feature")
-	// Set was called with the right condition.
 	if len(gc.calls) < 1 || gc.calls[0] != "Set:write a unit test for the new feature" {
 		t.Fatalf("Set not routed correctly: %v", gc.calls)
 	}
-	// The goal triggered submit() — m.busy should be true (a real Agent
-	// would have generated a tea.Cmd; with Agent=nil submit early-returns
-	// so cmd is nil. We mainly care that Set fired + status posted.
 	_ = cmd
-	// Status message posted.
 	last := ""
 	for _, msg := range m.msgs {
 		if strings.Contains(msg.content, "🎯 goal set") {
@@ -2710,7 +2433,6 @@ func TestGoal_Set_KicksOffFirstTurn(t *testing.T) {
 	}
 }
 
-// /goal <condition> while busy → refuse politely (no Set call).
 func TestGoal_Set_RefusesWhileBusy(t *testing.T) {
 	gc := &fakeGoalCtl{}
 	m := newModel(context.Background(), Config{Goals: gc})
@@ -2728,7 +2450,6 @@ func TestGoal_Set_RefusesWhileBusy(t *testing.T) {
 	}
 }
 
-// No GoalControl → useful "not available" message.
 func TestGoal_NoControl(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
@@ -2739,7 +2460,6 @@ func TestGoal_NoControl(t *testing.T) {
 	}
 }
 
-// isGoalSub catalog must stay aligned with the dispatcher switch.
 func TestIsGoalSub(t *testing.T) {
 	for _, sub := range []string{"show", "status", "clear", "stop", "off", "reset", "cancel"} {
 		if !isGoalSub(sub) {
@@ -2753,14 +2473,10 @@ func TestIsGoalSub(t *testing.T) {
 	}
 }
 
-// renderGoalStatus formats the snapshot. Inactive → hint to set one;
-// active → multi-line block with condition + turns + judge.
 func TestRenderGoalStatus(t *testing.T) {
-	// Inactive.
 	if got := renderGoalStatus(GoalStatus{}); !strings.Contains(got, "no goal") {
 		t.Errorf("inactive: %q", got)
 	}
-	// Active without a judge eval yet.
 	got := renderGoalStatus(GoalStatus{
 		Active: true, Condition: "write a test", Turns: 0, MaxTurns: 20,
 		ElapsedFmt: "3s",
@@ -2770,7 +2486,6 @@ func TestRenderGoalStatus(t *testing.T) {
 			t.Errorf("active-no-judge missing %q:\n%s", want, got)
 		}
 	}
-	// Active with judge verdict.
 	got = renderGoalStatus(GoalStatus{
 		Active: true, Condition: "x", Turns: 5, MaxTurns: 20,
 		LastJudge: "missing imports", ElapsedFmt: "1m",
@@ -2780,7 +2495,6 @@ func TestRenderGoalStatus(t *testing.T) {
 	}
 }
 
-// isResearchSub catalog must stay aligned with the dispatcher switch.
 func TestIsResearchSub(t *testing.T) {
 	for _, sub := range []string{"history", "list", "show", "replay", "delete", "rm"} {
 		if !isResearchSub(sub) {
@@ -2794,10 +2508,6 @@ func TestIsResearchSub(t *testing.T) {
 	}
 }
 
-// --- C2: clarify state machine ---
-
-// fakeClarifyError is the bridge type a fake control returns when it wants
-// the TUI to enter the clarify-pending state. Satisfies ResearchClarifyError.
 type fakeClarifyError struct {
 	original string
 	qs       []string
@@ -2807,11 +2517,6 @@ func (e *fakeClarifyError) Error() string              { return "clarify needed"
 func (e *fakeClarifyError) ClarifyQuestions() []string { return e.qs }
 func (e *fakeClarifyError) ClarifyOriginal() string    { return e.original }
 
-// When Research returns a ClarifyNeededError, the TUI must:
-//   - Display the questions in chat (so the user sees them)
-//   - Set m.pendingClarify so the NEXT plain message becomes the answer
-//   - NOT be busy anymore (the research call returned)
-//   - NOT post an "error" — it's a pause, not a failure
 func TestResearch_ClarifyPausesAndPrompts(t *testing.T) {
 	rc := &fakeResearchCtl{
 		researchFn: func(q string) (string, error) {
@@ -2827,7 +2532,6 @@ func TestResearch_ClarifyPausesAndPrompts(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("/research <q> should return a tea.Cmd (the async runner)")
 	}
-	// Drain the cmd → it returns the researchDoneMsg. Feed it back via Update.
 	msg := cmd()
 	m.Update(msg)
 	if m.busy {
@@ -2842,7 +2546,6 @@ func TestResearch_ClarifyPausesAndPrompts(t *testing.T) {
 	if len(m.pendingClarify.Questions) != 2 {
 		t.Errorf("want 2 questions, got %v", m.pendingClarify.Questions)
 	}
-	// The assistant message should include the questions verbatim.
 	last := m.msgs[len(m.msgs)-1]
 	if last.role != "assistant" {
 		t.Errorf("clarify prompt should land as assistant msg, got role=%q", last.role)
@@ -2858,11 +2561,6 @@ func TestResearch_ClarifyPausesAndPrompts(t *testing.T) {
 	}
 }
 
-// After the clarify pause, the NEXT plain user message must:
-//   - Be folded into the original question (enriched query)
-//   - Trigger ResearchAfterClarify (NOT Research — that would re-clarify)
-//   - Clear m.pendingClarify
-//   - Set busy=true while the async runs
 func TestResearch_ClarifyAnswerResumesResearch(t *testing.T) {
 	rc := &fakeResearchCtl{
 		researchFn: func(q string) (string, error) {
@@ -2872,7 +2570,6 @@ func TestResearch_ClarifyAnswerResumesResearch(t *testing.T) {
 	m := newModel(context.Background(), Config{Research: rc})
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
 
-	// Pass 1: kick off /research, drain clarify, land in pending state.
 	cmd := m.handleSlash("/research nvidia stock")
 	msg := cmd()
 	m.Update(msg)
@@ -2880,7 +2577,6 @@ func TestResearch_ClarifyAnswerResumesResearch(t *testing.T) {
 		t.Fatal("setup: expected pendingClarify after first pass")
 	}
 
-	// Pass 2: user types the answer (plain message, no slash).
 	m.ta.SetValue("latest closing price and Q3 earnings")
 	cmd2 := m.submit()
 	if cmd2 == nil {
@@ -2892,13 +2588,11 @@ func TestResearch_ClarifyAnswerResumesResearch(t *testing.T) {
 	if !m.busy {
 		t.Error("busy should be true while research-after-clarify runs")
 	}
-	// Drain the cmd to trigger ResearchAfterClarify.
 	cmd2()
 	found := false
 	for _, c := range rc.calls {
 		if strings.HasPrefix(c, "ResearchAfterClarify:") {
 			found = true
-			// Must contain BOTH the original question AND the answer.
 			if !strings.Contains(c, "nvidia stock") {
 				t.Errorf("original lost in enrichment: %q", c)
 			}
@@ -2912,8 +2606,6 @@ func TestResearch_ClarifyAnswerResumesResearch(t *testing.T) {
 	}
 }
 
-// /cancel-clarify drops the pending state without answering. The next plain
-// message goes through as a normal chat turn.
 func TestResearch_CancelClarify(t *testing.T) {
 	rc := &fakeResearchCtl{
 		researchFn: func(q string) (string, error) {
@@ -2923,19 +2615,16 @@ func TestResearch_CancelClarify(t *testing.T) {
 	m := newModel(context.Background(), Config{Research: rc})
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 
-	// Enter pending state.
 	cmd := m.handleSlash("/research nvidia stock")
 	m.Update(cmd())
 	if m.pendingClarify == nil {
 		t.Fatal("setup: expected pendingClarify")
 	}
 
-	// Cancel.
 	m.handleSlash("/cancel-clarify")
 	if m.pendingClarify != nil {
 		t.Error("pendingClarify should be nil after /cancel-clarify")
 	}
-	// Bare /cancel-clarify with nothing pending gives a useful message.
 	m.handleSlash("/cancel-clarify")
 	last := m.msgs[len(m.msgs)-1].content
 	if !strings.Contains(last, "no clarification") {
@@ -2943,8 +2632,6 @@ func TestResearch_CancelClarify(t *testing.T) {
 	}
 }
 
-// /research! <q> (shortcut) skips the clarifier path on the OUTBOUND call —
-// the TUI dispatches via ResearchAfterClarify with the bare question.
 func TestResearch_BangSkipsClarify(t *testing.T) {
 	rc := &fakeResearchCtl{}
 	m := newModel(context.Background(), Config{Research: rc})
@@ -2962,8 +2649,6 @@ func TestResearch_BangSkipsClarify(t *testing.T) {
 	}
 }
 
-// /research <new q> while a clarification is pending drops the pending state
-// and starts the new query — operator changed their mind.
 func TestResearch_NewQueryDropsPendingClarify(t *testing.T) {
 	rc := &fakeResearchCtl{
 		researchFn: func(q string) (string, error) {
@@ -2988,8 +2673,6 @@ func TestResearch_NewQueryDropsPendingClarify(t *testing.T) {
 	}
 }
 
-// While clarify is pending, /research history (and other sub-commands) still
-// work — pending state only intercepts PLAIN messages, not slash commands.
 func TestResearch_PendingClarifyDoesNotBlockSubcommands(t *testing.T) {
 	rc := &fakeResearchCtl{
 		researchFn: func(q string) (string, error) {
@@ -3002,7 +2685,6 @@ func TestResearch_PendingClarifyDoesNotBlockSubcommands(t *testing.T) {
 	if m.pendingClarify == nil {
 		t.Fatal("setup: pendingClarify expected")
 	}
-	// Sub-command should still work. The dispatcher routes by command name.
 	m.handleSlash("/research history")
 	historyCalled := false
 	for _, c := range rc.calls {
@@ -3015,8 +2697,6 @@ func TestResearch_PendingClarifyDoesNotBlockSubcommands(t *testing.T) {
 	}
 }
 
-// --- /review — GStack Layer 3 cascading review ---
-
 type fakeReviewCtl struct {
 	calls  []string
 	report string
@@ -3028,7 +2708,6 @@ func (f *fakeReviewCtl) Review(_ context.Context, planPath string, roles []strin
 	return f.report, f.err
 }
 
-// /review with no args → usage hint listing both forms.
 func TestReview_BareUsage(t *testing.T) {
 	rc := &fakeReviewCtl{}
 	m := newModel(context.Background(), Config{Review: rc})
@@ -3045,7 +2724,6 @@ func TestReview_BareUsage(t *testing.T) {
 	}
 }
 
-// /review with a path → calls Review with empty roles + posts the report.
 func TestReview_PathOnly_RunsAllReviewers(t *testing.T) {
 	rc := &fakeReviewCtl{report: "## GSTACK REVIEW REPORT\n\n### CEO Review\nok"}
 	m := newModel(context.Background(), Config{Review: rc})
@@ -3054,15 +2732,12 @@ func TestReview_PathOnly_RunsAllReviewers(t *testing.T) {
 	if len(rc.calls) != 1 || rc.calls[0] != "Review:plan.md|" {
 		t.Errorf("expected single Review:plan.md| call, got %v", rc.calls)
 	}
-	// Last system-chat message must contain the report body so the
-	// operator sees it inline (not just in the file).
 	last := m.msgs[len(m.msgs)-1].content
 	if !strings.Contains(last, "GSTACK REVIEW REPORT") {
 		t.Errorf("report not echoed to chat:\n%s", last)
 	}
 }
 
-// /review with subset CSV → roles are parsed and forwarded in order.
 func TestReview_SubsetCSV(t *testing.T) {
 	rc := &fakeReviewCtl{report: "done"}
 	m := newModel(context.Background(), Config{Review: rc})
@@ -3076,7 +2751,6 @@ func TestReview_SubsetCSV(t *testing.T) {
 	}
 }
 
-// /review error → message surfaces, no crash.
 func TestReview_ErrorSurfaces(t *testing.T) {
 	rc := &fakeReviewCtl{err: errors.New("plan file is empty")}
 	m := newModel(context.Background(), Config{Review: rc})
@@ -3088,8 +2762,6 @@ func TestReview_ErrorSurfaces(t *testing.T) {
 	}
 }
 
-// /review without a wired control → friendly "not available" message,
-// never panic on nil Control.
 func TestReview_NoControlIsFriendly(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
@@ -3100,16 +2772,12 @@ func TestReview_NoControlIsFriendly(t *testing.T) {
 	}
 }
 
-// Help index must list the new review category once /review ships.
-// Drift guard so a future help refactor doesn't silently drop it.
 func TestHelpIndex_IncludesReviewCategory(t *testing.T) {
 	plain, _ := renderHelpIndex()
 	if !strings.Contains(plain, "review") {
 		t.Errorf("help index missing review category:\n%s", plain)
 	}
 }
-
-// --- listPicker (arrow-key model variant selector) ---
 
 func newPickerModel(t *testing.T, p *listPicker) *model {
 	t.Helper()
@@ -3119,10 +2787,6 @@ func newPickerModel(t *testing.T, p *listPicker) *model {
 	return m
 }
 
-// TestListPicker_DownUpNavigation — up/down arrow + vim j/k must
-// move the selection with wrap-around. Wrap matters because operators
-// land on a long catalog (Z.ai serves 7+ variants) and shouldn't get
-// stuck on either edge.
 func TestListPicker_DownUpNavigation(t *testing.T) {
 	p := &listPicker{
 		title: "x",
@@ -3135,15 +2799,14 @@ func TestListPicker_DownUpNavigation(t *testing.T) {
 		t.Errorf("down → selected=%d want 1", p.selected)
 	}
 	m.handlePickerKey(tea.KeyMsg{Type: tea.KeyDown})
-	m.handlePickerKey(tea.KeyMsg{Type: tea.KeyDown}) // wrap
+	m.handlePickerKey(tea.KeyMsg{Type: tea.KeyDown})
 	if p.selected != 0 {
 		t.Errorf("down wrap → selected=%d want 0", p.selected)
 	}
-	m.handlePickerKey(tea.KeyMsg{Type: tea.KeyUp}) // wrap up
+	m.handlePickerKey(tea.KeyMsg{Type: tea.KeyUp})
 	if p.selected != 2 {
 		t.Errorf("up wrap → selected=%d want 2", p.selected)
 	}
-	// vim-style j/k
 	m.handlePickerKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
 	if p.selected != 0 {
 		t.Errorf("j (down wrap) → selected=%d want 0", p.selected)
@@ -3154,15 +2817,12 @@ func TestListPicker_DownUpNavigation(t *testing.T) {
 	}
 }
 
-// TestListPicker_EnterCallsOnSelect — Enter fires onSelect with the
-// currently-highlighted item and clears the picker. The cmd returned
-// is the tea.Cmd from onSelect (passed back through Update).
 func TestListPicker_EnterCallsOnSelect(t *testing.T) {
 	var chose string
 	p := &listPicker{
 		title:    "x",
 		items:    []string{"glm-4.6", "glm-5.1", "glm-5-turbo"},
-		selected: 1, // pre-select glm-5.1
+		selected: 1,
 		onSelect: func(choice string) tea.Cmd {
 			chose = choice
 			return func() tea.Msg { return sysChatMsg{text: "picked " + choice} }
@@ -3181,8 +2841,6 @@ func TestListPicker_EnterCallsOnSelect(t *testing.T) {
 	}
 }
 
-// TestListPicker_EscCancels — Esc clears the picker without calling
-// onSelect. onCancel (if set) fires instead.
 func TestListPicker_EscCancels(t *testing.T) {
 	cancelFired := false
 	p := &listPicker{
@@ -3204,14 +2862,9 @@ func TestListPicker_EscCancels(t *testing.T) {
 	}
 }
 
-// TestListPicker_KeysRoutedOnlyWhenActive — drift guard. When picker
-// is nil, /commands and chat input must work normally; the handler
-// shouldn't accidentally intercept anything.
 func TestListPicker_KeysRoutedOnlyWhenActive(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
-	// No picker → handlePickerKey returns nil cmd, leaves picker nil
-	// (and doesn't panic on the nil picker check).
 	cmd := m.handlePickerKey(tea.KeyMsg{Type: tea.KeyDown})
 	if cmd != nil {
 		t.Error("handlePickerKey with nil picker should be a no-op")
@@ -3221,10 +2874,6 @@ func TestListPicker_KeysRoutedOnlyWhenActive(t *testing.T) {
 	}
 }
 
-// TestPickerStartMsg_ActivatesPicker — sending a pickerStartMsg via
-// Update sets m.picker, so the very NEXT keypress routes to the
-// picker handler. This is the wire that connects /model add-cloud's
-// tea.Cmd to the picker UI.
 func TestPickerStartMsg_ActivatesPicker(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
@@ -3235,10 +2884,6 @@ func TestPickerStartMsg_ActivatesPicker(t *testing.T) {
 	}
 }
 
-// TestWhoami_PrintsRuntimeTruth — /whoami answers from runtime config
-// directly, no LLM call. The output MUST contain the agent ID, backend,
-// and model from Config — that's the whole point: trusted source of
-// truth when the operator wants to know what's actually running.
 func TestWhoami_PrintsRuntimeTruth(t *testing.T) {
 	m := newModel(context.Background(), Config{
 		AgentID: "main",
@@ -3253,15 +2898,11 @@ func TestWhoami_PrintsRuntimeTruth(t *testing.T) {
 			t.Errorf("/whoami output missing %q:\n%s", want, last)
 		}
 	}
-	// Defense-in-depth: even if endpoint somehow got into Config (it
-	// doesn't today), /whoami must NEVER render it — endpoints are a
-	// secret-adjacent field and the chat scroll is Ctrl-Y-able.
 	if strings.Contains(strings.ToLower(last), "endpoint") {
 		t.Errorf("/whoami should NOT mention endpoint (secret-adjacent field): %s", last)
 	}
 }
 
-// TestWhoami_Alias — /who is the short alias.
 func TestWhoami_Alias(t *testing.T) {
 	m := newModel(context.Background(), Config{AgentID: "main", Backend: "vllm", Model: "glm-4.6"})
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
@@ -3272,9 +2913,6 @@ func TestWhoami_Alias(t *testing.T) {
 	}
 }
 
-// TestRenderPicker_HighlightsSelected — visual contract: the selected
-// row gets the "▶ " marker. Drift guard for the operator's ability
-// to SEE which row Enter will pick.
 func TestRenderPicker_HighlightsSelected(t *testing.T) {
 	p := &listPicker{
 		title:    "Pick model",
@@ -3294,10 +2932,6 @@ func TestRenderPicker_HighlightsSelected(t *testing.T) {
 	}
 }
 
-// --- /imessage drive-allowlist ------------------------------------------
-
-// fakeIMessage is a stub IMessageControl that records calls + lets a test seed
-// the list and force errors.
 type fakeIMessage struct {
 	list        []string
 	allowCalls  []string
@@ -3305,7 +2939,7 @@ type fakeIMessage struct {
 	clearCalls  int
 	allowErr    error
 	responderOn bool
-	setCalls    []bool // SetResponder(on) calls recorded
+	setCalls    []bool
 	passive     bool
 	perms       *fakePerms
 }
@@ -3332,10 +2966,9 @@ func (f *fakeIMessage) Perms() PermissionControl {
 	return f.perms
 }
 
-// fakePerms is a minimal PermissionControl for the /imessage permissions tests.
 type fakePerms struct {
 	modes    map[string]string
-	setCalls []string // "cat=mode"
+	setCalls []string
 }
 
 func (p *fakePerms) Permissions() []PermissionInfo {
@@ -3353,14 +2986,11 @@ func (p *fakePerms) SetPermission(cat, mode string) (bool, error) {
 	return true, nil
 }
 
-// rowPerms is a PermissionControl listing fixed rows.
 type rowPerms []PermissionInfo
 
 func (p rowPerms) Permissions() []PermissionInfo            { return p }
 func (rowPerms) SetPermission(string, string) (bool, error) { return false, nil }
 
-// A category an update added and nobody chose reads "ask (new)", with a
-// trailer saying what that means; with none there is no trailer (TEN-343).
 func TestRenderPermissions_MarksNew(t *testing.T) {
 	rows := rowPerms{
 		{Category: "exec", Mode: "allow", Desc: "run commands"},
@@ -3381,26 +3011,22 @@ func TestRenderPermissions_MarksNew(t *testing.T) {
 	}
 }
 
-// TEN-234: the TUI skips cross-agent / bus events on its shared channel (they're
-// mirrored there only for the dashboard); sub-agents render via TeamEvents.
 func TestApplyEvent_SkipsCrossAgentAndBus(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
 
 	base := len(m.feedLines)
-	m.applyEvent(agent.Event{Kind: agent.EventToolCall, Agent: "writer", Tool: "os_write"}) // sub-agent
+	m.applyEvent(agent.Event{Kind: agent.EventToolCall, Agent: "writer", Tool: "os_write"})
 	m.applyEvent(agent.Event{Kind: agent.EventBus, Agent: "researcher", Text: "→ writer: hi"})
 	if len(m.feedLines) != base {
 		t.Fatalf("cross-agent/bus events must not append to the TUI feed: +%d", len(m.feedLines)-base)
 	}
-	// A primary-agent event still renders.
 	m.applyEvent(agent.Event{Kind: agent.EventTurnStart})
 	if len(m.feedLines) != base+1 {
 		t.Fatalf("a primary-agent event should append one feed line, got +%d", len(m.feedLines)-base)
 	}
 }
 
-// A usage row names the turn that spent the tokens (TEN-368).
 func TestApplyEvent_RecordsUsageWithTheTurnTrace(t *testing.T) {
 	var got string
 	m := newModel(context.Background(), Config{RecordUsage: func(in, out int, traceID string) {
@@ -3423,7 +3049,6 @@ func TestApplyTeamEvent_ShowsBudgetTermination(t *testing.T) {
 	}
 }
 
-// fakeTailscale implements TailscaleControl for the /tailscale command tests (TEN-233).
 type fakeTailscale struct {
 	st         TailscaleStatus
 	serveErr   error
@@ -3442,10 +3067,9 @@ func (f *fakeTailscale) Serve() (string, error) {
 }
 func (f *fakeTailscale) Unserve() error { f.unCalls++; return nil }
 
-// fakeQuality implements QualityModelControl for the /eval model tests (TEN-91).
 type fakeQuality struct {
 	cur      string
-	setCalls []string // "kind|model|endpoint"
+	setCalls []string
 	clears   int
 	setErr   error
 }
@@ -3460,8 +3084,6 @@ func (f *fakeQuality) Set(kind, model, endpoint string) (string, error) {
 }
 func (f *fakeQuality) Clear() error { f.clears++; return nil }
 
-// TEN-91, TEN-516: /eval model chooses the Quality model (status / set /
-// clear / unavailable), with no eval schedule control wired.
 func TestSlash_EvalModel(t *testing.T) {
 	fq := &fakeQuality{cur: "Quality model: default — the planner grades its own answers"}
 	m := newModel(context.Background(), Config{Quality: fq})
@@ -3487,7 +3109,6 @@ func TestSlash_EvalModel(t *testing.T) {
 		t.Fatalf("/eval model clear should call Clear once: %d", fq.clears)
 	}
 
-	// set with too few args → usage, no Set call.
 	before := len(fq.setCalls)
 	m.handleSlash("/eval model set anthropic")
 	if len(fq.setCalls) != before {
@@ -3497,7 +3118,6 @@ func TestSlash_EvalModel(t *testing.T) {
 		t.Errorf("missing model should show usage: %q", last)
 	}
 
-	// The old spellings are gone: /judge is the Judge now and says so.
 	m.handleSlash("/judge set anthropic x")
 	if last := m.msgs[len(m.msgs)-1].content; !strings.Contains(last, "isn't available") && !strings.Contains(last, "usage: /judge") {
 		t.Errorf("/judge set should not reach the Quality model: %q", last)
@@ -3506,7 +3126,6 @@ func TestSlash_EvalModel(t *testing.T) {
 		t.Error("/judge set must not call the Quality model's Set")
 	}
 
-	// Unavailable control.
 	m2 := newModel(context.Background(), Config{})
 	m2.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
 	m2.handleSlash("/eval model")
@@ -3515,10 +3134,7 @@ func TestSlash_EvalModel(t *testing.T) {
 	}
 }
 
-// TEN-233: /tailscale serve publishes the dashboard via tailscale serve; status
-// guides the operator when the CLI is missing or disconnected.
 func TestSlash_Tailscale(t *testing.T) {
-	// serve → calls Serve, echoes the tailnet URL.
 	ft := &fakeTailscale{st: TailscaleStatus{Installed: true, LoggedIn: true, DNSName: "host.ts.net", URL: "https://host.ts.net/"}, serveURL: "https://host.ts.net/"}
 	m := newModel(context.Background(), Config{Tailscale: ft})
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
@@ -3530,13 +3146,11 @@ func TestSlash_Tailscale(t *testing.T) {
 		t.Errorf("serve should echo the tailnet URL; got:\n%s", last)
 	}
 
-	// serve off → Unserve.
 	m.handleSlash("/tailscale serve off")
 	if ft.unCalls != 1 {
 		t.Fatalf("/tailscale serve off should call Unserve once: %d", ft.unCalls)
 	}
 
-	// status when not connected → guidance, no Serve call.
 	ft2 := &fakeTailscale{st: TailscaleStatus{Installed: true, LoggedIn: false, State: "Stopped"}}
 	m2 := newModel(context.Background(), Config{Tailscale: ft2})
 	m2.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
@@ -3545,7 +3159,6 @@ func TestSlash_Tailscale(t *testing.T) {
 		t.Errorf("status should guide when disconnected; got:\n%s", last)
 	}
 
-	// Unavailable (nil control) → graceful message.
 	m3 := newModel(context.Background(), Config{})
 	m3.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
 	m3.handleSlash("/tailscale serve")
@@ -3554,7 +3167,6 @@ func TestSlash_Tailscale(t *testing.T) {
 	}
 }
 
-// fakeRelay implements RelayControl for the /relay command tests (TEN-231).
 type fakeRelay struct {
 	perms       *fakePerms
 	operatorSet bool
@@ -3575,8 +3187,6 @@ func (f *fakeRelay) Perms() PermissionControl {
 	return f.perms
 }
 
-// TEN-231: /relay permissions mirrors the global /permissions (per-category
-// ask|allow|deny) for the Discord agent's tools; "ask" prompts a Discord button.
 func TestSlash_RelayPermissions(t *testing.T) {
 	fr := &fakeRelay{perms: &fakePerms{modes: map[string]string{"exec": "ask"}}}
 	m := newModel(context.Background(), Config{Relay: fr})
@@ -3592,7 +3202,6 @@ func TestSlash_RelayPermissions(t *testing.T) {
 		t.Errorf("bare /relay permissions should render the table; got:\n%s", last)
 	}
 
-	// Unconfigured (nil perms) → graceful "unavailable", no panic.
 	m2 := newModel(context.Background(), Config{Relay: &fakeRelay{}})
 	m2.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
 	m2.handleSlash("/relay permissions")
@@ -3622,8 +3231,6 @@ func (f *fakeIMessage) Clear() (int, error) {
 	return n, nil
 }
 
-// Bare /imessage (and /imessage list) renders the allowlist; an EMPTY list must
-// show the deny-by-default notice so the operator is never misled.
 func TestSlash_IMessageListEmptyShowsDenyByDefault(t *testing.T) {
 	fi := &fakeIMessage{}
 	m := newModel(context.Background(), Config{IMessage: fi})
@@ -3636,7 +3243,6 @@ func TestSlash_IMessageListEmptyShowsDenyByDefault(t *testing.T) {
 	}
 }
 
-// TEN-230 Phase 1c: /imessage on|off drives the live responder toggle.
 func TestSlash_IMessageResponderToggle(t *testing.T) {
 	fi := &fakeIMessage{}
 	m := newModel(context.Background(), Config{IMessage: fi})
@@ -3650,14 +3256,12 @@ func TestSlash_IMessageResponderToggle(t *testing.T) {
 	if len(fi.setCalls) != 2 || fi.setCalls[1] != false || fi.responderOn {
 		t.Fatalf("/imessage off should turn it off: calls=%v on=%v", fi.setCalls, fi.responderOn)
 	}
-	// The list view reflects responder state.
 	fi.responderOn = true
 	m.handleSlash("/imessage list")
 	last := m.msgs[len(m.msgs)-1].content
 	if !strings.Contains(strings.ToLower(last), "responder: on") {
 		t.Errorf("list should show responder ON state; got:\n%s", last)
 	}
-	// TEN-485: passive | respond switch mode and show it.
 	m.handleSlash("/imessage passive")
 	m.handleSlash("/imessage list")
 	if !fi.passive || !strings.Contains(m.msgs[len(m.msgs)-1].content, "passive") {
@@ -3669,8 +3273,6 @@ func TestSlash_IMessageResponderToggle(t *testing.T) {
 	}
 }
 
-// TEN-230: /imessage permissions mirrors the global /permissions (per-category
-// ask|allow|deny), scoped to the responder.
 func TestSlash_IMessagePermissions(t *testing.T) {
 	fi := &fakeIMessage{perms: &fakePerms{modes: map[string]string{"exec": "deny"}}}
 	m := newModel(context.Background(), Config{IMessage: fi})
@@ -3686,7 +3288,6 @@ func TestSlash_IMessagePermissions(t *testing.T) {
 		t.Errorf("bare /imessage permissions should render the table; got:\n%s", last)
 	}
 
-	// Unavailable (nil perms) → graceful message, no panic.
 	m2 := newModel(context.Background(), Config{IMessage: &fakeIMessage{}})
 	m2.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
 	m2.handleSlash("/imessage permissions")
@@ -3695,7 +3296,6 @@ func TestSlash_IMessagePermissions(t *testing.T) {
 	}
 }
 
-// A populated list renders the handles.
 func TestSlash_IMessageListShowsHandles(t *testing.T) {
 	fi := &fakeIMessage{list: []string{"+15551234567", "boss@work.com"}}
 	m := newModel(context.Background(), Config{IMessage: fi})
@@ -3708,7 +3308,6 @@ func TestSlash_IMessageListShowsHandles(t *testing.T) {
 	}
 }
 
-// allow / deny / clear route to the control with the raw handle argument.
 func TestSlash_IMessageAllowDenyClear(t *testing.T) {
 	fi := &fakeIMessage{}
 	m := newModel(context.Background(), Config{IMessage: fi})
@@ -3718,7 +3317,7 @@ func TestSlash_IMessageAllowDenyClear(t *testing.T) {
 	if len(fi.allowCalls) != 1 || fi.allowCalls[0] != "boss@work.com" {
 		t.Fatalf("allow not routed; calls=%v", fi.allowCalls)
 	}
-	m.handleSlash("/imsg deny boss@work.com") // alias + remove synonym path
+	m.handleSlash("/imsg deny boss@work.com")
 	if len(fi.denyCalls) != 1 || fi.denyCalls[0] != "boss@work.com" {
 		t.Fatalf("deny not routed; calls=%v", fi.denyCalls)
 	}
@@ -3728,7 +3327,6 @@ func TestSlash_IMessageAllowDenyClear(t *testing.T) {
 	}
 }
 
-// allow with no argument shows usage and does NOT call the control.
 func TestSlash_IMessageAllowRequiresArg(t *testing.T) {
 	fi := &fakeIMessage{}
 	m := newModel(context.Background(), Config{IMessage: fi})
@@ -3744,7 +3342,6 @@ func TestSlash_IMessageAllowRequiresArg(t *testing.T) {
 	}
 }
 
-// A surfaced control error is shown rather than swallowed.
 func TestSlash_IMessageAllowError(t *testing.T) {
 	fi := &fakeIMessage{allowErr: errors.New("not a usable handle")}
 	m := newModel(context.Background(), Config{IMessage: fi})
@@ -3757,9 +3354,8 @@ func TestSlash_IMessageAllowError(t *testing.T) {
 	}
 }
 
-// Without an IMessageControl wired, the command degrades gracefully.
 func TestSlash_IMessageUnavailable(t *testing.T) {
-	m := newModel(context.Background(), Config{}) // no IMessage
+	m := newModel(context.Background(), Config{})
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
 
 	m.handleSlash("/imessage list")
@@ -3769,16 +3365,11 @@ func TestSlash_IMessageUnavailable(t *testing.T) {
 	}
 }
 
-// TEN-217: when turnDoneMsg finalizes the answer BEFORE a trailing EventAssistant
-// from the same turn is drained, the trailing event must not append a second
-// copy. Reproduces the /goal inline double-post race.
 func TestModel_NoDoublePostOnTrailingAssistantEvent(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 
-	// Authoritative finish lands first (finalizes the bubble + seals)...
 	m.Update(turnDoneMsg{res: &agent.TurnResult{Response: "the answer"}})
-	// ...then the trailing live event for the SAME turn is drained.
 	m.Update(eventMsg(agent.Event{Kind: agent.EventAssistant, Text: "the answer"}))
 
 	got := countAssistantBubbles(m.msgs)
@@ -3787,19 +3378,13 @@ func TestModel_NoDoublePostOnTrailingAssistantEvent(t *testing.T) {
 	}
 }
 
-// TEN-217: a normal streamed turn still renders — events that arrive BEFORE
-// turnDoneMsg (unsealed) build the bubble; only the post-finalize trailing event
-// is ignored. Guards against the seal over-suppressing live streaming.
 func TestModel_StreamingRendersThenSealsNoDouble(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 
-	// Live tokens arrive while unsealed → build the streamed bubble.
 	m.Update(eventMsg(agent.Event{Kind: agent.EventToken, Text: "hel"}))
 	m.Update(eventMsg(agent.Event{Kind: agent.EventToken, Text: "lo"}))
-	// turnDone reconciles to the authoritative text and seals.
 	m.Update(turnDoneMsg{res: &agent.TurnResult{Response: "hello"}})
-	// A trailing buffered EventAssistant for the same turn must be ignored.
 	m.Update(eventMsg(agent.Event{Kind: agent.EventAssistant, Text: "hello"}))
 
 	if got := countAssistantBubbles(m.msgs); got != 1 {
@@ -3810,8 +3395,7 @@ func TestModel_StreamingRendersThenSealsNoDouble(t *testing.T) {
 		t.Errorf("final bubble = %q (role %q), want %q", last.content, last.role, "hello")
 	}
 
-	// A fresh submit unseals so the NEXT turn's live events render again.
-	m.assistantSealed = true // simulate still-sealed from the prior turn
+	m.assistantSealed = true
 	m.ta.SetValue("next question")
 	_ = m.submit()
 	if m.assistantSealed {

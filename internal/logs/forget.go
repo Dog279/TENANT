@@ -8,17 +8,6 @@ import (
 	"path/filepath"
 )
 
-// ForgetLines blanks every line of the text files under root (the mirror and
-// the folders other processes write) that match selects: a privacy request
-// removing a session (docs/design/logging-v2.md §6.5). It returns how many
-// lines it blanked; with apply false it changes nothing and only counts.
-//
-// A line is blanked in place: its bytes become spaces, which every reader
-// skips, and the file keeps its length. Serve, the TUI and scripts append to
-// these files with no lock between them, and appends land past the lines
-// this overwrites, so no process loses a line, on any OS. A rewrite into a
-// new file would lose whatever another process appended to the old one
-// meanwhile, and on Windows could not replace a file it holds open.
 func ForgetLines(root string, match func(Entry) bool, apply bool) (int, error) {
 	dirs, err := os.ReadDir(root)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -62,7 +51,7 @@ func forgetFileLines(path, source string, match func(Entry) bool, apply bool) (i
 	for off := 0; ; {
 		nl := bytes.IndexByte(b[off:], '\n')
 		if nl < 0 {
-			break // a line still being written is left for the next request
+			break
 		}
 		if e, ok := ParseLine(string(b[off : off+nl])); ok {
 			e.Source = source

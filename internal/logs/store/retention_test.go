@@ -18,7 +18,6 @@ import (
 
 const day = 24 * time.Hour
 
-// commitLog commits n sample events to log, in the pipeline's batches.
 func commitLog(t testing.TB, s *Store, log string, n int) {
 	t.Helper()
 	batch := make([]event.Event, 0, 512)
@@ -44,8 +43,6 @@ func count(t testing.TB, s *Store, q string, args ...any) int64 {
 	return n
 }
 
-// logBytes checks the log's bytes column still matches its events, and
-// returns it.
 func logBytes(t testing.TB, s *Store, log string) int64 {
 	t.Helper()
 	id := count(t, s, `SELECT id FROM names WHERE kind = 'log' AND name = ?`, log)
@@ -56,14 +53,10 @@ func logBytes(t testing.TB, s *Store, log string) int64 {
 	return col
 }
 
-// Expired events go in transactions of at most 500, with their full-text
-// rows and their bytes; a log still inside its age keeps everything. Each
-// chunk's hold on the write lock is logged, and checked against §12.3's
-// 50 ms with TENANT_LOGBOOK_PERF set.
 func TestRetainDeletesInChunks(t *testing.T) {
 	s := open(t, tempDB(t), "")
 	commitLog(t, s, "turns", 2600)
-	commitLog(t, s, "system", 10) // 90 days
+	commitLog(t, s, "system", 10)
 	rep, err := s.Retain(ctx, DefaultBudget(), time.Now().Add(31*day))
 	if err != nil {
 		t.Fatal(err)
@@ -87,7 +80,6 @@ func TestRetainDeletesInChunks(t *testing.T) {
 	}
 }
 
-// Rollups outlive their events until the longest retention of any log.
 func TestRetainPrunesRollups(t *testing.T) {
 	s := open(t, tempDB(t), "")
 	commitLog(t, s, "turns", 10)
@@ -106,7 +98,6 @@ func TestRetainPrunesRollups(t *testing.T) {
 	}
 }
 
-// share is log's apportioned share of the files: size × its bytes / all bytes.
 func share(t testing.TB, s *Store, log string) int64 {
 	t.Helper()
 	db, wal, err := s.Size(ctx)
@@ -117,9 +108,6 @@ func share(t testing.TB, s *Store, log string) int64 {
 	return int64(float64(db+wal) * float64(logBytes(t, s, log)) / float64(total))
 }
 
-// One test per when-full action: overwrite deletes the oldest until the log's
-// share fits; archive writes them to a gzip NDJSON file first; keep deletes
-// nothing and reports the log.
 func TestWhenFull(t *testing.T) {
 	const limit = 256 << 10
 	for _, action := range []string{Overwrite, Archive, Keep} {
@@ -128,7 +116,7 @@ func TestWhenFull(t *testing.T) {
 			s := open(t, path, "")
 			log := "turns"
 			if action == Archive {
-				log = SecurityLog // archived by default, whatever its limit
+				log = SecurityLog
 			}
 			commitLog(t, s, log, 2000)
 			commitLog(t, s, "system", 200)
@@ -161,8 +149,6 @@ func TestWhenFull(t *testing.T) {
 				}
 				return
 			}
-			// Each step archives to its own file, named for its first and last
-			// record, and closed by the last one's (rec, hash).
 			var lines [][]byte
 			for _, name := range rep.Archived {
 				got := readArchive(t, filepath.Join(filepath.Dir(path), "archive", name))
@@ -223,9 +209,6 @@ func readArchive(t *testing.T, path string) [][]byte {
 	return out
 }
 
-// Under sustained writes the database and its WAL stay within 10% of the
-// whole book's budget, measured on disk after each pass, and retention keeps
-// what fits rather than emptying the book.
 func TestBudgetHoldsUnderSustainedWrites(t *testing.T) {
 	s := open(t, tempDB(t), "")
 	b := DefaultBudget()
@@ -253,8 +236,6 @@ func TestBudgetHoldsUnderSustainedWrites(t *testing.T) {
 	}
 }
 
-// The whole book's budget sheds diagnostic events first, then overwritable
-// logs, and never the Security log: with only security left it reports Over.
 func TestBudgetNeverShedsSecurity(t *testing.T) {
 	s := open(t, tempDB(t), "")
 	commitLog(t, s, SecurityLog, 1000)
@@ -277,9 +258,6 @@ func TestBudgetNeverShedsSecurity(t *testing.T) {
 	}
 }
 
-// A log's own policy round-trips and wins over the budget's; the zero Policy
-// returns it to the budget's; bad policies and a weakened Security log are
-// refused, and the Security log's policy is clamped whatever config says.
 func TestPolicyRoundTrip(t *testing.T) {
 	s := open(t, tempDB(t), "")
 	b := DefaultBudget()
@@ -293,7 +271,7 @@ func TestPolicyRoundTrip(t *testing.T) {
 	if p, err := s.Policy(ctx, b, "mcp.github"); err != nil || p != own {
 		t.Errorf("Policy = %+v, %v; want %+v", p, err, own)
 	}
-	commitLog(t, s, "mcp.github", 3) // committing keeps the policy
+	commitLog(t, s, "mcp.github", 3)
 	if ps, err := s.Policies(ctx, b); err != nil || ps["mcp.github"] != own || len(ps) != 1 {
 		t.Errorf("Policies = %v, %v", ps, err)
 	}
@@ -325,8 +303,6 @@ func TestPolicyRoundTrip(t *testing.T) {
 	}
 }
 
-// A database at schema version 1 is brought up to date: the diagnostic index
-// is added and the version recorded.
 func TestUpgradeFromSchema1(t *testing.T) {
 	path := tempDB(t)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {

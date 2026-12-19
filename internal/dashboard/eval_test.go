@@ -11,9 +11,6 @@ import (
 	"time"
 )
 
-// fakeEvalCtl changes as the real control does (a saved schedule is the one
-// shown, a check run now is in progress at once, a grader set is the one
-// named), under mu, so a browser test's server and the test can share it.
 type fakeEvalCtl struct {
 	mu        sync.Mutex
 	sched     EvalScheduleView
@@ -24,8 +21,8 @@ type fakeEvalCtl struct {
 	offCalls  int
 	runCalls  int
 	setErr    error
-	judge     string   // QualityModel()
-	judgeSet  []string // "kind|model|endpoint"
+	judge     string
+	judgeSet  []string
 	judgeClr  int
 }
 
@@ -56,7 +53,6 @@ func (f *fakeEvalCtl) Off() (string, error) {
 	return f.saved("off", nil)
 }
 
-// saved makes desc the schedule shown unless err; f.mu is held.
 func (f *fakeEvalCtl) saved(desc string, err error) (string, error) {
 	if err == nil {
 		f.sched.Desc = desc
@@ -91,9 +87,6 @@ func (f *fakeEvalCtl) ClearQualityModel() error {
 	return nil
 }
 
-// Every Quality form answers a Datastar post in place: the toast, the status
-// strip and #eval-body, never a 303 the fetch would follow. With no control
-// the page says so.
 func TestEval_InlineAnswersEveryForm(t *testing.T) {
 	forms := map[string]url.Values{
 		"/eval/schedule":            {"mode": {"every"}, "spec_every": {"12h"}},
@@ -124,11 +117,6 @@ func TestEval_InlineAnswersEveryForm(t *testing.T) {
 	}
 }
 
-// A setting saved in place: the toast says so and the page shows it; a
-// check run now shows its progress, which refreshes itself; the grader's
-// section stays open. An error is an alert with the plain message and
-// nothing re-rendered, so what was typed stays. A plain post still gets the
-// 303 and its flash.
 func TestEval_Inline(t *testing.T) {
 	c := installCapture(t)
 	fc := &fakeEvalCtl{sched: EvalScheduleView{Desc: "off", Live: true}}
@@ -178,7 +166,6 @@ func TestEval_Inline(t *testing.T) {
 	}
 }
 
-// TEN-91: the Quality page renders the Quality model status + routes the set/clear forms.
 func TestEval_QualityModelControl(t *testing.T) {
 	fc := &fakeEvalCtl{judge: "Your main model grades the checks."}
 	s := evalServer(fc)
@@ -195,7 +182,6 @@ func TestEval_QualityModelControl(t *testing.T) {
 		t.Fatalf("judge set didn't route: %v", fc.judgeSet)
 	}
 
-	// Missing model → validation, no SetJudge call.
 	submitForm(t, s, "/eval/quality-model", "kind=anthropic")
 	if len(fc.judgeSet) != 1 {
 		t.Errorf("incomplete judge form must not call SetJudge: %v", fc.judgeSet)
@@ -215,8 +201,6 @@ func evalServer(fc EvalControl) *Server {
 	return s
 }
 
-// get is defined in ssr_test.go (same package). submitForm POSTs a urlencoded
-// body — distinct from auth_pages_test.go's postForm(path, url.Values).
 func submitForm(t *testing.T, s *Server, path, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest("POST", path, strings.NewReader(body))
@@ -310,7 +294,7 @@ func TestEval_RunNowPostsToControl(t *testing.T) {
 }
 
 func TestEval_MutationsNilSafe(t *testing.T) {
-	s := evalServer(nil) // no control
+	s := evalServer(nil)
 	for _, p := range []string{"/eval/run", "/eval/schedule"} {
 		if rec := submitForm(t, s, p, "mode=off"); rec.Code != http.StatusSeeOther {
 			t.Errorf("%s with nil control: want 303 redirect, got %d", p, rec.Code)
@@ -318,9 +302,6 @@ func TestEval_MutationsNilSafe(t *testing.T) {
 	}
 }
 
-// UX-19, UX-20: the form shows the schedule there is, and the page's own
-// form (both boxes sent, as a browser sends them) saves Daily at; with
-// checks off the run button says so up front.
 func TestEval_FormFollowsTheSchedule(t *testing.T) {
 	for desc, want := range map[string][]string{
 		"every 12h0m0s":  {`value="every" checked`, `name="spec_every" value="12h"`},

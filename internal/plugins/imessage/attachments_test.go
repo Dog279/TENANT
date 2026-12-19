@@ -11,9 +11,6 @@ import (
 	"testing"
 )
 
-// chat.db attachments come back on MessagesSince (a NULL mime_type and a file
-// not downloaded yet included), a symlink is refused, and a chat.db without
-// the attachment tables still reads its messages.
 func TestChatReader_Attachments(t *testing.T) {
 	db, base := buildSyntheticDB(t)
 	r := &chatReader{db: db}
@@ -69,8 +66,6 @@ func TestChatReader_Attachments(t *testing.T) {
 	}
 }
 
-// BlueBubbles asks for attachments with the messages and downloads one by its
-// (escaped) GUID.
 func TestService_Attachments(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -102,8 +97,6 @@ func TestService_Attachments(t *testing.T) {
 	}
 }
 
-// A photo whose caption matches something Tenant just sent isn't taken for
-// an echo: Tenant never sends attachments.
 func TestWatcher_PhotoIsNeverAnEcho(t *testing.T) {
 	m := inbound(1, "c1", "+15551112222", "ok", false)
 	m.Attachments = []Attachment{{GUID: "a1", MIME: "image/jpeg"}}

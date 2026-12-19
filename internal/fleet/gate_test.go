@@ -11,8 +11,6 @@ import (
 	"tenant/internal/model"
 )
 
-// gateRig is a child's gate over three tools, with a master that answers
-// every approval the way the test says and counts how often it was asked.
 type gateRig struct {
 	t     *testing.T
 	dir   string
@@ -20,10 +18,10 @@ type gateRig struct {
 	audit *AuditLog
 	tools Tools
 
-	allow   bool         // the master's answer
-	asked   atomic.Int64 // approvals that reached the master
-	reached atomic.Int64 // calls that reached a tool
-	during  func()       // run by the "act" tool before it asks
+	allow   bool
+	asked   atomic.Int64
+	reached atomic.Int64
+	during  func()
 }
 
 const gateFingerprint = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -44,7 +42,6 @@ func newGateRig(t *testing.T, edit func(*Child)) *gateRig {
 		t.Fatal(err)
 	}
 	r.audit, _ = openAudit(t, r.dir)
-	// Of the actions these tests use, only the os_exec family runs a command.
 	r.g = NewGate(r.dir, r.audit, func(action string) bool { return action != "os_write" })
 	r.g.ask = func(context.Context, string, string) bool {
 		r.asked.Add(1)
@@ -87,7 +84,6 @@ func (r *gateRig) call(tool, action string) (string, bool) {
 	return text, failed
 }
 
-// records is the audit log as it is now.
 func (r *gateRig) records() []AuditRecord {
 	r.t.Helper()
 	var out []AuditRecord
@@ -97,7 +93,6 @@ func (r *gateRig) records() []AuditRecord {
 	return out
 }
 
-// rewrite replaces child.json with text put in place of old.
 func (r *gateRig) rewrite(old, text string) {
 	r.t.Helper()
 	b := must(os.ReadFile(ChildPath(r.dir)))(r.t)
@@ -109,10 +104,6 @@ func (r *gateRig) rewrite(old, text string) {
 	}
 }
 
-// --- what the machine refuses by itself ---
-
-// Under a ceiling the machine refuses without asking: its master's yes is
-// never heard, because the master is never asked.
 func TestGateCeilingRefusesWithoutAsking(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -149,7 +140,6 @@ func TestGateCeilingRefusesWithoutAsking(t *testing.T) {
 			if len(done.Asked) != 1 || done.Asked[0] != want {
 				t.Errorf("the record says %+v, want %+v", done.Asked, want)
 			}
-			// The master is told it was the machine, not the operator, that said no.
 			if !strings.Contains(text, "this machine refused, without asking its master: "+tc.action+" (ceiling "+string(tc.ceiling)+")") {
 				t.Errorf("the result does not say who refused: %q", text)
 			}
@@ -157,7 +147,6 @@ func TestGateCeilingRefusesWithoutAsking(t *testing.T) {
 	}
 }
 
-// With no way to tell which actions run a command, no-exec refuses them all.
 func TestGateNoExecWithoutAClassifierRefusesEverything(t *testing.T) {
 	r := newGateRig(t, func(c *Child) { c.Ceiling = CeilingNoExec })
 	r.g.commands = nil
@@ -166,8 +155,6 @@ func TestGateNoExecWithoutAClassifierRefusesEverything(t *testing.T) {
 	}
 }
 
-// A child.json the machine cannot make sense of serves nothing: not a tool,
-// not an approval, and not what it served a moment ago.
 func TestGateRefusesEverythingOnAChildFileItCannotRead(t *testing.T) {
 	for name, breakIt := range map[string]func(r *gateRig){
 		"a ceiling widened by hand to a word that is none": func(r *gateRig) { r.rewrite(`"ceiling": "full"`, `"ceiling": "admin"`) },
@@ -206,7 +193,6 @@ func TestGateRefusesEverythingOnAChildFileItCannotRead(t *testing.T) {
 	}
 }
 
-// The tools list is the only tools: anything else is not listed and not run.
 func TestGateServesOnlyTheListedTools(t *testing.T) {
 	r := newGateRig(t, func(c *Child) { c.Tools = []string{"read", "not-a-tool"} })
 	if specs := r.tools.All(); len(specs) != 1 || specs[0].Name != "read" {
@@ -224,8 +210,6 @@ func TestGateServesOnlyTheListedTools(t *testing.T) {
 	}
 }
 
-// A paused machine serves nothing and approves nothing, from the moment the
-// mark is there until it is gone.
 func TestGatePaused(t *testing.T) {
 	r := newGateRig(t, nil)
 	if Paused(r.dir) {
@@ -260,9 +244,6 @@ func TestGatePaused(t *testing.T) {
 	}
 }
 
-// The file on the disk is what counts, at the moment of each check: a
-// ceiling lowered while the child runs holds from the next call on, and from
-// the next approval inside a call that is already running.
 func TestGateReadsTheCeilingFromTheDiskEachTime(t *testing.T) {
 	r := newGateRig(t, nil)
 	if _, failed := r.call("act", "os_exec"); failed || r.asked.Load() != 1 {
@@ -276,16 +257,12 @@ func TestGateReadsTheCeilingFromTheDiskEachTime(t *testing.T) {
 		t.Errorf("a read under read-only: %q, %v", text, failed)
 	}
 	r.rewrite(`"ceiling": "read-only"`, `"ceiling": "full"`)
-	r.during = func() { r.rewrite(`"ceiling": "full"`, `"ceiling": "no-exec"`) } // while the call runs
+	r.during = func() { r.rewrite(`"ceiling": "full"`, `"ceiling": "no-exec"`) }
 	if text, failed := r.call("act", "os_exec"); !failed || r.asked.Load() != 1 {
 		t.Fatalf("lowered inside a call: %q, asked %d times", text, r.asked.Load())
 	}
 }
 
-// --- the audit log ---
-
-// Every call is in the log before it runs and again when it has ended, with
-// what was asked and how it was answered.
 func TestGateRecordsEveryCall(t *testing.T) {
 	r := newGateRig(t, nil)
 	r.call("read", "")
@@ -319,8 +296,6 @@ func TestGateRecordsEveryCall(t *testing.T) {
 	}
 }
 
-// Long arguments are kept by their start and their hash, and a call that
-// asks more often than a record lists is counted.
 func TestGateRecordIsBounded(t *testing.T) {
 	r := newGateRig(t, func(c *Child) { c.Ceiling = CeilingReadOnly })
 	long := `{"action":"` + strings.Repeat("é", 4000) + `"}`
@@ -354,7 +329,6 @@ func (f toolFunc) Dispatch(ctx context.Context, call model.ToolCall) (string, bo
 	return f(ctx, call)
 }
 
-// A child that cannot write its audit record does not run the call.
 func TestGateRefusesTheCallItCannotRecord(t *testing.T) {
 	r := newGateRig(t, nil)
 	_ = r.audit.Close()
@@ -362,18 +336,15 @@ func TestGateRefusesTheCallItCannotRecord(t *testing.T) {
 	if !failed || r.reached.Load() != 0 || !strings.Contains(text, "could not write its audit record, so it did not run the call") {
 		t.Fatalf("with no audit log: %q, failed %v, reached a tool %d times", text, failed, r.reached.Load())
 	}
-	// And a gate that was never given a log.
 	g := NewGate(r.dir, nil, nil).Tools(r)
 	if text, failed, _ := g.Dispatch(context.Background(), model.ToolCall{ID: "c", Name: "read"}); !failed || r.reached.Load() != 0 {
 		t.Fatalf("with a nil audit log: %q, %v", text, failed)
 	}
 }
 
-// A call whose end cannot be written did run: its result says so, and
-// carries the hash of the record of its arrival.
 func TestGateSaysWhenTheEndOfACallCouldNotBeRecorded(t *testing.T) {
 	r := newGateRig(t, nil)
-	r.during = func() { _ = r.audit.Close() } // the log goes away while the tool runs
+	r.during = func() { _ = r.audit.Close() }
 	ask := &asker{id: "c1"}
 	text, failed, _ := r.tools.Dispatch(context.WithValue(context.Background(), askKey{}, ask),
 		model.ToolCall{ID: "c1", Name: "act", Arguments: json.RawMessage(`{"action":"os_write"}`)})
@@ -386,10 +357,6 @@ func TestGateSaysWhenTheEndOfACallCouldNotBeRecorded(t *testing.T) {
 	}
 }
 
-// --- over the link ---
-
-// The hash of a call's audit record travels with its result, and with the
-// result asked for again after a dropped link.
 func TestAuditHashTravelsWithTheResult(t *testing.T) {
 	r := newRig(t)
 	k := r.kid(t, "box", StateConfirmed)
@@ -421,7 +388,6 @@ func TestAuditHashTravelsWithTheResult(t *testing.T) {
 	if err != nil || again.Audit != res.Audit {
 		t.Errorf("fleet/result = %+v, %v", again, err)
 	}
-	// A tool that asks goes through the gate's ceiling and then up the link.
 	if err := UpdateChild(ChildPath(k.dir), func(c *Child) error { c.Ceiling = CeilingReadOnly; return nil }); err != nil {
 		t.Fatal(err)
 	}
@@ -433,7 +399,6 @@ func TestAuditHashTravelsWithTheResult(t *testing.T) {
 	if err != nil || !res.IsError || asked.Load() || !strings.Contains(res.Text, "os_exec (ceiling read-only)") {
 		t.Errorf("under read-only: %+v, %v; the master was asked: %v", res, err, asked.Load())
 	}
-	// And with the ceiling lifted again, the master's yes is what runs it.
 	if err := UpdateChild(ChildPath(k.dir), func(c *Child) error { c.Ceiling = CeilingFull; return nil }); err != nil {
 		t.Fatal(err)
 	}
@@ -445,8 +410,6 @@ func TestAuditHashTravelsWithTheResult(t *testing.T) {
 	}
 }
 
-// What a machine sends as the hash is its word: anything that is not a hash
-// is dropped.
 func TestResultAuditIsBounded(t *testing.T) {
 	good := strings.Repeat("0a", 32)
 	for in, want := range map[string]string{
@@ -461,14 +424,11 @@ func TestResultAuditIsBounded(t *testing.T) {
 			t.Errorf("audit %.20q arrives as %q", in, got)
 		}
 	}
-	// It is left out of the wire when there is none, as before this field.
 	if got := string(must(encode(callResult{Text: "t"}))(t)); got != `{"text":"t"}` {
 		t.Errorf("a result without a hash is sent as %s", got)
 	}
 }
 
-// pictureTools is a tool that hands the model pictures, as web_screenshot
-// and os_read_image do, and one that hands it none.
 type pictureTools struct{}
 
 func (pictureTools) All() []model.ToolSpec { return []model.ToolSpec{{Name: "shots"}, {Name: "plain"}} }
@@ -481,9 +441,6 @@ func (pictureTools) Dispatch(ctx context.Context, call model.ToolCall) (string, 
 	return "saved", false, nil
 }
 
-// A picture a tool makes on a machine is not sent: the link carries a call's
-// text and nothing else, and no model on the machine sees it. The result says
-// so, after the tool's own words, which read as if the picture had been shown.
 func TestGateSaysAPictureWasNotSent(t *testing.T) {
 	r := newGateRig(t, nil)
 	tools := r.g.Tools(pictureTools{})

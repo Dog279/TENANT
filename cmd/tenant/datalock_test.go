@@ -10,8 +10,6 @@ import (
 	"tenant/internal/datalock"
 )
 
-// useRealDataLock installs the process lock for one test and drops every
-// held lock before the test's temp dirs are removed.
 func useRealDataLock(t *testing.T) {
 	t.Helper()
 	prev := holdDataDir
@@ -32,7 +30,6 @@ func TestResolveDirsHoldsTheSharedDataLock(t *testing.T) {
 	if _, err := datalock.Exclusive(c.dataDir); !errors.Is(err, datalock.ErrBusy) {
 		t.Fatalf("a restore got the lock while a command held it: err = %v", err)
 	}
-	// A second resolve in the same process reuses the held lock.
 	again := &commonFlags{dataDir: c.dataDir, cfgDir: c.cfgDir}
 	if err := again.resolveDirs(); err != nil {
 		t.Fatal(err)
@@ -72,8 +69,6 @@ func TestAuditOnlyResolveCreatesNoLockFile(t *testing.T) {
 	}
 }
 
-// releaseDataLocks drops every held lock. The binary never needs to: exit
-// releases them.
 func releaseDataLocks() {
 	heldMu.Lock()
 	defer heldMu.Unlock()

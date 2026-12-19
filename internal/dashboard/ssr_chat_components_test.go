@@ -1,10 +1,5 @@
 package dashboard
 
-// Components in the chat (TEN-517): a ui_render call is drawn as the table or
-// steps it names, in place of the tool card, at the call and again from the
-// transcript; a call the validator refuses stays an ordinary card with the
-// error; every string from the model is text.
-
 import (
 	"encoding/json"
 	"strings"
@@ -39,8 +34,6 @@ func TestChatStream_ComponentDrawnAtTheCallAndSettledInPlace(t *testing.T) {
 	}
 }
 
-// A call the validator refuses is the ordinary card, open, with the error the
-// model got; so is a result that failed.
 func TestChatStream_BadComponentIsAnOrdinaryCard(t *testing.T) {
 	cs := newChatStream()
 	bad := `{"kind":"table","data":{"columns":["a","b"],"rows":[["1"]]}}`
@@ -54,7 +47,6 @@ func TestChatStream_BadComponentIsAnOrdinaryCard(t *testing.T) {
 	}
 }
 
-// The transcript on load draws a saved component the same way.
 func TestTranscript_RendersComponents(t *testing.T) {
 	s := &Server{}
 	s.SetTranscript(func() []working.Message {
@@ -75,7 +67,6 @@ func TestTranscript_RendersComponents(t *testing.T) {
 	}
 }
 
-// cardIDIn pulls the id of the one element a patch appends.
 func cardIDIn(t *testing.T, patch string) string {
 	t.Helper()
 	i := strings.Index(patch, `id="`)

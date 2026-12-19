@@ -9,7 +9,6 @@ import (
 	"testing"
 )
 
-// initCalls is what of f's calls set up a fleet.
 func initCalls(f *fakeFleet) []string {
 	var out []string
 	for _, c := range f.called() {
@@ -20,11 +19,6 @@ func initCalls(f *fakeFleet) []string {
 	return out
 }
 
-// Set up the fleet is on the page of a Tenant with no fleet, filled with what
-// init itself would choose. A signed-in browser sending the page's own form
-// makes the Tenant a master, and nothing else does: not signed out, not the
-// API key, not another page. The recovery key is never made here: the page
-// says where it is, before and after.
 func TestFleetInit(t *testing.T) {
 	c := installCapture(t)
 	f := &fakeFleet{}
@@ -43,13 +37,12 @@ func TestFleetInit(t *testing.T) {
 		t.Errorf("a Tenant with no fleet offers a code:\n%s", body)
 	}
 
-	// Refusals first: none reaches the fleet, and the page's own is on record.
 	good := url.Values{"listen": {"127.0.0.1:9777"}, "addresses": {"a.example:9777"}}
 	for _, tc := range []struct {
 		name   string
 		set    func(*http.Request)
 		code   int
-		reason string // secure()'s reason; "" for the Fleet page's own refusal
+		reason string
 	}{
 		{"signed out", func(r *http.Request) { here(r); r.Header.Del("Cookie") }, http.StatusUnauthorized, "token"},
 		{"no Origin", func(r *http.Request) { here(r); r.Header.Del("Origin") }, http.StatusForbidden, "csrf"},
@@ -83,8 +76,6 @@ func TestFleetInit(t *testing.T) {
 		}
 	}
 
-	// What the fleet refuses in plain words is shown; anything else is the
-	// page's own words, with the reason left to the log.
 	for _, tc := range []struct {
 		err  error
 		want string
@@ -100,8 +91,6 @@ func TestFleetInit(t *testing.T) {
 	}
 	f.err, f.calls = nil, nil
 
-	// The page's form: the addresses are split on commas and spaces, and the
-	// fleet is told which session asked, by a tag that is not its key.
 	rec := sendForm(h, http.MethodPost, "/fleet/init", url.Values{"listen": {" 127.0.0.1:9777 "}, "addresses": {"a.example:9777, 10.0.0.2:9777\n b.example:9777"}}, here)
 	page, msg, errMsg := fleetFlash(rec)
 	if rec.Code != http.StatusSeeOther || page != "/fleet" || errMsg != "" || !strings.Contains(msg, "This Tenant is a fleet master") {
@@ -112,8 +101,6 @@ func TestFleetInit(t *testing.T) {
 		t.Fatalf("the fleet was asked for %q", got)
 	}
 
-	// A master with no recovery key: the page says so and where it is made,
-	// and offers the first machine.
 	body = get(t, s, "/fleet").Body.String()
 	for _, want := range []string{"This fleet has no recovery key yet, so no machine's memory is kept.", "<code>tenant fleet init</code>", `action="/fleet/add"`} {
 		if !strings.Contains(body, want) {

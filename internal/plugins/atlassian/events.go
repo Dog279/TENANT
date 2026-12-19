@@ -7,10 +7,8 @@ import (
 	"tenant/internal/pluginreg"
 )
 
-// Events is Jira's event catalog (TEN-393), declared by its descriptor.
 var Events = pluginreg.NewAPIEvents("atlassian", "Jira")
 
-// apiClient carries every Jira call, so its failures reach the plugin's log.
 var apiClient = &http.Client{Transport: Events.Observe(nil)}
 
 var TokenRefreshed = Events.Provider.Event(1101, event.Info, "Auth", "Jira OAuth token refreshed").

@@ -8,10 +8,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Every file the fleet writes that is worth stealing is readable by its
-// owner alone: here, a DACL that inherits nothing and names only the account
-// that runs Tenant (and, on a machine install, Administrators and the
-// built-in service accounts, which is the secrets package's rule).
 func TestFleetFilesAreOwnerOnly(t *testing.T) {
 	for _, path := range fleetFiles(t) {
 		assertOwnerOnly(t, path)

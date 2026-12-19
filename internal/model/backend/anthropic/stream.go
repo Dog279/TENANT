@@ -14,18 +14,6 @@ import (
 	"tenant/internal/model"
 )
 
-// Anthropic streaming SSE event flow (data lines carry a "type"):
-//
-//	message_start        → usage.input_tokens
-//	content_block_start  → block index + {type:text|tool_use, id, name}
-//	content_block_delta  → {type:text_delta,text} | {type:input_json_delta,partial_json}
-//	content_block_stop   → finalize the block at index
-//	message_delta        → {delta:{stop_reason}}, usage.output_tokens
-//	message_stop         → end
-//
-// We stream text deltas immediately, accumulate tool_use input JSON per block,
-// and emit a complete ToolCallDelta when each tool block stops.
-
 type sseEvent struct {
 	Type  string `json:"type"`
 	Index int    `json:"index"`
@@ -86,7 +74,6 @@ func (b *Backend) generateStream(ctx context.Context, req model.GenerateRequest)
 	return out, nil
 }
 
-// toolAcc accumulates a streamed tool_use block.
 type toolAcc struct {
 	id, name string
 	input    strings.Builder
@@ -99,7 +86,7 @@ func (b *Backend) pumpSSE(ctx context.Context, resp *http.Response, out chan<- m
 	sc := bufio.NewScanner(resp.Body)
 	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 
-	blocks := map[int]*toolAcc{} // tool_use blocks by index
+	blocks := map[int]*toolAcc{}
 	var usage model.Usage
 	var finish string
 
@@ -123,7 +110,7 @@ func (b *Backend) pumpSSE(ctx context.Context, resp *http.Response, out chan<- m
 		}
 		line := sc.Bytes()
 		if !bytes.HasPrefix(line, []byte("data:")) {
-			continue // skip `event:` and blank lines
+			continue
 		}
 		payload := bytes.TrimSpace(line[len("data:"):])
 		if len(payload) == 0 {
@@ -174,7 +161,6 @@ func (b *Backend) pumpSSE(ctx context.Context, resp *http.Response, out chan<- m
 				usage.CompletionTokens = ev.Usage.OutputTokens
 			}
 		case "message_stop":
-			// terminal handled after the loop
 		}
 	}
 	if err := sc.Err(); err != nil && !errors.Is(err, io.EOF) {

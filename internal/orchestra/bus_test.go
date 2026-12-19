@@ -2,8 +2,6 @@ package orchestra
 
 import "testing"
 
-// Take drains only what keep accepts and leaves the rest in order;
-// PendingWhere counts the same way without draining.
 func TestBus_TakeKeepsTheRest(t *testing.T) {
 	b := NewBus()
 	b.Register("orch")

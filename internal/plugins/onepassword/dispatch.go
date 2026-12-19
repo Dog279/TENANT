@@ -13,45 +13,21 @@ import (
 	"tenant/internal/model"
 )
 
-// The approval action ids the plugin raises; the descriptor files each
-// under its category.
 const (
-	// ActionReveal: op_read puts a concealed value in the model's context.
-	// Egress: the value leaves the vault for wherever the model runs.
-	ActionReveal = "op_reveal"
-	// ActionWrite: op_create and op_edit change the vault.
-	ActionWrite = "op_write"
-	// ActionArchive: op_delete archives an item. Destructive; a nil Confirm
-	// denies it, AllowWrite never covers it.
+	ActionReveal  = "op_reveal"
+	ActionWrite   = "op_write"
 	ActionArchive = "op_archive"
 )
 
-// Policy is what the operator decided; the model cannot change it.
 type Policy struct {
-	// AllowWrite lets op_create and op_edit run without a per-action
-	// approval. With an approval broker wired the host drops it to false and
-	// the broker decides (gateAllow).
-	AllowWrite bool
-	// AllowReveal lets op_read return a value without asking. Same rule.
+	AllowWrite  bool
 	AllowReveal bool
-	// Confirm asks the operator; nil denies every gated action.
-	Confirm func(ctx context.Context, action, detail string) bool
-	// Vaults, when set, are the only vaults the agent may touch, by name or
-	// id, whatever the service account can see. A second fence behind the
-	// account's own scope.
-	Vaults []string
-	// Revealed hears every value op_read returned, with its reference, so
-	// the host can hand it to the log scrubber. The value is never logged by
-	// the plugin itself.
-	Revealed func(reference, value string)
-	// Present, when set, reports whether a person is at this machine for the
-	// turn in ctx. Desktop sign-in sets it: the 1Password app asks that
-	// person, so a scheduled or remote turn is refused before op is started
-	// and no prompt appears on an empty desk.
-	Present func(ctx context.Context) bool
+	Confirm     func(ctx context.Context, action, detail string) bool
+	Vaults      []string
+	Revealed    func(reference, value string)
+	Present     func(ctx context.Context) bool
 }
 
-// Dispatcher implements the agent tool dispatcher for 1Password.
 type Dispatcher struct {
 	be     Backend
 	policy Policy
@@ -61,8 +37,6 @@ type Dispatcher struct {
 	vaultsAt time.Time
 }
 
-// NewDispatcher wires a dispatcher over a backend and the operator's policy.
-// A nil backend is the stub: every call says how to configure the plugin.
 func NewDispatcher(be Backend, policy Policy) *Dispatcher {
 	return &Dispatcher{be: be, policy: policy}
 }
@@ -132,9 +106,6 @@ func (d *Dispatcher) Dispatch(ctx context.Context, call model.ToolCall) (string,
 	return "", true, fmt.Errorf("onepassword: unknown tool %q", call.Name)
 }
 
-// fail maps a backend error to what the model sees and what the log keeps.
-// The CLI missing is a transport failure (nothing can work); the rest are
-// answers the model can act on.
 func (d *Dispatcher) fail(ctx context.Context, op string, err error) (string, bool, error) {
 	switch {
 	case errors.Is(err, ErrCLINotFound):
@@ -153,8 +124,6 @@ func (d *Dispatcher) fail(ctx context.Context, op string, err error) (string, bo
 	}
 	return err.Error(), true, nil
 }
-
-// --- the vault fence ---
 
 func (d *Dispatcher) cachedVaults(ctx context.Context) ([]Vault, error) {
 	d.mu.Lock()
@@ -183,8 +152,6 @@ func (d *Dispatcher) inAllowlist(v Vault, name string) bool {
 	return false
 }
 
-// allowed checks a vault the model named against the allowlist: by the
-// name as given, then by the vault's own id and name.
 func (d *Dispatcher) allowed(ctx context.Context, vault string) error {
 	vault = strings.TrimSpace(vault)
 	if vault == "" {
@@ -207,8 +174,6 @@ func (d *Dispatcher) allowed(ctx context.Context, vault string) error {
 	}
 	return fmt.Errorf("refused: vault %q is not one the agent may use (allowed: %s). This is the operator's boundary, not a bug", vault, strings.Join(d.policy.Vaults, ", "))
 }
-
-// --- reads ---
 
 func (d *Dispatcher) listVaults(ctx context.Context) (string, bool, error) {
 	vaults, err := d.be.Vaults(ctx)
@@ -275,8 +240,6 @@ func (d *Dispatcher) listItems(ctx context.Context, raw json.RawMessage) (string
 	return strings.TrimRight(b.String(), "\n"), false, nil
 }
 
-// listCategory is the --categories spelling of a category (Login, Password,
-// API Credential, Secure Note).
 func listCategory(name string) string {
 	switch name {
 	case "LOGIN":
@@ -312,7 +275,6 @@ func (d *Dispatcher) getItem(ctx context.Context, raw json.RawMessage) (string, 
 	return render(it), false, nil
 }
 
-// render shows an item with every concealed value replaced by its reference.
 func render(it Item) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s (%s) id=%s vault=%s", it.Title, strings.ToLower(it.Category), it.ID, it.Vault.Name)
@@ -350,8 +312,6 @@ func render(it Item) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
-// --- the secret path ---
-
 func (d *Dispatcher) read(ctx context.Context, raw json.RawMessage) (string, bool, error) {
 	var a struct {
 		Reference string `json:"reference"`
@@ -382,8 +342,6 @@ func (d *Dispatcher) read(ctx context.Context, raw json.RawMessage) (string, boo
 	Revealed.Log(ctx, "reference", ref)
 	return value, false, nil
 }
-
-// --- writes ---
 
 func (d *Dispatcher) gateWrite(ctx context.Context, detail string) error {
 	if d.policy.AllowWrite {
@@ -508,8 +466,6 @@ func (d *Dispatcher) archive(ctx context.Context, raw json.RawMessage) (string, 
 	if strings.TrimSpace(a.Item) == "" {
 		return "item is required", true, nil
 	}
-	// A Connect server cannot archive. Say so before asking anyone to approve
-	// something that will not happen.
 	if _, ok := d.be.(*Connect); ok {
 		return d.be.Archive(ctx, a.Vault, a.Item).Error(), true, nil
 	}

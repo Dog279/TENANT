@@ -55,7 +55,6 @@ func TestToolSource_ListedAndRouted(t *testing.T) {
 	h := newToolServer(t, src).Handler()
 	ctx := context.Background()
 
-	// tools/list merges the source's tools with the memory tools.
 	listRaw, err := h.HandleRequest(ctx, "tools/list", nil)
 	if err != nil {
 		t.Fatalf("tools/list: %v", err)
@@ -64,7 +63,6 @@ func TestToolSource_ListedAndRouted(t *testing.T) {
 		t.Fatalf("tools/list should include both source + memory tools: %s", listRaw)
 	}
 
-	// initialize advertises listChanged when a ToolSource is present.
 	initRaw, err := h.HandleRequest(ctx, "initialize", nil)
 	if err != nil {
 		t.Fatalf("initialize: %v", err)
@@ -73,7 +71,6 @@ func TestToolSource_ListedAndRouted(t *testing.T) {
 		t.Fatalf("initialize should advertise tools.listChanged: %s", initRaw)
 	}
 
-	// tools/call for a non-memory tool routes to the source's Dispatch.
 	callRaw, err := h.HandleRequest(ctx, "tools/call",
 		json.RawMessage(`{"name":"wiki_search","arguments":{"q":"go"}}`))
 	if err != nil {
@@ -100,7 +97,6 @@ func TestToolSource_ErrorBecomesToolError(t *testing.T) {
 	}
 }
 
-// Without a ToolSource, listChanged is not advertised (back-compat).
 func TestNoToolSource_NoListChanged(t *testing.T) {
 	es, _ := episodic.Open(":memory:")
 	defer es.Close()

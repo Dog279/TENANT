@@ -11,20 +11,14 @@ import (
 	"tenant/internal/logs/store"
 )
 
-// The write path once a store is attached (docs/design/logging-v2.md §12.1):
-// every event this process writes joins one bounded queue, and one writer
-// goroutine takes a batch every batchEvery or batchMax events and runs it
-// through the pipeline: scrub, truncate, mirror to the v1 text files, commit
-// to logbook.db, then feed the v1 ring and wake its readers.
 const (
 	queueCap = 64 << 10
 	batchMax = 512
 )
 
-// Vars so a test can push them past what a slow CI runner takes.
 var (
 	batchEvery = 100 * time.Millisecond
-	closeWait  = 2 * time.Second // the final flush's bound
+	closeWait  = 2 * time.Second
 )
 
 var errClosed = errors.New("logs: the log book is closed")
@@ -35,32 +29,27 @@ type pipeline struct {
 	q      chan *event.Event
 	urgent chan auditReq
 
-	mu     sync.RWMutex // senders hold it shared; close takes it to stop them
+	mu     sync.RWMutex
 	closed bool
 
 	stop, done chan struct{}
-	ctx        context.Context // the writer's; cancelled when the final flush runs out of time
+	ctx        context.Context
 	cancel     context.CancelFunc
 
 	dmu    sync.Mutex
-	recent map[lossKey]uint64 // per log and provider: events the full queue dropped since the last report (logbook.go)
-	shed   map[string]uint64  // per log: events low disk kept out since the last report
-	hwm    atomic.Int64       // the queue's deepest since the last report
+	recent map[lossKey]uint64
+	shed   map[string]uint64
+	hwm    atomic.Int64
 
-	out outage         // a failing store (logbook.go; writer goroutine only)
-	bg  sync.WaitGroup // an outage's import
+	out outage
+	bg  sync.WaitGroup
 }
 
-// auditReq is a Security record waiting for its commit (nil: a flush).
 type auditReq struct {
 	e    *event.Event
 	done chan error
 }
 
-// AttachStore makes st the log book's system of record. From then on, Log
-// and the event emitter queue events for the pipeline instead of writing the
-// text files themselves; the files and the ring carry on, fed by the
-// pipeline. The hub owns st: Close flushes the queue and closes it.
 func (h *Hub) AttachStore(st *store.Store) {
 	p := newPipeline(h, st)
 	go p.run()
@@ -76,8 +65,6 @@ func newPipeline(h *Hub, st *store.Store) *pipeline {
 		recent: map[lossKey]uint64{}, shed: map[string]uint64{}}
 }
 
-// logEntry is Log for a hub with a store attached: the entry, cleaned as Log
-// cleans it, joins the queue as an event. False once the pipeline is closed.
 func (p *pipeline) logEntry(e Entry) bool {
 	e.Source = cleanSource(e.Source)
 	if e.At.IsZero() {
@@ -97,12 +84,6 @@ func cleanSource(s string) string {
 	return DefaultSource
 }
 
-// enqueue hands e to the writer, unless its log's policy or low disk keeps
-// it out (admit), or its rate limit does. When the queue is full, an
-// operational event waits up to a millisecond and a diagnostic one not at
-// all, then it is dropped and counted. A Security record is never queued,
-// limited or kept out: it forces a commit. False only once the pipeline is
-// closed.
 func (p *pipeline) enqueue(ctx context.Context, e *event.Event) bool {
 	if e.Log == store.SecurityLog {
 		return !errors.Is(p.audit(ctx, e), errClosed)
@@ -135,8 +116,6 @@ func (p *pipeline) enqueue(ctx context.Context, e *event.Event) bool {
 	return true
 }
 
-// audit puts e into the batch being built, has that batch committed now, and
-// returns the commit's error.
 func (p *pipeline) audit(ctx context.Context, e *event.Event) error {
 	r := auditReq{e: e, done: make(chan error, 1)}
 	p.mu.RLock()
@@ -159,7 +138,6 @@ func (p *pipeline) audit(ctx context.Context, e *event.Event) error {
 	}
 }
 
-// run is the writer goroutine.
 func (p *pipeline) run() {
 	defer close(p.done)
 	t := time.NewTicker(batchEvery)
@@ -172,7 +150,7 @@ func (p *pipeline) run() {
 				continue
 			}
 		case r := <-p.urgent:
-			if batch = p.take(batch); r.e != nil { // what was queued before it goes first
+			if batch = p.take(batch); r.e != nil {
 				batch = append(batch, *r.e)
 			}
 			r.done <- p.flush(batch)
@@ -188,7 +166,6 @@ func (p *pipeline) run() {
 	}
 }
 
-// take moves what is queued now into batch.
 func (p *pipeline) take(batch []event.Event) []event.Event {
 	for n := len(p.q); n > 0; n-- {
 		batch = append(batch, *<-p.q)
@@ -196,10 +173,6 @@ func (p *pipeline) take(batch []event.Event) []event.Event {
 	return batch
 }
 
-// flush runs one batch through the pipeline and returns the commit's error.
-// The mirror is written before the commit, so a batch the store loses is
-// still in the text files; commit retries it, and runs on the mirror alone
-// while the store keeps failing (logbook.go).
 func (p *pipeline) flush(batch []event.Event) error {
 	if len(batch) == 0 {
 		return nil
@@ -207,8 +180,8 @@ func (p *pipeline) flush(batch []event.Event) error {
 	entries := make([]Entry, 0, len(batch))
 	for i := range batch {
 		e := &batch[i]
-		p.h.scrubEvent(e, p.h.opts.MaxFieldBytes) // 1, 2: scrub, then cap
-		e.Log = cleanSource(e.Log)                // it names a folder
+		p.h.scrubEvent(e, p.h.opts.MaxFieldBytes)
+		e.Log = cleanSource(e.Log)
 		if e.Proc.PID == 0 {
 			e.Proc = process()
 		}
@@ -222,9 +195,6 @@ func (p *pipeline) flush(batch []event.Event) error {
 	return err
 }
 
-// close stops the queue, flushes what it holds (for at most closeWait, after
-// which a commit still waiting on the lock is abandoned: the mirror has it),
-// stops the writer and closes the store.
 func (p *pipeline) close() {
 	p.mu.Lock()
 	p.closed = true
@@ -241,8 +211,6 @@ func (p *pipeline) close() {
 	_ = p.st.Close()
 }
 
-// mirror appends entries to their sources' day files, under one lock, and
-// returns the first write's error ("" when every line was written).
 func (h *Hub) mirror(entries []Entry) (err string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -260,8 +228,6 @@ func (h *Hub) mirror(entries []Entry) (err string) {
 	return err
 }
 
-// feed appends committed entries to the ring and wakes its readers, as Log
-// does for a hub with no store.
 func (h *Hub) feed(entries []Entry) {
 	if len(entries) == 0 {
 		return

@@ -5,10 +5,6 @@ import (
 	"tenant/internal/logs/event"
 )
 
-// The shutdown's events, in the system log (docs/EVENTS.md): the shutdown and
-// each of its stages is an activity, so the steps' failures carry their
-// stage's activity id.
-
 var shutdownRun = catalog.System.Event(20, event.Info, "Shutdown", "Shutdown of {steps} steps", "steps").
 	Keywords("lifecycle").
 	Doc("Tenant shutting down, stage by stage: its start, then its stop with the duration, or its failure naming every step that failed.",

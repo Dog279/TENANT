@@ -1,12 +1,5 @@
 package main
 
-// logs_alerts.go manages the alert rules (TEN-399) in config.json's
-// logs.alerts: `tenant logs alerts` and the dashboard, both through the log
-// book API's /api/logbook/alerts (logapi.AlertConfig, built here). The
-// evaluator reads the file at every run, so a change applies without a
-// restart; the save is audited like every config change (4501), and the API
-// files the change itself (4902, log alerts).
-
 import (
 	"context"
 	"fmt"
@@ -21,7 +14,6 @@ import (
 	"tenant/internal/logs/logapi"
 )
 
-// alertRulesAPI is the API's hooks for the rules in c's config.json.
 func alertRulesAPI(c *commonFlags) logapi.AlertConfig {
 	return logapi.AlertConfig{
 		List: func(context.Context) ([]logapi.AlertRule, error) { return alertRules(c.cfgDir) },
@@ -36,9 +28,6 @@ func alertRulesAPI(c *commonFlags) logapi.AlertConfig {
 	}
 }
 
-// alertRules lists the rules as they run, the built-in ones first: a
-// built-in rule with its logs.alerts entry laid over it, and why a rule
-// can't run, if so.
 func alertRules(cfgDir string) ([]logapi.AlertRule, error) {
 	lc, err := loadLaunchConfig(cfgDir)
 	if err != nil {
@@ -62,9 +51,6 @@ func alertRules(cfgDir string) ([]logapi.AlertRule, error) {
 	return out, nil
 }
 
-// putAlertRule adds r to logs.alerts, or replaces the entry of its name,
-// once the rules compile with it. An entry for a built-in rule overrides
-// only the fields it sets.
 func putAlertRule(cfgDir string, mem *launchConfig, r config.AlertRule) error {
 	return editAlertRules(cfgDir, mem, r.Name, func(rules []config.AlertRule) ([]config.AlertRule, error) {
 		i := slices.IndexFunc(rules, func(x config.AlertRule) bool { return x.Name == r.Name })
@@ -76,8 +62,6 @@ func putAlertRule(cfgDir string, mem *launchConfig, r config.AlertRule) error {
 	})
 }
 
-// setAlertRuleDisabled turns a rule off or back on. A built-in rule without
-// an entry gets one that says only that.
 func setAlertRuleDisabled(cfgDir string, mem *launchConfig, name string, disabled bool) error {
 	return editAlertRules(cfgDir, mem, name, func(rules []config.AlertRule) ([]config.AlertRule, error) {
 		i := slices.IndexFunc(rules, func(x config.AlertRule) bool { return x.Name == name })
@@ -93,8 +77,6 @@ func setAlertRuleDisabled(cfgDir string, mem *launchConfig, name string, disable
 	})
 }
 
-// removeAlertRule deletes the logs.alerts entry of name: the operator's
-// rule is gone, and a built-in one is back to its defaults.
 func removeAlertRule(cfgDir string, mem *launchConfig, name string) error {
 	return editAlertRules(cfgDir, mem, name, func(rules []config.AlertRule) ([]config.AlertRule, error) {
 		i := slices.IndexFunc(rules, func(x config.AlertRule) bool { return x.Name == name })
@@ -105,8 +87,6 @@ func removeAlertRule(cfgDir string, mem *launchConfig, name string) error {
 	})
 }
 
-// editAlertRules applies edit to logs.alerts as config.json holds it now,
-// checks that rule name still compiles, and saves.
 func editAlertRules(cfgDir string, mem *launchConfig, name string, edit func([]config.AlertRule) ([]config.AlertRule, error)) error {
 	lc, err := loadLaunchConfig(cfgDir)
 	if err != nil {
@@ -122,8 +102,6 @@ func editAlertRules(cfgDir string, mem *launchConfig, name string, edit func([]c
 	return persistLaunchConfig(cfgDir, mem, func(lc *launchConfig) { lc.Logs.Alerts = slices.Clone(next) })
 }
 
-// logsAlerts is `tenant logs alerts [list|add|enable|disable|remove]`, pos
-// being what follows alerts.
 func logsAlerts(ctx context.Context, lb *logbook, out logsOut, o logsOpts, pos []string) error {
 	verb := "list"
 	if len(pos) > 0 {
@@ -158,7 +136,7 @@ func logsAlerts(ctx context.Context, lb *logbook, out logsOut, o logsOpts, pos [
 	}
 	if verb != "list" {
 		i := slices.IndexFunc(rs.Rules, func(r logapi.AlertRule) bool { return r.Name == name })
-		if i < 0 { // removed
+		if i < 0 {
 			if out.format == "text" {
 				_, err = fmt.Fprintf(out.w, "%s: removed\n", name)
 			}

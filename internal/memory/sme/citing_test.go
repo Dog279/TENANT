@@ -21,7 +21,6 @@ func TestCitingFactFindsActiveSectionsOnly(t *testing.T) {
 	if _, err := st.UpsertSection(ctx, Section{AgentID: "main", Section: "Stack", Body: "Go", SourceFactIDs: []int64{12}}); err != nil {
 		t.Fatal(err)
 	}
-	// Version 2 of Stack no longer cites 12; People cites 1 and 12.
 	if _, err := st.UpsertSection(ctx, Section{AgentID: "main", Section: "Stack", Body: "Go and Rust", SourceFactIDs: []int64{3}}); err != nil {
 		t.Fatal(err)
 	}

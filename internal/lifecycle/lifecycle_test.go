@@ -14,7 +14,6 @@ import (
 	"tenant/internal/logs/event/eventtest"
 )
 
-// Stages run in order, and within a stage the last added stops first.
 func TestShutdownRunsStagesInOrder(t *testing.T) {
 	g := New(nil)
 	var got []string
@@ -41,8 +40,6 @@ func TestShutdownRunsStagesInOrder(t *testing.T) {
 	}
 }
 
-// Only the first Shutdown stops anything, so a command can defer it and also
-// call it at the end.
 func TestShutdownRunsOnce(t *testing.T) {
 	g := New(nil)
 	n := 0
@@ -54,7 +51,6 @@ func TestShutdownRunsOnce(t *testing.T) {
 	}
 }
 
-// A failing or panicking stop is reported, and every other stop still runs.
 func TestShutdownReportsFailuresAndContinues(t *testing.T) {
 	g := New(nil)
 	ran := map[string]bool{}
@@ -76,7 +72,6 @@ func TestShutdownReportsFailuresAndContinues(t *testing.T) {
 	}
 }
 
-// A stop added once shutdown has begun runs at once instead of leaking.
 func TestAddAfterShutdownRunsAtOnce(t *testing.T) {
 	g := New(nil)
 	_ = g.Shutdown()
@@ -87,7 +82,6 @@ func TestAddAfterShutdownRunsAtOnce(t *testing.T) {
 	}
 }
 
-// Concurrent Add and Shutdown neither race nor lose a stop.
 func TestConcurrentAddAndShutdown(t *testing.T) {
 	g := New(nil)
 	var mu sync.Mutex
@@ -119,9 +113,6 @@ func TestNilStopsAreIgnored(t *testing.T) {
 	}
 }
 
-// The shutdown and each stage with a stop are activities in the system log
-// (TEN-383): a start, then a stop or a fail with the duration. A failed or
-// panicking stop is an event under its stage's activity.
 func TestShutdownIsFiledAsActivities(t *testing.T) {
 	rec := eventtest.Capture(t)
 
@@ -132,7 +123,7 @@ func TestShutdownIsFiledAsActivities(t *testing.T) {
 	_ = g.Shutdown()
 
 	var got []string
-	acts := map[string]string{} // "id/stage" of each start → its activity
+	acts := map[string]string{}
 	evs := rec.Events()
 	for _, e := range evs {
 		if e.Log != "system" || e.Provider != "system" || strings.Join(catalog.Group(e.Log), "/") != "Tenant" {
@@ -157,7 +148,6 @@ func TestShutdownIsFiledAsActivities(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Fatalf("events:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	// A stage belongs to the shutdown, a failed step to its stage.
 	if e := evs[1]; e.Corr.RelatedID != acts["20"] {
 		t.Errorf("stage related = %q, want the shutdown's %q", e.Corr.RelatedID, acts["20"])
 	}
@@ -178,10 +168,6 @@ func field(e *event.Event, key string) any {
 	return nil
 }
 
-// Under a budget (TEN-499) a stop that hangs is abandoned once the budget
-// runs out, the stops after it are skipped, both are filed, and the error
-// names the budget; a group whose stops return in time behaves as under
-// Shutdown.
 func TestShutdownDeadline(t *testing.T) {
 	rec := eventtest.Capture(t)
 	g := New(nil)
@@ -191,9 +177,6 @@ func TestShutdownDeadline(t *testing.T) {
 	g.AddFunc(Release, "after", func() { ran["after"] = true })
 	start := time.Now()
 	err := g.ShutdownWithin(200 * time.Millisecond)
-	// The point: it returns at the budget, not when the hanging step ends
-	// (never). The bound is loose because a loaded CI runner (Windows above
-	// all, with its coarse timers) has taken 580ms for this 200ms budget.
 	if took := time.Since(start); took > time.Second {
 		t.Errorf("ShutdownWithin took %s, want about the 200ms budget", took)
 	}

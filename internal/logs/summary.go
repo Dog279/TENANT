@@ -8,10 +8,6 @@ import (
 	"tenant/internal/logs/store"
 )
 
-// Summary is the log book's Summary page (store.Summary) as of now, under the
-// retention settings in force, with the events this process's full queue
-// dropped since its last report added to their logs' counts: the report
-// (once a minute) moves them into the store's counters.
 func (h *Hub) Summary(ctx context.Context, now time.Time) (store.Summary, error) {
 	st := h.store()
 	if st == nil {
@@ -31,8 +27,6 @@ func (h *Hub) Summary(ctx context.Context, now time.Time) (store.Summary, error)
 	return sum, err
 }
 
-// unreportedDrops is, per log, what the queue dropped since the last report
-// put the counts into the store.
 func (h *Hub) unreportedDrops() map[string]uint64 {
 	p := h.pipe.Load()
 	if p == nil {

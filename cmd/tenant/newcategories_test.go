@@ -36,8 +36,6 @@ func TestNewCategoryNotice(t *testing.T) {
 	}
 }
 
-// launchTUIPermissions wires the host broker from the settings file as cmdTUI
-// does, persist hook and one-time notice included, and returns what was told.
 func launchTUIPermissions(t *testing.T, cfg string) (*approvalBroker, []string) {
 	t.Helper()
 	stg, err := loadSettings(cfg, "main")
@@ -64,8 +62,6 @@ func launchTUIPermissions(t *testing.T, cfg string) (*approvalBroker, []string) 
 	return broker, told
 }
 
-// The terminal tells the operator about a new category once, and the
-// seen-marker survives a later broker persist that saves the same settings.
 func TestAnnounceNewCategories_OnceAndMarkerSurvivesPersist(t *testing.T) {
 	cfg := t.TempDir()
 	body := `{"permissions":{"exec":"ask","write":"allow","destructive":"allow","web":"allow","send":"allow","egress":"ask","mcp":"ask","sandbox":"allow"}}`
@@ -79,11 +75,10 @@ func TestAnnounceNewCategories_OnceAndMarkerSurvivesPersist(t *testing.T) {
 		t.Fatalf("first launch told %q, want a notice naming egress, mcp and computer, and not sandbox, which is allowed", told)
 	}
 	for _, line := range told {
-		if n := len([]rune("⚙ " + line)); n > 40 { // a third of a 120-column terminal
+		if n := len([]rune("⚙ " + line)); n > 40 {
 			t.Errorf("notice line %q is %d columns; the terminal feed cuts it", line, n)
 		}
 	}
-	// A later choice persists the modes through the same settings object.
 	if _, err := broker.SetPermission(catWeb, "ask"); err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +93,6 @@ func TestAnnounceNewCategories_OnceAndMarkerSurvivesPersist(t *testing.T) {
 		t.Fatalf("known_categories = %v, want web and not egress", stg.KnownCategories)
 	}
 
-	// Relaunch: still new, but already told.
 	broker, told = launchTUIPermissions(t, cfg)
 	if len(told) != 0 {
 		t.Fatalf("second launch told %q, want nothing", told)
@@ -108,8 +102,6 @@ func TestAnnounceNewCategories_OnceAndMarkerSurvivesPersist(t *testing.T) {
 	}
 }
 
-// serve restores each offsite broker's modes with its own marker, and a choice
-// on one saves that surface's marker and leaves the other's alone.
 func TestServeOffsiteBrokersKeepTheirOwnMarker(t *testing.T) {
 	cfg := t.TempDir()
 	lc := &launchConfig{}
@@ -126,8 +118,6 @@ func TestServeOffsiteBrokersKeepTheirOwnMarker(t *testing.T) {
 	var told []string
 	notify := func(s string) { told = append(told, s) }
 
-	// With no bot token Access has no Discord rows to choose, so serve says
-	// nothing about them (C-3); with one it tells the operator.
 	relayDeps := serveRelayDeps{
 		c: c, stores: &stores{}, log: testLog(), degraded: &degradedState{},
 		emit: func(agent.Event) {}, notify: notify,
@@ -145,13 +135,11 @@ func TestServeOffsiteBrokersKeepTheirOwnMarker(t *testing.T) {
 		c: c, stores: &stores{}, log: testLog(), degraded: &degradedState{}, broker: newApprovalBroker(testLog()),
 		emit: func(agent.Event) {}, notify: notify,
 	})
-	// Computer use is not among them on either: no relay reaches the screen,
-	// so both start it on deny.
 	if got := relay.broker.NewCategories(); !slices.Equal(got, []string{catEgress, catMCP, catSandbox}) {
 		t.Fatalf("Discord New = %v, want egress, mcp and sandbox", got)
 	}
 	if len(told) == 0 || !strings.HasPrefix(told[0], "Discord conversations: 3 new safety checks") ||
-		strings.Count(strings.Join(told, "\n"), "new safety check") != 1 { // the rest: no router to build the relay's agent here
+		strings.Count(strings.Join(told, "\n"), "new safety check") != 1 {
 		t.Fatalf("serve told %q, want the one Discord notice", told)
 	}
 	var imsgNew []string

@@ -98,9 +98,6 @@ func TestEngineClassifierPanicAndLateSuccessTripBreaker(t *testing.T) {
 		fn   classifierFunc
 	}{
 		{name: "panic", fn: func(context.Context, string) (route.Signal, error) { panic("boom") }},
-		// A success that comes back after the deadline. It waits for the
-		// deadline itself: a fixed sleep raced the 1ms timer, and on a loaded
-		// Windows runner the sleep won and the success was on time.
 		{name: "late success", fn: func(ctx context.Context, _ string) (route.Signal, error) {
 			<-ctx.Done()
 			return route.Signal{Label: "big", Complexity: 5}, nil
@@ -217,7 +214,7 @@ func TestEngineStatsUsesDurableDecisionLog(t *testing.T) {
 	engine := route.NewEngine(classifierFunc(func(context.Context, string) (route.Signal, error) {
 		i := int(next.Add(1)) - 1
 		return outcomes[i].signal, outcomes[i].err
-	}), t.TempDir(), 1) // prove Stats reads durable history, not this 1-entry cache
+	}), t.TempDir(), 1)
 	for range outcomes {
 		_, _ = engine.DecideWithPolicy(context.Background(), route.PolicyDecisionRequest{
 			AgentID: "main", SessionID: "s", Prompt: "p", Mode: route.ModeShadow,
@@ -290,8 +287,6 @@ func TestEngineStatsKeepsValidDurablePrefixWithTruncatedTail(t *testing.T) {
 	if err := f.Close(); err != nil {
 		t.Fatal(err)
 	}
-	// A fresh CLI-style engine has no in-memory fallback; it must still report
-	// the complete JSONL records before the interrupted final append.
 	fresh := route.NewEngine(nil, dir, 10)
 	stats := fresh.Stats()
 	if stats.TotalDecisions != 1 || stats.BigDecisions != 1 {

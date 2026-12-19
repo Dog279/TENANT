@@ -6,13 +6,11 @@ import (
 	"tenant/internal/md/goldmark/util"
 )
 
-// A HeadingConfig struct is a data structure that holds configuration of the parsers related to headings.
 type HeadingConfig struct {
 	autoHeadingID bool
 	attribute     bool
 }
 
-// A HeadingOption interface sets options for heading parsers.
 type HeadingOption interface {
 	setHeadingOption(*HeadingConfig)
 }
@@ -27,9 +25,6 @@ func (o *withAutoHeadingID) setHeadingOption(p *HeadingConfig) {
 	p.autoHeadingID = true
 }
 
-// WithAutoHeadingID is a functional option that enables custom heading ids and
-// auto generated heading ids.
-// It can be used as a parser Option and a HeadingOption.
 func WithAutoHeadingID() interface {
 	Option
 	HeadingOption
@@ -41,7 +36,6 @@ type atxHeadingParser struct {
 	HeadingConfig
 }
 
-// NewATXHeadingParser return a new BlockParser that can parse ATX headings.
 func NewATXHeadingParser(opts ...HeadingOption) BlockParser {
 	p := &atxHeadingParser{}
 	for _, o := range opts {
@@ -68,7 +62,7 @@ func (b *atxHeadingParser) Open(_ ast.Node, reader text.Reader, pc Context) (ast
 	if i == pos || level > 6 {
 		return nil, NoChildren
 	}
-	if i == len(line) { // alone '#' (without a new line character)
+	if i == len(line) {
 		return ast.NewHeading(level, ast.HeadingKindATX), NoChildren
 	}
 	l := util.TrimLeftSpaceLength(line[i:])
@@ -94,17 +88,16 @@ func (b *atxHeadingParser) Open(_ ast.Node, reader text.Reader, pc Context) (ast
 		node.SetSource(nil)
 	}
 
-	// handle closing sequence of '#' characters
 	line = hl.Bytes(reader.Source())
 	stop := len(line)
-	if stop == 0 { // empty headings like '##[space]'
+	if stop == 0 {
 		stop = 0
 	} else {
 		i = stop - 1
 		for line[i] == '#' && i > 0 {
 			i--
 		}
-		if i == 0 && line[0] == '#' { // empty headings like '### ###'
+		if i == 0 && line[0] == '#' {
 			reader.AdvanceToEOL()
 			return node, NoChildren
 		}
@@ -156,7 +149,7 @@ func generateAutoHeadingID(node *ast.Heading, reader text.Reader, pc Context) {
 
 func parseLastLineAttributes(node ast.BlockNode, reader text.Reader, _ Context) {
 	lastIndex := len(node.Source()) - 1
-	if lastIndex < 0 { // empty headings
+	if lastIndex < 0 {
 		return
 	}
 	lastLine := node.Source()[lastIndex]

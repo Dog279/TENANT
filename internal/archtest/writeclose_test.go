@@ -7,7 +7,6 @@ import (
 	"testing"
 )
 
-// No file opened for writing is closed only by defer.
 func TestWrittenFilesCheckTheirClose(t *testing.T) {
 	root, mod := moduleRoot(t)
 	files, err := parseTree(root)

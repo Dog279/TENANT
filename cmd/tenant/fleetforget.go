@@ -1,32 +1,5 @@
 package main
 
-// fleetforget.go: what the process that holds the fleet does to its
-// machines' memory besides keeping it (TEN-532):
-// a forget, the inventory taken at confirmation, and
-// distillation over each machine's own episodes.
-//
-// Forget. `tenant privacy forget` runs in a process of its own, which may not
-// hold the fleet. It leaves a request beside the machines' memory, sealed to
-// the fleet key and the recovery key, since it names what is to be
-// forgotten. The process that holds the fleet takes each request into its
-// record of forgets (sealed the same way) and, machine by machine:
-//
-//  1. deletes from the machine's shadow what the forget selects
-//     (privacy.ForgetOpen, on the shadow's own databases), and the shadows
-//     kept aside, which still hold it;
-//  2. makes a new generation, and records it as the one that holds the
-//     forget;
-//  3. once the machine is online and holds that generation (the next
-//     comparison pushes it), tells it to drop every older copy: the one case
-//     where a child deletes. A machine that is offline is told when it is
-//     back.
-//
-// A shadow later replaced by a machine's copy that is no newer than that
-// generation (a rebuild, or the child winning after a restore) has the
-// forget applied again and goes through 2 and 3 again: a forget survives a
-// rebuild. Copies a machine keeps under another fleet key are not its
-// master's to delete; the operator is told.
-
 import (
 	"context"
 	"encoding/json"
@@ -51,18 +24,17 @@ import (
 )
 
 const (
-	fleetForgetsFile  = "forgets.age" // the holder's record of forgets, sealed
-	fleetForgetPrefix = "forget-"     // a request: forget-<unix nano>.age, sealed
-	fleetForgetsMax   = 8 << 20       // bytes of the record, opened
-	inventoryMark     = "inventory"   // in a machine's directory: take its inventory
+	fleetForgetsFile  = "forgets.age"
+	fleetForgetPrefix = "forget-"
+	fleetForgetsMax   = 8 << 20
+	inventoryMark     = "inventory"
 
-	fleetForgetListMax = 10000 // sessions or runs in one forget
+	fleetForgetListMax = 10000
 	fleetForgetTextMax = 4096
 )
 
 var fleetMachineID = regexp.MustCompile(`^m[0-9a-f]{16}$`)
 
-// fleetForget is one forget as it applies to the machines' memory.
 type fleetForget struct {
 	At       time.Time            `json:"at"`
 	Sessions []string             `json:"sessions,omitempty"`
@@ -73,20 +45,17 @@ type fleetForget struct {
 	Machines map[string]*forgetOn `json:"machines,omitempty"`
 }
 
-// forgetOn is where one forget stands on one machine.
 type forgetOn struct {
-	Applied bool   `json:"applied,omitempty"` // deleted from its shadow
-	Gen     uint64 `json:"gen,omitempty"`     // the generation that holds it; 0: none was made
-	Purged  bool   `json:"purged,omitempty"`  // the machine was told to drop its older copies
-	Foreign bool   `json:"foreign,omitempty"` // it keeps copies under another key, which it was not
+	Applied bool   `json:"applied,omitempty"`
+	Gen     uint64 `json:"gen,omitempty"`
+	Purged  bool   `json:"purged,omitempty"`
+	Foreign bool   `json:"foreign,omitempty"`
 }
 
 func (f *fleetForget) selector() privacy.Selector {
 	return privacy.Selector{Sessions: f.Sessions, Runs: f.Runs, Match: f.Match, Before: f.Before, Agent: f.Agent}
 }
 
-// parseFleetForgets reads the holder's record or a request's one forget:
-// JSON, every field checked. It is the only reader of both.
 func parseFleetForgets(data []byte) ([]*fleetForget, error) {
 	var all []*fleetForget
 	if err := json.Unmarshal(data, &all); err != nil {
@@ -121,12 +90,6 @@ func parseFleetForgets(data []byte) ([]*fleetForget, error) {
 	return all, nil
 }
 
-// fleetForgetSelector is the part of a forget of the master's memory that a
-// machine's memory has: sessions, text, a date and an agent as they are, and
-// episodes by the runs they were recorded in, since a machine's extract of a
-// turn has the master episode's run and not its id. Facts and skills by id,
-// and archive months, are the master's alone. It must run before the
-// master's episodes are deleted.
 func fleetForgetSelector(d privacy.Data, sel privacy.Selector) (privacy.Selector, error) {
 	out := privacy.Selector{Sessions: sel.Sessions, Runs: slices.Clone(sel.Runs), Match: sel.Match, Before: sel.Before, Agent: sel.Agent}
 	if len(sel.Episodes) == 0 {
@@ -155,9 +118,6 @@ func fleetForgetSelector(d privacy.Data, sel privacy.Selector) (privacy.Selector
 	return out, nil
 }
 
-// recordFleetForget leaves a forget for the process that holds the fleet to
-// apply to every machine's memory, and returns what to tell the operator; ""
-// when there is no fleet memory here.
 func recordFleetForget(cfgDir, dataDir string, sel privacy.Selector) (string, error) {
 	if sel.Empty() {
 		return "", nil
@@ -171,7 +131,7 @@ func recordFleetForget(cfgDir, dataDir string, sel privacy.Selector) (string, er
 	}
 	key, err := shadow.OpenKey(fleet.KeyPath(cfgDir))
 	if recipient == "" || errors.Is(err, fs.ErrNotExist) {
-		return "", nil // no machine keeps memory yet
+		return "", nil
 	}
 	if err != nil {
 		return "", fmt.Errorf("the fleet key cannot be opened, so the forget was not passed to the machines' memory: %w", err)
@@ -199,15 +159,10 @@ func recordFleetForget(cfgDir, dataDir string, sel privacy.Selector) (string, er
 		"The request, which names what is forgotten, is kept, sealed, until every machine has dropped its older copies, then deleted.", nil
 }
 
-// --- in the process that holds the fleet ---
-
 func (m *fleetMemory) forgetsPath() string {
 	return filepath.Join(fleetShadowDir(m.dataDir), fleetForgetsFile)
 }
 
-// loadForgets reads the record of forgets when the memory opens. A record
-// that cannot be read is moved aside, never written over, and the operator
-// is told.
 func (m *fleetMemory) loadForgets() {
 	blob, err := os.ReadFile(m.forgetsPath())
 	if errors.Is(err, fs.ErrNotExist) {
@@ -233,11 +188,8 @@ func (m *fleetMemory) loadForgets() {
 	m.fgMu.Unlock()
 }
 
-// saveForgets writes the record. The caller holds fgMu.
 func (m *fleetMemory) saveForgets() error {
 	if len(m.forgets) == 0 {
-		// Nothing left to do: the record goes, and with it the last of what
-		// was to be forgotten.
 		if err := os.Remove(m.forgetsPath()); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
@@ -254,8 +206,6 @@ func (m *fleetMemory) saveForgets() error {
 	return fsperm.Replace(m.forgetsPath(), blob)
 }
 
-// takeForgetRequests takes the requests other processes left into the
-// record, for every machine of the fleet now, and removes them.
 func (m *fleetMemory) takeForgetRequests() {
 	dir := fleetShadowDir(m.dataDir)
 	entries, _ := os.ReadDir(dir)
@@ -304,8 +254,6 @@ func (m *fleetMemory) takeForgetRequests() {
 	}
 }
 
-// everyMachine is every machine whose memory a forget reaches: the ones
-// fleet.json has, and any whose memory is still on disk.
 func (m *fleetMemory) everyMachine() []string {
 	var ids []string
 	if all, err := m.mgr.Machines(); err == nil {
@@ -324,8 +272,6 @@ func (m *fleetMemory) everyMachine() []string {
 	return ids
 }
 
-// applyForgets applies every forget a machine has not had yet. A machine
-// whose memory cannot be opened now keeps it pending.
 func (m *fleetMemory) applyForgets(ctx context.Context) {
 	m.fgMu.Lock()
 	defer m.fgMu.Unlock()
@@ -342,7 +288,6 @@ func (m *fleetMemory) applyForgets(ctx context.Context) {
 			changed = true
 		}
 	}
-	// A machine revoked since the last look no longer holds a forget back.
 	if m.dropFinished() || changed {
 		if err := m.saveForgets(); err != nil {
 			fleet.ForgetNotRecorded.Log(context.Background(), "err", err)
@@ -350,11 +295,7 @@ func (m *fleetMemory) applyForgets(ctx context.Context) {
 	}
 }
 
-// applyForget deletes what f selects from machine id's shadow and makes the
-// generation that holds it. The caller holds fgMu.
 func (m *fleetMemory) applyForget(ctx context.Context, id string, f *fleetForget, on *forgetOn, aside bool) error {
-	// A memory that does not load waits: the comparisons rebuild it or mark
-	// it as needing the recovery key, and the forget is applied after.
 	p, err := m.shadows.Acquire(ctx, id)
 	if err != nil {
 		return err
@@ -365,7 +306,6 @@ func (m *fleetMemory) applyForget(ctx context.Context, id string, f *fleetForget
 		return err
 	}
 	if aside {
-		// What was set aside before the forget still holds what it removed.
 		if err := m.shadows.RemoveAside(id); err != nil {
 			return err
 		}
@@ -380,16 +320,12 @@ func (m *fleetMemory) applyForget(ctx context.Context, id string, f *fleetForget
 			removed += it.Count
 		}
 	}
-	// Purged waits for the machine to be in step, also with no generation
-	// (gen 0): only then is it known what it keeps (purgeIfOwed).
 	*on = forgetOn{Applied: true, Gen: c.Gen}
 	fleet.ForgetApplied.Log(context.Background(), "machine", id, "removed", removed, "generation", c.Gen)
-	m.kick(id) // the new generation goes to the machine, and then the purge
+	m.kick(id)
 	return nil
 }
 
-// reapplyForgets is a shadow replaced by a copy of generation gen: every
-// forget that copy may predate is applied again.
 func (m *fleetMemory) reapplyForgets(ctx context.Context, id string, gen uint64) {
 	m.fgMu.Lock()
 	defer m.fgMu.Unlock()
@@ -400,7 +336,7 @@ func (m *fleetMemory) reapplyForgets(ctx context.Context, id string, gen uint64)
 			continue
 		}
 		if err := m.applyForget(ctx, id, f, on, false); err != nil {
-			on.Applied = false // the sweep tries again
+			on.Applied = false
 			fleet.ForgetNotReapplied.Log(context.Background(), "machine", id, "err", err)
 		} else {
 			fleet.ForgetReapplied.Log(context.Background(), "machine", id, "from", gen)
@@ -414,17 +350,10 @@ func (m *fleetMemory) reapplyForgets(ctx context.Context, id string, gen uint64)
 	}
 }
 
-// purgeIfOwed is a machine in step with its master (it holds the master's
-// newest generation; copies is what it said it keeps): it is told to drop
-// its older copies, once for every forget it has not been told of, and what
-// it keeps under another key is noted on every forget it holds back. Then
-// the forgets with nothing left to do are dropped (dropFinished).
 func (m *fleetMemory) purgeIfOwed(ctx context.Context, id string, copies []shadow.Copy) {
 	keep, _, err := m.shadows.Newest(id)
 	switch {
 	case errors.Is(err, shadow.ErrNoCopy):
-		// No generation yet, and in step: the machine keeps nothing under
-		// this key either, so there is nothing to drop.
 		keep, err = shadow.Copy{KeyID: m.key.ID()}, nil
 	case err != nil:
 		return
@@ -472,20 +401,6 @@ func (m *fleetMemory) purgeIfOwed(ctx context.Context, id string, copies []shado
 	}
 }
 
-// dropFinished removes the forgets that have nothing left to do, and reports
-// whether it removed any. A forget is finished when every machine it
-// reached that is still in the fleet has had it applied, was told to drop
-// its older copies, and keeps no copy under another key. A machine revoked
-// since, or gone from fleet.json, no longer holds it back; one enrolled
-// after it was never reached by it. While fleet.json cannot be read nothing
-// is dropped. The log says how many went, and nothing of what they forgot.
-// The caller holds fgMu and saves the record.
-//
-// What is dropped is not applied again: a machine's copy older than the
-// forget that comes back after (the machine restored from a backup of its
-// own disk) is not purged, and a memory rebuilt from it holds what was
-// forgotten. That is the price of keeping no record of what was forgotten
-// for longer than it is needed (decision A72).
 func (m *fleetMemory) dropFinished() bool {
 	kept := m.forgets[:0:0]
 	for _, f := range m.forgets {
@@ -497,7 +412,7 @@ func (m *fleetMemory) dropFinished() bool {
 			mach, err := m.store.Machine(id)
 			switch {
 			case errors.Is(err, fleet.ErrUnknown), err == nil && mach.State == fleet.StateRevoked:
-				continue // no longer in the fleet
+				continue
 			}
 			done = false
 			break
@@ -514,10 +429,6 @@ func (m *fleetMemory) dropFinished() bool {
 	return dropped > 0
 }
 
-// --- the inventory ---
-
-// markInventory asks the process that holds the fleet to record machine
-// id's inventory: confirmMachine may run in another process.
 func markInventory(dataDir, id string) error {
 	dir := filepath.Join(fleetShadowDir(dataDir), id)
 	if err := fsperm.MkdirAll(dir); err != nil {
@@ -526,8 +437,6 @@ func markInventory(dataDir, id string) error {
 	return fsperm.Replace(filepath.Join(dir, inventoryMark), nil)
 }
 
-// takeInventory records the inventory of machine id, as confirmation left
-// it to, from the fields fleet.json keeps of what the machine reported.
 func (m *fleetMemory) takeInventory(ctx context.Context, id string) {
 	mark := filepath.Join(fleetShadowDir(m.dataDir), id, inventoryMark)
 	mach, err := m.store.Machine(id)
@@ -543,17 +452,8 @@ func (m *fleetMemory) takeInventory(ctx context.Context, id string) {
 	fleet.InventoryRecorded.Log(context.Background(), "machine", id)
 }
 
-// --- distillation, machine by machine ---
-
-// fleetDistillBound is the longest one machine's distillation holds its
-// memory: while it is held the memory is not replaced, and a comparison
-// that wants to replace it waits for its next pass.
 var fleetDistillBound = 2 * time.Minute
 
-// fleetDistillJob runs the master's distillation over each machine's own
-// episodes, into that machine's own facts: the machines whose memory is in
-// RAM, one at a time. What it distills is drawn from a machine's output, so
-// its facts are recalled as that machine's (their origin is distill).
 type fleetDistillJob struct{ d *distill.Distiller }
 
 func (fleetDistillJob) Name() string { return "fleet-distill" }
@@ -583,8 +483,6 @@ func (j fleetDistillJob) Run(ctx context.Context) (improve.JobResult, error) {
 	return out, errors.Join(errs...)
 }
 
-// distill runs base over machine id's episodes since its own cursor, kept in
-// its own memory (so it follows the memory through a rebuild).
 func (m *fleetMemory) distill(ctx context.Context, id string, base *distill.Distiller) (*distill.RunResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, fleetDistillBound)
 	defer cancel()

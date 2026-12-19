@@ -20,18 +20,9 @@ import (
 	"tenant/internal/tui"
 )
 
-// (a) A shell command runs and returns its output through sandboxRunner on the
-// default host backend.
 func TestSandboxRunnerRunsShellCommand(t *testing.T) {
 	p := resolveExecProfile("os-exec", "", "", "")
 	run := profileRunner(p, surfaceLocal, nil)
-	// This asserts the command runs and returns its output, not its latency,
-	// so the deadline is only a hang guard. The host backend already starts
-	// PowerShell with -NoProfile -NonInteractive and an empty stdin. On
-	// Windows the command is a string, which PowerShell prints, not echo:
-	// echo is Write-Output, whose first use autoloads its module, and on a
-	// cold runner with many modules on PSModulePath that went past 5s, then
-	// past 30s.
 	cmd := "echo hello-sandbox"
 	if runtime.GOOS == "windows" {
 		cmd = "'hello-sandbox'"
@@ -45,10 +36,6 @@ func TestSandboxRunnerRunsShellCommand(t *testing.T) {
 	}
 }
 
-// os_exec on the host backend is a sandbox Run activity (TEN-364, TEN-388):
-// its start with the command, scrubbed, and the limits, related to the turn
-// it runs in; its exit with the pid, the exit code and the output's tail;
-// then its stop. The command sees the trace and the run's activity.
 func TestHostRunIsFiledInTheSandboxLog(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell $VAR expansion assumes sh; skipping on windows")
@@ -96,8 +83,6 @@ func TestHostRunIsFiledInTheSandboxLog(t *testing.T) {
 	}
 }
 
-// Each outcome of a refusal has its own event, carrying what was refused,
-// and a backend that is unavailable is an error before anything runs.
 func TestSandboxRefusalsAndUnavailableBackend(t *testing.T) {
 	hub := logs.NewMemory(100)
 	prev := logs.Default()
@@ -108,11 +93,11 @@ func TestSandboxRefusalsAndUnavailableBackend(t *testing.T) {
 		enforce bool
 		res     sandbox.Result
 	}{
-		{true, sandbox.Result{ExitCode: 1, Violations: fs}},                      // refused
-		{false, sandbox.Result{Violations: fs, Escalated: true}},                 // dry run
-		{true, sandbox.Result{Violations: fs, Escalated: true}},                  // escalated
-		{true, sandbox.Result{ExitCode: 1}},                                      // nothing refused
-		{true, sandbox.Result{Violations: []sandbox.Violation{{Kind: "limit"}}}}, // a limit is not a refusal
+		{true, sandbox.Result{ExitCode: 1, Violations: fs}},
+		{false, sandbox.Result{Violations: fs, Escalated: true}},
+		{true, sandbox.Result{Violations: fs, Escalated: true}},
+		{true, sandbox.Result{ExitCode: 1}},
+		{true, sandbox.Result{Violations: []sandbox.Violation{{Kind: "limit"}}}},
 	} {
 		logSandboxRun(context.Background(), surfaceDiscord, "restricted", c.enforce, sandbox.Command{Shell: "cat ~/.ssh/id"}, c.res)
 	}
@@ -133,9 +118,6 @@ func TestSandboxRefusalsAndUnavailableBackend(t *testing.T) {
 	}
 }
 
-// A dry run never blocks a command: with its backend unavailable, os_exec and a
-// cron shell job run on the host, and the sandbox log says so (2005), where
-// an enforcing profile fails closed (above).
 func TestDryRunUnavailableBackendRunsOnHost(t *testing.T) {
 	hub := logs.NewMemory(100)
 	prev := logs.Default()
@@ -163,8 +145,6 @@ func TestDryRunUnavailableBackendRunsOnHost(t *testing.T) {
 	}
 }
 
-// (b) resolveExecProfile ALWAYS pins cfgDir, dataDir and the running
-// executable's directory into DenyRoots (de-duplicated, non-empty).
 func TestResolveExecProfileDenyRootsAlwaysPinned(t *testing.T) {
 	cfg := t.TempDir()
 	data := t.TempDir()
@@ -180,14 +160,10 @@ func TestResolveExecProfileDenyRootsAlwaysPinned(t *testing.T) {
 		}
 	}
 
-	// The binary's DIRECTORY must not be denied: it may be shared (/usr/local/bin)
-	// and denying it would break every tool installed beside Tenant.
 	if slices.Contains(p.Policy.DenyRoots, filepath.Dir(exe)) {
 		t.Errorf("DenyRoots %v must not include the executable's directory", p.Policy.DenyRoots)
 	}
 
-	// De-duplicated + non-empty: an empty cfgDir is dropped, and passing the
-	// same dir twice does not repeat it.
 	p2 := resolveExecProfile("os-exec", "", data, "")
 	for _, r := range p2.Policy.DenyRoots {
 		if r == "" {
@@ -199,9 +175,6 @@ func TestResolveExecProfileDenyRootsAlwaysPinned(t *testing.T) {
 	}
 }
 
-// (c) A scoped env-allowlist Policy forwards ONLY the listed vars plus Set, and
-// drops an unlisted secret var — proven by running a real echo through
-// sandboxRunner on the host backend.
 func TestSandboxRunnerEnvAllowlist(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell $VAR expansion assumes sh; skipping on windows")
@@ -236,8 +209,6 @@ func TestSandboxRunnerEnvAllowlist(t *testing.T) {
 	}
 }
 
-// withBuiltinExec makes the built-in exec backend backend (why: its fallback
-// reason) for one test; TestMain pins the host.
 func withBuiltinExec(t *testing.T, backend, why string) {
 	t.Helper()
 	prev := builtinExec
@@ -245,10 +216,6 @@ func withBuiltinExec(t *testing.T, backend, why string) {
 	t.Cleanup(func() { builtinExec = prev })
 }
 
-// TEN-347: with no exec_profiles, cron runs the built-in backend in dry run,
-// cron-shell with no network; where restricted can't dry-run, the host, with
-// the reason carried to probe, audit and doctor. Interactive surfaces run on
-// the host by choice, so with no reason (TEN-489).
 func TestResolveExecProfile_BuiltinProfile(t *testing.T) {
 	resetExecProfiles(t)
 	for _, tc := range []struct{ backend, why string }{{"restricted", ""}, {"host", "no bubblewrap"}} {
@@ -270,10 +237,6 @@ func TestResolveExecProfile_BuiltinProfile(t *testing.T) {
 	}
 }
 
-// exec_profiles.default.enforce is the one switch; an entry keeps what it sets,
-// and one that names its backend keeps the defaults it was written under
-// (enforce on, network inherit), so no existing profile is quietly downgraded
-// to a dry run.
 func TestResolveExecProfile_EnforceSwitch(t *testing.T) {
 	resetExecProfiles(t)
 	withBuiltinExec(t, "restricted", "")
@@ -306,8 +269,6 @@ func TestResolveExecProfile_EnforceSwitch(t *testing.T) {
 	}
 }
 
-// chooseBuiltinExec: the restricted backend where this OS has one that runs a
-// test command (macOS); the host, with an honest reason, everywhere else.
 func TestChooseBuiltinExec(t *testing.T) {
 	ok := func(res sandbox.Result, err error) func() (sandbox.Backend, error) {
 		return func() (sandbox.Backend, error) { return fakeBackend{res: res, err: err}, nil }
@@ -344,11 +305,6 @@ func (f fakeBackend) Run(context.Context, sandbox.Command, sandbox.Policy) (sand
 	return f.res, f.err
 }
 
-// The child environment is an allowlist on every backend (owner decision,
-// TEN-345): the safe set and env_pass pass, by the name Tenant's environment
-// has (any case on Windows); anything else, whatever its name, does not. TZ
-// passes by name even when Tenant's environment has none: the container
-// sandbox fills it in with the machine's own zone.
 func TestEnvAllowlist(t *testing.T) {
 	parent := []string{"PATH=/bin", "HOME=/h", "LC_ALL=C", "GITHUB_TOKEN=t", "DATABASE_URL=postgres://u:p@h/db",
 		"HTTPS_PROXY=http://u:p@proxy", "SSH_AUTH_SOCK=/s", "MY_TOOL_HOME=/opt/tool", "=C:=C:\\x"}
@@ -362,8 +318,8 @@ func TestEnvAllowlist(t *testing.T) {
 		{"darwin", parent, []string{"MY_TOOL_HOME", "NOT_SET"}, []string{"PATH", "HOME", "LC_ALL", "MY_TOOL_HOME", "TZ"}},
 		{"windows", []string{"Path=C:\\w", "SystemRoot=C:\\Windows", "psmodulepath=x", "ComSpec=cmd", "OPENAI_API_KEY=k", "My_Var=v"},
 			[]string{"MY_VAR"}, []string{"Path", "SystemRoot", "psmodulepath", "ComSpec", "My_Var", "TZ"}},
-		{"linux", []string{"Path=/bin"}, nil, []string{"TZ"}},                   // case-sensitive off Windows
-		{"linux", []string{"TZ=UTC", "PATH=/bin"}, nil, []string{"TZ", "PATH"}}, // a TZ that is set is named once
+		{"linux", []string{"Path=/bin"}, nil, []string{"TZ"}},
+		{"linux", []string{"TZ=UTC", "PATH=/bin"}, nil, []string{"TZ", "PATH"}},
 		{"windows", []string{"tz=UTC", "Path=x"}, nil, []string{"tz", "Path"}},
 		{"linux", []string{"tz=UTC"}, nil, []string{"TZ"}},
 	} {
@@ -374,8 +330,6 @@ func TestEnvAllowlist(t *testing.T) {
 	}
 }
 
-// The cron path: a variable env_pass names reaches the job, anything else is
-// dropped whatever its name, and output is trimmed.
 func TestRunSandboxShell_EnvAllowlist(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell $VAR expansion assumes sh; skipping on windows")
@@ -413,11 +367,6 @@ func countOccurrences(ss []string, want string) int {
 	return n
 }
 
-// Live, where a restricted backend runs (macOS): the built-in dry run blocks
-// nothing. os_exec's write outside the roots is refused, re-run on the host and
-// logged; a cron job's lookup with the network cut is too; and a cron job's ~
-// is the real home, not the work dir. With the switch on, the same write
-// asks, and denied, stays refused.
 func TestBuiltinDryRunBlocksNothing(t *testing.T) {
 	restrictedOrSkip(t)
 	resetExecProfiles(t)
@@ -429,7 +378,6 @@ func TestBuiltinDryRunBlocksNothing(t *testing.T) {
 
 	out := filepath.Join(t.TempDir(), "made-on-host.txt")
 	never := func(context.Context, string, string) bool { t.Fatal("a dry run must not ask"); return false }
-	// A cron-exec turn's os_exec: interactive surfaces run on the host (TEN-489).
 	res, err := sandboxRunner("", "", never)(withExecSurface(context.Background(), surfaceCronExec), "echo hi > "+out, 30*time.Second)
 	if err != nil || !strings.Contains(res, "sandbox dry-run") {
 		t.Fatalf("os_exec: out=%q err=%v", res, err)
@@ -439,7 +387,7 @@ func TestBuiltinDryRunBlocksNothing(t *testing.T) {
 	}
 
 	data := t.TempDir()
-	p := resolveExecProfile(surfaceCronShell, "", data, cronSandboxDir(data)) // as runCronShell resolves it
+	p := resolveExecProfile(surfaceCronShell, "", data, cronSandboxDir(data))
 	if p.Policy.Network != sandbox.NetNone {
 		t.Fatalf("cron-shell network = %s, want none", p.Policy.Network)
 	}
@@ -483,10 +431,6 @@ func mustEval(t *testing.T, p string) string {
 	return r
 }
 
-// --- exceptions: approve-always on an escalation (TEN-347) ---
-
-// refusedPath finds the absolute path a refusal names, in the forms the tools
-// print it on macOS (EPERM) and Linux (EROFS); nothing when none is absolute.
 func TestRefusedPath(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX paths")
@@ -500,8 +444,8 @@ func TestRefusedPath(t *testing.T) {
 		{"touch: cannot touch '/home/u/notes.md': Read-only file system", "/home/u/notes.md"},
 		{"sh: 1: cannot create /home/u/out.txt: Read-only file system", "/home/u/out.txt"},
 		{"some noise\nmkdir: /opt/build: Operation not permitted\n", "/opt/build"},
-		{"fatal: could not create work tree dir 'repo': Operation not permitted", ""}, // relative: never guessed
-		{"cat: /etc/x: No such file or directory", ""},                                // not a refusal
+		{"fatal: could not create work tree dir 'repo': Operation not permitted", ""},
+		{"cat: /etc/x: No such file or directory", ""},
 	} {
 		if got := refusedPath(tc.out); got != tc.want {
 			t.Errorf("refusedPath(%q) = %q, want %q", tc.out, got, tc.want)
@@ -509,8 +453,6 @@ func TestRefusedPath(t *testing.T) {
 	}
 }
 
-// exceptionScope opens only a folder: the refused one, or a file's. Never a
-// deny root, the home folder or above it, a network refusal, or a guess.
 func TestExceptionScope(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX paths")
@@ -520,7 +462,7 @@ func TestExceptionScope(t *testing.T) {
 		t.Skip(err)
 	}
 	work := t.TempDir()
-	real := mustEval(t, work) // what is saved: the folder's real path (/var → /private/var on macOS)
+	real := mustEval(t, work)
 	deny := t.TempDir()
 	fs := func(out string) sandbox.Result {
 		return sandbox.Result{Output: out, Violations: []sandbox.Violation{{Kind: "filesystem", Detail: "x"}}}
@@ -543,8 +485,6 @@ func TestExceptionScope(t *testing.T) {
 		{"a dotfile in home", fs("sh: " + filepath.Join(home, ".zshrc") + ": Operation not permitted"), "", "whole home folder"},
 		{"network", sandbox.Result{Violations: []sandbox.Violation{{Kind: "network"}}}, "", "network"},
 		{"no path", fs("Operation not permitted"), "", "no absolute path"},
-		// Crafted by the command, which writes its own output (review P3-1):
-		// system folders and roots are refused, never offered.
 		{"the root", fs("touch: /x: Operation not permitted"), "", system},
 		{"a file in /etc", fs("sh: /etc/hosts: Operation not permitted"), "", system},
 		{"a file in /tmp", fs("touch: '/tmp/x': Read-only file system"), "", system},
@@ -559,9 +499,6 @@ func TestExceptionScope(t *testing.T) {
 	}
 }
 
-// systemScope: roots, volume mounts and system folders, and anything above
-// them, are never an exception; folders under them are. Every OS's rules,
-// tested on any (review P3-1).
 func TestSystemScope(t *testing.T) {
 	macLinks := map[string]string{"/etc": "/private/etc", "/tmp": "/private/tmp", "/var": "/private/var", "/sneaky": "/usr"}
 	resolve := func(links map[string]string) func(string) string {
@@ -581,18 +518,18 @@ func TestSystemScope(t *testing.T) {
 		{"linux", "/home", true},
 		{"linux", "/srv", true},
 		{"linux", "/run", true},
-		{"linux", "/mnt/c", true}, // a bare drive mount
+		{"linux", "/mnt/c", true},
 		{"linux", "/home/me/proj", false},
 		{"linux", "/opt/app/data", false},
 		{"linux", "/var/lib/app", false},
 		{"linux", "/mnt/c/Users/me/work", false},
-		{"linux", "/Etc", false},         // Linux names are case-sensitive: not /etc
-		{"darwin", "/private", true},     // above /private/etc
-		{"darwin", "/private/etc", true}, // /etc, resolved
-		{"darwin", "/sneaky", true},      // a link to /usr
-		{"darwin", "/USR", true},         // case-folded
+		{"linux", "/Etc", false},
+		{"darwin", "/private", true},
+		{"darwin", "/private/etc", true},
+		{"darwin", "/sneaky", true},
+		{"darwin", "/USR", true},
 		{"darwin", "/Applications", true},
-		{"darwin", "/Volumes/Backup", true}, // a volume's mount
+		{"darwin", "/Volumes/Backup", true},
 		{"darwin", "/System/Volumes/Data/Users", true},
 		{"darwin", "/Users/me/Projects", false},
 		{"darwin", "/private/var/folders/xy/T/job", false},
@@ -614,9 +551,6 @@ func TestSystemScope(t *testing.T) {
 	}
 }
 
-// An exception is a write root only while it is still the folder it was saved
-// as: swapped for a symlink (here to the home folder) or gone, it is left out
-// and said once in the sandbox log (review P3-2).
 func TestLiveExceptions_SymlinkSwap(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symlink creation needs privileges on Windows")
@@ -637,7 +571,7 @@ func TestLiveExceptions_SymlinkSwap(t *testing.T) {
 		t.Fatalf("the saved folder must be live: %v", got)
 	}
 
-	home := mustEval(t, t.TempDir()) // stands in for $HOME
+	home := mustEval(t, t.TempDir())
 	if err := os.Remove(folder); err != nil {
 		t.Fatal(err)
 	}
@@ -678,7 +612,7 @@ func TestExceptionDrift(t *testing.T) {
 		{"linux", "/srv/x", "/home/me", nil, dirInfo, "now resolves to /home/me"},
 		{"linux", "/srv/x", "", os.ErrNotExist, nil, "no longer exists"},
 		{"linux", "/srv/x", "/srv/x", nil, fileInfo, "no longer a folder"},
-		{"windows", `c:\tenant\out`, `C:\Tenant\out`, nil, dirInfo, ""}, // case only: the same folder
+		{"windows", `c:\tenant\out`, `C:\Tenant\out`, nil, dirInfo, ""},
 		{"linux", "/srv/X", "/srv/x", nil, dirInfo, "now resolves to"},
 	} {
 		eval := func(string) (string, error) { return tc.resolved, tc.err }
@@ -689,12 +623,10 @@ func TestExceptionDrift(t *testing.T) {
 	}
 }
 
-// Exceptions load per surface, validated, and join only that surface's write
-// roots, whichever profile it resolves to.
 func TestExecExceptions_LoadAndResolve(t *testing.T) {
 	resetExecProfiles(t)
 	t.Cleanup(func() { defaultExecProfiles.LoadExceptions(nil) })
-	dir := mustEval(t, t.TempDir()) // saved as its real path; a path through a symlink is not used
+	dir := mustEval(t, t.TempDir())
 	n, skipped := defaultExecProfiles.LoadExceptions(map[string][]string{
 		surfaceDiscord: {dir, "relative/x"},
 		"bogus":        {dir},
@@ -712,9 +644,6 @@ func TestExecExceptions_LoadAndResolve(t *testing.T) {
 	}
 }
 
-// Approve "always" on an escalation saves the refused folder for that surface,
-// and never turns the sandbox category to allow; with nothing scoped to save,
-// it approves the one time and saves nothing.
 func TestApproveAlwaysOnEscalationSavesScopedException(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX paths")
@@ -729,7 +658,7 @@ func TestApproveAlwaysOnEscalationSavesScopedException(t *testing.T) {
 	b := newApprovalBroker(nil)
 	b.SetRules(nil)
 	b.SetAsk(func(context.Context, tui.ApprovalRequest) tui.ApprovalDecision { return tui.ApproveAlways })
-	work := mustEval(t, t.TempDir()) // "always" saves the real path
+	work := mustEval(t, t.TempDir())
 	refused := sandbox.Result{ExitCode: 1, Output: "touch: " + filepath.Join(work, "a.txt") + ": Operation not permitted",
 		Violations: []sandbox.Violation{{Kind: "filesystem", Detail: "x"}}}
 	var detail string
@@ -752,7 +681,6 @@ func TestApproveAlwaysOnEscalationSavesScopedException(t *testing.T) {
 		t.Errorf("the exception is not live: %v", p.Policy.WriteRoots)
 	}
 
-	// A network refusal has no folder: always approves once, saves nothing.
 	net := sandbox.Result{ExitCode: 6, Output: "curl: (6) Could not resolve host: x", Violations: []sandbox.Violation{{Kind: "network"}}}
 	if !esc(context.Background(), sandbox.Command{Shell: "curl x", Surface: surfaceLocal}, net) {
 		t.Fatal("always approves this run")
@@ -765,9 +693,6 @@ func TestApproveAlwaysOnEscalationSavesScopedException(t *testing.T) {
 	}
 }
 
-// Only the escalation's own prompt saves an exception: "always" on another
-// action carrying the same context value is that action's own grant, and the
-// hook without an escalation's context saves nothing.
 func TestExecException_OnlyFromTheEscalation(t *testing.T) {
 	t.Cleanup(func() { persistExecException = nil })
 	var calls int
@@ -785,8 +710,6 @@ func TestExecException_OnlyFromTheEscalation(t *testing.T) {
 	}
 }
 
-// --- the brief banner (TEN-347) ---
-
 func TestWithSandboxBanner(t *testing.T) {
 	if got := withSandboxBanner("all good", 0); got != "all good" {
 		t.Errorf("no violations must leave the summary alone: %q", got)
@@ -796,8 +719,6 @@ func TestWithSandboxBanner(t *testing.T) {
 	}
 }
 
-// The banner's count is the sandbox log's refusals since the job last ran,
-// read from the log book.
 func TestSandboxViolationsSince(t *testing.T) {
 	keepLogDefaults(t)
 	hub := openBootTestHub(t, t.TempDir())
@@ -807,7 +728,7 @@ func TestSandboxViolationsSince(t *testing.T) {
 	sandbox.Refused.Log(ctx, kv...)
 	sandbox.WouldRefuse.Log(ctx, kv...)
 	sandbox.Escalated.Log(ctx, kv...)
-	sandbox.ExceptionSaved.Log(ctx, "surface", surfaceLocal, "path", "/tmp") // not a violation
+	sandbox.ExceptionSaved.Log(ctx, "surface", surfaceLocal, "path", "/tmp")
 	if err := hub.Flush(); err != nil {
 		t.Fatal(err)
 	}
@@ -823,9 +744,6 @@ func TestSandboxViolationsSince(t *testing.T) {
 	}
 }
 
-// W1-1 (TEN-455): config.json's `container` section is the container
-// backend's endpoint for every command; only serve adds the install's
-// instance id, because it owns the start-up sweep.
 func TestContainerOptions(t *testing.T) {
 	data := t.TempDir()
 	c := &commonFlags{dataDir: data, lc: &launchConfig{}}
@@ -846,10 +764,6 @@ func TestContainerOptions(t *testing.T) {
 	}
 }
 
-// W1-3 (TEN-457): a container profile whose grant overlaps a folder a
-// container may never mount is refused when the settings load, in either
-// direction, with the entry and the folder named. Other backends and
-// unrelated folders load as before.
 func TestLoad_ContainerGrantOverlappingAProtectedFolder(t *testing.T) {
 	root := t.TempDir()
 	cfg, data := filepath.Join(root, "home", "cfg"), filepath.Join(root, "home", "data")
@@ -870,7 +784,7 @@ func TestLoad_ContainerGrantOverlappingAProtectedFolder(t *testing.T) {
 	cases := []struct {
 		name    string
 		entry   execProfileSetting
-		refused string // "" = loads
+		refused string
 	}{
 		{"a grant that contains the config and data dirs", execProfileSetting{Backend: "container", ReadRoots: []string{filepath.Join(root, "home")}}, "read_roots"},
 		{"a grant that is the data dir", execProfileSetting{Backend: "container", WriteRoots: []string{data}}, "write_roots"},
@@ -897,9 +811,6 @@ func TestLoad_ContainerGrantOverlappingAProtectedFolder(t *testing.T) {
 	}
 }
 
-// W1-1 (TEN-455): the container backend has no dry run. "enforce": false on a
-// container profile is refused when the settings load; unset or true is fine,
-// and a dry run on the other backends is unchanged.
 func TestValidateExecProfileSetting_ContainerHasNoDryRun(t *testing.T) {
 	off, on := false, true
 	err := validateExecProfileSetting("local", execProfileSetting{Backend: "container", Enforce: &off})
@@ -917,8 +828,6 @@ func TestValidateExecProfileSetting_ContainerHasNoDryRun(t *testing.T) {
 	}
 }
 
-// W2-5: env_pass names that look like credentials are pointed out, per group
-// of surfaces, in the probe and in doctor. A hint: the names are still passed.
 func TestSecretLookingEnv(t *testing.T) {
 	got := secretLookingEnv([]string{"JAVA_HOME", "MY_SERVICE_TOKEN", "DB_PASSWORD", "BUILD_API_KEY", "ssh_auth_sock",
 		"KEYBOARD_LAYOUT", "MONKEY", "LANG", "HTTPS_PROXY", "MY_SERVICE_TOKEN", "DEPLOY-PAT", "SITE_COOKIE", "APP_PRIVATE_PEM"})
@@ -944,7 +853,6 @@ func TestSecretLookingEnv(t *testing.T) {
 	if strings.HasPrefix(lines[0], surfaceCronShell+",") || strings.Contains(lines[0], ", "+surfaceCronShell+":") || strings.Contains(lines[0], ", "+surfaceCronShell+",") {
 		t.Errorf("cron-shell has its own entry without the name, but is in the line: %s", lines[0])
 	}
-	// The name is still passed: the hint filters nothing.
 	t.Setenv("MY_SERVICE_TOKEN", "x")
 	if p := resolveExecProfile(surfaceLocal, cfg, data, ""); !slices.Contains(p.Policy.Env.Pass, "MY_SERVICE_TOKEN") {
 		t.Errorf("the hinted name was dropped from the environment: %v", p.Policy.Env.Pass)

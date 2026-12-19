@@ -6,10 +6,6 @@ import (
 	"testing"
 )
 
-// C-6: the Integrations page shows every integration's own words (its name,
-// setup hint, field prompts and choices). None may tell the operator to run a
-// backticked command or a slash command, or to press Enter (a terminal's
-// words), whatever the terminal app says around them.
 func TestIntegrationWords_NoTerminalCommands(t *testing.T) {
 	slash := regexp.MustCompile(`(?:^|\s)/[a-z][a-z-]*\b`)
 	if len(skillKinds) == 0 {

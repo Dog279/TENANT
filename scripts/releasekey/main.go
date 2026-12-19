@@ -1,15 +1,3 @@
-// Command releasekey makes, checks and uses the project key the main
-// releases sign checksums.txt with (TEN-542). Run from the repository root:
-//
-//	go run ./scripts/releasekey keygen -out FILE   # the owner, once per key
-//	go run ./scripts/releasekey check              # release.yml, before GoReleaser
-//	go run ./scripts/releasekey sign FILE          # release.yml: writes FILE.sig
-//
-// check and sign read the key from the environment, never from an argument:
-// TENANT_RELEASE_SIGNING_KEY (the repository secret: standard base64 of the
-// 32-byte Ed25519 seed) and TENANT_RELEASE_PUBKEYS (the repository variable
-// stamped into the binaries: selfupdate.ParseKeys's form). Neither is ever
-// printed.
 package main
 
 import (
@@ -74,8 +62,6 @@ func run(args []string, getenv func(string) string, out io.Writer) error {
 	return fmt.Errorf("unknown mode %q: keygen, check or sign", args[0])
 }
 
-// keygen writes a new key's seed to path, owner-only, refusing a file that
-// exists, and prints the public key for the repository variable.
 func keygen(path string, out io.Writer) error {
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -100,12 +86,6 @@ func keygen(path string, out io.Writer) error {
 	return nil
 }
 
-// loadKey is the signing key and the public keys from the environment. With
-// neither set it is nil, nil: the release is not signed with a project key.
-// One without the other fails: a variable without the secret would make
-// binaries that refuse every update, and a secret without the variable
-// signatures nothing checks. The secret's public half must be one of the
-// keys the binaries carry.
 func loadKey(getenv func(string) string) (ed25519.PrivateKey, []ed25519.PublicKey, error) {
 	secret, public := strings.TrimSpace(getenv(envSecret)), getenv(envPublic)
 	switch {
@@ -131,8 +111,6 @@ func loadKey(getenv func(string) string) (ed25519.PrivateKey, []ed25519.PublicKe
 	return priv, keys, nil
 }
 
-// sign writes path.sig, the project signature over path's exact bytes, and
-// checks it the way a binary will before it is published.
 func sign(path string, getenv func(string) string) error {
 	priv, keys, err := loadKey(getenv)
 	if err != nil {

@@ -2,12 +2,7 @@ package improve
 
 import "tenant/internal/logs/event"
 
-// Improve is the self-improvement scheduler's event provider (docs/EVENTS.md).
-// Each job run is an activity, so the facts, skills and warnings it writes
-// carry its activity id; its result names the runs it learned from.
 var Improve = event.NewProvider("improve", "improve")
-
-// Job runs (1000s).
 
 var JobRun = Improve.Event(1001, event.Info, "Job run", "Self-improvement job {job}", "job").
 	Doc("A self-improvement job ran: its start, then its stop with the duration, or its failure with the error.",
@@ -18,8 +13,6 @@ var JobOutcome = Improve.Event(1002, event.Info, "Job run", "{job}: {summary}", 
 	Doc("What one run of a self-improvement job did. source_runs are the turns (runs.db trace ids) it learned from.",
 		"Every run that does not fail reports its result, whether it changed anything or not.",
 		"None. To see what a run wrote, follow its activity to the memory and skills events it caused.")
-
-// Warnings (2000s).
 
 var StepFailed = Improve.Event(2001, event.Warning, "Job run", "{job}: {step} failed; the run went on: {err}", "job", "step", "err", "fact_id", "section", "size").
 	Doc("A best-effort step of a self-improvement job failed, and the job skipped it.",

@@ -1,7 +1,3 @@
-// Package httplimits provides the defensive limits shared by Tenant's
-// long-running HTTP servers. Streaming routes deliberately use no server-wide
-// WriteTimeout; callers can instead apply a deadline to finite responses with
-// Protect.
 package httplimits
 
 import (
@@ -14,25 +10,12 @@ import (
 )
 
 const (
-	// ReadHeaderTimeout bounds the time a client may spend sending request
-	// headers, protecting listeners from slowloris-style connections.
-	ReadHeaderTimeout = 5 * time.Second
-	// IdleTimeout bounds keep-alive connections between requests. It does not
-	// interrupt an active SSE or other streaming response.
-	IdleTimeout = 90 * time.Second
-	// ResponseWriteTimeout bounds finite response writes. Streaming routes must
-	// be identified to Protect so they remain deadline-free.
+	ReadHeaderTimeout    = 5 * time.Second
+	IdleTimeout          = 90 * time.Second
 	ResponseWriteTimeout = 30 * time.Second
-	// MaxHeaderBytes is generous enough for normal auth/cookie headers while
-	// preventing unbounded header allocation.
-	MaxHeaderBytes = 64 << 10
+	MaxHeaderBytes       = 64 << 10
 )
 
-// Configure applies the shared connection-level limits to srv. WriteTimeout is
-// intentionally left at zero because several callers serve long-lived streams.
-// Its error log (TLS handshake failures, handler panics) goes to the process
-// logger at WARN, which serve and the TUI point at the log book, instead of
-// net/http's default of stderr. Every server is configured after that.
 func Configure(srv *http.Server) {
 	srv.ReadHeaderTimeout = ReadHeaderTimeout
 	srv.IdleTimeout = IdleTimeout
@@ -40,10 +23,6 @@ func Configure(srv *http.Server) {
 	srv.ErrorLog = slog.NewLogLogger(slog.Default().Handler(), slog.LevelWarn)
 }
 
-// Protect caps POST/PUT request bodies and gives non-streaming responses a
-// per-request write deadline. Requests whose Content-Length already exceeds
-// maxBodyBytes are rejected before dispatch; MaxBytesReader also bounds bodies
-// whose size is not known up front.
 func Protect(next http.Handler, maxBodyBytes int64, writeTimeout time.Duration, isStreaming func(*http.Request) bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if maxBodyBytes > 0 && (r.Method == http.MethodPost || r.Method == http.MethodPut) {

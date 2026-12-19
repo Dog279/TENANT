@@ -10,9 +10,6 @@ import (
 	"tenant/internal/model"
 )
 
-// runContextDebug (TEN-49) traces what the memory tiers would retrieve for a
-// query — the same top-K semantic facts + episodes the assembler injects — so an
-// operator can see WHY a query gets the context it does (or why it doesn't).
 func runContextDebug(ctx context.Context, e *doctorEnv, query string) error {
 	query = strings.TrimSpace(query)
 	if query == "" {
@@ -35,9 +32,6 @@ func runContextDebug(ctx context.Context, e *doctorEnv, query string) error {
 	fmt.Printf("context trace · agent=%q · query=%q · %dd embedding\n", agent, ctxClip(query, 80), len(qv))
 	fmt.Println(strings.Repeat("─", 66))
 
-	// --- Facts (T3 semantic): same top-K + agent/visibility filters the
-	// assembler uses (retrieveFacts); deduped + budget-capped (~15% of the
-	// window) at assemble time, not shown here. ---
 	const factK = 12
 	fmt.Printf("\n## Facts — top %d by relevance\n", factK)
 	if e.semantic == nil {
@@ -58,7 +52,6 @@ func runContextDebug(ctx context.Context, e *doctorEnv, query string) error {
 		}
 	}
 
-	// --- Episodes (T2): recent conversation turns by relevance. ---
 	const epK = 6
 	fmt.Printf("\n## Episodes — top %d by relevance\n", epK)
 	if e.episodic == nil {
@@ -83,8 +76,6 @@ func runContextDebug(ctx context.Context, e *doctorEnv, query string) error {
 	return nil
 }
 
-// ctxFilterAgent mirrors the assembler's filterAgent (retrieval scope: self,
-// plus own sub-agents for an orchestrator).
 func ctxFilterAgent(agentID string) []string {
 	if agentID == "" {
 		return nil

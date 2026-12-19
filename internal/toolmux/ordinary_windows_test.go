@@ -15,8 +15,6 @@ import (
 	"tenant/internal/procprotect"
 )
 
-// envToolWrites names the file a protected copy of this test binary is to
-// write through a tool.
 const envToolWrites = "TOOLMUX_TEST_TOOL_WRITES"
 
 type writeTool struct{}
@@ -31,15 +29,8 @@ func (writeTool) Dispatch(_ context.Context, call model.ToolCall) (string, bool,
 	return "written", false, os.WriteFile(path, []byte("x"), 0o644)
 }
 
-// A file a tool makes is the user's to read wherever it is made: also in a
-// folder that passes no permissions on, where a new file takes the default
-// of the thread that makes it, and a protected Tenant's default is the list
-// for its threads (TEN-535 hardening). The tool runs in a second process,
-// which protects itself first, on a goroutine that is not main's.
 func TestAToolsFileIsItsOwnersToRead(t *testing.T) {
-	if path := os.Getenv(envToolWrites); path != "" { // the protected copy
-		// Nothing in the registry, and no console to leave: neither is what
-		// this is about.
+	if path := os.Getenv(envToolWrites); path != "" {
 		procprotect.ForceFail("windows.wer-exclusion", "forced by the test")
 		procprotect.ForceFail("windows.console-host", "forced by the test")
 		if missing := procprotect.Protect().Missing(); len(missing) != 2 {

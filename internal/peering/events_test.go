@@ -14,8 +14,6 @@ import (
 	"tenant/internal/logs/event/eventtest"
 )
 
-// find returns the events of d with opcode op, waiting a moment for ones
-// written off the test's goroutine.
 func find(c *eventtest.Recorder, d *event.Def, op string) []*event.Event {
 	id := d.Spec().ID
 	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(10 * time.Millisecond) {
@@ -40,8 +38,6 @@ func field(e *event.Event, key string) string {
 	return ""
 }
 
-// A peer's session and each tool it calls are activities, a failed call
-// fails its activity, and a request with a bad token is logged.
 func TestListenerLogsSessionsCallsAndRejections(t *testing.T) {
 	c := eventtest.Capture(t)
 	srv, token, _ := pairedListener(t, func(s *mcp.Server, _ PeerContext) {
@@ -88,8 +84,6 @@ func TestListenerLogsSessionsCallsAndRejections(t *testing.T) {
 	}
 }
 
-// The listener's lifetime is an activity: start when it serves, stop when
-// it shuts down.
 func TestServeIsAnActivity(t *testing.T) {
 	c := eventtest.Capture(t)
 	store, _ := LoadStore(t.TempDir())
@@ -116,7 +110,6 @@ func TestServeIsAnActivity(t *testing.T) {
 	}
 }
 
-// Both sides of a pairing are logged, and the PIN never is.
 func TestPairingIsLogged(t *testing.T) {
 	c := eventtest.Capture(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

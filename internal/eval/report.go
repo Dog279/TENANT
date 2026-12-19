@@ -7,13 +7,9 @@ import (
 	"sort"
 )
 
-// WriteTerminal renders a Report as a human-readable table to w. Used
-// by `tenant eval` for the operator-visible summary; the JSON view
-// (WriteJSON) is the machine-readable counterpart.
 func WriteTerminal(w io.Writer, rep *Report) {
 	fmt.Fprintf(w, "Eval run · subset=%s · %d tasks · %s\n\n", rep.Subset, len(rep.Results), rep.RanAt.Format("2006-01-02 15:04:05"))
 
-	// Per-task table.
 	fmt.Fprintln(w, "  ID                                       CATEGORY                   SCORE   ELAPSED")
 	fmt.Fprintln(w, "  ---------------------------------------- -------------------------- ------- -------")
 	for _, r := range rep.Results {
@@ -23,7 +19,7 @@ func WriteTerminal(w io.Writer, rep *Report) {
 		}
 		fmt.Fprintf(w, "%s %-40s %-26s %5.1f  %4dms\n",
 			mark, truncate(r.TaskID, 40), truncate(r.Category, 26), r.Score, r.ElapsedMS)
-		if r.Rollouts > 1 { // pass^k reliability (TEN-286)
+		if r.Rollouts > 1 {
 			fmt.Fprintf(w, "    └─ pass^%d = %.2f (%d/%d rollouts passed)\n",
 				r.Rollouts, PassFraction(r.RolloutsPassed, r.Rollouts), r.RolloutsPassed, r.Rollouts)
 		}
@@ -63,9 +59,6 @@ func WriteTerminal(w io.Writer, rep *Report) {
 	fmt.Fprintln(w)
 }
 
-// WriteJSON emits the report as schema-versioned JSON. External
-// consumers (CI dashboards, future web UI, GEPA fitness adapter) read
-// schema_version first to detect breaking shape changes.
 func WriteJSON(w io.Writer, rep *Report) error {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
@@ -82,7 +75,6 @@ func truncate(s string, n int) string {
 	return s[:n-1] + "…"
 }
 
-// AllPassed is a convenience for callers that just want a single bool.
 func AllPassed(rep *Report) bool {
 	return rep.Aggregates.FailCount == 0
 }

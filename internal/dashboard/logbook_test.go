@@ -17,7 +17,6 @@ import (
 	"tenant/internal/logs/store"
 )
 
-// The log book's API sits behind the dashboard's bearer auth.
 func TestLogbookAPIRequiresAuth(t *testing.T) {
 	s, _, _ := logsBook(t)
 	h := s.secure(s.Handler())
@@ -44,10 +43,6 @@ func TestLogbookAPIRequiresAuth(t *testing.T) {
 	}
 }
 
-// With a store, GET /api/activity reads it: the same projection and
-// filters, the store's seq as the cursor and its ID as the epoch, so a
-// cursor survives a restart; diagnostic events stay out, as they are out of
-// the text files.
 func TestActivityShimOverTheStore(t *testing.T) {
 	s, _, st := logsBook(t)
 	ctx := context.Background()
@@ -98,7 +93,6 @@ func TestActivityShimOverTheStore(t *testing.T) {
 	}
 }
 
-// v1 writes through a hub with a store are filed as external.
 func TestV1WritesAreExternal(t *testing.T) {
 	s, _, st := logsBook(t)
 	if rec := do(t, s, http.MethodPost, "/api/logs/sidecar", "application/json", `{"msg":"hello","fields":{"event":"system/3101","k":"v"}}`); rec.Code != http.StatusAccepted {

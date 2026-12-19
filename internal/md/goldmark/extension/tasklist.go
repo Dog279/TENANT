@@ -11,20 +11,16 @@ import (
 	"tenant/internal/md/goldmark/util"
 )
 
-// TaskStatus represents the status of a task in a task list.
 type TaskStatus string
 
 const (
-	// TaskStatusActive indicates that the task is active (not completed).
 	TaskStatusActive TaskStatus = "active"
 
-	// TaskStatusCompleted indicates that the task is completed.
 	TaskStatusCompleted TaskStatus = "completed"
 )
 
 const taskStatusAttributeName = "task-status"
 
-// IsTask returns true if the given node is a task list item.
 func IsTask(node gast.Node) bool {
 	listItem, ok := node.(*gast.ListItem)
 	if !ok {
@@ -34,8 +30,6 @@ func IsTask(node gast.Node) bool {
 	return ok
 }
 
-// TaskStatusOf returns the TaskStatus of the given node if it is a task list item, and
-// a boolean indicating whether the status was found.
 func TaskStatusOf(node gast.Node) (TaskStatus, bool) {
 	listItem, ok := node.(*gast.ListItem)
 	if !ok {
@@ -45,7 +39,7 @@ func TaskStatusOf(node gast.Node) (TaskStatus, bool) {
 	if !ok {
 		return "", false
 	}
-	v := attr.Str(nil) // value is always an owned string, so this is safe
+	v := attr.Str(nil)
 	return TaskStatus(v), true
 }
 
@@ -72,9 +66,6 @@ type taskListItemParser struct {
 
 var defaultTaskListItemParser = &taskListItemParser{}
 
-// newTaskListItemParser returns a new InlineParser that can parse
-// checkboxes in list items.
-// This parser must take precedence over the parser.LinkParser.
 func newTaskListItemParser() parser.InlineParser {
 	return defaultTaskListItemParser
 }
@@ -84,11 +75,6 @@ func (s *taskListItemParser) Trigger() []byte {
 }
 
 func (s *taskListItemParser) Parse(parent gast.Node, block text.Reader, _ parser.Context) gast.Node {
-	// Given AST structure must be like
-	// - List
-	//   - ListItem         : parent.Parent
-	//     - Paragraph      : parent
-	//       (current line)
 	if parent.Parent() == nil || parent.Parent().FirstChild() != parent {
 		return nil
 	}
@@ -122,7 +108,6 @@ func (s *taskListItemParser) Parse(parent gast.Node, block text.Reader, _ parser
 }
 
 func (s *taskListItemParser) CloseBlock(_ gast.Node, _ parser.Context) {
-	// nothing to do
 }
 
 type taskListItemHTMLRendererConfig struct {
@@ -130,7 +115,6 @@ type taskListItemHTMLRendererConfig struct {
 	IsInTightBlockFunc html.IsInTightBlockFunc
 }
 
-// TaskListItemHTMLRendererOption represents an option for configuring the task list item HTML renderer.
 type TaskListItemHTMLRendererOption interface {
 	applyTaskListItemHTMLRendererOption(*taskListItemHTMLRendererConfig)
 }
@@ -139,7 +123,6 @@ type taskListItemHTMLRendererExtension struct {
 	config taskListItemHTMLRendererConfig
 }
 
-// NewTaskListItemHTMLRenderer returns a new html.Extension for rendering task list items.
 func NewTaskListItemHTMLRenderer(opts ...TaskListItemHTMLRendererOption) html.Extension {
 	config := taskListItemHTMLRendererConfig{}
 	for _, opt := range opts {
@@ -182,7 +165,6 @@ func (r *taskListItemHTMLRendererExtension) renderParagraph(
 	w := writer.(util.BufWriter)
 	n := node.(*gast.Paragraph)
 
-	// Determine whether this paragraph belongs to a task list item.
 	status, isTask := func() (TaskStatus, bool) {
 		parent := n.Parent()
 		if parent == nil || parent.FirstChild() != n {
@@ -194,7 +176,6 @@ func (r *taskListItemHTMLRendererExtension) renderParagraph(
 	inTight := r.config.IsInTightBlockFunc(n)
 
 	if !isTask {
-		// Standard paragraph rendering.
 		if inTight {
 			if !entering && n.NextSibling() != nil && n.FirstChild() != nil {
 				_ = w.WriteByte('\n')
@@ -215,7 +196,6 @@ func (r *taskListItemHTMLRendererExtension) renderParagraph(
 		return gast.WalkContinue, nil
 	}
 
-	// Task paragraph rendering.
 	if inTight {
 		if entering {
 			r.renderInputTag(w, status)
@@ -242,7 +222,6 @@ func (r *taskListItemHTMLRendererExtension) renderParagraph(
 type taskListItemParserExtension struct {
 }
 
-// NewTaskListItemParser returns a new parser.Extension for parsing task list item checkboxes.
 func NewTaskListItemParser() parser.Extension {
 	return &taskListItemParserExtension{}
 }
@@ -255,8 +234,6 @@ func (e *taskListItemParserExtension) ParserOptions(_ *parser.Config) []parser.O
 	}
 }
 
-// TaskListItemParser is a default [parser.Extension] for parsing task list item checkboxes.
 var TaskListItemParser = NewTaskListItemParser()
 
-// TaskListItemHTMLRenderer is a default [html.Extension] for rendering task list items.
 var TaskListItemHTMLRenderer = NewTaskListItemHTMLRenderer()

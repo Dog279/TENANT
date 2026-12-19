@@ -16,13 +16,6 @@ import (
 
 var errMemberNotFound = errors.New("member not found")
 
-// ExtractBinary writes the one archive entry whose base name is member
-// ("tenant", or "tenant.exe" on Windows; the release archives are flat) to
-// destPath through a temporary file beside it, mode 0755. Entries are
-// checked as they are met: an absolute name or one that climbs with ".." is
-// refused before anything is written, and so is its archive, since a release
-// of ours never carries one. The entry streams, so a large binary costs no
-// memory.
 func ExtractBinary(archivePath, destPath, member string) error {
 	var err error
 	switch {
@@ -39,9 +32,6 @@ func ExtractBinary(archivePath, destPath, member string) error {
 	return err
 }
 
-// wanted decides one entry: refused (err), the member (true) or skipped.
-// Zip and tar names use "/", but a hostile zip may carry "\"; both are
-// treated as separators so "..\x" cannot slip past as one odd element.
 func wanted(name, member string) (bool, error) {
 	clean := strings.ReplaceAll(name, `\`, "/")
 	if strings.HasPrefix(clean, "/") || filepath.VolumeName(name) != "" || slices.Contains(strings.Split(clean, "/"), "..") {
@@ -66,7 +56,7 @@ func extractTarGz(archivePath, destPath, member string) error {
 		switch {
 		case errors.Is(err, io.EOF):
 			return errMemberNotFound
-		case errors.Is(err, tar.ErrInsecurePath): // GODEBUG tarinsecurepath=0 reports what wanted refuses anyway
+		case errors.Is(err, tar.ErrInsecurePath):
 			return fmt.Errorf("refusing archive entry %q: %w", hdr.Name, err)
 		case err != nil:
 			return err
@@ -83,7 +73,7 @@ func extractTarGz(archivePath, destPath, member string) error {
 
 func extractZip(archivePath, destPath, member string) error {
 	zr, err := zip.OpenReader(archivePath)
-	if errors.Is(err, zip.ErrInsecurePath) { // GODEBUG zipinsecurepath=0 reports what wanted refuses anyway
+	if errors.Is(err, zip.ErrInsecurePath) {
 		if zr != nil {
 			_ = zr.Close()
 		}

@@ -14,9 +14,6 @@ import (
 	"tenant/internal/version"
 )
 
-// Emit files e, a catalogued event (internal/logs/event), as the emitter
-// Install makes h: into its pipeline once a store is attached (pipeline.go),
-// else as a v1 line.
 func (h *Hub) Emit(ctx context.Context, e *event.Event) {
 	if e.Level.Slog() < h.opts.MinLevel && !h.debugging(e.Log) {
 		return
@@ -28,10 +25,6 @@ func (h *Hub) Emit(ctx context.Context, e *event.Event) {
 	h.Log(EntryFromEvent(*e))
 }
 
-// Audit files e as the event emitter's Audit: it returns once the record is
-// committed to the store, with the commit's error, which it reports
-// (audited). ponytail: with no store attached it returns once the hub has
-// the line, as Emit does, and can't report a failed write.
 func (h *Hub) Audit(ctx context.Context, e *event.Event) error {
 	enrich(ctx, e)
 	if p := h.pipe.Load(); p != nil {
@@ -43,14 +36,11 @@ func (h *Hub) Audit(ctx context.Context, e *event.Event) error {
 	return nil
 }
 
-// process is this process, as the events it writes name it.
 var process = sync.OnceValue(func() event.Process {
 	host, _ := os.Hostname()
 	return event.Process{PID: os.Getpid(), BootID: runtrace.BootID(), Host: host, Version: version.Version}
 })
 
-// enrich adds what only the log book knows: the process, the turn in ctx,
-// and that turn as the parent of an activity started outside any other.
 func enrich(ctx context.Context, e *event.Event) {
 	if e.Proc.PID == 0 {
 		e.Proc = process()
@@ -63,14 +53,11 @@ func enrich(ctx context.Context, e *event.Event) {
 	}
 }
 
-// attr is an event attribute a v1 entry carries as a field.
 type attr struct {
 	key string
 	val *string
 }
 
-// attrs are e's attributes as v1 fields, in the order EntryFromEvent writes
-// them.
 func attrs(e *event.Event) []attr {
 	return []attr{
 		{"task", &e.Task}, {"opcode", &e.Opcode},
@@ -80,11 +67,6 @@ func attrs(e *event.Event) []attr {
 	}
 }
 
-// EntryFromEvent renders e as a v1 entry, the text mirror's line: its log is
-// the source, a critical event is ERROR with severity=critical, and its ID
-// (event=<provider>/<id>), task, opcode, correlation IDs, actor and surface
-// are fields ahead of its data. A sensitive field is written as «sensitive»,
-// never its value.
 func EntryFromEvent(e event.Event) Entry {
 	en := Entry{At: e.Time.Local(), Source: e.Log, Level: e.Level.Slog(), Msg: e.Msg, Fields: make([]Field, 0, len(e.Data)+4)}
 	if e.Level == event.Critical {
@@ -108,11 +90,6 @@ func EntryFromEvent(e event.Event) Entry {
 	return en
 }
 
-// EventFromEntry reads a v1 entry (from Hub.Log, the slog handler,
-// agent.EntryFor, or a parsed line) as an event. Its source is its log and
-// provider, and it is uncatalogued (ID 0) unless it carries event=. The
-// fields EntryFromEvent writes ahead of the data become the event's own
-// attributes again; the rest are its data, as strings.
 func EventFromEntry(en Entry) event.Event {
 	src := en.Source
 	if src == "" {
@@ -138,9 +115,6 @@ func EventFromEntry(en Entry) event.Event {
 		}
 		e.Data = append(e.Data, event.Field{Key: f.Key, Value: f.Value, Sensitive: f.Value == event.Masked})
 	}
-	// A catalogued entry (agent.EntryFor's) takes what its v1 line doesn't
-	// carry from its definition: its channel, its keywords and which fields
-	// are sensitive.
 	if e.ID != 0 {
 		if d, ok := event.Lookup(e.Provider, e.ID); ok {
 			s := d.Spec()
@@ -156,7 +130,6 @@ func EventFromEntry(en Entry) event.Event {
 	return e
 }
 
-// parseEventID splits event=<provider>/<id>.
 func parseEventID(s string) (string, uint32, bool) {
 	i := strings.LastIndexByte(s, '/')
 	if i <= 0 {

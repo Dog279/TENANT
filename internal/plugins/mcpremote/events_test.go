@@ -19,7 +19,6 @@ import (
 	"tenant/internal/model"
 )
 
-// seen lists the events recorded so far as "<log> <provider>/<id> <opcode>".
 func seen(r *eventtest.Recorder) []string {
 	var out []string
 	for _, e := range r.Events() {
@@ -69,9 +68,6 @@ func TestServerLog(t *testing.T) {
 	}
 }
 
-// A remote connection is an activity in the connector's own log: its start,
-// Connected with the tools, a call that fails, and one stop however often the
-// cleanup runs.
 func TestRemoteConnectionIsAnActivity(t *testing.T) {
 	r := eventtest.Capture(t)
 	srv := mcp.NewServer(&mcp.Implementation{Name: "fake", Version: "1"}, nil)
@@ -104,8 +100,6 @@ func TestRemoteConnectionIsAnActivity(t *testing.T) {
 	}
 }
 
-// A launch reconnect with no saved sign-in stops, with a line saying so: it
-// is the normal first run, not a failure.
 func TestNoSavedSignInIsNotAFailure(t *testing.T) {
 	r := eventtest.Capture(t)
 	ms := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusUnauthorized) }))
@@ -119,8 +113,6 @@ func TestNoSavedSignInIsNotAFailure(t *testing.T) {
 	}
 }
 
-// A local server's connection is an activity under the server's own, and a
-// server that says its tools changed is logged.
 func TestStdioConnectionAndToolListChange(t *testing.T) {
 	saved := minRelistGap
 	minRelistGap = 0
@@ -159,8 +151,6 @@ func TestStdioConnectionAndToolListChange(t *testing.T) {
 	}
 }
 
-// A connector's sign-in is logged in its own log: a refresh, an early refresh
-// that failed, its death once, with the fix, and its recovery.
 func TestSignInEvents(t *testing.T) {
 	r := eventtest.Capture(t)
 	var count int32
@@ -173,11 +163,11 @@ func TestSignInEvents(t *testing.T) {
 		src.h.label, src.h.ctx = "mcp:x", WithServerLog(context.Background(), "mcp:x")
 		return src
 	}
-	_, _ = source(ok.URL, time.Minute).Token()        // refreshed
-	_, _ = source(failing.URL, 2*time.Minute).Token() // still valid
+	_, _ = source(ok.URL, time.Minute).Token()
+	_, _ = source(failing.URL, 2*time.Minute).Token()
 	dead := source(failing.URL, -time.Hour)
 	_, _ = dead.Token()
-	_, _ = dead.Token() // dead already: not logged again
+	_, _ = dead.Token()
 	dead.h.clearReauth()
 	want := []string{"mcp.x mcp/1102 ", "mcp.x mcp/2101 ", "mcp.x mcp/3101 ", "mcp.x mcp/1103 "}
 	if got := seen(r); !slices.Equal(got, want) {
@@ -188,7 +178,6 @@ func TestSignInEvents(t *testing.T) {
 	}
 }
 
-// TEN-409: a server URL in an error keeps no key.
 func TestBareURL(t *testing.T) {
 	if got := bareURL("https://me:k3y@mcp.example/v1/mcp?key=abc#x"); got != "https://mcp.example/v1/mcp" {
 		t.Fatalf("bareURL = %q", got)

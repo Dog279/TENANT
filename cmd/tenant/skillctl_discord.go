@@ -1,9 +1,5 @@
 package main
 
-// TEN-66: Discord catalog entry for the `/skill configure` surface.
-// Single secret field (bot token), probe mirrors checkDiscord (doctor.go).
-// Crib the pattern from skillctl_gsuite.go / skillctl_atlassian.go.
-
 import (
 	"context"
 	"encoding/json"
@@ -29,7 +25,7 @@ func discordSkillKind() skillKind {
 			{
 				Key:      "operator_id",
 				Prompt:   "Your Discord user ID (right-click your name in Discord → Copy User ID; enable Developer Mode in Settings → Advanced)",
-				Secret:   false, // not a secret — stored in lc.Skills["discord"].Settings
+				Secret:   false,
 				Required: true,
 				Validate: validateDiscordUserID,
 			},
@@ -68,24 +64,17 @@ func validateDiscordUserID(s string) error {
 	return nil
 }
 
-// discordProbeDeps is the test seam. Production callers pass a zero value
-// (real http.DefaultClient). Tests inject an httptest-backed doer.
 type discordProbeDeps struct {
 	HTTP interface {
 		Do(*http.Request) (*http.Response, error)
 	}
-	baseURL string // test override; empty = production discord.com
+	baseURL string
 }
 
-// probeDiscord hits GET /users/@me with the bot token, mirroring checkDiscord
-// (doctor.go:1146) exactly — same endpoint, same auth header, same UA.
 func probeDiscord(ctx context.Context, creds *credentials, settings map[string]string, _ func() error) (string, error) {
 	return probeDiscordWith(ctx, creds, settings, discordProbeDeps{})
 }
 
-// probeDiscordWith is the implementation. Tests call this directly with their
-// httptest-backed deps; production callers reach it via probeDiscord with a
-// zero-valued deps.
 func probeDiscordWith(ctx context.Context, creds *credentials, _ map[string]string, deps discordProbeDeps) (string, error) {
 	token := creds.Get(skillSecretID("discord", "token"))
 	if token == "" {
@@ -126,7 +115,6 @@ func probeDiscordWith(ctx context.Context, creds *credentials, _ map[string]stri
 		return "", fmt.Errorf("discord returned HTTP %d", resp.StatusCode)
 	}
 
-	// Parse identity from the /users/@me response.
 	var user struct {
 		Username      string `json:"username"`
 		Discriminator string `json:"discriminator"`
@@ -138,6 +126,5 @@ func probeDiscordWith(ctx context.Context, creds *credentials, _ map[string]stri
 	if user.Discriminator != "" && user.Discriminator != "0" {
 		return fmt.Sprintf("%s#%s", user.Username, user.Discriminator), nil
 	}
-	// Modern Discord uses username only (discriminator migration).
 	return user.Username, nil
 }

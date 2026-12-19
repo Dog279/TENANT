@@ -18,11 +18,9 @@ func TestSplitIDFiles(t *testing.T) {
 			t.Errorf("%s: split into\ncheck %q\npasswd %q\ngroup %q\ngid map %q", name, gotCheck, passwd, group, gidMap)
 		}
 	}
-	// A check that was not asked for the files has none, and loses nothing.
 	if gotCheck, passwd, group, gidMap := splitIDFiles(check); gotCheck != check || passwd != "" || group != "" || gidMap != "" {
 		t.Errorf("output with no markers split into %q, %q, %q, %q", gotCheck, passwd, group, gidMap)
 	}
-	// The check's own lines are still read from what is left.
 	c, err := parseContainerCheck(check)
 	if err != nil || c.kernel != "7.0.0-48-generic" || c.userns {
 		t.Errorf("the check's part does not parse: %+v, %v", c, err)
@@ -34,8 +32,6 @@ func TestSandboxIDFiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sandboxIDFiles: %v", err)
 	}
-	// The sandbox account has the run user's numbers, and the image's own
-	// accounts under those numbers ("games", "users") are gone: one name each.
 	wantPasswd := "root:x:0:0:root:/root:/bin/bash\n" +
 		"nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin\n" +
 		"sandbox:x:1000:1001::/home/sandbox:/bin/bash\n"
@@ -47,13 +43,9 @@ func TestSandboxIDFiles(t *testing.T) {
 		t.Errorf("group:\n%s\nwant:\n%s", g, wantGroup)
 	}
 
-	// Root has no files as a run user: "0:0" is not one.
 	if _, _, err := sandboxIDFiles(fakeImagePasswd, fakeImageGroup, runIdentity{user: "0:0"}); err == nil {
 		t.Error("id files were made for root as a plain run user")
 	}
-	// The mapped uid 0 of a rootless engine is the one exception, with its
-	// evidence. It is "sandbox" too, and the image's "root" lines are gone, so
-	// uid 0 has that one name.
 	root := proveMappedRoot([]idMapRow{{0, 1000, 1}, {1, 165536, 65536}}, []idMapRow{{0, 1001, 1}, {1, 165536, 65536}}, 1000, 1001)
 	if root == nil {
 		t.Fatal("no mapped root from a rootless engine's maps")
@@ -126,7 +118,6 @@ func TestIDFileMounts(t *testing.T) {
 		}
 	}
 
-	// Another account gets files of its own; the same account, the same ones.
 	again, err := idFileMounts(fakeImagePasswd, fakeImageGroup, runIdentity{user: "1000:1001"})
 	if err != nil || again[0].host != mounts[0].host || again[1].host != mounts[1].host {
 		t.Errorf("the same account was given other files: %+v, %v", again, err)
@@ -136,7 +127,6 @@ func TestIDFileMounts(t *testing.T) {
 		t.Errorf("another account shares a file with the first: %+v, %v", other, err)
 	}
 
-	// A file somebody changed is put back before it is mounted again.
 	if err := os.Chmod(mounts[0].host, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +151,6 @@ func TestWriteExactFile(t *testing.T) {
 	if got, _ := os.ReadFile(path); string(got) != "one" {
 		t.Fatalf("the file holds %q", got)
 	}
-	// The same contents again: the file is used as it is.
 	before, _ := os.Stat(path)
 	if _, err := writeExactFile(dir, "f", []byte("one"), 0o444); err != nil {
 		t.Fatalf("a second write of the same contents: %v", err)
@@ -169,7 +158,6 @@ func TestWriteExactFile(t *testing.T) {
 	if after, _ := os.Stat(path); !after.ModTime().Equal(before.ModTime()) {
 		t.Error("a file that already held the contents was written again")
 	}
-	// Other contents under the same name replace it, read-only or not.
 	if _, err := writeExactFile(dir, "f", []byte("two"), 0o444); err != nil {
 		t.Fatalf("replacing a read-only file: %v", err)
 	}

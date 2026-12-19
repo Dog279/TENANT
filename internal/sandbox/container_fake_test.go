@@ -1,19 +1,5 @@
 package sandbox
 
-// container_fake_test.go drives the container backend against a FAKE docker
-// CLI: the test binary itself, re-executed as a helper process (the standard
-// os/exec testing trick). The fake records every argv and environment it was
-// called with, so the launch rules of W1-1 and the lifecycle rules of W1-4 are
-// asserted without an engine:
-//
-//   - the CLI is called with `-H <vetted endpoint>` first, and never sees a
-//     DOCKER_* or NVIDIA_* variable Tenant inherited;
-//   - a version below the floors, a missing seccomp or a plaintext daemon on
-//     2375 fails Available closed, with the reason;
-//   - the probe is cached: a second Available asks the engine nothing;
-//   - the startup sweep removes exactly the containers under this install's
-//     label.
-
 import (
 	"context"
 	"encoding/json"
@@ -30,8 +16,6 @@ import (
 
 const fakeDockerEnv = "TENANT_FAKE_DOCKER"
 
-// fakeDockerMain is the helper process: a docker CLI that answers from its
-// environment and logs each call. It is entered from TestMain.
 func fakeDockerMain() int {
 	args := os.Args[1:]
 	if logPath := os.Getenv("TENANT_FAKE_DOCKER_LOG"); logPath != "" {
@@ -48,8 +32,6 @@ func fakeDockerMain() int {
 			f.Close()
 		}
 	}
-	// Strip the -H <ep> the backend always passes first, and the TLS flags
-	// that follow it for a tcp:// endpoint.
 	if len(args) >= 2 && args[0] == "-H" {
 		args = args[2:]
 	}
@@ -72,14 +54,12 @@ func fakeDockerMain() int {
 		case os.Getenv("TENANT_FAKE_DOCKER_NOSECCOMP") == "1":
 			fmt.Print(`{"SecurityOptions":["name=cgroupns"],"OSType":"linux","Driver":"overlay2"}`)
 		case os.Getenv("TENANT_FAKE_DOCKER_ROOTLESS") == "1":
-			// A rootless engine says so in its security options.
 			fmt.Print(strings.Replace(probeBoxInfo, `"name=cgroupns"`, `"name=rootless", "name=cgroupns"`, 1))
 		default:
 			fmt.Print(probeBoxInfo)
 		}
 		return 0
 	case "image":
-		// `image inspect --format {{.Id}}` answers the id the tag points at.
 		for _, a := range args {
 			if a == "{{.Id}}" {
 				fmt.Println(firstNonEmptyStr(os.Getenv("TENANT_FAKE_DOCKER_IMAGE_ID"), "sha256:1111"))
@@ -87,9 +67,6 @@ func fakeDockerMain() int {
 		}
 		return 0
 	case "ps":
-		// TENANT_FAKE_DOCKER_PS is "id=instance=run,id=instance,id": one line
-		// per container, the id and the labels after it (empty without one),
-		// as the --format asks. TENANT_FAKE_DOCKER_STALL=ps never answers.
 		if os.Getenv("TENANT_FAKE_DOCKER_STALL") == "ps" {
 			time.Sleep(time.Minute)
 			return 0
@@ -106,9 +83,6 @@ func fakeDockerMain() int {
 	case "rm", "kill":
 		return 0
 	case "network":
-		// TENANT_FAKE_DOCKER_NET is the network's state: "" = not there until
-		// created (a marker file beside the call log remembers a create),
-		// "open" = there, with traffic between its containers on.
 		marker := os.Getenv("TENANT_FAKE_DOCKER_LOG") + ".net"
 		_, statErr := os.Stat(marker)
 		switch {
@@ -136,18 +110,6 @@ func fakeDockerMain() int {
 	case "context":
 		return 1
 	case "run":
-		// TENANT_FAKE_DOCKER_STALL=run never answers, like an engine that
-		// cannot start a container. The container check's command gets a uid
-		// map (TENANT_FAKE_DOCKER_UIDMAP, default: no user namespace) and a
-		// kernel (TENANT_FAKE_DOCKER_KERNEL), after whether its user could
-		// write the work folder. TENANT_FAKE_DOCKER_WORK is the engine's way
-		// with a folder: "" shares it with any user (Docker Desktop), "owner"
-		// keeps its owner, so the image's user is refused and any other is
-		// taken to be the owner, "rootless" lets uid 0 alone write (inside a
-		// rootless engine the account's folders are root's), and "refused"
-		// lets nobody write. TENANT_FAKE_DOCKER_GUARD=refuse is an engine where
-		// uid 0 is not the account: the guard a uid 0 command starts in prints
-		// its refusal and the command never runs.
 		if os.Getenv("TENANT_FAKE_DOCKER_STALL") == "run" {
 			time.Sleep(time.Minute)
 			return 0
@@ -178,8 +140,6 @@ func fakeDockerMain() int {
 				fmt.Println(work)
 				fmt.Println(firstNonEmptyStr(os.Getenv("TENANT_FAKE_DOCKER_UIDMAP"), "         0          0 4294967295"))
 				fmt.Println(firstNonEmptyStr(os.Getenv("TENANT_FAKE_DOCKER_KERNEL"), "6.18.54.1-microsoft-standard-WSL2"))
-				// A check that asks for the image's passwd and group gets them
-				// (TENANT_FAKE_DOCKER_PASSWD stands in for another image's).
 				if strings.Contains(a, idFilesPasswdMarker) {
 					fmt.Println(idFilesPasswdMarker)
 					fmt.Print(firstNonEmptyStr(os.Getenv("TENANT_FAKE_DOCKER_PASSWD"), fakeImagePasswd))
@@ -197,9 +157,6 @@ func fakeDockerMain() int {
 	return 2
 }
 
-// fakeImagePasswd and fakeImageGroup are the fake image's id files: root, the
-// image's sandbox account, and an account and a group whose numbers a person
-// running Tenant could have too.
 const (
 	fakeImagePasswd = "root:x:0:0:root:/root:/bin/bash\n" +
 		"games:x:1000:60:games:/usr/games:/usr/sbin/nologin\n" +
@@ -208,10 +165,6 @@ const (
 	fakeImageGroup = "root:x:0:\nusers:x:1001:\nnogroup:x:65534:\nsandbox:x:65532:\n"
 )
 
-// fakeDocker returns a backend whose CLI is the fake, with an endpoint of its
-// own (so the shared probe cache is this test's alone), and the path of the
-// call log. It pins the OS probes and the 2375 check to neutral answers, and
-// keeps the files that name a run user in a folder of the test's.
 func fakeDocker(t *testing.T) (*containerBackend, string) {
 	t.Helper()
 	oldIDDir, idDir := idFilesDir, t.TempDir()
@@ -235,7 +188,7 @@ func fakeDocker(t *testing.T) (*containerBackend, string) {
 
 type fakeCall struct {
 	argv []string
-	env  []string // the DOCKER_*/NVIDIA_* variables the fake saw
+	env  []string
 }
 
 func readCalls(t *testing.T, logPath string) []fakeCall {
@@ -259,8 +212,6 @@ func readCalls(t *testing.T, logPath string) []fakeCall {
 	return calls
 }
 
-// W1-1: every CLI call leads with -H <endpoint>, and inherits no DOCKER_* or
-// NVIDIA_* — even when Tenant's own environment points DOCKER_HOST elsewhere.
 func TestFakeDocker_CleanLaunch(t *testing.T) {
 	b, logPath := fakeDocker(t)
 	t.Setenv("DOCKER_HOST", "tcp://evil.example:2375")
@@ -285,14 +236,11 @@ func TestFakeDocker_CleanLaunch(t *testing.T) {
 	for _, c := range calls {
 		sub = append(sub, c.argv[2])
 	}
-	// version and info are the probe, image is the image check, run is the
-	// container check and kill is its reap.
 	if got := strings.Join(sub, ","); got != "version,info,image,run,kill" {
 		t.Errorf("Available ran %q, want version,info,image,run,kill", got)
 	}
 }
 
-// W1-1: the probe is cached on success; a second Available asks nothing.
 func TestFakeDocker_ProbeCached(t *testing.T) {
 	b, logPath := fakeDocker(t)
 	ctx := context.Background()
@@ -319,9 +267,6 @@ func TestFakeDocker_ProbeCached(t *testing.T) {
 	}
 }
 
-// W1-1: before first use, one container runs through the real argv and
-// reports what only a container can: the uid map (a user namespace or not)
-// and the kernel. Probe shows it afterwards and never runs it itself.
 func TestFakeDocker_ContainerCheck(t *testing.T) {
 	b, logPath := fakeDocker(t)
 	ctx := context.Background()
@@ -339,8 +284,6 @@ func TestFakeDocker_ContainerCheck(t *testing.T) {
 	if d := b.Probe(ctx).Detail; !strings.Contains(d, "container check: userns off (no ECI), kernel 6.18.54.1-microsoft-standard-WSL2") {
 		t.Fatalf("Probe after the check should report it: %s", d)
 	}
-	// The check container is built like any run's: no network, read-only, and
-	// only the scratch work dir mounted.
 	var run []string
 	for _, c := range readCalls(t, logPath) {
 		if c.argv[2] == "run" {
@@ -355,9 +298,6 @@ func TestFakeDocker_ContainerCheck(t *testing.T) {
 	}
 }
 
-// W2-7: a run's result says what boundary it had, from the spec it ran with:
-// the image and the id its tag resolved to at the readiness check, every
-// mount and its mode, the network, the caps, the bytes written and the time.
 func TestFakeDocker_RunReportsItsConfinement(t *testing.T) {
 	b, _ := fakeDocker(t)
 	ctx := context.Background()
@@ -381,24 +321,15 @@ func TestFakeDocker_RunReportsItsConfinement(t *testing.T) {
 	if c.Image != b.image || c.ImageID != "sha256:abcd" || c.Network != "none" {
 		t.Errorf("image %q id %q network %q", c.Image, c.ImageID, c.Network)
 	}
-	// The names that were passed, and only those: PATH is the container's own.
 	if strings.Join(c.Env, " ") != "LANG CI" {
 		t.Errorf("env names = %q, want LANG and CI", c.Env)
 	}
-	// Where a temp folder's name has a link in it, as every one has on a Mac
-	// (/var), each folder is mounted a second time at that name, and reported
-	// (TEN-649). Windows has no second names (containerAlias). A temp
-	// folder's name is not its resolved one there either, with no link in
-	// it: on the CI runner it is the short form of the account's folder
-	// (RUNNER~1), and this test first took that for a link and looked for
-	// four mounts where there are, rightly, two.
 	want := 2
 	if r, err := filepath.EvalSymlinks(work); err == nil && r != work && runtime.GOOS != "windows" {
 		want = 4
 	}
 	if len(c.Mounts) != want || !strings.HasSuffix(c.Mounts[0], "(rw)") || !strings.HasSuffix(c.Mounts[1], "(ro)") ||
 		!strings.Contains(c.Mounts[0], " -> ") {
-		// Fatal: what follows reads the mounts by their place in the list.
 		t.Fatalf("mounts = %q, want %d: the work dir read-write then the read root read-only", c.Mounts, want)
 	}
 	if want == 4 && (!strings.HasSuffix(c.Mounts[2], " -> "+work+" (rw)") || !strings.HasSuffix(c.Mounts[3], " -> "+src+" (ro)")) {
@@ -414,7 +345,6 @@ func TestFakeDocker_RunReportsItsConfinement(t *testing.T) {
 	}
 }
 
-// A user namespace shows in the uid map: anything but the identity map.
 func TestFakeDocker_ContainerCheckSeesUserNamespace(t *testing.T) {
 	b, _ := fakeDocker(t)
 	t.Setenv("TENANT_FAKE_DOCKER_UIDMAP", "         0     100000      65536")
@@ -426,8 +356,6 @@ func TestFakeDocker_ContainerCheckSeesUserNamespace(t *testing.T) {
 	}
 }
 
-// runUsers is the --user of every `docker run` the fake was asked for, in
-// order.
 func runUsers(t *testing.T, logPath string) []string {
 	t.Helper()
 	var users []string
@@ -444,8 +372,6 @@ func runUsers(t *testing.T, logPath string) []string {
 	return users
 }
 
-// asAccount stands in for the account Tenant runs as, for the length of a
-// test: "" is an account a command may not run as (root, or Windows).
 func asAccount(t *testing.T, user string) {
 	t.Helper()
 	old := ownRunUser
@@ -453,12 +379,6 @@ func asAccount(t *testing.T, user string) {
 	t.Cleanup(func() { ownRunUser = old })
 }
 
-// A Docker Engine on the machine itself keeps a file's owner inside a
-// container, so the image's user cannot write a folder of the person running
-// Tenant, and on Linux every command failed to write its own work folder. The
-// container check finds that with a real write, tries again as Tenant's own
-// user, and from then on commands run as that user, with HOME theirs and the
-// run's record saying so.
 func TestFakeDocker_RunsAsTenantsOwnUserWhereTheImagesUserCannotWrite(t *testing.T) {
 	b, logPath := fakeDocker(t)
 	t.Setenv("TENANT_FAKE_DOCKER_WORK", "owner")
@@ -496,9 +416,6 @@ func TestFakeDocker_RunsAsTenantsOwnUserWhereTheImagesUserCannotWrite(t *testing
 	if strings.Contains(joined, "65532") {
 		t.Errorf("the command's argv still names the image's user: %q", last)
 	}
-	// That user has a name inside the container: the image's passwd and group
-	// with its sandbox account under Tenant's numbers, read-only over the
-	// image's own, and on the run's record.
 	for ctr, wantLine := range map[string]string{
 		passwdInContainer: "sandbox:x:1000:1001::/home/sandbox:/bin/bash\n",
 		groupInContainer:  "sandbox:x:1001:\n",
@@ -527,8 +444,6 @@ func TestFakeDocker_RunsAsTenantsOwnUserWhereTheImagesUserCannotWrite(t *testing
 			t.Errorf("the run's record does not list %s: %q", ctr, res.Confinement.Mounts)
 		}
 	}
-	// A background job, an approved re-run and an MCP server ask the same
-	// question before they start a container.
 	if got := b.settledRunUser(ctx); got != "1000:1001" {
 		t.Errorf("settledRunUser = %q, want Tenant's own for every kind of run", got)
 	}
@@ -537,8 +452,6 @@ func TestFakeDocker_RunsAsTenantsOwnUserWhereTheImagesUserCannotWrite(t *testing
 	}
 }
 
-// Where the engine shares a folder with any user (Docker Desktop), nothing
-// changes: one check container, and commands run as the image's user.
 func TestFakeDocker_KeepsTheImagesUserWhereItCanWrite(t *testing.T) {
 	b, logPath := fakeDocker(t)
 	asAccount(t, "1000:1001")
@@ -556,7 +469,6 @@ func TestFakeDocker_KeepsTheImagesUserWhereItCanWrite(t *testing.T) {
 	if res.Confinement == nil || res.Confinement.User != sandboxUser {
 		t.Errorf("the run's record says user %+v, want %s", res.Confinement, sandboxUser)
 	}
-	// The image names its own user: nothing is mounted over its passwd.
 	for _, c := range readCalls(t, logPath) {
 		if j := strings.Join(c.argv, " "); strings.Contains(j, "dst=/etc/") || strings.Contains(j, idFilesPasswdMarker) {
 			t.Errorf("the image's user was given id files, or asked for them: %q", c.argv)
@@ -567,9 +479,6 @@ func TestFakeDocker_KeepsTheImagesUserWhereItCanWrite(t *testing.T) {
 	}
 }
 
-// A command never runs as root. A Tenant that is root itself has no user of
-// its own to offer, so the image's user is kept and the probe says what that
-// means; the backend stays available.
 func TestFakeDocker_NeverRunsACommandAsRoot(t *testing.T) {
 	b, logPath := fakeDocker(t)
 	t.Setenv("TENANT_FAKE_DOCKER_WORK", "owner")
@@ -589,8 +498,6 @@ func TestFakeDocker_NeverRunsACommandAsRoot(t *testing.T) {
 	}
 }
 
-// An engine where Tenant's own user cannot write either (rootless, remapped,
-// on another machine) keeps the image's user, and says so.
 func TestFakeDocker_KeepsTheImagesUserWhereNeitherCanWrite(t *testing.T) {
 	b, logPath := fakeDocker(t)
 	t.Setenv("TENANT_FAKE_DOCKER_WORK", "refused")
@@ -610,9 +517,6 @@ func TestFakeDocker_KeepsTheImagesUserWhereNeitherCanWrite(t *testing.T) {
 	}
 }
 
-// rootlessEngine makes the fake a rootless Docker run by the account
-// 1000:1001: it says so, inside it that account is uid 0 and gid 0 and nothing
-// else is, and only uid 0 can write a folder of the account's.
 func rootlessEngine(t *testing.T) {
 	t.Helper()
 	t.Setenv("TENANT_FAKE_DOCKER_ROOTLESS", "1")
@@ -621,7 +525,6 @@ func rootlessEngine(t *testing.T) {
 	t.Setenv("TENANT_FAKE_DOCKER_GIDMAP", "         0       1001          1\n         1     165536      65536")
 }
 
-// lastRun is the argv of the last `docker run` the fake was asked for.
 func lastRun(t *testing.T, logPath string) []string {
 	t.Helper()
 	var last []string
@@ -633,12 +536,6 @@ func lastRun(t *testing.T, logPath string) []string {
 	return last
 }
 
-// On a rootless Docker neither the image's user nor Tenant's own can write a
-// folder of the account's: inside the engine's user namespace the account is
-// uid 0. The check proves that from the id maps and from the engine saying it
-// is rootless, tries a container as uid 0, and from then on commands run as
-// uid 0 behind the guard, named "sandbox", with the record saying which
-// account that is on the machine.
 func TestFakeDocker_RootlessEngineRunsAsItsMappedRoot(t *testing.T) {
 	b, logPath := fakeDocker(t)
 	rootlessEngine(t)
@@ -650,7 +547,6 @@ func TestFakeDocker_RootlessEngineRunsAsItsMappedRoot(t *testing.T) {
 	if got := strings.Join(runUsers(t, logPath), " "); got != sandboxUser+" 1000:1001 0:0" {
 		t.Fatalf("the check ran as %q, want the image's user, Tenant's own and then the mapped uid 0", got)
 	}
-	// Every uid 0 container starts in the guard, the check's own included.
 	guard := "\x00sh\x00-c\x00" + mappedRootGuard + "\x00tenant-mapped-root\x001000\x001001\x00"
 	if check := strings.Join(lastRun(t, logPath), "\x00"); !strings.Contains(check, guard) {
 		t.Fatalf("the check as uid 0 did not start in the guard: %q", lastRun(t, logPath))
@@ -673,7 +569,6 @@ func TestFakeDocker_RootlessEngineRunsAsItsMappedRoot(t *testing.T) {
 			t.Errorf("the command's argv lacks %q: %q", want, last)
 		}
 	}
-	// uid 0 is "sandbox" in there, and the image's "root" is gone.
 	named := false
 	for i, a := range last {
 		if a == "--mount" && strings.Contains(last[i+1], ",dst="+passwdInContainer+",") {
@@ -688,7 +583,6 @@ func TestFakeDocker_RootlessEngineRunsAsItsMappedRoot(t *testing.T) {
 	if d := b.Probe(ctx).Detail; !strings.Contains(d, "commands run as uid:gid 0:0 inside the container") || !strings.Contains(d, "1000:1001 on this machine") || !strings.Contains(d, "never root on the machine") {
 		t.Errorf("the probe does not say who commands run as: %s", d)
 	}
-	// The approval of a re-run covers uid 0 and the account behind it.
 	refused := Result{Violations: []Violation{{Kind: "network", Detail: "refused"}}}
 	d, err := b.GrantedRunHash(ctx, Command{Shell: "curl example.com"}, Policy{Network: NetNone, Enforce: true}, refused)
 	if err != nil || d == EscalationHash("sh", []string{"curl example.com"}, []string{"work\x00<scratch>"}, sandboxNetwork, "sha256:1111") {
@@ -696,9 +590,6 @@ func TestFakeDocker_RootlessEngineRunsAsItsMappedRoot(t *testing.T) {
 	}
 }
 
-// uid 0 is not used on anything less than the whole evidence: an engine that
-// does not say it is rootless, maps that name another account, a Tenant that
-// is root itself, or a uid 0 container that could not write either.
 func TestFakeDocker_NoMappedRootWithoutTheWholeEvidence(t *testing.T) {
 	for name, tc := range map[string]struct {
 		account string
@@ -743,8 +634,6 @@ func TestFakeDocker_NoMappedRootWithoutTheWholeEvidence(t *testing.T) {
 			}
 		})
 	}
-	// A uid 0 container that cannot write either is tried once, behind the
-	// guard, and is not what commands then run as.
 	b, logPath := fakeDocker(t)
 	rootlessEngine(t)
 	t.Setenv("TENANT_FAKE_DOCKER_WORK", "refused")
@@ -760,10 +649,6 @@ func TestFakeDocker_NoMappedRootWithoutTheWholeEvidence(t *testing.T) {
 	}
 }
 
-// The check is not the last word. An engine that was rootless when it was
-// checked and is not when a command starts (another daemon behind the same
-// socket) meets the guard: the command is never run, the run is an error, and
-// the check is thrown away.
 func TestFakeDocker_TheGuardStopsAMappedRootThatIsNoLongerOne(t *testing.T) {
 	b, logPath := fakeDocker(t)
 	rootlessEngine(t)
@@ -783,7 +668,6 @@ func TestFakeDocker_TheGuardStopsAMappedRootThatIsNoLongerOne(t *testing.T) {
 	if b.cache.lastCheck() != nil {
 		t.Error("the check that said uid 0 was the account is still trusted")
 	}
-	// The next run checks again, finds uid 0 refused, and is not uid 0.
 	if _, err := b.Run(ctx, Command{Shell: "echo hi"}, Policy{WorkDir: t.TempDir(), Network: NetNone, Enforce: true}); err != nil {
 		t.Fatalf("the run after: %v", err)
 	}
@@ -792,12 +676,9 @@ func TestFakeDocker_TheGuardStopsAMappedRootThatIsNoLongerOne(t *testing.T) {
 	}
 }
 
-// An approval covers who the command runs as: the same re-run as another
-// user is another digest, and the image's user leaves a digest as it was.
 func TestFakeDocker_ApprovalDigestCoversTheRunUser(t *testing.T) {
 	refused := Result{Violations: []Violation{{Kind: "network", Detail: "refused"}}}
 	asAccount(t, "1000:1001")
-	// Each engine is a subtest, so each has a probe cache of its own.
 	digests := map[string]string{}
 	for _, engine := range []string{"shares", "shares again", "owner"} {
 		t.Run(engine, func(t *testing.T) {
@@ -828,10 +709,6 @@ func TestFakeDocker_ApprovalDigestCoversTheRunUser(t *testing.T) {
 	}
 }
 
-// An engine that answers `version` and `info` but cannot start a container (a
-// Docker Desktop stuck starting) fails Available at the check's deadline, with
-// a reason, and is not asked again until the back-off has passed. Without the
-// check every command waited out its own wall clock and returned nothing.
 func TestFakeDocker_EngineThatCannotStartAContainer(t *testing.T) {
 	b, logPath := fakeDocker(t)
 	t.Setenv("TENANT_FAKE_DOCKER_STALL", "run")
@@ -839,8 +716,6 @@ func TestFakeDocker_EngineThatCannotStartAContainer(t *testing.T) {
 	containerCheckTimeout = 400 * time.Millisecond
 	t.Cleanup(func() { containerCheckTimeout = old })
 	ctx := context.Background()
-	// The cache's clock stands still, so "inside the back-off" below does not
-	// depend on how long this machine takes to start the fake CLI.
 	frozen := time.Now()
 	b.cache.now = func() time.Time { return frozen }
 	start := time.Now()
@@ -897,16 +772,12 @@ func TestParseContainerCheck(t *testing.T) {
 			t.Errorf("%s: got %+v, %v; want userns=%v kernel=%q", c.name, got, err, c.userns, c.kernel)
 			continue
 		}
-		// Only a container that tried and failed says the folder is closed:
-		// output with no work line (an older check) is not a refusal.
 		if want := strings.HasPrefix(c.name, "work refused"); got.workRefused != want {
 			t.Errorf("%s: workRefused = %v, want %v", c.name, got.workRefused, want)
 		}
 	}
 }
 
-// The floor is about the kernel containers run on. `wsl --version` prints the
-// installed kernel; a VM started before an update keeps the old one.
 func TestCheckRunningKernel(t *testing.T) {
 	cases := []struct {
 		name, installed, running string
@@ -931,7 +802,6 @@ func TestCheckRunningKernel(t *testing.T) {
 	}
 }
 
-// W1-1: the floors fail Available closed, with the reason doctor shows.
 func TestFakeDocker_RefusesBelowFloor(t *testing.T) {
 	b, _ := fakeDocker(t)
 	t.Setenv("TENANT_FAKE_DOCKER_ENGINE", "28.3.0")
@@ -974,10 +844,6 @@ func TestFakeDocker_RefusesBadEndpoint(t *testing.T) {
 	}
 }
 
-// W1-6: the container's digest of a granted run is stable for the same run,
-// and moves when the image the tag points at, the granted folder, the command
-// or the network grant does. A scratch work dir (a new temp folder each time)
-// does not move it.
 func TestFakeDocker_GrantedRunHash(t *testing.T) {
 	b, _ := fakeDocker(t)
 	ctx := context.Background()
@@ -1016,12 +882,8 @@ func TestFakeDocker_GrantedRunHash(t *testing.T) {
 	}
 }
 
-// A tcp:// endpoint is used only with mutual TLS, and the CLI is told so on
-// its command line: the environment that would switch TLS on is stripped, so
-// `-H tcp://…` alone would be a plain-HTTP connection to an engine that is
-// root on its host. Without all three files the endpoint is refused.
 func TestFakeDocker_TCPEndpointIsAlwaysLaunchedWithTLS(t *testing.T) {
-	_, logPath := fakeDocker(t) // pins the probes and sets the fake's environment
+	_, logPath := fakeDocker(t)
 	exe, _ := os.Executable()
 	certs := t.TempDir()
 	ctx := context.Background()
@@ -1057,7 +919,6 @@ func TestFakeDocker_TCPEndpointIsAlwaysLaunchedWithTLS(t *testing.T) {
 	}
 }
 
-// A local or ssh endpoint gets no TLS flags.
 func TestTLSArgs_OnlyForTCP(t *testing.T) {
 	b := Container(ContainerOptions{TLSCertDir: t.TempDir()})
 	for _, ep := range []string{"npipe:////./pipe/dockerDesktopLinuxEngine", "unix:///var/run/docker.sock", "ssh://ops@build-host"} {
@@ -1067,13 +928,6 @@ func TestTLSArgs_OnlyForTCP(t *testing.T) {
 	}
 }
 
-// W1-4: the startup sweep lists the containers with their instance and run
-// labels and removes exactly this install's leftovers: not another install's,
-// not an unlabelled one, and not one this process started (TEN-659: the
-// sweep runs beside start-up, so this run's own containers may be there
-// already). A container of this install with no run label is an older
-// Tenant's, and goes. The engine's own label filter is not used (it stalled
-// on one Docker Desktop; see controlTimeout).
 func TestFakeDocker_SweepLeftovers(t *testing.T) {
 	b, logPath := fakeDocker(t)
 	t.Setenv("TENANT_FAKE_DOCKER_PS", "aaa111=inst-test,zzz999=inst-other=run-old,bbb222=inst-test=run-old,ccc333,ddd444=inst-test-2,eee555=inst-test="+b.run)
@@ -1098,9 +952,6 @@ func TestFakeDocker_SweepLeftovers(t *testing.T) {
 	}
 }
 
-// Every container a backend starts carries its process's run label beside
-// the install's: it is what lets the sweep, which no longer runs before the
-// first container can start, leave this run's own alone (TEN-659).
 func TestFakeDocker_RunCarriesTheRunLabel(t *testing.T) {
 	b, logPath := fakeDocker(t)
 	ctx := context.Background()
@@ -1129,14 +980,10 @@ func TestFakeDocker_RunCarriesTheRunLabel(t *testing.T) {
 	}
 }
 
-// W2-7: stop-all removes every container labelled as a Tenant sandbox,
-// whichever install started it, and nothing else on the engine.
 func TestStopAllContainers(t *testing.T) {
 	b, logPath := fakeDocker(t)
 	SetContainerDefaults(ContainerOptions{CLI: b.cli, Endpoint: b.explicitEP, Instance: b.instance})
 	t.Cleanup(func() { SetContainerDefaults(ContainerOptions{}) })
-	// The fake prints "id<TAB>value" for whichever label is asked for; "1" is
-	// the sandbox label's value, anything else is another container.
 	t.Setenv("TENANT_FAKE_DOCKER_PS", "aaa111=1,redis999,bbb222=1,ccc333=0")
 	found, failed, err := StopAllContainers(context.Background())
 	if err != nil || found != 2 || failed != 0 {
@@ -1161,9 +1008,6 @@ func TestStopAllContainers(t *testing.T) {
 	}
 }
 
-// A docker CLI that never answers must not hold start-up: the sweep gives up
-// at its deadline with an error that says the CLI stalled, and removes
-// nothing. (serve waited on this call with no deadline.)
 func TestSweepContainers_StalledCLIIsBounded(t *testing.T) {
 	b, logPath := fakeDocker(t)
 	t.Setenv("TENANT_FAKE_DOCKER_STALL", "ps")
@@ -1189,8 +1033,6 @@ func TestSweepContainers_StalledCLIIsBounded(t *testing.T) {
 	}
 }
 
-// SweepContainers (the startup hook) uses the process defaults and is a no-op,
-// not an error, when the CLI is absent.
 func TestSweepContainers_NoCLIIsNotAnError(t *testing.T) {
 	SetContainerDefaults(ContainerOptions{CLI: "definitely-not-a-docker-binary-" + t.Name()})
 	t.Cleanup(func() { SetContainerDefaults(ContainerOptions{}) })
@@ -1199,11 +1041,6 @@ func TestSweepContainers_NoCLIIsNotAnError(t *testing.T) {
 	}
 }
 
-// For("container") builds its backend from the process defaults: the
-// install's instance id, so the containers a surface starts carry the label
-// the start-up sweep looks for. (It built with empty options, so every command
-// was labelled with a per-process id and the sweep could never find a previous
-// run's leftovers.)
 func TestFor_ContainerUsesTheProcessDefaults(t *testing.T) {
 	SetContainerDefaults(ContainerOptions{Instance: "inst-from-defaults", Endpoint: "npipe:////./pipe/" + t.Name()})
 	t.Cleanup(func() { SetContainerDefaults(ContainerOptions{}) })
@@ -1223,7 +1060,6 @@ func TestFor_ContainerUsesTheProcessDefaults(t *testing.T) {
 	}
 }
 
-// Every reason Available refuses for carries the fix doctor shows.
 func TestFakeDocker_RefusalsCarryAFix(t *testing.T) {
 	fix := func(err error) string {
 		var u *Unavailable
@@ -1267,17 +1103,12 @@ func TestFakeDocker_RefusalsCarryAFix(t *testing.T) {
 	}
 }
 
-// The overlap rule must see through a symlink on the way to a folder that
-// does not exist yet: the folder's real place is under its real ancestor.
-// (On macOS the temp dir itself is behind /var; on a Windows runner it is
-// behind a short name. Both resolve only for a path that exists.)
 func TestGrantOverlapsDeny_NotYetExistingGrantBehindALink(t *testing.T) {
 	root := t.TempDir()
 	real := filepath.Join(root, "real")
 	if err := os.MkdirAll(filepath.Join(real, "protected"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	// Existing and not-yet-existing grants, named directly.
 	for _, grant := range []string{filepath.Join(real, "protected"), filepath.Join(real, "protected", "later", "deeper")} {
 		if _, _, bad := GrantOverlapsDeny([]string{grant}, []string{filepath.Join(real, "protected")}); !bad {
 			t.Errorf("grant %s was not seen to overlap the deny root", grant)
@@ -1286,7 +1117,6 @@ func TestGrantOverlapsDeny_NotYetExistingGrantBehindALink(t *testing.T) {
 	if _, _, bad := GrantOverlapsDeny([]string{filepath.Join(real, "elsewhere", "later")}, []string{filepath.Join(real, "protected")}); bad {
 		t.Error("an unrelated folder that does not exist yet was called an overlap")
 	}
-	// The same, named through a symlink to the real folder.
 	link := filepath.Join(root, "link")
 	if err := os.Symlink(real, link); err != nil {
 		t.Skipf("no symlink on this machine: %v", err)
@@ -1313,9 +1143,6 @@ func TestInstanceID(t *testing.T) {
 	}
 }
 
-// The approved re-run is started from the description that was hashed: the
-// image is named by the id in the digest, never by its tag, and a run whose
-// digest is no longer the approved one starts nothing.
 func TestFakeDocker_RunGrantedAsStartsTheRunItHashed(t *testing.T) {
 	b, logPath := fakeDocker(t)
 	ctx := context.Background()
@@ -1323,8 +1150,6 @@ func TestFakeDocker_RunGrantedAsStartsTheRunItHashed(t *testing.T) {
 	cmd := Command{Shell: "touch x"}
 	pol := Policy{Network: NetNone, Enforce: true}
 	refused := Result{ExitCode: 1, Violations: []Violation{{Kind: "filesystem", Detail: "read-only", Path: dir}}}
-	// The container check that settles the run user is a container too, and
-	// not the one under test.
 	runs := func() (n int, last []string) {
 		for _, c := range readCalls(t, logPath) {
 			if isCheckRun(c.argv) {
@@ -1360,12 +1185,10 @@ func TestFakeDocker_RunGrantedAsStartsTheRunItHashed(t *testing.T) {
 		t.Errorf("the record must keep the tag and the id it ran: %+v", res.Confinement)
 	}
 
-	// The tag points at another image after the approval: nothing starts.
 	t.Setenv("TENANT_FAKE_DOCKER_IMAGE_ID", "sha256:bbbb")
 	if _, err := b.RunGrantedAs(ctx, cmd, pol, refused, approved); !errors.Is(err, errApprovalStale) {
 		t.Errorf("a moved tag: err = %v, want the stale-approval refusal", err)
 	}
-	// No digest, or another run's digest: nothing starts.
 	t.Setenv("TENANT_FAKE_DOCKER_IMAGE_ID", "sha256:aaaa")
 	for _, bad := range []string{"", "not-the-digest"} {
 		if _, err := b.RunGrantedAs(ctx, cmd, pol, refused, bad); !errors.Is(err, errApprovalStale) {
@@ -1380,10 +1203,6 @@ func TestFakeDocker_RunGrantedAsStartsTheRunItHashed(t *testing.T) {
 	}
 }
 
-// W2-4: a `full` command runs on Tenant's own bridge. The network is made on
-// first use with traffic between its containers off, looked at once and then
-// trusted for a while; one that lets its containers reach each other is
-// never used, and a command that needs no network never touches it.
 func TestFakeDocker_FullRunsOnTenantsOwnNetwork(t *testing.T) {
 	b, logPath := fakeDocker(t)
 	ctx := context.Background()
@@ -1427,7 +1246,6 @@ func TestFakeDocker_FullRunsOnTenantsOwnNetwork(t *testing.T) {
 		t.Errorf("the record must name the network: %+v", res.Confinement)
 	}
 
-	// A second full run trusts the check: no further network calls.
 	before, _ := count("network")
 	if _, err := b.Run(ctx, Command{Shell: "echo hi"}, full); err != nil {
 		t.Fatal(err)
@@ -1450,7 +1268,6 @@ func TestFakeDocker_AnOpenNetworkOfThatNameIsRefused(t *testing.T) {
 	}
 	for _, c := range readCalls(t, logPath) {
 		if isCheckRun(c.argv) {
-			// The container check ran first, with no network at all.
 			if !strings.Contains(strings.Join(c.argv, " "), "--network none") {
 				t.Errorf("the container check must run with no network: %q", c.argv)
 			}
@@ -1464,9 +1281,6 @@ func TestFakeDocker_AnOpenNetworkOfThatNameIsRefused(t *testing.T) {
 	}
 }
 
-// isCheckRun reports whether argv is the container check's own container:
-// the one a backend starts before its first command, to learn whether the
-// engine can run one and who a command runs as.
 func isCheckRun(argv []string) bool {
 	return slices.Contains(argv, containerCheckCommand) || slices.Contains(argv, containerIDFilesCommand)
 }

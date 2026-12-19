@@ -13,8 +13,6 @@ import (
 	"tenant/internal/model"
 )
 
-// fakeX speaks the X API v2 wire JSON. postBody captures the last
-// POST /2/tweets body so write shape can be asserted.
 func fakeX(t *testing.T, postBody *map[string]any, deleted *string) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()
@@ -32,7 +30,7 @@ func fakeX(t *testing.T, postBody *map[string]any, deleted *string) *httptest.Se
 			"includes": map[string]any{"users": []map[string]string{{"id": "u9", "username": "nasa"}}},
 		})
 	})
-	mux.HandleFunc("/2/tweets", func(w http.ResponseWriter, r *http.Request) { // POST create
+	mux.HandleFunc("/2/tweets", func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		if postBody != nil {
 			_ = json.Unmarshal(b, postBody)
@@ -41,7 +39,7 @@ func fakeX(t *testing.T, postBody *map[string]any, deleted *string) *httptest.Se
 			"data": map[string]string{"id": "new1", "text": "posted"},
 		})
 	})
-	mux.HandleFunc("/2/tweets/", func(w http.ResponseWriter, r *http.Request) { // GET {id} / DELETE {id}
+	mux.HandleFunc("/2/tweets/", func(w http.ResponseWriter, r *http.Request) {
 		id := strings.TrimPrefix(r.URL.Path, "/2/tweets/")
 		if r.Method == http.MethodDelete {
 			if deleted != nil {
@@ -59,7 +57,7 @@ func fakeX(t *testing.T, postBody *map[string]any, deleted *string) *httptest.Se
 	mux.HandleFunc("/2/users/by/username/", func(w http.ResponseWriter, r *http.Request) {
 		uname := strings.TrimPrefix(r.URL.Path, "/2/users/by/username/")
 		if uname == "ghost" {
-			_ = json.NewEncoder(w).Encode(map[string]any{}) // no data ⇒ not found
+			_ = json.NewEncoder(w).Encode(map[string]any{})
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{
@@ -68,7 +66,7 @@ func fakeX(t *testing.T, postBody *map[string]any, deleted *string) *httptest.Se
 			"public_metrics": map[string]int{"followers_count": 100, "following_count": 2, "tweet_count": 50},
 		}})
 	})
-	mux.HandleFunc("/2/users/", func(w http.ResponseWriter, r *http.Request) { // /2/users/{id}/tweets
+	mux.HandleFunc("/2/users/", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string]any{
 			{"id": "tt1", "text": "timeline tweet", "author_id": "u9"},
 		}})
@@ -82,7 +80,7 @@ func openFake(t *testing.T, srv *httptest.Server, p Policy, withUser bool) *Disp
 	if withUser {
 		cfg.TokenPath = writeStore(t, tokenStore{
 			ClientID: "C", Access: "utok", Refresh: "r",
-			Expiry: time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC), // never expires in-test
+			Expiry: time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC),
 		})
 	}
 	svc, err := Open(cfg)
@@ -95,7 +93,7 @@ func openFake(t *testing.T, srv *httptest.Server, p Policy, withUser bool) *Disp
 func TestReads_SearchTweetUserTimeline(t *testing.T) {
 	srv := fakeX(t, nil, nil)
 	defer srv.Close()
-	d := openFake(t, srv, Policy{}, false) // bearer only
+	d := openFake(t, srv, Policy{}, false)
 	ctx := context.Background()
 
 	out, isErr, _ := d.Dispatch(ctx, call("x_search", map[string]any{"query": "from:nasa"}))
@@ -146,7 +144,6 @@ func TestPost_ShapeAndReply(t *testing.T) {
 	if rep["in_reply_to_tweet_id"] != "t1" {
 		t.Errorf("reply target not sent: %v", body)
 	}
-	// length guard
 	long := strings.Repeat("x", 281)
 	if out, isErr, _ := d.Dispatch(ctx, call("x_post", map[string]any{"text": long})); !isErr || !strings.Contains(out, "max 280") {
 		t.Errorf("over-length must error: %q", out)
@@ -164,15 +161,13 @@ func TestDelete(t *testing.T) {
 	}
 }
 
-// Blast-radius boundary: post/delete blocked by default; allowed via
-// flag; allowed per-action via Confirm; nothing posted when blocked.
 func TestGate_PostBlockedByDefault(t *testing.T) {
 	var body map[string]any
 	srv := fakeX(t, &body, nil)
 	defer srv.Close()
 	ctx := context.Background()
 
-	ro := openFake(t, srv, Policy{}, true) // user context present, but no AllowPost
+	ro := openFake(t, srv, Policy{}, true)
 	if out, _, _ := ro.Dispatch(ctx, call("x_search", map[string]any{"query": "x"})); !strings.Contains(out, "hello world") {
 		t.Fatalf("read must work: %q", out)
 	}
@@ -203,8 +198,6 @@ func TestGate_PostBlockedByDefault(t *testing.T) {
 func TestPost_NeedsUserContext(t *testing.T) {
 	srv := fakeX(t, nil, nil)
 	defer srv.Close()
-	// bearer only (no user token) + AllowPost: gate passes but the API
-	// layer must still refuse — a bearer cannot post.
 	d := openFake(t, srv, Policy{AllowPost: true}, false)
 	out, isErr, _ := d.Dispatch(context.Background(), call("x_post", map[string]any{"text": "hi"}))
 	if !isErr || !strings.Contains(out, "user context") {

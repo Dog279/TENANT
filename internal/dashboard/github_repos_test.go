@@ -9,7 +9,7 @@ import (
 
 type fakeGitHubRepos struct {
 	rows      []GitHubRepoRow
-	setCalls  []string // "slug:write" / "slug:read"
+	setCalls  []string
 	addCalls  []string
 	rmCalls   []string
 	listErr   error
@@ -55,9 +55,6 @@ func ghPost(t *testing.T, s *Server, path, body string) *httptest.ResponseRecord
 	return rec
 }
 
-// The page must render each watched repo with its current mode preselected -
-// otherwise the dropdown lies about the live setting and an operator "confirms"
-// a value that was never in effect.
 func TestGitHubRepos_PageRendersCurrentMode(t *testing.T) {
 	f := &fakeGitHubRepos{rows: []GitHubRepoRow{
 		{Slug: "Dog279/TENANT", Write: true, Primary: true},
@@ -76,8 +73,6 @@ func TestGitHubRepos_PageRendersCurrentMode(t *testing.T) {
 	if !strings.Contains(body, "Dog279/TENANT") || !strings.Contains(body, "Dog279/bitematch") {
 		t.Fatalf("watched repos missing from the page:\n%s", body)
 	}
-	// The writable one offers "Make watch-only" (one click); the watch-only
-	// one offers "Allow changes" behind its confirm step.
 	if !strings.Contains(body, `<span class="risk">may change it</span>`) || !strings.Contains(body, ">Make watch-only</button>") {
 		t.Error("the writable repo should say so and offer Make watch-only")
 	}
@@ -86,8 +81,6 @@ func TestGitHubRepos_PageRendersCurrentMode(t *testing.T) {
 	}
 }
 
-// A repo slug contains a slash, so the target travels as a form value. If it
-// were a path param the route would not match at all.
 func TestGitHubRepos_ModeFormReachesControl(t *testing.T) {
 	f := &fakeGitHubRepos{rows: []GitHubRepoRow{{Slug: "Dog279/bitematch"}}}
 	s := ghServer(f)
@@ -100,8 +93,6 @@ func TestGitHubRepos_ModeFormReachesControl(t *testing.T) {
 	}
 }
 
-// Anything that is not exactly "write" must be treated as read-only. A typo, a
-// truncated body, or a crafted request must never silently grant write.
 func TestGitHubRepos_UnknownModeFailsSafe(t *testing.T) {
 	for _, mode := range []string{"", "readonly", "WRITE-ISH", "true", "yes"} {
 		f := &fakeGitHubRepos{rows: []GitHubRepoRow{{Slug: "a/b"}}}
@@ -117,7 +108,6 @@ func TestGitHubRepos_UnknownModeFailsSafe(t *testing.T) {
 			t.Errorf("mode %q should fail safe to read, got %q", mode, f.setCalls[0])
 		}
 	}
-	// Only the exact value grants write.
 	f := &fakeGitHubRepos{rows: []GitHubRepoRow{{Slug: "a/b"}}}
 	s := ghServer(f)
 	ghPost(t, s, "/integrations/github/repos/mode", "repo=a/b&mode=write&confirm=yes")
@@ -137,7 +127,6 @@ func TestGitHubRepos_AddAndRemove(t *testing.T) {
 		t.Fatalf("Add did not receive the values: %v", f.addCalls)
 	}
 
-	// An empty repo must be rejected before reaching the control.
 	f.addCalls = nil
 	ghPost(t, s, "/integrations/github/repos/add", "repo=&mode=read")
 	if len(f.addCalls) != 0 {
@@ -152,8 +141,6 @@ func TestGitHubRepos_AddAndRemove(t *testing.T) {
 	}
 }
 
-// With no control installed the section is hidden and the routes redirect
-// rather than panicking on a nil interface.
 func TestGitHubRepos_NilControlIsSafe(t *testing.T) {
 	s := ghServer(nil)
 

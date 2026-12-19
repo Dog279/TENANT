@@ -11,21 +11,10 @@ import (
 	"tenant/internal/datalock"
 )
 
-// Decision-log retention (TEN-292). The JSONL log grows one row per turn
-// forever; retention pruning bounds it without a database. Pruning is
-// best-effort telemetry maintenance: it must never fail or delay a turn.
-
-// DefaultLogRetentionDays bounds the durable decision log. 90 days holds the
-// full graduation observation window several times over.
 const DefaultLogRetentionDays = 90
 
 const pruneInterval = 24 * time.Hour
 
-// PruneDecisionLog drops rows older than cutoff, rewriting the file
-// atomically. Malformed rows are RETAINED: a corrupt tail is an audit
-// artifact, and retention must not silently destroy evidence. A missing file
-// prunes nothing. It holds the log's lock exclusively, so an append from
-// another process waits instead of landing in the replaced copy.
 func PruneDecisionLog(path string, cutoff time.Time) (kept, dropped int, err error) {
 	if path == "" {
 		return 0, 0, nil
@@ -66,9 +55,6 @@ func PruneDecisionLog(path string, cutoff time.Time) (kept, dropped int, err err
 	return kept, dropped, nil
 }
 
-// readDecisionLogForPrune closes the source handle before the caller attempts
-// the atomic replacement. That ordering is required on Windows, where an open
-// handle can prevent the old log from being replaced or deleted.
 func readDecisionLogForPrune(path string) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -85,8 +71,6 @@ func readDecisionLogForPrune(path string) ([]byte, error) {
 	return raw, nil
 }
 
-// SetRetention arms daily time-gated pruning on the append path. days <= 0
-// disables engine-driven pruning (the operator can still prune explicitly).
 func (e *Engine) SetRetention(days int) {
 	if e == nil {
 		return
@@ -96,8 +80,6 @@ func (e *Engine) SetRetention(days int) {
 	e.logMu.Unlock()
 }
 
-// Prune immediately applies the configured retention. Used at startup wiring
-// and by tests; the append path uses the same logic behind the daily gate.
 func (e *Engine) Prune() (kept, dropped int, err error) {
 	if e == nil {
 		return 0, 0, nil
@@ -116,18 +98,13 @@ func (e *Engine) pruneLocked() (kept, dropped int, err error) {
 		now = e.now()
 	}
 	e.lastPrune = now
-	// AddDate, not a Duration multiply: a huge (misconfigured) day count must
-	// saturate into the distant past, never overflow into "delete everything".
 	cutoff := now.AddDate(0, 0, -e.retentionDays)
-	if cutoff.After(now) { // AddDate overflowed a pathological day count
+	if cutoff.After(now) {
 		return 0, 0, nil
 	}
 	return PruneDecisionLog(e.path, cutoff)
 }
 
-// pruneDueLocked reports whether the daily gate has elapsed and, when it has,
-// stamps lastPrune so concurrent appends cannot schedule a second prune.
-// Callers hold logMu.
 func (e *Engine) pruneDueLocked() bool {
 	if e.retentionDays <= 0 || e.path == "" {
 		return false

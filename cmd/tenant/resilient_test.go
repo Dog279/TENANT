@@ -6,12 +6,10 @@ import (
 	"testing"
 )
 
-// A model-build failure must DEGRADE to echo (not abort): non-nil router,
-// degraded gate set, an honest banner, and no error.
 func TestBuildRouterResilient_DegradesOnModelFailure(t *testing.T) {
 	c := &commonFlags{
 		backend:      "vllm",
-		vllmEndpoint: "http://127.0.0.1:9", // dead; with empty model => buildRouter errors deterministically
+		vllmEndpoint: "http://127.0.0.1:9",
 		vllmModel:    "",
 		genKind:      "vllm",
 	}
@@ -32,14 +30,13 @@ func TestBuildRouterResilient_DegradesOnModelFailure(t *testing.T) {
 	}
 }
 
-// A healthy build returns no degraded gate and no banner.
 func TestBuildRouterResilient_HealthyEcho(t *testing.T) {
 	c := &commonFlags{backend: "echo"}
 	r, ds, banner, err := buildRouterResilient(c, slog.Default())
 	if err != nil || r == nil {
 		t.Fatalf("echo build = (%v, %v)", r, err)
 	}
-	if ds.Degraded() { // nil-safe: nil gate reports not-degraded
+	if ds.Degraded() {
 		t.Error("a healthy launch must not be degraded")
 	}
 	if banner != "" {
@@ -62,8 +59,6 @@ func TestClassifyDegrade(t *testing.T) {
 	}
 }
 
-// modelInfos must flag ONLY the active provider's row as degraded, and only
-// when the shared gate is set — config still names the real provider.
 func TestModelInfosDegradedMarker(t *testing.T) {
 	lc := &launchConfig{
 		Provider: "zai",
@@ -72,13 +67,11 @@ func TestModelInfosDegradedMarker(t *testing.T) {
 			"openai": {Kind: "vllm", Endpoint: "https://api.openai.com"},
 		},
 	}
-	// No gate → nothing degraded.
 	for _, mi := range modelInfos(lc, nil) {
 		if mi.Degraded {
 			t.Errorf("nil gate must not mark %q degraded", mi.Name)
 		}
 	}
-	// Gate set → only the active row.
 	ds := &degradedState{}
 	ds.on.Store(true)
 	for _, mi := range modelInfos(lc, ds) {

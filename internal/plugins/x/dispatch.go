@@ -9,11 +9,6 @@ import (
 	"tenant/internal/model"
 )
 
-// Policy gates X actions by blast radius — same shape as sql/web/
-// gsuite. Read (search/lookup/timeline) is always allowed. Post
-// (x_post, x_delete) is PUBLIC and effectively irreversible, so it is
-// denied unless AllowPost, or a per-action Confirm explicitly
-// approves it (nil ⇒ deny). The model cannot change the policy.
 type Policy struct {
 	AllowPost bool
 	Confirm   func(ctx context.Context, action, detail string) bool
@@ -40,7 +35,6 @@ func (p Policy) gate(ctx context.Context, c actionClass, detail string) error {
 		"— enable the post flag or confirm. This is a blast-radius boundary, not a bug")
 }
 
-// Dispatcher implements agent.ToolDispatcher for X.
 type Dispatcher struct {
 	svc    *Service
 	policy Policy

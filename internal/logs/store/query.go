@@ -11,11 +11,6 @@ import (
 	"tenant/internal/logs/query"
 )
 
-// Query returns up to limit events that match f, and the cursor to pass next
-// time: the events after from, oldest first, or with reverse the events
-// before it, newest first (the zero Cursor then starts at the newest).
-// limit <= 0 means 1000. A cursor from another store restarts, and restarted
-// says so.
 func (s *Store) Query(ctx context.Context, f query.Filter, from Cursor, limit int, reverse bool) (evs []event.Event, next Cursor, restarted bool, err error) {
 	if from.StoreID != s.id {
 		restarted = from != Cursor{}
@@ -47,26 +42,16 @@ func (s *Store) Query(ctx context.Context, f query.Filter, from Cursor, limit in
 	return evs, next, restarted, nil
 }
 
-// pageWindow is how many seqs a page scans at a time, in order from the
-// cursor, before it turns to the indexes; a variable for the tests.
 var pageWindow int64 = 20_000
 
-// pageWindows caps that scan.
 const pageWindows = 4
 
-// page finds the seqs of one page of Query. With no statistics, SQLite reads
-// a filter through its likeliest index and sorts every candidate by seq,
-// which is slow when they are many (log:turns can be 40% of the book). So a
-// page first scans the seqs next to the cursor, in order, where a common
-// match turns up at once. When matches are rare there, so that finishing by
-// scanning would take more than pageWindows windows, the indexes find the
-// rest.
 func (s *Store) page(ctx context.Context, where string, args []any, from uint64, limit int, reverse bool) ([]int64, error) {
 	var head int64
 	if err := s.r.QueryRowContext(ctx, `SELECT coalesce(max(seq), 0) FROM events`).Scan(&head); err != nil {
 		return nil, fmt.Errorf("store: query: %w", err)
 	}
-	edge := int64(from) // the page starts after it, or before it with reverse
+	edge := int64(from)
 	scan := `SELECT e.seq FROM events e NOT INDEXED WHERE (` + where + `) AND e.seq > ? AND e.seq <= ? ORDER BY e.seq LIMIT ?`
 	rest := `SELECT e.seq FROM events e WHERE (` + where + `) AND e.seq > ? ORDER BY e.seq LIMIT ?`
 	if reverse {
@@ -104,9 +89,8 @@ func (s *Store) page(ctx context.Context, where string, args []any, from uint64,
 			edge = lo
 		}
 		if reverse && edge <= 1 || !reverse && edge >= head {
-			return out, nil // scanned to the end
+			return out, nil
 		}
-		// The windows left can't finish at the rate matches turned up.
 		if len(out) == 0 || int64(limit-len(out))*i/int64(len(out)) > pageWindows-i {
 			break
 		}
@@ -119,7 +103,6 @@ func (s *Store) page(ctx context.Context, where string, args []any, from uint64,
 	return out, nil
 }
 
-// Count is how many events match f.
 func (s *Store) Count(ctx context.Context, f query.Filter) (int64, error) {
 	where, args, err := s.where(f, false)
 	if err != nil {
@@ -132,20 +115,13 @@ func (s *Store) Count(ctx context.Context, f query.Filter) (int64, error) {
 	return n, nil
 }
 
-// Bucket counts the events of one log at one level in one span of time.
 type Bucket struct {
-	Start time.Time // the span's start, UTC; zero for Stats with no bucket
+	Start time.Time
 	Log   string
 	Level event.Level
 	N     int64
 }
 
-// Stats counts the events that match f by span, log and level, in time
-// order. Spans are bucket long, in whole minutes from the Unix epoch; bucket
-// <= 0 counts each log and level once over all time. A filter on log, level,
-// since and until only is answered from the rollups, whose times are whole
-// minutes: a since or until inside a minute counts that whole minute. Any
-// other filter counts the events themselves.
 func (s *Store) Stats(ctx context.Context, f query.Filter, bucket time.Duration) ([]Bucket, error) {
 	return s.stats(ctx, f, bucket, rollupable(f))
 }
@@ -155,8 +131,6 @@ func (s *Store) stats(ctx context.Context, f query.Filter, bucket time.Duration,
 	if err != nil {
 		return nil, err
 	}
-	// The matching rows are gathered first, so SQLite plans the filter on its
-	// own instead of walking an index in the grouping's order.
 	unit, src := int64(1), `MATERIALIZED (SELECT e.time_ns AS t, e.log_id, e.level, 1 AS n FROM events e WHERE `+where+`)`
 	if rollup {
 		unit, src = int64(time.Minute), `NOT MATERIALIZED (SELECT r.minute AS t, r.log_id, r.level, r.n FROM rollup r WHERE `+where+`)`
@@ -187,15 +161,12 @@ func (s *Store) stats(ctx context.Context, f query.Filter, bucket time.Duration,
 	return out, rows.Err()
 }
 
-// IDCount is how many times one event ID occurred.
 type IDCount struct {
 	Provider string `json:"provider"`
 	ID       uint32 `json:"id"`
 	N        int64  `json:"n"`
 }
 
-// TopIDs is the n event IDs (10 when n <= 0) that occur most among the
-// events matching f, the most frequent first.
 func (s *Store) TopIDs(ctx context.Context, f query.Filter, n int) ([]IDCount, error) {
 	if n <= 0 {
 		n = 10
@@ -204,8 +175,6 @@ func (s *Store) TopIDs(ctx context.Context, f query.Filter, n int) ([]IDCount, e
 	if err != nil {
 		return nil, err
 	}
-	// As in stats, the matching rows first: grouping in events_id's order
-	// would walk the whole index.
 	rows, err := s.r.QueryContext(ctx, `WITH m AS MATERIALIZED (SELECT e.provider_id, e.event_id FROM events e WHERE `+where+`)
 		SELECT p.name, m.event_id, count(*) AS c FROM m JOIN names p ON p.id = m.provider_id
 		GROUP BY m.provider_id, m.event_id ORDER BY c DESC, p.name, m.event_id LIMIT ?`, append(args, n)...)
@@ -224,18 +193,11 @@ func (s *Store) TopIDs(ctx context.Context, f query.Filter, n int) ([]IDCount, e
 	return out, rows.Err()
 }
 
-// Timeline bounds: how far down related_id it follows, and how many events it
-// returns.
 const (
 	MaxTimelineDepth = 16
 	MaxTimeline      = 10_000
 )
 
-// Timeline is the pivot (§7): every event of the turn or activity id, across
-// all logs, oldest first. It follows related_id down depth levels (at most
-// MaxTimelineDepth): an activity started under id belongs to it, and so on,
-// so a turn reaches its tool calls, their sandbox runs and the runs' child
-// output. It returns at most MaxTimeline events, the oldest.
 func (s *Store) Timeline(ctx context.Context, id string, depth int) ([]event.Event, error) {
 	if id == "" {
 		return nil, nil
@@ -257,16 +219,12 @@ func (s *Store) Timeline(ctx context.Context, id string, depth int) ([]event.Eve
 	return evs, nil
 }
 
-// IDStats is how often one event ID has occurred: "has this happened
-// before?" (§9.1, question 7).
 type IDStats struct {
 	Count       int64
-	First, Last time.Time // UTC; zero when it never occurred
-	Trend       [7]int64  // per day over the last 7, oldest first: Trend[6] is the last 24 hours
+	First, Last time.Time
+	Trend       [7]int64
 }
 
-// EventStats counts provider's event id in the store, with its first and
-// last sightings and its trend over the last 7 days.
 func (s *Store) EventStats(ctx context.Context, provider string, id uint32) (IDStats, error) {
 	var st IDStats
 	var first, last sql.NullInt64

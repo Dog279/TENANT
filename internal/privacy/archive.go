@@ -16,17 +16,15 @@ import (
 	"tenant/internal/memory/archive"
 )
 
-// archiveChange is what a plan does to one archive month or session file.
 type archiveChange struct {
 	path       string
-	removeDir  bool // a whole month directory
+	removeDir  bool
 	removeFile bool
-	drop       int // events removed
-	total      int // events in the file (0 for a removed directory)
+	drop       int
+	total      int
 	samples    []string
 }
 
-// archiveEvent is the part of an archived event the planner reads.
 type archiveEvent struct {
 	TS        time.Time       `json:"ts"`
 	AgentID   string          `json:"agent_id"`
@@ -35,13 +33,8 @@ type archiveEvent struct {
 	ToolCalls json.RawMessage `json:"tool_calls"`
 }
 
-// turnWindow is how long after the user's message an episode may be recorded
-// and still be matched to it.
 const turnWindow = 60
 
-// archiveChanges works out, file by file, what the selection removes from the
-// archive: whole months, whole sessions, and events by time, agent, text or
-// forgotten turn.
 func archiveChanges(dataDir string, s *selection) ([]archiveChange, error) {
 	root := archive.ArchiveDir(dataDir)
 	months, err := os.ReadDir(root)
@@ -103,8 +96,6 @@ func archiveChanges(dataDir string, s *selection) ([]archiveChange, error) {
 	return out, nil
 }
 
-// scanArchiveFile decides which events of one file go. all removes every
-// event of the selected agent.
 func scanArchiveFile(path string, s *selection, all bool, turns []episodeRef) (archiveChange, error) {
 	lines, _, err := readCompleteLines(path)
 	if err != nil {
@@ -128,7 +119,6 @@ func scanArchiveFile(path string, s *selection, all bool, turns []episodeRef) (a
 	return c, nil
 }
 
-// dropMask marks the events that go.
 func dropMask(lines [][]byte, s *selection, all bool, turns []episodeRef) []bool {
 	events := make([]archiveEvent, len(lines))
 	valid := make([]bool, len(lines))
@@ -150,7 +140,6 @@ func dropMask(lines [][]byte, s *selection, all bool, turns []episodeRef) []bool
 			drop[i] = true
 		}
 	}
-	// A forgotten turn runs from the user's message to the next one.
 	for _, t := range turns {
 		start := -1
 		for i := range lines {
@@ -174,9 +163,6 @@ func dropMask(lines [][]byte, s *selection, all bool, turns []episodeRef) []bool
 	return drop
 }
 
-// mentions reports whether any string inside an event contains match.
-// Decoding first means escaped text (quotes, non-ASCII) is compared as the
-// words it stands for.
 func mentions(line []byte, match string) bool {
 	var v any
 	if json.Unmarshal(line, &v) != nil {
@@ -205,9 +191,6 @@ func walkStrings(v any, fn func(string) bool) bool {
 	return false
 }
 
-// readCompleteLines returns the newline-terminated lines of path, without
-// their newlines, and the file's size. An unterminated tail is a write in
-// progress or a torn one, and archive readers skip it too.
 func readCompleteLines(path string) ([][]byte, int64, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -228,10 +211,6 @@ func readCompleteLines(path string) ([][]byte, int64, error) {
 	return lines, size, nil
 }
 
-// applyArchiveChange carries out one change. A rewrite recomputes the events
-// to drop from the file as it is now, writes the rest to a temporary file and
-// renames it over the original, and starts over if the file grew meanwhile,
-// so an event the live archive appends during the rewrite is not lost.
 func applyArchiveChange(c archiveChange, s *selection, turns map[string][]episodeRef) (int, error) {
 	if c.removeDir {
 		if err := os.RemoveAll(c.path); err != nil {
@@ -304,8 +283,6 @@ func applyArchiveChange(c archiveChange, s *selection, turns map[string][]episod
 	return 0, fmt.Errorf("privacy: %s kept changing while it was being rewritten; run the forget again", c.path)
 }
 
-// monthSelected reports whether a whole archive month goes: named outright,
-// or ending before the cutoff.
 func monthSelected(s *selection, month string) bool {
 	if s.archiveMonths[month] {
 		return true
@@ -314,8 +291,6 @@ func monthSelected(s *selection, month string) bool {
 	return err == nil && !s.archiveBefore.IsZero() && !start.AddDate(0, 1, 0).After(s.archiveBefore)
 }
 
-// removeEmptyMonths drops archive month directories a forget or prune left
-// empty.
 func removeEmptyMonths(dataDir string) {
 	root := archive.ArchiveDir(dataDir)
 	months, err := os.ReadDir(root)
@@ -324,7 +299,7 @@ func removeEmptyMonths(dataDir string) {
 	}
 	for _, m := range months {
 		if m.IsDir() {
-			_ = os.Remove(filepath.Join(root, m.Name())) // only succeeds when empty
+			_ = os.Remove(filepath.Join(root, m.Name()))
 		}
 	}
 }
@@ -346,7 +321,6 @@ func sameSize(path string, size int64) (bool, error) {
 	return info.Size() == size, nil
 }
 
-// turnsBySession groups forgotten turns by archive file name.
 func turnsBySession(s *selection) map[string][]episodeRef {
 	out := map[string][]episodeRef{}
 	if !s.derive {

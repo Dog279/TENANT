@@ -6,7 +6,6 @@ import (
 	"testing"
 )
 
-// Every name the old monolithic switch handled still dispatches (TEN-303).
 var legacySlashNames = strings.Fields(`/? /ack /agent /agents /approve /approve! /cancel /cancel-clarify
 /ceiling /clear /cls /compact /compress /config /configure /cron /cronjob /dashboard /deep /deep!
 /deny /disable /effort /enable /eval /exit /expand /gh /github /goal /help /imessage /imsg /judge
@@ -25,8 +24,6 @@ func TestEveryLegacyCommandStillDispatches(t *testing.T) {
 	}
 }
 
-// A dispatched command cannot be missing from the help (TEN-320): each one
-// shows in /help all under its canonical name.
 func TestEveryCommandIsInTheHelp(t *testing.T) {
 	plain, _ := renderHelp()
 	for _, c := range slashRegistry().Commands() {
@@ -75,8 +72,6 @@ func TestUnknownSlashCommand(t *testing.T) {
 }
 
 func TestSlashParts(t *testing.T) {
-	// submit trims the line before dispatch; the argument keeps its inner
-	// spacing, as the old switch did.
 	fields, cmd, arg := slashParts("/Memory   search  the thing ")
 	if cmd != "/memory" || arg != "search  the thing" || len(fields) != 4 {
 		t.Fatalf("slashParts = %q %q %q", fields, cmd, arg)

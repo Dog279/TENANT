@@ -22,7 +22,6 @@ func TestProposeEdit_WritesToProposedDir(t *testing.T) {
 	if id == "" {
 		t.Fatal("ProposeEdit returned empty id")
 	}
-	// File must exist under proposed/.
 	want := filepath.Join(dir, "soul", "proposed", id+".toml")
 	info, err := os.Stat(want)
 	if err != nil {
@@ -111,12 +110,10 @@ func TestListProposals_MissingDirReturnsEmpty(t *testing.T) {
 
 func TestAccept_AppliesAndRemovesProposal(t *testing.T) {
 	dir := t.TempDir()
-	// First save a baseline live soul.
 	live := soul.NewDefault("main")
 	if err := live.Save(dir); err != nil {
 		t.Fatal(err)
 	}
-	// Propose an edit.
 	edited := soul.NewDefault("main")
 	edited.User.Name = "Ada"
 	edited.User.Facts = []string{"prefers Go"}
@@ -124,11 +121,9 @@ func TestAccept_AppliesAndRemovesProposal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Accept.
 	if err := soul.Accept(dir, id); err != nil {
 		t.Fatalf("Accept: %v", err)
 	}
-	// Live soul now has the new user name.
 	updated, err := soul.Load(dir, "main")
 	if err != nil {
 		t.Fatalf("Load after Accept: %v", err)
@@ -136,7 +131,6 @@ func TestAccept_AppliesAndRemovesProposal(t *testing.T) {
 	if updated.User.Name != "Ada" {
 		t.Fatalf("User.Name = %q, want Ada", updated.User.Name)
 	}
-	// Proposal file gone.
 	if _, err := os.Stat(filepath.Join(dir, "soul", "proposed", id+".toml")); !os.IsNotExist(err) {
 		t.Fatalf("proposal not cleaned up: %v", err)
 	}

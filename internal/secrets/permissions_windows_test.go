@@ -41,8 +41,6 @@ func TestWindowsDPAPIRoundTrip(t *testing.T) {
 	}
 }
 
-// Either scope's blob opens through Unprotect, so a key the service sealed to
-// the machine and one sealed to a user before are both readable.
 func TestWindowsDPAPIBothScopesRoundTrip(t *testing.T) {
 	for _, p := range []dpapiProtector{{machine: false}, {machine: true}} {
 		ciphertext, err := p.Protect([]byte("key"))
@@ -70,8 +68,6 @@ func TestNewUserProtectorSealsToMachineOnMachineInstall(t *testing.T) {
 	}
 }
 
-// The rules for who a private path names, by install. They're pure, so each
-// kind of install is checked here whichever account runs the test.
 func TestGrantsMayNameAndOwnEntryByInstall(t *testing.T) {
 	someone := sidFromString(t, "S-1-5-21-1-2-3-1001")
 	other := sidFromString(t, "S-1-5-21-1-2-3-1002")
@@ -133,10 +129,6 @@ func TestGrantsMayNameAndOwnEntryByInstall(t *testing.T) {
 	}
 }
 
-// An operator running tenant as administrator on a service install re-protects
-// the service's config directory without locking the service out: the service
-// account the operator granted survives, the stray Users entry doesn't, and a
-// secret the operator writes there stays readable by the service.
 func TestWindowsElevatedAdminKeepsServiceAccounts(t *testing.T) {
 	id := requireElevatedAdmin(t)
 	localService := mustWellKnownSID(windows.WinLocalServiceSid)
@@ -165,9 +157,6 @@ func TestWindowsElevatedAdminKeepsServiceAccounts(t *testing.T) {
 	}
 }
 
-// A secret a service protected (itself and Administrators) reads in place for
-// an elevated administrator: nothing is rewritten, so the service keeps
-// exactly the access it gave itself.
 func TestWindowsElevatedAdminReadsServiceSecretInPlace(t *testing.T) {
 	requireElevatedAdmin(t)
 	localService := mustWellKnownSID(windows.WinLocalServiceSid)
@@ -208,7 +197,6 @@ func requireElevatedAdmin(t *testing.T) identity {
 	return id
 }
 
-// setDACL gives each SID full control of path, and no one else.
 func setDACL(t *testing.T, path string, directory bool, sids ...*windows.SID) {
 	t.Helper()
 	inheritance := uint32(windows.NO_INHERITANCE)
@@ -238,7 +226,6 @@ func setDACL(t *testing.T, path string, directory bool, sids ...*windows.SID) {
 	}
 }
 
-// daclSIDs lists whom path's DACL names, once each.
 func daclSIDs(t *testing.T, path string) []*windows.SID {
 	t.Helper()
 	named, err := namedSIDs(path)
@@ -263,7 +250,6 @@ func hasSID(sids []*windows.SID, want *windows.SID) bool {
 	return false
 }
 
-// sameSIDs compares as sets.
 func sameSIDs(a, b []*windows.SID) bool {
 	if len(a) != len(b) {
 		return false
@@ -285,12 +271,6 @@ func sidFromString(t *testing.T, s string) *windows.SID {
 	return sid
 }
 
-// assertPrivateDACL checks path's DACL against the rule for the account the
-// test runs as, spelled out here rather than taken from mayName: protected
-// from inheritance, full control for the current user (an elevated
-// administrator may hold it through Administrators), and no one else named but
-// the current user, or on a machine install also Administrators and the
-// built-in service accounts.
 func assertPrivateDACL(t *testing.T, path string, directory bool) {
 	t.Helper()
 	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)

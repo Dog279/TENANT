@@ -2,9 +2,6 @@ package catalog
 
 import "tenant/internal/logs/event"
 
-// logbook: intake (1101–1199), what the housekeeper files that no Tenant
-// process wrote through its pipeline (docs/design/logging-v2.md §6.4).
-
 var HistoryImported = Logbook.Event(1101, event.Info, "Intake", "Imported {lines} lines of v1 history from {files} files", "lines", "files").
 	Doc("The log book filed the text files Tenant wrote before it kept logbook.db, once; the lines are tagged imported.",
 		"The first run with the store found v1 log files in the logs folders.",

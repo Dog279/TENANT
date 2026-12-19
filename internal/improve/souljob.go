@@ -1,14 +1,5 @@
 package improve
 
-// souljob.go is SoulNudgeJob (TEN-16): the first eval-GATED self-improvement
-// job. It reviews recent rewarded/penalized turns, asks the model to propose a
-// refined set of operating instructions for the agent's soul, A/B-scores the
-// candidate against the fitness suite, and — only if it does NOT regress —
-// queues it via soul.ProposeEdit for HUMAN review. Soul edits hit every turn, so
-// (per the soul package's deliberate rule) there is NO auto-apply: two gates in
-// series — eval (automated) then the operator's Accept/Reject. Deny-by-default:
-// no scorer (model offline) ⇒ nothing is proposed.
-
 import (
 	"context"
 	"encoding/json"
@@ -20,38 +11,28 @@ import (
 	"tenant/internal/model"
 )
 
-// SoulSignal is the evidence handed to a proposer: recent episodes plus the
-// ack/undo tallies over the inspected window.
 type SoulSignal struct {
-	Episodes []*episodic.Episode // recent, chronological (oldest-first)
+	Episodes []*episodic.Episode
 	Acks     int
 	Undos    int
 }
 
-// SoulProposer turns the signal into a candidate set of operating instructions.
-// changed=false means "no worthwhile/safe change". Abstracted so the job is
-// unit-testable offline without a real model.
 type SoulProposer interface {
 	Propose(ctx context.Context, current *soul.Soul, sig SoulSignal) (changed bool, reason string, instructions []string, err error)
 }
 
-// SoulScorer A/B-tests a candidate soul against the committed fitness baseline
-// (captured with the current soul). regressed=true ⇒ discard. An error means
-// "couldn't score" — the job FAILS CLOSED (proposes nothing). delta is
-// candidate-minus-baseline overall.
 type SoulScorer interface {
 	Score(ctx context.Context, candidate *soul.Soul) (regressed bool, delta float64, err error)
 }
 
-// SoulNudgeJob implements improve.Job.
 type SoulNudgeJob struct {
 	Episodic *episodic.Store
 	AgentID  string
-	BaseDir  string // soul lives at <BaseDir>/soul; proposals at <BaseDir>/soul/proposed
+	BaseDir  string
 	Proposer SoulProposer
-	Scorer   SoulScorer // nil ⇒ can't gate ⇒ never proposes (deny-by-default)
-	MinAcks  int        // evidence bar: need ≥ this many acks in the window (0 ⇒ 3)
-	Scan     int        // recent episodes to inspect (0 ⇒ 100)
+	Scorer   SoulScorer
+	MinAcks  int
+	Scan     int
 }
 
 func (j *SoulNudgeJob) Name() string { return "soul-nudge" }
@@ -72,8 +53,6 @@ func (j *SoulNudgeJob) Run(ctx context.Context) (JobResult, error) {
 		scan = 100
 	}
 
-	// Evidence bar: don't burn a fitness run on a weak hunch. Need a base of
-	// rewarded turns before considering a soul change.
 	acks, undos, err := j.Episodic.FeedbackStats(ctx, j.AgentID, scan)
 	if err != nil {
 		return JobResult{}, fmt.Errorf("soul-nudge: feedback stats: %w", err)
@@ -84,7 +63,6 @@ func (j *SoulNudgeJob) Run(ctx context.Context) (JobResult, error) {
 
 	cur, err := soul.Load(j.BaseDir, j.AgentID)
 	if err != nil {
-		// No soul yet → nothing to refine. Not a scheduler error.
 		return JobResult{Summary: "soul-nudge: no soul to refine yet"}, nil
 	}
 
@@ -101,12 +79,9 @@ func (j *SoulNudgeJob) Run(ctx context.Context) (JobResult, error) {
 		return JobResult{Summary: "soul-nudge: no worthwhile change proposed"}, nil
 	}
 
-	// Candidate = current soul with refined operating instructions (v1 changes
-	// only the Instructions block; the rest is carried over verbatim).
 	cand := *cur
 	cand.Instructions = soul.Instructions{Items: append([]string(nil), instrs...)}
 
-	// Eval gate (fail closed): no scorer or a scoring error ⇒ propose nothing.
 	if j.Scorer == nil {
 		return JobResult{Summary: "soul-nudge: no fitness scorer (model offline) — not proposing"}, nil
 	}
@@ -122,7 +97,6 @@ func (j *SoulNudgeJob) Run(ctx context.Context) (JobResult, error) {
 		}, nil
 	}
 
-	// Passed the eval gate → queue for HUMAN review. Never auto-applied.
 	id, perr := soul.ProposeEdit(j.BaseDir, j.AgentID, reason, &cand)
 	if perr != nil {
 		return JobResult{Summary: "soul-nudge: propose-edit failed: " + perr.Error()}, perr
@@ -133,8 +107,6 @@ func (j *SoulNudgeJob) Run(ctx context.Context) (JobResult, error) {
 		Details: map[string]any{"proposal_id": id, "delta": delta, "reason": reason, "instructions": len(instrs)},
 	}, nil
 }
-
-// --- production proposer (LLM-backed) ---
 
 const soulNudgeSystem = `You refine an AI agent's OPERATING INSTRUCTIONS — the short rules it follows on every turn. You are given the current instructions and a sample of recent turns labelled with the operator's feedback (✓ = they were happy, ✗ = they were not). Propose a REFINED instruction list that better matches what earns ✓ and avoids what earns ✗.
 
@@ -149,17 +121,13 @@ Respond with JSON only:
 
 const soulNudgeSchema = `{"type":"object","properties":{"change":{"type":"boolean"},"reason":{"type":"string"},"instructions":{"type":"array","items":{"type":"string"}}},"required":["change"]}`
 
-// NewLLMSoulProposer builds the production proposer (one structured model call
-// per run, routed through RoleSummarizer).
 func NewLLMSoulProposer(r *model.Router) SoulProposer {
 	return llmSoulProposer{Router: r}
 }
 
-// llmSoulProposer is the production proposer: one structured model call.
 type llmSoulProposer struct {
-	Router *model.Router
-	Role   model.Role // "" ⇒ RoleSummarizer
-	// MaxSamples caps how many recent fed-back turns go into the prompt (0 ⇒ 16).
+	Router     *model.Router
+	Role       model.Role
 	MaxSamples int
 }
 
@@ -190,7 +158,7 @@ func (p llmSoulProposer) Propose(ctx context.Context, current *soul.Soul, sig So
 	}
 	b.WriteString("\nRecent turns with feedback (most recent last):\n")
 	shown := 0
-	for _, e := range sig.Episodes { // chronological; show the fed-back ones
+	for _, e := range sig.Episodes {
 		if e.UserFeedback == "" {
 			continue
 		}
@@ -233,7 +201,6 @@ func (p llmSoulProposer) Propose(ctx context.Context, current *soul.Soul, sig So
 	if !out.Change {
 		return false, "", nil, nil
 	}
-	// Sanitize: trim, drop empties.
 	clean := make([]string, 0, len(out.Instructions))
 	for _, it := range out.Instructions {
 		if s := strings.TrimSpace(it); s != "" {
@@ -247,9 +214,6 @@ func (p llmSoulProposer) Propose(ctx context.Context, current *soul.Soul, sig So
 	if reason == "" {
 		reason = "refined operating instructions from recent feedback"
 	}
-	// Provenance: record which model proposed this edit so the operator sees it
-	// at /memory soul review (the proposer may be a pinned reasoning model —
-	// TEN-195). soul.ProposeEdit persists this reason with the candidate.
 	if prof.Model != "" {
 		reason = fmt.Sprintf("%s [proposed by %s]", reason, prof.Model)
 	}

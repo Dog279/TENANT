@@ -7,8 +7,6 @@ import (
 	"testing"
 )
 
-// selfExe on a system with no /proc (VMware ESXi): os.Executable fails, and
-// the path the process was started with stands in, when it names a real file.
 func TestSelfExeVia(t *testing.T) {
 	noProc := errors.New("readlink /proc/self/exe: no such file or directory")
 	fail := func() (string, error) { return "", noProc }

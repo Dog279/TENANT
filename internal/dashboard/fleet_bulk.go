@@ -1,21 +1,5 @@
 package dashboard
 
-// fleet_bulk.go is TEN-546's part of the Fleet page (section 2.6): the
-// fleet's defaults, its groups, and one change to many machines. Machines
-// are updated from the Update page (update.go).
-//
-// Every route here that changes something takes a signed-in browser's own
-// form only (signedInBrowser): the API key gets no more than it got before
-// (fleetChange). A change that lets the agent do more or replaces machines'
-// settings asks first; for many machines that step is a page
-// the server draws, naming how many machines and which, and the second post
-// looks every machine up again and uses nothing else the form says about it.
-// Tightening goes through at once: friction on "go", never on "stop".
-//
-// Group names and rule patterns are the operator's own words; the page shows
-// them through visibleText, as it shows rules. A machine's name is the
-// control's escaped label (fleetName), in element content only.
-
 import (
 	"fmt"
 	"net/http"
@@ -27,21 +11,16 @@ import (
 )
 
 const (
-	// maxFleetSelection bounds a selection before anything is looked up.
 	maxFleetSelection = 1024
-	// fleetStepNames is how many machines a confirm step names before "and N more".
-	fleetStepNames = 20
+	fleetStepNames    = 20
 
-	// fleetSignIn is the 403 of a change here without a signed-in browser.
 	fleetSignIn           = "Nothing changed: the fleet's defaults, its groups, a change to many machines and an update of machines are made from the dashboard in a signed-in browser, or with tenant fleet in a terminal on the computer running Tenant."
 	fleetNoGroup          = "There is no group by that name. Nothing changed."
 	fleetGroupsUnreadable = "The fleet's groups can't be read right now. Until they can, no group is shown, changed or applied. The Logs page has the reason."
 	fleetDefaultsBroken   = "The fleet's default safety settings can't be read right now. Until they can, no machine can be confirmed or given a fresh copy. The Logs page has the reason."
 	fleetGroupName        = "Nothing changed. A group's name is up to 63 letters, digits, dots, dashes or underscores, starts with a letter or a digit, isn't all, doesn't look like a machine id (m and 16 hex digits), and isn't another group's."
 	fleetMovesNone        = "No machine's settings changed: Apply lays a group's rules over its members."
-	// fleetLayersChanged answers the second post of a step whose layers are no
-	// longer the ones it showed.
-	fleetLayersChanged = "Nothing changed: the fleet's rules, its defaults, a group or this Tenant's own settings were edited since this step was drawn. Read it again, then confirm."
+	fleetLayersChanged    = "Nothing changed: the fleet's rules, its defaults, a group or this Tenant's own settings were edited since this step was drawn. Read it again, then confirm."
 )
 
 var (
@@ -49,39 +28,27 @@ var (
 	groupNameShape = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`)
 )
 
-// validGroupName is the group name rule of the spec, checked on the way in
-// so a name that can't be one is never looked up or put in a link.
 func validGroupName(name string) bool {
 	return groupNameShape.MatchString(name) && !machineIDShape.MatchString(name) && !strings.EqualFold(name, "all")
 }
 
 func (s *Server) mountFleetBulk(mux *http.ServeMux) {
 	mux.HandleFunc("GET /fleet/group/{name}", s.handleFleetGroupPage)
-	// The fleet's defaults move no machine; they are what a machine confirmed
-	// later starts with. Allow, From this Tenant (which may be Allow) and an
-	// allow rule ask first, as on one machine.
 	mux.HandleFunc("POST /fleet/defaults/permission", needConfirm(confirmUnless("mode", "ask", "deny"), s.handleFleetDefault))
 	mux.HandleFunc("POST /fleet/defaults/rules/add", needConfirm(confirmUnless("mode", "ask", "deny"), s.handleFleetDefaultRuleAdd))
 	mux.HandleFunc("POST /fleet/defaults/rules/remove", needConfirm(func(r *http.Request) bool {
 		return s.fleetDefaultRuleMode(strings.TrimSpace(r.FormValue("pattern"))) != "allow"
 	}, s.handleFleetDefaultRuleRemove))
-	// A group's changes move no machine: Apply is the step that does, and it
-	// names how many.
 	mux.HandleFunc("POST /fleet/groups/create", s.handleFleetGroupCreate)
 	mux.HandleFunc("POST /fleet/groups/delete", needConfirm(nil, s.handleFleetGroupDelete))
 	mux.HandleFunc("POST /fleet/groups/members/add", s.handleFleetGroupMembers)
 	mux.HandleFunc("POST /fleet/groups/members/remove", s.handleFleetGroupMembers)
 	mux.HandleFunc("POST /fleet/groups/rules/add", s.handleFleetGroupRuleAdd)
 	mux.HandleFunc("POST /fleet/groups/rules/remove", s.handleFleetGroupRuleRemove)
-	// These two draw their own confirm step: a page naming the machines.
 	mux.HandleFunc("POST /fleet/groups/apply", s.handleFleetGroupApply)
 	mux.HandleFunc("POST /fleet/bulk", s.handleFleetBulk)
 }
 
-// fleetChange is the gate of every change here, and of an update of machines
-// (update.go): a fleet control (else the Fleet page says it is off), and the
-// page's own form in a signed-in browser, never the API key. It has answered
-// when it returns false.
 func (s *Server) fleetChange(w http.ResponseWriter, r *http.Request) bool {
 	if s.fleet == nil {
 		s.fleetDone(w, r, "", "", "")
@@ -95,9 +62,6 @@ func (s *Server) fleetChange(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-// fleetShown is the list's machines under the group filter: every machine,
-// or the members of group (named case-insensitively) in the list's order.
-// noGroup: the fleet has no such group.
 func fleetShown(v FleetView, group string) (shown []FleetMachine, noGroup bool) {
 	if group == "" {
 		return v.Machines, false
@@ -126,9 +90,6 @@ func findGroup(v FleetView, name string) *FleetGroup {
 	return nil
 }
 
-// --- the page's own reads ---
-
-// Counts is the group's size in words.
 func (g FleetGroup) Counts() string {
 	return plural(len(g.Members), "machine") + ", " + plural(len(g.Rules), "rule")
 }
@@ -140,8 +101,6 @@ func plural(n int, what string) string {
 	return strconv.Itoa(n) + " " + what + "s"
 }
 
-// Categories are the safety categories the bulk bar offers: the fleet's
-// defaults', else the first machine's with settings.
 func (d fleetPageData) Categories() []PermissionRow {
 	if len(d.View.Defaults) > 0 {
 		out := make([]PermissionRow, len(d.View.Defaults))
@@ -158,7 +117,6 @@ func (d fleetPageData) Categories() []PermissionRow {
 	return nil
 }
 
-// DefaultSegs are the fleet defaults' segmented controls.
 func (d fleetPageData) DefaultSegs() []PermSeg {
 	out := make([]PermSeg, len(d.View.Defaults))
 	for i, p := range d.View.Defaults {
@@ -169,7 +127,6 @@ func (d fleetPageData) DefaultSegs() []PermSeg {
 	return out
 }
 
-// DefaultSaid is what a default category means for a new machine.
 func (p FleetDefault) Said() string {
 	switch p.Mode {
 	case "":
@@ -182,7 +139,6 @@ func (p FleetDefault) Said() string {
 	return "A new machine asks you before it can " + p.Can + "."
 }
 
-// DefaultRules is the fleet's rules' editor.
 func (d fleetPageData) DefaultRules() RuleEditor {
 	return RuleEditor{Add: "/fleet/defaults/rules/add", Remove: "/fleet/defaults/rules/remove", Rules: d.View.Rules,
 		Empty:       "No fleet rules. A new machine starts with a copy of this Tenant's own settings.",
@@ -191,7 +147,6 @@ func (d fleetPageData) DefaultRules() RuleEditor {
 		RemoveSaid:  "Machines confirmed from now on follow their safety settings for what this rule matched, which may let your agent do it without asking you."}
 }
 
-// MachineSegs are a machine's segmented controls, as /safety's.
 func (d fleetPageData) MachineSegs() []PermSeg {
 	m := d.One
 	out := make([]PermSeg, len(m.Perms))
@@ -203,7 +158,6 @@ func (d fleetPageData) MachineSegs() []PermSeg {
 	return out
 }
 
-// MachineRules is a machine's rule editor, as the Tools page's.
 func (d fleetPageData) MachineRules() RuleEditor {
 	return RuleEditor{Add: "/fleet/rules/add", Remove: "/fleet/rules/remove", Rules: d.One.Rules, Hidden: []HiddenField{{"machine", d.One.ID}},
 		Empty:       "No rules for this machine yet.",
@@ -212,14 +166,12 @@ func (d fleetPageData) MachineRules() RuleEditor {
 		RemoveSaid:  "What this rule matched then follows this machine's safety settings, which may let your agent do it without asking you."}
 }
 
-// GroupRules is a group's rule editor: no step, it moves no machine.
 func (d fleetPageData) GroupRules() RuleEditor {
 	return RuleEditor{Add: "/fleet/groups/rules/add", Remove: "/fleet/groups/rules/remove", Rules: d.Group.Rules, Hidden: []HiddenField{{"group", d.Group.Name}},
 		Empty:       "No rules in this group yet.",
 		Placeholder: "a tool name, or a command rule as a request for a machine shows it"}
 }
 
-// GroupHref is the link of a group the machine page names.
 func (d fleetPageData) GroupHref(name string) string { return FleetGroup{Name: name}.Href() }
 
 func orElse(a, b string) string {
@@ -228,8 +180,6 @@ func orElse(a, b string) string {
 	}
 	return b
 }
-
-// --- the fleet's defaults ---
 
 func (s *Server) handleFleetDefault(w http.ResponseWriter, r *http.Request) {
 	if !s.fleetChange(w, r) {
@@ -264,9 +214,6 @@ func (s *Server) handleFleetDefault(w http.ResponseWriter, r *http.Request) {
 	s.fleetDone(w, r, "", "For machines confirmed from now on, "+title+" "+said+". No machine that is confirmed already changes.", "")
 }
 
-// fleetDefaultRuleMode is the mode of the fleet's rule for pattern, "" with
-// none: removing it asks first unless it let the tool go ahead, decided from
-// the rules themselves.
 func (s *Server) fleetDefaultRuleMode(pattern string) string {
 	if s.fleet == nil {
 		return ""
@@ -310,10 +257,6 @@ func (s *Server) handleFleetDefaultRuleRemove(w http.ResponseWriter, r *http.Req
 	}
 }
 
-// --- groups ---
-
-// fleetGroupData is a group's page, named case-insensitively; d.Group is nil
-// when the fleet has no such group.
 func (s *Server) fleetGroupData(r *http.Request, name string) fleetPageData {
 	d := s.fleetData(r, "")
 	g := findGroup(d.View, name)
@@ -346,8 +289,6 @@ func (s *Server) handleFleetGroupPage(w http.ResponseWriter, r *http.Request) {
 	s.render(w, s.tmpl.fleet, d)
 }
 
-// fleetGroupDone answers a group's form with its page, or with the list once
-// the group is gone.
 func (s *Server) fleetGroupDone(w http.ResponseWriter, r *http.Request, name, msg, errMsg string) {
 	d := s.fleetGroupData(r, name)
 	page := "/fleet"
@@ -357,8 +298,6 @@ func (s *Server) fleetGroupDone(w http.ResponseWriter, r *http.Request, name, ms
 	s.formDone(w, r, page, msg, errMsg, func() (string, error) { return part(s.tmpl.fleet, "fleet-body", d) })
 }
 
-// formGroup is the group a form names in its group field, as the fleet has it
-// now; "" with the plain reason when there is none.
 func (s *Server) formGroup(r *http.Request) (FleetGroup, string) {
 	v := s.fleet.View()
 	if v.GroupsErr != nil {
@@ -380,8 +319,6 @@ func (s *Server) handleFleetGroupCreate(w http.ResponseWriter, r *http.Request) 
 		s.fleetDone(w, r, "", "", fleetGroupName)
 		return
 	}
-	// The machines chosen with it (member: the list's own boxes are machine):
-	// each one the fleet has, checked before the group is made.
 	var ms []FleetMachine
 	var unknown []string
 	var why string
@@ -413,8 +350,6 @@ func (s *Server) handleFleetGroupCreate(w http.ResponseWriter, r *http.Request) 
 	s.fleetDone(w, r, "", "The group "+name+" is made, with "+plural(len(ids), "machine")+". "+fleetMovesNone, "")
 }
 
-// handleFleetGroupDelete is a plain post from the group's own page: the page
-// it is on is the group it deletes, so the answer is the list.
 func (s *Server) handleFleetGroupDelete(w http.ResponseWriter, r *http.Request) {
 	if !s.fleetChange(w, r) {
 		return
@@ -431,11 +366,6 @@ func (s *Server) handleFleetGroupDelete(w http.ResponseWriter, r *http.Request) 
 	s.fleetDone(w, r, "", "The group "+g.Name+" is deleted. Its members' settings stay as they are.", "")
 }
 
-// handleFleetGroupMembers is POST /fleet/groups/members/add and /remove
-// (group, machine…): each machine one the fleet has, by id. An id the fleet
-// no longer has can still be taken out of a group that lists it. A machine's
-// own page sends back, that machine's id, and is answered with that page;
-// the group's page is the answer otherwise.
 func (s *Server) handleFleetGroupMembers(w http.ResponseWriter, r *http.Request) {
 	if !s.fleetChange(w, r) {
 		return
@@ -527,9 +457,6 @@ func (s *Server) handleFleetGroupRuleRemove(w http.ResponseWriter, r *http.Reque
 	}
 }
 
-// handleFleetGroupApply is POST /fleet/groups/apply (group): Apply fleet
-// rules on each of its members. Its first post is the confirm step naming
-// them; the second looks the group's members up again.
 func (s *Server) handleFleetGroupApply(w http.ResponseWriter, r *http.Request) {
 	if !s.fleetChange(w, r) {
 		return
@@ -550,9 +477,7 @@ func (s *Server) handleFleetGroupApply(w http.ResponseWriter, r *http.Request) {
 		s.fleetStep(w, r, d, req, "/fleet/groups/apply", fields, d.Group.Href(), fleetLayersChanged)
 		return
 	}
-	// The step named its machines, and its form carries them: a machine put in
-	// the group since is not among them, and is left for the next Apply.
-	if named := r.Form["machine"]; len(named) > maxFleetSelection*4 { // more than a group holds
+	if named := r.Form["machine"]; len(named) > maxFleetSelection*4 {
 		s.fleetGroupDone(w, r, g.Name, "", "Nothing changed: that is more machines than a group holds.")
 		return
 	} else if len(named) > 0 {
@@ -566,29 +491,19 @@ func (s *Server) handleFleetGroupApply(w http.ResponseWriter, r *http.Request) {
 	s.fleetBulkDo(w, r, d, req)
 }
 
-// layersChanged reports whether a step's second post carries the name of
-// layers that are no longer the fleet's (FleetView.LayersKey): something a
-// step showed was edited before its button was pressed. A form without the
-// field is not checked; the step's own always has it where it applies.
 func (s *Server) layersChanged(r *http.Request, v FleetView) bool {
 	shown := r.FormValue("layers")
 	return shown != "" && shown != v.LayersKey
 }
 
-// --- many machines ---
-
-// fleetBulkReq is a change to many machines, as the server resolved it.
 type fleetBulkReq struct {
 	op               FleetBulkOp
-	machines         []FleetMachine // the fleet's, in the list's order
-	unknown          []string       // ids named that the fleet has no machine for
+	machines         []FleetMachine
+	unknown          []string
 	catTitle, catCan string
-	fields           []HiddenField // the action's own fields, for the second post
+	fields           []HiddenField
 }
 
-// fleetBulkStep is the confirm step of a change to many machines: what will
-// happen, to how many machines and which, those already known to be skipped,
-// and the one form that does it.
 type fleetBulkStep struct {
 	Route, What, Yes string
 	Danger           bool
@@ -597,11 +512,9 @@ type fleetBulkStep struct {
 	More             int
 	Skips            []fleetBulkLine
 	Hidden           []HiddenField
-	Back             string // where Cancel goes
+	Back             string
 }
 
-// fleetBulkReply is what a change to many machines did: "Done on 5 of 7."
-// and one line per machine that was not changed.
 type fleetBulkReply struct {
 	Head  string
 	Lines []fleetBulkLine
@@ -609,10 +522,6 @@ type fleetBulkReply struct {
 
 type fleetBulkLine struct{ Name, Said string }
 
-// fleetSelection is the machines a form names: the checked ids, or with
-// all=shown every machine the list shows under the form's group filter,
-// worked out here and never from a list the browser sent. The ids are
-// bounded, checked for shape and deduplicated before anything is looked up.
 func fleetSelection(r *http.Request, v FleetView) (ms []FleetMachine, unknown []string, why string) {
 	if r.FormValue("all") == "shown" {
 		shown, noGroup := fleetShown(v, strings.TrimSpace(r.FormValue("group")))
@@ -656,7 +565,6 @@ func fleetSelection(r *http.Request, v FleetView) (ms []FleetMachine, unknown []
 	return ms, unknown, ""
 }
 
-// parseBulk reads POST /fleet/bulk's action and its fields.
 func (s *Server) parseBulk(r *http.Request, v FleetView) (fleetBulkReq, string) {
 	var req fleetBulkReq
 	action := r.FormValue("action")
@@ -697,9 +605,6 @@ func (s *Server) parseBulk(r *http.Request, v FleetView) (fleetBulkReq, string) 
 	return req, ""
 }
 
-// needsStep is whether the change asks first (2.6): anything that lets the
-// agent do more or replaces settings. Removing a rule asks unless
-// every chosen machine that has it lets the tool go ahead with it.
 func (req fleetBulkReq) needsStep() bool {
 	switch req.op.Action {
 	case FleetBulkPermission, FleetBulkRule:
@@ -717,14 +622,10 @@ func (req fleetBulkReq) needsStep() bool {
 	return true
 }
 
-// laysLayers is whether the change lays the fleet's layers over machines
-// (Apply, Copy again): then its step is held to the layers it showed.
 func (req fleetBulkReq) laysLayers() bool {
 	return req.op.Action == FleetBulkApply || req.op.Action == FleetBulkCopy
 }
 
-// skip is why a machine will not take the change, where that is known
-// before it is tried; "" when it may.
 func (req fleetBulkReq) skip(m FleetMachine) string {
 	switch {
 	case m.State == "pending":
@@ -737,9 +638,6 @@ func (req fleetBulkReq) skip(m FleetMachine) string {
 	return ""
 }
 
-// handleFleetBulk is POST /fleet/bulk (action, machine… or all=shown with
-// group, and the action's fields): one change to many machines. A change
-// that asks first answers its first post with the step.
 func (s *Server) handleFleetBulk(w http.ResponseWriter, r *http.Request) {
 	if !s.fleetChange(w, r) {
 		return
@@ -761,8 +659,6 @@ func (s *Server) handleFleetBulk(w http.ResponseWriter, r *http.Request) {
 	if req.needsStep() && r.FormValue("confirm") != "yes" || changed {
 		back, fields := "/fleet", req.fields
 		if d.Filter != "" && !d.NoGroup {
-			// The answer shows the list under the same filter. The second post
-			// names its machines by id: the group only picks the page.
 			back += "?group=" + url.QueryEscape(d.Filter)
 			fields = append(slices.Clone(fields), HiddenField{"group", d.Filter})
 		}
@@ -776,13 +672,6 @@ func (s *Server) handleFleetBulk(w http.ResponseWriter, r *http.Request) {
 	s.fleetBulkDo(w, r, d, req)
 }
 
-// fleetStep answers with the confirm step: in place of #fleet-body for a
-// Datastar post, a whole page otherwise. Its form carries the machines it
-// names, by id, and the action's fields; where it lays the fleet's layers it
-// also carries their name (FleetView.LayersKey), and its second post is held
-// to both. With no machine that can take the change there is nothing to
-// confirm: the answer says why for each. warn is said above a step that is
-// drawn again because what it showed had changed.
 func (s *Server) fleetStep(w http.ResponseWriter, r *http.Request, d fleetPageData, req fleetBulkReq, route string, fields []HiddenField, back, warn string) {
 	st := &fleetBulkStep{Route: route, Back: back, Hidden: slices.Clone(fields)}
 	if req.laysLayers() && d.View.LayersKey != "" {
@@ -813,7 +702,6 @@ func (s *Server) fleetStep(w http.ResponseWriter, r *http.Request, d fleetPageDa
 	n := plural(st.Count, "machine")
 	switch o := req.op; {
 	case o.Action == FleetBulkPermission:
-		// Only Allow asks first (parseBulk took ask, allow and deny alone).
 		st.What = req.catTitle + " is set to Allow on " + n + ": on each, your agent can " + req.catCan + " without asking you."
 		st.Yes = "Yes, set it on " + n
 	case o.Action == FleetBulkRule:
@@ -833,8 +721,6 @@ func (s *Server) fleetStep(w http.ResponseWriter, r *http.Request, d fleetPageDa
 	s.fleetAnswer(w, r, d, "", warn)
 }
 
-// fleetBulkDo does the change on the machines the server resolved, and
-// answers with what happened to each.
 func (s *Server) fleetBulkDo(w http.ResponseWriter, r *http.Request, d fleetPageData, req fleetBulkReq) {
 	ids := make([]string, 0, len(req.machines))
 	for _, m := range req.machines {
@@ -875,10 +761,6 @@ func (s *Server) fleetBulkDo(w http.ResponseWriter, r *http.Request, d fleetPage
 	s.fleetAnswer(w, r, d, "", reply.Head+" "+plural(len(reply.Lines), "machine")+" not changed: the page lists why.")
 }
 
-// fleetAnswer is the answer to a change to many machines and its step. A
-// Datastar post gets #fleet-body in place (with an alert toast when warn
-// says not everything happened). A plain post gets the page itself, not a
-// redirect: the per-machine lines don't fit in a flash.
 func (s *Server) fleetAnswer(w http.ResponseWriter, r *http.Request, d fleetPageData, msg, warn string) {
 	page := "/fleet"
 	if d.Group != nil {

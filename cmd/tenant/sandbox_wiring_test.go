@@ -17,14 +17,11 @@ import (
 	"tenant/internal/tui"
 )
 
-// resetExecProfiles restores the process-wide store after a test that loads it.
 func resetExecProfiles(t *testing.T) {
 	t.Helper()
 	t.Cleanup(func() { defaultExecProfiles.Load(nil) })
 }
 
-// restrictedOrSkip skips unless this OS has a restricted backend (macOS): the
-// tests that use it need a real refusal.
 func restrictedOrSkip(t *testing.T) {
 	t.Helper()
 	if _, err := sandbox.Restricted(); err != nil {
@@ -38,7 +35,7 @@ func TestExecSurface_ContextStamp(t *testing.T) {
 		t.Fatalf("unstamped ctx = %q, want local", got)
 	}
 	d := withExecSurface(ctx, surfaceDiscord)
-	child, cancel := context.WithCancel(d) // tool calls and sub-contexts inherit it
+	child, cancel := context.WithCancel(d)
 	defer cancel()
 	if got := execSurfaceFrom(child); got != surfaceDiscord {
 		t.Fatalf("derived ctx lost the surface: %q", got)
@@ -46,7 +43,7 @@ func TestExecSurface_ContextStamp(t *testing.T) {
 }
 
 func TestInheritExecSurface_SubAgentKeepsParentSurface(t *testing.T) {
-	base := context.Background() // a team runtime's long-lived BaseCtx
+	base := context.Background()
 	turn := withExecSurface(context.Background(), surfaceDiscord)
 	if got := execSurfaceFrom(inheritExecSurface(base, turn)); got != surfaceDiscord {
 		t.Fatalf("sub-agent base ctx must keep the parent's surface, got %q", got)
@@ -80,7 +77,7 @@ func TestExecProfileStore_LoadValidates(t *testing.T) {
 func TestResolveExecProfile_AppliesOverrides(t *testing.T) {
 	resetExecProfiles(t)
 	off := false
-	secrets := filepath.Join(t.TempDir(), "secrets") // absolute on every OS; /opt/secrets is not on Windows
+	secrets := filepath.Join(t.TempDir(), "secrets")
 	defaultExecProfiles.Load(map[string]execProfileSetting{
 		"cron-shell": {
 			Backend: "restricted", Enforce: &off, Network: "none",
@@ -110,18 +107,15 @@ func TestResolveExecProfile_AppliesOverrides(t *testing.T) {
 	if p.Policy.Limits.CPU != 30*time.Second || p.Policy.Limits.MemoryBytes != 512<<20 || p.Policy.Limits.MaxPIDs != 64 {
 		t.Errorf("limits not applied: %+v", p.Policy.Limits)
 	}
-	// Host profiles do not grow the credential-store list (host enforces nothing).
 	if hp := resolveExecProfile(surfaceLocal, cfg, data, ""); hasString(hp.Policy.DenyRoots, filepath.Join(home, ".ssh")) {
 		t.Errorf("host profile should keep the built-in deny set only: %v", hp.Policy.DenyRoots)
 	}
 }
 
-// Every profile, host included, gives commands the safe-env allowlist: PATH
-// kept, anything unlisted dropped whether or not its name looks secret.
 func TestResolveExecProfile_EnvAllowlistOnEveryBackend(t *testing.T) {
 	resetExecProfiles(t)
 	t.Setenv("TENANT_TEST_API_KEY", "leak-me")
-	t.Setenv("TENANT_TEST_DB_URL", "postgres://u:pw@h/db") // a secret with an innocent name
+	t.Setenv("TENANT_TEST_DB_URL", "postgres://u:pw@h/db")
 	defaultExecProfiles.Load(map[string]execProfileSetting{"discord": {Backend: "restricted"}, "local": {Backend: "host"}})
 	for _, surface := range []string{surfaceDiscord, surfaceLocal, surfaceCronShell} {
 		p := resolveExecProfile(surface, "", "", "")
@@ -162,9 +156,6 @@ func TestResolveExecProfile_SurfaceEntryBeatsDefault(t *testing.T) {
 	}
 }
 
-// The os_exec path through the seam must be indistinguishable from osys's own
-// realRunner on the host profile: same output, same error text, same timeout
-// message. Compared through the public osys API, side by side.
 func TestProfileRunner_HostMatchesRealRunner(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("sh-based comparison; the Windows shell path is covered by osys tests")
@@ -195,7 +186,6 @@ func errText(err error) string {
 	return err.Error()
 }
 
-// A cron shell job is cmd syntax on Windows, sh everywhere else.
 func TestCronShellArgv_CmdOnWindows(t *testing.T) {
 	for goos, want := range map[string][]string{
 		"windows": {"cmd", "/C", "dir"},
@@ -224,11 +214,9 @@ func TestCategorize_ExecUnsandboxedHasItsOwnCategory(t *testing.T) {
 	}
 }
 
-// Approving one sandbox escalation "for the session" must grant only further
-// escalations. Filed under destructive, it granted every irreversible action.
 func TestBroker_SessionGrantOnEscalationDoesNotGrantDestructive(t *testing.T) {
 	b := newApprovalBroker(nil)
-	b.SetRules(nil) // no per-tool rules: exercise the category logic alone
+	b.SetRules(nil)
 	b.SetAsk(func(context.Context, tui.ApprovalRequest) tui.ApprovalDecision { return tui.ApproveSession })
 	if !b.Confirm(context.Background(), actionExecUnsandboxed, "cat x  [SANDBOX REFUSED: ...]") {
 		t.Fatal("the escalation itself was approved for the session")
@@ -294,9 +282,6 @@ func TestApplySettingsFile_ReloadsExecProfiles(t *testing.T) {
 	}
 }
 
-// The unattended exec approver must refuse writes that RESOLVE into Tenant's own
-// config/data dirs, not just the literal absolute path. These details are built
-// so the old substring check (mentionsDir) provably misses them.
 func TestCronExecApprover_ResolvedSelfModificationGuard(t *testing.T) {
 	cfg, data := t.TempDir(), t.TempDir()
 	ap := cronExecApprover(cfg, data)
@@ -324,8 +309,6 @@ func TestCronExecApprover_ResolvedSelfModificationGuard(t *testing.T) {
 		t.Error("a benign write must still be allowed")
 	}
 }
-
-// --- live, macOS (skipped where no restricted backend exists) ---
 
 func secretFixture(t *testing.T) (dir, file string) {
 	dir = t.TempDir()
@@ -379,8 +362,6 @@ func TestRunSandboxShell_RestrictedRefusalFailsTheJob(t *testing.T) {
 	}
 }
 
-// One shared os service, two surfaces: the profile is resolved per call from the
-// turn's context.
 func TestSandboxRunner_ResolvesProfilePerSurface(t *testing.T) {
 	restrictedOrSkip(t)
 	resetExecProfiles(t)

@@ -22,8 +22,6 @@ import (
 
 var testDetail = testProvider.Event(9002, event.Info, "Detail", "detail {n}", "n").Diagnostic()
 
-// startHelper starts the test binary as a Tenant process (TestMain) and,
-// for live, waits until it is up.
 func startHelper(t *testing.T, mode, root string) (*exec.Cmd, io.WriteCloser) {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^$")
@@ -49,10 +47,6 @@ func startHelper(t *testing.T, mode, root string) (*exec.Cmd, io.WriteCloser) {
 	return cmd, stdin
 }
 
-// TestMain lets the test binary stand in for a Tenant process, with the hub
-// at TENANT_LOGBOOK_ROOT, its store and a boot record: with
-// TENANT_LOGBOOK_HELPER=crash it logs until it is killed; with live it says
-// ready and waits to be killed.
 func TestMain(m *testing.M) {
 	if mode := os.Getenv("TENANT_LOGBOOK_HELPER"); mode != "" {
 		h, err := Open(os.Getenv("TENANT_LOGBOOK_ROOT"), Options{})
@@ -68,19 +62,17 @@ func TestMain(m *testing.M) {
 			_, _ = io.Copy(io.Discard, os.Stdin)
 			os.Exit(0)
 		}
-		h.lb.lim.set(-1, 0) // one line as fast as it goes: past its rate limit
+		h.lb.lim.set(-1, 0)
 		for i := 0; ; i++ {
 			h.Logf("crashtest", slog.LevelInfo, "event "+strconv.Itoa(i))
 			if i%256 == 255 {
-				time.Sleep(time.Millisecond) // about the writer's pace, so the queue rarely fills
+				time.Sleep(time.Millisecond)
 			}
 		}
 	}
 	os.Exit(m.Run())
 }
 
-// attach opens <root>/logbook.db, attaches it to h and returns a second
-// handle on it, for the test to read.
 func attach(t *testing.T, h *Hub) *store.Store {
 	t.Helper()
 	path := filepath.Join(h.Root(), "logbook.db")
@@ -108,7 +100,6 @@ func all(t *testing.T, st *store.Store) []event.Event {
 	}
 }
 
-// readLogs is every day file in a source folder, concatenated.
 func readLogs(t *testing.T, dir string) string {
 	t.Helper()
 	files, _ := filepath.Glob(filepath.Join(dir, "*.log"))
@@ -119,7 +110,6 @@ func readLogs(t *testing.T, dir string) string {
 	return b.String()
 }
 
-// waitRing waits for the v1 ring to hold n entries.
 func waitRing(t *testing.T, h *Hub, n int) []Entry {
 	t.Helper()
 	wake, cancel := h.Subscribe()
@@ -138,10 +128,6 @@ func waitRing(t *testing.T, h *Hub, n int) []Entry {
 	}
 }
 
-// With a store attached, Log and the emitter go through the pipeline: the
-// store gets every event, typed and with the process; the text files and the
-// ring get the operational ones, as v1 wrote them, so the Activity feed
-// carries on; values are capped.
 func TestPipelineFeedsStoreFilesAndRing(t *testing.T) {
 	h, root, _ := openHub(t, Options{MaxFieldBytes: 16})
 	st := attach(t, h)
@@ -187,9 +173,6 @@ func TestPipelineFeedsStoreFilesAndRing(t *testing.T) {
 	}
 }
 
-// The writer scrubs every event before the text files and the store see it:
-// the message, every string value (sensitive ones too, and a field named
-// like a credential whole), the attributes; a Log call itself does not.
 func TestPipelineScrubsBeforeFilesAndStore(t *testing.T) {
 	h, root, _ := openHub(t, Options{})
 	st := attach(t, h)
@@ -226,14 +209,10 @@ func TestPipelineScrubsBeforeFilesAndStore(t *testing.T) {
 	}
 }
 
-// Audit forces its batch to commit, after what was queued before it, and
-// returns once it is committed. With the batch timer an hour away, an Audit
-// that returns at all forced its commit (a wall-clock bound flaked on slow CI
-// disks). A Security event through Log is never queued either.
 func TestAuditForcesCommit(t *testing.T) {
 	prev := batchEvery
 	batchEvery = time.Hour
-	t.Cleanup(func() { batchEvery = prev }) // after the hub's Close, registered below
+	t.Cleanup(func() { batchEvery = prev })
 	h, _, _ := openHub(t, Options{})
 	st := attach(t, h)
 	Install(h)
@@ -261,8 +240,6 @@ func TestAuditForcesCommit(t *testing.T) {
 	}
 }
 
-// Audit returns the commit's error when the store fails; the text file has
-// the record either way, and the writer files the failure with its next batch.
 func TestAuditReportsAFailedCommit(t *testing.T) {
 	h, root, _ := openHub(t, Options{})
 	attach(t, h)
@@ -270,21 +247,18 @@ func TestAuditReportsAFailedCommit(t *testing.T) {
 	defer Install(nil)
 	ctx := context.Background()
 
-	_ = h.pipe.Load().st.Close() // the store fails
+	_ = h.pipe.Load().st.Close()
 	if err := testOp.Audit(ctx, "name", "lost"); err == nil {
 		t.Error("Audit returned nil for a failed commit")
 	}
 	if !strings.Contains(readLogs(t, filepath.Join(root, "logstest")), "Sync lost") {
 		t.Error("the text file lacks a record the store failed to commit")
 	}
-	waitFor(t, 5*time.Second, func() bool { // the writer files it with the next batch
+	waitFor(t, 5*time.Second, func() bool {
 		return strings.Contains(readLogs(t, filepath.Join(root, "logbook")), "could not commit")
 	})
 }
 
-// A full queue makes an operational event wait a millisecond and a
-// diagnostic one not at all, then drops and counts them; a Security event
-// waits for the writer instead of being dropped.
 func TestQueueFullDrops(t *testing.T) {
 	h, _, _ := openHub(t, Options{})
 	st, err := store.Open(filepath.Join(h.Root(), "logbook.db"), store.Options{})
@@ -292,7 +266,7 @@ func TestQueueFullDrops(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	p := newPipeline(h, st) // no writer goroutine: nothing drains the queue
+	p := newPipeline(h, st)
 	p.q = make(chan *event.Event, 1)
 	op := func() *event.Event { return &event.Event{Log: "x", Level: event.Info} }
 	if !p.enqueue(context.Background(), op()) || len(p.q) != 1 {
@@ -312,17 +286,15 @@ func TestQueueFullDrops(t *testing.T) {
 	}
 }
 
-// Close flushes the queue into the files and the store, then the hub
-// behaves as a closed hub: nothing panics and nothing reaches the store.
 func TestCloseFlushes(t *testing.T) {
 	prev := closeWait
-	closeWait = time.Minute // 2,000 events under -race on a 2-core runner come close to 2 s
+	closeWait = time.Minute
 	t.Cleanup(func() { closeWait = prev })
 	h, root, _ := openHub(t, Options{})
 	st := attach(t, h)
 	Install(h)
 	defer Install(nil)
-	h.lb.lim.set(-1, 0) // one line 2,000 times: past its rate limit
+	h.lb.lim.set(-1, 0)
 	for i := range 2000 {
 		h.Logf("flush", slog.LevelInfo, "line "+strconv.Itoa(i))
 	}
@@ -343,10 +315,6 @@ func TestCloseFlushes(t *testing.T) {
 	}
 }
 
-// A writer killed mid-batch loses at most the batch it had not committed,
-// which the text files still hold, and the database passes its integrity
-// check. The next process to look reports it dead, with the time of the
-// last event it committed.
 func TestCrashLosesAtMostTheBatchInFlight(t *testing.T) {
 	root := t.TempDir()
 	cmd, _ := startHelper(t, "crash", root)
@@ -443,9 +411,6 @@ func TestCrashLosesAtMostTheBatchInFlight(t *testing.T) {
 	}
 }
 
-// BenchmarkEmit is an enabled emit up to the moment it is queued (§12.3: p99
-// under 20 µs): building the event, enriching it and queueing it. A stand-in
-// drains the queue, so the benchmark never measures a full one.
 func BenchmarkEmit(b *testing.B) {
 	h, err := Open(b.TempDir(), Options{})
 	if err != nil {

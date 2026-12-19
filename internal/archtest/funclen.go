@@ -14,41 +14,16 @@ import (
 	"strings"
 )
 
-// Function length (CLAUDE.md, rule 4): a function fits on one page,
-// funcMaxLines lines of code. testdata/funclen.golden is the ratchet: the
-// functions that were longer when the rule came in, each with its length
-// then. No other function may pass the limit, a listed one may not pass its
-// listed length, and one that is no longer over the limit may not stay
-// listed. go test ./internal/archtest -update lowers the list to what the
-// tree has now; it never raises a length and never adds a function.
-//
-// What the list does not hold: a listed function that was shortened can grow
-// back to its listed length until -update is run, and a length raised by
-// hand in the file is for review to catch.
 const (
 	funcMaxLines  = 60
 	funcLenGolden = "testdata/funclen.golden"
 )
 
-// longFuncs returns the lines of code of each function longer than max, keyed
-// "file:Func" or "file:Type.Method"; a second function of the same name in a
-// file is "…#2". A function literal outside any function (a package
-// variable's value, or inside one) is measured too, under the variable's
-// name.
-//
-// A line of code is one that is neither blank nor only a // comment, from the
-// func keyword to the closing brace. The lines of a table do not count: those
-// inside a composite literal after its opening line. A function literal in
-// the table is code, and its lines do.
-//
-// ponytail: lines, not statements. The lines inside a /* */ comment count,
-// and several statements written on one line with ';' count as one. Test
-// files are not measured.
 func longFuncs(root string, files []srcFile, max int) (map[string]int, error) {
 	out := map[string]int{}
 	for _, f := range files {
 		line := func(p token.Pos) int { return f.fset.PositionFor(p, false).Line }
-		var lines [][]byte // read for the first function long enough to matter
+		var lines [][]byte
 		seen := map[string]int{}
 		names, nodes := bodies(f.ast)
 		for i, n := range nodes {
@@ -81,9 +56,6 @@ func longFuncs(root string, files []srcFile, max int) (map[string]int, error) {
 	return out, nil
 }
 
-// tableLines marks the lines of n that hold a table and no code: those inside
-// a composite literal after its opening line, less the lines of a function
-// literal in it.
 func tableLines(line func(token.Pos) int, n ast.Node) map[int]bool {
 	table := map[int]bool{}
 	ast.Inspect(n, func(c ast.Node) bool {
@@ -102,9 +74,6 @@ func tableLines(line func(token.Pos) int, n ast.Node) map[int]bool {
 	return table
 }
 
-// bodies lists what longFuncs measures in a file, name beside node: each
-// function that has a body, and each function literal in the value of a
-// package-level variable, under the variable's name.
 func bodies(file *ast.File) (names []string, nodes []ast.Node) {
 	for _, d := range file.Decls {
 		switch d := d.(type) {
@@ -121,7 +90,7 @@ func bodies(file *ast.File) (names []string, nodes []ast.Node) {
 						if isFunc {
 							names, nodes = append(names, vs.Names[0].Name), append(nodes, lit)
 						}
-						return !isFunc // what is inside a function literal counts for it
+						return !isFunc
 					})
 				}
 			}
@@ -130,7 +99,6 @@ func bodies(file *ast.File) (names []string, nodes []ast.Node) {
 	return names, nodes
 }
 
-// funcName is Func for a function and Type.Method for a method.
 func funcName(fd *ast.FuncDecl) string {
 	if fd.Recv == nil || len(fd.Recv.List) == 0 {
 		return fd.Name.Name
@@ -139,8 +107,6 @@ func funcName(fd *ast.FuncDecl) string {
 	return recv + "." + fd.Name.Name
 }
 
-// funcLenRatchet holds each long function to its listed length, every other
-// function to max, and the list to the functions that are still long.
 func funcLenRatchet(allowed, got map[string]int, max int) []string {
 	var out []string
 	for _, key := range slices.Sorted(maps.Keys(got)) {
@@ -160,8 +126,6 @@ func funcLenRatchet(allowed, got map[string]int, max int) []string {
 	return out
 }
 
-// loweredFuncLens is allowed without the functions that are no longer long,
-// and with the rest at their length now when that is shorter.
 func loweredFuncLens(allowed, got map[string]int) map[string]int {
 	out := map[string]int{}
 	for key, was := range allowed {
@@ -172,7 +136,6 @@ func loweredFuncLens(allowed, got map[string]int) map[string]int {
 	return out
 }
 
-// readFuncLens parses the golden file: "key lines" per line, # for a comment.
 func readFuncLens(data []byte) (map[string]int, error) {
 	out := map[string]int{}
 	for _, line := range strings.Split(string(data), "\n") {
@@ -192,7 +155,6 @@ func readFuncLens(data []byte) (map[string]int, error) {
 	return out, nil
 }
 
-// formatFuncLens writes the golden file, sorted by key.
 func formatFuncLens(m map[string]int) []byte {
 	var b bytes.Buffer
 	fmt.Fprintf(&b, "# Functions over %d lines of code when the rule came in, and their length then\n", funcMaxLines)

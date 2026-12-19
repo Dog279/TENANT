@@ -2,10 +2,6 @@
 
 package main
 
-// pyhost_windows_test.go: which programs named python are Python on Windows
-// (pyhost_windows.go), and a Job Object surface's background commands
-// (TEN-575).
-
 import (
 	"bytes"
 	"context"
@@ -23,10 +19,9 @@ import (
 	"tenant/internal/sandbox"
 )
 
-// aliasData is an app execution alias's reparse data as Windows lays it out.
 func aliasData(tag uint32, fields ...string) []byte {
 	var body []byte
-	body = binary.LittleEndian.AppendUint32(body, 3) // the format's version
+	body = binary.LittleEndian.AppendUint32(body, 3)
 	for _, f := range fields {
 		for _, u := range utf16.Encode([]rune(f)) {
 			body = binary.LittleEndian.AppendUint16(body, u)
@@ -70,9 +65,6 @@ func TestAppExecAliasPackage(t *testing.T) {
 	}
 }
 
-// Against this machine's own aliases. winget is App Installer's, as the
-// stand-ins are, so the reading of a real alias is proved on any Windows that
-// has it; an ordinary program and a missing one are never ruled out.
 func TestNotPythonOnThisMachine(t *testing.T) {
 	if notPython(os.Args[0]) {
 		t.Error("an ordinary program was taken for App Installer's stand-in")
@@ -89,7 +81,6 @@ func TestNotPythonOnThisMachine(t *testing.T) {
 	}
 }
 
-// What hostPython settles on here really is Python 3.
 func TestHostPythonIsPython(t *testing.T) {
 	argv, err := hostPython()
 	if err != nil {
@@ -101,10 +92,6 @@ func TestHostPythonIsPython(t *testing.T) {
 	}
 }
 
-// TEN-575: on a surface whose commands run in a Job Object, background: true
-// runs the command as a job under that backend, with its limits, while its
-// foreground commands keep the runner; a model-chosen work dir is refused
-// there as the runner refuses it.
 func TestProfileStarterRunsJobObjectJobsOnlyWhenAskedFor(t *testing.T) {
 	p := execProfile{Backend: "jobobject", Policy: sandbox.Policy{Enforce: true, WorkDir: t.TempDir()}}
 	start := profileStarter(func(context.Context) (execProfile, string, error) { return p, "local", nil })

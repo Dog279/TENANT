@@ -8,24 +8,18 @@ import (
 	"tenant/internal/agent"
 )
 
-// Characters the cases below need, spelled as bytes so this file holds no
-// invisible character itself.
 const (
-	bidiOverride = "\xe2\x80\xae" // U+202E
-	zeroWidth    = "\xe2\x80\x8b" // U+200B
-	c1CSI        = "\xc2\x9b"     // U+009B
-	replacement  = "\xef\xbf\xbd" // U+FFFD
+	bidiOverride = "\xe2\x80\xae"
+	zeroWidth    = "\xe2\x80\x8b"
+	c1CSI        = "\xc2\x9b"
+	replacement  = "\xef\xbf\xbd"
 )
 
-// anyEsc is an escape character with whatever follows it; ownStyle is the
-// only sequence the app writes itself: a color or weight (SGR).
 var (
 	anyEsc   = regexp.MustCompile(`\x1b.?`)
 	ownStyle = regexp.MustCompile(`^\x1b\[[0-9;:]*m`)
 )
 
-// drawnSafely fails if s, as the terminal would get it, holds anything but
-// text, line breaks, tabs and the app's own styling.
 func drawnSafely(t *testing.T, where, s string) {
 	t.Helper()
 	for _, at := range anyEsc.FindAllStringIndex(s, -1) {
@@ -53,16 +47,14 @@ func TestTermText(t *testing.T) {
 		"dos\r\nline":                                         "dos\nline",
 		"\x1b]0;a new title\x07after":                         "after",
 		"\x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\": "link",
-		// A string left open must not swallow what follows it.
-		"\x1b]0;never closed, then the rest": "⟨U+001B⟩]0;never closed, then the rest",
-		"clear \x1b[2J\x1b[H screen":         "clear  screen",
-		"a stray \x1b escape":                "a stray ⟨U+001B⟩ escape",
-		"cut off \x1b[3":                     "cut off ⟨U+001B⟩[3",
-		"bell\x07 back\x08 nul\x00 del\x7f":  "bell⟨U+0007⟩ back⟨U+0008⟩ nul⟨U+0000⟩ del⟨U+007F⟩",
-		"c1 " + c1CSI + "31m csi":            "c1 ⟨U+009B⟩31m csi",
-		"not utf-8 \x9b31m":                  "not utf-8 " + replacement + "31m",
-		// Format characters stay in ordinary text: they join and shape it.
-		"zero" + zeroWidth + "width": "zero" + zeroWidth + "width",
+		"\x1b]0;never closed, then the rest":                  "⟨U+001B⟩]0;never closed, then the rest",
+		"clear \x1b[2J\x1b[H screen":                          "clear  screen",
+		"a stray \x1b escape":                                 "a stray ⟨U+001B⟩ escape",
+		"cut off \x1b[3":                                      "cut off ⟨U+001B⟩[3",
+		"bell\x07 back\x08 nul\x00 del\x7f":                   "bell⟨U+0007⟩ back⟨U+0008⟩ nul⟨U+0000⟩ del⟨U+007F⟩",
+		"c1 " + c1CSI + "31m csi":                             "c1 ⟨U+009B⟩31m csi",
+		"not utf-8 \x9b31m":                                   "not utf-8 " + replacement + "31m",
+		"zero" + zeroWidth + "width":                          "zero" + zeroWidth + "width",
 	} {
 		got := termText(in)
 		if got != want {
@@ -98,13 +90,8 @@ func TestPromptText(t *testing.T) {
 	}
 }
 
-// unruly is text that would rewrite its line, clear the screen, retitle the
-// window and reorder itself if a terminal got it as it is.
 const unruly = "first words\rsecond words \x1b[2J\x1b]0;a title\x07\x1b[8m abc" + bidiOverride + "def\x07\x08"
 
-// An approval asks a person to decide on what they read, so the prompt shows
-// every character that would hide or move text, from both doors a request
-// comes through: the approvals channel and the event that backs it up.
 func TestApproval_PromptShowsWhatTheRequestReallySays(t *testing.T) {
 	for name, deliver := range map[string]func(m *model){
 		"channel": func(m *model) {
@@ -144,8 +131,6 @@ func TestApproval_PromptShowsWhatTheRequestReallySays(t *testing.T) {
 	}
 }
 
-// An approval another surface owns is only mentioned here; the mention is
-// still text from a request.
 func TestApproval_MirroredMentionIsDrawnSafely(t *testing.T) {
 	m := readyChatModel(Config{})
 	m.applyEvent(agent.Event{Kind: agent.EventApprovalPending,
@@ -161,9 +146,6 @@ func TestApproval_MirroredMentionIsDrawnSafely(t *testing.T) {
 	}
 }
 
-// Whatever a model says, a tool is asked or a tool answers, the chat pane
-// (rows closed and open) and the feed get text and the app's own styling,
-// nothing else.
 func TestEvents_NothingRawReachesTheScreen(t *testing.T) {
 	m := readyChatModel(Config{Model: "glm"})
 	m.busy = true
@@ -194,15 +176,12 @@ func TestEvents_NothingRawReachesTheScreen(t *testing.T) {
 	drawnSafely(t, "chat, rows open", open)
 	drawnSafely(t, "feed", strings.Join(m.feedLines, "\n"))
 	drawnSafely(t, "whole screen", m.View())
-	// The tool's own colors are gone without a trace; the words meant to
-	// overwrite the first ones are on their own line, both still there.
 	plain := stripANSI(open)
 	if !strings.Contains(plain, "PASS first words") || !strings.Contains(plain, "second words") {
 		t.Errorf("the result's text did not survive:\n%s", plain)
 	}
 }
 
-// The sender's own copy of a timeline update is not rewritten.
 func TestSafeTimeline_CopiesWhatItChanges(t *testing.T) {
 	row := &ResearchAgentRow{ID: "a", SubQ: "q\rsecond"}
 	plan := &ResearchPlanData{SubQuestions: []string{"one\x07"}}
@@ -215,9 +194,6 @@ func TestSafeTimeline_CopiesWhatItChanges(t *testing.T) {
 	}
 }
 
-// What a slash command prints is often stored text. The plain form is
-// treated like any outside text; the styled form keeps the app's colors and
-// loses everything else a terminal would obey.
 func TestSystemMessages_AreDrawnSafely(t *testing.T) {
 	if got, want := styledText("\x1b[1mname\x1b[0m "+unruly), "\x1b[1mname\x1b[0m "+termText(unruly); got != want {
 		t.Errorf("styledText = %q, want %q", got, want)

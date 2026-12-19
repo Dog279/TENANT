@@ -22,7 +22,6 @@ func darwinFixture(t *testing.T) serviceSpec {
 		StopBudget: 90 * time.Second, Label: "com.tenant.serve"}
 }
 
-// The plist for paths with spaces: the old template's keys plus ExitTimeOut.
 func TestUnitText(t *testing.T) {
 	want := `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -73,12 +72,11 @@ func TestUnitText(t *testing.T) {
 	}
 }
 
-// liveSpec is a spec under a temp home, outside the TCC dirs.
 func liveSpec(t *testing.T) serviceSpec {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	useRealUnitDir(t) // under the temp home
+	useRealUnitDir(t)
 	spec, err := specFor("darwin", filepath.Join(home, ".local", "bin", "tenant"), filepath.Join(home, ".config", "tenant"),
 		filepath.Join(home, "Library", "Application Support", "tenant"), false)
 	if err != nil {
@@ -87,8 +85,6 @@ func liveSpec(t *testing.T) serviceSpec {
 	return spec
 }
 
-// loadedTimes replies as launchd would: `print` succeeds n times, then the
-// label is gone.
 func loadedTimes(n int) func([]string) (string, error) {
 	return func(argv []string) (string, error) {
 		if argv[1] == "print" {
@@ -119,7 +115,6 @@ func TestInstallArgv(t *testing.T) {
 		t.Errorf("log dir: %v", err)
 	}
 
-	// A reinstall unloads first: launchd keeps the plist it loaded.
 	rec.calls, rec.reply = nil, loadedTimes(1)
 	if err := spec.install(context.Background()); err != nil {
 		t.Fatal(err)
@@ -156,7 +151,7 @@ func TestUninstallArgv(t *testing.T) {
 		t.Error("installed() after uninstall")
 	}
 
-	rec.calls, rec.reply = nil, loadedTimes(0) // never loaded, no file: still fine
+	rec.calls, rec.reply = nil, loadedTimes(0)
 	if err := spec.uninstall(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -174,15 +169,13 @@ func TestRestartArgv(t *testing.T) {
 	}
 	rec.want(t, "launchctl print "+target, "launchctl kickstart -k "+target)
 
-	rec.calls, rec.reply = nil, loadedTimes(0) // stopped (booted out): load it again
+	rec.calls, rec.reply = nil, loadedTimes(0)
 	if err := spec.restart(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	rec.want(t, "launchctl print "+target, "launchctl bootstrap "+gui+" "+spec.unitPath())
 }
 
-// TestServiceLive installs a real LaunchAgent under a test label that runs
-// this test binary (which exits at once on serve's flags), then removes it.
 func TestServiceLive(t *testing.T) {
 	if os.Getenv("TENANT_LIVE_SERVICE") != "1" {
 		t.Skip("TENANT_LIVE_SERVICE=1 runs this against launchd")
@@ -209,8 +202,6 @@ func TestServiceLive(t *testing.T) {
 	}
 }
 
-// From inside the service it runs: the plist goes before the job is booted
-// out, which ends the process that asks.
 func TestRemoveSelfArgv(t *testing.T) {
 	spec := liveSpec(t)
 	target := fmt.Sprintf("gui/%d/%s", os.Getuid(), spec.Label)
@@ -223,9 +214,9 @@ func TestRemoveSelfArgv(t *testing.T) {
 			if _, err := os.Stat(spec.unitPath()); !errors.Is(err, os.ErrNotExist) {
 				t.Errorf("the job was booted out with its plist still there: %v", err)
 			}
-			return "", errors.New("signal: terminated") // it ended the process that asked
+			return "", errors.New("signal: terminated")
 		}
-		return "", nil // loaded
+		return "", nil
 	}
 	rec.install(t)
 	if err := spec.removeSelf(context.Background()); err != nil {
@@ -233,7 +224,7 @@ func TestRemoveSelfArgv(t *testing.T) {
 	}
 	rec.want(t, "launchctl print "+target, "launchctl bootout "+target)
 
-	rec.calls, rec.reply = nil, loadedTimes(0) // run by hand, with no job: nothing to boot out
+	rec.calls, rec.reply = nil, loadedTimes(0)
 	if err := spec.removeSelf(context.Background()); err != nil {
 		t.Fatal(err)
 	}

@@ -9,20 +9,10 @@ import (
 	"time"
 )
 
-// stubReviewControl bypasses LLM resolution entirely by overriding
-// runOne for tests. The real reviewControl.runOne resolves an agent +
-// router; for unit-test scope we want to drive section-aggregation,
-// truncation, file-append, and reviewer-selection logic without a real
-// agent. We do this by calling renderReviewReport / selectReviewers
-// directly and using a Review-shaped struct that holds an LLM map.
 type stubReview struct {
-	byRole map[string]string // role → canned body; missing → returns error
+	byRole map[string]string
 }
 
-// drive runs the same aggregation/render/append flow as
-// reviewControl.Review but pulls bodies from stub.byRole instead of an
-// LLM. Keeps the file-handling + section-ordering paths under test
-// without spinning up a real Router/Agent.
 func (s *stubReview) drive(planPath string, roles []string) (string, error) {
 	raw, err := os.ReadFile(planPath)
 	if err != nil {
@@ -72,10 +62,6 @@ func readBack(t *testing.T, path string) string {
 	return string(b)
 }
 
-// TestSelectReviewers — canonical-order preservation, alias rejection,
-// empty input = all, whitespace stripping. These guards matter because
-// /review's output sections must stay in CEO→Eng→Design order even when
-// the operator asks for them in a different sequence.
 func TestSelectReviewers(t *testing.T) {
 	t.Run("empty returns all in catalog order", func(t *testing.T) {
 		got, err := selectReviewers(nil)
@@ -87,7 +73,6 @@ func TestSelectReviewers(t *testing.T) {
 		}
 	})
 	t.Run("subset preserves catalog order", func(t *testing.T) {
-		// Operator asked design,ceo — output must still be ceo first.
 		got, err := selectReviewers([]string{"design", "ceo"})
 		if err != nil {
 			t.Fatal(err)
@@ -113,9 +98,6 @@ func TestSelectReviewers(t *testing.T) {
 	})
 }
 
-// TestRenderReviewReport — header presence, section order, error
-// rendering, truncation banner. Drift guards because the report is
-// what the operator actually reads.
 func TestRenderReviewReport(t *testing.T) {
 	at := time.Date(2026, 5, 25, 14, 30, 0, 0, time.UTC)
 	t.Run("all sections render in order", func(t *testing.T) {
@@ -156,16 +138,12 @@ func TestRenderReviewReport(t *testing.T) {
 		if !strings.Contains(got, "ERROR: network down") {
 			t.Errorf("error not surfaced: %q", got)
 		}
-		// Other sections must still render around the error one.
 		if !strings.Contains(got, "ok") || !strings.Contains(got, "scores") {
 			t.Errorf("non-error sections dropped: %q", got)
 		}
 	})
 }
 
-// TestAppendToFile_PreservesExistingContent — review must NEVER
-// overwrite the plan. The existing plan content must be byte-equal in
-// the prefix after we append.
 func TestAppendToFile_PreservesExistingContent(t *testing.T) {
 	original := "# My plan\n\nDo the thing.\n"
 	path := writePlan(t, original)
@@ -181,9 +159,6 @@ func TestAppendToFile_PreservesExistingContent(t *testing.T) {
 	}
 }
 
-// TestStubReview_FullCascade_AppendsAllSections — happy path: 3
-// reviewers, all return bodies, file gets the report appended in
-// canonical order. Validates the end-to-end shape via the stub.
 func TestStubReview_FullCascade_AppendsAllSections(t *testing.T) {
 	plan := "# Plan\n\nBuild X.\n"
 	path := writePlan(t, plan)
@@ -208,14 +183,10 @@ func TestStubReview_FullCascade_AppendsAllSections(t *testing.T) {
 	}
 }
 
-// TestStubReview_OneReviewerFailsDoesNotAbortOthers — a reviewer
-// without a canned body in the stub returns "reviewer offline"; the
-// other two still render. The report includes the ERROR: section.
 func TestStubReview_OneReviewerFailsDoesNotAbortOthers(t *testing.T) {
 	path := writePlan(t, "# Plan\nstuff\n")
 	stub := &stubReview{byRole: map[string]string{
-		"ceo": "CEO says ship.",
-		// eng: missing on purpose → triggers stub's error branch
+		"ceo":    "CEO says ship.",
 		"design": "Design says ship.",
 	}}
 	report, err := stub.drive(path, nil)
@@ -230,8 +201,6 @@ func TestStubReview_OneReviewerFailsDoesNotAbortOthers(t *testing.T) {
 	}
 }
 
-// TestStubReview_RejectsEmptyPlan — empty / whitespace-only plan must
-// error before any LLM call. Avoids paying for reviews of nothing.
 func TestStubReview_RejectsEmptyPlan(t *testing.T) {
 	for _, body := range []string{"", "   \n\n  "} {
 		path := writePlan(t, body)
@@ -243,8 +212,6 @@ func TestStubReview_RejectsEmptyPlan(t *testing.T) {
 	}
 }
 
-// TestStubReview_RejectsMissingPlan — non-existent file must error,
-// not produce a phantom report.
 func TestStubReview_RejectsMissingPlan(t *testing.T) {
 	stub := &stubReview{byRole: map[string]string{"ceo": "x"}}
 	_, err := stub.drive(filepath.Join(t.TempDir(), "nope.md"), nil)
@@ -253,9 +220,6 @@ func TestStubReview_RejectsMissingPlan(t *testing.T) {
 	}
 }
 
-// TestStubReview_SubsetOnlyRunsRequested — when roles is set, only
-// those sections appear. The unrequested reviewer's body must NOT
-// be in the output.
 func TestStubReview_SubsetOnlyRunsRequested(t *testing.T) {
 	path := writePlan(t, "# Plan\nstuff\n")
 	stub := &stubReview{byRole: map[string]string{
@@ -275,9 +239,6 @@ func TestStubReview_SubsetOnlyRunsRequested(t *testing.T) {
 	}
 }
 
-// TestStubReview_Truncation — plan larger than reviewMaxPlanBytes is
-// truncated and the report shows the truncation banner so the reader
-// knows the review didn't see the full file.
 func TestStubReview_Truncation(t *testing.T) {
 	big := strings.Repeat("x", reviewMaxPlanBytes+1024)
 	path := writePlan(t, big)
@@ -291,9 +252,6 @@ func TestStubReview_Truncation(t *testing.T) {
 	}
 }
 
-// TestReviewerSoulsEmbedded — drift guard: each built-in soul must be
-// embedded non-empty AND must mention its role-specific terminology, so
-// a slipped rename of the .md file or accidental empty file fails CI.
 func TestReviewerSoulsEmbedded(t *testing.T) {
 	cases := []struct {
 		name, body, needle string

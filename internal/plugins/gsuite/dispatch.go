@@ -10,12 +10,6 @@ import (
 	"tenant/internal/model"
 )
 
-// Policy gates Workspace actions by blast radius — same shape as the
-// sql/web plugins. Read (search/read/list) is always allowed. Send
-// (gmail_send, calendar_create) LEAVES THE BUILDING (mails people /
-// notifies attendees) so it is denied unless the operator set
-// AllowSend, or a per-action Confirm explicitly approves it. The model
-// cannot change the policy.
 type Policy struct {
 	AllowSend bool
 	Confirm   func(ctx context.Context, action, detail string) bool
@@ -42,7 +36,6 @@ func (p Policy) gate(ctx context.Context, c actionClass, detail string) error {
 		"and was not approved — enable the send flag or confirm. This is a blast-radius boundary, not a bug")
 }
 
-// Dispatcher implements agent.ToolDispatcher for Workspace.
 type Dispatcher struct {
 	svc    *Service
 	policy Policy
@@ -74,7 +67,6 @@ func (d *Dispatcher) Tools() []model.ToolSpec {
 			Parameters: obj(`"days":{"type":"integer","description":"look-ahead window in days (default 7)"}`)},
 		{Name: "calendar_create", Description: "Create a calendar event. GATED: requires operator approval (it notifies attendees). Times are RFC3339, e.g. 2026-05-20T15:00:00Z.",
 			Parameters: obj(`"summary":{"type":"string"},"start":{"type":"string"},"end":{"type":"string"},"attendees":{"type":"array","items":{"type":"string"}},"description":{"type":"string"},"location":{"type":"string"}`, "summary", "start", "end"), Gated: true},
-		// TEN-72: Drive tools. Read-only (classRead) — no policy gate.
 		{Name: "drive_search", Description: "Search the user's Google Drive using Drive's q= query syntax. " +
 			"Examples: `name contains 'auth spec'`; `fullText contains 'rate limiting' and modifiedTime > '2025-01-01'`; " +
 			"`mimeType = 'application/vnd.google-apps.document' and 'me' in owners`. " +
@@ -91,7 +83,6 @@ func (d *Dispatcher) Tools() []model.ToolSpec {
 			"Office docs) return metadata + a tombstone with the webViewLink. Body capped at 64KB.",
 			Parameters: obj(`"id":{"type":"string"}`, "id")},
 
-		// --- Gmail write/extras ---
 		{Name: "gmail_draft", Description: "Save a plain-text email as a DRAFT (does not send). Ungated — drafts stay in the user's mailbox. Use this to prepare an email for the user to review/send.",
 			Parameters: obj(`"to":{"type":"string"},"subject":{"type":"string"},"body":{"type":"string"}`, "subject", "body")},
 		{Name: "gmail_labels", Description: "List the mailbox's labels (id + name + type). Use to resolve a label name to the id gmail_modify needs. System labels (INBOX, UNREAD, STARRED, IMPORTANT, SPAM, TRASH) use their name as their id.",
@@ -101,7 +92,6 @@ func (d *Dispatcher) Tools() []model.ToolSpec {
 		{Name: "gmail_trash", Description: "Move a message to Trash by id (reversible; recoverable ~30 days). GATED. Permanent delete is not exposed.",
 			Parameters: obj(`"id":{"type":"string"}`, "id"), Gated: true},
 
-		// --- Calendar write/extras ---
 		{Name: "calendar_update", Description: "Patch an existing event by id on the primary calendar. GATED (may notify attendees). Only provided fields change. Times are RFC3339, e.g. 2026-05-20T15:00:00Z.",
 			Parameters: obj(`"id":{"type":"string"},"summary":{"type":"string"},"start":{"type":"string"},"end":{"type":"string"},"attendees":{"type":"array","items":{"type":"string"}},"description":{"type":"string"},"location":{"type":"string"}`, "id"), Gated: true},
 		{Name: "calendar_delete", Description: "Delete an event by id from the primary calendar. GATED (cancels the event / notifies attendees).",
@@ -111,7 +101,6 @@ func (d *Dispatcher) Tools() []model.ToolSpec {
 		{Name: "calendar_freebusy", Description: "Query busy time blocks over a look-ahead window. Use to find when the user is free before scheduling.",
 			Parameters: obj(`"days":{"type":"integer","description":"look-ahead window in days (default 7)"},"calendars":{"type":"array","items":{"type":"string"},"description":"calendar ids; omit for primary"}`)},
 
-		// --- Drive write/extras ---
 		{Name: "drive_create", Description: "Create a new text file in Drive. GATED. Provide name + content; optional mime (default text/plain) and folder_id (default My Drive root).",
 			Parameters: obj(`"name":{"type":"string"},"content":{"type":"string"},"mime":{"type":"string","description":"MIME type (default text/plain)"},"folder_id":{"type":"string","description":"parent folder id; omit for root"}`, "name", "content"), Gated: true},
 		{Name: "drive_folder", Description: "Create a new Drive folder. GATED. Provide name; optional parent_id (default My Drive root).",
@@ -227,9 +216,6 @@ func (d *Dispatcher) driveRead(ctx context.Context, args json.RawMessage) (strin
 		return "drive read failed: " + err.Error(), true, nil
 	}
 	body := fc.Body
-	// Dispatcher-layer cap (matches gmail_read's 12 KB) to keep prompt
-	// budget predictable even when the body was already pre-capped at
-	// 64 KB in the plugin layer.
 	const cap = 12000
 	if len(body) > cap {
 		body = body[:cap] + "\n…[truncated at dispatcher]"
@@ -250,8 +236,6 @@ func (d *Dispatcher) driveRead(ctx context.Context, args json.RawMessage) (strin
 	return header + "\n\n" + body, false, nil
 }
 
-// renderDriveList formats a slice of File rows as the compact text
-// table the agent consumes. Mirrors gmailSearch's output style.
 func renderDriveList(files []File) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%d file(s):\n", len(files))
@@ -406,8 +390,6 @@ func (d *Dispatcher) calendarCreate(ctx context.Context, args json.RawMessage) (
 	return fmt.Sprintf("created: %q id=%s %s", ev.Summary, ev.ID, link), false, nil
 }
 
-// --- Gmail write/extras handlers ---
-
 func (d *Dispatcher) gmailDraft(ctx context.Context, args json.RawMessage) (string, bool, error) {
 	var a struct {
 		To, Subject, Body string
@@ -415,7 +397,6 @@ func (d *Dispatcher) gmailDraft(ctx context.Context, args json.RawMessage) (stri
 	if msg, bad := unmarshal(args, &a); bad {
 		return msg, true, nil
 	}
-	// Ungated: a draft stays in the user's mailbox (does not leave the building).
 	id, err := d.svc.Gmail.Draft(ctx, a.To, a.Subject, a.Body)
 	if err != nil {
 		return "gmail draft failed: " + err.Error(), true, nil
@@ -474,8 +455,6 @@ func (d *Dispatcher) gmailTrash(ctx context.Context, args json.RawMessage) (stri
 	}
 	return "trashed message " + a.ID, false, nil
 }
-
-// --- Calendar write/extras handlers ---
 
 func (d *Dispatcher) calendarUpdate(ctx context.Context, args json.RawMessage) (string, bool, error) {
 	var a struct {
@@ -583,8 +562,6 @@ func (d *Dispatcher) calendarFreeBusy(ctx context.Context, args json.RawMessage)
 	}
 	return strings.TrimRight(b.String(), "\n"), false, nil
 }
-
-// --- Drive write/extras handlers ---
 
 func (d *Dispatcher) driveCreate(ctx context.Context, args json.RawMessage) (string, bool, error) {
 	var a struct {

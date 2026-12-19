@@ -9,13 +9,6 @@ import (
 	"tenant/internal/model"
 )
 
-// Mistral implements the Mistral function-call format. Mistral models
-// emit a [TOOL_CALLS] tag followed by a JSON array:
-//
-//	Model output:
-//	  [TOOL_CALLS] [{"name": "search", "arguments": {"q": "go"}}]
-//
-// Tool descriptions in the system prompt use a JSON-schema array.
 type Mistral struct{}
 
 func (Mistral) Name() string { return "mistral" }
@@ -37,8 +30,6 @@ func (Mistral) FormatToolPrompt(tools []model.ToolSpec) (string, error) {
 	return b.String(), nil
 }
 
-// mistralCallRE matches `[TOOL_CALLS]` followed by a JSON array.
-// Greedy on the array body to allow nested {}.
 var mistralCallRE = regexp.MustCompile(`(?s)\[TOOL_CALLS\]\s*(\[.*?\])`)
 
 type mistralCallPayload struct {
@@ -46,12 +37,8 @@ type mistralCallPayload struct {
 	Arguments json.RawMessage `json:"arguments"`
 }
 
-// CleanText is identity: the Mistral format has no reasoning/control
-// artifacts to strip for display.
 func (Mistral) CleanText(s string) string { return s }
 
-// StripToolCalls removes the [TOOL_CALLS][...] block when the safety net
-// extracts it as structured calls.
 func (Mistral) StripToolCalls(s string) string {
 	return strings.TrimSpace(mistralCallRE.ReplaceAllString(s, ""))
 }

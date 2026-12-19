@@ -47,10 +47,8 @@ age-encrypted when you pass --encrypt (a passphrase), --passphrase-file, or
 credentials and keys. The passphrase can also come from
 TENANT_BACKUP_PASSPHRASE.`
 
-// passphraseEnv supplies a backup passphrase without a prompt or a file.
 const passphraseEnv = "TENANT_BACKUP_PASSPHRASE"
 
-// cmdBackup is `tenant backup create|verify|restore` (TEN-305).
 func cmdBackup(ctx context.Context, args []string) error {
 	verb := "create"
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
@@ -70,13 +68,11 @@ func cmdBackup(ctx context.Context, args []string) error {
 	return fmt.Errorf("unknown backup command %q\n%s", verb, backupUsage)
 }
 
-// stringList is a repeatable string flag.
 type stringList []string
 
 func (s *stringList) String() string     { return strings.Join(*s, ",") }
 func (s *stringList) Set(v string) error { *s = append(*s, v); return nil }
 
-// keyFlags are the encryption flags the three verbs share.
 type keyFlags struct {
 	encrypt        bool
 	passphraseFile string
@@ -97,7 +93,6 @@ func (k *keyFlags) bindDecrypt(fs *flag.FlagSet) {
 	fs.Var(&k.identities, "identity", "decrypt with the age private key in this file; repeatable")
 }
 
-// readPassphraseFile returns the first line of path.
 func readPassphraseFile(path string) (string, error) {
 	b, err := os.ReadFile(expandPath(path))
 	if err != nil {
@@ -111,7 +106,6 @@ func readPassphraseFile(path string) (string, error) {
 	return line, nil
 }
 
-// promptPassphrase asks on the terminal without echo; confirm asks twice.
 var promptPassphrase = func(out io.Writer, confirm bool) (string, error) {
 	fd := os.Stdin.Fd()
 	if !xterm.IsTerminal(fd) {
@@ -140,7 +134,6 @@ var promptPassphrase = func(out io.Writer, confirm bool) (string, error) {
 	return string(a), nil
 }
 
-// passphrase resolves one from, in order, the file flag and the environment.
 func (k *keyFlags) passphrase() (string, error) {
 	if k.passphraseFile != "" {
 		return readPassphraseFile(k.passphraseFile)
@@ -148,11 +141,6 @@ func (k *keyFlags) passphrase() (string, error) {
 	return os.Getenv(passphraseEnv), nil
 }
 
-// encryptKeys resolves the keys for a new backup. Public keys win; otherwise
-// a passphrase from --passphrase-file or the environment encrypts, and
-// --encrypt with neither prompts for one. A passphrase in the environment
-// alone is taken as a request for encryption: setting one and getting a
-// plaintext backup would be a nasty surprise.
 func (k *keyFlags) encryptKeys(out io.Writer) (backup.Keys, error) {
 	keys := backup.Keys{Recipients: k.recipients, RecipientFiles: expandAll(k.recipientFiles)}
 	if len(keys.Recipients)+len(keys.RecipientFiles) > 0 {
@@ -174,7 +162,6 @@ func (k *keyFlags) encryptKeys(out io.Writer) (backup.Keys, error) {
 	return keys, nil
 }
 
-// decryptKeys resolves the keys to open a backup with.
 func (k *keyFlags) decryptKeys() (backup.Keys, error) {
 	keys := backup.Keys{IdentityFiles: expandAll(k.identities)}
 	pass, err := k.passphrase()
@@ -193,7 +180,6 @@ func expandAll(paths []string) []string {
 	return out
 }
 
-// parseWithFile parses flags on either side of one positional FILE argument.
 func parseWithFile(fs *flag.FlagSet, args []string) (string, error) {
 	if err := fs.Parse(args); err != nil {
 		return "", err
@@ -211,8 +197,6 @@ func parseWithFile(fs *flag.FlagSet, args []string) (string, error) {
 	return expandPath(file), nil
 }
 
-// defaultBackupName is tenant-backup-<local time>.tar.gz, plus .age when
-// encrypted.
 func defaultBackupName(now time.Time, encrypted bool) string {
 	name := "tenant-backup-" + now.Format("20060102-150405") + ".tar.gz"
 	if encrypted {
@@ -262,13 +246,9 @@ func cmdBackupCreate(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	// So `tenant privacy status` can count the backups a later forget
-	// leaves holding deleted data.
 	if err := privacy.NoteBackup(privacy.Data{DataDir: c.dataDir}, res.Path, res.Manifest.CreatedAt); err != nil {
 		res.Warnings = append(res.Warnings, fmt.Sprintf("could not record this backup for `tenant privacy status`: %v", err))
 	}
-	// A fleet master's plain backup (TEN-532): without its secrets a master
-	// restored from it is a stranger to its machines.
 	if !res.Manifest.Encrypted && exists(fleet.MasterIdentityPath(c.cfgDir)) {
 		res.Warnings = append(res.Warnings, "this Tenant is a fleet master, and a backup that is not encrypted leaves out its fleet certificate, fleet.json and fleet key: "+
 			"a master restored from it is a stranger to its machines (each needs `tenant child rehome`) and cannot read their memory without the recovery identity. Back up with --encrypt")
@@ -304,10 +284,6 @@ func cmdBackupCreate(ctx context.Context, args []string, out io.Writer) error {
 	return nil
 }
 
-// backupOptions is what every backup of this install captures: both dirs,
-// the secrets (an encrypted backup carries them), and the log book
-// (logbook.db by VACUUM INTO, its archives, and its text mirror only when
-// asked for). `backup create` and `update`'s rollback point share it.
 func backupOptions(c *commonFlags, managed []managedSecret, mirror bool) backup.Options {
 	return backup.Options{
 		ConfigDir:     c.cfgDir,
@@ -337,7 +313,7 @@ func printSkipped(out io.Writer, skipped []backup.Skipped) {
 
 func cmdBackupVerify(ctx context.Context, args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("backup verify", flag.ContinueOnError)
-	c := bindCommon(fs) // whose log book records the verify
+	c := bindCommon(fs)
 	var k keyFlags
 	k.bindDecrypt(fs)
 	asJSON := fs.Bool("json", false, "print the report as JSON")
@@ -345,7 +321,7 @@ func cmdBackupVerify(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	c.auditOnly = true // verifying creates and locks nothing
+	c.auditOnly = true
 	if err := c.resolveDirs(); err != nil {
 		return err
 	}
@@ -422,12 +398,11 @@ func cmdBackupRestore(ctx context.Context, args []string, in io.Reader, out io.W
 	if err != nil {
 		return err
 	}
-	// Restore takes the data-dir lock exclusively itself.
 	c.skipDataLock = true
 	if err := c.resolveDirs(); err != nil {
 		return err
 	}
-	defer fileEvents(c)() // into the restored log book
+	defer fileEvents(c)()
 	if lc, err := loadLaunchConfig(c.cfgDir); err == nil {
 		if addr, up := hubAnswering(ctx, lc); up {
 			return fmt.Errorf("a Tenant hub answers at %s; stop it (and the TUI) before restoring", addr)
@@ -450,8 +425,6 @@ func cmdBackupRestore(ctx context.Context, args []string, in io.Reader, out io.W
 	}
 	defer schemas.Close()
 	managed, _ := managedSecrets(c.cfgDir, c.dataDir)
-	// The Security log's anchor from before the restore, which moves the
-	// config dir aside: the head the re-anchor record says was replaced.
 	replaced, _ := readChainHead(chainAnchorPath(c.cfgDir))
 	opts := backup.RestoreOptions{
 		ConfigDir: c.cfgDir,
@@ -482,10 +455,6 @@ func cmdBackupRestore(ctx context.Context, args []string, in io.Reader, out io.W
 		fmt.Fprintln(out, "dry run: the backup restores cleanly; nothing was changed")
 		return nil
 	}
-	// The restored logbook.db's seq counter went back with it: a new store ID
-	// makes every live-tail cursor restart instead of skipping what comes next.
-	// Its Security log gets a re-anchor record (the restored head, the head it
-	// replaced, the backup), so the restore verifies as one, not as tampering.
 	lb := filepath.Join(c.logsRoot(), "logbook.db")
 	if _, err := os.Stat(lb); err == nil {
 		if err := store.Reidentify(lb); err != nil {
@@ -508,14 +477,6 @@ func cmdBackupRestore(ctx context.Context, args []string, in io.Reader, out io.W
 	return nil
 }
 
-// fileEvents gives a one-shot command's events (a backup's, a deletion's) a
-// place in the log book, which only serve and the TUI keep open: they are held
-// in memory while the command runs and appended when it ends, so the command
-// never holds a log file open, not even in a data dir a restore swaps out.
-// Call the func it returns when the command ends.
-//
-// ponytail: a crash mid-command loses its events; drop the buffer once every
-// process writes logbook.db as it goes (TEN-370).
 func fileEvents(c *commonFlags) func() {
 	prev := logs.Default()
 	mem := logs.NewMemory(0)
@@ -524,10 +485,10 @@ func fileEvents(c *commonFlags) func() {
 		logs.Install(prev)
 		entries, _ := mem.Snapshot()
 		if _, err := os.Stat(c.dataDir); err != nil || len(entries) == 0 {
-			return // no install here, as for a backup verified on another machine
+			return
 		}
 		if c.lc == nil {
-			c.lc, _ = loadLaunchConfig(c.cfgDir) // after a restore, the restored one
+			c.lc, _ = loadLaunchConfig(c.cfgDir)
 		}
 		h, err := logs.Open(c.logsRoot(), c.logsOptions())
 		if err != nil {
@@ -541,9 +502,6 @@ func fileEvents(c *commonFlags) func() {
 	}
 }
 
-// hubAnswering reports whether a Tenant dashboard answers at the configured
-// address: a hub started by a Tenant from before the data-dir lock would not
-// hold it, so this is the second guard against restoring under a live hub.
 func hubAnswering(ctx context.Context, lc *launchConfig) (string, bool) {
 	dc := lc.Dashboard
 	if !dc.IsEnabled() && dc.Addr == "" {
@@ -568,8 +526,6 @@ func hubAnswering(ctx context.Context, lc *launchConfig) (string, bool) {
 		return addr, false
 	}
 	resp.Body.Close()
-	// 200, or 401/403 from a dashboard that wants its token: either way a
-	// hub is up.
 	switch resp.StatusCode {
 	case http.StatusOK, http.StatusUnauthorized, http.StatusForbidden:
 		return addr, true
@@ -585,9 +541,6 @@ func secretPaths(managed []managedSecret) []string {
 	return out
 }
 
-// configDirFile reports whether rel, a path inside a directory that is both
-// the config and the data dir (the macOS default), belongs to the config
-// dir. The names come from the same helpers that build the paths.
 func configDirFile(rel string) bool {
 	const base = "cfg"
 	files := []string{
@@ -620,8 +573,6 @@ func configDirFile(rel string) bool {
 	return false
 }
 
-// outsideTenantDirs names what Tenant uses that a backup of its two
-// directories does not reach, so the operator knows to back it up another way.
 func outsideTenantDirs(c *commonFlags) []backup.Skipped {
 	var out []backup.Skipped
 	add := func(path, what string) {
@@ -658,7 +609,6 @@ func isInside(p, root string) bool {
 	return err == nil && (rel == "." || filepath.IsLocal(rel))
 }
 
-// checkBackupFile checks the backed-up files Tenant knows how to read.
 func checkBackupFile(entryPath, path string) (newer, note string, err error) {
 	if entryPath != "config/config.json" {
 		return "", "", nil
@@ -679,8 +629,6 @@ func checkBackupFile(entryPath, path string) (newer, note string, err error) {
 	return "", "", nil
 }
 
-// storeSchemas builds each store's schema, as this binary creates it, in a
-// scratch directory, once per run.
 type storeSchemas struct {
 	dir   string
 	cache map[string]backup.Schema
@@ -696,8 +644,6 @@ func newStoreSchemas() (*storeSchemas, error) {
 
 func (s *storeSchemas) Close() { _ = os.RemoveAll(s.dir) }
 
-// reference opens a fresh store the way Tenant does, so a table a feature
-// creates later (the SME tables in facts.db) is part of the reference too.
 func (s *storeSchemas) reference(ctx context.Context, entryPath string) (backup.Schema, bool, error) {
 	if sc, ok := s.cache[entryPath]; ok {
 		return sc, true, nil
@@ -746,7 +692,7 @@ func (s *storeSchemas) reference(ctx context.Context, entryPath string) (backup.
 		}
 		closeStore = st.Close
 	default:
-		if filepath.Base(entryPath) != "logbook.db" { // wherever logs.dir puts it in the data dir
+		if filepath.Base(entryPath) != "logbook.db" {
 			return nil, false, nil
 		}
 		st, err := store.Open(path, store.Options{})
@@ -766,7 +712,6 @@ func (s *storeSchemas) reference(ctx context.Context, entryPath string) (backup.
 	return sc, true, nil
 }
 
-// quoteArg quotes a path for a copy-paste command line when it has spaces.
 func quoteArg(p string) string {
 	if strings.ContainsAny(p, " \t") {
 		return `"` + p + `"`

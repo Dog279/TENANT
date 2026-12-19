@@ -15,9 +15,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// TEN-401 acceptance: hard-kill a process that joined the kill-on-close job
-// (TerminateProcess, as taskkill /F and a service stop do) and its child dies
-// with it.
 func TestKillChildrenOnExit_HardKillReapsChild(t *testing.T) {
 	if os.Getenv("TENANT_JOB_HELPER") == "1" {
 		killChildrenOnExit()
@@ -57,7 +54,7 @@ func TestKillChildrenOnExit_HardKillReapsChild(t *testing.T) {
 	}
 	defer windows.CloseHandle(h)
 
-	_ = helper.Process.Kill() // TerminateProcess: no cleanup runs
+	_ = helper.Process.Kill()
 	_ = helper.Wait()
 	if ev, _ := windows.WaitForSingleObject(h, 10_000); ev != windows.WAIT_OBJECT_0 {
 		_ = windows.TerminateProcess(h, 1)

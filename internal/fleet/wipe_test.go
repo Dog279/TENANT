@@ -9,12 +9,10 @@ import (
 	"time"
 )
 
-// removals is what a manager told its Removed hook.
 type removals chan bool
 
 func (c removals) hook(m *Manager) { m.cfg.Removed = func(_ Machine, told bool) { c <- told } }
 
-// ended waits for the kid's Run to return, and leaves its answer for stop.
 func (k *kid) ended(what string) error {
 	k.t.Helper()
 	err := soon(k.t, k.done, what)
@@ -22,9 +20,6 @@ func (k *kid) ended(what string) error {
 	return err
 }
 
-// A machine the operator removes while its link is up is not told "revoked",
-// which would stop it with its files: its link closes, it dials again at
-// once and is told "removed". Its record is gone then.
 func TestLinkRemovedWhileOnline(t *testing.T) {
 	told := make(removals, 1)
 	r := newRig(t, told.hook)
@@ -42,14 +37,11 @@ func TestLinkRemovedWhileOnline(t *testing.T) {
 	if _, err := r.store.Machine(id); !errors.Is(err, ErrUnknown) {
 		t.Errorf("the record of a machine that was told is still there: %v", err)
 	}
-	// And nothing lets it back: its certificate is not pinned any more.
 	k.client()
 	k.start()
 	k.await(LinkRejected)
 }
 
-// One removed while it is off is let through the handshake, for that one
-// answer: no call reaches it meanwhile.
 func TestLinkRemovedWhileOffline(t *testing.T) {
 	told := make(removals, 1)
 	r := newRig(t, told.hook)
@@ -79,8 +71,6 @@ func TestLinkRemovedWhileOffline(t *testing.T) {
 	}
 }
 
-// A child whose Tenant is older than the answer is told "revoked", so that
-// it stops, and its record stays as a revoked machine's.
 func TestLinkRemovedOldTenant(t *testing.T) {
 	told := make(removals, 1)
 	r := newRig(t, told.hook)
@@ -104,8 +94,6 @@ func TestLinkRemovedOldTenant(t *testing.T) {
 	}
 }
 
-// A revoked machine has stopped dialing and cannot be told; a record marked
-// to wipe that is not revoked is not a fleet.json this Tenant wrote.
 func TestStoreWipe(t *testing.T) {
 	m := newMaster(t)
 	gone, _ := m.add(t, "gone", StateRevoked)
@@ -126,7 +114,6 @@ func TestStoreWipe(t *testing.T) {
 		if got, _ := m.store.Machine(box.ID); got.State != StateRevoked || !got.Wipe || got.RevokedAt.IsZero() {
 			t.Errorf("a removed %s machine = %+v", state, got)
 		}
-		// Its name is free at once, as a revoked machine's is.
 		if _, err := m.store.CreateEnrollment(m.id.Fingerprint, box.Name, time.Minute, ""); err != nil {
 			t.Errorf("the name of a removed machine is taken: %v", err)
 		}
@@ -141,7 +128,6 @@ func TestStoreWipe(t *testing.T) {
 	}
 }
 
-// The groups a code names stay with it until the machine it enrolled asks.
 func TestStoreEnrollmentGroups(t *testing.T) {
 	m := newMaster(t)
 	if err := m.store.SetEnrollmentGroups("web1", []string{"web"}); !errors.Is(err, ErrUnknown) {
@@ -168,8 +154,6 @@ func TestStoreEnrollmentGroups(t *testing.T) {
 	if got := m.store.EnrollmentGroups(other.ID); got != nil {
 		t.Errorf("a machine whose code named no group = %v", got)
 	}
-	// A reopened store reads them back: the file holds them, until they are
-	// taken, once.
 	if got := Open(m.dir).EnrollmentGroups(mach.ID); !slices.Equal(got, []string{"web", "eu"}) {
 		t.Errorf("read back = %v", got)
 	}

@@ -19,7 +19,6 @@ func TestResearchFilename(t *testing.T) {
 	if strings.ContainsAny(name, " ?!,") {
 		t.Fatalf("filename has unsafe chars: %q", name)
 	}
-	// empty/garbage → still a valid filename.
 	if n := researchFilename("???"); !strings.HasPrefix(n, "research-topic-") {
 		t.Fatalf("empty-ish question should fall back to 'topic': %q", n)
 	}
@@ -54,14 +53,11 @@ func TestWriteWikiReport_RoundTrip(t *testing.T) {
 	if !strings.Contains(got, "## References") {
 		t.Fatalf("report body lost: %s", got)
 	}
-	// No wiki dir → clear error.
 	if _, err := writeWikiReport("", "q", "r"); err == nil {
 		t.Fatal("empty wikiDir should error")
 	}
 }
 
-// sanitizeReport must collapse degenerate "…" floods and strip leading
-// reasoning preambles (the two failure modes we've seen live from aeon-ultimate).
 func TestSanitizeReport_CollapsesDotsFlood(t *testing.T) {
 	flood := "# Title\n\nReal content.\n" + strings.Repeat("...\n", 200) + "\nMore content."
 	got := sanitizeReport(flood)
@@ -98,7 +94,6 @@ The actual report content [1].
 	}
 }
 
-// Non-reasoning, normal output must pass through untouched (don't over-strip).
 func TestSanitizeReport_PreservesNormalOutput(t *testing.T) {
 	normal := "# A Real Report\n\nFinding one [1]. Finding two [2].\n\n## Sources\n[1] https://a\n[2] https://b"
 	got := sanitizeReport(normal)
@@ -107,8 +102,6 @@ func TestSanitizeReport_PreservesNormalOutput(t *testing.T) {
 	}
 }
 
-// normalizeQuestion canonicalizes for cross-cycle dedup (Phase B): case- and
-// whitespace-insensitive, so a reflection can't re-ask an already-covered angle.
 func TestNormalizeQuestion(t *testing.T) {
 	a := normalizeQuestion("  What is   Graphiti?  ")
 	b := normalizeQuestion("what is graphiti?")
@@ -123,19 +116,17 @@ func TestNormalizeQuestion(t *testing.T) {
 	}
 }
 
-// heuristicVague — cheap pre-check for C2's clarifier. Errs toward
-// "specific" so we don't burn LLM calls on obvious queries.
 func TestHeuristicVague(t *testing.T) {
 	vague := []string{
 		"nvidia stock", "graphiti", "rust", "what is x?",
-		"compare alpha bravo", // 3 words, no caps/digits — vague
+		"compare alpha bravo",
 	}
 	specific := []string{
-		"What is the latest closing price of NVDA on the NASDAQ?",      // long
-		"compare Graphiti vs OpenClaw MCP architectures",               // 2 proper nouns
-		"NVDA Q3 2026 earnings call summary",                           // proper noun + digit
-		`research "Hermes 4" on DGX Spark`,                             // quoted phrase
-		"summarize golang.org/x/sync/errgroup error semantics in 2026", // has digit
+		"What is the latest closing price of NVDA on the NASDAQ?",
+		"compare Graphiti vs OpenClaw MCP architectures",
+		"NVDA Q3 2026 earnings call summary",
+		`research "Hermes 4" on DGX Spark`,
+		"summarize golang.org/x/sync/errgroup error semantics in 2026",
 	}
 	for _, q := range vague {
 		if !heuristicVague(q) {
@@ -147,14 +138,11 @@ func TestHeuristicVague(t *testing.T) {
 			t.Errorf("heuristicVague(%q) = true, want false", q)
 		}
 	}
-	// Empty stays "not vague" — we don't prompt on empties (caller rejects).
 	if heuristicVague("") {
 		t.Error("heuristicVague(empty) should be false (caller handles)")
 	}
 }
 
-// extractClarifyQuestions pulls 1-2 question-shaped lines from the model's
-// response. Strips numbering/bullet prefixes. Requires trailing `?`. Caps at 2.
 func TestExtractClarifyQuestions(t *testing.T) {
 	cases := []struct {
 		name string
@@ -210,9 +198,6 @@ func TestExtractClarifyQuestions(t *testing.T) {
 	}
 }
 
-// hasClearSentinel must find a standalone CLEAR anywhere in the response
-// (not just the prefix) because the reasoning-parser fallback can prepend
-// a long thinking block. Must NOT match UNCLEAR, CLEARLY, CLEARED.
 func TestHasClearSentinel(t *testing.T) {
 	hit := []string{
 		"CLEAR",
@@ -226,7 +211,7 @@ func TestHasClearSentinel(t *testing.T) {
 		"CLEARLY ambiguous",
 		"This is unclear, here are some questions?",
 		"Not clear enough — what timeframe?",
-		"CLEARED for analysis", // contains the substring but isn't the sentinel
+		"CLEARED for analysis",
 	}
 	for _, s := range hit {
 		if !hasClearSentinel(s) {
@@ -240,8 +225,6 @@ func TestHasClearSentinel(t *testing.T) {
 	}
 }
 
-// EnrichClarified folds the user's answer into the original question so the
-// planner sees a consistent shape regardless of CLI vs TUI entry point.
 func TestEnrichClarified(t *testing.T) {
 	if got := EnrichClarified("nvidia stock", ""); got != "nvidia stock" {
 		t.Errorf("empty answer should pass through: %q", got)
@@ -249,16 +232,12 @@ func TestEnrichClarified(t *testing.T) {
 	if got := EnrichClarified("nvidia stock", "latest price + Q3 earnings"); !strings.Contains(got, "nvidia stock") || !strings.Contains(got, "Q3 earnings") {
 		t.Errorf("enrichment lost parts: %q", got)
 	}
-	// Trims whitespace on both sides.
 	got := EnrichClarified("  nvidia stock  ", "  Q3 earnings  ")
 	if strings.HasPrefix(got, " ") || strings.HasSuffix(got, " ") {
 		t.Errorf("not trimmed: %q", got)
 	}
 }
 
-// ClarifyNeededError carries the questions + original. The TUI uses errors.As
-// to detect it; the bridge interface ResearchClarifyError is satisfied via
-// ClarifyQuestions() / ClarifyOriginal() methods.
 func TestClarifyNeededError(t *testing.T) {
 	e := &ClarifyNeededError{
 		Question:  "nvidia stock",
@@ -276,18 +255,12 @@ func TestClarifyNeededError(t *testing.T) {
 	if got := e.ClarifyOriginal(); got != "nvidia stock" {
 		t.Errorf("ClarifyOriginal wrong: %q", got)
 	}
-	// 1-question form pluralizes correctly.
 	one := &ClarifyNeededError{Questions: []string{"q?"}}
 	if strings.Contains(one.Error(), "questions") {
 		t.Errorf("1-question form should not pluralize: %q", one.Error())
 	}
 }
 
-// stripToolCallNoise is the orchestrator-level defense against subagents
-// leaking tool-call markup as their "report" — the bug that triggered
-// `research: no usable findings — The provided findings consist solely of a
-// web read tool-call log without any extracted content from the source URL.`
-// Must handle every variant we've seen LIVE.
 func TestStripToolCallNoise(t *testing.T) {
 	cases := []struct {
 		name, in, want string
@@ -333,9 +306,6 @@ func TestStripToolCallNoise(t *testing.T) {
 	}
 }
 
-// looksLikeQuestion filters CoT smuggled in as bulleted "sub-questions" —
-// live trigger: a reflect() response contained "- *Correction:* The prompt
-// says..." which became a researcher's task and produced garbage findings.
 func TestLooksLikeQuestion_RejectsReasoningCoT(t *testing.T) {
 	reject := []string{
 		"*Correction:* The prompt says I need to dig deeper",
@@ -348,7 +318,7 @@ func TestLooksLikeQuestion_RejectsReasoningCoT(t *testing.T) {
 		"Wait, that doesn't match what was asked",
 		"Actually, I should reconsider the framing",
 		"The prompt says I should focus on X but...",
-		strings.Repeat("Long reasoning paragraph that runs on. ", 20), // >300 chars
+		strings.Repeat("Long reasoning paragraph that runs on. ", 20),
 	}
 	for _, item := range reject {
 		if looksLikeQuestion(item) {
@@ -360,7 +330,6 @@ func TestLooksLikeQuestion_RejectsReasoningCoT(t *testing.T) {
 		"How does vLLM optimize PagedAttention on Blackwell?",
 		"Compare DGX Spark to AWS B-series for Hermes inference",
 		"Find benchmarks of Hermes 4 NVFP4 vs FP8",
-		// Capitalized normal sentence — accepted (not all questions end in ?)
 		"Latest pricing for AWS B200 instances",
 	}
 	for _, item := range accept {
@@ -370,8 +339,6 @@ func TestLooksLikeQuestion_RejectsReasoningCoT(t *testing.T) {
 	}
 }
 
-// parseNumberedList must apply the question filter — a bulleted CoT item
-// gets dropped even though the regex matched.
 func TestParseNumberedList_FiltersCoTItems(t *testing.T) {
 	in := "1. What is Hermes 4?\n" +
 		"2. *Correction:* The prompt says I should approach this differently and dig deeper\n" +
@@ -394,7 +361,6 @@ func TestParseNumberedList(t *testing.T) {
 	if got[0] != "What is X?" || got[1] != "How does Y work?" || got[2] != "A bulleted one" {
 		t.Fatalf("parsed wrong: %v", got)
 	}
-	// Prose with no list → empty.
 	if n := parseNumberedList("just some prose, no list here", 5); len(n) != 0 {
 		t.Fatalf("prose should yield no items, got %v", n)
 	}
@@ -409,38 +375,31 @@ func TestSplitSources(t *testing.T) {
 	if srcs[1] != "https://a.com/x" || srcs[2] != "https://b.com/y" {
 		t.Fatalf("sources parsed wrong: %v", srcs)
 	}
-	// No sources block → whole body, empty map.
 	b2, s2 := splitSources("no citations here")
 	if b2 != "no citations here" || len(s2) != 0 {
 		t.Fatalf("no-sources case wrong: %q %v", b2, s2)
 	}
 }
 
-// collapseCitations dedups URLs into one global numbering, rewrites each
-// finding's local markers, skips errored/empty agents, and builds References.
 func TestCollapseCitations(t *testing.T) {
 	results := []TeamResult{
 		{Status: "done", Role: "researcher", Result: "Go is great [1]. Also fast [2].\n## Sources\n[1] https://go.dev\n[2] https://example.com"},
-		{Status: "done", Role: "researcher", Result: "Goroutines are cheap [1].\n## Sources\n[1] https://go.dev"}, // shares go.dev
-		{Status: "error", Role: "researcher", Result: "error: boom"},                                              // skipped
-		{Status: "done", Role: "researcher", Result: "(no result)"},                                               // skipped
+		{Status: "done", Role: "researcher", Result: "Goroutines are cheap [1].\n## Sources\n[1] https://go.dev"},
+		{Status: "error", Role: "researcher", Result: "error: boom"},
+		{Status: "done", Role: "researcher", Result: "(no result)"},
 	}
 	combined, refs := collapseCitations(results)
 
-	// go.dev seen first → global [1]; example.com → global [2].
 	wantRefs := "## References\n[1] https://go.dev\n[2] https://example.com"
 	if refs != wantRefs {
 		t.Fatalf("references =\n%q\nwant\n%q", refs, wantRefs)
 	}
-	// Finding 2's local [1] (go.dev) must renumber to global [1] (same).
 	if !strings.Contains(combined, "Goroutines are cheap [1].") {
 		t.Fatalf("finding 2 marker not preserved/renumbered: %q", combined)
 	}
-	// Finding 1 keeps [1]/[2] (go.dev=1, example.com=2).
 	if !strings.Contains(combined, "Go is great [1]. Also fast [2].") {
 		t.Fatalf("finding 1 markers wrong: %q", combined)
 	}
-	// Two findings rendered, errored/empty skipped.
 	if strings.Count(combined, "### Finding ") != 2 {
 		t.Fatalf("expected 2 findings, got: %q", combined)
 	}
@@ -449,9 +408,6 @@ func TestCollapseCitations(t *testing.T) {
 	}
 }
 
-// C1 — internal sources are first-class citations alongside http(s). The
-// Sources-line parser accepts wiki:<file>, memory:<id>, and any RFC-3986
-// scheme; the dedup keys naturally on the full URI string.
 func TestSplitSources_InternalSchemes(t *testing.T) {
 	rep := `Finding text mixing [1] web and [2] wiki sources, plus [3] memory.
 
@@ -474,8 +430,6 @@ func TestSplitSources_InternalSchemes(t *testing.T) {
 	}
 }
 
-// Mixed web + wiki across two researchers: dedup by full URI (wiki and web
-// can't collide because the URI prefix differs), global numbering preserved.
 func TestCollapseCitations_MixedSchemes(t *testing.T) {
 	results := []TeamResult{
 		{Status: "done", Role: "researcher", Result: "Web claim [1]. Internal note [2].\n## Sources\n[1] https://go.dev\n[2] wiki:notes/go.md"},
@@ -483,12 +437,10 @@ func TestCollapseCitations_MixedSchemes(t *testing.T) {
 	}
 	combined, refs := collapseCitations(results)
 
-	// Order of first sight: https://go.dev (1), wiki:notes/go.md (2), https://example.com (3).
 	want := "## References\n[1] https://go.dev\n[2] wiki:notes/go.md\n[3] https://example.com"
 	if refs != want {
 		t.Fatalf("references mixed-scheme wrong:\n got %q\nwant %q", refs, want)
 	}
-	// Second researcher's local [1] (wiki) must renumber to global [2].
 	if !strings.Contains(combined, "Same wiki note [2].") {
 		t.Fatalf("wiki marker not renumbered to global [2]: %q", combined)
 	}
@@ -497,9 +449,6 @@ func TestCollapseCitations_MixedSchemes(t *testing.T) {
 	}
 }
 
-// Edge case: a "Note:" line in prose inside the Sources block must NOT be
-// misparsed as a source entry (no leading [n], no scheme:// — but does have
-// a colon). Defensive coverage so the regex tightening doesn't flip false.
 func TestSplitSources_IgnoresProseLines(t *testing.T) {
 	rep := `Body text.
 
@@ -516,8 +465,6 @@ Note: this is a prose annotation, not a source.
 	}
 }
 
-// A finding citing a marker with no matching Sources entry leaves it as-is
-// (no panic, no bogus reference).
 func TestCollapseCitations_UnmappedMarker(t *testing.T) {
 	results := []TeamResult{
 		{Status: "done", Role: "researcher", Result: "Claim with a dangling [5] marker and no sources block."},
@@ -531,7 +478,6 @@ func TestCollapseCitations_UnmappedMarker(t *testing.T) {
 	}
 }
 
-// scriptedLLM returns its responses in order, one per Generate call.
 type scriptedLLM struct{ out []*model.GenerateResponse }
 
 func (s *scriptedLLM) Generate(context.Context, model.GenerateRequest) (*model.GenerateResponse, error) {
@@ -544,8 +490,6 @@ func (s *scriptedLLM) GenerateStream(context.Context, model.GenerateRequest) (<-
 }
 func (s *scriptedLLM) TokenCount(context.Context, string) (int, error) { return 0, nil }
 
-// The TEN-480 shape: a model plans out loud, buries a heading in the plan,
-// and runs out of tokens mid-sentence. It must never be saved as the report.
 const planningDump = `We need answer user's request: write final research report ONLY markdown, no preamble.
 Need craft comprehensive well-structured markdown. Need citations [1] exactly as appear.
 Need consider if findings usable: yes.
@@ -586,7 +530,6 @@ func TestSynthesizeReport_RejectsPlanningDump(t *testing.T) {
 	if p := reportProblem(good, "stop"); p != "" {
 		t.Errorf("a real report was rejected: %s", p)
 	}
-	// The offline echo backend replies with one plain line; research still works on it.
 	if p := reportProblem("echo[dev backend]: a stub report", "stop"); p != "" {
 		t.Errorf("the echo backend's reply was rejected: %s", p)
 	}

@@ -14,8 +14,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// sendWindow sends a message the way Windows does at the end of a session
-// and returns the window's answer; it blocks until the window answers.
 func sendWindow(hwnd uintptr, msg uint32, wparam uintptr) uintptr {
 	r, _, _ := procSendMessageW.Call(hwnd, uintptr(msg), wparam, 0)
 	return r
@@ -31,10 +29,6 @@ func newTestSessionWatch(t *testing.T) *sessionWatch {
 	return w
 }
 
-// The logon-task finding (Windows Server 2025, 2026-11-17): a restart or a
-// logoff ended serve without one shutdown step. The end of the session must
-// start the stop, and Windows must not hear "done" before serve has returned,
-// because it may end the process as soon as it does.
 func TestSessionEndStartsTheStopAndWaitsForServe(t *testing.T) {
 	w := newTestSessionWatch(t)
 	if r := sendWindow(w.hwnd, wmQueryEndSession, 0); r != 1 {
@@ -65,7 +59,6 @@ func TestSessionEndStartsTheStopAndWaitsForServe(t *testing.T) {
 	}
 }
 
-// WM_ENDSESSION with wParam 0 says the logoff was cancelled: serve goes on.
 func TestSessionEndCancelledChangesNothing(t *testing.T) {
 	w := newTestSessionWatch(t)
 	sendWindow(w.hwnd, wmEndSession, 0)
@@ -76,7 +69,6 @@ func TestSessionEndCancelledChangesNothing(t *testing.T) {
 	}
 }
 
-// A serve that does not finish in time must not hold the logoff forever.
 func TestSessionEndGivesUpAfterTheWait(t *testing.T) {
 	prev := sessionEndWait
 	sessionEndWait = 200 * time.Millisecond
@@ -100,7 +92,6 @@ func TestSessionEndGivesUpAfterTheWait(t *testing.T) {
 	}
 }
 
-// findWindow is the handle of the serve window for dataDir, 0 for none.
 func findWindow(t *testing.T, dataDir string) uintptr {
 	t.Helper()
 	title, err := windows.UTF16PtrFromString(serveWindowTitle(dataDir))
@@ -111,9 +102,6 @@ func findWindow(t *testing.T, dataDir string) uintptr {
 	return h
 }
 
-// `tenant service stop` and `restart` ask through the window (WM_CLOSE). The
-// ask starts the stop and leaves the window up: serve is still running, and
-// a logoff in the next second must still find it.
 func TestServeWindowTakesAStopRequest(t *testing.T) {
 	dir := t.TempDir()
 	w, err := newSessionWatch(serveWindowTitle(dir))
@@ -124,7 +112,6 @@ func TestServeWindowTakesAStopRequest(t *testing.T) {
 	if h := findWindow(t, dir); h != w.hwnd {
 		t.Fatalf("the window for the data dir is %#x, want %#x", h, w.hwnd)
 	}
-	// The same folder spelled another way is the same install.
 	if h := findWindow(t, strings.ToUpper(dir)+string(filepath.Separator)+"."); h != w.hwnd {
 		t.Errorf("the window was not found under another spelling of the data dir")
 	}
@@ -150,9 +137,6 @@ func TestServeWindowTakesAStopRequest(t *testing.T) {
 	}
 }
 
-// serve reads the helper's lines up to a bound (TEN-535 round three): code a
-// hook runs in the helper must not grow serve's memory with a line that never
-// ends. A line past the bound ends the reading; one within it is read.
 func TestHelperLinesAreBounded(t *testing.T) {
 	endings := 0
 	ending := func() { endings++ }
@@ -167,7 +151,6 @@ func TestHelperLinesAreBounded(t *testing.T) {
 	}
 }
 
-// A command must never stop itself, and finds nothing where no serve runs.
 func TestAskServeToStopWithNoOtherServe(t *testing.T) {
 	if askServeToStop(t.TempDir(), 50*time.Millisecond) {
 		t.Error("asked a serve that does not exist, and it stopped")

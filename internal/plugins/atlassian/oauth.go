@@ -1,13 +1,5 @@
 package atlassian
 
-// oauth.go is Path B: OAuth 2.0 3LO (TEN-59), mirroring the Atlassian connector
-// login. Authorize() runs the one-time browser + localhost-callback flow and
-// caches the token with platform-specific owner-only protection.
-// openOAuthClient() (used by Open) loads the cached
-// token, proactively refreshes it, resolves the cloudId, and builds a client
-// routed at api.atlassian.com/ex/jira/{cloudId} with auto-renewal — so a
-// restart never needs re-login until the refresh token itself is revoked.
-
 import (
 	"context"
 	"crypto/rand"
@@ -31,8 +23,6 @@ import (
 	"tenant/internal/secrets"
 )
 
-// defaultScopes — read+write Jira plus offline_access (REQUIRED for a refresh
-// token, i.e. for the cache to survive a restart).
 var defaultScopes = []string{"read:jira-work", "write:jira-work", "read:jira-user", "offline_access"}
 
 const defaultCallback = "127.0.0.1:8765"
@@ -71,9 +61,6 @@ func oauthConfig(cfg Config) *common.OAuth2Config {
 	}
 }
 
-// fileTokenStore persists the OAuth token using the central secret-storage
-// boundary. Implements oauth2.TokenStore so go-atlassian's auto-renewal
-// writes refreshed tokens straight back to disk.
 type fileTokenStore struct{ path string }
 
 var _ oauth2.TokenStore = fileTokenStore{}
@@ -106,8 +93,6 @@ func (s fileTokenStore) GetRefreshToken(ctx context.Context) (string, error) {
 	return t.RefreshToken, nil
 }
 
-// SetRefreshToken is how go-atlassian's auto-renewal hands back the refresh
-// token it rotated on each renewal, so it logs the refresh.
 func (s fileTokenStore) SetRefreshToken(ctx context.Context, refreshToken string) error {
 	t, err := s.GetToken(ctx)
 	if err != nil || t == nil {
@@ -122,9 +107,6 @@ func (s fileTokenStore) SetRefreshToken(ctx context.Context, refreshToken string
 	return nil
 }
 
-// openOAuthClient loads the cached token, refreshes it, resolves the cloudId,
-// and returns a cloudId-routed auto-renewing client. Non-interactive: errors
-// clearly (telling the operator to run login) when no token is cached.
 func openOAuthClient(ctx context.Context, cfg Config) (*v2.Client, string, error) {
 	store := fileTokenStore{path: tokenPath(cfg)}
 	tok, err := store.GetToken(ctx)
@@ -136,7 +118,6 @@ func openOAuthClient(ctx context.Context, cfg Config) (*v2.Client, string, error
 	}
 	config := oauthConfig(cfg)
 
-	// Bootstrap client just to reach the OAuth2 service (refresh + cloudId).
 	boot, err := v2.New(apiClient, "https://api.atlassian.com", v2.WithOAuth(config))
 	if err != nil {
 		return nil, "", fmt.Errorf("atlassian: oauth bootstrap: %w", err)
@@ -145,7 +126,7 @@ func openOAuthClient(ctx context.Context, cfg Config) (*v2.Client, string, error
 	if err != nil {
 		return nil, "", fmt.Errorf("atlassian: refresh failed (re-run login): %w", err)
 	}
-	if fresh.RefreshToken == "" { // Atlassian may not rotate the refresh token
+	if fresh.RefreshToken == "" {
 		fresh.RefreshToken = tok.RefreshToken
 	}
 	if serr := store.SetToken(ctx, fresh); serr != nil {
@@ -158,10 +139,6 @@ func openOAuthClient(ctx context.Context, cfg Config) (*v2.Client, string, error
 	}
 	site := "https://api.atlassian.com/ex/jira/" + cloudID
 
-	// Option ORDER matters: the token store must be wired BEFORE auto-renewal is
-	// set up, or the library captures a nil store and never writes refreshed/
-	// rotated tokens back to disk (so a restart after rotation forces re-login).
-	// This mirrors go-atlassian's own storage example ordering.
 	c, err := v2.New(apiClient, site,
 		v2.WithOAuth(config),
 		v2.WithTokenStore(store),
@@ -172,8 +149,6 @@ func openOAuthClient(ctx context.Context, cfg Config) (*v2.Client, string, error
 	return c, site, nil
 }
 
-// resolveCloudID picks the Atlassian site's cloudId: the one whose URL matches
-// the configured SiteURL host, else the first accessible resource.
 func resolveCloudID(ctx context.Context, c *v2.Client, accessToken, siteURL string) (string, error) {
 	resources, err := c.OAuth.GetAccessibleResources(ctx, accessToken)
 	if err != nil {
@@ -192,10 +167,6 @@ func resolveCloudID(ctx context.Context, c *v2.Client, accessToken, siteURL stri
 	return resources[0].ID, nil
 }
 
-// Authorize runs the one-time interactive 3LO flow: print the consent URL, spin
-// up the localhost callback, capture the code, exchange it, and cache the token.
-// Returns the resolved site name for confirmation. Blocks until the operator
-// completes consent or ctx is cancelled / the timeout elapses.
 func Authorize(ctx context.Context, cfg Config) (string, error) {
 	if cfg.ClientID == "" {
 		return "", errors.New("atlassian: login requires ClientID (+ ClientSecret)")
@@ -233,8 +204,6 @@ func Authorize(ctx context.Context, cfg Config) (string, error) {
 	return site, nil
 }
 
-// awaitCallbackCode prints the consent URL, serves the localhost callback, and
-// returns the authorization code once the operator consents (state-verified).
 func awaitCallbackCode(ctx context.Context, addr, state, authURL string, open func(string) error) (string, error) {
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -243,16 +212,12 @@ func awaitCallbackCode(ctx context.Context, addr, state, authURL string, open fu
 	return awaitCallbackOn(ctx, ln, state, authURL, open)
 }
 
-// awaitCallbackOn serves the callback on ln, already listening, until the
-// sign-in's answer arrives or ctx ends. It owns ln and closes it.
 func awaitCallbackOn(ctx context.Context, ln net.Listener, state, authURL string, open func(string) error) (string, error) {
 	type result struct {
 		code string
 		err  error
 	}
 	done := make(chan result, 1)
-	// finish hands over the first answer and drops the rest: a second hit
-	// must never block its handler on the full channel.
 	finish := func(res result) {
 		select {
 		case done <- res:
@@ -262,9 +227,6 @@ func awaitCallbackOn(ctx context.Context, ln net.Listener, state, authURL string
 	mux := http.NewServeMux()
 	mux.HandleFunc("/callback", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		// The state is checked first, and a callback without ours is ignored,
-		// error or code: any web page can make the browser open this address,
-		// and must not end the operator's sign-in (REVSEC-6).
 		if subtle.ConstantTimeCompare([]byte(q.Get("state")), []byte(state)) != 1 {
 			http.Error(w, "this isn't the sign-in Tenant is waiting for", http.StatusBadRequest)
 			return
@@ -286,17 +248,12 @@ func awaitCallbackOn(ctx context.Context, ln net.Listener, state, authURL string
 	srv := &http.Server{Handler: mux}
 	httplimits.Configure(srv)
 	go srv.Serve(ln)
-	// Shut down, don't Close: the handler that took the answer may still be
-	// sending the operator's browser its page, and Close would cut it off.
 	defer func() {
 		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(sctx)
 	}()
 
-	// The opener shows the operator the URL where they will see it (the TUI
-	// feed, the terminal) and opens the browser. Without one, or when it
-	// fails, the URL goes to the log instead.
 	slog.Default().Info("atlassian: waiting for the sign-in callback", "source", "plugin.atlassian", "callback", "http://"+ln.Addr().String()+"/callback")
 	if open == nil || open(authURL) != nil {
 		SignInURL.Log(ctx, "url", authURL)

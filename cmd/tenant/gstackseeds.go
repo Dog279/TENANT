@@ -14,7 +14,6 @@ import (
 
 const skillsUsage = "usage: tenant skills <list | show <name> | import <dir> [--trust] | export <name> <dir> | trust <name> | untrust <name> | seed <bundle> | auto [off|on|trusted]>"
 
-// cmdSkills dispatches `tenant skills <subcommand>`.
 func cmdSkills(ctx context.Context, args []string) error {
 	if len(args) < 1 {
 		return fmt.Errorf("%s", skillsUsage)
@@ -31,9 +30,6 @@ func cmdSkills(ctx context.Context, args []string) error {
 	}
 }
 
-// cmdSkillsAuto views or sets the induced-skill auto-accept policy (TEN-152) —
-// the same `improve.auto_accept` config the TUI `/skills auto` toggles. With no
-// mode it prints the current value; otherwise it persists off|on|trusted.
 func cmdSkillsAuto(ctx context.Context, args []string) error {
 	var mode string
 	rest := args
@@ -65,7 +61,7 @@ func cmdSkillsAuto(ctx context.Context, args []string) error {
 		return fmt.Errorf("usage: tenant skills auto <off|on|trusted>")
 	}
 	if mode == "off" {
-		mode = "" // store empty = default-off
+		mode = ""
 	}
 	lc.Improve.AutoAccept = mode
 	if err := lc.Save(c.cfgDir); err != nil {
@@ -79,13 +75,7 @@ func cmdSkillsAuto(ctx context.Context, args []string) error {
 	return nil
 }
 
-// cmdSkillsSeed routes `tenant skills seed <bundle>` through the same
-// AddSkill path the TUI uses, so we get consistent embedding + persistence.
 func cmdSkillsSeed(ctx context.Context, args []string) error {
-	// Strip a leading positional bundle name BEFORE flag.Parse — Go's flag
-	// package stops at the first non-flag arg, which means
-	// `skills seed gstack --backend X` leaves --backend in fs.Args().
-	// Pull the positional off the front so the rest is pure flags.
 	var bundle string
 	rest := args
 	if len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
@@ -97,7 +87,6 @@ func cmdSkillsSeed(ctx context.Context, args []string) error {
 	if err := fs.Parse(rest); err != nil {
 		return err
 	}
-	// Allow either positional OR trailing args (`--backend X gstack`).
 	if bundle == "" {
 		bundle = strings.TrimSpace(strings.Join(fs.Args(), " "))
 	}
@@ -122,7 +111,6 @@ func cmdSkillsSeed(ctx context.Context, args []string) error {
 	sc := skillControl{st: st, emb: emb, agentID: c.agent}
 	n, err := installSkillSeeds(bundle, seedAdder{sc})
 	if err != nil {
-		// Partial success is real here — keep going past per-skill errors.
 		fmt.Printf("seeded %d skill(s) from %q (with errors: %v)\n", n, bundle, err)
 		return err
 	}
@@ -130,27 +118,16 @@ func cmdSkillsSeed(ctx context.Context, args []string) error {
 	return nil
 }
 
-// skillAdder is the minimal interface installSkillSeeds needs — accept-
-// interfaces-return-structs. Both the production skillControl and a test
-// stub satisfy it without dragging the full SkillControl surface.
 type skillAdder interface {
 	AddSkill(name, description, recipe string) error
 }
 
-// seedAdder installs through skillControl but records each skill as a seed
-// (origin and history "seed"), not as one the operator wrote (TEN-298).
 type seedAdder struct{ c skillControl }
 
 func (a seedAdder) AddSkill(name, description, recipe string) error {
 	return a.c.addSkill(name, description, recipe, skills.OriginSeed)
 }
 
-// installSkillSeeds is the bundle installer behind `/skills seed <bundle>`
-// + `tenant skills seed <bundle>`. Routes each seed through the supplied
-// skillAdder so the embedding + persistence path is identical to a
-// manually-added skill. Returns the count installed + the first error
-// encountered (best-effort: keeps going past per-skill errors so a single
-// embedder hiccup doesn't drop the whole bundle).
 func installSkillSeeds(bundle string, sc skillAdder) (int, error) {
 	var seeds []gstackSeedSkill
 	switch strings.ToLower(bundle) {
@@ -173,28 +150,12 @@ func installSkillSeeds(bundle string, sc skillAdder) (int, error) {
 	return installed, firstErr
 }
 
-// GStack seed skills — port Garry Tan's operating discipline (the YC CEO's
-// Claude Code skill bundle) into Tenant's native T4 skill library.
-//
-// These get installed via `/skills seed gstack` (TUI) or `tenant skills seed
-// gstack` (CLI). Idempotent — re-running refreshes any prior installs (same
-// name, same agent → upsert).
-//
-// Each skill is one recipe the agent retrieves into its prompt when the
-// user's query embeds near it. Together they reproduce GStack's "founder
-// taste + staff-engineer rigor" behavior without the external runtime.
-
-// gstackSeedSkill is one row to install. Mirrors the SkillControl.AddSkill
-// shape (the TUI/CLI plumbing path).
 type gstackSeedSkill struct {
 	Name        string
-	Description string // one line — drives retrieval embedding
-	Recipe      string // the full procedure the agent follows when retrieved
+	Description string
+	Recipe      string
 }
 
-// gstackSeeds is the five-card bundle the GSTACK design doc spec'd. Each
-// one is small + composable; the agent retrieves whichever ones match the
-// current task. Add to this list to extend the bundle.
 var gstackSeeds = []gstackSeedSkill{
 	{
 		Name:        "investigate-systematically",

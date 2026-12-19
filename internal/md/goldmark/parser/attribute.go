@@ -8,9 +8,6 @@ import (
 	"tenant/internal/md/goldmark/util"
 )
 
-// ParseAttributes parses attributes into a slice of ast.Attribute.
-// ParseAttributes returns a parsed attributes and true if could parse
-// attributes, otherwise nil and false.
 func ParseAttributes(reader text.Reader) ([]gast.Attribute, bool) {
 	savedLine, savedPosition := reader.Position()
 	reader.SkipSpaces()
@@ -132,7 +129,7 @@ func parseAttributeValue(reader text.Reader) (text.MultiLineValue, bool) {
 }
 
 func parseAttributeQuoted(reader text.Reader, q byte) (text.MultiLineValue, bool) {
-	reader.Advance(1) // skip "/'
+	reader.Advance(1)
 	var lines []text.Segment
 	for {
 		line, seg := reader.PeekLine()
@@ -172,8 +169,6 @@ func parseAttributeUnquoted(reader text.Reader) (text.MultiLineValue, bool) {
 		if util.IsSpace(c) || c == '}' {
 			break
 		}
-		// ", \, >, <, =, `, and ' are not allowed in unquoted HTML attribute values.
-		// But most of implementations ignore this rule, so we also ignore it.
 	}
 	reader.Advance(i)
 	return text.NewMultiLineValueFromIndex(text.NewIndex(seg.Start, seg.Start+i), reader.Decoder()), true
@@ -182,13 +177,11 @@ func parseAttributeUnquoted(reader text.Reader) (text.MultiLineValue, bool) {
 var invalidHTMLAttributeNameByte = func() [256]bool {
 	var t [256]bool
 
-	// ASCII whitespace / control characters.
 	for i := 0; i <= 0x20; i++ {
 		t[i] = true
 	}
 	t[0x7f] = true
 
-	// Forbidden characters.
 	for _, c := range []byte{'"', '\'', '<', '>', '/', '=', '}'} {
 		t[c] = true
 	}

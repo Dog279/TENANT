@@ -12,21 +12,15 @@ import (
 	"tenant/internal/orchestra"
 )
 
-// restSetCall records one SetEnabled / SetPluginEnabled invocation so a test
-// can assert the handler forwarded the right (target, on) pair.
 type restSetCall struct {
 	target string
 	on     bool
 }
 
-// restFakeTools is a ToolControl stand-in for the REST tests. The `rest`
-// prefix keeps it from colliding with fakes in sibling test files added to
-// this package concurrently (ws_test.go / auth_test.go).
 type restFakeTools struct {
 	tools   []ToolInfo
 	plugins []string
 
-	// canned returns for the toggle calls.
 	setRet      int
 	setScope    string
 	setErr      error
@@ -34,11 +28,8 @@ type restFakeTools struct {
 	pluginScope string
 	pluginErr   error
 
-	// setErrFor overrides setErr for specific targets (used by the posture
-	// best-effort test, where one gated tool must error while others succeed).
 	setErrFor map[string]error
 
-	// recorded calls.
 	setCalls    []restSetCall
 	pluginCalls []restSetCall
 }
@@ -59,24 +50,16 @@ func (f *restFakeTools) SetPluginEnabled(label string, on bool) (int, string, er
 	return f.pluginRet, f.pluginScope, f.pluginErr
 }
 
-// newRESTServer builds a Server with the given fake tools. New() wires the
-// REST routes via routes(), so no explicit mount is needed here.
 func newRESTServer(f *restFakeTools) *Server {
 	return New(Config{}, nil, f, nil, agent.NewBroker(0), nil)
 }
 
-// TestRESTTools: GET /api/tools sources `destructive` from the plugin's
-// authoritative Gated flag, NOT a name heuristic. The names are chosen to
-// give the OPPOSITE answer under the old heuristic — a Gated tool named
-// "web.search" must still be destructive=true, and a non-Gated tool named
-// "gmail.send" must be destructive=false — so a regression to name-matching
-// would fail this test.
 func TestRESTTools(t *testing.T) {
 	f := &restFakeTools{
 		tools: []ToolInfo{
-			{Name: "web.search", Plugin: "web", Enabled: true, Gated: true}, // gated → destructive (name says "safe")
-			{Name: "gmail.send", Plugin: "gmail", Enabled: true},            // not gated → safe (name says "send")
-			{Name: "calendar.read", Plugin: "cal", Enabled: true},           // not gated → safe
+			{Name: "web.search", Plugin: "web", Enabled: true, Gated: true},
+			{Name: "gmail.send", Plugin: "gmail", Enabled: true},
+			{Name: "calendar.read", Plugin: "cal", Enabled: true},
 		},
 		plugins: []string{"web", "gmail", "cal"},
 	}
@@ -101,7 +84,6 @@ func TestRESTTools(t *testing.T) {
 		t.Fatalf("len = %d, want 3: %+v", len(got), got)
 	}
 
-	// destructive mirrors Gated, regardless of the tool name.
 	want := map[string]bool{
 		"web.search":    true,
 		"gmail.send":    false,
@@ -114,14 +96,11 @@ func TestRESTTools(t *testing.T) {
 			t.Errorf("%s destructive = %v, want %v", v.Name, v.Destructive, exp)
 		}
 	}
-	// Spot-check passthrough of plugin/enabled.
 	if got[0].Plugin != "web" || !got[0].Enabled {
 		t.Errorf("tool[0] = %+v, want plugin=web enabled=true", got[0])
 	}
 }
 
-// TestRESTSetTool: POST /api/tools/{name} forwards (name, enabled) to
-// SetEnabled and echoes its (changed, scope) result.
 func TestRESTSetTool(t *testing.T) {
 	f := &restFakeTools{setRet: 3, setScope: "plugin:gmail"}
 	s := newRESTServer(f)
@@ -150,8 +129,6 @@ func TestRESTSetTool(t *testing.T) {
 	}
 }
 
-// TestRESTSetToolDisable confirms enabled=false is forwarded faithfully (not
-// defaulted), guarding against a decode that drops the field.
 func TestRESTSetToolDisable(t *testing.T) {
 	f := &restFakeTools{setRet: 1, setScope: "tool"}
 	s := newRESTServer(f)
@@ -169,15 +146,13 @@ func TestRESTSetToolDisable(t *testing.T) {
 	}
 }
 
-// TestRESTSetToolBadJSON: a malformed body is a 400 and never reaches the
-// tool control.
 func TestRESTSetToolBadJSON(t *testing.T) {
 	f := &restFakeTools{}
 	s := newRESTServer(f)
 
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/api/tools/gmail.send",
-		strings.NewReader(`{"enabled":`)) // truncated
+		strings.NewReader(`{"enabled":`))
 	s.Handler().ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusBadRequest {
@@ -188,7 +163,6 @@ func TestRESTSetToolBadJSON(t *testing.T) {
 	}
 }
 
-// TestRESTSetToolError: a SetEnabled error surfaces as a 4xx JSON error.
 func TestRESTSetToolError(t *testing.T) {
 	f := &restFakeTools{setErr: errRestUnknownTool}
 	s := newRESTServer(f)
@@ -210,7 +184,6 @@ func TestRESTSetToolError(t *testing.T) {
 	}
 }
 
-// TestRESTSetPlugin: POST /api/plugins/{label} forwards to SetPluginEnabled.
 func TestRESTSetPlugin(t *testing.T) {
 	f := &restFakeTools{pluginRet: 5, pluginScope: "plugin"}
 	s := newRESTServer(f)
@@ -239,7 +212,6 @@ func TestRESTSetPlugin(t *testing.T) {
 	}
 }
 
-// TestRESTStatus: GET /api/status returns plugins plus enabled/total counts.
 func TestRESTStatus(t *testing.T) {
 	f := &restFakeTools{
 		tools: []ToolInfo{
@@ -280,8 +252,6 @@ func TestRESTStatus(t *testing.T) {
 	}
 }
 
-// TestRESTGetPosture: allow_send is true iff every gated tool is enabled.
-// Non-gated tools never affect the answer.
 func TestRESTGetPosture(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -293,7 +263,7 @@ func TestRESTGetPosture(t *testing.T) {
 			tools: []ToolInfo{
 				{Name: "gmail.send", Plugin: "gmail", Enabled: true, Gated: true},
 				{Name: "fs.delete", Plugin: "fs", Enabled: true, Gated: true},
-				{Name: "web.search", Plugin: "web", Enabled: false}, // non-gated, ignored
+				{Name: "web.search", Plugin: "web", Enabled: false},
 			},
 			want: true,
 		},
@@ -301,8 +271,8 @@ func TestRESTGetPosture(t *testing.T) {
 			name: "one gated disabled -> read-only",
 			tools: []ToolInfo{
 				{Name: "gmail.send", Plugin: "gmail", Enabled: true, Gated: true},
-				{Name: "fs.delete", Plugin: "fs", Enabled: false, Gated: true}, // disabled
-				{Name: "web.search", Plugin: "web", Enabled: true},             // non-gated, ignored
+				{Name: "fs.delete", Plugin: "fs", Enabled: false, Gated: true},
+				{Name: "web.search", Plugin: "web", Enabled: true},
 			},
 			want: false,
 		},
@@ -336,14 +306,12 @@ func TestRESTGetPosture(t *testing.T) {
 	}
 }
 
-// TestRESTSetPosture: POST flips every GATED tool to allow_send via
-// SetEnabled and skips non-gated tools entirely.
 func TestRESTSetPosture(t *testing.T) {
 	f := &restFakeTools{
 		tools: []ToolInfo{
 			{Name: "gmail.send", Plugin: "gmail", Enabled: true, Gated: true},
 			{Name: "fs.delete", Plugin: "fs", Enabled: true, Gated: true},
-			{Name: "web.search", Plugin: "web", Enabled: true}, // non-gated
+			{Name: "web.search", Plugin: "web", Enabled: true},
 			{Name: "calendar.read", Plugin: "cal", Enabled: true},
 		},
 	}
@@ -358,7 +326,6 @@ func TestRESTSetPosture(t *testing.T) {
 		t.Fatalf("status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
 	}
 
-	// Exactly the two gated tools were toggled, each to false.
 	if len(f.setCalls) != 2 {
 		t.Fatalf("SetEnabled called %d times, want 2 (gated only): %+v", len(f.setCalls), f.setCalls)
 	}
@@ -385,17 +352,13 @@ func TestRESTSetPosture(t *testing.T) {
 	}
 }
 
-// TestRESTSetPostureBestEffort: a SetEnabled error on one gated tool is
-// skipped (counted in `skipped`), the others still change, and the request
-// stays 200 — enabling a gated tool of an unconfigured plugin must not fail
-// the whole posture flip.
 func TestRESTSetPostureBestEffort(t *testing.T) {
 	f := &restFakeTools{
 		tools: []ToolInfo{
 			{Name: "gmail.send", Plugin: "gmail", Enabled: false, Gated: true},
-			{Name: "slack.post", Plugin: "slack", Enabled: false, Gated: true}, // will error
+			{Name: "slack.post", Plugin: "slack", Enabled: false, Gated: true},
 			{Name: "fs.delete", Plugin: "fs", Enabled: false, Gated: true},
-			{Name: "web.search", Plugin: "web", Enabled: true}, // non-gated, untouched
+			{Name: "web.search", Plugin: "web", Enabled: true},
 		},
 		setErrFor: map[string]error{"slack.post": errRestUnknownTool},
 	}
@@ -409,7 +372,6 @@ func TestRESTSetPostureBestEffort(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
 	}
-	// All three gated tools were attempted; the non-gated one was not.
 	if len(f.setCalls) != 3 {
 		t.Fatalf("SetEnabled called %d times, want 3 (gated only): %+v", len(f.setCalls), f.setCalls)
 	}
@@ -423,8 +385,6 @@ func TestRESTSetPostureBestEffort(t *testing.T) {
 	}
 }
 
-// TestRESTSetPostureBadJSON: a malformed body is a 400 and never toggles
-// any tool.
 func TestRESTSetPostureBadJSON(t *testing.T) {
 	f := &restFakeTools{
 		tools: []ToolInfo{{Name: "gmail.send", Plugin: "gmail", Enabled: true, Gated: true}},
@@ -433,7 +393,7 @@ func TestRESTSetPostureBadJSON(t *testing.T) {
 
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/api/posture",
-		strings.NewReader(`{"allow_send":`)) // truncated
+		strings.NewReader(`{"allow_send":`))
 	s.Handler().ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusBadRequest {
@@ -444,7 +404,6 @@ func TestRESTSetPostureBadJSON(t *testing.T) {
 	}
 }
 
-// errRestUnknownTool is a sentinel for the error-path test.
 var errRestUnknownTool = restErr("unknown tool")
 
 type restErr string

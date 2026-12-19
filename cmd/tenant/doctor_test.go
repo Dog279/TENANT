@@ -23,20 +23,13 @@ import (
 	"tenant/internal/secrets"
 )
 
-// Each new check is exercised against a synthetic environment — no live
-// network, no model host. The integrity check uses a real SQLite file we
-// deliberately corrupt to exercise the FAIL + --fix paths.
-
-// checkExecSandbox: a line per group of surfaces; WARN, with the reason, when
-// the built-in default fell back to the host; OK when the operator chose the
-// host; FAIL when an enforcing profile's backend is missing.
 func TestDoctor_CheckExecSandbox(t *testing.T) {
 	resetExecProfiles(t)
 	e := &doctorEnv{c: &commonFlags{cfgDir: t.TempDir(), dataDir: t.TempDir(), agent: "main"}}
 	withBuiltinExec(t, "host", "no restricted backend on linux: restricted is macOS-only")
 	r := checkExecSandbox(context.Background(), e)
 	if r.Status != statusWarn || !strings.Contains(r.Detail, "cron-exec, cron-shell: host, unconfined (restricted can't run here: no restricted backend") ||
-		!strings.Contains(r.Detail, "local, discord, telegram, imessage: host, unconfined\n") { // TEN-489: host by choice, no reason
+		!strings.Contains(r.Detail, "local, discord, telegram, imessage: host, unconfined\n") {
 		t.Fatalf("fallback: %s %q", r.Status.tag(), r.Detail)
 	}
 
@@ -60,9 +53,6 @@ func TestDoctor_CheckExecSandbox(t *testing.T) {
 	}
 }
 
-// checkContainerSandbox: SKIP while no surface uses the container backend;
-// FAIL, with the reason and that reason's fix, when one does and the backend
-// cannot run a command (here: no docker CLI).
 func TestDoctor_CheckContainerSandbox(t *testing.T) {
 	resetExecProfiles(t)
 	e := &doctorEnv{c: &commonFlags{cfgDir: t.TempDir(), dataDir: t.TempDir(), agent: "main"}}
@@ -86,13 +76,11 @@ func TestDoctor_CheckContainerSandbox(t *testing.T) {
 	}
 }
 
-// checkLaunchConfig: missing config = OK (defaults), parseable = OK,
-// corrupt = FAIL, active provider missing from map = FAIL.
 func TestDoctor_CheckLaunchConfig(t *testing.T) {
 	cases := []struct {
 		name       string
 		setupLC    *launchConfig
-		writeRaw   string // when set, overwrites config.json with this raw text
+		writeRaw   string
 		wantStatus checkStatus
 		mustDetail string
 	}{
@@ -191,8 +179,6 @@ func TestDoctor_CheckSecretProtection(t *testing.T) {
 		}
 	})
 
-	// TEN-337: the X token cache lives in the data dir, which this check never
-	// looked at, so a loose refresh token sat beside a healthy report.
 	t.Run("loose X token cache in the data dir fails", func(t *testing.T) {
 		cfg, data := t.TempDir(), filepath.Join(t.TempDir(), "data")
 		if err := os.MkdirAll(data, 0o755); err != nil {
@@ -222,8 +208,6 @@ func TestDoctor_CheckSecretProtection(t *testing.T) {
 	})
 }
 
-// managedSecrets lists the MCP caches by reading the directory: a glob would
-// treat a '[' in the config dir path as a pattern and miss them.
 func TestManagedSecretsWithABracketInTheConfigDir(t *testing.T) {
 	cfg := filepath.Join(t.TempDir(), "cfg[dev]")
 	cache := filepath.Join(mcpCacheDir(cfg), "mcp-0123.json")
@@ -246,8 +230,6 @@ func TestManagedSecretsWithABracketInTheConfigDir(t *testing.T) {
 	}
 }
 
-// TEN-337: `tenant oauth-setup gsuite` installs the OAuth client through the
-// secrets package, like the other OAuth files.
 func TestInstallGSuiteOAuthWritesAProtectedFile(t *testing.T) {
 	src := filepath.Join(t.TempDir(), "client.json")
 	client := `{"installed":{"client_id":"fake.apps.googleusercontent.com","client_secret":"fake",` +
@@ -338,8 +320,6 @@ func TestDoctor_CheckPrivatePermissions(t *testing.T) {
 	}
 }
 
-// checkCredentials: corrupt creds → FAIL; keyed provider without secret →
-// WARN; everything OK → OK.
 func TestDoctor_CheckCredentials(t *testing.T) {
 	t.Run("corrupt json", func(t *testing.T) {
 		dir := t.TempDir()
@@ -363,7 +343,6 @@ func TestDoctor_CheckCredentials(t *testing.T) {
 			},
 		}
 		_ = lc.Save(dir)
-		// No credentials.json — Stored=true but secret missing.
 		e := &doctorEnv{c: &commonFlags{cfgDir: dir}, lc: lc}
 		r := checkCredentials(context.Background(), e)
 		if r.Status != statusWarn {
@@ -413,8 +392,6 @@ func TestDoctor_CheckCredentials(t *testing.T) {
 	})
 }
 
-// checkAgentProfiles: every entry must point at a valid provider with a
-// resolvable model + (when keyed) a resolvable secret.
 func TestDoctor_CheckAgentProfiles(t *testing.T) {
 	dir := t.TempDir()
 	lc := &launchConfig{
@@ -422,12 +399,12 @@ func TestDoctor_CheckAgentProfiles(t *testing.T) {
 		Providers: map[string]*providerConfig{
 			"good":     {Kind: "vllm", Endpoint: "http://x", Model: "m"},
 			"keyed":    {Kind: "zai", Auth: authCfg{Mode: "apikey", Stored: true}},
-			"no-model": {Kind: "vllm", Endpoint: "http://x"}, // Model="" + catalog default ""
+			"no-model": {Kind: "vllm", Endpoint: "http://x"},
 		},
 		Agents: map[string]*agentProfile{
 			"valid":            {Provider: "good", Description: "ok"},
 			"ghost-provider":   {Provider: "nonexistent"},
-			"keyed-no-secret":  {Provider: "keyed", Model: "glm-4.6"}, // no creds → no resolvable key
+			"keyed-no-secret":  {Provider: "keyed", Model: "glm-4.6"},
 			"unresolvable-mdl": {Provider: "no-model"},
 		},
 	}
@@ -451,7 +428,6 @@ func TestDoctor_CheckAgentProfiles(t *testing.T) {
 	}
 }
 
-// checkAgentProfiles when there are no agents → SKIP cleanly.
 func TestDoctor_CheckAgentProfiles_NoAgents(t *testing.T) {
 	dir := t.TempDir()
 	lc := &launchConfig{Providers: map[string]*providerConfig{"x": {Kind: "vllm"}}}
@@ -463,8 +439,6 @@ func TestDoctor_CheckAgentProfiles_NoAgents(t *testing.T) {
 	}
 }
 
-// checkDBIntegrity: clean DB → OK. Deliberately-corrupted DB → FAIL with
-// reason. --fix renames corrupt files so the next startup gets fresh.
 func TestDoctor_CheckDBIntegrity(t *testing.T) {
 	t.Run("clean stores", func(t *testing.T) {
 		dir := t.TempDir()
@@ -494,11 +468,7 @@ func TestDoctor_CheckDBIntegrity(t *testing.T) {
 
 	t.Run("corrupt episodes.db → FAIL", func(t *testing.T) {
 		dir := t.TempDir()
-		// Write garbage to where episodes.db lives.
 		_ = os.WriteFile(filepath.Join(dir, "episodes.db"), []byte("not a sqlite file"), 0o644)
-		// Try to open it — SQLite may or may not error here depending on
-		// how lazy the driver is. We want the doctor probe to surface the
-		// issue either way, so wire a manually-opened bad handle.
 		ep, _ := episodic.Open(filepath.Join(dir, "episodes.db"))
 		defer func() {
 			if ep != nil {
@@ -513,7 +483,6 @@ func TestDoctor_CheckDBIntegrity(t *testing.T) {
 	})
 }
 
-// runIntegrityCheck on a healthy DB → "". On a nil handle → useful error.
 func TestDoctor_RunIntegrityCheck(t *testing.T) {
 	dir := t.TempDir()
 	ep, err := episodic.Open(filepath.Join(dir, "episodes.db"))
@@ -529,7 +498,6 @@ func TestDoctor_RunIntegrityCheck(t *testing.T) {
 	}
 }
 
-// checkResearchStore: empty dir is fine; orphan "running" run → WARN.
 func TestDoctor_CheckResearchStore(t *testing.T) {
 	dir := t.TempDir()
 	e := &doctorEnv{c: &commonFlags{dataDir: dir}}
@@ -539,7 +507,6 @@ func TestDoctor_CheckResearchStore(t *testing.T) {
 	}
 }
 
-// checkWikiDir: not configured → SKIP. Configured but missing → FAIL.
 func TestDoctor_CheckWikiDir(t *testing.T) {
 	t.Run("not configured", func(t *testing.T) {
 		e := &doctorEnv{c: &commonFlags{}, lc: &launchConfig{}}
@@ -571,11 +538,8 @@ func TestDoctor_CheckWikiDir(t *testing.T) {
 			t.Errorf("missing dir → FAIL, got %v", r.Status)
 		}
 	})
-	// TEN-24: empty wiki dir silently breaks fitness-004/015/017 and any
-	// real wiki_search query. Doctor must surface WARN with a remediation
-	// hint instead of OK.
 	t.Run("configured but empty → WARN", func(t *testing.T) {
-		wikiDir := t.TempDir() // empty by construction
+		wikiDir := t.TempDir()
 		e := &doctorEnv{c: &commonFlags{}, lc: &launchConfig{
 			Skills: map[string]*skillConfig{"wiki": {Settings: map[string]string{"dir": wikiDir}}},
 		}}
@@ -592,7 +556,6 @@ func TestDoctor_CheckWikiDir(t *testing.T) {
 	})
 }
 
-// checkChrome: web disabled → SKIP. web enabled + chrome present → OK.
 func TestDoctor_CheckChrome(t *testing.T) {
 	t.Run("web disabled", func(t *testing.T) {
 		e := &doctorEnv{c: &commonFlags{}, lc: &launchConfig{
@@ -603,8 +566,6 @@ func TestDoctor_CheckChrome(t *testing.T) {
 			t.Errorf("web disabled → SKIP, got %v", r.Status)
 		}
 	})
-	// The "web enabled" case depends on whether Chrome is installed on the
-	// CI machine — not deterministic. We just verify the function runs.
 	t.Run("web enabled — non-flaky existence check", func(t *testing.T) {
 		e := &doctorEnv{c: &commonFlags{}, lc: &launchConfig{
 			Skills: map[string]*skillConfig{"web": {Enabled: true}},
@@ -616,10 +577,6 @@ func TestDoctor_CheckChrome(t *testing.T) {
 	})
 }
 
-// TEN-72: doctor's checkGSuite must accept the new "oauth" auth mode
-// (added alongside Drive support). The previous switch only validated
-// gcloud + sa — picking oauth would have surfaced a confusing
-// "invalid auth mode" FAIL even when the configuration was correct.
 func TestDoctor_CheckGSuite_OAuthModeAccepted(t *testing.T) {
 	t.Run("oauth + no creds anywhere → FAIL with actionable Fix", func(t *testing.T) {
 		dir := t.TempDir()
@@ -644,9 +601,6 @@ func TestDoctor_CheckGSuite_OAuthModeAccepted(t *testing.T) {
 	})
 	t.Run("oauth + operator-supplied creds_json → proceeds to probe", func(t *testing.T) {
 		dir := t.TempDir()
-		// Don't need real creds; we just want to get PAST the no-creds gate.
-		// The probe itself will fail (no real Google), surfacing as WARN —
-		// that's fine. Key is we don't FAIL on the missing-creds gate.
 		e := &doctorEnv{
 			c: &commonFlags{cfgDir: dir},
 			lc: &launchConfig{
@@ -662,20 +616,12 @@ func TestDoctor_CheckGSuite_OAuthModeAccepted(t *testing.T) {
 			},
 		}
 		r := checkGSuite(context.Background(), e)
-		// Should be WARN (probe couldn't reach Google with fake path) or
-		// OK (impossible with a fake path) — NOT FAIL.
 		if r.Status == statusFail && strings.Contains(r.Detail, "auth mode") {
 			t.Errorf("oauth with operator creds should pass auth-mode check; got FAIL: %q", r.Detail)
 		}
 	})
 }
 
-// checkOSProcesses: any dev/CI environment running this test has `ps`
-// (Unix) or `tasklist` (Windows) on PATH, so the success path is the
-// only one we can verify deterministically. The WARN branch is the
-// minimal-container case (Alpine without procps) — exercised at runtime
-// on those targets, not in unit tests. We assert the function runs and
-// returns either OK (normal) or WARN (rare on a dev box), never FAIL.
 func TestDoctor_CheckOSProcesses(t *testing.T) {
 	r := checkOSProcesses(context.Background(), &doctorEnv{c: &commonFlags{}})
 	if r.Status != statusOK && r.Status != statusWarn {
@@ -685,19 +631,12 @@ func TestDoctor_CheckOSProcesses(t *testing.T) {
 		t.Errorf("WARN should carry a Fix hint, got empty")
 	}
 	if r.Status == statusOK {
-		// Detail should name the resolved binary path.
 		if !strings.Contains(r.Detail, " at ") {
 			t.Errorf("OK detail should report 'tool at /path/...': %q", r.Detail)
 		}
 	}
 }
 
-// checkDiscord: not configured → SKIP; enabled + no token → FAIL.
-// We don't exercise the network-probe paths (OK/WARN) here — they
-// depend on discord.com reachability + a real token, both non-hermetic.
-// The skip and fail paths are what guarantee operator-visible errors
-// when config is wrong; the live-probe paths are operationally useful
-// but tested manually with a real token.
 func TestDoctor_CheckDiscord(t *testing.T) {
 	t.Run("not configured", func(t *testing.T) {
 		e := &doctorEnv{c: &commonFlags{}, lc: &launchConfig{}}
@@ -716,7 +655,6 @@ func TestDoctor_CheckDiscord(t *testing.T) {
 		}
 	})
 	t.Run("enabled but no token", func(t *testing.T) {
-		// Ensure env var is empty for the test.
 		t.Setenv("DISCORD_BOT_TOKEN", "")
 		e := &doctorEnv{c: &commonFlags{cfgDir: t.TempDir()}, lc: &launchConfig{
 			Skills: map[string]*skillConfig{"discord": {Enabled: true}},
@@ -731,10 +669,6 @@ func TestDoctor_CheckDiscord(t *testing.T) {
 	})
 }
 
-// checkX (TEN-67): not configured → SKIP; disabled → SKIP; enabled + no
-// bearer → FAIL with an actionable fix. The live-probe paths (OK/WARN/401)
-// depend on api.x.com reachability + a real bearer, so they're verified
-// manually — the skip/fail tiers are what guarantee operator-visible errors.
 func TestDoctor_CheckX(t *testing.T) {
 	t.Run("not configured", func(t *testing.T) {
 		e := &doctorEnv{c: &commonFlags{}, lc: &launchConfig{}}
@@ -765,13 +699,7 @@ func TestDoctor_CheckX(t *testing.T) {
 	})
 }
 
-// checkDashboard (TEN-81): not configured → SKIP; reachable + 200 → OK;
-// reachable + 401 → FAIL; non-loopback bind without TLS → FAIL
-// (config lint, even with the server down). The OK/FAIL-401 paths use an
-// httptest server addressed via the injectable e.httpc seam.
 func TestDoctor_CheckDashboard(t *testing.T) {
-	// Tri-state Enabled (TEN-86): only an explicit &false with no addr counts
-	// as "disabled" → SKIP the probe. A nil/unset Enabled now defaults ON.
 	t.Run("explicitly disabled → SKIP", func(t *testing.T) {
 		e := &doctorEnv{c: &commonFlags{}, lc: &launchConfig{Dashboard: dashboardConfig{Enabled: boolPtr(false)}}}
 		r := checkDashboard(context.Background(), e)
@@ -780,11 +708,6 @@ func TestDoctor_CheckDashboard(t *testing.T) {
 		}
 	})
 
-	// Default-on: an unset Enabled (nil) means the dashboard auto-launches, so
-	// the check PROBES (doesn't skip) and degrades to WARN when unreachable.
-	// Addr is pinned to a closed loopback port (127.0.0.1:1) so "down" is
-	// deterministic — otherwise the probe hits the real default :9770 and a
-	// dashboard actually running on this box makes the test flaky.
 	t.Run("default-on (nil) probes → WARN when down", func(t *testing.T) {
 		e := &doctorEnv{c: &commonFlags{}, lc: &launchConfig{Dashboard: dashboardConfig{Addr: "127.0.0.1:1"}}}
 		r := checkDashboard(context.Background(), e)
@@ -832,10 +755,6 @@ func TestDoctor_CheckDashboard(t *testing.T) {
 		}
 	})
 
-	// Config lint: a non-loopback bind without TLS must FAIL
-	// even though no server is running (mirrors checkBindPolicy's rule).
-	// Enabled is an explicit &true here — the tri-state default-on would
-	// reach the same lint, but pinning it keeps the test's intent clear.
 	t.Run("non-loopback without TLS → FAIL (config lint)", func(t *testing.T) {
 		e := &doctorEnv{
 			c:  &commonFlags{},
@@ -853,10 +772,6 @@ func TestDoctor_CheckDashboard(t *testing.T) {
 		}
 	})
 
-	// A non-loopback bind WITH TLS+auth passes the lint (then probes — which
-	// here can't connect to the unroutable LAN IP, degrading to WARN, not
-	// FAIL). An already-canceled ctx short-circuits the probe so the test
-	// doesn't wait on the 5s dial timeout — the lint runs before the probe.
 	t.Run("non-loopback with TLS+auth passes the lint", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
@@ -874,12 +789,8 @@ func TestDoctor_CheckDashboard(t *testing.T) {
 	})
 }
 
-// boolPtr returns a pointer to b — for the tri-state dashboardConfig.Enabled
-// (*bool: nil = default on, &false = explicitly off).
 func boolPtr(b bool) *bool { return &b }
 
-// hostPort extracts host:port from an httptest server URL (http://127.0.0.1:NNN)
-// for use as a dashboard Addr.
 func hostPort(t *testing.T, rawURL string) string {
 	t.Helper()
 	u, err := url.Parse(rawURL)
@@ -889,11 +800,6 @@ func hostPort(t *testing.T, rawURL string) string {
 	return u.Host
 }
 
-// checkWikiFreshness: TEN-48 minimal diagnostic.
-// - unconfigured → SKIP
-// - no sidecar yet → OK (first-launch, not a failure)
-// - sidecar fresh (all .md files older) → OK
-// - .md file newer than sidecar → WARN with file listed
 func TestDoctor_CheckWikiFreshness(t *testing.T) {
 	t.Run("not configured", func(t *testing.T) {
 		e := &doctorEnv{c: &commonFlags{dataDir: t.TempDir()}, lc: &launchConfig{}}
@@ -922,12 +828,10 @@ func TestDoctor_CheckWikiFreshness(t *testing.T) {
 	t.Run("sidecar present + all files older → OK", func(t *testing.T) {
 		wikiDir := t.TempDir()
 		dataDir := t.TempDir()
-		// Write the .md file FIRST (old timestamp).
 		mdPath := filepath.Join(wikiDir, "test.md")
 		_ = os.WriteFile(mdPath, []byte("# t"), 0o644)
 		past := time.Now().Add(-1 * time.Hour)
 		_ = os.Chtimes(mdPath, past, past)
-		// Then write the sidecar (newer timestamp = fresh).
 		sidecarPath := sidecarPathFor(wikiDir, dataDir)
 		_ = os.MkdirAll(filepath.Dir(sidecarPath), 0o755)
 		_ = os.WriteFile(sidecarPath, []byte("{}"), 0o644)
@@ -948,13 +852,11 @@ func TestDoctor_CheckWikiFreshness(t *testing.T) {
 	t.Run("file newer than sidecar → WARN with file in detail", func(t *testing.T) {
 		wikiDir := t.TempDir()
 		dataDir := t.TempDir()
-		// Write the sidecar FIRST (old timestamp).
 		sidecarPath := sidecarPathFor(wikiDir, dataDir)
 		_ = os.MkdirAll(filepath.Dir(sidecarPath), 0o755)
 		_ = os.WriteFile(sidecarPath, []byte("{}"), 0o644)
 		past := time.Now().Add(-1 * time.Hour)
 		_ = os.Chtimes(sidecarPath, past, past)
-		// Then write the .md file (newer = stale index).
 		_ = os.WriteFile(filepath.Join(wikiDir, "research-atlassian.md"), []byte("# research"), 0o644)
 
 		e := &doctorEnv{
@@ -974,9 +876,6 @@ func TestDoctor_CheckWikiFreshness(t *testing.T) {
 	})
 }
 
-// sidecarPathFor reproduces the sidecar path formula used by
-// toolmux.go::buildWikiIndex and commands.go::cmdWiki so the test fixture
-// can write a sidecar at the same path the check looks at.
 func sidecarPathFor(wikiDir, dataDir string) string {
 	absVault, _ := filepath.Abs(wikiDir)
 	h := fnv.New64a()
@@ -984,7 +883,6 @@ func sidecarPathFor(wikiDir, dataDir string) string {
 	return filepath.Join(dataDir, "wiki", fmt.Sprintf("%x.json", h.Sum64()))
 }
 
-// TEN-403: a healthy dashboard whose sign-in key is short is a WARN.
 func TestDoctor_CheckDashboardShortKey(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
 	defer srv.Close()

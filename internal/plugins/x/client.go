@@ -7,27 +7,23 @@ import (
 	"strings"
 )
 
-// Tweet is a normalized post.
 type Tweet struct {
 	ID, Text, AuthorID, AuthorHandle, CreatedAt string
 	Likes, Retweets, Replies                    int
 }
 
-// User is a normalized profile.
 type User struct {
 	ID, Username, Name, Description string
 	Followers, Following, Tweets    int
 	Verified                        bool
 }
 
-// --- reads (svc.read) ---
-
 func (s *Service) SearchRecent(ctx context.Context, query string, max int) ([]Tweet, error) {
 	if max <= 0 {
 		max = 10
 	}
 	if max < 10 {
-		max = 10 // X search/recent minimum
+		max = 10
 	}
 	if max > 100 {
 		max = 100
@@ -94,7 +90,7 @@ func (s *Service) UserTimeline(ctx context.Context, username string, max int) ([
 		max = 10
 	}
 	if max < 5 {
-		max = 5 // X users/:id/tweets minimum
+		max = 5
 	}
 	if max > 100 {
 		max = 100
@@ -113,8 +109,6 @@ func (s *Service) UserTimeline(ctx context.Context, username string, max int) ([
 	}
 	return out, nil
 }
-
-// --- writes (svc.user; nil ⇒ no user context) ---
 
 func (s *Service) PostTweet(ctx context.Context, text string) (*Tweet, error) {
 	return s.post(ctx, map[string]any{"text": text}, text)
@@ -167,8 +161,6 @@ func (s *Service) DeleteTweet(ctx context.Context, id string) (bool, error) {
 	}
 	return r.Data.Deleted, nil
 }
-
-// --- X API v2 payload shapes (only what we use) ---
 
 type tweetData struct {
 	ID            string `json:"id"`

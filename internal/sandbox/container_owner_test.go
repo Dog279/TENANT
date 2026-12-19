@@ -31,7 +31,6 @@ func TestFolderOwnerLets(t *testing.T) {
 }
 
 func TestOwnerNoteFor(t *testing.T) {
-	// Tenant as root, the image's user, a folder root made.
 	n := ownerNoteFor("/srv/data", folderOwner{uid: 0, gid: 0, mode: 0o755}, "65532:65532", 65532, 65532)
 	for _, want := range []string{
 		"ran as uid:gid 65532:65532, and /srv/data belongs to uid:gid 0:0 with mode 0755",
@@ -46,7 +45,6 @@ func TestOwnerNoteFor(t *testing.T) {
 	if strings.Contains(n, "inside the container") {
 		t.Errorf("the note speaks of a mapping where the ids are the same:\n%s", n)
 	}
-	// An engine that maps ids: the line to paste names the id on this machine.
 	n = ownerNoteFor("/home/pat/my project", folderOwner{uid: 1001, gid: 1002, mode: 0o700}, "65532:65532", 231067, 231067)
 	for _, want := range []string{
 		"uid:gid 65532:65532 inside the container, which is uid 231067 on this machine",
@@ -56,7 +54,6 @@ func TestOwnerNoteFor(t *testing.T) {
 			t.Errorf("the note lacks %q:\n%s", want, n)
 		}
 	}
-	// Nothing to say where the mode lets the user in, or a list might.
 	if n := ownerNoteFor("/w", folderOwner{uid: 1000, gid: 1000, mode: 0o755}, "1000:1000", 1000, 1000); n != "" {
 		t.Errorf("a note for a folder its user can write: %s", n)
 	}
@@ -81,9 +78,6 @@ func TestShellQuote(t *testing.T) {
 	}
 }
 
-// GiveScratch changes nothing for a backend whose commands are Tenant's own
-// user, and nothing as anyone but root: who owns a folder is then already
-// right, or not Tenant's to change.
 func TestGiveScratchLeavesAFolderAloneUnlessTenantIsRoot(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("this test is for an account that cannot give a folder away")

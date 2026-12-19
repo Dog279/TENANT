@@ -12,9 +12,6 @@ import (
 	"tenant/internal/model"
 )
 
-// What the model is given of a connector's result: its text; the structured
-// content as JSON when no text says the same; a line for each block it is not
-// shown. And a tool's declared return shape rides on its spec (TEN-685).
 func TestResultGivesStructuredContentAndNamesDroppedBlocks(t *testing.T) {
 	ctx := context.Background()
 	results := map[string]*mcp.CallToolResult{

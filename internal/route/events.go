@@ -2,8 +2,6 @@ package route
 
 import "tenant/internal/logs/event"
 
-// Events is the prompt router (docs/EVENTS.md). Each decision's event carries
-// its decision_id, the id of its row in route-decisions.jsonl.
 var Events = event.NewProvider("route", "route")
 
 var Decided = Events.Event(1001, event.Info, "Decision", "Route decision {decision_id}: {summary}", "decision_id", "summary", "mode", "status", "tier", "role", "profile", "reason", "agent", "session", "endpoint", "model", "latency_ms").

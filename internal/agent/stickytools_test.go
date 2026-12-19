@@ -11,8 +11,6 @@ import (
 	"tenant/internal/model"
 )
 
-// rotatingReg ranks a different top-2 on every Search, like an embedding
-// ranker seeing a new query each turn.
 type rotatingReg struct {
 	specs []model.ToolSpec
 	n     int
@@ -33,9 +31,6 @@ func (r *rotatingReg) Search(context.Context, []float32, int) ([]model.ToolSpec,
 	return picks, nil
 }
 
-// TEN-505: the tools array a session sends only grows, in a stable order, so
-// it stays byte-identical turn to turn unless a new tool is added; a cleared
-// context ranks afresh, and per_turn_tool_ranking restores the old behaviour.
 func TestTurn_StickyToolSet(t *testing.T) {
 	for _, perTurn := range []bool{false, true} {
 		t.Run(fmt.Sprintf("per_turn=%v", perTurn), func(t *testing.T) {
@@ -63,7 +58,7 @@ func TestTurn_StickyToolSet(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			for range 5 { // ranks ab, bc, cd, de, ea
+			for range 5 {
 				turn()
 			}
 			want := [][]string{{"a", "b"}, {"a", "b", "c"}, {"a", "b", "c", "d"}, {"a", "b", "c", "d", "e"}, {"a", "b", "c", "d", "e"}}
@@ -76,7 +71,7 @@ func TestTurn_StickyToolSet(t *testing.T) {
 				}
 			}
 			a.ClearContext()
-			turn() // ranks ab again, from scratch
+			turn()
 			if got := sent[len(sent)-1]; !slices.Equal(got, []string{"a", "b"}) {
 				t.Errorf("after /clear tools = %v, want [a b]", got)
 			}
@@ -84,7 +79,6 @@ func TestTurn_StickyToolSet(t *testing.T) {
 	}
 }
 
-// scriptedReg returns a scripted pick list per Search call.
 type scriptedReg struct {
 	rotatingReg
 	script [][]string
@@ -100,9 +94,6 @@ func (r *scriptedReg) Search(context.Context, []float32, int) ([]model.ToolSpec,
 	return out, nil
 }
 
-// A ranker fallback (the whole catalog back, e.g. the query embedding failed)
-// is sent that turn but never sticks, so one blip can't pin the full catalog
-// for the rest of the session.
 func TestTurn_StickyToolSetIgnoresRankerFallback(t *testing.T) {
 	reg := &scriptedReg{script: [][]string{{"a", "b"}, {"a", "b", "c", "d", "e"}, {"c", "d"}}}
 	for _, n := range []string{"a", "b", "c", "d", "e"} {

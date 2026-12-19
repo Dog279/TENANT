@@ -14,9 +14,6 @@ import (
 	"tenant/internal/plugins/wiki"
 )
 
-// fakeEmbedder: deterministic feature-hash so "shared words → closer
-// vectors". No network — same fakes-for-logic discipline used
-// everywhere; real Nomic is exercised by `tenant wiki` live.
 type fakeEmbedder struct {
 	calls int
 	dim   int
@@ -25,11 +22,6 @@ type fakeEmbedder struct {
 func (f *fakeEmbedder) Embed(_ context.Context, texts []string) ([][]float32, error) {
 	f.calls++
 	if f.dim == 0 {
-		// 256, not 64: at 64 dims FNV collisions dominate ~7-token
-		// notes and an unrelated note can out-cosine the right one —
-		// the fake would violate its own "shared words → closer
-		// vectors" contract. 256 makes it a faithful proxy (real
-		// Nomic is 768). Verified empirically before picking this.
 		f.dim = 256
 	}
 	out := make([][]float32, len(texts))
@@ -85,7 +77,7 @@ func TestReindex_AndSearch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Reindex: %v", err)
 	}
-	if n != 3 { // go.md, notes/python.md, readme.txt — .obsidian skipped
+	if n != 3 {
 		t.Fatalf("indexed %d files, want 3", n)
 	}
 	if ch == 0 {
@@ -117,7 +109,6 @@ func TestReindex_Incremental(t *testing.T) {
 	}
 	callsAfterFirst := fe.calls
 
-	// No changes → reindex embeds nothing new.
 	if _, ch, err := ix.Reindex(context.Background()); err != nil || ch != 0 {
 		t.Fatalf("clean reindex should embed 0, got ch=%d err=%v", ch, err)
 	}
@@ -125,8 +116,7 @@ func TestReindex_Incremental(t *testing.T) {
 		t.Errorf("clean reindex called embedder again (%d→%d)", callsAfterFirst, fe.calls)
 	}
 
-	// Modify one file (bump mtime + content) → only that one re-embeds.
-	time.Sleep(1100 * time.Millisecond) // mtime has 1s resolution
+	time.Sleep(1100 * time.Millisecond)
 	writeNote(t, root, "a.md", "alpha content CHANGED with new words")
 	files, ch, err := ix.Reindex(context.Background())
 	if err != nil {
@@ -136,7 +126,6 @@ func TestReindex_Incremental(t *testing.T) {
 		t.Fatalf("expected 2 files, >0 chunks re-embedded; got files=%d ch=%d", files, ch)
 	}
 
-	// Delete b.md → it drops out of List + search.
 	if err := os.Remove(filepath.Join(root, "b.md")); err != nil {
 		t.Fatal(err)
 	}
@@ -159,8 +148,6 @@ func TestEmbedderMismatch_ForcesRebuild(t *testing.T) {
 	if _, _, err := ix1.Reindex(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	// Reopen with a DIFFERENT embedder id → stored vecs unusable →
-	// load() must discard, Search rebuilds from scratch.
 	feB := &fakeEmbedder{}
 	ix2, err := wiki.New(root, side, "embedderB/128", feB)
 	if err != nil {
@@ -178,7 +165,6 @@ func TestEmbedderMismatch_ForcesRebuild(t *testing.T) {
 }
 
 func TestSidecarIsPlainReadableJSON(t *testing.T) {
-	// The whole point of the Karpathy design: you can `cat` the index.
 	root := t.TempDir()
 	side := filepath.Join(t.TempDir(), "idx.json")
 	ix, err := wiki.New(root, side, "fake/256", &fakeEmbedder{})
@@ -204,8 +190,6 @@ func TestSidecarIsPlainReadableJSON(t *testing.T) {
 		t.Error("sidecar missing embedder fingerprint")
 	}
 }
-
-// --- dispatcher / safety ---
 
 func call(name string, args map[string]any) model.ToolCall {
 	b, _ := json.Marshal(args)
@@ -289,14 +273,9 @@ func TestTools(t *testing.T) {
 	}
 }
 
-// Graph expansion: a note that links to another should drag that
-// neighbour into the results even when the neighbour's own text barely
-// matches the query — with Via set so the provenance is visible.
 func TestSearch_GraphExpansionPullsLinkedNote(t *testing.T) {
 	ix, root, _ := mkIndex(t)
-	// "alpha" matches the query strongly and links to [[Beta]].
 	writeNote(t, root, "alpha.md", "# Alpha\nquantum entanglement teleportation qubits.\nSee also [[Beta]].")
-	// "beta" shares NO words with the query — only the link connects it.
 	writeNote(t, root, "beta.md", "# Beta\nrutabaga marmalade accordion.")
 	if _, _, err := ix.Reindex(context.Background()); err != nil {
 		t.Fatal(err)
@@ -322,8 +301,6 @@ func TestSearch_GraphExpansionPullsLinkedNote(t *testing.T) {
 	}
 }
 
-// wiki_links exposes the Obsidian graph (forward + back + tags) and
-// resolves aliases; unknown notes are refused.
 func TestDispatch_WikiLinks(t *testing.T) {
 	ix, root, _ := mkIndex(t)
 	writeNote(t, root, "hub.md", "# Hub\n#core #area/x\nlinks [[Spoke]] and [[By Its Alias]].")
@@ -343,21 +320,16 @@ func TestDispatch_WikiLinks(t *testing.T) {
 			t.Errorf("wiki_links missing %q in:\n%s", want, out)
 		}
 	}
-	// Backlink direction: spoke is linked FROM hub.
 	out, _, _ = d.Dispatch(context.Background(), call("wiki_links", map[string]any{"file": "spoke.md"}))
 	if !strings.Contains(out, "linked from: hub.md") {
 		t.Errorf("backlink not reported: %q", out)
 	}
-	// Unknown note refused.
 	out, isErr, _ = d.Dispatch(context.Background(), call("wiki_links", map[string]any{"file": "nope.md"}))
 	if !isErr {
 		t.Errorf("unknown note must be refused, got: %q", out)
 	}
 }
 
-// Virtual links (TEN-135): two notes with near-identical CONTENT but NO manual
-// [[links]] must auto-derive a semantic edge; an unrelated note must not. This
-// is what keeps the graph alive on a vault the author never hand-linked.
 func TestVirtualLinks_DiscoversSemanticNeighbours(t *testing.T) {
 	ix, root, _ := mkIndex(t)
 	writeNote(t, root, "mem-a.md", "# Memory\nvector embedding similarity cosine retrieval paging fusion")
@@ -368,7 +340,6 @@ func TestVirtualLinks_DiscoversSemanticNeighbours(t *testing.T) {
 	}
 	d := wiki.NewDispatcher(ix)
 
-	// suggest_links surfaces the unlinked semantic neighbour, not the stranger.
 	out, isErr, _ := d.Dispatch(context.Background(), call("wiki_suggest_links", map[string]any{"file": "mem-a.md"}))
 	if isErr {
 		t.Fatalf("suggest_links errored: %q", out)
@@ -380,25 +351,18 @@ func TestVirtualLinks_DiscoversSemanticNeighbours(t *testing.T) {
 		t.Errorf("unrelated off.md must NOT be suggested:\n%s", out)
 	}
 
-	// wiki_links exposes the virtual edge with a score.
 	out, _, _ = d.Dispatch(context.Background(), call("wiki_links", map[string]any{"file": "mem-a.md"}))
 	if !strings.Contains(out, "virtual:") || !strings.Contains(out, "mem-b.md") {
 		t.Errorf("wiki_links should show a virtual edge to mem-b.md:\n%s", out)
 	}
 
-	// The unrelated note is genuinely isolated.
 	if vls := ix.VirtualLinks("off.md"); len(vls) != 0 {
 		t.Errorf("off.md should have no virtual links, got %+v", vls)
 	}
 }
 
-// Graph expansion must traverse a VIRTUAL edge, not just manual links: a note
-// whose own query score is below the anchor floor still rides along on a
-// semantic edge to a strong anchor, with Via set for provenance.
 func TestSearch_VirtualExpansionPullsNeighbour(t *testing.T) {
 	ix, root, _ := mkIndex(t)
-	// Shared body ⇒ a virtual edge. The query word lives ONLY in anchor's
-	// heading, so neighbour matches the query weakly and is not an anchor.
 	writeNote(t, root, "anchor.md", "# Quantumxyz\nshared body alpha beta gamma")
 	writeNote(t, root, "neighbour.md", "# Mundane\nshared body alpha beta gamma")
 	if _, _, err := ix.Reindex(context.Background()); err != nil {
@@ -425,8 +389,6 @@ func TestSearch_VirtualExpansionPullsNeighbour(t *testing.T) {
 	}
 }
 
-// suggest_links surfaces only the connections NOT already made: a semantically
-// similar note already [[linked]] is excluded; a similar unlinked one is shown.
 func TestDispatch_SuggestLinks_ExcludesManual(t *testing.T) {
 	ix, root, _ := mkIndex(t)
 	writeNote(t, root, "hub.md", "# Hub\nalpha beta gamma delta epsilon zeta eta theta\nSee [[spoke1]].")
@@ -448,9 +410,6 @@ func TestDispatch_SuggestLinks_ExcludesManual(t *testing.T) {
 	}
 }
 
-// An older on-disk index format must be discarded (vectors built with
-// a different embed-text recipe are unusable) — same discipline as the
-// embedder-mismatch rebuild.
 func TestIndexFormatBump_ForcesRebuild(t *testing.T) {
 	root := t.TempDir()
 	side := filepath.Join(t.TempDir(), "idx.json")
@@ -459,7 +418,6 @@ func TestIndexFormatBump_ForcesRebuild(t *testing.T) {
 	if _, _, err := ix1.Reindex(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	// Downgrade the persisted format on disk.
 	b, _ := os.ReadFile(side)
 	var f map[string]any
 	if err := json.Unmarshal(b, &f); err != nil {

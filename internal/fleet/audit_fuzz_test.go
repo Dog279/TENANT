@@ -11,7 +11,6 @@ import (
 	"time"
 )
 
-// auditSeed is a log of six records that verifies.
 func auditSeed(tb testing.TB) []byte {
 	var out []byte
 	prev := auditStart
@@ -33,9 +32,6 @@ func auditSeed(tb testing.TB) []byte {
 	return out
 }
 
-// A line of the audit log is read from the disk, where anything may have
-// been written. What parses is a record and writes back as the same record;
-// its line for the system log is one line of plain ASCII.
 func FuzzAuditRecord(f *testing.F) {
 	for _, line := range bytes.Split(bytes.TrimSpace(auditSeed(f)), []byte("\n")) {
 		f.Add(line)
@@ -47,7 +43,6 @@ func FuzzAuditRecord(f *testing.F) {
 		`{"seq":1,"time":"2026-11-18T12:00:00Z","event":"done","call":"c\n","tool":"a b=\"c\"","outcome":"ok\u0000","prev":"` + auditStart + `"}`,
 		`{"seq":1,"time":"2026-11-18T12:00:00Z","event":"call","asked":[{"action":"a","answer":"b","why":"c","more":1}],"prev":"` + auditStart + `"}`,
 		strings.Repeat(`[`, 5000),
-		// Found by this fuzzer: keys in another case, an empty list, an hour of one digit.
 		`{"SEQ":1,"time":"0000-01-01T0:00:00Z","event":"done","Asked":[],"prev":"` + auditStart + `"}`,
 		`{"seq":1,"time":"2026-11-18T12:00:00Z","event":"call","call":"c","tool":"` + strings.Repeat("t", maxAuditLine) + `","prev":"` + auditStart + `"}`,
 	} {
@@ -69,8 +64,6 @@ func FuzzAuditRecord(f *testing.F) {
 		if err != nil {
 			t.Fatalf("a parsed record does not encode: %v", err)
 		}
-		// A record written back may be longer than a record (escapes), which
-		// only this log's own writer has to care about.
 		if len(back) <= maxAuditLine {
 			again, err := parseAuditRecord(back)
 			if err != nil || !again.Time.Equal(rec.Time) {
@@ -78,7 +71,7 @@ func FuzzAuditRecord(f *testing.F) {
 			}
 			again.Time = rec.Time
 			if len(rec.Asked) == 0 {
-				rec.Asked = nil // an empty list is written as no list
+				rec.Asked = nil
 			}
 			if !reflect.DeepEqual(again, rec) {
 				t.Fatalf("written back and read again it is %+v, not %+v", again, rec)
@@ -92,10 +85,6 @@ func FuzzAuditRecord(f *testing.F) {
 	})
 }
 
-// A whole log file from the disk. The line reader, which holds no line
-// longer than a record in memory, must agree with a plain split of the
-// bytes; and where the verifier finds nothing wrong, the opener stands at
-// the same place and the record it writes next keeps the log verifying.
 func FuzzAuditLog(f *testing.F) {
 	seed := auditSeed(f)
 	lines := bytes.Split(bytes.TrimSuffix(seed, []byte("\n")), []byte("\n"))
@@ -103,16 +92,16 @@ func FuzzAuditLog(f *testing.F) {
 	f.Add([]byte{})
 	f.Add([]byte("\n"))
 	f.Add([]byte("\n\n\n"))
-	f.Add(seed[:len(seed)-1])                                      // the last newline missing
-	f.Add(append(bytes.Clone(seed), `{"seq":4,"time":"2026-`...))  // a torn write
-	f.Add(append(append(bytes.Clone(seed), "torn\n"...), seed...)) // a second chain after a line
-	f.Add(bytes.Join([][]byte{lines[0], lines[2]}, []byte("\n")))  // a record removed
+	f.Add(seed[:len(seed)-1])
+	f.Add(append(bytes.Clone(seed), `{"seq":4,"time":"2026-`...))
+	f.Add(append(append(bytes.Clone(seed), "torn\n"...), seed...))
+	f.Add(bytes.Join([][]byte{lines[0], lines[2]}, []byte("\n")))
 	f.Add(bytes.Join([][]byte{lines[1], lines[0], lines[2]}, []byte("\n")))
 	f.Add(bytes.ReplaceAll(seed, []byte("\n"), []byte("\r\n")))
 	f.Add(bytes.Replace(seed, []byte("uptime"), []byte("upside"), 1))
 	f.Add(append(bytes.Repeat([]byte("x"), maxAuditLine+1), '\n'))
 	f.Add(append(append(bytes.Repeat([]byte("x"), 3*maxAuditLine), '\n'), seed...))
-	f.Add(bytes.Repeat([]byte("y"), 33<<10)) // longer than the reader's buffer, no newline
+	f.Add(bytes.Repeat([]byte("y"), 33<<10))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		type read struct {
 			line []byte
@@ -162,7 +151,7 @@ func FuzzAuditLog(f *testing.F) {
 			t.Fatalf("the verifier ends at record %d, line %s; the opener at %d, %s", c.sum.Last, at, seq, prev)
 		}
 		if seq == ^uint64(0) {
-			return // no number is left for a next record
+			return
 		}
 		next := must(encode(AuditRecord{Seq: seq + 1, Time: time.Unix(1, 0).UTC(), Event: AuditCall, Call: "c", Tool: "t", Prev: prev}))(t)
 		if err := c.line("next", next, sum256(next)); err != nil {
@@ -171,11 +160,6 @@ func FuzzAuditLog(f *testing.F) {
 	})
 }
 
-// child.json again (FuzzParseChild has the rest of it), seeded for the list
-// this stage added: secret_paths, the operator's own additions to what the
-// file tools refuse. What is accepted is a list of distinct absolute paths
-// that survives a save; anything else refuses the whole file, since a child
-// that misreads the list would read a file its operator closed.
 func FuzzParseChildSecretPaths(f *testing.F) {
 	good := `{"version":1,"id":"m0123456789abcdef","name":"box","master_addresses":["10.0.0.1:7443"],"master_fingerprint":"` + fuzzPrint +
 		`","sandbox":"host","ceiling":"read-only","secret_paths":["/srv/vault","/home/*/app/token.json"]}`

@@ -8,8 +8,6 @@ import (
 	"testing"
 )
 
-// A child's own unit: an account's, or with --system the machine's, started
-// at boot as root. Both run `tenant child run` on the child's directory.
 func TestChildUnitLinux(t *testing.T) {
 	user, err := childSpecFor("linux", "/home/jane doe/.local/bin/tenant", "/home/jane doe/.config/tenant/child", false)
 	if err != nil {

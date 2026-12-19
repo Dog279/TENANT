@@ -8,12 +8,6 @@ import (
 	"tenant/internal/improve"
 )
 
-// formatSelfImproveFeedLine must:
-//   - DROP runs that did nothing (no error, no change) — these used to
-//     spam the activity feed every 10 minutes with "processed 0 episodes"
-//     and "user profile: no new facts" for no operator value
-//   - SHOW runs that errored — the operator needs to know
-//   - SHOW runs that actually changed something — the actual improvement
 func TestFormatSelfImproveFeedLine(t *testing.T) {
 	cases := []struct {
 		name        string
@@ -58,9 +52,6 @@ func TestFormatSelfImproveFeedLine(t *testing.T) {
 			mustContain: "self-improve: distill — processed 5 episodes",
 		},
 		{
-			// The eval reports Changed=false BY CONTRACT (it observes, never
-			// mutates) — but its score is the regression gate, so the quiet-
-			// feed filter must NOT eat it (TEN-196: /eval now was a black box).
 			name: "eval result surfaces despite Changed=false",
 			rec: improve.JobRunRecord{
 				JobName: "eval-nightly",
@@ -118,19 +109,14 @@ func TestFormatSelfImproveFeedLine(t *testing.T) {
 	}
 }
 
-// Drift guard: the three known job names must ALL behave the same way
-// (no special-casing). If we ever add a new job, the rule still applies
-// uniformly via JobResult.Changed.
 func TestFormatSelfImproveFeedLine_UniformAcrossJobs(t *testing.T) {
 	for _, job := range []string{"distill", "user-profile", "skill-induction", "future-job"} {
-		// Changed=false, no err → always suppressed.
 		_, ok := formatSelfImproveFeedLine(improve.JobRunRecord{
 			JobName: job, Result: improve.JobResult{Changed: false},
 		})
 		if ok {
 			t.Errorf("job %q with Changed=false should be suppressed", job)
 		}
-		// Changed=true → always shown.
 		_, ok = formatSelfImproveFeedLine(improve.JobRunRecord{
 			JobName: job, Result: improve.JobResult{Changed: true, Summary: "did stuff"},
 		})

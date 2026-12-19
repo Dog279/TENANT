@@ -13,9 +13,6 @@ import (
 	"time"
 )
 
-// telegramPlugin declares the Telegram plugin (TEN-526): one tool, a message
-// to the operator. The relay on the same bot token (telegramrelay.go) is a
-// channel, not this plugin.
 func telegramPlugin() *pluginDescriptor {
 	return &pluginDescriptor{
 		ID:           "telegram",
@@ -28,7 +25,7 @@ func telegramPlugin() *pluginDescriptor {
 		ApplyConfig: applyTelegramConfig,
 		Grants:      telegramGrants,
 		Launch:      launchTelegram,
-		Relaunch:    true, // config edits apply on /disable → /enable
+		Relaunch:    true,
 		Title:       "Telegram (bot)",
 		Version:     1,
 		Tools:       func() []model.ToolSpec { return telegram.NewDispatcher(nil, nil, telegram.Policy{}).Tools() },
@@ -40,7 +37,6 @@ func telegramPlugin() *pluginDescriptor {
 	}
 }
 
-// telegramFlags are the Telegram plugin's launch flags.
 type telegramFlags struct {
 	on        bool
 	token     string
@@ -67,8 +63,6 @@ func applyTelegramConfig(pf *pluginFlags, s savedConfig) {
 	}
 }
 
-// telegramGrants: the allow flag ungates the tool and pre-approves the send
-// category, as --discord-allow-send does.
 func telegramGrants(pf *pluginFlags) map[string]string {
 	if telegramFlagsOf(pf).allowSend {
 		return map[string]string{catSend: "--telegram-allow-send"}
@@ -76,9 +70,6 @@ func telegramGrants(pf *pluginFlags) map[string]string {
 	return nil
 }
 
-// launchTelegram builds the plugin from the launch flags (the token from the
-// flag, else $TELEGRAM_BOT_TOKEN). The operator is read from config.json at
-// each send, so /telegram allow reaches the tool without a rebuild.
 func launchTelegram(_ context.Context, e *pluginEnv) ([]plugin, func(), error) {
 	f := telegramFlagsOf(e.pf)
 	if !f.on {
@@ -99,10 +90,6 @@ func launchTelegram(_ context.Context, e *pluginEnv) ([]plugin, func(), error) {
 	return []plugin{telegram.NewDispatcher(c, operator, telegram.Policy{AllowSend: e.gateAllow(f.allowSend), Confirm: e.confirm})}, nil, nil
 }
 
-// checkTelegram verifies the bot token when the plugin or the relay is on.
-// Tiers, as checkDiscord's: skip (neither on), FAIL (no token, or Telegram
-// refuses it), WARN (Telegram unreachable or another error), OK (getMe
-// answers). Nothing it prints carries the token: the client strips it.
 func checkTelegram(ctx context.Context, e *doctorEnv) checkResult {
 	skipped := checkResult{Status: statusSkip, Detail: "telegram not enabled"}
 	if e.lc == nil {
@@ -135,11 +122,6 @@ func checkTelegram(ctx context.Context, e *doctorEnv) checkResult {
 	return checkResult{Status: statusOK, Detail: "bot token valid; " + who + " answers"}
 }
 
-// onTelegramConfigured hands the Telegram relay the new token, and the
-// operator when one was given, and persists the relay on so it starts with
-// every launch. With no operator the relay still runs: it answers /start
-// with the sender's id, for /telegram allow. A failure is a warning: the
-// token and the operator are already saved.
 func onTelegramConfigured(sc *skillCfgControl, lc *launchConfig, creds *credentials, out *strings.Builder) {
 	if sc.onTelegramConfigured == nil {
 		return

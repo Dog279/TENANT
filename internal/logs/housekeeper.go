@@ -13,56 +13,34 @@ import (
 	"tenant/internal/runtrace"
 )
 
-// The housekeeper (docs/design/logging-v2.md §5): work that must run in
-// exactly one Tenant process — retention, checkpoints, and the tasks later
-// tickets add with Housekeep — runs in whichever long-running process holds
-// the store's housekeeper lease. Every process whose hub is Started with a
-// store runs the loop. Each tick it first refreshes what its own writes obey
-// (the retention settings, each log's policy, the free disk space), then
-// takes or renews the lease and, while it holds it, runs the tasks that are
-// due, in a goroutine of their own so a long task never delays the renewal.
-//
-// A lease is a promise with an end: once it has run out, another process may
-// take it, whether or not this one's loop has come round to find out. So the
-// loop notes when the lease it last took or renewed runs out, and a run of
-// the tasks starts none after that (runChores).
 var (
-	leaseEvery = 30 * time.Second // the tick; tests shorten both
-	leaseTTL   = 60 * time.Second // a dead holder is replaced within this
+	leaseEvery = 30 * time.Second
+	leaseTTL   = 60 * time.Second
 )
 
 const (
 	leaseName   = "housekeeper"
 	retainEvery = 5 * time.Minute
-	walLimit    = 64 << 20 // a WAL past this is checkpointed at the next tick
+	walLimit    = 64 << 20
 
-	// Low disk (§6.2), by the free space on the data volume.
-	lowDisk      = 1 << 30   // or lowDiskShare of the volume: diagnostic events are shed
-	lowDiskShare = 0.05      //
-	veryLowDisk  = 256 << 20 // operational events below warning are shed too
+	lowDisk      = 1 << 30
+	lowDiskShare = 0.05
+	veryLowDisk  = 256 << 20
 )
 
-// housekeeper is a hub's lease loop and what it keeps.
 type housekeeper struct {
 	mu     sync.Mutex
 	chores []*chore
 
-	gate atomic.Pointer[gate] // what this process writes; nil until the first tick
+	gate atomic.Pointer[gate]
 
-	// until is when the lease this process last took or renewed runs out
-	// (Unix nanoseconds), by this process's reckoning: never later than the
-	// store's.
 	until atomic.Int64
 
-	// diskSpace reports the data volume's free and total bytes (tests
-	// replace it).
 	diskSpace func(path string) (free, total uint64, err error)
 
-	// Alerts already raised, so each is raised once per crossing (the
-	// running tasks' goroutine only).
 	full map[string]bool
 	over bool
-	fill map[string]int // 80 or 95: the fill level last reported, by log
+	fill map[string]int
 }
 
 type chore struct {
@@ -72,13 +50,11 @@ type chore struct {
 	next  time.Time
 }
 
-// gate is what this process's writes obey: each log's policy, and the low
-// disk floor.
 type gate struct {
 	budget store.Budget
-	logs   map[string]store.Policy // the store's logs; any other follows budget
-	shed   int                     // 0: none; 1: diagnostic events; 2: those and operational ones below warning
-	debug  map[string]time.Time    // logs whose timed debug switch is on, until when
+	logs   map[string]store.Policy
+	shed   int
+	debug  map[string]time.Time
 }
 
 func (g *gate) policy(log string) store.Policy {
@@ -88,18 +64,12 @@ func (g *gate) policy(log string) store.Policy {
 	return g.budget.For(log)
 }
 
-// Housekeep registers fn to run about every interval (<= 0: every tick) in
-// whichever process holds the housekeeper lease, first at the first tick it
-// holds it. Tasks run one after another; the context each gets is cancelled
-// when the lease is lost or the hub closes. A task's error is logged to the
-// logbook log and never stops the loop. Register at start-up.
 func (h *Hub) Housekeep(name string, every time.Duration, fn func(ctx context.Context) error) {
 	h.hk.mu.Lock()
 	defer h.hk.mu.Unlock()
 	h.hk.chores = append(h.hk.chores, &chore{name: name, every: every, fn: fn})
 }
 
-// store is the attached store, nil when there is none.
 func (h *Hub) store() *store.Store {
 	if p := h.pipe.Load(); p != nil {
 		return p.st
@@ -107,7 +77,6 @@ func (h *Hub) store() *store.Store {
 	return nil
 }
 
-// housekeep is the lease loop. Start runs it when a store is attached.
 func (h *Hub) housekeep(ctx context.Context) {
 	defer h.wg.Done()
 	ctx, stop := context.WithCancel(ctx)
@@ -118,9 +87,9 @@ func (h *Hub) housekeep(ctx context.Context) {
 	}()
 	t := time.NewTicker(leaseEvery)
 	defer t.Stop()
-	busy := make(chan struct{}, 1) // a run of the tasks is in flight
+	busy := make(chan struct{}, 1)
 	held := false
-	var term struct { // one term of holding the lease: its tasks' context ends with it
+	var term struct {
 		ctx context.Context
 		end context.CancelFunc
 	}
@@ -130,7 +99,7 @@ func (h *Hub) housekeep(ctx context.Context) {
 		if st := h.store(); st != nil {
 			h.refresh(ctx, st)
 			h.watch(ctx, st)
-			asked := time.Now() // before the store's own reading of the clock
+			asked := time.Now()
 			ok, err := st.TryLease(ctx, leaseName, leaseTTL)
 			if ok = ok && err == nil; ok != held {
 				held = ok
@@ -156,7 +125,7 @@ func (h *Hub) housekeep(ctx context.Context) {
 						defer func() { <-busy }()
 						h.runChores(ctx)
 					}(term.ctx)
-				default: // the last run is still going
+				default:
 				}
 			}
 		}
@@ -170,11 +139,6 @@ func (h *Hub) housekeep(ctx context.Context) {
 	}
 }
 
-// runChores runs the tasks that are due. A task is due half a tick early, so
-// one meant for every minute runs every other tick rather than every third.
-// It starts no task once the lease has run out unrenewed (the loop is stuck,
-// or the machine slept): by then another process may hold it and be running
-// its own. What is left stays due for the next run under a lease.
 func (h *Hub) runChores(ctx context.Context) {
 	h.hk.mu.Lock()
 	chores := slices.Clone(h.hk.chores)
@@ -194,9 +158,6 @@ func (h *Hub) runChores(ctx context.Context) {
 	}
 }
 
-// refresh reloads what this process's writes obey: the retention settings,
-// each log's policy, the rate limit and the free disk space. A crossing into
-// or out of low disk is logged.
 func (h *Hub) refresh(ctx context.Context, st *store.Store) {
 	g := &gate{budget: h.Budget()}
 	if h.opts.RateLimit != nil {
@@ -205,7 +166,7 @@ func (h *Hub) refresh(ctx context.Context, st *store.Store) {
 	old := h.hk.gate.Load()
 	var err error
 	if g.logs, err = st.Policies(ctx, g.budget); err != nil && old != nil {
-		g.logs = old.logs // keep the last ones read
+		g.logs = old.logs
 	}
 	if g.debug, err = st.Debugging(ctx); err != nil && old != nil {
 		g.debug = old.debug
@@ -232,9 +193,6 @@ func (hk *housekeeper) space(path string) (free, total uint64, err error) {
 	return diskSpace(path)
 }
 
-// admit reports whether this process writes e: its log is enabled, e is as
-// severe as the log's minimum level, and low disk isn't shedding it. A shed
-// event is counted with the dropped ones. The Security log never comes here.
 func (p *pipeline) admit(e *event.Event) bool {
 	g := p.h.hk.gate.Load()
 	if g == nil {
@@ -250,10 +208,6 @@ func (p *pipeline) admit(e *event.Event) bool {
 	return true
 }
 
-// retain is the retention task: one pass under the settings in force, what
-// it did to logs that were full, then the alerts the operator needs, each
-// once per crossing: a log at 80% or 95% of its limit, one past it that
-// keeps every record, and a book over its budget.
 func (h *Hub) retain(ctx context.Context) error {
 	st, g := h.store(), h.hk.gate.Load()
 	if st == nil || g == nil {
@@ -304,8 +258,6 @@ func (h *Hub) retain(ctx context.Context) error {
 	return err
 }
 
-// checkpointWAL checkpoints a WAL that has passed walLimit since the last
-// retention pass did.
 func (h *Hub) checkpointWAL(ctx context.Context) error {
 	st := h.store()
 	if st == nil {

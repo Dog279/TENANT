@@ -15,11 +15,6 @@ import (
 	"tenant/internal/model/backend/vllm"
 )
 
-// platformTokenizer emulates one platform's /tokenize as the real servers
-// behave: llama.cpp reads "content" and answers {"tokens": [...]}, ignoring
-// anything else, so a vLLM-shaped request gets an empty list; vLLM reads
-// "prompt" and answers {"count": N}, rejecting a request without it; Ollama
-// has no such route (0.32).
 func platformTokenizer(t *testing.T, platform string) (*httptest.Server, *atomic.Int32) {
 	t.Helper()
 	var hits atomic.Int32
@@ -71,8 +66,8 @@ func TestTokenizeDialect(t *testing.T) {
 		want         string
 	}{
 		{"vllm", false, vllm.DialectVLLM},
-		{"", false, vllm.DialectVLLM},            // a bare --backend vllm
-		{"llamacpp", true, vllm.DialectLlamaCpp}, // estimate-only in the catalog, tokenizes anyway
+		{"", false, vllm.DialectVLLM},
+		{"llamacpp", true, vllm.DialectLlamaCpp},
 		{"llamacpp", false, vllm.DialectLlamaCpp},
 		{"ollama", true, ""},
 		{"openai", true, ""},
@@ -81,8 +76,6 @@ func TestTokenizeDialect(t *testing.T) {
 			t.Errorf("TokenizeDialect(%q, %v) = %q, want %q", tc.kind, tc.estimateOnly, got, tc.want)
 		}
 	}
-	// Against the catalog itself: of the OpenAI-compatible kinds, only vLLM
-	// and llama.cpp have a /tokenize; Ollama and the hosted APIs estimate.
 	for id, pk := range config.ProviderKinds {
 		if pk.Backend != "vllm" {
 			continue
@@ -100,9 +93,6 @@ func TestTokenizeDialect(t *testing.T) {
 	}
 }
 
-// Tokenize asks in the dialect it's given and reports what the server
-// answered, where TokenCount would quietly estimate: doctor tells the
-// platforms apart this way.
 func TestVLLM_TokenizeByPlatform(t *testing.T) {
 	for _, tc := range []struct {
 		server, dialect string
@@ -110,7 +100,7 @@ func TestVLLM_TokenizeByPlatform(t *testing.T) {
 		wantErr         error
 	}{
 		{"llamacpp", vllm.DialectLlamaCpp, 3, nil},
-		{"llamacpp", vllm.DialectVLLM, 0, nil}, // ignored fields: an empty list, not an error
+		{"llamacpp", vllm.DialectVLLM, 0, nil},
 		{"vllm", vllm.DialectVLLM, 3, nil},
 		{"vllm", vllm.DialectLlamaCpp, 0, model.ErrInvalidRequest},
 		{"ollama", vllm.DialectVLLM, 0, model.ErrInvalidRequest},
@@ -128,7 +118,6 @@ func TestVLLM_TokenizeByPlatform(t *testing.T) {
 	}
 }
 
-// Ollama and the hosted kinds budget by estimate without asking the server.
 func TestVLLM_TokenCountEstimateOnlyKindsNeverCallTokenize(t *testing.T) {
 	for _, kind := range []string{"ollama", "openai"} {
 		ts, hits := platformTokenizer(t, "vllm")

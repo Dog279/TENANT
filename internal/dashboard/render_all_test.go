@@ -1,23 +1,5 @@
 package dashboard
 
-// render_all_test.go is the page harness every dashboard page test plugs into
-// (TEN-211). It is frozen after the foundation: a page added later registers
-// its fakes and pages from an init() in its own test file,
-//
-//	func init() {
-//		harnessFakes = append(harnessFakes, func(s *Server, mode fakeMode) { s.SetGoal(...) })
-//		harnessPages = append(harnessPages, "/research/r-1")
-//	}
-//
-// so nobody edits this file. renderAllPages renders every GET page in one of
-// two modes:
-//   - populated: the 390px worst case. 60-character unbroken names,
-//     200-character URLs, an approval detail of 300 characters with no spaces
-//     plus 40 newlines, and 12 or more rows in every list.
-//   - failing: every read that can fail does, with the raw text the real
-//     control returns, so the plain-language sweep sees what a failure would
-//     put on the page.
-
 import (
 	"errors"
 	"fmt"
@@ -36,12 +18,8 @@ const (
 	failing
 )
 
-// harnessFakes install one control's fake each. The foundation's covers every
-// control that existed before Dashboard v2; the new pages append their own.
 var harnessFakes = []func(s *Server, mode fakeMode){installExistingFakes}
 
-// harnessPages are the GET pages renderAllPages visits: every nav page, and
-// the pages under them that a fake makes reachable.
 var harnessPages = []string{
 	"/", "/chat", "/logs",
 	"/memory", "/memory/soul", "/memory/facts", "/memory/facts/removed", "/memory/facts/temporal", "/memory/provenance", "/memory/facts/1",
@@ -51,38 +29,29 @@ var harnessPages = []string{
 	"/models", "/integrations", "/settings/keys",
 }
 
-// Raw control errors, verbatim from cmd/tenant, for the failing fakes. None
-// of them may reach a page as they are (D21): the handler shows a plain
-// message instead, unless the adapter wrapped a PlainError.
 const (
-	rawProviderErr = "provider \"cloud\" is not configured (see /model or `tenant model list`)" // agentctl.go:91
-	rawNoGoal      = "no goal is active"                                                        // goalctl.go:151
-	rawGoalCleared = "🎯 goal cleared: keep the build green"                                     // goalctl.go:157
-	rawNoHistory   = "research history is unavailable (no store configured)"                    // research.go:1157
-	rawSavedToWiki = "📄 saved to wiki: research/what-is-fakeness.md"                            // research.go:1136
-	rawStoreClosed = "sql: database is closed"                                                  // any store read during shutdown
+	rawProviderErr = "provider \"cloud\" is not configured (see /model or `tenant model list`)"
+	rawNoGoal      = "no goal is active"
+	rawGoalCleared = "🎯 goal cleared: keep the build green"
+	rawNoHistory   = "research history is unavailable (no store configured)"
+	rawSavedToWiki = "📄 saved to wiki: research/what-is-fakeness.md"
+	rawStoreClosed = "sql: database is closed"
 )
 
-// longName is a 60-character name with no break opportunity.
 func longName(i int) string {
 	s := fmt.Sprintf("n%02d_", i)
 	return s + strings.Repeat("x", 60-len(s))
 }
 
-// longURL is a 200-character URL with no break opportunity.
 func longURL(i int) string {
 	s := fmt.Sprintf("https://tools-%02d.example.com/path/", i)
 	return s + strings.Repeat("a", 200-len(s))
 }
 
-// longDetail is an approval detail built to overflow: 300 characters with no
-// spaces, then 40 newlines, then the line that matters.
 func longDetail() string {
 	return strings.Repeat("r", 300) + strings.Repeat("\n", 40) + "rm -rf /important"
 }
 
-// harnessServer is a Server wired with every registered fake in mode. The
-// tools, memory and log book are built here: New and SetLogs take them.
 func harnessServer(t *testing.T, cfg Config, mode fakeMode, runner AgentRunner) *Server {
 	t.Helper()
 	ft := &fakeTools{}
@@ -113,8 +82,6 @@ func harnessServer(t *testing.T, cfg Config, mode fakeMode, runner AgentRunner) 
 	return s
 }
 
-// renderAllPages GETs every harness page from a server in mode, and returns
-// each page's HTML by route. A page that doesn't answer 200 fails the test.
 func renderAllPages(t *testing.T, mode fakeMode) map[string]string {
 	t.Helper()
 	s := harnessServer(t, Config{}, mode, nil)
@@ -129,7 +96,6 @@ func renderAllPages(t *testing.T, mode fakeMode) map[string]string {
 	return out
 }
 
-// failingMem is the memory control with every read failing.
 type failingMem struct{ *fakeMem }
 
 func (failingMem) Soul() (SoulView, error) { return SoulView{}, errors.New(rawStoreClosed) }
@@ -148,8 +114,6 @@ func (failingMem) CompactionProvenance() (*CompactionProvenanceView, error) {
 	return nil, errors.New(rawStoreClosed)
 }
 
-// harnessPerms is every safety check, allowed; with newOnes the three an
-// update added ask and are tagged New.
 func harnessPerms(newOnes bool) []PermissionRow {
 	var out []PermissionRow
 	for _, c := range []struct{ cat, title, can string }{
@@ -172,8 +136,6 @@ func harnessPerms(newOnes bool) []PermissionRow {
 	return out
 }
 
-// installExistingFakes wires a fake for every control that existed before
-// Dashboard v2. Only the GitHub repo list and memory have reads that fail.
 func installExistingFakes(s *Server, mode fakeMode) {
 	var (
 		jobs     []CronJobView
@@ -195,7 +157,7 @@ func installExistingFakes(s *Server, mode fakeMode) {
 		points = append(points, EvalTrendPoint{When: fmt.Sprintf("2026-09-%02d", i+1), Score: float64(70 + i), HasBase: true})
 		skills = append(skills, SkillView{Name: n, Description: longURL(i), Status: []string{"live", "proposed"}[i%2], Enabled: true, Untrusted: i%3 == 0, Origin: "agent", Recipe: longURL(i)})
 		m := ModelView{Name: n, Kind: "openai", Model: longName(i + 20), Active: i == 0, Degraded: i == 1}
-		if i%2 == 1 { // a server on the network, with its address; some find their model
+		if i%2 == 1 {
 			m.Kind, m.Address = "llamacpp", longURL(i)
 			if i%4 == 1 {
 				m.Model, m.AutoModel = "", true

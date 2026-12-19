@@ -10,15 +10,8 @@ import (
 	"testing"
 )
 
-// realUnitDir is where this account's units really live. Under test unitDir
-// names a folder that does not exist instead, so no test sees, reads or
-// rewrites a unit the developer installed, unless it asks (useRealUnitDir)
-// after pointing the home variable at a temporary directory or giving the
-// unit a test name.
 var realUnitDir = unitDir
 
-// unitNames is what differs between the two: the variable that moves the
-// unit dir, and the name of the unit `tenant service install` writes.
 func unitNames() (homeEnv, unitFile string) {
 	if runtime.GOOS == "darwin" {
 		return "HOME", "com.tenant.serve.plist"
@@ -37,14 +30,9 @@ func useRealUnitDir(t *testing.T) {
 	t.Cleanup(func() { unitDir = prev })
 }
 
-// The tests that run `tenant doctor --fix` used to see the developer's own
-// unit, find that it did not run the test binary with the test's temporary
-// dirs, and rewrite it. Reproduced on Linux (2026-11-17): a unit standing
-// where the real one would be came back as ExecStart="…/tenant.test" serve.
-// It must come through a doctor --fix untouched.
 func TestDoctorFixLeavesTheAccountsOwnUnitAlone(t *testing.T) {
 	homeEnv, unitFile := unitNames()
-	t.Setenv(homeEnv, t.TempDir()) // stands in for the real one
+	t.Setenv(homeEnv, t.TempDir())
 	own := filepath.Join(realUnitDir(), unitFile)
 	if err := os.MkdirAll(filepath.Dir(own), 0o755); err != nil {
 		t.Fatal(err)

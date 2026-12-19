@@ -1,21 +1,3 @@
-// Package simplefin is Tenant's read-only personal-finance connector,
-// speaking the SimpleFIN protocol (simplefin.org) against a bridge the
-// operator pays for and links banks through (bridge.simplefin.org).
-//
-// Design ethos (matches wiki: the simple correct thing, readable
-// top-to-bottom):
-//
-//   - READ-ONLY BY PROTOCOL. The bridge holds the bank connections; the
-//     only credential here is one access URL. Nothing in this package
-//     can move money or see bank passwords — so no safety gate.
-//
-//   - The append-only ledger (ledger.go) is the canonical local record:
-//     one JSONL file you can cat. Money is int64 CENTS (never floats),
-//     days are America/Los_Angeles dates. These constraints are shared
-//     with the wealthd design so its brain can later ingest this exact
-//     log.
-//
-//   - Stdlib only: net/http + encoding/json + time/tzdata. No modules.
 package simplefin
 
 import (
@@ -30,37 +12,29 @@ import (
 	"strings"
 	"sync"
 	"time"
-	_ "time/tzdata" // LA dates must work on hosts without an OS tz database (Windows)
+	_ "time/tzdata"
 )
 
-// httpDoer is the transport seam (mirrors gsuite): nil ⇒ real network.
 type httpDoer interface {
 	Do(req *http.Request) (*http.Response, error)
 }
 
-// maxBody caps any bridge response read (accounts JSON for a personal
-// book is a few hundred KB at most; 8MB is a generous ceiling).
 const maxBody = 8 << 20
 
-// Config opens a Service over one SimpleFIN access URL — the value a
-// one-time Claim of the operator's setup token returned. The URL embeds
-// basic-auth credentials (https://user:pass@bridge/simplefin).
 type Config struct {
 	AccessURL string
-	HTTP      httpDoer         // nil ⇒ http.DefaultClient
-	Clock     func() time.Time // nil ⇒ time.Now (tests inject)
+	HTTP      httpDoer
+	Clock     func() time.Time
 }
 
-// Service is the opened connector: base endpoint + auth, no state.
 type Service struct {
-	base  string // access URL with the userinfo stripped, no trailing slash
+	base  string
 	user  string
 	pass  string
 	http  httpDoer
 	clock func() time.Time
 }
 
-// Open validates the access URL and prepares the client. No network.
 func Open(cfg Config) (*Service, error) {
 	raw := strings.TrimSpace(cfg.AccessURL)
 	if raw == "" {
@@ -82,7 +56,7 @@ func Open(cfg Config) (*Service, error) {
 	base.User = nil
 	h := cfg.HTTP
 	if h == nil {
-		h = &http.Client{Transport: Events.Observe(nil)} // bridge failures reach the plugin's log
+		h = &http.Client{Transport: Events.Observe(nil)}
 	}
 	clock := cfg.Clock
 	if clock == nil {
@@ -97,8 +71,6 @@ func Open(cfg Config) (*Service, error) {
 	}, nil
 }
 
-// requireHTTPS rejects plaintext transport for real hosts. Loopback is
-// allowed so httptest servers (and a local dev bridge) work.
 func requireHTTPS(u *url.URL) error {
 	if u.Scheme == "https" {
 		return nil
@@ -110,11 +82,6 @@ func requireHTTPS(u *url.URL) error {
 	return fmt.Errorf("simplefin: refusing non-https URL %q", u.Scheme+"://"+u.Host)
 }
 
-// --- setup-token claim ------------------------------------------------
-
-// LooksLikeSetupToken reports whether s is a one-time SimpleFIN setup
-// token (base64 of a claim URL) rather than an already-claimed access
-// URL. Lets every entry point accept either form.
 func LooksLikeSetupToken(s string) bool {
 	s = strings.TrimSpace(s)
 	if s == "" || strings.Contains(s, "://") {
@@ -124,8 +91,6 @@ func LooksLikeSetupToken(s string) bool {
 	return err == nil && strings.Contains(claim, "://")
 }
 
-// decodeSetupToken tolerates every base64 variant (bridges emit standard
-// padding; docs sometimes strip it; URL-safe copies survive too).
 func decodeSetupToken(s string) (string, error) {
 	s = strings.TrimSpace(s)
 	for _, enc := range []*base64.Encoding{
@@ -139,10 +104,6 @@ func decodeSetupToken(s string) (string, error) {
 	return "", fmt.Errorf("simplefin: setup token is not valid base64")
 }
 
-// Claim redeems a one-time setup token for the long-lived access URL.
-// ONE SHOT by protocol: a second claim of the same token fails at the
-// bridge (it treats reuse as compromise), so the caller must persist the
-// returned access URL immediately.
 func Claim(ctx context.Context, setupToken string, h httpDoer) (string, error) {
 	claimURL, err := decodeSetupToken(setupToken)
 	if err != nil {
@@ -179,20 +140,11 @@ func Claim(ctx context.Context, setupToken string, h httpDoer) (string, error) {
 	return access, nil
 }
 
-// --- accounts fetch ---------------------------------------------------
-
-// AccountSet is the bridge's /accounts response. Errors carries
-// per-institution notices ("Connection to X needs attention") — data may
-// still be present alongside them.
 type AccountSet struct {
 	Errors   []string  `json:"errors"`
 	Accounts []Account `json:"accounts"`
 }
 
-// Account mirrors the SimpleFIN wire shape. NOTE the protocol's mixed
-// naming: account fields are hyphenated (balance-date), transaction
-// fields use underscores (transacted_at). Amounts are decimal STRINGS —
-// ParseCents converts.
 type Account struct {
 	Org              OrgInfo       `json:"org"`
 	ID               string        `json:"id"`
@@ -200,7 +152,7 @@ type Account struct {
 	Currency         string        `json:"currency"`
 	Balance          string        `json:"balance"`
 	AvailableBalance string        `json:"available-balance"`
-	BalanceDate      int64         `json:"balance-date"` // unix seconds
+	BalanceDate      int64         `json:"balance-date"`
 	Transactions     []Transaction `json:"transactions"`
 	Holdings         []Holding     `json:"holdings"`
 }
@@ -213,8 +165,8 @@ type OrgInfo struct {
 
 type Transaction struct {
 	ID           string `json:"id"`
-	Posted       int64  `json:"posted"` // unix seconds
-	Amount       string `json:"amount"` // negative = money out
+	Posted       int64  `json:"posted"`
+	Amount       string `json:"amount"`
 	Description  string `json:"description"`
 	Payee        string `json:"payee"`
 	Memo         string `json:"memo"`
@@ -222,8 +174,6 @@ type Transaction struct {
 	TransactedAt int64  `json:"transacted_at"`
 }
 
-// Holding is an investment position. Parsed best-effort — bridges vary;
-// absent fields stay zero and the account-level balance is authoritative.
 type Holding struct {
 	Description string `json:"description"`
 	Symbol      string `json:"symbol"`
@@ -232,8 +182,6 @@ type Holding struct {
 	CostBasis   string `json:"cost_basis"`
 }
 
-// Accounts fetches balances + transactions posted in [start, end],
-// pending included.
 func (s *Service) Accounts(ctx context.Context, start, end time.Time) (*AccountSet, error) {
 	q := url.Values{}
 	q.Set("start-date", strconv.FormatInt(start.Unix(), 10))
@@ -266,11 +214,6 @@ func (s *Service) Accounts(ctx context.Context, start, end time.Time) (*AccountS
 	return &set, nil
 }
 
-// --- money as cents ---------------------------------------------------
-
-// ParseCents converts a SimpleFIN decimal string ("-4.50", "1234", "5.1")
-// to int64 cents. Floats are never involved. More than two fraction
-// digits is an error unless the extra digits are zero (some bridges pad).
 func ParseCents(s string) (int64, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -314,8 +257,6 @@ func ParseCents(s string) (int64, error) {
 	return v, nil
 }
 
-// FormatCents renders cents for humans/models: USD gets "-$4.50", other
-// currencies "-4.50 EUR".
 func FormatCents(c int64, currency string) string {
 	sign := ""
 	if c < 0 {
@@ -328,15 +269,11 @@ func FormatCents(c int64, currency string) string {
 	return sign + body + " " + currency
 }
 
-// --- LA dates ---------------------------------------------------------
-
 var (
 	laOnce sync.Once
 	laLoc  *time.Location
 )
 
-// LA returns America/Los_Angeles (embedded tzdata guarantees success on
-// Windows; the fixed-zone fallback is belt-and-braces).
 func LA() *time.Location {
 	laOnce.Do(func() {
 		l, err := time.LoadLocation("America/Los_Angeles")
@@ -348,7 +285,6 @@ func LA() *time.Location {
 	return laLoc
 }
 
-// Day renders a unix timestamp as its LA calendar date.
 func Day(unix int64) string {
 	if unix == 0 {
 		return ""

@@ -13,10 +13,9 @@ import (
 	"tenant/internal/model"
 )
 
-// operator answers every question the same way and remembers each one.
 type operator struct {
 	yes   bool
-	asked []string // "action: detail"
+	asked []string
 }
 
 func (o *operator) confirm(_ context.Context, action, detail string) bool {
@@ -27,10 +26,8 @@ func (o *operator) confirm(_ context.Context, action, detail string) bool {
 func here(context.Context) bool { return true }
 func on() bool                  { return true }
 
-// ours says which windows are Tenant's own dashboard, the way the host does.
 func ours(title string) bool { return strings.HasPrefix(title, "tenant") }
 
-// plugin is the tools over a one-display machine, with an operator who says yes.
 func plugin() (*Dispatcher, *fake, *operator) {
 	drv, op := one(100, 100, 100, 100), &operator{yes: true}
 	return NewDispatcher(New(drv), Policy{On: on, Confirm: op.confirm, Present: here, Own: ours}), drv, op
@@ -38,8 +35,6 @@ func plugin() (*Dispatcher, *fake, *operator) {
 
 func init() { afterAct = 0 }
 
-// use calls a tool. "picture":P in args is the newest picture: every action
-// makes a new one.
 func use(t *testing.T, d *Dispatcher, tool, args string) (string, bool) {
 	t.Helper()
 	if d.desk != nil {
@@ -52,8 +47,6 @@ func use(t *testing.T, d *Dispatcher, tool, args string) (string, bool) {
 	return out, isErr
 }
 
-// One call of every tool, in an order that works: each takes the newest
-// picture, and each action makes a new one.
 var everyTool = []struct{ tool, args string }{
 	{ToolLook, `{}`},
 	{ToolZoom, `{"picture":P,"x1":10,"y1":10,"x2":60,"y2":60}`},
@@ -82,7 +75,6 @@ func TestEveryToolAsksTheOperatorEveryTime(t *testing.T) {
 		t.Fatalf("an approved run took %d pictures, sent %d gestures and raised %d windows, want 8 (a look, a zoom, one after each action), 5 and 1", len(drv.asked), len(drv.sent), len(drv.raised))
 	}
 
-	// The same operator now says no: asked each time, and nothing reaches the screen.
 	op.yes = false
 	for _, c := range everyTool {
 		before := len(op.asked)
@@ -98,8 +90,6 @@ func TestEveryToolAsksTheOperatorEveryTime(t *testing.T) {
 	}
 }
 
-// A turn with nobody behind it to ask (a relay, a scheduled job, a script
-// with the API key) reaches no screen tool, and nobody is asked.
 func TestATurnWithNoOperatorIsRefusedUnasked(t *testing.T) {
 	for name, pol := range map[string]func(*operator) Policy{
 		"a relay, a scheduled job or a script": func(o *operator) Policy {
@@ -118,7 +108,6 @@ func TestATurnWithNoOperatorIsRefusedUnasked(t *testing.T) {
 			t.Errorf("%s: asked %d, pictures %d, gestures %d, want none of any", name, len(op.asked), len(drv.asked), len(drv.sent))
 		}
 	}
-	// Someone at the machine, and nobody to ask: still nothing.
 	drv := one(100, 100, 100, 100)
 	d := NewDispatcher(New(drv), Policy{On: on, Present: here})
 	if _, isErr := use(t, d, ToolLook, `{}`); !isErr || len(drv.asked) != 0 {
@@ -129,7 +118,7 @@ func TestATurnWithNoOperatorIsRefusedUnasked(t *testing.T) {
 func TestAMistakeIsNotPutToTheOperator(t *testing.T) {
 	d, drv, op := plugin()
 	use(t, d, ToolLook, `{}`)
-	use(t, d, ToolLook, `{}`) // picture 2 is the newest
+	use(t, d, ToolLook, `{}`)
 	asked, sent := len(op.asked), len(drv.sent)
 	for _, c := range []struct{ tool, args, says string }{
 		{ToolClick, `{"picture":1,"x":5,"y":5,"why":"w"}`, "desktop_look"},
@@ -180,7 +169,6 @@ func TestALookGivesTheModelThePicture(t *testing.T) {
 			t.Errorf("the look answers %q, which lacks %q", out, want)
 		}
 	}
-	// Every tool's result can carry a picture of the screen.
 	for _, sp := range d.Tools() {
 		tracked := len(sp.ResultLabels) > 0 && sp.ResultLabels[0].Tracked()
 		if !sp.Gated || !tracked || sp.Outbound != (sp.Name == ToolType) {
@@ -189,8 +177,6 @@ func TestALookGivesTheModelThePicture(t *testing.T) {
 	}
 }
 
-// The operator is shown the text before it is typed and the agent's reason;
-// the log's record of the action holds neither.
 func TestTheOperatorSeesWhatIsTypedAndTheLogDoesNot(t *testing.T) {
 	d, drv, op := plugin()
 	use(t, d, ToolLook, `{}`)
@@ -209,7 +195,6 @@ func TestTheOperatorSeesWhatIsTypedAndTheLogDoesNot(t *testing.T) {
 	if err != nil || strings.Contains(p.what, "hunter2") || p.what != "type 16 characters, into Notes" {
 		t.Errorf("the log's record of typing is %q (%v)", p.what, err)
 	}
-	// All of a text is shown, so a text too long to read on a card is not typed.
 	before, sent := len(op.asked), len(drv.sent)
 	out, isErr := use(t, d, ToolType, fmt.Sprintf(`{"text":%q,"why":"w"}`, strings.Repeat("x", maxText+1)))
 	if !isErr || !strings.Contains(out, "at most 2000") || len(op.asked) != before || len(drv.sent) != sent {
@@ -221,9 +206,6 @@ func TestTheOperatorSeesWhatIsTypedAndTheLogDoesNot(t *testing.T) {
 	}
 }
 
-// The operator is told which program an action lands on, by the operating
-// system's word and not the agent's; the log keeps the program and not the
-// window's title.
 func TestTheOperatorIsToldWhichProgram(t *testing.T) {
 	d, drv, op := plugin()
 	use(t, d, ToolLook, `{}`)
@@ -253,15 +235,13 @@ func TestTheOperatorIsToldWhichProgram(t *testing.T) {
 	}
 }
 
-// Refused before the operator is asked: anything aimed at Tenant's own
-// dashboard, and in a terminal everything but a plain click and the wheel.
 func TestSomeProgramsAreNotWorked(t *testing.T) {
 	d, drv, op := plugin()
 	use(t, d, ToolLook, `{}`)
 	asked := len(op.asked)
 	drv.aim = Target{Name: "Google Chrome", Title: "tenant · Approvals - Google Chrome", Where: OnWindow, PID: 9}
 	for _, c := range everyTool[2:] {
-		if c.tool == ToolFront { // it finds its window by name, not under a position: TestFrontBringsAProgramForwardByName
+		if c.tool == ToolFront {
 			continue
 		}
 		if out, isErr := use(t, d, c.tool, c.args); !isErr || !strings.Contains(out, "own dashboard") {
@@ -287,10 +267,6 @@ func TestSomeProgramsAreNotWorked(t *testing.T) {
 	}
 }
 
-// Answering a request gives the keyboard to the window Tenant is answered
-// in, its terminal or its dashboard. Keys and text asked for then go to the
-// program the last action went to, named on the card; with no such program
-// they are refused as before, and a terminal is never that program.
 func TestKeysFollowTheLastActionWhileTenantsOwnWindowHasTheKeyboard(t *testing.T) {
 	d, drv, op := plugin()
 	use(t, d, ToolLook, `{}`)
@@ -321,20 +297,16 @@ func TestKeysFollowTheLastActionWhileTenantsOwnWindowHasTheKeyboard(t *testing.T
 			}
 		}
 	}
-	// A plain click in the terminal is sent, and does not make it that program.
 	drv.aim = term
 	use(t, d, ToolClick, `{"picture":P,"x":5,"y":5,"why":"w"}`)
 	if out, isErr := typeIt(); isErr || drv.sentTo[len(drv.sentTo)-1].PID != notes.PID {
 		t.Errorf("after a click in the terminal, text answered %q and went to %+v", out, drv.sentTo[len(drv.sentTo)-1])
 	}
-	// Another terminal or a code editor with the keyboard keeps it: what is
-	// typed is refused there, not sent to the program the last action went to.
 	drv.aim = Target{Name: "Visual Studio Code", Title: "Welcome", Where: OnWindow, PID: 6, Shell: true}
 	sent := len(drv.sent)
 	if out, isErr := typeIt(); !isErr || !strings.Contains(out, "Visual Studio Code") || len(drv.sent) != sent {
 		t.Errorf("with a code editor in front, text answered %q and %d gestures were sent", out, len(drv.sent)-sent)
 	}
-	// An action on it that fails forgets it: it may be gone.
 	drv.aim, drv.sendErr = notes, ErrMoved
 	use(t, d, ToolClick, `{"picture":P,"x":5,"y":5,"why":"w"}`)
 	drv.aim, drv.sendErr = term, nil
@@ -344,8 +316,6 @@ func TestKeysFollowTheLastActionWhileTenantsOwnWindowHasTheKeyboard(t *testing.T
 	}
 }
 
-// An approved action is still not sent while another request is waiting:
-// that request's button may be on the screen. Looks are not held back.
 func TestNothingIsSentWhileAnotherRequestWaits(t *testing.T) {
 	drv, op := one(100, 100, 100, 100), &operator{yes: true}
 	waiting := 0
@@ -369,7 +339,6 @@ func TestNothingIsSentWhileAnotherRequestWaits(t *testing.T) {
 	}
 }
 
-// What the driver reports comes through in words the model can act on.
 func TestADriversRefusalIsToldPlainly(t *testing.T) {
 	d, drv, _ := plugin()
 	use(t, d, ToolLook, `{}`)
@@ -394,10 +363,6 @@ func TestNumbersAreReadAsModelsWriteThem(t *testing.T) {
 	}
 }
 
-// The switch is above everything else: with computer use off, or with no
-// switch at all, no tool runs, nobody is asked, and the refusal says who
-// turns it on. It is read for every call, so turning it on takes effect on
-// the next one.
 func TestNothingRunsWithComputerUseOff(t *testing.T) {
 	drv, op := one(100, 100, 100, 100), &operator{yes: true}
 	switched := false
@@ -425,9 +390,6 @@ func TestNothingRunsWithComputerUseOff(t *testing.T) {
 	}
 }
 
-// An action hands the model a picture of the screen just after it, as the
-// newest, so no look is needed before the next action. A picture that cannot
-// be taken does not undo the action: the model is told to look.
 func TestAnActionReturnsThePictureAfterIt(t *testing.T) {
 	d, drv, op := plugin()
 	use(t, d, ToolLook, `{}`)
@@ -456,10 +418,6 @@ func TestAnActionReturnsThePictureAfterIt(t *testing.T) {
 	}
 }
 
-// desktop_front finds a window by its program or its title, front-most
-// first, asks, brings it forward and hands back the picture after it. A name
-// that matches nothing is answered with the windows there are, and nobody is
-// asked.
 func TestFrontBringsAProgramForwardByName(t *testing.T) {
 	d, drv, op := plugin()
 	drv.wins = append(drv.wins, Window{Target: Target{Name: "Notes", Title: "Old list", Where: OnWindow, PID: 77, ID: "notes2"}, Minimized: true})
@@ -501,8 +459,6 @@ func TestFrontBringsAProgramForwardByName(t *testing.T) {
 	}
 }
 
-// An action whose window has closed after it says so: a model that closed a
-// window by mistake would otherwise look for it.
 func TestAnActionSaysWhenItsWindowClosed(t *testing.T) {
 	d, drv, _ := plugin()
 	use(t, d, ToolLook, `{}`)
@@ -517,11 +473,6 @@ func TestAnActionSaysWhenItsWindowClosed(t *testing.T) {
 	}
 }
 
-// The operator types each answer in Tenant's terminal, or clicks it in the
-// dashboard, and the action then leaves another program with the keyboard:
-// the next answer would be typed into that program. So the window an answer
-// was given in gets the keyboard back, after the picture is taken. A rule
-// that allows the action is typed nowhere, and nothing is handed back.
 func TestTheKeyboardGoesBackToTheWindowAnAnswerWasGivenIn(t *testing.T) {
 	drv, op := one(100, 100, 100, 100), &operator{yes: true}
 	var asks int64
@@ -559,7 +510,6 @@ func TestTheKeyboardGoesBackToTheWindowAnAnswerWasGivenIn(t *testing.T) {
 	if w, ok := d.desk.Worked(); !ok || w.PID != notes.PID {
 		t.Errorf("the program keys go to is %+v, want Notes still", w)
 	}
-	// Text asked for next goes to Notes, and the terminal has the keyboard again after it.
 	if out, isErr := use(t, d, ToolType, `{"text":"milk","why":"add it"}`); isErr || drv.sentTo[len(drv.sentTo)-1].PID != notes.PID || len(drv.raised) != 2 {
 		t.Fatalf("text answered %q, went to %+v, and %d hand-backs were made", out, drv.sentTo[len(drv.sentTo)-1], len(drv.raised))
 	}
@@ -568,8 +518,6 @@ func TestTheKeyboardGoesBackToTheWindowAnAnswerWasGivenIn(t *testing.T) {
 		t.Errorf("answered in the dashboard, the keyboard went to %q", last())
 	}
 
-	// Nothing is handed back when a rule allowed it, when the answer came
-	// from somewhere that is not Tenant's own window, or when it was no.
 	n := len(drv.raised)
 	drv.kbd, byRule = &term, true
 	click()
@@ -581,7 +529,6 @@ func TestTheKeyboardGoesBackToTheWindowAnAnswerWasGivenIn(t *testing.T) {
 		t.Errorf("%d windows were brought forward with nobody answering in Tenant's own window", len(drv.raised)-n)
 	}
 
-	// A window that will not come forward, or a driver that cannot bring one, costs the action nothing.
 	op.yes, drv.raiseErr = true, ErrMoved
 	if out, isErr := click(); isErr {
 		t.Errorf("with the hand-back failing, the click answered %q", out)
@@ -593,11 +540,6 @@ func TestTheKeyboardGoesBackToTheWindowAnAnswerWasGivenIn(t *testing.T) {
 	}
 }
 
-// What the screen tools read off the screen and put in an answer, a window's
-// title, is handed to the agent (model.NoteRead), so that it can treat that
-// text as private and not the tools' own sentences around it
-// (TEN-653). A program's name is not handed over: it is the same on every
-// machine. A title that is only the program's name is not either.
 func TestTheTitlesReadFromTheScreenAreHandedOver(t *testing.T) {
 	d, drv, _ := plugin()
 	read := func(tool, args string) []string {
@@ -622,27 +564,16 @@ func TestTheTitlesReadFromTheScreenAreHandedOver(t *testing.T) {
 			t.Errorf("%s on Notes (window \"Shopping\") handed over %q, want the title and not the program", c.tool, got)
 		}
 	}
-	// Bringing a window forward names its title in the answer as well.
 	drv.wins = append(drv.wins, Window{Target: Target{Name: "Notes", Title: "Old list", Where: OnWindow, PID: 77, ID: "notes2"}, Minimized: true})
 	if got := read(ToolFront, `{"program":"old list","why":"w"}`); !slices.Contains(got, "Old list") {
 		t.Errorf("desktop_front on the window \"Old list\" handed over %q, want its title", got)
 	}
-	// A title that is only the program's name is handed over all the same: on
-	// Windows a suspended Store app's name IS its window's title (winTarget),
-	// "Inbox - someone@example.com - Mail" say, and nothing tells the two
-	// apart here.
 	drv.aim = Target{Name: "Inbox - someone@example.com - Mail", Title: "Inbox - someone@example.com - Mail", Where: OnWindow, PID: 7}
 	if got := read(ToolType, `{"text":"hello","why":"reply"}`); !slices.Contains(got, "Inbox - someone@example.com - Mail") {
 		t.Errorf("a window whose program is named by its title handed over %q, want the title", got)
 	}
 }
 
-// A terminal that desktop_front brought forward does not become the program
-// keys follow to. With the keyboard back at Tenant's own window, text is
-// refused there, and is not sent to the terminal that was raised: the
-// program keys follow to is remembered without its Shell mark (Worked), so
-// the terminal rule would pass it. Desk.Raise is what keeps a terminal from
-// being remembered, as Desk.send does for a click in one.
 func TestATerminalBroughtForwardIsNotWhereKeysFollowTo(t *testing.T) {
 	d, drv, _ := plugin()
 	use(t, d, ToolLook, `{}`)
@@ -662,9 +593,6 @@ func TestATerminalBroughtForwardIsNotWhereKeysFollowTo(t *testing.T) {
 	}
 }
 
-// Every screen tool says itself what it read (ReportsRead) and labels its
-// answers: without the mark the tool's own sentences count as read again, and
-// without the labels what it hands over is tracked as nothing (TEN-653).
 func TestEveryScreenToolSaysWhatItRead(t *testing.T) {
 	d, _, _ := plugin()
 	for _, spec := range d.Tools() {
@@ -686,11 +614,6 @@ func specNamed(specs []model.ToolSpec, name string) (model.ToolSpec, bool) {
 	return specs[i], true
 }
 
-// Refuses answers, without asking anybody and without sending anything, what
-// Dispatch would answer for a call it refuses before the operator is asked:
-// computer use switched off, a turn with no operator, a terminal with the
-// keyboard. The agent asks it before its own question about private data, so
-// that a call nobody would be allowed is not asked about first (TEN-653).
 func TestRefusesSaysWhatDispatchWouldRefuseUnasked(t *testing.T) {
 	typing := model.ToolCall{Name: ToolType, Arguments: []byte(`{"text":"milk","why":"add it"}`)}
 	d, drv, op := plugin()

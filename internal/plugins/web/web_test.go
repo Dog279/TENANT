@@ -12,9 +12,6 @@ import (
 	"tenant/internal/model"
 )
 
-// fakeBrowser implements the unexported browser interface so the
-// Dispatcher's routing + policy + arg handling are fully unit-tested
-// without a real Chrome. Real Chrome is exercised via `tenant web`.
 type fakeBrowser struct {
 	navURL    string
 	navTitle  string
@@ -26,7 +23,6 @@ type fakeBrowser struct {
 	shotCount int
 	cur       string
 
-	// interact layer
 	locRes      LocateResult
 	locErr      error
 	lastLocator string
@@ -54,7 +50,6 @@ func (f *fakeBrowser) Screenshot(_ context.Context, _ string) error { f.shotCoun
 func (f *fakeBrowser) CurrentURL(context.Context) (string, error)   { return f.cur, nil }
 func (f *fakeBrowser) Close() error                                 { return nil }
 
-// interact-layer fake fields/methods
 func (f *fakeBrowser) Locate(_ context.Context, loc string) (LocateResult, error) {
 	f.lastLocator = loc
 	return f.locRes, f.locErr
@@ -73,7 +68,6 @@ func (f *fakeBrowser) Select(_ context.Context, loc, opt string) error {
 }
 
 func disp(fb *fakeBrowser, p Policy) *Dispatcher {
-	// shotDir unused by the fake (Screenshot is stubbed), so "." is fine.
 	return newDispatcherWithBrowser(fb, p, ".")
 }
 
@@ -81,8 +75,6 @@ func call(name string, args map[string]any) model.ToolCall {
 	b, _ := json.Marshal(args)
 	return model.ToolCall{Name: name, Arguments: b}
 }
-
-// --- read/explore routing ---
 
 func TestNavigate_OK(t2 *testing.T) {
 	fb := &fakeBrowser{navTitle: "Example Domain"}
@@ -176,10 +168,7 @@ func TestUnknownTool(t2 *testing.T) {
 	}
 }
 
-// --- the safety gate ---
-
 func TestPolicyGate_ReadAlwaysAllowed(t2 *testing.T) {
-	// Even with the most restrictive policy, read-class proceeds.
 	d := disp(&fakeBrowser{navTitle: "ok"}, Policy{AllowInteract: false, Confirm: nil})
 	_, isErr, _ := d.Dispatch(context.Background(), call("web_navigate", map[string]any{"url": "https://example.com"}))
 	if isErr {
@@ -188,10 +177,7 @@ func TestPolicyGate_ReadAlwaysAllowed(t2 *testing.T) {
 }
 
 func TestPolicyGate_TransactDeniedByDefault(t2 *testing.T) {
-	// Confirm=nil ⇒ every transact action is denied. (No transact
-	// tools ship this turn; assert the gate logic directly so the
-	// safety contract is locked before those tools exist.)
-	p := Policy{} // zero value = safest
+	p := Policy{}
 	err := p.gate(context.Background(), ClassTransact, "web_purchase", "buy 1x widget $42")
 	if err == nil || !strings.Contains(err.Error(), "not confirmed") {
 		t2.Fatalf("transact must be denied by default, got %v", err)
@@ -207,12 +193,9 @@ func TestPolicyGate_TransactAllowedOnlyWithConfirm(t2 *testing.T) {
 	if err := p.gate(context.Background(), ClassTransact, "web_purchase", "buy widget"); err != nil {
 		t2.Fatalf("confirmed transact should pass: %v", err)
 	}
-	// Action is the safety-category id (so the approval broker can map it);
-	// the originating tool + detail ride in the detail string.
 	if sawAction != "web_transact" || sawDetail != "web_purchase: buy widget" {
 		t2.Errorf("Confirm got (%q,%q)", sawAction, sawDetail)
 	}
-	// Confirm returns false ⇒ blocked.
 	p.Confirm = func(context.Context, string, string) bool { return false }
 	if err := p.gate(context.Background(), ClassTransact, "web_purchase", "x"); err == nil {
 		t2.Fatal("declined transact must be blocked")
@@ -230,8 +213,6 @@ func TestPolicyGate_InteractRespectsFlag(t2 *testing.T) {
 	}
 }
 
-// --- tool specs ---
-
 func TestTools_ReadLayerExposed(t2 *testing.T) {
 	d := disp(&fakeBrowser{}, Policy{})
 	names := map[string]bool{}
@@ -246,7 +227,6 @@ func TestTools_ReadLayerExposed(t2 *testing.T) {
 			t2.Errorf("missing tool %s", want)
 		}
 	}
-	// Transact tools must NOT be exposed this turn.
 	for _, gone := range []string{"web_purchase", "web_submit"} {
 		if names[gone] {
 			t2.Errorf("transact tool %s exposed before its gated impl exists", gone)
@@ -265,11 +245,8 @@ func TestValidateURL(t2 *testing.T) {
 	}
 }
 
-// --- interact layer ---
-
 func TestClick_NormalNeedsAllowInteract(t2 *testing.T) {
 	fb := &fakeBrowser{locRes: LocateResult{Found: true, Tag: "a", Text: "More information"}, clickURL: "https://iana.org/"}
-	// AllowInteract=false → benign click blocked.
 	d := disp(fb, Policy{AllowInteract: false})
 	out, isErr, _ := d.Dispatch(context.Background(), call("web_click", map[string]any{"locator": "More information"}))
 	if !isErr || !strings.Contains(out, "disabled by policy") {
@@ -278,7 +255,6 @@ func TestClick_NormalNeedsAllowInteract(t2 *testing.T) {
 	if fb.clicked != "" {
 		t2.Fatal("Click() must NOT run when gate blocks")
 	}
-	// AllowInteract=true → proceeds.
 	d = disp(fb, Policy{AllowInteract: true})
 	out, isErr, _ = d.Dispatch(context.Background(), call("web_click", map[string]any{"locator": "More information"}))
 	if isErr || !strings.Contains(out, "iana.org") {
@@ -290,10 +266,8 @@ func TestClick_NormalNeedsAllowInteract(t2 *testing.T) {
 }
 
 func TestClick_DangerousEscalatesToTransact(t2 *testing.T) {
-	// "Buy Now" must be transact-classified and DENIED even with
-	// AllowInteract=true and even though it came via web_click.
 	fb := &fakeBrowser{locRes: LocateResult{Found: true, Tag: "button", Text: "Buy Now"}, clickURL: "https://shop/done"}
-	d := disp(fb, Policy{AllowInteract: true, Confirm: nil}) // confirm nil = deny transact
+	d := disp(fb, Policy{AllowInteract: true, Confirm: nil})
 	out, isErr, _ := d.Dispatch(context.Background(), call("web_click", map[string]any{"locator": "Buy Now"}))
 	if !isErr {
 		t2.Fatalf("dangerous click must be blocked, got %q", out)
@@ -311,7 +285,7 @@ func TestClick_DangerousAllowedWithConfirm(t2 *testing.T) {
 	fb := &fakeBrowser{locRes: LocateResult{Found: true, Tag: "button", Text: "Checkout"}, clickURL: "https://shop/paid"}
 	d := disp(fb, Policy{AllowInteract: true, Confirm: func(_ context.Context, a, det string) bool {
 		gotDetail = det
-		return true // approve
+		return true
 	}})
 	out, isErr, _ := d.Dispatch(context.Background(), call("web_click", map[string]any{"locator": "Checkout"}))
 	if isErr {
@@ -403,7 +377,6 @@ func TestTools_InteractLayerExposed(t2 *testing.T) {
 			t2.Errorf("missing interact tool %s", w)
 		}
 	}
-	// transact tools still not exposed
 	if names["web_purchase"] || names["web_submit"] {
 		t2.Error("transact tools must not be exposed yet")
 	}
@@ -422,9 +395,6 @@ func TestTools_OutboundInfoFlowMetadata(t *testing.T) {
 	}
 }
 
-// chromedp's errors go to the process logger under browser (the log book once
-// serve or the TUI sets it), not to stderr; the unhandled-event flood stays
-// dropped.
 func TestChromedpErrorsGoToTheBrowserLog(t *testing.T) {
 	var buf bytes.Buffer
 	prev, prevW, prevF := slog.Default(), log.Writer(), log.Flags()
@@ -442,7 +412,6 @@ func TestChromedpErrorsGoToTheBrowserLog(t *testing.T) {
 	}
 }
 
-// newDispatcherWithBrowser injects a fake browser.
 func newDispatcherWithBrowser(b browser, policy Policy, shotDir string) *Dispatcher {
 	return &Dispatcher{br: b, policy: policy, shotDir: shotDir}
 }

@@ -9,17 +9,9 @@ import (
 	"tenant/internal/md/goldmark/util"
 )
 
-// A Decoder decodes a byte slice, e.g. resolving backslash escapes and
-// character references, and returns or writes out the decoded bytes.
-//
-// Note that this interface is not intended to 'normalize' a byte slice, but to decode it.
-// For example, CommonMark requires that code spans normalize leading spaces, trailing spaces
-// and newlines, but this interface does not do that.
 type Decoder interface {
-	// Decode decodes the given byte slice and returns the decoded bytes.
 	Decode(b []byte) []byte
 
-	// DecodeTo decodes the given byte slice and writes the decoded bytes to w.
 	DecodeTo(w io.Writer, b []byte) (int, error)
 }
 
@@ -27,10 +19,8 @@ type decoderConfig struct {
 	EscapedSpace bool
 }
 
-// DecoderOption is a function that configures a decoder.
 type DecoderOption func(*decoderConfig)
 
-// WithEscapedSpace configures the decoder to treat escaped spaces as an empty character.
 func WithEscapedSpace() DecoderOption {
 	return func(cfg *decoderConfig) {
 		cfg.EscapedSpace = true
@@ -39,20 +29,10 @@ func WithEscapedSpace() DecoderOption {
 
 var _ Decoder = (*DefaultDecoder)(nil)
 
-// DefaultDecoder is the default implementation of the Decoder interface.
-//
-// CommonMark defines texts except some inline elements (e.g., code span, auto link, etc)
-// can contain character references and backslash escapes. This decoder decodes them.
-//
-// - decodes entity references (e.g., `&amp; -> &`)
-// - decodes numeric character references (e.g., `&#x26; -> &`)
-// - decodes `\` escaped punctuations (e.g., `\* -> *`)
-//   - If WithEscapedSpace is set, it will also decode `\ ` to an empty character.
 type DefaultDecoder struct {
 	cfg decoderConfig
 }
 
-// NewDecoder creates a new Decoder with the given options.
 func NewDecoder(opts ...DecoderOption) *DefaultDecoder {
 	cfg := decoderConfig{}
 	for _, opt := range opts {
@@ -61,10 +41,6 @@ func NewDecoder(opts ...DecoderOption) *DefaultDecoder {
 	return &DefaultDecoder{cfg: cfg}
 }
 
-// indexByteFrom returns the index of the first occurrence of c in b at or
-// after from, or -1 if c is not present in b[from:]. It is used to keep the
-// cached '&'/'\\' cursors in Decode/DecodeTo up to date without rescanning
-// bytes that have already been consumed.
 func indexByteFrom(b []byte, from int, c byte) int {
 	if from >= len(b) {
 		return -1
@@ -75,7 +51,6 @@ func indexByteFrom(b []byte, from int, c byte) int {
 	return -1
 }
 
-// Decode implements the [Decoder] interface.
 func (d *DefaultDecoder) Decode(b []byte) []byte {
 	limit := len(b)
 	ampPos := bytes.IndexByte(b, '&')
@@ -85,9 +60,6 @@ func (d *DefaultDecoder) Decode(b []byte) []byte {
 	}
 	cob := util.NewCopyOnWriteBuffer(b)
 	n := 0
-	// Instead of scanning every byte, jump directly between the cached
-	// positions of the next '&' and '\\', re-deriving via IndexByte only the
-	// cursor that was actually consumed (or overrun) by the last match.
 	for ampPos != -1 || bsPos != -1 {
 		var i int
 		if bsPos != -1 && (ampPos == -1 || bsPos < ampPos) {
@@ -105,7 +77,7 @@ func (d *DefaultDecoder) Decode(b []byte) []byte {
 				n = next + 1
 				next = n
 			}
-		} else { // b[i] == '&'
+		} else {
 			pos := i
 			handled := false
 			if next < limit {
@@ -113,7 +85,6 @@ func (d *DefaultDecoder) Decode(b []byte) []byte {
 					nnext := next + 1
 					if nnext < limit {
 						nc := b[nnext]
-						// code point like #x22;
 						if nnext < limit && nc == 'x' || nc == 'X' {
 							start := nnext + 1
 							j, ok := util.ReadWhile(b, [2]int{start, limit}, util.IsHexDecimal)
@@ -127,7 +98,6 @@ func (d *DefaultDecoder) Decode(b []byte) []byte {
 								next = n
 								handled = true
 							}
-							// code point like #1234;
 						} else if nc >= '0' && nc <= '9' {
 							start := nnext
 							j, ok := util.ReadWhile(b, [2]int{start, limit}, util.IsNumeric)
@@ -176,7 +146,6 @@ func (d *DefaultDecoder) Decode(b []byte) []byte {
 	return cob.Bytes()
 }
 
-// DecodeTo implements the [Decoder] interface.
 func (d *DefaultDecoder) DecodeTo(w io.Writer, b []byte) (int, error) {
 	limit := len(b)
 	ampPos := bytes.IndexByte(b, '&')
@@ -186,9 +155,6 @@ func (d *DefaultDecoder) DecodeTo(w io.Writer, b []byte) (int, error) {
 	}
 	written := 0
 	n := 0
-	// Instead of scanning every byte, jump directly between the cached
-	// positions of the next '&' and '\\', re-deriving via IndexByte only the
-	// cursor that was actually consumed (or overrun) by the last match.
 	for ampPos != -1 || bsPos != -1 {
 		var i int
 		if bsPos != -1 && (ampPos == -1 || bsPos < ampPos) {
@@ -214,7 +180,7 @@ func (d *DefaultDecoder) DecodeTo(w io.Writer, b []byte) (int, error) {
 				n = next + 1
 				next = n
 			}
-		} else { // b[i] == '&'
+		} else {
 			pos := i
 			handled := false
 			if next < limit {
@@ -222,7 +188,6 @@ func (d *DefaultDecoder) DecodeTo(w io.Writer, b []byte) (int, error) {
 					nnext := next + 1
 					if nnext < limit {
 						nc := b[nnext]
-						// code point like #x22;
 						if nnext < limit && nc == 'x' || nc == 'X' {
 							start := nnext + 1
 							j, ok := util.ReadWhile(b, [2]int{start, limit}, util.IsHexDecimal)
@@ -244,7 +209,6 @@ func (d *DefaultDecoder) DecodeTo(w io.Writer, b []byte) (int, error) {
 								next = n
 								handled = true
 							}
-							// code point like #1234;
 						} else if nc >= '0' && nc <= '9' {
 							start := nnext
 							j, ok := util.ReadWhile(b, [2]int{start, limit}, util.IsNumeric)
@@ -322,5 +286,4 @@ func (d *identityDecoder) DecodeTo(w io.Writer, b []byte) (int, error) {
 	return w.Write(b)
 }
 
-// IdentityDecoder is a decoder that does not perform any decoding and returns the bytes as is.
 var IdentityDecoder Decoder = &identityDecoder{}

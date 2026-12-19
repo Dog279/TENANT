@@ -1,7 +1,5 @@
 package tui
 
-// Research commands: /research, /goal, /review, /cancel-clarify.
-
 import (
 	"context"
 	"fmt"
@@ -13,21 +11,14 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-// slashResearch runs /research, /deep, /research!, /deep!.
 func slashResearch(m *model, line string) tea.Cmd {
 	_, cmd, arg := slashParts(line)
 	if m.cfg.Research == nil {
 		m.sysChat("deep research is not available in this session")
 		return nil
 	}
-	// /research! and /deep! are the skip-clarify shortcuts (C2 opt-out).
-	// The implementation: dispatch via ResearchAfterClarify with the
-	// raw question (no enrichment) — that path skips the clarifier.
 	skipClarify := strings.HasSuffix(cmd, "!")
 	arg = strings.TrimSpace(arg)
-	// Sub-commands: history, show, replay, delete. Only valid on the
-	// non-shortcut form (`/research!` is for "skip clarify on the
-	// question that follows", not a sub-command host).
 	if !skipClarify {
 		if subcmd, rest, ok := splitFirstWord(arg); ok && isResearchSub(subcmd) {
 			return m.handleResearchSub(subcmd, rest)
@@ -41,8 +32,6 @@ func slashResearch(m *model, line string) tea.Cmd {
 		m.sysChat("busy — wait for the current turn/research to finish")
 		return nil
 	}
-	// A new /research while a previous one is awaiting clarification:
-	// drop the pending state and treat this as the active query.
 	if m.pendingClarify != nil {
 		m.pendingClarify = nil
 		m.appendFeed(cSys.Render("⏏ dropped pending clarification"))
@@ -53,7 +42,6 @@ func slashResearch(m *model, line string) tea.Cmd {
 	m.chatFollow = true
 	m.appendFeed(cSys.Render("🔎 deep research started — Esc to stop"))
 	rc := m.cfg.Research
-	// Reuse the per-turn cancel so Esc interrupts research too.
 	rctx, cancel := context.WithCancel(m.ctx)
 	m.turnCancel = cancel
 	q := arg
@@ -73,20 +61,13 @@ func slashResearch(m *model, line string) tea.Cmd {
 	}
 }
 
-// slashGoal runs /goal.
 func slashGoal(m *model, line string) tea.Cmd {
 	_, _, arg := slashParts(line)
-	// Claude-Code-style autonomous loop. Sub-commands:
-	//   /goal <condition>     — set + start
-	//   /goal show            — status
-	//   /goal clear|stop|...  — stop
 	if m.cfg.Goals == nil {
 		m.sysChat("goal autonomous loop is not available in this session")
 		return nil
 	}
 	arg = strings.TrimSpace(arg)
-	// Sub-command sniff: distinguish "show / clear / stop / off / reset /
-	// cancel" from a regular condition starting with those words.
 	if first, rest, ok := splitFirstWord(arg); ok && isGoalSub(first) && rest == "" {
 		switch strings.ToLower(first) {
 		case "show", "status":
@@ -116,18 +97,12 @@ func slashGoal(m *model, line string) tea.Cmd {
 	}
 	m.appendFeed(cOK.Render("🎯 goal set"))
 	m.sysChat(status)
-	// Kick off the first turn with the goal prompt — same path as if the
-	// user had typed it themselves.
 	m.ta.SetValue(firstPrompt)
 	return m.submit()
 }
 
-// slashReview runs /review.
 func slashReview(m *model, line string) tea.Cmd {
 	_, _, arg := slashParts(line)
-	// GStack Layer 3 cascading review. Usage:
-	//   /review <plan.md>                — all reviewers
-	//   /review <plan.md> ceo,eng        — comma-separated subset
 	if m.cfg.Review == nil {
 		m.sysChat("/review is not available in this session")
 		return nil
@@ -164,11 +139,7 @@ func slashReview(m *model, line string) tea.Cmd {
 	return nil
 }
 
-// slashCancelClarify runs /cancel-clarify.
 func slashCancelClarify(m *model, line string) tea.Cmd {
-	// C2: drop a pending clarification prompt without answering it.
-	// Useful when the user changed their mind about /research-ing this
-	// query and doesn't want their next typed message folded in.
 	if m.pendingClarify == nil {
 		m.sysChat("no clarification is pending")
 		return nil
@@ -178,9 +149,6 @@ func slashCancelClarify(m *model, line string) tea.Cmd {
 	return nil
 }
 
-// isResearchSub returns true if word is a known /research sub-command. Keeps
-// `/research <question>` working as the default when the first word isn't a
-// reserved keyword.
 func isResearchSub(word string) bool {
 	switch strings.ToLower(word) {
 	case "history", "list", "show", "replay", "delete", "rm":
@@ -189,8 +157,6 @@ func isResearchSub(word string) bool {
 	return false
 }
 
-// splitFirstWord returns ("first", "rest", true) for "first rest", or ("","",false)
-// for empty input. The rest is left as-is (whitespace within preserved).
 func splitFirstWord(s string) (first, rest string, ok bool) {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -202,9 +168,6 @@ func splitFirstWord(s string) (first, rest string, ok bool) {
 	return s, "", true
 }
 
-// isGoalSub returns true if word is a known /goal management sub-command.
-// Anything else (including the empty string) is treated as a CONDITION,
-// matching Claude Code's UX ("/goal write a test" sets the condition).
 func isGoalSub(word string) bool {
 	switch strings.ToLower(word) {
 	case "show", "status", "clear", "stop", "off", "reset", "cancel":
@@ -213,9 +176,6 @@ func isGoalSub(word string) bool {
 	return false
 }
 
-// renderGoalStatus formats a GoalStatus for the system chat. Concise; the
-// status bar will eventually carry a one-liner overlay but this is the
-// detailed view for /goal show.
 func renderGoalStatus(st GoalStatus) string {
 	if !st.Active {
 		return "🎯 no goal active. set one with /goal <condition>"
@@ -244,13 +204,11 @@ func renderGoalStatus(st GoalStatus) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
-// handleResearchSub routes /research history|show|replay|delete to the right
-// implementation. The default-of-arg matches each sub-command's expectation.
 func (m *model) handleResearchSub(sub, rest string) tea.Cmd {
 	rc := m.cfg.Research
 	switch strings.ToLower(sub) {
 	case "history", "list":
-		limit := 20 // sane default for the table
+		limit := 20
 		if rest != "" {
 			if n, err := strconv.Atoi(strings.TrimSpace(rest)); err == nil && n > 0 {
 				limit = n
@@ -273,8 +231,6 @@ func (m *model) handleResearchSub(sub, rest string) tea.Cmd {
 			m.sysChat("research show: " + err.Error())
 			return nil
 		}
-		// The past report goes into the chat pane like a system message —
-		// reads cleanly alongside the live conversation.
 		m.msgs = append(m.msgs, chatMsg{role: "assistant", content: text})
 		m.refresh()
 		return nil
@@ -316,8 +272,6 @@ func (m *model) handleResearchSub(sub, rest string) tea.Cmd {
 	return nil
 }
 
-// renderResearchHistory formats the run list as a table. Plain version for
-// copy/save; styled version for the chat pane.
 func renderResearchHistory(rows []ResearchHistoryRow) (string, string) {
 	if len(rows) == 0 {
 		return "no past research runs yet — try /research <question>", ""
@@ -342,7 +296,6 @@ func renderResearchHistory(rows []ResearchHistoryRow) (string, string) {
 	return plain.String(), ""
 }
 
-// clipForList keeps the question column to a fixed visible width.
 func clipForList(s string, n int) string {
 	s = strings.ReplaceAll(strings.ReplaceAll(s, "\n", " "), "\r", " ")
 	if len(s) > n {
@@ -351,7 +304,6 @@ func clipForList(s string, n int) string {
 	return s
 }
 
-// researchCommands are deep research, the goal loop and plan review.
 func researchCommands() []*slashCommand {
 	return []*slashCommand{
 		{Names: []string{"/research", "/deep", "/research!", "/deep!"}, Section: "research", Run: slashResearch,

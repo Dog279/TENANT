@@ -5,9 +5,6 @@ import (
 	"testing"
 )
 
-// TestSetProviderAuth_AnthropicUsesXAPIKey is the TEN-171 regression: Anthropic
-// rejects Bearer ("Invalid bearer token", 401), so the model-list call must use
-// x-api-key + anthropic-version — never Authorization: Bearer.
 func TestSetProviderAuth_AnthropicUsesXAPIKey(t *testing.T) {
 	req, _ := http.NewRequest(http.MethodGet, "https://api.anthropic.com/v1/models", nil)
 	setProviderAuth(req, "https://api.anthropic.com/v1/models", "sk-ant-secret")
@@ -53,7 +50,7 @@ func TestIsAnthropicEndpoint(t *testing.T) {
 	no := []string{
 		"https://api.openai.com/v1/models",
 		"http://localhost:8000/v1/models",
-		"https://evil.com/api.anthropic.com/models", // host is evil.com, not anthropic
+		"https://evil.com/api.anthropic.com/models",
 	}
 	for _, u := range yes {
 		if !isAnthropicEndpoint(u) {

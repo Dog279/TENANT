@@ -13,17 +13,6 @@ import (
 	"tenant/internal/model"
 )
 
-// ledger is the rolling-7-day token guard for the subscription. It exists so
-// a chatty daemon cannot silently eat the operator's interactive weekly
-// allowance: once the local sum crosses TENANT_CLAUDECODE_WEEKLY_BUDGET the
-// backend refuses BEFORE spawning (ErrInsufficientBalance → FallbackLLM moves
-// to the next provider with a long cooldown).
-//
-// Accounting is intentionally approximate: it records input + cache-write +
-// output tokens as reported by the CLI envelope (cache reads are ~free and
-// excluded). The guard is process-locked only — concurrent tenant processes
-// each keep the file consistent via read-modify-write, but a racing write can
-// lose an entry. Acceptable: this is a budget rail, not billing.
 type ledger struct {
 	mu     sync.Mutex
 	path   string
@@ -41,8 +30,6 @@ type ledgerFile struct {
 
 const ledgerWindow = 7 * 24 * time.Hour
 
-// openLedger builds the ledger; budget 0 (unset/invalid env) disables the
-// pre-call refusal but spend is still tracked for observability.
 func openLedger() *ledger {
 	var budget int64
 	if v := os.Getenv(budgetEnv); v != "" {
@@ -58,9 +45,6 @@ func openLedger() *ledger {
 	}
 }
 
-// LedgerPath is the spend ledger's file: in the OS config dir's tenant folder,
-// whatever --config says. cmd/tenant keeps it out of the file tools' reach, so
-// a turn cannot reset its own budget rail.
 func LedgerPath() string {
 	dir, err := os.UserConfigDir()
 	if err != nil {
@@ -69,7 +53,6 @@ func LedgerPath() string {
 	return filepath.Join(dir, "tenant", "claudecode-usage.json")
 }
 
-// spent returns the token sum inside the rolling window.
 func (l *ledger) spent() int64 {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -84,14 +67,10 @@ func (l *ledger) spent() int64 {
 	return sum
 }
 
-// overBudget reports whether the guard should refuse new calls.
 func (l *ledger) overBudget() bool {
 	return l.budget > 0 && l.spent() >= l.budget
 }
 
-// add records a call's tokens and prunes entries older than the window.
-// Best-effort persistence: a write failure logs and moves on — losing an
-// entry loosens the rail slightly, which beats failing the turn.
 func (l *ledger) add(tokens int) {
 	if tokens <= 0 {
 		return
@@ -112,8 +91,6 @@ func (l *ledger) add(tokens int) {
 	}
 }
 
-// load reads the ledger file; a missing or corrupt file is an empty ledger
-// (corruption self-heals on the next save).
 func (l *ledger) load() ledgerFile {
 	var lf ledgerFile
 	b, err := os.ReadFile(l.path)
@@ -134,7 +111,5 @@ func (l *ledger) save(lf ledgerFile) error {
 	if err != nil {
 		return err
 	}
-	// Flushed to the disk before it replaces the old ledger (fsperm.Replace
-	// says why).
 	return fsperm.ReplaceWithMode(l.path, b, 0o644)
 }

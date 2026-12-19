@@ -2,15 +2,8 @@ package orchestra
 
 import "tenant/internal/logs/event"
 
-// Subagents is the team runtime's event provider: sub-agents spawning and
-// finishing, the orchestra bus, and the team-run budget. A sub-agent's own
-// turn events (tool calls, errors, …) are the turns provider's, filed in
-// this log.
 var Subagents = event.NewProvider("subagents", "subagents")
 
-// SubagentRun is one sub-agent, as an activity: start when it is spawned,
-// then stop or fail with its duration. Its related ID is the turn that
-// spawned it (or the research run); run is the trace of its own turn.
 var SubagentRun = Subagents.Event(1, event.Info, "Sub-agent", "Sub-agent {agent} ({role})", "agent", "role", "run", "prompt").
 	Sensitive("prompt").
 	Doc("A sub-agent started work on its task (prompt), or finished: a stop or a fail, with its duration. Its run field is the trace of its own turn.",

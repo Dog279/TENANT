@@ -10,9 +10,6 @@ import (
 	"tenant/internal/memory/semantic"
 )
 
-// An eval task's injected facts land in its memory marked as made by an eval
-// run, so the provenance inspector never mistakes them for learned facts
-// (TEN-297).
 func TestSeedTaskMemoryMarksEvalFacts(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()

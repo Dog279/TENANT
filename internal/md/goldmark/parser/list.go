@@ -28,8 +28,6 @@ func lastOffset(node ast.Node) int {
 	return 0
 }
 
-// Equivalent to `^(([ ]*)([\-\*\+]))(\s+.*)?\n?$`.FindSubmatchIndex or
-// `^(([ ]*)(\d{1,9}[\.\)]))(\s+.*)?\n?$`.FindSubmatchIndex.
 func parseListItem(line []byte) ([6]int, listItemType) {
 	i := 0
 	l := len(line)
@@ -90,11 +88,11 @@ func parseListItem(line []byte) ([6]int, listItemType) {
 
 func calcListOffset(line []byte, match [6]int) int {
 	var offset int
-	if match[4] < 0 || util.IsBlank(line[match[4]:]) { // list item starts with a blank line
+	if match[4] < 0 || util.IsBlank(line[match[4]:]) {
 		offset = 1
 	} else {
 		offset, _ = util.IndentWidth(line[match[4]:], match[4])
-		if offset > 4 { // offseted codeblock
+		if offset > 4 {
 			offset = 1
 		}
 	}
@@ -106,9 +104,6 @@ type listParser struct {
 
 var defaultListParser = &listParser{}
 
-// NewListParser returns a new BlockParser that
-// parses lists.
-// This parser must take precedence over the ListItemParser.
 func NewListParser() BlockParser {
 	return defaultListParser
 }
@@ -135,11 +130,9 @@ func (b *listParser) Open(parent ast.Node, reader text.Reader, pc Context) (ast.
 	}
 
 	if ast.IsParagraph(last) && last.Parent() == parent {
-		// we allow only lists starting with 1 to interrupt paragraphs.
 		if typ == orderedList && start != 1 {
 			return nil, NoChildren
 		}
-		//an empty list item cannot interrupt a paragraph:
 		if match[4] < 0 || util.IsBlank(line[match[4]:match[5]]) {
 			return nil, NoChildren
 		}
@@ -164,26 +157,6 @@ func (b *listParser) Continue(node ast.Node, reader text.Reader, pc Context) Sta
 		return Continue | HasChildren
 	}
 
-	// "offset" means a width that bar indicates.
-	//    -  aaaaaaaa
-	// |----|
-	//
-	// If the indent is less than the last offset like
-	// - a
-	//  - b          <--- current line
-	// it maybe a new child of the list.
-	//
-	// Empty list items can have multiple blanklines
-	//
-	// -             <--- 1st item is an empty thus "offset" is unknown
-	//
-	//
-	//   -           <--- current line
-	//
-	// -> 1 list with 2 blank items
-	//
-	// So if the last item is an empty, it maybe a new child of the list.
-	//
 	offset := lastOffset(node)
 	lastIsEmpty := !node.LastChild().HasChildren()
 	indent, _ := util.IndentWidth(line, reader.LineOffset())
@@ -196,7 +169,6 @@ func (b *listParser) Continue(node ast.Node, reader text.Reader, pc Context) Sta
 				if !list.CanContinue(marker, typ == orderedList) {
 					return Close
 				}
-				// Thematic Breaks take precedence over lists
 				if isThematicBreak(line[match[3]-1:], 0) {
 					isHeading := false
 					last := pc.LastOpenedBlock().Node
@@ -222,14 +194,6 @@ func (b *listParser) Continue(node ast.Node, reader text.Reader, pc Context) Sta
 		return Close
 	}
 
-	// Non empty items can not exist next to an empty list item
-	// with blank lines. So we need to close the current list
-	//
-	// -
-	//
-	//   foo
-	//
-	// -> 1 list with 1 blank items and 1 paragraph
 	if pc.Get(emptyListItemWithBlankLinesKey) != nil {
 		return Close
 	}

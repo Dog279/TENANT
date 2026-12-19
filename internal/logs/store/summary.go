@@ -11,15 +11,12 @@ import (
 	"tenant/internal/logs/event"
 )
 
-// The Summary page's reach: a sparkline of SummaryHours hours, and at most
-// summaryTop event IDs and summaryLatest events in each list.
 const (
 	SummaryHours  = 7 * 24
 	summaryTop    = 10
 	summaryLatest = 10
 )
 
-// Levels counts events by level.
 type Levels struct {
 	Critical int64 `json:"critical"`
 	Error    int64 `json:"error"`
@@ -43,46 +40,36 @@ func (l *Levels) add(lvl event.Level, n int64) {
 	}
 }
 
-// LogSummary is one log's row of the Summary page.
 type LogSummary struct {
 	Log        string        `json:"log"`
-	Hour       Levels        `json:"hour"`          // the last hour
-	Day        Levels        `json:"day"`           // the last 24 hours
-	Week       Levels        `json:"week"`          // the last 7 days
-	Hourly     []int64       `json:"hourly"`        // events per hour, SummaryHours of them, oldest first; the last is this hour
-	Bytes      int64         `json:"bytes"`         // its events' summed payload: its share of the budget
-	MaxBytes   int64         `json:"max_bytes"`     // its size limit (0: none)
-	MaxAge     time.Duration `json:"max_age"`       // how long its events are kept, in nanoseconds (0: forever)
-	OnFull     string        `json:"on_full"`       // what happens past MaxBytes
-	Dropped    int64         `json:"dropped"`       // events lost before they reached the store
-	Suppressed int64         `json:"suppressed"`    // events a rate limit held back
-	Last       time.Time     `json:"last,omitzero"` // its newest event
+	Hour       Levels        `json:"hour"`
+	Day        Levels        `json:"day"`
+	Week       Levels        `json:"week"`
+	Hourly     []int64       `json:"hourly"`
+	Bytes      int64         `json:"bytes"`
+	MaxBytes   int64         `json:"max_bytes"`
+	MaxAge     time.Duration `json:"max_age"`
+	OnFull     string        `json:"on_full"`
+	Dropped    int64         `json:"dropped"`
+	Suppressed int64         `json:"suppressed"`
+	Last       time.Time     `json:"last,omitzero"`
 }
 
-// Summary is the Summary page (docs/design/logging-v2.md §9.2): what has
-// gone wrong recently, at a glance.
 type Summary struct {
 	Now      time.Time     `json:"now"`
-	Logs     []LogSummary  `json:"logs"`     // every log the store holds, by name
-	Top      []IDCount     `json:"top"`      // the IDs most frequent among warnings and worse in the last 24 hours, in whole hours
-	Critical []event.Event `json:"critical"` // the latest critical events of the last 7 days, newest first
-	Errors   []event.Event `json:"errors"`   // the latest errors of the last 7 days, newest first
-	Exits    []event.Event `json:"exits"`    // the latest unexpected exits of the last 7 days: the system log's critical events
+	Logs     []LogSummary  `json:"logs"`
+	Top      []IDCount     `json:"top"`
+	Critical []event.Event `json:"critical"`
+	Errors   []event.Event `json:"errors"`
+	Exits    []event.Event `json:"exits"`
 }
 
-// hourCount is one row of rollup_hour.
 type hourCount struct {
 	hour, log int64
 	level     event.Level
 	n         int64
 }
 
-// Summary reads the Summary page as of now under b's policies. The counts
-// come from the per-hour rollups, plus the per-minute ones for the partial
-// hour where a window starts, so they are exact to the minute; the top IDs
-// from the per-hour ID rollup. The rollups also say which hours hold the
-// events it lists, so each list reads only those hours. So its time depends
-// on how many logs, IDs and hours there are, not on how many events.
 func (s *Store) Summary(ctx context.Context, b Budget, now time.Time) (Summary, error) {
 	sum := Summary{Now: now.UTC()}
 	pols, err := s.logPolicies(ctx, b)
@@ -124,8 +111,6 @@ func (s *Store) Summary(ctx context.Context, b Budget, now time.Time) (Summary, 
 	return sum, err
 }
 
-// summaryLogs fills in each log's dropped and suppressed counts and its
-// newest event, one index lookup per log.
 func (s *Store) summaryLogs(ctx context.Context, byID map[int64]*LogSummary) error {
 	rows, err := s.r.QueryContext(ctx, `SELECT l.log_id, coalesce(l.dropped, 0), coalesce(l.suppressed, 0),
 		(SELECT max(time_ns) FROM events WHERE log_id = l.log_id) FROM logs l`)
@@ -149,15 +134,12 @@ func (s *Store) summaryLogs(ctx context.Context, byID map[int64]*LogSummary) err
 	return rows.Err()
 }
 
-// summaryCounts fills in each log's counts and sparkline, and returns the
-// week's per-hour rows, newest first. A window counts rollup_hour's hours
-// after the one it starts in, and rollup's minutes for the rest of that one.
 func (s *Store) summaryCounts(ctx context.Context, byID map[int64]*LogSummary, now time.Time) ([]hourCount, error) {
 	nowMin := now.UnixNano() / int64(time.Minute)
 	nowHour := nowMin / 60
 	first := nowHour - SummaryHours + 1
 	windows := []struct {
-		start int64 // minute
+		start int64
 		pick  func(*LogSummary) *Levels
 	}{
 		{nowMin - 60, func(l *LogSummary) *Levels { return &l.Hour }},
@@ -199,8 +181,6 @@ func (s *Store) summaryCounts(ctx context.Context, byID map[int64]*LogSummary, n
 	return hours, nil
 }
 
-// addMinutes adds the rollup's counts for minutes [from, to) to each log's
-// levels that pick chooses.
 func (s *Store) addMinutes(ctx context.Context, byID map[int64]*LogSummary, from, to int64, pick func(*LogSummary) *Levels) error {
 	rows, err := s.r.QueryContext(ctx, `SELECT log_id, level, sum(n) FROM rollup WHERE minute >= ? AND minute < ? GROUP BY 1, 2`, from, to)
 	if err != nil {
@@ -220,9 +200,6 @@ func (s *Store) addMinutes(ctx context.Context, byID map[int64]*LogSummary, from
 	return rows.Err()
 }
 
-// latest returns the newest summaryLatest events at level (of log, when it
-// is not 0) in the week, newest first. hours, newest first, say which hours
-// hold them, and only those hours are read, through events_admin.
 func (s *Store) latest(ctx context.Context, hours []hourCount, level event.Level, log int64) ([]event.Event, error) {
 	var starts []int64
 	var found int64
@@ -242,8 +219,6 @@ func (s *Store) latest(ctx context.Context, hours []hourCount, level event.Level
 		return nil, nil
 	}
 	list, _ := json.Marshal(starts)
-	// CROSS JOIN keeps the hours as the outer loop: one range of events_admin
-	// each. level <= 3 is written literally, so the planner can use it.
 	q := `SELECT e.seq FROM json_each(?) h CROSS JOIN events e
 		WHERE e.time_ns >= h.value AND e.time_ns < h.value + ? AND e.level <= 3 AND e.level = ?`
 	args := []any{string(list), int64(time.Hour), int64(level)}
@@ -258,10 +233,6 @@ func (s *Store) latest(ctx context.Context, hours []hourCount, level event.Level
 	return evs, nil
 }
 
-// addRollups adds the events seqs from to to, which the transaction just
-// inserted, to the rollups: per minute and per hour by log and level, and per
-// hour by event ID for warnings and worse; and to their logs' bytes. Commit
-// calls it.
 func addRollups(ctx context.Context, tx *sql.Tx, from, to uint64) error {
 	for _, q := range []string{`INSERT INTO rollup (minute, log_id, level, n)
 		SELECT time_ns / 60000000000, log_id, level, count(*) FROM events WHERE seq BETWEEN ? AND ? GROUP BY 1, 2, 3
@@ -282,8 +253,6 @@ func addRollups(ctx context.Context, tx *sql.Tx, from, to uint64) error {
 	return nil
 }
 
-// topIDs is the summaryTop event IDs most frequent among warnings and worse
-// in the hours from the one 24 hours ago to now, the most frequent first.
 func (s *Store) topIDs(ctx context.Context, now time.Time) ([]IDCount, error) {
 	rows, err := s.r.QueryContext(ctx, `SELECT p.name, r.event_id, sum(r.n) AS c FROM rollup_id r JOIN names p ON p.id = r.provider_id
 		WHERE r.hour >= ? GROUP BY r.provider_id, r.event_id HAVING c > 0 ORDER BY c DESC, p.name, r.event_id LIMIT ?`,

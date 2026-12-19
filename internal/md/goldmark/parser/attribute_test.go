@@ -16,7 +16,6 @@ func TestUnquotedAttribute(t *testing.T) {
 		t.Fatalf("failed to parse attributes")
 	}
 
-	// if value contains entity reference, it must be an instance of StringMultiLineValue
 	if len(attrs) != 1 {
 		t.Fatalf("expected 1 attribute, got %d", len(attrs))
 	}
@@ -39,7 +38,6 @@ func TestUnquotedAttribute(t *testing.T) {
 		t.Fatalf("failed to parse attributes")
 	}
 
-	// if value does not contain entity reference, it must be an instance of IndexMultiLineValue
 	if len(attrs) != 1 {
 		t.Fatalf("expected 1 attribute, got %d", len(attrs))
 	}

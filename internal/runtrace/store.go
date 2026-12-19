@@ -37,24 +37,18 @@ type Config struct {
 type Store struct {
 	db   *sql.DB
 	cfg  Config
-	stop chan struct{} // closed by Close; ends the prune timer
+	stop chan struct{}
 	wg   sync.WaitGroup
 }
 
-// pruneEvery is how often an open store re-applies its bounds: serve and the
-// TUI stay up for months, so pruning only at Open would never happen.
 var pruneEvery = time.Hour
 
 func Open(path string, cfg Config) (*Store, error) {
 	dsn := path
 	if path != ":memory:" {
-		// Owner-only before SQLite makes it with its own mode, and an older
-		// runs.db made 0644 is tightened here.
 		if err := fsperm.PrepareFile(path); err != nil {
 			return nil, fmt.Errorf("runtrace: prepare private database: %w", err)
 		}
-		// _txlock=immediate: a transaction takes the write lock when it begins,
-		// so a second process waits on busy_timeout instead of failing to upgrade.
 		dsn = fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)&_txlock=immediate", path)
 	}
 	db, err := sql.Open("sqlite", dsn)
@@ -84,8 +78,6 @@ func Open(path string, cfg Config) (*Store, error) {
 	return s, nil
 }
 
-// addColumn adds a column an older runs.db lacks: CREATE TABLE IF NOT EXISTS
-// never alters an existing table.
 func addColumn(db *sql.DB, column, definition string) error {
 	var n int
 	if err := db.QueryRow(`SELECT count(*) FROM pragma_table_info('runs') WHERE name = ?`, column).Scan(&n); err != nil || n > 0 {
@@ -95,8 +87,6 @@ func addColumn(db *sql.DB, column, definition string) error {
 	return err
 }
 
-// pruneOnTimer re-applies the bounds every interval until Close. A failed
-// prune (the database busy past its timeout) is simply retried next tick.
 func (s *Store) pruneOnTimer(interval time.Duration) {
 	defer s.wg.Done()
 	t := time.NewTicker(interval)
@@ -216,24 +206,19 @@ func (s *Store) List(ctx context.Context) ([]Run, error) {
 	return out, rows.Err()
 }
 
-// Brief is a run without its bodies (its tool calls' arguments and results,
-// its approvals, its fallbacks): what a summary of many runs reads.
 type Brief struct {
 	TraceID, ParentTraceID, AgentID, Source string
 	StartedAt                               time.Time
 	LatencyMS                               int64
 	PromptTokens, CompletionTokens          int
-	ToolCalls                               int // how many, not which
+	ToolCalls                               int
 	Outcome, ErrorClass                     string
 }
 
-// Since lists the runs that started at t or later, oldest first, as Briefs.
 func (s *Store) Since(ctx context.Context, t time.Time) ([]Brief, error) {
 	if s == nil || s.db == nil {
 		return nil, nil
 	}
-	// started_at is RFC 3339 in UTC with as many fraction digits as the time
-	// had: the bound stops at the second, so it sorts before every form of it.
 	rows, err := s.db.QueryContext(ctx, `SELECT trace_id,parent_trace_id,agent_id,source,started_at,latency_ms,
  prompt_tokens,completion_tokens,json_array_length(tool_calls),outcome,error_class FROM runs
  WHERE started_at >= ? ORDER BY started_at, trace_id`, t.UTC().Format("2006-01-02T15:04:05"))
@@ -299,7 +284,6 @@ func scanRun(row scanner) (Run, error) {
 	return r, nil
 }
 
-// ExportJSONL emits one stable JSON object per run, oldest first.
 func (s *Store) ExportJSONL(ctx context.Context, w io.Writer) error {
 	runs, err := s.List(ctx)
 	if err != nil {
@@ -316,7 +300,6 @@ func (s *Store) ExportJSONL(ctx context.Context, w io.Writer) error {
 	return bw.Flush()
 }
 
-// Prune applies both configured bounds and returns the number removed.
 func (s *Store) Prune(ctx context.Context, now time.Time) (int64, error) {
 	if s == nil || s.db == nil {
 		return 0, nil

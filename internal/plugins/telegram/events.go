@@ -2,13 +2,8 @@ package telegram
 
 import "tenant/internal/logs/event"
 
-// Telegram is the relay's event provider (docs/EVENTS.md): the long-poll
-// connection, messages in and out, and the approval cards' delivery. Field
-// names match the Discord relay's, so the shared relay code logs either by
-// name. Message text is personal: a sensitive field, never in a template.
 var Telegram = event.NewProvider("telegram", "telegram")
 
-// The long-poll connection: lifecycle (1–999) and its warnings (2000s).
 var Connection = Telegram.Event(1, event.Info, "Connection", "Telegram long-poll connection").
 	Doc("The relay's long poll of the Telegram Bot API (getUpdates), from the relay starting to it stopping. Failed polls in between are retried inside it; it fails only when Telegram refuses the bot token for good.",
 		"Start: the relay was turned on. Stop: it was turned off, its token was swapped, or Tenant stopped. Fail: Telegram answered 401, the bot token is wrong or was revoked.",
@@ -24,7 +19,6 @@ var TokenInUse = Telegram.Event(2002, event.Warning, "Connection", "Another clie
 		"A second Tenant, a development checkout or another program polls the same bot token, or a webhook is set for the bot (getUpdates and a webhook exclude each other).",
 		"Stop the other program, or give it a bot of its own. If a webhook is set, remove it (the Bot API's deleteWebhook). Then turn the relay on again (/telegram on).")
 
-// Messages (1000s) and their warnings (2100s).
 var Received = Telegram.Event(1001, event.Info, "Message", "Message {message} from {author} in chat {channel}",
 	"message", "channel", "guild", "author", "bytes", "attachments", "text").Sensitive("text").
 	Doc("The relay accepted a message from the operator in a private chat with the bot. Guild is always empty on Telegram.",
@@ -61,8 +55,6 @@ var AttachmentFailed = Telegram.Event(2103, event.Warning, "Message", "An attach
 		"Telegram's getFile or the download failed, the file is over the Bot API's 20 MB download limit, or the inbox folder could not be written.",
 		"Send the file again, smaller than 20 MB. If it repeats, check free disk space and the permissions of <data>/relay-inbox.")
 
-// The approval cards' delivery (1200s and 2200s). The decisions themselves
-// are the Security log's.
 var CardPosted = Telegram.Event(1201, event.Info, "Approval card", "Approval card {message} posted in chat {channel} ({layout})", "message", "channel", "layout", "action").
 	Doc("An approval card for a gated action reached Telegram, with Approve and Deny buttons.",
 		"A Telegram-driven turn reached an action whose category asks for approval.",

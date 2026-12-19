@@ -1,18 +1,5 @@
 package main
 
-// dashboardctl.go is `tenant dashboard`: where the dashboard is served, and
-// the one-shot way to change whether the local network reaches it (TEN-608).
-//
-// A fresh install runs as a service with the dashboard on this computer
-// only, and the terminal app's /dashboard serve lan cannot be typed while
-// that service holds the data directory. This command writes dashboard.lan
-// in config.json, which the running Tenant follows (dashboardManager.followLAN),
-// waits to see the listener answer, and says where a browser finds it.
-//
-// It writes config.json and nothing else, so the rule in dashboardlan.go
-// stands: only the keyboard, a launch flag or the config file turns the
-// listener on, never the dashboard, the API key or a tool.
-
 import (
 	"bytes"
 	"cmp"
@@ -33,8 +20,6 @@ const dashboardUsage = `usage: tenant dashboard [status]
        tenant dashboard serve lan [HOST:PORT]
        tenant dashboard serve off`
 
-// dashboardApplyWait is how long the command waits for a running Tenant to
-// take a change up: it looks at config.json every settingsWatchInterval.
 var dashboardApplyWait = 4 * settingsWatchInterval
 
 func cmdDashboard(ctx context.Context, args []string) error {
@@ -42,7 +27,7 @@ func cmdDashboard(ctx context.Context, args []string) error {
 }
 
 func runDashboard(ctx context.Context, args []string, out io.Writer) error {
-	var words []string // the verbs come before the flags, or after them
+	var words []string
 	for len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		words, args = append(words, args[0]), args[1:]
 	}
@@ -72,8 +57,6 @@ func runDashboard(ctx context.Context, args []string, out io.Writer) error {
 	return errors.New(dashboardUsage)
 }
 
-// dashboardReach saves whether the local network reaches the dashboard, then
-// says what a running Tenant did about it.
 func dashboardReach(ctx context.Context, c *commonFlags, on bool, addr string, out io.Writer) error {
 	if addr != "" {
 		if _, _, err := net.SplitHostPort(addr); err != nil {
@@ -83,13 +66,11 @@ func dashboardReach(ctx context.Context, c *commonFlags, on bool, addr string, o
 	if _, err := os.Stat(launchConfigPath(c.cfgDir)); err != nil {
 		return fmt.Errorf("there is no %s yet: run `tenant setup` first, which asks this too", launchConfigPath(c.cfgDir))
 	}
-	defer fileEvents(c)() // config.json's change record
+	defer fileEvents(c)()
 	lc, err := loadLaunchConfig(c.cfgDir)
 	if err != nil {
 		return err
 	}
-	// The certificate is made before the choice is saved, so the running
-	// Tenant finds this one instead of making its own a moment later.
 	if on {
 		if _, _, err := lanCertificate(c.cfgDir, lc); err != nil {
 			return err
@@ -106,11 +87,6 @@ func dashboardReach(ctx context.Context, c *commonFlags, on bool, addr string, o
 	return dashboardSaid(ctx, c.cfgDir, lc, out)
 }
 
-// dashboardSaid says what dashboard.lan in a config.json just saved does now:
-// whether a running Tenant took it up, and for a listener that is on, where a
-// browser finds it, its certificate, what the system asks the first time and
-// where the sign-in key is. `tenant dashboard serve` and `tenant setup` end
-// with it. The error is a change the running Tenant did not take up.
 func dashboardSaid(ctx context.Context, cfgDir string, lc *launchConfig, out io.Writer) error {
 	bound := cmp.Or(lc.Dashboard.LAN.Addr, defaultDashboardLANAddr)
 	running := tenantAt(cmp.Or(lc.Dashboard.Addr, defaultDashboardAddr))
@@ -148,18 +124,11 @@ func dashboardSaid(ctx context.Context, cfgDir string, lc *launchConfig, out io.
 	return nil
 }
 
-// lanReachedHere says that this computer just connected to the listener, and
-// what it means when another one cannot. The check dials the address the
-// line names, so a listener that answers it is listening: a browser on
-// another computer that waits and then gives up was stopped by a firewall,
-// on this computer or between the two.
 func lanReachedHere(bound string) string {
 	return "This computer connected to it just now, at " + hereAddr(bound) + ". If a browser on another computer waits and then gives up, " +
 		"Tenant is listening and a firewall is dropping the connection: see the line about the firewall above."
 }
 
-// dashboardStatus says where the dashboard is served and how to sign in. It
-// reads config.json and asks the two addresses; it changes nothing.
 func dashboardStatus(ctx context.Context, c *commonFlags, out io.Writer) error {
 	lc, err := loadLaunchConfig(c.cfgDir)
 	if err != nil {
@@ -196,16 +165,13 @@ func dashboardStatus(ctx context.Context, c *commonFlags, out io.Writer) error {
 	return nil
 }
 
-// lanUp reports whether the LAN listener answers on bound with cert: a TLS
-// handshake from this computer whose certificate is the one in the config
-// dir, so another program on the same port is not taken for it.
 func lanUp(ctx context.Context, bound string, cert tls.Certificate) bool {
 	if len(cert.Certificate) == 0 {
 		return false
 	}
 	d := tls.Dialer{
 		NetDialer: &net.Dialer{Timeout: time.Second},
-		Config:    &tls.Config{InsecureSkipVerify: true}, // no authority signs it; the certificate is compared below
+		Config:    &tls.Config{InsecureSkipVerify: true},
 	}
 	conn, err := d.DialContext(ctx, "tcp", hereAddr(bound))
 	if err != nil {
@@ -216,8 +182,6 @@ func lanUp(ctx context.Context, bound string, cert tls.Certificate) bool {
 	return len(peer) > 0 && bytes.Equal(peer[0].Raw, cert.Certificate[0])
 }
 
-// awaitLAN waits, for up to dashboardApplyWait, until the LAN listener is up
-// (or down), and reports whether it got there.
 func awaitLAN(ctx context.Context, bound string, cert tls.Certificate, up bool) bool {
 	deadline := time.Now().Add(dashboardApplyWait)
 	for {

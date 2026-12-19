@@ -11,7 +11,7 @@ import (
 
 type fakeSecrets struct {
 	items    []SecretItem
-	setCalls []string // "credID=value"
+	setCalls []string
 }
 
 func (f *fakeSecrets) List() []SecretItem     { return f.items }
@@ -44,7 +44,6 @@ func TestConfigure_PickArmsMaskedEntryThenSaves(t *testing.T) {
 	m := newConfModel(fs)
 	m.handleSlash("/configure")
 
-	// Select the first item.
 	m.handlePickerKey(tea.KeyMsg{Type: tea.KeyEnter})
 	if m.secretEntry == nil || m.secretEntry.credID != "openai" {
 		t.Fatalf("after select, secretEntry=%+v", m.secretEntry)
@@ -56,7 +55,6 @@ func TestConfigure_PickArmsMaskedEntryThenSaves(t *testing.T) {
 		t.Error("picker should clear after selection")
 	}
 
-	// Save the key.
 	m.saveSecretEntry("sk-abc123")
 	if len(fs.setCalls) != 1 || fs.setCalls[0] != "openai=sk-abc123" {
 		t.Fatalf("Set not called correctly: %v", fs.setCalls)
@@ -74,7 +72,7 @@ func TestConfigure_EmptyValueCancels(t *testing.T) {
 	m := newConfModel(fs)
 	m.handleSlash("/configure")
 	m.handlePickerKey(tea.KeyMsg{Type: tea.KeyEnter})
-	m.saveSecretEntry("   ") // blank → no save
+	m.saveSecretEntry("   ")
 	if len(fs.setCalls) != 0 {
 		t.Errorf("blank value must not call Set: %v", fs.setCalls)
 	}
@@ -97,7 +95,6 @@ func TestConfigure_CancelClearsSecretEntry(t *testing.T) {
 	}
 }
 
-// Trap A: Esc during masked entry must cancel + unmask (operator not stranded).
 func TestConfigure_EscDuringEntryUnmasks(t *testing.T) {
 	fs := &fakeSecrets{items: []SecretItem{{CredID: "openai", Name: "OpenAI", Category: "LLM provider"}}}
 	m := newConfModel(fs)
@@ -115,14 +112,13 @@ func TestConfigure_EscDuringEntryUnmasks(t *testing.T) {
 	}
 }
 
-// Trap B: a slash command while armed aborts the entry + unmasks (not stuck).
 func TestConfigure_SlashWhileArmedAborts(t *testing.T) {
 	fs := &fakeSecrets{items: []SecretItem{{CredID: "openai", Name: "OpenAI", Category: "LLM provider"}}}
 	m := newConfModel(fs)
 	m.handleSlash("/configure")
 	m.handlePickerKey(tea.KeyMsg{Type: tea.KeyEnter})
 	m.input.SetValue("/help")
-	m.Update(tea.KeyMsg{Type: tea.KeyEnter}) // submit a slash while armed
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	if m.secretEntry != nil {
 		t.Error("a slash command while armed should abort the entry")
 	}
@@ -134,7 +130,6 @@ func TestConfigure_SlashWhileArmedAborts(t *testing.T) {
 	}
 }
 
-// The pasted key must never appear in the chat transcript.
 func TestConfigure_KeyNeverEchoedToChat(t *testing.T) {
 	fs := &fakeSecrets{items: []SecretItem{{CredID: "openai", Name: "OpenAI", Category: "LLM provider"}}}
 	m := newConfModel(fs)
@@ -153,7 +148,7 @@ func TestConfigure_KeyNeverEchoedToChat(t *testing.T) {
 }
 
 func TestConfigure_UnavailableWithoutControls(t *testing.T) {
-	m := newModel(context.Background(), Config{}) // no Secrets, no SkillConfig
+	m := newModel(context.Background(), Config{})
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
 	m.handleSlash("/configure")
 	if m.picker != nil {

@@ -1,10 +1,5 @@
 package main
 
-// mcpctl.go is `tenant mcp connect <url>` (TEN-162): the end-to-end remote-MCP
-// client probe — connects to a remote MCP server with OAuth 2.1 + Dynamic Client
-// Registration (no pre-created app), opens the browser to authorize, and lists
-// the server's tools. This is the "Claude Code connector" flow, in Go.
-
 import (
 	"context"
 	"flag"
@@ -39,7 +34,7 @@ func cmdMCP(ctx context.Context, args []string) error {
 	}
 	d, cleanup, err := mcpremote.Open(ctx, mcpremote.Config{
 		ServerURL:    url,
-		Label:        mcpLabel(url), // its events go to the log serve's connector writes
+		Label:        mcpLabel(url),
 		CallbackAddr: *callback,
 		OpenBrowser:  openBrowser,
 		CacheDir:     filepath.Join(c.cfgDir, "mcp"),

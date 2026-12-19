@@ -1,7 +1,5 @@
 package tui
 
-// Session commands: /whoami, /help, /quit, /clear, /cls, /mouse, /dashboard, /tailscale.
-
 import (
 	"fmt"
 	"strings"
@@ -10,29 +8,17 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-// slashWhoami runs /whoami, /who.
 func slashWhoami(m *model, line string) tea.Cmd {
-	// Runtime introspection — answers "what model am I on?" / "which
-	// agent am I?" from CONFIG, not from the LLM. The model itself
-	// is unreliable at self-identification (it pulls from training
-	// data + system prompt context, not runtime). This is the
-	// authoritative answer; trust this over the model's answer.
 	var b strings.Builder
 	fmt.Fprintf(&b, "agent:    %s\n", m.cfg.AgentID)
 	fmt.Fprintf(&b, "backend:  %s\n", m.cfg.Backend)
 	fmt.Fprintf(&b, "model:    %s\n", m.cfg.Model)
-	// Don't render endpoint here — it's not load-bearing for the
-	// "who am I" question and we never want it in the chat scroll
-	// where it could be Ctrl-Y'd back into a transcript.
 	m.sysChat(strings.TrimRight(b.String(), "\n"))
 	return nil
 }
 
-// slashHelp runs /help, /?.
 func slashHelp(m *model, line string) tea.Cmd {
 	_, _, arg := slashParts(line)
-	// Cascading help: bare /help shows the index of categories; /help all
-	// dumps every command (legacy); /help <category> expands one section.
 	sub := strings.TrimSpace(arg)
 	switch strings.ToLower(sub) {
 	case "":
@@ -50,15 +36,11 @@ func slashHelp(m *model, line string) tea.Cmd {
 	return nil
 }
 
-// slashQuit runs /quit, /exit.
 func slashQuit(m *model, line string) tea.Cmd {
 	return tea.Quit
 }
 
-// slashClear runs /clear.
 func slashClear(m *model, line string) tea.Cmd {
-	// Wipe the agent's working context (fresh conversation) AND the screen.
-	// Durable memory is preserved. (TEN-181)
 	if m.busy {
 		m.sysChat("can't clear context mid-turn — let it finish or /cancel first")
 		return nil
@@ -73,18 +55,14 @@ func slashClear(m *model, line string) tea.Cmd {
 	return nil
 }
 
-// slashCls runs /cls.
 func slashCls(m *model, line string) tea.Cmd {
-	// Clear just the screen/scrollback; the agent's context is untouched. (TEN-181)
 	m.clearFeed()
 	m.sysChat("screen cleared (context kept — use /clear to also reset the agent's context)")
 	return nil
 }
 
-// slashFeed runs /feed: show or hide the activity pane, and keep the choice
-// (TEN-514). No argument toggles.
 func slashFeed(m *model, line string) tea.Cmd {
-	on := m.feedOff // toggle by default
+	on := m.feedOff
 	switch args := strings.Fields(line)[1:]; strings.Join(args, " ") {
 	case "on":
 		on = true
@@ -104,14 +82,8 @@ func slashFeed(m *model, line string) tea.Cmd {
 	return nil
 }
 
-// slashMouse runs /mouse.
 func slashMouse(m *model, line string) tea.Cmd {
 	_, _, arg := slashParts(line)
-	// Toggle mouse wheel-capture. ON (default): wheel scrolls the TUI panes
-	// and you stay in the alt screen — to SELECT text, hold the terminal's
-	// bypass modifier while dragging (⌥ Option on macOS, Shift on most Linux
-	// terminals). OFF: plain drag selects, but the wheel scrolls the
-	// terminal's scrollback instead of the TUI. (TEN-181)
 	switch strings.ToLower(strings.TrimSpace(arg)) {
 	case "on":
 		m.mouseOn, m.selectMode = true, false
@@ -136,18 +108,14 @@ func slashMouse(m *model, line string) tea.Cmd {
 	return nil
 }
 
-// slashDashboard runs /dashboard.
 func slashDashboard(m *model, line string) tea.Cmd {
 	_, _, arg := slashParts(line)
-	// Start/stop the web control panel live; the choice persists.
 	if m.cfg.Dash == nil {
 		m.sysChat("dashboard not available in this session")
 		return nil
 	}
 	lan, _ := m.cfg.Dash.(DashboardLANControl)
 	if f := strings.Fields(strings.ToLower(arg)); len(f) >= 2 && f[0] == "serve" {
-		// Serving the local network is the operator's act at this keyboard: a
-		// line the app submits itself opens nothing.
 		const usage = "usage: /dashboard serve lan [HOST:PORT]   |   /dashboard serve off"
 		var said string
 		var err error
@@ -211,11 +179,8 @@ func slashDashboard(m *model, line string) tea.Cmd {
 	return nil
 }
 
-// slashTailscale runs /tailscale, /ts.
 func slashTailscale(m *model, line string) tea.Cmd {
 	_, _, arg := slashParts(line)
-	// Publish the loopback dashboard onto the tailnet via `tailscale serve`
-	// (TEN-233). Reverse proxy — the dashboard bind stays 127.0.0.1.
 	if m.cfg.Tailscale == nil {
 		m.sysChat("tailscale control not available in this session")
 		return nil
@@ -269,7 +234,6 @@ func slashTailscale(m *model, line string) tea.Cmd {
 	return nil
 }
 
-// sessionCommands are the session, screen and web-panel commands.
 func sessionCommands() []*slashCommand {
 	return []*slashCommand{
 		{Names: []string{"/image", "/img"}, Section: "session", Run: slashImage,

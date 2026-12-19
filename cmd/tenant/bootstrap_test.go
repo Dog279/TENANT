@@ -17,7 +17,7 @@ func TestExpandPath(t *testing.T) {
 		"/abs/path": "/abs/path",
 		"rel/dir":   "rel/dir",
 		"":          "",
-		"~tricky":   "~tricky", // only a leading ~ or ~/ expands
+		"~tricky":   "~tricky",
 	}
 	for in, want := range cases {
 		if got := expandPath(in); got != want {
@@ -26,11 +26,10 @@ func TestExpandPath(t *testing.T) {
 	}
 }
 
-// ensureSetup creates only what's missing and is idempotent.
 func TestEnsureSetup_CreatesAndIsIdempotent(t *testing.T) {
 	root := t.TempDir()
 	c := &commonFlags{agent: "main", dataDir: filepath.Join(root, "data"), cfgDir: filepath.Join(root, "cfg")}
-	if err := os.MkdirAll(c.dataDir, 0o755); err != nil { // resolve() normally does this
+	if err := os.MkdirAll(c.dataDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	pf := testPluginFlags(func(pf *pluginFlags) {
@@ -39,7 +38,6 @@ func TestEnsureSetup_CreatesAndIsIdempotent(t *testing.T) {
 	})
 
 	first := ensureSetup(c, pf)
-	// Everything should now exist.
 	for _, p := range []string{c.cfgDir, wikiFlagsOf(pf).dir, filepath.Join(wikiFlagsOf(pf).dir, "welcome.md"), filepath.Dir(sqlFlagsOf(pf).db)} {
 		if _, err := os.Stat(p); err != nil {
 			t.Errorf("expected %s to exist after setup: %v", p, err)
@@ -48,7 +46,6 @@ func TestEnsureSetup_CreatesAndIsIdempotent(t *testing.T) {
 	if len(first) == 0 {
 		t.Fatal("expected setup report lines")
 	}
-	// Second run: idempotent — nothing reported as "created".
 	for _, ln := range ensureSetup(c, pf) {
 		if len(ln) >= 7 && ln[:7] == "created" {
 			t.Errorf("second run should not create anything, got: %q", ln)

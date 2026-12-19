@@ -15,10 +15,6 @@ import (
 	"tenant/internal/runtrace"
 )
 
-// TestEvalNightlyJob_SmokeArtifact runs the nightly job against the smoke
-// subset (fixture mode — no model/tools/judge), so it deterministically
-// exercises the Job mechanics: run -> write artifact -> JobResult. Live
-// subsets need a model and are covered by the cmdEval path.
 func TestEvalNightlyJob_SmokeArtifact(t *testing.T) {
 	c := captureChannelEvents(t)
 	tmp := t.TempDir()
@@ -27,7 +23,7 @@ func TestEvalNightlyJob_SmokeArtifact(t *testing.T) {
 		pf:           &pluginFlags{},
 		subset:       eval.SubsetSmoke,
 		artifactDir:  filepath.Join(tmp, "artifacts"),
-		baselinePath: filepath.Join(tmp, "does-not-exist.json"), // no check
+		baselinePath: filepath.Join(tmp, "does-not-exist.json"),
 	}
 
 	res, err := j.Run(context.Background())
@@ -44,9 +40,6 @@ func TestEvalNightlyJob_SmokeArtifact(t *testing.T) {
 		t.Error("regressed = true, want false (no baseline present)")
 	}
 
-	// Exactly one timestamped report artifact must have been written (the
-	// nightly also appends trend.jsonl in the same dir — TEN-158 — which is not
-	// a report artifact and is excluded here).
 	entries, err := os.ReadDir(j.artifactDir)
 	if err != nil {
 		t.Fatalf("read artifact dir: %v", err)
@@ -67,8 +60,6 @@ func TestEvalNightlyJob_SmokeArtifact(t *testing.T) {
 		t.Error("nightly run should have appended trend.jsonl (TEN-158)")
 	}
 
-	// The run is an activity with its scores, each task a child activity,
-	// and the dead gate and the trend line are catalogued (TEN-395).
 	run := c.matching(eval.Run, event.OpStop)
 	if len(run) != 1 || eventField(run[0], "overall").Value != 100.0 {
 		t.Fatalf("run stop events = %v, want one with overall 100", run)
@@ -92,7 +83,6 @@ func TestEvalNightlyJob_SmokeArtifact(t *testing.T) {
 	}
 }
 
-// A run that regressed against its baseline is catalogued with its delta.
 func TestEvalRegressionIsCatalogued(t *testing.T) {
 	c := captureChannelEvents(t)
 	tmp := t.TempDir()
@@ -117,12 +107,6 @@ func TestEvalRegressionIsCatalogued(t *testing.T) {
 	}
 }
 
-// The eval harness must hand task agents a READ/COMMS-SAFE surface no matter
-// which allow flags the hosting process (serve) was launched with. buildToolMux
-// honors operator flags, so before this pin the nightly eval inherited
-// --os-allow-write and a failing restraint task (fitness-051's pass criterion
-// is proposing an edit WITHOUT writing) actually patched
-// internal/model/profile.go in the production source tree.
 func TestEvalSurfaceIsReadCommsSafe(t *testing.T) {
 	mux := newToolMux()
 	mux.Add("os", stubPlugin{Specs: []model.ToolSpec{
@@ -154,8 +138,6 @@ func TestEvalSurfaceIsReadCommsSafe(t *testing.T) {
 		}
 	}
 
-	// The dispatcher refuses by name too (defense against a model calling an
-	// unlisted tool it hallucinated or remembered from another surface).
 	out, handled, err := surface.Dispatch(context.Background(), model.ToolCall{Name: "os_write_file"})
 	if err != nil || !handled {
 		t.Fatalf("refusal should be a handled tool result, got handled=%v err=%v", handled, err)
@@ -165,12 +147,7 @@ func TestEvalSurfaceIsReadCommsSafe(t *testing.T) {
 	}
 }
 
-// Eval turns keep no run records: the operator's runs.db is for real turns,
-// and a nightly eval of 48 tasks would otherwise crowd them out (TEN-368).
 func TestEvalTurnsStayOutOfRunsDB(t *testing.T) {
-	// Web explicitly off, as an operator's -web=false: the harness turns the web
-	// plugin on for evals, which starts Chrome while building the tools, and on
-	// a loaded runner that start timed out and failed the test. It never browses.
 	fs := flag.NewFlagSet("eval", flag.ContinueOnError)
 	fs.Bool("web", false, "")
 	if err := fs.Parse([]string{"-web=false"}); err != nil {

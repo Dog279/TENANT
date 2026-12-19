@@ -10,11 +10,6 @@ import (
 	"tenant/internal/plugins/mcpremote"
 )
 
-// Close stops a local server's background start that is still under way and
-// waits for it: nothing that start does happens after Close returns (it was
-// a work directory made after a child's mux closed, which a test's temp
-// cleanup then tripped over). A start that is under way when Close comes,
-// and still brings its server up, has the server torn down, not adopted.
 func TestCloseWaitsForABackgroundStart(t *testing.T) {
 	for name, comesUp := range map[string]bool{"a start that fails": false, "a start that still comes up": true} {
 		t.Run(name, func(t *testing.T) {
@@ -25,9 +20,9 @@ func TestCloseWaitsForABackgroundStart(t *testing.T) {
 			var closed atomic.Bool
 			open := func(ctx context.Context, _ bool, _ mcpremote.Policy) (Plugin, func(), error) {
 				close(started)
-				<-ctx.Done() // the start is slow: Close is what ends it
+				<-ctx.Done()
 				time.Sleep(50 * time.Millisecond)
-				after.Store(!closed.Load()) // what the start did, done before Close returned
+				after.Store(!closed.Load())
 				if !comesUp {
 					return nil, nil, ctx.Err()
 				}
@@ -54,7 +49,6 @@ func TestCloseWaitsForABackgroundStart(t *testing.T) {
 			}
 		})
 	}
-	// A start that begins after Close does nothing.
 	m := New()
 	m.Close()
 	m.StartMCPStdioSilently("mcp:x", func(context.Context, bool, mcpremote.Policy) (Plugin, func(), error) {

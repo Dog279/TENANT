@@ -7,8 +7,6 @@ import (
 	"time"
 )
 
-// budgets.max_wall_time reads as a duration or as the integer nanoseconds of
-// older files, writes as a duration, and names itself when it can't be read.
 func TestBudgetsWallTimeJSON(t *testing.T) {
 	for _, tc := range []struct {
 		in   string
@@ -38,7 +36,6 @@ func TestBudgetsWallTimeJSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"max_wall_time":"half an hour"}`), &bad); err == nil || !strings.Contains(err.Error(), "budgets.max_wall_time") {
 		t.Fatalf("bad duration: %v", err)
 	}
-	// The team-run status that embeds the limits round-trips too.
 	st, _ := json.Marshal(BudgetStatus{Limits: Budgets{MaxWallTime: time.Minute}})
 	var st2 BudgetStatus
 	if err := json.Unmarshal(st, &st2); err != nil || st2.Limits.MaxWallTime != time.Minute {

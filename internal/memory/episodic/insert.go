@@ -9,11 +9,6 @@ import (
 	"time"
 )
 
-// Insert writes an Episode to the store. Returns the assigned ID.
-// Required fields: AgentID, Prompt, Response, EmbedderID, Embedding.
-// Visibility defaults to "private" if empty. Timestamp defaults to
-// now if zero. The FTS5 index updates via trigger; no extra work
-// for callers.
 func (s *Store) Insert(ctx context.Context, ep *Episode) (int64, error) {
 	if ep == nil {
 		return 0, errors.New("episodic: Insert nil episode")
@@ -67,9 +62,6 @@ func (s *Store) Insert(ctx context.Context, ep *Episode) (int64, error) {
 	return id, nil
 }
 
-// Get fetches an episode by ID. Returns ErrNotFound if no row matches.
-// Tombstoned episodes are returned (Get is the audit path); filter
-// callers do their own check.
 func (s *Store) Get(ctx context.Context, id int64) (*Episode, error) {
 	row := s.db.QueryRowContext(ctx, `
         SELECT id, agent_id, visibility, session_id, source_run_id, ts, prompt, response,
@@ -79,9 +71,6 @@ func (s *Store) Get(ctx context.Context, id int64) (*Episode, error) {
 	return scanEpisode(row)
 }
 
-// Tombstone marks an episode as removed from retrieval without
-// deleting the row. The episode still exists for audit but Search
-// will skip it.
 func (s *Store) Tombstone(ctx context.Context, id int64) error {
 	res, err := s.db.ExecContext(ctx, `UPDATE episodes SET tombstoned = 1 WHERE id = ?`, id)
 	if err != nil {
@@ -94,8 +83,6 @@ func (s *Store) Tombstone(ctx context.Context, id int64) error {
 	return nil
 }
 
-// Count returns the total episode count for diagnostics. Tombstoned
-// rows ARE counted — pass tombstoned=false to exclude.
 func (s *Store) Count(ctx context.Context, includeTombstoned bool) (int, error) {
 	q := `SELECT COUNT(*) FROM episodes`
 	if !includeTombstoned {
@@ -108,9 +95,6 @@ func (s *Store) Count(ctx context.Context, includeTombstoned bool) (int, error) 
 	return n, nil
 }
 
-// --- helpers ---
-
-// rowScanner is the minimal interface satisfied by both *sql.Row and *sql.Rows.
 type rowScanner interface {
 	Scan(dest ...any) error
 }
@@ -147,16 +131,9 @@ func scanEpisode(row rowScanner) (*Episode, error) {
 	ep.Timestamp = time.Unix(tsUnix, 0).UTC()
 	ep.Tombstoned = tombstonedInt != 0
 
-	// Tolerant decode for the JSON-blob fields. A single corrupt row would
-	// otherwise poison the WHOLE hydrate path (retrieval, assemble, the next
-	// turn) — and the episode's prompt/response are independently useful even
-	// without the metadata. Drop the bad field, keep the episode. The
-	// canonical trigger seen live was a malformed tool_calls string ("garbage"
-	// instead of valid JSON) from an earlier model-output bug, surfacing
-	// months later as "agent: assemble … invalid character 'g'."
 	if toolCallsJSON.Valid && toolCallsJSON.String != "" {
 		if err := json.Unmarshal([]byte(toolCallsJSON.String), &ep.ToolCalls); err != nil {
-			ep.ToolCalls = nil // corrupt row — episode still usable without tool meta
+			ep.ToolCalls = nil
 		}
 	}
 	if tagsJSON.Valid && tagsJSON.String != "" {

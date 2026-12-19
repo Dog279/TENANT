@@ -21,15 +21,8 @@ import (
 	"tenant/internal/runtrace"
 )
 
-// spoolDir, under the logs root, holds events written while no Tenant
-// process was up to take them (§6.4). One file is one writer's batch: one
-// event per line, in the event's wire form (event.Event's JSON).
 const spoolDir = "spool"
 
-// Spool leaves evs in the spool under root (the logs root) for the
-// housekeeper to file, as every writer must: into a .tmp file, flushed to
-// the disk, closed, then renamed <name>.ndjson (fsperm.Replace), so a file
-// is never read half-written or, after a power cut, empty.
 func Spool(root string, evs ...event.Event) error {
 	var b bytes.Buffer
 	for _, e := range evs {
@@ -47,12 +40,6 @@ func Spool(root string, evs ...event.Event) error {
 	return fsperm.Replace(name+".ndjson", b.Bytes())
 }
 
-// drainSpool files the spool's finished files: it claims each <name>.ndjson
-// by renaming it <name>.ingesting, files its events and deletes it. A claim
-// or a delete that fails (on Windows, while another process has the file
-// open) is tried again at the next run, and a .tmp is never read. A
-// .ingesting left by a run that stopped part way is filed again, skipping
-// what the store already holds.
 func (h *Hub) drainSpool(ctx context.Context, st *store.Store) error {
 	dir := filepath.Join(h.root, spoolDir)
 	ents, err := os.ReadDir(dir)
@@ -80,13 +67,11 @@ func (h *Hub) drainSpool(ctx context.Context, st *store.Store) error {
 			errs = append(errs, err)
 			continue
 		}
-		_ = os.Remove(path) // else filed again next run, as held
+		_ = os.Remove(path)
 	}
 	return errors.Join(errs...)
 }
 
-// fileSpool files one claimed spool file. What it can't file is dropped,
-// counted and reported.
 func (h *Hub) fileSpool(ctx context.Context, st *store.Store, path string) error {
 	f, err := os.Open(path)
 	if err != nil {
@@ -98,8 +83,6 @@ func (h *Hub) fileSpool(ctx context.Context, st *store.Store, path string) error
 		return err
 	}
 	bad, why := 0, ""
-	// The writer closed the file before renaming it: its last line is whole
-	// with or without a newline.
 	err = scanLines(io.MultiReader(f, strings.NewReader("\n")), func(lines []string, _ int64) error {
 		evs := make([]event.Event, 0, len(lines))
 		for _, ln := range lines {
@@ -124,9 +107,6 @@ func (h *Hub) fileSpool(ctx context.Context, st *store.Store, path string) error
 	return err
 }
 
-// spoolEvent reads one spool line: an event in its wire form, filed as
-// External keeps it, as POST /api/events does. It can't name a log or a
-// provider only Tenant writes; with no time it takes its file's.
 func (h *Hub) spoolEvent(line string, at time.Time) (event.Event, error) {
 	var e event.Event
 	if err := json.Unmarshal([]byte(line), &e); err != nil {

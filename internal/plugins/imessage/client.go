@@ -7,7 +7,6 @@ import (
 	"strings"
 )
 
-// Chat is a normalized conversation.
 type Chat struct {
 	GUID         string
 	Name         string
@@ -15,19 +14,15 @@ type Chat struct {
 	LastMessage  string
 }
 
-// Message is a normalized iMessage.
 type Message struct {
 	GUID     string
 	Text     string
 	From     string
-	Name     string // the sender's name in Contacts, "" when unknown (native only)
+	Name     string
 	IsFromMe bool
 	Date     string
 }
 
-// --- reads ---
-
-// ListChats returns recent conversations, most-recent first.
 func (s *Service) ListChats(ctx context.Context, limit int) ([]Chat, error) {
 	if limit <= 0 {
 		limit = 25
@@ -48,7 +43,6 @@ func (s *Service) ListChats(ctx context.Context, limit int) ([]Chat, error) {
 	return out, nil
 }
 
-// ChatMessages returns the most recent messages in a chat.
 func (s *Service) ChatMessages(ctx context.Context, chatGUID string, limit int) ([]Message, error) {
 	if strings.TrimSpace(chatGUID) == "" {
 		return nil, fmt.Errorf("imessage: chat guid required")
@@ -68,8 +62,6 @@ func (s *Service) ChatMessages(ctx context.Context, chatGUID string, limit int) 
 	return normalizeMsgs(raw), nil
 }
 
-// SearchMessages finds messages whose text matches (case-insensitive
-// substring), newest first. Uses BlueBubbles' message query `where`.
 func (s *Service) SearchMessages(ctx context.Context, text string, limit int) ([]Message, error) {
 	if strings.TrimSpace(text) == "" {
 		return nil, fmt.Errorf("imessage: search text required")
@@ -87,10 +79,6 @@ func (s *Service) SearchMessages(ctx context.Context, text string, limit int) ([
 	return normalizeMsgs(raw), nil
 }
 
-// --- inbound poll (the responder's Watcher, TEN-486) ---
-
-// MessagesSince returns messages with a chat.db ROWID above afterRowID,
-// oldest first, via the same message query SearchMessages uses.
 func (s *Service) MessagesSince(ctx context.Context, afterRowID int64, limit int) ([]InboundMessage, error) {
 	if limit <= 0 {
 		limit = 100
@@ -119,7 +107,6 @@ func (s *Service) MessagesSince(ctx context.Context, afterRowID int64, limit int
 	return out, nil
 }
 
-// LatestRowID is the newest message's ROWID, where the Watcher starts.
 func (s *Service) LatestRowID(ctx context.Context) (int64, error) {
 	raw, err := s.queryMessages(ctx, 1, "DESC", nil)
 	if err != nil || len(raw) == 0 {
@@ -140,11 +127,8 @@ func (s *Service) queryMessages(ctx context.Context, limit int, sort string, whe
 	return raw, nil
 }
 
-// Close is a no-op: the BlueBubbles client holds no handle.
 func (s *Service) Close() error { return nil }
 
-// OpenBackend opens BlueBubbles when cfg.URL is set, else the native
-// macOS transport (TEN-486): the one place the transport is chosen.
 func OpenBackend(cfg Config) (Backend, error) {
 	if strings.TrimSpace(cfg.URL) == "" {
 		return OpenNative(NativeConfig{})
@@ -156,9 +140,6 @@ func OpenBackend(cfg Config) (Backend, error) {
 	return s, nil
 }
 
-// --- writes (gated by the dispatcher) ---
-
-// SendText sends a message to an existing chat.
 func (s *Service) SendText(ctx context.Context, chatGUID, text string) (string, error) {
 	if strings.TrimSpace(chatGUID) == "" {
 		return "", fmt.Errorf("imessage: chat guid required")
@@ -166,7 +147,7 @@ func (s *Service) SendText(ctx context.Context, chatGUID, text string) (string, 
 	if strings.TrimSpace(text) == "" {
 		return "", fmt.Errorf("imessage: message text is empty")
 	}
-	text = sanitizeOutbound(text) // dedup layer 3: strip edge BOM/zero-width
+	text = sanitizeOutbound(text)
 	if text == "" {
 		return "", fmt.Errorf("imessage: message text is empty")
 	}
@@ -183,8 +164,6 @@ func (s *Service) SendText(ctx context.Context, chatGUID, text string) (string, 
 	return res.GUID, nil
 }
 
-// NewChat starts a conversation with an address (phone/email) and sends
-// the first message.
 func (s *Service) NewChat(ctx context.Context, address, text string) (string, error) {
 	if strings.TrimSpace(address) == "" {
 		return "", fmt.Errorf("imessage: recipient address (phone/email) required")
@@ -192,7 +171,7 @@ func (s *Service) NewChat(ctx context.Context, address, text string) (string, er
 	if strings.TrimSpace(text) == "" {
 		return "", fmt.Errorf("imessage: message text is empty")
 	}
-	text = sanitizeOutbound(text) // dedup layer 3: strip edge BOM/zero-width
+	text = sanitizeOutbound(text)
 	if text == "" {
 		return "", fmt.Errorf("imessage: message text is empty")
 	}
@@ -209,11 +188,9 @@ func (s *Service) NewChat(ctx context.Context, address, text string) (string, er
 	return res.GUID, nil
 }
 
-// --- BlueBubbles payload shapes (only what we use) ---
-
 type bbHandle struct {
 	Address string `json:"address"`
-	Service string `json:"service"` // "iMessage" | "SMS" | ...
+	Service string `json:"service"`
 }
 
 type bbChat struct {
@@ -230,7 +207,7 @@ func (c bbChat) normalize() Chat {
 			out.Participants = append(out.Participants, p.Address)
 		}
 	}
-	if out.Name == "" { // 1:1 chats often have no display name
+	if out.Name == "" {
 		out.Name = strings.Join(out.Participants, ", ")
 	}
 	if c.LastMessage != nil {
@@ -240,14 +217,13 @@ func (c bbChat) normalize() Chat {
 }
 
 type bbMessage struct {
-	ROWID       int64     `json:"originalROWID"`
-	Chats       []bbChat  `json:"chats"` // with: ["chat"]
-	GUID        string    `json:"guid"`
-	Text        string    `json:"text"`
-	DateCreated int64     `json:"dateCreated"`
-	IsFromMe    bool      `json:"isFromMe"`
-	Handle      *bbHandle `json:"handle"`
-	// Attachments come with with: ["attachment"] (TEN-493).
+	ROWID       int64          `json:"originalROWID"`
+	Chats       []bbChat       `json:"chats"`
+	GUID        string         `json:"guid"`
+	Text        string         `json:"text"`
+	DateCreated int64          `json:"dateCreated"`
+	IsFromMe    bool           `json:"isFromMe"`
+	Handle      *bbHandle      `json:"handle"`
 	Attachments []bbAttachment `json:"attachments"`
 }
 

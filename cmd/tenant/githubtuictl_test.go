@@ -10,10 +10,6 @@ func ghCtl(t *testing.T) githubTUIControl {
 	return githubTUIControl{cfgDir: t.TempDir()}
 }
 
-// The whole point of /github is that a write flag is a per-repo safety setting
-// that survives being written to config and read back. A round trip that
-// silently downgrades a repo to read-only would be a safety regression; one
-// that silently UPGRADES it would be worse.
 func TestGitHubTUIControl_RoundTripPreservesPerRepoWrite(t *testing.T) {
 	g := ghCtl(t)
 
@@ -39,15 +35,13 @@ func TestGitHubTUIControl_RoundTripPreservesPerRepoWrite(t *testing.T) {
 	}
 }
 
-// Flipping write must persist, and must be reversible - the operator changes
-// this far more often than the token or the repo set.
 func TestGitHubTUIControl_SetWriteBothDirections(t *testing.T) {
 	g := ghCtl(t)
 	if _, err := g.Add("Dog279/bitematch", false); err != nil {
 		t.Fatalf("add: %v", err)
 	}
 
-	if info, err := g.SetWrite("dog279/BITEMATCH", true); err != nil { // case-insensitive
+	if info, err := g.SetWrite("dog279/BITEMATCH", true); err != nil {
 		t.Fatalf("set write: %v", err)
 	} else if !info.Write {
 		t.Fatal("expected writable after set")
@@ -66,8 +60,6 @@ func TestGitHubTUIControl_SetWriteBothDirections(t *testing.T) {
 	}
 }
 
-// Flipping a repo that is not watched must fail loudly. Silently adding it
-// would grant write to something the operator never chose to watch.
 func TestGitHubTUIControl_SetWriteOnUnwatchedRepoFails(t *testing.T) {
 	g := ghCtl(t)
 	if _, err := g.Add("Dog279/TENANT", false); err != nil {
@@ -96,8 +88,6 @@ func TestGitHubTUIControl_AddRejectsDuplicateAndBadSlug(t *testing.T) {
 	if _, err := g.Add("not-a-slug", false); err == nil {
 		t.Error("a bare name should be rejected")
 	}
-	// The :write suffix in the argument should win, so the command reads how it
-	// behaves.
 	if info, err := g.Add("Dog279/nebula:write", false); err != nil {
 		t.Fatalf("add with suffix: %v", err)
 	} else if !info.Write {
@@ -122,8 +112,6 @@ func TestGitHubTUIControl_Remove(t *testing.T) {
 	}
 }
 
-// An unconfigured install must report an empty list, not an error - the TUI
-// turns that into "add one with /github add".
 func TestGitHubTUIControl_EmptyWhenUnconfigured(t *testing.T) {
 	g := ghCtl(t)
 	repos, err := g.Repos()

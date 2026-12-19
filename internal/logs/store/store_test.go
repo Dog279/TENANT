@@ -21,7 +21,6 @@ import (
 
 var ctx = context.Background()
 
-// testKey is the chain key the tests' stores are opened with.
 var testKey = []byte("0123456789abcdef0123456789abcdef")
 
 func open(t testing.TB, path, boot string) *Store {
@@ -36,9 +35,6 @@ func open(t testing.TB, path, boot string) *Store {
 
 func tempDB(t testing.TB) string { return filepath.Join(t.TempDir(), "logs", "logbook.db") }
 
-// The schema is §6.1's, and the writer connection carries §6.1's pragmas:
-// fullfsync on macOS only, and _txlock=immediate, so a transaction holds the
-// write lock from BEGIN.
 func TestSchemaAndPragmas(t *testing.T) {
 	path := tempDB(t)
 	s := open(t, path, "")
@@ -72,8 +68,6 @@ func TestSchemaAndPragmas(t *testing.T) {
 		}
 	}
 
-	// _txlock=immediate: an open transaction already holds the write lock,
-	// so another connection's BEGIN IMMEDIATE is refused.
 	conn, err := open(t, path, "").w.Conn(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -96,8 +90,6 @@ func TestSchemaAndPragmas(t *testing.T) {
 	_, _ = conn.ExecContext(ctx, "ROLLBACK")
 }
 
-// The store ID is minted once, kept across opens, and differs per database;
-// a newer schema than this build knows is refused.
 func TestStoreIDPersists(t *testing.T) {
 	path := tempDB(t)
 	a, err := Open(path, Options{})
@@ -153,8 +145,6 @@ func ev(log, msg string, kv ...any) event.Event {
 	return e
 }
 
-// A cursor from another store restarts from the beginning and says so; the
-// zero cursor is the beginning; the returned cursor resumes after the last row.
 func TestSinceAndForeignCursor(t *testing.T) {
 	s := open(t, tempDB(t), "")
 	batch := []event.Event{ev("a", "one"), ev("a", "two"), ev("b", "three")}
@@ -188,9 +178,6 @@ func TestSinceAndForeignCursor(t *testing.T) {
 	}
 }
 
-// Every field survives Commit and Get: typed and sensitive data, keywords,
-// correlation IDs in both forms, the process. The message is in the
-// full-text index, the rollup counts it, and names are interned once.
 func TestCommitRoundTrip(t *testing.T) {
 	s := open(t, tempDB(t), "")
 	at := time.Date(2026, 9, 27, 10, 11, 12, 123456789, time.UTC)
@@ -208,7 +195,7 @@ func TestCommitRoundTrip(t *testing.T) {
 			{Key: "payload", Value: json.RawMessage(`{"a":[1,2]}`), Sensitive: true},
 			{Key: "at", Value: at},
 			{Key: "took", Value: 1500 * time.Millisecond},
-			{Key: "n", Value: int64(8)}, // a repeated key keeps both, in order
+			{Key: "n", Value: int64(8)},
 		},
 		Corr: event.Correlation{TraceID: "0123456789abcdef0123456789abcdef", ActivityID: "fedcba9876543210fedcba9876543210",
 			RelatedID: "not-a-runtrace-id", SessionID: "s-1", ApprovalID: "ap-1", ToolCallID: "call_9"},
@@ -256,7 +243,6 @@ func TestCommitRoundTrip(t *testing.T) {
 		t.Errorf("full-text search for 'denied' = %d, %v; want %d", hit, err, want.Seq)
 	}
 
-	// A second batch in the same minute adds to the rollups.
 	if err := s.Commit(ctx, []event.Event{{Log: "security", Provider: "security", Time: at, Level: event.Warning, Msg: "third"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -269,8 +255,6 @@ func TestCommitRoundTrip(t *testing.T) {
 	}
 }
 
-// A failed commit leaves no rows, no Seq, and no names in the cache that the
-// database doesn't hold.
 func TestFailedCommitLeavesNothing(t *testing.T) {
 	s := open(t, tempDB(t), "")
 	cctx, cancel := context.WithCancel(ctx)
@@ -290,8 +274,6 @@ func TestFailedCommitLeavesNothing(t *testing.T) {
 	}
 }
 
-// Each subscriber has its own channel, woken after a local commit at once and
-// after another process's commit by the poll.
 func TestSubscribersWake(t *testing.T) {
 	path := tempDB(t)
 	s, other := open(t, path, ""), open(t, path, "")
@@ -324,10 +306,6 @@ func TestSubscribersWake(t *testing.T) {
 	}
 }
 
-// Exactly one process holds a lease; renewing keeps it; once it expires
-// another takes over. The TTL outlasts any commit (a short one let a loser
-// starved in the busy handler take over, as on slow Windows disks), and the
-// expiry is written, not slept for.
 func TestLease(t *testing.T) {
 	path := tempDB(t)
 	const ttl = time.Minute
@@ -371,7 +349,7 @@ func TestLease(t *testing.T) {
 	if ok, _ := next.TryLease(ctx, "other", ttl); !ok {
 		t.Error("leases are not independent by name")
 	}
-	run(t, next, "UPDATE leases SET expires_ns = 1 WHERE name = 'housekeeper'") // the holder's lease runs out
+	run(t, next, "UPDATE leases SET expires_ns = 1 WHERE name = 'housekeeper'")
 	if ok, _ := next.TryLease(ctx, "housekeeper", ttl); !ok {
 		t.Error("an expired lease was not taken over")
 	}
@@ -383,8 +361,6 @@ func TestLease(t *testing.T) {
 	}
 }
 
-// A restored store gets a new ID, so a cursor from before the restore
-// restarts instead of skipping the rows committed after it.
 func TestReidentifyRestartsCursors(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "logbook.db")
 	s, err := Open(path, Options{})
@@ -392,7 +368,7 @@ func TestReidentifyRestartsCursors(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := s.StoreID()
-	running := Boot{ID: "0123456789abcdef0123456789abcdef", Role: "serve", Started: time.Now()} // when the backup was taken
+	running := Boot{ID: "0123456789abcdef0123456789abcdef", Role: "serve", Started: time.Now()}
 	if err := s.BeginBoot(context.Background(), running); err != nil {
 		t.Fatal(err)
 	}

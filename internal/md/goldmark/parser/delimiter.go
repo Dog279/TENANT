@@ -8,56 +8,36 @@ import (
 	"tenant/internal/md/goldmark/util"
 )
 
-// A DelimiterProcessor interface provides a set of functions about
-// Delimiter nodes.
 type DelimiterProcessor interface {
-	// IsDelimiter returns true if given character is a delimiter, otherwise false.
 	IsDelimiter(byte) bool
 
-	// CanOpenCloser returns true if given opener can be matched with given closer to
-	// open a span that the closer ends, otherwise false.
 	CanOpenCloser(opener, closer *Delimiter) bool
 
-	// OnMatch will be called when new matched delimiter found.
-	// OnMatch should return a new Node correspond to the matched delimiter.
 	OnMatch(consumes int) ast.Node
 }
 
-// A Delimiter struct represents a delimiter like '*' of the Markdown text.
 type Delimiter struct {
 	ast.Text
 
-	// CanOpen is set true if this delimiter can open a span for a new node.
-	// See https://spec.commonmark.org/0.30/#can-open-emphasis for details.
 	CanOpen bool
 
-	// CanClose is set true if this delimiter can close a span for a new node.
-	// See https://spec.commonmark.org/0.30/#can-open-emphasis for details.
 	CanClose bool
 
-	// Length is a remaining length of this delimiter.
 	Length int
 
-	// OriginalLength is a original length of this delimiter.
 	OriginalLength int
 
-	// Char is a character of this delimiter.
 	Char byte
 
-	// PreviousDelimiter is a previous sibling delimiter node of this delimiter.
 	PreviousDelimiter *Delimiter
 
-	// NextDelimiter is a next sibling delimiter node of this delimiter.
 	NextDelimiter *Delimiter
 
-	// Processor is a DelimiterProcessor associated with this delimiter.
 	Processor DelimiterProcessor
 }
 
-// Inline implements Inline.Inline.
 func (d *Delimiter) Inline() {}
 
-// Dump implements Node.Dump.
 func (d *Delimiter) Dump(_ []byte) *ast.NodeDump {
 	return ast.NewNodeDump(d, map[string]any{
 		"CanOpen":        d.CanOpen,
@@ -69,19 +49,15 @@ func (d *Delimiter) Dump(_ []byte) *ast.NodeDump {
 
 var kindDelimiter = ast.NewNodeKind("Delimiter")
 
-// Kind implements Node.Kind.
 func (d *Delimiter) Kind() ast.NodeKind {
 	return kindDelimiter
 }
 
-// ConsumeCharacters consumes delimiters.
 func (d *Delimiter) ConsumeCharacters(n int) {
 	d.Length -= n
 	d.Value = d.Value.WithStop(d.Value.Index().Start + d.Length)
 }
 
-// CalcConsumption calculates how many characters should be used for opening
-// a new span correspond to given closer.
 func (d *Delimiter) CalcConsumption(closer *Delimiter) int {
 	if (d.CanClose || closer.CanOpen) && (d.OriginalLength+closer.OriginalLength)%3 == 0 && closer.OriginalLength%3 != 0 {
 		return 0
@@ -109,7 +85,6 @@ func (d *Delimiter) toText() {
 	}
 }
 
-// NewDelimiter returns a new Delimiter node.
 func NewDelimiter(canOpen, canClose bool, length int, char byte, processor DelimiterProcessor) *Delimiter {
 	return &Delimiter{
 		CanOpen:        canOpen,
@@ -121,10 +96,6 @@ func NewDelimiter(canOpen, canClose bool, length int, char byte, processor Delim
 	}
 }
 
-// IsLeftFlankingDelimiterRun returns true if the position represents a
-// left-flanking delimiter run as defined by the CommonMark spec.
-// before is the character preceding the delimiter run and after is the
-// character immediately following it.
 func IsLeftFlankingDelimiterRun(before, after rune) bool {
 	afterIsWhitespace := util.IsSpaceRune(after)
 	afterIsPunctuation := util.IsPunctRune(after)
@@ -133,10 +104,6 @@ func IsLeftFlankingDelimiterRun(before, after rune) bool {
 	return !afterIsWhitespace && (!afterIsPunctuation || beforeIsWhitespace || beforeIsPunctuation)
 }
 
-// IsRightFlankingDelimiterRun returns true if the position represents a
-// right-flanking delimiter run as defined by the CommonMark spec.
-// before is the character preceding the delimiter run and after is the
-// character immediately following it.
 func IsRightFlankingDelimiterRun(before, after rune) bool {
 	afterIsWhitespace := util.IsSpaceRune(after)
 	afterIsPunctuation := util.IsPunctRune(after)
@@ -145,12 +112,8 @@ func IsRightFlankingDelimiterRun(before, after rune) bool {
 	return !beforeIsWhitespace && (!beforeIsPunctuation || afterIsWhitespace || afterIsPunctuation)
 }
 
-// ParseDelimiterFunc scans a delimiter from block, and if found sets its segment,
-// advances the reader, pushes it onto the delimiter list, and returns it.
 type ParseDelimiterFunc = func(block text.Reader, minimum int, processor DelimiterProcessor, pc Context) ast.Node
 
-// ParseDelimiter is a default implementation of [ParseDelimiterFunc] that
-// follows the CommonMark spec.
 func ParseDelimiter(block text.Reader, minimum int, processor DelimiterProcessor, pc Context) ast.Node {
 	before := block.PrecedingCharacter()
 	line, segment := block.PeekLine()
@@ -174,11 +137,10 @@ func ParseDelimiter(block text.Reader, minimum int, processor DelimiterProcessor
 	}
 
 	canOpen, canClose := parseDelimiterOpenClose(before, after, c)
-	if !canOpen && !canClose { // not a delimiter, just a text
+	if !canOpen && !canClose {
 		return consumeText(j)
 	}
 
-	// Fast path: simple emphasis
 	if canOpen && j >= minimum && (!canClose || !hasSameCharOpener(pc, c)) {
 		if fast := parseSimpleDelimitedText(block, line, segment, c, j, canOpen, canClose,
 			processor, pc); fast != nil {
@@ -187,7 +149,7 @@ func ParseDelimiter(block text.Reader, minimum int, processor DelimiterProcessor
 	}
 
 	if pc.PendingDelimiters() >= MaxPendingDelimiters {
-		return consumeText(j) // too many wait to be paired: this run stays text
+		return consumeText(j)
 	}
 	node := NewDelimiter(canOpen, canClose, j, c, processor)
 	node.Value = text.NewSingleLineValueFromSegment(segment.WithStop(segment.Start+j), block.Decoder())
@@ -196,8 +158,6 @@ func ParseDelimiter(block text.Reader, minimum int, processor DelimiterProcessor
 	return node
 }
 
-// maxFastPathHops is how many later runs of the same mark the fast path for
-// plain emphasis looks at before it leaves the text to the ordinary path.
 const maxFastPathHops = 32
 
 func parseSimpleDelimitedText(block text.Reader, line []byte, segment text.Segment,
@@ -212,11 +172,6 @@ func parseSimpleDelimitedText(block text.Reader, line []byte, segment text.Segme
 	}
 	parsers := pctx.inlineParsers
 
-	// hop to the next occurrence of c and check whether it can close our opener.
-	// Tenant's addition: the hops are counted. Upstream follows them to the
-	// end of the line, for every opener on the line, so a line of openers took
-	// time that grew with the square of its length. Giving up loses nothing:
-	// the caller then takes the ordinary path.
 	scanStart := openerLen
 	var absIdx, closerLen int
 	for hops := 0; ; hops++ {
@@ -232,19 +187,15 @@ func parseSimpleDelimitedText(block text.Reader, line []byte, segment text.Segme
 		}
 		closerLen = k - absIdx
 
-		// Opener-shorter-than-closer: fast path unsupported.
 		if closerLen > openerLen {
 			return nil
 		}
 
-		// Cheap byte-level pre-filter. `absIdx >= openerLen >= 1`,
-		// so absIdx-1 is always a valid index.
 		if prev := line[absIdx-1]; prev == ' ' || prev == '\t' || prev == '\\' {
 			scanStart = k
 			continue
 		}
 
-		// Strict rune-based flanking.
 		beforeRune := util.ToRune(line, absIdx-1)
 		afterRune := rune(' ')
 		if k < len(line) && line[k] != '\n' {
@@ -255,7 +206,6 @@ func parseSimpleDelimitedText(block text.Reader, line []byte, segment text.Segme
 			scanStart = k
 			continue
 		}
-		// CommonMark Rule 9
 		if (canClose || closerCanOpen) && (openerLen+closerLen)%3 == 0 && closerLen%3 != 0 {
 			return nil
 		}
@@ -264,7 +214,6 @@ func parseSimpleDelimitedText(block text.Reader, line []byte, segment text.Segme
 
 	k := absIdx + closerLen
 
-	// fast path supports only single-text node.
 	for i := openerLen; i < absIdx; i++ {
 		ch := line[i]
 		if ch == '\\' && i+1 < absIdx {
@@ -319,15 +268,6 @@ func parseDelimiterOpenClose(before, after rune, c byte) (canOpen, canClose bool
 	return
 }
 
-// ParseDelimiterSimple is a simpler implementation of [ParseDelimiterFunc].
-//
-// This function determines flankings based on original Markdown like simple rules:
-//
-//   - If the character after the delimiter is a space, the delimiter cannot open a span.
-//   - If the character before the delimiter is a space, the delimiter cannot close a span.
-//
-// These rules are easy to understand even for non-engineer writers.
-// While CommonMark rules do not work well with CJK, these rules often work well with CJK.
 func ParseDelimiterSimple(block text.Reader, minimum int, processor DelimiterProcessor, pc Context) ast.Node {
 	before := block.PrecedingCharacter()
 	line, segment := block.PeekLine()
@@ -368,7 +308,7 @@ func ParseDelimiterSimple(block text.Reader, minimum int, processor DelimiterPro
 	}
 
 	if pc.PendingDelimiters() >= MaxPendingDelimiters {
-		return consumeText(j) // too many wait to be paired: this run stays text
+		return consumeText(j)
 	}
 	node := NewDelimiter(canOpen, canClose, j, c, processor)
 	node.Value = text.NewSingleLineValueFromSegment(segment.WithStop(segment.Start+j), block.Decoder())
@@ -394,8 +334,6 @@ func runeClass(r rune) (isSpace, isPunct bool) {
 	return util.IsSpaceRune(r), util.IsPunctRune(r)
 }
 
-// delimiterClassCount is the size of the openersBottom table in
-// ProcessDelimiters: one slot per (Char, CanOpen, Length%3) combination.
 const delimiterClassCount = 256 * 2 * 3
 
 type delimiterOpenersBottoms struct {
@@ -450,11 +388,6 @@ func delimiterClassIndex(char byte, canOpen bool, lengthMod3 int) int {
 	return idx + lengthMod3
 }
 
-// ProcessDelimiters processes the delimiter list in the context.
-// Processing will be stop when reaching the bottom.
-//
-// If you implement an inline parser that can have other inline nodes as
-// children, you should call this function when nesting span has closed.
 func ProcessDelimiters(bottom ast.Node, pc Context) {
 	lastDelimiter := pc.LastDelimiter()
 	if lastDelimiter == nil {

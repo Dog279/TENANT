@@ -31,38 +31,22 @@ import (
 	"tenant/internal/tui"
 )
 
-// Deep Research (Phase A) — an Onyx-style orchestrator-worker pipeline:
-//   plan → spawn ≤N researchers in waves of ≤parallel → collapse citations →
-//   tools-off synthesis into one cited report.
-// It reuses the existing TeamRuntime (concurrent sub-agents, per-agent browser,
-// the bus, the live model) — the new bits are the plan/synthesis prompts and
-// citation collapse. See docs/DEEP-RESEARCH.md.
-
 type researchOpts struct {
-	maxAgents    int           // sub-questions per cycle (plan + each reflection)
-	parallel     int           // max concurrent researchers per wave (KV-cache pressure)
-	awaitTimeout time.Duration // per-wave wait
-	depth        int           // reflection cycles (1 = Phase-A single pass)
-	maxTime      time.Duration // wall-clock cap across all cycles (0 = none)
-	noClarify    bool          // skip the C2 clarification prompt for vague queries
+	maxAgents    int
+	parallel     int
+	awaitTimeout time.Duration
+	depth        int
+	maxTime      time.Duration
+	noClarify    bool
 }
 
 func defaultResearchOpts() researchOpts {
-	// awaitTimeout 10m: a researcher doing iterative web research with a
-	// thinking model (aeon-ultimate, qwen3-derived merges) routinely needs
-	// 5–8m to finish — assemble + plan + tool dispatch + chromedp + the
-	// final synthesis call. 5m left it stuck mid-loop.
 	return researchOpts{maxAgents: 5, parallel: 3, awaitTimeout: 10 * time.Minute, depth: 2, maxTime: 20 * time.Minute}
 }
 
-// ClarifyNeededError is returned by deepResearch (and by extension
-// runWithPersistence / researchControl.Research) when the question is too
-// vague to plan effectively and a clarifying round-trip is recommended.
-// Callers handle it by displaying the questions to the user, getting an
-// answer, and re-running with an enriched query + opts.noClarify=true.
 type ClarifyNeededError struct {
-	Question  string   // the original question as received
-	Questions []string // 1-2 clarifying questions to ask the user
+	Question  string
+	Questions []string
 }
 
 func (e *ClarifyNeededError) Error() string {
@@ -73,8 +57,6 @@ func (e *ClarifyNeededError) Error() string {
 		len(e.Questions), plural(len(e.Questions)))
 }
 
-// ClarifyQuestions / ClarifyOriginal satisfy tui.ResearchClarifyError so the
-// TUI can extract the prompt without importing this package's concrete type.
 func (e *ClarifyNeededError) ClarifyQuestions() []string { return e.Questions }
 func (e *ClarifyNeededError) ClarifyOriginal() string    { return e.Question }
 
@@ -85,10 +67,6 @@ func plural(n int) string {
 	return "s"
 }
 
-// EnrichClarified builds the enriched query the caller passes back on the
-// second pass (the user's answer folded into the original question). Same
-// shape regardless of where the call comes from (CLI stdin / TUI message)
-// so the planner sees consistent input.
 func EnrichClarified(original, answer string) string {
 	answer = strings.TrimSpace(answer)
 	if answer == "" {
@@ -97,27 +75,18 @@ func EnrichClarified(original, answer string) string {
 	return strings.TrimSpace(original) + "\n\nAdditional context from user: " + answer
 }
 
-// heuristicVague is the cheap pre-check that decides whether to even bother
-// asking the LLM clarifier. Returns true for "looks vague, ask the model."
-// Errs on the side of "looks specific" — false negatives (skipping clarify
-// on a clear-shaped query) are cheap; false positives (asking the user
-// unnecessary clarifying questions) waste their time.
 func heuristicVague(q string) bool {
 	q = strings.TrimSpace(q)
 	if q == "" {
 		return false
 	}
 	words := strings.Fields(q)
-	// Very short → definitely vague ("nvidia stock", "graphiti", "rust").
 	if len(words) < 4 {
 		return true
 	}
-	// Long → assume the user already gave specifics.
 	if len(q) > 140 {
 		return false
 	}
-	// Specificity signals: any quoted phrase, any digit, ≥2 proper-noun
-	// tokens after the first word.
 	if strings.ContainsAny(q, `"0123456789`) {
 		return false
 	}
@@ -133,12 +102,6 @@ func heuristicVague(q string) bool {
 	return propers < 2
 }
 
-// clarifyQuestion decides whether to ask the user 1-2 clarifying questions
-// before kicking off the research pipeline. Two gates: a cheap heuristic to
-// avoid the LLM call on obviously-specific queries, then a tools-off LLM
-// call as the real arbiter. Returns nil when the query is clear enough.
-// LLM call errors degrade silently ("can't decide, proceed") — never a
-// reason to block research.
 func clarifyQuestion(ctx context.Context, planner model.LLM, question string) []string {
 	if !heuristicVague(question) {
 		return nil
@@ -156,41 +119,25 @@ questions, one per line, that would let a researcher know exactly what to
 investigate. Each must end with a question mark.
 Do NOT include numbering. Do NOT include preamble. ONLY the questions, one per line.`
 	resp, err := planner.Generate(ctx, model.GenerateRequest{
-		Messages: []model.Message{{Role: "user", Content: fmt.Sprintf(prompt, question)}},
-		// Generous budget because thinking-model variants (aeon-ultimate
-		// w/ --reasoning-parser) burn through hundreds of tokens deciding
-		// before they emit any visible answer. 200 left us with empty
-		// content while the model was still mid-think; 2000 covers the
-		// thinking + the actual CLEAR/questions output.
-		MaxTokens: 2000,
-		// Stop sequences hard-cut any model that starts emitting tool-call
-		// markup in a context where we explicitly asked for prose only.
+		Messages:      []model.Message{{Role: "user", Content: fmt.Sprintf(prompt, question)}},
+		MaxTokens:     2000,
 		StopSequences: []string{"<tool_call", "<function=", "<parameter="},
 	})
 	if err != nil {
-		return nil // degrade: skip clarification, let research proceed
+		return nil
 	}
 	text := strings.TrimSpace(resp.Text)
 	if text == "" {
 		return nil
 	}
-	// CLEAR sentinel: search anywhere in the response, not just the prefix.
-	// With the reasoning-parser fallback, the salvaged text may have a long
-	// thinking prelude followed by "CLEAR" — that should still mean "clear."
 	if hasClearSentinel(text) {
 		return nil
 	}
 	return extractClarifyQuestions(text)
 }
 
-// hasClearSentinel returns true if the response declares the question clear.
-// More lenient than a strict prefix match: searches for the exact sentinel
-// "CLEAR" as a standalone word, anywhere in the text. Necessary because the
-// reasoning-parser fallback can prepend a long thinking block.
 func hasClearSentinel(s string) bool {
 	upper := strings.ToUpper(s)
-	// Anchor at line boundaries or word boundaries to avoid matching
-	// "UNCLEAR" / "CLEARLY" / "CLEARED."
 	for _, line := range strings.Split(upper, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "CLEAR" || strings.HasPrefix(line, "CLEAR ") || strings.HasPrefix(line, "CLEAR:") {
@@ -203,14 +150,10 @@ func hasClearSentinel(s string) bool {
 	return false
 }
 
-// extractClarifyQuestions pulls the question-shaped lines from the model's
-// response. Tolerates numbered / bulleted / prefixed lines, but requires a
-// trailing `?`. Cap at 2 — Onyx's rule, also keeps the user prompt short.
 func extractClarifyQuestions(s string) []string {
 	var out []string
 	for _, line := range strings.Split(s, "\n") {
 		line = strings.TrimSpace(line)
-		// Strip common bullet/number prefixes.
 		line = strings.TrimLeft(line, "-*•0123456789. )")
 		line = strings.TrimSpace(line)
 		if line == "" || !strings.HasSuffix(line, "?") {
@@ -224,13 +167,6 @@ func extractClarifyQuestions(s string) []string {
 	return out
 }
 
-// promptClarifyStdin is the CLI side of the clarify round-trip: print the
-// questions to stderr (stdout is reserved for the report), read one line of
-// the user's answer from stdin. An empty answer is allowed — caller folds it
-// in as best-effort context. Reads ONE line (newline-delimited); multi-line
-// answers must be entered as a single line. EOF (Ctrl-D, pipe closed) is
-// returned as an empty string, not an error — non-interactive runs that
-// happen to hit clarify shouldn't crash.
 func promptClarifyStdin(questions []string) (string, error) {
 	fmt.Fprintf(os.Stderr, "\nThis question is vague — quick clarification:\n")
 	for i, q := range questions {
@@ -239,17 +175,14 @@ func promptClarifyStdin(questions []string) (string, error) {
 	fmt.Fprintf(os.Stderr, "Your answer (one line, blank to proceed anyway): ")
 	r := bufio.NewReader(os.Stdin)
 	line, err := r.ReadString('\n')
-	if err != nil && line == "" { // EOF with no input → proceed empty, not error
+	if err != nil && line == "" {
 		return "", nil
 	}
 	return strings.TrimRight(line, "\r\n"), nil
 }
 
-// timelineEmitter is the C4 structured-update sink. nil is a valid value —
-// callers without a TUI (CLI runs) pass nil and the producer side just skips.
 type timelineEmitter func(tui.ResearchTimelineUpdate)
 
-// emitSafe wraps a possibly-nil emitter so producers can call it unconditionally.
 func emitSafe(emit timelineEmitter, u tui.ResearchTimelineUpdate) {
 	if emit == nil {
 		return
@@ -257,12 +190,6 @@ func emitSafe(emit timelineEmitter, u tui.ResearchTimelineUpdate) {
 	emit(u)
 }
 
-// deepResearch runs the full pipeline and returns the final markdown report.
-// say streams human-readable progress (stderr for CLI, the feed for the TUI).
-// run, if non-nil, persists the audit trail (manifest + findings + report) to
-// disk for /research history|show|replay. nil = transient run (legacy path).
-// emit, if non-nil, sends structured timeline updates for the TUI's C4 pane.
-// finds is how many sub-agents reported back.
 func deepResearch(ctx context.Context, planner model.LLM, rt *TeamRuntime, question string, opts researchOpts, say func(string, ...any), run *research.Run, emit timelineEmitter) (report string, finds int, err error) {
 	question = strings.TrimSpace(question)
 	if question == "" {
@@ -271,38 +198,29 @@ func deepResearch(ctx context.Context, planner model.LLM, rt *TeamRuntime, quest
 	rt.BeginRun(ctx)
 	defer rt.EndRun()
 
-	// 0. C2 — Optional clarification step. When the question is vague,
-	// surface a typed ClarifyNeededError so the caller (CLI stdin / TUI
-	// command handler) can ask the user, fold the answer in, and re-call
-	// with opts.noClarify=true. Skipped on the second pass (--no-clarify)
-	// and on replays (where the question is exactly as it was last time).
 	if !opts.noClarify {
 		if qs := clarifyQuestion(ctx, planner, question); len(qs) > 0 {
 			return "", 0, &ClarifyNeededError{Question: question, Questions: qs}
 		}
 	}
 
-	// C4: open the timeline pane immediately so the user sees activity
-	// during planning (before any sub-question fires).
 	emitSafe(emit, tui.ResearchTimelineUpdate{
 		Kind: "started", Total: opts.depth,
 		Started: &tui.ResearchStartedData{Question: question},
 	})
 
-	// 1. Plan → independent sub-questions.
 	subqs, err := researchPlan(ctx, planner, question, opts.maxAgents)
 	if err != nil {
 		return "", 0, fmt.Errorf("research: plan: %w", err)
 	}
 	if len(subqs) == 0 {
-		subqs = []string{question} // degrade: research the question directly
+		subqs = []string{question}
 	}
 	say("plan: %d sub-question(s)", len(subqs))
 	for i, q := range subqs {
 		say("  %d. %s", i+1, q)
 	}
 
-	// 2. Reflective deepening loop (Phase B). depth=1 reduces to Phase A.
 	depth := opts.depth
 	if depth < 1 {
 		depth = 1
@@ -311,11 +229,10 @@ func deepResearch(ctx context.Context, planner model.LLM, rt *TeamRuntime, quest
 	if opts.maxTime > 0 {
 		deadline = time.Now().Add(opts.maxTime)
 	}
-	asked := map[string]bool{} // normalized sub-questions already dispatched
-	var mine []string          // ids WE spawned (the runtime may be shared)
+	asked := map[string]bool{}
+	var mine []string
 
 	for cycle := 1; cycle <= depth; cycle++ {
-		// Dedup against earlier cycles so we only chase NEW angles.
 		wave := make([]string, 0, len(subqs))
 		for _, q := range subqs {
 			k := normalizeQuestion(q)
@@ -327,9 +244,6 @@ func deepResearch(ctx context.Context, planner model.LLM, rt *TeamRuntime, quest
 		if len(wave) == 0 {
 			break
 		}
-		// C4: publish the plan for THIS cycle before we dispatch — the TUI
-		// seeds placeholder rows from this so the pane shows what we're
-		// about to do, not just what's already in flight.
 		emitSafe(emit, tui.ResearchTimelineUpdate{
 			Kind: "plan", Cycle: cycle, Total: depth,
 			Plan: &tui.ResearchPlanData{SubQuestions: wave},
@@ -350,11 +264,10 @@ func deepResearch(ctx context.Context, planner model.LLM, rt *TeamRuntime, quest
 			say("time cap reached — finishing with current findings")
 			break
 		}
-		// Reflect: gap analysis → follow-up sub-questions (or done).
 		say("cycle %d done — reflecting on gaps…", cycle)
 		emitSafe(emit, tui.ResearchTimelineUpdate{
 			Kind: "reflect_done", Cycle: cycle, Total: depth,
-			Reflect: &tui.ResearchReflectData{}, // gaps filled below if any
+			Reflect: &tui.ResearchReflectData{},
 		})
 		gaps, rerr := reflect(ctx, planner, question, rt.ResultsFor(mine), opts.maxAgents)
 		if rerr != nil {
@@ -369,8 +282,6 @@ func deepResearch(ctx context.Context, planner model.LLM, rt *TeamRuntime, quest
 		for i, g := range gaps {
 			say("  %d. %s", i+1, g)
 		}
-		// Re-emit reflect_done with the gaps populated so the timeline
-		// shows the count.
 		emitSafe(emit, tui.ResearchTimelineUpdate{
 			Kind: "reflect_done", Cycle: cycle, Total: depth,
 			Reflect: &tui.ResearchReflectData{Gaps: gaps},
@@ -378,21 +289,9 @@ func deepResearch(ctx context.Context, planner model.LLM, rt *TeamRuntime, quest
 		subqs = gaps
 	}
 
-	// 3. Collapse OUR researchers' local [n] citations into one global biblio.
-	// Read once, they are forgotten: nothing else will ever collect them, and
-	// a long-lived runtime would otherwise hold every research pass (TEN-326).
 	myResults := rt.ResultsFor(mine)
 	rt.Forget(mine)
 	finds = len(myResults)
-	// Per-agent visibility — silent skips in collapseCitations made it look like
-	// "nothing came back" when really individual agents were timing out, hitting
-	// loop ceiling with empty synthesis, or producing tool-call dumps. Surface
-	// each agent's status + a preview so the failure mode is obvious.
-	// Also: strip ANY leaked tool-call markup from the finding text before it
-	// reaches the synthesizer. A subagent that bailed mid-call can produce
-	// `<tool_call>...` text as its "report"; passing that to synthesis just
-	// makes the synthesizer return NO_USABLE_FINDINGS. Strip it first; if
-	// nothing's left, the agent gets recorded as empty and skipped cleanly.
 	for i, r := range myResults {
 		cleanedResult := stripToolCallNoise(r.Result)
 		if cleanedResult != r.Result {
@@ -403,8 +302,6 @@ func deepResearch(ctx context.Context, planner model.LLM, rt *TeamRuntime, quest
 		preview := oneLineStr(strings.TrimSpace(myResults[i].Result))
 		say("  · [%s] %s — %d chars: %s", myResults[i].ID, myResults[i].Status,
 			len(strings.TrimSpace(myResults[i].Result)), clip(preview, 140))
-		// C4: publish each agent's terminal status to the timeline pane so
-		// the per-row glyph flips ↺→✓/✗ and the result length shows.
 		emitSafe(emit, tui.ResearchTimelineUpdate{
 			Kind: "agent_status",
 			Agent: &tui.ResearchAgentRow{
@@ -413,10 +310,6 @@ func deepResearch(ctx context.Context, planner model.LLM, rt *TeamRuntime, quest
 				ResultLen: len(strings.TrimSpace(myResults[i].Result)),
 			},
 		})
-		// C3 audit: persist EVERY subagent's raw result (the ORIGINAL, not the
-		// stripped one — operators inspecting a failed run need to see what
-		// the model actually emitted). The collapse step drops the bad ones
-		// for the synthesis input, but they're invaluable for /research show.
 		if run != nil {
 			if err := run.AppendFinding(research.Finding{
 				AgentID: r.ID, Role: r.Role, Task: r.Task,
@@ -428,18 +321,12 @@ func deepResearch(ctx context.Context, planner model.LLM, rt *TeamRuntime, quest
 			}
 		}
 	}
-	// C5: embedding-based rerank + near-duplicate drop. Best-effort —
-	// passes through unchanged when the embedder is nil/erroring or there
-	// are <2 done findings. Dropped near-dups are excluded from synthesis
-	// input but remain on disk via run.AppendFinding above (so /research
-	// show still surfaces every sub-agent's raw output).
 	myResults = rerankAndDedupFindings(ctx, rt.cfg.Embedder, question, myResults, say)
 	combined, references := collapseCitations(myResults)
 	if strings.TrimSpace(combined) == "" {
 		return "", finds, fmt.Errorf("research: no usable findings from sub-agents (see per-agent status above)")
 	}
 
-	// 4. Synthesize the final report (tools OFF — text only).
 	say("synthesizing final report…")
 	emitSafe(emit, tui.ResearchTimelineUpdate{
 		Kind: "synth", Synth: &tui.ResearchSynthData{Starting: true},
@@ -448,8 +335,6 @@ func deepResearch(ctx context.Context, planner model.LLM, rt *TeamRuntime, quest
 	if err != nil {
 		return "", finds, fmt.Errorf("research: synthesize: %w", err)
 	}
-	// Short-circuit on the synthesis model's explicit "findings too thin"
-	// sentinel — surface a clean failure instead of saving waffle.
 	if strings.HasPrefix(strings.TrimSpace(body), noUsableFindingsSentinel) {
 		why := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(body), noUsableFindingsSentinel))
 		return "", finds, fmt.Errorf("research: no usable findings — %s", why)
@@ -461,11 +346,6 @@ func deepResearch(ctx context.Context, planner model.LLM, rt *TeamRuntime, quest
 	return report, finds, nil
 }
 
-// runWithPersistence wraps deepResearch with the C3 run lifecycle: open a Run
-// in the store, execute, finalize with the right status + reference list +
-// error message. Storage failures degrade gracefully — a missing audit log
-// must never block a research pass from completing. Returns the run id (for
-// TUI display) and the report.
 func runWithPersistence(ctx context.Context, planner model.LLM, rt *TeamRuntime, store *research.Store,
 	question string, opts researchOpts, modelID, backend, replayOf string,
 	say func(string, ...any), emit timelineEmitter) (id, report string, err error) {
@@ -490,8 +370,6 @@ func runWithPersistence(ctx context.Context, planner model.LLM, rt *TeamRuntime,
 		}
 	}
 
-	// The pass is an activity; its sub-agents' activities are related to it.
-	// A clarifying question back to the operator is no failure.
 	ctx, act := event.Start(ctx, research.RunActivity, "run", id, "question", question)
 	defer func() {
 		endErr := err
@@ -506,9 +384,6 @@ func runWithPersistence(ctx context.Context, planner model.LLM, rt *TeamRuntime,
 		status := research.StatusDone
 		errMsg := ""
 		if err != nil {
-			// "no usable findings" with at least one finding on disk is a
-			// partial — distinguishable in /research history from a hard
-			// error (HTTP failure, ctx cancel, etc.).
 			status = research.StatusError
 			errMsg = err.Error()
 			if strings.Contains(errMsg, "no usable findings") && len(run.Manifest().Findings) > 0 {
@@ -522,9 +397,6 @@ func runWithPersistence(ctx context.Context, planner model.LLM, rt *TeamRuntime,
 		}
 	}
 
-	// C4: emit terminal timeline update so the TUI flips the pane to
-	// done/error and shows the final ref/finding counts before the pane
-	// is torn down by the researchDoneMsg handler.
 	if emit != nil {
 		doneStatus := "done"
 		if err != nil {
@@ -548,23 +420,10 @@ func runWithPersistence(ctx context.Context, planner model.LLM, rt *TeamRuntime,
 	return id, report, err
 }
 
-// stripToolCallNoise removes leaked tool-call markup from a finding so the
-// synthesizer doesn't trip its NO_USABLE_FINDINGS sentinel on text that's
-// purely junk. Handles:
-//   - well-formed <tool_call>{...}</tool_call> JSON shape
-//   - Hermes XML <function=NAME>...</function> blocks
-//   - malformed variants with missing < (e.g. `function=web_read>` from
-//     truncated model output — the live aeon-ultimate failure mode)
-//   - ```tool_code fenced blocks (gemma style)
-//
-// Strips ONLY the markup. Surrounding prose survives. If the input was 100%
-// markup, returns empty — caller's per-agent log surfaces the strip.
 var (
 	leakedToolCallJSON = regexp.MustCompile(`(?s)<tool_call>.*?</tool_call>`)
 	leakedToolCallXML  = regexp.MustCompile(`(?s)<?\s*function=[^>\s]+>.*?<\s*/\s*function\s*>`)
 	leakedToolFenced   = regexp.MustCompile("(?s)```tool_code\\s*\\n.*?\\n```")
-	// Truncated/malformed (no close tag): strip from <tool_call> or
-	// `function=` to the end of the string. Last-resort cleanup.
 	leakedToolTrailing = regexp.MustCompile(`(?s)<?tool_call>?[\s\S]*$|(?:^|\n)[^a-zA-Z0-9]*function=[^>\s]+>[\s\S]*$`)
 )
 
@@ -575,16 +434,12 @@ func stripToolCallNoise(s string) string {
 	s = leakedToolCallJSON.ReplaceAllString(s, "")
 	s = leakedToolCallXML.ReplaceAllString(s, "")
 	s = leakedToolFenced.ReplaceAllString(s, "")
-	// Apply trailing cleanup only if there's clear evidence of leakage.
 	if strings.Contains(s, "<tool_call") || strings.Contains(s, "function=") || strings.Contains(s, "<parameter") {
 		s = leakedToolTrailing.ReplaceAllString(s, "")
 	}
 	return strings.TrimSpace(s)
 }
 
-// parseReferencesURIs extracts the URI list from a rendered "## References"
-// block, in their global [n] order. Used to persist the reference list on the
-// manifest so /research history and /research show can render it.
 func parseReferencesURIs(report string) []string {
 	idx := strings.LastIndex(report, "## References")
 	if idx < 0 {
@@ -600,9 +455,6 @@ func parseReferencesURIs(report string) []string {
 	return out
 }
 
-// runResearchWaves spawns the given sub-questions in waves of ≤parallel
-// concurrent researchers (Onyx's ≤3 cap), awaiting each wave. Returns the ids
-// it spawned (for scoped result collection).
 func runResearchWaves(ctx context.Context, rt *TeamRuntime, goal string, subqs []string, parallel int, timeout time.Duration, say func(string, ...any), emit timelineEmitter, cycle, total int) []string {
 	if parallel < 1 {
 		parallel = 1
@@ -617,8 +469,6 @@ func runResearchWaves(ctx context.Context, rt *TeamRuntime, goal string, subqs [
 				continue
 			}
 			ids = append(ids, id)
-			// C4: pair the spawned id with its sub-question so the timeline
-			// pane's per-row glyph and SubQ caption line up correctly.
 			emitSafe(emit, tui.ResearchTimelineUpdate{
 				Kind:  "agent_status",
 				Cycle: cycle, Total: total,
@@ -634,12 +484,6 @@ func runResearchWaves(ctx context.Context, rt *TeamRuntime, goal string, subqs [
 		if ctx.Err() != nil {
 			break
 		}
-		// Salvage: any agent still RUNNING when the wave timeout fires gets
-		// preempted so its ctx-cancel salvage path kicks in (a short tools-
-		// off synthesize). Without this, a still-working agent that had
-		// gathered real page text would be left with "(no result)" — its
-		// working memory is full of usable content, we just never asked it
-		// to write the answer. Grace window of 60s for the salvage call.
 		if n := rt.CancelStuck(60 * time.Second); n > 0 {
 			say("⏱  wave timed out — salvaged %d stuck agent(s)", n)
 		}
@@ -647,9 +491,6 @@ func runResearchWaves(ctx context.Context, rt *TeamRuntime, goal string, subqs [
 	return ids
 }
 
-// reflect runs one tools-off gap-analysis call over the findings so far,
-// returning up to maxQ NEW follow-up sub-questions — or nil when the model
-// judges the question sufficiently answered (the loop's "done" signal).
 func reflect(ctx context.Context, planner model.LLM, question string, results []TeamResult, maxQ int) ([]string, error) {
 	var found strings.Builder
 	for _, r := range results {
@@ -658,7 +499,7 @@ func reflect(ctx context.Context, planner model.LLM, question string, results []
 		}
 	}
 	if strings.TrimSpace(found.String()) == "" {
-		return nil, nil // nothing came back — nothing to deepen
+		return nil, nil
 	}
 	prompt := fmt.Sprintf(`You are reviewing a deep-research investigation in progress.
 
@@ -677,29 +518,15 @@ Do not repeat angles already covered above.`, question, found.String(), maxQ)
 	if err != nil {
 		return nil, err
 	}
-	// C5: explicit DONE sentinel wins over a chatty model that ALSO emits
-	// a list. The pre-C5 behavior relied on parseNumberedList returning
-	// empty for any non-list response, which let a thinking model
-	// over-spawn (the parser would happily grab "1." lines buried in
-	// reasoning even when the model concluded DONE).
 	if hasReflectDoneSentinel(resp.Text) {
 		return nil, nil
 	}
 	return parseNumberedList(resp.Text, maxQ), nil
 }
 
-// hasReflectDoneSentinel matches a standalone "DONE" token on a line by
-// itself (case-insensitive, tolerates leading/trailing non-letter
-// decoration like "**DONE**", "[DONE]", "DONE."). Substrings like
-// "WELLDONE" or "DONELY" must NOT trigger. Numbered-list items ARE
-// skipped — "1. DONE" stays with parseNumberedList (where looksLikeQuestion
-// will drop it as not-a-question). Mirrors the clarifier's hasClearSentinel
-// pattern logged in lessons.md — match the verdict word line-bounded,
-// never via HasPrefix, never via raw Contains.
 func hasReflectDoneSentinel(text string) bool {
 	for _, raw := range strings.Split(text, "\n") {
 		if numberedRE.MatchString(raw) {
-			// List items belong to parseNumberedList; don't poach them.
 			continue
 		}
 		stripped := strings.TrimFunc(raw, func(r rune) bool { return !unicode.IsLetter(r) })
@@ -710,21 +537,15 @@ func hasReflectDoneSentinel(text string) bool {
 	return false
 }
 
-// normalizeQuestion canonicalizes a sub-question for cross-cycle dedup.
 func normalizeQuestion(q string) string {
 	return strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(q))), " ")
 }
 
-// --- output (wiki deposit) ---
-
-// researchDoc wraps the report with a self-describing title + provenance line,
-// so a saved wiki page explains itself.
 func researchDoc(question, report string) string {
 	return fmt.Sprintf("# Research: %s\n_Generated %s by tenant deep-research._\n\n%s\n",
 		question, time.Now().Format("2006-01-02 15:04"), strings.TrimSpace(report))
 }
 
-// researchFilename derives a stable, readable wiki filename from the question.
 func researchFilename(question string) string {
 	var parts []string
 	for _, w := range strings.Fields(strings.ToLower(question)) {
@@ -748,9 +569,6 @@ func researchFilename(question string) string {
 	return fmt.Sprintf("research-%s-%s.md", slug, time.Now().Format("2006-01-02"))
 }
 
-// writeWikiReport writes the report into the wiki dir as a self-describing
-// markdown page, returning the path. The wiki plugin re-indexes it on next
-// search, so future turns can wiki_search the findings.
 func writeWikiReport(wikiDir, question, report string) (string, error) {
 	if strings.TrimSpace(wikiDir) == "" {
 		return "", fmt.Errorf("no wiki directory configured")
@@ -764,8 +582,6 @@ func writeWikiReport(wikiDir, question, report string) (string, error) {
 	}
 	return path, nil
 }
-
-// --- prompts ---
 
 func researchPlan(ctx context.Context, planner model.LLM, question string, maxQ int) ([]string, error) {
 	prompt := fmt.Sprintf(`You are planning a deep-research investigation.
@@ -830,9 +646,6 @@ Start your final response directly with the findings (no "Here is my report"
 preamble).`, goal, subq)
 }
 
-// noUsableFindingsSentinel — the synthesis model emits this when the findings
-// are too thin to write a real report. We surface that as a clean error
-// instead of dumping waffle.
 const noUsableFindingsSentinel = "NO_USABLE_FINDINGS:"
 
 func synthesizeReport(ctx context.Context, planner model.LLM, question, findings string) (string, error) {
@@ -860,9 +673,6 @@ Question: %s
 
 === Sub-agent findings ===
 %s`, noUsableFindingsSentinel, question, findings)
-	// Some backends spend the budget planning in the open and never write the
-	// report (TEN-480). Check the output; on a bad one retry once with a
-	// larger budget and the reason, then give up rather than save notes.
 	var problem string
 	for attempt, budget := range []int{8000, 16000} {
 		p := prompt
@@ -872,11 +682,9 @@ Question: %s
 		}
 		resp, err := planner.Generate(ctx, model.GenerateRequest{
 			Messages:  []model.Message{{Role: "user", Content: p}},
-			MaxTokens: budget, // long report; no tools
+			MaxTokens: budget,
 		})
 		if err != nil && attempt > 0 {
-			// The larger budget can exceed a small context window; say why the
-			// first report was refused rather than only the transport error.
 			return "", fmt.Errorf("the model didn't write a usable report (%s); the retry failed: %w", problem, err)
 		}
 		if err != nil {
@@ -890,9 +698,6 @@ Question: %s
 	return "", fmt.Errorf("the model didn't write a usable report (%s); try a different planner model", problem)
 }
 
-// reportProblem says why a synthesized report can't be saved, or "" when it
-// reads as a report: cut off by the token limit, or mostly the model's
-// planning notes (TEN-480).
 func reportProblem(body, finishReason string) string {
 	t := strings.TrimSpace(body)
 	switch {
@@ -906,8 +711,6 @@ func reportProblem(body, finishReason string) string {
 	return ""
 }
 
-// planningOpeners start the lines of a model thinking out loud about the task
-// ("We need answer user's request", "Need craft markdown") rather than writing.
 var planningOpeners = []string{"we need", "need ", "i need", "we should", "i should", "let's ", "let me ",
 	"i'll ", "we'll ", "we can ", "maybe ", "ok,", "okay,", "hmm"}
 
@@ -921,8 +724,6 @@ func isPlanningLine(l string) bool {
 	return false
 }
 
-// planningShare is the fraction of prose lines (not headings, blank, or
-// table rows) that are planning.
 func planningShare(s string) float64 {
 	var prose, planning int
 	for _, l := range strings.Split(s, "\n") {
@@ -941,13 +742,7 @@ func planningShare(s string) float64 {
 	return float64(planning) / float64(prose)
 }
 
-// sanitizeReport is the safety net for sloppy model output: collapses runaway
-// repeated lines ("..." floods etc.) and trims leading reasoning preambles
-// when the model ignored the prompt and dumped its chain-of-thought.
 func sanitizeReport(s string) string {
-	// 1. Collapse degeneration. 3+ consecutive lines that are just dots / a
-	//    single repeated short char → one truncation note. Catches the "...×N"
-	//    flood without touching legitimate ellipses inside prose.
 	lines := strings.Split(s, "\n")
 	out := make([]string, 0, len(lines))
 	run := 0
@@ -977,10 +772,6 @@ func sanitizeReport(s string) string {
 	flush()
 	cleaned := strings.Join(out, "\n")
 
-	// 2. If output starts with model "reasoning" before any markdown heading,
-	//    strip the preamble up to the first heading. Heuristic — only triggers
-	//    when explicit reasoning markers are present, so we don't truncate
-	//    legitimate intros.
 	if looksLikeReasoningPreamble(cleaned) {
 		if idx := firstMarkdownHeading(cleaned); idx > 0 {
 			cleaned = cleaned[idx:]
@@ -990,7 +781,6 @@ func sanitizeReport(s string) string {
 }
 
 func looksLikeReasoningPreamble(s string) bool {
-	// Strong tells of chain-of-thought leakage (we've seen each of these live).
 	first := s
 	if len(first) > 600 {
 		first = first[:600]
@@ -1001,8 +791,6 @@ func looksLikeReasoningPreamble(s string) bool {
 			return true
 		}
 	}
-	// First-person planning about the task itself (TEN-480): "We need answer
-	// user's request: write final research report…".
 	for _, l := range strings.Split(first, "\n") {
 		if strings.TrimSpace(l) != "" {
 			return isPlanningLine(l)
@@ -1012,7 +800,6 @@ func looksLikeReasoningPreamble(s string) bool {
 }
 
 func firstMarkdownHeading(s string) int {
-	// Find a line starting with one or more '#' followed by a space.
 	for i := 0; i < len(s); i++ {
 		if i == 0 || s[i-1] == '\n' {
 			j := i
@@ -1027,21 +814,13 @@ func firstMarkdownHeading(s string) int {
 	return -1
 }
 
-// --- parsing + citation collapse ---
-
 var (
-	numberedRE = regexp.MustCompile(`^\s*(?:\d+[.)]|[-*•])\s+(.+\S)\s*$`)
-	citeMarker = regexp.MustCompile(`\[(\d+)\]`)
-	// sourceLine: a Sources-block entry. Accepts any RFC-3986 scheme so internal
-	// citations (wiki:<file>, memory:<fact-id>, skill:<name>) are first-class
-	// alongside http(s). Pattern: optional [N] / N) / N. prefix + URI starting
-	// with scheme: + non-whitespace tail. The first matching pattern wins, so
-	// dedup keys naturally on full URI (no scheme normalization needed).
+	numberedRE  = regexp.MustCompile(`^\s*(?:\d+[.)]|[-*•])\s+(.+\S)\s*$`)
+	citeMarker  = regexp.MustCompile(`\[(\d+)\]`)
 	sourceLine  = regexp.MustCompile(`^\s*\[?(\d+)\]?[.)]?\s+([a-z][a-z0-9+.-]*:\S+)`)
 	sourcesHead = regexp.MustCompile(`(?im)^\s*#{1,6}\s*sources\s*:?\s*$`)
 )
 
-// parseNumberedList extracts up to maxQ items from a numbered/bulleted list.
 func parseNumberedList(s string, maxQ int) []string {
 	var out []string
 	for _, line := range strings.Split(s, "\n") {
@@ -1058,17 +837,6 @@ func parseNumberedList(s string, maxQ int) []string {
 	return out
 }
 
-// looksLikeQuestion filters out bulleted CoT/reasoning that the model
-// occasionally smuggles into a "numbered list of sub-questions." Live trigger:
-// reflect() got back items like "*Correction:* The prompt says ... I need to
-// dig deeper" — a bullet-shaped reasoning paragraph that researchers then
-// dutifully tried to "investigate", producing garbage. We accept anything
-// reasonable as a question; we ONLY reject the unambiguous reasoning shapes.
-//
-//   - >300 chars: real sub-questions are short. CoT paragraphs aren't.
-//   - Starts with a reasoning marker (`*Correction`, `*Self-Correction`,
-//     `*Drafting`, `Mental Draft`, `Let me`, `I need to`, `Wait,`, `Actually,`)
-//     — these are tells of CoT leakage, never a real question.
 func looksLikeQuestion(item string) bool {
 	if len(item) > 300 {
 		return false
@@ -1086,13 +854,9 @@ func looksLikeQuestion(item string) bool {
 	return true
 }
 
-// collapseCitations renumbers each researcher's local [n] markers into one
-// global, deduplicated bibliography. Returns the concatenated rewritten bodies
-// (for synthesis input) and a "## References" block. Robust to a researcher
-// emitting no/garbled sources (its markers are left as-is).
 func collapseCitations(results []TeamResult) (combined, references string) {
 	globalByURL := map[string]int{}
-	var order []string // URLs in global numbering order
+	var order []string
 	var cb strings.Builder
 	finding := 0
 	for _, res := range results {
@@ -1105,7 +869,7 @@ func collapseCitations(results []TeamResult) (combined, references string) {
 			n, _ := strconv.Atoi(mk[1 : len(mk)-1])
 			url, ok := srcs[n]
 			if !ok {
-				return mk // unknown local marker — leave it
+				return mk
 			}
 			g, seen := globalByURL[url]
 			if !seen {
@@ -1129,8 +893,6 @@ func collapseCitations(results []TeamResult) (combined, references string) {
 	return strings.TrimRight(cb.String(), "\n"), references
 }
 
-// splitSources separates a report body from its trailing "## Sources" block and
-// parses that block into a local marker→URL map.
 func splitSources(report string) (body string, srcs map[int]string) {
 	srcs = map[int]string{}
 	loc := sourcesHead.FindStringIndex(report)
@@ -1147,43 +909,20 @@ func splitSources(report string) (body string, srcs map[int]string) {
 	return body, srcs
 }
 
-// --- TUI control ---
-
-// sayRunID is the progress line naming a new run's id; the dashboard's
-// adapter reads the id from it (research_dashctl.go).
 const sayRunID = "📋 run id: %s"
 
-// errResearchBusy refuses a second run while one is going: two runs on one
-// runtime would cancel each other's helpers (Governor.Begin, Await).
 var errResearchBusy = errors.New("a research run is already going; wait for it to finish, or stop it first (/research stop)")
 
-// researchControl implements tui.ResearchControl: runs the Phase-A pipeline
-// against the TUI's live agent on a TeamRuntime of research's own, streaming
-// progress to the system feed. The final report comes back to the chat pane. C3: the optional
-// store persists each pass as an auditable, replayable run.
 type researchControl struct {
-	ag    *agent.Agent
-	rt    *TeamRuntime
-	say   func(string, ...any) // → the TUI system feed channel
-	opts  researchOpts
-	store *research.Store // nil = no persistence (legacy)
-	// emitTimeline, if set, publishes C4 structured updates to the TUI's
-	// research-timeline pane. nil = no live pane (CLI runs).
+	ag           *agent.Agent
+	rt           *TeamRuntime
+	say          func(string, ...any)
+	opts         researchOpts
+	store        *research.Store
 	emitTimeline timelineEmitter
-	// wiki is the wiki plugin's live dir and *Index, read at save time so a
-	// wiki rebuilt on a new dir (TEN-483) gets the report. Empty dir =
-	// chat-only. After a successful writeWikiReport, runOne reindexes so
-	// the just-deposited file is immediately searchable — without this,
-	// the wiki index lags the disk by N turns and the agent can't
-	// surface its own research until the next wiki_search happens to
-	// fire (the 2026-05-26 lost-context bug, TEN-44).
-	wiki *wikiLive
-	// busy, if set, allows one run at a time across everything sharing it
-	// (the terminal app and the dashboard). nil = no limit (the CLI).
-	busy *atomic.Bool
-	// profiles, if set, are the helper profiles rt takes before each run:
-	// the orchestrator's, when research has a runtime of its own.
-	profiles func() map[string]*agentProfile
+	wiki         *wikiLive
+	busy         *atomic.Bool
+	profiles     func() map[string]*agentProfile
 }
 
 func (rc *researchControl) Research(ctx context.Context, question string) (string, error) {
@@ -1191,23 +930,11 @@ func (rc *researchControl) Research(ctx context.Context, question string) (strin
 	return report, err
 }
 
-// ResearchAfterClarify continues a research pass after the user answered the
-// clarifier's questions. Bypasses the clarifier check on this second pass so
-// we don't loop back to the user. Caller passes the ENRICHED question
-// (original + " Additional context from user: <answer>"), built via
-// EnrichClarified. Used by the TUI's pending-clarification state machine
-// and the CLI's stdin-answer path.
 func (rc *researchControl) ResearchAfterClarify(ctx context.Context, enrichedQuestion string) (string, error) {
 	_, report, err := rc.runOne(ctx, enrichedQuestion, "", true)
 	return report, err
 }
 
-// runOne is the shared internal driver used by Research + Replay +
-// ResearchAfterClarify. replayOf is stamped onto the manifest when non-
-// empty so /research history can show the chain ("replay of <prior-id>").
-// skipClarify=true bypasses the C2 vague-question gate (the second pass of
-// a clarify round-trip, or a replay where the question is already known).
-// It returns the run's id ("" without a store) with the report.
 func (rc *researchControl) runOne(ctx context.Context, question, replayOf string, skipClarify bool) (id, report string, err error) {
 	if rc.busy != nil {
 		if !rc.busy.CompareAndSwap(false, true) {
@@ -1231,11 +958,6 @@ func (rc *researchControl) runOne(ctx context.Context, question, replayOf string
 	if err != nil {
 		return id, "", err
 	}
-	// Auto-deposit into the wiki when configured. TEN-44: force an
-	// immediate reindex so the just-written file is searchable on the
-	// next turn — the prior "lazy reindex on next wiki_search" path
-	// allowed deposit-to-retrieval gaps measured in turns (the proximate
-	// cause of the 2026-05-26 lost-context bug).
 	if wikiDir, wikiIndex := rc.wiki.get(); wikiDir != "" {
 		if path, werr := writeWikiReport(wikiDir, question, report); werr != nil {
 			rc.say("⚠ couldn't save to wiki: %v", werr)
@@ -1244,8 +966,6 @@ func (rc *researchControl) runOne(ctx context.Context, question, replayOf string
 			rc.say("📄 saved to wiki: %s", path)
 			if wikiIndex != nil {
 				if _, _, rerr := wikiIndex.Reindex(ctx); rerr != nil {
-					// Non-fatal: file is on disk; next wiki_search still triggers
-					// the lazy reindex path (wiki.go:340-344) as a fallback.
 					rc.say("⚠ wiki indexed file but reindex failed: %v", rerr)
 					research.WikiFailed.Log(ctx, "op", "reindex", "err", rerr)
 				}
@@ -1255,11 +975,6 @@ func (rc *researchControl) runOne(ctx context.Context, question, replayOf string
 	return id, report, nil
 }
 
-// --- C3: history / show / replay / delete ---
-
-// ResearchHistory returns the last `limit` runs, newest first, mapped to the
-// TUI-facing summary row (no leak of the research.Manifest type across the
-// package boundary).
 func (rc *researchControl) ResearchHistory(limit int) ([]tui.ResearchHistoryRow, error) {
 	if rc.store == nil {
 		return nil, fmt.Errorf("research history is unavailable (no store configured)")
@@ -1284,9 +999,6 @@ func (rc *researchControl) ResearchHistory(limit int) ([]tui.ResearchHistoryRow,
 	return out, nil
 }
 
-// ResearchShow returns a rendered text representation of a past run: a short
-// metadata header followed by the report body. This is what the TUI prints to
-// the chat pane.
 func (rc *researchControl) ResearchShow(id string) (string, error) {
 	if rc.store == nil {
 		return "", fmt.Errorf("research history is unavailable")
@@ -1298,8 +1010,6 @@ func (rc *researchControl) ResearchShow(id string) (string, error) {
 	return renderResearchShow(m, body), nil
 }
 
-// renderResearchShow formats a run for /research show <id>. Header carries the
-// question + model + status + duration; the body is the persisted report.md.
 func renderResearchShow(m research.Manifest, body string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "── %s ──\n", m.ID)
@@ -1326,8 +1036,6 @@ func renderResearchShow(m research.Manifest, body string) string {
 	return b.String()
 }
 
-// ResearchReplay re-runs a past question against the CURRENT code + model,
-// stamping the new run as replay_of:<id>. Returns the NEW report.
 func (rc *researchControl) ResearchReplay(ctx context.Context, id string) (string, error) {
 	if rc.store == nil {
 		return "", fmt.Errorf("research history is unavailable")
@@ -1337,14 +1045,10 @@ func (rc *researchControl) ResearchReplay(ctx context.Context, id string) (strin
 		return "", fmt.Errorf("replay: %w", err)
 	}
 	rc.say("⟳ replaying %s: %s", id, clip(m.Question, 80))
-	// Replays skip the C2 clarifier — the question already produced findings
-	// once (good or bad). Re-asking would surprise the user expecting an
-	// identical re-run for diffing.
 	_, report, err := rc.runOne(ctx, m.Question, id, true)
 	return report, err
 }
 
-// ResearchDelete purges a past run from disk.
 func (rc *researchControl) ResearchDelete(id string) error {
 	if rc.store == nil {
 		return fmt.Errorf("research history is unavailable")
@@ -1352,13 +1056,6 @@ func (rc *researchControl) ResearchDelete(id string) error {
 	return rc.store.Delete(id)
 }
 
-// --- CLI command ---
-
-// cmdResearch is `tenant research "<question>"` — the Phase-A Deep Research.
-// C3 sub-commands (list/show/replay/delete) are NEW first-token forms — `tenant
-// research list`, `tenant research show <id>`, etc. — and don't take the
-// generation flags. We dispatch them before the flag parser to avoid those
-// flag-vs-positional conflicts the standard `flag` package can't handle.
 func cmdResearch(ctx context.Context, args []string) error {
 	if len(args) >= 1 {
 		switch strings.ToLower(args[0]) {
@@ -1393,7 +1090,7 @@ func cmdResearch(ctx context.Context, args []string) error {
 	}
 	applyPluginConfig(c, pf)
 	expandPluginPaths(pf)
-	log := newLogger() // stderr; stdout is reserved for the report
+	log := newLogger()
 
 	router, err := buildRouter(c, log)
 	if err != nil {
@@ -1405,8 +1102,6 @@ func cmdResearch(ctx context.Context, args []string) error {
 	}
 	defer closeStores()
 
-	// Web research needs a browser per researcher (concurrent navigation can't
-	// share one tab). Force it on; keep it OUT of the shared mux.
 	teamWeb := true
 	webCfg := webConfig(c.cfgDir, pf, c.lc)
 	webPolicy := web.Policy{AllowInteract: webFlagsOf(pf).allowInteract}
@@ -1440,9 +1135,6 @@ func cmdResearch(ctx context.Context, args []string) error {
 		case agent.EventToolCall:
 			say("  [%s] → %s %s", id, e.Tool, clip(e.Args, 70))
 		case agent.EventToolResult:
-			// Tool RESULTS were previously invisible — so a web_search that came
-			// back empty or a web_navigate that errored looked identical to a
-			// successful one from outside. Show result size + a short preview.
 			tag := "✓"
 			if e.IsErr {
 				tag = "✗"
@@ -1461,12 +1153,12 @@ func cmdResearch(ctx context.Context, args []string) error {
 
 	var researchAgents map[string]*agentProfile
 	if lcInit, err := loadLaunchConfig(c.cfgDir); err == nil {
-		researchAgents = effectiveAgents(lcInit) // built-ins + config (TEN-132)
+		researchAgents = effectiveAgents(lcInit)
 	} else {
 		researchAgents = effectiveAgents(nil)
 	}
 	rt := newTeamRuntime(TeamConfig{
-		LazyTools: launchLazyTools(c.lc), // TEN-687
+		LazyTools: launchLazyTools(c.lc),
 		Bus:       bus, Router: router, Stores: st, Shared: shared, Skills: skillStore,
 		Embedder: skEmb, EmbedderID: string(embProfile.ID), Compressor: &compress.Compressor{Router: router},
 		Profile: prof, OrchID: c.agent, Log: log, Observe: observe, Budgets: budgets,
@@ -1483,8 +1175,6 @@ func cmdResearch(ctx context.Context, args []string) error {
 		return fmt.Errorf("resolve planner: %w", err)
 	}
 
-	// C3 audit: open a research store under <data>/research. A store-open
-	// failure degrades gracefully — runWithPersistence handles a nil store.
 	rstore, serr := research.New(c.dataDir)
 	if serr != nil {
 		say("⚠ couldn't open research store: %v — running without audit log", serr)
@@ -1501,8 +1191,6 @@ func cmdResearch(ctx context.Context, args []string) error {
 	}
 	_, report, err := runWithPersistence(ctx, planner, rt, rstore, question, mkOpts(false),
 		profile.Model, profile.Backend, "", say, nil)
-	// C2: clarifier asked the user something. Prompt on stdin, fold the
-	// answer into the question, retry with --no-clarify so we don't loop.
 	var clarErr *ClarifyNeededError
 	if errors.As(err, &clarErr) {
 		answer, prerr := promptClarifyStdin(clarErr.Questions)
@@ -1518,7 +1206,6 @@ func cmdResearch(ctx context.Context, args []string) error {
 		return err
 	}
 
-	// Output precedence: --out explicit path > --stdout > wiki dir > stdout.
 	switch {
 	case *out != "":
 		if werr := fsperm.WriteFile(*out, []byte(researchDoc(question, report))); werr != nil {
@@ -1542,8 +1229,6 @@ func cmdResearch(ctx context.Context, args []string) error {
 	return nil
 }
 
-// cmdResearchList — `tenant research list [N]` — print the run history.
-// Plain text, columnar; matches the TUI table for muscle-memory parity.
 func cmdResearchList(_ context.Context, args []string) error {
 	fs := flag.NewFlagSet("research list", flag.ContinueOnError)
 	c := bindCommon(fs)
@@ -1551,7 +1236,6 @@ func cmdResearchList(_ context.Context, args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	// A bare positional like `research list 50` overrides --limit; convenient.
 	if rest := fs.Args(); len(rest) == 1 {
 		if n, err := strconv.Atoi(rest[0]); err == nil {
 			*limit = n
@@ -1590,8 +1274,6 @@ func cmdResearchList(_ context.Context, args []string) error {
 	return nil
 }
 
-// cmdResearchShow — `tenant research show <id>` — emit a past run's report
-// to stdout (the metadata header + report body).
 func cmdResearchShow(_ context.Context, args []string) error {
 	fs := flag.NewFlagSet("research show", flag.ContinueOnError)
 	c := bindCommon(fs)
@@ -1617,7 +1299,6 @@ func cmdResearchShow(_ context.Context, args []string) error {
 	return nil
 }
 
-// cmdResearchDelete — `tenant research delete <id>` — purge a past run.
 func cmdResearchDelete(_ context.Context, args []string) error {
 	fs := flag.NewFlagSet("research delete", flag.ContinueOnError)
 	c := bindCommon(fs)
@@ -1642,27 +1323,8 @@ func cmdResearchDelete(_ context.Context, args []string) error {
 	return nil
 }
 
-// --- C5: rerank + near-duplicate drop (best-effort, embedder-driven) ---
-
-// rerankDupThreshold — pairwise cosine ≥ this on two FULL finding bodies
-// means "same coverage." Tight on purpose: these are multi-paragraph
-// reports, not snippets, so 0.92 is the floor for "another agent said
-// the same thing differently." Lower would start eating distinct angles.
 const rerankDupThreshold = 0.92
 
-// rerankAndDedupFindings reorders done findings by descending embedding
-// similarity to the question and drops near-duplicates whose body sim
-// to an already-kept finding exceeds rerankDupThreshold. Failures
-// (status != done OR empty body) keep their spawn-order position at the
-// tail — collapseCitations skips them anyway, but their presence
-// preserves the per-agent audit shape for any downstream consumer.
-//
-// Best-effort: returns input unchanged when embedder is nil, when the
-// embed batch errors, or when fewer than 2 done findings exist. Drops
-// are surfaced via say() so operators see why a sub-agent's report
-// didn't reach synthesis. The dropped reports stay on disk via
-// run.AppendFinding (called upstream) — only the synthesizer's input
-// is trimmed.
 func rerankAndDedupFindings(
 	ctx context.Context, embedder model.Embedder, question string,
 	results []TeamResult, say func(string, ...any),
@@ -1703,7 +1365,7 @@ func rerankAndDedupFindings(
 		vec []float32
 	}
 	kept := make([]keptRow, 0, len(rows))
-	dropped := map[int]int{} // dropped-idx → kept-idx that subsumed it
+	dropped := map[int]int{}
 	for _, r := range rows {
 		dup := -1
 		for _, k := range kept {
@@ -1732,9 +1394,6 @@ func rerankAndDedupFindings(
 		out = append(out, results[k.idx])
 		keptIdx[k.idx] = true
 	}
-	// Tail: every original result that wasn't kept AND wasn't dropped as a
-	// near-dup. These are the failures / empties; collapseCitations skips
-	// them but keeping them in the slice preserves the audit shape.
 	for i, r := range results {
 		if keptIdx[i] {
 			continue
@@ -1747,9 +1406,6 @@ func rerankAndDedupFindings(
 	return out
 }
 
-// cosineSimF32 is a thin alias over the shared internal/memory/cosine package
-// (the single source of truth); kept named so research.go + toolmux.go read
-// unchanged. Returns 0 on length mismatch or zero norm.
 func cosineSimF32(a, b []float32) float64 {
 	return cosine.Similarity(a, b)
 }

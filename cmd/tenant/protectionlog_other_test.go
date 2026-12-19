@@ -7,8 +7,6 @@ import (
 	"testing"
 )
 
-// denyWrites makes dir unwritable to this user, as another program of the
-// same user can. Root writes regardless, so the test cannot run as root.
 func denyWrites(t *testing.T, dir string) {
 	t.Helper()
 	if os.Geteuid() == 0 {

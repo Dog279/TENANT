@@ -12,7 +12,6 @@ import (
 	"tenant/internal/model"
 )
 
-// openTest builds a Service pointed at an httptest server.
 func openTest(t *testing.T, srv *httptest.Server) *Service {
 	t.Helper()
 	svc, err := Open(Config{
@@ -32,9 +31,6 @@ func call(name string, args any) model.ToolCall {
 	return model.ToolCall{Name: name, Arguments: b}
 }
 
-// Every write/destructive tool must be Gated so the toolmux surfaces it as
-// destructive and the cron read/comms-safe surface strips it. Reads must NOT be
-// gated, or an unattended job loses the ability to report status.
 func TestTools_GatingShape(t *testing.T) {
 	tools := NewDispatcher(nil, Policy{}).Tools()
 
@@ -76,8 +72,6 @@ func TestTools_GatingShape(t *testing.T) {
 	}
 }
 
-// Tools that must NEVER be exposed, because exposing them at all would let the
-// agent disable the safety around it (rewrite CI, read secrets, delete repo).
 func TestTools_ForbiddenSurfaceAbsent(t *testing.T) {
 	forbidden := []string{
 		"github_delete_repo", "github_update_settings", "github_set_branch_protection",
@@ -94,9 +88,6 @@ func TestTools_ForbiddenSurfaceAbsent(t *testing.T) {
 	}
 }
 
-// Fail-closed: with a zero Policy (no AllowWrite, nil Confirm) every gated tool
-// must refuse WITHOUT issuing a single HTTP request. If the gate ran after the
-// call, the damage would already be done.
 func TestDispatch_FailsClosedWithoutHTTP(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Errorf("gated tool reached the network: %s %s", r.Method, r.URL.Path)
@@ -104,10 +95,8 @@ func TestDispatch_FailsClosedWithoutHTTP(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	d := NewDispatcher(openTest(t, srv), Policy{}) // deny-by-default
+	d := NewDispatcher(openTest(t, srv), Policy{})
 
-	// Only tools whose gate needs no prior lookup. create_branch/delete_branch
-	// resolve the default branch first, which is a legitimate read.
 	cases := []model.ToolCall{
 		call("github_create_issue", map[string]any{"title": "x"}),
 		call("github_comment", map[string]any{"number": 1, "body": "x"}),
@@ -124,8 +113,6 @@ func TestDispatch_FailsClosedWithoutHTTP(t *testing.T) {
 	}
 }
 
-// With GitHub unconfigured, a merge reports the setup step and goes nowhere,
-// however permissive the policy.
 func TestDispatch_MergeWithNilService(t *testing.T) {
 	d := NewDispatcher(nil, Policy{AllowWrite: true, Confirm: func(context.Context, string, string) bool { return true }})
 	out, isErr, _ := d.Dispatch(context.Background(), call("github_merge", map[string]any{"number": 1, "expected_sha": "abc"}))
@@ -134,12 +121,8 @@ func TestDispatch_MergeWithNilService(t *testing.T) {
 	}
 }
 
-// Deleting the default branch is refused regardless of approval: an operator
-// approving "delete a branch" is not approving the deletion of main.
 func TestDispatch_DeleteDefaultBranchRefused(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Only a DELETE of the DEFAULT branch is a failure. The feature-branch
-		// delete below is supposed to reach the network.
 		if r.Method == http.MethodDelete && strings.Contains(r.URL.Path, "heads/main") {
 			t.Errorf("default-branch delete reached the network: %s", r.URL.Path)
 		}
@@ -157,15 +140,12 @@ func TestDispatch_DeleteDefaultBranchRefused(t *testing.T) {
 		t.Fatalf("deleting the default branch must be refused, got isErr=%v out=%q", isErr, out)
 	}
 
-	// A feature branch with approval is allowed - proving the guard is targeted
-	// at the default branch, not a blanket refusal that makes the tool useless.
 	out, isErr, _ = d.Dispatch(context.Background(), call("github_delete_branch", map[string]any{"name": "feat/x"}))
 	if isErr {
 		t.Fatalf("approved feature-branch delete should succeed, got %q", out)
 	}
 }
 
-// A read must work with the zero Policy - unattended jobs depend on it.
 func TestDispatch_ReadHappyPath(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -190,8 +170,6 @@ func TestDispatch_ReadHappyPath(t *testing.T) {
 	}
 }
 
-// Searches must stay pinned to the configured repo even if the model supplies
-// its own repo: qualifier - the pin is what keeps a single-repo PAT meaningful.
 func TestDispatch_SearchIsPinnedToConfiguredRepo(t *testing.T) {
 	var gotQuery string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -212,7 +190,6 @@ func TestDispatch_SearchIsPinnedToConfiguredRepo(t *testing.T) {
 	}
 }
 
-// Open must refuse a malformed repo rather than guessing.
 func TestOpen_RejectsBadRepoAndMissingToken(t *testing.T) {
 	if _, err := Open(Config{Repos: []string{"not-a-slug"}, Token: "ghp_x"}); err == nil {
 		t.Error("expected an error for a repo without owner/name")
@@ -222,8 +199,6 @@ func TestOpen_RejectsBadRepoAndMissingToken(t *testing.T) {
 	}
 }
 
-// Redaction is the last line of defence: go-github and git both echo the
-// request URL on failure, and that URL can carry the token.
 func TestRedact_ScrubsEveryTokenShape(t *testing.T) {
 	cases := []string{
 		"Get https://api.github.com/repos: bad credentials ghp_AAAABBBBCCCCDDDDEEEEFFFFGGGGHHHH",
@@ -243,8 +218,6 @@ func TestRedact_ScrubsEveryTokenShape(t *testing.T) {
 	}
 }
 
-// A dispatch error must never carry the token, even though the transport error
-// contains the full request URL.
 func TestDispatch_ErrorsAreRedacted(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad credentials for ghp_LEAKEDTOKENVALUE000000000000000000", http.StatusUnauthorized)
@@ -261,13 +234,6 @@ func TestDispatch_ErrorsAreRedacted(t *testing.T) {
 	}
 }
 
-// Token resolution order, and the round-trip through the on-disk cache.
-//
-// NOTE: this deliberately does NOT assert 0600. Go's mode bits do not produce
-// an owner-only DACL on Windows (the file lands 0666-equivalent), which is the
-// tracked gap in TEN-325 and already makes the Atlassian and MCP token-store
-// permission tests fail on this platform. Asserting it here would add a fourth
-// knowingly-red test rather than catching a regression.
 func TestToken_ResolutionOrderAndRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 
@@ -297,8 +263,6 @@ func TestToken_ResolutionOrderAndRoundTrip(t *testing.T) {
 	}
 }
 
-// An unconfigured plugin must explain how to configure itself instead of
-// panicking on a nil client.
 func TestDispatch_NilServiceGivesSetupHint(t *testing.T) {
 	d := NewDispatcher(nil, Policy{})
 	out, isErr, err := d.Dispatch(context.Background(), call("github_search", map[string]any{"query": "is:pr"}))

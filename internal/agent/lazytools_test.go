@@ -12,7 +12,6 @@ import (
 	"tenant/internal/model"
 )
 
-// lazyFakeReg is a ToolRegistry over a fixed spec list (all "enabled").
 type lazyFakeReg struct{ specs []model.ToolSpec }
 
 func (r *lazyFakeReg) Get(name string) (model.ToolSpec, bool) {
@@ -31,8 +30,6 @@ func (r *lazyFakeReg) Search(_ context.Context, _ []float32, k int) ([]model.Too
 	return append([]model.ToolSpec(nil), r.specs[:k]...), nil
 }
 
-// a representative MINIFIED (post-TEN-227) MCP-style schema: compact, no
-// examples/$schema, but real nested structure — ~the wire cost of one kept tool.
 const lazyRealSchema = `{"type":"object","additionalProperties":false,"properties":{"cloudId":{"type":"string","description":"Cloud ID (UUID or site URL)"},"projectKey":{"type":"string","description":"Project key"},"summary":{"type":"string","description":"Issue summary"},"issueTypeName":{"type":"string","description":"Type (Task, Bug, Story)"},"description":{"type":"string","description":"Issue description body"},"priority":{"type":"object","properties":{"name":{"type":"string","enum":["High","Medium","Low"]}}},"labels":{"type":"array","items":{"type":"string"}}},"required":["cloudId","projectKey","summary"]}`
 
 func mkLazyTools(n int) []model.ToolSpec {
@@ -58,8 +55,6 @@ func wireBytes(tools []model.ToolSpec) int {
 func TestRenderToolCatalog(t *testing.T) {
 	all := mkLazyTools(5)
 	cat := renderToolCatalog(all, catalogMaxTokens)
-	// Every enabled tool is listed, whatever is active, so the text only
-	// changes with the enabled set (TEN-687).
 	for _, s := range all {
 		if !strings.Contains(cat, "- "+s.Name+": ") {
 			t.Errorf("catalog should list %s with its line:\n%s", s.Name, cat)
@@ -74,28 +69,23 @@ func TestRenderToolCatalog(t *testing.T) {
 	if renderToolCatalog(nil, catalogMaxTokens) != "" {
 		t.Error("no tools → empty catalog")
 	}
-	// Loading one tool a reply set a one-call-a-reply rhythm that ran fan-out
-	// tasks into the loop ceiling (TEN-687).
 	if !strings.Contains(cat, "several "+loadToolName+" calls, or one "+toolSearchName+", in one reply") ||
 		!strings.Contains(cat, "together in that reply, not one at a time") {
 		t.Errorf("the catalog should ask for loads and calls in one reply:\n%s", cat)
 	}
 }
 
-// The three shapes of the catalog's budget (TEN-687): full lines when they
-// fit, names alone when those fit, else as many names as fit and a count.
 func TestRenderToolCatalog_Budget(t *testing.T) {
 	all := mkLazyTools(30)
 	full := renderToolCatalog(all, catalogMaxTokens)
 	if !strings.Contains(full, "- tool_29: Tool number 29") {
 		t.Fatalf("a roomy budget should give full lines:\n%s", full)
 	}
-	// 30 names joined are 30*7 + 29*2 = 268 bytes; full lines are ~2,300.
-	names := renderToolCatalog(all, 100) // 400 bytes
+	names := renderToolCatalog(all, 100)
 	if strings.Contains(names, "- tool_") || !strings.HasSuffix(names, "tool_00, tool_01, tool_02, tool_03, tool_04, tool_05, tool_06, tool_07, tool_08, tool_09, tool_10, tool_11, tool_12, tool_13, tool_14, tool_15, tool_16, tool_17, tool_18, tool_19, tool_20, tool_21, tool_22, tool_23, tool_24, tool_25, tool_26, tool_27, tool_28, tool_29") {
 		t.Fatalf("a tight budget should list the names alone, sorted:\n%s", names)
 	}
-	cut := renderToolCatalog(all, 40) // 160 bytes
+	cut := renderToolCatalog(all, 40)
 	if !strings.Contains(cut, "tool_00, tool_01") || strings.Contains(cut, "tool_29") {
 		t.Fatalf("a tiny budget should list the first names only:\n%s", cut)
 	}
@@ -117,7 +107,7 @@ func TestRenderToolCatalog_Budget(t *testing.T) {
 func TestBuildLazyTools(t *testing.T) {
 	reg := &lazyFakeReg{specs: mkLazyTools(10)}
 	a := &Agent{cfg: Config{Tools: reg}}
-	work := reg.specs[:3] // ranked working set
+	work := reg.specs[:3]
 	loaded := map[string]bool{"tool_07": true}
 
 	got := a.buildLazyTools(work, loaded, model.Profile{})
@@ -136,14 +126,11 @@ func TestBuildLazyTools(t *testing.T) {
 	if !names["tool_07"] {
 		t.Error("loaded tool_07 should be present")
 	}
-	// loaded schema is minified (no whitespace bloat — it's already compact here,
-	// but assert it parses + has the structure).
 	for _, s := range got {
 		if s.Name == "tool_07" && !strings.Contains(string(s.Parameters), `"required"`) {
 			t.Errorf("loaded tool schema lost structure: %s", s.Parameters)
 		}
 	}
-	// Dedup: loading a tool already in the working set doesn't duplicate it.
 	got2 := a.buildLazyTools(work, map[string]bool{"tool_00": true}, model.Profile{})
 	count := 0
 	for _, s := range got2 {
@@ -154,8 +141,6 @@ func TestBuildLazyTools(t *testing.T) {
 	if count != 1 {
 		t.Errorf("tool_00 should appear once (it's in the working set), got %d", count)
 	}
-	// A self-hosted vLLM server keeps the array for the rest of the turn: the
-	// loaded tool is not appended (TEN-687).
 	vllm := a.buildLazyTools(work, loaded, model.Profile{Backend: "vllm", SupportsGrammar: true})
 	if len(vllm) != len(work)+2 {
 		t.Errorf("vLLM array = %d tools, want the meta-tools + working set (%d)", len(vllm), len(work)+2)
@@ -186,7 +171,6 @@ func TestHandleLoadTool(t *testing.T) {
 		t.Errorf("should feed a confirmation result; got %q", got)
 	}
 
-	// Unknown tool → error, not loaded.
 	a.handleMetaTool(ctx, call("ghost_tool"), loaded, nil, hosted)
 	if loaded["ghost_tool"] {
 		t.Error("unknown tool must NOT be added to the loaded set")
@@ -195,19 +179,16 @@ func TestHandleLoadTool(t *testing.T) {
 		t.Errorf("unknown tool should report a clear error; got %q", got)
 	}
 
-	// Empty name → error.
 	a.handleMetaTool(ctx, call("  "), loaded, nil, hosted)
 	if got := lastToolMsg(a); !strings.Contains(got, "non-empty") {
 		t.Errorf("empty name should error; got %q", got)
 	}
 
-	// Already loaded → friendly, idempotent.
 	a.handleMetaTool(ctx, call("tool_03"), loaded, nil, hosted)
 	if got := lastToolMsg(a); !strings.Contains(got, "already loaded") {
 		t.Errorf("re-loading should be a friendly no-op; got %q", got)
 	}
 
-	// On a self-hosted vLLM server the result carries the schema (TEN-687).
 	a.handleMetaTool(ctx, call("tool_01"), loaded, nil, model.Profile{Backend: "vllm", SupportsGrammar: true})
 	if got := lastToolMsg(a); !strings.Contains(got, "call it now") || !strings.Contains(got, `"projectKey"`) {
 		t.Errorf("a vLLM load should give the schema and say to call it now; got %q", got)
@@ -218,10 +199,8 @@ func TestHandleLoadTool(t *testing.T) {
 }
 
 func TestSplitLoadToolCalls_NoAliasing(t *testing.T) {
-	// The durable working-set assistant message holds resp.ToolCalls by
-	// reference; splitting must NOT write through its backing array.
 	in := []model.ToolCall{{Name: loadToolName, ID: "0"}, {Name: "real_tool", ID: "1"}}
-	durable := in // simulates the already-appended assistant message's slice
+	durable := in
 	loads, rest := splitLoadToolCalls(in)
 	if len(loads) != 1 || loads[0].ID != "0" {
 		t.Fatalf("expected 1 load_tool call, got %+v", loads)
@@ -229,13 +208,11 @@ func TestSplitLoadToolCalls_NoAliasing(t *testing.T) {
 	if len(rest) != 1 || rest[0].Name != "real_tool" {
 		t.Fatalf("expected 1 real call in rest, got %+v", rest)
 	}
-	// Mutate rest — the durable/input slice MUST be untouched.
 	rest[0] = model.ToolCall{Name: "MUTATED"}
 	if durable[0].Name != loadToolName || durable[1].Name != "real_tool" {
 		t.Errorf("rest aliases the input backing array — durable history corrupted: %+v", durable)
 	}
 
-	// No load_tool → (nil, nil): caller leaves resp.ToolCalls as-is, no alloc.
 	if l, r := splitLoadToolCalls([]model.ToolCall{{Name: "a"}, {Name: "b"}}); l != nil || r != nil {
 		t.Errorf("no load_tool should return (nil,nil); got loads=%v rest=%v", l, r)
 	}
@@ -251,24 +228,19 @@ func lastToolMsg(a *Agent) string {
 	return ""
 }
 
-// TestLazyTools_TokenCost measures the on-wire tool-definition cost with lazy
-// loading OFF vs ON for a representative catalog — the answer to "what's the
-// token difference". Bytes are the real on-wire cost; ~4 bytes/token is the
-// usual rough conversion.
 func TestLazyTools_TokenCost(t *testing.T) {
-	const N, K = 45, 12 // catalog size, ranked working set (post-TEN-226)
+	const N, K = 45, 12
 	reg := &lazyFakeReg{specs: mkLazyTools(N)}
 	a := &Agent{cfg: Config{Tools: reg}}
 	work := reg.specs[:K]
 
-	offFull := wireBytes(reg.specs) // OFF: ship all N schemas to keep access to every tool
-	offRanked := wireBytes(work)    // OFF typical: 226 ranks to K full schemas (no access beyond)
+	offFull := wireBytes(reg.specs)
+	offRanked := wireBytes(work)
 
-	onArray := wireBytes(a.buildLazyTools(work, map[string]bool{}, model.Profile{})) // meta-tools + K schemas
-	catalog := len(renderToolCatalog(reg.specs, catalogMaxTokens))                   // N cheap lines in the prompt
+	onArray := wireBytes(a.buildLazyTools(work, map[string]bool{}, model.Profile{}))
+	catalog := len(renderToolCatalog(reg.specs, catalogMaxTokens))
 	on := onArray + catalog
 
-	// A leaner working set is now safe (access preserved via load_tool): K=4.
 	leanWork := reg.specs[:4]
 	onLean := wireBytes(a.buildLazyTools(leanWork, map[string]bool{}, model.Profile{})) + catalog
 
@@ -290,9 +262,6 @@ func TestLazyTools_TokenCost(t *testing.T) {
 	}
 }
 
-// A tool the profile's gates refuse is not in the catalog, load_tool says it
-// is not available to this model, and it never joins the array, as
-// tool_search leaves it out.
 func TestLazyTools_RespectGates(t *testing.T) {
 	specs := mkLazyTools(3)
 	specs = append(specs, model.ToolSpec{Name: "gated_tool", Description: "A gated tool.", Parameters: json.RawMessage(`{}`), Gate: "no_such_capability"})
@@ -318,9 +287,6 @@ func TestLazyTools_RespectGates(t *testing.T) {
 	}
 }
 
-// catalogDesc cuts at the first line break of any kind and drops control and
-// format characters, so a provider's description stays one line; the header
-// says the descriptions are the providers' words, not instructions.
 func TestCatalogDesc_Cleans(t *testing.T) {
 	for in, want := range map[string]string{
 		"first\nsecond":           "first",

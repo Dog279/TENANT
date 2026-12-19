@@ -1,10 +1,5 @@
 package mcpremote
 
-// One OAuth grant shared by several Tenant processes (serve, the TUI,
-// `tenant mcp connect`), each a handler on the same cache file, against a fake
-// authorization server whose refresh token rotates. Token values are fakes and
-// are never printed.
-
 import (
 	"context"
 	"encoding/json"
@@ -27,16 +22,12 @@ import (
 
 const grantURL = "https://srv.example/v1/mcp"
 
-// grantServer is a token endpoint with a rotating refresh token: each refresh
-// answers with a new one and retires the one spent. The retired one still
-// works once but kills its successor, as Cloudflare's workers-oauth-provider
-// (Atlassian's /v1) does; strict instead revokes the whole grant on reuse.
 type grantServer struct {
 	*httptest.Server
 	strict    bool
 	refreshes atomic.Int32
-	fail503   atomic.Int32 // the next N refreshes answer 503
-	hang      atomic.Bool  // refreshes wait until the client gives up
+	fail503   atomic.Int32
+	hang      atomic.Bool
 
 	mu        sync.Mutex
 	cur, prev string
@@ -72,9 +63,9 @@ func (a *grantServer) token(w http.ResponseWriter, r *http.Request) {
 	case rt == a.cur:
 		a.prev, ok = a.cur, true
 	case rt == a.prev && !a.strict:
-		ok = true // the retired token works once more; its successor dies below
+		ok = true
 	case rt == a.prev:
-		a.revoked = true // reuse detected: the whole grant goes
+		a.revoked = true
 	}
 	w.Header().Set("Content-Type", "application/json")
 	if !ok {
@@ -90,7 +81,6 @@ func (a *grantServer) token(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// live reports whether refresh token rt would still be accepted.
 func (a *grantServer) live(rt string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -108,8 +98,6 @@ func seedGrant(t *testing.T, path, tokenURL string, expiry time.Time, reauth boo
 	}
 }
 
-// process is one Tenant process: a non-interactive handler that loads the
-// cache itself, recording its auth-change announcements.
 func process(path string, announced *[]bool) *persistentHandler {
 	h := newPersistentHandler(grantURL, "http://127.0.0.1:1/callback", "Tenant", path, false, nil, http.DefaultClient, nil)
 	var mu sync.Mutex
@@ -135,11 +123,6 @@ func onDisk(t *testing.T, path string) *tokenCache {
 	return c
 }
 
-// Two processes that both loaded the grant refresh at the same moment: one
-// spends the refresh token, the other adopts the result with no network call,
-// and every later refresh spends the live token, so the grant never strands.
-// Before the cache lock, the second spent its stale copy and the last save
-// won, leaving a dead token on disk.
 func TestSharedGrant_ProcessesDoNotStrandIt(t *testing.T) {
 	for _, strict := range []bool{false, true} {
 		t.Run(fmt.Sprintf("strict=%v", strict), func(t *testing.T) {
@@ -164,8 +147,6 @@ func TestSharedGrant_ProcessesDoNotStrandIt(t *testing.T) {
 					a.refreshes.Load(), toks[0] != nil && toks[1] != nil && toks[0].AccessToken == toks[1].AccessToken)
 			}
 
-			// Later, each process's copy expires in turn: each spends only the
-			// live token, or adopts what the other saved.
 			for _, s := range []*refreshingSource{serve, tui, serve, tui} {
 				s.cur.Expiry = time.Now().Add(-time.Minute)
 				if _, err := s.Token(); err != nil {
@@ -183,15 +164,12 @@ func TestSharedGrant_ProcessesDoNotStrandIt(t *testing.T) {
 	}
 }
 
-// markReauth writes only the re-auth fields: a newer token another process
-// saved stays, where the old whole-struct save put the stale one back. A valid
-// one (a sign-in elsewhere since the refusal) is taken on, with no alarm.
 func TestMarkReauth_KeepsNewerDiskToken(t *testing.T) {
 	path := tokenCachePath(t.TempDir(), grantURL)
 	seedGrant(t, path, "https://as.example/token", time.Now().Add(-time.Hour), false)
 	var announced []bool
 	h := process(path, &announced)
-	h.Health() // loads the cache as it is now
+	h.Health()
 
 	newer := onDisk(t, path)
 	newer.Token = &oauth2.Token{AccessToken: "at-9", RefreshToken: "rt-9", Expiry: time.Now().Add(-time.Minute)}
@@ -217,9 +195,6 @@ func TestMarkReauth_KeepsNewerDiskToken(t *testing.T) {
 	}
 }
 
-// A refreshed token whose save failed stays this process's: the disk still
-// holds the refresh token it spent, and spending that again revokes the grant
-// on a server that detects reuse.
 func TestRefresh_FailedSaveDoesNotStrand(t *testing.T) {
 	a := newGrantServer(t, true)
 	path := tokenCachePath(t.TempDir(), grantURL)
@@ -230,7 +205,7 @@ func TestRefresh_FailedSaveDoesNotStrand(t *testing.T) {
 	if _, err := s.Token(); err != nil {
 		t.Fatal(err)
 	}
-	if err := saveTokenCache(path, stale); err != nil { // as if that save had failed
+	if err := saveTokenCache(path, stale); err != nil {
 		t.Fatal(err)
 	}
 	s.cur.Expiry = time.Now().Add(-time.Minute)
@@ -242,9 +217,6 @@ func TestRefresh_FailedSaveDoesNotStrand(t *testing.T) {
 	}
 }
 
-// A refresh that fails for a reason that can pass (a 5xx, a timeout) keeps the
-// grant and raises no alarm; the next call heals. It used to persist
-// reauth_needed and DM the operator twice, dead then recovered.
 func TestRefresh_TransientFailureRaisesNoAlarm(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -277,9 +249,6 @@ func TestRefresh_TransientFailureRaisesNoAlarm(t *testing.T) {
 				t.Fatalf("transient failure: reauth_needed=%v token kept=%v announced=%v", c.ReauthNeeded, c.Token.RefreshToken == "rt-0", announced)
 			}
 			a.hang.Store(false)
-			// The recovery gets the normal bound: the short one only makes the
-			// hung call fail fast, and a slow runner's real refresh can take
-			// longer than it (seen on Windows).
 			refreshTimeout = prev
 			if _, err := s.Token(); err != nil || len(announced) != 0 {
 				t.Fatalf("next call: err=%v announced=%v", err, announced)
@@ -288,8 +257,6 @@ func TestRefresh_TransientFailureRaisesNoAlarm(t *testing.T) {
 	}
 }
 
-// A refused grant is the one failure that means signing in again: persisted
-// and announced once.
 func TestRefresh_InvalidGrantMarksReauth(t *testing.T) {
 	a := newGrantServer(t, true)
 	a.mu.Lock()
@@ -311,9 +278,6 @@ func TestRefresh_InvalidGrantMarksReauth(t *testing.T) {
 	}
 }
 
-// Only an answer that signing in again cures is a refusal: a refused grant or
-// client, or another 4xx (401 with a text body leaves no error code). A 5xx,
-// a timeout or a rate limit may pass.
 func TestRefused(t *testing.T) {
 	for _, tc := range []struct {
 		code   string
@@ -333,9 +297,6 @@ func TestRefused(t *testing.T) {
 	}
 }
 
-// mcpAuthServer is an MCP endpoint that always answers 401, with AS metadata,
-// registration and a token endpoint that refuses every refresh with tokenErr
-// on the same origin, so an interactive connect can reach the browser step.
 func mcpAuthServer(t *testing.T, registered *atomic.Int32, tokenErr string) *httptest.Server {
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -377,11 +338,6 @@ func connectWith(t *testing.T, endpoint string, h *persistentHandler) error {
 	return err
 }
 
-// With a dead grant cached, `tenant mcp connect` and /enable used to fail
-// before any request was sent, so the 401 that opens the browser never came.
-// An interactive handler now drops the dead token (flagged already, or refused
-// on this refresh) and reaches the browser, with the client it registered, or
-// a new one when the server refused that client.
 func TestDeadGrant_InteractiveReachesBrowser(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
@@ -426,8 +382,6 @@ func TestDeadGrant_InteractiveReachesBrowser(t *testing.T) {
 	}
 }
 
-// A plain 403 (not insufficient_scope) makes the SDK's handler sign nothing
-// in; its nil TokenSource used to be called, a nil-pointer panic.
 func TestAuthorize_Plain403DoesNotPanic(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
@@ -448,8 +402,6 @@ func TestAuthorize_Plain403DoesNotPanic(t *testing.T) {
 	}
 }
 
-// bearerMCP is an MCP endpoint with one read-only tool, ping, that answers
-// 401 to any access token but the one in live.
 func bearerMCP(t *testing.T, live *atomic.Value) *httptest.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "fake", Version: "1"}, nil)
 	mcp.AddTool(srv, &mcp.Tool{Name: "ping", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.CallToolResult, struct{}, error) {
@@ -467,12 +419,6 @@ func bearerMCP(t *testing.T, live *atomic.Value) *httptest.Server {
 	return ms
 }
 
-// A connection opened interactively (/enable, the dashboard's Connect) is
-// interactive only while it connects. A sign-in that dies later is flagged and
-// announced like serve's, with no browser; it used to go silent and sign in
-// again from the middle of a task. A sign-in done elsewhere is then taken on
-// with no restart: when this token runs out, and on a 401 while it still
-// looks valid.
 func TestConnectedGrant_DiesLoudAndHealsFromDisk(t *testing.T) {
 	a := newGrantServer(t, true)
 	var live atomic.Value
@@ -512,7 +458,6 @@ func TestConnectedGrant_DiesLoudAndHealsFromDisk(t *testing.T) {
 	}
 	got := func() []bool { mu.Lock(); defer mu.Unlock(); return append([]bool(nil), announced...) }
 
-	// The token runs out and the grant is gone.
 	a.mu.Lock()
 	a.revoked = true
 	a.mu.Unlock()
@@ -531,14 +476,12 @@ func TestConnectedGrant_DiesLoudAndHealsFromDisk(t *testing.T) {
 		t.Fatalf("dead: reauth_needed=%v announced=%v browsers=%d", c.ReauthNeeded, got(), opened.Load())
 	}
 
-	// `tenant mcp connect` signs in again elsewhere.
 	live.Store("at-9")
 	save("at-9", "rt-9", time.Now().Add(time.Hour))
 	if out, isErr := call(); isErr || !slices.Equal(got(), []bool{true, false}) {
 		t.Fatalf("after a sign-in elsewhere: %q announced=%v", out, got())
 	}
 
-	// And again, while this connection's token still looks valid.
 	live.Store("at-10")
 	save("at-10", "rt-10", time.Now().Add(time.Hour))
 	if out, isErr := call(); isErr || opened.Load() != 0 {

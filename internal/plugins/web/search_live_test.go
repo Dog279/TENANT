@@ -9,9 +9,6 @@ import (
 	"time"
 )
 
-// Live smoke: hit the real DDG endpoint with a realistic query and
-// confirm we get parseable results back. Build-tagged so normal `go test`
-// stays hermetic; run with: go test -tags livesearch -run TestLive_DDG -v
 func TestLive_DDG_NvidiaStock(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()

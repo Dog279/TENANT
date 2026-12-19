@@ -7,9 +7,6 @@ import (
 	"fmt"
 )
 
-// AddTags appends missing tags to an existing episode. It is used by
-// asynchronous observers whose result may arrive just after Insert; updates
-// are idempotent so a close race can safely write the same tags twice.
 func (s *Store) AddTags(ctx context.Context, id int64, tags []string) error {
 	if s == nil || s.db == nil || id == 0 || len(tags) == 0 {
 		return nil

@@ -27,10 +27,6 @@ func dataOf(e *event.Event, key string) string {
 	return ""
 }
 
-// Chrome's start and exit are filed in the browser log (TEN-364); an exit
-// Tenant caused is not a crash. Needs a local Chrome, so it is gated:
-//
-//	TENANT_CHROME=1 go test ./internal/plugins/web/ -run TestChromeIsFiledInTheBrowserLog -v
 func TestChromeIsFiledInTheBrowserLog(t *testing.T) {
 	if os.Getenv("TENANT_CHROME") == "" {
 		t.Skip("set TENANT_CHROME=1 to start a real Chrome")

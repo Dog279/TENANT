@@ -14,66 +14,33 @@ import (
 	"tenant/internal/model"
 )
 
-// ConsolidationJob is a self-improvement job that merges overlapping facts in
-// the semantic store. The distiller only dedups near-identical embeddings on
-// write; paraphrases ("Tenant is a Go MCP framework" said three ways) and
-// subset/superset facts (granular facts subsumed by a comprehensive one) slip
-// through and accumulate as noise.
-//
-// Two grouping strategies:
-//   - cosine (default): cluster facts by embedding similarity, then ask the
-//     summarizer to merge each cluster. Cheap, but misses paraphrases that
-//     embed far apart because they lead with different specifics.
-//   - Holistic: hand the whole fact list to the summarizer and let it group by
-//     MEANING. Catches semantic duplicates cosine can't, at the cost of one
-//     larger prompt (fine at personal scale; pre-cluster first for huge stores).
-//
-// Either way it inserts the canonical merged fact and Supersedes the originals
-// (kept for audit, filtered from Search).
 type ConsolidationJob struct {
-	Semantic *semantic.Store
-	Router   *model.Router
-	// SummarizerRouter, when non-nil, resolves the merge SUMMARIZER LLM instead
-	// of Router — used to pin reflection work to a stronger reasoning model
-	// (TEN-195). The EMBEDDER is always resolved off Router (the main router) so
-	// the embedding space stays consistent regardless of which model summarizes.
-	// nil ⇒ Router (today's behavior).
+	Semantic         *semantic.Store
+	Router           *model.Router
 	SummarizerRouter *model.Router
 	AgentID          string
 	SummarizerRole   model.Role
 	EmbedderRole     model.Role
-	// ClusterThreshold is the cosine cutoff for the cosine strategy. 0 →
-	// DefaultClusterThreshold. Ignored when Holistic is set.
 	ClusterThreshold float64
-	// MaxClusterSize bounds a cosine cluster (cosine strategy only).
-	MaxClusterSize int
-	// Holistic selects the meaning-based grouping strategy (one LLM call over
-	// all facts) instead of cosine clustering.
-	Holistic bool
-	// DryRun computes proposed merges but writes nothing.
-	DryRun bool
-	Logger *slog.Logger
+	MaxClusterSize   int
+	Holistic         bool
+	DryRun           bool
+	Logger           *slog.Logger
 }
 
 const (
 	DefaultClusterThreshold = 0.83
 	DefaultMaxClusterSize   = 8
-	// holisticMaxFacts caps how many facts go into one holistic prompt.
-	holisticMaxFacts = 80
+	holisticMaxFacts        = 80
 )
 
-// mergeGroup is a set of facts to collapse into one canonical fact.
 type mergeGroup struct {
 	members []*semantic.Fact
 	text    string
 }
 
-// Name implements Job.
 func (j *ConsolidationJob) Name() string { return "consolidate" }
 
-// Run implements Job: group overlapping facts (by cosine clustering or, when
-// Holistic, by a meaning-based LLM pass), merge each group into one canonical
-// fact, and supersede the originals.
 func (j *ConsolidationJob) Run(ctx context.Context) (JobResult, error) {
 	if j.Semantic == nil {
 		return JobResult{}, fmt.Errorf("consolidate: nil Semantic store")
@@ -89,11 +56,6 @@ func (j *ConsolidationJob) Run(ctx context.Context) (JobResult, error) {
 	if err != nil {
 		return JobResult{}, fmt.Errorf("consolidate: list facts: %w", err)
 	}
-	// Exclude merge-protected facts (pinned / explicitly protected / high-
-	// importance AND actually-used) from merge candidacy, so the holistic
-	// pass can no longer eat load-bearing nuance (design §7). Strictly
-	// safer: it only REMOVES facts from candidacy. Fails open (no filter)
-	// on a signals-load error so consolidation never silently stops.
 	totalFacts := len(facts)
 	facts, protectedExcluded := j.filterMergeProtected(ctx, facts)
 	if len(facts) < 2 {
@@ -105,7 +67,6 @@ func (j *ConsolidationJob) Run(ctx context.Context) (JobResult, error) {
 		return JobResult{}, fmt.Errorf("consolidate: resolve summarizer: %w", err)
 	}
 	if j.SummarizerRouter != nil && j.SummarizerRouter != j.Router && j.Logger != nil {
-		// Provenance: which model is doing the merge reasoning (TEN-195).
 		j.Logger.Info("consolidate: summarizing on pinned proposer model", "model", sumProf.Model)
 	}
 	embedder, embProfile, err := j.Router.EmbedderForRole(ctx, j.embedderRole())
@@ -113,7 +74,6 @@ func (j *ConsolidationJob) Run(ctx context.Context) (JobResult, error) {
 		return JobResult{}, fmt.Errorf("consolidate: resolve embedder: %w", err)
 	}
 
-	// Build merge groups via the configured strategy.
 	var groups []mergeGroup
 	if j.Holistic {
 		groups, err = j.holisticGroups(ctx, summarizer, facts)
@@ -142,7 +102,7 @@ func (j *ConsolidationJob) Run(ctx context.Context) (JobResult, error) {
 				continue
 			}
 			if !ok {
-				continue // summarizer judged the cluster genuinely distinct
+				continue
 			}
 			groups = append(groups, mergeGroup{members: cluster, text: text})
 		}
@@ -151,7 +111,6 @@ func (j *ConsolidationJob) Run(ctx context.Context) (JobResult, error) {
 		return JobResult{Summary: fmt.Sprintf("consolidate: %d facts, no merges found", len(facts))}, nil
 	}
 
-	// Apply the merges (or just count them in dry-run).
 	var mergedGroups, factsSuperseded int
 	var sourceRuns []string
 	previews := make([]string, 0, len(groups))
@@ -201,10 +160,6 @@ func (j *ConsolidationJob) Run(ctx context.Context) (JobResult, error) {
 		mergedGroups++
 	}
 
-	// Heat-reset: halve the hottest facts' access_count so a few popular
-	// facts can't permanently dominate ranking (MemoryOS promotion-reset).
-	// Runs in this always-on cadence so the guard is live in Phase 1, not
-	// gated behind the optional reflection job (review finding 4). Best-effort.
 	if !j.DryRun {
 		if derr := j.Semantic.DampenHeat(ctx, j.AgentID, heatDampenTopN); derr != nil {
 			StepFailed.Log(ctx, "job", j.Name(), "step", "dampen heat", "err", derr)
@@ -235,15 +190,8 @@ func (j *ConsolidationJob) Run(ctx context.Context) (JobResult, error) {
 	}, nil
 }
 
-// heatDampenTopN bounds how many of the hottest facts get their
-// access_count halved per consolidation run.
 const heatDampenTopN = 20
 
-// filterMergeProtected drops facts that semantic.MergeProtected reports
-// (pinned / protected / high-importance-and-used) from the merge-candidate
-// list, returning the survivors and the count excluded. Fails open: on a
-// signals-load error it logs and returns the input unchanged (today's
-// behavior) rather than silently halting consolidation.
 func (j *ConsolidationJob) filterMergeProtected(ctx context.Context, facts []*semantic.Fact) ([]*semantic.Fact, int) {
 	if len(facts) == 0 {
 		return facts, 0
@@ -276,9 +224,6 @@ func (j *ConsolidationJob) summarizerRole() model.Role {
 	return model.RoleSummarizer
 }
 
-// summarizerRouter is the router for the merge SUMMARIZER LLM: the pinned
-// proposer router when set (TEN-195), else the main Router. The embedder is
-// resolved off Router directly and is unaffected.
 func (j *ConsolidationJob) summarizerRouter() *model.Router {
 	if j.SummarizerRouter != nil {
 		return j.SummarizerRouter
@@ -293,8 +238,6 @@ func (j *ConsolidationJob) embedderRole() model.Role {
 	return model.RoleEmbedder
 }
 
-// --- holistic (meaning-based) grouping ---
-
 const holisticSystemPrompt = `You are given a numbered list of memory facts about a user and their projects. Find GROUPS of facts that state the SAME underlying claim — even if worded differently, or one is more specific than another (e.g. "Tenant is a Go MCP framework" and "Tenant: an MCP framework written in Go" are the same claim). Facts that state different things stay out of groups.
 
 For each group of 2 or more facts, produce ONE merged fact that preserves every specific detail from its members (versions, file names, paths, numbers) in a single sentence.
@@ -306,8 +249,6 @@ Use the numbers from the list. Only include groups with 2+ members. Be precise: 
 
 const holisticJSONSchema = `{"type":"object","properties":{"groups":{"type":"array","items":{"type":"object","properties":{"members":{"type":"array","items":{"type":"integer"}},"fact":{"type":"string"}},"required":["members","fact"]}}},"required":["groups"]}`
 
-// holisticGroups asks the summarizer to group the whole fact list by meaning.
-// Indices in the response are 1-based into `facts`.
 func (j *ConsolidationJob) holisticGroups(ctx context.Context, llm model.LLM, facts []*semantic.Fact) ([]mergeGroup, error) {
 	if len(facts) > holisticMaxFacts {
 		facts = facts[:holisticMaxFacts]
@@ -341,7 +282,7 @@ func (j *ConsolidationJob) holisticGroups(ctx context.Context, llm model.LLM, fa
 		return nil, fmt.Errorf("parse holistic JSON: %w (%q)", err, clip(resp.Text, 200))
 	}
 	var out []mergeGroup
-	used := map[int]bool{} // a fact can only belong to one group
+	used := map[int]bool{}
 	for _, g := range parsed.Groups {
 		if strings.TrimSpace(g.Fact) == "" {
 			continue
@@ -365,11 +306,6 @@ func (j *ConsolidationJob) holisticGroups(ctx context.Context, llm model.LLM, fa
 	return out, nil
 }
 
-// --- cosine grouping ---
-
-// clusterFacts greedily groups facts whose embedding is within `threshold`
-// cosine of a cluster's seed (its first member). O(n*clusters); fine at
-// personal scale. Caps cluster size so merge prompts stay bounded.
 func clusterFacts(facts []*semantic.Fact, threshold float64, maxSize int) [][]*semantic.Fact {
 	var clusters [][]*semantic.Fact
 	for _, f := range facts {
@@ -408,8 +344,6 @@ Respond with JSON only:
 
 const consolidateJSONSchema = `{"type":"object","properties":{"merge":{"type":"boolean"},"fact":{"type":"string"}},"required":["merge"]}`
 
-// mergeCluster asks the summarizer to merge a cosine cluster. Returns
-// (mergedText, merged?, error). merged=false means "judged distinct".
 func (j *ConsolidationJob) mergeCluster(ctx context.Context, llm model.LLM, cluster []*semantic.Fact) (string, bool, error) {
 	var b strings.Builder
 	b.WriteString("Facts flagged as similar:\n")
@@ -444,8 +378,6 @@ func (j *ConsolidationJob) mergeCluster(ctx context.Context, llm model.LLM, clus
 	return strings.TrimSpace(out.Fact), true, nil
 }
 
-// --- helpers ---
-
 func unionSources(cluster []*semantic.Fact) []int64 {
 	seen := map[int64]bool{}
 	var out []int64
@@ -460,7 +392,6 @@ func unionSources(cluster []*semantic.Fact) []int64 {
 	return out
 }
 
-// unionRuns lists the runs a cluster's facts came from, each once.
 func unionRuns(cluster []*semantic.Fact) []string {
 	var out []string
 	for _, f := range cluster {
@@ -486,8 +417,6 @@ func maxConfidence(cluster []*semantic.Fact) float64 {
 	return m
 }
 
-// firstJSONObject extracts the first balanced top-level JSON object from noisy
-// LLM output (```json fences, leading prose, trailing commentary).
 func firstJSONObject(s string) string {
 	i := strings.IndexByte(s, '{')
 	if i < 0 {

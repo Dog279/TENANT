@@ -15,8 +15,6 @@ type codeSpanParser struct {
 
 var defaultCodeSpanParser = &codeSpanParser{}
 
-// NewCodeSpanParser return a new InlineParser that parses inline codes
-// surrounded by '`' .
 func NewCodeSpanParser() InlineParser {
 	return defaultCodeSpanParser
 }
@@ -34,11 +32,6 @@ func (s *codeSpanParser) Parse(_ ast.Node, block text.Reader, _ Context) ast.Nod
 	block.Advance(opener)
 	l, pos := block.Position()
 	var builder text.ValueBuilder
-	// firstLine is true while no line has been skipped yet (i.e. we are still
-	// looking at the line right after the opener). The overwhelmingly common
-	// case is a closer found on this very line, e.g. `code`; that case is
-	// handled without ever touching the ValueBuilder, avoiding the slice
-	// allocation multiLineCodeSpanValue would otherwise require.
 	firstLine := true
 	for {
 		line, segment := block.PeekLine()
@@ -80,13 +73,6 @@ end:
 
 var _ text.Value = (*singleLineCodeSpanValue)(nil)
 
-// singleLineCodeSpanValue is a [text.Value] implementation for inline code spans.
-//
-// this [text.Value] normalizes the value of inline code spans by trimming leading and trailing spaces and
-// replacing newlines with spaces, as per the CommonMark specification.
-//
-// singleLineCodeSpanValue is optimized to avoid allocations; this struct is small enough to be
-// assigned to an interface-type variable without allocations.
 type singleLineCodeSpanValue struct {
 	start int
 	stop  int
@@ -159,10 +145,6 @@ func (v singleLineCodeSpanValue) trimmedIndex(source []byte) text.Index {
 
 var _ text.Value = (*multiLineCodeSpanValue)(nil)
 
-// multiLineCodeSpanValue is a text.Value implementation for inline code spans.
-//
-// this [text.Value] normalizes the value of inline code spans by trimming leading and trailing spaces and
-// replacing newlines with spaces, as per the CommonMark specification.
 type multiLineCodeSpanValue struct {
 	indices []text.Index
 }

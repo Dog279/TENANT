@@ -13,8 +13,6 @@ import (
 	"tenant/internal/logs/event/eventtest"
 )
 
-// fakeConn scripts server→client frames and records client→client writes, so
-// the gateway FSM is tested with zero real sockets.
 type fakeConn struct {
 	mu     sync.Mutex
 	reads  []readResult
@@ -41,7 +39,7 @@ func (f *fakeConn) Read() (gwPayload, error) {
 		return r.p, r.err
 	}
 	f.mu.Unlock()
-	<-f.done // no more scripted frames → block until Close, then report a clean close
+	<-f.done
 	return gwPayload{}, &gwClose{code: 1000}
 }
 
@@ -86,8 +84,6 @@ func msgD(id, chanID, guild, author string, bot bool, content string) string {
 	return string(b)
 }
 
-// The session FSM: Hello → IDENTIFY → READY (caches session) → MESSAGE_CREATE
-// (emitted once; the duplicate id is de-duped) → op7 Reconnect (→ resume).
 func TestGateway_SessionFSM(t *testing.T) {
 	var got []Inbound
 	g := &Gateway{Token: "tok", OnMessage: func(in Inbound) { got = append(got, in) }, seen: newSeenSet(64)}
@@ -95,7 +91,7 @@ func TestGateway_SessionFSM(t *testing.T) {
 		srv(opHello, `{"heartbeat_interval":60000}`, nil, ""),
 		srv(opDispatch, `{"session_id":"sess1","resume_gateway_url":"wss://resume.gg"}`, intp(1), "READY"),
 		srv(opDispatch, msgD("m1", "chan1", "", "user1", false, "hello there"), intp(2), "MESSAGE_CREATE"),
-		srv(opDispatch, msgD("m1", "chan1", "", "user1", false, "hello there"), intp(3), "MESSAGE_CREATE"), // replay: same id
+		srv(opDispatch, msgD("m1", "chan1", "", "user1", false, "hello there"), intp(3), "MESSAGE_CREATE"),
 		srv(opReconnect, `null`, intp(3), ""),
 	)
 	var st sessionState
@@ -121,12 +117,11 @@ func TestGateway_SessionFSM(t *testing.T) {
 	}
 }
 
-// resume=true with a cached session sends RESUME (op6), not IDENTIFY.
 func TestGateway_SessionResumes(t *testing.T) {
 	g := &Gateway{Token: "tok", seen: newSeenSet(8)}
 	fake := newFakeConn(
 		srv(opHello, `{"heartbeat_interval":60000}`, nil, ""),
-		srv(opInvalidSession, `false`, nil, ""), // → re-identify
+		srv(opInvalidSession, `false`, nil, ""),
 	)
 	st := sessionState{sessionID: "prev", resumeURL: "wss://r", lastSeq: intp(7)}
 	o := g.session(context.Background(), fake, &st, true)
@@ -177,7 +172,7 @@ func TestSeenSet_DedupAndEvict(t *testing.T) {
 	if s.add("a") {
 		t.Error("repeat id must be reported as seen")
 	}
-	s.add("c") // evicts oldest ("a")
+	s.add("c")
 	if !s.add("a") {
 		t.Error("after eviction, 'a' should be treatable as new again")
 	}
@@ -187,7 +182,6 @@ func TestGateway_DispatchInteraction(t *testing.T) {
 	var got []Interaction
 	g := &Gateway{OnInteraction: func(in Interaction) { got = append(got, in) }}
 
-	// DM button click (top-level user).
 	g.dispatchInteraction(json.RawMessage(`{"id":"i1","token":"tok","type":3,"channel_id":"dm1","data":{"custom_id":"approve:ABC"},"message":{"id":"m1"},"user":{"id":"op"}}`))
 	if len(got) != 1 {
 		t.Fatalf("want 1 interaction, got %d", len(got))
@@ -195,12 +189,10 @@ func TestGateway_DispatchInteraction(t *testing.T) {
 	if in := got[0]; in.ID != "i1" || in.Token != "tok" || in.CustomID != "approve:ABC" || in.UserID != "op" || in.ChannelID != "dm1" || in.MessageID != "m1" {
 		t.Errorf("bad decode: %+v", in)
 	}
-	// A non-component interaction (type 2 = slash command) is ignored.
 	g.dispatchInteraction(json.RawMessage(`{"id":"i2","type":2,"data":{"name":"x"}}`))
 	if len(got) != 1 {
 		t.Error("a non-component interaction must be ignored")
 	}
-	// Guild click resolves the clicker from member.user.
 	g.dispatchInteraction(json.RawMessage(`{"id":"i3","token":"t3","type":3,"data":{"custom_id":"deny:Z"},"member":{"user":{"id":"guser"}}}`))
 	if len(got) != 2 || got[1].UserID != "guser" {
 		t.Errorf("guild member.user decode wrong: %+v", got)
@@ -216,8 +208,6 @@ func TestWithGatewayQuery(t *testing.T) {
 	}
 }
 
-// find returns the first event of d with opcode op ("" for a plain event), or
-// nil.
 func find(c *eventtest.Recorder, d *event.Def, op string) *event.Event {
 	s := d.Spec()
 	for _, e := range c.Events() {
@@ -228,7 +218,6 @@ func find(c *eventtest.Recorder, d *event.Def, op string) *event.Event {
 	return nil
 }
 
-// field is the text of e's field key ("" when absent).
 func field(e *event.Event, key string) string {
 	for _, f := range e.Data {
 		if f.Key == key {
@@ -238,9 +227,6 @@ func field(e *event.Event, key string) string {
 	return ""
 }
 
-// Run is one Connection activity: the session it opens and the drop that ends
-// it are recorded under it, with the cause, before Run reconnects; cancelling
-// Run stops it.
 func TestGateway_RunRecordsConnection(t *testing.T) {
 	c := eventtest.Capture(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -287,7 +273,6 @@ func TestGateway_RunRecordsConnection(t *testing.T) {
 	}
 }
 
-// A fatal close fails the Connection activity with its code, after OnFatal.
 func TestGateway_FatalCloseFailsConnection(t *testing.T) {
 	c := eventtest.Capture(t)
 	var fatal error
@@ -309,8 +294,6 @@ func TestGateway_FatalCloseFailsConnection(t *testing.T) {
 	}
 }
 
-// A heartbeat Discord never acknowledged closes the connection as a zombie,
-// and says so.
 func TestGateway_ZombieHeartbeatRecorded(t *testing.T) {
 	c := eventtest.Capture(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -324,8 +307,6 @@ func TestGateway_ZombieHeartbeatRecorded(t *testing.T) {
 	}
 }
 
-// An operator message Discord sent but we could not decode is recorded, not
-// lost without a word.
 func TestGateway_UndecodableMessageLogged(t *testing.T) {
 	c := eventtest.Capture(t)
 	g := &Gateway{seen: newSeenSet(8), OnMessage: func(Inbound) { t.Error("an undecodable message was delivered") }}

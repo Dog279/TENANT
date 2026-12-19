@@ -11,13 +11,6 @@ import (
 
 func init() {
 	osLocked = func(addr uintptr) bool { return workingSet(addr)>>22&1 == 1 }
-	// The address alone does not tell a leak from a reuse: the moment a region
-	// is released, something else in the process can be given the same address
-	// (the fuzz test saw it within seconds: a new read-write region of the
-	// same size). So the mapping is made read-only before it goes back. A
-	// region at that address afterwards is the buffer's own if it is still
-	// read-only, or if it is reserved and exactly the buffer's size, which is
-	// what a decommit without a release leaves.
 	osWatch = func(mem []byte) func() bool {
 		addr, page := addrOf(mem), uintptr(os.Getpagesize())
 		size := (uintptr(len(mem)) + page - 1) &^ (page - 1)
@@ -36,14 +29,8 @@ func init() {
 	}
 }
 
-// wsBlock is PSAPI_WORKING_SET_EX_INFORMATION. A package variable, so that
-// the address handed to QueryWorkingSetEx cannot move.
 var wsBlock struct{ addr, attributes uintptr }
 
-// workingSet returns QueryWorkingSetEx's attributes of the page at addr: bit
-// 0 is Valid (the page is in the working set), bit 22 is Locked. (The Locked
-// method of x/sys's own type compares the masked bit with 1 and is never
-// true.)
 func workingSet(addr uintptr) uintptr {
 	wsBlock.addr, wsBlock.attributes = addr, 0
 	if err := windows.QueryWorkingSetEx(windows.CurrentProcess(), uintptr(unsafe.Pointer(&wsBlock)), uint32(unsafe.Sizeof(wsBlock))); err != nil {
@@ -70,7 +57,6 @@ func TestLockedBufferWorkingSet(t *testing.T) {
 	}
 }
 
-// VirtualLock refuses more than the process's minimum working set.
 func TestLockedBufferLockRefused(t *testing.T) {
 	var minimum, maximum uintptr
 	var flags uint32

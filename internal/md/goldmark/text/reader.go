@@ -11,78 +11,47 @@ import (
 
 const invalidValue = -1
 
-// EOF indicates the end of file.
 const EOF = byte(0xff)
 
-// A Reader interface provides abstracted method for reading text.
 type Reader interface {
 	io.RuneReader
 
-	// Source returns a source of the reader.
 	Source() []byte
 
-	// ResetPosition resets positions.
 	ResetPosition()
 
-	// Peek returns a byte at current position without advancing the internal pointer.
 	Peek() byte
 
-	// PeekLine returns the current line without advancing the internal pointer.
 	PeekLine() ([]byte, Segment)
 
-	// PrecedingCharacter returns a character just before current internal pointer.
 	PrecedingCharacter() rune
 
-	// ValueBetween returns a MultiLineValue covering the given [start, stop)
-	// byte range within the source.
-	//
-	// Value will be decoded using the Decoder bound to this reader.
 	ValueBetween(start, stop int) MultiLineValue
 
-	// Decoder returns the Decoder bound to this reader. Values constructed
-	// from positions within this reader's source should be bound to this
-	// Decoder.
 	Decoder() Decoder
 
-	// LineOffset returns a distance from the line head to current position.
 	LineOffset() int
 
-	// Position returns current line number and position.
 	Position() (int, Segment)
 
-	// SetPosition sets current line number and position.
 	SetPosition(int, Segment)
 
-	// SetPadding sets padding to the reader.
 	SetPadding(int)
 
-	// Advance advances the internal pointer.
 	Advance(int)
 
-	// AdvanceAndSetPadding advances the internal pointer and add padding to the
-	// reader.
 	AdvanceAndSetPadding(int, int)
 
-	// AdvanceToEOL advances the internal pointer to the end of line.
-	// If the line ends with a newline, it will be included in the segment.
-	// If the line ends with EOF, it will not be included in the segment.
 	AdvanceToEOL()
 
-	// AdvanceLine advances the internal pointer to the next line head.
 	AdvanceLine()
 
-	// SkipSpaces skips space characters and returns a non-blank line.
-	// If it reaches EOF, returns false.
 	SkipSpaces() (Segment, int, bool)
 
-	// SkipBlankLines skips blank lines and returns a non-blank line.
-	// If it reaches EOF, returns false.
 	SkipBlankLines() (Segment, int, bool)
 
-	// Match performs regular expression matching to current line.
 	Match(reg *regexp.Regexp) bool
 
-	// Match performs regular expression searching to current line.
 	FindSubMatch(reg *regexp.Regexp) [][]byte
 }
 
@@ -97,10 +66,6 @@ type reader struct {
 	decoder      Decoder
 }
 
-// NewReader return a new Reader that can read UTF-8 bytes, decoding
-// constructed Values using the given Decoder.
-// b need not be a Markdown document's source; it may be any byte slice,
-// e.g. a substring extracted from a Value.
 func NewReader(b []byte, decoder Decoder) Reader {
 	r := &reader{
 		source:       b,
@@ -150,7 +115,6 @@ func (r *reader) PeekLine() ([]byte, Segment) {
 	return nil, r.pos
 }
 
-// io.RuneReader interface.
 func (r *reader) ReadRune() (rune, int, error) {
 	return readRuneReader(r)
 }
@@ -189,9 +153,6 @@ func (r *reader) PrecedingCharacter() rune {
 
 func (r *reader) Advance(n int) {
 	if n < r.pos.Stop-r.pos.Start && r.pos.Padding == 0 {
-		// The advanced range contains no tab, so lineOffset (if already
-		// known) can be updated by exactly n instead of being invalidated
-		// and recomputed from the line head on the next LineOffset call.
 		if r.lineOffset >= 0 {
 			if bytes.IndexByte(r.source[r.pos.Start:r.pos.Start+n], '\t') == -1 {
 				r.lineOffset += n
@@ -301,10 +262,8 @@ func (r *reader) FindSubMatch(reg *regexp.Regexp) [][]byte {
 	return findSubMatchReader(r, reg)
 }
 
-// A BlockReader interface is a reader that is optimized for Blocks.
 type BlockReader interface {
 	Reader
-	// Reset resets current state and sets new segments to the reader.
 	Reset(segs []Segment)
 }
 
@@ -319,8 +278,6 @@ type blockReader struct {
 	decoder    Decoder
 }
 
-// NewBlockReader returns a new BlockReader, decoding constructed Values
-// using the given Decoder.
 func NewBlockReader(source []byte, segs []Segment, decoder Decoder) BlockReader {
 	r := &blockReader{
 		source:  source,
@@ -384,7 +341,6 @@ func (r *blockReader) Decoder() Decoder {
 	return r.decoder
 }
 
-// io.RuneReader interface.
 func (r *blockReader) ReadRune() (rune, int, error) {
 	return readRuneReader(r)
 }
@@ -448,9 +404,6 @@ func (r *blockReader) PeekLine() ([]byte, Segment) {
 
 func (r *blockReader) Advance(n int) {
 	if n < r.pos.Stop-r.pos.Start && r.pos.Padding == 0 {
-		// The advanced range contains no tab, so lineOffset (if already
-		// known) can be updated by exactly n instead of being invalidated
-		// and recomputed from the line head on the next LineOffset call.
 		if r.lineOffset >= 0 {
 			if bytes.IndexByte(r.source[r.pos.Start:r.pos.Start+n], '\t') == -1 {
 				r.lineOffset += n

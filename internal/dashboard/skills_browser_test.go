@@ -14,8 +14,6 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
-// liveSkills is fakeSkillCtl whose Accept makes a proposed skill live, as the
-// real control does. A browser test's server and the test share it.
 type liveSkills struct {
 	fakeSkillCtl
 	mu sync.Mutex
@@ -39,7 +37,6 @@ func (f *liveSkills) Accept(name string) (bool, error) {
 	return true, nil
 }
 
-// liveMCP is fakeMCPCtl whose trust changes stick.
 type liveMCP struct{ fakeMCPCtl }
 
 func (f *liveMCP) Servers() []MCPServerView {
@@ -60,7 +57,6 @@ func (f *liveMCP) SetTrust(target, mode string) error {
 	return nil
 }
 
-// liveRules is fakeRules whose Remove takes the rule off the list.
 type liveRules struct {
 	fakeRules
 	mu sync.Mutex
@@ -84,15 +80,6 @@ func (f *liveRules) RemoveRule(p string) (bool, error) {
 	return true, nil
 }
 
-// Skills, Remote services and Tools answer in place on a phone (DESIGN.md
-// "Forms that don't reload"), signed in through the form: a change well
-// down each page shows its toast, keeps the scroll and the page (a marker
-// set before it survives), the row shows its new state, and the page fits.
-// A double tap sends one post and opens nothing, though the second tap
-// lands on another control: Accept on the form now holding the next skill,
-// or, with the only one, that skill's Remove; Block on Don't ask; a rule's
-// Remove on the next rule's confirm step.
-// TENANT_UI_SCREENSHOT=<dir> keeps screenshots.
 func TestSkillsMCPToolsInlineInChrome(t *testing.T) {
 	sk := &liveSkills{fakeSkillCtl: fakeSkillCtl{autoMode: "off"}}
 	for i := 1; i <= 8; i++ {
@@ -108,7 +95,7 @@ func TestSkillsMCPToolsInlineInChrome(t *testing.T) {
 	ru := &liveRules{}
 	for i := 1; i <= 14; i++ {
 		mode := "allow"
-		if i == 9 { // its Remove is a confirm step, under the finger once tool_08 goes
+		if i == 9 {
 			mode = "deny"
 		}
 		ru.rows = append(ru.rows, ToolRuleRow{Pattern: fmt.Sprintf("tool_%02d", i), Mode: mode, Kind: "name"})
@@ -119,12 +106,8 @@ func TestSkillsMCPToolsInlineInChrome(t *testing.T) {
 	s.SetRules(ru)
 	ctx, srv := chromeSignedIn(t, s, 390, 844, "/skills")
 
-	q := strconv.Quote // a Go-quoted ASCII string is a JS string literal
+	q := strconv.Quote
 	const opened = `document.querySelectorAll('details.confirm-step[open]').length`
-	// inPlace double-taps sel's button in the middle of the screen and checks
-	// the toast says toast, the page stayed with ref where it was (sel's, or
-	// a neighbour's when the answer takes sel away), and no confirm step
-	// opened.
 	inPlace := func(page, sel, ref, toast string) {
 		t.Helper()
 		var at []float64
@@ -176,8 +159,6 @@ func TestSkillsMCPToolsInlineInChrome(t *testing.T) {
 		t.Errorf("a double tap on Accept sent %v and left %d to accept and %q, want one post, 7 and 7 learned", accepted, count(`form[action="/skills/accept"]`), learned)
 	}
 
-	// The only skill waiting: its card goes, and its own Remove moves up
-	// under the finger (on a phone). Too near the top for inPlace's scroll.
 	sk.mu.Lock()
 	sk.skills = []SkillView{{Name: "only-one", Description: "proposed", Status: "proposed"}}
 	for i := 1; i <= 6; i++ {

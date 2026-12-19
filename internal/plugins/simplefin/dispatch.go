@@ -1,13 +1,5 @@
 package simplefin
 
-// dispatch.go exposes the money_* tools. Everything is READ-ONLY (the
-// protocol cannot move money), so nothing here is gated. Freshness is
-// sync-on-read: a tool call first refreshes from the bridge when the
-// ledger is older than staleAfter — no background goroutine to manage,
-// and the TUI/serve/one-shot paths all behave identically. A failed
-// refresh degrades to the cached ledger with a visible note instead of
-// failing the turn.
-
 import (
 	"context"
 	"encoding/json"
@@ -18,19 +10,12 @@ import (
 	"tenant/internal/model"
 )
 
-// staleAfterDefault is how old the ledger may get before a tool call
-// re-syncs. Bridges refresh bank data roughly daily; 6h keeps answers
-// current without hammering anyone.
 const staleAfterDefault = 6 * time.Hour
 
-// syncOverlap re-fetches this far behind the last sync so pending
-// transactions that posted (or late-arriving ones) are re-observed.
 const syncOverlap = 72 * time.Hour
 
-// firstSyncWindow bounds the initial backfill.
 const firstSyncWindow = 90 * 24 * time.Hour
 
-// Dispatcher implements the plugin contract over one Service + Ledger.
 type Dispatcher struct {
 	svc        *Service
 	led        *Ledger
@@ -97,9 +82,6 @@ func (d *Dispatcher) Dispatch(ctx context.Context, call model.ToolCall) (string,
 	}
 }
 
-// ensureFresh syncs from the bridge when forced or stale. Returns a
-// human-readable warning ("" = all good) — callers surface it alongside
-// cached data rather than failing the turn.
 func (d *Dispatcher) ensureFresh(ctx context.Context, force bool) string {
 	now := d.clock()
 	last := d.led.LastSync()

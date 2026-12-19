@@ -1,20 +1,5 @@
 package main
 
-// logsctl.go: `tenant logs` — the log book from the command line, the
-// journalctl and wevtutil of Tenant (docs/design/logging-v2.md §9.4).
-//
-// Every command is a client of the log book's API (internal/logs/logapi).
-// When this account can open logbook.db, the API's own handlers run in this
-// process over it; otherwise, or with --url, the requests go to the running
-// dashboard: a service that runs as another account (the Windows server runs
-// serve as SYSTEM) or on another machine. One client over one API, so the
-// two paths have the same features.
-//
-// boot:current in a filter names the run of the process that answers: over
-// the dashboard, serve's (or the TUI's) own; read here, the running serve's
-// (else the running TUI's, else the last of them to run), from the boot
-// records they keep (bootrecord.go), never this command's own.
-
 import (
 	"bufio"
 	"bytes"
@@ -46,7 +31,6 @@ import (
 	"tenant/internal/runtrace"
 )
 
-// logsOpts are tenant logs' flags; each subcommand reads its own.
 type logsOpts struct {
 	format, url, token   string
 	follow, reverse      bool
@@ -61,14 +45,13 @@ type logsOpts struct {
 	reset                bool
 	export, debugFor     string
 	id                   uint64
-	count                int // alerts add
+	count                int
 	window, action       string
 	target, throttle     string
 }
 
 func cmdLogs(ctx context.Context, args []string) error { return runLogs(ctx, args, os.Stdout) }
 
-// runLogs is tenant logs, writing to w.
 func runLogs(ctx context.Context, args []string, w io.Writer) error {
 	sub := "list"
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
@@ -128,7 +111,7 @@ func runLogs(ctx context.Context, args []string, w io.Writer) error {
 	if err := c.resolve(); err != nil {
 		return err
 	}
-	if sub == "verify" && o.bundle != "" { // offline, with this install's key: no log book needed
+	if sub == "verify" && o.bundle != "" {
 		return logsVerifyBundle(c, o.bundle, w)
 	}
 	lb, err := openLogbook(c, o.url, o.token)
@@ -298,8 +281,6 @@ func runLogs(ctx context.Context, args []string, w io.Writer) error {
 	return nil
 }
 
-// logsQuery prints the newest limit events matching q, oldest first (newest
-// first with reverse), then with follow every new one as it is written.
 func logsQuery(ctx context.Context, lb *logbook, out logsOut, q string, limit int, reverse, follow bool) error {
 	if follow && reverse {
 		return errors.New("logs query: --follow prints oldest first; drop --reverse")
@@ -331,8 +312,6 @@ func logsQuery(ctx context.Context, lb *logbook, out logsOut, q string, limit in
 	})
 }
 
-// logsNewest is the newest limit events matching q, oldest first, and the
-// cursor a live tail resumes from after them.
 func logsNewest(ctx context.Context, lb *logbook, q string, limit int) ([]event.Event, string, error) {
 	var page logapi.EventsPage
 	v := url.Values{"q": {q}, "limit": {strconv.Itoa(limit)}, "reverse": {"1"}}
@@ -351,9 +330,6 @@ func logsNewest(ctx context.Context, lb *logbook, q string, limit int) ([]event.
 	return evs, last.String(), nil
 }
 
-// logsFollow hands fn each event matching q written after cursor, resuming
-// after the last one it took whenever the stream drops, until ctx is done
-// (nil) or fn fails.
 func logsFollow(ctx context.Context, lb *logbook, q, cursor string, fn func(event.Event) error) error {
 	for {
 		err := lb.stream(ctx, "/api/events/stream?"+url.Values{"q": {q}}.Encode(), cursor, func(m sseMessage) error {
@@ -383,9 +359,6 @@ func logsFollow(ctx context.Context, lb *logbook, q, cursor string, fn func(even
 	}
 }
 
-// logsExport writes every event matching q to o.out, after a header record,
-// or with o.audit the Security log's audit bundle. The server records the
-// export. The file is owner-only; a failed export leaves none.
 func logsExport(ctx context.Context, lb *logbook, o logsOpts, q, format string, w io.Writer) (err error) {
 	if o.out == "" {
 		return errors.New("logs export: --out FILE required")
@@ -419,7 +392,6 @@ func logsExport(ctx context.Context, lb *logbook, o logsOpts, q, format string, 
 	return nil
 }
 
-// logsVerifyBundle checks an audit export bundle with this install's key.
 func logsVerifyBundle(c *commonFlags, path string, w io.Writer) error {
 	f, err := os.Open(path)
 	if err != nil {
@@ -441,7 +413,6 @@ func logsVerifyBundle(c *commonFlags, path string, w io.Writer) error {
 	return nil
 }
 
-// policyChange is config's flags as a PATCH body.
 func policyChange(o logsOpts) (logapi.PolicyChange, error) {
 	var ch logapi.PolicyChange
 	if o.maxSize != "" {
@@ -479,8 +450,6 @@ func policyChange(o logsOpts) (logapi.PolicyChange, error) {
 	return ch, nil
 }
 
-// parseSize reads a size: bytes, or a number with KB, MB or GB (powers of
-// 1024, as config.json's max_mb).
 func parseSize(s string) (int64, error) {
 	t := strings.ToUpper(strings.ReplaceAll(s, " ", ""))
 	mult := int64(1)
@@ -500,20 +469,14 @@ func parseSize(s string) (int64, error) {
 	return int64(f * float64(mult)), nil
 }
 
-// --- the client -----------------------------------------------------------
-
-// logbook reaches the log book's API: in this process over logbook.db, or
-// through a dashboard.
 type logbook struct {
 	base, token string
 	http        *http.Client
-	local       string // logbook.db's path when the API runs in this process
-	why         string // why logbook.db isn't read here
+	local       string
+	why         string
 	close       func()
 }
 
-// openLogbook reads logbook.db in this process when this account can open
-// it, unless url names a dashboard to go through.
 func openLogbook(c *commonFlags, rawURL, token string) (*logbook, error) {
 	var why string
 	if rawURL == "" {
@@ -535,9 +498,6 @@ func openLogbook(c *commonFlags, rawURL, token string) (*logbook, error) {
 	return &logbook{base: attachBaseURL(strings.TrimSpace(rawURL), c.lc), token: token, http: &http.Client{}, why: why, close: func() {}}, nil
 }
 
-// openLocalLogbook runs the API in this process over the logbook.db this
-// account can open, with a hub of its own for the events the API writes
-// (an export's record, a changed policy).
 func openLocalLogbook(c *commonFlags) (*logbook, error) {
 	root := c.logsRoot()
 	path := filepath.Join(root, "logbook.db")
@@ -545,7 +505,7 @@ func openLocalLogbook(c *commonFlags) (*logbook, error) {
 		return nil, err
 	}
 	boot, started := servingBoot(path, root)
-	key, _ := readChainKey(c.cfgDir) // never created here; without it, no security record is written
+	key, _ := readChainKey(c.cfgDir)
 	st, err := store.Open(path, store.Options{BootID: boot, ChainKey: key})
 	if err != nil {
 		return nil, err
@@ -562,10 +522,6 @@ func openLocalLogbook(c *commonFlags) (*logbook, error) {
 		close: func() { _ = h.Close() }}, nil
 }
 
-// servingBoot is the boot boot:current names when tenant logs reads
-// logbook.db itself, and when it started: the running serve's, else the
-// running TUI's. Their rows are in the boots table, and a boot lock that
-// can be taken belongs to a process that has exited (internal/logs/boots.go).
 func servingBoot(path, root string) (string, time.Time) {
 	st, err := store.Open(path, store.Options{})
 	if err != nil {
@@ -585,8 +541,6 @@ func servingBoot(path, root string) (string, time.Time) {
 	return best.ID, best.Started
 }
 
-// runningComponents lists what the running serve (or TUI) runs, through its
-// dashboard: only that process knows.
 func runningComponents(c *commonFlags) func(ctx context.Context) ([]logapi.Component, error) {
 	return func(ctx context.Context) ([]logapi.Component, error) {
 		tok, err := dashboardClientToken(c.cfgDir, c.lc, false)
@@ -602,7 +556,6 @@ func runningComponents(c *commonFlags) func(ctx context.Context) ([]logapi.Compo
 	}
 }
 
-// localRuns finds a trace's run record in runs.db, opened for the lookup.
 func localRuns(c *commonFlags) logapi.RunLookup {
 	path := filepath.Join(c.dataDir, "runs.db")
 	return func(ctx context.Context, id string) (runtrace.Run, error) {
@@ -625,8 +578,6 @@ func (lb *logbook) where() string {
 	return "through " + lb.base
 }
 
-// send makes one request, a JSON body when body isn't nil, and returns a 2xx
-// response; any other status is an error carrying the API's message.
 func (lb *logbook) send(ctx context.Context, method, path string, body any, hdr http.Header) (*http.Response, error) {
 	var r io.Reader
 	if body != nil {
@@ -671,7 +622,6 @@ func (lb *logbook) send(ctx context.Context, method, path string, body any, hdr 
 	return resp, nil
 }
 
-// do is send for a JSON answer, decoded into out.
 func (lb *logbook) do(ctx context.Context, method, path string, body, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
@@ -685,8 +635,6 @@ func (lb *logbook) do(ctx context.Context, method, path string, body, out any) e
 
 type sseMessage struct{ id, event, data string }
 
-// stream reads a server-sent event stream from after last, handing fn each
-// message, until the stream ends, ctx is done, or fn fails.
 func (lb *logbook) stream(ctx context.Context, path, last string, fn func(sseMessage) error) error {
 	resp, err := lb.send(ctx, http.MethodGet, path, nil, http.Header{"Last-Event-Id": {last}})
 	if err != nil {
@@ -719,9 +667,6 @@ func (lb *logbook) stream(ctx context.Context, path, last string, fn func(sseMes
 	return io.ErrUnexpectedEOF
 }
 
-// inProcess serves requests with a handler in this process. A pipe carries
-// the response body, so a stream arrives as it is written; closing the body
-// ends the handler's request.
 type inProcess struct{ h http.Handler }
 
 func (t inProcess) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -730,7 +675,7 @@ func (t inProcess) RoundTrip(r *http.Request) (*http.Response, error) {
 	rw := &pipeResponse{header: http.Header{}, pw: pw, ready: make(chan struct{})}
 	go func() {
 		defer pw.Close()
-		defer rw.WriteHeader(http.StatusOK) // a handler that wrote nothing
+		defer rw.WriteHeader(http.StatusOK)
 		t.h.ServeHTTP(rw, r.WithContext(ctx))
 	}()
 	<-rw.ready
@@ -772,10 +717,6 @@ func (c pipeBody) Close() error {
 	return c.PipeReader.Close()
 }
 
-// --- output -------------------------------------------------------------
-
-// logsOut writes the answers in one format: text for people, json and csv
-// for programs. Times in text are local (loc); in json and csv, UTC.
 type logsOut struct {
 	w      io.Writer
 	format string
@@ -802,8 +743,6 @@ func (o logsOut) table(rows [][]string) error {
 	return tw.Flush()
 }
 
-// events writes events: the text mirror's line after the seq, NDJSON, or
-// CSV (logapi's writer, as exports are written).
 func (o logsOut) events() (*logapi.Writer, error) {
 	f := o.format
 	if f == "json" {
@@ -898,7 +837,6 @@ func (o logsOut) detail(d logapi.EventDetail) error {
 	return nil
 }
 
-// eventFields are an event's fields as name, text pairs, its data last.
 func eventFields(e event.Event, o logsOut) [][2]string {
 	c := e.Corr
 	t := e.Time
@@ -949,11 +887,10 @@ func (o logsOut) timeline(tl logapi.Timeline) error {
 	return ew.Flush()
 }
 
-// timelineHead is a timeline's run record in brief, or why there is none.
 func timelineHead(tl logapi.Timeline) string {
 	if r := tl.Run; r != nil {
 		split := ""
-		if r.ThinkMS > 0 || r.ToolsMS > 0 { // where the time went (TEN-342)
+		if r.ThinkMS > 0 || r.ToolsMS > 0 {
 			split = fmt.Sprintf(" (thinking %d ms, tools %d ms)", r.ThinkMS, r.ToolsMS)
 		}
 		return fmt.Sprintf("Run %s: %s · %s · %s %s · %d ms%s · %d+%d tokens · %d tool calls · %d approvals", r.TraceID, r.Outcome, r.Source,

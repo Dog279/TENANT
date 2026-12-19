@@ -10,10 +10,6 @@ import (
 	"testing"
 )
 
-// On macOS a fleet child's binary carries the hardened-runtime flag as
-// serve's does (TEN-535, codesign.go): an update's new binary is signed
-// before it first runs, and one that cannot be signed is not applied. The
-// macOS path runs here on every system, against the fake codesign.
 func TestChildUpdateSignsTheNewBinaryBeforeItRuns(t *testing.T) {
 	prev := signsBinaries
 	signsBinaries = true
@@ -43,7 +39,7 @@ func TestChildUpdateSignsTheNewBinaryBeforeItRuns(t *testing.T) {
 				}
 				return
 			}
-			if !ran { // the fake binary does not run; what matters is that it was signed first
+			if !ran {
 				t.Errorf("stage = %v; the new binary was never run", err)
 			}
 		})

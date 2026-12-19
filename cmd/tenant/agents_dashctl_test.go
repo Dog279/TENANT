@@ -7,8 +7,6 @@ import (
 	"tenant/internal/dashboard"
 )
 
-// dashTeam is a config with a self-hosted and a hosted provider, a live team
-// runtime, and the Helpers page's adapter over one agentControl.
 func dashTeam(t *testing.T) (dashAgents, *TeamRuntime, string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -41,8 +39,6 @@ func dashView(t *testing.T, d dashAgents, name string) dashboard.AgentProfileVie
 	return dashboard.AgentProfileView{}
 }
 
-// Every change from the page is saved to config.json and reaches the live
-// registry the next spawn reads, and a model change keeps the instructions.
 func TestDashAgents_LiveAndPersisted(t *testing.T) {
 	d, rt, dir := dashTeam(t)
 	both := func(name string) (*agentProfile, *agentProfile) {
@@ -89,8 +85,6 @@ func TestDashAgents_LiveAndPersisted(t *testing.T) {
 		t.Errorf("after Remove: saved %+v, live %+v", saved, live)
 	}
 
-	// A built-in: editing makes it Customized (and still valid on the main
-	// model); Reset (Remove) makes it the shipped one again.
 	if v := dashView(t, d, "QA"); !v.Builtin || v.Customized || !v.Valid || v.Provider != "" || v.SendsTo != "" {
 		t.Errorf("shipped QA = %+v", v)
 	}
@@ -110,8 +104,6 @@ func TestDashAgents_LiveAndPersisted(t *testing.T) {
 	}
 }
 
-// The errors the page shows as they are (PlainError), each pinned against
-// agentControl's own wording, and the dashboard's stricter name rules.
 func TestDashAgents_PlainErrors(t *testing.T) {
 	d, _, dir := dashTeam(t)
 	if err := d.Add("mine", "gpu", "", ""); err != nil {
@@ -121,7 +113,7 @@ func TestDashAgents_PlainErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lc.Providers["bare"] = &providerConfig{Kind: "vllm", Endpoint: "http://localhost:9000"} // no default model
+	lc.Providers["bare"] = &providerConfig{Kind: "vllm", Endpoint: "http://localhost:9000"}
 	if err := lc.Save(dir); err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +138,6 @@ func TestDashAgents_PlainErrors(t *testing.T) {
 			t.Errorf("%s: %v, want PlainError %q", tc.name, tc.err, tc.want)
 		}
 	}
-	// A change of case alone is a rename, not a clash.
 	if err := d.Rename("mine", "Mine"); err != nil {
 		t.Errorf("rename mine → Mine: %v", err)
 	}
@@ -158,9 +149,6 @@ func TestDashAgents_PlainErrors(t *testing.T) {
 	}
 }
 
-// Only hosted-API kinds say where the work goes; self-hosted ones (even on
-// another machine) and unknown kinds say nothing. Every hosted kind in the
-// catalog gets a name.
 func TestSendsTo_HostedKindsOnly(t *testing.T) {
 	for kind, want := range map[string]string{
 		"openai": "OpenAI", "anthropic": "Anthropic", "claudecode": "Anthropic", "grok": "Grok",

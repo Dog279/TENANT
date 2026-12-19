@@ -11,10 +11,6 @@ import (
 	"tenant/internal/secrets"
 )
 
-// tokenCache is persisted with platform-specific owner-only protection. It holds the DCR
-// client + discovered endpoints (so a refresh can run without re-registering or
-// re-discovering) plus the token itself. No operator secret beyond the
-// dynamically-registered client — the OAuth token is the user's own grant.
 type tokenCache struct {
 	ServerURL    string        `json:"server_url"`
 	ClientID     string        `json:"client_id"`
@@ -23,17 +19,11 @@ type tokenCache struct {
 	TokenURL     string        `json:"token_url"`
 	Scopes       []string      `json:"scopes,omitempty"`
 	Token        *oauth2.Token `json:"token,omitempty"`
-	// Re-auth state, persisted beside the token so a restart — and `tenant
-	// doctor`, offline — report a dead connector instead of rediscovering it one
-	// failing call at a time. Set when the refresh grant fails with no valid
-	// access token left; cleared the moment a valid token is seen again.
-	ReauthNeeded bool   `json:"reauth_needed,omitempty"`
-	ReauthError  string `json:"reauth_error,omitempty"`
-	ReauthSince  int64  `json:"reauth_since,omitempty"` // unix seconds
+	ReauthNeeded bool          `json:"reauth_needed,omitempty"`
+	ReauthError  string        `json:"reauth_error,omitempty"`
+	ReauthSince  int64         `json:"reauth_since,omitempty"`
 }
 
-// tokenCachePath is the protected cache file for a server URL under dir. The URL is
-// hashed so the filename carries no readable host (and avoids path-unsafe chars).
 func tokenCachePath(dir, serverURL string) string {
 	if dir == "" {
 		return ""
@@ -46,9 +36,6 @@ func loadTokenCache(path string) (*tokenCache, error) {
 	return readTokenCache(path, secrets.ReadFile)
 }
 
-// readTokenCache decodes the cache at path with the given reader. ReadHealth
-// passes secrets.Peek: it is doctor's offline view, which must not re-protect
-// the file it reports on (TEN-333).
 func readTokenCache(path string, read func(string) ([]byte, error)) (*tokenCache, error) {
 	if path == "" {
 		return nil, os.ErrNotExist
@@ -66,7 +53,7 @@ func readTokenCache(path string, read func(string) ([]byte, error)) (*tokenCache
 
 func saveTokenCache(path string, c *tokenCache) error {
 	if path == "" {
-		return nil // persistence disabled (no cache dir) — silently skip
+		return nil
 	}
 	b, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {

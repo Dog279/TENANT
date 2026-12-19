@@ -7,8 +7,6 @@ import (
 	"testing"
 )
 
-// A corrupt config.json stops a command before anything can save the flag
-// defaults over it, and says where the file broke and how to recover.
 func TestCorruptConfigRefusesToStart(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.json")

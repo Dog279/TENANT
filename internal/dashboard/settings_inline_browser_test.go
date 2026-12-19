@@ -10,8 +10,6 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
-// liveModels, liveKeys and liveRepos change when set, as the real controls
-// do. A browser test's server and the test share them.
 type liveModels struct {
 	mu sync.Mutex
 	fakeModelCtl
@@ -82,15 +80,6 @@ func (f *liveRepos) Remove(repo string) error {
 	return nil
 }
 
-// Models, Provider keys and Integrations answer in place (DESIGN.md "Forms
-// that don't reload") on a phone, signed in through the form. On each page a
-// form well down it keeps the scroll and the page (a marker set before it
-// survives), shows its toast, and the row shows the change; the page fits.
-// A key typed into Provider keys is gone from its box once stored, and a
-// double tap on Add stores it once. A double tap on Stop watching stops one
-// repository, though the second tap lands on the same form holding the next.
-// A double tap on Allow changes' Yes, with another repository's control under
-// it once the confirm box closes, allows the one repository and nothing else.
 func TestSettingsInlineFormsInChrome(t *testing.T) {
 	models := &liveModels{fakeModelCtl: fakeModelCtl{ceiling: 30}}
 	keys := &liveKeys{}
@@ -114,29 +103,26 @@ func TestSettingsInlineFormsInChrome(t *testing.T) {
 	ctx, srv := chromeSignedIn(t, s, 390, 844, "/models")
 
 	type view struct {
-		at  []float64 // markPlace's
+		at  []float64
 		row string
 	}
-	// answered waits for the toast and for any second post, checks the page
-	// stayed with row where it was, and reads row's text.
 	answered := func(step string, v *view, toast, row string) chromedp.Action {
 		return chromedp.Tasks{
 			toastSays("ok", toast),
 			tapsOpen,
-			toastSays("ok", toast), // and no other answer replaced it
+			toastSays("ok", toast),
 			stayed(t, step, row, &v.at),
 			chromedp.Text(row, &v.row, chromedp.ByQuery),
 		}
 	}
 
-	// Models: Use this model on a row far down, through its confirm step.
 	var use view
 	var was string
 	err := run(ctx,
 		visit(srv.URL+"/models"),
 		markPlace(`#model-m10`, `#model-m10`, &use.at),
 		chromedp.Click(`#model-m10 details.go > summary`, chromedp.ByQuery),
-		tapsOpen, // a step just opened
+		tapsOpen,
 		chromedp.WaitVisible(`#model-m10 details[open] .confirm-box button`, chromedp.ByQuery),
 		chromedp.Click(`#model-m10 details[open] .confirm-box button`, chromedp.ByQuery),
 		answered("Models", &use, "Every answer now comes from m10.", `#model-m10`),
@@ -149,7 +135,6 @@ func TestSettingsInlineFormsInChrome(t *testing.T) {
 		t.Errorf("Models: the rows don't show the switch: m10 %q, m11 %q", use.row, was)
 	}
 
-	// Provider keys: a key typed far down, and a double tap on Add.
 	const secret = "sk-typed-SENTINEL"
 	var set view
 	var box string
@@ -177,10 +162,8 @@ func TestSettingsInlineFormsInChrome(t *testing.T) {
 		t.Errorf("the key stayed in its box: %q", box)
 	}
 
-	// Integrations: a double tap on the first repository's Stop watching.
 	var stop view
 	var slugs []string
-	// The first row is the one tapped, then the one after it in its place.
 	err = run(ctx,
 		visit(srv.URL+"/integrations"),
 		markPlace(`#github-repos .row`, `#github-repos .row`, &stop.at),
@@ -198,12 +181,7 @@ func TestSettingsInlineFormsInChrome(t *testing.T) {
 		t.Errorf("a double tap on Stop watching removed %v and left %v, want o/r0 alone gone", removed, slugs)
 	}
 
-	// Integrations: a double tap on Allow changes' Yes at a spot where, once
-	// the answer closes the phone's confirm box, another repository's control
-	// lies under the finger.
 	const r4 = `#github-repos .row:has(input[name=repo][value="o/r4"])`
-	// under finds that spot on Yes: one with another row's button beneath
-	// the confirm box, or failing that its Allow changes.
 	const under = `(() => {
 		const yes = document.querySelector('#github-repos details[open] .confirm-box button'), box = yes.closest('.confirm-box'), r = yes.getBoundingClientRect();
 		box.style.visibility = 'hidden';
@@ -222,7 +200,7 @@ func TestSettingsInlineFormsInChrome(t *testing.T) {
 		visit(srv.URL+"/integrations"),
 		markPlace(r4, r4, &allow.at),
 		chromedp.Click(r4+` details.go > summary`, chromedp.ByQuery),
-		tapsOpen, // a step just opened
+		tapsOpen,
 		chromedp.WaitVisible(r4+` details[open] .confirm-box button`, chromedp.ByQuery),
 		tapTwice(under),
 		answered("Integrations, Allow changes", &allow, "Your agent may now change o/r4.", r4),

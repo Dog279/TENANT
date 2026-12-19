@@ -9,8 +9,6 @@ import (
 	"tenant/internal/logs/query"
 )
 
-// Clear empties one log (events, full text, rollups, bytes), notes when, and
-// leaves the others and the Security log alone; Latest is the newest seq.
 func TestClearLatestAndLogs(t *testing.T) {
 	ctx := context.Background()
 	s := open(t, tempDB(t), "")
@@ -18,7 +16,7 @@ func TestClearLatestAndLogs(t *testing.T) {
 		t.Fatalf("empty Latest = %v, %v", h, err)
 	}
 	batch := []event.Event{ev("a", "one"), ev("a", "two"), ev("b", "three"), ev(SecurityLog, "four")}
-	batch[1].Level, batch[1].ID = event.Error, 3001 // counted by event ID too
+	batch[1].Level, batch[1].ID = event.Error, 3001
 	if err := s.Commit(ctx, batch); err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +58,6 @@ func TestClearLatestAndLogs(t *testing.T) {
 	}
 }
 
-// The debug switch is on until its time, lists only while on, and turns off.
 func TestDebugSwitch(t *testing.T) {
 	ctx := context.Background()
 	s := open(t, tempDB(t), "")

@@ -9,14 +9,10 @@ import (
 	calendar "google.golang.org/api/calendar/v3"
 )
 
-// Calendar wraps the official Google Calendar v3 client, translating its
-// types into tenant's normalized shapes.
 type Calendar struct{ svc *calendar.Service }
 
-// calPrimary is the special calendarId for the user's main calendar.
 const calPrimary = "primary"
 
-// Event is a normalized calendar entry.
 type Event struct {
 	ID, Summary, Location, Description string
 	Start, End                         time.Time
@@ -25,16 +21,12 @@ type Event struct {
 	HTMLLink                           string
 }
 
-// EventInput is a new or patched event. For updates, zero-valued fields
-// are left untouched.
 type EventInput struct {
 	Summary, Description, Location string
 	Start, End                     time.Time
 	Attendees                      []string
 }
 
-// ListEvents returns events in [timeMin,timeMax) on the primary calendar,
-// expanding recurring ones, sorted by start.
 func (c *Calendar) ListEvents(ctx context.Context, timeMin, timeMax time.Time, max int) ([]Event, error) {
 	if max <= 0 {
 		max = 25
@@ -54,8 +46,6 @@ func (c *Calendar) ListEvents(ctx context.Context, timeMin, timeMax time.Time, m
 	return out, nil
 }
 
-// CreateEvent adds an event to the primary calendar. Gated by the
-// dispatcher (blast-radius: this notifies attendees).
 func (c *Calendar) CreateEvent(ctx context.Context, in EventInput) (*Event, error) {
 	if strings.TrimSpace(in.Summary) == "" {
 		return nil, fmt.Errorf("gsuite: event needs a summary")
@@ -79,8 +69,6 @@ func (c *Calendar) CreateEvent(ctx context.Context, in EventInput) (*Event, erro
 	return &out, nil
 }
 
-// UpdateEvent patches an existing event on the primary calendar. Only the
-// non-zero fields of in are changed (PATCH semantics). Gated.
 func (c *Calendar) UpdateEvent(ctx context.Context, id string, in EventInput) (*Event, error) {
 	if strings.TrimSpace(id) == "" {
 		return nil, fmt.Errorf("gsuite: update needs an event id")
@@ -112,8 +100,6 @@ func (c *Calendar) UpdateEvent(ctx context.Context, id string, in EventInput) (*
 	return &out, nil
 }
 
-// DeleteEvent removes an event from the primary calendar. Gated
-// (blast-radius: cancels the event / notifies attendees).
 func (c *Calendar) DeleteEvent(ctx context.Context, id string) error {
 	if strings.TrimSpace(id) == "" {
 		return fmt.Errorf("gsuite: delete needs an event id")
@@ -121,14 +107,11 @@ func (c *Calendar) DeleteEvent(ctx context.Context, id string) error {
 	return c.svc.Events.Delete(calPrimary, id).Context(ctx).Do()
 }
 
-// CalendarInfo is one entry from the user's calendar list.
 type CalendarInfo struct {
 	ID, Summary, AccessRole string
 	Primary                 bool
 }
 
-// Calendars lists the calendars the user can see (so the model can pick a
-// calendarId for free/busy queries).
 func (c *Calendar) Calendars(ctx context.Context) ([]CalendarInfo, error) {
 	resp, err := c.svc.CalendarList.List().Context(ctx).Do()
 	if err != nil {
@@ -143,14 +126,11 @@ func (c *Calendar) Calendars(ctx context.Context) ([]CalendarInfo, error) {
 	return out, nil
 }
 
-// BusyInterval is one busy block on a calendar (free/busy query result).
 type BusyInterval struct {
 	Calendar   string
 	Start, End time.Time
 }
 
-// FreeBusy returns the busy intervals for the given calendars in
-// [timeMin,timeMax). Empty ids defaults to the primary calendar.
 func (c *Calendar) FreeBusy(ctx context.Context, timeMin, timeMax time.Time, ids []string) ([]BusyInterval, error) {
 	if len(ids) == 0 {
 		ids = []string{calPrimary}
@@ -180,8 +160,6 @@ func (c *Calendar) FreeBusy(ctx context.Context, timeMin, timeMax time.Time, ids
 	}
 	return out, nil
 }
-
-// --- helpers ---
 
 func attendees(emails []string) []*calendar.EventAttendee {
 	if len(emails) == 0 {

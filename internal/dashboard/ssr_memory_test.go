@@ -9,9 +9,6 @@ import (
 	"time"
 )
 
-// fakeMem is a stateful MemoryControl for the SSR memory-page tests: mutations
-// actually change what subsequent reads return, so the "303 + change state"
-// DoD can be asserted end-to-end.
 type fmFact struct {
 	id          int64
 	text        string
@@ -45,7 +42,7 @@ func newFakeMem() *fakeMem {
 		working:      7,
 	}
 	m.addFact(1, "User lives in Berlin.", 0.91)
-	m.addFact(2, "User lives in Munich.", 0.60) // conflicts with 1
+	m.addFact(2, "User lives in Munich.", 0.60)
 	m.addFact(3, "Project deadline is May 30.", 0.80)
 	m.prov[1] = []EpisodeView{{ID: 11, Prompt: "where do I live?", Response: "You said Berlin.", Timestamp: time.Unix(1_700_000_000, 0)}}
 	m.prov[2] = []EpisodeView{{ID: 12, Missing: true}}
@@ -201,8 +198,6 @@ func memServer() (*Server, *fakeMem) {
 	return New(Config{}, nil, &fakeTools{}, fm, nil, nil), fm
 }
 
-// --- page renders ----------------------------------------------------------
-
 func TestSSR_MemoryOverview(t *testing.T) {
 	s, _ := memServer()
 	rec := get(t, s, "/memory")
@@ -225,7 +220,6 @@ func TestSSR_MemorySoulRenders(t *testing.T) {
 			t.Errorf("soul page missing %q", want)
 		}
 	}
-	// Add, Edit and Remove open on the page and post in place to soul/edit.
 	for _, want := range []string{`action="/memory/soul/edit" ` + inlinePost("/memory/soul/edit"), `name="action" value="add"`, `value="user_fact"`,
 		`name="action" value="edit"`, `<input type="hidden" name="item" value="uf-1">`, inlineForm("/memory/soul/edit") + `<input type="hidden" name="section" value="user_fact"><input type="hidden" name="action" value="remove">`} {
 		if !strings.Contains(body, want) {
@@ -234,8 +228,6 @@ func TestSSR_MemorySoulRenders(t *testing.T) {
 	}
 }
 
-// inlinePost is the in-place post of a form whose action is a literal in its
-// template (formDone).
 func inlinePost(action string) string {
 	return `data-on:submit__prevent__throttle.1s="@post('` + action + `', {contentType:'form', retryMaxCount:0})"`
 }
@@ -281,14 +273,11 @@ func TestSSR_MemoryTemporal(t *testing.T) {
 	}
 }
 
-// Knowledge time shows the live working set; replaced and removed facts are
-// behind Show history, and the counts stay the full counts either way.
 func TestSSR_MemoryTemporal_LiveByDefault(t *testing.T) {
 	s, fm := memServer()
 	if len(fm.order) < 3 {
 		t.Fatalf("the fake needs three facts, has %d", len(fm.order))
 	}
-	// Mark two facts other than the deadline one, which the page must keep.
 	var others []int64
 	for _, id := range fm.order {
 		if fm.byID[id].text != "Project deadline is May 30." {
@@ -334,8 +323,6 @@ func TestSSR_MemoryRemovedEmpty(t *testing.T) {
 		t.Error("removed page should show its empty state when nothing is tombstoned")
 	}
 }
-
-// --- mutations: 303 + observable state change ------------------------------
 
 func TestSSR_MemorySoulAdd(t *testing.T) {
 	s, fm := memServer()
@@ -383,7 +370,6 @@ func TestSSR_MemoryFactDeleteThenRestore(t *testing.T) {
 	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/memory/facts?removed=1&msg=Fact+removed." {
 		t.Fatalf("delete should 303 to ?removed=1, got %d %q", rec.Code, rec.Header().Get("Location"))
 	}
-	// The Undo banner stands in for the flash, and keeps the search.
 	undo := get(t, s, "/memory/facts?q=lives&removed=1&msg=Fact+removed.").Body.String()
 	if !strings.Contains(undo, `<span>Fact removed.</span>`) || strings.Contains(undo, `role="status">Fact removed.`) ||
 		!strings.Contains(undo, `<input type="hidden" name="back" value="/memory/facts?q=lives">`) {
@@ -398,7 +384,6 @@ func TestSSR_MemoryFactDeleteThenRestore(t *testing.T) {
 	if !strings.Contains(get(t, s, "/memory/facts/removed").Body.String(), "User lives in Berlin.") {
 		t.Error("tombstoned fact should appear under Recently removed")
 	}
-	// Restore via the removed page.
 	rrec := ssrPost(t, s, "/memory/facts/restore", url.Values{"fact": {"1"}, "back": {"/memory/facts/removed"}})
 	if rrec.Code != http.StatusSeeOther || rrec.Header().Get("Location") != "/memory/facts/removed?msg=Fact+restored." {
 		t.Fatalf("restore should 303 back to removed, got %d %q", rrec.Code, rrec.Header().Get("Location"))
@@ -426,12 +411,10 @@ func TestSSR_MemoryResolve(t *testing.T) {
 
 func TestSSR_MemoryResolvePicker(t *testing.T) {
 	s, _ := memServer()
-	// First pick A=1 selected, others offer "this conflicts with it".
 	one := get(t, s, "/memory/facts?resolve=1").Body.String()
 	if !strings.Contains(one, "Selected") || !strings.Contains(one, "This conflicts with it") {
 		t.Error("resolve mode should pin A and offer conflict selection on others")
 	}
-	// Both picked → keep-which card with both fact texts.
 	both := get(t, s, "/memory/facts?resolve=1&with=2").Body.String()
 	for _, want := range []string{"Keep which fact?", "Keep this one, remove the other", "User lives in Berlin.", "User lives in Munich."} {
 		if !strings.Contains(both, want) {
@@ -440,10 +423,8 @@ func TestSSR_MemoryResolvePicker(t *testing.T) {
 	}
 }
 
-// --- nil-safety + SVG unit -------------------------------------------------
-
 func TestSSR_MemoryNilSafe(t *testing.T) {
-	s := New(Config{}, nil, &fakeTools{}, nil, nil, nil) // no MemoryControl
+	s := New(Config{}, nil, &fakeTools{}, nil, nil, nil)
 	for _, p := range []string{"/memory", "/memory/soul", "/memory/facts", "/memory/facts/removed", "/memory/facts/temporal"} {
 		rec := get(t, s, p)
 		if rec.Code != http.StatusOK {
@@ -453,7 +434,6 @@ func TestSSR_MemoryNilSafe(t *testing.T) {
 			t.Errorf("%s should render the not-configured state", p)
 		}
 	}
-	// Mutations must not panic with a nil store; they just 303.
 	if rec := ssrPost(t, s, "/memory/facts/delete", url.Values{"fact": {"1"}}); rec.Code != http.StatusSeeOther {
 		t.Errorf("delete on nil mem should 303, got %d", rec.Code)
 	}
@@ -470,9 +450,6 @@ func TestRenderTemporalSVG(t *testing.T) {
 	if !strings.Contains(out, "<svg") || !strings.Contains(out, "</svg>") {
 		t.Error("expected an <svg> document")
 	}
-	// Full-width responsiveness (TEN-112): the svg element fills its container
-	// (width=100% + viewBox, height derived via CSS) and must NOT pin a fixed
-	// pixel height, which would letterbox it to a tiny centered box.
 	open := out[strings.Index(out, "<svg") : strings.Index(out, ">")+1]
 	if !strings.Contains(open, `width="100%"`) || !strings.Contains(open, "viewBox=") {
 		t.Errorf("svg should be responsive (width=100%% + viewBox): %q", open)

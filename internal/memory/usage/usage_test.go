@@ -40,8 +40,6 @@ func TestRecordPersists(t *testing.T) {
 		t.Fatalf("got n=%d in=%d out=%d; want 2/350/120", n, sumIn, sumOut)
 	}
 
-	// ts must be a non-empty RFC3339 string for the cost-audit trail, and the
-	// row names the turn that spent the tokens (TEN-368).
 	var ts, agentID, model, trace string
 	row = s.DB().QueryRowContext(ctx,
 		`SELECT ts, agent_id, model, trace_id FROM token_usage ORDER BY id LIMIT 1`)
@@ -53,7 +51,6 @@ func TestRecordPersists(t *testing.T) {
 	}
 }
 
-// A ledger from before the trace column gains it on open, keeping its rows.
 func TestOpenAddsTraceToAnOldLedger(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "usage.db")
 	old, err := sql.Open("sqlite", path)
@@ -80,7 +77,6 @@ func TestOpenAddsTraceToAnOldLedger(t *testing.T) {
 	}
 }
 
-// A nil *Store must be a safe no-op so a failed Open never panics callers.
 func TestNilStoreSafe(t *testing.T) {
 	var s *usage.Store
 	if err := s.Record(context.Background(), "a", "m", 1, 2, ""); err != nil {

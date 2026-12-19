@@ -28,7 +28,6 @@ func TestAutoEnableEvalPlugins_AllOffBaseline(t *testing.T) {
 		t.Error("pf.osAllowWrite should be set when os is auto-enabled")
 	}
 
-	// Must contain at least "web" and "os".
 	has := map[string]bool{}
 	for _, name := range enabled {
 		has[name] = true
@@ -42,9 +41,6 @@ func TestAutoEnableEvalPlugins_AllOffBaseline(t *testing.T) {
 }
 
 func TestAutoEnableEvalPlugins_ExplicitOverrideRespected(t *testing.T) {
-	// Simulate: operator passed --web explicitly (fs.Visit recorded it),
-	// but pf.web is still false (they didn't pass --web, or their own
-	// logic left it off). The auto-enabler must NOT flip pf.web to true.
 	pf := &pluginFlags{}
 	c := &commonFlags{dataDir: t.TempDir(), cfgDir: t.TempDir()}
 	explicit := map[string]bool{"web": true}
@@ -62,7 +58,6 @@ func TestAutoEnableEvalPlugins_ExplicitOverrideRespected(t *testing.T) {
 }
 
 func TestAutoEnableEvalPlugins_SQLAutoDetect(t *testing.T) {
-	// Create a temp dir with tenant.db so findFirstExisting finds it.
 	dataDir := t.TempDir()
 	dbPath := filepath.Join(dataDir, "tenant.db")
 	if err := os.WriteFile(dbPath, []byte("SQLite format 3\x00"), 0o644); err != nil {
@@ -93,7 +88,6 @@ func TestAutoEnableEvalPlugins_SQLAutoDetect(t *testing.T) {
 }
 
 func TestAutoEnableEvalPlugins_WikiFromLaunchConfig(t *testing.T) {
-	// Create a wiki directory and a config.json with wiki enabled.
 	cfgDir := t.TempDir()
 	wikiDir := t.TempDir()
 
@@ -139,8 +133,6 @@ func TestAutoEnableEvalPlugins_WikiFromLaunchConfig(t *testing.T) {
 }
 
 func TestAutoEnableEvalPlugins_ExplicitWikiDirNotOverridden(t *testing.T) {
-	// If the operator explicitly passed --wiki-dir, the auto-enabler must
-	// not change it.
 	cfgDir := t.TempDir()
 	wikiDir := t.TempDir()
 
@@ -176,8 +168,6 @@ func TestAutoEnableEvalPlugins_ExplicitWikiDirNotOverridden(t *testing.T) {
 }
 
 func TestAutoEnableEvalPlugins_ExplicitSQLDBNotOverridden(t *testing.T) {
-	// If the operator explicitly passed --sql-db, auto-detect must not
-	// change it — even when a tenant.db exists.
 	dataDir := t.TempDir()
 	dbPath := filepath.Join(dataDir, "tenant.db")
 	if err := os.WriteFile(dbPath, []byte("SQLite format 3\x00"), 0o644); err != nil {
@@ -198,7 +188,6 @@ func TestAutoEnableEvalPlugins_ExplicitSQLDBNotOverridden(t *testing.T) {
 }
 
 func TestAutoEnableEvalPlugins_NoDBFile_NoSQL(t *testing.T) {
-	// Empty dataDir → no tenant.db → sql should NOT be auto-enabled.
 	pf := &pluginFlags{}
 	c := &commonFlags{dataDir: t.TempDir(), cfgDir: t.TempDir()}
 	explicit := map[string]bool{}

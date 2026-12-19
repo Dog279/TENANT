@@ -8,14 +8,11 @@ import (
 	"tenant/internal/memory/soul"
 )
 
-// Add/edit/remove by derived ID must mutate the right list element and
-// persist through Save/Load — the core contract the dashboard editor uses.
 func TestSoul_DeriveIDRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	s := soul.NewDefault("main")
 	s.User.Facts = []string{"lives in NYC", "prefers Go"}
 
-	// IDs are stable: deriving twice for the same text matches what Items returns.
 	items, err := s.Items(soul.SectionUserFact)
 	if err != nil {
 		t.Fatalf("Items: %v", err)
@@ -27,16 +24,13 @@ func TestSoul_DeriveIDRoundTrip(t *testing.T) {
 		t.Fatalf("derived ID mismatch: %q", items[0].ID)
 	}
 
-	// Edit the first fact by its ID.
 	nycID := items[0].ID
 	if _, err := s.EditItem(string(soul.SectionUserFact), nycID, "lives in Boston"); err != nil {
 		t.Fatalf("EditItem: %v", err)
 	}
-	// Add an instruction.
 	if _, err := s.AddItem(string(soul.SectionInstruction), "always cite sources"); err != nil {
 		t.Fatalf("AddItem: %v", err)
 	}
-	// Remove the second fact ("prefers Go") by its ID.
 	goID := soul.DeriveItemID(soul.SectionUserFact, "prefers Go")
 	if err := s.RemoveItem(string(soul.SectionUserFact), goID); err != nil {
 		t.Fatalf("RemoveItem: %v", err)
@@ -57,8 +51,6 @@ func TestSoul_DeriveIDRoundTrip(t *testing.T) {
 	}
 }
 
-// Edit/remove against an ID that no longer matches must error, not silently
-// clobber a neighbor (the positional-clobber bug derived IDs prevent).
 func TestSoul_EditUnknownIDErrors(t *testing.T) {
 	s := soul.NewDefault("main")
 	s.User.Facts = []string{"one"}
@@ -70,7 +62,6 @@ func TestSoul_EditUnknownIDErrors(t *testing.T) {
 	}
 }
 
-// Blank add/edit text and unknown sections are rejected.
 func TestSoul_EditValidation(t *testing.T) {
 	s := soul.NewDefault("main")
 	if _, err := s.AddItem(string(soul.SectionUserFact), "   "); !errors.Is(err, soul.ErrEmptyItem) {
@@ -81,8 +72,6 @@ func TestSoul_EditValidation(t *testing.T) {
 	}
 }
 
-// A fact and an instruction with identical text get DISTINCT IDs (the
-// section is part of the hash) so editing one never touches the other.
 func TestSoul_IDsNamespacedBySection(t *testing.T) {
 	same := "be concise"
 	if soul.DeriveItemID(soul.SectionUserFact, same) == soul.DeriveItemID(soul.SectionInstruction, same) {

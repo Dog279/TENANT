@@ -12,7 +12,7 @@ type fakeIntegrationsCtl struct {
 	mu          sync.Mutex
 	list        []IntegrationView
 	fields      map[string][]IntegrationField
-	configCalls []string // "id|k=v,..."
+	configCalls []string
 	probeCalls  []string
 	discCalls   []string
 	probeGate   chan struct{}
@@ -24,7 +24,6 @@ func (f *fakeIntegrationsCtl) Fields(id string) ([]IntegrationField, error) {
 }
 func (f *fakeIntegrationsCtl) Configure(id string, values map[string]string) (string, error) {
 	f.mu.Lock()
-	// deterministic order not needed; record id + a stable key list
 	parts := id + "|"
 	for k, v := range values {
 		parts += k + "=" + v + ","
@@ -87,7 +86,6 @@ func TestIntegrations_ListsWithStatusAndFields(t *testing.T) {
 			t.Errorf("integrations page missing %q:\n%s", want, body)
 		}
 	}
-	// Disconnect only on the configured one
 	if n := strings.Count(body, `<span class="c-open">Disconnect</span>`); n != 1 {
 		t.Errorf("exactly the connected integration should offer Disconnect; got %d", n)
 	}
@@ -115,7 +113,7 @@ func TestIntegrations_SaveRejectsEmpty(t *testing.T) {
 }
 
 func TestIntegrations_TestIsAsync(t *testing.T) {
-	fc := &fakeIntegrationsCtl{probeGate: make(chan struct{})} // Probe blocks forever
+	fc := &fakeIntegrationsCtl{probeGate: make(chan struct{})}
 	s := intgServer(fc)
 	done := make(chan int, 1)
 	go func() { done <- submitForm(t, s, "/integrations/test", "integration=gsuite").Code }()
@@ -155,7 +153,6 @@ func TestIntegrations_MutationsNilSafe(t *testing.T) {
 	}
 }
 
-// UX-10: a choice shows its label, not its stored value ("mcp", "sa").
 func TestIntegrations_ChoicesShowTheirLabels(t *testing.T) {
 	s, _ := ssrServer()
 	s.SetIntegrations(&fakeIntegrationsCtl{list: []IntegrationView{{ID: "atlassian", Label: "Atlassian"}},

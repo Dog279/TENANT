@@ -19,8 +19,6 @@ import (
 	"tenant/internal/secrets"
 )
 
-// xorProtector stands in for an operating system's secret protector, so both
-// forms of the key file are tested on every system.
 type xorProtector struct{}
 
 func (xorProtector) Name() string { return "test" }
@@ -43,7 +41,6 @@ func (xorProtector) Unprotect(c []byte) ([]byte, error) {
 	return out, nil
 }
 
-// useProtector swaps the protector for one test: nil for a system without one.
 func useProtector(t testing.TB, p secrets.Protector) {
 	t.Helper()
 	old := protector
@@ -76,7 +73,6 @@ func testKey(t testing.TB) *Key {
 	return k
 }
 
-// testRecovery is a recovery identity's text and its public half.
 func testRecovery(t testing.TB) (*secrets.LockedBuffer, string) {
 	t.Helper()
 	text, recipient, err := NewRecovery()
@@ -162,7 +158,6 @@ func TestKeyFile_RoundTrip(t *testing.T) {
 				t.Fatalf("the key read back does not decrypt: %q, %v", got, err)
 			}
 
-			// A second key would orphan everything made under the first.
 			if _, err := CreateKey(path); !errors.Is(err, ErrKeyExists) {
 				t.Fatalf("a second CreateKey: %v, want ErrKeyExists", err)
 			}
@@ -173,7 +168,6 @@ func TestKeyFile_RoundTrip(t *testing.T) {
 	}
 }
 
-// Without a protector the file holds the key in hex and nothing else.
 func TestKeyFile_PlainIsTheKeyInHex(t *testing.T) {
 	useProtector(t, nil)
 	path := filepath.Join(t.TempDir(), "fleet.key")
@@ -235,7 +229,6 @@ func TestOpenKey_Refusals(t *testing.T) {
 			t.Errorf("%s: the error quotes the file: %v", name, err)
 		}
 	}
-	// And the two shapes that are right are read.
 	for name, content := range map[string]string{
 		"plain":          keyFilePlain + goodHex + "\n",
 		"plain, no end":  keyFilePlain + goodHex,
@@ -257,8 +250,6 @@ func TestOpenKey_Refusals(t *testing.T) {
 	}
 }
 
-// A key sealed where there was a protector cannot be opened where there is
-// none, and says so.
 func TestOpenKey_SealedWithoutProtector(t *testing.T) {
 	useProtector(t, xorProtector{})
 	path := filepath.Join(t.TempDir(), "fleet.key")
@@ -273,7 +264,6 @@ func TestOpenKey_SealedWithoutProtector(t *testing.T) {
 	}
 }
 
-// keyFromAge is a Key holding the same secret as a standard age identity.
 func keyFromAge(t testing.TB, id *age.X25519Identity) *Key {
 	t.Helper()
 	k, err := ParseRecovery(locked(t, []byte(id.String())))
@@ -284,9 +274,6 @@ func keyFromAge(t testing.TB, id *age.X25519Identity) *Key {
 	return k
 }
 
-// Both ways round: what standard age encrypts to the public key, Key
-// decrypts; what is encrypted to Key's recipient, the standard identity
-// decrypts.
 func TestKey_InteroperatesWithAge(t *testing.T) {
 	id, err := age.GenerateX25519Identity()
 	if err != nil {
@@ -297,7 +284,7 @@ func TestKey_InteroperatesWithAge(t *testing.T) {
 		t.Fatalf("recipient %s, age says %s", k.recipient(), id.Recipient())
 	}
 	other, _ := age.GenerateX25519Identity()
-	plain := bytes.Repeat([]byte("a machine's memory. "), 10_000) // several age chunks
+	plain := bytes.Repeat([]byte("a machine's memory. "), 10_000)
 
 	theirs := ageEncrypt(t, plain, id.Recipient())
 	if got, err := ageDecrypt(theirs, k); err != nil || !bytes.Equal(got, plain) {
@@ -307,12 +294,10 @@ func TestKey_InteroperatesWithAge(t *testing.T) {
 	if got, err := ageDecrypt(mine, id); err != nil || !bytes.Equal(got, plain) {
 		t.Fatalf("age did not decrypt what was encrypted to Key's recipient: %v", err)
 	}
-	// Second of two recipients, as the fleet key and the recovery key are.
 	both := ageEncrypt(t, plain, other.Recipient(), k.recipient())
 	if got, err := ageDecrypt(both, k); err != nil || !bytes.Equal(got, plain) {
 		t.Fatalf("Key did not find its own stanza: %v", err)
 	}
-	// Not for this key at all.
 	var none *age.NoIdentityMatchError
 	if _, err := ageDecrypt(ageEncrypt(t, plain, other.Recipient()), k); !errors.As(err, &none) {
 		t.Fatalf("a file for someone else: %v, want NoIdentityMatchError", err)
@@ -324,8 +309,6 @@ func TestKey_InteroperatesWithAge(t *testing.T) {
 	}
 }
 
-// Stanza by stanza, Key answers as age's own identity does: the same file
-// key, the same "not mine", an error for the same malformed ones.
 func TestKey_UnwrapMatchesAge(t *testing.T) {
 	id, _ := age.GenerateX25519Identity()
 	k := keyFromAge(t, id)
@@ -359,8 +342,6 @@ func TestKey_UnwrapMatchesAge(t *testing.T) {
 			t.Errorf("%s:\n Key: %x, %v\n age: %x, %v", name, got, err, want, wantErr)
 		}
 	}
-	// A malformed stanza for this key stops the search, as in age; a stanza
-	// that is simply not ours does not.
 	if got, err := k.Unwrap([]*age.Stanza{{Type: "scrypt"}, g}); err != nil || len(got) != fileKeySize {
 		t.Errorf("a foreign stanza before ours: %x, %v", got, err)
 	}
@@ -387,13 +368,12 @@ func TestKey_ClosedDecryptsNothing(t *testing.T) {
 	}
 }
 
-// A Key that ends up in a log line or an error prints no part of the secret.
 func TestKey_PrintsNoSecret(t *testing.T) {
 	id, _ := age.GenerateX25519Identity()
 	k := keyFromAge(t, id)
 	scalar := make([]byte, 32)
 	bech32Decode(scalar, identityHRP, []byte(id.String()))
-	verbs := "%v|%+v|%#v|%s|%x|%q" // not a constant: vet would object to %s of a struct
+	verbs := "%v|%+v|%#v|%s|%x|%q"
 	//lint:ignore SA5009 what %s of a Key prints is the thing under test
 	out := fmt.Sprintf(verbs, k, k, k, k, k, k) + fmt.Sprintf(verbs, *k, *k, *k, *k, *k, *k)
 	for _, secret := range []string{
@@ -408,12 +388,11 @@ func TestKey_PrintsNoSecret(t *testing.T) {
 
 func TestRecovery(t *testing.T) {
 	text, recipient := testRecovery(t)
-	var shown string // the test's own copy, as an operator would write it down
+	var shown string
 	_ = text.With(func(p []byte) error { shown = string(p); return nil })
 	if len(shown) != 74 || !strings.HasPrefix(shown, "AGE-SECRET-KEY-1") || strings.ToUpper(shown) != shown {
 		t.Fatalf("the identity is not a line age writes: %q", shown)
 	}
-	// It is a standard age identity, and recipient is its public half.
 	std, err := age.ParseX25519Identity(shown)
 	if err != nil {
 		t.Fatalf("age does not read the identity: %v", err)
@@ -465,7 +444,6 @@ func TestRecovery(t *testing.T) {
 	if err := ProveRecovery(text, "age1notarecipient"); err == nil || errors.Is(err, ErrNotRecovery) {
 		t.Errorf("a recipient that is not one: %v", err)
 	}
-	// The buffer the caller was handed is still whole after all that.
 	_ = text.With(func(p []byte) error {
 		if string(p) != shown {
 			t.Error("proving changed the caller's buffer")

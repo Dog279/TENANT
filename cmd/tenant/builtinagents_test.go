@@ -9,8 +9,6 @@ import (
 	"tenant/internal/orchestra"
 )
 
-// builtinAgentProfiles ships the 5 specialists (NOT Main), each soul-only and
-// inheriting the primary model, with a condensed IDENTITY+RULES persona.
 func TestBuiltinAgentProfiles(t *testing.T) {
 	b := builtinAgentProfiles()
 	for _, role := range []string{"Programmer", "Researcher", "Writer", "QA", "Strategist"} {
@@ -24,12 +22,9 @@ func TestBuiltinAgentProfiles(t *testing.T) {
 		if strings.TrimSpace(ap.Description) == "" {
 			t.Errorf("%s: missing description (shown to the orchestrator)", role)
 		}
-		// IDENTITY ("You are <Role>") + RULES ("# Operating Rules") are present...
 		if !strings.Contains(ap.Soul, role) || !strings.Contains(ap.Soul, "# Operating Rules") {
 			t.Errorf("%s: soul missing IDENTITY or RULES section", role)
 		}
-		// ...but the full SOUL.md voice essay is dropped, so the spawnable soul is
-		// strictly smaller than the full triplet (keeps it under the prompt reserve).
 		full, err := builtinAgentsFS.ReadFile("builtinsouls/agents/" + role + "/SOUL.md")
 		if err != nil {
 			t.Fatalf("%s: read SOUL.md: %v", role, err)
@@ -46,7 +41,6 @@ func TestBuiltinAgentProfiles(t *testing.T) {
 	}
 }
 
-// effectiveAgents merges built-ins under config; a same-named config entry wins.
 func TestEffectiveAgents_Override(t *testing.T) {
 	lc := &launchConfig{Agents: map[string]*agentProfile{
 		"Programmer": {Provider: "zai", Description: "my override"},
@@ -58,14 +52,11 @@ func TestEffectiveAgents_Override(t *testing.T) {
 	if eff["Researcher"] == nil || !eff["Researcher"].Builtin {
 		t.Error("non-overridden built-ins must remain")
 	}
-	// nil config still yields the built-ins (survives a failed load).
 	if len(effectiveAgents(nil)) != 5 {
 		t.Errorf("effectiveAgents(nil) should return the 5 built-ins, got %d", len(effectiveAgents(nil)))
 	}
 }
 
-// A built-in (empty Provider) inherits the orchestrator's primary router and
-// applies its soul; the lookup is case-insensitive so a lowercased role fires.
 func TestRouterForProfile_BuiltinInherits(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	dir := t.TempDir()
@@ -78,7 +69,7 @@ func TestRouterForProfile_BuiltinInherits(t *testing.T) {
 	rt := newTeamRuntime(TeamConfig{
 		Bus: bus, Router: router, Stores: st, Shared: newToolMux(),
 		OrchID: "main", Log: log,
-		AgentProfiles: effectiveAgents(nil), // just the built-ins
+		AgentProfiles: effectiveAgents(nil),
 		CfgDir:        dir,
 	})
 
@@ -89,15 +80,12 @@ func TestRouterForProfile_BuiltinInherits(t *testing.T) {
 	if gotP == nil || !gotP.Builtin || !strings.Contains(gotP.Soul, "# Operating Rules") {
 		t.Errorf("built-in soul not applied: %+v", gotP)
 	}
-	// Case-insensitive: the model may emit "programmer".
 	gotR2, gotP2 := rt.routerForProfile("programmer")
 	if gotR2 != router || gotP2 == nil {
 		t.Errorf("a lowercased role must still resolve the built-in: r-equal=%v p=%v", gotR2 == router, gotP2 != nil)
 	}
 }
 
-// The orchestrator prompt lists the 5 specialists with an inherited-model label,
-// deterministically (stable across launches).
 func TestRenderAgentsForOrchestrator_Builtins(t *testing.T) {
 	eff := effectiveAgents(nil)
 	s := renderAgentsForOrchestrator(eff)

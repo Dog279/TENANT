@@ -16,18 +16,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Run on a Mac only by CI so far (TEN-535): this file is written and vetted
-// from Windows. The first run there (macOS on arm64, 2026-11-21) showed one
-// thing: an attach to a process that called Protect ends the attaching
-// process with SIGSEGV. What else the table shows on real hardware is to be
-// recorded as it is found.
-
-// envTracee names the process a "ptrace" helper attaches to.
 const envTracee = "PROCPROTECT_TRACEE"
 
-// The attach itself is made by a process of its own (see attempts): this
-// test binary started with PROCPROTECT_HELPER=ptrace. It says "attached" or
-// "refused: <why>" and ends; ended by the kernel, it says neither.
 func init() {
 	if os.Getenv(envHelper) != "ptrace" {
 		return
@@ -37,7 +27,7 @@ func init() {
 		fmt.Println("refused:", err)
 		os.Exit(0)
 	}
-	runtime.LockOSThread() // a tracer is one thread
+	runtime.LockOSThread()
 	if err := unix.PtraceAttach(pid); err != nil {
 		fmt.Println("refused:", err)
 		os.Exit(0)
@@ -72,16 +62,7 @@ func selfState() map[string]string {
 func childState() map[string]string { return selfState() }
 
 var attempts = []attempt{
-	// On a Mac with System Integrity Protection on, this is expected to be
-	// refused for an unprotected process too, unless the user has turned
-	// Developer mode on: the table then says it shows nothing here.
 	{"ptrace attach (PT_ATTACH; stands in for lldb -p)", func(v victimInfo) (string, error) {
-		// The kernel answers an attach to a process that denied it by
-		// sending the tracer SIGSEGV, and the Go runtime ends a process the
-		// kernel sends one to: signal.Notify does not take it (seen on CI's
-		// Mac: "SIGSEGV: segmentation violation" inside ptrace, exit status
-		// 2). So the attach is made by a process of its own, and that
-		// process ending on the signal is the refusal.
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		c := exec.CommandContext(ctx, os.Args[0])
@@ -103,8 +84,6 @@ var attempts = []attempt{
 	}},
 }
 
-// TestWhatAProcessSeesOfItself: after Protect the soft core limit is 0, and a
-// command the process starts inherits it.
 func TestWhatAProcessSeesOfItself(t *testing.T) {
 	if Disabled {
 		t.Skip("built with -tags debugattach: the controls are compiled out")
@@ -118,9 +97,6 @@ func TestWhatAProcessSeesOfItself(t *testing.T) {
 	}
 }
 
-// TestProtectThisProcess runs Protect in the test process itself. Under a
-// debugger the kernel ends the process here: PT_DENY_ATTACH does that to a
-// process that is already traced.
 func TestProtectThisProcess(t *testing.T) {
 	for _, id := range controlIDs {
 		ForceFail(id, "forced")

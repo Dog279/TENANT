@@ -55,7 +55,7 @@ func TestToolMux_DuplicateNameFirstWins(t *testing.T) {
 	var h1, h2 string
 	mux := New()
 	mux.Add("a", fakePlugin{name: "a", lastHit: &h1})
-	mux.Add("a", fakePlugin{name: "a", lastHit: &h2}) // same tool name "a_do"
+	mux.Add("a", fakePlugin{name: "a", lastHit: &h2})
 
 	if len(mux.All()) != 1 {
 		t.Fatalf("duplicate tool name should not double-register: got %d specs", len(mux.All()))
@@ -66,21 +66,16 @@ func TestToolMux_DuplicateNameFirstWins(t *testing.T) {
 	}
 }
 
-// Runtime enable/disable: a disabled tool drops out of Search + Get
-// (uncallable, out of the prompt) and Dispatch refuses it; re-enabling
-// restores it.
 func TestToolMux_RuntimeToggle(t *testing.T) {
 	var hit string
 	mux := New()
-	mux.Add("wiki", fakePlugin{name: "wiki", lastHit: &hit}) // tool "wiki_do"
-	mux.Add("os", fakePlugin{name: "os", lastHit: &hit})     // tool "os_do"
+	mux.Add("wiki", fakePlugin{name: "wiki", lastHit: &hit})
+	mux.Add("os", fakePlugin{name: "os", lastHit: &hit})
 	ctx := context.Background()
 
-	// Disable a single tool by exact name.
 	if n, scope, _ := mux.SetEnabled("os_do", false); n != 1 || scope != "tool" {
 		t.Fatalf("SetEnabled(os_do,false) = %d,%q", n, scope)
 	}
-	// Gone from Search + Get; Dispatch refuses.
 	specs, _ := mux.Search(ctx, nil, 0)
 	if len(specs) != 1 || specs[0].Name != "wiki_do" {
 		t.Fatalf("disabled tool still in Search: %+v", specs)
@@ -92,18 +87,15 @@ func TestToolMux_RuntimeToggle(t *testing.T) {
 		t.Fatalf("disabled tool should refuse dispatch: %q", out)
 	}
 
-	// Re-enable by plugin label.
 	if n, scope, _ := mux.SetEnabled("os", true); n != 1 || scope != "plugin" {
 		t.Fatalf("SetEnabled(os,true) = %d,%q", n, scope)
 	}
 	if _, ok := mux.Get("os_do"); !ok {
 		t.Fatal("re-enabled tool not gettable")
 	}
-	// Unknown target.
 	if n, _, _ := mux.SetEnabled("nope", false); n != 0 {
 		t.Fatalf("unknown target matched %d", n)
 	}
-	// ToolList reflects state.
 	for _, ti := range mux.ToolList() {
 		if ti.Name == "os_do" && (!ti.Enabled || ti.Plugin != "os") {
 			t.Fatalf("ToolList wrong for os_do: %+v", ti)
@@ -111,36 +103,26 @@ func TestToolMux_RuntimeToggle(t *testing.T) {
 	}
 }
 
-// SetPluginEnabled is the explicit categorical toggle — must NEVER
-// fall through to tool-name matching, even when the label collides with
-// a tool name. This is the safety contract that lets `/enable skill X`
-// give a clean "no skill named X" error on typos.
 func TestToolMux_SetPluginEnabled_PluginScopeOnly(t *testing.T) {
 	var hit string
 	mux := New()
 	mux.Add("wiki", fakePlugin{name: "wiki", lastHit: &hit})
 	mux.Add("os", fakePlugin{name: "os", lastHit: &hit})
 
-	// Plugin sweep — toggles both tools at the label, returns (N, "plugin", nil).
 	if n, scope, err := mux.SetPluginEnabled("os", false); err != nil || n != 1 || scope != "plugin" {
 		t.Fatalf("SetPluginEnabled(os,false) = (%d, %q, %v); want (1, plugin, nil)", n, scope, err)
 	}
-	// "os_do" is a tool name, not a plugin label — must NOT match.
 	if n, scope, _ := mux.SetPluginEnabled("os_do", false); n != 0 || scope != "" {
 		t.Fatalf("SetPluginEnabled must reject tool names: got (%d, %q); want (0, \"\")", n, scope)
 	}
-	// Re-enable by plugin label.
 	if n, _, _ := mux.SetPluginEnabled("os", true); n != 1 {
 		t.Fatalf("SetPluginEnabled(os,true) = %d; want 1", n)
 	}
 }
 
-// Plugins() returns the sorted, deduped set of plugin labels — drives
-// the "did you mean" hint when `/enable skill <typo>` finds nothing.
 func TestToolMux_Plugins_SortedAndDeduped(t *testing.T) {
 	var hit string
 	mux := New()
-	// Register in non-alphabetical order to verify sorting.
 	mux.Add("wiki", fakePlugin{name: "wiki", lastHit: &hit})
 	mux.Add("os", fakePlugin{name: "os", lastHit: &hit})
 	mux.Add("sql", fakePlugin{name: "sql", lastHit: &hit})
@@ -157,22 +139,15 @@ func TestToolMux_Plugins_SortedAndDeduped(t *testing.T) {
 	}
 }
 
-// Regression: Search must surface EVERY enabled tool, even when there
-// are more than the profile's MaxToolsPerCall and the wanted one was
-// registered last. This is the bug where sql+wiki+os filled a cap of 12
-// and `/enable web` (registered later) never reached the prompt, so the
-// model truthfully said it had no browser.
 func TestToolMux_SearchReturnsAllEnabledIgnoringCap(t *testing.T) {
 	mux := New()
-	// 13 tools registered before "web", mirroring sql(3)+wiki(5)+os(5).
 	for i := 0; i < 13; i++ {
 		var hit string
 		mux.Add("early", fakePlugin{name: "early" + strconv.Itoa(i), lastHit: &hit})
 	}
 	var hit string
-	mux.Add("web", fakePlugin{name: "web", lastHit: &hit}) // 14th tool
+	mux.Add("web", fakePlugin{name: "web", lastHit: &hit})
 
-	// Old code truncated to k=12 by order; web_do would be dropped.
 	got, _ := mux.Search(context.Background(), nil, 12)
 	var sawWeb bool
 	for _, s := range got {
@@ -188,15 +163,9 @@ func TestToolMux_SearchReturnsAllEnabledIgnoringCap(t *testing.T) {
 	}
 }
 
-// Lazy activation: a stubbed config-free plugin (web) builds its real
-// dispatcher the first time it's enabled, swapping the stub owner, and
-// only once. This is what lets `/enable web` spawn Chrome at runtime
-// instead of forcing a relaunch with --web.
 func TestToolMux_LazyActivation(t *testing.T) {
 	ctx := context.Background()
 	mux := New()
-	// Stub stands in for the unconfigured plugin: advertises the spec but
-	// returns a "needs setup" status until activated.
 	mux.Add("web", Stub{Specs: []model.ToolSpec{{Name: "web_do", Parameters: json.RawMessage(`{}`)}}, Hint: "stubbed"})
 	mux.SetEnabled("web", false)
 
@@ -207,12 +176,10 @@ func TestToolMux_LazyActivation(t *testing.T) {
 		return fakePlugin{name: "web", lastHit: &hit}, func() { cleanups++ }, nil
 	})
 
-	// Before activation, the stub answers.
 	if out, _, _ := mux.Dispatch(ctx, model.ToolCall{Name: "web_do"}); hit != "" || out == "ok:web" {
 		t.Fatalf("stub should answer before activation: out=%q", out)
 	}
 
-	// /enable web activates for real and swaps the owner.
 	if n, scope, err := mux.SetEnabled("web", true); err != nil || n != 1 || scope != "plugin" {
 		t.Fatalf("enable web: n=%d scope=%q err=%v", n, scope, err)
 	}
@@ -220,15 +187,12 @@ func TestToolMux_LazyActivation(t *testing.T) {
 		t.Fatalf("after activation, real plugin should answer: out=%q isErr=%v hit=%q", out, isErr, hit)
 	}
 
-	// A single-tool toggle keeps the live plugin.
 	mux.SetEnabled("web_do", false)
 	mux.SetEnabled("web_do", true)
 	if builds != 1 || cleanups != 0 {
 		t.Fatalf("tool toggle should not rebuild: builds=%d cleanups=%d", builds, cleanups)
 	}
 
-	// Disabling the plugin tears it down; re-enabling rebuilds from current
-	// config (no restart needed to pick up a /configure edit).
 	mux.SetEnabled("web", false)
 	if cleanups != 1 {
 		t.Fatalf("plugin disable should run its cleanup, ran %d", cleanups)
@@ -240,21 +204,18 @@ func TestToolMux_LazyActivation(t *testing.T) {
 		t.Fatalf("re-enable should rebuild, activator ran %d times", builds)
 	}
 
-	// Close runs the live build's cleanup.
 	mux.Close()
 	if cleanups != 2 {
 		t.Fatalf("Close should clean up the live build, cleanups=%d", cleanups)
 	}
 }
 
-// A failed lazy activation (e.g. Chrome won't launch) surfaces the error
-// and leaves the tool disabled rather than half-enabling it.
 func TestToolMux_LazyActivationError(t *testing.T) {
 	mux := New()
 	mux.Add("web", Stub{Specs: []model.ToolSpec{{Name: "web_do", Parameters: json.RawMessage(`{}`)}}, Hint: "stubbed"})
 	mux.SetEnabled("web", false)
 	mux.RegisterActivator("web", func() (Plugin, func(), error) {
-		return nil, nil, context.DeadlineExceeded // stand-in for "Chrome not found"
+		return nil, nil, context.DeadlineExceeded
 	})
 
 	n, _, err := mux.SetEnabled("web", true)
@@ -269,26 +230,16 @@ func TestToolMux_LazyActivationError(t *testing.T) {
 	}
 }
 
-// During restore, a plugin whose activator fails (e.g. gsuite configured
-// with an unsupported auth) backs ALL its tools through one shared
-// activator. restore must attempt activation ONCE and emit ONE note — not
-// re-run the failing activator and spam an identical line per tool — while
-// still restoring unrelated plugins. Regression: a stale auth="composio" in
-// config.json produced nine identical "unknown auth" lines at every launch,
-// one per enabled gsuite tool.
 func TestToolMux_RestoreDedupesPluginActivationFailure(t *testing.T) {
 	m := New()
-	// gsuite-like: one stub advertising several tools, all owned by the
-	// "gsuite" label, behind an activator that fails (unsupported auth).
 	m.Add("gsuite", Stub{Specs: []model.ToolSpec{
 		{Name: "gmail_send", Parameters: json.RawMessage(`{}`)},
 		{Name: "drive_read", Parameters: json.RawMessage(`{}`)},
 		{Name: "calendar_create", Parameters: json.RawMessage(`{}`)},
 	}, Hint: "stub"})
 	m.SetEnabled("gsuite", false)
-	// A working sibling proves restore still applies other plugins.
 	var hit string
-	m.Add("os", fakePlugin{name: "os", lastHit: &hit}) // os_do
+	m.Add("os", fakePlugin{name: "os", lastHit: &hit})
 
 	builds := 0
 	m.RegisterActivator("gsuite", func() (Plugin, func(), error) {
@@ -323,12 +274,6 @@ func TestToolMux_RestoreDedupesPluginActivationFailure(t *testing.T) {
 	}
 }
 
-// A plugin the operator hasn't configured yet (activator returns an
-// errNotConfigured-wrapped error) must restore SILENTLY — no "could not
-// restore" line at launch — while still attempting activation only once and
-// leaving its tools disabled. This is the "stop nagging me about gsuite
-// until I set up SA" path. Contrast TestToolMux_RestoreDedupesPluginActivationFailure,
-// where a genuine failure still gets one note.
 func TestToolMux_RestoreSilentWhenNotConfigured(t *testing.T) {
 	m := New()
 	m.Add("gsuite", Stub{Specs: []model.ToolSpec{
@@ -341,7 +286,6 @@ func TestToolMux_RestoreSilentWhenNotConfigured(t *testing.T) {
 	builds := 0
 	m.RegisterActivator("gsuite", func() (Plugin, func(), error) {
 		builds++
-		// Mirror the production activator's wrap: clean message, sentinel cause.
 		return nil, nil, fmt.Errorf("gsuite plugin: %w yet — run `/configure gsuite`", ErrNotConfigured)
 	})
 
@@ -362,13 +306,9 @@ func TestToolMux_RestoreSilentWhenNotConfigured(t *testing.T) {
 	}
 }
 
-// TEN-225: RankingStatus surfaces WHY a Search surfaced what it did, so a silent
-// fallback to the full enabled catalog (the cause of a fat tool dump every turn)
-// is visible instead of hidden. Zero selection-behavior change.
 func TestToolMux_RankingStatus_Diagnostic(t *testing.T) {
 	ctx := context.Background()
 
-	// Below the ranking threshold → inactive, with a clear reason.
 	small := New()
 	for i := 0; i < 5; i++ {
 		small.Add("p", fakePlugin{name: "tool" + strconv.Itoa(i)})
@@ -390,8 +330,6 @@ func TestToolMux_RankingStatus_Diagnostic(t *testing.T) {
 		t.Errorf("reason should cite the threshold, got %q", reason)
 	}
 
-	// Above threshold but NO embedder installed → full catalog surfaced, and the
-	// reason names the root cause (the operator's most likely case).
 	big := New()
 	for i := 0; i < 25; i++ {
 		big.Add("p", fakePlugin{name: "tool" + strconv.Itoa(i)})
@@ -411,14 +349,13 @@ func TestToolMux_RankingStatus_Diagnostic(t *testing.T) {
 	}
 }
 
-// An unreadable peers.json turns federation off; that is logged, not silent.
 func TestReconnectPeersSilently_LogsUnreadablePeers(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "peers.json"), []byte("{not json"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var buf bytes.Buffer
-	prev := slog.Default() // no emitter is installed: the event falls back to it
+	prev := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
 	defer slog.SetDefault(prev)
 	mux := New()
@@ -429,8 +366,6 @@ func TestReconnectPeersSilently_LogsUnreadablePeers(t *testing.T) {
 	}
 }
 
-// The toggle hook hears the operator's changes, the plugin's and a tool's,
-// once the persistence hook is installed; not the launch's or restore's.
 func TestSetOnToggleHearsTheOperatorsChanges(t *testing.T) {
 	mux := New()
 	mux.Add("gh", Stub{Specs: []model.ToolSpec{{Name: "gh_search"}, {Name: "gh_pr"}}})
@@ -438,7 +373,7 @@ func TestSetOnToggleHearsTheOperatorsChanges(t *testing.T) {
 	mux.SetOnToggle(func(label, target string, on bool, tools int) {
 		got = append(got, fmt.Sprintf("%s %s %v %d", label, target, on, tools))
 	})
-	mux.SetEnabled("gh", false) // the launch's: no persistence hook yet
+	mux.SetEnabled("gh", false)
 	mux.Restore(map[string]bool{"gh_pr": true})
 	if len(got) != 0 {
 		t.Fatalf("launch and restore were told: %q", got)
@@ -447,15 +382,13 @@ func TestSetOnToggleHearsTheOperatorsChanges(t *testing.T) {
 	mux.SetEnabled("gh", true)
 	mux.SetEnabled("gh_pr", false)
 	mux.SetPluginEnabled("gh", false)
-	mux.SetEnabled("nope", true) // matches nothing
+	mux.SetEnabled("nope", true)
 	want := []string{"gh gh true 2", "gh gh_pr false 1", "gh gh false 2"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("toggles = %q, want %q", got, want)
 	}
 }
 
-// A plugin the launch built (e.g. github enabled at boot) rebuilds on
-// disable→enable too, so a /configure edit applies without a restart.
 func TestToolMux_LaunchBuiltRebuildsOnReenable(t *testing.T) {
 	mux := New()
 	var hit string
@@ -472,7 +405,6 @@ func TestToolMux_LaunchBuiltRebuildsOnReenable(t *testing.T) {
 	}
 }
 
-// refusingPlugin can say, without being called, that it would refuse.
 type refusingPlugin struct {
 	fakePlugin
 	words string
@@ -482,10 +414,6 @@ func (p refusingPlugin) Refuses(context.Context, model.ToolCall) (string, bool) 
 	return p.words, p.words != ""
 }
 
-// The mux passes "would you refuse this?" to the plugin that owns the tool,
-// and to no other; it runs nothing and counts nothing. A tool that is
-// switched off or unknown, and a plugin that cannot say, are "not refused
-// here": Dispatch is what answers for those (TEN-653).
 func TestToolMux_AsksAToolsOwnPluginWhatItRefuses(t *testing.T) {
 	var hit string
 	mux := New()

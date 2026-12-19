@@ -16,8 +16,6 @@ import (
 	"tenant/internal/logs/event/eventtest"
 )
 
-// tree is a small Tenant install: a config dir and a data dir with one of
-// everything a backup has to handle.
 type tree struct {
 	root, cfg, data string
 	secrets         []string
@@ -160,7 +158,6 @@ func TestCreateCapturesTheRightFilesInReferenceOrder(t *testing.T) {
 	if res.Manifest.Secrets || res.Manifest.Encrypted {
 		t.Fatalf("unencrypted backup flagged: %+v", res.Manifest)
 	}
-	// Create's staging dir is gone.
 	entries, _ := os.ReadDir(tr.data)
 	for _, e := range entries {
 		if strings.HasPrefix(e.Name(), stagingPrefix) {
@@ -213,7 +210,6 @@ func TestEncryptedRoundTripRestoresEverythingIncludingSecrets(t *testing.T) {
 	if !res.Manifest.Secrets || !slices.Contains(entryPaths(res.Manifest), "config/credentials.json") {
 		t.Fatalf("encrypted backup lacks secrets: %v", entryPaths(res.Manifest))
 	}
-	// Change the live install after the backup.
 	write(t, filepath.Join(tr.cfg, "config.json"), `{"schema_version":2,"changed":true}`)
 	write(t, filepath.Join(tr.cfg, "credentials.json"), `{"secrets":{"openai":"sk-rotated"}}`)
 	write(t, filepath.Join(tr.data, "research", "r2", "report.md"), "# newer\n")
@@ -340,8 +336,6 @@ func TestDryRunAndDamageChangeNothing(t *testing.T) {
 	if _, err := Restore(ctx, damaged, tr.restoreOpts(Keys{})); err == nil {
 		t.Fatal("restored a damaged backup")
 	}
-	// Each run is an activity; the damage is an error event, and the restore
-	// it stopped fails.
 	var got []string
 	for _, e := range rec.Events() {
 		got = append(got, fmt.Sprintf("%d %s %s", e.ID, e.Opcode, e.Level))
@@ -362,7 +356,6 @@ func TestNewerSchemaNeedsForce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// This "older" Tenant knows facts without source_episodes.
 	checks := Checks{ReferenceSchema: func(_ context.Context, p string) (Schema, bool, error) {
 		switch p {
 		case "data/facts.db":
@@ -393,7 +386,7 @@ func TestNewerSchemaNeedsForce(t *testing.T) {
 
 func TestSharedDirBackupRestoresOntoSeparateDirs(t *testing.T) {
 	ctx := context.Background()
-	src := newTree(t, true) // the macOS default: config and data are one directory
+	src := newTree(t, true)
 	res, err := Create(ctx, filepath.Join(src.root, "b.tar.gz"), src.opts(Keys{}))
 	if err != nil {
 		t.Fatal(err)
@@ -414,7 +407,6 @@ func TestSharedDirBackupRestoresOntoSeparateDirs(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dst.data, "episodes.db")); err != nil {
 		t.Fatalf("episodes.db not in the data dir: %v", err)
 	}
-	// And back onto one shared directory.
 	res2, err := Create(ctx, filepath.Join(dst.root, "b2.tar.gz"), Options{ConfigDir: dst.cfg, DataDir: dst.data})
 	if err != nil {
 		t.Fatal(err)
@@ -433,8 +425,6 @@ func TestSharedDirBackupRestoresOntoSeparateDirs(t *testing.T) {
 func TestCreateWhileAStoreIsOpenForWriting(t *testing.T) {
 	ctx := context.Background()
 	tr := newTree(t, false)
-	// A running Tenant keeps its stores open in WAL mode, with -wal and -shm
-	// files beside them and commits landing in the WAL.
 	live, err := sql.Open("sqlite", "file:"+filepath.Join(tr.data, "episodes.db")+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)")
 	if err != nil {
 		t.Fatal(err)
@@ -469,15 +459,11 @@ func TestCreateWhileAStoreIsOpenForWriting(t *testing.T) {
 	if err := db.QueryRow(`SELECT count(*) FROM episodes WHERE prompt = 'committed in the wal'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("a commit still in the WAL did not reach the backup: n=%d err=%v", n, err)
 	}
-	// The live store is still usable by its writer.
 	if _, err := live.Exec(`INSERT INTO episodes (prompt) VALUES ('after')`); err != nil {
 		t.Fatalf("live store broken by the backup: %v", err)
 	}
 }
 
-// Boot records and crash files belong to the processes running at backup
-// time: restored, they would read as processes that died (TEN-365). A crash
-// dump already filed into the system folder is an ordinary log.
 func TestBootRecordsAreNotBackedUp(t *testing.T) {
 	for _, rel := range []string{"logs/boots/b1.json", "logs/boots/b1.lock", "logs/crash/b1.txt", "logs/logbook.lock", "logs/logbook.db.corrupt-20260927-101010"} {
 		if _, skip := builtinSkip(RootData, rel, filepath.Base(rel)); !skip {
@@ -489,12 +475,6 @@ func TestBootRecordsAreNotBackedUp(t *testing.T) {
 	}
 }
 
-// A backup is taken while Tenant runs, and a running Tenant holds its lock
-// files: serve the fleet's, for as long as it runs. Windows refuses to read a
-// file another process has locked, and that failed the backup `tenant update`
-// starts with (TEN-556). An empty lock file is left out; one with something
-// in it, such as a package manager's in a work folder, is a file like any
-// other.
 func TestCreateWhileTenantHoldsItsLockFiles(t *testing.T) {
 	tr := newTree(t, false)
 	held := filepath.Join(tr.cfg, "fleet.holder.lock")

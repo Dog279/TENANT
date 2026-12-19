@@ -18,8 +18,6 @@ import (
 	"tenant/internal/model/testllm"
 )
 
-// --- Meta tests ---
-
 func TestMeta_GetSetRoundtrip(t *testing.T) {
 	m, err := improve.OpenMeta(":memory:")
 	if err != nil {
@@ -99,9 +97,6 @@ func TestMeta_CloseIdempotent(t *testing.T) {
 	}
 }
 
-// --- Scheduler tests ---
-
-// fakeJob is a programmable Job for scheduler tests.
 type fakeJob struct {
 	name string
 	runs atomic.Int32
@@ -121,7 +116,7 @@ func TestScheduler_RunAllForcesEveryJob(t *testing.T) {
 	s := improve.NewScheduler()
 	a := &fakeJob{name: "a"}
 	b := &fakeJob{name: "b"}
-	s.Register(a, time.Hour) // long interval — RunDue wouldn't fire it
+	s.Register(a, time.Hour)
 	s.Register(b, time.Hour)
 
 	recs := s.RunAll(context.Background())
@@ -138,15 +133,12 @@ func TestScheduler_RunDueRespectsInterval(t *testing.T) {
 	j := &fakeJob{name: "j"}
 	s.Register(j, 50*time.Millisecond)
 
-	// First RunDue: never run → fires.
 	if recs := s.RunDue(context.Background()); len(recs) != 1 {
 		t.Fatalf("first RunDue records = %d, want 1", len(recs))
 	}
-	// Immediate second RunDue: interval not elapsed → skipped.
 	if recs := s.RunDue(context.Background()); len(recs) != 0 {
 		t.Fatalf("second RunDue records = %d, want 0 (interval not elapsed)", len(recs))
 	}
-	// After interval: fires again.
 	time.Sleep(60 * time.Millisecond)
 	if recs := s.RunDue(context.Background()); len(recs) != 1 {
 		t.Fatalf("third RunDue records = %d, want 1 (interval elapsed)", len(recs))
@@ -159,12 +151,11 @@ func TestScheduler_RunDueRespectsInterval(t *testing.T) {
 func TestScheduler_ZeroIntervalNeverAutoFires(t *testing.T) {
 	s := improve.NewScheduler()
 	j := &fakeJob{name: "manual"}
-	s.Register(j, 0) // manual-only
+	s.Register(j, 0)
 
 	if recs := s.RunDue(context.Background()); len(recs) != 0 {
 		t.Fatalf("RunDue ran a zero-interval job: %d records", len(recs))
 	}
-	// RunAll still forces it.
 	s.RunAll(context.Background())
 	if j.runs.Load() != 1 {
 		t.Fatalf("RunAll didn't run manual job; runs=%d", j.runs.Load())
@@ -187,7 +178,6 @@ func TestScheduler_JobErrorDoesNotStopOthers(t *testing.T) {
 	if good.runs.Load() != 1 {
 		t.Fatal("good job did not run after bad job errored")
 	}
-	// The records should carry the error.
 	var sawErr bool
 	for _, r := range recs {
 		if r.JobName == "bad" && r.Err != nil {
@@ -207,7 +197,6 @@ func TestScheduler_StartStopBackgroundLoop(t *testing.T) {
 	if err := s.Start(context.Background(), 5*time.Millisecond); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	// Double-start is rejected.
 	if err := s.Start(context.Background(), 5*time.Millisecond); err == nil {
 		t.Fatal("expected error on double Start")
 	}
@@ -217,7 +206,6 @@ func TestScheduler_StartStopBackgroundLoop(t *testing.T) {
 	if ran < 2 {
 		t.Fatalf("background loop ran job %d times, want >= 2", ran)
 	}
-	// After Stop, no more runs.
 	time.Sleep(40 * time.Millisecond)
 	if j.runs.Load() != ran {
 		t.Fatalf("job ran after Stop: %d -> %d", ran, j.runs.Load())
@@ -226,7 +214,7 @@ func TestScheduler_StartStopBackgroundLoop(t *testing.T) {
 
 func TestScheduler_StopBeforeStartIsSafe(t *testing.T) {
 	s := improve.NewScheduler()
-	s.Stop() // must not panic / hang
+	s.Stop()
 }
 
 func TestScheduler_StartRejectsBadTick(t *testing.T) {
@@ -244,17 +232,15 @@ func TestScheduler_ContextCancelStopsRunDue(t *testing.T) {
 		s.Register(&fakeJob{name: n, fn: func(context.Context) (improve.JobResult, error) {
 			ran.Store(n, true)
 			return improve.JobResult{}, nil
-		}}, time.Nanosecond) // all due immediately
+		}}, time.Nanosecond)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	cancel() // cancelled before RunDue
+	cancel()
 	recs := s.RunDue(ctx)
 	if len(recs) != 0 {
 		t.Fatalf("RunDue ran %d jobs under cancelled ctx, want 0", len(recs))
 	}
 }
-
-// --- DistillJob integration ---
 
 func TestDistillJob_AdvancesCursorAcrossRuns(t *testing.T) {
 	dir := t.TempDir()
@@ -286,7 +272,6 @@ func TestDistillJob_AdvancesCursorAcrossRuns(t *testing.T) {
 	})
 
 	ctx := context.Background()
-	// Two episodes.
 	id1, _ := estore.Insert(ctx, &episodic.Episode{
 		AgentID: "main", Prompt: "I use Go", Response: "noted",
 		EmbedderID: "e", Embedding: []float32{1, 0},
@@ -313,7 +298,6 @@ func TestDistillJob_AdvancesCursorAcrossRuns(t *testing.T) {
 	}
 	job := improve.NewDistillJob(d, meta, "main")
 
-	// First run: cursor 0 → id2. Processes both episodes.
 	rec := mustRunJob(t, job, ctx)
 	if !contains(rec.Summary, "processed 2 episodes") {
 		t.Errorf("first run summary = %q", rec.Summary)
@@ -323,13 +307,11 @@ func TestDistillJob_AdvancesCursorAcrossRuns(t *testing.T) {
 		t.Fatalf("cursor not persisted: %d, %v", cur, ok)
 	}
 
-	// Second run with NO new episodes: should process 0.
 	rec2 := mustRunJob(t, job, ctx)
 	if !contains(rec2.Summary, "processed 0 episodes") {
 		t.Errorf("second run summary = %q, want 0 episodes", rec2.Summary)
 	}
 
-	// Add a third episode → next run picks up only that one.
 	_, _ = estore.Insert(ctx, &episodic.Episode{
 		AgentID: "main", Prompt: "third", Response: "r",
 		EmbedderID: "e", Embedding: []float32{1, 0},
@@ -355,8 +337,6 @@ func TestDistillJob_NameStable(t *testing.T) {
 	}
 }
 
-// The background loop `tenant serve` relies on: Start ticks due jobs;
-// Stop drains an in-flight job and blocks until the loop has exited.
 func TestScheduler_StartTicksAndStopDrains(t *testing.T) {
 	s := improve.NewScheduler()
 	release := make(chan struct{})
@@ -366,10 +346,10 @@ func TestScheduler_StartTicksAndStopDrains(t *testing.T) {
 		case entered <- struct{}{}:
 		default:
 		}
-		<-release // hold the job "in flight"
+		<-release
 		return improve.JobResult{Summary: "done"}, nil
 	}}
-	s.Register(j, time.Hour) // first tick fires it (lastRun zero)
+	s.Register(j, time.Hour)
 
 	if err := s.Start(context.Background(), 10*time.Millisecond); err != nil {
 		t.Fatalf("Start: %v", err)
@@ -377,15 +357,12 @@ func TestScheduler_StartTicksAndStopDrains(t *testing.T) {
 	if err := s.Start(context.Background(), 10*time.Millisecond); err == nil {
 		t.Error("second Start should error (already running)")
 	}
-	// Wait until the job is actually executing.
 	select {
 	case <-entered:
 	case <-time.After(2 * time.Second):
 		t.Fatal("job never started ticking")
 	}
 
-	// Stop must block until the in-flight job returns — prove it by
-	// releasing from another goroutine after a beat and timing the join.
 	stopped := make(chan struct{})
 	go func() { s.Stop(); close(stopped) }()
 	select {
@@ -404,8 +381,6 @@ func TestScheduler_StartTicksAndStopDrains(t *testing.T) {
 	}
 }
 
-// OnRun fires after each job run (the TUI uses it to stream
-// self-improvement into the live feed).
 func TestScheduler_OnRunHookFires(t *testing.T) {
 	s := improve.NewScheduler()
 	var mu sync.Mutex
@@ -425,8 +400,6 @@ func TestScheduler_OnRunHookFires(t *testing.T) {
 		t.Fatalf("OnRun not fired correctly: %v", seen)
 	}
 }
-
-// --- helpers ---
 
 func mustRunJob(t *testing.T, j improve.Job, ctx context.Context) improve.JobResult {
 	t.Helper()

@@ -11,8 +11,6 @@ import (
 	"tenant/internal/model/testllm"
 )
 
-// seedInduction builds fresh stores with 3 recurring successful 2-tool turns
-// (enough to induce one skill) and returns their episode ids.
 func seedInduction(t *testing.T) (*episodic.Store, *skills.Store, []int64) {
 	t.Helper()
 	ctx := context.Background()
@@ -88,7 +86,7 @@ func TestAutoAccept_TrustedHealthyGoesLive(t *testing.T) {
 	defer es.Close()
 	defer sk.Close()
 	ctx := context.Background()
-	for _, id := range ids { // 3 acks, 0 undos → healthy
+	for _, id := range ids {
 		if err := es.SetUserFeedback(ctx, id, episodic.FeedbackAck); err != nil {
 			t.Fatal(err)
 		}
@@ -110,7 +108,7 @@ func TestAutoAccept_TrustedSuspendsOnUndo(t *testing.T) {
 	ctx := context.Background()
 	es.SetUserFeedback(ctx, ids[0], episodic.FeedbackAck)
 	es.SetUserFeedback(ctx, ids[1], episodic.FeedbackAck)
-	es.SetUserFeedback(ctx, ids[2], episodic.FeedbackUndo) // one undo → suspend
+	es.SetUserFeedback(ctx, ids[2], episodic.FeedbackUndo)
 	job := &improve.SkillInductionJob{Episodic: es, Skills: sk, Embedder: testllm.New(), AgentID: "a", MinOccur: 3,
 		AutoAccept: func() string { return "trusted" }, TrustMinAcks: 2}
 	if _, err := job.Run(ctx); err != nil {
@@ -128,7 +126,7 @@ func TestAutoAccept_TrustedNeedsEnoughAcks(t *testing.T) {
 	es, sk, ids := seedInduction(t)
 	defer es.Close()
 	defer sk.Close()
-	es.SetUserFeedback(context.Background(), ids[0], episodic.FeedbackAck) // only 1 ack
+	es.SetUserFeedback(context.Background(), ids[0], episodic.FeedbackAck)
 	job := &improve.SkillInductionJob{Episodic: es, Skills: sk, Embedder: testllm.New(), AgentID: "a", MinOccur: 3,
 		AutoAccept: func() string { return "trusted" }, TrustMinAcks: 5}
 	if _, err := job.Run(context.Background()); err != nil {
@@ -165,7 +163,7 @@ func TestProposed_NoGenesisRow(t *testing.T) {
 	defer es.Close()
 	defer sk.Close()
 	ctx := context.Background()
-	job := &improve.SkillInductionJob{Episodic: es, Skills: sk, Embedder: testllm.New(), AgentID: "a", MinOccur: 3} // off
+	job := &improve.SkillInductionJob{Episodic: es, Skills: sk, Embedder: testllm.New(), AgentID: "a", MinOccur: 3}
 	if _, err := job.Run(ctx); err != nil {
 		t.Fatal(err)
 	}

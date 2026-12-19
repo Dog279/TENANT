@@ -9,7 +9,6 @@ import (
 	"time"
 )
 
-// fakeClock is a manually-advanced clock for deterministic engine tests.
 type fakeClock struct {
 	mu sync.Mutex
 	t  time.Time
@@ -33,7 +32,6 @@ func newTestEngine(runner Runner, persist func([]JobDef) error) (*Engine, *fakeC
 	return e, clk
 }
 
-// addJob is a terse helper for the common enabled-prompt-job case.
 func addJob(e *Engine, name, spec, prompt string) (Job, error) {
 	return e.Add(AddSpec{Name: name, Spec: spec, Prompt: prompt, Enabled: true})
 }
@@ -55,19 +53,15 @@ func TestEngineAddValidatesAndPersists(t *testing.T) {
 		t.Fatalf("persist not called correctly: %v", saved)
 	}
 
-	// Bad spec rejected, not persisted.
 	if _, err := addJob(e, "bad", "nonsense", "x"); err == nil {
 		t.Error("Add with bad spec should error")
 	}
-	// Empty prompt rejected.
 	if _, err := addJob(e, "bad", "0 9 * * *", "  "); err == nil {
 		t.Error("Add with empty prompt should error")
 	}
-	// Bad timezone rejected.
 	if _, err := e.Add(AddSpec{Spec: "0 9 * * *", Prompt: "x", TZ: "Mars/Phobos", Enabled: true}); err == nil {
 		t.Error("Add with bad timezone should error")
 	}
-	// Unknown kind rejected.
 	if _, err := e.Add(AddSpec{Spec: "@every 5m", Prompt: "x", Kind: "wat", Enabled: true}); err == nil {
 		t.Error("Add with unknown kind should error")
 	}
@@ -246,7 +240,6 @@ func TestEngineRunNowAndHistory(t *testing.T) {
 	}
 }
 
-// RunOnce runs a job that is not one of the engine's, once, into the history.
 func TestEngineRunOnce(t *testing.T) {
 	var got Job
 	e, _ := newTestEngine(func(ctx context.Context, j Job) (string, string, error) { got = j; return "done", "", nil }, nil)
@@ -277,10 +270,6 @@ func TestEngineSeedFromDefs(t *testing.T) {
 	}
 }
 
-// --- extension coverage ---
-
-// Prime backfills LastRun from persisted history and, with catch-up on, fires a
-// missed SAFE job once; exec/shell jobs resume forward-from-now.
 func TestEnginePrimeCatchupAndHistorySeed(t *testing.T) {
 	now := time.Date(2026, 6, 7, 10, 0, 0, 0, time.Local)
 	defs := []JobDef{
@@ -289,7 +278,6 @@ func TestEnginePrimeCatchupAndHistorySeed(t *testing.T) {
 	}
 	e := NewEngine(defs, func(ctx context.Context, j Job) (string, string, error) { return "", "", nil }, nil)
 	e.now = func() time.Time { return now }
-	// Both last ran 2h ago → both are overdue by the interval.
 	hist := []RunRecord{
 		{JobID: "safe", StartedAt: now.Add(-2 * time.Hour), OK: true},
 		{JobID: "execj", StartedAt: now.Add(-2 * time.Hour), OK: true},
@@ -311,20 +299,17 @@ func TestEnginePrimeCatchupAndHistorySeed(t *testing.T) {
 	}
 }
 
-// A never-run job (no LastRun) must not catch up even with catch-up enabled.
 func TestEnginePrimeNeverRunNoCatchup(t *testing.T) {
 	now := time.Date(2026, 6, 7, 10, 0, 0, 0, time.Local)
 	e := NewEngine([]JobDef{{ID: "x", Spec: "@every 1h", Prompt: "p", Enabled: true}},
 		func(ctx context.Context, j Job) (string, string, error) { return "", "", nil }, nil)
 	e.now = func() time.Time { return now }
-	e.Prime(PrimeOptions{Catchup: true}) // no history
+	e.Prime(PrimeOptions{Catchup: true})
 	if got := e.List()[0].NextRun; !got.After(now) {
 		t.Errorf("never-run job must schedule forward, got %v", got)
 	}
 }
 
-// Each run's record, with the trace of the turn it ran, is persisted through
-// the Prime-wired sink: one new record, never a rewrite of the ring.
 func TestEngineHistoryPersist(t *testing.T) {
 	var saved []RunRecord
 	e, _ := newTestEngine(func(ctx context.Context, j Job) (string, string, error) { return "ok", "trace-1", nil }, nil)
@@ -341,8 +326,6 @@ func TestEngineHistoryPersist(t *testing.T) {
 	}
 }
 
-// While paused (model degraded), runDue defers every due job WITHOUT advancing
-// its NextRun, so jobs simply run once the gate clears.
 func TestEnginePausedDefers(t *testing.T) {
 	var runs int32
 	e, clk := newTestEngine(func(ctx context.Context, j Job) (string, string, error) {
@@ -368,8 +351,6 @@ func TestEnginePausedDefers(t *testing.T) {
 	}
 }
 
-// Prime must force catch-up OFF while paused, so an overdue job does not fire at
-// boot against a degraded model.
 func TestEnginePrimeCatchupOffWhilePaused(t *testing.T) {
 	now := time.Date(2026, 6, 7, 10, 0, 0, 0, time.Local)
 	e := NewEngine([]JobDef{{ID: "x", Spec: "@every 1h", Prompt: "p", Enabled: true}},
@@ -383,15 +364,13 @@ func TestEnginePrimeCatchupOffWhilePaused(t *testing.T) {
 	}
 }
 
-// A per-job timezone is respected when computing the next fire time: a "09:00
-// daily" job in New York must land at 09:00 New-York time.
 func TestEngineTimezone(t *testing.T) {
 	ny, err := time.LoadLocation("America/New_York")
 	if err != nil {
 		t.Skipf("tzdata unavailable: %v", err)
 	}
 	e := NewEngine(nil, func(ctx context.Context, j Job) (string, string, error) { return "", "", nil }, nil)
-	base := time.Date(2026, 6, 7, 0, 0, 0, 0, ny) // midnight in NY
+	base := time.Date(2026, 6, 7, 0, 0, 0, 0, ny)
 	e.now = func() time.Time { return base }
 	job, err := e.Add(AddSpec{Spec: "0 9 * * *", Prompt: "p", TZ: "America/New_York", Enabled: true})
 	if err != nil {
@@ -403,10 +382,6 @@ func TestEngineTimezone(t *testing.T) {
 	}
 }
 
-// The per-run ceiling exists to stop HUNG runs, not to race real work: the
-// daily brief's 2026-08-22 trial died at exactly 300000ms (the old fixed 5m)
-// mid-delivery. Prime must honor an operator override, and the running job
-// must actually see the longer deadline.
 func TestEnginePerRunOverride(t *testing.T) {
 	got := make(chan time.Duration, 1)
 	runner := func(ctx context.Context, j Job) (string, string, error) {
@@ -430,8 +405,6 @@ func TestEnginePerRunOverride(t *testing.T) {
 	}
 	select {
 	case d := <-got:
-		// Anywhere over the old 5m fixed ceiling proves the override reached
-		// the run context; ~15m proves it exactly.
 		if d < 10*time.Minute {
 			t.Fatalf("run context deadline is %v away, want ~15m — the override never reached the run", d)
 		}
@@ -440,7 +413,6 @@ func TestEnginePerRunOverride(t *testing.T) {
 	}
 }
 
-// Zero PerRun keeps the built-in default rather than disabling the ceiling.
 func TestEnginePerRunZeroKeepsDefault(t *testing.T) {
 	e := NewEngine(nil, func(context.Context, Job) (string, string, error) { return "", "", nil }, nil)
 	e.Prime(PrimeOptions{})
@@ -449,8 +421,6 @@ func TestEnginePerRunZeroKeepsDefault(t *testing.T) {
 	}
 }
 
-// A run that Tenant stopping cuts is recorded as interrupted, not as the
-// job's failure (TEN-499); a per-run timeout keeps its own error.
 func TestCronInterruptedLabel(t *testing.T) {
 	e := cutByStop(t, func(ctx context.Context) error { return ctx.Err() })
 	hist := e.History()
@@ -471,9 +441,6 @@ func TestCronInterruptedLabel(t *testing.T) {
 	}
 }
 
-// cutByStop runs one job whose runner waits for the engine to stop and then
-// returns what the runner of that kind returns, and hands back the stopped
-// engine.
 func cutByStop(t *testing.T, result func(ctx context.Context) error) *Engine {
 	t.Helper()
 	started := make(chan struct{})
@@ -496,11 +463,6 @@ func cutByStop(t *testing.T, result func(ctx context.Context) error) *Engine {
 	return e
 }
 
-// A shell job that a stop cuts does not come back with the context's error:
-// its process is killed and the runner reports the exit status. It is an
-// interrupted run all the same, not a failed command (seen on a Windows
-// logon task, 2026-11-17: three stops, three "command failed: exit status
-// 1" in the history).
 func TestCronInterruptedLabelForAKilledCommand(t *testing.T) {
 	failed := errors.New("command failed: exit status 1")
 	e := cutByStop(t, func(context.Context) error { return failed })
@@ -508,15 +470,12 @@ func TestCronInterruptedLabelForAKilledCommand(t *testing.T) {
 		t.Fatalf("history = %+v, want one run marked interrupted", hist)
 	}
 
-	// A command that fails while Tenant keeps running is the job's failure.
 	e2, _ := newTestEngine(func(context.Context, Job) (string, string, error) { return "", "", failed }, nil)
 	if rec := e2.RunOnce(context.Background(), JobDef{ID: "b", Spec: "@every 5m", Prompt: "p", Enabled: true}); rec.Err != failed.Error() {
 		t.Errorf("a failed command reads %q, want its own error", rec.Err)
 	}
 }
 
-// A job reaches no fleet machine until SetFleet names some; the list is kept
-// sorted and without repeats, persisted, and handed to the runner with the job.
 func TestEngineSetFleet(t *testing.T) {
 	var saved []JobDef
 	var ran Job
@@ -560,16 +519,12 @@ func TestEngineSetFleet(t *testing.T) {
 	if got, err := e.SetFleet(j.ID, nil); err != nil || len(got.Fleet) != 0 || len(saved[0].Fleet) != 0 {
 		t.Fatalf("clearing the list: %v %v", got.Fleet, err)
 	}
-	// A list that cannot be saved is not kept.
 	e.persist = func([]JobDef) error { return errors.New("disk full") }
 	if _, err := e.SetFleet(j.ID, []string{"m9"}); err == nil || len(e.List()[0].Fleet) != 0 {
 		t.Fatalf("a list that was not saved was kept: %v %v", e.List()[0].Fleet, err)
 	}
 }
 
-// Two jobs with one id (a block copied in config.json) are told apart on load
-// (TEN-670): the second gets an id of its own, so a check and a change cannot
-// read different jobs.
 func TestNewEngineGivesADuplicateIDItsOwn(t *testing.T) {
 	e := NewEngine([]JobDef{
 		{ID: "a1", Name: "safe", Spec: "@daily", Prompt: "p"},

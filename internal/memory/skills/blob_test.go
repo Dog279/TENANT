@@ -6,9 +6,6 @@ import (
 	"testing"
 )
 
-// TestBlobRoundTrip: a skill written via Upsert stores a float32 BLOB and is
-// retrieved + ranked by meaning through it. We blank the legacy JSON column
-// afterward to PROVE the read path is using the BLOB, not the JSON fallback.
 func TestBlobRoundTrip(t *testing.T) {
 	s := mk(t)
 	ctx := context.Background()
@@ -21,7 +18,6 @@ func TestBlobRoundTrip(t *testing.T) {
 		t.Fatalf("upsert y: %v", err)
 	}
 
-	// Confirm the BLOB column was actually populated for x.
 	var blobLen int
 	if err := s.db.QueryRowContext(ctx, `SELECT length(embedding_blob) FROM skills WHERE id=?`, idX).Scan(&blobLen); err != nil {
 		t.Fatalf("blob length query: %v", err)
@@ -30,7 +26,6 @@ func TestBlobRoundTrip(t *testing.T) {
 		t.Fatalf("embedding_blob length = %d bytes, want 12 (3 float32)", blobLen)
 	}
 
-	// Null out the legacy JSON for BOTH rows so the ONLY readable vector is the BLOB.
 	if _, err := s.db.ExecContext(ctx, `UPDATE skills SET embedding=NULL`); err != nil {
 		t.Fatalf("null json: %v", err)
 	}
@@ -52,15 +47,10 @@ func TestBlobRoundTrip(t *testing.T) {
 	}
 }
 
-// TestLegacyJSONOnlyRowStillSearchable simulates a PRE-TEN-283 skills.db: a row
-// with only the legacy JSON `embedding` column populated and `embedding_blob`
-// NULL. It must still decode + rank correctly with NO migration step.
 func TestLegacyJSONOnlyRowStillSearchable(t *testing.T) {
 	s := mk(t)
 	ctx := context.Background()
 
-	// Insert directly, bypassing Upsert, to mimic an old binary that never
-	// wrote the BLOB: embedding_blob stays NULL, only JSON is set.
 	jx, _ := json.Marshal([]float32{1, 0, 0})
 	jy, _ := json.Marshal([]float32{0, 1, 0})
 	insLegacy := func(name, embJSON string) {
@@ -74,7 +64,6 @@ func TestLegacyJSONOnlyRowStillSearchable(t *testing.T) {
 	insLegacy("x", string(jx))
 	insLegacy("y", string(jy))
 
-	// Sanity: the blob really is NULL for these legacy rows.
 	var nullBlobs int
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM skills WHERE embedding_blob IS NULL`).Scan(&nullBlobs); err != nil {
 		t.Fatalf("count null blobs: %v", err)
@@ -83,7 +72,6 @@ func TestLegacyJSONOnlyRowStillSearchable(t *testing.T) {
 		t.Fatalf("expected 2 blob-NULL legacy rows, got %d", nullBlobs)
 	}
 
-	// Decoded from the JSON fallback.
 	got, err := s.GetByName(ctx, "a", "x")
 	if err != nil || got == nil {
 		t.Fatalf("get legacy x: %v", err)
@@ -101,14 +89,10 @@ func TestLegacyJSONOnlyRowStillSearchable(t *testing.T) {
 	}
 }
 
-// TestUpdateEmbeddingBackfillsBlob mirrors what `tenant memory reembed` does:
-// it calls UpdateEmbedding on a legacy JSON-only row, which must populate the
-// BLOB. Search must keep working, now driven by the BLOB.
 func TestUpdateEmbeddingBackfillsBlob(t *testing.T) {
 	s := mk(t)
 	ctx := context.Background()
 
-	// Legacy JSON-only row (blob NULL).
 	jx, _ := json.Marshal([]float32{1, 0, 0})
 	if _, err := s.db.ExecContext(ctx, `
         INSERT INTO skills (agent_id,name,description,recipe,status,enabled,success_count,embedder_id,embedding,created_at)
@@ -120,24 +104,20 @@ func TestUpdateEmbeddingBackfillsBlob(t *testing.T) {
 		t.Fatalf("id lookup: %v", err)
 	}
 
-	// BloblessIDs should report it.
 	bl, err := s.BloblessIDs(ctx)
 	if err != nil || len(bl) != 1 || bl[0] != id {
 		t.Fatalf("BloblessIDs = %v err=%v, want [%d]", bl, err, id)
 	}
 
-	// Reembed (new dimension to also prove dim recovery): 4d vector.
 	if err := s.UpdateEmbedding(ctx, id, []float32{0, 0, 1, 0}, "new/2"); err != nil {
 		t.Fatalf("UpdateEmbedding: %v", err)
 	}
 
-	// Blob now present; no rows blobless.
 	bl2, _ := s.BloblessIDs(ctx)
 	if len(bl2) != 0 {
 		t.Fatalf("expected 0 blobless rows after reembed, got %v", bl2)
 	}
 
-	// Null out JSON to prove the read now uses the BLOB.
 	if _, err := s.db.ExecContext(ctx, `UPDATE skills SET embedding=NULL WHERE id=?`, id); err != nil {
 		t.Fatalf("null json: %v", err)
 	}
@@ -154,8 +134,6 @@ func TestUpdateEmbeddingBackfillsBlob(t *testing.T) {
 	}
 }
 
-// TestListAllSeesEveryStatus confirms the reembed maintenance lister returns
-// disabled + tombstoned rows that the retrieval-facing List hides.
 func TestListAllSeesEveryStatus(t *testing.T) {
 	s := mk(t)
 	ctx := context.Background()
@@ -171,7 +149,6 @@ func TestListAllSeesEveryStatus(t *testing.T) {
 	if len(all) != 2 {
 		t.Fatalf("ListAll returned %d, want 2 (incl. tombstoned)", len(all))
 	}
-	// List (retrieval view) hides the tombstoned one.
 	visible, _ := s.List(ctx, ListFilter{AgentID: "a"})
 	if len(visible) != 1 || visible[0].ID != live {
 		t.Fatalf("List should show only the live row, got %d", len(visible))

@@ -7,8 +7,6 @@ import (
 	"testing"
 )
 
-// TEN-477: Modify → Skills → sql edits only that skill and saves; the
-// provider, embeddings and gateway steps never run.
 func TestModifySections_EditsOneSkill(t *testing.T) {
 	picks := []string{"skills", "sql", "save"}
 	old := selectOne
@@ -37,10 +35,6 @@ func TestModifySections_EditsOneSkill(t *testing.T) {
 	}
 }
 
-// TEN-608: setup asks who can open the dashboard. Modify → Dashboard runs
-// that step and no other; the step turns the network listener on or off in
-// the config, shows the current choice first, and asks nothing when nobody
-// is there to answer.
 func TestSetup_DashboardReach(t *testing.T) {
 	old := selectOne
 	defer func() { selectOne = old }()

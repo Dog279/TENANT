@@ -26,8 +26,6 @@ import (
 	"tenant/internal/tui"
 )
 
-// fields renders an event's record as the tests read it: its ID, then its
-// data as key=value, then its actor and surface (attributes, not data).
 func fields(e *event.Event) string {
 	var b strings.Builder
 	b.WriteString(e.Provider + "/" + strconv.FormatUint(uint64(e.ID), 10))
@@ -40,7 +38,6 @@ func fields(e *event.Event) string {
 	return b.String()
 }
 
-// audited lists the security records captured so far.
 func (c *channelEvents) audited() []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -53,9 +50,6 @@ func (c *channelEvents) audited() []string {
 	return out
 }
 
-// A secret's store, change and delete are each recorded where the operator
-// did it, by ID only: the value is in no record, and neither is config.json's
-// diff given one.
 func TestSecretChangesAreAuditedByIDOnly(t *testing.T) {
 	cfg := t.TempDir()
 	ev := captureChannelEvents(t)
@@ -65,7 +59,7 @@ func TestSecretChangesAreAuditedByIDOnly(t *testing.T) {
 		func() error { return dash.SetSecret("tavily", "tvly-first-value-123") },
 		func() error { return tui.Set("tavily", "tvly-second-value-456") },
 		func() error { return dash.RemoveSecret("tavily") },
-		func() error { return dash.SetSecret("zai", "zai-provider-key-789") }, // a provider key: config.json changes too
+		func() error { return dash.SetSecret("zai", "zai-provider-key-789") },
 		func() error { return forgetProviderSecret(cfg, "zai", surfaceCLI) },
 	} {
 		if err := step(); err != nil {
@@ -95,9 +89,6 @@ func TestSecretChangesAreAuditedByIDOnly(t *testing.T) {
 	}
 }
 
-// A job added, switched and removed from the TUI, the dashboard or the
-// agent's tools is recorded with who did it and from where; so is the
-// cron-exec switch.
 func TestScheduledJobChangesAreAuditedFromEverySurface(t *testing.T) {
 	ev := captureChannelEvents(t)
 	m := newCronManager(context.Background(), croneng.NewEngine(nil, nil, func([]croneng.JobDef) error { return nil }), &execGate{}, nil)
@@ -129,7 +120,6 @@ func TestScheduledJobChangesAreAuditedFromEverySurface(t *testing.T) {
 	if err := tuiC.SetExec(false); err != nil {
 		t.Fatal(err)
 	}
-	// The agent's tools, in a TUI turn (no surface stamped: local).
 	disp := cronp.NewDispatcher(m, func(context.Context, string, string) bool { return true })
 	out, _, _ := disp.Dispatch(context.Background(), model.ToolCall{Name: "cron_add", Arguments: json.RawMessage(`{"spec":"@hourly","prompt":"check mail","name":"mail"}`)})
 	agentID := m.engine.List()[0].ID
@@ -156,11 +146,6 @@ func TestScheduledJobChangesAreAuditedFromEverySurface(t *testing.T) {
 	)
 }
 
-// Discovery question 6 (docs/design/logging-v2.md §9.1): "Who did this, from
-// where, and with whose approval?" The agent schedules a job from a Discord
-// turn; the Security log, read back from logbook.db by that turn's trace,
-// answers it: the agent did it, from Discord, in that turn, with the approval
-// the operator gave on the card: cron_add asks first (TEN-670).
 func TestDiscoveryQuestion6WhoWhereAndWithWhoseApproval(t *testing.T) {
 	ctx := context.Background()
 	h, err := logs.Open(t.TempDir(), logs.Options{})
@@ -215,8 +200,6 @@ func TestDiscoveryQuestion6WhoWhereAndWithWhoseApproval(t *testing.T) {
 	}
 }
 
-// A privacy export, a backup and a verify or export of the Security log each
-// leave their record, naming the operator and the command.
 func TestDataAndLogBookActionsAreAudited(t *testing.T) {
 	ctx := context.Background()
 	cfg, data := seedInstall(t)
@@ -229,8 +212,6 @@ func TestDataAndLogBookActionsAreAudited(t *testing.T) {
 	runBackup(t, func() error {
 		return cmdBackupCreate(ctx, []string{"--config", cfg, "--data", data, "--out", backups}, &out)
 	})
-	// The one-shot commands file their records into logbook.db, where the
-	// actor and the surface are the record's own (the text line carried them).
 	st, err := store.Open(filepath.Join(data, "logs", "logbook.db"), store.Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -247,7 +228,7 @@ func TestDataAndLogBookActionsAreAudited(t *testing.T) {
 	}
 	wantLines(t, records, "4802 operator cli Personal data exported", "4803 operator cli Backup written")
 
-	ev := captureChannelEvents(t) // in process, as tenant logs runs them
+	ev := captureChannelEvents(t)
 	if _, err := verifySecurityLog(ctx, c); err != nil {
 		t.Fatal(err)
 	}

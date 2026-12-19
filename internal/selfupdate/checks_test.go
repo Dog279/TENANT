@@ -10,7 +10,6 @@ import (
 	"tenant/internal/version"
 )
 
-// keysOf sets the project keys this build carries for one test.
 func keysOf(t *testing.T, keys string) {
 	t.Helper()
 	was := version.ReleaseKeys
@@ -18,7 +17,6 @@ func keysOf(t *testing.T, keys string) {
 	t.Cleanup(func() { version.ReleaseKeys = was })
 }
 
-// archiveFile writes an archive and returns its path and SHA-256.
 func archiveFile(t *testing.T, body string) (string, string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "tenant_9.9.9_linux_x86_64.tar.gz")
@@ -32,11 +30,6 @@ func archiveFile(t *testing.T, body string) (string, string) {
 	return path, sha
 }
 
-// The checks record only what they ran (TEN-636). On a build that carries a
-// key: the signature with that key, the archive found in the checksums it
-// signed, and the archive's bytes hashed to what they list, and then a
-// verdict on the signature. Checksums that were not signed count for nothing
-// there.
 func TestChecksOnABuildThatCarriesAKey(t *testing.T) {
 	priv, pub := testKey(7)
 	keysOf(t, pub)
@@ -83,9 +76,6 @@ func TestChecksOnABuildThatCarriesAKey(t *testing.T) {
 	}
 }
 
-// On a build with no key: no signature can be checked, and checksums the
-// machine fetched itself stand in for one; under `updates master`, the
-// master's hash.
 func TestChecksOnABuildWithNoKeyAndUnderTheMasterRule(t *testing.T) {
 	keysOf(t, "")
 	path, sha := archiveFile(t, "an archive")

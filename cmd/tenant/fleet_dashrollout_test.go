@@ -1,11 +1,5 @@
 package main
 
-// fleet_dashrollout_test.go: the dashboard's rollout (TEN-546, 2.6), which
-// its Update page starts and stops, through dashFleet, over this process's real fleetRollout with a fake of its
-// per-machine seam (fakeUpdates, fleetrollout_test.go): no machine is really
-// updated and no release is fetched. The machines are a fleetLab's, enrolled
-// and confirmed; the page is the real dashboard over real HTTP.
-
 import (
 	"context"
 	"encoding/json"
@@ -21,8 +15,6 @@ import (
 	"tenant/internal/fleet"
 )
 
-// rolloutLab is a master with two confirmed machines whose rollout runs
-// through plan instead of real updates.
 func rolloutLab(t *testing.T, plan func(a, b string) map[string]fakeRun) (*fleetDash, labChild, labChild, *fakeUpdates) {
 	t.Helper()
 	d := newFleetDash(t, settings{})
@@ -39,13 +31,10 @@ func rolloutLab(t *testing.T, plan func(a, b string) map[string]fakeRun) (*fleet
 		t.Fatal("the master holds no rollout")
 	}
 	fu := newFakeUpdates(t, fleetRolloutLimit, plan(a.id, b.id))
-	ro.updates = fu // before any rollout starts: nothing reads it yet
+	ro.updates = fu
 	return d, a, b, fu
 }
 
-// Before anything starts, StartRollout refuses what the rollout itself does
-// not check: a version or a processor that is not one, a limit outside 1 to
-// 8; and the page says so in plain words.
 func TestFleetDashRolloutRefusals(t *testing.T) {
 	d, a, _, fu := rolloutLab(t, func(a, b string) map[string]fakeRun { return map[string]fakeRun{} })
 	ctl := newDashFleet(d.l.c, d.l.stg, &d.l.stgMu)
@@ -66,7 +55,6 @@ func TestFleetDashRolloutRefusals(t *testing.T) {
 	if _, ok := fleetRollouter().State(); ok {
 		t.Fatal("a refused rollout left a state")
 	}
-	// Through the page: the version's refusal is the flash, nothing started.
 	if ans := d.post("/update/fleet", "version", "v2", "machine", a.id); !strings.Contains(ans.errMsg, "is not a version") || len(fu.started()) != 0 {
 		t.Errorf("a bad version from the page: msg %q err %q, started %q", ans.msg, ans.errMsg, fu.started())
 	}
@@ -75,10 +63,6 @@ func TestFleetDashRolloutRefusals(t *testing.T) {
 	}
 }
 
-// From the page's Update after its step, a rollout runs over the machines in
-// the list's order; a machine the fleet no longer has goes in by its id and is
-// skipped; the first rollback stops it there; and the page shows each
-// machine's end and why it stopped.
 func TestFleetDashRolloutRunsAndShows(t *testing.T) {
 	gone := "m9999999999999999"
 	d, a, b, fu := rolloutLab(t, func(a, b string) map[string]fakeRun {
@@ -104,7 +88,6 @@ func TestFleetDashRolloutRunsAndShows(t *testing.T) {
 		t.Error("the page does not say where the rollout stopped, or still offers Stop")
 	}
 
-	// The page's own Update: a signed-in browser, its step taken.
 	fu2 := newFakeUpdates(t, fleetRolloutLimit, map[string]fakeRun{a.id: {end: fleetUpdDone, hold: true}, b.id: {end: fleetUpdDone}})
 	fleetRolloutOf(t).updates = fu2
 	if ans := d.post("/update/fleet", "version", "v2.1.0", "at_once", "2", "machine", b.id, "machine", a.id); ans.msg != "Updating 2 machines." {
@@ -124,7 +107,6 @@ func TestFleetDashRolloutRunsAndShows(t *testing.T) {
 	if err := ctl.StartRollout([]string{a.id}, "", false, 1); err == nil || !strings.Contains(err.Error(), "a rollout is running already") {
 		t.Errorf("a second rollout while one runs: %v", err)
 	}
-	// Stop from the page: no step.
 	if ans := d.send("POST", "/update/fleet/stop", nil, d.browser); !strings.Contains(ans.msg, "Stopped.") {
 		t.Errorf("Stop from the page: %d %q %q", ans.code, ans.msg, ans.errMsg)
 	}
@@ -134,7 +116,6 @@ func TestFleetDashRolloutRunsAndShows(t *testing.T) {
 	}
 }
 
-// A process that does not hold the fleet starts no rollout, in Update's words.
 func TestFleetDashRolloutHeldElsewhere(t *testing.T) {
 	l := newFleetLab(t)
 	l.master()
@@ -164,17 +145,6 @@ func fleetRolloutOf(t *testing.T) *fleetRollout {
 	return ro
 }
 
-// A master that starts again takes up what the one before it saved
-// (TEN-552). This is the real hub (startFleetHub) started a second time on
-// the same dirs and port, and the real dashboard over it:
-//
-//   - a saved file that does not read does not stop it: it holds the fleet,
-//     and shows no rollout;
-//   - a rollout it finds in the middle is closed where it stood, the operator
-//     is told, and the Fleet page says which machine was being updated, which
-//     never started, and that the one that took its update has not redialled;
-//   - when that machine links again (a real child, saying what its own
-//     child-update.json holds), its word is on the page.
 func TestFleetDashRolloutAfterAMasterRestart(t *testing.T) {
 	d := newFleetDash(t, settings{})
 	a := d.l.enroll("web1", fleet.Reported{})
@@ -182,7 +152,6 @@ func TestFleetDashRolloutAfterAMasterRestart(t *testing.T) {
 	b := d.l.enroll("web2", fleet.Reported{})
 	d.l.confirm("web2", b)
 	d.l.sync()
-	// The master starts again on the port it had, so that a machine finds it.
 	addr := d.mgr.Addr().String()
 	if err := persistLaunchConfig(d.l.cfg, nil, func(lc *launchConfig) { lc.Fleet.Listen = addr }); err != nil {
 		t.Fatal(err)
@@ -227,8 +196,6 @@ func TestFleetDashRolloutAfterAMasterRestart(t *testing.T) {
 	ctl := newDashFleet(d.l.c, d.l.stg, &d.l.stgMu)
 	away := "has not redialled since " + fleetTime(saved)
 	page := d.page("/update")
-	// web1's update was cut short by the restart: the list says so by its
-	// code, and the machine's own page in words.
 	for _, want := range []string{`<div class="dim">Last update cut short when this Tenant stopped</div>`, `<span class="act-errtag">ERROR 33</span>`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the Update page after the restart is missing %q", want)
@@ -264,7 +231,6 @@ func TestFleetDashRolloutAfterAMasterRestart(t *testing.T) {
 		}
 	}
 
-	// web1 links again: its child says what its own record holds.
 	if err := fleet.WriteChildUpdate(a.dir, fleet.ChildUpdate{UpdateReport: fleet.UpdateReport{From: "1.2.3", To: "9.9.9", State: fleet.UpdateRolledBack,
 		Reason: "the new version did not reach the master within 1m0s", At: time.Now()}}); err != nil {
 		t.Fatal(err)
@@ -274,14 +240,12 @@ func TestFleetDashRolloutAfterAMasterRestart(t *testing.T) {
 		st, _ := fleetUpdater().State(a.id)
 		return st.Stage == fleetUpdRolledBack
 	})
-	// Rolled back is its own code on the list; why is on the machine's page.
 	if page = d.page("/update"); !strings.Contains(page, `<span class="act-errtag">ERROR 30</span>`) || strings.Contains(page, "ERROR 33") {
 		t.Error("the list does not show web1 as rolled back once it said so")
 	}
 	if one := d.page("/fleet/" + a.id); !strings.Contains(one, `&#34;the new version did not reach the master within 1m0s&#34;`) || strings.Contains(one, "has not redialled") {
 		t.Error("the machine's own page does not say why it rolled back, or still says it has not redialled")
 	}
-	// The rollout a restart closed does not stand in the way of the next.
 	fleetRolloutOf(t).updates = newFakeUpdates(t, fleetRolloutLimit, map[string]fakeRun{a.id: {end: fleetUpdDone}, b.id: {end: fleetUpdDone}})
 	if err := ctl.StartRollout([]string{a.id, b.id}, "v9.9.9", false, 1); err != nil {
 		t.Fatalf("a new rollout after the restart: %v", err)

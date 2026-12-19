@@ -1,17 +1,5 @@
 package main
 
-// wikisave.go (TEN-243 ingest): the GATED LOCAL-WRITE counterpart to the
-// read-only wiki plugin. Peers share their wiki transiently (peer_wiki_read is a
-// read-on-demand fetch — nothing is copied locally); this tool is the "fully
-// copy only when DIRECTED to ingest and save" step. The user says "save that to
-// my wiki" → the agent calls wiki_save with the note it fetched → it's persisted
-// as a first-class local note (searchable offline, no longer needs the peer).
-//
-// Kept at the HOST layer so the wiki package stays read-only (its design ethos).
-// Confined to the wiki root (no traversal / no symlink escape), gated through the
-// approval broker (so it writes only on explicit approval), and non-clobbering
-// unless overwrite=true.
-
 import (
 	"context"
 	"encoding/json"
@@ -25,7 +13,7 @@ import (
 )
 
 type wikiSaveDispatcher struct {
-	root    string // absolute wiki dir
+	root    string
 	ix      *wiki.Index
 	confirm func(context.Context, string, string) bool
 }
@@ -38,7 +26,6 @@ func newWikiSaveDispatcher(wikiDir string, ix *wiki.Index, confirm func(context.
 	return &wikiSaveDispatcher{root: abs, ix: ix, confirm: confirm}
 }
 
-// where names the wiki root for the model (TEN-478); "" before one is set.
 func (d *wikiSaveDispatcher) where() string {
 	if d.root == "" {
 		return ""
@@ -74,7 +61,6 @@ func (d *wikiSaveDispatcher) Dispatch(ctx context.Context, call model.ToolCall) 
 	if strings.TrimSpace(a.Content) == "" {
 		return "content is required", true, nil
 	}
-	// Default to a markdown note so it indexes.
 	if !isNoteExt(rel) {
 		rel += ".md"
 	}
@@ -83,11 +69,6 @@ func (d *wikiSaveDispatcher) Dispatch(ctx context.Context, call model.ToolCall) 
 		return err.Error(), true, nil
 	}
 
-	// Lstat (does NOT follow symlinks): if the final component is itself a
-	// symlink, REFUSE — writing through it would escape the wiki root no matter
-	// where it points (os.Stat would follow it and a dangling link even reads as
-	// "doesn't exist", skipping the overwrite gate). This mirrors the read side's
-	// final-target EvalSymlinks containment. (TEN-244 review: HIGH egress fix.)
 	exists := false
 	if fi, lerr := os.Lstat(full); lerr == nil {
 		if fi.Mode()&os.ModeSymlink != 0 {
@@ -99,9 +80,6 @@ func (d *wikiSaveDispatcher) Dispatch(ctx context.Context, call model.ToolCall) 
 		return fmt.Sprintf("note %q already exists — pass overwrite=true to replace it", rel), true, nil
 	}
 
-	// Gated: persist ONLY on explicit approval (the "only when directed" rule).
-	// No broker (headless) ⇒ trust the operator who launched it, like other
-	// host tools.
 	if d.confirm != nil {
 		detail := "write " + rel + " to your local wiki"
 		if exists {
@@ -115,9 +93,6 @@ func (d *wikiSaveDispatcher) Dispatch(ctx context.Context, call model.ToolCall) 
 	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 		return "save failed: could not create the target directory", true, nil
 	}
-	// Symlink defense: after MkdirAll the parent dir is real; re-verify no
-	// component between the root and the parent is a link, so a pre-existing
-	// symlinked/junctioned subdir can't redirect the write outside the wiki.
 	if err := d.parentContained(full); err != nil {
 		return err.Error(), true, nil
 	}
@@ -137,8 +112,6 @@ func (d *wikiSaveDispatcher) Dispatch(ctx context.Context, call model.ToolCall) 
 	return fmt.Sprintf("✓ %s %s (reindex pending)", verb, rel), false, nil
 }
 
-// safePath confines rel to the wiki root with the same lexical guard as the
-// read path (Clean + ".."/IsAbs + Rel double-check). No absolute paths leak.
 func (d *wikiSaveDispatcher) safePath(rel string) (string, error) {
 	clean := filepath.Clean(filepath.FromSlash(rel))
 	if clean == "." || strings.HasPrefix(clean, "..") || filepath.IsAbs(clean) {
@@ -151,13 +124,6 @@ func (d *wikiSaveDispatcher) safePath(rel string) (string, error) {
 	return full, nil
 }
 
-// parentContained ensures no directory between the wiki root and the note's
-// parent is a symlink/junction (a pre-existing in-root link could redirect the
-// write outside the wiki). It walks the components BELOW the root with Lstat
-// instead of EvalSymlinks-ing the absolute path: links above the root are the
-// operator's chosen location, not an escape — and on Windows EvalSymlinks
-// errors out for any path that merely traverses a directory junction (e.g. a
-// sandboxed %TMP%), which made every save fail as "unresolved".
 func (d *wikiSaveDispatcher) parentContained(full string) error {
 	rel, err := filepath.Rel(d.root, filepath.Dir(full))
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
@@ -173,8 +139,6 @@ func (d *wikiSaveDispatcher) parentContained(full string) error {
 		if lerr != nil {
 			return fmt.Errorf("wiki_save: target directory unresolved")
 		}
-		// ModeIrregular: some Go/Windows versions report junctions and other
-		// reparse points as irregular rather than symlinks — refuse both.
 		if fi.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 || !fi.IsDir() {
 			return fmt.Errorf("wiki_save: target escapes the wiki root")
 		}

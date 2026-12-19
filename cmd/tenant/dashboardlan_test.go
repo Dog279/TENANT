@@ -1,10 +1,5 @@
 package main
 
-// The dashboard served to the local network (TEN-544), on real listeners.
-// Every listener here is on a loopback address: a first listener on another
-// one puts a firewall prompt on the screen of whoever is using the computer
-// the tests run on.
-
 import (
 	"context"
 	"crypto/tls"
@@ -27,15 +22,11 @@ import (
 	"tenant/internal/logs/catalog"
 )
 
-// lanTestKey is the lab's sign-in key: made up, and plainly not a credential,
-// so the secret scan does not take it for one.
 const lanTestKey = "lan-test-key"
 
 var lanURL = regexp.MustCompile(`https://127\.0\.0\.1:\d+`)
 var lanFingerprint = regexp.MustCompile(`SHA-256 fingerprint ((?:[0-9A-F]{2}:){31}[0-9A-F]{2})`)
 
-// lanLab is a dashboard manager on a loopback port with the LAN listener
-// offered, and what it told the operator.
 type lanLab struct {
 	t    *testing.T
 	m    *dashboardManager
@@ -66,7 +57,6 @@ func (l *lanLab) said() string {
 	return strings.Join(l.told, "\n")
 }
 
-// client is a browser that trusts exactly the certificate in the config dir.
 func (l *lanLab) client() *http.Client {
 	l.t.Helper()
 	raw, err := os.ReadFile(filepath.Join(l.c.cfgDir, dashboardLANCertFile))
@@ -91,12 +81,6 @@ func httpStatus(t *testing.T, c *http.Client, url string) (int, error) {
 	return resp.StatusCode, nil
 }
 
-// Off until asked for. Turned on, the running dashboard is also served over
-// HTTPS on a second listener, with a certificate Tenant makes once and keeps
-// owner-only; the loopback listener is untouched. Turned off, the second
-// listener is gone and the first is still there. The choice is saved, each
-// change is in the Security log, and the listener follows the dashboard down
-// and up.
 func TestDashboardLAN(t *testing.T) {
 	ev := captureChannelEvents(t)
 	l := newLANLab(t, lanFlag{})
@@ -126,7 +110,6 @@ func TestDashboardLAN(t *testing.T) {
 	if url == "" || fp == nil || !strings.Contains(said, "self-signed") || !strings.Contains(said, "Only this computer and private network addresses") {
 		t.Fatalf("/dashboard serve lan said:\n%s", said)
 	}
-	// HTTPS with the kept certificate, and nothing else on that port.
 	c := l.client()
 	if code, err := httpStatus(t, c, url+"/healthz"); err != nil || code != http.StatusOK {
 		t.Fatalf("the LAN listener: %d %v", code, err)
@@ -137,7 +120,6 @@ func TestDashboardLAN(t *testing.T) {
 	if code, err := httpStatus(t, c, url+"/api/tools"); err != nil || code != http.StatusUnauthorized {
 		t.Fatalf("the LAN listener without a key: %d %v", code, err)
 	}
-	// The fingerprint it told is the certificate it serves.
 	conn, err := tls.Dial("tcp", strings.TrimPrefix(url, "https://"), &tls.Config{InsecureSkipVerify: true})
 	if err != nil {
 		t.Fatal(err)
@@ -147,12 +129,9 @@ func TestDashboardLAN(t *testing.T) {
 	if served != fp[1] {
 		t.Fatalf("it serves %s and told the operator %s", served, fp[1])
 	}
-	// The loopback listener is as it was.
 	if code, err := httpStatus(t, http.DefaultClient, "http://"+addr+"/healthz"); err != nil || code != http.StatusOK {
 		t.Fatalf("the dashboard's own listener while the LAN is served: %d %v", code, err)
 	}
-	// The key is the owner's alone, and the certificate is kept: asked again,
-	// and after a stop and a start, the fingerprint is the same.
 	if fi, err := os.Stat(filepath.Join(l.c.cfgDir, dashboardLANKeyFile)); err != nil || runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
 		t.Fatalf("the certificate's key: %v %v", fi, err)
 	}
@@ -166,8 +145,6 @@ func TestDashboardLAN(t *testing.T) {
 		t.Fatalf("config.json: %+v %v", saved.Dashboard.LAN, err)
 	}
 
-	// The dashboard off takes the LAN listener with it; on again, it is back,
-	// because the operator's choice stands.
 	if err := m.Disable(); err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +163,6 @@ func TestDashboardLAN(t *testing.T) {
 	}
 	eventually(t, "the operator is told the LAN is served again", func() bool { return strings.Contains(l.said(), "also serving the local network") })
 
-	// Off: the listener is gone, the choice is saved, the dashboard stays.
 	off, err := m.StopLAN()
 	if err != nil || !strings.Contains(off, "no longer served to the local network") {
 		t.Fatalf("/dashboard serve off: %q %v", off, err)
@@ -214,8 +190,6 @@ func TestDashboardLAN(t *testing.T) {
 	}
 }
 
-// config.json and the launch flag each turn it on at start; the flag's
-// address wins, and neither is the operator's saved choice.
 func TestDashboardLANAtLaunch(t *testing.T) {
 	var f lanFlag
 	fs := flag.NewFlagSet("t", flag.ContinueOnError)
@@ -236,12 +210,9 @@ func TestDashboardLANAtLaunch(t *testing.T) {
 		t.Error("--dashboard-lan=nine was taken")
 	}
 
-	// Nothing asks: off, at the default address.
 	if l := newDashLAN(&commonFlags{lc: &launchConfig{}}, lanFlag{}); l.want || l.addr != defaultDashboardLANAddr {
 		t.Fatalf("with nothing asking: %+v", l)
 	}
-	// The flag: the dashboard comes up serving the LAN, and config.json is
-	// not written.
 	l := newLANLab(t, lanFlag{on: true, addr: "127.0.0.1:0"})
 	if _, err := l.m.Enable(); err != nil {
 		t.Fatal(err)
@@ -258,8 +229,6 @@ func TestDashboardLANAtLaunch(t *testing.T) {
 	}
 	eventually(t, "the operator is told at launch", func() bool { return strings.Contains(l.said(), "also serving the local network") })
 
-	// config.json: the same, and an address that cannot be bound is told and
-	// leaves the dashboard up.
 	taken, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -278,9 +247,6 @@ func TestDashboardLANAtLaunch(t *testing.T) {
 	}
 }
 
-// The operator's own certificate (dashboard.tls_cert and tls_key) is served
-// in place of one Tenant makes, and a network in dashboard.lan.allow that is
-// not one refuses to start.
 func TestDashboardLANOwnCertificateAndAllow(t *testing.T) {
 	l := newLANLab(t, lanFlag{})
 	certPEM, keyPEM, err := newLANCertificate(time.Now())
@@ -318,8 +284,6 @@ func TestDashboardLANOwnCertificateAndAllow(t *testing.T) {
 	}
 }
 
-// The firewall line names the port and, where the system may ask nobody,
-// the command that lets it in.
 func TestLANFirewallNoteNamesThePort(t *testing.T) {
 	for goos, want := range map[string]string{
 		"windows": `New-NetFirewallRule -DisplayName "Tenant dashboard" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 9800`,
@@ -333,7 +297,6 @@ func TestLANFirewallNoteNamesThePort(t *testing.T) {
 	if got := lanFirewallNote("windows", "0.0.0.0:9800"); !strings.Contains(got, "a service is asked nothing") {
 		t.Errorf("the Windows note does not say a service is asked nothing:\n%s", got)
 	}
-	// An address it cannot read still names a port: the default one.
 	if got := lanFirewallNote("linux", "nonsense"); !strings.Contains(got, "sudo ufw allow 9771/tcp") {
 		t.Errorf("a note for an address with no port:\n%s", got)
 	}

@@ -1,20 +1,5 @@
 package main
 
-// fleetctl.go is `tenant fleet …` (TEN-531):
-// the operator's side of a master's fleet. It works on
-// the files (fleet.json, the settings file, config.json), so it works whether
-// or not a Tenant is running, and whichever process holds the fleet: the
-// holder sees a change within seconds (fleethub.go). The same operations are
-// behind /fleet in the terminal (fleettuictl.go) and the dashboard's Fleet
-// page (fleet_dashctl.go).
-//
-// Confirming a machine is the one step that lets a master call it. It is
-// taken here, in the terminal's /fleet confirm and on the dashboard's Fleet
-// page opened on this computer, and nowhere else: no tool, no relay and no
-// approval card leads to it (fleetOps.confirmMachine). The operator can let a
-// signed-in browser elsewhere take it too, with the sign-in key again
-// (`tenant fleet remote-confirm`, off by default; TEN-545).
-
 import (
 	"bufio"
 	"bytes"
@@ -52,24 +37,14 @@ import (
 	"tenant/internal/tui"
 )
 
-// --- text a machine supplied ---
-
-// fleetQuote is text the master did not write (what a machine reports about
-// itself, an address, a refusal) as a screen may show it: in quotes, cut to
-// 64 characters, every control character, escape sequence and character
-// outside ASCII as its escape. It can then draw nothing, hide nothing, pass
-// for nothing by look-alike letters, and neither end the line it stands on
-// nor start a label of its own.
 func fleetQuote(s string) string { return fleetQuoteN(s, 64) }
 
-// fleetSaid is fleetQuote for a machine's longer words: why it refused or
-// rolled back an update.
 func fleetSaid(s string) string { return fleetQuoteN(s, 512) }
 
 func fleetQuoteN(s string, most int) string {
 	cut := len(s) > utf8.UTFMax*most
 	if cut {
-		s = s[:utf8.UTFMax*most] // more than most characters either way
+		s = s[:utf8.UTFMax*most]
 	}
 	if r := []rune(s); len(r) > most {
 		s, cut = string(r[:most]), true
@@ -81,8 +56,6 @@ func fleetQuoteN(s string, most int) string {
 	return q
 }
 
-// fleetName is a machine's name as a screen shows it: bare while it is the
-// plain label the store accepts, quoted (fleetQuote) the moment it is not.
 func fleetName(s string) string {
 	plain := s != "" && len(s) <= 63
 	for i := 0; plain && i < len(s); i++ {
@@ -102,8 +75,6 @@ func fleetTime(t time.Time) string {
 	return t.Local().Format("2006-01-02 15:04")
 }
 
-// reportedLines is what a machine said about itself, each value marked as
-// its own words by the heading and by its quotes.
 func reportedLines(r fleet.Reported, indent string) []string {
 	out := []string{indent + "Reported by the machine (its own words; the master has not checked them):"}
 	for _, kv := range [][2]string{{"os", r.OS}, {"user", r.User}, {"version", r.Version}, {"sandbox", r.Sandbox}, {"ceiling", r.Ceiling}} {
@@ -112,8 +83,6 @@ func reportedLines(r fleet.Reported, indent string) []string {
 	return out
 }
 
-// schemeLines lists a scheme: every category, then its rules by pattern.
-// catNote and ruleNote add a remark to a line, or "".
 func schemeLines(s approval.Scheme, indent string, catNote func(cat, mode string) string, ruleNote func(pattern, mode string) string) []string {
 	var out []string
 	modes := approval.SavedModes(s.Permissions)
@@ -138,8 +107,6 @@ func schemeLines(s approval.Scheme, indent string, catNote func(cat, mode string
 	return out
 }
 
-// fleetRule is a rule's pattern as a screen shows it: itself while it is
-// printable ASCII, else quoted.
 func fleetRule(p string) string {
 	for i := 0; i < len(p); i++ {
 		if p[i] < 0x20 || p[i] > 0x7e {
@@ -149,36 +116,17 @@ func fleetRule(p string) string {
 	return p
 }
 
-// --- the operations, shared by the command line and the terminal ---
-
-// fleetOps are the operator's changes to a fleet. The command line builds one
-// over the files; the terminal app builds one over the running process's own
-// state (defaultFleet, its live settings).
 type fleetOps struct {
 	cfgDir  string
-	dataDir string // where the machines' memory is kept (fleetmemory.go)
+	dataDir string
 	store   *fleet.Store
-	surface string // cli | tui | dashboard | dashboard-remote, for the Security record
-	// by says who asked for a confirmation when it is not the operator at this
-	// computer (a dashboard session elsewhere); "" otherwise. It goes into the
-	// confirmation's records.
-	by string
-	// shown is the scheme the operator was shown on the confirm screen, as
-	// schemeShown names it; "" where no screen came first in this process.
-	// confirmMachine refuses when what the machine would start with has
-	// changed since: a default, a fleet rule or a group may have been edited
-	// between the screen and the digits.
-	shown string
-	// schemes is the fleet's approval schemes, saved when changed. The command
-	// line reads them from the settings file at each call, so what it saves
-	// over is what is there now.
+	surface string
+	by      string
+	shown   string
 	schemes func() (*approval.Fleet, error)
-	// local is the master's local scheme as its settings file holds it: what
-	// a new machine's scheme is copied from.
-	local func() (approval.Scheme, error)
+	local   func() (approval.Scheme, error)
 }
 
-// machine finds a machine by the name it carries now, or by its id.
 func (o fleetOps) machine(ref string) (fleet.Machine, error) {
 	m, err := o.store.ByName(ref)
 	if errors.Is(err, fleet.ErrUnknown) {
@@ -190,21 +138,16 @@ func (o fleetOps) machine(ref string) (fleet.Machine, error) {
 	return m, err
 }
 
-// fleetPreview is the scheme a machine would be confirmed with, and where
-// each part of it came from.
 type fleetPreview struct {
-	Scheme approval.Scheme
-	// Kept: the scheme was kept under this id by a revoke, and the machine
-	// adopted the id. Nothing is copied from the master then.
+	Scheme     approval.Scheme
 	Kept       bool
-	Master     map[string]approval.Mode // the master's own category modes
-	Defaults   map[string]string        // the fleet's default categories for new machines
-	FleetRules map[string]string        // the fleet's rules for new machines
-	Groups     []approval.Group         // the machine's groups, in the order their rules were laid
-	Set        map[string]string        // what the operator set on the confirm screen
+	Master     map[string]approval.Mode
+	Defaults   map[string]string
+	FleetRules map[string]string
+	Groups     []approval.Group
+	Set        map[string]string
 }
 
-// parseSet reads the operator's category=mode pairs for the confirm screen.
 func parseSet(pairs []string) (map[string]string, error) {
 	out := map[string]string{}
 	for _, p := range pairs {
@@ -220,10 +163,6 @@ func parseSet(pairs []string) (map[string]string, error) {
 	return out, nil
 }
 
-// preview works out the scheme machine m starts with: the one kept under its
-// id if it adopted one, else its fresh copy (approval.Fleet.Fresh): a copy of
-// the master's local scheme, the fleet's default categories, the fleet's
-// rules and its groups' rules laid over it; then what the operator set here.
 func (o fleetOps) preview(m fleet.Machine, set map[string]string) (*approval.Fleet, fleetPreview, error) {
 	p := fleetPreview{Set: set}
 	f, err := o.schemes()
@@ -240,7 +179,6 @@ func (o fleetOps) preview(m fleet.Machine, set map[string]string) (*approval.Fle
 	} else if p.Scheme, err = f.Fresh(m.ID, local); err != nil {
 		return nil, p, err
 	} else {
-		// Fresh worked, so neither can fail.
 		p.Defaults, _ = f.Defaults()
 		p.Groups, _ = f.GroupsOf(m.ID)
 	}
@@ -250,12 +188,6 @@ func (o fleetOps) preview(m fleet.Machine, set map[string]string) (*approval.Fle
 	return f, p, nil
 }
 
-// audit files an operator's change to the fleet: its audit record in the
-// Security log, and what happened in the fleet log. Both are written before it
-// returns, so a one-shot command's reach the log book as a running Tenant's
-// do. (A fleet being made has its own line in the fleet log: initFleet.)
-// actor is who the Security records of these operations name: the operator,
-// except where Tenant itself acted on a machine's enrollment code.
 func (o fleetOps) actor() string {
 	if o.surface == surfaceEnrollCode {
 		return actorTenant
@@ -271,19 +203,6 @@ func (o fleetOps) audit(m fleet.Machine, change, detail string) {
 	}
 }
 
-// confirmMachine makes a pending machine a confirmed one: the operator typed the
-// six digits that machine shows. It is the only caller of Store.Confirm
-// outside the store's own package, and its own callers are the command line
-// (fleetConfirmCmd, which reads the digits from a terminal), the terminal
-// app's /fleet confirm and the dashboard's Fleet page, which takes the digits
-// from a browser signed in on this computer or, once the operator turned
-// remote confirmation on, from a signed-in browser elsewhere that gave the
-// sign-in key again (dashFleet.Confirm; o.by then says which): nothing a
-// relay or a tool can reach.
-//
-// The machine's scheme is saved first and the machine confirmed second, so a
-// machine is never callable without a scheme; if the confirmation fails, a
-// scheme made for it is taken back.
 func (o fleetOps) confirmMachine(ref, code string, set map[string]string) (fleet.Machine, fleetPreview, error) {
 	m, err := o.machine(ref)
 	if err != nil {
@@ -327,10 +246,6 @@ func (o fleetOps) confirmMachine(ref, code string, set map[string]string) (fleet
 		}
 		return refuse(err)
 	}
-	// The first inventory (TEN-532): facts about the machine, each built by
-	// the master from one field the machine reported, checked
-	// (fleetInventoryFacts). The process that holds the fleet writes them
-	// into the machine's memory, at its next tick; this may be another one.
 	inventory := ""
 	if err := markInventory(o.dataDir, got.ID); err != nil {
 		inventory = "; its inventory was not recorded: " + err.Error()
@@ -340,9 +255,6 @@ func (o fleetOps) confirmMachine(ref, code string, set map[string]string) (fleet
 		Set      map[string]string `json:"set_by_the_operator,omitempty"`
 		Kept     bool              `json:"scheme_kept_with_the_id,omitempty"`
 		By       string            `json:"asked_by,omitempty"`
-		// The layers laid over its copy of the master's scheme (TEN-546): the
-		// default categories set for new machines, and its groups in the order
-		// their rules were laid. The fleet's rules are in the scheme itself.
 		Defaults map[string]string `json:"fleet_defaults,omitempty"`
 		Groups   []string          `json:"groups_laid,omitempty"`
 	}{got.Reported, set, p.Kept, o.by, p.Defaults, groupNames(p.Groups)})
@@ -350,10 +262,6 @@ func (o fleetOps) confirmMachine(ref, code string, set map[string]string) (fleet
 	return got, p, nil
 }
 
-// revoke ends a machine: its certificate is refused from now on and the
-// process that holds the fleet closes its link within a second. With
-// deleteScheme its approval scheme and its record go too, and its id can no
-// longer be adopted; without, both stay under the id.
 func (o fleetOps) revoke(ref string, deleteScheme bool) (fleet.Machine, error) {
 	m, err := o.machine(ref)
 	if err != nil {
@@ -371,16 +279,10 @@ func (o fleetOps) revoke(ref string, deleteScheme bool) (fleet.Machine, error) {
 		return m, fmt.Errorf("%s is revoked, but its approval scheme was not deleted: %w", fleetName(m.Name), err)
 	}
 	f.Delete(m.ID)
-	// And its groups: the id can no longer come back. (A revoke that keeps the
-	// scheme keeps them, for a machine that adopts the id.) Groups that can't
-	// be read keep the id in their text: harmless once the record is gone, as
-	// no machine can have the id again, and said.
 	groups, groupsErr := f.LeaveGroups(m.ID)
 	if err := o.store.Remove(m.ID); err != nil {
 		return m, fmt.Errorf("%s is revoked, but its record was not removed: %w", fleetName(m.Name), err)
 	}
-	// Its memory goes with it (TEN-532): the shadow, its snapshots and what
-	// was kept aside. The copies on the machine are the machine's.
 	memory, err := removeFleetMemory(o.cfgDir, o.dataDir, m.ID, "")
 	switch {
 	case groupsErr != nil:
@@ -399,17 +301,11 @@ func (o fleetOps) revoke(ref string, deleteScheme bool) (fleet.Machine, error) {
 	return m, nil
 }
 
-// removeWords is what removing a machine does, for the question before it.
 const removeWords = "The machine deletes everything of its child's: its fleet key and child.json, the copies of its memory, its audit log, " +
 	"its working files and its own service. Only the Tenant binary stays, as after a fresh install. " +
 	"Here its record and approval settings are deleted, it leaves its groups, and its memory is moved to an archive folder. " +
 	"To use the machine again it has to be enrolled again."
 
-// remove takes a machine out of the fleet and has it wipe itself. Here it is
-// revoked at once, its approval scheme is deleted, it leaves its groups and
-// its memory is moved to the archive. Its child is told when it next dials,
-// within seconds if it is online (fleet.Store.Wipe): until then its record
-// stays, marked, and then goes. said is what became of its groups and memory.
 func (o fleetOps) remove(ref string) (m fleet.Machine, said string, err error) {
 	if m, err = o.machine(ref); err != nil {
 		return m, "", err
@@ -445,7 +341,6 @@ func (o fleetOps) remove(ref string) (m fleet.Machine, said string, err error) {
 	return m, said, nil
 }
 
-// removedText says what a removal did and what is still to come.
 func removedText(m fleet.Machine, said string) string {
 	return fmt.Sprintf("removed %s (%s): it is revoked, its record and approval settings are deleted here, and %s.\n"+
 		"Its child deletes itself the next time it connects: within seconds if it is online, otherwise when the machine is next up. "+
@@ -464,9 +359,6 @@ func (o fleetOps) rename(ref, name string) (fleet.Machine, error) {
 	return m, nil
 }
 
-// --- screens ---
-
-// confirmScreen is what the operator reads before typing the six digits.
 func confirmScreen(m fleet.Machine, p fleetPreview) string {
 	lines := []string{
 		fmt.Sprintf("Confirm machine %s", fleetName(m.Name)),
@@ -487,9 +379,6 @@ func confirmScreen(m fleet.Machine, p fleetPreview) string {
 	return strings.Join(lines, "\n")
 }
 
-// catNote says where a category's mode on the confirm screen came from, when
-// it is not simply the master's own: the operator set it here, or it is the
-// fleet's default for new machines.
 func (p fleetPreview) catNote(cat, mode string) string {
 	switch master, known := p.Master[cat]; {
 	case p.Set[cat] != "":
@@ -502,8 +391,6 @@ func (p fleetPreview) catNote(cat, mode string) string {
 	return ""
 }
 
-// ruleNote marks a rule a layer laid: the last of the machine's groups that
-// has it (the one that won), else the fleet's rules for new machines.
 func (p fleetPreview) ruleNote(pattern, mode string) string {
 	for _, g := range slices.Backward(p.Groups) {
 		if g.ToolRules[pattern] != "" {
@@ -519,12 +406,6 @@ func (p fleetPreview) ruleNote(pattern, mode string) string {
 	return ""
 }
 
-// recopy gives a machine its scheme again: from "defaults" (Apply fleet
-// rules) the fleet's rules and then its groups' rules, in name order, are
-// laid over the scheme it has, its categories kept (Fleet.Reapply); from
-// "master" it gets its fresh copy, as a machine confirmed now would
-// (Fleet.Fresh). f is the fleet's schemes (o.schemes). said is what was done,
-// in words.
 func (o fleetOps) recopy(f *approval.Fleet, m fleet.Machine, from string) (said string, err error) {
 	switch from {
 	case "defaults":
@@ -537,8 +418,6 @@ func (o fleetOps) recopy(f *approval.Fleet, m fleet.Machine, from string) (said 
 		if len(groups) > 0 {
 			said += ", then the rules of group(s) " + strings.Join(groups, ", ")
 		}
-		// Which of its own rules a laid rule replaced: a block among them is
-		// gone from this machine, and the record is where that is said.
 		if after, err := f.Scheme(m.ID); err == nil {
 			said += replacedRules(before, after)
 		}
@@ -555,7 +434,7 @@ func (o fleetOps) recopy(f *approval.Fleet, m fleet.Machine, from string) (said 
 		if err != nil {
 			return "", err
 		}
-		groups, _ := f.GroupsOf(m.ID) // Fresh read them
+		groups, _ := f.GroupsOf(m.ID)
 		if err := f.Put(m.ID, s); err != nil {
 			return "", err
 		}
@@ -574,9 +453,6 @@ func (o fleetOps) recopy(f *approval.Fleet, m fleet.Machine, from string) (said 
 	return said, nil
 }
 
-// schemeShown names a scheme as it was shown to the operator, so that a later
-// step can tell whether it is still the same one: the first 16 hex digits of
-// the SHA-256 of its JSON (whose keys encoding/json sorts).
 func schemeShown(s approval.Scheme) string {
 	b, _ := json.Marshal(s)
 	sum := sha256.Sum256(b)
@@ -591,8 +467,6 @@ func groupNames(groups []approval.Group) []string {
 	return out
 }
 
-// replacedRules says which rules of before are gone or changed in after, as
-// Apply's record tells it: each with the mode it had, ten at most.
 func replacedRules(before, after approval.Scheme) string {
 	var gone []string
 	for _, p := range slices.Sorted(maps.Keys(before.ToolRules)) {
@@ -609,9 +483,6 @@ func replacedRules(before, after approval.Scheme) string {
 	return "; of its own rules, replaced: " + strings.Join(gone, ", ")
 }
 
-// listText is the fleet's machines, one per line. links is the state of each
-// machine's link, which only the process that holds the fleet knows; nil
-// leaves the column out.
 func listText(machines []fleet.Machine, links map[string]fleet.MachineStatus) string {
 	if len(machines) == 0 {
 		return "  no machines yet: tenant fleet enroll <name>"
@@ -624,7 +495,7 @@ func listText(machines []fleet.Machine, links map[string]fleet.MachineStatus) st
 	for _, m := range machines {
 		state := string(m.State)
 		if m.Wipe {
-			state = "removed" // revoked, and wipes itself when it next connects
+			state = "removed"
 		}
 		line := fmt.Sprintf("  %-20s %-10s", fleetName(m.Name), state)
 		if links != nil {
@@ -635,7 +506,6 @@ func listText(machines []fleet.Machine, links map[string]fleet.MachineStatus) st
 	return strings.Join(append(lines, "  * reported by the machine: its own words, not checked"), "\n")
 }
 
-// linkText is one machine's link as the holder of the fleet sees it.
 func linkText(m fleet.Machine, st fleet.MachineStatus) string {
 	switch {
 	case m.State == fleet.StatePending:
@@ -652,7 +522,6 @@ func linkText(m fleet.Machine, st fleet.MachineStatus) string {
 	return "offline, last seen " + fleetTime(st.Since)
 }
 
-// showText is everything known about one machine.
 func showText(m fleet.Machine, link *fleet.MachineStatus, scheme *approval.Scheme, schemeErr error) string {
 	lines := []string{
 		"Machine " + fleetName(m.Name),
@@ -692,8 +561,6 @@ func showText(m fleet.Machine, link *fleet.MachineStatus, scheme *approval.Schem
 	}
 	return strings.Join(lines, "\n")
 }
-
-// --- the command line ---
 
 func cmdFleet(_ context.Context, args []string) error {
 	if len(args) == 0 {
@@ -768,19 +635,13 @@ func fleetUsage() error {
                           from nothing): give the recovery identity at the terminal or on stdin`)
 }
 
-// fleetCLI is what a `tenant fleet` command works with.
 type fleetCLI struct {
 	c     *commonFlags
 	store *fleet.Store
 	ops   fleetOps
-	pos   []string // the positional arguments
+	pos   []string
 }
 
-// openFleetCLI parses a command's flags and opens the fleet's files. Flags
-// are taken wherever they stand among the arguments (parseInterspersed): the
-// flag package alone stops at the first argument that is not a flag, and a
-// --config after one would be read as an argument, leaving the command to
-// work on the default config dir.
 func openFleetCLI(fs *flag.FlagSet, args []string) (*fleetCLI, error) {
 	c := bindCommon(fs)
 	pos, err := parseInterspersed(fs, args)
@@ -806,20 +667,10 @@ func openFleetCLI(fs *flag.FlagSet, args []string) (*fleetCLI, error) {
 	}}, nil
 }
 
-// fileFleetSchemes is the fleet's approval schemes as the settings file holds
-// them now, for a command-line process: each change is written back to the
-// file, where the running master's settings watcher finds it.
-//
-// ponytail: the settings file has no lock between processes. The file is read
-// again at each save, so this command keeps what the master saved meanwhile;
-// a master that saves its own stale copy inside the few seconds before its
-// watcher reads this change undoes it, and the machine is then refused every
-// call until `tenant fleet permissions <name> --from master`. A lock both
-// writers take, if that is ever seen.
 func fileFleetSchemes(cfgDir, agent string) (*approval.Fleet, error) {
 	stg, err := loadSettings(cfgDir, agent)
 	if err != nil {
-		return nil, err // never written over what could not be read
+		return nil, err
 	}
 	f := approval.NewFleet(categorize)
 	_, problems := f.Load(stg.FleetSchemes, stg.FleetRules)
@@ -828,7 +679,6 @@ func fileFleetSchemes(cfgDir, agent string) (*approval.Fleet, error) {
 		fmt.Fprintln(fleetNotes, "note: "+strings.Join(problems, "\nnote: "))
 	}
 	var mu sync.Mutex
-	// Each hook reads the file again and writes its own two keys over it.
 	save := func(set func(stg *settings)) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -847,19 +697,10 @@ func fileFleetSchemes(cfgDir, agent string) (*approval.Fleet, error) {
 	return f, nil
 }
 
-// fleetNotes is where a command writes what is not its result: instructions,
-// notes, a prompt. A person reads them; a script that takes the command's
-// standard output (the enrollment code) does not get them. The command-line
-// process writes here, and the terminal app only while it has handed the
-// terminal to init's recovery step (/fleet init); serve never does.
 var fleetNotes io.Writer = os.Stderr
 
-// fleetAsk is how a command asks the operator; tests replace it.
 var fleetAsk = terminalAsk
 
-// terminalAsk reads one line the operator types at the terminal. It refuses a
-// standard input that is not a terminal: what it asks for is a person's
-// answer, and a command run by a script or by the agent has no person at it.
 func terminalAsk(prompt string) (string, error) {
 	if fd := os.Stdin.Fd(); !isatty.IsTerminal(fd) && !isatty.IsCygwinTerminal(fd) {
 		return "", errors.New("this needs a person at a terminal: standard input is not one")
@@ -872,17 +713,11 @@ func terminalAsk(prompt string) (string, error) {
 	return strings.TrimSpace(line), nil
 }
 
-// fleetInitWait is how long init and enroll wait for a running Tenant to take
-// the fleet before they say that none has.
 var fleetInitWait = 2*settingsWatchInterval + 2*time.Second
 
-// holderLine says which process holds the fleet in cfgDir, waiting up to
-// wait for one to take it.
 func holderLine(cfgDir string, wait time.Duration) string {
 	deadline := time.Now().Add(wait)
 	for {
-		// A holder takes the lock first and records who and where it is a
-		// moment later: the line waits for that record while the wait lasts.
 		h, held := fleet.CurrentHolder(cfgDir)
 		if held && (h.PID != 0 && h.Address != "" || !time.Now().Before(deadline)) {
 			return strings.TrimPrefix((&fleet.HeldError{Holder: h}).Error(), "fleet: ")
@@ -895,9 +730,6 @@ func holderLine(cfgDir string, wait time.Duration) string {
 	}
 }
 
-// fleetDefaultAddresses guesses what a machine can dial to reach a master
-// listening on listen: the bind host if it names one, else this computer's
-// name and its IPv4 addresses. A machine tries each in turn.
 func fleetDefaultAddresses(listen string) []string {
 	host, port, err := net.SplitHostPort(listen)
 	if err != nil || port == "0" {
@@ -918,21 +750,14 @@ func fleetDefaultAddresses(listen string) []string {
 	}
 	var out []string
 	for _, h := range hosts {
-		if fleetName(h) == h && len(out) < 16 { // a name or an IPv4 address fleet.json takes
+		if fleetName(h) == h && len(out) < 16 {
 			out = append(out, net.JoinHostPort(h, port))
 		}
 	}
 	return out
 }
 
-// initFleet makes this Tenant a master if it is not one, and sets what the
-// operator passed. It is what `tenant fleet init` does, what enroll does
-// first, and what /fleet init and the Fleet page's Set up the fleet do in a
-// running Tenant (o and lc are then its own). by says who asked, for the
-// Security record ("" at a terminal). created reports that the identity was
-// made now.
 func initFleet(o fleetOps, lc *launchConfig, listen string, addresses []string, by string) (id fleet.Identity, created bool, err error) {
-	// Before anything is made: a refused address leaves no half-made fleet.
 	if err := fleet.CheckAddresses(addresses); err != nil {
 		return id, false, err
 	}
@@ -940,23 +765,14 @@ func initFleet(o fleetOps, lc *launchConfig, listen string, addresses []string, 
 		if _, _, err := net.SplitHostPort(listen); err != nil {
 			return id, false, fmt.Errorf("--listen %s is not a host:port address", fleetQuote(listen))
 		}
-		// Before the identity: a running master starts its listener the moment
-		// it sees one, on the address config.json names then.
 		if err := persistLaunchConfig(o.cfgDir, lc, func(lc *launchConfig) { lc.Fleet.Listen = listen }); err != nil {
 			return id, false, err
 		}
 	}
 	path := fleet.MasterIdentityPath(o.cfgDir)
-	// ponytail: two inits at the same instant could each mint an identity and
-	// the second replace the first; take fleet.json's lock around this if
-	// init is ever scripted in parallel.
 	if id, err = fleet.LoadMasterIdentity(o.cfgDir); errors.Is(err, fs.ErrNotExist) {
 		if id, err = fleet.MintIdentity(path); err == nil {
 			created = true
-			// A new master, which no machine of an earlier fleet.json would
-			// dial: a store of a running Tenant that read that file and now
-			// finds it gone is told that is meant, so the fleet starts over
-			// here and now, not at the next start.
 			o.store.Forget()
 			detail := "certificate " + id.Fingerprint
 			if by != "" {
@@ -968,9 +784,6 @@ func initFleet(o fleetOps, lc *launchConfig, listen string, addresses []string, 
 	if err != nil {
 		return id, false, err
 	}
-	// The fleet key every machine's memory is encrypted to (TEN-532). A fleet
-	// made before there was one gets it now. The recovery key needs a person
-	// at a terminal and is init's own step (ensureRecovery), not enroll's.
 	if err := ensureFleetKey(o.cfgDir); err != nil {
 		return id, created, err
 	}
@@ -987,7 +800,6 @@ func initFleet(o fleetOps, lc *launchConfig, listen string, addresses []string, 
 			return id, created, err
 		}
 	}
-	// The fleet log, written before this returns so a command's line is kept.
 	switch now, _ := o.store.Addresses(); {
 	case created:
 		_ = fleet.Initialised.Audit(context.Background(), "certificate", id.Fingerprint, "listen", cmp.Or(lc.Fleet.Listen, defaultFleetListen),
@@ -998,8 +810,6 @@ func initFleet(o fleetOps, lc *launchConfig, listen string, addresses []string, 
 	return id, created, nil
 }
 
-// initSaid is what init says of the fleet it made or found: its certificate,
-// where its port listens, what its machines dial and how its key is kept.
 func initSaid(o fleetOps, lc *launchConfig, id fleet.Identity, created bool) string {
 	var b strings.Builder
 	if created {
@@ -1045,10 +855,6 @@ func fleetInitCmd(args []string) error {
 	return recErr
 }
 
-// ensureFleetKey makes the fleet key if the fleet has none: sealed by the
-// operating system's secret protector where there is one, an owner-only file
-// otherwise (shadow.CreateKey). A key that is there is left as it is: a
-// second one would orphan every snapshot made under the first.
 func ensureFleetKey(cfgDir string) error {
 	k, err := shadow.CreateKey(fleet.KeyPath(cfgDir))
 	if errors.Is(err, shadow.ErrKeyExists) {
@@ -1060,8 +866,6 @@ func ensureFleetKey(cfgDir string) error {
 	return k.Close()
 }
 
-// fleetKeyWords says how the fleet key is kept, for init's summary.
-// It reads nothing of the file: the key is never read but into locked memory.
 func fleetKeyWords(cfgDir string) string {
 	if _, err := os.Lstat(fleet.KeyPath(cfgDir)); err != nil {
 		return "missing: " + err.Error()
@@ -1072,13 +876,8 @@ func fleetKeyWords(cfgDir string) string {
 	return "an owner-only file (" + fleet.KeyPath(cfgDir) + "): this system has no secret protector Tenant can use"
 }
 
-// recoveryTerminal is where init shows the recovery identity, once, and
-// reads it back. Tests replace openRecoveryTerminal.
 type recoveryTerminal struct {
-	// out is the terminal's screen.
-	out io.Writer
-	// read is one line typed at the terminal, not echoed, moved into locked
-	// memory; nil when the line was empty.
+	out  io.Writer
 	read func() (*secrets.LockedBuffer, error)
 }
 
@@ -1094,25 +893,14 @@ var openRecoveryTerminal = func() (*recoveryTerminal, error) {
 			clear(line)
 			return nil, err
 		}
-		return secrets.NewLockedBuffer(line) // which zeroes line
+		return secrets.NewLockedBuffer(line)
 	}}, nil
 }
 
-// errRecoveryNotSetUp ends an init that did all the rest and could not make
-// the recovery key: init exits 1, so nothing takes the fleet for finished.
 var errRecoveryNotSetUp = errors.New("the fleet is set up but its machines' memory is not: the recovery key needs a person at a terminal. Run `tenant fleet init` there")
 
-// recoveryTries is how many times the operator may give the identity back.
 const recoveryTries = 3
 
-// ensureRecovery makes the fleet's recovery key if it has none, at a
-// terminal: the identity is
-// shown once, from locked memory and nowhere else, and the operator gives it
-// back; only once a test decryption opens with what they gave is the public
-// half recorded in fleet.json. Without a terminal nothing is shown, nothing
-// is recorded, and errRecoveryNotSetUp says so: the identity is never
-// written to a pipe or a log. A wrong identity or a cancel records nothing,
-// and the identity shown is void.
 func ensureRecovery(store *fleet.Store) error {
 	rec, proven, err := store.Recovery()
 	switch {
@@ -1165,10 +953,6 @@ func ensureRecovery(store *fleet.Store) error {
 	return errRecoveryNotSetUp
 }
 
-// proveRecovery is init on a fleet whose recovery key was recorded and never
-// proven (doctor warns of it): the operator gives the identity they kept, and
-// only a test decryption that opens with it records the proof. Nothing new
-// is made and nothing is shown.
 func proveRecovery(store *fleet.Store, recipient string) error {
 	tty, err := openRecoveryTerminal()
 	if err != nil {
@@ -1196,15 +980,6 @@ func proveRecovery(store *fleet.Store, recipient string) error {
 	return errRecoveryNotSetUp
 }
 
-// fleetRecoverCmd is `tenant fleet recover <name> [--was ID]`: the operator
-// brings the fleet's recovery identity (of the fleet the machine's copies
-// were made under) so that the machine's memory, made under another fleet
-// key, is read and becomes its memory here. The machines' links and memory
-// are held by the running Tenant, so this hands the identity to it, as
-// `tenant fleet update` hands it an update: POST /fleet/recover with the
-// dashboard's token, the identity the request's body. The identity is read
-// at a terminal without being shown, or from the first line of standard
-// input; never from an argument.
 func fleetRecoverCmd(args []string) error {
 	fs := flag.NewFlagSet("fleet recover", flag.ContinueOnError)
 	was := fs.String("was", "", "the id the machine had under the master that made its copies (`tenant child status` on a re-homed machine names it)")
@@ -1220,8 +995,6 @@ func fleetRecoverCmd(args []string) error {
 	if err != nil {
 		return err
 	}
-	// Where it would go is settled before the identity is read, and before
-	// anything is sent: plain HTTP only to this computer.
 	base := attachBaseURL(*hub, cli.c.lc)
 	if err := recoverHubSafe(base); err != nil {
 		return exitError{2, err.Error()}
@@ -1264,14 +1037,8 @@ func fleetRecoverCmd(args []string) error {
 	return nil
 }
 
-// fleetRecoverTransport is what fleet recover sends with; nil is the
-// default. Tests replace it.
 var fleetRecoverTransport http.RoundTripper
 
-// recoverHubSafe allows the recovery identity to go to base only where
-// nobody on the way can read it: an https:// address, or plain http to this
-// computer (an IP that is loopback, or a name every address of which is).
-// It reads every machine's memory, and with it a copy could be forged.
 func recoverHubSafe(base string) error {
 	u, err := url.Parse(base)
 	if err == nil && u.Scheme == "https" && u.Host != "" {
@@ -1305,9 +1072,6 @@ func recoverHubSafe(base string) error {
 	return nil
 }
 
-// readRecoveryInput reads the recovery identity for fleet recover: at a
-// terminal without echo, else the first line of standard input. Tests
-// replace it.
 var readRecoveryInput = func() ([]byte, error) {
 	var line []byte
 	if isatty.IsTerminal(os.Stdin.Fd()) || isatty.IsCygwinTerminal(os.Stdin.Fd()) {
@@ -1363,7 +1127,6 @@ func fleetEnrollCmd(args []string) error {
 	w := fleetNotes
 	fmt.Fprintln(w, "\n"+enrollText(e))
 	if *adopt == "" {
-		// A new machine under an old name starts clean unless the operator adopts the old id.
 		if all, err := cli.store.Machines(); err == nil {
 			for _, old := range all {
 				if old.State == fleet.StateRevoked && strings.EqualFold(old.Name, name) {
@@ -1414,7 +1177,6 @@ func fleetShowCmd(args []string) error {
 	return nil
 }
 
-// show is showText with the machine's scheme looked up.
 func (o fleetOps) show(m fleet.Machine, link *fleet.MachineStatus) string {
 	var text string
 	if f, err := o.schemes(); err != nil {
@@ -1427,7 +1189,6 @@ func (o fleetOps) show(m fleet.Machine, link *fleet.MachineStatus) string {
 	if m.State == fleet.StatePending {
 		return text
 	}
-	// Its memory (TEN-532), above what the machine reports about itself.
 	const reported = "\n  Reported by the machine"
 	if i := strings.Index(text, reported); i >= 0 {
 		return text[:i] + "\n" + memoryLine(o.dataDir, m.ID) + text[i:]
@@ -1462,10 +1223,7 @@ func fleetConfirmCmd(args []string) error {
 		return err
 	}
 	fmt.Println(confirmScreen(m, p))
-	cli.ops.shown = schemeShown(p.Scheme) // what is confirmed is what this screen showed
-	// The digits are typed by a person, at a terminal, after reading the
-	// screen above. There is no flag for them: a command a script or the agent
-	// runs cannot confirm a machine.
+	cli.ops.shown = schemeShown(p.Scheme)
 	code, err := fleetAsk(fmt.Sprintf("\nType the six digits %s shows on its own screen (Enter alone cancels): ", fleetName(m.Name)))
 	if err != nil {
 		return err
@@ -1496,12 +1254,6 @@ func fleetRenameCmd(args []string) error {
 	return nil
 }
 
-// fleetPauseCmd is `tenant fleet pause|resume <name>`: the operator switches
-// a confirmed machine off for now, or on again. While it is paused no call
-// goes to it and its link is refused; its certificate, scheme and memory
-// stay. Tenant pauses a machine itself when its enrollment code is presented
-// a second time (fleetHub.alert); resume is how the operator says the
-// machine is theirs.
 func fleetPauseCmd(pause bool) func(args []string) error {
 	verb, done := "resume", "resumed: calls go to it again, and it may link"
 	if pause {
@@ -1570,8 +1322,6 @@ func fleetRevokeCmd(args []string) error {
 	return nil
 }
 
-// fleetRemoveCmd is `tenant fleet remove <name>`: the machine out of the
-// fleet, and its child told to wipe itself (fleetOps.remove).
 func fleetRemoveCmd(args []string) error {
 	fs := flag.NewFlagSet("fleet remove", flag.ContinueOnError)
 	yes := fs.Bool("yes", false, "remove it without asking")
@@ -1603,18 +1353,11 @@ func fleetRemoveCmd(args []string) error {
 	return nil
 }
 
-// permEdit applies one edit of a scheme, as /permissions spells them: set
-// <category> <mode>, add <pattern> <mode>, rm <pattern>. A pattern may hold
-// spaces (a command rule), so the mode is the last word. cats is nil for a
-// rule set with no categories (the fleet's rules).
 func permEdit(cats *approvalBroker, rules tui.ToolRuleControl, surface string, args []string) (string, error) {
 	usage := errors.New("want: set <category> <mode> | add <pattern> <mode> | rm <pattern>")
 	if len(args) < 2 {
 		return "", usage
 	}
-	// The answer names the mode as it was saved, not as it was typed: a mode is
-	// read leniently (case, surrounding white space), and what was typed is not
-	// echoed to the terminal.
 	saved := func(mode string) string {
 		m, _ := approval.ParseMode(mode)
 		return m.String()
@@ -1646,9 +1389,6 @@ func permEdit(cats *approvalBroker, rules tui.ToolRuleControl, surface string, a
 	return "", usage
 }
 
-// fleetRuleSet is the fleet's rules for new machines as an editor takes them.
-// With o, each change is recorded (fleetOps.auditSettings): a rule that lets a
-// tool run on every machine confirmed from now on is not a quiet change.
 type fleetRuleSet struct {
 	r *toolRules
 	o *fleetOps
@@ -1769,8 +1509,6 @@ func fleetRelayCmd(args []string) error {
 	return nil
 }
 
-// fleetRelaySwitch shows or sets the relays' fleet switches (relay.allow_fleet,
-// imessage.allow_fleet): args is nothing, a relay, or a relay and on|off.
 func fleetRelaySwitch(cfgDir string, lc *launchConfig, args []string) (string, error) {
 	state := func(on bool) string {
 		if on {
@@ -1813,10 +1551,6 @@ func fleetRemoteConfirmCmd(args []string) error {
 	if err != nil {
 		return err
 	}
-	// Turning it on widens who may confirm a machine, so it takes a person at
-	// a terminal, as confirming one does: a command a script or the agent runs
-	// has none, and there is no flag that answers for them (terminalAsk).
-	// Turning it off needs nobody: it only closes.
 	if on, err := parseOnOff(strings.Join(cli.pos, " ")); len(cli.pos) == 1 && err == nil && on {
 		answer, err := fleetAsk("This lets a signed-in dashboard browser on another computer confirm a pending machine, once it gives the sign-in key again.\n" +
 			"Whoever holds that key can then confirm a machine from anywhere the dashboard is reached.\nType on to turn it on (Enter alone cancels): ")
@@ -1835,15 +1569,6 @@ func fleetRemoteConfirmCmd(args []string) error {
 	return nil
 }
 
-// fleetRemoteConfirmSwitch shows or sets fleet.remote_confirm (TEN-545):
-// whether a signed-in dashboard browser that is not on this computer may
-// confirm a pending machine, once it gives the sign-in key again. It is set
-// at this computer, by a person: the command line asks at a terminal before
-// it turns it on (fleetRemoteConfirmCmd), the terminal app takes it from a
-// typed line only, and the dashboard has no switch, so a session elsewhere
-// cannot open the door it then walks through. The file is no better guarded
-// than config.json is: whatever can write that file as this account can set
-// it. The running Tenant reads config.json at each confirmation.
 func fleetRemoteConfirmSwitch(o fleetOps, lc *launchConfig, args []string) (string, error) {
 	state := func(on bool) string {
 		if on {
@@ -1859,15 +1584,11 @@ func fleetRemoteConfirmSwitch(o fleetOps, lc *launchConfig, args []string) (stri
 		if err != nil {
 			return "", err
 		}
-		// Written whatever lc says it is: lc is this process's copy, and
-		// another process may have switched the file since.
 		if err := persistLaunchConfig(o.cfgDir, lc, func(lc *launchConfig) { lc.Fleet.RemoteConfirm = on }); err != nil {
 			return "", err
 		}
 		o.audit(fleet.Machine{Name: "(this master)"}, "remote confirmation turned "+map[bool]string{true: "on", false: "off"}[on],
 			"whether a signed-in dashboard browser on another computer may confirm a machine (fleet.remote_confirm)")
-		// What the file says now, not what was asked: config.json has no lock
-		// between processes, and another save may have landed on top of this one.
 		if now := fleetRemoteConfirmOn(o.cfgDir); now != on {
 			return "", fmt.Errorf("config.json was written, and now says remote confirmation is %s: another process saved it at the same moment. Run this again", map[bool]string{true: "on", false: "off"}[now])
 		}
@@ -1876,14 +1597,6 @@ func fleetRemoteConfirmSwitch(o fleetOps, lc *launchConfig, args []string) (stri
 	return "", errors.New("usage: fleet remote-confirm [on|off]")
 }
 
-// fleetDigitsCmd is `tenant fleet digits [on|off]` (TEN-553): whether a
-// machine that enrolled waits for a person to type its six digits, or is
-// confirmed by its one-time code (the default). Turning the digits on needs
-// nobody: it only closes. Turning them off again takes a person at a
-// terminal, as turning remote confirmation on does: it is the operator who
-// asked for the second step, and a command a script or the agent runs must
-// not take it away. The file is no better guarded than config.json is. The
-// running Tenant reads it at each enrollment.
 func fleetDigitsCmd(args []string) error {
 	cli, err := openFleetCLI(flag.NewFlagSet("fleet digits", flag.ContinueOnError), args)
 	if err != nil {
@@ -1929,10 +1642,6 @@ func fleetDigitsCmd(args []string) error {
 	return errors.New("usage: tenant fleet digits [on|off]")
 }
 
-// fleetConfirmDigits is fleet.confirm as config.json holds it now (TEN-553):
-// whether a machine that enrolled waits for a person to type its six digits.
-// False, the default: its one-time code confirms it. A file that cannot be
-// read, and a value that is not "auto", ask for the digits.
 func fleetConfirmDigits(cfgDir string) bool {
 	lc, err := loadLaunchConfig(cfgDir)
 	if err != nil {
@@ -1942,9 +1651,6 @@ func fleetConfirmDigits(cfgDir string) bool {
 	return mode != "" && mode != "auto"
 }
 
-// fleetRemoteConfirmOn is fleet.remote_confirm as config.json holds it now.
-// A file that cannot be read is off: the door is not left open on the
-// strength of a file nobody can read.
 func fleetRemoteConfirmOn(cfgDir string) bool {
 	lc, err := loadLaunchConfig(cfgDir)
 	return err == nil && lc.Fleet.RemoteConfirm

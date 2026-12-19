@@ -9,7 +9,7 @@ import (
 
 type fakeSecrets struct {
 	views    []ServiceKeyView
-	setCalls []string // "credID=value"
+	setCalls []string
 	rmCalls  []string
 	setErr   error
 }
@@ -58,7 +58,6 @@ func TestKeys_PageListsRows(t *testing.T) {
 	}
 }
 
-// Hostile catalog name must be HTML-escaped, never reflected as live markup.
 func TestKeys_PageEscapesFields(t *testing.T) {
 	fs := &fakeSecrets{views: []ServiceKeyView{
 		{CredID: "x", Name: `<img src=x onerror=alert(1)>`, Category: `</script><b>cat</b>`, Set: true},
@@ -85,8 +84,6 @@ func TestKeys_SetForm(t *testing.T) {
 	}
 }
 
-// C1: a secret smuggled in the QUERY STRING is rejected and never reaches the
-// control; the value appears in no response body or Location header.
 func TestKeys_SetRejectsQueryValue(t *testing.T) {
 	fs := &fakeSecrets{}
 	s := keysServer(fs)
@@ -114,9 +111,6 @@ func TestKeys_SetEmpty(t *testing.T) {
 	}
 }
 
-// C2: a SetSecret error must NOT be reflected (it can carry key fragments) — the
-// flash is a fixed generic string; neither the error text nor the submitted
-// value appears in the response.
 func TestKeys_SetErrorNoLeak(t *testing.T) {
 	fs := &fakeSecrets{setErr: errors.New("upstream rejected key sk-SECRETFRAG")}
 	s := keysServer(fs)
@@ -155,8 +149,6 @@ func TestKeys_FormsNilSafe(t *testing.T) {
 	}
 }
 
-// The rendered page must never carry a populated value attribute on the inputs
-// (write-only): inputs are type=password with no value=.
 func TestKeys_InputsAreWriteOnly(t *testing.T) {
 	fs := &fakeSecrets{views: []ServiceKeyView{{CredID: "openai", Name: "OpenAI", Category: "LLM provider", Set: true}}}
 	s := keysServer(fs)

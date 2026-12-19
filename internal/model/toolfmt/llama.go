@@ -9,21 +9,6 @@ import (
 	"tenant/internal/model"
 )
 
-// Llama implements the Llama 3.1+ tool-call format. Llama uses a
-// special token prefix to mark tool calls in the output:
-//
-//	Model output:
-//	  <|python_tag|>{"name": "search", "parameters": {"q": "go"}}<|eom_id|>
-//
-// Some Llama variants use "parameters" (per the Meta docs), others use
-// "arguments" (OpenAI convention). We accept both.
-//
-// Tool descriptions in the system prompt follow a JSON-schema block:
-//
-//	Tools: You have access to the following functions:
-//	[{"name":"search","description":"...","parameters":{...}}]
-//	When you call a function, output:
-//	<|python_tag|>{"name":"<fn>","parameters":{...}}<|eom_id|>
 type Llama struct{}
 
 func (Llama) Name() string { return "llama" }
@@ -45,8 +30,6 @@ func (Llama) FormatToolPrompt(tools []model.ToolSpec) (string, error) {
 	return b.String(), nil
 }
 
-// llamaCallRE matches one <|python_tag|>{...}<|eom_id|> block. The body
-// may contain {} pairs; we lazy-match up to the closing marker.
 var llamaCallRE = regexp.MustCompile(`(?s)<\|python_tag\|>\s*(\{.*?\})\s*<\|eom_id\|>`)
 
 type llamaCallPayload struct {
@@ -55,12 +38,8 @@ type llamaCallPayload struct {
 	Arguments  json.RawMessage `json:"arguments,omitempty"`
 }
 
-// CleanText is identity: the Llama format has no reasoning/control artifacts
-// to strip for display.
 func (Llama) CleanText(s string) string { return s }
 
-// StripToolCalls removes <|python_tag|>{...}<|eom_id|> blocks from visible text
-// when the safety net extracts them as structured calls.
 func (Llama) StripToolCalls(s string) string {
 	return strings.TrimSpace(llamaCallRE.ReplaceAllString(s, ""))
 }

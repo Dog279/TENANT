@@ -10,9 +10,6 @@ import (
 	"tenant/internal/model"
 )
 
-// TestCompact_VerbatimUserRequestSurvives: even when the summarizer LLM omits
-// the user's ask, the verbatim "## User Requests" block preserves it (TEN-169
-// continuity — the agent must still know "what I asked").
 func TestCompact_VerbatimUserRequestSurvives(t *testing.T) {
 	c := &Compressor{Router: fakeSource{llm: &fakeLLM{summary: "## Resolved\n- something happened"}}, MinMessages: 4}
 	msgs := []working.Message{
@@ -32,9 +29,6 @@ func TestCompact_VerbatimUserRequestSurvives(t *testing.T) {
 	}
 }
 
-// TestCompact_NoCollapseToTwo: a long, tool-heavy session must NOT collapse to
-// [summary]+[1 tail] (the operator's "45 → 2 messages"). The exchange floor
-// keeps several recent complete exchanges.
 func TestCompact_NoCollapseToTwo(t *testing.T) {
 	var msgs []working.Message
 	for i := 0; i < 6; i++ {
@@ -53,9 +47,6 @@ func TestCompact_NoCollapseToTwo(t *testing.T) {
 	}
 }
 
-// TestCompact_TailStartsOnBoundary: the kept tail must begin at a turn boundary,
-// never an orphaned tool result (which would 400). Tiny TailTokens forces the
-// budget clamp; the exchange floor must still keep whole exchanges.
 func TestCompact_TailStartsOnBoundary(t *testing.T) {
 	msgs := []working.Message{
 		{Role: "user", Content: "u0"},
@@ -72,8 +63,6 @@ func TestCompact_TailStartsOnBoundary(t *testing.T) {
 	if err != nil || !changed {
 		t.Fatalf("expected compaction: changed=%v err=%v", changed, err)
 	}
-	// out[0] is the summary (role user); out[1] is the first kept tail message —
-	// it must be a turn boundary (user), not an orphaned tool result.
 	if len(out) < 2 {
 		t.Fatalf("unexpected output length %d", len(out))
 	}

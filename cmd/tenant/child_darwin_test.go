@@ -8,9 +8,6 @@ import (
 	"testing"
 )
 
-// A child's own unit: a LaunchAgent of the account that installed it, or
-// with --system a LaunchDaemon the machine starts at boot as root. Both run
-// `tenant child run` on the child's directory.
 func TestChildUnitDarwin(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -79,12 +76,11 @@ func TestChildUnitDarwin(t *testing.T) {
 	childServiceSeams(t)
 	rec := &cmdRecorder{reply: func(argv []string) (string, error) {
 		if argv[1] == "print" {
-			return "", context.Canceled // not loaded
+			return "", context.Canceled
 		}
 		return "", nil
 	}}
 	rec.install(t)
-	// The daemon's directories must be makeable here: point it at a temp tree.
 	tmp, err := childSpecFor("darwin", "/usr/local/bin/tenant", t.TempDir()+"/child", true)
 	if err != nil {
 		t.Fatal(err)

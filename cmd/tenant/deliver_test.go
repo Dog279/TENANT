@@ -8,7 +8,6 @@ import (
 	"time"
 )
 
-// dmDriver opens "dm-<user>" and runs nothing.
 type dmDriver struct{}
 
 func (dmDriver) serve(context.Context, *relay, func(error)) {}
@@ -16,8 +15,6 @@ func (dmDriver) openDM(_ context.Context, user string) (string, error) {
 	return "dm-" + user, nil
 }
 
-// deliverRig is a router over one Telegram-shaped channel whose sends land
-// in snd, with config.json in a temp dir.
 func deliverRig(t *testing.T, running bool, operator string) (*deliverRouter, *fakeSender, *[]string) {
 	t.Helper()
 	cfgDir := t.TempDir()
@@ -52,7 +49,7 @@ func TestDeliver_FeedAndChannelExactlyOnce(t *testing.T) {
 	if !waitSends(snd, 1, 2*time.Second) {
 		t.Fatal("nothing reached the channel")
 	}
-	time.Sleep(50 * time.Millisecond) // a second send would have landed by now
+	time.Sleep(50 * time.Millisecond)
 	if got := snd.all(); len(got) != 1 || !strings.Contains(got[0], `ran "brief"`) || !strings.Contains(got[0], "Three meetings today.") {
 		t.Errorf("the channel got %q; want the line and the summary, once", got)
 	}
@@ -66,7 +63,7 @@ func TestDeliver_RefusesAChannelThatCannotTakeIt(t *testing.T) {
 	if err := d.SetDeliver("telegram"); err == nil || !strings.Contains(err.Error(), "/telegram on") {
 		t.Errorf("an off channel: %v", err)
 	}
-	d, _, _ = deliverRig(t, true, "") // listening for /start, nobody to send to
+	d, _, _ = deliverRig(t, true, "")
 	if err := d.SetDeliver("telegram"); err == nil || !strings.Contains(err.Error(), "no operator") {
 		t.Errorf("a channel with no operator: %v", err)
 	}
@@ -80,7 +77,6 @@ func TestDeliver_RefusesAChannelThatCannotTakeIt(t *testing.T) {
 
 func TestDeliver_ReadLiveAndFeedOnlyWhenOff(t *testing.T) {
 	d, snd, feed := deliverRig(t, true, "42")
-	// An edit to config.json by hand takes effect on the next result.
 	if err := persistLaunchConfig(d.cfgDir, &launchConfig{}, func(lc *launchConfig) { lc.Deliver = "telegram" }); err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +84,6 @@ func TestDeliver_ReadLiveAndFeedOnlyWhenOff(t *testing.T) {
 	if !waitSends(snd, 1, 2*time.Second) {
 		t.Fatal("a hand edit was not read")
 	}
-	// Turned off since: the result stays on the feed, which says so.
 	if err := d.channel(surfaceTelegram).Disable(); err != nil {
 		t.Fatal(err)
 	}

@@ -16,8 +16,6 @@ var (
 	keyB = strings.Repeat("b2", keyIDBytes)
 )
 
-// opaque is what a child sees of a snapshot: a first line and bytes it
-// cannot read.
 func opaque(keyID string, gen uint64, body string) (Copy, []byte) {
 	blob := append(appendHeader(nil, keyID, gen), "age-encryption.org/v1\n"+body...)
 	return Copy{KeyID: keyID, Gen: gen, Hash: Hash(blob), OK: true}, blob
@@ -41,8 +39,6 @@ func put(t testing.TB, s *ChildStore, keyID string, gen uint64, body string) Cop
 	return c
 }
 
-// gens lists the generations kept under a key, newest first, with a "!" on
-// each one that is damaged.
 func gens(t testing.TB, s *ChildStore, keyID string) string {
 	t.Helper()
 	copies, err := s.List()
@@ -83,12 +79,10 @@ func TestChildStore_KeepsThreeUnderAKey(t *testing.T) {
 	if got := gens(t, s, keyA); got != "3 2 1" {
 		t.Fatalf("after three: %q", got)
 	}
-	// The fourth arrives, its hash checks, the oldest goes.
 	put(t, s, keyA, 4, "memory")
 	if got := gens(t, s, keyA); got != "4 3 2" {
 		t.Fatalf("after the fourth: %q", got)
 	}
-	// Generations need not be consecutive.
 	put(t, s, keyA, 9, "memory")
 	put(t, s, keyA, 40, "memory")
 	if got := gens(t, s, keyA); got != "40 9 4" {
@@ -98,13 +92,11 @@ func TestChildStore_KeepsThreeUnderAKey(t *testing.T) {
 		t.Fatalf("%d files on disk, want 3: %v", n, files(t, s.dir))
 	}
 
-	// What it keeps is what it was given, byte for byte.
 	c, blob := opaque(keyA, 40, "memory")
 	got, err := s.Get(c)
 	if err != nil || !bytes.Equal(got, blob) {
 		t.Fatalf("Get: %v", err)
 	}
-	// Sent again, it is accepted and nothing changes.
 	before := files(t, s.dir)
 	if err := s.Put(c, blob); err != nil {
 		t.Fatalf("the same copy again: %v", err)
@@ -113,8 +105,8 @@ func TestChildStore_KeepsThreeUnderAKey(t *testing.T) {
 		t.Fatalf("the same copy again changed the store: %v", after)
 	}
 	for _, missing := range []Copy{
-		{KeyID: keyA, Gen: 2, Hash: c.Hash},       // pruned
-		{KeyID: keyA, Gen: 40, Hash: keyA + keyA}, // that generation, another hash
+		{KeyID: keyA, Gen: 2, Hash: c.Hash},
+		{KeyID: keyA, Gen: 40, Hash: keyA + keyA},
 		{KeyID: keyB, Gen: 40, Hash: c.Hash},
 		{},
 	} {
@@ -124,8 +116,6 @@ func TestChildStore_KeepsThreeUnderAKey(t *testing.T) {
 	}
 }
 
-// Copies under another key are not counted among the three, and nothing done
-// under one key touches them.
 func TestChildStore_AnotherKeysCopiesAreLeftAlone(t *testing.T) {
 	s := newChildStore(t)
 	old1 := put(t, s, keyB, 7, "the old master's")
@@ -136,8 +126,6 @@ func TestChildStore_AnotherKeysCopiesAreLeftAlone(t *testing.T) {
 	if a, b := gens(t, s, keyA), gens(t, s, keyB); a != "6 5 4" || b != "8 7" {
 		t.Fatalf("keys A and B keep %q and %q", a, b)
 	}
-	// A lower generation under A than B's newest is no step backwards: the
-	// keys do not share a count.
 	keep := put(t, s, keyA, 7, "the new master's")
 	if err := s.Purge(keep); err != nil {
 		t.Fatal(err)
@@ -150,8 +138,6 @@ func TestChildStore_AnotherKeysCopiesAreLeftAlone(t *testing.T) {
 			t.Errorf("the copy under the other key is gone: %v", err)
 		}
 	}
-	// Same generation number under both keys: two copies, neither replaces
-	// the other.
 	if _, err := s.Get(keep); err != nil {
 		t.Error(err)
 	}
@@ -174,7 +160,7 @@ func TestChildStore_PutRefusals(t *testing.T) {
 		want error
 	}{
 		"an older generation":            {Copy{KeyID: keyA, Gen: 2, Hash: Hash(two)}, two, ErrStale},
-		"older than the newest only":     {Copy{KeyID: keyA, Gen: 6, Hash: Hash(six)}, six, nil}, // held: accepted, unchanged
+		"older than the newest only":     {Copy{KeyID: keyA, Gen: 6, Hash: Hash(six)}, six, nil},
 		"a held generation, other bytes": {Copy{KeyID: keyA, Gen: 6, Hash: Hash(sixAgain)}, sixAgain, ErrConflict},
 		"the hash is of other bytes":     {Copy{KeyID: keyA, Gen: 8, Hash: Hash([]byte("x"))}, blob, ErrDamaged},
 		"one byte changed on the way":    {good, append(bytes.Clone(blob[:len(blob)-1]), 'X'), ErrDamaged},
@@ -209,7 +195,6 @@ func TestChildStore_PutRefusals(t *testing.T) {
 			t.Fatalf("%s: a refused Put changed the store: %v", name, after)
 		}
 	}
-	// The child's copy of generation 6 stands.
 	if _, err := s.Get(stands); err != nil {
 		t.Fatal(err)
 	}
@@ -231,8 +216,6 @@ func damage(t testing.TB, s *ChildStore, c Copy) {
 	}
 }
 
-// A damaged copy is listed as such, is not handed out, gives way to the next
-// older one, and is the first to go.
 func TestChildStore_DamagedCopies(t *testing.T) {
 	s := newChildStore(t)
 	put(t, s, keyA, 4, "four")
@@ -245,19 +228,16 @@ func TestChildStore_DamagedCopies(t *testing.T) {
 	if _, err := s.Get(six); !errors.Is(err, ErrNoCopy) {
 		t.Fatalf("Get of the damaged copy: %v", err)
 	}
-	// The master is told, and uses the next older.
 	copies, _ := s.List()
 	if d := Decide(Master{KeyID: keyA, ShadowOK: true}, copies); d.Action != Pull || d.Copy != five {
 		t.Fatalf("Decide with the newest damaged: %+v", d)
 	}
-	// A purge is refused when what it would keep is not intact.
 	if err := s.Purge(six); !errors.Is(err, ErrNoCopy) {
 		t.Fatalf("Purge keeping the damaged copy: %v", err)
 	}
 	if got := gens(t, s, keyA); got != "6! 5 4" {
 		t.Fatalf("the refused purge removed something: %q", got)
 	}
-	// Sent again, the same generation repairs it in place.
 	_, blob := opaque(keyA, 6, "six")
 	if err := s.Put(six, blob); err != nil {
 		t.Fatal(err)
@@ -266,23 +246,17 @@ func TestChildStore_DamagedCopies(t *testing.T) {
 		t.Fatalf("after the repair: %q", got)
 	}
 
-	// A damaged copy does not make a newer intact generation "stale", and it
-	// goes before any intact one does.
 	damage(t, s, six)
 	put(t, s, keyA, 7, "seven")
 	if got := gens(t, s, keyA); got != "7 5 4" {
 		t.Fatalf("with a damaged copy and a fourth: %q", got)
 	}
-	// A damaged copy with a number above everything does not block the next
-	// real generation either.
 	nine := put(t, s, keyA, 9, "nine")
 	damage(t, s, nine)
 	put(t, s, keyA, 8, "eight")
 	if got := gens(t, s, keyA); got != "8 7 5" {
 		t.Fatalf("after a damaged 9 and then 8: %q", got)
 	}
-	// The same generation with other content replaces a damaged one: there
-	// is nothing of the child's to stand.
 	eight, _ := opaque(keyA, 8, "eight")
 	damage(t, s, eight)
 	put(t, s, keyA, 8, "eight, made again")
@@ -299,7 +273,6 @@ func TestChildStore_Purge(t *testing.T) {
 	put(t, s, keyA, 3, "before the forget")
 	four := put(t, s, keyA, 4, "before the forget")
 	put(t, s, keyB, 1, "another key")
-	// A purge for a generation the child was not sent: nothing happens.
 	five, blob := opaque(keyA, 5, "after the forget")
 	for name, keep := range map[string]Copy{
 		"not held":          five,
@@ -319,8 +292,7 @@ func TestChildStore_Purge(t *testing.T) {
 	if a, b := gens(t, s, keyA), gens(t, s, keyB); a != "5" || b != "1" {
 		t.Fatalf("after the purge: A %q, B %q", a, b)
 	}
-	must(t, s.Purge(five)) // again: nothing left to remove
-	// Purging at an older generation leaves the newer ones.
+	must(t, s.Purge(five))
 	put(t, s, keyA, 6, "later")
 	must(t, s.Purge(five))
 	if a := gens(t, s, keyA); a != "6 5" {
@@ -328,8 +300,6 @@ func TestChildStore_Purge(t *testing.T) {
 	}
 }
 
-// A directory someone else has written into: nothing in it is trusted,
-// followed, counted or removed unless it is exactly a copy.
 func TestChildStore_HostileDirectory(t *testing.T) {
 	s := newChildStore(t)
 	real := put(t, s, keyA, 3, "real")
@@ -339,17 +309,17 @@ func TestChildStore_HostileDirectory(t *testing.T) {
 	must(t, os.WriteFile(outside, realBlob, 0o600))
 
 	strays := []string{
-		"notes.txt", ".snap", "x.snap", keyA + ".snap", keyA + ".4.snap", keyA + ".4." + h, // no extension
+		"notes.txt", ".snap", "x.snap", keyA + ".snap", keyA + ".4.snap", keyA + ".4." + h,
 		keyA + ".4." + h + ".snap.tmp", keyA + ".4." + h + ".snap.123.tmp",
 		keyA + ".04." + h + ".snap", keyA + ".+4." + h + ".snap", keyA + ".0." + h + ".snap",
 		keyA + ".4.5." + h + ".snap", keyA + ".-1." + h + ".snap", keyA + ".4e0." + h + ".snap",
-		keyA + ".9223372036854775808." + h + ".snap",  // one past the largest generation
-		keyA + ".18446744073709551616." + h + ".snap", // overflows a uint64
+		keyA + ".9223372036854775808." + h + ".snap",
+		keyA + ".18446744073709551616." + h + ".snap",
 		keyA + ".99999999999999999999999999999999." + h + ".snap",
 		strings.ToUpper(keyA) + ".4." + h + ".snap", keyA + ".4." + strings.ToUpper(h) + ".snap",
 		keyA[:30] + ".4." + h + ".snap", keyA + ".4." + h[:62] + ".snap", keyA + "zz.4." + h + ".snap",
 		" " + keyA + ".4." + h + ".snap", keyA + ".4." + h + ".snapshot",
-		keyA + ".٤." + h + ".snap", // an Arabic-Indic four
+		keyA + ".٤." + h + ".snap",
 		strings.Repeat("a", 200) + ".snap",
 	}
 	for _, name := range strays {
@@ -357,8 +327,6 @@ func TestChildStore_HostileDirectory(t *testing.T) {
 			t.Logf("this system will not create %q: %v", name, err)
 		}
 	}
-	// Right names, wrong things behind them. A plain file is a copy that is
-	// damaged. A directory or a link is not a copy at all.
 	_, linked := opaque(keyB, 3, "linked")
 	must(t, os.WriteFile(outside, linked, 0o600))
 	damagedFiles := map[string]func(path string) error{
@@ -371,7 +339,7 @@ func TestChildStore_HostileDirectory(t *testing.T) {
 				return err
 			}
 			defer f.Close()
-			return f.Truncate(MaxSnapshotBytes + 1) // no gigabyte is written
+			return f.Truncate(MaxSnapshotBytes + 1)
 		},
 	}
 	notFiles := map[Copy]func(path string) error{
@@ -379,9 +347,7 @@ func TestChildStore_HostileDirectory(t *testing.T) {
 		{KeyID: keyA, Gen: 71, Hash: h}: func(p string) error {
 			return errors.Join(os.Mkdir(p, 0o700), os.WriteFile(filepath.Join(p, "x"), realBlob, 0o600))
 		},
-		{KeyID: keyA, Gen: 72, Hash: h}: func(p string) error { return os.Symlink(filepath.Join(s.dir, "gone"), p) },
-		// Followed, this one would verify: its target is the very snapshot
-		// the name describes.
+		{KeyID: keyA, Gen: 72, Hash: h}:           func(p string) error { return os.Symlink(filepath.Join(s.dir, "gone"), p) },
 		{KeyID: keyB, Gen: 3, Hash: Hash(linked)}: func(p string) error { return os.Symlink(outside, p) },
 	}
 	var planted, squatters []Copy
@@ -424,9 +390,6 @@ func TestChildStore_HostileDirectory(t *testing.T) {
 	if after := files(t, s.dir); !slices.Equal(after, before) {
 		t.Fatalf("reading the directory changed it: %v, then %v", before, after)
 	}
-	// The planted generations are all "newer" than the real ones. They are
-	// damaged, so they do not make the next real generation stale; and being
-	// damaged copies under this key, they are the first to go.
 	four := put(t, s, keyA, 4, "the next real one")
 	if _, err := s.Get(real); err != nil {
 		t.Errorf("the real copy is gone: %v", err)
@@ -435,7 +398,6 @@ func TestChildStore_HostileDirectory(t *testing.T) {
 	if got := gens(t, s, keyA); got != "4" {
 		t.Errorf("after a purge: %q", got)
 	}
-	// Nothing that was not a copy was removed, whatever its name.
 	now := files(t, s.dir)
 	for _, name := range before {
 		c, isCopy := parseCopyName(name)
@@ -446,8 +408,6 @@ func TestChildStore_HostileDirectory(t *testing.T) {
 	if raw, err := os.ReadFile(outside); err != nil || !bytes.Equal(raw, linked) {
 		t.Errorf("the file a link pointed at was touched: %v", err)
 	}
-	// A directory squatting on the very name the next copy needs: the copy
-	// cannot be kept, and that is an error, not a silent loss.
 	next, blob := opaque(keyA, 5, "five")
 	must(t, os.Mkdir(filepath.Join(s.dir, next.fileName()), 0o700))
 	if err := s.Put(next, blob); err == nil {
@@ -455,7 +415,6 @@ func TestChildStore_HostileDirectory(t *testing.T) {
 	}
 }
 
-// A child keeps copies under a bounded number of keys.
 func TestChildStore_BoundsTheKeys(t *testing.T) {
 	s := newChildStore(t)
 	for i := range maxKeys {
@@ -465,13 +424,12 @@ func TestChildStore_BoundsTheKeys(t *testing.T) {
 	if err := s.Put(c, blob); err == nil {
 		t.Fatal("a copy under one key too many was accepted")
 	}
-	put(t, s, fmt.Sprintf("%032x", 1), 2, "memory") // a key it already keeps
+	put(t, s, fmt.Sprintf("%032x", 1), 2, "memory")
 	if n := len(files(t, s.dir)); n != maxKeys+1 {
 		t.Fatalf("%d files, want %d", n, maxKeys+1)
 	}
 }
 
-// A Put leaves nothing behind but the copy, and a refused one leaves nothing.
 func TestChildStore_WritesWholeFiles(t *testing.T) {
 	s := newChildStore(t)
 	c := put(t, s, keyA, 1, strings.Repeat("memory ", 10_000))
@@ -486,7 +444,6 @@ func TestChildStore_WritesWholeFiles(t *testing.T) {
 	if got := files(t, s.dir); !slices.Equal(got, []string{c.fileName()}) {
 		t.Fatalf("files after a refused Put: %v", got)
 	}
-	// The directory is gone from under the store: an error, not a panic.
 	must(t, os.RemoveAll(s.dir))
 	if _, err := s.List(); err == nil {
 		t.Error("List of a missing directory: no error")
@@ -513,8 +470,6 @@ func FuzzCopyName(f *testing.F) {
 		if !ok {
 			return
 		}
-		// A name that is read as a copy is that copy's one name: no two files
-		// can be the same copy, and no copy's name leaves the directory.
 		if c.fileName() != name {
 			t.Fatalf("%q was read as the copy that is written %q", name, c.fileName())
 		}

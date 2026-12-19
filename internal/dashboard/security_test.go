@@ -21,8 +21,6 @@ import (
 	"tenant/internal/logs/event"
 )
 
-// security renders the Security records captured, one "id actor@surface
-// k=v…" line each.
 func (c *capture) security() []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -40,8 +38,6 @@ func (c *capture) security() []string {
 	return out
 }
 
-// Sign-in, sign-out, a failed token and the CSRF, host and origin
-// rejections are Security records; a request with no token at all is not.
 func TestAccessSecurityRecords(t *testing.T) {
 	c := installCapture(t)
 	h := authServer("s3cret")
@@ -53,7 +49,7 @@ func TestAccessSecurityRecords(t *testing.T) {
 		}
 		authDo(h, r)
 	}
-	req("GET", "/tools", nil) // no token: not recorded
+	req("GET", "/tools", nil)
 	req("GET", "/tools", func(r *http.Request) { r.Header.Set("Authorization", "Bearer wrong") })
 	req("GET", "/tools", func(r *http.Request) { r.Host = "evil.example" })
 	req("GET", "/tools", func(r *http.Request) { r.Header.Set("Origin", "https://evil.example") })
@@ -65,7 +61,7 @@ func TestAccessSecurityRecords(t *testing.T) {
 		r.RemoteAddr = "10.0.0.9:5555"
 		s.handleLogin(httptest.NewRecorder(), r)
 	}
-	for _, cookie := range []string{"", "stale", "s3cret", testSession} { // only the signed-in one is the operator's
+	for _, cookie := range []string{"", "stale", "s3cret", testSession} {
 		r := httptest.NewRequest("POST", "/auth/logout", nil)
 		r.RemoteAddr = "10.0.0.9:5555"
 		if cookie != "" {
@@ -88,14 +84,8 @@ func TestAccessSecurityRecords(t *testing.T) {
 	}
 }
 
-// ---- TEN-213: the route inventory and the sweeps over it ----
-
-// routeRe reads a mounted route: every one is a literal "METHOD /pattern" in
-// a HandleFunc call (mountedRoutes fails on any other kind of registration).
 var routeRe = regexp.MustCompile(`HandleFunc\("([A-Z]+) ([^"]+)"`)
 
-// mountedRoutes is every "METHOD /pattern" the dashboard serves, read from
-// this package's sources and the log book API's, which it mounts.
 func mountedRoutes(t *testing.T) []string {
 	t.Helper()
 	var out []string
@@ -130,8 +120,6 @@ func mountedRoutes(t *testing.T) []string {
 
 var wildcard = regexp.MustCompile(`\{[^}]*\}`)
 
-// routePath is pattern's path with each wildcard filled with v ({$} with
-// nothing).
 func routePath(pattern, v string) string {
 	return wildcard.ReplaceAllStringFunc(pattern, func(w string) string {
 		if w == "{$}" {
@@ -141,17 +129,11 @@ func routePath(pattern, v string) string {
 	})
 }
 
-// confirmGate is when a route asks for its confirm step (DESIGN.md §5, D2):
-// the forms that meet it (428 without confirm=yes) and the ones that go
-// straight through. arm, when set, puts a server in the state where the
-// form it returns meets the step too.
 type confirmGate struct {
 	confirms, passes []url.Values
 	arm              func(*Server) url.Values
 }
 
-// everyField sets every form field a dashboard handler reads to a value that
-// asks for more: a route without a step must not grow one, whatever it's sent.
 var everyField = func() url.Values {
 	v := url.Values{}
 	for _, k := range requestFields {
@@ -160,9 +142,6 @@ var everyField = func() url.Values {
 	return v
 }()
 
-// requestFields is every form field and query parameter a handler reads by
-// name, read from the same sources as mountedRoutes, so a new one is swept
-// without anyone listing it.
 var requestFields = func() []string {
 	re := regexp.MustCompile(`(?:FormValue\(|\.Get\(|\.Has\(|bodyOnly\(r, |flag\(\w+, |number\([^,()]+(?:\(\))?, )"([a-z][a-z_]*)"`)
 	var files []string
@@ -190,19 +169,11 @@ var requestFields = func() []string {
 }()
 
 var (
-	always = confirmGate{confirms: []url.Values{{}}}
-	// noStep: it tightens, can be undone on the page, or typing it is the
-	// friction (D3). /api/* is a JSON client acting deliberately (D2).
-	noStep = confirmGate{passes: []url.Values{{}, everyField}}
-	// ownStep: the route draws its own second step, a page the server
-	// renders that names how many machines and which (TEN-546, 2.6.1), so it
-	// never answers 428. TestFleetBulkLooseningAsksFirst holds each such route
-	// to its step.
+	always  = confirmGate{confirms: []url.Values{{}}}
+	noStep  = confirmGate{passes: []url.Values{{}, everyField}}
 	ownStep = confirmGate{passes: []url.Values{{}, everyField}}
 )
 
-// unless is confirmUnless(key, safe...): every spelling of "more" meets the
-// step, a missing field too unless "" is safe, and each safe value passes.
 func unless(key string, safe ...string) confirmGate {
 	var g confirmGate
 	for _, v := range append(slices.Clone(moreAliases), "approve_session", "approve_always", "") {
@@ -224,164 +195,121 @@ func unless(key string, safe ...string) confirmGate {
 
 func withArm(g confirmGate, arm func(*Server) url.Values) confirmGate { g.arm = arm; return g }
 
-// reviewedMutations is the TEN-213 ledger: every route that changes
-// something, and when it asks first. A route missing here fails
-// TestRouteInventory until someone decides, and writes down, which it is.
 var reviewedMutations = map[string]confirmGate{
-	// Access (TEN-208): letting someone in, cutting everyone off and loosening
-	// what a channel may do ask first; turning off, asking and blocking don't.
-	"POST /access/imessage/allow":      always,
-	"POST /access/imessage/deny":       {passes: []url.Values{{}, {"handle": {"a@b.c"}}}, arm: lastIMessageContact},
-	"POST /access/imessage/clear":      always,
-	"POST /access/imessage/responder":  unless("on", "", "false", "off"),
-	"POST /access/imessage/passive":    unless("on", "true", "on"),
-	"POST /access/imessage/permission": unless("mode", "ask", "deny"),
-	"POST /access/discord/enable":      unless("on", "", "false", "off"),
-	"POST /access/discord/operator":    always,
-	"POST /access/discord/exec":        unless("on", "", "false", "off"),
-	"POST /access/discord/permission":  unless("mode", "ask", "deny"),
-	// Telegram (TEN-526): Discord's steps.
-	"POST /access/telegram/enable":     unless("on", "", "false", "off"),
-	"POST /access/telegram/operator":   always,
-	"POST /access/telegram/exec":       unless("on", "", "false", "off"),
-	"POST /access/telegram/permission": unless("mode", "ask", "deny"),
-	// Where results go (TEN-527): picked from a list and undone the same
-	// way, and only to a channel already running with your user ID.
-	"POST /access/deliver": noStep,
-	// Helpers (TEN-209): clearing instructions, removing and resetting lose them.
-	"POST /agents/add":    noStep,
-	"POST /agents/edit":   noStep,
-	"POST /agents/soul":   {confirms: []url.Values{{}, {"soul": {"  "}}}, passes: []url.Values{{"soul": {"Be terse."}}}},
-	"POST /agents/remove": always,
-	"POST /agents/reset":  always,
-	// Scheduled jobs.
-	"POST /cron/add":    noStep,
-	"POST /cron/enable": noStep,
-	"POST /cron/delete": always,
-	"POST /cron/run":    noStep,
-	// A webhook for one job (TEN-593): what Run does, with the key; a
-	// payload goes only to a job that cannot run commands.
-	"POST /api/cron/{id}/run": noStep,
-	"POST /cron/exec":         unless("enabled", "", "false"),
-	// Provider keys: storing one is typed; removing it loses it.
-	"POST /settings/keys/set":    noStep,
-	"POST /settings/keys/remove": always,
-	// Quality.
-	"POST /eval/schedule":            noStep,
-	"POST /eval/run":                 noStep,
-	"POST /eval/quality-model":       noStep,
-	"POST /eval/quality-model/clear": noStep,
-	// Remote services: a new one starts at Ask; removing loses its sign-in.
-	"POST /mcp/connect": noStep,
-	"POST /mcp/remove":  always,
-	"POST /mcp/trust":   unless("mode", "ask", "deny"),
-	// Integrations: a repository starts watch-only; write asks first.
-	"POST /integrations/save":                noStep,
-	"POST /integrations/test":                noStep,
-	"POST /integrations/disconnect":          always,
-	"POST /integrations/github/repos/add":    unless("mode", "", "read"),
-	"POST /integrations/github/repos/mode":   unless("mode", "read"),
-	"POST /integrations/github/repos/remove": noStep,
-	// Research (TEN-210, D20): Stop and Delete lose the run.
-	"POST /research/start":   noStep,
-	"POST /research/clarify": noStep,
-	"POST /research/stop":    always,
-	"POST /research/replay":  noStep,
-	"POST /research/delete":  always,
-	// Model: a switch changes every answer; removing loses the setup. An
-	// added model, cloud or on a server, answers nothing until it's used.
-	"POST /models/use":        always,
-	"POST /models/add":        noStep,
-	"POST /models/add-server": noStep,
-	"POST /models/remove":     always,
-	"POST /models/ceiling":    noStep,
-	"POST /models/repeat":     noStep,
-	"POST /models/judge":      noStep, // the judge in the loop: reversible, like the limits (TEN-510)
-	"POST /models/reload":     noStep,
-	// Approvals & safety (TEN-207, D4): Allow is the step; Ask, Deny, Allow
-	// once and "Keep them at Ask" are one tap; pairing's Allow once asks.
-	"POST /safety/mode":           unless("mode", "ask", "deny"),
-	"POST /safety/desktop":        unless("enabled", "", "false"), // computer use on this computer: turning it on asks first
-	"POST /safety/new":            noStep,
-	"POST /safety/approvals/{id}": withArm(unless("decision", "approve", "deny"), pairingRequest),
-	// Fleet (TEN-533): typing a machine's six digits is the step, and the
-	// route takes them from a browser on this computer only. Revoking,
-	// replacing a machine's settings and letting the agent do more on it ask.
-	"POST /fleet/confirm":      noStep,
-	"POST /fleet/add":          noStep, // a code joins nothing until its machine's six digits are typed (TEN-541)
-	"POST /fleet/init":         noStep, // opens the fleet port and nothing else: no machine joins without a code and its six digits
-	"POST /fleet/rename":       noStep,
-	"POST /fleet/desktop":      unless("enabled", "", "false"), // computer use on a machine: turning it on asks first
-	"POST /fleet/revoke":       always,
-	"POST /fleet/remove":       always, // wipes the machine's child and cannot be taken back
-	"POST /fleet/permission":   unless("mode", "ask", "deny"),
-	"POST /fleet/rules/add":    unless("mode", "ask", "deny"),
-	"POST /fleet/rules/remove": always, // unless the rule itself is allow (fleetRuleMode); the harness has none
-	"POST /fleet/scheme":       always,
-	"POST /fleet/update":       always, // restarts the machine's Tenant and ends its background commands (TEN-533)
-	"POST /fleet/recover":      always, // reads a machine's memory with the fleet's recovery identity (TEN-533)
-	// Fleet defaults, groups, many machines (TEN-546): a
-	// signed-in browser only, in the handler (fleetChange). The defaults
-	// move no machine, but Allow, From this Tenant and an allow rule there
-	// ask first, as on one machine. A group's changes move no machine;
-	// deleting one loses it. Apply and a change to many machines draw their
-	// own step, a page naming the machines (fleet_bulk_test.go).
-	"POST /fleet/defaults/permission":   unless("mode", "ask", "deny"),
-	"POST /fleet/defaults/rules/add":    unless("mode", "ask", "deny"),
-	"POST /fleet/defaults/rules/remove": always, // unless the rule itself is allow (fleetDefaultRuleMode); the harness has none
-	"POST /fleet/groups/create":         noStep,
-	"POST /fleet/groups/delete":         always,
-	"POST /fleet/groups/members/add":    noStep,
-	"POST /fleet/groups/members/remove": noStep,
-	"POST /fleet/groups/rules/add":      noStep,
-	"POST /fleet/groups/rules/remove":   noStep,
-	"POST /fleet/groups/apply":          ownStep,
-	"POST /fleet/bulk":                  ownStep,
-	// The Update page. Checking asks the release source and installs
-	// nothing. Starting replaces the binary and starts Tenant again; a
-	// downgrade's step carries its warning. Updating machines draws its own
-	// step, a page naming them, and takes a signed-in browser only
-	// (update.go, fleetChange).
-	"POST /update/check":      noStep,
-	"POST /update/start":      always,
-	"POST /update/fleet":      ownStep,
-	"POST /update/fleet/stop": noStep, // friction on go, never on stop
-	// Sign-in.
-	"POST /auth/login":  noStep,
-	"POST /auth/logout": noStep,
-	// Skills: accepting without you, trusting and forgetting ask first.
-	"POST /skills/auto":   unless("mode", "off"),
-	"POST /skills/accept": noStep,
-	"POST /skills/enable": noStep,
-	"POST /skills/forget": always,
-	"POST /skills/trust":  unless("trusted", "", "false"),
-	// Tools. A switched-on tool still asks through its category's check.
-	"POST /tools/{name}/toggle": noStep,
-	"POST /plugins/toggle":      noStep,
-	"POST /posture":             unless("allow_send", "", "false"),
-	"POST /tools/rules/add":     unless("mode", "ask", "deny"),
-	"POST /tools/rules/remove":  always, // unless the rule itself is allow (ruleMode); the harness has none
-	// Chat.
-	"POST /chat/send":      noStep,
-	"POST /chat/interject": noStep,
-	"POST /chat/stop":      noStep,
-	// Memory: a removed fact comes back from Recently removed.
-	"POST /memory/soul/edit":                  noStep,
-	"POST /memory/facts/resolve":              noStep,
-	"POST /memory/facts/delete":               noStep,
-	"POST /memory/facts/restore":              noStep,
-	"POST /memory/facts/removal":              noStep,
-	"POST /memory/facts/{id}/edit":            noStep,
-	"POST /memory/facts/valid":                noStep,
-	"POST /memory/facts/{id}/restore-version": noStep,
-	// Logs: a reveal is recorded; the Security log refuses to be cleared or
-	// weakened (logs/store/policy.go).
-	"POST /logs/detail/{seq}/reveal": noStep,
-	"POST /logs/views":               noStep,
-	"POST /logs/views/delete":        noStep,
-	"POST /logs/properties":          noStep,
-	"POST /logs/clear":               always,
-	// The JSON API.
+	"POST /access/imessage/allow":                 always,
+	"POST /access/imessage/deny":                  {passes: []url.Values{{}, {"handle": {"a@b.c"}}}, arm: lastIMessageContact},
+	"POST /access/imessage/clear":                 always,
+	"POST /access/imessage/responder":             unless("on", "", "false", "off"),
+	"POST /access/imessage/passive":               unless("on", "true", "on"),
+	"POST /access/imessage/permission":            unless("mode", "ask", "deny"),
+	"POST /access/discord/enable":                 unless("on", "", "false", "off"),
+	"POST /access/discord/operator":               always,
+	"POST /access/discord/exec":                   unless("on", "", "false", "off"),
+	"POST /access/discord/permission":             unless("mode", "ask", "deny"),
+	"POST /access/telegram/enable":                unless("on", "", "false", "off"),
+	"POST /access/telegram/operator":              always,
+	"POST /access/telegram/exec":                  unless("on", "", "false", "off"),
+	"POST /access/telegram/permission":            unless("mode", "ask", "deny"),
+	"POST /access/deliver":                        noStep,
+	"POST /agents/add":                            noStep,
+	"POST /agents/edit":                           noStep,
+	"POST /agents/soul":                           {confirms: []url.Values{{}, {"soul": {"  "}}}, passes: []url.Values{{"soul": {"Be terse."}}}},
+	"POST /agents/remove":                         always,
+	"POST /agents/reset":                          always,
+	"POST /cron/add":                              noStep,
+	"POST /cron/enable":                           noStep,
+	"POST /cron/delete":                           always,
+	"POST /cron/run":                              noStep,
+	"POST /api/cron/{id}/run":                     noStep,
+	"POST /cron/exec":                             unless("enabled", "", "false"),
+	"POST /settings/keys/set":                     noStep,
+	"POST /settings/keys/remove":                  always,
+	"POST /eval/schedule":                         noStep,
+	"POST /eval/run":                              noStep,
+	"POST /eval/quality-model":                    noStep,
+	"POST /eval/quality-model/clear":              noStep,
+	"POST /mcp/connect":                           noStep,
+	"POST /mcp/remove":                            always,
+	"POST /mcp/trust":                             unless("mode", "ask", "deny"),
+	"POST /integrations/save":                     noStep,
+	"POST /integrations/test":                     noStep,
+	"POST /integrations/disconnect":               always,
+	"POST /integrations/github/repos/add":         unless("mode", "", "read"),
+	"POST /integrations/github/repos/mode":        unless("mode", "read"),
+	"POST /integrations/github/repos/remove":      noStep,
+	"POST /research/start":                        noStep,
+	"POST /research/clarify":                      noStep,
+	"POST /research/stop":                         always,
+	"POST /research/replay":                       noStep,
+	"POST /research/delete":                       always,
+	"POST /models/use":                            always,
+	"POST /models/add":                            noStep,
+	"POST /models/add-server":                     noStep,
+	"POST /models/remove":                         always,
+	"POST /models/ceiling":                        noStep,
+	"POST /models/repeat":                         noStep,
+	"POST /models/judge":                          noStep,
+	"POST /models/reload":                         noStep,
+	"POST /safety/mode":                           unless("mode", "ask", "deny"),
+	"POST /safety/desktop":                        unless("enabled", "", "false"),
+	"POST /safety/new":                            noStep,
+	"POST /safety/approvals/{id}":                 withArm(unless("decision", "approve", "deny"), pairingRequest),
+	"POST /fleet/confirm":                         noStep,
+	"POST /fleet/add":                             noStep,
+	"POST /fleet/init":                            noStep,
+	"POST /fleet/rename":                          noStep,
+	"POST /fleet/desktop":                         unless("enabled", "", "false"),
+	"POST /fleet/revoke":                          always,
+	"POST /fleet/remove":                          always,
+	"POST /fleet/permission":                      unless("mode", "ask", "deny"),
+	"POST /fleet/rules/add":                       unless("mode", "ask", "deny"),
+	"POST /fleet/rules/remove":                    always,
+	"POST /fleet/scheme":                          always,
+	"POST /fleet/update":                          always,
+	"POST /fleet/recover":                         always,
+	"POST /fleet/defaults/permission":             unless("mode", "ask", "deny"),
+	"POST /fleet/defaults/rules/add":              unless("mode", "ask", "deny"),
+	"POST /fleet/defaults/rules/remove":           always,
+	"POST /fleet/groups/create":                   noStep,
+	"POST /fleet/groups/delete":                   always,
+	"POST /fleet/groups/members/add":              noStep,
+	"POST /fleet/groups/members/remove":           noStep,
+	"POST /fleet/groups/rules/add":                noStep,
+	"POST /fleet/groups/rules/remove":             noStep,
+	"POST /fleet/groups/apply":                    ownStep,
+	"POST /fleet/bulk":                            ownStep,
+	"POST /update/check":                          noStep,
+	"POST /update/start":                          always,
+	"POST /update/fleet":                          ownStep,
+	"POST /update/fleet/stop":                     noStep,
+	"POST /auth/login":                            noStep,
+	"POST /auth/logout":                           noStep,
+	"POST /skills/auto":                           unless("mode", "off"),
+	"POST /skills/accept":                         noStep,
+	"POST /skills/enable":                         noStep,
+	"POST /skills/forget":                         always,
+	"POST /skills/trust":                          unless("trusted", "", "false"),
+	"POST /tools/{name}/toggle":                   noStep,
+	"POST /plugins/toggle":                        noStep,
+	"POST /posture":                               unless("allow_send", "", "false"),
+	"POST /tools/rules/add":                       unless("mode", "ask", "deny"),
+	"POST /tools/rules/remove":                    always,
+	"POST /chat/send":                             noStep,
+	"POST /chat/interject":                        noStep,
+	"POST /chat/stop":                             noStep,
+	"POST /memory/soul/edit":                      noStep,
+	"POST /memory/facts/resolve":                  noStep,
+	"POST /memory/facts/delete":                   noStep,
+	"POST /memory/facts/restore":                  noStep,
+	"POST /memory/facts/removal":                  noStep,
+	"POST /memory/facts/{id}/edit":                noStep,
+	"POST /memory/facts/valid":                    noStep,
+	"POST /memory/facts/{id}/restore-version":     noStep,
+	"POST /logs/detail/{seq}/reveal":              noStep,
+	"POST /logs/views":                            noStep,
+	"POST /logs/views/delete":                     noStep,
+	"POST /logs/properties":                       noStep,
+	"POST /logs/clear":                            always,
 	"POST /api/memory/soul":                       noStep,
 	"POST /api/memory/facts/resolve":              noStep,
 	"POST /api/memory/facts/{id}/restore":         noStep,
@@ -408,30 +336,20 @@ var reviewedMutations = map[string]confirmGate{
 	"DELETE /api/logbook/alerts/{name}":           noStep,
 }
 
-// lastIMessageContact: removing the only allowed person cuts everyone off.
 func lastIMessageContact(s *Server) url.Values {
 	s.SetAccess(&fakeAccess{view: AccessView{IMessageAvailable: true, Handles: []string{"a@b.c"}, SingleHandle: true}})
 	return url.Values{"handle": {"a@b.c"}}
 }
 
-// pairingRequest: pairing's Allow once asks (D4), for the route's {id}.
 func pairingRequest(s *Server) url.Values {
 	s.SetApprovals(&fakeApprovals{pending: []PendingApproval{{ID: "x", Category: "pairing", Action: "pair", Detail: "PIN 1234"}}})
 	return url.Values{"decision": {"approve"}}
 }
 
-// inventoryServer has every route mounted and no controls: the confirm step
-// belongs to the route, whatever its control.
 func inventoryServer(cfg Config) *Server {
 	return withSession(New(cfg, nil, nil, newFakeMem(), nil, nil))
 }
 
-// sendForm serves one form request on h, the way a page posts it. A stream
-// that ends only with its context gets 200ms. Any other answer ends by
-// itself: its 10s is only a guard, so a hung handler fails the test rather
-// than the package's timeout. The log book's forms, reads and exports write
-// and query logbook.db, and on a loaded CI runner that outran 200ms, so the
-// store call failed on the test's deadline, not on what it tests.
 func sendForm(h http.Handler, method, target string, form url.Values, set func(*http.Request)) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, target, strings.NewReader(form.Encode()))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -439,7 +357,6 @@ func sendForm(h http.Handler, method, target string, form url.Values, set func(*
 		set(r)
 	}
 	deadline := 10 * time.Second
-	// isDashboardStream also lists the exports, which are long but finite.
 	if isDashboardStream(r) && r.URL.Path != "/api/events/export" && r.URL.Path != "/api/logbook/audit" {
 		deadline = 200 * time.Millisecond
 	}
@@ -461,11 +378,6 @@ func withField(f url.Values, kv ...string) url.Values {
 	return v
 }
 
-// TestRouteInventory is the ledger's check (TEN-213): every route that
-// changes something is in reviewedMutations and does what it says there, on
-// the real mux. A route that asks first answers 428 without confirm=yes, to
-// every spelling of "more", and goes through with it; one that doesn't never
-// grows a step, whatever it's sent. No GET ever asks.
 func TestRouteInventory(t *testing.T) {
 	s := inventoryServer(Config{})
 	seen := map[string]bool{}
@@ -519,8 +431,6 @@ func TestRouteInventory(t *testing.T) {
 	}
 }
 
-// envelope is what secure() refused a request for, as its Security record
-// says it ("" when the request got through to a handler).
 func envelope(rec *httptest.ResponseRecorder) string {
 	for reason, msg := range map[string]string{"host": "unrecognized dashboard host", "origin": "cross-origin request rejected",
 		"token": "missing or invalid bearer token", "csrf": "CSRF validation failed",
@@ -534,7 +444,6 @@ func envelope(rec *httptest.ResponseRecorder) string {
 
 func signedIn(r *http.Request) { r.AddCookie(&http.Cookie{Name: dashCookieName, Value: testSession}) }
 
-// from is a signed-in browser's request sent by a page at origin.
 func from(origin string) func(*http.Request) {
 	return func(r *http.Request) { signedIn(r); r.Header.Set("Origin", origin) }
 }
@@ -543,13 +452,6 @@ func bearer(key string) func(*http.Request) {
 	return func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+key) }
 }
 
-// TestEveryMutationRefusesCSRF sends every route that changes something
-// through the production chain (served()) the ways another page could: signed
-// out, with the sign-in cookie but no Origin, from another port on this host,
-// from another site, from an opaque origin (Origin: null), and through a
-// rebinding host. secure() refuses each before any handler runs and files its
-// Security record. Only this page's own Origin, or the bearer key, gets
-// through.
 func TestEveryMutationRefusesCSRF(t *testing.T) {
 	c := installCapture(t)
 	s := inventoryServer(Config{Addr: "example.com", Auth: "s3cret"})
@@ -559,7 +461,7 @@ func TestEveryMutationRefusesCSRF(t *testing.T) {
 		if method == http.MethodGet {
 			continue
 		}
-		withSession(s) // this page's own /auth/logout ends it
+		withSession(s)
 		path := routePath(pattern, "x")
 		for _, tc := range []struct {
 			name   string
@@ -575,7 +477,7 @@ func TestEveryMutationRefusesCSRF(t *testing.T) {
 			{"rebinding", func(r *http.Request) { from("http://evil.example")(r); r.Host = "evil.example" }, http.StatusForbidden, "host"},
 		} {
 			if tc.reason == "token" && (pattern == "/auth/login" || pattern == "/auth/logout") {
-				tc.code, tc.reason = http.StatusForbidden, "csrf" // reachable signed out, still never cross-site
+				tc.code, tc.reason = http.StatusForbidden, "csrf"
 			}
 			rec := sendForm(h, method, path, everyField, tc.set)
 			if rec.Code != tc.code || envelope(rec) != tc.reason {
@@ -595,7 +497,6 @@ func TestEveryMutationRefusesCSRF(t *testing.T) {
 	}
 }
 
-// countSecurity counts the Security records holding every part.
 func (c *capture) countSecurity(parts ...string) int {
 	n := 0
 	for _, l := range c.security() {
@@ -610,16 +511,11 @@ func (c *capture) countSecurity(parts ...string) int {
 	return n
 }
 
-// navigate is a person opening the page in a browser.
 func navigate(r *http.Request) {
 	r.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
 	r.Header.Set("Sec-Fetch-Mode", "navigate")
 }
 
-// TestUnauthenticatedGETSweep opens every GET route signed out, with a stale
-// sign-in and with a wrong key: a person is sent to the sign-in form, and a
-// script, Datastar and a stream get 401. No route answers 200 but the two
-// open ones: the liveness probe and the sign-in form.
 func TestUnauthenticatedGETSweep(t *testing.T) {
 	s := inventoryServer(Config{Addr: "example.com", Auth: "s3cret"})
 	h := s.served()
@@ -668,11 +564,6 @@ func TestUnauthenticatedGETSweep(t *testing.T) {
 	}
 }
 
-// TestAuthHeadersAndSignInRedirect: every answer, from every route, signed
-// in or out, refuses framing, runs no script but the dashboard's own (D31),
-// keeps its Referer same-origin and is never sniffed; a person opening a page
-// signed out is sent to the sign-in form, while the API and streams get 401,
-// and only GET /healthz is open (HEAD needs the key, as a monitor must know).
 func TestAuthHeadersAndSignInRedirect(t *testing.T) {
 	s := inventoryServer(Config{Addr: "example.com", Auth: "s3cret"})
 	h := s.served()
@@ -715,10 +606,6 @@ func TestAuthHeadersAndSignInRedirect(t *testing.T) {
 	}
 }
 
-// A reveal shows an event's sensitive values to the signed-in operator on
-// this page, or to the bearer key, and files one FieldRevealed record per
-// reveal. Signed out, from another page or with a wrong key it shows
-// nothing and files nothing; the page's GETs never reveal (TEN-213).
 func TestLogsRevealNeedsSignInAndThisPage(t *testing.T) {
 	s, _, st := logsBook(t)
 	evs := commit(t, st, event.Event{Log: "dashboard", Provider: "dashboard", ID: 2001, Level: event.Warning, Msg: "HTTP server: tls",
@@ -735,8 +622,6 @@ func TestLogsRevealNeedsSignInAndThisPage(t *testing.T) {
 			r.Header.Set("Origin", origin)
 		}
 	}
-	// A reveal files FieldRevealed (4904); an export files LogExported (4903),
-	// which says it carried the sensitive values.
 	reveals := func() int {
 		n := len(security(t, st, 4904))
 		for _, e := range security(t, st, 4903) {
@@ -760,7 +645,7 @@ func TestLogsRevealNeedsSignInAndThisPage(t *testing.T) {
 		}
 		for _, p := range reads {
 			if name == "no Origin" {
-				continue // a signed-in read with no Origin is this page's own
+				continue
 			}
 			if rec := sendForm(h, http.MethodGet, p, nil, set); envelope(rec) == "" || strings.Contains(rec.Body.String(), "the secret payload") {
 				t.Errorf("GET %s, %s: %d, want refused", p, name, rec.Code)
@@ -788,13 +673,6 @@ func TestLogsRevealNeedsSignInAndThisPage(t *testing.T) {
 	}
 }
 
-// TestSecretsNeverFromQuery: every place a secret is typed takes it from the
-// form's body only (F2), through the production chain. One in the URL, where
-// history and proxy logs keep it, is refused before any control or
-// comparison sees it, logged as KeyInURL and never echoed; one in the body is
-// taken, and no page shows it back. A control's failure, which can quote the
-// secret, reaches the log masked and the page as a fixed message (F3). No
-// record carries a secret in the clear.
 func TestSecretsNeverFromQuery(t *testing.T) {
 	const secret = "sk-SENTINEL-7f3"
 	c := installCapture(t)
@@ -834,7 +712,6 @@ func TestSecretsNeverFromQuery(t *testing.T) {
 			t.Errorf("%s shows the saved secret back", in.page)
 		}
 	}
-	// The sign-in key: in the URL it signs nobody in, in the body it does.
 	origin := func(r *http.Request) { r.Header.Set("Origin", "http://example.com") }
 	if rec := sendForm(h, http.MethodPost, "/auth/login?token=s3cret", url.Values{"token": {"s3cret"}}, origin); rec.Code != http.StatusBadRequest ||
 		len(rec.Result().Cookies()) != 0 || strings.Contains(answer(rec), "s3cret") {
@@ -853,7 +730,6 @@ func TestSecretsNeverFromQuery(t *testing.T) {
 		t.Errorf("KeyInURL records = %d, want %d:\n%s", inURL, len(intakes)+1, strings.Join(c.lines(), "\n"))
 	}
 
-	// A control that fails quoting the secret.
 	keys.setErr = errors.New("bad key " + secret)
 	s.SetModels(&failingModelCtl{})
 	s.SetIntegrations(&failingIntegrations{fakeIntegrationsCtl{fields: brave}})
@@ -887,16 +763,10 @@ func TestSecretsNeverFromQuery(t *testing.T) {
 	}
 }
 
-// injection closes a quoted string in a Datastar expression and runs script
-// (F1's payload).
 const injection = `x'"),(window.p=1),('`
 
-// dataAttr is one data-* attribute as a page sends it.
 var dataAttr = regexp.MustCompile(`\s(data-[^\s=>/"']+)=(?:"([^"]*)"|'([^']*)')`)
 
-// injectedExprs lists page's data-* attributes other than data-on* (which
-// html/template escapes as script) whose value, decoded as the browser
-// decodes it before Datastar evaluates it, carries the injection.
 func injectedExprs(page string) []string {
 	var bad []string
 	for _, m := range dataAttr.FindAllStringSubmatch(page, -1) {
@@ -907,10 +777,6 @@ func injectedExprs(page string) []string {
 	return bad
 }
 
-// poison prefixes p to every string reachable from v through this package's
-// and the control package's types (the fakes and the views they return),
-// unexported fields included: a fake's state is what its control reports.
-// Other packages' values (a mutex, a time's location) are left alone.
 func poison(v reflect.Value, p string, seen map[uintptr]bool) {
 	ours := func(t reflect.Type) bool {
 		return t.PkgPath() == "tenant/internal/dashboard" || t.PkgPath() == "tenant/internal/control"
@@ -952,13 +818,6 @@ func poison(v reflect.Value, p string, seen map[uintptr]bool) {
 	}
 }
 
-// TestNoRawInputInDatastarExpressions is F1's sweep (DESIGN.md §8): no text
-// from a request or an agent reaches a Datastar expression other than
-// data-on*. Every GET route is asked with the injection in every path segment
-// and every parameter a handler reads, and each harness page with it in one
-// parameter at a time, from a server with no controls and from one whose
-// fakes hold the injection in every string they report (names, details,
-// reports, goals, log text).
 func TestNoRawInputInDatastarExpressions(t *testing.T) {
 	bare := inventoryServer(Config{})
 	poisoned := harnessServer(t, Config{}, populated, nil)
@@ -1007,9 +866,6 @@ func TestNoRawInputInDatastarExpressions(t *testing.T) {
 	}
 }
 
-// F7: a remote service that fails to connect is logged without its address,
-// which can carry a key (https://…/sse?api_key=…): the url field is masked,
-// and the error, which quotes the address, doesn't repeat it.
 func TestOAuthConnectorURLIsSensitive(t *testing.T) {
 	c := installCapture(t)
 	const addr = "https://mcp.example.com/sse?api_key=SENTINEL-mcp"
@@ -1041,8 +897,6 @@ func TestOAuthConnectorURLIsSensitive(t *testing.T) {
 	}
 }
 
-// failingConnect fails to connect with an error that quotes the address, as
-// mcpremote's does ("mcpremote: connect <url>: …").
 type failingConnect struct {
 	*fakeMCPCtl
 	done chan struct{}

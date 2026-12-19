@@ -74,25 +74,21 @@ type secretStorageAudit struct {
 	DashboardAuth   string `json:"dashboard_auth"`
 }
 
-// executionAudit is where commands run. Backend, Isolation and FilesystemRoot
-// are the local surface's (the TUI, dashboard and serve chat); Surfaces has
-// every exec surface, resolved from exec_profiles and probed on this host.
 type executionAudit struct {
 	Backend        string         `json:"backend"`
-	Isolation      string         `json:"isolation"` // none when its commands run unconfined; unavailable when they don't run
+	Isolation      string         `json:"isolation"`
 	Enabled        bool           `json:"enabled"`
 	ModelBackend   string         `json:"model_backend"`
 	FilesystemRoot string         `json:"filesystem_root"`
 	Surfaces       []surfaceProbe `json:"surfaces"`
 }
 
-// auditExecution fills executionAudit from the live exec profiles.
 func auditExecution(c *commonFlags, enabled bool, modelBackend string) executionAudit {
 	e := executionAudit{Enabled: enabled, ModelBackend: modelBackend}
 	for _, s := range execSurfaces {
 		e.Surfaces = append(e.Surfaces, probeSurface(context.Background(), s, c.cfgDir, c.dataDir))
 	}
-	local := e.Surfaces[0] // execSurfaces starts with local
+	local := e.Surfaces[0]
 	e.Backend = local.Backend
 	switch {
 	case local.unconfined():
@@ -105,10 +101,6 @@ func auditExecution(c *commonFlags, enabled bool, modelBackend string) execution
 	return e
 }
 
-// surfaceAudit is one authority surface: whether it is live, and what its
-// broker would decide per category (TEN-338). Inactive surfaces are listed so
-// the report shows what enabling one would grant; only active ones produce
-// findings.
 type surfaceAudit struct {
 	authoritySurface
 	Preset     string                       `json:"preset"`
@@ -116,22 +108,18 @@ type surfaceAudit struct {
 }
 
 type securityAuditReport struct {
-	Agent     string          `json:"agent"`
-	Listeners []listenerAudit `json:"listeners"`
-	Browser   browserAudit    `json:"browser"`
-	Web       webAudit        `json:"web"`
-	// Permissions is the local surface, as before surfaces were added.
-	Permissions effectivePermissions `json:"permissions"`
-	// ComputerUse is this machine's switch for the screen tools (config.json
-	// `desktop`): what the computer category's mode applies to.
-	ComputerUse   bool                  `json:"computer_use"`
-	Surfaces      []surfaceAudit        `json:"surfaces"`
-	RemoteMCP     remoteMCPAudit        `json:"remote_mcp"`
-	Files         []fileProtectionAudit `json:"file_protection"`
-	SecretStorage secretStorageAudit    `json:"secret_storage"`
-	Execution     executionAudit        `json:"execution"`
-	Logbook       logbookAudit          `json:"logbook"`
-	// ProcessProtection is this process's, as serve's would be (TEN-535).
+	Agent             string                 `json:"agent"`
+	Listeners         []listenerAudit        `json:"listeners"`
+	Browser           browserAudit           `json:"browser"`
+	Web               webAudit               `json:"web"`
+	Permissions       effectivePermissions   `json:"permissions"`
+	ComputerUse       bool                   `json:"computer_use"`
+	Surfaces          []surfaceAudit         `json:"surfaces"`
+	RemoteMCP         remoteMCPAudit         `json:"remote_mcp"`
+	Files             []fileProtectionAudit  `json:"file_protection"`
+	SecretStorage     secretStorageAudit     `json:"secret_storage"`
+	Execution         executionAudit         `json:"execution"`
+	Logbook           logbookAudit           `json:"logbook"`
 	ProcessProtection processProtectionAudit `json:"process_protection"`
 	Findings          []securityFinding      `json:"findings"`
 	Critical          int                    `json:"critical"`
@@ -154,15 +142,12 @@ func cmdSecurityAudit(ctx context.Context, args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	// The audit reports file protection, so resolving the config must not
-	// tighten those files first: reading credentials.json used to harden it
-	// before the checks below ran (TEN-338).
 	c.auditOnly = true
 	if err := c.resolve(); err != nil {
 		return err
 	}
 	applyPluginConfig(c, pf)
-	_, _, _ = loadExecProfilesFromSettings(c.cfgDir, c.dataDir, c.agent) // an unreadable file fails the compose below
+	_, _, _ = loadExecProfilesFromSettings(c.cfgDir, c.dataDir, c.agent)
 	permissions, err := composeEffectivePermissions(c, pf, permissionSurfaceLocal)
 	if err != nil {
 		return fmt.Errorf("compose permissions: %w", err)
@@ -197,7 +182,6 @@ func securityAuditError(report securityAuditReport) error {
 	return fmt.Errorf("security audit found %d critical unsafe configuration(s)", report.Critical)
 }
 
-// composeSurfaceAudits composes every authority surface, active or not.
 func composeSurfaceAudits(c *commonFlags, pf *pluginFlags, goos string) ([]surfaceAudit, error) {
 	var out []surfaceAudit
 	for _, surface := range authoritySurfaces(c.lc, goos) {
@@ -212,8 +196,6 @@ func composeSurfaceAudits(c *commonFlags, pf *pluginFlags, goos string) ([]surfa
 
 func buildSecurityAuditReport(c *commonFlags, pf *pluginFlags, permissions effectivePermissions) securityAuditReport {
 	webEnabled := webFlagsOf(pf).on || toolOverrideEnabled(permissions.ToolOverrides, "web_")
-	// Remote reader is opt-in (default off) since TEN-319; readerEnabled reads
-	// the persisted/env opt-in state.
 	remoteReaderOn := webEnabled && readerEnabled(c.lc)
 	browserNoSandbox := c.lc != nil && c.lc.BrowserNoSandbox
 	listeners := configuredListeners(c.lc)
@@ -281,8 +263,6 @@ func configuredListeners(lc *launchConfig) []listenerAudit {
 	} else {
 		listeners = append(listeners, listenerAudit{Name: "peer", Enabled: false})
 	}
-	// The dashboard's second listener (TEN-544): HTTPS always, behind the
-	// dashboard's own sign-in, so on a non-loopback address it is no finding.
 	if lc.Dashboard.LAN.Enabled {
 		addr := lc.Dashboard.LAN.Addr
 		if addr == "" {
@@ -389,8 +369,6 @@ func evaluateSecurityAudit(report *securityAuditReport) {
 			"commands the execution sandbox refuses re-run outside it without approval, so the sandbox is advisory",
 			"use the safe or balanced preset, or set sandbox to ask/deny")
 	}
-	// The screen reaches everything the other categories guard, and no
-	// sandbox applies to a click. With the switch off the setting waits.
 	if category, ok := report.Permissions.Categories[catComputer]; ok && category.Mode == modeAllow.String() {
 		if report.ComputerUse {
 			add("permissions.computer-allow", "permissions", auditCritical,
@@ -402,8 +380,6 @@ func evaluateSecurityAudit(report *securityAuditReport) {
 				"set computer to ask/deny before switching computer use on")
 		}
 	}
-	// Isolation is the local surface's RESOLVED backend (auditExecution): exec
-	// allowed on a restricted profile, dry run included, is not host exec.
 	if category, ok := report.Permissions.Categories[catExec]; ok && category.Mode == modeAllow.String() && report.Execution.Isolation == "none" {
 		add("permissions.host-exec-allow", "permissions", auditCritical,
 			"host shell execution is allowed without approval and has no isolation boundary",
@@ -441,9 +417,6 @@ func evaluateSecurityAudit(report *securityAuditReport) {
 	report.Safe = report.Critical == 0
 }
 
-// executionFindings warns, once each, about the exec surfaces whose commands
-// run on the host unconfined (with why, when the built-in default fell back),
-// run the sandbox in dry run, or do not run because their backend is missing.
 func executionFindings(surfaces []surfaceProbe, add func(id, area string, severity auditSeverity, summary, remedy string)) {
 	var host, dry, closed []string
 	why := ""
@@ -477,8 +450,6 @@ func executionFindings(surfaces []surfaceProbe, add func(id, area string, severi
 	}
 }
 
-// offsiteRisks are the categories whose "allow" on an offsite surface lets a
-// remote message act on this host, or send data out, with no one approving.
 var offsiteRisks = []struct {
 	category    string
 	severity    auditSeverity
@@ -505,7 +476,6 @@ func surfaceLabel(surface string) string {
 	return surface
 }
 
-// offsiteRemedy points at the setting that produced the allow.
 func offsiteRemedy(surface, category, source string) string {
 	if pattern, ok := strings.CutPrefix(source, "tool rule "); ok {
 		return fmt.Sprintf("remove or narrow the tool rule %q (/permissions rm %s): tool rules apply on every surface", pattern, pattern)
@@ -524,9 +494,6 @@ func offsiteRemedy(surface, category, source string) string {
 	return "set it to ask or deny"
 }
 
-// protectedFileSpotChecks checks every managed secret file (the list doctor and
-// the file tools use, TEN-337), config.json (sensitive while it holds the
-// dashboard token) and the agent's settings file.
 func protectedFileSpotChecks(cfgDir, dataDir, agent string, configContainsSecret bool) []fileProtectionAudit {
 	managed, err := managedSecrets(cfgDir, dataDir)
 	checks := make([]fileProtectionAudit, 0, len(managed)+3)
@@ -542,9 +509,6 @@ func protectedFileSpotChecks(cfgDir, dataDir, agent string, configContainsSecret
 	return checks
 }
 
-// checkFileProtection reports path without changing it. A sensitive file must
-// be owner-only as secrets.Probe verifies it (0600 in a 0700 directory on
-// POSIX, a current-user-only DACL on Windows), and must not be a symlink.
 func checkFileProtection(path string, sensitive bool) fileProtectionAudit {
 	check := fileProtectionAudit{Path: path, Sensitive: sensitive}
 	info, err := os.Lstat(path)

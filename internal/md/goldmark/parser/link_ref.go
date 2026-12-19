@@ -9,8 +9,6 @@ import (
 type linkReferenceParagraphTransformer struct {
 }
 
-// LinkReferenceParagraphTransformer is a ParagraphTransformer implementation
-// that parses and extracts link reference from paragraphs.
 var LinkReferenceParagraphTransformer ParagraphTransformer = &linkReferenceParagraphTransformer{}
 
 func (p *linkReferenceParagraphTransformer) Transform(node *ast.Paragraph, reader text.Reader, pc Context) {

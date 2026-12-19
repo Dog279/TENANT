@@ -11,9 +11,6 @@ import (
 	"tenant/internal/logs/store"
 )
 
-// A log's timed debug switch lets its verbose events past the INFO floor
-// (Log, the slog handler and the emitter), and past its own minimum level,
-// once Reload reads it; other logs' verbose events stay out.
 func TestDebugSwitchLetsOneLogsVerboseEventsThrough(t *testing.T) {
 	h, err := Open(t.TempDir(), Options{})
 	if err != nil {
@@ -27,7 +24,7 @@ func TestDebugSwitchLetsOneLogsVerboseEventsThrough(t *testing.T) {
 	if err := r.SetPolicy(ctx, "discord", store.Policy{MinLevel: event.Warning, OnFull: store.Overwrite}); err != nil {
 		t.Fatal(err)
 	}
-	h.Logf("discord", slog.LevelDebug, "before reload") // the switch isn't read yet
+	h.Logf("discord", slog.LevelDebug, "before reload")
 	h.Reload(ctx)
 	h.Logf("discord", slog.LevelDebug, "via Log")
 	h.Logger("discord").Debug("via slog")
@@ -38,7 +35,7 @@ func TestDebugSwitchLetsOneLogsVerboseEventsThrough(t *testing.T) {
 	}
 	var got []string
 	for _, e := range all(t, r) {
-		if e.Log != "logbook" { // Reload may note low disk space
+		if e.Log != "logbook" {
 			got = append(got, e.Log+": "+e.Msg)
 		}
 	}
@@ -47,8 +44,6 @@ func TestDebugSwitchLetsOneLogsVerboseEventsThrough(t *testing.T) {
 	}
 }
 
-// An outside line keeps its log, level, message, data, trace and activity,
-// and nothing it can't vouch for; it is marked external.
 func TestLogExternal(t *testing.T) {
 	h, err := Open(t.TempDir(), Options{})
 	if err != nil {

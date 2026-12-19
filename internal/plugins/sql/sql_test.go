@@ -44,8 +44,6 @@ func call(name, sql string) model.ToolCall {
 	return model.ToolCall{Name: name, Arguments: b}
 }
 
-// --- classifier ---
-
 func TestClassify(t *testing.T) {
 	cases := []struct {
 		sql  string
@@ -65,7 +63,7 @@ func TestClassify(t *testing.T) {
 		{"CREATE TABLE x (a int)", sqlp.ClassDDL},
 		{"PRAGMA table_info(x)", sqlp.ClassDDL},
 		{"VACUUM", sqlp.ClassDDL},
-		{"GIBBERISH foo", sqlp.ClassDDL}, // unknown verb → fail closed
+		{"GIBBERISH foo", sqlp.ClassDDL},
 	}
 	for _, c := range cases {
 		got, _, reason := sqlp.Classify(c.sql)
@@ -80,37 +78,29 @@ func TestClassify(t *testing.T) {
 }
 
 func TestClassify_InjectionDefenses(t *testing.T) {
-	// multi-statement
 	if _, _, r := sqlp.Classify("SELECT 1; DROP TABLE x"); r == "" {
 		t.Error("multi-statement must be rejected")
 	}
-	// comment-smuggled DROP — comment stripped, leaves DROP → DDL (not Read)
 	c, _, r := sqlp.Classify("SELECT 1 -- harmless\n; DROP TABLE x")
 	if r == "" {
 		t.Errorf("comment-smuggled multi-statement must be rejected (got class %v)", c)
 	}
-	// block comment hiding a second statement
 	if _, _, r := sqlp.Classify("SELECT 1 /* */ ; DELETE FROM x"); r == "" {
 		t.Error("block-comment multi-statement must be rejected")
 	}
-	// a string containing -- must NOT be treated as a comment
 	cl, _, r := sqlp.Classify(`SELECT '--not a comment' AS s`)
 	if r != "" || cl != sqlp.ClassRead {
 		t.Errorf("string with -- mishandled: class=%v reason=%q", cl, r)
 	}
-	// trailing semicolon alone is fine
 	if cl, _, r := sqlp.Classify("SELECT 1;"); r != "" || cl != sqlp.ClassRead {
 		t.Errorf("trailing ; should be OK: class=%v reason=%q", cl, r)
 	}
 }
 
-// --- gate ---
-
 func TestGate_ReadAlways_WriteFlag_DDLConfirm(t *testing.T) {
 	st := mkStore(t)
 	ctx := context.Background()
 
-	// read-only policy
 	ro := sqlp.NewDispatcher(st, sqlp.Policy{})
 	out, isErr, _ := ro.Dispatch(ctx, call("sql_query", "SELECT name FROM products ORDER BY price DESC"))
 	if isErr {
@@ -120,30 +110,25 @@ func TestGate_ReadAlways_WriteFlag_DDLConfirm(t *testing.T) {
 		t.Errorf("query result wrong: %q", out)
 	}
 
-	// write blocked without AllowWrite
 	out, isErr, _ = ro.Dispatch(ctx, call("sql_exec", "DELETE FROM products WHERE id=1"))
 	if !isErr || !strings.Contains(out, "disabled by policy") {
 		t.Fatalf("write must be blocked read-only: isErr=%v %q", isErr, out)
 	}
-	// verify nothing deleted
 	out, _, _ = ro.Dispatch(ctx, call("sql_query", "SELECT COUNT(*) FROM products"))
 	if !strings.Contains(out, "3") {
 		t.Fatalf("rows changed despite blocked write: %q", out)
 	}
 
-	// write allowed with flag
 	rw := sqlp.NewDispatcher(st, sqlp.Policy{AllowWrite: true})
 	out, isErr, _ = rw.Dispatch(ctx, call("sql_exec", "DELETE FROM products WHERE name='Gizmo'"))
 	if isErr || !strings.Contains(out, "affected 1") {
 		t.Fatalf("allowed write failed: isErr=%v %q", isErr, out)
 	}
 
-	// DDL blocked even WITH AllowWrite (needs Confirm)
 	out, isErr, _ = rw.Dispatch(ctx, call("sql_exec", "DROP TABLE products"))
 	if !isErr || !strings.Contains(out, "not confirmed") {
 		t.Fatalf("DDL must need confirm even with AllowWrite: isErr=%v %q", isErr, out)
 	}
-	// table still exists
 	out, isErr, _ = rw.Dispatch(ctx, call("sql_query", "SELECT COUNT(*) FROM products"))
 	if isErr {
 		t.Fatalf("DROP was not actually blocked — table gone: %q", out)
@@ -164,12 +149,8 @@ func TestGate_DDLAllowedWithConfirm(t *testing.T) {
 	}
 }
 
-// --- defense in depth: sql_query refuses non-reads regardless ---
-
 func TestQueryToolRefusesNonRead(t *testing.T) {
 	st := mkStore(t)
-	// Even with AllowWrite=true, sql_query must refuse a DELETE — the
-	// read tool is read-only by construction.
 	d := sqlp.NewDispatcher(st, sqlp.Policy{AllowWrite: true})
 	out, isErr, _ := d.Dispatch(context.Background(), call("sql_query", "DELETE FROM products"))
 	if !isErr || !strings.Contains(out, "only runs read") {
@@ -195,12 +176,7 @@ func TestQueryToolRejectsInjection(t *testing.T) {
 	}
 }
 
-// --- the engine holds the line, not the text classifier ---
-
-// Quoting must be read the way SQLite reads it, or a comment marker inside
-// a quoted name is taken for a comment and what follows it goes unseen.
 func TestClassify_AllQuotingForms(t *testing.T) {
-	// A comment marker inside each kind of quoted run is not a comment.
 	for _, q := range []string{
 		"SELECT 'a--b' AS x",
 		`SELECT "a--b" FROM t`,
@@ -213,7 +189,6 @@ func TestClassify_AllQuotingForms(t *testing.T) {
 			t.Errorf("Classify(%q) = %v, reason %q; want read", q, cl, r)
 		}
 	}
-	// So a statement separator after such a name is still seen.
 	for _, q := range []string{
 		"SELECT 1 AS `a--b`; SELECT 2",
 		"SELECT 1 AS [a--b]; SELECT 2",
@@ -226,8 +201,6 @@ func TestClassify_AllQuotingForms(t *testing.T) {
 	}
 }
 
-// Store.Query is read-only in the engine: a statement that changes the
-// database fails there, whatever a caller classified it as.
 func TestQuery_EngineRefusesAChange(t *testing.T) {
 	st := mkStore(t)
 	ctx := context.Background()
@@ -244,14 +217,11 @@ func TestQuery_EngineRefusesAChange(t *testing.T) {
 	if err != nil || len(res.Rows) != 1 || res.Rows[0][0] != "3" {
 		t.Fatalf("rows changed through Query: %v %v", res, err)
 	}
-	// The connection goes back to the pool writable.
 	if _, err := st.Exec(ctx, "INSERT INTO products (name, price) VALUES ('Y', 2)"); err != nil {
 		t.Fatalf("Exec after Query: %v", err)
 	}
 }
 
-// The plugin serves one database: nothing reaches another file, with or
-// without an approval, and no approval is asked for it.
 func TestExec_NeverLeavesTheDatabase(t *testing.T) {
 	st := mkStore(t)
 	ctx := context.Background()
@@ -276,7 +246,6 @@ func TestExec_NeverLeavesTheDatabase(t *testing.T) {
 	if _, err := os.Stat(other); err == nil {
 		t.Error("a second database file was created")
 	}
-	// And the connection itself refuses ATTACH, under the dispatcher.
 	if _, err := st.Exec(ctx, "ATTACH DATABASE '"+other+"' AS o"); err == nil {
 		t.Error("Store.Exec ran ATTACH; the connection limit must refuse it")
 	}
@@ -286,13 +255,10 @@ func TestExec_NeverLeavesTheDatabase(t *testing.T) {
 	if _, err := os.Stat(other); err == nil {
 		t.Error("a second database file was created under the dispatcher")
 	}
-	// A plain VACUUM is still an ordinary confirmed statement.
 	if out, isErr, _ := d.Dispatch(ctx, call("sql_exec", "VACUUM")); isErr {
 		t.Errorf("plain VACUUM should run once confirmed: %q", out)
 	}
 }
-
-// --- schema + result shaping ---
 
 func TestSchema(t *testing.T) {
 	st := mkStore(t)
@@ -335,8 +301,6 @@ func TestOpen_RejectsNonSQLite(t *testing.T) {
 }
 
 func TestOpen_CreatesMissingParentDirs(t *testing.T) {
-	// Pointing --db at a path whose parent dirs don't exist used to fail with
-	// "unable to open database file"; Open now creates the tree first.
 	dbPath := filepath.Join(t.TempDir(), "nested", "deep", "fresh.db")
 	st, err := sqlp.Open(sqlp.Config{Driver: "sqlite", DSN: dbPath})
 	if err != nil {

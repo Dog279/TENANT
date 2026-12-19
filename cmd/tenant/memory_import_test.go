@@ -9,8 +9,6 @@ import (
 	"tenant/internal/memory/semantic"
 )
 
-// fakeImportEmbedder yields fixed-dimension non-zero vectors (deterministic,
-// offline) — mirrors fakeReembedEmbedder in memory_reembed_test.go.
 type fakeImportEmbedder struct{ dim int }
 
 func (f fakeImportEmbedder) Embed(_ context.Context, texts []string) ([][]float32, error) {
@@ -23,10 +21,6 @@ func (f fakeImportEmbedder) Embed(_ context.Context, texts []string) ([][]float3
 	return out, nil
 }
 
-// sampleMemoryMD is a MEMORY.md-style doc: a heading + index intro prose, a
-// bulleted index (nested bullets), a code fence, a horizontal rule, and blank
-// lines. Exactly 5 importable claims (the prose line + 4 bullets); everything
-// else is scaffolding the importer must skip.
 const sampleMemoryMD = "# Memory Index\n" +
 	"\n" +
 	"Ada is the owner of the Tenant project.\n" +
@@ -89,7 +83,6 @@ func TestImportClaims_InsertsFactsAndSkipsScaffolding(t *testing.T) {
 		if o, ok, err := ss.Origin(ctx, f.ID); err != nil || !ok || o.Job != "import" {
 			t.Errorf("fact %q origin = %+v %v %v, want import", f.Fact, o, ok, err)
 		}
-		// Markdown syntax must be stripped in the stored claim text.
 		for _, bad := range []string{"**", "[docs]", "(https"} {
 			if strings.Contains(f.Fact, bad) {
 				t.Errorf("stored fact leaked markdown %q: %q", bad, f.Fact)
@@ -147,8 +140,6 @@ func TestImportClaims_Idempotent(t *testing.T) {
 		t.Fatalf("first run inserted %d, want 5", first.Inserted)
 	}
 
-	// Second run over the SAME parsed claims: every one already exists →
-	// 0 inserted, all skipped as duplicate, store unchanged.
 	second, err := importClaims(ctx, emb, ss, "main", claims, importParams{EmbedderID: "embedder", Importance: 0.7})
 	if err != nil {
 		t.Fatal(err)

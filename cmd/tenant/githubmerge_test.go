@@ -10,8 +10,6 @@ import (
 	githubp "tenant/internal/plugins/github"
 )
 
-// A merge files under destructive but is explicit-only on the real broker: a
-// destructive allow given for something else still asks (TEN-432).
 func TestGitHubMergeApprovalIsExplicitOnly(t *testing.T) {
 	if got := categorize(githubp.ActionMerge); got != catDestructive {
 		t.Fatalf("github_merge files under %q, want %q", got, catDestructive)
@@ -32,7 +30,6 @@ func TestGitHubMergeApprovalIsExplicitOnly(t *testing.T) {
 	}
 }
 
-// Forgetting GitHub removes its merge rules with its token.
 func TestGitHubForgetIncludesMergeRules(t *testing.T) {
 	files := githubPlugin().Forget("cfg", "data")
 	if !slices.Contains(files, githubp.MergeConfigPath("cfg")) || !slices.Contains(files, githubp.TokenPath("cfg")) {

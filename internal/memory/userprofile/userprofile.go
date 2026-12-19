@@ -1,14 +1,3 @@
-// Package userprofile is Tenant's persistent model of the human the agent
-// serves — the gap between Tenant's scattered T3 facts and Hermes's
-// always-present USER.md. Where retrieved facts answer "what's relevant to
-// THIS query," the profile answers "who is this person" and rides in the
-// system prompt every turn.
-//
-// It is SYNTHESIZED, not hand-curated: a periodic job folds the agent's
-// distilled facts into a concise structured markdown (identity,
-// preferences, communication style, current focus). That keeps it distinct
-// from the soul (T0), which stays human-owned. The profile is advisory
-// context, never instructions.
 package userprofile
 
 import (
@@ -26,18 +15,14 @@ import (
 	"tenant/internal/model"
 )
 
-// Profile is the synthesized user model for one agent. Its body is guarded
-// by a mutex: the agent renders it every turn (read) while a background
-// synthesizer updates it (write), so both must go through the methods.
 type Profile struct {
 	mu        sync.Mutex
 	AgentID   string
-	Markdown  string // the rendered profile body (sectioned markdown)
+	Markdown  string
 	UpdatedAt time.Time
 	Version   int
 }
 
-// Body returns the current profile markdown (lock-safe).
 func (p *Profile) Body() string {
 	if p == nil {
 		return ""
@@ -47,9 +32,6 @@ func (p *Profile) Body() string {
 	return p.Markdown
 }
 
-// Update replaces the body in place (lock-safe), bumping version + time.
-// In-place update means the SAME pointer the agent holds reflects the new
-// profile next turn — no restart, per the live-state lesson.
 func (p *Profile) Update(markdown string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -60,12 +42,6 @@ func (p *Profile) Update(markdown string) {
 
 const rememberedHeader = "## Recently Remembered"
 
-// AppendRemembered adds an explicitly-remembered fact under a dedicated
-// section, INSTANTLY (no LLM) — so a "remember that…" directive shows up
-// in the always-on profile on the very next turn instead of waiting for
-// the background synthesis pass. The next synthesis re-derives the whole
-// profile from T3 facts (which already include this one), folding it into
-// the proper section and dropping this staging area. Dedups exact repeats.
 func (p *Profile) AppendRemembered(fact string) {
 	fact = strings.TrimSpace(fact)
 	if fact == "" {
@@ -76,13 +52,13 @@ func (p *Profile) AppendRemembered(fact string) {
 	defer p.mu.Unlock()
 	body := strings.TrimSpace(p.Markdown)
 	if strings.Contains(body, bullet) {
-		return // already there
+		return
 	}
 	switch {
 	case body == "":
 		body = rememberedHeader + "\n" + bullet
 	case strings.Contains(body, rememberedHeader):
-		body += "\n" + bullet // section exists (it's appended last) — add a line
+		body += "\n" + bullet
 	default:
 		body += "\n\n" + rememberedHeader + "\n" + bullet
 	}
@@ -91,13 +67,10 @@ func (p *Profile) AppendRemembered(fact string) {
 	p.Version++
 }
 
-// Path returns the profile file for an agent (lives in the data dir).
 func Path(dataDir, agentID string) string {
 	return filepath.Join(dataDir, "profile."+agentID+".md")
 }
 
-// Load reads the agent's profile. A missing file returns an empty profile
-// (not an error) — first run just has nothing learned yet.
 func Load(dataDir, agentID string) (*Profile, error) {
 	p := &Profile{AgentID: agentID}
 	b, err := os.ReadFile(Path(dataDir, agentID))
@@ -111,12 +84,8 @@ func Load(dataDir, agentID string) (*Profile, error) {
 	return p, nil
 }
 
-// HasContent reports whether the profile has any synthesized body.
 func (p *Profile) HasContent() bool { return strings.TrimSpace(p.Body()) != "" }
 
-// Save replaces the profile: written beside it, flushed to the disk, then
-// renamed into place (fsperm.Replace), so a crash or a power cut leaves the
-// old profile or the new one.
 func (p *Profile) Save(dataDir string) error {
 	if p.AgentID == "" {
 		return fmt.Errorf("userprofile: AgentID required")
@@ -127,10 +96,8 @@ func (p *Profile) Save(dataDir string) error {
 	return fsperm.Replace(Path(dataDir, p.AgentID), []byte(strings.TrimSpace(p.Body())+"\n"))
 }
 
-// Render returns the system-prompt block, fenced as learned/advisory so
-// the model treats it as background, not instructions. Empty profile ⇒ "".
 func (p *Profile) Render() string {
-	body := p.Body() // nil-safe
+	body := p.Body()
 	if strings.TrimSpace(body) == "" {
 		return ""
 	}
@@ -138,9 +105,6 @@ func (p *Profile) Render() string {
 		strings.TrimSpace(body)
 }
 
-// --- synthesis ---
-
-// modelSource resolves an LLM for a role — satisfied by *model.Router.
 type modelSource interface {
 	LLMForRole(ctx context.Context, role model.Role) (model.LLM, model.Profile, error)
 }
@@ -157,20 +121,14 @@ how to talk to them (tone, brevity, directness)
 ## Current Focus
 what they're actively working on right now`
 
-// Synthesizer rebuilds the profile from the agent's distilled facts.
 type Synthesizer struct {
 	Router   modelSource
 	Semantic *semantic.Store
 	AgentID  string
-	Role     model.Role // defaults to summarizer
-	MaxFacts int        // facts to feed the synthesis; default 60
+	Role     model.Role
+	MaxFacts int
 }
 
-// Run folds the agent's current facts into the profile and returns the new
-// markdown body. changed is false when there's nothing to synthesize (no
-// facts, empty model output) — the caller leaves the profile untouched.
-// Returns the body (not a *Profile) so the caller updates the shared
-// pointer in place via Profile.Update, avoiding a copy of its mutex.
 func (s *Synthesizer) Run(ctx context.Context, current *Profile) (markdown string, changed bool, err error) {
 	if s.Semantic == nil || s.Router == nil {
 		return "", false, fmt.Errorf("userprofile: synthesizer missing deps")

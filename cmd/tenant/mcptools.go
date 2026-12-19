@@ -1,23 +1,5 @@
 package main
 
-// mcptools.go: the agent-facing connector tools — mcp_list / mcp_add /
-// mcp_remove / mcp_trust — the "automated adoption" half of the tool-server
-// story. The agent can now build a Model Context Protocol tool server (any
-// language, Streamable HTTP, on this box or elsewhere), start it, and adopt it
-// into its own tool surface in the same turn:
-//
-//   1. mcp_add <url>  → the operator approves the ADOPTION (permission category
-//      "mcp": ask by default; "allow" makes adoption hands-off, "deny" forbids it),
-//   2. the server's tools come live with trust "ask" — every gated call prompts —
-//   3. and, when the agent asked for trust=allow, the operator gets ONE more
-//      prompt to let that connector's tools run without per-call approval.
-//
-// Trust is live and per connector (mcpremote.Trust*), changeable any time from
-// /mcp trust, the dashboard, or mcp_trust; the connection and its trust are
-// persisted so they come back at the next launch. Everything is gated so a
-// prompt-injected turn can never quietly wire in a server, and the tools are
-// cut from unattended cron runners (notCron).
-
 import (
 	"context"
 	"encoding/json"
@@ -31,7 +13,6 @@ import (
 	"tenant/internal/tui"
 )
 
-// mcpAdopter is the slice of mcpTUIControl the tools drive (a fake in tests).
 type mcpAdopter interface {
 	List() []tui.MCPServerInfo
 	Add(url string) (tui.MCPServerInfo, error)
@@ -42,7 +23,7 @@ type mcpAdopter interface {
 
 type mcpToolPlugin struct {
 	ctl     mcpAdopter
-	confirm func(ctx context.Context, action, detail string) bool // the broker's gate (origin-aware); nil ⇒ fail closed
+	confirm func(ctx context.Context, action, detail string) bool
 	log     *slog.Logger
 }
 
@@ -82,7 +63,6 @@ func (p *mcpToolPlugin) Tools() []model.ToolSpec {
 	}
 }
 
-// ok is the operator gate; a missing confirm hook fails closed.
 func (p *mcpToolPlugin) ok(ctx context.Context, action, detail string) bool {
 	return p.confirm != nil && p.confirm(ctx, action, detail)
 }
@@ -156,7 +136,7 @@ func (p *mcpToolPlugin) add(ctx context.Context, url, trust, reason string) (str
 		return "not approved: the operator declined connecting " + url + ". Do not retry unless they ask you to.", true, nil
 	}
 	info, err := p.ctl.Add(url)
-	if err != nil { // the connector's log has it (its Connection fails)
+	if err != nil {
 		return "connect failed: " + err.Error() + " — is the server running and serving Streamable HTTP at that URL?", true, nil
 	}
 	names := p.ctl.ToolNames(info.Label)

@@ -13,11 +13,6 @@ import (
 	"tenant/internal/selfupdate"
 )
 
-// Where no service manager runs Tenant, an update asks the running serve to
-// start again by itself (serverestart.go). When one takes the request the
-// update goes on to its confirmation, and a version that does not come up is
-// rolled back and the serve asked again. When none takes it, the operator is
-// told what to restart, as before.
 func TestUpdateAsksServeToStartAgain(t *testing.T) {
 	noSigning(t)
 	bin := buildFakeBin(t)
@@ -35,15 +30,15 @@ func TestUpdateAsksServeToStartAgain(t *testing.T) {
 
 	for _, tc := range []struct {
 		name    string
-		hub     string // what /api/status reports after the restart
-		takes   []bool // whether a serve takes each request, in order
+		hub     string
+		takes   []bool
 		askErr  error
 		code    int
 		out     string
 		errText string
 		swapped bool
-		asked   []bool // the now flag of each request made
-		marker  bool   // the update's marker is left
+		asked   []bool
+		marker  bool
 	}{
 		{name: "a serve takes the request and comes up on the new version", hub: "9.9.9", takes: []bool{true},
 			out: "updated 1.0.0 -> 9.9.9", swapped: true, asked: []bool{false}},
@@ -53,13 +48,8 @@ func TestUpdateAsksServeToStartAgain(t *testing.T) {
 			code: 1, errText: "rolled the binary back; if the new version migrated data", asked: []bool{false, true}},
 		{name: "and nothing takes the second request", hub: "1.0.0", takes: []bool{true, false},
 			code: 1, errText: "rolled the binary back (restart failed: nothing took the request to start again)", asked: []bool{false, true}},
-		// A request that cannot be made is a restart that failed: the
-		// previous binary goes back (TEN-636), and serve runs on as it was.
 		{name: "the request cannot be made", hub: "9.9.9", askErr: errors.New("the data folder is read-only"),
 			code: 1, errText: "the data folder is read-only; Tenant was not restarted on 9.9.9, so the previous binary was put back: 1.0.0 is what runs, or starts next", asked: []bool{false}},
-		// Interrupted just after serve took the request: serve starts again
-		// on the new binary, so it is not taken back from under it; the
-		// update says that nothing confirmed it, and its marker stays.
 		{name: "interrupted after serve took the request", hub: "9.9.9", takes: []bool{true}, askErr: context.Canceled,
 			code: 1, errText: "context canceled after serve took the request to start again on 9.9.9: nothing confirmed that it came up; `tenant update --rollback` puts 1.0.0 back",
 			swapped: true, asked: []bool{false}, marker: true},

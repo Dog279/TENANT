@@ -12,10 +12,10 @@ func TestGatedTool_DenyByDefault(t *testing.T) {
 	cases := []struct {
 		readOnly, trust, wantGated bool
 	}{
-		{readOnly: false, trust: false, wantGated: true}, // unannotated, untrusted → gated
-		{readOnly: true, trust: false, wantGated: true},  // read-only but untrusted → still gated
-		{readOnly: false, trust: true, wantGated: true},  // trusted but a write → gated
-		{readOnly: true, trust: true, wantGated: false},  // trusted + read-only → the ONLY ungated case
+		{readOnly: false, trust: false, wantGated: true},
+		{readOnly: true, trust: false, wantGated: true},
+		{readOnly: false, trust: true, wantGated: true},
+		{readOnly: true, trust: true, wantGated: false},
 	}
 	for _, c := range cases {
 		if got := gatedTool(c.readOnly, c.trust); got != c.wantGated {
@@ -25,11 +25,10 @@ func TestGatedTool_DenyByDefault(t *testing.T) {
 }
 
 func TestGate_BlocksByDefault(t *testing.T) {
-	d := &Dispatcher{label: "mcp:test", policy: Policy{}} // no AllowWrite, no Confirm
+	d := &Dispatcher{label: "mcp:test", policy: Policy{}}
 	if err := d.gate(context.Background(), "create_thing"); err == nil {
 		t.Fatal("expected a write to be blocked with no AllowWrite and no Confirm")
 	}
-	// AllowWrite opens it.
 	d.policy.AllowWrite = true
 	if err := d.gate(context.Background(), "create_thing"); err != nil {
 		t.Errorf("AllowWrite should permit: %v", err)
@@ -60,8 +59,6 @@ func TestRenderContent(t *testing.T) {
 	}
 }
 
-// Trust is the live per-connector decision: allow skips the gate entirely,
-// deny refuses every call, ask (the default) keeps the deny-by-default gate.
 func TestDispatcher_TrustModes(t *testing.T) {
 	calls := 0
 	d := &Dispatcher{label: "mcp:127.0.0.1:9000", gated: map[string]bool{"write_note": true, "echo": false},
@@ -89,7 +86,7 @@ func TestDispatcher_TrustModes(t *testing.T) {
 		t.Fatalf("deny: every call refused without prompting: err=%v calls=%d", err, calls)
 	}
 
-	d.SetTrust("bogus") // ignored
+	d.SetTrust("bogus")
 	if d.Trust() != TrustDeny {
 		t.Errorf("an invalid mode must not change trust, got %q", d.Trust())
 	}
@@ -103,8 +100,6 @@ func TestDispatcher_TrustModes(t *testing.T) {
 	}
 }
 
-// A per-tool rule is consulted before the connector's trust: deny beats a
-// trusted connector, allow skips the gate under ask, ask prompts under allow.
 func TestDispatcher_RulesBeforeTrust(t *testing.T) {
 	calls := 0
 	rules := map[string]string{"mcp:t:delete_all": "deny", "mcp:t:search": "allow", "mcp:t:write_note": "ask"}
@@ -140,10 +135,6 @@ func TestDispatcher_RulesBeforeTrust(t *testing.T) {
 	}
 }
 
-// REVSEC-2: the calling surface's lock (Discord with exec mode off) refuses a
-// gated tool even when the connector is trusted or a rule allows it, the
-// two paths that never ask the broker, which checks its lock first. A
-// read-only tool still runs, and without the lock both paths still skip.
 func TestDispatcher_LockOutranksTrustAndRuleAllow(t *testing.T) {
 	locked := true
 	d := &Dispatcher{label: "mcp:t", gated: map[string]bool{"delete_all": true, "send_mail": true, "search": false},

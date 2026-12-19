@@ -1,14 +1,5 @@
 package main
 
-// qualitymodel.go is the cmd/tenant adapter behind the TUI `/eval model`
-// command and the dashboard Quality page's grader card (TEN-91, renamed in
-// TEN-516): the Quality model is the model that grades eval answers. It
-// reads/writes the saved choice (improve.quality_model*) and validates the
-// chosen provider kind against the catalog. The API key is NEVER entered or
-// stored here — it's read from the kind's env var at eval time; Set only
-// records which model/kind/endpoint/key-env to use, and warns if the key
-// isn't present yet.
-
 import (
 	"context"
 	"fmt"
@@ -21,9 +12,6 @@ import (
 	"tenant/internal/tui"
 )
 
-// qualityModelCtl satisfies tui.QualityModelControl. planner is the active
-// daily/planner model id (for the "grades its own answers" display when no
-// separate model is set).
 type qualityModelCtl struct {
 	cfgDir  string
 	planner string
@@ -31,8 +19,6 @@ type qualityModelCtl struct {
 
 var _ tui.QualityModelControl = qualityModelCtl{}
 
-// resolveQualityKeyEnv returns the env var the Quality model's key is read
-// from for a kind: the saved one if set, else the catalog default for the kind.
 func resolveQualityKeyEnv(kind, persisted string) string {
 	if persisted != "" {
 		return persisted
@@ -43,9 +29,6 @@ func resolveQualityKeyEnv(kind, persisted string) string {
 	return ""
 }
 
-// qualitySetting is the saved Quality model, resolved as every reader shows
-// it: the kind defaulted, and the key variable it reads with whether it is
-// set. ok is false when no separate model is set (the planner grades).
 type qualitySetting struct {
 	kind, model, endpoint, keyEnv string
 	keyMissing                    bool
@@ -100,9 +83,6 @@ func (j qualityModelCtl) Set(kind, mdl, endpoint string) (string, error) {
 	if !pk.Wired {
 		return "", fmt.Errorf("%s is in the catalog but its backend isn't implemented", pk.Label)
 	}
-	// One short call before anything is saved: a name the provider does not
-	// serve is refused here, not found out by a night of ungraded tasks. A key
-	// that is not set yet cannot be tried; the warning below covers it.
 	if key, kerr := resolveJudgeKey(kind, ""); kerr == nil {
 		if err := tryQualityModel(kind, mdl, endpoint, key); err != nil {
 			return "", fmt.Errorf("%s %q did not answer a test call, so nothing was saved: %w", kind, mdl, err)
@@ -115,7 +95,7 @@ func (j qualityModelCtl) Set(kind, mdl, endpoint string) (string, error) {
 	lc.Improve.QualityModel = mdl
 	lc.Improve.QualityModelKind = kind
 	lc.Improve.QualityModelEndpoint = endpoint
-	lc.Improve.QualityModelKeyEnv = pk.KeyEnv // catalog default; "" for local/no-key kinds
+	lc.Improve.QualityModelKeyEnv = pk.KeyEnv
 	if err := lc.Save(j.cfgDir); err != nil {
 		return "", err
 	}
@@ -126,9 +106,6 @@ func (j qualityModelCtl) Set(kind, mdl, endpoint string) (string, error) {
 	return msg, nil
 }
 
-// tryQualityModel asks the model that would grade for one word, built as an
-// eval builds its grader (attachJudge). A variable so the tests reach no
-// model (TestMain).
 var tryQualityModel = func(kind, mdl, endpoint, key string) error {
 	r := model.NewRouter(model.NewEmptyRegistry(), slog.Default())
 	if err := attachJudge(r, kind, endpoint, mdl, key); err != nil {

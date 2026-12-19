@@ -2,8 +2,6 @@ package agent
 
 import "testing"
 
-// TEN-405: the helper catalog is rendered on every turn, so a helper added
-// while the agent runs appears without a restart.
 func TestSystemPrompt_RendersAgentsEachTurn(t *testing.T) {
 	catalog := "\n• researcher"
 	a := &Agent{cfg: Config{SystemPrompt: "base", RenderAgents: func() string { return catalog }}}

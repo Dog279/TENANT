@@ -12,9 +12,6 @@ import (
 	"tenant/internal/memory/semantic"
 )
 
-// The stores the Q5 measurement was taken on: 683 facts and 286 episodes,
-// 8.6 MB on disk. synthDim and the text lengths below are chosen so that
-// synthetic stores of those counts serialize to about that size.
 const (
 	measuredFacts    = 683
 	measuredEpisodes = 286
@@ -45,7 +42,6 @@ func synthVec(r *rand.Rand, dim int) []float32 {
 	return v
 }
 
-// fillSynthetic writes facts and episodes shaped like a machine's real memory.
 func fillSynthetic(t testing.TB, ep *episodic.Store, sem *semantic.Store, facts, episodes int) {
 	t.Helper()
 	ctx := context.Background()

@@ -35,10 +35,6 @@ func TestEffectiveLaunchFlagsSandboxDefaultAndOptIn(t *testing.T) {
 	}
 }
 
-// effectiveLaunchArgs captures the actual argv chromedp builds from Tenant's
-// production allocator options, then redirects execution to a missing binary.
-// This covers chromedp's root-only implicit --no-sandbox behavior as well as
-// Tenant's explicit flags without requiring Chrome in the unit test.
 func effectiveLaunchArgs(t *testing.T, cfg Config) []string {
 	t.Helper()
 	var got []string

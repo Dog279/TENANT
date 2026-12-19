@@ -8,7 +8,6 @@ import (
 	"testing"
 )
 
-// layered is a fleet whose layers are loaded from the settings file's text.
 func layered(t *testing.T, rules, defaults, groups string) *Fleet {
 	t.Helper()
 	f := NewFleet(testCategorize)
@@ -30,9 +29,6 @@ func mustFresh(t *testing.T, f *Fleet, id string, local Scheme) Scheme {
 	return s
 }
 
-// The fresh copy, with a conflict at every boundary: each layer wins over
-// the one before it, and groups are laid in name order without regard to
-// case.
 func TestFleet_FreshLayersInOrder(t *testing.T) {
 	local := Scheme{
 		Permissions: map[string]string{CatExec: "allow", CatWeb: "allow", CatSend: "deny"},
@@ -46,9 +42,9 @@ func TestFleet_FreshLayersInOrder(t *testing.T) {
 		  "alpha":{"machines":["`+id+`","`+other+`"],"tool_rules":{"x_post":"allow","web_interact":"allow","os_write":"allow"}}}`)
 	s := mustFresh(t, f, id, local)
 	for cat, want := range map[string]string{
-		CatExec: "allow", // the master allows, the copy clamps to ask, the fleet default says allow: the default wins
-		CatWeb:  "deny",  // the master allows, the fleet default denies
-		CatSend: "deny",  // the master's own, no default
+		CatExec: "allow",
+		CatWeb:  "deny",
+		CatSend: "deny",
 		CatMCP:  "ask",
 	} {
 		if s.Permissions[cat] != want {
@@ -56,22 +52,19 @@ func TestFleet_FreshLayersInOrder(t *testing.T) {
 		}
 	}
 	for p, want := range map[string]string{
-		"web_interact": "allow", // master ask < fleet rule deny < group alpha allow
-		"x_post":       "ask",   // master allow < fleet deny < alpha allow < Beta ask: Beta comes after alpha
-		"os_write":     "deny",  // alpha allow < Beta deny
+		"web_interact": "allow",
+		"x_post":       "ask",
+		"os_write":     "deny",
 	} {
 		if s.ToolRules[p] != want {
 			t.Errorf("rule %s is %q, want %q (%v)", p, s.ToolRules[p], want, s.ToolRules)
 		}
 	}
-	// The other machine is in alpha alone.
 	if o := mustFresh(t, f, other, local); o.ToolRules["x_post"] != "allow" || o.ToolRules["os_write"] != "allow" {
 		t.Errorf("a member of alpha alone: %v", o.ToolRules)
 	}
 }
 
-// A machine in no group gets today's Inherit, with the default categories in
-// it; no default and no group is exactly the copy as it always was.
 func TestFleet_FreshWithoutGroupsIsInherit(t *testing.T) {
 	local := Scheme{Permissions: map[string]string{CatExec: "allow", CatWeb: "allow"}, ToolRules: map[string]string{"x_post": "allow"}}
 	plainFleet := layered(t, `{"os_exec(df *)":"allow"}`, ``, ``)
@@ -91,9 +84,6 @@ func TestFleet_FreshWithoutGroupsIsInherit(t *testing.T) {
 	}
 }
 
-// After a layer is laid, the machine's own edit stands, whatever the group
-// does meanwhile, until the operator applies again: then a laid rule
-// replaces every own rule it answers for, and the categories stay.
 func TestFleet_OwnEditStandsUntilApply(t *testing.T) {
 	const id = "m00000000000000aa"
 	f := layered(t, `{"x_post":"deny"}`, ``, `{"ops":{"machines":["`+id+`"],"tool_rules":{"os_exec(git *)":"deny"}}}`)
@@ -109,7 +99,6 @@ func TestFleet_OwnEditStandsUntilApply(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// The group changes: the machine does not move.
 	if err := f.SetGroupRule("OPS", "web_interact", "deny"); err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +112,7 @@ func TestFleet_OwnEditStandsUntilApply(t *testing.T) {
 	s, _ := f.Scheme(id)
 	for p, want := range map[string]string{
 		"os_exec(git *)":      "deny",
-		"os_exec(git status)": "", // the group's git * answers for it: gone
+		"os_exec(git status)": "",
 		"x_post":              "deny",
 		"web_interact":        "deny",
 	} {
@@ -136,9 +125,6 @@ func TestFleet_OwnEditStandsUntilApply(t *testing.T) {
 	}
 }
 
-// Every hostile text of either key is refused as a whole: the fresh copy and
-// apply refuse, the text survives a save as written, and machines that have
-// a scheme keep deciding by it.
 func TestFleet_LayersFailClosed(t *testing.T) {
 	many := func(n int, item func(i int) string) string {
 		parts := make([]string, n)
@@ -198,12 +184,10 @@ func TestFleet_LayersFailClosed(t *testing.T) {
 		if _, err := f.Reapply(id); err == nil && key == "fleet_groups" {
 			t.Error("a group was applied")
 		}
-		// The machine that has a scheme keeps deciding by it.
 		host := newTestBroker(nil)
 		if !f.For(LocalOrigin(host), Machine{ID: id}).Confirm(t.Context(), "os_exec", "uptime") {
 			t.Error("an existing machine stopped deciding")
 		}
-		// The other key can still change, and the text is written back as it was.
 		if key == "fleet_groups" {
 			if err := f.SetDefault(CatWeb, "deny"); err != nil {
 				t.Fatal(err)
@@ -225,7 +209,6 @@ func TestFleet_LayersFailClosed(t *testing.T) {
 				t.Errorf("written back as %s", savedDefaults)
 			}
 		}
-		// The same text again is no edit; a fix is.
 		if n, p := f.LoadLayers(savedDefaults, savedGroups); n != 0 || len(p) != 0 {
 			t.Errorf("its own save read back: %d change(s), %v", n, p)
 		}
@@ -244,15 +227,11 @@ func TestFleet_LayersFailClosed(t *testing.T) {
 	}
 }
 
-// Load takes as an edit only what differs from what was last read or handed
-// out to be written: a change not yet saved is not undone; a hand edit is
-// applied; what was saved reads back as no change.
 func TestFleet_LayersLoadAndSave(t *testing.T) {
 	f := NewFleet(testCategorize)
 	if _, p := f.LoadLayers(json.RawMessage(`{"web":"deny"}`), json.RawMessage(`{"ops":{"machines":["m1"]}}`)); len(p) != 0 {
 		t.Fatal(p)
 	}
-	// A change of this process that no hook has written yet.
 	if err := f.SetDefault(CatExec, "deny"); err != nil {
 		t.Fatal(err)
 	}
@@ -265,7 +244,6 @@ func TestFleet_LayersLoadAndSave(t *testing.T) {
 	if d, _ := f.Defaults(); d[CatExec] != "deny" {
 		t.Fatalf("an unsaved change was undone: %v", d)
 	}
-	// Saved: the hook gets what is in memory.
 	var defaults, groups json.RawMessage
 	f.SetPersistLayers(func(snapshot func() (json.RawMessage, json.RawMessage)) { defaults, groups = snapshot() })
 	if _, err := f.CreateGroup("Web.1"); err != nil {
@@ -277,7 +255,6 @@ func TestFleet_LayersLoadAndSave(t *testing.T) {
 	if n, p := f.LoadLayers(defaults, groups); n != 0 || len(p) != 0 {
 		t.Fatalf("what was saved read back: %d, %v", n, p)
 	}
-	// Round trip into another process.
 	g := NewFleet(testCategorize)
 	if n, p := g.LoadLayers(defaults, groups); n != 2 || len(p) != 0 {
 		t.Fatalf("another process: %d, %v", n, p)
@@ -286,14 +263,12 @@ func TestFleet_LayersLoadAndSave(t *testing.T) {
 	if len(all) != 2 || all[0].Name != "ops" || all[1].Name != "Web.1" || len(all[0].Machines) != 2 {
 		t.Fatalf("groups in name order: %+v", all)
 	}
-	// A hand edit is applied.
 	if n, p := f.LoadLayers(json.RawMessage(`{"exec":"allow"}`), groups); n != 1 || len(p) != 0 {
 		t.Fatalf("a hand edit: %d, %v", n, p)
 	}
 	if d, _ := f.Defaults(); len(d) != 1 || d[CatExec] != "allow" {
 		t.Fatalf("after a hand edit: %v", d)
 	}
-	// Unset back to the master's copy; the last one leaves the key out.
 	if ok, err := f.UnsetDefault(CatExec); !ok || err != nil || defaults != nil {
 		t.Fatalf("unset: %v %v, saved %s", ok, err, defaults)
 	}
@@ -302,7 +277,6 @@ func TestFleet_LayersLoadAndSave(t *testing.T) {
 	}
 }
 
-// What a group's operations take and refuse.
 func TestFleet_GroupOperations(t *testing.T) {
 	f := NewFleet(testCategorize)
 	saves := 0
@@ -356,7 +330,6 @@ func TestFleet_GroupOperations(t *testing.T) {
 	if _, err := f.DeleteGroup("web"); err == nil {
 		t.Fatal("deleted twice")
 	}
-	// Bounds.
 	for i := range maxGroups {
 		if _, err := f.CreateGroup(fmt.Sprintf("g%d", i)); err != nil {
 			t.Fatal(err)
@@ -386,7 +359,6 @@ func TestFleet_GroupOperations(t *testing.T) {
 	if err := f.SetGroupRule("g1", "t0", "ask"); err != nil {
 		t.Errorf("a rule it has, at the bound: %v", err)
 	}
-	// Unknown categories and modes for the defaults.
 	if err := f.SetDefault("nope", "deny"); err == nil {
 		t.Error("a default for no category")
 	}
@@ -395,8 +367,6 @@ func TestFleet_GroupOperations(t *testing.T) {
 	}
 }
 
-// While a key can't be read, every change to it is refused, and apply is
-// refused while the fleet's rules can't be read or the machine has no scheme.
 func TestFleet_LayersRefuseWhileUnreadable(t *testing.T) {
 	f := NewFleet(testCategorize)
 	f.LoadLayers(json.RawMessage(`{"exec":"sometimes"}`), json.RawMessage(`null`))
@@ -434,8 +404,6 @@ func TestFleet_LayersRefuseWhileUnreadable(t *testing.T) {
 	}
 }
 
-// Applied says what Reapply would make of a machine's scheme and changes
-// nothing; MasterCopy is the first step of Inherit, before any fleet default.
 func TestFleet_AppliedAndMasterCopy(t *testing.T) {
 	const id = "m00000000000000ab"
 	f := layered(t, `{"x_post":"deny"}`, `{"exec":"allow"}`, `{"ops":{"machines":["`+id+`"],"tool_rules":{"web_interact":"deny"}}}`)

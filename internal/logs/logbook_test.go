@@ -22,28 +22,16 @@ import (
 	"tenant/internal/logs/store"
 )
 
-// has reports whether st holds an event of def.
 func has(t *testing.T, st *store.Store, def *event.Def) bool {
 	t.Helper()
 	s := def.Spec()
 	return slices.ContainsFunc(all(t, st), func(e event.Event) bool { return e.Provider == s.Provider && e.ID == s.ID })
 }
 
-// A commit that keeps failing (a full disk, a write lock held past its
-// timeout) is retried with backoff; after three failures the process runs on
-// the text files alone, raising a critical event and the operator's banner,
-// and keeps trying. The first commit that succeeds ends the outage and
-// imports the text files' lines from it.
 func TestWriteFailuresRunOnTheMirrorThenRecover(t *testing.T) {
 	for _, fault := range []error{errors.New("database or disk is full (13)"), errors.New("database is locked (5)")} {
 		t.Run(fault.Error(), func(t *testing.T) {
 			first, most, commit, recoverFn := retryFirst, retryMax, commitBatch, recoverMirror
-			// On the text files alone a commit is tried only for a batch that
-			// comes after the backoff, which doubles with each try. A few more
-			// batches while down (a slow runner's) grew it past the next flush:
-			// "back" was only mirrored, nothing came after it, and the store
-			// was never tried again (windows-latest). Here it doesn't grow, so
-			// the batch after a failed try is always tried.
 			retryFirst, retryMax = time.Millisecond, 0
 			t.Cleanup(func() { retryFirst, retryMax, commitBatch, recoverMirror = first, most, commit, recoverFn })
 			var failing atomic.Bool
@@ -70,7 +58,7 @@ func TestWriteFailuresRunOnTheMirrorThenRecover(t *testing.T) {
 			st := attach(t, h)
 			var mu sync.Mutex
 			var alerts []string
-			var downAfter int32 // the attempts made when the banner went up
+			var downAfter int32
 			h.OnAlert(func(s string) {
 				mu.Lock()
 				if len(alerts) == 0 {
@@ -127,10 +115,6 @@ func TestWriteFailuresRunOnTheMirrorThenRecover(t *testing.T) {
 	}
 }
 
-// A corrupt database found at open is moved aside with its -wal and -shm,
-// and a fresh store starts, with a critical event. While another process
-// holds the store's lock, nothing moves: the process runs on its text files
-// alone and says so.
 func TestCorruptStoreQuarantined(t *testing.T) {
 	garbage := func(root string) {
 		for _, side := range []string{"", "-wal", "-shm"} {
@@ -146,8 +130,6 @@ func TestCorruptStoreQuarantined(t *testing.T) {
 		if _, err := h.OpenStore(nil); err != nil {
 			t.Fatal(err)
 		}
-		// SQLite drops the garbage sidecars when the open fails; store's
-		// TestQuarantineMovesTheSidecars covers moving them.
 		if moved, _ := filepath.Glob(filepath.Join(root, "logbook.db.corrupt-*")); len(moved) != 1 {
 			t.Fatalf("moved aside: %v", moved)
 		}
@@ -169,7 +151,7 @@ func TestCorruptStoreQuarantined(t *testing.T) {
 	t.Run("in use elsewhere", func(t *testing.T) {
 		h, root, _ := openHub(t, Options{})
 		garbage(root)
-		other, err := datalock.File(filepath.Join(root, "logbook"), false) // another process has it open
+		other, err := datalock.File(filepath.Join(root, "logbook"), false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -189,14 +171,10 @@ func TestCorruptStoreQuarantined(t *testing.T) {
 	})
 }
 
-// Each provider and event ID has its own bucket; an uncatalogued line's is
-// its template, so one chatty line doesn't silence its provider; the
-// Security log is never limited. What was suppressed is reported, and
-// counted per log in the store.
 func TestRateLimits(t *testing.T) {
 	h, _, _ := openHub(t, Options{Now: time.Now})
 	st := attach(t, h)
-	h.lb.lim.set(0.001, 3) // three, then next to nothing
+	h.lb.lim.set(0.001, 3)
 	ctx := context.Background()
 	p := h.pipe.Load()
 	send := func(e event.Event) { p.enqueue(ctx, &e) }
@@ -246,8 +224,6 @@ func TestTemplate(t *testing.T) {
 	}
 }
 
-// A gap of more than 2 seconds between the wall clock and the monotonic
-// clock is a system warning.
 func TestClockJump(t *testing.T) {
 	now := clockNow
 	t.Cleanup(func() { clockNow = now })
@@ -257,9 +233,9 @@ func TestClockJump(t *testing.T) {
 	st := attach(t, h)
 	ctx := context.Background()
 	h.watch(ctx, h.store())
-	wall, mono = wall.Add(31*time.Second), mono+30*time.Second // drift within the slack
+	wall, mono = wall.Add(31*time.Second), mono+30*time.Second
 	h.watch(ctx, h.store())
-	wall, mono = wall.Add(-time.Hour), mono+30*time.Second // the clock was set back
+	wall, mono = wall.Add(-time.Hour), mono+30*time.Second
 	h.watch(ctx, h.store())
 	waitFor(t, 5*time.Second, func() bool { return len(msgs(t, st, "system")) > 0 })
 	time.Sleep(3 * batchEvery)
@@ -268,11 +244,9 @@ func TestClockJump(t *testing.T) {
 	}
 }
 
-// The housekeeper reports a log at 80% and at 95% of its size limit, once
-// per crossing, and says what it did when one filled.
 func TestNearFullOncePerCrossing(t *testing.T) {
 	prev := batchEvery
-	batchEvery = time.Hour // a report committed between the passes grows the WAL, and the second pass sees ~98%
+	batchEvery = time.Hour
 	t.Cleanup(func() { batchEvery = prev })
 	var mu sync.Mutex
 	b := store.DefaultBudget()
@@ -288,7 +262,7 @@ func TestNearFullOncePerCrossing(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.refresh(ctx, h.store())
-	if err := h.retain(ctx); err != nil { // settle the files' size
+	if err := h.retain(ctx); err != nil {
 		t.Fatal(err)
 	}
 	db, wal, _ := other.Size(ctx)
@@ -302,7 +276,7 @@ func TestNearFullOncePerCrossing(t *testing.T) {
 		}
 	}
 	mu.Lock()
-	b.Logs["x"] = store.Policy{MaxBytes: (db + wal) / 2, OnFull: store.Overwrite} // full: its oldest go
+	b.Logs["x"] = store.Policy{MaxBytes: (db + wal) / 2, OnFull: store.Overwrite}
 	mu.Unlock()
 	h.refresh(ctx, h.store())
 	if err := h.retain(ctx); err != nil {
@@ -323,8 +297,6 @@ func TestNearFullOncePerCrossing(t *testing.T) {
 	}
 }
 
-// A serve that dies while the TUI runs is reported by the TUI's housekeeper
-// within a minute (here, its shortened period), with no restart.
 func TestDeadProcessReportedWhileAnotherRuns(t *testing.T) {
 	every, ttl, boots := leaseEvery, leaseTTL, bootsEvery
 	leaseEvery, leaseTTL, bootsEvery = 20*time.Millisecond, 300*time.Millisecond, 50*time.Millisecond
@@ -354,18 +326,12 @@ func TestDeadProcessReportedWhileAnotherRuns(t *testing.T) {
 	waitFor(t, 10*time.Second, func() bool { return has(t, r, catalog.Unexpected) })
 }
 
-// A store with no chain key refuses only the security records
-// (ErrNoChainKey): the store works, so that never counts toward running on
-// the text files alone.
 func TestNoChainKeyIsNotAWriteFailure(t *testing.T) {
 	h, root, _ := openHub(t, Options{})
 	st, err := store.Open(filepath.Join(root, "logbook.db"), store.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Each commit's security records, in order: a retried commit carries its
-	// record again. (Timing it instead failed on a slow runner: four real
-	// commits took longer than the first retry's wait.)
 	commit := commitBatch
 	t.Cleanup(func() { commitBatch = commit })
 	var mu sync.Mutex

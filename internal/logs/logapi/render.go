@@ -13,12 +13,11 @@ import (
 	"tenant/internal/logs/event"
 )
 
-// The formats events are written in: exports, and tenant logs.
 const (
-	NDJSON = "ndjson" // each event's JSON on a line of its own
-	JSON   = "json"   // the same: a run of events is NDJSON
-	CSV    = "csv"    // a column row, then a row per event; the data as its JSON
-	Text   = "text"   // the text mirror's line, after the event's seq
+	NDJSON = "ndjson"
+	JSON   = "json"
+	CSV    = "csv"
+	Text   = "text"
 )
 
 var (
@@ -28,16 +27,14 @@ var (
 		"trace", "activity", "related", "session", "approval", "tool_call", "actor", "surface", "pid", "boot", "host"}
 )
 
-// Writer writes events in one format.
 type Writer struct {
 	w      io.Writer
 	format string
-	loc    *time.Location // text only: the time zone its times are shown in
+	loc    *time.Location
 	csv    *csv.Writer
-	cols   bool // the CSV column row is out
+	cols   bool
 }
 
-// NewWriter writes events to w in format, showing text times in loc.
 func NewWriter(w io.Writer, format string, loc *time.Location) (*Writer, error) {
 	if _, ok := contentTypes[format]; !ok {
 		return nil, fmt.Errorf("format %q: ndjson, json, csv or text", format)
@@ -49,8 +46,6 @@ func NewWriter(w io.Writer, format string, loc *time.Location) (*Writer, error) 
 	return ew, nil
 }
 
-// Header writes an export's header record: in NDJSON the line
-// {"export": {…}}, in CSV and text a # line.
 func (ew *Writer) Header(h ExportHeader) error {
 	if ew.format == NDJSON || ew.format == JSON {
 		b, err := json.Marshal(map[string]ExportHeader{"export": h})
@@ -64,7 +59,6 @@ func (ew *Writer) Header(h ExportHeader) error {
 	return err
 }
 
-// Write writes one event.
 func (ew *Writer) Write(e event.Event) error {
 	switch ew.format {
 	case Text:
@@ -97,7 +91,6 @@ func (ew *Writer) Write(e event.Event) error {
 	return err
 }
 
-// Flush writes out what the CSV writer holds: at least its column row.
 func (ew *Writer) Flush() error {
 	if ew.csv == nil {
 		return nil
@@ -110,8 +103,6 @@ func (ew *Writer) Flush() error {
 	return ew.csv.Error()
 }
 
-// TextLine is e as the text mirror writes it (logs.EntryFromEvent: a
-// sensitive value is «sensitive»), its time in loc, after its seq.
 func TextLine(e event.Event, loc *time.Location) string {
 	en := logs.EntryFromEvent(e)
 	en.At = e.Time.In(loc)

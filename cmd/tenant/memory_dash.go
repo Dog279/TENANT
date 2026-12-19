@@ -14,17 +14,10 @@ import (
 	"tenant/internal/memory/soul"
 )
 
-// dashMemory adapts memControl to dashboard.MemoryControl — the Memory
-// Curator backend (TEN-88). It mirrors the dashTools adapter: the dashboard
-// package stays decoupled from the stores, and this layer does the view-type
-// translation + keyset pagination. No HTTP routes here (that's TEN-89).
 type dashMemory struct{ c memControl }
 
-// soulFactsLimit caps a Facts page when the caller passes a non-positive limit.
 const soulFactsLimit = 50
 
-// Soul renders the curatable soul: persona prose (identity + values) plus the
-// user-fact and instruction lists, each item carrying a stable derived ID.
 func (d dashMemory) Soul() (dashboard.SoulView, error) {
 	sl := d.c.soulLive.Load()
 	if sl == nil {
@@ -45,9 +38,6 @@ func (d dashMemory) Soul() (dashboard.SoulView, error) {
 	}, nil
 }
 
-// SoulEdit applies one add/edit/remove to a soul list by derived ID, persists
-// it, then swaps it into the live holder. Save-before-Store: a failed disk
-// write never publishes an unsaved edit to the running agent.
 func (d dashMemory) SoulEdit(op dashboard.SoulEditOp) error {
 	if d.c.soulLive == nil {
 		return errors.New("memory: soul editing unavailable")
@@ -78,9 +68,6 @@ func (d dashMemory) SoulEdit(op dashboard.SoulEditOp) error {
 	return nil
 }
 
-// Facts returns one page of live facts. A non-empty q ranks by relevance
-// (top matches, no cursor — search is not a full scan); an empty q paginates
-// the whole store by keyset (cursor = last fact id).
 func (d dashMemory) Facts(q string, limit int, cursor string) ([]dashboard.FactView, string, error) {
 	ctx := context.Background()
 	if limit <= 0 {
@@ -98,7 +85,7 @@ func (d dashMemory) Facts(q string, limit int, cursor string) ([]dashboard.FactV
 		for _, h := range hits {
 			out = append(out, toFactView(h.Fact))
 		}
-		return out, "", nil // ranked results aren't keyset-paginated
+		return out, "", nil
 	}
 
 	afterID, err := parseCursor(cursor)
@@ -113,7 +100,6 @@ func (d dashMemory) Facts(q string, limit int, cursor string) ([]dashboard.FactV
 	for _, f := range rows {
 		out = append(out, toFactView(f))
 	}
-	// A full page implies there may be more; cursor on the last id.
 	next := ""
 	if len(rows) == limit {
 		next = strconv.FormatInt(rows[len(rows)-1].ID, 10)
@@ -121,9 +107,6 @@ func (d dashMemory) Facts(q string, limit int, cursor string) ([]dashboard.FactV
 	return out, next, nil
 }
 
-// FactProvenance resolves a fact's SourceEpisodes to the originating turns.
-// A missing source episode becomes a marked EpisodeView (Missing=true) — the
-// whole call never fails because one episode was forgotten.
 func (d dashMemory) FactProvenance(id int64) ([]dashboard.EpisodeView, error) {
 	ctx := context.Background()
 	f, err := d.c.semantic.Get(ctx, id)
@@ -147,24 +130,18 @@ func (d dashMemory) FactProvenance(id int64) ([]dashboard.EpisodeView, error) {
 	return out, nil
 }
 
-// ResolveFacts records keepID superseding discardID.
 func (d dashMemory) ResolveFacts(keepID, discardID int64) error {
 	return d.c.semantic.Supersede(context.Background(), discardID, keepID)
 }
 
-// DeleteFact tombstones a fact (recoverable via RestoreFact).
 func (d dashMemory) DeleteFact(id int64) error {
 	return d.c.semantic.Tombstone(context.Background(), id)
 }
 
-// RestoreFact un-tombstones a fact. Tombstone only flips the flag, so
-// Reaffirm (which targets the row by id regardless of tombstone state)
-// resets last_confirmed; we clear the tombstone alongside it.
 func (d dashMemory) RestoreFact(id int64) error {
 	return d.c.semantic.Restore(context.Background(), id)
 }
 
-// RemovedFacts lists tombstoned facts (newest first) for the restore view.
 func (d dashMemory) RemovedFacts(limit int) ([]dashboard.FactView, error) {
 	if limit <= 0 {
 		limit = soulFactsLimit
@@ -188,11 +165,6 @@ func (d dashMemory) RemovedFacts(limit int) ([]dashboard.FactView, error) {
 	return out, nil
 }
 
-// TemporalFacts enumerates every fact — live, superseded, and tombstoned —
-// for the knowledge-time Overview. A single full List (both Include flags on)
-// backs both the rows and the count summary, so the rendered timeline and the
-// stat pills can never disagree. Status precedence is tombstoned > superseded
-// > live, matching the mutually-exclusive buckets in MemStats.
 func (d dashMemory) TemporalFacts() ([]dashboard.TemporalFactView, dashboard.MemStats, error) {
 	rows, err := d.c.semantic.List(context.Background(), semantic.ListFilter{
 		AgentIDs:          []string{d.c.agentID},
@@ -221,7 +193,6 @@ func (d dashMemory) TemporalFacts() ([]dashboard.TemporalFactView, dashboard.Mem
 	return out, stats, nil
 }
 
-// WorkingCount reports the live T1 working-set size.
 func (d dashMemory) WorkingCount() int {
 	if d.c.working == nil {
 		return 0
@@ -229,7 +200,6 @@ func (d dashMemory) WorkingCount() int {
 	return d.c.working.Len()
 }
 
-// UserProfile returns the synthesized always-on user model body (read-only).
 func (d dashMemory) UserProfile() (string, error) {
 	if d.c.profile == nil {
 		return "", nil
@@ -237,7 +207,6 @@ func (d dashMemory) UserProfile() (string, error) {
 	return d.c.profile.Body(), nil
 }
 
-// ResyncUserProfile regenerates the profile from current T3 facts.
 func (d dashMemory) ResyncUserProfile() error {
 	if d.c.profileRefresh == nil {
 		return errors.New("memory: user-profile synthesis unavailable")
@@ -246,9 +215,6 @@ func (d dashMemory) ResyncUserProfile() error {
 	return err
 }
 
-// CompactionProvenance maps the agent's latest compaction expansion (source
-// range + rehydrated turns) into the dashboard view (TEN-104). nil expand hook
-// or no summary yet → (nil, nil) so the page renders "nothing compacted yet."
 func (d dashMemory) CompactionProvenance() (*dashboard.CompactionProvenanceView, error) {
 	if d.c.expand == nil {
 		return nil, nil
@@ -272,11 +238,6 @@ func (d dashMemory) CompactionProvenance() (*dashboard.CompactionProvenanceView,
 	return v, nil
 }
 
-// --- helpers ---
-
-// personaProse renders the identity + values blocks (the non-list part of
-// the soul) as the editor's read-only persona summary. The user-fact and
-// instruction lists are exposed separately as editable items.
 func personaProse(s *soul.Soul) string {
 	var b strings.Builder
 	if s.Agent.Name != "" {
@@ -311,11 +272,6 @@ func toFactView(f *semantic.Fact) dashboard.FactView {
 	}
 }
 
-// toTemporalFactView projects a fact onto the knowledge-time axis. The store
-// records only transaction time (first_seen / last_confirmed), so end-of-life
-// (supersede / tombstone) carries no timestamp — it is surfaced as state via
-// Status, never as a dated event. EffectiveConfidence is decay applied as of
-// now. Status precedence: tombstoned > superseded > live.
 func toTemporalFactView(f *semantic.Fact, now time.Time) dashboard.TemporalFactView {
 	status := dashboard.FactStatusLive
 	switch {
@@ -337,7 +293,6 @@ func toTemporalFactView(f *semantic.Fact, now time.Time) dashboard.TemporalFactV
 	}
 }
 
-// parseCursor decodes the opaque keyset cursor (a fact id). "" = first page.
 func parseCursor(cursor string) (int64, error) {
 	if strings.TrimSpace(cursor) == "" {
 		return 0, nil

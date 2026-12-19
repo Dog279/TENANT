@@ -115,7 +115,6 @@ type linkParser struct {
 
 var defaultLinkParser = &linkParser{}
 
-// NewLinkParser return a new InlineParser that parses links.
 func NewLinkParser() InlineParser {
 	return defaultLinkParser
 }
@@ -124,10 +123,6 @@ func (s *linkParser) Trigger() []byte {
 	return []byte{'!', '[', ']'}
 }
 
-// open is the start of a link ('[') or an image ("![") at the head of line.
-// It is the first part of Parse as upstream has it, moved here with one
-// addition of Tenant's: with MaxOpenBrackets open already, this one stays
-// text.
 func (s *linkParser) open(line []byte, segment text.Segment, block text.Reader, pc Context) ast.Node {
 	image := line[0] == '!'
 	if image && (len(line) < 2 || line[1] != '[') {
@@ -152,21 +147,18 @@ func (s *linkParser) Parse(parent ast.Node, block text.Reader, pc Context) ast.N
 		return s.open(line, segment, block, pc)
 	}
 
-	// line[0] == ']'
 	last := popLastLinkLabelState(pc)
 	if last == nil {
 		return nil
 	}
 	block.Advance(1)
 
-	// CommonMark spec says:
-	//  > A link label can have at most 999 characters inside the square brackets.
 	if linkLabelSpan(openLinkLabelStates(pc)) > 998 {
 		last.toText()
 		return nil
 	}
 
-	if !last.IsImage && last.hasLinkDescendant { // a link in a link text is not allowed
+	if !last.IsImage && last.hasLinkDescendant {
 		last.toText()
 		return nil
 	}
@@ -187,7 +179,6 @@ func (s *linkParser) Parse(parent ast.Node, block text.Reader, pc Context) ast.N
 	}
 
 	if link == nil {
-		// maybe shortcut reference link
 		block.SetPosition(l, pos)
 		labelIndex := text.NewIndex(last.value().Stop, segment.Start)
 		link = parseShortcutLinkTail(labelIndex, block, pc)
@@ -217,13 +208,11 @@ func (s *linkParser) Parse(parent ast.Node, block text.Reader, pc Context) ast.N
 	return n
 }
 
-// parseSimpleLink is the fast path for inline and reference links /
-// images whose label is a single run of plain characters.
 func (s *linkParser) parseSimpleLink(block text.Reader, isImage bool, pc Context) ast.Node {
 	line, segment := block.PeekLine()
 	contentStart := 1
 	if isImage {
-		contentStart = 2 // skip `![`
+		contentStart = 2
 	}
 	if contentStart >= len(line) {
 		return nil
@@ -260,12 +249,9 @@ func (s *linkParser) parseSimpleLink(block text.Reader, isImage bool, pc Context
 		return nil
 	}
 
-	// Commit the reader past `[label]` and delegate the tail to the
-	// shared helpers. Anything that fails there rewinds and lets the
-	// standard `[…]` state-machine take another swing.
 	labelIndex := text.NewIndex(segment.Start+contentStart, segment.Start+closeBracket)
 	savedLine, savedPos := block.Position()
-	block.Advance(closeBracket + 1) // past `[label]`
+	block.Advance(closeBracket + 1)
 
 	var link *ast.Link
 	switch block.Peek() {
@@ -287,9 +273,6 @@ func (s *linkParser) parseSimpleLink(block text.Reader, isImage bool, pc Context
 	link.SetPos(segment.Start)
 
 	if !isImage {
-		// CommonMark disallows links inside link text; propagate the
-		// descendant marker so any still-open outer `[...]` opener
-		// turns into literal text when its closer is reached.
 		for _, st := range openLinkLabelStates(pc) {
 			st.hasLinkDescendant = true
 		}
@@ -371,7 +354,7 @@ func findClosure(r text.Reader, opener, closer byte) (text.MultiLineValue, bool)
 }
 
 func parseInlineLinkTail(block text.Reader) *ast.Link {
-	block.Advance(1) // skip '('
+	block.Advance(1)
 	block.SkipSpaces()
 	var title text.MultiLineValue
 	var destination text.SingleLineValue
@@ -404,14 +387,14 @@ func parseInlineLinkTail(block text.Reader) *ast.Link {
 }
 
 func parseReferenceLinkTail(block text.Reader, labelIndex text.Index, pc Context) (*ast.Link, bool) {
-	block.Advance(1) // skip '['
+	block.Advance(1)
 	maybeReferenceValue, found := findClosure(block, '[', ']')
 	if !found {
 		return nil, false
 	}
 	refType := ast.ReferenceLinkKindFull
 	maybeReference := maybeReferenceValue.Bytes(block.Source())
-	if util.IsBlank(maybeReference) { // collapsed
+	if util.IsBlank(maybeReference) {
 		maybeReference = block.ValueBetween(labelIndex.Start, labelIndex.Stop).Bytes(block.Source())
 		refType = ast.ReferenceLinkKindCollapsed
 	}

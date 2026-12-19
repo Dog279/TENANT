@@ -1,10 +1,5 @@
 package main
 
-// TEN-575: on a sandboxed surface, background: true runs the command as a job
-// under that surface's backend (Seatbelt here), while its foreground commands
-// keep the runner; a model-chosen work dir is refused there as the runner
-// refuses it.
-
 import (
 	"bytes"
 	"context"

@@ -16,24 +16,10 @@ import (
 	"tenant/internal/version"
 )
 
-// cmdSetup is the onboarding wizard — the one place an operator configures
-// Tenant so everyday launch is just `tenant tui`. Modeled on OpenClaw's
-// `onboard`: existing-config detection, provider + auth, gateway, embeddings,
-// and a skills step. Interactive in a terminal; flag/config-driven otherwise.
-//
-//	tenant setup                       interactive wizard
-//	tenant setup --show                print current config and exit
-//	tenant setup --reset               start fresh, ignoring existing config
-//	tenant setup --provider openai --api-key sk-... --gateway 127.0.0.1:8765
 func cmdSetup(ctx context.Context, args []string) error {
 	return runSetup(ctx, args, bufio.NewReader(os.Stdin), true)
 }
 
-// runSetup is cmdSetup with an injectable stdin reader, so the first-launch
-// auto-offer can hand off the SAME reader (two bufio.Readers on os.Stdin would
-// race over buffered input). offerService ends an interactive run with the
-// background-service question (TEN-498); the auto-offer passes false, since
-// the TUI it then launches shares the data dir with the service it would start.
 func runSetup(ctx context.Context, args []string, in *bufio.Reader, offerService bool) error {
 	fs := flag.NewFlagSet("setup", flag.ContinueOnError)
 	c := bindCommon(fs)
@@ -46,14 +32,12 @@ func runSetup(ctx context.Context, args []string, in *bufio.Reader, offerService
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	// Resolve dirs only — we don't want resolve()'s auto-merge to mutate the
-	// values we're about to (re)configure.
 	c.dataDir = expandPath(c.dataDir)
 	c.cfgDir = expandPath(c.cfgDir)
 	if err := c.resolveDirs(); err != nil {
 		return err
 	}
-	defer fileEvents(c)() // the Security records of what setup changes
+	defer fileEvents(c)()
 
 	lc, err := loadLaunchConfig(c.cfgDir)
 	if err != nil {
@@ -75,7 +59,6 @@ func runSetup(ctx context.Context, args []string, in *bufio.Reader, offerService
 	fmt.Fprintln(os.Stderr, "\n== tenant setup ==")
 	fmt.Fprintf(os.Stderr, "config:      %s\ncredentials: %s\n\n", launchConfigPath(c.cfgDir), credentialsPath(c.cfgDir))
 
-	// Existing-config: Keep / Modify / Reset (OpenClaw pattern, arrow-key).
 	modify := false
 	if lc.Active() != nil && interactive {
 		switch selectOne("Existing config found — what now?", []pickOption{
@@ -98,7 +81,6 @@ func runSetup(ctx context.Context, args []string, in *bufio.Reader, offerService
 		lc.Providers = map[string]*providerConfig{}
 	}
 
-	// --- 1. provider + auth ---
 	providerStep := func() error {
 		kindID := firstNonEmpty(valIf(set["provider"], *provider), lc.Provider, "vllm")
 		if interactive {
@@ -116,7 +98,7 @@ func runSetup(ctx context.Context, args []string, in *bufio.Reader, offerService
 			fmt.Fprintf(os.Stderr, "  note: %s — config will be saved, but its backend is not implemented yet.\n", pk.Label)
 		}
 
-		if pk.Backend != "echo" { // an endpoint-based provider (vllm-compat or anthropic)
+		if pk.Backend != "echo" {
 			ep := firstNonEmpty(valIf(set["vllm-endpoint"], c.vllmEndpoint), pc.Endpoint, pk.DefaultEndpoint)
 			if interactive {
 				ep = ask(in, "Endpoint (base URL)", ep)
@@ -127,13 +109,11 @@ func runSetup(ctx context.Context, args []string, in *bufio.Reader, offerService
 			}
 			pc.Endpoint = ep
 
-			// auth
 			apiKey := valIf(set["api-key"], c.genAPIKey)
 			if pk.NeedsKey {
 				pc.Auth = configureAuth(in, interactive, kindID, pk, pc.Auth, creds, apiKey)
 			}
 
-			// model — auto-detect for local single-model servers, else default.
 			key := resolveSecret(c.cfgDir, kindID, pc.Auth)
 			if apiKey != "" {
 				key = apiKey
@@ -154,8 +134,6 @@ func runSetup(ctx context.Context, args []string, in *bufio.Reader, offerService
 			}
 			pc.Model = strings.TrimSpace(model)
 
-			// Tool format is an OpenAI-compatible concern; Anthropic returns
-			// structured tool_use blocks, so skip it for that backend.
 			if pk.Backend == "vllm" {
 				tf := firstNonEmpty(valIf(set["vllm-tool-format"], c.vllmToolFmt), pc.ToolFmt, pk.DefaultToolFmt, defaultVLLMToolFmt)
 				if interactive {
@@ -170,7 +148,6 @@ func runSetup(ctx context.Context, args []string, in *bufio.Reader, offerService
 		return nil
 	}
 
-	// --- 2. embeddings (skip for echo) ---
 	embedStep := func() {
 		if lc.Provider != "echo" {
 			emb := lc.Embed
@@ -201,14 +178,11 @@ func runSetup(ctx context.Context, args []string, in *bufio.Reader, offerService
 		}
 	}
 
-	// --- 3. gateway (local | sse) ---
 	gatewayStep := func() { lc.Gateway = configureGateway(in, interactive, lc.Gateway, set, *gateway, *local) }
 
-	// --- 4. who can open the dashboard (TEN-608) ---
 	lanWas := lc.Dashboard.LAN.Enabled
 	dashboardStep := func() { configureDashboardReach(interactive, lc) }
 
-	// --- 5. skills ---
 	skillsStep := func() {
 		if interactive {
 			lc.Skills = configureSkills(in, lc.Skills, creds, c.cfgDir)
@@ -216,7 +190,6 @@ func runSetup(ctx context.Context, args []string, in *bufio.Reader, offerService
 	}
 
 	if modify {
-		// Flags given on the command line still apply: run their sections first.
 		if set["provider"] || set["vllm-endpoint"] || set["api-key"] || set["vllm-model"] || set["vllm-tool-format"] {
 			if err := providerStep(); err != nil {
 				return err
@@ -228,8 +201,6 @@ func runSetup(ctx context.Context, args []string, in *bufio.Reader, offerService
 		if set["gateway"] || set["local"] {
 			gatewayStep()
 		}
-		// TEN-477: Modify edits one section at a time, then comes back here;
-		// the sections not opened keep their values.
 		if err := modifySections(in, lc, creds, c.cfgDir, providerStep, embedStep, gatewayStep, dashboardStep); err != nil {
 			return err
 		}
@@ -243,10 +214,6 @@ func runSetup(ctx context.Context, args []string, in *bufio.Reader, offerService
 		skillsStep()
 	}
 
-	// --- save ---
-	// The LAN listener's certificate is there before the choice is saved, so a
-	// Tenant that is already running finds this one (dashboardctl.go). One
-	// that is kept and still good is left as it is.
 	if lc.Dashboard.LAN.Enabled {
 		if _, _, err := lanCertificate(c.cfgDir, lc); err != nil {
 			fmt.Printf("  the dashboard stays on this computer only: %v\n", err)
@@ -260,12 +227,9 @@ func runSetup(ctx context.Context, args []string, in *bufio.Reader, offerService
 		return fmt.Errorf("save config: %w", err)
 	}
 	printSetupSummary(c.cfgDir, lc)
-	// The background service (TEN-498): the newcomer's path ends with a
-	// supervised Tenant; a failure here is said, not fatal, since setup's
-	// own work is saved.
 	if offerService && interactive && yes(ask(in, "\nRun Tenant in the background when you log in? [Y/n]", "y")) {
 		spec, err := newServiceSpec(c, false)
-		if err == nil { // the service has nobody to ask (protectiongate.go)
+		if err == nil {
 			err = acknowledgeProtection(c.cfgDir, c.agent, protection, version.Version, in, os.Stderr, true)
 		}
 		if err == nil {
@@ -273,12 +237,10 @@ func runSetup(ctx context.Context, args []string, in *bufio.Reader, offerService
 		}
 		if err != nil {
 			fmt.Printf("  not installed: %v\n  later: tenant service install\n", err)
-		} else if lc.Dashboard.LAN.Enabled { // let it come up, so the lines below are about a Tenant that runs
+		} else if lc.Dashboard.LAN.Enabled {
 			awaitTenant(ctx, cmp.Or(lc.Dashboard.Addr, defaultDashboardAddr), dashBootWait)
 		}
 	}
-	// How to get in from another computer, or that nobody else can any more:
-	// a Tenant that is already running takes the choice up by itself.
 	if interactive && (lc.Dashboard.LAN.Enabled || lanWas) {
 		fmt.Println()
 		if err := dashboardSaid(ctx, c.cfgDir, lc, os.Stdout); err != nil {
@@ -288,11 +250,6 @@ func runSetup(ctx context.Context, args []string, in *bufio.Reader, offerService
 	return nil
 }
 
-// configureDashboardReach asks who can open the dashboard (TEN-608). A
-// Tenant that runs as a service is driven from its dashboard, and until this
-// was asked a new machine's could be opened from that machine only, with no
-// plain way to change it. Changing it later is this question again, or
-// `tenant dashboard serve lan`.
 func configureDashboardReach(interactive bool, lc *launchConfig) {
 	if !interactive {
 		return
@@ -308,8 +265,6 @@ func configureDashboardReach(interactive bool, lc *launchConfig) {
 	}, cur) == "lan"
 }
 
-// awaitTenant waits, for up to wait, for a Tenant's dashboard to answer at
-// addr: a service that was started a moment ago.
 func awaitTenant(ctx context.Context, addr string, wait time.Duration) {
 	for deadline := time.Now().Add(wait); !tenantAt(addr) && time.Now().Before(deadline); {
 		select {
@@ -320,16 +275,12 @@ func awaitTenant(ctx context.Context, addr string, wait time.Duration) {
 	}
 }
 
-// maybeOfferSetup runs on the first interactive launch of tui/chat when no
-// config exists: it offers to run the wizard right then. Non-interactive
-// launches just print a one-line hint and proceed with defaults. Returns true
-// if setup ran (so the caller should reload config).
 func maybeOfferSetup(ctx context.Context, c *commonFlags) (bool, error) {
 	if err := c.resolveDirs(); err != nil {
 		return false, err
 	}
 	if _, err := os.Stat(launchConfigPath(c.cfgDir)); err == nil {
-		return false, nil // already configured
+		return false, nil
 	}
 	if !isatty.IsTerminal(os.Stdin.Fd()) {
 		fmt.Fprintln(os.Stderr, "tip: run `tenant setup` to configure providers, gateway, and skills.")
@@ -345,16 +296,12 @@ func maybeOfferSetup(ctx context.Context, c *commonFlags) (bool, error) {
 	return true, nil
 }
 
-// configureAuth captures a provider's API key as either an env-var reference
-// or a stored secret (OpenClaw's keyRef vs stored distinction).
 func configureAuth(in *bufio.Reader, interactive bool, providerID string, pk providerKind, cur authCfg, creds *credentials, flagKey string) authCfg {
-	// A key passed via --api-key is stored immediately.
 	if flagKey != "" {
 		creds.Set(providerID, flagKey)
 		return authCfg{Mode: "apikey", Stored: true}
 	}
 	if !interactive {
-		// Keep whatever was configured; default to an env reference if none.
 		if cur.KeyEnv == "" && !cur.Stored {
 			return authCfg{Mode: "apikey", KeyEnv: pk.KeyEnv}
 		}
@@ -381,7 +328,6 @@ func configureAuth(in *bufio.Reader, interactive bool, providerID string, pk pro
 	}
 }
 
-// configureGateway resolves local (stdio) vs SSE.
 func configureGateway(in *bufio.Reader, interactive bool, cur gatewayConfig, set map[string]bool, gwFlag string, localFlag bool) gatewayConfig {
 	switch {
 	case localFlag:
@@ -411,7 +357,6 @@ func configureGateway(in *bufio.Reader, interactive bool, cur gatewayConfig, set
 	}
 }
 
-// probeModels best-effort lists served models within a short timeout.
 func probeModels(ctx context.Context, endpoint, apiKey string) []string {
 	pctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
@@ -422,7 +367,6 @@ func probeModels(ctx context.Context, endpoint, apiKey string) []string {
 	return ids
 }
 
-// providerOpts builds the arrow-key provider menu from the catalog order.
 func providerOpts() []pickOption {
 	opts := make([]pickOption, 0, len(providerOrder))
 	for _, id := range providerOrder {
@@ -431,7 +375,6 @@ func providerOpts() []pickOption {
 	return opts
 }
 
-// toolFormatOpts is the fixed set of supported OpenAI-compatible tool formats.
 func toolFormatOpts() []pickOption {
 	return []pickOption{
 		{Label: "qwen", Value: "qwen"},
@@ -443,8 +386,6 @@ func toolFormatOpts() []pickOption {
 	}
 }
 
-// ask prints a prompt with the current value in brackets and returns the
-// trimmed reply, or def if the operator hits Enter (or stdin is EOF).
 func ask(in *bufio.Reader, prompt, def string) string {
 	if def != "" {
 		fmt.Fprintf(os.Stderr, "%s [%s]: ", prompt, def)
@@ -459,8 +400,6 @@ func ask(in *bufio.Reader, prompt, def string) string {
 	return line
 }
 
-// valIf returns v when cond is true, else "". Gives an explicitly-set flag
-// priority over the persisted config value.
 func valIf(cond bool, v string) string {
 	if cond {
 		return v
@@ -553,9 +492,6 @@ func orDash(s string) string {
 	return s
 }
 
-// modifySections is `tenant setup` → Modify: a picker of the setup sections.
-// Each pick runs only that section, then returns to the picker until Save.
-// Skills asks which one skill to edit instead of walking the whole list.
 func modifySections(in *bufio.Reader, lc *launchConfig, creds *credentials, cfgDir string,
 	providerStep func() error, embedStep, gatewayStep, dashboardStep func()) error {
 	for {
@@ -572,7 +508,7 @@ func modifySections(in *bufio.Reader, lc *launchConfig, creds *credentials, cfgD
 				return err
 			}
 			if lc.Embed == nil && lc.Provider != "echo" {
-				embedStep() // leaving echo: it never set up embeddings
+				embedStep()
 			}
 		case "embed":
 			embedStep()

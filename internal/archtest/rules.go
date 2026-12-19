@@ -6,22 +6,14 @@ import (
 	"strings"
 )
 
-// A rule says which module packages the packages matching Pkg may import.
-// Patterns are module-relative: "x" is package x, "x/*" its direct children,
-// "x/**" x and every package below it.
 type rule struct {
 	Pkg   string
 	May   []string
 	Notes string
 }
 
-// anything lets a package import any module package.
 var anything = []string{"**"}
 
-// rules is the module's dependency direction. The first rule that matches a
-// package governs it, so specific rules come before the wider ones below
-// them. A package no rule matches fails the test: a new package needs a
-// decision here.
 var rules = []rule{
 	{Pkg: "cmd/**", May: anything, Notes: "the composition root and command adapters"},
 	{Pkg: "scripts/releasekey", May: []string{"internal/selfupdate", "internal/fsperm"}, Notes: "signs releases in the exact form the binary verifies (TEN-542); both are stdlib-only leaves"},
@@ -87,18 +79,8 @@ var rules = []rule{
 	{Pkg: "internal/dashboard", May: []string{"internal/agent", "internal/control", "internal/httplimits", "internal/logs", "internal/logs/logapi", "internal/logs/query", "internal/logs/store", "internal/md", "internal/memory/working", "internal/orchestra", "internal/uicomp", "internal/version"}, Notes: "never the terminal UI"},
 }
 
-// everyone is one allowance on top of the rule that governs each internal
-// package: the event model and the built-in providers (catalog), so an event
-// or an audit record is written where the action happens, and child capture,
-// so a child is filed where it is started, without widening the rules for the
-// heavy logs packages. All three import only light packages: leaves, and
-// lifecycle and the catalog, which import the event model alone.
-// reference/** and scripts/** stay out of it: they must build on their own.
-// procprotect, a leaf, is the fourth: every command is started through it,
-// wherever it is started (spawn_test.go).
 var everyone = rule{Pkg: "internal/**", May: []string{"internal/logs/event", "internal/logs/catalog", "internal/logs/capture", "internal/procprotect"}, Notes: "on top of its own row: the event model, the built-in providers (the Security log's records among them) and child capture, so an event is written, and a child filed, where the action happens; and procprotect, through which every command is started"}
 
-// match reports whether module-relative package path pkg matches pattern.
 func match(pattern, pkg string) bool {
 	switch {
 	case pattern == "**":
@@ -114,7 +96,6 @@ func match(pattern, pkg string) bool {
 	return pattern == pkg
 }
 
-// ruleFor returns the rule governing pkg, or false when none does.
 func ruleFor(rs []rule, pkg string) (rule, bool) {
 	for _, r := range rs {
 		if match(r.Pkg, pkg) {
@@ -124,8 +105,6 @@ func ruleFor(rs []rule, pkg string) (rule, bool) {
 	return rule{}, false
 }
 
-// violations checks an import graph (module-relative package → the module
-// packages it imports) against rs.
 func violations(graph map[string][]string, rs []rule) []string {
 	pkgs := make([]string, 0, len(graph))
 	for p := range graph {
@@ -148,7 +127,6 @@ func violations(graph map[string][]string, rs []rule) []string {
 	return out
 }
 
-// allows reports whether r lets its packages import imp.
 func allows(r rule, imp string) bool {
 	for _, m := range r.May {
 		if match(m, imp) {
@@ -158,8 +136,6 @@ func allows(r rule, imp string) bool {
 	return false
 }
 
-// table renders everyone, then rs, as the markdown table in
-// docs/ARCHITECTURE.md §2.
 func table(rs []rule) string {
 	var b strings.Builder
 	b.WriteString("| Package | May import | Note |\n|---|---|---|\n")
@@ -184,9 +160,6 @@ func table(rs []rule) string {
 	return b.String()
 }
 
-// uiOnly lists the packages outside the terminal UI and the composition root
-// that import Bubble Tea (github.com/charmbracelet/...), from an external
-// import graph.
 func uiOnly(external map[string][]string) []string {
 	pkgs := make([]string, 0, len(external))
 	for p := range external {

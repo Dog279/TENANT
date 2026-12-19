@@ -1,10 +1,5 @@
 package tui
 
-// Choices and forms in the terminal (TEN-518): the latest turn's component
-// takes input once the turn is complete; a number answers choices, a form
-// asks for one field at a time (a picker for a select), and the message it
-// sends is tagged "via"; /cancel or the picker's Esc sends nothing.
-
 import (
 	"strings"
 	"testing"
@@ -20,8 +15,6 @@ const (
 	tuiForm    = `{"kind":"form","data":{"fields":[{"name":"total","label":"Bill total","type":"number","min":0},{"name":"tip","type":"select","options":["10%","15%","20%"],"default":"15%"},{"name":"note","type":"text","default":"none"}],"template":"Split {total} with a {tip} tip; note: {note}"}}`
 )
 
-// settle feeds one ui_render call and its result into a running turn, then
-// ends the turn.
 func settle(m *model, id, args string) {
 	m.busy = true
 	m.applyEvent(agent.Event{Kind: agent.EventToolCall, Tool: "ui_render", ToolCallID: id, Args: args})
@@ -89,13 +82,13 @@ func TestForm_PromptsEachFieldThenSends(t *testing.T) {
 	if m.picker == nil || m.picker.title != "form · tip" || len(m.picker.items) != 3 {
 		t.Fatalf("the select field should be a picker: %+v", m.picker)
 	}
-	m.picker.selected = 2 // 20%
+	m.picker.selected = 2
 	m.handlePickerKey(tea.KeyMsg{Type: tea.KeyEnter})
 	if m.setupEntry == nil || m.setupEntry.label != "note" {
 		t.Fatalf("then the text field: %+v", m.setupEntry)
 	}
 	m.input.SetValue("")
-	cmd := m.submit() // blank keeps the default
+	cmd := m.submit()
 	u := lastUser(m)
 	if cmd == nil || u == nil || u.content != "Split 120.5 with a 20% tip; note: none" || u.via != "form" || m.comp != nil || m.setupEntry != nil {
 		t.Fatalf("filled: %+v comp=%v entry=%v", u, m.comp != nil, m.setupEntry != nil)
@@ -109,7 +102,7 @@ func TestForm_CancelSendsNothing(t *testing.T) {
 	m := readyChatModel(Config{})
 	settle(m, "f1", tuiForm)
 	m.input.SetValue("12")
-	m.submit() // now on the select picker
+	m.submit()
 	m.handlePickerKey(tea.KeyMsg{Type: tea.KeyEsc})
 	if m.comp != nil || lastUser(m) != nil || m.picker != nil {
 		t.Fatalf("Esc on the picker cancels the form: comp=%v user=%v", m.comp != nil, lastUser(m))
@@ -140,7 +133,6 @@ func TestForm_BadValueIsNotSent(t *testing.T) {
 	}
 }
 
-// Tables and steps wait for nothing; a refused component is not armed.
 func TestArm_OnlyChoicesAndForm(t *testing.T) {
 	m := readyChatModel(Config{})
 	settle(m, "t1", tuiTableArgs)

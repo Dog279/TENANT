@@ -9,8 +9,6 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-// fakeCron is a stub CronControl that records calls and lets a test seed jobs
-// and force errors.
 type fakeCron struct {
 	jobs        []CronJobView
 	addCalls    int
@@ -21,7 +19,7 @@ type fakeCron struct {
 	addTZ       string
 	addErr      error
 	removeCalls []string
-	enableCalls []string // "id:on"
+	enableCalls []string
 	runCalls    []string
 	execOn      bool
 	execCalls   []bool
@@ -135,7 +133,7 @@ func TestParseCronAdd(t *testing.T) {
 func TestSlash_CronAddRequiresPipe(t *testing.T) {
 	fc := &fakeCron{}
 	m := newCronModel(fc)
-	m.handleSlash("/cron add 0 9 * * *") // no "|" separator
+	m.handleSlash("/cron add 0 9 * * *")
 	if fc.addCalls != 0 {
 		t.Errorf("add without a pipe must not reach the control (addCalls=%d)", fc.addCalls)
 	}
@@ -178,22 +176,18 @@ func TestSlash_CronExecToggle(t *testing.T) {
 	fc := &fakeCron{}
 	m := newCronModel(fc)
 
-	// status when off
 	m.handleSlash("/cron exec")
 	if !strings.Contains(strings.ToLower(lastMsg(m)), "off") {
 		t.Errorf("exec status (off) wrong: %s", lastMsg(m))
 	}
-	// turn on
 	m.handleSlash("/cron exec on")
 	if len(fc.execCalls) != 1 || fc.execCalls[0] != true || !fc.execOn {
 		t.Fatalf("exec on not wired: calls=%v on=%v", fc.execCalls, fc.execOn)
 	}
-	// turn off
 	m.handleSlash("/cron exec off")
 	if len(fc.execCalls) != 2 || fc.execCalls[1] != false || fc.execOn {
 		t.Fatalf("exec off not wired: calls=%v on=%v", fc.execCalls, fc.execOn)
 	}
-	// bad arg → usage
 	m.handleSlash("/cron exec maybe")
 	if !strings.Contains(strings.ToLower(lastMsg(m)), "usage") {
 		t.Errorf("bad exec arg should show usage: %s", lastMsg(m))
@@ -210,7 +204,7 @@ func TestSlash_CronListShowsExecState(t *testing.T) {
 }
 
 func TestSlash_CronUnavailable(t *testing.T) {
-	m := newModel(context.Background(), Config{}) // no Cron control
+	m := newModel(context.Background(), Config{})
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
 	m.handleSlash("/cron")
 	if !strings.Contains(strings.ToLower(lastMsg(m)), "not available") {

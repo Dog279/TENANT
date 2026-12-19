@@ -1,10 +1,5 @@
 package main
 
-// childrehome_test.go: `tenant child rehome` (TEN-533, losing the
-// master). Refusals first: every one leaves the
-// machine exactly as it was, its old master's. Then what a rehome changes
-// and what it keeps, and that the old master is refused afterwards.
-
 import (
 	"bytes"
 	"context"
@@ -28,7 +23,6 @@ import (
 	"tenant/internal/fleet"
 )
 
-// rehome runs `tenant child rehome` on dir with code on standard input.
 func rehome(t *testing.T, dir, code string) (string, error) {
 	t.Helper()
 	var out bytes.Buffer
@@ -36,8 +30,6 @@ func rehome(t *testing.T, dir, code string) (string, error) {
 	return out.String(), err
 }
 
-// childSnapshot is every file of a child's own directory, by path, and the
-// working directory beside it: what a refused rehome must leave as it was.
 func childSnapshot(t *testing.T, dir string) map[string][]byte {
 	t.Helper()
 	out := map[string][]byte{}
@@ -65,8 +57,6 @@ func sameSnapshot(a, b map[string][]byte) bool {
 	return true
 }
 
-// codeTo is code with its master's addresses replaced: a code that names one
-// master's certificate and leads to another address.
 func codeTo(t *testing.T, code string, addrs ...string) string {
 	t.Helper()
 	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(code, "tntfleet2_"))
@@ -82,9 +72,6 @@ func codeTo(t *testing.T, code string, addrs ...string) string {
 	return "tntfleet2_" + base64.RawURLEncoding.EncodeToString(raw)
 }
 
-// impostor is a TLS listener on loopback with a certificate of its own, that
-// takes any client certificate: a server at a master's address that is not
-// that master. It counts the handshakes that completed.
 type impostor struct {
 	addr  string
 	shook atomic.Int32
@@ -121,10 +108,6 @@ func newImpostor(t *testing.T) *impostor {
 	return im
 }
 
-// --- refusals ---
-
-// The code is never an argument: rehome refuses one before it reads
-// anything, as install does.
 func TestChildRehomeRefusesTheCodeAsAnArgument(t *testing.T) {
 	a := newFleetMaster(t)
 	dir, _, _ := enrollChild(t, a, "box", childInstallOpts{})
@@ -138,14 +121,11 @@ func TestChildRehomeRefusesTheCodeAsAnArgument(t *testing.T) {
 	}
 }
 
-// Every way a rehome can be refused leaves the child exactly as it was, and
-// a refusal before the code is sent leaves the code unspent.
 func TestChildRehomeRefusals(t *testing.T) {
 	a := newFleetMaster(t)
 	dir, digits, _ := enrollChild(t, a, "box", childInstallOpts{})
 	mach := a.confirm("box", digits)
 	b := newFleetMaster(t)
-	// The machine has run: its audit log and its status are there to keep.
 	stop := startChild(t, dir)
 	a.awaitOnline(mach.ID, true)
 	stop()
@@ -162,7 +142,6 @@ func TestChildRehomeRefusals(t *testing.T) {
 		}
 	}
 
-	// Not a code, a peer invite, a code b never made, an expired one.
 	for name, code := range map[string]string{"not a code": "hunter2", "a peer invite": "tnt1_abc",
 		"a code the master never made": forgedCode(t, b), "nothing": ""} {
 		if _, err := rehome(t, dir, code); err == nil {
@@ -180,7 +159,6 @@ func TestChildRehomeRefusals(t *testing.T) {
 	}
 	unchanged("an expired code")
 
-	// A code another machine spent first.
 	used := b.code("box")
 	if _, _, err := enrollWith(t, used, childInstallOpts{}); err != nil {
 		t.Fatal(err)
@@ -190,8 +168,6 @@ func TestChildRehomeRefusals(t *testing.T) {
 	}
 	unchanged("a used code")
 
-	// A code for b that leads to another server: the code's certificate is
-	// the only one taken, so the secret never leaves this machine.
 	im := newImpostor(t)
 	stolen := b.code("box2")
 	if _, err := rehome(t, dir, codeTo(t, stolen, im.addr)); err == nil {
@@ -202,8 +178,6 @@ func TestChildRehomeRefusals(t *testing.T) {
 		t.Fatal("this machine finished a handshake with a server that is not the code's master")
 	}
 
-	// A child process on the directory: refused before the code is read, so
-	// the code still works afterwards.
 	stop = startChild(t, dir)
 	a.awaitOnline(mach.ID, true)
 	kept := b.code("box3")
@@ -212,9 +186,8 @@ func TestChildRehomeRefusals(t *testing.T) {
 	}
 	stop()
 	a.awaitOnline(mach.ID, false)
-	before = childSnapshot(t, dir) // the run wrote its audit records and status
+	before = childSnapshot(t, dir)
 
-	// The machine's own child, from a terminal that is not elevated.
 	prev := childSystemDir
 	childSystemDir = func() string { return dir }
 	fakeElevated(t, false)
@@ -224,7 +197,6 @@ func TestChildRehomeRefusals(t *testing.T) {
 	childSystemDir = prev
 	unchanged("a terminal that is not elevated")
 
-	// The code that was refused on the machine was never sent: it still works.
 	if _, err := rehome(t, dir, kept); err != nil {
 		t.Fatalf("the code a refusal left unspent: %v", err)
 	}
@@ -232,19 +204,11 @@ func TestChildRehomeRefusals(t *testing.T) {
 		t.Fatalf("after the rehome the child trusts %s", child.MasterFingerprint)
 	}
 
-	// Not a child at all.
 	if _, err := rehome(t, t.TempDir(), b.code("none")); err == nil || !strings.Contains(err.Error(), "no child is enrolled here") {
 		t.Fatalf("rehome where no child is: %v", err)
 	}
 }
 
-// --- what changes, what stays ---
-
-// A rehome swaps which master the machine trusts, and nothing else: the key,
-// the ceiling, the tools it serves, the sandbox, the secret list, the pause
-// mark, the audit log and the memory copies stay. The new master holds it as
-// pending until the operator types its digits; the old master is refused
-// from then on, by address and by certificate.
 func TestChildRehome(t *testing.T) {
 	a := newFleetMaster(t)
 	dir, digits, _ := enrollChild(t, a, "box", childInstallOpts{ceiling: "no-exec"})
@@ -258,7 +222,7 @@ func TestChildRehome(t *testing.T) {
 	}
 	stop := startChild(t, dir)
 	a.awaitOnline(old.ID, true)
-	a.ok(old.ID, "os_sysinfo", nil) // a call: the audit log has records
+	a.ok(old.ID, "os_sysinfo", nil)
 	stop()
 	a.awaitOnline(old.ID, false)
 	if err := os.MkdirAll(childMemoryDir(dir), 0o700); err != nil {
@@ -309,8 +273,6 @@ func TestChildRehome(t *testing.T) {
 		!strings.Contains(said, "paused on this machine") {
 		t.Fatalf("rehome said:\n%s", said)
 	}
-	// The audit log goes on, with a record of who did it and from which
-	// master to which.
 	sum, err := fleet.VerifyAudit(dir)
 	if err != nil || sum.Records != auditBefore.Records+1 {
 		t.Fatalf("the audit log after the rehome: %+v, %v", sum, err)
@@ -323,8 +285,6 @@ func TestChildRehome(t *testing.T) {
 		t.Errorf("the system log did not get the record: %q", lines)
 	}
 
-	// Confirmation on the new master is as for a new machine: until it, the
-	// new master sends it nothing.
 	if err := fleet.SetPaused(dir, false); err != nil {
 		t.Fatal(err)
 	}
@@ -343,15 +303,13 @@ func TestChildRehome(t *testing.T) {
 		t.Fatal("the old master reached the machine after the rehome")
 	}
 
-	// Sent to the old master's address, it refuses that master's certificate:
-	// what it trusts is the new master's, not an address.
 	if err := fleet.UpdateChild(fleet.ChildPath(dir), func(c *fleet.Child) error {
 		c.MasterAddresses = []string{a.mgr.Addr().String()}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := fleet.SetPaused(dir, true); err != nil { // the link drops, and is made again from child.json
+	if err := fleet.SetPaused(dir, true); err != nil {
 		t.Fatal(err)
 	}
 	b.awaitOnline(pending.ID, false)
@@ -364,7 +322,6 @@ func TestChildRehome(t *testing.T) {
 	}
 }
 
-// lastAuditRecord is the last record of the child's audit log.
 func lastAuditRecord(t *testing.T, dir string) fleet.AuditRecord {
 	t.Helper()
 	raw := bytes.TrimSpace(mustRead(t, filepath.Join(fleet.AuditDir(dir), "audit.jsonl")))
@@ -375,12 +332,6 @@ func lastAuditRecord(t *testing.T, dir string) fleet.AuditRecord {
 	return rec
 }
 
-// --- only on the machine ---
-
-// Nothing but the command on the machine makes a child rehome: childRehome
-// is called from `tenant child` alone; no method of the link names it or
-// writes which master a child trusts; and the fleet's tools did not grow
-// one (TestOnlyTheOperatorConfirmsAMachine pins their names).
 func TestChildRehomeIsStartedOnlyOnTheMachine(t *testing.T) {
 	root := filepath.Join("..", "..")
 	fset := token.NewFileSet()
@@ -433,7 +384,6 @@ func TestChildRehomeIsStartedOnlyOnTheMachine(t *testing.T) {
 				return true
 			})
 		}
-		// The link's method names are constants, outside any function.
 		if strings.HasPrefix(rel, "internal/fleet/") {
 			ast.Inspect(file, func(n ast.Node) bool {
 				if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING {
@@ -453,14 +403,6 @@ func TestChildRehomeIsStartedOnlyOnTheMachine(t *testing.T) {
 		t.Errorf("childRehome is called from %q; only `tenant child rehome` may", callers)
 	}
 	slices.Sort(writers)
-	// Nothing that comes over the link changes which master a machine
-	// trusts: the one writer that acts on the link, fleet/addresses, changes
-	// where the machine dials and not whose certificate it pins. (Until
-	// 0.4.0-beta.3 there was one exception, fleet/rekey, for a machine moving
-	// off its certificate from before the ML-DSA-87 profile.)
-	// Since computer use, a second writer acts on the link: fleet/desktop,
-	// which turns the machine's switch for it (child.json `desktop`) and
-	// writes that one key; and one more command on the machine does the same.
 	if want := []string{"cmd/tenant/childctl.go: childDesktop", "cmd/tenant/childctl.go: childInstall", "cmd/tenant/childctl.go: childRehome", "cmd/tenant/childctl.go: childUpdates", "internal/fleet/child.go: UpdateChild",
 		"internal/fleet/client.go: addresses", "internal/fleet/client.go: desktop"}; !slices.Equal(writers, want) {
 		t.Errorf("child.json is written from %q, want %q", writers, want)

@@ -23,9 +23,6 @@ import (
 	"tenant/internal/runtrace"
 )
 
-// logsBook is a dashboard over a log book whose store files Security records
-// (it has a chain key) and knows its boot, as serve's does; and a second
-// handle on the store for the test.
 func logsBook(t *testing.T) (*Server, *logs.Hub, *store.Store) {
 	t.Helper()
 	root := t.TempDir()
@@ -50,7 +47,6 @@ func logsBook(t *testing.T) (*Server, *logs.Hub, *store.Store) {
 	return s, h, st
 }
 
-// commit files evs, with a provider, a level and a time where they have none.
 func commit(t *testing.T, st *store.Store, evs ...event.Event) []event.Event {
 	t.Helper()
 	for i := range evs {
@@ -70,7 +66,6 @@ func commit(t *testing.T, st *store.Store, evs ...event.Event) []event.Event {
 	return evs
 }
 
-// security is the Security log's records of def id.
 func security(t *testing.T, st *store.Store, id int) []event.Event {
 	t.Helper()
 	f, err := query.Parse("log:security id:" + itoa(id))
@@ -84,7 +79,6 @@ func security(t *testing.T, st *store.Store, id int) []event.Event {
 	return evs
 }
 
-// browse is one action of the drill: a request for a page, counted.
 type browse struct {
 	t *testing.T
 	s *Server
@@ -101,7 +95,6 @@ func (b *browse) get(path string) string {
 	return rec.Body.String()
 }
 
-// link is the href of the first link on page whose text starts with text.
 func link(t *testing.T, page, text string) string {
 	t.Helper()
 	m := regexp.MustCompile(`href="([^"]*)"[^>]*>` + regexp.QuoteMeta(text)).FindStringSubmatch(page)
@@ -111,8 +104,6 @@ func link(t *testing.T, page, text string) string {
 	return html.UnescapeString(m[1])
 }
 
-// The discovery drill (docs/design/logging-v2.md §9.1), questions 1-4: each
-// answered in at most three requests, following only links the pages show.
 func TestLogsDiscoveryDrill(t *testing.T) {
 	s, _, st := logsBook(t)
 	now := time.Now()
@@ -222,8 +213,6 @@ func TestLogsDiscoveryDrill(t *testing.T) {
 	})
 }
 
-// The tree: Custom Views first, then Tenant's logs, the subsystems grouped as
-// catalog.Group puts them, and External. A log appears once written to.
 func TestLogsTree(t *testing.T) {
 	s, _, st := logsBook(t)
 	commit(t, st, event.Event{Log: "turns"}, event.Event{Log: "system"}, event.Event{Log: "subagents"}, event.Event{Log: "security"},
@@ -263,8 +252,6 @@ func TestLogsTree(t *testing.T) {
 
 var rowRe = regexp.MustCompile(`<a class="lg-row lv-`)
 
-// The grid pages by cursor, newest first, a page at a time: the page renders
-// the first, and the sentinel under it fetches each next one.
 func TestLogsGridPagesAndCounts(t *testing.T) {
 	s, _, st := logsBook(t)
 	var evs []event.Event
@@ -313,7 +300,6 @@ func TestLogsGridPagesAndCounts(t *testing.T) {
 	}
 }
 
-// A filter's parse error shows inline; Find adds full text to the filter.
 func TestLogsFilterAndFind(t *testing.T) {
 	s, _, st := logsBook(t)
 	commit(t, st, event.Event{Log: "cron", Msg: "the needle is here"}, event.Event{Log: "cron", Msg: "only hay"})
@@ -327,8 +313,6 @@ func TestLogsFilterAndFind(t *testing.T) {
 	}
 }
 
-// The detail tabs: General's times and pivots, Details' masked fields and raw
-// JSON with an audited reveal, and Help's catalog entry and statistics.
 func TestLogsDetailTabsAndReveal(t *testing.T) {
 	s, _, st := logsBook(t)
 	trace := runtrace.NewID()
@@ -378,7 +362,6 @@ func TestLogsDetailTabsAndReveal(t *testing.T) {
 	}
 }
 
-// Log text is untrusted: every value is HTML-escaped wherever it is shown.
 func TestLogsEscapesLogText(t *testing.T) {
 	s, _, st := logsBook(t)
 	evs := commit(t, st, event.Event{Log: "ext.evil", Level: event.Error, Msg: `<script>alert(1)</script>`, Task: `"><b>task`,
@@ -395,7 +378,6 @@ func TestLogsEscapesLogText(t *testing.T) {
 	}
 }
 
-// /logs/event/{seq} opens the page with that event selected, in its log.
 func TestLogsPermalink(t *testing.T) {
 	s, _, st := logsBook(t)
 	evs := commit(t, st, event.Event{Log: "cron", Msg: "older"}, event.Event{Log: "cron", Msg: "the one"}, event.Event{Log: "cron", Msg: "newer"})
@@ -410,9 +392,6 @@ func TestLogsPermalink(t *testing.T) {
 	}
 }
 
-// The actions: save and delete a view, a log's properties and its debug
-// switch, clear (never the Security log), export, each through what the API
-// calls, which files each Security record.
 func TestLogsActions(t *testing.T) {
 	s, h, st := logsBook(t)
 	ctx := context.Background()
@@ -497,12 +476,6 @@ func TestLogsActions(t *testing.T) {
 	}
 }
 
-// The Logs forms answer a Datastar post in place (DESIGN.md "Forms that
-// don't reload"): the toast, the status strip and the parts the change
-// touched. Saving a view redraws the tree; a log's properties redraw its
-// Properties and Clear sections; a clear also redraws the grid of the page's
-// filter, its count and the detail pane. An error is an alert and redraws
-// nothing, so an open step keeps what was typed.
 func TestLogs_InlineForms(t *testing.T) {
 	s, _, st := logsBook(t)
 	commit(t, st, event.Event{Log: "cron", Level: event.Error, Msg: "job failed"}, event.Event{Log: "cron", Msg: "job ran"})
@@ -543,7 +516,7 @@ func TestLogs_InlineForms(t *testing.T) {
 	body = post("/logs/properties", url.Values{"log": {"cron"}, "q": {"log:cron level>=error"}, "view": {"Cron errors"}, "action": {"debug"}})
 	has(body, ok+`<span class="toast-text">Log cron changed.</span>`, strip,
 		`data: elements <div id="lg-props" class="lg-part">`, `<span class="tag">debug until`, `data: elements <div id="lg-clear" class="lg-part">`, "Clear 2 events",
-		`<input type="hidden" name="q" value="log:cron level&gt;=error"><input type="hidden" name="view" value="Cron errors"><input type="hidden" name="confirm" value="yes">`) // the redrawn Clear still redraws the tree and grid
+		`<input type="hidden" name="q" value="log:cron level&gt;=error"><input type="hidden" name="view" value="Cron errors"><input type="hidden" name="confirm" value="yes">`)
 	lacks(body, "lg-grid")
 	body = post("/logs/properties", url.Values{"log": {"cron"}, "max_mb": {"lots"}, "max_days": {"7"}})
 	has(body, alert+"Max size and max age are numbers; 0 means no limit.</span>")
@@ -565,7 +538,6 @@ func TestLogs_InlineForms(t *testing.T) {
 	has(body, alert+"the Security log is never cleared")
 	lacks(body, "lg-props", "lg-clear", "lg-tree", "lg-grid", "lg-count", "lg-detail")
 
-	// Only a hand-made post names no log; it changes nothing and says so.
 	for _, path := range []string{"/logs/properties", "/logs/clear"} {
 		body = post(path, url.Values{"log": {""}, "max_mb": {"1"}, "max_days": {"1"}, "confirm": {"yes"}})
 		has(body, alert+"Pick a log first.</span>")
@@ -575,11 +547,9 @@ func TestLogs_InlineForms(t *testing.T) {
 		t.Errorf("a clear that names no log filed a record: %d clears, want the one", n)
 	}
 
-	// The confirm step still gates a clear, in place or not.
 	if rec := sendForm(s.Handler(), http.MethodPost, "/logs/clear", url.Values{"log": {"cron"}}, datastar); rec.Code != http.StatusPreconditionRequired {
 		t.Errorf("a clear without its confirm step over Datastar = %d, want 428", rec.Code)
 	}
-	// With no log book, the answer says so.
 	bare := New(Config{}, nil, nil, nil, nil, nil)
 	for _, path := range []string{"/logs/views", "/logs/properties", "/logs/clear"} {
 		rec := sendForm(bare.Handler(), http.MethodPost, path, url.Values{"log": {"cron"}, "confirm": {"yes"}}, datastar)
@@ -589,9 +559,6 @@ func TestLogs_InlineForms(t *testing.T) {
 	}
 }
 
-// REVSEC-8 on the Logs page, which replaced the Activity feed: hidden
-// characters in a message or a field show as markers in the grid, the
-// detail pane and its raw JSON, never raw.
 func TestLogs_ShowHiddenCharacters(t *testing.T) {
 	s, _, st := logsBook(t)
 	const cmd = "run echo safe \u202e evil \u2066 done"
@@ -604,8 +571,6 @@ func TestLogs_ShowHiddenCharacters(t *testing.T) {
 	}
 }
 
-// The live tail patches each new matching event onto the top of the grid,
-// from this page's own subscription to the store.
 func TestLogsLiveTail(t *testing.T) {
 	s, _, st := logsBook(t)
 	commit(t, st, event.Event{Log: "cron", Msg: "before"})
@@ -640,8 +605,6 @@ func TestLogsLiveTail(t *testing.T) {
 	}
 }
 
-// The Summary page: counts per log over three windows with sparklines, sizes
-// against limits, the top IDs, the latest errors and unexpected exits.
 func TestLogsSummary(t *testing.T) {
 	s, _, st := logsBook(t)
 	ctx := context.Background()
@@ -662,8 +625,6 @@ func TestLogsSummary(t *testing.T) {
 	}
 }
 
-// A scheduled job's tool rows read cron:<tool> in the grid and the detail, so
-// automated work reads apart from a turn's; a turn's row is shown as written.
 func TestLogsRow_NamesACronJobsTool(t *testing.T) {
 	cron := event.WithLog(context.Background(), agent.Turns, "cron")
 	job := *agent.ToolDone.Build(cron, "agent", "tenant-cron", "tool", "web_search", "duration", time.Second)

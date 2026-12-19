@@ -8,14 +8,10 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
-// Removing a helper on a phone (390x844), signed in through the form: the
-// first tap only opens the confirm step, which fits the screen; Yes removes
-// the helper and says so in a toast. The edit popup fits too, opens from a
-// tap on Edit without the page loading again, and Cancel closes it.
 func TestAgentsRemoveInChrome(t *testing.T) {
 	s := harnessServer(t, Config{Addr: "127.0.0.1:0", Auth: GenerateToken()}, populated, nil)
 	fa := s.agents.(*fakeAgents)
-	name := fa.rows[2].Name // the operator's own helper
+	name := fa.rows[2].Name
 	ctx, _ := chromeSignedIn(t, s, 390, 844, "/agents")
 	row := `#agent-` + name
 	var boxBad, editBad []string
@@ -25,14 +21,13 @@ func TestAgentsRemoveInChrome(t *testing.T) {
 	err := run(ctx,
 		chromedp.WaitVisible(row, chromedp.ByQuery),
 		chromedp.Click(row+` details.confirm-step > summary`, chromedp.ByQuery),
-		tapsOpen, // a step just opened
+		tapsOpen,
 		chromedp.WaitVisible(row+` details[open] .confirm-box`, chromedp.ByQuery),
 		chromedp.Text(row+` details[open] .confirm-box p`, &before, chromedp.ByQuery),
 		chromedp.Evaluate(fitsJS, &boxBad),
 		chromedp.Click(row+` details[open] .confirm-box button`, chromedp.ByQuery),
 		chromedp.WaitVisible(`#toast.ok`, chromedp.ByQuery),
 		chromedp.Text(`#toast .toast-text`, &flash, chromedp.ByQuery),
-		// Edit opens the popup over the page, which is not loaded again.
 		chromedp.Evaluate(`window.samePage = true`, nil),
 		tapsOpen,
 		chromedp.Click(edit, chromedp.ByQuery),
@@ -40,11 +35,8 @@ func TestAgentsRemoveInChrome(t *testing.T) {
 		chromedp.Click(`#edit details.advanced > summary`, chromedp.ByQuery),
 		chromedp.WaitVisible(`#edit textarea[name=soul]`, chromedp.ByQuery),
 		chromedp.Evaluate(fitsJS, &editBad),
-		// Cancel closes it and saves nothing.
 		chromedp.Click(`#edit a[href="/agents"]`, chromedp.ByQuery),
 		chromedp.WaitNotPresent(`#edit`, chromedp.ByQuery),
-		// OK saves the one box that was typed in (the keys go in at its start),
-		// and closes it.
 		chromedp.Click(edit, chromedp.ByQuery),
 		chromedp.WaitVisible(`#edit input[name=model]`, chromedp.ByQuery),
 		chromedp.SendKeys(`#edit input[name=model]`, "-v2", chromedp.ByQuery),

@@ -11,17 +11,8 @@ import (
 	"testing"
 )
 
-// sqliteShared is the byte range SQLite's unix VFS takes its SHARED lock on:
-// from PENDING_BYTE + 2 (0x40000002) for 510 bytes.
 const sqliteShared, sqliteSharedLen = 0x40000002, 510
 
-// TestPrepareFileKeepsTheProcessesLocks: a POSIX lock belongs to the
-// process and the file, so closing any descriptor of the file drops every
-// lock the process holds on it. PrepareFile on a database this process
-// already has open (serve opens skills.db twice) must not drop SQLite's
-// lock, or another program believes it is the last connection and deletes
-// the -wal and -shm under the running process (TEN-701). The lock is
-// looked for from another process: F_GETLK never reports the caller's own.
 func TestPrepareFileKeepsTheProcessesLocks(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "skills.db")
 	if err := os.WriteFile(path, nil, 0o644); err != nil {
@@ -48,8 +39,6 @@ func TestPrepareFileKeepsTheProcessesLocks(t *testing.T) {
 	assertAtMost(t, path, PrivateFileMode)
 }
 
-// TestPrepareFileRefusesADirectory: a path that is a folder (an operator's
-// --sql-db, say) is an error, and its mode is left as it was.
 func TestPrepareFileRefusesADirectory(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "db-folder")
 	if err := os.Mkdir(dir, 0o755); err != nil {
@@ -71,9 +60,6 @@ func TestPrepareFileRefusesADirectory(t *testing.T) {
 	}
 }
 
-// TestPrepareFileMakesAMissingFile: a missing database is made as a private
-// regular file, and no other name is left in the folder once PrepareFile
-// returns.
 func TestPrepareFileMakesAMissingFile(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "skills.db")
@@ -101,9 +87,6 @@ func TestPrepareFileMakesAMissingFile(t *testing.T) {
 	}
 }
 
-// TestPrepareFileRefusesADanglingLink: a database path that is a symbolic
-// link to a file that does not exist is refused, and the target is not made:
-// whoever can write the folder could point the link anywhere.
 func TestPrepareFileRefusesADanglingLink(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "real", "skills.db")
@@ -123,8 +106,6 @@ func TestPrepareFileRefusesADanglingLink(t *testing.T) {
 	}
 }
 
-// TestPrepareFileTightensALinkedFile: a database path that is a symbolic
-// link to a file that exists works, and the file is tightened.
 func TestPrepareFileTightensALinkedFile(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "real.db")
@@ -141,8 +122,6 @@ func TestPrepareFileTightensALinkedFile(t *testing.T) {
 	assertAtMost(t, target, PrivateFileMode)
 }
 
-// probeLock asks a child process whether a lock is held on SQLite's SHARED
-// range of path, and returns its answer: "held" or "free".
 func probeLock(t *testing.T, path string) string {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperLockProbe$")
@@ -160,7 +139,6 @@ func probeLock(t *testing.T, path string) string {
 	return ""
 }
 
-// TestHelperLockProbe is the child probeLock runs; on its own it does nothing.
 func TestHelperLockProbe(t *testing.T) {
 	path := os.Getenv("TENANT_LOCK_PROBE")
 	if path == "" {

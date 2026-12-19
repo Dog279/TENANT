@@ -1,10 +1,5 @@
 package main
 
-// TEN-64: framework tests for the `/skill` integration-config surface.
-// All tests use a FAKE catalog injected via newSkillCfgControl so the
-// production skillKinds map stays empty and test isolation is clean
-// (audit P2).
-
 import (
 	"context"
 	"errors"
@@ -15,8 +10,6 @@ import (
 	"time"
 )
 
-// fakeKind builds an in-test skillKind. probeErr lets a test force a
-// probe failure; identity is what a successful probe returns.
 func fakeKind(probeErr error, identity string) skillKind {
 	return skillKind{
 		ID: "fake", Label: "Fake (test fixture)", Wired: true,
@@ -38,8 +31,6 @@ func fakeKind(probeErr error, identity string) skillKind {
 	}
 }
 
-// fakeKindMultiField returns a kind with one secret + one non-secret
-// field; some tests need to exercise the multi-field path.
 func fakeKindMultiField() skillKind {
 	return skillKind{
 		ID: "multi", Label: "Multi-field fixture", Wired: true,
@@ -55,8 +46,6 @@ func fakeKindMultiField() skillKind {
 	}
 }
 
-// fakeKindOptional returns a kind with a single Required: false field
-// (mirrors TEN-69's brave_key shape). Probe always succeeds.
 func fakeKindOptional() skillKind {
 	return skillKind{
 		ID: "opt", Label: "Optional-field fixture", Wired: true,
@@ -70,8 +59,6 @@ func fakeKindOptional() skillKind {
 	}
 }
 
-// newCounting* helpers build a fake setPluginEnabled bridge that
-// records calls so tests can assert auto-enable behavior.
 func newCountingEnabler(returnN int) (counter *int32, fn func(string, bool) (int, string, error)) {
 	var c int32
 	return &c, func(label string, on bool) (int, string, error) {
@@ -79,8 +66,6 @@ func newCountingEnabler(returnN int) (counter *int32, fn func(string, bool) (int
 		return returnN, "plugin", nil
 	}
 }
-
-// --- validators ----------------------------------------------------
 
 func TestValidateNonEmpty(t *testing.T) {
 	v := validateNonEmpty("token")
@@ -110,8 +95,6 @@ func TestValidateOneOf(t *testing.T) {
 	}
 }
 
-// --- maskSecret ----------------------------------------------------
-
 func TestMaskSecret(t *testing.T) {
 	cases := []struct {
 		in   string
@@ -130,8 +113,6 @@ func TestMaskSecret(t *testing.T) {
 		}
 	}
 }
-
-// --- parseConfigureArgs --------------------------------------------
 
 func TestParseConfigureArgs_Positional(t *testing.T) {
 	k := fakeKind(nil, "id")
@@ -182,11 +163,7 @@ func TestParseConfigureArgs_UnknownField(t *testing.T) {
 	}
 }
 
-// --- SkillList -----------------------------------------------------
-
 func TestSkillList_EmptyCatalog_FallsBackToLegacy(t *testing.T) {
-	// Empty new catalog → list should still surface the wizard-only skills
-	// (audit P1: unactionable empty list otherwise).
 	sc := newSkillCfgControl(t.TempDir(), nil, nil)
 	infos := sc.SkillList()
 	if len(infos) == 0 {
@@ -218,11 +195,8 @@ func TestSkillList_WithFakeCatalog_ListsFake(t *testing.T) {
 	}
 }
 
-// --- SkillShow -----------------------------------------------------
-
 func TestSkillShow_MasksSecrets(t *testing.T) {
 	dir := t.TempDir()
-	// Seed a known secret on disk.
 	creds, _ := loadCredentials(dir)
 	creds.Set(skillSecretID("fake", "token"), "supersecretvalue123")
 	if err := creds.Save(dir); err != nil {
@@ -251,11 +225,9 @@ func TestSkillShow_UnknownReturnsError(t *testing.T) {
 	}
 }
 
-// --- SkillConfigure ------------------------------------------------
-
 func TestSkillConfigure_PositionalSingleField(t *testing.T) {
 	dir := t.TempDir()
-	counter, enabler := newCountingEnabler(1) // pretend 1 tool was enabled
+	counter, enabler := newCountingEnabler(1)
 	sc := newSkillCfgControl(dir,
 		map[string]skillKind{"fake": fakeKind(nil, "fake-id")}, enabler)
 
@@ -275,7 +247,6 @@ func TestSkillConfigure_PositionalSingleField(t *testing.T) {
 	if atomic.LoadInt32(counter) != 1 {
 		t.Errorf("auto-enable should have fired once; got %d", atomic.LoadInt32(counter))
 	}
-	// Secret should be on disk under the namespaced key.
 	creds, _ := loadCredentials(dir)
 	if got := creds.Get(skillSecretID("fake", "token")); got != "validtoken" {
 		t.Errorf("secret not persisted under skill:fake:token; got %q", got)
@@ -286,14 +257,13 @@ func TestSkillConfigure_ValidationError_NoWrite(t *testing.T) {
 	dir := t.TempDir()
 	sc := newSkillCfgControl(dir,
 		map[string]skillKind{"fake": fakeKind(nil, "id")}, nil)
-	_, err := sc.SkillConfigure([]string{"fake", "no"}, false) // "no" < 5 chars
+	_, err := sc.SkillConfigure([]string{"fake", "no"}, false)
 	if err == nil {
 		t.Fatal("validation should fail for short token")
 	}
 	if !strings.Contains(err.Error(), "too short") {
 		t.Errorf("error should reflect the validator message; got %v", err)
 	}
-	// Nothing should have been written.
 	creds, _ := loadCredentials(dir)
 	if creds.Get(skillSecretID("fake", "token")) != "" {
 		t.Error("failed validation must not write the secret (audit P0: atomic write)")
@@ -317,23 +287,18 @@ func TestSkillConfigure_ProbeFailure_StoresAndWarns_NoEnable(t *testing.T) {
 	if !strings.Contains(out, "probe FAILED") || !strings.Contains(out, "401") {
 		t.Errorf("output should warn about probe failure with reason:\n%s", out)
 	}
-	// Credentials must be stored (probe failure is WARN, not rollback).
 	creds, _ := loadCredentials(dir)
 	if got := creds.Get(skillSecretID("fake", "token")); got != "validtoken" {
 		t.Error("probe failure should still persist credentials")
 	}
-	// Auto-enable must NOT fire on probe failure.
 	if atomic.LoadInt32(counter) != 0 {
 		t.Errorf("auto-enable should be skipped on probe failure; got %d calls", atomic.LoadInt32(counter))
 	}
 }
 
 func TestSkillConfigure_AutoEnable_NotWiredWarns(t *testing.T) {
-	// Audit P0: SetPluginEnabled returning n==0 means the plugin
-	// label isn't shipped in this build — configure must surface a
-	// distinct warning, not pretend it succeeded.
 	dir := t.TempDir()
-	_, enabler := newCountingEnabler(0) // 0 tools enabled
+	_, enabler := newCountingEnabler(0)
 	sc := newSkillCfgControl(dir,
 		map[string]skillKind{"fake": fakeKind(nil, "id")}, enabler)
 
@@ -352,7 +317,7 @@ func TestSkillConfigure_NoEnableFlag_SkipsAutoEnable(t *testing.T) {
 	sc := newSkillCfgControl(dir,
 		map[string]skillKind{"fake": fakeKind(nil, "id")}, enabler)
 
-	if _, err := sc.SkillConfigure([]string{"fake", "validtoken"}, true /* noEnable */); err != nil {
+	if _, err := sc.SkillConfigure([]string{"fake", "validtoken"}, true); err != nil {
 		t.Fatal(err)
 	}
 	if atomic.LoadInt32(counter) != 0 {
@@ -371,7 +336,6 @@ func TestSkillConfigure_MultiField_KeyValue(t *testing.T) {
 	); err != nil {
 		t.Fatalf("multi-field configure should succeed; got %v", err)
 	}
-	// url stored in config.json settings, pass in credentials.json.
 	lc, _ := loadLaunchConfig(dir)
 	if lc.Skills["multi"].Settings["url"] != "http://x" {
 		t.Errorf("non-secret field not in settings: %v", lc.Skills["multi"].Settings)
@@ -381,8 +345,6 @@ func TestSkillConfigure_MultiField_KeyValue(t *testing.T) {
 		t.Error("secret field not in credentials")
 	}
 }
-
-// --- SkillProbe (standalone) --------------------------------------
 
 func TestSkillProbe_Success(t *testing.T) {
 	dir := t.TempDir()
@@ -424,14 +386,10 @@ func TestSkillProbe_NoProbeDefined(t *testing.T) {
 	}
 }
 
-// --- runProbe timeout (audit P1: probes that ignore ctx) ----------
-
 func TestRunProbe_HonorsTimeout_OnIgnoredCtx(t *testing.T) {
-	// A probe that ignores ctx.Done() must NOT block past ~5s.
 	k := skillKind{
 		ID: "leaky",
 		Probe: func(ctx context.Context, c *credentials, s map[string]string, _ func() error) (string, error) {
-			// Deliberately ignore ctx — simulate a buggy probe.
 			time.Sleep(8 * time.Second)
 			return "should never see this", nil
 		},
@@ -447,8 +405,6 @@ func TestRunProbe_HonorsTimeout_OnIgnoredCtx(t *testing.T) {
 	}
 }
 
-// --- SkillClear ----------------------------------------------------
-
 func TestSkillClear_RequiredField_DisablesSkill(t *testing.T) {
 	dir := t.TempDir()
 	_, enabler := newCountingEnabler(1)
@@ -458,12 +414,6 @@ func TestSkillClear_RequiredField_DisablesSkill(t *testing.T) {
 	if _, err := sc.SkillConfigure([]string{"fake", "validtoken"}, false); err != nil {
 		t.Fatal(err)
 	}
-	// After configure, skill should be enabled in config (enabler returned 1).
-	// Actually — enabler doesn't write to disk. We need to verify via the disk
-	// state, which only reflects what skillConfigure wrote. SetPluginEnabled
-	// is the runtime side effect; the config-level Enabled flag isn't set
-	// by Configure (intentional — `/enable` does that). For this test,
-	// pre-set Enabled=true to simulate the live state.
 	lc, _ := loadLaunchConfig(dir)
 	lc.Skills["fake"].Enabled = true
 	_ = lc.Save(dir)
@@ -517,15 +467,6 @@ func TestSkillClear_UnknownField(t *testing.T) {
 	}
 }
 
-// --- single-catalog invariant (TEN-70) ----------------------------
-
-// TestNoWizardLocalShadowsFramework guards the one remaining catalog
-// invariant after TEN-70 retired the old skillSpecs drift guard: the
-// wizard-only skills and the /configure-framework skills must stay
-// DISJOINT. If an id ever lived in both, the wizard could write a
-// different field namespace than the framework reads — the exact drift
-// the unification removed. (Per-skill field/Secret parity is no longer a
-// concern: framework skills are defined exactly once, in skillKinds.)
 func TestNoWizardLocalShadowsFramework(t *testing.T) {
 	for id := range setupOnlyKinds() {
 		if _, clash := skillKinds[id]; clash {
@@ -535,8 +476,6 @@ func TestNoWizardLocalShadowsFramework(t *testing.T) {
 	}
 }
 
-// --- credentials file location sanity -----------------------------
-
 func TestSkillCfgControl_WritesToExpectedCfgDir(t *testing.T) {
 	dir := t.TempDir()
 	sc := newSkillCfgControl(dir,
@@ -544,7 +483,6 @@ func TestSkillCfgControl_WritesToExpectedCfgDir(t *testing.T) {
 	if _, err := sc.SkillConfigure([]string{"fake", "validtoken"}, false); err != nil {
 		t.Fatal(err)
 	}
-	// credentials.json should exist in cfgDir.
 	credPath := filepath.Join(dir, "credentials.json")
 	if _, err := loadCredentials(dir); err != nil {
 		t.Fatalf("credentials.json not loadable: %v (path %s)", err, credPath)

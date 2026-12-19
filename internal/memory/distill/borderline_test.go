@@ -8,8 +8,6 @@ import (
 	"tenant/internal/model/testllm"
 )
 
-// classifyBorderline adjudicates borderline-similar fact pairs via the
-// summarizer into same / supersedes / distinct (Phase 2).
 func TestClassifyBorderline(t *testing.T) {
 	d := &Distiller{}
 	fakeWith := func(jsonOut string) *testllm.Fake {
@@ -38,14 +36,12 @@ func TestClassifyBorderline(t *testing.T) {
 		t.Fatalf("supersede: verdict=%v err=%v, want verdictSupersedes/nil", supersede, err)
 	}
 
-	// Noisy fenced output still parses.
 	noisy, err := d.classifyBorderline(context.Background(), fakeWith("Sure:\n```json\n{\"verdict\": \"same\"}\n```"),
 		"a", "b")
 	if err != nil || noisy != verdictSame {
 		t.Fatalf("noisy: verdict=%v err=%v, want verdictSame/nil", noisy, err)
 	}
 
-	// An unknown/garbled verdict degrades to distinct (safe insert).
 	unknown, err := d.classifyBorderline(context.Background(), fakeWith(`{"verdict":"maybe"}`), "a", "b")
 	if err != nil || unknown != verdictDistinct {
 		t.Fatalf("unknown: verdict=%v err=%v, want verdictDistinct/nil", unknown, err)

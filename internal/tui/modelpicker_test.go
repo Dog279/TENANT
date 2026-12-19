@@ -14,8 +14,8 @@ type fakeModels struct {
 	models   map[string][]string
 	listErr  map[string]error
 	useErr   error
-	useCalls []string // "name|model"
-	addCalls []string // "name|endpoint|toolfmt"
+	useCalls []string
+	addCalls []string
 }
 
 func (f *fakeModels) ModelList() []ModelInfo { return f.infos }
@@ -68,7 +68,6 @@ func runMsg(c tea.Cmd) tea.Msg {
 	return c()
 }
 
-// applyPicker sets m.picker from a pickerStartMsg (mirrors Update's handling).
 func applyPicker(t *testing.T, m *model, msg tea.Msg) *listPicker {
 	t.Helper()
 	ps, ok := msg.(pickerStartMsg)
@@ -111,7 +110,6 @@ func TestModelPicker_TwoProviders_FullFlow(t *testing.T) {
 	}
 	m := newModelPickerModel(f)
 
-	// STATE 1: provider picker.
 	prov := applyPicker(t, m, runMsg(m.startModelPicker()))
 	if !strings.Contains(strings.ToLower(prov.title), "pick a provider") {
 		t.Fatalf("provider picker title = %q", prov.title)
@@ -123,7 +121,6 @@ func TestModelPicker_TwoProviders_FullFlow(t *testing.T) {
 		t.Errorf("active provider should be marked current, got %q", prov.currentMark)
 	}
 
-	// Select openai → STATE 2 fetch → STATE 3 model picker.
 	for _, it := range prov.items {
 		if strings.HasPrefix(it, "openai") {
 			selectItem(prov, it)
@@ -137,7 +134,6 @@ func TestModelPicker_TwoProviders_FullFlow(t *testing.T) {
 		t.Fatalf("model items = %v", mdl.items)
 	}
 
-	// Pick gpt-4o → STATE 4 swap.
 	selectItem(mdl, "gpt-4o")
 	swapMsg := runMsg(m.handlePickerKey(tea.KeyMsg{Type: tea.KeyEnter}))
 	if sc, ok := swapMsg.(sysChatMsg); !ok || !strings.Contains(sc.text, "switched to openai gpt-4o") {
@@ -154,7 +150,6 @@ func TestModelPicker_SingleProvider_SkipsProviderPick(t *testing.T) {
 		models: map[string][]string{"zai": {"glm-4.6", "glm-5.1"}},
 	}
 	m := newModelPickerModel(f)
-	// One provider → startModelPicker returns the fetch cmd directly (no provider pick).
 	mdl := applyPicker(t, m, runMsg(m.startModelPicker()))
 	if !strings.Contains(mdl.title, "Pick a model for zai") {
 		t.Fatalf("expected model picker for the sole provider, title = %q", mdl.title)
@@ -167,7 +162,7 @@ func TestModelPicker_FetchErrorFailsClosed(t *testing.T) {
 		listErr: map[string]error{"anthropic": errors.New("HTTP 401")},
 	}
 	m := newModelPickerModel(f)
-	msg := runMsg(m.startModelPicker()) // single provider → fetch directly
+	msg := runMsg(m.startModelPicker())
 	sc, ok := msg.(sysChatMsg)
 	if !ok || !strings.Contains(sc.text, "could not fetch models from anthropic") {
 		t.Fatalf("expected a fail-closed sysChatMsg, got %+v", msg)

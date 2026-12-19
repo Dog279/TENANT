@@ -20,16 +20,6 @@ import (
 	"tenant/internal/fleet"
 )
 
-// The spec's acceptance list for the fleet's first pull request (TEN-531),
-// walked with real processes on this computer: one `tenant serve` as the
-// master, two machines enrolled and run with `tenant child`, the operator at
-// `tenant fleet` and at the dashboard. Each step is one item of the list, or
-// one of the things nobody had run together before this test.
-//
-// What it cannot do here: a reboot is the child's process stopped and started
-// again (no unit is registered); a relay's turn and a browser are in tests of
-// their own (TestFleetARelayTurnCannotReadAFileOnAChild, TestFleetBrowserOnAChild);
-// the real 30 s ping is TestFleetADeadLinkIsReportedWithinAMinute.
 func TestFleetEndToEnd(t *testing.T) {
 	if testing.Short() {
 		t.Skip("starts a master and its machines as processes")
@@ -78,12 +68,9 @@ func TestFleetEndToEnd(t *testing.T) {
 		if out := m.must(nil, "fleet", "list"); !regexp.MustCompile(`alpha\s+pending`).MatchString(out) {
 			t.Errorf("fleet list:\n%s", out)
 		}
-		// Until it is confirmed the master sends it nothing, and the agent has
-		// no fleet tool to try with.
 		if turn := m.turn(list, nil); len(fleetTools(turn)) != 0 || turn.Fleet != "" {
 			t.Errorf("with one pending machine the agent is offered %v and told %q", fleetTools(turn), turn.Fleet)
 		}
-		// Nobody at a terminal, nobody confirms; the wrong digits confirm nothing.
 		if _, errOut, exit := m.cli(nil, "fleet", "confirm", "alpha"); exit == 0 || !strings.Contains(errOut, "terminal") {
 			t.Errorf("confirm with nobody at a terminal: exit %d\n%s", exit, errOut)
 		}
@@ -117,7 +104,6 @@ func TestFleetEndToEnd(t *testing.T) {
 		}
 	})
 
-	// Markers a capture of the wire must not show (the step after next).
 	const cmdMark, outA, outB, fileMark = "CMDLINE-7c1e9a", "OUTPUT-", "5b2f8d", "FILEBODY-93aa41"
 	noteFile := filepath.Join(h.root, "note.txt")
 	if err := os.WriteFile(noteFile, []byte(fileMark+"\n"), 0o600); err != nil {
@@ -136,12 +122,10 @@ func TestFleetEndToEnd(t *testing.T) {
 				t.Errorf("the command's result as the model reads it:\n%s", res)
 			}
 		}
-		// A file is read with no card: a read asks nobody.
 		res, cards := m.one("fleet_read", map[string]any{"host": "alpha", "path": noteFile}, "")
 		if len(cards) != 0 || !strings.Contains(res, fileMark) {
 			t.Errorf("fleet_read: %d cards\n%s", len(cards), res)
 		}
-		// And a command with the markers, for the capture.
 		res, _ = m.one("fleet_exec", map[string]any{"host": "alpha", "command": h.sayJoined(outA, outB) + "; " + h.say(cmdMark)}, "approve")
 		if !strings.Contains(res, outA+outB) || !strings.Contains(res, cmdMark) {
 			t.Errorf("the marked command:\n%s", res)
@@ -178,7 +162,6 @@ func TestFleetEndToEnd(t *testing.T) {
 		if res, cards := m.one("os_exec", touch, "deny"); len(cards) != 1 || cards[0].Host != "" || !strings.Contains(res, "wasn't approved") {
 			t.Errorf("always on alpha answered for the master itself (%+v):\n%s", cards, res)
 		}
-		// Where the rule was saved: under alpha's id, and nowhere else.
 		stg, err := loadSettings(m.cfg, "main")
 		if err != nil {
 			t.Fatal(err)
@@ -196,7 +179,7 @@ func TestFleetEndToEnd(t *testing.T) {
 
 	step("a capture of the wire shows nothing readable, and the session is TLS 1.3", func(t *testing.T) {
 		conns := wire.recorded()
-		if len(conns) < 4 { // two enrollments, two links at least
+		if len(conns) < 4 {
 			t.Fatalf("the wire recorded %d connections", len(conns))
 		}
 		secrets := []string{cmdMark, outA + outB, fileMark, "alpha", "beta", alpha.id, beta.id, "tntfleet2_",
@@ -231,10 +214,6 @@ func TestFleetEndToEnd(t *testing.T) {
 		if got := linkAnswer(t, m.fleet, stranger, child.MasterFingerprint); got != "" {
 			t.Errorf("a stranger's certificate got an answer from the fleet port: %q", got)
 		}
-		// The same request with a pinned certificate is answered: the test
-		// above is not passing because the request is wrong. alpha's own
-		// link is up, so a second one with its certificate is answered, not
-		// dropped.
 		own, err := fleet.LoadIdentity(fleet.ChildIdentityPath(alpha.dir))
 		if err != nil {
 			t.Fatal(err)
@@ -245,14 +224,14 @@ func TestFleetEndToEnd(t *testing.T) {
 	})
 
 	step("a reboot: the child's process ends and starts again, and connects on its own", func(t *testing.T) {
-		alpha.proc.stop() // a service stop
+		alpha.proc.stop()
 		alpha.state("not running")
 		if res, _ := m.one("fleet_exec", map[string]any{"host": "alpha", "command": h.say("x")}, "approve"); !strings.Contains(res, "alpha is offline") {
 			t.Errorf("a call to a machine that is down:\n%s", res)
 		}
 		alpha.run()
 		alpha.state("connected to the master")
-		beta.proc.kill() // a power cut
+		beta.proc.kill()
 		beta.state("not running")
 		beta.run()
 		beta.state("connected to the master")
@@ -308,10 +287,8 @@ func TestFleetEndToEnd(t *testing.T) {
 		}
 	})
 
-	// file is a path in the test's directory; exists reports a file there.
 	file := func(name string) string { return filepath.Join(h.root, name) }
 	there := func(name string) bool { return exists(file(name)) }
-	// running waits until the command that writes name on its first line runs.
 	running := func(t *testing.T, name string) time.Time {
 		t.Helper()
 		for deadline := time.Now().Add(e2eWait); !there(name); time.Sleep(20 * time.Millisecond) {
@@ -321,8 +298,6 @@ func TestFleetEndToEnd(t *testing.T) {
 		}
 		return time.Now()
 	}
-	// never waits until a command started at since and stopped before its
-	// secs were up would have written name, and reports whether it did not.
 	never := func(since time.Time, secs int, name string) bool {
 		time.Sleep(time.Until(since.Add(time.Duration(secs)*time.Second + 3*time.Second)))
 		return !there(name)
@@ -355,7 +330,6 @@ func TestFleetEndToEnd(t *testing.T) {
 			t.Fatalf("tenant child resume: exit %d\n%s", exit, out)
 		}
 		alpha.state("connected to the master")
-		// What became of the call: the machine dropped its record with the pause.
 		res, _ := m.one("fleet_process", map[string]any{"host": "alpha", "action": "result", "id": id[1]}, "")
 		if !strings.Contains(res, "has no record of call "+id[1]) {
 			t.Errorf("the result of a call a pause cut:\n%s", res)
@@ -363,16 +337,13 @@ func TestFleetEndToEnd(t *testing.T) {
 	})
 
 	step("the operator's stop reaches a command on a machine, starting or running", func(t *testing.T) {
-		// Running: the command is on its way when the operator presses Stop.
 		m.begin(e2eScript(e2eCall("fleet_exec", map[string]any{"host": "beta", "command": h.slow(file("stop-start"), 8, file("stop-end"), "never-printed"), "timeout": 120})))
-		go m.approve(func() bool { return there("stop-start") }) // the card, until the command runs
+		go m.approve(func() bool { return there("stop-start") })
 		since := running(t, "stop-start")
 		m.stop()
 		if !never(since, 8, "stop-end") {
 			t.Error("a command went on running on the machine after the operator stopped the turn")
 		}
-		// Starting: with commands allowed on alpha, the stop follows the call at
-		// once, and a little later, and later still. None runs to its end.
 		from := m.proc.out.count()
 		m.must(nil, "fleet", "permissions", "alpha", "set", "exec", "allow")
 		m.schemes(from)
@@ -421,12 +392,10 @@ func TestFleetEndToEnd(t *testing.T) {
 		if len(turn.Results) != 2 || strings.Contains(turn.Results[0], "gamma") || strings.Contains(turn.Fleet, "gamma") || !strings.Contains(turn.Results[1], `no machine named "gamma"`) {
 			t.Errorf("the agent after gamma was revoked: told %q, and reads %q", turn.Fleet, turn.Results)
 		}
-		// Run again, as a unit set to restart would: it does not connect.
 		gamma.run()
 		gamma.proc.ended("a revoked child that is started again stops again")
 	})
 
-	// A second master process on the same dirs.
 	second := h.master(true, "--os")
 	step("two masters on one data dir: one holds the fleet, the other says which", func(t *testing.T) {
 		second.serve()
@@ -441,7 +410,6 @@ func TestFleetEndToEnd(t *testing.T) {
 		if !strings.Contains(turn.Fleet, "- alpha ("+fleetOS(h.os)+"): unknown\n") || !strings.Contains(turn.Fleet, "does not hold the fleet's links") {
 			t.Errorf("the agent of the process that does not hold the fleet is told:\n%s", turn.Fleet)
 		}
-		// The holder goes; the other takes the fleet, and the machines find it.
 		from := second.proc.out.count()
 		m.proc.stop()
 		second.listening(from)
@@ -458,11 +426,9 @@ func TestFleetEndToEnd(t *testing.T) {
 		m.begin(e2eScript(e2eCall("fleet_exec", map[string]any{"host": "alpha", "command": h.slow(file("kill-start"), 5, file("kill-end"), "finished-without-its-master"), "timeout": 120})))
 		go m.approve(func() bool { return there("kill-start") })
 		since := running(t, "kill-start")
-		time.Sleep(200 * time.Millisecond) // the approving goroutine sees the file and stops asking
+		time.Sleep(200 * time.Millisecond)
 		m.proc.kill()
 		alpha.state("trying again")
-		// The command runs on without a master, as the spec says a call does
-		// when its link drops.
 		for deadline := since.Add(30 * time.Second); !there("kill-end"); time.Sleep(50 * time.Millisecond) {
 			if time.Now().After(deadline) {
 				t.Fatal("the command did not finish on the machine after its master was killed")
@@ -483,9 +449,6 @@ func TestFleetEndToEnd(t *testing.T) {
 	})
 }
 
-// lastAuditCall is the id of the last call of tool in the audit log of the
-// child in dir: where an operator finds the id of a call whose master is
-// gone.
 func lastAuditCall(t *testing.T, dir, tool string) string {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(fleet.AuditDir(dir), "audit.jsonl"))
@@ -505,15 +468,8 @@ func lastAuditCall(t *testing.T, dir, tool string) string {
 	return id
 }
 
-// destructiveOn is a command the classifier flags as destructive, for the
-// word in it, that would only print that word if a gate failed to hold it.
 func destructiveOn(h *e2eHost) string { return h.say("diskpart") }
 
-// onlyTLS13Records reads one direction of a recorded connection as TLS
-// records. After the hello, which is in the clear in every TLS version,
-// nothing but encrypted records may follow (and the one-byte compatibility
-// record TLS 1.3 sends for middleboxes); fromServer also checks that the
-// server chose TLS 1.3.
 func onlyTLS13Records(stream []byte, fromServer bool) error {
 	first := true
 	for len(stream) > 0 {
@@ -526,14 +482,14 @@ func onlyTLS13Records(stream []byte, fromServer bool) error {
 		}
 		body := stream[5 : 5+n]
 		switch {
-		case first && typ == 0x16: // handshake: the hello
+		case first && typ == 0x16:
 			if fromServer {
 				if err := serverChoseTLS13(body); err != nil {
 					return err
 				}
 			}
-		case !first && typ == 0x17: // application data: encrypted
-		case !first && typ == 0x14 && n == 1: // change cipher spec, for middleboxes
+		case !first && typ == 0x17:
+		case !first && typ == 0x14 && n == 1:
 		default:
 			return fmt.Errorf("record type %#x of %d bytes where only encrypted records may be (first record: %v)", typ, n, first)
 		}
@@ -546,8 +502,6 @@ func onlyTLS13Records(stream []byte, fromServer bool) error {
 	return nil
 }
 
-// serverChoseTLS13 reads a ServerHello and reports an error unless its
-// supported_versions extension says TLS 1.3.
 func serverChoseTLS13(hs []byte) error {
 	if len(hs) < 4 || hs[0] != 0x02 {
 		return fmt.Errorf("the server's first message is not a ServerHello")
@@ -556,12 +510,12 @@ func serverChoseTLS13(hs []byte) error {
 	if len(b) < 35 {
 		return fmt.Errorf("a short ServerHello")
 	}
-	b = b[34:]       // legacy version, random
-	sid := int(b[0]) // legacy session id
+	b = b[34:]
+	sid := int(b[0])
 	if len(b) < 1+sid+5 {
 		return fmt.Errorf("a short ServerHello")
 	}
-	b = b[1+sid+3:] // cipher suite, compression method
+	b = b[1+sid+3:]
 	ext := int(binary.BigEndian.Uint16(b[:2]))
 	if b = b[2:]; len(b) < ext {
 		return fmt.Errorf("a short ServerHello")
@@ -571,7 +525,7 @@ func serverChoseTLS13(hs []byte) error {
 		if len(b) < 4+n {
 			break
 		}
-		if typ == 43 && n == 2 { // supported_versions
+		if typ == 43 && n == 2 {
 			if v := binary.BigEndian.Uint16(b[4:6]); v != tls.VersionTLS13 {
 				return fmt.Errorf("the server chose TLS version %#x, not 1.3", v)
 			}
@@ -582,9 +536,6 @@ func serverChoseTLS13(hs []byte) error {
 	return fmt.Errorf("the ServerHello names no TLS 1.3")
 }
 
-// linkAnswer dials the fleet port with id as the client certificate, asks
-// for the link as a child does, and returns the first line of the answer:
-// "" when the connection was dropped with none.
 func linkAnswer(t *testing.T, addr string, id fleet.Identity, masterFingerprint string) string {
 	t.Helper()
 	cfg, err := fleet.ChildTLS(id, masterFingerprint)
@@ -598,8 +549,6 @@ func linkAnswer(t *testing.T, addr string, id fleet.Identity, masterFingerprint 
 	defer raw.Close()
 	_ = raw.SetDeadline(time.Now().Add(20 * time.Second))
 	conn := tls.Client(raw, cfg)
-	// In TLS 1.3 the client finishes its handshake before the server has
-	// judged its certificate: the verdict comes with the first read.
 	if err := conn.Handshake(); err != nil {
 		return ""
 	}

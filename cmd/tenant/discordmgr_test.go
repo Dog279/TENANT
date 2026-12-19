@@ -9,11 +9,7 @@ import (
 	"tenant/internal/tui"
 )
 
-// TestRelayManager_PermsAndAskOperator covers the TEN-231 wiring: Perms()
-// exposes the broker for /relay permissions, and askOperator (the broker's "ask"
-// backend) fails closed when no approver is built (operator unreachable → deny).
 func TestRelayManager_PermsAndAskOperator(t *testing.T) {
-	// Unconfigured manager: no broker → Perms() is nil (the TUI reports unavailable).
 	bare := &relayManager{base: context.Background()}
 	if bare.Perms() != nil {
 		t.Fatal("Perms() must be nil with no broker (discord unconfigured)")
@@ -22,8 +18,6 @@ func TestRelayManager_PermsAndAskOperator(t *testing.T) {
 		t.Fatal("askOperator must deny when no approver is built (fail closed)")
 	}
 
-	// Configured broker but still no live approver (relay not built) → ask denies,
-	// but Perms() drives the per-category modes regardless.
 	br := newDiscordApprovalBroker(testLog())
 	m := &relayManager{base: context.Background(), broker: br}
 	if m.Perms() == nil {
@@ -42,7 +36,7 @@ func TestRelayManager_Lifecycle(t *testing.T) {
 	var persisted []string
 	m := &relayManager{
 		base:   context.Background(),
-		runner: &fakeRunner{}, // non-nil so the "not configured" guard passes
+		runner: &fakeRunner{},
 		start:  func(_ context.Context, _ string) error { started++; return nil },
 		persist: func(enabled bool, op string, allowExec bool) error {
 			persisted = append(persisted, fmt.Sprintf("%v:%s:%v", enabled, op, allowExec))
@@ -50,7 +44,6 @@ func TestRelayManager_Lifecycle(t *testing.T) {
 		},
 	}
 
-	// Enable with no operator → loud fail; nothing started.
 	if err := m.Enable(); err == nil || !strings.Contains(err.Error(), "no operator") {
 		t.Fatalf("Enable with no operator must fail loudly, got %v", err)
 	}
@@ -61,7 +54,6 @@ func TestRelayManager_Lifecycle(t *testing.T) {
 		t.Error("start must not run without an operator")
 	}
 
-	// Set the operator, then enable.
 	if err := m.SetOperator("op123"); err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +70,6 @@ func TestRelayManager_Lifecycle(t *testing.T) {
 		t.Errorf("start should run once, got %d", started)
 	}
 
-	// Enable again is a no-op.
 	if err := m.Enable(); err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +77,6 @@ func TestRelayManager_Lifecycle(t *testing.T) {
 		t.Error("a second Enable must be a no-op")
 	}
 
-	// Disable stops it.
 	if err := m.Disable(); err != nil {
 		t.Fatal(err)
 	}
@@ -95,12 +85,6 @@ func TestRelayManager_Lifecycle(t *testing.T) {
 	}
 }
 
-// TestRelayManager_ShutdownDoesNotPersistOff is the relay copy of the
-// dashboard regression (found live 2026-08-12 on the server): serve teardown
-// used Disable(), which persisted enabled=false — so every graceful stop
-// durably switched the bot off and it never came back on the next boot. Only
-// the operator's explicit Disable (/relay off) may persist "off"; process
-// teardown must go through Shutdown, which persists nothing.
 func TestRelayManager_ShutdownDoesNotPersistOff(t *testing.T) {
 	var persisted []bool
 	m := &relayManager{
@@ -127,7 +111,6 @@ func TestRelayManager_ShutdownDoesNotPersistOff(t *testing.T) {
 		}
 	}
 
-	// The operator's explicit Disable still persists "off".
 	if err := m.Disable(); err != nil {
 		t.Fatal(err)
 	}
@@ -136,14 +119,12 @@ func TestRelayManager_ShutdownDoesNotPersistOff(t *testing.T) {
 	}
 }
 
-// SetExec switches exec mode, reports it through Status, persists it alongside
-// the running/operator state, and moves the Discord broker's lock with it.
 func TestRelayManager_ExecToggle(t *testing.T) {
 	var lastPersist string
 	br := newDiscordApprovalBroker(testLog())
 	m := &relayManager{
 		base:       context.Background(),
-		runner:     &fakeRunner{}, // non-nil so SetExec's "not configured" guard passes
+		runner:     &fakeRunner{},
 		broker:     br,
 		operatorID: "op123",
 		persist: func(enabled bool, op string, allowExec bool) error {
@@ -181,8 +162,6 @@ func TestRelayManager_ExecToggle(t *testing.T) {
 	}
 }
 
-// SetExec on an unconfigured relay (nil runner) fails loudly instead of
-// silently persisting a mode that can never take effect.
 func TestRelayManager_ExecNotConfigured(t *testing.T) {
 	m := &relayManager{base: context.Background()}
 	if err := m.SetExec(true); err == nil || !strings.Contains(err.Error(), "not configured") {

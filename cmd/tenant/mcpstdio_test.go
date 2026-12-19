@@ -23,9 +23,6 @@ import (
 	"tenant/internal/sandbox"
 )
 
-// A local server's defaults are those of a confined process: the restricted
-// backend, no network, a work dir of its own, Tenant's dirs and the credential
-// stores denied, a scrubbed environment plus what it is given.
 func TestPlanMCPServerDefaults(t *testing.T) {
 	cfg, data := t.TempDir(), t.TempDir()
 	t.Setenv("SECRET_318", "x")
@@ -80,7 +77,6 @@ func TestPlanMCPServerRefuses(t *testing.T) {
 	}
 }
 
-// buildMCPEcho builds testdata/mcpecho for goos and returns its path.
 func buildMCPEcho(t *testing.T, goos string) string {
 	t.Helper()
 	if testing.Short() {
@@ -98,8 +94,6 @@ func buildMCPEcho(t *testing.T, goos string) string {
 	return out
 }
 
-// localServerMux builds the shared mux with one local server configured and
-// waits for its tools to come live.
 func localServerMux(t *testing.T, s config.MCPServer, trust string) (*toolMux, string) {
 	t.Helper()
 	return localServerMuxIn(t, t.TempDir(), t.TempDir(), s, trust)
@@ -110,7 +104,6 @@ func localServerMuxIn(t *testing.T, cfg, data string, s config.MCPServer, trust 
 	return localServerMuxCtx(t, context.Background(), cfg, data, s, trust)
 }
 
-// localServerMuxCtx is localServerMuxIn with the servers' lifetime under ctx.
 func localServerMuxCtx(t *testing.T, ctx context.Context, cfg, data string, s config.MCPServer, trust string) (*toolMux, string) {
 	t.Helper()
 	lc := &launchConfig{MCPServers: []config.MCPServer{s}}
@@ -148,9 +141,6 @@ func callTool(t *testing.T, mux *toolMux, name string, args map[string]string) s
 	return out
 }
 
-// A configured local server starts out of process at launch, its tools come
-// live gated like a remote connector's (blocked without approval), and with
-// the operator's trust they run.
 func TestLocalServerRunsOutOfProcessAndGated(t *testing.T) {
 	bin := buildMCPEcho(t, runtime.GOOS)
 	s := config.MCPServer{Name: "echo", Command: []string{bin}, Sandbox: "host"}
@@ -164,13 +154,6 @@ func TestLocalServerRunsOutOfProcessAndGated(t *testing.T) {
 	}
 }
 
-// A local server is filed in its own log, mcp.<name> (TEN-364, TEN-387). Its
-// lifetime is a Server activity: its start with the backend and limits; the
-// process's own lines under it (its start with the pid; its stderr, line by
-// line and as data, so a line shaped like another log's lands here and
-// nowhere else; its exit, killed after the grace period when it ignores its
-// stdin closing); the Connection over its stdio; then a warning for the kill,
-// and its stop. It sees the trace it was started under, and the activity.
 func TestLocalServerIsFiledInTheMCPLog(t *testing.T) {
 	bin := buildMCPEcho(t, runtime.GOOS)
 	root := t.TempDir()
@@ -195,10 +178,8 @@ func TestLocalServerIsFiledInTheMCPLog(t *testing.T) {
 	if got := callTool(t, mux, "stubborn", map[string]string{"text": ""}); got != "stubborn" {
 		t.Fatalf("stubborn = %q", got)
 	}
-	mux.Close() // closes its stdin; it ignores that, so it is killed after 5s
+	mux.Close()
 
-	// The mux may start a server twice and drop the second connection, so
-	// the lines looked for are the served process's: its activity's.
 	const log = "mcp.echo364"
 	find := func(match func(logs.Entry) bool) (logs.Entry, bool) {
 		deadline := time.Now().Add(20 * time.Second)
@@ -261,7 +242,6 @@ func TestLocalServerIsFiledInTheMCPLog(t *testing.T) {
 	}
 }
 
-// On Windows, a Windows program runs in a Job Object: served, and capped.
 func TestLocalServerUnderJobObject(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("the jobobject backend is Windows-only")
@@ -273,9 +253,6 @@ func TestLocalServerUnderJobObject(t *testing.T) {
 	}
 }
 
-// Under the restricted backend (macOS), with its defaults, a server installed
-// in its work dir works, and can neither reach the network nor read Tenant's
-// credentials or a denied root, in any letter case (TEN-318 AC1).
 func TestLocalServerIsConfinedUnderRestricted(t *testing.T) {
 	if _, err := sandbox.Restricted(); err != nil {
 		t.Skipf("no restricted backend here: %v", err)
@@ -291,7 +268,6 @@ func TestLocalServerIsConfinedUnderRestricted(t *testing.T) {
 	if err := os.WriteFile(secret, []byte("CANARY-318"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// Installed in its own work dir.
 	work := filepath.Join(data, "mcp", "boxed")
 	if err := os.MkdirAll(work, 0o700); err != nil {
 		t.Fatal(err)
@@ -321,9 +297,6 @@ func TestLocalServerIsConfinedUnderRestricted(t *testing.T) {
 	}
 }
 
-// Only first-party code runs in Tenant's process: every in-process plugin on
-// the shared mux is the registry's or the host's own; anything else is an MCP
-// connector (TEN-318 AC2).
 func TestOnlyFirstPartyCodeRunsInProcess(t *testing.T) {
 	c := &commonFlags{cfgDir: t.TempDir(), dataDir: t.TempDir(), lc: &launchConfig{
 		MCPServers: []config.MCPServer{{Name: "third", Command: []string{"no-such-server-318"}, Sandbox: "host"}},
@@ -351,8 +324,6 @@ func TestOnlyFirstPartyCodeRunsInProcess(t *testing.T) {
 	}
 }
 
-// The effective-policy view says where each integration's code runs and what
-// bounds a local server; the audit flags one with no confinement.
 func TestEffectivePolicyShowsIsolation(t *testing.T) {
 	cfg, data := t.TempDir(), t.TempDir()
 	lc := &launchConfig{MCPServers: []config.MCPServer{
@@ -408,8 +379,6 @@ func TestEffectivePolicyShowsIsolation(t *testing.T) {
 	}
 }
 
-// A local server is removed from config.json, not by /mcp remove or the
-// model's mcp_remove: that would last only until the next launch.
 func TestLocalServerIsNotRemovedLikeARemoteOne(t *testing.T) {
 	c := &commonFlags{cfgDir: t.TempDir(), dataDir: t.TempDir(), lc: &launchConfig{
 		MCPServers: []config.MCPServer{{Name: "third", Command: []string{"no-such-server-318"}, Sandbox: "host"}},

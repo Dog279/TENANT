@@ -144,7 +144,7 @@ func TestAgentRoutedRoleResolutionSharesHardDeadline(t *testing.T) {
 	}, small, big, embed, nil, nil)
 	release := make(chan struct{})
 	a.Router().RegisterBackend("big", func(context.Context, model.Profile, *slog.Logger) (any, error) {
-		<-release // deliberately ignores the route context
+		<-release
 		return big, nil
 	})
 	start := time.Now()

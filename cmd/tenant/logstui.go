@@ -1,10 +1,5 @@
 package main
 
-// logstui.go: the TUI's /logs (TEN-381) reads the log book through its API
-// (internal/logs/logapi), run in this process over the hub's store with the
-// client tenant logs uses (logsctl.go): one filter language, masking and
-// Help for every viewer.
-
 import (
 	"bytes"
 	"context"
@@ -19,11 +14,8 @@ import (
 	"tenant/internal/runtrace"
 )
 
-// tuiLogs is control.LogsControl over one hub.
 type tuiLogs struct{ lb *logbook }
 
-// newTUILogs serves /logs from hub's store; runs, when not nil, adds a
-// trace's run record to its timeline.
 func newTUILogs(hub *logs.Hub, runs *runtrace.Store) tuiLogs {
 	api := &logapi.API{Hub: func() *logs.Hub { return hub }, Surface: surfaceTUI}
 	if runs != nil {

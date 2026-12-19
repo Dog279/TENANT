@@ -8,7 +8,6 @@ import (
 	"time"
 )
 
-// A representative spec used across the argv tests.
 func sampleSpec() containerSpec {
 	return containerSpec{
 		image:    "tenant-sandbox@sha256:" + strings.Repeat("a", 64),
@@ -53,8 +52,6 @@ func TestBuildRunArgv_Golden(t *testing.T) {
 }
 
 func TestBuildRunArgv_NoForbiddenFlags(t *testing.T) {
-	// A spec that sets caps and full networking must still never emit an escape
-	// hatch: the forbidden flags are absent regardless of inputs.
 	s := sampleSpec()
 	s.network = sandboxNetwork
 	s.limits = Limits{MaxPIDs: 64, MemoryBytes: 512 << 20}
@@ -70,31 +67,24 @@ func TestBuildRunArgv_NoForbiddenFlags(t *testing.T) {
 			}
 		}
 	}
-	// No element may carry an unconfined profile, a disabled label, the engine
-	// socket or a shared namespace, even inside another flag's value.
 	for _, sub := range forbiddenRunSubstrings {
-		for _, tok := range got[:len(got)-1] { // the command itself is the model's text, not the schema's
+		for _, tok := range got[:len(got)-1] {
 			if strings.Contains(tok, sub) {
 				t.Errorf("argv element %q contains forbidden %q", tok, sub)
 			}
 		}
 	}
-	// The socket must never be mounted, and no host namespace requested.
 	for _, bad := range []string{"docker.sock", "/var/run/docker.sock", "host", "--privileged"} {
 		if strings.Contains(joined, "\x00"+bad) || slices.Contains(got, bad) {
 			t.Errorf("argv unexpectedly contains %q", bad)
 		}
 	}
-	// no-new-privileges and cap-drop ALL are load-bearing together.
 	if !slices.Contains(got, "no-new-privileges") {
 		t.Error("no-new-privileges missing")
 	}
 	if i := slices.Index(got, "--cap-drop"); i < 0 || got[i+1] != "ALL" {
 		t.Error("--cap-drop ALL missing")
 	}
-	// --pull never is enforced by the backend at call time; the schema never adds
-	// a pull. Tenant's own network is the only concession to full networking,
-	// and Docker's default bridge is never named.
 	if i := slices.Index(got, "--network"); i < 0 || got[i+1] != sandboxNetwork {
 		t.Errorf("expected --network %s for full networking: %q", sandboxNetwork, got)
 	}
@@ -132,8 +122,6 @@ func TestBuildRunArgv_CommandIsOneElement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The command is the final element, verbatim: nothing splits it into more
-	// argv, so no metacharacter reaches docker's own parsing.
 	if got[len(got)-1] != s.command {
 		t.Fatalf("command not the final argv element: %q", got[len(got)-1])
 	}
@@ -142,9 +130,6 @@ func TestBuildRunArgv_CommandIsOneElement(t *testing.T) {
 	}
 }
 
-// W1-4: with a wall clock, the command runs under coreutils' timeout INSIDE
-// the container (wall + grace, SIGKILL), so an orphan dies on its own. Without
-// one, the argv is unchanged (the golden above).
 func TestBuildRunArgv_WallDeadlineWrapsInTimeout(t *testing.T) {
 	s := sampleSpec()
 	s.limits = Limits{Wall: 10 * time.Second}
@@ -157,7 +142,6 @@ func TestBuildRunArgv_WallDeadlineWrapsInTimeout(t *testing.T) {
 	if !slices.Equal(tail, want) {
 		t.Fatalf("tail = %q, want %q", tail, want)
 	}
-	// A sub-second wall rounds up, never to zero.
 	s.limits = Limits{Wall: 300 * time.Millisecond}
 	got, _ = buildRunArgv(s)
 	if got[len(got)-4] != "6" {
@@ -165,8 +149,6 @@ func TestBuildRunArgv_WallDeadlineWrapsInTimeout(t *testing.T) {
 	}
 }
 
-// W1-2: the golden argv on a POSIX host, with a path carrying a comma, a space
-// and a quote — the three characters docker's CSV --mount parser trips on.
 func TestBuildRunArgv_GoldenPOSIX(t *testing.T) {
 	work := `/home/u/a,b c"d`
 	s := containerSpec{
@@ -201,8 +183,6 @@ func TestBuildRunArgv_GoldenPOSIX(t *testing.T) {
 	}
 }
 
-// W1-2: the --mount quoting round-trips through the same CSV grammar docker
-// parses with (encoding/csv), for any path mountArg accepts.
 func FuzzMountArg(f *testing.F) {
 	for _, seed := range []string{`C:\plain`, `C:\has space`, `C:\a,b`, `C:\a"b`, `/home/u/a,b c"d`, `C:\x` + "\n" + `y`, "", `"`, `,`, ` `} {
 		f.Add(seed, "/mnt/c/dst")
@@ -229,11 +209,11 @@ func FuzzMountArg(f *testing.F) {
 
 func TestCSVField(t *testing.T) {
 	cases := map[string]string{
-		`type=bind`:      `type=bind`,        // key=value with no special char: bare
-		`src=C:\plain`:   `src=C:\plain`,     // '=' alone does not trigger quoting
-		`src=C:\has spc`: `"src=C:\has spc"`, // a space quotes the whole element
-		`src=C:\a,b`:     `"src=C:\a,b"`,     // a comma quotes it (the probe's case)
-		`src=C:\a"b`:     `"src=C:\a""b"`,    // a literal quote is doubled
+		`type=bind`:      `type=bind`,
+		`src=C:\plain`:   `src=C:\plain`,
+		`src=C:\has spc`: `"src=C:\has spc"`,
+		`src=C:\a,b`:     `"src=C:\a,b"`,
+		`src=C:\a"b`:     `"src=C:\a""b"`,
 	}
 	for in, want := range cases {
 		if got := csvField(in); got != want {
@@ -242,8 +222,6 @@ func TestCSVField(t *testing.T) {
 	}
 }
 
-// D5: a CPU-time cap becomes a per-process RLIMIT_CPU, rounded up to whole
-// seconds, soft and hard alike; with none set the flag is absent.
 func TestBuildRunArgv_CPULimit(t *testing.T) {
 	has := func(argv []string, flag, val string) bool {
 		for i := 0; i+1 < len(argv); i++ {
@@ -273,8 +251,6 @@ func TestBuildRunArgv_CPULimit(t *testing.T) {
 	}
 }
 
-// D4: HOME is a tmpfs of the container's own, never the work dir, so nothing
-// a command leaves in HOME reaches the host or the next container.
 func TestBuildRunArgv_HomeIsItsOwnTmpfs(t *testing.T) {
 	s := sampleSpec()
 	argv, err := buildRunArgv(s)
@@ -290,9 +266,6 @@ func TestBuildRunArgv_HomeIsItsOwnTmpfs(t *testing.T) {
 	}
 }
 
-// The run user: the image's own unless the spec names another, and whichever
-// it is, the same ids own HOME. A name, root, the root group, a sign, or
-// anything that is not two plain numbers never reaches the engine as --user.
 func TestBuildRunArgv_RunUser(t *testing.T) {
 	s := sampleSpec()
 	s.user = "1000:1001"
@@ -312,8 +285,6 @@ func TestBuildRunArgv_RunUser(t *testing.T) {
 	if strings.Contains(joined, "65532") {
 		t.Errorf("the image's user is still named when another runs the command: %q", got)
 	}
-	// Nothing else moves: the same argv as the image's user gets, but for the
-	// --user value and HOME's owner.
 	def, err := buildRunArgv(sampleSpec())
 	if err != nil {
 		t.Fatal(err)
@@ -343,9 +314,6 @@ func TestBuildRunArgv_RunUser(t *testing.T) {
 	}
 }
 
-// The files that name a run user are two read-only mounts over the image's
-// passwd and group, for a run user other than the image's, and nothing else
-// can ride in as one.
 func TestBuildRunArgv_IDFiles(t *testing.T) {
 	passwd := mount{host: "/home/u/.cache/tenant/sandbox-id/passwd-1", ctr: passwdInContainer, ro: true}
 	group := mount{host: "/home/u/.cache/tenant/sandbox-id/group-1", ctr: groupInContainer, ro: true}
@@ -384,7 +352,6 @@ func TestBuildRunArgv_IDFiles(t *testing.T) {
 			t.Errorf("%s was accepted: %q", name, argv)
 		}
 	}
-	// The image's own user has a name already: files for it are a mistake.
 	s = sampleSpec()
 	s.idFiles = []mount{passwd, group}
 	if argv, err := buildRunArgv(s); err == nil {

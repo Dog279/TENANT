@@ -11,7 +11,6 @@ import (
 	"tenant/internal/logs/event/eventtest"
 )
 
-// recordComponents captures the events and empties the registry for the test.
 func recordComponents(t *testing.T) *eventtest.Recorder {
 	t.Helper()
 	reset := func() {
@@ -33,9 +32,6 @@ func state(name string) (Component, bool) {
 	return Component{}, false
 }
 
-// Every state change is a system event, and one run's events share its
-// activity; setting the same state again is not a change, and a new start
-// after a stop is a new run.
 func TestComponentStateChangesAreSystemEvents(t *testing.T) {
 	rec := recordComponents(t)
 	c := Track(context.Background(), "discord relay", Connector, "discord", Starting, nil)
@@ -83,8 +79,6 @@ func TestComponentStateChangesAreSystemEvents(t *testing.T) {
 	}
 }
 
-// A child is its own component while it runs, even beside another of the
-// same name, and it is dropped when it ends; a failed child is a warning.
 func TestChildComponentsComeAndGo(t *testing.T) {
 	rec := recordComponents(t)
 	a := Track(context.Background(), "chrome", Child, "browser", Running, nil)
@@ -103,8 +97,6 @@ func TestChildComponentsComeAndGo(t *testing.T) {
 	}
 }
 
-// Group.StartFunc is AddFunc for a component: it is running once added, and
-// its stop marks it stopped.
 func TestGroupStartTracksAComponent(t *testing.T) {
 	recordComponents(t)
 	g := New(nil)

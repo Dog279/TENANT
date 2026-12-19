@@ -9,12 +9,10 @@ import (
 	"time"
 )
 
-// The monitor probes the active backend on its cascade and reports a
-// reconnect once the endpoint answers.
 func TestReconnectMonitor_ReportsReconnect(t *testing.T) {
 	dir := t.TempDir()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK) // reachable
+		w.WriteHeader(http.StatusOK)
 	}))
 	defer srv.Close()
 
@@ -30,7 +28,6 @@ func TestReconnectMonitor_ReportsReconnect(t *testing.T) {
 	rm := &reconnectMonitor{cfgDir: dir, feed: feed, ctx: context.Background(), fastEvery: 5 * time.Millisecond}
 
 	rm.OnGenerationDown()
-	// Idempotent: a second call while running must not start a second loop.
 	rm.OnGenerationDown()
 
 	deadline := time.After(2 * time.Second)
@@ -45,18 +42,15 @@ func TestReconnectMonitor_ReportsReconnect(t *testing.T) {
 			t.Fatal("monitor never reported a reconnect")
 		}
 	}
-	// The loop should have stopped (running flag cleared) shortly after.
 	time.Sleep(20 * time.Millisecond)
 	if rm.running.Load() {
 		t.Fatal("monitor should stop after reconnecting")
 	}
 }
 
-// With no active provider configured, the loop reports + stops rather than
-// spinning forever.
 func TestReconnectMonitor_NoActiveProvider(t *testing.T) {
 	dir := t.TempDir()
-	(&launchConfig{}).Save(dir) // empty config: no active provider
+	(&launchConfig{}).Save(dir)
 	feed := make(chan string, 16)
 	rm := &reconnectMonitor{cfgDir: dir, feed: feed, ctx: context.Background(), fastEvery: 5 * time.Millisecond}
 	rm.OnGenerationDown()
@@ -66,7 +60,7 @@ func TestReconnectMonitor_NoActiveProvider(t *testing.T) {
 		select {
 		case line := <-feed:
 			if strings.Contains(line, "no active model") {
-				return // good
+				return
 			}
 		case <-deadline:
 			t.Fatal("monitor did not stop on missing provider")
@@ -74,8 +68,6 @@ func TestReconnectMonitor_NoActiveProvider(t *testing.T) {
 	}
 }
 
-// claudecode:// is a local CLI, not an HTTP server: never start a poll loop
-// that can only fail forever.
 func TestReconnectMonitor_SkipsNonHTTPEndpoint(t *testing.T) {
 	dir := t.TempDir()
 	lc := &launchConfig{

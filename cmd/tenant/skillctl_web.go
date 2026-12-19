@@ -1,13 +1,5 @@
 package main
 
-// TEN-69: web catalog entry for the `/skill configure` surface — the OPTIONAL
-// Brave Search API key. The web plugin works without it (web_search falls back
-// to DuckDuckGo); a key just upgrades the backend. This is the first skill with
-// an all-optional field set, so `/skill configure web` with no args is a valid
-// no-op that simply (re)enables the always-on web plugin. The key is stored at
-// skill:web:brave_key; braveKey() (plugin_web_lazy.go) reads BOTH that and the
-// brave_search credential, so a key set via either surface upgrades web_search.
-
 import (
 	"context"
 	"errors"
@@ -57,7 +49,7 @@ func validateJinaReader(s string) error {
 func validateBraveKey(s string) error {
 	s = strings.TrimSpace(s)
 	if s == "" {
-		return nil // optional — empty is valid (DuckDuckGo fallback)
+		return nil
 	}
 	if len(s) < 20 {
 		return fmt.Errorf("too short (%d chars; Brave keys are 30+) — verify on api.search.brave.com", len(s))
@@ -68,22 +60,17 @@ func validateBraveKey(s string) error {
 	return nil
 }
 
-// webProbeDeps is the test seam (mirrors discordProbeDeps). Production passes a
-// zero value (real http.DefaultClient, real Brave endpoint).
 type webProbeDeps struct {
 	HTTP interface {
 		Do(*http.Request) (*http.Response, error)
 	}
-	baseURL string // test override; empty = production api.search.brave.com
+	baseURL string
 }
 
 func probeWebBrave(ctx context.Context, creds *credentials, _ map[string]string, _ func() error) (string, error) {
 	return probeWebBraveWith(ctx, creds, webProbeDeps{})
 }
 
-// probeWebBraveWith validates the configured Brave key with a 1-result search.
-// The "no key" branch returns a non-error identity — for web, probe-success
-// with no config is a VALID state (the DuckDuckGo fallback works).
 func probeWebBraveWith(ctx context.Context, creds *credentials, deps webProbeDeps) (string, error) {
 	key := creds.Get(skillSecretID("web", "brave_key"))
 	if strings.TrimSpace(key) == "" {

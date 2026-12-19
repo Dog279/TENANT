@@ -16,33 +16,19 @@ import (
 	"tenant/internal/model"
 )
 
-// Policy gates remote writes by blast radius (same shape as the local plugins).
 type Policy struct {
 	AllowWrite bool
 	Confirm    func(ctx context.Context, action, detail string) bool
-	// Rule, when set, returns the operator's per-tool rule for an action id
-	// ("<label>:<tool>"): "allow" | "deny" | "ask" | "" for none. Consulted
-	// before the connector's trust: deny refuses even a trusted connector, ask
-	// prompts even under trust allow, allow skips the gate even under trust ask.
-	Rule func(action string) string
-	// Locked, when set, reports whether the surface the call comes from locks
-	// action (the Discord broker's lock while its exec mode is off). It
-	// outranks a rule allow and trust allow, as it does in the broker, which
-	// they never ask.
-	Locked func(ctx context.Context, action string) bool
+	Rule       func(action string) string
+	Locked     func(ctx context.Context, action string) bool
 }
 
-// Trust modes — the operator's LIVE, per-connector decision about a server's
-// tools (the same ask / allow / deny vocabulary as the per-category permissions
-// and the Discord relay). Set at adoption (the `mcp_add` / `/mcp add` flow asks)
-// and changeable any time without reconnecting or restarting.
 const (
-	TrustAsk   = "ask"   // default: every gated call prompts (read-only-annotated tools skip the gate when annotations are trusted)
-	TrustAllow = "allow" // the connector is trusted: its tools run without per-call approval
-	TrustDeny  = "deny"  // every call is refused (and the mux hides the tools)
+	TrustAsk   = "ask"
+	TrustAllow = "allow"
+	TrustDeny  = "deny"
 )
 
-// ParseTrust normalizes a trust mode ("" ⇒ ask).
 func ParseTrust(s string) (string, bool) {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "", TrustAsk, "prompt", "confirm":
@@ -55,47 +41,41 @@ func ParseTrust(s string) (string, bool) {
 	return "", false
 }
 
-// Dispatcher adapts a remote MCP session to Tenant's agent tool interface:
-// Tools() from the server's tools/list (cached), Dispatch() → tools/call.
 type Dispatcher struct {
 	label   string
 	session *mcp.ClientSession
 	policy  Policy
-	auth    *persistentHandler // nil for peers / static servers (no OAuth)
-	trust   atomic.Value       // string: TrustAsk / TrustAllow / TrustDeny ("" ⇒ ask)
-	ownLog  bool               // a connector's or local server's: its failed calls go to its log (a peer's are peering's)
+	auth    *persistentHandler
+	trust   atomic.Value
+	ownLog  bool
 
 	trustAnnotations bool
 	ungate           map[string]bool
 
-	// The tool list, which a re-list replaces (TEN-691), under mu. See held.go.
 	mu       sync.RWMutex
-	specs    []model.ToolSpec          // what the mux serves: accepted definitions, a placeholder for a held new tool
-	gated    map[string]bool           // what asks: the tools' own gating, and everything held
-	accepted map[string]model.ToolSpec // the definitions the owner took, with their own gating
-	pending  map[string]model.ToolSpec // a held tool's definition from the latest list, not served
-	ttl      time.Duration             // the list's last freshness hint
-	onChange func()                    // the mux's refresh
-	timer    *time.Timer               // the re-list a freshness hint asks for
+	specs    []model.ToolSpec
+	gated    map[string]bool
+	accepted map[string]model.ToolSpec
+	pending  map[string]model.ToolSpec
+	ttl      time.Duration
+	onChange func()
+	timer    *time.Timer
 	closed   bool
-	relistMu sync.Mutex    // one re-list at a time
-	waiting  atomic.Bool   // a re-list waits for relistMu
-	listed   time.Time     // the last list, under relistMu
-	gap      time.Duration // the shortest time between two re-lists (minRelistGap at connect)
+	relistMu sync.Mutex
+	waiting  atomic.Bool
+	listed   time.Time
+	gap      time.Duration
 	bg       context.Context
 }
 
-// Label is the connector's tool-group label in the mux.
 func (d *Dispatcher) Label() string { return d.label }
 
-// SetTrust changes the connector's trust mode live (see Trust* consts).
 func (d *Dispatcher) SetTrust(mode string) {
 	if m, ok := ParseTrust(mode); ok {
 		d.trust.Store(m)
 	}
 }
 
-// Trust reports the connector's current trust mode.
 func (d *Dispatcher) Trust() string {
 	if v, _ := d.trust.Load().(string); v != "" {
 		return v
@@ -103,9 +83,6 @@ func (d *Dispatcher) Trust() string {
 	return TrustAsk
 }
 
-// gateCall is the per-call decision: the connector's trust mode first (deny
-// refuses), the surface's lock on a gated tool, a tool rule, trust allow
-// (skips), then — under ask — the deny-by-default annotation gate.
 func (d *Dispatcher) gateCall(ctx context.Context, name string) error {
 	if d.Trust() == TrustDeny {
 		return fmt.Errorf("blocked: connector %s is set to deny — its tools cannot run until an operator sets it to ask or allow (/mcp trust %s allow, or the dashboard's Remote services page)", d.label, d.label)
@@ -126,7 +103,7 @@ func (d *Dispatcher) gateCall(ctx context.Context, name string) error {
 		case "allow":
 			return nil
 		case "ask":
-			return d.gate(ctx, name) // the broker sees the same rule and prompts
+			return d.gate(ctx, name)
 		}
 	}
 	if d.Trust() == TrustAllow {
@@ -138,8 +115,6 @@ func (d *Dispatcher) gateCall(ctx context.Context, name string) error {
 	return nil
 }
 
-// isGated reports whether a call to name needs approval under trust ask: a
-// name the current list lacks does (deny-by-default).
 func (d *Dispatcher) isGated(name string) bool {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
@@ -147,8 +122,6 @@ func (d *Dispatcher) isGated(name string) bool {
 	return g || !ok
 }
 
-// AuthHealth reports the connector's authorization state (zero for connectors
-// without OAuth — peers, static servers).
 func (d *Dispatcher) AuthHealth() Health {
 	if d.auth == nil {
 		return Health{}
@@ -156,10 +129,6 @@ func (d *Dispatcher) AuthHealth() Health {
 	return d.auth.Health()
 }
 
-// reauthText is the failure the MODEL — and so the operator reading its
-// summary — sees while a connector needs re-authorization. An opaque oauth2
-// error gets quietly worked around ("Jira: no data"); this one names the
-// condition and the fix so the brief says it plainly.
 func (d *Dispatcher) reauthText() string {
 	h := d.AuthHealth()
 	since := ""
@@ -169,19 +138,6 @@ func (d *Dispatcher) reauthText() string {
 	return d.label + " is NOT AUTHORIZED" + since + ": its sign-in expired and could not be refreshed, so its tools are unavailable until the operator reconnects it at the host (`" + d.auth.fixCommand() + "`, or the dashboard's Remote services page). Report this plainly in your summary; do not retry."
 }
 
-// newDispatcher lists the remote tools and caches their specs + gate status.
-// Deny-by-default: a tool is gated (needs approval) UNLESS the operator trusts
-// this server's annotations AND the server explicitly marks it read-only. The
-// MCP spec says unannotated tools default to write+destructive, and that clients
-// must not trust a server's annotations unless the server is trusted — both of
-// which this honors.
-//
-// ungate is an explicit allowlist of tool NAMES that bypass gating regardless of
-// the annotation rule (TEN-252): a tool is ungated iff it's in `ungate` OR the
-// annotation rule ungates it. Peers pass trustAnnotations=false + the fixed
-// federation toolset, so a compromised peer that advertises a NOVEL read-only
-// tool can't get it auto-called — only the known federation tools ungate. nil
-// ungate ⇒ pure annotation rule (the remote-MCP / Atlassian path, unchanged).
 func newDispatcher(ctx context.Context, label string, session *mcp.ClientSession, trustAnnotations bool, ungate map[string]bool, policy Policy) (*Dispatcher, error) {
 	d := &Dispatcher{label: label, session: session, policy: policy, trustAnnotations: trustAnnotations,
 		ungate: ungate, accepted: map[string]model.ToolSpec{}, pending: map[string]model.ToolSpec{},
@@ -201,15 +157,8 @@ func newDispatcher(ctx context.Context, label string, session *mcp.ClientSession
 	return d, nil
 }
 
-// maxToolPages bounds a tools/list walk: a server whose cursor never ends
-// cannot hold a connect or a re-list forever.
 const maxToolPages = 1000
 
-// list reads every page of the server's tools (the old single-shot read lost
-// Atlassian's searchJiraIssuesUsingJql on 2026-08-26 when the list paginated)
-// and the first page's freshness hint. A tool is gated unless the operator
-// trusts the server's annotations and it is marked read-only, or a peer's
-// ungate names it.
 func (d *Dispatcher) list(ctx context.Context) ([]model.ToolSpec, time.Duration, error) {
 	var specs []model.ToolSpec
 	var ttl time.Duration
@@ -235,7 +184,6 @@ func (d *Dispatcher) list(ctx context.Context) ([]model.ToolSpec, time.Duration,
 	return nil, 0, fmt.Errorf("tools/list ran past %d pages", maxToolPages)
 }
 
-// toolSpec is an MCP tool as the agent sees it.
 func toolSpec(t *mcp.Tool, gated bool) model.ToolSpec {
 	schema, _ := json.Marshal(t.InputSchema)
 	if len(schema) == 0 || string(schema) == "null" {
@@ -259,14 +207,10 @@ func toolSpec(t *mcp.Tool, gated bool) model.ToolSpec {
 	}
 }
 
-// gatedTool decides whether a remote tool requires approval. Deny-by-default:
-// a tool is ungated ONLY when the operator trusts this server's annotations AND
-// the server explicitly marked it read-only. Everything else is gated.
 func gatedTool(readOnly, trustAnnotations bool) bool {
 	return !(trustAnnotations && readOnly)
 }
 
-// Tools is the connector's current tool list.
 func (d *Dispatcher) Tools() []model.ToolSpec {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
@@ -276,7 +220,7 @@ func (d *Dispatcher) Tools() []model.ToolSpec {
 func (d *Dispatcher) Dispatch(ctx context.Context, call model.ToolCall) (string, bool, error) {
 	if err := d.gateCall(ctx, call.Name); err != nil {
 		var ok confirmedNew
-		return err.Error(), !errors.As(err, &ok), nil // a confirmed new tool is no failure
+		return err.Error(), !errors.As(err, &ok), nil
 	}
 	var args any
 	if len(call.Arguments) > 0 {
@@ -285,7 +229,7 @@ func (d *Dispatcher) Dispatch(ctx context.Context, call model.ToolCall) (string,
 	res, err := d.session.CallTool(ctx, &mcp.CallToolParams{Name: call.Name, Arguments: args})
 	if err != nil {
 		if d.AuthHealth().NeedsReauth {
-			return d.reauthText(), true, nil // its death is logged once (NeedsReauth), not per call
+			return d.reauthText(), true, nil
 		}
 		if d.ownLog {
 			CallFailed.Log(WithServerLog(ctx, d.label), "server", d.label, "tool", call.Name, "err", err)
@@ -299,18 +243,7 @@ func (d *Dispatcher) Dispatch(ctx context.Context, call model.ToolCall) (string,
 	return text, res.IsError, nil
 }
 
-// CallRawJSON calls a remote tool and returns its result as JSON bytes — the
-// StructuredContent (typed result) when present, else the flattened text
-// content. Unlike Dispatch (which renders human text for the agent), this is for
-// callers that need the machine-readable result, e.g. the peer_hello capability
-// stamp whose fields live in StructuredContent, not a text block. It applies the
-// SAME deny-by-default gate as Dispatch — a structured call must not be a way to
-// invoke a gated/write tool without approval.
 func (d *Dispatcher) CallRawJSON(ctx context.Context, call model.ToolCall) ([]byte, error) {
-	// Same trust + deny-by-default gate as Dispatch — exporting a structured call
-	// must not become a way to invoke a gated/write tool without approval.
-	// (peer_hello is marked read-only by a trusting server, so it's ungated and
-	// this is a no-op.)
 	if err := d.gateCall(ctx, call.Name); err != nil {
 		return nil, err
 	}
@@ -343,10 +276,6 @@ func (d *Dispatcher) gate(ctx context.Context, name string) error {
 		"Approve it, or trust this server's annotations. Blast-radius boundary, not a bug", detail)
 }
 
-// renderResult is what the model is given of a tool result: its text blocks;
-// a line naming each block it is not shown; and the structured content as
-// JSON, unless a text block already says the same (servers are asked to send
-// both). (TEN-685)
 func renderResult(res *mcp.CallToolResult) string {
 	var parts []string
 	if text := renderContent(res.Content); text != "" {
@@ -363,7 +292,6 @@ func renderResult(res *mcp.CallToolResult) string {
 	return strings.Join(parts, "\n")
 }
 
-// droppedBlock names a content block the model is not given, "" for text.
 func droppedBlock(c mcp.Content) string {
 	switch b := c.(type) {
 	case *mcp.TextContent:
@@ -383,8 +311,6 @@ func droppedBlock(c mcp.Content) string {
 	return fmt.Sprintf("[a %T block was returned and is not shown]", c)
 }
 
-// structuredText is a result's structured content as JSON, or "" when it has
-// none or a text block carries the same value.
 func structuredText(res *mcp.CallToolResult) string {
 	if res.StructuredContent == nil {
 		return ""
@@ -408,8 +334,6 @@ func structuredText(res *mcp.CallToolResult) string {
 	return string(b)
 }
 
-// renderContent flattens an MCP tool result's text blocks to text (the agent
-// consumes strings). renderResult adds what the other blocks were.
 func renderContent(content []mcp.Content) string {
 	var b strings.Builder
 	for _, c := range content {

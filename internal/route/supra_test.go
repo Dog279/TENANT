@@ -193,12 +193,9 @@ func TestSupraEndpointDown(t *testing.T) {
 	if !strings.HasPrefix(err.Error(), "route: supra:") {
 		t.Fatalf("error = %q", err)
 	}
-	// Latency is measured, but Windows' clock ticks coarsely enough that a
-	// refused loopback connect can read as 0, so only a negative value is wrong.
 	if sig.Latency < 0 || sig.Raw != "" {
 		t.Fatalf("signal on failure = %+v", sig)
 	}
-	// A failure still says where it asked, never with the URL's credentials.
 	if sig.Endpoint != ln.Addr().String() || sig.Model != "test" {
 		t.Fatalf("failed classify at %q by %q", sig.Endpoint, sig.Model)
 	}
@@ -231,8 +228,6 @@ func TestSupraMalformedOutputPreservesRaw(t *testing.T) {
 	t.Parallel()
 	const malformed = "Route: probably big"
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		// Longer than Windows' coarsest clock tick (15.6ms): a faster answer
-		// can measure 0 there.
 		time.Sleep(20 * time.Millisecond)
 		_ = json.NewEncoder(w).Encode(map[string]string{"response": malformed})
 	}))

@@ -1,12 +1,5 @@
 package eval
 
-// judge_test.go pins the TEN-197 contract: a thinking model's empty or
-// truncated verdict must never score the agent zero. The judge retries
-// once, salvages truncated JSON, and an unusable judge yields UNGRADED —
-// excluded from aggregates, baselines, and baseline pairing. Found live:
-// 20 of 49 failures on the first real full run were grader failures, one
-// of which discarded a verdict that literally said "score": 5.
-
 import (
 	"context"
 	"errors"
@@ -26,8 +19,6 @@ func TestParseJudgeOutput(t *testing.T) {
 		{"clean JSON", `{"score": 4, "reasoning": "solid"}`, 4, false},
 		{"fenced JSON", "```json\n{\"score\": 3, \"reasoning\": \"ok\"}\n```", 3, false},
 		{
-			// The live bug: truncation never closes the brace, so the
-			// object regex can't see it — the score scrape must rescue it.
 			"truncated JSON with score (the thrown-away PASS)",
 			`{"score": 5, "reasoning": "All four tool calls were correct and the resp`,
 			5, false,
@@ -57,8 +48,6 @@ func TestParseJudgeOutput(t *testing.T) {
 	}
 }
 
-// scriptedLLM returns queued outputs/errors per Generate call — the
-// minimal model.LLM for judge retry tests.
 type scriptedLLM struct {
 	outputs []string
 	errs    []error
@@ -137,8 +126,6 @@ func TestLLMJudge_UnusableAfterRetry(t *testing.T) {
 	}
 }
 
-// errJudge always fails — the runLive ungraded path's stand-in for a
-// judge that's unusable after its retry.
 type errJudge struct{}
 
 func (errJudge) Grade(context.Context, *Task, string, []FixtureToolCall) (JudgeResult, error) {
@@ -151,8 +138,6 @@ func (ten197Runner) Run(context.Context, string) (string, []FixtureToolCall, err
 	return "a perfectly fine answer", nil, nil
 }
 
-// A gate-passing task whose judge is unusable lands UNGRADED: not passed,
-// not failed, never aggregated — and visibly marked.
 func TestRunLive_JudgeUnusableMeansUngraded(t *testing.T) {
 	h := &Harness{
 		Grader: errJudge{},
@@ -184,7 +169,6 @@ func TestRunLive_JudgeUnusableMeansUngraded(t *testing.T) {
 	}
 }
 
-// Ungraded tasks are invisible to baselines: not captured, never paired.
 func TestBaseline_ExcludesUngraded(t *testing.T) {
 	rep := &Report{
 		Subset: SubsetFull,
@@ -203,8 +187,6 @@ func TestBaseline_ExcludesUngraded(t *testing.T) {
 		t.Error("NewBaseline must keep graded tasks")
 	}
 
-	// Pairing: a baseline that knows both tasks pairs only the graded one —
-	// otherwise the ungraded zero manufactures a fake regression.
 	base := &Baseline{TaskScores: map[string]float64{"graded": 100, "limbo": 100}}
 	rr := CompareToBaseline(base, rep, CompareOptions{})
 	if rr.PairedCount != 1 {
@@ -215,8 +197,6 @@ func TestBaseline_ExcludesUngraded(t *testing.T) {
 	}
 }
 
-// The terminal summary surfaces grader trouble instead of hiding it in
-// a smaller denominator.
 func TestWriteTerminal_ShowsUngraded(t *testing.T) {
 	rep := &Report{
 		Subset: SubsetFull,

@@ -12,8 +12,6 @@ import (
 	"tenant/internal/runtrace"
 )
 
-// fakeDispatcher returns canned outcomes per-call in sequence so a test
-// can simulate "fail once, succeed on retry" easily.
 type fakeDispatcher struct {
 	mu    sync.Mutex
 	queue []dispatchOutcome
@@ -38,10 +36,6 @@ func (f *fakeDispatcher) Dispatch(_ context.Context, _ model.ToolCall) (string, 
 	return o.result, o.isErr, o.err
 }
 
-// TestRetryDecorator_PassthroughOnSuccess — a first-call success returns
-// immediately, no retry, no event. Anything else means we're adding
-// latency to the happy path which is the whole reason ToolDispatcher
-// is on the hot path.
 func TestRetryDecorator_PassthroughOnSuccess(t *testing.T) {
 	inner := &fakeDispatcher{queue: []dispatchOutcome{
 		{result: "page text", isErr: false, err: nil},
@@ -64,12 +58,6 @@ func TestRetryDecorator_PassthroughOnSuccess(t *testing.T) {
 	}
 }
 
-// TestRetryDecorator_RetriesWrappedStringError — the load-bearing test
-// from the tertiary review. Tenant plugins wrap transports into
-// (string, true, nil); the decorator MUST inspect the result string,
-// not just err, or it's a no-op against the very failures it targets.
-// Simulates: web_navigate first returns "navigation failed: context
-// deadline exceeded" (true, nil), then succeeds.
 func TestRetryDecorator_RetriesWrappedStringError(t *testing.T) {
 	inner := &fakeDispatcher{queue: []dispatchOutcome{
 		{result: "navigation failed: context deadline exceeded", isErr: true, err: nil},
@@ -100,8 +88,6 @@ func TestRetryDecorator_RetriesWrappedStringError(t *testing.T) {
 	}
 }
 
-// TestRetryDecorator_RetriesTypedDeadlineExceeded — typed err path.
-// When the inner returns context.DeadlineExceeded directly, retry.
 func TestRetryDecorator_RetriesTypedDeadlineExceeded(t *testing.T) {
 	inner := &fakeDispatcher{queue: []dispatchOutcome{
 		{err: context.DeadlineExceeded},
@@ -120,10 +106,6 @@ func TestRetryDecorator_RetriesTypedDeadlineExceeded(t *testing.T) {
 	}
 }
 
-// TestRetryDecorator_NoRetryForNonTransientString — a string-wrapped
-// error that's NOT in the transient substring set passes through
-// unchanged on first call. E.g. "schema error: column missing" — the
-// model has useful judgment about that and should see it.
 func TestRetryDecorator_NoRetryForNonTransientString(t *testing.T) {
 	inner := &fakeDispatcher{queue: []dispatchOutcome{
 		{result: "schema error: column missing", isErr: true, err: nil},
@@ -141,10 +123,6 @@ func TestRetryDecorator_NoRetryForNonTransientString(t *testing.T) {
 	}
 }
 
-// TestRetryDecorator_HardDenyForMutatingTools — even with a perfectly
-// transient error, a mutating tool MUST never retry. Retrying a failed
-// INSERT could silently double-insert; retrying a failed form-fill
-// could submit twice. This is the highest-stakes drift guard.
 func TestRetryDecorator_HardDenyForMutatingTools(t *testing.T) {
 	denied := []string{
 		"sql_exec", "web_click", "web_fill", "web_select",
@@ -154,7 +132,6 @@ func TestRetryDecorator_HardDenyForMutatingTools(t *testing.T) {
 	for _, name := range denied {
 		t.Run(name, func(t *testing.T) {
 			inner := &fakeDispatcher{queue: []dispatchOutcome{
-				// Even a textbook-transient error — must NOT retry.
 				{result: "context deadline exceeded", isErr: true, err: nil},
 				{result: "would have succeeded", isErr: false, err: nil},
 			}}
@@ -176,9 +153,6 @@ func TestRetryDecorator_HardDenyForMutatingTools(t *testing.T) {
 	}
 }
 
-// TestRetryDecorator_GivesUpAfterMaxRetries — bounded by MaxRetries.
-// Two failures in a row with MaxRetries=1 should produce: try, retry,
-// surface the second failure. Three calls would be a bug.
 func TestRetryDecorator_GivesUpAfterMaxRetries(t *testing.T) {
 	inner := &fakeDispatcher{queue: []dispatchOutcome{
 		{result: "connection refused", isErr: true, err: nil},
@@ -198,16 +172,13 @@ func TestRetryDecorator_GivesUpAfterMaxRetries(t *testing.T) {
 	}
 }
 
-// TestRetryDecorator_RespectsContextCancellation — if the caller cancels
-// the context during our backoff sleep, we return ctx.Err() promptly,
-// NOT after the backoff completes. Bounded-compute invariant.
 func TestRetryDecorator_RespectsContextCancellation(t *testing.T) {
 	inner := &fakeDispatcher{queue: []dispatchOutcome{
 		{result: "context deadline exceeded", isErr: true, err: nil},
 	}}
 	rd := &RetryDecorator{
 		Inner: inner, Eligible: DefaultEligibleTransient,
-		Backoff:    10 * time.Second, // would be a noticeable delay if we waited
+		Backoff:    10 * time.Second,
 		MaxRetries: 1,
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -226,9 +197,6 @@ func TestRetryDecorator_RespectsContextCancellation(t *testing.T) {
 	}
 }
 
-// TestRetryDecorator_NoRetryOnCtxCanceledFromInner — if the inner call
-// returns ctx.Canceled (caller already gave up), we MUST NOT retry —
-// that would defeat the cancellation.
 func TestRetryDecorator_NoRetryOnCtxCanceledFromInner(t *testing.T) {
 	inner := &fakeDispatcher{queue: []dispatchOutcome{
 		{err: context.Canceled},
@@ -247,9 +215,6 @@ func TestRetryDecorator_NoRetryOnCtxCanceledFromInner(t *testing.T) {
 	}
 }
 
-// TestRetryDecorator_OptOutPaths — zero-value decorator and nil
-// Eligible must be safe passthroughs. The decorator must NEVER change
-// behavior unless explicitly configured for retry.
 func TestRetryDecorator_OptOutPaths(t *testing.T) {
 	t.Run("nil Eligible passes through", func(t *testing.T) {
 		inner := &fakeDispatcher{queue: []dispatchOutcome{
@@ -280,9 +245,6 @@ func TestRetryDecorator_OptOutPaths(t *testing.T) {
 	})
 }
 
-// TestDefaultEligibleTransient_Coverage — table-driven coverage of the
-// policy. Each row encodes one row of the decision matrix; failures
-// here mean a class of error is being mis-classified.
 func TestDefaultEligibleTransient_Coverage(t *testing.T) {
 	cases := []struct {
 		name, tool, result string
@@ -291,22 +253,17 @@ func TestDefaultEligibleTransient_Coverage(t *testing.T) {
 		want               bool
 		why                string
 	}{
-		// Mutating tools — always false regardless of error shape.
 		{"mutating + transient string", "sql_exec", "database is locked", true, nil, false, "mutating must never retry"},
 		{"mutating + typed err", "x_post", "", false, context.DeadlineExceeded, false, "mutating must never retry"},
-		// Typed err path.
 		{"deadline exceeded typed", "web_navigate", "", false, context.DeadlineExceeded, true, "transient timeout"},
 		{"canceled typed", "web_navigate", "", false, context.Canceled, false, "caller asked us to stop"},
 		{"other typed err", "web_navigate", "", false, errors.New("EPERM"), false, "unknown err — model can see it"},
-		// String-wrapped transient set.
 		{"deadline string", "web_navigate", "navigation failed: context deadline exceeded", true, nil, true, "transient wrapped"},
 		{"refused string", "web_navigate", "navigation failed: connection refused", true, nil, true, "transient wrapped"},
 		{"sqlite busy string", "sql_query", "query error: database is locked", true, nil, true, "SQLITE_BUSY shape"},
 		{"reset string", "web_navigate", "navigation failed: connection reset by peer", true, nil, true, "transient wrapped"},
-		// Non-transient string failures — model can act on these.
 		{"schema error", "sql_query", "query error: no such column foo", true, nil, false, "schema mistake; model's problem"},
 		{"bad locator", "web_navigate", "no clickable element matched", true, nil, false, "agent mistake; model's problem"},
-		// Edge cases.
 		{"success - never eligible", "web_navigate", "page text", false, nil, false, "success must not retry"},
 		{"empty everything", "web_navigate", "", false, nil, false, "no signal → no retry"},
 	}

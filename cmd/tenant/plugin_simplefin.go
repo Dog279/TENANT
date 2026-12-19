@@ -9,18 +9,12 @@ import (
 	"tenant/internal/plugins/simplefin"
 )
 
-// simplefinPlugin declares SimpleFIN: read-only bank balances and
-// transactions. It raises no approval: nothing it does writes anywhere.
 func simplefinPlugin() *pluginDescriptor {
 	return &pluginDescriptor{
 		ID:        "simplefin",
 		Events:    simplefin.Events,
 		Connector: true,
 		Forget:    func(_, data string) []string { return []string{filepath.Join(data, "simplefin")} },
-		// SimpleFIN accepts either the one-time setup token or the claimed
-		// access URL — a pasted setup token is claimed (and the credential
-		// rewritten to the access URL) on first use by
-		// resolveSimpleFINAccessURL.
 		Keys:      []keySpec{{CredID: "skill:simplefin:access_url", Name: "SimpleFIN setup token / access URL", Category: "Integration", Kind: keyDirect}},
 		Title:     "SimpleFIN (bank balances and transactions, read-only)",
 		Version:   1,
@@ -35,10 +29,6 @@ func simplefinPlugin() *pluginDescriptor {
 	}
 }
 
-// activateSimpleFIN builds the read-only finance connector. The only
-// credential is the access URL (claim-on-first-use handles a raw setup token
-// pasted via the dashboard keys page). The ledger lives under
-// <dataDir>/simplefin as an append-only JSONL.
 func activateSimpleFIN(ctx context.Context, e *pluginEnv) (plugin, func(), error) {
 	access, err := resolveSimpleFINAccessURL(ctx, e.c.cfgDir)
 	if err != nil {

@@ -62,8 +62,6 @@ func TestExclusiveExcludesEveryone(t *testing.T) {
 	s2.Release()
 }
 
-// A record-file lock waits out a short conflicting hold, and gives up with
-// ErrBusy once fileWait has passed.
 func TestFileWaitsForTheHolder(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "log.jsonl")
 	a, err := File(path, false)
@@ -93,9 +91,6 @@ func TestFileWaitsForTheHolder(t *testing.T) {
 	}
 }
 
-// The IfThere locks are for a process that only looks: a lock file that is
-// not there is not made, nor its folder, and is fs.ErrNotExist. One that is
-// there is locked as ExclusiveFile and File lock it (TEN-664).
 func TestIfThereMakesNothing(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "gone")
 	path := filepath.Join(dir, "x.lock")
@@ -108,7 +103,7 @@ func TestIfThereMakesNothing(t *testing.T) {
 	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("a look made the folder: %v", err)
 	}
-	held, err := ExclusiveFile(path) // made by a process that holds it
+	held, err := ExclusiveFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +120,7 @@ func TestIfThereMakesNothing(t *testing.T) {
 	if err := l.Release(); err != nil {
 		t.Fatal(err)
 	}
-	made, err := ExclusiveFile(filepath.Join(dir, "y.lock")) // a lock file that is there, and free
+	made, err := ExclusiveFile(filepath.Join(dir, "y.lock"))
 	if err != nil {
 		t.Fatal(err)
 	}

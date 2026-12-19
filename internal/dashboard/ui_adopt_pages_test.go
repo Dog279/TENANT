@@ -1,11 +1,5 @@
 package dashboard
 
-// ui_adopt_pages_test.go checks WP-ux-adopt (TEN-211 on the pages that
-// existed before Dashboard v2, and TEN-213 F2/F3): every route §2.1 lists
-// confirms with every spelling of "more", secrets never come from a URL,
-// secret inputs are write-only, each page shows its states, and no control's
-// raw error reaches a page.
-
 import (
 	"context"
 	"errors"
@@ -21,9 +15,6 @@ import (
 	"tenant/internal/logs/logapi"
 )
 
-// adoptedConfirms is plan §2.1's list for the existing routes: the form a
-// real page posts (without confirm), the field whose value decides, and the
-// values that skip the step. safe nil means the route always confirms.
 var adoptedConfirms = []struct {
 	route string
 	form  url.Values
@@ -41,7 +32,7 @@ var adoptedConfirms = []struct {
 	{route: "/access/imessage/allow", form: url.Values{"handle": {"a@b.c"}}},
 	{route: "/models/use", form: url.Values{"name": {"m"}}},
 	{route: "/models/remove", form: url.Values{"name": {"m"}}},
-	{route: "/tools/rules/remove", form: url.Values{"pattern": {"x"}, "mode": {"allow"}}}, // decided by the rule itself (REVSEC-1)
+	{route: "/tools/rules/remove", form: url.Values{"pattern": {"x"}, "mode": {"allow"}}},
 
 	{route: "/skills/trust", form: url.Values{"name": {"x"}}, key: "trusted", safe: []string{"", "false"}},
 	{route: "/skills/auto", key: "mode", safe: []string{"off"}},
@@ -57,13 +48,8 @@ var adoptedConfirms = []struct {
 	{route: "/access/discord/permission", form: url.Values{"category": {"exec"}}, key: "mode", safe: []string{"ask", "deny"}},
 }
 
-// moreAliases are the spellings of "let it do more" a handler's parser might
-// accept; each must meet the confirm step on a conditional route.
 var moreAliases = []string{"allow", "ALLOW", " allow", "on", "ON", "true", "TRUE", " true", "t", "1", "yes", "always", "write", "WRITE", "trusted", "maybe"}
 
-// Every listed route answers 428 without its confirm step, and its handler
-// never runs (with nil controls a reached handler answers 303); with
-// confirm=yes, or a safe value, it runs.
 func TestAdoptedRoutes_NeedConfirm(t *testing.T) {
 	s := New(Config{}, nil, nil, nil, nil, nil)
 	post := func(route string, form url.Values) int {
@@ -131,8 +117,6 @@ func contains(list []string, v string) bool {
 	return false
 }
 
-// A confirmed POST that reaches a real control does the thing; the one
-// without its step leaves the control untouched.
 func TestAdoptedRoutes_ControlUntouchedWithoutConfirm(t *testing.T) {
 	fc := &fakeCronCtl{jobs: []CronJobView{{ID: "j1"}}}
 	fs := &fakeSkillCtl{}
@@ -156,9 +140,6 @@ func TestAdoptedRoutes_ControlUntouchedWithoutConfirm(t *testing.T) {
 	}
 }
 
-// F2: a secret in the query string is refused before any control or
-// comparison sees it, the refusal is logged (KeyInURL), and the secret is
-// never echoed into the redirect.
 func TestAdopt_SecretsRefusedFromQuery(t *testing.T) {
 	c := installCapture(t)
 	secrets := &fakeSecrets{}
@@ -184,7 +165,6 @@ func TestAdopt_SecretsRefusedFromQuery(t *testing.T) {
 		t.Errorf("a control saw a secret from the URL: %v %v %v %v", secrets.setCalls, models.addCalls, models.serverCalls, integ.configCalls)
 	}
 
-	// Sign-in: even the right key in the URL signs nobody in.
 	rec := httptest.NewRecorder()
 	s.handleLogin(rec, postForm("/auth/login?token=s3cret", url.Values{"token": {"s3cret"}}))
 	if rec.Code != http.StatusBadRequest || len(rec.Result().Cookies()) != 0 || strings.Contains(rec.Body.String(), "s3cret") {
@@ -195,8 +175,6 @@ func TestAdopt_SecretsRefusedFromQuery(t *testing.T) {
 	}
 }
 
-// F3: a failed save's reason, which can quote the secret, goes to the log
-// masked, and the page shows a fixed message.
 func TestAdopt_SecretErrorsStayOutOfURLs(t *testing.T) {
 	models := &failingModelCtl{fakeModelCtl{}}
 	integ := &failingIntegrations{fakeIntegrationsCtl{fields: map[string][]IntegrationField{"brave": {{Key: "api_key", Secret: true}}}}}
@@ -231,7 +209,6 @@ func (*failingIntegrations) Configure(_ string, v map[string]string) (string, er
 	return "", errors.New("bad key " + v["api_key"])
 }
 
-// Secret inputs are write-only: type=password, no value, no autofill.
 func TestAdopt_SecretInputsAreWriteOnly(t *testing.T) {
 	s := harnessServer(t, Config{}, populated, nil)
 	s.SetIntegrations(&fakeIntegrationsCtl{
@@ -257,10 +234,6 @@ func TestAdopt_SecretInputsAreWriteOnly(t *testing.T) {
 	}
 }
 
-// Each existing page shows each state that can happen to it (DESIGN.md §6).
-// off: a nil control; empty: a control with nothing in it; error and
-// success: the flash, with its role; busy: the status strip every page
-// polls; loading: where a result arrives after the page.
 func TestExistingPages_States(t *testing.T) {
 	emptyMem := &fakeMem{byID: map[int64]*fmFact{}, tombstoned: map[int64]bool{}, supersededBy: map[int64]int64{}, prov: map[int64][]EpisodeView{}}
 	withEmpty := func(set func(s *Server)) *Server {
@@ -271,19 +244,18 @@ func TestExistingPages_States(t *testing.T) {
 		return s
 	}
 	const (
-		off    = `class="card state-off"`
-		empty  = `class="empty"`
-		errBar = `<div class="banner err" role="alert">Nope.</div>`
-		okBar  = `<div class="banner ok" role="status">Saved.</div>`
-		// The strip starts idle and fills from /ui/status (busy, below).
+		off        = `class="card state-off"`
+		empty      = `class="empty"`
+		errBar     = `<div class="banner err" role="alert">Nope.</div>`
+		okBar      = `<div class="banner ok" role="status">Saved.</div>`
 		statusWrap = `data-init="@get('/ui/status')" data-on-interval__duration.20s="@get('/ui/status')"`
 	)
 	for _, c := range []struct {
 		route string
-		off   bool            // a nil control renders ui-off
-		empty func(s *Server) // installs an empty control; nil = no empty state
-		flash bool            // ?msg= and ?err= show
-		errOK bool            // ?err= only (the page has no success flash)
+		off   bool
+		empty func(s *Server)
+		flash bool
+		errOK bool
 	}{
 		{route: "/", empty: func(s *Server) { s.SetUsage(noRuns, nil) }},
 		{route: "/logs", off: true, flash: true},
@@ -330,14 +302,12 @@ func TestExistingPages_States(t *testing.T) {
 		}
 	}
 
-	// busy: the strip every page loads says what the agent is busy with.
 	gate := newBlockRunner()
 	gate.gate, gate.queue = true, agent.TurnQueueStatus{ActiveSource: "cron"}
 	if got := uiStatus(t, New(Config{}, gate, nil, nil, nil, nil)); !strings.Contains(got, "Your agent is busy with a scheduled job or an alert") {
 		t.Errorf("the busy strip: %s", got)
 	}
 
-	// loading: a quality check in progress, and the Logs count.
 	s := New(Config{}, nil, nil, nil, nil, nil)
 	s.SetEval(&fakeEvalCtl{sched: EvalScheduleView{Running: true, RunDone: 3, RunTotal: 10}})
 	if body := get(t, s, "/eval").Body.String(); !strings.Contains(body, `<span class="loading">Check in progress</span>`) ||
@@ -347,14 +317,11 @@ func TestExistingPages_States(t *testing.T) {
 	if body := get(t, harnessServer(t, Config{}, populated, nil), "/logs?q=log:cron").Body.String(); !strings.Contains(body, `class="lg-count dim loading"`) {
 		t.Error("the Logs count should show loading until it arrives")
 	}
-	// error on a read: the failing store shows a plain alert.
 	if body := get(t, harnessServer(t, Config{}, failing, nil), "/memory/facts").Body.String(); !strings.Contains(body, `role="alert">`+html.EscapeString(memReadFailed)) {
 		t.Errorf("a failing memory read should show %q", memReadFailed)
 	}
 }
 
-// No control's own error text reaches any page (D21), even when every read
-// that can fail does.
 func TestRendered_NoRawControlErrors(t *testing.T) {
 	for _, mode := range []fakeMode{populated, failing} {
 		for route, page := range renderAllPages(t, mode) {
@@ -367,8 +334,6 @@ func TestRendered_NoRawControlErrors(t *testing.T) {
 	}
 }
 
-// Home answers "is anything waiting for my OK?", no included (D13): its
-// first card is "Needs you", which says so when nothing does.
 func TestHome_WaitingForYourOK(t *testing.T) {
 	s := New(Config{}, nil, nil, nil, nil, nil)
 	if body := get(t, s, "/").Body.String(); !strings.Contains(body, `<div class="card-head">Needs you</div>`) ||
@@ -385,8 +350,6 @@ func TestHome_WaitingForYourOK(t *testing.T) {
 	}
 }
 
-// Names from outside (a skill the agent saved, a remote service's tools)
-// are shown in words and can't aim a form elsewhere.
 func TestAdopt_PlainNamesAndSafeActions(t *testing.T) {
 	const evil = "../../settings/keys/openai/remove?x="
 	sk := New(Config{}, nil, nil, nil, nil, nil)
@@ -420,8 +383,6 @@ func TestAdopt_PlainNamesAndSafeActions(t *testing.T) {
 	}
 }
 
-// A new repository can't be made writable past the confirm step, whether
-// by mode=write or a ":write" suffix the control would read as write.
 func TestAdopt_GitHubAddWriteConfirms(t *testing.T) {
 	gh := &fakeGitHubRepos{}
 	s := ghServer(gh)
@@ -444,8 +405,6 @@ func TestAdopt_GitHubAddWriteConfirms(t *testing.T) {
 	}
 }
 
-// Removing the last iMessage contact cuts everyone off, so the server
-// confirms it; removing one of several doesn't.
 func TestAdopt_LastIMessageContactConfirms(t *testing.T) {
 	fa := &fakeAccess{view: AccessView{IMessageAvailable: true, Handles: []string{"a@b.c"}, SingleHandle: true}}
 	s := New(Config{}, nil, nil, nil, nil, nil)
@@ -461,7 +420,6 @@ func TestAdopt_LastIMessageContactConfirms(t *testing.T) {
 	}
 }
 
-// A switch to a model that can't answer yet says so, plainly.
 func TestAdopt_ModelSwitchWarns(t *testing.T) {
 	s := New(Config{}, nil, nil, nil, nil, nil)
 	s.SetModels(&warnModelCtl{})
@@ -477,8 +435,6 @@ func (*warnModelCtl) Use(string) (string, error) {
 	return `⚠ switched to "m" but the endpoint is UNREACHABLE at http://x (refused)`, nil
 }
 
-// The Logs page's forms show the log book's own refusals as they are, and
-// a fixed message for anything else (D21).
 func TestAdopt_LogsChangeErrorsArePlain(t *testing.T) {
 	s := New(Config{}, nil, nil, nil, nil, nil)
 	back := func(err error) string {

@@ -33,25 +33,6 @@ import (
 	"tenant/internal/secrets"
 )
 
-// `tenant doctor` — diagnose (and with --fix, repair) the MCP/agent
-// setup when things break. Modeled on hermes/openclaw/flutter doctor:
-// a battery of named checks → OK/WARN/FAIL with an actionable fix, a
-// summary, and a non-zero exit if anything FAILs (CI-usable).
-//
-// The checks target the failure modes we have actually hit building
-// this: endpoint down, wrong model name, no embeddings endpoint,
-// embedding-dimension mismatch silently zeroing cosine, stale distill
-// cursor skipping everything, malformed soul TOML, unreadable store,
-// tool-calling not configured server-side.
-//
-// Safety (openclaw pattern): read-only by default. Without --fix doctor
-// creates no dir or database and changes no permission, so its audit reports
-// what is on disk (TEN-333); a live probe of an enabled OAuth plugin may still
-// refresh that plugin's token cache, but only after the permission checks ran.
-// --fix applies ONLY safe, reversible repairs (mkdir dirs, owner-only modes,
-// reset a stale cursor after recording the old value). It never deletes a
-// store or re-embeds.
-
 type checkStatus int
 
 const (
@@ -74,8 +55,6 @@ func (s checkStatus) tag() string {
 	}
 }
 
-// doctorCheck is one named check. Plugins contribute theirs through their
-// descriptors (plugin_<id>.go).
 type doctorCheck struct {
 	Name string
 	Run  func(context.Context, *doctorEnv) checkResult
@@ -99,20 +78,16 @@ type doctorEnv struct {
 	episodic *episodic.Store
 	semantic *semantic.Store
 	skills   *skills.Store
-	lc       *launchConfig // populated by checkLaunchConfig (others reuse)
+	lc       *launchConfig
 
-	logbook    *store.Store // logbook.db, read-only (doctorlogbook.go)
+	logbook    *store.Store
 	logbookErr error
 }
 
-// readCredentials loads credentials.json for a check: as-is in plain doctor,
-// hardened like any other secret read under --fix (TEN-333).
 func (e *doctorEnv) readCredentials() (*credentials, error) {
 	return e.c.credentialsLoader()(e.c.cfgDir)
 }
 
-// resolveSecret is the package resolveSecret through the same audit-aware
-// credentials reader.
 func (e *doctorEnv) resolveSecret(providerID string, auth authCfg) string {
 	return resolveSecretWith(e.c.credentialsLoader(), e.c.cfgDir, providerID, auth)
 }
@@ -127,9 +102,6 @@ func cmdDoctor(ctx context.Context, args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	// Without --fix, doctor changes nothing it audits (TEN-333): no dir is
-	// created or tightened, credentials are read as-is, and only existing
-	// databases are opened, without touching their permissions.
 	c.auditOnly = !*fix
 	if err := c.resolve(); err != nil {
 		return err
@@ -140,7 +112,6 @@ func cmdDoctor(ctx context.Context, args []string) error {
 		fix:   *fix,
 		httpc: &http.Client{Timeout: 12 * time.Second},
 	}
-	// Best-effort wiring — if these fail their checks report it.
 	if r, err := buildRouter(c, newLogger()); err == nil {
 		env.router = r
 	}
@@ -160,13 +131,10 @@ func cmdDoctor(ctx context.Context, args []string) error {
 		env.skills = sk
 		defer sk.Close()
 	}
-	// The log book, read-only even under --fix: doctor repairs nothing in it.
 	if env.logbook, env.logbookErr = store.Open(filepath.Join(c.logsRoot(), "logbook.db"), store.Options{ReadOnly: true}); env.logbook != nil {
 		defer env.logbook.Close()
 	}
 
-	// TEN-49: retrieval trace — show what the memory tiers return for a query
-	// instead of running the health checks.
 	if strings.TrimSpace(*contextDebug) != "" {
 		return runContextDebug(ctx, env, *contextDebug)
 	}
@@ -174,46 +142,25 @@ func cmdDoctor(ctx context.Context, args []string) error {
 	checks := []doctorCheck{
 		{"directories", checkDirs},
 		{"private data permissions", checkPrivatePermissions},
-		// NEW: validates config.json + active provider exists. Runs early
-		// because other checks read e.lc.
 		{"launch config", checkLaunchConfig},
 		{"secret storage protection", checkSecretProtection},
-		// TEN-535: what the operating system was asked to refuse other programs.
 		{"process protection", checkProcessProtection},
-		// TEN-532: a fleet master's fleet key and recovery key.
 		{"fleet memory keys", checkFleetKeys},
-		// credentials.json schema + every keyed provider has a resolvable
-		// secret (env-var present OR stored in creds).
 		{"credentials", checkCredentials},
 		{"profiles/router", checkRouter},
-		// TEN-358: TEN-282's latency gating on the fallback chain — whether it is
-		// on, what it skips, and whether there is a chain for it to move to.
 		{"fallback health gating", checkHealthGating},
 		{"generation endpoint", checkGenEndpoint},
 		{"tokenize endpoint", checkTokenize},
 		{"embedding endpoint", checkEmbedEndpoint},
 		{"embedding dimension consistency", checkEmbedDim},
 		{"sqlite stores", checkStores},
-		// NEW: PRAGMA integrity_check on each SQLite DB — catches the
-		// "database disk image is malformed" class of corruption that
-		// silently kills assemble. --fix renames corrupt DBs to .corrupted
-		// so the next startup gets a fresh file (no data loss without an
-		// explicit operator action).
 		{"db integrity", checkDBIntegrity},
-		// NEW: every agent profile resolves cleanly — provider exists,
-		// model resolvable, keyed providers have secrets.
 		{"agent profiles", checkAgentProfiles},
-		// NEW: skills.db opens + count works (paired with db integrity).
 		{"skills store", checkSkillsStore},
-		// NEW: research store dir + List works (no corrupt manifests
-		// blocking history).
 		{"research store", checkResearchStore},
 		{"soul", checkSoul},
-		// TEN-345/347: what each surface's commands run under, probed here.
 		{"exec sandbox", checkExecSandbox},
-		// TEN-455: when a surface uses the container backend, is it ready?
 		{"container sandbox", checkContainerSandbox},
-		// TEN-375: the log book (doctorlogbook.go).
 		{"log book location", checkLogbookLocation},
 		{"log book integrity", checkLogbookIntegrity},
 		{"log book size", checkLogbookSize},
@@ -221,34 +168,18 @@ func cmdDoctor(ctx context.Context, args []string) error {
 		{"log book mirror-only", checkLogbookMirrorOnly},
 		{"log book losses", checkLogbookLosses},
 	}
-	// Each plugin's own checks (plugin_<id>.go), in registry order.
 	checks = append(checks, pluginDoctorChecks()...)
 	checks = append(checks, []doctorCheck{
-		// TEN-81: dashboard reachability + bind-policy config lint when the
-		// web control panel is configured.
 		{"dashboard (if configured)", checkDashboard},
-		// TEN-194: serve-mode liveness — when a daemon (or TUI+dashboard) is up,
-		// probe /api/status for a stuck turn or a wedged approval queue. SKIP
-		// when nothing is reachable (a daemon simply not running is not a fault).
 		{"serve liveness (if running)", checkServe},
-		// TEN-498: the background service — installed, pointing at these
-		// dirs, answering; --fix rewrites a drifted unit.
 		{"background service", checkService},
-		// TEN-500: a newer release, or an update that never finished.
 		{"update", checkUpdate},
 		{"distill cursor", checkDistillCursor},
-		// TEN-255 Phase 4: per-project SME doc health — present/stale when
-		// reflection is on, and a guard on the merge-protected fraction (a
-		// majority-protected store means consolidation is being starved).
 		{"project SME (memory)", checkProjectSME},
 		{"tool-calling (deep)", checkToolCalling},
 		{"mcp surface (deep)", checkMCPSurface},
-		// A remote connector whose OAuth refresh token died: read offline from
-		// its token cache, so a dead Jira/Confluence bridge is caught by doctor
-		// instead of by a silently empty daily brief.
 		{"remote MCP auth", checkRemoteMCPAuth},
 	}...)
-	// TEN-533: on a fleet master, one check per machine (doctorfleet.go).
 	checks = append(checks, fleetDoctorChecks(c.cfgDir)...)
 
 	results := make([]checkResult, 0, len(checks))
@@ -305,15 +236,8 @@ func cmdDoctor(ctx context.Context, args []string) error {
 	return nil
 }
 
-// --- checks ---
-
-// checkExecSandbox says, a line per surface, what its commands run under and
-// what that backend enforces on this host. It warns when commands run on the
-// host because this OS has no restricted backend, or it can't run here (and
-// says why), and fails when an enforcing profile's backend is missing, so its
-// commands do not run.
 func checkExecSandbox(ctx context.Context, e *doctorEnv) checkResult {
-	notes := loadSandboxProfiles(e.c) // exec_profiles as the hub loads them
+	notes := loadSandboxProfiles(e.c)
 	probes := probeExecSurfaces(ctx, e.c.cfgDir, e.c.dataDir)
 	r := checkResult{Status: statusOK}
 	for _, p := range probes {
@@ -327,18 +251,11 @@ func checkExecSandbox(ctx context.Context, e *doctorEnv) checkResult {
 		}
 	}
 	lines := append(notes, execProfileLines(probes)...)
-	lines = append(lines, envSecretLines(probes)...) // a hint, so the status stays as it is
+	lines = append(lines, envSecretLines(probes)...)
 	r.Detail = strings.Join(lines, "\n       ")
 	return r
 }
 
-// checkContainerSandbox says whether the container backend can run a command
-// right now, for the surfaces whose profile names it: the docker CLI is there,
-// the engine answers and meets the floors, the sandbox image is built, and a
-// container starts. Any of those failing means those surfaces' commands do not
-// run (the backend never falls back to the host), so it is a FAIL, with the
-// reason and the fix for that reason. It starts one short-lived container;
-// nothing else changes. SKIP when no surface uses the backend.
 func checkContainerSandbox(ctx context.Context, e *doctorEnv) checkResult {
 	loadSandboxProfiles(e.c)
 	var surfaces []string
@@ -385,7 +302,6 @@ func checkDirs(_ context.Context, e *doctorEnv) checkResult {
 			r.Fix = "mkdir -p " + d + " (or run with --fix)"
 			return r
 		}
-		// writability probe
 		probe := filepath.Join(d, ".doctor-write-probe")
 		if err := fsperm.WriteFile(probe, []byte("ok")); err != nil {
 			r.Status, r.Detail = statusFail, d+" is not writable: "+err.Error()
@@ -480,8 +396,6 @@ func privatePermissionTargets(dataDir, cfgDir, logsRoot string) ([]permissionTar
 	for _, name := range []string{"archive", "attachments", "research", "wiki", "screenshots", "eval-artifacts", "logs"} {
 		targets = append(targets, permissionTarget{path: filepath.Join(dataDir, name), recursive: true})
 	}
-	// A log book moved by logs.dir (TEN-375), unless its root holds more than
-	// the log book: then it is the operator's to tighten.
 	if logsRoot != "" && filepath.Clean(logsRoot) != filepath.Join(dataDir, "logs") && logsRootTooBroad(logsRoot, dataDir, cfgDir) == "" {
 		targets = append(targets, permissionTarget{path: logsRoot, recursive: true})
 	}
@@ -555,9 +469,6 @@ func checkRouter(_ context.Context, e *doctorEnv) checkResult {
 	return checkResult{Status: statusOK, Detail: "planner + embedder roles resolve"}
 }
 
-// checkHealthGating reports config.json `health_gating` (TEN-358): off, on with
-// a fallback chain to move to, or on with nothing to move to or with values
-// the engine will replace.
 func checkHealthGating(_ context.Context, e *doctorEnv) checkResult {
 	if e.lc == nil {
 		return checkResult{Status: statusSkip, Detail: "launch config unavailable (see launch config check)"}
@@ -608,17 +519,8 @@ func checkGenEndpoint(ctx context.Context, e *doctorEnv) checkResult {
 		Detail: fmt.Sprintf("%s serving %v", e.c.vllmEndpoint, models)}
 }
 
-// tokenizePlatforms names the server behind each /tokenize dialect.
 var tokenizePlatforms = map[string]string{vllm.DialectVLLM: "vLLM", vllm.DialectLlamaCpp: "llama.cpp"}
 
-// checkTokenize reports how serve counts tokens for the active provider, by
-// platform. vLLM and llama.cpp's server each have a /tokenize, in their own
-// dialects, and serve budgets with it. Ollama (none as of 0.32) and the hosted
-// APIs have no tokenize endpoint and serve estimates ~4 chars/token by design,
-// which is nothing to fix. The probe asks which dialect the server really
-// speaks, so a kind that doesn't match its server is named with the fix: a
-// llama.cpp server declared "vllm" otherwise budgets by estimate without a
-// word, until an under-count sends a prompt the server rejects.
 func checkTokenize(ctx context.Context, e *doctorEnv) checkResult {
 	if e.c.backend != "vllm" || e.c.vllmEndpoint == "" {
 		return checkResult{Status: statusSkip, Detail: "no OpenAI-compatible provider (TokenCount estimator used)"}
@@ -637,7 +539,6 @@ func checkTokenize(ctx context.Context, e *doctorEnv) checkResult {
 	if !ok {
 		return checkResult{Status: statusSkip, Detail: "no vLLM backend to probe"}
 	}
-	// The configured dialect first; the other only to explain a failure.
 	order := []string{vllm.DialectVLLM, vllm.DialectLlamaCpp}
 	if want == vllm.DialectLlamaCpp {
 		order = []string{vllm.DialectLlamaCpp, vllm.DialectVLLM}
@@ -654,10 +555,10 @@ func checkTokenize(ctx context.Context, e *doctorEnv) checkResult {
 			break
 		}
 		if d == want {
-			wantErr = err // nil: the server answered without a count
+			wantErr = err
 		}
 		if errors.Is(err, model.ErrEndpointDown) || errors.Is(err, model.ErrCancelled) {
-			break // no dialect will answer an unreachable server
+			break
 		}
 	}
 	const estimate = "~4-chars/token estimate"
@@ -696,8 +597,6 @@ func checkEmbedEndpoint(ctx context.Context, e *doctorEnv) checkResult {
 		return checkResult{Status: statusFail, Detail: "embedder role unresolved: " + err.Error(),
 			Fix: "set --embed-endpoint/--embed-model, or --backend echo"}
 	}
-	// With a limit: an embedder that takes the connection and never answers
-	// held doctor here for good (TEN-555).
 	pctx, cancel := context.WithTimeout(ctx, embedWatchTimeout)
 	defer cancel()
 	v, err := emb.Embed(pctx, []string{"doctor probe"})
@@ -746,9 +645,6 @@ func checkEmbedDim(ctx context.Context, e *doctorEnv) checkResult {
 	return checkResult{Status: statusOK, Detail: fmt.Sprintf("stored vectors match live embedder (%dd)", liveDim)}
 }
 
-// missingDataFiles returns which of the named data-dir files do not exist.
-// Plain doctor opens only existing databases (TEN-333), so on a fresh install
-// a nil store means "not created yet", not "failed to open".
 func missingDataFiles(dataDir string, names ...string) []string {
 	var missing []string
 	for _, name := range names {
@@ -799,9 +695,6 @@ func checkSoul(_ context.Context, e *doctorEnv) checkResult {
 		Fix:    "fix the TOML at " + soul.Path(e.c.cfgDir, e.c.agent) + " (or delete it to regenerate)"}
 }
 
-// checkProjectSME reports per-project SME health (TEN-255 Phase 4): whether the
-// doc exists/stale when reflection is on, plus a guard on the merge-protected
-// fraction (a majority-protected store starves consolidation — design §7).
 func checkProjectSME(ctx context.Context, e *doctorEnv) checkResult {
 	if e.semantic == nil {
 		return checkResult{Status: statusSkip, Detail: "semantic store unavailable"}
@@ -811,7 +704,6 @@ func checkProjectSME(ctx context.Context, e *doctorEnv) checkResult {
 		reflectEvery = strings.TrimSpace(e.lc.Improve.ReflectEvery)
 	}
 
-	// Protected-fraction guard (independent of reflection being on).
 	var protNote string
 	if prot, live, err := e.semantic.MergeProtectedStats(ctx, e.c.agent); err == nil && live > 0 {
 		frac := float64(prot) / float64(live)
@@ -840,13 +732,11 @@ func checkProjectSME(ctx context.Context, e *doctorEnv) checkResult {
 		}
 		return checkResult{Status: statusOK, Detail: join(detail, fmt.Sprintf("SME present (%d sections); reflection currently off", len(secs)))}
 	}
-	// Reflection is on.
 	if len(secs) == 0 {
 		return checkResult{Status: statusWarn,
 			Detail: join(detail, "reflect_every set but no SME doc yet"),
 			Fix:    "give it a cycle — the ReflectionJob synthesizes the doc on its next run"}
 	}
-	// Staleness: stale if older than 5× the cadence (fallback 7d on parse fail).
 	stale := 7 * 24 * time.Hour
 	if d, perr := time.ParseDuration(reflectEvery); perr == nil && d > 0 {
 		stale = 5 * d
@@ -866,7 +756,6 @@ func checkProjectSME(ctx context.Context, e *doctorEnv) checkResult {
 	return checkResult{Status: statusOK, Detail: join(detail, fmt.Sprintf("SME fresh (%d sections, updated %s ago)", len(secs), age.Round(time.Hour)))}
 }
 
-// join concatenates two non-empty detail fragments with "; ".
 func join(a, b string) string {
 	if a == "" {
 		return b
@@ -878,7 +767,7 @@ func join(a, b string) string {
 }
 
 func checkDistillCursor(ctx context.Context, e *doctorEnv) checkResult {
-	openMeta := improve.OpenMetaExisting // plain doctor changes nothing (TEN-333)
+	openMeta := improve.OpenMetaExisting
 	if e.fix {
 		openMeta = improve.OpenMeta
 	}
@@ -901,7 +790,7 @@ func checkDistillCursor(ctx context.Context, e *doctorEnv) checkResult {
 			Detail: fmt.Sprintf("cursor=%d but episodes.db is empty — distill will skip forever", cursor),
 			Fix:    "reset cursor to 0 (run with --fix)"}
 		if e.fix {
-			_ = meta.Set(ctx, key+":prev", fmt.Sprintf("%d", cursor)) // record old value
+			_ = meta.Set(ctx, key+":prev", fmt.Sprintf("%d", cursor))
 			if err := meta.SetInt64(ctx, key, 0); err == nil {
 				res.Fixed, res.Fix = true, fmt.Sprintf("reset cursor %d→0 (old value saved at %s:prev)", cursor, key)
 			}
@@ -939,7 +828,6 @@ func checkToolCalling(ctx context.Context, e *doctorEnv) checkResult {
 			Detail: "model did not emit a tool call (no native parser AND toolfmt safety net missed it)",
 			Fix:    "start vLLM with --enable-auto-tool-choice --tool-call-parser <fmt>, or set the right --vllm-tool-format"}
 	}
-	// Verify args normalized to a usable object (the hardened path).
 	var m map[string]any
 	if json.Unmarshal(resp.ToolCalls[0].Arguments, &m) != nil {
 		return checkResult{Status: statusFail,
@@ -950,10 +838,6 @@ func checkToolCalling(ctx context.Context, e *doctorEnv) checkResult {
 		Detail: fmt.Sprintf("native tool call OK: %s(%s)", resp.ToolCalls[0].Name, string(resp.ToolCalls[0].Arguments))}
 }
 
-// checkRemoteMCPAuth reads each configured remote connector's persisted auth
-// state from its token cache — no network, no browser. FAIL names the dead
-// connector(s) with the exact reconnect command; WARN flags servers in config
-// that were never connected from this config dir.
 func checkRemoteMCPAuth(_ context.Context, e *doctorEnv) checkResult {
 	if e.lc == nil || len(e.lc.MCPRemotes) == 0 {
 		return checkResult{Status: statusSkip, Detail: "no remote MCP connectors configured"}
@@ -997,7 +881,6 @@ func checkMCPSurface(ctx context.Context, e *doctorEnv) checkResult {
 		return checkResult{Status: statusFail, Detail: "mcpserver.New failed: " + err.Error()}
 	}
 	h := srv.Handler()
-	// initialize + tools/list directly against the handler (no transport).
 	if _, err := h.HandleRequest(ctx, mcp.MethodInitialize, nil); err != nil {
 		return checkResult{Status: statusFail, Detail: "MCP initialize failed: " + err.Error()}
 	}
@@ -1017,8 +900,6 @@ func checkMCPSurface(ctx context.Context, e *doctorEnv) checkResult {
 	return checkResult{Status: statusOK,
 		Detail: fmt.Sprintf("MCP surface intact (initialize + tools/list, %d tool(s))", len(tl.Tools))}
 }
-
-// --- helpers ---
 
 func (e *doctorEnv) listModels(ctx context.Context, base string) ([]string, error) {
 	var out struct {
@@ -1053,15 +934,6 @@ func isNotFound(err error) bool {
 	return errors.Is(err, soul.ErrNotFound)
 }
 
-// --- new checks (2026-05-25): config, credentials, agent profiles, db
-// integrity, skills store, research store, wiki dir, chrome. These cover
-// failure modes we've shipped fixes for but didn't have a doctor probe
-// to catch upfront. ---
-
-// checkLaunchConfig validates config.json + populates e.lc for downstream
-// checks. Required fields per the v2 schema: at least an active provider
-// that exists in the Providers map. Missing-config is OK (the agent uses
-// defaults / echo backend); BROKEN config is FAIL.
 func checkLaunchConfig(_ context.Context, e *doctorEnv) checkResult {
 	lc, err := loadLaunchConfig(e.c.cfgDir)
 	if err != nil {
@@ -1089,12 +961,6 @@ func checkLaunchConfig(_ context.Context, e *doctorEnv) checkResult {
 		Detail: fmt.Sprintf("active=%s/%s (%s)", lc.Provider, pc.Kind, firstNonEmpty(pc.Model, "auto-detect"))}
 }
 
-// checkSecretProtection audits the effective platform protection for every
-// at-rest secret file on the authoritative managedSecrets list, config and
-// data dirs both (TEN-337). POSIX reports verified 0600/0700 modes; Windows
-// reports the protected DACL (current user only, or on a machine install also
-// Administrators and the built-in service accounts). It only probes: nothing
-// is tightened here.
 func checkSecretProtection(_ context.Context, e *doctorEnv) checkResult {
 	paths, err := managedSecrets(e.c.cfgDir, e.c.dataDir)
 	if err != nil {
@@ -1137,9 +1003,6 @@ func checkSecretProtection(_ context.Context, e *doctorEnv) checkResult {
 	return checkResult{Status: statusOK, Detail: fmt.Sprintf("%d secret file(s) protected via %s", protected, strings.Join(mechanismNames, ", "))}
 }
 
-// checkCredentials validates credentials.json — parses cleanly and every
-// keyed provider in the active config has a resolvable secret (environment
-// reference or stored credential). Effective file protection is checked above.
 func checkCredentials(_ context.Context, e *doctorEnv) checkResult {
 	creds, err := e.readCredentials()
 	if err != nil {
@@ -1147,7 +1010,6 @@ func checkCredentials(_ context.Context, e *doctorEnv) checkResult {
 			Detail: "credentials.json present but unparseable: " + err.Error(),
 			Fix:    "rm " + credentialsPath(e.c.cfgDir) + " then re-run `tenant setup` for any keyed provider"}
 	}
-	// Per-provider secret resolution.
 	if e.lc == nil {
 		return checkResult{Status: statusOK, Detail: "credentials.json OK; no providers to validate"}
 	}
@@ -1167,7 +1029,6 @@ func checkCredentials(_ context.Context, e *doctorEnv) checkResult {
 			}
 			continue
 		}
-		// Stored: check the secret actually lives in creds.
 		if creds.Get(name) == "" {
 			missing = append(missing, fmt.Sprintf("%s (stored secret missing)", name))
 		}
@@ -1180,17 +1041,11 @@ func checkCredentials(_ context.Context, e *doctorEnv) checkResult {
 	return checkResult{Status: statusOK, Detail: fmt.Sprintf("credentials.json OK; %d secret(s) stored", len(creds.Secrets))}
 }
 
-// checkDBIntegrity runs PRAGMA integrity_check on every SQLite DB tenant
-// uses. Catches the "database disk image is malformed" class of corruption
-// that silently kills assemble (a recurring live failure, May 2026). With
-// --fix, a corrupt DB is renamed to .corrupted-<timestamp> so the next
-// startup creates a fresh file — no data loss without an explicit operator
-// action.
 func checkDBIntegrity(ctx context.Context, e *doctorEnv) checkResult {
 	type dbProbe struct {
 		label string
 		path  string
-		db    *sql.DB // when nil, the file might still exist — we try to open it
+		db    *sql.DB
 	}
 	probes := []dbProbe{}
 	if e.episodic != nil {
@@ -1214,13 +1069,10 @@ func checkDBIntegrity(ctx context.Context, e *doctorEnv) checkResult {
 		}
 		bad = append(bad, fmt.Sprintf("%s: %s", p.label, clip(issue, 100)))
 		if e.fix {
-			// Close the DB before rename. Rename keeps the corrupt file as
-			// evidence; tenant will create a fresh one on next startup.
 			_ = p.db.Close()
 			stamp := time.Now().Format("20060102-150405")
 			target := p.path + ".corrupted-" + stamp
 			if rerr := os.Rename(p.path, target); rerr == nil {
-				// Also move the WAL + SHM siblings if present.
 				_ = os.Rename(p.path+"-wal", target+"-wal")
 				_ = os.Rename(p.path+"-shm", target+"-shm")
 				fixed = append(fixed, fmt.Sprintf("%s → %s (restart tenant to create fresh)", p.label, filepath.Base(target)))
@@ -1240,9 +1092,6 @@ func checkDBIntegrity(ctx context.Context, e *doctorEnv) checkResult {
 	return r
 }
 
-// runIntegrityCheck returns "" on healthy, else a description of the issues.
-// Tolerates the case where the DB is so corrupt the PRAGMA itself errors
-// (treated as a single issue).
 func runIntegrityCheck(ctx context.Context, db *sql.DB) string {
 	if db == nil {
 		return "db handle nil"
@@ -1271,11 +1120,6 @@ func runIntegrityCheck(ctx context.Context, db *sql.DB) string {
 	return strings.Join(issues, "; ")
 }
 
-// checkAgentProfiles validates every entry in launchConfig.Agents — the
-// named sub-agent registry (the /agents feature). A stale profile pointing
-// at a deleted provider, or one whose model can't be resolved, would
-// silently fall back to the orchestrator's router at spawn time (wrong
-// model, no error). Doctor surfaces the drift upfront.
 func checkAgentProfiles(_ context.Context, e *doctorEnv) checkResult {
 	if e.lc == nil || len(e.lc.Agents) == 0 {
 		return checkResult{Status: statusSkip, Detail: "no named agent profiles configured"}
@@ -1298,8 +1142,6 @@ func checkAgentProfiles(_ context.Context, e *doctorEnv) checkResult {
 			bad = append(bad, fmt.Sprintf("%s → no model resolvable from provider %q", name, ap.Provider))
 			continue
 		}
-		// Keyed provider must have a resolvable secret (env-var present or
-		// stored). Mirrors the buildProfileRouter pre-flight check.
 		if pk.NeedsKey {
 			key := e.resolveSecret(ap.Provider, pc.Auth)
 			if key == "" {
@@ -1318,9 +1160,6 @@ func checkAgentProfiles(_ context.Context, e *doctorEnv) checkResult {
 		Detail: fmt.Sprintf("%d agent profile(s) valid", ok)}
 }
 
-// checkSkillsStore — skills.db opens + count works. Integrity is covered
-// by checkDBIntegrity; this is the higher-level "the T4 library is queryable"
-// check. Optionally reports whether the GStack starter bundle is installed.
 func checkSkillsStore(ctx context.Context, e *doctorEnv) checkResult {
 	if e.skills == nil {
 		if len(missingDataFiles(e.c.dataDir, "skills.db")) == 1 {
@@ -1336,8 +1175,6 @@ func checkSkillsStore(ctx context.Context, e *doctorEnv) checkResult {
 			Detail: "skills.Count failed: " + err.Error(),
 			Fix:    "see db-integrity check; corrupt skills.db blocks T4 retrieval"}
 	}
-	// Optional GStack bundle presence (informational only — many operators
-	// won't install it).
 	gstack := 0
 	if list, _ := e.skills.List(ctx, skills.ListFilter{AgentID: e.c.agent, IncludeDisabled: true}); list != nil {
 		want := map[string]bool{
@@ -1357,10 +1194,8 @@ func checkSkillsStore(ctx context.Context, e *doctorEnv) checkResult {
 	return checkResult{Status: statusOK, Detail: detail}
 }
 
-// checkResearchStore — research dir opens + List works without erroring on
-// corrupt manifests. Surfaces stuck/orphaned runs as info.
 func checkResearchStore(_ context.Context, e *doctorEnv) checkResult {
-	openStore := research.OpenExisting // plain doctor changes nothing (TEN-333)
+	openStore := research.OpenExisting
 	if e.fix {
 		openStore = research.New
 	}
@@ -1391,42 +1226,22 @@ func checkResearchStore(_ context.Context, e *doctorEnv) checkResult {
 	return checkResult{Status: statusOK, Detail: detail}
 }
 
-// checkDashboard verifies the web control panel (TEN-76/79) when it's
-// configured. Tiers mirror checkDiscord:
-//
-//	skip   — dashboard not configured (Enabled=false AND no Addr)
-//	FAIL   — non-loopback Addr without TLS in config (the same
-//	         fail-closed rule Server.checkBindPolicy enforces at Run);
-//	         this is a config lint surfaced even if the server is down
-//	FAIL   — reachable but returns 401 (auth token mismatch)
-//	WARN   — configured but connection refused (not running)
-//	OK     — reachable + 200 (dashboard healthy)
-//
-// The probe hits GET <scheme>://<addr>/healthz (https when TLSCert set)
-// with a short timeout, sending Authorization: Bearer <auth> when an
-// auth token is configured. Uses e.httpc (the injectable client seam the
-// other HTTP checks share) so tests can point it at an httptest server.
 func checkDashboard(ctx context.Context, e *doctorEnv) checkResult {
 	if e.lc == nil {
 		return checkResult{Status: statusSkip, Detail: "dashboard not configured"}
 	}
 	dc := e.lc.Dashboard
-	// Tri-state Enabled (TEN-86): nil/&true ⇒ on (default). Only an explicit
-	// &false with no addr counts as "not configured" → skip the probe.
 	if !dc.IsEnabled() && dc.Addr == "" {
 		return checkResult{Status: statusSkip, Detail: "dashboard disabled"}
 	}
 	addr := dc.Addr
 	if addr == "" {
-		addr = "127.0.0.1:9770" // default bind (mirrors dashboardConfig docs)
+		addr = "127.0.0.1:9770"
 	}
 
-	// Config lint (independent of whether the server is up): a non-loopback
-	// bind without TLS is fail-closed. Authentication no longer needs to be
-	// present in config.json because launch creates the default token file.
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
-		host = addr // no port → treat whole value as host (best-effort)
+		host = addr
 	}
 	if !isLoopbackAddr(host) {
 		if dc.TLSCert == "" || dc.TLSKey == "" {
@@ -1447,9 +1262,6 @@ func checkDashboard(ctx context.Context, e *doctorEnv) checkResult {
 	if dc.Auth != "" {
 		req.Header.Set("Authorization", "Bearer "+dc.Auth)
 	}
-	// e.httpc is the injectable seam (set in cmdDoctor); fall back to the
-	// default client when unset so a directly-constructed doctorEnv (tests)
-	// doesn't nil-panic.
 	httpc := e.httpc
 	if httpc == nil {
 		httpc = http.DefaultClient
@@ -1470,8 +1282,6 @@ func checkDashboard(ctx context.Context, e *doctorEnv) checkResult {
 		return checkResult{Status: statusWarn,
 			Detail: fmt.Sprintf("dashboard /healthz returned HTTP %d", resp.StatusCode)}
 	}
-	// A short key is guessable (TEN-403): the generated one is 32+ characters;
-	// a dashboard.auth someone typed may not be.
 	if key, _ := dashboardClientToken(e.c.cfgDir, e.lc, true); key != "" && len(key) < 32 {
 		return checkResult{Status: statusWarn,
 			Detail: fmt.Sprintf("dashboard healthy at %s, but its sign-in key is %d characters", addr, len(key)),
@@ -1480,16 +1290,8 @@ func checkDashboard(ctx context.Context, e *doctorEnv) checkResult {
 	return checkResult{Status: statusOK, Detail: "dashboard healthy at " + addr + lanNote(e.c.cfgDir, e.lc)}
 }
 
-// serveStuckTurnSecs is how long an in-flight turn may run before checkServe
-// flags it as possibly stuck — well past a normal turn (seconds to ~1 min).
 const serveStuckTurnSecs = 300
 
-// checkServe probes a running hub's /api/status (TEN-194) for the headless
-// wedge symptoms a daemon operator can't see from a terminal: a turn stuck
-// active for too long, or dangerous-action approvals waiting in the queue. It
-// SKIPs when nothing answers — a daemon that simply isn't running is not a
-// fault (and a *configured but down* dashboard is already WARNed by
-// checkDashboard, so this never double-reports).
 func checkServe(ctx context.Context, e *doctorEnv) checkResult {
 	var st struct {
 		TurnActive       bool `json:"turn_active"`
@@ -1517,10 +1319,6 @@ func checkServe(ctx context.Context, e *doctorEnv) checkResult {
 	return checkResult{Status: statusOK, Detail: fmt.Sprintf("hub healthy at %s (%s, 0 pending approvals)", addr, state)}
 }
 
-// askHub asks the Tenant running at the configured dashboard address for its
-// /api/status, into st. none says why there was nothing to read: no hub is
-// configured, none answers (a daemon that is not running is not a fault), or
-// its answer could not be used.
 func askHub(ctx context.Context, e *doctorEnv, st any) (addr, scheme string, none *checkResult) {
 	if e.lc == nil {
 		return "", "", &checkResult{Status: statusSkip, Detail: "no launch config"}
@@ -1537,7 +1335,6 @@ func askHub(ctx context.Context, e *doctorEnv, st any) (addr, scheme string, non
 	if dc.TLSCert != "" {
 		scheme = "https"
 	}
-	// A default install keeps the token in its file, not in dashboard.auth.
 	tok, err := dashboardClientToken(e.c.cfgDir, e.lc, e.c.auditOnly)
 	if err != nil {
 		return addr, scheme, &checkResult{Status: statusWarn, Detail: "cannot read the dashboard token: " + err.Error()}
@@ -1566,9 +1363,6 @@ func askHub(ctx context.Context, e *doctorEnv, st any) (addr, scheme string, non
 	return addr, scheme, nil
 }
 
-// isLoopbackAddr reports whether host names the local machine. Mirrors
-// dashboard.isLoopbackHost (kept local so doctor doesn't import the
-// dashboard package just for one predicate).
 func isLoopbackAddr(host string) bool {
 	if host == "localhost" {
 		return true
@@ -1579,10 +1373,6 @@ func isLoopbackAddr(host string) bool {
 	return false
 }
 
-// checkService (TEN-498): the background service is installed, its unit
-// runs this binary with this command's --config and --data, and a hub
-// answers. Not installed is a WARN with the one command that fixes it; a
-// drifted unit is rewritten under --fix.
 func checkService(ctx context.Context, e *doctorEnv) checkResult {
 	spec, err := newServiceSpec(e.c, actsOnSystem(ctx))
 	if err != nil {

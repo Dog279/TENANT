@@ -35,7 +35,7 @@ func TestImageDataURIAndSink(t *testing.T) {
 	if uri, err := ImageDataURI(Image{Path: p, MIME: "image/png"}); err != nil || uri != "data:image/png;base64,AQID" {
 		t.Errorf("uri = %q, %v", uri, err)
 	}
-	AttachImage(context.Background(), []byte{1}, "no sink") // no-op, no panic
+	AttachImage(context.Background(), []byte{1}, "no sink")
 	var got []string
 	ctx := WithImageSink(context.Background(), func(data []byte, name string) { got = append(got, name) })
 	AttachImage(ctx, []byte{1}, "one")

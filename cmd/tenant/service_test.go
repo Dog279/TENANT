@@ -15,13 +15,6 @@ import (
 	"time"
 )
 
-// No test reaches this machine's service manager unless it asks for it
-// (liveServiceManager): TestMain puts noServiceManager in runCmd's place.
-// Found on 2026-11-17 on a machine with Tenant installed as a logon task: the
-// tests that run `tenant doctor --fix` saw the task, found it did not match
-// the test binary and its temporary dirs, and rewrote it, so the developer's
-// own task then started the test binary. With no manager to ask, doctor sees
-// no service installed.
 var realRunCmd = runCmd
 
 var errNoServiceManager = errors.New("no service manager under test")
@@ -30,12 +23,6 @@ func noServiceManager(context.Context, string, ...string) (string, error) {
 	return "", errNoServiceManager
 }
 
-// notLoaded is what a stand-in that only writes down what it is asked
-// answers: yes to everything, except to launchd's "is the job loaded"
-// (launchctl print). It performs nothing, so nothing is ever loaded, and a
-// yes there makes a stop on macOS wait its whole budget for an end that
-// never comes (first seen on CI's Mac: every child install took 40 s and
-// failed).
 func notLoaded(name string, args []string) (string, error) {
 	if name == "launchctl" && len(args) > 0 && args[0] == "print" {
 		return "", errors.New("exit status 113")
@@ -43,9 +30,6 @@ func notLoaded(name string, args []string) (string, error) {
 	return "", nil
 }
 
-// liveServiceManager gives a test the real launchctl, systemctl, schtasks
-// and sc, and the real unit dir (useRealUnitDir): the TENANT_LIVE_SERVICE
-// tests, which install a unit of their own under a test name.
 func liveServiceManager(t *testing.T) {
 	t.Helper()
 	prev := runCmd
@@ -63,7 +47,6 @@ func TestNoTestReachesTheServiceManagerByDefault(t *testing.T) {
 	}
 }
 
-// cmdRecorder swaps runCmd: argv in order, and a reply per command.
 type cmdRecorder struct {
 	calls [][]string
 	reply func(argv []string) (string, error)
@@ -94,8 +77,6 @@ func (r *cmdRecorder) want(t *testing.T, want ...string) {
 	}
 }
 
-// The label, stop budget and log location per OS and mode; ~ expanded and
-// dirs absolute; the symlinked binary resolved.
 func TestServiceSpec(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -143,7 +124,7 @@ func TestServiceSpec(t *testing.T) {
 	if err := os.Symlink(real, link); err != nil {
 		t.Skipf("no symlinks here: %v", err)
 	}
-	want, _ := filepath.EvalSymlinks(real) // the temp dir may itself be a link (/var → /private/var)
+	want, _ := filepath.EvalSymlinks(real)
 	if got, err := resolveExe(link); err != nil || got != want {
 		t.Errorf("resolveExe(link) = %q, %v; want %q", got, err, want)
 	}
@@ -154,8 +135,6 @@ func TestServiceSpec(t *testing.T) {
 	}
 }
 
-// Desktop, Documents and Downloads are refused, by name; Library and a
-// sibling with a longer name are not.
 func TestServiceRefusesTCCDirs(t *testing.T) {
 	home := filepath.Join(string(filepath.Separator), "Users", "jane")
 	for _, tc := range []struct {
@@ -180,9 +159,6 @@ func TestServiceRefusesTCCDirs(t *testing.T) {
 	}
 }
 
-// restart waits for turn_active to go false before touching the manager;
-// --now does not look; a hub that stays busy past the timeout is "still
-// busy"; a hub that does not answer has nothing to drain.
 func TestWaitDrained(t *testing.T) {
 	prev := drainPoll
 	drainPoll = 2 * time.Millisecond
@@ -228,7 +204,7 @@ func TestWaitDrained(t *testing.T) {
 		t.Errorf("--now: %d polls, %d calls; want none and some", polls.Load(), len(rec.calls))
 	}
 
-	polls.Store(-1000) // busy for a long time
+	polls.Store(-1000)
 	if err := waitDrained(ctx, srv.URL, "", 0); err == nil || err.Error() != "still busy; use --now" {
 		t.Errorf("timeout: err = %v", err)
 	}
@@ -240,28 +216,20 @@ func TestWaitDrained(t *testing.T) {
 	}
 }
 
-// The power-cut finding (Windows Server 2025, 2026-11-17): config.json came
-// back unreadable, serve refused to start on it, and `tenant service
-// uninstall` refused too, so the broken service could not be removed.
-// Stopping and removing the unit need nothing from the config; the verbs
-// that do still say what is wrong with it.
 func TestServiceUninstallAndStopWorkWithoutAConfig(t *testing.T) {
 	home := t.TempDir()
 	for _, k := range []string{"HOME", "USERPROFILE", "XDG_CONFIG_HOME"} {
-		t.Setenv(k, home) // a unit path under here, never the developer's own
+		t.Setenv(k, home)
 	}
 	cfg, data := filepath.Join(home, "cfg"), filepath.Join(home, "data")
 	if err := os.MkdirAll(cfg, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	// What the power cut left: the right length, every byte zero.
 	if err := os.WriteFile(filepath.Join(cfg, "config.json"), make([]byte, 64), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	run := func(verb string) (*cmdRecorder, error) {
 		rec := &cmdRecorder{reply: func(argv []string) (string, error) {
-			// No --system service (Windows) and nothing loaded (macOS), so
-			// neither waits for a stop that the recorder never performs.
 			if argv[0] == "sc" || argv[0] == "launchctl" && argv[1] == "print" {
 				return "", errors.New("exit status 1")
 			}

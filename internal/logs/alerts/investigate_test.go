@@ -10,9 +10,6 @@ import (
 	"tenant/internal/logs/event"
 )
 
-// An investigation is given the alert's event and its turn's nearest events,
-// capped, with no sensitive field, and every secret scrubbed again, even one
-// the store kept (TEN-400).
 func TestAttachment(t *testing.T) {
 	st := openStore(t, filepath.Join(t.TempDir(), "logbook.db"), 1)
 	token := "ghp_" + strings.Repeat("a1B2", 9)
@@ -55,7 +52,6 @@ func TestAttachment(t *testing.T) {
 	}
 }
 
-// An investigate rule's target is where its result also goes, if anywhere.
 func TestCompileInvestigate(t *testing.T) {
 	for target, ok := range map[string]bool{"": true, Discord: true, IMessage: true, Cron: false, "Find out why.": false} {
 		_, err := Compile(Spec{Name: "x", Filter: "level:error", Action: Investigate, Target: target})

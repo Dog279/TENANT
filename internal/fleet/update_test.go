@@ -13,12 +13,6 @@ import (
 	"time"
 )
 
-// The hello says which processor the machine has and what became of its last
-// update. An older child says neither and is read as before; an older
-// master's reading of a newer child's hello is the plain decode of
-// TestWireShapesThatNeverChange. What a child says is bounded like the rest
-// of the hello: an architecture no release is built for is not kept, and a
-// report that is not one is dropped.
 func TestHelloArchAndUpdate(t *testing.T) {
 	r := newRig(t)
 	k := r.kid(t, "box", StateConfirmed)
@@ -38,11 +32,10 @@ func TestHelloArchAndUpdate(t *testing.T) {
 		t.Errorf("an offline machine still shows the arch %q and update %+v", m.Arch, m.Update)
 	}
 
-	// What the master keeps of each hello a child could send.
 	for _, tc := range []struct {
 		name, hello string
 		arch        string
-		state       string // "" for no report
+		state       string
 	}{
 		{"an older child", `{"link":1,"os":"linux","ceiling":"full"}`, "", ""},
 		{"arm64", `{"link":1,"os":"linux","ceiling":"full","arch":"arm64"}`, "arm64", ""},
@@ -73,26 +66,18 @@ func TestHelloArchAndUpdate(t *testing.T) {
 			t.Errorf("%s: kept arch %q and update %+v", tc.name, l.arch, l.update)
 		}
 	}
-	// A reason is cut to its bound.
 	long := (&UpdateReport{To: "2", State: UpdateRolledBack, Reason: strings.Repeat("é", maxUpdateReason)}).check()
 	if long == nil || len(long.Reason) > maxUpdateReason {
 		t.Errorf("a long reason is kept at %d bytes", len(long.Reason))
 	}
 }
 
-// A machine that says it is applying an update restarts into the new version,
-// and a call that reached it in between would end with the process that had
-// it. So the master keeps such a call back, unsent, until the machine says
-// how the update went (TEN-552): the hello of the trial run does not end the
-// wait, nor does word of another version; done does, rolled back does, and so
-// does the hold's limit. What is not a tool call is not kept back.
 func TestCallsWaitOutAnUpdate(t *testing.T) {
 	update := Update{Version: "2.0.0", SHA256: fuzzSum, Size: 4, Data: []byte("abcd")}
 	type answer struct {
 		res Result
 		err error
 	}
-	// applying brings a machine up and has it take the update whole.
 	applying := func(t *testing.T, r *rig) *kid {
 		t.Helper()
 		k := r.up(t, "box")
@@ -101,7 +86,6 @@ func TestCallsWaitOutAnUpdate(t *testing.T) {
 		}
 		return k
 	}
-	// calling makes a call in the background.
 	calling := func(t *testing.T, r *rig, k *kid) chan answer {
 		t.Helper()
 		got := make(chan answer, 1)
@@ -111,7 +95,6 @@ func TestCallsWaitOutAnUpdate(t *testing.T) {
 		}()
 		return got
 	}
-	// kept fails the test unless the call is still waiting, and was not sent.
 	kept := func(t *testing.T, k *kid, got chan answer, when string) {
 		t.Helper()
 		select {
@@ -122,7 +105,6 @@ func TestCallsWaitOutAnUpdate(t *testing.T) {
 		case <-time.After(3 * holdPoll):
 		}
 	}
-	// made fails the test unless the call has now been made, and answered.
 	made := func(t *testing.T, got chan answer, when string) {
 		t.Helper()
 		select {
@@ -134,8 +116,6 @@ func TestCallsWaitOutAnUpdate(t *testing.T) {
 			t.Fatalf("%s: the call is still kept back", when)
 		}
 	}
-	// restart is the machine's next process: a new link, with a hello that
-	// says report.
 	restart := func(t *testing.T, r *rig, k *kid, report UpdateReport) {
 		t.Helper()
 		old := r.link(t, k.mach.ID)
@@ -151,7 +131,6 @@ func TestCallsWaitOutAnUpdate(t *testing.T) {
 		k := applying(t, r)
 		got := calling(t, r, k)
 		kept(t, k, got, "while it applies the update")
-		// Ping and the rest of an update are not tool calls.
 		if _, err := r.mgr.Ping(ctxFor(t), k.mach.ID); err != nil {
 			t.Errorf("ping to a machine applying an update: %v", err)
 		}
@@ -164,7 +143,7 @@ func TestCallsWaitOutAnUpdate(t *testing.T) {
 		kept(t, k, got, "after word of another update")
 		restart(t, r, k, UpdateReport{From: "1.2.3", To: "2.0.0", State: UpdateDone})
 		made(t, got, "once the machine said done")
-		r.echo(t, k.mach.ID) // and nothing is kept back after it
+		r.echo(t, k.mach.ID)
 	})
 	t.Run("until the machine says it rolled back", func(t *testing.T) {
 		r := newRig(t, long)
@@ -188,11 +167,6 @@ func TestCallsWaitOutAnUpdate(t *testing.T) {
 		}
 	})
 	t.Run("when its answer came while fleet.json could not be read", func(t *testing.T) {
-		// The machine answers the last piece, and fleet.json cannot be read
-		// at that moment: the answer is not read. The master asks again until
-		// it can read one, and calls are kept back as for any update. Before,
-		// the update ended as "the link dropped", and no call was kept back
-		// (TEN-664).
 		r := newRig(t, long)
 		k := r.kid(t, "box", StateConfirmed)
 		path := StorePath(r.dir)
@@ -200,7 +174,7 @@ func TestCallsWaitOutAnUpdate(t *testing.T) {
 		var asked atomic.Int32
 		restored := make(chan struct{})
 		t.Cleanup(func() {
-			select { // the file is put back before the test's folder goes
+			select {
 			case <-restored:
 			case <-time.After(waitLong):
 			}
@@ -208,7 +182,7 @@ func TestCallsWaitOutAnUpdate(t *testing.T) {
 		k.c.cfg.Update = func(_ context.Context, u Update) (UpdateAck, error) {
 			asked.Add(1)
 			if applyingIt.Load() {
-				return UpdateAck{Received: u.Size, Applying: true}, nil // as a machine answers any piece of the archive it applies
+				return UpdateAck{Received: u.Size, Applying: true}, nil
 			}
 			if u.Offset+int64(len(u.Data)) < u.Size {
 				return UpdateAck{Received: u.Offset + int64(len(u.Data))}, nil
@@ -232,7 +206,7 @@ func TestCallsWaitOutAnUpdate(t *testing.T) {
 		l := r.link(t, k.mach.ID)
 		for deadline := time.Now().Add(waitLong); l.credit.Load() != 0; time.Sleep(time.Millisecond) {
 			if time.Now().After(deadline) {
-				t.Fatalf("the master still waits for %d answers", l.credit.Load()) // the address push made when it connected
+				t.Fatalf("the master still waits for %d answers", l.credit.Load())
 			}
 		}
 		if ack, err := r.mgr.Update(ctxFor(t), k.mach.ID, update); err != nil || !ack.Applying {
@@ -244,9 +218,6 @@ func TestCallsWaitOutAnUpdate(t *testing.T) {
 		kept(t, k, calling(t, r, k), "after an answer that came while fleet.json could not be read")
 	})
 	t.Run("but not the opening piece, which carries the release's material", func(t *testing.T) {
-		// Asked again with no material, a machine that verifies the release
-		// itself would verify again with nothing and refuse for that,
-		// instead of for its first reason: the unread answer stays unread.
 		r := newRig(t, long)
 		k := r.kid(t, "box", StateConfirmed)
 		path := StorePath(r.dir)
@@ -276,7 +247,7 @@ func TestCallsWaitOutAnUpdate(t *testing.T) {
 	})
 	t.Run("no longer than the limit", func(t *testing.T) {
 		r := newRig(t, func(m *Manager) { m.holdFor = 5 * holdPoll })
-		k := applying(t, r) // and it never says how the update went
+		k := applying(t, r)
 		start := time.Now()
 		made(t, calling(t, r, k), "after the limit")
 		if took := time.Since(start); took < 4*holdPoll {
@@ -315,7 +286,6 @@ func TestCallsWaitOutAnUpdate(t *testing.T) {
 	})
 }
 
-// Served is the master's side of speaks, for doctor.
 func TestServed(t *testing.T) {
 	for link, want := range map[int]bool{0: false, -1: false, LinkVersion: true, LinkVersion + 5: true} {
 		if Served(link) != want {
@@ -324,7 +294,6 @@ func TestServed(t *testing.T) {
 	}
 }
 
-// child-update.json reads back what was written, and is not there before.
 func TestChildUpdateFile(t *testing.T) {
 	dir := t.TempDir()
 	if _, ok, err := ReadChildUpdate(dir); ok || err != nil {
@@ -353,9 +322,6 @@ func TestChildUpdateFile(t *testing.T) {
 	}
 }
 
-// FuzzHelloUpdate: whatever a child puts in its hello, the master keeps an
-// architecture only from its list, and a report only when it is bounded,
-// printable and in a known state.
 func FuzzHelloUpdate(f *testing.F) {
 	for _, seed := range []string{
 		`{"link":1,"os":"linux","ceiling":"full","arch":"amd64","update":{"from":"1.2.3","to":"1.3.0","state":"done","at":"2026-11-19T00:00:00Z"}}`,
@@ -391,9 +357,6 @@ func FuzzHelloUpdate(f *testing.F) {
 	})
 }
 
-// The release's material rides on a piece of an update (decision A71): an
-// archive's name, the checksums and the project signature, each bounded. A piece with
-// more, or a name that is a path, is not a piece of an update.
 func TestUpdateReleaseMaterialIsBounded(t *testing.T) {
 	ok := Update{Version: "3.0.0", SHA256: strings.Repeat("ab", 32), Size: 10, Asset: "tenant_3.0.0_linux_x86_64.tar.gz",
 		Checksums: make([]byte, MaxReleaseChecksums), Signature: make([]byte, MaxReleaseSignature)}
@@ -417,10 +380,6 @@ func TestUpdateReleaseMaterialIsBounded(t *testing.T) {
 	}
 }
 
-// FuzzUpdateParams: the params of fleet/update, as a child reads them from
-// its master. What validates is bounded: a piece of at most MaxUpdateChunk
-// inside the archive, material within its bounds, an asset name that is a
-// bare file name.
 func FuzzUpdateParams(f *testing.F) {
 	sha := strings.Repeat("ab", 32)
 	for _, seed := range []string{

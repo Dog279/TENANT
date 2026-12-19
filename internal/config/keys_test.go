@@ -13,8 +13,6 @@ import (
 
 var updateKeys = flag.Bool("update", false, "rewrite testdata/keys.golden")
 
-// jsonKeys lists every key path a type marshals to: "a.b" for nested
-// objects, "a.*" for map values, "a[]" for slice elements.
 func jsonKeys(t reflect.Type, prefix string, out map[string]bool, seen map[reflect.Type]bool) {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
@@ -45,7 +43,7 @@ func jsonKeys(t reflect.Type, prefix string, out map[string]bool, seen map[refle
 			continue
 		}
 		if name == "" && f.Anonymous && f.Type.Kind() == reflect.Struct {
-			jsonKeys(f.Type, prefix, out, seen) // encoding/json flattens an untagged embedded struct
+			jsonKeys(f.Type, prefix, out, seen)
 			continue
 		}
 		if name == "" {
@@ -57,11 +55,6 @@ func jsonKeys(t reflect.Type, prefix string, out map[string]bool, seen map[refle
 	}
 }
 
-// config.json, credentials.json and settings.<agent>.json are operator
-// interfaces (ADR 0001): a key may be added, never renamed or dropped. This
-// pins every key path; after adding a key on purpose, go test
-// ./internal/config -run TestTheFileFormatsAreStable -update rewrites the
-// list.
 func TestTheFileFormatsAreStable(t *testing.T) {
 	keys := map[string]bool{}
 	for file, v := range map[string]any{"config.json": Launch{}, "credentials.json": Credentials{}, "settings.json": Settings{}} {

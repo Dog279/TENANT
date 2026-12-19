@@ -7,9 +7,6 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
-// The chat follows its newest line (theme.js): lines that arrive keep the log
-// at the bottom; scrolled up it stays where you put it; sending a message
-// jumps back down.
 func TestChatFollowsInChrome(t *testing.T) {
 	s := harnessServer(t, Config{Addr: "127.0.0.1:0", Auth: GenerateToken()}, populated, wireFakeRunner{})
 	ctx, _ := chromeSignedIn(t, s, 1280, 700, "/chat")
@@ -23,14 +20,14 @@ func TestChatFollowsInChrome(t *testing.T) {
 	err := run(ctx,
 		chromedp.WaitReady(`#chat-log`, chromedp.ByQuery),
 		chromedp.Evaluate(add+`(80)`, nil),
-		chromedp.Poll(atBottom, nil, wait), // arriving lines keep it at the bottom
+		chromedp.Poll(atBottom, nil, wait),
 		chromedp.Evaluate(log+`.scrollTop = 0`, nil),
 		chromedp.Sleep(200*time.Millisecond),
 		chromedp.Evaluate(add+`(5)`, nil),
 		chromedp.Sleep(200*time.Millisecond),
 		chromedp.Evaluate(log+`.scrollTop`, &top),
 		chromedp.SendKeys(`#chat-input`, "hello\r", chromedp.ByQuery),
-		chromedp.Poll(atBottom, nil, wait), // sending jumps back down
+		chromedp.Poll(atBottom, nil, wait),
 	)
 	if err != nil {
 		t.Fatalf("chat follow: %v", err)

@@ -10,8 +10,6 @@ import (
 	"tenant/internal/model"
 )
 
-// TEN-493: user images become image blocks (before the text); a tool result
-// with images becomes a block array; a text-only tool result stays a string.
 func TestWire_Images(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "a.png")
 	if err := os.WriteFile(p, []byte{1, 2, 3}, 0o600); err != nil {

@@ -12,12 +12,6 @@ import (
 	"golang.org/x/sys/windows/svc"
 )
 
-// A serve that ends by itself with an error is a failed service: Execute
-// returns the service's own exit code and sends no Stopped, which svc.Run
-// sends with that code once Execute has returned. Stopped used to go out
-// from here first, with no code, and the SCM took a serve that refused to
-// start for a clean stop (Windows Server 2025, 2026-12-07). One that ends
-// by itself without an error is stopped.
 func TestSvcHandlerServeEndsByItself(t *testing.T) {
 	for _, tc := range []struct {
 		err      error
@@ -49,9 +43,6 @@ func TestSvcHandlerServeEndsByItself(t *testing.T) {
 	}
 }
 
-// Stop, Shutdown and PreShutdown each cancel serve once and walk the
-// status through Running → StopPending (wait hint = the budget) → Stopped;
-// Interrogate echoes the current status; PreShutdown is accepted.
 func TestSvcHandler(t *testing.T) {
 	for _, cmd := range []svc.Cmd{svc.Stop, svc.Shutdown, svc.PreShutdown} {
 		var cancels atomic.Int32

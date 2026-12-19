@@ -6,9 +6,6 @@ import (
 	"testing"
 )
 
-// The Overview's cost estimate uses the rates config.json names now: a
-// change to the file is read by the next page, and no file or no rate is no
-// estimate.
 func TestTokenRatesFollowConfig(t *testing.T) {
 	dir := t.TempDir()
 	rates := tokenRates(dir)

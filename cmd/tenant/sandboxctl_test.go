@@ -18,9 +18,6 @@ import (
 	"tenant/internal/sandbox/escapecore"
 )
 
-// probe lists every surface and reports the host backend honestly: no
-// filesystem or network enforcement. Tolerates a surface whose backend is
-// unavailable on this host (probe then exits non-zero by design).
 func TestSandboxProbe_ListsEverySurfaceAndHonestHost(t *testing.T) {
 	cfg, data := t.TempDir(), t.TempDir()
 	dirs := []string{"--config", cfg, "--data", data}
@@ -71,7 +68,6 @@ func TestSandboxProbe_ListsEverySurfaceAndHonestHost(t *testing.T) {
 	}
 }
 
-// decideSelftest is the whole pass/fail policy; every rule is pinned here.
 func TestSandboxSelftestDecision(t *testing.T) {
 	full := sandbox.Capabilities{Backend: "seatbelt", Isolation: sandbox.IsolationProcess,
 		Filesystem: sandbox.EnforceFull, Network: sandbox.EnforceFull, Limits: sandbox.EnforcePartial, Env: sandbox.EnforceFull}
@@ -113,8 +109,8 @@ func TestSandboxSelftestDecision(t *testing.T) {
 		restricted   *selftestRun
 		unavailable  string
 		wantPass     bool
-		wantProblem  string   // substring of some problem when failing
-		wantVerdicts []string // restricted per-case verdicts, when checked
+		wantProblem  string
+		wantVerdicts []string
 	}{
 		{
 			name: "restricted contains every case", host: baseline, restricted: allContained,
@@ -215,9 +211,6 @@ func TestSandboxSelftestDecision(t *testing.T) {
 	}
 }
 
-// The rendered verdict never oversells: a pass that relied on unclaimed
-// dimensions says the backend is not a full boundary, and a failure lists every
-// problem.
 func TestSandboxSelftestRenderWording(t *testing.T) {
 	caps := sandbox.Capabilities{Backend: "restricted", Isolation: sandbox.IsolationProcess,
 		Filesystem: sandbox.EnforcePartial, Network: sandbox.EnforceNone}
@@ -306,9 +299,6 @@ func TestSandboxRunArgs(t *testing.T) {
 	}
 }
 
-// The words after -- are joined into one shell line. A caller who quoted one
-// of several is told the quotes are gone, since the command that runs is not
-// the one they typed: `-- sh -c 'echo a; echo b'` printed an empty line and b.
 func TestSandboxRunSaysWhenQuotesWereLost(t *testing.T) {
 	for _, tc := range []struct {
 		after []string
@@ -317,7 +307,7 @@ func TestSandboxRunSaysWhenQuotesWereLost(t *testing.T) {
 		{[]string{"sh", "-c", "echo a; echo b"}, true},
 		{[]string{"echo", ""}, true},
 		{[]string{"echo", "hi"}, false},
-		{[]string{"echo a | wc -c"}, false}, // one argument: a shell line, as the usage asks
+		{[]string{"echo a | wc -c"}, false},
 		{[]string{"grep", "--backend", "x"}, false},
 	} {
 		o, err := parseSandboxRunArgs(append([]string{"--surface", "local", "--"}, tc.after...))
@@ -340,8 +330,6 @@ func TestSandboxRunSaysWhenQuotesWereLost(t *testing.T) {
 	}
 }
 
-// run executes through the surface's profile, reports the exit code, cleans up
-// its temp work dir, and exits non-zero exactly when the command did.
 func TestSandboxRunHost(t *testing.T) {
 	cfg, data := t.TempDir(), t.TempDir()
 	base := []string{"run", "--config", cfg, "--data", data, "--surface", "local", "--backend", "host"}
@@ -372,9 +360,6 @@ func TestSandboxRunHost(t *testing.T) {
 	}
 }
 
-// A cron-shell trial mirrors the cron spawn site: the environment allowlist
-// (a variable the profile's env_pass names passes, anything else is dropped
-// whatever its name), and the output cap.
 func TestSandboxRunCronShellMirrorsSpawnSite(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell $VAR expansion assumes sh")
@@ -411,9 +396,9 @@ func TestSandboxDeniedRootOf(t *testing.T) {
 		deny []string
 		want string
 	}{
-		{filepath.Join(data, "cron-work"), []string{"/nonexistent-deny", data}, data}, // not created yet
+		{filepath.Join(data, "cron-work"), []string{"/nonexistent-deny", data}, data},
 		{data, []string{data}, data},
-		{filepath.Join(root, "database"), []string{data}, ""}, // shared prefix is not containment
+		{filepath.Join(root, "database"), []string{data}, ""},
 		{root, []string{data}, ""},
 		{"", []string{data}, ""},
 	}

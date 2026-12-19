@@ -13,17 +13,13 @@ import (
 	"strings"
 )
 
-// Attachment is one file sent with an inbound message (TEN-493). chat.db
-// rows carry a local Path; BlueBubbles rows carry a GUID to download.
 type Attachment struct {
 	GUID string
-	Path string // local file (chat.db); "" over BlueBubbles
-	MIME string // often empty in chat.db: sniff the bytes
-	Name string // the file's original name
+	Path string
+	MIME string
+	Name string
 }
 
-// IsImage reports whether the attachment looks like a picture by its type or
-// name (the bytes are sniffed again before use).
 func (a Attachment) IsImage() bool {
 	if strings.HasPrefix(strings.ToLower(a.MIME), "image/") {
 		return true
@@ -35,17 +31,10 @@ func (a Attachment) IsImage() bool {
 	return false
 }
 
-// ErrAttachmentMissing means the file isn't on this host yet: a photo still in
-// iCloud, not downloaded to this Mac.
 var ErrAttachmentMissing = errors.New("not downloaded to this host yet")
 
-// maxAttachmentRead caps one attachment read (the attachment store refuses
-// larger sources anyway).
 const maxAttachmentRead = 20 << 20
 
-// attachmentsFor reads the attachments of the given message ROWIDs from
-// chat.db, keyed by ROWID. Best-effort: a chat.db without the attachment
-// tables (an old fixture, a schema change) yields none.
 func (r *chatReader) attachmentsFor(ctx context.Context, rowIDs []int64) map[int64][]Attachment {
 	if len(rowIDs) == 0 {
 		return nil
@@ -85,9 +74,6 @@ SELECT maj.message_id, a.guid, a.filename, a.mime_type, a.transfer_name
 	return out
 }
 
-// AttachmentBytes reads a chat.db attachment's file: a regular file only (a
-// symlink is refused, and the file opened must be the one checked, so a link
-// swapped in between can't point it elsewhere), at most 20 MB.
 func (r *chatReader) AttachmentBytes(_ context.Context, a Attachment) ([]byte, error) {
 	if a.Path == "" {
 		return nil, ErrAttachmentMissing
@@ -113,7 +99,6 @@ func (r *chatReader) AttachmentBytes(_ context.Context, a Attachment) ([]byte, e
 	return readCapped(f)
 }
 
-// readCapped reads at most maxAttachmentRead bytes, refusing anything larger.
 func readCapped(r io.Reader) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(r, maxAttachmentRead+1))
 	if err != nil {
@@ -125,7 +110,6 @@ func readCapped(r io.Reader) ([]byte, error) {
 	return data, nil
 }
 
-// AttachmentBytes downloads a BlueBubbles attachment by GUID, at most 20 MB.
 func (s *Service) AttachmentBytes(ctx context.Context, a Attachment) ([]byte, error) {
 	if a.GUID == "" {
 		return nil, ErrAttachmentMissing
@@ -147,7 +131,6 @@ func (s *Service) AttachmentBytes(ctx context.Context, a Attachment) ([]byte, er
 	return readCapped(resp.Body)
 }
 
-// AttachmentBytes reads an attachment through the watcher's source.
 func (w *Watcher) AttachmentBytes(ctx context.Context, a Attachment) ([]byte, error) {
 	if ar, ok := w.src.(interface {
 		AttachmentBytes(context.Context, Attachment) ([]byte, error)

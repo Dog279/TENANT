@@ -22,24 +22,15 @@ type escapedPipeCell struct {
 	Transformed bool
 }
 
-// TableCellAlignMethod indicates how table cells are aligned in HTML format.
 type TableCellAlignMethod int
 
 const (
-	// TableCellAlignDefault renders alignments by default method.
-	// With XHTML, alignments are rendered as an align attribute.
-	// With HTML5, alignments are rendered as a style attribute.
 	TableCellAlignDefault TableCellAlignMethod = iota
 
-	// TableCellAlignAttribute renders alignments as an align attribute.
 	TableCellAlignAttribute
 
-	// TableCellAlignStyle renders alignments as a style attribute.
 	TableCellAlignStyle
 
-	// TableCellAlignNone does not care about alignments.
-	// If you using classes or other styles, you can add these attributes
-	// in an ASTTransformer.
 	TableCellAlignNone
 )
 
@@ -48,7 +39,6 @@ type tableHTMLRendererConfig struct {
 	TableCellAlignMethod TableCellAlignMethod
 }
 
-// TableHTMLRendererOption is a functional option for the table HTML renderer extension.
 type TableHTMLRendererOption interface {
 	applyTableHTMLRendererOption(*tableHTMLRendererConfig)
 }
@@ -61,7 +51,6 @@ func (o *withTableCellAlignMethod) applyTableHTMLRendererOption(c *tableHTMLRend
 	c.TableCellAlignMethod = o.value
 }
 
-// WithTableCellAlignMethod is a functional option that indicates how table cells are aligned in HTML format.
 func WithTableCellAlignMethod(a TableCellAlignMethod) TableHTMLRendererOption {
 	return &withTableCellAlignMethod{value: a}
 }
@@ -164,7 +153,7 @@ func (b *tableParagraphTransformer) Transform(node *gast.Paragraph, reader text.
 			break
 		}
 		last := node.Source()[i-2]
-		last.Stop = last.Stop - 1 // trim last newline(\n)
+		last.Stop = last.Stop - 1
 		node.Source()[i-2] = last
 	}
 }
@@ -294,7 +283,6 @@ type tableHTMLRendererExtension struct {
 	config tableHTMLRendererConfig
 }
 
-// NewTableHTMLRenderer returns a new html.Extension for rendering Table nodes.
 func NewTableHTMLRenderer(opts ...TableHTMLRendererOption) html.Extension {
 	cfg := tableHTMLRendererConfig{
 		TableCellAlignMethod: TableCellAlignDefault,
@@ -320,18 +308,7 @@ func (r *tableHTMLRendererExtension) RendererOptions(c *html.Config) []html.Opti
 	}
 }
 
-// TableAttributeFilter defines attribute names which table elements can have.
-//
-//   - align: Deprecated
-//   - bgcolor: Deprecated
-//   - border: Deprecated
-//   - cellpadding: Deprecated
-//   - cellspacing: Deprecated
-//   - frame: Deprecated
-//   - rules: Deprecated
-//   - summary: Deprecated
-//   - width: Deprecated.
-var TableAttributeFilter = html.GlobalAttributeFilter.ExtendString(`align,bgcolor,border,cellpadding,cellspacing,frame,rules,summary,width`) // nolint: lll
+var TableAttributeFilter = html.GlobalAttributeFilter.ExtendString(`align,bgcolor,border,cellpadding,cellspacing,frame,rules,summary,width`)
 
 func (r *tableHTMLRendererExtension) renderTable(
 	writer io.Writer, source []byte, n gast.Node, entering bool, rc renderer.Context) (gast.WalkStatus, error) {
@@ -348,13 +325,6 @@ func (r *tableHTMLRendererExtension) renderTable(
 	return gast.WalkContinue, nil
 }
 
-// TableHeaderAttributeFilter defines attribute names which <thead> elements can have.
-//
-//   - align: Deprecated since HTML4, Obsolete since HTML5
-//   - bgcolor: Not Standardized
-//   - char: Deprecated since HTML4, Obsolete since HTML5
-//   - charoff: Deprecated since HTML4, Obsolete since HTML5
-//   - valign: Deprecated since HTML4, Obsolete since HTML5.
 var TableHeaderAttributeFilter = html.GlobalAttributeFilter.ExtendString(`align,bgcolor,char,charoff,valign`)
 
 func (r *tableHTMLRendererExtension) renderTableHeader(
@@ -366,7 +336,7 @@ func (r *tableHTMLRendererExtension) renderTableHeader(
 			html.RenderAttributes(w, source, n, TableHeaderAttributeFilter, rc)
 		}
 		_, _ = w.WriteString(">\n")
-		_, _ = w.WriteString("<tr>\n") // Header <tr> has no separate handle
+		_, _ = w.WriteString("<tr>\n")
 	} else {
 		_, _ = w.WriteString("</tr>\n")
 		_, _ = w.WriteString("</thead>\n")
@@ -374,13 +344,6 @@ func (r *tableHTMLRendererExtension) renderTableHeader(
 	return gast.WalkContinue, nil
 }
 
-// TableBodyAttributeFilter defines attribute names which <tbody> elements can have.
-//
-//   - align: Deprecated since HTML4, Obsolete since HTML5
-//   - bgcolor: Not Standardized
-//   - char: Deprecated since HTML4, Obsolete since HTML5
-//   - charoff: Deprecated since HTML4, Obsolete since HTML5
-//   - valign: Deprecated since HTML4, Obsolete since HTML5.
 var TableBodyAttributeFilter = html.GlobalAttributeFilter.ExtendString(`align,bgcolor,char,charoff,valign`)
 
 func (r *tableHTMLRendererExtension) renderTableBody(
@@ -394,13 +357,6 @@ func (r *tableHTMLRendererExtension) renderTableBody(
 	return gast.WalkContinue, nil
 }
 
-// TableRowAttributeFilter defines attribute names which <tr> elements can have.
-//
-//   - align: Obsolete since HTML5
-//   - bgcolor: Obsolete since HTML5
-//   - char: Obsolete since HTML5
-//   - charoff: Obsolete since HTML5
-//   - valign: Obsolete since HTML5.
 var TableRowAttributeFilter = html.GlobalAttributeFilter.ExtendString(`align,bgcolor,char,charoff,valign`)
 
 func (r *tableHTMLRendererExtension) renderTableRow(
@@ -418,42 +374,9 @@ func (r *tableHTMLRendererExtension) renderTableRow(
 	return gast.WalkContinue, nil
 }
 
-// TableThCellAttributeFilter defines attribute names which table <th> cells can have.
-//
-//   - abbr:  [OK] Contains a short abbreviated description of the cell's content [NOT OK in <td>]
-//   - align:  Obsolete since HTML5
-//   - axis:  Obsolete since HTML5
-//   - bgcolor:  Not Standardized
-//   - char:  Obsolete since HTML5
-//   - charoff:  Obsolete since HTML5
-//   - colspan:  [OK] Number of columns that the cell is to span
-//   - headers:  [OK] This attribute contains a list of space-separated strings,
-//     each corresponding to the id attribute of the <th> elements that apply to this element
-//   - height:  Deprecated since HTML4. Obsolete since HTML5
-//   - rowspan:  [OK] Number of rows that the cell is to span
-//   - scope:  [OK] This enumerated attribute defines the cells that the header
-//     (defined in the <th>) element relates to [NOT OK in <td>]
-//   - valign:  Obsolete since HTML5
-//   - width:  Deprecated since HTML4. Obsolete since HTML5.
-var TableThCellAttributeFilter = html.GlobalAttributeFilter.ExtendString(`abbr,align,axis,bgcolor,char,charoff,colspan,headers,height,rowspan,scope,valign,width`) // nolint:lll
+var TableThCellAttributeFilter = html.GlobalAttributeFilter.ExtendString(`abbr,align,axis,bgcolor,char,charoff,colspan,headers,height,rowspan,scope,valign,width`)
 
-// TableTdCellAttributeFilter defines attribute names which table <td> cells can have.
-//
-//   - abbr:  Obsolete since HTML5. [OK in <th>]
-//   - align:  Obsolete since HTML5
-//   - axis:  Obsolete since HTML5
-//   - bgcolor:  Not Standardized
-//   - char:  Obsolete since HTML5
-//   - charoff:  Obsolete since HTML5
-//   - colspan:  [OK] Number of columns that the cell is to span
-//   - headers:  [OK] This attribute contains a list of space-separated strings, each corresponding
-//     to the id attribute of the <th> elements that apply to this element
-//   - height:  Deprecated since HTML4. Obsolete since HTML5
-//   - rowspan:  [OK] Number of rows that the cell is to span
-//   - scope:  Obsolete since HTML5. [OK in <th>]
-//   - valign:  Obsolete since HTML5
-//   - width:  Deprecated since HTML4. Obsolete since HTML5.
-var TableTdCellAttributeFilter = html.GlobalAttributeFilter.ExtendString(`abbr,align,axis,bgcolor,char,charoff,colspan,headers,height,rowspan,scope,valign,width`) // nolint: lll
+var TableTdCellAttributeFilter = html.GlobalAttributeFilter.ExtendString(`abbr,align,axis,bgcolor,char,charoff,colspan,headers,height,rowspan,scope,valign,width`)
 
 func (r *tableHTMLRendererExtension) renderTableCell(
 	writer io.Writer, source []byte, node gast.Node, entering bool, rc renderer.Context) (gast.WalkStatus, error) {
@@ -476,7 +399,7 @@ func (r *tableHTMLRendererExtension) renderTableCell(
 			}
 			switch amethod {
 			case TableCellAlignAttribute:
-				if _, ok := n.Attribute("align"); !ok { // Skip align render if overridden
+				if _, ok := n.Attribute("align"); !ok {
 					_, _ = fmt.Fprintf(w, ` align="%s"`, n.Alignment.String())
 				}
 			case TableCellAlignStyle:
@@ -493,9 +416,9 @@ func (r *tableHTMLRendererExtension) renderTableCell(
 		}
 		if n.Attributes() != nil {
 			if tag == "td" {
-				html.RenderAttributes(w, source, n, TableTdCellAttributeFilter, rc) // <td>
+				html.RenderAttributes(w, source, n, TableTdCellAttributeFilter, rc)
 			} else {
-				html.RenderAttributes(w, source, n, TableThCellAttributeFilter, rc) // <th>
+				html.RenderAttributes(w, source, n, TableThCellAttributeFilter, rc)
 			}
 		}
 		_ = w.WriteByte('>')
@@ -508,7 +431,6 @@ func (r *tableHTMLRendererExtension) renderTableCell(
 type tableParserExtension struct {
 }
 
-// NewTableParser returns a new parser.Extension for parsing GFM tables.
 func NewTableParser() parser.Extension {
 	return &tableParserExtension{}
 }
@@ -524,8 +446,6 @@ func (e *tableParserExtension) ParserOptions(_ *parser.Config) []parser.Option {
 	}
 }
 
-// TableParser is a default [parser.Extension] for parsing GFM tables.
 var TableParser = NewTableParser()
 
-// TableHTMLRenderer is a default [html.Extension] for rendering Table nodes.
 var TableHTMLRenderer = NewTableHTMLRenderer()

@@ -16,9 +16,6 @@ import (
 	"tenant/internal/control"
 )
 
-// fakeSafety is the main broker's modes: it records each change as
-// "surface|category|mode" and applies it as the broker does (the category is
-// then chosen, and a session grant ends).
 type fakeSafety struct {
 	mu    sync.Mutex
 	perms []control.PermissionInfo
@@ -53,12 +50,10 @@ func (f *fakeSafety) called() []string {
 	return slices.Clone(f.calls)
 }
 
-// fakeQueue is an ApprovalControl safe to share with a stream: Decide
-// resolves like the registry (first answer wins, the item leaves Pending).
 type fakeQueue struct {
 	mu      sync.Mutex
 	items   []PendingApproval
-	decided []string // "id|decision"
+	decided []string
 	err     error
 }
 
@@ -95,9 +90,6 @@ func (f *fakeQueue) calls() []string {
 	return slices.Clone(f.decided)
 }
 
-// safetyPerms is the eight categories as the broker lists them after an
-// update: exec asks with a session grant, write allows, destructive denies,
-// and the three categories the update added are New.
 func safetyPerms() []control.PermissionInfo {
 	var out []control.PermissionInfo
 	for _, c := range []struct{ cat, title, can, mode string }{
@@ -116,12 +108,11 @@ func safetyPerms() []control.PermissionInfo {
 	return out
 }
 
-// queueItems is one request of each kind the queue lists, with detail d.
 func queueItems(d string) []PendingApproval {
 	return []PendingApproval{
 		{ID: "ap-exec", Category: "exec", Action: "os_exec", Detail: d, AgeSecs: 30, Origin: "local", SessionOK: true},
 		{ID: "ap-write", Category: "write", Action: "os_write", Detail: d, AgeSecs: 700, Origin: "local", SessionOK: true},
-		{ID: "ap-rule", Category: "write", Action: "os_edit", Detail: d, AgeSecs: 20, Origin: "local"}, // a tool rule forced it
+		{ID: "ap-rule", Category: "write", Action: "os_edit", Detail: d, AgeSecs: 20, Origin: "local"},
 		{ID: "ap-imsg", Category: "send", Action: "imessage_send", Detail: d, AgeSecs: 10, Origin: "imessage", SessionOK: true},
 		{ID: "ap-pair", Category: "pairing", Action: "peer pairing", Detail: d, AgeSecs: 5, Origin: "local"},
 		{ID: "ap-alert", Category: "investigate", Action: "alert_investigate", Detail: d, AgeSecs: 4000, Origin: "local"},
@@ -131,8 +122,6 @@ func queueItems(d string) []PendingApproval {
 func init() {
 	harnessFakes = append(harnessFakes, func(s *Server, mode fakeMode) {
 		s.SetSafety(&fakeSafety{perms: safetyPerms()}, func() SafetyFacts { return SafetyFacts{Account: longName(0), Sandboxed: true} })
-		// A request's detail is the agent's text, not the page's words: the
-		// failing mode's plain-language sweep gets a plain one.
 		d := longDetail()
 		if mode == failing {
 			d = "uname -a"
@@ -171,7 +160,6 @@ func safetyPost(t *testing.T, s *Server, path string, vals url.Values, datastar 
 	return rec
 }
 
-// flash is the redirect's msg or err, decoded.
 func flash(t *testing.T, rec *httptest.ResponseRecorder) (msg, errMsg string) {
 	t.Helper()
 	if rec.Code != http.StatusSeeOther {
@@ -184,7 +172,6 @@ func flash(t *testing.T, rec *httptest.ResponseRecorder) (msg, errMsg string) {
 	return u.Query().Get("msg"), u.Query().Get("err")
 }
 
-// item is one queue item's markup in page.
 func item(t *testing.T, page, id string) string {
 	t.Helper()
 	i := strings.Index(page, `id="q-`+id+`"`)
@@ -200,8 +187,6 @@ func item(t *testing.T, page, id string) string {
 	return rest
 }
 
-// Nil controls: the page is still a 200 that says what isn't there, per
-// section, and the posts go back to it without a panic.
 func TestSafety_NilControls(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -243,9 +228,6 @@ func TestSafety_NilControls(t *testing.T) {
 	}
 }
 
-// The modes card: a title, a New tag and the consequence of its mode on
-// each row; the New banner with its one-tap form; a session grant with "Ask
-// me again"; Allow behind a confirm step only when it would loosen.
 func TestSafety_RendersModes(t *testing.T) {
 	s := safetyServer(&fakeSafety{perms: safetyPerms()}, nil, SafetyFacts{Account: "dylan"})
 	page := get(t, s, "/safety").Body.String()
@@ -264,7 +246,6 @@ func TestSafety_RendersModes(t *testing.T) {
 			t.Errorf("the page lacks %q", want)
 		}
 	}
-	// The page explains nothing more than each setting's own line (TEN-569).
 	for _, gone := range []string{"These settings cover", "Each check is its own question", "If nobody answers", "add a rule on the"} {
 		if strings.Contains(body, gone) {
 			t.Errorf("the page still says %q", gone)
@@ -277,7 +258,6 @@ func TestSafety_RendersModes(t *testing.T) {
 	if !strings.Contains(exec, `<input type="hidden" name="mode" value="ask"><button type="submit" class="btn sm">Ask me again</button>`) {
 		t.Errorf("the session grant has no Ask me again:\n%s", exec)
 	}
-	// Allow confirms wherever it isn't already the mode: 7 of 8 rows.
 	if n := strings.Count(page, `<details class="confirm-step go">`); n != 7 {
 		t.Errorf("%d Allow confirm steps, want 7 (not on write, already allowed)", n)
 	}
@@ -290,9 +270,6 @@ func TestSafety_RendersModes(t *testing.T) {
 	}
 }
 
-// Allow's consequence is built from the facts (D11, F9): the account
-// commands run as, whether they run in the sandbox, and that outside it the
-// agent could answer its own requests.
 func TestSafety_AllowConsequenceFromFacts(t *testing.T) {
 	const self = "With this on, your agent could also change its own settings and answer its own requests on this page."
 	for _, tc := range []struct {
@@ -325,14 +302,11 @@ func TestSafety_AllowConsequenceFromFacts(t *testing.T) {
 			if web := rows[3].Allow; web != "Let your agent click, type and submit forms on websites without asking you?" {
 				t.Errorf("Act on websites: %q", web)
 			}
-			// exec's session grant says the same as its Allow step.
 			if got := rows[0].Consequence; !strings.HasPrefix(got, "Allowed without asking until Tenant restarts.") || strings.Contains(got, self) != tc.execHasSelf {
 				t.Errorf("Run commands, granted: %q", got)
 			}
 		})
 	}
-	// Sandboxed, but Leave the sandbox allowed: a command the box refuses
-	// re-runs outside it unasked, so exec is as good as unsandboxed.
 	perms := safetyPerms()
 	perms[7].Mode = "allow"
 	rows := safetyServer(&fakeSafety{perms: perms}, nil, SafetyFacts{Account: "dylan", Sandboxed: true}).modeRows()
@@ -348,8 +322,6 @@ func TestSafety_AllowConsequenceFromFacts(t *testing.T) {
 	}
 }
 
-// With the Discord relay running, each row says what Discord conversations
-// do (read-only, to Access).
 func TestSafety_DiscordLine(t *testing.T) {
 	for _, running := range []bool{true, false} {
 		s := safetyServer(&fakeSafety{perms: safetyPerms()}, &fakeQueue{}, SafetyFacts{})
@@ -368,8 +340,6 @@ func TestSafety_DiscordLine(t *testing.T) {
 	}
 }
 
-// POST /safety/mode: the broker's own path with surface=dashboard; a strict
-// mode check after the fail-closed confirm gate (D2); errors via flashFor.
 func TestSafety_ModeForm(t *testing.T) {
 	fs := &fakeSafety{perms: safetyPerms()}
 	s := safetyServer(fs, nil, SafetyFacts{})
@@ -377,14 +347,12 @@ func TestSafety_ModeForm(t *testing.T) {
 	if e != "" || msg != "Run commands: your agent can't do this now." || !slices.Equal(fs.called(), []string{"dashboard|exec|deny"}) {
 		t.Errorf("deny: msg %q err %q calls %q", msg, e, fs.called())
 	}
-	// Loosening needs the second click, whatever the spelling.
 	for _, m := range []string{"allow", "ALLOW", " allow", "on", "always", "yes", ""} {
 		rec := safetyPost(t, s, "/safety/mode", url.Values{"category": {"web"}, "mode": {m}}, false)
 		if rec.Code != http.StatusPreconditionRequired {
 			t.Errorf("mode %q without confirm = %d, want 428", m, rec.Code)
 		}
 	}
-	// With it, only exactly ask, allow or deny (after trimming and case).
 	fs.calls = nil
 	_, e = flash(t, safetyPost(t, s, "/safety/mode", url.Values{"category": {"web"}, "mode": {"on"}, "confirm": {"yes"}}, false))
 	if e != "Choose Ask, Allow or Deny. Nothing changed." || len(fs.called()) != 0 {
@@ -398,14 +366,12 @@ func TestSafety_ModeForm(t *testing.T) {
 	if e != "That safety check doesn't exist. Nothing changed." {
 		t.Errorf("unknown category: %q", e)
 	}
-	// "Ask me again": mode=ask, no confirm, and it says the grant ended.
 	fs = &fakeSafety{perms: safetyPerms()}
 	s = safetyServer(fs, nil, SafetyFacts{})
 	msg, _ = flash(t, safetyPost(t, s, "/safety/mode", url.Values{"category": {"exec"}, "mode": {"ask"}}, false))
 	if msg != "Run commands: your agent asks you again from now on." || !slices.Equal(fs.called(), []string{"dashboard|exec|ask"}) {
 		t.Errorf("Ask me again: msg %q calls %q", msg, fs.called())
 	}
-	// Errors: a PlainError's text shows; a raw one doesn't, and is logged.
 	c := installCapture(t)
 	fs.err = errors.New("settings.main.json: permission denied")
 	_, e = flash(t, safetyPost(t, s, "/safety/mode", url.Values{"category": {"exec"}, "mode": {"deny"}}, false))
@@ -418,8 +384,6 @@ func TestSafety_ModeForm(t *testing.T) {
 	}
 }
 
-// "Keep them at Ask" is one tap: every New category set to ask, recorded
-// from the dashboard, and the banner is gone.
 func TestSafety_KeepNew(t *testing.T) {
 	fs := &fakeSafety{perms: safetyPerms()}
 	s := safetyServer(fs, nil, SafetyFacts{})
@@ -436,9 +400,6 @@ func TestSafety_KeepNew(t *testing.T) {
 	}
 }
 
-// A card for an action on a fleet machine (TEN-531) says which machine in its
-// headline: "on this computer" is the one thing it must not say. The session
-// step is not offered: on a machine it would cover the one request.
 func TestSafety_QueueNamesTheFleetMachine(t *testing.T) {
 	fq := &fakeQueue{}
 	fq.add(PendingApproval{ID: "ap-fleet", Category: "exec", Action: "os_exec_dangerous", AgeSecs: 1, Origin: "local",
@@ -460,9 +421,6 @@ func TestSafety_QueueNamesTheFleetMachine(t *testing.T) {
 	}
 }
 
-// The queue: oldest first whatever order Pending gives, plain headlines,
-// escaped detail, buttons only for safe IDs, the session step only where
-// the grant is real and visible, and the pieces the live page relies on.
 func TestSafety_QueueRender(t *testing.T) {
 	fq := &fakeQueue{}
 	fq.add(queueItems("line\n<script>alert(1)</script>")...)
@@ -501,16 +459,12 @@ func TestSafety_QueueRender(t *testing.T) {
 	if it := item(t, page, "ap-long"); !strings.Contains(it, "This request is 10 lines long. Read all of it before you allow it.") {
 		t.Errorf("no long-request note:\n%s", it)
 	}
-	// One long line scrolls its tail out of sight just the same.
 	if it := item(t, page, "ap-wide"); !strings.Contains(it, "This request is long. Read all of it before you allow it.") {
 		t.Errorf("no note on a long one-line request:\n%s", it)
 	}
 	if strings.Contains(item(t, page, "ap-exec"), "q-long") {
 		t.Error("a short request has the long-request note")
 	}
-	// Session step: write (local, asked by its mode) only. Not exec (not
-	// sandboxed), not a rule-forced prompt, not iMessage, not pairing or an
-	// alert.
 	for _, id := range []string{"ap-exec", "ap-write", "ap-rule", "ap-imsg", "ap-pair", "ap-alert"} {
 		if got := strings.Contains(item(t, page, id), "Allow for the rest of this session"); got != (id == "ap-write") {
 			t.Errorf("%s offers the session step: %v", id, got)
@@ -521,19 +475,16 @@ func TestSafety_QueueRender(t *testing.T) {
 		`<details class="confirm-step go q-session" data-preserve-attr="open">`,
 		"Your agent can create and change files on this computer without asking again until you turn it off on this page or Tenant restarts.",
 		`data-indicator:_sending data-attr:disabled="$_sending"`,
-		`<button type="button" class="btn" data-indicator:_sending`, // Deny, left
+		`<button type="button" class="btn" data-indicator:_sending`,
 	} {
 		if !strings.Contains(w, want) {
 			t.Errorf("ap-write lacks %q:\n%s", want, w)
 		}
 	}
-	// Pairing's Allow once is a step whose consequence points at the PIN.
 	if p := item(t, page, "ap-pair"); !strings.Contains(p, `<details class="confirm-step go" data-preserve-attr="open"><summary class="btn on"><span class="c-open">Allow once</span>`) ||
 		!strings.Contains(html.UnescapeString(p), "Only allow if the person pairing told you the same PIN") {
 		t.Errorf("pairing's Allow once isn't a confirm step:\n%s", p)
 	}
-	// Sandboxed, exec gets the step too, but Leave the sandbox never does:
-	// its grant re-runs every refused command outside the box, unasked.
 	fq.add(PendingApproval{ID: "ap-sbox", Category: "sandbox", Action: "os_exec_unsandboxed", Detail: "cat ~/.ssh/id_ed25519", AgeSecs: 1, Origin: "local", SessionOK: true})
 	s = safetyServer(&fakeSafety{perms: safetyPerms()}, fq, SafetyFacts{Sandboxed: true})
 	page = get(t, s, "/safety").Body.String()
@@ -546,22 +497,18 @@ func TestSafety_QueueRender(t *testing.T) {
 	if _, e := flash(t, safetyPost(t, s, "/safety/approvals/ap-sbox?confirm=yes&decision=approve_session", nil, false)); e != notAvailable || len(fq.calls()) != 0 {
 		t.Errorf("a session grant for Leave the sandbox: err %q calls %q", e, fq.calls())
 	}
-	// Leave the sandbox allowed makes exec unsandboxed: no step.
 	perms := safetyPerms()
 	perms[7].Mode = "allow"
 	page = get(t, safetyServer(&fakeSafety{perms: perms}, fq, SafetyFacts{Sandboxed: true}), "/safety").Body.String()
 	if strings.Contains(item(t, page, "ap-exec"), "Allow for the rest of this session") {
 		t.Error("exec offers the session step with Leave the sandbox allowed")
 	}
-	// No modes card, no step: the grant couldn't be seen or ended here.
 	page = get(t, safetyServer(nil, fq, SafetyFacts{Sandboxed: true}), "/safety").Body.String()
 	if strings.Contains(page, "Allow for the rest of this session") {
 		t.Error("a session step with no modes card to end it")
 	}
 }
 
-// The decision URLs: escaped, and carrying confirm=yes only from inside a
-// confirm step.
 func TestSafety_DecideURL(t *testing.T) {
 	for _, tc := range []struct {
 		it       ApprovalItem
@@ -581,9 +528,6 @@ func TestSafety_DecideURL(t *testing.T) {
 	}
 }
 
-// POST /safety/approvals/{id}: Datastar gets the queue and the note in
-// place; a lost race, a refused choice or an unknown one changes nothing and
-// never reaches Decide when the page can tell.
 func TestSafety_Decide(t *testing.T) {
 	newQ := func() (*Server, *fakeQueue) {
 		fq := &fakeQueue{}
@@ -610,14 +554,12 @@ func TestSafety_Decide(t *testing.T) {
 		t.Errorf("deny without Datastar: %q", msg)
 	}
 
-	// Refused before Decide: no Always on the web, unknown values, and a
-	// session grant where it isn't offered.
 	s, fq = newQ()
 	for _, tc := range []struct{ id, decision string }{
 		{"ap-write", "approve_always"}, {"ap-write", "bogus"}, {"ap-write", "APPROVE"},
-		{"ap-exec", "approve_session"}, // exec, not sandboxed
-		{"ap-imsg", "approve_session"}, // iMessage's grant would live where this page can't show it
-		{"ap-rule", "approve_session"}, // a tool rule asked: "session" is only this time
+		{"ap-exec", "approve_session"},
+		{"ap-imsg", "approve_session"},
+		{"ap-rule", "approve_session"},
 		{"ap-pair", "approve_session"},
 	} {
 		if _, e := flash(t, decide(s, tc.id, tc.decision, true, false)); e != notAvailable {
@@ -628,8 +570,6 @@ func TestSafety_Decide(t *testing.T) {
 		t.Errorf("Decide called for a refused choice: %q", fq.calls())
 	}
 
-	// The confirm gate: the session grant and pairing's Allow need the
-	// second click; Deny never does.
 	for _, tc := range []struct {
 		id, decision string
 		code         int
@@ -653,7 +593,6 @@ func TestSafety_Decide(t *testing.T) {
 		t.Errorf("calls %q, want %q", fq.calls(), want)
 	}
 
-	// Answered elsewhere: gone from Pending, or Decide lost the race.
 	if _, e := flash(t, decide(s, "ap-write", "approve", false, false)); e != alreadyAnswered {
 		t.Errorf("already gone: %q", e)
 	}
@@ -667,7 +606,6 @@ func TestSafety_Decide(t *testing.T) {
 	}
 }
 
-// Chat carries the queue's targets above the composer, filled by /events.
 func TestSafety_ChatHasQueue(t *testing.T) {
 	body := get(t, New(Config{}, nil, nil, nil, nil, nil), "/chat").Body.String()
 	q := strings.Index(body, `<div class="chat-q"><div id="approval-queue"></div><div id="approval-note"></div></div>`)
@@ -676,7 +614,6 @@ func TestSafety_ChatHasQueue(t *testing.T) {
 	}
 }
 
-// The page's states (DESIGN.md §6).
 func TestSafety_States(t *testing.T) {
 	fq := &fakeQueue{}
 	withQ := safetyServer(&fakeSafety{perms: safetyPerms()}, fq, SafetyFacts{})
@@ -694,7 +631,6 @@ func TestSafety_States(t *testing.T) {
 			t.Errorf("%s: lacks %s", tc.state, tc.want)
 		}
 	}
-	// Busy: a waiting request shows on every page's strip, linking here.
 	fq.add(PendingApproval{ID: "ap-1", Category: "exec"})
 	if got := uiStatus(t, withQ); !strings.Contains(got, `1 action is waiting for your OK. <a href="/safety">Answer it</a>`) {
 		t.Errorf("busy: the strip says %s", got)

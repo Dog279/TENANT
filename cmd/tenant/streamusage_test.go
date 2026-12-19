@@ -20,11 +20,6 @@ import (
 	usagestore "tenant/internal/memory/usage"
 )
 
-// A streamed turn on an OpenAI-compatible server leaves its token counts in
-// the run record (runs.db) and in the usage ledger (usage.db), as serve wires
-// them. The server is one that sends a stream's counts only when the request
-// asked for them, which is what vLLM and Ollama do: before TEN-626 the
-// request did not ask, and both recorded zero tokens for every such turn.
 func TestStreamedTurnRecordsItsTokens(t *testing.T) {
 	asked := 0
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -93,8 +88,8 @@ func TestStreamedTurnRecordsItsTokens(t *testing.T) {
 	tools := composite{shared: newToolMux(), local: newToolMux(), agentID: c.agent}
 	ag, err := agent.New(agent.Config{
 		AgentID: c.agent, Router: router, Working: working.New(), Runs: runs, Tools: tools, Dispatcher: tools, Logger: testLog(),
-		Stream: true, // as serve and the terminal UI run their agent
-		Observer: func(e agent.Event) { // serve's observeMain
+		Stream: true,
+		Observer: func(e agent.Event) {
 			if e.Kind == agent.EventUsage {
 				recordUsage(ctx, ledger, c, e.PromptTokens, e.CompletionTokens, e.TraceID)
 			}

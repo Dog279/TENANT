@@ -6,16 +6,13 @@ import (
 	"time"
 )
 
-// RemovedSource is a source a fact was distilled from that has since been
-// deleted, by a privacy deletion or a retention prune (TEN-309).
 type RemovedSource struct {
-	Kind      string // "episode" or "run"
+	Kind      string
 	ID        string
 	RemovedAt time.Time
-	Reason    string // "forget" or "retention"
+	Reason    string
 }
 
-// RemovedSources lists the deleted sources of fact id, oldest removal first.
 func (s *Store) RemovedSources(ctx context.Context, id int64) ([]RemovedSource, error) {
 	rows, err := s.db.QueryContext(ctx, `
         SELECT source_kind, source_id, removed_at, reason

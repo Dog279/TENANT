@@ -12,8 +12,6 @@ import (
 	"testing"
 )
 
-// updateFake is Tenant's own update as the page sees it: an alpha that runs,
-// a check that has answered, and nothing started.
 type updateFake struct {
 	mu       sync.Mutex
 	view     UpdateView
@@ -71,7 +69,7 @@ func init() {
 	harnessFakes = append(harnessFakes, func(s *Server, mode fakeMode) {
 		f := newUpdateFake()
 		f.view.Run = &UpdateRun{To: "v0.4.0-alpha.2", Started: "2026-11-28 19:40", Lines: []string{longURL(1), "updated 0.4.0-alpha.1 -> 0.4.0-alpha.2"}}
-		if mode == failing { // an update that was interrupted: no button starts anything
+		if mode == failing {
 			f.view.Refused = "The update from 0.4.0-alpha.1 to 0.4.0-alpha.2 was interrupted."
 		}
 		s.SetUpdate(f)
@@ -87,7 +85,6 @@ func updateServer(f *updateFake) *Server {
 	return s
 }
 
-// rowButtons is the third cell of each row of the page's table, by stage.
 func rowButtons(t *testing.T, page string) map[string]string {
 	t.Helper()
 	rows := map[string]string{}
@@ -102,10 +99,6 @@ func rowButtons(t *testing.T, page string) map[string]string {
 	return rows
 }
 
-// The page is the last link of the left pane. It shows the version that runs,
-// the check, and a row for each stage with its newest version and one button:
-// Update for a newer version, Downgrade for an older one, greyed out for the
-// version that runs and where nothing is published. It explains nothing more.
 func TestUpdatePage(t *testing.T) {
 	f := newUpdateFake()
 	page := get(t, updateServer(f), "/update").Body.String()
@@ -126,8 +119,8 @@ func TestUpdatePage(t *testing.T) {
 	rows := rowButtons(t, page)
 	for stage, want := range map[string][]string{
 		"Stable": {`<span class="c-open">Downgrade</span>`, `class="btn sm danger"`, `name="stage" value="stable"`, `name="tag" value="v0.2.0"`, `action="/update/start"`, "Yes, downgrade", "A backup is made first."},
-		"RC":     {greyed}, // the version that runs
-		"Beta":   {greyed}, // nothing published
+		"RC":     {greyed},
+		"Beta":   {greyed},
 		"Alpha":  {`<span class="c-open">Update</span>`, `name="stage" value="alpha"`, `name="tag" value="v0.4.0-alpha.3"`, "Yes, update", "Tenant restarts on v0.4.0-alpha.3."},
 	} {
 		for _, w := range want {
@@ -148,13 +141,10 @@ func TestUpdatePage(t *testing.T) {
 		t.Errorf("showing the page asked the control %q", f.called())
 	}
 
-	// Nothing checked yet: the button, and no table.
 	f.set(func(v *UpdateView) { v.Checked, v.Offers = "", nil })
 	if page := get(t, updateServer(f), "/update").Body.String(); !strings.Contains(page, `action="/update/check"`) || strings.Contains(page, "<table") || strings.Contains(page, "Last checked") {
 		t.Error("with nothing checked the page shows a table or a time, or no check button")
 	}
-	// While an update runs, and on a Tenant that is not updated from here,
-	// every button is greyed out.
 	for name, change := range map[string]func(*UpdateView){
 		"an update runs": func(v *UpdateView) {
 			v.Run = &UpdateRun{To: "v0.4.0-alpha.3", Started: "2026-11-28 20:01", Running: true}
@@ -168,7 +158,6 @@ func TestUpdatePage(t *testing.T) {
 			t.Errorf("%s: a row can still start an update (%d greyed buttons)", name, strings.Count(page, greyed))
 		}
 	}
-	// What the last update printed is shown as text, whatever it is.
 	f = newUpdateFake()
 	f.set(func(v *UpdateView) {
 		v.Run = &UpdateRun{To: "v0.4.0-alpha.3", Started: "2026-11-28 20:01", Lines: []string{"backup written: C:\\x", "<b>rolled the binary back</b>"}}
@@ -177,13 +166,11 @@ func TestUpdatePage(t *testing.T) {
 	if !strings.Contains(page, `<div class="card-head">Last update</div>`) || !strings.Contains(page, htmlText("<b>rolled the binary back</b>")) || strings.Contains(page, "<b>rolled") {
 		t.Error("the last update's lines are missing or unescaped")
 	}
-	// No control (the terminal's dashboard): the page says where to update.
 	if page := get(t, updateServer(nil), "/update").Body.String(); !strings.Contains(page, "This Tenant isn&#39;t updated from this page.") || strings.Contains(page, `action="/update/`) {
 		t.Error("with no control the page offers a form, or does not say it is unavailable")
 	}
 }
 
-// Check asks the control, and its refusal is shown in its own plain words.
 func TestUpdateCheck(t *testing.T) {
 	f := newUpdateFake()
 	h := updateServer(f).served()
@@ -210,9 +197,6 @@ func TestUpdateCheck(t *testing.T) {
 	}
 }
 
-// An update is started by a signed-in browser sending a row's own form, with
-// the second click, for the version the row showed. Nothing else reaches the
-// control.
 func TestUpdateStartRefusals(t *testing.T) {
 	f := newUpdateFake()
 	h := updateServer(f).served()
@@ -256,22 +240,12 @@ func TestUpdateStartRefusals(t *testing.T) {
 		}
 		f.set(func(v *UpdateView) { *v = was })
 	}
-	// The version that runs already (its button is greyed out; a form sent
-	// all the same): said, and nothing started.
 	rec := sendForm(h, http.MethodPost, "/update/start", url.Values{"stage": {"rc"}, "tag": {"v0.4.0-alpha.2"}, "confirm": {"yes"}}, here)
 	if _, msg, errMsg := fleetFlash(rec); errMsg != "" || msg != "Tenant already runs v0.4.0-alpha.2." || len(f.called()) != 0 {
 		t.Errorf("the version that runs: msg %q err %q calls %q", msg, errMsg, f.called())
 	}
 }
 
-// A row's button starts its version: a newer one, an older one, and one that
-// cannot be ordered against what runs, each with the one confirmation.
-// This Tenant's update is followed without a reload: the page holds the
-// element that asks every second while #upd-running is there, and the answer
-// (GET /update/run) is its card alone, with the bar and the step above what
-// the update printed. In the step that restarts Tenant the card carries the
-// mark that opens the "sign in again" popup. Once the update has ended the
-// card has no bar and no #upd-running, so the asking stops.
 func TestUpdateRunIsFollowedLive(t *testing.T) {
 	f := newUpdateFake()
 	s := updateServer(f)
@@ -342,15 +316,12 @@ func TestUpdateStart(t *testing.T) {
 		t.Errorf("the control was asked %q", got)
 	}
 
-	// A version that cannot be ordered against what runs is offered as a
-	// downgrade, with its warning.
 	f = newUpdateFake()
 	f.set(func(v *UpdateView) { v.Offers[3].Is = "" })
 	if row := rowButtons(t, get(t, updateServer(f), "/update").Body.String())["Alpha"]; !strings.Contains(row, `<span class="c-open">Downgrade</span>`) {
 		t.Errorf("a version that cannot be ordered: %s", row)
 	}
 
-	// The control's own refusal, in its plain words; a raw error is not shown.
 	f = newUpdateFake()
 	h = updateServer(f).served()
 	start := url.Values{"stage": {"alpha"}, "tag": {"v0.4.0-alpha.3"}, "confirm": {"yes"}}

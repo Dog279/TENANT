@@ -1,11 +1,5 @@
 package tui
 
-// setupmenu.go is the in-TUI `/setup` manager (TEN-150): the external
-// `tenant setup` wizard brought into the running TUI as an arrow-key menu,
-// working like `/configure` — pick a setting, edit it (masked for the API key),
-// applied live where possible, then back to the menu. It reuses the existing
-// listPicker modal + a small setupEntry capture (mirrors secretEntry).
-
 import (
 	"fmt"
 	"strings"
@@ -14,10 +8,6 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-// SetupControl is the settings surface `/setup` drives. The cmd/tenant adapter
-// reads/writes launchConfig + credentials.json and applies changes live where
-// possible (provider/model/endpoint/tool-format/key via TEN-147). Set* return a
-// short human status (✓/⚠) for the feed.
 type SetupControl interface {
 	Snapshot() SetupView
 	ProviderOptions() []SetupOption
@@ -31,7 +21,6 @@ type SetupControl interface {
 	SetGateway(mode, addr string) (status string, err error)
 }
 
-// SetupView is the current configuration, rendered into the menu rows.
 type SetupView struct {
 	Provider      string
 	ProviderLabel string
@@ -48,13 +37,11 @@ type SetupView struct {
 	IsVLLM        bool
 }
 
-// SetupOption is a pickable provider/value pair.
 type SetupOption struct {
 	Label string
 	Value string
 }
 
-// setupEntryState captures one `/setup` step's text/secret value.
 type setupEntryState struct {
 	label  string
 	masked bool
@@ -76,7 +63,6 @@ func setupOrNone(s string) string {
 	return s
 }
 
-// startSetupMenu (re)opens the arrow-key settings menu reflecting current state.
 func (m *model) startSetupMenu() tea.Cmd {
 	if m.cfg.Setup == nil {
 		m.sysChat("/setup is not available in this session")
@@ -112,9 +98,6 @@ func (m *model) startSetupMenu() tea.Cmd {
 	}
 	add(fmt.Sprintf("%-15s %s @ %s", "Embeddings", setupOrNone(v.EmbedModel), setupOrNone(v.EmbedEndpoint)), m.setupEnterEmbeddings)
 	add(fmt.Sprintf("%-15s %s", "MCP gateway", setupOrNone(v.Gateway)), m.setupPickGateway)
-	// Who can open the dashboard (TEN-608): /dashboard serve lan as a menu row.
-	// It changes who can reach the dashboard, so it is offered only when the
-	// line that opened this menu was typed here (setupTyped).
 	if lan, ok := m.cfg.Dash.(DashboardLANControl); ok && m.setupTyped {
 		reach := setupDashLocal
 		if lan.LANStatus() != "" {
@@ -144,7 +127,6 @@ func (m *model) startSetupMenu() tea.Cmd {
 	return nil
 }
 
-// setupStatus reports a setter's result to the feed.
 func (m *model) setupStatus(status string, err error) {
 	if err != nil {
 		m.sysChat("setup: " + err.Error())

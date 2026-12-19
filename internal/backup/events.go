@@ -6,12 +6,7 @@ import (
 	"tenant/internal/logs/event"
 )
 
-// Backup is the backup provider (docs/EVENTS.md): each backup, verify and
-// restore is an activity, with its manifest's counts and its result. The
-// Security log's records of backups and restores are separate (TEN-398).
 var Backup = event.NewProvider("backup", "backup")
-
-// Backups (1000s).
 
 var CreateRun = Backup.Event(1001, event.Info, "Backup", "Back up to {path}", "path").
 	Doc("A backup of the config and data directories: its start, then its stop with the duration, or its failure with the error.",
@@ -28,8 +23,6 @@ var CreateWarning = Backup.Event(2001, event.Warning, "Backup", "Backup {path}: 
 		"Usually the destination cannot restrict access to the file (a FAT or exFAT drive), and the backup is not encrypted.",
 		"Keep the file somewhere private, or back up again with --encrypt.")
 
-// Verification (1000s, 3000s).
-
 var VerifyRun = Backup.Event(1003, event.Info, "Verify", "Verify backup {path}", "path").
 	Doc("A backup file was checked: its start, then its stop with the duration, or its failure with the error. Its findings follow as their own event.",
 		"The operator ran tenant backup verify.",
@@ -45,8 +38,6 @@ var CheckFailed = Backup.Event(3001, event.Error, "Verify", "Backup {path} faile
 		"The file was changed or cut short after it was written, or the disk or the copy damaged it.",
 		"Use another backup, and make a fresh one with tenant backup create.")
 
-// Restores (1000s).
-
 var RestoreRun = Backup.Event(1005, event.Info, "Restore", "Restore backup {path}", "path", "dry_run").
 	Doc("A restore of a backup over the config and data directories: its start, then its stop with the duration, or its failure with the error. A dry run only verifies.",
 		"The operator ran tenant backup restore.",
@@ -57,7 +48,6 @@ var Restored = Backup.Event(1006, event.Info, "Restore", "Restored backup {path}
 		"A restore finished.",
 		"Start Tenant and check it; delete the directories named in aside once you are happy. Don't run this install alongside the machine the backup came from.")
 
-// logReport files what reading the backup at path found.
 func logReport(ctx context.Context, path string, rep *Report) {
 	if !rep.OK() {
 		CheckFailed.Log(ctx, "path", path, "count", len(rep.Problems), "problem", rep.Problems[0], "problems", rep.Problems)

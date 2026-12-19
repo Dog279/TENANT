@@ -2,12 +2,7 @@ package model
 
 import "tenant/internal/logs/event"
 
-// Events is the model router and its backends (docs/EVENTS.md). One log for
-// every backend: each event names its profile and backend in fields, so
-// data.backend:vllm filters one of them.
 var Events = event.NewProvider("model", "model")
-
-// Warnings (2000s): failover, health and degraded configuration.
 
 var FellBack = Events.Event(2001, event.Warning, "Failover", "Model fallback: {from} {reason}, using {to}", "from", "to", "reason", "err").
 	Doc("A model call failed on one link of its fallback chain and moved to the next.",
@@ -64,8 +59,6 @@ var ServerToolsUnconfirmed = Events.Event(2011, event.Warning, "Server", "{provi
 		"The server's tool calling is off (vLLM without --enable-auto-tool-choice and a --tool-call-parser, llama.cpp without --jinja), the model doesn't do tool calls, or it was still loading.",
 		"Turn tool calling on in the server and add the model again, or run tenant doctor --deep with it as the main model to repeat the check.")
 
-// Errors (3000s).
-
 var Unavailable = Events.Event(3001, event.Error, "Call", "Model {profile} unavailable ({reason}): {err}", "profile", "backend", "model", "reason", "err").
 	Doc("A model call failed because its provider could not serve it.",
 		"The server is down or unreachable, rate limited, out of credits, or returned a server error.",
@@ -75,8 +68,6 @@ var UsageUnrecorded = Events.Event(3002, event.Error, "Usage", "Token usage for 
 	Doc("One model call's tokens are missing from the usage ledger (usage.db).",
 		"The ledger could not be written: a locked or damaged database, or a full disk.",
 		"Check usage.db in the data folder; the per-call tokens are also in model's diagnostic events (9002).")
-
-// Configuration (5000s).
 
 var Switched = Events.Event(5001, event.Info, "Swap", "Primary model switched to {provider} ({model})", "provider", "model", "backend", "endpoint").
 	Keywords("config").
@@ -89,8 +80,6 @@ var ServerAdded = Events.Event(5002, event.Info, "Server", "Added {provider}: {k
 	Doc("A model server on the network was checked and added as a model from the dashboard's Model page. kind is how Tenant talks to it; auto means its model is found at each start; tools and format say how the test message's tool call came back and how Tenant reads tool calls.",
 		"The operator added a server on the Model page.",
 		"None. It answers once the operator chooses Use this model, or gives it to a helper.")
-
-// Diagnostics (9000s): one activity per call, with its tokens.
 
 var Call = Events.Event(9001, event.Info, "Call", "Model call to {profile}", "profile", "backend", "model").
 	Diagnostic().

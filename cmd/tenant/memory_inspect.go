@@ -12,12 +12,8 @@ import (
 	"tenant/internal/memory/sme"
 )
 
-// The memory adapter's side of the provenance inspector (PRD-001 / TEN-297):
-// dashMemory answers dashboard.FactInspector from the stores and the archive.
-
 var _ dashboard.FactInspector = dashMemory{}
 
-// FactDetail explains one fact, whatever its status.
 func (d dashMemory) FactDetail(id int64) (*dashboard.FactDetailView, error) {
 	ctx := context.Background()
 	now := time.Now()
@@ -68,7 +64,6 @@ func (d dashMemory) FactDetail(id int64) (*dashboard.FactDetailView, error) {
 		byID[ver.ID] = vv
 		v.Versions = append(v.Versions, vv)
 	}
-	// A replacement carries the job that made the newer fact of the pair.
 	for _, ver := range versions {
 		if ver.SupersededBy == id {
 			older := byID[ver.ID]
@@ -92,7 +87,6 @@ func (d dashMemory) FactDetail(id int64) (*dashboard.FactDetailView, error) {
 	return v, nil
 }
 
-// EditFact saves new text as a new version of a current fact.
 func (d dashMemory) EditFact(id int64, text string) (int64, error) {
 	emb, embedderID, err := d.embedVersion(id, text)
 	if err != nil {
@@ -101,7 +95,6 @@ func (d dashMemory) EditFact(id int64, text string) (int64, error) {
 	return d.c.semantic.Edit(context.Background(), id, text, "edit", embedderID, emb)
 }
 
-// RestoreFactVersion makes an earlier version current again, as a new one.
 func (d dashMemory) RestoreFactVersion(versionID int64) (int64, error) {
 	ctx := context.Background()
 	old, err := d.c.semantic.Get(ctx, versionID)
@@ -115,10 +108,6 @@ func (d dashMemory) RestoreFactVersion(versionID int64) (int64, error) {
 	return d.c.semantic.RestoreVersion(ctx, versionID, embedderID, emb)
 }
 
-// embedVersion embeds a new version's text with the live embedder, so it is
-// found by recall like any other fact. Like the remember tool, it refuses
-// rather than save a fact recall could not find. Without a configured
-// embedder id it uses the one the fact was embedded with.
 func (d dashMemory) embedVersion(id int64, text string) ([]float32, string, error) {
 	emb := d.c.embed(text)
 	if len(emb) == 0 {
@@ -134,18 +123,14 @@ func (d dashMemory) embedVersion(id int64, text string) ([]float32, string, erro
 	return emb, f.EmbedderID, nil
 }
 
-// InvalidateFact records that the fact stopped being true now. It stays in
-// memory for as-of recall.
 func (d dashMemory) InvalidateFact(id int64) error {
 	return d.c.semantic.SetValidTo(context.Background(), id, time.Now().UTC())
 }
 
-// RevalidateFact records that the fact is true again.
 func (d dashMemory) RevalidateFact(id int64) error {
 	return d.c.semantic.SetValidTo(context.Background(), id, time.Time{})
 }
 
-// FactTurns rebuilds each source turn of the fact from the archive.
 func (d dashMemory) FactTurns(id int64) ([]dashboard.TurnView, error) {
 	ctx := context.Background()
 	f, err := d.c.semantic.Get(ctx, id)
@@ -183,8 +168,6 @@ func (d dashMemory) FactTurns(id int64) ([]dashboard.TurnView, error) {
 	return out, nil
 }
 
-// turnEventText is what the inspector shows for one archived event: its text,
-// or for a tool call or result, what the tool was asked and answered.
 func turnEventText(ev archive.Event) string {
 	switch {
 	case len(ev.ToolCalls) > 0:

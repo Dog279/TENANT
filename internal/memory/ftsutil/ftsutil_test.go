@@ -9,15 +9,12 @@ import (
 
 func TestSanitize_DropsStopWordsKeepsContent(t *testing.T) {
 	got := ftsutil.Sanitize("what outdoor activities does the user enjoy")
-	// "what","does","the","user" are stop words → gone. "outdoor",
-	// "activities","enjoy" survive.
 	for _, want := range []string{"outdoor", "activities", "enjoy"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("content word %q dropped: %q", want, got)
 		}
 	}
 	for _, gone := range []string{"what", "does", "the", "user"} {
-		// token must not appear as a standalone OR term
 		for _, tok := range strings.Split(got, " OR ") {
 			if tok == gone {
 				t.Errorf("stop word %q survived: %q", gone, got)
@@ -34,7 +31,6 @@ func TestSanitize_ORJoins(t *testing.T) {
 }
 
 func TestSanitize_StripsPunctuationNoFTSInjection(t *testing.T) {
-	// FTS5 operators (: * " ( ) -) must never reach MATCH.
 	got := ftsutil.Sanitize(`how do I configure: "tenant" (v2)* -prod?`)
 	for _, bad := range []string{":", "*", `"`, "(", ")", "-"} {
 		if strings.Contains(got, bad) {

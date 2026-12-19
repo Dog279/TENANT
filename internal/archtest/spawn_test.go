@@ -13,33 +13,18 @@ import (
 	"testing"
 )
 
-// Every command Tenant starts goes through internal/procprotect (TEN-535).
-// On Windows, once Protect has run, a pipe made outside procprotect.Ordinary
-// cannot be opened by a user who is not an administrator ("pipe: Access is
-// denied"), and a process started without procprotect.Child cannot make a
-// pipe of its own. A test run does not show it: tests do not call Protect,
-// and a CI runner is an administrator, whom the access list lets through.
-// So the source is held to it here.
-
-// execMethods are exec.Cmd's methods that start a process or make a pipe.
 var execMethods = map[string]bool{"Start": true, "Run": true, "Output": true, "CombinedOutput": true,
 	"StdinPipe": true, "StdoutPipe": true, "StderrPipe": true}
 
-// calledInsideOrdinary are the functions whose only caller runs them inside
-// procprotect.Ordinary, after procprotect.Child.
 var calledInsideOrdinary = map[string]bool{
 	"internal/sandbox/process.go:startProcessHere":    true,
 	"internal/mcp/transport/stdio.go:newStdioProcess": true,
 }
 
-// notCommands are the calls that look like one of exec.Cmd's methods, in a
-// file that imports os/exec, and are something else's.
 var notCommands = map[string]bool{
-	"cmd/tenant/commands.go:imsgResp.Start": true, // the iMessage responder
+	"cmd/tenant/commands.go:imsgResp.Start": true,
 }
 
-// bareSpawns lists, for one file's source, the process starts and pipes made
-// outside procprotect.
 func bareSpawns(rel string, src any) ([]string, error) {
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, rel, src, 0)
@@ -64,7 +49,7 @@ func bareSpawns(rel string, src any) ([]string, error) {
 		id, ok := sel.X.(*ast.Ident)
 		return ok && id.Name == pkg && sel.Sel.Name == name
 	}
-	var ordinary [][2]token.Pos // the spans of procprotect.Ordinary(...) calls
+	var ordinary [][2]token.Pos
 	ast.Inspect(f, func(n ast.Node) bool {
 		if n != nil && isCall(n, "procprotect", "Ordinary") {
 			ordinary = append(ordinary, [2]token.Pos{n.Pos(), n.End()})
@@ -147,7 +132,6 @@ func TestEveryCommandStartsThroughProcprotect(t *testing.T) {
 		t.Fatalf("checked only %d files; the walk is broken", files)
 	}
 
-	// The checker itself: it sees the bare forms, and lets the wrapped ones be.
 	const sample = `package p
 
 import (
@@ -176,5 +160,4 @@ func good(c *exec.Cmd, other interface{ Run(int) }) {
 	}
 }
 
-// nil2 drops ReadFile's error: the parser reports an unreadable source.
 func nil2(b []byte, _ error) []byte { return b }

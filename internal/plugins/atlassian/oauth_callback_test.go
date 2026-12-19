@@ -8,13 +8,7 @@ import (
 	"time"
 )
 
-// REVSEC-6: any web page can make the browser open the loopback callback. A
-// hit without the sign-in's state, error or code, is ignored and the
-// sign-in keeps waiting; the real one still ends it, and a second hit after
-// it never blocks.
 func TestAwaitCallback_IgnoresForeignState(t *testing.T) {
-	// The callback serves on a listener that is open before the first hit:
-	// no port to hand over (another test could take it) and nothing to wait for.
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -49,8 +43,6 @@ func TestAwaitCallback_IgnoresForeignState(t *testing.T) {
 		t.Fatalf("a forged callback ended the sign-in: %+v", r)
 	case <-time.After(200 * time.Millisecond):
 	}
-	// The operator's browser gets the whole "connected" page: the answer ends
-	// the wait, but the server shuts down only after the page is sent.
 	if code := hit("state=the-real-state&code=the-code"); code != http.StatusOK {
 		t.Errorf("the real callback: %d, want 200", code)
 	}

@@ -17,15 +17,13 @@ import (
 	"tenant/internal/agent"
 )
 
-// fakeResearch is a ResearchControl the test drives: set replaces the live
-// view and wakes every Watch, as the adapter's bump does.
 type fakeResearch struct {
 	mu       sync.Mutex
 	live     ResearchLiveView
 	changed  chan struct{}
 	rows     []ResearchRunRow
 	report   ResearchReportView
-	err      error // History and Report fail with it
+	err      error
 	startErr error
 	stopOK   bool
 	calls    []string
@@ -80,9 +78,6 @@ func (f *fakeResearch) Delete(id string) error {
 	return nil
 }
 
-// The page in the harness: populated is a run in progress over a long list
-// and a long report; failing is a failed run whose history and report reads
-// fail with the raw store text.
 func init() {
 	harnessFakes = append(harnessFakes, func(s *Server, mode fakeMode) { s.SetResearch(harnessResearch(mode)) })
 	harnessPages = append(harnessPages, "/research/r-1")
@@ -128,7 +123,6 @@ func postResearch(t *testing.T, s *Server, path string, vals url.Values) *httpte
 	return rec
 }
 
-// flashOf is the flash a 303 carries: "msg: …" or "err: …".
 func flashOf(t *testing.T, rec *httptest.ResponseRecorder) string {
 	t.Helper()
 	if rec.Code != http.StatusSeeOther {
@@ -164,7 +158,6 @@ func TestResearch_NilControl(t *testing.T) {
 	}
 }
 
-// Every state the page can be in (DESIGN.md §6), each in plain words.
 func TestResearchPage_States(t *testing.T) {
 	report := &ResearchReportView{ID: "r-1", Question: "What is fakeness?", StateText: "Finished", Body: "Answer [1].", Refs: []ResearchRef{{N: 1, URL: "https://example.com/a"}}}
 	cases := []struct {
@@ -257,8 +250,6 @@ func TestResearchPage_States(t *testing.T) {
 	}
 }
 
-// replayOf and deleteOf are the in-place Run again form and Delete step of
-// the listed run id: static URLs, the ID a field.
 func replayOf(id string) string {
 	return `<form method="POST" action="/research/replay" class="inline" data-on:submit__prevent__throttle.1s="@post('/research/replay', {contentType:'form', retryMaxCount:0})"><input type="hidden" name="run" value="` + id + `">`
 }
@@ -299,7 +290,6 @@ func TestResearchStart_Form(t *testing.T) {
 	}
 }
 
-// Stop and Delete need their second click (D20); the page offers it.
 func TestResearchDeleteAndStop_Confirm(t *testing.T) {
 	f := newFakeResearch()
 	f.rows = []ResearchRunRow{{ID: "r-1", Question: "What is fakeness?", StateText: "Finished"}}
@@ -352,8 +342,6 @@ func TestResearchReplay(t *testing.T) {
 	}
 }
 
-// reportHTML is the XSS boundary: escape first, then only the two fixed
-// tags. Sources link only when they're http(s), in any letter case.
 func TestResearchReport_Escapes(t *testing.T) {
 	f := newFakeResearch()
 	f.report = ResearchReportView{ID: "r-1", Question: "<i>q</i>",
@@ -375,7 +363,7 @@ func TestResearchReport_Escapes(t *testing.T) {
 		`<a href="https://ex.com/a?b=%3cc%3e" rel="noopener noreferrer nofollow" target="_blank">`,
 		`<a href="HTTP://ex.com/b" rel="noopener noreferrer nofollow"`,
 		`<li id="ref-2">[2] javascript:alert(1)</li>`, `<li id="ref-3">[3] JaVaScRiPt:alert(1)</li>`, `<li id="ref-5">[5] wiki:notes/x.md</li>`,
-		`target="_blank">https://evil.example/⟨U&#43;202E⟩moc.elgoog</a>`, // a link's text can't be reordered to fake where it goes
+		`target="_blank">https://evil.example/⟨U&#43;202E⟩moc.elgoog</a>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the report page lacks %q", want)
@@ -390,15 +378,11 @@ func TestResearchReport_Escapes(t *testing.T) {
 	}
 }
 
-// REVSEC-3: cookies aren't kept apart by port, so a source on this machine,
-// its network, the tailnet or a name the dashboard answers to is plain
-// text: a click there would hand the listener the sign-in cookie.
 func TestResearchRef_NoLinkIntoThisMachineOrNetwork(t *testing.T) {
 	for _, ref := range []string{"http://127.0.0.1:9999/x", "http://127.1:9999/", "http://0x7f.0.0.1/", "http://2130706433/", "http://localhost:8080/",
 		"http://LOCALHOST./", "http://app.localhost/", "http://[::1]:9/", "http://[::ffff:127.0.0.1]/", "http://0.0.0.0:80/", "http://10.1.2.3/",
 		"http://192.168.1.4/", "http://172.20.0.1/", "http://169.254.169.254/latest/meta-data", "http://[fe80::1]/", "http://100.101.102.103/",
 		"https://node.tailnet-name.ts.net:8443/", "http://printer.local/", "http://nas/", "http://router.lan/", "http://x.home.arpa/", "http://db.internal/",
-		// Chrome folds these to 127.0.0.1: an ideographic or fullwidth dot, a fullwidth digit, and the same percent-encoded.
 		"http://127.0.0.1\u3002:9999/", "http://127.0.0.1\uff0e:9999/", "http://127.0.0.\uff11:9999/", "http://127.0.0.1%E3%80%82:9999/"} {
 		if (ResearchRef{URL: ref}).Web() {
 			t.Errorf("Web(%q) = true, want plain text", ref)
@@ -415,7 +399,6 @@ func TestResearchRef_NoLinkIntoThisMachineOrNetwork(t *testing.T) {
 	}
 }
 
-// waitFor polls a stream's output until it holds want n times.
 func waitFor(t *testing.T, rec *syncResponse, want string, n int) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
@@ -427,8 +410,6 @@ func waitFor(t *testing.T, rec *syncResponse, want string, n int) {
 	}
 }
 
-// The stream sends the whole panel on open, again at each change, and the
-// history whenever a run starts or ends; the report arrives without a reload.
 func TestResearchLive_StreamsPhasesThenReport(t *testing.T) {
 	f := newFakeResearch()
 	f.rows = []ResearchRunRow{{ID: "r-0", Question: "Earlier", StateText: "Finished"}}
@@ -441,22 +422,22 @@ func TestResearchLive_StreamsPhasesThenReport(t *testing.T) {
 		s.handleResearchLive(rec, httptest.NewRequest("GET", "/research/live", nil).WithContext(ctx))
 		close(done)
 	}()
-	waitFor(t, rec, `data: elements <div id="research-live">`, 1) // the snapshot
+	waitFor(t, rec, `data: elements <div id="research-live">`, 1)
 	waitFor(t, rec, `data: elements <div id="research-history">`, 1)
 
 	f.set(ResearchLiveView{Phase: "researching", Running: true, RunID: "r-1", Round: 1, Rounds: 2, Questions: []string{"What is A?", "What is B?"}})
 	waitFor(t, rec, "Round 1 of 2: looking into 2 questions", 1)
-	waitFor(t, rec, `data: elements <div id="research-history">`, 2) // the new run's row
+	waitFor(t, rec, `data: elements <div id="research-history">`, 2)
 	f.set(ResearchLiveView{Phase: "writing", Running: true, RunID: "r-1"})
 	waitFor(t, rec, "Writing the report", 1)
 	f.set(ResearchLiveView{Phase: "done", RunID: "r-1", Report: &ResearchReportView{ID: "r-1", Body: "Answer [1].", Refs: []ResearchRef{{N: 1, URL: "https://example.com/a"}}}})
 	waitFor(t, rec, `<a href="#ref-1" class="cite">[1]</a>`, 1)
-	waitFor(t, rec, `data: elements <div id="research-history">`, 3) // it finished
+	waitFor(t, rec, `data: elements <div id="research-history">`, 3)
 	if n := strings.Count(rec.String(), "event: datastar-patch-elements"); n != 4 {
 		t.Errorf("%d patches, want 4 (snapshot, researching, writing, done): the writing step re-sent the history?\n%s", n, rec.String())
 	}
 	f.set(ResearchLiveView{Phase: "done", RunID: "r-1", Elsewhere: true})
-	waitFor(t, rec, `data: elements <div id="research-history">`, 4) // a terminal run started
+	waitFor(t, rec, `data: elements <div id="research-history">`, 4)
 	cancel()
 	select {
 	case <-done:
@@ -465,7 +446,6 @@ func TestResearchLive_StreamsPhasesThenReport(t *testing.T) {
 	}
 }
 
-// A partial that is patched must not open a stream itself.
 func TestResearchLive_PartialHasNoDataInit(t *testing.T) {
 	s := researchServer(nil)
 	for _, v := range []ResearchLiveView{{}, {Running: true, Phase: "writing"}, {Phase: "done", Report: &ResearchReportView{Body: "x"}}} {
@@ -478,7 +458,6 @@ func TestResearchLive_PartialHasNoDataInit(t *testing.T) {
 	}
 }
 
-// /research/live is a stream: the finite write timeout never cuts it.
 func TestResearchLive_OutlivesWriteTimeout(t *testing.T) {
 	f := newFakeResearch()
 	s := researchServer(f)
@@ -518,7 +497,7 @@ func TestResearchLive_OutlivesWriteTimeout(t *testing.T) {
 			}
 		}
 	}
-	next() // the snapshot
+	next()
 	time.Sleep(3 * timeout)
 	f.set(ResearchLiveView{Phase: "writing", Running: true})
 	next()

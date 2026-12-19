@@ -11,8 +11,6 @@ import (
 	"testing"
 )
 
-// fakeHub serves the subset of the hub API the attach client reads, with a
-// bearer-token gate and cursor-based /api/activity paging.
 func fakeHub(t *testing.T, token string, events []attachEvent) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()
@@ -70,15 +68,12 @@ func TestAttach_FetchActivityCursorPaging(t *testing.T) {
 	if len(got) != 3 || cursor != 3 {
 		t.Fatalf("first fetch: %d events cursor=%d, want 3/3", len(got), cursor)
 	}
-	// Tail from the cursor → only NEW events (none yet).
 	got2, cursor2, _ := attachFetchActivity(ctx, httpc, srv.URL, "", cursor)
 	if len(got2) != 0 || cursor2 != 3 {
 		t.Errorf("tail from cursor 3: %d events cursor=%d, want 0/3", len(got2), cursor2)
 	}
 }
 
-// --trace narrows the tail to one turn's lines (TEN-362); flags placed after
-// the URL are honored (TEN-367).
 func TestAttach_TraceFilter(t *testing.T) {
 	sent := make(chan string, 1)
 	mux := http.NewServeMux()
@@ -103,10 +98,6 @@ func TestAttach_TraceFilter(t *testing.T) {
 	}
 }
 
-// A restarted hub numbers from 1 again under a new epoch: the next page takes
-// its lower cursor and replays what it kept, instead of going quiet until the
-// new head passes the old cursor. Within one epoch the cursor never regresses
-// (TEN-367).
 func TestAttach_ResyncsAcrossRestart(t *testing.T) {
 	var mu sync.Mutex
 	epoch, head, reported := "e1", uint64(5), uint64(5)
@@ -132,11 +123,11 @@ func TestAttach_ResyncsAcrossRestart(t *testing.T) {
 	if err != nil || cur != 5 || ep != "e1" {
 		t.Fatalf("first page: cursor=%d epoch=%q err=%v", cur, ep, err)
 	}
-	set("e1", 5, 3) // same epoch, a lower cursor: malformed, ignored
+	set("e1", 5, 3)
 	if _, cur, _, _ = attachFetchActivityFiltered(ctx, httpc, srv.URL, "", cur, ep, ""); cur != 5 {
 		t.Fatalf("within one epoch the cursor regressed to %d", cur)
 	}
-	set("e2", 2, 2) // restarted
+	set("e2", 2, 2)
 	evs, cur, ep, err := attachFetchActivityFiltered(ctx, httpc, srv.URL, "", cur, ep, "")
 	if err != nil || len(evs) != 2 || cur != 2 || ep != "e2" {
 		t.Fatalf("after restart: %d events cursor=%d epoch=%q err=%v, want 2/2/e2", len(evs), cur, ep, err)
@@ -148,19 +139,16 @@ func TestAttach_BearerTokenEnforced(t *testing.T) {
 	srv := fakeHub(t, "sekret", []attachEvent{{Seq: 1, At: "2026-06-18T10:00:00Z", Kind: "final"}})
 	httpc := srv.Client()
 
-	// Wrong/missing token → 401 surfaced as an error.
 	if _, _, err := attachFetchActivity(ctx, httpc, srv.URL, "", 0); err == nil {
 		t.Error("missing token should 401")
 	}
 	if _, _, err := attachFetchActivity(ctx, httpc, srv.URL, "wrong", 0); err == nil {
 		t.Error("wrong token should 401")
 	}
-	// Correct token → ok.
 	got, _, err := attachFetchActivity(ctx, httpc, srv.URL, "sekret", 0)
 	if err != nil || len(got) != 1 {
 		t.Errorf("correct token: %d events err=%v, want 1/nil", len(got), err)
 	}
-	// Status probe honors the token too.
 	if _, err := attachFetchStatus(ctx, httpc, srv.URL, "sekret"); err != nil {
 		t.Errorf("status with token: %v", err)
 	}
@@ -177,7 +165,6 @@ func TestAttach_BaseURLResolution(t *testing.T) {
 			t.Errorf("attachBaseURL(%q)=%q want %q", in, got, want)
 		}
 	}
-	// Empty arg → falls back to the configured/default dashboard addr.
 	if got := attachBaseURL("", &launchConfig{}); !strings.HasPrefix(got, "http://") {
 		t.Errorf("empty arg should default to the local dashboard addr, got %q", got)
 	}
@@ -190,13 +177,11 @@ func TestAttach_FormatEvent(t *testing.T) {
 			t.Errorf("format missing %q: %q", want, line)
 		}
 	}
-	// A scheduled job's tool is named cron:<tool>, as the TUI names it.
 	if line := formatAttachEvent(attachEvent{Kind: "tool_call", Source: "cron", Agent: "tenant-cron", Tool: "web_search"}); !strings.Contains(line, "[cron:web_search]") {
 		t.Errorf("cron tool line = %q", line)
 	}
 }
 
-// attachFetchActivity is attachFetchActivityFiltered with no epoch or filter.
 func attachFetchActivity(ctx context.Context, httpc *http.Client, base, token string, since uint64) ([]attachEvent, uint64, error) {
 	evs, next, _, err := attachFetchActivityFiltered(ctx, httpc, base, token, since, "", "")
 	return evs, next, err

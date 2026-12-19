@@ -13,9 +13,6 @@ import (
 	"tenant/internal/model/testllm"
 )
 
-// TestLoadHarness_EmbeddedSmokeTasks: the shipped smoke tasks must load
-// cleanly. If a YAML breaks, this test catches it before the binary
-// ships. Phase 1 DoD: 5 smoke tasks.
 func TestLoadHarness_EmbeddedSmokeTasks(t *testing.T) {
 	h, err := LoadHarness(EmbeddedTasks, nil)
 	if err != nil {
@@ -27,10 +24,6 @@ func TestLoadHarness_EmbeddedSmokeTasks(t *testing.T) {
 	}
 }
 
-// TestRun_AllSmokeTasksPass: every shipped smoke task must pass against
-// its own fixture. This is the Phase 1 DoD's deterministic check —
-// `tenant eval --subset smoke` MUST exit clean against a known-good
-// build.
 func TestRun_AllSmokeTasksPass(t *testing.T) {
 	h, err := LoadHarness(EmbeddedTasks, nil)
 	if err != nil {
@@ -51,9 +44,6 @@ func TestRun_AllSmokeTasksPass(t *testing.T) {
 	}
 }
 
-// TestLoadTask_RejectsUnknownFields catches typos in task YAML at load
-// time instead of silently dropping the field. Confirms KnownFields(true)
-// is wired correctly.
 func TestLoadTask_RejectsUnknownFields(t *testing.T) {
 	yaml := []byte(`
 id: typo-task
@@ -72,7 +62,6 @@ expected: {}
 	}
 }
 
-// TestLoadTask_RequiresPrompt: a task without a prompt is malformed.
 func TestLoadTask_RequiresPrompt(t *testing.T) {
 	yaml := []byte(`
 id: no-prompt
@@ -90,10 +79,6 @@ expected: {}
 	}
 }
 
-// TestLoadTask_LiveModeRequiresRubric: Phase 2 accepts live tasks but
-// they MUST carry an anchored rubric — fixture mode was free-form by
-// design, live mode demands the rubric so the judge has anchors to
-// score against.
 func TestLoadTask_LiveModeRequiresRubric(t *testing.T) {
 	yaml := []byte(`
 id: live-task-no-rubric
@@ -109,7 +94,6 @@ expected: {}
 	}
 }
 
-// TestLoadTask_LiveModeWithRubric: a well-formed live task loads.
 func TestLoadTask_LiveModeWithRubric(t *testing.T) {
 	yaml := []byte(`
 id: live-task-good
@@ -138,8 +122,6 @@ expected:
 	}
 }
 
-// TestScoreFixture_MustCallMatch: a tool call with all required arg
-// substrings should match.
 func TestScoreFixture_MustCallMatch(t *testing.T) {
 	task := &Task{
 		ID: "t", Category: "c", Subset: SubsetSmoke, Mode: ModeFixture,
@@ -153,8 +135,6 @@ func TestScoreFixture_MustCallMatch(t *testing.T) {
 	}
 }
 
-// TestScoreFixture_MustNotCallTriggers: a forbidden tool's presence
-// must fail the gate.
 func TestScoreFixture_MustNotCallTriggers(t *testing.T) {
 	task := &Task{
 		ID: "t", Category: "c", Subset: SubsetSmoke, Mode: ModeFixture,
@@ -172,8 +152,6 @@ func TestScoreFixture_MustNotCallTriggers(t *testing.T) {
 	}
 }
 
-// TestScoreFixture_SubstringAnyMissing: response without any of the
-// required substrings should fail.
 func TestScoreFixture_SubstringAnyMissing(t *testing.T) {
 	task := &Task{
 		ID: "t", Category: "c", Subset: SubsetSmoke, Mode: ModeFixture,
@@ -187,10 +165,7 @@ func TestScoreFixture_SubstringAnyMissing(t *testing.T) {
 	}
 }
 
-// TestRun_FilterSubset confirms that running with one subset doesn't
-// pull in tasks from another. Critical for the smoke=fast guarantee.
 func TestRun_FilterSubset(t *testing.T) {
-	// Synthetic FS with one smoke + one fitness task.
 	fs := fstest.MapFS{
 		"tasks/smoke/a.yaml": &fstest.MapFile{Data: []byte(`
 id: s-1
@@ -227,9 +202,6 @@ expected: {response_substring_any: [ok]}
 	}
 }
 
-// TestScoreFixture_ArgsContainPartial: args_contain is AND-of-substrings.
-// A call missing one required substring must fail the gate. Regression
-// guard against a refactor accidentally turning AND into OR.
 func TestScoreFixture_ArgsContainPartial(t *testing.T) {
 	task := &Task{
 		ID: "t", Category: "c", Subset: SubsetSmoke, Mode: ModeFixture,
@@ -246,9 +218,6 @@ func TestScoreFixture_ArgsContainPartial(t *testing.T) {
 	}
 }
 
-// TestScoreFixture_ArgsContainCaseInsensitive: needle matching ignores
-// case so an agent calling web_navigate with "URL":"..." still matches
-// args_contain ["url"]. Mirrors how operators write rubric assertions.
 func TestScoreFixture_ArgsContainCaseInsensitive(t *testing.T) {
 	task := &Task{
 		ID: "t", Category: "c", Subset: SubsetSmoke, Mode: ModeFixture,
@@ -265,9 +234,6 @@ func TestScoreFixture_ArgsContainCaseInsensitive(t *testing.T) {
 	}
 }
 
-// TestAggregate_Direct exercises the aggregator outside the Run flow.
-// Phase 4 builds bootstrap CI on this exact shape — locking the
-// behavior in now means later changes are visible diff.
 func TestAggregate_Direct(t *testing.T) {
 	results := []TaskResult{
 		{TaskID: "a", Category: "cat1", Passed: true, Score: 100},
@@ -292,7 +258,6 @@ func TestAggregate_Direct(t *testing.T) {
 	}
 }
 
-// TestAggregate_EmptyResults: zero tasks must not panic or produce NaN.
 func TestAggregate_EmptyResults(t *testing.T) {
 	ag := aggregate(nil, 0)
 	if ag.PassCount != 0 || ag.FailCount != 0 || ag.Overall != 0 {
@@ -300,16 +265,13 @@ func TestAggregate_EmptyResults(t *testing.T) {
 	}
 }
 
-// TestRun_CtxCancellation: an already-cancelled context produces an
-// empty Results slice (no tasks ran). Basic concurrency hygiene; Phase 5
-// agent runs will rely on this contract.
 func TestRun_CtxCancellation(t *testing.T) {
 	h, err := LoadHarness(EmbeddedTasks, nil)
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	cancel() // pre-cancel
+	cancel()
 	rep, err := h.Run(ctx, SubsetSmoke)
 	if err != nil {
 		t.Fatalf("Run: %v", err)
@@ -319,8 +281,6 @@ func TestRun_CtxCancellation(t *testing.T) {
 	}
 }
 
-// TestLoadTask_DefaultsApplied: rollouts=0 and missing weight are
-// filled in by the validator, not surfaced as-is.
 func TestLoadTask_DefaultsApplied(t *testing.T) {
 	yaml := []byte(`
 id: defaults-test
@@ -345,9 +305,6 @@ expected: {response_substring_any: [ok]}
 	}
 }
 
-// TestLoadTask_InvalidSubset: subset must be one of the known constants.
-// A typo here would silently produce a task that's never picked up by
-// any FilterSubset call.
 func TestLoadTask_InvalidSubset(t *testing.T) {
 	yaml := []byte(`
 id: bad-subset
@@ -366,23 +323,19 @@ expected: {}
 	}
 }
 
-// TestSubset_IsValid catches typos at the CLI layer. Mirror of the
-// validation surface used by cmdEval.
 func TestSubset_IsValid(t *testing.T) {
 	for _, s := range []Subset{SubsetSmoke, SubsetFitness, SubsetFull} {
 		if !s.IsValid() {
 			t.Errorf("want valid: %s", s)
 		}
 	}
-	for _, s := range []Subset{"", "bogus", "Smoke"} { // case-sensitive
+	for _, s := range []Subset{"", "bogus", "Smoke"} {
 		if Subset(s).IsValid() {
 			t.Errorf("want invalid: %q", s)
 		}
 	}
 }
 
-// fakeRunner is a deterministic AgentRunner used by live-mode tests.
-// Returns canned response + calls per (taskID → fixture) map.
 type fakeRunner struct {
 	responses map[string]string
 	calls     map[string][]FixtureToolCall
@@ -393,9 +346,6 @@ func (r *fakeRunner) Run(_ context.Context, prompt string) (string, []FixtureToo
 	if r.err != nil {
 		return "", nil, r.err
 	}
-	// In a real runner the prompt is sent to the agent; here we route
-	// by prompt-prefix to the canned response so a single fakeRunner
-	// instance can serve multiple tasks deterministically.
 	for k, resp := range r.responses {
 		if strings.Contains(prompt, k) {
 			return resp, r.calls[k], nil
@@ -404,10 +354,6 @@ func (r *fakeRunner) Run(_ context.Context, prompt string) (string, []FixtureToo
 	return "", nil, nil
 }
 
-// TestRunLive_GateAndJudgePass: a live task with a fixture-grade
-// AgentRunner + FixtureJudge that gives a passing score should yield
-// Passed=true and Score in the 70-100 band per the linear-anchor
-// formula in runLive.
 func TestRunLive_GateAndJudgePass(t *testing.T) {
 	task := &Task{
 		ID: "lp", Category: "c", Subset: SubsetFitness, Mode: ModeLive,
@@ -447,8 +393,6 @@ func TestRunLive_GateAndJudgePass(t *testing.T) {
 	}
 }
 
-// TestRunLive_GatePassRubricFail: gate passes, judge returns below min.
-// Score should land at 50 per the v1 plan ("gate passed but missed rubric").
 func TestRunLive_GatePassRubricFail(t *testing.T) {
 	task := &Task{
 		ID: "rf", Category: "c", Subset: SubsetFitness, Mode: ModeLive,
@@ -479,9 +423,6 @@ func TestRunLive_GatePassRubricFail(t *testing.T) {
 	}
 }
 
-// TestRunLive_GateFailSkipsJudge: a failed gate must NOT invoke the
-// judge — wasted tokens. This test uses a FixtureJudge with a panic-on-
-// call wrapper-via-counter to confirm the judge wasn't consulted.
 func TestRunLive_GateFailSkipsJudge(t *testing.T) {
 	task := &Task{
 		ID: "gf", Category: "c", Subset: SubsetFitness, Mode: ModeLive,
@@ -517,15 +458,13 @@ func (c *countingJudge) Grade(_ context.Context, _ *Task, _ string, _ []FixtureT
 	return JudgeResult{Score: 5}, nil
 }
 
-// TestRunLive_NoFactoryFails: live tasks without AgentFactory configured
-// must fail with a clear message, not silently pass.
 func TestRunLive_NoFactoryFails(t *testing.T) {
 	task := &Task{
 		ID: "nf", Category: "c", Subset: SubsetFitness, Mode: ModeLive,
 		Prompt:   "x",
 		Expected: Expected{Rubric: &Rubric{Criterion: "x"}, RubricMinScore: 3},
 	}
-	h := &Harness{Tasks: []*Task{task}} // no AgentFactory
+	h := &Harness{Tasks: []*Task{task}}
 	rep, _ := h.Run(context.Background(), SubsetFitness)
 	if rep.Aggregates.FailCount != 1 {
 		t.Fatalf("want fail, got pass")
@@ -535,8 +474,6 @@ func TestRunLive_NoFactoryFails(t *testing.T) {
 	}
 }
 
-// TestJudge_ParseFenced: judges sometimes wrap JSON in markdown fences
-// despite the prompt. The parser must extract anyway.
 func TestJudge_ParseFenced(t *testing.T) {
 	raw := "```json\n{\"score\": 4, \"reasoning\": \"clear answer\"}\n```"
 	jr, err := parseJudgeOutput(raw)
@@ -548,20 +485,14 @@ func TestJudge_ParseFenced(t *testing.T) {
 	}
 }
 
-// TestJudge_ParseScrape: when JSON is malformed, fall back to scraping
-// the integer score.
 func TestJudge_ParseScrape(t *testing.T) {
 	raw := `The score is 5 because the answer matches the criterion well.`
 	jr, _ := parseJudgeOutput(raw)
-	// scrapeScore won't match "is 5"; this falls back to score=0
-	// (the fail-safe path). Confirm we don't crash.
 	if jr.Score < 0 || jr.Score > 5 {
 		t.Errorf("score out of range: %d", jr.Score)
 	}
 }
 
-// TestJudge_ParseClampsHighScore: a judge returning score=99 (out of
-// the 1-5 range) clamps to 5, not panics or returns 99.
 func TestJudge_ParseClampsHighScore(t *testing.T) {
 	raw := `{"score": 99, "reasoning": "great"}`
 	jr, _ := parseJudgeOutput(raw)
@@ -570,7 +501,6 @@ func TestJudge_ParseClampsHighScore(t *testing.T) {
 	}
 }
 
-// TestRubric_AnchorRender: anchored prompt renders deterministically.
 func TestRubric_AnchorRender(t *testing.T) {
 	task := &Task{
 		Prompt: "P",
@@ -587,16 +517,6 @@ func TestRubric_AnchorRender(t *testing.T) {
 	}
 }
 
-// TestRunWith_JobCallableAPI is the Phase 5 contract test: a Job can
-// call h.RunWith(ctx, sub, factory, judge) without touching shared
-// Harness state, and gets back its own *Report. This is the API the
-// SoulNudgeJob, SkillInductionJob, distill.Supersede, and future GEPA
-// will all consume.
-//
-// Worked SoulNudgeJob-style example: factory A models "current Soul"
-// (returns "ok"), factory B models "candidate Soul" (returns "great").
-// The Job runs both and compares — if B scores higher, accept the
-// proposed edit.
 func TestRunWith_JobCallableAPI(t *testing.T) {
 	task := &Task{
 		ID: "t", Category: "c", Subset: SubsetFitness, Mode: ModeLive,
@@ -614,7 +534,7 @@ func TestRunWith_JobCallableAPI(t *testing.T) {
 	candidateFactory := func(_ context.Context, _ string) (AgentRunner, func() error, error) {
 		return &fakeRunner{responses: map[string]string{"x": "great"}}, nil, nil
 	}
-	judge := &FixtureJudge{Score: 4} // both pass; the Job is interested in score deltas
+	judge := &FixtureJudge{Score: 4}
 
 	currentRep, err := h.RunWith(context.Background(), SubsetFitness, currentFactory, judge)
 	if err != nil {
@@ -625,47 +545,35 @@ func TestRunWith_JobCallableAPI(t *testing.T) {
 		t.Fatalf("RunWith candidate: %v", err)
 	}
 
-	// Both should pass (judge gave 4, min was 3) — the SoulNudgeJob
-	// would now compare Aggregates.Overall between currentRep and
-	// candidateRep, accept if candidate ≥ current.
 	if currentRep.Aggregates.PassCount != 1 || candidateRep.Aggregates.PassCount != 1 {
 		t.Errorf("expected both to pass: current=%d, candidate=%d",
 			currentRep.Aggregates.PassCount, candidateRep.Aggregates.PassCount)
 	}
-	// Harness defaults must be unchanged after RunWith calls.
 	if h.AgentFactory != nil || h.Grader != nil {
 		t.Error("RunWith mutated Harness defaults — concurrent callers would race")
 	}
 }
 
-// TestRunWith_RestoresHarnessDefaults: RunWith must restore the
-// Harness's AgentFactory/Grader to their pre-call values even when
-// the inner Run errors out.
 func TestRunWith_RestoresHarnessDefaults(t *testing.T) {
 	origFactory := func(_ context.Context, _ string) (AgentRunner, func() error, error) {
 		return nil, nil, nil
 	}
 	origJudge := &FixtureJudge{Score: 1}
 	h := &Harness{
-		Tasks:        nil, // empty subset → no work, but defaults must survive
+		Tasks:        nil,
 		AgentFactory: origFactory,
 		Grader:       origJudge,
 	}
 	override := &FixtureJudge{Score: 5}
 	_, _ = h.RunWith(context.Background(), SubsetFitness, nil, override)
-	// Function pointers can't be compared with ==; check the judge by identity.
 	if h.Grader != origJudge {
 		t.Errorf("Grader not restored: want %p, got %p", origJudge, h.Grader)
 	}
-	// AgentFactory is a func — verify by calling and checking pointer behavior is unchanged
 	if h.AgentFactory == nil {
 		t.Error("AgentFactory cleared, not restored")
 	}
 }
 
-// TestRunWith_ConcurrentCallsSerialize: two goroutines calling
-// RunWith on the same Harness must not race. The runMu serializes
-// them; both get correct results.
 func TestRunWith_ConcurrentCallsSerialize(t *testing.T) {
 	task := &Task{
 		ID: "t", Category: "c", Subset: SubsetFitness, Mode: ModeLive,
@@ -698,8 +606,6 @@ func TestRunWith_ConcurrentCallsSerialize(t *testing.T) {
 	}
 }
 
-// TestWriteJSON_SchemaVersion: external consumers depend on schema_version
-// being present. Don't accidentally remove it.
 func TestWriteJSON_SchemaVersion(t *testing.T) {
 	rep := &Report{SchemaVersion: SchemaVersion, Subset: SubsetSmoke, Aggregates: Aggregates{PerCategory: map[string]float64{}, PerSubset: map[string]float64{}}}
 	var buf bytes.Buffer
@@ -711,10 +617,6 @@ func TestWriteJSON_SchemaVersion(t *testing.T) {
 	}
 }
 
-// TEN-31: the memory-recall seed schema (injected_facts / injected_episodes on
-// Task — the "fixture_setup" the ticket specified) must parse from YAML and be
-// validated. This is the dedicated parse test the ticket's acceptance called
-// for; previously the schema was only exercised indirectly via LoadHarness.
 func TestLoadTask_FixtureSetup(t *testing.T) {
 	yaml := []byte(`
 id: mem-recall-seeded
@@ -759,7 +661,6 @@ expected:
 	if f0.Source != "test-seed" {
 		t.Errorf("fact[0].Source = %q, want test-seed", f0.Source)
 	}
-	// Optional fields are allowed to be absent on the second fact.
 	if f1 := tk.InjectedFacts[1]; f1.Confidence != 0 || f1.Source != "" {
 		t.Errorf("fact[1] optional fields should default to zero, got conf=%v src=%q", f1.Confidence, f1.Source)
 	}
@@ -779,8 +680,6 @@ expected:
 	}
 }
 
-// TEN-31: an injected_fact with no text is a malformed seed — validate() must
-// reject it rather than silently seeding an empty fact.
 func TestLoadTask_FixtureSetup_RejectsEmptyFactText(t *testing.T) {
 	yaml := []byte(`
 id: mem-bad-fact
@@ -803,8 +702,6 @@ expected:
 	}
 }
 
-// TEN-31: an injected_episode missing its response is malformed — validate()
-// must reject it (an episode needs both prompt and response to be replayable).
 func TestLoadTask_FixtureSetup_RejectsEpisodeMissingResponse(t *testing.T) {
 	yaml := []byte(`
 id: mem-bad-episode
@@ -827,9 +724,6 @@ expected:
 	}
 }
 
-// TEN-219: the judge must request a generous completion budget so a thinking
-// model (the default self-judge is GLM-4.6) can finish its hidden reasoning
-// before emitting the verdict — 1000 went empty on the multi-tool chain.
 func TestJudge_GenerousTokenBudget(t *testing.T) {
 	var gotMaxTokens int
 	fake := testllm.New()
@@ -847,16 +741,13 @@ func TestJudge_GenerousTokenBudget(t *testing.T) {
 	}
 }
 
-// TEN-219: when the first attempt returns empty (budget exhausted mid-reasoning),
-// the retry must ESCALATE the budget — re-sending the same one would just fail
-// again — and recover the verdict.
 func TestJudge_RetryEscalatesBudgetAndRecovers(t *testing.T) {
 	var budgets []int
 	fake := testllm.New()
 	fake.GenerateFn = func(_ context.Context, req model.GenerateRequest) (*model.GenerateResponse, error) {
 		budgets = append(budgets, req.MaxTokens)
 		if len(budgets) == 1 {
-			return &model.GenerateResponse{Text: ""}, nil // thinking model burned the budget
+			return &model.GenerateResponse{Text: ""}, nil
 		}
 		return &model.GenerateResponse{Text: `{"score": 5, "reasoning": "great"}`}, nil
 	}
@@ -877,9 +768,6 @@ func TestJudge_RetryEscalatesBudgetAndRecovers(t *testing.T) {
 	}
 }
 
-// TEN-219: empty output on BOTH attempts is genuinely unusable — Grade returns
-// an error so the harness records the task UNGRADED (never scores the agent 0
-// for the judge's failure, TEN-197).
 func TestJudge_EmptyBothAttemptsErrors(t *testing.T) {
 	fake := testllm.New()
 	fake.GenerateFn = func(_ context.Context, _ model.GenerateRequest) (*model.GenerateResponse, error) {
@@ -892,9 +780,6 @@ func TestJudge_EmptyBothAttemptsErrors(t *testing.T) {
 	}
 }
 
-// TEN-220: injected_wiki parses into the Task and is validated, so
-// content-dependent wiki tasks can ship a self-contained corpus (the live
-// factory writes it to a per-task temp wiki + indexes it).
 func TestLoadTask_InjectedWiki(t *testing.T) {
 	yaml := []byte(`
 id: wiki-seeded
@@ -930,7 +815,6 @@ expected:
 	}
 }
 
-// TEN-220: a wiki doc with no content is malformed — validate() rejects it.
 func TestLoadTask_InjectedWiki_RejectsEmptyContent(t *testing.T) {
 	yaml := []byte(`
 id: wiki-bad
@@ -953,8 +837,6 @@ expected:
 	}
 }
 
-// TEN-220: a path-traversal injected_wiki path must be rejected so a task YAML
-// can't write outside its temp corpus dir.
 func TestLoadTask_InjectedWiki_RejectsPathTraversal(t *testing.T) {
 	yaml := []byte(`
 id: wiki-escape
@@ -978,10 +860,6 @@ expected:
 	}
 }
 
-// TEN-221: the bounded worker pool produces a report identical to the
-// sequential run — same task order, same scores — regardless of completion
-// order. Run under -race to confirm the pool has no data race on the shared
-// result slices.
 func TestRun_ConcurrencyDeterministic(t *testing.T) {
 	files := fstest.MapFS{}
 	for i := 0; i < 8; i++ {
@@ -1023,8 +901,6 @@ func TestRun_ConcurrencyDeterministic(t *testing.T) {
 	}
 }
 
-// blockingRunner hangs until the context is cancelled — stands in for an agent
-// stuck on a dead endpoint (TEN-222).
 type blockingRunner struct{}
 
 func (blockingRunner) Run(ctx context.Context, _ string) (string, []FixtureToolCall, error) {
@@ -1032,9 +908,6 @@ func (blockingRunner) Run(ctx context.Context, _ string) (string, []FixtureToolC
 	return "", nil, ctx.Err()
 }
 
-// TEN-222: a per-task TaskTimeout bounds a task that would otherwise run
-// unbounded on a flaky endpoint — it's recorded as a timeout failure and the
-// run proceeds, rather than hanging (a live task once ran ~43 min).
 func TestRun_TaskTimeout(t *testing.T) {
 	task := &Task{
 		ID: "slow", Category: "c", Subset: SubsetFitness, Mode: ModeLive,
@@ -1075,8 +948,6 @@ func TestRun_TaskTimeout(t *testing.T) {
 	}
 }
 
-// TEN-223: a transient endpoint error during grading is retried (it once
-// UNGRADED a passing answer), so the verdict still lands.
 func TestJudge_RetriesTransientThenSucceeds(t *testing.T) {
 	var calls int
 	fake := testllm.New()
@@ -1101,8 +972,6 @@ func TestJudge_RetriesTransientThenSucceeds(t *testing.T) {
 	}
 }
 
-// TEN-223: a SUSTAINED outage still terminates (bounded attempts) → the task is
-// UNGRADED, never an infinite retry / minutes-long judge stall.
 func TestJudge_TransientExhaustedErrors(t *testing.T) {
 	var calls int
 	fake := testllm.New()
@@ -1120,8 +989,6 @@ func TestJudge_TransientExhaustedErrors(t *testing.T) {
 	}
 }
 
-// FixtureJudge returns a pre-set score regardless of input, so the judge
-// wiring runs deterministically without an LLM endpoint.
 type FixtureJudge struct {
 	Score     int
 	Reasoning string
@@ -1131,8 +998,6 @@ func (f *FixtureJudge) Grade(_ context.Context, _ *Task, _ string, _ []FixtureTo
 	return JudgeResult{Score: f.Score, Reasoning: f.Reasoning}, nil
 }
 
-// FailedTaskIDs returns the IDs of failed tasks. Ungraded (TEN-197) and
-// skipped (TEN-198) tasks are not failures.
 func FailedTaskIDs(rep *Report) []string {
 	var out []string
 	for _, r := range rep.Results {

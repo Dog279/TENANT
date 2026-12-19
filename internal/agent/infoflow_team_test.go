@@ -15,10 +15,6 @@ import (
 	"tenant/internal/plugins/web"
 )
 
-// TEN-336 bypasses of the TEN-311 sensitive-egress gate.
-
-// A secret percent-encoded byte by byte plus one malformed escape used to slip
-// through: both unescapers failed on "%zz", so no decoded form was checked.
 func TestSensitiveEgress_PercentEncodingWithAMalformedEscapeIsBlocked(t *testing.T) {
 	osRead := toolSpec(t, osys.NewDispatcher(nil, osys.Policy{}).Tools(), "os_read_file")
 	webSearch := toolSpec(t, web.NewDispatcher(nil, web.Policy{}, "").Tools(), "web_search")
@@ -37,9 +33,6 @@ func TestSensitiveEgress_PercentEncodingWithAMalformedEscapeIsBlocked(t *testing
 	}
 }
 
-// A parent could embed a secret in a spawned task, and the fresh child, with
-// no provenance of its own, could send it out unchecked. spawn_agent is
-// outbound now, and the approved flow seeds the child's tracker.
 func TestSensitiveEgress_SpawnHandsTheFlowToTheChild(t *testing.T) {
 	osRead := toolSpec(t, osys.NewDispatcher(nil, osys.Policy{}).Tools(), "os_read_file")
 	spawn := model.ToolSpec{
@@ -94,9 +87,6 @@ func TestSensitiveEgress_SpawnHandsTheFlowToTheChild(t *testing.T) {
 	}
 }
 
-// A child could return a file secret through team_await, and the parent, with
-// an unlabelled result, could send it out. The awaited result now carries the
-// flow the child's answer quotes: the parent labels and tracks it.
 func TestSensitiveEgress_AwaitedResultCarriesTheChildsFlow(t *testing.T) {
 	osRead := toolSpec(t, osys.NewDispatcher(nil, osys.Policy{}).Tools(), "os_read_file")
 	child, cfake, _, _ := buildAgentWithEgress(t, model.Profile{}, []model.ToolSpec{osRead}, &recordingDispatcher{}, nil)
@@ -152,8 +142,6 @@ func TestSensitiveEgress_AwaitedResultCarriesTheChildsFlow(t *testing.T) {
 	}
 }
 
-// scriptCalls makes the fake model emit each call in turn, one per step, then
-// finish.
 func scriptCalls(fake *testllm.Fake, calls ...model.ToolCall) {
 	step := 0
 	fake.GenerateFn = func(context.Context, model.GenerateRequest) (*model.GenerateResponse, error) {

@@ -32,10 +32,6 @@ func freeLoopback(t *testing.T) string {
 	return addr
 }
 
-// A callback without the sign-in's state is refused and changes nothing,
-// whether it carries a code or an error: any web page can make the browser
-// open the address (REVSEC-6, TEN-440). The real callback then completes the
-// sign-in, and a busy port fails at once instead of hanging.
 func TestLoginIgnoresForgedCallbacks(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()

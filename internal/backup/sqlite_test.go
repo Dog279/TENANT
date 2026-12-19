@@ -35,7 +35,6 @@ func TestSnapshotSQLiteWhileAWriterIsActive(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Keep writing while the snapshot runs.
 	var wg sync.WaitGroup
 	stop := make(chan struct{})
 	wg.Add(1)
@@ -128,7 +127,6 @@ func TestIntegrityCheckCatchesCorruption(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Scribble over a page past the header.
 	for i := 4096 * 2; i < 4096*2+512 && i < len(data); i++ {
 		data[i] ^= 0x5a
 	}
@@ -140,8 +138,6 @@ func TestIntegrityCheckCatchesCorruption(t *testing.T) {
 	}
 }
 
-// An index that disagrees with its table makes integrity_check report rows
-// instead of failing outright, the quieter kind of damage.
 func TestIntegrityCheckReportsInconsistentIndex(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "idx.db")

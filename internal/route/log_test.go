@@ -94,13 +94,10 @@ func TestEngineRecordsClassifierFailure(t *testing.T) {
 	}
 }
 
-// installCapture captures the events for the test, each with the trace of
-// the context it was written under.
 func installCapture(t *testing.T) *eventtest.Recorder {
 	return eventtest.Capture(t, func(ctx context.Context, e *event.Event) { e.Corr.TraceID = runtrace.IDFromContext(ctx) })
 }
 
-// of returns the events of d, each as its data by key.
 func of(c *eventtest.Recorder, d *event.Def) []map[string]any {
 	var out []map[string]any
 	for _, e := range c.Events() {
@@ -115,8 +112,6 @@ func of(c *eventtest.Recorder, d *event.Def) []map[string]any {
 	return out
 }
 
-// Every decision writes a route event carrying its decision_id and the turn's
-// trace; a decision the log file can't take is kept in memory and reported.
 func TestEngineDecisionEventsAndLogFailure(t *testing.T) {
 	c := installCapture(t)
 	classifier := classifierFunc(func(context.Context, string) (route.Signal, error) {
@@ -144,8 +139,6 @@ func TestEngineDecisionEventsAndLogFailure(t *testing.T) {
 	}
 }
 
-// A decision says which classifier it asked, where it took how long: on the
-// record, in its summary (the feed's route line) and on its event (TEN-340).
 func TestDecisionSaysWhichClassifier(t *testing.T) {
 	c := installCapture(t)
 	down := false
@@ -170,14 +163,12 @@ func TestDecisionSaysWhichClassifier(t *testing.T) {
 	if ev := of(c, route.DecideFailed); len(ev) != 1 || ev[0]["endpoint"] != "10.0.0.5:11434" || !strings.HasSuffix(d.Summary(), via) {
 		t.Fatalf("failed decision event = %v, summary %q", ev, d.Summary())
 	}
-	// A decision that asked no classifier names none.
 	skipped := route.Decision{Mode: route.ModeShadow, Status: route.StatusSkipped, EstTokens: 5000}
 	if strings.Contains(skipped.Summary(), "via") {
 		t.Fatalf("skipped summary = %q", skipped.Summary())
 	}
 }
 
-// A classifier failure is a warning that the turn fell back to the planner.
 func TestEngineClassifierFailureIsAWarning(t *testing.T) {
 	c := installCapture(t)
 	engine := route.NewEngine(classifierFunc(func(context.Context, string) (route.Signal, error) {

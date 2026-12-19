@@ -20,9 +20,6 @@ func field(e *event.Event, key string) any {
 	return nil
 }
 
-// Each job run is an activity: start, its outcome with the runs it learned
-// from, and stop; what the job logs belongs to it; a failed run is a fail
-// event at error.
 func TestJobRunsAreActivities(t *testing.T) {
 	r := eventtest.Capture(t)
 	s := improve.NewScheduler()

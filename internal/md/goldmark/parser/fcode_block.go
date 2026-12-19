@@ -13,8 +13,6 @@ type fencedCodeBlockParser struct {
 
 var defaultFencedCodeBlockParser = &fencedCodeBlockParser{}
 
-// NewFencedCodeBlockParser returns a new BlockParser that
-// parses fenced code blocks.
 func NewFencedCodeBlockParser() BlockParser {
 	return defaultFencedCodeBlockParser
 }
@@ -91,11 +89,10 @@ func (b *fencedCodeBlockParser) Continue(node ast.Node, reader text.Reader, pc C
 		padding = 0
 	}
 	seg := text.NewSegmentPadding(segment.Start+pos, segment.Stop, padding)
-	// if code block line starts with a tab, keep a tab as it is.
 	if padding != 0 {
 		preserveLeadingTabInCodeBlock(&seg, reader, fdata.indent)
 	}
-	seg.ForceNewline = true // EOF as newline
+	seg.ForceNewline = true
 	node.(*ast.CodeBlock).Value.AppendSegment(seg)
 	reader.AdvanceToEOL()
 	return Continue | NoChildren

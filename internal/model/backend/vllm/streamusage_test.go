@@ -14,19 +14,10 @@ import (
 	"tenant/internal/model"
 )
 
-// usageServer streams as vLLM 0.30 and Ollama 0.40 do (tried 2026-12-08): the
-// token counts come in one more frame, with no choices, and only when the
-// request's stream_options asked for them. all counts the chat requests it
-// got and asked the ones that carried stream_options.
 type usageServer struct {
-	// refuse answers 400 to a request that carries stream_options: a server
-	// that takes an unknown field for a bad request.
-	refuse bool
-	// fail answers 400 to every chat request after the first failAfter.
-	fail      bool
-	failAfter int32
-	// failWith is the message of such a 400; "%s" in it becomes "with" or
-	// "without", by whether the request carried stream_options.
+	refuse     bool
+	fail       bool
+	failAfter  int32
 	failWith   string
 	all, asked atomic.Int32
 }
@@ -74,8 +65,6 @@ func (s *usageServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// streamed takes one streamed reply whole: its text and the usage its last
-// chunk carried.
 func streamed(t *testing.T, llm model.LLM) (text string, usage *model.Usage, err error) {
 	t.Helper()
 	ch, err := llm.GenerateStream(context.Background(), model.GenerateRequest{Messages: []model.Message{{Role: "user", Content: "hi"}}})
@@ -94,9 +83,6 @@ func streamed(t *testing.T, llm model.LLM) (text string, usage *model.Usage, err
 	return text, usage, nil
 }
 
-// A streamed reply carries its token counts only when the request asked, so
-// the request asks (TEN-626: every streamed turn was recorded with zero
-// tokens). A request that is not streamed does not carry the field.
 func TestVLLM_GenerateStreamAsksForTokenCounts(t *testing.T) {
 	srv := &usageServer{}
 	ts := httptest.NewServer(srv)
@@ -123,9 +109,6 @@ func TestVLLM_GenerateStreamAsksForTokenCounts(t *testing.T) {
 	}
 }
 
-// A server that refuses a request for its stream_options is asked once more
-// without, and not sent the field again: the turn is answered, without
-// counts, and at the cost of one request.
 func TestVLLM_GenerateStreamServerRefusesStreamOptions(t *testing.T) {
 	srv := &usageServer{refuse: true}
 	ts := httptest.NewServer(srv)
@@ -147,9 +130,6 @@ func TestVLLM_GenerateStreamServerRefusesStreamOptions(t *testing.T) {
 	}
 }
 
-// A refusal is the request's own when the server refuses it without the
-// field too: the caller gets the first refusal, and the next request asks
-// again.
 func TestVLLM_GenerateStreamRefusalOfTheRequestItself(t *testing.T) {
 	srv := &usageServer{fail: true, failWith: `{"error":{"message":"bad request, sent %s the field"}}`}
 	ts := httptest.NewServer(srv)
@@ -171,8 +151,6 @@ func TestVLLM_GenerateStreamRefusalOfTheRequestItself(t *testing.T) {
 	}
 }
 
-// Once the server has answered a request that carried the field, a 400 is
-// about the request and costs one request, as before.
 func TestVLLM_GenerateStreamRefusalAfterAnAnswerIsNotTriedAgain(t *testing.T) {
 	srv := &usageServer{fail: true, failAfter: 1, failWith: `{"error":{"message":"bad request"}}`}
 	ts := httptest.NewServer(srv)
@@ -190,8 +168,6 @@ func TestVLLM_GenerateStreamRefusalAfterAnAnswerIsNotTriedAgain(t *testing.T) {
 	}
 }
 
-// A context overflow is a 400 too, and is never the field's fault: it goes
-// to the caller at once, which compacts and asks again.
 func TestVLLM_GenerateStreamOverflowIsNotTriedAgain(t *testing.T) {
 	srv := &usageServer{fail: true, failWith: `{"error":{"message":"This model's maximum context length is 4096 tokens"}}`}
 	ts := httptest.NewServer(srv)

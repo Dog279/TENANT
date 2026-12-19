@@ -8,8 +8,6 @@ import (
 	"tenant/internal/logs/event/eventtest"
 )
 
-// Accepting, enabling, disabling and forgetting a skill are events, and
-// skill_history records each, like any other change (TEN-394).
 func TestStateChangesAreEventsAndHistory(t *testing.T) {
 	rec := eventtest.Capture(t)
 	s := mk(t)

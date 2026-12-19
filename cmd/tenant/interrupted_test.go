@@ -15,7 +15,6 @@ import (
 	"tenant/internal/plugins/imessage"
 )
 
-// blockIMsgRunner holds a turn until its context is cancelled.
 type blockIMsgRunner struct{}
 
 func (blockIMsgRunner) Turn(ctx context.Context, _ agent.TurnRequest) (*agent.TurnResult, error) {
@@ -23,10 +22,6 @@ func (blockIMsgRunner) Turn(ctx context.Context, _ agent.TurnRequest) (*agent.Tu
 	return &agent.TurnResult{}, nil
 }
 
-// A turn that Tenant stopping cuts (TEN-499) is recorded in interrupted.json
-// and its channel told within 2 s, on both relays; the next start posts the
-// boot notice once and removes the file; a start after that posts nothing;
-// an entry whose surface has no relay is kept for the start after.
 func TestInterruptedNotice(t *testing.T) {
 	dir := t.TempDir()
 	var stopping atomic.Bool
@@ -70,8 +65,6 @@ func TestInterruptedNotice(t *testing.T) {
 		t.Errorf("imessage entry = %+v", e)
 	}
 
-	// The next start: one notice per entry through its surface; the file
-	// goes once every entry is reported.
 	var posted, notes []string
 	send := map[string]sendFunc{
 		"discord": func(_ context.Context, ch, text string) error {
@@ -98,7 +91,6 @@ func TestInterruptedNotice(t *testing.T) {
 		t.Fatalf("a second start posted again: %q", posted)
 	}
 
-	// No relay for the surface: reported, kept.
 	if err := recordInterrupted(dir, newInterrupted("imessage", "chat1", "8", "later", nil)); err != nil {
 		t.Fatal(err)
 	}

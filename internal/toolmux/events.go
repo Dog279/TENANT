@@ -2,11 +2,6 @@ package toolmux
 
 import "tenant/internal/logs/event"
 
-// The tool mux's own events (TEN-393): bringing paired peers live, and
-// saving the usage counts. What a plugin logs is its own provider's,
-// plugin.<id>; the host writes a plugin's enable and disable from
-// SetOnToggle. An MCP connector's or local server's events are in its own
-// log, mcp.<name> (TEN-387), so the four Connectors events are retired.
 var Events = event.NewProvider("toolmux", "toolmux")
 
 var MCPReauthorized = Events.Event(1001, event.Info, "Connectors", "MCP connector {server} re-authorized", "server").Retired().

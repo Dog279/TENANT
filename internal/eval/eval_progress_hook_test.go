@@ -6,9 +6,6 @@ import (
 	"testing"
 )
 
-// The Progress hook must fire once per completed task with a correct running
-// count, in both the sequential and the concurrent pool paths - it is the
-// Quality page's only window into a multi-hour run.
 func TestHarness_ProgressHook(t *testing.T) {
 	for _, conc := range []int{1, 3} {
 		h, err := LoadHarness(EmbeddedTasks, nil)
@@ -39,7 +36,6 @@ func TestHarness_ProgressHook(t *testing.T) {
 		if total != len(rep.Results) {
 			t.Errorf("conc=%d: reported total %d, want %d", conc, total, len(rep.Results))
 		}
-		// The final count must reach the total regardless of completion order.
 		max := 0
 		for _, c := range counts {
 			if c > max {

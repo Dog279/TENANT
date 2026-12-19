@@ -14,8 +14,6 @@ import (
 
 func envOf(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
 
-// A key from keygen signs in the workflow, and its signature verifies the
-// way a release binary verifies it; keygen never overwrites.
 func TestKeygenCheckSign(t *testing.T) {
 	dir := t.TempDir()
 	keyFile := filepath.Join(dir, "release.key")
@@ -40,7 +38,6 @@ func TestKeygenCheckSign(t *testing.T) {
 	}
 	otherKey, _, _ := ed25519.GenerateKey(nil)
 	otherPub := base64.StdEncoding.EncodeToString(otherKey)
-	// The secret as GitHub may hand it back: with its newline.
 	env := map[string]string{envSecret: string(seed), envPublic: otherPub + "," + pub}
 
 	out.Reset()

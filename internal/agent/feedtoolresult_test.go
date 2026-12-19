@@ -12,9 +12,6 @@ import (
 	"tenant/internal/model"
 )
 
-// TEN-259: tool results that re-enter the model's CONTEXT must be capped so a
-// weak 30B isn't drowned by a 20K web_read / wide SQL dump — while the ARCHIVE
-// keeps the full body. capToolResultForContext is the load-bearing helper.
 func TestCapToolResultForContext(t *testing.T) {
 	big := strings.Repeat("x", 10_000)
 
@@ -35,7 +32,7 @@ func TestCapToolResultForContext(t *testing.T) {
 	})
 
 	t.Run("over cap is truncated and marked", func(t *testing.T) {
-		const maxTokens = 64 // ~256 chars
+		const maxTokens = 64
 		got := capToolResultForContext(big, maxTokens)
 		if len(got) >= len(big) {
 			t.Fatalf("over-cap content must shrink: got %d bytes, input %d", len(got), len(big))
@@ -44,13 +41,13 @@ func TestCapToolResultForContext(t *testing.T) {
 			t.Fatalf("truncated content must carry the marker; got %q", got)
 		}
 		head := got[:strings.Index(got, "\n…[truncated")]
-		if maxChars := maxTokens * 4; len(head) > maxChars { // helper uses ~4 chars/token
+		if maxChars := maxTokens * 4; len(head) > maxChars {
 			t.Fatalf("kept body %d chars exceeds cap %d", len(head), maxChars)
 		}
 	})
 
 	t.Run("never emits invalid UTF-8 at a rune boundary", func(t *testing.T) {
-		multibyte := strings.Repeat("世", 5_000) // 3 bytes each → byte cut lands mid-rune
+		multibyte := strings.Repeat("世", 5_000)
 		got := capToolResultForContext(multibyte, 64)
 		if !utf8.ValidString(got) {
 			t.Fatalf("result must be valid UTF-8 after a mid-rune cut")
@@ -58,10 +55,6 @@ func TestCapToolResultForContext(t *testing.T) {
 	})
 }
 
-// feedToolResult must cap the working-set (context) copy while the cap=0 path
-// stays byte-identical. (Archive nil → archiveEvent is a no-op here; the
-// archive-keeps-full guarantee is structural: feedToolResult passes the full
-// `content` to the archive event and only the working copy through the cap.)
 func TestFeedToolResult_CapsContextCopy(t *testing.T) {
 	ws := working.New()
 	a := &Agent{cfg: Config{Working: ws}}
@@ -112,17 +105,13 @@ func lastMsg(t *testing.T, ws *working.Set) working.Message {
 	return msgs[len(msgs)-1]
 }
 
-// capToolResultForContext is the non-sensitive context view, body and note.
 func capToolResultForContext(content string, maxTokens int) string {
 	body, note := contextView(content, maxTokens, false, "")
 	return body + note
 }
 
-// A cut inside a multi-byte character lands on the character's start, so the
-// bytes shown are an exact prefix and the note's offset is where a range read
-// carries on without losing or repeating a character (TEN-686).
 func TestContextView_CutsOnACharacterBoundary(t *testing.T) {
-	content := "a" + strings.Repeat("世", 100) // the 8-byte limit falls inside the third 世
+	content := "a" + strings.Repeat("世", 100)
 	cases := []struct {
 		name, recallID, wantNote string
 	}{
@@ -146,8 +135,6 @@ func TestContextView_CutsOnACharacterBoundary(t *testing.T) {
 	}
 }
 
-// With a real archive, the working copy is cut and the archive keeps the full
-// body under the call's id, which is what recall reads on from.
 func TestFeedToolResult_ArchivesTheFullBody(t *testing.T) {
 	ws := working.New()
 	w := archive.NewWriter(t.TempDir())
@@ -176,8 +163,6 @@ func TestFeedToolResult_ArchivesTheFullBody(t *testing.T) {
 	}
 }
 
-// Only an empty id or an adapter's per-reply call_<digits> is replaced; a
-// provider's id goes back to it unchanged (TEN-686).
 func TestPerReplyCallID(t *testing.T) {
 	for id, want := range map[string]bool{
 		"": true, "call_0": true, "call_12": true,
@@ -189,16 +174,12 @@ func TestPerReplyCallID(t *testing.T) {
 	}
 }
 
-// A cut ends right after a newline in the limit's last eighth, and the note
-// says through which line, for a tool that pages by line; with no newline
-// there it falls back to the character boundary and leaves the line out
-// (TEN-686).
 func TestContextView_CutsOnALineWhenOneEndsNearTheLimit(t *testing.T) {
 	var b strings.Builder
 	for i := 1; i <= 100; i++ {
-		fmt.Fprintf(&b, "line %04d\n", i) // 10 bytes a line
+		fmt.Fprintf(&b, "line %04d\n", i)
 	}
-	lines := b.String() // 1000 bytes; the 256-byte limit falls inside line 26
+	lines := b.String()
 	body, note := contextView(lines, 64, false, "call_ab12cd34_7")
 	if body != lines[:250] || !strings.HasSuffix(body, "line 0025\n") {
 		t.Fatalf("body ends %q, want it to end after line 25", body[len(body)-12:])
@@ -209,7 +190,6 @@ func TestContextView_CutsOnALineWhenOneEndsNearTheLimit(t *testing.T) {
 	if _, note := contextView(lines, 64, false, ""); note != "\n…[truncated: tool result exceeded the 64-token context cap (250 of 1000 bytes shown, through line 25 of this result). Refine the query or request a specific section to see the rest.]" {
 		t.Fatalf("generic note = %q", note)
 	}
-	// The only newline is far from the limit: the character cut, no line.
 	early := "ab\n" + strings.Repeat("x", 400)
 	body, note = contextView(early, 64, false, "call_1")
 	if len(body) != 256 || strings.Contains(note, "through line") {

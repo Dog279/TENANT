@@ -8,8 +8,6 @@ import (
 	"tenant/internal/secrets"
 )
 
-// TEN-337: the runtime OAuth client file is read through the secrets package,
-// which tightens a copy an older build left loose.
 func TestLoadEmbeddedOAuthTightensALooseClientFile(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "cfg")
 	path := EmbeddedOAuthPath(dir)

@@ -23,9 +23,6 @@ func tinyPNG(t *testing.T) []byte {
 	return b.Bytes()
 }
 
-// TEN-493: a turn may carry images and no text; the request carries them
-// (the test profile has no vision answer yet, so the backend decides: it
-// notes them and starts the probe), and the working set keeps them too.
 func TestTurn_ImageOnly(t *testing.T) {
 	a, fake, w, _ := buildAgent(t, model.Profile{}, nil, agent.DispatcherFunc(func(context.Context, model.ToolCall) (string, bool, error) { return "", false, nil }))
 	var sent []model.Message
@@ -51,8 +48,6 @@ func TestTurn_ImageOnly(t *testing.T) {
 	}
 }
 
-// A tool's image is saved, labelled like its text result, and rides the
-// tool message.
 func TestTurn_ToolImage(t *testing.T) {
 	pic := tinyPNG(t)
 	look := model.ToolSpec{Name: "look", Parameters: json.RawMessage(`{"type":"object"}`),
@@ -89,14 +84,13 @@ func TestTurn_ToolImage(t *testing.T) {
 	}
 }
 
-// An interjection can carry images, which reach the working set.
 func TestInterjectWithImages(t *testing.T) {
 	a, fake, w, _ := buildAgent(t, model.Profile{}, nil, agent.DispatcherFunc(func(context.Context, model.ToolCall) (string, bool, error) { return "", false, nil }))
 	pic := model.Image{Path: "/d/attachments/2026-10/bb.png", MIME: "image/png", Width: 4, Height: 4}
 	fake.GenerateFn = func(context.Context, model.GenerateRequest) (*model.GenerateResponse, error) {
 		return &model.GenerateResponse{Text: "ok"}, nil
 	}
-	a.InterjectWithImages("", []model.Image{pic}) // queued for the next turn's first iteration
+	a.InterjectWithImages("", []model.Image{pic})
 	if _, err := a.Turn(context.Background(), agent.TurnRequest{UserQuery: "hi"}); err != nil {
 		t.Fatal(err)
 	}

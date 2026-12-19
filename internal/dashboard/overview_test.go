@@ -14,20 +14,14 @@ import (
 
 func noRuns(context.Context, time.Time) ([]UsageRun, error) { return nil, nil }
 
-// ovZone is a zone that is not UTC and not the test machine's: a day is the
-// operator's, whatever the records' own time zone.
 var ovZone = time.FixedZone("test", -8*3600)
 
-// ovNow is 15:30 on a Saturday.
 var ovNow = time.Date(2026, 12, 5, 15, 30, 0, 0, ovZone)
 
 func ovAt(day, hour, min int) time.Time {
 	return time.Date(2026, 12, day, hour, min, 0, 0, ovZone).UTC()
 }
 
-// ovRuns is a week of runs: three turns and a sub-agent's run today (one
-// still running, one failed), one turn yesterday, one six days back, one
-// eight days back, and one after "now", which a clock that jumped could leave.
 func ovRuns() []UsageRun {
 	return []UsageRun{
 		{TraceID: "t-old", Source: "tui", StartedAt: time.Date(2026, 11, 27, 9, 0, 0, 0, ovZone), PromptTokens: 9000, CompletionTokens: 900, Outcome: "success", LatencyMS: 1000},
@@ -41,9 +35,6 @@ func ovRuns() []UsageRun {
 	}
 }
 
-// A day's figures are today's, by the hour; a week's and a month's by the
-// day. A sub-agent's run adds its tokens and is no turn of its own; a run
-// still under way is a turn with no time yet; the hours to come are marked.
 func TestOvSummarize(t *testing.T) {
 	u := ovSummarize(ovRuns(), 1, ovNow)
 	if len(u.Buckets) != 24 || u.In != 300000 || u.Out != 35000 || u.Turns != 3 || u.Failed != 1 || u.AvgMS != 61000 {
@@ -101,14 +92,11 @@ func TestOvFormats(t *testing.T) {
 	}
 }
 
-// The chart is a bar an hour or a day, sized against a round scale, with
-// the tallest bar's figure on it and each bar's in its tip and its row.
 func TestOvChartOf(t *testing.T) {
 	c := ovChartOf(ovSummarize(ovRuns(), 1, ovNow), 1, 3, 15)
 	if c.Empty || c.Title != "Today, hour by hour" || len(c.Cols) != 24 || c.Note != "Most tokens at 13:00." {
 		t.Fatalf("today's chart: %q, %d bars, note %q", c.Title, len(c.Cols), c.Note)
 	}
-	// 168,000 is the tallest: the scale is 200,000, a quarter each line.
 	var ticks []string
 	for _, tk := range c.Ticks {
 		ticks = append(ticks, tk.Label)
@@ -126,18 +114,15 @@ func TestOvChartOf(t *testing.T) {
 	if f := c.Cols[16]; !f.Future || f.Tip != "16:00: not yet" || f.In != 0 || f.Out != 0 {
 		t.Errorf("an hour to come: %+v", f)
 	}
-	// 2,000 tokens of 200,000 would be under a pixel: a bar that has any is seen.
 	if c.Cols[15].In != 2 {
 		t.Errorf("a small hour's bar is %d px, want 2", c.Cols[15].In)
 	}
 
-	// No rates: no cost anywhere.
 	c = ovChartOf(ovSummarize(ovRuns(), 7, ovNow), 7, 0, 0)
 	last := c.Cols[6]
 	if c.Title != "Tokens by day, last 7 days" || last.Label != "335K" || last.Side != "r" || last.Cost != "" || strings.Contains(last.Tip, "$") || last.X != "Dec 5" || c.Cols[0].X != "Nov 29" || c.Note != "Most tokens on Dec 5." {
 		t.Errorf("7 days with no rates: %q, last bar %+v, first label %q, note %q", c.Title, last, c.Cols[0].X, c.Note)
 	}
-	// A month names every fifth day, the last one among them.
 	c = ovChartOf(ovSummarize(ovRuns(), 30, ovNow), 30, 0, 0)
 	if c.Cols[29].X != "Dec 5" || c.Cols[28].X != "" || c.Cols[24].X != "Nov 30" || c.Cols[4].X != "Nov 10" {
 		t.Errorf("a month's labels: %q %q %q %q", c.Cols[29].X, c.Cols[28].X, c.Cols[24].X, c.Cols[4].X)
@@ -154,10 +139,6 @@ func overviewServer(runs func(context.Context, time.Time) ([]UsageRun, error), i
 	return s
 }
 
-// The page for a day: the range's figures with the week's beside them, the
-// chart with its table, the in and out bar, and what happened, newest
-// first, in the page's words, each line a link into Logs. A turn is a
-// "task" on the page.
 func TestOverview_Page(t *testing.T) {
 	var asked time.Time
 	s := overviewServer(func(_ context.Context, since time.Time) ([]UsageRun, error) {
@@ -187,8 +168,6 @@ func TestOverview_Page(t *testing.T) {
 			t.Errorf("the day's page lacks %q", want)
 		}
 	}
-	// Yesterday's turn, a week-old one and the one after now are not today's;
-	// an hour to come has no row.
 	for _, not := range []string{"t-yd", "t-wk", "t-next", "<td>16:00</td>", "No rates set"} {
 		if strings.Contains(body, not) {
 			t.Errorf("the day's page shows %q", not)
@@ -215,8 +194,6 @@ func TestOverview_Page(t *testing.T) {
 	}
 }
 
-// With no rate set there is no cost: the tile says so and where to set one,
-// and nothing on the page shows a dollar.
 func TestOverview_NoRatesNoCost(t *testing.T) {
 	body := get(t, overviewServer(func(context.Context, time.Time) ([]UsageRun, error) { return ovRuns(), nil }, 0, 0), "/").Body.String()
 	if !strings.Contains(body, "No rates set") || !strings.Contains(body, `<a href="/agents#limits">Where to set it</a>`) || regexp.MustCompile(`\$[0-9]`).MatchString(body) || strings.Contains(body, "Estimated cost</th>") || strings.Contains(body, "Cost uses your rates") {
@@ -227,8 +204,6 @@ func TestOverview_NoRatesNoCost(t *testing.T) {
 	}
 }
 
-// Without run records the page still stands, with no figures; with none in
-// the range it says so; and one that can't be read shows a plain error.
 func TestOverview_NoFiguresStates(t *testing.T) {
 	bare := get(t, New(Config{}, nil, nil, nil, nil, nil), "/").Body.String()
 	for _, not := range []string{"Tokens today", "hour by hour", "What happened", "Tokens in and out"} {
@@ -254,10 +229,6 @@ func TestOverview_NoFiguresStates(t *testing.T) {
 	}
 }
 
-// What happened also holds the log book's alerts, the approvals a person
-// answered and the fleet's links, each in the page's words: the record's own
-// message is for the log book, and an approval a standing setting gave is
-// every call, not news.
 func TestOverview_FeedSaysTheLogBooksEventsInItsOwnWords(t *testing.T) {
 	_, hub, st := logsBook(t)
 	s := overviewServer(noRuns, 0, 0)
@@ -294,7 +265,6 @@ func TestOverview_FeedSaysTheLogBooksEventsInItsOwnWords(t *testing.T) {
 			t.Errorf("what happened lacks %q", want)
 		}
 	}
-	// (The newest alert's message is the Agent card's tip, as it always was.)
 	for _, not := range []string{"RAW ALERT TEXT</span>", "os_exec", "10.0.0.2", "reset", "from now on", "old connected"} {
 		if strings.Contains(body, not) {
 			t.Errorf("what happened shows %q: a record's own words, a standing setting's approval, or yesterday's", not)
@@ -305,9 +275,6 @@ func TestOverview_FeedSaysTheLogBooksEventsInItsOwnWords(t *testing.T) {
 	}
 }
 
-// "Needs you" lists what waits, each with where to answer it: approvals, a
-// model that can't be reached, alerts, a remote service whose sign-in died,
-// an update's notices and skills to review.
 func TestOverview_NeedsYou(t *testing.T) {
 	s := New(Config{}, nil, nil, nil, nil, nil)
 	s.SetApprovals(&fakeApprovals{pending: []PendingApproval{{ID: "a"}}})
@@ -328,8 +295,6 @@ func TestOverview_NeedsYou(t *testing.T) {
 	}
 }
 
-// The fleet's card is for a master that holds its fleet: a dot a confirmed
-// machine, the ones online first, and the others by name.
 func TestOverview_FleetCard(t *testing.T) {
 	s := New(Config{}, nil, nil, nil, nil, nil)
 	fleet := FleetView{Master: true, Here: true, Machines: []FleetMachine{
@@ -349,7 +314,6 @@ func TestOverview_FleetCard(t *testing.T) {
 	}
 }
 
-// The harness: a busy day with long names, and run records that can't be read.
 func init() {
 	harnessFakes = append(harnessFakes, func(s *Server, mode fakeMode) {
 		s.SetUsage(func(context.Context, time.Time) ([]UsageRun, error) {

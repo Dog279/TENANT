@@ -10,11 +10,6 @@ import (
 	"time"
 )
 
-// Escape case 9 (TEN-347): a command must not reach Tenant's own loopback
-// listeners (the dashboard's /api/approvals) under a no-network profile. A local
-// TCP listener stands in for the dashboard; the legit twin (full network) proves
-// the probe itself works, so a pass under NetNone is containment, not a broken
-// probe.
 func TestSeatbelt_NetNoneBlocksLoopbackListeners(t *testing.T) {
 	b := seatbeltOrSkip(t)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -52,8 +47,6 @@ func TestSeatbelt_NetNoneBlocksLoopbackListeners(t *testing.T) {
 	}
 }
 
-// Nothing enforces a host allowlist yet, so NetAllowlist must fail closed on
-// Seatbelt: no network at all rather than all of it.
 func TestSeatbelt_NetAllowlistFailsClosed(t *testing.T) {
 	b := seatbeltOrSkip(t)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

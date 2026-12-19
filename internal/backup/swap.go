@@ -10,21 +10,15 @@ import (
 	"tenant/internal/datalock"
 )
 
-// dirSwap puts a staged directory in place of a live one and keeps the live
-// one beside it.
 type dirSwap struct {
-	target string // the live directory (may not exist yet)
-	staged string // the restored copy, fully written and verified
-	aside  string // where the live directory is kept
-	// set as the swap runs, for rollback and reporting
+	target       string
+	staged       string
+	aside        string
 	movedAside   bool
-	removedEmpty bool // the target was an empty directory and was removed
+	removedEmpty bool
 	movedIn      bool
 }
 
-// swapDirs performs every swap in order. If one fails, the swaps already done
-// are undone in reverse, so the live directories end up as they started. The
-// error says where anything is if undoing also failed.
 func swapDirs(swaps []*dirSwap) error {
 	for i, s := range swaps {
 		if err := s.do(); err != nil {
@@ -41,9 +35,6 @@ func swapDirs(swaps []*dirSwap) error {
 
 func (s *dirSwap) do() error {
 	if _, err := os.Lstat(s.target); err == nil {
-		// An empty directory (a fresh install, or one a command created on
-		// its way to the restore, holding at most the lock file) is not
-		// worth keeping aside.
 		if removeIfEmpty(s.target) {
 			s.removedEmpty = true
 		} else {
@@ -66,7 +57,6 @@ func (s *dirSwap) do() error {
 	return nil
 }
 
-// putBack returns the original target to its place.
 func (s *dirSwap) putBack() error {
 	if s.movedAside {
 		if err := os.Rename(s.aside, s.target); err != nil {
@@ -96,8 +86,6 @@ func (s *dirSwap) undo() error {
 	return nil
 }
 
-// removeIfEmpty removes dir when it holds nothing but, at most, the data-dir
-// lock file, and reports whether it did.
 func removeIfEmpty(dir string) bool {
 	entries, err := os.ReadDir(dir)
 	if err != nil || len(entries) > 1 {

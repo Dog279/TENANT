@@ -1,20 +1,13 @@
 package tui
 
-// The terminal app's palette, in one place (TEN-514). Every style the panes
-// draw with is a field of palette, picked for a dark or a light terminal at
-// start; the package-level style names the rest of the package uses are set
-// from it, so a colour meaning changes here and nowhere else. The meanings
-// follow the dashboard's: green is on or fine, amber needs you, red is an
-// error or can't be undone, cyan is structure and the primary action.
-
 import "github.com/charmbracelet/lipgloss"
 
 type palette struct {
 	User, Agent, Dim, Tool, Err, OK, Sys lipgloss.Style
 	StatusBar, FeedTitle, Border         lipgloss.Style
 	Heading, Key, Name, OnMark, OffMark  lipgloss.Style
-	Glyph, Rule, Time                    lipgloss.Style // turn blocks: the gutter dot, the rule between turns, time stamps
-	markdown                             mdTheme        // the chat pane's Markdown
+	Glyph, Rule, Time                    lipgloss.Style
+	markdown                             mdTheme
 }
 
 func darkPalette() palette {
@@ -44,8 +37,6 @@ func darkPalette() palette {
 	return p
 }
 
-// lightPalette is the same set read against a light background: darker inks,
-// the same meanings.
 func lightPalette() palette {
 	dim := lipgloss.NewStyle().Foreground(lipgloss.Color("243"))
 	teal := lipgloss.Color("6")
@@ -87,8 +78,6 @@ func lightPalette() palette {
 	return p
 }
 
-// pal is the palette in use. lipgloss asks the terminal for its background;
-// with no terminal (tests, a pipe) it reports dark, the default look.
 var pal = func() palette {
 	if lipgloss.HasDarkBackground() {
 		return darkPalette()
@@ -96,7 +85,6 @@ var pal = func() palette {
 	return lightPalette()
 }()
 
-// The style names the panes and the slash commands draw with.
 var (
 	cUser          = pal.User
 	cAgent         = pal.Agent
@@ -109,16 +97,12 @@ var (
 	feedTitleStyle = pal.FeedTitle
 	paneBorder     = pal.Border
 
-	// List / command formatting: high-contrast so /tools, /help, /skills
-	// are scannable rather than a wall of dim grey.
-	cHeading = pal.Heading // section titles
-	cKey     = pal.Key     // commands, plugin names
-	cName    = pal.Name    // active item name
-	cOnMark  = pal.OnMark  // ● enabled
-	cOffMark = pal.OffMark // ○ disabled
+	cHeading = pal.Heading
+	cKey     = pal.Key
+	cName    = pal.Name
+	cOnMark  = pal.OnMark
+	cOffMark = pal.OffMark
 
-	// chatGutter is the left breathing room for the chat pane so the first
-	// characters don't sit flush against the terminal edge.
 	chatGutter = 2
 	chatPad    = lipgloss.NewStyle().MarginLeft(chatGutter)
 )

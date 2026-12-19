@@ -11,11 +11,6 @@ import (
 	"tenant/internal/model"
 )
 
-// --- controllable fake compactors (no model) ---
-
-// fnCompactor replaces the head with a summary produced by summarize and keeps
-// the last keepTail messages verbatim — the same shape as compress.Compressor,
-// but with a fully controllable summary so we can assert the evaluator's metrics.
 type fnCompactor struct {
 	keepTail  int
 	summarize func(head []working.Message) string
@@ -37,7 +32,6 @@ func (f fnCompactor) Compact(_ context.Context, msgs []working.Message) ([]worki
 	return out, true, nil
 }
 
-// echoSummary preserves every head identifier (a perfect-recall compactor).
 func echoSummary(head []working.Message) string {
 	var b strings.Builder
 	b.WriteString("## Summary (echo)\n")
@@ -48,7 +42,6 @@ func echoSummary(head []working.Message) string {
 	return b.String()
 }
 
-// lossySummary is short and drops all identifiers (a lossy compactor).
 func lossySummary(_ []working.Message) string {
 	return "## Summary\nEarlier turns were summarized; specific details were elided."
 }
@@ -56,7 +49,7 @@ func lossySummary(_ []working.Message) string {
 type noopCompactor struct{}
 
 func (noopCompactor) Compact(_ context.Context, msgs []working.Message) ([]working.Message, bool, error) {
-	return msgs, false, nil // fail-safe / below-threshold: no change
+	return msgs, false, nil
 }
 
 func TestEvaluate_PreservingCompactor(t *testing.T) {
@@ -118,8 +111,6 @@ func TestEvaluate_NoopCompactorFlagged(t *testing.T) {
 			t.Errorf("probe %q: notes should flag the no-op, got %q", p.Name, p.Notes)
 		}
 	}
-	// Nothing changed, so markers trivially survive — the no-op flag is how an
-	// operator knows the high score is meaningless.
 	if rep.Recall != 1 {
 		t.Errorf("no-op recall = %.2f, want 1 (trivial survival)", rep.Recall)
 	}
@@ -131,11 +122,9 @@ func TestEvaluate_NilCompactor(t *testing.T) {
 	}
 }
 
-// --- integration: the REAL compress.Compressor driven by a fixture model ---
-
 type fakeLLM struct {
-	echo  bool   // echo the rendered head transcript back as the summary
-	fixed string // otherwise return this fixed summary
+	echo  bool
+	fixed string
 }
 
 func (f fakeLLM) Generate(_ context.Context, req model.GenerateRequest) (*model.GenerateResponse, error) {
@@ -168,16 +157,11 @@ func TestEvaluate_RealCompressor_Echo(t *testing.T) {
 	if !rep.Probes[0].Compacted {
 		t.Fatal("needle probe: the real compressor should have compacted (session is over budget)")
 	}
-	// An echoing summarizer preserves the head, so the planted identifiers survive
-	// through the REAL compress pipeline (summary prefix + tail).
 	if rep.Recall == 0 {
 		t.Errorf("recall = 0 through the real compressor with an echoing summarizer; want > 0 (lost: %v)", rep.Probes[0].Lost)
 	}
 }
 
-// TEN-101: even a marker-free LLM summary now preserves identifiers, because the
-// compressor appends a deterministic verbatim allowlist. This is the keystone
-// behavior — recall and drift-resistance no longer depend on the summarizer prose.
 func TestEvaluate_RealCompressor_AllowlistRescuesIDs(t *testing.T) {
 	c := &compress.Compressor{Router: fakeSource{llm: fakeLLM{fixed: "## Active Task\nwork happened."}}, TailTokens: 800, MinMessages: 6}
 	rep, err := Evaluate(context.Background(), c, EstimateTokens, Options{})
@@ -195,10 +179,6 @@ func TestEvaluate_RealCompressor_AllowlistRescuesIDs(t *testing.T) {
 	}
 }
 
-// TestCompactionBaseline is the runnable baseline scaffold: it scores the
-// CURRENT compressor with a deterministic fixture model and logs the report.
-// Operators point the same Evaluate() at a real model + the model's TokenCount
-// for a true baseline (see cmd/tenant eval-compaction).
 func TestCompactionBaseline(t *testing.T) {
 	c := &compress.Compressor{Router: fakeSource{llm: fakeLLM{echo: true}}, TailTokens: 800, MinMessages: 6}
 	rep, err := Evaluate(context.Background(), c, EstimateTokens, Options{})

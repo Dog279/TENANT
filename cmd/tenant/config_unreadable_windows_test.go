@@ -8,8 +8,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// makeUnreadable leaves path's DACL naming only Guests, so this process can't
-// open it, and hands it back to the current user when the test ends.
 func makeUnreadable(t *testing.T, path string) {
 	t.Helper()
 	guests, err := windows.CreateWellKnownSid(windows.WinBuiltinGuestsSid)
@@ -27,7 +25,6 @@ func makeUnreadable(t *testing.T, path string) {
 	})
 }
 
-// setOnlyDACL gives sid access to path, and no one else.
 func setOnlyDACL(t *testing.T, path string, sid *windows.SID, access windows.ACCESS_MASK) {
 	t.Helper()
 	acl, err := windows.ACLFromEntries([]windows.EXPLICIT_ACCESS{{

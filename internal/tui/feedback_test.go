@@ -45,9 +45,9 @@ func TestAckUndoSlash(t *testing.T) {
 }
 
 func TestAckUndoUnavailable(t *testing.T) {
-	m := newModel(context.Background(), Config{}) // no Feedback control
+	m := newModel(context.Background(), Config{})
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
-	m.handleSlash("/ack") // must not panic
+	m.handleSlash("/ack")
 	if last := m.msgs[len(m.msgs)-1].content; !strings.Contains(last, "available") {
 		t.Errorf("expected unavailable notice, got %q", last)
 	}

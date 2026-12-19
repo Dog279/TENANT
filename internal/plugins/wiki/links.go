@@ -1,11 +1,5 @@
 package wiki
 
-// Obsidian-link awareness. Kept in one readable file: frontmatter
-// split, [[wikilink]] / #tag extraction, and basename resolution —
-// no graph library, just maps and slices (same Karpathy discipline as
-// the rest of this package). The link GRAPH (forward/back) is derived
-// in wiki.go from the raw targets stored here.
-
 import (
 	"path/filepath"
 	"regexp"
@@ -14,36 +8,25 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// noteMeta is the per-note graph data persisted in the sidecar. Raw
-// targets (what the author actually typed) are stored, not resolved
-// paths: resolution depends on the whole vault, so a renamed/added
-// note must be able to re-link everything without re-embedding.
 type noteMeta struct {
 	Aliases []string      `json:"aliases,omitempty"`
 	Tags    []string      `json:"tags,omitempty"`
 	Targets []linkTarget  `json:"targets,omitempty"`
-	Virtual []VirtualLink `json:"virtual,omitempty"` // auto-derived semantic edges (sidecar-only)
+	Virtual []VirtualLink `json:"virtual,omitempty"`
 }
 
-// VirtualLink is an embedding-derived (semantic) relationship between two notes,
-// discovered at reindex from chunk cosine similarity and stored ONLY in the
-// sidecar — never written back to the markdown (canonical files stay read-only,
-// the Karpathy ethos). It gives graph expansion edges to traverse on notes the
-// author never manually linked.
 type VirtualLink struct {
-	Target string  `json:"target"` // resolved note path (same key space as manual targets)
-	Score  float64 `json:"score"`  // cosine of the best chunk pair, [0,1]
+	Target string  `json:"target"`
+	Score  float64 `json:"score"`
 }
 
-// linkTarget is one [[wikilink]] as written.
 type linkTarget struct {
-	Target  string `json:"target"`            // note name/path as typed ("" ⇒ same-note heading link)
-	Heading string `json:"heading,omitempty"` // #Heading or #^block
-	Alias   string `json:"alias,omitempty"`   // |display text
-	Embed   bool   `json:"embed,omitempty"`   // ![[...]] transclusion
+	Target  string `json:"target"`
+	Heading string `json:"heading,omitempty"`
+	Alias   string `json:"alias,omitempty"`
+	Embed   bool   `json:"embed,omitempty"`
 }
 
-// display is what a human/author calls this link (best signal text).
 func (l linkTarget) display() string {
 	switch {
 	case l.Alias != "":
@@ -60,13 +43,9 @@ var (
 	wikiRE   = regexp.MustCompile(`(!?)\[\[\s*([^\[\]]+?)\s*\]\]`)
 	fenceRE  = regexp.MustCompile("(?s)```.*?```")
 	inlineRE = regexp.MustCompile("`[^`]*`")
-	// A tag: # at a boundary, then a non-space run; not "# heading"
-	// (space after #), not "word#frag" (preceded by a word char).
-	tagRE = regexp.MustCompile(`(?:^|[\s(>\[!])#([A-Za-z0-9_][A-Za-z0-9_/-]*)`)
+	tagRE    = regexp.MustCompile(`(?:^|[\s(>\[!])#([A-Za-z0-9_][A-Za-z0-9_/-]*)`)
 )
 
-// flexList accepts the three shapes Obsidian writes aliases/tags in:
-// a YAML list, or a single scalar that may be comma/space separated.
 type flexList []string
 
 func (f *flexList) UnmarshalYAML(n *yaml.Node) error {
@@ -90,25 +69,21 @@ type fmDoc struct {
 	Tag     flexList `yaml:"tag"`
 }
 
-// splitFrontmatter peels a leading `---` YAML block off the note. The
-// block is ALWAYS removed from the body (so it isn't chunked/embedded
-// as prose) even if the YAML is malformed — matching Obsidian.
 func splitFrontmatter(content string) (aliases, tags []string, body string) {
 	m := fmRE.FindStringSubmatch(content)
 	if m == nil {
 		return nil, nil, content
 	}
 	var d fmDoc
-	_ = yaml.Unmarshal([]byte(m[1]), &d) // best-effort; body still stripped
+	_ = yaml.Unmarshal([]byte(m[1]), &d)
 	aliases = normList(append(append([]string{}, d.Aliases...), d.Alias...))
 	tags = normTags(append(append([]string{}, d.Tags...), d.Tag...))
 	return aliases, tags, m[2]
 }
 
-// parseNote returns the graph metadata + the prose body to chunk.
 func parseNote(content string) (noteMeta, string) {
 	aliases, fmTags, body := splitFrontmatter(content)
-	clean := stripCode(body) // links/tags inside code are not real links
+	clean := stripCode(body)
 	meta := noteMeta{
 		Aliases: aliases,
 		Tags:    mergeUnique(fmTags, extractTags(clean)),
@@ -141,7 +116,7 @@ func extractWikiLinks(body string) []linkTarget {
 		}
 		lt.Target = inner
 		if lt.Target == "" {
-			continue // [[#Heading]] — same-note anchor, no cross-note edge
+			continue
 		}
 		out = append(out, lt)
 	}
@@ -152,7 +127,7 @@ func extractTags(body string) []string {
 	var out []string
 	for _, m := range tagRE.FindAllStringSubmatch(body, -1) {
 		t := strings.ToLower(strings.Trim(m[1], "/"))
-		if t == "" || isAllDigitsOrSlash(t) { // Obsidian: needs a non-numeric char
+		if t == "" || isAllDigitsOrSlash(t) {
 			continue
 		}
 		out = append(out, t)
@@ -160,11 +135,8 @@ func extractTags(body string) []string {
 	return uniqueStable(out)
 }
 
-// --- resolution (Obsidian default: by basename, case-insensitive,
-// then alias; ambiguous ⇒ lexicographically-smallest path) ---
-
 type resolver struct {
-	byKey map[string]string // lowercased basename|relpath|alias → rel path
+	byKey map[string]string
 }
 
 func newResolver(notes map[string]noteMeta) *resolver {
@@ -190,8 +162,6 @@ func newResolver(notes map[string]noteMeta) *resolver {
 	return r
 }
 
-// resolve maps a typed target to a note path. ok=false ⇒ unresolved
-// (a link to a note that doesn't exist — still kept as weak signal).
 func (r *resolver) resolve(target string) (string, bool) {
 	t := strings.ToLower(strings.TrimSpace(filepath.ToSlash(target)))
 	if t == "" {
@@ -205,14 +175,11 @@ func (r *resolver) resolve(target string) (string, bool) {
 	return "", false
 }
 
-// --- small helpers ---
-
 func baseNoExt(p string) string {
 	b := path_Base(p)
 	return strings.TrimSuffix(b, filepath.Ext(b))
 }
 
-// path_Base avoids importing path just for one call; slugs are slash-form.
 func path_Base(p string) string {
 	if i := strings.LastIndexByte(p, '/'); i >= 0 {
 		return p[i+1:]

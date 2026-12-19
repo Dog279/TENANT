@@ -13,20 +13,6 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
-// Memory forms answer in place (DESIGN.md "Forms that don't reload") on a
-// phone, signed in through the form: on each page one change (halfway down
-// the long ones) shows its toast, keeps the rows around it where they were
-// and the page (a marker set before it survives), and the row shows the
-// change. Facts: Remove through its step,
-// then the Undo, which stays in view; and a finger's double tap at the edge
-// of "Yes, remove" doesn't land on the Undo that takes its place. Recently
-// removed: a double tap on the last Restore, at the bottom of the page,
-// restores one fact; its row stays, so the next one's Restore doesn't come
-// under the finger. Personality: an Edit, and an Add whose box is empty
-// when it opens again. A fact's page: a double tap on "No longer true"
-// marks it once, and doesn't mark it true again with the button that takes
-// its place; the same for Remove and Restore, and the second tap on Restore
-// doesn't open the editor. TENANT_UI_SCREENSHOT=<dir> keeps screenshots.
 func TestMemoryInlineFormsInChrome(t *testing.T) {
 	lm := newLiveMem()
 	for i := range 12 {
@@ -53,10 +39,7 @@ func TestMemoryInlineFormsInChrome(t *testing.T) {
 			return os.WriteFile(filepath.Join(dir, "memory-390-"+name+".png"), png, 0o644)
 		})
 	}
-	q := strconv.Quote // a Go-quoted ASCII string is a JS string literal
-	// finger taps twice at xy, a quarter second apart, the way a finger
-	// does: a touch with a radius, which Chrome moves onto a button near it
-	// when there's none under its middle.
+	q := strconv.Quote
 	finger := func(xy *[]float64) chromedp.Action {
 		return chromedp.ActionFunc(func(ctx context.Context) error {
 			for range 2 {
@@ -75,7 +58,6 @@ func TestMemoryInlineFormsInChrome(t *testing.T) {
 	}
 	var at []float64
 
-	// Facts: Remove through its step, halfway down the list; then its Undo.
 	fact := func(id int) string {
 		return fmt.Sprintf(`#mem-facts-body .fact:has(input[name="fact"][value="%d"])`, id)
 	}
@@ -84,7 +66,7 @@ func TestMemoryInlineFormsInChrome(t *testing.T) {
 	err := run(ctx,
 		markPlace(row, fact(14), &at),
 		chromedp.Click(row+` details.confirm-step > summary`, chromedp.ByQuery),
-		tapsOpen, // a step just opened
+		tapsOpen,
 		chromedp.WaitVisible(row+` details[open] .confirm-box button`, chromedp.ByQuery),
 		chromedp.Click(row+` details[open] .confirm-box button`, chromedp.ByQuery),
 		toastSays("ok", "Fact removed."),
@@ -111,15 +93,12 @@ func TestMemoryInlineFormsInChrome(t *testing.T) {
 		t.Errorf("Undo: %v; the fact is back and the banner gone %v", err, back)
 	}
 
-	// A finger's double tap near the right edge of "Yes, remove" in the
-	// phone sheet: the second tap must not land on the Undo that replaces
-	// the sheet.
 	n := len(lm.calls())
 	row = fact(16)
 	var yes []float64
 	err = run(ctx, tapsOpen,
 		chromedp.Click(row+` details.confirm-step > summary`, chromedp.ByQuery),
-		tapsOpen, // a step just opened
+		tapsOpen,
 		chromedp.WaitVisible(row+` details[open] .confirm-box button`, chromedp.ByQuery),
 		chromedp.Evaluate(`(r => [r.right - 6, r.bottom - 10])(document.querySelector(`+q(row+` details[open] .confirm-box button`)+`).getBoundingClientRect())`, &yes),
 		finger(&yes),
@@ -131,8 +110,6 @@ func TestMemoryInlineFormsInChrome(t *testing.T) {
 	}
 	_ = lm.RestoreFact(16)
 
-	// Recently removed: a double tap on the last Restore, at the bottom of
-	// the page.
 	n = len(lm.calls())
 	var left int
 	var says string
@@ -153,15 +130,13 @@ func TestMemoryInlineFormsInChrome(t *testing.T) {
 		t.Errorf("a double tap on the last Restore sent %v, left %d Restore buttons, and the row says %q; want one restore, 23 and Restored.", got, left, says)
 	}
 
-	// Personality: Edit a line about you halfway down, then Add an
-	// instruction.
 	line := func(id string) string { return `#mem-soul-body .soul-row:has(input[name="item"][value="` + id + `"])` }
 	var text string
 	var empty bool
 	err = run(ctx, visit(srv.URL+"/memory/soul"),
 		markPlace(line("uf-15"), line("uf-14"), &at),
 		chromedp.Click(line("uf-15")+` details.go > summary`, chromedp.ByQuery),
-		tapsOpen, // a step just opened
+		tapsOpen,
 		chromedp.WaitVisible(line("uf-15")+` details[open] textarea`, chromedp.ByQuery),
 		shot("soul-edit"),
 		chromedp.SetValue(line("uf-15")+` details[open] textarea`, "Prefers short answers.", chromedp.ByQuery),
@@ -181,7 +156,7 @@ func TestMemoryInlineFormsInChrome(t *testing.T) {
 	err = run(ctx, tapsOpen,
 		markPlace(add, add, &at),
 		chromedp.Click(add+` > summary`, chromedp.ByQuery),
-		tapsOpen, // a step just opened
+		tapsOpen,
 		chromedp.WaitVisible(add+`[open] textarea`, chromedp.ByQuery),
 		chromedp.SetValue(add+`[open] textarea`, "Answer in German.", chromedp.ByQuery),
 		chromedp.Click(add+`[open] button[type=submit]`, chromedp.ByQuery),
@@ -189,7 +164,7 @@ func TestMemoryInlineFormsInChrome(t *testing.T) {
 		chromedp.Evaluate(`document.getElementById('mem-soul-body').textContent.includes('Answer in German.')`, &back),
 		tapsOpen,
 		chromedp.Click(add+` > summary`, chromedp.ByQuery),
-		tapsOpen, // a step just opened
+		tapsOpen,
 		chromedp.WaitVisible(add+`[open] textarea`, chromedp.ByQuery),
 		shot("soul-add-again"),
 		chromedp.Evaluate(`document.querySelector(`+q(add+`[open] textarea`)+`).value === ''`, &empty),
@@ -199,8 +174,6 @@ func TestMemoryInlineFormsInChrome(t *testing.T) {
 		t.Errorf("Add: %v; the line shows %v, the box is empty when it opens again %v", err, back, empty)
 	}
 
-	// A fact's page: a double tap on "No longer true". The button that
-	// takes its place, "It's true again", is the same form.
 	n = len(lm.calls())
 	var again bool
 	const valid = `form[action="/memory/facts/valid"]`
@@ -220,9 +193,6 @@ func TestMemoryInlineFormsInChrome(t *testing.T) {
 		t.Errorf("a double tap on No longer true sent %v; the page offers It's true again %v", got, again)
 	}
 
-	// Then a double tap on Remove, and a finger's double tap near the right
-	// edge of Restore, which takes Remove's place as the same form. The
-	// second tap on Restore doesn't open the editor.
 	n = len(lm.calls())
 	removal := `form[action="/memory/facts/removal"] button`
 	var edge []float64
@@ -231,7 +201,7 @@ func TestMemoryInlineFormsInChrome(t *testing.T) {
 		markPlace(removal, removal, &at),
 		doubleTap(removal),
 		toastSays("ok", "Fact removed."),
-		chromedp.Sleep(1200*time.Millisecond), // past the form's throttle
+		chromedp.Sleep(1200*time.Millisecond),
 		chromedp.Evaluate(`(r => [r.right - 4, r.top + r.height / 2])(document.querySelector(`+q(removal)+`).getBoundingClientRect())`, &edge),
 		finger(&edge),
 		toastSays("ok", "Fact restored."),

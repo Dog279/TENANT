@@ -18,14 +18,10 @@ var (
 	testProvider = event.NewProvider("logstest", "logstest")
 	testOp       = testProvider.Event(1001, event.Info, "Sync", "Sync {name}", "name", "payload").Sensitive("payload")
 	testLost     = testProvider.Event(3001, event.Critical, "Store", "Store {name} lost", "name")
-	// Declared for the catalog alone: the tests reach it by its ID, 9001.
-	_ = testProvider.Event(9001, event.Info, "Sync", "Sync {name} body", "name", "body").
-		Sensitive("body").Keywords("payload").Diagnostic()
+	_            = testProvider.Event(9001, event.Info, "Sync", "Sync {name} body", "name", "body").
+			Sensitive("body").Keywords("payload").Diagnostic()
 )
 
-// A v1 line that names a catalogued event (agent.EntryFor writes them) reads
-// back with what the line can't carry: its channel, keywords and which fields
-// are sensitive.
 func TestEventFromEntryTakesTheDefinitionsChannelAndSensitivity(t *testing.T) {
 	e := EventFromEntry(Entry{Source: "turns", Msg: "Sync a body", Fields: []Field{
 		{"event", "logstest/9001"}, {"name", "a"}, {"body", "secret"}, {"other", "x"}}})
@@ -38,9 +34,6 @@ func TestEventFromEntryTakesTheDefinitionsChannelAndSensitivity(t *testing.T) {
 	}
 }
 
-// Install makes the hub the event emitter: events land in the hub as v1
-// lines, correlated with the turn and activity in ctx, sensitive values
-// masked.
 func TestEventsFileIntoTheInstalledHub(t *testing.T) {
 	h := NewMemory(20)
 	Install(h)
@@ -82,7 +75,6 @@ func TestEventsFileIntoTheInstalledHub(t *testing.T) {
 		}
 	}
 
-	// The emitter fills in the process.
 	var got event.Event
 	h.Emit(ctx, &got)
 	host, _ := os.Hostname()
@@ -96,9 +88,6 @@ func TestEventsFileIntoTheInstalledHub(t *testing.T) {
 	}
 }
 
-// v1 entries (Hub.Log, the slog handler, agent.EntryFor) read as events and
-// back with nothing lost, and an event survives its v1 line except for its
-// sensitive values.
 func TestEntriesAndEventsRoundTrip(t *testing.T) {
 	at := time.Date(2026, 9, 27, 14, 3, 11, 123e6, time.Local)
 	trace := runtrace.NewID()
@@ -106,7 +95,7 @@ func TestEntriesAndEventsRoundTrip(t *testing.T) {
 		{At: at, Source: "turns", Level: slog.LevelWarn, Msg: "tool retry web_search",
 			Fields: []Field{{"trace", trace}, {"ev", "retry"}, {"tool", "web_search"}}},
 		{At: at, Source: "system", Level: LevelCritical, Msg: "store lost",
-			Fields: []Field{{"severity", "critical"}, {"event", "sidecar/3"}, {"err", "disk"}}}, // uncatalogued: a definition would add its task
+			Fields: []Field{{"severity", "critical"}, {"event", "sidecar/3"}, {"err", "disk"}}},
 		{At: at, Source: "sandbox", Level: slog.LevelDebug, Msg: "ran", Fields: []Field{{"surface", "discord"}, {"event", "not/an/id"}}},
 	} {
 		e := EventFromEntry(v1)
@@ -138,7 +127,6 @@ func TestEntriesAndEventsRoundTrip(t *testing.T) {
 	if got := EventFromEntry(en); !reflect.DeepEqual(got, want) {
 		t.Errorf("event round trip\n got %+v\nwant %+v", got, want)
 	}
-	// Its line on disk says ERROR; severity=critical keeps it critical.
 	if parsed, ok := ParseLine(en.Line()); !ok || parsed.Level != slog.LevelError {
 		t.Fatalf("ParseLine(%q) = %+v, %v", en.Line(), parsed, ok)
 	} else if got := EventFromEntry(parsed); got.Level != event.Critical || got.ID != 4103 || got.Corr != ev.Corr {

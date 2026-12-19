@@ -15,60 +15,37 @@ import (
 	"strings"
 )
 
-// Verified cores (docs/VERIFIED-CORES.md, TEN-631). A core is a small Go
-// file that holds one security decision and nothing else, written so that the
-// Gobra verifier can read it whole: it carries Gobra's header, imports nothing
-// Gobra has no stand-in for, and uses no generics. Its specifications sit in
-// the file as comments, the claims built on it in a .gobra file beside it, and
-// the Proofs job (scripts/proofs.sh, .github/workflows/proofs.yml) checks both
-// whenever one of them changes.
-//
-// A proof says something about the program only while the proven function is
-// the one that decides. So a core names what is its alone: the evidence types
-// only it makes, and the functions only named callers may use.
 type core struct {
-	File     string              // the Go file, from the module root: *_core.go
-	Claims   string              // the .gobra file of claims beside it
-	Evidence []string            // unexported struct types: only File makes a value of one or writes its fields
-	Callers  map[string][]string // a function of File: the functions that may name it, and do: in its package as Func or Type.method, elsewhere as dir:Func
+	File     string
+	Claims   string
+	Evidence []string
+	Callers  map[string][]string
 }
 
 var cores = []core{
 	{
-		// A command may be uid 0 in its container only on an engine where
-		// that is the account Tenant runs as (the plan's decision D10).
 		File:     "internal/sandbox/container_idmap_core.go",
 		Claims:   "internal/sandbox/container_idmap_claims.gobra",
 		Evidence: []string{"mappedRoot"},
 		Callers:  map[string][]string{"proveMappedRoot": {"containerBackend.settleMappedRoot"}},
 	},
 	{
-		// A fleet machine refuses by itself what its own ceiling rules out,
-		// and its master is asked about the rest and nothing else.
 		File:     "internal/fleet/gate_core.go",
 		Claims:   "internal/fleet/gate_claims.gobra",
 		Evidence: []string{"forMaster"},
 		Callers:  map[string][]string{"leaveToMaster": {"Gate.Confirm"}, "gateAnswer": {"Gate.Confirm"}},
 	},
 	{
-		// The master reads a frame only of a machine fleet.json says is
-		// confirmed, and of the calls that refuse a machine its link one
-		// tells it, and only a machine that is owed the notice.
 		File:    "internal/fleet/refuse_core.go",
 		Claims:  "internal/fleet/refuse_claims.gobra",
 		Callers: map[string][]string{"frameStep": {"guard.admit"}, "owesNotice": {"link.refuse"}, "refuseStep": {"link.refuse"}},
 	},
 	{
-		// A fleet machine's audit log: the next line keeps the chain only
-		// when it names the hash of the line before and the next number.
 		File:    "internal/fleet/auditchain_core.go",
 		Claims:  "internal/fleet/auditchain_claims.gobra",
 		Callers: map[string][]string{"auditStep": {"auditCheck.line"}},
 	},
 	{
-		// The Security log's chain: a record is taken only when the link
-		// computed from the link of the record before it is the hash it
-		// states. Verify and VerifyBundle both walk it through checker.
 		File:   "internal/logs/store/chainwalk_core.go",
 		Claims: "internal/logs/store/chainwalk_claims.gobra",
 		Callers: map[string][]string{
@@ -76,34 +53,21 @@ var cores = []core{
 		},
 	},
 	{
-		// The screen tools send a terminal no keys and no text, and of the
-		// pointer only a plain left click and the wheel.
 		File:    "internal/plugins/desktop/terminal_core.go",
 		Claims:  "internal/plugins/desktop/terminal_claims.gobra",
 		Callers: map[string][]string{"ruleFor": {"Target.allows"}},
 	},
 	{
-		// The wildcard match behind a tool rule: for a pattern and an action
-		// the answer is what '*' and '?' mean. What matchRank does around the
-		// answer is not in the proof.
 		File:    "internal/approval/glob_core.go",
 		Claims:  "internal/approval/glob_claims.gobra",
 		Callers: map[string][]string{"globMatch": {"matchRank"}},
 	},
 	{
-		// Only a turn an operator stamped, with no relay, scheduled job or
-		// script behind it, has the screen tools; the exec switches of the
-		// relay and of scheduled jobs are the only way to what they guard.
 		File:    "cmd/tenant/origin_core.go",
 		Claims:  "cmd/tenant/origin_claims.gobra",
 		Callers: map[string][]string{"screenAllowed": {"operatorTurn"}, "switchAllows": {"relayManager.execLocked", "buildCronRunner"}},
 	},
 	{
-		// A binary is swapped in only on a verdict: a release whose signature
-		// verified with a key the build carries, a release's checksums on a
-		// build that carries none, or the master's hash under `updates
-		// master` (TEN-636). Swap refuses without one; the two drivers of an
-		// update ask for it at their swap and nowhere else.
 		File:     "internal/selfupdate/verdict_core.go",
 		Claims:   "internal/selfupdate/verdict_claims.gobra",
 		Evidence: []string{"verdict"},
@@ -112,26 +76,15 @@ var cores = []core{
 	},
 }
 
-// coreImports is what a core may import: the standard packages Gobra v26.09
-// carries a stand-in for. A stand-in holds some functions of its package, not
-// all, and the Proofs job is what says whether a call is one of them. fmt is
-// not here: its stand-in is empty.
 var coreImports = map[string]bool{
 	"bytes": true, "encoding/binary": true, "errors": true, "net": true,
 	"strconv": true, "strings": true, "sync": true, "time": true,
 }
 
-// gobraHeader is the line that marks a file for the verifier. It is put
-// together here so that this file does not carry it: gobraTakes is Gobra's own
-// test (Config.sourceHasHeader in v26.09), and that test is the marker
-// anywhere in a file, in a comment or a string too, not only on line one.
 const gobraHeader = "// " + "+gobra"
 
 var gobraTakes = regexp.MustCompile(`//\s*\+gobra`)
 
-// markedFiles lists the files under root that Gobra takes in header mode, and
-// for each whether the header is its first line. Gobra reads .go and .gobra
-// files and skips tests and testdata; so does this.
 func markedFiles(root string) (map[string]bool, error) {
 	out := map[string]bool{}
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
@@ -166,9 +119,6 @@ func markedFiles(root string) (map[string]bool, error) {
 	return out, err
 }
 
-// coreViolations holds the tree to the convention. files is the parsed tree,
-// marked what markedFiles found, and script and workflow the text of
-// scripts/proofs.sh and of .github/workflows/proofs.yml.
 func coreViolations(cs []core, files []srcFile, marked map[string]bool, script, workflow string) []string {
 	var out []string
 	say := func(format string, a ...any) { out = append(out, fmt.Sprintf(format, a...)) }
@@ -244,12 +194,6 @@ func coreViolations(cs []core, files []srcFile, marked map[string]bool, script, 
 	return append(out, proofJobViolations(dirs, script, workflow)...)
 }
 
-// callerViolations holds each function of core c that has a list of callers
-// to that list. In the core's package a caller is named as it is declared
-// (allowed, Type.method). An exported function is held in the rest of the
-// tree too, where a caller is named by its directory and then its name
-// ("cmd/tenant:childSwap"), and a use is the function's name after the name
-// the file imports the core's package as.
 func callerViolations(c core, f *ast.File, files []srcFile) []string {
 	var out []string
 	say := func(format string, a ...any) { out = append(out, fmt.Sprintf(format, a...)) }
@@ -287,8 +231,6 @@ func callerViolations(c core, f *ast.File, files []srcFile) []string {
 				}
 			}
 		}
-		// A listed caller that no longer asks the core decides by itself,
-		// and the proof says nothing of what it decides.
 		for _, caller := range c.Callers[fn] {
 			if !calls[caller] {
 				say("%s: %s is listed as a caller of %s and does not name it", c.File, caller, fn)
@@ -298,10 +240,6 @@ func callerViolations(c core, f *ast.File, files []srcFile) []string {
 	return out
 }
 
-// importedAs lists every name f imports the package in directory dir of this
-// module under ("." for a dot import): a file may import it twice, under two
-// names. None when it does not import it. It reads the imports themselves,
-// not a map by name: two dot imports share the name ".".
 func importedAs(f *ast.File, dir string) []string {
 	var out []string
 	for _, im := range f.Imports {
@@ -316,8 +254,6 @@ func importedAs(f *ast.File, dir string) []string {
 	return out
 }
 
-// namesFrom reports whether d names fn under any of the names its file
-// imports fn's package as.
 func namesFrom(d ast.Decl, pkgs []string, fn string) bool {
 	for _, pkg := range pkgs {
 		if pkg == "." && namesIdent(d, fn) || pkg != "." && namesSelector(d, pkg, fn) {
@@ -327,8 +263,6 @@ func namesFrom(d ast.Decl, pkgs []string, fn string) bool {
 	return false
 }
 
-// namesSelector reports whether n uses pkg.name. A selector of the same name
-// on something else, later in n, does not undo one found earlier.
 func namesSelector(n ast.Node, pkg, name string) bool {
 	found := false
 	ast.Inspect(n, func(n ast.Node) bool {
@@ -347,12 +281,8 @@ var (
 	pinnedImage    = regexp.MustCompile(`^[a-z0-9./-]+:v[0-9][0-9.]*@sha256:[0-9a-f]{64}$`)
 )
 
-// jobTriggers are the paths whose change starts the Proofs job.
 var jobTriggers = []string{"'**/*_core.go'", "'**/*.gobra'", "'scripts/proofs.sh'", "'.github/workflows/proofs.yml'"}
 
-// proofJobViolations holds the proof run to the cores: the script verifies
-// each directory that has one and no other, from an image named by a release
-// and a digest, and the workflow runs that script whenever a core changes.
 func proofJobViolations(dirs map[string]bool, script, workflow string) []string {
 	var out []string
 	say := func(format string, a ...any) { out = append(out, fmt.Sprintf(format, a...)) }
@@ -398,8 +328,6 @@ func proofJobViolations(dirs map[string]bool, script, workflow string) []string 
 	return out
 }
 
-// usesGenerics reports whether f declares a type or a function with type
-// parameters.
 func usesGenerics(f *ast.File) bool {
 	found := false
 	ast.Inspect(f, func(n ast.Node) bool {
@@ -414,7 +342,6 @@ func usesGenerics(f *ast.File) bool {
 	return found
 }
 
-// structFields returns the field names of the struct type name declared in f.
 func structFields(f *ast.File, name string) (map[string]bool, bool) {
 	for _, decl := range f.Decls {
 		gd, ok := decl.(*ast.GenDecl)
@@ -451,7 +378,6 @@ func declaresFunc(f *ast.File, name string) bool {
 	return false
 }
 
-// declName is the function a declaration is, or a name for the rest.
 func declName(decl ast.Decl) string {
 	fd, ok := decl.(*ast.FuncDecl)
 	if !ok {
@@ -460,7 +386,6 @@ func declName(decl ast.Decl) string {
 	if fd.Recv == nil || len(fd.Recv.List) == 0 {
 		return fd.Name.Name
 	}
-	// A method is named with its type: Gate.Confirm is not the package's Confirm.
 	t := fd.Recv.List[0].Type
 	if s, ok := t.(*ast.StarExpr); ok {
 		t = s.X
@@ -471,9 +396,6 @@ func declName(decl ast.Decl) string {
 	return "(method)." + fd.Name.Name
 }
 
-// namesIdent reports whether n uses the identifier name. A field or method
-// after a dot, the name of a struct field and the key of a literal are other
-// things with the same name.
 func namesIdent(n ast.Node, name string) bool {
 	found := false
 	var visit func(ast.Node) bool
@@ -499,12 +421,6 @@ func namesIdent(n ast.Node, name string) bool {
 	return found
 }
 
-// forgeries lists the places where f makes a value of the evidence type typ,
-// keeps one by value, or writes one of its fields. Evidence is only ever a
-// pointer the core returned.
-//
-// ponytail: syntax only. A field of another type with the same name counts as
-// a write, and a write through a pointer to a field is not seen.
 func forgeries(f *ast.File, typ string, fields map[string]bool) []string {
 	var out []string
 	is := func(e ast.Expr) bool {

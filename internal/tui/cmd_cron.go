@@ -1,7 +1,5 @@
 package tui
 
-// Automation commands: /cron, /deliver.
-
 import (
 	"fmt"
 	"strings"
@@ -10,11 +8,8 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-// slashCron runs /cron, /cronjob.
 func slashCron(m *model, line string) tea.Cmd {
 	_, _, arg := slashParts(line)
-	// Manage recurring agent-prompt jobs. Each job runs UNATTENDED and
-	// read/comms-safe on its schedule; definitions persist to config.json.
 	if m.cfg.Cron == nil {
 		m.sysChat("cron scheduling not available in this session")
 		return nil
@@ -29,9 +24,6 @@ func slashCron(m *model, line string) tea.Cmd {
 	case "", "list", "status":
 		m.sysChatStyled(m.renderCronList())
 	case "add", "new":
-		// Form: /cron add [shell|exec] [tz=<zone>] <schedule> | <payload>
-		// Leading flags precede the schedule; "|" separates the (space-
-		// containing) schedule from the prompt/command.
 		specPart, prompt, ok := strings.Cut(rest, "|")
 		addSpec, perr := parseCronAdd(specPart)
 		prompt = strings.TrimSpace(prompt)
@@ -96,8 +88,6 @@ func slashCron(m *model, line string) tea.Cmd {
 			m.sysChat("cron: running " + rest + " now — result will appear in the feed")
 		}
 	case "fleet":
-		// Open a job for fleet machines (TEN-531). A job reaches none until the
-		// operator names them here; "none" closes it again.
 		fc, ok := m.cfg.Cron.(CronFleetControl)
 		ff := strings.Fields(rest)
 		if !ok || len(ff) < 2 {
@@ -118,7 +108,6 @@ func slashCron(m *model, line string) tea.Cmd {
 			m.sysChat("cron: " + j.ID + " may reach " + strings.Join(j.Fleet, ", ") + " and no other fleet machine; each call is still checked by that machine's scheme, and unattended, ask means no")
 		}
 	case "exec":
-		// Global kill-switch for dangerous (shell / exec-opted-in) jobs.
 		arg := strings.ToLower(strings.TrimSpace(rest))
 		switch arg {
 		case "", "status":
@@ -145,7 +134,6 @@ func slashCron(m *model, line string) tea.Cmd {
 	return nil
 }
 
-// renderCronList formats the recurring-job list as (plain, styled).
 func (m *model) renderCronList() (string, string) {
 	jobs := m.cfg.Cron.Jobs()
 	var p, s strings.Builder
@@ -191,7 +179,7 @@ func (m *model) renderCronList() (string, string) {
 		p.WriteString("  " + head + "\n")
 		modeStyle := cDim
 		if j.Exec || j.Kind == "shell" {
-			modeStyle = cErr // flag the dangerous surfaces
+			modeStyle = cErr
 		}
 		s.WriteString("  " + markStyled + " " + cName.Render(name) + "  " +
 			cKey.Render(j.Spec) + "  " + modeStyle.Render("["+mode+"]") + " " +
@@ -220,9 +208,6 @@ func (m *model) renderCronList() (string, string) {
 	return p.String(), s.String()
 }
 
-// parseCronAdd parses the part before the "|": optional leading flags
-// (shell|exec|tz=<zone>) followed by the schedule. The schedule is whatever
-// remains after the recognized leading flags.
 func parseCronAdd(specPart string) (CronAddSpec, error) {
 	var s CronAddSpec
 	toks := strings.Fields(specPart)
@@ -237,16 +222,13 @@ func parseCronAdd(specPart string) (CronAddSpec, error) {
 		case strings.HasPrefix(strings.ToLower(t), "tz="):
 			s.TZ = t[len("tz="):]
 		default:
-			// First non-flag token starts the schedule.
 			s.Spec = strings.TrimSpace(strings.Join(toks[i:], " "))
 			return s, nil
 		}
 	}
-	// No schedule found (only flags).
 	return s, nil
 }
 
-// cronDash renders an empty schedule field as "-".
 func cronDash(s string) string {
 	if s == "" {
 		return "-"
@@ -254,7 +236,6 @@ func cronDash(s string) string {
 	return s
 }
 
-// cronClip truncates s to n runes with an ellipsis, for compact job rows.
 func cronClip(s string, n int) string {
 	r := []rune(s)
 	if len(r) <= n {
@@ -266,9 +247,6 @@ func cronClip(s string, n int) string {
 	return string(r[:n-1]) + "…"
 }
 
-// cronCommands are the recurring-job commands.
-// slashDeliver runs /deliver (TEN-527): where cron and /goal results go
-// besides the activity feed, which always keeps them.
 func slashDeliver(m *model, line string) tea.Cmd {
 	_, _, arg := slashParts(line)
 	d := m.cfg.Deliver
@@ -290,7 +268,6 @@ func slashDeliver(m *model, line string) tea.Cmd {
 	return nil
 }
 
-// deliverWhere says where cron and /goal results go for a deliver target.
 func deliverWhere(target string) string {
 	if target == "" || target == "feed" {
 		return "cron and /goal results go to the activity feed only"

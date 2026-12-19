@@ -10,12 +10,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// openNoFollow opens an object for fstat/fchmod without following a symlink
-// and without blocking on a FIFO swapped in for a file.
 const openNoFollow = unix.O_RDONLY | unix.O_NOFOLLOW | unix.O_NONBLOCK | unix.O_CLOEXEC
 
-// beforeRepairOpen runs just before RepairTree opens a directory entry. Tests
-// use it to swap the entry for a symlink inside the race window.
 var beforeRepairOpen func(dir, name string)
 
 func repairPath(path string) (bool, error) {
@@ -27,7 +23,7 @@ func repairPath(path string) (bool, error) {
 		return false, err
 	}
 	if !info.IsDir() && !info.Mode().IsRegular() {
-		return false, nil // symlinks and special files are never repaired
+		return false, nil
 	}
 	fd, err := unix.Open(path, openNoFollow, 0)
 	if skippedOpen(err) {
@@ -52,9 +48,6 @@ func repairTree(root string) (int, error) {
 	return repairFD(fd, root)
 }
 
-// repairFD tightens the object behind fd and, for a directory, everything
-// below it, opening each entry relative to its parent's descriptor. It owns
-// fd and closes it.
 func repairFD(fd int, path string) (int, error) {
 	defer unix.Close(fd)
 	isDir, changed, err := tightenFD(fd, path)
@@ -74,8 +67,6 @@ func repairFD(fd int, path string) (int, error) {
 	}
 	for _, name := range names {
 		child := filepath.Join(path, name)
-		// Skip symlinks and special files without opening them; the O_NOFOLLOW
-		// open below still refuses one swapped in after this check.
 		var st unix.Stat_t
 		if err := unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 			if skippedOpen(err) {
@@ -105,10 +96,6 @@ func repairFD(fd int, path string) (int, error) {
 	return fixed, nil
 }
 
-// tightenFD removes permission bits beyond the private policy from the object
-// behind fd, choosing the policy from what fstat says the object is, so a
-// directory swapped in for a file still gets the directory policy. Anything
-// but a regular file or directory is left alone.
 func tightenFD(fd int, path string) (isDir, changed bool, err error) {
 	var st unix.Stat_t
 	if err := unix.Fstat(fd, &st); err != nil {
@@ -134,8 +121,6 @@ func tightenFD(fd int, path string) (isDir, changed bool, err error) {
 	return isDir, true, nil
 }
 
-// dirNames lists the directory behind fd through a duplicate descriptor, so
-// fd itself stays usable for openat.
 func dirNames(fd int, path string) ([]string, error) {
 	dup, err := unix.Dup(fd)
 	if err != nil {
@@ -146,9 +131,6 @@ func dirNames(fd int, path string) ([]string, error) {
 	return dir.Readdirnames(-1)
 }
 
-// skippedOpen reports open errors that mean there is nothing to repair: the
-// entry is a symlink (O_NOFOLLOW refuses it with ELOOP, or EMLINK on the
-// BSDs), vanished, or is a socket.
 func skippedOpen(err error) bool {
 	return errors.Is(err, unix.ELOOP) || errors.Is(err, unix.EMLINK) ||
 		errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ENXIO)

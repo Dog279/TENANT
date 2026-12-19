@@ -9,16 +9,12 @@ import (
 	"testing"
 )
 
-// updateFleetServer is a dashboard whose Update page has both of its cards:
-// this Tenant's own update, and f's machines.
 func updateFleetServer(f *fakeFleet) *Server {
 	s := fleetServer(f)
 	s.SetUpdate(newUpdateFake())
 	return s
 }
 
-// updRows is the Update page's table of machines by machine name: the cell
-// with the machine's box, and its status cell.
 func updRows(t *testing.T, page string) map[string][2]string {
 	t.Helper()
 	_, table, ok := strings.Cut(page, `<div id="upd-fleet"`)
@@ -42,17 +38,12 @@ func updRows(t *testing.T, page string) map[string][2]string {
 	return rows
 }
 
-// Everything that updates is on the Update page: this Tenant's card, then its
-// fleet's. A machine has a box where it can be sent an update and a greyed
-// one where it can't; a group's box carries its members; a running update is
-// a bar and its step, a finished one Done and the version or ERROR and a
-// code. The Fleet page no longer updates machines.
 func TestUpdateFleetCard(t *testing.T) {
 	f := fleetFake(7)
 	f.view.OwnRelease = "v2.0.0"
 	m := f.view.Machines
 	for i := range m {
-		m[i].Online = m[i].State == "confirmed" // the fixture's machines all have a link here
+		m[i].Online = m[i].State == "confirmed"
 	}
 	m[2].Online, m[2].Update = false, &FleetUpdate{From: "1.2.3", To: "2.0.0", Stage: "done", Lines: []string{"back on the new version 2.0.0"}}
 	m[3].Update = &FleetUpdate{To: "2.0.0", Stage: "rolled_back", Code: 30, Lines: []string{`rolled back to "1.2.3": "<b>it exited</b>"`}}
@@ -87,16 +78,16 @@ func TestUpdateFleetCard(t *testing.T) {
 	rows := updRows(t, page)
 	for i, want := range map[int]struct {
 		greyed bool
-		pick   string // what else the box's cell says
+		pick   string
 		status string
 	}{
 		0: {true, `<span class="dim">waiting for you</span>`, ""},
 		1: {false, "", ""},
 		2: {true, `<span class="dim">Offline</span>`, `<span class="on-tag">Done 2.0.0</span>`},
-		3: {false, "", `<span class="act-errtag">ERROR 30</span>`}, // rolled back: the code, not the sentence
+		3: {false, "", `<span class="act-errtag">ERROR 30</span>`},
 		4: {true, `<span class="dim">revoked</span>`, ""},
-		5: {true, "", `<progress class="fl-bar" max="100" value="45" aria-label="Sending">45%</progress><div class="dim">Sending · 45%</div>`}, // being updated
-		6: {false, "", `<span class="act-errtag">ERROR</span>`},                                                                                // a record from before there were codes
+		5: {true, "", `<progress class="fl-bar" max="100" value="45" aria-label="Sending">45%</progress><div class="dim">Sending · 45%</div>`},
+		6: {false, "", `<span class="act-errtag">ERROR</span>`},
 	} {
 		got, ok := rows[longName(i)]
 		if !ok || got[1] != want.status {
@@ -110,8 +101,6 @@ func TestUpdateFleetCard(t *testing.T) {
 		}
 	}
 
-	// An update of machines that runs: what it aims at, Stop, the machines
-	// that wait, and no button that would start another.
 	f.mu.Lock()
 	f.view.Rollout = &FleetRollout{Version: "v2.0.0", Limit: 3, Running: true, Machines: []FleetRolloutMachine{
 		{ID: m[5].ID, Status: "running"}, {ID: m[1].ID, Status: "waiting"}, {ID: m[3].ID, Status: "skipped"}}}
@@ -130,14 +119,12 @@ func TestUpdateFleetCard(t *testing.T) {
 			t.Errorf("a running update of machines: the page lacks %q", want)
 		}
 	}
-	// One started with no version names the release this Tenant runs.
 	f.mu.Lock()
 	f.view.Rollout.Version = ""
 	f.mu.Unlock()
 	if page := get(t, s, "/update").Body.String(); !strings.Contains(page, `<span class="risk">Updating 3 to v2.0.0</span>`) {
 		t.Error("an update of machines with no version does not name this Tenant's release")
 	}
-	// One that stopped says where; one that ended on its own says nothing.
 	f.mu.Lock()
 	f.view.Rollout.Running, f.view.Rollout.Stopped = false, "stopped at web2"
 	f.mu.Unlock()
@@ -145,7 +132,6 @@ func TestUpdateFleetCard(t *testing.T) {
 		t.Error("a stopped update of machines does not say where it stopped, or still offers Stop")
 	}
 
-	// The machine's own page keeps the sentences, and the API the rest.
 	if page := get(t, s, "/fleet/"+m[3].ID).Body.String(); !strings.Contains(page, htmlText(`rolled back to "1.2.3": "<b>it exited</b>"`)) || strings.Contains(page, "<b>it exited</b>") {
 		t.Error("the machine's own page lost the update's lines, or shows a machine's words as markup")
 	}
@@ -163,7 +149,6 @@ func TestUpdateFleetCard(t *testing.T) {
 		t.Errorf("the API's code and lines: %+v", u)
 	}
 
-	// The Fleet page updates nothing any more, and is not polled.
 	fleetPage := get(t, s, "/fleet").Body.String()
 	if !strings.Contains(fleetPage, `<div class="card-head">Command Fleet</div>`) {
 		t.Error("the Fleet page lost Command Fleet")
@@ -175,10 +160,6 @@ func TestUpdateFleetCard(t *testing.T) {
 	}
 }
 
-// What the Fleet card is where there is less to show: another process holds
-// the fleet, it has no machines, its machines can't be listed, or this
-// Tenant has no fleet at all. A Tenant that is not updated from the page
-// still updates its machines from it.
 func TestUpdateFleetCardStates(t *testing.T) {
 	c := installCapture(t)
 	for name, tc := range map[string]struct {
@@ -209,18 +190,15 @@ func TestUpdateFleetCardStates(t *testing.T) {
 	if !c.has("fleet list", http.ErrBodyNotAllowed.Error()) {
 		t.Errorf("why the machines can't be listed isn't in the log: %q", c.lines())
 	}
-	// No control for this Tenant's own update: the machines are still here.
 	page := get(t, fleetServer(fleetFake(3)), "/update").Body.String()
 	if !strings.Contains(page, "This Tenant isn&#39;t updated from this page.") || !strings.Contains(page, `action="/update/fleet"`) || strings.Contains(page, `action="/update/check"`) {
 		t.Error("a Tenant that is not updated from the page: the note or the Fleet card is missing, or a form of its own update is offered")
 	}
-	// No fleet control at all: the page is as it was.
 	if page := get(t, updateServer(newUpdateFake()), "/update").Body.String(); strings.Contains(page, "upd-fleet") || strings.Contains(page, "/update/live") {
 		t.Error("a Tenant with no fleet control shows a Fleet card, or polls for one")
 	}
 }
 
-// How an update that has ended went, in the list's words.
 func TestFleetUpdateStatus(t *testing.T) {
 	for _, tc := range []struct {
 		u    FleetUpdate
@@ -231,7 +209,7 @@ func TestFleetUpdateStatus(t *testing.T) {
 		{FleetUpdate{Stage: "failed", Code: 21}, "ERROR 21"},
 		{FleetUpdate{Stage: "rolled_back", Code: 30}, "ERROR 30"},
 		{FleetUpdate{Stage: "refused", Code: 14, To: "1"}, "ERROR 14"},
-		{FleetUpdate{Stage: "failed"}, "ERROR"}, // a record from before there were codes
+		{FleetUpdate{Stage: "failed"}, "ERROR"},
 		{FleetUpdate{Stage: "rolled_back", To: "2.0.0"}, "ERROR"},
 		{FleetUpdate{Stage: "done", Code: 31, To: "2.0.0"}, "Done 2.0.0"},
 	} {
@@ -241,9 +219,6 @@ func TestFleetUpdateStatus(t *testing.T) {
 	}
 }
 
-// The Fleet card is drawn again on its own: GET /update/live answers with
-// the card alone, and with nothing where there is no fleet. It is a poll, so
-// it is not filed as a request.
 func TestUpdateLive(t *testing.T) {
 	c := installCapture(t)
 	f := fleetFake(6)
@@ -260,18 +235,14 @@ func TestUpdateLive(t *testing.T) {
 	if c.has("GET", "/update/live") {
 		t.Errorf("the poll is filed as a request: %q", c.lines())
 	}
-	// Signed out, it is refused as any page is.
 	if rec := sendForm(h, http.MethodGet, "/update/live", nil, func(r *http.Request) { here(r); r.Header.Del("Cookie") }); rec.Code != http.StatusUnauthorized && rec.Code != http.StatusSeeOther {
 		t.Errorf("signed out: %d", rec.Code)
 	}
-	// A fleet that can't be listed says so in the card, without a line in
-	// the log for every poll.
 	g := fleetFake(3)
 	g.view.Machines, g.view.Err = nil, http.ErrBodyNotAllowed
 	if body := sendForm(updateFleetServer(g).served(), http.MethodGet, "/update/live", nil, here).Body.String(); !strings.Contains(body, `role="alert"`) || c.has("fleet list") {
 		t.Errorf("a fleet that can't be listed: %.800s\nlog: %q", body, c.lines())
 	}
-	// Nothing to draw: this Tenant has no fleet, or no fleet control.
 	g = fleetFake(3)
 	g.view.Master = false
 	for name, srv := range map[string]*Server{"no fleet": updateFleetServer(g), "no fleet control": updateServer(newUpdateFake())} {
@@ -281,9 +252,6 @@ func TestUpdateLive(t *testing.T) {
 	}
 }
 
-// Updating machines asks first, on a page that names each machine it will
-// update and each it leaves out and why, and carries exactly the machines it
-// names; Datastar gets the step in place. Nothing reaches the control.
 func TestUpdateFleetStep(t *testing.T) {
 	f := fleetFake(7)
 	f.view.Machines[6].Online = true
@@ -309,8 +277,6 @@ func TestUpdateFleetStep(t *testing.T) {
 	if body := rec.Body.String(); !strings.Contains(body, `data: elements <div id="update-body">`) || !strings.Contains(body, "Yes, update 2 machines") {
 		t.Errorf("the step in place:\n%.2000s", body)
 	}
-	// Update all is the server's: every machine the fleet has, whatever ids
-	// are sent beside it.
 	rec = sendForm(s.Handler(), http.MethodPost, "/update/fleet", url.Values{"all": {"shown"}, "machine": {"m0000000000000005"}}, here)
 	body = rec.Body.String()
 	for _, want := range []string{"Update 2 machines to the latest release, 1 at a time.", "<li>" + longName(0) + `: <span class="dim">is waiting to be confirmed</span></li>`,
@@ -319,8 +285,6 @@ func TestUpdateFleetStep(t *testing.T) {
 			t.Errorf("Update all: the step is missing %q:\n%.3000s", want, body)
 		}
 	}
-	// With no version the step and the boxes say what that is: the release
-	// this Tenant runs, or the latest release where it runs none.
 	for own, want := range map[string][3]string{
 		"v0.3.0-rc.3": {"Update 2 machines to v0.3.0-rc.3, the version this Tenant runs, 3 at a time.", `placeholder="v0.3.0-rc.3"`, "or empty for the version this Tenant runs"},
 		"":            {"Update 2 machines to the latest release, 3 at a time.", `placeholder="latest"`, "or empty for the latest release"},
@@ -338,13 +302,11 @@ func TestUpdateFleetStep(t *testing.T) {
 			}
 		}
 	}
-	// Nothing in the selection can be updated: no step, and why for each.
 	rec = sendForm(s.Handler(), http.MethodPost, "/update/fleet", url.Values{"machine": {fleetPending, "m0000000000000004", "m9999999999999999"}}, here)
 	if body := rec.Body.String(); rec.Code != http.StatusOK || !strings.Contains(body, "None of these machines can be updated now. Nothing was sent.") || strings.Contains(body, "Before this goes ahead") ||
 		!strings.Contains(body, `m9999999999999999: <span class="dim">isn&#39;t part of this fleet</span>`) || !strings.Contains(body, longName(4)+`: <span class="dim">is revoked</span>`) {
 		t.Errorf("a selection nothing can take: %d\n%.2000s", rec.Code, body)
 	}
-	// A form that is not one changes nothing and says why.
 	for name, form := range map[string]url.Values{
 		"nothing ticked":     {"version": {"v2.0.0"}},
 		"9 at once":          {"at_once": {"9"}, "machine": {fleetConfirmed}},
@@ -369,11 +331,6 @@ func TestUpdateFleetStep(t *testing.T) {
 	}
 }
 
-// The step's second post starts the update on the machines the server looks
-// up again, in the list's order, each once. One the fleet does not have is
-// left out and said; one that is offline by then is the rollout's to leave
-// out. A second update while one runs is the control's refusal; Stop needs
-// no step.
 func TestUpdateFleetStarts(t *testing.T) {
 	f := fleetFake(6)
 	f.view.Machines[2].Online = true
@@ -400,8 +357,6 @@ func TestUpdateFleetStarts(t *testing.T) {
 		t.Errorf("stop twice: %q", errMsg)
 	}
 
-	// An id the fleet does not have is left out, and the answer names it; a
-	// machine that went offline after the step was drawn goes to the control.
 	g := fleetFake(6)
 	s = updateFleetServer(g)
 	rec = sendForm(s.Handler(), http.MethodPost, "/update/fleet", url.Values{"machine": {"m9999999999999999", "m0000000000000002", fleetConfirmed}, "confirm": {"yes"}}, here)
@@ -416,7 +371,6 @@ func TestUpdateFleetStarts(t *testing.T) {
 	if _, _, errMsg := fleetFlash(rec); errMsg != fleetGone || len(g.called()) != before {
 		t.Errorf("only an id the fleet does not have: %q, calls %q", errMsg, g.called()[before:])
 	}
-	// A Tenant with no fleet has nothing to update.
 	g = fleetFake(3)
 	g.view.Master = false
 	rec = sendForm(updateFleetServer(g).Handler(), http.MethodPost, "/update/fleet", url.Values{"all": {"shown"}, "confirm": {"yes"}}, here)

@@ -10,12 +10,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// withoutBackupPrivilege switches this process's backup privilege off until
-// the test ends, where the session switched it on: an OpenSSH administrator
-// session does. With it on, os.ReadFile reads a file that another handle
-// holds for itself alone, so there is no held file for the read to wait out
-// (seen on Windows Server 2025, 2026-12-07). An account that does not hold
-// the privilege is left as it is.
 func withoutBackupPrivilege(t *testing.T) {
 	t.Helper()
 	var tok windows.Token
@@ -40,14 +34,11 @@ func withoutBackupPrivilege(t *testing.T) {
 		}
 		return was
 	}
-	// was holds the privilege only if this changed it, that is, if it was on.
 	if was := set(0); was.PrivilegeCount == 1 {
 		t.Cleanup(func() { set(was.Privileges[0].Attributes) })
 	}
 }
 
-// holdUnshared opens path as a scanner can have it: for itself alone, so
-// that nothing else can open it to read until it is let go.
 func holdUnshared(t *testing.T, path string) syscall.Handle {
 	t.Helper()
 	name, err := syscall.UTF16PtrFromString(path)
@@ -61,10 +52,6 @@ func holdUnshared(t *testing.T, path string) syscall.Handle {
 	return h
 }
 
-// On Windows a file that something has open for itself alone cannot be read.
-// The child's read of child.json waits a moment like that out. If the file
-// stays held, the machine serves nothing, and it serves again at the first
-// check after the file is let go, though the file itself did not change.
 func TestChildFileOutlastsAFileHeldForItselfAlone(t *testing.T) {
 	withoutBackupPrivilege(t)
 	path := ChildPath(t.TempDir())
@@ -74,7 +61,6 @@ func TestChildFileOutlastsAFileHeldForItselfAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Held for a moment, as a scanner has a file that was just written.
 	held := holdUnshared(t, path)
 	release := time.AfterFunc(150*time.Millisecond, func() { _ = syscall.CloseHandle(held) })
 	defer release.Stop()
@@ -82,12 +68,11 @@ func TestChildFileOutlastsAFileHeldForItselfAlone(t *testing.T) {
 		t.Fatalf("a read while the file was held for a moment: %+v, %v", got, err)
 	}
 
-	// Held for good: the check gives up after about a second, and refuses.
 	stuck := holdUnshared(t, path)
 	f := OpenChild(path)
 	start := time.Now()
 	got, err := f.Current()
-	if !errors.Is(err, syscall.Errno(32)) || got.Serves("os_read_file") { // ERROR_SHARING_VIOLATION
+	if !errors.Is(err, syscall.Errno(32)) || got.Serves("os_read_file") {
 		_ = syscall.CloseHandle(stuck)
 		t.Fatalf("a read of a file held for good: %+v, %v; want the sharing violation and a Child that serves nothing", got, err)
 	}
@@ -95,7 +80,6 @@ func TestChildFileOutlastsAFileHeldForItselfAlone(t *testing.T) {
 		t.Errorf("the read gave up after %s, want about a second", waited)
 	}
 
-	// Let go: the same file, not changed, is read at the next check.
 	if err := syscall.CloseHandle(stuck); err != nil {
 		t.Fatal(err)
 	}

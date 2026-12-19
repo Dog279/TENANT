@@ -9,15 +9,6 @@ import (
 	"testing"
 )
 
-// An acknowledgement of a control that could not be applied is recorded
-// against the control, the reason and the version, and "a different reason
-// asks again" (plan section 8). So the reason a control reports has to be
-// the same from one start to the next for the same cause: with a process id,
-// a thread id or a count in it, Tenant would ask at every start, and its
-// service, which has nobody to ask, would never start. What varies goes in
-// Control.Detail, which nothing matches on.
-
-// A failure's detail is filed beside the reason, not in it.
 func TestAFailuresDetailIsNotInItsReason(t *testing.T) {
 	c := apply(Control{ID: "x"}, func() error {
 		return &failure{reason: "a thread could not be given the access list: Access is denied.", detail: "thread 1234"}
@@ -31,10 +22,6 @@ func TestAFailuresDetailIsNotInItsReason(t *testing.T) {
 	}
 }
 
-// No control, on any system, builds its reason from a number that the system
-// hands out anew at each start. Every protect_<os>.go is read, whichever
-// system the test runs on: a decimal in an error it builds is such a number
-// (an id or a count) until shown otherwise, and belongs in the detail.
 func TestFailureReasonsAreTheSameAtEveryStart(t *testing.T) {
 	files, _ := filepath.Glob("*.go")
 	decimal := regexp.MustCompile(`(Errorf|errors\.New|Sprintf|reason:)[^\n]*%d`)

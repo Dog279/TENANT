@@ -13,10 +13,6 @@ import (
 	"tenant/internal/logs/query"
 )
 
-// A read-only open, as doctor and the security audit make, creates nothing
-// for a store that isn't there, and changes nothing of one that is: no mode,
-// no row. It still reads everything a report needs, whatever else holds the
-// store open.
 func TestOpenReadOnly(t *testing.T) {
 	path := tempDB(t)
 	if _, err := Open(path, Options{ReadOnly: true}); !errors.Is(err, fs.ErrNotExist) {

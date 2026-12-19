@@ -2,15 +2,8 @@ package eval
 
 import "tenant/internal/logs/event"
 
-// Events is the eval harness's event provider, writing the eval log. IDs
-// follow the blocks in internal/logs/event's package doc. `tenant eval`'s
-// table and summary stay the command's output; these are the record.
 var Events = event.NewProvider("eval", "eval")
 
-// Runs.
-
-// Run is the activity of one eval run, nightly or manual: start, then stop
-// with its scores. Its tasks are child activities.
 var Run = Events.Event(1001, event.Info, "Run", "Eval run of {subset}, {tasks} tasks", "subset", "tasks", "overall", "passed", "failed", "ungraded", "skipped").
 	Doc("An eval run: start, then stop with its overall score and counts, or fail when it was cancelled.",
 		"The nightly schedule (improve.eval_every or eval_at) came due, someone ran it now (the dashboard, /eval), `tenant eval` ran, or the soul nudge scored a candidate.",
@@ -25,8 +18,6 @@ var TrendUpdated = Events.Event(1003, event.Info, "Trend", "Eval trend: {subset}
 	Doc("A finished run's line was added to the trend (trend.jsonl), with its verdict against the baseline.",
 		"A nightly run finished, or `tenant eval --append-trend` ran.",
 		"None. `tenant eval --trend` shows the series.")
-
-// Warnings.
 
 var TaskUngraded = Events.Event(2001, event.Warning, "Task", "Eval task {task} was not graded ({class}): {reason}", "task", "class", "reason").
 	Doc("A task was left out of the score because the harness, the model provider or the Quality model failed, not the agent.",
@@ -57,8 +48,6 @@ var ScheduleIgnored = Events.Event(2006, event.Warning, "Schedule", "Schedule {v
 	Doc("An eval cadence setting didn't parse, so it was ignored rather than guessed at.",
 		"improve.eval_at is not HH:MM, or an improve.*_every duration is not like 24h.",
 		"Set it again with /eval every <duration> or /eval at HH:MM (applies live), or fix it in config.json.")
-
-// Errors.
 
 var NotScored = Events.Event(3002, event.Error, "Run", "Eval {subset} was not scored: {ungraded} tasks were not graded and {graded} were ({classes})", "subset", "ungraded", "graded", "classes", "artifact").
 	Doc("A run finished with more than a third as many tasks ungraded as graded. Its overall is the score of the few tasks that needed no grader, so it says nothing about the agent: the Quality page shows the run as not scored and leaves it off the chart.",

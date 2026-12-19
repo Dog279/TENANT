@@ -12,9 +12,6 @@ import (
 
 func lastFeed(m *model) string { return m.feedLines[len(m.feedLines)-1] }
 
-// While the model answers, the timer says it is thinking, so a slow model
-// reads apart from a hung one; then the feed says how long it thought, the
-// timer follows the tool calls, and the turn's end splits its time (TEN-342).
 func TestApplyEvent_ThinkingShowsLiveThenHowLong(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	m.busy, m.reqStart = true, time.Now().Add(-5*time.Second)
@@ -47,8 +44,6 @@ func TestApplyEvent_ThinkingShowsLiveThenHowLong(t *testing.T) {
 	}
 }
 
-// A scheduled job's tool calls show in the feed as cron:<tool>, apart from a
-// turn's; other agents' events still stay out of the main feed.
 func TestApplyEvent_CronToolsAreNamedCron(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	base := len(m.feedLines)
@@ -66,7 +61,7 @@ func TestApplyEvent_CronToolsAreNamedCron(t *testing.T) {
 	if m.lastTool != "" {
 		t.Errorf("a cron tool call became the turn's last tool: %q", m.lastTool)
 	}
-	m.applyEvent(agent.Event{Kind: agent.EventToolCall, Agent: "writer", Tool: "os_write"}) // a sub-agent's
+	m.applyEvent(agent.Event{Kind: agent.EventToolCall, Agent: "writer", Tool: "os_write"})
 	if n := len(m.feedLines) - base; n != 3 {
 		t.Fatalf("a sub-agent's event reached the main feed")
 	}
@@ -80,7 +75,6 @@ func TestApplyTeamEvent_ShowsASubAgentsThinking(t *testing.T) {
 	}
 }
 
-// /logs names a scheduled job's tool the way the feed does.
 func TestLogs_RowNamesACronJobsTool(t *testing.T) {
 	cron := event.WithLog(context.Background(), agent.Turns, "cron")
 	e := *agent.ToolDone.Build(cron, "agent", "tenant-cron", "tool", "web_search", "duration", time.Second)

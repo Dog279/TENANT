@@ -1,10 +1,5 @@
 package gsuite
 
-// TEN-71: minimal coverage for the OAuth code-grant scaffolding. The
-// full loopback flow against a real browser is tested manually — the
-// pieces here are the parser, the token source's no-browser branches
-// (cached token + refresh), and the test seam plumbing.
-
 import (
 	"context"
 	"encoding/json"
@@ -29,11 +24,6 @@ const validOAuthClientJSON = `{
   }
 }`
 
-// Repo ships a placeholder `{}` for embedded_oauth_client.json. The
-// vanilla checkout MUST detect "no embedded creds" so a fresh `go
-// build` doesn't accidentally claim to have an OAuth client. Catch
-// regressions where someone commits a real client to the placeholder
-// or accidentally inverts the validity check.
 func TestEmbeddedOAuth_PlaceholderDetectsAsAbsent(t *testing.T) {
 	if compiledInLooksValid() {
 		t.Errorf("vanilla checkout has compiledInOAuthClientJSON looking VALID — did someone commit real credentials to embedded_oauth_client.json? Bytes: %s",
@@ -51,8 +41,6 @@ func TestEmbeddedOAuth_PlaceholderDetectsAsAbsent(t *testing.T) {
 	}
 }
 
-// Runtime cfgDir file wins over the compiled-in blob — lets ops swap
-// the OAuth client without rebuilding the binary.
 func TestEmbeddedOAuth_CfgDirOverridesCompiledIn(t *testing.T) {
 	dir := t.TempDir()
 	rt := []byte(`{"installed":{"client_id":"runtime-id","client_secret":"runtime-secret"}}`)
@@ -91,8 +79,6 @@ func TestParseOAuthClientFile_Installed(t *testing.T) {
 }
 
 func TestParseOAuthClientFile_Web(t *testing.T) {
-	// "web" client type is also accepted (less common but Google issues
-	// these for installed-app fallback scenarios).
 	j := strings.Replace(validOAuthClientJSON, "installed", "web", 1)
 	cfg, err := ParseOAuthClientFile([]byte(j), []string{"scope"})
 	if err != nil {
@@ -125,9 +111,6 @@ func TestParseOAuthClientFile_MissingClientID(t *testing.T) {
 }
 
 func TestParseOAuthClientFile_DefaultEndpoints(t *testing.T) {
-	// When auth_uri / token_uri are absent, the parser should fall back
-	// to Google's well-known endpoints. Saves operators from having to
-	// hand-edit the JSON when their client config is sparse.
 	j := `{"installed":{"client_id":"x","client_secret":"y"}}`
 	cfg, err := ParseOAuthClientFile([]byte(j), nil)
 	if err != nil {
@@ -138,15 +121,8 @@ func TestParseOAuthClientFile_DefaultEndpoints(t *testing.T) {
 	}
 }
 
-// newOAuthSource with a cached token + httptest token endpoint
-// exercises the no-browser refresh path. Verifies:
-//   - cached token is used (no browser stub needed)
-//   - refresh hits the token endpoint
-//   - save callback fires on rotation
 func TestNewOAuthSource_CachedTokenRefresh(t *testing.T) {
 	tokenServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Simulate Google's token rotation: issue a NEW refresh token
-		// each time so the save callback should fire.
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{
 			"access_token": "new-access-token",
@@ -162,7 +138,7 @@ func TestNewOAuthSource_CachedTokenRefresh(t *testing.T) {
 	saved := &oauth2.Token{
 		AccessToken:  "expired-token",
 		RefreshToken: "original-refresh",
-		Expiry:       time.Now().Add(-1 * time.Hour), // expired ⇒ forces refresh
+		Expiry:       time.Now().Add(-1 * time.Hour),
 	}
 
 	var saveCallbackTokens []*oauth2.Token
@@ -195,39 +171,25 @@ func TestNewOAuthSource_CachedTokenRefresh(t *testing.T) {
 	if len(saveCallbackTokens) == 0 {
 		t.Error("save callback should fire on refresh-token rotation")
 	}
-	// Check the rotated refresh token landed.
 	last := saveCallbackTokens[len(saveCallbackTokens)-1]
 	if last.RefreshToken != "rotated-refresh-token" {
 		t.Errorf("save callback got wrong rotated token: %q", last.RefreshToken)
 	}
 }
 
-// openBrowserDefault selects a per-OS command. Don't actually invoke
-// it during tests (that opens a real browser); just smoke-test the
-// argument formation by checking the function returns without panic
-// when given a URL — Start() may return an error if the OS lacks the
-// browser opener, which is fine.
 func TestOpenBrowserDefault_DoesNotPanic(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping browser open in short mode")
 	}
-	// We can't actually open without a real browser environment, so we
-	// just confirm the function exists with the right shape. A failure
-	// here would have shown up as a compile error.
 	_ = openBrowserDefault
 }
 
-// runLoopbackFlow honors ctx cancellation cleanly. Verify the function
-// returns ctx.Err() promptly when ctx is cancelled before any callback
-// arrives.
 func TestRunLoopbackFlow_ContextCancellation(t *testing.T) {
 	cfg, err := ParseOAuthClientFile([]byte(validOAuthClientJSON), []string{"scope"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	// Cancel after a short delay (longer than the browser-open call
-	// but well under the 5-min timeout) so the select fires on ctx.Done.
 	go func() {
 		time.Sleep(50 * time.Millisecond)
 		cancel()
@@ -236,7 +198,7 @@ func TestRunLoopbackFlow_ContextCancellation(t *testing.T) {
 	start := time.Now()
 	_, err = runLoopbackFlow(ctx, OAuthFlowConfig{
 		Config:      cfg,
-		OpenBrowser: func(string) error { return nil }, // no-op
+		OpenBrowser: func(string) error { return nil },
 		WaitTimeout: 5 * time.Second,
 	})
 	elapsed := time.Since(start)
@@ -251,14 +213,7 @@ func TestRunLoopbackFlow_ContextCancellation(t *testing.T) {
 	}
 }
 
-// runLoopbackFlow end-to-end with a fake browser that simulates a
-// successful Google authorization callback. The browser stub parses
-// the auth URL it's given, extracts the redirect_uri + state, and
-// POSTs the callback as if Google had redirected. Token endpoint is
-// an httptest server that issues a fresh token.
 func TestRunLoopbackFlow_HappyPath(t *testing.T) {
-	// Token endpoint that always issues a new token (no validation —
-	// just exercises the exchange happy path).
 	tokenServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
@@ -280,13 +235,8 @@ func TestRunLoopbackFlow_HappyPath(t *testing.T) {
 		Scopes: []string{"scope"},
 	}
 
-	// The browser stub fires off an HTTP GET to the loopback callback
-	// URL after a brief delay (mimics the real browser dance).
 	openFn := func(authURL string) error {
-		// Parse out the redirect_uri + state from the auth URL.
-		// oauth2.Config.AuthCodeURL packs them as query params.
 		go func() {
-			// Extract redirect_uri.
 			rIdx := strings.Index(authURL, "redirect_uri=")
 			if rIdx < 0 {
 				return
@@ -295,11 +245,9 @@ func TestRunLoopbackFlow_HappyPath(t *testing.T) {
 			if ampIdx := strings.Index(redirectURI, "&"); ampIdx >= 0 {
 				redirectURI = redirectURI[:ampIdx]
 			}
-			// URL-decode minimal (only %3A %2F %2B %25 expected from oauth2 encoder)
 			redirectURI = strings.ReplaceAll(redirectURI, "%3A", ":")
 			redirectURI = strings.ReplaceAll(redirectURI, "%2F", "/")
 
-			// Extract state.
 			sIdx := strings.Index(authURL, "state=")
 			if sIdx < 0 {
 				return
@@ -334,9 +282,6 @@ func TestRunLoopbackFlow_HappyPath(t *testing.T) {
 	}
 }
 
-// REVSEC-6: a callback without the sign-in's state is ignored, even an
-// ?error= one: any web page can make the browser open the loopback address,
-// and must not end the operator's sign-in. The real one still does.
 func TestLoopbackFlow_IgnoresForeignCallback(t *testing.T) {
 	opened := make(chan string, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

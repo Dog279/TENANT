@@ -15,16 +15,8 @@ import (
 	"tenant/internal/version"
 )
 
-// The CLI's command registry (DOC-003 / TEN-320). main dispatches through it,
-// and `tenant help`, `tenant help all`, `tenant help <command>` and `tenant
-// completion` render from it, so a command cannot be dispatched and left out
-// of the help. The TUI's slash commands use the same registry type
-// (internal/tui/cmd_registry.go).
-
-// cliRun runs one subcommand with the arguments after its name.
 type cliRun func(ctx context.Context, args []string) error
 
-// cliCommand is one registered subcommand.
 type cliCommand = cmdreg.Command[cliRun]
 
 var cliSections = []cmdreg.Section{
@@ -40,12 +32,9 @@ var cliSections = []cmdreg.Section{
 	{ID: "dev", Title: "Diagnostics and development"},
 }
 
-// Flags most commands take (bindCommon).
 var commonFlagNames = []string{"--backend", "--agent", "--data", "--config", "--log-dir", "--vllm-endpoint", "--vllm-model",
 	"--vllm-tool-format", "--embed-endpoint", "--embed-model", "--embed-dim", "--api-key", "--plan-loop-ceiling"}
 
-// withPluginCommands places every plugin's commands (plugin_<id>.go) before
-// the first command of the connect section, where the plugin block sits.
 func withPluginCommands(cmds []*cliCommand) []*cliCommand {
 	at := len(cmds)
 	for i, c := range cmds {
@@ -59,11 +48,8 @@ func withPluginCommands(cmds []*cliCommand) []*cliCommand {
 	return append(out, cmds[at:]...)
 }
 
-// cliCommands declares every subcommand. It is a function, not a variable,
-// because the help command reads the registry the list is built into.
 func cliCommands() []*cliCommand {
 	cmds := []*cliCommand{
-		// Get started.
 		{Names: []string{"setup"}, Section: "start", Run: cmdSetup,
 			Summary: "one-time wizard: endpoints, model, gateway → config.json",
 			Task:    "connect a model, local or cloud; run this first",
@@ -106,7 +92,6 @@ func cliCommands() []*cliCommand {
 				{Syntax: "completion powershell", Desc: "tenant completion powershell | Out-String | Invoke-Expression   in $PROFILE"},
 			}},
 
-		// Run Tenant.
 		{Names: []string{"serve"}, Section: "run", Run: cmdServe,
 			Flags:   []string{"--self-improve", "--distill-every", "--profile-every", "--eval-every", "--dashboard", "--dashboard-addr", "--allow-no-memory"},
 			Summary: "run the headless 24/7 hub: the TUI's brain with the web dashboard as its control, chat and approval surface",
@@ -166,7 +151,6 @@ func cliCommands() []*cliCommand {
 			Summary: "file a line into the log book",
 			Rows:    []cmdreg.Row{{Syntax: `log <source> "<msg>" [k=v…]`, Desc: "file a line under <source>; the folder and dashboard tab appear on first use (--level warn|error; --list)"}}},
 
-		// Memory.
 		{Names: []string{"memory"}, Section: "memory", Run: cmdMemory, Sub: []string{"search", "import", "reembed"},
 			Summary: "search memory, import notes, re-embed",
 			Task:    "find something Tenant remembers",
@@ -197,7 +181,6 @@ func cliCommands() []*cliCommand {
 				{Syntax: "skills auto [off|on|trusted]", Desc: "auto-accept induced skills (trusted = only while feedback is healthy)"},
 			}},
 
-		// Models and routing.
 		{Names: []string{"model", "models"}, Section: "models", Run: cmdModel, Sub: []string{"list", "show", "use", "models", "add", "remove"},
 			Summary: "manage model backends and set the primary (also /model in the TUI)",
 			Rows: []cmdreg.Row{
@@ -219,7 +202,6 @@ func cliCommands() []*cliCommand {
 			Summary: "run the eval harness",
 			Rows:    []cmdreg.Row{{Syntax: "eval --subset smoke [--json]", Desc: "run the eval harness (also --compaction, --gate-only, --baseline-check FILE)"}}},
 
-		// Agents, research and goals.
 		{Names: []string{"agents", "agent"}, Section: "agents", Run: cmdAgents, Sub: []string{"list", "add", "model", "rename", "soul", "show", "remove"},
 			Summary: "named sub-agent profiles (also /agents in the TUI)",
 			Rows: []cmdreg.Row{
@@ -240,7 +222,6 @@ func cliCommands() []*cliCommand {
 			Summary: "cascading CEO / Eng / Designer review appended to a plan file",
 			Rows:    []cmdreg.Row{{Syntax: "review <plan.md> [--reviewers ceo,eng,design]", Desc: "cascading CEO / Eng / Designer review appended to the plan"}}},
 
-		// Connections and federation.
 		{Names: []string{"mcp"}, Section: "connect", Run: cmdMCP, Sub: []string{"connect"}, Flags: []string{"--trust-annotations", "--callback", "--no-browser"},
 			Summary: "connect to a remote MCP server and list its tools",
 			Rows:    []cmdreg.Row{{Syntax: "mcp connect <url>", Desc: "connect to a remote MCP server (OAuth 2.1 + DCR browser sign-in) and list its tools"}}},
@@ -296,7 +277,6 @@ func cliCommands() []*cliCommand {
 		{Names: []string{"mcp-memory"}, Section: "connect", Run: cmdMCPMemory,
 			Summary: "serve Tenant's memory over MCP (stdio) to another client"},
 
-		// Safety.
 		{Names: []string{"security"}, Section: "safety", Run: cmdSecurity, Sub: []string{"audit"}, Flags: []string{"--json"},
 			Summary: "inspect the effective security posture",
 			Rows:    []cmdreg.Row{{Syntax: "security audit [--json]", Desc: "what each live surface may do without approval, the browser sandbox, listeners, secret-file protection; non-zero on a critical finding"}}},
@@ -314,7 +294,6 @@ func cliCommands() []*cliCommand {
 				{Syntax: "sandbox run --surface S -- CMD", Desc: "run one command under a surface's profile"},
 			}},
 
-		// Your data.
 		{Names: []string{"backup"}, Section: "data", Run: cmdBackup, Sub: []string{"create", "verify", "restore"},
 			Flags:   []string{"--out", "--encrypt", "--passphrase-file", "--recipient", "--recipients-file", "--identity", "--json", "--dry-run", "--yes", "--force"},
 			Summary: "one-file backup of the config and data dirs; verify it; restore it",
@@ -338,7 +317,6 @@ func cliCommands() []*cliCommand {
 			Summary: "export durable run records as JSONL",
 			Rows:    []cmdreg.Row{{Syntax: "runs export [--out FILE]", Desc: "export durable run records as JSONL"}}},
 
-		// Diagnostics and development.
 		{Names: []string{"mcp-selftest"}, Section: "dev", Run: cmdMCPSelftest,
 			Summary: "spawn mcp-memory as a subprocess and exercise the protocol against it"},
 		{Names: []string{"tool-test"}, Section: "dev", Run: cmdToolTest,
@@ -357,8 +335,6 @@ func cliRegistry() *cmdreg.Registry[cliRun] {
 	return cliReg
 }
 
-// debugAttachNote is what `tenant version` and doctor say about a build made
-// with -tags debugattach (TEN-535).
 const debugAttachNote = "built with -tags debugattach: process protection is compiled out, so a debugger, or any other program of this user, can read this process"
 
 func cmdVersion(_ context.Context, args []string) error {
@@ -369,9 +345,6 @@ func cmdVersion(_ context.Context, args []string) error {
 	if testBuildNote != "" {
 		fmt.Println(testBuildNote)
 	}
-	// --protection: what this process could and could not apply, on one
-	// line. `tenant update` runs the new binary this way before it installs
-	// it, and asks about what that binary could not apply (update.go).
 	if slices.Contains(args, "--protection") {
 		b, err := json.Marshal(protection)
 		if err != nil {
@@ -382,7 +355,6 @@ func cmdVersion(_ context.Context, args []string) error {
 	return nil
 }
 
-// cmdHelp is `tenant help [all|<command>]`.
 func cmdHelp(_ context.Context, args []string) error {
 	switch {
 	case len(args) == 0:
@@ -401,8 +373,6 @@ func cmdHelp(_ context.Context, args []string) error {
 
 const helpWidth = 44
 
-// writeBeginnerHelp is `tenant` and `tenant help`: the jobs a new operator
-// does first, not the whole reference.
 func writeBeginnerHelp(w io.Writer) {
 	fmt.Fprint(w, "tenant — your own AI agent: one binary, local or cloud models, a memory that learns.\n\n")
 	fmt.Fprint(w, "What do you want to do?\n")
@@ -415,7 +385,6 @@ func writeBeginnerHelp(w io.Writer) {
 	fmt.Fprint(w, "Most commands take --data DIR and --config DIR (default: the OS data and config dirs).\n")
 }
 
-// writeFullHelp is `tenant help all`: every command, by section.
 func writeFullHelp(w io.Writer) {
 	fmt.Fprint(w, "tenant — every command\n\nUSAGE\n  tenant <command> [flags]   (tenant <command> --help lists a command's flags)\n")
 	for _, sec := range cliRegistry().Sections() {
@@ -435,7 +404,6 @@ func writeFullHelp(w io.Writer) {
 	}, "  ", 24))
 }
 
-// writeCommandHelp is `tenant help <command>`.
 func writeCommandHelp(w io.Writer, c *cliCommand) {
 	fmt.Fprintf(w, "tenant %s — %s\n\n", c.Names[0], c.Summary)
 	fmt.Fprint(w, cmdreg.Table(prefixRows(c.HelpRows()), "  ", helpWidth))
@@ -445,8 +413,6 @@ func writeCommandHelp(w io.Writer, c *cliCommand) {
 	fmt.Fprintf(w, "\nFlags: tenant %s --help\n", c.Names[0])
 }
 
-// prefixRows adds "tenant " to each row's syntax; a row without one continues
-// the row above it.
 func prefixRows(rows []cmdreg.Row) []cmdreg.Row {
 	out := make([]cmdreg.Row, len(rows))
 	for i, r := range rows {

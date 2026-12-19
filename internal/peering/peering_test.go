@@ -17,7 +17,6 @@ func TestNewInstanceID(t *testing.T) {
 	if a == b {
 		t.Error("instance IDs must be unique")
 	}
-	// UUIDv4 shape: 8-4-4-4-12, version nibble 4, variant 8|9|a|b.
 	parts := strings.Split(a, "-")
 	if len(parts) != 5 || len(parts[0]) != 8 || len(parts[2]) != 4 || parts[2][0] != '4' {
 		t.Errorf("not a v4 UUID: %q", a)
@@ -41,7 +40,6 @@ func TestInviteCodec(t *testing.T) {
 		t.Errorf("roundtrip mismatch: %+v", got)
 	}
 
-	// Rejections.
 	if _, err := ParseInvite("garbage"); err == nil {
 		t.Error("non-prefixed code should be rejected")
 	}
@@ -53,7 +51,7 @@ func TestInviteCodec(t *testing.T) {
 	if _, err := ParseInvite(ec); err == nil || !strings.Contains(err.Error(), "expired") {
 		t.Errorf("expired code should be rejected, got %v", err)
 	}
-	missing := Invite{Name: "h", Expiry: nowUnix() + 99} // no URL/Secret/InstanceID
+	missing := Invite{Name: "h", Expiry: nowUnix() + 99}
 	mc, _ := missing.Encode()
 	if _, err := ParseInvite(mc); err == nil {
 		t.Error("invite missing required fields should be rejected")
@@ -69,7 +67,6 @@ func TestStore_PersistAndProtection(t *testing.T) {
 	if report := secrets.Probe(PeersPath(dir)); !report.Protected {
 		t.Errorf("peers.json is not protected: %+v", report)
 	}
-	// Reload sees it.
 	s2, _ := LoadStore(dir)
 	p, ok := s2.Get("edge")
 	if !ok || p.InstanceID != "i-edge" || p.Token != "tok" || !p.Dial {
@@ -86,8 +83,6 @@ func TestStore_PersistAndProtection(t *testing.T) {
 	}
 }
 
-// TestPairing exercises the two-sided invite/accept flow and that the serving
-// side accepts exactly the secret the joiner holds.
 func TestPairing(t *testing.T) {
 	hubDir, spokeDir := t.TempDir(), t.TempDir()
 	hub, _ := LoadStore(hubDir)
@@ -97,13 +92,11 @@ func TestPairing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Serving side recorded an accept slot, not a dial record.
 	hp, _ := hub.Get("spoke")
 	if hp.Dial || hp.URL != "" || hp.Token == "" {
 		t.Fatalf("hub slot wrong: %+v", hp)
 	}
 
-	// Joiner accepts.
 	got, err := spoke.AcceptInvite(code, "")
 	if err != nil {
 		t.Fatal(err)
@@ -111,7 +104,6 @@ func TestPairing(t *testing.T) {
 	if !got.Dial || got.URL != "https://hub:9100" || got.InstanceID != "hub-instance" || got.Fingerprint != "fp-hub" {
 		t.Fatalf("spoke record wrong: %+v", got)
 	}
-	// The secret the joiner holds is exactly what the hub accepts.
 	if got.Token != hp.Token {
 		t.Fatal("joiner token != hub-accepted token")
 	}
@@ -129,16 +121,13 @@ func TestPairing(t *testing.T) {
 func TestInviteExpiryGatesVerify(t *testing.T) {
 	dir := t.TempDir()
 	hub, _ := LoadStore(dir)
-	// An invite that's already expired must not authenticate, even with the
-	// right secret (unused-invite bound).
 	code, _ := hub.CreateInvite("hub", "i", "https://h", "", -1*time.Second, "spoke")
-	iv, _ := ParseInvite(code) // ParseInvite itself rejects expiry; read the secret via the store instead
+	iv, _ := ParseInvite(code)
 	_ = iv
 	p, _ := hub.Get("spoke")
 	if _, _, ok := hub.VerifyToken(p.Token); ok {
 		t.Error("expired unused invite must not verify")
 	}
-	// After re-inviting with a live TTL it verifies; MarkAuthenticated clears the bound.
 	hub.CreateInvite("hub", "i", "https://h", "", time.Hour, "spoke")
 	p, _ = hub.Get("spoke")
 	if _, _, ok := hub.VerifyToken(p.Token); !ok {
@@ -171,8 +160,6 @@ func TestRevoke(t *testing.T) {
 	}
 }
 
-// TestRotateStagedPull is the load-bearing security test: rotation must never
-// leave a zero-valid-token window, and must survive a crash before confirm.
 func TestRotateStagedPull(t *testing.T) {
 	dir := t.TempDir()
 	hub, _ := LoadStore(dir)
@@ -187,7 +174,6 @@ func TestRotateStagedPull(t *testing.T) {
 	if newSec == old {
 		t.Fatal("rotate must mint a different secret")
 	}
-	// During the window BOTH verify; the new one is flagged as pending.
 	if _, pending, ok := hub.VerifyToken(old); !ok || pending {
 		t.Errorf("old token should still verify (not pending) during rotation: ok=%v pending=%v", ok, pending)
 	}
@@ -195,7 +181,6 @@ func TestRotateStagedPull(t *testing.T) {
 		t.Errorf("new token should verify AND report pending: ok=%v pending=%v", ok, pending)
 	}
 
-	// Crash-window: reload from disk before confirming — both still valid (no gap).
 	reloaded, _ := LoadStore(dir)
 	if _, _, ok := reloaded.VerifyToken(old); !ok {
 		t.Error("after crash before confirm, OLD token must still verify (no zero-valid-token window)")
@@ -204,7 +189,6 @@ func TestRotateStagedPull(t *testing.T) {
 		t.Error("after crash before confirm, NEW token must still verify")
 	}
 
-	// Confirm promotes new, retires old.
 	if err := hub.ConfirmRotation("spoke"); err != nil {
 		t.Fatal(err)
 	}
@@ -215,16 +199,12 @@ func TestRotateStagedPull(t *testing.T) {
 		t.Errorf("after confirm, NEW token is the active token: ok=%v pending=%v", ok, pending)
 	}
 
-	// Rotate on a revoked peer is refused (no token to rotate).
 	hub.Revoke("spoke")
 	if _, err := hub.Rotate("spoke"); err == nil {
 		t.Error("rotate on a revoked peer should error")
 	}
 }
 
-// TestDoubleRotateRefused guards the staged-pull machine: a second Rotate
-// before the first is adopted must NOT silently discard the first pending
-// secret (which would strand a peer that already adopted it).
 func TestDoubleRotateRefused(t *testing.T) {
 	dir := t.TempDir()
 	hub, _ := LoadStore(dir)
@@ -238,11 +218,9 @@ func TestDoubleRotateRefused(t *testing.T) {
 	if _, err := hub.Rotate("spoke"); err == nil {
 		t.Fatal("a second rotate before adoption must be refused")
 	}
-	// The first staged secret is intact (not clobbered).
 	if _, pending, ok := hub.VerifyToken(sec1); !ok || !pending {
 		t.Errorf("first pending secret must survive the refused second rotate: ok=%v pending=%v", ok, pending)
 	}
-	// After adoption, rotating again is allowed.
 	if err := hub.ConfirmRotation("spoke"); err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +259,6 @@ func TestRename(t *testing.T) {
 	if err := s.Rename("long-hostname.local", "mac"); err != nil {
 		t.Fatal(err)
 	}
-	// Moved, preserving token + share.
 	if _, ok := s.Get("long-hostname.local"); ok {
 		t.Error("old name should be gone")
 	}
@@ -289,11 +266,9 @@ func TestRename(t *testing.T) {
 	if !ok || p.Token != "tok" || !p.Share.Wiki || p.InstanceID != "id1" || p.Name != "mac" {
 		t.Fatalf("rename should preserve everything under the new name: %+v ok=%v", p, ok)
 	}
-	// Survives reload.
 	if r, _ := LoadStore(dir); func() bool { _, ok := r.Get("mac"); return ok }() == false {
 		t.Error("rename should persist")
 	}
-	// Errors: unknown old, collision on new.
 	if err := s.Rename("nope", "x"); err == nil {
 		t.Error("renaming an unknown peer should error")
 	}

@@ -1,10 +1,5 @@
 package main
 
-// skills_cli.go is `tenant skills list|show|import|export|trust|untrust`
-// (TEN-298): the skill library from the shell, for a hub run as `tenant serve`
-// with no terminal UI. The same skillControl the TUI's /skills uses does the
-// work.
-
 import (
 	"context"
 	"flag"
@@ -18,8 +13,6 @@ import (
 	"tenant/internal/tui"
 )
 
-// cmdSkillsLibrary runs one library subcommand. Positional arguments come
-// before or after the flags (--agent, --data, --trust).
 func cmdSkillsLibrary(ctx context.Context, sub string, args []string) error {
 	var pos []string
 	rest := args
@@ -92,8 +85,6 @@ func cmdSkillsLibrary(ctx context.Context, sub string, args []string) error {
 		if err := need(1, "import <package dir or SKILL.md> [--trust]"); err != nil {
 			return err
 		}
-		// Embed the description with the configured embedder, like skills the
-		// TUI saves; without one the skill is stored unembedded.
 		if router, rerr := buildRouter(c, newLogger()); rerr == nil {
 			sc.emb, _, _ = router.EmbedderForRole(ctx, model.RoleEmbedder)
 		}

@@ -177,7 +177,6 @@ var cjkUnifiedIdeographsExtensionG = &unicode.RangeTable{
 	},
 }
 
-// IsEastAsianWideRune returns true if the given rune is an east asian wide character, otherwise false.
 func IsEastAsianWideRune(r rune) bool {
 	return unicode.Is(unicode.Hiragana, r) ||
 		unicode.Is(unicode.Katakana, r) ||
@@ -187,8 +186,6 @@ func IsEastAsianWideRune(r rune) bool {
 		unicode.Is(cjkSymbolsAndPunctuation, r)
 }
 
-// IsSpaceDiscardingUnicodeRune returns true if the given rune is space-discarding unicode character, otherwise false.
-// See https://www.w3.org/TR/2020/WD-css-text-3-20200429/#space-discard-set
 func IsSpaceDiscardingUnicodeRune(r rune) bool {
 	return unicode.Is(cjkRadicalsSupplement, r) ||
 		unicode.Is(kangxiRadicals, r) ||
@@ -221,8 +218,6 @@ func IsSpaceDiscardingUnicodeRune(r rune) bool {
 		unicode.Is(cjkUnifiedIdeographsExtensionG, r)
 }
 
-// EastAsianWidth returns the east asian width of the given rune.
-// See https://www.unicode.org/reports/tr11/tr11-36.html
 func EastAsianWidth(r rune) string {
 	switch {
 	case r == 0x3000,

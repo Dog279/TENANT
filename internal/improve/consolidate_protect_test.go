@@ -8,9 +8,6 @@ import (
 	"tenant/internal/model"
 )
 
-// A pinned fact in a mergeable cluster must be EXCLUDED from consolidation
-// candidacy — the others merge, but the protected fact survives intact
-// (design §7: the holistic/cosine merge can no longer eat load-bearing facts).
 func TestConsolidationJob_SkipsProtectedFacts(t *testing.T) {
 	ctx := context.Background()
 	ss, router, fakeLLM, fakeEmb := consolidateScaffold(t)
@@ -22,12 +19,10 @@ func TestConsolidationJob_SkipsProtectedFacts(t *testing.T) {
 		}
 		return id
 	}
-	// 3 paraphrases of one claim (would all merge into one).
 	idA := seed("Tenant is a Go MCP framework", []float32{1, 0, 0, 0})
 	seed("Tenant: an MCP framework written in Go", []float32{0.99, 0.08, 0, 0})
 	seed("Go-based project Tenant implements MCP", []float32{0.98, 0.05, 0.02, 0})
 
-	// Pin A → merge-protected.
 	if err := ss.UpsertSignals(ctx, semantic.Signals{FactID: idA, Pinned: true, Importance: 0.5}); err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +43,6 @@ func TestConsolidationJob_SkipsProtectedFacts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	// B + C merged into 1; A excluded and untouched ⇒ A + merged = 2 live.
 	if after, _ := ss.Count(ctx, false, false); after != 2 {
 		t.Fatalf("live after = %d, want 2 (A protected + 1 merged); summary=%q", after, res.Summary)
 	}
@@ -64,8 +58,6 @@ func TestConsolidationJob_SkipsProtectedFacts(t *testing.T) {
 	}
 }
 
-// When the WHOLE store is protected, nothing is left to merge — and the
-// job reports it cleanly rather than erroring.
 func TestConsolidationJob_AllProtectedNoMerge(t *testing.T) {
 	ctx := context.Background()
 	ss, router, _, _ := consolidateScaffold(t)

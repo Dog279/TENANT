@@ -1,11 +1,5 @@
 package main
 
-// The Judge (TEN-510, TEN-516): a System One decision model in the loop of a
-// turn, triaging each prompt and checking a task's final answer. It
-// implements agent.Judge. /judge and the dashboard's Judge card set it up and
-// switch it live; config.json's judge section keeps the choice, and its key,
-// if the server wants one, lives in credentials.json under "judge".
-
 import (
 	"context"
 	"fmt"
@@ -20,13 +14,9 @@ import (
 	"tenant/internal/model/systemone"
 )
 
-// judgeKind is one dialect of System One server the Judge can be: its
-// defaults. Every kind speaks the same API; a hosted server differs only in
-// its endpoint and key. A new kind is a row here (and the live call that
-// verified it, docs/plans/judge-rework-plan.md).
 type judgeKind struct {
 	label    string
-	endpoint string // "" = the operator must give one
+	endpoint string
 	model    string
 }
 
@@ -34,26 +24,23 @@ var judgeKinds = map[string]judgeKind{
 	"clef": {label: "Clef", model: "clef-flash"},
 }
 
-// judgeKindOrder lists the kinds as commands and pages offer them.
 var judgeKindOrder = []string{"clef"}
 
-// judgeCredID is the credentials.json entry holding the Judge's key.
 const judgeCredID = "judge"
 
 const (
 	judgeDefaultKind   = "clef"
 	judgeDefaultModel  = "clef-flash"
 	judgeDefaultRounds = config.JudgeDefaultRounds
-	judgeProbeTimeout  = 20 * time.Second // a cold server took ~15 s for its first answer
-	judgeKeepOutputs   = 8                // newest tool calls whose output the judge sees (the rest: name and input)
-	judgeInputChars    = 200              // per tool input
-	judgeOutputChars   = 400              // per tool output
-	judgeTextChars     = 3000             // the request and the answer, each
-	judgeStateChars    = 12000            // the whole state: ~4k tokens, ~4 s on a 2×T4 judge (it reached 56k and timed out)
-	judgeCallOverhead  = 50               // the JSON around one tool call
+	judgeProbeTimeout  = 20 * time.Second
+	judgeKeepOutputs   = 8
+	judgeInputChars    = 200
+	judgeOutputChars   = 400
+	judgeTextChars     = 3000
+	judgeStateChars    = 12000
+	judgeCallOverhead  = 50
 )
 
-// The questions, worded and tested against Clef-flash (docs/plans/turn-judge-plan.md).
 var (
 	judgeTriageQs = map[string]systemone.Question{
 		"kind": {Type: systemone.Choice, Instructions: "What does the user want from an AI agent that can run tools on their computer?",
@@ -71,11 +58,9 @@ var (
 	}
 )
 
-// judgeCheck is one check: the question, whether "true" passes, and what the
-// planner is told when it fails.
 type judgeCheck struct {
 	id    string
-	pass  bool // the answer that passes
+	pass  bool
 	nudge string
 }
 
@@ -86,26 +71,20 @@ var judgeChecks = []judgeCheck{
 	{"gave_up", false, "You handed the work back to the user. Do it yourself unless you truly need their input; if you do, say exactly what you need."},
 }
 
-// judgeLoop is the live judge. Its settings swap whole, so a turn never
-// reads a new endpoint with an old on/off.
 type judgeLoop struct {
 	cfgDir string
-	mu     sync.Mutex // serializes Set
+	mu     sync.Mutex
 	state  atomic.Pointer[judgeLoopState]
 }
 
 type judgeLoopState struct {
 	on     bool
 	kind   string
-	client *systemone.Client // its Key is the saved credential, never shown
+	client *systemone.Client
 	rounds int
-	// bad is why the saved judge can't run (an unknown kind in config.json);
-	// the loop stays off and Status says so.
-	bad string
+	bad    string
 }
 
-// judgeLoopFor builds the process's judge from config.json's judge section
-// and the key saved in credentials.json.
 func judgeLoopFor(c *commonFlags) *judgeLoop {
 	var jc *config.Judge
 	if c.lc != nil {
@@ -120,7 +99,6 @@ func newJudgeLoop(cfgDir string, c *config.Judge) *judgeLoop {
 	return j
 }
 
-// judgeSavedKey is the key in credentials.json, "" when none or unreadable.
 func judgeSavedKey(cfgDir string) string {
 	creds, err := loadCredentials(cfgDir)
 	if err != nil {
@@ -130,7 +108,7 @@ func judgeSavedKey(cfgDir string) string {
 }
 
 func judgeStateFrom(c *config.Judge, key string) *judgeLoopState {
-	if c == nil { // a fresh setup: off, the default kind and model, no server yet
+	if c == nil {
 		return &judgeLoopState{kind: judgeDefaultKind, client: &systemone.Client{Model: judgeDefaultModel, Key: key}, rounds: judgeDefaultRounds}
 	}
 	kind := strings.ToLower(strings.TrimSpace(c.Kind))
@@ -139,7 +117,7 @@ func judgeStateFrom(c *config.Judge, key string) *judgeLoopState {
 	}
 	st := &judgeLoopState{kind: kind, client: &systemone.Client{Endpoint: c.Endpoint, Model: c.Model, Key: key}, rounds: c.RoundsOrDefault()}
 	k, ok := judgeKinds[kind]
-	if !ok { // a hand-edited kind this build doesn't know: off, and Status names the valid ones
+	if !ok {
 		st.bad = fmt.Sprintf("unknown kind %q in config.json (known: %s)", c.Kind, strings.Join(judgeKindOrder, ", "))
 		return st
 	}
@@ -150,7 +128,6 @@ func judgeStateFrom(c *config.Judge, key string) *judgeLoopState {
 	return st
 }
 
-// judgeKindOf validates a kind the operator typed or picked.
 func judgeKindOf(kind string) (judgeKind, error) {
 	kind = strings.ToLower(strings.TrimSpace(kind))
 	if kind == "" {
@@ -171,7 +148,6 @@ func (j *judgeLoop) live() (*judgeLoopState, error) {
 	return s, nil
 }
 
-// Triage implements agent.Judge.
 func (j *judgeLoop) Triage(ctx context.Context, prompt string) (bool, agent.JudgeUsage, error) {
 	s, err := j.live()
 	if err != nil {
@@ -187,7 +163,6 @@ func (j *judgeLoop) Triage(ctx context.Context, prompt string) (bool, agent.Judg
 	return a["kind"].Choice == "task", agent.JudgeUsage{Model: s.client.Model, InputTokens: use.InputTokens}, nil
 }
 
-// Check implements agent.Judge.
 func (j *judgeLoop) Check(ctx context.Context, ex agent.Exchange) (agent.Verdict, error) {
 	s, err := j.live()
 	if err != nil {
@@ -197,7 +172,7 @@ func (j *judgeLoop) Check(ctx context.Context, ex agent.Exchange) (agent.Verdict
 	if err != nil {
 		return agent.Verdict{}, err
 	}
-	for _, c := range judgeChecks { // a wrong-typed answer would read as P(true)=0: fail open instead
+	for _, c := range judgeChecks {
 		if t := a[c.id].Type; t != systemone.Noul {
 			return agent.Verdict{}, fmt.Errorf("the judge answered %s as %q, not yes/no: is it a System One decision model?", c.id, t)
 		}
@@ -207,11 +182,8 @@ func (j *judgeLoop) Check(ctx context.Context, ex agent.Exchange) (agent.Verdict
 	return v, nil
 }
 
-// MaxRounds implements agent.Judge.
 func (j *judgeLoop) MaxRounds() int { return j.state.Load().rounds }
 
-// judgeVerdict rules on the answers: every check must pass. The summary
-// names the failing checks with their P(true), or the done score.
 func judgeVerdict(a map[string]systemone.Answer) agent.Verdict {
 	var failed, nudges []string
 	for _, c := range judgeChecks {
@@ -229,7 +201,6 @@ func judgeVerdict(a map[string]systemone.Answer) agent.Verdict {
 	return agent.Verdict{Summary: strings.Join(failed, ", "), Nudge: strings.Join(nudges, " ")}
 }
 
-// judgeCall is one tool call as the judge sees it.
 type judgeCall struct {
 	Tool   string `json:"tool"`
 	Input  string `json:"input"`
@@ -237,10 +208,6 @@ type judgeCall struct {
 	Failed bool   `json:"failed,omitempty"`
 }
 
-// judgeStateJSON is what the judge is sent, in this order on purpose: a server
-// that truncates the state from the right (Clef does, at 16,384 tokens) must
-// lose old tool calls, never the request or the answer. A map marshals its
-// keys alphabetically and put user_request last.
 type judgeStateJSON struct {
 	UserRequest string      `json:"user_request"`
 	FinalAnswer string      `json:"final_answer"`
@@ -248,16 +215,10 @@ type judgeStateJSON struct {
 	Skipped     int         `json:"earlier_tool_calls_not_listed,omitempty"`
 }
 
-// judgeState is what the judge sees of an exchange: the request, the answer,
-// and as many tool calls, newest first, as fit in judgeStateChars (bytes of
-// text; the JSON adds a little). A 9B judge on a pair of T4s costs about 1 ms
-// a token, so the budget keeps a check near 4 s; unbounded, a long turn's
-// state reached 56k chars, took 20 s and timed out the client. Outputs only
-// for the newest judgeKeepOutputs calls; the rest is name and input.
 func judgeState(ex agent.Exchange) judgeStateJSON {
 	st := judgeStateJSON{UserRequest: cut(ex.Request, judgeTextChars), FinalAnswer: cut(ex.Answer, judgeTextChars)}
 	budget := judgeStateChars - len(st.UserRequest) - len(st.FinalAnswer)
-	var kept []judgeCall // newest first
+	var kept []judgeCall
 	for i := len(ex.Tools) - 1; i >= 0; i-- {
 		t := ex.Tools[i]
 		c := judgeCall{Tool: t.Call.Name, Input: cut(string(t.Call.Arguments), judgeInputChars), Failed: t.IsError}
@@ -272,14 +233,13 @@ func judgeState(ex agent.Exchange) judgeStateJSON {
 		kept = append(kept, c)
 	}
 	st.Skipped = len(ex.Tools) - len(kept)
-	st.ToolCalls = make([]judgeCall, len(kept)) // oldest first again, so the judge reads the work in order
+	st.ToolCalls = make([]judgeCall, len(kept))
 	for i, c := range kept {
 		st.ToolCalls[len(kept)-1-i] = c
 	}
 	return st
 }
 
-// Status is the one-line state for /judge and the dashboard.
 func (j *judgeLoop) Status() string {
 	s := j.state.Load()
 	key := "no key"
@@ -298,17 +258,11 @@ func (j *judgeLoop) Status() string {
 	return fmt.Sprintf("judge: on — %s (%s) at %s, %s; triages each prompt and checks tasks, up to %d rounds", s.client.Model, s.kind, s.client.Endpoint, key, s.rounds)
 }
 
-// Saved reports what the setup prompt offers as defaults: the endpoint on
-// file and whether a key is saved.
 func (j *judgeLoop) Saved() (endpoint string, hasKey bool) {
 	s := j.state.Load()
 	return s.client.Endpoint, s.client.Key != ""
 }
 
-// judgeSetup is one operator choice about the Judge's server, applied by
-// apply: the kind's dialect, the address, the model, the key (when setKey;
-// blank = none), the switch and the rounds (0 keeps the saved count).
-// surface names who made it, for the Security log.
 type judgeSetup struct {
 	kind, endpoint, model string
 	key                   string
@@ -318,27 +272,14 @@ type judgeSetup struct {
 	surface               string
 }
 
-// Use points the Judge at a server with the saved key: the kind's dialect,
-// the endpoint (given, else the saved one, else the kind's default) and the
-// model (given, else the kind's default). It asks the server one triage
-// question first, saves, switches the loop on, and returns the status.
 func (j *judgeLoop) Use(kind, endpoint, modelID string) (string, error) {
 	return j.apply(judgeSetup{kind: kind, endpoint: endpoint, model: modelID, on: true})
 }
 
-// Setup implements tui.JudgeControl: Use with a key the operator just typed
-// (blank = none). The server is asked with that key before anything is
-// saved, so a wrong address or a refused key leaves credentials.json and
-// config.json as they were.
 func (j *judgeLoop) Setup(kind, endpoint, key, modelID string) (string, error) {
 	return j.apply(judgeSetup{kind: kind, endpoint: endpoint, model: modelID, key: key, setKey: true, on: true, surface: surfaceTUI})
 }
 
-// apply is Use, Setup and the dashboard card: the server is asked one triage
-// question with the key that will be saved (the typed one when setKey, else
-// the saved one), and only then are the key, the server, the switch and the
-// rounds saved, together. A failed config save puts the key back, so a
-// failure of any kind changes nothing.
 func (j *judgeLoop) apply(s judgeSetup) (string, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -378,7 +319,7 @@ func (j *judgeLoop) apply(s judgeSetup) (string, error) {
 	}
 	answered, err := judgeProbe(&systemone.Client{Endpoint: endpoint, Model: modelID, Key: key})
 	if err != nil {
-		return "", err // nothing saved: not the key, not the address, not the rounds
+		return "", err
 	}
 	if key != cur.client.Key {
 		if err := j.storeKey(key, s.surface); err != nil {
@@ -391,7 +332,6 @@ func (j *judgeLoop) apply(s judgeSetup) (string, error) {
 	}
 	j.state.Store(judgeStateFrom(next, key))
 	if err := persistLaunchConfig(j.cfgDir, nil, func(lc *launchConfig) { lc.Judge = next }); err != nil {
-		// Nothing saved means nothing: put the key and the live state back.
 		if key != cur.client.Key {
 			_ = j.storeKey(cur.client.Key, s.surface)
 		}
@@ -401,7 +341,6 @@ func (j *judgeLoop) apply(s judgeSetup) (string, error) {
 	return j.Status() + answered, nil
 }
 
-// judgeRoundsOK bounds the send-backs per answer (TEN-516: 1 to 5).
 func judgeRoundsOK(n int) error {
 	if n < 1 || n > config.JudgeMaxRounds {
 		return fmt.Errorf("rounds must be between 1 and %d", config.JudgeMaxRounds)
@@ -409,8 +348,6 @@ func judgeRoundsOK(n int) error {
 	return nil
 }
 
-// storeKey stores the Judge's key in credentials.json ("" removes it) and
-// applies it live, without asking the server. The caller holds j.mu.
 func (j *judgeLoop) storeKey(key, surface string) error {
 	key = strings.TrimSpace(key)
 	creds, err := loadCredentials(j.cfgDir)
@@ -434,8 +371,6 @@ func (j *judgeLoop) storeKey(key, surface string) error {
 	return nil
 }
 
-// Rounds sets how many times a turn may be sent back, 1..config.JudgeMaxRounds,
-// live and saved.
 func (j *judgeLoop) Rounds(n int) (string, error) {
 	if err := judgeRoundsOK(n); err != nil {
 		return "", err
@@ -462,9 +397,6 @@ func (j *judgeLoop) Rounds(n int) (string, error) {
 	return fmt.Sprintf("judge: up to %d rounds per answer", n), nil
 }
 
-// judgeProbe asks the server one triage question, so a wrong address, a
-// refused key or a server that isn't a decision model shows before anything
-// is saved. It returns how long the answer took, for the status line.
 func judgeProbe(c *systemone.Client) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), judgeProbeTimeout)
 	defer cancel()
@@ -475,7 +407,6 @@ func judgeProbe(c *systemone.Client) (string, error) {
 	return fmt.Sprintf(" (answered in %.1fs)", time.Since(start).Seconds()), nil
 }
 
-// judgeSettings is the Judge's state as a card shows it: never the key.
 type judgeSettings struct {
 	on             bool
 	kind, endpoint string
@@ -484,21 +415,16 @@ type judgeSettings struct {
 	hasKey         bool
 }
 
-// Settings reports the Judge's state for the dashboard's card.
 func (j *judgeLoop) Settings() judgeSettings {
 	s := j.state.Load()
 	return judgeSettings{on: s.on, kind: s.kind, endpoint: s.client.Endpoint, model: s.client.Model, rounds: s.rounds, hasKey: s.client.Key != ""}
 }
 
-// On reports whether the loop is on, and how /model names the judge.
 func (j *judgeLoop) On() (bool, string) {
 	s := j.state.Load()
 	return s.on, s.client.Model + " (" + s.kind + ")"
 }
 
-// Set turns the loop on or off live and saves it. Turning it on asks the
-// saved server one triage question first with the saved key; a server that
-// doesn't answer, or no server yet, is refused.
 func (j *judgeLoop) Set(on bool) (string, error) {
 	if on {
 		if ep, _ := j.Saved(); ep == "" {
@@ -508,9 +434,6 @@ func (j *judgeLoop) Set(on bool) (string, error) {
 	return j.store(on, "", "")
 }
 
-// store turns the loop on or off live and saves it, with an endpoint and
-// model that default to the saved ones; switching on asks the server first.
-// Set and the dashboard's "off" go through it; Use is the setup path.
 func (j *judgeLoop) store(on bool, endpoint, modelID string) (string, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -560,8 +483,6 @@ func containsStr(xs []string, s string) bool {
 	return false
 }
 
-// cut keeps the first n bytes of s on a rune boundary, marking the cut.
-// (clip flattens newlines for one-line display; the judge reads the text.)
 func cut(s string, n int) string {
 	if len(s) <= n {
 		return s

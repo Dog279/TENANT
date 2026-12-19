@@ -5,10 +5,6 @@ import (
 	"testing"
 )
 
-// TEN-200: the Overview shows the quality score when its control is wired and
-// lists a skill that waits for the operator under "Needs you", each linking
-// to its page, and degrades cleanly when the controls are nil.
-
 func TestHome_StatusBoardWithQualityAndSkills(t *testing.T) {
 	s := New(Config{}, nil, nil, nil, nil, nil)
 	s.SetEval(&fakeEvalCtl{sched: EvalScheduleView{HasRun: true, LastScore: 89, Trend: "up"}})
@@ -25,7 +21,6 @@ func TestHome_StatusBoardWithQualityAndSkills(t *testing.T) {
 }
 
 func TestHome_DegradesWithoutQualitySkills(t *testing.T) {
-	// No eval/skills controls wired — home must still render, without those cards.
 	s := New(Config{}, nil, nil, nil, nil, nil)
 	body := get(t, s, "/").Body.String()
 	if strings.Contains(body, "new skill") || strings.Contains(body, "Quality</div>") {

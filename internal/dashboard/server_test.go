@@ -11,7 +11,6 @@ import (
 	"time"
 )
 
-// TestHealthz: GET /healthz returns 200 JSON {"status":"ok"}.
 func TestHealthz(t *testing.T) {
 	s := New(Config{Addr: "127.0.0.1:0", Auth: "test-token"}, nil, nil, nil, nil, nil)
 	rec := httptest.NewRecorder()
@@ -36,9 +35,6 @@ func TestHealthz(t *testing.T) {
 	}
 }
 
-// TestRootServesDashboard: after the TEN-110 cutover, GET / serves the SSR
-// dashboard at the root (the JS SPA and its GET / file server are gone), and the
-// legacy /page/ migration prefix no longer resolves.
 func TestRootServesDashboard(t *testing.T) {
 	s := New(Config{}, nil, nil, nil, nil, nil)
 	rec := httptest.NewRecorder()
@@ -52,7 +48,6 @@ func TestRootServesDashboard(t *testing.T) {
 			t.Errorf("dashboard root missing %q", want)
 		}
 	}
-	// The migration prefix is retired — no SPA file server backstops it anymore.
 	old := httptest.NewRecorder()
 	s.Handler().ServeHTTP(old, httptest.NewRequest(http.MethodGet, "/page/", nil))
 	if old.Code != http.StatusNotFound {
@@ -60,8 +55,6 @@ func TestRootServesDashboard(t *testing.T) {
 	}
 }
 
-// TestServeGracefulShutdown: Serve returns nil when ctx is canceled (clean
-// shutdown), on an ephemeral port so the test never collides.
 func TestServeGracefulShutdown(t *testing.T) {
 	s := New(Config{Addr: "127.0.0.1:0", Auth: "test-token"}, nil, nil, nil, nil, nil)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

@@ -17,11 +17,6 @@ import (
 	"tenant/internal/tui"
 )
 
-// researchControl's History / Show / Delete don't need the agent stack — they
-// work purely against the store. These tests verify the TUI-facing surface
-// without spinning up a model. (Replay needs a planner; that's exercised
-// live against a real model.)
-
 func newCtl(t *testing.T) (*researchControl, *research.Store, string) {
 	t.Helper()
 	d := t.TempDir()
@@ -36,12 +31,8 @@ func newCtl(t *testing.T) (*researchControl, *research.Store, string) {
 	return rc, s, d
 }
 
-// ResearchHistory returns rows sorted newest first, mapped from the store
-// Manifest into the TUI-facing ResearchHistoryRow type (so the TUI package
-// never depends on the research package).
 func TestResearchControl_History(t *testing.T) {
 	rc, s, _ := newCtl(t)
-	// Seed three runs across different states.
 	mk := func(q string, status research.Status, finds int, refs []string) string {
 		r, err := s.Create(research.Manifest{Question: q, Model: "aeon-ultimate", Depth: 2})
 		if err != nil {
@@ -68,11 +59,9 @@ func TestResearchControl_History(t *testing.T) {
 	if len(rows) != 3 {
 		t.Fatalf("want 3 rows, got %d", len(rows))
 	}
-	// Newest first → "third" comes back as rows[0].
 	if rows[0].Question != "third" {
 		t.Errorf("rows[0].Question = %q, want %q", rows[0].Question, "third")
 	}
-	// Type-mapping spot-checks: NumFinds, NumRefs, Model, Status.
 	for _, r := range rows {
 		if r.Model != "aeon-ultimate" {
 			t.Errorf("Model not mapped: %+v", r)
@@ -84,7 +73,6 @@ func TestResearchControl_History(t *testing.T) {
 	}
 }
 
-// ResearchHistory respects the limit param.
 func TestResearchControl_History_RespectsLimit(t *testing.T) {
 	rc, s, _ := newCtl(t)
 	for i := 0; i < 5; i++ {
@@ -100,7 +88,6 @@ func TestResearchControl_History_RespectsLimit(t *testing.T) {
 	}
 }
 
-// ResearchShow renders header + body. Wraps os.ErrNotExist for unknown ids.
 func TestResearchControl_Show(t *testing.T) {
 	rc, s, _ := newCtl(t)
 	r, _ := s.Create(research.Manifest{Question: "what is graphiti?", Model: "aeon-ultimate", Depth: 2})
@@ -124,15 +111,12 @@ func TestResearchControl_Show(t *testing.T) {
 		t.Errorf("body wrong: %q", text)
 	}
 
-	// Unknown id surfaces a useful error.
 	_, err = rc.ResearchShow("nonexistent-id")
 	if err == nil {
 		t.Fatal("Show(nonexistent) should error")
 	}
 }
 
-// ResearchDelete removes the run and returns nil even on missing ids
-// (intent-satisfied — "make this go away" works either way).
 func TestResearchControl_Delete(t *testing.T) {
 	rc, s, dataDir := newCtl(t)
 	r, _ := s.Create(research.Manifest{Question: "x"})
@@ -145,14 +129,11 @@ func TestResearchControl_Delete(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dataDir, "research", id)); !os.IsNotExist(err) {
 		t.Errorf("dir not removed: %v", err)
 	}
-	// Idempotent.
 	if err := rc.ResearchDelete(id); err != nil {
 		t.Errorf("delete-missing should be nil, got %v", err)
 	}
 }
 
-// renderResearchShow header layout — defensive against accidental reformat
-// breaking the muscle-memory `cat` view.
 func TestRenderResearchShow_Format(t *testing.T) {
 	m := research.Manifest{
 		ID: "20260523-110000-x", Question: "What is X?",
@@ -177,8 +158,6 @@ func TestRenderResearchShow_Format(t *testing.T) {
 	}
 }
 
-// renderResearchShow handles the empty-report case (a run that errored without
-// synthesizing) — must produce a useful message, not a blank.
 func TestRenderResearchShow_EmptyBody(t *testing.T) {
 	m := research.Manifest{ID: "x", Question: "q", Status: research.StatusError, ErrorMessage: "boom"}
 	out := renderResearchShow(m, "")
@@ -190,8 +169,6 @@ func TestRenderResearchShow_EmptyBody(t *testing.T) {
 	}
 }
 
-// Without a store, History returns a useful "unavailable" error (not nil) so
-// the TUI surfaces it rather than rendering an empty table.
 func TestResearchControl_NoStore(t *testing.T) {
 	rc := &researchControl{say: func(string, ...any) {}}
 	if _, err := rc.ResearchHistory(10); err == nil {
@@ -205,9 +182,6 @@ func TestResearchControl_NoStore(t *testing.T) {
 	}
 }
 
-// parseReferencesURIs extracts the URI list from a "## References" trailer —
-// used to persist references on the manifest so /research history can show
-// the count without re-parsing the report body.
 func TestParseReferencesURIs(t *testing.T) {
 	report := `# Title
 
@@ -227,13 +201,10 @@ Some content [1] [2].
 			t.Errorf("[%d] %q, want %q", i, got[i], want[i])
 		}
 	}
-	// No references block → nil.
 	if uris := parseReferencesURIs("just prose"); uris != nil {
 		t.Errorf("no-refs case should return nil, got %v", uris)
 	}
 }
-
-// --- helpers ---
 
 func findRow(rows []tui.ResearchHistoryRow, question string) tui.ResearchHistoryRow {
 	for _, r := range rows {
@@ -244,10 +215,6 @@ func findRow(rows []tui.ResearchHistoryRow, question string) tui.ResearchHistory
 	return tui.ResearchHistoryRow{}
 }
 
-// Sanity: deepResearch + runWithPersistence in concert produce a manifest on
-// disk even when the planner fails — defensive that storage isn't gated on
-// success. We can't run the full planner here, but we can call Create +
-// AppendFinding + Finalize the way the integration would.
 func TestRunWithPersistence_StoresEvenOnFailure(t *testing.T) {
 	_, s, _ := newCtl(t)
 	m := research.Manifest{Question: "fail case", Model: "test", Depth: 1}
@@ -272,19 +239,15 @@ func TestRunWithPersistence_StoresEvenOnFailure(t *testing.T) {
 	if body != "" {
 		t.Errorf("body should be empty on error, got %q", body)
 	}
-	// History should still list it.
 	rows, _ := s.List(0)
 	if len(rows) != 1 {
 		t.Errorf("error run not in list: %d rows", len(rows))
 	}
-	// Unused: errors.Is sanity for the Get path.
 	if _, _, err := s.Get("missing"); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("missing get wrong: %v", err)
 	}
 }
 
-// A research pass is an activity in the research log: a start with the
-// question masked, then a fail with the error when its planner fails.
 func TestRunWithPersistence_IsAnActivity(t *testing.T) {
 	hub := logs.NewMemory(20)
 	prev := logs.Default()
@@ -311,9 +274,6 @@ func TestRunWithPersistence_IsAnActivity(t *testing.T) {
 	}
 }
 
-// A research pass forgets its sub-agents once it has read their results
-// (TEN-326): nothing is left in its runtime waiting for a team_await that
-// won't come, and the timeline counts this pass's findings.
 func TestDeepResearch_ForgetsItsSubAgents(t *testing.T) {
 	rt, _ := echoTeam(t, orchestra.Budgets{}, 0)
 	planner := testllm.New()
@@ -340,24 +300,18 @@ func TestDeepResearch_ForgetsItsSubAgents(t *testing.T) {
 	}
 }
 
-// Replay constructs a NEW run with the same question + a replay_of tag. Doesn't
-// invoke the model here — that's verified live. This covers the metadata side.
 func TestResearchControl_Replay_ManifestLinkage(t *testing.T) {
 	_, s, _ := newCtl(t)
 	orig, _ := s.Create(research.Manifest{Question: "graphiti", Model: "aeon-ultimate"})
 	_ = orig.Finalize("body", nil, research.StatusDone, "")
 
-	// Simulate the replay flow (without the model call): a new manifest with
-	// ReplayOf set to the original id, persisted alongside.
 	replay, _ := s.Create(research.Manifest{Question: "graphiti", Model: "aeon-ultimate", ReplayOf: orig.ID()})
 	_ = replay.Finalize("new body", nil, research.StatusDone, "")
 
-	// History returns both, newest first, with the replay tag preserved.
 	rows, _ := s.List(0)
 	if len(rows) != 2 {
 		t.Fatalf("want 2 rows, got %d", len(rows))
 	}
-	// Find the replay row.
 	var rep research.Manifest
 	for _, r := range rows {
 		if r.ReplayOf != "" {
@@ -373,15 +327,7 @@ func TestResearchControl_Replay_ManifestLinkage(t *testing.T) {
 	}
 }
 
-// The dispatcher routes `tenant research list/show/delete` to the right
-// sub-handler BEFORE the flag parser, so positional ids don't conflict with
-// generation flags. Bare `tenant research "<question>"` still goes to the
-// original flow. This is structural; just a smoke test that the prefix-match
-// is in place.
 func TestCmdResearchDispatcher_SmokeKnownSubs(t *testing.T) {
-	// We can't easily call cmdResearch end-to-end here without a model, but
-	// we can confirm the first-word switch table includes the right keywords
-	// — guard against accidental rename.
 	for _, sub := range []string{"list", "history", "show", "delete", "rm"} {
 		if !strings.Contains(`list history show delete rm`, sub) {
 			t.Errorf("sub-command %q missing from dispatcher", sub)

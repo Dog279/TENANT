@@ -7,21 +7,15 @@ import (
 	"strconv"
 )
 
-// factChange is what a plan does to one fact.
 type factChange struct {
-	id     int64
-	text   string
-	pinned bool
-	delete bool
-	// For a kept fact, the sources that remain and the ones removed.
+	id                         int64
+	text                       string
+	pinned                     bool
+	delete                     bool
 	keepEpisodes, lostEpisodes []int64
 	keepRuns, lostRuns         []string
 }
 
-// factChanges works out which facts go and which lose a source: the facts a
-// selection names, and every fact citing a removed episode or run. Under a
-// forget (derive), a fact every episode source of which is removed goes too;
-// otherwise it stays and records what it lost.
 func factChanges(ctx context.Context, q queryer, s *selection) ([]factChange, error) {
 	pinned := map[int64]bool{}
 	if ok, err := hasTable(ctx, q, "fact_signals"); err != nil {
@@ -84,7 +78,6 @@ func factChanges(ctx context.Context, q queryer, s *selection) ([]factChange, er
 	return out, rows.Err()
 }
 
-// smeChange is what a plan does to one SME section version.
 type smeChange struct {
 	id        int64
 	section   string
@@ -92,8 +85,6 @@ type smeChange struct {
 	keepFacts []int64
 }
 
-// smeChanges finds the SME section versions that cite a removed fact. Under a
-// forget, a version citing only removed facts goes; others drop the citation.
 func smeChanges(ctx context.Context, q queryer, s *selection, goneFacts map[int64]bool) ([]smeChange, error) {
 	if ok, err := hasTable(ctx, q, "sme_docs"); err != nil || !ok {
 		return nil, err
@@ -137,7 +128,6 @@ func smeChanges(ctx context.Context, q queryer, s *selection, goneFacts map[int6
 	return out, rows.Err()
 }
 
-// skillChange is what a plan does to one skill.
 type skillChange struct {
 	id       int64
 	name     string
@@ -145,9 +135,6 @@ type skillChange struct {
 	keepRuns []string
 }
 
-// skillChanges lists the selected skills and every skill citing a removed
-// run. A skill is an operator-visible recipe, so losing its source runs only
-// unlinks them; forgetting a skill is always explicit (by name or text).
 func skillChanges(ctx context.Context, q queryer, s *selection) ([]skillChange, error) {
 	runsCol := "NULL"
 	if hasColumn(ctx, q, "skills", "source_run_ids") {
@@ -174,7 +161,6 @@ func skillChanges(ctx context.Context, q queryer, s *selection) ([]skillChange, 
 		}
 		runs, err := strs(runsJSON)
 		if err != nil {
-			// A malformed provenance list is not this change's to fix.
 			continue
 		}
 		lost := 0
@@ -192,8 +178,6 @@ func skillChanges(ctx context.Context, q queryer, s *selection) ([]skillChange, 
 	return out, rows.Err()
 }
 
-// skillHistoryMatches lists skill_history rows of kept skills whose earlier
-// text contains the forgotten text.
 func skillHistoryMatches(ctx context.Context, q queryer, s *selection) (map[int64]bool, error) {
 	out := map[int64]bool{}
 	if s.match == "" {
@@ -211,7 +195,6 @@ func skillHistoryMatches(ctx context.Context, q queryer, s *selection) (map[int6
 	return out, selectIDs(ctx, q, query, args, out)
 }
 
-// episodesCitingRuns lists kept episodes whose run was removed.
 func episodesCitingRuns(ctx context.Context, q queryer, s *selection) ([]int64, error) {
 	if len(s.runs) == 0 || !hasColumn(ctx, q, "episodes", "source_run_id") {
 		return nil, nil

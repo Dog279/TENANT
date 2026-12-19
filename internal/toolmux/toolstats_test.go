@@ -16,9 +16,6 @@ import (
 	"tenant/internal/model"
 )
 
-// The counter must see every outcome class through the REAL Dispatch path -
-// success, runtime error, config error, and calls on disabled tools - because
-// the health pillar treats each differently.
 func TestToolStats_CountsThroughDispatch(t *testing.T) {
 	dir := t.TempDir()
 	mux := New()
@@ -34,8 +31,8 @@ func TestToolStats_CountsThroughDispatch(t *testing.T) {
 	if _, _, err := mux.SetEnabled("ok_tool", false); err != nil {
 		t.Fatalf("disable: %v", err)
 	}
-	mux.Dispatch(ctx, model.ToolCall{Name: "ok_tool"})    // disabled attempt
-	mux.Dispatch(ctx, model.ToolCall{Name: "ghost_tool"}) // unknown: not counted
+	mux.Dispatch(ctx, model.ToolCall{Name: "ok_tool"})
+	mux.Dispatch(ctx, model.ToolCall{Name: "ghost_tool"})
 
 	stats.flush()
 	data, err := os.ReadFile(filepath.Join(dir, fmt.Sprintf("toolstats-test-%d.json", os.Getpid())))
@@ -70,8 +67,6 @@ func TestToolStats_CountsThroughDispatch(t *testing.T) {
 	}
 }
 
-// Counts survive a process bounce: a counter that resets on restart can never
-// answer "used in the last 30 days".
 func TestToolStats_PersistAcrossRestart(t *testing.T) {
 	dir := t.TempDir()
 	s1 := NewStats(dir, "test")
@@ -96,35 +91,31 @@ func TestToolStats_PersistAcrossRestart(t *testing.T) {
 	}
 }
 
-// A nil stats set is a no-op - the eval harness relies on that.
 func TestToolStats_NilIsOff(t *testing.T) {
 	var s *Stats
-	s.record("x", statOK) // must not panic
+	s.record("x", statOK)
 	s.noteError("x", "boom")
 	s.flush()
 	stop := s.StartPersist(time.Minute)
 	stop()
 }
 
-// A flush that cannot write is logged once per streak of failures (the ticker
-// retries every minute), and again after a recovery.
 func TestToolStats_FlushFailureLoggedOnce(t *testing.T) {
 	var buf bytes.Buffer
-	// SetDefault also redirects the log package; put both back.
 	prev, prevOut, prevFlags := slog.Default(), log.Writer(), log.Flags()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
 	defer func() { slog.SetDefault(prev); log.SetOutput(prevOut); log.SetFlags(prevFlags) }()
 
 	dir := t.TempDir()
 	s := NewStats(dir, "test")
-	s.path = filepath.Join(dir, "missing", "toolstats.json") // its dir does not exist
+	s.path = filepath.Join(dir, "missing", "toolstats.json")
 	s.flush()
 	s.flush()
 	if n := strings.Count(buf.String(), "Tool stats not saved"); n != 1 {
 		t.Fatalf("two failed flushes logged %d times, want once: %q", n, buf.String())
 	}
 	s.path = filepath.Join(dir, "toolstats.json")
-	s.flush() // recovers
+	s.flush()
 	s.path = filepath.Join(dir, "missing", "toolstats.json")
 	s.flush()
 	if n := strings.Count(buf.String(), "Tool stats not saved"); n != 2 {
@@ -132,7 +123,6 @@ func TestToolStats_FlushFailureLoggedOnce(t *testing.T) {
 	}
 }
 
-// stubDispPlugin serves three tools with distinct outcomes.
 type stubDispPlugin struct{}
 
 func (stubDispPlugin) Tools() []model.ToolSpec {
@@ -149,9 +139,6 @@ func (stubDispPlugin) Dispatch(ctx context.Context, call model.ToolCall) (string
 	return "done", false, nil
 }
 
-// A dead sibling's counts get absorbed exactly once; a live sibling's fresh
-// file is left alone. This is what makes per-PID files safe: two concurrent
-// bridges never clobber each other, and restarts keep history.
 func TestToolStats_AbsorbsDeadSiblings(t *testing.T) {
 	dir := t.TempDir()
 	stale := toolStatsFile{Schema: 1, Role: "test",
@@ -189,8 +176,6 @@ func TestToolStats_AbsorbsDeadSiblings(t *testing.T) {
 	}
 }
 
-// Cancellation is not tool failure: an interrupted long call must not raise
-// the tool's error rate.
 func TestClassifyDispatch_CanceledIsNotError(t *testing.T) {
 	if got := classifyDispatch("", true, context.Canceled); got != statCanceled {
 		t.Fatalf("classify(context.Canceled) = %q, want canceled", got)

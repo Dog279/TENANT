@@ -22,8 +22,6 @@ import (
 	"tenant/internal/tui"
 )
 
-// fsVisited reports whether flag `name` was explicitly set on fs (mirrors the
-// fs.Visit idiom cmdTUI uses to let an explicit flag win over config).
 func fsVisited(fs *flag.FlagSet, name string) bool {
 	set := false
 	fs.Visit(func(f *flag.Flag) {
@@ -34,8 +32,6 @@ func fsVisited(fs *flag.FlagSet, name string) bool {
 	return set
 }
 
-// serveRelayDeps bundles what the Discord relay needs. Mirrors cmdTUI's relay
-// wiring (commands.go); kept here so the serve assembly stays readable.
 type serveRelayDeps struct {
 	c           *commonFlags
 	router      *model.Router
@@ -53,23 +49,17 @@ type serveRelayDeps struct {
 	routeHook   agent.RouteHook
 	routeActive agent.RouteActive
 	routeSticky agent.RouteSticky
-	stopping    func() bool    // true while serve is stopping (TEN-499)
-	deliver     *deliverRouter // both relays become its targets (TEN-527); nil in tests
+	stopping    func() bool
+	deliver     *deliverRouter
 }
 
-// buildServeRelay constructs the Discord relay manager (always non-nil so the
-// dashboard access page can drive it) and auto-enables it if the operator's
-// config has it on. Off by default; OPT-IN — it exposes the agent over a
-// third-party network. The relay drives a DEDICATED agent, not the shared
-// brain, so it never contends on the hub's turn gate.
 func buildServeRelay(ctx context.Context, d serveRelayDeps) (discordMgr, telegramMgr *relayManager) {
 	c := d.c
 	ret := skillRetriever{st: d.skills, agentID: c.agent}
 	ingest := feedIngest(d.emit, "Discord")
 
 	discordBroker := newDiscordApprovalBroker(d.log.With("source", "approvals"))
-	discordBroker.SetEvents(d.emit) // visibility bridge: surface Discord-routed approvals on the feed (TEN-203)
-	// A Discord turn's fleet call is checked by this broker as well as by the machine's scheme (TEN-531).
+	discordBroker.SetEvents(d.emit)
 	fleetRelayBroker(surfaceDiscord, discordBroker)
 	discordBroker.SetPersist(func(snap map[string]string, known []string) {
 		persistChoice(c.cfgDir, c.lc, d.notify, "relay: the permission change", func(lc *launchConfig) {
@@ -79,14 +69,13 @@ func buildServeRelay(ctx context.Context, d serveRelayDeps) (discordMgr, telegra
 	if c.lc != nil {
 		discordBroker.LoadModes(c.lc.Relay.Permissions, c.lc.Relay.KnownCategories)
 	}
-	// Only a relay with a token can be set up on the Access page (C-3).
 	if n := newCategoryNotice(discordBroker.NewCategories(), "Review on the dashboard's Access page."); n != "" && d.notify != nil &&
 		strings.TrimSpace(discordRelayToken(c.cfgDir)) != "" {
 		d.notify("Discord conversations: " + n)
 	}
 
 	deps := discordAgentDeps{
-		lazyTools: launchLazyTools(c.lc), // TEN-687
+		lazyTools: launchLazyTools(c.lc),
 		router:    d.router, soulLive: d.soulLive, archive: d.stores.archive,
 		episodic: d.stores.episodic, semantic: d.stores.semantic,
 		runs:   d.stores.runs,
@@ -134,16 +123,15 @@ func buildServeRelay(ctx context.Context, d serveRelayDeps) (discordMgr, telegra
 			return buildDiscordAgent(token, deps)
 		},
 	}
-	// Feed line + operator DM when a remote connector's sign-in dies / recovers.
 	d.tools.SetMCPAuthNotifier(mcpAuthNotifier(c.cfgDir, d.notify, relayMgr.NotifyOperator))
-	setWitnessDM(relayMgr.NotifyOperator) // a "discord" Security log witness
+	setWitnessDM(relayMgr.NotifyOperator)
 	discordBroker.SetAsk(func(cctx context.Context, req tui.ApprovalRequest) tui.ApprovalDecision {
 		return relayMgr.askOperator(cctx, req.Action, req.Detail)
 	})
-	discordBroker.SetLock(relayMgr.execLocked) // exec mode off ⇒ exec/write/destructive/sandbox/send refused (TEN-338)
+	discordBroker.SetLock(relayMgr.execLocked)
 	if c.lc != nil {
 		relayMgr.operatorID = c.lc.Relay.OperatorID
-		relayMgr.allowExec = c.lc.Relay.AllowExec // restored with or without a bot token, as in cmdTUI
+		relayMgr.allowExec = c.lc.Relay.AllowExec
 		if c.lc.Relay.Enabled {
 			if err := relayMgr.Enable(); err != nil {
 				d.notify("discord relay: " + err.Error())
@@ -155,8 +143,6 @@ func buildServeRelay(ctx context.Context, d serveRelayDeps) (discordMgr, telegra
 	return relayMgr, tgMgr
 }
 
-// serveTelegram builds serve's Telegram relay from the Discord agent's
-// ingredients, with its own log source and no Discord broker.
 func serveTelegram(ctx context.Context, d serveRelayDeps, deps discordAgentDeps) *relayManager {
 	return buildTelegramRelay(ctx, telegramRelayDeps{
 		c: d.c, agent: deps.forChannel(d.log.With("source", "telegram")), emit: d.emit, notify: d.notify, ingest: feedIngest(d.emit, "Telegram"),
@@ -165,8 +151,6 @@ func serveTelegram(ctx context.Context, d serveRelayDeps, deps discordAgentDeps)
 	})
 }
 
-// feedIngest surfaces an inbound offsite message on the activity feed,
-// prefixed with its channel and clipped to 100 characters (TEN-232).
 func feedIngest(emit func(agent.Event), label string) func(string) {
 	return func(t string) {
 		preview := strings.TrimSpace(t)
@@ -177,12 +161,9 @@ func feedIngest(emit func(agent.Event), label string) func(string) {
 	}
 }
 
-// serveIMessageDeps bundles what the native iMessage responder needs. Mirrors
-// cmdTUI's iMessage block (commands.go ~2311-2407) so `tenant serve` answers
-// inbound texts exactly like the TUI does.
 type serveIMessageDeps struct {
 	c           *commonFlags
-	pf          *pluginFlags // iMessage transport flags (BlueBubbles URL)
+	pf          *pluginFlags
 	router      *model.Router
 	soulLive    *soul.Live
 	stores      *stores
@@ -200,15 +181,9 @@ type serveIMessageDeps struct {
 	routeHook   agent.RouteHook
 	routeActive agent.RouteActive
 	routeSticky agent.RouteSticky
-	stopping    func() bool // true while serve is stopping (TEN-499)
+	stopping    func() bool
 }
 
-// buildServeIMessage wires the iMessage drive-allowlist + per-category broker +
-// native responder and auto-starts it when the operator left it enabled. Returns
-// the allow manager for the dashboard access surface. Native iMessage reads
-// chat.db, so under a daemon the serve process needs Full Disk Access — a
-// failure here is a logged note, never fatal (the agent + every other channel
-// keep running). Returns nil only if there is no config to read.
 func buildServeIMessage(ctx context.Context, d serveIMessageDeps) *imessageAllowManager {
 	c := d.c
 	var allow0 []string
@@ -222,9 +197,6 @@ func buildServeIMessage(ctx context.Context, d serveIMessageDeps) *imessageAllow
 		return persistLaunchConfig(c.cfgDir, c.lc, func(lc *launchConfig) { lc.IMessage.AllowFrom = handles })
 	})
 
-	// Offsite broker: own per-category modes (default DENY) but SHARES the global
-	// broker's request channel, so an "ask" lands in the same queue the headless
-	// drain surfaces on the dashboard.
 	imsgBroker := newOffsiteApprovalBroker(d.log.With("source", "approvals"), d.broker)
 	imsgBroker.SetPersist(func(snap map[string]string, known []string) {
 		persistChoice(c.cfgDir, c.lc, d.notify, "imessage: the permission change", func(lc *launchConfig) {
@@ -235,13 +207,9 @@ func buildServeIMessage(ctx context.Context, d serveIMessageDeps) *imessageAllow
 		imsgBroker.LoadModes(c.lc.IMessage.Permissions, c.lc.IMessage.KnownCategories)
 	}
 	allowMgr.setPerms(imsgBroker)
-	// An iMessage turn's fleet call is checked by this broker as well as by the machine's scheme (TEN-531).
 	fleetRelayBroker(surfaceIMessage, imsgBroker)
 	allowMgr.loadConfig(c.cfgDir, c.lc)
 
-	// Phase-2 text-confirm operator (TEN-267): the handle whose "Y <nonce>" reply
-	// approves a gated action over iMessage. Read fresh here; empty ⇒ Phase-1
-	// (the broker's "ask" stays deny-all offsite — no out-of-band approval path).
 	var imsgOperator string
 	if c.lc != nil {
 		imsgOperator = c.lc.IMessage.Operator
@@ -270,19 +238,19 @@ func buildServeIMessage(ctx context.Context, d serveIMessageDeps) *imessageAllow
 			return persistLaunchConfig(c.cfgDir, c.lc, func(lc *launchConfig) { lc.IMessage.Enabled = enabled })
 		},
 		buildFn: func() (responderRunnable, func(), error) {
-			nat, _, err := openIMessage(imessageFlagsOf(d.pf)) // native or BlueBubbles (TEN-486)
+			nat, _, err := openIMessage(imessageFlagsOf(d.pf))
 			if err != nil {
 				return nil, nil, err
 			}
 			watcher, err := imessage.NewWatcher(imessage.WatchConfig{
-				Source: nat, Store: d.meta, Account: c.agent, // no AllowFrom: observe everyone; the responder gates who drives (TEN-485)
+				Source: nat, Store: d.meta, Account: c.agent,
 			})
 			if err != nil {
 				_ = nat.Close()
 				return nil, nil, fmt.Errorf("watcher: %w", err)
 			}
 			ag, err := buildIMessageAgent(imessageAgentDeps{
-				lazyTools: launchLazyTools(c.lc), // TEN-687
+				lazyTools: launchLazyTools(c.lc),
 				router:    d.router, soulLive: d.soulLive, archive: d.stores.archive,
 				episodic: d.stores.episodic, semantic: d.stores.semantic,
 				runs:      d.stores.runs,
@@ -307,11 +275,6 @@ func buildServeIMessage(ctx context.Context, d serveIMessageDeps) *imessageAllow
 				allowed: func(h string) bool { return allowMgr.Drives(h, imsgOperator) },
 				passive: allowMgr.Passive,
 			}
-			// Phase-2 (TEN-267): when an operator handle is configured, build the
-			// text-confirm approver over the responder's send path and make it the
-			// broker's "ask" backend — an "ask"-mode category now texts the operator
-			// a nonce handshake instead of failing closed offsite. No operator ⇒
-			// approver is nil ⇒ Phase-1 deny-all is unchanged.
 			if approver := newIMessageApprover(responder, imsgOperator, d.log); approver != nil {
 				responder.approver = approver
 				imsgBroker.SetAsk(func(cctx context.Context, req tui.ApprovalRequest) tui.ApprovalDecision {
@@ -332,8 +295,6 @@ func buildServeIMessage(ctx context.Context, d serveIMessageDeps) *imessageAllow
 	return allowMgr
 }
 
-// serveImproveDeps bundles the self-improvement scheduler inputs. Mirrors
-// cmdTUI's self-improve block (commands.go).
 type serveImproveDeps struct {
 	c              *commonFlags
 	pf             *pluginFlags
@@ -344,13 +305,13 @@ type serveImproveDeps struct {
 	skills         *skills.Store
 	embedder       model.Embedder
 	stores         *stores
-	sme            *sme.Store // Phase 3: SME doc store (nil ⇒ reflection off)
-	smeLive        *sme.Live  // Phase 3: live cache the ReflectionJob refreshes
+	sme            *sme.Store
+	smeLive        *sme.Live
 	refreshProfile func(context.Context) (bool, error)
 	degraded       *degradedState
 	feed           chan string
-	events         func(agent.Event) // dashboard feed sink for eval task agents
-	evalProg       *evalProgress     // live done/total for the Quality page bar
+	events         func(agent.Event)
+	evalProg       *evalProgress
 	distillEvery   time.Duration
 	profileEvery   time.Duration
 	evalEvery      time.Duration
@@ -358,17 +319,13 @@ type serveImproveDeps struct {
 	log            *slog.Logger
 }
 
-// buildServeImprove registers and starts the background self-improvement
-// scheduler (distill / skill-induction / consolidation / profile / nightly eval
-// / soul-nudge). Returns (nil, nil) when self-improve is off. Suspended while
-// the model is degraded to echo — the same invariant as the TUI.
 func buildServeImprove(ctx context.Context, d serveImproveDeps) (*improve.Scheduler, *evalSchedule) {
 	if !d.on {
 		return nil, nil
 	}
 	c := d.c
 	feed := func(line string) {
-		d.log.Info(line) // filed first: a full feed costs only the stdout copy
+		d.log.Info(line)
 		select {
 		case d.feed <- line:
 		default:
@@ -387,7 +344,7 @@ func buildServeImprove(ctx context.Context, d serveImproveDeps) (*improve.Schedu
 		}
 	}
 	sched.Register(d.distillJob, d.distillEvery)
-	sched.Register(fleetDistillJob{d: d.distiller}, d.distillEvery) // each fleet machine's own episodes (TEN-532)
+	sched.Register(fleetDistillJob{d: d.distiller}, d.distillEvery)
 
 	improveCfg := improveConfig{}
 	proposerRouter := d.router
@@ -417,8 +374,6 @@ func buildServeImprove(ctx context.Context, d serveImproveDeps) (*improve.Schedu
 		Semantic: d.stores.semantic, Router: d.router, SummarizerRouter: proposerRouter,
 		AgentID: c.agent, Holistic: true, Logger: d.log,
 	}, improve.DefaultConsolidateInterval)
-	// Feedback-driven protection (TEN-255 Phase 4): ACKed turns → protected
-	// facts. Promote-only, no LLM; mirrors the TUI path.
 	sched.Register(&improve.FeedbackProtectionJob{
 		Semantic: d.stores.semantic, Episodic: d.stores.episodic, AgentID: c.agent,
 	}, d.distillEvery)
@@ -442,9 +397,6 @@ func buildServeImprove(ctx context.Context, d serveImproveDeps) (*improve.Schedu
 		}, soulCadence)
 	}
 
-	// Reflection / SME synthesis (TEN-255 Phase 3): OFF by default; refreshes the
-	// live SME cache the serve agent injects each turn. Proposer-routed, Paused-
-	// gated, fails closed (mirrors the TUI path).
 	reflectCadence := resolveEvalCadence(false, 0, improveCfg.ReflectEvery, d.log)
 	if reflectCadence > 0 && d.sme != nil {
 		sched.Register(&improve.ReflectionJob{

@@ -8,12 +8,6 @@ import (
 	"time"
 )
 
-// TEN-358: the router hands its health-gating config to every fallback chain it
-// builds, so TEN-282's gate can be turned on from config instead of being
-// reachable only from tests. These reuse fallback_health_test.go's fake clock
-// and latency-injecting links.
-
-// newGatedRouter binds a planner chain [primary → backup] over the given LLMs.
 func newGatedRouter(t *testing.T, primary, backup LLM) *Router {
 	t.Helper()
 	reg := NewEmptyRegistry()
@@ -67,7 +61,7 @@ func TestRouterHealthGatingDemotesSlowPrimary(t *testing.T) {
 	r.SetHealthGating(cfg)
 
 	fb := plannerChain(t, r)
-	fb.now = clk.now // measure with the links' clock instead of wall time
+	fb.now = clk.now
 	for i := 0; i < cfg.MinSamples; i++ {
 		resp, err := fb.Generate(context.Background(), GenerateRequest{})
 		if err != nil || resp.Text != "slow-ok" {
@@ -93,7 +87,6 @@ func TestRouterHealthGatingReachesEveryNewChain(t *testing.T) {
 	if got, want := gateOf(plannerChain(t, r)), cfg.Normalized(); got != want {
 		t.Errorf("cached chain gate = %+v, want %+v", got, want)
 	}
-	// Filtered resolutions build their own uncached chain; it is gated too.
 	llm, _, err := r.LLMForRoleFiltered(context.Background(), RolePlanner, func(Profile) bool { return true })
 	if err != nil {
 		t.Fatal(err)

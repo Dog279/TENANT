@@ -7,16 +7,8 @@ import (
 	"tenant/internal/logs/event"
 )
 
-// Events is the MCP provider (TEN-387). Each connector and local server
-// writes its own log, mcp.<name> (ServerLog), which the viewer groups under
-// Integrations › MCP; what belongs to no one server stays in mcp. Peers dial
-// through this package too, but their events are peering's.
 var Events = event.NewProvider("mcp", "mcp")
 
-// ServerLog is the log of connector or server label: "mcp:github" writes
-// mcp.github, "mcp:mcp.atlassian.com" mcp.mcp.atlassian.com. The name is
-// lowercased, anything a folder name can't hold becomes '-', and it is cut to
-// fit; a label with nothing usable left writes mcp.
 func ServerLog(label string) string {
 	name := strings.ToLower(strings.TrimPrefix(label, "mcp:"))
 	b := []byte(name)
@@ -36,28 +28,19 @@ func ServerLog(label string) string {
 	return "mcp." + name
 }
 
-// WithServerLog files the MCP events written under ctx in label's log.
 func WithServerLog(ctx context.Context, label string) context.Context {
 	return event.WithLog(ctx, Events, ServerLog(label))
 }
 
-// Lifecycle.
-
-// Connection is the activity of one MCP session, remote or local.
 var Connection = Events.Event(1, event.Info, "Connection", "Connection to {server}", "server", "url", "interactive").Sensitive("url").
 	Doc("A session with an MCP server: start when Tenant connects, stop when it closes the session (a shutdown, a dropped duplicate), with its duration; fail when it could not connect. A remote connector reconnecting at launch from its saved sign-in has interactive=false.",
 		"A connector was enabled or added, reconnected at launch, or a local server started.",
 		"On a fail, read the error: the server is down or unreachable, refused the sign-in, or did not answer the MCP handshake. Its tools stay a stub until `/enable <label>` connects again.")
 
-// Server is the activity of a local server's process (TEN-318). Its own
-// lines, filed by internal/logs/capture, come in between: process started
-// with the pid, its stderr, line by line, and process exited with the code.
 var Server = Events.Event(2, event.Info, "Server", "Local server {server} under the {backend} sandbox", "server", "backend", "limits", "command").
 	Doc("A local MCP server's process: start when Tenant starts it, with its sandbox backend and limits; stop when it exits after Tenant closed it, or at shutdown; fail when it could not start, or exited on its own.",
 		"The server is configured in mcp_servers, and Tenant started or /enable started it.",
 		"On a fail, read the error and the server's stderr lines before it: a missing command, a sandbox that refused what it needs, or a crash. Fix it in config.json (mcp_servers); /enable retries a server that never started, and a restart of Tenant one that exited.")
-
-// Connections.
 
 var Connected = Events.Event(1001, event.Info, "Connection", "Connected to {server}: {tools} tools", "server", "tools", "names").
 	Doc("A session is up and the server's tools are listed (names). They come live gated by the connector's trust.",
@@ -78,8 +61,6 @@ var NoSavedSignIn = Events.Event(1003, event.Info, "Connection", "{server} has n
 	Doc("A connector could not reconnect at launch because it needs a browser sign-in, which launch never opens.",
 		"It was never signed in from this config directory, or its saved sign-in was removed.",
 		"`/enable <label>`, or the dashboard's Remote services page, signs in.")
-
-// Sign-in.
 
 var SignedIn = Events.Event(1101, event.Info, "Sign-in", "Signed in to {server}", "server").
 	Doc("A browser sign-in to a remote connector finished, and its token is saved, so it reconnects after a restart without a browser.",
@@ -136,14 +117,10 @@ var TokenNotSaved = Events.Event(3102, event.Error, "Sign-in", "The refreshed to
 		"The config directory's mcp folder can't be written: permissions, a full disk, or the secret store is locked.",
 		"Fix what the error names; the next refresh saves again. If the connector needs re-authorization after a restart, sign in again.")
 
-// Tool calls.
-
 var CallFailed = Events.Event(3001, event.Error, "Tool call", "Tool {tool} on {server} failed: {err}", "server", "tool", "err").
 	Doc("A call to one of the server's tools did not complete: the model got the error. A tool that ran and reported an error is not this event; it is the tool's result.",
 		"The server is down or unreachable, it dropped the session, or a local server exited.",
 		"Check the server (its log here, or its status page). A local server that exited starts again when Tenant restarts.")
-
-// Local servers.
 
 var ServerKilled = Events.Event(2201, event.Warning, "Server", "Local server {server} did not exit when asked, and was killed after {grace}", "server", "pid", "grace").
 	Doc("Tenant closed a local server's stdin to stop it, and it was still running after the grace period, so it was killed.",
@@ -154,9 +131,6 @@ var ServerSkipped = Events.Event(2202, event.Warning, "Server", "Local server {s
 	Doc("A local server in mcp_servers was not registered, so it has no tools.",
 		"Its entry is invalid (a bad name, no command, an unknown sandbox or network, a relative path), or its name is taken by another connector or plugin.",
 		"Fix the entry in config.json (mcp_servers) as the error says, then restart Tenant.")
-
-// Configuration: the operational side of connector changes. Their audit
-// records are the Security log's.
 
 var ConnectorAdded = Events.Event(5001, event.Info, "Connector", "Connector {server} added: {url}", "server", "url", "tools", "trust").Keywords("config").
 	Doc("A remote connector was added and saved, so it reconnects after a restart.",

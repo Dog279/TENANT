@@ -1,10 +1,5 @@
 package main
 
-// update_projectkey_test.go (TEN-542): `tenant update` on a binary that
-// carries the project key takes only a release whose checksums.txt.sig
-// verifies under one of its keys; a binary with none updates exactly as
-// before. Refusals first.
-
 import (
 	"bytes"
 	"context"
@@ -21,19 +16,15 @@ import (
 	"tenant/internal/version"
 )
 
-// projectKey is a throwaway key made from a fixed seed, and its public text.
 func projectKey(seed byte) (ed25519.PrivateKey, string) {
 	priv := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{seed}, ed25519.SeedSize))
 	return priv, base64.StdEncoding.EncodeToString(priv.Public().(ed25519.PublicKey))
 }
 
-// projectSign is checksums.txt.sig over b, as scripts/releasekey writes it.
 func projectSign(priv ed25519.PrivateKey, b []byte) []byte {
 	return []byte(base64.StdEncoding.EncodeToString(ed25519.Sign(priv, b)) + "\n")
 }
 
-// carryKeys makes this test binary carry keys (version.ReleaseKeys) until
-// the test ends.
 func carryKeys(t *testing.T, keys string) {
 	t.Helper()
 	prev := version.ReleaseKeys
@@ -42,7 +33,7 @@ func carryKeys(t *testing.T, keys string) {
 }
 
 func TestUpdateProjectKey(t *testing.T) {
-	noSigning(t) // not about the macOS signing step (see noSigning)
+	noSigning(t)
 	bin := buildFakeBin(t)
 	archive := releaseArchive(t, bin)
 	t.Setenv("TENANT_FAKE_VERSION", "9.9.9")
@@ -55,15 +46,15 @@ func TestUpdateProjectKey(t *testing.T) {
 
 	for _, tc := range []struct {
 		name string
-		keys string // version.ReleaseKeys
+		keys string
 		prep func(t *testing.T, f *fakeRelease)
 		code int
-		said string // in stdout, or in the error when code != 0
+		said string
 	}{
 		{name: "tampered checksums", keys: pub1, code: 1, said: "does not verify",
 			prep: func(_ *testing.T, f *fakeRelease) {
 				f.assets[selfupdate.SignatureAsset] = projectSign(priv1, []byte(f.sums))
-				f.sums += strings.Repeat("0", 64) + "  tenant_9.9.9_plan9_x86_64.tar.gz\n" // still lists the archive rightly
+				f.sums += strings.Repeat("0", 64) + "  tenant_9.9.9_plan9_x86_64.tar.gz\n"
 			}},
 		{name: "a signature by another key", keys: pub1 + "," + pub2, code: 1, said: "does not verify",
 			prep: func(_ *testing.T, f *fakeRelease) {
@@ -77,7 +68,7 @@ func TestUpdateProjectKey(t *testing.T) {
 		{name: "a malformed signature", keys: pub1, code: 1, said: "malformed",
 			prep: func(_ *testing.T, f *fakeRelease) {
 				sig := projectSign(priv1, []byte(f.sums))
-				sig[len(sig)-1] = ' ' // a space where the newline was
+				sig[len(sig)-1] = ' '
 				f.assets[selfupdate.SignatureAsset] = sig
 			}},
 		{name: "an over-long signature", keys: pub1, code: 1, said: "checksums.txt.sig is larger than Tenant takes",
@@ -102,8 +93,6 @@ func TestUpdateProjectKey(t *testing.T) {
 			prep: func(_ *testing.T, f *fakeRelease) {
 				f.assets[selfupdate.SignatureAsset] = projectSign(priv2, []byte(f.sums))
 			}},
-		// The release workflow's own signature file is beside it and plays no
-		// part: junk in it changes nothing.
 		{name: "a Sigstore bundle on the release is not looked at", keys: pub1,
 			said: "verified checksum and the project key's signature\n",
 			prep: func(_ *testing.T, f *fakeRelease) {
@@ -142,9 +131,6 @@ func TestUpdateProjectKey(t *testing.T) {
 	}
 }
 
-// A binary with no key updates exactly as before: each scenario of
-// TestUpdateFlow's kind says and leaves the same with and without a
-// project signature on the release, and a bad one changes nothing.
 func TestUpdateNoKeyUnchanged(t *testing.T) {
 	bin := buildFakeBin(t)
 	archive := releaseArchive(t, bin)
