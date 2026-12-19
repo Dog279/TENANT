@@ -25,6 +25,15 @@ func repairPath(path string) (bool, error) {
 	if !info.IsDir() && !info.Mode().IsRegular() {
 		return false, nil
 	}
+	if info.Mode().IsRegular() {
+		dir := filepath.Dir(path)
+		dfd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+		if err != nil {
+			return false, &os.PathError{Op: "open", Path: dir, Err: err}
+		}
+		defer func() { _ = unix.Close(dfd) }()
+		return tightenFileAt(dfd, filepath.Base(path), path, uint32(info.Mode().Perm()))
+	}
 	fd, err := unix.Open(path, openNoFollow, 0)
 	if skippedOpen(err) {
 		return false, nil
@@ -80,6 +89,16 @@ func repairFD(fd int, path string) (int, error) {
 		if beforeRepairOpen != nil {
 			beforeRepairOpen(path, name)
 		}
+		if uint32(st.Mode)&unix.S_IFMT == unix.S_IFREG {
+			changed, err := tightenFileAt(fd, name, child, uint32(st.Mode))
+			if changed {
+				fixed++
+			}
+			if err != nil {
+				return fixed, err
+			}
+			continue
+		}
 		cfd, err := unix.Openat(fd, name, openNoFollow, 0)
 		if skippedOpen(err) {
 			continue
@@ -119,6 +138,25 @@ func tightenFD(fd int, path string) (isDir, changed bool, err error) {
 		return isDir, false, &os.PathError{Op: "fchmod", Path: path, Err: err}
 	}
 	return isDir, true, nil
+}
+
+func tightenFileAt(dirfd int, name, path string, mode uint32) (bool, error) {
+	perm := mode & 0o777
+	if perm&^uint32(PrivateFileMode) == 0 {
+		return false, nil
+	}
+	err := chmodNoFollow(dirfd, name, perm&uint32(PrivateFileMode))
+	if skippedOpen(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, &os.PathError{Op: "fchmodat", Path: path, Err: err}
+	}
+	var st unix.Stat_t
+	if err := unix.Fstatat(dirfd, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil || uint32(st.Mode)&unix.S_IFMT != unix.S_IFREG {
+		return false, nil
+	}
+	return true, nil
 }
 
 func dirNames(fd int, path string) ([]string, error) {

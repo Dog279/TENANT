@@ -159,3 +159,40 @@ func TestHelperLockProbe(t *testing.T) {
 	}
 	_, _ = os.Stdout.WriteString("probe: " + answer + "\n")
 }
+
+func TestRepairKeepsTheProcessesLocks(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "data")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	mustChmod(t, dir, 0o755)
+	path := filepath.Join(dir, "episodes.db")
+	mustWrite(t, path, 0o644)
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	lock := syscall.Flock_t{Type: syscall.F_RDLCK, Start: sqliteShared, Len: sqliteSharedLen}
+	if err := syscall.FcntlFlock(f.Fd(), syscall.F_SETLK, &lock); err != nil {
+		t.Fatal(err)
+	}
+	if got := probeLock(t, path); got != "held" {
+		t.Fatalf("before the repair the probe saw %q, want held", got)
+	}
+	if fixed, err := RepairTree(dir); err != nil || fixed != 2 {
+		t.Fatalf("RepairTree = %d, %v; want the folder and the database tightened", fixed, err)
+	}
+	if got := probeLock(t, path); got != "held" {
+		t.Fatalf("RepairTree over an open database dropped this process's lock: the probe saw %q", got)
+	}
+	assertMode(t, path, 0o600)
+	mustChmod(t, path, 0o644)
+	if changed, err := Repair(path); err != nil || !changed {
+		t.Fatalf("Repair = %v, %v; want the database tightened", changed, err)
+	}
+	if got := probeLock(t, path); got != "held" {
+		t.Fatalf("Repair of an open database dropped this process's lock: the probe saw %q", got)
+	}
+	assertMode(t, path, 0o600)
+}
