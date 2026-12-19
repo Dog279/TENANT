@@ -1776,7 +1776,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 		episodic: st.episodic, semantic: st.semantic, skills: skillStore,
 		embedder: skEmb, distill: distillJob, cfgDir: c.cfgDir, agentID: c.agent,
 		dataDir: c.dataDir, embedderID: embedderID,
-		refuse:         ownerReadGuard(c),
+		refuse:         ownerReadGuard(c, pf),
 		soulLive:       soulLive,
 		profile:        prof,
 		profileRefresh: refreshProfile,
@@ -2534,7 +2534,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 	run.ready()
 	err = tui.Run(ctx, tui.Config{
 		Agent: ag, Events: evCh, AgentID: c.agent, Backend: c.backend, Model: modelName, System: sysCh,
-		RefuseAttach: ownerReadGuard(c),
+		RefuseAttach: ownerReadGuard(c, pf),
 		SavePath:     filepath.Join(c.dataDir, "transcript.txt"), Tools: mainTools,
 		FeedOff: c.lc != nil && c.lc.TUI.Feed == "off",
 		SaveFeed: func(on bool) error {

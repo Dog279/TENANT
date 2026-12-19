@@ -252,7 +252,7 @@ func (c memControl) SoulImport(path string) string {
 		msg += "\n  skipped (too big for the small soul budget): " + strings.Join(skipped, ", ")
 	}
 	if len(refused) > 0 {
-		msg += "\n  refused (inside Tenant's data or logs folder): " + strings.Join(refused, ", ")
+		msg += "\n  refused (a secret, or a database Tenant keeps open): " + strings.Join(refused, ", ")
 	}
 	return msg
 }

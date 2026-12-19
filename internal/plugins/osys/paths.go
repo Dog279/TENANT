@@ -5,7 +5,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"unicode"
 )
@@ -363,9 +362,5 @@ func DefaultDeny() []string {
 			`C:\ProgramData`,
 		}
 	}
-	deny := []string{"/etc", "/bin", "/sbin", "/usr/bin", "/usr/sbin", "/boot", "/sys", "/proc"}
-	if runtime.GOOS == "darwin" {
-		deny = append(deny, "/dev")
-	}
-	return deny
+	return []string{"/etc", "/bin", "/sbin", "/usr/bin", "/usr/sbin", "/boot", "/sys", "/proc", "/dev"}
 }

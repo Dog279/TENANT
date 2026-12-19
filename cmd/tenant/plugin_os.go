@@ -234,11 +234,16 @@ func fileToolGuards(cfgDir, dataDir, logsRoot string, pf *pluginFlags, lc *launc
 	return protect, secret
 }
 
-func ownerReadGuard(c *commonFlags) func(path string) error {
-	if strings.TrimSpace(c.dataDir) == "" {
-		return nil
+func ownerReadGuard(c *commonFlags, pf *pluginFlags) func(path string) error {
+	_, secret := fileToolGuards(c.cfgDir, c.dataDir, c.logsRoot(), pf, c.lc)
+	r := osys.Roots{Secret: secret}
+	return func(p string) error {
+		err := r.Check(p, false)
+		if err != nil && strings.Contains(err.Error(), "holds secrets") {
+			return fmt.Errorf("refused: %s holds secrets or is a database Tenant keeps open; Tenant does not read it in, because opening it here would drop Tenant's lock on it or copy a secret into the conversation", p)
+		}
+		return err
 	}
-	return fileToolReadCheck(osys.Roots{Deny: []string{c.dataDir, c.logsRoot()}})
 }
 
 func pointedSecrets(pf *pluginFlags, lc *launchConfig) []string {

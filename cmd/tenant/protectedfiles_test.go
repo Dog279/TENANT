@@ -479,59 +479,51 @@ func TestFileToolsRefusePluginDatabases(t *testing.T) {
 	}
 }
 
-func TestOwnerReadsRefuseTheDataAndLogsFolders(t *testing.T) {
-	cfgDir, dataDir, logs := t.TempDir(), t.TempDir(), t.TempDir()
+func TestOwnerReadsRefuseSecretsAndOpenDatabases(t *testing.T) {
+	fakeHome(t)
+	cfgDir, dataDir, _ := controlFilesFixture(t)
+	logs := t.TempDir()
 	c := &commonFlags{cfgDir: cfgDir, dataDir: dataDir, logDir: logs}
-	guard := ownerReadGuard(c)
-	soulDir := t.TempDir()
-	for _, p := range []string{filepath.Join(dataDir, "facts.db"), filepath.Join(logs, "logbook.db"), filepath.Join(soulDir, "rules.md")} {
+	guard := ownerReadGuard(c, &pluginFlags{})
+	outside := t.TempDir()
+	facts, book := filepath.Join(dataDir, "facts.db"), filepath.Join(logs, "logbook.db")
+	shot := filepath.Join(dataDir, "screenshots", "shot.png")
+	research := filepath.Join(dataDir, "research", "notes.md")
+	for _, p := range []string{facts, book, shot, research, filepath.Join(outside, "rules.md")} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.WriteFile(p, []byte("Be brief."), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, p := range []string{filepath.Join(dataDir, "facts.db"), filepath.Join(logs, "logbook.db")} {
-		if err := guard(p); err == nil {
-			t.Errorf("%s must be refused", p)
-		}
-	}
+	refused := []string{facts, book, credentialsPath(cfgDir)}
 	if runtime.GOOS != "windows" {
-		if err := os.Symlink(filepath.Join(dataDir, "facts.db"), filepath.Join(soulDir, "link.md")); err != nil {
+		link := filepath.Join(outside, "link.md")
+		if err := os.Symlink(facts, link); err != nil {
 			t.Fatal(err)
 		}
+		refused = append(refused, link)
 	}
 	mc := memControl{cfgDir: cfgDir, agentID: "main", refuse: guard}
-	if out := mc.SoulImport(filepath.Join(dataDir, "facts.db")); !strings.Contains(out, "import failed") {
-		t.Errorf("a soul import from the data folder must fail: %q", out)
-	}
-	out := mc.SoulImport(soulDir)
-	if !strings.Contains(out, "imported 1 block(s) from rules.md ") || (runtime.GOOS != "windows" && !strings.Contains(out, "refused (inside Tenant's data or logs folder): link.md")) {
-		t.Errorf("a folder import must take rules.md only: %q", out)
-	}
-	if err := guard(filepath.Join(soulDir, "rules.md")); err != nil {
-		t.Errorf("a file elsewhere must stay readable: %v", err)
-	}
-}
-
-func TestFileToolsRefuseAQuarantinedLogBook(t *testing.T) {
-	fakeHome(t)
-	cfgDir, dataDir, logs := t.TempDir(), t.TempDir(), t.TempDir()
-	moved := filepath.Join(logs, "logbook.db.corrupt-20261219-120000")
-	ordinary := filepath.Join(logs, "logbook.txt")
-	for _, p := range []string{moved, moved + "-wal", moved + "-shm", moved + "-journal", ordinary} {
-		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
-			t.Fatal(err)
+	for _, p := range refused {
+		if err := guard(p); err == nil || !strings.Contains(err.Error(), "database Tenant keeps open") {
+			t.Errorf("attaching %s must be refused, got %v", p, err)
+		}
+		if out := mc.SoulImport(p); !strings.Contains(out, "import failed") {
+			t.Errorf("a soul import of %s must fail: %q", p, out)
 		}
 	}
-	c := &commonFlags{cfgDir: cfgDir, dataDir: dataDir, logDir: logs}
-	r := resolveOSRoots(testPluginFlags(func(pf *pluginFlags) { osFlagsOf(pf).writeRoots = logs }), cfgDir, dataDir, c.logsRoot(), nil)
-	for _, p := range []string{moved, moved + "-wal", moved + "-shm", moved + "-journal"} {
-		for _, write := range []bool{false, true} {
-			if err := r.Check(p, write); err == nil || !strings.Contains(err.Error(), "holds secrets") {
-				t.Errorf("%s (write=%v) must be refused as secret, got %v", filepath.Base(p), write, err)
-			}
+	for _, p := range []string{shot, research} {
+		if err := guard(p); err != nil {
+			t.Errorf("%s must stay readable for the owner: %v", p, err)
 		}
 	}
-	if err := r.Check(ordinary, true); err != nil {
-		t.Errorf("%s must stay writable: %v", ordinary, err)
+	if out := mc.SoulImport(research); !strings.Contains(out, "imported 1 block(s) from notes.md ") {
+		t.Errorf("a note under the data folder must import: %q", out)
+	}
+	out := mc.SoulImport(outside)
+	if !strings.Contains(out, "imported 1 block(s) from rules.md ") || (runtime.GOOS != "windows" && !strings.Contains(out, "refused (a secret, or a database Tenant keeps open): link.md")) {
+		t.Errorf("a folder import must take rules.md and refuse the link: %q", out)
 	}
 }

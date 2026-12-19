@@ -420,12 +420,12 @@ func TestDefaultDeny_CoversTheDangerousPlaces(t *testing.T) {
 	}
 }
 
-func TestDefaultDenyRefusesDevOnMacOS(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("macOS only")
+func TestDefaultDenyRefusesDevAndProc(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no /dev on Windows")
 	}
 	r := Roots{Deny: DefaultDeny()}
-	for _, p := range []string{"/dev/fd/3", "/dev/null"} {
+	for _, p := range []string{"/dev/fd/3", "/dev/null", "/dev/stdin", "/proc/self/fd/3"} {
 		if err := r.Check(p, false); err == nil || !strings.Contains(err.Error(), "hard boundary") {
 			t.Errorf("%s must be refused, got %v", p, err)
 		}
