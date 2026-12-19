@@ -339,7 +339,7 @@ func gsuiteAuthNoteFor(value, cfgDir string) (string, bool) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
-		if _, err := procprotect.Output(exec.CommandContext(ctx, "gcloud", "auth", "application-default", "print-access-token")); err == nil {
+		if _, err := procprotect.Output(exec.CommandContext(ctx, "gcloud", "auth", "application-default", "print-access-token")); err == nil { // NOSONAR: gcloud is the user's own install, found on PATH by design
 			return "✓ gcloud ADC already set up — proceeding to probe.", false
 		}
 		return "⚠ gcloud is installed but ADC isn't set up yet. Run this in another terminal:\n" +

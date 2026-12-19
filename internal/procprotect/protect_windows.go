@@ -23,7 +23,7 @@ const (
 	ownerThreadRights  = 0x121001
 )
 
-const tokenSDDL = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x2000a;;;OW)"
+const tokenSDDL = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x2000a;;;OW)" // NOSONAR: an access list in SDDL, not a secret
 
 var (
 	procNtOpenThread  = windows.NewLazySystemDLL("ntdll.dll").NewProc("NtOpenThread")
