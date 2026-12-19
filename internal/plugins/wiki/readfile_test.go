@@ -9,6 +9,9 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"tenant/internal/plugins/osys"
+	"tenant/internal/plugins/wiki"
 )
 
 func TestReadFileStaysInTheWikiAndAsksTheCheck(t *testing.T) {
@@ -156,5 +159,85 @@ func TestRefusedNotesAreNotSharedOrIndexed(t *testing.T) {
 	}
 	if body, err := ix.ReadSharedNote("milk.md"); err != nil || !strings.Contains(body, "milk body") {
 		t.Errorf("an ordinary note must still be shared: %q %v", body, err)
+	}
+}
+
+func TestReadFileOpensThroughTheWikiRoot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symbolic links need a privilege on Windows")
+	}
+	ix, root, _ := mkIndex(t)
+	outside := t.TempDir()
+	for dir, body := range map[string]string{filepath.Join(root, "sub"): "inside", outside: "OUTSIDE"} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "note.md"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join(root, "sub", "note.md"), filepath.Join(root, "abs.md")); err != nil {
+		t.Fatal(err)
+	}
+	if body, err := ix.ReadFile("abs.md"); err != nil || body != "inside" {
+		t.Errorf("an absolute link back inside the wiki must still read: %q %v", body, err)
+	}
+	linked := filepath.Join(t.TempDir(), "vault")
+	if err := os.Symlink(root, linked); err != nil {
+		t.Fatal(err)
+	}
+	via, err := wiki.New(linked, filepath.Join(t.TempDir(), "idx.json"), "fake/256", &fakeEmbedder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body, err := via.ReadFile("sub/note.md"); err != nil || body != "inside" {
+		t.Errorf("a wiki folder that is itself a link must still read: %q %v", body, err)
+	}
+	wiki.SetBeforeRootOpen(func(rel string) {
+		if rel != filepath.Join("sub", "note.md") {
+			return
+		}
+		sub := filepath.Join(root, "sub")
+		if err := os.RemoveAll(sub); err != nil {
+			t.Error(err)
+		}
+		if err := os.Symlink(outside, sub); err != nil {
+			t.Error(err)
+		}
+	})
+	t.Cleanup(func() { wiki.SetBeforeRootOpen(nil) })
+	if body, err := ix.ReadFile("sub/note.md"); err == nil || strings.Contains(body, "OUTSIDE") {
+		t.Errorf("a folder swapped for an outside link after the check must not be read through: %q %v", body, err)
+	}
+}
+
+func TestAHardLinkToASecretIsRefusedBeforeItIsOpened(t *testing.T) {
+	ix, root, _ := mkIndex(t)
+	data := t.TempDir()
+	db := filepath.Join(data, "episodes.db")
+	if err := os.WriteFile(db, []byte("SQLITE"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(db, filepath.Join(root, "x.md")); err != nil {
+		t.Skipf("hard links unavailable here: %v", err)
+	}
+	roots := osys.Roots{Secret: []string{filepath.Join(data, "*.db")}}
+	ix.SetReadCheck(func(p string, info fs.FileInfo) error {
+		if info != nil {
+			return roots.CheckOpenedRead(info)
+		}
+		return roots.Check(p, false)
+	})
+	opened := false
+	wiki.SetBeforeRootOpen(func(string) { opened = true })
+	t.Cleanup(func() { wiki.SetBeforeRootOpen(nil) })
+	if body, err := ix.ReadFile("x.md"); err == nil || body != "" || !strings.Contains(err.Error(), "holds secrets") {
+		t.Errorf("a hard link to a database must be refused: %q %v", body, err)
+	}
+	if _, _, err := ix.Reindex(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if opened {
+		t.Error("the hard link was opened before it was refused")
 	}
 }

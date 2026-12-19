@@ -543,28 +543,24 @@ func (ix *Index) ReadFile(rel string) (string, error) {
 	if clean == "." || strings.HasPrefix(clean, "..") || filepath.IsAbs(clean) {
 		return "", fmt.Errorf("wiki: %q is outside the wiki", rel)
 	}
-	rootEval, err := filepath.EvalSymlinks(ix.root)
-	if err != nil {
-		return "", fmt.Errorf("wiki: the wiki folder cannot be resolved")
-	}
-	full, err := filepath.EvalSymlinks(filepath.Join(ix.root, clean))
-	if err != nil {
-		return "", fmt.Errorf("wiki: %q cannot be read", rel)
-	}
-	if r, rerr := filepath.Rel(rootEval, full); rerr != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+	b, err := ix.readChecked(filepath.Join(ix.root, clean))
+	switch {
+	case errors.Is(err, errOutside):
 		return "", fmt.Errorf("wiki: %q leads out of the wiki folder", rel)
-	}
-	b, err := ix.readChecked(full)
-	if errors.Is(err, errRefused) {
+	case errors.Is(err, errRefused):
 		return "", fmt.Errorf("wiki: %q is refused: it is on the file tools' deny list, or holds secrets or is a database Tenant keeps open", rel)
-	}
-	if err != nil {
+	case err != nil:
 		return "", fmt.Errorf("wiki: %q cannot be read", rel)
 	}
 	return string(b), nil
 }
 
-var errRefused = errors.New("wiki: refused by the read check")
+var (
+	errRefused = errors.New("wiki: refused by the read check")
+	errOutside = errors.New("wiki: leads out of the wiki folder")
+)
+
+var beforeRootOpen func(rel string)
 
 func (ix *Index) skipNote(path, rootEval string, d fs.DirEntry) bool {
 	if d.Type()&fs.ModeSymlink != 0 {
@@ -584,10 +580,30 @@ func (ix *Index) refused(path string) bool {
 }
 
 func (ix *Index) readChecked(path string) ([]byte, error) {
-	if ix.refused(path) {
+	rootEval, err := filepath.EvalSymlinks(ix.root)
+	if err != nil {
+		return nil, err
+	}
+	full, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return nil, err
+	}
+	rel, err := filepath.Rel(rootEval, full)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return nil, errOutside
+	}
+	if ix.refused(full) {
 		return nil, errRefused
 	}
-	f, err := os.Open(path)
+	if beforeRootOpen != nil {
+		beforeRootOpen(rel)
+	}
+	root, err := os.OpenRoot(rootEval)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	f, err := root.Open(rel)
 	if err != nil {
 		return nil, err
 	}
@@ -597,7 +613,7 @@ func (ix *Index) readChecked(path string) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		if ix.readCheck(path, info) != nil {
+		if ix.readCheck(full, info) != nil {
 			return nil, errRefused
 		}
 	}
@@ -619,19 +635,10 @@ func (ix *Index) ReadSharedNote(rel string) (string, error) {
 	if !known {
 		return "", fmt.Errorf("wiki: not an indexed note")
 	}
-	full := filepath.Join(ix.root, clean)
-	rootEval, err := filepath.EvalSymlinks(ix.root)
-	if err != nil {
-		return "", fmt.Errorf("wiki: root unresolved")
-	}
-	fullEval, err := filepath.EvalSymlinks(full)
-	if err != nil {
-		return "", fmt.Errorf("wiki: unreadable")
-	}
-	if r, rerr := filepath.Rel(rootEval, fullEval); rerr != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+	b, err := ix.readChecked(filepath.Join(ix.root, clean))
+	if errors.Is(err, errOutside) {
 		return "", fmt.Errorf("wiki: escapes the wiki root")
 	}
-	b, err := ix.readChecked(fullEval)
 	if err != nil {
 		return "", fmt.Errorf("wiki: unreadable")
 	}

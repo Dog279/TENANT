@@ -431,3 +431,19 @@ func TestDefaultDenyRefusesDevAndProc(t *testing.T) {
 		}
 	}
 }
+
+func TestAHardLinkToASecretIsRefusedByPath(t *testing.T) {
+	data, other := t.TempDir(), t.TempDir()
+	db := filepath.Join(data, "episodes.db")
+	if err := os.WriteFile(db, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(other, "notes.md")
+	if err := os.Link(db, link); err != nil {
+		t.Skipf("hard links unavailable here: %v", err)
+	}
+	r := Roots{Secret: []string{filepath.Join(data, "*.db")}}
+	if _, err := r.Resolve(link, false); err == nil || !strings.Contains(err.Error(), "holds secrets") {
+		t.Errorf("a hard link to a database must be refused before os_read opens it, got %v", err)
+	}
+}

@@ -4,6 +4,7 @@ package fsperm
 
 import (
 	"errors"
+	"fmt"
 	"strconv"
 
 	"golang.org/x/sys/unix"
@@ -26,5 +27,9 @@ func chmodNoFollow(dirfd int, name string, mode uint32) error {
 	if st.Mode&unix.S_IFMT != unix.S_IFREG {
 		return nil
 	}
-	return unix.Chmod("/proc/self/fd/"+strconv.Itoa(fd), mode)
+	err = unix.Chmod("/proc/self/fd/"+strconv.Itoa(fd), mode)
+	if errors.Is(err, unix.ENOENT) {
+		return fmt.Errorf("/proc is not mounted, so the file cannot be changed without opening it (%v)", err)
+	}
+	return err
 }
