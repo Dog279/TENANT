@@ -2074,7 +2074,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 	}
 
 	mcpCtl := newMCPControl(mux, c.cfgDir, c.lc)
-	mainLocal.Add("connectors", newMCPToolPlugin(mcpCtl, mux.MCPConfirm()))
+	mainLocal.Add("connectors", newMCPToolPlugin(mcpCtl.forModel(), mux.MCPConfirm()))
 
 	dashFlagSet := false
 	fs.Visit(func(f *flag.Flag) {

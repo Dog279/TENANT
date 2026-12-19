@@ -129,6 +129,9 @@ func mcpListText(servers []MCPServerInfo) string {
 		b.WriteString(fmt.Sprintf("  • %-26s %s  [%s]  trust: %s\n", s.Label, s.URL, state, trust))
 		if len(s.Held) > 0 {
 			b.WriteString(fmt.Sprintf("      held until you accept them (new or changed since you accepted its list): %s  —  /mcp confirm %s [tool…]\n", strings.Join(s.Held, ", "), s.Label))
+			if len(s.HeldUnasked) > 0 {
+				b.WriteString(fmt.Sprintf("      %s %s read-only, so once accepted %s without asking, scheduled jobs included\n", strings.Join(s.HeldUnasked, ", "), map[bool]string{true: "marks itself", false: "mark themselves"}[len(s.HeldUnasked) == 1], map[bool]string{true: "it runs", false: "they run"}[len(s.HeldUnasked) == 1]))
+			}
 		}
 	}
 	b.WriteString("  (trust: ask = each gated call prompts · allow = runs without prompts · deny = refused.  /mcp trust <label> <mode>)")

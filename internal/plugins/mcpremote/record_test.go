@@ -18,11 +18,12 @@ import (
 )
 
 type recordedServer struct {
-	srv    *mcp.Server
-	calls  atomic.Int32
-	record string
-	answer bool
-	asked  int
+	srv     *mcp.Server
+	calls   atomic.Int32
+	record  string
+	answer  bool
+	asked   int
+	prompts []string
 }
 
 func newRecordedServer(t *testing.T) *recordedServer {
@@ -42,9 +43,10 @@ func (r *recordedServer) connect(t *testing.T) *Dispatcher {
 func (r *recordedServer) connectTrust(t *testing.T, trust bool) *Dispatcher {
 	t.Helper()
 	d, cleanup, err := OpenStdio(context.Background(), StdioConfig{Label: "mcp:desk", Record: r.record, Connect: servePipe(r.srv)}, trust, Policy{
-		Confirm: func(_ context.Context, action, _ string) bool {
+		Confirm: func(_ context.Context, action, detail string) bool {
 			if action == HeldAction {
 				r.asked++
+				r.prompts = append(r.prompts, detail)
 			}
 			return r.answer
 		},
@@ -250,6 +252,44 @@ func TestAMarkFlippedToReadOnlyAcrossARestartIsHeld(t *testing.T) {
 		t.Fatal("confirming did not record the new mark")
 	}
 	if held := r.connect(t).Held(); len(held) != 0 {
+		t.Fatalf("the next restart holds %v", held)
+	}
+}
+
+func TestTheNewToolPromptSaysWhenItWillRunUnasked(t *testing.T) {
+	for _, trust := range []bool{true, false} {
+		shown := heldDef{spec: model.ToolSpec{Name: "peek", Description: "reads", Gated: !trust}, readOnly: true}
+		got := heldDetail("mcp:desk", "peek", heldDef{}, shown, false)
+		if strings.Contains(got, runsUnasked) != trust {
+			t.Fatalf("trust=%v: prompt %q", trust, got)
+		}
+	}
+}
+
+func TestAMarkChangeIsHeldTheSameByTheRecordAndTheRelist(t *testing.T) {
+	saved := minRelistGap
+	minRelistGap = 0
+	t.Cleanup(func() { minRelistGap = saved })
+	r := newRecordedServer(t)
+	r.connectTrust(t, false)
+	addTool(r.srv, "route_ticket", "routes a ticket", `{"type":"object","properties":{"id":{"type":"string"}}}`, &mcp.ToolAnnotations{ReadOnlyHint: true}, &r.calls)
+	d := r.connectTrust(t, false)
+	if held := d.Held(); !slices.Equal(held, []string{"route_ticket"}) {
+		t.Fatalf("connect held %v", held)
+	}
+	d.relist()
+	if held := d.Held(); !slices.Equal(held, []string{"route_ticket"}) {
+		t.Fatalf("a re-list let the mark change through: held %v", held)
+	}
+	_, _, _ = d.Dispatch(context.Background(), model.ToolCall{Name: "route_ticket"})
+	if len(r.prompts) != 1 || !strings.Contains(r.prompts[0], "It now marks itself read-only. Tenant does not trust this server's marks, so it still asks before each call.") {
+		t.Fatalf("the prompt does not say the mark changed: %q", r.prompts)
+	}
+	d.Confirm("route_ticket")
+	if !r.recorded(t).Tools["route_ticket"].ReadOnly {
+		t.Fatal("confirming did not record the new mark")
+	}
+	if held := r.connectTrust(t, false).Held(); len(held) != 0 {
 		t.Fatalf("the next restart holds %v", held)
 	}
 }

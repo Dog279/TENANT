@@ -344,6 +344,7 @@ type MCPServerInfo struct {
 	AuthErr     string
 	AuthSince   time.Time
 	Held        []string
+	HeldUnasked []string
 }
 
 type GitHubRepoInfo struct {

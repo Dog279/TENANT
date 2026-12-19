@@ -1,7 +1,6 @@
 package mcpremote
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -111,7 +110,7 @@ func (d *Dispatcher) compareRecord(rec map[string]recordedTool, specs []model.To
 		case !known:
 			d.pending[s.Name], d.heldMark[s.Name] = s, marks[s.Name]
 			added = append(added, s.Name)
-		case t.ReadOnly == marks[s.Name] && a.Description == s.Description && bytes.Equal(a.Parameters, s.Parameters):
+		case sameDef(a, t.ReadOnly, s, marks[s.Name]):
 			d.accepted[s.Name], d.marks[s.Name] = s, marks[s.Name]
 		default:
 			d.accepted[s.Name], d.marks[s.Name] = a, t.ReadOnly
@@ -138,6 +137,19 @@ func (d *Dispatcher) Held() []string {
 	out := make([]string, 0, len(d.pending))
 	for name := range d.pending {
 		out = append(out, name)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func (d *Dispatcher) HeldUnasked() []string {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	var out []string
+	for name, s := range d.pending {
+		if !s.Gated {
+			out = append(out, name)
+		}
 	}
 	slices.Sort(out)
 	return out

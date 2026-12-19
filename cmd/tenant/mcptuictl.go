@@ -54,6 +54,12 @@ type mcpTUIControl struct {
 	mux    *toolMux
 	cfgDir string
 	lc     *launchConfig
+	model  bool
+}
+
+func (a mcpTUIControl) forModel() mcpTUIControl {
+	a.model = true
+	return a
 }
 
 func newMCPControl(mux *toolMux, cfgDir string, lc *launchConfig) mcpTUIControl {
@@ -66,7 +72,7 @@ func (a mcpTUIControl) List() []tui.MCPServerInfo {
 	for _, s := range servers {
 		out = append(out, tui.MCPServerInfo{
 			Label: s.Label, URL: s.URL, Enabled: s.Enabled, ToolCount: s.ToolCount, Trust: s.Trust,
-			NeedsReauth: s.NeedsReauth, AuthErr: s.AuthErr, AuthSince: s.AuthSince, Held: s.Held,
+			NeedsReauth: s.NeedsReauth, AuthErr: s.AuthErr, AuthSince: s.AuthSince, Held: s.Held, HeldUnasked: s.HeldUnasked,
 		})
 	}
 	return out
@@ -76,6 +82,9 @@ func (a mcpTUIControl) Add(url string) (tui.MCPServerInfo, error) {
 	label, n, err := a.mux.AddRemoteMCP(url)
 	if err != nil {
 		return tui.MCPServerInfo{}, err
+	}
+	if !a.model {
+		_, _ = a.mux.ConfirmMCPTools(label)
 	}
 	if err := a.persist(url, true); err != nil {
 		return tui.MCPServerInfo{}, errNotSaved("mcp: adding "+label, err)
@@ -133,7 +142,11 @@ func (a mcpTUIControl) Remove(target string) (bool, error) {
 	}
 	a.mux.SetEnabled(label, false)
 	a.mux.ForgetPlugin(label)
-	if err := errors.Join(a.persist(url, false), a.persistTrust(url, ""), mcpremote.RemoveToolRecord(filepath.Join(a.cfgDir, "mcp"), url)); err != nil {
+	var forget error
+	if !a.model {
+		forget = mcpremote.RemoveToolRecord(filepath.Join(a.cfgDir, "mcp"), url)
+	}
+	if err := errors.Join(a.persist(url, false), a.persistTrust(url, ""), forget); err != nil {
 		return true, errNotSaved("mcp: removing "+label, err)
 	}
 	mcpremote.ConnectorRemoved.Log(connectorLog(label), "server", label, "url", url)

@@ -586,7 +586,7 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 	}
 
 	mcpCtl := newMCPControl(mux, c.cfgDir, c.lc)
-	mainLocal.Add("connectors", newMCPToolPlugin(mcpCtl, mux.MCPConfirm()))
+	mainLocal.Add("connectors", newMCPToolPlugin(mcpCtl.forModel(), mux.MCPConfirm()))
 
 	modelCtl := &modelControl{cfgDir: c.cfgDir, dataDir: c.dataDir, agentID: c.agent, ag: ag, log: log.With("source", "model"), degraded: degraded, judge: judge}
 	modelCtl.reinstallEmbedder = func(ctx context.Context) {
