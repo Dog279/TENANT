@@ -1,8 +1,10 @@
 package agent
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -669,7 +671,6 @@ func (a *Agent) Turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 	}
 	availableTools = model.MinifyToolSchemas(availableTools)
 	lazy = a.reachOn(lazy, availableTools, profile)
-	a.noteToolSurface(lazy, availableTools, wholeCatalog, stickNote, profile)
 
 	asm := a.cfg.Assembler
 	if asm == nil {
@@ -678,6 +679,7 @@ func (a *Agent) Turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 
 	sysPrompt := a.stablePrompt(lazy, profile)
 	skillsSection, availableTools := a.turnSkills(ctx, queryEmbedding, profile, availableTools)
+	a.noteToolSurface(lazy, availableTools, wholeCatalog, stickNote, profile)
 	sysPrompt += skillsSection
 	result.SkillsTokens = len(skillsSection) / toolResultCharsPerToken
 
@@ -705,8 +707,10 @@ func (a *Agent) Turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 		ceiling = req.LoopCeiling
 	}
 	unlimitedLoop := ceiling < 0
+	var notRun []ToolCallResult
 
 	for iter := 1; unlimitedLoop || iter <= ceiling; iter++ {
+		notRun = a.feedNotRun(ctx, notRun)
 		if err := ctx.Err(); err != nil {
 			if a.cfg.Stopping != nil && a.cfg.Stopping() {
 				a.archiveEvent(ctx, archive.Event{
@@ -865,7 +869,7 @@ func (a *Agent) Turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 			return result, nil
 		}
 
-		resp.ToolCalls = a.trimReplyCalls(ctx, iter, resp.ToolCalls, profile)
+		resp.ToolCalls, notRun = a.trimReplyCalls(ctx, iter, resp.ToolCalls, profile)
 		if lazy {
 			if loads, rest := splitLoadToolCalls(resp.ToolCalls); len(loads) > 0 {
 				for _, call := range loads {
@@ -933,6 +937,7 @@ func (a *Agent) Turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 		if allInvalid {
 			consecutiveValidationFailures++
 			if consecutiveValidationFailures >= 2 {
+				a.feedNotRun(ctx, notRun)
 				result.Error = ErrTooManyValidationFailures
 				return result, nil
 			}
@@ -1017,6 +1022,7 @@ func (a *Agent) Turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 		}
 	}
 
+	a.feedNotRun(ctx, notRun)
 	loopErr := ErrLoopCeilingReached
 	if stuckErr != nil {
 		loopErr = stuckErr
@@ -1158,13 +1164,14 @@ func (a *Agent) noteToolSurface(lazy bool, offered []model.ToolSpec, wholeCatalo
 
 const replyCallCeiling = 32
 
-func (a *Agent) trimReplyCalls(ctx context.Context, iter int, calls []model.ToolCall, profile model.Profile) []model.ToolCall {
+func (a *Agent) trimReplyCalls(ctx context.Context, iter int, calls []model.ToolCall, profile model.Profile) ([]model.ToolCall, []ToolCallResult) {
 	limit := max(replyCallCeiling, profile.MaxParallelTools)
 	kept := make([]model.ToolCall, 0, min(len(calls), limit))
+	var notRun []ToolCallResult
 	first := make(map[string]string, len(calls))
 	repeats, over := 0, 0
 	for _, c := range calls {
-		key := c.Name + "\x00" + string(c.Arguments)
+		key := c.Name + "\x00" + compactArgs(unstringifyArgs(c, a.cfg.Tools).Arguments)
 		var note string
 		switch id, dup := first[key]; {
 		case dup:
@@ -1181,12 +1188,27 @@ func (a *Agent) trimReplyCalls(ctx context.Context, iter int, calls []model.Tool
 		if span := runtrace.SpanFromContext(ctx); span != nil {
 			span.AddTool(runtrace.ToolCall{ID: c.ID, Name: c.Name, Host: callHost(c), Arguments: string(c.Arguments), Result: note, Outcome: "not_run"})
 		}
-		a.feedToolResult(ctx, ToolCallResult{Call: c, Result: note, IsError: true}, 0, false)
+		notRun = append(notRun, ToolCallResult{Call: c, Result: note, IsError: true})
 	}
-	if repeats+over > 0 {
+	if len(notRun) > 0 {
 		ReplyCallsTrimmed.Log(a.ev(ctx), "agent", a.cfg.AgentID, "iter", iter, "calls", len(calls), "repeats", repeats, "over", over, "limit", limit)
 	}
-	return kept
+	return kept, notRun
+}
+
+func (a *Agent) feedNotRun(ctx context.Context, notRun []ToolCallResult) []ToolCallResult {
+	for _, r := range notRun {
+		a.feedToolResult(ctx, r, 0, false)
+	}
+	return nil
+}
+
+func compactArgs(raw json.RawMessage) string {
+	var b bytes.Buffer
+	if json.Compact(&b, raw) != nil {
+		return string(raw)
+	}
+	return b.String()
 }
 
 func filterGatedTools(specs []model.ToolSpec, profile model.Profile) (kept, dropped []model.ToolSpec) {

@@ -195,3 +195,18 @@ func TestCmdEval_OutWritesTheReport(t *testing.T) {
 		t.Fatalf("--out report = subset %q, %d results, %d passed", rep.Subset, len(rep.Results), rep.Aggregates.PassCount)
 	}
 }
+
+func TestCmdEval_OutWrittenBeforeAnyTaskFinishes(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "run.json")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_ = cmdEval(ctx, []string{"--subset", "smoke", "--backend", "echo", "--quiet", "--out", p})
+	data, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatalf("a run stopped before its first task left no --out file: %v", err)
+	}
+	var rep eval.Report
+	if err := json.Unmarshal(data, &rep); err != nil || rep.Subset != eval.SubsetSmoke || len(rep.Results) != 0 {
+		t.Fatalf("--out file = %s (err %v), want an empty smoke report", data, err)
+	}
+}

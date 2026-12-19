@@ -130,14 +130,18 @@ func TestTurn_NoOscillationOnNormalFlow(t *testing.T) {
 func TestTurn_OneReplyFlood(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
+		tool       string
+		lazy       bool
 		calls      int
 		identical  bool
 		wantRun    int
 		wantNoteOf string
 	}{
-		{"identical calls run once", 300, true, 1, "repeats search"},
-		{"distinct calls past the ceiling", 40, false, 32, "more than 32 tool calls"},
-		{"distinct calls under the ceiling", 14, false, 14, ""},
+		{"identical calls run once", "search", false, 300, true, 1, "repeats search"},
+		{"distinct calls past the ceiling", "search", false, 40, false, 32, "more than 32 tool calls"},
+		{"distinct calls under the ceiling", "search", false, 14, false, 14, ""},
+		{"identical invalid calls", "nope", false, 50, true, 0, "repeats nope"},
+		{"identical tool_search calls", "tool_search", true, 50, true, 0, "repeats tool_search"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			search := model.ToolSpec{Name: "search", Parameters: json.RawMessage(`{"type":"object"}`)}
@@ -146,33 +150,42 @@ func TestTurn_OneReplyFlood(t *testing.T) {
 				atomic.AddInt32(&ran, 1)
 				return "found", false, nil
 			})
-			a, fake, ws, _ := buildAgent(t, model.Profile{PlanLoopCeiling: 5}, []model.ToolSpec{search}, disp)
-			var reply []model.ToolCall
-			for i := range tc.calls {
-				args := fmt.Sprintf(`{"q":"foo %d"}`, i)
-				if tc.identical {
-					args = `{"q":"foo"}`
+			a, fake, ws, _ := buildAgentFull(t, model.Profile{}, []model.ToolSpec{search}, disp, nil, nil, func(c *agent.Config) {
+				lazy := tc.lazy
+				c.LazyTools = &lazy
+			})
+			var want []string
+			fake.GenerateFn = func(_ context.Context, req model.GenerateRequest) (*model.GenerateResponse, error) {
+				n := len(fake.Generated)
+				if n > 2 || len(req.Tools) == 0 {
+					return &model.GenerateResponse{Text: "done", FinishReason: "stop"}, nil
 				}
-				reply = append(reply, model.ToolCall{ID: fmt.Sprintf("c%d", i), Name: "search", Arguments: json.RawMessage(args)})
-			}
-			fake.GenerateFn = func(context.Context, model.GenerateRequest) (*model.GenerateResponse, error) {
-				if len(fake.Generated) == 1 {
-					return &model.GenerateResponse{ToolCalls: reply, FinishReason: "tool_calls"}, nil
+				var reply []model.ToolCall
+				for i := range tc.calls {
+					args := fmt.Sprintf(`{"q":"foo %d"}`, i)
+					if tc.identical {
+						args = `{"q":"foo"}`
+					}
+					id := fmt.Sprintf("r%d-c%d", n, i)
+					want = append(want, id)
+					reply = append(reply, model.ToolCall{ID: id, Name: tc.tool, Arguments: json.RawMessage(args)})
 				}
-				return &model.GenerateResponse{Text: "done", FinishReason: "stop"}, nil
+				return &model.GenerateResponse{ToolCalls: reply, FinishReason: "tool_calls"}, nil
 			}
 			if _, err := a.Turn(context.Background(), agent.TurnRequest{UserQuery: "find foo"}); err != nil {
 				t.Fatal(err)
 			}
-			if got := int(atomic.LoadInt32(&ran)); got != tc.wantRun {
-				t.Fatalf("ran %d calls, want %d", got, tc.wantRun)
+			replies := len(want) / tc.calls
+			if got := int(atomic.LoadInt32(&ran)); got != tc.wantRun*replies {
+				t.Fatalf("ran %d calls over %d replies, want %d each", got, replies, tc.wantRun)
 			}
-			answered, noted := map[string]bool{}, 0
+			var ids []string
+			noted := 0
 			for _, m := range ws.Messages() {
 				if m.Role != "tool" {
 					continue
 				}
-				answered[m.ToolCallID] = true
+				ids = append(ids, m.ToolCallID)
 				if strings.HasPrefix(m.Content, "not run:") {
 					noted++
 					if !strings.Contains(m.Content, tc.wantNoteOf) {
@@ -180,9 +193,38 @@ func TestTurn_OneReplyFlood(t *testing.T) {
 					}
 				}
 			}
-			if len(answered) != tc.calls || noted != tc.calls-tc.wantRun {
-				t.Fatalf("%d of %d calls answered, %d notes; want every call answered and %d notes", len(answered), tc.calls, noted, tc.calls-tc.wantRun)
+			if strings.Join(ids, ",") != strings.Join(want, ",") {
+				t.Fatalf("tool results answer %d calls in this order:\n%v\nwant each of %d calls once, in call order", len(ids), ids, len(want))
+			}
+			if noted != len(want)-replies*max(tc.wantRun, 1) {
+				t.Fatalf("%d notes for %d calls", noted, len(want))
 			}
 		})
+	}
+}
+
+func TestTurn_OneReplyRepeatSpellings(t *testing.T) {
+	spec := model.ToolSpec{Name: "find", Parameters: json.RawMessage(`{"type":"object","properties":{"q":{"type":"object"}}}`)}
+	var ran int32
+	disp := agent.DispatcherFunc(func(context.Context, model.ToolCall) (string, bool, error) {
+		atomic.AddInt32(&ran, 1)
+		return "found", false, nil
+	})
+	a, fake, _, _ := buildAgent(t, model.Profile{}, []model.ToolSpec{spec}, disp)
+	fake.GenerateFn = func(context.Context, model.GenerateRequest) (*model.GenerateResponse, error) {
+		if len(fake.Generated) > 1 {
+			return &model.GenerateResponse{Text: "done", FinishReason: "stop"}, nil
+		}
+		return &model.GenerateResponse{ToolCalls: []model.ToolCall{
+			{ID: "a", Name: "find", Arguments: json.RawMessage(`{"q":{"a":1}}`)},
+			{ID: "b", Name: "find", Arguments: json.RawMessage(`{"q": {"a": 1}}`)},
+			{ID: "c", Name: "find", Arguments: json.RawMessage(`{"q":"{\"a\":1}"}`)},
+		}, FinishReason: "tool_calls"}, nil
+	}
+	if _, err := a.Turn(context.Background(), agent.TurnRequest{UserQuery: "find"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := atomic.LoadInt32(&ran); got != 1 {
+		t.Fatalf("three spellings of one call ran %d times, want 1", got)
 	}
 }

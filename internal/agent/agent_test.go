@@ -1429,24 +1429,85 @@ func TestAgent_Turn_TrimmedVLLMReachesUnrankedTool(t *testing.T) {
 	}
 }
 
-func TestAgent_Turn_LazyToolsOffKeepsTrimmedList(t *testing.T) {
+func TestAgent_Turn_ExplicitNeverKeepsTrimmedList(t *testing.T) {
+	off := false
+	for _, c := range []struct {
+		name      string
+		lazyTools *bool
+		above     int
+		wantReach bool
+	}{
+		{"lazy_tools false", &off, 0, false},
+		{"lazy_tools_above negative", nil, -1, false},
+		{"nothing set", nil, 0, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var tools []model.ToolSpec
+			for i := range 8 {
+				tools = append(tools, model.ToolSpec{Name: fmt.Sprintf("filler_%d", i), Parameters: json.RawMessage(`{}`)})
+			}
+			a, fake, _, _ := buildAgentFull(t, model.Profile{}, tools, agent.DispatcherFunc(func(context.Context, model.ToolCall) (string, bool, error) {
+				return "", false, nil
+			}), nil, nil, func(cfg *agent.Config) {
+				cfg.LazyTools = c.lazyTools
+				p, err := cfg.Router.ForRole(model.RolePlanner)
+				if err != nil {
+					t.Fatal(err)
+				}
+				p.Backend, p.ProviderKind, p.SupportsGrammar, p.MaxToolsPerCall, p.LazyToolsAbove = "vllm", "vllm", true, 3, c.above
+				if err := cfg.Router.SetProfiles([]model.Profile{p}); err != nil {
+					t.Fatal(err)
+				}
+			})
+			fake.GenerateFn = func(context.Context, model.GenerateRequest) (*model.GenerateResponse, error) {
+				return &model.GenerateResponse{Text: "ok", FinishReason: "stop"}, nil
+			}
+			if _, err := a.Turn(context.Background(), agent.TurnRequest{UserQuery: "hi"}); err != nil {
+				t.Fatal(err)
+			}
+			var names []string
+			for _, s := range fake.Generated[0].Tools {
+				names = append(names, s.Name)
+			}
+			want := "filler_0,filler_1,filler_2"
+			if c.wantReach {
+				want = "load_tool,tool_search," + want
+			}
+			if got := strings.Join(names, ","); got != want {
+				t.Fatalf("tools = %s, want %s", got, want)
+			}
+		})
+	}
+}
+
+func TestAgent_Turn_OfferedNamesMatchTheRequest(t *testing.T) {
 	var tools []model.ToolSpec
-	for i := range 8 {
+	for i := range 7 {
 		tools = append(tools, model.ToolSpec{Name: fmt.Sprintf("filler_%d", i), Parameters: json.RawMessage(`{}`)})
 	}
-	off := false
+	tools = append(tools, model.ToolSpec{Name: agent.SkillReadTool, Parameters: json.RawMessage(`{"type":"object","properties":{"name":{"type":"string"}}}`)})
+	var offered string
 	a, fake, _, _ := buildAgentFull(t, model.Profile{}, tools, agent.DispatcherFunc(func(context.Context, model.ToolCall) (string, bool, error) {
 		return "", false, nil
-	}), nil, nil, func(c *agent.Config) { c.LazyTools = &off })
+	}), nil, nil, func(cfg *agent.Config) {
+		cfg.Skills = fakeSkills{{Name: "long-one", Description: "A long skill.", Recipe: strings.Repeat("step. ", 200)}}
+		cfg.Observer = func(e agent.Event) {
+			if e.Kind == agent.EventToolCatalog {
+				_, offered, _ = strings.Cut(e.Text, "; offered: ")
+			}
+		}
+	})
 	fake.GenerateFn = func(context.Context, model.GenerateRequest) (*model.GenerateResponse, error) {
 		return &model.GenerateResponse{Text: "ok", FinishReason: "stop"}, nil
 	}
 	if _, err := a.Turn(context.Background(), agent.TurnRequest{UserQuery: "hi"}); err != nil {
 		t.Fatal(err)
 	}
+	var names []string
 	for _, s := range fake.Generated[0].Tools {
-		if s.Name == "tool_search" || s.Name == "load_tool" {
-			t.Fatalf("lazy_tools false still offered %s", s.Name)
-		}
+		names = append(names, s.Name)
+	}
+	if got := strings.Join(names, ", "); got != offered || !strings.Contains(got, agent.SkillReadTool) {
+		t.Fatalf("logged offered = %q, request carried %q", offered, got)
 	}
 }

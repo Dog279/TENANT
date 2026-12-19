@@ -118,6 +118,7 @@ func (h *Harness) runLocked(ctx context.Context, sub Subset) (*Report, error) {
 	}
 
 	part := &partialRun{fn: h.Partial, rep: Report{SchemaVersion: SchemaVersion, RanAt: start, Subset: sub}}
+	part.add(nil, start)
 	if h.Concurrency > 1 {
 		var finished atomic.Int64
 		results := make([]TaskResult, len(tasks))
@@ -138,7 +139,7 @@ func (h *Harness) runLocked(ctx context.Context, sub Subset) (*Report, error) {
 				}
 				results[i] = h.runTask(ctx, t)
 				done[i] = true
-				part.add(results[i], start)
+				part.add(&results[i], start)
 				if h.Progress != nil {
 					h.Progress(int(finished.Add(1)), len(tasks), t.ID)
 				}
@@ -156,7 +157,7 @@ func (h *Harness) runLocked(ctx context.Context, sub Subset) (*Report, error) {
 				break
 			}
 			rep.Results = append(rep.Results, h.runTask(ctx, t))
-			part.add(rep.Results[len(rep.Results)-1], start)
+			part.add(&rep.Results[len(rep.Results)-1], start)
 			if h.Progress != nil {
 				h.Progress(len(rep.Results), len(tasks), t.ID)
 			}
@@ -176,13 +177,15 @@ type partialRun struct {
 	rep Report
 }
 
-func (p *partialRun) add(r TaskResult, start time.Time) {
+func (p *partialRun) add(r *TaskResult, start time.Time) {
 	if p.fn == nil {
 		return
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.rep.Results = append(p.rep.Results, r)
+	if r != nil {
+		p.rep.Results = append(p.rep.Results, *r)
+	}
 	snap := p.rep
 	snap.Results = slices.Clone(p.rep.Results)
 	snap.Aggregates = aggregate(snap.Results, time.Since(start).Milliseconds())

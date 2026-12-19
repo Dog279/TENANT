@@ -64,7 +64,7 @@ func (a *Agent) lazyOn(profile model.Profile) bool {
 }
 
 func (a *Agent) reachOn(lazy bool, offered []model.ToolSpec, profile model.Profile) bool {
-	if lazy || a.cfg.LazyTools != nil {
+	if lazy || a.cfg.LazyTools != nil || profile.LazyToolsAbove < 0 {
 		return lazy
 	}
 	all, _ := filterGatedTools(a.cfg.Tools.All(), profile)
