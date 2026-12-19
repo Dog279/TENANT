@@ -5,6 +5,22 @@ Releases page.
 
 ## Unreleased
 
+- **Trial, off by default: code run by `os_python` can call read-only tools.** Set
+  `script_tools: true` in `config.json`, or on a provider for its profile, and a Python
+  script run by `os_python` can `import tenant` and call `tenant.call(name, **args)`, which
+  runs the tool and returns its result (parsed JSON when the result is JSON, else text); a
+  refused or failed call raises `tenant.ToolError`. One model step can then make several
+  tool calls through one script. Only these tools can be called from a script:
+  `os_sysinfo`, `os_read_file`, `os_list_dir`, `os_processes`, `wiki_list`, `wiki_links`,
+  `recall`, `memory_history` and `skill_read`, and only while they need no approval and
+  send nothing out on that surface; any other tool answers "call this tool directly". At
+  most 50 calls are allowed per model step, across all the scripts of that step. A script's
+  call never raises an approval prompt (a card, a chat relay or the terminal): what would
+  ask is refused. `os_python` still needs its own exec approval. With the trial on,
+  `os_python`'s description tells the model how to call tools and lists the callable ones
+  with their arguments. Each call shows in the run record and the logs like any tool call,
+  with `via` set to `script`, and only what the script prints goes back to the model
+  (TEN-689).
 - **Self-hosted servers switch to on-demand tool loading above 40 tools, like the rest.**
   On a vLLM, Ollama or llama.cpp server (or another OpenAI-compatible server set up as
   `openai-compat`), loading now turns itself on above 40 enabled tools, as on every other
