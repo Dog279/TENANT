@@ -5,6 +5,72 @@ Releases page.
 
 ## Unreleased
 
+- **A tool the ranking leaves out of a turn can always be reached.** When a turn offers
+  fewer tools than are enabled, on any provider, it now also carries the catalog and the
+  `tool_search` and `load_tool` tools; before, a self-hosted model (vLLM, Ollama,
+  llama.cpp, `openai-compat`) with ranking on had no way to reach a tool that was left
+  out. An explicit `lazy_tools: false` still keeps the trimmed list alone. The "tool
+  surface ranked" log line now ends with the names the turn's first request carried
+  (TEN-708).
+- **One reply's repeated tool calls run once, and a reply runs at most 32.** A call
+  identical to an earlier one in the same reply is answered with a note naming the call
+  that ran, and calls past 32 (or `max_parallel_tools`, if a profile sets it higher) are
+  answered with a note that they were not run. Every call still gets a result. A new
+  warning, `turns/2112`, says how many calls a reply asked for and how many were not run
+  (TEN-695).
+- **`tenant eval --out <path>` saves the report as each task finishes.** A run stopped
+  half way leaves the tasks done so far, with their results and the totals to that point,
+  instead of nothing. The file is replaced atomically on every task (TEN-696).
+- **`wiki_read` follows links safely.** A symbolic link inside the wiki folder is resolved
+  and refused if it leads outside the folder, and the file it reaches must pass the file
+  tools' secret and deny lists, so the wiki no longer reads `credentials.json`, a settings
+  file or one of Tenant's databases. A fleet child's wiki obeys its own lists (TEN-703).
+- **The file tools refuse more of the files Tenant keeps open.** The databases a plugin
+  holds open (iMessage's `chat.db` with its `-wal`, `-shm` and `-journal` files, and the
+  SQL plugin's database given by flag, on a fleet child too) are refused, and so is
+  `/dev` on macOS and Linux, since reading `/dev/fd/N` re-opens one of Tenant's own files
+  and drops its database lock. What you attach yourself is refused only for those same
+  secrets and open databases, not everything under the data and logs folders: a screenshot
+  or a research note there can be attached or imported again, and a folder import names
+  the files it refused (TEN-704).
+- **A quarantined log book is off limits to the file tools.** `logbook.db.corrupt-*` and its
+  `-wal`, `-shm` and `-journal` files are refused. Quarantine now moves the `-journal`
+  too, and `tenant logs recover` with no file named picks the newest quarantined
+  database by its exact name, not a leftover `-journal` or lock file (TEN-705).
+- **`tenant doctor --fix` no longer drops a database lock.** The permission repair changes
+  a file's mode by name, without opening it, so it stops releasing the SQLite locks that
+  `doctor` itself holds on `episodes.db`, `facts.db`, `skills.db` and the log book
+  (TEN-702).
+- **`trust_annotations` can be set per local MCP server, and a job says what it was not
+  offered.** In an `mcp_servers` entry it makes Tenant believe that one server's read-only
+  marks however it was started; the `--mcp-trust-annotations` launch flag still applies to
+  every server. `tenant permissions effective` shows it on the server's line, and
+  `tenant security audit` warns for each server that has it. A scheduled job that names
+  tools that exist but that it is not offered (it has no `exec`, and the tool needs
+  approval) now logs the warning `cron/2005` and opens its run summary with the same line;
+  before, the run was recorded as ok with nothing said. The connect line now reads "Connected to <server>: N tools, M need approval"
+  (TEN-706).
+- **`tenant mcp-memory` files its connector events, and start-up is quiet without a
+  container engine.** The bridge logs from the same floor as `tenant serve`, so a server
+  changing its tools (`mcp/1002`) is written down. `tenant serve` no longer warns "could
+  not sweep leftover containers" when a `docker` command is installed but no engine runs
+  (TEN-700).
+- **Tenant remembers the connector tool definitions you accepted, across restarts.** Each
+  connector keeps a record of its accepted tools (name, description, schemas, whether the
+  server marks the tool read-only) in the `mcp` folder of the config directory, private
+  and replaced atomically. On connect, a restart or an automatic reconnect, the server's
+  list is compared with it: a changed tool is held with the accepted definition showing,
+  a new one with a placeholder, and `mcp/1002` says what differed; a record that cannot
+  be read holds every tool (`mcp/2107`) and one that cannot be written warns
+  (`mcp/2106`). A server with no record takes its list and writes one. Reconnecting by
+  hand (`/mcp add <url>`, the dashboard's Connect or Reconnect on a server already added,
+  `tenant mcp connect`) accepts the server's current list. Held tools show in `/mcp` and
+  on the dashboard's Remote services page, where `/mcp confirm <label> [tool...]` or
+  Accept approves them. Removing a connector deletes its record, and
+  `tenant privacy forget mcp` removes the records with the sign-ins. Changing
+  `trust_annotations` holds nothing; a server flipping a read-only mark does. The model's
+  `mcp_add` refuses a server that is already added (TEN-698).
+
 - **A running Tenant sees a skill imported from another process again.** On macOS and
   Linux a running `tenant serve` (or terminal app) could lose its hold on `skills.db`,
   `episodes.db`, `facts.db` and the log book's `logbook.db`, because opening the same
