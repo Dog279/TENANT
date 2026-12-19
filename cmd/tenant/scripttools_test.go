@@ -1,6 +1,12 @@
 package main
 
-import "testing"
+import (
+	"context"
+	"testing"
+
+	"tenant/internal/agent"
+	"tenant/internal/model"
+)
 
 func TestScriptToolsKeys(t *testing.T) {
 	on, off := true, false
@@ -33,5 +39,49 @@ func TestScriptToolsKeys(t *testing.T) {
 		if !p.ScriptTools {
 			t.Fatalf("profile %s did not get script_tools from config.json", p.ID)
 		}
+	}
+}
+
+func TestScriptCallableToolsAreReadOnlyAndExist(t *testing.T) {
+	specs := map[string]model.ToolSpec{}
+	add := func(list []model.ToolSpec) {
+		for _, s := range list {
+			specs[s.Name] = s
+		}
+	}
+	for _, d := range plugins().All() {
+		add(d.Tools())
+	}
+	add((&recallTool{}).Tools())
+	add(newMemoryHistoryDispatcher("", nil).Tools())
+	add([]model.ToolSpec{skillReadSpec()})
+	for _, name := range agent.ScriptCallable() {
+		s, ok := specs[name]
+		switch {
+		case !ok:
+			t.Errorf("%s is on the script list but in no default registry", name)
+		case s.Gated || s.Outbound:
+			t.Errorf("%s is on the script list but is gated (%v) or outbound (%v)", name, s.Gated, s.Outbound)
+		}
+	}
+}
+
+func TestScriptContextPostsNoRelayCard(t *testing.T) {
+	posted := false
+	relay := func(context.Context, string, string) bool { posted = true; return true }
+	brokerAsked := false
+	broker := func(context.Context, string, string) bool { brokerAsked = true; return false }
+	ctx := agent.MarkFromScript(withOffsiteConfirm(context.Background(), relay))
+	if originConfirm(broker)(ctx, "wiki_read", "a look") || posted || !brokerAsked {
+		t.Fatalf("a script's context: posted %v, broker %v", posted, brokerAsked)
+	}
+	if !originConfirm(broker)(withOffsiteConfirm(context.Background(), relay), "wiki_read", "a look") || !posted {
+		t.Fatal("a model's context no longer reaches the relay")
+	}
+	if (&cardApprover{}).Confirm(agent.MarkFromScript(context.Background()), "wiki_read", "a look") {
+		t.Fatal("the card approver allowed a script's context")
+	}
+	if (&imessageApprover{}).Confirm(agent.MarkFromScript(context.Background()), "wiki_read", "a look") {
+		t.Fatal("the iMessage approver allowed a script's context")
 	}
 }

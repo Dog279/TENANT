@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"tenant/internal/model"
 )
@@ -109,4 +110,40 @@ func TestPythonForgedCallLineIsNotACall(t *testing.T) {
 func jsonPyString(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
+}
+
+func TestPythonScriptCallRefusesNaN(t *testing.T) {
+	d := NewDispatcher(pythonService(t), Policy{AllowExec: true})
+	f := &fakeCalls{reply: func(string, json.RawMessage) (string, bool) { return "ran", false }}
+	start := time.Now()
+	out, isErr := pyRun(t, d, f, "import tenant\ntry:\n    tenant.call('read_a', x=float('nan'))\nexcept ValueError:\n    print('refused')")
+	if isErr || out != "refused" || time.Since(start) > 10*time.Second {
+		t.Fatalf("%q %v after %s", out, isErr, time.Since(start))
+	}
+	if got := f.seen(); len(got) != 0 {
+		t.Fatalf("a NaN argument reached the caller: %q", got)
+	}
+}
+
+func TestPythonLateThreadCannotStealARequest(t *testing.T) {
+	d := NewDispatcher(pythonService(t), Policy{AllowExec: true})
+	f := &fakeCalls{reply: func(string, json.RawMessage) (string, bool) { return "ran", false }}
+	code := "import threading, time, tenant\nkept = 7\nlate = []\n" +
+		"def run():\n    time.sleep(0.3)\n    try:\n        tenant.call('x')\n        late.append('called')\n    except Exception as e:\n        late.append(str(e))\n" +
+		"threading.Thread(target=run).start()\n'started'"
+	if out, isErr := pyRun(t, d, f, code); isErr || out != "'started'" {
+		t.Fatalf("%q %v", out, isErr)
+	}
+	time.Sleep(600 * time.Millisecond)
+	for range 3 {
+		if out, isErr := pyRun(t, d, f, "kept"); isErr || out != "7" {
+			t.Fatalf("a later request was lost: %q %v", out, isErr)
+		}
+	}
+	if out, _ := pyRun(t, d, f, "late"); !strings.Contains(out, "has answered") {
+		t.Fatalf("the late thread's call: %q", out)
+	}
+	if got := f.seen(); len(got) != 0 {
+		t.Fatalf("the late thread's call reached the caller: %q", got)
+	}
 }

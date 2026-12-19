@@ -889,7 +889,7 @@ func (a *Agent) Turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 		var refusedCalls map[int]ToolCallResult
 		for _, call := range resp.ToolCalls {
 			call = unstringifyArgs(call, a.cfg.Tools)
-			ad := a.admit(ctx, span, profile, call, "", Flow{}, len(validCalls) == 0)
+			ad := a.admit(ctx, span, profile, call, "", len(validCalls) == 0)
 			switch {
 			case ad.invalid != nil:
 				a.feedValidationError(ctx, call, ad.invalid)

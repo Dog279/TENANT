@@ -22,11 +22,27 @@ const (
 	scriptStubChars  = scriptStubTokens * toolResultCharsPerToken
 )
 
-var scriptNever = map[string]bool{"os_python": true, "os_exec": true, "load_tool": true, "tool_search": true}
+func ScriptCallable() []string {
+	return []string{"os_sysinfo", "os_read_file", "os_list_dir", "os_processes",
+		"wiki_list", "wiki_links",
+		"recall", "memory_history", SkillReadTool}
+}
+
+func scriptMay(spec model.ToolSpec, profile model.Profile) bool {
+	if spec.Gated || spec.Outbound || (spec.Gate != "" && !profile.AllowsTool(spec.Gate)) {
+		return false
+	}
+	for _, name := range ScriptCallable() {
+		if name == spec.Name {
+			return true
+		}
+	}
+	return false
+}
 
 type fromScriptKey struct{}
 
-func markFromScript(ctx context.Context) context.Context {
+func MarkFromScript(ctx context.Context) context.Context {
 	return context.WithValue(model.WithScriptCalls(ctx, nil), fromScriptKey{}, true)
 }
 
@@ -42,7 +58,7 @@ type admission struct {
 	settled *ToolCallResult
 }
 
-func (a *Agent) admit(ctx context.Context, span *runtrace.Span, profile model.Profile, call model.ToolCall, via string, carried Flow, first bool) admission {
+func (a *Agent) admit(ctx context.Context, span *runtrace.Span, profile model.Profile, call model.ToolCall, via string, first bool) admission {
 	if err := validateToolCall(call, a.cfg.Tools); err != nil {
 		span.AddTool(runtrace.ToolCall{ID: call.ID, Name: call.Name, Host: callHost(call), Arguments: string(call.Arguments), Result: err.Error(), Outcome: "validation_error", Via: via})
 		return admission{invalid: err}
@@ -57,9 +73,6 @@ func (a *Agent) admit(ctx context.Context, span *runtrace.Span, profile model.Pr
 	}
 	leaving := outboundPart(call.Arguments, spec.OutboundArgs)
 	label, matched := a.infoFlow.match(leaving)
-	if !matched && !carried.Empty() {
-		label, matched = carried.Labels()[0], true
-	}
 	if !matched {
 		return admission{}
 	}
@@ -74,7 +87,7 @@ func (a *Agent) admit(ctx context.Context, span *runtrace.Span, profile model.Pr
 		return admission{blocked: &ToolCallResult{Call: call, IsError: true,
 			Result: fmt.Sprintf("blocked: %s arguments contain %s data from %s and outbound egress was not approved", call.Name, label.Sensitivity, label.Provenance)}}
 	}
-	return admission{flow: JoinFlows(Flow{results: a.infoFlow.quotedByArgs(leaving)}, carried)}
+	return admission{flow: Flow{results: a.infoFlow.quotedByArgs(leaving)}}
 }
 
 func callFlow(spec model.ToolSpec, ok bool, br ToolCallResult) Flow {
@@ -150,6 +163,7 @@ type scriptHost struct {
 	span    *runtrace.Span
 	profile model.Profile
 	mu      sync.Mutex
+	n       int
 	done    []ToolCallResult
 }
 
@@ -170,36 +184,41 @@ func (h *scriptHost) taken() []ToolCallResult {
 	return h.done
 }
 
+func (h *scriptHost) next() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.n++
+	return h.n
+}
+
 func (h *scriptHost) open(ctx context.Context) model.ScriptCaller {
 	r := &scriptRun{host: h, parent: event.ToolCallOf(ctx)}
 	return r.call
 }
 
 type scriptRun struct {
-	host    *scriptHost
-	parent  string
-	n       int
-	carried Flow
+	host   *scriptHost
+	parent string
 }
 
 func (r *scriptRun) call(ctx context.Context, name string, args json.RawMessage) (string, bool) {
 	h, a := r.host, r.host.a
-	r.n++
-	call := model.ToolCall{ID: fmt.Sprintf("%s.script-%d", r.parent, r.n), Name: name, Arguments: args}
-	if r.n > scriptCallLimit {
-		return fmt.Sprintf("not run: a script may make at most %d tool calls in one run, and this was call %d", scriptCallLimit, r.n), true
+	n := h.next()
+	call := unstringifyArgs(model.ToolCall{ID: fmt.Sprintf("%s.script-%d", r.parent, n), Name: name, Arguments: args}, a.cfg.Tools)
+	if n > scriptCallLimit {
+		return r.refuse(ctx, call, "not_run", fmt.Sprintf("not run: the scripts of one model step may make at most %d tool calls, and this was call %d", scriptCallLimit, n))
 	}
-	call = unstringifyArgs(call, a.cfg.Tools)
-	if spec, ok := a.cfg.Tools.Get(name); ok && (spec.Gated || scriptNever[name]) {
-		h.span.AddTool(runtrace.ToolCall{ID: call.ID, Name: name, Arguments: string(call.Arguments), Outcome: "denied", Via: viaScript})
-		return fmt.Sprintf("not run: %s cannot be called from a script; call this tool directly", name), true
+	if spec, ok := a.cfg.Tools.Get(name); ok && !scriptMay(spec, h.profile) {
+		return r.refuse(ctx, call, "denied", fmt.Sprintf("not run: %s cannot be called from a script; call this tool directly", name))
 	}
-	sub := markFromScript(ctx)
-	ad := a.admit(sub, h.span, h.profile, call, viaScript, r.carried, true)
+	sub := MarkFromScript(ctx)
+	ad := a.admit(sub, h.span, h.profile, call, viaScript, true)
 	switch {
 	case ad.invalid != nil:
+		r.keep(ctx, ToolCallResult{Call: call, Result: "tool call validation failed: " + ad.invalid.Error(), IsError: true})
 		return "tool call validation failed: " + ad.invalid.Error(), true
 	case ad.blocked != nil:
+		r.keep(ctx, *ad.blocked)
 		return ad.blocked.Result, true
 	}
 	a.emit(Event{Kind: EventToolCall, Iter: h.iter, Tool: name, Host: callHost(call), ToolCallID: call.ID, Args: string(call.Arguments)})
@@ -210,10 +229,15 @@ func (r *scriptRun) call(ctx context.Context, name string, args json.RawMessage)
 		br = dispatchBatch(sub, []model.ToolCall{call}, []Flow{ad.flow}, nil, 1, a.cfg.Dispatcher)[0]
 	}
 	br, flow := a.settle(sub, h.iter, h.span, br, viaScript)
-	r.carried = JoinFlows(r.carried, flow)
 	ReportFlow(ctx, flow)
 	r.keep(ctx, br)
 	return resultText(br), br.IsError || br.Err != nil
+}
+
+func (r *scriptRun) refuse(ctx context.Context, call model.ToolCall, outcome, why string) (string, bool) {
+	r.host.span.AddTool(runtrace.ToolCall{ID: call.ID, Name: call.Name, Host: callHost(call), Arguments: string(call.Arguments), Result: why, Outcome: outcome, Via: viaScript})
+	r.keep(ctx, ToolCallResult{Call: call, Result: why, IsError: true})
+	return why, true
 }
 
 func (r *scriptRun) keep(ctx context.Context, br ToolCallResult) {
@@ -245,10 +269,10 @@ func (a *Agent) scriptStubs(tools []model.ToolSpec, profile model.Profile) []mod
 
 func scriptCallNote(all []model.ToolSpec, profile model.Profile) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "In the code, `import tenant` and `tenant.call(name, **args)` runs one of the tools below and returns its result: parsed JSON when the result is JSON, else text. A refused or failed call raises tenant.ToolError with the tool's error. At most %d calls per run; only what the code prints comes back to you. Tools that ask for approval cannot be called from code: call them directly.\nCallable tools:", scriptCallLimit)
+	fmt.Fprintf(&b, "In the code, `import tenant` and `tenant.call(name, **args)` runs one of the tools below and returns its result: parsed JSON when the result is JSON, else text. A refused or failed call raises tenant.ToolError with the tool's error. At most %d calls in one of your steps, across all its scripts; only what the code prints comes back to you. Only these read-only tools can be called from code: call any other tool directly.\nCallable tools:", scriptCallLimit)
 	var names []string
 	for _, t := range all {
-		if t.Gated || scriptNever[t.Name] || (t.Gate != "" && !profile.AllowsTool(t.Gate)) {
+		if !scriptMay(t, profile) {
 			continue
 		}
 		stub := "\n" + scriptStub(t)
@@ -258,10 +282,29 @@ func scriptCallNote(all []model.ToolSpec, profile model.Profile) string {
 		}
 		names = append(names, t.Name)
 	}
-	if len(names) > 0 {
-		b.WriteString("\nAlso callable (see each tool's own schema): " + strings.Join(names, ", "))
-	}
+	b.WriteString(namesWithin(names, scriptStubChars-b.Len()))
 	return b.String()
+}
+
+func namesWithin(names []string, room int) string {
+	if len(names) == 0 {
+		return ""
+	}
+	line := "\nAlso callable (see each tool's own schema): "
+	for i, name := range names {
+		rest := fmt.Sprintf(", and %d more", len(names)-i)
+		if len(line)+len(name)+2+len(rest) > room {
+			if i == 0 {
+				return line + fmt.Sprintf("%d tools", len(names))
+			}
+			return line + rest
+		}
+		if i > 0 {
+			line += ", "
+		}
+		line += name
+	}
+	return line
 }
 
 func scriptStub(t model.ToolSpec) string {

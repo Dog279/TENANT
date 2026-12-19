@@ -207,7 +207,7 @@ var TurnError = Turns.Event(3001, event.Error, "Turn", "turn error", "agent", "i
 		"Read the error; the model log usually has the backend's side. A turn that ends on it also has a turn fail (turns 1).")
 
 var ToolFailed = Turns.Event(3101, event.Error, "Tool call", "Tool {tool} failed after {duration}", "agent", "iter", "tool", "duration", "error", "host", "via").
-	Doc("A tool call returned an error. The model gets the error and usually tries something else; the result is in the diagnostic channel (turns 9003), and error holds a failure outside the tool itself. host names the fleet machine a fleet_* call worked on.",
+	Doc("A tool call returned an error. The model gets the error and usually tries something else; the result is in the diagnostic channel (turns 9003), and error holds a failure outside the tool itself. host names the fleet machine a fleet_* call worked on; via is script for a call a script run by os_python made (TEN-689).",
 		"The tool refused its arguments, its service failed, or the tool is broken.",
 		"None when the turn recovers. A tool that fails every time needs its configuration or its service checked.")
 

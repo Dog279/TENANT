@@ -31,16 +31,19 @@ def drain(f):
 class ToolError(Exception):
     """A tool call from the code that Tenant refused, or that failed."""
 
-def tenant_module(answers, requests, state):
-    lock = threading.Lock()
-
+def tenant_module(answers, requests, state, lock):
     def call(name, **args):
-        if not state["on"]:
-            raise RuntimeError("tenant.call is off in this Tenant")
         with lock:
+            # Checked under the lock: once a cell has answered, a thread it left
+            # running must not read the next request as its reply.
+            if not state["on"]:
+                raise RuntimeError("tenant.call is off: the trial is off, or the cell that started this thread has answered")
+            # allow_nan=False: NaN or Infinity is not JSON, and Tenant would
+            # drop the line, leaving the call waiting until the time limit.
+            line = json.dumps({"id": state["id"], "call": {"n": state["n"] + 1, "name": name, "args": args}}, allow_nan=False)
             state["n"] += 1
             n = state["n"]
-            answers.write(MARK + json.dumps({"id": state["id"], "call": {"n": n, "name": name, "args": args}}) + "\n")
+            answers.write(MARK + line + "\n")
             line = requests.readline()
         if not line:
             raise RuntimeError("Tenant closed the runner")
@@ -67,14 +70,16 @@ def main():
     os.close(null)
     env = {"__name__": "__main__", "__builtins__": __builtins__}
     state = {"on": False, "id": None, "n": 0}
-    tenant = tenant_module(answers, requests, state)
+    lock = threading.Lock()
+    tenant = tenant_module(answers, requests, state, lock)
     answers.write(MARK + json.dumps({"ready": True, "python": sys.version.split()[0]}) + "\n")
     for line in requests:
         try:
             req = json.loads(line)
         except ValueError:
             continue
-        state.update(on=req.get("calls") is True, id=req.get("id"), n=0)
+        with lock:
+            state.update(on=req.get("calls") is True, id=req.get("id"), n=0)
         if state["on"]:
             sys.modules["tenant"] = tenant
         else:
@@ -105,7 +110,9 @@ def main():
             sys.stderr.flush()
         except Exception:
             pass
-        answers.write(MARK + json.dumps({"id": req.get("id"), "stdout": drain(out), "stderr": drain(err),
-                                         "value": clip(value), "error": clip(error)}) + "\n")
+        with lock:
+            state["on"] = False
+            answers.write(MARK + json.dumps({"id": req.get("id"), "stdout": drain(out), "stderr": drain(err),
+                                             "value": clip(value), "error": clip(error)}) + "\n")
 
 main()

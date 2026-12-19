@@ -60,6 +60,11 @@ type scriptTurn struct {
 
 func runScriptTurn(t *testing.T, on bool, tools []model.ToolSpec, d *scriptDisp) scriptTurn {
 	t.Helper()
+	return runScripts(t, on, tools, d, 1)
+}
+
+func runScripts(t *testing.T, on bool, tools []model.ToolSpec, d *scriptDisp, scripts int) scriptTurn {
+	t.Helper()
 	runs, err := runtrace.Open(":memory:", runtrace.Config{})
 	if err != nil {
 		t.Fatal(err)
@@ -83,7 +88,11 @@ func runScriptTurn(t *testing.T, on bool, tools []model.ToolSpec, d *scriptDisp)
 		n := len(reqs)
 		mu.Unlock()
 		if n == 1 {
-			return &model.GenerateResponse{ToolCalls: []model.ToolCall{call("py", "os_python", map[string]any{"code": "..."})}, FinishReason: "tool_calls"}, nil
+			calls := []model.ToolCall{call("py", "os_python", map[string]any{"code": "..."})}
+			for i := 2; i <= scripts; i++ {
+				calls = append(calls, call(fmt.Sprintf("py%d", i), "os_python", map[string]any{"code": fmt.Sprint(i)}))
+			}
+			return &model.GenerateResponse{ToolCalls: calls, FinishReason: "tool_calls"}, nil
 		}
 		return &model.GenerateResponse{Text: "done", FinishReason: "stop"}, nil
 	}
@@ -115,8 +124,8 @@ func toolMessage(req model.GenerateRequest, id string) string {
 func TestScriptMakesThreeReadOnlyCallsInOneStep(t *testing.T) {
 	rec := eventtest.Capture(t)
 	var got []string
-	d := &scriptDisp{results: map[string]string{"read_a": `{"n": 1}`}, script: func(ctx context.Context, call model.ScriptCaller) string {
-		for _, name := range []string{"read_a", "read_b", "read_c"} {
+	d := &scriptDisp{results: map[string]string{"os_read_file": `{"n": 1}`}, script: func(ctx context.Context, call model.ScriptCaller) string {
+		for _, name := range []string{"os_read_file", "wiki_list", "recall"} {
 			out, failed := call(ctx, name, json.RawMessage(`{"key":"k"}`))
 			if failed {
 				return "failed: " + out
@@ -125,18 +134,18 @@ func TestScriptMakesThreeReadOnlyCallsInOneStep(t *testing.T) {
 		}
 		return "printed: " + strings.Join(got, " ")
 	}}
-	st := runScriptTurn(t, true, []model.ToolSpec{readSpec("read_a"), readSpec("read_b"), readSpec("read_c")}, d)
-	if d.names() != "os_python,read_a,read_b,read_c" {
+	st := runScriptTurn(t, true, []model.ToolSpec{readSpec("os_read_file"), readSpec("wiki_list"), readSpec("recall")}, d)
+	if d.names() != "os_python,os_read_file,wiki_list,recall" {
 		t.Fatalf("dispatched %q", d.names())
 	}
 	if len(st.reqs) != 2 {
 		t.Fatalf("the turn took %d model steps, want 2 (the script's calls are one step)", len(st.reqs))
 	}
-	if msg := toolMessage(st.reqs[1], "py"); msg != `printed: {"n": 1} ok read_b ok read_c` {
+	if msg := toolMessage(st.reqs[1], "py"); msg != `printed: {"n": 1} ok wiki_list ok recall` {
 		t.Fatalf("the model saw %q, want only what the script printed", msg)
 	}
 	desc := pyDescription(st.reqs[0])
-	for _, want := range []string{"tenant.call(name, **args)", "read_a(key?: str)", "read_c(key?: str)"} {
+	for _, want := range []string{"tenant.call(name, **args)", "os_read_file(key?: str)", "recall(key?: str)"} {
 		if !strings.Contains(desc, want) {
 			t.Errorf("os_python's description lacks %q:\n%s", want, desc)
 		}
@@ -152,7 +161,7 @@ func TestScriptMakesThreeReadOnlyCallsInOneStep(t *testing.T) {
 	for _, c := range run.ToolCalls {
 		vias[c.Name] = c.Via
 	}
-	if len(run.ToolCalls) != 4 || vias["os_python"] != "" || vias["read_a"] != "script" || vias["read_c"] != "script" {
+	if len(run.ToolCalls) != 4 || vias["os_python"] != "" || vias["os_read_file"] != "script" || vias["recall"] != "script" {
 		t.Fatalf("the run record: %+v", run.ToolCalls)
 	}
 	if len(st.res.ToolTrace) != 4 {
@@ -177,14 +186,16 @@ func TestScriptMakesThreeReadOnlyCallsInOneStep(t *testing.T) {
 func TestScriptGatedAndNeverToolsAreNotRun(t *testing.T) {
 	var outs []string
 	d := &scriptDisp{script: func(ctx context.Context, call model.ScriptCaller) string {
-		for _, name := range []string{"write_x", "os_exec", "os_python", "tool_search"} {
+		for _, name := range []string{"write_x", "os_exec", "os_python", "tool_search", "spawn_agent", "web_search", "wiki_links"} {
 			out, failed := call(ctx, name, json.RawMessage(`{}`))
 			outs = append(outs, fmt.Sprintf("%v %s", failed, out))
 		}
 		return "done"
 	}}
 	tools := []model.ToolSpec{{Name: "write_x", Parameters: json.RawMessage(`{}`), Gated: true},
-		{Name: "os_exec", Parameters: json.RawMessage(`{}`), Gated: true}, {Name: "tool_search", Parameters: json.RawMessage(`{}`)}}
+		{Name: "os_exec", Parameters: json.RawMessage(`{}`), Gated: true}, {Name: "tool_search", Parameters: json.RawMessage(`{}`)},
+		{Name: "spawn_agent", Parameters: json.RawMessage(`{}`)}, {Name: "web_search", Parameters: json.RawMessage(`{}`)},
+		{Name: "wiki_links", Parameters: json.RawMessage(`{}`), Outbound: true}}
 	st := runScriptTurn(t, true, tools, d)
 	if d.names() != "os_python" {
 		t.Fatalf("a gated tool ran from a script: %q", d.names())
@@ -194,53 +205,82 @@ func TestScriptGatedAndNeverToolsAreNotRun(t *testing.T) {
 			t.Errorf("call %d answered %q", i, out)
 		}
 	}
+	run, err := st.runs.Get(context.Background(), st.res.TraceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	denied := 0
+	for _, c := range run.ToolCalls {
+		if c.Via == "script" && c.Outcome == "denied" {
+			denied++
+		}
+	}
+	if denied != len(outs) || len(st.res.ToolTrace) != len(outs)+1 {
+		t.Fatalf("%d refusals in the run record, %d in the trace, want %d: %+v", denied, len(st.res.ToolTrace)-1, len(outs), run.ToolCalls)
+	}
 	desc := pyDescription(st.reqs[0])
-	if strings.Contains(desc, "write_x") || strings.Contains(desc, "tool_search(") {
+	if strings.Contains(desc, "write_x") || strings.Contains(desc, "tool_search(") || strings.Contains(desc, "spawn_agent") || strings.Contains(desc, "wiki_links") {
 		t.Errorf("the description offers a tool a script cannot call:\n%s", desc)
 	}
 }
 
-func TestScriptFiftyFirstCallFails(t *testing.T) {
-	var last string
+func TestScriptBudgetIsPerModelStep(t *testing.T) {
+	var mu sync.Mutex
+	var refusals []string
 	ok := 0
 	d := &scriptDisp{script: func(ctx context.Context, call model.ScriptCaller) string {
-		for range 51 {
-			out, failed := call(ctx, "read_a", json.RawMessage(`{}`))
+		for range 30 {
+			out, failed := call(ctx, "os_read_file", json.RawMessage(`{}`))
+			mu.Lock()
 			if failed {
-				last = out
-				break
+				refusals = append(refusals, out)
+			} else {
+				ok++
 			}
-			ok++
+			mu.Unlock()
 		}
 		return "done"
 	}}
-	runScriptTurn(t, true, []model.ToolSpec{readSpec("read_a")}, d)
-	if ok != 50 || !strings.Contains(last, "at most 50 tool calls") {
-		t.Fatalf("%d calls ran, then %q", ok, last)
+	st := runScripts(t, true, []model.ToolSpec{readSpec("os_read_file")}, d, 2)
+	if ok != 50 || len(refusals) != 10 || !strings.Contains(refusals[0], "at most 50 tool calls") {
+		t.Fatalf("%d calls ran, %d refused (%q)", ok, len(refusals), refusals)
 	}
-	if n := strings.Count(d.names(), "read_a"); n != 50 {
+	if n := strings.Count(d.names(), "os_read_file"); n != 50 {
 		t.Fatalf("the dispatcher ran %d calls, want 50", n)
+	}
+	run, err := st.runs.Get(context.Background(), st.res.TraceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	notRun := 0
+	for _, c := range run.ToolCalls {
+		if c.Via == "script" && c.Outcome == "not_run" {
+			notRun++
+		}
+	}
+	if notRun != 10 {
+		t.Fatalf("the run record has %d not_run script calls, want 10", notRun)
 	}
 }
 
-func TestScriptThatReadTrackedDataIsStoppedOutbound(t *testing.T) {
+func TestScriptThatReadTrackedDataLabelsItsResultAndCannotSend(t *testing.T) {
 	var sent string
-	d := &scriptDisp{results: map[string]string{"read_secret": "token=" + osSentinel}, script: func(ctx context.Context, call model.ScriptCaller) string {
-		if _, failed := call(ctx, "read_secret", json.RawMessage(`{}`)); failed {
+	d := &scriptDisp{results: map[string]string{"os_read_file": "token=" + osSentinel}, script: func(ctx context.Context, call model.ScriptCaller) string {
+		if _, failed := call(ctx, "os_read_file", json.RawMessage(`{}`)); failed {
 			return "read failed"
 		}
 		out, failed := call(ctx, "post_out", json.RawMessage(`{"body":"nothing from the file"}`))
 		sent = fmt.Sprintf("%v %s", failed, out)
 		return "done"
 	}}
-	secret := readSpec("read_secret")
+	secret := readSpec("os_read_file")
 	secret.ResultLabels = []model.InfoFlowLabel{{Sensitivity: model.SensitivitySensitive, Provenance: model.ProvenanceLocalFile}}
 	sink := model.ToolSpec{Name: "post_out", Parameters: json.RawMessage(`{"type":"object","properties":{"body":{"type":"string"}}}`), Outbound: true}
 	st := runScriptTurn(t, true, []model.ToolSpec{secret, sink}, d)
-	if d.names() != "os_python,read_secret" {
+	if d.names() != "os_python,os_read_file" {
 		t.Fatalf("dispatched %q: the outbound call ran", d.names())
 	}
-	if !strings.HasPrefix(sent, "true blocked:") || !strings.Contains(sent, "egress was not approved") {
+	if !strings.HasPrefix(sent, "true ") || !strings.Contains(sent, "call this tool directly") {
 		t.Fatalf("the outbound call answered %q", sent)
 	}
 	for _, br := range st.res.ToolTrace {
@@ -257,9 +297,16 @@ func TestScriptCannotReachBeyondTheTurnsRegistry(t *testing.T) {
 		out = o
 		return "done"
 	}}
-	runScriptTurn(t, true, []model.ToolSpec{readSpec("read_a")}, d)
+	st := runScriptTurn(t, true, []model.ToolSpec{readSpec("os_read_file")}, d)
 	if d.names() != "os_python" || !strings.Contains(out, `unknown tool "hidden_tool"`) {
 		t.Fatalf("dispatched %q, answered %q", d.names(), out)
+	}
+	run, err := st.runs.Get(context.Background(), st.res.TraceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(run.ToolCalls) != 2 || run.ToolCalls[0].Outcome != "validation_error" || run.ToolCalls[0].Via != "script" {
+		t.Fatalf("the run record: %+v", run.ToolCalls)
 	}
 }
 
@@ -269,7 +316,7 @@ func TestScriptCallsOffReachNothing(t *testing.T) {
 		opened = call != nil
 		return "done"
 	}}
-	st := runScriptTurn(t, false, []model.ToolSpec{readSpec("read_a")}, d)
+	st := runScriptTurn(t, false, []model.ToolSpec{readSpec("os_read_file")}, d)
 	if opened {
 		t.Fatal("with the trial off, os_python got a caller")
 	}
@@ -288,7 +335,7 @@ func TestScriptCallCannotAskForApproval(t *testing.T) {
 	var out string
 	d := &scriptDisp{
 		script: func(ctx context.Context, call model.ScriptCaller) string {
-			out, _ = call(ctx, "peek", json.RawMessage(`{}`))
+			out, _ = call(ctx, "os_sysinfo", json.RawMessage(`{}`))
 			return "done"
 		},
 		extra: func(ctx context.Context, c model.ToolCall) (string, bool, error) {
@@ -298,25 +345,8 @@ func TestScriptCallCannotAskForApproval(t *testing.T) {
 			return "approved", false, nil
 		},
 	}
-	runScriptTurn(t, true, []model.ToolSpec{readSpec("peek")}, d)
+	runScriptTurn(t, true, []model.ToolSpec{readSpec("os_sysinfo")}, d)
 	if asked || out != "not approved" {
 		t.Fatalf("asked %v, answered %q", asked, out)
-	}
-}
-
-func TestScriptStubsKeepTheirBudget(t *testing.T) {
-	tools := make([]model.ToolSpec, 0, 400)
-	for i := range 400 {
-		tools = append(tools, readSpec(fmt.Sprintf("read_tool_number_%03d", i)))
-	}
-	d := &scriptDisp{script: func(context.Context, model.ScriptCaller) string { return "done" }}
-	st := runScriptTurn(t, true, tools, d)
-	desc := pyDescription(st.reqs[0])
-	stubs, names, found := strings.Cut(desc, "\nAlso callable")
-	if !found || !strings.Contains(names, "read_tool_number_399") {
-		t.Fatalf("past the budget the tools are not named:\n%s", desc)
-	}
-	if over := len(stubs) - len(pythonSpec.Description); over > 1500*4 {
-		t.Fatalf("the stubs take %d characters, over the 1,500-token budget", over)
 	}
 }
