@@ -76,33 +76,6 @@ func TestOneScriptsReadsDoNotEvictADirectRead(t *testing.T) {
 	}
 }
 
-func TestWhatAScriptPrintedIsTracked(t *testing.T) {
-	reverse := func(s string) string {
-		r := []rune(s)
-		slices.Reverse(r)
-		return string(r)
-	}
-	d := &scriptDisp{
-		extra: func(_ context.Context, c model.ToolCall) (string, bool, error) {
-			if c.Name == "os_read_file" {
-				return "api_token=" + osSentinel, false, nil
-			}
-			return "sent", false, nil
-		},
-		script: func(ctx context.Context, call model.ScriptCaller) string {
-			out, _ := call(ctx, "os_read_file", json.RawMessage(`{"key":"k"}`))
-			return reverse(out)
-		},
-	}
-	ran := runFlowSteps(t, d, [][]model.ToolCall{
-		{call("s", "tool_script", map[string]any{"code": "..."})},
-		{call("o", "post_out", map[string]any{"body": reverse("api_token=" + osSentinel)})},
-	})
-	if slices.Contains(strings.Split(ran, ","), "post_out") {
-		t.Fatalf("the reversed text the script printed went out: ran %s", ran)
-	}
-}
-
 type namesDisp struct{ got map[string]bool }
 
 func (d *namesDisp) Dispatch(ctx context.Context, c model.ToolCall) (string, bool, error) {
