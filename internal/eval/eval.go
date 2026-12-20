@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"slices"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -35,6 +36,8 @@ type Harness struct {
 
 	runMu    sync.Mutex
 	Progress func(done, total int, taskID string)
+
+	Partial func(*Report)
 }
 
 type Report struct {
@@ -114,6 +117,8 @@ func (h *Harness) runLocked(ctx context.Context, sub Subset) (*Report, error) {
 		},
 	}
 
+	part := &partialRun{fn: h.Partial, rep: Report{SchemaVersion: SchemaVersion, RanAt: start, Subset: sub}}
+	part.add(nil, start)
 	if h.Concurrency > 1 {
 		var finished atomic.Int64
 		results := make([]TaskResult, len(tasks))
@@ -134,6 +139,7 @@ func (h *Harness) runLocked(ctx context.Context, sub Subset) (*Report, error) {
 				}
 				results[i] = h.runTask(ctx, t)
 				done[i] = true
+				part.add(&results[i], start)
 				if h.Progress != nil {
 					h.Progress(int(finished.Add(1)), len(tasks), t.ID)
 				}
@@ -151,6 +157,7 @@ func (h *Harness) runLocked(ctx context.Context, sub Subset) (*Report, error) {
 				break
 			}
 			rep.Results = append(rep.Results, h.runTask(ctx, t))
+			part.add(&rep.Results[len(rep.Results)-1], start)
 			if h.Progress != nil {
 				h.Progress(len(rep.Results), len(tasks), t.ID)
 			}
@@ -162,6 +169,27 @@ func (h *Harness) runLocked(ctx context.Context, sub Subset) (*Report, error) {
 	err := ctx.Err()
 	act.End(&err, "overall", ag.Overall, "passed", ag.PassCount, "failed", ag.FailCount, "ungraded", ag.UngradedCount, "skipped", ag.SkippedCount)
 	return rep, nil
+}
+
+type partialRun struct {
+	mu  sync.Mutex
+	fn  func(*Report)
+	rep Report
+}
+
+func (p *partialRun) add(r *TaskResult, start time.Time) {
+	if p.fn == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if r != nil {
+		p.rep.Results = append(p.rep.Results, *r)
+	}
+	snap := p.rep
+	snap.Results = slices.Clone(p.rep.Results)
+	snap.Aggregates = aggregate(snap.Results, time.Since(start).Milliseconds())
+	p.fn(&snap)
 }
 
 func (h *Harness) runOne(ctx context.Context, t *Task) TaskResult {

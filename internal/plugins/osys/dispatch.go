@@ -238,7 +238,7 @@ func (d *Dispatcher) readFile(args json.RawMessage) (string, bool, error) {
 	if err != nil {
 		return err.Error(), true, nil
 	}
-	out, err := d.svc.ReadFile(target, a.Offset, a.Limit, d.policy.Roots.checkOpenedRead)
+	out, err := d.svc.ReadFile(target, a.Offset, a.Limit, d.policy.Roots.CheckOpenedRead)
 	if err != nil {
 		return err.Error(), true, nil
 	}
@@ -259,7 +259,7 @@ func (d *Dispatcher) readImage(ctx context.Context, args json.RawMessage) (strin
 	if err != nil {
 		return err.Error(), true, nil
 	}
-	out, data, err := d.svc.ReadImageBytes(target, d.policy.Roots.checkOpenedRead)
+	out, data, err := d.svc.ReadImageBytes(target, d.policy.Roots.CheckOpenedRead)
 	if err == nil {
 		model.AttachImage(ctx, data, filepath.Base(target))
 	}

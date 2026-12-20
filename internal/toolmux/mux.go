@@ -220,6 +220,8 @@ type ServerStatus struct {
 	NeedsReauth bool
 	AuthErr     string
 	AuthSince   time.Time
+	Held        []string
+	HeldUnasked []string
 }
 
 func (m *Mux) RegisterMCPRemote(url string) string {
@@ -326,7 +328,7 @@ func (m *Mux) labelFor(url string) string {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	for label, u := range m.mcpServers {
-		if u == url {
+		if mcpremote.NormalAddress(u) == mcpremote.NormalAddress(url) {
 			return label
 		}
 	}
@@ -510,6 +512,37 @@ func (m *Mux) AddRemoteMCP(url string) (label string, toolCount int, err error) 
 	return label, n, nil
 }
 
+type mcpHolder interface {
+	Held() []string
+	HeldUnasked() []string
+	Confirm(names ...string) []string
+}
+
+func (m *Mux) mcpHolderLocked(label string) mcpHolder {
+	for _, n := range m.order {
+		if e := m.byName[n]; e != nil && e.Plugin == label {
+			if h, ok := e.owner.(mcpHolder); ok {
+				return h
+			}
+		}
+	}
+	return nil
+}
+
+func (m *Mux) ConfirmMCPTools(label string, names ...string) ([]string, error) {
+	m.mu.RLock()
+	_, known := m.mcpServers[label]
+	h := m.mcpHolderLocked(label)
+	m.mu.RUnlock()
+	if !known {
+		return nil, fmt.Errorf("no MCP server labeled %q", label)
+	}
+	if h == nil {
+		return nil, fmt.Errorf("%s is not connected: connect it first (/enable %s)", label, label)
+	}
+	return h.Confirm(names...), nil
+}
+
 func (m *Mux) ForgetPlugin(label string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -536,6 +569,9 @@ func (m *Mux) RemoteMCPList() []ServerStatus {
 		st := ServerStatus{Label: label, URL: url, Trust: m.mcpTrust[label]}
 		if st.Trust == "" {
 			st.Trust = mcpremote.TrustAsk
+		}
+		if h := m.mcpHolderLocked(label); h != nil {
+			st.Held, st.HeldUnasked = h.Held(), h.HeldUnasked()
 		}
 		for _, n := range m.order {
 			if e := m.byName[n]; e != nil && e.Plugin == label {

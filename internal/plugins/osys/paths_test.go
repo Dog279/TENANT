@@ -342,11 +342,11 @@ func TestRoots_CheckOpenedRecognisesByIdentity(t *testing.T) {
 	if err := r.checkOpened(stat(settings)); err == nil || !strings.Contains(err.Error(), "protected file") {
 		t.Errorf("an open Protect file must be refused to writes: %v", err)
 	}
-	if err := r.checkOpenedRead(stat(settings)); err != nil {
+	if err := r.CheckOpenedRead(stat(settings)); err != nil {
 		t.Errorf("an open Protect file may be read: %v", err)
 	}
 	for _, p := range []string{creds, key} {
-		for name, check := range map[string]func(fs.FileInfo) error{"write": r.checkOpened, "read": r.checkOpenedRead} {
+		for name, check := range map[string]func(fs.FileInfo) error{"write": r.checkOpened, "read": r.CheckOpenedRead} {
 			if err := check(stat(p)); err == nil || !strings.Contains(err.Error(), "holds secrets") {
 				t.Errorf("an open secret (%s) must be refused to a %s: %v", filepath.Base(p), name, err)
 			}
@@ -417,5 +417,33 @@ func TestDefaultDeny_CoversTheDangerousPlaces(t *testing.T) {
 	}
 	if !strings.Contains(joined, want) {
 		t.Errorf("default deny should cover %q, got %v", want, d)
+	}
+}
+
+func TestDefaultDenyRefusesDevAndProc(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no /dev on Windows")
+	}
+	r := Roots{Deny: DefaultDeny()}
+	for _, p := range []string{"/dev/fd/3", "/dev/null", "/dev/stdin", "/proc/self/fd/3"} {
+		if err := r.Check(p, false); err == nil || !strings.Contains(err.Error(), "hard boundary") {
+			t.Errorf("%s must be refused, got %v", p, err)
+		}
+	}
+}
+
+func TestAHardLinkToASecretIsRefusedByPath(t *testing.T) {
+	data, other := t.TempDir(), t.TempDir()
+	db := filepath.Join(data, "episodes.db")
+	if err := os.WriteFile(db, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(other, "notes.md")
+	if err := os.Link(db, link); err != nil {
+		t.Skipf("hard links unavailable here: %v", err)
+	}
+	r := Roots{Secret: []string{filepath.Join(data, "*.db")}}
+	if _, err := r.Resolve(link, false); err == nil || !strings.Contains(err.Error(), "holds secrets") {
+		t.Errorf("a hard link to a database must be refused before os_read opens it, got %v", err)
 	}
 }

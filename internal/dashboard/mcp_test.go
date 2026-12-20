@@ -3,6 +3,7 @@ package dashboard
 import (
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -16,6 +17,8 @@ type fakeMCPCtl struct {
 	connectGate  chan struct{}
 	removeCalls  []string
 	trustCalls   []string
+	confirmCalls []string
+	confirmTools [][]string
 	connectCalls int
 }
 
@@ -42,6 +45,28 @@ func (f *fakeMCPCtl) SetTrust(target, mode string) error {
 	f.trustCalls = append(f.trustCalls, target+"="+mode)
 	f.mu.Unlock()
 	return nil
+}
+func (f *fakeMCPCtl) Confirm(target string, tools []string) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.confirmCalls = append(f.confirmCalls, target)
+	f.confirmTools = append(f.confirmTools, tools)
+	for i := range f.servers {
+		if f.servers[i].Label != target {
+			continue
+		}
+		var done, kept []string
+		for _, h := range f.servers[i].Held {
+			if slices.Contains(tools, h) {
+				done = append(done, h)
+			} else {
+				kept = append(kept, h)
+			}
+		}
+		f.servers[i].Held = kept
+		return done, nil
+	}
+	return nil, nil
 }
 func (f *fakeMCPCtl) calls() int      { f.mu.Lock(); defer f.mu.Unlock(); return f.connectCalls }
 func (f *fakeMCPCtl) lastURL() string { f.mu.Lock(); defer f.mu.Unlock(); return f.connectURL }
@@ -217,5 +242,47 @@ func TestMCP_InlineTrustAndDisconnect(t *testing.T) {
 	page := get(t, s, "/mcp").Body.String()
 	if n := strings.Count(page, `<form method="POST" action="/mcp/connect" class="inline">`); n != 2 {
 		t.Errorf("Connect and Reconnect: %d plain forms, want 2:\n%s", n, page)
+	}
+}
+
+func TestMCP_HeldToolsShowAndAreAccepted(t *testing.T) {
+	fc := &fakeMCPCtl{servers: []MCPServerView{{Label: "mcp:desk", URL: "stdio:desk", Enabled: true, ToolCount: 2, Trust: "ask", Held: []string{"route_ticket", "new_tool"}}}}
+	s := mcpServer(fc)
+	body := get(t, s, "/mcp").Body.String()
+	if !strings.Contains(body, "Held until you accept them: <strong>route_ticket, new_tool</strong>") || !strings.Contains(body, `action="/mcp/confirm"`) {
+		t.Fatalf("the page does not show the held tools with a way to accept them:\n%s", body)
+	}
+	if rec := submitForm(t, s, "/mcp/confirm", "target=mcp:desk"); rec.Code != http.StatusPreconditionRequired || len(fc.confirmCalls) != 0 {
+		t.Fatalf("accepting without the second click = %d, calls %v", rec.Code, fc.confirmCalls)
+	}
+	rec := submitForm(t, s, "/mcp/confirm", "target=mcp:desk&tools=route_ticket%2C+new_tool&confirm=yes")
+	if len(fc.confirmCalls) != 1 || fc.confirmCalls[0] != "mcp:desk" {
+		t.Fatalf("confirm calls = %v (status %d)", fc.confirmCalls, rec.Code)
+	}
+	if body := get(t, s, "/mcp").Body.String(); strings.Contains(body, "Held until you accept them") {
+		t.Fatal("the held line stays after accepting")
+	}
+}
+
+func TestMCP_AcceptTakesOnlyTheToolsThePageShowed(t *testing.T) {
+	fc := &fakeMCPCtl{servers: []MCPServerView{{Label: "mcp:desk", URL: "stdio:desk", Enabled: true, Trust: "ask", Held: []string{"route_ticket"}, HeldUnasked: []string{"route_ticket"}}}}
+	s := mcpServer(fc)
+	body := get(t, s, "/mcp").Body.String()
+	if !strings.Contains(body, `name="tools" value="route_ticket"`) || !strings.Contains(body, "route_ticket mark themselves read-only, so once accepted they run without asking you, scheduled jobs included.") {
+		t.Fatalf("the Accept form does not carry what it showed, or does not say a read-only tool runs unasked:\n%s", body)
+	}
+	fc.mu.Lock()
+	fc.servers[0].Held = append(fc.servers[0].Held, "late_tool")
+	fc.mu.Unlock()
+	submitForm(t, s, "/mcp/confirm", "target=mcp:desk&tools=route_ticket&confirm=yes")
+	if len(fc.confirmTools) != 1 || !slices.Equal(fc.confirmTools[0], []string{"route_ticket"}) {
+		t.Fatalf("the form accepted %v, want only what the page showed", fc.confirmTools)
+	}
+	if fc.servers[0].Held[0] != "late_tool" {
+		t.Fatalf("a tool held after the page was rendered was accepted: %v", fc.servers[0].Held)
+	}
+	submitForm(t, s, "/mcp/confirm", "target=mcp:desk&confirm=yes")
+	if len(fc.confirmTools) != 1 {
+		t.Fatal("a form with no tools accepted something")
 	}
 }

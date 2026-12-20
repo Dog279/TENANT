@@ -649,7 +649,7 @@ func TestChildFileBoundaryLists(t *testing.T) {
 	}
 
 	dir := filepath.Join(realTemp(t), "child")
-	roots := childRoots(dir, []string{"/operator/vault"})
+	roots := childRoots(dir, nil, []string{"/operator/vault"})
 	if len(roots.Write) != 0 || !slices.Contains(roots.Secret, dir) || !slices.Contains(roots.Secret, "/operator/vault") ||
 		!slices.Contains(roots.Protect, exePath()) || !slices.Contains(roots.Secret, filepath.Join(home, ".ssh")) {
 		t.Errorf("roots: %d write roots; protect %v", len(roots.Write), roots.Protect)
@@ -675,7 +675,7 @@ func TestChildSecretsCoverAHomeOutsideTheUsualParents(t *testing.T) {
 	accountDatabase = func() string { return account + "\n" }
 	t.Cleanup(func() { accountDatabase = real })
 
-	roots := childRoots(filepath.Join(realTemp(t), "child"), nil)
+	roots := childRoots(filepath.Join(realTemp(t), "child"), nil, nil)
 	for _, p := range []string{key, history} {
 		if err := roots.Check(p, false); err == nil || !strings.Contains(err.Error(), "holds secrets") {
 			t.Errorf("a read of %s: %v, want it refused as a secret", p, err)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path"
@@ -80,13 +81,8 @@ func buildChildMux(ctx context.Context, dir string, confirm confirmFunc, current
 	mux = newToolMux()
 
 	svc, _ := osys.Open(childExecConfig(dir, data, confirm, current))
-	mux.Add("os", childOS{svc: svc, policy: func() osys.Policy {
-		var more []string
-		if cur, err := current(); err == nil {
-			more = cur.SecretPaths
-		}
-		return osys.Policy{Confirm: confirm, Roots: childRoots(dir, more)}
-	}})
+	roots := childRootsNow(dir, c.lc, current)
+	mux.Add("os", childOS{svc: svc, policy: func() osys.Policy { return osys.Policy{Confirm: confirm, Roots: roots()} }})
 
 	browser := newLazyWeb(webConfig(dir, &pluginFlags{}, c.lc), web.Policy{Confirm: confirm}, filepath.Join(data, "screenshots"), nil, nil, log)
 	mux.Add("web", browser)
@@ -116,7 +112,8 @@ func buildChildMux(ctx context.Context, dir string, confirm confirmFunc, current
 		return mux, stop
 	}
 
-	e := &pluginEnv{c: c, pf: &pluginFlags{}, confirm: confirm, log: log, wiki: &wikiLive{}}
+	e := &pluginEnv{c: c, pf: &pluginFlags{}, confirm: confirm, log: log, wiki: &wikiLive{},
+		readCheck: func(p string, opened fs.FileInfo) error { return fileToolReadCheck(roots())(p, opened) }}
 	for _, id := range []string{"sql", "wiki", "imessage"} {
 		sc := c.lc.Skills[id]
 		if sc == nil || !sc.Enabled {
@@ -145,6 +142,16 @@ func buildChildMux(ctx context.Context, dir string, confirm confirmFunc, current
 	mux.SetMCPDeps(mcpRuntimeDeps{Ctx: ctx, Confirm: confirm, Log: log})
 	registerMCPServers(mux, c.lc, dir, data)
 	return mux, stop
+}
+
+func childRootsNow(dir string, lc *launchConfig, current func() (fleet.Child, error)) func() osys.Roots {
+	return func() osys.Roots {
+		var more []string
+		if cur, err := current(); err == nil {
+			more = cur.SecretPaths
+		}
+		return childRoots(dir, lc, more)
+	}
 }
 
 func childRunsCommand(action string) bool {
@@ -218,8 +225,13 @@ func notAFilePath(goos, given, resolved string) bool {
 	return false
 }
 
-func childRoots(dir string, more []string) osys.Roots {
+func childRoots(dir string, lc *launchConfig, more []string) osys.Roots {
 	secret := append([]string{dir}, machineSecrets(runtime.GOOS, os.Getenv)...)
+	for _, p := range pointedSecrets(&pluginFlags{}, lc) {
+		if p = strings.TrimSpace(p); p != "" {
+			secret = append(secret, expandHome(p))
+		}
+	}
 	for _, home := range accountHomes(runtime.GOOS, os.Getenv, accountDatabase()) {
 		roaming, local := "", ""
 		if runtime.GOOS == "windows" {

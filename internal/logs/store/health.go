@@ -41,7 +41,7 @@ func Quarantine(path string) (string, error) {
 	defer lock.Release()
 	to := path + ".corrupt-" + time.Now().UTC().Format("20060102-150405")
 	var moved []string
-	for _, side := range []string{"", "-wal", "-shm"} {
+	for _, side := range []string{"", "-wal", "-shm", "-journal"} {
 		err := os.Rename(path+side, to+side)
 		switch {
 		case err == nil:

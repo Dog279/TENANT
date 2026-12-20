@@ -183,3 +183,26 @@ func TestBareURL(t *testing.T) {
 		t.Fatalf("bareURL = %q", got)
 	}
 }
+
+func TestConnectLineCountsTheToolsThatNeedApproval(t *testing.T) {
+	for _, trust := range []bool{false, true} {
+		r := eventtest.Capture(t)
+		srv := mcp.NewServer(&mcp.Implementation{Name: "fake", Version: "1"}, nil)
+		addEcho(srv, "look", "reads", &mcp.ToolAnnotations{ReadOnlyHint: true})
+		addEcho(srv, "route_ticket", "writes", nil)
+		addEcho(srv, "close_ticket", "writes", nil)
+		_, cleanup, err := OpenStdio(context.Background(), StdioConfig{Label: "mcp:desk", Connect: servePipe(srv)}, trust, Policy{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cleanup()
+		e := find(r, 1001)
+		want := map[bool]string{false: "3", true: "2"}[trust]
+		if e == nil || field(e, "tools") != "3" || field(e, "gated") != want {
+			t.Fatalf("trust=%v: the connect line is %+v, want 3 tools, %s need approval", trust, e, want)
+		}
+		if msg := Connected.Render(e); !strings.Contains(msg, "3 tools, "+want+" need approval") {
+			t.Fatalf("trust=%v: the connect line reads %q", trust, msg)
+		}
+	}
+}

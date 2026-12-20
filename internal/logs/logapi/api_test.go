@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -622,5 +623,11 @@ func TestRecover(t *testing.T) {
 	evs := b.waitFor(t, "cron", func(evs []event.Event) bool { return len(evs) == 2 })
 	if !slices.Contains(evs[0].Keywords, "recovered") || evs[0].Msg != "old one" {
 		t.Errorf("recovered = %+v", evs[0])
+	}
+	if err := os.WriteFile(filepath.Join(b.h.Root(), "logbook.db.corrupt-20260101-000000-journal"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r := decode[Recovered](t, b.do(t, "POST", "/api/logbook/recover", "", ""), 200); r.File != "logbook.db.corrupt-20260101-000000" {
+		t.Errorf("the newest quarantined database is the one recovered, not its journal: %+v", r)
 	}
 }

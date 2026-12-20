@@ -119,6 +119,8 @@ func TestLazyOn_Threshold(t *testing.T) {
 	vllm := model.Profile{Backend: "vllm", ProviderKind: "vllm", SupportsGrammar: true}
 	vllm40 := vllm
 	vllm40.LazyToolsAbove = 40
+	vllmNever := vllm
+	vllmNever.LazyToolsAbove = -1
 	compat := model.Profile{Backend: "vllm", ProviderKind: "openai-compat", EstimateTokensOnly: true}
 	compat40 := compat
 	compat40.LazyToolsAbove = 40
@@ -140,15 +142,18 @@ func TestLazyOn_Threshold(t *testing.T) {
 		{"profile override", model.Profile{LazyToolsAbove: 50}, 41, nil, 50, false},
 		{"profile override exceeded", model.Profile{LazyToolsAbove: 50}, 51, nil, 50, true},
 		{"negative override never", model.Profile{LazyToolsAbove: -1}, 500, nil, -1, false},
-		{"vllm, default never", vllm, 500, nil, -1, false},
-		{"vllm without a kind, default never", model.Profile{Backend: "vllm", SupportsGrammar: true}, 500, nil, -1, false},
-		{"ollama, default never", model.Profile{Backend: "vllm", ProviderKind: "ollama", EstimateTokensOnly: true}, 500, nil, -1, false},
-		{"llamacpp, default never", model.Profile{Backend: "vllm", ProviderKind: "llamacpp", EstimateTokensOnly: true}, 500, nil, -1, false},
-		{"openai-compat, default never", compat, 500, nil, -1, false},
+		{"vllm, 41 tools, default", vllm, 41, nil, 40, true},
+		{"vllm, 40 tools, default", vllm, 40, nil, 40, false},
+		{"vllm without a kind, 41 tools, default", model.Profile{Backend: "vllm", SupportsGrammar: true}, 41, nil, 40, true},
+		{"ollama, 41 tools, default", model.Profile{Backend: "vllm", ProviderKind: "ollama", EstimateTokensOnly: true}, 41, nil, 40, true},
+		{"llamacpp, 41 tools, default", model.Profile{Backend: "vllm", ProviderKind: "llamacpp", EstimateTokensOnly: true}, 41, nil, 40, true},
+		{"openai-compat, 41 tools, default", compat, 41, nil, 40, true},
+		{"vllm, explicit never, 500 tools", vllmNever, 500, nil, -1, false},
 		{"openai-compat, explicit 40, 41 tools", compat40, 41, nil, 40, true},
 		{"vllm, explicit 40, 40 tools", vllm40, 40, nil, 40, false},
 		{"vllm, explicit 40, 41 tools", vllm40, 41, nil, 40, true},
-		{"vllm, lazy_tools true forces on", vllm, 3, &on, -1, true},
+		{"vllm, lazy_tools true forces on", vllm, 3, &on, 40, true},
+		{"vllm, lazy_tools false forces off", vllm, 500, &off, 40, false},
 	}
 	for _, c := range cases {
 		if got := c.p.LazyToolsThreshold(); got != c.wantAbove {

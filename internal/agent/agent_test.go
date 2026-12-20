@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -947,7 +948,7 @@ func TestAgent_Turn_ParallelToolDispatch(t *testing.T) {
 		case 1:
 			calls := make([]model.ToolCall, 5)
 			for i := range calls {
-				calls[i] = model.ToolCall{ID: "x", Name: "search", Arguments: json.RawMessage(`{}`)}
+				calls[i] = model.ToolCall{ID: "x", Name: "search", Arguments: json.RawMessage(fmt.Sprintf(`{"q":%d}`, i))}
 			}
 			return &model.GenerateResponse{ToolCalls: calls, FinishReason: "tool_calls"}, nil
 		case 2:
@@ -1359,5 +1360,201 @@ func TestAgent_Turn_VLLMReloadKeepsSchema(t *testing.T) {
 		if !strings.Contains(got, `"city"`) || strings.Contains(got, "weather_now: Current weather for a city. (already") || strings.Contains(got, "already loaded") {
 			t.Errorf("result of %s should carry weather_now's schema again, got %q", id, got)
 		}
+	}
+}
+
+func TestAgent_Turn_TrimmedVLLMReachesUnrankedTool(t *testing.T) {
+	var tools []model.ToolSpec
+	for i := range 7 {
+		tools = append(tools, model.ToolSpec{Name: fmt.Sprintf("filler_%d", i), Description: "Does a filler thing.", Parameters: json.RawMessage(`{}`)})
+	}
+	tools = append(tools, model.ToolSpec{Name: "weather_now", Description: "Current weather for a city.",
+		Parameters: json.RawMessage(`{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}`)})
+	var ran []string
+	disp := agent.DispatcherFunc(func(_ context.Context, c model.ToolCall) (string, bool, error) {
+		ran = append(ran, c.Name)
+		return "sunny", false, nil
+	})
+	var surface []string
+	a, fake, _, _ := buildAgentFull(t, model.Profile{}, tools, disp, nil, nil, func(c *agent.Config) {
+		c.Observer = func(e agent.Event) {
+			if e.Kind == agent.EventToolCatalog {
+				surface = append(surface, e.Text)
+			}
+		}
+		p, err := c.Router.ForRole(model.RolePlanner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.Backend, p.ProviderKind, p.SupportsGrammar, p.MaxToolsPerCall, p.LazyToolsAbove = "vllm", "vllm", true, 3, 0
+		if err := c.Router.SetProfiles([]model.Profile{p}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	fake.GenerateFn = func(context.Context, model.GenerateRequest) (*model.GenerateResponse, error) {
+		switch len(fake.Generated) {
+		case 1:
+			return &model.GenerateResponse{ToolCalls: []model.ToolCall{{ID: "l1", Name: "load_tool", Arguments: json.RawMessage(`{"name":"weather_now"}`)}}, FinishReason: "tool_calls"}, nil
+		case 2:
+			return &model.GenerateResponse{ToolCalls: []model.ToolCall{{ID: "w1", Name: "weather_now", Arguments: json.RawMessage(`{"city":"Paris"}`)}}, FinishReason: "tool_calls"}, nil
+		}
+		return &model.GenerateResponse{Text: "sunny", FinishReason: "stop"}, nil
+	}
+	if _, err := a.Turn(context.Background(), agent.TurnRequest{UserQuery: "weather in Paris?"}); err != nil {
+		t.Fatal(err)
+	}
+	const want = "load_tool,tool_search,filler_0,filler_1,filler_2"
+	for i, req := range fake.Generated {
+		var names []string
+		for _, s := range req.Tools {
+			names = append(names, s.Name)
+		}
+		if got := strings.Join(names, ","); got != want {
+			t.Fatalf("step %d tools = %s, want %s", i+1, got, want)
+		}
+	}
+	var system string
+	for _, m := range fake.Generated[0].Messages {
+		if m.Role == "system" {
+			system = m.Content
+		}
+	}
+	if !strings.Contains(system, "## Tool catalog") || !strings.Contains(system, "- weather_now: Current weather for a city.") {
+		t.Fatalf("system prompt has no catalog naming the unranked tool:\n%s", system)
+	}
+	if strings.Join(ran, ",") != "weather_now" {
+		t.Fatalf("dispatched %q, want weather_now", ran)
+	}
+	if len(surface) != 1 || !strings.HasSuffix(surface[0], "; offered: "+strings.ReplaceAll(want, ",", ", ")) {
+		t.Fatalf("tool surface events = %q, want one naming the offered tools", surface)
+	}
+}
+
+func TestAgent_Turn_ExplicitNeverKeepsTrimmedList(t *testing.T) {
+	off := false
+	for _, c := range []struct {
+		name      string
+		lazyTools *bool
+		above     int
+		wantReach bool
+	}{
+		{"lazy_tools false", &off, 0, false},
+		{"lazy_tools_above negative", nil, -1, false},
+		{"nothing set", nil, 0, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var tools []model.ToolSpec
+			for i := range 8 {
+				tools = append(tools, model.ToolSpec{Name: fmt.Sprintf("filler_%d", i), Parameters: json.RawMessage(`{}`)})
+			}
+			a, fake, _, _ := buildAgentFull(t, model.Profile{}, tools, agent.DispatcherFunc(func(context.Context, model.ToolCall) (string, bool, error) {
+				return "", false, nil
+			}), nil, nil, func(cfg *agent.Config) {
+				cfg.LazyTools = c.lazyTools
+				p, err := cfg.Router.ForRole(model.RolePlanner)
+				if err != nil {
+					t.Fatal(err)
+				}
+				p.Backend, p.ProviderKind, p.SupportsGrammar, p.MaxToolsPerCall, p.LazyToolsAbove = "vllm", "vllm", true, 3, c.above
+				if err := cfg.Router.SetProfiles([]model.Profile{p}); err != nil {
+					t.Fatal(err)
+				}
+			})
+			fake.GenerateFn = func(context.Context, model.GenerateRequest) (*model.GenerateResponse, error) {
+				return &model.GenerateResponse{Text: "ok", FinishReason: "stop"}, nil
+			}
+			if _, err := a.Turn(context.Background(), agent.TurnRequest{UserQuery: "hi"}); err != nil {
+				t.Fatal(err)
+			}
+			var names []string
+			for _, s := range fake.Generated[0].Tools {
+				names = append(names, s.Name)
+			}
+			want := "filler_0,filler_1,filler_2"
+			if c.wantReach {
+				want = "load_tool,tool_search," + want
+			}
+			if got := strings.Join(names, ","); got != want {
+				t.Fatalf("tools = %s, want %s", got, want)
+			}
+		})
+	}
+}
+
+func TestAgent_Turn_OfferedNamesMatchTheRequest(t *testing.T) {
+	var tools []model.ToolSpec
+	for i := range 7 {
+		tools = append(tools, model.ToolSpec{Name: fmt.Sprintf("filler_%d", i), Parameters: json.RawMessage(`{}`)})
+	}
+	tools = append(tools, model.ToolSpec{Name: agent.SkillReadTool, Parameters: json.RawMessage(`{"type":"object","properties":{"name":{"type":"string"}}}`)})
+	var offered string
+	a, fake, _, _ := buildAgentFull(t, model.Profile{}, tools, agent.DispatcherFunc(func(context.Context, model.ToolCall) (string, bool, error) {
+		return "", false, nil
+	}), nil, nil, func(cfg *agent.Config) {
+		cfg.Skills = fakeSkills{{Name: "long-one", Description: "A long skill.", Recipe: strings.Repeat("step. ", 200)}}
+		cfg.Observer = func(e agent.Event) {
+			if e.Kind == agent.EventToolCatalog {
+				_, offered, _ = strings.Cut(e.Text, "; offered: ")
+			}
+		}
+	})
+	fake.GenerateFn = func(context.Context, model.GenerateRequest) (*model.GenerateResponse, error) {
+		return &model.GenerateResponse{Text: "ok", FinishReason: "stop"}, nil
+	}
+	if _, err := a.Turn(context.Background(), agent.TurnRequest{UserQuery: "hi"}); err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, s := range fake.Generated[0].Tools {
+		names = append(names, s.Name)
+	}
+	if got := strings.Join(names, ", "); got != offered || !strings.Contains(got, agent.SkillReadTool) {
+		t.Fatalf("logged offered = %q, request carried %q", offered, got)
+	}
+}
+
+func TestAgent_Turn_SelfHostedSwitchesAbove40(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		tools    int
+		above    int
+		wantLazy bool
+	}{
+		{"41 tools, nothing set", 41, 0, true},
+		{"41 tools, lazy_tools_above -1", 41, -1, false},
+		{"40 tools, nothing set", 40, 0, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var tools []model.ToolSpec
+			for i := range c.tools {
+				tools = append(tools, model.ToolSpec{Name: fmt.Sprintf("tool_%02d", i), Description: "Does a thing.", Parameters: json.RawMessage(`{}`)})
+			}
+			a, fake, _, _ := buildAgentFull(t, model.Profile{}, tools, agent.DispatcherFunc(func(context.Context, model.ToolCall) (string, bool, error) {
+				return "", false, nil
+			}), nil, nil, func(cfg *agent.Config) {
+				p, err := cfg.Router.ForRole(model.RolePlanner)
+				if err != nil {
+					t.Fatal(err)
+				}
+				p.Backend, p.ProviderKind, p.SupportsGrammar, p.MaxToolsPerCall, p.LazyToolsAbove = "vllm", "vllm", true, 0, c.above
+				if err := cfg.Router.SetProfiles([]model.Profile{p}); err != nil {
+					t.Fatal(err)
+				}
+			})
+			fake.GenerateFn = func(context.Context, model.GenerateRequest) (*model.GenerateResponse, error) {
+				return &model.GenerateResponse{Text: "ok", FinishReason: "stop"}, nil
+			}
+			if _, err := a.Turn(context.Background(), agent.TurnRequest{UserQuery: "hi"}); err != nil {
+				t.Fatal(err)
+			}
+			req := fake.Generated[0]
+			meta := slices.ContainsFunc(req.Tools, func(s model.ToolSpec) bool { return s.Name == "tool_search" })
+			catalog := slices.ContainsFunc(req.Messages, func(m model.Message) bool {
+				return m.Role == "system" && strings.Contains(m.Content, "## Tool catalog")
+			})
+			if meta != c.wantLazy || catalog != c.wantLazy {
+				t.Fatalf("tool_search offered %v, catalog %v; want both %v", meta, catalog, c.wantLazy)
+			}
+		})
 	}
 }

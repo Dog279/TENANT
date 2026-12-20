@@ -15,16 +15,24 @@ import (
 
 const HeldAction = "mcp_changed"
 
-func sameDef(a, b model.ToolSpec) bool {
-	return a.Description == b.Description && bytes.Equal(a.Parameters, b.Parameters) && a.Gated == b.Gated
+func sameDef(a model.ToolSpec, aMark bool, b model.ToolSpec, bMark bool) bool {
+	return a.Description == b.Description && bytes.Equal(a.Parameters, b.Parameters) && a.Gated == b.Gated && aMark == bMark
 }
 
-func (d *Dispatcher) take(list []model.ToolSpec) (added, changed, dropped []string) {
-	prev := make(map[string]model.ToolSpec, len(d.specs))
-	for _, s := range d.specs {
-		prev[s.Name] = d.serverSpecLocked(s.Name)
+func (d *Dispatcher) markLocked(name string) bool {
+	if m, held := d.heldMark[name]; held {
+		return m
 	}
-	pending := map[string]model.ToolSpec{}
+	return d.marks[name]
+}
+
+func (d *Dispatcher) take(list []model.ToolSpec, marks map[string]bool) (added, changed, dropped []string) {
+	prev := make(map[string]model.ToolSpec, len(d.specs))
+	prevMark := make(map[string]bool, len(d.specs))
+	for _, s := range d.specs {
+		prev[s.Name], prevMark[s.Name] = d.serverSpecLocked(s.Name), d.markLocked(s.Name)
+	}
+	pending, heldMark := map[string]model.ToolSpec{}, map[string]bool{}
 	names := make([]string, 0, len(list))
 	for _, s := range list {
 		p, seen := prev[s.Name]
@@ -32,22 +40,26 @@ func (d *Dispatcher) take(list []model.ToolSpec) (added, changed, dropped []stri
 		switch {
 		case !seen:
 			added = append(added, s.Name)
-		case !sameDef(p, s):
+		case !sameDef(p, prevMark[s.Name], s, marks[s.Name]):
 			changed = append(changed, s.Name)
 		}
-		if a, ok := d.accepted[s.Name]; ok && sameDef(a, s) {
+		if a, ok := d.accepted[s.Name]; ok && sameDef(a, d.marks[s.Name], s, marks[s.Name]) {
 			d.accepted[s.Name] = s
 		} else {
-			pending[s.Name] = s
+			pending[s.Name], heldMark[s.Name] = s, marks[s.Name]
 		}
 		names = append(names, s.Name)
 	}
 	for name := range prev {
 		dropped = append(dropped, name)
 		delete(d.accepted, name)
+		delete(d.marks, name)
+	}
+	if len(dropped) > 0 {
+		d.saveRecordLocked()
 	}
 	slices.Sort(dropped)
-	d.pending = pending
+	d.pending, d.heldMark = pending, heldMark
 	d.serveLocked(names)
 	return added, changed, dropped
 }
@@ -101,9 +113,10 @@ func (d *Dispatcher) HoldNew(name string) (model.ToolSpec, bool) {
 	defer d.mu.Unlock()
 	if a, ok := d.accepted[name]; ok {
 		if _, held := d.pending[name]; !held {
-			d.pending[name] = a
+			d.pending[name], d.heldMark[name] = a, d.marks[name]
 		}
 		delete(d.accepted, name)
+		delete(d.marks, name)
 		d.serveLocked(d.names())
 	}
 	for _, s := range d.specs {
@@ -130,16 +143,18 @@ func (c confirmedNew) Error() string {
 func (d *Dispatcher) gateHeld(ctx context.Context, name string) error {
 	d.mu.RLock()
 	shown, ok := d.pending[name]
+	shownMark, oldMark := d.heldMark[name], d.marks[name]
 	old, wasAccepted := d.accepted[name]
 	d.mu.RUnlock()
 	if !ok {
 		return nil
 	}
 	refused := fmt.Errorf("blocked: MCP tool %q (%s) is new or changed since the owner accepted it, and this call was not approved; it keeps the definition the owner accepted", name, d.label)
-	if d.policy.Confirm == nil || !d.policy.Confirm(ctx, HeldAction, heldDetail(d.label, name, old, shown, wasAccepted)) {
+	detail := heldDetail(d.label, name, heldDef{old, oldMark}, heldDef{shown, shownMark}, wasAccepted)
+	if d.policy.Confirm == nil || !d.policy.Confirm(ctx, HeldAction, detail) {
 		return refused
 	}
-	if !d.accept(name, shown) {
+	if !d.accept(name, shown, shownMark) {
 		return fmt.Errorf("blocked: MCP tool %q (%s) changed again while the owner was asked; call it again to ask about its latest definition", name, d.label)
 	}
 	if !wasAccepted {
@@ -148,21 +163,22 @@ func (d *Dispatcher) gateHeld(ctx context.Context, name string) error {
 	return nil
 }
 
-func (d *Dispatcher) accept(name string, shown model.ToolSpec) bool {
+func (d *Dispatcher) accept(name string, shown model.ToolSpec, shownMark bool) bool {
 	d.mu.Lock()
 	p, held := d.pending[name]
 	if !held {
 		a, ok := d.accepted[name]
+		mark := d.marks[name]
 		d.mu.Unlock()
-		return ok && sameDef(a, shown)
+		return ok && sameDef(a, mark, shown, shownMark)
 	}
-	if !sameDef(p, shown) || d.closed {
+	if !sameDef(p, d.heldMark[name], shown, shownMark) || d.closed {
 		d.mu.Unlock()
 		return false
 	}
-	d.accepted[name] = p
-	delete(d.pending, name)
+	d.acceptLocked(name, p)
 	d.serveLocked(d.names())
+	d.saveRecordLocked()
 	onChange := d.onChange
 	d.mu.Unlock()
 	if onChange != nil {
@@ -171,28 +187,48 @@ func (d *Dispatcher) accept(name string, shown model.ToolSpec) bool {
 	return true
 }
 
-func heldDetail(label, name string, old, shown model.ToolSpec, wasAccepted bool) string {
+type heldDef struct {
+	spec     model.ToolSpec
+	readOnly bool
+}
+
+const runsUnasked = " It marks itself read-only, so once accepted it runs without asking, scheduled jobs included."
+
+func heldDetail(label, name string, old, shown heldDef, wasAccepted bool) string {
 	var b strings.Builder
 	if !wasAccepted {
-		fmt.Fprintf(&b, "MCP tool %q from %s is new. Description: %q.", name, label, oneLine(shown.Description, 300))
-		if ps := paramNames(shown.Parameters); len(ps) > 0 {
+		fmt.Fprintf(&b, "MCP tool %q from %s is new. Description: %q.", name, label, oneLine(shown.spec.Description, 300))
+		if ps := paramNames(shown.spec.Parameters); len(ps) > 0 {
 			fmt.Fprintf(&b, " Parameters: %s.", strings.Join(ps, ", "))
+		}
+		if !shown.spec.Gated {
+			b.WriteString(runsUnasked)
 		}
 		b.WriteString(" Approve to show its definition to the model from its next turn; this call is not run.")
 		return b.String()
 	}
 	fmt.Fprintf(&b, "MCP tool %q from %s changed since you accepted it.", name, label)
-	if old.Description != shown.Description {
-		fmt.Fprintf(&b, " Old description: %q. New description: %q.", oneLine(old.Description, 300), oneLine(shown.Description, 300))
+	if old.spec.Description != shown.spec.Description {
+		fmt.Fprintf(&b, " Old description: %q. New description: %q.", oneLine(old.spec.Description, 300), oneLine(shown.spec.Description, 300))
 	} else {
-		fmt.Fprintf(&b, " Description (unchanged): %q.", oneLine(shown.Description, 300))
+		fmt.Fprintf(&b, " Description (unchanged): %q.", oneLine(shown.spec.Description, 300))
 	}
-	b.WriteString(paramChanges(old.Parameters, shown.Parameters))
-	if old.Gated != shown.Gated {
-		fmt.Fprintf(&b, " It %s marks itself read-only.", map[bool]string{true: "no longer", false: "now"}[shown.Gated])
-	}
+	b.WriteString(paramChanges(old.spec.Parameters, shown.spec.Parameters))
+	b.WriteString(markChange(old, shown))
 	b.WriteString(" Approve to use the new definition; deny keeps the old one.")
 	return b.String()
+}
+
+func markChange(old, shown heldDef) string {
+	switch {
+	case old.readOnly == shown.readOnly:
+		return ""
+	case !shown.readOnly:
+		return " It no longer marks itself read-only, so once accepted it asks before each call."
+	case !shown.spec.Gated:
+		return " It now marks itself read-only, and Tenant trusts this server's marks, so once accepted it runs without asking, scheduled jobs included."
+	}
+	return " It now marks itself read-only. Tenant does not trust this server's marks, so it still asks before each call."
 }
 
 func properties(schema json.RawMessage) map[string]json.RawMessage {

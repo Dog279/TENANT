@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"hash/fnv"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 	"sync"
 	"tenant/internal/cmdreg"
 	"tenant/internal/model"
+	"tenant/internal/plugins/osys"
 	"tenant/internal/plugins/wiki"
 	"time"
 )
@@ -82,7 +84,11 @@ func launchWiki(ctx context.Context, e *pluginEnv) ([]plugin, func(), error) {
 	if f.dir == "" {
 		return nil, nil, nil
 	}
-	ix, err := buildWikiIndex(ctx, e.c, e.router, f.dir)
+	check := e.readCheck
+	if check == nil {
+		check = fileToolReadCheck(resolveOSRoots(e.pf, e.c.cfgDir, e.c.dataDir, e.c.logsRoot(), e.c.lc))
+	}
+	ix, err := buildWikiIndex(ctx, e.c, e.router, f.dir, check)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -265,15 +271,15 @@ func checkWikiFreshness(_ context.Context, e *doctorEnv) checkResult {
 
 var wikiProbeTimeout = 10 * time.Second
 
-func buildWikiIndex(ctx context.Context, c *commonFlags, router *model.Router, dir string) (*wiki.Index, error) {
+func buildWikiIndex(ctx context.Context, c *commonFlags, router *model.Router, dir string, check func(string, fs.FileInfo) error) (*wiki.Index, error) {
 	emb, embProfile, err := router.EmbedderForRole(ctx, model.RoleEmbedder)
 	if err != nil {
 		return nil, fmt.Errorf("wiki plugin: resolve embedder: %w", err)
 	}
-	return openWikiIndex(ctx, c.dataDir, dir, embProfile.Model, embProfile.EmbedDim, emb)
+	return openWikiIndex(ctx, c.dataDir, dir, embProfile.Model, embProfile.EmbedDim, emb, check)
 }
 
-func openWikiIndex(ctx context.Context, dataDir, dir, embModel string, dim int, emb model.Embedder) (*wiki.Index, error) {
+func openWikiIndex(ctx context.Context, dataDir, dir, embModel string, dim int, emb model.Embedder, check func(string, fs.FileInfo) error) (*wiki.Index, error) {
 	pctx, cancel := context.WithTimeout(ctx, wikiProbeTimeout)
 	probe, perr := emb.Embed(pctx, []string{"wiki embedder fingerprint probe"})
 	cancel()
@@ -283,18 +289,31 @@ func openWikiIndex(ctx context.Context, dataDir, dir, embModel string, dim int, 
 		wiki.EmbedderProbeFailed.Log(ctx, "declared_dim", dim, "err", perr)
 	}
 	embedID := embModel + "/" + strconv.Itoa(dim)
-	absVault, _ := filepath.Abs(dir)
-	h := fnv.New64a()
-	_, _ = h.Write([]byte(absVault))
-	sidecar := filepath.Join(dataDir, "wiki", fmt.Sprintf("%x.json", h.Sum64()))
-	ix, err := wiki.New(dir, sidecar, embedID, emb)
+	ix, err := wiki.New(dir, wikiSidecar(dataDir, dir), embedID, emb)
 	if err != nil {
 		return nil, fmt.Errorf("wiki plugin: %w", err)
 	}
+	ix.SetReadCheck(check)
 	ix.ReindexBehind(ctx, func(rerr error) {
 		if rerr != nil {
 			wiki.ReindexFailed.Log(ctx, "err", rerr)
 		}
 	})
 	return ix, nil
+}
+
+func wikiSidecar(dataDir, dir string) string {
+	absVault, _ := filepath.Abs(dir)
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(absVault))
+	return filepath.Join(dataDir, "wiki", fmt.Sprintf("%x.json", h.Sum64()))
+}
+
+func fileToolReadCheck(r osys.Roots) func(path string, opened fs.FileInfo) error {
+	return func(p string, opened fs.FileInfo) error {
+		if opened != nil {
+			return r.CheckOpenedRead(opened)
+		}
+		return r.Check(p, false)
+	}
 }

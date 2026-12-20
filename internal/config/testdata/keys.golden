@@ -167,6 +167,7 @@ config.json: mcp_servers[].name
 config.json: mcp_servers[].network
 config.json: mcp_servers[].read_roots
 config.json: mcp_servers[].sandbox
+config.json: mcp_servers[].trust_annotations
 config.json: mcp_servers[].work_dir
 config.json: mcp_servers[].write_roots
 config.json: mcp_trust

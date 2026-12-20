@@ -26,11 +26,9 @@ type nativeService struct {
 func OpenNative(cfg NativeConfig) (Backend, error) {
 	path := strings.TrimSpace(cfg.DBPath)
 	if path == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return nil, fmt.Errorf("imessage: locate home dir: %w", err)
+		if path = ChatDBPath(); path == "" {
+			return nil, fmt.Errorf("imessage: locate home dir")
 		}
-		path = filepath.Join(home, "Library", "Messages", "chat.db")
 	}
 
 	if _, err := os.Stat(path); err != nil {

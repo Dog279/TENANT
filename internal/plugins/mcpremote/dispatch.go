@@ -51,12 +51,15 @@ type Dispatcher struct {
 
 	trustAnnotations bool
 	ungate           map[string]bool
+	record           recordRef
 
 	mu       sync.RWMutex
 	specs    []model.ToolSpec
 	gated    map[string]bool
 	accepted map[string]model.ToolSpec
 	pending  map[string]model.ToolSpec
+	marks    map[string]bool
+	heldMark map[string]bool
 	ttl      time.Duration
 	onChange func()
 	timer    *time.Timer
@@ -138,64 +141,97 @@ func (d *Dispatcher) reauthText() string {
 	return d.label + " is NOT AUTHORIZED" + since + ": its sign-in expired and could not be refreshed, so its tools are unavailable until the operator reconnects it at the host (`" + d.auth.fixCommand() + "`, or the dashboard's Remote services page). Report this plainly in your summary; do not retry."
 }
 
-func newDispatcher(ctx context.Context, label string, session *mcp.ClientSession, trustAnnotations bool, ungate map[string]bool, policy Policy) (*Dispatcher, error) {
+func newDispatcher(ctx context.Context, label string, session *mcp.ClientSession, trustAnnotations bool, ungate map[string]bool, policy Policy, record recordRef) (*Dispatcher, error) {
 	d := &Dispatcher{label: label, session: session, policy: policy, trustAnnotations: trustAnnotations,
-		ungate: ungate, accepted: map[string]model.ToolSpec{}, pending: map[string]model.ToolSpec{},
+		ungate: ungate, record: record, accepted: map[string]model.ToolSpec{}, pending: map[string]model.ToolSpec{},
+		marks: map[string]bool{}, heldMark: map[string]bool{},
 		gap: minRelistGap, bg: context.WithoutCancel(ctx)}
-	specs, ttl, err := d.list(ctx)
+	specs, marks, ttl, err := d.list(ctx)
 	if err != nil {
 		return nil, err
 	}
-	names := make([]string, 0, len(specs))
-	for _, s := range specs {
-		d.accepted[s.Name] = s
-		names = append(names, s.Name)
-	}
-	d.serveLocked(names)
+	d.takeFirst(ctx, specs, marks)
 	d.ttl, d.listed = ttl, time.Now()
 	d.relistAfter(ttl)
 	return d, nil
 }
 
+func (d *Dispatcher) takeFirst(ctx context.Context, specs []model.ToolSpec, marks map[string]bool) {
+	names := make([]string, 0, len(specs))
+	for _, s := range specs {
+		names = append(names, s.Name)
+	}
+	rec, err := loadToolRecord(d.record.path)
+	if err != nil {
+		RecordUnreadable.Log(ctx, "server", d.label, "err", err)
+	}
+	if rec == nil {
+		for _, s := range specs {
+			d.accepted[s.Name], d.marks[s.Name] = s, marks[s.Name]
+		}
+		d.serveLocked(names)
+		d.saveRecordLocked()
+		return
+	}
+	added, changed, dropped := d.compareRecord(rec, specs, marks)
+	d.serveLocked(names)
+	if len(dropped) > 0 {
+		d.saveRecordLocked()
+	}
+	if len(added)+len(changed)+len(dropped) > 0 {
+		ToolsChanged.Log(ctx, "server", d.label, "added", strings.Join(added, ","),
+			"changed", strings.Join(changed, ","), "dropped", strings.Join(dropped, ","))
+	}
+}
+
 const maxToolPages = 1000
 
-func (d *Dispatcher) list(ctx context.Context) ([]model.ToolSpec, time.Duration, error) {
+func (d *Dispatcher) list(ctx context.Context) ([]model.ToolSpec, map[string]bool, time.Duration, error) {
 	var specs []model.ToolSpec
+	marks := map[string]bool{}
 	var ttl time.Duration
 	params := &mcp.ListToolsParams{}
 	for page := 0; page < maxToolPages; page++ {
 		res, err := d.session.ListTools(ctx, params)
 		if err != nil {
-			return nil, 0, err
+			return nil, nil, 0, err
 		}
 		if page == 0 && res.TTLMs > 0 {
 			ttl = time.Duration(res.TTLMs) * time.Millisecond
 		}
 		for _, t := range res.Tools {
 			readOnly := t.Annotations != nil && t.Annotations.ReadOnlyHint
-			g := gatedTool(readOnly, d.trustAnnotations) && !d.ungate[t.Name]
-			specs = append(specs, toolSpec(t, g))
+			marks[t.Name] = readOnly
+			specs = append(specs, toolSpec(t, d.gatedFor(t.Name, readOnly)))
 		}
 		if res.NextCursor == "" {
-			return specs, ttl, nil
+			return specs, marks, ttl, nil
 		}
 		params = &mcp.ListToolsParams{Cursor: res.NextCursor}
 	}
-	return nil, 0, fmt.Errorf("tools/list ran past %d pages", maxToolPages)
+	return nil, nil, 0, fmt.Errorf("tools/list ran past %d pages", maxToolPages)
+}
+
+func (d *Dispatcher) gatedFor(name string, readOnly bool) bool {
+	return gatedTool(readOnly, d.trustAnnotations) && !d.ungate[name]
 }
 
 func toolSpec(t *mcp.Tool, gated bool) model.ToolSpec {
 	schema, _ := json.Marshal(t.InputSchema)
-	if len(schema) == 0 || string(schema) == "null" {
-		schema = json.RawMessage(`{"type":"object"}`)
-	}
 	var returns json.RawMessage
 	if t.OutputSchema != nil {
 		returns, _ = json.Marshal(t.OutputSchema)
 	}
+	return remoteSpec(t.Name, t.Description, schema, returns, gated)
+}
+
+func remoteSpec(name, description string, schema, returns json.RawMessage, gated bool) model.ToolSpec {
+	if len(schema) == 0 || string(schema) == "null" {
+		schema = json.RawMessage(`{"type":"object"}`)
+	}
 	return model.ToolSpec{
-		Name:        t.Name,
-		Description: t.Description,
+		Name:        name,
+		Description: description,
 		Parameters:  schema,
 		Returns:     returns,
 		Gated:       gated,

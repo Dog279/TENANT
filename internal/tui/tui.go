@@ -36,6 +36,7 @@ type Config struct {
 	SaveFeed        func(on bool) error
 	System          <-chan string
 	SavePath        string
+	RefuseAttach    func(path string) error
 	Tools           ToolControl
 	Skills          SkillControl
 	SkillConfig     SkillConfigControl
@@ -330,6 +331,7 @@ type MCPControl interface {
 	Add(url string) (MCPServerInfo, error)
 	Remove(target string) (removed bool, err error)
 	SetTrust(target, mode string) (MCPServerInfo, error)
+	Confirm(target string, tools []string) (label string, confirmed []string, err error)
 }
 
 type MCPServerInfo struct {
@@ -341,6 +343,8 @@ type MCPServerInfo struct {
 	NeedsReauth bool
 	AuthErr     string
 	AuthSince   time.Time
+	Held        []string
+	HeldUnasked []string
 }
 
 type GitHubRepoInfo struct {

@@ -28,7 +28,7 @@ func TestQuarantineMovesTheSidecars(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	for _, side := range []string{"-wal", "-shm"} {
+	for _, side := range []string{"-wal", "-shm", "-journal"} {
 		if err := os.WriteFile(path+side, []byte(side), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -37,7 +37,7 @@ func TestQuarantineMovesTheSidecars(t *testing.T) {
 	if err != nil || !strings.HasPrefix(moved, path+".corrupt-") {
 		t.Fatalf("Quarantine = %q, %v", moved, err)
 	}
-	for _, side := range []string{"", "-wal", "-shm"} {
+	for _, side := range []string{"", "-wal", "-shm", "-journal"} {
 		if _, err := os.Stat(path + side); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("logbook.db%s is still in place", side)
 		}

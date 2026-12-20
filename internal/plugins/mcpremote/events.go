@@ -42,20 +42,30 @@ var Server = Events.Event(2, event.Info, "Server", "Local server {server} under 
 		"The server is configured in mcp_servers, and Tenant started or /enable started it.",
 		"On a fail, read the error and the server's stderr lines before it: a missing command, a sandbox that refused what it needs, or a crash. Fix it in config.json (mcp_servers); /enable retries a server that never started, and a restart of Tenant one that exited.")
 
-var Connected = Events.Event(1001, event.Info, "Connection", "Connected to {server}: {tools} tools", "server", "tools", "names").
-	Doc("A session is up and the server's tools are listed (names). They come live gated by the connector's trust.",
+var Connected = Events.Event(1001, event.Info, "Connection", "Connected to {server}: {tools} tools, {gated} need approval", "server", "tools", "gated", "names").
+	Doc("A session is up and the server's tools are listed (names). They come live gated by the connector's trust. gated counts the tools that need approval: every tool the server does not mark read-only, and every tool when its marks are not trusted (--mcp-trust-annotations, or trust_annotations on a local server). A scheduled job without exec is offered none of them.",
 		"A connection succeeded.",
-		"None. A tool missing from names is missing on the server's side.")
+		"None. A tool missing from names is missing on the server's side. If a scheduled job needs a tool that is counted in gated, give the job exec, or trust the server's read-only marks if the tool is marked read-only.")
 
 var ToolsChanged = Events.Event(1002, event.Info, "Connection", "{server} changed its tools: new {added}; changed {changed}; gone {dropped}", "server", "added", "changed", "dropped").
-	Doc("Tenant read the server's tool list again, because the server said it changed or the list's freshness hint ran out, and the agent has the new list from its next turn. A new or changed tool (its description, its arguments, or its gating) is held: the agent keeps seeing the definition the owner accepted (a new tool only a placeholder), and each call asks the owner, whatever its annotations, its trust or a rule for it say, until the owner approves the new definition; a gone tool is removed.",
-		"The server was updated, or it enables tools at run time.",
-		"None if the change is expected: approve the tool when it asks, or connect again (a restart, /disable then /enable, or Reconnect on the dashboard), which takes the list as it is. If it is not expected, deny the prompt and set the connector to deny (/mcp trust <label> deny) or remove it.")
+	Doc("Tenant read the server's tool list again, because the server said it changed or the list's freshness hint ran out, or it connected (a restart of Tenant, the reconnect at launch, /enable) and compared the list with the definitions the owner accepted before. The agent has the new list from its next turn. A new or changed tool (its description, its arguments, or its gating) is held: the agent keeps seeing the definition the owner accepted (a new tool only a placeholder), and each call asks the owner, whatever its annotations, its trust or a rule for it say, until the owner approves the new definition; a gone tool is removed.",
+		"The server was updated, it enables tools at run time, or the owner changed how Tenant trusts its read-only marks.",
+		"None if the change is expected: approve the tool when it asks, or accept the held tools (/mcp confirm <label> [tool…], Accept on the dashboard's Remote services page, or /mcp add <url> again for a remote connector). If it is not expected, deny the prompt and set the connector to deny (/mcp trust <label> deny) or remove it.")
 
 var RelistFailed = Events.Event(1004, event.Warning, "Connection", "Reading {server}'s tool list again failed: {err}", "server", "err").
 	Doc("Tenant could not read the server's tool list again, after the server said it changed or the list's freshness hint ran out. The agent keeps the list it had.",
 		"The server or the network failed for a moment.",
 		"None if it passes: Tenant tries again when the hint next runs out or the server next says its tools changed. Otherwise reconnect the connector.")
+
+var RecordNotSaved = Events.Event(2106, event.Warning, "Connection", "The tools accepted from {server} were not saved: {err}", "server", "err").
+	Doc("Tenant keeps, per connector, the tool definitions the owner accepted, so a restart can tell a changed or new tool from one the owner took. This record could not be written. The hold works for this connection, but the next connect compares against the record as it was.",
+		"The config directory's mcp folder can't be written: permissions or a full disk.",
+		"Fix what the error names; the next change to the accepted tools saves again.")
+
+var RecordUnreadable = Events.Event(2107, event.Warning, "Connection", "The tools accepted from {server} could not be read, so all its tools are held: {err}", "server", "err").
+	Doc("The record of the tool definitions the owner accepted from this connector is there but could not be read, so Tenant takes none of the server's tools as accepted: each is held, the model sees only a placeholder for it, and its first call asks the owner.",
+		"The file in the config directory's mcp folder is damaged, was edited by hand, or can't be opened.",
+		"Accept the server's tools: /mcp confirm <label>, Accept on the dashboard's Remote services page, or /mcp add <url> again for a remote connector. That writes the record again.")
 
 var NoSavedSignIn = Events.Event(1003, event.Info, "Connection", "{server} has no saved sign-in; it stays off until /enable signs in", "server", "url").Sensitive("url").
 	Doc("A connector could not reconnect at launch because it needs a browser sign-in, which launch never opens.",

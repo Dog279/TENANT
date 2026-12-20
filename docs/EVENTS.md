@@ -243,6 +243,7 @@ Writes the `cron` log.
 | [2002](#cron-2002) | warning | Schedule | `Job {job} missed its run at {due}: {reason}` |
 | [2003](#cron-2003) | warning | Run history | `The run of job {job} was not saved to the run history: {err}` |
 | [2004](#cron-2004) | warning | Run history | `The run history could not be read, so missed runs aren't caught up: {err}` |
+| [2005](#cron-2005) | warning | Job run | `Job {job} names tools it is not offered: {tools}` |
 | [5001](#cron-5001) | info | Job | `Job {job} added: {spec}` |
 | [5002](#cron-5002) | info | Job | `Job {job} {state}` |
 | [5003](#cron-5003) | info | Job | `Job {job} removed` |
@@ -346,6 +347,20 @@ Writes the `cron` log.
 **Why it happens.** The file is unreadable or locked by another process.
 
 **What to do.** Check the file's permissions in the data directory; the next run writes a new record.
+
+### cron 2005
+
+`Job {job} names tools it is not offered: {tools}`
+
+- **Level:** warning · **Channel:** operational · **Task:** Job run · **Log:** cron
+- **Fields:** `job`, `id`, `tools`
+- **Find it:** `provider:cron id:2005`
+
+**What it means.** A prompt job's prompt names tools that exist but that this job is not offered, so its run cannot use them. The run goes on, and the same line opens its summary in the run history.
+
+**Why it happens.** A job without exec is offered only tools that need no approval: an MCP tool needs approval unless its server marks it read-only and Tenant trusts that server's marks (--mcp-trust-annotations, or trust_annotations on a local server in mcp_servers). A held tool, cron and connector tools are never offered to a job.
+
+**What to do.** Give the job exec if it must use them, or trust the server's read-only marks if the tools are marked read-only (mcp/1001 says how many of a server's tools need approval). A held tool waits for the owner to confirm it.
 
 ### cron 5001
 
@@ -2946,7 +2961,7 @@ Writes the `mcp` log.
 |---|---|---|---|
 | [1](#mcp-1) | info | Connection | `Connection to {server}` |
 | [2](#mcp-2) | info | Server | `Local server {server} under the {backend} sandbox` |
-| [1001](#mcp-1001) | info | Connection | `Connected to {server}: {tools} tools` |
+| [1001](#mcp-1001) | info | Connection | `Connected to {server}: {tools} tools, {gated} need approval` |
 | [1002](#mcp-1002) | info | Connection | `{server} changed its tools: new {added}; changed {changed}; gone {dropped}` |
 | [1003](#mcp-1003) | info | Connection | `{server} has no saved sign-in; it stays off until /enable signs in` |
 | [1004](#mcp-1004) | warning | Connection | `Reading {server}'s tool list again failed: {err}` |
@@ -2959,6 +2974,8 @@ Writes the `mcp` log.
 | [2103](#mcp-2103) | warning | Sign-in | `The operator was not told about {server}'s sign-in: {err}` |
 | [2104](#mcp-2104) | warning | Sign-in | `Token refresh for {server} failed and is tried again on the next call: {err}` |
 | [2105](#mcp-2105) | warning | Sign-in | `Could not lock the saved sign-in for {server}; refreshing without the lock: {err}` |
+| [2106](#mcp-2106) | warning | Connection | `The tools accepted from {server} were not saved: {err}` |
+| [2107](#mcp-2107) | warning | Connection | `The tools accepted from {server} could not be read, so all its tools are held: {err}` |
 | [2201](#mcp-2201) | warning | Server | `Local server {server} did not exit when asked, and was killed after {grace}` |
 | [2202](#mcp-2202) | warning | Server | `Local server {server} skipped: {err}` |
 | [2301](#mcp-2301) | warning | Connector | `Connector {server} stays at trust ask; setting {trust} failed: {err}` |
@@ -3000,17 +3017,17 @@ Writes the `mcp` log.
 
 ### mcp 1001
 
-`Connected to {server}: {tools} tools`
+`Connected to {server}: {tools} tools, {gated} need approval`
 
 - **Level:** info · **Channel:** operational · **Task:** Connection · **Log:** mcp
-- **Fields:** `server`, `tools`, `names`
+- **Fields:** `server`, `tools`, `gated`, `names`
 - **Find it:** `provider:mcp id:1001`
 
-**What it means.** A session is up and the server's tools are listed (names). They come live gated by the connector's trust.
+**What it means.** A session is up and the server's tools are listed (names). They come live gated by the connector's trust. gated counts the tools that need approval: every tool the server does not mark read-only, and every tool when its marks are not trusted (--mcp-trust-annotations, or trust_annotations on a local server). A scheduled job without exec is offered none of them.
 
 **Why it happens.** A connection succeeded.
 
-**What to do.** None. A tool missing from names is missing on the server's side.
+**What to do.** None. A tool missing from names is missing on the server's side. If a scheduled job needs a tool that is counted in gated, give the job exec, or trust the server's read-only marks if the tool is marked read-only.
 
 ### mcp 1002
 
@@ -3020,11 +3037,11 @@ Writes the `mcp` log.
 - **Fields:** `server`, `added`, `changed`, `dropped`
 - **Find it:** `provider:mcp id:1002`
 
-**What it means.** Tenant read the server's tool list again, because the server said it changed or the list's freshness hint ran out, and the agent has the new list from its next turn. A new or changed tool (its description, its arguments, or its gating) is held: the agent keeps seeing the definition the owner accepted (a new tool only a placeholder), and each call asks the owner, whatever its annotations, its trust or a rule for it say, until the owner approves the new definition; a gone tool is removed.
+**What it means.** Tenant read the server's tool list again, because the server said it changed or the list's freshness hint ran out, or it connected (a restart of Tenant, the reconnect at launch, /enable) and compared the list with the definitions the owner accepted before. The agent has the new list from its next turn. A new or changed tool (its description, its arguments, or its gating) is held: the agent keeps seeing the definition the owner accepted (a new tool only a placeholder), and each call asks the owner, whatever its annotations, its trust or a rule for it say, until the owner approves the new definition; a gone tool is removed.
 
-**Why it happens.** The server was updated, or it enables tools at run time.
+**Why it happens.** The server was updated, it enables tools at run time, or the owner changed how Tenant trusts its read-only marks.
 
-**What to do.** None if the change is expected: approve the tool when it asks, or connect again (a restart, /disable then /enable, or Reconnect on the dashboard), which takes the list as it is. If it is not expected, deny the prompt and set the connector to deny (/mcp trust <label> deny) or remove it.
+**What to do.** None if the change is expected: approve the tool when it asks, or accept the held tools (/mcp confirm <label> [tool…], Accept on the dashboard's Remote services page, or /mcp add <url> again for a remote connector). If it is not expected, deny the prompt and set the connector to deny (/mcp trust <label> deny) or remove it.
 
 ### mcp 1003
 
@@ -3179,6 +3196,34 @@ Writes the `mcp` log.
 **Why it happens.** Another account created the lock file beside the sign-in and this one can't open it (serve running as SYSTEM beside an administrator's session).
 
 **What to do.** Run every Tenant that uses the connector as the same account and with the same --config. Two renewals at the same moment without the lock can lose the sign-in (mcp 3101).
+
+### mcp 2106
+
+`The tools accepted from {server} were not saved: {err}`
+
+- **Level:** warning · **Channel:** operational · **Task:** Connection · **Log:** mcp
+- **Fields:** `server`, `err`
+- **Find it:** `provider:mcp id:2106`
+
+**What it means.** Tenant keeps, per connector, the tool definitions the owner accepted, so a restart can tell a changed or new tool from one the owner took. This record could not be written. The hold works for this connection, but the next connect compares against the record as it was.
+
+**Why it happens.** The config directory's mcp folder can't be written: permissions or a full disk.
+
+**What to do.** Fix what the error names; the next change to the accepted tools saves again.
+
+### mcp 2107
+
+`The tools accepted from {server} could not be read, so all its tools are held: {err}`
+
+- **Level:** warning · **Channel:** operational · **Task:** Connection · **Log:** mcp
+- **Fields:** `server`, `err`
+- **Find it:** `provider:mcp id:2107`
+
+**What it means.** The record of the tool definitions the owner accepted from this connector is there but could not be read, so Tenant takes none of the server's tools as accepted: each is held, the model sees only a placeholder for it, and its first call asks the owner.
+
+**Why it happens.** The file in the config directory's mcp folder is damaged, was edited by hand, or can't be opened.
+
+**What to do.** Accept the server's tools: /mcp confirm <label>, Accept on the dashboard's Remote services page, or /mcp add <url> again for a remote connector. That writes the record again.
 
 ### mcp 2201
 
@@ -8111,6 +8156,7 @@ Writes the `turns` log.
 | [2109](#turns-2109) | warning | Memory | `The turn's {record} was not saved: {err}` |
 | [2110](#turns-2110) | warning | Images | `An image from {tool} was not attached: {err}` |
 | [2111](#turns-2111) | warning | Judge | `judge unavailable; answers go out unchecked` |
+| [2112](#turns-2112) | warning | Tool call | `One reply asked for {calls} tool calls; {repeats} repeats and {over} past the ceiling of {limit} were answered without running` |
 | [2201](#turns-2201) | warning | Turn gate | `Turn from {source} refused: {err}` |
 | [3001](#turns-3001) | error | Turn | `turn error` |
 | [3101](#turns-3101) | error | Tool call | `Tool {tool} failed after {duration}` |
@@ -8469,6 +8515,20 @@ Writes the `turns` log.
 **Why it happens.** The judge server is down, unreachable, erroring, or answered in a shape it shouldn't.
 
 **What to do.** Check the judge server (/judge shows it). Answers keep flowing unchecked until it is back.
+
+### turns 2112
+
+`One reply asked for {calls} tool calls; {repeats} repeats and {over} past the ceiling of {limit} were answered without running`
+
+- **Level:** warning · **Channel:** operational · **Task:** Tool call · **Log:** turns
+- **Fields:** `agent`, `iter`, `calls`, `repeats`, `over`, `limit`
+- **Find it:** `provider:turns id:2112`
+
+**What it means.** A single model reply held calls identical to an earlier one in that reply (same tool, same arguments), or more calls than the ceiling (32, or max_parallel_tools if higher). Each repeat ran once; every call not run got a one-line note as its result (TEN-695).
+
+**Why it happens.** The model looped inside one reply, emitting the same call over and over, or fanned out far wider than a task needs.
+
+**What to do.** None when the turn goes on. If it repeats, look at the reply in the turn's tool events; a stronger planner usually avoids it.
 
 ### turns 2201
 

@@ -12,6 +12,7 @@ type MCPControl interface {
 	Connect(url string) error
 	Remove(target string) (bool, error)
 	SetTrust(target, mode string) error
+	Confirm(target string, tools []string) ([]string, error)
 }
 
 type MCPServerView struct {
@@ -23,6 +24,18 @@ type MCPServerView struct {
 	NeedsReauth bool
 	AuthSince   string
 	AuthErr     string
+	Held        []string
+	HeldUnasked []string
+}
+
+func (v MCPServerView) HeldList() string { return strings.Join(v.Held, ", ") }
+
+func (v MCPServerView) AcceptText() string {
+	s := "Your agent gets the current definitions of " + v.HeldList() + " from " + v.Label + ": what the service now says these tools do and take."
+	if len(v.HeldUnasked) > 0 {
+		s += " " + strings.Join(v.HeldUnasked, ", ") + " mark themselves read-only, so once accepted they run without asking you, scheduled jobs included."
+	}
+	return s
 }
 
 func (v MCPServerView) Address() string {
@@ -41,6 +54,34 @@ func (s *Server) mountMCPSSR(mux *http.ServeMux) {
 	mux.HandleFunc("POST /mcp/connect", s.handleMCPConnectForm)
 	mux.HandleFunc("POST /mcp/remove", needConfirm(nil, s.handleMCPRemoveForm))
 	mux.HandleFunc("POST /mcp/trust", needConfirm(confirmUnless("mode", "ask", "deny"), s.handleMCPTrustForm))
+	mux.HandleFunc("POST /mcp/confirm", needConfirm(nil, s.handleMCPConfirmForm))
+}
+
+func (s *Server) handleMCPConfirmForm(w http.ResponseWriter, r *http.Request) {
+	if s.mcp == nil {
+		s.mcpDone(w, r, "", "")
+		return
+	}
+	target := strings.TrimSpace(r.FormValue("target"))
+	var tools []string
+	for _, t := range strings.Split(r.FormValue("tools"), ",") {
+		if t = strings.TrimSpace(t); t != "" {
+			tools = append(tools, t)
+		}
+	}
+	if len(tools) == 0 {
+		s.mcpDone(w, r, "", "Nothing was accepted: the page showed no held tools. Refresh it.")
+		return
+	}
+	done, err := s.mcp.Confirm(target, tools)
+	switch {
+	case err != nil:
+		s.mcpDone(w, r, "", s.flashFor(r.Context(), "mcp confirm", err, "Couldn't accept that service's tools."))
+	case len(done) == 0:
+		s.mcpDone(w, r, target+" has no held tools.", "")
+	default:
+		s.mcpDone(w, r, target+": accepted "+strings.Join(done, ", ")+". Your agent sees their current definitions from its next turn.", "")
+	}
 }
 
 type mcpPageData struct {

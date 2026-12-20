@@ -3,7 +3,9 @@ package wiki
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -45,6 +47,8 @@ type Index struct {
 	sidecar  string
 	embedder model.Embedder
 	embedID  string
+
+	readCheck func(path string, opened fs.FileInfo) error
 
 	mu sync.Mutex
 
@@ -298,14 +302,8 @@ func (ix *Index) reindexLocked(ctx context.Context) (int, int, error) {
 		if !isNote(d.Name()) {
 			return nil
 		}
-		if d.Type()&fs.ModeSymlink != 0 {
-			real, rerr := filepath.EvalSymlinks(path)
-			if rerr != nil {
-				return nil
-			}
-			if r, rerr := filepath.Rel(rootEval, real); rerr != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
-				return nil
-			}
+		if ix.skipNote(path, rootEval, d) {
+			return nil
 		}
 		rel, _ := filepath.Rel(ix.root, path)
 		rel = filepath.ToSlash(rel)
@@ -339,7 +337,7 @@ func (ix *Index) reindexLocked(ctx context.Context) (int, int, error) {
 
 	embedded := 0
 	for _, rel := range changed {
-		raw, err := os.ReadFile(filepath.Join(ix.root, filepath.FromSlash(rel)))
+		raw, err := ix.readChecked(filepath.Join(ix.root, filepath.FromSlash(rel)))
 		if err != nil {
 			continue
 		}
@@ -545,15 +543,87 @@ func (ix *Index) ReadFile(rel string) (string, error) {
 	if clean == "." || strings.HasPrefix(clean, "..") || filepath.IsAbs(clean) {
 		return "", fmt.Errorf("wiki: %q is outside the wiki", rel)
 	}
-	full := filepath.Join(ix.root, clean)
-	if r, err := filepath.Rel(ix.root, full); err != nil || strings.HasPrefix(r, "..") {
-		return "", fmt.Errorf("wiki: %q escapes the wiki root", rel)
-	}
-	b, err := os.ReadFile(full)
-	if err != nil {
-		return "", fmt.Errorf("wiki: read %s: %w", rel, err)
+	b, err := ix.readChecked(filepath.Join(ix.root, clean))
+	switch {
+	case errors.Is(err, errOutside):
+		return "", fmt.Errorf("wiki: %q leads out of the wiki folder", rel)
+	case errors.Is(err, errRefused):
+		return "", fmt.Errorf("wiki: %q is refused: it is on the file tools' deny list, or holds secrets or is a database Tenant keeps open", rel)
+	case err != nil:
+		return "", fmt.Errorf("wiki: %q cannot be read", rel)
 	}
 	return string(b), nil
+}
+
+var (
+	errRefused = errors.New("wiki: refused by the read check")
+	errOutside = errors.New("wiki: leads out of the wiki folder")
+)
+
+var beforeRootOpen func(rel string)
+
+func (ix *Index) skipNote(path, rootEval string, d fs.DirEntry) bool {
+	if d.Type()&fs.ModeSymlink != 0 {
+		real, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return true
+		}
+		if r, err := filepath.Rel(rootEval, real); err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return ix.refused(path)
+}
+
+func (ix *Index) refused(path string) bool {
+	return ix.readCheck != nil && ix.readCheck(path, nil) != nil
+}
+
+func (ix *Index) readChecked(path string) ([]byte, error) {
+	rootEval, err := filepath.EvalSymlinks(ix.root)
+	if err != nil {
+		return nil, err
+	}
+	full, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return nil, err
+	}
+	rel, err := filepath.Rel(rootEval, full)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return nil, errOutside
+	}
+	if ix.refused(full) {
+		return nil, errRefused
+	}
+	if beforeRootOpen != nil {
+		beforeRootOpen(rel)
+	}
+	root, err := os.OpenRoot(rootEval)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	f, err := root.Open(rel)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if ix.readCheck != nil {
+		info, err := f.Stat()
+		if err != nil {
+			return nil, err
+		}
+		if ix.readCheck(full, info) != nil {
+			return nil, errRefused
+		}
+	}
+	return io.ReadAll(f)
+}
+
+func (ix *Index) SetReadCheck(check func(path string, opened fs.FileInfo) error) {
+	ix.mu.Lock()
+	defer ix.mu.Unlock()
+	ix.readCheck = check
 }
 
 func (ix *Index) ReadSharedNote(rel string) (string, error) {
@@ -567,19 +637,10 @@ func (ix *Index) ReadSharedNote(rel string) (string, error) {
 	if !known {
 		return "", fmt.Errorf("wiki: not an indexed note")
 	}
-	full := filepath.Join(ix.root, clean)
-	rootEval, err := filepath.EvalSymlinks(ix.root)
-	if err != nil {
-		return "", fmt.Errorf("wiki: root unresolved")
-	}
-	fullEval, err := filepath.EvalSymlinks(full)
-	if err != nil {
-		return "", fmt.Errorf("wiki: unreadable")
-	}
-	if r, rerr := filepath.Rel(rootEval, fullEval); rerr != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+	b, err := ix.readChecked(filepath.Join(ix.root, clean))
+	if errors.Is(err, errOutside) {
 		return "", fmt.Errorf("wiki: escapes the wiki root")
 	}
-	b, err := os.ReadFile(fullEval)
 	if err != nil {
 		return "", fmt.Errorf("wiki: unreadable")
 	}

@@ -81,13 +81,14 @@ func (m *model) pasteImageCmd() tea.Cmd {
 func (m *model) attachFilesCmd(paths []string) tea.Cmd {
 	store := m.attachStore()
 	ctx := m.ctx
+	refuse := m.cfg.RefuseAttach
 	return func() tea.Msg {
 		if store == nil {
 			return imagesAttachedMsg{notes: []string{"images can't be attached in this session"}}
 		}
 		var out imagesAttachedMsg
 		for _, p := range paths {
-			data, err := readImageFile(p)
+			data, err := readImageFile(p, refuse)
 			if err == nil {
 				var img modelpkg.Image
 				if img, err = store.Add(ctx, data, filepath.Base(p)); err == nil {
@@ -126,7 +127,12 @@ func (m *model) finderPasteCmd(name string) tea.Cmd {
 	}
 }
 
-func readImageFile(p string) ([]byte, error) {
+func readImageFile(p string, refuse func(string) error) ([]byte, error) {
+	if refuse != nil {
+		if err := refuse(p); err != nil {
+			return nil, err
+		}
+	}
 	fi, err := os.Stat(p)
 	if err != nil {
 		return nil, err

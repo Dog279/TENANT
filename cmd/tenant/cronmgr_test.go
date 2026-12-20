@@ -549,7 +549,7 @@ func TestCronPayloadRunUsesTheHookAgentAfresh(t *testing.T) {
 	job := croneng.Job{JobDef: croneng.JobDef{Prompt: "summarize the alert"}}
 	turn := func(payload string) {
 		ctx := croneng.WithPayload(context.Background(), payload)
-		ag := ags.forRun(ctx, job)
+		ag, _ := ags.forRun(ctx, job)
 		if ag != ags.hook {
 			t.Fatal("a payload run did not get the hook agent")
 		}
@@ -565,10 +565,10 @@ func TestCronPayloadRunUsesTheHookAgentAfresh(t *testing.T) {
 			t.Fatalf("caller A's payload is still there in caller B's run: %q", m.Content)
 		}
 	}
-	if ags.forRun(context.Background(), job) != ags.safe {
+	if ag, _ := ags.forRun(context.Background(), job); ag != ags.safe {
 		t.Error("a run with no payload did not get the safe agent")
 	}
-	if ags.forRun(context.Background(), croneng.Job{JobDef: croneng.JobDef{Exec: true}}) != ags.exec {
+	if ag, _ := ags.forRun(context.Background(), croneng.Job{JobDef: croneng.JobDef{Exec: true}}); ag != ags.exec {
 		t.Error("an exec job did not get the exec agent")
 	}
 }

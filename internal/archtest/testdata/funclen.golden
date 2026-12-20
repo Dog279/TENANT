@@ -11,7 +11,7 @@ cmd/tenant/childctl.go:childRehome 86
 cmd/tenant/childctl.go:childRun 94
 cmd/tenant/childctl.go:childServe 119
 cmd/tenant/childctl.go:cmdChild 78
-cmd/tenant/childmux.go:buildChildMux 66
+cmd/tenant/childmux.go:buildChildMux 62
 cmd/tenant/commands.go:cmdChat 82
 cmd/tenant/commands.go:cmdGSuite 73
 cmd/tenant/commands.go:cmdIMessage 65
@@ -24,15 +24,15 @@ cmd/tenant/commands.go:cmdSQL 66
 cmd/tenant/commands.go:cmdTUI 785
 cmd/tenant/commands.go:cmdToolTest 70
 cmd/tenant/commands.go:cmdWeb 74
-cmd/tenant/commands.go:cmdWiki 97
+cmd/tenant/commands.go:cmdWiki 95
 cmd/tenant/commands.go:cmdX 77
 cmd/tenant/completion.go:writeCompletion 73
 cmd/tenant/dashboardmgr.go:dashboardManager.enable 126
 cmd/tenant/discordrelay.go:relay.handleInbound 63
 cmd/tenant/doctor.go:cmdDoctor 91
 cmd/tenant/doctorfleet.go:checkFleetMachine 74
-cmd/tenant/eval.go:cmdEval 127
-cmd/tenant/eval.go:wireLiveHarness 157
+cmd/tenant/eval.go:cmdEval 125
+cmd/tenant/eval.go:wireLiveHarness 134
 cmd/tenant/eval_diff.go:renderBaselineDiff 97
 cmd/tenant/fleet_dashctl.go:dashFleet.View 134
 cmd/tenant/fleetctl.go:fleetPermissionsCmd 80
@@ -73,7 +73,7 @@ cmd/tenant/sandboxctl.go:decideSelftest 85
 cmd/tenant/sandboxctl.go:renderProbe 95
 cmd/tenant/sandboxctl.go:sandboxRun 110
 cmd/tenant/sandboxredteam.go:sandboxRedteam 83
-cmd/tenant/securityaudit.go:evaluateSecurityAudit 121
+cmd/tenant/securityaudit.go:evaluateSecurityAudit 107
 cmd/tenant/securityaudit.go:printSecurityAudit 65
 cmd/tenant/securityaudit_logbook.go:scanLogSecrets 67
 cmd/tenant/serve.go:serveOnce 527
@@ -93,7 +93,7 @@ cmd/tenant/update.go:runUpdate 229
 cmd/tenant/wikisave.go:wikiSaveDispatcher.Dispatch 65
 cmd/tenant/wiring.go:buildRouter 62
 cmd/tenant/wiring.go:commonFlags.applyLaunchConfig 61
-internal/agent/agent.go:Agent.Turn 487
+internal/agent/agent.go:Agent.Turn 480
 internal/agent/logentry.go:EntryFor 228
 internal/approval/broker.go:Broker.Confirm 130
 internal/approval/broker.go:Broker.askDecision 84
@@ -119,7 +119,7 @@ internal/dashboard/ssr_memory_svg.go:renderTemporalSVG 66
 internal/dashboard/update.go:Server.handleUpdateFleet 82
 internal/eval/live.go:Harness.runLive 94
 internal/eval/route_classifier.go:Harness.runRouteClassifier 88
-internal/eval/task.go:Task.validate 83
+internal/eval/task.go:Task.validate 66
 internal/fleet/audit.go:VerifyAudit 61
 internal/fleet/enroll.go:Enroll 79
 internal/fleet/enroll.go:enrollHandler.ServeHTTP 97
@@ -183,7 +183,7 @@ internal/plugins/onepassword/connect.go:Connect.Edit 77
 internal/plugins/osys/classify.go:readOnlyArgs 88
 internal/plugins/web/egress.go:parseNumericHost 65
 internal/plugins/wiki/wiki.go:Index.Search 89
-internal/plugins/wiki/wiki.go:Index.reindexLocked 108
+internal/plugins/wiki/wiki.go:Index.reindexLocked 102
 internal/plugins/x/auth.go:loginPKCE 65
 internal/privacy/apply.go:Plan.Apply 161
 internal/privacy/archive.go:applyArchiveChange 71
@@ -222,7 +222,7 @@ internal/tui/cmd_models.go:model.handleModel 216
 internal/tui/cmd_models.go:model.startModelPicker 69
 internal/tui/cmd_peers.go:model.handleConfigurePeer 64
 internal/tui/cmd_peers.go:model.handleGitHub 97
-internal/tui/cmd_peers.go:model.handleMCP 102
+internal/tui/cmd_peers.go:model.handleMCP 79
 internal/tui/cmd_peers.go:model.handlePeer 132
 internal/tui/cmd_research.go:model.handleResearchSub 67
 internal/tui/cmd_session.go:slashDashboard 70

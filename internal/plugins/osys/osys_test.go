@@ -265,7 +265,7 @@ func TestService_ReadRefusesADirSwappedIntoASecret(t *testing.T) {
 	}
 	needSymlinks(t)
 	swapDirForLink(t, work, filepath.Dir(key))
-	out, err := (&Service{}).ReadFile(target, 0, 0, r.checkOpenedRead)
+	out, err := (&Service{}).ReadFile(target, 0, 0, r.CheckOpenedRead)
 	if err == nil || strings.Contains(out, "s3cret") {
 		t.Fatalf("a read through a dir swapped into a secret dir must be refused: %q, %v", out, err)
 	}

@@ -926,7 +926,9 @@ func (a *API) recoverFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	found, _ := filepath.Glob(filepath.Join(h.Root(), "logbook.db.corrupt-*"))
-	found = slices.DeleteFunc(found, func(p string) bool { return strings.HasSuffix(p, "-wal") || strings.HasSuffix(p, "-shm") })
+	found = slices.DeleteFunc(found, func(p string) bool {
+		return len(strings.TrimPrefix(filepath.Base(p), "logbook.db.corrupt-")) != len("20060102-150405")
+	})
 	if req.File != "" {
 		found = slices.DeleteFunc(found, func(p string) bool { return filepath.Base(p) != req.File })
 	}

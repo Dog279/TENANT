@@ -23,6 +23,7 @@ var adoptedConfirms = []struct {
 }{
 	{route: "/skills/forget", form: url.Values{"name": {"x"}}},
 	{route: "/mcp/remove", form: url.Values{"target": {"svc"}}},
+	{route: "/mcp/confirm", form: url.Values{"target": {"svc"}}},
 	{route: "/integrations/disconnect", form: url.Values{"integration": {"gsuite"}}},
 	{route: "/settings/keys/remove", form: url.Values{"service": {"openai"}}},
 	{route: "/cron/delete", form: url.Values{"job": {"j1"}}},

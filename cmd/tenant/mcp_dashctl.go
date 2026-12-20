@@ -16,6 +16,8 @@ func (d dashMCP) Servers() []dashboard.MCPServerView {
 			Trust:       s.Trust,
 			NeedsReauth: s.NeedsReauth,
 			AuthErr:     s.AuthErr,
+			Held:        s.Held,
+			HeldUnasked: s.HeldUnasked,
 		}
 		if !s.AuthSince.IsZero() {
 			v.AuthSince = s.AuthSince.UTC().Format("2006-01-02 15:04 UTC")
@@ -35,4 +37,12 @@ func (d dashMCP) Remove(target string) (bool, error) { return d.m.Remove(target)
 func (d dashMCP) SetTrust(target, mode string) error {
 	_, err := d.m.SetTrust(target, mode)
 	return err
+}
+
+func (d dashMCP) Confirm(target string, tools []string) ([]string, error) {
+	if len(tools) == 0 {
+		return nil, nil
+	}
+	_, done, err := d.m.Confirm(target, tools)
+	return done, err
 }

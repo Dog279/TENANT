@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -18,8 +19,10 @@ import (
 	"tenant/internal/peering"
 	githubp "tenant/internal/plugins/github"
 	"tenant/internal/plugins/gsuite"
+	"tenant/internal/plugins/imessage"
 	"tenant/internal/plugins/osys"
 	xp "tenant/internal/plugins/x"
+	"tenant/internal/tui"
 )
 
 func controlFilesFixture(t *testing.T) (cfgDir, dataDir string, orig map[string]string) {
@@ -384,5 +387,213 @@ func TestFileToolsRefuseTheSQLDatabase(t *testing.T) {
 	r := resolveOSRoots(&pluginFlags{}, cfgDir, dataDir, "", byFolder)
 	if err := r.Check(ordinary, false); err != nil {
 		t.Errorf("with the setting on a folder: %s must stay readable: %v", ordinary, err)
+	}
+}
+
+func TestWikiReadObeysTheSecretList(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symbolic links need a privilege on Windows")
+	}
+	fakeHome(t)
+	ctx := context.Background()
+	cfgDir, dataDir, _ := controlFilesFixture(t)
+	vault := filepath.Dir(cfgDir)
+	facts := filepath.Join(dataDir, "facts.db")
+	if err := os.WriteFile(facts, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(credentialsPath(cfgDir), filepath.Join(vault, "creds.md")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(vault, "note.md"), []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	router, err := buildRouter(&commonFlags{backend: "echo"}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pf := &pluginFlags{}
+	wikiFlagsOf(pf).dir = vault
+	e := &pluginEnv{c: &commonFlags{cfgDir: cfgDir, dataDir: dataDir}, pf: pf, router: router, wiki: &wikiLive{}}
+	built, cleanup, err := launchWiki(ctx, e)
+	if err != nil || len(built) != 1 {
+		t.Fatalf("launch: %v (%d built)", err, len(built))
+	}
+	defer cleanup()
+	read := func(file string) (string, bool) {
+		b, _ := json.Marshal(map[string]string{"file": file})
+		out, isErr, err := built[0].Dispatch(ctx, model.ToolCall{Name: "wiki_read", Arguments: b})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out, isErr
+	}
+	for _, f := range []string{"creds.md", "config/credentials.json", "config/config.json", "data/facts.db"} {
+		if out, isErr := read(f); !isErr || !strings.Contains(out, "holds secrets") {
+			t.Errorf("wiki_read of %s must be refused as secret: isErr=%v %q", f, isErr, out)
+		}
+	}
+	if out, isErr := read("note.md"); isErr || out != "hello" {
+		t.Errorf("an ordinary note must still read: isErr=%v %q", isErr, out)
+	}
+}
+
+func TestFileToolsRefusePluginDatabases(t *testing.T) {
+	fakeHome(t)
+	cfgDir, dataDir, dbDir := t.TempDir(), t.TempDir(), t.TempDir()
+	chat, db := imessage.ChatDBPath(), filepath.Join(dbDir, "shop.db")
+	ordinary := filepath.Join(dbDir, "notes.txt")
+	for _, p := range []string{chat, chat + "-wal", chat + "-shm", db, db + "-journal", ordinary} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lc := &launchConfig{Skills: map[string]*skillConfig{
+		"sql":      {Enabled: true, Settings: map[string]string{"db": db}},
+		"imessage": {Enabled: true},
+	}}
+	byFlag := testPluginFlags(func(pf *pluginFlags) { imessageFlagsOf(pf).on = true })
+	all := []string{chat, chat + "-wal", chat + "-shm", db, db + "-journal"}
+	for _, tc := range []struct {
+		name   string
+		roots  osys.Roots
+		secret []string
+	}{
+		{"main, by config", resolveOSRoots(&pluginFlags{}, cfgDir, dataDir, "", lc), all},
+		{"main, by flag", resolveOSRoots(byFlag, cfgDir, dataDir, "", nil), []string{chat, chat + "-wal"}},
+		{"fleet child", childRoots(filepath.Join(t.TempDir(), "child"), lc, nil), all},
+	} {
+		for _, p := range tc.secret {
+			if err := tc.roots.Check(p, false); err == nil || !strings.Contains(err.Error(), "holds secrets") {
+				t.Errorf("%s: a read of %s must be refused as secret, got %v", tc.name, p, err)
+			}
+		}
+		if err := tc.roots.Check(ordinary, false); err != nil {
+			t.Errorf("%s: %s must stay readable: %v", tc.name, ordinary, err)
+		}
+	}
+	bb := &launchConfig{Skills: map[string]*skillConfig{"imessage": {Enabled: true, Settings: map[string]string{"url": "http://bb.invalid"}}}}
+	if err := resolveOSRoots(&pluginFlags{}, cfgDir, dataDir, "", bb).Check(chat, false); err != nil {
+		t.Errorf("with BlueBubbles Tenant does not open chat.db, so it is not refused: %v", err)
+	}
+}
+
+func TestOwnerReadsRefuseSecretsAndOpenDatabases(t *testing.T) {
+	fakeHome(t)
+	cfgDir, dataDir, _ := controlFilesFixture(t)
+	logs := t.TempDir()
+	c := &commonFlags{cfgDir: cfgDir, dataDir: dataDir, logDir: logs}
+	guard := ownerReadGuard(c, &pluginFlags{})
+	outside := t.TempDir()
+	facts, book := filepath.Join(dataDir, "facts.db"), filepath.Join(logs, "logbook.db")
+	shot := filepath.Join(dataDir, "screenshots", "shot.png")
+	research := filepath.Join(dataDir, "research", "notes.md")
+	for _, p := range []string{facts, book, shot, research, filepath.Join(outside, "rules.md")} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("Be brief."), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refused := []string{facts, book, credentialsPath(cfgDir)}
+	if runtime.GOOS != "windows" {
+		link := filepath.Join(outside, "link.md")
+		if err := os.Symlink(facts, link); err != nil {
+			t.Fatal(err)
+		}
+		refused = append(refused, link)
+	}
+	mc := memControl{cfgDir: cfgDir, agentID: "main", refuse: guard}
+	for _, p := range refused {
+		if err := guard(p); err == nil || !strings.Contains(err.Error(), "database Tenant keeps open") {
+			t.Errorf("attaching %s must be refused, got %v", p, err)
+		}
+		if out := mc.SoulImport(p); !strings.Contains(out, "import failed") {
+			t.Errorf("a soul import of %s must fail: %q", p, out)
+		}
+	}
+	for _, p := range []string{shot, research} {
+		if err := guard(p); err != nil {
+			t.Errorf("%s must stay readable for the owner: %v", p, err)
+		}
+	}
+	if out := mc.SoulImport(research); !strings.Contains(out, "imported 1 block(s) from notes.md ") {
+		t.Errorf("a note under the data folder must import: %q", out)
+	}
+	out := mc.SoulImport(outside)
+	if !strings.Contains(out, "imported 1 block(s) from rules.md ") || (runtime.GOOS != "windows" && !strings.Contains(out, "refused (a secret, or a database Tenant keeps open): link.md")) {
+		t.Errorf("a folder import must take rules.md and refuse the link: %q", out)
+	}
+}
+
+func TestTerminalAppAttachRefusesADatabase(t *testing.T) {
+	fakeHome(t)
+	cfgDir, dataDir := t.TempDir(), t.TempDir()
+	db, shot := filepath.Join(dataDir, "episodes.db"), filepath.Join(dataDir, "screenshots", "shot.png")
+	for _, p := range []string{db, shot} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := tuiConfig(&commonFlags{cfgDir: cfgDir, dataDir: dataDir}, &pluginFlags{}, tui.Config{})
+	if cfg.RefuseAttach == nil {
+		t.Fatal("the terminal app's config has no attach guard")
+	}
+	if err := cfg.RefuseAttach(db); err == nil || !strings.Contains(err.Error(), "database Tenant keeps open") {
+		t.Errorf("attaching %s must be refused, got %v", db, err)
+	}
+	if err := cfg.RefuseAttach(shot); err != nil {
+		t.Errorf("a screenshot Tenant saved must attach: %v", err)
+	}
+}
+
+func TestWikiBackgroundIndexNeverReadsARefusedNote(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symbolic links need a privilege on Windows")
+	}
+	fakeHome(t)
+	ctx := context.Background()
+	cfgDir, dataDir, _ := controlFilesFixture(t)
+	if err := os.WriteFile(credentialsPath(cfgDir), []byte("# creds\nS3CRETTOKEN"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	vault := filepath.Dir(cfgDir)
+	if err := os.Symlink(credentialsPath(cfgDir), filepath.Join(vault, "creds.md")); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 20 {
+		if err := os.WriteFile(filepath.Join(vault, fmt.Sprintf("note%02d.md", i)), []byte("# note\nordinary words"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	router, err := buildRouter(&commonFlags{backend: "echo"}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pf := &pluginFlags{}
+	wikiFlagsOf(pf).dir = vault
+	e := &pluginEnv{c: &commonFlags{cfgDir: cfgDir, dataDir: dataDir}, pf: pf, router: router, wiki: &wikiLive{}}
+	built, cleanup, err := launchWiki(ctx, e)
+	if err != nil || len(built) != 1 {
+		t.Fatalf("launch: %v (%d built)", err, len(built))
+	}
+	defer cleanup()
+	_, ix := e.wiki.get()
+	listed := ix.List()
+	if slices.Contains(listed, "creds.md") || len(listed) != 20 {
+		t.Errorf("the background index must skip the refused note and keep the others: %v", listed)
+	}
+	hits, _ := ix.Search(ctx, "S3CRETTOKEN", 5)
+	for _, h := range hits {
+		if strings.Contains(h.Snippet, "S3CRETTOKEN") {
+			t.Errorf("a refused note reached the index: %q", h.Snippet)
+		}
 	}
 }

@@ -392,3 +392,19 @@ func TestPastCallBadArguments(t *testing.T) {
 		t.Errorf("pastCall = %q", got)
 	}
 }
+
+func TestBuildPromptSaysResultsComeFromTenant(t *testing.T) {
+	msgs := []model.Message{{Role: "system", Content: "You are Tenant's planner."}, {Role: "user", Content: "Add up the receipts."}}
+	tools := []model.ToolSpec{{Name: "read_file", Description: "Read a file", Parameters: json.RawMessage(`{"type":"object"}`)}}
+	with, _, err := buildPrompt(model.GenerateRequest{Messages: msgs, Tools: tools}, toolfmt.AdapterFor("qwen"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	without, _, err := buildPrompt(model.GenerateRequest{Messages: msgs}, toolfmt.AdapterFor("qwen"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(with, "\n"+resultRule) || strings.Contains(without, resultRule) {
+		t.Fatalf("the result rule should follow the calling rules only when tools are offered:\n--- with\n%s\n--- without\n%s", with, without)
+	}
+}

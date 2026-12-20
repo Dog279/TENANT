@@ -5,6 +5,111 @@ Releases page.
 
 ## Unreleased
 
+- **Self-hosted servers switch to on-demand tool loading above 40 tools, like the rest.**
+  On a vLLM, Ollama or llama.cpp server (or another OpenAI-compatible server set up as
+  `openai-compat`), loading now turns itself on above 40 enabled tools, as on every other
+  provider; before, it stayed off unless you set it. A provider's `lazy_tools_above` still
+  sets its own threshold and a negative value means never (which also keeps the catalog
+  and `tool_search` of a trimmed turn off); `"lazy_tools": false` turns it off for the
+  install. On these servers a found tool still joins the tools array at the next turn, so
+  the server's prompt cache is kept. Measured on a self-hosted vLLM server, three
+  tool-loop runs each way: 36 of 42 tasks passed with loading on and 35 of 42 with it off,
+  at about one extra model call per task that loads (TEN-696).
+- **The `claudecode` provider's tool prompt says a result exists only once Tenant returns
+  it.** The provider describes tools to the model in text, so the model could imagine a
+  call and its result and answer from that. The tool prompt now ends with a line saying a
+  tool's result exists only once Tenant returns it, and that nothing is to be stated about
+  a file, record or page that no tool result shows. Before, Opus answered a file task
+  (`tl-08-fanout-files`) with invented contents and no tool call in 3 of 10 runs; after, it
+  did so in none of 140 task runs (TEN-694).
+- **A tool the ranking leaves out of a turn can always be reached.** When a turn offers
+  fewer tools than are enabled, on any provider, it now also carries the catalog and the
+  `tool_search` and `load_tool` tools; before, a self-hosted model (vLLM, Ollama,
+  llama.cpp, `openai-compat`) with ranking on had no way to reach a tool that was left
+  out. An explicit `lazy_tools: false`, or a negative `lazy_tools_above` on a profile or
+  provider, still keeps the trimmed list alone. The "tool surface ranked" log line now
+  ends with the names the turn's first request carried, `skill_read` included (TEN-708).
+- **One reply's repeated tool calls run once, and a reply runs at most 32.** A call
+  identical to an earlier one in the same reply is answered with a note naming the call
+  that ran, and calls past 32 (or `max_parallel_tools`, if a profile sets it higher) are
+  answered with a note that they were not run. Repeats are matched on the arguments
+  whatever their spacing, or a stringified copy. Every call still gets a result, and the
+  notes follow the results of the calls that ran, so a model that pairs results with
+  calls by position reads them in order. A new
+  warning, `turns/2112`, says how many calls a reply asked for and how many were not run
+  (TEN-695).
+- **`tenant eval --out <path>` saves the report as each task finishes.** A run stopped
+  half way leaves the tasks done so far, with their results and the totals to that point,
+  instead of nothing. The file is written, empty, when the run starts, and replaced
+  atomically after every task (TEN-696).
+- **`wiki_read` follows links safely.** A symbolic link inside the wiki folder is resolved
+  and refused if it leads outside the folder, and the file it reaches must pass the file
+  tools' secret and deny lists, so the wiki no longer reads `credentials.json`, a settings
+  file or one of Tenant's databases. Every way into the wiki (`wiki_read`, a peer's
+  `peer_wiki_read` and the index behind `wiki_search`) asks the same check on the path,
+  opens the file through a traversal-safe root of the wiki folder, checks the opened file
+  and reads from that handle, so a folder swapped for a link in between cannot be read
+  through; a refused note is not indexed. The check is in place before the index first
+  reads, so a note the secret list refuses is never indexed at start-up, and the wiki the
+  peer tools read through is checked too; a refused note indexed by an earlier version is
+  dropped at the next reindex. The error names only the
+  path asked for. A fleet child's wiki obeys its own lists (TEN-703).
+- **The file tools refuse more of the files Tenant keeps open.** The databases a plugin
+  holds open (iMessage's `chat.db` with its `-wal`, `-shm` and `-journal` files, and the
+  SQL plugin's database given by flag, on a fleet child too) are refused, and so is
+  `/dev` on macOS and Linux, since reading `/dev/fd/N` re-opens one of Tenant's own files
+  and drops its database lock. What you attach yourself is refused only for those same
+  secrets and open databases, not everything under the data and logs folders: a screenshot
+  or a research note there can be attached or imported again, and a folder import names
+  the files it refused (TEN-704).
+- **A quarantined log book is off limits to the file tools.** `logbook.db.corrupt-*` and its
+  `-wal`, `-shm` and `-journal` files are refused. Quarantine now moves the `-journal`
+  too, and `tenant logs recover` with no file named picks the newest quarantined
+  database by its exact name, not a leftover `-journal` or lock file (TEN-705).
+- **`tenant doctor --fix` no longer drops a database lock.** The permission repair changes
+  a file's mode by name, without opening it, so it stops releasing the SQLite locks that
+  `doctor` itself holds on `episodes.db`, `facts.db`, `skills.db` and the log book
+  (TEN-702).
+- **`trust_annotations` can be set per local MCP server, and a job says what it was not
+  offered.** In an `mcp_servers` entry it makes Tenant believe that one server's read-only
+  marks however it was started; the `--mcp-trust-annotations` launch flag still applies to
+  every server. `tenant permissions effective` shows it on the server's line, and
+  `tenant security audit` warns for each server that has it. A scheduled job that names
+  tools that exist but that it is not offered (it has no `exec`, and the tool needs
+  approval) now logs the warning `cron/2005` and opens its run summary with the same line;
+  before, the run was recorded as ok with nothing said. The connect line now reads "Connected to {server}: {tools} tools, {gated} need approval"
+  (TEN-706).
+- **`tenant mcp-memory` files its connector events, and start-up is quiet without a
+  container engine.** The bridge logs from the same floor as `tenant serve`, so a server
+  changing its tools (`mcp/1002`) is written down. `tenant serve` no longer warns "could
+  not sweep leftover containers" when a `docker` command is installed but no engine runs. It stays quiet
+  only when the engine is plainly not running: a stalled engine is reported, with the
+  "stuck engine" fix, not taken for a missing one (TEN-700).
+- **Tenant remembers the connector tool definitions you accepted, across restarts.** Each
+  connector keeps a record of its accepted tools (name, description, schemas, whether the
+  server marks the tool read-only) in the `mcp` folder of the config directory, private
+  and replaced atomically. On connect, a restart or an automatic reconnect, the server's
+  list is compared with it: a changed tool is held with the accepted definition showing,
+  a new one with a placeholder, and `mcp/1002` says what differed; a record that cannot
+  be read holds every tool (`mcp/2107`) and one that cannot be written warns
+  (`mcp/2106`). A server with no record takes its list and writes one. Reconnecting by
+  hand, by you, accepts the server's current list: `/mcp add <url>`, the dashboard's
+  Connect or Reconnect on a server already added, and `tenant mcp connect`. Nothing the
+  model does accepts a list: its `mcp_add` takes none, and its `mcp_remove` keeps the
+  record, so adding the same server again compares against it (your own remove deletes
+  it). A server's address has one normal form (scheme and host in lower case, the default
+  port, a fragment, a trailing dot on the host and a trailing slash dropped), so a respelled address is the same server
+  and the same record. When the model adds an address with no record but a record exists
+  for that scheme, host and port, the list is compared against that record and what differs
+  is held; with several such records, or one that cannot be read, every tool is held. Only
+  a host with no record at all is a first connect. Held tools show in `/mcp` and on the dashboard's Remote services page; `/mcp
+  confirm <label> [tool...]` or Accept approves them, and Accept takes only the names the
+  page showed. A prompt, the Accept text and the `/mcp` listing say when accepting lets a
+  tool run without asking, scheduled jobs included (a new tool that marks itself
+  read-only, with its marks trusted); a changed read-only mark is held and its prompt says
+  so. `tenant privacy forget mcp` removes the records with the sign-ins. Changing
+  `trust_annotations` holds nothing (TEN-698).
+
 - **A running Tenant sees a skill imported from another process again.** On macOS and
   Linux a running `tenant serve` (or terminal app) could lose its hold on `skills.db`,
   `episodes.db`, `facts.db` and the log book's `logbook.db`, because opening the same
@@ -35,7 +140,7 @@ Releases page.
   acts. The eval's per-task stats gain `skills_tokens`, and the tool-loop eval a task whose
   answer is only in a long skill (TEN-688).
 - **With many tools, the model finds the one it needs by searching.** On-demand tool
-  loading now turns itself on above 40 enabled tools on a hosted provider: each step carries a small working set
+  loading now turns itself on above 40 enabled tools on any provider, self-hosted servers included: each step carries a small working set
   plus `tool_search` and `load_tool`, and the system prompt lists every enabled tool in a
   catalog that only changes when the enabled tools do. `tool_search` ranks the tools by
   name, description and argument names (BM25) and loads the best five. The catalog costs at
@@ -44,11 +149,7 @@ Releases page.
   comes back in the result and the tools array waits for the next turn, so the server's
   prompt cache survives. `lazy_tools` in `config.json` is now three-way: unset is automatic,
   `true` is always on, `false` is always off; a model profile or provider sets the count
-  with `lazy_tools_above` (a negative value means never by itself). On a self-hosted server
-  (vLLM, Ollama, llama.cpp or another OpenAI-compatible server set up as `openai-compat`) it
-  does not turn itself on, since each load is one more model call: set `lazy_tools: true`,
-  or `lazy_tools_above` on that provider. An `openai-compat` provider that is really a
-  hosted API can set `lazy_tools_above` to 40. With no embedder to rank tools, the working
+  with `lazy_tools_above` (a negative value means never by itself). With no embedder to rank tools, the working
   set is the core tools. Evals honour `lazy_tools` too (TEN-687).
 - **A hosted model gets at most 8,192 tokens of one tool result.** Before, only a
   self-hosted vLLM server's model had a cap (4,096 tokens); every other model was given each
@@ -76,8 +177,9 @@ Releases page.
   each call asks you, whatever its annotations, the connector's trust or a rule for it
   say, showing the old and new description and the changed parameters, until you approve
   the new definition ("always" on its card saves nothing). The hold lasts as long as the
-  connection: a change made while Tenant is stopped, or any reconnect (the one at launch
-  included), takes the server's list without asking, and a rule that allows `mcp_changed`
+  connection: a change made while Tenant is stopped is compared at the next start, and a restart
+  or an automatic reconnect holds what differs from the record of what you accepted
+  (TEN-698); only a connect you start takes the list, and a rule that allows `mcp_changed`
   approves every held tool on every connector. A dropped tool is gone. The change is logged as what is new, changed and gone
   (`mcp/1002`), and a client of `tenant mcp-memory --tools` is told its tool list changed,
   as it now also is when a connector's tools come in after the bridge started (TEN-691).

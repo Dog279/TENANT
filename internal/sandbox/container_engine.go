@@ -519,7 +519,9 @@ func (b *containerBackend) probeOnce(ctx context.Context) (*probeFacts, error) {
 		return nil, unavailable(err, fixEndpoint)
 	}
 	info, err := dockerVersion(vc)
-	if err = done(err); err != nil {
+	if err = done(err); errors.Is(err, context.DeadlineExceeded) {
+		return nil, unavailable(err, fixStuckEngine)
+	} else if err != nil {
 		return nil, unavailable(fmt.Errorf("the container engine is not reachable (%s); is Docker running?", oneLine(err.Error())), fixStartEngine)
 	}
 	ic, done, err := b.control(ctx, "an info request", "info", "--format", "{{json .}}")
@@ -527,7 +529,9 @@ func (b *containerBackend) probeOnce(ctx context.Context) (*probeFacts, error) {
 		return nil, unavailable(err, fixEndpoint)
 	}
 	eng, err := dockerInfo(ic)
-	if err = done(err); err != nil {
+	if err = done(err); errors.Is(err, context.DeadlineExceeded) {
+		return nil, unavailable(err, fixStuckEngine)
+	} else if err != nil {
 		return nil, unavailable(fmt.Errorf("docker info failed (%s)", oneLine(err.Error())), fixStartEngine)
 	}
 	ep, _ := b.endpoint(ctx)

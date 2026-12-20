@@ -37,7 +37,7 @@ func OpenStatic(ctx context.Context, cfg StaticConfig, policy Policy) (*Dispatch
 	if label == "" {
 		label = "peer"
 	}
-	d, err := newDispatcher(ctx, label, session, false, cfg.UngateTools, policy)
+	d, err := newDispatcher(ctx, label, session, false, cfg.UngateTools, policy, recordRef{})
 	if err != nil {
 		_ = session.Close()
 		httpClient.CloseIdleConnections()

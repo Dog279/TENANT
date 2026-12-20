@@ -127,6 +127,11 @@ func (p *mcpToolPlugin) add(ctx context.Context, url, trust, reason string) (str
 	if !ok || want == mcpremote.TrustDeny {
 		return "trust must be ask or allow", true, nil
 	}
+	for _, s := range p.ctl.List() {
+		if mcpremote.NormalAddress(s.URL) == mcpremote.NormalAddress(url) {
+			return s.Label + " is already added. Connecting it again accepts its current tool list, which only the operator does (/mcp add, /mcp confirm, or the dashboard's Remote services page). Do not retry.", true, nil
+		}
+	}
 	detail := url
 	if reason != "" {
 		detail += " — " + reason

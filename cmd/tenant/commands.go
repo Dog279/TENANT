@@ -7,7 +7,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"hash/fnv"
 	"net"
 	"net/http"
 	"os"
@@ -1034,15 +1033,12 @@ func cmdWiki(ctx context.Context, args []string) error {
 	}
 	embedID := embProfile.Model + "/" + strconv.Itoa(len(probe[0]))
 
-	absVault, _ := filepath.Abs(*dir)
-	h := fnv.New64a()
-	_, _ = h.Write([]byte(absVault))
-	sidecar := filepath.Join(c.dataDir, "wiki", fmt.Sprintf("%x.json", h.Sum64()))
-
+	sidecar := wikiSidecar(c.dataDir, *dir)
 	ix, err := wiki.New(*dir, sidecar, embedID, emb)
 	if err != nil {
 		return fmt.Errorf("open wiki: %w", err)
 	}
+	ix.SetReadCheck(fileToolReadCheck(resolveOSRoots(&pluginFlags{}, c.cfgDir, c.dataDir, c.logsRoot(), c.lc)))
 	files, chunks, err := ix.Reindex(ctx)
 	if err != nil {
 		return fmt.Errorf("reindex: %w", err)
@@ -1094,7 +1090,7 @@ func cmdWiki(ctx context.Context, args []string) error {
 		return err
 	}
 
-	fmt.Printf("tenant wiki — dir=%s embed=%s\n", absVault, embedID)
+	fmt.Printf("tenant wiki — dir=%s embed=%s\n", ix.Root(), embedID)
 	fmt.Printf("indexed %d file(s), %d chunk(s) embedded; sidecar=%s\n", files, chunks, sidecar)
 	fmt.Printf("task: %q  (%d note(s) pre-retrieved)\n\n", task, len(hits))
 	res, err := ag.Turn(ctx, agent.TurnRequest{UserQuery: grounded.String()})
@@ -1567,6 +1563,11 @@ func cmdOrchestrate(ctx context.Context, args []string) error {
 
 func oneLineStr(s string) string { return strings.Join(strings.Fields(s), " ") }
 
+func tuiConfig(c *commonFlags, pf *pluginFlags, cfg tui.Config) tui.Config {
+	cfg.RefuseAttach = ownerReadGuard(c, pf)
+	return cfg
+}
+
 func cmdTUI(ctx context.Context, args []string) (err error) {
 	fs := flag.NewFlagSet("tui", flag.ContinueOnError)
 	c := bindCommon(fs)
@@ -1780,6 +1781,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 		episodic: st.episodic, semantic: st.semantic, skills: skillStore,
 		embedder: skEmb, distill: distillJob, cfgDir: c.cfgDir, agentID: c.agent,
 		dataDir: c.dataDir, embedderID: embedderID,
+		refuse:         ownerReadGuard(c, pf),
 		soulLive:       soulLive,
 		profile:        prof,
 		profileRefresh: refreshProfile,
@@ -2077,7 +2079,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 	}
 
 	mcpCtl := newMCPControl(mux, c.cfgDir, c.lc)
-	mainLocal.Add("connectors", newMCPToolPlugin(mcpCtl, mux.MCPConfirm()))
+	mainLocal.Add("connectors", newMCPToolPlugin(mcpCtl.forModel(), mux.MCPConfirm()))
 
 	dashFlagSet := false
 	fs.Visit(func(f *flag.Flag) {
@@ -2535,7 +2537,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 		return fmt.Sprintf("connected to %s — %d tools live (gated)", info.Label, info.ToolCount), nil
 	}
 	run.ready()
-	err = tui.Run(ctx, tui.Config{
+	err = tui.Run(ctx, tuiConfig(c, pf, tui.Config{
 		Agent: ag, Events: evCh, AgentID: c.agent, Backend: c.backend, Model: modelName, System: sysCh,
 		SavePath: filepath.Join(c.dataDir, "transcript.txt"), Tools: mainTools,
 		FeedOff: c.lc != nil && c.lc.TUI.Feed == "off",
@@ -2595,7 +2597,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 		RecordUsage: func(in, out int, traceID string) {
 			recordUsage(ctx, usageStore, c, in, out, traceID)
 		},
-	})
+	}))
 	life.Shutdown()
 	run.stopped(ctx, err)
 	return err
