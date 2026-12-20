@@ -18,12 +18,12 @@ const (
 	maxCode       = 256 << 10
 )
 
-const description = "Run a Starlark script: a small language that reads like Python. Use it to make several tool calls in one step and work on their results; only what the script prints comes back to you.\n\n" +
+const description = "Run a Starlark script: a small language that reads like Python. Use it to make several tool calls in one step and work on their results; only what the script prints comes back to you. Read large files and large results inside the script: what a direct call returns stays in your context, what a script reads does not.\n\n" +
 	"Starlark is not Python: there is no import, no try/except, no class, no f-string (use \"%s\" % x or \"{}\".format(x)), no width or precision in % or format() (\"%.2f\" % x, \"%05d\" % n and \"{:.2f}\".format(x) fail: round with math.round(x * 100) / 100, pad with (\"00\" + str(n))[-2:]), no sum(), map() or filter() (write a loop or a comprehension), no open() or other file access, and no network. " +
 	"It has while loops, recursion, sets, the json module (json.decode, json.encode, json.indent) and the math module. " +
 	"Any tool you can call directly is called by its name with named arguments, as text = os_read_file(path=\"/tmp/a.txt\"), or as call(\"name\", key=value). " +
 	"A tool that needs approval asks as usual; a denied or failed call stops the script with its error, and calls that already ran are not undone. " +
-	"Results are text (json.decode(text) when it holds JSON) unless listed below with a shape. " +
+	"Results are text (json.decode(text) when it holds JSON). " +
 	"At most 50 tool calls in one of your steps, across all its scripts; a script runs for at most 2 minutes of its own time and may allocate at most 1 GB in total: memory is not freed while it runs, so a script that builds many large values in a loop reaches the limit even if it keeps little."
 
 type Dispatcher struct {

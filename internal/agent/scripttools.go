@@ -308,7 +308,7 @@ func scriptCallNote(all []model.ToolSpec, profile model.Profile) string {
 	if b.Len() == 0 {
 		return ""
 	}
-	return "These return dicts and lists:" + b.String()
+	return "Except these, which return dicts and lists:" + b.String()
 }
 
 func scriptStub(t model.ToolSpec) string {

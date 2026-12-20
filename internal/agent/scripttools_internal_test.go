@@ -20,7 +20,7 @@ func TestScriptNoteListsOnlyShapedToolsWithinItsBudget(t *testing.T) {
 		all = append(all, model.ToolSpec{Name: fmt.Sprintf("shaped_%02d", i), Parameters: params, Returns: json.RawMessage(`{"type":"object"}`)})
 	}
 	note := scriptCallNote(all, model.Profile{})
-	if len(note) > scriptStubChars+len("These return dicts and lists:") || !strings.Contains(note, "shaped_00(") {
+	if len(note) > scriptStubChars+len("Except these, which return dicts and lists:") || !strings.Contains(note, "shaped_00(") {
 		t.Fatalf("%d characters:\n%.300s", len(note), note)
 	}
 	if strings.Contains(note, "plain(") || strings.Contains(note, "tool_search(") {
