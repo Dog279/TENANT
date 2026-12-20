@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"tenant/internal/agent"
+	"tenant/internal/approval"
+	"tenant/internal/control"
 	"tenant/internal/model"
 )
 
@@ -207,5 +209,44 @@ func TestAScriptsOutboundCallAsksTheDataFlowCheck(t *testing.T) {
 		if len(asked) != 1 || !strings.HasPrefix(asked[0], "sensitive_egress: post_out arguments contain") || ran != yes {
 			t.Fatalf("answer %v: asked %q, ran %v, the script got %q", yes, asked, ran, sent)
 		}
+	}
+}
+
+func TestTheScriptMarkIsAddedOnce(t *testing.T) {
+	ctx := agent.MarkFromScript(context.Background())
+	once := agent.ScriptDetail(ctx, "write /tmp/a")
+	if agent.ScriptDetail(ctx, once) != once || once != "[from a script] write /tmp/a" || agent.ScriptDetail(context.Background(), "x") != "x" {
+		t.Fatalf("%q", agent.ScriptDetail(ctx, once))
+	}
+	broker := approval.NewDiscordBroker(nil, nil)
+	var shown []string
+	broker.SetAsk(func(_ context.Context, req control.ApprovalRequest) control.ApprovalDecision {
+		shown = append(shown, agent.ScriptDetail(ctx, req.Detail))
+		return control.DenyOnce
+	})
+	broker.Confirm(ctx, "write_x", "write /tmp/a")
+	if len(shown) != 1 || shown[0] != once {
+		t.Fatalf("the broker's backend, marking again as the card and iMessage approvers do, showed %q", shown)
+	}
+}
+
+func TestAnAlwaysAnswerToAMarkedPromptMatchesThePlainCall(t *testing.T) {
+	broker := approval.NewBroker(nil, nil)
+	rules := approval.NewRules()
+	broker.SetRules(rules)
+	asked := 0
+	broker.SetAsk(func(_ context.Context, req control.ApprovalRequest) control.ApprovalDecision {
+		asked++
+		return control.ApproveAlways
+	})
+	script := agent.MarkFromScript(context.Background())
+	if !broker.Confirm(script, "os_exec", "make build") || asked != 1 {
+		t.Fatalf("the script's call: asked %d", asked)
+	}
+	if !broker.Confirm(context.Background(), "os_exec", "make build") || !broker.Confirm(script, "os_exec", "make build") || asked != 1 {
+		t.Fatalf("after always, the same call asked again: %d asks", asked)
+	}
+	if m, p, ok := rules.LookupCommand("make build"); !ok || m != "allow" || strings.Contains(p, "script") {
+		t.Fatalf("the stored rule: %q %q %v", m, p, ok)
 	}
 }

@@ -10,12 +10,22 @@ type ScriptCaller func(ctx context.Context, name string, args json.RawMessage) (
 type scriptCallsKey struct{}
 
 type scriptCalls struct {
-	open  func(context.Context) ScriptCaller
-	tools map[string]bool
+	open     func(context.Context) ScriptCaller
+	tools    map[string]bool
+	inScript bool
 }
 
 func WithScriptCalls(ctx context.Context, open func(context.Context) ScriptCaller, tools map[string]bool) context.Context {
 	return context.WithValue(ctx, scriptCallsKey{}, scriptCalls{open: open, tools: tools})
+}
+
+func MarkScriptCall(ctx context.Context) context.Context {
+	return context.WithValue(ctx, scriptCallsKey{}, scriptCalls{inScript: true})
+}
+
+func InScriptCall(ctx context.Context) bool {
+	s, _ := ctx.Value(scriptCallsKey{}).(scriptCalls)
+	return s.inScript
 }
 
 func OpenScriptCalls(ctx context.Context) (ScriptCaller, map[string]bool) {

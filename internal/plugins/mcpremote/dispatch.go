@@ -273,10 +273,27 @@ func (d *Dispatcher) Dispatch(ctx context.Context, call model.ToolCall) (string,
 		return "remote tool call failed: " + err.Error(), true, nil
 	}
 	text := renderResult(res)
+	if s, ok := structuredJSON(res); ok && !res.IsError && model.InScriptCall(ctx) && d.declaresShape(call.Name) {
+		text = s
+	}
 	if text == "" && res.IsError {
 		text = "remote tool reported an error"
 	}
 	return text, res.IsError, nil
+}
+
+func structuredJSON(res *mcp.CallToolResult) (string, bool) {
+	if res.StructuredContent == nil {
+		return "", false
+	}
+	b, err := json.Marshal(res.StructuredContent)
+	return string(b), err == nil && string(b) != "null"
+}
+
+func (d *Dispatcher) declaresShape(name string) bool {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return slices.ContainsFunc(d.specs, func(s model.ToolSpec) bool { return s.Name == name && len(s.Returns) > 0 })
 }
 
 func (d *Dispatcher) CallRawJSON(ctx context.Context, call model.ToolCall) ([]byte, error) {

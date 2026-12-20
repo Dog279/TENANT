@@ -20,6 +20,7 @@ const (
 	viaScript        = "script"
 	scriptTool       = "tool_script"
 	scriptGate       = "script_tools"
+	scriptMark       = "[from a script] "
 	scriptCallLimit  = 50
 	scriptStubTokens = 1500
 	scriptStubChars  = scriptStubTokens * toolResultCharsPerToken
@@ -32,8 +33,8 @@ func scriptMay(name string) bool {
 }
 
 func ScriptDetail(ctx context.Context, detail string) string {
-	if FromScript(ctx) {
-		return "[from a script] " + detail
+	if FromScript(ctx) && !strings.HasPrefix(detail, scriptMark) {
+		return scriptMark + detail
 	}
 	return detail
 }
@@ -43,7 +44,7 @@ func (a *Agent) EgressBlocked() int64 { return a.egressBlocked.Load() }
 type fromScriptKey struct{}
 
 func MarkFromScript(ctx context.Context) context.Context {
-	return context.WithValue(model.WithScriptCalls(ctx, nil, nil), fromScriptKey{}, true)
+	return context.WithValue(model.MarkScriptCall(ctx), fromScriptKey{}, true)
 }
 
 func FromScript(ctx context.Context) bool {
