@@ -222,3 +222,15 @@ func TestALineOverTheCapIsAClearError(t *testing.T) {
 		t.Fatalf("the model is told %q", got)
 	}
 }
+
+func TestGarbageIsNotCountedAgainstTheMemoryLimit(t *testing.T) {
+	for _, code := range []string{
+		"keep = 'x' * (300 << 20)\nfor i in range(40):\n    s = 'y' * (40 << 20)\nprint('done')",
+		"for i in range(40):\n    s = 'y' * (100 << 20)\nprint('done')",
+	} {
+		got, err := testRunner(t, RunnerArg, time.Minute).run(context.Background(), code, nil, (&fakeTools{}).call)
+		if err != nil || got.Kind != "" || got.Output != "done" {
+			t.Fatalf("%q: %+v %v", code, got, err)
+		}
+	}
+}

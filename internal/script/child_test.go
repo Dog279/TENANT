@@ -67,10 +67,9 @@ func inProcess(t *testing.T, steps uint64, code string, tools map[string]bool, f
 	exit := make(chan int, 1)
 	go func() {
 		if steps == 0 {
-			exit <- Serve(inR, outW)
-		} else {
-			exit <- serve(inR, &writer{enc: json.NewEncoder(outW)}, steps)
+			steps = maxSteps
 		}
+		exit <- serve(inR, &writer{enc: json.NewEncoder(outW)}, steps)
 		_ = outW.Close()
 	}()
 	done, err := talk(context.Background(), inW, outR, request{Code: code, Tools: tools}, f.call)

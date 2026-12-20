@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"runtime"
 	"runtime/debug"
 	"runtime/metrics"
 	"strings"
@@ -27,6 +28,8 @@ const (
 
 	maxSteps   = 500_000_000
 	memLimit   = 512 << 20
+	hardLimit  = 1 << 30
+	collectAt  = 256 << 20
 	stackLimit = 256 << 20
 	ArgsCap    = 64 << 10
 	printCap   = 256 << 10
@@ -75,6 +78,7 @@ func (w *writer) send(l line) error {
 
 func Serve(in io.Reader, out io.Writer) int {
 	debug.SetMaxStack(stackLimit)
+	debug.SetGCPercent(-1)
 	w := &writer{enc: json.NewEncoder(out)}
 	stop := make(chan struct{})
 	defer close(stop)
@@ -83,22 +87,51 @@ func Serve(in io.Reader, out io.Writer) int {
 }
 
 func watchMemory(stop <-chan struct{}, w *writer) {
-	sample := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}}
 	tick := time.NewTicker(10 * time.Millisecond)
 	defer tick.Stop()
+	busy := make(chan struct{}, 1)
 	for {
 		select {
 		case <-stop:
 			return
 		case <-tick.C:
 		}
-		metrics.Read(sample)
-		if sample[0].Value.Uint64() > memLimit {
-			w.mu.Lock()
-			_ = w.enc.Encode(line{Done: &final{Error: memoryText, Kind: KindMemory}})
-			os.Exit(3)
+		heap := heapMetric("/memory/classes/heap/objects:bytes")
+		if heap > hardLimit {
+			w.overMemory()
+		}
+		if heap <= collectAt {
+			continue
+		}
+		select {
+		case busy <- struct{}{}:
+			go confirmMemory(w, busy)
+		default:
 		}
 	}
+}
+
+func confirmMemory(w *writer, busy <-chan struct{}) {
+	for range 2 {
+		runtime.GC()
+		if heapMetric("/gc/heap/live:bytes") <= memLimit {
+			<-busy
+			return
+		}
+	}
+	w.overMemory()
+}
+
+func heapMetric(name string) uint64 {
+	sample := []metrics.Sample{{Name: name}}
+	metrics.Read(sample)
+	return sample[0].Value.Uint64()
+}
+
+func (w *writer) overMemory() {
+	w.mu.Lock()
+	_ = w.enc.Encode(line{Done: &final{Error: memoryText, Kind: KindMemory}})
+	os.Exit(3)
 }
 
 func serve(in io.Reader, w *writer, steps uint64) int {

@@ -8539,7 +8539,7 @@ Writes the `turns` log.
 - **Fields:** `reason`, `duration`, `error`
 - **Find it:** `provider:turns id:2113`
 
-**What it means.** The child process that runs one tool_script script ended before the script finished (TEN-715): reason is the time limit (2 minutes), the memory limit (512 MB) or a crash; error holds what the runner wrote to its error stream. The model got an error as the tool's result.
+**What it means.** The child process that runs one tool_script script ended before the script finished (TEN-715): reason is the time limit (2 minutes), the memory limit (512 MB still in use after a collection, or 1 GB at any moment), an oversized line (a line over 4 MiB from the runner) or a crash; error holds what the runner wrote to its error stream. The model got an error as the tool's result.
 
 **Why it happens.** The script looped or waited on a slow tool past the time limit, built a value too large for the memory limit, or the runner crashed (a recursion too deep for its stack, or a bug).
 
