@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1509,5 +1510,51 @@ func TestAgent_Turn_OfferedNamesMatchTheRequest(t *testing.T) {
 	}
 	if got := strings.Join(names, ", "); got != offered || !strings.Contains(got, agent.SkillReadTool) {
 		t.Fatalf("logged offered = %q, request carried %q", offered, got)
+	}
+}
+
+func TestAgent_Turn_SelfHostedSwitchesAbove40(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		tools    int
+		above    int
+		wantLazy bool
+	}{
+		{"41 tools, nothing set", 41, 0, true},
+		{"41 tools, lazy_tools_above -1", 41, -1, false},
+		{"40 tools, nothing set", 40, 0, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var tools []model.ToolSpec
+			for i := range c.tools {
+				tools = append(tools, model.ToolSpec{Name: fmt.Sprintf("tool_%02d", i), Description: "Does a thing.", Parameters: json.RawMessage(`{}`)})
+			}
+			a, fake, _, _ := buildAgentFull(t, model.Profile{}, tools, agent.DispatcherFunc(func(context.Context, model.ToolCall) (string, bool, error) {
+				return "", false, nil
+			}), nil, nil, func(cfg *agent.Config) {
+				p, err := cfg.Router.ForRole(model.RolePlanner)
+				if err != nil {
+					t.Fatal(err)
+				}
+				p.Backend, p.ProviderKind, p.SupportsGrammar, p.MaxToolsPerCall, p.LazyToolsAbove = "vllm", "vllm", true, 0, c.above
+				if err := cfg.Router.SetProfiles([]model.Profile{p}); err != nil {
+					t.Fatal(err)
+				}
+			})
+			fake.GenerateFn = func(context.Context, model.GenerateRequest) (*model.GenerateResponse, error) {
+				return &model.GenerateResponse{Text: "ok", FinishReason: "stop"}, nil
+			}
+			if _, err := a.Turn(context.Background(), agent.TurnRequest{UserQuery: "hi"}); err != nil {
+				t.Fatal(err)
+			}
+			req := fake.Generated[0]
+			meta := slices.ContainsFunc(req.Tools, func(s model.ToolSpec) bool { return s.Name == "tool_search" })
+			catalog := slices.ContainsFunc(req.Messages, func(m model.Message) bool {
+				return m.Role == "system" && strings.Contains(m.Content, "## Tool catalog")
+			})
+			if meta != c.wantLazy || catalog != c.wantLazy {
+				t.Fatalf("tool_search offered %v, catalog %v; want both %v", meta, catalog, c.wantLazy)
+			}
+		})
 	}
 }

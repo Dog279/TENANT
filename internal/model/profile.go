@@ -76,22 +76,11 @@ func (p Profile) SelfHostedVLLM() bool {
 	return p.Backend == "vllm" && p.SupportsGrammar
 }
 
-func (p Profile) selfHostedServer() bool {
-	switch p.ProviderKind {
-	case "vllm", "ollama", "llamacpp", "openai-compat":
-		return true
-	}
-	return p.SelfHostedVLLM()
-}
-
 const defaultLazyToolsAbove = 40
 
 func (p Profile) LazyToolsThreshold() int {
-	switch {
-	case p.LazyToolsAbove != 0:
+	if p.LazyToolsAbove != 0 {
 		return p.LazyToolsAbove
-	case p.selfHostedServer():
-		return -1
 	}
 	return defaultLazyToolsAbove
 }
