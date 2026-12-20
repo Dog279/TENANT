@@ -121,6 +121,8 @@ type Config struct {
 
 	LazyTools *bool
 
+	ScriptAlso map[string]bool
+
 	PerTurnToolRanking bool
 
 	Attachments *attach.Store

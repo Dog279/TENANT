@@ -12,6 +12,9 @@ type TurnStats struct {
 	CompletionTokens int `json:"completion_tokens"`
 	ToolDefTokens    int `json:"tool_def_tokens"`
 	SkillsTokens     int `json:"skills_tokens"`
+
+	ToolCallsByName map[string]int `json:"tool_calls_by_name,omitempty"`
+	ScriptCalls     int            `json:"script_calls"`
 }
 
 type TaskResult struct {

@@ -28,9 +28,14 @@ func ScriptCallable() []string {
 		"recall", "memory_history", SkillReadTool}
 }
 
-func scriptMay(spec model.ToolSpec, profile model.Profile) bool {
-	if spec.Gated || spec.Outbound || (spec.Gate != "" && !profile.AllowsTool(spec.Gate)) {
+func IsScriptCall(id string) bool { return strings.Contains(id, ".script-") }
+
+func scriptMay(spec model.ToolSpec, profile model.Profile, also map[string]bool) bool {
+	if spec.Gated || (spec.Outbound && !also[spec.Name]) || (spec.Gate != "" && !profile.AllowsTool(spec.Gate)) {
 		return false
+	}
+	if also[spec.Name] {
+		return true
 	}
 	for _, name := range ScriptCallable() {
 		if name == spec.Name {
@@ -212,7 +217,7 @@ func (r *scriptRun) call(ctx context.Context, name string, args json.RawMessage)
 		}
 		return r.refuse(ctx, call, "not_run", why)
 	}
-	if spec, ok := a.cfg.Tools.Get(name); ok && !scriptMay(spec, h.profile) {
+	if spec, ok := a.cfg.Tools.Get(name); ok && !scriptMay(spec, h.profile, a.cfg.ScriptAlso) {
 		return r.refuse(ctx, call, "denied", fmt.Sprintf("not run: %s cannot be called from a script; call this tool directly", name))
 	}
 	sub := MarkFromScript(ctx)
@@ -274,19 +279,19 @@ func (a *Agent) scriptStubs(tools []model.ToolSpec, profile model.Profile) []mod
 	for i, t := range tools {
 		if t.Name == "os_python" {
 			out := append([]model.ToolSpec(nil), tools...)
-			out[i].Description = t.Description + "\n\n" + scriptCallNote(a.cfg.Tools.All(), profile)
+			out[i].Description = t.Description + "\n\n" + scriptCallNote(a.cfg.Tools.All(), profile, a.cfg.ScriptAlso)
 			return out
 		}
 	}
 	return tools
 }
 
-func scriptCallNote(all []model.ToolSpec, profile model.Profile) string {
+func scriptCallNote(all []model.ToolSpec, profile model.Profile, also map[string]bool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "In the code, `import tenant` and `tenant.call(name, **args)` runs one of the tools below and returns its result: parsed JSON when the result is JSON, else text. A refused or failed call raises tenant.ToolError with the tool's error. At most %d calls in one of your steps, across all its scripts; only what the code prints comes back to you. Only these read-only tools can be called from code: call any other tool directly.\nCallable tools:", scriptCallLimit)
 	var names []string
 	for _, t := range all {
-		if !scriptMay(t, profile) {
+		if !scriptMay(t, profile, also) {
 			continue
 		}
 		stub := "\n" + scriptStub(t)

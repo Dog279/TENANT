@@ -469,7 +469,7 @@ func buildRouter(c *commonFlags, log *slog.Logger) (*model.Router, error) {
 	switch c.backend {
 	case "echo":
 		reg := model.NewEmptyRegistry()
-		for _, p := range echoProfiles() {
+		for _, p := range echoProfilesFor(c) {
 			if err := reg.Add(p); err != nil {
 				return nil, fmt.Errorf("register echo profile %s: %w", p.ID, err)
 			}
@@ -643,6 +643,14 @@ func scriptToolsOn(lc *launchConfig, p *providerConfig) bool {
 		return *p.ScriptTools
 	}
 	return lc != nil && lc.ScriptTools
+}
+
+func echoProfilesFor(c *commonFlags) []model.Profile {
+	ps := echoProfiles()
+	for i := range ps {
+		ps[i].ScriptTools = c.scriptToolsOn()
+	}
+	return ps
 }
 
 func (c *commonFlags) scriptToolsOn() bool {

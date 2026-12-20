@@ -19,7 +19,7 @@ func TestScriptStubsKeepTheirBudget(t *testing.T) {
 	for _, name := range ScriptCallable() {
 		all = append(all, model.ToolSpec{Name: name, Parameters: params})
 	}
-	note := scriptCallNote(all, model.Profile{})
+	note := scriptCallNote(all, model.Profile{}, nil)
 	if len(note) > scriptStubChars {
 		t.Fatalf("the note takes %d characters, over the %d of its budget", len(note), scriptStubChars)
 	}

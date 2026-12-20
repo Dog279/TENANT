@@ -358,6 +358,21 @@ type evalToolSurface interface {
 	agent.ToolDispatcher
 }
 
+func evalScriptTrial(router *model.Router) bool {
+	p, err := router.ForRole(model.RolePlanner)
+	return err == nil && p.ScriptTools
+}
+
+func evalBaseSurface(mux *toolMux, trial bool) evalToolSurface {
+	allow := readCommsSafe
+	if trial {
+		evalNote("script_tools is on for the planner: os_python is offered, and its scripts may call the fixture tools")
+		allow = func(sp model.ToolSpec) bool { return readCommsSafe(sp) || sp.Name == "os_python" }
+	}
+	view, disp := restrictSurface(mux, mux, "quality evals", allow, nil)
+	return &evalSurface{view, disp}
+}
+
 type evalSurface struct {
 	*restrictedView
 	*readCommsDispatcher
@@ -525,8 +540,7 @@ func wireLiveHarness(ctx context.Context, h *eval.Harness, c *commonFlags, pf *p
 	if err != nil {
 		return nil, fmt.Errorf("eval: build tools: %w", err)
 	}
-	evalView, evalDisp := restrictReadComms(mux, mux, "quality evals", nil)
-	surface, fixtures, closeTools, err := withToolLoopFixtures(ctx, sub, &evalSurface{evalView, evalDisp}, closeTools)
+	surface, fixtures, closeTools, err := withToolLoopFixtures(ctx, sub, evalBaseSurface(mux, evalScriptTrial(router)), closeTools)
 	if err != nil {
 		closeTools()
 		return nil, fmt.Errorf("eval: tool-loop fixtures: %w", err)
@@ -598,6 +612,7 @@ func wireLiveHarness(ctx context.Context, h *eval.Harness, c *commonFlags, pf *p
 			Skills:                 taskSkills(t),
 			ConfirmSensitiveEgress: fixtures.egress(),
 			LazyTools:              launchLazyTools(c.lc),
+			ScriptAlso:             fixtures.names,
 		})
 		if aerr != nil {
 			cleanupTask()
@@ -769,7 +784,13 @@ func (r *evalAgentRunner) run(ctx context.Context, req agent.TurnRequest) (strin
 }
 
 func turnStats(ctx context.Context, res *agent.TurnResult, runs *runtrace.Store) eval.TurnStats {
-	st := eval.TurnStats{ToolCalls: len(res.ToolTrace)}
+	st := eval.TurnStats{ToolCalls: len(res.ToolTrace), ToolCallsByName: map[string]int{}}
+	for _, tc := range res.ToolTrace {
+		st.ToolCallsByName[tc.Call.Name]++
+		if agent.IsScriptCall(tc.Call.ID) {
+			st.ScriptCalls++
+		}
+	}
 	if len(res.Reports) > 0 {
 		st.ToolDefTokens = res.Reports[0].ToolTokens
 	}
