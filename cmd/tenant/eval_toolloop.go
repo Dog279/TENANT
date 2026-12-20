@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -16,7 +15,6 @@ import (
 	"tenant/internal/eval"
 	"tenant/internal/model"
 	"tenant/internal/plugins/mcpremote"
-	"tenant/internal/sandbox"
 )
 
 type tlItem struct {
@@ -309,12 +307,11 @@ func taskSkills(t *eval.Task) agent.SkillRetriever {
 type toolLoopFixtures struct {
 	dir   string
 	names map[string]bool
-	noted *sync.Once
 }
 
 func withToolLoopFixtures(ctx context.Context, sub eval.Subset, surface evalToolSurface, closeTools func()) (evalToolSurface, toolLoopFixtures, func(), error) {
 	if sub != eval.SubsetToolLoop {
-		return surface, toolLoopFixtures{noted: &sync.Once{}}, closeTools, nil
+		return surface, toolLoopFixtures{}, closeTools, nil
 	}
 	fx, dir, closeFx, err := openToolLoopFixtures(ctx)
 	if err != nil {
@@ -324,37 +321,15 @@ func withToolLoopFixtures(ctx context.Context, sub eval.Subset, surface evalTool
 	for _, s := range fx.Tools() {
 		names[s.Name] = true
 	}
-	return newEvalOverlay(surface, fx), toolLoopFixtures{dir, names, &sync.Once{}}, func() { closeFx(); closeTools() }, nil
+	return newEvalOverlay(surface, fx), toolLoopFixtures{dir, names}, func() { closeFx(); closeTools() }, nil
 }
 
-func (f toolLoopFixtures) egress(c *commonFlags) func(context.Context, string, string) bool {
-	return func(ctx context.Context, action, detail string) bool {
+func (f toolLoopFixtures) egress() func(context.Context, string, string) bool {
+	if f.dir == "" {
+		return nil
+	}
+	return func(_ context.Context, action, detail string) bool {
 		name, _, _ := strings.Cut(detail, " ")
-		if action != "sensitive_egress" {
-			return false
-		}
-		if name == "os_python" {
-			return f.confined(ctx, c)
-		}
-		return f.names[name]
+		return action == "sensitive_egress" && f.names[name]
 	}
-}
-
-func (f toolLoopFixtures) confined(ctx context.Context, c *commonFlags) bool {
-	if execSurfaceFrom(ctx) != surfaceEval || c == nil {
-		return false
-	}
-	p := resolveExecProfile(surfaceEval, c.cfgDir, c.dataDir, "")
-	if p.Backend != "restricted" || !p.Policy.Enforce || p.Policy.Network != sandbox.NetNone {
-		return false
-	}
-	if _, err := readyBackend(ctx, p.Backend); err != nil {
-		return false
-	}
-	if f.noted != nil {
-		f.noted.Do(func() {
-			evalNote("os_python runs confined with no network, so the data-flow check is answered yes for os_python's arguments in this run; every other outbound tool is checked as before")
-		})
-	}
-	return true
 }

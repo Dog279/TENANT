@@ -122,8 +122,8 @@ var FinalAnswer = Turns.Event(1005, event.Info, "Turn", "final response", "agent
 		"None.")
 
 var ToolDone = Turns.Event(1101, event.Info, "Tool call", "Tool {tool} finished in {duration}", "agent", "iter", "tool", "duration", "host", "via").
-	Doc("A tool call returned. Its arguments and result are in the diagnostic channel (turns 9001 and 9002). host names the fleet machine a fleet_* call worked on; via is script for a call a script run by os_python made (TEN-689).",
-		"The model called a tool, or a script run by os_python did.",
+	Doc("A tool call returned. Its arguments and result are in the diagnostic channel (turns 9001 and 9002). host names the fleet machine a fleet_* call worked on; via is script for a call a tool_script script made (TEN-689, TEN-715).",
+		"The model called a tool, or a tool_script script did.",
 		"None. A tool that is often slow shows here first.")
 
 var Compacted = Turns.Event(1201, event.Info, "Compaction", "working set compacted", "text").
@@ -207,7 +207,7 @@ var TurnError = Turns.Event(3001, event.Error, "Turn", "turn error", "agent", "i
 		"Read the error; the model log usually has the backend's side. A turn that ends on it also has a turn fail (turns 1).")
 
 var ToolFailed = Turns.Event(3101, event.Error, "Tool call", "Tool {tool} failed after {duration}", "agent", "iter", "tool", "duration", "error", "host", "via").
-	Doc("A tool call returned an error. The model gets the error and usually tries something else; the result is in the diagnostic channel (turns 9003), and error holds a failure outside the tool itself. host names the fleet machine a fleet_* call worked on; via is script for a call a script run by os_python made (TEN-689).",
+	Doc("A tool call returned an error. The model gets the error and usually tries something else; the result is in the diagnostic channel (turns 9003), and error holds a failure outside the tool itself. host names the fleet machine a fleet_* call worked on; via is script for a call a tool_script script made (TEN-689, TEN-715).",
 		"The tool refused its arguments, its service failed, or the tool is broken.",
 		"None when the turn recovers. A tool that fails every time needs its configuration or its service checked.")
 
