@@ -5,6 +5,13 @@ Releases page.
 
 ## Unreleased
 
+- **The `claudecode` provider's tool prompt says a result exists only once Tenant returns
+  it.** The provider describes tools to the model in text, so the model could imagine a
+  call and its result and answer from that. The tool prompt now ends with a line saying a
+  tool's result exists only once Tenant returns it, and that nothing is to be stated about
+  a file, record or page that no tool result shows. Before, Opus answered a file task
+  (`tl-08-fanout-files`) with invented contents and no tool call in 3 of 10 runs; after, it
+  did so in none of 140 task runs (TEN-694).
 - **A tool the ranking leaves out of a turn can always be reached.** When a turn offers
   fewer tools than are enabled, on any provider, it now also carries the catalog and the
   `tool_search` and `load_tool` tools; before, a self-hosted model (vLLM, Ollama,
