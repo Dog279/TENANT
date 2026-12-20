@@ -113,8 +113,8 @@ func TestTheTimeLimitStopsALoop(t *testing.T) {
 	rec := eventtest.Capture(t)
 	before := runtime.NumGoroutine()
 	f := &fakeTools{}
-	_, err := testRunner(t, RunnerArg, 500*time.Millisecond).run(context.Background(), "started()\nwhile True:\n    pass", plain("started"), f.call)
-	if err == nil || !strings.Contains(err.Error(), "ran longer than 500ms, not counting time in tool calls") || f.seen() != "started {}" {
+	_, err := testRunner(t, RunnerArg, 300*time.Millisecond).run(context.Background(), "started()\nwhile True:\n    pass", plain("started"), f.call)
+	if err == nil || !strings.Contains(err.Error(), "ran longer than 300ms, not counting time in tool calls") || f.seen() != "started {}" {
 		t.Fatalf("%v, calls %q", err, f.seen())
 	}
 	if r := stoppedReasons(rec); len(r) != 1 || r[0] != "time limit" {
@@ -182,8 +182,8 @@ func TestATimedOutScriptNamesTheCallsThatRan(t *testing.T) {
 	}
 	f := &fakeTools{}
 	ctx := model.WithScriptCalls(context.Background(), func(context.Context) model.ScriptCaller { return f.call }, plain("write"))
-	out, isErr, _ := (Dispatcher{Exe: exe, Limit: 500 * time.Millisecond}).Dispatch(ctx, model.ToolCall{Name: ToolName, Arguments: json.RawMessage(`{"code":"write(n=1)\nwhile True:\n    pass"}`)})
-	if !isErr || !strings.Contains(out, "ran longer than 500ms") || !strings.HasSuffix(out, "\nCalls that ran before it stopped, not undone: write ×1.") {
+	out, isErr, _ := (Dispatcher{Exe: exe, Limit: 300 * time.Millisecond}).Dispatch(ctx, model.ToolCall{Name: ToolName, Arguments: json.RawMessage(`{"code":"write(n=1)\nwhile True:\n    pass"}`)})
+	if !isErr || !strings.Contains(out, "ran longer than 300ms") || !strings.HasSuffix(out, "\nCalls that ran before it stopped, not undone: write ×1.") {
 		t.Fatalf("%q", out)
 	}
 }
@@ -342,5 +342,17 @@ func TestAStoppedScriptNamesTheCallsThatRan(t *testing.T) {
 	out, _, _ = (Dispatcher{Exe: exe}).Dispatch(ctx, model.ToolCall{Name: ToolName, Arguments: json.RawMessage(`{"code":"write(n=1)\nprint('fine')"}`)})
 	if out != "fine" {
 		t.Fatalf("a script that finished: %q", out)
+	}
+}
+
+func TestATimerThatFiredBeforeThePauseStopsTheCall(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(context.Background())
+	clk := startClock(time.Hour, func() {})
+	defer clk.t.Stop()
+	cancel(errTimeLimit)
+	f := &fakeTools{}
+	_, failed, err := (&tally{}).answering(clk, f.call)(ctx, &callLine{N: 1, Name: "write"})
+	if !failed || !errors.Is(err, errTimeLimit) || f.seen() != "" {
+		t.Fatalf("%v %v, calls %q", failed, err, f.seen())
 	}
 }

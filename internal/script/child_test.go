@@ -43,8 +43,9 @@ func (f *fakeTools) call(ctx context.Context, name string, args json.RawMessage)
 	return f.reply(ctx, name, args)
 }
 
-func (f *fakeTools) answer(ctx context.Context, l *callLine) (string, bool) {
-	return f.call(ctx, l.Name, l.Args)
+func (f *fakeTools) answer(ctx context.Context, l *callLine) (string, bool, error) {
+	result, failed := f.call(ctx, l.Name, l.Args)
+	return result, failed, nil
 }
 
 func (f *fakeTools) seen() string {

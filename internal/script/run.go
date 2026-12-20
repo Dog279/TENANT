@@ -95,15 +95,18 @@ type tally struct {
 	n     map[string]int
 }
 
-func (t *tally) answering(clk *clock, call model.ScriptCaller) func(context.Context, *callLine) (string, bool) {
-	return func(ctx context.Context, l *callLine) (string, bool) {
+func (t *tally) answering(clk *clock, call model.ScriptCaller) func(context.Context, *callLine) (string, bool, error) {
+	return func(ctx context.Context, l *callLine) (string, bool, error) {
 		clk.pause()
 		defer clk.resume()
+		if ctx.Err() != nil {
+			return "", true, context.Cause(ctx)
+		}
 		result, failed := call(ctx, l.Name, l.Args)
 		if !failed {
 			t.add(l.Name)
 		}
-		return result, failed
+		return result, failed, nil
 	}
 }
 
@@ -160,7 +163,7 @@ func stopped(ctx context.Context, took, limit time.Duration, why, err error, std
 	return fmt.Errorf("the script's runner ended without an answer (%v)", err)
 }
 
-func talk(ctx context.Context, stdin io.Writer, stdout io.Reader, req request, answer func(context.Context, *callLine) (string, bool)) (*final, error) {
+func talk(ctx context.Context, stdin io.Writer, stdout io.Reader, req request, answer func(context.Context, *callLine) (string, bool, error)) (*final, error) {
 	enc := json.NewEncoder(stdin)
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(req); err != nil {
@@ -186,7 +189,10 @@ func talk(ctx context.Context, stdin io.Writer, stdout io.Reader, req request, a
 		}
 		result, failed := argsTooLarge(l.Call.Name, len(l.Call.Args)).Error(), true
 		if len(l.Call.Args) <= ArgsCap {
-			result, failed = answer(ctx, l.Call)
+			var err error
+			if result, failed, err = answer(ctx, l.Call); err != nil {
+				return nil, err
+			}
 		}
 		if err := enc.Encode(reply{Reply: n, Result: result, Failed: failed}); err != nil {
 			return nil, err
