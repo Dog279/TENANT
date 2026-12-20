@@ -219,6 +219,7 @@ type Agent struct {
 	cfg                       Config
 	judgeRetryAt              atomic.Int64
 	callSeq                   atomic.Uint64
+	egressBlocked             atomic.Int64
 	log                       *slog.Logger
 	evlog                     string
 	plannerRole, embedderRole model.Role

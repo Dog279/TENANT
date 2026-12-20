@@ -45,6 +45,8 @@ func scriptMay(spec model.ToolSpec, profile model.Profile, also map[string]bool)
 	return false
 }
 
+func (a *Agent) EgressBlocked() int64 { return a.egressBlocked.Load() }
+
 type fromScriptKey struct{}
 
 func MarkFromScript(ctx context.Context) context.Context {
@@ -89,6 +91,7 @@ func (a *Agent) admit(ctx context.Context, span *runtrace.Span, profile model.Pr
 	detail := fmt.Sprintf("%s arguments contain %s data from %s. This check is separate from %s's own permission: it asks whether that data may leave, not whether the tool may run.",
 		call.Name, label.Sensitivity, label.Provenance, call.Name)
 	if a.cfg.ConfirmSensitiveEgress == nil || !a.cfg.ConfirmSensitiveEgress(ctx, "sensitive_egress", detail) {
+		a.egressBlocked.Add(1)
 		return admission{blocked: &ToolCallResult{Call: call, IsError: true,
 			Result: fmt.Sprintf("blocked: %s arguments contain %s data from %s and outbound egress was not approved", call.Name, label.Sensitivity, label.Provenance)}}
 	}

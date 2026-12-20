@@ -635,7 +635,7 @@ func wireLiveHarness(ctx context.Context, h *eval.Harness, c *commonFlags, pf *p
 			Observer:               obs,
 			Runs:                   tr.runs,
 			Skills:                 taskSkills(t),
-			ConfirmSensitiveEgress: fixtures.egress(),
+			ConfirmSensitiveEgress: fixtures.egress(c),
 			LazyTools:              launchLazyTools(c.lc),
 			ScriptAlso:             fixtures.names,
 		})
@@ -822,11 +822,13 @@ func (r *evalAgentRunner) run(ctx context.Context, req agent.TurnRequest) (strin
 	if err != nil {
 		return "", nil, err
 	}
+	blocked := r.ag.EgressBlocked()
 	res, err := r.ag.Turn(withEvalSandbox(ctx, work), req)
 	if err != nil {
 		return "", nil, err
 	}
 	r.stats = turnStats(ctx, res, r.runs)
+	r.stats.EgressBlocked = int(r.ag.EgressBlocked() - blocked)
 	r.stats.ModelCalls = int(r.modelCalls.Load())
 	return res.Response, ranCalls(res), nil
 }

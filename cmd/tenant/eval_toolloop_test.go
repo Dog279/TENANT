@@ -212,7 +212,7 @@ func TestToolLoopEgressIsTheFixtureConnectorsOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	closeNone()
-	if none.egress() != nil {
+	if none.egress(nil)(ctx, "sensitive_egress", "fixture_item_info arguments contain sensitive data") {
 		t.Fatal("a subset without fixtures approves egress")
 	}
 	_, fx, closeFx, err := withToolLoopFixtures(ctx, eval.SubsetToolLoop, base, func() {})
@@ -220,7 +220,7 @@ func TestToolLoopEgressIsTheFixtureConnectorsOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer closeFx()
-	approve := fx.egress()
+	approve := fx.egress(nil)
 	detail := func(tool string) string { return tool + " arguments contain sensitive data from remote_mcp. …" }
 	for _, c := range []struct {
 		action, tool string
