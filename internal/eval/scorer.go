@@ -15,6 +15,7 @@ type TurnStats struct {
 
 	ToolCallsByName map[string]int `json:"tool_calls_by_name,omitempty"`
 	ScriptCalls     int            `json:"script_calls"`
+	ScriptRefused   int            `json:"script_refused"`
 }
 
 type TaskResult struct {

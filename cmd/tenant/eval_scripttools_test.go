@@ -98,6 +98,9 @@ func TestEvalScriptCallsReachFixturesAndAreCounted(t *testing.T) {
 			return tr.disp.Dispatch(ctx, call)
 		}
 		run := model.OpenScriptCalls(ctx)
+		if _, failed := run(ctx, "os_exec", json.RawMessage(`{"command":"true"}`)); !failed {
+			return "os_exec ran from a script", true, nil
+		}
 		for range 2 {
 			out, failed := run(ctx, "fixture_warehouse_list", json.RawMessage(`{}`))
 			if failed {
@@ -129,8 +132,17 @@ func TestEvalScriptCallsReachFixturesAndAreCounted(t *testing.T) {
 		t.Fatalf("the offered os_python lacks the stubs:\n%s", desc)
 	}
 	st := turnStats(ctx, res, nil)
-	if st.ScriptCalls != 2 || st.ToolCallsByName["fixture_warehouse_list"] != 2 || st.ToolCallsByName["os_python"] != 1 {
+	if st.ScriptCalls != 2 || st.ScriptRefused != 1 || st.ToolCalls != 3 || st.ToolCallsByName["fixture_warehouse_list"] != 2 ||
+		st.ToolCallsByName["os_python"] != 1 || st.ToolCallsByName["os_exec"] != 0 {
 		t.Fatalf("stats = %+v", st)
+	}
+	for _, c := range ranCalls(res) {
+		if c.Tool == "os_exec" {
+			t.Fatal("the scorer is given a script call that did not run")
+		}
+	}
+	if n := len(ranCalls(res)); n != 3 {
+		t.Fatalf("the scorer is given %d calls, want 3", n)
 	}
 }
 

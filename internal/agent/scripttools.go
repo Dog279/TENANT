@@ -255,6 +255,7 @@ func (r *scriptRun) noted(ctx context.Context, br ToolCallResult) (string, bool)
 		kv = append(kv, "host", host)
 	}
 	ToolFailed.Log(a.ev(ctx), kv...)
+	br.NotRun = true
 	r.keep(ctx, br)
 	return br.Result, true
 }
@@ -288,7 +289,7 @@ func (a *Agent) scriptStubs(tools []model.ToolSpec, profile model.Profile) []mod
 
 func scriptCallNote(all []model.ToolSpec, profile model.Profile, also map[string]bool) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "In the code, `import tenant` and `tenant.call(name, **args)` runs one of the tools below and returns its result: parsed JSON when the result is JSON, else text. A refused or failed call raises tenant.ToolError with the tool's error. At most %d calls in one of your steps, across all its scripts; only what the code prints comes back to you. Only these read-only tools can be called from code: call any other tool directly.\nCallable tools:", scriptCallLimit)
+	fmt.Fprintf(&b, "In the code, `import tenant` and `tenant.call(name, **args)` runs one of the tools below and returns its result: parsed JSON when the result is JSON, else text. A refused or failed call raises tenant.ToolError with the tool's error. At most %d calls in one of your steps, across all its scripts; only what the code prints comes back to you. Read files with tenant.call(\"os_read_file\", path=...), not open(): the code's own file access may be confined. Only these read-only tools can be called from code: call any other tool directly.\nCallable tools:", scriptCallLimit)
 	var names []string
 	for _, t := range all {
 		if !scriptMay(t, profile, also) {

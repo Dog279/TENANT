@@ -134,6 +134,7 @@ type ToolCallResult struct {
 	Call      model.ToolCall
 	Result    string
 	IsError   bool
+	NotRun    bool
 	Err       error
 	Duration  time.Duration
 	Labels    []model.InfoFlowLabel

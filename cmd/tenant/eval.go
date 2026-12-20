@@ -360,15 +360,15 @@ type evalToolSurface interface {
 
 const surfaceEval = "eval"
 
-type evalReadsKey struct{}
+type evalWorkKey struct{}
 
-func withEvalSandbox(ctx context.Context, reads ...string) context.Context {
-	return context.WithValue(withExecSurface(ctx, surfaceEval), evalReadsKey{}, reads)
+func withEvalSandbox(ctx context.Context, work string) context.Context {
+	return context.WithValue(withExecSurface(ctx, surfaceEval), evalWorkKey{}, work)
 }
 
-func evalReadsFrom(ctx context.Context) []string {
-	reads, _ := ctx.Value(evalReadsKey{}).([]string)
-	return dedupeNonEmpty(reads...)
+func evalWorkFrom(ctx context.Context) string {
+	work, _ := ctx.Value(evalWorkKey{}).(string)
+	return work
 }
 
 func evalScriptTrial(ctx context.Context, router *model.Router, c *commonFlags) bool {
@@ -376,8 +376,9 @@ func evalScriptTrial(ctx context.Context, router *model.Router, c *commonFlags) 
 	if err != nil || !p.ScriptTools {
 		return false
 	}
-	if _, err := readyBackend(ctx, resolveExecProfile(surfaceEval, c.cfgDir, c.dataDir, "").Backend); err != nil {
-		evalNote("script_tools is on, but os_python is NOT offered: the eval runs scripts only in the confined sandbox, and it is not ready here: %v", err)
+	pr := resolveExecProfile(surfaceEval, c.cfgDir, c.dataDir, "")
+	if _, err := readyBackend(ctx, pr.Backend); err != nil {
+		evalNote("script_tools is on, but os_python is NOT offered: the eval runs scripts only in the confined sandbox, and it is not ready here: %v %s", err, pr.Fallback)
 		return false
 	}
 	if _, err := hostPython(); err != nil {
@@ -390,7 +391,7 @@ func evalScriptTrial(ctx context.Context, router *model.Router, c *commonFlags) 
 func evalBaseSurface(mux *toolMux, trial bool) evalToolSurface {
 	allow := readCommsSafe
 	if trial {
-		evalNote("script_tools is on for the planner: os_python is offered, and its scripts may call the fixture tools")
+		evalNote("script_tools is on for the planner: os_python is offered in the confined sandbox (no network; its own task folder only); its scripts read files and call the fixture tools only through tenant.call")
 		allow = func(sp model.ToolSpec) bool { return readCommsSafe(sp) || sp.Name == "os_python" }
 	}
 	view, disp := restrictSurface(mux, mux, "quality evals", allow, nil)
@@ -618,7 +619,7 @@ func wireLiveHarness(ctx context.Context, h *eval.Harness, c *commonFlags, pf *p
 			gate.release()
 			tr.close()
 		}
-		runner := &evalAgentRunner{runs: tr.runs, fixtures: fixtures.dir}
+		runner := &evalAgentRunner{runs: tr.runs, fixtures: fixtures.dir, workParent: filepath.Join(c.dataDir, "eval-work")}
 		obs := runner.countCalls(mirrorObserver(events, agentID, "eval"))
 		ag, aerr := agent.New(agent.Config{
 			AgentID:                agentID,
@@ -644,7 +645,7 @@ func wireLiveHarness(ctx context.Context, h *eval.Harness, c *commonFlags, pf *p
 		}
 		taskCleanup := func() error {
 			cleanupTask()
-			return nil
+			return runner.dropWork()
 		}
 		runner.ag = ag
 		return runner, taskCleanup, nil
@@ -770,6 +771,29 @@ type evalAgentRunner struct {
 	fixtures   string
 	stats      eval.TurnStats
 	modelCalls atomic.Int32
+	workParent string
+	work       string
+}
+
+func (r *evalAgentRunner) workDir() (string, error) {
+	if r.work != "" || r.workParent == "" {
+		return r.work, nil
+	}
+	if err := fsperm.MkdirAll(r.workParent); err != nil {
+		return "", err
+	}
+	dir, err := os.MkdirTemp(r.workParent, "task-")
+	r.work = dir
+	return dir, err
+}
+
+func (r *evalAgentRunner) dropWork() error {
+	if r.work == "" {
+		return nil
+	}
+	err := os.RemoveAll(r.work)
+	r.work = ""
+	return err
 }
 
 func (r *evalAgentRunner) countCalls(next func(agent.Event)) func(agent.Event) {
@@ -794,22 +818,37 @@ func (r *evalAgentRunner) run(ctx context.Context, req agent.TurnRequest) (strin
 		req.UserQuery = strings.ReplaceAll(req.UserQuery, "{fixtures}", r.fixtures)
 	}
 	r.modelCalls.Store(0)
-	res, err := r.ag.Turn(withEvalSandbox(ctx, r.fixtures), req)
+	work, err := r.workDir()
+	if err != nil {
+		return "", nil, err
+	}
+	res, err := r.ag.Turn(withEvalSandbox(ctx, work), req)
 	if err != nil {
 		return "", nil, err
 	}
 	r.stats = turnStats(ctx, res, r.runs)
 	r.stats.ModelCalls = int(r.modelCalls.Load())
+	return res.Response, ranCalls(res), nil
+}
+
+func ranCalls(res *agent.TurnResult) []eval.FixtureToolCall {
 	calls := make([]eval.FixtureToolCall, 0, len(res.ToolTrace))
 	for _, tc := range res.ToolTrace {
-		calls = append(calls, eval.FixtureToolCall{Tool: tc.Call.Name, Args: string(tc.Call.Arguments), Result: tc.Result})
+		if !tc.NotRun {
+			calls = append(calls, eval.FixtureToolCall{Tool: tc.Call.Name, Args: string(tc.Call.Arguments), Result: tc.Result})
+		}
 	}
-	return res.Response, calls, nil
+	return calls
 }
 
 func turnStats(ctx context.Context, res *agent.TurnResult, runs *runtrace.Store) eval.TurnStats {
-	st := eval.TurnStats{ToolCalls: len(res.ToolTrace), ToolCallsByName: map[string]int{}}
+	st := eval.TurnStats{ToolCallsByName: map[string]int{}}
 	for _, tc := range res.ToolTrace {
+		if tc.NotRun {
+			st.ScriptRefused++
+			continue
+		}
+		st.ToolCalls++
 		st.ToolCallsByName[tc.Call.Name]++
 		if agent.IsScriptCall(tc.Call.ID) {
 			st.ScriptCalls++
