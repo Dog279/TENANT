@@ -181,6 +181,9 @@ func talk(ctx context.Context, stdin io.Writer, stdout io.Reader, req request, a
 			return nil, errors.New("the script runner wrote a line out of turn")
 		}
 		n++
+		if ctx.Err() != nil {
+			return nil, context.Cause(ctx)
+		}
 		result, failed := argsTooLarge(l.Call.Name, len(l.Call.Args)).Error(), true
 		if len(l.Call.Args) <= ArgsCap {
 			result, failed = answer(ctx, l.Call)

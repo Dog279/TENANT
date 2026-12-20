@@ -427,3 +427,16 @@ func TestScriptRefusalsStayWithinTheStepsBudget(t *testing.T) {
 		t.Fatalf("%d ToolFailed lines and %d result events for refusals, want 51 of each", failed, results)
 	}
 }
+
+func TestAScriptCallToAToolTheProfileGatesOffIsRefused(t *testing.T) {
+	var out string
+	d := &scriptDisp{script: func(ctx context.Context, call model.ScriptCaller) string {
+		o, failed := call(ctx, "gated_off", json.RawMessage(`{}`))
+		out = fmt.Sprintf("%v %s", failed, o)
+		return "done"
+	}}
+	runScriptTurn(t, true, []model.ToolSpec{{Name: "gated_off", Parameters: json.RawMessage(`{}`), Gate: "a_gate_no_profile_has"}}, d)
+	if d.names() != "tool_script" || out != `true "gated_off" is not available for the current model.` {
+		t.Fatalf("dispatched %q, the script got %q", d.names(), out)
+	}
+}
