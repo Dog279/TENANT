@@ -12,8 +12,9 @@ result.
   `tool_search` / `load_tool`, so a tool that ranking left out can be reached on a
   self-hosted model.
 - **TEN-695:** one reply's repeated tool calls run once, and a reply runs at most 32 calls.
-- **TEN-696 (`--out`):** `tenant eval --out` writes the report when the run starts and after
-  each task.
+- **TEN-696:** `tenant eval --out` writes the report when the run starts and after each
+  task; and self-hosted servers (vLLM, Ollama, llama.cpp) switch to on-demand tool loading
+  above 40 tools, like every other provider.
 - **TEN-694:** the `claudecode` provider's tool prompt says a result exists only once Tenant
   returns it.
 - **TEN-698:** Tenant remembers the connector tool definitions you accepted, across
@@ -31,18 +32,14 @@ result.
 
 ## Checks on the final head
 
-- **Full suite**, on the head before the last two small commits: 99 packages ok, 0 FAIL, 12
-  with no test files. Same counts as `main`.
-- **Race run** on the agent, mcpremote, toolmux, fsperm, wiki, osys, logs and eval packages:
-  16 ok, 0 data races.
+- **Full suite:** 99 packages ok, 0 FAIL, 12 with no test files. Same counts as `main`.
+- **Race run** on the agent, mcpremote, toolmux, fsperm, wiki, osys, logs, eval and model
+  packages: 23 ok, 0 data races.
 - **Builds and `go vet`:** clean for macOS, Linux and Windows.
 - **`gofmt`, `go mod tidy -diff` and `scripts/lint.sh`:** clean.
-- **Smoke eval** on the `echo` backend against its baseline: 5 of 5, no regression.
+- **Smoke eval** on the `echo` backend against its baseline: no regression.
+- **Function-length list:** every changed line is lower than on `main`.
 - **Docfacts:** the check passes on a clean export of the head.
-- **Covered by package-level reruns only:** the two later commits (a trailing dot on a
-  host is the same server, in `mcpremote`; the TEN-694 prompt line, in the `claudecode`
-  backend). The packages they touch, `archtest`, the agent and the model packages were
-  rerun and pass, and the `mcpremote` race run passes; the whole suite was not run again.
 
 ## Reviews
 
@@ -89,11 +86,43 @@ Tool-loop subset, 14 tasks per run.
 - **The 13-of-14 figure from 2026-12-16 is no longer a baseline.** The lab server was
   updated since, and the 2026-12-16 build scores 12, 10, 11 on it today.
 
+## On-demand loading on a self-hosted server (TEN-696)
+
+Until this branch the automatic switch to on-demand tool loading was off for self-hosted
+servers, after forced loading lost tasks on a lab server on 2026-12-16. It was measured
+again on 2026-12-19, on a self-hosted vLLM server, with the tool-loop subset (14 tasks).
+
+- **Capture:** every request and reply was captured through a logging pass-through, for all
+  14 tasks.
+- **Tools array:** with loading on it stayed at 5 tools (6 on skill tasks). 228 of 330 tool
+  calls went to tools described only in a load result, with 0 validation errors and 0 repeat
+  loads.
+- **The server accepts those calls:** it returns a structured call to a tool that is not in
+  the tools array under `auto`, `required` and a named tool choice.
+- **Three runs each way:**
+
+| Loading | Passed, per run | Model calls, per run |
+|---|---|---|
+| on | 13, 13, 10 of 14 | 82, 87, 87 |
+| off | 11, 12, 12 of 14 | 78, 72, 74 |
+
+- **Every lost task, in both modes, was the model's own reasoning.**
+- **Why a found tool joins only at the next turn:** adding one tool to the array of a
+  63k-token request dropped the server's cached tokens from 63,148 to 1,024, and the call
+  took 40.5 s instead of under 2 s.
+- **Decision:** the owner then turned the automatic switch on for self-hosted servers.
+- **Found on the way:** TEN-710, the final answer after the loop ceiling is sent with no
+  tools.
+
 ## Not verified
 
 - **The Linux path of the permission repair** (TEN-702) was built and vetted for Linux but
   not run: no Linux host was reachable. CI is its first run.
 - **The catalog with a trimmed list** (TEN-708) is covered by unit tests only. The eval
   config has no embedder, so ranking never trims there.
+- **The streaming path** of the on-demand flow on a self-hosted server: the eval sends
+  `stream: false`.
+- **The new default itself** is covered by unit tests and the forced-on runs only: the
+  eval's default tool list (25 tools) is under the threshold of 40.
 - **The ceiling counts** come from the logs and the result files: the eval writes no run
   records.
