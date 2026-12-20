@@ -250,3 +250,15 @@ func TestTheRunnerAlwaysHasTwoProcs(t *testing.T) {
 		t.Fatal("the watchdog may share its only P with a long copy")
 	}
 }
+
+func TestRoundingWithoutAFormatWidth(t *testing.T) {
+	got := inProcess(t, 0, "print(str(math.round(221.934 * 100) / 100))", nil, nil)
+	if got.Error != "" || got.Output != "221.93" {
+		t.Fatalf("%+v", got)
+	}
+	for _, code := range []string{`"%.2f" % 1.5`, `"%05d" % 3`, `"{:.2f}".format(1.5)`} {
+		if got := inProcess(t, 0, "print("+code+")", nil, nil); got.Error == "" {
+			t.Fatalf("%s works in Starlark after all: %q", code, got.Output)
+		}
+	}
+}
