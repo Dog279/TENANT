@@ -50,8 +50,8 @@ Found on the way, not part of the trial: the built-in macOS sandbox lets confine
 ## Checks on the final head
 
 - **Full suite:** 99 packages ok, 0 FAIL, 12 with no test files. Same counts as `main`.
-- **Race run** on the agent, mcpremote, toolmux, fsperm, wiki, osys, logs, eval, model and
-  approval packages: 24 ok, 0 data races.
+- **Race run,** CI's own command (`go test -race -timeout 60m ./...`, with `-count=1`) over
+  every package: 99 ok, 0 FAIL, 0 data races, 12 with no test files.
 - **Builds and `go vet`:** clean for macOS, Linux and Windows.
 - **`gofmt`, `go mod tidy -diff` and `scripts/lint.sh`:** clean.
 - **Smoke eval** on the `echo` backend against its baseline: no regression.
