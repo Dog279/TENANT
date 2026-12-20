@@ -20,6 +20,7 @@ import (
 	"tenant/internal/agent"
 	"tenant/internal/approval"
 	"tenant/internal/dashboard"
+	"tenant/internal/fsperm"
 	"tenant/internal/logs"
 	"tenant/internal/logs/capture"
 	"tenant/internal/logs/event"
@@ -299,7 +300,25 @@ func resolveExecProfile(surface, cfgDir, dataDir, workDir string) execProfile {
 	if p.Backend != "host" {
 		applyConfinedDefaults(&p)
 	}
+	if surface == surfaceEval {
+		confineEval(&p, dataDir)
+	}
 	return p
+}
+
+func confineEval(p *execProfile, dataDir string) {
+	p.Backend, p.Fallback = "restricted", ""
+	p.Policy.Enforce, p.Policy.Network = true, sandbox.NetNone
+	p.Policy.WorkDir = filepath.Join(dataDir, "eval-work")
+	p.Policy.WriteRoots = nil
+	p.Policy.ReadRoots = []string{p.Policy.WorkDir}
+	if py, err := hostPython(); err == nil {
+		if real, err := filepath.EvalSymlinks(py[0]); err == nil {
+			p.Policy.ReadRoots = append(p.Policy.ReadRoots, filepath.Dir(filepath.Dir(real)))
+		}
+	}
+	p.Policy.Env = envAllowlist(nil, nil)
+	applyConfinedDefaults(p)
 }
 
 var builtinExec = sync.OnceValues(func() (backend, why string) {
@@ -390,7 +409,14 @@ func surfaceShell(cfgDir, dataDir string) func(context.Context) string {
 func surfaceProfile(cfgDir, dataDir string) func(ctx context.Context) (execProfile, string, error) {
 	return func(ctx context.Context) (execProfile, string, error) {
 		surface := execSurfaceFrom(ctx)
-		return resolveExecProfile(surface, cfgDir, dataDir, ""), surface, nil
+		p := resolveExecProfile(surface, cfgDir, dataDir, "")
+		if surface == surfaceEval {
+			p.Policy.ReadRoots = append(p.Policy.ReadRoots, evalReadsFrom(ctx)...)
+			if err := fsperm.MkdirAll(p.Policy.WorkDir); err != nil {
+				return p, surface, err
+			}
+		}
+		return p, surface, nil
 	}
 }
 

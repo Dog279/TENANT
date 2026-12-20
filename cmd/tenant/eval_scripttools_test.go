@@ -41,8 +41,11 @@ func evalHarnessWith(t *testing.T, config string) *eval.Harness {
 }
 
 func TestEvalOffersOSPythonOnlyWithScriptTools(t *testing.T) {
-	if _, on := evalHarnessWith(t, `{"script_tools": true}`).AvailableTools["os_python"]; !on {
-		t.Fatal("with script_tools in the eval's config.json, os_python is not offered")
+	_, sbErr := readyBackend(context.Background(), "restricted")
+	_, pyErr := hostPython()
+	ready := sbErr == nil && pyErr == nil
+	if _, on := evalHarnessWith(t, `{"script_tools": true}`).AvailableTools["os_python"]; on != ready {
+		t.Fatalf("with script_tools on, os_python offered = %v; the confined sandbox and python3 ready = %v", on, ready)
 	}
 	off := evalHarnessWith(t, `{}`).AvailableTools
 	if _, on := off["os_python"]; on {
@@ -78,7 +81,7 @@ func TestEvalScriptCallsReachFixturesAndAreCounted(t *testing.T) {
 		}
 	}
 	router := model.NewRouter(reg, nil)
-	if !evalScriptTrial(router) {
+	if p, err := router.ForRole(model.RolePlanner); err != nil || !p.ScriptTools {
 		t.Fatal("the planner's script_tools is not seen")
 	}
 	fake := testllm.New()

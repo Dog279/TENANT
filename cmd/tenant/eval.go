@@ -358,9 +358,33 @@ type evalToolSurface interface {
 	agent.ToolDispatcher
 }
 
-func evalScriptTrial(router *model.Router) bool {
+const surfaceEval = "eval"
+
+type evalReadsKey struct{}
+
+func withEvalSandbox(ctx context.Context, reads ...string) context.Context {
+	return context.WithValue(withExecSurface(ctx, surfaceEval), evalReadsKey{}, reads)
+}
+
+func evalReadsFrom(ctx context.Context) []string {
+	reads, _ := ctx.Value(evalReadsKey{}).([]string)
+	return dedupeNonEmpty(reads...)
+}
+
+func evalScriptTrial(ctx context.Context, router *model.Router, c *commonFlags) bool {
 	p, err := router.ForRole(model.RolePlanner)
-	return err == nil && p.ScriptTools
+	if err != nil || !p.ScriptTools {
+		return false
+	}
+	if _, err := readyBackend(ctx, resolveExecProfile(surfaceEval, c.cfgDir, c.dataDir, "").Backend); err != nil {
+		evalNote("script_tools is on, but os_python is NOT offered: the eval runs scripts only in the confined sandbox, and it is not ready here: %v", err)
+		return false
+	}
+	if _, err := hostPython(); err != nil {
+		evalNote("script_tools is on, but os_python is NOT offered: %v", err)
+		return false
+	}
+	return true
 }
 
 func evalBaseSurface(mux *toolMux, trial bool) evalToolSurface {
@@ -540,7 +564,7 @@ func wireLiveHarness(ctx context.Context, h *eval.Harness, c *commonFlags, pf *p
 	if err != nil {
 		return nil, fmt.Errorf("eval: build tools: %w", err)
 	}
-	surface, fixtures, closeTools, err := withToolLoopFixtures(ctx, sub, evalBaseSurface(mux, evalScriptTrial(router)), closeTools)
+	surface, fixtures, closeTools, err := withToolLoopFixtures(ctx, sub, evalBaseSurface(mux, evalScriptTrial(ctx, router, c)), closeTools)
 	if err != nil {
 		closeTools()
 		return nil, fmt.Errorf("eval: tool-loop fixtures: %w", err)
@@ -770,7 +794,7 @@ func (r *evalAgentRunner) run(ctx context.Context, req agent.TurnRequest) (strin
 		req.UserQuery = strings.ReplaceAll(req.UserQuery, "{fixtures}", r.fixtures)
 	}
 	r.modelCalls.Store(0)
-	res, err := r.ag.Turn(ctx, req)
+	res, err := r.ag.Turn(withEvalSandbox(ctx, r.fixtures), req)
 	if err != nil {
 		return "", nil, err
 	}
