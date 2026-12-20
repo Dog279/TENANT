@@ -483,7 +483,7 @@ func ByOperator(ctx context.Context) context.Context {
 
 func FromOperator(ctx context.Context) bool {
 	v, _ := ctx.Value(operatorKey{}).(bool)
-	return v
+	return v && !FromScript(ctx)
 }
 
 func (a *Agent) Turn(ctx context.Context, req TurnRequest) (result *TurnResult, err error) {

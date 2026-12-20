@@ -120,10 +120,13 @@ func TestCancelStopsTheRunner(t *testing.T) {
 	rec := eventtest.Capture(t)
 	before := runtime.NumGoroutine()
 	ctx, cancel := context.WithCancel(context.Background())
-	time.AfterFunc(300*time.Millisecond, cancel)
-	_, err := testRunner(t, RunnerArg, time.Minute).run(ctx, "while True:\n    pass", nil, (&fakeTools{}).call)
-	if err == nil || !strings.Contains(err.Error(), "the script was stopped: context canceled") {
-		t.Fatalf("%v", err)
+	f := &fakeTools{reply: func(context.Context, string, json.RawMessage) (string, bool) {
+		cancel()
+		return "ok", false
+	}}
+	_, err := testRunner(t, RunnerArg, time.Minute).run(ctx, "started()\nwhile True:\n    pass", plain("started"), f.call)
+	if err == nil || !strings.Contains(err.Error(), "the script was stopped: context canceled") || f.seen() != "started {}" {
+		t.Fatalf("%v, calls %q", err, f.seen())
 	}
 	if r := stoppedReasons(rec); len(r) != 0 {
 		t.Fatalf("a cancel is not a runner failure, logged %q", r)
@@ -232,5 +235,18 @@ func TestGarbageIsNotCountedAgainstTheMemoryLimit(t *testing.T) {
 		if err != nil || got.Kind != "" || got.Output != "done" {
 			t.Fatalf("%q: %+v %v", code, got, err)
 		}
+	}
+}
+
+func TestOnLinuxTheRunnerIsTheRunningImage(t *testing.T) {
+	exe, err := executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS == "linux" && exe != "/proc/self/exe" {
+		t.Fatalf("on Linux the runner is %s", exe)
+	}
+	if runtime.GOOS != "linux" && exe == "/proc/self/exe" {
+		t.Fatalf("off Linux the runner is %s", exe)
 	}
 }

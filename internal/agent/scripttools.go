@@ -18,6 +18,7 @@ import (
 const (
 	viaScript        = "script"
 	scriptTool       = "tool_script"
+	scriptGate       = "script_tools"
 	scriptCallLimit  = 50
 	scriptStubTokens = 1500
 	scriptStubChars  = scriptStubTokens * toolResultCharsPerToken
@@ -174,7 +175,7 @@ type scriptHost struct {
 }
 
 func (a *Agent) withScriptCalls(ctx context.Context, iter int, span *runtrace.Span, profile model.Profile) (context.Context, *scriptHost) {
-	if !profile.ScriptTools {
+	if !profile.AllowsTool(scriptGate) {
 		return ctx, nil
 	}
 	h := &scriptHost{a: a, iter: iter, span: span, profile: profile}
@@ -280,7 +281,7 @@ func (r *scriptRun) keep(ctx context.Context, br ToolCallResult) {
 }
 
 func (a *Agent) scriptStubs(tools []model.ToolSpec, profile model.Profile) []model.ToolSpec {
-	if !profile.ScriptTools {
+	if !profile.AllowsTool(scriptGate) {
 		return tools
 	}
 	for i, t := range tools {

@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -153,6 +154,9 @@ func (h *head) String() string {
 }
 
 func executable() (string, error) {
+	if _, err := os.Stat("/proc/self/exe"); err == nil && runtime.GOOS == "linux" {
+		return "/proc/self/exe", nil
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		return "", fmt.Errorf("tool_script cannot find Tenant's own program to run the script: %w", err)

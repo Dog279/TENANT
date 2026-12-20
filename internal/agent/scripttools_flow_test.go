@@ -138,3 +138,35 @@ func TestTheScriptLearnsWhichToolsReturnAShape(t *testing.T) {
 		t.Fatalf("a plain tool is missing from %v", d.got)
 	}
 }
+
+func TestAScriptsCallIsNeverTheOperators(t *testing.T) {
+	op := agent.ByOperator(context.Background())
+	if !agent.FromOperator(op) || agent.FromOperator(agent.MarkFromScript(op)) {
+		t.Fatal("a script's context under an operator's turn counts as the operator's")
+	}
+}
+
+func TestTheGateNotTheFlagOffersToolScript(t *testing.T) {
+	d := &namesDisp{}
+	a, fake, _, _ := buildAgentFull(t, model.Profile{}, []model.ToolSpec{scriptSpec, readSpec("os_read_file")}, d, nil, nil, func(c *agent.Config) {
+		p, _ := c.Router.ForRole(model.RolePlanner)
+		p.ScriptTools = false
+		p.Capabilities = map[string]any{"script_tools": true}
+		_ = c.Router.SetProfiles([]model.Profile{p})
+	})
+	var desc string
+	n := 0
+	fake.GenerateFn = func(_ context.Context, req model.GenerateRequest) (*model.GenerateResponse, error) {
+		if n++; n == 1 {
+			desc = scriptDescription(req)
+			return &model.GenerateResponse{ToolCalls: []model.ToolCall{call("s", "tool_script", map[string]any{"code": "..."})}, FinishReason: "tool_calls"}, nil
+		}
+		return &model.GenerateResponse{Text: "done", FinishReason: "stop"}, nil
+	}
+	if _, err := a.Turn(context.Background(), agent.TurnRequest{UserQuery: "go"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(desc, "Tools a script can call") || d.got == nil {
+		t.Fatalf("with the gate on by capability: stubs %v, a caller %v", strings.Contains(desc, "Tools a script can call"), d.got != nil)
+	}
+}
