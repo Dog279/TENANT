@@ -19,8 +19,10 @@ Releases page.
   same approval prompt per call with the call's real arguments, marked "[from a script]"
   on every surface (terminal, dashboard, Discord card, iMessage), the same allow rules,
   the same data-flow check and the same exec profile; a turn's operator origin carries
-  into its script's calls. Calls that ran before a script stopped are not undone, and the
-  error result names them. `tool_script` itself, `tool_search`, `load_tool` and
+  into its script's calls. Nothing a script reads leaves the data-flow window while its
+  model step runs, and an approval's records say when a script made the call (`caller`
+  on Security events 4101 to 4105, `via` in the run record). Calls that ran before a
+  script stopped are not undone, and the error result names them. `tool_script` itself, `tool_search`, `load_tool` and
   `ui_render` answer "call this tool directly". At most 50 calls are allowed per model
   step, across all its scripts. Each script runs in a child process of Tenant with an
   empty environment, for at most 2 minutes of its own running time (time waiting on an
