@@ -16,7 +16,7 @@ import (
 	"tenant/internal/memory/working"
 	"tenant/internal/model"
 	"tenant/internal/model/testllm"
-	"tenant/internal/toolmux"
+	"tenant/internal/script"
 )
 
 func evalHarnessWith(t *testing.T, config string) *eval.Harness {
@@ -40,26 +40,24 @@ func evalHarnessWith(t *testing.T, config string) *eval.Harness {
 	return h
 }
 
-func TestEvalOffersOSPythonOnlyWithScriptTools(t *testing.T) {
-	_, sbErr := readyBackend(context.Background(), "restricted")
-	_, pyErr := hostPython()
-	ready := sbErr == nil && pyErr == nil
-	if _, on := evalHarnessWith(t, `{"script_tools": true}`).AvailableTools["os_python"]; on != ready {
-		t.Fatalf("with script_tools on, os_python offered = %v; the confined sandbox and python3 ready = %v", on, ready)
+func TestEvalOffersToolScriptOnlyWithScriptTools(t *testing.T) {
+	if _, on := evalHarnessWith(t, `{"script_tools": true}`).AvailableTools[script.ToolName]; !on {
+		t.Fatal("with script_tools on, the eval does not offer tool_script")
 	}
 	off := evalHarnessWith(t, `{}`).AvailableTools
-	if _, on := off["os_python"]; on {
-		t.Fatal("without script_tools, the eval offers os_python: the OFF runs changed")
+	if _, on := off[script.ToolName]; on {
+		t.Fatal("without script_tools, the eval offers tool_script: the OFF runs changed")
 	}
 	if _, ok := off["fixture_warehouse_list"]; !ok {
 		t.Fatal("the tool-loop fixtures are missing")
 	}
 }
 
-func TestEvalScriptCallsReachFixturesAndAreCounted(t *testing.T) {
+func TestEvalScriptCallsReachFixturesThroughTheRealRunner(t *testing.T) {
+	bin := protectTestBinary(t)
 	ctx := context.Background()
 	mux := newToolMux()
-	mux.Add("os", toolmux.Stub{Specs: []model.ToolSpec{pythonStubSpec()}})
+	mux.Add("script", script.Dispatcher{Exe: bin})
 	surface, fixtures, closeTools, err := withToolLoopFixtures(ctx, eval.SubsetToolLoop, evalBaseSurface(mux, true), func() {})
 	if err != nil {
 		t.Fatal(err)
@@ -81,37 +79,25 @@ func TestEvalScriptCallsReachFixturesAndAreCounted(t *testing.T) {
 		}
 	}
 	router := model.NewRouter(reg, nil)
-	if p, err := router.ForRole(model.RolePlanner); err != nil || !p.ScriptTools {
-		t.Fatal("the planner's script_tools is not seen")
+	code := func(c string) json.RawMessage {
+		raw, _ := json.Marshal(map[string]string{"code": c})
+		return raw
 	}
 	fake := testllm.New()
 	fake.GenerateFn = func(context.Context, model.GenerateRequest) (*model.GenerateResponse, error) {
-		if len(fake.Generated) == 1 {
-			return &model.GenerateResponse{ToolCalls: []model.ToolCall{{ID: "py", Name: "os_python", Arguments: json.RawMessage(`{"code":"..."}`)}}, FinishReason: "tool_calls"}, nil
+		switch len(fake.Generated) {
+		case 1:
+			return &model.GenerateResponse{ToolCalls: []model.ToolCall{
+				{ID: "s1", Name: script.ToolName, Arguments: code("a = fixture_warehouse_list()\nb = fixture_warehouse_list()\nprint(len(a) == len(b), type(a))")},
+				{ID: "s2", Name: script.ToolName, Arguments: code("for x in [1]\n    print(x)")},
+				{ID: "s3", Name: script.ToolName, Arguments: code("print('printed before')\ntool_script(code='print(1)')")},
+			}, FinishReason: "tool_calls"}, nil
 		}
 		return &model.GenerateResponse{Text: "done", FinishReason: "stop"}, nil
 	}
 	router.RegisterBackend("fake", func(context.Context, model.Profile, *slog.Logger) (any, error) { return fake, nil })
-	var got []string
-	disp := agent.DispatcherFunc(func(ctx context.Context, call model.ToolCall) (string, bool, error) {
-		if call.Name != "os_python" {
-			return tr.disp.Dispatch(ctx, call)
-		}
-		run := model.OpenScriptCalls(ctx)
-		if _, failed := run(ctx, "os_exec", json.RawMessage(`{"command":"true"}`)); !failed {
-			return "os_exec ran from a script", true, nil
-		}
-		for range 2 {
-			out, failed := run(ctx, "fixture_warehouse_list", json.RawMessage(`{}`))
-			if failed {
-				return out, true, nil
-			}
-			got = append(got, out)
-		}
-		return "printed", false, nil
-	})
 	ag, err := agent.New(agent.Config{AgentID: "eval-st", SessionID: "s", Router: router, Working: working.New(), Archive: arc,
-		Episodic: tr.es, Semantic: tr.ss, Tools: tr.tools, Dispatcher: disp, ScriptAlso: fixtures.names})
+		Episodic: tr.es, Semantic: tr.ss, Tools: tr.tools, Dispatcher: tr.disp, ScriptAlso: fixtures.names})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,33 +105,37 @@ func TestEvalScriptCallsReachFixturesAndAreCounted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 2 {
-		t.Fatalf("the script's fixture calls: %q", got)
+	results := map[string]string{}
+	for _, m := range fake.Generated[1].Messages {
+		if m.Role == "tool" {
+			results[m.ToolCallID] = m.Content
+		}
+	}
+	if !strings.HasPrefix(results["s1"], "True ") || !strings.HasPrefix(results["s2"], script.LanguageError) || !strings.Contains(results["s3"], "call this tool directly") {
+		t.Fatalf("the scripts answered %q", results)
 	}
 	desc := ""
 	for _, s := range fake.Generated[0].Tools {
-		if s.Name == "os_python" {
+		if s.Name == script.ToolName {
 			desc = s.Description
 		}
 	}
-	if !strings.Contains(desc, "tenant.call(name, **args)") || !strings.Contains(desc, "fixture_warehouse_list(") {
-		t.Fatalf("the offered os_python lacks the stubs:\n%s", desc)
+	if !strings.Contains(desc, "Tools a script can call") || !strings.Contains(desc, "fixture_warehouse_list(") {
+		t.Fatalf("the offered tool_script lacks the stubs:\n%s", desc)
 	}
 	st := turnStats(ctx, res, nil)
-	if st.ScriptCalls != 2 || st.ScriptRefused != 1 || st.ToolCalls != 3 || st.ToolCallsByName["fixture_warehouse_list"] != 2 ||
-		st.ToolCallsByName["os_python"] != 1 || st.ToolCallsByName["os_exec"] != 0 {
+	if st.ScriptCalls != 2 || st.ScriptSyntaxErrors != 1 || st.ToolCallsByName["fixture_warehouse_list"] != 2 || st.ToolCallsByName[script.ToolName] != 3 {
 		t.Fatalf("stats = %+v", st)
 	}
-	for _, c := range ranCalls(res) {
-		if c.Tool == "os_exec" {
-			t.Fatal("the scorer is given a script call that did not run")
-		}
+	if len(st.ScriptErrors) != 2 || !strings.HasPrefix(st.ScriptErrors[0], script.LanguageError) ||
+		!strings.HasPrefix(st.ScriptErrors[1], script.ErrorMark) || strings.Contains(st.ScriptErrors[1], "printed before") ||
+		!strings.Contains(st.ScriptErrors[1], "call this tool directly") {
+		t.Fatalf("script_errors = %q", st.ScriptErrors)
 	}
-	if n := len(ranCalls(res)); n != 3 {
-		t.Fatalf("the scorer is given %d calls, want 3", n)
+	if raw, _ := json.Marshal(st); !strings.Contains(string(raw), `"script_errors":["`) {
+		t.Fatalf("the report's JSON: %s", raw)
 	}
-}
-
-func pythonStubSpec() model.ToolSpec {
-	return model.ToolSpec{Name: "os_python", Description: "Run Python.", Parameters: json.RawMessage(`{"type":"object","properties":{"code":{"type":"string"}},"required":["code"]}`), Gated: true, Outbound: true}
+	if n := len(ranCalls(res)); n != 5 || st.ScriptRefused != 1 {
+		t.Fatalf("the scorer is given %d calls, %d refused; want 5 and 1", n, st.ScriptRefused)
+	}
 }

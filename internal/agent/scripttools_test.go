@@ -28,8 +28,9 @@ func (d *scriptDisp) Dispatch(ctx context.Context, call model.ToolCall) (string,
 	d.mu.Lock()
 	d.ran = append(d.ran, call.Name)
 	d.mu.Unlock()
-	if call.Name == "os_python" {
-		return d.script(ctx, model.OpenScriptCalls(ctx)), false, nil
+	if call.Name == "tool_script" {
+		call, _ := model.OpenScriptCalls(ctx)
+		return d.script(ctx, call), false, nil
 	}
 	if d.extra != nil {
 		return d.extra(ctx, call)
@@ -46,7 +47,7 @@ func (d *scriptDisp) names() string {
 	return strings.Join(d.ran, ",")
 }
 
-var pythonSpec = model.ToolSpec{Name: "os_python", Description: "Run Python code.", Parameters: json.RawMessage(`{"type":"object","properties":{"code":{"type":"string"}},"required":["code"]}`), Gated: true, Outbound: true}
+var scriptSpec = model.ToolSpec{Name: "tool_script", Description: "Run a script.", Parameters: json.RawMessage(`{"type":"object","properties":{"code":{"type":"string"}},"required":["code"]}`), Gate: "script_tools"}
 
 func readSpec(name string) model.ToolSpec {
 	return model.ToolSpec{Name: name, Description: "read " + name, Parameters: json.RawMessage(`{"type":"object","properties":{"key":{"type":"string"}}}`)}
@@ -75,7 +76,7 @@ func runScripts(t *testing.T, on bool, tools []model.ToolSpec, d *scriptDisp, sc
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = runs.Close() })
-	a, fake, _, _ := buildAgentFull(t, model.Profile{}, append([]model.ToolSpec{pythonSpec}, tools...), d, nil, runs, func(c *agent.Config) {
+	a, fake, _, _ := buildAgentFull(t, model.Profile{}, append([]model.ToolSpec{scriptSpec}, tools...), d, nil, runs, func(c *agent.Config) {
 		p, err := c.Router.ForRole(model.RolePlanner)
 		if err != nil {
 			t.Fatal(err)
@@ -94,9 +95,9 @@ func runScripts(t *testing.T, on bool, tools []model.ToolSpec, d *scriptDisp, sc
 		n := len(reqs)
 		mu.Unlock()
 		if n == 1 {
-			calls := []model.ToolCall{call("py", "os_python", map[string]any{"code": "..."})}
+			calls := []model.ToolCall{call("py", "tool_script", map[string]any{"code": "..."})}
 			for i := 2; i <= scripts; i++ {
-				calls = append(calls, call(fmt.Sprintf("py%d", i), "os_python", map[string]any{"code": fmt.Sprint(i)}))
+				calls = append(calls, call(fmt.Sprintf("py%d", i), "tool_script", map[string]any{"code": fmt.Sprint(i)}))
 			}
 			return &model.GenerateResponse{ToolCalls: calls, FinishReason: "tool_calls"}, nil
 		}
@@ -109,9 +110,9 @@ func runScripts(t *testing.T, on bool, tools []model.ToolSpec, d *scriptDisp, sc
 	return scriptTurn{res: res, reqs: reqs, runs: runs}
 }
 
-func pyDescription(req model.GenerateRequest) string {
+func scriptDescription(req model.GenerateRequest) string {
 	for _, t := range req.Tools {
-		if t.Name == "os_python" {
+		if t.Name == "tool_script" {
 			return t.Description
 		}
 	}
@@ -141,7 +142,7 @@ func TestScriptMakesThreeReadOnlyCallsInOneStep(t *testing.T) {
 		return "printed: " + strings.Join(got, " ")
 	}}
 	st := runScriptTurn(t, true, []model.ToolSpec{readSpec("os_read_file"), readSpec("wiki_list"), readSpec("recall")}, d)
-	if d.names() != "os_python,os_read_file,wiki_list,recall" {
+	if d.names() != "tool_script,os_read_file,wiki_list,recall" {
 		t.Fatalf("dispatched %q", d.names())
 	}
 	if len(st.reqs) != 2 {
@@ -150,14 +151,14 @@ func TestScriptMakesThreeReadOnlyCallsInOneStep(t *testing.T) {
 	if msg := toolMessage(st.reqs[1], "py"); msg != `printed: {"n": 1} ok wiki_list ok recall` {
 		t.Fatalf("the model saw %q, want only what the script printed", msg)
 	}
-	desc := pyDescription(st.reqs[0])
-	for _, want := range []string{"tenant.call(name, **args)", "os_read_file(key?: str)", "recall(key?: str)"} {
+	desc := scriptDescription(st.reqs[0])
+	for _, want := range []string{"Tools a script can call", "os_read_file(key?: str) -> text", "recall(key?: str) -> text"} {
 		if !strings.Contains(desc, want) {
-			t.Errorf("os_python's description lacks %q:\n%s", want, desc)
+			t.Errorf("tool_script's description lacks %q:\n%s", want, desc)
 		}
 	}
-	if strings.Contains(desc, "os_python(") {
-		t.Errorf("os_python is offered to its own scripts:\n%s", desc)
+	if strings.Contains(desc, "tool_script(") {
+		t.Errorf("tool_script is offered to its own scripts:\n%s", desc)
 	}
 	run, err := st.runs.Get(context.Background(), st.res.TraceID)
 	if err != nil {
@@ -167,7 +168,7 @@ func TestScriptMakesThreeReadOnlyCallsInOneStep(t *testing.T) {
 	for _, c := range run.ToolCalls {
 		vias[c.Name] = c.Via
 	}
-	if len(run.ToolCalls) != 4 || vias["os_python"] != "" || vias["os_read_file"] != "script" || vias["recall"] != "script" {
+	if len(run.ToolCalls) != 4 || vias["tool_script"] != "" || vias["os_read_file"] != "script" || vias["recall"] != "script" {
 		t.Fatalf("the run record: %+v", run.ToolCalls)
 	}
 	if len(st.res.ToolTrace) != 4 {
@@ -192,7 +193,7 @@ func TestScriptMakesThreeReadOnlyCallsInOneStep(t *testing.T) {
 func TestScriptGatedAndNeverToolsAreNotRun(t *testing.T) {
 	var outs []string
 	d := &scriptDisp{script: func(ctx context.Context, call model.ScriptCaller) string {
-		for _, name := range []string{"write_x", "os_exec", "os_python", "tool_search", "spawn_agent", "web_search", "wiki_links"} {
+		for _, name := range []string{"write_x", "os_exec", "tool_script", "tool_search", "spawn_agent", "web_search", "wiki_links"} {
 			out, failed := call(ctx, name, json.RawMessage(`{}`))
 			outs = append(outs, fmt.Sprintf("%v %s", failed, out))
 		}
@@ -203,7 +204,7 @@ func TestScriptGatedAndNeverToolsAreNotRun(t *testing.T) {
 		{Name: "spawn_agent", Parameters: json.RawMessage(`{}`)}, {Name: "web_search", Parameters: json.RawMessage(`{}`)},
 		{Name: "wiki_links", Parameters: json.RawMessage(`{}`), Outbound: true}}
 	st := runScriptTurn(t, true, tools, d)
-	if d.names() != "os_python" {
+	if d.names() != "tool_script" {
 		t.Fatalf("a gated tool ran from a script: %q", d.names())
 	}
 	for i, out := range outs {
@@ -224,7 +225,7 @@ func TestScriptGatedAndNeverToolsAreNotRun(t *testing.T) {
 	if denied != len(outs) || len(st.res.ToolTrace) != len(outs)+1 {
 		t.Fatalf("%d refusals in the run record, %d in the trace, want %d: %+v", denied, len(st.res.ToolTrace)-1, len(outs), run.ToolCalls)
 	}
-	desc := pyDescription(st.reqs[0])
+	desc := scriptDescription(st.reqs[0])
 	if strings.Contains(desc, "write_x") || strings.Contains(desc, "tool_search(") || strings.Contains(desc, "spawn_agent") || strings.Contains(desc, "wiki_links") {
 		t.Errorf("the description offers a tool a script cannot call:\n%s", desc)
 	}
@@ -283,14 +284,14 @@ func TestScriptThatReadTrackedDataLabelsItsResultAndCannotSend(t *testing.T) {
 	secret.ResultLabels = []model.InfoFlowLabel{{Sensitivity: model.SensitivitySensitive, Provenance: model.ProvenanceLocalFile}}
 	sink := model.ToolSpec{Name: "post_out", Parameters: json.RawMessage(`{"type":"object","properties":{"body":{"type":"string"}}}`), Outbound: true}
 	st := runScriptTurn(t, true, []model.ToolSpec{secret, sink}, d)
-	if d.names() != "os_python,os_read_file" {
+	if d.names() != "tool_script,os_read_file" {
 		t.Fatalf("dispatched %q: the outbound call ran", d.names())
 	}
 	if !strings.HasPrefix(sent, "true ") || !strings.Contains(sent, "call this tool directly") {
 		t.Fatalf("the outbound call answered %q", sent)
 	}
 	for _, br := range st.res.ToolTrace {
-		if br.Call.Name == "os_python" && len(br.Labels) == 0 {
+		if br.Call.Name == "tool_script" && len(br.Labels) == 0 {
 			t.Fatalf("the script's own result does not carry what it read: %+v", br)
 		}
 	}
@@ -304,7 +305,7 @@ func TestScriptCannotReachBeyondTheTurnsRegistry(t *testing.T) {
 		return "done"
 	}}
 	st := runScriptTurn(t, true, []model.ToolSpec{readSpec("os_read_file")}, d)
-	if d.names() != "os_python" || !strings.Contains(out, `unknown tool "hidden_tool"`) {
+	if d.names() != "tool_script" || !strings.Contains(out, `unknown tool "hidden_tool"`) {
 		t.Fatalf("dispatched %q, answered %q", d.names(), out)
 	}
 	run, err := st.runs.Get(context.Background(), st.res.TraceID)
@@ -316,18 +317,23 @@ func TestScriptCannotReachBeyondTheTurnsRegistry(t *testing.T) {
 	}
 }
 
-func TestScriptCallsOffReachNothing(t *testing.T) {
-	opened := true
-	d := &scriptDisp{script: func(_ context.Context, call model.ScriptCaller) string {
-		opened = call != nil
+func TestScriptToolOffIsNotOfferedAndRefused(t *testing.T) {
+	ran := false
+	d := &scriptDisp{script: func(context.Context, model.ScriptCaller) string {
+		ran = true
 		return "done"
 	}}
 	st := runScriptTurn(t, false, []model.ToolSpec{readSpec("os_read_file")}, d)
-	if opened {
-		t.Fatal("with the trial off, os_python got a caller")
+	if ran {
+		t.Fatal("with script_tools off, tool_script ran")
 	}
-	if desc := pyDescription(st.reqs[0]); desc != pythonSpec.Description {
-		t.Fatalf("with the trial off, the description changed: %q", desc)
+	for _, tool := range st.reqs[0].Tools {
+		if tool.Name == "tool_script" {
+			t.Fatal("with script_tools off, tool_script is offered")
+		}
+	}
+	if msg := toolMessage(st.reqs[1], "py"); !strings.Contains(msg, "not available for the current model") {
+		t.Fatalf("with script_tools off, a call to tool_script answered %q", msg)
 	}
 }
 

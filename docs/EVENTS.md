@@ -8157,6 +8157,7 @@ Writes the `turns` log.
 | [2110](#turns-2110) | warning | Images | `An image from {tool} was not attached: {err}` |
 | [2111](#turns-2111) | warning | Judge | `judge unavailable; answers go out unchecked` |
 | [2112](#turns-2112) | warning | Tool call | `One reply asked for {calls} tool calls; {repeats} repeats and {over} past the ceiling of {limit} were answered without running` |
+| [2113](#turns-2113) | warning | Tool call | `A tool_script runner stopped on its {reason} after {duration}` |
 | [2201](#turns-2201) | warning | Turn gate | `Turn from {source} refused: {err}` |
 | [3001](#turns-3001) | error | Turn | `turn error` |
 | [3101](#turns-3101) | error | Tool call | `Tool {tool} failed after {duration}` |
@@ -8272,9 +8273,9 @@ Writes the `turns` log.
 - **Fields:** `agent`, `iter`, `tool`, `duration`, `host`, `via`
 - **Find it:** `provider:turns id:1101`
 
-**What it means.** A tool call returned. Its arguments and result are in the diagnostic channel (turns 9001 and 9002). host names the fleet machine a fleet_* call worked on; via is script for a call a script run by os_python made (TEN-689).
+**What it means.** A tool call returned. Its arguments and result are in the diagnostic channel (turns 9001 and 9002). host names the fleet machine a fleet_* call worked on; via is script for a call a tool_script script made (TEN-689, TEN-715).
 
-**Why it happens.** The model called a tool, or a script run by os_python did.
+**Why it happens.** The model called a tool, or a tool_script script did.
 
 **What to do.** None. A tool that is often slow shows here first.
 
@@ -8530,6 +8531,20 @@ Writes the `turns` log.
 
 **What to do.** None when the turn goes on. If it repeats, look at the reply in the turn's tool events; a stronger planner usually avoids it.
 
+### turns 2113
+
+`A tool_script runner stopped on its {reason} after {duration}`
+
+- **Level:** warning · **Channel:** operational · **Task:** Tool call · **Log:** turns
+- **Fields:** `reason`, `duration`, `error`
+- **Find it:** `provider:turns id:2113`
+
+**What it means.** The child process that runs one tool_script script ended before the script finished (TEN-715): reason is the time limit (2 minutes), the memory limit (1 GB allocated in total; the runner frees nothing while a script runs, so a script that builds many large values reaches it even if it keeps little), an oversized line (a line over 4 MiB from the runner) or a crash; error holds what the runner wrote to its error stream. The model got an error as the tool's result.
+
+**Why it happens.** The script looped or waited on a slow tool past the time limit, allocated more than 1 GB in total (one large value, or many in a loop), or the runner crashed (a recursion too deep for its stack, or a bug).
+
+**What to do.** None when it is rare: the model sees the error and can try a smaller script. A crash that repeats is a bug; the error field says where.
+
 ### turns 2201
 
 `Turn from {source} refused: {err}`
@@ -8566,7 +8581,7 @@ Writes the `turns` log.
 - **Fields:** `agent`, `iter`, `tool`, `duration`, `error`, `host`, `via`
 - **Find it:** `provider:turns id:3101`
 
-**What it means.** A tool call returned an error. The model gets the error and usually tries something else; the result is in the diagnostic channel (turns 9003), and error holds a failure outside the tool itself. host names the fleet machine a fleet_* call worked on; via is script for a call a script run by os_python made (TEN-689).
+**What it means.** A tool call returned an error. The model gets the error and usually tries something else; the result is in the diagnostic channel (turns 9003), and error holds a failure outside the tool itself. host names the fleet machine a fleet_* call worked on; via is script for a call a tool_script script made (TEN-689, TEN-715).
 
 **Why it happens.** The tool refused its arguments, its service failed, or the tool is broken.
 

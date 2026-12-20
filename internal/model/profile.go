@@ -97,7 +97,8 @@ func (p Profile) WritableBudget() int {
 const recallHeuristicBudget = 32768
 
 var gateHeuristics = map[string]func(Profile) bool{
-	"recall": func(p Profile) bool { return p.WritableBudget() >= recallHeuristicBudget },
+	"recall":       func(p Profile) bool { return p.WritableBudget() >= recallHeuristicBudget },
+	"script_tools": func(p Profile) bool { return p.ScriptTools },
 }
 
 func (p Profile) GateKnown(gate string) bool {

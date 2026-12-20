@@ -19,6 +19,7 @@ var execMethods = map[string]bool{"Start": true, "Run": true, "Output": true, "C
 var calledInsideOrdinary = map[string]bool{
 	"internal/sandbox/process.go:startProcessHere":    true,
 	"internal/mcp/transport/stdio.go:newStdioProcess": true,
+	"internal/script/run.go:start":                    true,
 }
 
 var notCommands = map[string]bool{

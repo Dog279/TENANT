@@ -122,8 +122,8 @@ var FinalAnswer = Turns.Event(1005, event.Info, "Turn", "final response", "agent
 		"None.")
 
 var ToolDone = Turns.Event(1101, event.Info, "Tool call", "Tool {tool} finished in {duration}", "agent", "iter", "tool", "duration", "host", "via").
-	Doc("A tool call returned. Its arguments and result are in the diagnostic channel (turns 9001 and 9002). host names the fleet machine a fleet_* call worked on; via is script for a call a script run by os_python made (TEN-689).",
-		"The model called a tool, or a script run by os_python did.",
+	Doc("A tool call returned. Its arguments and result are in the diagnostic channel (turns 9001 and 9002). host names the fleet machine a fleet_* call worked on; via is script for a call a tool_script script made (TEN-689, TEN-715).",
+		"The model called a tool, or a tool_script script did.",
 		"None. A tool that is often slow shows here first.")
 
 var Compacted = Turns.Event(1201, event.Info, "Compaction", "working set compacted", "text").
@@ -207,7 +207,7 @@ var TurnError = Turns.Event(3001, event.Error, "Turn", "turn error", "agent", "i
 		"Read the error; the model log usually has the backend's side. A turn that ends on it also has a turn fail (turns 1).")
 
 var ToolFailed = Turns.Event(3101, event.Error, "Tool call", "Tool {tool} failed after {duration}", "agent", "iter", "tool", "duration", "error", "host", "via").
-	Doc("A tool call returned an error. The model gets the error and usually tries something else; the result is in the diagnostic channel (turns 9003), and error holds a failure outside the tool itself. host names the fleet machine a fleet_* call worked on; via is script for a call a script run by os_python made (TEN-689).",
+	Doc("A tool call returned an error. The model gets the error and usually tries something else; the result is in the diagnostic channel (turns 9003), and error holds a failure outside the tool itself. host names the fleet machine a fleet_* call worked on; via is script for a call a tool_script script made (TEN-689, TEN-715).",
 		"The tool refused its arguments, its service failed, or the tool is broken.",
 		"None when the turn recovers. A tool that fails every time needs its configuration or its service checked.")
 
@@ -255,6 +255,11 @@ var ReplyCallsTrimmed = Turns.Event(2112, event.Warning, "Tool call", "One reply
 	Doc("A single model reply held calls identical to an earlier one in that reply (same tool, same arguments), or more calls than the ceiling (32, or max_parallel_tools if higher). Each repeat ran once; every call not run got a one-line note as its result (TEN-695).",
 		"The model looped inside one reply, emitting the same call over and over, or fanned out far wider than a task needs.",
 		"None when the turn goes on. If it repeats, look at the reply in the turn's tool events; a stronger planner usually avoids it.")
+
+var ScriptRunnerStopped = Turns.Event(2113, event.Warning, "Tool call", "A tool_script runner stopped on its {reason} after {duration}", "reason", "duration", "error").
+	Doc("The child process that runs one tool_script script ended before the script finished (TEN-715): reason is the time limit (2 minutes), the memory limit (1 GB allocated in total; the runner frees nothing while a script runs, so a script that builds many large values reaches it even if it keeps little), an oversized line (a line over 4 MiB from the runner) or a crash; error holds what the runner wrote to its error stream. The model got an error as the tool's result.",
+		"The script looped or waited on a slow tool past the time limit, allocated more than 1 GB in total (one large value, or many in a loop), or the runner crashed (a recursion too deep for its stack, or a bug).",
+		"None when it is rare: the model sees the error and can try a smaller script. A crash that repeats is a bug; the error field says where.")
 
 var JudgeUnavailable = Turns.Event(2111, event.Warning, "Judge", "judge unavailable; answers go out unchecked", "agent", "text").
 	Doc("A judge call failed, so the turn's answer went out without a check (TEN-510); judging pauses for a minute. Logged once per outage, not every turn.",

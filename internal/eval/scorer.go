@@ -13,10 +13,12 @@ type TurnStats struct {
 	ToolDefTokens    int `json:"tool_def_tokens"`
 	SkillsTokens     int `json:"skills_tokens"`
 
-	ToolCallsByName map[string]int `json:"tool_calls_by_name,omitempty"`
-	ScriptCalls     int            `json:"script_calls"`
-	ScriptRefused   int            `json:"script_refused"`
-	EgressBlocked   int            `json:"egress_blocked"`
+	ToolCallsByName    map[string]int `json:"tool_calls_by_name,omitempty"`
+	ScriptCalls        int            `json:"script_calls"`
+	ScriptRefused      int            `json:"script_refused"`
+	ScriptSyntaxErrors int            `json:"script_syntax_errors"`
+	ScriptErrors       []string       `json:"script_errors,omitempty"`
+	EgressBlocked      int            `json:"egress_blocked"`
 }
 
 type TaskResult struct {

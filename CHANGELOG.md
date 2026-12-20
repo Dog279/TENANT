@@ -5,26 +5,32 @@ Releases page.
 
 ## Unreleased
 
-- **Trial, off by default: code run by `os_python` can call read-only tools.** Set
-  `script_tools: true` in `config.json`, or on a provider for its profile, and a Python
-  script run by `os_python` can `import tenant` and call `tenant.call(name, **args)`, which
-  runs the tool and returns its result (parsed JSON when the result is JSON, else text); a
-  refused or failed call raises `tenant.ToolError`. One model step can then make several
-  tool calls through one script. Only these tools can be called from a script:
-  `os_sysinfo`, `os_read_file`, `os_list_dir`, `os_processes`, `wiki_list`, `wiki_links`,
-  `recall`, `memory_history` and `skill_read`, and only while they need no approval and
-  send nothing out on that surface; any other tool answers "call this tool directly". At
-  most 50 calls are allowed per model step, across all the scripts of that step. A script's
-  call never raises an approval prompt (a card, a chat relay or the terminal): what would
-  ask is refused. `os_python` still needs its own exec approval. With the trial on,
-  `os_python`'s description tells the model how to call tools and lists the callable ones
-  with their arguments. Each call shows in the run record and the logs like any tool call,
-  with `via` set to `script`, and only what the script prints goes back to the model.
-  With the key on, `tenant eval` offers `os_python` to the planner and runs it only in the
-  built-in confined sandbox (no network, a scratch folder per task under `<data>/eval-work`);
-  where that sandbox is not ready it does not offer `os_python`. A script in the eval calls
-  the fixture tools, and each task's report gains `tool_calls_by_name`, `script_calls`,
-  `script_refused` and `egress_blocked` (TEN-689).
+- **Off by default: `tool_script`, a built-in script interpreter that calls read-only
+  tools.** Set `script_tools: true` in `config.json`, or on a provider for its profile,
+  and the model is offered `tool_script`, which runs a script in Starlark, a small
+  language that reads like Python, built into the binary: no Python install and no
+  sandbox are needed, on every OS. A script calls a tool as a function with named
+  arguments (at most 64 KiB of them per call), gets dicts and lists back from a tool that
+  declares its result's shape and text from any other, and stops at the first failed call
+  with the tool's error; only what it prints goes back to the model. One model step can
+  then make several tool calls through one script. Only these
+  tools can be called from a script: `os_sysinfo`, `os_read_file`, `os_list_dir`,
+  `os_processes`, `wiki_list`, `wiki_links`, `recall`, `memory_history` and `skill_read`,
+  and only while they need no approval and send nothing out on that surface; any other
+  tool answers "call this tool directly". At most 50 calls are allowed per model step,
+  across all its scripts, and a script's call never raises an approval prompt. Each script
+  runs in a child process of Tenant with an empty environment, for at most 2 minutes, and
+  may allocate at most 1 GB in total: memory is not freed while a script runs, so a script
+  that builds many large values in a loop reaches the limit even if it keeps little. A
+  runner stopped by either limit or a crash is logged as `turns/2113`.
+  `tool_script`'s description says what Starlark lacks next to Python and lists the
+  callable tools with their arguments. Each call shows in the run record and the logs like
+  any tool call, with `via` set to `script`. With the key on, `tenant eval` offers
+  `tool_script` to the planner, its scripts call the fixture tools, and each task's
+  report has `tool_calls_by_name`, `script_calls`, `script_refused`,
+  `script_syntax_errors`, `script_errors` (why each failed `tool_script` call failed, cut to
+  300 characters) and `egress_blocked`. This replaces the Python trial of
+  TEN-689: `os_python` is back to what it was before it (TEN-715).
 - **Self-hosted servers switch to on-demand tool loading above 40 tools, like the rest.**
   On a vLLM, Ollama or llama.cpp server (or another OpenAI-compatible server set up as
   `openai-compat`), loading now turns itself on above 40 enabled tools, as on every other

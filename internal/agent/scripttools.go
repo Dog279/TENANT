@@ -17,6 +17,8 @@ import (
 
 const (
 	viaScript        = "script"
+	scriptTool       = "tool_script"
+	scriptGate       = "script_tools"
 	scriptCallLimit  = 50
 	scriptStubTokens = 1500
 	scriptStubChars  = scriptStubTokens * toolResultCharsPerToken
@@ -50,7 +52,7 @@ func (a *Agent) EgressBlocked() int64 { return a.egressBlocked.Load() }
 type fromScriptKey struct{}
 
 func MarkFromScript(ctx context.Context) context.Context {
-	return context.WithValue(model.WithScriptCalls(ctx, nil), fromScriptKey{}, true)
+	return context.WithValue(model.WithScriptCalls(ctx, nil, nil), fromScriptKey{}, true)
 }
 
 func FromScript(ctx context.Context) bool {
@@ -176,11 +178,16 @@ type scriptHost struct {
 }
 
 func (a *Agent) withScriptCalls(ctx context.Context, iter int, span *runtrace.Span, profile model.Profile) (context.Context, *scriptHost) {
-	if !profile.ScriptTools {
+	if !profile.AllowsTool(scriptGate) {
 		return ctx, nil
 	}
 	h := &scriptHost{a: a, iter: iter, span: span, profile: profile}
-	return model.WithScriptCalls(ctx, h.open), h
+	all := a.cfg.Tools.All()
+	names := make(map[string]bool, len(all))
+	for _, t := range all {
+		names[t.Name] = len(t.Returns) > 0
+	}
+	return model.WithScriptCalls(ctx, h.open, names), h
 }
 
 func (h *scriptHost) taken() []ToolCallResult {
@@ -277,11 +284,11 @@ func (r *scriptRun) keep(ctx context.Context, br ToolCallResult) {
 }
 
 func (a *Agent) scriptStubs(tools []model.ToolSpec, profile model.Profile) []model.ToolSpec {
-	if !profile.ScriptTools {
+	if !profile.AllowsTool(scriptGate) {
 		return tools
 	}
 	for i, t := range tools {
-		if t.Name == "os_python" {
+		if t.Name == scriptTool {
 			out := append([]model.ToolSpec(nil), tools...)
 			out[i].Description = t.Description + "\n\n" + scriptCallNote(a.cfg.Tools.All(), profile, a.cfg.ScriptAlso)
 			return out
@@ -292,7 +299,7 @@ func (a *Agent) scriptStubs(tools []model.ToolSpec, profile model.Profile) []mod
 
 func scriptCallNote(all []model.ToolSpec, profile model.Profile, also map[string]bool) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "In the code, `import tenant` and `tenant.call(name, **args)` runs one of the tools below and returns its result: parsed JSON when the result is JSON, else text. A refused or failed call raises tenant.ToolError with the tool's error. At most %d calls in one of your steps, across all its scripts; only what the code prints comes back to you. Read files with tenant.call(\"os_read_file\", path=...), not open(): the code's own file access may be confined. Only these read-only tools can be called from code: call any other tool directly.\nCallable tools:", scriptCallLimit)
+	b.WriteString("Tools a script can call, as name(argument: type) -> result; ? marks an optional argument. -> text is a string: json.decode(text) when it holds JSON; any other result shape comes back as dicts and lists. Call any other tool directly, not from a script.\nCallable tools:")
 	var names []string
 	for _, t := range all {
 		if !scriptMay(t, profile, also) {
@@ -355,9 +362,9 @@ func scriptStub(t model.ToolSpec) string {
 	}
 	stub := t.Name + "(" + strings.Join(parts, ", ") + ")"
 	if len(t.Returns) > 0 {
-		stub += " -> " + pyType(t.Returns)
+		return stub + " -> " + pyType(t.Returns)
 	}
-	return stub
+	return stub + " -> text"
 }
 
 func pyType(raw json.RawMessage) string {

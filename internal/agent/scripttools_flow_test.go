@@ -1,0 +1,172 @@
+package agent_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"tenant/internal/agent"
+	"tenant/internal/model"
+)
+
+func runFlowSteps(t *testing.T, d *scriptDisp, steps [][]model.ToolCall) string {
+	t.Helper()
+	secret := readSpec("os_read_file")
+	secret.ResultLabels = []model.InfoFlowLabel{{Sensitivity: model.SensitivitySensitive, Provenance: model.ProvenanceLocalFile}}
+	sink := model.ToolSpec{Name: "post_out", Parameters: json.RawMessage(`{"type":"object","properties":{"body":{"type":"string"}}}`), Outbound: true}
+	a, fake, _, _ := buildAgentFull(t, model.Profile{}, []model.ToolSpec{scriptSpec, secret, sink}, d, nil, nil, func(c *agent.Config) {
+		p, err := c.Router.ForRole(model.RolePlanner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.ScriptTools = true
+		if err := c.Router.SetProfiles([]model.Profile{p}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	n := 0
+	fake.GenerateFn = func(context.Context, model.GenerateRequest) (*model.GenerateResponse, error) {
+		n++
+		if n <= len(steps) {
+			return &model.GenerateResponse{ToolCalls: steps[n-1], FinishReason: "tool_calls"}, nil
+		}
+		return &model.GenerateResponse{Text: "done", FinishReason: "stop"}, nil
+	}
+	if _, err := a.Turn(context.Background(), agent.TurnRequest{UserQuery: "go"}); err != nil {
+		t.Fatal(err)
+	}
+	return d.names()
+}
+
+func readOf(key string) string {
+	var k struct {
+		Key string `json:"key"`
+	}
+	_ = json.Unmarshal([]byte(key), &k)
+	return strings.Repeat(k.Key+"q", 3)
+}
+
+func TestOneScriptsReadsDoNotEvictADirectRead(t *testing.T) {
+	d := &scriptDisp{
+		extra: func(_ context.Context, c model.ToolCall) (string, bool, error) {
+			if c.Name == "os_read_file" {
+				return readOf(string(c.Arguments)), false, nil
+			}
+			return "sent", false, nil
+		},
+		script: func(ctx context.Context, call model.ScriptCaller) string {
+			for i := range 8 {
+				if _, failed := call(ctx, "os_read_file", json.RawMessage(fmt.Sprintf(`{"key":"%c%cfile"}`, 'a'+i, 'k'+i))); failed {
+					return "failed"
+				}
+			}
+			return "read eight files"
+		},
+	}
+	ran := runFlowSteps(t, d, [][]model.ToolCall{
+		{call("r", "os_read_file", map[string]any{"key": "directsecret"})},
+		{call("s", "tool_script", map[string]any{"code": "..."})},
+		{call("o", "post_out", map[string]any{"body": readOf(`{"key":"directsecret"}`)})},
+	})
+	if slices.Contains(strings.Split(ran, ","), "post_out") {
+		t.Fatalf("the direct read was evicted by one script's reads: ran %s", ran)
+	}
+}
+
+type namesDisp struct{ got map[string]bool }
+
+func (d *namesDisp) Dispatch(ctx context.Context, c model.ToolCall) (string, bool, error) {
+	if c.Name == "tool_script" {
+		_, d.got = model.OpenScriptCalls(ctx)
+	}
+	return "ok", false, nil
+}
+
+func TestTheScriptLearnsWhichToolsReturnAShape(t *testing.T) {
+	shaped := readSpec("shaped")
+	shaped.Returns = json.RawMessage(`{"type":"object"}`)
+	d := &namesDisp{}
+	a, fake, _, _ := buildAgentFull(t, model.Profile{}, []model.ToolSpec{scriptSpec, shaped, readSpec("text")}, d, nil, nil, func(c *agent.Config) {
+		p, _ := c.Router.ForRole(model.RolePlanner)
+		p.ScriptTools = true
+		_ = c.Router.SetProfiles([]model.Profile{p})
+	})
+	n := 0
+	fake.GenerateFn = func(context.Context, model.GenerateRequest) (*model.GenerateResponse, error) {
+		if n++; n == 1 {
+			return &model.GenerateResponse{ToolCalls: []model.ToolCall{call("s", "tool_script", map[string]any{"code": "..."})}, FinishReason: "tool_calls"}, nil
+		}
+		return &model.GenerateResponse{Text: "done", FinishReason: "stop"}, nil
+	}
+	if _, err := a.Turn(context.Background(), agent.TurnRequest{UserQuery: "go"}); err != nil {
+		t.Fatal(err)
+	}
+	if !d.got["shaped"] || d.got["text"] {
+		t.Fatalf("the script was told %v", d.got)
+	}
+	if _, ok := d.got["text"]; !ok {
+		t.Fatalf("a plain tool is missing from %v", d.got)
+	}
+}
+
+func TestAScriptsCallIsNeverTheOperators(t *testing.T) {
+	op := agent.ByOperator(context.Background())
+	if !agent.FromOperator(op) || agent.FromOperator(agent.MarkFromScript(op)) {
+		t.Fatal("a script's context under an operator's turn counts as the operator's")
+	}
+}
+
+func TestTheGateNotTheFlagOffersToolScript(t *testing.T) {
+	d := &namesDisp{}
+	a, fake, _, _ := buildAgentFull(t, model.Profile{}, []model.ToolSpec{scriptSpec, readSpec("os_read_file")}, d, nil, nil, func(c *agent.Config) {
+		p, _ := c.Router.ForRole(model.RolePlanner)
+		p.ScriptTools = false
+		p.Capabilities = map[string]any{"script_tools": true}
+		_ = c.Router.SetProfiles([]model.Profile{p})
+	})
+	var desc string
+	n := 0
+	fake.GenerateFn = func(_ context.Context, req model.GenerateRequest) (*model.GenerateResponse, error) {
+		if n++; n == 1 {
+			desc = scriptDescription(req)
+			return &model.GenerateResponse{ToolCalls: []model.ToolCall{call("s", "tool_script", map[string]any{"code": "..."})}, FinishReason: "tool_calls"}, nil
+		}
+		return &model.GenerateResponse{Text: "done", FinishReason: "stop"}, nil
+	}
+	if _, err := a.Turn(context.Background(), agent.TurnRequest{UserQuery: "go"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(desc, "Tools a script can call") || d.got == nil {
+		t.Fatalf("with the gate on by capability: stubs %v, a caller %v", strings.Contains(desc, "Tools a script can call"), d.got != nil)
+	}
+}
+
+func TestAResultReadAgainMovesToTheNewestPlace(t *testing.T) {
+	d := &scriptDisp{extra: func(_ context.Context, c model.ToolCall) (string, bool, error) {
+		if c.Name == "os_read_file" {
+			return readOf(string(c.Arguments)), false, nil
+		}
+		return "sent", false, nil
+	}}
+	read := func(i int, key string) model.ToolCall {
+		return call(fmt.Sprintf("r%d", i), "os_read_file", map[string]any{"key": key})
+	}
+	first := []model.ToolCall{read(0, "directsecret")}
+	for i := range 14 {
+		first = append(first, read(i+1, fmt.Sprintf("%c%cother", 'a'+i, 'k'+i)))
+	}
+	steps := [][]model.ToolCall{first,
+		{read(15, "directsecret"), read(16, "xxlater"), read(17, "yylater")},
+		{call("o", "post_out", map[string]any{"body": readOf(`{"key":"directsecret"}`)})},
+	}
+	ran := runFlowSteps(t, d, steps)
+	if slices.Contains(strings.Split(ran, ","), "post_out") {
+		t.Fatalf("a secret read three results ago is no longer tracked: ran %s", ran)
+	}
+	if n := strings.Count(ran, "os_read_file"); n != 18 {
+		t.Fatalf("%d reads ran, want 18: %s", n, ran)
+	}
+}

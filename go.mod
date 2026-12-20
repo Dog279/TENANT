@@ -19,6 +19,7 @@ require (
 	github.com/mattn/go-isatty v0.0.20
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/pelletier/go-toml/v2 v2.3.1
+	go.starlark.net v0.0.0-20261216210017-a2370b75088e
 	golang.org/x/crypto v0.60.0
 	golang.org/x/oauth2 v0.36.0
 	golang.org/x/sys v0.50.0

@@ -1,0 +1,251 @@
+package script
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"runtime"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"tenant/internal/agent"
+	"tenant/internal/logs/event/eventtest"
+	"tenant/internal/model"
+)
+
+func testRunner(t *testing.T, arg string, limit time.Duration) runner {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return runner{exe: exe, arg: arg, limit: limit}
+}
+
+func noChildLeft(t *testing.T, goroutines int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for runtime.NumGoroutine() > goroutines && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if n := runtime.NumGoroutine(); n > goroutines {
+		t.Errorf("%d goroutines after the run, %d before", n, goroutines)
+	}
+	if runtime.GOOS == "windows" {
+		return
+	}
+	out, err := exec.Command("pgrep", "-P", itoa(os.Getpid())).Output()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return
+	}
+	if err != nil {
+		t.Skipf("pgrep: %v", err)
+	}
+	t.Errorf("a child process is left: %s", out)
+}
+
+func itoa(n int) string {
+	b, _ := json.Marshal(n)
+	return string(b)
+}
+
+func stoppedReasons(rec *eventtest.Recorder) []string {
+	var out []string
+	for _, e := range rec.Events() {
+		if e.Provider != agent.ScriptRunnerStopped.Spec().Provider || e.ID != agent.ScriptRunnerStopped.Spec().ID {
+			continue
+		}
+		for _, f := range e.Data {
+			if f.Key == "reason" {
+				out = append(out, f.Value.(string))
+			}
+		}
+	}
+	return out
+}
+
+func TestARealRunnerRunsAScript(t *testing.T) {
+	before := runtime.NumGoroutine()
+	f := &fakeTools{reply: func(context.Context, string, json.RawMessage) (string, bool) { return `[1, 2, 3]`, false }}
+	got, err := testRunner(t, RunnerArg, time.Minute).run(context.Background(), "t = 0\nfor n in os_list_dir(path='.'):\n    t += n\nprint(t)", map[string]bool{"os_list_dir": true}, f.call)
+	if err != nil || got.Output != "6" || got.Error != "" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	noChildLeft(t, before)
+}
+
+func TestTheMemoryWatchdogStopsTheRunner(t *testing.T) {
+	for _, code := range []string{
+		"x = [0] * (1 << 26)\nprint(len(x))",
+		"s = 'x'\nwhile True:\n    s = s + s",
+		"for i in range(40):\n    s = 'y' * (100 << 20)\nprint('done')",
+	} {
+		rec := eventtest.Capture(t)
+		before := runtime.NumGoroutine()
+		got, err := testRunner(t, RunnerArg, time.Minute).run(context.Background(), code, nil, (&fakeTools{}).call)
+		if err != nil || got.Kind != KindMemory || got.Error != memoryText {
+			t.Fatalf("%q: %+v %v", code, got, err)
+		}
+		if text, failed := got.text(); !failed || !strings.Contains(text, "1 GB in total") || !strings.Contains(text, "smaller pieces") || !strings.Contains(text, "collect lines in a list") {
+			t.Fatalf("the tool's result: %q", text)
+		}
+		if r := stoppedReasons(rec); len(r) != 1 || r[0] != "memory limit" {
+			t.Fatalf("logged %q", r)
+		}
+		noChildLeft(t, before)
+	}
+}
+
+func TestAScriptUnderTheAllocationLimitFinishes(t *testing.T) {
+	got, err := testRunner(t, RunnerArg, time.Minute).run(context.Background(), "s = 'y' * (300 << 20)\nt = [0] * (1 << 20)\nprint(len(s) + len(t))", nil, (&fakeTools{}).call)
+	if err != nil || got.Kind != "" || got.Output != "315621376" {
+		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+func TestTheTimeLimitStopsARunnerWaitingOnATool(t *testing.T) {
+	rec := eventtest.Capture(t)
+	before := runtime.NumGoroutine()
+	f := &fakeTools{reply: func(ctx context.Context, _ string, _ json.RawMessage) (string, bool) {
+		<-ctx.Done()
+		return ctx.Err().Error(), true
+	}}
+	start := time.Now()
+	_, err := testRunner(t, RunnerArg, time.Second).run(context.Background(), "slow()", plain("slow"), f.call)
+	if err == nil || !strings.Contains(err.Error(), "ran longer than 1s") || time.Since(start) > 10*time.Second {
+		t.Fatalf("%v after %s", err, time.Since(start))
+	}
+	if r := stoppedReasons(rec); len(r) != 1 || r[0] != "time limit" {
+		t.Fatalf("logged %q", r)
+	}
+	noChildLeft(t, before)
+}
+
+func TestCancelStopsTheRunner(t *testing.T) {
+	rec := eventtest.Capture(t)
+	before := runtime.NumGoroutine()
+	ctx, cancel := context.WithCancel(context.Background())
+	f := &fakeTools{reply: func(context.Context, string, json.RawMessage) (string, bool) {
+		cancel()
+		return "ok", false
+	}}
+	_, err := testRunner(t, RunnerArg, time.Minute).run(ctx, "started()\nwhile True:\n    pass", plain("started"), f.call)
+	if err == nil || !strings.Contains(err.Error(), "the script was stopped: context canceled") || f.seen() != "started {}" {
+		t.Fatalf("%v, calls %q", err, f.seen())
+	}
+	if r := stoppedReasons(rec); len(r) != 0 {
+		t.Fatalf("a cancel is not a runner failure, logged %q", r)
+	}
+	noChildLeft(t, before)
+}
+
+func TestARunnerThatEndsWithoutAnAnswerIsAnError(t *testing.T) {
+	rec := eventtest.Capture(t)
+	before := runtime.NumGoroutine()
+	_, err := testRunner(t, "__script-crash", time.Minute).run(context.Background(), "print(1)", nil, (&fakeTools{}).call)
+	if err == nil || !strings.Contains(err.Error(), "runner ended without an answer") || !strings.Contains(err.Error(), "panic: the runner broke") {
+		t.Fatalf("%v", err)
+	}
+	if r := stoppedReasons(rec); len(r) != 1 || r[0] != "crash" {
+		t.Fatalf("logged %q", r)
+	}
+	noChildLeft(t, before)
+}
+
+func TestTheRunnerGetsAnEmptyEnvironment(t *testing.T) {
+	t.Setenv("TENANT_SCRIPT_SECRET", "s3cret")
+	_, err := testRunner(t, "__script-env", time.Minute).run(context.Background(), "print(1)", nil, (&fakeTools{}).call)
+	if err == nil || !strings.Contains(err.Error(), "env:") {
+		t.Fatalf("%v", err)
+	}
+	env := err.Error()[strings.Index(err.Error(), "env:"):]
+	if runtime.GOOS != "windows" && env != "env: []" || strings.Contains(env, "s3cret") {
+		t.Fatalf("the runner's environment: %s", env)
+	}
+}
+
+func TestTheToolNeedsAScriptCaller(t *testing.T) {
+	call := model.ToolCall{Name: ToolName, Arguments: json.RawMessage(`{"code":"print(1)"}`)}
+	if out, isErr, err := (Dispatcher{}).Dispatch(context.Background(), call); err != nil || !isErr || !strings.Contains(out, "tool_script is off") {
+		t.Fatalf("%q %v %v", out, isErr, err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeTools{}
+	ctx := model.WithScriptCalls(context.Background(), func(context.Context) model.ScriptCaller { return f.call }, plain("ping"))
+	out, isErr, err := (Dispatcher{Exe: exe}).Dispatch(ctx, model.ToolCall{Name: ToolName, Arguments: json.RawMessage(`{"code":"print(ping(n=1))"}`)})
+	if err != nil || isErr || out != "ok" || f.seen() != `ping {"n":1}` {
+		t.Fatalf("%q %v %v, calls %q", out, isErr, err, f.seen())
+	}
+	out, isErr, _ = (Dispatcher{Exe: exe}).Dispatch(ctx, model.ToolCall{Name: ToolName, Arguments: json.RawMessage(`{"code":"x = 1"}`)})
+	if isErr || !strings.Contains(out, "printed nothing") {
+		t.Fatalf("%q %v", out, isErr)
+	}
+}
+
+func fakeChild(t *testing.T, lines ...string) (*final, *fakeTools, error) {
+	t.Helper()
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	go func() {
+		dec := json.NewDecoder(inR)
+		var req request
+		_ = dec.Decode(&req)
+		for _, l := range lines {
+			if _, err := io.WriteString(outW, l+"\n"); err != nil {
+				return
+			}
+			if strings.HasPrefix(l, `{"call"`) {
+				var r reply
+				_ = dec.Decode(&r)
+				b, _ := json.Marshal(r)
+				_, _ = io.WriteString(outW, `{"done":{"output":`+strconv.Quote(string(b))+`}}`+"\n")
+			}
+		}
+		_ = outW.Close()
+	}()
+	f := &fakeTools{}
+	done, err := talk(context.Background(), inW, outR, request{}, f.call)
+	_ = inW.Close()
+	_ = outR.Close()
+	return done, f, err
+}
+
+func TestTheParentRefusesLargeArgumentsFromTheRunner(t *testing.T) {
+	big := `{"call":{"n":1,"name":"t","args":{"x":"` + strings.Repeat("y", ArgsCap) + `"}}}`
+	done, f, err := fakeChild(t, big)
+	if err != nil || done == nil || !strings.Contains(done.Output, "at most 64 KiB") || !strings.Contains(done.Output, `"failed":true`) || f.seen() != "" {
+		t.Fatalf("%+v %v, calls %q", done, err, f.seen())
+	}
+}
+
+func TestALineOverTheCapIsAClearError(t *testing.T) {
+	_, _, err := fakeChild(t, `{"done":{"output":"`+strings.Repeat("y", lineCap)+`"}}`)
+	if !errors.Is(err, errLineTooLong) {
+		t.Fatalf("%v", err)
+	}
+	if got := stopped(context.Background(), 0, time.Minute, nil, errors.Join(err, errors.New("exit 1")), ""); got.Error() != errLineTooLong.Error() {
+		t.Fatalf("the model is told %q", got)
+	}
+}
+
+func TestOnLinuxTheRunnerIsTheRunningImage(t *testing.T) {
+	exe, err := executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS == "linux" && exe != "/proc/self/exe" {
+		t.Fatalf("on Linux the runner is %s", exe)
+	}
+	if runtime.GOOS != "linux" && exe == "/proc/self/exe" {
+		t.Fatalf("off Linux the runner is %s", exe)
+	}
+}

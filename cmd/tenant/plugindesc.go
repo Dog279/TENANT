@@ -106,7 +106,7 @@ func (e *pluginEnv) gateAllow(flag bool) bool {
 	return flag
 }
 
-var hostToolLabels = []string{"memory", "recall", "skills", "orchestrator", "team", "cron", "connectors", "ui", "fleet", "mcp:*", "peer:*"}
+var hostToolLabels = []string{"memory", "recall", "skills", "orchestrator", "team", "cron", "connectors", "ui", "script", "fleet", "mcp:*", "peer:*"}
 
 var (
 	pluginsOnce sync.Once

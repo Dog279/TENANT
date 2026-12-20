@@ -31,6 +31,7 @@ import (
 	"tenant/internal/plugins/wiki"
 	"tenant/internal/route"
 	"tenant/internal/runtrace"
+	"tenant/internal/script"
 )
 
 func cmdEval(ctx context.Context, args []string) error {
@@ -358,41 +359,16 @@ type evalToolSurface interface {
 	agent.ToolDispatcher
 }
 
-const surfaceEval = "eval"
-
-type evalWorkKey struct{}
-
-func withEvalSandbox(ctx context.Context, work string) context.Context {
-	return context.WithValue(withExecSurface(ctx, surfaceEval), evalWorkKey{}, work)
-}
-
-func evalWorkFrom(ctx context.Context) string {
-	work, _ := ctx.Value(evalWorkKey{}).(string)
-	return work
-}
-
-func evalScriptTrial(ctx context.Context, router *model.Router, c *commonFlags) bool {
+func evalScriptTools(router *model.Router) bool {
 	p, err := router.ForRole(model.RolePlanner)
-	if err != nil || !p.ScriptTools {
-		return false
-	}
-	pr := resolveExecProfile(surfaceEval, c.cfgDir, c.dataDir, "")
-	if _, err := readyBackend(ctx, pr.Backend); err != nil {
-		evalNote("script_tools is on, but os_python is NOT offered: the eval runs scripts only in the confined sandbox, and it is not ready here: %v %s", err, pr.Fallback)
-		return false
-	}
-	if _, err := hostPython(); err != nil {
-		evalNote("script_tools is on, but os_python is NOT offered: %v", err)
-		return false
-	}
-	return true
+	return err == nil && p.ScriptTools
 }
 
 func evalBaseSurface(mux *toolMux, trial bool) evalToolSurface {
-	allow := readCommsSafe
+	allow := func(sp model.ToolSpec) bool { return readCommsSafe(sp) && sp.Name != script.ToolName }
 	if trial {
-		evalNote("script_tools is on for the planner: os_python is offered in the confined sandbox (no network; its own task folder only); its scripts read files and call the fixture tools only through tenant.call")
-		allow = func(sp model.ToolSpec) bool { return readCommsSafe(sp) || sp.Name == "os_python" }
+		evalNote("script_tools is on for the planner: tool_script is offered, and its scripts may call the fixture tools")
+		allow = readCommsSafe
 	}
 	view, disp := restrictSurface(mux, mux, "quality evals", allow, nil)
 	return &evalSurface{view, disp}
@@ -565,7 +541,7 @@ func wireLiveHarness(ctx context.Context, h *eval.Harness, c *commonFlags, pf *p
 	if err != nil {
 		return nil, fmt.Errorf("eval: build tools: %w", err)
 	}
-	surface, fixtures, closeTools, err := withToolLoopFixtures(ctx, sub, evalBaseSurface(mux, evalScriptTrial(ctx, router, c)), closeTools)
+	surface, fixtures, closeTools, err := withToolLoopFixtures(ctx, sub, evalBaseSurface(mux, evalScriptTools(router)), closeTools)
 	if err != nil {
 		closeTools()
 		return nil, fmt.Errorf("eval: tool-loop fixtures: %w", err)
@@ -619,7 +595,7 @@ func wireLiveHarness(ctx context.Context, h *eval.Harness, c *commonFlags, pf *p
 			gate.release()
 			tr.close()
 		}
-		runner := &evalAgentRunner{runs: tr.runs, fixtures: fixtures.dir, workParent: filepath.Join(c.dataDir, "eval-work"), endPython: pythonEnder(mux)}
+		runner := &evalAgentRunner{runs: tr.runs, fixtures: fixtures.dir}
 		obs := runner.countCalls(mirrorObserver(events, agentID, "eval"))
 		ag, aerr := agent.New(agent.Config{
 			AgentID:                agentID,
@@ -635,7 +611,7 @@ func wireLiveHarness(ctx context.Context, h *eval.Harness, c *commonFlags, pf *p
 			Observer:               obs,
 			Runs:                   tr.runs,
 			Skills:                 taskSkills(t),
-			ConfirmSensitiveEgress: fixtures.egress(c),
+			ConfirmSensitiveEgress: fixtures.egress(),
 			LazyTools:              launchLazyTools(c.lc),
 			ScriptAlso:             fixtures.names,
 		})
@@ -645,7 +621,7 @@ func wireLiveHarness(ctx context.Context, h *eval.Harness, c *commonFlags, pf *p
 		}
 		taskCleanup := func() error {
 			cleanupTask()
-			return runner.dropWork()
+			return nil
 		}
 		runner.ag = ag
 		return runner, taskCleanup, nil
@@ -771,41 +747,6 @@ type evalAgentRunner struct {
 	fixtures   string
 	stats      eval.TurnStats
 	modelCalls atomic.Int32
-	workParent string
-	work       string
-	endPython  func(context.Context)
-}
-
-func pythonEnder(mux *toolMux) func(context.Context) {
-	owner, _ := mux.Owner("os_python")
-	if e, ok := owner.(interface{ EndPython(context.Context) }); ok {
-		return e.EndPython
-	}
-	return nil
-}
-
-func (r *evalAgentRunner) workDir() (string, error) {
-	if r.work != "" || r.workParent == "" {
-		return r.work, nil
-	}
-	if err := fsperm.MkdirAll(r.workParent); err != nil {
-		return "", err
-	}
-	dir, err := os.MkdirTemp(r.workParent, "task-")
-	r.work = dir
-	return dir, err
-}
-
-func (r *evalAgentRunner) dropWork() error {
-	if r.work == "" {
-		return nil
-	}
-	if r.endPython != nil {
-		r.endPython(withEvalSandbox(context.Background(), r.work))
-	}
-	err := os.RemoveAll(r.work)
-	r.work = ""
-	return err
 }
 
 func (r *evalAgentRunner) countCalls(next func(agent.Event)) func(agent.Event) {
@@ -830,12 +771,8 @@ func (r *evalAgentRunner) run(ctx context.Context, req agent.TurnRequest) (strin
 		req.UserQuery = strings.ReplaceAll(req.UserQuery, "{fixtures}", r.fixtures)
 	}
 	r.modelCalls.Store(0)
-	work, err := r.workDir()
-	if err != nil {
-		return "", nil, err
-	}
 	blocked := r.ag.EgressBlocked()
-	res, err := r.ag.Turn(withEvalSandbox(ctx, work), req)
+	res, err := r.ag.Turn(ctx, req)
 	if err != nil {
 		return "", nil, err
 	}
@@ -866,6 +803,12 @@ func turnStats(ctx context.Context, res *agent.TurnResult, runs *runtrace.Store)
 		st.ToolCallsByName[tc.Call.Name]++
 		if agent.IsScriptCall(tc.Call.ID) {
 			st.ScriptCalls++
+		}
+		if tc.Call.Name == script.ToolName && tc.IsError {
+			st.ScriptErrors = append(st.ScriptErrors, script.ErrorPart(tc.Result, 300))
+			if strings.HasPrefix(tc.Result, script.LanguageError) {
+				st.ScriptSyntaxErrors++
+			}
 		}
 	}
 	if len(res.Reports) > 0 {

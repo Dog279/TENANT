@@ -22,7 +22,7 @@ func TestBuildToolMux_StubsUnconfiguredPlugins(t *testing.T) {
 	seen := map[string]bool{}
 	for _, ti := range mux.ToolList() {
 		seen[ti.Plugin] = true
-		if ti.Name == "memory_search" || ti.Name == "memory_history" || ti.Name == "ui_render" {
+		if ti.Name == "memory_search" || ti.Name == "memory_history" || ti.Name == "ui_render" || ti.Name == "tool_script" {
 			if !ti.Enabled {
 				t.Errorf("%s should be enabled by default", ti.Name)
 			}
