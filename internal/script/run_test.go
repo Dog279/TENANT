@@ -79,7 +79,7 @@ func TestARealRunnerRunsAScript(t *testing.T) {
 }
 
 func TestTheMemoryWatchdogStopsTheRunner(t *testing.T) {
-	for _, code := range []string{"x = [0] * (1 << 29)\nprint(len(x))", "s = 'x'\nwhile True:\n    s = s + s"} {
+	for _, code := range []string{"x = [0] * (1 << 26)\nprint(len(x))", "s = 'x'\nwhile True:\n    s = s + s"} {
 		rec := eventtest.Capture(t)
 		before := runtime.NumGoroutine()
 		got, err := testRunner(t, RunnerArg, time.Minute).run(context.Background(), code, nil, (&fakeTools{}).call)
