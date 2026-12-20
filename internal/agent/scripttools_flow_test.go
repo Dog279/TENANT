@@ -102,3 +102,39 @@ func TestWhatAScriptPrintedIsTracked(t *testing.T) {
 		t.Fatalf("the reversed text the script printed went out: ran %s", ran)
 	}
 }
+
+type namesDisp struct{ got map[string]bool }
+
+func (d *namesDisp) Dispatch(ctx context.Context, c model.ToolCall) (string, bool, error) {
+	if c.Name == "tool_script" {
+		_, d.got = model.OpenScriptCalls(ctx)
+	}
+	return "ok", false, nil
+}
+
+func TestTheScriptLearnsWhichToolsReturnAShape(t *testing.T) {
+	shaped := readSpec("shaped")
+	shaped.Returns = json.RawMessage(`{"type":"object"}`)
+	d := &namesDisp{}
+	a, fake, _, _ := buildAgentFull(t, model.Profile{}, []model.ToolSpec{scriptSpec, shaped, readSpec("text")}, d, nil, nil, func(c *agent.Config) {
+		p, _ := c.Router.ForRole(model.RolePlanner)
+		p.ScriptTools = true
+		_ = c.Router.SetProfiles([]model.Profile{p})
+	})
+	n := 0
+	fake.GenerateFn = func(context.Context, model.GenerateRequest) (*model.GenerateResponse, error) {
+		if n++; n == 1 {
+			return &model.GenerateResponse{ToolCalls: []model.ToolCall{call("s", "tool_script", map[string]any{"code": "..."})}, FinishReason: "tool_calls"}, nil
+		}
+		return &model.GenerateResponse{Text: "done", FinishReason: "stop"}, nil
+	}
+	if _, err := a.Turn(context.Background(), agent.TurnRequest{UserQuery: "go"}); err != nil {
+		t.Fatal(err)
+	}
+	if !d.got["shaped"] || d.got["text"] {
+		t.Fatalf("the script was told %v", d.got)
+	}
+	if _, ok := d.got["text"]; !ok {
+		t.Fatalf("a plain tool is missing from %v", d.got)
+	}
+}

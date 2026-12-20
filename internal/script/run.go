@@ -35,7 +35,7 @@ type runner struct {
 	limit time.Duration
 }
 
-func (r runner) run(ctx context.Context, code string, tools []string, call model.ScriptCaller) (final, error) {
+func (r runner) run(ctx context.Context, code string, tools map[string]bool, call model.ScriptCaller) (final, error) {
 	began := time.Now()
 	ctx, cancel := context.WithTimeoutCause(ctx, r.limit, errTimeLimit)
 	defer cancel()

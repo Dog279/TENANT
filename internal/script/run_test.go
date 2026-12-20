@@ -73,7 +73,7 @@ func stoppedReasons(rec *eventtest.Recorder) []string {
 func TestARealRunnerRunsAScript(t *testing.T) {
 	before := runtime.NumGoroutine()
 	f := &fakeTools{reply: func(context.Context, string, json.RawMessage) (string, bool) { return `[1, 2, 3]`, false }}
-	got, err := testRunner(t, RunnerArg, time.Minute).run(context.Background(), "t = 0\nfor n in os_list_dir(path='.'):\n    t += n\nprint(t)", []string{"os_list_dir"}, f.call)
+	got, err := testRunner(t, RunnerArg, time.Minute).run(context.Background(), "t = 0\nfor n in os_list_dir(path='.'):\n    t += n\nprint(t)", map[string]bool{"os_list_dir": true}, f.call)
 	if err != nil || got.Output != "6" || got.Error != "" {
 		t.Fatalf("%+v %v", got, err)
 	}
@@ -106,7 +106,7 @@ func TestTheTimeLimitStopsARunnerWaitingOnATool(t *testing.T) {
 		return ctx.Err().Error(), true
 	}}
 	start := time.Now()
-	_, err := testRunner(t, RunnerArg, time.Second).run(context.Background(), "slow()", []string{"slow"}, f.call)
+	_, err := testRunner(t, RunnerArg, time.Second).run(context.Background(), "slow()", plain("slow"), f.call)
 	if err == nil || !strings.Contains(err.Error(), "ran longer than 1s") || time.Since(start) > 10*time.Second {
 		t.Fatalf("%v after %s", err, time.Since(start))
 	}
@@ -166,7 +166,7 @@ func TestTheToolNeedsAScriptCaller(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := &fakeTools{}
-	ctx := model.WithScriptCalls(context.Background(), func(context.Context) model.ScriptCaller { return f.call }, "ping")
+	ctx := model.WithScriptCalls(context.Background(), func(context.Context) model.ScriptCaller { return f.call }, plain("ping"))
 	out, isErr, err := (Dispatcher{Exe: exe}).Dispatch(ctx, model.ToolCall{Name: ToolName, Arguments: json.RawMessage(`{"code":"print(ping(n=1))"}`)})
 	if err != nil || isErr || out != "ok" || f.seen() != `ping {"n":1}` {
 		t.Fatalf("%q %v %v, calls %q", out, isErr, err, f.seen())

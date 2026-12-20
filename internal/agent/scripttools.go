@@ -51,7 +51,7 @@ func (a *Agent) EgressBlocked() int64 { return a.egressBlocked.Load() }
 type fromScriptKey struct{}
 
 func MarkFromScript(ctx context.Context) context.Context {
-	return context.WithValue(model.WithScriptCalls(ctx, nil), fromScriptKey{}, true)
+	return context.WithValue(model.WithScriptCalls(ctx, nil, nil), fromScriptKey{}, true)
 }
 
 func FromScript(ctx context.Context) bool {
@@ -179,11 +179,11 @@ func (a *Agent) withScriptCalls(ctx context.Context, iter int, span *runtrace.Sp
 	}
 	h := &scriptHost{a: a, iter: iter, span: span, profile: profile}
 	all := a.cfg.Tools.All()
-	names := make([]string, 0, len(all))
+	names := make(map[string]bool, len(all))
 	for _, t := range all {
-		names = append(names, t.Name)
+		names[t.Name] = len(t.Returns) > 0
 	}
-	return model.WithScriptCalls(ctx, h.open, names...), h
+	return model.WithScriptCalls(ctx, h.open, names), h
 }
 
 func (h *scriptHost) taken() []ToolCallResult {
@@ -295,7 +295,7 @@ func (a *Agent) scriptStubs(tools []model.ToolSpec, profile model.Profile) []mod
 
 func scriptCallNote(all []model.ToolSpec, profile model.Profile, also map[string]bool) string {
 	var b strings.Builder
-	b.WriteString("Tools a script can call, as name(argument: type) -> result; ? marks an optional argument. Call any other tool directly, not from a script.\nCallable tools:")
+	b.WriteString("Tools a script can call, as name(argument: type); ? marks an optional argument. One with -> shape returns dicts and lists; one without returns text (json.decode(text) parses JSON text). Call any other tool directly, not from a script.\nCallable tools:")
 	var names []string
 	for _, t := range all {
 		if !scriptMay(t, profile, also) {

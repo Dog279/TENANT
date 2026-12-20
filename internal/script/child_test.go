@@ -49,7 +49,15 @@ func (f *fakeTools) seen() string {
 	return strings.Join(f.calls, "\n")
 }
 
-func inProcess(t *testing.T, steps uint64, code string, tools []string, f *fakeTools) final {
+func plain(names ...string) map[string]bool {
+	m := map[string]bool{}
+	for _, n := range names {
+		m[n] = false
+	}
+	return m
+}
+
+func inProcess(t *testing.T, steps uint64, code string, tools map[string]bool, f *fakeTools) final {
 	t.Helper()
 	if f == nil {
 		f = &fakeTools{}
@@ -105,7 +113,7 @@ func TestToolCallsRoundTrip(t *testing.T) {
 		return "plain text", false
 	}}
 	code := "a = read_json(path='/x', n=2, deep={'k': [1, True, None]})\nb = read_text()\nprint(a['rows'][0]['k'], b)"
-	got := inProcess(t, 0, code, []string{"read_json", "read_text"}, f)
+	got := inProcess(t, 0, code, map[string]bool{"read_json": true, "read_text": false}, f)
 	if got.Error != "" || got.Output != "5 plain text" {
 		t.Fatalf("%+v", got)
 	}
@@ -119,7 +127,7 @@ func TestAFailedCallStopsTheScriptAndKeepsTheOutput(t *testing.T) {
 	f := &fakeTools{reply: func(context.Context, string, json.RawMessage) (string, bool) {
 		return "no such file", true
 	}}
-	got := inProcess(t, 0, "print('before')\nos_read_file(path='/nope')\nprint('after')", []string{"os_read_file"}, f)
+	got := inProcess(t, 0, "print('before')\nos_read_file(path='/nope')\nprint('after')", plain("os_read_file"), f)
 	if got.Output != "before" || !strings.Contains(got.Error, "os_read_file: no such file") || got.Kind != "" {
 		t.Fatalf("%+v", got)
 	}
@@ -131,7 +139,7 @@ func TestAFailedCallStopsTheScriptAndKeepsTheOutput(t *testing.T) {
 
 func TestPositionalArgumentsAreRefused(t *testing.T) {
 	f := &fakeTools{}
-	got := inProcess(t, 0, "os_read_file('/x')", []string{"os_read_file"}, f)
+	got := inProcess(t, 0, "os_read_file('/x')", plain("os_read_file"), f)
 	if !strings.Contains(got.Error, "pass arguments by name, as os_read_file(name=value, ...)") || f.seen() != "" {
 		t.Fatalf("%+v, calls %q", got, f.seen())
 	}
@@ -171,7 +179,7 @@ func TestTheStepLimitStopsALoop(t *testing.T) {
 
 func TestToolNamesThatCannotBeFunctionsAreSkipped(t *testing.T) {
 	f := &fakeTools{}
-	got := inProcess(t, 0, "print(json.encode([1]), len('ab'))\nfine()", []string{"bad-name", "json", "len", "print", "fine"}, f)
+	got := inProcess(t, 0, "print(json.encode([1]), len('ab'))\nfine()", plain("bad-name", "json", "len", "print", "fine"), f)
 	if got.Error != "" || got.Output != "[1] 2" || f.seen() != "fine {}" {
 		t.Fatalf("%+v, calls %q", got, f.seen())
 	}
@@ -179,7 +187,7 @@ func TestToolNamesThatCannotBeFunctionsAreSkipped(t *testing.T) {
 
 func TestLargeArgumentsAreRefusedInTheRunner(t *testing.T) {
 	f := &fakeTools{}
-	got := inProcess(t, 0, "os_read_file(path='x' * 70000)", []string{"os_read_file"}, f)
+	got := inProcess(t, 0, "os_read_file(path='x' * 70000)", plain("os_read_file"), f)
 	if !strings.Contains(got.Error, "at most 64 KiB of arguments: pass a path or a smaller value") || f.seen() != "" {
 		t.Fatalf("%+v, calls %q", got, f.seen())
 	}
@@ -187,7 +195,7 @@ func TestLargeArgumentsAreRefusedInTheRunner(t *testing.T) {
 
 func TestADuplicateArgumentIsAnError(t *testing.T) {
 	f := &fakeTools{}
-	got := inProcess(t, 0, "t(a=1, **{'a': 2})", []string{"t"}, f)
+	got := inProcess(t, 0, "t(a=1, **{'a': 2})", plain("t"), f)
 	if !strings.Contains(got.Error, "t got the argument \"a\" twice") || f.seen() != "" {
 		t.Fatalf("%+v, calls %q", got, f.seen())
 	}
@@ -204,5 +212,17 @@ func TestClipErrorCutsOnARune(t *testing.T) {
 	got := clipError(strings.Repeat("é", errorCap))
 	if !utf8.ValidString(got) || !strings.HasSuffix(got, "é") {
 		t.Fatalf("not valid UTF-8 after the cut: %q", got[:20])
+	}
+}
+
+func TestOnlyAToolWithAShapeReturnsDecodedJSON(t *testing.T) {
+	f := &fakeTools{reply: func(context.Context, string, json.RawMessage) (string, bool) { return "123", false }}
+	got := inProcess(t, 0, "a = shaped()\nb = text()\nprint(type(a), type(b), json.decode(b) + 1)", map[string]bool{"shaped": true, "text": false}, f)
+	if got.Error != "" || got.Output != "int string 124" {
+		t.Fatalf("%+v", got)
+	}
+	f.reply = func(context.Context, string, json.RawMessage) (string, bool) { return "not {json", false }
+	if got := inProcess(t, 0, "print(type(shaped()))", map[string]bool{"shaped": true}, f); got.Output != "string" {
+		t.Fatalf("a shaped result that is not JSON: %+v", got)
 	}
 }

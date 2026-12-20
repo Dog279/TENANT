@@ -20,7 +20,7 @@ const (
 const description = "Run a Starlark script: a small language that reads like Python. Use it to make several read-only tool calls in one step and work on their results; only what the script prints comes back to you.\n\n" +
 	"Starlark is not Python: there is no import, no try/except, no class, no f-string (use \"%s\" % x or \"{}\".format(x)), no sum(), map() or filter() (write a loop or a comprehension), no open() or other file access, and no network. " +
 	"It has while loops, recursion, sets, the json module (json.decode, json.encode, json.indent) and the math module. " +
-	"Call a tool as a function with named arguments only, as rows = os_list_dir(path=\"/tmp\"): a result that is JSON comes back as dicts and lists, anything else as a string. " +
+	"Call a tool as a function with named arguments only, as text = os_read_file(path=\"/tmp/a.txt\"). A tool whose line below shows -> shape returns dicts and lists; any other returns text, and json.decode(text) parses it when it is JSON. " +
 	"A failed tool call stops the script with the tool's error; what it printed before that comes back with the error. " +
 	"At most 50 tool calls in one of your steps, across all its scripts; a script runs for at most 2 minutes and 512 MB."
 

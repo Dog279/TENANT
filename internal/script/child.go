@@ -35,8 +35,8 @@ const (
 )
 
 type request struct {
-	Code  string   `json:"code"`
-	Tools []string `json:"tools"`
+	Code  string          `json:"code"`
+	Tools map[string]bool `json:"tools"`
 }
 
 type callLine struct {
@@ -117,11 +117,12 @@ func serve(in io.Reader, w *writer, steps uint64) int {
 }
 
 type session struct {
-	dec *json.Decoder
-	w   *writer
-	n   int
-	out strings.Builder
-	cut bool
+	dec        *json.Decoder
+	w          *writer
+	n          int
+	out        strings.Builder
+	cut        bool
+	structured map[string]bool
 }
 
 func fileOptions() *syntax.FileOptions {
@@ -129,6 +130,7 @@ func fileOptions() *syntax.FileOptions {
 }
 
 func (s *session) run(req request, steps uint64) final {
+	s.structured = req.Tools
 	pre := s.predeclared(req.Tools)
 	_, prog, err := starlark.SourceProgramOptions(fileOptions(), "script", req.Code, pre.Has)
 	if err != nil {
@@ -185,9 +187,9 @@ func (s *session) output() string {
 
 var identifier = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-func (s *session) predeclared(tools []string) starlark.StringDict {
+func (s *session) predeclared(tools map[string]bool) starlark.StringDict {
 	pre := starlark.StringDict{"json": starjson.Module, "math": starmath.Module}
-	for _, name := range tools {
+	for name := range tools {
 		if pre.Has(name) || starlark.Universe.Has(name) || !identifier.MatchString(name) {
 			continue
 		}
@@ -222,6 +224,9 @@ func (s *session) callTool(thread *starlark.Thread, b *starlark.Builtin, args st
 	}
 	if failed {
 		return nil, errors.New(result)
+	}
+	if !s.structured[b.Name()] {
+		return starlark.String(result), nil
 	}
 	if v, err := starlark.Call(thread, starjson.Module.Members["decode"], starlark.Tuple{starlark.String(result)}, nil); err == nil {
 		return v, nil
