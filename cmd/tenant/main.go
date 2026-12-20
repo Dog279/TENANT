@@ -10,6 +10,7 @@ import (
 	"slices"
 
 	"tenant/internal/procprotect"
+	"tenant/internal/script"
 )
 
 var protection procprotect.Report
@@ -18,6 +19,9 @@ func main() {
 	protection = procprotect.Protect()
 	if afterProtect != nil {
 		afterProtect(protection)
+	}
+	if len(os.Args) == 2 && os.Args[1] == script.RunnerArg {
+		os.Exit(script.Serve(os.Stdin, os.Stdout))
 	}
 	if runWindowsService() {
 		return

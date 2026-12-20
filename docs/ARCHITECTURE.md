@@ -184,6 +184,7 @@ generated from `internal/archtest/rules.go`, and
 | `internal/toolmux` | `internal/agent`, `internal/model`, `internal/memory/cosine`, `internal/plugins/mcpremote`, `internal/peering`, `internal/control`, `internal/fsperm` | the tool registry and dispatcher; builds no plugin itself |
 | `internal/md/goldmark/**` | `internal/md/goldmark/**` | Tenant's copy of goldmark (MIT); imports itself and the standard library only |
 | `internal/md` | `internal/md/goldmark/**` | Markdown: parse, and HTML for the dashboard; the terminal app renders the tree itself |
+| `internal/script` | `internal/agent`, `internal/model` | tool_script: the Starlark runner (a child process of the binary) and the tool that starts it; logs a stopped runner in the turns log |
 | `internal/uicomp` | `internal/model` | the components the model answers with: schema, caps, the note, HTML; the terminal app draws them itself |
 | `internal/tui` | `internal/agent`, `internal/attach`, `internal/cmdreg`, `internal/control`, `internal/fsperm`, `internal/md/**`, `internal/model`, `internal/uicomp` | never the dashboard |
 | `internal/dashboard` | `internal/agent`, `internal/control`, `internal/httplimits`, `internal/logs`, `internal/logs/logapi`, `internal/logs/query`, `internal/logs/store`, `internal/md`, `internal/memory/working`, `internal/orchestra`, `internal/uicomp`, `internal/version` | never the terminal UI |

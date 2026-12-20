@@ -32,7 +32,7 @@ cmd/tenant/discordrelay.go:relay.handleInbound 63
 cmd/tenant/doctor.go:cmdDoctor 91
 cmd/tenant/doctorfleet.go:checkFleetMachine 74
 cmd/tenant/eval.go:cmdEval 125
-cmd/tenant/eval.go:wireLiveHarness 134
+cmd/tenant/eval.go:wireLiveHarness 133
 cmd/tenant/eval_diff.go:renderBaselineDiff 97
 cmd/tenant/fleet_dashctl.go:dashFleet.View 134
 cmd/tenant/fleetctl.go:fleetPermissionsCmd 80

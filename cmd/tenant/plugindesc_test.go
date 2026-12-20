@@ -69,7 +69,7 @@ func TestTheStubCatalogIsTheRegistry(t *testing.T) {
 	byPlugin := map[string][]string{}
 	for _, ti := range mux.ToolList() {
 		byPlugin[ti.Plugin] = append(byPlugin[ti.Plugin], ti.Name)
-		if ti.Enabled && ti.Plugin != "memory" && ti.Plugin != "ui" {
+		if ti.Enabled && ti.Plugin != "memory" && ti.Plugin != "ui" && ti.Plugin != "script" {
 			t.Errorf("%s (%s) is enabled with nothing configured", ti.Name, ti.Plugin)
 		}
 	}

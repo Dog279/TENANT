@@ -9,13 +9,18 @@ type ScriptCaller func(ctx context.Context, name string, args json.RawMessage) (
 
 type scriptCallsKey struct{}
 
-func WithScriptCalls(ctx context.Context, open func(context.Context) ScriptCaller) context.Context {
-	return context.WithValue(ctx, scriptCallsKey{}, open)
+type scriptCalls struct {
+	open  func(context.Context) ScriptCaller
+	tools []string
 }
 
-func OpenScriptCalls(ctx context.Context) ScriptCaller {
-	if open, ok := ctx.Value(scriptCallsKey{}).(func(context.Context) ScriptCaller); ok && open != nil {
-		return open(ctx)
+func WithScriptCalls(ctx context.Context, open func(context.Context) ScriptCaller, tools ...string) context.Context {
+	return context.WithValue(ctx, scriptCallsKey{}, scriptCalls{open: open, tools: tools})
+}
+
+func OpenScriptCalls(ctx context.Context) (ScriptCaller, []string) {
+	if s, ok := ctx.Value(scriptCallsKey{}).(scriptCalls); ok && s.open != nil {
+		return s.open(ctx), s.tools
 	}
-	return nil
+	return nil, nil
 }

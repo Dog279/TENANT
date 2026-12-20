@@ -256,6 +256,11 @@ var ReplyCallsTrimmed = Turns.Event(2112, event.Warning, "Tool call", "One reply
 		"The model looped inside one reply, emitting the same call over and over, or fanned out far wider than a task needs.",
 		"None when the turn goes on. If it repeats, look at the reply in the turn's tool events; a stronger planner usually avoids it.")
 
+var ScriptRunnerStopped = Turns.Event(2113, event.Warning, "Tool call", "A tool_script runner stopped on its {reason} after {duration}", "reason", "duration", "error").
+	Doc("The child process that runs one tool_script script ended before the script finished (TEN-715): reason is the time limit (2 minutes), the memory limit (512 MB) or a crash; error holds what the runner wrote to its error stream. The model got an error as the tool's result.",
+		"The script looped or waited on a slow tool past the time limit, built a value too large for the memory limit, or the runner crashed (a recursion too deep for its stack, or a bug).",
+		"None when it is rare: the model sees the error and can try a smaller script. A crash that repeats is a bug; the error field says where.")
+
 var JudgeUnavailable = Turns.Event(2111, event.Warning, "Judge", "judge unavailable; answers go out unchecked", "agent", "text").
 	Doc("A judge call failed, so the turn's answer went out without a check (TEN-510); judging pauses for a minute. Logged once per outage, not every turn.",
 		"The judge server is down, unreachable, erroring, or answered in a shape it shouldn't.",

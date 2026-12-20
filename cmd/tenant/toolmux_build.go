@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"tenant/internal/model"
+	"tenant/internal/script"
 	"tenant/internal/uicomp"
 )
 
@@ -76,6 +77,7 @@ func buildToolMux(ctx context.Context, c *commonFlags, router *model.Router, pf 
 	}
 
 	mux.Add("ui", uicomp.Dispatcher{})
+	mux.Add("script", script.Dispatcher{})
 
 	if err := launchPlugins(ctx, mux, e); err != nil {
 		return fail(err)

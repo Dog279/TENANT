@@ -8157,6 +8157,7 @@ Writes the `turns` log.
 | [2110](#turns-2110) | warning | Images | `An image from {tool} was not attached: {err}` |
 | [2111](#turns-2111) | warning | Judge | `judge unavailable; answers go out unchecked` |
 | [2112](#turns-2112) | warning | Tool call | `One reply asked for {calls} tool calls; {repeats} repeats and {over} past the ceiling of {limit} were answered without running` |
+| [2113](#turns-2113) | warning | Tool call | `A tool_script runner stopped on its {reason} after {duration}` |
 | [2201](#turns-2201) | warning | Turn gate | `Turn from {source} refused: {err}` |
 | [3001](#turns-3001) | error | Turn | `turn error` |
 | [3101](#turns-3101) | error | Tool call | `Tool {tool} failed after {duration}` |
@@ -8529,6 +8530,20 @@ Writes the `turns` log.
 **Why it happens.** The model looped inside one reply, emitting the same call over and over, or fanned out far wider than a task needs.
 
 **What to do.** None when the turn goes on. If it repeats, look at the reply in the turn's tool events; a stronger planner usually avoids it.
+
+### turns 2113
+
+`A tool_script runner stopped on its {reason} after {duration}`
+
+- **Level:** warning · **Channel:** operational · **Task:** Tool call · **Log:** turns
+- **Fields:** `reason`, `duration`, `error`
+- **Find it:** `provider:turns id:2113`
+
+**What it means.** The child process that runs one tool_script script ended before the script finished (TEN-715): reason is the time limit (2 minutes), the memory limit (512 MB) or a crash; error holds what the runner wrote to its error stream. The model got an error as the tool's result.
+
+**Why it happens.** The script looped or waited on a slow tool past the time limit, built a value too large for the memory limit, or the runner crashed (a recursion too deep for its stack, or a bug).
+
+**What to do.** None when it is rare: the model sees the error and can try a smaller script. A crash that repeats is a bug; the error field says where.
 
 ### turns 2201
 

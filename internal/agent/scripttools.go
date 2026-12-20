@@ -17,6 +17,7 @@ import (
 
 const (
 	viaScript        = "script"
+	scriptTool       = "tool_script"
 	scriptCallLimit  = 50
 	scriptStubTokens = 1500
 	scriptStubChars  = scriptStubTokens * toolResultCharsPerToken
@@ -180,7 +181,12 @@ func (a *Agent) withScriptCalls(ctx context.Context, iter int, span *runtrace.Sp
 		return ctx, nil
 	}
 	h := &scriptHost{a: a, iter: iter, span: span, profile: profile}
-	return model.WithScriptCalls(ctx, h.open), h
+	all := a.cfg.Tools.All()
+	names := make([]string, 0, len(all))
+	for _, t := range all {
+		names = append(names, t.Name)
+	}
+	return model.WithScriptCalls(ctx, h.open, names...), h
 }
 
 func (h *scriptHost) taken() []ToolCallResult {
@@ -281,7 +287,7 @@ func (a *Agent) scriptStubs(tools []model.ToolSpec, profile model.Profile) []mod
 		return tools
 	}
 	for i, t := range tools {
-		if t.Name == "os_python" {
+		if t.Name == scriptTool {
 			out := append([]model.ToolSpec(nil), tools...)
 			out[i].Description = t.Description + "\n\n" + scriptCallNote(a.cfg.Tools.All(), profile, a.cfg.ScriptAlso)
 			return out
@@ -292,7 +298,7 @@ func (a *Agent) scriptStubs(tools []model.ToolSpec, profile model.Profile) []mod
 
 func scriptCallNote(all []model.ToolSpec, profile model.Profile, also map[string]bool) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "In the code, `import tenant` and `tenant.call(name, **args)` runs one of the tools below and returns its result: parsed JSON when the result is JSON, else text. A refused or failed call raises tenant.ToolError with the tool's error. At most %d calls in one of your steps, across all its scripts; only what the code prints comes back to you. Read files with tenant.call(\"os_read_file\", path=...), not open(): the code's own file access may be confined. Only these read-only tools can be called from code: call any other tool directly.\nCallable tools:", scriptCallLimit)
+	b.WriteString("Tools a script can call, as name(argument: type) -> result; ? marks an optional argument. Call any other tool directly, not from a script.\nCallable tools:")
 	var names []string
 	for _, t := range all {
 		if !scriptMay(t, profile, also) {

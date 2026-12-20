@@ -180,7 +180,7 @@ func (s *Service) RunPython(ctx context.Context, code string, timeout time.Durat
 	r.idle.Stop()
 	defer r.idle.Reset(pyIdle)
 	r.n++
-	call := model.OpenScriptCalls(ctx)
+	call, _ := model.OpenScriptCalls(ctx)
 	req, _ := json.Marshal(map[string]any{"id": r.n, "code": code, "calls": call != nil})
 	if _, err := r.p.Stdin().Write(append(req, '\n')); err != nil {
 		s.dropPython(r.key, r)

@@ -1,0 +1,176 @@
+package script
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"tenant/internal/agent"
+	"tenant/internal/logs/event/eventtest"
+	"tenant/internal/model"
+)
+
+func testRunner(t *testing.T, arg string, limit time.Duration) runner {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return runner{exe: exe, arg: arg, limit: limit}
+}
+
+func noChildLeft(t *testing.T, goroutines int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for runtime.NumGoroutine() > goroutines && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if n := runtime.NumGoroutine(); n > goroutines {
+		t.Errorf("%d goroutines after the run, %d before", n, goroutines)
+	}
+	if runtime.GOOS == "windows" {
+		return
+	}
+	out, err := exec.Command("pgrep", "-P", itoa(os.Getpid())).Output()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return
+	}
+	if err != nil {
+		t.Skipf("pgrep: %v", err)
+	}
+	t.Errorf("a child process is left: %s", out)
+}
+
+func itoa(n int) string {
+	b, _ := json.Marshal(n)
+	return string(b)
+}
+
+func stoppedReasons(rec *eventtest.Recorder) []string {
+	var out []string
+	for _, e := range rec.Events() {
+		if e.Provider != agent.ScriptRunnerStopped.Spec().Provider || e.ID != agent.ScriptRunnerStopped.Spec().ID {
+			continue
+		}
+		for _, f := range e.Data {
+			if f.Key == "reason" {
+				out = append(out, f.Value.(string))
+			}
+		}
+	}
+	return out
+}
+
+func TestARealRunnerRunsAScript(t *testing.T) {
+	before := runtime.NumGoroutine()
+	f := &fakeTools{reply: func(context.Context, string, json.RawMessage) (string, bool) { return `[1, 2, 3]`, false }}
+	got, err := testRunner(t, RunnerArg, time.Minute).run(context.Background(), "t = 0\nfor n in os_list_dir(path='.'):\n    t += n\nprint(t)", []string{"os_list_dir"}, f.call)
+	if err != nil || got.Output != "6" || got.Error != "" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	noChildLeft(t, before)
+}
+
+func TestTheMemoryWatchdogStopsTheRunner(t *testing.T) {
+	for _, code := range []string{"x = [0] * (1 << 29)\nprint(len(x))", "s = 'x'\nwhile True:\n    s = s + s"} {
+		rec := eventtest.Capture(t)
+		before := runtime.NumGoroutine()
+		got, err := testRunner(t, RunnerArg, time.Minute).run(context.Background(), code, nil, (&fakeTools{}).call)
+		if err != nil || got.Kind != KindMemory || got.Error != memoryText {
+			t.Fatalf("%q: %+v %v", code, got, err)
+		}
+		if text, failed := got.text(); !failed || !strings.Contains(text, "512 MB") {
+			t.Fatalf("the tool's result: %q", text)
+		}
+		if r := stoppedReasons(rec); len(r) != 1 || r[0] != "memory limit" {
+			t.Fatalf("logged %q", r)
+		}
+		noChildLeft(t, before)
+	}
+}
+
+func TestTheTimeLimitStopsARunnerWaitingOnATool(t *testing.T) {
+	rec := eventtest.Capture(t)
+	before := runtime.NumGoroutine()
+	f := &fakeTools{reply: func(ctx context.Context, _ string, _ json.RawMessage) (string, bool) {
+		<-ctx.Done()
+		return ctx.Err().Error(), true
+	}}
+	start := time.Now()
+	_, err := testRunner(t, RunnerArg, time.Second).run(context.Background(), "slow()", []string{"slow"}, f.call)
+	if err == nil || !strings.Contains(err.Error(), "ran longer than 1s") || time.Since(start) > 10*time.Second {
+		t.Fatalf("%v after %s", err, time.Since(start))
+	}
+	if r := stoppedReasons(rec); len(r) != 1 || r[0] != "time limit" {
+		t.Fatalf("logged %q", r)
+	}
+	noChildLeft(t, before)
+}
+
+func TestCancelStopsTheRunner(t *testing.T) {
+	rec := eventtest.Capture(t)
+	before := runtime.NumGoroutine()
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(300*time.Millisecond, cancel)
+	_, err := testRunner(t, RunnerArg, time.Minute).run(ctx, "while True:\n    pass", nil, (&fakeTools{}).call)
+	if err == nil || !strings.Contains(err.Error(), "the script was stopped: context canceled") {
+		t.Fatalf("%v", err)
+	}
+	if r := stoppedReasons(rec); len(r) != 0 {
+		t.Fatalf("a cancel is not a runner failure, logged %q", r)
+	}
+	noChildLeft(t, before)
+}
+
+func TestARunnerThatEndsWithoutAnAnswerIsAnError(t *testing.T) {
+	rec := eventtest.Capture(t)
+	before := runtime.NumGoroutine()
+	_, err := testRunner(t, "__script-crash", time.Minute).run(context.Background(), "print(1)", nil, (&fakeTools{}).call)
+	if err == nil || !strings.Contains(err.Error(), "runner ended without an answer") || !strings.Contains(err.Error(), "panic: the runner broke") {
+		t.Fatalf("%v", err)
+	}
+	if r := stoppedReasons(rec); len(r) != 1 || r[0] != "crash" {
+		t.Fatalf("logged %q", r)
+	}
+	noChildLeft(t, before)
+}
+
+func TestTheRunnerGetsAnEmptyEnvironment(t *testing.T) {
+	t.Setenv("TENANT_SCRIPT_SECRET", "s3cret")
+	_, err := testRunner(t, "__script-env", time.Minute).run(context.Background(), "print(1)", nil, (&fakeTools{}).call)
+	if err == nil || !strings.Contains(err.Error(), "env:") {
+		t.Fatalf("%v", err)
+	}
+	env := err.Error()[strings.Index(err.Error(), "env:"):]
+	if runtime.GOOS != "windows" && env != "env: []" || strings.Contains(env, "s3cret") {
+		t.Fatalf("the runner's environment: %s", env)
+	}
+}
+
+func TestTheToolNeedsAScriptCaller(t *testing.T) {
+	call := model.ToolCall{Name: ToolName, Arguments: json.RawMessage(`{"code":"print(1)"}`)}
+	if out, isErr, err := (Dispatcher{}).Dispatch(context.Background(), call); err != nil || !isErr || !strings.Contains(out, "tool_script is off") {
+		t.Fatalf("%q %v %v", out, isErr, err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeTools{}
+	ctx := model.WithScriptCalls(context.Background(), func(context.Context) model.ScriptCaller { return f.call }, "ping")
+	out, isErr, err := (Dispatcher{Exe: exe}).Dispatch(ctx, model.ToolCall{Name: ToolName, Arguments: json.RawMessage(`{"code":"print(ping(n=1))"}`)})
+	if err != nil || isErr || out != "ok" || f.seen() != `ping {"n":1}` {
+		t.Fatalf("%q %v %v, calls %q", out, isErr, err, f.seen())
+	}
+	out, isErr, _ = (Dispatcher{Exe: exe}).Dispatch(ctx, model.ToolCall{Name: ToolName, Arguments: json.RawMessage(`{"code":"x = 1"}`)})
+	if isErr || !strings.Contains(out, "printed nothing") {
+		t.Fatalf("%q %v", out, isErr)
+	}
+}

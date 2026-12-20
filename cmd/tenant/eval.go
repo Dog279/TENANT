@@ -31,6 +31,7 @@ import (
 	"tenant/internal/plugins/wiki"
 	"tenant/internal/route"
 	"tenant/internal/runtrace"
+	"tenant/internal/script"
 )
 
 func cmdEval(ctx context.Context, args []string) error {
@@ -389,9 +390,9 @@ func evalScriptTrial(ctx context.Context, router *model.Router, c *commonFlags) 
 }
 
 func evalBaseSurface(mux *toolMux, trial bool) evalToolSurface {
-	allow := readCommsSafe
+	allow := func(sp model.ToolSpec) bool { return readCommsSafe(sp) && sp.Name != script.ToolName }
 	if trial {
-		evalNote("script_tools is on for the planner: os_python is offered in the confined sandbox (no network; its own task folder only); its scripts read files and call the fixture tools only through tenant.call")
+		evalNote("script_tools is on for the planner: tool_script is offered, and its scripts may call the fixture tools")
 		allow = func(sp model.ToolSpec) bool { return readCommsSafe(sp) || sp.Name == "os_python" }
 	}
 	view, disp := restrictSurface(mux, mux, "quality evals", allow, nil)
@@ -866,6 +867,9 @@ func turnStats(ctx context.Context, res *agent.TurnResult, runs *runtrace.Store)
 		st.ToolCallsByName[tc.Call.Name]++
 		if agent.IsScriptCall(tc.Call.ID) {
 			st.ScriptCalls++
+		}
+		if tc.Call.Name == script.ToolName && tc.IsError && strings.HasPrefix(tc.Result, script.LanguageError) {
+			st.ScriptSyntaxErrors++
 		}
 	}
 	if len(res.Reports) > 0 {
