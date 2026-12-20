@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"tenant/internal/agent"
 	"tenant/internal/approval"
 	"tenant/internal/control"
 	"tenant/internal/plugins/imessage"
@@ -60,6 +61,9 @@ func (a *imessageApprover) curChat() string {
 }
 
 func (a *imessageApprover) Confirm(ctx context.Context, action, detail string) bool {
+	if agent.FromScript(ctx) {
+		return false
+	}
 	return a.decide(ctx, action, detail) == control.ApproveOnce
 }
 

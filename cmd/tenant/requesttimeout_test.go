@@ -63,7 +63,7 @@ func TestMaxToolResultTokens_ProviderToProfiles(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := applyProviderLimits(reg, -1, -1, true); err != nil {
+	if err := applyProviderLimits(reg, -1, -1, true, false); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range reg.IDs() {

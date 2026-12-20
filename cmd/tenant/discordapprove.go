@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"tenant/internal/agent"
 	"tenant/internal/approval"
 	"tenant/internal/control"
 	"tenant/internal/plugins/discord"
@@ -143,6 +144,9 @@ func (a *cardApprover) verdictText(p *pendingApproval, verdict, by string, at ti
 }
 
 func (a *cardApprover) Confirm(ctx context.Context, action, detail string) bool {
+	if agent.FromScript(ctx) {
+		return false
+	}
 	return a.decide(ctx, action, detail) == control.ApproveOnce
 }
 

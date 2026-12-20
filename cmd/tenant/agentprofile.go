@@ -71,6 +71,7 @@ func buildProfileRouter(profileName string, ap *agentProfile, lc *launchConfig, 
 		maxToolResult: pc.MaxToolResultTokens,
 		lazyAbove:     pc.LazyToolsAbove,
 		skillsInline:  pc.SkillsInline,
+		scriptTools:   scriptToolsOn(lc, pc),
 	}
 	if d, err := requestTimeoutOf(pc); err != nil {
 		return nil, fmt.Errorf("agent %q: provider %q: %w", profileName, ap.Provider, err)

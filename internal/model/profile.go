@@ -42,6 +42,7 @@ type Profile struct {
 	MaxToolResultTokens int            `yaml:"max_tool_result_tokens"`
 	LazyToolsAbove      int            `yaml:"lazy_tools_above,omitempty"`
 	SkillsInline        bool           `yaml:"skills_inline,omitempty"`
+	ScriptTools         bool           `yaml:"script_tools,omitempty"`
 	Capabilities        map[string]any `yaml:"capabilities,omitempty"`
 }
 

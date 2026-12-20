@@ -43,6 +43,7 @@ type Launch struct {
 	Fallbacks          []string                 `json:"fallbacks,omitempty"`
 	HealthGating       *HealthGating            `json:"health_gating,omitempty"`
 	LazyTools          *bool                    `json:"lazy_tools,omitempty"`
+	ScriptTools        bool                     `json:"script_tools,omitempty"`
 	PerTurnToolRanking bool                     `json:"per_turn_tool_ranking,omitempty"`
 	BrowserNoSandbox   bool                     `json:"browser_no_sandbox,omitempty"`
 	Goal               Goal                     `json:"goal,omitempty"`
@@ -164,6 +165,7 @@ type Provider struct {
 	MaxToolResultTokens int    `json:"max_tool_result_tokens,omitempty"`
 	LazyToolsAbove      int    `json:"lazy_tools_above,omitempty"`
 	SkillsInline        bool   `json:"skills_inline,omitempty"`
+	ScriptTools         *bool  `json:"script_tools,omitempty"`
 }
 
 type Route struct {

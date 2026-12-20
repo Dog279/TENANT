@@ -24,6 +24,7 @@ import (
 	"tenant/internal/logs/capture"
 	"tenant/internal/logs/event"
 	"tenant/internal/plugins/osys"
+	"tenant/internal/procprotect"
 	"tenant/internal/sandbox"
 )
 
@@ -299,7 +300,76 @@ func resolveExecProfile(surface, cfgDir, dataDir, workDir string) execProfile {
 	if p.Backend != "host" {
 		applyConfinedDefaults(&p)
 	}
+	if surface == surfaceEval {
+		confineEval(&p)
+	}
 	return p
+}
+
+func confineEval(p *execProfile) {
+	p.Backend, p.Fallback = "restricted", ""
+	p.Policy.Enforce, p.Policy.Network = true, sandbox.NetNone
+	p.Policy.WorkDir, p.Policy.WriteRoots = "", nil
+	home, _ := os.UserHomeDir()
+	roots, err := evalPythonRoots(hostPythonBaseOnce, home)
+	if err != nil {
+		p.Backend, p.Fallback = "unavailable", err.Error()
+	}
+	p.Policy.ReadRoots = roots
+	p.Policy.Env = envAllowlist(nil, nil)
+	applyConfinedDefaults(p)
+}
+
+var hostPythonBaseOnce = sync.OnceValues(hostPythonBase)
+
+func hostPythonBase() ([]string, error) {
+	py, err := hostPython()
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	out, err := procprotect.Output(exec.CommandContext(ctx, py[0], append(py[1:], "-I", "-c", "import sys; print(sys.base_prefix); print(sys.prefix)")...))
+	if err != nil {
+		return nil, fmt.Errorf("could not ask %s for its install folder: %w", py[0], err)
+	}
+	return strings.Split(strings.TrimSpace(string(out)), "\n"), nil
+}
+
+func evalPythonRoots(base func() ([]string, error), home string) ([]string, error) {
+	if home == "" || !filepath.IsAbs(home) {
+		return nil, errors.New("the home folder is not known, so the eval cannot check that a script would not read it")
+	}
+	found, err := base()
+	if err != nil {
+		return nil, err
+	}
+	if real, err := filepath.EvalSymlinks(home); err == nil {
+		home = real
+	}
+	var roots []string
+	for _, r := range found {
+		if r = strings.TrimSpace(r); r == "" {
+			continue
+		}
+		if !filepath.IsAbs(r) {
+			return nil, fmt.Errorf("python3 named %q as its install folder, which is not an absolute path", r)
+		}
+		if real, err := filepath.EvalSymlinks(r); err == nil {
+			r = real
+		}
+		r = filepath.Clean(r)
+		rel, relErr := filepath.Rel(r, home)
+		outside := relErr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator))
+		if r == string(filepath.Separator) || !outside {
+			return nil, fmt.Errorf("the Python install folder %s is, or contains, the home folder or the root, so a script could read it", r)
+		}
+		roots = append(roots, r)
+	}
+	if len(roots) == 0 {
+		return nil, errors.New("python3 named no install folder")
+	}
+	return dedupeNonEmpty(roots...), nil
 }
 
 var builtinExec = sync.OnceValues(func() (backend, why string) {
@@ -390,12 +460,18 @@ func surfaceShell(cfgDir, dataDir string) func(context.Context) string {
 func surfaceProfile(cfgDir, dataDir string) func(ctx context.Context) (execProfile, string, error) {
 	return func(ctx context.Context) (execProfile, string, error) {
 		surface := execSurfaceFrom(ctx)
-		return resolveExecProfile(surface, cfgDir, dataDir, ""), surface, nil
+		p := resolveExecProfile(surface, cfgDir, dataDir, "")
+		if surface == surfaceEval {
+			if p.Policy.WorkDir = evalWorkFrom(ctx); p.Policy.WorkDir == "" {
+				return p, surface, errors.New("an eval script runs only in its task's own folder, and this call has none")
+			}
+		}
+		return p, surface, nil
 	}
 }
 
 func pythonRunnerKey(ctx context.Context) string {
-	return execSurfaceFrom(ctx) + "\x00" + agent.Conversation(ctx)
+	return execSurfaceFrom(ctx) + "\x00" + agent.Conversation(ctx) + "\x00" + evalWorkFrom(ctx)
 }
 
 func profilePython(resolve func(ctx context.Context) (execProfile, string, error)) func(ctx context.Context, stderr io.Writer) (osys.Proc, error) {
