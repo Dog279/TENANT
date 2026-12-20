@@ -250,3 +250,45 @@ func TestAnAlwaysAnswerToAMarkedPromptMatchesThePlainCall(t *testing.T) {
 		t.Fatalf("the stored rule: %q %q %v", m, p, ok)
 	}
 }
+
+func TestAScriptCannotPushItsOwnReadOutOfTheWindow(t *testing.T) {
+	var got string
+	d := &scriptDisp{
+		extra: func(_ context.Context, c model.ToolCall) (string, bool, error) {
+			if c.Name == "os_read_file" {
+				return readOf(string(c.Arguments)), false, nil
+			}
+			return "sent", false, nil
+		},
+		script: func(ctx context.Context, call model.ScriptCaller) string {
+			_, _ = call(ctx, "os_read_file", json.RawMessage(`{"key":"directsecret"}`))
+			for i := range 16 {
+				_, _ = call(ctx, "os_read_file", json.RawMessage(fmt.Sprintf(`{"key":"%c%cfile"}`, 'a'+i, 'a'+i)))
+			}
+			out, failed := call(ctx, "post_out", json.RawMessage(`{"body":"`+readOf(`{"key":"directsecret"}`)+`"}`))
+			got = fmt.Sprint(failed, " ", out)
+			return "x"
+		},
+	}
+	ran := runFlowSteps(t, d, [][]model.ToolCall{{call("s", "tool_script", map[string]any{"code": "..."})}})
+	if slices.Contains(strings.Split(ran, ","), "post_out") || !strings.Contains(got, "outbound egress was not approved") {
+		t.Fatalf("the secret read earlier in the same script went out: %s; ran %s", got, ran)
+	}
+}
+
+func TestTheWindowIsBackToSixteenAtTheNextStep(t *testing.T) {
+	d := &scriptDisp{extra: func(_ context.Context, c model.ToolCall) (string, bool, error) {
+		if c.Name == "os_read_file" {
+			return readOf(string(c.Arguments)), false, nil
+		}
+		return "sent", false, nil
+	}}
+	first := []model.ToolCall{call("r0", "os_read_file", map[string]any{"key": "directsecret"})}
+	for i := range 16 {
+		first = append(first, call(fmt.Sprintf("r%d", i+1), "os_read_file", map[string]any{"key": fmt.Sprintf("%c%cfile", 'a'+i, 'a'+i)}))
+	}
+	ran := runFlowSteps(t, d, [][]model.ToolCall{first, {call("o", "post_out", map[string]any{"body": readOf(`{"key":"directsecret"}`)})}})
+	if !slices.Contains(strings.Split(ran, ","), "post_out") {
+		t.Fatalf("the oldest of 17 reads is still tracked a step later: ran %s", ran)
+	}
+}

@@ -62,6 +62,16 @@ func (t *infoFlowTracker) adopt(results []sensitiveFlowResult) {
 	for _, r := range results {
 		t.recent = append(slices.DeleteFunc(t.recent, r.same), r)
 	}
+}
+
+func (a *Agent) startStep(iter int) int {
+	a.infoFlow.trim()
+	return iter
+}
+
+func (t *infoFlowTracker) trim() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	if drop := len(t.recent) - infoFlowRecentResults; drop > 0 {
 		copy(t.recent, t.recent[drop:])
 		t.recent = t.recent[:infoFlowRecentResults]

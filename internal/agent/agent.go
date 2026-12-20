@@ -756,7 +756,7 @@ func (a *Agent) Turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 			}
 		}
 
-		result.Iterations = iter
+		result.Iterations = a.startStep(iter)
 
 		iterTools := a.scriptStubs(availableTools, profile)
 		if lazy {
