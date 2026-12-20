@@ -619,7 +619,7 @@ func wireLiveHarness(ctx context.Context, h *eval.Harness, c *commonFlags, pf *p
 			gate.release()
 			tr.close()
 		}
-		runner := &evalAgentRunner{runs: tr.runs, fixtures: fixtures.dir, workParent: filepath.Join(c.dataDir, "eval-work")}
+		runner := &evalAgentRunner{runs: tr.runs, fixtures: fixtures.dir, workParent: filepath.Join(c.dataDir, "eval-work"), endPython: pythonEnder(mux)}
 		obs := runner.countCalls(mirrorObserver(events, agentID, "eval"))
 		ag, aerr := agent.New(agent.Config{
 			AgentID:                agentID,
@@ -773,6 +773,15 @@ type evalAgentRunner struct {
 	modelCalls atomic.Int32
 	workParent string
 	work       string
+	endPython  func(context.Context)
+}
+
+func pythonEnder(mux *toolMux) func(context.Context) {
+	owner, _ := mux.Owner("os_python")
+	if e, ok := owner.(interface{ EndPython(context.Context) }); ok {
+		return e.EndPython
+	}
+	return nil
 }
 
 func (r *evalAgentRunner) workDir() (string, error) {
@@ -790,6 +799,9 @@ func (r *evalAgentRunner) workDir() (string, error) {
 func (r *evalAgentRunner) dropWork() error {
 	if r.work == "" {
 		return nil
+	}
+	if r.endPython != nil {
+		r.endPython(withEvalSandbox(context.Background(), r.work))
 	}
 	err := os.RemoveAll(r.work)
 	r.work = ""

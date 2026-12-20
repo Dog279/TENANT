@@ -311,7 +311,7 @@ func confineEval(p *execProfile) {
 	p.Policy.Enforce, p.Policy.Network = true, sandbox.NetNone
 	p.Policy.WorkDir, p.Policy.WriteRoots = "", nil
 	home, _ := os.UserHomeDir()
-	roots, err := evalPythonRoots(hostPythonBase, home)
+	roots, err := evalPythonRoots(hostPythonBaseOnce, home)
 	if err != nil {
 		p.Backend, p.Fallback = "unavailable", err.Error()
 	}
@@ -319,6 +319,8 @@ func confineEval(p *execProfile) {
 	p.Policy.Env = envAllowlist(nil, nil)
 	applyConfinedDefaults(p)
 }
+
+var hostPythonBaseOnce = sync.OnceValues(hostPythonBase)
 
 func hostPythonBase() ([]string, error) {
 	py, err := hostPython()
@@ -335,6 +337,9 @@ func hostPythonBase() ([]string, error) {
 }
 
 func evalPythonRoots(base func() ([]string, error), home string) ([]string, error) {
+	if home == "" || !filepath.IsAbs(home) {
+		return nil, errors.New("the home folder is not known, so the eval cannot check that a script would not read it")
+	}
 	found, err := base()
 	if err != nil {
 		return nil, err
@@ -347,12 +352,16 @@ func evalPythonRoots(base func() ([]string, error), home string) ([]string, erro
 		if r = strings.TrimSpace(r); r == "" {
 			continue
 		}
+		if !filepath.IsAbs(r) {
+			return nil, fmt.Errorf("python3 named %q as its install folder, which is not an absolute path", r)
+		}
 		if real, err := filepath.EvalSymlinks(r); err == nil {
 			r = real
 		}
 		r = filepath.Clean(r)
 		rel, relErr := filepath.Rel(r, home)
-		if r == string(filepath.Separator) || (home != "" && relErr == nil && !strings.HasPrefix(rel, "..")) {
+		outside := relErr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator))
+		if r == string(filepath.Separator) || !outside {
 			return nil, fmt.Errorf("the Python install folder %s is, or contains, the home folder or the root, so a script could read it", r)
 		}
 		roots = append(roots, r)

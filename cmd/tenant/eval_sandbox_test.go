@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -183,5 +185,62 @@ func TestEvalPythonRootsNeverIncludeTheHome(t *testing.T) {
 	}
 	if _, err := evalPythonRoots(fake(), home); err == nil {
 		t.Error("an interpreter that names no folder was accepted")
+	}
+	dotted := filepath.Join(t.TempDir(), "x", "..me")
+	if err := os.MkdirAll(dotted, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if roots, err := evalPythonRoots(fake(filepath.Dir(dotted)), dotted); err == nil {
+		t.Errorf("a folder containing a home named ..me was accepted: %q", roots)
+	}
+	if roots, err := evalPythonRoots(fake("lib/python3"), home); err == nil {
+		t.Errorf("a relative install folder was accepted: %q", roots)
+	}
+	if roots, err := evalPythonRoots(fake(pyenv), ""); err == nil {
+		t.Errorf("with no known home, a root was accepted: %q", roots)
+	}
+}
+
+func TestEvalTaskPythonStopsWithTheTask(t *testing.T) {
+	ctx := context.Background()
+	if _, err := readyBackend(ctx, "restricted"); err != nil {
+		t.Skipf("no confined backend here: %v", err)
+	}
+	if _, err := hostPython(); err != nil {
+		t.Skip(err)
+	}
+	if _, err := exec.LookPath("pgrep"); err != nil {
+		t.Skip("no pgrep here")
+	}
+	cfg, data := t.TempDir(), t.TempDir()
+	svc, err := osys.Open(osExecConfig(cfg, data, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+	d := osys.NewDispatcher(svc, osys.Policy{AllowExec: true})
+	children := func() string {
+		out, _ := exec.Command("pgrep", "-P", strconv.Itoa(os.Getpid())).Output()
+		return strings.TrimSpace(string(out))
+	}
+	for i := range 3 {
+		r := &evalAgentRunner{workParent: filepath.Join(data, "eval-work"), endPython: d.EndPython}
+		work, err := r.workDir()
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := json.Marshal(map[string]any{"code": "1 + 1"})
+		if out, isErr, err := d.Dispatch(withEvalSandbox(ctx, work), model.ToolCall{Name: "os_python", Arguments: raw}); err != nil || isErr || out != "2" {
+			t.Fatalf("task %d: %q %v %v", i, out, isErr, err)
+		}
+		if children() == "" {
+			t.Fatalf("task %d: no runner process was seen", i)
+		}
+		if err := r.dropWork(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if left := children(); left != "" {
+		t.Fatalf("processes left after three tasks ended: %s", left)
 	}
 }

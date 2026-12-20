@@ -278,6 +278,12 @@ func pyAnswer(stdout, stderr, value, raised *string) (string, error) {
 	return strings.TrimRight(b.String(), "\n"), nil
 }
 
+func (d *Dispatcher) EndPython(ctx context.Context) {
+	if d.svc != nil {
+		d.svc.dropPython(d.svc.pythonKey(ctx), nil)
+	}
+}
+
 func (s *Service) closePythons() {
 	s.mu.Lock()
 	keys := make([]string, 0, len(s.pys))
