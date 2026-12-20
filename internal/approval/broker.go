@@ -557,7 +557,7 @@ func recordPolicyApproval(ctx context.Context, id, category, action, detail, ori
 	if span := runtrace.SpanFromContext(ctx); span != nil {
 		span.AddApproval(runtrace.Approval{
 			ID: id, Category: category,
-			Action: action, Detail: detail, Origin: origin, Outcome: outcome,
+			Action: action, Detail: detail, Origin: origin, Outcome: outcome, Via: callerOf(ctx),
 		})
 	}
 }

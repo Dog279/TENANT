@@ -2,31 +2,31 @@ package catalog
 
 import "tenant/internal/logs/event"
 
-var ApprovalAsk = Security.Event(4101, event.Info, "Approval", "Approval requested: {action} ({category})", "category", "action", "detail", "origin", "host", "host_name").
+var ApprovalAsk = Security.Event(4101, event.Info, "Approval", "Approval requested: {action} ({category})", "category", "action", "detail", "origin", "host", "host_name", "caller").
 	Keywords("audit.success").
 	Doc("A gated action is waiting for the operator's decision.",
-		"The agent, a job or a peer asked for an action whose category needs approval. For an action on a fleet machine, host and host_name say which machine, and detail starts with them.",
+		"The agent, a job or a peer asked for an action whose category needs approval. For an action on a fleet machine, host and host_name say which machine, and detail starts with them. caller is script when a tool_script script made the call (TEN-716); detail is then the plain call, as rules match it.",
 		"Approve or deny it where it was asked; it expires when nobody answers.")
 
-var ApprovalYes = Security.Event(4102, event.Info, "Approval", "Approval granted {grant}: {action} ({category})", "category", "action", "detail", "origin", "grant", "via", "nonce", "host", "host_name").
+var ApprovalYes = Security.Event(4102, event.Info, "Approval", "Approval granted {grant}: {action} ({category})", "category", "action", "detail", "origin", "grant", "via", "nonce", "host", "host_name", "caller").
 	Keywords("audit.success").
 	Doc("A gated action was allowed, so it went ahead: once, for the session, or always (which sets its category, or its tool rule, to allow).",
 		"The operator approved it (via operator; on a Discord card, nonce is the card's), or a standing setting allowed it without asking: the category's mode, a session grant, a tool rule, the cron-exec approver.",
 		"None when intended. To be asked again, set the category back to ask (/permissions).")
 
-var ApprovalNo = Security.Event(4103, event.Warning, "Approval", "Approval denied: {action} ({category})", "category", "action", "detail", "origin", "via", "nonce", "host", "host_name").
+var ApprovalNo = Security.Event(4103, event.Warning, "Approval", "Approval denied: {action} ({category})", "category", "action", "detail", "origin", "via", "nonce", "host", "host_name", "caller").
 	Keywords("audit.failure").
 	Doc("A gated action was denied, so it did not run.",
 		"The operator denied it (via operator), a standing setting did (the category's mode, a tool rule, the surface's lock: the Discord relay's exec mode, or the cron-exec approver), or no operator could be reached (no_surface). For an action on a fleet machine (host): the origin's own rules refused it (origin), the origin may not reach that machine or the request was not fit to show (fleet), or the machine asked too often (rate_limit).",
 		"None when intended; otherwise check the category's approval mode.")
 
-var ApprovalShutdown = Security.Event(4104, event.Warning, "Approval", "Approval denied at shutdown: {action} ({category})", "category", "action", "detail", "origin", "host", "host_name").
+var ApprovalShutdown = Security.Event(4104, event.Warning, "Approval", "Approval denied at shutdown: {action} ({category})", "category", "action", "detail", "origin", "host", "host_name", "caller").
 	Keywords("audit.failure").
 	Doc("A gated action still waiting for its decision was denied because Tenant was stopping.",
 		"Tenant stopped while the prompt was open.",
 		"None. The agent can ask again after the restart.")
 
-var ApprovalExpired = Security.Event(4105, event.Warning, "Approval", "Approval expired unanswered: {action} ({category})", "category", "action", "detail", "origin", "nonce", "host", "host_name").
+var ApprovalExpired = Security.Event(4105, event.Warning, "Approval", "Approval expired unanswered: {action} ({category})", "category", "action", "detail", "origin", "nonce", "host", "host_name", "caller").
 	Keywords("audit.failure").
 	Doc("Nobody answered a gated action's prompt in time, so it did not run.",
 		"The prompt timed out (relay.approval_timeout on Discord and iMessage), or the turn that asked ended first.",

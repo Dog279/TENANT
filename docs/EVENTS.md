@@ -6247,13 +6247,13 @@ Writes the `security` log.
 `Approval requested: {action} ({category})`
 
 - **Level:** info · **Channel:** operational · **Task:** Approval · **Log:** security
-- **Fields:** `category`, `action`, `detail`, `origin`, `host`, `host_name`
+- **Fields:** `category`, `action`, `detail`, `origin`, `host`, `host_name`, `caller`
 - **Keywords:** `audit.success`
 - **Find it:** `provider:security id:4101`
 
 **What it means.** A gated action is waiting for the operator's decision.
 
-**Why it happens.** The agent, a job or a peer asked for an action whose category needs approval. For an action on a fleet machine, host and host_name say which machine, and detail starts with them.
+**Why it happens.** The agent, a job or a peer asked for an action whose category needs approval. For an action on a fleet machine, host and host_name say which machine, and detail starts with them. caller is script when a tool_script script made the call (TEN-716); detail is then the plain call, as rules match it.
 
 **What to do.** Approve or deny it where it was asked; it expires when nobody answers.
 
@@ -6262,7 +6262,7 @@ Writes the `security` log.
 `Approval granted {grant}: {action} ({category})`
 
 - **Level:** info · **Channel:** operational · **Task:** Approval · **Log:** security
-- **Fields:** `category`, `action`, `detail`, `origin`, `grant`, `via`, `nonce`, `host`, `host_name`
+- **Fields:** `category`, `action`, `detail`, `origin`, `grant`, `via`, `nonce`, `host`, `host_name`, `caller`
 - **Keywords:** `audit.success`
 - **Find it:** `provider:security id:4102`
 
@@ -6277,7 +6277,7 @@ Writes the `security` log.
 `Approval denied: {action} ({category})`
 
 - **Level:** warning · **Channel:** operational · **Task:** Approval · **Log:** security
-- **Fields:** `category`, `action`, `detail`, `origin`, `via`, `nonce`, `host`, `host_name`
+- **Fields:** `category`, `action`, `detail`, `origin`, `via`, `nonce`, `host`, `host_name`, `caller`
 - **Keywords:** `audit.failure`
 - **Find it:** `provider:security id:4103`
 
@@ -6292,7 +6292,7 @@ Writes the `security` log.
 `Approval denied at shutdown: {action} ({category})`
 
 - **Level:** warning · **Channel:** operational · **Task:** Approval · **Log:** security
-- **Fields:** `category`, `action`, `detail`, `origin`, `host`, `host_name`
+- **Fields:** `category`, `action`, `detail`, `origin`, `host`, `host_name`, `caller`
 - **Keywords:** `audit.failure`
 - **Find it:** `provider:security id:4104`
 
@@ -6307,7 +6307,7 @@ Writes the `security` log.
 `Approval expired unanswered: {action} ({category})`
 
 - **Level:** warning · **Channel:** operational · **Task:** Approval · **Log:** security
-- **Fields:** `category`, `action`, `detail`, `origin`, `nonce`, `host`, `host_name`
+- **Fields:** `category`, `action`, `detail`, `origin`, `nonce`, `host`, `host_name`, `caller`
 - **Keywords:** `audit.failure`
 - **Find it:** `provider:security id:4105`
 
