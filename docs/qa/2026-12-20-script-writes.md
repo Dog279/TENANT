@@ -156,10 +156,11 @@ gone from the description, the model made one direct read of the file before scr
 One sentence in the description (read large files and large results inside the script)
 brought it back to 26,000 to 34,000, every read inside a script.
 
-**The self-hosted model, the first build only, two runs each way.** The model's server
-stopped answering during the first run of the final set, so the final binary was not
-measured on it. These runs predate the description sentence above and offered the two
-record tools on every task.
+**The self-hosted model of the earlier rounds, the first build only, two runs each way.**
+The model's server stopped answering during the first run of the final set and the model
+was then replaced on that server, so the final binary was never measured on it. These
+runs predate the description sentence above and offered the two record tools on every
+task.
 
 | | Off | On |
 |---|---|---|
@@ -176,15 +177,43 @@ record tools on every task.
   script on the read-transform-write task in both runs, on the fail-midway task in one of
   two, and on the fan-out in neither: it made the 12 creates directly.
 
+**A second self-hosted model, the final binary, three runs each way.** A Mistral preview
+model on a different serving engine took the first one's place on the same server. Its
+numbers are a new baseline and do not line up with the table above. A first attempt was
+discarded: the server was being restarted on its own side and most tasks went ungraded.
+The set below ran once the server held, with every task graded and no run repeated.
+
+| | Off | On |
+|---|---|---|
+| Tasks passed of 17 | 17, 16, 16 | 17, 17, 17 |
+| Model calls a run | 87.3 | 81.0 |
+| Prompt tokens a run | 605,051 | 453,438 |
+| Completion tokens a run | 27,675 | 12,297 |
+| `tool_script` calls a run | 0 | 8.3 |
+| Script calls a run | 0 | 64.3 |
+| Tasks that used a script | 0 | 4, 6, 5 |
+| Failed `tool_script` calls, three runs | 0 | 3 |
+
+- **25% fewer prompt tokens, 7% fewer model calls, and less than half the completion
+  tokens.** An off run took about 13 minutes of wall time and an on run 4 to 5.
+- **Nearly all of it is the large-file task.** Off, it cost 251,000 to 320,000 prompt
+  tokens and failed in two runs of three. On, it cost 47,000 to 111,000 and passed every
+  time, the reads made inside scripts.
+- **It reaches for a script far less than Opus:** 4 to 6 tasks of 17, against 13 or 14.
+- **On the write tasks it wrote from a script in four of nine runs:** the fan-out and the
+  read-transform-write in two runs of three each, the fail-midway task never. All nine
+  passed, and the direct writes passed too.
+- **All 3 failed calls are a text result used as a list or a dict.** No syntax error, no
+  format error, no limit hit, no `turns/2113`.
+
 ## Not verified
 
 - A real install: approvals from a script on the terminal, the dashboard, a Discord card
   and iMessage were exercised by tests with fake approvers, not by hand. A user test is
-  filed for it.
+  to be filed when this lands.
 - Computer use from a script: covered by the origin test, not run against a screen.
 - Connector tools from a script against a real server: the structured-result path is
   tested with a fake server.
 - Linux and Windows beyond builds, `go vet` and CI.
-- The final binary on the self-hosted model: its server was down. To rerun when it is
-  back.
+- The final binary on the self-hosted model of the earlier rounds: it is no longer served.
 - Whether the write tasks' results hold for real write workloads: three small tasks.
