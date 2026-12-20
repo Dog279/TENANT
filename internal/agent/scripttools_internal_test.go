@@ -30,3 +30,14 @@ func TestScriptStubsKeepTheirBudget(t *testing.T) {
 		t.Fatalf("a capped names list: %q", got)
 	}
 }
+
+func TestEveryStubEndsInItsResult(t *testing.T) {
+	plain := model.ToolSpec{Name: "a", Parameters: json.RawMessage(`{"type":"object","properties":{"p":{"type":"string"}},"required":["p"]}`)}
+	shaped := model.ToolSpec{Name: "b", Parameters: json.RawMessage(`{}`), Returns: json.RawMessage(`{"type":"object","properties":{"n":{"type":"integer"}}}`)}
+	if got := scriptStub(plain); got != "a(p: str) -> text" {
+		t.Fatalf("%q", got)
+	}
+	if got := scriptStub(shaped); got != `b() -> {"n": int}` {
+		t.Fatalf("%q", got)
+	}
+}

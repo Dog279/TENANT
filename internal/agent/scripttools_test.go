@@ -152,7 +152,7 @@ func TestScriptMakesThreeReadOnlyCallsInOneStep(t *testing.T) {
 		t.Fatalf("the model saw %q, want only what the script printed", msg)
 	}
 	desc := scriptDescription(st.reqs[0])
-	for _, want := range []string{"Tools a script can call", "os_read_file(key?: str)", "recall(key?: str)"} {
+	for _, want := range []string{"Tools a script can call", "os_read_file(key?: str) -> text", "recall(key?: str) -> text"} {
 		if !strings.Contains(desc, want) {
 			t.Errorf("tool_script's description lacks %q:\n%s", want, desc)
 		}

@@ -299,7 +299,7 @@ func (a *Agent) scriptStubs(tools []model.ToolSpec, profile model.Profile) []mod
 
 func scriptCallNote(all []model.ToolSpec, profile model.Profile, also map[string]bool) string {
 	var b strings.Builder
-	b.WriteString("Tools a script can call, as name(argument: type); ? marks an optional argument. One with -> shape returns dicts and lists; one without returns text (json.decode(text) parses JSON text). Call any other tool directly, not from a script.\nCallable tools:")
+	b.WriteString("Tools a script can call, as name(argument: type) -> result; ? marks an optional argument. -> text is a string: json.decode(text) when it holds JSON; any other result shape comes back as dicts and lists. Call any other tool directly, not from a script.\nCallable tools:")
 	var names []string
 	for _, t := range all {
 		if !scriptMay(t, profile, also) {
@@ -362,9 +362,9 @@ func scriptStub(t model.ToolSpec) string {
 	}
 	stub := t.Name + "(" + strings.Join(parts, ", ") + ")"
 	if len(t.Returns) > 0 {
-		stub += " -> " + pyType(t.Returns)
+		return stub + " -> " + pyType(t.Returns)
 	}
-	return stub
+	return stub + " -> text"
 }
 
 func pyType(raw json.RawMessage) string {
