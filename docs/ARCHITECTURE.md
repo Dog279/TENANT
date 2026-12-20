@@ -27,11 +27,11 @@ block for drift.
 <!-- docfacts:generated:start; date=2026-12-20; command=go run ./scripts/docfacts -write docs/ARCHITECTURE.md -->
 | Measure | Result |
 |---|---:|
-| Go packages | 111 |
-| Go files | 1,803 |
+| Go packages | 112 |
+| Go files | 1,806 |
 | Test files | 928 |
-| Production Go LOC | 198,643 |
-| Test Go LOC | 200,172 |
+| Production Go LOC | 199,018 |
+| Test Go LOC | 200,419 |
 | Go modules | 1 |
 | Plugin capability packages | 16 |
 | Version | `0.0.1` |
