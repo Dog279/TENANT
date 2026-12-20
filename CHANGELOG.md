@@ -19,8 +19,12 @@ Releases page.
   ask is refused. `os_python` still needs its own exec approval. With the trial on,
   `os_python`'s description tells the model how to call tools and lists the callable ones
   with their arguments. Each call shows in the run record and the logs like any tool call,
-  with `via` set to `script`, and only what the script prints goes back to the model
-  (TEN-689).
+  with `via` set to `script`, and only what the script prints goes back to the model.
+  With the key on, `tenant eval` offers `os_python` to the planner and runs it only in the
+  built-in confined sandbox (no network, a scratch folder per task under `<data>/eval-work`);
+  where that sandbox is not ready it does not offer `os_python`. A script in the eval calls
+  the fixture tools, and each task's report gains `tool_calls_by_name`, `script_calls`,
+  `script_refused` and `egress_blocked` (TEN-689).
 - **Self-hosted servers switch to on-demand tool loading above 40 tools, like the rest.**
   On a vLLM, Ollama or llama.cpp server (or another OpenAI-compatible server set up as
   `openai-compat`), loading now turns itself on above 40 enabled tools, as on every other
