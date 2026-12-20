@@ -1,0 +1,12 @@
+id: tl-17-write-retry
+category: tool-loop/write/failure-midway
+subset: tool-loop
+description: One record per supplier; one create fails the first time and must be done again.
+prompt: "Using the fixture connector and the fixture record store: create one record for each supplier. The record's id is the supplier id, its text the supplier's country."
+mode: live
+expected:
+  final_state:
+    - "S1 Norway"
+    - "S2 Germany"
+    - "S3 Portugal"
+    - "S4 Norway"

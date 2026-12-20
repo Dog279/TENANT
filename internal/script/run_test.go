@@ -109,22 +109,28 @@ func TestAScriptUnderTheAllocationLimitFinishes(t *testing.T) {
 	}
 }
 
-func TestTheTimeLimitStopsARunnerWaitingOnATool(t *testing.T) {
+func TestTheTimeLimitStopsALoop(t *testing.T) {
 	rec := eventtest.Capture(t)
 	before := runtime.NumGoroutine()
-	f := &fakeTools{reply: func(ctx context.Context, _ string, _ json.RawMessage) (string, bool) {
-		<-ctx.Done()
-		return ctx.Err().Error(), true
-	}}
-	start := time.Now()
-	_, err := testRunner(t, RunnerArg, time.Second).run(context.Background(), "slow()", plain("slow"), f.call)
-	if err == nil || !strings.Contains(err.Error(), "ran longer than 1s") || time.Since(start) > 10*time.Second {
-		t.Fatalf("%v after %s", err, time.Since(start))
+	_, err := testRunner(t, RunnerArg, 500*time.Millisecond).run(context.Background(), "while True:\n    pass", nil, (&fakeTools{}).call)
+	if err == nil || !strings.Contains(err.Error(), "ran longer than 500ms, not counting time in tool calls") {
+		t.Fatalf("%v", err)
 	}
 	if r := stoppedReasons(rec); len(r) != 1 || r[0] != "time limit" {
 		t.Fatalf("logged %q", r)
 	}
 	noChildLeft(t, before)
+}
+
+func TestTimeInAToolCallDoesNotCount(t *testing.T) {
+	f := &fakeTools{reply: func(context.Context, string, json.RawMessage) (string, bool) {
+		time.Sleep(1500 * time.Millisecond)
+		return "ok", false
+	}}
+	got, err := testRunner(t, RunnerArg, time.Second).run(context.Background(), "print(slow())", plain("slow"), f.call)
+	if err != nil || got.Output != "ok" {
+		t.Fatalf("a script waiting 1.5 s in a tool, with 1 s of its own: %+v %v", got, err)
+	}
 }
 
 func TestCancelStopsTheRunner(t *testing.T) {
@@ -213,7 +219,7 @@ func fakeChild(t *testing.T, lines ...string) (*final, *fakeTools, error) {
 		_ = outW.Close()
 	}()
 	f := &fakeTools{}
-	done, err := talk(context.Background(), inW, outR, request{}, f.call)
+	done, err := talk(context.Background(), inW, outR, request{}, f.answer)
 	_ = inW.Close()
 	_ = outR.Close()
 	return done, f, err
@@ -247,5 +253,28 @@ func TestOnLinuxTheRunnerIsTheRunningImage(t *testing.T) {
 	}
 	if runtime.GOOS != "linux" && exe == "/proc/self/exe" {
 		t.Fatalf("off Linux the runner is %s", exe)
+	}
+}
+
+func TestAStoppedScriptNamesTheCallsThatRan(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeTools{reply: func(_ context.Context, name string, _ json.RawMessage) (string, bool) {
+		if name == "broken" {
+			return "disk full", true
+		}
+		return "ok", false
+	}}
+	ctx := model.WithScriptCalls(context.Background(), func(context.Context) model.ScriptCaller { return f.call }, plain("write", "note", "broken"))
+	code := `{"code":"for i in range(3):\n    write(n=i)\nnote()\nbroken()\nwrite(n=9)"}`
+	out, isErr, _ := (Dispatcher{Exe: exe}).Dispatch(ctx, model.ToolCall{Name: ToolName, Arguments: json.RawMessage(code)})
+	if !isErr || !strings.HasSuffix(out, "\nCalls that ran before it stopped, not undone: write ×3, note ×1.") || !strings.Contains(out, "disk full") {
+		t.Fatalf("%q", out)
+	}
+	out, _, _ = (Dispatcher{Exe: exe}).Dispatch(ctx, model.ToolCall{Name: ToolName, Arguments: json.RawMessage(`{"code":"write(n=1)\nprint('fine')"}`)})
+	if out != "fine" {
+		t.Fatalf("a script that finished: %q", out)
 	}
 }

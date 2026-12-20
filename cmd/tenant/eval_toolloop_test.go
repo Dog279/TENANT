@@ -184,7 +184,7 @@ func TestToolLoopFixturesAnswerTheTasks(t *testing.T) {
 		t.Fatal(err)
 	}
 	tasks := h.FilterSubset(eval.SubsetToolLoop)
-	if len(tasks) != 14 {
+	if len(tasks) != 17 {
 		t.Fatalf("%d tool-loop tasks", len(tasks))
 	}
 	for _, task := range h.FilterSubset(eval.SubsetFull) {
@@ -194,7 +194,7 @@ func TestToolLoopFixturesAnswerTheTasks(t *testing.T) {
 	}
 	for _, task := range tasks {
 		scored := *task
-		scored.Fixture = &eval.Fixture{ToolCalls: made[task.ID], Response: answers[task.ID]}
+		scored.Fixture = &eval.Fixture{ToolCalls: made[task.ID], Response: answers[task.ID], FinalState: tlWrittenState(task.ID)}
 		if res := eval.ScoreFixture(&scored); !res.Passed {
 			t.Errorf("%s fails on a correct run of its fixtures: %v", task.ID, res.Failures)
 		}
@@ -470,5 +470,54 @@ func TestEvalTaskStacksSkillsOnRecallAndFixtures(t *testing.T) {
 	}
 	if got := strings.Join(names, ","); got != "os_read_file,os_list_dir,memory_search,memory_recall" {
 		t.Errorf("CoreTools = %s, want the base surface's permitted core tools", got)
+	}
+}
+
+func tlWrittenState(id string) []string {
+	var out []string
+	switch id {
+	case "tl-15-write-fanout":
+		for w, c := range tlCities {
+			out = append(out, fmt.Sprintf("W%02d %s", w+1, c))
+		}
+	case "tl-16-write-transform":
+		for i, c := range tlReceipt {
+			out = append(out, fmt.Sprintf("r%02d %d.%02d", i+1, c/100, c%100))
+		}
+	case "tl-17-write-retry":
+		for _, sp := range tlSuppliers {
+			out = append(out, sp.ID+" "+sp.Country)
+		}
+	}
+	return out
+}
+
+func TestTheRecordStoreRefusesOnceAndKeepsState(t *testing.T) {
+	r := newTLRecords(eval.SubsetToolLoop)
+	create := func(id string) (string, bool) {
+		out, isErr, _ := r.Dispatch(context.Background(), model.ToolCall{Name: "fixture_record_create", Arguments: json.RawMessage(`{"id":"` + id + `","text":"x"}`)})
+		return out, isErr
+	}
+	if _, isErr := create("S1"); isErr {
+		t.Fatal("the first create failed")
+	}
+	if out, isErr := create("S1"); !isErr || !strings.Contains(out, "already exists") {
+		t.Fatalf("a taken id: %q", out)
+	}
+	if out, isErr := create(tlBusyRecord); !isErr || !strings.Contains(out, "busy") {
+		t.Fatalf("the busy record's first create: %q", out)
+	}
+	if _, isErr := create(tlBusyRecord); isErr {
+		t.Fatal("the busy record's second create failed")
+	}
+	runner := &evalAgentRunner{records: r}
+	if got := strings.Join(runner.FinalState(), "|"); got != "S1 x|S3 x" {
+		t.Fatalf("final state %q", got)
+	}
+	if (&evalAgentRunner{}).FinalState() != nil || newTLRecords(eval.SubsetSmoke) != nil {
+		t.Fatal("outside the tool-loop subset there is no record store")
+	}
+	if res := eval.ScoreFixture(&eval.Task{Expected: eval.Expected{FinalState: []string{"S1 x"}}, Fixture: &eval.Fixture{FinalState: []string{"S1 y"}}}); res.Passed {
+		t.Fatal("a wrong final state passed")
 	}
 }

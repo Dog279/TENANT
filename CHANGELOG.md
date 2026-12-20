@@ -5,32 +5,39 @@ Releases page.
 
 ## Unreleased
 
-- **Off by default: `tool_script`, a built-in script interpreter that calls read-only
+- **Off by default: `tool_script`, a built-in script interpreter that calls Tenant's
   tools.** Set `script_tools: true` in `config.json`, or on a provider for its profile,
   and the model is offered `tool_script`, which runs a script in Starlark, a small
   language that reads like Python, built into the binary: no Python install and no
-  sandbox are needed, on every OS. A script calls a tool as a function with named
-  arguments (at most 64 KiB of them per call), gets dicts and lists back from a tool that
-  declares its result's shape and text from any other, and stops at the first failed call
-  with the tool's error; only what it prints goes back to the model. One model step can
-  then make several tool calls through one script. Only these
-  tools can be called from a script: `os_sysinfo`, `os_read_file`, `os_list_dir`,
-  `os_processes`, `wiki_list`, `wiki_links`, `recall`, `memory_history` and `skill_read`,
-  and only while they need no approval and send nothing out on that surface; any other
-  tool answers "call this tool directly". At most 50 calls are allowed per model step,
-  across all its scripts, and a script's call never raises an approval prompt. Each script
-  runs in a child process of Tenant with an empty environment, for at most 2 minutes, and
-  may allocate at most 1 GB in total: memory is not freed while a script runs, so a script
-  that builds many large values in a loop reaches the limit even if it keeps little. A
-  runner stopped by either limit or a crash is logged as `turns/2113`.
-  `tool_script`'s description says what Starlark lacks next to Python and lists the
-  callable tools with their arguments. Each call shows in the run record and the logs like
-  any tool call, with `via` set to `script`. With the key on, `tenant eval` offers
-  `tool_script` to the planner, its scripts call the fixture tools, and each task's
-  report has `tool_calls_by_name`, `script_calls`, `script_refused`,
-  `script_syntax_errors`, `script_errors` (why each failed `tool_script` call failed, cut to
-  300 characters) and `egress_blocked`. This replaces the Python trial of
-  TEN-689: `os_python` is back to what it was before it (TEN-715).
+  sandbox are needed, on every OS. A script can call any tool the model can call directly
+  in that step, writes and connectors included, by its name or as `call("name", ...)`,
+  with named arguments (at most 64 KiB of them per call); it gets dicts and lists back
+  from a tool that declares its result's shape and text from any other, and stops at the
+  first failed or denied call with the tool's error; only what it prints goes back to the
+  model. One model step can then make several tool calls through one script. A script's
+  call is admitted exactly as the same call made directly would be: the same gate, the
+  same approval prompt per call with the call's real arguments, marked "[from a script]"
+  on every surface (terminal, dashboard, Discord card, iMessage), the same allow rules,
+  the same data-flow check and the same exec profile; a turn's operator origin carries
+  into its script's calls. Calls that ran before a script stopped are not undone, and the
+  error result names them. `tool_script` itself, `tool_search`, `load_tool` and
+  `ui_render` answer "call this tool directly". At most 50 calls are allowed per model
+  step, across all its scripts. Each script runs in a child process of Tenant with an
+  empty environment, for at most 2 minutes of its own running time (time waiting on an
+  approval or inside a tool does not count), and may allocate at most 1 GB in total:
+  memory is not freed while a script runs, so a script that builds many large values in
+  a loop reaches the limit even if it keeps little. A runner stopped by either limit or a
+  crash is logged as `turns/2113`. `tool_script`'s description says what Starlark lacks
+  next to Python and lists the tools that declare a result shape. Each call shows in the
+  run record and the logs like any tool call, with `via` set to `script`. With the key
+  on, `tenant eval` offers `tool_script` to the planner, and each task's report has
+  `tool_calls_by_name`, `script_calls`, `script_refused`, `script_syntax_errors`,
+  `script_errors` (why each failed `tool_script` call failed, cut to 300 characters) and
+  `egress_blocked`. The tool-loop subset gains three tasks that write to an in-memory
+  record store and are scored by its final state: a fan-out of writes (tl-15), a
+  read-transform-write (tl-16) and a create that fails once midway (tl-17). This replaces
+  the Python trial of TEN-689: `os_python` is back to what it was before it (TEN-715,
+  TEN-716).
 - **Self-hosted servers switch to on-demand tool loading above 40 tools, like the rest.**
   On a vLLM, Ollama or llama.cpp server (or another OpenAI-compatible server set up as
   `openai-compat`), loading now turns itself on above 40 enabled tools, as on every other

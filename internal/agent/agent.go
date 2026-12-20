@@ -121,8 +121,6 @@ type Config struct {
 
 	LazyTools *bool
 
-	ScriptAlso map[string]bool
-
 	PerTurnToolRanking bool
 
 	Attachments *attach.Store
@@ -483,7 +481,7 @@ func ByOperator(ctx context.Context) context.Context {
 
 func FromOperator(ctx context.Context) bool {
 	v, _ := ctx.Value(operatorKey{}).(bool)
-	return v && !FromScript(ctx)
+	return v
 }
 
 func (a *Agent) Turn(ctx context.Context, req TurnRequest) (result *TurnResult, err error) {

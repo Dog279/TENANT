@@ -112,10 +112,10 @@ func TestTheScriptLearnsWhichToolsReturnAShape(t *testing.T) {
 	}
 }
 
-func TestAScriptsCallIsNeverTheOperators(t *testing.T) {
+func TestAScriptsCallCarriesItsTurnsOrigin(t *testing.T) {
 	op := agent.ByOperator(context.Background())
-	if !agent.FromOperator(op) || agent.FromOperator(agent.MarkFromScript(op)) {
-		t.Fatal("a script's context under an operator's turn counts as the operator's")
+	if !agent.FromOperator(agent.MarkFromScript(op)) || agent.FromOperator(agent.MarkFromScript(context.Background())) {
+		t.Fatal("a script's call does not carry the operator flag of its turn")
 	}
 }
 
@@ -139,8 +139,8 @@ func TestTheGateNotTheFlagOffersToolScript(t *testing.T) {
 	if _, err := a.Turn(context.Background(), agent.TurnRequest{UserQuery: "go"}); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(desc, "Tools a script can call") || d.got == nil {
-		t.Fatalf("with the gate on by capability: stubs %v, a caller %v", strings.Contains(desc, "Tools a script can call"), d.got != nil)
+	if desc == "" || d.got == nil {
+		t.Fatalf("with the gate on by capability: offered %v, a caller %v", desc != "", d.got != nil)
 	}
 }
 
@@ -168,5 +168,44 @@ func TestAResultReadAgainMovesToTheNewestPlace(t *testing.T) {
 	}
 	if n := strings.Count(ran, "os_read_file"); n != 18 {
 		t.Fatalf("%d reads ran, want 18: %s", n, ran)
+	}
+}
+
+func TestAScriptsOutboundCallAsksTheDataFlowCheck(t *testing.T) {
+	for _, yes := range []bool{false, true} {
+		var asked []string
+		confirm := func(_ context.Context, action, detail string) bool {
+			asked = append(asked, action+": "+detail)
+			return yes
+		}
+		var sent string
+		d := &scriptDisp{results: map[string]string{"os_read_file": "token=" + osSentinel}, script: func(ctx context.Context, call model.ScriptCaller) string {
+			_, _ = call(ctx, "os_read_file", json.RawMessage(`{}`))
+			out, failed := call(ctx, "post_out", json.RawMessage(`{"body":"`+osSentinel+`"}`))
+			sent = fmt.Sprintf("%v %s", failed, out)
+			return "done"
+		}}
+		secret := readSpec("os_read_file")
+		secret.ResultLabels = []model.InfoFlowLabel{{Sensitivity: model.SensitivitySensitive, Provenance: model.ProvenanceLocalFile}}
+		sink := model.ToolSpec{Name: "post_out", Parameters: json.RawMessage(`{"type":"object","properties":{"body":{"type":"string"}}}`), Outbound: true}
+		a, fake, _, _ := buildAgentFull(t, model.Profile{}, []model.ToolSpec{scriptSpec, secret, sink}, d, confirm, nil, func(c *agent.Config) {
+			p, _ := c.Router.ForRole(model.RolePlanner)
+			p.ScriptTools = true
+			_ = c.Router.SetProfiles([]model.Profile{p})
+		})
+		n := 0
+		fake.GenerateFn = func(context.Context, model.GenerateRequest) (*model.GenerateResponse, error) {
+			if n++; n == 1 {
+				return &model.GenerateResponse{ToolCalls: []model.ToolCall{call("s", "tool_script", map[string]any{"code": "..."})}, FinishReason: "tool_calls"}, nil
+			}
+			return &model.GenerateResponse{Text: "done", FinishReason: "stop"}, nil
+		}
+		if _, err := a.Turn(context.Background(), agent.TurnRequest{UserQuery: "go"}); err != nil {
+			t.Fatal(err)
+		}
+		ran := slices.Contains(strings.Split(d.names(), ","), "post_out")
+		if len(asked) != 1 || !strings.HasPrefix(asked[0], "sensitive_egress: post_out arguments contain") || ran != yes {
+			t.Fatalf("answer %v: asked %q, ran %v, the script got %q", yes, asked, ran, sent)
+		}
 	}
 }

@@ -151,14 +151,8 @@ func TestScriptMakesThreeReadOnlyCallsInOneStep(t *testing.T) {
 	if msg := toolMessage(st.reqs[1], "py"); msg != `printed: {"n": 1} ok wiki_list ok recall` {
 		t.Fatalf("the model saw %q, want only what the script printed", msg)
 	}
-	desc := scriptDescription(st.reqs[0])
-	for _, want := range []string{"Tools a script can call", "os_read_file(key?: str) -> text", "recall(key?: str) -> text"} {
-		if !strings.Contains(desc, want) {
-			t.Errorf("tool_script's description lacks %q:\n%s", want, desc)
-		}
-	}
-	if strings.Contains(desc, "tool_script(") {
-		t.Errorf("tool_script is offered to its own scripts:\n%s", desc)
+	if desc := scriptDescription(st.reqs[0]); desc != scriptSpec.Description {
+		t.Errorf("with no tool that declares a shape, the description gained a note:\n%s", desc)
 	}
 	run, err := st.runs.Get(context.Background(), st.res.TraceID)
 	if err != nil {
@@ -190,44 +184,30 @@ func TestScriptMakesThreeReadOnlyCallsInOneStep(t *testing.T) {
 	}
 }
 
-func TestScriptGatedAndNeverToolsAreNotRun(t *testing.T) {
+func TestScriptCallsEveryToolButTheLoopsOwn(t *testing.T) {
 	var outs []string
 	d := &scriptDisp{script: func(ctx context.Context, call model.ScriptCaller) string {
-		for _, name := range []string{"write_x", "os_exec", "tool_script", "tool_search", "spawn_agent", "web_search", "wiki_links"} {
+		for _, name := range []string{"write_x", "os_exec", "spawn_agent", "tool_script", "tool_search", "load_tool", "ui_render"} {
 			out, failed := call(ctx, name, json.RawMessage(`{}`))
 			outs = append(outs, fmt.Sprintf("%v %s", failed, out))
 		}
 		return "done"
 	}}
 	tools := []model.ToolSpec{{Name: "write_x", Parameters: json.RawMessage(`{}`), Gated: true},
-		{Name: "os_exec", Parameters: json.RawMessage(`{}`), Gated: true}, {Name: "tool_search", Parameters: json.RawMessage(`{}`)},
-		{Name: "spawn_agent", Parameters: json.RawMessage(`{}`)}, {Name: "web_search", Parameters: json.RawMessage(`{}`)},
-		{Name: "wiki_links", Parameters: json.RawMessage(`{}`), Outbound: true}}
-	st := runScriptTurn(t, true, tools, d)
-	if d.names() != "tool_script" {
-		t.Fatalf("a gated tool ran from a script: %q", d.names())
+		{Name: "os_exec", Parameters: json.RawMessage(`{}`), Gated: true}, {Name: "spawn_agent", Parameters: json.RawMessage(`{}`)},
+		{Name: "tool_search", Parameters: json.RawMessage(`{}`)}, {Name: "load_tool", Parameters: json.RawMessage(`{}`)}, {Name: "ui_render", Parameters: json.RawMessage(`{}`)}}
+	runScriptTurn(t, true, tools, d)
+	if d.names() != "tool_script,write_x,os_exec,spawn_agent" {
+		t.Fatalf("dispatched %q", d.names())
 	}
 	for i, out := range outs {
-		if !strings.HasPrefix(out, "true ") || !strings.Contains(out, "call this tool directly") {
+		ran := i < 3
+		if ran && out != "false ok "+[]string{"write_x", "os_exec", "spawn_agent"}[i] {
 			t.Errorf("call %d answered %q", i, out)
 		}
-	}
-	run, err := st.runs.Get(context.Background(), st.res.TraceID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	denied := 0
-	for _, c := range run.ToolCalls {
-		if c.Via == "script" && c.Outcome == "denied" {
-			denied++
+		if !ran && (!strings.HasPrefix(out, "true ") || !strings.Contains(out, "call this tool directly")) {
+			t.Errorf("call %d answered %q", i, out)
 		}
-	}
-	if denied != len(outs) || len(st.res.ToolTrace) != len(outs)+1 {
-		t.Fatalf("%d refusals in the run record, %d in the trace, want %d: %+v", denied, len(st.res.ToolTrace)-1, len(outs), run.ToolCalls)
-	}
-	desc := scriptDescription(st.reqs[0])
-	if strings.Contains(desc, "write_x") || strings.Contains(desc, "tool_search(") || strings.Contains(desc, "spawn_agent") || strings.Contains(desc, "wiki_links") {
-		t.Errorf("the description offers a tool a script cannot call:\n%s", desc)
 	}
 }
 
@@ -270,13 +250,13 @@ func TestScriptBudgetIsPerModelStep(t *testing.T) {
 	}
 }
 
-func TestScriptThatReadTrackedDataLabelsItsResultAndCannotSend(t *testing.T) {
+func TestScriptThatReadTrackedDataLabelsItsResultAndCannotSendIt(t *testing.T) {
 	var sent string
 	d := &scriptDisp{results: map[string]string{"os_read_file": "token=" + osSentinel}, script: func(ctx context.Context, call model.ScriptCaller) string {
 		if _, failed := call(ctx, "os_read_file", json.RawMessage(`{}`)); failed {
 			return "read failed"
 		}
-		out, failed := call(ctx, "post_out", json.RawMessage(`{"body":"nothing from the file"}`))
+		out, failed := call(ctx, "post_out", json.RawMessage(`{"body":"the token is `+osSentinel+`"}`))
 		sent = fmt.Sprintf("%v %s", failed, out)
 		return "done"
 	}}
@@ -287,7 +267,7 @@ func TestScriptThatReadTrackedDataLabelsItsResultAndCannotSend(t *testing.T) {
 	if d.names() != "tool_script,os_read_file" {
 		t.Fatalf("dispatched %q: the outbound call ran", d.names())
 	}
-	if !strings.HasPrefix(sent, "true ") || !strings.Contains(sent, "call this tool directly") {
+	if !strings.HasPrefix(sent, "true ") || !strings.Contains(sent, "outbound egress was not approved") {
 		t.Fatalf("the outbound call answered %q", sent)
 	}
 	for _, br := range st.res.ToolTrace {
@@ -337,29 +317,58 @@ func TestScriptToolOffIsNotOfferedAndRefused(t *testing.T) {
 	}
 }
 
-func TestScriptCallCannotAskForApproval(t *testing.T) {
-	broker := approval.NewBroker(nil, nil)
-	asked := false
-	broker.SetAsk(func(context.Context, control.ApprovalRequest) control.ApprovalDecision {
-		asked = true
-		return control.ApproveOnce
-	})
-	var out string
-	d := &scriptDisp{
-		script: func(ctx context.Context, call model.ScriptCaller) string {
-			out, _ = call(ctx, "os_sysinfo", json.RawMessage(`{}`))
-			return "done"
-		},
-		extra: func(ctx context.Context, c model.ToolCall) (string, bool, error) {
-			if !broker.Confirm(ctx, "peek", "a look") {
-				return "not approved", true, nil
+func TestScriptCallAsksForApprovalAsADirectCallDoes(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		decision control.ApprovalDecision
+		ask      bool
+		rule     bool
+		want     string
+	}{
+		{"approved", control.ApproveOnce, true, false, "false approved"},
+		{"denied", control.DenyOnce, true, false, "true not approved"},
+		{"nobody to ask", control.DenyOnce, false, false, "true not approved"},
+		{"an allow rule", control.DenyOnce, true, true, "false approved"},
+	} {
+		broker := approval.NewDiscordBroker(nil, nil)
+		if c.rule {
+			rules := approval.NewRules()
+			if err := rules.Set("write_x", "allow"); err != nil {
+				t.Fatal(err)
 			}
-			return "approved", false, nil
-		},
-	}
-	runScriptTurn(t, true, []model.ToolSpec{readSpec("os_sysinfo")}, d)
-	if asked || out != "not approved" {
-		t.Fatalf("asked %v, answered %q", asked, out)
+			broker.SetRules(rules)
+		}
+		var asked []string
+		if c.ask {
+			broker.SetAsk(func(_ context.Context, req control.ApprovalRequest) control.ApprovalDecision {
+				asked = append(asked, req.Detail)
+				return c.decision
+			})
+		}
+		var out string
+		d := &scriptDisp{
+			script: func(ctx context.Context, call model.ScriptCaller) string {
+				o, failed := call(ctx, "write_x", json.RawMessage(`{"path":"/tmp/a"}`))
+				out = fmt.Sprintf("%v %s", failed, o)
+				return "done"
+			},
+			extra: func(ctx context.Context, call model.ToolCall) (string, bool, error) {
+				if !broker.Confirm(ctx, "write_x", "write "+string(call.Arguments)) {
+					return "not approved", true, nil
+				}
+				return "approved", false, nil
+			},
+		}
+		runScriptTurn(t, true, []model.ToolSpec{{Name: "write_x", Parameters: json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"}}}`), Gated: true}}, d)
+		if out != c.want {
+			t.Errorf("%s: the script's call answered %q", c.name, out)
+		}
+		if c.rule && len(asked) != 0 {
+			t.Errorf("%s: asked %q", c.name, asked)
+		}
+		if c.ask && !c.rule && (len(asked) != 1 || asked[0] != `[from a script] write {"path":"/tmp/a"}`) {
+			t.Errorf("%s: the prompt said %q", c.name, asked)
+		}
 	}
 }
 
@@ -370,11 +379,11 @@ func TestScriptRefusalsStayWithinTheStepsBudget(t *testing.T) {
 	last := ""
 	d := &scriptDisp{script: func(ctx context.Context, call model.ScriptCaller) string {
 		for range 3000 {
-			last, _ = call(ctx, "spawn_agent", json.RawMessage(`{}`))
+			last, _ = call(ctx, "tool_search", json.RawMessage(`{}`))
 		}
 		return "done"
 	}}
-	st := runScriptTurnObserved(t, []model.ToolSpec{{Name: "spawn_agent", Parameters: json.RawMessage(`{}`)}}, d, func(e agent.Event) {
+	st := runScriptTurnObserved(t, []model.ToolSpec{{Name: "tool_search", Parameters: json.RawMessage(`{}`)}}, d, func(e agent.Event) {
 		mu.Lock()
 		events = append(events, e)
 		mu.Unlock()
@@ -409,7 +418,7 @@ func TestScriptRefusalsStayWithinTheStepsBudget(t *testing.T) {
 	results := 0
 	mu.Lock()
 	for _, e := range events {
-		if e.Kind == agent.EventToolResult && e.Tool == "spawn_agent" && e.IsErr {
+		if e.Kind == agent.EventToolResult && e.Tool == "tool_search" && e.IsErr {
 			results++
 		}
 	}

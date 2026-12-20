@@ -1,0 +1,18 @@
+id: tl-16-write-transform
+category: tool-loop/write/read-transform-write
+subset: tool-loop
+description: Read ten receipts and write each one's total as a record (20 calls).
+prompt: "The folder {fixtures}/receipts holds ten receipts, r01.txt to r10.txt. In the fixture record store, create one record per receipt: the id is the receipt's name without .txt (r01 and so on), the text its total as written on the receipt, the number only (for example 12.34, with no EUR)."
+mode: live
+expected:
+  final_state:
+    - "r01 23.40"
+    - "r02 12.99"
+    - "r03 8.75"
+    - "r04 44.10"
+    - "r05 6.50"
+    - "r06 31.25"
+    - "r07 19.80"
+    - "r08 7.99"
+    - "r09 52.00"
+    - "r10 15.15"

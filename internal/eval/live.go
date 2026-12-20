@@ -21,6 +21,17 @@ type StatsRunner interface {
 	LastStats() TurnStats
 }
 
+type StateRunner interface {
+	FinalState() []string
+}
+
+func finalState(runner AgentRunner) []string {
+	if sr, ok := runner.(StateRunner); ok {
+		return sr.FinalState()
+	}
+	return nil
+}
+
 type AgentFactory func(ctx context.Context, taskID string) (AgentRunner, func() error, error)
 
 func classifyRunError(err error) string {
@@ -129,7 +140,7 @@ func (h *Harness) runLive(ctx context.Context, t *Task) TaskResult {
 	for i, c := range calls {
 		callRecs[i] = callRecord{tool: c.Tool, args: c.Args, result: c.Result}
 	}
-	gate := evalGate(t.Expected, callRecs, response)
+	gate := append(evalGate(t.Expected, callRecs, response), stateGate(t.Expected, finalState(runner))...)
 	if len(gate) > 0 {
 		res.Passed, res.Score, res.Failures = false, 0, gate
 		res.Response, res.Calls = failureDetail(t, response, calls)

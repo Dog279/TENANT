@@ -585,8 +585,8 @@ func wireLiveHarness(ctx context.Context, h *eval.Harness, c *commonFlags, pf *p
 
 	h.AgentFactory = func(fctx context.Context, taskID string) (eval.AgentRunner, func() error, error) {
 		agentID := "eval-" + taskID
-		t := tasksByID[taskID]
-		tr, err := openEvalTask(fctx, agentID, t, surface, emb, embedderID, arc.Reader())
+		t, records := tasksByID[taskID], newTLRecords(sub)
+		tr, err := openEvalTask(fctx, agentID, t, records.over(surface), emb, embedderID, arc.Reader())
 		if err != nil {
 			return nil, nil, fmt.Errorf("eval task %s: %w", taskID, err)
 		}
@@ -595,7 +595,7 @@ func wireLiveHarness(ctx context.Context, h *eval.Harness, c *commonFlags, pf *p
 			gate.release()
 			tr.close()
 		}
-		runner := &evalAgentRunner{runs: tr.runs, fixtures: fixtures.dir}
+		runner := &evalAgentRunner{runs: tr.runs, fixtures: fixtures.dir, records: records}
 		obs := runner.countCalls(mirrorObserver(events, agentID, "eval"))
 		ag, aerr := agent.New(agent.Config{
 			AgentID:                agentID,
@@ -613,18 +613,13 @@ func wireLiveHarness(ctx context.Context, h *eval.Harness, c *commonFlags, pf *p
 			Skills:                 taskSkills(t),
 			ConfirmSensitiveEgress: fixtures.egress(),
 			LazyTools:              launchLazyTools(c.lc),
-			ScriptAlso:             fixtures.names,
 		})
 		if aerr != nil {
 			cleanupTask()
 			return nil, nil, fmt.Errorf("eval task %s: build agent: %w", taskID, aerr)
 		}
-		taskCleanup := func() error {
-			cleanupTask()
-			return nil
-		}
 		runner.ag = ag
-		return runner, taskCleanup, nil
+		return runner, func() error { cleanupTask(); return nil }, nil
 	}
 
 	if jOpts.gateOnly {
@@ -746,6 +741,7 @@ type evalAgentRunner struct {
 	runs       *runtrace.Store
 	fixtures   string
 	stats      eval.TurnStats
+	records    *tlRecords
 	modelCalls atomic.Int32
 }
 
@@ -761,6 +757,8 @@ func (r *evalAgentRunner) countCalls(next func(agent.Event)) func(agent.Event) {
 }
 
 func (r *evalAgentRunner) LastStats() eval.TurnStats { return r.stats }
+
+func (r *evalAgentRunner) FinalState() []string { return r.records.FinalState() }
 
 func (r *evalAgentRunner) Run(ctx context.Context, prompt string) (string, []eval.FixtureToolCall, error) {
 	return r.run(ctx, agent.TurnRequest{UserQuery: prompt})

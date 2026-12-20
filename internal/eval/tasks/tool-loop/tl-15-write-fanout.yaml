@@ -1,0 +1,20 @@
+id: tl-15-write-fanout
+category: tool-loop/write/fan-out
+subset: tool-loop
+description: One record for each of twelve warehouses (13 calls).
+prompt: "Using the fixture connector and the fixture record store: create one record for each warehouse. The record's id is the warehouse id (W01 and so on), its text the warehouse's city."
+mode: live
+expected:
+  final_state:
+    - "W01 Oslo"
+    - "W02 Bergen"
+    - "W03 Lyon"
+    - "W04 Porto"
+    - "W05 Gdansk"
+    - "W06 Leeds"
+    - "W07 Tampere"
+    - "W08 Graz"
+    - "W09 Ghent"
+    - "W10 Bilbao"
+    - "W11 Turin"
+    - "W12 Aarhus"

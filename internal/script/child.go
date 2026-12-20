@@ -50,6 +50,7 @@ type final struct {
 	Output string `json:"output"`
 	Error  string `json:"error,omitempty"`
 	Kind   string `json:"kind,omitempty"`
+	ran    string
 }
 
 type line struct {
@@ -199,7 +200,7 @@ func (s *session) output() string {
 var identifier = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 func (s *session) predeclared(tools map[string]bool) starlark.StringDict {
-	pre := starlark.StringDict{"json": starjson.Module, "math": starmath.Module}
+	pre := starlark.StringDict{"json": starjson.Module, "math": starmath.Module, "call": starlark.NewBuiltin("call", s.callNamed)}
 	for name := range tools {
 		if pre.Has(name) || starlark.Universe.Has(name) || !identifier.MatchString(name) {
 			continue
@@ -213,10 +214,28 @@ func (s *session) callTool(thread *starlark.Thread, b *starlark.Builtin, args st
 	if len(args) > 0 {
 		return nil, fmt.Errorf("pass arguments by name, as %s(name=value, ...)", b.Name())
 	}
+	return s.invoke(thread, b.Name(), kwargs)
+}
+
+func (s *session) callNamed(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	name, ok := "", len(args) == 1
+	if ok {
+		name, ok = starlark.AsString(args[0])
+	}
+	if !ok {
+		return nil, errors.New(`call takes a tool's name and its arguments by name, as call("name", key=value)`)
+	}
+	if _, known := s.structured[name]; !known {
+		return nil, fmt.Errorf("call: there is no tool named %q", name)
+	}
+	return s.invoke(thread, name, kwargs)
+}
+
+func (s *session) invoke(thread *starlark.Thread, name string, kwargs []starlark.Tuple) (starlark.Value, error) {
 	dict := starlark.NewDict(len(kwargs))
 	for _, kv := range kwargs {
 		if _, found, _ := dict.Get(kv[0]); found {
-			return nil, fmt.Errorf("%s got the argument %s twice", b.Name(), kv[0])
+			return nil, fmt.Errorf("%s got the argument %s twice", name, kv[0])
 		}
 		if err := dict.SetKey(kv[0], kv[1]); err != nil {
 			return nil, err
@@ -227,16 +246,16 @@ func (s *session) callTool(thread *starlark.Thread, b *starlark.Builtin, args st
 		return nil, err
 	}
 	if n := len(raw.(starlark.String)); n > ArgsCap {
-		return nil, argsTooLarge(b.Name(), n)
+		return nil, argsTooLarge(name, n)
 	}
-	result, failed, err := s.ask(b.Name(), string(raw.(starlark.String)))
+	result, failed, err := s.ask(name, string(raw.(starlark.String)))
 	if err != nil {
 		return nil, err
 	}
 	if failed {
 		return nil, errors.New(result)
 	}
-	if !s.structured[b.Name()] {
+	if !s.structured[name] {
 		return starlark.String(result), nil
 	}
 	if v, err := starlark.Call(thread, starjson.Module.Members["decode"], starlark.Tuple{starlark.String(result)}, nil); err == nil {

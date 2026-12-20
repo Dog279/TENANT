@@ -2,11 +2,11 @@ package main
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
 	"tenant/internal/agent"
-	"tenant/internal/model"
 )
 
 func TestScriptToolsKeys(t *testing.T) {
@@ -43,54 +43,27 @@ func TestScriptToolsKeys(t *testing.T) {
 	}
 }
 
-func TestScriptCallableToolsAreReadOnlyAndExist(t *testing.T) {
-	specs := map[string]model.ToolSpec{}
-	add := func(list []model.ToolSpec) {
-		for _, s := range list {
-			specs[s.Name] = s
-		}
-	}
-	for _, d := range plugins().All() {
-		add(d.Tools())
-	}
-	add((&recallTool{}).Tools())
-	add(newMemoryHistoryDispatcher("", nil).Tools())
-	add([]model.ToolSpec{skillReadSpec()})
-	for _, name := range agent.ScriptCallable() {
-		s, ok := specs[name]
-		switch {
-		case !ok:
-			t.Errorf("%s is on the script list but in no default registry", name)
-		case s.Gated || s.Outbound:
-			t.Errorf("%s is on the script list but is gated (%v) or outbound (%v)", name, s.Gated, s.Outbound)
-		}
-	}
-}
-
-func TestScriptContextPostsNoRelayCard(t *testing.T) {
+func TestScriptContextReachesTheRelayAndItsCardsSaySo(t *testing.T) {
 	posted := false
 	relay := func(context.Context, string, string) bool { posted = true; return true }
-	brokerAsked := false
-	broker := func(context.Context, string, string) bool { brokerAsked = true; return false }
-	ctx := agent.MarkFromScript(withOffsiteConfirm(context.Background(), relay))
-	if originConfirm(broker)(ctx, "wiki_read", "a look") || posted || !brokerAsked {
-		t.Fatalf("a script's context: posted %v, broker %v", posted, brokerAsked)
-	}
-	if !originConfirm(broker)(withOffsiteConfirm(context.Background(), relay), "wiki_read", "a look") || !posted {
-		t.Fatal("a model's context no longer reaches the relay")
+	broker := func(context.Context, string, string) bool { return false }
+	if !originConfirm(broker)(agent.MarkFromScript(withOffsiteConfirm(context.Background(), relay)), "wiki_read", "a look") || !posted {
+		t.Fatal("a script's call does not reach its turn's relay")
 	}
 	fs := &fakeSender{}
 	card := newDiscordApprover(fs, nil)
 	card.timeout = 200 * time.Millisecond
 	card.setChannel("dm1")
-	if card.Confirm(agent.MarkFromScript(context.Background()), "wiki_read", "a look") || len(fs.all()) != 0 || len(fs.cardsAll()) != 0 {
-		t.Fatalf("the card approver posted for a script's context: %v %v", fs.all(), fs.cardsAll())
+	card.Confirm(agent.MarkFromScript(context.Background()), "os_write", "write /tmp/a")
+	if cards := fs.cardsAll(); len(cards) != 1 || !strings.Contains(cards[0], "[from a script] write /tmp/a") {
+		t.Fatalf("the card for a script's call: %q %q", cards, fs.all())
 	}
 	im := &fakeApproveSender{}
 	imsg := newIMessageApprover(im, opHandle, nil)
 	imsg.timeout = 200 * time.Millisecond
 	imsg.setChat("chat1")
-	if imsg.Confirm(agent.MarkFromScript(context.Background()), "wiki_read", "a look") || len(im.texts()) != 0 {
-		t.Fatalf("the iMessage approver posted for a script's context: %v", im.texts())
+	imsg.Confirm(agent.MarkFromScript(context.Background()), "os_write", "write /tmp/a")
+	if texts := im.texts(); len(texts) == 0 || !strings.Contains(texts[0], "[from a script] write /tmp/a") {
+		t.Fatalf("the iMessage prompt for a script's call: %q", texts)
 	}
 }

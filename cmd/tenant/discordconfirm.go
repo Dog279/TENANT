@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-
-	"tenant/internal/agent"
 )
 
 type offsiteConfirm func(ctx context.Context, action, detail string) bool
@@ -38,7 +36,7 @@ func offsiteLocked(ctx context.Context, action string) bool {
 
 func originConfirm(broker offsiteConfirm) offsiteConfirm {
 	return func(ctx context.Context, action, detail string) bool {
-		if c := offsiteConfirmFrom(ctx); c != nil && !agent.FromScript(ctx) {
+		if c := offsiteConfirmFrom(ctx); c != nil {
 			return c(ctx, action, detail)
 		}
 		if broker == nil {

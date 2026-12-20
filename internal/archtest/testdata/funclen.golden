@@ -32,7 +32,7 @@ cmd/tenant/discordrelay.go:relay.handleInbound 63
 cmd/tenant/doctor.go:cmdDoctor 91
 cmd/tenant/doctorfleet.go:checkFleetMachine 74
 cmd/tenant/eval.go:cmdEval 125
-cmd/tenant/eval.go:wireLiveHarness 133
+cmd/tenant/eval.go:wireLiveHarness 129
 cmd/tenant/eval_diff.go:renderBaselineDiff 97
 cmd/tenant/fleet_dashctl.go:dashFleet.View 134
 cmd/tenant/fleetctl.go:fleetPermissionsCmd 80
@@ -96,7 +96,7 @@ cmd/tenant/wiring.go:commonFlags.applyLaunchConfig 61
 internal/agent/agent.go:Agent.Turn 413
 internal/agent/logentry.go:EntryFor 228
 internal/approval/broker.go:Broker.Confirm 130
-internal/approval/broker.go:Broker.askDecision 67
+internal/approval/broker.go:Broker.askDecision 63
 internal/archtest/cores.go:coreViolations 74
 internal/archtest/cores.go:forgeries 73
 internal/archtest/coverage.go:countSites 102

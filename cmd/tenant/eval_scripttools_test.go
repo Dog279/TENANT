@@ -58,7 +58,7 @@ func TestEvalScriptCallsReachFixturesThroughTheRealRunner(t *testing.T) {
 	ctx := context.Background()
 	mux := newToolMux()
 	mux.Add("script", script.Dispatcher{Exe: bin})
-	surface, fixtures, closeTools, err := withToolLoopFixtures(ctx, eval.SubsetToolLoop, evalBaseSurface(mux, true), func() {})
+	surface, _, closeTools, err := withToolLoopFixtures(ctx, eval.SubsetToolLoop, evalBaseSurface(mux, true), func() {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestEvalScriptCallsReachFixturesThroughTheRealRunner(t *testing.T) {
 	}
 	router.RegisterBackend("fake", func(context.Context, model.Profile, *slog.Logger) (any, error) { return fake, nil })
 	ag, err := agent.New(agent.Config{AgentID: "eval-st", SessionID: "s", Router: router, Working: working.New(), Archive: arc,
-		Episodic: tr.es, Semantic: tr.ss, Tools: tr.tools, Dispatcher: tr.disp, ScriptAlso: fixtures.names})
+		Episodic: tr.es, Semantic: tr.ss, Tools: tr.tools, Dispatcher: tr.disp})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,8 +120,8 @@ func TestEvalScriptCallsReachFixturesThroughTheRealRunner(t *testing.T) {
 			desc = s.Description
 		}
 	}
-	if !strings.Contains(desc, "Tools a script can call") || !strings.Contains(desc, "fixture_warehouse_list(") {
-		t.Fatalf("the offered tool_script lacks the stubs:\n%s", desc)
+	if !strings.Contains(desc, `call("name", key=value)`) {
+		t.Fatalf("the offered tool_script:\n%s", desc)
 	}
 	st := turnStats(ctx, res, nil)
 	if st.ScriptCalls != 2 || st.ScriptSyntaxErrors != 1 || st.ToolCallsByName["fixture_warehouse_list"] != 2 || st.ToolCallsByName[script.ToolName] != 3 {
