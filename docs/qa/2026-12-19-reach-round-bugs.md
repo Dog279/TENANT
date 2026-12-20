@@ -33,13 +33,27 @@ result.
 ## Checks on the final head
 
 - **Full suite:** 99 packages ok, 0 FAIL, 12 with no test files. Same counts as `main`.
-- **Race run** on the agent, mcpremote, toolmux, fsperm, wiki, osys, logs, eval and model
-  packages: 23 ok, 0 data races.
+- **Race run,** CI's own form (`go test -race -timeout 60m ./...`, with `-count=1`) over
+  every package: 99 ok, 0 FAIL, 0 data races, 12 with no test files.
 - **Builds and `go vet`:** clean for macOS, Linux and Windows.
 - **`gofmt`, `go mod tidy -diff` and `scripts/lint.sh`:** clean.
 - **Smoke eval** on the `echo` backend against its baseline: no regression.
 - **Function-length list:** every changed line is lower than on `main`.
 - **Docfacts:** the check passes on a clean export of the head.
+
+## Found by CI after the push
+
+- **The Linux race job failed on three tests,** the same three on two runs. Neither failure
+  showed on macOS, where the local runs were made.
+- **Cause one (TEN-703):** the wiki's read check was installed after the background reindex
+  had started. That is a data race, and a window in which a note the secret list refuses
+  could be indexed.
+- **Cause two (TEN-700):** a failed start-up sweep was treated as "no engine" whenever a
+  second probe failed. Under the race detector on Linux the probe failed by timing out, so a
+  stalled engine was swallowed.
+- **Fixes:** each fix has a test that fails without it on macOS.
+- **The Windows job** failed on a different timing-sensitive test in each of three runs (one
+  of them on `main`), none in code this branch changes (TEN-712).
 
 ## Reviews
 
