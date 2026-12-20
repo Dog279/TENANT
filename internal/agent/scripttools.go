@@ -101,18 +101,15 @@ func (a *Agent) admit(ctx context.Context, span *runtrace.Span, profile model.Pr
 
 func callFlow(spec model.ToolSpec, ok bool, br ToolCallResult) Flow {
 	var t infoFlowTracker
-	if ok && br.Err == nil && !br.IsError {
-		if spec.ReportsRead {
-			t.record(spec.ResultLabels, strings.Join(br.read, "\n"))
-		} else {
-			t.record(spec.ResultLabels, br.Result)
-		}
-		t.adopt(br.reported.results)
-		return Flow{results: t.recent}
-	}
 	t.adopt(br.reported.results)
-	if ok && spec.ReportsRead {
+	if !br.reported.Empty() {
+		t.record(br.reported.Labels(), br.Result)
+	}
+	switch {
+	case ok && spec.ReportsRead:
 		t.record(spec.ResultLabels, strings.Join(br.read, "\n"))
+	case ok && br.Err == nil && !br.IsError:
+		t.record(spec.ResultLabels, br.Result)
 	}
 	return Flow{results: t.recent}
 }

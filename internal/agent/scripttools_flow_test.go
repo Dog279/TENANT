@@ -1,0 +1,104 @@
+package agent_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"tenant/internal/agent"
+	"tenant/internal/model"
+)
+
+func runFlowSteps(t *testing.T, d *scriptDisp, steps [][]model.ToolCall) string {
+	t.Helper()
+	secret := readSpec("os_read_file")
+	secret.ResultLabels = []model.InfoFlowLabel{{Sensitivity: model.SensitivitySensitive, Provenance: model.ProvenanceLocalFile}}
+	sink := model.ToolSpec{Name: "post_out", Parameters: json.RawMessage(`{"type":"object","properties":{"body":{"type":"string"}}}`), Outbound: true}
+	a, fake, _, _ := buildAgentFull(t, model.Profile{}, []model.ToolSpec{scriptSpec, secret, sink}, d, nil, nil, func(c *agent.Config) {
+		p, err := c.Router.ForRole(model.RolePlanner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.ScriptTools = true
+		if err := c.Router.SetProfiles([]model.Profile{p}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	n := 0
+	fake.GenerateFn = func(context.Context, model.GenerateRequest) (*model.GenerateResponse, error) {
+		n++
+		if n <= len(steps) {
+			return &model.GenerateResponse{ToolCalls: steps[n-1], FinishReason: "tool_calls"}, nil
+		}
+		return &model.GenerateResponse{Text: "done", FinishReason: "stop"}, nil
+	}
+	if _, err := a.Turn(context.Background(), agent.TurnRequest{UserQuery: "go"}); err != nil {
+		t.Fatal(err)
+	}
+	return d.names()
+}
+
+func readOf(key string) string {
+	var k struct {
+		Key string `json:"key"`
+	}
+	_ = json.Unmarshal([]byte(key), &k)
+	return strings.Repeat(k.Key+"q", 3)
+}
+
+func TestOneScriptsReadsDoNotEvictADirectRead(t *testing.T) {
+	d := &scriptDisp{
+		extra: func(_ context.Context, c model.ToolCall) (string, bool, error) {
+			if c.Name == "os_read_file" {
+				return readOf(string(c.Arguments)), false, nil
+			}
+			return "sent", false, nil
+		},
+		script: func(ctx context.Context, call model.ScriptCaller) string {
+			for i := range 8 {
+				if _, failed := call(ctx, "os_read_file", json.RawMessage(fmt.Sprintf(`{"key":"%c%cfile"}`, 'a'+i, 'k'+i))); failed {
+					return "failed"
+				}
+			}
+			return "read eight files"
+		},
+	}
+	ran := runFlowSteps(t, d, [][]model.ToolCall{
+		{call("r", "os_read_file", map[string]any{"key": "directsecret"})},
+		{call("s", "tool_script", map[string]any{"code": "..."})},
+		{call("o", "post_out", map[string]any{"body": readOf(`{"key":"directsecret"}`)})},
+	})
+	if slices.Contains(strings.Split(ran, ","), "post_out") {
+		t.Fatalf("the direct read was evicted by one script's reads: ran %s", ran)
+	}
+}
+
+func TestWhatAScriptPrintedIsTracked(t *testing.T) {
+	reverse := func(s string) string {
+		r := []rune(s)
+		slices.Reverse(r)
+		return string(r)
+	}
+	d := &scriptDisp{
+		extra: func(_ context.Context, c model.ToolCall) (string, bool, error) {
+			if c.Name == "os_read_file" {
+				return "api_token=" + osSentinel, false, nil
+			}
+			return "sent", false, nil
+		},
+		script: func(ctx context.Context, call model.ScriptCaller) string {
+			out, _ := call(ctx, "os_read_file", json.RawMessage(`{"key":"k"}`))
+			return reverse(out)
+		},
+	}
+	ran := runFlowSteps(t, d, [][]model.ToolCall{
+		{call("s", "tool_script", map[string]any{"code": "..."})},
+		{call("o", "post_out", map[string]any{"body": reverse("api_token=" + osSentinel)})},
+	})
+	if slices.Contains(strings.Split(ran, ","), "post_out") {
+		t.Fatalf("the reversed text the script printed went out: ran %s", ran)
+	}
+}
