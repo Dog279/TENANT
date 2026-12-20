@@ -31,7 +31,7 @@ func buildPeerToolDeps(ctx context.Context, c *commonFlags, wikiDir string) (pee
 			deps.embedder = emb
 		}
 		if wikiDir != "" {
-			if ix, werr := buildWikiIndex(ctx, c, router, wikiDir); werr == nil {
+			if ix, werr := buildWikiIndex(ctx, c, router, wikiDir, fileToolReadCheck(resolveOSRoots(&pluginFlags{}, c.cfgDir, c.dataDir, c.logsRoot(), c.lc))); werr == nil {
 				deps.wiki = &wikiLive{dir: wikiDir, ix: ix}
 				stores := closeStores
 				closeStores = func() { ix.Close(); stores() }
