@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	starjson "go.starlark.net/lib/json"
 	starmath "go.starlark.net/lib/math"
@@ -27,6 +28,7 @@ const (
 	maxSteps   = 500_000_000
 	memLimit   = 512 << 20
 	stackLimit = 256 << 20
+	ArgsCap    = 64 << 10
 	printCap   = 256 << 10
 	errorCap   = 2 << 10
 	memoryText = "the script used more than 512 MB of memory and was stopped"
@@ -153,7 +155,15 @@ func clipError(text string) string {
 	if len(text) <= errorCap {
 		return text
 	}
-	return "[start cut]\n" + text[len(text)-errorCap:]
+	cut := len(text) - errorCap
+	for cut < len(text) && !utf8.RuneStart(text[cut]) {
+		cut++
+	}
+	return "[start cut]\n" + text[cut:]
+}
+
+func argsTooLarge(name string, n int) error {
+	return fmt.Errorf("the arguments of %s are %d bytes; a tool call from a script takes at most 64 KiB of arguments: pass a path or a smaller value", name, n)
 }
 
 func (s *session) print(_ *starlark.Thread, msg string) {
@@ -192,6 +202,9 @@ func (s *session) callTool(thread *starlark.Thread, b *starlark.Builtin, args st
 	}
 	dict := starlark.NewDict(len(kwargs))
 	for _, kv := range kwargs {
+		if _, found, _ := dict.Get(kv[0]); found {
+			return nil, fmt.Errorf("%s got the argument %s twice", b.Name(), kv[0])
+		}
 		if err := dict.SetKey(kv[0], kv[1]); err != nil {
 			return nil, err
 		}
@@ -199,6 +212,9 @@ func (s *session) callTool(thread *starlark.Thread, b *starlark.Builtin, args st
 	raw, err := starlark.Call(thread, starjson.Module.Members["encode"], starlark.Tuple{dict}, nil)
 	if err != nil {
 		return nil, err
+	}
+	if n := len(raw.(starlark.String)); n > ArgsCap {
+		return nil, argsTooLarge(b.Name(), n)
 	}
 	result, failed, err := s.ask(b.Name(), string(raw.(starlark.String)))
 	if err != nil {

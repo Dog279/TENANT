@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -172,5 +174,51 @@ func TestTheToolNeedsAScriptCaller(t *testing.T) {
 	out, isErr, _ = (Dispatcher{Exe: exe}).Dispatch(ctx, model.ToolCall{Name: ToolName, Arguments: json.RawMessage(`{"code":"x = 1"}`)})
 	if isErr || !strings.Contains(out, "printed nothing") {
 		t.Fatalf("%q %v", out, isErr)
+	}
+}
+
+func fakeChild(t *testing.T, lines ...string) (*final, error, *fakeTools) {
+	t.Helper()
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	go func() {
+		dec := json.NewDecoder(inR)
+		var req request
+		_ = dec.Decode(&req)
+		for _, l := range lines {
+			if _, err := io.WriteString(outW, l+"\n"); err != nil {
+				return
+			}
+			if strings.HasPrefix(l, `{"call"`) {
+				var r reply
+				_ = dec.Decode(&r)
+				b, _ := json.Marshal(r)
+				_, _ = io.WriteString(outW, `{"done":{"output":`+strconv.Quote(string(b))+`}}`+"\n")
+			}
+		}
+		_ = outW.Close()
+	}()
+	f := &fakeTools{}
+	done, err := talk(context.Background(), inW, outR, request{}, f.call)
+	_ = inW.Close()
+	_ = outR.Close()
+	return done, err, f
+}
+
+func TestTheParentRefusesLargeArgumentsFromTheRunner(t *testing.T) {
+	big := `{"call":{"n":1,"name":"t","args":{"x":"` + strings.Repeat("y", ArgsCap) + `"}}}`
+	done, err, f := fakeChild(t, big)
+	if err != nil || done == nil || !strings.Contains(done.Output, "at most 64 KiB") || !strings.Contains(done.Output, `"failed":true`) || f.seen() != "" {
+		t.Fatalf("%+v %v, calls %q", done, err, f.seen())
+	}
+}
+
+func TestALineOverTheCapIsAClearError(t *testing.T) {
+	_, err, _ := fakeChild(t, `{"done":{"output":"`+strings.Repeat("y", lineCap)+`"}}`)
+	if !errors.Is(err, errLineTooLong) {
+		t.Fatalf("%v", err)
+	}
+	if got := stopped(context.Background(), 0, time.Minute, nil, errors.Join(err, errors.New("exit 1")), ""); got.Error() != errLineTooLong.Error() {
+		t.Fatalf("the model is told %q", got)
 	}
 }

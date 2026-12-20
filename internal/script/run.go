@@ -20,11 +20,14 @@ import (
 
 const (
 	timeLimit = 2 * time.Minute
-	lineCap   = 16 << 20
+	lineCap   = 4 << 20
 	stderrCap = 2 << 10
 )
 
-var errTimeLimit = errors.New("time limit")
+var (
+	errTimeLimit   = errors.New("time limit")
+	errLineTooLong = errors.New("the script's runner wrote a line over 4 MiB, and the script was stopped")
+)
 
 type runner struct {
 	exe   string
@@ -82,6 +85,9 @@ func stopped(ctx context.Context, took, limit time.Duration, why, err error, std
 		return fmt.Errorf("the script ran longer than %s and was stopped", limit)
 	case why != nil:
 		return fmt.Errorf("the script was stopped: %w", why)
+	case errors.Is(err, errLineTooLong):
+		agent.ScriptRunnerStopped.Log(ctx, "reason", "oversized line", "duration", took, "error", stderr)
+		return errLineTooLong
 	}
 	agent.ScriptRunnerStopped.Log(ctx, "reason", "crash", "duration", took, "error", strings.TrimSpace(err.Error()+"\n"+stderr))
 	if stderr != "" {
@@ -110,12 +116,17 @@ func talk(ctx context.Context, stdin io.Writer, stdout io.Reader, req request, c
 			return nil, errors.New("the script runner wrote a line out of turn")
 		}
 		n++
-		result, failed := call(ctx, l.Call.Name, l.Call.Args)
+		result, failed := argsTooLarge(l.Call.Name, len(l.Call.Args)).Error(), true
+		if len(l.Call.Args) <= ArgsCap {
+			result, failed = call(ctx, l.Call.Name, l.Call.Args)
+		}
 		if err := enc.Encode(reply{Reply: n, Result: result, Failed: failed}); err != nil {
 			return nil, err
 		}
 	}
-	if err := sc.Err(); err != nil {
+	if err := sc.Err(); errors.Is(err, bufio.ErrTooLong) {
+		return nil, errLineTooLong
+	} else if err != nil {
 		return nil, err
 	}
 	return nil, io.ErrUnexpectedEOF

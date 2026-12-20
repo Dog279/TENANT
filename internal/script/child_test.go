@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestMain(m *testing.M) {
@@ -173,5 +174,35 @@ func TestToolNamesThatCannotBeFunctionsAreSkipped(t *testing.T) {
 	got := inProcess(t, 0, "print(json.encode([1]), len('ab'))\nfine()", []string{"bad-name", "json", "len", "print", "fine"}, f)
 	if got.Error != "" || got.Output != "[1] 2" || f.seen() != "fine {}" {
 		t.Fatalf("%+v, calls %q", got, f.seen())
+	}
+}
+
+func TestLargeArgumentsAreRefusedInTheRunner(t *testing.T) {
+	f := &fakeTools{}
+	got := inProcess(t, 0, "os_read_file(path='x' * 70000)", []string{"os_read_file"}, f)
+	if !strings.Contains(got.Error, "at most 64 KiB of arguments: pass a path or a smaller value") || f.seen() != "" {
+		t.Fatalf("%+v, calls %q", got, f.seen())
+	}
+}
+
+func TestADuplicateArgumentIsAnError(t *testing.T) {
+	f := &fakeTools{}
+	got := inProcess(t, 0, "t(a=1, **{'a': 2})", []string{"t"}, f)
+	if !strings.Contains(got.Error, "t got the argument \"a\" twice") || f.seen() != "" {
+		t.Fatalf("%+v, calls %q", got, f.seen())
+	}
+}
+
+func TestTheWorstCaseOutputFitsTheLine(t *testing.T) {
+	got := inProcess(t, 0, "s = '\\x01' * 1000\nfor i in range(300):\n    print(s)", nil, nil)
+	if got.Error != "" || !strings.HasSuffix(got.Output, "print less]") {
+		t.Fatalf("%d bytes, error %q", len(got.Output), got.Error)
+	}
+}
+
+func TestClipErrorCutsOnARune(t *testing.T) {
+	got := clipError(strings.Repeat("é", errorCap))
+	if !utf8.ValidString(got) || !strings.HasSuffix(got, "é") {
+		t.Fatalf("not valid UTF-8 after the cut: %q", got[:20])
 	}
 }
