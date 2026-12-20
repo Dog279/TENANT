@@ -60,9 +60,7 @@ func (t *infoFlowTracker) adopt(results []sensitiveFlowResult) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for _, r := range results {
-		if !slices.ContainsFunc(t.recent, r.same) {
-			t.recent = append(t.recent, r)
-		}
+		t.recent = append(slices.DeleteFunc(t.recent, r.same), r)
 	}
 	if drop := len(t.recent) - infoFlowRecentResults; drop > 0 {
 		copy(t.recent, t.recent[drop:])

@@ -143,3 +143,30 @@ func TestTheGateNotTheFlagOffersToolScript(t *testing.T) {
 		t.Fatalf("with the gate on by capability: stubs %v, a caller %v", strings.Contains(desc, "Tools a script can call"), d.got != nil)
 	}
 }
+
+func TestAResultReadAgainMovesToTheNewestPlace(t *testing.T) {
+	d := &scriptDisp{extra: func(_ context.Context, c model.ToolCall) (string, bool, error) {
+		if c.Name == "os_read_file" {
+			return readOf(string(c.Arguments)), false, nil
+		}
+		return "sent", false, nil
+	}}
+	read := func(i int, key string) model.ToolCall {
+		return call(fmt.Sprintf("r%d", i), "os_read_file", map[string]any{"key": key})
+	}
+	first := []model.ToolCall{read(0, "directsecret")}
+	for i := range 14 {
+		first = append(first, read(i+1, fmt.Sprintf("%c%cother", 'a'+i, 'k'+i)))
+	}
+	steps := [][]model.ToolCall{first,
+		{read(15, "directsecret"), read(16, "xxlater"), read(17, "yylater")},
+		{call("o", "post_out", map[string]any{"body": readOf(`{"key":"directsecret"}`)})},
+	}
+	ran := runFlowSteps(t, d, steps)
+	if slices.Contains(strings.Split(ran, ","), "post_out") {
+		t.Fatalf("a secret read three results ago is no longer tracked: ran %s", ran)
+	}
+	if n := strings.Count(ran, "os_read_file"); n != 18 {
+		t.Fatalf("%d reads ran, want 18: %s", n, ran)
+	}
+}
