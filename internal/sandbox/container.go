@@ -139,12 +139,17 @@ func SweepContainers(ctx context.Context) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, sweepTimeout)
 	defer cancel()
 	n, err := b.SweepLeftovers(ctx)
-	if err != nil && ctx.Err() == nil {
-		if _, perr := b.facts(ctx); perr != nil {
+	if err != nil && ctx.Err() == nil && !errors.Is(err, context.DeadlineExceeded) {
+		if _, perr := b.facts(ctx); engineNotRunning(perr) {
 			return 0, nil
 		}
 	}
 	return n, stalled(ctx, "the start-up sweep", err)
+}
+
+func engineNotRunning(err error) bool {
+	var u *Unavailable
+	return errors.As(err, &u) && u.Fix == fixStartEngine && !errors.Is(err, context.DeadlineExceeded)
 }
 
 var sweepTimeout = 20 * time.Second
