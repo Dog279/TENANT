@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"tenant/internal/agent"
@@ -290,5 +291,108 @@ func TestTheWindowIsBackToSixteenAtTheNextStep(t *testing.T) {
 	ran := runFlowSteps(t, d, [][]model.ToolCall{first, {call("o", "post_out", map[string]any{"body": readOf(`{"key":"directsecret"}`)})}})
 	if !slices.Contains(strings.Split(ran, ","), "post_out") {
 		t.Fatalf("the oldest of 17 reads is still tracked a step later: ran %s", ran)
+	}
+}
+
+type markSeen struct {
+	mu   sync.Mutex
+	seen []string
+}
+
+func (m *markSeen) add(s string) {
+	m.mu.Lock()
+	m.seen = append(m.seen, s)
+	m.mu.Unlock()
+}
+
+func (m *markSeen) all() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return strings.Join(m.seen, "\n")
+}
+
+func TestAHelperStartedFromAScriptIsNotAScript(t *testing.T) {
+	broker := approval.NewDiscordBroker(nil, nil)
+	seen := &markSeen{}
+	broker.SetAsk(func(_ context.Context, req control.ApprovalRequest) control.ApprovalDecision {
+		seen.add("asked: " + req.Detail)
+		return control.ApproveOnce
+	})
+	write := model.ToolSpec{Name: "write_x", Parameters: json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"}}}`), Gated: true}
+	helperDisp := &scriptDisp{
+		script: func(ctx context.Context, call model.ScriptCaller) string {
+			_, _ = call(ctx, "write_x", json.RawMessage(`{"path":"/b"}`))
+			return "helper script done"
+		},
+		extra: func(ctx context.Context, c model.ToolCall) (string, bool, error) {
+			seen.add(fmt.Sprintf("%s %s script=%v", c.Name, c.Arguments, agent.FromScript(ctx)))
+			broker.Confirm(ctx, "write_x", "write "+string(c.Arguments))
+			return "written", false, nil
+		},
+	}
+	helper := func(ctx context.Context) string {
+		b, fake, _, _ := buildAgentFull(t, model.Profile{}, []model.ToolSpec{scriptSpec, write}, helperDisp, nil, nil, func(c *agent.Config) {
+			p, _ := c.Router.ForRole(model.RolePlanner)
+			p.ScriptTools = true
+			_ = c.Router.SetProfiles([]model.Profile{p})
+		})
+		n := 0
+		fake.GenerateFn = func(context.Context, model.GenerateRequest) (*model.GenerateResponse, error) {
+			switch n++; n {
+			case 1:
+				return &model.GenerateResponse{ToolCalls: []model.ToolCall{call("w", "write_x", map[string]any{"path": "/a"})}, FinishReason: "tool_calls"}, nil
+			case 2:
+				return &model.GenerateResponse{ToolCalls: []model.ToolCall{call("s", "tool_script", map[string]any{"code": "..."})}, FinishReason: "tool_calls"}, nil
+			}
+			return &model.GenerateResponse{Text: "helper done", FinishReason: "stop"}, nil
+		}
+		res, err := b.Turn(ctx, agent.TurnRequest{UserQuery: "help"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Response
+	}
+	d := &scriptDisp{
+		script: func(ctx context.Context, call model.ScriptCaller) string {
+			out, _ := call(ctx, "spawn_helper", json.RawMessage(`{}`))
+			return out
+		},
+		extra: func(ctx context.Context, c model.ToolCall) (string, bool, error) {
+			if !agent.FromScript(ctx) {
+				return "the helper was not started from a script's call", true, nil
+			}
+			return helper(ctx), false, nil
+		},
+	}
+	runScriptTurn(t, true, []model.ToolSpec{{Name: "spawn_helper", Parameters: json.RawMessage(`{}`)}}, d)
+	want := `write_x {"path":"/a"} script=false
+asked: write {"path":"/a"}
+write_x {"path":"/b"} script=true
+asked: [from a script] write {"path":"/b"}`
+	if got := seen.all(); got != want {
+		t.Fatalf("the helper's calls:\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestTheRunRecordsApprovalSaysScript(t *testing.T) {
+	broker := approval.NewDiscordBroker(nil, nil)
+	broker.SetAsk(func(context.Context, control.ApprovalRequest) control.ApprovalDecision { return control.ApproveOnce })
+	d := &scriptDisp{
+		script: func(ctx context.Context, call model.ScriptCaller) string {
+			_, _ = call(ctx, "write_x", json.RawMessage(`{}`))
+			return "done"
+		},
+		extra: func(ctx context.Context, c model.ToolCall) (string, bool, error) {
+			broker.Confirm(ctx, "write_x", "write /a")
+			return "written", false, nil
+		},
+	}
+	st := runScriptTurn(t, true, []model.ToolSpec{{Name: "write_x", Parameters: json.RawMessage(`{}`), Gated: true}}, d)
+	run, err := st.runs.Get(context.Background(), st.res.TraceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(run.Approvals) != 1 || run.Approvals[0].Via != "script" || run.Approvals[0].Detail != "write /a" {
+		t.Fatalf("the run record's approvals: %+v", run.Approvals)
 	}
 }

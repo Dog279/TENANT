@@ -484,7 +484,11 @@ func FromOperator(ctx context.Context) bool {
 	return v
 }
 
-func (a *Agent) Turn(ctx context.Context, req TurnRequest) (result *TurnResult, err error) {
+func (a *Agent) Turn(ctx context.Context, req TurnRequest) (*TurnResult, error) {
+	return a.turn(context.WithValue(model.ClearScriptCall(ctx), fromScriptKey{}, false), req)
+}
+
+func (a *Agent) turn(ctx context.Context, req TurnRequest) (result *TurnResult, err error) {
 	if req.RouteSurface.Interactive() {
 		query, prefixOverride := ParseRoutePrefix(req.UserQuery)
 		req.UserQuery = query

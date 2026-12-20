@@ -23,6 +23,13 @@ func MarkScriptCall(ctx context.Context) context.Context {
 	return context.WithValue(ctx, scriptCallsKey{}, scriptCalls{inScript: true})
 }
 
+func ClearScriptCall(ctx context.Context) context.Context {
+	if _, ok := ctx.Value(scriptCallsKey{}).(scriptCalls); !ok {
+		return ctx
+	}
+	return context.WithValue(ctx, scriptCallsKey{}, scriptCalls{})
+}
+
 func InScriptCall(ctx context.Context) bool {
 	s, _ := ctx.Value(scriptCallsKey{}).(scriptCalls)
 	return s.inScript
