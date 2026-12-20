@@ -23,7 +23,7 @@ const description = "Run a Starlark script: a small language that reads like Pyt
 	"It has while loops, recursion, sets, the json module (json.decode, json.encode, json.indent) and the math module. " +
 	"Call a tool as a function with named arguments only, as text = os_read_file(path=\"/tmp/a.txt\"). A tool whose line below shows -> shape returns dicts and lists; any other returns text, and json.decode(text) parses it when it is JSON. " +
 	"A failed tool call stops the script with the tool's error; what it printed before that comes back with the error. " +
-	"At most 50 tool calls in one of your steps, across all its scripts; a script runs for at most 2 minutes and 512 MB."
+	"At most 50 tool calls in one of your steps, across all its scripts; a script runs for at most 2 minutes and may allocate at most 1 GB in total: memory is not freed while it runs, so a script that builds many large values in a loop reaches the limit even if it keeps little."
 
 type Dispatcher struct {
 	Exe   string

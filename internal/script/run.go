@@ -99,6 +99,7 @@ func stopped(ctx context.Context, took, limit time.Duration, why, err error, std
 
 func talk(ctx context.Context, stdin io.Writer, stdout io.Reader, req request, call model.ScriptCaller) (*final, error) {
 	enc := json.NewEncoder(stdin)
+	enc.SetEscapeHTML(false)
 	if err := enc.Encode(req); err != nil {
 		return nil, err
 	}

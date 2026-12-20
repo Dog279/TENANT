@@ -27,14 +27,12 @@ const (
 	KindMemory   = "memory"
 
 	maxSteps   = 500_000_000
-	memLimit   = 512 << 20
-	hardLimit  = 1 << 30
-	collectAt  = 256 << 20
+	allocLimit = 1 << 30
 	stackLimit = 256 << 20
 	ArgsCap    = 64 << 10
 	printCap   = 256 << 10
 	errorCap   = 2 << 10
-	memoryText = "the script used more than 512 MB of memory and was stopped"
+	memoryText = "the script allocated more than 1 GB in total and was stopped: memory is not freed while a script runs, so build smaller values or do the work in smaller pieces"
 )
 
 type request struct {
@@ -70,6 +68,12 @@ type writer struct {
 	enc *json.Encoder
 }
 
+func newWriter(out io.Writer) *writer {
+	enc := json.NewEncoder(out)
+	enc.SetEscapeHTML(false)
+	return &writer{enc: enc}
+}
+
 func (w *writer) send(l line) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -77,61 +81,35 @@ func (w *writer) send(l line) error {
 }
 
 func Serve(in io.Reader, out io.Writer) int {
+	runtime.GOMAXPROCS(runnerProcs(runtime.GOMAXPROCS(0)))
 	debug.SetMaxStack(stackLimit)
 	debug.SetGCPercent(-1)
-	w := &writer{enc: json.NewEncoder(out)}
+	w := newWriter(out)
 	stop := make(chan struct{})
 	defer close(stop)
 	go watchMemory(stop, w)
 	return serve(in, w, maxSteps)
 }
 
+func runnerProcs(n int) int { return max(2, n) }
+
 func watchMemory(stop <-chan struct{}, w *writer) {
 	tick := time.NewTicker(10 * time.Millisecond)
 	defer tick.Stop()
-	busy := make(chan struct{}, 1)
+	sample := []metrics.Sample{{Name: "/gc/heap/allocs:bytes"}}
 	for {
 		select {
 		case <-stop:
 			return
 		case <-tick.C:
 		}
-		heap := heapMetric("/memory/classes/heap/objects:bytes")
-		if heap > hardLimit {
-			w.overMemory()
-		}
-		if heap <= collectAt {
-			continue
-		}
-		select {
-		case busy <- struct{}{}:
-			go confirmMemory(w, busy)
-		default:
+		metrics.Read(sample)
+		if sample[0].Value.Uint64() > allocLimit {
+			w.mu.Lock()
+			_ = w.enc.Encode(line{Done: &final{Error: memoryText, Kind: KindMemory}})
+			os.Exit(3)
 		}
 	}
-}
-
-func confirmMemory(w *writer, busy <-chan struct{}) {
-	for range 2 {
-		runtime.GC()
-		if heapMetric("/gc/heap/live:bytes") <= memLimit {
-			<-busy
-			return
-		}
-	}
-	w.overMemory()
-}
-
-func heapMetric(name string) uint64 {
-	sample := []metrics.Sample{{Name: name}}
-	metrics.Read(sample)
-	return sample[0].Value.Uint64()
-}
-
-func (w *writer) overMemory() {
-	w.mu.Lock()
-	_ = w.enc.Encode(line{Done: &final{Error: memoryText, Kind: KindMemory}})
-	os.Exit(3)
 }
 
 func serve(in io.Reader, w *writer, steps uint64) int {

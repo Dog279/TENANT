@@ -81,20 +81,31 @@ func TestARealRunnerRunsAScript(t *testing.T) {
 }
 
 func TestTheMemoryWatchdogStopsTheRunner(t *testing.T) {
-	for _, code := range []string{"x = [0] * (1 << 26)\nprint(len(x))", "s = 'x'\nwhile True:\n    s = s + s"} {
+	for _, code := range []string{
+		"x = [0] * (1 << 26)\nprint(len(x))",
+		"s = 'x'\nwhile True:\n    s = s + s",
+		"for i in range(40):\n    s = 'y' * (100 << 20)\nprint('done')",
+	} {
 		rec := eventtest.Capture(t)
 		before := runtime.NumGoroutine()
 		got, err := testRunner(t, RunnerArg, time.Minute).run(context.Background(), code, nil, (&fakeTools{}).call)
 		if err != nil || got.Kind != KindMemory || got.Error != memoryText {
 			t.Fatalf("%q: %+v %v", code, got, err)
 		}
-		if text, failed := got.text(); !failed || !strings.Contains(text, "512 MB") {
+		if text, failed := got.text(); !failed || !strings.Contains(text, "1 GB in total") || !strings.Contains(text, "smaller pieces") {
 			t.Fatalf("the tool's result: %q", text)
 		}
 		if r := stoppedReasons(rec); len(r) != 1 || r[0] != "memory limit" {
 			t.Fatalf("logged %q", r)
 		}
 		noChildLeft(t, before)
+	}
+}
+
+func TestAScriptUnderTheAllocationLimitFinishes(t *testing.T) {
+	got, err := testRunner(t, RunnerArg, time.Minute).run(context.Background(), "s = 'y' * (300 << 20)\nt = [0] * (1 << 20)\nprint(len(s) + len(t))", nil, (&fakeTools{}).call)
+	if err != nil || got.Kind != "" || got.Output != "315621376" {
+		t.Fatalf("%+v %v", got, err)
 	}
 }
 
@@ -223,18 +234,6 @@ func TestALineOverTheCapIsAClearError(t *testing.T) {
 	}
 	if got := stopped(context.Background(), 0, time.Minute, nil, errors.Join(err, errors.New("exit 1")), ""); got.Error() != errLineTooLong.Error() {
 		t.Fatalf("the model is told %q", got)
-	}
-}
-
-func TestGarbageIsNotCountedAgainstTheMemoryLimit(t *testing.T) {
-	for _, code := range []string{
-		"keep = 'x' * (300 << 20)\nfor i in range(40):\n    s = 'y' * (40 << 20)\nprint('done')",
-		"for i in range(40):\n    s = 'y' * (100 << 20)\nprint('done')",
-	} {
-		got, err := testRunner(t, RunnerArg, time.Minute).run(context.Background(), code, nil, (&fakeTools{}).call)
-		if err != nil || got.Kind != "" || got.Output != "done" {
-			t.Fatalf("%q: %+v %v", code, got, err)
-		}
 	}
 }
 

@@ -18,8 +18,10 @@ Releases page.
   and only while they need no approval and send nothing out on that surface; any other
   tool answers "call this tool directly". At most 50 calls are allowed per model step,
   across all its scripts, and a script's call never raises an approval prompt. Each script
-  runs in a child process of Tenant with an empty environment, for at most 2 minutes and
-  512 MB, and a runner stopped by either limit or a crash is logged as `turns/2113`.
+  runs in a child process of Tenant with an empty environment, for at most 2 minutes, and
+  may allocate at most 1 GB in total: memory is not freed while a script runs, so a script
+  that builds many large values in a loop reaches the limit even if it keeps little. A
+  runner stopped by either limit or a crash is logged as `turns/2113`.
   `tool_script`'s description says what Starlark lacks next to Python and lists the
   callable tools with their arguments. Each call shows in the run record and the logs like
   any tool call, with `via` set to `script`. With the key on, `tenant eval` offers

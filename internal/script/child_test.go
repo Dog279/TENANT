@@ -69,7 +69,7 @@ func inProcess(t *testing.T, steps uint64, code string, tools map[string]bool, f
 		if steps == 0 {
 			steps = maxSteps
 		}
-		exit <- serve(inR, &writer{enc: json.NewEncoder(outW)}, steps)
+		exit <- serve(inR, newWriter(outW), steps)
 		_ = outW.Close()
 	}()
 	done, err := talk(context.Background(), inW, outR, request{Code: code, Tools: tools}, f.call)
@@ -208,8 +208,8 @@ func TestTheWorstCaseOutputFitsTheLine(t *testing.T) {
 }
 
 func TestClipErrorCutsOnARune(t *testing.T) {
-	got := clipError(strings.Repeat("é", errorCap))
-	if !utf8.ValidString(got) || !strings.HasSuffix(got, "é") {
+	got := clipError(strings.Repeat("é", errorCap) + "a")
+	if !utf8.ValidString(got) || !strings.HasSuffix(got, "éa") {
 		t.Fatalf("not valid UTF-8 after the cut: %q", got[:20])
 	}
 }
@@ -234,5 +234,19 @@ func TestErrorPartKeepsTheErrorAndClips(t *testing.T) {
 	}
 	if got := ErrorPart("the script ran longer than 2m0s and was stopped", 300); got != "the script ran longer than 2m0s and was stopped" {
 		t.Fatalf("%q", got)
+	}
+}
+
+func TestAngleBracketsCountOnceAgainstTheArgumentCap(t *testing.T) {
+	f := &fakeTools{}
+	got := inProcess(t, 0, "t(x='<' * 20000)", plain("t"), f)
+	if got.Error != "" || len(f.seen()) != len(`t {"x":""}`)+20000 {
+		t.Fatalf("%+v, %d bytes reached the tool", got, len(f.seen()))
+	}
+}
+
+func TestTheRunnerAlwaysHasTwoProcs(t *testing.T) {
+	if runnerProcs(1) != 2 || runnerProcs(8) != 8 {
+		t.Fatal("the watchdog may share its only P with a long copy")
 	}
 }
