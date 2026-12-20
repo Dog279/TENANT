@@ -11,8 +11,9 @@ Releases page.
   language that reads like Python, built into the binary: no Python install and no
   sandbox are needed, on every OS. A script calls a tool as a function with named
   arguments (at most 64 KiB of them per call), gets dicts and lists back from a tool that
-  declares its result's shape and text from any other, and stops at the first failed call with the tool's error; only what it prints goes back to the
-  model. One model step can then make several tool calls through one script. Only these
+  declares its result's shape and text from any other, and stops at the first failed call
+  with the tool's error; only what it prints goes back to the model. One model step can
+  then make several tool calls through one script. Only these
   tools can be called from a script: `os_sysinfo`, `os_read_file`, `os_list_dir`,
   `os_processes`, `wiki_list`, `wiki_links`, `recall`, `memory_history` and `skill_read`,
   and only while they need no approval and send nothing out on that surface; any other
