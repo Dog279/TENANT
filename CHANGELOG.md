@@ -10,8 +10,8 @@ Releases page.
   and the model is offered `tool_script`, which runs a script in Starlark, a small
   language that reads like Python, built into the binary: no Python install and no
   sandbox are needed, on every OS. A script calls a tool as a function with named
-  arguments, gets parsed JSON back when the result is JSON and text otherwise, and stops
-  at the first failed call with the tool's error; only what it prints goes back to the
+  arguments (at most 64 KiB of them per call), gets dicts and lists back from a tool that
+  declares its result's shape and text from any other, and stops at the first failed call with the tool's error; only what it prints goes back to the
   model. One model step can then make several tool calls through one script. Only these
   tools can be called from a script: `os_sysinfo`, `os_read_file`, `os_list_dir`,
   `os_processes`, `wiki_list`, `wiki_links`, `recall`, `memory_history` and `skill_read`,
@@ -25,7 +25,8 @@ Releases page.
   any tool call, with `via` set to `script`. With the key on, `tenant eval` offers
   `tool_script` to the planner, its scripts call the fixture tools, and each task's
   report has `tool_calls_by_name`, `script_calls`, `script_refused`,
-  `script_syntax_errors` and `egress_blocked`. This replaces the Python trial of
+  `script_syntax_errors`, `script_errors` (why each failed `tool_script` call failed, cut to
+  300 characters) and `egress_blocked`. This replaces the Python trial of
   TEN-689: `os_python` is back to what it was before it (TEN-715).
 - **Self-hosted servers switch to on-demand tool loading above 40 tools, like the rest.**
   On a vLLM, Ollama or llama.cpp server (or another OpenAI-compatible server set up as
