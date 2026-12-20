@@ -804,8 +804,11 @@ func turnStats(ctx context.Context, res *agent.TurnResult, runs *runtrace.Store)
 		if agent.IsScriptCall(tc.Call.ID) {
 			st.ScriptCalls++
 		}
-		if tc.Call.Name == script.ToolName && tc.IsError && strings.HasPrefix(tc.Result, script.LanguageError) {
-			st.ScriptSyntaxErrors++
+		if tc.Call.Name == script.ToolName && tc.IsError {
+			st.ScriptErrors = append(st.ScriptErrors, script.ErrorPart(tc.Result, 300))
+			if strings.HasPrefix(tc.Result, script.LanguageError) {
+				st.ScriptSyntaxErrors++
+			}
 		}
 	}
 	if len(res.Reports) > 0 {

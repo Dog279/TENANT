@@ -17,6 +17,7 @@ type TurnStats struct {
 	ScriptCalls        int            `json:"script_calls"`
 	ScriptRefused      int            `json:"script_refused"`
 	ScriptSyntaxErrors int            `json:"script_syntax_errors"`
+	ScriptErrors       []string       `json:"script_errors,omitempty"`
 	EgressBlocked      int            `json:"egress_blocked"`
 }
 

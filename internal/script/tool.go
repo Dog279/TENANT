@@ -14,6 +14,7 @@ const (
 	ToolName      = "tool_script"
 	Gate          = "script_tools"
 	LanguageError = "The script is not valid Starlark: "
+	ErrorMark     = "The script failed: "
 	maxCode       = 256 << 10
 )
 
@@ -93,11 +94,21 @@ func (f final) text() (string, bool) {
 	case f.Kind == KindLanguage:
 		return LanguageError + f.Error, true
 	case f.Error != "" && f.Output != "":
-		return f.Output + "\n\n" + f.Error, true
+		return f.Output + "\n\n" + ErrorMark + f.Error, true
 	case f.Error != "":
-		return f.Error, true
+		return ErrorMark + f.Error, true
 	case f.Output == "":
 		return "(the script printed nothing: only what it prints comes back)", false
 	}
 	return f.Output, false
+}
+
+func ErrorPart(result string, max int) string {
+	if i := strings.LastIndex(result, "\n\n"+ErrorMark); i >= 0 {
+		result = result[i+2:]
+	}
+	if r := []rune(result); len(r) > max {
+		return string(r[:max])
+	}
+	return result
 }

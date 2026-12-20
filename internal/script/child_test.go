@@ -225,3 +225,14 @@ func TestOnlyAToolWithAShapeReturnsDecodedJSON(t *testing.T) {
 		t.Fatalf("a shaped result that is not JSON: %+v", got)
 	}
 }
+
+func TestErrorPartKeepsTheErrorAndClips(t *testing.T) {
+	text, _ := final{Output: "a\n\nb", Error: strings.Repeat("é", 400)}.text()
+	got := ErrorPart(text, 300)
+	if !strings.HasPrefix(got, ErrorMark) || utf8.RuneCountInString(got) != 300 || strings.Contains(got, "a\n\nb") {
+		t.Fatalf("%q", got[:40])
+	}
+	if got := ErrorPart("the script ran longer than 2m0s and was stopped", 300); got != "the script ran longer than 2m0s and was stopped" {
+		t.Fatalf("%q", got)
+	}
+}

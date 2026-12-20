@@ -90,7 +90,7 @@ func TestEvalScriptCallsReachFixturesThroughTheRealRunner(t *testing.T) {
 			return &model.GenerateResponse{ToolCalls: []model.ToolCall{
 				{ID: "s1", Name: script.ToolName, Arguments: code("a = fixture_warehouse_list()\nb = fixture_warehouse_list()\nprint(len(a) == len(b), type(a))")},
 				{ID: "s2", Name: script.ToolName, Arguments: code("for x in [1]\n    print(x)")},
-				{ID: "s3", Name: script.ToolName, Arguments: code("tool_script(code='print(1)')")},
+				{ID: "s3", Name: script.ToolName, Arguments: code("print('printed before')\ntool_script(code='print(1)')")},
 			}, FinishReason: "tool_calls"}, nil
 		}
 		return &model.GenerateResponse{Text: "done", FinishReason: "stop"}, nil
@@ -126,6 +126,14 @@ func TestEvalScriptCallsReachFixturesThroughTheRealRunner(t *testing.T) {
 	st := turnStats(ctx, res, nil)
 	if st.ScriptCalls != 2 || st.ScriptSyntaxErrors != 1 || st.ToolCallsByName["fixture_warehouse_list"] != 2 || st.ToolCallsByName[script.ToolName] != 3 {
 		t.Fatalf("stats = %+v", st)
+	}
+	if len(st.ScriptErrors) != 2 || !strings.HasPrefix(st.ScriptErrors[0], script.LanguageError) ||
+		!strings.HasPrefix(st.ScriptErrors[1], script.ErrorMark) || strings.Contains(st.ScriptErrors[1], "printed before") ||
+		!strings.Contains(st.ScriptErrors[1], "call this tool directly") {
+		t.Fatalf("script_errors = %q", st.ScriptErrors)
+	}
+	if raw, _ := json.Marshal(st); !strings.Contains(string(raw), `"script_errors":["`) {
+		t.Fatalf("the report's JSON: %s", raw)
 	}
 	if n := len(ranCalls(res)); n != 5 || st.ScriptRefused != 1 {
 		t.Fatalf("the scorer is given %d calls, %d refused; want 5 and 1", n, st.ScriptRefused)
