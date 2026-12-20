@@ -31,7 +31,11 @@ func evalHarnessWith(t *testing.T, config string) *eval.Harness {
 		t.Fatal(err)
 	}
 	c := &commonFlags{backend: "echo", agent: "main", dataDir: t.TempDir(), cfgDir: cfg, fs: fs}
-	h := &eval.Harness{}
+	h, err := eval.LoadHarness(eval.EmbeddedTasks, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.Tasks = h.FilterSubset(eval.SubsetToolLoop)
 	cleanup, err := wireLiveHarness(context.Background(), h, c, &pluginFlags{}, eval.SubsetToolLoop, qualityOpts{gateOnly: true}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -137,5 +141,22 @@ func TestEvalScriptCallsReachFixturesThroughTheRealRunner(t *testing.T) {
 	}
 	if n := len(ranCalls(res)); n != 5 || st.ScriptRefused != 1 {
 		t.Fatalf("the scorer is given %d calls, %d refused; want 5 and 1", n, st.ScriptRefused)
+	}
+}
+
+func TestOnlyTheWriteTasksHaveTheRecordStore(t *testing.T) {
+	h := evalHarnessWith(t, `{}`)
+	for _, c := range []struct {
+		task string
+		want bool
+	}{{"tl-01-single-mcp", false}, {"tl-14-skill-long-hold", false}, {"tl-15-write-fanout", true}, {"tl-17-write-retry", true}} {
+		runner, cleanup, err := h.AgentFactory(context.Background(), c.task)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r := runner.(*evalAgentRunner); (r.records != nil) != c.want {
+			t.Errorf("%s: record store %v, want %v", c.task, r.records != nil, c.want)
+		}
+		_ = cleanup()
 	}
 }

@@ -20,8 +20,8 @@ type tlRecords struct {
 	refused map[string]bool
 }
 
-func newTLRecords(sub eval.Subset) *tlRecords {
-	if sub != eval.SubsetToolLoop {
+func newTLRecords(t *eval.Task) *tlRecords {
+	if t == nil || t.Subset != eval.SubsetToolLoop || len(t.Expected.FinalState) == 0 {
 		return nil
 	}
 	return &tlRecords{records: map[string]string{}, refused: map[string]bool{}}

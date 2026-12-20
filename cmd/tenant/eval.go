@@ -585,7 +585,7 @@ func wireLiveHarness(ctx context.Context, h *eval.Harness, c *commonFlags, pf *p
 
 	h.AgentFactory = func(fctx context.Context, taskID string) (eval.AgentRunner, func() error, error) {
 		agentID := "eval-" + taskID
-		t, records := tasksByID[taskID], newTLRecords(sub)
+		t, records := tasksByID[taskID], newTLRecords(tasksByID[taskID])
 		tr, err := openEvalTask(fctx, agentID, t, records.over(surface), emb, embedderID, arc.Reader())
 		if err != nil {
 			return nil, nil, fmt.Errorf("eval task %s: %w", taskID, err)

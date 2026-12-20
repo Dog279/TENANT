@@ -493,7 +493,10 @@ func tlWrittenState(id string) []string {
 }
 
 func TestTheRecordStoreRefusesOnceAndKeepsState(t *testing.T) {
-	r := newTLRecords(eval.SubsetToolLoop)
+	if !slices.ContainsFunc(tlSuppliers, func(s tlSupplier) bool { return s.ID == tlBusyRecord }) {
+		t.Fatalf("the busy record %s is not a supplier, so tl-17 never meets it", tlBusyRecord)
+	}
+	r := newTLRecords(&eval.Task{Subset: eval.SubsetToolLoop, Expected: eval.Expected{FinalState: []string{"x"}}})
 	create := func(id string) (string, bool) {
 		out, isErr, _ := r.Dispatch(context.Background(), model.ToolCall{Name: "fixture_record_create", Arguments: json.RawMessage(`{"id":"` + id + `","text":"x"}`)})
 		return out, isErr
@@ -514,8 +517,8 @@ func TestTheRecordStoreRefusesOnceAndKeepsState(t *testing.T) {
 	if got := strings.Join(runner.FinalState(), "|"); got != "S1 x|S3 x" {
 		t.Fatalf("final state %q", got)
 	}
-	if (&evalAgentRunner{}).FinalState() != nil || newTLRecords(eval.SubsetSmoke) != nil {
-		t.Fatal("outside the tool-loop subset there is no record store")
+	if (&evalAgentRunner{}).FinalState() != nil || newTLRecords(&eval.Task{Subset: eval.SubsetToolLoop}) != nil || newTLRecords(nil) != nil {
+		t.Fatal("a task with no final_state has a record store")
 	}
 	if res := eval.ScoreFixture(&eval.Task{Expected: eval.Expected{FinalState: []string{"S1 x"}}, Fixture: &eval.Fixture{FinalState: []string{"S1 y"}}}); res.Passed {
 		t.Fatal("a wrong final state passed")
