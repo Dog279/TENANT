@@ -256,6 +256,9 @@ func TestRoundingWithoutAFormatWidth(t *testing.T) {
 	if got.Error != "" || got.Output != "221.93" {
 		t.Fatalf("%+v", got)
 	}
+	if got := inProcess(t, 0, "for n in [7, 12]:\n    print((\"00\" + str(n))[-2:])", nil, nil); got.Error != "" || got.Output != "07\n12" {
+		t.Fatalf("padding: %+v", got)
+	}
 	for _, code := range []string{`"%.2f" % 1.5`, `"%05d" % 3`, `"{:.2f}".format(1.5)`} {
 		if got := inProcess(t, 0, "print("+code+")", nil, nil); got.Error == "" {
 			t.Fatalf("%s works in Starlark after all: %q", code, got.Output)

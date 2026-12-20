@@ -32,7 +32,7 @@ const (
 	ArgsCap    = 64 << 10
 	printCap   = 256 << 10
 	errorCap   = 2 << 10
-	memoryText = "the script allocated more than 1 GB in total and was stopped: memory is not freed while a script runs, so build smaller values or do the work in smaller pieces"
+	memoryText = "the script allocated more than 1 GB in total and was stopped: memory is not freed while a script runs, so build smaller values, work in smaller pieces, and collect lines in a list to join or print rather than adding to one string"
 )
 
 type request struct {

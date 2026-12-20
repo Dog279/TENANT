@@ -92,7 +92,7 @@ func TestTheMemoryWatchdogStopsTheRunner(t *testing.T) {
 		if err != nil || got.Kind != KindMemory || got.Error != memoryText {
 			t.Fatalf("%q: %+v %v", code, got, err)
 		}
-		if text, failed := got.text(); !failed || !strings.Contains(text, "1 GB in total") || !strings.Contains(text, "smaller pieces") {
+		if text, failed := got.text(); !failed || !strings.Contains(text, "1 GB in total") || !strings.Contains(text, "smaller pieces") || !strings.Contains(text, "collect lines in a list") {
 			t.Fatalf("the tool's result: %q", text)
 		}
 		if r := stoppedReasons(rec); len(r) != 1 || r[0] != "memory limit" {
@@ -191,7 +191,7 @@ func TestTheToolNeedsAScriptCaller(t *testing.T) {
 	}
 }
 
-func fakeChild(t *testing.T, lines ...string) (*final, error, *fakeTools) {
+func fakeChild(t *testing.T, lines ...string) (*final, *fakeTools, error) {
 	t.Helper()
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
@@ -216,19 +216,19 @@ func fakeChild(t *testing.T, lines ...string) (*final, error, *fakeTools) {
 	done, err := talk(context.Background(), inW, outR, request{}, f.call)
 	_ = inW.Close()
 	_ = outR.Close()
-	return done, err, f
+	return done, f, err
 }
 
 func TestTheParentRefusesLargeArgumentsFromTheRunner(t *testing.T) {
 	big := `{"call":{"n":1,"name":"t","args":{"x":"` + strings.Repeat("y", ArgsCap) + `"}}}`
-	done, err, f := fakeChild(t, big)
+	done, f, err := fakeChild(t, big)
 	if err != nil || done == nil || !strings.Contains(done.Output, "at most 64 KiB") || !strings.Contains(done.Output, `"failed":true`) || f.seen() != "" {
 		t.Fatalf("%+v %v, calls %q", done, err, f.seen())
 	}
 }
 
 func TestALineOverTheCapIsAClearError(t *testing.T) {
-	_, err, _ := fakeChild(t, `{"done":{"output":"`+strings.Repeat("y", lineCap)+`"}}`)
+	_, _, err := fakeChild(t, `{"done":{"output":"`+strings.Repeat("y", lineCap)+`"}}`)
 	if !errors.Is(err, errLineTooLong) {
 		t.Fatalf("%v", err)
 	}
