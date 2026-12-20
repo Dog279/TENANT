@@ -316,7 +316,7 @@ func TestWikiOpenDoesNotWaitOnAHungEmbedder(t *testing.T) {
 	}
 	done := make(chan opened, 1)
 	go func() {
-		ix, err := openWikiIndex(ctx, data, dir, "stuck", 8, hungEmbedder{})
+		ix, err := openWikiIndex(ctx, data, dir, "stuck", 8, hungEmbedder{}, nil)
 		done <- opened{ix, err}
 	}()
 	select {

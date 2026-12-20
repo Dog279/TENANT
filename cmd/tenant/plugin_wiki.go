@@ -84,15 +84,14 @@ func launchWiki(ctx context.Context, e *pluginEnv) ([]plugin, func(), error) {
 	if f.dir == "" {
 		return nil, nil, nil
 	}
-	ix, err := buildWikiIndex(ctx, e.c, e.router, f.dir)
-	if err != nil {
-		return nil, nil, err
-	}
 	check := e.readCheck
 	if check == nil {
 		check = fileToolReadCheck(resolveOSRoots(e.pf, e.c.cfgDir, e.c.dataDir, e.c.logsRoot(), e.c.lc))
 	}
-	ix.SetReadCheck(check)
+	ix, err := buildWikiIndex(ctx, e.c, e.router, f.dir, check)
+	if err != nil {
+		return nil, nil, err
+	}
 	e.wiki.set(f.dir, ix)
 	return []plugin{wikiTools{wiki.NewDispatcher(ix), newWikiSaveDispatcher(f.dir, ix, e.confirm)}}, ix.Close, nil
 }
@@ -272,15 +271,15 @@ func checkWikiFreshness(_ context.Context, e *doctorEnv) checkResult {
 
 var wikiProbeTimeout = 10 * time.Second
 
-func buildWikiIndex(ctx context.Context, c *commonFlags, router *model.Router, dir string) (*wiki.Index, error) {
+func buildWikiIndex(ctx context.Context, c *commonFlags, router *model.Router, dir string, check func(string, fs.FileInfo) error) (*wiki.Index, error) {
 	emb, embProfile, err := router.EmbedderForRole(ctx, model.RoleEmbedder)
 	if err != nil {
 		return nil, fmt.Errorf("wiki plugin: resolve embedder: %w", err)
 	}
-	return openWikiIndex(ctx, c.dataDir, dir, embProfile.Model, embProfile.EmbedDim, emb)
+	return openWikiIndex(ctx, c.dataDir, dir, embProfile.Model, embProfile.EmbedDim, emb, check)
 }
 
-func openWikiIndex(ctx context.Context, dataDir, dir, embModel string, dim int, emb model.Embedder) (*wiki.Index, error) {
+func openWikiIndex(ctx context.Context, dataDir, dir, embModel string, dim int, emb model.Embedder, check func(string, fs.FileInfo) error) (*wiki.Index, error) {
 	pctx, cancel := context.WithTimeout(ctx, wikiProbeTimeout)
 	probe, perr := emb.Embed(pctx, []string{"wiki embedder fingerprint probe"})
 	cancel()
@@ -294,6 +293,7 @@ func openWikiIndex(ctx context.Context, dataDir, dir, embModel string, dim int, 
 	if err != nil {
 		return nil, fmt.Errorf("wiki plugin: %w", err)
 	}
+	ix.SetReadCheck(check)
 	ix.ReindexBehind(ctx, func(rerr error) {
 		if rerr != nil {
 			wiki.ReindexFailed.Log(ctx, "err", rerr)

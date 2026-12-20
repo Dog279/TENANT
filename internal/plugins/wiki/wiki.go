@@ -621,6 +621,8 @@ func (ix *Index) readChecked(path string) ([]byte, error) {
 }
 
 func (ix *Index) SetReadCheck(check func(path string, opened fs.FileInfo) error) {
+	ix.mu.Lock()
+	defer ix.mu.Unlock()
 	ix.readCheck = check
 }
 

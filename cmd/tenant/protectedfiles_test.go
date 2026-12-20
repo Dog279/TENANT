@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -550,5 +551,49 @@ func TestTerminalAppAttachRefusesADatabase(t *testing.T) {
 	}
 	if err := cfg.RefuseAttach(shot); err != nil {
 		t.Errorf("a screenshot Tenant saved must attach: %v", err)
+	}
+}
+
+func TestWikiBackgroundIndexNeverReadsARefusedNote(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symbolic links need a privilege on Windows")
+	}
+	fakeHome(t)
+	ctx := context.Background()
+	cfgDir, dataDir, _ := controlFilesFixture(t)
+	if err := os.WriteFile(credentialsPath(cfgDir), []byte("# creds\nS3CRETTOKEN"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	vault := filepath.Dir(cfgDir)
+	if err := os.Symlink(credentialsPath(cfgDir), filepath.Join(vault, "creds.md")); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 20 {
+		if err := os.WriteFile(filepath.Join(vault, fmt.Sprintf("note%02d.md", i)), []byte("# note\nordinary words"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	router, err := buildRouter(&commonFlags{backend: "echo"}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pf := &pluginFlags{}
+	wikiFlagsOf(pf).dir = vault
+	e := &pluginEnv{c: &commonFlags{cfgDir: cfgDir, dataDir: dataDir}, pf: pf, router: router, wiki: &wikiLive{}}
+	built, cleanup, err := launchWiki(ctx, e)
+	if err != nil || len(built) != 1 {
+		t.Fatalf("launch: %v (%d built)", err, len(built))
+	}
+	defer cleanup()
+	_, ix := e.wiki.get()
+	listed := ix.List()
+	if slices.Contains(listed, "creds.md") || len(listed) != 20 {
+		t.Errorf("the background index must skip the refused note and keep the others: %v", listed)
+	}
+	hits, _ := ix.Search(ctx, "S3CRETTOKEN", 5)
+	for _, h := range hits {
+		if strings.Contains(h.Snippet, "S3CRETTOKEN") {
+			t.Errorf("a refused note reached the index: %q", h.Snippet)
+		}
 	}
 }

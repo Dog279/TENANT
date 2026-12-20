@@ -69,7 +69,10 @@ Releases page.
   `peer_wiki_read` and the index behind `wiki_search`) asks the same check on the path,
   opens the file through a traversal-safe root of the wiki folder, checks the opened file
   and reads from that handle, so a folder swapped for a link in between cannot be read
-  through; a refused note is not indexed. The error names only the
+  through; a refused note is not indexed. The check is in place before the index first
+  reads, so a note the secret list refuses is never indexed at start-up, and the wiki the
+  peer tools read through is checked too; a refused note indexed by an earlier version is
+  dropped at the next reindex. The error names only the
   path asked for. A fleet child's wiki obeys its own lists (TEN-703).
 - **The file tools refuse more of the files Tenant keeps open.** The databases a plugin
   holds open (iMessage's `chat.db` with its `-wal`, `-shm` and `-journal` files, and the
@@ -99,8 +102,9 @@ Releases page.
 - **`tenant mcp-memory` files its connector events, and start-up is quiet without a
   container engine.** The bridge logs from the same floor as `tenant serve`, so a server
   changing its tools (`mcp/1002`) is written down. `tenant serve` no longer warns "could
-  not sweep leftover containers" when a `docker` command is installed but no engine runs
-  (TEN-700).
+  not sweep leftover containers" when a `docker` command is installed but no engine runs. It stays quiet
+  only when the engine is plainly not running: a stalled engine is reported, with the
+  "stuck engine" fix, not taken for a missing one (TEN-700).
 - **Tenant remembers the connector tool definitions you accepted, across restarts.** Each
   connector keeps a record of its accepted tools (name, description, schemas, whether the
   server marks the tool read-only) in the `mcp` folder of the config directory, private
