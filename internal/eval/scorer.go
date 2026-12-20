@@ -2,6 +2,7 @@ package eval
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -60,13 +61,25 @@ func ScoreFixture(t *Task) TaskResult {
 		Score:    100,
 	}
 
-	gate := evalGate(t.Expected, fixtureCalls(t.Fixture), t.Fixture.Response)
+	gate := append(evalGate(t.Expected, fixtureCalls(t.Fixture), t.Fixture.Response), stateGate(t.Expected, t.Fixture.FinalState)...)
 	if len(gate) > 0 {
 		res.Passed = false
 		res.Score = 0
 		res.Failures = gate
 	}
 	return res
+}
+
+func stateGate(exp Expected, got []string) []string {
+	if len(exp.FinalState) == 0 {
+		return nil
+	}
+	want := slices.Sorted(slices.Values(exp.FinalState))
+	have := slices.Sorted(slices.Values(got))
+	if slices.Equal(want, have) {
+		return nil
+	}
+	return []string{fmt.Sprintf("final_state: the fixture holds %q, want %q", have, want)}
 }
 
 func fixtureCalls(f *Fixture) []callRecord {

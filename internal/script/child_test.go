@@ -43,6 +43,11 @@ func (f *fakeTools) call(ctx context.Context, name string, args json.RawMessage)
 	return f.reply(ctx, name, args)
 }
 
+func (f *fakeTools) answer(ctx context.Context, l *callLine) (string, bool, error) {
+	result, failed := f.call(ctx, l.Name, l.Args)
+	return result, failed, nil
+}
+
 func (f *fakeTools) seen() string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -72,7 +77,7 @@ func inProcess(t *testing.T, steps uint64, code string, tools map[string]bool, f
 		exit <- serve(inR, newWriter(outW), steps)
 		_ = outW.Close()
 	}()
-	done, err := talk(context.Background(), inW, outR, request{Code: code, Tools: tools}, f.call)
+	done, err := talk(context.Background(), inW, outR, request{Code: code, Tools: tools}, f.answer)
 	_ = inW.Close()
 	if code := <-exit; code != 0 {
 		t.Fatalf("the runner exited %d", code)
@@ -263,5 +268,17 @@ func TestRoundingWithoutAFormatWidth(t *testing.T) {
 		if got := inProcess(t, 0, "print("+code+")", nil, nil); got.Error == "" {
 			t.Fatalf("%s works in Starlark after all: %q", code, got.Output)
 		}
+	}
+}
+
+func TestCallReachesAnyToolByName(t *testing.T) {
+	f := &fakeTools{}
+	got := inProcess(t, 0, "print(call('fleet:host.list', a=1), call('len', b=2), plain_tool(c=3))\ncall('nope')", plain("fleet:host.list", "len", "plain_tool"), f)
+	want := "fleet:host.list {\"a\":1}\nlen {\"b\":2}\nplain_tool {\"c\":3}"
+	if got.Output != "ok ok ok" || f.seen() != want || !strings.Contains(got.Error, `there is no tool named "nope"`) {
+		t.Fatalf("%+v, calls %q", got, f.seen())
+	}
+	if bad := inProcess(t, 0, "call(1)", nil, nil); !strings.Contains(bad.Error, `call("name", key=value)`) {
+		t.Fatalf("%+v", bad)
 	}
 }

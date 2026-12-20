@@ -56,6 +56,7 @@ type Approval struct {
 	Detail   string `json:"detail,omitempty"`
 	Origin   string `json:"origin,omitempty"`
 	Outcome  string `json:"outcome"`
+	Via      string `json:"via,omitempty"`
 }
 
 func NewID() string {

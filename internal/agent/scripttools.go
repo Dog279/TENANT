@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -19,32 +20,23 @@ const (
 	viaScript        = "script"
 	scriptTool       = "tool_script"
 	scriptGate       = "script_tools"
+	scriptMark       = "[from a script] "
 	scriptCallLimit  = 50
 	scriptStubTokens = 1500
 	scriptStubChars  = scriptStubTokens * toolResultCharsPerToken
 )
 
-func ScriptCallable() []string {
-	return []string{"os_sysinfo", "os_read_file", "os_list_dir", "os_processes",
-		"wiki_list", "wiki_links",
-		"recall", "memory_history", SkillReadTool}
-}
-
 func IsScriptCall(id string) bool { return strings.Contains(id, ".script-") }
 
-func scriptMay(spec model.ToolSpec, profile model.Profile, also map[string]bool) bool {
-	if spec.Gated || (spec.Outbound && !also[spec.Name]) || (spec.Gate != "" && !profile.AllowsTool(spec.Gate)) {
-		return false
+func scriptMay(name string) bool {
+	return !slices.Contains([]string{scriptTool, loadToolName, toolSearchName, "ui_render"}, name)
+}
+
+func ScriptDetail(ctx context.Context, detail string) string {
+	if FromScript(ctx) && !strings.HasPrefix(detail, scriptMark) {
+		return scriptMark + detail
 	}
-	if also[spec.Name] {
-		return true
-	}
-	for _, name := range ScriptCallable() {
-		if name == spec.Name {
-			return true
-		}
-	}
-	return false
+	return detail
 }
 
 func (a *Agent) EgressBlocked() int64 { return a.egressBlocked.Load() }
@@ -52,7 +44,7 @@ func (a *Agent) EgressBlocked() int64 { return a.egressBlocked.Load() }
 type fromScriptKey struct{}
 
 func MarkFromScript(ctx context.Context) context.Context {
-	return context.WithValue(model.WithScriptCalls(ctx, nil, nil), fromScriptKey{}, true)
+	return context.WithValue(model.MarkScriptCall(ctx), fromScriptKey{}, true)
 }
 
 func FromScript(ctx context.Context) bool {
@@ -227,7 +219,7 @@ func (r *scriptRun) call(ctx context.Context, name string, args json.RawMessage)
 		}
 		return r.refuse(ctx, call, "not_run", why)
 	}
-	if spec, ok := a.cfg.Tools.Get(name); ok && !scriptMay(spec, h.profile, a.cfg.ScriptAlso) {
+	if !scriptMay(name) {
 		return r.refuse(ctx, call, "denied", fmt.Sprintf("not run: %s cannot be called from a script; call this tool directly", name))
 	}
 	sub := MarkFromScript(ctx)
@@ -289,52 +281,34 @@ func (a *Agent) scriptStubs(tools []model.ToolSpec, profile model.Profile) []mod
 	}
 	for i, t := range tools {
 		if t.Name == scriptTool {
+			note := scriptCallNote(a.cfg.Tools.All(), profile)
+			if note == "" {
+				return tools
+			}
 			out := append([]model.ToolSpec(nil), tools...)
-			out[i].Description = t.Description + "\n\n" + scriptCallNote(a.cfg.Tools.All(), profile, a.cfg.ScriptAlso)
+			out[i].Description = t.Description + "\n\n" + note
 			return out
 		}
 	}
 	return tools
 }
 
-func scriptCallNote(all []model.ToolSpec, profile model.Profile, also map[string]bool) string {
+func scriptCallNote(all []model.ToolSpec, profile model.Profile) string {
 	var b strings.Builder
-	b.WriteString("Tools a script can call, as name(argument: type) -> result; ? marks an optional argument. -> text is a string: json.decode(text) when it holds JSON; any other result shape comes back as dicts and lists. Call any other tool directly, not from a script.\nCallable tools:")
-	var names []string
 	for _, t := range all {
-		if !scriptMay(t, profile, also) {
+		if len(t.Returns) == 0 || !scriptMay(t.Name) || (t.Gate != "" && !profile.AllowsTool(t.Gate)) {
 			continue
 		}
 		stub := "\n" + scriptStub(t)
-		if len(names) == 0 && b.Len()+len(stub) <= scriptStubChars {
-			b.WriteString(stub)
-			continue
+		if b.Len()+len(stub) > scriptStubChars {
+			break
 		}
-		names = append(names, t.Name)
+		b.WriteString(stub)
 	}
-	b.WriteString(namesWithin(names, scriptStubChars-b.Len()))
-	return b.String()
-}
-
-func namesWithin(names []string, room int) string {
-	if len(names) == 0 {
+	if b.Len() == 0 {
 		return ""
 	}
-	line := "\nAlso callable (see each tool's own schema): "
-	for i, name := range names {
-		rest := fmt.Sprintf(", and %d more", len(names)-i)
-		if len(line)+len(name)+2+len(rest) > room {
-			if i == 0 {
-				return line + fmt.Sprintf("%d tools", len(names))
-			}
-			return line + rest
-		}
-		if i > 0 {
-			line += ", "
-		}
-		line += name
-	}
-	return line
+	return "Except these, which return dicts and lists:" + b.String()
 }
 
 func scriptStub(t model.ToolSpec) string {

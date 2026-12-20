@@ -465,11 +465,7 @@ func (b *Broker) askDecision(ctx context.Context, by, cat, action, detail string
 			"outcome", outcome, "via", via, "latency", time.Since(start).Round(time.Millisecond))
 	}
 
-	if agent.FromScript(ctx) {
-		logOutcome("denied", "a script's call cannot ask")
-		verdict(ctx, cat, action, detail, b.origin, "script", "denied_policy", control.DenyOnce)
-		return control.DenyOnce
-	}
+	req.Detail = agent.ScriptDetail(ctx, req.Detail)
 	b.mu.Lock()
 	ask := b.ask
 	b.mu.Unlock()
@@ -561,7 +557,7 @@ func recordPolicyApproval(ctx context.Context, id, category, action, detail, ori
 	if span := runtrace.SpanFromContext(ctx); span != nil {
 		span.AddApproval(runtrace.Approval{
 			ID: id, Category: category,
-			Action: action, Detail: detail, Origin: origin, Outcome: outcome,
+			Action: action, Detail: detail, Origin: origin, Outcome: outcome, Via: callerOf(ctx),
 		})
 	}
 }

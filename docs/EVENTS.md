@@ -6247,13 +6247,13 @@ Writes the `security` log.
 `Approval requested: {action} ({category})`
 
 - **Level:** info · **Channel:** operational · **Task:** Approval · **Log:** security
-- **Fields:** `category`, `action`, `detail`, `origin`, `host`, `host_name`
+- **Fields:** `category`, `action`, `detail`, `origin`, `host`, `host_name`, `caller`
 - **Keywords:** `audit.success`
 - **Find it:** `provider:security id:4101`
 
 **What it means.** A gated action is waiting for the operator's decision.
 
-**Why it happens.** The agent, a job or a peer asked for an action whose category needs approval. For an action on a fleet machine, host and host_name say which machine, and detail starts with them.
+**Why it happens.** The agent, a job or a peer asked for an action whose category needs approval. For an action on a fleet machine, host and host_name say which machine, and detail starts with them. caller is script when a tool_script script made the call (TEN-716); detail is then the plain call, as rules match it.
 
 **What to do.** Approve or deny it where it was asked; it expires when nobody answers.
 
@@ -6262,7 +6262,7 @@ Writes the `security` log.
 `Approval granted {grant}: {action} ({category})`
 
 - **Level:** info · **Channel:** operational · **Task:** Approval · **Log:** security
-- **Fields:** `category`, `action`, `detail`, `origin`, `grant`, `via`, `nonce`, `host`, `host_name`
+- **Fields:** `category`, `action`, `detail`, `origin`, `grant`, `via`, `nonce`, `host`, `host_name`, `caller`
 - **Keywords:** `audit.success`
 - **Find it:** `provider:security id:4102`
 
@@ -6277,7 +6277,7 @@ Writes the `security` log.
 `Approval denied: {action} ({category})`
 
 - **Level:** warning · **Channel:** operational · **Task:** Approval · **Log:** security
-- **Fields:** `category`, `action`, `detail`, `origin`, `via`, `nonce`, `host`, `host_name`
+- **Fields:** `category`, `action`, `detail`, `origin`, `via`, `nonce`, `host`, `host_name`, `caller`
 - **Keywords:** `audit.failure`
 - **Find it:** `provider:security id:4103`
 
@@ -6292,7 +6292,7 @@ Writes the `security` log.
 `Approval denied at shutdown: {action} ({category})`
 
 - **Level:** warning · **Channel:** operational · **Task:** Approval · **Log:** security
-- **Fields:** `category`, `action`, `detail`, `origin`, `host`, `host_name`
+- **Fields:** `category`, `action`, `detail`, `origin`, `host`, `host_name`, `caller`
 - **Keywords:** `audit.failure`
 - **Find it:** `provider:security id:4104`
 
@@ -6307,7 +6307,7 @@ Writes the `security` log.
 `Approval expired unanswered: {action} ({category})`
 
 - **Level:** warning · **Channel:** operational · **Task:** Approval · **Log:** security
-- **Fields:** `category`, `action`, `detail`, `origin`, `nonce`, `host`, `host_name`
+- **Fields:** `category`, `action`, `detail`, `origin`, `nonce`, `host`, `host_name`, `caller`
 - **Keywords:** `audit.failure`
 - **Find it:** `provider:security id:4105`
 
@@ -8539,7 +8539,7 @@ Writes the `turns` log.
 - **Fields:** `reason`, `duration`, `error`
 - **Find it:** `provider:turns id:2113`
 
-**What it means.** The child process that runs one tool_script script ended before the script finished (TEN-715): reason is the time limit (2 minutes), the memory limit (1 GB allocated in total; the runner frees nothing while a script runs, so a script that builds many large values reaches it even if it keeps little), an oversized line (a line over 4 MiB from the runner) or a crash; error holds what the runner wrote to its error stream. The model got an error as the tool's result.
+**What it means.** The child process that runs one tool_script script ended before the script finished (TEN-715): reason is the time limit (2 minutes of the script's own running time, not counting approvals or tool calls), the memory limit (1 GB allocated in total; the runner frees nothing while a script runs, so a script that builds many large values reaches it even if it keeps little), an oversized line (a line over 4 MiB from the runner) or a crash; error holds what the runner wrote to its error stream. The model got an error as the tool's result.
 
 **Why it happens.** The script looped or waited on a slow tool past the time limit, allocated more than 1 GB in total (one large value, or many in a loop), or the runner crashed (a recursion too deep for its stack, or a bug).
 

@@ -31,7 +31,11 @@ func evalHarnessWith(t *testing.T, config string) *eval.Harness {
 		t.Fatal(err)
 	}
 	c := &commonFlags{backend: "echo", agent: "main", dataDir: t.TempDir(), cfgDir: cfg, fs: fs}
-	h := &eval.Harness{}
+	h, err := eval.LoadHarness(eval.EmbeddedTasks, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.Tasks = h.FilterSubset(eval.SubsetToolLoop)
 	cleanup, err := wireLiveHarness(context.Background(), h, c, &pluginFlags{}, eval.SubsetToolLoop, qualityOpts{gateOnly: true}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -58,7 +62,7 @@ func TestEvalScriptCallsReachFixturesThroughTheRealRunner(t *testing.T) {
 	ctx := context.Background()
 	mux := newToolMux()
 	mux.Add("script", script.Dispatcher{Exe: bin})
-	surface, fixtures, closeTools, err := withToolLoopFixtures(ctx, eval.SubsetToolLoop, evalBaseSurface(mux, true), func() {})
+	surface, _, closeTools, err := withToolLoopFixtures(ctx, eval.SubsetToolLoop, evalBaseSurface(mux, true), func() {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +101,7 @@ func TestEvalScriptCallsReachFixturesThroughTheRealRunner(t *testing.T) {
 	}
 	router.RegisterBackend("fake", func(context.Context, model.Profile, *slog.Logger) (any, error) { return fake, nil })
 	ag, err := agent.New(agent.Config{AgentID: "eval-st", SessionID: "s", Router: router, Working: working.New(), Archive: arc,
-		Episodic: tr.es, Semantic: tr.ss, Tools: tr.tools, Dispatcher: tr.disp, ScriptAlso: fixtures.names})
+		Episodic: tr.es, Semantic: tr.ss, Tools: tr.tools, Dispatcher: tr.disp})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,8 +124,8 @@ func TestEvalScriptCallsReachFixturesThroughTheRealRunner(t *testing.T) {
 			desc = s.Description
 		}
 	}
-	if !strings.Contains(desc, "Tools a script can call") || !strings.Contains(desc, "fixture_warehouse_list(") {
-		t.Fatalf("the offered tool_script lacks the stubs:\n%s", desc)
+	if !strings.Contains(desc, `call("name", key=value)`) {
+		t.Fatalf("the offered tool_script:\n%s", desc)
 	}
 	st := turnStats(ctx, res, nil)
 	if st.ScriptCalls != 2 || st.ScriptSyntaxErrors != 1 || st.ToolCallsByName["fixture_warehouse_list"] != 2 || st.ToolCallsByName[script.ToolName] != 3 {
@@ -137,5 +141,22 @@ func TestEvalScriptCallsReachFixturesThroughTheRealRunner(t *testing.T) {
 	}
 	if n := len(ranCalls(res)); n != 5 || st.ScriptRefused != 1 {
 		t.Fatalf("the scorer is given %d calls, %d refused; want 5 and 1", n, st.ScriptRefused)
+	}
+}
+
+func TestOnlyTheWriteTasksHaveTheRecordStore(t *testing.T) {
+	h := evalHarnessWith(t, `{}`)
+	for _, c := range []struct {
+		task string
+		want bool
+	}{{"tl-01-single-mcp", false}, {"tl-14-skill-long-hold", false}, {"tl-15-write-fanout", true}, {"tl-17-write-retry", true}} {
+		runner, cleanup, err := h.AgentFactory(context.Background(), c.task)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r := runner.(*evalAgentRunner); (r.records != nil) != c.want {
+			t.Errorf("%s: record store %v, want %v", c.task, r.records != nil, c.want)
+		}
+		_ = cleanup()
 	}
 }

@@ -38,8 +38,10 @@ type runner struct {
 
 func (r runner) run(ctx context.Context, code string, tools map[string]bool, call model.ScriptCaller) (final, error) {
 	began := time.Now()
-	ctx, cancel := context.WithTimeoutCause(ctx, r.limit, errTimeLimit)
-	defer cancel()
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	clk := startClock(r.limit, func() { cancel(errTimeLimit) })
+	defer clk.t.Stop()
 	cmd := exec.CommandContext(ctx, r.exe, r.arg)
 	cmd.Env = []string{}
 	cmd.WaitDelay = time.Second
@@ -49,7 +51,8 @@ func (r runner) run(ctx context.Context, code string, tools map[string]bool, cal
 	if err != nil {
 		return final{}, fmt.Errorf("the script runner did not start: %w", err)
 	}
-	done, talkErr := talk(ctx, stdin, stdout, request{Code: code, Tools: tools}, call)
+	ran := &tally{}
+	done, talkErr := talk(ctx, stdin, stdout, request{Code: code, Tools: tools}, ran.answering(clk, call))
 	why := context.Cause(ctx)
 	if done == nil {
 		_ = cmd.Process.Kill()
@@ -60,9 +63,72 @@ func (r runner) run(ctx context.Context, code string, tools map[string]bool, cal
 		if done.Kind == KindMemory {
 			agent.ScriptRunnerStopped.Log(ctx, "reason", "memory limit", "duration", time.Since(began), "error", errs.String())
 		}
+		done.ran = ran.String()
 		return *done, nil
 	}
-	return final{}, stopped(ctx, time.Since(began), r.limit, why, errors.Join(talkErr, waitErr), errs.String())
+	return final{ran: ran.String()}, stopped(ctx, time.Since(began), r.limit, why, errors.Join(talkErr, waitErr), errs.String())
+}
+
+type clock struct {
+	t     *time.Timer
+	left  time.Duration
+	since time.Time
+}
+
+func startClock(limit time.Duration, fire func()) *clock {
+	return &clock{t: time.AfterFunc(limit, fire), left: limit, since: time.Now()}
+}
+
+func (c *clock) pause() {
+	if c.t.Stop() {
+		c.left -= time.Since(c.since)
+	}
+}
+
+func (c *clock) resume() {
+	c.since = time.Now()
+	c.t.Reset(max(c.left, 0))
+}
+
+type tally struct {
+	names []string
+	n     map[string]int
+}
+
+func (t *tally) answering(clk *clock, call model.ScriptCaller) func(context.Context, *callLine) (string, bool, error) {
+	return func(ctx context.Context, l *callLine) (string, bool, error) {
+		clk.pause()
+		defer clk.resume()
+		if ctx.Err() != nil {
+			return "", true, context.Cause(ctx)
+		}
+		result, failed := call(ctx, l.Name, l.Args)
+		if !failed {
+			t.add(l.Name)
+		}
+		return result, failed, nil
+	}
+}
+
+func (t *tally) add(name string) {
+	if t.n == nil {
+		t.n = map[string]int{}
+	}
+	if t.n[name] == 0 {
+		t.names = append(t.names, name)
+	}
+	t.n[name]++
+}
+
+func (t *tally) String() string {
+	if len(t.names) == 0 {
+		return ""
+	}
+	parts := make([]string, len(t.names))
+	for i, name := range t.names {
+		parts[i] = fmt.Sprintf("%s ×%d", name, t.n[name])
+	}
+	return "Calls that ran before it stopped, not undone: " + strings.Join(parts, ", ") + "."
 }
 
 func start(cmd *exec.Cmd) (stdin io.WriteCloser, stdout io.ReadCloser, err error) {
@@ -83,7 +149,7 @@ func stopped(ctx context.Context, took, limit time.Duration, why, err error, std
 	switch {
 	case errors.Is(why, errTimeLimit):
 		agent.ScriptRunnerStopped.Log(ctx, "reason", "time limit", "duration", took, "error", stderr)
-		return fmt.Errorf("the script ran longer than %s and was stopped", limit)
+		return fmt.Errorf("the script ran longer than %s, not counting time in tool calls, and was stopped", limit)
 	case why != nil:
 		return fmt.Errorf("the script was stopped: %w", why)
 	case errors.Is(err, errLineTooLong):
@@ -97,7 +163,7 @@ func stopped(ctx context.Context, took, limit time.Duration, why, err error, std
 	return fmt.Errorf("the script's runner ended without an answer (%v)", err)
 }
 
-func talk(ctx context.Context, stdin io.Writer, stdout io.Reader, req request, call model.ScriptCaller) (*final, error) {
+func talk(ctx context.Context, stdin io.Writer, stdout io.Reader, req request, answer func(context.Context, *callLine) (string, bool, error)) (*final, error) {
 	enc := json.NewEncoder(stdin)
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(req); err != nil {
@@ -118,9 +184,15 @@ func talk(ctx context.Context, stdin io.Writer, stdout io.Reader, req request, c
 			return nil, errors.New("the script runner wrote a line out of turn")
 		}
 		n++
+		if ctx.Err() != nil {
+			return nil, context.Cause(ctx)
+		}
 		result, failed := argsTooLarge(l.Call.Name, len(l.Call.Args)).Error(), true
 		if len(l.Call.Args) <= ArgsCap {
-			result, failed = call(ctx, l.Call.Name, l.Call.Args)
+			var err error
+			if result, failed, err = answer(ctx, l.Call); err != nil {
+				return nil, err
+			}
 		}
 		if err := enc.Encode(reply{Reply: n, Result: result, Failed: failed}); err != nil {
 			return nil, err

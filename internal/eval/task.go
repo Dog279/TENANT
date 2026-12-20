@@ -59,8 +59,9 @@ type Task struct {
 }
 
 type Fixture struct {
-	ToolCalls []FixtureToolCall `yaml:"tool_calls"`
-	Response  string            `yaml:"response"`
+	ToolCalls  []FixtureToolCall `yaml:"tool_calls"`
+	Response   string            `yaml:"response"`
+	FinalState []string          `yaml:"final_state,omitempty"`
 }
 
 type FixtureToolCall struct {
@@ -81,6 +82,7 @@ type Expected struct {
 	ResponseSubstrAny []string           `yaml:"response_substring_any,omitempty"`
 	Rubric            *Rubric            `yaml:"rubric,omitempty"`
 	RubricMinScore    int                `yaml:"rubric_min_score,omitempty"`
+	FinalState        []string           `yaml:"final_state,omitempty"`
 
 	ParseSuccessRateMin     float64 `yaml:"parse_success_rate_min,omitempty"`
 	LabelAgreementRateMin   float64 `yaml:"label_agreement_rate_min,omitempty"`

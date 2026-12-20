@@ -61,10 +61,7 @@ func (a *imessageApprover) curChat() string {
 }
 
 func (a *imessageApprover) Confirm(ctx context.Context, action, detail string) bool {
-	if agent.FromScript(ctx) {
-		return false
-	}
-	return a.decide(ctx, action, detail) == control.ApproveOnce
+	return a.decide(ctx, action, agent.ScriptDetail(ctx, detail)) == control.ApproveOnce
 }
 
 func (a *imessageApprover) decide(ctx context.Context, action, detail string) control.ApprovalDecision {
