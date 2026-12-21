@@ -41,6 +41,7 @@ type ToolInfo struct {
 	Plugin  string
 	Enabled bool
 	Gated   bool
+	Note    string
 }
 
 type Config struct {

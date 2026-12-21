@@ -1863,7 +1863,8 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 	mainLocal.EnableStats(tstats)
 	life.AddFunc(lifecycle.Release, "tool stats", tstats.StartPersist(time.Minute))
 	wireFleetTools()
-	mainTools = composite{shared: mux, local: mainLocal, budget: rt.budget, agentID: c.agent, refresh: fleetToolSync(mainLocal, mux)}
+	mainTools = composite{shared: mux, local: mainLocal, budget: rt.budget, agentID: c.agent, refresh: fleetToolSync(mainLocal, mux),
+		router: router, scriptsSomewhere: scriptToolsSomewhere(c.lc)}
 
 	go func() {
 		cursor := 0
@@ -2609,7 +2610,7 @@ func (d dashTools) ToolList() []dashboard.ToolInfo {
 	in := d.ToolControl.ToolList()
 	out := make([]dashboard.ToolInfo, len(in))
 	for i, t := range in {
-		out[i] = dashboard.ToolInfo{Name: t.Name, Plugin: t.Plugin, Enabled: t.Enabled, Gated: t.Gated}
+		out[i] = dashboard.ToolInfo{Name: t.Name, Plugin: t.Plugin, Enabled: t.Enabled, Gated: t.Gated, Note: t.Note}
 	}
 	return out
 }

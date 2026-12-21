@@ -645,6 +645,18 @@ func scriptToolsOn(lc *launchConfig, p *providerConfig) bool {
 	return lc != nil && lc.ScriptTools
 }
 
+func scriptToolsSomewhere(lc *launchConfig) bool {
+	if lc == nil {
+		return false
+	}
+	for _, p := range lc.Providers {
+		if scriptToolsOn(lc, p) {
+			return true
+		}
+	}
+	return false
+}
+
 func echoProfilesFor(c *commonFlags) []model.Profile {
 	ps := echoProfiles()
 	for i := range ps {
