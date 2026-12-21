@@ -16,15 +16,22 @@ Releases page.
   call (`turns/1101`, `turns/3101`) and for a data-flow approval now carry that call's own
   id; for a script's call it ends in `.script-N`. The Logs page's Correlated tab marks the
   calls a script made with "via script".
-- **An approval request shows what its detail leaves out.** Beside the command or the path,
-  a request now says the folder a command runs in when one was given, and how many bytes a
-  file write, append or edit involves, on the dashboard, in the terminal app and on
-  Discord, Telegram and iMessage. What allow rules and saved answers match on is unchanged.
-- **Dashboard Chat: a New conversation button, and three fixes.** Under `tenant serve` the
+- **An approval request shows what its detail leaves out.** A request to run a command now
+  ends with the folder it runs in, `In the folder …` or `In the default folder (none was
+  given)`, as a line of Tenant's own, so a line inside the command cannot pass for it; a
+  request to write, append to or edit a file says how many bytes are involved, and an edit
+  that changes every occurrence says so. It shows on the dashboard, in the terminal app
+  and on Discord, Telegram and iMessage, for this computer's requests; a request from a
+  fleet machine does not carry it yet. On Discord, Telegram and iMessage, hidden
+  characters in a request now show as markers such as `⟨U+202E⟩`, as on the dashboard.
+  What allow rules and saved answers match on is unchanged.
+- **Dashboard Chat: a New conversation button, and four fixes.** Under `tenant serve` the
   Chat page has a **New conversation** button that does what `/clear` does in the terminal
   app; it asks for a second click and is refused while the agent is answering. "Ran N
   tools" now counts every card in the group, a script and each call it made included, and
-  the line names the tool that is still running, not the last one started. "Denied. Your
+  the line names the tool that is still running, not the last one started; a `load_tool`
+  or `tool_search` call no longer stays "running…" after it finished. After Stop, the next
+  answer gets its own bubble; before, it was added to the stopped one. "Denied. Your
   agent was told no." no longer stays under the next request.
 - **Fixed: the Tools page and `/tools` showed `tool_script` as on while `script_tools` was
   off.** It is shown as off while the key is off for every provider, and a note on its row
