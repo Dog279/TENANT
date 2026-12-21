@@ -358,7 +358,7 @@ func sendForm(h http.Handler, method, target string, form url.Values, set func(*
 		set(r)
 	}
 	deadline := 10 * time.Second
-	if isDashboardStream(r) && r.URL.Path != "/api/events/export" && r.URL.Path != "/api/logbook/audit" {
+	if isLiveStream(r) {
 		deadline = 200 * time.Millisecond
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), deadline)

@@ -145,6 +145,26 @@ func isDashboardStream(r *http.Request) bool {
 	}
 }
 
+func isLiveStream(r *http.Request) bool {
+	return isDashboardStream(r) && r.URL.Path != "/api/events/export" && r.URL.Path != "/api/logbook/audit"
+}
+
+func cutStreams(stop context.Context, h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !isLiveStream(r) {
+			h.ServeHTTP(w, r)
+			return
+		}
+		ctx, cancel := context.WithCancel(r.Context())
+		defer cancel()
+		defer context.AfterFunc(stop, cancel)()
+		h.ServeHTTP(w, r.WithContext(ctx))
+		if stop.Err() != nil {
+			panic(http.ErrAbortHandler)
+		}
+	})
+}
+
 func newDashboardHTTPServer(addr string, handler http.Handler, tlsCfg *tls.Config) *http.Server {
 	srv := &http.Server{Addr: addr, Handler: handler, TLSConfig: tlsCfg}
 	httplimits.Configure(srv)
@@ -280,16 +300,21 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) (err error) {
 	}
 	srv := newDashboardHTTPServer(s.cfg.Addr, s.served(), tlsCfg)
 	srv.ErrorLog = log.New(serverErrors{ctx}, "", 0)
-	return serveUntil(ctx, srv, ln, tlsCfg != nil)
+	return serveUntil(ctx, srv, ln, tlsCfg != nil, stopGrace)
 }
 
-func serveUntil(ctx context.Context, srv *http.Server, ln net.Listener, overTLS bool) (err error) {
+const stopGrace = 2 * time.Second
+
+func serveUntil(ctx context.Context, srv *http.Server, ln net.Listener, overTLS bool, grace time.Duration) (err error) {
+	srv.Handler = cutStreams(ctx, srv.Handler)
 	shutdownDone := make(chan struct{})
 	go func() {
 		<-ctx.Done()
-		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		sctx, cancel := context.WithTimeout(context.Background(), grace)
 		defer cancel()
-		_ = srv.Shutdown(sctx)
+		if srv.Shutdown(sctx) != nil {
+			_ = srv.Close()
+		}
 		close(shutdownDone)
 	}()
 

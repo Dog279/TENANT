@@ -89,5 +89,5 @@ func (s *Server) ServeLAN(ctx context.Context, ln net.Listener, lan LAN) (err er
 	srv := newDashboardHTTPServer(ln.Addr().String(), s.served(), &tls.Config{Certificates: []tls.Certificate{lan.Cert}, MinVersion: tls.VersionTLS12})
 	srv.ErrorLog = log.New(serverErrors{ctx}, "", 0)
 	srv.BaseContext = func(net.Listener) context.Context { return context.WithValue(context.Background(), lanKey{}, &lan) }
-	return serveUntil(ctx, srv, ln, true)
+	return serveUntil(ctx, srv, ln, true, stopGrace)
 }
