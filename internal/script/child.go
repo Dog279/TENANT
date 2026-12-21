@@ -25,6 +25,7 @@ const (
 	RunnerArg    = "__script-runner"
 	KindLanguage = "language"
 	KindMemory   = "memory"
+	KindSteps    = "steps"
 
 	maxSteps   = 500_000_000
 	allocLimit = 1 << 30
@@ -156,7 +157,7 @@ func (s *session) run(req request, steps uint64) final {
 	case err == nil:
 		return final{Output: out}
 	case thread.ExecutionSteps() >= steps:
-		return final{Output: out, Error: fmt.Sprintf("the script ran more than %d steps and was stopped: does a loop never end?", steps)}
+		return final{Output: out, Error: fmt.Sprintf("the script ran more than %d steps and was stopped: does a loop never end?", steps), Kind: KindSteps}
 	}
 	var ev *starlark.EvalError
 	if errors.As(err, &ev) {

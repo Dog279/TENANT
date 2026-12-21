@@ -16,6 +16,9 @@ func TestMain(m *testing.M) {
 	if len(os.Args) == 2 && os.Args[1] == RunnerArg {
 		os.Exit(Serve(os.Stdin, os.Stdout))
 	}
+	if len(os.Args) == 2 && os.Args[1] == "__script-steps" {
+		os.Exit(serve(os.Stdin, newWriter(os.Stdout), 10_000))
+	}
 	if len(os.Args) == 2 && os.Args[1] == "__script-crash" {
 		fmt.Fprintln(os.Stderr, "panic: the runner broke")
 		os.Exit(2)
