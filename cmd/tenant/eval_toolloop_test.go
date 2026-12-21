@@ -346,7 +346,7 @@ func TestEvalTaskOffersRecallAndTheCutNoteNamesIt(t *testing.T) {
 	var id string
 	var offset int
 	if _, err := fmt.Sscanf(note[strings.Index(note, "recall("):], "recall(call_id=%q, offset=%d).]", &id, &offset); err != nil ||
-		!strings.Contains(note, "250 of 10000 bytes shown, through line 25 of this result.") {
+		!strings.Contains(note, "250 of this result's 10000 bytes shown, through its line 25.") {
 		t.Fatalf("cut note = %q (%v), want it to name recall through line 25", note, err)
 	}
 	out, isErr, err := tr.disp.Dispatch(agent.WithConversation(agent.WithCaller(ctx, "eval-tl"), "s-eval"),
