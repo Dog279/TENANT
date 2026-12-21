@@ -28,8 +28,8 @@ Releases page.
   empty environment, for at most 2 minutes of its own running time (time waiting on an
   approval or inside a tool does not count), and may allocate at most 1 GB in total:
   memory is not freed while a script runs, so a script that builds many large values in
-  a loop reaches the limit even if it keeps little. A runner stopped by either limit, by
-  its step limit (500 million steps) or by a crash is logged as `turns/2113`.
+  a loop reaches the limit even if it keeps little. A runner stopped by its time, memory
+  or step limit (500 million steps), or by a crash, is logged as `turns/2113`.
   `tool_script`'s description says what Starlark lacks
   next to Python and lists the tools that declare a result shape. Each call shows in the
   run record and the logs like any tool call, with `via` set to `script`. With the key
