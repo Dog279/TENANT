@@ -26,10 +26,12 @@ const (
 	scriptStubChars  = scriptStubTokens * toolResultCharsPerToken
 )
 
+var scriptNever = []string{scriptTool, loadToolName, toolSearchName, "ui_render"}
+
 func IsScriptCall(id string) bool { return strings.Contains(id, ".script-") }
 
 func scriptMay(name string) bool {
-	return !slices.Contains([]string{scriptTool, loadToolName, toolSearchName, "ui_render"}, name)
+	return !slices.Contains(scriptNever, name)
 }
 
 func ScriptDetail(ctx context.Context, detail string) string {
@@ -180,7 +182,10 @@ func (a *Agent) withScriptCalls(ctx context.Context, iter int, span *runtrace.Sp
 	}
 	h := &scriptHost{a: a, iter: iter, span: span, profile: profile}
 	all := a.cfg.Tools.All()
-	names := make(map[string]bool, len(all))
+	names := make(map[string]bool, len(all)+len(scriptNever))
+	for _, n := range scriptNever {
+		names[n] = false
+	}
 	for _, t := range all {
 		names[t.Name] = len(t.Returns) > 0
 	}
