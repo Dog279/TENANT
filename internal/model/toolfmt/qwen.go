@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"tenant/internal/model"
 )
@@ -165,21 +166,56 @@ func argsBesideName(object string) json.RawMessage {
 
 var xmlFirstTagRE = regexp.MustCompile(`<function=[^>\s]+>\s*<(\w+[ =]?)`)
 
+const (
+	shapeNameRunes = 40
+	shapeKeys      = 8
+	shapeCalls     = 4
+	shapeRunes     = 300
+)
+
 func CallShapes(content string) string {
 	matches := qwenToolCallRE.FindAllStringSubmatch(content, -1)
 	if len(matches) == 0 {
 		return "no tool_call block" + xmlShape(content)
 	}
-	shapes := make([]string, 0, len(matches))
-	for _, m := range matches {
+	shapes := make([]string, 0, shapeCalls)
+	for _, m := range matches[:min(len(matches), shapeCalls)] {
 		var object map[string]json.RawMessage
 		if json.Unmarshal([]byte(RepairJSON(m[1])), &object) != nil {
 			shapes = append(shapes, "not JSON"+xmlShape(m[1]))
 			continue
 		}
-		shapes = append(shapes, "JSON keys "+strings.Join(slices.Sorted(maps.Keys(object)), ","))
+		keys := slices.Sorted(maps.Keys(object))
+		keys = keys[:min(len(keys), shapeKeys)]
+		for i, k := range keys {
+			keys[i] = shapeName(k)
+		}
+		shapes = append(shapes, "JSON keys "+strings.Join(keys, ",")+more(len(object)-len(keys)))
 	}
-	return strings.Join(shapes, "; ")
+	return cutRunes(strings.Join(shapes, "; ")+more(len(matches)-len(shapes)), shapeRunes)
+}
+
+func more(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	return fmt.Sprintf(" and %d more", n)
+}
+
+func shapeName(s string) string {
+	return strings.Map(func(r rune) rune {
+		if !unicode.IsPrint(r) {
+			return '\uFFFD'
+		}
+		return r
+	}, cutRunes(s, shapeNameRunes))
+}
+
+func cutRunes(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n-1]) + "…"
+	}
+	return s
 }
 
 func xmlShape(content string) string {
@@ -187,7 +223,7 @@ func xmlShape(content string) string {
 		return ""
 	}
 	if m := xmlFirstTagRE.FindStringSubmatch(content); m != nil {
-		return ", <function=> holding <" + m[1]
+		return ", <function=> holding <" + shapeName(m[1])
 	}
 	return ", <function=> holding no tag"
 }
