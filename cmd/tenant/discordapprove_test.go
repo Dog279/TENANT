@@ -66,6 +66,16 @@ func TestAskTextKeepsTheNoteAfterALongDetail(t *testing.T) {
 	}
 }
 
+func TestAskTextMarksHiddenCharacters(t *testing.T) {
+	ctx := model.WithAskNote(context.Background(), "In the folder /srv/\u202egpj")
+	if got, want := askText(ctx, "rm\u200b x\u2028ls\u2028"), "rm⟨U+200B⟩ x⟨U+2028⟩ls⟨U+2028⟩\nIn the folder /srv/⟨U+202E⟩gpj"; got != want {
+		t.Errorf("askText = %q, want %q", got, want)
+	}
+	if got := askText(ctx, strings.Repeat("\u200b", 900)); len([]rune(got)) > 400 || !strings.HasSuffix(got, "gpj") {
+		t.Errorf("hidden characters outgrow the card: %d characters", len([]rune(got)))
+	}
+}
+
 func TestApprover_StackedCorrelation(t *testing.T) {
 	fs := &fakeSender{}
 	a := newDiscordApprover(fs, nil)

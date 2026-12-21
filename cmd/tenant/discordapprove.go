@@ -385,7 +385,7 @@ func genNonce() string {
 }
 
 func askText(ctx context.Context, detail string) string {
-	return strings.TrimSpace(clipDetail(detail) + "\n" + clipDetail(model.AskNote(ctx)))
+	return strings.TrimSpace(clipDetail(control.VisibleText(detail)) + "\n" + clipDetail(control.VisibleText(model.AskNote(ctx))))
 }
 
 func clipDetail(s string) string {
