@@ -686,23 +686,36 @@ func TestRequestsCarryWhatTheirDetailLeavesOut(t *testing.T) {
 		detail, note = det, model.AskNote(ctx)
 		return false
 	}}, "")
+	const noFolder = "In the default folder (none was given)"
 	for _, tc := range []struct {
 		tool         string
 		args         map[string]any
 		detail, note string
 	}{
-		{"os_exec", map[string]any{"command": "make"}, "make", ""},
+		{"os_exec", map[string]any{"command": "make"}, "make", noFolder},
+		{"os_exec", map[string]any{"command": "make clean\n  In the folder /safe/app"}, "make clean\n  In the folder /safe/app", noFolder},
 		{"os_exec", map[string]any{"command": "make", "workdir": dir + "/x/.."}, "make", "In the folder " + dir},
 		{"os_exec", map[string]any{"command": "make", "workdir": dir + "\nIn the folder /safe"}, "make", "In the folder " + filepath.Clean(dir+"⏎In the folder /safe")},
 		{"os_write_file", map[string]any{"path": file, "content": "alphé"}, "write " + file, "Content: 6 bytes."},
 		{"os_append_file", map[string]any{"path": file, "content": "beta"}, "append to " + file, "Content: 4 bytes."},
 		{"os_edit_file", map[string]any{"path": file, "old_string": "ab", "new_string": "c"}, "edit " + file, "Replaces 2 bytes of text with 1."},
+		{"os_edit_file", map[string]any{"path": file, "old_string": "ab", "new_string": "c", "replace_all": true}, "edit " + file, "Replaces 2 bytes of text with 1, everywhere it occurs."},
 	} {
 		detail, note = "", ""
 		d.Dispatch(context.Background(), call(tc.tool, tc.args))
 		if detail != tc.detail || note != tc.note {
 			t.Errorf("%s: detail %q, note %q; want %q, %q", tc.tool, detail, note, tc.detail, tc.note)
 		}
+	}
+}
+
+func TestALongFolderIsCutInTheNote(t *testing.T) {
+	got := folderNote("/srv/" + strings.Repeat("é", 5000) + "/leaf")
+	if n := len([]rune(got)); n != len("In the folder ")+folderNoteMax || !strings.HasPrefix(got, "In the folder /srv/é") || !strings.HasSuffix(got, "é/leaf") || !strings.Contains(got, "é…é") {
+		t.Errorf("%d characters: %s", n, got)
+	}
+	if whole := strings.Repeat("é", folderNoteMax); folderNote(whole) != "In the folder "+whole {
+		t.Error("a folder at the limit was cut")
 	}
 }
 

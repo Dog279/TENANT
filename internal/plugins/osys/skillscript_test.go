@@ -240,10 +240,10 @@ func TestSkillScriptTool(t *testing.T) {
 
 func TestSkillScriptRunDir(t *testing.T) {
 	ctx := context.Background()
-	var asked []string
+	var asked, notes []string
 	answer := false
-	d, _ := newDisp(t, Policy{Confirm: func(_ context.Context, _, detail string) bool {
-		asked = append(asked, detail)
+	d, _ := newDisp(t, Policy{Confirm: func(ctx context.Context, _, detail string) bool {
+		asked, notes = append(asked, detail), append(notes, model.AskNote(ctx))
 		return answer
 	}}, "")
 	d.svc.shellFor = func(context.Context) string { return "sh" }
@@ -285,6 +285,9 @@ func TestSkillScriptRunDir(t *testing.T) {
 	}
 	if want := fmt.Sprintf(`skill pdf, script "scripts/a.sh", in %s (a new folder for this run, kept after it): trusted by the operator`, made[1]); !strings.HasPrefix(asked[0], want+"\n") {
 		t.Errorf("the card: %q\nwant %q", asked[0], want)
+	}
+	if notes[0] != folderNote(made[1]) {
+		t.Errorf("the note %q does not name the run folder %s", notes[0], made[1])
 	}
 	answer = true
 	out, isErr = run(map[string]any{"skill": "pdf", "script": "scripts/a.sh"})

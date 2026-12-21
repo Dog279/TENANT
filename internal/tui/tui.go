@@ -1575,22 +1575,23 @@ func (m *model) handleSlash(line string) tea.Cmd {
 
 func (m *model) showApproval(r ApprovalRequest) {
 	r = safeApproval(r)
+	note, dimNote := "", ""
 	if r.Note != "" {
-		r.Detail += "\n  " + r.Note
+		note, dimNote = "  "+r.Note+"\n", "  "+cDim.Render(r.Note)+"\n"
 	}
 	if r.Once {
 		m.sysChatStyled(
-			fmt.Sprintf("⚠ approval needed — %s\n  %s\n  (action: %s)\n  /approve · /deny   (asked every time)", r.Category, r.Detail, r.Action),
+			fmt.Sprintf("⚠ approval needed — %s\n  %s\n%s  (action: %s)\n  /approve · /deny   (asked every time)", r.Category, r.Detail, note, r.Action),
 			cErr.Render("⚠ approval needed — "+r.Category)+"\n"+
-				"  "+cName.Render(r.Detail)+"\n"+
+				"  "+cName.Render(r.Detail)+"\n"+dimNote+
 				"  "+cDim.Render("action: "+r.Action)+"\n  "+
 				cKey.Render("/approve")+cDim.Render(" · ")+cKey.Render("/deny")+cDim.Render("   (asked every time)"))
 		return
 	}
-	plain := fmt.Sprintf("⚠ approval needed — %s\n  %s\n  (action: %s)\n  /approve · /approve session · /approve always · /deny",
-		r.Category, r.Detail, r.Action)
+	plain := fmt.Sprintf("⚠ approval needed — %s\n  %s\n%s  (action: %s)\n  /approve · /approve session · /approve always · /deny",
+		r.Category, r.Detail, note, r.Action)
 	styled := cErr.Render("⚠ approval needed — "+r.Category) + "\n" +
-		"  " + cName.Render(r.Detail) + "\n" +
+		"  " + cName.Render(r.Detail) + "\n" + dimNote +
 		"  " + cDim.Render("action: "+r.Action) + "\n  " +
 		cKey.Render("/approve") + cDim.Render(" (once) · ") +
 		cKey.Render("/approve session") + cDim.Render(" · ") +
