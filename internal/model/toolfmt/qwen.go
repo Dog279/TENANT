@@ -100,8 +100,9 @@ func (Qwen) CleanText(s string) string {
 }
 
 type qwenCallPayload struct {
-	Name      string          `json:"name"`
-	Arguments json.RawMessage `json:"arguments"`
+	Name       string          `json:"name"`
+	Arguments  json.RawMessage `json:"arguments"`
+	Parameters json.RawMessage `json:"parameters"`
 }
 
 func (Qwen) ParseToolCalls(content string) ([]model.ToolCall, error) {
@@ -133,6 +134,9 @@ func (Qwen) ParseToolCalls(content string) ([]model.ToolCall, error) {
 			return nil, fmt.Errorf("qwen: tool_call %d missing name", i)
 		}
 		args := p.Arguments
+		if len(args) == 0 {
+			args = p.Parameters
+		}
 		if len(args) == 0 {
 			args = json.RawMessage(`{}`)
 		}

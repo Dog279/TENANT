@@ -408,3 +408,25 @@ func TestBuildPromptSaysResultsComeFromTenant(t *testing.T) {
 		t.Fatalf("the result rule should follow the calling rules only when tools are offered:\n--- with\n%s\n--- without\n%s", with, without)
 	}
 }
+
+func TestStreamJSON_ReadsArgumentsSentAsParameters(t *testing.T) {
+	tools := []model.ToolSpec{{Name: "os_python", Parameters: json.RawMessage(`{"type":"object","properties":{"code":{"type":"string"}},"required":["code"]}`)}}
+	for payload, want := range map[string]string{
+		`{"name": "os_python", "parameters": {"code": "print(1)"}}`:                      `{"code": "print(1)"}`,
+		`{"name": "os_python", "arguments": {"code": "a"}, "parameters": {"code": "b"}}`: `{"code": "a"}`,
+		`{"name": "os_python"}`: `{}`,
+	} {
+		result, _ := json.Marshal("I'll compute it.\n<tool_call>\n" + payload + "\n</tool_call>")
+		stream := `{"type":"system","subtype":"init"}` + "\n" +
+			`{"type":"assistant","message":{"content":[{"type":"text","text":` + string(result) + `}]}}` + "\n" +
+			`{"type":"result","subtype":"success","is_error":false,"result":` + string(result) + `,"num_turns":1,"usage":{}}` + "\n"
+		res, err := parseResult(stream)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := buildResponse(res, toolfmt.AdapterFor("qwen"), tools)
+		if err != nil || len(out.ToolCalls) != 1 || string(out.ToolCalls[0].Arguments) != want || out.Text != "I'll compute it." {
+			t.Errorf("%s: %+v, %v; want arguments %s", payload, out, err, want)
+		}
+	}
+}
