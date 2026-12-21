@@ -53,3 +53,24 @@ func TestAScriptsApprovalRecordsSayScript(t *testing.T) {
 		}
 	}
 }
+
+func TestAnAnsweredApprovalsRunRecordSaysScript(t *testing.T) {
+	for _, fromScript := range []bool{false, true} {
+		b := newTestBroker(testLog())
+		got := runApprovals(func(ctx context.Context) {
+			if fromScript {
+				ctx = agent.MarkFromScript(ctx)
+			}
+			id, done := confirmAsync(t, b, ctx, "os_exec")
+			b.Resolve(id, control.ApproveOnce)
+			<-done
+		})
+		want := ""
+		if fromScript {
+			want = "script"
+		}
+		if len(got) != 1 || got[0].Outcome != "approved" || got[0].Via != want {
+			t.Errorf("script %v: run record approvals = %+v, want one approved with via %q", fromScript, got, want)
+		}
+	}
+}
