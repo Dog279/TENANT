@@ -409,11 +409,14 @@ func TestBuildPromptSaysResultsComeFromTenant(t *testing.T) {
 	}
 }
 
-func TestStreamJSON_ReadsArgumentsSentAsParameters(t *testing.T) {
+func TestStreamJSON_ReadsArgumentsWhereverTheCallPutsThem(t *testing.T) {
 	tools := []model.ToolSpec{{Name: "os_python", Parameters: json.RawMessage(`{"type":"object","properties":{"code":{"type":"string"}},"required":["code"]}`)}}
 	for payload, want := range map[string]string{
 		`{"name": "os_python", "parameters": {"code": "print(1)"}}`:                      `{"code": "print(1)"}`,
 		`{"name": "os_python", "arguments": {"code": "a"}, "parameters": {"code": "b"}}`: `{"code": "a"}`,
+		`{"name": "os_python", "code": "print(1)"}`:                                      `{"code":"print(1)"}`,
+		`{"name": "os_python", "code": "print(1)", "timeout": 5,}`:                       `{"code":"print(1)","timeout":5}`,
+		`{"name": "os_python", "arguments": {}, "code": "print(1)"}`:                     `{}`,
 		`{"name": "os_python"}`: `{}`,
 	} {
 		result, _ := json.Marshal("I'll compute it.\n<tool_call>\n" + payload + "\n</tool_call>")

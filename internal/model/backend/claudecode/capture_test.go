@@ -40,6 +40,11 @@ func TestMain(m *testing.M) {
 		fmt.Print(string(out))
 		os.Exit(0)
 	}
+	if reply := os.Getenv("CLAUDECODE_FAKE_REPLY"); reply != "" {
+		out, _ := json.Marshal(map[string]any{"type": "result", "subtype": "success", "result": reply, "usage": map[string]int{}})
+		fmt.Print(string(out))
+		os.Exit(0)
+	}
 	if os.Getenv("CLAUDECODE_FAKE") != "" {
 		_, _ = io.Copy(io.Discard, os.Stdin)
 		fmt.Fprintln(os.Stderr, "a newer version is available")
@@ -222,6 +227,35 @@ func TestExtraArgsLogsFlagsOnly(t *testing.T) {
 	for _, value := range []string{"default", "secret", "s3cr3t"} {
 		if strings.Contains(out, value) {
 			t.Errorf("value %q logged: %s", value, out)
+		}
+	}
+}
+
+func TestGenerateLogsTheShapeOfACallWithoutArguments(t *testing.T) {
+	for reply, want := range map[string]string{
+		`<tool_call>{"name":"os_python","arguments":{},"code":"s3cr3t"}</tool_call>`:                      `empty_call_shape="JSON keys arguments,code,name"`,
+		`<tool_call><function=os_python><parameter name="code">s3cr3t</parameter></function></tool_call>`: `empty_call_shape="not JSON, <function=> holding <parameter "`,
+		`<function=os_python></function>`:                                                                           `empty_call_shape="no tool_call block, <function=> holding no tag"`,
+		`<tool_call>{"name":"os_python","code":"s3cr3t"}</tool_call>`:                                               "",
+		`<tool_call>{"name":"a","arguments":{"b":"s3cr3t"}}</tool_call><tool_call>{"name":"os_python"}</tool_call>`: `empty_call_shape="JSON keys arguments,name; JSON keys name"`,
+	} {
+		t.Setenv("CLAUDECODE_FAKE_REPLY", reply)
+		var buf strings.Builder
+		b := &Backend{
+			profile: model.Profile{Endpoint: os.Args[0], Model: "opus", ToolFormat: "qwen"},
+			log:     slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})),
+			ledger:  &ledger{path: filepath.Join(t.TempDir(), "usage.json")},
+		}
+		resp, err := b.Generate(context.Background(), model.GenerateRequest{Messages: []model.Message{{Role: "user", Content: "hi"}}})
+		if err != nil || len(resp.ToolCalls) == 0 {
+			t.Fatalf("%s: %+v, %v", reply, resp, err)
+		}
+		out := buf.String()
+		if !strings.Contains(out, "claudecode call complete") || !strings.Contains(out, want) || strings.Contains(out, "empty_call_shape") != (want != "") {
+			t.Errorf("%s: want %q in the debug line, got:\n%s", reply, want, out)
+		}
+		if strings.Contains(out, "s3cr3t") {
+			t.Errorf("%s: a value was logged:\n%s", reply, out)
 		}
 	}
 }

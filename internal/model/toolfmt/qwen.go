@@ -3,7 +3,9 @@ package toolfmt
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 
 	"tenant/internal/model"
@@ -123,10 +125,11 @@ func (Qwen) ParseToolCalls(content string) ([]model.ToolCall, error) {
 	out := make([]model.ToolCall, 0, len(matches))
 	for i, m := range matches {
 		var p qwenCallPayload
-		if err := json.Unmarshal([]byte(m[1]), &p); err != nil {
-			repaired := RepairJSON(m[1])
+		object := m[1]
+		if err := json.Unmarshal([]byte(object), &p); err != nil {
+			object = RepairJSON(m[1])
 			p = qwenCallPayload{}
-			if repaired == m[1] || json.Unmarshal([]byte(repaired), &p) != nil {
+			if object == m[1] || json.Unmarshal([]byte(object), &p) != nil {
 				return nil, fmt.Errorf("qwen: parse tool_call %d: %w", i, err)
 			}
 		}
@@ -138,7 +141,7 @@ func (Qwen) ParseToolCalls(content string) ([]model.ToolCall, error) {
 			args = p.Parameters
 		}
 		if len(args) == 0 {
-			args = json.RawMessage(`{}`)
+			args = argsBesideName(object)
 		}
 		out = append(out, model.ToolCall{
 			ID:        fmt.Sprintf("call_%d", i),
@@ -147,4 +150,44 @@ func (Qwen) ParseToolCalls(content string) ([]model.ToolCall, error) {
 		})
 	}
 	return out, nil
+}
+
+func argsBesideName(object string) json.RawMessage {
+	args := map[string]json.RawMessage{}
+	_ = json.Unmarshal([]byte(object), &args)
+	delete(args, "name")
+	out, err := json.Marshal(args)
+	if err != nil {
+		return json.RawMessage(`{}`)
+	}
+	return out
+}
+
+var xmlFirstTagRE = regexp.MustCompile(`<function=[^>\s]+>\s*<(\w+[ =]?)`)
+
+func CallShapes(content string) string {
+	matches := qwenToolCallRE.FindAllStringSubmatch(content, -1)
+	if len(matches) == 0 {
+		return "no tool_call block" + xmlShape(content)
+	}
+	shapes := make([]string, 0, len(matches))
+	for _, m := range matches {
+		var object map[string]json.RawMessage
+		if json.Unmarshal([]byte(RepairJSON(m[1])), &object) != nil {
+			shapes = append(shapes, "not JSON"+xmlShape(m[1]))
+			continue
+		}
+		shapes = append(shapes, "JSON keys "+strings.Join(slices.Sorted(maps.Keys(object)), ","))
+	}
+	return strings.Join(shapes, "; ")
+}
+
+func xmlShape(content string) string {
+	if !hermesXMLFunctionRE.MatchString(content) {
+		return ""
+	}
+	if m := xmlFirstTagRE.FindStringSubmatch(content); m != nil {
+		return ", <function=> holding <" + m[1]
+	}
+	return ", <function=> holding no tag"
 }
