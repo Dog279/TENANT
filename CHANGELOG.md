@@ -38,13 +38,20 @@ Releases page.
   names the key whenever the current model is not offered the tool. A script that calls
   `tool_search` or `load_tool` is now told to call the tool directly, as the entry below
   says, whether or not the turn offers them.
-- **Fixed: the note on a cut tool result read as the file's size.** When a long result is
-  cut to fit the model's context, the note now says the size it gives is the result's, and
-  when a file read was itself only one page it says the file goes on and from which
-  `next_offset`, so the model no longer takes one page for the whole file.
-- **Fixed: a tool call in the qwen or GLM text format with its arguments under
-  `parameters`** instead of `arguments` now keeps them; before, it was read as a call with
-  no arguments.
+- **Fixed: a cut file read did not say how big the file is.** When `os_read_file`
+  returns only part of a file, its note now gives the file's total size in bytes, for
+  example `…[read stopped before line 3982; the file is 305780 bytes; next_offset: 3982]`.
+  When a long result is cut again to fit the model's context, that note says the size it
+  gives is the result's, repeats the file's size, and says from which `next_offset` the
+  file goes on, so the model no longer takes one page for the whole file. A read on a
+  fleet machine gives no size: what a machine sends is unchanged.
+- **Fixed: a tool call with its arguments beside the tool's name was read as a call with
+  no arguments.** In the qwen text format, which the Claude Code backend uses, a model
+  sometimes writes `{"name": "os_python", "code": "…"}` with no `arguments` object; the
+  call reached the tool empty and was rejected for a missing argument, costing a model
+  call. Such a call now keeps its arguments, as does one that puts them under
+  `parameters` (qwen and GLM formats). A call that still arrives empty adds the key names
+  of what the model wrote, never the values, to the backend's debug line.
 
 - **Off by default: `tool_script`, a built-in script interpreter that calls Tenant's
   tools.** Set `script_tools: true` in `config.json`, or on a provider for its profile,
