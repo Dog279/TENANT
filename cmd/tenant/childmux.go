@@ -210,7 +210,7 @@ func (o childOS) Dispatch(ctx context.Context, call model.ToolCall) (string, boo
 				"This is a hard boundary, it is not approvable", true, nil
 		}
 	}
-	return osys.NewDispatcher(o.svc, o.policy()).Dispatch(ctx, call)
+	return osys.NewDispatcher(o.svc, o.policy()).Dispatch(osys.WithPlainPages(ctx), call)
 }
 
 func notAFilePath(goos, given, resolved string) bool {

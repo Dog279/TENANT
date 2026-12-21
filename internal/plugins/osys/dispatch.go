@@ -148,7 +148,7 @@ func (d *Dispatcher) Dispatch(ctx context.Context, call model.ToolCall) (string,
 	case "os_sysinfo":
 		return d.svc.SysInfo(), false, nil
 	case "os_read_file":
-		return d.readFile(call.Arguments)
+		return d.readFile(ctx, call.Arguments)
 	case "os_read_image":
 		return d.readImage(ctx, call.Arguments)
 	case "os_list_dir":
@@ -222,7 +222,7 @@ func (p Policy) gatePython(ctx context.Context, code string) error {
 	return fmt.Errorf("blocked: running code is command execution, which is disabled — enable it (--os-allow-exec)")
 }
 
-func (d *Dispatcher) readFile(args json.RawMessage) (string, bool, error) {
+func (d *Dispatcher) readFile(ctx context.Context, args json.RawMessage) (string, bool, error) {
 	var a struct {
 		Path   string `json:"path"`
 		Offset int    `json:"offset"`
@@ -238,7 +238,7 @@ func (d *Dispatcher) readFile(args json.RawMessage) (string, bool, error) {
 	if err != nil {
 		return err.Error(), true, nil
 	}
-	out, err := d.svc.ReadFile(target, a.Offset, a.Limit, d.policy.Roots.CheckOpenedRead)
+	out, err := d.svc.ReadFile(target, a.Offset, a.Limit, !plainPages(ctx), d.policy.Roots.CheckOpenedRead)
 	if err != nil {
 		return err.Error(), true, nil
 	}

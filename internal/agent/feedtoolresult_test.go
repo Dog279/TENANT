@@ -206,10 +206,12 @@ func TestContextViewSaysAFileGoesOnPastItsPage(t *testing.T) {
 	for name, c := range map[string]struct {
 		tail, want string
 	}{
-		"page":      {"…[read stopped before line 101; next_offset: 101]", "; the file goes on past this result at next_offset 101"},
-		"long line": {"\n…[line 101 is longer than one page; next_offset: 102]", "; the file goes on past this result at next_offset 102"},
-		"whole":     {"", ""},
-		"in text":   {"…[read stopped before line 101; next_offset: 101]\nlast\n", ""},
+		"page":       {"…[read stopped before line 101; next_offset: 101]", "; the file goes on past this result at next_offset 101"},
+		"long line":  {"\n…[line 101 is longer than one page; next_offset: 102]", "; the file goes on past this result at next_offset 102"},
+		"sized page": {"…[read stopped before line 101; the file is 305780 bytes; next_offset: 101]", "; the file is 305780 bytes and goes on past this result at next_offset 101"},
+		"sized line": {"\n…[line 101 is longer than one page; the file is 305780 bytes; next_offset: 102]", "; the file is 305780 bytes and goes on past this result at next_offset 102"},
+		"whole":      {"", ""},
+		"in text":    {"…[read stopped before line 101; next_offset: 101]\nlast\n", ""},
 	} {
 		content := rows + c.tail
 		want := fmt.Sprintf("\n…[cut at the 64-token context cap: 250 of this result's %d bytes shown, through its line 25%s. To read on: recall(call_id=\"call_1\", offset=250).]", len(content), c.want)

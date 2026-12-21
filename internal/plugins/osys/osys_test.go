@@ -265,7 +265,7 @@ func TestService_ReadRefusesADirSwappedIntoASecret(t *testing.T) {
 	}
 	needSymlinks(t)
 	swapDirForLink(t, work, filepath.Dir(key))
-	out, err := (&Service{}).ReadFile(target, 0, 0, r.CheckOpenedRead)
+	out, err := (&Service{}).ReadFile(target, 0, 0, false, r.CheckOpenedRead)
 	if err == nil || strings.Contains(out, "s3cret") {
 		t.Fatalf("a read through a dir swapped into a secret dir must be refused: %q, %v", out, err)
 	}
@@ -797,22 +797,22 @@ func TestReadFileRanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := &Service{}
-	whole, err := svc.ReadFile(p, 0, 0, nil)
+	whole, err := svc.ReadFile(p, 0, 0, false, nil)
 	if err != nil || strings.Count(whole, "\n") != 300 || strings.Contains(whole, "next_offset") {
 		t.Fatalf("whole file: %v, %d lines, marker=%v", err, strings.Count(whole, "\n"), strings.Contains(whole, "next_offset"))
 	}
-	window, err := svc.ReadFile(p, 100, 5, nil)
+	window, err := svc.ReadFile(p, 100, 5, false, nil)
 	if err != nil || !strings.HasPrefix(window, "line 100\nline 101\nline 102\nline 103\nline 104\n") || !strings.HasSuffix(window, "next_offset: 105]") {
 		t.Fatalf("window 100+5: %v, %q", err, window)
 	}
-	if past, _ := svc.ReadFile(p, 400, 0, nil); past != "(no lines at offset 400; the file has 300 lines)" {
+	if past, _ := svc.ReadFile(p, 400, 0, false, nil); past != "(no lines at offset 400; the file has 300 lines)" {
 		t.Fatalf("past the end: %q", past)
 	}
 	big := filepath.Join(dir, "big.txt")
 	if err := os.WriteFile(big, []byte(strings.Repeat(strings.Repeat("x", 99)+"\n", 2000)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	page, err := svc.ReadFile(big, 0, 0, nil)
+	page, err := svc.ReadFile(big, 0, 0, false, nil)
 	if err != nil || len(page) > maxFileBytes+80 || !strings.Contains(page, "next_offset: 1001]") {
 		t.Fatalf("budget page: %v, len=%d, tail=%q", err, len(page), page[max(0, len(page)-60):])
 	}
@@ -820,8 +820,35 @@ func TestReadFileRanged(t *testing.T) {
 	if err := os.WriteFile(one, []byte(strings.Repeat("y", maxFileBytes+10)+"\nnext\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if long, _ := svc.ReadFile(one, 0, 0, nil); !strings.Contains(long, "longer than one page; next_offset: 2]") {
+	if long, _ := svc.ReadFile(one, 0, 0, false, nil); !strings.Contains(long, "longer than one page; next_offset: 2]") {
 		t.Fatalf("an over-long line must be clipped, not skipped: %q", long[max(0, len(long)-80):])
+	}
+}
+
+func TestReadFileToolGivesTheFilesSizeWhenItIsCut(t *testing.T) {
+	path := filepath.Join(realDir(t), "f.txt")
+	d := NewDispatcher(&Service{}, Policy{})
+	for name, c := range map[string]struct {
+		content, args, tail string
+	}{
+		"page":      {strings.Repeat(strings.Repeat("x", 99)+"\n", 2000), "", "x\n…[read stopped before line 1001; the file is 200000 bytes; next_offset: 1001]"},
+		"limit":     {"a\né\nc\n", `,"limit":1,"offset":2`, "é\n…[read stopped before line 3; the file is 7 bytes; next_offset: 3]"},
+		"long line": {strings.Repeat("y", maxFileBytes+10) + "\nnext\n", "", "\n…[line 1 is longer than one page; the file is 100016 bytes; next_offset: 2]"},
+		"whole":     {"a\nb\n", "", "a\nb\n"},
+		"past":      {"a\nb\n", `,"offset":9`, "(no lines at offset 9; the file has 2 lines)"},
+	} {
+		if err := os.WriteFile(path, []byte(c.content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		quoted, _ := json.Marshal(path)
+		call := model.ToolCall{Name: "os_read_file", Arguments: json.RawMessage(`{"path":` + string(quoted) + c.args + `}`)}
+		out, isErr, err := d.Dispatch(context.Background(), call)
+		if err != nil || isErr || !strings.HasSuffix(out, c.tail) || strings.Contains(out, "bytes") != strings.Contains(c.tail, "bytes") {
+			t.Errorf("%s: (%v, %v) ends %q, want %q", name, isErr, err, out[max(0, len(out)-100):], c.tail)
+		}
+		if out, _, _ := d.Dispatch(WithPlainPages(context.Background()), call); strings.Contains(out, "the file is") {
+			t.Errorf("%s: a plain page gives a size: %q", name, out[max(0, len(out)-100):])
+		}
 	}
 }
 

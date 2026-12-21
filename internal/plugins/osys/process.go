@@ -263,7 +263,7 @@ func (s *Service) ProcessLog(id string, offset, limit int) (string, error) {
 			return "", err
 		}
 	}
-	out, err := readLines(f, offset, limit, maxOutputBytes)
+	out, err := readLines(f, offset, limit, maxOutputBytes, "")
 	if err != nil {
 		return "", err
 	}

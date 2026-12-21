@@ -13,6 +13,7 @@ import (
 
 	"tenant/internal/fleet"
 	"tenant/internal/model"
+	"tenant/internal/plugins/osys"
 )
 
 var (
@@ -105,7 +106,7 @@ func (p *fleetToolPlugin) local() fleetFileEnd {
 		if p.host == nil {
 			return "", false, errors.New("its own file tools are not available here")
 		}
-		return p.host.Dispatch(ctx, model.ToolCall{ID: "fleet_copy", Name: tool, Arguments: fleetJSON(args)})
+		return p.host.Dispatch(osys.WithPlainPages(ctx), model.ToolCall{ID: "fleet_copy", Name: tool, Arguments: fleetJSON(args)})
 	}}
 }
 
