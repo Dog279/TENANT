@@ -60,8 +60,11 @@ func (r runner) run(ctx context.Context, code string, tools map[string]bool, cal
 	_ = stdin.Close()
 	waitErr := cmd.Wait()
 	if done != nil {
-		if done.Kind == KindMemory {
+		switch done.Kind {
+		case KindMemory:
 			agent.ScriptRunnerStopped.Log(ctx, "reason", "memory limit", "duration", time.Since(began), "error", errs.String())
+		case KindSteps:
+			agent.ScriptRunnerStopped.Log(ctx, "reason", "step limit", "duration", time.Since(began), "error", errs.String())
 		}
 		done.ran = ran.String()
 		return *done, nil

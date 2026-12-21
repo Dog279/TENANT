@@ -123,6 +123,21 @@ func TestTheTimeLimitStopsALoop(t *testing.T) {
 	noChildLeft(t, before)
 }
 
+func TestTheStepLimitIsLogged(t *testing.T) {
+	rec := eventtest.Capture(t)
+	got, err := testRunner(t, "__script-steps", time.Minute).run(context.Background(), "while True:\n    pass", nil, (&fakeTools{}).call)
+	want := "the script ran more than 10000 steps and was stopped: does a loop never end?"
+	if err != nil || got.Kind != KindSteps || got.Error != want {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if text, failed := got.text(); !failed || text != ErrorMark+want {
+		t.Fatalf("the tool's result: %q", text)
+	}
+	if r := stoppedReasons(rec); len(r) != 1 || r[0] != "step limit" {
+		t.Fatalf("logged %q", r)
+	}
+}
+
 func TestTheClockRestartsAfterACall(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()

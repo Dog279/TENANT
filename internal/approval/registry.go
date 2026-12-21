@@ -26,6 +26,7 @@ type pendingReq struct {
 	reply  chan control.ApprovalDecision
 	span   *runtrace.Span
 	by     string
+	via    string
 	sticky bool
 }
 
@@ -43,7 +44,7 @@ func (r *registry) register(ctx context.Context, id string, req control.Approval
 	reply := make(chan control.ApprovalDecision, 1)
 	req.ID = id
 	req.Reply = reply
-	p := &pendingReq{id: id, req: req, origin: origin, at: time.Now(), reply: reply, span: runtrace.SpanFromContext(ctx), sticky: sticky}
+	p := &pendingReq{id: id, req: req, origin: origin, at: time.Now(), reply: reply, span: runtrace.SpanFromContext(ctx), via: callerOf(ctx), sticky: sticky}
 	p.recordApproval("pending")
 	r.mu.Lock()
 	r.pending[id] = p
@@ -103,7 +104,7 @@ func (p *pendingReq) recordApproval(outcome string) {
 	}
 	p.span.AddApproval(runtrace.Approval{
 		ID: p.id, Category: p.req.Category, Action: p.req.Action,
-		Detail: p.req.Detail, Origin: p.origin, Outcome: outcome,
+		Detail: p.req.Detail, Origin: p.origin, Outcome: outcome, Via: p.via,
 	})
 }
 
