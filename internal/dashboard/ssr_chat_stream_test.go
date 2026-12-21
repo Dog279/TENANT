@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -92,7 +93,7 @@ func TestChatStream_ToolCardsSettleInPlace(t *testing.T) {
 		t.Errorf("the result should settle the card it matches by name: %s", got)
 	}
 	lost := cs.patches(agent.Event{Kind: agent.EventToolResult, Tool: "web_read", ToolCallID: "c7", Result: "page text"})
-	if len(lost) != 1 || !strings.Contains(string(lost[0]), "mode append") || !strings.Contains(string(lost[0]), "page text") {
+	if len(lost) != 2 || !strings.Contains(string(lost[1]), "4 tools") || !strings.Contains(string(lost[0]), "mode append") || !strings.Contains(string(lost[0]), "page text") {
 		t.Errorf("a result without its call should still show: %q", lost)
 	}
 	cs.patches(agent.Event{Kind: agent.EventTurnStart})
@@ -251,12 +252,44 @@ func TestTranscriptMarksACallThatFailed(t *testing.T) {
 	}
 }
 
+func TestChatStream_ARunCountsAScriptsCallsAndNamesTheOneRunning(t *testing.T) {
+	const script = "call_1"
+	cs := newChatStream()
+	send := func(kind agent.EventKind, tool, id string, failed bool) string {
+		return string(bytes.Join(cs.patches(agent.Event{Kind: kind, Tool: tool, ToolCallID: id, IsErr: failed}), nil))
+	}
+	cs.patches(agent.Event{Kind: agent.EventTurnStart})
+	send(agent.EventToolCall, "tool_script", script, false)
+	if got := send(agent.EventToolCall, "os_read_file", script+".script-1", false); !strings.Contains(got, ">2 tools <span class=\"pill run\">os_read_file running…") {
+		t.Errorf("while the read runs: %s", got)
+	}
+	if got := send(agent.EventToolResult, "os_read_file", script+".script-1", false); !strings.Contains(got, ">2 tools <span class=\"pill run\">tool_script running…") {
+		t.Errorf("the read is done, so the script is what runs: %s", got)
+	}
+	if got := send(agent.EventToolResult, "wiki_search", script+".script-2", true); !strings.Contains(got, ">3 tools <span class=\"pill run\">tool_script running…</span> <span class=\"pill err\">1 failed") || !strings.Contains(got, "-body") {
+		t.Errorf("a refused call is a card in the run and is counted: %s", got)
+	}
+	if got := send(agent.EventToolResult, "tool_script", script, false); !strings.Contains(got, ">Ran 3 tools <span class=\"pill err\">1 failed") {
+		t.Errorf("the settled run: %s", got)
+	}
+
+	cs = newChatStream()
+	send(agent.EventToolResult, "os_write_file", script+".script-1", false)
+	for _, id := range []string{script + ".script-2", script + ".script-3"} {
+		send(agent.EventToolCall, "os_write_file", id, false)
+		send(agent.EventToolResult, "os_write_file", id, false)
+	}
+	if got := send(agent.EventToolResult, "tool_script", script, false); !strings.Contains(got, ">Ran 4 tools</summary>") {
+		t.Errorf("a page opened while the script's first write waited counts the script and all three writes: %s", got)
+	}
+}
+
 func TestChatStream_StartSweepsStaleLiveElements(t *testing.T) {
 	sweep := newChatStream().start()
-	if len(sweep) != 4 {
+	if len(sweep) != 5 {
 		t.Fatalf("sweep = %d patches", len(sweep))
 	}
-	for i, sel := range []string{"#chat-cur", "#chat-thinking", "details.tool.running", ".toolrun-fold .pill.run"} {
+	for i, sel := range []string{"#chat-cur", "#chat-thinking", deadRuns, "details.tool.running", ".toolrun-fold .pill.run"} {
 		if p := string(sweep[i]); !strings.Contains(p, "mode remove") || !strings.Contains(p, "selector "+sel) {
 			t.Errorf("sweep %d = %q, want remove %s", i, p, sel)
 		}

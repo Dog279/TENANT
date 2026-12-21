@@ -7,6 +7,15 @@ import (
 	"tenant/internal/agent"
 )
 
+func TestApprovalPromptShowsTheNote(t *testing.T) {
+	m := readyChatModel(Config{})
+	m.applyEvent(agent.Event{Kind: agent.EventApprovalPending,
+		Approval: &agent.ApprovalEvent{ID: "ap-1", Category: "exec", Action: "os_exec", Detail: "make", Note: "In the folder /srv\x1b[2J"}})
+	if got := m.msgs[len(m.msgs)-1].content; !strings.Contains(got, "\n  make\n  In the folder /srv") || strings.Contains(got, "\x1b[2J") {
+		t.Errorf("prompt %q", got)
+	}
+}
+
 func TestAnActionAskedEveryTimeOffersNoStandingAnswer(t *testing.T) {
 	for _, once := range []bool{true, false} {
 		for name, deliver := range map[string]func(*model, chan ApprovalDecision){

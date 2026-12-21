@@ -272,6 +272,17 @@ func interjectWithImages(r interface{ Interject(string) }, msg string, images []
 	r.Interject(msg)
 }
 
+func (g *turnGate) ClearIdle() bool {
+	c, ok := g.inner.(interface{ ClearContext() int })
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !ok || g.active != nil || len(g.queue) > 0 {
+		return false
+	}
+	c.ClearContext()
+	return true
+}
+
 func (g *turnGate) ActiveTurn() (bool, time.Duration) { return g.status() }
 
 func (g *turnGate) status() (active bool, age time.Duration) {

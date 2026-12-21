@@ -130,6 +130,24 @@ func TestEvents_ApprovalQueueLive(t *testing.T) {
 	streamed(t, rec, "the empty queue", func(out string) bool { return strings.Contains(out[at:], "Nothing is waiting for you.") }, nil)
 }
 
+func TestEvents_ANewRequestClearsTheLastAnswersNote(t *testing.T) {
+	broker := agent.NewBroker(0)
+	s := New(Config{}, nil, nil, nil, broker, nil)
+	s.SetApprovals(&fakeQueue{})
+	const cleared = `elements <div id="approval-note"></div>`
+	for _, path := range []string{"/events", "/events?only=approvals"} {
+		rec := openEvents(t, s, path)
+		streamed(t, rec, "a snapshot", func(out string) bool { return strings.Contains(out, `id="approval-queue"`) }, nil)
+		at := len(rec.String())
+		broker.Publish(agent.Event{Kind: agent.EventApprovalResolved})
+		if out := streamed(t, rec, "the answered queue", func(out string) bool { return strings.Contains(out[at:], `id="approval-queue"`) }, nil); strings.Contains(out, cleared) {
+			t.Errorf("%s: an answer clears its own note:\n%s", path, out)
+		}
+		broker.Publish(agent.Event{Kind: agent.EventApprovalPending})
+		streamed(t, rec, "the cleared note", func(out string) bool { return strings.Contains(out, cleared) }, nil)
+	}
+}
+
 func TestEvents_ApprovalQueueResyncs(t *testing.T) {
 	old := queueResync
 	queueResync = 30 * time.Millisecond

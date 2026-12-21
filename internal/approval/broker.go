@@ -454,7 +454,7 @@ func (b *Broker) askFrom(ctx context.Context, by, category, action, detail strin
 }
 
 func (b *Broker) askDecision(ctx context.Context, by, cat, action, detail string, sticky bool) control.ApprovalDecision {
-	req := control.ApprovalRequest{Category: cat, Action: action, Detail: detail, Once: requiresExplicit(action)}
+	req := control.ApprovalRequest{Category: cat, Action: action, Detail: detail, Note: agent.AskNote(ctx), Once: requiresExplicit(action)}
 	if m := b.machine; m != nil {
 		req.Host, req.HostName = m.ID, m.Name
 	}

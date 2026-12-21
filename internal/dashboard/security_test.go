@@ -298,6 +298,7 @@ var reviewedMutations = map[string]confirmGate{
 	"POST /chat/send":                             noStep,
 	"POST /chat/interject":                        noStep,
 	"POST /chat/stop":                             noStep,
+	"POST /chat/clear":                            always,
 	"POST /memory/soul/edit":                      noStep,
 	"POST /memory/facts/resolve":                  noStep,
 	"POST /memory/facts/delete":                   noStep,

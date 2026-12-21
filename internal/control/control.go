@@ -29,6 +29,7 @@ type ApprovalRequest struct {
 	Category       string
 	Action         string
 	Detail         string
+	Note           string
 	Reply          chan ApprovalDecision
 	Host, HostName string
 	Once           bool
@@ -39,6 +40,7 @@ type PendingApproval struct {
 	Category  string `json:"category"`
 	Action    string `json:"action"`
 	Detail    string `json:"detail"`
+	Note      string `json:"note,omitempty"`
 	AgeSecs   int    `json:"age_secs"`
 	Origin    string `json:"origin,omitempty"`
 	SessionOK bool   `json:"session_ok,omitempty"`

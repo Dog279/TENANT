@@ -1575,6 +1575,9 @@ func (m *model) handleSlash(line string) tea.Cmd {
 
 func (m *model) showApproval(r ApprovalRequest) {
 	r = safeApproval(r)
+	if r.Note != "" {
+		r.Detail += "\n  " + r.Note
+	}
 	if r.Once {
 		m.sysChatStyled(
 			fmt.Sprintf("⚠ approval needed — %s\n  %s\n  (action: %s)\n  /approve · /deny   (asked every time)", r.Category, r.Detail, r.Action),
@@ -1679,7 +1682,7 @@ func (m *model) applyEvent(e agent.Event) {
 			break
 		}
 		if e.Approval != nil && !m.hasPending(e.Approval.ID) {
-			r := safeApproval(ApprovalRequest{ID: e.Approval.ID, Category: e.Approval.Category, Action: e.Approval.Action, Detail: e.Approval.Detail, Once: e.Approval.Once})
+			r := safeApproval(ApprovalRequest{ID: e.Approval.ID, Category: e.Approval.Category, Action: e.Approval.Action, Detail: e.Approval.Detail, Note: e.Approval.Note, Once: e.Approval.Once})
 			m.pending = append(m.pending, r)
 			m.showApproval(r)
 			m.turnFeed(cErr.Render("⚠ approval needed: " + r.Category))

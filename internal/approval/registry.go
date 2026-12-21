@@ -119,6 +119,7 @@ func (r *registry) Pending() []control.PendingApproval {
 			Category:  p.req.Category,
 			Action:    p.req.Action,
 			Detail:    p.req.Detail,
+			Note:      p.req.Note,
 			AgeSecs:   int(now.Sub(p.at).Seconds()),
 			Origin:    p.origin,
 			SessionOK: p.sticky,
@@ -139,7 +140,7 @@ func (r *registry) emitEvent(kind agent.EventKind, p *pendingReq, outcome string
 		Text:    fmt.Sprintf("%s: %s", p.req.Action, p.req.Detail),
 		Approval: &agent.ApprovalEvent{
 			ID: p.id, Category: p.req.Category, Action: p.req.Action,
-			Detail: p.req.Detail, Origin: p.origin, Outcome: outcome, Once: p.req.Once,
+			Detail: p.req.Detail, Note: p.req.Note, Origin: p.origin, Outcome: outcome, Once: p.req.Once,
 		},
 	})
 }
@@ -154,7 +155,7 @@ func (r *registry) emitBeside(ctx context.Context, kind agent.EventKind, req con
 		Text:    fmt.Sprintf("%s: %s", req.Action, req.Detail),
 		Approval: &agent.ApprovalEvent{
 			ID: "beside-" + origin, Category: req.Category, Action: req.Action,
-			Detail: req.Detail, Origin: origin, Outcome: outcome,
+			Detail: req.Detail, Note: req.Note, Origin: origin, Outcome: outcome,
 		},
 	})
 }

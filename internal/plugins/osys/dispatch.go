@@ -281,6 +281,7 @@ func (d *Dispatcher) writeFile(ctx context.Context, args json.RawMessage) (strin
 	if strings.TrimSpace(a.Path) == "" {
 		return "path is required", true, nil
 	}
+	ctx = model.WithAskNote(ctx, fmt.Sprintf("Content: %d bytes.", len(a.Content)))
 	target, err := d.resolveWrite(ctx, a.Path)
 	if err != nil {
 		return err.Error(), true, nil
@@ -314,6 +315,7 @@ func (d *Dispatcher) appendFile(ctx context.Context, args json.RawMessage) (stri
 	if strings.TrimSpace(a.Path) == "" {
 		return "path is required", true, nil
 	}
+	ctx = model.WithAskNote(ctx, fmt.Sprintf("Content: %d bytes.", len(a.Content)))
 	target, err := d.resolveWrite(ctx, a.Path)
 	if err != nil {
 		return err.Error(), true, nil
@@ -341,6 +343,7 @@ func (d *Dispatcher) editFile(ctx context.Context, args json.RawMessage) (string
 	if strings.TrimSpace(a.Path) == "" {
 		return "path is required", true, nil
 	}
+	ctx = model.WithAskNote(ctx, fmt.Sprintf("Replaces %d bytes of text with %d.", len(a.OldString), len(a.NewString)))
 	target, err := d.resolveWrite(ctx, a.Path)
 	if err != nil {
 		return err.Error(), true, nil
@@ -470,7 +473,9 @@ func withWorkDir(ctx context.Context, workdir string) (context.Context, error) {
 	if !filepath.IsAbs(dir) {
 		return ctx, errors.New("workdir must be an absolute path (or start with ~)")
 	}
-	return WithWorkDir(ctx, filepath.Clean(dir)), nil
+	dir = filepath.Clean(dir)
+	shown := strings.NewReplacer("\n", "⏎", "\r", "⏎").Replace(dir)
+	return WithWorkDir(model.WithAskNote(ctx, "In the folder "+shown), dir), nil
 }
 
 func (d *Dispatcher) process(ctx context.Context, args json.RawMessage) (string, bool, error) {

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"tenant/internal/control"
+	"tenant/internal/model"
 	"tenant/internal/plugins/discord"
 )
 
@@ -52,6 +53,16 @@ func TestApprover_NonceApproveOnce(t *testing.T) {
 	}
 	if v, ok := waitBool(res, time.Second); !ok || !v {
 		t.Errorf("Confirm should approve on the matching nonce (got v=%v ok=%v)", v, ok)
+	}
+}
+
+func TestAskTextKeepsTheNoteAfterALongDetail(t *testing.T) {
+	ctx := model.WithAskNote(context.Background(), "In the folder /srv/app")
+	if got := askText(ctx, strings.Repeat("x", 900)); !strings.HasSuffix(got, "x…\nIn the folder /srv/app") || len(got) > 400 {
+		t.Errorf("a long command: %q", got)
+	}
+	if got := askText(context.Background(), " ls "); got != "ls" {
+		t.Errorf("no note: %q", got)
 	}
 }
 
