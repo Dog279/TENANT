@@ -5,6 +5,40 @@ Releases page.
 
 ## Unreleased
 
+- **Fixed: stopping Tenant with a dashboard page open took five seconds and looked like a
+  crash.** A page with a live stream (Chat, Logs, Approvals, Research) held `tenant serve`'s
+  stop for the whole 5-second budget, so the stores, the log book and the boot record were
+  not closed and the next start logged `system/3`, "The previous run ended unexpectedly".
+  Open pages are now disconnected the moment the stop begins, and reconnect when Tenant is
+  back; any other dashboard request gets 2 seconds to finish.
+- **Fixed: a tool call the data-flow check blocks was missing from the run record.** It is
+  now recorded as `denied`, whether the agent or a script made it. Log events for a tool
+  call (`turns/1101`, `turns/3101`) and for a data-flow approval now carry that call's own
+  id; for a script's call it ends in `.script-N`. The Logs page's Correlated tab marks the
+  calls a script made with "via script".
+- **An approval request shows what its detail leaves out.** Beside the command or the path,
+  a request now says the folder a command runs in when one was given, and how many bytes a
+  file write, append or edit involves, on the dashboard, in the terminal app and on
+  Discord, Telegram and iMessage. What allow rules and saved answers match on is unchanged.
+- **Dashboard Chat: a New conversation button, and three fixes.** Under `tenant serve` the
+  Chat page has a **New conversation** button that does what `/clear` does in the terminal
+  app; it asks for a second click and is refused while the agent is answering. "Ran N
+  tools" now counts every card in the group, a script and each call it made included, and
+  the line names the tool that is still running, not the last one started. "Denied. Your
+  agent was told no." no longer stays under the next request.
+- **Fixed: the Tools page and `/tools` showed `tool_script` as on while `script_tools` was
+  off.** It is shown as off while the key is off for every provider, and a note on its row
+  names the key whenever the current model is not offered the tool. A script that calls
+  `tool_search` or `load_tool` is now told to call the tool directly, as the entry below
+  says, whether or not the turn offers them.
+- **Fixed: the note on a cut tool result read as the file's size.** When a long result is
+  cut to fit the model's context, the note now says the size it gives is the result's, and
+  when a file read was itself only one page it says the file goes on and from which
+  `next_offset`, so the model no longer takes one page for the whole file.
+- **Fixed: a tool call in the qwen or GLM text format with its arguments under
+  `parameters`** instead of `arguments` now keeps them; before, it was read as a call with
+  no arguments.
+
 - **Off by default: `tool_script`, a built-in script interpreter that calls Tenant's
   tools.** Set `script_tools: true` in `config.json`, or on a provider for its profile,
   and the model is offered `tool_script`, which runs a script in Starlark, a small
