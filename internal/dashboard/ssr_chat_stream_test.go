@@ -284,6 +284,51 @@ func TestChatStream_ARunCountsAScriptsCallsAndNamesTheOneRunning(t *testing.T) {
 	}
 }
 
+func TestChatStream_AStoppedTurnSettlesItsBubble(t *testing.T) {
+	cs := newChatStream()
+	send := func(kind agent.EventKind, text string) string {
+		return string(bytes.Join(cs.patches(agent.Event{Kind: kind, Text: text, Duration: time.Second, Think: time.Second}), nil))
+	}
+	send(agent.EventTurnStart, "")
+	send(agent.EventToken, "half an ans")
+	send(agent.EventToken, "wer")
+	end := send(agent.EventTurnEnd, "")
+	settled, row := strings.Index(end, "half an answer"), strings.Index(end, "turn 1s")
+	if !strings.Contains(end, "mode replace\ndata: selector #chat-cur") || settled < 0 || row < settled {
+		t.Errorf("the stopped answer is not settled above the turn's row: %s", end)
+	}
+	if cs.flush() != nil {
+		t.Error("the settled bubble is still streamed to")
+	}
+	send(agent.EventTurnStart, "")
+	next := send(agent.EventToken, "second")
+	if !strings.Contains(next, "mode append\ndata: selector #chat-log") || !strings.Contains(next, "second") || strings.Contains(next, "half") {
+		t.Errorf("the next answer does not open its own bubble: %s", next)
+	}
+	if got := send(agent.EventFinal, "second answer"); !strings.Contains(got, "mode replace") || !strings.Contains(got, "second answer") {
+		t.Errorf("the final answer: %s", got)
+	}
+	if got := send(agent.EventTurnEnd, ""); strings.Contains(got, "chat-cur") {
+		t.Errorf("a turn that answered has nothing to settle: %s", got)
+	}
+}
+
+func TestChatStream_AResultAloneIsCountedOnce(t *testing.T) {
+	cs := newChatStream()
+	send := func(kind agent.EventKind, tool, id string) string {
+		return string(bytes.Join(cs.patches(agent.Event{Kind: kind, Tool: tool, ToolCallID: id}), nil))
+	}
+	send(agent.EventTurnStart, "", "")
+	send(agent.EventToolResult, "wiki_search", "c1")
+	if got := send(agent.EventToolResult, "wiki_search", "c1"); strings.Contains(got, "mode append") {
+		t.Errorf("the same result again is a second card: %s", got)
+	}
+	send(agent.EventToolCall, "os_read_file", "c2")
+	if got := send(agent.EventToolResult, "os_read_file", "c2"); !strings.Contains(got, ">Ran 2 tools</summary>") {
+		t.Errorf("two calls, one of them seen by its result alone: %s", got)
+	}
+}
+
 func TestChatStream_StartSweepsStaleLiveElements(t *testing.T) {
 	sweep := newChatStream().start()
 	if len(sweep) != 5 {

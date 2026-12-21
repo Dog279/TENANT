@@ -358,12 +358,7 @@ func (cs *chatStream) chatPatches(ev agent.Event) [][]byte {
 			}
 			cs.pending[ev.Tool] = append(cs.pending[ev.Tool], id)
 		}
-		var out [][]byte
-		if cs.open {
-			cs.open, cs.dirty = false, false
-			out = append(out, patchElements("#chat-cur", "replace", answerBubble(cs.cur.String(), "")))
-			cs.cur.Reset()
-		}
+		out := cs.settle()
 		cid := cs.cardID(id)
 		cs.sent[cid] = true
 		d := toolCardData{id: cid, name: ev.Tool, args: ev.Args, trace: ev.TraceID}
@@ -375,14 +370,28 @@ func (cs *chatStream) chatPatches(ev agent.Event) [][]byte {
 	case agent.EventToolResult:
 		return cs.resultPatches(ev)
 	}
+	var out [][]byte
+	if ev.Kind == agent.EventTurnEnd {
+		out = cs.settle()
+	}
 	if b := chatBubble(ev); b != "" {
 		if ev.Kind == agent.EventThought && cs.run != nil {
 			return [][]byte{patchElements("#"+cs.run.id+"-body", "append", b)}
 		}
 		cs.run = nil
-		return [][]byte{patchElements("#chat-log", "append", b)}
+		return append(out, patchElements("#chat-log", "append", b))
 	}
-	return nil
+	return out
+}
+
+func (cs *chatStream) settle() [][]byte {
+	if !cs.open {
+		return nil
+	}
+	text := cs.cur.String()
+	cs.cur.Reset()
+	cs.open, cs.dirty = false, false
+	return [][]byte{patchElements("#chat-cur", "replace", answerBubble(text, ""))}
 }
 
 func (cs *chatStream) resultPatches(ev agent.Event) [][]byte {
@@ -399,6 +408,7 @@ func (cs *chatStream) resultPatches(ev agent.Event) [][]byte {
 	if cs.sent[d.id] {
 		return append([][]byte{patchElements("", "", toolCard(d))}, cs.runResult(d.id, ev.IsErr)...)
 	}
+	cs.sent[d.id] = id != ""
 	if h, ok := componentCard(d); ok {
 		cs.run = nil
 		return [][]byte{patchElements("#chat-log", "append", h)}

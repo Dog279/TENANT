@@ -214,7 +214,7 @@ func (a *Agent) handleMetaTool(ctx context.Context, call model.ToolCall, loaded 
 	if span := runtrace.SpanFromContext(ctx); span != nil {
 		span.AddTool(runtrace.ToolCall{ID: call.ID, Name: call.Name, Arguments: string(call.Arguments), Result: res.Result, Outcome: toolOutcome})
 	}
-	a.emit(Event{Kind: EventToolResult, Tool: call.Name, Result: res.Result, IsErr: res.IsError})
+	a.emit(Event{Kind: EventToolResult, Tool: call.Name, ToolCallID: call.ID, Result: res.Result, IsErr: res.IsError})
 	a.feedToolResult(ctx, res, 0, false)
 }
 
