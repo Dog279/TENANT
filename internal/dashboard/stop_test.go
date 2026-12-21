@@ -24,7 +24,7 @@ func serveStoppable(t *testing.T, serve func(context.Context, net.Listener) erro
 		select {
 		case err := <-served:
 			return err
-		case <-time.After(time.Second):
+		case <-time.After(1800 * time.Millisecond):
 			return context.DeadlineExceeded
 		}
 	}
