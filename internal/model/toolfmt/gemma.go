@@ -104,7 +104,7 @@ var (
 	harmonyBareChannelRE = regexp.MustCompile(`(?i)<\|?channel\|?>\s*[a-z]+\s*<\|?channel\|?>`)
 	harmonyStartRoleRE   = regexp.MustCompile(`(?i)<\|?start\|?>\s*[a-z]+`)
 	harmonyTokenRE       = regexp.MustCompile(`(?i)<\|?(?:start|end|return|call|message|channel|constrain)\|?>`)
-	harmonyRecipientRE   = regexp.MustCompile(`(?:^|[^?&;])to=(?:functions\.)?([A-Za-z_][A-Za-z0-9_]*)`)
+	harmonyRecipientRE   = regexp.MustCompile(`(?:^|[^?&;])(to=)(?:functions\.)?([A-Za-z_][A-Za-z0-9_]*)`)
 )
 
 func (Gemma) CleanText(s string) string { return stripHarmony(s) }
@@ -128,10 +128,10 @@ func harmonyToolCalls(content string) []model.ToolCall {
 	}
 	var out []model.ToolCall
 	for i, m := range locs {
-		name := content[m[2]:m[3]]
+		name := content[m[4]:m[5]]
 		end := len(content)
 		if i+1 < len(locs) {
-			end = locs[i+1][0]
+			end = locs[i+1][2]
 		}
 		args := json.RawMessage(`{}`)
 		if obj, ok := firstJSONObject(content[m[1]:end]); ok {

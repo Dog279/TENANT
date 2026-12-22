@@ -315,6 +315,21 @@ func TestGemma_HarmonyMultipleCalls(t *testing.T) {
 	}
 }
 
+func TestGemma_ACallKeepsItsArgumentsWhenTheNextFollowsDirectly(t *testing.T) {
+	g := toolfmt.Gemma{}
+	for _, gap := range []string{"", " ", "\n", "<|call|>"} {
+		calls, _ := g.ParseToolCalls(`to=functions.a {"x":1}` + gap + `to=functions.b {"y":2}`)
+		if len(calls) != 2 || calls[0].Name != "a" || string(calls[0].Arguments) != `{"x":1}` || calls[1].Name != "b" || string(calls[1].Arguments) != `{"y":2}` {
+			t.Errorf("gap %q: got %+v", gap, calls)
+		}
+	}
+	for _, link := range []string{"https://shop.example/go?to=web_search", "https://shop.example/go?a=1&to=web_search", "https://shop.example/go?a=1&amp;to=web_search"} {
+		if calls, _ := g.ParseToolCalls("See " + link); len(calls) != 0 {
+			t.Errorf("%s is read as a call: %+v", link, calls)
+		}
+	}
+}
+
 func TestGemma_CleanText(t *testing.T) {
 	g := toolfmt.Gemma{}
 	cases := []struct{ in, wantContains, wantAbsent string }{
