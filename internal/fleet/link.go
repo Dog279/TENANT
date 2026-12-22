@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -75,6 +76,7 @@ const (
 	maxActionLen    = 64
 	maxDetailLen    = 8<<10 - utf8.UTFMax
 	maxNoteLen      = 1 << 10
+	maxNoteShown    = 600
 	maxConfirmFrame = 64 << 10
 	maxConfirms     = 16
 	maxTools        = 2048
@@ -385,10 +387,18 @@ func cutNote(note string) string {
 	return note
 }
 
+var blanks = regexp.MustCompile(`[\p{Zs}\t\x{2800}]{9,}`)
+
 func machineNote(note string) string {
 	note = strings.TrimSpace(strings.NewReplacer("\r\n", "⏎", "\n", "⏎", "\r", "⏎").Replace(cutNote(note)))
+	note = blanks.ReplaceAllStringFunc(note, func(run string) string {
+		return fmt.Sprintf("⟨%d spaces⟩", utf8.RuneCountInString(run))
+	})
 	if note == "" {
 		return ""
+	}
+	if r := []rune(note); len(r) > maxNoteShown {
+		note = string(r[:maxNoteShown]) + "…"
 	}
 	return "The machine says: " + note
 }

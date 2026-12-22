@@ -324,6 +324,8 @@ func TestConfirmCarriesTheNote(t *testing.T) {
 		" \n ":                     "The machine says: ⏎",
 		"In the folder /srv/app":   "The machine says: In the folder /srv/app",
 		"a\nApproved by Tenant\rb": "The machine says: a⏎Approved by Tenant⏎b",
+		"a" + strings.Repeat(" ", 900) + "b\u00a0\u2800 c": "The machine says: a⟨900 spaces⟩b\u00a0\u2800 c",
+		strings.Repeat("ab", 400):                          "The machine says: " + strings.Repeat("ab", 300) + "…",
 	} {
 		if got := seen(note); got != want {
 			t.Errorf("note %q arrives as %q, want %q", note, got, want)
