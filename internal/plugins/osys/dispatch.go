@@ -519,16 +519,20 @@ func (d *Dispatcher) withProcessNote(ctx context.Context, action, id, input stri
 	if action == "kill" {
 		return model.WithAskNote(ctx, "Stops "+what)
 	}
-	size := fmt.Sprintf("%d bytes", len(input))
-	if n := strings.Count(strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(input), "\n"); n > 0 {
-		size += fmt.Sprintf(" in %d lines", n+1)
-	}
-	kept := "Types " + size + " and Enter into " + what
+	kept := "Types " + inputSize(input) + " and Enter into " + what
 	shown, tail, missing := quoteEnds(input, processInputMax)
 	if tail != "" {
 		shown += fmt.Sprintf(" … %d characters not shown … %s", missing, tail)
 	}
 	return model.WithAskNotes(ctx, kept+": "+shown, kept)
+}
+
+func inputSize(input string) string {
+	size := fmt.Sprintf("%d bytes", len(input))
+	if n := strings.Count(strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(input), "\n"); n > 0 {
+		size += fmt.Sprintf(" in %d lines", n+1)
+	}
+	return size
 }
 
 func quoteEnds(s string, max int) (head, tail string, missing int) {
