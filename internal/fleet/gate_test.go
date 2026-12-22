@@ -482,3 +482,32 @@ func TestGateSaysAPictureWasNotSent(t *testing.T) {
 		t.Errorf("a tool that made no picture answered %q", text)
 	}
 }
+
+func TestTypedInputIsNotInTheMachinesAudit(t *testing.T) {
+	r := newGateRig(t, nil)
+	send := func(tool, args string) AuditRecord {
+		t.Helper()
+		if _, _, err := r.tools.Dispatch(context.Background(), model.ToolCall{ID: "c1", Name: tool, Arguments: json.RawMessage(args)}); err != nil {
+			t.Fatal(err)
+		}
+		recs := r.records()
+		return recs[len(recs)-2]
+	}
+	for _, args := range []string{
+		`{"action":"write","id":"p1","input":"hunter2"}`,
+		`{"INPUT":"hunter2","action":"write","id":"p1","input":"hunter2"}`,
+	} {
+		got := send("os_process", args)
+		if strings.Contains(got.Args, "hunter2") || !strings.Contains(got.Args, `"action":"write","id":"p1","input":"[not kept]"`) || got.ArgsSHA256 != sum256([]byte(args)) {
+			t.Errorf("%s is recorded as %s, hash %s", args, got.Args, got.ArgsSHA256)
+		}
+	}
+	for tool, args := range map[string]string{"os_process": `{"id":"p1", "action":"kill"}`, "os_exec": `{"input":"kept"}`} {
+		if got := send(tool, args); got.Args != args {
+			t.Errorf("%s %s is recorded as %s", tool, args, got.Args)
+		}
+	}
+	if _, err := VerifyAudit(r.dir); err != nil {
+		t.Error(err)
+	}
+}

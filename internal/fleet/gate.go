@@ -2,6 +2,7 @@ package fleet
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -153,7 +154,7 @@ func (s gated) All() []model.ToolSpec {
 
 func (s gated) Dispatch(ctx context.Context, call model.ToolCall) (string, bool, error) {
 	g := s.g
-	args, _ := cut(string(call.Arguments), maxAuditArgs)
+	args, _ := cut(auditArgs(call), maxAuditArgs)
 	hash, err := g.record(AuditRecord{Event: AuditCall, Call: call.ID, Tool: call.Name,
 		Args: args, ArgsSHA256: sha256Hex(call.Arguments)})
 	if err != nil {
@@ -188,6 +189,23 @@ func (s gated) Dispatch(ctx context.Context, call model.ToolCall) (string, bool,
 		text += "\n[fleet: this call ran, but how it ended could not be written to this machine's audit log: " + err.Error() + "]"
 	}
 	return text, done.Outcome != AuditOK, nil
+}
+
+func auditArgs(call model.ToolCall) string {
+	var args map[string]json.RawMessage
+	if call.Name != "os_process" || json.Unmarshal(call.Arguments, &args) != nil {
+		return string(call.Arguments)
+	}
+	typed := false
+	for k := range args {
+		if strings.EqualFold(k, "input") {
+			args[k], typed = json.RawMessage(`"[not kept]"`), true
+		}
+	}
+	if b, err := json.Marshal(args); typed && err == nil {
+		return string(b)
+	}
+	return string(call.Arguments)
 }
 
 func (s gated) run(ctx context.Context, call model.ToolCall) (text string, failed bool) {
