@@ -138,7 +138,11 @@ func TestChatStream_AClearEndsWhatWasOpen(t *testing.T) {
 	cs := newChatStream()
 	cs.patches(agent.Event{Kind: agent.EventToolCall, Tool: "a", ToolCallID: "1"})
 	cs.patches(agent.Event{Kind: agent.EventToken, Text: "old"})
+	cs.lost = true
 	cs.sync("new", 0)
+	if !cs.lost {
+		t.Error("a clear forgets that events were dropped")
+	}
 	if cs.run != nil || cs.open || cs.cur.Len() != 0 {
 		t.Errorf("the old conversation's state is still there: %+v", cs)
 	}
@@ -202,6 +206,115 @@ func done(id string) agent.Event {
 	return agent.Event{Kind: agent.EventToolResult, Tool: "web_read", ToolCallID: id, Args: "{}", Result: "page of " + id}
 }
 
+func eventID(out string) string {
+	id := "none"
+	for l := range strings.Lines(out) {
+		if v, ok := strings.CutPrefix(l, "id:"); ok {
+			id = strings.TrimSpace(v)
+		}
+	}
+	return id
+}
+
+func TestChatPageCatchesUpWhenTheTurnsEndWasDropped(t *testing.T) {
+	for _, cleared := range []bool{false, true} {
+		s, l := liveChatServer()
+		b := agent.NewBroker(4)
+		ch, unsub := b.Subscribe()
+		defer unsub()
+		cs := newChatStream()
+		s.openChat(cs, ch, "")
+		if cleared {
+			for range 4 {
+				b.Publish(agent.Event{Kind: agent.EventToken, Text: "old "})
+			}
+			l.clear()
+		}
+		b.Publish(agent.Event{Kind: agent.EventTurnStart})
+		l.add(working.Message{Role: "user", Content: "go"})
+		for range 10 {
+			b.Publish(agent.Event{Kind: agent.EventToken, Text: "w "})
+		}
+		l.add(working.Message{Role: "assistant", Content: "whole answer"})
+		b.Publish(agent.Event{Kind: agent.EventFinal, Text: "whole answer"})
+		b.Publish(agent.Event{Kind: agent.EventTurnEnd})
+		s.chatTick(cs, ch)
+		for len(ch) > 0 {
+			s.chatEvent(cs, ch, <-ch)
+		}
+		if out := string(bytes.Join(s.chatTick(cs, ch), nil)); strings.Count(out, "whole answer") != 1 {
+			t.Errorf("cleared %v: the answer whose events were dropped never comes: %s", cleared, out)
+		}
+		if out := s.chatTick(cs, ch); out != nil {
+			t.Errorf("cleared %v: the log is sent again: %q", cleared, out)
+		}
+		if out := string(bytes.Join(s.chatEvent(cs, ch, agent.Event{Kind: agent.EventFinal, Text: "next"}), nil)); !strings.Contains(out, "next") {
+			t.Errorf("cleared %v: what follows is held back: %s", cleared, out)
+		}
+	}
+}
+
+func TestChatPositionIsOnlyWhatThePageWasSent(t *testing.T) {
+	s, l := liveChatServer()
+	ch := make(chan agent.Event, 64)
+	cs := newChatStream()
+	s.openChat(cs, ch, "")
+	send := func(kind agent.EventKind, trace, text string) string {
+		return eventID(string(bytes.Join(s.chatEvent(cs, ch, agent.Event{Kind: kind, TraceID: trace, Text: text}), nil)))
+	}
+	l.add(working.Message{Role: "user", Content: "one"}, working.Message{Role: "assistant", Content: "first"})
+	send(agent.EventTurnStart, "a", "")
+	send(agent.EventFinal, "a", "first")
+	ch <- agent.Event{Kind: agent.EventTurnStart, TraceID: "b"}
+	l.add(working.Message{Role: "user", Content: "two"}, working.Message{Role: "assistant", Content: "second"})
+	if id := send(agent.EventTurnEnd, "a", ""); id != "none" {
+		t.Errorf("with the next turn still queued the page is said to be at %q", id)
+	}
+	<-ch
+	send(agent.EventTurnStart, "b", "")
+	send(agent.EventTurnStart, "c", "")
+	if id := send(agent.EventTurnEnd, "c", ""); id != "none" {
+		t.Errorf("with another turn open the page is said to be at %q", id)
+	}
+	if id := send(agent.EventTurnEnd, "b", ""); id == "none" || id == "" {
+		t.Errorf("the last turn's end names no position: %q", id)
+	}
+	send(agent.EventTurnStart, "d", "asked in the terminal")
+	l.add(working.Message{Role: "user", Content: "asked in the terminal"}, working.Message{Role: "assistant", Content: "fourth"})
+	if id := send(agent.EventTurnEnd, "d", ""); id != "none" {
+		t.Errorf("with a question it never drew the page is said to be at %q", id)
+	}
+	s.coord.active, s.coord.started, s.coord.query = true, time.Now(), "asked here"
+	send(agent.EventTurnStart, "e", "asked here")
+	if id := send(agent.EventTurnEnd, "e", ""); id != "none" {
+		t.Errorf("a later turn forgets the question that was not drawn: %q", id)
+	}
+	s.openChat(cs, ch, "")
+	send(agent.EventTurnStart, "f", "asked here")
+	if id := send(agent.EventTurnEnd, "f", ""); id == "none" || id == "" {
+		t.Errorf("a question asked here withholds the position: %q", id)
+	}
+}
+
+func TestChatQuestionNotYetInTheLogIsKept(t *testing.T) {
+	s, l := liveChatServer()
+	l.add(working.Message{Role: "user", Content: "old"}, working.Message{Role: "assistant", Content: "older answer"})
+	s.coord.active, s.coord.started, s.coord.query = true, time.Now(), "my <question>"
+	ch := make(chan agent.Event, 8)
+	log := func() string { return string(bytes.Join(s.openChat(newChatStream(), ch, "stale"), nil)) }
+	if out := log(); strings.Count(out, "my &lt;question&gt;") != 1 {
+		t.Errorf("a question the agent has not taken up yet is wiped: %s", out)
+	}
+	l.add(working.Message{Role: "user", Content: "my <question>"})
+	if out := log(); strings.Count(out, "my &lt;question&gt;") != 1 {
+		t.Errorf("a question in the log is drawn again: %s", out)
+	}
+	s.coord.active = false
+	if out := log(); strings.Count(out, "my &lt;question&gt;") != 1 {
+		t.Errorf("an answered question: %s", out)
+	}
+}
+
 func TestChatReconnectShowsWhatAReloadWould(t *testing.T) {
 	s, l := liveChatServer()
 	l.add(working.Message{Role: "user", Content: "go"}, asks("a", "b"), got("a"))
@@ -237,14 +350,20 @@ func TestChatReconnectShowsWhatAReloadWould(t *testing.T) {
 	}
 
 	send(agent.Event{Kind: agent.EventFinal, Text: "Both read."})
+	if end := send(agent.Event{Kind: agent.EventTurnEnd}); eventID(end) != "none" {
+		t.Errorf("a turn the page joined halfway names a position: %s", end)
+	}
+	if start := send(agent.Event{Kind: agent.EventTurnStart}); eventID(start) != "" {
+		t.Errorf("a turn's start leaves the old position in place: %s", start)
+	}
 	end := send(agent.Event{Kind: agent.EventTurnEnd})
-	i := strings.Index(end, "id: ")
-	if i != 0 && (i < 0 || end[i-1] != '\n') {
+	mark := eventID(end)
+	if mark == "" || mark == "none" {
 		t.Fatalf("the turn's end does not name the page's position: %s", end)
 	}
-	mark, _, _ := strings.Cut(end[i+len("id: "):], "\n")
-	if again := s.openChat(newChatStream(), ch, mark); again != nil {
-		t.Errorf("a page that missed nothing is redrawn: %q", again)
+	if again := all(s.openChat(newChatStream(), ch, mark)); strings.Contains(again, "mode inner") ||
+		!strings.Contains(again, "mode remove\ndata: selector #chat-cur\n") || !strings.Contains(again, "mode remove\ndata: selector #chat-thinking\n") {
+		t.Errorf("a page that missed nothing is redrawn, or keeps a half-written answer: %q", again)
 	}
 	l.add(working.Message{Role: "user", Content: "more"})
 	if again := all(s.openChat(newChatStream(), ch, mark)); !strings.Contains(again, "more") {
@@ -282,9 +401,20 @@ func TestChatPageThatFellBehindCatchesUpAtTheTurnsEnd(t *testing.T) {
 
 func TestChatReconnectOverHTTPSendsTheLogBack(t *testing.T) {
 	s, l := liveChatServer()
-	l.add(working.Message{Role: "user", Content: "go"}, asks("a"), got("a"))
-	rec := openEvents(t, s, "/events")
-	streamed(t, rec, "the conversation so far", func(out string) bool { return strings.Contains(out, "page of a") }, nil)
+	l.add(working.Message{Role: "user", Content: "go"})
+	first := openEvents(t, s, "/events")
+	streamed(t, first, "the conversation so far", func(out string) bool { return strings.Contains(out, "go</div>") }, nil)
+	s.broker.Publish(agent.Event{Kind: agent.EventTurnStart})
+	s.broker.Publish(agent.Event{Kind: agent.EventTurnEnd})
+	named := func(out string) bool { return eventID(out) != "none" && eventID(out) != "" }
+	mark := eventID(streamed(t, first, "its position", named, nil))
+	same := openEvents(t, s, "/events", mark)
+	if out := streamed(t, same, "the sweep", func(out string) bool { return strings.Contains(out, "selector #chat-thinking") }, nil); strings.Contains(out, "mode inner") {
+		t.Errorf("a page that missed nothing gets the log: %s", out)
+	}
+	l.add(asks("a"), got("a"))
+	again := openEvents(t, s, "/events", mark)
+	streamed(t, again, "what the page missed", func(out string) bool { return strings.Contains(out, "page of a") }, nil)
 	only := openEvents(t, s, "/events?only=approvals")
 	if out := streamed(t, only, "the queue", func(out string) bool { return strings.Contains(out, "approval-queue") }, nil); strings.Contains(out, "#chat-log") {
 		t.Errorf("the approvals-only stream touches the chat: %s", out)
@@ -399,12 +529,12 @@ func TestChatOtherTabAndReconnectInChrome(t *testing.T) {
 		chromedp.Evaluate(show, nil),
 		wait(text("Fill it in.")+` && document.querySelectorAll('#chat-log input[type=number]').length === 1 && document.querySelector('#chat-log input[type=number]').value === '42'`),
 		step("nothing missed, nothing redrawn"),
-		send(agent.Event{Kind: agent.EventTurnEnd, Duration: time.Second, Tools: time.Second}),
+		send(agent.Event{Kind: agent.EventTurnStart}, agent.Event{Kind: agent.EventTurnEnd, Duration: time.Second, Tools: time.Second}),
 		wait(text("turn 1s")),
 		chromedp.Evaluate(hide, nil),
+		chromedp.Evaluate(log+`.insertAdjacentHTML('beforeend', '<div id="chat-cur">half</div>')`, nil),
 		chromedp.Evaluate(show, nil),
-		chromedp.Sleep(5*streamEvery),
-		wait(text("turn 1s")),
+		wait(`!document.getElementById('chat-cur') && `+text("turn 1s")),
 		step("a clear"),
 		do(l.clear),
 		wait(cards+` === 0 && `+text("New conversation")),

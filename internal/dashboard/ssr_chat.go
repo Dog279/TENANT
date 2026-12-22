@@ -193,7 +193,7 @@ func (s *Server) handleEventsSSE(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		case <-stream.C:
-			if !writeAll(w, cs.tick(s.conversation(), len(ch))) {
+			if !writeAll(w, s.chatTick(cs, ch)) {
 				return
 			}
 		case ev, ok := <-ch:
@@ -262,6 +262,8 @@ type chatStream struct {
 
 	stale   bool
 	lost    bool
+	unseen  bool
+	turns   map[string]bool
 	backlog int
 	settled map[string]bool
 	redrawn map[string]bool
@@ -269,13 +271,13 @@ type chatStream struct {
 }
 
 func newChatStream() *chatStream {
-	return &chatStream{tag: strings.ToLower(rand.Text()[:8]), sent: map[string]bool{}}
+	return &chatStream{tag: strings.ToLower(rand.Text()[:8]), sent: map[string]bool{}, turns: map[string]bool{}}
 }
 
 func (cs *chatStream) reset() {
 	cs.cur.Reset()
 	cs.open, cs.dirty, cs.run, cs.think = false, false, nil, time.Time{}
-	cs.settled, cs.redrawn, cs.answer, cs.lost = nil, nil, "", false
+	cs.settled, cs.redrawn, cs.answer, cs.unseen = nil, nil, "", false
 }
 
 func (cs *chatStream) log() string { return "#chat-log:has(#conv-" + cs.conv + ")" }
@@ -289,7 +291,10 @@ func chatMark(conv string, msgs []working.Message) string {
 
 func (s *Server) openChat(cs *chatStream, ch <-chan agent.Event, seen string) [][]byte {
 	cs.reset()
-	cs.conv = s.conversation()
+	if cs.lost {
+		clear(cs.turns)
+	}
+	cs.conv, cs.stale, cs.lost = s.conversation(), false, false
 	if s.transcript == nil {
 		if cs.conv == "" {
 			return nil
@@ -304,12 +309,19 @@ func (s *Server) openChat(cs *chatStream, ch <-chan agent.Event, seen string) []
 	}
 	if seen != "" && seen == chatMark(cs.conv, msgs) {
 		cs.backlog = 0
-		return nil
+		return [][]byte{patchElements("#chat-cur", "remove", ""), patchElements("#chat-thinking", "remove", "")}
 	}
 	var b strings.Builder
 	b.WriteString(`<span id="conv-` + cs.conv + `" hidden></span>`)
 	for _, h := range transcriptCards(msgs, chatExchanges) {
 		b.WriteString(string(h))
+	}
+	var last time.Time
+	if len(msgs) > 0 {
+		last = msgs[len(msgs)-1].Timestamp
+	}
+	if q, meta := s.coord.asked(last); q != "" {
+		b.WriteString(userBubble(q, uicomp.Via(meta)))
 	}
 	out := [][]byte{patchElements("#chat-log", "inner", b.String())}
 	cs.settled = map[string]bool{}
@@ -341,8 +353,11 @@ func (cs *chatStream) sync(conv string, queued int) [][]byte {
 	return [][]byte{clearedChat(conv)}
 }
 
-func (cs *chatStream) tick(conv string, queued int) [][]byte {
-	out := cs.sync(conv, queued)
+func (s *Server) chatTick(cs *chatStream, ch <-chan agent.Event) [][]byte {
+	out := cs.sync(s.conversation(), len(ch))
+	if cs.lost && len(ch) == 0 {
+		return append(out, s.openChat(cs, ch, "")...)
+	}
 	if p := cs.flush(); p != nil {
 		out = append(out, p)
 	}
@@ -379,16 +394,31 @@ func (cs *chatStream) skip(ev agent.Event) bool {
 func (s *Server) chatEvent(cs *chatStream, ch <-chan agent.Event, ev agent.Event) [][]byte {
 	out := cs.sync(s.conversation(), len(ch)+1)
 	cs.lost = cs.lost || len(ch) >= cap(ch)-1
+	started, ended := ev.Agent == "" && ev.Kind == agent.EventTurnStart, ev.Agent == "" && ev.Kind == agent.EventTurnEnd
+	whole := false
+	switch {
+	case started:
+		q, _ := s.coord.asked(time.Time{})
+		q, _ = agent.ParseRoutePrefix(q)
+		cs.turns[ev.TraceID], cs.unseen = true, cs.unseen || q != ev.Text
+	case ended:
+		whole = !cs.lost && !cs.unseen && cs.turns[ev.TraceID] && len(cs.turns) == 1
+		delete(cs.turns, ev.TraceID)
+	}
+	id := ""
 	if cs.skip(ev) {
-		return append(out, cs.railPatches(ev)...)
+		out, whole = append(out, cs.railPatches(ev)...), false
+	} else {
+		if ended && (cs.lost || len(cs.redrawn) > 0) {
+			out = append(out, s.openChat(cs, ch, "")...)
+		}
+		out = append(out, cs.live(ev)...)
 	}
-	ended := ev.Agent == "" && ev.Kind == agent.EventTurnEnd
-	if ended && (cs.lost || len(cs.redrawn) > 0) {
-		out = append(out, s.openChat(cs, ch, "")...)
+	if whole {
+		id = chatMark(cs.conv, s.messages())
 	}
-	out = append(out, cs.live(ev)...)
-	if last := len(out) - 1; ended && last >= 0 {
-		out[last] = append([]byte("id: "+chatMark(cs.conv, s.messages())+"\n"), out[last]...)
+	if last := len(out) - 1; last >= 0 && (started || id != "" && len(ch) == 0) {
+		out[last] = append([]byte("id: "+id+"\n"), out[last]...)
 	}
 	return out
 }

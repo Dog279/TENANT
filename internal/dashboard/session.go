@@ -20,6 +20,8 @@ type wsCoordinator struct {
 	cancel  context.CancelFunc
 	id      uint64
 	byOp    bool
+	query   string
+	meta    map[string]any
 }
 
 func newWSCoordinator(runner AgentRunner, broker *agent.Broker) *wsCoordinator {
@@ -43,6 +45,7 @@ func (co *wsCoordinator) startTurn(conn *wsConn, parent context.Context, query s
 	co.id++
 	turnID := co.id
 	co.active = true
+	co.query, co.meta = query, nil
 	co.started = time.Now()
 	co.owner = conn
 	co.cancel = cancel
@@ -136,6 +139,7 @@ func (co *wsCoordinator) startBackground(query string, meta map[string]any, scri
 	co.id++
 	turnID := co.id
 	co.active = true
+	co.query, co.meta = query, meta
 	co.started = time.Now()
 	co.owner = nil
 	co.cancel = cancel
@@ -155,6 +159,15 @@ func (co *wsCoordinator) stopActive() {
 	if cancel != nil {
 		cancel()
 	}
+}
+
+func (co *wsCoordinator) asked(last time.Time) (string, map[string]any) {
+	co.mu.Lock()
+	defer co.mu.Unlock()
+	if !co.active || !last.Before(co.started) {
+		return "", nil
+	}
+	return co.query, co.meta
 }
 
 func (co *wsCoordinator) busy() (bool, time.Duration) {

@@ -77,13 +77,17 @@ func TestSSR_Events_StreamsPublishedEvent(t *testing.T) {
 	}
 }
 
-func openEvents(t *testing.T, s *Server, path string) *syncResponse {
+func openEvents(t *testing.T, s *Server, path string, seen ...string) *syncResponse {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	rec := &syncResponse{}
 	done := make(chan struct{})
+	r := httptest.NewRequest("GET", path, nil).WithContext(ctx)
+	for _, id := range seen {
+		r.Header.Set("Last-Event-ID", id)
+	}
 	go func() {
-		s.handleEventsSSE(rec, httptest.NewRequest("GET", path, nil).WithContext(ctx))
+		s.handleEventsSSE(rec, r)
 		close(done)
 	}()
 	t.Cleanup(func() { cancel(); <-done })
