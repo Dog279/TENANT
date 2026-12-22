@@ -1281,7 +1281,7 @@ func (a *Agent) finalReply(ctx context.Context, planner model.LLM, asm *assemble
 	}
 	first, err := ask()
 	why := err
-	if err == nil && (len(first.ToolCalls) > 0 || onlyToolCalls(first.Text, req)) {
+	if err == nil && (len(first.ToolCalls) > 0 || onlyToolCalls(first.Text, req) || holdsCallMarkup(first.Text)) {
 		why = errNotAnswered
 	}
 	if ctx.Err() != nil || len(req.Tools) == 0 || !worthAskingWithoutTools(why) {
@@ -1341,6 +1341,10 @@ func stripInvokes(text string) string {
 		}
 	}
 	return text
+}
+
+func holdsCallMarkup(text string) bool {
+	return strings.Contains(text, "[TOOL_CALLS]") || strings.Contains(text, "<|python_tag|>") || stripInvokes(text) != text
 }
 
 func onlyToolCalls(text string, req assemble.Request) bool {

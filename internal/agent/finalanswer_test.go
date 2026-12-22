@@ -217,6 +217,32 @@ func TestFinalAnswer_ALeadInBeforeACallIsNotTheAnswer(t *testing.T) {
 	}
 }
 
+func TestFinalAnswer_ALeadInBeforeACallNobodyParsedIsNotTheAnswer(t *testing.T) {
+	for _, first := range []string{
+		"Let me check one more file.\n[TOOL_CALLS] [{\"name\":\"look\",\"argum",
+		"Let me check.\n<|python_tag|>{\"name\":\"look\",\"par",
+		"Let me check.\n<invoke name=\"look\">\n</invoke>",
+	} {
+		for _, second := range []error{nil, model.ErrEndpointDown} {
+			finals, want := 0, "THE REAL ANSWER"
+			if second != nil {
+				want = first
+			}
+			a, _, _ := ceilingAgent(t, false, func(req model.GenerateRequest) (*model.GenerateResponse, error) {
+				finals++
+				if len(req.Tools) > 0 {
+					return &model.GenerateResponse{Text: first}, nil
+				}
+				return &model.GenerateResponse{Text: "THE REAL ANSWER"}, second
+			})
+			res, err := a.Turn(context.Background(), agent.TurnRequest{UserQuery: "go", LoopCeiling: 2})
+			if err != nil || finals != 2 || res.Response != want {
+				t.Errorf("%q, second %v: %d final requests, response %q (err %v)", first, second, finals, res.Response, err)
+			}
+		}
+	}
+}
+
 func TestFinalAnswer_ADeadServerIsAskedOnce(t *testing.T) {
 	for _, tc := range []struct {
 		err  error
