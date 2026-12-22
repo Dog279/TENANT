@@ -152,7 +152,7 @@ func TestLoggingEndToEnd(t *testing.T) {
 				t.Errorf("%s: approval %q, want %s", name, e.Corr.ApprovalID, approvalID)
 			}
 		}
-		if name != "turns/1 start" && name != "turns/1101" && name != "turns/1 stop" && e.Corr.ToolCallID != "call-1" {
+		if name != "turns/1 start" && name != "turns/1 stop" && e.Corr.ToolCallID != "call-1" {
 			t.Errorf("%s: tool call %q, want call-1", name, e.Corr.ToolCallID)
 		}
 	}

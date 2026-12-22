@@ -298,6 +298,7 @@ var reviewedMutations = map[string]confirmGate{
 	"POST /chat/send":                             noStep,
 	"POST /chat/interject":                        noStep,
 	"POST /chat/stop":                             noStep,
+	"POST /chat/clear":                            always,
 	"POST /memory/soul/edit":                      noStep,
 	"POST /memory/facts/resolve":                  noStep,
 	"POST /memory/facts/delete":                   noStep,
@@ -358,7 +359,7 @@ func sendForm(h http.Handler, method, target string, form url.Values, set func(*
 		set(r)
 	}
 	deadline := 10 * time.Second
-	if isDashboardStream(r) && r.URL.Path != "/api/events/export" && r.URL.Path != "/api/logbook/audit" {
+	if isLiveStream(r) {
 		deadline = 200 * time.Millisecond
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), deadline)

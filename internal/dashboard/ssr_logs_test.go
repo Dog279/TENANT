@@ -183,7 +183,7 @@ func TestLogsDiscoveryDrill(t *testing.T) {
 		trace, sandbox, approval, call := runtrace.NewID(), runtrace.NewID(), runtrace.NewID(), "call_7"
 		s.SetRunRecords(func(_ context.Context, id string) (runtrace.Run, error) {
 			return runtrace.Run{TraceID: id, Source: "discord", Outcome: "error", ErrorClass: "tool_failed", Model: "qwen3",
-				StartedAt: now.Add(-time.Minute), ToolCalls: []runtrace.ToolCall{{ID: call, Name: "os_exec", Outcome: "error"}},
+				StartedAt: now.Add(-time.Minute), ToolCalls: []runtrace.ToolCall{{ID: call + ".script-1", Name: "os_list_dir", Outcome: "success", Via: "script"}, {ID: call, Name: "os_exec", Outcome: "error"}},
 				Approvals: []runtrace.Approval{{ID: approval, RunID: id, Action: "os_exec", Category: "exec", Outcome: "approved"}}}, nil
 		})
 		defer s.SetRunRecords(nil)
@@ -200,7 +200,8 @@ func TestLogsDiscoveryDrill(t *testing.T) {
 			t.Fatalf("the latest error isn't the failed turn:\n%s", event)
 		}
 		corr := b.get(link(t, event, "Correlated"))
-		for _, want := range []string{"Timeline of <code>trace " + trace, "<b>error</b> · tool_failed", `<span class="nm">os_exec</span> · error`,
+		for _, want := range []string{"Timeline of <code>trace " + trace, "<b>error</b> · tool_failed", `<span class="nm">os_exec</span> · error</div>`,
+			`<span class="nm">os_list_dir</span> · success · via script</div>`,
 			"os_exec (exec) · approved", "turn started", "approval granted: os_exec make build", "tool call os_exec",
 			"sandbox run started", "child stderr: permission denied", "turn failed"} {
 			if !strings.Contains(corr, want) {

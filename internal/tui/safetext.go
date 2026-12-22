@@ -113,6 +113,6 @@ func safeTimeline(u ResearchTimelineUpdate) ResearchTimelineUpdate {
 }
 
 func safeApproval(r ApprovalRequest) ApprovalRequest {
-	r.Category, r.Action, r.Detail = promptText(r.Category), promptText(r.Action), promptText(r.Detail)
+	r.Category, r.Action, r.Detail, r.Note = promptText(r.Category), promptText(r.Action), promptText(r.Detail), promptText(r.Note)
 	return r
 }

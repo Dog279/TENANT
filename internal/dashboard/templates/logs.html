@@ -129,7 +129,7 @@
   <tr><th>Started</th><td>{{.StartedAt.Local.Format "2006-01-02 15:04:05"}}{{with .CompletedAt}} · finished {{.Local.Format "15:04:05"}}{{end}}</td></tr>
   {{if .ParentTraceID}}<tr><th>Parent turn</th><td><code>{{.ParentTraceID}}</code></td></tr>{{end}}
   {{if .Fallbacks}}<tr><th>Fallbacks</th><td>{{range .Fallbacks}}<div>{{.From}} → {{.To}}{{if .Reason}}: {{.Reason}}{{end}}</div>{{end}}</td></tr>{{end}}
-  {{if .ToolCalls}}<tr><th>Tool calls</th><td>{{range .ToolCalls}}<div><span class="nm">{{.Name}}</span> · {{.Outcome}}</div>{{end}}</td></tr>{{end}}
+  {{if .ToolCalls}}<tr><th>Tool calls</th><td>{{range .ToolCalls}}<div><span class="nm">{{.Name}}</span> · {{.Outcome}}{{if .Via}} · via {{.Via}}{{end}}</div>{{end}}</td></tr>{{end}}
   {{if .Approvals}}<tr><th>Approvals</th><td>{{range .Approvals}}<div>{{.Action}}{{if .Category}} ({{.Category}}){{end}} · {{.Outcome}}{{if .Origin}} · via {{.Origin}}{{end}}</div>{{end}}</td></tr>{{end}}
 </table>{{end}}
 {{if .Corr.RunNote}}<div class="dim lg-note">{{.Corr.RunNote}}</div>{{end}}

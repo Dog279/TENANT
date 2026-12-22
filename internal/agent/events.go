@@ -48,6 +48,7 @@ type ApprovalEvent struct {
 	Category string
 	Action   string
 	Detail   string
+	Note     string
 	Origin   string
 	Outcome  string
 	Once     bool

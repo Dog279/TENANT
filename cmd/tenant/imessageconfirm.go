@@ -83,7 +83,7 @@ func (a *imessageApprover) decide(ctx context.Context, action, detail string) co
 
 	prompt := fmt.Sprintf(
 		"⚠️ Approve %s? Reply  Y %s  to allow (or  deny %s ) — auto-denies in %s.\n%s",
-		action, nonce, nonce, a.timeout, clipDetail(detail))
+		action, nonce, nonce, a.timeout, askText(ctx, detail))
 	a.post(chat, prompt)
 
 	tctx, cancel := context.WithTimeout(ctx, a.timeout)

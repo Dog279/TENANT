@@ -116,13 +116,29 @@ func (b *Backend) Generate(ctx context.Context, req model.GenerateRequest) (*mod
 	}
 
 	b.ledger.add(res.Usage.InputTokens + res.Usage.CacheCreationInputTokens + res.Usage.OutputTokens)
-	b.log.Debug("claudecode call complete",
-		"model", b.profile.Model, "session", res.SessionID,
-		"turns", res.NumTurns, "dur", time.Since(start).Round(time.Millisecond),
-		"in", res.Usage.InputTokens, "out", res.Usage.OutputTokens,
-		"cache_read", res.Usage.CacheReadInputTokens, "cost_usd", res.TotalCostUSD)
+	resp, err := buildResponse(res, adapter, req.Tools)
+	if err != nil {
+		return nil, err
+	}
+	b.logCall(res, resp, time.Since(start))
+	return resp, nil
+}
 
-	return buildResponse(res, adapter, req.Tools)
+func (b *Backend) logCall(res *cliResult, resp *model.GenerateResponse, took time.Duration) {
+	fields := []any{
+		"model", b.profile.Model, "session", res.SessionID,
+		"turns", res.NumTurns, "dur", took.Round(time.Millisecond),
+		"in", res.Usage.InputTokens, "out", res.Usage.OutputTokens,
+		"cache_read", res.Usage.CacheReadInputTokens, "cost_usd", res.TotalCostUSD}
+	if slices.ContainsFunc(resp.ToolCalls, noArguments) {
+		fields = append(fields, "empty_call_shape", toolfmt.CallShapes(res.Result))
+	}
+	b.log.Debug("claudecode call complete", fields...)
+}
+
+func noArguments(tc model.ToolCall) bool {
+	var args map[string]json.RawMessage
+	return json.Unmarshal(tc.Arguments, &args) == nil && len(args) == 0
 }
 
 func dropScratch(dir string) {

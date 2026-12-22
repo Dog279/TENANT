@@ -481,6 +481,8 @@ details.tool[open] summary{border-bottom:1px solid var(--line2)}
 .comp-form button{align-self:flex-start}
 .msg.user .via{font-size:10.5px;margin-top:2px;text-align:right}
 /* The activity rail beside the chat (TEN-520). */
+.chat-new{flex:none;display:flex;justify-content:flex-end;margin-bottom:6px}
+.chat-new:empty{display:none}
 .chat-row{flex:1;min-height:0;display:flex;gap:12px;align-items:stretch}
 .chat-row .chat{flex:1}
 .activity{flex:none;display:flex;flex-direction:column;min-height:0;max-width:40%;overflow:auto}

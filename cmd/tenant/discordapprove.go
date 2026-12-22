@@ -13,6 +13,7 @@ import (
 	"tenant/internal/agent"
 	"tenant/internal/approval"
 	"tenant/internal/control"
+	"tenant/internal/model"
 	"tenant/internal/plugins/discord"
 )
 
@@ -117,8 +118,8 @@ func (a *cardApprover) cardText(action, detail string) string {
 	if a.kind().plain {
 		s = "Approval needed: " + action
 	}
-	if d := clipDetail(detail); d != "" {
-		s += "\n" + d
+	if detail != "" {
+		s += "\n" + detail
 	}
 	return s
 }
@@ -154,7 +155,7 @@ func (a *cardApprover) decide(ctx context.Context, action, detail string) contro
 		return control.DenyOnce
 	}
 	nonce := genNonce()
-	p := &pendingApproval{reply: make(chan cardVerdict, 1), channel: channel, action: action, detail: detail, postedAt: a.now()}
+	p := &pendingApproval{reply: make(chan cardVerdict, 1), channel: channel, action: action, detail: askText(ctx, detail), postedAt: a.now()}
 	a.mu.Lock()
 	a.pending[nonce] = p
 	a.mu.Unlock()
@@ -381,6 +382,10 @@ func genNonce() string {
 		s = s[:6]
 	}
 	return s
+}
+
+func askText(ctx context.Context, detail string) string {
+	return strings.TrimSpace(clipDetail(control.VisibleText(detail)) + "\n" + clipDetail(control.VisibleText(model.AskNote(ctx))))
 }
 
 func clipDetail(s string) string {

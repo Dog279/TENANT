@@ -152,6 +152,18 @@ func TestBuildLazyTools(t *testing.T) {
 	}
 }
 
+func TestAMetaToolsResultCarriesItsCallsID(t *testing.T) {
+	var got []Event
+	a := &Agent{cfg: Config{Tools: &lazyFakeReg{specs: mkLazyTools(5)}, Working: working.New(), AgentID: "t", Observer: func(e Event) { got = append(got, e) }}}
+	for id, name := range map[string]string{"c1": loadToolName, "c2": toolSearchName} {
+		got = nil
+		a.handleMetaTool(context.Background(), model.ToolCall{Name: name, ID: id, Arguments: json.RawMessage(`{"name":"tool_03","query":"tool"}`)}, map[string]bool{}, nil, model.Profile{})
+		if len(got) != 1 || got[0].Kind != EventToolResult || got[0].Tool != name || got[0].ToolCallID != id {
+			t.Errorf("%s: events %+v, want one result with id %s", name, got, id)
+		}
+	}
+}
+
 func TestHandleLoadTool(t *testing.T) {
 	reg := &lazyFakeReg{specs: mkLazyTools(5)}
 	a := &Agent{cfg: Config{Tools: reg, Working: working.New(), AgentID: "t"}}

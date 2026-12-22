@@ -3,8 +3,10 @@ package script
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -14,7 +16,8 @@ import (
 	"tenant/internal/model/testllm"
 )
 
-func TestWhatAScriptReadLabelsTheToolScriptResult(t *testing.T) {
+func runAgentScripts(t *testing.T, lazy *bool, codes ...string) (*agent.TurnResult, []model.ToolSpec) {
+	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -29,11 +32,15 @@ func TestWhatAScriptReadLabelsTheToolScriptResult(t *testing.T) {
 		}
 	}
 	router := model.NewRouter(reg, nil)
-	code, _ := json.Marshal(map[string]string{"code": "print(len(os_read_file(path='/x')))"})
+	var calls []model.ToolCall
+	for i, code := range codes {
+		args, _ := json.Marshal(map[string]string{"code": code})
+		calls = append(calls, model.ToolCall{ID: fmt.Sprintf("s%d", i), Name: ToolName, Arguments: args})
+	}
 	fake := testllm.New()
 	fake.GenerateFn = func(context.Context, model.GenerateRequest) (*model.GenerateResponse, error) {
 		if len(fake.Generated) == 1 {
-			return &model.GenerateResponse{ToolCalls: []model.ToolCall{{ID: "s", Name: ToolName, Arguments: code}}, FinishReason: "tool_calls"}, nil
+			return &model.GenerateResponse{ToolCalls: calls, FinishReason: "tool_calls"}, nil
 		}
 		return &model.GenerateResponse{Text: "done", FinishReason: "stop"}, nil
 	}
@@ -49,7 +56,7 @@ func TestWhatAScriptReadLabelsTheToolScriptResult(t *testing.T) {
 		}
 		return "token=abcdef", false, nil
 	})
-	ag, err := agent.New(agent.Config{AgentID: "a", Router: router, Working: working.New(), Tools: tools, Dispatcher: disp})
+	ag, err := agent.New(agent.Config{AgentID: "a", Router: router, Working: working.New(), Tools: tools, Dispatcher: disp, LazyTools: lazy})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,6 +64,11 @@ func TestWhatAScriptReadLabelsTheToolScriptResult(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return res, fake.Generated[0].Tools
+}
+
+func TestWhatAScriptReadLabelsTheToolScriptResult(t *testing.T) {
+	res, _ := runAgentScripts(t, nil, "print(len(os_read_file(path='/x')))")
 	for _, br := range res.ToolTrace {
 		if br.Call.Name != ToolName {
 			continue
@@ -67,4 +79,30 @@ func TestWhatAScriptReadLabelsTheToolScriptResult(t *testing.T) {
 		return
 	}
 	t.Fatalf("no tool_script call in the trace: %+v", res.ToolTrace)
+}
+
+func TestTheFourToolsAScriptMayNotCallAnswerAlikeOfferedOrNot(t *testing.T) {
+	never := []string{"tool_script", "tool_search", "load_tool", "ui_render"}
+	var codes []string
+	for _, name := range never {
+		codes = append(codes, "call('"+name+"', x=1)", name+"(x=1)")
+	}
+	for _, lazy := range []bool{false, true} {
+		res, offered := runAgentScripts(t, &lazy, codes...)
+		for _, name := range []string{"tool_search", "load_tool"} {
+			if got := slices.ContainsFunc(offered, func(s model.ToolSpec) bool { return s.Name == name }); got != lazy {
+				t.Fatalf("loading on demand %v: %s offered %v", lazy, name, got)
+			}
+		}
+		answers := map[string]string{}
+		for _, br := range res.ToolTrace {
+			answers[br.Call.ID] = br.Result
+		}
+		for i, code := range codes {
+			want := "not run: " + never[i/2] + " cannot be called from a script; call this tool directly"
+			if got := answers[fmt.Sprintf("s%d", i)]; !strings.Contains(got, want) {
+				t.Errorf("loading on demand %v: %s answered %q", lazy, code, got)
+			}
+		}
+	}
 }

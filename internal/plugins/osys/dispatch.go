@@ -148,7 +148,7 @@ func (d *Dispatcher) Dispatch(ctx context.Context, call model.ToolCall) (string,
 	case "os_sysinfo":
 		return d.svc.SysInfo(), false, nil
 	case "os_read_file":
-		return d.readFile(call.Arguments)
+		return d.readFile(ctx, call.Arguments)
 	case "os_read_image":
 		return d.readImage(ctx, call.Arguments)
 	case "os_list_dir":
@@ -222,7 +222,7 @@ func (p Policy) gatePython(ctx context.Context, code string) error {
 	return fmt.Errorf("blocked: running code is command execution, which is disabled — enable it (--os-allow-exec)")
 }
 
-func (d *Dispatcher) readFile(args json.RawMessage) (string, bool, error) {
+func (d *Dispatcher) readFile(ctx context.Context, args json.RawMessage) (string, bool, error) {
 	var a struct {
 		Path   string `json:"path"`
 		Offset int    `json:"offset"`
@@ -238,7 +238,7 @@ func (d *Dispatcher) readFile(args json.RawMessage) (string, bool, error) {
 	if err != nil {
 		return err.Error(), true, nil
 	}
-	out, err := d.svc.ReadFile(target, a.Offset, a.Limit, d.policy.Roots.CheckOpenedRead)
+	out, err := d.svc.ReadFile(target, a.Offset, a.Limit, !plainPages(ctx), d.policy.Roots.CheckOpenedRead)
 	if err != nil {
 		return err.Error(), true, nil
 	}
@@ -281,6 +281,7 @@ func (d *Dispatcher) writeFile(ctx context.Context, args json.RawMessage) (strin
 	if strings.TrimSpace(a.Path) == "" {
 		return "path is required", true, nil
 	}
+	ctx = model.WithAskNote(ctx, fmt.Sprintf("Content: %d bytes.", len(a.Content)))
 	target, err := d.resolveWrite(ctx, a.Path)
 	if err != nil {
 		return err.Error(), true, nil
@@ -314,6 +315,7 @@ func (d *Dispatcher) appendFile(ctx context.Context, args json.RawMessage) (stri
 	if strings.TrimSpace(a.Path) == "" {
 		return "path is required", true, nil
 	}
+	ctx = model.WithAskNote(ctx, fmt.Sprintf("Content: %d bytes.", len(a.Content)))
 	target, err := d.resolveWrite(ctx, a.Path)
 	if err != nil {
 		return err.Error(), true, nil
@@ -341,6 +343,11 @@ func (d *Dispatcher) editFile(ctx context.Context, args json.RawMessage) (string
 	if strings.TrimSpace(a.Path) == "" {
 		return "path is required", true, nil
 	}
+	everywhere := ""
+	if a.ReplaceAll {
+		everywhere = ", everywhere it occurs"
+	}
+	ctx = model.WithAskNote(ctx, fmt.Sprintf("Replaces %d bytes of text with %d%s.", len(a.OldString), len(a.NewString), everywhere))
 	target, err := d.resolveWrite(ctx, a.Path)
 	if err != nil {
 		return err.Error(), true, nil
@@ -457,7 +464,7 @@ func execResult(out string, err error) (string, bool, error) {
 
 func withWorkDir(ctx context.Context, workdir string) (context.Context, error) {
 	if workdir == "" {
-		return ctx, nil
+		return model.WithAskNote(ctx, folderNote("")), nil
 	}
 	dir := workdir
 	if dir == "~" || strings.HasPrefix(dir, "~/") {
@@ -470,7 +477,21 @@ func withWorkDir(ctx context.Context, workdir string) (context.Context, error) {
 	if !filepath.IsAbs(dir) {
 		return ctx, errors.New("workdir must be an absolute path (or start with ~)")
 	}
-	return WithWorkDir(ctx, filepath.Clean(dir)), nil
+	dir = filepath.Clean(dir)
+	return WithWorkDir(model.WithAskNote(ctx, folderNote(dir)), dir), nil
+}
+
+const folderNoteMax = 200
+
+func folderNote(dir string) string {
+	if dir == "" {
+		return "In the default folder (none was given)"
+	}
+	shown := []rune(strings.NewReplacer("\n", "⏎", "\r", "⏎").Replace(dir))
+	if n := len(shown); n > folderNoteMax {
+		return "In the folder " + string(shown[:folderNoteMax/2]) + "…" + string(shown[n-folderNoteMax/2+1:])
+	}
+	return "In the folder " + string(shown)
 }
 
 func (d *Dispatcher) process(ctx context.Context, args json.RawMessage) (string, bool, error) {

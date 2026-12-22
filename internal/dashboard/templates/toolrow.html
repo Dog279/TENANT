@@ -1,6 +1,7 @@
 {{define "toolrow"}}<div class="trow" id="tool-{{.Name}}">
   <span class="nm">{{visibleText .Label}}</span>
   {{if .Gated}}<span class="risk">can change things</span>{{end}}
+  {{with .Note}}<span class="dim">{{.}}</span>{{end}}
   <span class="sp"></span>
   <button type="button" class="btn sm{{if .Enabled}} on{{end}}"
     data-on:click="@post('{{.ToggleURL}}', {retryMaxCount:0})">{{if .Enabled}}on{{else}}off{{end}}</button>

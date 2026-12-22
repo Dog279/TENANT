@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
 
 	"tenant/internal/agent"
+	"tenant/internal/script"
 )
 
 func TestScriptToolsKeys(t *testing.T) {
@@ -65,5 +67,32 @@ func TestScriptContextReachesTheRelayAndItsCardsSaySo(t *testing.T) {
 	imsg.Confirm(agent.MarkFromScript(context.Background()), "os_write", "write /tmp/a")
 	if texts := im.texts(); len(texts) == 0 || !strings.Contains(texts[0], "[from a script] write /tmp/a") {
 		t.Fatalf("the iMessage prompt for a script's call: %q", texts)
+	}
+}
+
+func TestToolListSaysWhenTheScriptToolIsGatedOff(t *testing.T) {
+	on, off := true, false
+	mux := newToolMux()
+	mux.Add("script", script.Dispatcher{})
+	for _, c := range []struct {
+		name          string
+		lc            *launchConfig
+		enabled, note bool
+	}{
+		{"no key", &launchConfig{Provider: "a", Providers: map[string]*providerConfig{"a": {}, "b": {}}}, false, true},
+		{"install on", &launchConfig{ScriptTools: true, Provider: "a", Providers: map[string]*providerConfig{"a": {}}}, true, false},
+		{"install on, the one provider off", &launchConfig{ScriptTools: true, Provider: "a", Providers: map[string]*providerConfig{"a": {ScriptTools: &off}}}, false, true},
+		{"this provider on", &launchConfig{Provider: "a", Providers: map[string]*providerConfig{"a": {ScriptTools: &on}, "b": {}}}, true, false},
+		{"only another provider on", &launchConfig{Provider: "a", Providers: map[string]*providerConfig{"a": {}, "b": {ScriptTools: &on}}}, true, true},
+	} {
+		router, err := buildRouter(&commonFlags{backend: "echo", lc: c.lc}, slog.New(slog.DiscardHandler))
+		if err != nil {
+			t.Fatal(err)
+		}
+		tools := composite{shared: mux, local: newToolMux(), router: router, scriptsSomewhere: scriptToolsSomewhere(c.lc)}
+		got := dashTools{tools}.ToolList()
+		if len(got) != 1 || got[0].Enabled != c.enabled || (got[0].Note != "") != c.note {
+			t.Errorf("%s: %+v, want enabled %v, a note %v", c.name, got, c.enabled, c.note)
+		}
 	}
 }

@@ -23,6 +23,7 @@ import (
 	"tenant/internal/orchestra"
 	"tenant/internal/plugins/web"
 	"tenant/internal/runtrace"
+	"tenant/internal/script"
 	"tenant/internal/tui"
 )
 
@@ -234,6 +235,9 @@ type composite struct {
 	budget  *orchestra.Governor
 	agentID string
 	refresh func()
+
+	router           *model.Router
+	scriptsSomewhere bool
 }
 
 var _ agent.RankingReporter = composite{}
@@ -347,7 +351,26 @@ func (c composite) ToolList() []tui.ToolInfo {
 	if c.shared != nil {
 		out = append(out, c.shared.ToolList()...)
 	}
+	c.noteScriptGate(out)
 	return out
+}
+
+const scriptGateNote = "this model needs script_tools on in config.json"
+
+func (c composite) noteScriptGate(list []tui.ToolInfo) {
+	if c.router == nil {
+		return
+	}
+	p, err := c.router.ForRole(model.RolePlanner)
+	if err != nil || p.AllowsTool(script.Gate) {
+		return
+	}
+	for i := range list {
+		if list[i].Name == script.ToolName {
+			list[i].Enabled = list[i].Enabled && c.scriptsSomewhere
+			list[i].Note = scriptGateNote
+		}
+	}
 }
 
 func (c composite) SetEnabled(target string, on bool) (int, string, error) {

@@ -33,7 +33,10 @@ func newCopyRig(t *testing.T) *copyRig {
 		t.Fatal(err)
 	}
 	c.plugin.host = osys.NewDispatcher(mustOpenOS(t), osys.Policy{AllowWrite: true, Roots: osys.Roots{Secret: []string{c.secret}}})
-	real := osys.NewDispatcher(mustOpenOS(t), osys.Policy{Confirm: fleet.Confirm, Roots: osys.Roots{Secret: []string{filepath.Join(c.there, "keys")}}})
+	svc := mustOpenOS(t)
+	real := childOS{svc: svc, policy: func() osys.Policy {
+		return osys.Policy{Confirm: fleet.Confirm, Roots: osys.Roots{Secret: []string{filepath.Join(c.there, "keys")}}}
+	}}
 	c.served = &kidTools{on: real.Dispatch}
 	c.kid = c.child("box", c.served)
 	c.answers(control.ApproveOnce)
@@ -112,6 +115,50 @@ func TestFleetCopy_BothDirections(t *testing.T) {
 				t.Fatalf("a copy from the machine raised %d prompts on it", n-before-1)
 			}
 		})
+	}
+}
+
+func TestFleetRead_AMachinesPagingNotesKeepTheirBytes(t *testing.T) {
+	c := newCopyRig(t)
+	current := func() (fleet.Child, error) { return fleet.Child{Sandbox: "host"}, nil }
+	mux, stop := buildChildMux(context.Background(), filepath.Join(realTemp(t), "child"), func(context.Context, string, string) bool { return false }, current, quietLog)
+	t.Cleanup(stop)
+	c.served.mu.Lock()
+	c.served.on = mux.Dispatch
+	c.served.mu.Unlock()
+
+	row := strings.Repeat("x", 99) + "\n"
+	for name, tc := range map[string]struct {
+		content, want string
+		limit         int
+		next          int
+		err           error
+	}{
+		"page":      {strings.Repeat(row, 2000), strings.Repeat(row, 1000) + "…[read stopped before line 1001; next_offset: 1001]", 0, 1001, nil},
+		"limit":     {"a\nb\nc\n", "a\nb\n…[read stopped before line 3; next_offset: 3]", 2, 3, nil},
+		"long line": {strings.Repeat("y", 100_010) + "\nnext\n", strings.Repeat("y", 100_000) + "\n…[output truncated]\n…[line 1 is longer than one page; next_offset: 2]", 0, 0, errFleetPageLong},
+	} {
+		path := filepath.Join(c.there, "cut.txt")
+		if err := os.WriteFile(path, []byte(tc.content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		args := map[string]any{"path": path, "limit": tc.limit}
+		raw, _ := json.Marshal(args)
+		got, isErr, err := mux.Dispatch(context.Background(), model.ToolCall{Name: "os_read_file", Arguments: raw})
+		if err != nil || isErr || got != tc.want {
+			t.Errorf("%s: the machine sends (%v, %v) %d bytes ending %q, want %d ending %q", name, isErr, err, len(got), got[max(0, len(got)-90):], len(tc.want), tc.want[max(0, len(tc.want)-90):])
+		}
+		if _, next, err := fleetSplitPage(got, 1); next != tc.next || err != tc.err {
+			t.Errorf("%s: a copy reads the machine's note as (%d, %v), want (%d, %v)", name, next, err, tc.next, tc.err)
+		}
+		if name != "limit" {
+			continue
+		}
+		args["host"] = "box"
+		out, isErr := c.call(fleetTurnCtx(), "fleet_read", args)
+		if _, body := framed(t, out); isErr || strings.TrimSuffix(body, "\n") != tc.want {
+			t.Errorf("%s: fleet_read gives %q, want %q", name, body, tc.want)
+		}
 	}
 }
 

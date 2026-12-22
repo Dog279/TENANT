@@ -115,8 +115,8 @@ func TestContextView_CutsOnACharacterBoundary(t *testing.T) {
 	cases := []struct {
 		name, recallID, wantNote string
 	}{
-		{"readable", "call_3", "\n…[cut at the 2-token context cap: 7 of 301 bytes shown. To read on: recall(call_id=\"call_3\", offset=7).]"},
-		{"generic", "", "\n…[truncated: tool result exceeded the 2-token context cap (7 of 301 bytes shown). Refine the query or request a specific section to see the rest.]"},
+		{"readable", "call_3", "\n…[cut at the 2-token context cap: 7 of this result's 301 bytes shown. To read on: recall(call_id=\"call_3\", offset=7).]"},
+		{"generic", "", "\n…[truncated: tool result exceeded the 2-token context cap (7 of this result's 301 bytes shown). Refine the query or request a specific section to see the rest.]"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -184,10 +184,10 @@ func TestContextView_CutsOnALineWhenOneEndsNearTheLimit(t *testing.T) {
 	if body != lines[:250] || !strings.HasSuffix(body, "line 0025\n") {
 		t.Fatalf("body ends %q, want it to end after line 25", body[len(body)-12:])
 	}
-	if want := "\n…[cut at the 64-token context cap: 250 of 1000 bytes shown, through line 25 of this result. To read on: recall(call_id=\"call_ab12cd34_7\", offset=250).]"; note != want {
+	if want := "\n…[cut at the 64-token context cap: 250 of this result's 1000 bytes shown, through its line 25. To read on: recall(call_id=\"call_ab12cd34_7\", offset=250).]"; note != want {
 		t.Fatalf("note = %q\nwant   %q", note, want)
 	}
-	if _, note := contextView(lines, 64, false, ""); note != "\n…[truncated: tool result exceeded the 64-token context cap (250 of 1000 bytes shown, through line 25 of this result). Refine the query or request a specific section to see the rest.]" {
+	if _, note := contextView(lines, 64, false, ""); note != "\n…[truncated: tool result exceeded the 64-token context cap (250 of this result's 1000 bytes shown, through its line 25). Refine the query or request a specific section to see the rest.]" {
 		t.Fatalf("generic note = %q", note)
 	}
 	early := "ab\n" + strings.Repeat("x", 400)
@@ -196,7 +196,27 @@ func TestContextView_CutsOnALineWhenOneEndsNearTheLimit(t *testing.T) {
 		t.Fatalf("fallback cut %d bytes, note %q", len(body), note)
 	}
 	big := strings.Repeat("0123456\n", infoFlowMaxResultBytes/8+10)
-	if _, note := contextView(big, 0, true, ""); !strings.Contains(note, fmt.Sprintf("(%d of %d bytes shown, through line %d of this result)", infoFlowMaxResultBytes, len(big), infoFlowMaxResultBytes/8)) {
+	if _, note := contextView(big, 0, true, ""); !strings.Contains(note, fmt.Sprintf("(%d of this result's %d bytes shown, through its line %d)", infoFlowMaxResultBytes, len(big), infoFlowMaxResultBytes/8)) {
 		t.Fatalf("sensitive note = %q", note)
+	}
+}
+
+func TestContextViewSaysAFileGoesOnPastItsPage(t *testing.T) {
+	rows := strings.Repeat("123456789\n", 100)
+	for name, c := range map[string]struct {
+		tail, want string
+	}{
+		"page":       {"…[read stopped before line 101; next_offset: 101]", "; the file goes on past this result at next_offset 101"},
+		"long line":  {"\n…[line 101 is longer than one page; next_offset: 102]", "; the file goes on past this result at next_offset 102"},
+		"sized page": {"…[read stopped before line 101; the file is 305780 bytes; next_offset: 101]", "; the file is 305780 bytes and goes on past this result at next_offset 101"},
+		"sized line": {"\n…[line 101 is longer than one page; the file is 305780 bytes; next_offset: 102]", "; the file is 305780 bytes and goes on past this result at next_offset 102"},
+		"whole":      {"", ""},
+		"in text":    {"…[read stopped before line 101; next_offset: 101]\nlast\n", ""},
+	} {
+		content := rows + c.tail
+		want := fmt.Sprintf("\n…[cut at the 64-token context cap: 250 of this result's %d bytes shown, through its line 25%s. To read on: recall(call_id=\"call_1\", offset=250).]", len(content), c.want)
+		if _, note := contextView(content, 64, false, "call_1"); note != want {
+			t.Errorf("%s: note = %q\nwant %q", name, note, want)
+		}
 	}
 }

@@ -131,6 +131,29 @@ func TestTurnGate_PriorityOrdering(t *testing.T) {
 	}
 }
 
+type clearFakeRunner struct {
+	*gateFakeRunner
+	cleared int
+}
+
+func (r *clearFakeRunner) ClearContext() int { r.cleared++; return 1 }
+
+func TestTurnGate_ClearsOnlyWhenIdle(t *testing.T) {
+	r := &clearFakeRunner{gateFakeRunner: newGateFakeRunner()}
+	release := r.block("active")
+	g := newTurnGate(r)
+	active := startGateTurn(g, context.Background(), "active", agent.RouteSurfaceDashboard)
+	awaitStarted(t, r.gateFakeRunner, "active")
+	if g.ClearIdle() || r.cleared != 0 {
+		t.Error("cleared under a running turn")
+	}
+	close(release)
+	awaitTurn(t, active)
+	if !g.ClearIdle() || r.cleared != 1 {
+		t.Errorf("idle: cleared %d times, want 1", r.cleared)
+	}
+}
+
 func TestTurnGate_FIFOFairnessWithinClass(t *testing.T) {
 	r := newGateFakeRunner()
 	release := r.block("active")

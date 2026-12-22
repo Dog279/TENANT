@@ -26,10 +26,12 @@ const (
 	scriptStubChars  = scriptStubTokens * toolResultCharsPerToken
 )
 
+var scriptNever = []string{scriptTool, loadToolName, toolSearchName, "ui_render"}
+
 func IsScriptCall(id string) bool { return strings.Contains(id, ".script-") }
 
 func scriptMay(name string) bool {
-	return !slices.Contains([]string{scriptTool, loadToolName, toolSearchName, "ui_render"}, name)
+	return !slices.Contains(scriptNever, name)
 }
 
 func ScriptDetail(ctx context.Context, detail string) string {
@@ -38,6 +40,8 @@ func ScriptDetail(ctx context.Context, detail string) string {
 	}
 	return detail
 }
+
+func AskNote(ctx context.Context) string { return model.AskNote(ctx) }
 
 func (a *Agent) EgressBlocked() int64 { return a.egressBlocked.Load() }
 
@@ -60,6 +64,7 @@ type admission struct {
 }
 
 func (a *Agent) admit(ctx context.Context, span *runtrace.Span, profile model.Profile, call model.ToolCall, via string, first bool) admission {
+	ctx = event.WithToolCall(ctx, call.ID)
 	if err := validateToolCall(call, a.cfg.Tools); err != nil {
 		span.AddTool(runtrace.ToolCall{ID: call.ID, Name: call.Name, Host: callHost(call), Arguments: string(call.Arguments), Result: err.Error(), Outcome: "validation_error", Via: via})
 		return admission{invalid: err}
@@ -86,8 +91,9 @@ func (a *Agent) admit(ctx context.Context, span *runtrace.Span, profile model.Pr
 		call.Name, label.Sensitivity, label.Provenance, call.Name)
 	if a.cfg.ConfirmSensitiveEgress == nil || !a.cfg.ConfirmSensitiveEgress(ctx, "sensitive_egress", detail) {
 		a.egressBlocked.Add(1)
-		return admission{blocked: &ToolCallResult{Call: call, IsError: true,
-			Result: fmt.Sprintf("blocked: %s arguments contain %s data from %s and outbound egress was not approved", call.Name, label.Sensitivity, label.Provenance)}}
+		why := fmt.Sprintf("blocked: %s arguments contain %s data from %s and outbound egress was not approved", call.Name, label.Sensitivity, label.Provenance)
+		span.AddTool(runtrace.ToolCall{ID: call.ID, Name: call.Name, Host: callHost(call), Arguments: string(call.Arguments), Result: why, Outcome: "denied", Via: via})
+		return admission{blocked: &ToolCallResult{Call: call, IsError: true, Result: why}}
 	}
 	return admission{flow: Flow{results: a.infoFlow.quotedByArgs(leaving)}}
 }
@@ -111,6 +117,7 @@ func callFlow(spec model.ToolSpec, ok bool, br ToolCallResult) Flow {
 }
 
 func (a *Agent) settle(ctx context.Context, iter int, span *runtrace.Span, br ToolCallResult, via string) (ToolCallResult, Flow) {
+	ctx = event.WithToolCall(ctx, br.Call.ID)
 	spec, ok := a.cfg.Tools.Get(br.Call.Name)
 	flow := callFlow(spec, ok, br)
 	a.infoFlow.adopt(flow.results)
@@ -175,7 +182,10 @@ func (a *Agent) withScriptCalls(ctx context.Context, iter int, span *runtrace.Sp
 	}
 	h := &scriptHost{a: a, iter: iter, span: span, profile: profile}
 	all := a.cfg.Tools.All()
-	names := make(map[string]bool, len(all))
+	names := make(map[string]bool, len(all)+len(scriptNever))
+	for _, n := range scriptNever {
+		names[n] = false
+	}
 	for _, t := range all {
 		names[t.Name] = len(t.Returns) > 0
 	}
@@ -256,7 +266,7 @@ func (r *scriptRun) noted(ctx context.Context, br ToolCallResult) (string, bool)
 	if host != "" {
 		kv = append(kv, "host", host)
 	}
-	ToolFailed.Log(a.ev(ctx), kv...)
+	ToolFailed.Log(a.ev(event.WithToolCall(ctx, br.Call.ID)), kv...)
 	br.NotRun = true
 	r.keep(ctx, br)
 	return br.Result, true

@@ -5,6 +5,54 @@ Releases page.
 
 ## Unreleased
 
+- **Fixed: stopping Tenant with a dashboard page open took five seconds and looked like a
+  crash.** A page with a live stream (Chat, Logs, Approvals, Research) held `tenant serve`'s
+  stop for the whole 5-second budget, so the stores, the log book and the boot record were
+  not closed and the next start logged `system/3`, "The previous run ended unexpectedly".
+  Open pages are now disconnected the moment the stop begins, and reconnect when Tenant is
+  back; any other dashboard request gets 2 seconds to finish.
+- **Fixed: a tool call the data-flow check blocks was missing from the run record.** It is
+  now recorded as `denied`, whether the agent or a script made it. Log events for a tool
+  call (`turns/1101`, `turns/3101`) and for a data-flow approval now carry that call's own
+  id; for a script's call it ends in `.script-N`. The Logs page's Correlated tab marks the
+  calls a script made with "via script".
+- **An approval request shows what its detail leaves out.** A request to run a command now
+  ends with the folder it runs in, `In the folder …` or `In the default folder (none was
+  given)`, as a line of Tenant's own, so a line inside the command cannot pass for it; a
+  request to write, append to or edit a file says how many bytes are involved, and an edit
+  that changes every occurrence says so. It shows on the dashboard, in the terminal app
+  and on Discord, Telegram and iMessage, for this computer's requests; a request from a
+  fleet machine does not carry it yet. On Discord, Telegram and iMessage, hidden
+  characters in a request now show as markers such as `⟨U+202E⟩`, as on the dashboard.
+  What allow rules and saved answers match on is unchanged.
+- **Dashboard Chat: a New conversation button, and four fixes.** Under `tenant serve` the
+  Chat page has a **New conversation** button that does what `/clear` does in the terminal
+  app; it asks for a second click and is refused while the agent is answering. "Ran N
+  tools" now counts every card in the group, a script and each call it made included, and
+  the line names the tool that is still running, not the last one started; a `load_tool`
+  or `tool_search` call no longer stays "running…" after it finished. After Stop, the next
+  answer gets its own bubble; before, it was added to the stopped one. "Denied. Your
+  agent was told no." no longer stays under the next request.
+- **Fixed: the Tools page and `/tools` showed `tool_script` as on while `script_tools` was
+  off.** It is shown as off while the key is off for every provider, and a note on its row
+  names the key whenever the current model is not offered the tool. A script that calls
+  `tool_search` or `load_tool` is now told to call the tool directly, as the entry below
+  says, whether or not the turn offers them.
+- **Fixed: a cut file read did not say how big the file is.** When `os_read_file`
+  returns only part of a file, its note now gives the file's total size in bytes, for
+  example `…[read stopped before line 3982; the file is 305780 bytes; next_offset: 3982]`.
+  When a long result is cut again to fit the model's context, that note says the size it
+  gives is the result's, repeats the file's size, and says from which `next_offset` the
+  file goes on, so the model no longer takes one page for the whole file. A read on a
+  fleet machine gives no size: what a machine sends is unchanged.
+- **Fixed: a tool call with its arguments beside the tool's name was read as a call with
+  no arguments.** In the qwen text format, which the Claude Code backend uses, a model
+  sometimes writes `{"name": "os_python", "code": "…"}` with no `arguments` object; the
+  call reached the tool empty and was rejected for a missing argument, costing a model
+  call. Such a call now keeps its arguments, as does one that puts them under
+  `parameters` (qwen and GLM formats). A call that still arrives empty adds the key names
+  of what the model wrote, never the values, to the backend's debug line.
+
 - **Off by default: `tool_script`, a built-in script interpreter that calls Tenant's
   tools.** Set `script_tools: true` in `config.json`, or on a provider for its profile,
   and the model is offered `tool_script`, which runs a script in Starlark, a small

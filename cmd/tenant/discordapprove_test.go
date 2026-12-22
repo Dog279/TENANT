@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"tenant/internal/control"
+	"tenant/internal/model"
 	"tenant/internal/plugins/discord"
 )
 
@@ -52,6 +53,26 @@ func TestApprover_NonceApproveOnce(t *testing.T) {
 	}
 	if v, ok := waitBool(res, time.Second); !ok || !v {
 		t.Errorf("Confirm should approve on the matching nonce (got v=%v ok=%v)", v, ok)
+	}
+}
+
+func TestAskTextKeepsTheNoteAfterALongDetail(t *testing.T) {
+	ctx := model.WithAskNote(context.Background(), "In the folder /srv/app")
+	if got := askText(ctx, strings.Repeat("x", 900)); !strings.HasSuffix(got, "x…\nIn the folder /srv/app") || len(got) > 400 {
+		t.Errorf("a long command: %q", got)
+	}
+	if got := askText(context.Background(), " ls "); got != "ls" {
+		t.Errorf("no note: %q", got)
+	}
+}
+
+func TestAskTextMarksHiddenCharacters(t *testing.T) {
+	ctx := model.WithAskNote(context.Background(), "In the folder /srv/\u202egpj")
+	if got, want := askText(ctx, "rm\u200b x\u2028ls\u2028"), "rm⟨U+200B⟩ x⟨U+2028⟩ls⟨U+2028⟩\nIn the folder /srv/⟨U+202E⟩gpj"; got != want {
+		t.Errorf("askText = %q, want %q", got, want)
+	}
+	if got := askText(ctx, strings.Repeat("\u200b", 900)); len([]rune(got)) > 400 || !strings.HasSuffix(got, "gpj") {
+		t.Errorf("hidden characters outgrow the card: %d characters", len([]rune(got)))
 	}
 }
 

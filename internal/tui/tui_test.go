@@ -386,6 +386,7 @@ func TestRenderToolList_GroupedReadable(t *testing.T) {
 		{Name: "sql_query", Plugin: "sql", Enabled: true},
 		{Name: "sql_exec", Plugin: "sql", Enabled: false},
 		{Name: "os_sysinfo", Plugin: "os", Enabled: true},
+		{Name: "tool_script", Plugin: "script", Note: "needs a key"},
 	}}}}
 	plain, styled := m.renderToolList()
 
@@ -397,6 +398,9 @@ func TestRenderToolList_GroupedReadable(t *testing.T) {
 	}
 	if !strings.Contains(plain, "sql (1/2 on)") || !strings.Contains(plain, "os (1/1 on)") {
 		t.Fatalf("missing per-plugin counts:\n%s", plain)
+	}
+	if !strings.Contains(plain, "script (0/1 on)") || !strings.Contains(plain, "○ tool_script (needs a key)") {
+		t.Fatalf("a tool's note is not beside it:\n%s", plain)
 	}
 	if stripANSI(styled) != plain {
 		t.Fatalf("styled visible text != plain:\nplain=%q\nvis=%q", plain, stripANSI(styled))

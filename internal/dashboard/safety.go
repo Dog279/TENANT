@@ -35,6 +35,7 @@ type SafetyFacts struct {
 
 type ApprovalItem struct {
 	ID, Category, Title, Action, Detail string
+	Note                                string
 	From                                string
 	Machine                             string
 	Waited                              string
@@ -130,7 +131,7 @@ func (s *Server) queue() approvalQueue {
 	})
 	for _, p := range pending {
 		it := ApprovalItem{
-			ID: p.ID, Category: p.Category, Action: p.Action, Detail: p.Detail,
+			ID: p.ID, Category: p.Category, Action: p.Action, Detail: p.Detail, Note: p.Note,
 			Waited: waited(p.AgeSecs), Can: can[p.Category],
 			Lines:      strings.Count(p.Detail, "\n") + 1,
 			Pairing:    p.Category == "pairing",
@@ -388,8 +389,10 @@ func (s *Server) handleSafetyDecide(w http.ResponseWriter, r *http.Request) {
 	id, decision := r.PathValue("id"), r.FormValue("decision")
 	var msg, errMsg string
 	it, found := ApprovalItem{}, false
+	shown := map[string]bool{}
 	if s.approvals != nil {
 		for _, x := range s.queue().Items {
+			shown[x.ID] = true
 			if x.ID == id {
 				it, found = x, true
 			}
@@ -415,6 +418,9 @@ func (s *Server) handleSafetyDecide(w http.ResponseWriter, r *http.Request) {
 	}
 	q := s.queue()
 	q.Msg, q.Err = msg, errMsg
+	if slices.ContainsFunc(q.Items, func(x ApprovalItem) bool { return !shown[x.ID] }) {
+		q.Msg = ""
+	}
 	part, err := s.renderQueue("approvalq", q)
 	if err != nil {
 		RenderFailed.Log(r.Context(), "page", "approvalq", "err", err)

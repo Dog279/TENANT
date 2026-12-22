@@ -190,6 +190,7 @@ func (s *Server) mountSSR(mux *http.ServeMux) {
 	mux.HandleFunc("POST /chat/send", s.handleChatSend)
 	mux.HandleFunc("POST /chat/interject", s.handleChatInterject)
 	mux.HandleFunc("POST /chat/stop", s.handleChatStop)
+	mux.HandleFunc("POST /chat/clear", needConfirm(nil, s.handleChatClear))
 
 	mux.HandleFunc("POST /memory/soul/edit", s.handleMemorySoulEditForm)
 	mux.HandleFunc("POST /memory/facts/resolve", s.handleMemoryResolveForm)

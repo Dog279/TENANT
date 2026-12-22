@@ -153,7 +153,15 @@ func (s *Service) SysInfo() string {
 	return b.String()
 }
 
-func (s *Service) ReadFile(path string, offset, limit int, vet func(fs.FileInfo) error) (string, error) {
+type plainPagesKey struct{}
+
+func WithPlainPages(ctx context.Context) context.Context {
+	return context.WithValue(ctx, plainPagesKey{}, true)
+}
+
+func plainPages(ctx context.Context) bool { v, _ := ctx.Value(plainPagesKey{}).(bool); return v }
+
+func (s *Service) ReadFile(path string, offset, limit int, sized bool, vet func(fs.FileInfo) error) (string, error) {
 	if strings.TrimSpace(path) == "" {
 		return "", fmt.Errorf("osys: file path required")
 	}
@@ -162,14 +170,18 @@ func (s *Service) ReadFile(path string, offset, limit int, vet func(fs.FileInfo)
 		return "", fmt.Errorf("osys: read %s: %w", path, err)
 	}
 	defer f.Close()
-	out, err := readLines(f, offset, limit, maxFileBytes)
+	size := ""
+	if fi, err := f.Stat(); sized && err == nil && fi.Mode().IsRegular() && fi.Size() > 0 {
+		size = fmt.Sprintf(" the file is %d bytes;", fi.Size())
+	}
+	out, err := readLines(f, offset, limit, maxFileBytes, size)
 	if err != nil {
 		return "", fmt.Errorf("osys: read %s: %w", path, err)
 	}
 	return out, nil
 }
 
-func readLines(r io.Reader, offset, limit, budget int) (string, error) {
+func readLines(r io.Reader, offset, limit, budget int, size string) (string, error) {
 	if offset < 1 {
 		offset = 1
 	}
@@ -189,10 +201,10 @@ func readLines(r io.Reader, offset, limit, budget int) (string, error) {
 			switch {
 			case taken == 0 && len(raw) > budget:
 				b.WriteString(clip(string(raw), budget))
-				fmt.Fprintf(&b, "\n…[line %d is longer than one page; next_offset: %d]", line, line+1)
+				fmt.Fprintf(&b, "\n…[line %d is longer than one page;%s next_offset: %d]", line, size, line+1)
 				return b.String(), nil
 			case (limit > 0 && taken == limit) || b.Len()+len(raw) > budget:
-				fmt.Fprintf(&b, "…[read stopped before line %d; next_offset: %d]", line, line)
+				fmt.Fprintf(&b, "…[read stopped before line %d;%s next_offset: %d]", line, size, line)
 				return b.String(), nil
 			}
 			b.Write(raw)

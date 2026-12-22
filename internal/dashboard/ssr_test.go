@@ -237,6 +237,14 @@ func TestSSR_ToolToggleURLEscapesName(t *testing.T) {
 	}
 }
 
+func TestAToolsNoteIsOnItsRow(t *testing.T) {
+	s, ft := ssrServer()
+	ft.tools = append(ft.tools, ToolInfo{Name: "tool_script", Plugin: "script", Note: "needs a key"})
+	if body := get(t, s, "/tools").Body.String(); !strings.Contains(body, `<span class="dim">needs a key</span>`) {
+		t.Fatalf("the Tools page does not show a tool's note:\n%s", body)
+	}
+}
+
 func TestPatchElements_NoBareCR(t *testing.T) {
 	got := string(patchElements("#x", "append", "a\rb\r\nc"))
 	if strings.Contains(got, "\r") {

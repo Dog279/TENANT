@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"regexp"
 	"runtime/debug"
 	"slices"
 	"sort"
@@ -1596,10 +1597,7 @@ func contextView(content string, maxTokens int, sensitive bool, recallID string)
 	}
 	cut := cutPoint(content, limit)
 	body = content[:cut]
-	shown := fmt.Sprintf("%d of %d bytes shown", cut, len(content))
-	if strings.HasSuffix(body, "\n") {
-		shown += fmt.Sprintf(", through line %d of this result", strings.Count(body, "\n"))
-	}
+	shown := shownPart(content, cut)
 	if recallID != "" {
 		readOn := fmt.Sprintf("%s. To read on: recall(call_id=%q, offset=%d).", shown, recallID, cut)
 		if byTokens {
@@ -1613,6 +1611,23 @@ func contextView(content string, maxTokens int, sensitive bool, recallID string)
 	}
 	return body, fmt.Sprintf("\n…[truncated: sensitive tool result exceeded %d bytes (%s). Request a specific section to see the rest.]",
 		infoFlowMaxResultBytes, shown)
+}
+
+var filePageNote = regexp.MustCompile(`…\[(?:read stopped before line \d{1,9}|line \d{1,9} is longer than one page);(?: the file is (\d{1,19}) bytes;)? next_offset: (\d{1,9})\]$`)
+
+func shownPart(content string, cut int) string {
+	shown := fmt.Sprintf("%d of this result's %d bytes shown", cut, len(content))
+	if strings.HasSuffix(content[:cut], "\n") {
+		shown += fmt.Sprintf(", through its line %d", strings.Count(content[:cut], "\n"))
+	}
+	if m := filePageNote.FindStringSubmatch(content[max(0, len(content)-160):]); m != nil {
+		size := ""
+		if m[1] != "" {
+			size = "is " + m[1] + " bytes and "
+		}
+		shown += fmt.Sprintf("; the file %sgoes on past this result at next_offset %s", size, m[2])
+	}
+	return shown
 }
 
 func resultLimit(maxTokens int, sensitive bool) (limit int, byTokens bool) {
