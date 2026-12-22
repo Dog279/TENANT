@@ -94,8 +94,7 @@ type mcpPageData struct {
 
 func (s *Server) handleMCPPage(w http.ResponseWriter, r *http.Request) {
 	d := s.mcpData()
-	d.Err = r.URL.Query().Get("err")
-	d.Msg = r.URL.Query().Get("msg")
+	d.Msg, d.Err = issuedFlash(r.URL.Query())
 	s.render(w, s.tmpl.mcp, d)
 }
 

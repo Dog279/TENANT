@@ -285,7 +285,7 @@ func (s *Server) handleFleetGroupPage(w http.ResponseWriter, r *http.Request) {
 		redirectFlash(w, r, "/fleet", "", fleetNoGroup)
 		return
 	}
-	d.Msg, d.Err = r.URL.Query().Get("msg"), r.URL.Query().Get("err")
+	d.Msg, d.Err = issuedFlash(r.URL.Query())
 	s.render(w, s.tmpl.fleet, d)
 }
 

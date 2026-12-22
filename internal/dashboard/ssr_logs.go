@@ -116,7 +116,8 @@ func (s *Server) handleLogsComponents(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) renderLogs(w http.ResponseWriter, r *http.Request, mode string, v url.Values, sel uint64) {
-	d := logsData{layoutData: layoutData{Title: "Logs", Page: "logs"}, Mode: mode, Sel: sel, Msg: v.Get("msg"), Err: v.Get("err")}
+	d := logsData{layoutData: layoutData{Title: "Logs", Page: "logs"}, Mode: mode, Sel: sel}
+	d.Msg, d.Err = issuedFlash(v)
 	h, st := s.logbookStore()
 	if st == nil {
 		s.render(w, logsTmpl, d)
@@ -945,7 +946,7 @@ func (s *Server) handleLogsDeleteView(w http.ResponseWriter, r *http.Request) {
 		s.logsDone(w, r, url.Values{"view": {name}}, "", err, nil)
 		return
 	}
-	http.Redirect(w, r, "/logs?"+url.Values{"msg": {"Deleted the view " + name + "."}}.Encode(), http.StatusSeeOther)
+	redirectFlash(w, r, "/logs", "Deleted the view "+name+".", "")
 }
 
 type logsLevels struct{ Bad, Warn, All int64 }

@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"strings"
@@ -99,10 +100,8 @@ func (s *Server) integrationsData(ctx context.Context) integrationsPageData {
 
 func (s *Server) handleIntegrationsPage(w http.ResponseWriter, r *http.Request) {
 	d := s.integrationsData(r.Context())
-	if d.Err == "" {
-		d.Err = r.URL.Query().Get("err")
-	}
-	d.Msg = r.URL.Query().Get("msg")
+	msg, errMsg := issuedFlash(r.URL.Query())
+	d.Msg, d.Err = msg, cmp.Or(d.Err, errMsg)
 	s.render(w, s.tmpl.integrations, d)
 }
 

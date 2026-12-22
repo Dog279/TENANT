@@ -52,8 +52,7 @@ type skillsPageData struct {
 
 func (s *Server) handleSkillsPage(w http.ResponseWriter, r *http.Request) {
 	d := s.skillsData()
-	d.Err = r.URL.Query().Get("err")
-	d.Msg = r.URL.Query().Get("msg")
+	d.Msg, d.Err = issuedFlash(r.URL.Query())
 	s.render(w, s.tmpl.skills, d)
 }
 

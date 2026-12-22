@@ -224,7 +224,7 @@ func TestMemory_InlineChanges(t *testing.T) {
 		"/memory/facts/valid?fact=1&valid=false":                                "/memory/facts/1?msg=Marked+no+longer+true.",
 		"/memory/facts/delete?fact=1&back=https%3A%2F%2Fevil.example":           "/memory/facts?removed=1&msg=Fact+removed.",
 	} {
-		if loc := sendForm(s.Handler(), http.MethodPost, path, nil, nil).Header().Get("Location"); loc != want {
+		if loc := plainLoc(sendForm(s.Handler(), http.MethodPost, path, nil, nil)); loc != want {
 			t.Errorf("a plain %s went to %q, want %q", path, loc, want)
 		}
 	}

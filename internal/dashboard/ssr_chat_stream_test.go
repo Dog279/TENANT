@@ -329,27 +329,6 @@ func TestChatStream_AResultAloneIsCountedOnce(t *testing.T) {
 	}
 }
 
-func TestChatStream_StartSweepsStaleLiveElements(t *testing.T) {
-	sweep := newChatStream().start()
-	if len(sweep) != 5 {
-		t.Fatalf("sweep = %d patches", len(sweep))
-	}
-	for i, sel := range []string{"#chat-cur", "#chat-thinking", deadRuns, "details.tool.running", ".toolrun-fold .pill.run"} {
-		if p := string(sweep[i]); !strings.Contains(p, "mode remove") || !strings.Contains(p, "selector "+sel) {
-			t.Errorf("sweep %d = %q, want remove %s", i, p, sel)
-		}
-	}
-	rec := openEvents(t, New(Config{}, nil, &fakeTools{}, nil, agent.NewBroker(0), nil), "/events")
-	out := streamed(t, rec, "the opening sweep", func(s string) bool { return strings.Contains(s, "selector details.tool.running") }, nil)
-	if strings.Index(out, "selector #chat-cur") > strings.Index(out, "selector details.tool.running") {
-		t.Errorf("the sweep should open the stream:\n%s", out)
-	}
-	only := openEvents(t, New(Config{}, nil, &fakeTools{}, nil, agent.NewBroker(0), nil), "/events?only=approvals")
-	if s := streamed(t, only, "the approvals snapshot", func(s string) bool { return strings.Contains(s, "approval-queue") }, nil); strings.Contains(s, "details.tool.running") {
-		t.Error("the approvals-only stream must not touch the chat")
-	}
-}
-
 func TestAnswerBubble_RawHTMLIsText(t *testing.T) {
 	got := answerBubble("hi <script>alert(1)</script> [x](javascript:alert(1)) <b>bold</b>", "")
 	for _, bad := range []string{"<script", "javascript:", "<b>"} {
@@ -401,45 +380,6 @@ func TestChatPage_ShowsTranscript(t *testing.T) {
 	}
 	if b := get(t, mustServer(), "/chat").Body.String(); strings.Contains(b, "conversation so far") || !strings.Contains(b, `<div id="activity-rail" class="rail-lines"></div>`) {
 		t.Error("the page explains itself, or its activity rail does not start empty")
-	}
-}
-
-func TestChatStream_AReconnectCountsWhatIsLeft(t *testing.T) {
-	cs := newChatStream()
-	last := ""
-	send := func(kind agent.EventKind, id string, failed bool) string {
-		out := string(bytes.Join(cs.live(agent.Event{Kind: kind, Tool: "web_read", ToolCallID: id, IsErr: failed}), nil))
-		for line := range strings.Lines(out) {
-			if v, ok := strings.CutPrefix(line, "id: "); ok {
-				last = strings.TrimSpace(v)
-			}
-		}
-		return out
-	}
-	again := func() string { return string(bytes.Join(recount(last), nil)) }
-	send(agent.EventTurnStart, "", false)
-	send(agent.EventToolCall, "1", false)
-	if got := again(); got != "" {
-		t.Errorf("the sweep removes a run with nothing finished, so there is nothing to count: %s", got)
-	}
-	send(agent.EventToolCall, "2", false)
-	send(agent.EventToolResult, "1", false)
-	if got := again(); !strings.Contains(got, `class="toolrun-fold one"`) || !strings.Contains(got, `id="run-`+cs.tag+`-1-fold"`) {
-		t.Errorf("one card left: %s", got)
-	}
-	send(agent.EventToolResult, "2", true)
-	send(agent.EventToolCall, "3", false)
-	if got := again(); !strings.Contains(got, `id="run-`+cs.tag+`-1-sum">Ran 2 tools <span class="pill err">1 failed</span></summary>`) {
-		t.Errorf("two cards left, one failed: %s", got)
-	}
-	send(agent.EventFinal, "", false)
-	if send(agent.EventTurnEnd, "", false); last != "" {
-		t.Errorf("the run is over and the page still names it: %q", last)
-	}
-	for _, bad := range []string{"", "x", "run-abcdefgh-1.2", `run-abcdefgh-1.2.0"><img>`, "run-ABCDEFGH-1.2.0"} {
-		if got := recount(bad); got != nil {
-			t.Errorf("recount(%q) = %q", bad, got)
-		}
 	}
 }
 

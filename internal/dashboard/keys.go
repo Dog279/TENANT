@@ -68,8 +68,7 @@ func (s *Server) keysData() keysPageData {
 
 func (s *Server) handleKeysPage(w http.ResponseWriter, r *http.Request) {
 	d := s.keysData()
-	d.Msg = r.URL.Query().Get("msg")
-	d.Err = r.URL.Query().Get("err")
+	d.Msg, d.Err = issuedFlash(r.URL.Query())
 	s.render(w, s.tmpl.keys, d)
 }
 

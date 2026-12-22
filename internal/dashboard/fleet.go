@@ -399,7 +399,7 @@ func (s *Server) fleetData(r *http.Request, id string) fleetPageData {
 
 func (s *Server) handleFleetPage(w http.ResponseWriter, r *http.Request) {
 	d := s.fleetData(r, "")
-	d.Msg, d.Err = r.URL.Query().Get("msg"), r.URL.Query().Get("err")
+	d.Msg, d.Err = issuedFlash(r.URL.Query())
 	s.render(w, s.tmpl.fleet, d)
 }
 
@@ -409,7 +409,7 @@ func (s *Server) handleFleetMachinePage(w http.ResponseWriter, r *http.Request) 
 		redirectFlash(w, r, "/fleet", "", fleetGone)
 		return
 	}
-	d.Msg, d.Err = r.URL.Query().Get("msg"), r.URL.Query().Get("err")
+	d.Msg, d.Err = issuedFlash(r.URL.Query())
 	s.render(w, s.tmpl.fleet, d)
 }
 

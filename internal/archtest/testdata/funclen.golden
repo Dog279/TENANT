@@ -21,7 +21,7 @@ cmd/tenant/commands.go:cmdMemory 71
 cmd/tenant/commands.go:cmdOS 65
 cmd/tenant/commands.go:cmdOrchestrate 131
 cmd/tenant/commands.go:cmdSQL 66
-cmd/tenant/commands.go:cmdTUI 785
+cmd/tenant/commands.go:cmdTUI 784
 cmd/tenant/commands.go:cmdToolTest 70
 cmd/tenant/commands.go:cmdWeb 74
 cmd/tenant/commands.go:cmdWiki 95
@@ -76,7 +76,7 @@ cmd/tenant/sandboxredteam.go:sandboxRedteam 83
 cmd/tenant/securityaudit.go:evaluateSecurityAudit 107
 cmd/tenant/securityaudit.go:printSecurityAudit 65
 cmd/tenant/securityaudit_logbook.go:scanLogSecrets 67
-cmd/tenant/serve.go:serveOnce 527
+cmd/tenant/serve.go:serveOnce 526
 cmd/tenant/serve_subsystems.go:buildServeIMessage 85
 cmd/tenant/serve_subsystems.go:buildServeImprove 83
 cmd/tenant/serve_subsystems.go:buildServeRelay 68
@@ -107,9 +107,9 @@ internal/dashboard/agents.go:Server.handleAgentEdit 74
 internal/dashboard/overview.go:ovChartOf 73
 internal/dashboard/overview.go:ovSummarize 66
 internal/dashboard/rest_logs.go:Server.handleLogWrite 70
-internal/dashboard/ssr_chat.go:Server.handleEventsSSE 80
-internal/dashboard/ssr_chat.go:Server.transcriptHTML 70
+internal/dashboard/ssr_chat.go:Server.handleEventsSSE 61
 internal/dashboard/ssr_chat.go:chatStream.chatPatches 74
+internal/dashboard/ssr_chat.go:transcriptCards 70
 internal/dashboard/ssr_fact.go:Server.memFactView 106
 internal/dashboard/ssr_fact.go:Server.mountFactInspectorREST 66
 internal/dashboard/ssr_logs.go:Server.logsDetailView 69

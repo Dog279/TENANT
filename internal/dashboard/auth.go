@@ -76,8 +76,7 @@ func dropForeignFlash(r *http.Request) {
 	if !q.Has("msg") && !q.Has("err") {
 		return
 	}
-	q.Del("msg")
-	q.Del("err")
+	dropFlash(q)
 	r.URL.RawQuery = q.Encode()
 	r.Form = nil
 }

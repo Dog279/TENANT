@@ -296,7 +296,7 @@ func TestExistingPages_States(t *testing.T) {
 			case "/memory/facts/1":
 				s = New(Config{}, nil, nil, &inspFake{detail: sampleDetail()}, nil, nil)
 			}
-			body := get(t, s, c.route+"?msg=Saved.&err=Nope.").Body.String()
+			body := get(t, s, issued(c.route+"?msg=Saved.&err=Nope.")).Body.String()
 			if !strings.Contains(body, errBar) || (c.flash && !strings.Contains(body, okBar)) {
 				t.Errorf("%s: the flash doesn't show with its roles", c.route)
 			}

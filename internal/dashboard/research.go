@@ -157,11 +157,12 @@ const researchHistoryLimit = 50
 const researchQuestionMax = 2000
 
 func (s *Server) researchData(r *http.Request) researchPageData {
+	msg, errMsg := issuedFlash(r.URL.Query())
 	return researchPageData{
 		layoutData: layoutData{Title: "Research", Page: "research"},
 		Configured: s.research != nil,
-		Msg:        r.URL.Query().Get("msg"),
-		Err:        r.URL.Query().Get("err"),
+		Msg:        msg,
+		Err:        errMsg,
 	}
 }
 

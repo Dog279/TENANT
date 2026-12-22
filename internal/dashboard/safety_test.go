@@ -627,7 +627,7 @@ func TestSafety_States(t *testing.T) {
 		{"error", "/safety?err=Nope.", withQ, `<div class="banner err" role="alert">Nope.</div>`},
 		{"success", "/safety?msg=Saved.", withQ, `<div class="banner ok" role="status">Saved.</div>`},
 	} {
-		if body := get(t, tc.s, tc.path).Body.String(); !strings.Contains(body, tc.want) {
+		if body := get(t, tc.s, issued(tc.path)).Body.String(); !strings.Contains(body, tc.want) {
 			t.Errorf("%s: lacks %s", tc.state, tc.want)
 		}
 	}

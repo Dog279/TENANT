@@ -67,7 +67,7 @@ func (s *Server) handleAgentsPage(w http.ResponseWriter, r *http.Request) {
 		s.formReply(w, r, "/agents", "", d.LoadErr, func() (string, error) { return part(s.tmpl.agents, "agent-edit", d) })
 		return
 	}
-	d.Msg, d.Err = q.Get("msg"), q.Get("err")
+	d.Msg, d.Err = issuedFlash(q)
 	s.render(w, s.tmpl.agents, d)
 }
 

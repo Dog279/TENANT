@@ -1,11 +1,15 @@
 package dashboard
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -13,6 +17,8 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"tenant/internal/agent"
+	"tenant/internal/memory/working"
+	"tenant/internal/model"
 )
 
 type clearRunner struct {
@@ -83,17 +89,9 @@ func TestChatNewConversationInChrome(t *testing.T) {
 	s := harnessServer(t, Config{Addr: "127.0.0.1:0", Auth: GenerateToken()}, populated, c)
 	ctx, _ := chromeSignedIn(t, s, 1280, 700, "/chat")
 	const log = `document.getElementById('chat-log')`
-	run1 := func(id, cards string) string {
-		return log + `.insertAdjacentHTML('beforeend', '<div class="toolrun" id="` + id + `"><div class="toolrun-body">` + cards + `</div></div>')`
-	}
-	const running, done = `<details class="tool running"></details>`, `<details class="tool"></details>`
-	var dead string
 	err := run(ctx,
 		chromedp.WaitReady(`#chat-new summary`, chromedp.ByQuery),
-		chromedp.Evaluate(run1("dead", running+running), nil),
-		chromedp.Evaluate(run1("half", done+running), nil),
-		chromedp.Evaluate(run1("whole", done), nil),
-		chromedp.Evaluate(`[...document.querySelectorAll('`+deadRuns+`')].map(e => e.id).join()`, &dead),
+		chromedp.Evaluate(log+`.insertAdjacentHTML('beforeend', '<div class="msg">old</div>')`, nil),
 		chromedp.Focus(`#chat-new summary`, chromedp.ByQuery),
 		chromedp.SendKeys(`#chat-new summary`, "\r", chromedp.ByQuery),
 		chromedp.WaitVisible(`#chat-new button[type=submit]`, chromedp.ByQuery),
@@ -104,8 +102,8 @@ func TestChatNewConversationInChrome(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new conversation by keyboard: %v", err)
 	}
-	if dead != "dead" || c.cleared != 1 {
-		t.Errorf("runs swept on reconnect = %q, want only the one with nothing finished; cleared %d", dead, c.cleared)
+	if c.cleared != 1 {
+		t.Errorf("cleared %d", c.cleared)
 	}
 }
 
@@ -116,7 +114,7 @@ func TestChatClearReachesEveryOpenPage(t *testing.T) {
 	const wiped = "data: mode inner\ndata: selector #chat-log:not(:has(#conv-conv1))\n"
 	open := openEvents(t, s, "/events")
 	only := openEvents(t, s, "/events?only=approvals")
-	streamed(t, open, "the opening sweep", func(out string) bool { return strings.Contains(out, "details.tool.running") }, nil)
+	streamed(t, open, "the queue", func(out string) bool { return strings.Contains(out, "approval-queue") }, nil)
 	if out := open.String(); strings.Contains(out, "mode inner") {
 		t.Errorf("a page is emptied with nothing cleared:\n%s", out)
 	}
@@ -140,58 +138,280 @@ func TestChatStream_AClearEndsWhatWasOpen(t *testing.T) {
 	cs := newChatStream()
 	cs.patches(agent.Event{Kind: agent.EventToolCall, Tool: "a", ToolCallID: "1"})
 	cs.patches(agent.Event{Kind: agent.EventToken, Text: "old"})
-	cs.sync("new")
+	cs.sync("new", 0)
 	if cs.run != nil || cs.open || cs.cur.Len() != 0 {
 		t.Errorf("the old conversation's state is still there: %+v", cs)
 	}
-	if got := cs.sync("new"); got != nil {
+	if got := cs.sync("new", 0); got != nil {
 		t.Errorf("the same conversation again: %q", got)
 	}
 }
 
+type liveChat struct {
+	clearRunner
+	mu   sync.Mutex
+	msgs []working.Message
+}
+
+func (l *liveChat) add(ms ...working.Message) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, m := range ms {
+		m.Timestamp = time.Now()
+		l.msgs = append(l.msgs, m)
+	}
+}
+
+func (l *liveChat) transcript() []working.Message {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.msgs)
+}
+
+func (l *liveChat) clear() {
+	l.mu.Lock()
+	l.msgs = nil
+	l.mu.Unlock()
+	l.clearRunner.clear()
+}
+
+func liveChatServer() (*Server, *liveChat) {
+	l := &liveChat{}
+	s := New(Config{}, l, &fakeTools{}, nil, agent.NewBroker(0), nil)
+	s.SetTranscript(l.transcript)
+	return s, l
+}
+
+func asks(ids ...string) working.Message {
+	m := working.Message{Role: "assistant"}
+	for _, id := range ids {
+		m.ToolCalls = append(m.ToolCalls, model.ToolCall{ID: id, Name: "web_read", Arguments: json.RawMessage(`{}`)})
+	}
+	return m
+}
+
+func got(id string) working.Message {
+	return working.Message{Role: "tool", ToolCallID: id, Content: "page of " + id}
+}
+
+func call(id string) agent.Event {
+	return agent.Event{Kind: agent.EventToolCall, Tool: "web_read", ToolCallID: id, Args: "{}"}
+}
+
+func done(id string) agent.Event {
+	return agent.Event{Kind: agent.EventToolResult, Tool: "web_read", ToolCallID: id, Args: "{}", Result: "page of " + id}
+}
+
+func TestChatReconnectShowsWhatAReloadWould(t *testing.T) {
+	s, l := liveChatServer()
+	l.add(working.Message{Role: "user", Content: "go"}, asks("a", "b"), got("a"))
+	ch := make(chan agent.Event, 8)
+	cs := newChatStream()
+	all := func(ps [][]byte) string { return string(bytes.Join(ps, nil)) }
+	send := func(ev agent.Event) string { return all(s.chatEvent(cs, ch, ev)) }
+
+	ch <- done("a")
+	first := all(s.openChat(cs, ch, "run-abcdefgh-1.2.0"))
+	if !strings.Contains(first, "mode inner\ndata: selector #chat-log\n") || strings.Count(first, "page of a") != 1 {
+		t.Fatalf("the call that finished while the page was away is not on it once:\n%s", first)
+	}
+	running := `<details class="tool running" id="tool-` + cs.cardID("b") + `"`
+	if strings.Count(first, running) != 1 || strings.Contains(first, `id="tool-b"`) {
+		t.Errorf("the call still running is not on the page once:\n%s", first)
+	}
+	if out := send(<-ch); strings.Contains(out, "page of a") {
+		t.Errorf("a result queued before the log was read is drawn twice: %s", out)
+	}
+	if out := send(call("b")); strings.Contains(out, "<details") {
+		t.Errorf("the running call is drawn twice: %s", out)
+	}
+	if out := send(done("b")); !strings.Contains(out, `id="tool-`+cs.cardID("b")+`"`) || strings.Contains(out, "selector #chat-log") {
+		t.Errorf("the result does not settle the running card: %s", out)
+	}
+	l.add(got("b"), working.Message{Role: "assistant", Content: "Both read."})
+
+	late := newChatStream()
+	s.openChat(late, ch, "")
+	if out := all(s.chatEvent(late, ch, agent.Event{Kind: agent.EventFinal, Text: "Both read."})); strings.Contains(out, "bubble") {
+		t.Errorf("an answer already in the log is drawn again: %s", out)
+	}
+
+	send(agent.Event{Kind: agent.EventFinal, Text: "Both read."})
+	end := send(agent.Event{Kind: agent.EventTurnEnd})
+	i := strings.Index(end, "id: ")
+	if i != 0 && (i < 0 || end[i-1] != '\n') {
+		t.Fatalf("the turn's end does not name the page's position: %s", end)
+	}
+	mark, _, _ := strings.Cut(end[i+len("id: "):], "\n")
+	if again := s.openChat(newChatStream(), ch, mark); again != nil {
+		t.Errorf("a page that missed nothing is redrawn: %q", again)
+	}
+	l.add(working.Message{Role: "user", Content: "more"})
+	if again := all(s.openChat(newChatStream(), ch, mark)); !strings.Contains(again, "more") {
+		t.Errorf("a page that missed a message is not redrawn: %s", again)
+	}
+}
+
+func TestChatReconnectSettlesACallWhoseResultItMissed(t *testing.T) {
+	s, l := liveChatServer()
+	l.add(working.Message{Role: "user", Content: "go"}, asks("a"))
+	ch := make(chan agent.Event, 8)
+	cs := newChatStream()
+	s.openChat(cs, ch, "")
+	l.add(got("a"), working.Message{Role: "assistant", Content: "Read."})
+	out := string(bytes.Join(s.chatEvent(cs, ch, agent.Event{Kind: agent.EventTurnEnd, Duration: time.Second, Tools: time.Second}), nil))
+	if !strings.Contains(out, "mode inner") || !strings.Contains(out, "page of a") || strings.Contains(out, "running…") || strings.Index(out, "turn 1s") < strings.Index(out, "page of a") {
+		t.Errorf("the card is left running after its turn: %s", out)
+	}
+}
+
+func TestChatPageThatFellBehindCatchesUpAtTheTurnsEnd(t *testing.T) {
+	s, l := liveChatServer()
+	ch := make(chan agent.Event, 2)
+	cs := newChatStream()
+	s.openChat(cs, ch, "")
+	ch <- call("a")
+	ch <- done("a")
+	s.chatEvent(cs, ch, <-ch)
+	s.chatEvent(cs, ch, <-ch)
+	l.add(working.Message{Role: "user", Content: "go"}, asks("a", "b"), got("a"), got("b"), working.Message{Role: "assistant", Content: "Both read."})
+	if out := string(bytes.Join(s.chatEvent(cs, ch, agent.Event{Kind: agent.EventTurnEnd}), nil)); !strings.Contains(out, "page of b") {
+		t.Errorf("a call whose events were dropped is still missing: %s", out)
+	}
+}
+
+func TestChatReconnectOverHTTPSendsTheLogBack(t *testing.T) {
+	s, l := liveChatServer()
+	l.add(working.Message{Role: "user", Content: "go"}, asks("a"), got("a"))
+	rec := openEvents(t, s, "/events")
+	streamed(t, rec, "the conversation so far", func(out string) bool { return strings.Contains(out, "page of a") }, nil)
+	only := openEvents(t, s, "/events?only=approvals")
+	if out := streamed(t, only, "the queue", func(out string) bool { return strings.Contains(out, "approval-queue") }, nil); strings.Contains(out, "#chat-log") {
+		t.Errorf("the approvals-only stream touches the chat: %s", out)
+	}
+}
+
+func TestChatEventFromBeforeAClearStaysOffTheNewPage(t *testing.T) {
+	s, l := liveChatServer()
+	l.clear()
+	ch := make(chan agent.Event, 8)
+	cs := newChatStream()
+	s.openChat(cs, ch, "")
+	send := func(ev agent.Event) string { return string(bytes.Join(s.chatEvent(cs, ch, ev), nil)) }
+	final := func(text string) agent.Event { return agent.Event{Kind: agent.EventFinal, Text: text} }
+
+	if out := send(final("before")); !strings.Contains(out, "selector #chat-log:has(#conv-conv1)\n") {
+		t.Errorf("a patch does not name the conversation it is for: %s", out)
+	}
+	ch <- agent.Event{Kind: agent.EventError, Text: "old trouble"}
+	ch <- agent.Event{Kind: agent.EventThinking}
+	l.clear()
+	out := send(final("late words"))
+	if !strings.Contains(out, "New conversation") || strings.Contains(out, "late words") {
+		t.Errorf("an old answer lands on the cleared page: %s", out)
+	}
+	for len(ch) > 0 {
+		if out := send(<-ch); strings.Contains(out, "selector #chat-log") {
+			t.Errorf("an old event lands on the cleared page: %s", out)
+		}
+	}
+	if out := send(agent.Event{Kind: agent.EventError, Text: "no model"}); !strings.Contains(out, "no model") {
+		t.Errorf("a new message's failure is dropped: %s", out)
+	}
+	send(agent.Event{Kind: agent.EventTurnStart})
+	if out := send(final("new words")); !strings.Contains(out, "new words") || !strings.Contains(out, "selector #chat-log:has(#conv-conv2)\n") {
+		t.Errorf("the new conversation's answer: %s", out)
+	}
+}
+
+func TestChatComponentAnswersToTheCallsOwnID(t *testing.T) {
+	cs := newChatStream()
+	for _, ev := range []agent.Event{
+		{Kind: agent.EventToolCall, Tool: "ui_render", ToolCallID: "f1", Args: formArgs},
+		{Kind: agent.EventToolResult, Tool: "ui_render", ToolCallID: "f1", Args: formArgs, Result: "shown"},
+	} {
+		out := string(bytes.Join(cs.patches(ev), nil))
+		if !strings.Contains(out, `$component='f1';`) || !strings.Contains(out, "data-bind:f_f1_total") || !strings.Contains(out, `id="tool-`+cs.cardID("f1")+`"`) {
+			t.Errorf("a live form posts an id the transcript does not know: %s", out)
+		}
+	}
+}
+
 func TestChatOtherTabAndReconnectInChrome(t *testing.T) {
-	c := &clearRunner{idle: true}
-	s := harnessServer(t, Config{Addr: "127.0.0.1:0", Auth: GenerateToken()}, populated, c)
+	l := &liveChat{}
+	l.idle = true
+	s := harnessServer(t, Config{Addr: "127.0.0.1:0", Auth: GenerateToken()}, populated, l)
+	s.SetTranscript(l.transcript)
+	l.add(working.Message{Role: "user", Content: "read three"})
 	ctx, _ := chromeSignedIn(t, s, 1280, 700, "/chat")
 	wait := func(js string) chromedp.Action {
 		return chromedp.Poll(js, nil, chromedp.WithPollingTimeout(10*time.Second))
 	}
+	do := func(fn func()) chromedp.Action {
+		return chromedp.ActionFunc(func(context.Context) error { fn(); return nil })
+	}
 	send := func(evs ...agent.Event) chromedp.Action {
-		return chromedp.ActionFunc(func(context.Context) error {
+		return do(func() {
 			for _, ev := range evs {
 				s.broker.Publish(ev)
 			}
-			return nil
 		})
 	}
-	call := func(id string) agent.Event {
-		return agent.Event{Kind: agent.EventToolCall, Tool: "web_read", ToolCallID: id}
-	}
-	done := func(id string) agent.Event {
-		return agent.Event{Kind: agent.EventToolResult, Tool: "web_read", ToolCallID: id}
-	}
-	const summary = `document.querySelector('.toolrun-fold summary')?.textContent`
-	const reconnect = `document.dispatchEvent(new Event('visibilitychange'))`
-	var before string
+	const (
+		log   = `document.getElementById('chat-log')`
+		cards = `document.querySelectorAll('#chat-log details.tool').length`
+		hide  = `Object.defineProperty(document, 'hidden', {value: true, configurable: true}); document.dispatchEvent(new Event('visibilitychange'))`
+		show  = `Object.defineProperty(document, 'hidden', {value: false, configurable: true}); document.dispatchEvent(new Event('visibilitychange'))`
+	)
+	text := func(want string) string { return log + `.textContent.includes('` + want + `')` }
+	form := asks()
+	form.ToolCalls = []model.ToolCall{{ID: "f1", Name: "ui_render", Arguments: json.RawMessage(formArgs)}}
+	var where string
+	step := func(name string) chromedp.Action { return do(func() { where = name }) }
 	err := run(ctx,
-		wait(`document.querySelector('.approvals, #approval-queue')?.children.length > 0`),
-		send(call("1"), call("2"), done("1"), done("2"), call("3")),
-		wait(summary+` === '3 tools web_read running…'`),
-		chromedp.Evaluate(summary, &before),
-		chromedp.Evaluate(reconnect, nil),
-		wait(summary+` === 'Ran 2 tools'`),
-		wait(`document.querySelectorAll('#chat-log details.tool').length === 2`),
-		chromedp.ActionFunc(func(context.Context) error { c.clear(); return nil }),
-		wait(`document.querySelectorAll('#chat-log .toolrun').length === 0 && document.getElementById('chat-log').textContent.includes('New conversation')`),
-		send(agent.Event{Kind: agent.EventFinal, Text: "after the clear"}),
-		wait(`document.getElementById('chat-log').textContent.includes('after the clear')`),
-		chromedp.Evaluate(reconnect, nil),
-		chromedp.ActionFunc(func(context.Context) error { time.Sleep(3 * streamEvery); return nil }),
-		send(call("4"), done("4")),
-		wait(`document.querySelectorAll('#chat-log details.tool').length === 1`),
-		wait(`document.getElementById('chat-log').textContent.includes('after the clear')`),
+		step("open"),
+		wait(`document.querySelector('#approval-queue')?.children.length > 0`),
+		do(func() { l.add(asks("1", "2", "3")) }),
+		send(call("1"), call("2"), done("1"), call("3")),
+		wait(cards+` === 3`),
+		chromedp.SendKeys(`#chat-input`, "half typed", chromedp.ByQuery),
+		step("a call finishes while the tab is hidden"),
+		chromedp.Evaluate(hide, nil),
+		chromedp.Sleep(3*streamEvery),
+		do(func() { l.add(got("1"), got("2")) }),
+		send(done("2")),
+		chromedp.Evaluate(show, nil),
+		wait(text("page of 2")+` && `+cards+` === 3 && document.querySelectorAll('#chat-log details.tool.running').length === 1`),
+		wait(`document.getElementById('chat-input').value === 'half typed'`),
+		step("the running call settles in place"),
+		do(func() { l.add(got("3")) }),
+		send(done("3")),
+		wait(cards+` === 3 && `+text("page of 3")+` && !document.querySelector('#chat-log .running')`),
+		step("a form keeps what was typed"),
+		do(func() { l.add(form) }),
+		send(agent.Event{Kind: agent.EventToolCall, Tool: "ui_render", ToolCallID: "f1", Args: formArgs}),
+		chromedp.WaitVisible(`#chat-log input[type=number]`, chromedp.ByQuery),
+		chromedp.SendKeys(`#chat-log input[type=number]`, "42", chromedp.ByQuery),
+		do(func() {
+			l.add(working.Message{Role: "tool", ToolCallID: "f1", Content: "shown"}, working.Message{Role: "assistant", Content: "Fill it in."})
+		}),
+		chromedp.Evaluate(hide, nil),
+		chromedp.Evaluate(show, nil),
+		wait(text("Fill it in.")+` && document.querySelectorAll('#chat-log input[type=number]').length === 1 && document.querySelector('#chat-log input[type=number]').value === '42'`),
+		step("nothing missed, nothing redrawn"),
+		send(agent.Event{Kind: agent.EventTurnEnd, Duration: time.Second, Tools: time.Second}),
+		wait(text("turn 1s")),
+		chromedp.Evaluate(hide, nil),
+		chromedp.Evaluate(show, nil),
+		chromedp.Sleep(5*streamEvery),
+		wait(text("turn 1s")),
+		step("a clear"),
+		do(l.clear),
+		wait(cards+` === 0 && `+text("New conversation")),
+		send(agent.Event{Kind: agent.EventFinal, Text: "late words"}, agent.Event{Kind: agent.EventTurnStart}, agent.Event{Kind: agent.EventFinal, Text: "after the clear"}),
+		wait(text("after the clear")+` && !`+text("late words")),
 	)
 	if err != nil {
-		t.Fatalf("summary before the reconnect %q: %v", before, err)
+		t.Fatalf("%s: %v", where, err)
 	}
 }
