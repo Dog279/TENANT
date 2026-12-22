@@ -1612,7 +1612,8 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 	run := beginRun(ctx, "tui")
 	warnSecretEnvironment(ctx, c.lc)
 	defer run.failed(&err)
-	onPanic := startBootRecord(hub, life, "tui")
+	tstats := newToolStats(c.dataDir, "tui")
+	onPanic := startBootRecord(hub, life, "tui", tstats.StartPersist(time.Minute))
 	defer onPanic()
 
 	sysCh := make(chan string, 64)
@@ -1858,13 +1859,11 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 	mainLocal.Add("skills", skillTool{st: skillStore, emb: skEmb, agentID: c.agent, tools: &mainTools})
 	mainLocal.Add("recall", &recallTool{episodic: st.episodic, semantic: st.semantic, archive: st.archive.Reader(), emb: skEmb, embedderID: embedderID, agentID: c.agent})
 	rt.addWebTool(mainLocal, c.agent)
-	tstats := newToolStats(c.dataDir, "tui")
 	mux.EnableStats(tstats)
 	mainLocal.EnableStats(tstats)
-	life.AddFunc(lifecycle.Record, "tool stats", tstats.StartPersist(time.Minute))
 	wireFleetTools()
 	mainTools = composite{shared: mux, local: mainLocal, budget: rt.budget, agentID: c.agent, refresh: fleetToolSync(mainLocal, mux),
-		router: router, scriptsSomewhere: c.scriptsSomewhereNow}
+		router: router, scriptsSomewhere: c.scriptsSomewhereNow, hardTurnsRouted: c.hardTurnsRoutedNow}
 
 	go func() {
 		cursor := 0

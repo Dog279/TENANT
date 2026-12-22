@@ -116,8 +116,9 @@ for the Windows task) has two speeds (TEN-499):
    90 s on macOS and Linux, 4 s for the Windows task, 120 s for the Windows service, 5 s hand-run)
    is a deadline on the staged shutdown: stop intake (peer listener → Discord relay →
    dashboard), drain the cut turn and any cron/improve job, close the stores, then record the stop (the
-   tool statistics, the boot record, the log book). The last fifth of the budget, at most one
-   second, is kept for that record. A step that outlives the rest of the budget is abandoned and
+   boot record, the log book, the tool statistics, in that order, so statistics that hang do
+   not cost the boot record). The last fifth of the budget, at most one second, is kept for
+   that record. A step that outlives the rest of the budget is abandoned and
    those after it are skipped, the stores included: an abandoned step may still be using a
    store, and using one that has been closed crashes the process. serve then exits non-zero and
    the `system` log names each abandoned (2021) and skipped (2022) step, with no "stopped

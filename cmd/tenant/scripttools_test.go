@@ -133,14 +133,23 @@ func TestToolListSaysWhenRecallIsGatedOff(t *testing.T) {
 	big.ID, big.ContextLength = "big", 200000
 	routed := big
 	routed.Role = plannerBigRole
+	off := &routeConfig{BigRole: "b"}
+	shadow, active, assist, one := *off, *off, *off, *off
+	shadow.Enabled, active.Enabled, assist.Enabled, one.Enabled = true, true, true, true
+	active.Mode, assist.Assist, one.Agents = "active", true, map[string]routeAgentConfig{"main": {Mode: "active"}}
 	for _, c := range []struct {
 		name          string
 		profiles      []model.Profile
+		route         *routeConfig
 		enabled, note bool
 	}{
-		{"a small context", []model.Profile{small}, false, true},
-		{"a large context", []model.Profile{big}, true, false},
-		{"a small context, hard turns routed to a large one", []model.Profile{small, routed}, true, true},
+		{"a small context", []model.Profile{small}, nil, false, true},
+		{"a large context", []model.Profile{big}, nil, true, false},
+		{"a small context, hard turns routed to a large one", []model.Profile{small, routed}, &active, true, true},
+		{"a large model on request", []model.Profile{small, routed}, &assist, true, true},
+		{"one agent routed", []model.Profile{small, routed}, &one, true, true},
+		{"a large model set and routing off", []model.Profile{small, routed}, off, false, true},
+		{"routing only watches", []model.Profile{small, routed}, &shadow, false, true},
 	} {
 		reg := model.NewEmptyRegistry()
 		for _, p := range c.profiles {
@@ -150,7 +159,11 @@ func TestToolListSaysWhenRecallIsGatedOff(t *testing.T) {
 		}
 		local := newToolMux()
 		local.Add("recall", &recallTool{})
-		tools := composite{local: local, router: model.NewRouter(reg, slog.New(slog.DiscardHandler))}
+		flags := &commonFlags{cfgDir: t.TempDir(), lc: &launchConfig{Provider: "a", Route: c.route, Providers: map[string]*providerConfig{"a": {}, "b": {Kind: "anthropic"}}}}
+		if err := flags.lc.Save(flags.cfgDir); err != nil {
+			t.Fatal(err)
+		}
+		tools := composite{local: local, router: model.NewRouter(reg, slog.New(slog.DiscardHandler)), hardTurnsRouted: flags.hardTurnsRoutedNow}
 		got := dashTools{tools}.ToolList()
 		if len(got) != 2 {
 			t.Fatalf("%s: %+v", c.name, got)

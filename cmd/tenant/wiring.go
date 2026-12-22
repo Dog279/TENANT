@@ -27,6 +27,7 @@ import (
 	"tenant/internal/model/backend/echo"
 	"tenant/internal/model/backend/vllm"
 	"tenant/internal/model/toolfmt"
+	"tenant/internal/route"
 	"tenant/internal/runtrace"
 	"tenant/internal/sandbox"
 )
@@ -657,11 +658,18 @@ func scriptToolsSomewhere(lc *launchConfig) bool {
 	return false
 }
 
-func (c *commonFlags) scriptsSomewhereNow() bool {
+func (c *commonFlags) launchNow() *launchConfig {
 	if lc, err := loadLaunchConfig(c.cfgDir); err == nil {
-		return scriptToolsSomewhere(lc)
+		return lc
 	}
-	return scriptToolsSomewhere(c.lc)
+	return c.lc
+}
+
+func (c *commonFlags) scriptsSomewhereNow() bool { return scriptToolsSomewhere(c.launchNow()) }
+
+func (c *commonFlags) hardTurnsRoutedNow() bool {
+	rc, err := resolveRouteConfig(c.launchNow())
+	return err == nil && rc.Enabled && (rc.Assist || rc.Mode != route.ModeShadow || len(rc.Agents) > 0)
 }
 
 func echoProfilesFor(c *commonFlags) []model.Profile {
