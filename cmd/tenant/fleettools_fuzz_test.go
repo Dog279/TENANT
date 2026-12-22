@@ -24,7 +24,7 @@ func TestFleetArgs(t *testing.T) {
 		{"fleet_process", `{"host":"web1","action":"wait","id":"a1b2c3","timeout":60}`, "os_process", `{"action":"wait","id":"a1b2c3","timeout":60}`, true},
 		{"fleet_process", `{"host":"web1","action":"kill","id":"a1b2c3"}`, "os_process", `{"action":"kill","id":"a1b2c3"}`, false},
 		{"fleet_process", `{"host":"web1","action":"write","id":"a1b2c3","input":"y"}`, "os_process", `{"action":"write","id":"a1b2c3","input":"y"}`, false},
-		{"fleet_read", `{"host":"web1","path":"/etc/hosts","offset":3,"limit":2}`, "os_read_file", `{"path":"/etc/hosts","offset":3,"limit":2}`, true},
+		{"fleet_read", `{"host":"web1","path":"/etc/hosts","offset":3,"limit":2}`, "os_read_file", `{"path":"/etc/hosts","offset":3,"limit":2,"sized":true}`, true},
 		{"fleet_list_dir", `{"host":"web1"}`, "os_list_dir", `{}`, true},
 		{"fleet_list_dir", `{"host":"web1","path":"C:\\Users"}`, "os_list_dir", `{"path":"C:\\Users"}`, true},
 		{"fleet_write", `{"host":"web1","path":"/tmp/x","content":""}`, "os_write_file", `{"path":"/tmp/x","content":""}`, false},
