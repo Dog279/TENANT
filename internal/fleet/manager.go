@@ -412,7 +412,7 @@ func (m *Manager) Call(ctx context.Context, id string, c Call) (Result, error) {
 	out := res.result(callID)
 	l.mu.Lock()
 	if asks.tooLong {
-		out.Text += "\n[fleet: the master refused, without asking the operator: " + tooLongToAsk + "]"
+		out.Text += "\n" + RefusedByMaster + tooLongToAsk + "]"
 	}
 	l.mu.Unlock()
 	return out, nil

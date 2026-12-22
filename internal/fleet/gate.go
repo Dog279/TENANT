@@ -223,7 +223,10 @@ func refusals(asked []AuditAsk) string {
 	return "\n" + RefusedByItself + strings.Join(said, ", ") + "]"
 }
 
-const RefusedByItself = "[fleet: this machine refused, without asking its master: "
+const (
+	RefusedByItself = "[fleet: this machine refused, without asking its master: "
+	RefusedByMaster = "[fleet: the master refused, without asking the operator: "
+)
 
 func setAudit(ctx context.Context, hash string) {
 	if a, _ := ctx.Value(askKey{}).(*asker); a != nil {

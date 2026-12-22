@@ -453,7 +453,7 @@ func TestTheMasterSaysWhyItRefusedAnOlderMachine(t *testing.T) {
 		t.Errorf("the older machine was told %+v", got)
 	}
 	c.reply(req, `{"text":"blocked: this command wasn't approved","is_error":true}`)
-	if res := soon(t, done, "the call to end"); !strings.HasPrefix(res.Text, "blocked: ") || !strings.Contains(res.Text, "too long to be shown whole for approval") || len(asked) != 0 {
+	if res := soon(t, done, "the call to end"); !strings.HasPrefix(res.Text, "blocked: ") || !strings.HasSuffix(res.Text, "\n"+RefusedByMaster+tooLongToAsk+"]") || len(asked) != 0 {
 		t.Errorf("the result is %q, and the operator was asked %d times", res.Text, len(asked))
 	}
 }

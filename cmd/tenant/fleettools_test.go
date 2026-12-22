@@ -1390,3 +1390,21 @@ func rigMachine(t *testing.T, r *fleetToolRig, id string) fleet.Machine {
 	}
 	return m
 }
+
+func TestTheFleetLogSaysWhoRefusedAndWhy(t *testing.T) {
+	const said = `command was not approved`
+	const long = "the request is over 8,188 bytes, too long to be shown whole for approval: make it shorter, for example by putting the script in a file first and running that]"
+	const machine, master = fleet.RefusedByItself + "os_exec (ceiling read)]", fleet.RefusedByMaster + long
+	for text, want := range map[string]string{
+		said:                                  strconv.Quote(said),
+		said + "\nexit 1":                     strconv.Quote(said),
+		said + "\n" + machine:                 strconv.Quote(machine),
+		said + "\n" + master:                  strconv.Quote(master),
+		said + "\n" + machine + "\n" + master: strconv.Quote(master) + " " + strconv.Quote(machine),
+		said + "\n" + machine + "\nmore":      strconv.Quote(said),
+	} {
+		if got := fleetWhyFailed(text); got != want {
+			t.Errorf("%q\nis logged as %s\nwant %s", text, got, want)
+		}
+	}
+}

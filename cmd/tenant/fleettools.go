@@ -676,7 +676,7 @@ func (t *fleetTarget) run(ctx context.Context, tool string, args json.RawMessage
 	case err != nil:
 		outcome = "not done: " + fleetShown(err.Error(), 200)
 	case res.IsError:
-		outcome = "the tool failed: " + fleetQuoteN(fleetWhyFailed(res.Text), 200)
+		outcome = "the tool failed: " + fleetWhyFailed(res.Text)
 	}
 	if err == nil {
 		t.turn.touch(t.m)
@@ -688,10 +688,18 @@ func (t *fleetTarget) run(ctx context.Context, tool string, args json.RawMessage
 
 func fleetWhyFailed(text string) string {
 	lines := strings.Split(strings.TrimSpace(text), "\n")
-	if last := strings.TrimSpace(lines[len(lines)-1]); strings.HasPrefix(last, fleet.RefusedByItself) {
-		return last
+	var why []string
+	for i := len(lines) - 1; i >= 0 && len(why) < 2; i-- {
+		line := strings.TrimSpace(lines[i])
+		if !strings.HasPrefix(line, fleet.RefusedByItself) && !strings.HasPrefix(line, fleet.RefusedByMaster) {
+			break
+		}
+		why = append(why, fleetQuoteN(line, 300))
 	}
-	return strings.TrimSpace(lines[0])
+	if len(why) > 0 {
+		return strings.Join(why, " ")
+	}
+	return fleetQuoteN(strings.TrimSpace(lines[0]), 200)
 }
 
 func fleetCallWhat(args json.RawMessage) string {
