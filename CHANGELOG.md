@@ -5,6 +5,45 @@ Releases page.
 
 ## Unreleased
 
+- **Fixed: `tenant serve | tee file` could end without a clean stop.** Ctrl-C also ends
+  `tee`, and serve was killed the next time it printed, before any stop step ran, so the
+  next start logged `system/3`. `tenant serve` and `tenant child run` now carry on when
+  their output closes, and stop properly. Commands that only print, such as `tenant logs`,
+  still end on a closed pipe.
+- **Fixed: a stop that ran out of time was reported at the next start as an unexpected
+  end.** The last fifth of the stop budget, at most one second, is now kept for a final
+  `record` stage that writes the tool statistics, the log book and the boot record. The
+  `system` log still names every step that was abandoned or skipped, and serve still exits
+  with an error.
+- **Approval requests show and record more.** A request from a fleet machine now carries
+  the machine's folder or size line, marked `The machine says:`; an older master or
+  machine keeps working without it. A request to type into or stop a background process
+  names the process and shows what will be typed. A request to run Python code ends with a
+  line of Tenant's own about the runner it uses, and a request to run a command again
+  outside the sandbox names the folder that run really uses. The Security log's approval
+  events (4101 to 4105) and the run record now hold the line shown beside a request;
+  `runs.redact_tool_bodies` drops it from the run record.
+- **Approval cards on chat services are harder to mislead.** On Discord the request and
+  Tenant's own line are shown in code blocks, so markdown in a command cannot hide or
+  restyle part of it. On Discord, Telegram and iMessage a long request now shows its
+  start, its end and how many characters are missing, and a long run of spaces shows as a
+  count such as `⟨5000 spaces⟩`.
+- **Tool lists show the recall tools as off when the model's context is too small for
+  them.** The Tools page, `/tools` and skill search give the reason, as they do for
+  `tool_script`, and `GET /api/tools` carries it in `note`. Whether `script_tools` is on
+  for another provider is now read when the list is built, not once at start.
+- **Dashboard Chat: a clear reaches every open page.** A new conversation, started from
+  the button or with `/clear`, empties every open Chat page, a hidden tab when it is shown
+  again, and drops a message that was queued to interrupt the old conversation. The count
+  on a folded group of tool calls stays right after the page reconnects. A stopped answer
+  with no text leaves no empty bubble. Turning the dashboard off closes its `/ws` socket
+  too, and a model server that was being added is still saved.
+- **Tool calls and records.** A direct tool call that the data-flow check blocks now logs
+  `turns/3101`, as a script's call does. In the text tool formats, `"arguments": null`
+  counts as absent, so arguments written beside the tool's name are kept; the envelope
+  keys `type` and `id` written beside the name are dropped when the tool's schema refuses
+  extra properties. A file that fits in one read and whose own last line looks like a
+  paging note is followed by a line saying the file ends there.
 - **Fixed: stopping Tenant with a dashboard page open took five seconds and looked like a
   crash.** A page with a live stream (Chat, Logs, Approvals, Research) held `tenant serve`'s
   stop for the whole 5-second budget, so the stores, the log book and the boot record were
@@ -21,8 +60,7 @@ Releases page.
   given)`, as a line of Tenant's own, so a line inside the command cannot pass for it; a
   request to write, append to or edit a file says how many bytes are involved, and an edit
   that changes every occurrence says so. It shows on the dashboard, in the terminal app
-  and on Discord, Telegram and iMessage, for this computer's requests; a request from a
-  fleet machine does not carry it yet. On Discord, Telegram and iMessage, hidden
+  and on Discord, Telegram and iMessage. On Discord, Telegram and iMessage, hidden
   characters in a request now show as markers such as `⟨U+202E⟩`, as on the dashboard.
   What allow rules and saved answers match on is unchanged.
 - **Dashboard Chat: a New conversation button, and four fixes.** Under `tenant serve` the
@@ -43,8 +81,8 @@ Releases page.
   example `…[read stopped before line 3982; the file is 305780 bytes; next_offset: 3982]`.
   When a long result is cut again to fit the model's context, that note says the size it
   gives is the result's, repeats the file's size, and says from which `next_offset` the
-  file goes on, so the model no longer takes one page for the whole file. A read on a
-  fleet machine gives no size: what a machine sends is unchanged.
+  file goes on, so the model no longer takes one page for the whole file. `fleet_read`
+  gives the size too when the machine runs this version; `fleet_copy` is unchanged.
 - **Fixed: a tool call with its arguments beside the tool's name was read as a call with
   no arguments.** In the qwen text format, which the Claude Code backend uses, a model
   sometimes writes `{"name": "os_python", "code": "…"}` with no `arguments` object; the
