@@ -1361,13 +1361,7 @@ func unfinishedAnswer(cause error, msgs []working.Message, since time.Time) stri
 	case errors.Is(cause, ErrOscillationDetected):
 		why = "I kept repeating the same tool call, so I stopped before I could finish this."
 	}
-	found := slices.DeleteFunc(slices.Clone(msgs), func(m working.Message) bool {
-		return m.Role != "tool" || m.ToolError || m.Timestamp.Before(since) || strings.TrimSpace(m.Content) == ""
-	})
-	if len(found) == 0 {
-		return why + " No tool gave me a result to report."
-	}
-	return why + " " + summarizeToolMemory(found[max(0, len(found)-5):])
+	return why + " " + summarizeToolMemory(msgs, since)
 }
 
 func looksLikeToolCallMarkup(s string) bool {
@@ -1391,28 +1385,45 @@ func looksLikeToolCallMarkup(s string) bool {
 	return junk*100/total > 30
 }
 
-func summarizeToolMemory(msgs []working.Message) string {
-	var b strings.Builder
-	b.WriteString("Tool results gathered:\n\n")
-	count := 0
+func summarizeToolMemory(msgs []working.Message, since time.Time) string {
+	names, private := map[string]string{}, 0
+	var found []string
 	for _, m := range msgs {
-		if m.Role != "tool" || strings.TrimSpace(m.Content) == "" {
+		for _, c := range m.ToolCalls {
+			names[c.ID] = c.Name
+		}
+		if m.Role != "tool" || m.ToolError || m.Timestamp.Before(since) || strings.TrimSpace(m.Content) == "" {
 			continue
 		}
-		body := strings.TrimSpace(m.Content)
-		if len(body) > 300 {
-			body = strings.ToValidUTF8(body[:300], "") + "…"
-		}
-		fmt.Fprintf(&b, "- %s\n", body)
-		count++
-		if count >= 8 {
-			break
+		if markedSensitive(m.Meta) {
+			private++
+			continue
 		}
 	}
-	if count == 0 {
-		return ""
+	var parts []string
+	if len(found) > 0 {
+		parts = append([]string{"Tool results gathered (quoted tool output, not checked):\n"}, found[max(0, len(found)-5):]...)
 	}
-	return b.String()
+	if private > 0 {
+		parts = append(parts, fmt.Sprintf("Left out because they are marked sensitive: %d tool result(s).", private))
+	}
+	return cmp.Or(strings.Join(parts, "\n"), "No tool gave me a result to report.")
+}
+
+func markedSensitive(meta map[string]any) bool {
+	raw, labeled := meta["infoflow_labels"]
+	labels, known := raw.([]model.InfoFlowLabel)
+	return labeled && !known || slices.ContainsFunc(labels, func(l model.InfoFlowLabel) bool { return l.Sensitivity == model.SensitivitySensitive })
+}
+
+var lineBreaks = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\v", "\n", "\f", "\n", "\u0085", "\n", "\u2028", "\n", "\u2029", "\n")
+
+func quoteResult(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) > 300 {
+		s = strings.ToValidUTF8(s[:300], "") + "…"
+	}
+	return "> " + strings.ReplaceAll(lineBreaks.Replace(s), "\n", "\n> ")
 }
 
 const SkillReadTool = "skill_read"
@@ -1435,6 +1446,7 @@ func (a *Agent) turnSkills(ctx context.Context, emb []float32, profile model.Pro
 	read, canRead := a.cfg.Tools.Get(SkillReadTool)
 	canRead = canRead && !profile.SkillsInline && (read.Gate == "" || profile.AllowsTool(read.Gate))
 	section, indexed := renderSkills(cards, canRead)
+		found = append(found, fmt.Sprintf("%q returned:\n%s\n", cmp.Or(names[m.ToolCallID], "a tool"), quoteResult(m.Content)))
 	offered := slices.ContainsFunc(tools, func(s model.ToolSpec) bool { return s.Name == SkillReadTool })
 	if indexed && !offered {
 		read.Parameters = model.MinifySchema(read.Parameters)

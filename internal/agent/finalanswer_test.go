@@ -95,7 +95,7 @@ func TestFinalAnswer_FallsBackOnceToNoTools(t *testing.T) {
 
 func TestFinalAnswer_OnlyACallIsNotAnAnswer(t *testing.T) {
 	native := []model.ToolCall{{ID: "x", Name: "os_read_file", Arguments: json.RawMessage(`{}`)}}
-	const plain = "I ran out of steps before I could finish this. Tool results gathered:"
+	const plain = "I ran out of steps before I could finish this. Tool results gathered (quoted tool output, not checked):"
 	for _, tc := range []struct {
 		name  string
 		reply model.GenerateResponse
