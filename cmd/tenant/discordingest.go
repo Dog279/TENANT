@@ -32,6 +32,8 @@ const (
 	relayInboxRetention = 30 * 24 * time.Hour
 
 	relayInboxDirName = "relay-inbox"
+
+	relayInboxDay = "2006-01-02"
 )
 
 type savedAttachment struct {
@@ -138,7 +140,7 @@ func (ai *attachmentIngestor) download(ctx context.Context, a discord.Attachment
 }
 
 func (ai *attachmentIngestor) save(a discord.Attachment, fill func(io.Writer) (int64, error)) (savedAttachment, error) {
-	dayDir := filepath.Join(ai.dir, time.Now().Format("2006-01-02"))
+	dayDir := filepath.Join(ai.dir, time.Now().Format(relayInboxDay))
 	if err := os.MkdirAll(dayDir, 0o755); err != nil {
 		return savedAttachment{}, err
 	}
@@ -253,7 +255,7 @@ func (ai *attachmentIngestor) sweep() {
 				}
 			}
 		}
-		if remaining == 0 {
+		if remaining == 0 && d.Name() < time.Now().AddDate(0, 0, -1).Format(relayInboxDay) {
 			if err := os.Remove(dayPath); err != nil {
 				fail(err)
 			}
