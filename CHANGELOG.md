@@ -11,7 +11,8 @@ Releases page.
   could return a file from a secret folder without asking. Every existing folder above a
   target is now compared with the lists by identity, before anything is opened or created,
   and the deny list ignores letter case on every system. A path by inode number (`/.vol`
-  on macOS), which has no folders above the file to compare, is always refused. A listed
+  on macOS), which has no folders above the file to compare, is always refused, in
+  `tenant os` and on a fleet machine too. A listed
   folder that does not exist yet is still matched by name only (TEN-709).
 - **Security: `wiki_save` stays in the wiki folder and obeys the file tools' lists.** It
   refuses a path through a link before it asks, creates nothing outside the wiki, writes
@@ -30,7 +31,9 @@ Releases page.
   dashboard's Remote services page shows held definitions whole, **Accept** takes only
   what it showed, and **Reconnect** there no longer accepts held tools. `/mcp add <url>`
   again in the terminal and `tenant mcp connect` still accept the server's whole current
-  list, and so does `/mcp confirm` with no mark. On Discord, Telegram and iMessage a held
+  list, and so does `/mcp confirm` with no mark. A tool whose name has a space in it is
+  left out of the printed command and accepted on the dashboard, and a tool's name can no
+  longer add a line of its own to `/mcp`. On Discord, Telegram and iMessage a held
   definition is offered for approval only when all of it fits the message; otherwise the
   message says where to read and accept it (TEN-751).
 - **Security: commands in the macOS sandbox can no longer read the machine's keychains.**
@@ -50,8 +53,9 @@ Releases page.
   can reuse its prompt cache. If the reply is only a tool call or empty, or the server
   refuses that request, or the reply makes a tool call after a sentence, Tenant asks once
   more without the tools (`turns/2114`); a server that is down or rate limited is asked
-  once. Tool-call markup is no longer shown as the
-  answer: Tenant says the turn ran out of steps and quotes up to five of the turn's latest
+  once. A reply that is only a tool call is no longer shown as the answer, and a call at
+  the end of an answer is cut from it. With no answer at all, Tenant says the turn ran
+  out of steps and quotes up to five of the turn's latest
   tool results, each named and marked as unchecked tool output; results marked sensitive
   are counted, not shown (TEN-710).
 - **Fixed: `/clear` could empty the conversation under a turn started from the
@@ -59,8 +63,8 @@ Releases page.
   The Chat page's **New conversation** button is now in the terminal app's own dashboard
   too. A webhook job fails with a reason if the previous call's conversation could not be
   cleared (TEN-752).
-- **Fixed: with the `gemma` tool format, a link holding `?to=<tool name>` in a reply could
-  be read as a tool call**, and cut-off Mistral or Llama call markup could be shown as the
+- **Fixed: with the `gemma` tool format, a link holding `?to=`, `?goto=` or
+  `?redirect_to=<tool name>` in a reply could be read as a tool call**, and cut-off Mistral or Llama call markup could be shown as the
   answer (TEN-710).
 - **Chat catches up when its page comes back.** Tool calls and answers that finished while
   the tab was hidden, the connection was down or the page fell behind appear without a
