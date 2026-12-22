@@ -259,7 +259,7 @@ var ReplyCallsTrimmed = Turns.Event(2112, event.Warning, "Tool call", "One reply
 		"None when the turn goes on. If it repeats, look at the reply in the turn's tool events; a stronger planner usually avoids it.")
 
 var FinalAnswerRetry = Turns.Event(2114, event.Warning, "Turn", "The final-answer request gave no answer; asking once more without the tool list: {err}", "agent", "err").
-	Doc("A turn was made to answer from what it had, with its tool list kept and tool choice none so the server's prompt cache still applies. The server refused that request, or its reply was only a tool call or empty, so it was sent once more without the tools (TEN-710). A server that is down, rate limited or out of balance is not asked again.",
+	Doc("A turn was made to answer from what it had, with its tool list kept and tool choice none so the server's prompt cache still applies. The server refused that request, or its reply made a tool call (alone or after a sentence) or was empty, so it was sent once more without the tools (TEN-710). A server that is down, rate limited or out of balance is not asked again.",
 		"The server refuses or ignores tool choice none, or the prompt was too long.",
 		"None when the turn answers. If every forced answer does this, the server does not take tool choice none, and each one costs one more request.")
 

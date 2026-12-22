@@ -184,6 +184,39 @@ func TestFinalAnswer_AServerThatIgnoresChoiceNone(t *testing.T) {
 	}
 }
 
+func TestFinalAnswer_ALeadInBeforeACallIsNotTheAnswer(t *testing.T) {
+	leadIn := model.GenerateResponse{Text: "Let me check one more file.", ToolCalls: []model.ToolCall{{ID: "x", Name: "look", Arguments: json.RawMessage(`{}`)}}}
+	const kept = "Let me check one more file.\n\n(Not run, because this turn's tool use was over: look.)"
+	for _, tc := range []struct {
+		name   string
+		second model.GenerateResponse
+		err    error
+		want   string
+	}{
+		{"answered without tools", model.GenerateResponse{Text: "THE REAL ANSWER"}, nil, "THE REAL ANSWER"},
+		{"second fails", model.GenerateResponse{}, model.ErrEndpointDown, kept},
+		{"second is only a call", model.GenerateResponse{ToolCalls: leadIn.ToolCalls}, nil, kept},
+		{"second is only a call in text", model.GenerateResponse{Text: "<tool_call>{}"}, nil, kept},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			finals := 0
+			a, _, _ := ceilingAgent(t, false, func(req model.GenerateRequest) (*model.GenerateResponse, error) {
+				finals++
+				r := tc.second
+				if len(req.Tools) > 0 {
+					r = leadIn
+					return &r, nil
+				}
+				return &r, tc.err
+			})
+			res, err := a.Turn(context.Background(), agent.TurnRequest{UserQuery: "go", LoopCeiling: 2})
+			if err != nil || finals != 2 || res.Response != tc.want {
+				t.Errorf("%d final requests, response %q (err %v), want 2 and %q", finals, res.Response, err, tc.want)
+			}
+		})
+	}
+}
+
 func TestFinalAnswer_ADeadServerIsAskedOnce(t *testing.T) {
 	for _, tc := range []struct {
 		err  error

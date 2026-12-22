@@ -1281,26 +1281,27 @@ func (a *Agent) finalReply(ctx context.Context, planner model.LLM, asm *assemble
 	}
 	first, err := ask()
 	why := err
-	if err == nil && onlyToolCalls(first.Text, req) {
-		why = errOnlyACall
+	if err == nil && (len(first.ToolCalls) > 0 || onlyToolCalls(first.Text, req)) {
+		why = errNotAnswered
 	}
 	if ctx.Err() != nil || len(req.Tools) == 0 || !worthAskingWithoutTools(why) {
 		return first, err
 	}
 	FinalAnswerRetry.Log(a.ev(ctx), "agent", a.cfg.AgentID, "err", why)
 	runtrace.SpanFromContext(ctx).AddRetry()
+	listed := req
 	req.Tools, req.SystemPrompt = nil, a.systemPrompt()
 	second, err := ask()
-	if err != nil && errors.Is(why, errOnlyACall) {
+	if errors.Is(why, errNotAnswered) && (err != nil || onlyToolCalls(second.Text, listed)) {
 		return first, nil
 	}
 	return second, err
 }
 
-var errOnlyACall = errors.New("the reply held no answer, only a tool call or nothing")
+var errNotAnswered = errors.New("the reply made a tool call instead of answering, or was empty")
 
 func worthAskingWithoutTools(why error) bool {
-	return errors.Is(why, errOnlyACall) || errors.Is(why, model.ErrInvalidRequest) || errors.Is(why, model.ErrContextOverflow)
+	return errors.Is(why, errNotAnswered) || errors.Is(why, model.ErrInvalidRequest) || errors.Is(why, model.ErrContextOverflow)
 }
 
 func (a *Agent) synthesizeFinal(ctx context.Context, planner model.LLM, asm *assemble.Assembler, last assemble.Request, since time.Time, cause error) (string, error) {

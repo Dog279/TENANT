@@ -8554,7 +8554,7 @@ Writes the `turns` log.
 - **Fields:** `agent`, `err`
 - **Find it:** `provider:turns id:2114`
 
-**What it means.** A turn was made to answer from what it had, with its tool list kept and tool choice none so the server's prompt cache still applies. The server refused that request, or its reply was only a tool call or empty, so it was sent once more without the tools (TEN-710). A server that is down, rate limited or out of balance is not asked again.
+**What it means.** A turn was made to answer from what it had, with its tool list kept and tool choice none so the server's prompt cache still applies. The server refused that request, or its reply made a tool call (alone or after a sentence) or was empty, so it was sent once more without the tools (TEN-710). A server that is down, rate limited or out of balance is not asked again.
 
 **Why it happens.** The server refuses or ignores tool choice none, or the prompt was too long.
 
