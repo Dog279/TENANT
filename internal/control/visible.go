@@ -2,8 +2,10 @@ package control
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 func VisibleText(s string) string {
@@ -36,6 +38,18 @@ func VisibleText(s string) string {
 		}
 	}
 	return strings.Join(out, "\n")
+}
+
+var spacesRE = regexp.MustCompile(`[\p{Zs}\t\x{2800}]{2,}`)
+
+func ShowPadding(s string, least int) string {
+	return spacesRE.ReplaceAllStringFunc(s, func(run string) string {
+		n := utf8.RuneCountInString(run)
+		if n < least {
+			return run
+		}
+		return fmt.Sprintf("⟨%d spaces⟩", n)
+	})
 }
 
 func HiddenRune(r rune) bool {

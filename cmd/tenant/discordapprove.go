@@ -6,7 +6,6 @@ import (
 	"encoding/base32"
 	"fmt"
 	"log/slog"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -427,7 +426,7 @@ func approvesByWord(text string) bool {
 	return text == "approve" || strings.HasPrefix(text, "approve-")
 }
 
-var padding = regexp.MustCompile(`[\p{Zs}\t\x{2800}]{9,}`)
+const paddingFrom = 9
 
 func askText(ctx context.Context, detail string) string { return joinAsk(askParts(ctx, detail)) }
 
@@ -444,9 +443,7 @@ func actionText(action string) string {
 func clipLine(s string, max int) string { return strings.ReplaceAll(clipDetail(s, max), "\n", " ") }
 
 func plainDetail(s string) string {
-	return padding.ReplaceAllStringFunc(strings.TrimSpace(control.VisibleText(s)), func(run string) string {
-		return fmt.Sprintf("⟨%d spaces⟩", utf8.RuneCountInString(run))
-	})
+	return control.ShowPadding(strings.TrimSpace(control.VisibleText(s)), paddingFrom)
 }
 
 func clipDetail(s string, max int) string {

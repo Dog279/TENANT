@@ -8,6 +8,7 @@ import (
 	"unicode"
 
 	"tenant/internal/cmdreg"
+	"tenant/internal/control"
 	modelpkg "tenant/internal/model"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -162,7 +163,7 @@ func (m *model) mcpHeld(rest string) tea.Cmd {
 		}
 		for _, name := range s.Held {
 			if len(parts) == 1 || slices.Contains(parts[1:], name) {
-				m.sysChat(promptText(s.HeldDetail[name]) + "\n  mark: " + s.HeldMarks[name])
+				m.sysChat(control.ShowPadding(promptText(s.HeldDetail[name]), 9) + "\n  mark: " + s.HeldMarks[name])
 				if oneWord(name) == "" {
 					spaced = append(spaced, name)
 					continue
@@ -194,7 +195,7 @@ func oneWord(name string) string {
 func toolNames(names []string) string {
 	shown := make([]string, len(names))
 	for i, name := range names {
-		shown[i] = promptText(name)
+		shown[i] = control.ShowPadding(promptText(name), 2)
 		if oneWord(name) == "" {
 			shown[i] = strconv.Quote(shown[i])
 		}
