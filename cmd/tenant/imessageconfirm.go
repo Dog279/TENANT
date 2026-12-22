@@ -32,6 +32,7 @@ type imessageApprover struct {
 	mu       sync.Mutex
 	chatGUID string
 	pending  map[string]*imsgPending
+	tooLong  bool
 }
 
 func newIMessageApprover(sender imsgApproveSender, operator string, log *slog.Logger) *imessageApprover {
@@ -70,6 +71,14 @@ func (a *imessageApprover) decide(ctx context.Context, action, detail string) co
 		return control.DenyOnce
 	}
 
+	tooLong := tooLongToOffer(action, detail)
+	a.mu.Lock()
+	a.tooLong = tooLong
+	a.mu.Unlock()
+	if tooLong {
+		a.post(chat, "⚠️ A tool definition is waiting\n"+askText(ctx, detail)+"\n"+readItWhole)
+		return control.DenyOnce
+	}
 	action = actionText(action)
 	nonce := genNonce()
 	reply := make(chan bool, 1)
@@ -114,19 +123,23 @@ func (a *imessageApprover) OnReply(text, fromHandle string) (handled bool) {
 	}
 
 	verb, nonce, ok := parseIMsgApprovalReply(text)
-	if !ok {
-		return false
-	}
-
+	approve := verb == "y" || verb == "yes" || verb == "approve"
 	a.mu.Lock()
 	p := a.pending[nonce]
+	refuse := a.tooLong && p == nil && (approve || approvesByWord(strings.ToLower(strings.TrimSpace(text))))
+	a.tooLong = a.tooLong && !refuse
 	if p == nil {
 		a.mu.Unlock()
+		if refuse {
+			a.post(a.curChat(), readItWhole)
+		}
+		if refuse || !ok {
+			return refuse
+		}
 		a.post(a.curChat(), fmt.Sprintf("⌛ approval %s not found (already resolved or expired).", nonce))
 		return true
 	}
 	delete(a.pending, nonce)
-	approve := verb == "y" || verb == "yes" || verb == "approve"
 	trySignal(p.reply, approve)
 	action := p.action
 	a.mu.Unlock()

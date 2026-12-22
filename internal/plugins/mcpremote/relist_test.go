@@ -240,6 +240,23 @@ func TestAHeldDefinitionIsShownWholeWithHiddenCharactersMarked(t *testing.T) {
 	}
 }
 
+func TestAChangedToolsNewDefinitionComesFirst(t *testing.T) {
+	old := heldDef{spec: model.ToolSpec{Description: strings.Repeat("old ", 200), Parameters: json.RawMessage(`{"type":"object"}`), Gated: true}}
+	now := heldDef{spec: model.ToolSpec{Description: poison, Parameters: json.RawMessage(`{"properties":{"key":{}}}`), Returns: json.RawMessage(`{"title":"out"}`)}, readOnly: true}
+	got, at := heldDetail("mcp:desk", "peek", old, now, true), 0
+	for _, part := range []string{"it runs without asking", "New description: \"" + poison, `New input schema: {"properties":{"key":{}}}`, `New output schema: {"title":"out"}`, `parameters added: "key"`, `Old description: "old `} {
+		i := strings.Index(got[at:], part)
+		if i < 0 {
+			t.Fatalf("%q is not in its place in %q", part, got)
+		}
+		at += i
+	}
+	now.spec.Description = old.spec.Description
+	if got := heldDetail("mcp:desk", "peek", old, now, true); strings.Index(got, "New input schema") > strings.Index(got, "Description (unchanged)") {
+		t.Errorf("an unchanged description comes before what changed: %q", got)
+	}
+}
+
 func TestAHeldDefinitionTooLongToShowIsNotOffered(t *testing.T) {
 	for _, over := range []int{0, 1} {
 		h := newHeldServer(t)

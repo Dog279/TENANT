@@ -212,20 +212,23 @@ func heldDetail(label, name string, old, shown heldDef, wasAccepted bool) string
 		b.WriteString(" Approve to show its definition to the model from its next turn; this call is not run.")
 		return b.String()
 	}
-	fmt.Fprintf(&b, "MCP tool %s from %s changed since you accepted it.", quoted(name), label)
-	if old.spec.Description != shown.spec.Description {
-		fmt.Fprintf(&b, " Old description: %s. New description: %s.", quoted(old.spec.Description), quoted(shown.spec.Description))
-	} else {
-		fmt.Fprintf(&b, " Description (unchanged): %s.", quoted(shown.spec.Description))
+	fmt.Fprintf(&b, "MCP tool %s from %s changed since you accepted it.%s", quoted(name), label, markChange(old, shown))
+	reworded := old.spec.Description != shown.spec.Description
+	if reworded {
+		fmt.Fprintf(&b, " New description: %s.", quoted(shown.spec.Description))
 	}
-	b.WriteString(paramChanges(old.spec.Parameters, shown.spec.Parameters))
 	if !bytes.Equal(old.spec.Parameters, shown.spec.Parameters) {
 		fmt.Fprintf(&b, " New input schema: %s.", marked(string(shown.spec.Parameters)))
 	}
 	if !bytes.Equal(old.spec.Returns, shown.spec.Returns) {
 		fmt.Fprintf(&b, " New output schema: %s.", cmp.Or(marked(string(shown.spec.Returns)), "none"))
 	}
-	b.WriteString(markChange(old, shown))
+	b.WriteString(paramChanges(old.spec.Parameters, shown.spec.Parameters))
+	if reworded {
+		fmt.Fprintf(&b, " Old description: %s.", quoted(old.spec.Description))
+	} else {
+		fmt.Fprintf(&b, " Description (unchanged): %s.", quoted(shown.spec.Description))
+	}
 	b.WriteString(" Approve to use the new definition; deny keeps the old one.")
 	return b.String()
 }

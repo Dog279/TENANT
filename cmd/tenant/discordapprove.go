@@ -66,6 +66,7 @@ type cardApprover struct {
 	mu      sync.Mutex
 	channel string
 	pending map[string]*pendingApproval
+	tooLong bool
 }
 
 func newDiscordApprover(io cardIO, log *slog.Logger) *cardApprover {
@@ -160,8 +161,21 @@ func (a *cardApprover) decide(ctx context.Context, action, detail string) contro
 		a.kind().ev.CardNoChannel.Log(ctx, "action", action)
 		return control.DenyOnce
 	}
-	nonce := genNonce()
 	shown, note := askParts(ctx, detail)
+	tooLong := tooLongToOffer(action, detail)
+	a.mu.Lock()
+	a.tooLong = tooLong
+	a.mu.Unlock()
+	if tooLong {
+		a.logInfo(a.kind().name+" approval not offered: the definition does not fit a card", "channel", channel, "action", action)
+		text := "**A tool definition is waiting**" + codeBlock(shown) + "\n" + readItWhole
+		if a.kind().plain {
+			text = "A tool definition is waiting\n" + shown + "\n" + readItWhole
+		}
+		a.post(channel, text)
+		return control.DenyOnce
+	}
+	nonce := genNonce()
 	p := &pendingApproval{reply: make(chan cardVerdict, 1), channel: channel, action: action, detail: shown, note: note, postedAt: a.now()}
 	a.mu.Lock()
 	a.pending[nonce] = p
@@ -259,12 +273,8 @@ func (a *cardApprover) freeze(nonce string, p *pendingApproval, verdict, by stri
 func (a *cardApprover) tryConsume(in discord.Inbound) bool {
 	text := strings.ToLower(strings.TrimSpace(in.Content))
 	a.mu.Lock()
-	if len(a.pending) == 0 {
-		a.mu.Unlock()
-		return false
-	}
 	channel := a.channel
-	if text == "deny" || text == "no" {
+	if len(a.pending) > 0 && (text == "deny" || text == "no") {
 		type hit struct {
 			nonce string
 			p     *pendingApproval
@@ -295,8 +305,13 @@ func (a *cardApprover) tryConsume(in discord.Inbound) bool {
 			return true
 		}
 	}
+	refuse := a.tooLong && approvesByWord(text)
+	a.tooLong = a.tooLong && !refuse
 	a.mu.Unlock()
-	return false
+	if refuse {
+		a.post(channel, readItWhole)
+	}
+	return refuse
 }
 
 func (a *cardApprover) tryInteraction(in discord.Interaction) bool {
@@ -305,12 +320,16 @@ func (a *cardApprover) tryInteraction(in discord.Interaction) bool {
 		return false
 	}
 	a.mu.Lock()
-	p := a.pending[nonce]
+	p, tooLong := a.pending[nonce], a.tooLong
 	a.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), ackTimeout)
 	defer cancel()
 	if p == nil {
-		if err := a.io.RespondEphemeral(ctx, in, "⌛ This approval already resolved or expired."); err != nil {
+		stale := "⌛ This approval already resolved or expired."
+		if approve && tooLong {
+			stale += "\n" + readItWhole
+		}
+		if err := a.io.RespondEphemeral(ctx, in, stale); err != nil {
 			a.kind().ev.AckFailed.Log(ctx, "click", "stale", "err", err)
 		}
 		return true
@@ -398,6 +417,16 @@ const (
 	chatCutRoom   = 40
 )
 
+const readItWhole = "It is too long to show whole here, so it can't be approved from this chat. Read and accept all of it with /mcp held <label> in the terminal, or on the dashboard's Remote services page."
+
+func tooLongToOffer(action, detail string) bool {
+	return action == actionMCPChanged && utf8.RuneCountInString(plainDetail(detail)) > chatDetailMax
+}
+
+func approvesByWord(text string) bool {
+	return text == "approve" || strings.HasPrefix(text, "approve-")
+}
+
 var padding = regexp.MustCompile(`[\p{Zs}\t\x{2800}]{9,}`)
 
 func askText(ctx context.Context, detail string) string { return joinAsk(askParts(ctx, detail)) }
@@ -414,10 +443,14 @@ func actionText(action string) string {
 
 func clipLine(s string, max int) string { return strings.ReplaceAll(clipDetail(s, max), "\n", " ") }
 
-func clipDetail(s string, max int) string {
-	s = padding.ReplaceAllStringFunc(strings.TrimSpace(control.VisibleText(s)), func(run string) string {
+func plainDetail(s string) string {
+	return padding.ReplaceAllStringFunc(strings.TrimSpace(control.VisibleText(s)), func(run string) string {
 		return fmt.Sprintf("⟨%d spaces⟩", utf8.RuneCountInString(run))
 	})
+}
+
+func clipDetail(s string, max int) string {
+	s = plainDetail(s)
 	r := []rune(s)
 	if len(r) <= max {
 		return s
