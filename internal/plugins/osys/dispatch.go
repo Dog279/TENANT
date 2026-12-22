@@ -306,7 +306,7 @@ func (d *Dispatcher) writeFile(ctx context.Context, args json.RawMessage) (strin
 	if a.CreateDirs != nil {
 		createDirs = *a.CreateDirs
 	}
-	out, err := d.svc.WriteFile(target, a.Content, createDirs, d.policy.Roots.checkOpened)
+	out, err := d.svc.WriteFile(target, a.Content, createDirs, d.policy.Roots.CheckOpenedWrite)
 	if err != nil {
 		return err.Error(), true, nil
 	}
@@ -332,7 +332,7 @@ func (d *Dispatcher) appendFile(ctx context.Context, args json.RawMessage) (stri
 	if err := d.policy.gateWrite(ctx, "os_append", "append to "+a.Path); err != nil {
 		return err.Error(), true, nil
 	}
-	out, err := d.svc.AppendFile(target, a.Content, d.policy.Roots.checkOpened)
+	out, err := d.svc.AppendFile(target, a.Content, d.policy.Roots.CheckOpenedWrite)
 	if err != nil {
 		return err.Error(), true, nil
 	}
@@ -364,7 +364,7 @@ func (d *Dispatcher) editFile(ctx context.Context, args json.RawMessage) (string
 	if err := d.policy.gateWrite(ctx, "os_edit", "edit "+a.Path); err != nil {
 		return err.Error(), true, nil
 	}
-	out, err := d.svc.EditFile(target, a.OldString, a.NewString, a.ReplaceAll, d.policy.Roots.checkOpened)
+	out, err := d.svc.EditFile(target, a.OldString, a.NewString, a.ReplaceAll, d.policy.Roots.CheckOpenedWrite)
 	if err != nil {
 		return err.Error(), true, nil
 	}

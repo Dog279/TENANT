@@ -84,16 +84,17 @@ func launchWiki(ctx context.Context, e *pluginEnv) ([]plugin, func(), error) {
 	if f.dir == "" {
 		return nil, nil, nil
 	}
-	check := e.readCheck
-	if check == nil {
-		check = fileToolReadCheck(resolveOSRoots(e.pf, e.c.cfgDir, e.c.dataDir, e.c.logsRoot(), e.c.lc))
+	readCheck, saveCheck := e.readCheck, e.saveCheck
+	if readCheck == nil || saveCheck == nil {
+		roots := resolveOSRoots(e.pf, e.c.cfgDir, e.c.dataDir, e.c.logsRoot(), e.c.lc)
+		readCheck, saveCheck = fileToolReadCheck(roots), fileToolSaveCheck(roots)
 	}
-	ix, err := buildWikiIndex(ctx, e.c, e.router, f.dir, check)
+	ix, err := buildWikiIndex(ctx, e.c, e.router, f.dir, readCheck)
 	if err != nil {
 		return nil, nil, err
 	}
 	e.wiki.set(f.dir, ix)
-	return []plugin{wikiTools{wiki.NewDispatcher(ix), newWikiSaveDispatcher(f.dir, ix, e.confirm)}}, ix.Close, nil
+	return []plugin{wikiTools{wiki.NewDispatcher(ix), newWikiSaveDispatcher(f.dir, ix, e.confirm, saveCheck)}}, ix.Close, nil
 }
 
 type wikiTools struct {
@@ -315,5 +316,15 @@ func fileToolReadCheck(r osys.Roots) func(path string, opened fs.FileInfo) error
 			return r.CheckOpenedRead(opened)
 		}
 		return r.Check(p, false)
+	}
+}
+
+func fileToolSaveCheck(r osys.Roots) func(path string, opened fs.FileInfo) error {
+	r.Write = nil
+	return func(p string, opened fs.FileInfo) error {
+		if opened != nil {
+			return r.CheckOpenedWrite(opened)
+		}
+		return r.Check(p, true)
 	}
 }

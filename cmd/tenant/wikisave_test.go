@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -48,7 +49,7 @@ func TestWikiSave_WriteReindexAndGuards(t *testing.T) {
 		confirmed = append(confirmed, action+":"+detail)
 		return true
 	}
-	d := newWikiSaveDispatcher(root, ix, confirm)
+	d := newWikiSaveDispatcher(root, ix, confirm, nil)
 
 	out, isErr, err := saveCall(t, d, "milk.md", "# Milk\nnutrient notes", false)
 	if err != nil || isErr {
@@ -107,7 +108,7 @@ func TestWikiSave_RefusesFinalComponentSymlink(t *testing.T) {
 		t.Skip("symlinks require admin on Windows")
 	}
 	ix, root := newTestWiki(t)
-	d := newWikiSaveDispatcher(root, ix, nil)
+	d := newWikiSaveDispatcher(root, ix, nil, nil)
 
 	outside := t.TempDir()
 	target := filepath.Join(outside, "pwned.md")
@@ -143,7 +144,7 @@ func TestWikiSave_RootBehindJunctionStillWrites(t *testing.T) {
 	mkJunction(t, filepath.Join(base, "j"), real)
 	root := filepath.Join(base, "j", "wiki")
 
-	d := newWikiSaveDispatcher(root, nil, nil)
+	d := newWikiSaveDispatcher(root, nil, nil, nil)
 	out, isErr, err := saveCall(t, d, "sub/note.md", "body", false)
 	if err != nil || isErr {
 		t.Fatalf("save under a junction-reached root must succeed: %q isErr=%v err=%v", out, isErr, err)
@@ -161,7 +162,7 @@ func TestWikiSave_RefusesJunctionSubdirEscape(t *testing.T) {
 	outside := t.TempDir()
 	mkJunction(t, filepath.Join(root, "evil"), outside)
 
-	d := newWikiSaveDispatcher(root, ix, nil)
+	d := newWikiSaveDispatcher(root, ix, nil, nil)
 	out, isErr, _ := saveCall(t, d, "evil/pwn.md", "owned", true)
 	if !isErr || !strings.Contains(out, "wiki root") {
 		t.Errorf("write through an in-root junction must be refused: %q", out)
@@ -173,7 +174,7 @@ func TestWikiSave_RefusesJunctionSubdirEscape(t *testing.T) {
 
 func TestWikiSave_DenialBlocksWrite(t *testing.T) {
 	ix, root := newTestWiki(t)
-	d := newWikiSaveDispatcher(root, ix, func(context.Context, string, string) bool { return false })
+	d := newWikiSaveDispatcher(root, ix, func(context.Context, string, string) bool { return false }, nil)
 
 	out, isErr, _ := saveCall(t, d, "secret.md", "x", false)
 	if !isErr || !strings.Contains(out, "denied") {
@@ -186,12 +187,131 @@ func TestWikiSave_DenialBlocksWrite(t *testing.T) {
 
 func TestWikiSave_HeadlessNoBrokerStillWrites(t *testing.T) {
 	ix, root := newTestWiki(t)
-	d := newWikiSaveDispatcher(root, ix, nil)
+	d := newWikiSaveDispatcher(root, ix, nil, nil)
 
 	if _, isErr, err := saveCall(t, d, "note.md", "body", false); err != nil || isErr {
 		t.Fatalf("headless save should proceed (operator-launched): isErr=%v err=%v", isErr, err)
 	}
 	if _, e := os.Stat(filepath.Join(root, "note.md")); e != nil {
 		t.Error("headless save should write the note")
+	}
+}
+
+func treeOf(t *testing.T, dir string) string {
+	t.Helper()
+	var b strings.Builder
+	err := filepath.WalkDir(dir, func(p string, e os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		b.WriteString(p)
+		if e.Type().IsRegular() {
+			body, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			b.WriteString("=" + string(body))
+		}
+		b.WriteString("\n")
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
+}
+
+func TestWikiSave_PlantedFolderLinkCreatesNothingOutside(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symbolic links need a privilege on Windows")
+	}
+	root, outside := t.TempDir(), t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(root, "away")); err != nil {
+		t.Fatal(err)
+	}
+	asked := 0
+	d := newWikiSaveDispatcher(root, nil, func(context.Context, string, string) bool { asked++; return true }, nil)
+	before := treeOf(t, outside)
+	for _, file := range []string{"away/pwn.md", "away/new/deep/pwn.md"} {
+		out, isErr, _ := saveCall(t, d, file, "owned", false)
+		if !isErr || !strings.Contains(out, "wiki root") {
+			t.Errorf("%s must be refused: %q", file, out)
+		}
+	}
+	if after := treeOf(t, outside); after != before {
+		t.Errorf("wiki_save reached outside the wiki:\n%s", after)
+	}
+	if asked != 0 {
+		t.Errorf("a save that is always refused asked for approval %d time(s)", asked)
+	}
+}
+
+func TestWikiSave_LinkPlantedDuringApproval(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symbolic links need a privilege on Windows")
+	}
+	link := func(t *testing.T, target, at string) {
+		t.Helper()
+		if err := os.RemoveAll(at); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name, file string
+		overwrite  bool
+		plant      func(t *testing.T, root, outside string)
+	}{
+		{"folder", "sub/deep/note.md", false, func(t *testing.T, root, outside string) { link(t, outside, filepath.Join(root, "sub")) }},
+		{"existing note", "note.md", true, func(t *testing.T, root, outside string) {
+			link(t, filepath.Join(outside, "victim.md"), filepath.Join(root, "note.md"))
+		}},
+		{"existing note, to another note", "note.md", true, func(t *testing.T, root, _ string) { link(t, "other.md", filepath.Join(root, "note.md")) }},
+		{"new note, to another note", "fresh.md", false, func(t *testing.T, root, _ string) { link(t, "other.md", filepath.Join(root, "fresh.md")) }},
+		{"new note, to nothing", "fresh.md", false, func(t *testing.T, root, _ string) { link(t, "absent.md", filepath.Join(root, "fresh.md")) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, outside := t.TempDir(), t.TempDir()
+			for _, p := range []string{filepath.Join(outside, "victim.md"), filepath.Join(root, "note.md"), filepath.Join(root, "other.md")} {
+				if err := os.WriteFile(p, []byte("original"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := treeOf(t, outside)
+			d := newWikiSaveDispatcher(root, nil, func(context.Context, string, string) bool {
+				tc.plant(t, root, outside)
+				return true
+			}, nil)
+			if out, isErr, _ := saveCall(t, d, tc.file, "owned", tc.overwrite); !isErr {
+				t.Errorf("the save must fail: %q", out)
+			}
+			if after := treeOf(t, outside); after != before {
+				t.Errorf("wrote outside the wiki:\n%s", after)
+			}
+			if b, _ := os.ReadFile(filepath.Join(root, "other.md")); string(b) != "original" {
+				t.Errorf("wrote through the link to another note: %q", b)
+			}
+			if _, err := os.Lstat(filepath.Join(root, "absent.md")); err == nil {
+				t.Error("created the file a dangling link names")
+			}
+		})
+	}
+}
+
+func TestWikiSave_OrdinarySaves(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "wiki")
+	d := newWikiSaveDispatcher(root, nil, nil, func(string, fs.FileInfo) error { return nil })
+	for _, tc := range []struct {
+		file, body string
+		overwrite  bool
+	}{{"new.md", "a long first body", false}, {"a/b/c.md", "deep", false}, {"new.md", "short", true}} {
+		if out, isErr, err := saveCall(t, d, tc.file, tc.body, tc.overwrite); err != nil || isErr {
+			t.Fatalf("save %s: %q %v", tc.file, out, err)
+		}
+		if b, err := os.ReadFile(filepath.Join(root, tc.file)); err != nil || string(b) != tc.body {
+			t.Errorf("%s holds %q (%v), want %q", tc.file, b, err, tc.body)
+		}
 	}
 }

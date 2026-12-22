@@ -339,14 +339,14 @@ func TestRoots_CheckOpenedRecognisesByIdentity(t *testing.T) {
 		}
 		return fi
 	}
-	if err := r.checkOpened(stat(settings)); err == nil || !strings.Contains(err.Error(), "protected file") {
+	if err := r.CheckOpenedWrite(stat(settings)); err == nil || !strings.Contains(err.Error(), "protected file") {
 		t.Errorf("an open Protect file must be refused to writes: %v", err)
 	}
 	if err := r.CheckOpenedRead(stat(settings)); err != nil {
 		t.Errorf("an open Protect file may be read: %v", err)
 	}
 	for _, p := range []string{creds, key} {
-		for name, check := range map[string]func(fs.FileInfo) error{"write": r.checkOpened, "read": r.CheckOpenedRead} {
+		for name, check := range map[string]func(fs.FileInfo) error{"write": r.CheckOpenedWrite, "read": r.CheckOpenedRead} {
 			if err := check(stat(p)); err == nil || !strings.Contains(err.Error(), "holds secrets") {
 				t.Errorf("an open secret (%s) must be refused to a %s: %v", filepath.Base(p), name, err)
 			}
@@ -356,7 +356,7 @@ func TestRoots_CheckOpenedRecognisesByIdentity(t *testing.T) {
 	if err := os.WriteFile(ordinary, []byte("s3cret"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.checkOpened(stat(ordinary)); err != nil {
+	if err := r.CheckOpenedWrite(stat(ordinary)); err != nil {
 		t.Errorf("an ordinary file is not guarded: %v", err)
 	}
 }

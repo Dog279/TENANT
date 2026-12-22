@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,14 +18,15 @@ type wikiSaveDispatcher struct {
 	root    string
 	ix      *wiki.Index
 	confirm func(context.Context, string, string) bool
+	check   func(path string, opened fs.FileInfo) error
 }
 
-func newWikiSaveDispatcher(wikiDir string, ix *wiki.Index, confirm func(context.Context, string, string) bool) *wikiSaveDispatcher {
+func newWikiSaveDispatcher(wikiDir string, ix *wiki.Index, confirm func(context.Context, string, string) bool, check func(string, fs.FileInfo) error) *wikiSaveDispatcher {
 	abs, err := filepath.Abs(wikiDir)
 	if err != nil {
 		abs = wikiDir
 	}
-	return &wikiSaveDispatcher{root: abs, ix: ix, confirm: confirm}
+	return &wikiSaveDispatcher{root: abs, ix: ix, confirm: confirm, check: check}
 }
 
 func (d *wikiSaveDispatcher) where() string {
@@ -69,12 +72,9 @@ func (d *wikiSaveDispatcher) Dispatch(ctx context.Context, call model.ToolCall) 
 		return err.Error(), true, nil
 	}
 
-	exists := false
-	if fi, lerr := os.Lstat(full); lerr == nil {
-		if fi.Mode()&os.ModeSymlink != 0 {
-			return fmt.Sprintf("note %q is a symlink — refusing to write through it", rel), true, nil
-		}
-		exists = true
+	exists, err := d.vetTarget(rel, full)
+	if err != nil {
+		return err.Error(), true, nil
 	}
 	if exists && !a.Overwrite {
 		return fmt.Sprintf("note %q already exists — pass overwrite=true to replace it", rel), true, nil
@@ -90,14 +90,8 @@ func (d *wikiSaveDispatcher) Dispatch(ctx context.Context, call model.ToolCall) 
 		}
 	}
 
-	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-		return "save failed: could not create the target directory", true, nil
-	}
-	if err := d.parentContained(full); err != nil {
+	if err := d.write(rel, full, a.Content, exists); err != nil {
 		return err.Error(), true, nil
-	}
-	if err := os.WriteFile(full, []byte(a.Content), 0o644); err != nil {
-		return "save failed: could not write the note", true, nil
 	}
 
 	verb := "saved"
@@ -110,6 +104,90 @@ func (d *wikiSaveDispatcher) Dispatch(ctx context.Context, call model.ToolCall) 
 		}
 	}
 	return fmt.Sprintf("✓ %s %s (reindex pending)", verb, rel), false, nil
+}
+
+func (d *wikiSaveDispatcher) vetTarget(rel, full string) (exists bool, err error) {
+	if fi, lerr := os.Lstat(full); lerr == nil {
+		if fi.Mode()&os.ModeSymlink != 0 {
+			return false, fmt.Errorf("note %q is a symlink — refusing to write through it", rel)
+		}
+		if !fi.Mode().IsRegular() {
+			return false, fmt.Errorf("%q is not a file — nothing written", rel)
+		}
+		exists = true
+	}
+	if err := d.parentContained(full); err != nil {
+		return false, err
+	}
+	if d.refused(full, nil) {
+		return false, errors.New(wikiSaveRefused(rel))
+	}
+	return exists, nil
+}
+
+func (d *wikiSaveDispatcher) refused(path string, opened fs.FileInfo) bool {
+	return d.check != nil && d.check(path, opened) != nil
+}
+
+func wikiSaveRefused(rel string) string {
+	return fmt.Sprintf("wiki_save: %q is refused: it is on the file tools' deny or protected list, or holds secrets or is a database Tenant keeps open", rel)
+}
+
+func (d *wikiSaveDispatcher) write(rel, full, content string, exists bool) error {
+	name, err := filepath.Rel(d.root, full)
+	if err != nil {
+		return fmt.Errorf("wiki_save: target escapes the wiki root")
+	}
+	if err := os.MkdirAll(d.root, 0o755); err != nil {
+		return fmt.Errorf("save failed: could not create the wiki directory")
+	}
+	root, err := os.OpenRoot(d.root)
+	if err != nil {
+		return fmt.Errorf("save failed: could not open the wiki directory")
+	}
+	defer root.Close()
+	if err := root.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+		return fmt.Errorf("save failed: could not create the target directory inside the wiki root")
+	}
+	if err := d.parentContained(full); err != nil {
+		return err
+	}
+	flag := os.O_WRONLY
+	if !exists {
+		flag |= os.O_CREATE | os.O_EXCL
+	}
+	f, err := root.OpenFile(name, flag, 0o644)
+	if err != nil {
+		return fmt.Errorf("save failed: could not write the note")
+	}
+	err = d.vetOpened(root, f, rel, name)
+	if err == nil && (f.Truncate(0) != nil || writeAll(f, content) != nil) {
+		err = fmt.Errorf("save failed: could not write the note")
+	}
+	if cerr := f.Close(); err == nil && cerr != nil {
+		err = fmt.Errorf("save failed: could not write the note")
+	}
+	return err
+}
+
+func writeAll(f *os.File, content string) error {
+	_, err := f.WriteString(content)
+	return err
+}
+
+func (d *wikiSaveDispatcher) vetOpened(root *os.Root, f *os.File, rel, name string) error {
+	opened, err := f.Stat()
+	if err != nil {
+		return fmt.Errorf("save failed: could not write the note")
+	}
+	named, err := root.Lstat(name)
+	if err != nil || !named.Mode().IsRegular() || !os.SameFile(named, opened) {
+		return fmt.Errorf("note %q was replaced by a link while it was being saved — nothing written", rel)
+	}
+	if d.refused(filepath.Join(d.root, name), opened) {
+		return errors.New(wikiSaveRefused(rel))
+	}
+	return nil
 }
 
 func (d *wikiSaveDispatcher) safePath(rel string) (string, error) {
@@ -136,6 +214,9 @@ func (d *wikiSaveDispatcher) parentContained(full string) error {
 		}
 		at = filepath.Join(at, part)
 		fi, lerr := os.Lstat(at)
+		if errors.Is(lerr, fs.ErrNotExist) {
+			return nil
+		}
 		if lerr != nil {
 			return fmt.Errorf("wiki_save: target directory unresolved")
 		}

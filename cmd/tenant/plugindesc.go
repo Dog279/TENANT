@@ -89,6 +89,7 @@ type pluginEnv struct {
 
 	wiki      *wikiLive
 	readCheck func(path string, opened fs.FileInfo) error
+	saveCheck func(path string, opened fs.FileInfo) error
 }
 
 type savedConfig struct {

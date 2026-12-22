@@ -90,7 +90,6 @@ cmd/tenant/skills_cli.go:cmdSkillsLibrary 106
 cmd/tenant/skills_setup.go:configureSkillCatalog 84
 cmd/tenant/team.go:TeamRuntime.Spawn 119
 cmd/tenant/update.go:runUpdate 229
-cmd/tenant/wikisave.go:wikiSaveDispatcher.Dispatch 65
 cmd/tenant/wiring.go:buildRouter 62
 cmd/tenant/wiring.go:commonFlags.applyLaunchConfig 61
 internal/agent/agent.go:Agent.turn 413

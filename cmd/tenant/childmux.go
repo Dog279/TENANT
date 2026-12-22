@@ -112,8 +112,8 @@ func buildChildMux(ctx context.Context, dir string, confirm confirmFunc, current
 		return mux, stop
 	}
 
-	e := &pluginEnv{c: c, pf: &pluginFlags{}, confirm: confirm, log: log, wiki: &wikiLive{},
-		readCheck: func(p string, opened fs.FileInfo) error { return fileToolReadCheck(roots())(p, opened) }}
+	e := &pluginEnv{c: c, pf: &pluginFlags{}, confirm: confirm, log: log, wiki: &wikiLive{}}
+	e.readCheck, e.saveCheck = childWikiChecks(roots)
 	for _, id := range []string{"sql", "wiki", "imessage"} {
 		sc := c.lc.Skills[id]
 		if sc == nil || !sc.Enabled {
@@ -233,6 +233,12 @@ func notAFilePath(goos, given, resolved string) bool {
 		}
 	}
 	return false
+}
+
+func childWikiChecks(roots func() osys.Roots) (read, save func(string, fs.FileInfo) error) {
+	read = func(p string, opened fs.FileInfo) error { return fileToolReadCheck(roots())(p, opened) }
+	save = func(p string, opened fs.FileInfo) error { return fileToolSaveCheck(roots())(p, opened) }
+	return read, save
 }
 
 func childRoots(dir string, lc *launchConfig, more []string) osys.Roots {

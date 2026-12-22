@@ -160,7 +160,7 @@ func covering(entries []string, target string) (string, bool) {
 	return "", false
 }
 
-func (r Roots) checkOpened(info fs.FileInfo) error {
+func (r Roots) CheckOpenedWrite(info fs.FileInfo) error {
 	if p, entry, ok := holding(r.Secret, info); ok {
 		return secretErr(p, entry)
 	}
