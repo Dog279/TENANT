@@ -133,13 +133,13 @@ func mcpListText(servers []MCPServerInfo) string {
 		}
 		b.WriteString(fmt.Sprintf("  • %-26s %s  [%s]  trust: %s\n", s.Label, s.URL, state, trust))
 		if len(s.Held) > 0 {
-			b.WriteString(fmt.Sprintf("      held until you accept them (new or changed since you accepted its list): %s  —  /mcp held %s shows them and prints the command that accepts them\n", strings.Join(s.Held, ", "), s.Label))
+			b.WriteString(fmt.Sprintf("      held until you accept them (new or changed since you accepted its list): %s  —  /mcp held %s shows them and prints the command that accepts them\n", toolNames(s.Held), s.Label))
 			if len(s.HeldUnasked) > 0 {
-				b.WriteString(fmt.Sprintf("      %s %s read-only, so once accepted %s without asking, scheduled jobs included\n", strings.Join(s.HeldUnasked, ", "), map[bool]string{true: "marks itself", false: "mark themselves"}[len(s.HeldUnasked) == 1], map[bool]string{true: "it runs", false: "they run"}[len(s.HeldUnasked) == 1]))
+				b.WriteString(fmt.Sprintf("      %s %s read-only, so once accepted %s without asking, scheduled jobs included\n", toolNames(s.HeldUnasked), map[bool]string{true: "marks itself", false: "mark themselves"}[len(s.HeldUnasked) == 1], map[bool]string{true: "it runs", false: "they run"}[len(s.HeldUnasked) == 1]))
 			}
 			for _, name := range s.Held {
 				if len(s.HeldDetail[name]) > modelpkg.MaxAskDetail {
-					b.WriteString(fmt.Sprintf("      %s is too long to be shown whole on an approval request, so a call to it is refused unasked  —  /mcp held %s shows all of it\n", name, strings.TrimRight(s.Label+" "+oneWord(name), " ")))
+					b.WriteString(fmt.Sprintf("      %s is too long to be shown whole on an approval request, so a call to it is refused unasked  —  /mcp held %s shows all of it\n", toolNames([]string{name}), strings.TrimRight(s.Label+" "+promptText(oneWord(name)), " ")))
 				}
 			}
 		}
@@ -164,7 +164,7 @@ func (m *model) mcpHeld(rest string) tea.Cmd {
 			if len(parts) == 1 || slices.Contains(parts[1:], name) {
 				m.sysChat(promptText(s.HeldDetail[name]) + "\n  mark: " + s.HeldMarks[name])
 				if oneWord(name) == "" {
-					spaced = append(spaced, strconv.Quote(promptText(name)))
+					spaced = append(spaced, name)
 					continue
 				}
 				marked += " " + promptText(name) + "@" + s.HeldMarks[name]
@@ -173,7 +173,7 @@ func (m *model) mcpHeld(rest string) tea.Cmd {
 		}
 	}
 	if len(spaced) > 0 {
-		note := strings.Join(spaced, ", ") + ": a name with a space in it can't be given to /mcp confirm. Accept it on the dashboard's Remote services page"
+		note := toolNames(spaced) + ": a name with a space in it can't be given to /mcp confirm. Accept it on the dashboard's Remote services page"
 		if marked == "" {
 			said = note
 		} else {
@@ -191,6 +191,17 @@ func oneWord(name string) string {
 	return name
 }
 
+func toolNames(names []string) string {
+	shown := make([]string, len(names))
+	for i, name := range names {
+		shown[i] = promptText(name)
+		if oneWord(name) == "" {
+			shown[i] = strconv.Quote(shown[i])
+		}
+	}
+	return strings.Join(shown, ", ")
+}
+
 func (m *model) mcpConfirm(rest string) tea.Cmd {
 	parts := strings.Fields(rest)
 	if len(parts) == 0 {
@@ -204,7 +215,7 @@ func (m *model) mcpConfirm(rest string) tea.Cmd {
 	case len(done) == 0:
 		m.sysChat("nothing held on " + label + " to accept")
 	default:
-		m.sysChat(fmt.Sprintf("✓ %s: accepted %s — the model sees their current definitions from its next turn", label, strings.Join(done, ", ")))
+		m.sysChat(fmt.Sprintf("✓ %s: accepted %s — the model sees their current definitions from its next turn", label, toolNames(done)))
 	}
 	return nil
 }
