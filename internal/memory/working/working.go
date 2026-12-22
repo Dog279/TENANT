@@ -1,6 +1,7 @@
 package working
 
 import (
+	"maps"
 	"sync"
 	"time"
 
@@ -19,6 +20,13 @@ type Message struct {
 	Images     []model.Image
 }
 
+const metaJudgeNote = "judge_note"
+
+func (m Message) JudgeNote() string {
+	note, _ := m.Meta[metaJudgeNote].(string)
+	return note
+}
+
 type Set struct {
 	mu       sync.Mutex
 	messages []Message
@@ -33,6 +41,20 @@ func (s *Set) Append(m Message) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.messages = append(s.messages, m)
+}
+
+func (s *Set) NoteAnswer(answer, note string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := len(s.messages) - 1; i >= 0; i-- {
+		if m := &s.messages[i]; m.Role == "assistant" && m.Content == answer {
+			meta := map[string]any{}
+			maps.Copy(meta, m.Meta)
+			meta[metaJudgeNote] = note
+			m.Meta = meta
+			return
+		}
+	}
 }
 
 func (s *Set) Messages() []Message {

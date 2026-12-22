@@ -134,8 +134,8 @@ func transcriptCards(msgs []working.Message, n int) []template.HTML {
 		case m.Role == "user":
 			add(userBubble(m.Content, uicomp.Via(m.Meta)))
 		case m.Role == "assistant":
-			if strings.TrimSpace(m.Content) != "" {
-				add(answerBubble(m.Content, ""))
+			if text := m.Content + m.JudgeNote(); strings.TrimSpace(text) != "" {
+				add(answerBubble(text, ""))
 			}
 			for _, tc := range m.ToolCalls {
 				if start+i == last && open[tc.ID] {
@@ -339,7 +339,7 @@ func (s *Server) openChat(cs *chatStream, ch <-chan agent.Event, seen string) []
 		}
 	}
 	if n := len(msgs); n > 0 && msgs[n-1].Role == "assistant" && len(msgs[n-1].ToolCalls) == 0 {
-		cs.answer = msgs[n-1].Content
+		cs.answer = msgs[n-1].Content + msgs[n-1].JudgeNote()
 	}
 	return out
 }

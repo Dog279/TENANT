@@ -128,7 +128,9 @@ func (a *Agent) judgeFinal(ctx context.Context, jt *judgeTurn, iter int, room bo
 			why = "the loop forced this answer"
 		}
 		a.emit(Event{Kind: EventJudge, Iter: iter, Text: "not confirmed (" + why + "): " + v.Summary + cost})
-		return "", "\n\n— judge: not confirmed (" + v.Summary + ")"
+		note = "\n\n— judge: not confirmed (" + v.Summary + ")"
+		a.cfg.Working.NoteAnswer(answer, note)
+		return "", note
 	}
 }
 

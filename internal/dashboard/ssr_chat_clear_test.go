@@ -371,6 +371,35 @@ func TestChatReconnectShowsWhatAReloadWould(t *testing.T) {
 	}
 }
 
+func TestChatRedrawKeepsTheJudgesWarning(t *testing.T) {
+	const note = "\n\n— judge: not confirmed (half of it)"
+	s := New(Config{}, nil, nil, nil, agent.NewBroker(0), nil)
+	set := working.New()
+	s.SetTranscript(set.Messages)
+	set.Append(working.Message{Role: "user", Content: "send it"})
+	set.Append(working.Message{Role: "assistant", Content: "Sent."})
+	set.NoteAnswer("Sent.", note)
+	ch := make(chan agent.Event, 8)
+	final := agent.Event{Kind: agent.EventFinal, Text: "Sent." + note}
+	for _, queued := range []bool{true, false} {
+		if queued {
+			ch <- final
+		}
+		cs := newChatStream()
+		out := string(bytes.Join(s.openChat(cs, ch, ""), nil))
+		if queued {
+			<-ch
+		}
+		out += string(bytes.Join(s.chatEvent(cs, ch, final), nil))
+		if strings.Count(out, "not confirmed (half of it)") != 1 || strings.Count(out, "Sent.") != 1 {
+			t.Errorf("queued %v: the answer and its warning are not there once: %s", queued, out)
+		}
+	}
+	if page := get(t, s, "/chat").Body.String(); strings.Count(page, "not confirmed (half of it)") != 1 {
+		t.Error("a reload loses the warning")
+	}
+}
+
 func TestChatReconnectSettlesACallWhoseResultItMissed(t *testing.T) {
 	s, l := liveChatServer()
 	l.add(working.Message{Role: "user", Content: "go"}, asks("a"))
