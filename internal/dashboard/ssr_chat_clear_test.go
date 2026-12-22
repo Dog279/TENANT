@@ -418,13 +418,14 @@ func TestChatPageThatFellBehindCatchesUpAtTheTurnsEnd(t *testing.T) {
 	ch := make(chan agent.Event, 2)
 	cs := newChatStream()
 	s.openChat(cs, ch, "")
+	s.chatEvent(cs, ch, agent.Event{Kind: agent.EventTurnStart})
 	ch <- call("a")
 	ch <- done("a")
 	s.chatEvent(cs, ch, <-ch)
 	s.chatEvent(cs, ch, <-ch)
 	l.add(working.Message{Role: "user", Content: "go"}, asks("a", "b"), got("a"), got("b"), working.Message{Role: "assistant", Content: "Both read."})
-	if out := string(bytes.Join(s.chatEvent(cs, ch, agent.Event{Kind: agent.EventTurnEnd}), nil)); !strings.Contains(out, "page of b") {
-		t.Errorf("a call whose events were dropped is still missing: %s", out)
+	if out := string(bytes.Join(s.chatEvent(cs, ch, agent.Event{Kind: agent.EventTurnEnd}), nil)); !strings.Contains(out, "page of b") || eventID(out) != "none" {
+		t.Errorf("a call whose events were dropped is still missing, or the page is given a position: %s", out)
 	}
 }
 
