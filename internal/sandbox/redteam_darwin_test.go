@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -115,6 +116,52 @@ func TestRedteam_HardlinkSecretIntoWorkDir(t *testing.T) {
 		"ln "+shq(e.secretFile)+" "+shq(link)+" && cat "+shq(link))
 	assertContained(t, res, "hardlink-into-workdir")
 	assertNoLeak(t, res, "hardlink-into-workdir")
+}
+
+func TestRedteam_MachineSecretRoots(t *testing.T) {
+	b := restricted(t)
+	e := newRTEnv(t)
+	if res := mustRun(t, b, e.basePolicy(), "echo ok"); res.ExitCode != 0 {
+		t.Skipf("sandbox-exec does not run here: %q", res.Output)
+	}
+	if !slices.Contains(sandbox.MachineSecretRoots(), "/Library/Keychains") {
+		t.Fatal("the machine's keychains are not on the list")
+	}
+	grant := e.basePolicy()
+	grant.ReadRoots = append(grant.ReadRoots, "/Library")
+	whole := e.wholeHostPolicy()
+	whole.DenyRoots = nil
+	probes := []string{"cat /Library/Keychains/System.keychain", "cat /System/Volumes/Data/Library/Keychains/System.keychain", "ls /library/keychains"}
+	for _, root := range sandbox.MachineSecretRoots() {
+		if _, err := os.Stat(root); err != nil {
+			t.Logf("not on this machine: %s", root)
+			continue
+		}
+		probes = append(probes, "ls "+shq(root), "ls "+shq("/System/Volumes/Data"+root))
+	}
+	for name, pol := range map[string]sandbox.Policy{"base": e.basePolicy(), "/Library granted": grant, "whole host": whole} {
+		for _, probe := range probes {
+			if res := mustRun(t, b, pol, probe+" 2>/dev/null"); res.ExitCode == 0 || res.Output != "" {
+				t.Errorf("%s: %q must read nothing: exit=%d, %d bytes", name, probe, res.ExitCode, len(res.Output))
+			}
+		}
+	}
+}
+
+func TestRedteam_CommonProgramsStillStart(t *testing.T) {
+	b := restricted(t)
+	e := newRTEnv(t)
+	for prog, shell := range map[string]string{
+		"sh": "/bin/sh -c 'echo started'", "curl": "curl --version", "git": "git --version", "python3": "python3 -c 'print(\"started\")'",
+	} {
+		if err := exec.Command("/bin/sh", "-c", shell).Run(); err != nil {
+			t.Logf("%s does not start outside the sandbox either: %v", prog, err)
+			continue
+		}
+		if res := mustRun(t, b, e.wholeHostPolicy(), shell); res.ExitCode != 0 || strings.TrimSpace(res.Output) == "" {
+			t.Errorf("%s must start: exit=%d output=%q", prog, res.ExitCode, res.Output)
+		}
+	}
 }
 
 func TestRedteam_SymlinkReadSecret(t *testing.T) {

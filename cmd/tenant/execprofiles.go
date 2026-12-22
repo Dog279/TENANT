@@ -618,11 +618,12 @@ func envAllowlistFrom(goos string, parent, pass []string, set map[string]string)
 }
 
 func credentialStoreRoots() []string {
+	machine := sandbox.MachineSecretRoots()
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
-		return nil
+		return machine
 	}
-	return credentialStoresIn(home, os.Getenv("APPDATA"), os.Getenv("LOCALAPPDATA"))
+	return append(machine, credentialStoresIn(home, os.Getenv("APPDATA"), os.Getenv("LOCALAPPDATA"))...)
 }
 
 func credentialStoresIn(home, roaming, local string) []string {

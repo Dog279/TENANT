@@ -156,6 +156,13 @@ func (e EnvPolicy) materialize(parent []string) []string {
 	return append(out, e.Add...)
 }
 
+func MachineSecretRoots() []string {
+	if runtime.GOOS != "darwin" {
+		return nil
+	}
+	return []string{"/Library/Keychains", "/Library/Application Support/com.apple.TCC", "/Library/Catacomb", "/Library/Tailscale"}
+}
+
 type Policy struct {
 	WorkDir    string
 	ReadRoots  []string
