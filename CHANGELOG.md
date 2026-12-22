@@ -15,19 +15,34 @@ Releases page.
   `record` stage that writes the tool statistics, the log book and the boot record. The
   `system` log still names every step that was abandoned or skipped, and serve still exits
   with an error.
+- **Security: a fleet command too long to show whole is refused, not cut.** A request
+  from a fleet machine was cut to 8,192 bytes before allow rules and the approver saw it,
+  and the machine then ran all of it: with an allow rule on the harmless start of a long
+  command, its end ran with no prompt. A request over 8,188 bytes is now refused without
+  asking, by the machine, or by the master for an older machine, and the tool's answer
+  says why and what to do (put the script in a file, then run the file). A
+  schema-changing SQL statement, and a `fleet_call` to a tool Tenant does not ship, are
+  now shown whole when they ask for approval; they were cut to 200 and 1,024 bytes.
 - **Approval requests show and record more.** A request from a fleet machine now carries
   the machine's folder or size line, marked `The machine says:`; an older master or
   machine keeps working without it. A request to type into or stop a background process
-  names the process and shows what will be typed. A request to run Python code ends with a
+  names the process, shows what will be typed and says how many lines it is. A request to run Python code ends with a
   line of Tenant's own about the runner it uses, and a request to run a command again
   outside the sandbox names the folder that run really uses. The Security log's approval
-  events (4101 to 4105) and the run record now hold the line shown beside a request;
-  `runs.redact_tool_bodies` drops it from the run record.
+  events (4101 to 4105), the approvals feed and the run record now hold the line shown
+  beside a request; `runs.redact_tool_bodies` drops it from the run record. Text typed
+  into a process is the exception: it is on the card and not in those records, which say
+  how many bytes, how many lines and into which process.
 - **Approval cards on chat services are harder to mislead.** On Discord the request and
   Tenant's own line are shown in code blocks, so markdown in a command cannot hide or
   restyle part of it. On Discord, Telegram and iMessage a long request now shows its
-  start, its end and how many characters are missing, and a long run of spaces shows as a
-  count such as `⟨5000 spaces⟩`.
+  start, its end and, on a line of its own, how many characters are missing, and a long
+  run of spaces shows as a count such as `⟨5000 spaces⟩`. A chat service keeps in its own
+  history what a card showed, typed text included.
+- **Fixed: the first file sent to a chat relay after a start could fail with "download
+  failed".** The clean-up of old files could remove the day's inbox folder while the file
+  was being saved to it (TEN-749). The clean-up now leaves the folders of today and
+  yesterday in place.
 - **Tool lists show the recall tools as off when the model's context is too small for
   them.** The Tools page, `/tools` and skill search give the reason, as they do for
   `tool_script`, and `GET /api/tools` carries it in `note`. Whether `script_tools` is on
@@ -39,7 +54,8 @@ Releases page.
   with no text leaves no empty bubble. Turning the dashboard off closes its `/ws` socket
   too, and a model server that was being added is still saved.
 - **Tool calls and records.** A direct tool call that the data-flow check blocks now logs
-  `turns/3101`, as a script's call does. In the text tool formats, `"arguments": null`
+  `turns/3101`, as a script's call does, and so does one whose arguments fail
+  validation. In the text tool formats, `"arguments": null`
   counts as absent, so arguments written beside the tool's name are kept; the envelope
   keys `type` and `id` written beside the name are dropped when the tool's schema refuses
   extra properties. A file that fits in one read and whose own last line looks like a
