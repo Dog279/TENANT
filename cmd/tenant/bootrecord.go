@@ -17,9 +17,9 @@ func startBootRecord(hub *logs.Hub, life *lifecycle.Group, role string) (onPanic
 		}
 	}
 	debug.SetTraceback("all")
-	life.Add(lifecycle.Release, "log book", hub.Flush)
+	life.Add(lifecycle.Record, "log book", hub.Flush)
 	if stop := hub.BeginBoot(role); stop != nil {
-		life.AddFunc(lifecycle.Release, "boot record", func() {
+		life.AddFunc(lifecycle.Record, "boot record", func() {
 			if !crashed.Load() {
 				stop()
 			}

@@ -10,7 +10,7 @@ cmd/tenant/childctl.go:childInstall 102
 cmd/tenant/childctl.go:childRehome 86
 cmd/tenant/childctl.go:childRun 94
 cmd/tenant/childctl.go:childServe 119
-cmd/tenant/childctl.go:cmdChild 78
+cmd/tenant/childctl.go:cmdChild 61
 cmd/tenant/childmux.go:buildChildMux 62
 cmd/tenant/commands.go:cmdChat 82
 cmd/tenant/commands.go:cmdGSuite 73

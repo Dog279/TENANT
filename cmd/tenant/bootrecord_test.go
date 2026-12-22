@@ -33,6 +33,11 @@ func TestMain(m *testing.M) {
 	if len(os.Args) >= 3 && os.Args[1] == "__relay" {
 		procprotect.Protect()
 	}
+	if line := os.Getenv("TENANT_MAIN_HELPER"); line != "" {
+		os.Args = append(os.Args[:1], strings.Split(line, "\n")...)
+		main()
+		os.Exit(0)
+	}
 	if mode := os.Getenv("TENANT_BOOT_HELPER"); mode != "" {
 		bootHelper(mode, os.Getenv("TENANT_BOOT_ROOT"))
 	}
@@ -70,6 +75,16 @@ func bootHelper(mode, root string) {
 		_, _ = io.Copy(io.Discard, os.Stdin)
 	case "clean":
 		life.Shutdown()
+	case "hung-intake", "hung-drain", "hung-release":
+		prev := logs.Default()
+		logs.Install(hub)
+		defer logs.Install(prev)
+		stage := map[string]lifecycle.Stage{"hung-intake": lifecycle.Intake, "hung-drain": lifecycle.Drain, "hung-release": lifecycle.Release}[mode]
+		life.AddFunc(lifecycle.Release, "stores", func() { fmt.Println("stores closed") })
+		life.AddFunc(stage, "hangs", func() { select {} })
+		err := life.ShutdownWithin(time.Second)
+		fmt.Println(err)
+		_ = hub.Close()
 	}
 	os.Exit(0)
 }
@@ -263,6 +278,48 @@ func TestBootRecordCleanStopIsNotReported(t *testing.T) {
 	}
 }
 
+func TestBootRecordIsWrittenWhenAStepHangs(t *testing.T) {
+	for _, stage := range []string{"intake", "drain", "release"} {
+		t.Run(stage, func(t *testing.T) {
+			root := t.TempDir()
+			out, err := bootHelperCmd("hung-"+stage, root).CombinedOutput()
+			if err != nil {
+				t.Fatalf("helper: %v\n%s", err, out)
+			}
+			if said := string(out); strings.Contains(said, "stores closed") ||
+				!strings.Contains(said, stage+"/hangs: timed out") || !strings.Contains(said, "release/stores: skipped") {
+				t.Errorf("the stop said:\n%s", said)
+			}
+			assertEmptyDir(t, filepath.Join(root, "boots"))
+			hub := openBootTestHub(t, root)
+			_ = hub.CheckBoots(context.Background())
+			time.Sleep(300 * time.Millisecond)
+			if got := criticalEntries(hub); len(got) != 0 {
+				t.Errorf("the next start reports %+v", got)
+			}
+
+			st, err := store.Open(filepath.Join(root, "logbook.db"), store.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer st.Close()
+			evs, _, _, err := st.Since(context.Background(), store.Cursor{}, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			filed := map[uint32]bool{}
+			for _, e := range evs {
+				if e.Provider == "system" {
+					filed[e.ID] = true
+				}
+			}
+			if !filed[2021] || !filed[2022] || filed[catalog.StoppedOK.Spec().ID] {
+				t.Errorf("the log book must name the abandoned (2021) and the skipped (2022) step and no clean stop: %v", filed)
+			}
+		})
+	}
+}
+
 func TestBootRecordLogBookReleasedLast(t *testing.T) {
 	root := t.TempDir()
 	hub := openBootTestHub(t, root)
@@ -274,7 +331,7 @@ func TestBootRecordLogBookReleasedLast(t *testing.T) {
 	life.AddFunc(lifecycle.Release, "stores", func() {})
 	life.AddFunc(lifecycle.Release, "tool mux", func() {})
 	steps := life.Steps()
-	if want := []string{"release/tool mux", "release/stores", "release/boot record", "release/log book"}; !slices.Equal(steps[len(steps)-4:], want) {
+	if want := []string{"release/tool mux", "release/stores", "record/boot record", "record/log book"}; !slices.Equal(steps[len(steps)-4:], want) {
 		t.Fatalf("steps = %v, want them to end %v", steps, want)
 	}
 	_ = life.Shutdown()

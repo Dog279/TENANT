@@ -129,7 +129,10 @@ func askServeRestart(ctx context.Context, dataDir, why string, wait time.Duratio
 	}
 }
 
+func outliveClosedOutput() { signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE) }
+
 func cmdServe(ctx context.Context, args []string) error {
+	outliveClosedOutput()
 	err := serveOnce(ctx, args)
 	if err != nil || !serveRestartAsked.Swap(false) {
 		return err

@@ -175,6 +175,7 @@ func TestShutdownDeadline(t *testing.T) {
 	g.AddFunc(Unblock, "quick", func() { ran["quick"] = true })
 	g.AddFunc(Drain, "hangs", func() { select {} })
 	g.AddFunc(Release, "after", func() { ran["after"] = true })
+	g.AddFunc(Record, "boot", func() { ran["boot"] = true })
 	start := time.Now()
 	err := g.ShutdownWithin(200 * time.Millisecond)
 	if took := time.Since(start); took > time.Second {
@@ -183,8 +184,8 @@ func TestShutdownDeadline(t *testing.T) {
 	if !errors.Is(err, ErrStopBudget) || !strings.Contains(err.Error(), "timed out after 200ms") {
 		t.Errorf("err = %v, want it to wrap ErrStopBudget and name the budget", err)
 	}
-	if !ran["quick"] || ran["after"] {
-		t.Errorf("ran = %v, want quick only: a stop after the deadline is skipped", ran)
+	if !ran["quick"] || ran["after"] || !ran["boot"] {
+		t.Errorf("ran = %v, want quick and boot only: a stop after the deadline is skipped, and the record stage has time of its own", ran)
 	}
 	outcomes := map[string]uint32{}
 	for _, e := range rec.Events() {

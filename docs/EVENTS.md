@@ -7256,7 +7256,7 @@ Writes the `system` log.
 - **Keywords:** `lifecycle`
 - **Find it:** `provider:system id:21`
 
-**What it means.** One stage of the shutdown: unblock (deny pending approvals), intake (stop taking new work), drain (let running work finish) or release (close stores). Its start, then its stop with the duration, or its failure.
+**What it means.** One stage of the shutdown: unblock (deny pending approvals), intake (stop taking new work), drain (let running work finish), release (close stores) or record (write the tool statistics, the boot record and the log book). Its start, then its stop with the duration, or its failure.
 
 **Why it happens.** The shutdown reached the stage.
 
@@ -7436,11 +7436,11 @@ Writes the `system` log.
 - **Fields:** `stage`, `step`, `after`
 - **Find it:** `provider:system id:2021`
 
-**What it means.** A component's stop was still running when the stop budget ran out, so the shutdown went on without it and the process ends with the component unreleased (TEN-499).
+**What it means.** A component's stop was still running when the stop budget ran out, so the shutdown went on without it and the process ends with the component unreleased (TEN-499). The last fifth of the budget, at most a second, is kept for the record stage.
 
 **Why it happens.** The component hung or was slow: a turn or job still draining, a store waiting on a lock, a connection that would not close.
 
-**What to do.** The boot record stays unclean, which the next start reports; the data on disk is safe (every durable write is crash-safe). If it repeats, give the service a longer stop budget (--stop-budget in the unit) or read the component's log for what hung.
+**What to do.** The data on disk is safe (every durable write is crash-safe). The next start does not report this stop as an unexpected end unless record/boot record is itself among the steps cut short. If it repeats, give the service a longer stop budget (--stop-budget in the unit) or read the component's log for what hung.
 
 ### system 2022
 
@@ -7454,7 +7454,7 @@ Writes the `system` log.
 
 **Why it happens.** An earlier stop timed out; the event before this one names it.
 
-**What to do.** As for the timed-out stop: the data on disk is safe, and the next start reports the unclean stop.
+**What to do.** As for the timed-out stop: the data on disk is safe.
 
 ### system 2030
 

@@ -19,6 +19,7 @@ const (
 	Intake
 	Drain
 	Release
+	Record
 	numStages
 )
 
@@ -32,6 +33,8 @@ func (s Stage) String() string {
 		return "drain"
 	case Release:
 		return "release"
+	case Record:
+		return "record"
 	}
 	return fmt.Sprintf("stage(%d)", int(s))
 }
@@ -96,14 +99,18 @@ func (g *Group) ShutdownWithin(budget time.Duration) (err error) {
 	for _, steps := range stages {
 		n += len(steps)
 	}
-	var deadline time.Time
+	var deadline, recordBy time.Time
 	if budget > 0 {
-		deadline = time.Now().Add(budget)
+		recordBy = time.Now().Add(budget)
+		deadline = recordBy.Add(-min(budget/5, time.Second))
 	}
 	ctx, act := event.Start(context.Background(), shutdownRun, "steps", n)
 	defer act.End(&err)
 	var errs []error
 	for stage := Stage(0); stage < numStages; stage++ {
+		if stage == Record {
+			deadline = recordBy
+		}
 		if steps := stages[stage]; len(steps) > 0 {
 			errs = append(errs, g.runStage(ctx, stage, steps, deadline))
 		}

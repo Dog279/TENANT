@@ -385,7 +385,7 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 	stats := newToolStats(c.dataDir, "serve")
 	mux.EnableStats(stats)
 	mainLocal.EnableStats(stats)
-	life.AddFunc(lifecycle.Release, "tool stats", stats.StartPersist(time.Minute))
+	life.AddFunc(lifecycle.Record, "tool stats", stats.StartPersist(time.Minute))
 	wireFleetTools()
 	mainTools = composite{shared: mux, local: mainLocal, budget: rt.budget, agentID: c.agent, refresh: fleetToolSync(mainLocal, mux),
 		router: router, scriptsSomewhere: scriptToolsSomewhere(c.lc)}
