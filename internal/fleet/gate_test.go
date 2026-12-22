@@ -498,13 +498,23 @@ func TestTypedInputIsNotInTheMachinesAudit(t *testing.T) {
 		`{"INPUT":"hunter2","action":"write","id":"p1","input":"hunter2"}`,
 	} {
 		got := send("os_process", args)
-		if strings.Contains(got.Args, "hunter2") || !strings.Contains(got.Args, `"action":"write","id":"p1","input":"[not kept]"`) || got.ArgsSHA256 != sum256([]byte(args)) {
+		if strings.Contains(got.Args, "hunter2") || !strings.Contains(got.Args, `"action":"write","id":"p1","input":"[not kept]"`) || got.ArgsSHA256 != sum256([]byte(got.Args)) {
 			t.Errorf("%s is recorded as %s, hash %s", args, got.Args, got.ArgsSHA256)
 		}
 	}
-	for tool, args := range map[string]string{"os_process": `{"id":"p1", "action":"kill"}`, "os_exec": `{"input":"kept"}`} {
-		if got := send(tool, args); got.Args != args {
-			t.Errorf("%s %s is recorded as %s", tool, args, got.Args)
+	for tool, args := range map[string]string{"os_process": `{"id":"p1", "action":"kill"}`, "os_exec": `{"input":"kept"}`, "web_click": `{"locator":"Sign in", "value":"kept"}`} {
+		if got := send(tool, args); got.Args != args || got.ArgsSHA256 != sum256([]byte(args)) {
+			t.Errorf("%s %s is recorded as %s, hash %s", tool, args, got.Args, got.ArgsSHA256)
+		}
+	}
+	for _, tc := range [][3]string{
+		{"web_fill", `{"locator":"Password","Value":"hunter2"}`, `{"Value":"[not kept]","locator":"Password"}`},
+		{"desktop_type", `{"text":"hunter2","why":"sign in"}`, `{"text":"[not kept]","why":"sign in"}`},
+		{"os_process", `{"input":"hunter2`, "[not valid JSON, 17 bytes]"},
+		{"web_fill", `["hunter2"]`, "[not valid JSON, 11 bytes]"},
+	} {
+		if got := send(tc[0], tc[1]); got.Args != tc[2] || got.ArgsSHA256 != sum256([]byte(tc[2])) {
+			t.Errorf("%s %s is recorded as %s, hash %s", tc[0], tc[1], got.Args, got.ArgsSHA256)
 		}
 	}
 	if _, err := VerifyAudit(r.dir); err != nil {

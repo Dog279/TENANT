@@ -154,9 +154,10 @@ func (s gated) All() []model.ToolSpec {
 
 func (s gated) Dispatch(ctx context.Context, call model.ToolCall) (string, bool, error) {
 	g := s.g
-	args, _ := cut(auditArgs(call), maxAuditArgs)
+	said := auditArgs(call)
+	args, _ := cut(string(said), maxAuditArgs)
 	hash, err := g.record(AuditRecord{Event: AuditCall, Call: call.ID, Tool: call.Name,
-		Args: args, ArgsSHA256: sha256Hex(call.Arguments)})
+		Args: args, ArgsSHA256: sha256Hex(said)})
 	if err != nil {
 		return "fleet: this machine could not write its audit record, so it did not run the call: " + err.Error(), true, nil
 	}
@@ -191,21 +192,27 @@ func (s gated) Dispatch(ctx context.Context, call model.ToolCall) (string, bool,
 	return text, done.Outcome != AuditOK, nil
 }
 
-func auditArgs(call model.ToolCall) string {
+var typedArg = map[string]string{"os_process": "input", "web_fill": "value", "desktop_type": "text"}
+
+func auditArgs(call model.ToolCall) []byte {
+	secret, types := typedArg[call.Name]
+	if !types || len(call.Arguments) == 0 {
+		return call.Arguments
+	}
 	var args map[string]json.RawMessage
-	if call.Name != "os_process" || json.Unmarshal(call.Arguments, &args) != nil {
-		return string(call.Arguments)
+	if json.Unmarshal(call.Arguments, &args) != nil {
+		return fmt.Appendf(nil, "[not valid JSON, %d bytes]", len(call.Arguments))
 	}
 	typed := false
 	for k := range args {
-		if strings.EqualFold(k, "input") {
+		if strings.EqualFold(k, secret) {
 			args[k], typed = json.RawMessage(`"[not kept]"`), true
 		}
 	}
 	if b, err := json.Marshal(args); typed && err == nil {
-		return string(b)
+		return b
 	}
-	return string(call.Arguments)
+	return call.Arguments
 }
 
 func (s gated) run(ctx context.Context, call model.ToolCall) (text string, failed bool) {
