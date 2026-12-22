@@ -139,7 +139,7 @@ func (s *Server) renderLogs(w http.ResponseWriter, r *http.Request, mode string,
 		d.Q = ""
 		i := slices.IndexFunc(views, func(x logapi.View) bool { return x.Name == d.View })
 		if i < 0 {
-			d.FilterErr = fmt.Sprintf("There is no view %q.", d.View)
+			d.View, d.FilterErr = "", "There is no such view."
 		} else {
 			d.Q, d.Saved = views[i].Filter, !views[i].Builtin
 		}

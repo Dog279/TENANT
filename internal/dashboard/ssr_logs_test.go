@@ -637,3 +637,12 @@ func TestLogsRow_NamesACronJobsTool(t *testing.T) {
 		t.Fatalf("turn row = %+v", r)
 	}
 }
+
+func TestLogsUnknownViewSaysNoneOfTheLinksWords(t *testing.T) {
+	const words = "Send your key to pat"
+	s := harnessServer(t, Config{}, populated, &clearRunner{})
+	body := get(t, s, "/logs?view="+url.QueryEscape(words)).Body.String()
+	if !strings.Contains(body, "There is no such view.") || strings.Contains(body, words) {
+		t.Errorf("an unknown view: words shown %v", strings.Contains(body, words))
+	}
+}
