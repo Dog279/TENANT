@@ -204,9 +204,13 @@ func auditArgs(call model.ToolCall) []byte {
 		return fmt.Appendf(nil, "[not valid JSON, %d bytes]", len(call.Arguments))
 	}
 	typed := false
-	for k := range args {
+	for k, v := range args {
 		if strings.EqualFold(k, secret) {
-			args[k], typed = json.RawMessage(`"[not kept]"`), true
+			size, text := len(v), ""
+			if json.Unmarshal(v, &text) == nil {
+				size = len(text)
+			}
+			args[k], typed = fmt.Appendf(nil, `"[not kept, %d bytes]"`, size), true
 		}
 	}
 	if b, err := json.Marshal(args); typed && err == nil {

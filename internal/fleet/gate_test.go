@@ -498,7 +498,7 @@ func TestTypedInputIsNotInTheMachinesAudit(t *testing.T) {
 		`{"INPUT":"hunter2","action":"write","id":"p1","input":"hunter2"}`,
 	} {
 		got := send("os_process", args)
-		if strings.Contains(got.Args, "hunter2") || !strings.Contains(got.Args, `"action":"write","id":"p1","input":"[not kept]"`) || got.ArgsSHA256 != sum256([]byte(got.Args)) {
+		if strings.Contains(got.Args, "hunter2") || !strings.Contains(got.Args, `"action":"write","id":"p1","input":"[not kept, 7 bytes]"`) || got.ArgsSHA256 != sum256([]byte(got.Args)) {
 			t.Errorf("%s is recorded as %s, hash %s", args, got.Args, got.ArgsSHA256)
 		}
 	}
@@ -508,8 +508,10 @@ func TestTypedInputIsNotInTheMachinesAudit(t *testing.T) {
 		}
 	}
 	for _, tc := range [][3]string{
-		{"web_fill", `{"locator":"Password","Value":"hunter2"}`, `{"Value":"[not kept]","locator":"Password"}`},
-		{"desktop_type", `{"text":"hunter2","why":"sign in"}`, `{"text":"[not kept]","why":"sign in"}`},
+		{"web_fill", `{"locator":"Password","Value":"hunter2"}`, `{"Value":"[not kept, 7 bytes]","locator":"Password"}`},
+		{"desktop_type", `{"text":"hunter2","why":"sign in"}`, `{"text":"[not kept, 7 bytes]","why":"sign in"}`},
+		{"desktop_type", `{"text":"p\u00e4\n"}`, `{"text":"[not kept, 4 bytes]"}`},
+		{"desktop_type", `{"text":12345}`, `{"text":"[not kept, 5 bytes]"}`},
 		{"os_process", `{"input":"hunter2`, "[not valid JSON, 17 bytes]"},
 		{"web_fill", `["hunter2"]`, "[not valid JSON, 11 bytes]"},
 	} {
