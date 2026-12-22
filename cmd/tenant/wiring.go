@@ -669,7 +669,15 @@ func (c *commonFlags) scriptsSomewhereNow() bool { return scriptToolsSomewhere(c
 
 func (c *commonFlags) hardTurnsRoutedNow() bool {
 	rc, err := resolveRouteConfig(c.launchNow())
-	return err == nil && rc.Enabled && (rc.Assist || rc.Mode != route.ModeShadow || len(rc.Agents) > 0)
+	if err != nil || !rc.Enabled {
+		return false
+	}
+	for _, a := range rc.Agents {
+		if a.Mode == route.ModeActive {
+			return true
+		}
+	}
+	return rc.Assist || rc.Mode != route.ModeShadow
 }
 
 func echoProfilesFor(c *commonFlags) []model.Profile {

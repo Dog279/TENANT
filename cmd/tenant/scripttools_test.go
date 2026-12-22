@@ -134,8 +134,12 @@ func TestToolListSaysWhenRecallIsGatedOff(t *testing.T) {
 	routed := big
 	routed.Role = plannerBigRole
 	off := &routeConfig{BigRole: "b"}
-	shadow, active, assist, one := *off, *off, *off, *off
-	shadow.Enabled, active.Enabled, assist.Enabled, one.Enabled = true, true, true, true
+	no := false
+	shadow, active, assist, one, watched, other := *off, *off, *off, *off, *off, *off
+	for _, r := range []*routeConfig{&shadow, &active, &assist, &one, &watched, &other} {
+		r.Enabled = true
+	}
+	watched.Agents, other.Agents = map[string]routeAgentConfig{"main": {Mode: "shadow"}}, map[string]routeAgentConfig{"main": {NeverCloud: &no}}
 	active.Mode, assist.Assist, one.Agents = "active", true, map[string]routeAgentConfig{"main": {Mode: "active"}}
 	for _, c := range []struct {
 		name          string
@@ -150,6 +154,8 @@ func TestToolListSaysWhenRecallIsGatedOff(t *testing.T) {
 		{"one agent routed", []model.Profile{small, routed}, &one, true, true},
 		{"a large model set and routing off", []model.Profile{small, routed}, off, false, true},
 		{"routing only watches", []model.Profile{small, routed}, &shadow, false, true},
+		{"one agent only watched", []model.Profile{small, routed}, &watched, false, true},
+		{"one agent with another setting", []model.Profile{small, routed}, &other, false, true},
 	} {
 		reg := model.NewEmptyRegistry()
 		for _, p := range c.profiles {
