@@ -238,7 +238,7 @@ func containerGrantError(surface string, p execProfileSetting) error {
 		return nil
 	}
 	cfgDir, dataDir := defaultExecProfiles.dirs()
-	deny := append(tenantDenyRoots(cfgDir, dataDir), credentialStoreRoots()...)
+	deny := append(tenantDenyRoots(cfgDir, dataDir), homeCredentialStores()...)
 	deny = append(deny, expandRoots(p.DenyRoots)...)
 	for _, group := range []struct {
 		key   string
@@ -618,12 +618,15 @@ func envAllowlistFrom(goos string, parent, pass []string, set map[string]string)
 }
 
 func credentialStoreRoots() []string {
-	machine := sandbox.MachineSecretRoots()
+	return append(sandbox.MachineSecretRoots(), homeCredentialStores()...)
+}
+
+func homeCredentialStores() []string {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
-		return machine
+		return nil
 	}
-	return append(machine, credentialStoresIn(home, os.Getenv("APPDATA"), os.Getenv("LOCALAPPDATA"))...)
+	return credentialStoresIn(home, os.Getenv("APPDATA"), os.Getenv("LOCALAPPDATA"))
 }
 
 func credentialStoresIn(home, roaming, local string) []string {
