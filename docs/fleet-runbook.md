@@ -375,8 +375,9 @@ A card for a machine names it: the detail starts `[host <id> "<name>"]`, and the
 headline says "on your fleet machine <name>".
 
 A request over 8,188 bytes is refused without asking, by the machine or, for a machine on an
-older version, by the master: its end could not be shown, and no rule could read it. The
-tool's answer says so. Put a long script in a file first (`fleet_write`) and run the file.
+older version, by the master: its end could not be shown, and no rule could read it. This
+holds even when a rule or mode on the master would have allowed the command. The tool's
+answer says so. Put a long script in a file first (`fleet_write`) and run the file.
 
 ```
 tenant fleet permissions web1                               # the machine's scheme
