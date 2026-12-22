@@ -521,7 +521,8 @@ func fleetForward(tool string, a fleetArgs) (remote string, args json.RawMessage
 			Path   string `json:"path"`
 			Offset int    `json:"offset,omitempty"`
 			Limit  int    `json:"limit,omitempty"`
-		}{a.Path, a.Offset, a.Limit}
+			Sized  bool   `json:"sized"`
+		}{a.Path, a.Offset, a.Limit, true}
 	case "fleet_list_dir":
 		read = true
 		remote, f = "os_list_dir", struct {

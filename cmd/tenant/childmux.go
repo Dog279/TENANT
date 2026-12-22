@@ -210,7 +210,17 @@ func (o childOS) Dispatch(ctx context.Context, call model.ToolCall) (string, boo
 				"This is a hard boundary, it is not approvable", true, nil
 		}
 	}
-	return osys.NewDispatcher(o.svc, o.policy()).Dispatch(osys.WithPlainPages(ctx), call)
+	if !asksSized(call.Arguments) {
+		ctx = osys.WithPlainPages(ctx)
+	}
+	return osys.NewDispatcher(o.svc, o.policy()).Dispatch(ctx, call)
+}
+
+func asksSized(args json.RawMessage) bool {
+	var a struct {
+		Sized bool `json:"sized"`
+	}
+	return json.Unmarshal(args, &a) == nil && a.Sized
 }
 
 func notAFilePath(goos, given, resolved string) bool {
