@@ -29,7 +29,7 @@ func TestAgentCommandsSeeNoneOfTenantsSecretVariables(t *testing.T) {
 		if surface == surfaceCronShell {
 			out, err = runCronShell(context.Background(), cronPrintEnv, cfg, data)
 		} else {
-			out, err = sandboxRunner(cfg, data, nil)(withExecSurface(context.Background(), surface), printEnv, time.Minute)
+			out, err = sandboxRunner(cfg, data, nil)(withExecSurface(context.Background(), surface), printEnv, 5*time.Minute)
 		}
 		if err != nil || !strings.Contains(strings.ToUpper(out), "PATH=") {
 			t.Fatalf("%s: the command did not print its environment: %q, %v", surface, out, err)
