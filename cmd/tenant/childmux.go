@@ -303,8 +303,8 @@ func machineSecrets(goos string, env func(string) string) []string {
 			drive + `\pagefile.sys`, drive + `\hiberfil.sys`, drive + `\swapfile.sys`,
 		}
 	case "darwin":
-		return []string{"/etc/master.passwd", "/var/db/dslocal/nodes/Default/users", "/Library/Keychains",
-			"/etc/krb5.keytab", "/etc/ssh/ssh_host_*_key"}
+		return append(sandbox.MachineSecretRoots(), "/etc/master.passwd", "/var/db/dslocal/nodes/Default/users",
+			"/etc/krb5.keytab", "/etc/ssh/ssh_host_*_key")
 	}
 	return []string{"/etc/shadow", "/etc/shadow-", "/etc/gshadow", "/etc/gshadow-", "/etc/security/opasswd",
 		"/etc/krb5.keytab", "/etc/ssh/ssh_host_*_key", "/etc/ssl/private", "/etc/pki/tls/private", "/etc/letsencrypt",
