@@ -273,14 +273,10 @@ func interjectWithImages(r interface{ Interject(string) }, msg string, images []
 }
 
 func (g *turnGate) ClearIdle() bool {
-	c, ok := g.inner.(interface{ ClearContext() int })
+	c, ok := g.inner.(interface{ ClearIdle() bool })
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if !ok || g.active != nil || len(g.queue) > 0 {
-		return false
-	}
-	c.ClearContext()
-	return true
+	return ok && g.active == nil && len(g.queue) == 0 && c.ClearIdle()
 }
 
 func (g *turnGate) ConversationID() string {

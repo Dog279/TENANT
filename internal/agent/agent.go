@@ -224,6 +224,8 @@ type Agent struct {
 	evlog                     string
 	plannerRole, embedderRole model.Role
 
+	turnMu sync.RWMutex
+
 	injectMu   sync.Mutex
 	injections []injection
 	iterCancel context.CancelFunc
@@ -488,6 +490,8 @@ func FromOperator(ctx context.Context) bool {
 }
 
 func (a *Agent) Turn(ctx context.Context, req TurnRequest) (*TurnResult, error) {
+	a.turnMu.RLock()
+	defer a.turnMu.RUnlock()
 	return a.turn(context.WithValue(model.ClearScriptCall(ctx), fromScriptKey{}, false), req)
 }
 
@@ -1183,6 +1187,8 @@ func (a *Agent) CompactNow(ctx context.Context) (before, after int, err error) {
 	if a.cfg.Compactor == nil {
 		return 0, 0, errors.New("agent: context compaction is not configured")
 	}
+	a.turnMu.RLock()
+	defer a.turnMu.RUnlock()
 	msgs := a.cfg.Working.Messages()
 	before = len(msgs)
 	msgs, microChanged := a.microcompact(ctx, msgs)
@@ -1203,7 +1209,16 @@ func (a *Agent) CompactNow(ctx context.Context) (before, after int, err error) {
 
 func (a *Agent) Conversation() []working.Message { return a.cfg.Working.Messages() }
 
-func (a *Agent) ClearContext() int {
+func (a *Agent) ClearIdle() bool {
+	_, cleared := a.ClearContext()
+	return cleared
+}
+
+func (a *Agent) ClearContext() (messages int, cleared bool) {
+	if !a.turnMu.TryLock() {
+		return 0, false
+	}
+	defer a.turnMu.Unlock()
 	n := a.cfg.Working.Len()
 	a.takeInjections()
 	a.cfg.Working.Reset()
@@ -1213,7 +1228,7 @@ func (a *Agent) ClearContext() int {
 	}
 	id := strings.ToLower(rand.Text()[:8])
 	a.conversationID.Store(&id)
-	return n
+	return n, true
 }
 
 func (a *Agent) ConversationID() string {

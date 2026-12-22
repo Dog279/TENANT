@@ -1,6 +1,6 @@
-{{/* New conversation: what /clear does in the terminal app. Shown only where
-     the agent's turns go through one queue (tenant serve), which refuses it
-     while an answer is being written. */}}
+{{/* New conversation: what /clear does in the terminal app. Shown where
+     the agent can be cleared (tenant serve and the terminal app), which refuses
+     it while any turn runs. */}}
 {{define "chat-new"}}<div id="chat-new" class="chat-new">{{if .}}{{template "ui-confirm" (inline (confirm "/chat/clear" "New conversation" "This page is emptied and your agent forgets this conversation. Its memory and the logs are kept."))}}{{end}}</div>{{end}}
 
 {{define "content"}}

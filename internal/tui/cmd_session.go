@@ -49,7 +49,11 @@ func slashClear(m *model, line string) tea.Cmd {
 		m.sysChat("context clearing is not available in this session")
 		return nil
 	}
-	n := m.cfg.Agent.ClearContext()
+	n, cleared := m.cfg.Agent.ClearContext()
+	if !cleared {
+		m.sysChat("not cleared: a turn is running (started from the dashboard or another surface, or a /compress). Try /clear again when it's done.")
+		return nil
+	}
 	m.clearFeed()
 	m.sysChat(fmt.Sprintf("context cleared (%d message(s)) — fresh start. Facts, episodes, and the archive are preserved; recall still works.", n))
 	return nil

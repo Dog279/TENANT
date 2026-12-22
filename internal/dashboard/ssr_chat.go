@@ -757,8 +757,10 @@ func (s *Server) handleChatClear(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case !ok:
 		msg, errMsg = "", "This Tenant's conversation can't be cleared from here. In the terminal app, use /clear."
-	case busy || !c.ClearIdle():
+	case busy:
 		msg, errMsg = "", "Not cleared: your agent is still answering. Try again when it's done, or press Stop."
+	case !c.ClearIdle():
+		msg, errMsg = "", "Not cleared: your agent is still answering. Try again when it's done."
 	}
 	s.formDone(w, r, "/chat", msg, errMsg, func() (string, error) { return part(s.tmpl.chat, "chat-new", ok) })
 	if errMsg == "" && r.Header.Get("Datastar-Request") != "" {
