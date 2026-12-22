@@ -186,7 +186,7 @@ func (m *model) mcpHeld(rest string) tea.Cmd {
 }
 
 func oneWord(name string) string {
-	if strings.ContainsFunc(name, unicode.IsSpace) {
+	if strings.ContainsFunc(name, func(r rune) bool { return unicode.IsSpace(r) || r == '\u2800' }) {
 		return ""
 	}
 	return name
@@ -197,7 +197,7 @@ func toolNames(names []string) string {
 	for i, name := range names {
 		shown[i] = control.ShowPadding(promptText(name), 2)
 		if oneWord(name) == "" {
-			shown[i] = strconv.Quote(shown[i])
+			shown[i] = strconv.Quote(strings.NewReplacer(" ", "␣", "\u2800", "␣").Replace(shown[i]))
 		}
 	}
 	return strings.Join(shown, ", ")

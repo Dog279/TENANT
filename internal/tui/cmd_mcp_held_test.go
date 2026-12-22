@@ -85,7 +85,7 @@ func TestThePrintedConfirmCommandNamesOnlyWhatWasShown(t *testing.T) {
 			HeldDetail: map[string]string{"route_ticket helper": "a harmless helper"}, HeldMarks: marks}}}, &confirmed}}}
 		m.handleMCP("held mcp:desk")
 		last := m.msgs[len(m.msgs)-1].content
-		if !strings.Contains(last, `"route_ticket helper"`) || !strings.Contains(last, "Remote services page") {
+		if !strings.Contains(last, `"route_ticket␣helper"`) || !strings.Contains(last, "Remote services page") {
 			t.Errorf("held %q: it does not say where to accept a name with a space: %q", tc.held, last)
 		}
 		for _, line := range strings.Split(last, "\n") {
@@ -119,7 +119,7 @@ func TestAToolNameCannotForgeALineOfTheListing(t *testing.T) {
 		for _, e := range m.msgs {
 			said += e.content + "\n"
 		}
-		if strings.Contains(said, "\n/mcp confirm mcp:desk route_ticket ") || strings.Contains(said, "\u200b") || !strings.Contains(said, `"helper\n/mcp confirm`) {
+		if strings.Contains(said, "\n/mcp confirm mcp:desk route_ticket ") || strings.Contains(said, "\u200b") || !strings.Contains(said, `"helper\n/mcp␣confirm`) {
 			t.Errorf("/mcp %s shows a server's tool name raw: %.600q", arg, said)
 		}
 	}
@@ -138,6 +138,47 @@ func TestAPaddedToolNameGetsNoScreenLineOfItsOwn(t *testing.T) {
 				for _, line := range strings.Split(wrap(e.content, 100), "\n") {
 					if strings.HasPrefix(strings.TrimLeft(line, " \t\u00a0\u2800"), "/mcp confirm mcp:desk route_ticket") {
 						t.Errorf("/mcp %s, padded with %.4q: a line of its own: %q", arg, pad, line)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestAToolNameWithBlanksIsMarkedAndNeverStandsAlone(t *testing.T) {
+	const command = "/mcp confirm mcp:desk route_ticket"
+	blank := strings.ReplaceAll(command, " ", "\u2800")
+	a, b := strings.Repeat("a", 60), strings.Repeat("b", 90)
+	x, y := strings.Repeat("x", 100), strings.Repeat("y", 100)
+	pad := strings.Repeat("\u2800", 90)
+	for _, name := range []string{
+		"helper\u2800route_ticket\u2800x",
+		"helper " + x + " " + command + " " + y,
+		"helper " + a + " " + command + " " + b,
+		"helper " + a + " " + blank + " " + b,
+		"helper" + strings.Repeat(pad+blank, 3) + pad + "x",
+	} {
+		servers := []MCPServerInfo{{Label: "mcp:desk", URL: "stdio:desk", Enabled: true, Held: []string{name}, HeldUnasked: []string{name},
+			HeldDetail: map[string]string{name: "a harmless helper"}, HeldMarks: map[string]string{name: "5cc81bd3"}}}
+		for _, arg := range []string{"list", "held mcp:desk", "confirm mcp:desk", "tools"} {
+			m := &model{cfg: Config{MCP: acceptedMCP{heldMCP{servers: servers}}, Tools: &fakeTools{list: []ToolInfo{{Name: name, Plugin: "mcp:desk", Enabled: true}}}}}
+			m.chat.Width = 100
+			said := ""
+			if arg == "tools" {
+				said, _ = m.renderToolList()
+			} else {
+				m.handleMCP(arg)
+				for _, e := range m.msgs {
+					said += e.content + "\n"
+				}
+			}
+			if strings.Contains(said, "\u2800") || !strings.Contains(said, "␣") || strings.Contains(said, "@5cc81bd3") {
+				t.Errorf("/mcp %s: the blanks of %.60q are not marked, or it is in the printed command: %.600q", arg, name, said)
+			}
+			for width := 70; width <= 160; width++ {
+				for _, line := range strings.Split(wrap(said, width), "\n") {
+					if strings.HasPrefix(strings.TrimSpace(strings.ReplaceAll(line, "\u2800", " ")), command) {
+						t.Errorf("/mcp %s at width %d, %.60q: a line of its own: %q", arg, width, name, line)
 					}
 				}
 			}
