@@ -4,6 +4,8 @@ import "context"
 
 type askNoteKey struct{}
 
+const MoreWasShown = " [more was shown]"
+
 type askNote struct{ shown, kept string }
 
 func WithAskNote(ctx context.Context, note string) context.Context {
@@ -21,5 +23,8 @@ func AskNote(ctx context.Context) string {
 
 func KeptNote(ctx context.Context) string {
 	note, _ := ctx.Value(askNoteKey{}).(askNote)
+	if note.kept != note.shown {
+		return note.kept + MoreWasShown
+	}
 	return note.kept
 }

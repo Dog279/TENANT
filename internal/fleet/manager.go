@@ -929,11 +929,14 @@ func (l *link) confirm(ctx context.Context, params json.RawMessage) (json.RawMes
 		cctx, cancel := context.WithCancel(c.ctx)
 		defer cancel()
 		defer context.AfterFunc(ctx, cancel)()
-		kept := p.Note
+		shown := machineNote(p.Note)
+		kept := shown
 		if p.Kept != nil {
-			kept = *p.Kept
+			if start := machineNote(*p.Kept); start != "" && strings.HasPrefix(shown, start) {
+				kept = start
+			}
 		}
-		allow = c.confirm(model.WithAskNotes(cctx, machineNote(p.Note), machineNote(kept)), p.Action, detail) && cctx.Err() == nil
+		allow = c.confirm(model.WithAskNotes(cctx, shown, kept), p.Action, detail) && cctx.Err() == nil
 	}
 	return encode(confirmResult{Allow: allow})
 }

@@ -1178,7 +1178,7 @@ func TestTypedInputIsShownAndNotKept(t *testing.T) {
 		return false
 	}})
 	d.Dispatch(context.Background(), call("os_process", map[string]any{"action": "write", "id": "p1", "input": "hunter2horse"}))
-	if shown != `Types 12 bytes and Enter into "sudo -S id": "hunter2horse"` || kept != `Types 12 bytes and Enter into "sudo -S id"` {
+	if shown != `Types 12 bytes and Enter into "sudo -S id": "hunter2horse"` || kept != `Types 12 bytes and Enter into "sudo -S id" [more was shown]` {
 		t.Errorf("shown %q, kept %q", shown, kept)
 	}
 	d.Dispatch(context.Background(), call("os_process", map[string]any{"action": "kill", "id": "p1"}))

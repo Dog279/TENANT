@@ -11,7 +11,7 @@ func TestTheKeptNoteIsTheShownOneUnlessGiven(t *testing.T) {
 		t.Error("a request with no note has one")
 	}
 	ctx = WithAskNotes(ctx, "Types 1 bytes: y", "Types 1 bytes")
-	if AskNote(ctx) != "Types 1 bytes: y" || KeptNote(ctx) != "Types 1 bytes" {
+	if AskNote(ctx) != "Types 1 bytes: y" || KeptNote(ctx) != "Types 1 bytes [more was shown]" {
 		t.Errorf("shown %q, kept %q", AskNote(ctx), KeptNote(ctx))
 	}
 	ctx = WithAskNote(ctx, "In the folder /srv")

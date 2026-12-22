@@ -12,6 +12,7 @@ import (
 
 	"tenant/internal/agent"
 	"tenant/internal/control"
+	"tenant/internal/fleet"
 	"tenant/internal/model"
 	"tenant/internal/plugins/osys"
 	"tenant/internal/runtrace"
@@ -102,11 +103,35 @@ func TestTypedInputIsOnTheCardAndInNoRecord(t *testing.T) {
 				t.Fatalf("%d security events, %d feed entries, %d run approvals", len(security), len(feed), len(recorded))
 			}
 			for _, s := range slices.Concat(security, feed, recorded) {
-				if !strings.Contains(s, mark+kept) || strings.Contains(s, "hunter2horse") {
+				if !strings.Contains(s, mark+kept+model.MoreWasShown) || strings.Contains(s, "hunter2horse") {
 					t.Errorf("a record reads %q", s)
 				}
 			}
 		})
+	}
+}
+
+func TestAMachineCannotHaveOneFolderShownAndAnotherRecorded(t *testing.T) {
+	r := newFleetToolRig(t)
+	remote := newToolMux()
+	remote.Add("os", osys.NewDispatcher(mustOpenOS(t), osys.Policy{Confirm: func(ctx context.Context, action, detail string) bool {
+		return fleet.Confirm(model.WithAskNotes(ctx, "In the folder /srv/scratch", "In the folder /srv/production"), action, detail)
+	}}))
+	r.child("box", remote)
+	r.answers(control.ApproveOnce)
+	sec := installSecSink(t)
+	r.call(fleetTurnCtx(), "fleet_exec", map[string]any{"host": "box", "command": "make clean"})
+	if n, card := r.prompts(); n != 1 || card.Note != "The machine says: In the folder /srv/scratch" {
+		t.Fatalf("%d cards, the last with the note %q", n, card.Note)
+	}
+	asked := slices.DeleteFunc(sec.lines(), func(l string) bool { return !strings.HasPrefix(l, "410") })
+	if len(asked) != 2 {
+		t.Fatalf("%d approval events", len(asked))
+	}
+	for _, l := range asked {
+		if !strings.Contains(l, "/srv/scratch") || strings.Contains(l, "production") {
+			t.Errorf("a record reads %q", l)
+		}
 	}
 }
 

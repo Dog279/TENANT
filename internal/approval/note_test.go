@@ -79,7 +79,7 @@ func TestTheShownNoteIsInNoRecord(t *testing.T) {
 	if want := []string{shown, shown, shown}; !slices.Equal(cards, want) || !slices.Equal(live, append(want, shown)) {
 		t.Errorf("the cards show %q and the live events %q", cards, live)
 	}
-	const with = " note=" + kept
+	const with = " note=" + kept + model.MoreWasShown
 	wantRecords(t, read("security"), []string{"note"}, "4101 agent@local"+with, "4102 operator@tui"+with, "4106 operator@tui",
 		"4102 tenant@local"+with, "4106 operator@tui", "4101 agent@local"+with, "4103 tenant@local"+with)
 	if len(feed) != 4 || len(runs) != 3 {
@@ -89,7 +89,7 @@ func TestTheShownNoteIsInNoRecord(t *testing.T) {
 		feed = append(feed, r.Note)
 	}
 	for _, s := range feed {
-		if !strings.Contains(s, kept) || strings.Contains(s, "hunter2horse") {
+		if !strings.Contains(s, kept+model.MoreWasShown) || strings.Contains(s, "hunter2horse") {
 			t.Errorf("a stored record reads %q", s)
 		}
 	}

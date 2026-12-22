@@ -612,7 +612,7 @@ func Confirm(ctx context.Context, action, detail string) bool {
 		return false
 	}
 	ask := confirmParams{CallID: a.id, Action: action, Detail: detail, Note: cutNote(model.AskNote(ctx))}
-	if kept := cutNote(model.KeptNote(ctx)); kept != ask.Note {
+	if kept := cutNote(strings.TrimSuffix(model.KeptNote(ctx), model.MoreWasShown)); kept != ask.Note {
 		ask.Kept = &kept
 	}
 	params, _ := encode(ask)

@@ -361,12 +361,20 @@ func TestConfirmNoteAndOlderPeers(t *testing.T) {
 		}
 	}
 
+	long := strings.Repeat("a", maxNoteShown+50)
 	for _, tc := range []struct{ params, note, kept string }{
 		{old, "", ""},
 		{noted, "The machine says: In the folder /srv", "The machine says: In the folder /srv"},
-		{kept, "The machine says: Types y", "The machine says: Types"},
-		{strings.Replace(kept, `"Types"}`, `"a\nb"}`, 1), "The machine says: Types y", "The machine says: a⏎b"},
-		{strings.Replace(kept, `"Types"}`, `""}`, 1), "The machine says: Types y", ""},
+		{kept, "The machine says: Types y", "The machine says: Types [more was shown]"},
+		{strings.Replace(kept, `"Types"}`, `"a\nb"}`, 1), "The machine says: Types y", "The machine says: Types y"},
+		{strings.Replace(kept, `"Types"}`, `"Types n"}`, 1), "The machine says: Types y", "The machine says: Types y"},
+		{strings.Replace(kept, `"Types"}`, `"Types y and more"}`, 1), "The machine says: Types y", "The machine says: Types y"},
+		{strings.Replace(kept, `"Types"}`, `" \n "}`, 1), "The machine says: Types y", "The machine says: Types y"},
+		{`{"call_id":"c1","action":"os_exec","detail":"make","note":"a\nb","kept":"a\n"}`, "The machine says: a⏎b", "The machine says: a⏎ [more was shown]"},
+		{`{"call_id":"c1","action":"os_exec","detail":"make","kept":"In the folder /srv"}`, "", ""},
+		{`{"call_id":"c1","action":"os_exec","detail":"make","note":"` + long + `y","kept":"` + long + `x"}`,
+			"The machine says: " + long[:maxNoteShown] + "…", "The machine says: " + long[:maxNoteShown] + "…"},
+		{strings.Replace(kept, `"Types"}`, `""}`, 1), "The machine says: Types y", "The machine says: Types y"},
 		{`{"call_id":"c1","action":"os_exec","detail":"make","note":"n","later":[1]}`, "The machine says: n", "The machine says: n"},
 	} {
 		r := newRig(t)
@@ -465,8 +473,9 @@ func TestConfirmSendsTheKeptNoteOnlyWhenItDiffers(t *testing.T) {
 	k := r.up(t, "box")
 	for _, tc := range []struct{ shown, kept, want string }{
 		{"In the folder /srv", "In the folder /srv", "The machine says: In the folder /srv"},
-		{"Types y", "Types", "The machine says: Types"},
-		{"Types y", "", ""},
+		{"Types y", "Types", "The machine says: Types [more was shown]"},
+		{"Types y", "", "The machine says: Types y"},
+		{"In the folder /srv/scratch", "In the folder /srv/production", "The machine says: In the folder /srv/scratch"},
 	} {
 		args, _ := json.Marshal(map[string]string{"Action": "os_exec", "Detail": "x", "Note": tc.shown, "Kept": tc.kept})
 		var got string
