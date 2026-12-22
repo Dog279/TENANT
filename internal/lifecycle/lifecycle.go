@@ -117,7 +117,7 @@ func (g *Group) ShutdownWithin(budget time.Duration) (err error) {
 	}
 	err = errors.Join(errs...)
 	if errors.Is(err, ErrStopBudget) {
-		err = fmt.Errorf("shutdown timed out after %s: %w", budget, err)
+		err = fmt.Errorf("shutdown did not finish in its budget of %s: %w", budget, err)
 	}
 	return err
 }
@@ -147,8 +147,9 @@ func (g *Group) run(ctx context.Context, stage Stage, s step, deadline time.Time
 	case err := <-done:
 		return err
 	case <-time.After(left):
-		stepTimedOut.Log(ctx, "stage", stage.String(), "step", s.name, "after", left.Round(time.Millisecond))
-		return fmt.Errorf("%s/%s: timed out: %w", stage, s.name, ErrStopBudget)
+		left = left.Round(time.Millisecond)
+		stepTimedOut.Log(ctx, "stage", stage.String(), "step", s.name, "after", left)
+		return fmt.Errorf("%s/%s: timed out after %s: %w", stage, s.name, left, ErrStopBudget)
 	}
 }
 
