@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"tenant/internal/logs/event"
 	"tenant/internal/model"
@@ -502,27 +503,63 @@ func FolderNote(dir string) string {
 	return "In the folder " + string(shown)
 }
 
-const processNoteMax = 200
+const (
+	processCommandMax = 60
+	processInputMax   = 105
+)
 
 func (d *Dispatcher) withProcessNote(ctx context.Context, action, id, input string) context.Context {
 	what := "a process that is not known here"
 	if pr, err := d.svc.find(id); err == nil {
-		what = quoteEnds(pr.Command, processNoteMax/2)
+		head, tail, _ := quoteEnds(pr.Command, processCommandMax)
+		if what = head; tail != "" {
+			what += "…" + tail
+		}
 	}
 	if action == "kill" {
 		return model.WithAskNote(ctx, "Stops "+what)
 	}
-	kept := fmt.Sprintf("Types %d bytes and Enter into %s", len(input), what)
-	return model.WithAskNotes(ctx, kept+": "+quoteEnds(input, processNoteMax), kept)
+	size := fmt.Sprintf("%d bytes", len(input))
+	if n := strings.Count(strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(input), "\n"); n > 0 {
+		size += fmt.Sprintf(" in %d lines", n+1)
+	}
+	kept := "Types " + size + " and Enter into " + what
+	shown, tail, missing := quoteEnds(input, processInputMax)
+	if tail != "" {
+		shown += fmt.Sprintf(" … %d characters not shown … %s", missing, tail)
+	}
+	return model.WithAskNotes(ctx, kept+": "+shown, kept)
 }
 
-func quoteEnds(s string, max int) string {
+func quoteEnds(s string, max int) (head, tail string, missing int) {
 	r := []rune(s)
-	if len(r) <= max {
-		return strconv.Quote(s)
+	from, to, room := 0, len(r), max*2/3
+	for ; from < to; from++ {
+		q := quoteRune(r[from])
+		if len([]rune(q)) > room {
+			break
+		}
+		head, room = head+q, room-len([]rune(q))
 	}
-	head := max * 2 / 3
-	return fmt.Sprintf("%q … %d characters not shown … %q", string(r[:head]), len(r)-max, string(r[len(r)-(max-head):]))
+	for room += max - max*2/3; from < to; to-- {
+		q := quoteRune(r[to-1])
+		if len([]rune(q)) > room {
+			break
+		}
+		tail, room = q+tail, room-len([]rune(q))
+	}
+	if from == to {
+		return `"` + head + tail + `"`, "", 0
+	}
+	return `"` + head + `"`, `"` + tail + `"`, to - from
+}
+
+func quoteRune(r rune) string {
+	q := strconv.Quote(string(r))
+	if unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector) {
+		q = strconv.QuoteToASCII(string(r))
+	}
+	return q[1 : len(q)-1]
 }
 
 func (d *Dispatcher) process(ctx context.Context, args json.RawMessage) (string, bool, error) {

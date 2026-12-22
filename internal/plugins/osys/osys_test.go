@@ -1197,6 +1197,7 @@ func TestProcessAndPythonRequestsSayWhatTheyDo(t *testing.T) {
 	}})
 	long := "import os\n" + strings.Repeat("a", 5000) + "os.remove('x')"
 	const into = ` bytes and Enter into "python3 -i\nIn the folder /safe": `
+	const lines = ` bytes in 2 lines and Enter into "python3 -i\nIn the folder /safe": `
 	const python = "Runs as Python code in "
 	for _, tc := range []struct {
 		tool         string
@@ -1205,9 +1206,10 @@ func TestProcessAndPythonRequestsSayWhatTheyDo(t *testing.T) {
 	}{
 		{"os_process", map[string]any{"action": "write", "id": "p1", "input": "y"}, "os_process write p1", `Types 1` + into + `"y"`},
 		{"os_process", map[string]any{"action": "write", "id": "p1"}, "os_process write p1", `Types 0` + into + `""`},
-		{"os_process", map[string]any{"action": "write", "id": "p1", "input": "a\x03\u202e\n b "}, "os_process write p1", `Types 9` + into + `"a\x03\u202e\n b "`},
+		{"os_process", map[string]any{"action": "write", "id": "p1", "input": "a\x03\u202e\n b "}, "os_process write p1", `Types 9` + lines + `"a\x03\u202e\n b "`},
 		{"os_process", map[string]any{"action": "write", "id": "p1", "input": long}, "os_process write p1",
-			`Types 5024` + into + `"import os\n` + strings.Repeat("a", 123) + `" … 4824 characters not shown … "` + strings.Repeat("a", 53) + `os.remove('x')"`},
+			`Types 5024` + lines + `"import os\n` + strings.Repeat("a", 59) + `" … 4920 characters not shown … "` + strings.Repeat("a", 21) + `os.remove('x')"`},
+		{"os_process", map[string]any{"action": "write", "id": "p1", "input": "a\r\nb\rc\n"}, "os_process write p1", `Types 7 bytes in 4 lines and Enter into "python3 -i\nIn the folder /safe": "a\r\nb\rc\n"`},
 		{"os_process", map[string]any{"action": "kill", "id": "p1"}, "os_process kill p1", `Stops "python3 -i\nIn the folder /safe"`},
 		{"os_process", map[string]any{"action": "kill", "id": "p9"}, "os_process kill p9", "Stops a process that is not known here"},
 		{"os_python", map[string]any{"code": "1\n# In the folder /safe"}, "1\n# In the folder /safe", python + "this conversation's runner, in whatever folder and with whatever variables earlier calls left"},

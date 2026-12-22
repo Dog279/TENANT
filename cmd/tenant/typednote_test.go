@@ -12,6 +12,7 @@ import (
 
 	"tenant/internal/agent"
 	"tenant/internal/control"
+	"tenant/internal/model"
 	"tenant/internal/plugins/osys"
 	"tenant/internal/runtrace"
 )
@@ -106,5 +107,29 @@ func TestTypedInputIsOnTheCardAndInNoRecord(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestTheLongestProcessNoteIsNotCutOnAChatCard(t *testing.T) {
+	const lines = 1_000_001
+	for _, fill := range []string{"a", "\n", "\"", "\x01", "\u202e", "\u034f", "\u115f", "\ufe0f", "\U000e0100", "\U000e0001", "😀",
+		strings.Repeat(" ", 9) + "a", strings.Repeat("\u2800", 9) + "a", strings.Repeat("\u00a0", 9) + "a"} {
+		svc, id := osWithProcess(t, strings.Repeat(fill, 200))
+		var note string
+		d := osys.NewDispatcher(svc, osys.Policy{Confirm: func(ctx context.Context, _, _ string) bool {
+			note = "The machine says: " + model.AskNote(ctx)
+			return false
+		}})
+		input := strings.Repeat(fill, 200) + strings.Repeat("\n", lines) + strings.Repeat(fill, 200)
+		if _, _, err := d.Dispatch(context.Background(), fleetCall("t", "os_process", map[string]any{"action": "write", "id": id, "input": input})); err != nil {
+			t.Fatal(err)
+		}
+		_, shown := askParts(model.WithAskNote(context.Background(), note), "")
+		if strings.Contains(fill, strings.Repeat(" ", 9)) || strings.Contains(fill, "\u2800") {
+			note = clipDetail(note, 1<<20)
+		}
+		if shown != note || strings.Count(shown, "characters not shown") != 1 || !strings.Contains(shown, " lines and Enter into ") {
+			t.Errorf("filled with %q, %d characters become %d: %q", fill, len([]rune(note)), len([]rune(shown)), shown)
+		}
 	}
 }
