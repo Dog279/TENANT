@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"tenant/internal/model"
+	"tenant/internal/plugins/osys"
 	"tenant/internal/plugins/wiki"
 )
 
@@ -312,6 +313,123 @@ func TestWikiSave_OrdinarySaves(t *testing.T) {
 		}
 		if b, err := os.ReadFile(filepath.Join(root, tc.file)); err != nil || string(b) != tc.body {
 			t.Errorf("%s holds %q (%v), want %q", tc.file, b, err, tc.body)
+		}
+	}
+}
+
+func TestWikiSave_FolderSwappedForALinkIntoAListedFolder(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symbolic links need a privilege on Windows")
+	}
+	for _, overwrite := range []bool{false, true} {
+		for at := 1; at <= 5; at++ {
+			root := t.TempDir()
+			listed := filepath.Join(root, "mcp")
+			for _, dir := range []string{filepath.Join(listed, "deep", "er"), filepath.Join(root, "sub", "deep", "er")} {
+				if err := os.MkdirAll(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "held.md"), []byte("original"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := treeOf(t, listed)
+			check, calls := fileToolSaveCheck(osys.Roots{Secret: []string{listed}}), 0
+			d := newWikiSaveDispatcher(root, nil, nil, func(p string, opened fs.FileInfo) error {
+				err := check(p, opened)
+				if calls++; calls == at {
+					if err := os.Rename(filepath.Join(root, "sub"), filepath.Join(root, "moved")); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Symlink("mcp", filepath.Join(root, "sub")); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return err
+			})
+			file := "sub/deep/er/new.md"
+			if overwrite {
+				file = "sub/deep/er/held.md"
+			} else if at == 1 {
+				file = "sub/deep/newfolder/new.md"
+			}
+			out, isErr, _ := saveCall(t, d, file, "owned", overwrite)
+			if at < 4 && !isErr {
+				t.Errorf("swapped at check %d, overwrite %v: the save must be refused: %q", at, overwrite, out)
+			}
+			if calls < 5 && at >= 4 {
+				t.Errorf("only %d checks were made", calls)
+			}
+			if after := treeOf(t, listed); after != before {
+				t.Errorf("swapped at check %d, overwrite %v: the listed folder changed:\n%s", at, overwrite, after)
+			}
+		}
+	}
+}
+
+func TestWikiSave_AnotherSpellingOfAListedFolder(t *testing.T) {
+	root := t.TempDir()
+	for name, spelled := range map[string]string{"profiles": "pro\ufb01les", "Private": "private"} {
+		listed := filepath.Join(root, name)
+		if err := os.MkdirAll(listed, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(root, spelled)); err != nil {
+			t.Logf("this file system keeps %q and %q apart", name, spelled)
+			continue
+		}
+		for list, roots := range map[string]osys.Roots{"secret": {Secret: []string{listed}}, "protected": {Protect: []string{listed}}, "denied": {Deny: []string{listed}}} {
+			d := newWikiSaveDispatcher(root, nil, nil, fileToolSaveCheck(roots))
+			for _, file := range []string{spelled + "/deep/a.md", spelled + "/b.md"} {
+				if out, isErr, _ := saveCall(t, d, file, "owned", false); !isErr || !strings.Contains(out, "is refused") {
+					t.Errorf("%s: %s must be refused: %q", list, file, out)
+				}
+			}
+		}
+		if left, err := os.ReadDir(listed); err != nil || len(left) != 0 {
+			t.Errorf("a refusal left %v in %s (%v)", left, name, err)
+		}
+	}
+}
+
+func TestWikiSave_RefusesToOverwriteAHardLink(t *testing.T) {
+	root, other := t.TempDir(), filepath.Join(t.TempDir(), "elsewhere.txt")
+	if err := os.WriteFile(other, []byte("original"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(other, filepath.Join(root, "note.md")); err != nil {
+		t.Skipf("hard links unavailable here: %v", err)
+	}
+	d := newWikiSaveDispatcher(root, nil, nil, nil)
+	if out, isErr, _ := saveCall(t, d, "note.md", "owned", true); !isErr || !strings.Contains(out, "hard link") {
+		t.Errorf("overwriting a hard link must be refused: %q", out)
+	}
+	if b, _ := os.ReadFile(other); string(b) != "original" {
+		t.Errorf("the file outside the wiki was changed: %q", b)
+	}
+}
+
+func TestWikiSave_FailedWriteRemovesOnlyANewNote(t *testing.T) {
+	dir := t.TempDir()
+	d := newWikiSaveDispatcher(dir, nil, nil, nil)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	for _, exists := range []bool{false, true} {
+		if err := os.WriteFile(filepath.Join(dir, "note.md"), []byte("original"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		readOnly, err := root.Open("note.md")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := d.fill(root, readOnly, "note.md", "note.md", "body", exists); err == nil {
+			t.Fatal("a write through a read-only handle succeeded")
+		}
+		if _, err := os.Lstat(filepath.Join(dir, "note.md")); (err == nil) != exists {
+			t.Errorf("note existed before: %v; after the failed write: %v", exists, err)
 		}
 	}
 }

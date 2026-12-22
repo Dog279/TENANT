@@ -116,13 +116,17 @@ func (d *wikiSaveDispatcher) vetTarget(rel, full string) (exists bool, err error
 		}
 		exists = true
 	}
+	return exists, d.vetPath(rel, full)
+}
+
+func (d *wikiSaveDispatcher) vetPath(rel, full string) error {
 	if err := d.parentContained(full); err != nil {
-		return false, err
+		return err
 	}
 	if d.refused(full, nil) {
-		return false, errors.New(wikiSaveRefused(rel))
+		return errors.New(wikiSaveRefused(rel))
 	}
-	return exists, nil
+	return nil
 }
 
 func (d *wikiSaveDispatcher) refused(path string, opened fs.FileInfo) bool {
@@ -138,6 +142,9 @@ func (d *wikiSaveDispatcher) write(rel, full, content string, exists bool) error
 	if err != nil {
 		return fmt.Errorf("wiki_save: target escapes the wiki root")
 	}
+	if err := d.vetPath(rel, full); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(d.root, 0o755); err != nil {
 		return fmt.Errorf("save failed: could not create the wiki directory")
 	}
@@ -149,7 +156,7 @@ func (d *wikiSaveDispatcher) write(rel, full, content string, exists bool) error
 	if err := root.MkdirAll(filepath.Dir(name), 0o755); err != nil {
 		return fmt.Errorf("save failed: could not create the target directory inside the wiki root")
 	}
-	if err := d.parentContained(full); err != nil {
+	if err := d.vetPath(rel, full); err != nil {
 		return err
 	}
 	flag := os.O_WRONLY
@@ -160,12 +167,22 @@ func (d *wikiSaveDispatcher) write(rel, full, content string, exists bool) error
 	if err != nil {
 		return fmt.Errorf("save failed: could not write the note")
 	}
-	err = d.vetOpened(root, f, rel, name)
+	return d.fill(root, f, rel, name, content, exists)
+}
+
+func (d *wikiSaveDispatcher) fill(root *os.Root, f *os.File, rel, name, content string, exists bool) error {
+	made, serr := f.Stat()
+	err := d.vetOpened(root, f, rel, name, exists)
 	if err == nil && (f.Truncate(0) != nil || writeAll(f, content) != nil) {
 		err = fmt.Errorf("save failed: could not write the note")
 	}
 	if cerr := f.Close(); err == nil && cerr != nil {
 		err = fmt.Errorf("save failed: could not write the note")
+	}
+	if err != nil && !exists && serr == nil {
+		if named, lerr := root.Lstat(name); lerr == nil && os.SameFile(named, made) {
+			_ = root.Remove(name)
+		}
 	}
 	return err
 }
@@ -175,7 +192,7 @@ func writeAll(f *os.File, content string) error {
 	return err
 }
 
-func (d *wikiSaveDispatcher) vetOpened(root *os.Root, f *os.File, rel, name string) error {
+func (d *wikiSaveDispatcher) vetOpened(root *os.Root, f *os.File, rel, name string, exists bool) error {
 	opened, err := f.Stat()
 	if err != nil {
 		return fmt.Errorf("save failed: could not write the note")
@@ -184,8 +201,18 @@ func (d *wikiSaveDispatcher) vetOpened(root *os.Root, f *os.File, rel, name stri
 	if err != nil || !named.Mode().IsRegular() || !os.SameFile(named, opened) {
 		return fmt.Errorf("note %q was replaced by a link while it was being saved — nothing written", rel)
 	}
-	if d.refused(filepath.Join(d.root, name), opened) {
+	full := filepath.Join(d.root, name)
+	if err := d.vetPath(rel, full); err != nil {
+		return err
+	}
+	if d.refused(full, opened) {
 		return errors.New(wikiSaveRefused(rel))
+	}
+	if !exists {
+		return nil
+	}
+	if n, err := linkCount(f); err != nil || n > 1 {
+		return fmt.Errorf("note %q is one file under several names (a hard link), and overwriting it would change them all — nothing written", rel)
 	}
 	return nil
 }
