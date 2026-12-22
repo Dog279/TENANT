@@ -1126,7 +1126,7 @@ func TestFleetTools_TheRealOSToolsOnAChild(t *testing.T) {
 	if out, isErr := r.call(fleetTurnCtx(), "fleet_exec", map[string]any{"host": "box", "command": "uname -a"}); isErr || !strings.Contains(out, "ran: uname -a") {
 		t.Fatalf("fleet_exec: %q", out)
 	}
-	if _, card := r.prompts(); card.Action != "os_exec" || !strings.HasSuffix(card.Detail, "uname -a") {
+	if _, card := r.prompts(); card.Action != "os_exec" || !strings.HasSuffix(card.Detail, "uname -a") || card.Note != "The machine says: In the default folder (none was given)" {
 		t.Fatalf("the command's card: %+v", card)
 	}
 	if out, isErr := r.call(fleetTurnCtx(), "fleet_exec", map[string]any{"host": "box", "command": "rm -rf /"}); isErr {

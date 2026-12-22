@@ -54,6 +54,7 @@ type Approval struct {
 	Category string `json:"category,omitempty"`
 	Action   string `json:"action"`
 	Detail   string `json:"detail,omitempty"`
+	Note     string `json:"note,omitempty"`
 	Origin   string `json:"origin,omitempty"`
 	Outcome  string `json:"outcome"`
 	Via      string `json:"via,omitempty"`

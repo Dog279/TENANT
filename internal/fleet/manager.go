@@ -920,7 +920,7 @@ func (l *link) confirm(ctx context.Context, params json.RawMessage) (json.RawMes
 		defer cancel()
 		defer context.AfterFunc(ctx, cancel)()
 		detail, _ := cut(p.Detail, maxDetailLen)
-		allow = c.confirm(cctx, p.Action, detail) && cctx.Err() == nil
+		allow = c.confirm(model.WithAskNote(cctx, machineNote(p.Note)), p.Action, detail) && cctx.Err() == nil
 	}
 	return encode(confirmResult{Allow: allow})
 }

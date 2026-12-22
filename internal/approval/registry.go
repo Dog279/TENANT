@@ -104,7 +104,7 @@ func (p *pendingReq) recordApproval(outcome string) {
 	}
 	p.span.AddApproval(runtrace.Approval{
 		ID: p.id, Category: p.req.Category, Action: p.req.Action,
-		Detail: p.req.Detail, Origin: p.origin, Outcome: outcome, Via: p.via,
+		Detail: p.req.Detail, Note: p.req.Note, Origin: p.origin, Outcome: outcome, Via: p.via,
 	})
 }
 

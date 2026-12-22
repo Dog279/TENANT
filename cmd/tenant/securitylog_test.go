@@ -130,9 +130,9 @@ func TestCronExecApproverRecords(t *testing.T) {
 	call("rm -rf ~/no-such-dir")
 	_, danger := osys.Classify("rm -rf ~/no-such-dir")
 	wantLines(t, s.lines(),
-		"4102 tenant@cron [policy:exec:os_exec:N] category=exec action=os_exec detail=echo hi origin=cron grant=once via=cron",
+		"4102 tenant@cron [policy:exec:os_exec:N] category=exec action=os_exec detail=echo hi note=In the default folder (none was given) origin=cron grant=once via=cron",
 		"4201 agent@cron-exec [policy:exec:os_exec:N] command=echo hi backend=host exit=0 timed_out=false",
-		"4103 tenant@cron [policy:destructive:os_exec_dangerous:N] category=destructive action=os_exec_dangerous detail=rm -rf ~/no-such-dir  [DANGER: "+danger+"] origin=cron via=cron")
+		"4103 tenant@cron [policy:destructive:os_exec_dangerous:N] category=destructive action=os_exec_dangerous detail=rm -rf ~/no-such-dir  [DANGER: "+danger+"] note=In the default folder (none was given) origin=cron via=cron")
 }
 
 func TestChannelApprovalSecurityRecords(t *testing.T) {

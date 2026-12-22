@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -195,7 +196,7 @@ func (d *Dispatcher) python(ctx context.Context, args json.RawMessage) (string, 
 	if d.svc.pyStart == nil {
 		return "os_python is not available here: this machine runs commands with os_exec only", true, nil
 	}
-	ctx = event.WithApproval(ctx, "")
+	ctx = event.WithApproval(model.WithAskNote(ctx, pythonNote(a.Reset)), "")
 	if err := d.policy.gatePython(ctx, a.Code); err != nil {
 		return err.Error(), true, nil
 	}
@@ -207,6 +208,13 @@ func (d *Dispatcher) python(ctx context.Context, args json.RawMessage) (string, 
 		return strings.TrimSpace(out + "\n" + err.Error()), true, nil
 	}
 	return out, false, nil
+}
+
+func pythonNote(reset bool) string {
+	if reset {
+		return "Runs as Python code in a fresh runner"
+	}
+	return "Runs as Python code in this conversation's runner, in whatever folder and with whatever variables earlier calls left"
 }
 
 func (p Policy) gatePython(ctx context.Context, code string) error {
@@ -464,7 +472,7 @@ func execResult(out string, err error) (string, bool, error) {
 
 func withWorkDir(ctx context.Context, workdir string) (context.Context, error) {
 	if workdir == "" {
-		return model.WithAskNote(ctx, folderNote("")), nil
+		return model.WithAskNote(ctx, FolderNote("")), nil
 	}
 	dir := workdir
 	if dir == "~" || strings.HasPrefix(dir, "~/") {
@@ -478,12 +486,12 @@ func withWorkDir(ctx context.Context, workdir string) (context.Context, error) {
 		return ctx, errors.New("workdir must be an absolute path (or start with ~)")
 	}
 	dir = filepath.Clean(dir)
-	return WithWorkDir(model.WithAskNote(ctx, folderNote(dir)), dir), nil
+	return WithWorkDir(model.WithAskNote(ctx, FolderNote(dir)), dir), nil
 }
 
 const folderNoteMax = 200
 
-func folderNote(dir string) string {
+func FolderNote(dir string) string {
 	if dir == "" {
 		return "In the default folder (none was given)"
 	}
@@ -492,6 +500,28 @@ func folderNote(dir string) string {
 		return "In the folder " + string(shown[:folderNoteMax/2]) + "…" + string(shown[n-folderNoteMax/2+1:])
 	}
 	return "In the folder " + string(shown)
+}
+
+const processNoteMax = 200
+
+func (d *Dispatcher) processNote(action, id, input string) string {
+	what := "a process that is not known here"
+	if pr, err := d.svc.find(id); err == nil {
+		what = quoteEnds(pr.Command, processNoteMax/2)
+	}
+	if action == "kill" {
+		return "Stops " + what
+	}
+	return fmt.Sprintf("Types %d bytes and Enter into %s: %s", len(input), what, quoteEnds(input, processNoteMax))
+}
+
+func quoteEnds(s string, max int) string {
+	r := []rune(s)
+	if len(r) <= max {
+		return strconv.Quote(s)
+	}
+	head := max * 2 / 3
+	return fmt.Sprintf("%q … %d characters not shown … %q", string(r[:head]), len(r)-max, string(r[len(r)-(max-head):]))
 }
 
 func (d *Dispatcher) process(ctx context.Context, args json.RawMessage) (string, bool, error) {
@@ -520,6 +550,7 @@ func (d *Dispatcher) process(ctx context.Context, args json.RawMessage) (string,
 		out, err = d.svc.ProcessWait(ctx, a.ID, time.Duration(a.Timeout)*time.Second)
 	case "kill", "write":
 		if !d.policy.AllowExec {
+			ctx = model.WithAskNote(ctx, d.processNote(a.Action, a.ID, a.Input))
 			if d.policy.Confirm == nil || !d.policy.Confirm(ctx, "os_exec", "os_process "+a.Action+" "+a.ID) {
 				return errNotApproved("command").Error(), true, nil
 			}

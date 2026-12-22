@@ -317,9 +317,9 @@ func newFakeTools() *fakeTools {
 			}
 		},
 		"ask": func(ctx context.Context, args json.RawMessage) (string, bool, error) {
-			var a struct{ Action, Detail string }
+			var a struct{ Action, Detail, Note string }
 			_ = json.Unmarshal(args, &a)
-			if Confirm(ctx, a.Action, a.Detail) {
+			if Confirm(model.WithAskNote(ctx, a.Note), a.Action, a.Detail) {
 				return "allowed", false, nil
 			}
 			return "denied", false, nil

@@ -6,9 +6,11 @@ import (
 	"encoding/base32"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"tenant/internal/agent"
 	"tenant/internal/approval"
@@ -43,6 +45,7 @@ type pendingApproval struct {
 	v2       bool
 	action   string
 	detail   string
+	note     string
 	postedAt time.Time
 }
 
@@ -113,15 +116,18 @@ func approvalButtons(nonce string, disabled bool) []discord.Button {
 
 func (a *cardApprover) kind() *relayChannel { return orDiscord(a.ch) }
 
-func (a *cardApprover) cardText(action, detail string) string {
-	s := "**Approval needed:** " + action
+func (a *cardApprover) cardText(p *pendingApproval) string {
 	if a.kind().plain {
-		s = "Approval needed: " + action
+		return strings.TrimSpace("Approval needed: " + actionText(p.action) + "\n" + joinAsk(p.detail, p.note))
 	}
-	if detail != "" {
-		s += "\n" + detail
+	return "**Approval needed:** " + a.code(strings.ReplaceAll(actionText(p.action), "`", "ˋ")) + codeBlock(p.detail) + codeBlock(p.note)
+}
+
+func codeBlock(s string) string {
+	if s == "" {
+		return ""
 	}
-	return s
+	return "\n```\n" + strings.ReplaceAll(s, "``", "`\u200b`") + "\n```"
 }
 
 func (a *cardApprover) verdictText(p *pendingApproval, verdict, by string, at time.Time) string {
@@ -141,7 +147,7 @@ func (a *cardApprover) verdictText(p *pendingApproval, verdict, by string, at ti
 		line += " by <@" + by + ">"
 	}
 	line += " · " + at.UTC().Format("15:04 UTC")
-	return a.cardText(p.action, p.detail) + "\n\n" + line
+	return a.cardText(p) + "\n\n" + line
 }
 
 func (a *cardApprover) Confirm(ctx context.Context, action, detail string) bool {
@@ -155,7 +161,8 @@ func (a *cardApprover) decide(ctx context.Context, action, detail string) contro
 		return control.DenyOnce
 	}
 	nonce := genNonce()
-	p := &pendingApproval{reply: make(chan cardVerdict, 1), channel: channel, action: action, detail: askText(ctx, detail), postedAt: a.now()}
+	shown, note := askParts(ctx, detail)
+	p := &pendingApproval{reply: make(chan cardVerdict, 1), channel: channel, action: action, detail: shown, note: note, postedAt: a.now()}
 	a.mu.Lock()
 	a.pending[nonce] = p
 	a.mu.Unlock()
@@ -185,7 +192,7 @@ func (a *cardApprover) decide(ctx context.Context, action, detail string) contro
 }
 
 func (a *cardApprover) postCard(ctx context.Context, nonce string, p *pendingApproval) {
-	content := a.cardText(p.action, p.detail)
+	content := a.cardText(p)
 	buttons := approvalButtons(nonce, false)
 	timeout, style, notify := a.knobs()
 	if style != cardStyleLegacy {
@@ -384,14 +391,36 @@ func genNonce() string {
 	return s
 }
 
-func askText(ctx context.Context, detail string) string {
-	return strings.TrimSpace(clipDetail(control.VisibleText(detail)) + "\n" + clipDetail(control.VisibleText(model.AskNote(ctx))))
+const (
+	chatDetailMax = 600
+	chatNoteMax   = 300
+	chatActionMax = 100
+	chatCutRoom   = 40
+)
+
+var padding = regexp.MustCompile(`[\p{Zs}\t\x{2800}]{9,}`)
+
+func askText(ctx context.Context, detail string) string { return joinAsk(askParts(ctx, detail)) }
+
+func joinAsk(detail, note string) string { return strings.TrimSpace(detail + "\n" + note) }
+
+func askParts(ctx context.Context, detail string) (shown, note string) {
+	return clipDetail(detail, chatDetailMax), clipDetail(model.AskNote(ctx), chatNoteMax)
 }
 
-func clipDetail(s string) string {
-	s = strings.TrimSpace(s)
-	if len([]rune(s)) > 300 {
-		return string([]rune(s)[:299]) + "…"
+func actionText(action string) string {
+	return clipDetail(strings.ReplaceAll(action, "\n", "⏎"), chatActionMax)
+}
+
+func clipDetail(s string, max int) string {
+	s = padding.ReplaceAllStringFunc(strings.TrimSpace(control.VisibleText(s)), func(run string) string {
+		return fmt.Sprintf("⟨%d spaces⟩", utf8.RuneCountInString(run))
+	})
+	r := []rune(s)
+	if len(r) <= max {
+		return s
 	}
-	return s
+	room := max - chatCutRoom
+	head := room * 2 / 3
+	return fmt.Sprintf("%s … %d characters not shown … %s", string(r[:head]), len(r)-room, string(r[len(r)-(room-head):]))
 }

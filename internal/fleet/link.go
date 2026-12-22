@@ -74,6 +74,7 @@ const (
 	maxCallIDLen    = 64
 	maxActionLen    = 64
 	maxDetailLen    = 8 << 10
+	maxNoteLen      = 2 << 10
 	maxConfirmFrame = 64 << 10
 	maxConfirms     = 16
 	maxTools        = 2048
@@ -296,6 +297,7 @@ type confirmParams struct {
 	CallID string `json:"call_id"`
 	Action string `json:"action"`
 	Detail string `json:"detail"`
+	Note   string `json:"note,omitempty"`
 }
 
 type confirmResult struct {
@@ -370,6 +372,22 @@ func cut(s string, n int) (string, bool) {
 		n--
 	}
 	return s[:n], true
+}
+
+func cutNote(note string) string {
+	note, clipped := cut(note, maxNoteLen)
+	if clipped {
+		note += "…"
+	}
+	return note
+}
+
+func machineNote(note string) string {
+	note = strings.TrimSpace(strings.NewReplacer("\r\n", "⏎", "\n", "⏎", "\r", "⏎").Replace(cutNote(note)))
+	if note == "" {
+		return ""
+	}
+	return "The machine says: " + note
 }
 
 func fit(res callResult, frameMax int) (callResult, json.RawMessage) {

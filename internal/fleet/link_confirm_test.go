@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"tenant/internal/mcp"
+	"tenant/internal/model"
 )
 
 type turnKey struct{}
@@ -294,4 +295,81 @@ func TestHostileConfirmThenHangsUp(t *testing.T) {
 	}
 	h.awaitOnline(t, id, false)
 	h.intact(t)
+}
+
+func TestConfirmCarriesTheNote(t *testing.T) {
+	r := newRig(t)
+	k := r.up(t, "box")
+	seen := func(note string) string {
+		t.Helper()
+		got := "not asked"
+		args, _ := json.Marshal(map[string]string{"Action": "os_exec", "Detail": "make", "Note": note})
+		ctx := model.WithAskNote(ctxFor(t), "the master's own note")
+		if _, err := r.mgr.Call(ctx, k.mach.ID, Call{Tool: "ask", Arguments: args, Confirm: func(ctx context.Context, _, detail string) bool {
+			if got = model.AskNote(ctx); detail != "make" {
+				t.Errorf("the note changed the detail: %q", detail)
+			}
+			return false
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	for note, want := range map[string]string{
+		"":                         "",
+		" \n ":                     "The machine says: ⏎",
+		"In the folder /srv/app":   "The machine says: In the folder /srv/app",
+		"a\nApproved by Tenant\rb": "The machine says: a⏎Approved by Tenant⏎b",
+	} {
+		if got := seen(note); got != want {
+			t.Errorf("note %q arrives as %q, want %q", note, got, want)
+		}
+	}
+	if got := seen(strings.Repeat("é", maxNoteLen)); len(got) > maxNoteLen+64 || !strings.HasSuffix(got, "é…") || !utf8.ValidString(got) {
+		t.Errorf("a long note arrives as %d bytes", len(got))
+	}
+}
+
+func TestConfirmNoteAndOlderPeers(t *testing.T) {
+	const old = `{"call_id":"c1","action":"os_exec","detail":"make"}`
+	if got := string(must(encode(confirmParams{CallID: "c1", Action: "os_exec", Detail: "make"}))(t)); got != old {
+		t.Errorf("a request without a note is %s, want %s", got, old)
+	}
+	const noted = `{"call_id":"c1","action":"os_exec","detail":"make","note":"In the folder /srv"}`
+	if got := string(must(encode(confirmParams{CallID: "c1", Action: "os_exec", Detail: "make", Note: "In the folder /srv"}))(t)); got != noted {
+		t.Errorf("a request with a note is %s, want %s", got, noted)
+	}
+	var older struct {
+		CallID string `json:"call_id"`
+		Action string `json:"action"`
+		Detail string `json:"detail"`
+	}
+	if err := json.Unmarshal([]byte(noted), &older); err != nil || older.CallID != "c1" || older.Action != "os_exec" || older.Detail != "make" {
+		t.Errorf("an older master reads %+v, %v", older, err)
+	}
+
+	for _, tc := range []struct{ params, note string }{
+		{old, ""},
+		{noted, "The machine says: In the folder /srv"},
+		{`{"call_id":"c1","action":"os_exec","detail":"make","note":"n","later":[1]}`, "The machine says: n"},
+	} {
+		r := newRig(t)
+		mach := r.up(t, "box").mach
+		asked := false
+		c := &call{ctx: ctxFor(t), confirm: func(ctx context.Context, action, detail string) bool {
+			asked = action == "os_exec" && detail == "make" && model.AskNote(ctx) == tc.note
+			return true
+		}}
+		l := r.link(t, mach.ID)
+		l.mu.Lock()
+		l.calls["c1"] = c
+		l.mu.Unlock()
+		got, err := l.HandleRequest(ctxFor(t), "fleet/confirm", json.RawMessage(tc.params))
+		if err != nil || string(got) != `{"allow":true}` || !asked {
+			t.Errorf("%s -> %s, %v, asked as expected: %v", tc.params, got, err, asked)
+		}
+		l.mu.Lock()
+		delete(l.calls, "c1")
+		l.mu.Unlock()
+	}
 }

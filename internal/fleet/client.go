@@ -608,7 +608,7 @@ func Confirm(ctx context.Context, action, detail string) bool {
 		return false
 	}
 	detail, _ = cut(detail, maxDetailLen)
-	params, _ := encode(confirmParams{CallID: a.id, Action: action, Detail: detail})
+	params, _ := encode(confirmParams{CallID: a.id, Action: action, Detail: detail, Note: cutNote(model.AskNote(ctx))})
 	raw, err := a.sess.Call(ctx, methodConfirm, params)
 	var res confirmResult
 	return err == nil && json.Unmarshal(raw, &res) == nil && res.Allow

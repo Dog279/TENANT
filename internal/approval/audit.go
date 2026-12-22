@@ -55,8 +55,11 @@ func (r approvalRec) under(ctx context.Context) context.Context {
 }
 
 func (r approvalRec) fields(ctx context.Context, actor, surface string, kv ...any) []any {
-	out := append([]any{"category", r.cat, "action", r.action, "detail", r.detail, "origin", r.origin,
-		"actor", actor, "surface", surface}, kv...)
+	out := []any{"category", r.cat, "action", r.action, "detail", r.detail}
+	if note := agent.AskNote(ctx); note != "" {
+		out = append(out, "note", note)
+	}
+	out = append(append(out, "origin", r.origin, "actor", actor, "surface", surface), kv...)
 	if c := callerOf(ctx); c != "" {
 		out = append(out, "caller", c)
 	}

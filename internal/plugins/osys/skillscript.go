@@ -82,7 +82,7 @@ func (d *Dispatcher) skillScript(ctx context.Context, args json.RawMessage) (str
 	if err != nil {
 		return err.Error(), true, nil
 	}
-	ctx = event.WithApproval(model.WithAskNote(ctx, folderNote(dir)), "")
+	ctx = event.WithApproval(model.WithAskNote(ctx, FolderNote(dir)), "")
 	where := ""
 	if dir != "" {
 		where = ", in " + noControls(dir)

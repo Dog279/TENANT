@@ -23,6 +23,7 @@ import (
 	"tenant/internal/logs"
 	"tenant/internal/logs/capture"
 	"tenant/internal/logs/event"
+	"tenant/internal/model"
 	"tenant/internal/plugins/osys"
 	"tenant/internal/sandbox"
 )
@@ -756,6 +757,7 @@ func execEscalator(confirm confirmFunc, pol sandbox.Policy, be sandbox.Backend) 
 		return nil
 	}
 	return func(ctx context.Context, cmd sandbox.Command, refused sandbox.Result) bool {
+		ctx = model.WithAskNote(ctx, rerunNote(be, pol, refused))
 		always := "\"always\" approves this time only: "
 		scope, why := exceptionScope(refused, pol.DenyRoots)
 		if scope != "" {
@@ -766,6 +768,22 @@ func execEscalator(confirm confirmFunc, pol sandbox.Policy, be sandbox.Backend) 
 		return confirm(ctx, actionExecUnsandboxed, sandbox.EscapeControl(commandText(cmd))+
 			"  [SANDBOX REFUSED: "+describeViolations(refused)+" — "+sandbox.RiskSummary(be, cmd, refused)+"; "+always+why+"]")
 	}
+}
+
+func rerunNote(be sandbox.Backend, pol sandbox.Policy, refused sandbox.Result) string {
+	_, inside := be.(sandbox.TierEscalator)
+	inside = inside && !slices.ContainsFunc(refused.Violations, func(v sandbox.Violation) bool { return v.Kind == "program" })
+	dir := pol.WorkDir
+	if dir == "" && inside {
+		return "In a new empty folder inside the sandbox"
+	}
+	if dir == "" {
+		dir, _ = os.Getwd()
+	}
+	if dir == "" {
+		return "In the folder Tenant itself runs in"
+	}
+	return osys.FolderNote(dir)
 }
 
 func init() { approval.OnAlways(actionExecUnsandboxed, saveExecException) }

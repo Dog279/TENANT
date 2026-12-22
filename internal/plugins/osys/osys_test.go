@@ -710,11 +710,11 @@ func TestRequestsCarryWhatTheirDetailLeavesOut(t *testing.T) {
 }
 
 func TestALongFolderIsCutInTheNote(t *testing.T) {
-	got := folderNote("/srv/" + strings.Repeat("é", 5000) + "/leaf")
+	got := FolderNote("/srv/" + strings.Repeat("é", 5000) + "/leaf")
 	if n := len([]rune(got)); n != len("In the folder ")+folderNoteMax || !strings.HasPrefix(got, "In the folder /srv/é") || !strings.HasSuffix(got, "é/leaf") || !strings.Contains(got, "é…é") {
 		t.Errorf("%d characters: %s", n, got)
 	}
-	if whole := strings.Repeat("é", folderNoteMax); folderNote(whole) != "In the folder "+whole {
+	if whole := strings.Repeat("é", folderNoteMax); FolderNote(whole) != "In the folder "+whole {
 		t.Error("a folder at the limit was cut")
 	}
 }
@@ -1165,6 +1165,40 @@ func TestUnnestPowerShell(t *testing.T) {
 		run, note := unnestPowerShell(c.in)
 		if run != c.run || (note != "") != c.note {
 			t.Errorf("unnestPowerShell(%q) = %q, note %t; want %q, note %t", c.in, run, note != "", c.run, c.note)
+		}
+	}
+}
+
+func TestProcessAndPythonRequestsSayWhatTheyDo(t *testing.T) {
+	var detail, note string
+	svc := &Service{procs: map[string]*proc{"p1": {ID: "p1", Command: "python3 -i\nIn the folder /safe"}},
+		pyStart: func(context.Context, io.Writer) (Proc, error) { return nil, errors.New("not reached") }}
+	d := NewDispatcher(svc, Policy{Confirm: func(ctx context.Context, _, det string) bool {
+		detail, note = det, model.AskNote(ctx)
+		return false
+	}})
+	long := "import os\n" + strings.Repeat("a", 5000) + "os.remove('x')"
+	const into = ` bytes and Enter into "python3 -i\nIn the folder /safe": `
+	const python = "Runs as Python code in "
+	for _, tc := range []struct {
+		tool         string
+		args         map[string]any
+		detail, note string
+	}{
+		{"os_process", map[string]any{"action": "write", "id": "p1", "input": "y"}, "os_process write p1", `Types 1` + into + `"y"`},
+		{"os_process", map[string]any{"action": "write", "id": "p1"}, "os_process write p1", `Types 0` + into + `""`},
+		{"os_process", map[string]any{"action": "write", "id": "p1", "input": "a\x03\u202e\n b "}, "os_process write p1", `Types 9` + into + `"a\x03\u202e\n b "`},
+		{"os_process", map[string]any{"action": "write", "id": "p1", "input": long}, "os_process write p1",
+			`Types 5024` + into + `"import os\n` + strings.Repeat("a", 123) + `" … 4824 characters not shown … "` + strings.Repeat("a", 53) + `os.remove('x')"`},
+		{"os_process", map[string]any{"action": "kill", "id": "p1"}, "os_process kill p1", `Stops "python3 -i\nIn the folder /safe"`},
+		{"os_process", map[string]any{"action": "kill", "id": "p9"}, "os_process kill p9", "Stops a process that is not known here"},
+		{"os_python", map[string]any{"code": "1\n# In the folder /safe"}, "1\n# In the folder /safe", python + "this conversation's runner, in whatever folder and with whatever variables earlier calls left"},
+		{"os_python", map[string]any{"code": "1", "reset": true}, "1", python + "a fresh runner"},
+	} {
+		detail, note = "", ""
+		d.Dispatch(context.Background(), call(tc.tool, tc.args))
+		if detail != tc.detail || note != tc.note {
+			t.Errorf("%s %v:\n%q, %q; want\n%q, %q", tc.tool, tc.args["action"], detail, note, tc.detail, tc.note)
 		}
 	}
 }

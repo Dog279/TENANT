@@ -70,6 +70,7 @@ func (a *imessageApprover) decide(ctx context.Context, action, detail string) co
 		return control.DenyOnce
 	}
 
+	action = actionText(action)
 	nonce := genNonce()
 	reply := make(chan bool, 1)
 	a.mu.Lock()
