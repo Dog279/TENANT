@@ -181,6 +181,9 @@ func TestControlFilesProtectedWhateverTheRoots(t *testing.T) {
 			t.Errorf("%s: %s must be refused as a hard boundary, got %v", tc.name, filepath.Base(tc.path), err)
 		}
 	}
+	if err := oneShot.Check("/.vol/1/2", false); runtime.GOOS != "windows" && (err == nil || !strings.Contains(err.Error(), "hard boundary")) {
+		t.Errorf("tenant os must refuse a path by inode number, got %v", err)
+	}
 	if err := oneShot.Check(filepath.Join(dataDir, "out.txt"), true); err != nil {
 		t.Errorf("tenant os must still write anywhere else: %v", err)
 	}

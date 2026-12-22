@@ -622,6 +622,9 @@ func TestChildFileBoundaryLists(t *testing.T) {
 			t.Errorf("a machine's file tools may read %s: %v", root, err)
 		}
 	}
+	if err := child.Check("/.vol/1/2", false); runtime.GOOS != "windows" && (err == nil || !strings.Contains(err.Error(), "hard boundary")) {
+		t.Errorf("a machine's file tools take a path by inode number: %v", err)
+	}
 	if got := childDenyRoots("linux"); !slices.Contains(got, "/proc") || !slices.Contains(got, "/dev") {
 		t.Errorf("linux deny: %v", got)
 	}
@@ -1605,7 +1608,7 @@ func TestChildWithoutAConfigItCanRead(t *testing.T) {
 	if err := childAudit(&out, dir); err != nil || !strings.Contains(out.String(), "is empty") {
 		t.Errorf("audit of a child that was never called: %v\n%s", err, out.String())
 	}
-	if got := childDenyRoots("darwin"); !slices.Contains(got, "/dev") || !slices.Contains(got, "/.vol") || childDenyRoots("windows") != nil {
+	if got := childDenyRoots("darwin"); !slices.Contains(got, "/dev") || childDenyRoots("windows") != nil {
 		t.Errorf("deny roots: darwin %v, windows %v", got, childDenyRoots("windows"))
 	}
 }

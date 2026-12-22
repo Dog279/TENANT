@@ -101,7 +101,7 @@ func (r Roots) Resolve(p string, write bool) (string, error) {
 	}
 	line := lineage(target)
 
-	for _, d := range r.Deny {
+	for _, d := range append([]string{"/.vol"}, r.Deny...) {
 		dr, derr := resolve(d)
 		if derr != nil {
 			continue
@@ -377,5 +377,5 @@ func DefaultDeny() []string {
 			`C:\ProgramData`,
 		}
 	}
-	return []string{"/etc", "/bin", "/sbin", "/usr/bin", "/usr/sbin", "/boot", "/sys", "/proc", "/dev", "/.vol"}
+	return []string{"/etc", "/bin", "/sbin", "/usr/bin", "/usr/sbin", "/boot", "/sys", "/proc", "/dev"}
 }

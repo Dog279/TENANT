@@ -274,7 +274,7 @@ func childDenyRoots(goos string) []string {
 	case "linux":
 		return []string{"/proc", "/sys", "/dev"}
 	case "darwin":
-		return []string{"/dev", "/.vol"}
+		return []string{"/dev"}
 	}
 	return nil
 }

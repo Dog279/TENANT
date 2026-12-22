@@ -35,31 +35,33 @@ func TestFileToolsRefuseAPathByInodeNumber(t *testing.T) {
 	if err := os.Symlink("/"+folder+"/logins.json", link); err != nil {
 		t.Fatal(err)
 	}
-	asked := 0
-	d := NewDispatcher(&Service{}, Policy{
-		AllowWrite: true,
-		Confirm:    func(context.Context, string, string) bool { asked++; return true },
-		Roots:      Roots{Deny: DefaultDeny(), Secret: []string{secret}},
-	})
-	for _, tc := range []struct{ tool, path string }{
-		{"os_read_file", "/" + folder + "/logins.json"},
-		{"os_read_file", "/" + file},
-		{"os_read_file", "//" + folder + "/logins.json"},
-		{"os_read_file", "/private/../" + folder + "/logins.json"},
-		{"os_read_file", "/" + strings.Replace(folder, ".vol", ".VOL", 1) + "/logins.json"},
-		{"os_read_file", link},
-		{"os_list_dir", "/" + folder},
-		{"os_list_dir", "/" + numbered("/etc/ssh")},
-		{"os_write_file", "/" + folder + "/new.txt"},
-		{"os_append_file", "/" + folder + "/new.txt"},
-	} {
-		out, isErr, err := d.Dispatch(context.Background(), call(tc.tool, map[string]any{"path": tc.path, "content": "x"}))
-		if err != nil || !isErr || !strings.Contains(out, "hard boundary") && !strings.Contains(out, "holds secrets") {
-			t.Errorf("%s %s: %q, %v, %v; want a refusal", tc.tool, tc.path, out, isErr, err)
+	for _, deny := range [][]string{nil, DefaultDeny()} {
+		asked := 0
+		d := NewDispatcher(&Service{}, Policy{
+			AllowWrite: true,
+			Confirm:    func(context.Context, string, string) bool { asked++; return true },
+			Roots:      Roots{Deny: deny, Secret: []string{secret}},
+		})
+		for _, tc := range []struct{ tool, path string }{
+			{"os_read_file", "/" + folder + "/logins.json"},
+			{"os_read_file", "/" + file},
+			{"os_read_file", "//" + folder + "/logins.json"},
+			{"os_read_file", "/private/../" + folder + "/logins.json"},
+			{"os_read_file", "/" + strings.Replace(folder, ".vol", ".VOL", 1) + "/logins.json"},
+			{"os_read_file", link},
+			{"os_list_dir", "/" + folder},
+			{"os_list_dir", "/" + numbered("/etc/ssh")},
+			{"os_write_file", "/" + folder + "/new.txt"},
+			{"os_append_file", "/" + folder + "/new.txt"},
+		} {
+			out, isErr, err := d.Dispatch(context.Background(), call(tc.tool, map[string]any{"path": tc.path, "content": "x"}))
+			if err != nil || !isErr || !strings.Contains(out, "hard boundary") && !strings.Contains(out, "holds secrets") {
+				t.Errorf("deny list %q, %s %s: %q, %v, %v; want a refusal", deny, tc.tool, tc.path, out, isErr, err)
+			}
 		}
-	}
-	if asked != 0 {
-		t.Errorf("a refused call asked for approval %d time(s)", asked)
+		if asked != 0 {
+			t.Errorf("a refused call asked for approval %d time(s)", asked)
+		}
 	}
 	if left, err := os.ReadDir(deep); err != nil || len(left) != 1 {
 		t.Errorf("a refusal left %v in the secret folder (%v)", left, err)
