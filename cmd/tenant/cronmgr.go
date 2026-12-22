@@ -102,16 +102,20 @@ type cronAgents struct {
 	safeReg, hookReg, execReg agent.ToolRegistry
 }
 
-func (ags cronAgents) forRun(ctx context.Context, job croneng.Job) (*agent.Agent, agent.ToolRegistry) {
+func (ags cronAgents) forRun(ctx context.Context, job croneng.Job) (*agent.Agent, agent.ToolRegistry, error) {
 	switch {
 	case job.Exec:
-		return ags.exec, ags.execReg
+		return ags.exec, ags.execReg, nil
 	case croneng.PayloadOf(ctx) != "":
-		ags.hook.ClearContext()
-		return ags.hook, ags.hookReg
+		if _, cleared := ags.hook.ClearContext(); !cleared {
+			return nil, nil, errPayloadNotCleared
+		}
+		return ags.hook, ags.hookReg, nil
 	}
-	return ags.safe, ags.safeReg
+	return ags.safe, ags.safeReg, nil
 }
+
+var errPayloadNotCleared = errors.New("not run: the last webhook call's conversation could not be cleared, because a run with it is still going")
 
 func (d cronAgentDeps) newCronAgents() (ags cronAgents, err error) {
 	safeReg, safeDisp := restrictReadComms(d.fullReg, d.fullDisp, "scheduled cron jobs", notCron)
@@ -162,7 +166,10 @@ func buildCronRunner(d cronAgentDeps) (croneng.Runner, error) {
 			}
 			return summary, "", err
 		}
-		ag, offered := ags.forRun(ctx, job)
+		ag, offered, err := ags.forRun(ctx, job)
+		if err != nil {
+			return "", "", err
+		}
 		runCtx := ctx
 		notOffered := notOfferedLine(ctx, job, d.fullReg, offered)
 		if job.Exec {
