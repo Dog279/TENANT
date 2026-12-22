@@ -98,3 +98,54 @@ func TestABlockedOutboundCallIsRecordedUnderItsOwnID(t *testing.T) {
 		})
 	}
 }
+
+func TestACallThatFailsValidationIsLoggedOnce(t *testing.T) {
+	needs := model.ToolSpec{Name: "f", Parameters: json.RawMessage(`{"type":"object","properties":{"q":{"type":"string"}},"required":["q"]}`)}
+	for _, c := range []struct {
+		name, first, want string
+	}{
+		{"direct", "f", "f c "},
+		{"script", "tool_script", "f c.script-1 script"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			rec := eventtest.Capture(t)
+			d := &scriptDisp{script: func(ctx context.Context, call model.ScriptCaller) string {
+				_, _ = call(ctx, "f", json.RawMessage(`{}`))
+				return "done"
+			}}
+			a, fake, _, _ := buildAgentFull(t, model.Profile{}, []model.ToolSpec{scriptSpec, needs}, d, nil, nil, func(cfg *agent.Config) {
+				p, _ := cfg.Router.ForRole(model.RolePlanner)
+				p.ScriptTools = true
+				_ = cfg.Router.SetProfiles([]model.Profile{p})
+			})
+			n := 0
+			fake.GenerateFn = func(context.Context, model.GenerateRequest) (*model.GenerateResponse, error) {
+				if n++; n > 1 {
+					return &model.GenerateResponse{Text: "done", FinishReason: "stop"}, nil
+				}
+				args := map[string]any{}
+				if c.first == "tool_script" {
+					args["code"] = "..."
+				}
+				return &model.GenerateResponse{ToolCalls: []model.ToolCall{call("c", c.first, args)}, FinishReason: "tool_calls"}, nil
+			}
+			if _, err := a.Turn(context.Background(), agent.TurnRequest{UserQuery: "go"}); err != nil {
+				t.Fatal(err)
+			}
+			var logged []string
+			for _, e := range rec.Events() {
+				if e.Provider != agent.ToolFailed.Spec().Provider || e.ID != agent.ToolFailed.Spec().ID {
+					continue
+				}
+				got := map[string]string{}
+				for _, f := range e.Data {
+					got[f.Key] = fmt.Sprint(f.Value)
+				}
+				logged = append(logged, got["tool"]+" "+e.Corr.ToolCallID+" "+got["via"])
+			}
+			if !slices.Equal(logged, []string{c.want}) {
+				t.Errorf("failed calls logged: %q, want only %q", logged, c.want)
+			}
+		})
+	}
+}

@@ -900,7 +900,7 @@ func (a *Agent) turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 			ad := a.admit(ctx, span, profile, call, "", len(validCalls) == 0)
 			switch {
 			case ad.invalid != nil:
-				a.feedValidationError(ctx, call, ad.invalid)
+				a.feedValidationError(ctx, iter, call, ad.invalid)
 				continue
 			case ad.blocked != nil:
 				a.feedBlocked(ctx, iter, *ad.blocked, profile)
@@ -1534,7 +1534,8 @@ func isRetryableStreamErr(err error) bool {
 	return false
 }
 
-func (a *Agent) feedValidationError(ctx context.Context, call model.ToolCall, validationErr error) {
+func (a *Agent) feedValidationError(ctx context.Context, iter int, call model.ToolCall, validationErr error) {
+	a.logNotRun(ctx, iter, call, "")
 	a.emit(Event{Kind: EventValidation, Tool: call.Name, Text: validationErr.Error()})
 	errMsg := fmt.Sprintf("tool call validation failed: %s", validationErr.Error())
 	now := time.Now().UTC()
