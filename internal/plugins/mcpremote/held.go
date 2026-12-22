@@ -17,7 +17,7 @@ import (
 const HeldAction = "mcp_changed"
 
 func sameDef(a model.ToolSpec, aMark bool, b model.ToolSpec, bMark bool) bool {
-	return a.Description == b.Description && bytes.Equal(a.Parameters, b.Parameters) && a.Gated == b.Gated && aMark == bMark
+	return a.Description == b.Description && bytes.Equal(a.Parameters, b.Parameters) && bytes.Equal(a.Returns, b.Returns) && a.Gated == b.Gated && aMark == bMark
 }
 
 func (d *Dispatcher) markLocked(name string) bool {
