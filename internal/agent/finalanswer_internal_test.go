@@ -20,6 +20,17 @@ func TestOnlyToolCalls_EveryFamily(t *testing.T) {
 		{"gemma", "max_tokens limit: 5", false},
 		{"gemma", "The total is 42.", false},
 		{"openai", `web_search(q="x")`, false},
+		{"mistral", `[TOOL_CALLS] [{"name":"web_search","arguments":{"q":[1]}}]`, true},
+		{"mistral", `[TOOL_CALLS]web_search{"q":"x"}`, true},
+		{"mistral", `[TOOL_CALLS] [{"name":"web_se`, true},
+		{"llama", `<|python_tag|>{"name":"web_search","para`, true},
+		{"openai", "<invoke name=\"web_search\">\nThe answer is 42.", false},
+		{"openai", "<invoke name=\"web_search\">\n<parameter name=\"q\">x</parameter>\nThe answer is 42.", false},
+		{"openai", "<invoke name=\"web_search\">\n<parameter name=\"q\">x</parameter>\n<parameter name=\"n\">a <b", true},
+		{"openai", "<function_calls><invoke name=\"web_search\">\n<parameter name=\"q\">x</parameter>\n</function_calls>", true},
+		{"gemma", "See https://shop.example/go?to=web_search", false},
+		{"gemma", "See https://shop.example/go?a=1&to=web_search", false},
+		{"gemma", `<|channel|>commentary to=functions.web_search <|message|>{"q":"x"}<|call|>`, true},
 	} {
 		req := assemble.Request{Profile: model.Profile{ToolFormat: tc.format}, Tools: []model.ToolSpec{{Name: "web_search"}}}
 		if got := onlyToolCalls(tc.text, req); got != tc.want {

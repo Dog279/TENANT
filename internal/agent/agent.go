@@ -1327,14 +1327,28 @@ func (a *Agent) synthesizeFinal(ctx context.Context, planner model.LLM, asm *ass
 	return text, nil
 }
 
-var invokeBlockRE = regexp.MustCompile(`(?s)<[^<>\s]*invoke name=[^<>]*>.*?(?:</[^<>\s]*invoke>|\z)|</?[^<>\s]*(?:function_calls|tool_calls)>`)
+var (
+	invokeBlockRE = regexp.MustCompile(`(?s)<[^<>\s]*invoke name=[^<>]*>.*?</[^<>\s]*invoke>|</?[^<>\s]*(?:function_calls|tool_calls)>`)
+	invokeCutRE   = regexp.MustCompile(`(?s)<[^<>\s]*invoke name=[^<>]*>(?:.*</[^<>\s]*parameter>)?`)
+)
+
+func stripInvokes(text string) string {
+	text = invokeBlockRE.ReplaceAllString(text, "")
+	if at := invokeCutRE.FindStringIndex(text); at != nil {
+		if rest := strings.TrimSpace(text[at[1]:]); rest == "" || rest[0] == '<' {
+			return text[:at[0]]
+		}
+	}
+	return text
+}
 
 func onlyToolCalls(text string, req assemble.Request) bool {
+	text = strings.TrimSpace(text)
 	if text == "" || looksLikeToolCallMarkup(text) {
 		return true
 	}
 	format := toolfmt.AdapterFor(req.Profile.ToolFormat)
-	if strings.TrimSpace(invokeBlockRE.ReplaceAllString(format.StripToolCalls(text), "")) == "" {
+	if strings.TrimSpace(stripInvokes(format.StripToolCalls(text))) == "" {
 		return true
 	}
 	calls, _ := format.ParseToolCalls(text)
@@ -1382,7 +1396,7 @@ func looksLikeToolCallMarkup(s string) bool {
 		return false
 	}
 	t := strings.TrimLeft(s, " \n\t\r")
-	for _, marker := range []string{"<tool_call", "<function=", "<parameter=", "```tool_code"} {
+	for _, marker := range []string{"<tool_call", "<function=", "<parameter=", "```tool_code", "[TOOL_CALLS]", "<|python_tag|>"} {
 		if strings.HasPrefix(t, marker) {
 			return true
 		}
@@ -1412,6 +1426,7 @@ func summarizeToolMemory(msgs []working.Message, since time.Time) string {
 			private++
 			continue
 		}
+		found = append(found, fmt.Sprintf("%q returned:\n%s\n", cmp.Or(names[m.ToolCallID], "a tool"), quoteResult(m.Content)))
 	}
 	var parts []string
 	if len(found) > 0 {
@@ -1459,7 +1474,6 @@ func (a *Agent) turnSkills(ctx context.Context, emb []float32, profile model.Pro
 	read, canRead := a.cfg.Tools.Get(SkillReadTool)
 	canRead = canRead && !profile.SkillsInline && (read.Gate == "" || profile.AllowsTool(read.Gate))
 	section, indexed := renderSkills(cards, canRead)
-		found = append(found, fmt.Sprintf("%q returned:\n%s\n", cmp.Or(names[m.ToolCallID], "a tool"), quoteResult(m.Content)))
 	offered := slices.ContainsFunc(tools, func(s model.ToolSpec) bool { return s.Name == SkillReadTool })
 	if indexed && !offered {
 		read.Parameters = model.MinifySchema(read.Parameters)

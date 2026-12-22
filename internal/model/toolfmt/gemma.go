@@ -104,7 +104,7 @@ var (
 	harmonyBareChannelRE = regexp.MustCompile(`(?i)<\|?channel\|?>\s*[a-z]+\s*<\|?channel\|?>`)
 	harmonyStartRoleRE   = regexp.MustCompile(`(?i)<\|?start\|?>\s*[a-z]+`)
 	harmonyTokenRE       = regexp.MustCompile(`(?i)<\|?(?:start|end|return|call|message|channel|constrain)\|?>`)
-	harmonyRecipientRE   = regexp.MustCompile(`to=(?:functions\.)?([A-Za-z_][A-Za-z0-9_]*)`)
+	harmonyRecipientRE   = regexp.MustCompile(`(?:^|[^?&;])to=(?:functions\.)?([A-Za-z_][A-Za-z0-9_]*)`)
 )
 
 func (Gemma) CleanText(s string) string { return stripHarmony(s) }
