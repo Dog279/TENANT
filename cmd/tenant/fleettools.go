@@ -717,11 +717,16 @@ func (t *fleetTarget) askBefore(ctx context.Context, a fleetArgs) string {
 		o = fleetAskFirst(o, others)
 	}
 	approval.RequireExplicit(fleetCallAction)
-	detail := fmt.Sprintf("call %s %s (%s)", a.Tool, fleetCut(string(a.Arguments), 1024), why)
+	detail := fmt.Sprintf("call %s %s (%s)", a.Tool, strings.ToValidUTF8(string(a.Arguments), "\ufffd"), why)
+	if len(detail) > approval.MaxDetail {
+		why = "the request is too long to be shown whole for approval: make its arguments shorter"
+	} else {
+		why = "denied, timed out, or refused by a setting"
+	}
 	if t.deps.schemes.For(o, t.machine()).Confirm(ctx, fleetCallAction, detail) {
 		return ""
 	}
-	return fmt.Sprintf("blocked: calling %s on %s was not approved (denied, timed out, or refused by a setting). This is a safety boundary, not a bug.", a.Tool, t.m.Name)
+	return fmt.Sprintf("blocked: calling %s on %s was not approved (%s). This is a safety boundary, not a bug.", a.Tool, t.m.Name, why)
 }
 
 func (t *fleetTarget) label(ctx context.Context, text string) {

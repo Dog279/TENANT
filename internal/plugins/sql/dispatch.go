@@ -25,7 +25,7 @@ func (p Policy) gate(ctx context.Context, c Class, stmt string) error {
 		return fmt.Errorf("blocked: write statements (INSERT/UPDATE/DELETE) are disabled by policy " +
 			"(enable with the write flag) — this is a data-safety boundary")
 	default:
-		if p.Confirm != nil && p.Confirm(ctx, "sql_ddl", clip(stmt, 200)) {
+		if p.Confirm != nil && p.Confirm(ctx, "sql_ddl", strings.TrimSpace(stmt)) {
 			return nil
 		}
 		return fmt.Errorf("blocked: DDL/destructive SQL (DROP/TRUNCATE/ALTER/CREATE/PRAGMA/…) " +
@@ -186,12 +186,4 @@ func renderResult(r *QueryResult) string {
 	}
 	tail += fmt.Sprintf(", %s)", r.Elapsed.Round(1e6))
 	return strings.TrimRight(b.String(), "\n") + "\n" + tail
-}
-
-func clip(s string, n int) string {
-	s = strings.TrimSpace(strings.ReplaceAll(s, "\n", " "))
-	if len(s) <= n {
-		return s
-	}
-	return s[:n] + "…"
 }

@@ -915,7 +915,7 @@ func TestFleet_MalformedRequestsAreRefused(t *testing.T) {
 	if err := r.fleet.Put("aaaa", open); err != nil {
 		t.Fatal(err)
 	}
-	if ok, _ := r.confirm(r.attended(), "aaaa", "mcp:local:anything", strings.Repeat("x", maxDetail)); !ok {
+	if ok, _ := r.confirm(r.attended(), "aaaa", "mcp:local:anything", strings.Repeat("x", MaxDetail)); !ok {
 		t.Fatal("a detail at the limit, on a machine that allows everything")
 	}
 	for what, req := range map[string][2]string{
@@ -926,7 +926,7 @@ func TestFleet_MalformedRequestsAreRefused(t *testing.T) {
 		"an escape in it":         {"os_exec\x1b[2J", "x"},
 		"a zero-width space":      {"os_\U0000200bexec", "x"},
 		"bytes that aren't text":  {"os_exec\xff", "x"},
-		"a detail past the limit": {"os_exec", strings.Repeat("x", maxDetail+1)},
+		"a detail past the limit": {"os_exec", strings.Repeat("x", MaxDetail+1)},
 	} {
 		if ok, n := r.confirm(r.attended(), "aaaa", req[0], req[1]); ok || n != 0 {
 			t.Errorf("%s: ok %v, %d prompt(s)", what, ok, n)

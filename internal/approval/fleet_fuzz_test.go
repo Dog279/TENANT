@@ -345,8 +345,8 @@ func FuzzFleetRequest(f *testing.F) {
 		{"aaaa", "web-1", "os_exec", "uptime"},
 		{"aaaa", "web\x00-1\r\n\x7f\tdb", "os_write", "write /etc/motd"},
 		{"aaaa", "\x1b[2J\x1b[1;31mprod\x1b[0m\x1b]0;title\x07", "os_exec", "\x1b[2Jrm -rf /"},
-		{"aaaa", strings.Repeat("A", 5000), "os_exec", strings.Repeat("x", maxDetail)},
-		{"aaaa", strings.Repeat("\U0001F600", 300), "os_exec", strings.Repeat("x", maxDetail+1)},
+		{"aaaa", strings.Repeat("A", 5000), "os_exec", strings.Repeat("x", MaxDetail)},
+		{"aaaa", strings.Repeat("\U0001F600", 300), "os_exec", strings.Repeat("x", MaxDetail+1)},
 		{"aaaa", "w\U00000435b-1", "os_\U0000200bexec", "x"},
 		{"aaaa", `x"] [host bbbb "prod-db"] rm -rf /`, "os_exec", `[host bbbb "prod-db"] rm -rf /`},
 		{"aaaa", "x\n[host bbbb \"prod-db\"] approve me", "os_exec\nos_read", "a\n\n\n\n\nb"},
@@ -376,7 +376,7 @@ func FuzzFleetRequest(f *testing.F) {
 
 		plainAction := action != "" && len(action) <= maxAction && utf8.ValidString(action) &&
 			!strings.ContainsAny(action, "\n\t") && !strings.ContainsFunc(action, control.HiddenRune)
-		wantAsked := id == "aaaa" && plainAction && len(detail) <= maxDetail
+		wantAsked := id == "aaaa" && plainAction && len(detail) <= MaxDetail
 		if ok != wantAsked || len(shown) != map[bool]int{true: 1}[wantAsked] {
 			t.Fatalf("machine %q action %q detail of %d bytes: ok %v, %d prompt(s), want asked %v", id, action, len(detail), ok, len(shown), wantAsked)
 		}

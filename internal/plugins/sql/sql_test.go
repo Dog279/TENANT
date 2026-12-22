@@ -144,8 +144,12 @@ func TestGate_DDLAllowedWithConfirm(t *testing.T) {
 	if isErr {
 		t.Fatalf("confirmed DDL should run: %q", out)
 	}
-	if !strings.Contains(sawDetail, "DROP TABLE products") {
-		t.Errorf("Confirm detail should describe the statement: %q", sawDetail)
+	if sawDetail != "DROP TABLE products" {
+		t.Errorf("Confirm detail should be the statement: %q", sawDetail)
+	}
+	long := "CREATE TABLE copied (" + strings.Repeat("a", 300) + " TEXT,\n b TEXT)"
+	if out, isErr, _ := d.Dispatch(context.Background(), call("sql_exec", long)); isErr || sawDetail != long {
+		t.Errorf("a long statement ran (%q) and was shown as %q", out, sawDetail)
 	}
 }
 
