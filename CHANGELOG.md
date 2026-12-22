@@ -30,7 +30,7 @@ Releases page.
   dashboard's Remote services page shows held definitions whole, **Accept** takes only
   what it showed, and **Reconnect** there no longer accepts held tools. `/mcp add <url>`
   again in the terminal and `tenant mcp connect` still accept the server's whole current
-  list, and so does `/mcp confirm` with a name and no mark. On Discord, Telegram and iMessage a held
+  list, and so does `/mcp confirm` with no mark. On Discord, Telegram and iMessage a held
   definition is offered for approval only when all of it fits the message; otherwise the
   message says where to read and accept it (TEN-751).
 - **Security: commands in the macOS sandbox can no longer read the machine's keychains.**
