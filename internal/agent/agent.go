@@ -1268,23 +1268,39 @@ func (a *Agent) finalReply(ctx context.Context, planner model.LLM, asm *assemble
 		if err != nil {
 			return nil, err
 		}
-		return planner.Generate(ctx, model.GenerateRequest{
+		resp, err := planner.Generate(ctx, model.GenerateRequest{
 			Messages:      final.Messages,
 			Tools:         req.Tools,
 			ToolChoice:    model.ToolChoice{Mode: "none"},
 			StopSequences: []string{"<tool_call", "<function=", "<parameter=", "```tool_code"},
 		})
-	}
-	resp, err := ask()
-	if err == nil || ctx.Err() != nil || len(req.Tools) == 0 {
+		if err == nil {
+			runtrace.SpanFromContext(ctx).AddUsage(resp.Usage.PromptTokens, resp.Usage.CompletionTokens)
+		}
 		return resp, err
 	}
-	FinalAnswerRetry.Log(a.ev(ctx), "agent", a.cfg.AgentID, "err", err)
-	if span := runtrace.SpanFromContext(ctx); span != nil {
-		span.AddRetry()
+	first, err := ask()
+	why := err
+	if err == nil && onlyToolCalls(first.Text, req) {
+		why = errOnlyACall
 	}
+	if ctx.Err() != nil || len(req.Tools) == 0 || !worthAskingWithoutTools(why) {
+		return first, err
+	}
+	FinalAnswerRetry.Log(a.ev(ctx), "agent", a.cfg.AgentID, "err", why)
+	runtrace.SpanFromContext(ctx).AddRetry()
 	req.Tools, req.SystemPrompt = nil, a.systemPrompt()
-	return ask()
+	second, err := ask()
+	if err != nil && errors.Is(why, errOnlyACall) {
+		return first, nil
+	}
+	return second, err
+}
+
+var errOnlyACall = errors.New("the reply held no answer, only a tool call or nothing")
+
+func worthAskingWithoutTools(why error) bool {
+	return errors.Is(why, errOnlyACall) || errors.Is(why, model.ErrInvalidRequest) || errors.Is(why, model.ErrContextOverflow)
 }
 
 func (a *Agent) synthesizeFinal(ctx context.Context, planner model.LLM, asm *assemble.Assembler, last assemble.Request, since time.Time, cause error) (string, error) {
@@ -1293,9 +1309,6 @@ func (a *Agent) synthesizeFinal(ctx context.Context, planner model.LLM, asm *ass
 	a.thought(ctx, 0, thinkStart, err)
 	if err != nil {
 		return "", err
-	}
-	if span := runtrace.SpanFromContext(ctx); span != nil {
-		span.AddUsage(resp.Usage.PromptTokens, resp.Usage.CompletionTokens)
 	}
 	text := strings.TrimSpace(resp.Text)
 	if onlyToolCalls(text, last) {

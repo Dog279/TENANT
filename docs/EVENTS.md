@@ -8158,7 +8158,7 @@ Writes the `turns` log.
 | [2111](#turns-2111) | warning | Judge | `judge unavailable; answers go out unchecked` |
 | [2112](#turns-2112) | warning | Tool call | `One reply asked for {calls} tool calls; {repeats} repeats and {over} past the ceiling of {limit} were answered without running` |
 | [2113](#turns-2113) | warning | Tool call | `A tool_script runner stopped on its {reason} after {duration}` |
-| [2114](#turns-2114) | warning | Turn | `The final-answer request failed; asking once more without the tool list: {err}` |
+| [2114](#turns-2114) | warning | Turn | `The final-answer request gave no answer; asking once more without the tool list: {err}` |
 | [2201](#turns-2201) | warning | Turn gate | `Turn from {source} refused: {err}` |
 | [3001](#turns-3001) | error | Turn | `turn error` |
 | [3101](#turns-3101) | error | Tool call | `Tool {tool} failed after {duration}` |
@@ -8548,17 +8548,17 @@ Writes the `turns` log.
 
 ### turns 2114
 
-`The final-answer request failed; asking once more without the tool list: {err}`
+`The final-answer request gave no answer; asking once more without the tool list: {err}`
 
 - **Level:** warning · **Channel:** operational · **Task:** Turn · **Log:** turns
 - **Fields:** `agent`, `err`
 - **Find it:** `provider:turns id:2114`
 
-**What it means.** A turn was made to answer from what it had, with its tool list kept and tool choice none so the server's prompt cache still applies. That request failed, so it was sent once more without the tools (TEN-710).
+**What it means.** A turn was made to answer from what it had, with its tool list kept and tool choice none so the server's prompt cache still applies. The server refused that request, or its reply was only a tool call or empty, so it was sent once more without the tools (TEN-710). A server that is down, rate limited or out of balance is not asked again.
 
-**Why it happens.** The server refuses tool choice none, the prompt was too long, or the server failed.
+**Why it happens.** The server refuses or ignores tool choice none, or the prompt was too long.
 
-**What to do.** None when the turn answers. If every forced answer does this, the server does not take tool choice none, and each one costs a refused request.
+**What to do.** None when the turn answers. If every forced answer does this, the server does not take tool choice none, and each one costs one more request.
 
 ### turns 2201
 

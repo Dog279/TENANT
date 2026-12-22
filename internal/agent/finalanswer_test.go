@@ -14,6 +14,8 @@ import (
 	"tenant/internal/model/testllm"
 )
 
+type stopTurn struct{}
+
 func ceilingAgent(t *testing.T, lazy bool, final func(model.GenerateRequest) (*model.GenerateResponse, error)) (*agent.Agent, *testllm.Fake, *int) {
 	t.Helper()
 	ran := 0
@@ -21,8 +23,11 @@ func ceilingAgent(t *testing.T, lazy bool, final func(model.GenerateRequest) (*m
 		{Name: "os_read_file", Description: "read", Parameters: json.RawMessage(`{"type":"object"}`)},
 		{Name: "look", Description: "look", Parameters: json.RawMessage(`{"type":"object"}`)},
 	}
-	disp := agent.DispatcherFunc(func(context.Context, model.ToolCall) (string, bool, error) {
+	disp := agent.DispatcherFunc(func(ctx context.Context, _ model.ToolCall) (string, bool, error) {
 		ran++
+		if stop, ok := ctx.Value(stopTurn{}).(context.CancelFunc); ok {
+			stop()
+		}
 		return fmt.Sprintf("finding %d", ran), false, nil
 	})
 	a, fake, _, _ := buildAgentFull(t, model.Profile{}, tools, disp, nil, nil, func(c *agent.Config) { c.LazyTools = &lazy })
@@ -132,5 +137,69 @@ func TestFinalAnswer_OnlyACallIsNotAnAnswer(t *testing.T) {
 				t.Errorf("the call is dropped silently: %q", res.Response)
 			}
 		})
+	}
+}
+
+func TestFinalAnswer_AServerThatIgnoresChoiceNone(t *testing.T) {
+	native := &model.GenerateResponse{ToolCalls: []model.ToolCall{{ID: "x", Name: "look", Arguments: json.RawMessage(`{}`)}}}
+	for _, path := range []string{"ceiling", "empty reply", "interrupted"} {
+		for _, secondFails := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, second fails=%v", path, secondFails), func(t *testing.T) {
+				a, fake, _ := ceilingAgent(t, false, func(req model.GenerateRequest) (*model.GenerateResponse, error) {
+					switch {
+					case len(req.Tools) > 0:
+						return native, nil
+					case secondFails:
+						return nil, model.ErrEndpointDown
+					}
+					return &model.GenerateResponse{Text: "the prose answer"}, nil
+				})
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				loop, finals := fake.GenerateFn, 0
+				fake.GenerateFn = func(c context.Context, req model.GenerateRequest) (*model.GenerateResponse, error) {
+					if req.ToolChoice.Mode == "none" {
+						finals++
+					} else if path == "empty reply" && len(fake.Generated) == 2 {
+						return &model.GenerateResponse{}, nil
+					}
+					return loop(c, req)
+				}
+				turn := agent.TurnRequest{UserQuery: "go", LoopCeiling: 2}
+				if path == "interrupted" {
+					ctx = context.WithValue(ctx, stopTurn{}, cancel)
+				}
+				res, err := a.Turn(ctx, turn)
+				if err != nil || finals != 2 {
+					t.Fatalf("%d final requests, want 2 (err %v)", finals, err)
+				}
+				if !secondFails && res.Response != "the prose answer" {
+					t.Errorf("response %q", res.Response)
+				}
+				if secondFails && !strings.Contains(res.Response, "\"look\" returned:\n> finding 1") {
+					t.Errorf("the second request failed and the findings are lost: %q (%v)", res.Response, res.Error)
+				}
+			})
+		}
+	}
+}
+
+func TestFinalAnswer_ADeadServerIsAskedOnce(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want int
+	}{
+		{model.ErrInvalidRequest, 2}, {model.ErrContextOverflow, 2},
+		{model.ErrEndpointDown, 1}, {model.ErrRateLimited, 1}, {model.ErrInsufficientBalance, 1}, {model.ErrInternal, 1},
+		{errors.New("something else"), 1},
+	} {
+		finals := 0
+		a, _, _ := ceilingAgent(t, false, func(model.GenerateRequest) (*model.GenerateResponse, error) {
+			finals++
+			return nil, fmt.Errorf("wrapped: %w", tc.err)
+		})
+		if _, err := a.Turn(context.Background(), agent.TurnRequest{UserQuery: "go", LoopCeiling: 1}); err != nil || finals != tc.want {
+			t.Errorf("%v: %d final requests, want %d (err %v)", tc.err, finals, tc.want, err)
+		}
 	}
 }
