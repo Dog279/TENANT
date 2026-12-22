@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"tenant/internal/agent"
+	"tenant/internal/model"
 	"tenant/internal/script"
 )
 
@@ -89,10 +90,76 @@ func TestToolListSaysWhenTheScriptToolIsGatedOff(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		tools := composite{shared: mux, local: newToolMux(), router: router, scriptsSomewhere: scriptToolsSomewhere(c.lc)}
+		tools := composite{shared: mux, local: newToolMux(), router: router, scriptsSomewhere: func() bool { return scriptToolsSomewhere(c.lc) }}
 		got := dashTools{tools}.ToolList()
 		if len(got) != 1 || got[0].Enabled != c.enabled || (got[0].Note != "") != c.note {
 			t.Errorf("%s: %+v, want enabled %v, a note %v", c.name, got, c.enabled, c.note)
+		}
+	}
+}
+
+func TestToolListFollowsProvidersChangedWhileRunning(t *testing.T) {
+	on := true
+	c := &commonFlags{backend: "echo", cfgDir: t.TempDir(), lc: &launchConfig{Provider: "a", Providers: map[string]*providerConfig{"a": {}, "b": {}}}}
+	if err := c.lc.Save(c.cfgDir); err != nil {
+		t.Fatal(err)
+	}
+	router, err := buildRouter(c, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := newToolMux()
+	mux.Add("script", script.Dispatcher{})
+	tools := composite{shared: mux, local: newToolMux(), router: router, scriptsSomewhere: c.scriptsSomewhereNow}
+	if got := tools.ToolList(); got[0].Enabled || got[0].Note == "" {
+		t.Fatalf("no provider has the key: %+v", got)
+	}
+	changed, err := loadLaunchConfig(c.cfgDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed.Providers["b"].ScriptTools = &on
+	if err := changed.Save(c.cfgDir); err != nil {
+		t.Fatal(err)
+	}
+	if got := tools.ToolList(); !got[0].Enabled || got[0].Note == "" {
+		t.Errorf("another provider got the key while Tenant runs: %+v", got)
+	}
+}
+
+func TestToolListSaysWhenRecallIsGatedOff(t *testing.T) {
+	small := model.Profile{ID: "small", Role: model.RolePlanner, Backend: "fake", ProviderKind: "anthropic", Endpoint: "http://small", ContextLength: 8192, PlanLoopCeiling: 5}
+	big := small
+	big.ID, big.ContextLength = "big", 200000
+	routed := big
+	routed.Role = plannerBigRole
+	for _, c := range []struct {
+		name          string
+		profiles      []model.Profile
+		enabled, note bool
+	}{
+		{"a small context", []model.Profile{small}, false, true},
+		{"a large context", []model.Profile{big}, true, false},
+		{"a small context, hard turns routed to a large one", []model.Profile{small, routed}, true, true},
+	} {
+		reg := model.NewEmptyRegistry()
+		for _, p := range c.profiles {
+			if err := reg.Add(p); err != nil {
+				t.Fatal(err)
+			}
+		}
+		local := newToolMux()
+		local.Add("recall", &recallTool{})
+		tools := composite{local: local, router: model.NewRouter(reg, slog.New(slog.DiscardHandler))}
+		got := dashTools{tools}.ToolList()
+		if len(got) != 2 {
+			t.Fatalf("%s: %+v", c.name, got)
+		}
+		available := skillToolsAvailable(tools)
+		for _, ti := range got {
+			if ti.Enabled != c.enabled || strings.Contains(ti.Note, "context is too small") != c.note || available(ti.Name) != c.enabled {
+				t.Errorf("%s: %+v, want enabled %v, a note %v", c.name, ti, c.enabled, c.note)
+			}
 		}
 	}
 }

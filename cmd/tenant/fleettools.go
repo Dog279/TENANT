@@ -521,7 +521,8 @@ func fleetForward(tool string, a fleetArgs) (remote string, args json.RawMessage
 			Path   string `json:"path"`
 			Offset int    `json:"offset,omitempty"`
 			Limit  int    `json:"limit,omitempty"`
-		}{a.Path, a.Offset, a.Limit}
+			Sized  bool   `json:"sized"`
+		}{a.Path, a.Offset, a.Limit, true}
 	case "fleet_list_dir":
 		read = true
 		remote, f = "os_list_dir", struct {
@@ -675,7 +676,7 @@ func (t *fleetTarget) run(ctx context.Context, tool string, args json.RawMessage
 	case err != nil:
 		outcome = "not done: " + fleetShown(err.Error(), 200)
 	case res.IsError:
-		outcome = "the tool failed: " + fleetQuoteN(fleetWhyFailed(res.Text), 200)
+		outcome = "the tool failed: " + fleetWhyFailed(res.Text)
 	}
 	if err == nil {
 		t.turn.touch(t.m)
@@ -687,10 +688,18 @@ func (t *fleetTarget) run(ctx context.Context, tool string, args json.RawMessage
 
 func fleetWhyFailed(text string) string {
 	lines := strings.Split(strings.TrimSpace(text), "\n")
-	if last := strings.TrimSpace(lines[len(lines)-1]); strings.HasPrefix(last, fleet.RefusedByItself) {
-		return last
+	var why []string
+	for i := len(lines) - 1; i >= 0 && len(why) < 2; i-- {
+		line := strings.TrimSpace(lines[i])
+		if !strings.HasPrefix(line, fleet.RefusedByItself) && !strings.HasPrefix(line, fleet.RefusedByMaster) {
+			break
+		}
+		why = append(why, fleetQuoteN(line, 300))
 	}
-	return strings.TrimSpace(lines[0])
+	if len(why) > 0 {
+		return strings.Join(why, " ")
+	}
+	return fleetQuoteN(strings.TrimSpace(lines[0]), 200)
 }
 
 func fleetCallWhat(args json.RawMessage) string {
@@ -716,11 +725,16 @@ func (t *fleetTarget) askBefore(ctx context.Context, a fleetArgs) string {
 		o = fleetAskFirst(o, others)
 	}
 	approval.RequireExplicit(fleetCallAction)
-	detail := fmt.Sprintf("call %s %s (%s)", a.Tool, fleetCut(string(a.Arguments), 1024), why)
+	detail := fmt.Sprintf("call %s %s (%s)", a.Tool, strings.ToValidUTF8(string(a.Arguments), "\ufffd"), why)
+	if len(detail) > approval.MaxDetail {
+		why = "the request is too long to be shown whole for approval: make its arguments shorter"
+	} else {
+		why = "denied, timed out, or refused by a setting"
+	}
 	if t.deps.schemes.For(o, t.machine()).Confirm(ctx, fleetCallAction, detail) {
 		return ""
 	}
-	return fmt.Sprintf("blocked: calling %s on %s was not approved (denied, timed out, or refused by a setting). This is a safety boundary, not a bug.", a.Tool, t.m.Name)
+	return fmt.Sprintf("blocked: calling %s on %s was not approved (%s). This is a safety boundary, not a bug.", a.Tool, t.m.Name, why)
 }
 
 func (t *fleetTarget) label(ctx context.Context, text string) {

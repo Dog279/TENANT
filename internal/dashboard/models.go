@@ -194,7 +194,7 @@ func (s *Server) handleModelServerForm(w http.ResponseWriter, r *http.Request) {
 		s.modelsDone(w, r, "", "Enter the server's address, like http://my-server:8080.")
 		return
 	}
-	added, err := s.models.AddServer(r.Context(), req)
+	added, err := s.models.AddServer(context.WithoutCancel(r.Context()), req)
 	if err != nil {
 		var pe PlainError
 		if req.APIKey != "" && !errors.As(err, &pe) {

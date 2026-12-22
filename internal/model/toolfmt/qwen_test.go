@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"tenant/internal/model"
 )
 
 func TestCallShapesIsBounded(t *testing.T) {
@@ -33,5 +35,38 @@ func TestCallShapesIsBounded(t *testing.T) {
 	got := CallShapes(call("{" + strings.Join(wide, ",") + "}"))
 	if n := utf8.RuneCountInString(got); n != 300 || !utf8.ValidString(got) || !strings.HasSuffix(got, "…") {
 		t.Errorf("eight huge keys: %d runes, valid %v, want 300 ending in …", n, utf8.ValidString(got))
+	}
+}
+
+func TestAnEmptyArgumentsValueCountsAsAbsent(t *testing.T) {
+	qwen := func(object string) ([]model.ToolCall, error) {
+		return Qwen{}.ParseToolCalls("<tool_call>" + object + "</tool_call>")
+	}
+	llama := func(object string) ([]model.ToolCall, error) {
+		return Llama{}.ParseToolCalls("<|python_tag|>" + object + "<|eom_id|>")
+	}
+	mistral := func(object string) ([]model.ToolCall, error) {
+		return Mistral{}.ParseToolCalls("[TOOL_CALLS] [" + object + "]")
+	}
+	for name, c := range map[string]struct {
+		parse        func(string) ([]model.ToolCall, error)
+		object, want string
+		beside       bool
+	}{
+		"null, beside":             {qwen, `{"name":"f","arguments":null,"q":"x"}`, `{"q":"x"}`, true},
+		"empty string, beside":     {qwen, `{"name":"f","arguments":"","q":"x"}`, `{"q":"x"}`, true},
+		"both null, beside":        {qwen, `{"name":"f","arguments":null,"parameters":null,"q":"x"}`, `{"q":"x"}`, true},
+		"null, then parameters":    {qwen, `{"name":"f","arguments":null,"parameters":{"q":"x"}}`, `{"q":"x"}`, false},
+		"null alone":               {qwen, `{"name":"f","arguments":null}`, `{}`, true},
+		"empty object stays":       {qwen, `{"name":"f","arguments":{},"q":"x"}`, `{}`, false},
+		"an argument named name":   {qwen, `{"name":"f","arguments":{"name":"x"}}`, `{"name":"x"}`, false},
+		"llama null":               {llama, `{"name":"f","parameters":null}`, `{}`, false},
+		"llama null, then another": {llama, `{"name":"f","arguments":null,"parameters":{"q":"x"}}`, `{"q":"x"}`, false},
+		"mistral null":             {mistral, `{"name":"f","arguments":null}`, `{}`, false},
+	} {
+		calls, err := c.parse(c.object)
+		if err != nil || len(calls) != 1 || calls[0].Name != "f" || string(calls[0].Arguments) != c.want || calls[0].ArgsBesideName != c.beside {
+			t.Errorf("%s: %+v, %v; want f with %s, beside %v", name, calls, err, c.want, c.beside)
+		}
 	}
 }

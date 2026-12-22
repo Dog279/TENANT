@@ -403,3 +403,63 @@ func TestChatPage_ShowsTranscript(t *testing.T) {
 		t.Error("the page explains itself, or its activity rail does not start empty")
 	}
 }
+
+func TestChatStream_AReconnectCountsWhatIsLeft(t *testing.T) {
+	cs := newChatStream()
+	last := ""
+	send := func(kind agent.EventKind, id string, failed bool) string {
+		out := string(bytes.Join(cs.live(agent.Event{Kind: kind, Tool: "web_read", ToolCallID: id, IsErr: failed}), nil))
+		for line := range strings.Lines(out) {
+			if v, ok := strings.CutPrefix(line, "id: "); ok {
+				last = strings.TrimSpace(v)
+			}
+		}
+		return out
+	}
+	again := func() string { return string(bytes.Join(recount(last), nil)) }
+	send(agent.EventTurnStart, "", false)
+	send(agent.EventToolCall, "1", false)
+	if got := again(); got != "" {
+		t.Errorf("the sweep removes a run with nothing finished, so there is nothing to count: %s", got)
+	}
+	send(agent.EventToolCall, "2", false)
+	send(agent.EventToolResult, "1", false)
+	if got := again(); !strings.Contains(got, `class="toolrun-fold one"`) || !strings.Contains(got, `id="run-`+cs.tag+`-1-fold"`) {
+		t.Errorf("one card left: %s", got)
+	}
+	send(agent.EventToolResult, "2", true)
+	send(agent.EventToolCall, "3", false)
+	if got := again(); !strings.Contains(got, `id="run-`+cs.tag+`-1-sum">Ran 2 tools <span class="pill err">1 failed</span></summary>`) {
+		t.Errorf("two cards left, one failed: %s", got)
+	}
+	send(agent.EventFinal, "", false)
+	if send(agent.EventTurnEnd, "", false); last != "" {
+		t.Errorf("the run is over and the page still names it: %q", last)
+	}
+	for _, bad := range []string{"", "x", "run-abcdefgh-1.2", `run-abcdefgh-1.2.0"><img>`, "run-ABCDEFGH-1.2.0"} {
+		if got := recount(bad); got != nil {
+			t.Errorf("recount(%q) = %q", bad, got)
+		}
+	}
+}
+
+func TestChatStream_AStoppedTurnWithOnlyWhitespaceLeavesNoBubble(t *testing.T) {
+	cs := newChatStream()
+	cs.patches(agent.Event{Kind: agent.EventToken, Text: "\n "})
+	got := string(bytes.Join(cs.patches(agent.Event{Kind: agent.EventTurnEnd}), nil))
+	if !strings.Contains(got, "mode remove\ndata: selector #chat-cur") || strings.Contains(got, "bubble") {
+		t.Errorf("an empty bubble stays: %s", got)
+	}
+}
+
+func TestTranscriptLeavesOutACallWithNoResult(t *testing.T) {
+	s := mustServer()
+	s.SetTranscript(func() []working.Message {
+		return []working.Message{{Role: "user", Content: "q"},
+			{Role: "assistant", ToolCalls: []model.ToolCall{{ID: "1", Name: "a"}, {ID: "2", Name: "b"}, {ID: "3", Name: "c"}}},
+			{Role: "tool", ToolCallID: "1", Content: "x"}, {Role: "tool", ToolCallID: "2", Content: "y"}}
+	})
+	if b := get(t, s, "/chat").Body.String(); !strings.Contains(b, "Ran 2 tools") || strings.Contains(b, "running…") {
+		t.Error("a call still running is on the page: the stream's sweep removes its card and leaves the count wrong")
+	}
+}

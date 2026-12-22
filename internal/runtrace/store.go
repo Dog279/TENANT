@@ -143,6 +143,10 @@ func (s *Store) Finish(ctx context.Context, r Run) error {
 		for i := range r.ToolCalls {
 			r.ToolCalls[i].Arguments, r.ToolCalls[i].Result = "", ""
 		}
+		r.Approvals = append([]Approval(nil), r.Approvals...)
+		for i := range r.Approvals {
+			r.Approvals[i].Note = ""
+		}
 	}
 	fallbacks, err := json.Marshal(nonNilFallbacks(r.Fallbacks))
 	if err != nil {

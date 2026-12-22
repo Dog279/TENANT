@@ -250,6 +250,7 @@ func unstringifyArgs(call model.ToolCall, reg ToolRegistry) model.ToolCall {
 	if !ok || len(spec.Parameters) == 0 {
 		return call
 	}
+	call = dropEnvelope(call, spec.Parameters)
 	var args map[string]any
 	var schema struct {
 		Properties map[string]struct {
@@ -274,6 +275,28 @@ func unstringifyArgs(call model.ToolCall, reg ToolRegistry) model.ToolCall {
 	if changed {
 		call.Arguments, _ = json.Marshal(args)
 	}
+	return call
+}
+
+func dropEnvelope(call model.ToolCall, parameters json.RawMessage) model.ToolCall {
+	var args map[string]json.RawMessage
+	var schema struct {
+		Properties        map[string]json.RawMessage `json:"properties"`
+		PatternProperties map[string]json.RawMessage `json:"patternProperties"`
+		Additional        any                        `json:"additionalProperties"`
+	}
+	if !call.ArgsBesideName || json.Unmarshal(call.Arguments, &args) != nil || json.Unmarshal(parameters, &schema) != nil {
+		return call
+	}
+	_, typeDeclared := schema.Properties["type"]
+	if schema.Additional != false || len(schema.PatternProperties) > 0 || typeDeclared || string(args["type"]) != `"function"` {
+		return call
+	}
+	delete(args, "type")
+	if _, declared := schema.Properties["id"]; !declared {
+		delete(args, "id")
+	}
+	call.Arguments, _ = json.Marshal(args)
 	return call
 }
 

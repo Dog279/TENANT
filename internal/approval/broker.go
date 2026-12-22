@@ -454,7 +454,7 @@ func (b *Broker) askFrom(ctx context.Context, by, category, action, detail strin
 }
 
 func (b *Broker) askDecision(ctx context.Context, by, cat, action, detail string, sticky bool) control.ApprovalDecision {
-	req := control.ApprovalRequest{Category: cat, Action: action, Detail: detail, Note: agent.AskNote(ctx), Once: requiresExplicit(action)}
+	req := control.ApprovalRequest{Category: cat, Action: action, Detail: detail, Note: agent.AskNote(ctx), KeptNote: agent.KeptNote(ctx), Once: requiresExplicit(action)}
 	if m := b.machine; m != nil {
 		req.Host, req.HostName = m.ID, m.Name
 	}
@@ -557,7 +557,7 @@ func recordPolicyApproval(ctx context.Context, id, category, action, detail, ori
 	if span := runtrace.SpanFromContext(ctx); span != nil {
 		span.AddApproval(runtrace.Approval{
 			ID: id, Category: category,
-			Action: action, Detail: detail, Origin: origin, Outcome: outcome, Via: callerOf(ctx),
+			Action: action, Detail: detail, Note: agent.KeptNote(ctx), Origin: origin, Outcome: outcome, Via: callerOf(ctx),
 		})
 	}
 }

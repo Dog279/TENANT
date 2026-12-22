@@ -322,6 +322,35 @@ func TestGateRecordIsBounded(t *testing.T) {
 	}
 }
 
+func TestGateDoesNotAskAboutARequestTooLongToShow(t *testing.T) {
+	r := newGateRig(t, nil)
+	detail := strings.Repeat("a", maxDetailLen) + "b"
+	g := r.g.Tools(toolFunc(func(ctx context.Context, _ model.ToolCall) (string, bool, error) {
+		if r.g.Confirm(ctx, "os_exec", detail) {
+			return "ran", false, nil
+		}
+		return "blocked", true, nil
+	}))
+	ask := func() string {
+		text, _, err := g.Dispatch(context.Background(), model.ToolCall{ID: "c1", Name: "any"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return text
+	}
+	if text := ask(); r.asked.Load() != 0 || text != "blocked\n"+RefusedByItself+"os_exec ("+tooLongToAsk+")]" {
+		t.Errorf("asked %d times, and the model reads %q", r.asked.Load(), text)
+	}
+	recs := r.records()
+	if a := recs[len(recs)-1].Asked; len(a) != 1 || a[0] != (AuditAsk{Action: "os_exec", Answer: AskRefused, Why: tooLongToAsk}) {
+		t.Errorf("the audit record says %+v", a)
+	}
+	detail = detail[1:]
+	if text := ask(); r.asked.Load() != 1 || text != "ran" {
+		t.Errorf("one byte shorter: asked %d times, %q", r.asked.Load(), text)
+	}
+}
+
 type toolFunc func(ctx context.Context, call model.ToolCall) (string, bool, error)
 
 func (toolFunc) All() []model.ToolSpec { return nil }

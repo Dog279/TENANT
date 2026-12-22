@@ -393,7 +393,8 @@ func (m *Manager) Call(ctx context.Context, id string, c Call) (Result, error) {
 
 	callID := newCallID()
 	l.mu.Lock()
-	l.calls[callID] = &call{ctx: ctx, confirm: c.Confirm}
+	asks := &call{ctx: ctx, confirm: c.Confirm}
+	l.calls[callID] = asks
 	l.mu.Unlock()
 	defer func() {
 		l.mu.Lock()
@@ -408,7 +409,13 @@ func (m *Manager) Call(ctx context.Context, id string, c Call) (Result, error) {
 	if err != nil {
 		return Result{CallID: callID}, &CallError{Machine: id, CallID: callID, Err: err}
 	}
-	return res.result(callID), nil
+	out := res.result(callID)
+	l.mu.Lock()
+	if asks.tooLong {
+		out.Text += "\n" + RefusedByMaster + tooLongToAsk + "]"
+	}
+	l.mu.Unlock()
+	return out, nil
 }
 
 func (r callResult) result(callID string) Result {
@@ -737,6 +744,7 @@ type call struct {
 	confirm  func(ctx context.Context, action, detail string) bool
 	confirms int
 	asking   bool
+	tooLong  bool
 }
 
 func (l *link) request(ctx context.Context, d time.Duration, method string, params, out any) error {
@@ -905,8 +913,10 @@ func (l *link) confirm(ctx context.Context, params json.RawMessage) (json.RawMes
 		l.mu.Unlock()
 		return nil, mcp.NewError(codeTooMany, "fleet: too many confirmations for one call")
 	}
+	detail, long := cut(p.Detail, maxDetailLen)
 	c.confirms++
 	c.asking = true
+	c.tooLong = c.tooLong || long
 	l.mu.Unlock()
 	defer func() {
 		l.mu.Lock()
@@ -915,12 +925,18 @@ func (l *link) confirm(ctx context.Context, params json.RawMessage) (json.RawMes
 	}()
 
 	allow := false
-	if c.confirm != nil {
+	if c.confirm != nil && !long {
 		cctx, cancel := context.WithCancel(c.ctx)
 		defer cancel()
 		defer context.AfterFunc(ctx, cancel)()
-		detail, _ := cut(p.Detail, maxDetailLen)
-		allow = c.confirm(cctx, p.Action, detail) && cctx.Err() == nil
+		shown := machineNote(p.Note)
+		kept := shown
+		if p.Kept != nil {
+			if start := machineNote(*p.Kept); start != "" && strings.HasPrefix(shown, start) {
+				kept = start
+			}
+		}
+		allow = c.confirm(model.WithAskNotes(cctx, shown, kept), p.Action, detail) && cctx.Err() == nil
 	}
 	return encode(confirmResult{Allow: allow})
 }

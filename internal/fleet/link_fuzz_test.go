@@ -49,6 +49,7 @@ func FuzzMasterTakesAChildsFrame(f *testing.F) {
 		rpc("1", methodConfirm, `{"call_id":"other","action":"os_exec","detail":"x"}`),
 		rpc("1", methodConfirm, `{"call_id":"`+live+`","action":"rm -rf /","detail":"x"}`),
 		rpc("1", methodConfirm, `{"call_id":"`+live+`","action":"os_exec","detail":"`+strings.Repeat("d", maxDetailLen+10)+`"}`),
+		rpc("1", methodConfirm, `{"call_id":"`+live+`","action":"os_exec","detail":"`+strings.Repeat("d", maxDetailLen)+`"}`),
 		rpc("1", methodConfirm, `{"call_id":["`+live+`"],"action":"os_exec"}`),
 		rpc("1", methodConfirm, ``),
 		rpc(`"a"`, methodPing, ``),
@@ -155,7 +156,13 @@ func FuzzMasterTakesAChildsFrame(f *testing.F) {
 				if json.Unmarshal(msg.Params, &p) != nil || p.CallID != live || !validAction(p.Action) {
 					t.Fatalf("a confirm was decided for params %q", msg.Params)
 				}
-				want, _ := cut(p.Detail, maxDetailLen)
+				want, long := cut(p.Detail, maxDetailLen)
+				if long {
+					if len(asked) != 0 || string(res) != `{"allow":false}` {
+						t.Fatalf("a request too long to show: asked %d times and the child told %s", len(asked), res)
+					}
+					return
+				}
 				if len(asked) != 1 || asked[0].Action != p.Action || asked[0].Detail != want || !utf8.ValidString(want) || string(res) != `{"allow":true}` {
 					t.Fatalf("the decision was asked %+v and the child told %s", asked, res)
 				}

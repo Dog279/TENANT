@@ -607,8 +607,15 @@ func Confirm(ctx context.Context, action, detail string) bool {
 	if a == nil {
 		return false
 	}
-	detail, _ = cut(detail, maxDetailLen)
-	params, _ := encode(confirmParams{CallID: a.id, Action: action, Detail: detail})
+	detail, long := cut(detail, maxDetailLen)
+	if long {
+		return false
+	}
+	ask := confirmParams{CallID: a.id, Action: action, Detail: detail, Note: cutNote(model.AskNote(ctx))}
+	if kept := cutNote(strings.TrimSuffix(model.KeptNote(ctx), model.MoreWasShown)); kept != ask.Note {
+		ask.Kept = &kept
+	}
+	params, _ := encode(ask)
 	raw, err := a.sess.Call(ctx, methodConfirm, params)
 	var res confirmResult
 	return err == nil && json.Unmarshal(raw, &res) == nil && res.Allow

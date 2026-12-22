@@ -5,8 +5,9 @@
 
 {{define "content"}}
 {{template "chat-new" .CanClear}}
+{{template "ui-flash" .}}
 <div class="chat-row">
-<div class="chat" id="chat-log" data-init="@get('/events', {retryMaxCount:1000000, retryMaxWait:5000})">{{range .Transcript}}{{.}}{{end}}</div>
+<div class="chat" id="chat-log" data-init="@get('/events', {retryMaxCount:1000000, retryMaxWait:5000})">{{with .Conversation}}<span id="conv-{{.}}" hidden></span>{{end}}{{range .Transcript}}{{.}}{{end}}</div>
 {{/* The activity rail (TEN-520): the same live lines the terminal app's
      feed shows, beside the chat, behind a native toggle. */}}
 <details class="activity"><summary>Show activity</summary><div class="rail"><div id="activity-rail" class="rail-lines"></div></div></details>

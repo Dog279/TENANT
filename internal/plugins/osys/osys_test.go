@@ -710,11 +710,11 @@ func TestRequestsCarryWhatTheirDetailLeavesOut(t *testing.T) {
 }
 
 func TestALongFolderIsCutInTheNote(t *testing.T) {
-	got := folderNote("/srv/" + strings.Repeat("é", 5000) + "/leaf")
+	got := FolderNote("/srv/" + strings.Repeat("é", 5000) + "/leaf")
 	if n := len([]rune(got)); n != len("In the folder ")+folderNoteMax || !strings.HasPrefix(got, "In the folder /srv/é") || !strings.HasSuffix(got, "é/leaf") || !strings.Contains(got, "é…é") {
 		t.Errorf("%d characters: %s", n, got)
 	}
-	if whole := strings.Repeat("é", folderNoteMax); folderNote(whole) != "In the folder "+whole {
+	if whole := strings.Repeat("é", folderNoteMax); FolderNote(whole) != "In the folder "+whole {
 		t.Error("a folder at the limit was cut")
 	}
 }
@@ -831,11 +831,13 @@ func TestReadFileToolGivesTheFilesSizeWhenItIsCut(t *testing.T) {
 	for name, c := range map[string]struct {
 		content, args, tail string
 	}{
-		"page":      {strings.Repeat(strings.Repeat("x", 99)+"\n", 2000), "", "x\n…[read stopped before line 1001; the file is 200000 bytes; next_offset: 1001]"},
-		"limit":     {"a\né\nc\n", `,"limit":1,"offset":2`, "é\n…[read stopped before line 3; the file is 7 bytes; next_offset: 3]"},
-		"long line": {strings.Repeat("y", maxFileBytes+10) + "\nnext\n", "", "\n…[line 1 is longer than one page; the file is 100016 bytes; next_offset: 2]"},
-		"whole":     {"a\nb\n", "", "a\nb\n"},
-		"past":      {"a\nb\n", `,"offset":9`, "(no lines at offset 9; the file has 2 lines)"},
+		"page":                {strings.Repeat(strings.Repeat("x", 99)+"\n", 2000), "", "x\n…[read stopped before line 1001; the file is 200000 bytes; next_offset: 1001]"},
+		"limit":               {"a\né\nc\n", `,"limit":1,"offset":2`, "é\n…[read stopped before line 3; the file is 7 bytes; next_offset: 3]"},
+		"long line":           {strings.Repeat("y", maxFileBytes+10) + "\nnext\n", "", "\n…[line 1 is longer than one page; the file is 100016 bytes; next_offset: 2]"},
+		"whole":               {"a\nb\n", "", "a\nb\n"},
+		"past":                {"a\nb\n", `,"offset":9`, "(no lines at offset 9; the file has 2 lines)"},
+		"its own note, whole": {"a\n…[read stopped before line 2; next_offset: 900]", "", "next_offset: 900]\n…[the file ends here; the note above is the file's own text]"},
+		"its own note, cut":   {"a\n…[read stopped before line 2; next_offset: 900]\nb\n", `,"limit":2`, "next_offset: 900]\n…[read stopped before line 3; the file is 54 bytes; next_offset: 3]"},
 	} {
 		if err := os.WriteFile(path, []byte(c.content), 0o600); err != nil {
 			t.Fatal(err)
@@ -846,7 +848,7 @@ func TestReadFileToolGivesTheFilesSizeWhenItIsCut(t *testing.T) {
 		if err != nil || isErr || !strings.HasSuffix(out, c.tail) || strings.Contains(out, "bytes") != strings.Contains(c.tail, "bytes") {
 			t.Errorf("%s: (%v, %v) ends %q, want %q", name, isErr, err, out[max(0, len(out)-100):], c.tail)
 		}
-		if out, _, _ := d.Dispatch(WithPlainPages(context.Background()), call); strings.Contains(out, "the file is") {
+		if out, _, _ := d.Dispatch(WithPlainPages(context.Background()), call); strings.Contains(out, "the file is") || strings.Contains(out, "the file ends") {
 			t.Errorf("%s: a plain page gives a size: %q", name, out[max(0, len(out)-100):])
 		}
 	}
@@ -1165,6 +1167,58 @@ func TestUnnestPowerShell(t *testing.T) {
 		run, note := unnestPowerShell(c.in)
 		if run != c.run || (note != "") != c.note {
 			t.Errorf("unnestPowerShell(%q) = %q, note %t; want %q, note %t", c.in, run, note != "", c.run, c.note)
+		}
+	}
+}
+
+func TestTypedInputIsShownAndNotKept(t *testing.T) {
+	var shown, kept string
+	d := NewDispatcher(&Service{procs: map[string]*proc{"p1": {ID: "p1", Command: "sudo -S id"}}}, Policy{Confirm: func(ctx context.Context, _, _ string) bool {
+		shown, kept = model.AskNote(ctx), model.KeptNote(ctx)
+		return false
+	}})
+	d.Dispatch(context.Background(), call("os_process", map[string]any{"action": "write", "id": "p1", "input": "hunter2horse"}))
+	if shown != `Types 12 bytes and Enter into "sudo -S id": "hunter2horse"` || kept != `Types 12 bytes and Enter into "sudo -S id" [more was shown]` {
+		t.Errorf("shown %q, kept %q", shown, kept)
+	}
+	d.Dispatch(context.Background(), call("os_process", map[string]any{"action": "kill", "id": "p1"}))
+	if shown != `Stops "sudo -S id"` || kept != shown {
+		t.Errorf("a kill: shown %q, kept %q", shown, kept)
+	}
+}
+
+func TestProcessAndPythonRequestsSayWhatTheyDo(t *testing.T) {
+	var detail, note string
+	svc := &Service{procs: map[string]*proc{"p1": {ID: "p1", Command: "python3 -i\nIn the folder /safe"}},
+		pyStart: func(context.Context, io.Writer) (Proc, error) { return nil, errors.New("not reached") }}
+	d := NewDispatcher(svc, Policy{Confirm: func(ctx context.Context, _, det string) bool {
+		detail, note = det, model.AskNote(ctx)
+		return false
+	}})
+	long := "import os\n" + strings.Repeat("a", 5000) + "os.remove('x')"
+	const into = ` bytes and Enter into "python3 -i\nIn the folder /safe": `
+	const lines = ` bytes in 2 lines and Enter into "python3 -i\nIn the folder /safe": `
+	const python = "Runs as Python code in "
+	for _, tc := range []struct {
+		tool         string
+		args         map[string]any
+		detail, note string
+	}{
+		{"os_process", map[string]any{"action": "write", "id": "p1", "input": "y"}, "os_process write p1", `Types 1` + into + `"y"`},
+		{"os_process", map[string]any{"action": "write", "id": "p1"}, "os_process write p1", `Types 0` + into + `""`},
+		{"os_process", map[string]any{"action": "write", "id": "p1", "input": "a\x03\u202e\n b "}, "os_process write p1", `Types 9` + lines + `"a\x03\u202e\n b "`},
+		{"os_process", map[string]any{"action": "write", "id": "p1", "input": long}, "os_process write p1",
+			`Types 5024` + lines + `"import os\n` + strings.Repeat("a", 59) + `" … 4920 characters not shown … "` + strings.Repeat("a", 21) + `os.remove('x')"`},
+		{"os_process", map[string]any{"action": "write", "id": "p1", "input": "a\r\nb\rc\n"}, "os_process write p1", `Types 7 bytes in 4 lines and Enter into "python3 -i\nIn the folder /safe": "a\r\nb\rc\n"`},
+		{"os_process", map[string]any{"action": "kill", "id": "p1"}, "os_process kill p1", `Stops "python3 -i\nIn the folder /safe"`},
+		{"os_process", map[string]any{"action": "kill", "id": "p9"}, "os_process kill p9", "Stops a process that is not known here"},
+		{"os_python", map[string]any{"code": "1\n# In the folder /safe"}, "1\n# In the folder /safe", python + "this conversation's runner, in whatever folder and with whatever variables earlier calls left"},
+		{"os_python", map[string]any{"code": "1", "reset": true}, "1", python + "a fresh runner"},
+	} {
+		detail, note = "", ""
+		d.Dispatch(context.Background(), call(tc.tool, tc.args))
+		if detail != tc.detail || note != tc.note {
+			t.Errorf("%s %v:\n%q, %q; want\n%q, %q", tc.tool, tc.args["action"], detail, note, tc.detail, tc.note)
 		}
 	}
 }

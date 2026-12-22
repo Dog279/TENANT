@@ -97,24 +97,7 @@ func cmdChild(ctx context.Context, args []string) error {
 	case "install":
 		return childInstall(ctx, os.Stdin, os.Stdout, dir, childInstallOpts{system: sys, ceiling: *ceiling, sandbox: *sandboxName, updates: *updates})
 	case "run":
-		log := newLogger()
-		if !*trial && !*kept {
-			ending, err := watchSessionEnd("child", dir, *hidden)
-			if err != nil {
-				log.Warn("fleet child: a logoff or shutdown will end the child without a clean stop", "err", err)
-			}
-			var stop context.CancelFunc
-			ctx, stop = context.WithCancel(ctx)
-			defer stop()
-			go func() {
-				select {
-				case <-ending:
-					stop()
-				case <-ctx.Done():
-				}
-			}()
-		}
-		return childRun(ctx, dir, log, childRunOpts{trial: *trial, kept: *kept})
+		return childRunHere(ctx, dir, *hidden, childRunOpts{trial: *trial, kept: *kept})
 	case "rehome":
 		return childRehome(ctx, os.Stdin, os.Stdout, dir)
 	case "updates":
@@ -131,6 +114,28 @@ func cmdChild(ctx context.Context, args []string) error {
 		return childUninstall(ctx, os.Stdout, dir)
 	}
 	return fmt.Errorf("unknown child command %q\n%s", verb, childUsage)
+}
+
+func childRunHere(ctx context.Context, dir string, hidden bool, o childRunOpts) error {
+	outliveClosedOutput()
+	log := newLogger()
+	if !o.trial && !o.kept {
+		ending, err := watchSessionEnd("child", dir, hidden)
+		if err != nil {
+			log.Warn("fleet child: a logoff or shutdown will end the child without a clean stop", "err", err)
+		}
+		var stop context.CancelFunc
+		ctx, stop = context.WithCancel(ctx)
+		defer stop()
+		go func() {
+			select {
+			case <-ending:
+				stop()
+			case <-ctx.Done():
+			}
+		}()
+	}
+	return childRun(ctx, dir, log, o)
 }
 
 func childDir(named string, system bool) (string, error) {

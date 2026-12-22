@@ -9,8 +9,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"tenant/internal/logs/event"
 	"tenant/internal/model"
@@ -195,7 +197,7 @@ func (d *Dispatcher) python(ctx context.Context, args json.RawMessage) (string, 
 	if d.svc.pyStart == nil {
 		return "os_python is not available here: this machine runs commands with os_exec only", true, nil
 	}
-	ctx = event.WithApproval(ctx, "")
+	ctx = event.WithApproval(model.WithAskNote(ctx, pythonNote(a.Reset)), "")
 	if err := d.policy.gatePython(ctx, a.Code); err != nil {
 		return err.Error(), true, nil
 	}
@@ -207,6 +209,13 @@ func (d *Dispatcher) python(ctx context.Context, args json.RawMessage) (string, 
 		return strings.TrimSpace(out + "\n" + err.Error()), true, nil
 	}
 	return out, false, nil
+}
+
+func pythonNote(reset bool) string {
+	if reset {
+		return "Runs as Python code in a fresh runner"
+	}
+	return "Runs as Python code in this conversation's runner, in whatever folder and with whatever variables earlier calls left"
 }
 
 func (p Policy) gatePython(ctx context.Context, code string) error {
@@ -464,7 +473,7 @@ func execResult(out string, err error) (string, bool, error) {
 
 func withWorkDir(ctx context.Context, workdir string) (context.Context, error) {
 	if workdir == "" {
-		return model.WithAskNote(ctx, folderNote("")), nil
+		return model.WithAskNote(ctx, FolderNote("")), nil
 	}
 	dir := workdir
 	if dir == "~" || strings.HasPrefix(dir, "~/") {
@@ -478,12 +487,12 @@ func withWorkDir(ctx context.Context, workdir string) (context.Context, error) {
 		return ctx, errors.New("workdir must be an absolute path (or start with ~)")
 	}
 	dir = filepath.Clean(dir)
-	return WithWorkDir(model.WithAskNote(ctx, folderNote(dir)), dir), nil
+	return WithWorkDir(model.WithAskNote(ctx, FolderNote(dir)), dir), nil
 }
 
 const folderNoteMax = 200
 
-func folderNote(dir string) string {
+func FolderNote(dir string) string {
 	if dir == "" {
 		return "In the default folder (none was given)"
 	}
@@ -492,6 +501,65 @@ func folderNote(dir string) string {
 		return "In the folder " + string(shown[:folderNoteMax/2]) + "…" + string(shown[n-folderNoteMax/2+1:])
 	}
 	return "In the folder " + string(shown)
+}
+
+const (
+	processCommandMax = 60
+	processInputMax   = 105
+)
+
+func (d *Dispatcher) withProcessNote(ctx context.Context, action, id, input string) context.Context {
+	what := "a process that is not known here"
+	if pr, err := d.svc.find(id); err == nil {
+		head, tail, _ := quoteEnds(pr.Command, processCommandMax)
+		if what = head; tail != "" {
+			what += "…" + tail
+		}
+	}
+	if action == "kill" {
+		return model.WithAskNote(ctx, "Stops "+what)
+	}
+	size := fmt.Sprintf("%d bytes", len(input))
+	if n := strings.Count(strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(input), "\n"); n > 0 {
+		size += fmt.Sprintf(" in %d lines", n+1)
+	}
+	kept := "Types " + size + " and Enter into " + what
+	shown, tail, missing := quoteEnds(input, processInputMax)
+	if tail != "" {
+		shown += fmt.Sprintf(" … %d characters not shown … %s", missing, tail)
+	}
+	return model.WithAskNotes(ctx, kept+": "+shown, kept)
+}
+
+func quoteEnds(s string, max int) (head, tail string, missing int) {
+	r := []rune(s)
+	from, to, room := 0, len(r), max*2/3
+	for ; from < to; from++ {
+		q := quoteRune(r[from])
+		if len([]rune(q)) > room {
+			break
+		}
+		head, room = head+q, room-len([]rune(q))
+	}
+	for room += max - max*2/3; from < to; to-- {
+		q := quoteRune(r[to-1])
+		if len([]rune(q)) > room {
+			break
+		}
+		tail, room = q+tail, room-len([]rune(q))
+	}
+	if from == to {
+		return `"` + head + tail + `"`, "", 0
+	}
+	return `"` + head + `"`, `"` + tail + `"`, to - from
+}
+
+func quoteRune(r rune) string {
+	q := strconv.Quote(string(r))
+	if unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector) {
+		q = strconv.QuoteToASCII(string(r))
+	}
+	return q[1 : len(q)-1]
 }
 
 func (d *Dispatcher) process(ctx context.Context, args json.RawMessage) (string, bool, error) {
@@ -520,6 +588,7 @@ func (d *Dispatcher) process(ctx context.Context, args json.RawMessage) (string,
 		out, err = d.svc.ProcessWait(ctx, a.ID, time.Duration(a.Timeout)*time.Second)
 	case "kill", "write":
 		if !d.policy.AllowExec {
+			ctx = d.withProcessNote(ctx, a.Action, a.ID, a.Input)
 			if d.policy.Confirm == nil || !d.policy.Confirm(ctx, "os_exec", "os_process "+a.Action+" "+a.ID) {
 				return errNotApproved("command").Error(), true, nil
 			}

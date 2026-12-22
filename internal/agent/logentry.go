@@ -199,7 +199,7 @@ func EntryFor(ev Event) (logs.Entry, bool) {
 			if a.ID != "" {
 				e.Msg += " " + a.ID
 			}
-			for _, f := range [][2]string{{"category", a.Category}, {"action", a.Action}, {"detail", a.Detail}, {"origin", a.Origin}, {"outcome", a.Outcome}} {
+			for _, f := range [][2]string{{"category", a.Category}, {"action", a.Action}, {"detail", a.Detail}, {"note", a.KeptNote}, {"origin", a.Origin}, {"outcome", a.Outcome}} {
 				if f[1] != "" {
 					e.Fields = append(e.Fields, logs.Field{Key: f[0], Value: f[1]})
 				}

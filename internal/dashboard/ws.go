@@ -66,6 +66,7 @@ func (c *wsConn) signedIn() bool {
 
 func (s *Server) serveWSConn(ctx context.Context, raw net.Conn, remote, session string) {
 	defer raw.Close()
+	defer context.AfterFunc(ctx, func() { _ = raw.Close() })()
 	c := &wsConn{server: s, raw: raw, session: session}
 
 	connCtx, connCancel := context.WithCancel(context.Background())

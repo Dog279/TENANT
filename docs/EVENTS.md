@@ -6247,13 +6247,13 @@ Writes the `security` log.
 `Approval requested: {action} ({category})`
 
 - **Level:** info · **Channel:** operational · **Task:** Approval · **Log:** security
-- **Fields:** `category`, `action`, `detail`, `origin`, `host`, `host_name`, `caller`
+- **Fields:** `category`, `action`, `detail`, `note`, `origin`, `host`, `host_name`, `caller`
 - **Keywords:** `audit.success`
 - **Find it:** `provider:security id:4101`
 
 **What it means.** A gated action is waiting for the operator's decision.
 
-**Why it happens.** The agent, a job or a peer asked for an action whose category needs approval. For an action on a fleet machine, host and host_name say which machine, and detail starts with them. caller is script when a tool_script script made the call (TEN-716); detail is then the plain call, as rules match it.
+**Why it happens.** The agent, a job or a peer asked for an action whose category needs approval. For an action on a fleet machine, host and host_name say which machine, and detail starts with them. caller is script when a tool_script script made the call (TEN-716); detail is then the plain call, as rules match it. note is the line shown beside detail, which no rule matches on: the folder a command runs in, the size of a write, how much is typed into a process and which one (the typed text itself is on the card and is not recorded, which [more was shown] marks); for a fleet machine it is that machine's own word.
 
 **What to do.** Approve or deny it where it was asked; it expires when nobody answers.
 
@@ -6262,7 +6262,7 @@ Writes the `security` log.
 `Approval granted {grant}: {action} ({category})`
 
 - **Level:** info · **Channel:** operational · **Task:** Approval · **Log:** security
-- **Fields:** `category`, `action`, `detail`, `origin`, `grant`, `via`, `nonce`, `host`, `host_name`, `caller`
+- **Fields:** `category`, `action`, `detail`, `note`, `origin`, `grant`, `via`, `nonce`, `host`, `host_name`, `caller`
 - **Keywords:** `audit.success`
 - **Find it:** `provider:security id:4102`
 
@@ -6277,7 +6277,7 @@ Writes the `security` log.
 `Approval denied: {action} ({category})`
 
 - **Level:** warning · **Channel:** operational · **Task:** Approval · **Log:** security
-- **Fields:** `category`, `action`, `detail`, `origin`, `via`, `nonce`, `host`, `host_name`, `caller`
+- **Fields:** `category`, `action`, `detail`, `note`, `origin`, `via`, `nonce`, `host`, `host_name`, `caller`
 - **Keywords:** `audit.failure`
 - **Find it:** `provider:security id:4103`
 
@@ -6292,7 +6292,7 @@ Writes the `security` log.
 `Approval denied at shutdown: {action} ({category})`
 
 - **Level:** warning · **Channel:** operational · **Task:** Approval · **Log:** security
-- **Fields:** `category`, `action`, `detail`, `origin`, `host`, `host_name`, `caller`
+- **Fields:** `category`, `action`, `detail`, `note`, `origin`, `host`, `host_name`, `caller`
 - **Keywords:** `audit.failure`
 - **Find it:** `provider:security id:4104`
 
@@ -6307,7 +6307,7 @@ Writes the `security` log.
 `Approval expired unanswered: {action} ({category})`
 
 - **Level:** warning · **Channel:** operational · **Task:** Approval · **Log:** security
-- **Fields:** `category`, `action`, `detail`, `origin`, `nonce`, `host`, `host_name`, `caller`
+- **Fields:** `category`, `action`, `detail`, `note`, `origin`, `nonce`, `host`, `host_name`, `caller`
 - **Keywords:** `audit.failure`
 - **Find it:** `provider:security id:4105`
 
@@ -7256,7 +7256,7 @@ Writes the `system` log.
 - **Keywords:** `lifecycle`
 - **Find it:** `provider:system id:21`
 
-**What it means.** One stage of the shutdown: unblock (deny pending approvals), intake (stop taking new work), drain (let running work finish) or release (close stores). Its start, then its stop with the duration, or its failure.
+**What it means.** One stage of the shutdown: unblock (deny pending approvals), intake (stop taking new work), drain (let running work finish), release (close stores) or record (write the tool statistics, the boot record and the log book). Its start, then its stop with the duration, or its failure.
 
 **Why it happens.** The shutdown reached the stage.
 
@@ -7436,11 +7436,11 @@ Writes the `system` log.
 - **Fields:** `stage`, `step`, `after`
 - **Find it:** `provider:system id:2021`
 
-**What it means.** A component's stop was still running when the stop budget ran out, so the shutdown went on without it and the process ends with the component unreleased (TEN-499).
+**What it means.** A component's stop was still running when the stop budget ran out, so the shutdown went on without it and the process ends with the component unreleased (TEN-499). The last fifth of the budget, at most a second, is kept for the record stage.
 
 **Why it happens.** The component hung or was slow: a turn or job still draining, a store waiting on a lock, a connection that would not close.
 
-**What to do.** The boot record stays unclean, which the next start reports; the data on disk is safe (every durable write is crash-safe). If it repeats, give the service a longer stop budget (--stop-budget in the unit) or read the component's log for what hung.
+**What to do.** The data on disk is safe (every durable write is crash-safe). The next start does not report this stop as an unexpected end unless record/boot record is itself among the steps cut short. If it repeats, give the service a longer stop budget (--stop-budget in the unit) or read the component's log for what hung.
 
 ### system 2022
 
@@ -7454,7 +7454,7 @@ Writes the `system` log.
 
 **Why it happens.** An earlier stop timed out; the event before this one names it.
 
-**What to do.** As for the timed-out stop: the data on disk is safe, and the next start reports the unclean stop.
+**What to do.** As for the timed-out stop: the data on disk is safe.
 
 ### system 2030
 
@@ -8581,7 +8581,7 @@ Writes the `turns` log.
 - **Fields:** `agent`, `iter`, `tool`, `duration`, `error`, `host`, `via`
 - **Find it:** `provider:turns id:3101`
 
-**What it means.** A tool call returned an error. The model gets the error and usually tries something else; the result is in the diagnostic channel (turns 9003), and error holds a failure outside the tool itself. host names the fleet machine a fleet_* call worked on; via is script for a call a tool_script script made (TEN-689, TEN-715).
+**What it means.** A tool call returned an error, or was stopped before it ran (the data-flow check blocked it, for example), and then its duration is 0. The model gets the error and usually tries something else; the result is in the diagnostic channel (turns 9003), and error holds a failure outside the tool itself. host names the fleet machine a fleet_* call worked on; via is script for a call a tool_script script made (TEN-689, TEN-715).
 
 **Why it happens.** The tool refused its arguments, its service failed, or the tool is broken.
 

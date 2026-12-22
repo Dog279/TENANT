@@ -43,6 +43,8 @@ func ScriptDetail(ctx context.Context, detail string) string {
 
 func AskNote(ctx context.Context) string { return model.AskNote(ctx) }
 
+func KeptNote(ctx context.Context) string { return model.KeptNote(ctx) }
+
 func (a *Agent) EgressBlocked() int64 { return a.egressBlocked.Load() }
 
 type fromScriptKey struct{}
@@ -159,6 +161,22 @@ func (a *Agent) settle(ctx context.Context, iter int, span *runtrace.Span, br To
 	return br, flow
 }
 
+func (a *Agent) logNotRun(ctx context.Context, iter int, call model.ToolCall, via string) {
+	kv := []any{"agent", a.cfg.AgentID, "iter", iter, "tool", call.Name, "duration", time.Duration(0)}
+	if via != "" {
+		kv = append(kv, "via", via)
+	}
+	if host := callHost(call); host != "" {
+		kv = append(kv, "host", host)
+	}
+	ToolFailed.Log(a.ev(event.WithToolCall(ctx, call.ID)), kv...)
+}
+
+func (a *Agent) feedBlocked(ctx context.Context, iter int, br ToolCallResult, profile model.Profile) {
+	a.logNotRun(ctx, iter, br.Call, "")
+	a.feedToolResult(ctx, br, profile.ToolResultCap(), a.canReadOn(profile))
+}
+
 func resultText(br ToolCallResult) string {
 	if br.Err != nil && br.Result == "" {
 		return br.Err.Error()
@@ -260,13 +278,8 @@ func (r *scriptRun) refuse(ctx context.Context, call model.ToolCall, outcome, wh
 
 func (r *scriptRun) noted(ctx context.Context, br ToolCallResult) (string, bool) {
 	h, a := r.host, r.host.a
-	host := callHost(br.Call)
-	a.emit(Event{Kind: EventToolResult, Iter: h.iter, Tool: br.Call.Name, Host: host, ToolCallID: br.Call.ID, Result: br.Result, IsErr: true})
-	kv := []any{"agent", a.cfg.AgentID, "iter", h.iter, "tool", br.Call.Name, "duration", time.Duration(0), "via", viaScript}
-	if host != "" {
-		kv = append(kv, "host", host)
-	}
-	ToolFailed.Log(a.ev(event.WithToolCall(ctx, br.Call.ID)), kv...)
+	a.emit(Event{Kind: EventToolResult, Iter: h.iter, Tool: br.Call.Name, Host: callHost(br.Call), ToolCallID: br.Call.ID, Result: br.Result, IsErr: true})
+	a.logNotRun(ctx, h.iter, br.Call, viaScript)
 	br.NotRun = true
 	r.keep(ctx, br)
 	return br.Result, true

@@ -109,7 +109,10 @@ func (g *Gate) Confirm(ctx context.Context, action, detail string) bool {
 	serving := why == ""
 	runs := !serving || g.commands == nil || g.commands(action)
 	allowed := false
+	_, long := cut(detail, maxDetailLen)
 	switch m := leaveToMaster(serving, cur.Ceiling, runs); {
+	case m != nil && long:
+		ask.Why = tooLongToAsk
 	case m != nil:
 		allowed = gateAnswer(m, g.ask(ctx, action, detail))
 		if ask.Answer = AskDenied; allowed {
@@ -220,7 +223,10 @@ func refusals(asked []AuditAsk) string {
 	return "\n" + RefusedByItself + strings.Join(said, ", ") + "]"
 }
 
-const RefusedByItself = "[fleet: this machine refused, without asking its master: "
+const (
+	RefusedByItself = "[fleet: this machine refused, without asking its master: "
+	RefusedByMaster = "[fleet: the master refused, without asking the operator: "
+)
 
 func setAudit(ctx context.Context, hash string) {
 	if a, _ := ctx.Value(askKey{}).(*asker); a != nil {

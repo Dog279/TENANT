@@ -283,6 +283,13 @@ func (g *turnGate) ClearIdle() bool {
 	return true
 }
 
+func (g *turnGate) ConversationID() string {
+	if c, ok := g.inner.(interface{ ConversationID() string }); ok {
+		return c.ConversationID()
+	}
+	return ""
+}
+
 func (g *turnGate) ActiveTurn() (bool, time.Duration) { return g.status() }
 
 func (g *turnGate) status() (active bool, age time.Duration) {

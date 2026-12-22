@@ -31,7 +31,7 @@ var machineID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 const (
 	maxNameRunes = 48
-	maxDetail    = 16 << 10
+	MaxDetail    = 16 << 10
 	maxAction    = 200
 )
 
@@ -600,8 +600,8 @@ func (d Decider) Confirm(ctx context.Context, action, detail string) bool {
 	case err != nil:
 	case !plainAction(action):
 		err = errors.New("fleet: the action id is empty, too long or not plain text")
-	case len(detail) > maxDetail:
-		err = fmt.Errorf("fleet: the request is %d bytes, over the %d a card may hold", len(detail), maxDetail)
+	case len(detail) > MaxDetail:
+		err = fmt.Errorf("fleet: the request is %d bytes, over the %d a card may hold", len(detail), MaxDetail)
 	}
 	if err != nil {
 		return d.refuse(ctx, action, detail, "fleet", err)
@@ -628,7 +628,7 @@ func (d Decider) refuse(ctx context.Context, action, detail, via string, why err
 	if !plainAction(action) {
 		action = plain(action, maxAction)
 	}
-	if len(detail) > maxDetail {
+	if len(detail) > MaxDetail {
 		detail = strings.ToValidUTF8(detail[:512], "") + " [cut]"
 	}
 	m, cat := d.m.safe(), d.f.categorize(action)

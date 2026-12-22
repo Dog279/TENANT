@@ -944,7 +944,7 @@ If the write fails, the failure itself becomes a critical `system` event and a d
 
 ### 12.2 Start, stop and crashes
 
-- **Opening first, closing last.** The log book is the first thing opened and the last thing released. It is registered first in the `lifecycle` Release stage, and that stage runs last-registered-first. Its final flush is bounded at 2 seconds.
+- **Opening first, closing last.** The log book is the first thing opened and the last thing released. It is registered first in the `lifecycle` Record stage, the last one, and that stage runs last-registered-first. Its final flush is bounded at 2 seconds.
 - **Boot records,** for serve and the TUI only. A one-shot command keeps none, so its Ctrl-C never reads as a crash.
   - **Each process** writes a `boots` row when it starts, and holds an exclusive lock on `<data>/logs/boots/<boot_id>.lock` for its lifetime. The lock uses `datalock`'s mechanism, which already works on all three OSes. It marks the row `clean` when it stops.
   - **Detection.** A row with no clean stop whose lock can be taken belongs to a dead process, because the OS drops a lock when its process exits. The row then becomes a critical `system` event, "the previous run ended unexpectedly", carrying the time of its last event, and is marked `reported`.

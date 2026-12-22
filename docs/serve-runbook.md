@@ -115,10 +115,21 @@ for the Windows task) has two speeds (TEN-499):
 2. **The stop budget bounds the teardown.** `--stop-budget` (the unit passes the OS's grace:
    90 s on macOS and Linux, 4 s for the Windows task, 120 s for the Windows service, 5 s hand-run)
    is a deadline on the staged shutdown: stop intake (peer listener → Discord relay →
-   dashboard), drain the cut turn and any cron/improve job, close the stores last. A step
-   that outlives the budget is abandoned and the rest are skipped, both in the `system` log;
-   serve then exits non-zero and the boot record stays unclean, which the next start reports
-   as it does for a crash. The data is safe either way: the budget only decides how tidy the end is.
+   dashboard), drain the cut turn and any cron/improve job, close the stores, then record the stop (the
+   tool statistics, the boot record, the log book). The last fifth of the budget, at most one
+   second, is kept for that record. A step that outlives the rest of the budget is abandoned and
+   those after it are skipped, the stores included: an abandoned step may still be using a
+   store, and using one that has been closed crashes the process. serve then exits non-zero and
+   the `system` log names each abandoned (2021) and skipped (2022) step, with no "stopped
+   cleanly" line, but the next start does not report the run as ended unexpectedly: it was asked
+   to stop. If an abandoned step crashes the process after that record is made, the next start does
+   not report it: events 2021 and 2022 and the failed exit are the trace. The data is safe either way: the budget only decides how tidy the end is.
+
+`tenant serve` and `tenant child run` outlive a closed standard output or error (a dead `tee`,
+a restarted log collector): what they print there is dropped, and they run on until they are
+told to stop. In `tenant serve | tee file`, Ctrl-C ends `tee` too, and the stop still runs to
+its end. They do it by catching SIGPIPE, not by ignoring it, because a program they start would
+inherit an ignored signal. Every other command still ends on a closed pipe (`tenant logs | head`).
 
 What the operator sees:
 

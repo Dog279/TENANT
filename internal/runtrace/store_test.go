@@ -153,7 +153,8 @@ func TestRedactionDropsToolBodies(t *testing.T) {
 	defer s.Close()
 	now := time.Now().UTC()
 	r := Run{TraceID: "redacted", Source: "relay", StartedAt: now, CompletedAt: &now, Outcome: "success",
-		ToolCalls: []ToolCall{{Name: "secret", Arguments: `{"token":"secret"}`, Result: "private body", Outcome: "success"}}}
+		ToolCalls: []ToolCall{{Name: "secret", Arguments: `{"token":"secret"}`, Result: "private body", Outcome: "success"}},
+		Approvals: []Approval{{ID: "ap-1", Action: "os_exec", Detail: "os_process write p1", Note: "Types 6 bytes: \"secret\"", Outcome: "approved"}}}
 	if err := s.Start(ctx, r); err != nil {
 		t.Fatal(err)
 	}
@@ -166,6 +167,9 @@ func TestRedactionDropsToolBodies(t *testing.T) {
 	}
 	if got.ToolCalls[0].Arguments != "" || got.ToolCalls[0].Result != "" {
 		t.Fatalf("tool bodies retained: %+v", got.ToolCalls[0])
+	}
+	if a := got.Approvals[0]; a.Note != "" || a.Detail != "os_process write p1" || r.Approvals[0].Note == "" {
+		t.Fatalf("the approval: %+v", a)
 	}
 	if got.ToolCalls[0].Name != "secret" || got.ToolCalls[0].Outcome != "success" {
 		t.Fatalf("tool metadata lost: %+v", got.ToolCalls[0])

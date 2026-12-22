@@ -138,25 +138,35 @@ func (Qwen) ParseToolCalls(content string) ([]model.ToolCall, error) {
 			return nil, fmt.Errorf("qwen: tool_call %d missing name", i)
 		}
 		args := p.Arguments
-		if len(args) == 0 {
+		if absentArgs(args) {
 			args = p.Parameters
 		}
-		if len(args) == 0 {
+		beside := absentArgs(args)
+		if beside {
 			args = argsBesideName(object)
 		}
 		out = append(out, model.ToolCall{
 			ID:        fmt.Sprintf("call_%d", i),
 			Name:      p.Name,
 			Arguments: args,
+
+			ArgsBesideName: beside,
 		})
 	}
 	return out, nil
 }
 
+func absentArgs(raw json.RawMessage) bool {
+	s := string(raw)
+	return s == "" || s == "null" || s == `""`
+}
+
 func argsBesideName(object string) json.RawMessage {
 	args := map[string]json.RawMessage{}
 	_ = json.Unmarshal([]byte(object), &args)
-	delete(args, "name")
+	for _, k := range []string{"name", "arguments", "parameters"} {
+		delete(args, k)
+	}
 	out, err := json.Marshal(args)
 	if err != nil {
 		return json.RawMessage(`{}`)

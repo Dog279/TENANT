@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -73,7 +74,9 @@ const (
 	frameReserve    = 1 << 10
 	maxCallIDLen    = 64
 	maxActionLen    = 64
-	maxDetailLen    = 8 << 10
+	maxDetailLen    = 8<<10 - utf8.UTFMax
+	maxNoteLen      = 1 << 10
+	maxNoteShown    = 600
 	maxConfirmFrame = 64 << 10
 	maxConfirms     = 16
 	maxTools        = 2048
@@ -293,14 +296,18 @@ type addressParams struct {
 }
 
 type confirmParams struct {
-	CallID string `json:"call_id"`
-	Action string `json:"action"`
-	Detail string `json:"detail"`
+	CallID string  `json:"call_id"`
+	Action string  `json:"action"`
+	Detail string  `json:"detail"`
+	Note   string  `json:"note,omitempty"`
+	Kept   *string `json:"kept,omitempty"`
 }
 
 type confirmResult struct {
 	Allow bool `json:"allow"`
 }
+
+const tooLongToAsk = "the request is over 8,188 bytes, too long to be shown whole for approval: make it shorter, for example by putting the script in a file first and running that"
 
 var emptyObject = json.RawMessage(`{}`)
 
@@ -370,6 +377,30 @@ func cut(s string, n int) (string, bool) {
 		n--
 	}
 	return s[:n], true
+}
+
+func cutNote(note string) string {
+	note, clipped := cut(note, maxNoteLen)
+	if clipped {
+		note += "…"
+	}
+	return note
+}
+
+var blanks = regexp.MustCompile(`[\p{Zs}\t\x{2800}]{9,}`)
+
+func machineNote(note string) string {
+	note = strings.TrimSpace(strings.NewReplacer("\r\n", "⏎", "\n", "⏎", "\r", "⏎").Replace(cutNote(note)))
+	note = blanks.ReplaceAllStringFunc(note, func(run string) string {
+		return fmt.Sprintf("⟨%d spaces⟩", utf8.RuneCountInString(run))
+	})
+	if note == "" {
+		return ""
+	}
+	if r := []rune(note); len(r) > maxNoteShown {
+		note = string(r[:maxNoteShown]) + "…"
+	}
+	return "The machine says: " + note
 }
 
 func fit(res callResult, frameMax int) (callResult, json.RawMessage) {

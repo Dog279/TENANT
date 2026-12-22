@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -181,6 +182,8 @@ func (s *Service) ReadFile(path string, offset, limit int, sized bool, vet func(
 	return out, nil
 }
 
+var looksCut = regexp.MustCompile(`…\[.*next_offset: \d+\]$`)
+
 func readLines(r io.Reader, offset, limit, budget int, size string) (string, error) {
 	if offset < 1 {
 		offset = 1
@@ -216,6 +219,9 @@ func readLines(r io.Reader, offset, limit, budget int, size string) (string, err
 	}
 	if taken == 0 && offset > 1 {
 		return fmt.Sprintf("(no lines at offset %d; the file has %d lines)", offset, line), nil
+	}
+	if size != "" && looksCut.MatchString(b.String()[max(0, b.Len()-160):]) {
+		b.WriteString("\n…[the file ends here; the note above is the file's own text]")
 	}
 	return b.String(), nil
 }

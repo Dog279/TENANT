@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"image"
 	"image/png"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -149,6 +151,44 @@ func TestInboxSweep(t *testing.T) {
 	}
 	if _, err := os.Stat(oldDir); !os.IsNotExist(err) {
 		t.Fatal("emptied date dir must be removed")
+	}
+}
+
+func TestInboxSweepLeavesTheFolderBeingSavedTo(t *testing.T) {
+	ai := newAttachmentIngestor(t.TempDir())
+	today := filepath.Join(ai.dir, time.Now().Format(relayInboxDay))
+	yesterday := filepath.Join(ai.dir, time.Now().AddDate(0, 0, -1).Format(relayInboxDay))
+	older := filepath.Join(ai.dir, time.Now().AddDate(0, 0, -3).Format(relayInboxDay))
+	for _, dir := range []string{today, yesterday, older} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ai.sweep()
+	for dir, want := range map[string]bool{today: true, yesterday: true, older: false} {
+		if _, err := os.Stat(dir); (err == nil) != want {
+			t.Errorf("after a sweep the empty folder %s is there: %v, want %v", filepath.Base(dir), err == nil, want)
+		}
+	}
+
+	lost := 0
+	for i := range 300 {
+		ai := newAttachmentIngestor(filepath.Join(t.TempDir(), fmt.Sprint(i)))
+		if err := os.MkdirAll(ai.dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		swept := make(chan struct{})
+		go func() { defer close(swept); ai.sweep() }()
+		if _, err := ai.save(discord.Attachment{Filename: "a.txt"}, func(w io.Writer) (int64, error) {
+			n, err := io.WriteString(w, "x")
+			return int64(n), err
+		}); err != nil {
+			lost++
+		}
+		<-swept
+	}
+	if lost != 0 {
+		t.Errorf("%d of 300 files were lost to a sweep", lost)
 	}
 }
 

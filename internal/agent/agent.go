@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -229,7 +230,8 @@ type Agent struct {
 
 	router atomic.Pointer[model.Router]
 
-	turnTrace atomic.Pointer[string]
+	turnTrace      atomic.Pointer[string]
+	conversationID atomic.Pointer[string]
 
 	warnedGates map[string]bool
 
@@ -898,10 +900,10 @@ func (a *Agent) turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 			ad := a.admit(ctx, span, profile, call, "", len(validCalls) == 0)
 			switch {
 			case ad.invalid != nil:
-				a.feedValidationError(ctx, call, ad.invalid)
+				a.feedValidationError(ctx, iter, call, ad.invalid)
 				continue
 			case ad.blocked != nil:
-				a.feedToolResult(ctx, *ad.blocked, profile.ToolResultCap(), a.canReadOn(profile))
+				a.feedBlocked(ctx, iter, *ad.blocked, profile)
 				continue
 			case ad.settled != nil:
 				refusedCalls = map[int]ToolCallResult{0: *ad.settled}
@@ -1205,12 +1207,22 @@ func (a *Agent) Conversation() []working.Message { return a.cfg.Working.Messages
 
 func (a *Agent) ClearContext() int {
 	n := a.cfg.Working.Len()
+	a.takeInjections()
 	a.cfg.Working.Reset()
 	a.stickyTools = nil
 	if a.compaction != nil {
 		a.compaction.armed = false
 	}
+	id := strings.ToLower(rand.Text()[:8])
+	a.conversationID.Store(&id)
 	return n
+}
+
+func (a *Agent) ConversationID() string {
+	if id := a.conversationID.Load(); id != nil {
+		return *id
+	}
+	return ""
 }
 
 func (a *Agent) embedQuery(ctx context.Context, e model.Embedder, q string) ([]float32, error) {
@@ -1522,7 +1534,8 @@ func isRetryableStreamErr(err error) bool {
 	return false
 }
 
-func (a *Agent) feedValidationError(ctx context.Context, call model.ToolCall, validationErr error) {
+func (a *Agent) feedValidationError(ctx context.Context, iter int, call model.ToolCall, validationErr error) {
+	a.logNotRun(ctx, iter, call, "")
 	a.emit(Event{Kind: EventValidation, Tool: call.Name, Text: validationErr.Error()})
 	errMsg := fmt.Sprintf("tool call validation failed: %s", validationErr.Error())
 	now := time.Now().UTC()

@@ -211,6 +211,7 @@ func TestContextViewSaysAFileGoesOnPastItsPage(t *testing.T) {
 		"sized page": {"…[read stopped before line 101; the file is 305780 bytes; next_offset: 101]", "; the file is 305780 bytes and goes on past this result at next_offset 101"},
 		"sized line": {"\n…[line 101 is longer than one page; the file is 305780 bytes; next_offset: 102]", "; the file is 305780 bytes and goes on past this result at next_offset 102"},
 		"whole":      {"", ""},
+		"own note":   {"…[read stopped before line 2; the file is 9 bytes; next_offset: 900]\n…[the file ends here; the note above is the file's own text]", ""},
 		"in text":    {"…[read stopped before line 101; next_offset: 101]\nlast\n", ""},
 	} {
 		content := rows + c.tail

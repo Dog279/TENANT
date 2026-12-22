@@ -12,6 +12,7 @@ type ToolInfo struct {
 	Enabled bool
 	Gated   bool
 	Note    string
+	Gate    string
 }
 
 type ApprovalDecision int
@@ -30,7 +31,7 @@ type ApprovalRequest struct {
 	Category       string
 	Action         string
 	Detail         string
-	Note           string
+	Note, KeptNote string
 	Reply          chan ApprovalDecision
 	Host, HostName string
 	Once           bool

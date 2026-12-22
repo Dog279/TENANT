@@ -19,6 +19,7 @@ const (
 	Intake
 	Drain
 	Release
+	Record
 	numStages
 )
 
@@ -32,6 +33,8 @@ func (s Stage) String() string {
 		return "drain"
 	case Release:
 		return "release"
+	case Record:
+		return "record"
 	}
 	return fmt.Sprintf("stage(%d)", int(s))
 }
@@ -96,21 +99,25 @@ func (g *Group) ShutdownWithin(budget time.Duration) (err error) {
 	for _, steps := range stages {
 		n += len(steps)
 	}
-	var deadline time.Time
+	var deadline, recordBy time.Time
 	if budget > 0 {
-		deadline = time.Now().Add(budget)
+		recordBy = time.Now().Add(budget)
+		deadline = recordBy.Add(-min(budget/5, time.Second))
 	}
 	ctx, act := event.Start(context.Background(), shutdownRun, "steps", n)
 	defer act.End(&err)
 	var errs []error
 	for stage := Stage(0); stage < numStages; stage++ {
+		if stage == Record {
+			deadline = recordBy
+		}
 		if steps := stages[stage]; len(steps) > 0 {
 			errs = append(errs, g.runStage(ctx, stage, steps, deadline))
 		}
 	}
 	err = errors.Join(errs...)
 	if errors.Is(err, ErrStopBudget) {
-		err = fmt.Errorf("shutdown timed out after %s: %w", budget, err)
+		err = fmt.Errorf("shutdown did not finish in its budget of %s: %w", budget, err)
 	}
 	return err
 }
@@ -140,8 +147,9 @@ func (g *Group) run(ctx context.Context, stage Stage, s step, deadline time.Time
 	case err := <-done:
 		return err
 	case <-time.After(left):
-		stepTimedOut.Log(ctx, "stage", stage.String(), "step", s.name, "after", left.Round(time.Millisecond))
-		return fmt.Errorf("%s/%s: timed out: %w", stage, s.name, ErrStopBudget)
+		left = left.Round(time.Millisecond)
+		stepTimedOut.Log(ctx, "stage", stage.String(), "step", s.name, "after", left)
+		return fmt.Errorf("%s/%s: timed out after %s: %w", stage, s.name, left, ErrStopBudget)
 	}
 }
 

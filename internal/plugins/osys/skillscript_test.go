@@ -286,7 +286,7 @@ func TestSkillScriptRunDir(t *testing.T) {
 	if want := fmt.Sprintf(`skill pdf, script "scripts/a.sh", in %s (a new folder for this run, kept after it): trusted by the operator`, made[1]); !strings.HasPrefix(asked[0], want+"\n") {
 		t.Errorf("the card: %q\nwant %q", asked[0], want)
 	}
-	if notes[0] != folderNote(made[1]) {
+	if notes[0] != FolderNote(made[1]) {
 		t.Errorf("the note %q does not name the run folder %s", notes[0], made[1])
 	}
 	answer = true

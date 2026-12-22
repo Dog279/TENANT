@@ -156,9 +156,53 @@ func TestFleetRead_AMachinesPagingNotesKeepTheirBytes(t *testing.T) {
 		}
 		args["host"] = "box"
 		out, isErr := c.call(fleetTurnCtx(), "fleet_read", args)
-		if _, body := framed(t, out); isErr || strings.TrimSuffix(body, "\n") != tc.want {
-			t.Errorf("%s: fleet_read gives %q, want %q", name, body, tc.want)
+		sized := "a\nb\n…[read stopped before line 3; the file is 6 bytes; next_offset: 3]"
+		if _, body := framed(t, out); isErr || strings.TrimSuffix(body, "\n") != sized {
+			t.Errorf("%s: fleet_read gives %q, want %q", name, body, sized)
 		}
+	}
+}
+
+func TestFleetRead_AsksForTheSizeAndFleetCopyDoesNot(t *testing.T) {
+	c := newCopyRig(t)
+	real := c.served.on
+	var asked, sent []string
+	serve := func(on func(context.Context, model.ToolCall) (string, bool, error)) {
+		c.served.mu.Lock()
+		defer c.served.mu.Unlock()
+		asked, sent = nil, nil
+		c.served.on = func(ctx context.Context, call model.ToolCall) (string, bool, error) {
+			out, isErr, err := on(ctx, call)
+			if call.Name == "os_read_file" {
+				asked, sent = append(asked, string(call.Arguments)), append(sent, out)
+			}
+			return out, isErr, err
+		}
+	}
+	path := filepath.Join(c.there, "f.txt")
+	if err := os.WriteFile(path, []byte(manyPages()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	serve(real)
+	if out, isErr := c.copy("from_host", filepath.Join(c.here, "f.txt"), path); isErr {
+		t.Fatalf("the copy: %s", out)
+	}
+	if len(asked) < 3 || strings.Contains(strings.Join(asked, ""), "sized") || strings.Contains(strings.Join(sent, ""), "the file is") {
+		t.Errorf("a copy of %d pages asked %q", len(asked), asked)
+	}
+
+	old := osys.NewDispatcher(mustOpenOS(t), osys.Policy{})
+	serve(func(ctx context.Context, call model.ToolCall) (string, bool, error) {
+		return old.Dispatch(osys.WithPlainPages(ctx), call)
+	})
+	out, isErr := c.call(fleetTurnCtx(), "fleet_read", map[string]any{"host": "box", "path": path, "limit": 2})
+	_, body := framed(t, out)
+	if isErr || !strings.HasSuffix(strings.TrimSuffix(body, "\n"), "\n…[read stopped before line 3; next_offset: 3]") {
+		t.Errorf("a machine that does not know the argument: %v, %q", isErr, body[max(0, len(body)-100):])
+	}
+	if len(asked) != 1 || !strings.Contains(asked[0], `"sized":true`) {
+		t.Errorf("fleet_read asked %q", asked)
 	}
 }
 

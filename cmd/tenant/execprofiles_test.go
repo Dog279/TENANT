@@ -15,6 +15,8 @@ import (
 
 	"tenant/internal/logs"
 	"tenant/internal/logs/capture"
+	"tenant/internal/model"
+	"tenant/internal/plugins/osys"
 	"tenant/internal/runtrace"
 	"tenant/internal/sandbox"
 	"tenant/internal/tui"
@@ -856,5 +858,42 @@ func TestSecretLookingEnv(t *testing.T) {
 	t.Setenv("MY_SERVICE_TOKEN", "x")
 	if p := resolveExecProfile(surfaceLocal, cfg, data, ""); !slices.Contains(p.Policy.Env.Pass, "MY_SERVICE_TOKEN") {
 		t.Errorf("the hinted name was dropped from the environment: %v", p.Policy.Env.Pass)
+	}
+}
+
+type refusingBox struct{ sandbox.Backend }
+
+func (refusingBox) Isolation() sandbox.Isolation { return sandbox.IsolationContainer }
+
+type grantingBox struct{ refusingBox }
+
+func (grantingBox) RunGranted(context.Context, sandbox.Command, sandbox.Policy, sandbox.Result) (sandbox.Result, error) {
+	return sandbox.Result{}, nil
+}
+
+func TestAskingToLeaveTheSandboxNamesTheFolder(t *testing.T) {
+	here, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, granting := refusingBox{sandbox.Host()}, grantingBox{refusingBox{sandbox.Host()}}
+	for _, tc := range []struct {
+		name, kind, dir string
+		be              sandbox.Backend
+		want            string
+	}{
+		{"rerun on the host", "filesystem", "", plain, "In the folder " + here},
+		{"rerun on the host, folder set", "filesystem", "/srv/run", plain, "In the folder /srv/run"},
+		{"one more grant, inside", "filesystem", "", granting, "In a new empty folder inside the sandbox"},
+		{"one more grant, folder set", "network", "/srv/run", granting, "In the folder /srv/run"},
+		{"a refused program goes to the host", "program", "", granting, "In the folder " + here},
+	} {
+		var note string
+		ask := execEscalator(func(ctx context.Context, _, _ string) bool { note = model.AskNote(ctx); return false }, sandbox.Policy{WorkDir: tc.dir}, tc.be)
+		ctx := model.WithAskNote(context.Background(), osys.FolderNote(""))
+		ask(ctx, sandbox.Command{Shell: "make"}, sandbox.Result{Violations: []sandbox.Violation{{Kind: tc.kind, Detail: "x"}}})
+		if note != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, note, tc.want)
+		}
 	}
 }
