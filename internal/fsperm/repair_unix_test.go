@@ -50,26 +50,35 @@ func TestRepairTreeSkipsEntriesSwappedForSymlinksMidWalk(t *testing.T) {
 }
 
 func TestRepairTreeKeepsAFolderSwappedInForAFileUsable(t *testing.T) {
-	root := filepath.Join(t.TempDir(), "data")
-	mustMkdir(t, root, 0o700)
-	entry := filepath.Join(root, "report.md")
-	mustWrite(t, entry, 0o666)
-	beforeRepairOpen = func(_, name string) {
-		if name != "report.md" {
-			return
+	for _, mode := range []os.FileMode{0o666, 0o044} {
+		root := filepath.Join(t.TempDir(), "data")
+		mustMkdir(t, root, 0o700)
+		entry := filepath.Join(root, "report.md")
+		mustWrite(t, entry, mode)
+		others := []string{filepath.Join(root, "a.md"), filepath.Join(root, "b.md"), filepath.Join(root, "y.md"), filepath.Join(root, "z.md")}
+		for _, p := range others {
+			mustWrite(t, p, 0o666)
 		}
-		if err := os.Remove(entry); err != nil {
-			t.Error(err)
+		beforeRepairOpen = func(_, name string) {
+			if name != "report.md" {
+				return
+			}
+			if err := os.Remove(entry); err != nil {
+				t.Error(err)
+			}
+			mustMkdir(t, entry, 0o755)
 		}
-		mustMkdir(t, entry, 0o755)
-	}
-	t.Cleanup(func() { beforeRepairOpen = nil })
+		t.Cleanup(func() { beforeRepairOpen = nil })
 
-	fixed, err := RepairTree(root)
-	if err != nil || fixed != 0 {
-		t.Errorf("RepairTree = %d, %v; want 0 fixed files", fixed, err)
+		fixed, err := RepairTree(root)
+		if err != nil || fixed != len(others) {
+			t.Errorf("a file of mode %04o swapped: RepairTree = %d, %v; want the %d other files fixed", mode, fixed, err, len(others))
+		}
+		assertMode(t, entry, 0o700)
+		for _, p := range others {
+			assertMode(t, p, 0o600)
+		}
 	}
-	assertMode(t, entry, 0o700)
 }
 
 func TestRepairSkipsPathSwappedForSymlinkAfterAudit(t *testing.T) {

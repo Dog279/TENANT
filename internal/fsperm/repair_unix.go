@@ -167,6 +167,12 @@ func reopenSwappedDir(dirfd int, name, path string) error {
 	if skippedOpen(err) || errors.Is(err, unix.ENOTDIR) {
 		return nil
 	}
+	if errors.Is(err, unix.EACCES) {
+		if err := chmodNoFollow(dirfd, name, uint32(PrivateDirMode)); err != nil && !skippedOpen(err) {
+			return &os.PathError{Op: "fchmodat", Path: path, Err: err}
+		}
+		return nil
+	}
 	if err != nil {
 		return &os.PathError{Op: "openat", Path: path, Err: err}
 	}
