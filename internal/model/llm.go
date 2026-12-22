@@ -105,6 +105,8 @@ type ToolCall struct {
 	ID        string          `json:"id"`
 	Name      string          `json:"name"`
 	Arguments json.RawMessage `json:"arguments"`
+
+	ArgsBesideName bool `json:"-"`
 }
 
 type Usage struct {

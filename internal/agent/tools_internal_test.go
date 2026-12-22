@@ -78,3 +78,28 @@ func TestUnstringifyArgs(t *testing.T) {
 		t.Fatal("an array where an object is declared must still fail")
 	}
 }
+
+func TestAnEnvelopeBesideTheNameIsDroppedOnlyWhereTheToolWouldRefuseIt(t *testing.T) {
+	const flat = `{"id":"c1","q":"x","type":"function"}`
+	for name, c := range map[string]struct {
+		schema, args, want string
+		beside             bool
+	}{
+		"strict":              {`{"properties":{"q":{}},"additionalProperties":false}`, flat, `{"q":"x"}`, true},
+		"strict, no property": {`{"type":"object","additionalProperties":false}`, `{"id":"c1","type":"function"}`, `{}`, true},
+		"id declared":         {`{"properties":{"q":{},"id":{}},"additionalProperties":false}`, flat, `{"id":"c1","q":"x"}`, true},
+		"type declared":       {`{"properties":{"q":{},"type":{}},"additionalProperties":false}`, flat, flat, true},
+		"open":                {`{"properties":{"q":{}}}`, flat, flat, true},
+		"patterns":            {`{"patternProperties":{"^i":{}},"additionalProperties":false}`, flat, flat, true},
+		"arguments object":    {`{"properties":{"q":{}},"additionalProperties":false}`, flat, flat, false},
+		"another type":        {`{"properties":{"q":{}},"additionalProperties":false}`, `{"id":"c1","type":"open"}`, `{"id":"c1","type":"open"}`, true},
+		"no type":             {`{"properties":{"q":{}},"additionalProperties":false}`, `{"id":"c1"}`, `{"id":"c1"}`, true},
+		"a misspelt key":      {`{"properties":{"q":{}},"additionalProperties":false}`, `{"qq":"x","type":"function"}`, `{"qq":"x"}`, true},
+	} {
+		reg := oneSpecRegistry{spec: model.ToolSpec{Name: "f", Parameters: json.RawMessage(c.schema)}}
+		got := unstringifyArgs(model.ToolCall{Name: "f", Arguments: json.RawMessage(c.args), ArgsBesideName: c.beside}, reg)
+		if string(got.Arguments) != c.want {
+			t.Errorf("%s: %s, want %s", name, got.Arguments, c.want)
+		}
+	}
+}

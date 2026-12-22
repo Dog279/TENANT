@@ -59,10 +59,10 @@ func (Llama) ParseToolCalls(content string) ([]model.ToolCall, error) {
 			return nil, fmt.Errorf("llama: call %d missing name", i)
 		}
 		args := p.Arguments
-		if len(args) == 0 {
+		if absentArgs(args) {
 			args = p.Parameters
 		}
-		if len(args) == 0 {
+		if absentArgs(args) {
 			args = json.RawMessage(`{}`)
 		}
 		out = append(out, model.ToolCall{
