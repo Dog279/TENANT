@@ -49,6 +49,29 @@ func TestRepairTreeSkipsEntriesSwappedForSymlinksMidWalk(t *testing.T) {
 	assertAtMost(t, root, PrivateDirMode)
 }
 
+func TestRepairTreeKeepsAFolderSwappedInForAFileUsable(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "data")
+	mustMkdir(t, root, 0o700)
+	entry := filepath.Join(root, "report.md")
+	mustWrite(t, entry, 0o666)
+	beforeRepairOpen = func(_, name string) {
+		if name != "report.md" {
+			return
+		}
+		if err := os.Remove(entry); err != nil {
+			t.Error(err)
+		}
+		mustMkdir(t, entry, 0o755)
+	}
+	t.Cleanup(func() { beforeRepairOpen = nil })
+
+	fixed, err := RepairTree(root)
+	if err != nil || fixed != 0 {
+		t.Errorf("RepairTree = %d, %v; want 0 fixed files", fixed, err)
+	}
+	assertMode(t, entry, 0o700)
+}
+
 func TestRepairSkipsPathSwappedForSymlinkAfterAudit(t *testing.T) {
 	dir := t.TempDir()
 	mustChmod(t, dir, 0o777)
