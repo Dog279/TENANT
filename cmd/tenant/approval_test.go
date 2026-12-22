@@ -1,11 +1,15 @@
 package main
 
 import (
+	"context"
 	"io"
 	"log/slog"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"tenant/internal/approval"
+	"tenant/internal/model"
 	"tenant/internal/plugins/mcpremote"
 )
 
@@ -53,6 +57,17 @@ func TestBroker_SeedAndLoadModes(t *testing.T) {
 	}
 	if _, ok := modes["bogus"]; ok {
 		t.Fatal("unknown categories must be ignored")
+	}
+}
+
+func TestAPluginsRequestBoundIsTheApprovalBound(t *testing.T) {
+	if model.MaxAskDetail != approval.MaxDetail {
+		t.Fatalf("a plugin offers %d bytes, an approval holds %d", model.MaxAskDetail, approval.MaxDetail)
+	}
+	for _, detail := range []string{strings.Repeat("d", model.MaxAskDetail), strings.Repeat("\u202e", model.MaxAskDetail/3)} {
+		if n := utf8.RuneCountInString(askText(context.Background(), detail)); n > chatDetailMax {
+			t.Errorf("the longest request is %d characters on a chat card, over %d", n, chatDetailMax)
+		}
 	}
 }
 

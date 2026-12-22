@@ -222,7 +222,7 @@ internal/tui/cmd_models.go:model.handleModel 216
 internal/tui/cmd_models.go:model.startModelPicker 69
 internal/tui/cmd_peers.go:model.handleConfigurePeer 64
 internal/tui/cmd_peers.go:model.handleGitHub 97
-internal/tui/cmd_peers.go:model.handleMCP 79
+internal/tui/cmd_peers.go:model.handleMCP 76
 internal/tui/cmd_peers.go:model.handlePeer 132
 internal/tui/cmd_research.go:model.handleResearchSub 67
 internal/tui/cmd_session.go:slashDashboard 70

@@ -72,7 +72,7 @@ func (a mcpTUIControl) List() []tui.MCPServerInfo {
 	for _, s := range servers {
 		out = append(out, tui.MCPServerInfo{
 			Label: s.Label, URL: s.URL, Enabled: s.Enabled, ToolCount: s.ToolCount, Trust: s.Trust,
-			NeedsReauth: s.NeedsReauth, AuthErr: s.AuthErr, AuthSince: s.AuthSince, Held: s.Held, HeldUnasked: s.HeldUnasked,
+			NeedsReauth: s.NeedsReauth, AuthErr: s.AuthErr, AuthSince: s.AuthSince, Held: s.Held, HeldUnasked: s.HeldUnasked, HeldDetail: s.HeldDetail,
 		})
 	}
 	return out

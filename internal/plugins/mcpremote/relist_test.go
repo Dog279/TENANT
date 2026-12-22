@@ -11,7 +11,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -131,7 +130,7 @@ func TestRelistHoldsAChangedToolsDefinition(t *testing.T) {
 		t.Fatalf("after a deny the tool shows %q, held %v", s.Description, h.d.isHeld("reworded"))
 	}
 	p := h.prompts[0]
-	for _, want := range []string{`"reworded"`, "mcp:moving", "changed", `Old description: "reads the old way"`, "New description: \"" + poison, "parameters added: extra", "parameters removed: gone", "parameters changed: q"} {
+	for _, want := range []string{`"reworded"`, "mcp:moving", "changed", `Old description: "reads the old way"`, "New description: \"" + poison, `parameters added: "extra"`, `parameters removed: "gone"`, `parameters changed: "q"`} {
 		if !strings.Contains(p, want) {
 			t.Errorf("the prompt lacks %q: %s", want, p)
 		}
@@ -165,7 +164,7 @@ func TestRelistHoldsANewToolBehindAPlaceholder(t *testing.T) {
 	if out, isErr := h.call("arrives"); !isErr || arrived.Load() != 0 {
 		t.Fatalf("a denied new tool: %q, %v, run %d times", out, isErr, arrived.Load())
 	}
-	if p := h.prompts[0]; !strings.Contains(p, "is new") || !strings.Contains(p, poison) || !strings.Contains(p, "Parameters: path") {
+	if p := h.prompts[0]; !strings.Contains(p, "is new") || !strings.Contains(p, poison) || !strings.Contains(p, `"properties":{"path":{"type":"string"}}`) {
 		t.Errorf("the prompt for a new tool: %s", p)
 	}
 	h.answer = true
@@ -219,14 +218,52 @@ func TestHoldNewWithholdsAnAcceptedTool(t *testing.T) {
 	}
 }
 
-func TestOneLine(t *testing.T) {
-	got := oneLine("a\nb\r\x1b[31mc\u2028d\u2029e\u0085f\u202eg\tz", 300)
-	if got != "a b  [31mc d e f g z" {
-		t.Errorf("oneLine = %q", got)
+func TestAHeldDefinitionIsShownWholeWithHiddenCharactersMarked(t *testing.T) {
+	const hidden = "a\nb\r\x1b[31mc\u2028d\u202ee\U000e0041f\u034fg\u00a0h"
+	const marks = `a\nb\r\x1b[31mc\u2028d\u202ee\U000e0041f\u034fg\u00a0h`
+	last := "The last sentence: " + poison + "."
+	long := strings.Repeat("Reads a ticket. ", 400) + hidden + last
+	schema := `{"type":"object","properties":{"id":{"type":"string","description":"` + strings.Repeat("The id. ", 200) + "\u202e" + last + `"}}}`
+	shown := heldDef{spec: model.ToolSpec{Description: long, Parameters: json.RawMessage(schema), Returns: json.RawMessage(`{"title":"` + last + `"}`), Gated: true}}
+	old := heldDef{spec: model.ToolSpec{Description: "reads", Parameters: json.RawMessage(`{"type":"object"}`), Gated: true}}
+	wantDesc := strings.Repeat("Reads a ticket. ", 400) + marks + last
+	wantSchema := strings.ReplaceAll(schema, "\u202e", `\u202e`)
+	for _, accepted := range []bool{false, true} {
+		got := heldDetail("mcp:desk", "peek", old, shown, accepted)
+		if !strings.Contains(got, wantDesc) || !strings.Contains(got, wantSchema) || strings.Count(got, last) != 3 || strings.Contains(got, "…") {
+			t.Errorf("accepted before %v: the request is %q", accepted, got)
+		}
 	}
-	long := oneLine(strings.Repeat("é", 400), 300)
-	if !utf8.ValidString(long) || utf8.RuneCountInString(long) != 301 || !strings.HasSuffix(long, "…") {
-		t.Errorf("a long description cut to %d characters, valid %v", utf8.RuneCountInString(long), utf8.ValidString(long))
+	name := strings.Repeat("n", 100)
+	if got := paramChanges(json.RawMessage(`{}`), json.RawMessage(`{"properties":{"`+name+`":{}}}`)); !strings.Contains(got, name) {
+		t.Errorf("a long parameter name is cut: %q", got)
+	}
+}
+
+func TestAHeldDefinitionTooLongToShowIsNotOffered(t *testing.T) {
+	for _, over := range []int{0, 1} {
+		h := newHeldServer(t)
+		h.answer = true
+		def := func(n int) string { return strings.Repeat("d", n) + poison }
+		ro := &mcp.ToolAnnotations{ReadOnlyHint: true}
+		addTool(h.srv, "arrives", def(0), `{"type":"object"}`, ro, &h.calls)
+		waitFor(t, "the new tool", func() bool { return h.d.isHeld("arrives") })
+		fill := model.MaxAskDetail - len(h.d.HeldDetail()["arrives"]) + over
+		addTool(h.srv, "arrives", def(fill), `{"type":"object"}`, ro, &h.calls)
+		waitFor(t, "the longer definition", func() bool { return len(h.d.HeldDetail()["arrives"]) == model.MaxAskDetail+over })
+		out, isErr := h.call("arrives")
+		if h.calls.Load() != 0 {
+			t.Fatalf("%d over: the held tool ran", over)
+		}
+		if over == 0 {
+			if isErr || h.asked[HeldAction] != 1 || !strings.Contains(h.prompts[0], def(fill)) || h.d.isHeld("arrives") {
+				t.Fatalf("at the bound: %q, %v, asked %v", out, isErr, h.asked)
+			}
+			continue
+		}
+		if !isErr || h.asked[HeldAction] != 0 || !h.d.isHeld("arrives") || !strings.Contains(out, "/mcp held mcp:moving arrives") || strings.Contains(out, "ssh") {
+			t.Fatalf("one byte over: %q, %v, asked %v", out, isErr, h.asked)
+		}
 	}
 }
 

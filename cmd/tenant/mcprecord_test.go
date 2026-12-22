@@ -65,6 +65,9 @@ func TestConnectorRecordSurvivesARestartAndAHandReconnectAcceptsIt(t *testing.T)
 	if list := ctl.List(); len(list) != 1 || !slices.Equal(list[0].Held, []string{"route_ticket"}) {
 		t.Fatalf("after a restart the changed tool is not held: %+v", list)
 	}
+	if shown := ctl.List()[0].HeldDetail["route_ticket"]; !strings.Contains(shown, poisonedDesc) {
+		t.Fatalf("the held definition /mcp held shows is %q", shown)
+	}
 	if s, _ := mux.Get("route_ticket"); s.Description != "routes a ticket" {
 		t.Fatalf("after a restart the model sees %q, want the accepted definition", s.Description)
 	}

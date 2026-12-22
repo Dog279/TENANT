@@ -250,6 +250,17 @@ func (d *Dispatcher) Held() []string {
 	return out
 }
 
+func (d *Dispatcher) HeldDetail() map[string]string {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	out := make(map[string]string, len(d.pending))
+	for name, s := range d.pending {
+		old, wasAccepted := d.accepted[name]
+		out[name] = heldDetail(d.label, name, heldDef{old, d.marks[name]}, heldDef{s, d.heldMark[name]}, wasAccepted)
+	}
+	return out
+}
+
 func (d *Dispatcher) HeldUnasked() []string {
 	d.mu.RLock()
 	defer d.mu.RUnlock()

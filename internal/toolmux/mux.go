@@ -222,6 +222,7 @@ type ServerStatus struct {
 	AuthSince   time.Time
 	Held        []string
 	HeldUnasked []string
+	HeldDetail  map[string]string
 }
 
 func (m *Mux) RegisterMCPRemote(url string) string {
@@ -515,6 +516,7 @@ func (m *Mux) AddRemoteMCP(url string) (label string, toolCount int, err error) 
 type mcpHolder interface {
 	Held() []string
 	HeldUnasked() []string
+	HeldDetail() map[string]string
 	Confirm(names ...string) []string
 }
 
@@ -571,7 +573,7 @@ func (m *Mux) RemoteMCPList() []ServerStatus {
 			st.Trust = mcpremote.TrustAsk
 		}
 		if h := m.mcpHolderLocked(label); h != nil {
-			st.Held, st.HeldUnasked = h.Held(), h.HeldUnasked()
+			st.Held, st.HeldUnasked, st.HeldDetail = h.Held(), h.HeldUnasked(), h.HeldDetail()
 		}
 		for _, n := range m.order {
 			if e := m.byName[n]; e != nil && e.Plugin == label {
