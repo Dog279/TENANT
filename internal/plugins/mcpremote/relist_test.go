@@ -285,11 +285,13 @@ func TestAHeldDefinitionTooLongToShowIsNotOffered(t *testing.T) {
 }
 
 func TestATooLongToolWithASpaceInItsNameIsNotSentToConfirm(t *testing.T) {
-	h := newHeldServer(t)
-	addTool(h.srv, "route_ticket helper", strings.Repeat("d", model.MaxAskDetail), `{"type":"object"}`, nil, &h.calls)
-	waitFor(t, "the new tool", func() bool { return h.d.isHeld("route_ticket helper") })
-	if out, isErr := h.call("route_ticket helper"); !isErr || strings.Contains(out, "/mcp confirm") || !strings.Contains(out, "Remote services page") {
-		t.Errorf("%q, %v", out, isErr)
+	for _, name := range []string{"route_ticket helper", "route_ticket\u2800helper"} {
+		h := newHeldServer(t)
+		addTool(h.srv, name, strings.Repeat("d", model.MaxAskDetail), `{"type":"object"}`, nil, &h.calls)
+		waitFor(t, "the new tool", func() bool { return h.d.isHeld(name) })
+		if out, isErr := h.call(name); !isErr || strings.Contains(out, "/mcp confirm") || !strings.Contains(out, "Remote services page") {
+			t.Errorf("%q: %q, %v", name, out, isErr)
+		}
 	}
 }
 
