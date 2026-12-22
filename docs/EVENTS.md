@@ -6253,7 +6253,7 @@ Writes the `security` log.
 
 **What it means.** A gated action is waiting for the operator's decision.
 
-**Why it happens.** The agent, a job or a peer asked for an action whose category needs approval. For an action on a fleet machine, host and host_name say which machine, and detail starts with them. caller is script when a tool_script script made the call (TEN-716); detail is then the plain call, as rules match it. note is the line shown beside detail, which no rule matches on: the folder a command runs in, the size of a write, what is typed into a process; for a fleet machine it is that machine's own word.
+**Why it happens.** The agent, a job or a peer asked for an action whose category needs approval. For an action on a fleet machine, host and host_name say which machine, and detail starts with them. caller is script when a tool_script script made the call (TEN-716); detail is then the plain call, as rules match it. note is the line shown beside detail, which no rule matches on: the folder a command runs in, the size of a write, how much is typed into a process and which one (the typed text itself is on the card and is not recorded); for a fleet machine it is that machine's own word.
 
 **What to do.** Approve or deny it where it was asked; it expires when nobody answers.
 

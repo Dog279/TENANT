@@ -45,7 +45,7 @@ func TestEntryFor_SourcesAndLevels(t *testing.T) {
 		{"ingest by channel", Event{Kind: EventIngest, Text: "iMessage: hey"}, "imessage", "inbound message", slog.LevelInfo, nil},
 		{"turn error", Event{Kind: EventError, Text: "boom"}, "turns", "turn error", slog.LevelError, map[string]string{"text": "boom"}},
 		{"retry is a warning", Event{Kind: EventRetry, Tool: "web_read", Text: "attempt 1/2: eof", IsErr: true}, "turns", "tool retry web_read", slog.LevelWarn, nil},
-		{"approval resolved", Event{Kind: EventApprovalResolved, Approval: &ApprovalEvent{ID: "ap-3", Category: "exec", Action: "os_exec", Note: "In the folder /srv", Origin: "discord", Outcome: "denied"}},
+		{"approval resolved", Event{Kind: EventApprovalResolved, Approval: &ApprovalEvent{ID: "ap-3", Category: "exec", Action: "os_exec", Note: "In the folder /srv: typed", KeptNote: "In the folder /srv", Origin: "discord", Outcome: "denied"}},
 			"approvals", "approval denied ap-3", slog.LevelWarn, map[string]string{"category": "exec", "note": "In the folder /srv", "origin": "discord", "outcome": "denied"}},
 		{"approval pending", Event{Kind: EventApprovalPending, Approval: &ApprovalEvent{ID: "ap-4", Action: "os_write"}}, "approvals", "approval pending ap-4", slog.LevelInfo, nil},
 		{"add-on names its folder", Event{Kind: EventAddon, Agent: "My Watcher", Text: "disk 91%", IsErr: true}, "My Watcher", "disk 91%", slog.LevelError, nil},

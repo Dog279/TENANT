@@ -1,0 +1,110 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"tenant/internal/agent"
+	"tenant/internal/control"
+	"tenant/internal/plugins/osys"
+	"tenant/internal/runtrace"
+)
+
+type idleProc struct {
+	out  *io.PipeReader
+	in   *io.PipeWriter
+	done chan struct{}
+}
+
+type nopStdin struct{ io.Writer }
+
+func (nopStdin) Close() error { return nil }
+
+func (p *idleProc) Pid() int              { return 1 }
+func (p *idleProc) Stdin() io.WriteCloser { return nopStdin{io.Discard} }
+func (p *idleProc) Stdout() io.ReadCloser { return p.out }
+func (p *idleProc) Done() <-chan struct{} { return p.done }
+func (p *idleProc) Wait() error           { <-p.done; return nil }
+func (p *idleProc) Close(time.Duration) error {
+	_ = p.in.Close()
+	close(p.done)
+	return nil
+}
+
+func osWithProcess(t *testing.T, command string) (*osys.Service, string) {
+	t.Helper()
+	svc, err := osys.Open(osys.Config{ProcDir: t.TempDir(), Starter: func(context.Context, string, io.Writer) (osys.Proc, error) {
+		out, in := io.Pipe()
+		return &idleProc{out: out, in: in, done: make(chan struct{})}, nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(svc.Close)
+	said, err := svc.Background(context.Background(), command)
+	id := regexp.MustCompile(`\b[0-9a-f]{6}\b`).FindString(said)
+	if err != nil || id == "" {
+		t.Fatalf("no process: %q, %v", said, err)
+	}
+	return svc, id
+}
+
+func TestTypedInputIsOnTheCardAndInNoRecord(t *testing.T) {
+	const kept = `Types 12 bytes and Enter into "sudo -S id"`
+	const shown = kept + `: "hunter2horse"`
+	for _, where := range []string{"local", "fleet"} {
+		t.Run(where, func(t *testing.T) {
+			svc, id := osWithProcess(t, "sudo -S id")
+			r := newFleetToolRig(t)
+			r.answers(control.ApproveOnce)
+			gatedChild(t, r, "box", svc)
+			sec := installSecSink(t)
+			var feed []string
+			r.asker.SetEvents(func(ev agent.Event) {
+				if e, ok := agent.EntryFor(ev); ok {
+					feed = append(feed, fmt.Sprint(e))
+				}
+			})
+			span := runtrace.NewSpan(runtrace.NewID())
+			ctx := runtrace.WithSpan(context.Background(), span)
+			mark := ""
+			args := map[string]any{"action": "write", "id": id, "input": "hunter2horse"}
+			if where == "fleet" {
+				mark = "The machine says: "
+				args["host"] = "box"
+				if out, isErr := r.call(ctx, "fleet_process", args); isErr {
+					t.Fatal(out)
+				}
+			} else {
+				d := osys.NewDispatcher(svc, osys.Policy{Confirm: r.asker.Confirm})
+				if out, isErr, err := d.Dispatch(ctx, fleetCall("t", "os_process", args)); isErr || err != nil {
+					t.Fatal(out, err)
+				}
+			}
+			if n, card := r.prompts(); n != 1 || card.Note != mark+shown {
+				t.Fatalf("%d cards, the last with the note %q", n, card.Note)
+			}
+			var run runtrace.Run
+			span.Apply(&run)
+			var recorded []string
+			for _, a := range run.Approvals {
+				recorded = append(recorded, a.Note)
+			}
+			security := slices.DeleteFunc(sec.lines(), func(l string) bool { return !strings.HasPrefix(l, "410") })
+			if len(security) != 2 || len(feed) != 2 || len(recorded) != 1 {
+				t.Fatalf("%d security events, %d feed entries, %d run approvals", len(security), len(feed), len(recorded))
+			}
+			for _, s := range slices.Concat(security, feed, recorded) {
+				if !strings.Contains(s, mark+kept) || strings.Contains(s, "hunter2horse") {
+					t.Errorf("a record reads %q", s)
+				}
+			}
+		})
+	}
+}

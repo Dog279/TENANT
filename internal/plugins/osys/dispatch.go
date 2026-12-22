@@ -504,15 +504,16 @@ func FolderNote(dir string) string {
 
 const processNoteMax = 200
 
-func (d *Dispatcher) processNote(action, id, input string) string {
+func (d *Dispatcher) withProcessNote(ctx context.Context, action, id, input string) context.Context {
 	what := "a process that is not known here"
 	if pr, err := d.svc.find(id); err == nil {
 		what = quoteEnds(pr.Command, processNoteMax/2)
 	}
 	if action == "kill" {
-		return "Stops " + what
+		return model.WithAskNote(ctx, "Stops "+what)
 	}
-	return fmt.Sprintf("Types %d bytes and Enter into %s: %s", len(input), what, quoteEnds(input, processNoteMax))
+	kept := fmt.Sprintf("Types %d bytes and Enter into %s", len(input), what)
+	return model.WithAskNotes(ctx, kept+": "+quoteEnds(input, processNoteMax), kept)
 }
 
 func quoteEnds(s string, max int) string {
@@ -550,7 +551,7 @@ func (d *Dispatcher) process(ctx context.Context, args json.RawMessage) (string,
 		out, err = d.svc.ProcessWait(ctx, a.ID, time.Duration(a.Timeout)*time.Second)
 	case "kill", "write":
 		if !d.policy.AllowExec {
-			ctx = model.WithAskNote(ctx, d.processNote(a.Action, a.ID, a.Input))
+			ctx = d.withProcessNote(ctx, a.Action, a.ID, a.Input)
 			if d.policy.Confirm == nil || !d.policy.Confirm(ctx, "os_exec", "os_process "+a.Action+" "+a.ID) {
 				return errNotApproved("command").Error(), true, nil
 			}

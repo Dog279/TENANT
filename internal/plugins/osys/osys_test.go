@@ -1171,6 +1171,22 @@ func TestUnnestPowerShell(t *testing.T) {
 	}
 }
 
+func TestTypedInputIsShownAndNotKept(t *testing.T) {
+	var shown, kept string
+	d := NewDispatcher(&Service{procs: map[string]*proc{"p1": {ID: "p1", Command: "sudo -S id"}}}, Policy{Confirm: func(ctx context.Context, _, _ string) bool {
+		shown, kept = model.AskNote(ctx), model.KeptNote(ctx)
+		return false
+	}})
+	d.Dispatch(context.Background(), call("os_process", map[string]any{"action": "write", "id": "p1", "input": "hunter2horse"}))
+	if shown != `Types 12 bytes and Enter into "sudo -S id": "hunter2horse"` || kept != `Types 12 bytes and Enter into "sudo -S id"` {
+		t.Errorf("shown %q, kept %q", shown, kept)
+	}
+	d.Dispatch(context.Background(), call("os_process", map[string]any{"action": "kill", "id": "p1"}))
+	if shown != `Stops "sudo -S id"` || kept != shown {
+		t.Errorf("a kill: shown %q, kept %q", shown, kept)
+	}
+}
+
 func TestProcessAndPythonRequestsSayWhatTheyDo(t *testing.T) {
 	var detail, note string
 	svc := &Service{procs: map[string]*proc{"p1": {ID: "p1", Command: "python3 -i\nIn the folder /safe"}},

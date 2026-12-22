@@ -611,7 +611,11 @@ func Confirm(ctx context.Context, action, detail string) bool {
 	if long {
 		return false
 	}
-	params, _ := encode(confirmParams{CallID: a.id, Action: action, Detail: detail, Note: cutNote(model.AskNote(ctx))})
+	ask := confirmParams{CallID: a.id, Action: action, Detail: detail, Note: cutNote(model.AskNote(ctx))}
+	if kept := cutNote(model.KeptNote(ctx)); kept != ask.Note {
+		ask.Kept = &kept
+	}
+	params, _ := encode(ask)
 	raw, err := a.sess.Call(ctx, methodConfirm, params)
 	var res confirmResult
 	return err == nil && json.Unmarshal(raw, &res) == nil && res.Allow

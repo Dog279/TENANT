@@ -2,6 +2,9 @@ package approval
 
 import (
 	"context"
+	"fmt"
+	"slices"
+	"strings"
 	"testing"
 
 	"tenant/internal/agent"
@@ -37,6 +40,58 @@ func TestARequestCarriesItsNoteBesideTheDetail(t *testing.T) {
 	}
 	if !b.Confirm(model.WithAskNote(context.Background(), "In the folder /elsewhere"), "os_exec", "make test") {
 		t.Error("the note changed what the saved rule matches")
+	}
+}
+
+func TestTheShownNoteIsInNoRecord(t *testing.T) {
+	const shown, kept = `Types 12 bytes and Enter into "sudo -S id": "hunter2horse"`, `Types 12 bytes and Enter into "sudo -S id"`
+	read := securityLog(t, logs.Options{}, testChainKey)
+	b := newTestBroker(testLog())
+	b.SetRules(NewRules())
+	var feed []string
+	var live []string
+	b.SetEvents(func(e agent.Event) {
+		live = append(live, e.Approval.Note)
+		entry, ok := agent.EntryFor(e)
+		if !ok {
+			t.Error("an approval is not in the feed")
+		}
+		feed = append(feed, fmt.Sprint(entry))
+	})
+	var cards []string
+	runs := runApprovals(func(ctx context.Context) {
+		ctx = model.WithAskNotes(ctx, shown, kept)
+		done := make(chan bool, 1)
+		go func() { done <- b.Confirm(ctx, "os_exec", "os_process write p1") }()
+		id := waitPending(t, b)
+		cards = append(cards, b.Pending()[0].Note, (<-b.Requests()).Note)
+		b.Resolve(id, control.ApproveOnce)
+		<-done
+		b.SetPermission(CatExec, "allow")
+		b.Confirm(ctx, "os_exec", "os_process write p1")
+		b.SetPermission(CatExec, "ask")
+		b.SetAsk(func(_ context.Context, req control.ApprovalRequest) control.ApprovalDecision {
+			cards = append(cards, req.Note)
+			return control.DenyOnce
+		})
+		b.Confirm(ctx, "os_exec", "os_process write p1")
+	})
+	if want := []string{shown, shown, shown}; !slices.Equal(cards, want) || !slices.Equal(live, append(want, shown)) {
+		t.Errorf("the cards show %q and the live events %q", cards, live)
+	}
+	const with = " note=" + kept
+	wantRecords(t, read("security"), []string{"note"}, "4101 agent@local"+with, "4102 operator@tui"+with, "4106 operator@tui",
+		"4102 tenant@local"+with, "4106 operator@tui", "4101 agent@local"+with, "4103 tenant@local"+with)
+	if len(feed) != 4 || len(runs) != 3 {
+		t.Errorf("%d feed entries and %d run records", len(feed), len(runs))
+	}
+	for _, r := range runs {
+		feed = append(feed, r.Note)
+	}
+	for _, s := range feed {
+		if !strings.Contains(s, kept) || strings.Contains(s, "hunter2horse") {
+			t.Errorf("a stored record reads %q", s)
+		}
 	}
 }
 

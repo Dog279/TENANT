@@ -74,7 +74,7 @@ const (
 	maxCallIDLen    = 64
 	maxActionLen    = 64
 	maxDetailLen    = 8<<10 - utf8.UTFMax
-	maxNoteLen      = 2 << 10
+	maxNoteLen      = 1 << 10
 	maxConfirmFrame = 64 << 10
 	maxConfirms     = 16
 	maxTools        = 2048
@@ -294,10 +294,11 @@ type addressParams struct {
 }
 
 type confirmParams struct {
-	CallID string `json:"call_id"`
-	Action string `json:"action"`
-	Detail string `json:"detail"`
-	Note   string `json:"note,omitempty"`
+	CallID string  `json:"call_id"`
+	Action string  `json:"action"`
+	Detail string  `json:"detail"`
+	Note   string  `json:"note,omitempty"`
+	Kept   *string `json:"kept,omitempty"`
 }
 
 type confirmResult struct {

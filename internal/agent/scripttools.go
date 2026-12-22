@@ -43,6 +43,8 @@ func ScriptDetail(ctx context.Context, detail string) string {
 
 func AskNote(ctx context.Context) string { return model.AskNote(ctx) }
 
+func KeptNote(ctx context.Context) string { return model.KeptNote(ctx) }
+
 func (a *Agent) EgressBlocked() int64 { return a.egressBlocked.Load() }
 
 type fromScriptKey struct{}

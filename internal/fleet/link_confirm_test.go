@@ -343,25 +343,35 @@ func TestConfirmNoteAndOlderPeers(t *testing.T) {
 	if got := string(must(encode(confirmParams{CallID: "c1", Action: "os_exec", Detail: "make", Note: "In the folder /srv"}))(t)); got != noted {
 		t.Errorf("a request with a note is %s, want %s", got, noted)
 	}
+	const kept = `{"call_id":"c1","action":"os_exec","detail":"make","note":"Types y","kept":"Types"}`
+	just := "Types"
+	if got := string(must(encode(confirmParams{CallID: "c1", Action: "os_exec", Detail: "make", Note: "Types y", Kept: &just}))(t)); got != kept {
+		t.Errorf("a request with a kept note is %s, want %s", got, kept)
+	}
 	var older struct {
 		CallID string `json:"call_id"`
 		Action string `json:"action"`
 		Detail string `json:"detail"`
 	}
-	if err := json.Unmarshal([]byte(noted), &older); err != nil || older.CallID != "c1" || older.Action != "os_exec" || older.Detail != "make" {
-		t.Errorf("an older master reads %+v, %v", older, err)
+	for _, frame := range []string{noted, kept} {
+		if err := json.Unmarshal([]byte(frame), &older); err != nil || older.CallID != "c1" || older.Action != "os_exec" || older.Detail != "make" {
+			t.Errorf("an older master reads %+v, %v", older, err)
+		}
 	}
 
-	for _, tc := range []struct{ params, note string }{
-		{old, ""},
-		{noted, "The machine says: In the folder /srv"},
-		{`{"call_id":"c1","action":"os_exec","detail":"make","note":"n","later":[1]}`, "The machine says: n"},
+	for _, tc := range []struct{ params, note, kept string }{
+		{old, "", ""},
+		{noted, "The machine says: In the folder /srv", "The machine says: In the folder /srv"},
+		{kept, "The machine says: Types y", "The machine says: Types"},
+		{strings.Replace(kept, `"Types"}`, `"a\nb"}`, 1), "The machine says: Types y", "The machine says: a⏎b"},
+		{strings.Replace(kept, `"Types"}`, `""}`, 1), "The machine says: Types y", ""},
+		{`{"call_id":"c1","action":"os_exec","detail":"make","note":"n","later":[1]}`, "The machine says: n", "The machine says: n"},
 	} {
 		r := newRig(t)
 		mach := r.up(t, "box").mach
 		asked := false
 		c := &call{ctx: ctxFor(t), confirm: func(ctx context.Context, action, detail string) bool {
-			asked = action == "os_exec" && detail == "make" && model.AskNote(ctx) == tc.note
+			asked = action == "os_exec" && detail == "make" && model.AskNote(ctx) == tc.note && model.KeptNote(ctx) == tc.kept
 			return true
 		}}
 		l := r.link(t, mach.ID)
@@ -435,5 +445,41 @@ func TestTheMasterSaysWhyItRefusedAnOlderMachine(t *testing.T) {
 	c.reply(req, `{"text":"blocked: this command wasn't approved","is_error":true}`)
 	if res := soon(t, done, "the call to end"); !strings.HasPrefix(res.Text, "blocked: ") || !strings.Contains(res.Text, "too long to be shown whole for approval") || len(asked) != 0 {
 		t.Errorf("the result is %q, and the operator was asked %d times", res.Text, len(asked))
+	}
+}
+
+func TestTheLargestRequestFitsTheConfirmFrame(t *testing.T) {
+	worst := strings.Repeat("\x01", maxNoteLen*2)
+	kept := cutNote(worst)
+	raw := must(encode(confirmParams{CallID: strings.Repeat("c", maxCallIDLen), Action: strings.Repeat("a", maxActionLen),
+		Detail: strings.Repeat("\x01", maxDetailLen), Note: cutNote(worst), Kept: &kept}))(t)
+	if n := len(rpc("18446744073709551615", methodConfirm, string(raw))); n > maxConfirmFrame {
+		t.Errorf("the largest request is %d bytes, over the %d of a confirm frame", n, maxConfirmFrame)
+	}
+}
+
+func TestConfirmSendsTheKeptNoteOnlyWhenItDiffers(t *testing.T) {
+	r := newRig(t)
+	k := r.up(t, "box")
+	for _, tc := range []struct{ shown, kept, want string }{
+		{"In the folder /srv", "In the folder /srv", "The machine says: In the folder /srv"},
+		{"Types y", "Types", "The machine says: Types"},
+		{"Types y", "", ""},
+	} {
+		args, _ := json.Marshal(map[string]string{"Action": "os_exec", "Detail": "x", "Note": tc.shown, "Kept": tc.kept})
+		var got string
+		if _, err := r.mgr.Call(ctxFor(t), k.mach.ID, Call{Tool: "ask", Arguments: args,
+			Confirm: func(ctx context.Context, _, _ string) bool {
+				got = model.KeptNote(ctx)
+				if shown := model.AskNote(ctx); shown != "The machine says: "+tc.shown {
+					t.Errorf("shown as %q", shown)
+				}
+				return false
+			}}); err != nil {
+			t.Fatal(err)
+		}
+		if got != tc.want {
+			t.Errorf("%+v is kept as %q", tc, got)
+		}
 	}
 }
