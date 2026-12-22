@@ -325,13 +325,26 @@ func TestADiscordCardShowsMarkdownLiterally(t *testing.T) {
 }
 
 func TestTheLongestCardFitsDiscord(t *testing.T) {
-	a := newDiscordApprover(&fakeSender{}, nil)
-	for _, fill := range []string{"x", "`", "é", "\u202e"} {
-		long := strings.Repeat(fill, 5000)
-		detail, note := askParts(model.WithAskNote(context.Background(), long), long)
-		p := &pendingApproval{action: long, detail: detail, note: note}
-		if n := len(utf16.Encode([]rune(a.verdictText(p, "expired", "123456789012345678", time.Now())))); n > discordMsgLimit {
-			t.Errorf("filled with %q: %d characters", fill, n)
+	units := func(s string) int { return len(utf16.Encode([]rune(s))) }
+	for _, action := range []string{"os_exec_unsandboxed", "mcp:local:" + strings.Repeat("a", 200)} {
+		for _, fill := range []string{"x", "`", "é", "\u202e", "😀"} {
+			long := strings.Repeat(fill, 5000)
+			ctx := model.WithAskNote(context.Background(), long)
+			fs := &fakeSender{cardFail: true, componentsFail: true}
+			a := newDiscordApprover(fs, nil)
+			detail, note := askParts(ctx, long)
+			p := &pendingApproval{action: action, detail: detail, note: note, channel: "dm1"}
+			if n := units(a.verdictText(p, "expired", "123456789012345678", time.Now())); n > discordMsgLimit {
+				t.Errorf("%s filled with %q: the resolved card is %d units", action, fill, n)
+			}
+			a.postCard(ctx, "ABCDEF", p)
+			sent := fs.all()
+			if len(sent) != 1 || !strings.Contains(sent[0], "Reply `APPROVE-ABCDEF`") {
+				t.Fatalf("the text prompt: %q", sent)
+			}
+			if n := units(strings.TrimPrefix(sent[0], "dm1|")); n > discordMsgLimit {
+				t.Errorf("%s filled with %q: the text prompt is %d units", action, fill, n)
+			}
 		}
 	}
 }
