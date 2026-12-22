@@ -31,10 +31,10 @@ Releases page.
   dashboard's Remote services page shows held definitions whole, **Accept** takes only
   what it showed, and **Reconnect** there no longer accepts held tools. `/mcp add <url>`
   again in the terminal and `tenant mcp connect` still accept the server's whole current
-  list, and so does `/mcp confirm` with no mark. A tool whose name has a space in it is
+  list, and so does `/mcp confirm` with no mark. A tool whose name has a space or a blank cell in it is
   left out of the printed command and accepted on the dashboard, and a tool's name can no
   longer add a line of its own to `/mcp` or `/tools`: line breaks, hidden characters and
-  long runs of spaces in it are shown as such. On Discord, Telegram and iMessage a held
+  spaces in it are shown as such. On Discord, Telegram and iMessage a held
   definition is offered for approval only when all of it fits the message; otherwise the
   message says where to read and accept it (TEN-751).
 - **Security: commands in the macOS sandbox can no longer read the machine's keychains.**
