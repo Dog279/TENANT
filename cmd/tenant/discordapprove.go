@@ -409,7 +409,7 @@ func askParts(ctx context.Context, detail string) (shown, note string) {
 }
 
 func actionText(action string) string {
-	return clipDetail(strings.ReplaceAll(action, "\n", "⏎"), chatActionMax)
+	return strings.ReplaceAll(clipDetail(strings.ReplaceAll(action, "\n", "⏎"), chatActionMax), "\n", " ")
 }
 
 func clipDetail(s string, max int) string {
@@ -422,5 +422,5 @@ func clipDetail(s string, max int) string {
 	}
 	room := max - chatCutRoom
 	head := room * 2 / 3
-	return fmt.Sprintf("%s … %d characters not shown … %s", string(r[:head]), len(r)-room, string(r[len(r)-(room-head):]))
+	return fmt.Sprintf("%s\n… %d characters not shown …\n%s", string(r[:head]), len(r)-room, string(r[len(r)-(room-head):]))
 }
