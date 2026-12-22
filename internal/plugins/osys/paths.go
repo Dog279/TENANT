@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -98,30 +99,31 @@ func (r Roots) Resolve(p string, write bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	cmp := normalizeForCompare(target)
+	line := lineage(target)
 
 	for _, d := range r.Deny {
 		dr, derr := resolve(d)
 		if derr != nil {
 			continue
 		}
-		if under(cmp, normalizeForCompare(dr)) {
+		if under(foldName(target), foldName(dr)) || line.reaches(dr) {
 			return "", fmt.Errorf("refused: %s is inside a protected directory (%s). "+
 				"This is a hard boundary — it is not approvable", target, dr)
 		}
 	}
-	if entry, ok := covering(r.Secret, target); ok {
+	if entry, ok := covering(r.Secret, line); ok {
 		return "", secretErr(target, entry)
 	}
 	if !write {
 		return target, nil
 	}
-	if entry, ok := covering(r.Protect, target); ok {
+	if entry, ok := covering(r.Protect, line); ok {
 		return "", protectedErr(target, entry)
 	}
 	if len(r.Write) == 0 {
 		return target, nil
 	}
+	cmp := normalizeForCompare(target)
 	for _, w := range r.Write {
 		wr, werr := resolve(w)
 		if werr != nil {
@@ -144,16 +146,41 @@ func (e *OutsideRootsError) Error() string {
 		e.Target, strings.Join(e.Roots, ", "))
 }
 
-func covering(entries []string, target string) (string, bool) {
-	if len(entries) == 0 {
-		return "", false
+type step struct {
+	path string
+	info fs.FileInfo
+}
+
+type steps []step
+
+func lineage(target string) steps {
+	var out steps
+	for a := target; ; {
+		s := step{path: a}
+		if fi, err := os.Stat(a); err == nil {
+			s.info = fi
+		}
+		out = append(out, s)
+		parent := filepath.Dir(a)
+		if parent == a {
+			return out
+		}
+		a = parent
 	}
-	var info fs.FileInfo
-	if fi, err := os.Stat(target); err == nil {
-		info = fi
-	}
+}
+
+func (l steps) reaches(entry string) bool {
+	fi, err := os.Stat(entry)
+	return err == nil && l.has(fi)
+}
+
+func (l steps) has(fi fs.FileInfo) bool {
+	return slices.ContainsFunc(l, func(s step) bool { return s.info != nil && os.SameFile(fi, s.info) })
+}
+
+func covering(entries []string, line steps) (string, bool) {
 	for _, g := range resolveGuards(entries) {
-		if g.covers(target, info) {
+		if g.covers(line) {
 			return g.entry, true
 		}
 	}
@@ -179,7 +206,7 @@ func (r Roots) CheckOpenedRead(info fs.FileInfo) error {
 
 func holding(entries []string, info fs.FileInfo) (path, entry string, ok bool) {
 	for _, g := range resolveGuards(entries) {
-		if p, held := g.holds(info); held {
+		if p, held := g.holds(steps{{info: info}}); held {
 			return p, g.entry, true
 		}
 	}
@@ -222,36 +249,24 @@ func resolveGuards(entries []string) []guard {
 	return out
 }
 
-func (g guard) covers(target string, info fs.FileInfo) bool {
-	for a := target; ; {
-		parent := filepath.Dir(a)
-		if parent == a {
-			break
-		}
-		if nameMatches(g.pattern, filepath.Base(a)) && g.isDir(parent) {
+func (g guard) covers(line steps) bool {
+	for i, parent := range line[1:] {
+		if nameMatches(g.pattern, filepath.Base(line[i].path)) && g.isDir(parent) {
 			return true
 		}
-		a = parent
 	}
-	if info == nil {
-		return false
-	}
-	_, held := g.holds(info)
+	_, held := g.holds(line)
 	return held
 }
 
-func (g guard) isDir(dir string) bool {
-	if foldName(dir) == foldName(g.dir) {
+func (g guard) isDir(dir step) bool {
+	if foldName(dir.path) == foldName(g.dir) {
 		return true
 	}
-	if g.dirInfo == nil {
-		return false
-	}
-	fi, err := os.Stat(dir)
-	return err == nil && os.SameFile(fi, g.dirInfo)
+	return g.dirInfo != nil && dir.info != nil && os.SameFile(dir.info, g.dirInfo)
 }
 
-func (g guard) holds(info fs.FileInfo) (string, bool) {
+func (g guard) holds(line steps) (string, bool) {
 	if g.dirInfo == nil {
 		return "", false
 	}
@@ -260,11 +275,11 @@ func (g guard) holds(info fs.FileInfo) (string, bool) {
 		if err != nil {
 			continue
 		}
-		if os.SameFile(fi, info) {
+		if line.has(fi) {
 			return p, true
 		}
-		if fi.IsDir() {
-			if c, ok := childIs(p, info); ok {
+		if fi.IsDir() && line[0].info != nil {
+			if c, ok := childIs(p, line[0].info); ok {
 				return c, true
 			}
 		}
