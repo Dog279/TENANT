@@ -831,11 +831,13 @@ func TestReadFileToolGivesTheFilesSizeWhenItIsCut(t *testing.T) {
 	for name, c := range map[string]struct {
 		content, args, tail string
 	}{
-		"page":      {strings.Repeat(strings.Repeat("x", 99)+"\n", 2000), "", "x\n…[read stopped before line 1001; the file is 200000 bytes; next_offset: 1001]"},
-		"limit":     {"a\né\nc\n", `,"limit":1,"offset":2`, "é\n…[read stopped before line 3; the file is 7 bytes; next_offset: 3]"},
-		"long line": {strings.Repeat("y", maxFileBytes+10) + "\nnext\n", "", "\n…[line 1 is longer than one page; the file is 100016 bytes; next_offset: 2]"},
-		"whole":     {"a\nb\n", "", "a\nb\n"},
-		"past":      {"a\nb\n", `,"offset":9`, "(no lines at offset 9; the file has 2 lines)"},
+		"page":                {strings.Repeat(strings.Repeat("x", 99)+"\n", 2000), "", "x\n…[read stopped before line 1001; the file is 200000 bytes; next_offset: 1001]"},
+		"limit":               {"a\né\nc\n", `,"limit":1,"offset":2`, "é\n…[read stopped before line 3; the file is 7 bytes; next_offset: 3]"},
+		"long line":           {strings.Repeat("y", maxFileBytes+10) + "\nnext\n", "", "\n…[line 1 is longer than one page; the file is 100016 bytes; next_offset: 2]"},
+		"whole":               {"a\nb\n", "", "a\nb\n"},
+		"past":                {"a\nb\n", `,"offset":9`, "(no lines at offset 9; the file has 2 lines)"},
+		"its own note, whole": {"a\n…[read stopped before line 2; next_offset: 900]", "", "next_offset: 900]\n…[the file ends here; the note above is the file's own text]"},
+		"its own note, cut":   {"a\n…[read stopped before line 2; next_offset: 900]\nb\n", `,"limit":2`, "next_offset: 900]\n…[read stopped before line 3; the file is 54 bytes; next_offset: 3]"},
 	} {
 		if err := os.WriteFile(path, []byte(c.content), 0o600); err != nil {
 			t.Fatal(err)
@@ -846,7 +848,7 @@ func TestReadFileToolGivesTheFilesSizeWhenItIsCut(t *testing.T) {
 		if err != nil || isErr || !strings.HasSuffix(out, c.tail) || strings.Contains(out, "bytes") != strings.Contains(c.tail, "bytes") {
 			t.Errorf("%s: (%v, %v) ends %q, want %q", name, isErr, err, out[max(0, len(out)-100):], c.tail)
 		}
-		if out, _, _ := d.Dispatch(WithPlainPages(context.Background()), call); strings.Contains(out, "the file is") {
+		if out, _, _ := d.Dispatch(WithPlainPages(context.Background()), call); strings.Contains(out, "the file is") || strings.Contains(out, "the file ends") {
 			t.Errorf("%s: a plain page gives a size: %q", name, out[max(0, len(out)-100):])
 		}
 	}
