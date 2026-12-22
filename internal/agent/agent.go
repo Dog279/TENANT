@@ -901,7 +901,7 @@ func (a *Agent) turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 				a.feedValidationError(ctx, call, ad.invalid)
 				continue
 			case ad.blocked != nil:
-				a.feedToolResult(ctx, *ad.blocked, profile.ToolResultCap(), a.canReadOn(profile))
+				a.feedBlocked(ctx, iter, *ad.blocked, profile)
 				continue
 			case ad.settled != nil:
 				refusedCalls = map[int]ToolCallResult{0: *ad.settled}
