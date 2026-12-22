@@ -1605,7 +1605,7 @@ func TestChildWithoutAConfigItCanRead(t *testing.T) {
 	if err := childAudit(&out, dir); err != nil || !strings.Contains(out.String(), "is empty") {
 		t.Errorf("audit of a child that was never called: %v\n%s", err, out.String())
 	}
-	if got := childDenyRoots("darwin"); !slices.Contains(got, "/dev") || childDenyRoots("windows") != nil {
+	if got := childDenyRoots("darwin"); !slices.Contains(got, "/dev") || !slices.Contains(got, "/.vol") || childDenyRoots("windows") != nil {
 		t.Errorf("deny roots: darwin %v, windows %v", got, childDenyRoots("windows"))
 	}
 }

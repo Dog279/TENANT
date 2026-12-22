@@ -377,5 +377,5 @@ func DefaultDeny() []string {
 			`C:\ProgramData`,
 		}
 	}
-	return []string{"/etc", "/bin", "/sbin", "/usr/bin", "/usr/sbin", "/boot", "/sys", "/proc", "/dev"}
+	return []string{"/etc", "/bin", "/sbin", "/usr/bin", "/usr/sbin", "/boot", "/sys", "/proc", "/dev", "/.vol"}
 }
