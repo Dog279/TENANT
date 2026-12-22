@@ -29,8 +29,8 @@ Releases page.
   definition (a mark stops working when the definition changes or Tenant restarts). The
   dashboard's Remote services page shows held definitions whole, **Accept** takes only
   what it showed, and **Reconnect** there no longer accepts held tools. `/mcp add <url>`
-  again in the terminal still accepts the server's whole current list, and so does
-  `/mcp confirm` with a name and no mark. On Discord, Telegram and iMessage a held
+  again in the terminal and `tenant mcp connect` still accept the server's whole current
+  list, and so does `/mcp confirm` with a name and no mark. On Discord, Telegram and iMessage a held
   definition is offered for approval only when all of it fits the message; otherwise the
   message says where to read and accept it (TEN-751).
 - **Security: commands in the macOS sandbox can no longer read the machine's keychains.**
@@ -304,8 +304,8 @@ Releases page.
   a new one with a placeholder, and `mcp/1002` says what differed; a record that cannot
   be read holds every tool (`mcp/2107`) and one that cannot be written warns
   (`mcp/2106`). A server with no record takes its list and writes one. Reconnecting by
-  hand, by you, accepts the server's current list: `/mcp add <url>`, the dashboard's
-  Connect or Reconnect on a server already added, and `tenant mcp connect`. Nothing the
+  hand, by you, accepts the server's current list: `/mcp add <url>` and
+  `tenant mcp connect` (the dashboard's Connect and Reconnect did too until TEN-751, above). Nothing the
   model does accepts a list: its `mcp_add` takes none, and its `mcp_remove` keeps the
   record, so adding the same server again compares against it (your own remove deletes
   it). A server's address has one normal form (scheme and host in lower case, the default
@@ -390,7 +390,7 @@ Releases page.
   the new definition ("always" on its card saves nothing). The hold lasts as long as the
   connection: a change made while Tenant is stopped is compared at the next start, and a restart
   or an automatic reconnect holds what differs from the record of what you accepted
-  (TEN-698); only a connect you start takes the list, and a rule that allows `mcp_changed`
+  (TEN-698); only `/mcp add` or `tenant mcp connect` takes the list, and a rule that allows `mcp_changed`
   approves every held tool on every connector. A dropped tool is gone. The change is logged as what is new, changed and gone
   (`mcp/1002`), and a client of `tenant mcp-memory --tools` is told its tool list changed,
   as it now also is when a connector's tools come in after the bridge started (TEN-691).
